@@ -530,3 +530,4 @@
 - 2026-11-28 交互完善与暗色/移动端修复：新增迁移 v86 与 DELETE /api/stories/:id 软移出、故事页内联重命名/移动端助手入口/沙箱内联域名放行（并修正 prefs/lore 路由前缀）；修复暗色模式 srcdoc iframe 白底问题、移动端菜单左侧裁切、助手搜索换行、开场按钮与锁定胶囊及楼层操作可见性；pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-29 交互细节（PR #8）：新增 `v4/ui.tsx` 的 `useTitle`，十个页面各自写浏览器标题（故事页用故事标题、原著内页用书名）；命令面板的列表补 listbox 与 `aria-activedescendant`、方向键把选中项滚进视野、空列表不再把选中项算成 -1；`Editable` 补 Esc 放弃修改，与记事页的行内编辑一致；`Cover` 默认 `loading="lazy"`，首屏三张传 `eager`。typecheck、biome、invariants、web 单测与构建通过
+- 2026-11-29 菜单与标签栏的键盘操作（PR #8）：新增 `v4/menu.ts`，菜单展开就把焦点放到第一项，上下键在项间走（到头绕回，Home/End 到两头），Esc 关掉菜单并把焦点交回触发按钮；接在工具菜单、故事菜单、插图菜单上。停靠栏导演/记忆/上下文三个标签支持左右键切换，未选中的标签不再占 Tab 位置。`test/menu.test.ts` 覆盖走位函数

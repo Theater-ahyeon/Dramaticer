@@ -1,0 +1,53 @@
+import type { KeyboardEvent } from "react";
+
+/**
+ * 菜单与标签栏的方向键走位：到头绕回另一端，Home/End 到两头。
+ * 焦点还没落在任何一项上（`current` 为负）时，往下往右落到第一项，往上往左落到最后一项。
+ */
+export function stepIndex(
+	key: string,
+	current: number,
+	count: number,
+	axis: "x" | "y",
+): number | null {
+	if (count === 0) return null;
+	const forward = axis === "y" ? "ArrowDown" : "ArrowRight";
+	const back = axis === "y" ? "ArrowUp" : "ArrowLeft";
+	if (key === "Home") return 0;
+	if (key === "End") return count - 1;
+	if (key === forward) return current < 0 ? 0 : (current + 1) % count;
+	if (key === back)
+		return current < 0 ? count - 1 : (current - 1 + count) % count;
+	return null;
+}
+
+/** 菜单展开后把焦点放到第一项，后面上下键才有起点。 */
+export function focusFirstMenuItem(container: HTMLElement | null): void {
+	const first = container?.querySelector<HTMLElement>(
+		"[role='menuitem']:not(:disabled)",
+	);
+	first?.focus();
+}
+
+/** 菜单容器上的键盘：方向键在项间走，Esc 关掉菜单并把焦点交回触发按钮。 */
+export function menuKeyDown(
+	event: KeyboardEvent<HTMLElement>,
+	onClose: () => void,
+): void {
+	if (event.key === "Escape") {
+		event.preventDefault();
+		event.stopPropagation();
+		onClose();
+		return;
+	}
+	const items = Array.from(
+		event.currentTarget.querySelectorAll<HTMLElement>(
+			"[role='menuitem']:not(:disabled)",
+		),
+	);
+	const current = items.indexOf(document.activeElement as HTMLElement);
+	const next = stepIndex(event.key, current, items.length, "y");
+	if (next === null) return;
+	event.preventDefault();
+	items[next]?.focus();
+}

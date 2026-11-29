@@ -15,6 +15,7 @@ import {
 } from "../assistant/AssistantDrawer";
 import { Mark } from "./Backdrop";
 import { Inspector } from "./Inspector";
+import { focusFirstMenuItem, menuKeyDown } from "./menu";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
 import {
 	type Theme,
@@ -155,6 +156,15 @@ export function Shell() {
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [toolsOpen, setToolsOpen] = useState(false);
+	const toolsButton = useRef<HTMLButtonElement | null>(null);
+	const toolsMenu = useRef<HTMLDivElement | null>(null);
+	const closeTools = useCallback(() => {
+		setToolsOpen(false);
+		toolsButton.current?.focus();
+	}, []);
+	useEffect(() => {
+		if (toolsOpen) focusFirstMenuItem(toolsMenu.current);
+	}, [toolsOpen]);
 	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
 		EMPTY_ASSISTANT_SUMMARY,
 	);
@@ -368,6 +378,7 @@ export function Shell() {
 						<span className="sp" />
 						<button
 							type="button"
+							ref={toolsButton}
 							className="btn ghost toolsbtn"
 							aria-label="工具"
 							aria-haspopup="menu"
@@ -428,7 +439,13 @@ export function Shell() {
 						</button>
 					</nav>
 					{toolsOpen ? (
-						<div className="toolmenu" role="menu" aria-label="工具">
+						<div
+							ref={toolsMenu}
+							className="toolmenu"
+							role="menu"
+							aria-label="工具"
+							onKeyDown={(event) => menuKeyDown(event, closeTools)}
+						>
 							<button
 								type="button"
 								role="menuitem"

@@ -29,6 +29,7 @@ import { Dock, type DockTab } from "./Dock";
 import { FloorImage, FloorImageList } from "./FloorImages";
 import { Opening } from "./Opening";
 import { usePaletteCommands } from "./Shell";
+import { focusFirstMenuItem, menuKeyDown } from "./menu";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -422,6 +423,15 @@ export function Play() {
 	});
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [headMenu, setHeadMenu] = useState(false);
+	const headMenuButton = useRef<HTMLButtonElement | null>(null);
+	const headMenuList = useRef<HTMLDivElement | null>(null);
+	const closeHeadMenu = useCallback(() => {
+		setHeadMenu(false);
+		headMenuButton.current?.focus();
+	}, []);
+	useEffect(() => {
+		if (headMenu) focusFirstMenuItem(headMenuList.current);
+	}, [headMenu]);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
@@ -1238,6 +1248,7 @@ export function Play() {
 							<div className="headmenu">
 								<button
 									type="button"
+									ref={headMenuButton}
 									className="btn ghost sm"
 									aria-label="故事菜单"
 									aria-haspopup="menu"
@@ -1247,7 +1258,13 @@ export function Play() {
 									⋯
 								</button>
 								{headMenu ? (
-									<div className="pushmenu" role="menu" aria-label="故事菜单">
+									<div
+										ref={headMenuList}
+										className="pushmenu"
+										role="menu"
+										aria-label="故事菜单"
+										onKeyDown={(event) => menuKeyDown(event, closeHeadMenu)}
+									>
 										<button
 											type="button"
 											role="menuitem"
