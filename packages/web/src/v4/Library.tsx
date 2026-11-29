@@ -1,5 +1,6 @@
 import type { StoryView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog } from "./NewStoryDialog";
@@ -7,6 +8,7 @@ import {
 	LIBRARY_SORTS,
 	type LibrarySort,
 	filterStories,
+	formatAgo,
 	sortStories,
 } from "./library-filter";
 import { Cover, Num, TLink, sp, useLoad } from "./ui";
@@ -21,13 +23,6 @@ interface Overview {
 	readonly updatedAt: string | null;
 }
 
-function ago(iso: string | null): string {
-	if (iso === null) return "还没开始";
-	const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86_400_000);
-	if (days <= 0) return "今天";
-	return `${days} 天前`;
-}
-
 /** 书架：最近写过的故事放在最上面，其余排成书脊；卡面图来自卡片本身。 */
 export function Library() {
 	const stories = useLoad(() => api.listStories(), []);
@@ -37,21 +32,31 @@ export function Library() {
 	const [creating, setCreating] = useState(false);
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<LibrarySort>("recent");
-	const [overviews, setOverviews] = useState<ReadonlyMap<string, Overview>>(
-		new Map(),
-	);
+	const [overviews, setOverviews] = useState<ReadonlyMap<
+		string,
+		Overview | null
+	> | null>(null);
 
 	useEffect(() => {
 		if (stories.data === null) return;
 		let active = true;
+		const ids = stories.data.map((story) => story.id);
+		setOverviews(null);
 		Promise.all(
-			stories.data.map((story) =>
-				api.get<Overview>(sp(story.id, "/overview")).catch(() => null),
+			ids.map((id) =>
+				api.get<Overview>(sp(id, "/overview")).then(
+					(value) => value,
+					() => null,
+				),
 			),
 		).then((list) => {
 			if (!active) return;
-			const map = new Map<string, Overview>();
-			for (const item of list) if (item !== null) map.set(item.storyId, item);
+			// 每本书都占一个位置：拿不到概要的书跟还在读的区分开。
+			const map = new Map<string, Overview | null>();
+			for (const [index, item] of list.entries()) {
+				const id = ids[index];
+				if (id !== undefined) map.set(id, item);
+			}
 			setOverviews(map);
 		});
 		return () => {
@@ -74,8 +79,8 @@ export function Library() {
 	}
 
 	const sorted = sortStories(stories.data, sort, (story) => ({
-		updatedAt: overviews.get(story.id)?.updatedAt ?? null,
-		floors: overviews.get(story.id)?.floors ?? 0,
+		updatedAt: overviews?.get(story.id)?.updatedAt ?? null,
+		floors: overviews?.get(story.id)?.floors ?? 0,
 	}));
 	// 搜索或改排序时书架变成一套平铺的书，不再拿一本当主推。
 	const browsing = query.trim() !== "" || sort !== "recent";
@@ -83,8 +88,10 @@ export function Library() {
 	const rest = browsing ? filterStories(sorted, query) : sorted.slice(1);
 	const link = (story: StoryView) =>
 		`/stories/${encodeURIComponent(story.id)}/play`;
-	const latestOverview =
-		latest === undefined ? undefined : overviews.get(latest.id);
+	// undefined 是还没读到，null 是读不到，两者在界面上分开写。
+	const overviewOf = (story: StoryView): Overview | null | undefined =>
+		overviews === null ? undefined : (overviews.get(story.id) ?? null);
+	const latestOverview = latest === undefined ? undefined : overviewOf(latest);
 
 	return (
 		<section data-view="library">
@@ -141,32 +148,45 @@ export function Library() {
 					</TLink>
 					<div className="hero-body">
 						<span className="label">
-							继续上次 · 第 {latestOverview?.chapter ?? 1} 章
+							{latestOverview === undefined || latestOverview === null
+								? "继续上次"
+								: `继续上次 · 第 ${latestOverview.chapter} 章`}
 						</span>
 						<h1>{latest.title}</h1>
 						<p className="recap">
 							{latestOverview === undefined
 								? "正在读取概要…"
-								: latestOverview.recap === ""
-									? "暂无内容"
-									: latestOverview.recap}
+								: latestOverview === null
+									? "暂无概要"
+									: latestOverview.recap === ""
+										? "暂无内容"
+										: latestOverview.recap}
 						</p>
 						<div className="stats">
 							<span>
 								<b>
-									<Num value={latestOverview?.floors ?? 0} />
+									<StatValue
+										overview={latestOverview}
+										pick={(view) => view.floors}
+									/>
 								</b>
 								楼
 							</span>
 							<span>
 								<b>
-									<Num value={latestOverview?.lines ?? 0} />
+									<StatValue
+										overview={latestOverview}
+										pick={(view) => view.lines}
+									/>
 								</b>
 								剧情线
 							</span>
 							<span>
 								<b>
-									<Num value={latestOverview?.openPromises ?? 0} />
+									<StatValue
+										overview={latestOverview}
+										pick={(view) => view.openPromises}
+									/>
 								</b>
 								未收的线
 							</span>
@@ -174,7 +194,9 @@ export function Library() {
 								<b className="stat-text">
 									{latestOverview === undefined
 										? "…"
-										: ago(latestOverview.updatedAt)}
+										: latestOverview === null
+											? "暂无"
+											: formatAgo(latestOverview.updatedAt, Date.now())}
 								</b>
 								最近更新
 							</span>
@@ -188,7 +210,7 @@ export function Library() {
 			{browsing && rest.length === 0 ? <p className="v4empty">无匹配</p> : null}
 			<div className="shelf">
 				{rest.map((story, index) => {
-					const overview = overviews.get(story.id);
+					const overview = overviewOf(story);
 					return (
 						<TLink
 							className="book"
@@ -199,7 +221,11 @@ export function Library() {
 							<Cover storyId={story.id} title={story.title} />
 							<div>
 								<span className="label">
-									第 {overview?.chapter ?? 1} 章 · {overview?.floors ?? 0} 楼
+									{overview === undefined
+										? "…"
+										: overview === null
+											? "暂无"
+											: `第 ${overview.chapter} 章 · ${overview.floors} 楼`}
 								</span>
 								<h2>{story.title}</h2>
 								<p>{overview?.recap ?? ""}</p>
@@ -207,10 +233,22 @@ export function Library() {
 						</TLink>
 					);
 				})}
-				<NewStoryCard onOpen={() => setCreating(true)} />
+				{browsing ? null : <NewStoryCard onOpen={() => setCreating(true)} />}
 			</div>
 		</section>
 	);
+}
+
+function StatValue({
+	overview,
+	pick,
+}: {
+	readonly overview: Overview | null | undefined;
+	readonly pick: (view: Overview) => number;
+}): ReactNode {
+	if (overview === undefined) return "…";
+	if (overview === null) return "暂无";
+	return <Num value={pick(overview)} />;
 }
 
 function NewStoryCard({ onOpen }: { readonly onOpen: () => void }) {

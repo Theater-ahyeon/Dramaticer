@@ -18,6 +18,18 @@ export interface LibraryOrder {
 	readonly floors: number;
 }
 
+/** 书架上的「最近更新」一栏：刚写过的显示今天，久一点的用天、月、年。 */
+export function formatAgo(updatedAt: string | null, now: number): string {
+	if (updatedAt === null) return "还没开始";
+	const time = new Date(updatedAt).getTime();
+	if (Number.isNaN(time)) return "还没开始";
+	const days = Math.floor((now - time) / 86_400_000);
+	if (days <= 0) return "今天";
+	if (days < 30) return `${days} 天前`;
+	if (days < 365) return `${Math.floor(days / 30)} 个月前`;
+	return `${Math.floor(days / 365)} 年前`;
+}
+
 export function filterStories(
 	stories: readonly StoryView[],
 	query: string,

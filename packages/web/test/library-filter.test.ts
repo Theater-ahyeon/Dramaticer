@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
 	type LibraryOrder,
 	filterStories,
+	formatAgo,
 	sortStories,
 } from "../src/v4/library-filter";
 
@@ -76,5 +77,30 @@ describe("书架排序", () => {
 		const input = [A, B, C];
 		sortStories(input, "title", orderOf);
 		expect(titles(input)).toEqual(["a", "b", "c"]);
+	});
+});
+
+describe("书架上的最近更新", () => {
+	const now = Date.parse("2026-06-01T12:00:00.000Z");
+
+	it("没有更新时间时说明还没开始", () => {
+		expect(formatAgo(null, now)).toBe("还没开始");
+		expect(formatAgo("不是时间", now)).toBe("还没开始");
+	});
+
+	it("一天以内显示今天", () => {
+		expect(formatAgo("2026-06-01T09:00:00.000Z", now)).toBe("今天");
+	});
+
+	it("一个月以内按天算", () => {
+		expect(formatAgo("2026-05-29T12:00:00.000Z", now)).toBe("3 天前");
+	});
+
+	it("一年以内按月算", () => {
+		expect(formatAgo("2026-01-01T12:00:00.000Z", now)).toBe("5 个月前");
+	});
+
+	it("更早的按年算", () => {
+		expect(formatAgo("2024-06-01T12:00:00.000Z", now)).toBe("2 年前");
 	});
 });

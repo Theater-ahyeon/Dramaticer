@@ -531,3 +531,4 @@
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
 
 - 2026-11-29 阅读排版与书架检索：新增阅读设置（正文字号三档、行距三档，存本地并改写 `--prose-scale` / `--lh-prose`，正文与原著共用）放进全局设置与故事设置的「外观」；书架新增标题搜索与「最近更新 / 标题 / 楼数」排序；楼层操作区新增「复制」；新增 `reading.test.ts`、`library-filter.test.ts`，typecheck、biome、invariants 与 web 单测通过（`api-client` 的中止语义用例在本机 node 20 上照旧失败）
+- 2026-11-29 书架概要显示：概要到齐前写「…」，读不到的书写「暂无」，不再用「第 1 章 · 0 楼」冒充；最近更新超过一个月按月、超过一年按年；搜索或改排序时不再显示「新建故事」卡
