@@ -3805,6 +3805,13 @@ div:hover > .flr-acts,
 		width: 100vw;
 		border-left: 0;
 	}
+	/* 抽屉与命令面板展开时铺满屏幕，背景不该跟着滑。 */
+	body:has(.assistant-drawer:not([hidden])),
+	body:has(.inspscrim),
+	body:has(.pal),
+	body:has(.dockwrap.open) {
+		overflow-y: hidden;
+	}
 }
 
 .page .portrait {
