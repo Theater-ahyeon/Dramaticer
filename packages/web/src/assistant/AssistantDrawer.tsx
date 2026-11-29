@@ -1084,7 +1084,12 @@ export function AssistantDrawer({
 											value={input}
 											onChange={(event) => setInput(event.target.value)}
 											onKeyDown={(event) => {
-												if (event.key !== "Enter" || event.shiftKey) return;
+												if (
+													event.key !== "Enter" ||
+													event.shiftKey ||
+													event.nativeEvent.isComposing
+												)
+													return;
 												event.preventDefault();
 												void sendMessage();
 											}}

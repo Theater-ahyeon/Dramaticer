@@ -531,3 +531,4 @@
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-29 交互细节（PR #8）：新增 `v4/ui.tsx` 的 `useTitle`，十个页面各自写浏览器标题（故事页用故事标题、原著内页用书名）；命令面板的列表补 listbox 与 `aria-activedescendant`、方向键把选中项滚进视野、空列表不再把选中项算成 -1；`Editable` 补 Esc 放弃修改，与记事页的行内编辑一致；`Cover` 默认 `loading="lazy"`，首屏三张传 `eager`。typecheck、biome、invariants、web 单测与构建通过
 - 2026-11-29 菜单与标签栏的键盘操作（PR #8）：新增 `v4/menu.ts`，菜单展开就把焦点放到第一项，上下键在项间走（到头绕回，Home/End 到两头），Esc 关掉菜单并把焦点交回触发按钮；接在工具菜单、故事菜单、插图菜单上。停靠栏导演/记忆/上下文三个标签支持左右键切换，未选中的标签不再占 Tab 位置。`test/menu.test.ts` 覆盖走位函数
+- 2026-11-29 输入法组字时的回车（PR #8）：命令面板、助手输入框、剧情走向的「想看到的事」三处在组字中也把回车当成提交，中文选词会误触发（命令面板还会直接跳页）。统一加上 `isComposing` 判断，与故事页输入框、`Editable`、记事页行内编辑一致

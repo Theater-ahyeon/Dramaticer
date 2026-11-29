@@ -265,7 +265,12 @@ export function DirectionPanel({
 								placeholder="写下一件想看到的事"
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
-									if (event.key !== "Enter" || draft.trim() === "") return;
+									if (
+										event.key !== "Enter" ||
+										event.nativeEvent.isComposing ||
+										draft.trim() === ""
+									)
+										return;
 									run({ op: "add-want", text: draft.trim() });
 									setDraft("");
 								}}

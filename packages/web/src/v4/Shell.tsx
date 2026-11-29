@@ -560,6 +560,8 @@ export function Shell() {
 									setSelected(0);
 								}}
 								onKeyDown={(event) => {
+									// 中文输入法选词也是回车，组字中不当作执行。
+									if (event.nativeEvent.isComposing) return;
 									if (event.key === "Escape") setPalette(false);
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
