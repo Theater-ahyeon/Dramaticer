@@ -14,6 +14,7 @@ import {
 	sp,
 	useAct,
 	useLoad,
+	useTitle,
 	useToast,
 } from "./ui";
 
@@ -84,6 +85,7 @@ export function Lore() {
 	const act = useAct();
 	const toast = useToast();
 	const story = useLoad(() => api.getStory(storyId), [storyId]);
+	useTitle(story.data === null ? "设定" : `设定 · ${story.data.title}`);
 	const lore = useLoad<LoreView>(
 		() => api.get(sp(storyId, "/lore-copy")),
 		[storyId],
@@ -194,7 +196,7 @@ export function Lore() {
 		<section data-view="lore">
 			<div className="vh">
 				<div className="ttl" style={{ alignItems: "flex-start" }}>
-					<Cover storyId={storyId} title={title} style={{ width: 64 }} />
+					<Cover storyId={storyId} title={title} style={{ width: 64 }} eager />
 					<div>
 						<h1>设定 · {data.cardName ?? title}</h1>
 						<p>

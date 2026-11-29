@@ -47,6 +47,7 @@ import {
 	formatTokens,
 	sp,
 	useLoad,
+	useTitle,
 	useToast,
 } from "./ui";
 
@@ -372,6 +373,7 @@ export function Play() {
 	const toast = useToast();
 	const shell = useShellActions();
 	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
+	useTitle(story.data?.title ?? "故事");
 	// 先读最近 60 楼；往上翻时一次多读 60 楼。
 	const [limit, setLimit] = useState(PAGE);
 	const olderRef = useRef(false);
@@ -1204,7 +1206,7 @@ export function Play() {
 				>
 					<div className="sheet-head">
 						<div className="ttl">
-							<Cover storyId={storyId} title={title} />
+							<Cover storyId={storyId} title={title} eager />
 							<h1>{title}</h1>
 						</div>
 						<div className="sheet-tools">

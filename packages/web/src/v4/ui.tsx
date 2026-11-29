@@ -21,6 +21,13 @@ export function errorText(error: unknown): string {
 	return String(error);
 }
 
+/** 浏览器标签页的标题：当前页面在前，站点名在后。 */
+export function useTitle(part: string): void {
+	useEffect(() => {
+		document.title = part === "" ? "Dramaticer" : `${part} · Dramaticer`;
+	}, [part]);
+}
+
 /** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据。 */
 export function useLoad<T>(
 	load: () => Promise<T>,
@@ -230,8 +237,15 @@ export function Editable({
 				if (text !== value.trim()) onCommit(text);
 			}}
 			onKeyDown={(event) => {
+				if (event.nativeEvent.isComposing) return;
 				if (event.key === "Enter" && !event.shiftKey) {
 					event.preventDefault();
+					event.currentTarget.blur();
+				}
+				// Esc 放弃这次修改：先放回原值再失焦，onBlur 比较下来没变就不提交。
+				if (event.key === "Escape") {
+					event.preventDefault();
+					event.currentTarget.textContent = value;
 					event.currentTarget.blur();
 				}
 			}}
@@ -245,10 +259,13 @@ export function Cover({
 	storyId,
 	title,
 	style,
+	eager,
 }: {
 	readonly storyId: string;
 	readonly title: string;
 	readonly style?: React.CSSProperties;
+	/** 首屏上就看得见的那一张（书架的「继续上次」）不必延迟。 */
+	readonly eager?: boolean;
 }) {
 	return (
 		<img
@@ -257,6 +274,8 @@ export function Cover({
 			alt={`${title}的卡面图`}
 			width={240}
 			height={360}
+			loading={eager === true ? "eager" : "lazy"}
+			decoding="async"
 			// 同一个故事的卡面图在页面之间共用一个转场名，换页时图会飞到新位置。
 			style={{ viewTransitionName: coverName(storyId), ...style }}
 		/>

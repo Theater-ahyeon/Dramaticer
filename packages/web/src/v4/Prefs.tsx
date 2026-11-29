@@ -10,7 +10,7 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
-import { Seg, Sw, sp, useAct, useLoad, useToast } from "./ui";
+import { Seg, Sw, sp, useAct, useLoad, useTitle, useToast } from "./ui";
 
 interface WritingView {
 	readonly dials: Readonly<Record<string, string | boolean>>;
@@ -116,6 +116,7 @@ const TABS = [
 
 /** 设置页：写作选项、功能开关与档位、模型。 */
 export function Prefs() {
+	useTitle("设置");
 	const { storyId = "" } = useParams();
 	const [search, setSearch] = useSearchParams();
 	const act = useAct();

@@ -18,7 +18,7 @@ import {
 	CHAPTER_KIND_LABELS,
 	formatChars,
 } from "./canon-labels";
-import { TLink, formatTokens, useAct, useLoad, useToast } from "./ui";
+import { TLink, formatTokens, useAct, useLoad, useTitle, useToast } from "./ui";
 
 const KIND_OPTIONS = Object.entries(CHAPTER_KIND_LABELS) as [
 	CanonChapterKind,
@@ -67,6 +67,7 @@ export function CanonBook() {
 	const toast = useToast();
 	const act = useAct();
 	const detail = useLoad(() => api.getCanonBook(bookId), [bookId]);
+	useTitle(detail.data?.book.title ?? "原著");
 	const estimate = useLoad(() => api.getCanonEstimate(bookId), [bookId]);
 	const extraction = useLoad(() => api.getCanonExtraction(bookId), [bookId]);
 	const [view, setView] = useState<"chapters" | "entities" | "timeline">(

@@ -11,6 +11,7 @@ import { Memory } from "./v4/Memory";
 import { Play } from "./v4/Play";
 import { Prefs } from "./v4/Prefs";
 import { Shell } from "./v4/Shell";
+import { useTitle } from "./v4/ui";
 
 export function App() {
 	return (
@@ -46,6 +47,7 @@ function AppRoutes() {
 }
 
 function NotFoundPage() {
+	useTitle("页面不存在");
 	return (
 		<section className="panel lost">
 			<h1>页面不存在</h1>

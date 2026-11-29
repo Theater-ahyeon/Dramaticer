@@ -5,7 +5,7 @@ import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { ImageSettings } from "./ImageSettings";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
-import { Seg, errorText } from "./ui";
+import { Seg, errorText, useTitle } from "./ui";
 
 const ROLE_LABELS: Readonly<Record<string, string>> = {
 	writer: "正文",
@@ -16,6 +16,7 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 
 /** 全局设置：模型与渠道、生图、外观。不属于任何一个故事。 */
 export function GlobalSettings() {
+	useTitle("设置");
 	const [view, setView] = useState<ChannelsView | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);

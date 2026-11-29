@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog } from "./NewStoryDialog";
-import { Cover, Num, TLink, sp, useLoad } from "./ui";
+import { Cover, Num, TLink, sp, useLoad, useTitle } from "./ui";
 
 interface Overview {
 	readonly storyId: string;
@@ -24,6 +24,7 @@ function ago(iso: string | null): string {
 
 /** 书架：最近写过的故事放在最上面，其余排成书脊；卡面图来自卡片本身。 */
 export function Library() {
+	useTitle("书架");
 	const stories = useLoad(() => api.listStories(), []);
 	const channels = useLoad(() => api.getChannels(), []);
 	const needsModel =
@@ -107,7 +108,7 @@ export function Library() {
 						aria-label={`打开${latest.title}`}
 						tabIndex={-1}
 					>
-						<Cover storyId={latest.id} title={latest.title} />
+						<Cover storyId={latest.id} title={latest.title} eager />
 					</TLink>
 					<div className="hero-body">
 						<span className="label">

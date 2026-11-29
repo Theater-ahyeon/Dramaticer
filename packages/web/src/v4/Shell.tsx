@@ -3,6 +3,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -149,6 +150,7 @@ export function Shell() {
 	const [palette, setPalette] = useState(false);
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState(0);
+	const paletteList = useRef<HTMLUListElement | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -305,6 +307,13 @@ export function Shell() {
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
+
+	// 结果多到要滚动时，方向键选中的那一项要跟着滚进来，否则光标在看不见的地方走。
+	useEffect(() => {
+		if (!palette) return;
+		const item = paletteList.current?.children[selected];
+		if (item instanceof HTMLElement) item.scrollIntoView({ block: "nearest" });
+	}, [palette, selected]);
 
 	const run = (index: number) => {
 		const command = commands[index];
@@ -522,6 +531,12 @@ export function Shell() {
 								autoFocus
 								placeholder="搜索页面或动作"
 								autoComplete="off"
+								role="combobox"
+								aria-expanded="true"
+								aria-controls="pal-list"
+								aria-activedescendant={
+									commands.length === 0 ? undefined : `pal-${selected}`
+								}
 								value={query}
 								onChange={(event) => {
 									setQuery(event.target.value);
@@ -532,7 +547,7 @@ export function Shell() {
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
 										setSelected((value) =>
-											Math.min(value + 1, commands.length - 1),
+											Math.max(0, Math.min(value + 1, commands.length - 1)),
 										);
 									}
 									if (event.key === "ArrowUp") {
@@ -545,12 +560,21 @@ export function Shell() {
 									}
 								}}
 							/>
-							<ul>
+							{/* biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，列表本身不收焦点 */}
+							<ul
+								id="pal-list"
+								ref={paletteList}
+								// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 搜索式命令列表，不是表单里的下拉
+								// biome-ignore lint/a11y/useSemanticElements: 同上
+								role="listbox"
+								aria-label="命令"
+							>
 								{commands.map((command, index) => (
 									// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
 									// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
 									<li
 										key={command.label}
+										id={`pal-${index}`}
 										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
 										// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
 										role="option"
