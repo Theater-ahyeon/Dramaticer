@@ -51,3 +51,22 @@ export function menuKeyDown(
 	event.preventDefault();
 	items[next]?.focus();
 }
+
+/** 标签栏上的键盘：左右键在标签间走位，顺便切到那一页。 */
+export function tabListKeyDown(event: KeyboardEvent<HTMLElement>): void {
+	const tabs = Array.from(
+		event.currentTarget.querySelectorAll<HTMLElement>("[role='tab']"),
+	);
+	const next = stepIndex(
+		event.key,
+		tabs.indexOf(document.activeElement as HTMLElement),
+		tabs.length,
+		"x",
+	);
+	if (next === null) return;
+	event.preventDefault();
+	const target = tabs[next];
+	if (target === undefined) return;
+	target.focus();
+	target.click();
+}

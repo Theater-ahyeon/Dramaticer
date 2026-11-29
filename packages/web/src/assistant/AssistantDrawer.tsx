@@ -27,6 +27,7 @@ import { formatFloorTime } from "../chat/format";
 import { formatLedgerSource } from "../chat/ledger-view";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { LedgerValue } from "../components/ledger/LedgerValue";
+import { tabListKeyDown } from "../v4/menu";
 import {
 	contextLevel,
 	contextPartsLabel,
@@ -670,11 +671,13 @@ export function AssistantDrawer({
 						className="assistant-view-tabs"
 						role="tablist"
 						aria-label="助手视图"
+						onKeyDown={tabListKeyDown}
 					>
 						<button
 							type="button"
 							role="tab"
 							aria-selected={view === "chat"}
+							tabIndex={view === "chat" ? 0 : -1}
 							className={view === "chat" ? "active" : undefined}
 							onClick={() => setView("chat")}
 						>
@@ -684,6 +687,7 @@ export function AssistantDrawer({
 							type="button"
 							role="tab"
 							aria-selected={view === "review"}
+							tabIndex={view === "review" ? 0 : -1}
 							className={view === "review" ? "active" : undefined}
 							onClick={() => setView("review")}
 						>

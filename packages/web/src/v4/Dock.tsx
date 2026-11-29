@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { DirectionPanel } from "./Direction";
-import { stepIndex } from "./menu";
+import { tabListKeyDown } from "./menu";
 import {
 	Editable,
 	Seg,
@@ -167,27 +167,7 @@ export function Dock({
 
 	return (
 		<aside className="dock" id="dock">
-			<div
-				className="tabs"
-				role="tablist"
-				onKeyDown={(event) => {
-					const tabs = Array.from(
-						event.currentTarget.querySelectorAll<HTMLElement>("[role='tab']"),
-					);
-					const next = stepIndex(
-						event.key,
-						tabs.indexOf(document.activeElement as HTMLElement),
-						tabs.length,
-						"x",
-					);
-					if (next === null) return;
-					event.preventDefault();
-					const target = tabs[next];
-					if (target === undefined) return;
-					target.focus();
-					target.click();
-				}}
-			>
+			<div className="tabs" role="tablist" onKeyDown={tabListKeyDown}>
 				{(
 					[
 						["dir", "导演"],

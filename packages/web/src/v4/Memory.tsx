@@ -16,6 +16,7 @@ import {
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
+import { tabListKeyDown } from "./menu";
 import {
 	Editable,
 	TLink,
@@ -1089,7 +1090,7 @@ export function Memory() {
 					<h1>记忆</h1>
 				</div>
 			</div>
-			<div className="subtabs">
+			<div className="subtabs" role="tablist" onKeyDown={tabListKeyDown}>
 				{TABS.filter(
 					([id]) =>
 						id !== "canon" ||
@@ -1098,8 +1099,10 @@ export function Memory() {
 				).map(([id, label]) => (
 					<button
 						type="button"
+						role="tab"
 						key={id}
 						aria-selected={tab === id}
+						tabIndex={tab === id ? 0 : -1}
 						onClick={() => setSearch({ tab: id })}
 					>
 						{label}

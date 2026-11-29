@@ -18,6 +18,7 @@ import {
 	CHAPTER_KIND_LABELS,
 	formatChars,
 } from "./canon-labels";
+import { tabListKeyDown } from "./menu";
 import { TLink, formatTokens, useAct, useLoad, useTitle, useToast } from "./ui";
 
 const KIND_OPTIONS = Object.entries(CHAPTER_KIND_LABELS) as [
@@ -498,11 +499,17 @@ export function CanonBook() {
 					<div className="v4err">{compilation.lastError}</div>
 				)}
 			</section>
-			<div className="canon-tabs" role="tablist" aria-label="原著视图">
+			<div
+				className="canon-tabs"
+				role="tablist"
+				aria-label="原著视图"
+				onKeyDown={tabListKeyDown}
+			>
 				<button
 					type="button"
 					role="tab"
 					aria-selected={view === "chapters"}
+					tabIndex={view === "chapters" ? 0 : -1}
 					className={view === "chapters" ? "canon-tab on" : "canon-tab"}
 					onClick={() => setView("chapters")}
 				>
@@ -512,6 +519,7 @@ export function CanonBook() {
 					type="button"
 					role="tab"
 					aria-selected={view === "entities"}
+					tabIndex={view === "entities" ? 0 : -1}
 					className={view === "entities" ? "canon-tab on" : "canon-tab"}
 					onClick={() => setView("entities")}
 				>
@@ -521,6 +529,7 @@ export function CanonBook() {
 					type="button"
 					role="tab"
 					aria-selected={view === "timeline"}
+					tabIndex={view === "timeline" ? 0 : -1}
 					className={view === "timeline" ? "canon-tab on" : "canon-tab"}
 					onClick={() => setView("timeline")}
 				>
@@ -670,11 +679,13 @@ export function CanonBook() {
 									className="canon-tabs"
 									role="tablist"
 									aria-label="章节内容"
+									onKeyDown={tabListKeyDown}
 								>
 									<button
 										type="button"
 										role="tab"
 										aria-selected={pane === "text"}
+										tabIndex={pane === "text" ? 0 : -1}
 										className={pane === "text" ? "canon-tab on" : "canon-tab"}
 										onClick={() => setPane("text")}
 									>
@@ -684,6 +695,7 @@ export function CanonBook() {
 										type="button"
 										role="tab"
 										aria-selected={pane === "results"}
+										tabIndex={pane === "results" ? 0 : -1}
 										className={
 											pane === "results" ? "canon-tab on" : "canon-tab"
 										}
