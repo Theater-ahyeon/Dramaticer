@@ -4,6 +4,7 @@ import { api } from "../api";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { ImageSettings } from "./ImageSettings";
+import { ReadingControls } from "./Reading";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, errorText } from "./ui";
 
@@ -109,6 +110,8 @@ export function GlobalSettings() {
 						setTheme(value);
 					}}
 				/>
+				<h3 className="wizard-title">阅读</h3>
+				<ReadingControls />
 			</div>
 		</section>
 	);

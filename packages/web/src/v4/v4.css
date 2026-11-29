@@ -47,6 +47,9 @@ html:root {
 	--lh-tight: 1.25;
 	--lh-ui: 1.6;
 	--lh-prose: 1.9;
+	/* ---- 正文排版：字号乘在基准上，两个变量都由阅读设置改写 ---- */
+	--prose-base: 18px;
+	--prose-scale: 1;
 
 	/* ---- 间距、圆角与动效 ---- */
 	--s-1: 4px;
@@ -1319,10 +1322,12 @@ img.cover {
 	width: 100%;
 	min-width: 0;
 	overflow-wrap: anywhere;
-	font-size: 18px;
+	font-size: calc(var(--prose-base) * var(--prose-scale));
 }
 .prose p {
-	font: 18px / var(--lh-prose) var(--f-prose);
+	font-family: var(--f-prose);
+	font-size: calc(var(--prose-base) * var(--prose-scale));
+	line-height: var(--lh-prose);
 	text-indent: 2em;
 	text-align: justify;
 	min-height: 1em;
@@ -2065,8 +2070,10 @@ img.cover {
 	.meta .num {
 		display: none;
 	}
+	html:root {
+		--prose-base: 17px;
+	}
 	.prose p {
-		font-size: 17px;
 		text-align: left;
 	}
 }
@@ -2459,6 +2466,34 @@ img.cover {
 .dial p {
 	color: var(--muted);
 	font-size: 13px;
+}
+/* 阅读设置下面的样例：字号与行距跟正文用同一套变量。 */
+.readsample {
+	margin: 12px 0 2px;
+	padding: 14px 18px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--field);
+	color: var(--ink);
+	font-family: var(--f-prose);
+	font-size: calc(var(--prose-base) * var(--prose-scale));
+	line-height: var(--lh-prose);
+}
+.readsample p {
+	margin: 0;
+	text-indent: 2em;
+	text-align: justify;
+}
+.readsample p + p {
+	margin-top: 0.55em;
+}
+@media (max-width: 760px) {
+	.readsample {
+		padding: 12px 14px;
+	}
+	.readsample p {
+		text-align: left;
+	}
 }
 /* 写作条目：整行占满，列表在说明下面。 */
 .dial.entries {
@@ -3187,9 +3222,20 @@ html[data-writing] .progress {
 
 .lib-bar {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	justify-content: flex-end;
 	gap: 8px;
 	margin-bottom: 12px;
+}
+.lib-bar .search {
+	flex: 1 1 180px;
+	max-width: 260px;
+	margin-right: auto;
+	font-size: 13px;
+}
+.lib-bar .libsort {
+	font-size: 13px;
 }
 .global-settings .wizard-title {
 	font: 500 14.5px var(--f-ui);
@@ -4371,7 +4417,7 @@ div:hover > .flr-acts,
 	margin: 0;
 	color: var(--ink);
 	font-family: var(--f-prose);
-	font-size: var(--t-md);
+	font-size: calc(var(--prose-base) * var(--prose-scale));
 	line-height: var(--lh-prose);
 }
 @media (max-width: 820px) {

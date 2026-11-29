@@ -324,7 +324,7 @@
 - NovelAI 客户端同一 provider 串行，按 `maxRequestsPerMinute`（`images.yaml` 的 provider 字段，默认 10）滑动窗口排队；429 先看 `Retry-After`，否则从 `retryBaseDelayMs` 翻倍，默认最多再试 3 次。测试注入 `sleep` / `now`，不真实等待。
 - `images import`（ComfyUI workflow）现在只在 comfyui 后端里选 provider；配置里同时有 NovelAI 后端时不会因「多个 provider」失败。
 - e2e 在 `v5-novelai-template.spec.ts`（桌面/手机：自定义模型、Medium、负面预设、固定 seed 与 V5 开关保存后回读），e2e 的 `serve.mjs` 给 images.yaml 加了一个假 NovelAI 后端；走查脚本 `.walk/walk17.spec.ts`。
-- `novelai.live.test.ts` 读仓库根 `.env` 的 `NOVELAI_API_KEY`，没有令牌时整组跳过；有令牌才真的请求官方接口出一张小图。
+- `novelai.live.test.ts` 与其它 live 用例同一口径：`DRAMATICER_LIVE=1` 才跑，开关没打开时整组跳过、不碰网络；开了开关才读仓库根 `.env` 的 `NOVELAI_API_KEY`，`.env` 不在或没这个令牌时报出缺令牌，有令牌才真的请求官方接口出一张小图。
 
 ## 插图插段与重绘（2026-11-27 起，image-v2/04）
 
@@ -336,6 +336,13 @@
 - 故事页 `Prose` 按 1-based 段落序号插 `<figure class="floor-ill">`：`0` 在第一段前，`k` 在第 k 段之后，`null` 或超出段落数排在楼层末尾；插件渲染的楼层由 `FloorImageList` 统一放在正文下方。
 - 插图菜单在 `v4/FloorImages.tsx`：重绘（换 seed）、改提示词后重绘（内联提示词与负面）、换模板、删除；failed 另加重试。助手楼层操作区（`.flr-acts`，带 `data-node-id`）加「画这一幕」，未选 workflow 或关闭生图时给提示与故事设置链接。
 - e2e `v5-image-inline.spec.ts`（桌面/手机：段落位置、三种重绘、删除不改原文、手动画这一幕）；假 ComfyUI 把正向提示词编进图片宽度，测试据此确认后端收到的就是玩家改过的文本。走查脚本 `.walk/walk18.spec.ts`。
+
+## 阅读排版与书架搜索（2026-11-29 起）
+
+- 正文字号与行距存在 `localStorage` 的 `dramaticer.reading`，模块是 `v4/reading.ts`（`parseReading` / `readingVars`），和主题一样在模块 import 时套到 `html` 的内联变量上；改排版时 `setReading` 广播 `dramaticer:reading`，全局设置与故事设置通过 `onReadingChange` 同步。
+- 样式表只认两个变量：`--prose-base`（桌面 18px，760px 以下 17px）与 `--prose-scale`（标准档为 1），正文与原著段落都写 `calc(var(--prose-base) * var(--prose-scale))`；`--lh-prose` 由行距档位改写。新加正文样式沿用这两个变量，不要写死 px。
+- 书架的搜索与排序是 `v4/library-filter.ts` 的两个纯函数；搜索不为空或排序不是「最近更新」时，书架变成平铺的书，「继续上次」的 hero 不显示。
+- 楼层操作区 `.flr-acts` 的「复制」用 `navigator.clipboard`，非安全上下文下直接把错误丢进 toast，没有降级路径。
 
 ## 界面文案（2026-11-27 起，ui-v2/06）
 

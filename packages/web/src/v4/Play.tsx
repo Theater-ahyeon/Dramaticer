@@ -29,6 +29,7 @@ import { Dock, type DockTab } from "./Dock";
 import { FloorImage, FloorImageList } from "./FloorImages";
 import { Opening } from "./Opening";
 import { usePaletteCommands } from "./Shell";
+import { copyText } from "./clipboard";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -968,6 +969,15 @@ export function Play() {
 		}
 	};
 
+	const copyFloor = async (raw: string) => {
+		try {
+			await copyText(raw);
+			toast("已复制");
+		} catch (error) {
+			toast(errorText(error));
+		}
+	};
+
 	const branchHere = async (nodeId: string, no: number | undefined) => {
 		try {
 			await api.setHead(storyId, nodeId);
@@ -1575,6 +1585,12 @@ export function Play() {
 										</button>
 										<button type="button" onClick={showContext}>
 											上下文
+										</button>
+										<button
+											type="button"
+											onClick={() => void copyFloor(node.raw)}
+										>
+											复制
 										</button>
 									</div>
 									{imageHint?.nodeId === node.id ? (
