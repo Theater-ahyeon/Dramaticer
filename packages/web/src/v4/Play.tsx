@@ -29,6 +29,7 @@ import { Dock, type DockTab } from "./Dock";
 import { FloorImage, FloorImageList } from "./FloorImages";
 import { Opening } from "./Opening";
 import { usePaletteCommands } from "./Shell";
+import { copyText } from "./clipboard";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -970,7 +971,7 @@ export function Play() {
 
 	const copyFloor = async (raw: string) => {
 		try {
-			await navigator.clipboard.writeText(raw);
+			await copyText(raw);
 			toast("已复制");
 		} catch (error) {
 			toast(errorText(error));

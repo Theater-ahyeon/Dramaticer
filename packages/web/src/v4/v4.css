@@ -2467,6 +2467,34 @@ img.cover {
 	color: var(--muted);
 	font-size: 13px;
 }
+/* 阅读设置下面的样例：字号与行距跟正文用同一套变量。 */
+.readsample {
+	margin: 12px 0 2px;
+	padding: 14px 18px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--field);
+	color: var(--ink);
+	font-family: var(--f-prose);
+	font-size: calc(var(--prose-base) * var(--prose-scale));
+	line-height: var(--lh-prose);
+}
+.readsample p {
+	margin: 0;
+	text-indent: 2em;
+	text-align: justify;
+}
+.readsample p + p {
+	margin-top: 0.55em;
+}
+@media (max-width: 760px) {
+	.readsample {
+		padding: 12px 14px;
+	}
+	.readsample p {
+		text-align: left;
+	}
+}
 /* 写作条目：整行占满，列表在说明下面。 */
 .dial.entries {
 	display: block;

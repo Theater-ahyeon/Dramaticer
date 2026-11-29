@@ -53,6 +53,11 @@ export function ReadingControls() {
 					onChange={(leading) => change({ ...reading, leading })}
 				/>
 			</div>
+			{/* 样例直接用正文的变量，选完不用翻回故事页就能看出效果。 */}
+			<div className="readsample" aria-hidden="true">
+				<p>雨停之前，他没打算开口。</p>
+				<p>“进来吧。”她侧身让开半步，檐下的光扫过门槛。</p>
+			</div>
 		</>
 	);
 }
