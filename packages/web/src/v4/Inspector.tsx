@@ -1,6 +1,6 @@
 import type { ChannelProbeResult } from "@dramaticer/protocol";
 import type { SandboxRejectionsView } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import { type RunTimelineView, buildRunTimeline } from "../chat/run-timeline";
 import { RerollStats } from "./RerollStats";
@@ -92,6 +92,12 @@ export function Inspector({
 		return () => window.removeEventListener("keydown", close);
 	}, [onClose]);
 
+	// 与助手抽屉一致：打开就把焦点放到关闭按钮，键盘能直接关掉。
+	const closeButton = useRef<HTMLButtonElement | null>(null);
+	useEffect(() => {
+		closeButton.current?.focus();
+	}, []);
+
 	return (
 		<>
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理 */}
@@ -101,6 +107,7 @@ export function Inspector({
 				<header>
 					<h2>检视器</h2>
 					<button
+						ref={closeButton}
 						type="button"
 						className="btn ghost sm"
 						aria-label="关闭检视器"
