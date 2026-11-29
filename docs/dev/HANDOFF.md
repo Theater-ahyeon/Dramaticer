@@ -3,11 +3,9 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-11-28（全站截图评审修复与 GitHub 同步收口）。完成桌面/暗色/手机端 30 张整站截图采集与两轮独立评审，汇总修复并跑通全量门禁与 E2E：
-  - **故事页与停靠栏**：`Play.tsx` 动态同步 `#sheet` 高度至 `--cmp-h`、写入态挂载 `data-writing`、精简 `.sandbox-notice` 并支持放行全部拦截域名、补空楼层提示、推进菜单步进提示与勾选态、`⋯` 菜单按「写法与开关」「场景跳转」分组；`Dock.tsx` 补全 `--ctx-*` 深色与亮色语义色板及上下文总量显示（遵守一级界面不出现 `token` 规则）。
-  - **外壳、助手与暗色一致性**：`Shell.tsx` 将主题点替换为太阳/月亮 SVG 图标，移动端底栏新增「⋯」工具抽屉（外观/助手/检视器）；`AssistantDrawer.tsx` 新增遮罩层、右上关闭按钮与空状态「新建一个会话」入口；`v4.css`/`panels.css` 修复 `.progress` 与 `.total` 粘滞/贯穿问题及移动端芯片条横向滚动。
-  - **工具与子页面**：`Memory.tsx` 清洗百科首段 `{{//...}}` 与外层标签展示；`CanonBook.tsx` 将删除原著按钮收进顶栏、补全拆分条件与抽取前置说明；`Prefs.tsx`/`AdvancedSettings.tsx`/`ImageSettings.tsx`/`Library.tsx`/`ChannelWizard.tsx`/`NewStoryDialog.tsx`/`Direction.tsx`/`ui.tsx` 统一 `.btn` 按钮层次、开关禁用态、生图文件先选后导入流程与毫秒分钟换算提示。
-- 验证：`pnpm check`（1001 files lint + invariants + typecheck + 2582 unit passed）与 `pnpm e2e` 全绿通过。
+- 2026-11-29（阅读排版、书架检索与楼层复制）：新增阅读设置（正文字号三档、行距三档，存 `localStorage` 的 `dramaticer.reading`，改写 `--prose-scale` 与 `--lh-prose`，正文与原著共用），放在 `GlobalSettings` 与 `Prefs` 的「外观」分区；`Library` 新增标题搜索与「最近更新 / 标题 / 楼数」排序，搜索或非默认排序时不显示 hero；`Play` 楼层操作区新增「复制」。细节写进 `NOTES.md` 的「阅读排版与书架搜索」一节。
+- 验证：`tsc -b`、web 的 `tsc --noEmit`、`biome check packages/web`、`check-invariants.mjs`、`vite build`、web 单测（258 个里只有 `api-client` 的中止语义用例照旧失败）通过；本机跑不了 e2e。
+- 上一次 2026-11-28（全站截图评审修复与 GitHub 同步收口）：桌面/暗色/手机端 30 张截图评审汇总修复，覆盖 `Play`/`Dock`/`Shell`/`AssistantDrawer`/`Memory`/`CanonBook`/`Prefs` 等 14 个组件与 CSS 深色令牌；当时的 `pnpm check` 与 `pnpm e2e` 全绿。
 
 ## 下一步
 1. 没有待做的开发工单。`.scratch/refactor/issues/07-eval-package.md` 按人类指示（`2026-11-19`「暂时不用评测」）继续延后。

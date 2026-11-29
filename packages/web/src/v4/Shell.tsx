@@ -25,6 +25,7 @@ import {
 	travel,
 } from "./stage";
 import { TLink, ToastProvider } from "./ui";
+import "./reading";
 import "./v4.css";
 
 const LAST_STORY_KEY = "dramaticer.lastStory";

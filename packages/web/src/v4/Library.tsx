@@ -3,6 +3,12 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog } from "./NewStoryDialog";
+import {
+	LIBRARY_SORTS,
+	type LibrarySort,
+	filterStories,
+	sortStories,
+} from "./library-filter";
 import { Cover, Num, TLink, sp, useLoad } from "./ui";
 
 interface Overview {
@@ -29,6 +35,8 @@ export function Library() {
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
 	const [creating, setCreating] = useState(false);
+	const [query, setQuery] = useState("");
+	const [sort, setSort] = useState<LibrarySort>("recent");
 	const [overviews, setOverviews] = useState<ReadonlyMap<string, Overview>>(
 		new Map(),
 	);
@@ -65,12 +73,14 @@ export function Library() {
 		return <p className="v4empty">正在读取书架…</p>;
 	}
 
-	const sorted = [...stories.data].sort((left, right) => {
-		const a = overviews.get(left.id)?.updatedAt ?? left.createdAt;
-		const b = overviews.get(right.id)?.updatedAt ?? right.createdAt;
-		return a < b ? 1 : a > b ? -1 : 0;
-	});
-	const [latest, ...rest] = sorted;
+	const sorted = sortStories(stories.data, sort, (story) => ({
+		updatedAt: overviews.get(story.id)?.updatedAt ?? null,
+		floors: overviews.get(story.id)?.floors ?? 0,
+	}));
+	// 搜索或改排序时书架变成一套平铺的书，不再拿一本当主推。
+	const browsing = query.trim() !== "" || sort !== "recent";
+	const latest = browsing ? undefined : sorted[0];
+	const rest = browsing ? filterStories(sorted, query) : sorted.slice(1);
 	const link = (story: StoryView) =>
 		`/stories/${encodeURIComponent(story.id)}/play`;
 	const latestOverview =
@@ -79,6 +89,26 @@ export function Library() {
 	return (
 		<section data-view="library">
 			<div className="lib-bar">
+				<input
+					className="search"
+					type="search"
+					value={query}
+					placeholder="搜索标题"
+					aria-label="搜索故事"
+					onChange={(event) => setQuery(event.target.value)}
+				/>
+				<select
+					className="libsort"
+					aria-label="排序"
+					value={sort}
+					onChange={(event) => setSort(event.target.value as LibrarySort)}
+				>
+					{LIBRARY_SORTS.map((option) => (
+						<option key={option.v} value={option.v}>
+							{option.label}
+						</option>
+					))}
+				</select>
 				<TLink className="btn" to="/canon">
 					原著
 				</TLink>
@@ -155,6 +185,7 @@ export function Library() {
 					</div>
 				</div>
 			)}
+			{browsing && rest.length === 0 ? <p className="v4empty">无匹配</p> : null}
 			<div className="shelf">
 				{rest.map((story, index) => {
 					const overview = overviews.get(story.id);

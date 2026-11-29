@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { ReadingControls } from "./Reading";
 import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
@@ -316,6 +317,7 @@ export function Prefs() {
 							}}
 						/>
 					</div>
+					<ReadingControls />
 					{DIALS.map((dial) => (
 						<div className="dial" key={dial.id}>
 							<div>

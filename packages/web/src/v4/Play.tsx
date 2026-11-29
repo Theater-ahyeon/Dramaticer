@@ -968,6 +968,15 @@ export function Play() {
 		}
 	};
 
+	const copyFloor = async (raw: string) => {
+		try {
+			await navigator.clipboard.writeText(raw);
+			toast("已复制");
+		} catch (error) {
+			toast(errorText(error));
+		}
+	};
+
 	const branchHere = async (nodeId: string, no: number | undefined) => {
 		try {
 			await api.setHead(storyId, nodeId);
@@ -1575,6 +1584,12 @@ export function Play() {
 										</button>
 										<button type="button" onClick={showContext}>
 											上下文
+										</button>
+										<button
+											type="button"
+											onClick={() => void copyFloor(node.raw)}
+										>
+											复制
 										</button>
 									</div>
 									{imageHint?.nodeId === node.id ? (

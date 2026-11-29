@@ -529,3 +529,5 @@
 - 2026-11-28 真卡导入与 UI/沙箱渲染修复：修复空内容审计校验、分隔线实体名、128 MB 原子建卡导入（实卡 150/150 通过）；修复 st-renderer 内部块过滤/围栏拆包/ESM 脚本隔离与 floor-sandbox DOMContentLoaded 激活；补齐开新场缺失 sceneCard 自动修复及桌面/移动端界面、Dock 图例、菜单与子页面细节打磨
 - 2026-11-28 交互完善与暗色/移动端修复：新增迁移 v86 与 DELETE /api/stories/:id 软移出、故事页内联重命名/移动端助手入口/沙箱内联域名放行（并修正 prefs/lore 路由前缀）；修复暗色模式 srcdoc iframe 白底问题、移动端菜单左侧裁切、助手搜索换行、开场按钮与锁定胶囊及楼层操作可见性；pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
+
+- 2026-11-29 阅读排版与书架检索：新增阅读设置（正文字号三档、行距三档，存本地并改写 `--prose-scale` / `--lh-prose`，正文与原著共用）放进全局设置与故事设置的「外观」；书架新增标题搜索与「最近更新 / 标题 / 楼数」排序；楼层操作区新增「复制」；新增 `reading.test.ts`、`library-filter.test.ts`，typecheck、biome、invariants 与 web 单测通过（`api-client` 的中止语义用例在本机 node 20 上照旧失败）
