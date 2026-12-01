@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { DirectionPanel } from "./Direction";
+import { tabListKeyDown } from "./menu";
 import {
 	Editable,
 	Seg,
@@ -166,7 +167,7 @@ export function Dock({
 
 	return (
 		<aside className="dock" id="dock">
-			<div className="tabs" role="tablist">
+			<div className="tabs" role="tablist" onKeyDown={tabListKeyDown}>
 				{(
 					[
 						["dir", "导演"],
@@ -179,6 +180,7 @@ export function Dock({
 						role="tab"
 						key={id}
 						aria-selected={tab === id}
+						tabIndex={tab === id ? 0 : -1}
 						onClick={() => onTab(id)}
 					>
 						{label}

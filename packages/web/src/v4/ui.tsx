@@ -1,5 +1,6 @@
 import {
 	type ReactNode,
+	type RefObject,
 	createContext,
 	useCallback,
 	useContext,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import { Link, type LinkProps, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { FOCUSABLE } from "./menu";
 import { reducedMotion, travel } from "./stage";
 
 /** 故事级接口的路径前缀。 */
@@ -19,6 +21,60 @@ export function sp(storyId: string, rest = ""): string {
 export function errorText(error: unknown): string {
 	if (error instanceof Error) return error.message;
 	return String(error);
+}
+
+/** 浏览器标签页的标题：当前页面在前，站点名在后。 */
+export function useTitle(part: string): void {
+	useEffect(() => {
+		document.title = part === "" ? "Dramaticer" : `${part} · Dramaticer`;
+	}, [part]);
+}
+
+/** 记下现在焦点在哪，返回一个把焦点还回去的函数。 */
+export function rememberFocus(): () => void {
+	const before = document.activeElement;
+	return () => {
+		if (before instanceof HTMLElement && document.contains(before)) {
+			before.focus();
+		}
+	};
+}
+
+/** 弹窗打开后把焦点放到 `initial`（没给就放第一个能聚焦的项），关掉时还给原来的元素。 */
+export function useDialogFocus(
+	container: RefObject<HTMLElement | null>,
+	initial: RefObject<HTMLElement | null>,
+): void {
+	useEffect(() => {
+		const back = rememberFocus();
+		(
+			initial.current ??
+			container.current?.querySelector<HTMLElement>(FOCUSABLE) ??
+			null
+		)?.focus();
+		return back;
+	}, [container, initial]);
+}
+
+/**
+ * 浮层：打开之前先调用返回的 `capture`，关掉之后焦点回到当时的那一项。
+ * 导航导致的卸载不算，`document.contains` 会把已经不存在的元素跳过。
+ */
+export function useFocusReturn(open: boolean): () => void {
+	const before = useRef<HTMLElement | null>(null);
+	const capture = useCallback(() => {
+		before.current =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+	}, []);
+	useEffect(() => {
+		if (open) return;
+		const target = before.current;
+		before.current = null;
+		if (target !== null && document.contains(target)) target.focus();
+	}, [open]);
+	return capture;
 }
 
 /** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据。 */
@@ -230,8 +286,15 @@ export function Editable({
 				if (text !== value.trim()) onCommit(text);
 			}}
 			onKeyDown={(event) => {
+				if (event.nativeEvent.isComposing) return;
 				if (event.key === "Enter" && !event.shiftKey) {
 					event.preventDefault();
+					event.currentTarget.blur();
+				}
+				// Esc 放弃这次修改：先放回原值再失焦，onBlur 比较下来没变就不提交。
+				if (event.key === "Escape") {
+					event.preventDefault();
+					event.currentTarget.textContent = value;
 					event.currentTarget.blur();
 				}
 			}}
@@ -245,10 +308,13 @@ export function Cover({
 	storyId,
 	title,
 	style,
+	eager,
 }: {
 	readonly storyId: string;
 	readonly title: string;
 	readonly style?: React.CSSProperties;
+	/** 首屏上就看得见的那一张（书架的「继续上次」）不必延迟。 */
+	readonly eager?: boolean;
 }) {
 	return (
 		<img
@@ -257,6 +323,8 @@ export function Cover({
 			alt={`${title}的卡面图`}
 			width={240}
 			height={360}
+			loading={eager === true ? "eager" : "lazy"}
+			decoding="async"
 			// 同一个故事的卡面图在页面之间共用一个转场名，换页时图会飞到新位置。
 			style={{ viewTransitionName: coverName(storyId), ...style }}
 		/>

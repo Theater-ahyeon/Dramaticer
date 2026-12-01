@@ -529,3 +529,11 @@
 - 2026-11-28 真卡导入与 UI/沙箱渲染修复：修复空内容审计校验、分隔线实体名、128 MB 原子建卡导入（实卡 150/150 通过）；修复 st-renderer 内部块过滤/围栏拆包/ESM 脚本隔离与 floor-sandbox DOMContentLoaded 激活；补齐开新场缺失 sceneCard 自动修复及桌面/移动端界面、Dock 图例、菜单与子页面细节打磨
 - 2026-11-28 交互完善与暗色/移动端修复：新增迁移 v86 与 DELETE /api/stories/:id 软移出、故事页内联重命名/移动端助手入口/沙箱内联域名放行（并修正 prefs/lore 路由前缀）；修复暗色模式 srcdoc iframe 白底问题、移动端菜单左侧裁切、助手搜索换行、开场按钮与锁定胶囊及楼层操作可见性；pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
+- 2026-11-29 交互细节（PR #8）：新增 `v4/ui.tsx` 的 `useTitle`，十个页面各自写浏览器标题（故事页用故事标题、原著内页用书名）；命令面板的列表补 listbox 与 `aria-activedescendant`、方向键把选中项滚进视野、空列表不再把选中项算成 -1；`Editable` 补 Esc 放弃修改，与记事页的行内编辑一致；`Cover` 默认 `loading="lazy"`，首屏三张传 `eager`。typecheck、biome、invariants、web 单测与构建通过
+- 2026-11-29 菜单与标签栏的键盘操作（PR #8）：新增 `v4/menu.ts`，菜单展开就把焦点放到第一项，上下键在项间走（到头绕回，Home/End 到两头），Esc 关掉菜单并把焦点交回触发按钮；接在工具菜单、故事菜单、插图菜单上。停靠栏导演/记忆/上下文三个标签支持左右键切换，未选中的标签不再占 Tab 位置。`test/menu.test.ts` 覆盖走位函数
+- 2026-11-29 输入法组字时的回车（PR #8）：命令面板、助手输入框、剧情走向的「想看到的事」三处在组字中也把回车当成提交，中文选词会误触发（命令面板还会直接跳页）。统一加上 `isComposing` 判断，与故事页输入框、`Editable`、记事页行内编辑一致
+- 2026-11-29 标签栏的方向键统一（PR #8）：新增 `tabListKeyDown`，停靠栏（改为调用它）、助手抽屉的「对话 / 待确认」、原著页的视图与「原文 / 抽取结果」、记事页分页都支持左右键走位并切换；未选中的标签 `tabIndex=-1`，不再逐个占 Tab。记事页 `.subtabs` 补上 `role="tablist"` 与 `role="tab"`（之前只有 `aria-selected`，没有角色）
+- 2026-11-29 手机上打开浮层时锁住背景滚动（PR #8）：助手抽屉、检视器、命令面板、故事页的底部停靠栏在 760px 以下铺满屏幕，原来背景还能跟着滑。在 `@media (max-width: 760px)` 里用 `body:has(...)` 把 `overflow-y` 置为 `hidden`，不靠 JS 状态
+- 2026-11-29 检视器打开时焦点落在关闭按钮（PR #8）：与助手抽屉保持一致，键盘打开后直接能按回车关掉，不用先 Tab 一圈
+- 2026-11-29 关掉浮层后焦点回到原处（PR #8）：`v4/ui.tsx` 新增 `rememberFocus` 与 `useFocusReturn`，命令面板、助手抽屉、检视器、新建故事弹窗关掉后焦点回到打开它的那一项，元素已经不在了（换页、换故事）就跳过；`v4/menu.ts` 新增 `trapTab` 与 `tabTarget`，新建故事弹窗、命令面板、图片放大里 Tab 只在容器内绕圈，不再跑到背后的页面；图片放大打开就把焦点放到关闭按钮，Esc 改挂在 `window` 上（焦点还在图片上时原来收不到），关掉后回到那张图
+- 2026-11-29 推进菜单与重写原因的键盘操作（PR #8）：故事页的 `▾` 推进菜单接上 `focusFirstMenuItem` 与 `menuKeyDown`，展开聚焦首项、上下键走位、Esc 收起并把焦点交回按钮；重写原因面板展开聚焦第一个芯片，Esc 收起并回到「重写」；「写法与本轮设置」与重写原因面板也随点别处收起；全局 Esc 的监听只收起当前开着的那几层

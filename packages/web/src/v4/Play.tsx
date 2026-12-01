@@ -29,6 +29,7 @@ import { Dock, type DockTab } from "./Dock";
 import { FloorImage, FloorImageList } from "./FloorImages";
 import { Opening } from "./Opening";
 import { usePaletteCommands } from "./Shell";
+import { focusFirstMenuItem, menuKeyDown } from "./menu";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -47,6 +48,7 @@ import {
 	formatTokens,
 	sp,
 	useLoad,
+	useTitle,
 	useToast,
 } from "./ui";
 
@@ -372,6 +374,7 @@ export function Play() {
 	const toast = useToast();
 	const shell = useShellActions();
 	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
+	useTitle(story.data?.title ?? "故事");
 	// 先读最近 60 楼；往上翻时一次多读 60 楼。
 	const [limit, setLimit] = useState(PAGE);
 	const olderRef = useRef(false);
@@ -420,6 +423,15 @@ export function Play() {
 	});
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [headMenu, setHeadMenu] = useState(false);
+	const headMenuButton = useRef<HTMLButtonElement | null>(null);
+	const headMenuList = useRef<HTMLDivElement | null>(null);
+	const closeHeadMenu = useCallback(() => {
+		setHeadMenu(false);
+		headMenuButton.current?.focus();
+	}, []);
+	useEffect(() => {
+		if (headMenu) focusFirstMenuItem(headMenuList.current);
+	}, [headMenu]);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
@@ -429,6 +441,31 @@ export function Play() {
 	const [allowingDomain, setAllowingDomain] = useState<string | null>(null);
 	const [jumpTo, setJumpTo] = useState("");
 	const [pushMenu, setPushMenu] = useState(false);
+	const pushMenuButton = useRef<HTMLButtonElement | null>(null);
+	const pushMenuList = useRef<HTMLDivElement | null>(null);
+	const moreButton = useRef<HTMLButtonElement | null>(null);
+	const rewriteButton = useRef<HTMLButtonElement | null>(null);
+	const whyPanel = useRef<HTMLDivElement | null>(null);
+	const closePushMenu = useCallback(() => {
+		setPushMenu(false);
+		pushMenuButton.current?.focus();
+	}, []);
+	const closeMore = useCallback(() => {
+		setMoreOpen(false);
+		moreButton.current?.focus();
+	}, []);
+	const closeWhy = useCallback(() => {
+		setWhyOpen(false);
+		rewriteButton.current?.focus();
+	}, []);
+	useEffect(() => {
+		if (pushMenu) focusFirstMenuItem(pushMenuList.current);
+	}, [pushMenu]);
+	// 重写原因是一排选项，展开就把焦点放到第一个，键盘不用再 Tab 一段。
+	useEffect(() => {
+		if (!whyOpen) return;
+		whyPanel.current?.querySelector<HTMLElement>("button")?.focus();
+	}, [whyOpen]);
 	const [fromHere, setFromHere] = useState("");
 	const [fix, setFix] = useState<{
 		readonly nodeId: string;
@@ -504,12 +541,13 @@ export function Play() {
 	}, [headMenu]);
 
 	useEffect(() => {
-		if (!pushMenu && !headMenu && !moreOpen) return;
+		if (!pushMenu && !headMenu && !moreOpen && !whyOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape") return;
-			setPushMenu(false);
-			setHeadMenu(false);
-			setMoreOpen(false);
+			if (pushMenu) closePushMenu();
+			if (headMenu) closeHeadMenu();
+			if (moreOpen) closeMore();
+			if (whyOpen) closeWhy();
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target as HTMLElement | null;
@@ -520,6 +558,21 @@ export function Play() {
 			if (headMenu && target.closest(".headmenu") === null) {
 				setHeadMenu(false);
 			}
+			// 重写原因与「写法与本轮设置」也随点别处收起，点它们自己的开关除外。
+			if (
+				whyOpen &&
+				target.closest(".why") === null &&
+				target.closest(".flr-acts") === null
+			) {
+				setWhyOpen(false);
+			}
+			if (
+				moreOpen &&
+				target.closest(".meta") === null &&
+				target.closest(".cmp-more-btn") === null
+			) {
+				setMoreOpen(false);
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("pointerdown", onPointerDown);
@@ -527,7 +580,16 @@ export function Play() {
 			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("pointerdown", onPointerDown);
 		};
-	}, [pushMenu, headMenu, moreOpen]);
+	}, [
+		closeHeadMenu,
+		closeMore,
+		closePushMenu,
+		closeWhy,
+		headMenu,
+		moreOpen,
+		pushMenu,
+		whyOpen,
+	]);
 
 	useEffect(
 		() => () => {
@@ -1204,7 +1266,7 @@ export function Play() {
 				>
 					<div className="sheet-head">
 						<div className="ttl">
-							<Cover storyId={storyId} title={title} />
+							<Cover storyId={storyId} title={title} eager />
 							<h1>{title}</h1>
 						</div>
 						<div className="sheet-tools">
@@ -1236,6 +1298,7 @@ export function Play() {
 							<div className="headmenu">
 								<button
 									type="button"
+									ref={headMenuButton}
 									className="btn ghost sm"
 									aria-label="故事菜单"
 									aria-haspopup="menu"
@@ -1245,7 +1308,13 @@ export function Play() {
 									⋯
 								</button>
 								{headMenu ? (
-									<div className="pushmenu" role="menu" aria-label="故事菜单">
+									<div
+										ref={headMenuList}
+										className="pushmenu"
+										role="menu"
+										aria-label="故事菜单"
+										onKeyDown={(event) => menuKeyDown(event, closeHeadMenu)}
+									>
 										<button
 											type="button"
 											role="menuitem"
@@ -1543,6 +1612,7 @@ export function Play() {
 										{node.id === lastId ? (
 											<button
 												type="button"
+												ref={rewriteButton}
 												disabled={busy}
 												aria-expanded={whyOpen}
 												onClick={() => setWhyOpen((value) => !value)}
@@ -1588,7 +1658,7 @@ export function Play() {
 										</output>
 									) : null}
 									{node.id === lastId && whyOpen ? (
-										<div className="why">
+										<div className="why" ref={whyPanel}>
 											<span>重写原因（可选）</span>
 											<button
 												type="button"
@@ -1849,6 +1919,7 @@ export function Play() {
 						<div className="say">
 							<button
 								type="button"
+								ref={moreButton}
 								className="btn ghost cmp-more-btn"
 								aria-label="写法与本轮设置"
 								aria-expanded={moreOpen}
@@ -1906,6 +1977,7 @@ export function Play() {
 									</button>
 									<button
 										type="button"
+										ref={pushMenuButton}
 										className="btn gold caret"
 										aria-label="选择推进多少"
 										aria-haspopup="menu"
@@ -1915,7 +1987,13 @@ export function Play() {
 										▾
 									</button>
 									{pushMenu ? (
-										<div className="pushmenu" role="menu" aria-label="推进">
+										<div
+											ref={pushMenuList}
+											className="pushmenu"
+											role="menu"
+											aria-label="推进"
+											onKeyDown={(event) => menuKeyDown(event, closePushMenu)}
+										>
 											{directions.length === 0 ? null : (
 												<>
 													<small className="menuhead">往哪走</small>
@@ -1926,7 +2004,7 @@ export function Play() {
 															key={direction.id}
 															data-direction={direction.id}
 															onClick={() => {
-																setPushMenu(false);
+																closePushMenu();
 																send(pushDirectionText(direction.text), step);
 															}}
 														>
@@ -1947,7 +2025,7 @@ export function Play() {
 														role="menuitem"
 														data-canon-advance="1"
 														onClick={() => {
-															setPushMenu(false);
+															closePushMenu();
 															void advanceCanon(1);
 														}}
 													>
@@ -1960,7 +2038,7 @@ export function Play() {
 															key={count}
 															data-canon-advance={count}
 															onClick={() => {
-																setPushMenu(false);
+																closePushMenu();
 																void advanceCanon(count);
 															}}
 														>
@@ -1978,7 +2056,7 @@ export function Play() {
 													aria-current={step === value ? "true" : undefined}
 													onClick={() => {
 														setStep(value);
-														setPushMenu(false);
+														closePushMenu();
 														send(PUSH_TURN_TEXT, value);
 													}}
 												>

@@ -4,9 +4,11 @@ import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { Mark } from "./Backdrop";
 import { stage, travel } from "./stage";
+import { useTitle } from "./ui";
 
 /** 登录页：整片夜海做背景，中间一张玻璃卡。 */
 export function Login() {
+	useTitle("登录");
 	const navigate = useNavigate();
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState<unknown>(null);

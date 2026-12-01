@@ -3,6 +3,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -14,6 +15,7 @@ import {
 } from "../assistant/AssistantDrawer";
 import { Mark } from "./Backdrop";
 import { Inspector } from "./Inspector";
+import { focusFirstMenuItem, menuKeyDown, trapTab } from "./menu";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
 import {
 	type Theme,
@@ -24,7 +26,7 @@ import {
 	storedTheme,
 	travel,
 } from "./stage";
-import { TLink, ToastProvider } from "./ui";
+import { TLink, ToastProvider, useFocusReturn } from "./ui";
 import "./v4.css";
 
 const LAST_STORY_KEY = "dramaticer.lastStory";
@@ -149,21 +151,36 @@ export function Shell() {
 	const [palette, setPalette] = useState(false);
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState(0);
+	const paletteList = useRef<HTMLUListElement | null>(null);
+	const backFromPalette = useFocusReturn(palette);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [toolsOpen, setToolsOpen] = useState(false);
+	const toolsButton = useRef<HTMLButtonElement | null>(null);
+	const toolsMenu = useRef<HTMLDivElement | null>(null);
+	const closeTools = useCallback(() => {
+		setToolsOpen(false);
+		toolsButton.current?.focus();
+	}, []);
+	useEffect(() => {
+		if (toolsOpen) focusFirstMenuItem(toolsMenu.current);
+	}, [toolsOpen]);
 	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
 		EMPTY_ASSISTANT_SUMMARY,
 	);
+	const backFromAssistant = useFocusReturn(assistantOpen);
+	const backFromInspector = useFocusReturn(inspectorOpen);
 	const openAssistant = useCallback(() => {
+		if (!assistantOpen) backFromAssistant();
 		setInspectorOpen(false);
 		setAssistantOpen(true);
-	}, []);
+	}, [assistantOpen, backFromAssistant]);
 	const openInspector = useCallback(() => {
+		if (!inspectorOpen) backFromInspector();
 		setAssistantOpen(false);
 		setInspectorOpen(true);
-	}, []);
+	}, [inspectorOpen, backFromInspector]);
 	const closeAssistant = useCallback(() => setAssistantOpen(false), []);
 	const closeInspector = useCallback(() => setInspectorOpen(false), []);
 	const actions = useMemo<ShellActions>(
@@ -281,14 +298,14 @@ export function Shell() {
 			// 助手 Ctrl+Shift+A，检视器 Ctrl+.；都是开合切换。
 			if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "a") {
 				event.preventDefault();
-				setInspectorOpen(false);
-				setAssistantOpen((value) => !value);
+				if (assistantOpen) closeAssistant();
+				else openAssistant();
 				return;
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key === ".") {
 				event.preventDefault();
-				setAssistantOpen(false);
-				setInspectorOpen((value) => !value);
+				if (inspectorOpen) closeInspector();
+				else openInspector();
 				return;
 			}
 			if (event.key === "Escape") {
@@ -297,14 +314,34 @@ export function Shell() {
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
-				setPalette((value) => !value);
-				setQuery("");
-				setSelected(0);
+				if (palette) setPalette(false);
+				else {
+					backFromPalette();
+					setPalette(true);
+					setQuery("");
+					setSelected(0);
+				}
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	}, [
+		assistantOpen,
+		backFromPalette,
+		closeAssistant,
+		closeInspector,
+		inspectorOpen,
+		openAssistant,
+		openInspector,
+		palette,
+	]);
+
+	// 结果多到要滚动时，方向键选中的那一项要跟着滚进来，否则光标在看不见的地方走。
+	useEffect(() => {
+		if (!palette) return;
+		const item = paletteList.current?.children[selected];
+		if (item instanceof HTMLElement) item.scrollIntoView({ block: "nearest" });
+	}, [palette, selected]);
 
 	const run = (index: number) => {
 		const command = commands[index];
@@ -359,6 +396,7 @@ export function Shell() {
 						<span className="sp" />
 						<button
 							type="button"
+							ref={toolsButton}
 							className="btn ghost toolsbtn"
 							aria-label="工具"
 							aria-haspopup="menu"
@@ -410,6 +448,7 @@ export function Shell() {
 							className="btn ghost kbdbtn"
 							aria-label="打开命令面板"
 							onClick={() => {
+								if (!palette) backFromPalette();
 								setPalette(true);
 								setQuery("");
 								setSelected(0);
@@ -419,7 +458,13 @@ export function Shell() {
 						</button>
 					</nav>
 					{toolsOpen ? (
-						<div className="toolmenu" role="menu" aria-label="工具">
+						<div
+							ref={toolsMenu}
+							className="toolmenu"
+							role="menu"
+							aria-label="工具"
+							onKeyDown={(event) => menuKeyDown(event, closeTools)}
+						>
 							<button
 								type="button"
 								role="menuitem"
@@ -436,7 +481,7 @@ export function Shell() {
 								role="menuitem"
 								disabled={storyId === null}
 								onClick={() => {
-									setToolsOpen(false);
+									closeTools();
 									openAssistant();
 								}}
 							>
@@ -446,7 +491,7 @@ export function Shell() {
 								type="button"
 								role="menuitem"
 								onClick={() => {
-									setToolsOpen(false);
+									closeTools();
 									openInspector();
 								}}
 							>
@@ -516,23 +561,37 @@ export function Shell() {
 						}}
 					>
 						{/* biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口 */}
-						<div className="pal" role="dialog" aria-label="命令面板">
+						<div
+							role="dialog"
+							aria-modal="true"
+							className="pal"
+							aria-label="命令面板"
+							onKeyDown={trapTab}
+						>
 							<input
 								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
 								autoFocus
 								placeholder="搜索页面或动作"
 								autoComplete="off"
+								role="combobox"
+								aria-expanded="true"
+								aria-controls="pal-list"
+								aria-activedescendant={
+									commands.length === 0 ? undefined : `pal-${selected}`
+								}
 								value={query}
 								onChange={(event) => {
 									setQuery(event.target.value);
 									setSelected(0);
 								}}
 								onKeyDown={(event) => {
+									// 中文输入法选词也是回车，组字中不当作执行。
+									if (event.nativeEvent.isComposing) return;
 									if (event.key === "Escape") setPalette(false);
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
 										setSelected((value) =>
-											Math.min(value + 1, commands.length - 1),
+											Math.max(0, Math.min(value + 1, commands.length - 1)),
 										);
 									}
 									if (event.key === "ArrowUp") {
@@ -545,12 +604,21 @@ export function Shell() {
 									}
 								}}
 							/>
-							<ul>
+							{/* biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，列表本身不收焦点 */}
+							<ul
+								id="pal-list"
+								ref={paletteList}
+								// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 搜索式命令列表，不是表单里的下拉
+								// biome-ignore lint/a11y/useSemanticElements: 同上
+								role="listbox"
+								aria-label="命令"
+							>
 								{commands.map((command, index) => (
 									// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
 									// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
 									<li
 										key={command.label}
+										id={`pal-${index}`}
 										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
 										// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
 										role="option"

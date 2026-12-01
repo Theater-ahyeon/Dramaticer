@@ -1,8 +1,9 @@
 import type { ImageWorkflowRecord } from "@dramaticer/core";
 import type { NodeImage } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";
+import { focusFirstMenuItem, menuKeyDown } from "./menu";
 import { errorText } from "./ui";
 
 type Panel = "none" | "edit" | "switch";
@@ -18,6 +19,11 @@ export function FloorImage({
 	readonly onChanged: () => void;
 }) {
 	const [menuOpen, setMenuOpen] = useState(false);
+	const menuButton = useRef<HTMLButtonElement | null>(null);
+	const menuList = useRef<HTMLDivElement | null>(null);
+	useEffect(() => {
+		if (menuOpen) focusFirstMenuItem(menuList.current);
+	}, [menuOpen]);
 	const [panel, setPanel] = useState<Panel>("none");
 	const [prompt, setPrompt] = useState(image.prompt ?? "");
 	const [negative, setNegative] = useState(image.negativePrompt ?? "");
@@ -247,6 +253,7 @@ export function FloorImage({
 					<figcaption>{label}</figcaption>
 					<button
 						type="button"
+						ref={menuButton}
 						className="floor-ill-more"
 						aria-label={`插图操作：${label}`}
 						aria-haspopup="menu"
@@ -276,9 +283,16 @@ export function FloorImage({
 				</button>
 				{menuOpen ? (
 					<div
+						ref={menuList}
 						className="floor-ill-menu"
 						role="menu"
 						aria-label={`插图菜单：${label}`}
+						onKeyDown={(event) =>
+							menuKeyDown(event, () => {
+								setMenuOpen(false);
+								menuButton.current?.focus();
+							})
+						}
 					>
 						{menuActions}
 					</div>

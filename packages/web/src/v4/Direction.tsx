@@ -9,7 +9,7 @@ import { useCallback, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
-import { Editable, Seg, Tog, useAct, useLoad, useToast } from "./ui";
+import { Editable, Seg, Tog, useAct, useLoad, useTitle, useToast } from "./ui";
 
 const OPERATIONS: readonly {
 	op: BlueprintSuggestionOperation;
@@ -265,7 +265,12 @@ export function DirectionPanel({
 								placeholder="写下一件想看到的事"
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
-									if (event.key !== "Enter" || draft.trim() === "") return;
+									if (
+										event.key !== "Enter" ||
+										event.nativeEvent.isComposing ||
+										draft.trim() === ""
+									)
+										return;
 									run({ op: "add-want", text: draft.trim() });
 									setDraft("");
 								}}
@@ -307,6 +312,7 @@ export function DirectionPanel({
 
 /** 剧情走向页：两栏加 AI 建议与修改历史。 */
 export function DirectionPage() {
+	useTitle("剧情走向");
 	const { storyId = "" } = useParams();
 	const act = useAct();
 	const toast = useToast();

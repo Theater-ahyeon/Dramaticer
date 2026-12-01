@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { BOOK_STATUS_LABELS, formatChars } from "./canon-labels";
-import { TLink, errorText, useLoad, useToast } from "./ui";
+import { TLink, errorText, useLoad, useTitle, useToast } from "./ui";
 
 const MAX_FILE_BYTES = 32 * 1024 * 1024;
 const MAX_PACKAGE_BYTES = 64 * 1024 * 1024;
@@ -19,6 +19,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 
 /** 原著书架：上传 txt，导入后立刻进入分章预览。 */
 export function CanonLibrary() {
+	useTitle("原著");
 	const books = useLoad(() => api.listCanonBooks(), []);
 	const navigate = useNavigate();
 	const toast = useToast();

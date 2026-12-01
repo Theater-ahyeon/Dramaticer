@@ -6,7 +6,8 @@ import type {
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { Seg, errorText } from "./ui";
+import { trapTab } from "./menu";
+import { Seg, errorText, useDialogFocus } from "./ui";
 
 type Mode = "card" | "blank" | "canon";
 type Identity = "canon" | "custom";
@@ -68,6 +69,9 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 	const [dragging, setDragging] = useState(false);
 	const cardInput = useRef<HTMLInputElement>(null);
 	const worldInput = useRef<HTMLInputElement>(null);
+	const dialog = useRef<HTMLDivElement | null>(null);
+	const titleInput = useRef<HTMLInputElement | null>(null);
+	useDialogFocus(dialog, titleInput);
 
 	const [canonBooks, setCanonBooks] = useState<
 		readonly CanonBookOption[] | null
@@ -287,8 +291,10 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 			{/* biome-ignore lint/a11y/useSemanticElements: 弹窗随状态挂载，不用 dialog 元素的开合接口 */}
 			<div
 				role="dialog"
+				ref={dialog}
 				aria-modal="true"
 				aria-label="新建故事"
+				onKeyDown={trapTab}
 				style={{ display: "contents" }}
 			>
 				<form
@@ -556,6 +562,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 					<label className="field">
 						<span>标题</span>
 						<input
+							ref={titleInput}
 							value={title}
 							placeholder={
 								mode === "card"
