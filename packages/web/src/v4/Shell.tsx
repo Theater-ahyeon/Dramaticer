@@ -15,7 +15,7 @@ import {
 } from "../assistant/AssistantDrawer";
 import { Mark } from "./Backdrop";
 import { Inspector } from "./Inspector";
-import { focusFirstMenuItem, menuKeyDown } from "./menu";
+import { focusFirstMenuItem, menuKeyDown, trapTab } from "./menu";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
 import {
 	type Theme,
@@ -26,7 +26,7 @@ import {
 	storedTheme,
 	travel,
 } from "./stage";
-import { TLink, ToastProvider } from "./ui";
+import { TLink, ToastProvider, useFocusReturn } from "./ui";
 import "./v4.css";
 
 const LAST_STORY_KEY = "dramaticer.lastStory";
@@ -152,6 +152,7 @@ export function Shell() {
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState(0);
 	const paletteList = useRef<HTMLUListElement | null>(null);
+	const backFromPalette = useFocusReturn(palette);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -168,14 +169,18 @@ export function Shell() {
 	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
 		EMPTY_ASSISTANT_SUMMARY,
 	);
+	const backFromAssistant = useFocusReturn(assistantOpen);
+	const backFromInspector = useFocusReturn(inspectorOpen);
 	const openAssistant = useCallback(() => {
+		if (!assistantOpen) backFromAssistant();
 		setInspectorOpen(false);
 		setAssistantOpen(true);
-	}, []);
+	}, [assistantOpen, backFromAssistant]);
 	const openInspector = useCallback(() => {
+		if (!inspectorOpen) backFromInspector();
 		setAssistantOpen(false);
 		setInspectorOpen(true);
-	}, []);
+	}, [inspectorOpen, backFromInspector]);
 	const closeAssistant = useCallback(() => setAssistantOpen(false), []);
 	const closeInspector = useCallback(() => setInspectorOpen(false), []);
 	const actions = useMemo<ShellActions>(
@@ -293,14 +298,14 @@ export function Shell() {
 			// 助手 Ctrl+Shift+A，检视器 Ctrl+.；都是开合切换。
 			if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "a") {
 				event.preventDefault();
-				setInspectorOpen(false);
-				setAssistantOpen((value) => !value);
+				if (assistantOpen) closeAssistant();
+				else openAssistant();
 				return;
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key === ".") {
 				event.preventDefault();
-				setAssistantOpen(false);
-				setInspectorOpen((value) => !value);
+				if (inspectorOpen) closeInspector();
+				else openInspector();
 				return;
 			}
 			if (event.key === "Escape") {
@@ -309,14 +314,27 @@ export function Shell() {
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
-				setPalette((value) => !value);
-				setQuery("");
-				setSelected(0);
+				if (palette) setPalette(false);
+				else {
+					backFromPalette();
+					setPalette(true);
+					setQuery("");
+					setSelected(0);
+				}
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	}, [
+		assistantOpen,
+		backFromPalette,
+		closeAssistant,
+		closeInspector,
+		inspectorOpen,
+		openAssistant,
+		openInspector,
+		palette,
+	]);
 
 	// 结果多到要滚动时，方向键选中的那一项要跟着滚进来，否则光标在看不见的地方走。
 	useEffect(() => {
@@ -430,6 +448,7 @@ export function Shell() {
 							className="btn ghost kbdbtn"
 							aria-label="打开命令面板"
 							onClick={() => {
+								if (!palette) backFromPalette();
 								setPalette(true);
 								setQuery("");
 								setSelected(0);
@@ -462,7 +481,7 @@ export function Shell() {
 								role="menuitem"
 								disabled={storyId === null}
 								onClick={() => {
-									setToolsOpen(false);
+									closeTools();
 									openAssistant();
 								}}
 							>
@@ -472,7 +491,7 @@ export function Shell() {
 								type="button"
 								role="menuitem"
 								onClick={() => {
-									setToolsOpen(false);
+									closeTools();
 									openInspector();
 								}}
 							>
@@ -542,7 +561,13 @@ export function Shell() {
 						}}
 					>
 						{/* biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口 */}
-						<div className="pal" role="dialog" aria-label="命令面板">
+						<div
+							role="dialog"
+							aria-modal="true"
+							className="pal"
+							aria-label="命令面板"
+							onKeyDown={trapTab}
+						>
 							<input
 								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
 								autoFocus

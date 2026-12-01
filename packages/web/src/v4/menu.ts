@@ -70,3 +70,34 @@ export function tabListKeyDown(event: KeyboardEvent<HTMLElement>): void {
 	target.focus();
 	target.click();
 }
+
+/** 弹窗里排得上 Tab 的元素。 */
+export const FOCUSABLE =
+	'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [contenteditable="true"], [tabindex]:not([tabindex="-1"])';
+
+/** Tab 走到弹窗两头时该回到哪一项；浏览器自己会走的顺序返回 null。 */
+export function tabTarget(
+	current: number,
+	count: number,
+	backwards: boolean,
+): number | null {
+	if (count === 0 || current < 0) return null;
+	if (backwards) return current === 0 ? count - 1 : null;
+	return current === count - 1 ? 0 : null;
+}
+
+/** 弹窗容器上的 Tab：焦点在弹窗里绕圈，不跑到背后的页面上。 */
+export function trapTab(event: KeyboardEvent<HTMLElement>): void {
+	if (event.key !== "Tab") return;
+	const items = Array.from(
+		event.currentTarget.querySelectorAll<HTMLElement>(FOCUSABLE),
+	).filter((item) => item.getClientRects().length > 0);
+	const next = tabTarget(
+		items.indexOf(document.activeElement as HTMLElement),
+		items.length,
+		event.shiftKey,
+	);
+	if (next === null) return;
+	event.preventDefault();
+	items[next]?.focus();
+}
