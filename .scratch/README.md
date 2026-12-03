@@ -6,6 +6,12 @@
 
 ## 推荐顺序
 
+> 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.4）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
+
+arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（`01` → `02` → `03`/`04`/`05` 可三线 worktree 并行 → `06`/`07`）
+arch-2. **P0-b 底线闭环**：`p0b-loops`（待 `p0a-kernel` 过半后按实盘细化建票）
+arch-3. **P1–P3**：`p1a-decouple` → `p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
+
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 
 v5-1. M-A 骨架：`ui-v2` 01–05
@@ -28,6 +34,18 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 8. `turn-modes`
 
 ## 功能与工单
+
+### P0-a 内核红线止血、门禁棘轮与缓存主干（`p0a-kernel`）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p0a-kernel/01` | 自动化门禁棘轮脚手架（G1/G2/G3/G10，先立规矩） | 无 |
+| `p0a-kernel/02` | 外科 L0 契约下沉 + 同步防 `async` `UnitOfWork` + 三核心表反转 | 01 |
+| `p0a-kernel/03` | 数据库级 I4 双 Trigger + `nodes` CAS 乐观锁 + G6 门禁 | 02 |
+| `p0a-kernel/04` | 玩家锁硬守卫 + `mvu.*` 写域隔离 + 后台字段全量覆写 + G5 门禁 | 02 |
+| `p0a-kernel/05` | `CompiledTurnIR` 缓存主干 + 废 `request.rewrite` + 拆旁路 + G4 门禁 | 02 |
+| `p0a-kernel/06` | I11 后台硬预算（含重试与豁免口径）+ I6 手动切换 + G8 门禁 | 03、04 |
+| `p0a-kernel/07` | P0-a2：双水位块状滚动预热（含路径哈希）+ 多级缓存断点 | 05 |
 
 ### 导演不干扰玩家（`director-yield`）
 

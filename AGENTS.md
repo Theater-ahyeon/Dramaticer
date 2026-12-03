@@ -12,7 +12,9 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 | `.scratch/README.md` | 工单总览与推荐顺序 | **每次开始** |
 | `.scratch/<功能>/spec.md`、`issues/NN-*.md` | 规格与工单 | 只读要做的那一个功能 |
 | `GLOSSARY.md` | 命名表：界面、文档与工单只用这里的名字 | 写界面文字或文档之前 |
-| `docs/DESIGN.md` | 唯一的设计权威；`docs/proposals/` 下的提案只作背景 | 只读工单指到的章节 |
+| `docs/DESIGN.md` | 当前设计权威；`docs/proposals/` 下的提案只作背景 | 只读工单指到的章节 |
+| `docs/synthesis/02_architecture_v2_spec.md` | 演进架构总案、分层归属表与自动化门禁规格 | 架构演进、分层解耦、扩展点或门禁任务 |
+| `docs/agents/governance.md` | 架构降熵规程：七大工程属性、Deletion Test、12 维度检查与闭环重构循环 | 重构、清理平行实现、模块解耦或新增抽象时 |
 | `docs/dev/NOTES.md` | 按模块整理的注意事项 | 动到对应模块时搜索 |
 | `docs/dev/INBOX.md` | 人类追加的新需求 | 每次开始看一眼 |
 | `docs/dev/HUMAN.md` | 需要人类处理的事项 | 选工单时 |
@@ -23,7 +25,7 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 
 - **人工逐步开发**：人在 Antigravity、Claude Code 或其他 agent 里指定一张工单（例如「做 `.scratch/ui/issues/02-*.md`」），agent 按下面的协议从第 4 步做起，做完这一张就停。规格与工单的写法、实现的做法与 `to-spec`、`to-tickets`、`implement` 三个技能一致，没有装这些技能也按本文件执行。
 - **自动循环**：`tools/devloop/devloop.ps1` 按协议自己选工单。
-- **同一时间只允许一个 agent 在这个工作区里写文件。** 人工开发之前先停循环：新建 `.devloop/STOP`，等当前会话结束。
+- **同一时间同一工作区只允许一个 agent 写文件。** 多 agent 并行重构或持续降熵治理时，各自在**隔离 Git worktree** 中执行，每批闭环独立 commit。人工开发之前先停循环：新建 `.devloop/STOP`，等当前会话结束。
 
 ## 会话协议
 
@@ -79,14 +81,27 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 - 出现以下任何一个信号，就**立即收尾**，结果写 `PARTIAL`：上下文被压缩过；同一个错误修了 3 次还是失败。
 - 读大文件时用搜索和分段读取。**私有数据文件动辄几十 MB，绝对不要整个读进上下文**，必须用脚本统计或流式处理。
 
-## 工程规范
+## 工程规范与架构降熵准则
 
-- **技术栈**：TypeScript strict，ESM，Node ≥ 22.19，pnpm workspace；测试用 vitest；lint 和格式化用 biome；数据库用 better-sqlite3。新增依赖要在 DECISIONS.md 记一行理由。
+> 核心思想：按「第一天理想态」渐进收敛——代码库面向长期演进与多 Agent 并行开发。重构、解耦或新增抽象时先读 `docs/agents/governance.md`。
+
+- **技术栈**：TypeScript strict，ESM，Node ≥ 22.19，pnpm workspace；测试用 vitest；lint 和格式化用 biome；数据库用 better-sqlite3。新增依赖要在 `docs/dev/DEPENDENCIES.md` 登记并在 `DECISIONS.md` 记一行理由。
 - **包边界**：
-  - `packages/core`：领域模型、存储、记忆、Director、上下文组装、LLM 接口。**不出现任何 ST 概念**（不能有 setvar、marker、prompt_order 这类东西）。
-  - `packages/st-compat`：把 ST 内容单向转换成 core 的模型。可以依赖 core，core 不能依赖它。
-  - `packages/server` 和 `packages/web`：到 M4 再开始写。
-- **测试**：只用合成的测试数据（fixture，放在 `packages/*/test/fixtures/`）。**单元测试不访问网络**；需要 LLM 的测试放进 `*.live.test.ts`，默认跳过。
+  - `packages/core`：纯叙事运行内核（领域契约、存储端口、台账、记忆、走向、上下文组装、LLM 接口、插件内核）。**不出现任何 ST 概念、不依赖任何其他工作区包（I1、I15）**，严守单向无环分层。
+  - `packages/protocol`：`server` 与 `web` 共用的跨端接口与事件契约唯一权威源。
+  - `packages/st-compat`：ST 全生态兼容扩展层（可依赖 `core`，`core` 不可依赖它）。
+  - `packages/server` 与 `packages/web`：本地服务与前端展现层；不绕过 `protocol` 手写平行 DTO，不在界面层编造业务逻辑。
+- **七项工程底线**（详见 `docs/agents/governance.md`）：
+  1. **单一权威源（SSOT）**：每种业务规则、数据结构、状态、配置与契约只保留唯一权威。
+  2. **唯一标准实现**：同语义只留一套标准实现；有契约的兼容能力收口进兼容/扩展包，消除无说明的平行实现。
+  3. **深模块与 Deletion Test**：复杂性封装在深模块内部并暴露稳定窄端口；审视每层抽象——删掉它若复杂性直接消失而非扩散，立即删掉。
+  4. **高内聚低耦合**：保持模块所有权清晰与依赖单向无环，消除跨层反引、隐式字符串耦合与共享可变状态。
+  5. **变更局部性**：改一个业务概念尽量集中在一处逻辑位置，避免散弹式修改多文件。
+  6. **删除优先于堆积（完整闭环）**：引入或收口新标准实现时，在同一轮迁移全部旧调用方并删除被替代旧实现；不让新旧体系长期并存。
+  7. **可机器执行的架构**：把确立的边界与规范固化为类型、Lint、AST 检查、契约测试与 `scripts/check-invariants.mjs` 门禁，绑定公共行为端口而非脆弱路径。
+- **反模式边界**：按真实复杂性封装抽象、按内聚职责拆解大文件、按语义边界独立建模；避免过度抽象、无价值目录搬迁、为压行数拆出无内聚碎片，或为形式统一硬合并语义不同的概念。
+- **阻塞自主流转**：遇到需要产品决策、重大架构变更或破坏性数据迁移的事项，记入 `docs/dev/HUMAN.md` 标明阻塞原因，随即继续推进其他独立任务。
+- **测试**：只用合成的测试数据（fixture，放在 `packages/*/test/fixtures/`）。**单元测试不访问网络**；需要 LLM 的测试放进 `*.live.test.ts`，默认跳过。变更须保留现有功能、存量数据前向迁移兼容性与对外契约。
 - **私有数据**：`eval-private/` 和 `data/` 已被 git 忽略。里面的内容**永远不能**进入测试数据、提交、文档或日志。写给仓库的报告只能包含统计数字，不能包含对话原文。
 - **代码风格**：标识符用英文，文档用中文。注释只写"为什么"。不要留 TODO 糊弄过去；做不了的写进工单的 Comments。
 - **不确定外部库的 API 时**：先查 `node_modules` 里的类型定义和 README，或者写一个最小的 spike 验证，不要凭记忆写。
