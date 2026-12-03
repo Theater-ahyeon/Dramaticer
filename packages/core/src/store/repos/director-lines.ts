@@ -35,7 +35,7 @@ import type {
 	DirectorMechanismRecord,
 	NewDirectorDecisionInput,
 } from "../../director/types.js";
-import type { PlayerEdit } from "../../edits/index.js";
+import type { PlayerEdit } from "../../domain/edits.js";
 import { type JsonObject, isJsonObject } from "../../json.js";
 import {
 	type NewPlotNoteInput,

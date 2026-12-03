@@ -2,6 +2,13 @@
 // （refactor/05）。外部调用方只认 StoryStore，签名与拆分前一致。
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
+import type {
+	LedgerDiffsPort,
+	NodesPort,
+	PlayerEditsPort,
+	UnitOfWork,
+	UnitOfWorkPorts,
+} from "../domain/ports.js";
 import {
 	type ChunkStrategy,
 	DEFAULT_CHUNK_STRATEGY,
@@ -12,6 +19,9 @@ import {
 	applyMigrations,
 	buildMigrations,
 } from "./migrations.js";
+import { SqliteLedgerDiffsPort } from "./ports/ledger-diffs-port.js";
+import { SqliteNodesPort } from "./ports/nodes-port.js";
+import { SqlitePlayerEditsPort } from "./ports/player-edits-port.js";
 import { AssistantRepo } from "./repos/assistant.js";
 import { BackgroundRepo } from "./repos/background.js";
 import { CanonRepo } from "./repos/canon.js";
@@ -33,6 +43,7 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
+import { SqliteUnitOfWork } from "./uow.js";
 
 export type { CreateStoryInput } from "./repos/stories.js";
 export type { AppendNodeInput } from "./repos/nodes.js";
@@ -86,7 +97,10 @@ interface Repos {
 	readonly stories: StoriesRepo;
 	readonly canon: CanonRepo;
 	readonly entities: EntitiesRepo;
+	readonly nodesPort: NodesPort;
 	readonly nodes: NodesRepo;
+	readonly ledgerDiffsPort: LedgerDiffsPort;
+	readonly playerEditsPort: PlayerEditsPort;
 	readonly ledger: LedgerRepo;
 	readonly scenes: ScenesRepo;
 	readonly "director-lines": DirectorLinesRepo;
@@ -145,7 +159,7 @@ export interface StoryStore
 			| "listEntityCandidates"
 		>,
 		Pick<
-			NodesRepo,
+			NodesPort,
 			| "appendNode"
 			| "getNode"
 			| "listStoryNodes"
@@ -157,18 +171,23 @@ export interface StoryStore
 			| "appendReplyVariant"
 			| "editNode"
 			| "isNodeConfirmed"
-			| "recordPreference"
-			| "listPreferenceEvents"
 			| "countConfirmedAssistantNodesOnPath"
 		>,
+		Pick<NodesRepo, "recordPreference" | "listPreferenceEvents">,
 		Pick<
-			LedgerRepo,
+			LedgerDiffsPort,
 			| "appendStateDiff"
 			| "appendStateDiffs"
 			| "getStateDiffs"
 			| "deleteStateDiffs"
 			| "getStateDiffsAlongPath"
 			| "countStateDiffsAlongPath"
+			| "getStateSnapshot"
+			| "getStateSnapshotAtHead"
+		>,
+		Pick<PlayerEditsPort, "savePlayerEdit" | "listPlayerEdits">,
+		Pick<
+			LedgerRepo,
 			| "recordLedgerSettlement"
 			| "getLedgerSettlement"
 			| "listLedgerSettlements"
@@ -177,10 +196,6 @@ export interface StoryStore
 			| "getLedgerChangeCard"
 			| "listLedgerChangeCards"
 			| "updateLedgerChangeCardStatus"
-			| "savePlayerEdit"
-			| "listPlayerEdits"
-			| "getStateSnapshot"
-			| "getStateSnapshotAtHead"
 		>,
 		Pick<
 			ScenesRepo,
@@ -468,6 +483,8 @@ export interface StoryStore
 
 export class StoryStore {
 	readonly [REPOS]: Repos;
+	readonly ports: UnitOfWorkPorts;
+	readonly uow: UnitOfWork;
 	readonly #db: Database.Database;
 
 	readonly #embeddingDimensions: number;
@@ -482,11 +499,29 @@ export class StoryStore {
 		this.#db = db;
 		this.#embeddingDimensions = embeddingDimensions;
 		this.#chunkStrategy = chunkStrategy;
+		const nodesPort = new SqliteNodesPort(db, (node) =>
+			this[REPOS].nodes.indexNodeChunks(node),
+		);
+		const playerEditsPort = new SqlitePlayerEditsPort(db, nodesPort);
+		const ledgerDiffsPort = new SqliteLedgerDiffsPort(
+			db,
+			nodesPort,
+			playerEditsPort,
+		);
+		this.ports = Object.freeze({
+			nodes: nodesPort,
+			ledgerDiffs: ledgerDiffsPort,
+			playerEdits: playerEditsPort,
+		});
+		this.uow = new SqliteUnitOfWork(db, this.ports);
 		this[REPOS] = {
 			stories: new StoriesRepo(db, this, embeddingDimensions, chunkStrategy),
 			canon: new CanonRepo(db, this, embeddingDimensions, chunkStrategy),
 			entities: new EntitiesRepo(db, this, embeddingDimensions, chunkStrategy),
+			nodesPort,
 			nodes: new NodesRepo(db, this, embeddingDimensions, chunkStrategy),
+			ledgerDiffsPort,
+			playerEditsPort,
 			ledger: new LedgerRepo(db, this, embeddingDimensions, chunkStrategy),
 			scenes: new ScenesRepo(db, this, embeddingDimensions, chunkStrategy),
 			"director-lines": new DirectorLinesRepo(
@@ -557,6 +592,8 @@ export class StoryStore {
 	/**
 	 * 在单个事务里执行回调。回调可以跨越异步边界（例如流式读取文件），
 	 * 失败时回滚并原样抛出错误；事务未提交前其他调用方看不到写入。
+	 *
+	 * @deprecated 请改用同步单事务端口 `store.uow.run(fn)`（§1.2）；禁止新增调用，异步回调会挂起 SQLite 写锁引发 SQLITE_BUSY 雪崩。
 	 */
 	async runInTransaction<T>(fn: () => T | Promise<T>): Promise<T> {
 		this.#db.exec("BEGIN IMMEDIATE");
@@ -662,7 +699,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"upsertEntityCandidate",
 		"listEntityCandidates",
 	],
-	nodes: [
+	nodesPort: [
 		"appendNode",
 		"getNode",
 		"listStoryNodes",
@@ -674,17 +711,21 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"appendReplyVariant",
 		"editNode",
 		"isNodeConfirmed",
-		"recordPreference",
-		"listPreferenceEvents",
 		"countConfirmedAssistantNodesOnPath",
 	],
-	ledger: [
+	nodes: ["recordPreference", "listPreferenceEvents"],
+	ledgerDiffsPort: [
 		"appendStateDiff",
 		"appendStateDiffs",
 		"getStateDiffs",
 		"deleteStateDiffs",
 		"getStateDiffsAlongPath",
 		"countStateDiffsAlongPath",
+		"getStateSnapshot",
+		"getStateSnapshotAtHead",
+	],
+	playerEditsPort: ["savePlayerEdit", "listPlayerEdits"],
+	ledger: [
 		"recordLedgerSettlement",
 		"getLedgerSettlement",
 		"listLedgerSettlements",
@@ -693,10 +734,6 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"getLedgerChangeCard",
 		"listLedgerChangeCards",
 		"updateLedgerChangeCardStatus",
-		"savePlayerEdit",
-		"listPlayerEdits",
-		"getStateSnapshot",
-		"getStateSnapshotAtHead",
 	],
 	scenes: [
 		"saveSceneAnalysis",

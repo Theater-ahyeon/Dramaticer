@@ -3,17 +3,17 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-03（p0a-kernel/01 门禁棘轮脚手架，人工授权修改保护文件）。升级 `scripts/check-invariants.mjs` 落地 G1/G2/G3/G10，零业务代码改动：
-  - G1：27 子目录 + 10 根文件归属表（预登记 `domain/` 供工单 02）；TS AST 扫描覆盖 `import type` 并按名穿透 barrel re-export；环签名 = 环参与边集合（对删边单调，破环不误红），对照 `merge-base(HEAD, origin/main)` 子集棘轮；同子域文件级环与层序违规同棘轮。
-  - G2：store→L2/L3 反引集合 ⊆ mergeBase（锁 16 子域）。G3：新文件 >600 告警 / >800 失败、碎片命名禁止；巨型文件/目录总量/类型逃逸对照 `scripts/gate-baseline.json`（`--write-baseline` 显式重锁）。G10：非字面量 `import()`/`createRequire` 与未注册总线命名空间子集棘轮。
-  - 新增 `scripts/test/check-invariants.test.ts` 22 个红灯/绿灯用例（含真实 git 历史的 merge-base 集成用例）；基线锁定：173 子域环边、291 文件环边、59 层序违规、16 巨型文件、75 类型逃逸、6 总线转发签名。
-- 验证：`pnpm check` 全绿（invariants + typecheck + lint + 2604 unit passed，7 live skipped）。
+- 2026-12-03（p0a-kernel/02）：完成外科 L0 契约下沉 + 同步防 `async` `UnitOfWork` + 三核心表窄端口反转：
+  - 新增 `packages/core/src/domain/`（`cas`/`edits`/`ledger`/`preferences`/`llm`/`compiled-turn`/`trace`/`extensions`/`ports`），零 L1/L2/L3 依赖、零 I/O 副作用；旧模块原样重导出保兼容。
+  - 新增 `packages/core/src/store/uow.ts`（`SqliteUnitOfWork`，`BEGIN IMMEDIATE` + 嵌套 `SAVEPOINT` + 运行时检测 `Promise`/Thenable 立即回滚并抛 `AsyncUnitOfWorkError`）；`StoryStore.runInTransaction` 标 `@deprecated`。
+  - 抽出 `store/ports/{nodes-port,player-edits-port,ledger-diffs-port}.ts`，清掉 `repos/nodes.ts`/`repos/ledger.ts` 浅包装与 `repos/scenes.ts:771` 直接查 `player_edits`；`StoryStore.ports` 与 `StoryStore.uow` 暴露给调用方，检索索引以 `onNodeInserted` 回调注入 `SqliteNodesPort`。
+  - 门禁指标：`storeReverse` 16→14（清零 `edits`/`preferences`）、`cyclicSubEdges` 173→170、`cyclicFileEdges` 291→282、`orderEdges` 59→56、`escapes.store` 50→46；`scripts/gate-baseline.json` 随合法新端口/UoW 基础设施（`index.ts` +5、`store/` +162）同步重锁。
+  - 验证：新增 `packages/core/test/domain-uow-ports.test.ts`（9 用例），`pnpm check` 全绿（2,613 unit passed，7 live skipped）。
 
 ## 下一步
-1. `p0a-kernel/02`：外科 L0 契约下沉（`domain/`）+ 同步防 `async` `UnitOfWork` + 三核心表（`nodes`/`state_diffs`/`player_edits`）窄端口反转。
-2. 02 完成后 03/04/05 可三线隔离 worktree 并行，再 06/07；顺序见 `.scratch/README.md`。
+1. 并行或按序推进 `p0a-kernel/03`（I4 双 Trigger + CAS + `reasoning_signature` + G6）、`p0a-kernel/04`（统一受守结算网关 + 玩家锁 + `mvu.*` 隔离 + 后台字段全量覆写 + G5）、`p0a-kernel/05`（`CompiledTurnIR` + 废 `request.rewrite` + 拆旁路 + G4）。
+2. 完成后继续 `p0a-kernel/06`（I11 硬预算 + I6 + G8）与 `p0a-kernel/07`（双水位预热 + 多级断点）。
 
 ## 眼下要注意
-- 门禁纪律（详见 NOTES「架构门禁与棘轮」）：禁止在未破环 PR 中移动/重命名带环文件；往存量目录加文件会涨 G3 目录总量打红——新代码进新目录或与同目录删减抵消；合法净增长须 `--write-baseline` 重锁与增长同 commit 并写明理由。
-- `scripts/check-invariants.mjs` 是 `.devloop/protected.sha` 保护文件，本次已获人工授权；devloop 下次启动自动接受新基线。
-- server 与 e2e 读取 `core`/`protocol`/`st-compat` 的 `dist`；修改上述包后需先构建再单独跑 e2e（`pnpm e2e` 会自动触发完整构建）。
+- 根目录未跟踪的 `*_AUDIT.md` 不可提交，每次 `git add` 显式列出文件路径，不用 `git add -A`。
+- `scripts/gate-baseline.json` 随目录新增基础设施按规程 `--write-baseline` 重锁，并继续收紧环/反引/类型逃逸基线。

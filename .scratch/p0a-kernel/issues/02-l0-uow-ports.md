@@ -7,14 +7,15 @@
 
 **Blocked by:** p0a-kernel/01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/core/src/domain/` 零依赖 L1/L2/L3，且在 G1 归属表中登记为 L0
-- [ ] `UnitOfWork.run(fn)` 公共端口契约测试通过：跨域写入（如 `nodes` + `state_diffs`）中途抛错时事务 100% 回滚，数据库无部分写入残留
-- [ ] `UnitOfWork.run(async () => ...)` 或返回任意 Thenable 时，运行时立即同步抛出明确错误并回滚事务；旧 `StoryStore.runInTransaction` 已标 `@deprecated`
-- [ ] `NodesPort`、`LedgerDiffsPort`、`PlayerEditsPort`（含 `repos/scenes.ts:771` 改走端口）零反向 import L2/L3 业务模块，G1/G2 实测环/反引数比基线净减少
-- [ ] 现有 2,604+ 单元测试与 `pnpm check` 全绿通过，无破坏性对外 API 变更
+- [x] `packages/core/src/domain/` 零依赖 L1/L2/L3，且在 G1 归属表中登记为 L0
+- [x] `UnitOfWork.run(fn)` 公共端口契约测试通过：跨域写入（如 `nodes` + `state_diffs`）中途抛错时事务 100% 回滚，数据库无部分写入残留
+- [x] `UnitOfWork.run(async () => ...)` 或返回任意 Thenable 时，运行时立即同步抛出明确错误并回滚事务；旧 `StoryStore.runInTransaction` 已标 `@deprecated`
+- [x] `NodesPort`、`LedgerDiffsPort`、`PlayerEditsPort`（含 `repos/scenes.ts:771` 改走端口）零反向 import L2/L3 业务模块，G1/G2 实测环/反引数比基线净减少
+- [x] 现有 2,604+ 单元测试与 `pnpm check` 全绿通过，无破坏性对外 API 变更
 
 规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§1.2、§4
 
 ## Comments
+完成：2026-12-03 落地 L0 `domain/` 纯领域契约层、同步防 async `SqliteUnitOfWork`（支持 SAVEPOINT 嵌套与即时回滚）及 `NodesPort`/`PlayerEditsPort`/`LedgerDiffsPort` 三核心窄端口；`storeReverse` 16→14（清除 `edits`/`preferences`）、`cyclicSubEdges` 173→170、`cyclicFileEdges` 291→282、`orderEdges` 59→56、`escapes.store` 50→46；`pnpm check` 2,613 单测全绿。

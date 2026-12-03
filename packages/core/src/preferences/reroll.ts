@@ -1,20 +1,19 @@
+import {
+	REROLL_REASONS,
+	type RerollReason,
+	isRerollReason,
+} from "../domain/preferences.js";
 import { isJsonObject } from "../json.js";
 import { readLedger } from "../ledger/read.js";
 import { validateLedgerDiff } from "../ledger/schema.js";
 import { userWillStableId } from "../ledger/user-will.js";
 import type { StoryStore } from "../store/story-store.js";
 
-/** 重 roll 时玩家可以选的原因；原因进偏好信号，并作为纠正带进重写。 */
-export const REROLL_REASONS = [
-	"not-progressed",
-	"ignored-instruction",
-	"too-short",
-	"off-character",
-	"format",
-	"avoid-line",
-] as const;
-
-export type RerollReason = (typeof REROLL_REASONS)[number];
+export {
+	REROLL_REASONS,
+	type RerollReason,
+	isRerollReason,
+} from "../domain/preferences.js";
 
 export const REROLL_REASON_LABELS: Readonly<Record<RerollReason, string>> = {
 	"not-progressed": "没推进",
@@ -49,13 +48,6 @@ export const REROLL_REASON_CORRECTIONS: Readonly<Record<RerollReason, string>> =
 		format: "上一版格式乱了；重写时按约定的块格式输出。",
 		"avoid-line": "不要重复上一版的方向；重写时换一条线。",
 	};
-
-export function isRerollReason(value: unknown): value is RerollReason {
-	return (
-		typeof value === "string" &&
-		(REROLL_REASONS as readonly string[]).includes(value)
-	);
-}
 
 export function assertRerollReason(
 	value: unknown,

@@ -1,9 +1,20 @@
 import {
+	LEDGER_SOURCES,
+	type LedgerSource,
+	assertLedgerConfidence,
+} from "../domain/ledger.js";
+import {
 	assertJsonValue,
 	assertPlainObject,
 	rejectUnknownKeys,
 } from "../json.js";
 import type { StateDiffOp, StoryTime } from "../timeline.js";
+
+export {
+	LEDGER_SOURCES,
+	type LedgerSource,
+	assertLedgerConfidence,
+} from "../domain/ledger.js";
 
 export const LEDGER_NAMESPACES = [
 	"character",
@@ -42,10 +53,6 @@ export const USER_WILL_KINDS = [
 	"correction",
 ] as const;
 export type UserWillKind = (typeof USER_WILL_KINDS)[number];
-
-/** 台账事实的来源：正文模型写入、结算器补写、玩家变更卡、导入。 */
-export const LEDGER_SOURCES = ["model", "settler", "player", "import"] as const;
-export type LedgerSource = (typeof LEDGER_SOURCES)[number];
 
 const CHARACTER_TEXT_FIELDS = [
 	"identity",
@@ -515,23 +522,6 @@ function validateSource(
 			`source 只能是 ${LEDGER_SOURCES.join("、")}，收到 ${JSON.stringify(source)}`,
 		);
 	}
-}
-
-/** 结算置信度：0 到 1 的数字；空表示未结算。 */
-export function assertLedgerConfidence(
-	value: unknown,
-	label: string,
-): number | null {
-	if (value === undefined || value === null) return null;
-	if (
-		typeof value !== "number" ||
-		!Number.isFinite(value) ||
-		value < 0 ||
-		value > 1
-	) {
-		throw new Error(`${label} 必须是 0 到 1 之间的数字或 null`);
-	}
-	return value;
 }
 
 function validateStoryTime(

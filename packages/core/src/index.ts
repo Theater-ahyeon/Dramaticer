@@ -8,6 +8,7 @@ export * from "./cli/index.js";
 export * from "./context/index.js";
 export * from "./direction/index.js";
 export * from "./director/index.js";
+export * from "./domain/index.js";
 export * from "./edits/index.js";
 export * from "./entity.js";
 export * from "./env.js";
@@ -58,7 +59,11 @@ export type {
 	SearchChunksOptions,
 	SearchNodeTextOptions,
 } from "./store/story-store.js";
+export { SqliteLedgerDiffsPort } from "./store/ports/ledger-diffs-port.js";
+export { SqliteNodesPort } from "./store/ports/nodes-port.js";
+export { SqlitePlayerEditsPort } from "./store/ports/player-edits-port.js";
 export { StoryStore } from "./store/story-store.js";
+export { SqliteUnitOfWork } from "./store/uow.js";
 export * from "./structured/index.js";
 export * from "./timeline.js";
 export * from "./tokens.js";

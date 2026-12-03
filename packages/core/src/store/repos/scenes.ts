@@ -1,8 +1,8 @@
 // StoryStore 的领域仓储：现场分析、百科修订、场记、场次归档与控制、摘要与章节压缩（refactor/05）。
 // 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
 import { randomUUID } from "node:crypto";
-import type { PlayerEditKind } from "../../edits/index.js";
-import { type JsonValue, isJsonObject } from "../../json.js";
+import { LEDGER_SOURCES, type LedgerSource } from "../../domain/ledger.js";
+import { isJsonObject } from "../../json.js";
 import {
 	type SceneInformed,
 	assertSceneInformedList,
@@ -37,7 +37,6 @@ import {
 	assertSceneLogStates,
 } from "../../ledger/scene-log.js";
 import { isSceneBoundary } from "../../ledger/scenes.js";
-import { LEDGER_SOURCES, type LedgerSource } from "../../ledger/schema.js";
 import { assertLedgerRepairs } from "../../ledger/settlement.js";
 import {
 	type ChapterCompression,
@@ -756,41 +755,6 @@ export class ScenesRepo extends StoreRepo {
 		return row === undefined ? null : rowToSceneLog(row);
 	}
 
-	/**
-	 * 某一类对象在当前路径上被玩家锁定的值；后台写入前用它判断是否只能留作建议。
-	 * 只查修改表，避免存储层反过来引用投影模块。
-	 */
-	#lockedEditValue(
-		storyId: string,
-		kind: PlayerEditKind,
-		target: string,
-		nodeId: string,
-	): JsonValue | null {
-		const rows = this.db
-			.prepare(
-				`SELECT node_id, value, locked FROM player_edits
-				WHERE story_id = ? AND kind = ? AND target = ? AND source != 'rejected'
-				ORDER BY id`,
-			)
-			.all(storyId, kind, target) as {
-			node_id: string | null;
-			value: string | null;
-			locked: number;
-		}[];
-		if (rows.length === 0) return null;
-		const pathIds = new Set(
-			this.store.getPathToNode(nodeId).map((node) => node.id),
-		);
-		let locked = false;
-		let value: JsonValue | null = null;
-		for (const row of rows) {
-			if (row.node_id !== null && !pathIds.has(row.node_id)) continue;
-			locked = row.locked === 1;
-			value = row.value === null ? null : (JSON.parse(row.value) as JsonValue);
-		}
-		return locked ? value : null;
-	}
-
 	/** 写入一场的归档；同一场次（结束楼层）重复执行覆盖同一行。 */
 	saveSceneArchive(input: NewSceneArchive): SceneArchive {
 		const normalised = assertNewSceneArchive(input);
@@ -841,7 +805,7 @@ export class ScenesRepo extends StoreRepo {
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "场次归档的创建时间");
 		const previousSummary = this.getSceneArchive(normalised.endNodeId)?.summary;
-		const lockedSummary = this.#lockedEditValue(
+		const lockedSummary = this.store.ports.playerEdits.getLockedEditValue(
 			normalised.storyId,
 			"summary",
 			normalised.endNodeId,

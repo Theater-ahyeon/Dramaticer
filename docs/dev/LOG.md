@@ -530,3 +530,4 @@
 - 2026-11-28 交互完善与暗色/移动端修复：新增迁移 v86 与 DELETE /api/stories/:id 软移出、故事页内联重命名/移动端助手入口/沙箱内联域名放行（并修正 prefs/lore 路由前缀）；修复暗色模式 srcdoc iframe 白底问题、移动端菜单左侧裁切、助手搜索换行、开场按钮与锁定胶囊及楼层操作可见性；pnpm check 与 pnpm e2e 全绿通过
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
 - 2026-12-03 门禁棘轮脚手架（p0a-kernel/01）：check-invariants 升级 G1/G2/G3/G10（全量归属表 + AST barrel 穿透 + merge-base 子集棘轮 + 基线快照重锁），新增 22 个红灯测试并锁定当前熵基线，pnpm check 全绿（2604 unit）
+- 2026-12-03 L0 契约与 UnitOfWork 底座（p0a-kernel/02）：新建 L0 `domain/` 纯契约层、同步防 async `SqliteUnitOfWork` 与 `NodesPort`/`PlayerEditsPort`/`LedgerDiffsPort` 三核心窄端口，清零 `store->edits`/`store->preferences` 反引（16→14）并缩减子域/文件环，重锁 G3 基线，pnpm check 全绿（2613 unit）

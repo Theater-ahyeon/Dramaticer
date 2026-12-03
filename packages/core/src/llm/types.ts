@@ -1,77 +1,33 @@
-import type { JsonObject } from "../json.js";
+import type {
+	LlmAssistantNative,
+	LlmContinuation,
+	LlmMessage,
+	LlmReasoningLevel,
+	LlmStopReason,
+	LlmToolCall,
+	LlmTruncationReason,
+	LlmUsage,
+} from "../domain/llm.js";
 
-export type LlmRole = "system" | "user" | "assistant";
-
-/**
- * 一条发给模型的消息。工具往返需要三种额外信息：助手消息里的工具调用、
- * 工具结果对应的调用 id，以及工具名（部分渠道要求结果带上它）。
- */
-/**
- * 渠道返回的完整内容片段，包含文本签名、思考签名与工具调用签名。
- * 多轮工具调用必须原样回放，否则 Gemini 一类渠道会拒绝请求。
- */
-export interface LlmAssistantNative {
-	readonly content: readonly JsonObject[];
-}
-
-export type LlmMessage =
-	| {
-			readonly role: LlmRole;
-			readonly content: string;
-			readonly toolCalls?: readonly LlmToolCall[];
-			readonly native?: LlmAssistantNative;
-	  }
-	| {
-			readonly role: "tool";
-			readonly content: string;
-			readonly toolCallId: string;
-			readonly toolName: string;
-			readonly isError?: boolean;
-	  };
-
-export const LLM_REASONING_LEVELS = [
-	"off",
-	"minimal",
-	"low",
-	"medium",
-	"high",
-	"xhigh",
-	"max",
-] as const;
-
-export type LlmReasoningLevel = (typeof LLM_REASONING_LEVELS)[number];
-
-const REASONING_LEVELS: ReadonlySet<string> = new Set(LLM_REASONING_LEVELS);
-
-export function isLlmReasoningLevel(
-	value: unknown,
-): value is LlmReasoningLevel {
-	return typeof value === "string" && REASONING_LEVELS.has(value);
-}
-
-export type LlmStopReason = "stop" | "length" | "toolUse" | "error" | "aborted";
-
-export type LlmTruncationReason = "length" | "unclosed_tag" | "abrupt_end";
-
-/** 已经生成、等待接着写的内容。 */
-export interface LlmContinuation {
-	readonly text: string;
-	readonly reasoning: string;
-}
+export {
+	LLM_REASONING_LEVELS,
+	type LlmAssistantNative,
+	type LlmContinuation,
+	type LlmMessage,
+	type LlmReasoningLevel,
+	type LlmRole,
+	type LlmStopReason,
+	type LlmToolCall,
+	type LlmTruncationReason,
+	type LlmUsage,
+	isLlmReasoningLevel,
+} from "../domain/llm.js";
 
 export interface LlmToolDefinition {
 	readonly name: string;
 	readonly description: string;
 	/** JSON Schema 对象，描述工具参数的形状。 */
 	readonly parameters: Record<string, unknown>;
-}
-
-export interface LlmToolCall {
-	readonly id: string;
-	readonly name: string;
-	readonly arguments: JsonObject;
-	/** 渠道原生字段（thoughtSignature、namespace、argumentsError 等）；没有时省略。 */
-	readonly native?: JsonObject;
 }
 
 export interface LlmRequest {
@@ -92,14 +48,6 @@ export interface LlmRequest {
 	/** 把已有内容交给模型接着写；聊天历史仍放在 messages 里。 */
 	readonly continuation?: LlmContinuation;
 	readonly signal?: AbortSignal;
-}
-
-export interface LlmUsage {
-	readonly promptTokens: number | null;
-	readonly completionTokens: number | null;
-	readonly totalTokens: number | null;
-	readonly reasoningTokens: number | null;
-	readonly cachedTokens: number | null;
 }
 
 export interface LlmResult {

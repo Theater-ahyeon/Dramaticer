@@ -1,71 +1,23 @@
+import {
+	PLAYER_EDIT_KINDS,
+	type PlayerEdit,
+	type PlayerEditKind,
+	type PlayerEditSource,
+	isPlayerEditKind,
+} from "../domain/edits.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { isLedgerNamespace, validateLedgerDiff } from "../ledger/schema.js";
 import type { LoreEntry } from "../memory/lore.js";
 import type { StoryStore } from "../store/story-store.js";
 
-/**
- * 玩家可以直接修改的对象种类。每一种的 `target` 是对象在自己那一类里的键：
- * 状态是路径的 JSON，其余是对象 id。
- */
-export const PLAYER_EDIT_KINDS = [
-	"state",
-	"secret",
-	"wiki",
-	"summary",
-	"pref",
-	"lore",
-	"line",
-	"scene",
-	"note",
-	"outline",
-	"writing",
-	"card",
-] as const;
-
-export type PlayerEditKind = (typeof PLAYER_EDIT_KINDS)[number];
-
-/** 写入者：玩家、恢复原样，或被锁定挡下的后台写入（只留痕，不生效）。 */
-export type PlayerEditSource = "player" | "restore" | "ai" | "rejected";
-
-/**
- * 一次修改。修改只追加：当前值是当前路径上最后一条生效的修改，
- * 历史就是这张表，回滚是再追加一条内容相同的修改。
- */
-export interface PlayerEdit {
-	readonly id: number;
-	readonly storyId: string;
-	/** 修改从哪一楼起生效；null 表示对整个故事生效。 */
-	readonly nodeId: string | null;
-	readonly kind: PlayerEditKind;
-	readonly target: string;
-	/** 修改后的内容；null 表示回到原样（没有覆盖）。 */
-	readonly value: JsonValue | null;
-	readonly locked: boolean;
-	/** 删除是停用：对象还在，只是不再使用。 */
-	readonly disabled: boolean;
-	readonly source: PlayerEditSource;
-	readonly note: string | null;
-	readonly createdAt: string;
-}
-
-export interface NewPlayerEdit {
-	readonly storyId: string;
-	readonly nodeId?: string | null;
-	readonly kind: PlayerEditKind;
-	readonly target: string;
-	readonly value?: JsonValue | null;
-	readonly locked?: boolean;
-	readonly disabled?: boolean;
-	readonly source?: PlayerEditSource;
-	readonly note?: string | null;
-}
-
-export function isPlayerEditKind(value: unknown): value is PlayerEditKind {
-	return (
-		typeof value === "string" &&
-		(PLAYER_EDIT_KINDS as readonly string[]).includes(value)
-	);
-}
+export {
+	PLAYER_EDIT_KINDS,
+	type NewPlayerEdit,
+	type PlayerEdit,
+	type PlayerEditKind,
+	type PlayerEditSource,
+	isPlayerEditKind,
+} from "../domain/edits.js";
 
 /** 根到给定楼层（不给时是当前 head）的楼层 id；分支隔离靠它。 */
 export function editPathIds(
