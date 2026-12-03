@@ -9,6 +9,7 @@ import { ST_HELPER_TAVERN_EVENTS } from "../st-helper-host/events.js";
 import {
 	ST_CONTENT_RENDERER_ID,
 	ST_HELPER_RENDERER_ID,
+	ST_RENDERER_ALLOWED_STATE_PREFIXES,
 	ST_RENDERER_PERMISSIONS,
 	type StCardUiConfig,
 } from "./config.js";
@@ -48,6 +49,7 @@ export function createStCardFloorRenderer(
 		name: "酒馆卡片前端",
 		patterns,
 		permissions: [...ST_RENDERER_PERMISSIONS],
+		allowedStatePrefixes: [...ST_RENDERER_ALLOWED_STATE_PREFIXES],
 		render: (input) => {
 			const visibleRaw = stripHiddenBlocksForDisplay(input.raw);
 			const transformed = regexActive

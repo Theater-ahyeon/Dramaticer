@@ -72,7 +72,7 @@ describe("玩家直接修改记忆", () => {
 		append(store, "n1", null, "assistant", "凛站在教室门口。");
 
 		expect(() =>
-			editState(store, "s1", "n1", ["character", "凛", "mood"], "紧张"),
+			editState(store, "s1", "n1", ["character", "凛", "发型"], "长发"),
 		).toThrow("未知 character 字段");
 		expect(() =>
 			editState(

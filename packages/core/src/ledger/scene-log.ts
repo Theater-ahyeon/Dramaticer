@@ -31,6 +31,11 @@ import { quoteMatches } from "../memory/quote.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { StateDiffOp, StoryTime, TimelineNode } from "../timeline.js";
+import {
+	bestEffortLedgerPath,
+	readLedgerPathArray,
+	readOptionalStoryTime,
+} from "./gateway.js";
 import { readSceneSegments } from "./scenes.js";
 import {
 	type FloorProposals,
@@ -224,7 +229,7 @@ export function assertSceneLogState(
 ): SceneLogState {
 	const record = assertPlainObject(value, label);
 	rejectUnknownKeys(record, STATE_FIELDS, label);
-	const path = readPath(record.path, `${label}.path`);
+	const path = readLedgerPathArray(record.path, `${label}.path`);
 	const op = record.op;
 	if (op !== "set" && op !== "delete") {
 		throw new Error(`${label}.op 只能是 set 或 delete`);
@@ -244,7 +249,10 @@ export function assertSceneLogState(
 	) {
 		throw new Error(`${label}.confidence 必须是 0 到 1 的数字`);
 	}
-	const storyTime = readStoryTime(record.storyTime, `${label}.storyTime`);
+	const storyTime = readOptionalStoryTime(
+		record.storyTime,
+		`${label}.storyTime`,
+	);
 	const reason = readNullableText(record.reason, `${label}.reason`);
 	const sourceQuote = requireNonEmptyString(
 		record.sourceQuote,
@@ -408,7 +416,7 @@ export function parseSceneLogResponse(
 			states.push(state);
 		} catch (error) {
 			repairs.push({
-				path: bestEffortPath(value),
+				path: bestEffortLedgerPath(value),
 				action: "delete",
 				reason: `${label}：${error instanceof Error ? error.message : String(error)}`,
 			});
@@ -694,7 +702,8 @@ function buildSystemPrompt(
 		"你是故事的场记。回复落定后，你为这一楼写一条记录。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
 		`{${shape.join(",")}}`,
 		`- beat：这一楼的节拍标签，一个短语，例如 ${BEAT_EXAMPLES}。`,
-		"- states：这一楼确立的硬状态变化。只写位置、衣着、伤势、持有物、故事时间、在场者与卡定义的变量这类下一楼必须对得上的项；性格、关系史这类软知识不要写。",
+		"- states：这一楼确立的硬状态变化。只写位置、衣着、伤势、姿态、情绪、状态、持有物、故事时间、在场者与卡定义的变量这类下一楼必须对得上的项；性格、关系史这类软知识不要写。",
+		"- 易变角色字段（location、outfit、injuries、status、posture、mood）变化时，必须输出该字段的完整新值（禁止在旧值上拼接碎片）；injuries 输出当前全部伤势的字符串数组（痊愈给 []）或按 injuries.<伤势键> 逐条写/删。",
 		"- 每条 states 带 sourceQuote，摘自这一楼正文里支撑它的原句，尽量照抄。knowledge（谁得知了什么）必须是正文里确实写了得知的经过。",
 		"- op 只能是 set 或 delete；delete 不能带 value；confidence 是 0 到 1 的数字。",
 		"- present：这一楼结束时在场的人物名称，用卡里的写法。",
@@ -895,7 +904,18 @@ export function createSceneLogHandler(
 			throw new Error(`场记无法为楼层 ${nodeId} 构建结算窗口`);
 		}
 		const proposals: FloorProposals = {
-			diffs: parsed.states,
+			diffs: parsed.states.map((state) =>
+				state.op === "delete"
+					? {
+							path: state.path,
+							op: state.op,
+							storyTime: state.storyTime,
+							confidence: state.confidence,
+							reason: state.reason,
+							sourceQuote: state.sourceQuote,
+						}
+					: state,
+			),
 			conflicts: [],
 			beatCompleted: null,
 			beatCompletedError: null,
@@ -903,7 +923,10 @@ export function createSceneLogHandler(
 		// 重跑同一个楼层时结算记录已经存在，状态也已经写过；只更新场记行。
 		const existingSettlement = store.getLedgerSettlement(nodeId);
 		if (existingSettlement === null) {
-			applySettlementProposals(store, window, new Map([[nodeId, proposals]]));
+			applySettlementProposals(store, window, new Map([[nodeId, proposals]]), {
+				writer: "scene_log",
+				priority: "background_settler",
+			});
 		}
 		if (conditionInput !== null && parsed.conditions.length > 0) {
 			store.saveDirectorBitJudgments({
@@ -998,30 +1021,6 @@ export function createSceneLogHandler(
 	};
 }
 
-function readPath(value: unknown, label: string): readonly string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${label} 必须是字符串组成的非空数组`);
-	}
-	const path: string[] = [];
-	for (const [index, segment] of value.entries()) {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label}[${index}] 必须是非空字符串`);
-		}
-		path.push(segment);
-	}
-	return path;
-}
-
-function readStoryTime(value: unknown, label: string): StoryTime | null {
-	if (value === undefined || value === null) return null;
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, ["start", "end"], label);
-	return {
-		start: readNullableText(record.start, `${label}.start`),
-		end: readNullableText(record.end, `${label}.end`),
-	};
-}
-
 function readNullableText(value: unknown, label: string): string | null {
 	if (value === undefined || value === null) return null;
 	return requireNonEmptyString(value, label);
@@ -1032,20 +1031,6 @@ function requireNonEmptyString(value: unknown, label: string): string {
 		throw new Error(`${label} 必须是非空字符串`);
 	}
 	return value.trim();
-}
-
-function bestEffortPath(value: unknown): readonly string[] {
-	if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-		const path = (value as Record<string, unknown>).path;
-		if (
-			Array.isArray(path) &&
-			path.length > 0 &&
-			path.every((segment) => typeof segment === "string" && segment.length > 0)
-		) {
-			return path as readonly string[];
-		}
-	}
-	return ["-"];
 }
 
 function dedupe(values: readonly string[]): string[] {

@@ -127,6 +127,7 @@ describe("酒馆卡片渲染插件", () => {
 		const renderer = createStCardFloorRenderer(readStCardUiConfig(store, "s1"));
 		if (renderer === null) throw new Error("应该生成渲染器");
 		expect(renderer.id).toBe(ST_HELPER_RENDERER_ID);
+		expect(renderer.allowedStatePrefixes).toEqual(["mvu"]);
 		const content = renderer.render({
 			nodeId: "a1",
 			raw: RAW,

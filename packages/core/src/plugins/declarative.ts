@@ -30,6 +30,7 @@ import {
 import { type LedgerNamespace, isLedgerNamespace } from "../ledger/schema.js";
 import {
 	type FloorBridgeCapability,
+	assertAllowedStatePrefixes,
 	assertFloorBridgeCapabilities,
 	parseFloorRendererPattern,
 } from "./floor-renderers.js";
@@ -114,6 +115,7 @@ export interface FloorRendererPayload {
 	/** 认领的正则源码；不允许带标志。 */
 	readonly patterns: readonly string[];
 	readonly permissions: readonly FloorBridgeCapability[];
+	readonly allowedStatePrefixes?: readonly string[];
 	readonly template: string;
 	readonly script?: string;
 	readonly style?: string;
@@ -705,6 +707,7 @@ function parseFloorRendererPayload(
 			"blockTypes",
 			"patterns",
 			"permissions",
+			"allowedStatePrefixes",
 			"template",
 			"script",
 			"style",
@@ -746,6 +749,10 @@ function parseFloorRendererPayload(
 		object.style === undefined || object.style === null
 			? undefined
 			: readBoundedText(object.style, `${path}.style`);
+	const allowedStatePrefixes = assertAllowedStatePrefixes(
+		object.allowedStatePrefixes,
+		`${path}.allowedStatePrefixes`,
+	);
 	return {
 		id,
 		name,
@@ -755,6 +762,7 @@ function parseFloorRendererPayload(
 			object.permissions,
 			`${path}.permissions`,
 		),
+		...(allowedStatePrefixes === undefined ? {} : { allowedStatePrefixes }),
 		template,
 		...(script === undefined ? {} : { script }),
 		...(style === undefined ? {} : { style }),

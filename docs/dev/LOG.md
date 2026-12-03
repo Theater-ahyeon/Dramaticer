@@ -532,3 +532,4 @@
 - 2026-12-03 门禁棘轮脚手架（p0a-kernel/01）：check-invariants 升级 G1/G2/G3/G10（全量归属表 + AST barrel 穿透 + merge-base 子集棘轮 + 基线快照重锁），新增 22 个红灯测试并锁定当前熵基线，pnpm check 全绿（2604 unit）
 - 2026-12-03 L0 契约与 UnitOfWork 底座（p0a-kernel/02）：新建 L0 `domain/` 纯契约层、同步防 async `SqliteUnitOfWork` 与 `NodesPort`/`PlayerEditsPort`/`LedgerDiffsPort` 三核心窄端口，清零 `store->edits`/`store->preferences` 反引（16→14）并缩减子域/文件环，重锁 G3 基线，pnpm check 全绿（2613 unit）
 - 2026-12-03 I4 双 Trigger、CAS 乐观锁与 G6 门禁（p0a-kernel/03）：新增 `migrations-v2.ts`（v87 无条件 `nodes_no_delete`、`stories.head_revision`、`node_metadata`、`background_jobs.stale`），贯通 `NodesPort`/HTTP 409 CAS 与 `reasoning_signature` 独立透传，上线 G6 静态门禁与契约测试，`pnpm check`（2623 unit）与 `branches`/`v4-story` E2E（8/8）全绿
+- 2026-12-03 统一受守结算网关与 G5 门禁（p0a-kernel/04）：新增 `ledger/gateway.ts` 收口 `settle`/`scene-log`/`PendingLedgerView`/`routes-sandbox`（消除 `source: "player"` 伪造），落实祖先玩家锁前缀守卫、四级优先级、`mvu.*` 写域隔离、易变字段全量覆写差分与 `schema.ts` 扩展，重锁 G3 基线，`pnpm check` 全绿（2633 unit）

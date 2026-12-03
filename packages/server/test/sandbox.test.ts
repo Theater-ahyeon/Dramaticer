@@ -3,6 +3,8 @@ import { join } from "node:path";
 import {
 	DECLARATIVE_PLUGIN_FORMAT,
 	DECLARATIVE_PLUGIN_FORMAT_VERSION,
+	editState,
+	readLedger,
 } from "@dramaticer/core";
 import type {
 	ApiErrorResponse,
@@ -473,5 +475,125 @@ describe("楼层渲染接口", () => {
 		).json()) as StoryRenderView;
 		expect(rendered.floors[0]?.renderer).toBeNull();
 		expect(rendered.floors[0]?.html).toBeNull();
+	});
+
+	it("沙箱写状态不再伪造 source=player：ST 渲染器硬限 mvu.* 且严格服从玩家锁", async () => {
+		const running = await startTestServer();
+		const storyId = "sandbox-st-scope-lock";
+		expect(
+			(
+				await post(running.origin, "/api/stories", {
+					id: storyId,
+					title: "写域与锁守卫",
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await post(running.origin, `/api/stories/${storyId}/import`, {
+					card: { format: "json", data: stCard() },
+				})
+			).status,
+		).toBe(200);
+		const path = (await (
+			await request(running.origin, `/api/stories/${storyId}/path`)
+		).json()) as StoryPath;
+		const nodeId = path.nodes.find((item) => item.role === "assistant")?.id;
+		if (nodeId === undefined) throw new Error("导入后没有开场楼层");
+
+		// 1. 合法写 mvu.*：落盘 source 必须是 settler（绝不伪造为 player）
+		const ok = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "st-helper-host",
+				nodeId,
+				write: { path: ["mvu", "energy"], op: "set", value: 7 },
+			},
+		);
+		expect(ok.status).toBe(200);
+		const energyDiff = running.store
+			.getStateDiffs(nodeId)
+			.find((diff) => diff.path.join(".") === "mvu.energy");
+		expect(energyDiff?.source).toBe("settler");
+		expect(energyDiff?.source).not.toBe("player");
+
+		// 2. ST 渲染器越域写 character.林雪.outfit：被统一网关硬拒绝（403）并记入双重拒收日志
+		const crossScope = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "st-helper-host",
+				nodeId,
+				write: {
+					path: ["character", "林雪", "outfit"],
+					op: "set",
+					value: "越界改写",
+				},
+			},
+		);
+		expect(crossScope.status).toBe(403);
+		expect((await errorBody(crossScope)).error.message).toContain(
+			"超出允许写域前缀",
+		);
+		expect(
+			readLedger(running.store, nodeId, ["character", "林雪"]),
+		).toBeUndefined();
+
+		// 3. 玩家锁定 mvu.energy 后，后续楼层 ST 渲染器覆盖被拒绝（409），原值不变
+		editState(running.store, storyId, nodeId, ["mvu", "energy"], 10);
+		const nextNode = running.store.appendNode({
+			id: "a2-lock-check",
+			storyId,
+			parentId: nodeId,
+			role: "assistant",
+			raw: "<stat>气力：10</stat>",
+		});
+		const lockedWrite = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "st-helper-host",
+				nodeId: nextNode.id,
+				write: { path: ["mvu", "energy"], op: "set", value: 1 },
+			},
+		);
+		expect(lockedWrite.status).toBe(409);
+		expect((await errorBody(lockedWrite)).error.message).toContain("锁定");
+		expect(readLedger(running.store, nextNode.id, ["mvu", "energy"])).toBe(10);
+		expect(running.store.getStateDiffs(nextNode.id)).toEqual([]);
+
+		// 4. 声明式渲染器自定义 allowedStatePrefixes 同样由网关强制校验
+		const installed = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/renderers`,
+			{
+				plugin: floorRendererPlugin({
+					id: "scoped-rule-ui",
+					name: "规则面板",
+					permissions: ["writeState"],
+					allowedStatePrefixes: ["rule"],
+					script: null,
+				}),
+			},
+		);
+		expect(installed.status).toBe(200);
+		const deniedDeclarative = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "scoped-rule-ui",
+				nodeId: nextNode.id,
+				write: {
+					path: ["character", "林雪", "mood"],
+					op: "set",
+					value: "越域",
+				},
+			},
+		);
+		expect(deniedDeclarative.status).toBe(403);
+
+		const memoryRejections = running.store.listMemoryRejections(storyId, 20);
+		expect(memoryRejections.length).toBeGreaterThanOrEqual(3);
 	});
 });

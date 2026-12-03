@@ -18,6 +18,7 @@ import type {
 import {
 	createStCardFloorRenderer,
 	readStCardUiConfig,
+	stRendererAllowedStatePrefixes,
 	stRendererPermissions,
 } from "@dramaticer/st-compat";
 
@@ -96,19 +97,48 @@ export async function renderStoryFloors(
 	}
 }
 
+export interface StoryRendererWritePolicy {
+	readonly permissions: readonly FloorBridgeCapability[];
+	readonly allowedStatePrefixes?: readonly string[];
+}
+
+/** 交互桥写状态前的权限与写域策略查询：声明式渲染器与 ST 兼容渲染器共用一条路径。 */
+export function storyRendererWritePolicy(
+	store: StoryStore,
+	storyId: string,
+	id: string,
+): StoryRendererWritePolicy | null {
+	const stored = readStoryFloorRenderers(store, storyId).find(
+		(entry) => entry.id === id,
+	);
+	if (stored !== undefined) {
+		if (!stored.enabled) return null;
+		const prefixes = stored.definition.payload.allowedStatePrefixes;
+		return {
+			permissions: stored.definition.payload.permissions,
+			...(prefixes === undefined ? {} : { allowedStatePrefixes: prefixes }),
+		};
+	}
+	const permissions = stRendererPermissions(store, storyId, id);
+	if (permissions === null) return null;
+	const allowedStatePrefixes = stRendererAllowedStatePrefixes(
+		store,
+		storyId,
+		id,
+	);
+	return {
+		permissions,
+		...(allowedStatePrefixes === null ? {} : { allowedStatePrefixes }),
+	};
+}
+
 /** 交互桥写状态前的权限查询：声明式渲染器与 ST 兼容渲染器共用一条路径。 */
 export function storyRendererPermissions(
 	store: StoryStore,
 	storyId: string,
 	id: string,
 ): readonly FloorBridgeCapability[] | null {
-	const stored = readStoryFloorRenderers(store, storyId).find(
-		(entry) => entry.id === id,
-	);
-	if (stored !== undefined) {
-		return stored.enabled ? stored.definition.payload.permissions : null;
-	}
-	return stRendererPermissions(store, storyId, id);
+	return storyRendererWritePolicy(store, storyId, id)?.permissions ?? null;
 }
 
 function emptyFloorView(nodeId: string): FloorRenderView {

@@ -1,3 +1,4 @@
+import type { LedgerWritePriority } from "../domain/ledger.js";
 import {
 	type JsonObject,
 	type JsonValue,
@@ -6,7 +7,12 @@ import {
 } from "../json.js";
 import { applyDiffEntriesTo } from "../state.js";
 import type { StoryStore } from "../store/story-store.js";
-import type { NewStateDiff, StateDiff, StateDiffOp } from "../timeline.js";
+import type { StateDiff, StateDiffOp } from "../timeline.js";
+import {
+	type GuardedLedgerProposal,
+	commitGuardedLedgerWrites,
+	readLedgerPathArray,
+} from "./gateway.js";
 import { readLedger } from "./read.js";
 import { type LedgerDiffInput, validateLedgerDiff } from "./schema.js";
 import type { LedgerSource } from "./schema.js";
@@ -111,10 +117,13 @@ export class PendingLedgerView {
 		return { accepted, rejected };
 	}
 
-	/** 把尚未提交的写入交给台账；提交后读取以台账为准。 */
+	/** 把尚未提交的写入交由统一受守结算网关落盘；提交后读取以台账为准。 */
 	commit(options: {
 		readonly storyId: string;
 		readonly source: LedgerSource;
+		readonly priority?: LedgerWritePriority;
+		readonly allowedPrefixes?: readonly string[];
+		readonly writer?: string;
 	}): PendingLedgerCommit {
 		const rejected: PendingLedgerRejection[] = [];
 		const writes: PendingLedgerWrite[] = [];
@@ -128,31 +137,49 @@ export class PendingLedgerView {
 				});
 			}
 		}
-		const inserts: NewStateDiff[] = writes.map((write) =>
+		const prefixScope =
+			this.prefix === undefined ? undefined : [this.prefix.join(".")];
+		const proposals: GuardedLedgerProposal[] = writes.map((write) =>
 			write.op === "set"
 				? {
-						storyId: options.storyId,
-						nodeId: this.nodeId,
 						path: write.path,
 						op: "set",
 						value: write.value,
 						reason: write.reason ?? null,
-						source: options.source,
+						allowedPrefixes: prefixScope,
 					}
 				: {
-						storyId: options.storyId,
-						nodeId: this.nodeId,
 						path: write.path,
 						op: "delete",
 						reason: write.reason ?? null,
-						source: options.source,
+						allowedPrefixes: prefixScope,
 					},
 		);
-		const accepted =
-			inserts.length === 0 ? [] : this.store.appendStateDiffs(inserts);
+		const priority =
+			options.priority ??
+			(options.source === "player" ? "player_edit" : "rule_extension");
+		const gateway =
+			proposals.length === 0
+				? { accepted: [], rejected: [] }
+				: commitGuardedLedgerWrites(this.store, {
+						storyId: options.storyId,
+						nodeId: this.nodeId,
+						priority,
+						source: options.source,
+						allowedPrefixes: options.allowedPrefixes,
+						writer:
+							options.writer ??
+							(this.prefix === undefined
+								? "pending-ledger"
+								: `pending-ledger:${this.prefix.join(".")}`),
+						proposals,
+					});
+		for (const item of gateway.rejected) {
+			rejected.push({ path: item.path, reason: item.reason });
+		}
 		this.stagedWrites = [];
 		this.base = readLedger(this.store, this.nodeId, this.prefix);
-		return { accepted, rejected };
+		return { accepted: gateway.accepted, rejected };
 	}
 
 	private normaliseWrite(
@@ -161,7 +188,7 @@ export class PendingLedgerView {
 		index: number,
 	): PendingLedgerWrite {
 		const label = `写入[${index}]`;
-		const path = readWritePath(write.path, label);
+		const path = readLedgerPathArray(write.path, `${label} 的 path`);
 		if (
 			this.prefix !== undefined &&
 			(path.length <= this.prefix.length ||
@@ -194,19 +221,4 @@ export class PendingLedgerView {
 			reason: write.reason ?? null,
 		};
 	}
-}
-
-function readWritePath(
-	value: readonly string[],
-	label: string,
-): readonly string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${label} 的 path 必须是字符串组成的非空数组`);
-	}
-	for (const [index, segment] of value.entries()) {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label} 的 path[${index}] 必须是非空字符串`);
-		}
-	}
-	return [...value];
 }

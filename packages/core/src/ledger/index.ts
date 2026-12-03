@@ -3,6 +3,7 @@ export * from "./character-profile.js";
 export * from "./cli.js";
 export * from "./clues.js";
 export * from "./gap-pass.js";
+export * from "./gateway.js";
 export * from "./pending.js";
 export * from "./read.js";
 export * from "./reunion.js";

@@ -100,6 +100,8 @@ export interface FloorRendererDefinition {
 	readonly patterns?: readonly RegExp[];
 	/** 这个渲染器要用的交互桥能力。 */
 	readonly permissions?: readonly FloorBridgeCapability[];
+	/** 可选的台账写域前缀白名单（领域中性，缺省不附加额外写域限制）。 */
+	readonly allowedStatePrefixes?: readonly string[];
 	render(
 		input: FloorRenderInput,
 	): FloorRenderedContent | null | Promise<FloorRenderedContent | null>;
@@ -173,6 +175,34 @@ export function assertFloorRendererDefinition(
 		definition.permissions,
 		`楼层渲染器 ${definition.id} 的 permissions`,
 	);
+	if (definition.allowedStatePrefixes !== undefined) {
+		assertAllowedStatePrefixes(
+			definition.allowedStatePrefixes,
+			`楼层渲染器 ${definition.id} 的 allowedStatePrefixes`,
+		);
+	}
+}
+
+/** 校验写域前缀列表：允许省略，出现时每项为非空点分隔路径且不重复。 */
+export function assertAllowedStatePrefixes(
+	value: unknown,
+	label: string,
+): string[] | undefined {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value)) throw new Error(`${label} 必须是数组`);
+	const seen = new Set<string>();
+	return value.map((item, index) => {
+		if (
+			typeof item !== "string" ||
+			item.trim().length === 0 ||
+			item.split(".").some((segment) => segment.length === 0)
+		) {
+			throw new Error(`${label}[${index}] 必须是非空状态路径前缀`);
+		}
+		if (seen.has(item)) throw new Error(`${label} 重复声明了 ${item}`);
+		seen.add(item);
+		return item;
+	});
 }
 
 /** 楼层是否被认领：块类型命中任意一个，或正则命中原文。 */
@@ -250,6 +280,9 @@ export function createDeclarativeFloorRenderer(
 			parseFloorRendererPattern(source),
 		),
 		permissions: payload.permissions,
+		...(payload.allowedStatePrefixes === undefined
+			? {}
+			: { allowedStatePrefixes: payload.allowedStatePrefixes }),
 		render: (input) => ({
 			html: payload.template
 				.split("{{content}}")

@@ -60,7 +60,21 @@ const CHARACTER_TEXT_FIELDS = [
 	"outfit",
 	"status",
 	"location",
+	"posture",
+	"mood",
 ] as const;
+
+/** 易变角色状态域：后台结算/场记变化时须输出完整新值，由结算器比对旧快照精准落盘。 */
+export const VOLATILE_CHARACTER_FIELDS = [
+	"location",
+	"outfit",
+	"injuries",
+	"status",
+	"posture",
+	"mood",
+] as const;
+
+export type VolatileCharacterField = (typeof VOLATILE_CHARACTER_FIELDS)[number];
 
 const RELATION_TEXT_FIELDS = ["type", "stage", "turningPoint"] as const;
 
@@ -177,12 +191,23 @@ function validateCharacter(
 		requireEntityDeletion(path, diff, "character.<id>");
 		return;
 	}
+	if (rest.length === 3 && rest[1] === "injuries") {
+		requireText(path, diff, "injuries");
+		return;
+	}
 	if (rest.length !== 2) {
-		fail(path, "character 的路径必须是 character.<id>.<字段>");
+		fail(
+			path,
+			"character 的路径必须是 character.<id>.<字段> 或 character.<id>.injuries.<伤势键>",
+		);
 	}
 	const field = rest[1] as string;
 	if (field === "tier") {
 		requireEnum(path, diff, field, CHARACTER_TIERS);
+		return;
+	}
+	if (field === "injuries") {
+		requireStringArray(path, diff, field);
 		return;
 	}
 	if (includes(CHARACTER_TEXT_FIELDS, field)) {
@@ -302,20 +327,7 @@ function validateScene(
 		}
 		const field = rest[1] as string;
 		if (field === "participants") {
-			if (diff.op === "delete") return;
-			const participants = diff.value;
-			if (!Array.isArray(participants)) {
-				fail(path, "participants 必须是字符串数组");
-			}
-			for (let index = 0; index < participants.length; index += 1) {
-				const participant = participants[index];
-				if (
-					typeof participant !== "string" ||
-					participant.trim().length === 0
-				) {
-					fail(path, `participants[${index}] 必须是非空字符串`);
-				}
-			}
+			requireStringArray(path, diff, field);
 			return;
 		}
 		if (includes(SCENE_FIELDS, field)) {
@@ -470,6 +482,23 @@ function requireText(
 	if (diff.op === "delete") return;
 	if (typeof diff.value !== "string" || diff.value.trim().length === 0) {
 		fail(path, `${field} 必须是非空字符串`);
+	}
+}
+
+function requireStringArray(
+	path: readonly string[],
+	diff: LedgerDiffInput,
+	field: string,
+): void {
+	if (diff.op === "delete") return;
+	if (!Array.isArray(diff.value)) {
+		fail(path, `${field} 必须是字符串数组`);
+	}
+	for (let index = 0; index < diff.value.length; index += 1) {
+		const item = diff.value[index];
+		if (typeof item !== "string" || item.trim().length === 0) {
+			fail(path, `${field}[${index}] 必须是非空字符串`);
+		}
 	}
 }
 

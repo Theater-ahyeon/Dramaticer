@@ -3,6 +3,8 @@ import {
 	type ResolvedDirectorBeat,
 	resolveCurrentBeat,
 } from "../director/plan.js";
+import { findLockingPrefix } from "../domain/edits.js";
+import type { LedgerWritePriority } from "../domain/ledger.js";
 import {
 	type EntityKind,
 	type NewEntityInput,
@@ -18,13 +20,16 @@ import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import { parseJsonOutputArray } from "../memory/json-output.js";
 import { quoteMatches } from "../memory/quote.js";
 import type { StoryStore } from "../store/story-store.js";
-import type {
-	NewStateDiff,
-	StateDiffOp,
-	StoryTime,
-	TimelineNode,
-} from "../timeline.js";
+import type { StateDiffOp, StoryTime, TimelineNode } from "../timeline.js";
 import { ledgerChangeCardId, readBeforeEntry } from "./cards.js";
+import {
+	type GuardedLedgerProposal,
+	bestEffortLedgerPath,
+	commitGuardedLedgerWrites,
+	diffVolatileFieldOverwrites,
+	readLedgerPathArray,
+	readOptionalStoryTime,
+} from "./gateway.js";
 import {
 	CLUE_STATUSES,
 	type LedgerSource,
@@ -78,7 +83,7 @@ const DIFF_FIELDS = [
  * 台账命名空间与路径的说明；单独导出给合并调用复用，避免两处各写一份。
  */
 export const LEDGER_PATH_GUIDE: readonly string[] = [
-	"- character.<人物 id>.<tier|identity|appearance|outfit|status|location>，tier 取 lead 或 minor",
+	"- character.<人物 id>.<tier|identity|appearance|outfit|status|location|posture|mood|injuries>，tier 取 lead 或 minor；injuries 为当前全部伤势的字符串数组（痊愈给 []），或用 character.<人物 id>.injuries.<伤势键> 逐条记录",
 	'- relation.<from>.<to>.<type|stage|turningPoint|affectionInner|affectionOuter|inertia>，好感取 "敌对"、"冷淡"、"平常"、"亲近"、"倾心"，inertia 是 0 到 1',
 	"- item.<物品 id>.<holder|location|origin>；item.<物品 id>.log.<条目 id> 的值是 {text,nodeId,at}",
 	"- scene.places.<地点 id>.<name|description|parent>；scene.current.<place|posture|atmosphere|participants>",
@@ -100,6 +105,7 @@ const BASE_SYSTEM_PROMPT = [
 	"- confidence 是 0 到 1 的数字，表示这条事实有多确定。",
 	"- reason 可选，写一句话说明正文里的依据。",
 	"- 楼层里已经写入的路径不要重复输出。",
+	"- 易变角色字段（location、outfit、injuries、status、posture、mood）变化时，必须输出该字段的完整新值，禁止拼接旧碎片；injuries 输出当前全部伤势数组（痊愈给 []）或逐条写/删 injuries.<伤势键>。",
 	"- 不要写正文里没有依据的事实；没有需要补的楼层仍然输出一项，diffs 为空数组。",
 	"- 要写的事实如果与“冲突检查窗口”的原文明确矛盾，不要写进 diffs，写进同一楼层的 conflicts；conflicts 只写 path 与 reason，不写值。已有事实与最近原文一致时保留已有值。",
 ];
@@ -191,13 +197,12 @@ export interface FloorProposals {
 
 interface SettledFloor {
 	readonly nodeId: string;
-	readonly diffs: readonly NewStateDiff[];
+	readonly diffs: readonly GuardedLedgerProposal[];
 	/** 本楼层已有的不合格台账写入，写入前删除。 */
 	readonly deleteIds: readonly number[];
 	readonly repairs: readonly LedgerRepair[];
 	/** 与最近原文冲突、没有写进台账的提案；逐条转成待审变更卡。 */
 	readonly conflictFacts: readonly ConflictFact[];
-	readonly source: LedgerSource;
 	/** 本楼层整条被拒绝时不写拍状态。 */
 	readonly rejected: boolean;
 	/** 没有模型条目时为 null，此时也不写拍状态。 */
@@ -367,14 +372,21 @@ export function createSettleHandler(
 	};
 }
 
+export interface ApplySettlementOptions {
+	readonly priority?: LedgerWritePriority;
+	readonly allowedPrefixes?: readonly string[];
+	readonly writer?: string;
+}
+
 /**
- * 把整次结算输出写进台账：实体候选、实体建档、逐楼层的 diff 与变更卡在
- * 同一个事务里提交。
+ * 把整次结算输出写进台账：实体候选、实体建档、逐楼层的 diff（经统一受守结算网关）
+ * 与变更卡在同一个事务里提交。
  */
 export function applySettlementProposals(
 	store: StoryStore,
 	window: SettlementWindow,
 	proposals: ReadonlyMap<string, FloorProposals>,
+	options: ApplySettlementOptions = {},
 ): void {
 	const resolution = resolveWindowEntities(
 		store,
@@ -383,21 +395,9 @@ export function applySettlementProposals(
 		proposals,
 	);
 	const knowledgeFacts = collectKnowledgeFacts(window.snapshot);
-	const plans = window.floors.map((floor) =>
-		planFloor(
-			floor,
-			proposals.get(floor.nodeId) ?? null,
-			window.storyId,
-			resolution.canonical,
-			knowledgeFacts,
-		),
-	);
 	store.runInTransaction(() => {
 		const beatByNode = new Map(
 			(window.beats ?? []).map((beat) => [beat.nodeId, beat]),
-		);
-		const floorByNode = new Map(
-			window.floors.map((floor) => [floor.nodeId, floor]),
 		);
 		for (const candidate of resolution.candidates) {
 			store.upsertEntityCandidate(candidate);
@@ -405,31 +405,76 @@ export function applySettlementProposals(
 		for (const entity of resolution.promoted) {
 			store.upsertEntity(entity);
 		}
-		for (const plan of plans) {
+		for (const floor of window.floors) {
+			const previousSnapshot =
+				floor.parentId === null
+					? {}
+					: store.getStateSnapshot(floor.parentId).state;
+			const lockedPaths = store.ports.playerEdits.listLockedStatePaths(
+				window.storyId,
+				floor.nodeId,
+			);
+			const plan = planFloor(
+				floor,
+				proposals.get(floor.nodeId) ?? null,
+				resolution.canonical,
+				knowledgeFacts,
+				previousSnapshot,
+				lockedPaths,
+			);
 			if (plan.deleteIds.length > 0) {
 				store.deleteStateDiffs(plan.nodeId, plan.deleteIds);
 			}
-			if (plan.diffs.length > 0) {
-				store.appendStateDiffs(plan.diffs);
-			}
+			const gateway =
+				plan.diffs.length === 0
+					? { accepted: [], rejected: [] }
+					: commitGuardedLedgerWrites(store, {
+							storyId: window.storyId,
+							nodeId: plan.nodeId,
+							priority: options.priority ?? "background_settler",
+							source: "settler",
+							allowedPrefixes: options.allowedPrefixes,
+							writer: options.writer ?? "settle",
+							proposals: plan.diffs,
+						});
+			const fills: LedgerRepair[] = gateway.accepted.map((diff) => ({
+				path: diff.path,
+				action: "fill",
+				reason: diff.reason ?? "结算器补齐了本楼层没有写入的事实",
+			}));
+			const guardRepairs: LedgerRepair[] = gateway.rejected.map((item) => ({
+				path: item.path,
+				action: item.code === "validation" ? "delete" : "conflict",
+				reason: item.reason,
+			}));
+			const source: LedgerSource =
+				!plan.rejected &&
+				gateway.accepted.length === 0 &&
+				gateway.rejected.length === 0 &&
+				plan.repairs.length === 0
+					? "model"
+					: "settler";
 			store.recordLedgerSettlement({
 				nodeId: plan.nodeId,
 				storyId: window.storyId,
-				source: plan.source,
-				addedCount: plan.diffs.length,
-				repairs: plan.repairs,
+				source,
+				addedCount: gateway.accepted.length,
+				repairs: [...plan.repairs, ...fills, ...guardRepairs],
 			});
 			const beat = beatByNode.get(plan.nodeId);
-			const parentId = floorByNode.get(plan.nodeId)?.parentId ?? null;
 			if (
 				beat !== undefined &&
-				parentId !== null &&
+				floor.parentId !== null &&
 				!plan.rejected &&
 				plan.beatCompleted !== null
 			) {
 				// 结算窗口里的楼层按路径顺序处理；上一楼写下的完成记录会改变
 				// 下一楼父节点处解析出的当前拍。
-				const resolved = resolveCurrentBeat(store, window.storyId, parentId);
+				const resolved = resolveCurrentBeat(
+					store,
+					window.storyId,
+					floor.parentId,
+				);
 				if (resolved !== null && resolved.beat.id === beat.beatId) {
 					store.saveDirectorBeatState({
 						nodeId: plan.nodeId,
@@ -635,7 +680,7 @@ function readConflict(value: unknown, label: string): SettlerConflict {
 	const record = assertPlainObject(value, label);
 	rejectUnknownKeys(record, ["path", "reason"], label);
 	return {
-		path: readPath(record.path, `${label}.path`),
+		path: readLedgerPathArray(record.path, `${label}.path`),
 		reason: readRequiredText(record.reason, `${label}.reason`),
 	};
 }
@@ -845,15 +890,17 @@ function knowledgeKey(knower: string, factId: string): string {
 }
 
 /**
- * 把一个楼层的模型输出整理成待写入的 diff：本楼层已有的写入优先，
- * 该楼层任一条目不合格时整条拒绝，其余楼层照常写入。冲突事实只记入修复。
+ * 把一个楼层的模型输出整理成待写入的 diff：本楼层已有的未锁写入跳过，
+ * 祖先玩家锁交由统一受守结算网关按条拒绝并记录；该楼层任一条目格式非法时
+ * 整条拒绝，其余楼层照常写入。冲突事实只记入修复。
  */
 function planFloor(
 	floor: WindowFloor,
 	proposals: FloorProposals | null,
-	storyId: string,
 	canonical: EntityCanonicalNames,
 	knowledgeFacts: Set<string>,
+	previousSnapshot: JsonObject,
+	lockedPaths: readonly (readonly string[])[],
 ): SettledFloor {
 	const diffs = proposals?.diffs ?? [];
 	const covered = new Set(
@@ -861,10 +908,7 @@ function planFloor(
 			JSON.stringify(canonicalizePath(item.path, canonical)),
 		),
 	);
-	const accepted = new Map<
-		string,
-		{ readonly diff: NewStateDiff; readonly reason: string | null }
-	>();
+	const accepted = new Map<string, GuardedLedgerProposal>();
 	const existingRepairs: LedgerRepair[] = floor.invalid.map((item) => ({
 		path: item.path,
 		action: "delete",
@@ -900,70 +944,75 @@ function planFloor(
 			proposal = readProposal(raw, label);
 		} catch (error) {
 			rejections.push({
-				path: bestEffortPath(raw),
+				path: bestEffortLedgerPath(raw),
 				action: "delete",
 				reason: error instanceof Error ? error.message : String(error),
 			});
 			continue;
 		}
-		const path = canonicalizePath(proposal.diff.path, canonical);
-		const key = JSON.stringify(path);
-		if (covered.has(key)) continue;
-		// v5 §3.5：引文只用来定位，对不上照样按楼层锚点写入；「谁得知了什么」
-		// 例外，原文里没有得知经过就是泄密。
-		if (
-			path[0] === "knowledge" &&
-			proposal.diff.sourceQuote !== null &&
-			!quoteMatches(floor.raw, proposal.diff.sourceQuote)
-		) {
-			rejections.push({
-				path,
-				action: "delete",
-				reason: `${label}：让未知情者知道了秘密，原文里没有得知的经过`,
-			});
-			continue;
-		}
-		try {
-			const diff = rewriteClueStatus({ ...proposal.diff, path }, rewrites);
-			validateLedgerDiff({
-				path: diff.path,
-				op: diff.op,
-				value: diff.value,
-				storyTime: diff.storyTime,
-				source: "settler",
-				confidence: diff.confidence,
-			});
-			if (conflictPaths.has(key)) {
-				conflicting.set(key, diff);
+		const canonicalPath = canonicalizePath(proposal.diff.path, canonical);
+		const expanded = diffVolatileFieldOverwrites(previousSnapshot, [
+			{ ...proposal.diff, path: canonicalPath },
+		]);
+		for (const item of expanded) {
+			const path = item.path;
+			const key = JSON.stringify(path);
+			const isLocked = findLockingPrefix(path, lockedPaths) !== null;
+			if (!isLocked && covered.has(key)) continue;
+			// v5 §3.5：引文只用来定位，对不上照样按楼层锚点写入；「谁得知了什么」
+			// 例外，原文里没有得知经过就是泄密。
+			if (
+				path[0] === "knowledge" &&
+				item.sourceQuote !== null &&
+				!quoteMatches(floor.raw, item.sourceQuote)
+			) {
+				rejections.push({
+					path,
+					action: "delete",
+					reason: `${label}：让未知情者知道了秘密，原文里没有得知的经过`,
+				});
 				continue;
 			}
-			const knowledgeKey = knowledgeFactKey(diff);
-			if (knowledgeKey !== null) {
-				if (knowledgeFacts.has(knowledgeKey)) continue;
-				knowledgeFacts.add(knowledgeKey);
-			}
-			const common = {
-				storyId,
-				nodeId: floor.nodeId,
-				path: diff.path,
-				reason: proposal.reason,
-				source: "settler" as const,
-				storyTime: diff.storyTime,
-				confidence: diff.confidence,
-			};
-			accepted.set(key, {
-				diff:
+			try {
+				const diff = rewriteClueStatus(item, rewrites);
+				validateLedgerDiff({
+					path: diff.path,
+					op: diff.op,
+					...(diff.op === "set" ? { value: diff.value } : {}),
+					storyTime: diff.storyTime,
+					source: "settler",
+					confidence: diff.confidence,
+				});
+				if (conflictPaths.has(key)) {
+					conflicting.set(key, diff);
+					continue;
+				}
+				const knowledgeKey = knowledgeFactKey(diff);
+				if (knowledgeKey !== null && !isLocked) {
+					if (knowledgeFacts.has(knowledgeKey)) continue;
+					knowledgeFacts.add(knowledgeKey);
+				}
+				const common = {
+					nodeId: floor.nodeId,
+					path: diff.path,
+					reason: proposal.reason,
+					source: "settler" as const,
+					storyTime: diff.storyTime,
+					confidence: diff.confidence,
+				};
+				accepted.set(
+					key,
 					diff.op === "set"
 						? { ...common, op: "set", value: diff.value }
 						: { ...common, op: "delete" },
-				reason: proposal.reason,
-			});
-		} catch (error) {
-			rejections.push({
-				path,
-				action: "delete",
-				reason: error instanceof Error ? error.message : String(error),
-			});
+				);
+			} catch (error) {
+				rejections.push({
+					path,
+					action: "delete",
+					reason: error instanceof Error ? error.message : String(error),
+				});
+			}
 		}
 	}
 	const deleteIds = floor.invalid.map((item) => item.id);
@@ -980,30 +1029,16 @@ function planFloor(
 			deleteIds,
 			repairs: [...existingRepairs, ...conflictRepairs, ...rejections],
 			conflictFacts,
-			source: "settler",
 			rejected: true,
 			beatCompleted,
 		};
 	}
-	const entries = [...accepted.values()];
-	const fills: LedgerRepair[] = entries.map((entry) => ({
-		path: entry.diff.path,
-		action: "fill",
-		reason: entry.reason ?? "结算器补齐了本楼层没有写入的事实",
-	}));
 	return {
 		nodeId: floor.nodeId,
-		diffs: entries.map((entry) => entry.diff),
+		diffs: [...accepted.values()],
 		deleteIds,
-		repairs: [...existingRepairs, ...rewrites, ...conflictRepairs, ...fills],
+		repairs: [...existingRepairs, ...rewrites, ...conflictRepairs],
 		conflictFacts,
-		source:
-			entries.length === 0 &&
-			rewrites.length === 0 &&
-			existingRepairs.length === 0 &&
-			conflictRepairs.length === 0
-				? "model"
-				: "settler",
 		rejected: false,
 		beatCompleted,
 	};
@@ -1012,7 +1047,7 @@ function planFloor(
 function readProposal(value: unknown, label: string): SettlerProposal {
 	const record = assertPlainObject(value, label);
 	rejectUnknownKeys(record, DIFF_FIELDS, label);
-	const path = readPath(record.path, `${label}.path`);
+	const path = readLedgerPathArray(record.path, `${label}.path`);
 	const op = record.op;
 	if (op !== "set" && op !== "delete") {
 		throw new Error(`${label}.op 只能是 set 或 delete，收到 ${String(op)}`);
@@ -1030,52 +1065,17 @@ function readProposal(value: unknown, label: string): SettlerProposal {
 	if (confidence === null) {
 		throw new Error(`${label}.confidence 必须是 0 到 1 的数字`);
 	}
-	const storyTime = readStoryTime(record.storyTime, `${label}.storyTime`);
-	const reason = readReason(record.reason, `${label}.reason`);
-	const sourceQuote = readReason(record.sourceQuote, `${label}.sourceQuote`);
 	return {
 		diff: {
 			path,
 			op,
 			value: op === "set" ? record.value : null,
-			storyTime,
+			storyTime: readOptionalStoryTime(record.storyTime, `${label}.storyTime`),
 			confidence,
-			sourceQuote,
+			sourceQuote: readReason(record.sourceQuote, `${label}.sourceQuote`),
 		},
-		reason,
+		reason: readReason(record.reason, `${label}.reason`),
 	};
-}
-
-function readPath(value: unknown, label: string): readonly string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${label} 必须是字符串组成的非空数组`);
-	}
-	const path: string[] = [];
-	for (const [index, segment] of value.entries()) {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label}[${index}] 必须是非空字符串`);
-		}
-		path.push(segment);
-	}
-	return path;
-}
-
-function readStoryTime(value: unknown, label: string): StoryTime | null {
-	if (value === undefined || value === null) return null;
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, ["start", "end"], label);
-	return {
-		start: readBound(record.start, `${label}.start`),
-		end: readBound(record.end, `${label}.end`),
-	};
-}
-
-function readBound(value: unknown, label: string): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${label} 必须是非空字符串或 null`);
-	}
-	return value;
 }
 
 function readReason(value: unknown, label: string): string | null {
@@ -1104,20 +1104,4 @@ function rewriteClueStatus(
 		reason: `线索状态 ${JSON.stringify(value)} 不在允许取值里，改写为 ${mapped}`,
 	});
 	return { ...proposal, value: mapped };
-}
-
-function bestEffortPath(value: unknown): readonly string[] {
-	if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-		const path = (value as Record<string, unknown>).path;
-		if (Array.isArray(path) && path.length > 0) {
-			if (
-				path.every(
-					(segment) => typeof segment === "string" && segment.length > 0,
-				)
-			) {
-				return path as readonly string[];
-			}
-		}
-	}
-	return ["-"];
 }

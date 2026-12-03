@@ -8,15 +8,16 @@
 
 **Blocked by:** p0a-kernel/02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 玩家锁定任意状态路径后，连续 5 楼 `settle`、`scene_log`、`PendingLedgerView` 与沙箱 `writeState` 对该路径及其子树的覆盖次数 = 0，被拒条目完整记入 `memory_rejections` 与 Trace
-- [ ] `routes-sandbox.ts` 不再伪造 `source: "player"`；沙箱或 `st-mvu` 试图写入非 `mvu.*` 路径（如 `character.林雪.outfit`）被统一结算网关硬拒绝并写入 Trace，写 `mvu.*` 路径且未锁时正常生效
-- [ ] `packages/core/src/ledger/schema.ts` 与 `LEDGER_PATH_GUIDE` 合法支持 `injuries` / `injuries.<slug>` / `mood` / `posture`；G5 组合场景测试全绿：锁 `character.林雪.outfit` + 不锁 `character.林雪.injuries` + 同楼规则扩展与后台结算同时提议修改两者 → `outfit` 0 覆盖、`injuries` 按优先级正常落盘、Trace 记录拒收原因
-- [ ] 后台 `scene_log` 输出易变字段新完整值时，结算器自动与旧快照 diff 写入精准 `state_diffs`，旧伤/旧衣着不叠罗汉；前台主模型（快速写法）协议不受任何结构化输出强制（I13）
-- [ ] `pnpm check` 全绿通过
+- [x] 玩家锁定任意状态路径后，连续 5 楼 `settle`、`scene_log`、`PendingLedgerView` 与沙箱 `writeState` 对该路径及其子树的覆盖次数 = 0，被拒条目完整记入 `memory_rejections` 与 Trace
+- [x] `routes-sandbox.ts` 不再伪造 `source: "player"`；沙箱或 `st-mvu` 试图写入非 `mvu.*` 路径（如 `character.林雪.outfit`）被统一结算网关硬拒绝并写入 Trace，写 `mvu.*` 路径且未锁时正常生效
+- [x] `packages/core/src/ledger/schema.ts` 与 `LEDGER_PATH_GUIDE` 合法支持 `injuries` / `injuries.<slug>` / `mood` / `posture`；G5 组合场景测试全绿：锁 `character.林雪.outfit` + 不锁 `character.林雪.injuries` + 同楼规则扩展与后台结算同时提议修改两者 → `outfit` 0 覆盖、`injuries` 按优先级正常落盘、Trace 记录拒收原因
+- [x] 后台 `scene_log` 输出易变字段新完整值时，结算器自动与旧快照 diff 写入精准 `state_diffs`，旧伤/旧衣着不叠罗汉；前台主模型（快速写法）协议不受任何结构化输出强制（I13）
+- [x] `pnpm check` 全绿通过（含 `scripts/gate-baseline.json` 重锁：310 测试文件，2,633 unit passed）
 
 规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.2、§3(G5)
 
 ## Comments
 可与 `p0a-kernel/03`、`p0a-kernel/05` 在独立 Git worktree 并行开发。
+完成：2026-12-03 落地 `ledger/gateway.ts` 统一受守结算网关（祖先玩家锁前缀守卫、四级静态优先级、领域中性 `allowedPrefixes` 写域隔离、易变字段全量覆写差分器），全量收口 `settle.ts`/`scene-log.ts`/`pending.ts`/`routes-sandbox.ts`（消除 `source: "player"` 伪造），在 `st-compat` 声明 `mvu` 写域，扩展 `ledger/schema.ts` 与 `LEDGER_PATH_GUIDE`，并补齐 G5 公共端口契约测试。

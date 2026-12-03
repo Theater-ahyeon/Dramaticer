@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import {
 	StoryStore,
 	applySettlementProposals,
+	editState,
 	prepareSettlement,
 	readLedger,
 } from "@dramaticer/core";
@@ -218,5 +219,50 @@ describe("MVU 变量与台账 mvu 命名空间", () => {
 			角色: { 好感度: 20 },
 			世界: { 时间: "早晨" },
 		});
+	});
+
+	it("祖先路径玩家锁住 mvu 变量时，st-mvu 提交被统一网关拒收并写入 Trace 与 memory_rejections", () => {
+		const store = openTempStore();
+		seed(store);
+		const first = MvuLedgerSession.open({
+			store,
+			nodeId: "a1",
+			state: initState(),
+		});
+		first.commit({ storyId: "s1" });
+		editState(store, "s1", "a1", ["mvu", "角色", "好感度"], 50);
+
+		const a2 = store.appendNode({
+			id: "a2",
+			storyId: "s1",
+			parentId: "a1",
+			role: "assistant",
+			raw: "第二楼。",
+		});
+		const session = MvuLedgerSession.open({
+			store,
+			nodeId: a2.id,
+			state: initState(),
+		});
+		session.apply([
+			{ op: "replace", path: "/角色/好感度", value: 99 },
+			{ op: "replace", path: "/世界/时间", value: "黄昏" },
+		]);
+		const commit = session.commit({ storyId: "s1" });
+		expect(commit.accepted.map((d) => d.path)).toEqual([
+			["mvu", "世界", "时间"],
+		]);
+		expect(commit.repairs).toHaveLength(1);
+		expect(commit.repairs[0]?.path).toEqual(["mvu", "角色", "好感度"]);
+		expect(
+			commit.trace.some(
+				(t) => t.outcome === "rejected" && t.path?.join("/") === "角色/好感度",
+			),
+		).toBe(true);
+		expect(readLedger(store, a2.id, ["mvu"])).toEqual({
+			角色: { 好感度: 50 },
+			世界: { 时间: "黄昏" },
+		});
+		expect(store.listMemoryRejections("s1")).toHaveLength(1);
 	});
 });

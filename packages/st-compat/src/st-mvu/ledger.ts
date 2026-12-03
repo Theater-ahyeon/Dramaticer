@@ -22,6 +22,9 @@ import {
 
 export const ST_MVU_PLUGIN_ID = "st-mvu";
 
+/** st-mvu 写域严格限定在 `mvu.*` 命名空间，禁止覆写原生台账域（§2.2、I15）。 */
+export const ST_MVU_ALLOWED_PREFIXES: readonly string[] = ["mvu"];
+
 /** 变量写入在插件 Trace 里的目标；与代码插件 `ledger-write` 的记录口径一致。 */
 export const ST_MVU_LEDGER_TARGET = "mvu";
 
@@ -162,6 +165,9 @@ export class MvuLedgerSession {
 		const result = this.view.commit({
 			storyId: options.storyId,
 			source: options.source ?? "settler",
+			priority: "rule_extension",
+			allowedPrefixes: ST_MVU_ALLOWED_PREFIXES,
+			writer: ST_MVU_PLUGIN_ID,
 		});
 		const trace: MvuLedgerTraceEntry[] = [
 			...result.accepted.map(

@@ -37,6 +37,9 @@ export const ST_RENDERER_PERMISSIONS: readonly FloorBridgeCapability[] = [
 	"openImage",
 ];
 
+/** ST 渲染器写域严格锁定在 `mvu.*`，严禁覆写原生 `character.*` / `scene.*`（§2.2、I15）。 */
+export const ST_RENDERER_ALLOWED_STATE_PREFIXES: readonly string[] = ["mvu"];
+
 const ST_RENDERER_NAMES: Readonly<Record<StRendererId, string>> = {
 	[ST_CONTENT_RENDERER_ID]: "酒馆美化正则",
 	[ST_HELPER_RENDERER_ID]: "酒馆助手脚本",
@@ -263,6 +266,17 @@ export function stRendererPermissions(
 		if (entry.id === id) return entry.enabled ? entry.permissions : null;
 	}
 	return null;
+}
+
+/** ST 渲染器的写域前缀策略；未启用或非 ST 渲染器返回 null。 */
+export function stRendererAllowedStatePrefixes(
+	store: StoryStore,
+	storyId: string,
+	id: string,
+): readonly string[] | null {
+	return stRendererPermissions(store, storyId, id) === null
+		? null
+		: ST_RENDERER_ALLOWED_STATE_PREFIXES;
 }
 
 function scanStCardUiDomains(

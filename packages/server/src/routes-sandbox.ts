@@ -7,6 +7,7 @@ import {
 	type StoryStore,
 	allowStorySandboxDomain,
 	assertJsonValue,
+	commitGuardedLedgerWrites,
 	installStoryFloorRenderer,
 	isSandboxRejectionKind,
 	listSandboxRejections,
@@ -16,7 +17,6 @@ import {
 	recordSandboxRejection,
 	setStoryFloorRendererEnabled,
 	storySandboxRendererSummaries,
-	validateLedgerDiff,
 } from "@dramaticer/core";
 import type {
 	SandboxRejectionView,
@@ -34,7 +34,7 @@ import {
 	stRendererSummaries,
 } from "@dramaticer/st-compat";
 import { HttpError, sendJson } from "./http.js";
-import { renderStoryFloors, storyRendererPermissions } from "./renderers.js";
+import { renderStoryFloors, storyRendererWritePolicy } from "./renderers.js";
 import {
 	assertKnownKeys,
 	fieldError,
@@ -238,19 +238,15 @@ export async function handleStorySandboxRoute(
 		);
 		const write = requireObject(body.write, "write");
 		assertKnownKeys(write, ["path", "op", "value"], "write");
-		const permissions = storyRendererPermissions(
-			options.store,
-			storyId,
-			renderer,
-		);
-		if (permissions === null) {
+		const policy = storyRendererWritePolicy(options.store, storyId, renderer);
+		if (policy === null) {
 			throw new HttpError(
 				403,
 				"forbidden",
 				`未知或已关闭的楼层渲染器：${renderer}`,
 			);
 		}
-		if (!permissions.includes("writeState")) {
+		if (!policy.permissions.includes("writeState")) {
 			recordSandboxRejection(options.store, {
 				storyId,
 				nodeId: node.id,
@@ -261,44 +257,18 @@ export async function handleStorySandboxRoute(
 			});
 			throw new HttpError(403, "forbidden", "渲染器没有声明 writeState 权限");
 		}
-		let written = 0;
+		let path: string[];
+		let op: "set" | "delete";
 		try {
-			const path = writePath(write.path);
-			const op = write.op;
-			if (op !== "set" && op !== "delete") {
+			path = writePath(write.path);
+			if (write.op !== "set" && write.op !== "delete") {
 				throw new Error("write.op 只能是 set 或 delete");
 			}
+			op = write.op;
+			if (op === "delete" && write.value !== undefined) {
+				throw new Error("write.op 为 delete 时不能携带 value");
+			}
 			if (op === "set") assertJsonValue(write.value, "write.value");
-			validateLedgerDiff({
-				path,
-				op,
-				...(op === "set" ? { value: write.value } : {}),
-				source: "player",
-			});
-			const diffs =
-				op === "set"
-					? [
-							{
-								storyId,
-								nodeId: node.id,
-								path,
-								op,
-								value: write.value,
-								source: "player",
-								reason: `楼层渲染插件 ${renderer} 写入`,
-							} as const,
-						]
-					: [
-							{
-								storyId,
-								nodeId: node.id,
-								path,
-								op,
-								source: "player",
-								reason: `楼层渲染插件 ${renderer} 写入`,
-							} as const,
-						];
-			written = options.store.appendStateDiffs(diffs).length;
 		} catch (error) {
 			recordSandboxRejection(options.store, {
 				storyId,
@@ -310,10 +280,60 @@ export async function handleStorySandboxRoute(
 			});
 			throw toBadRequest(error, "write");
 		}
+		// 统一走受守结算网关：不再伪造 source: "player"，强制服从祖先玩家锁与写域前缀隔离（§2.2、I16）。
+		const outcome = commitGuardedLedgerWrites(options.store, {
+			storyId,
+			nodeId: node.id,
+			priority: "rule_extension",
+			source: "settler",
+			allowedPrefixes: policy.allowedStatePrefixes,
+			writer: `楼层渲染插件 ${renderer}`,
+			proposals: [
+				op === "set"
+					? {
+							path,
+							op,
+							value: write.value,
+							reason: `楼层渲染插件 ${renderer} 写入`,
+						}
+					: {
+							path,
+							op,
+							reason: `楼层渲染插件 ${renderer} 写入`,
+						},
+			],
+		});
+		const rejection = outcome.rejected[0];
+		if (rejection !== undefined) {
+			recordSandboxRejection(options.store, {
+				storyId,
+				nodeId: node.id,
+				renderer,
+				kind: "bridge",
+				target: "writeState",
+				reason: rejection.reason,
+			});
+			if (rejection.code === "scope_violation") {
+				throw new HttpError(403, "forbidden", rejection.reason, {
+					code: rejection.code,
+					path: rejection.path,
+				});
+			}
+			if (
+				rejection.code === "player_lock" ||
+				rejection.code === "priority_conflict"
+			) {
+				throw new HttpError(409, "conflict", rejection.reason, {
+					code: rejection.code,
+					path: rejection.path,
+				});
+			}
+			throw toBadRequest(new Error(rejection.reason), "write");
+		}
 		const result: SandboxStateWriteResult = {
 			storyId,
 			nodeId: node.id,
-			written,
+			written: outcome.accepted.length,
 		};
 		sendJson(res, 200, result);
 		return;
