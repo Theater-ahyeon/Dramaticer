@@ -39,7 +39,7 @@ export interface BackgroundSchedulerOptions {
 
 /**
  * 回合结束后在后台补建并执行任务。队列按最近调度的故事优先，任何时刻只有一个
- * drain 在跑；每个 drain 内部也按任务创建顺序逐个执行。
+ * drain 在跑；每个 drain 内部按任务优先级降序、创建时间升序逐个执行。
  */
 export class BackgroundScheduler {
 	readonly #store: StoryStore;
@@ -54,6 +54,7 @@ export class BackgroundScheduler {
 	#nextPriority = 0;
 	readonly #controller = new AbortController();
 	#pump: Promise<void> | null = null;
+	#lastRegistry: BackgroundJobRegistry | null = null;
 	#closed = false;
 
 	constructor(options: BackgroundSchedulerOptions) {
@@ -71,6 +72,18 @@ export class BackgroundScheduler {
 		this.#limit = options.limit;
 		this.#now = options.now;
 		this.#illustrate = options.illustrate ?? null;
+	}
+
+	/** 返回最近运行或默认参数构造的后台任务注册表，供只读状态/预算查询使用。 */
+	getRegistry(): BackgroundJobRegistry {
+		return (
+			this.#lastRegistry ??
+			this.#createRegistry({
+				backgroundClient: null,
+				plannerClient: null,
+				embedder: null,
+			})
+		);
 	}
 
 	/** 把一个故事排进后台队列；最近调度的故事排在最前，重复调度只保留一次。 */
@@ -142,6 +155,7 @@ export class BackgroundScheduler {
 			return false;
 		}
 		const registry = this.#createRegistry(runtime);
+		this.#lastRegistry = registry;
 		const kinds = resolveStoryBackgroundKinds(
 			registry,
 			readStoryBackgroundSwitches(this.#store, storyId),

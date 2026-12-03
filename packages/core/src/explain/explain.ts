@@ -8,6 +8,11 @@ import {
 	resolveCurrentBeat,
 } from "../director/plan.js";
 import type { DirectorDecision } from "../director/types.js";
+import {
+	BACKGROUND_BUDGET_EVENTS_KV_KEY,
+	type BackgroundBudgetEvent,
+	parseStoredBackgroundBudgetEvents,
+} from "../domain/background.js";
 import type { LedgerFact } from "../ledger/read.js";
 import { readLedgerFacts } from "../ledger/read.js";
 import {
@@ -116,6 +121,8 @@ export interface ExplainReport {
 	readonly beats: ExplainBeatSection;
 	/** 当前路径的场次划分与每场归档状态。 */
 	readonly scenes: ExplainSceneSection;
+	/** 近期与该楼层或故事相关的后台预算延后与重试上限事件。 */
+	readonly backgroundBudgetEvents: readonly BackgroundBudgetEvent[];
 	/** 某一部分没有记录时的明确说明。 */
 	readonly notes: readonly string[];
 	readonly suggestions: readonly ExplainSuggestion[];
@@ -142,7 +149,8 @@ export function explainNode(
 		| "getSceneLog"
 		| "getSceneArchive"
 		| "listSceneControlKindsOnPath"
-	>,
+	> &
+		Partial<Pick<StoryStore, "getStoryValue">>,
 	nodeId: string,
 ): ExplainReport {
 	if (typeof nodeId !== "string" || nodeId.length === 0) {
@@ -193,6 +201,10 @@ export function explainNode(
 			`楼层 ${decisionNodeId} 没有导演决策记录：导演关闭，或者这一轮没有评估导演。`,
 		);
 	}
+	const backgroundBudgetEvents = parseStoredBackgroundBudgetEvents(
+		store.getStoryValue?.(node.storyId, BACKGROUND_BUDGET_EVENTS_KV_KEY) ??
+			null,
+	).filter((event) => event.nodeId === nodeId || event.nodeId === null);
 	const report: ExplainReport = {
 		nodeId,
 		storyId: node.storyId,
@@ -209,6 +221,7 @@ export function explainNode(
 		director: decision === null ? null : { nodeId: decisionNodeId, decision },
 		beats: buildBeatSection(store, node.storyId, nodeId),
 		scenes: buildSceneSection(store, nodeId),
+		backgroundBudgetEvents,
 		notes,
 		suggestions: [],
 	};
@@ -810,6 +823,18 @@ export function renderExplainReport(report: ExplainReport): string {
 		lines.push(
 			`   - 场次 ${index + 1}：${range}（${scene.floorCount} 楼，${boundary}），${status}`,
 		);
+	}
+
+	lines.push("");
+	lines.push("11. 后台预算与延后记录");
+	if (report.backgroundBudgetEvents.length === 0) {
+		lines.push("   没有记录。");
+	} else {
+		for (const event of report.backgroundBudgetEvents) {
+			lines.push(
+				`   - ${event.kind}（${event.code}）：${event.reason}（常规配额 ${event.regularUsed}/${event.regularLimit}，记录于 ${event.at}）`,
+			);
+		}
 	}
 
 	if (report.notes.length > 0) {

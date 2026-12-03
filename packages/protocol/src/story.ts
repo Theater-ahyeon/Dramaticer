@@ -1,4 +1,5 @@
 import type {
+	BackgroundBudgetSnapshot,
 	BackgroundJobCounts,
 	BackgroundJobStatus,
 	CardDependencyReport,
@@ -50,6 +51,8 @@ export interface StoryJobsView {
 		readonly perFloorTokens: number;
 		readonly oneTimeTokens: number;
 	};
+	/** I11 后台预算核算：常规 2N 配额、单楼自动重试、三类显式豁免独立记账与延后原因。 */
+	readonly budget?: BackgroundBudgetSnapshot;
 }
 
 export interface CreateStoryRequest {

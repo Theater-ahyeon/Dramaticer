@@ -1,6 +1,22 @@
 import { isCasConflictError } from "../domain/cas.js";
-import type { LlmClient, LlmResult } from "../llm/types.js";
+import {
+	LlmAllChannelsFailedError,
+	type LlmCallOptions,
+	type LlmClient,
+	type LlmResult,
+} from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
+import {
+	type BackgroundBudgetEvent,
+	BackgroundBudgetExceededError,
+	type BackgroundBudgetSnapshot,
+	MAX_BACKGROUND_AUTO_RETRIES_PER_FLOOR,
+	appendBackgroundBudgetEvents,
+	readBackgroundBudgetSnapshot,
+	resolveBackgroundBudgetCategory,
+	saveFloorAutoRetries,
+	sortPendingJobsByPriority,
+} from "./budget.js";
 import {
 	type BackgroundJob,
 	BackgroundJobDeferredError,
@@ -9,7 +25,8 @@ import {
 	type BackgroundJobStatus,
 } from "./types.js";
 
-export const MAX_BACKGROUND_JOB_ATTEMPTS = 3;
+/** I11 默认最大尝试次数：首轮 1 次 + 单楼自动重试硬上限 1 次 = 2 次。 */
+export const MAX_BACKGROUND_JOB_ATTEMPTS = 2;
 export const DEFAULT_BACKGROUND_JOB_LIMIT = 20;
 export const MAX_BACKGROUND_JOB_LIMIT = 1_000;
 
@@ -43,6 +60,7 @@ export interface DrainBackgroundJobsOptions {
 	/** 只处理这些类型；不设置时使用注册表里的全部类型。 */
 	readonly kinds?: readonly string[];
 	readonly limit?: number;
+	/** 豁免任务的最大执行次数上限；常规任务仍受 I11 单楼最多 1 次自动重试（共 2 次）约束。 */
 	readonly maxAttempts?: number;
 	/** 本轮离上一次回复落定的秒数；不传时按 0 算。 */
 	readonly gapSeconds?: number;
@@ -68,11 +86,13 @@ export interface BackgroundDrainResult {
 	/** 本轮因为楼层不在当前路径上而丢弃的任务数。 */
 	readonly discarded: number;
 	readonly runs: readonly BackgroundJobRun[];
+	/** 本轮执行后的 I11 预算快照与因预算/重试上限被延后的记录。 */
+	readonly budget?: BackgroundBudgetSnapshot;
 }
 
 /**
- * 补齐缺失任务后按创建顺序执行一轮。每个任务本轮最多执行一次；
- * 失败的任务退回 pending，累计执行次数达到上限后标为 failed。
+ * 补齐缺失任务后按 I11 优先级降序、创建时间升序执行一轮。每个任务本轮最多执行一次；
+ * 失败的任务退回 pending，累计执行次数达到上限后标为 failed（常规任务单楼自动重试上限 1 次）。
  * 可延后档只在长间隙或会话结束后执行；楼层已经不在当前路径上的任务直接丢弃。
  */
 export async function drainBackgroundJobs(
@@ -141,16 +161,27 @@ export async function drainBackgroundJobs(
 	const headPath = store.getPathToHead(storyId);
 	const activeNodeIds =
 		headPath.length === 0 ? null : new Set(headPath.map((node) => node.id));
-	const pending = store.listBackgroundJobs({
+	const allPending = store.listBackgroundJobs({
 		storyId,
 		status: "pending",
 		kinds: executableKinds,
-		limit,
 	});
+	const pending = sortPendingJobsByPriority(allPending, registry);
+	const initialBudget = readBackgroundBudgetSnapshot(store, storyId, registry);
+	const liveBudget = {
+		regularUsed: initialBudget.regularUsed,
+		regularLimit: initialBudget.regularLimit,
+	};
+	const floorAutoRetries = new Map<string, number>(
+		Object.entries(initialBudget.floorAutoRetries),
+	);
+	const budgetEvents: BackgroundBudgetEvent[] = [];
 	const runs: BackgroundJobRun[] = [];
 	let discarded = 0;
+	let processed = 0;
 	for (const job of pending) {
 		if (options.signal?.aborted) break;
+		if (processed >= limit) break;
 		const type = registry.get(job.kind);
 		if (type === undefined) {
 			throw new Error(`没有注册后台任务类型 ${job.kind}`);
@@ -165,6 +196,7 @@ export async function drainBackgroundJobs(
 				new Date(now()).toISOString(),
 			);
 			discarded += 1;
+			processed += 1;
 			runs.push({
 				jobId: dropped.id,
 				nodeId: dropped.nodeId,
@@ -175,22 +207,113 @@ export async function drainBackgroundJobs(
 			});
 			continue;
 		}
-		const running = store.startBackgroundJob(
-			job.id,
-			new Date(now()).toISOString(),
-		);
+		const category = resolveBackgroundBudgetCategory(job.kind, type);
+		const isRegular = category === "regular";
+		const floorKey = job.nodeId ?? job.anchorNodeId ?? "__story__";
+		const nowIso = new Date(now()).toISOString();
+		if (isRegular) {
+			// 单楼自动重试硬上限 = 1（仅限制常规任务自动重试，且计入 2N 配额）。
+			if (
+				job.attempts >= 1 &&
+				(floorAutoRetries.get(floorKey) ?? 0) >=
+					MAX_BACKGROUND_AUTO_RETRIES_PER_FLOOR
+			) {
+				const reason = `单楼自动重试已达 I11 硬上限（${MAX_BACKGROUND_AUTO_RETRIES_PER_FLOOR} 次）`;
+				const capped = store.failBackgroundJob(job.id, {
+					error: reason,
+					maxAttempts: Math.max(1, job.attempts),
+					finishedAt: nowIso,
+					fromPending: true,
+				});
+				budgetEvents.push({
+					kind: job.kind,
+					nodeId: job.nodeId,
+					category,
+					code: "retry_cap_exceeded",
+					reason,
+					regularUsed: liveBudget.regularUsed,
+					regularLimit: liveBudget.regularLimit,
+					at: nowIso,
+				});
+				processed += 1;
+				runs.push({
+					jobId: capped.id,
+					nodeId: capped.nodeId,
+					kind: capped.kind,
+					status: capped.status,
+					attempts: capped.attempts,
+					error: capped.lastError,
+				});
+				continue;
+			}
+			// 常规 2N 预算已耗尽时（含 regularLimit === 0），按优先级延后低优常规任务（保留 pending 并记 Trace）。
+			if (liveBudget.regularUsed >= liveBudget.regularLimit) {
+				const reason = `I11 后台预算已达上限（已用 ${liveBudget.regularUsed} / 上限 ${liveBudget.regularLimit}），已延后 ${job.kind}`;
+				budgetEvents.push({
+					kind: job.kind,
+					nodeId: job.nodeId,
+					category,
+					code: "budget_exhausted",
+					reason,
+					regularUsed: liveBudget.regularUsed,
+					regularLimit: liveBudget.regularLimit,
+					at: nowIso,
+				});
+				continue;
+			}
+		}
+		const running = store.startBackgroundJob(job.id, nowIso);
+		processed += 1;
+		const consumeRetryIfNeeded = (): void => {
+			if (!isRegular || running.attempts < 2) return;
+			floorAutoRetries.set(floorKey, (floorAutoRetries.get(floorKey) ?? 0) + 1);
+			saveFloorAutoRetries(store, storyId, floorAutoRetries);
+		};
 		const checkStale = (): boolean => isBackgroundJobStale(store, running);
 		const usage = { calls: 0, tokens: 0 };
 		try {
 			await type.handler({
 				store,
-				client: countingClient(options.client, usage),
+				client: countingClient(
+					type.client ?? options.client,
+					usage,
+					isRegular ? liveBudget : null,
+				),
 				job: running,
 				isStale: checkStale,
 				...(options.signal === undefined ? {} : { signal: options.signal }),
 			});
 		} catch (error) {
 			store.addBackgroundJobUsage(job.id, usage);
+			if (error instanceof BackgroundBudgetExceededError) {
+				const executedCalls = usage.calls > 0;
+				if (executedCalls) {
+					consumeRetryIfNeeded();
+				}
+				const deferred = store.deferBackgroundJob(
+					job.id,
+					executedCalls ? { keepAttempt: true } : undefined,
+				);
+				budgetEvents.push({
+					kind: job.kind,
+					nodeId: job.nodeId,
+					category,
+					code: "budget_exhausted",
+					reason: error.message,
+					regularUsed: liveBudget.regularUsed,
+					regularLimit: liveBudget.regularLimit,
+					at: new Date(now()).toISOString(),
+				});
+				runs.push({
+					jobId: deferred.id,
+					nodeId: deferred.nodeId,
+					kind: deferred.kind,
+					status: deferred.status,
+					attempts: deferred.attempts,
+					error: error.message,
+				});
+				continue;
+			}
 			if (isCasConflictError(error)) {
 				const stale = store.markBackgroundJobStale(
 					job.id,
@@ -209,7 +332,14 @@ export async function drainBackgroundJobs(
 				continue;
 			}
 			if (error instanceof BackgroundJobDeferredError) {
-				const deferred = store.deferBackgroundJob(job.id);
+				const executedCalls = usage.calls > 0;
+				if (executedCalls) {
+					consumeRetryIfNeeded();
+				}
+				const deferred = store.deferBackgroundJob(
+					job.id,
+					executedCalls ? { keepAttempt: true } : undefined,
+				);
 				runs.push({
 					jobId: deferred.id,
 					nodeId: deferred.nodeId,
@@ -232,12 +362,33 @@ export async function drainBackgroundJobs(
 				});
 				break;
 			}
+			consumeRetryIfNeeded();
 			const message = error instanceof Error ? error.message : String(error);
+			const retryCapReached =
+				isRegular &&
+				(floorAutoRetries.get(floorKey) ?? 0) >=
+					MAX_BACKGROUND_AUTO_RETRIES_PER_FLOOR;
+			const effectiveMaxAttempts = retryCapReached
+				? Math.min(maxAttempts, running.attempts)
+				: maxAttempts;
+			const finishedAt = new Date(now()).toISOString();
 			const failed = store.failBackgroundJob(job.id, {
 				error: message.length > 0 ? message : "后台任务执行失败",
-				maxAttempts,
-				finishedAt: new Date(now()).toISOString(),
+				maxAttempts: effectiveMaxAttempts,
+				finishedAt,
 			});
+			if (retryCapReached && failed.status === "failed") {
+				budgetEvents.push({
+					kind: job.kind,
+					nodeId: job.nodeId,
+					category,
+					code: "retry_cap_exceeded",
+					reason: `单楼自动重试已达 I11 硬上限（${MAX_BACKGROUND_AUTO_RETRIES_PER_FLOOR} 次）`,
+					regularUsed: liveBudget.regularUsed,
+					regularLimit: liveBudget.regularLimit,
+					at: finishedAt,
+				});
+			}
 			runs.push({
 				jobId: failed.id,
 				nodeId: failed.nodeId,
@@ -266,6 +417,7 @@ export async function drainBackgroundJobs(
 			});
 			continue;
 		}
+		consumeRetryIfNeeded();
 		const done = store.finishBackgroundJob(
 			job.id,
 			new Date(now()).toISOString(),
@@ -279,30 +431,118 @@ export async function drainBackgroundJobs(
 			error: done.lastError,
 		});
 	}
-	return { enqueued: enqueued.length, discarded, runs };
+	appendBackgroundBudgetEvents(store, storyId, budgetEvents);
+	if (enqueued.length === 0 && runs.length === 0 && budgetEvents.length === 0) {
+		return { enqueued: 0, discarded, runs };
+	}
+	const budget = readBackgroundBudgetSnapshot(store, storyId, registry);
+	return { enqueued: enqueued.length, discarded, runs, budget };
 }
 
 /**
- * 给处理器的客户端套一层计数：每次实际发出的请求与 token 记到任务上，
- * 检视器按它算每楼的后台调用（缓存命中不算）。
+ * 给处理器的客户端套一层计数与 I11 预算准入：
+ * 1. 常规任务发起实际调用前检查 `regularUsed < regularLimit`，超限立即抛受控延后错误；
+ * 2. 上游失败（如 429/500）同样计入 `calls` 与常规 2N 配额；缓存命中不计费。
  */
 function countingClient(
 	client: LlmClient,
 	usage: { calls: number; tokens: number },
+	regularBudget: { regularUsed: number; readonly regularLimit: number } | null,
 ): LlmClient {
-	const record = (result: LlmResult): LlmResult => {
-		if (result.cached !== true) {
-			usage.calls += Math.max(1, result.attempts ?? 1);
-		}
-		usage.tokens += result.usage?.totalTokens ?? 0;
-		return result;
-	};
-	// 用代理保留客户端原型上的其他方法（流式等），只拦 complete。
 	return new Proxy(client, {
 		get(target, property, receiver) {
 			if (property === "complete") {
-				return async (...args: Parameters<LlmClient["complete"]>) =>
-					record(await target.complete(...args));
+				return async (...args: Parameters<LlmClient["complete"]>) => {
+					if (regularBudget === null) {
+						try {
+							const result: LlmResult = await target.complete(...args);
+							if (result.cached !== true) {
+								usage.calls += Math.max(1, result.attempts ?? 1);
+							}
+							usage.tokens += result.usage?.totalTokens ?? 0;
+							return result;
+						} catch (error) {
+							usage.calls +=
+								error instanceof LlmAllChannelsFailedError
+									? Math.max(1, error.totalAttempts ?? error.failures.length)
+									: 1;
+							throw error;
+						}
+					}
+					const remaining =
+						regularBudget.regularLimit - regularBudget.regularUsed;
+					if (remaining <= 0) {
+						throw new BackgroundBudgetExceededError(
+							regularBudget.regularUsed,
+							regularBudget.regularLimit,
+						);
+					}
+					regularBudget.regularUsed += 1;
+					const [request, callOptions, ...rest] = args;
+					const requestedMaxAttempts =
+						callOptions?.maxAttempts !== undefined &&
+						Number.isInteger(callOptions.maxAttempts) &&
+						callOptions.maxAttempts > 0
+							? callOptions.maxAttempts
+							: remaining;
+					const cappedMaxRounds = Math.min(
+						callOptions?.continuation?.maxRounds ?? 1,
+						Math.max(0, remaining - 1),
+					);
+					const effectiveOptions: LlmCallOptions = {
+						...callOptions,
+						maxAttempts: Math.min(requestedMaxAttempts, remaining),
+						continuation: {
+							...callOptions?.continuation,
+							maxRounds: cappedMaxRounds,
+						},
+					};
+					try {
+						const result: LlmResult = await target.complete(
+							request,
+							effectiveOptions,
+							...rest,
+						);
+						if (result.cached === true) {
+							regularBudget.regularUsed = Math.max(
+								0,
+								regularBudget.regularUsed - 1,
+							);
+						} else {
+							const billed = Math.max(1, result.attempts ?? 1);
+							if (billed > remaining) {
+								usage.calls += remaining;
+								regularBudget.regularUsed = regularBudget.regularLimit;
+								throw new BackgroundBudgetExceededError(
+									regularBudget.regularLimit,
+									regularBudget.regularLimit,
+								);
+							}
+							usage.calls += billed;
+							if (billed > 1) {
+								regularBudget.regularUsed += billed - 1;
+							}
+						}
+						usage.tokens += result.usage?.totalTokens ?? 0;
+						return result;
+					} catch (error) {
+						if (error instanceof BackgroundBudgetExceededError) {
+							throw error;
+						}
+						const failedCalls =
+							error instanceof LlmAllChannelsFailedError
+								? Math.min(
+										remaining,
+										Math.max(1, error.totalAttempts ?? error.failures.length),
+									)
+								: 1;
+						usage.calls += failedCalls;
+						if (failedCalls > 1) {
+							regularBudget.regularUsed += failedCalls - 1;
+						}
+						throw error;
+					}
+				};
 			}
 			const value = Reflect.get(target, property, receiver);
 			return typeof value === "function" ? value.bind(target) : value;

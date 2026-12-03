@@ -453,4 +453,43 @@ describe("LlmRouter", () => {
 		).rejects.toThrow("中途停止");
 		await expect(stream.result()).rejects.toThrow("中途停止");
 	});
+
+	it("多轮续写后若后续轮次全部失败，LlmAllChannelsFailedError.totalAttempts 累计全部轮次并受 maxAttempts 约束", async () => {
+		const channel = fakeChannel(
+			"a",
+			(_req, call) => {
+				if (call === 1) {
+					return {
+						throw: new LlmProviderError("首轮抖动", {
+							status: 500,
+							retryable: true,
+						}),
+					};
+				}
+				if (call === 2) {
+					return {
+						text: "截断前半",
+						stopReason: "length",
+						usage: usage(10, 5),
+					};
+				}
+				return {
+					throw: new LlmProviderError("续写轮失败", {
+						status: 503,
+						retryable: true,
+					}),
+				};
+			},
+			{ maxRetries: 2 },
+		);
+
+		const error = await createRouter([channel])
+			.complete(request(), { maxAttempts: 4 })
+			.catch((caught: unknown) => caught);
+
+		expect(error).toBeInstanceOf(LlmAllChannelsFailedError);
+		expect(channel.calls).toHaveLength(4);
+		expect((error as LlmAllChannelsFailedError).failures).toHaveLength(2);
+		expect((error as LlmAllChannelsFailedError).totalAttempts).toBe(4);
+	});
 });

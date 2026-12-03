@@ -142,6 +142,7 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 	const breakdown = context.data?.breakdown ?? null;
 	const calls = jobs.data?.calls;
 	const counts = jobs.data?.counts;
+	const budget = jobs.data?.budget;
 
 	return (
 		<>
@@ -214,6 +215,14 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 							<dd className="num">
 								{average(calls.perFloor, calls.floors)}（{calls.floors} 楼）
 							</dd>
+							{budget === undefined ? null : (
+								<>
+									<dt>常规配额</dt>
+									<dd className="num">
+										{budget.regularUsed} / {budget.regularLimit}
+									</dd>
+								</>
+							)}
 							<dt>每楼 token</dt>
 							<dd className="num">
 								{calls.floors === 0
@@ -223,10 +232,29 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 										)}
 							</dd>
 							<dt>一次性导入</dt>
-							<dd className="num">{calls.oneTime}</dd>
+							<dd className="num">
+								{budget?.exemptUsed.import ?? calls.oneTime}
+							</dd>
 							<dt>插图</dt>
-							<dd className="num">{calls.images}</dd>
+							<dd className="num">
+								{budget?.exemptUsed.illustration ?? calls.images}
+							</dd>
+							{budget === undefined ? null : (
+								<>
+									<dt>回放重算</dt>
+									<dd className="num">{budget.exemptUsed.replay}</dd>
+								</>
+							)}
 						</dl>
+						{(budget?.recentEvents ?? []).length > 0 ? (
+							<ul className="insplist">
+								{budget?.recentEvents.slice(-5).map((item, idx) => (
+									<li key={`${item.at}-${item.kind}-${idx}`}>
+										<b>{item.kind}</b> {item.reason}
+									</li>
+								))}
+							</ul>
+						) : null}
 						{(jobs.data?.recentErrors ?? []).length > 0 ? (
 							<ul className="insplist">
 								{jobs.data?.recentErrors.map((item) => (

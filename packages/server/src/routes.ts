@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type AssistantDocsIndex,
 	type AssistantSearchClient,
+	type BackgroundJobRegistry,
 	type ImagesConfig,
 	type LlmChannel,
 	type LlmChannelConfig,
@@ -141,6 +142,8 @@ export interface ApiRouteOptions {
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
 	readonly scheduler?: BackgroundScheduler | null;
+	/** 后台任务注册表；未传时从 scheduler 或默认注册表解析，供只读预算统计使用。 */
+	readonly backgroundRegistry?: BackgroundJobRegistry | null;
 	/** 原著抽取的后台调度；没有配置渠道时为 null。 */
 	readonly canonWorker?: CanonExtractionWorker | null;
 	readonly log: (line: string) => void;

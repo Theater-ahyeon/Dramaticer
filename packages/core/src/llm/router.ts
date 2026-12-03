@@ -142,6 +142,12 @@ export class LlmRouter implements LlmStreamingClient {
 			}
 		}
 
+		const maxAttempts =
+			options?.maxAttempts !== undefined &&
+			Number.isInteger(options.maxAttempts) &&
+			options.maxAttempts > 0
+				? options.maxAttempts
+				: undefined;
 		const totalRounds = 1 + continuationOptions.maxRounds;
 		/** 本次调用的输出上限；续写轮次与首轮共用这个上限。 */
 		const outputCap = request.maxTokens ?? route.model.maxTokens;
@@ -157,17 +163,34 @@ export class LlmRouter implements LlmStreamingClient {
 
 		while (true) {
 			throwIfAborted(request.signal);
+			const remainingAttempts =
+				maxAttempts === undefined
+					? undefined
+					: Math.max(0, maxAttempts - attempts);
 			const priorChars = generatedText.length;
-			const round = await this.runRound({
-				route,
-				channels,
-				request,
-				priorText: generatedText,
-				priorReasoning: generatedReasoning,
-				continuation,
-				maxTokens: Math.max(1, outputCap - outputTokens),
-				emit,
-			});
+			let round: Awaited<ReturnType<LlmRouter["runRound"]>>;
+			try {
+				round = await this.runRound({
+					route,
+					channels,
+					request,
+					priorText: generatedText,
+					priorReasoning: generatedReasoning,
+					continuation,
+					maxTokens: Math.max(1, outputCap - outputTokens),
+					maxAttempts: remainingAttempts,
+					emit,
+				});
+			} catch (error) {
+				if (error instanceof LlmAllChannelsFailedError && attempts > 0) {
+					throw new LlmAllChannelsFailedError(
+						error.model,
+						error.failures,
+						attempts + error.totalAttempts,
+					);
+				}
+				throw error;
+			}
 			attempts += round.attempts;
 			rounds += 1;
 			generatedText = round.text;
@@ -184,6 +207,7 @@ export class LlmRouter implements LlmStreamingClient {
 				generatedText.length + generatedReasoning.length > 0;
 			const shouldContinue =
 				rounds < totalRounds &&
+				(maxAttempts === undefined || attempts < maxAttempts) &&
 				outputTokens < outputCap &&
 				((truncation !== null &&
 					continuationOptions.continueOn.includes(truncation)) ||
@@ -263,6 +287,7 @@ export class LlmRouter implements LlmStreamingClient {
 		readonly continuation: LlmRequest["continuation"];
 		/** 本轮允许生成的输出 token 数；续写轮次只拿剩余额度。 */
 		readonly maxTokens: number;
+		readonly maxAttempts?: number;
 		readonly emit: (event: LlmStreamEvent) => void;
 	}): Promise<{
 		readonly result: LlmProviderResult;
@@ -282,7 +307,13 @@ export class LlmRouter implements LlmStreamingClient {
 			null;
 
 		for (const channel of input.channels) {
+			if (input.maxAttempts !== undefined && attempts >= input.maxAttempts) {
+				break;
+			}
 			for (let retries = 0; ; ) {
+				if (input.maxAttempts !== undefined && attempts >= input.maxAttempts) {
+					break;
+				}
 				throwIfAborted(input.request.signal);
 				await this.acquireSlot(channel, input.request.signal);
 				attempts += 1;
@@ -420,7 +451,11 @@ export class LlmRouter implements LlmStreamingClient {
 				usage: roundUsage,
 			};
 		}
-		throw new LlmAllChannelsFailedError(input.route.model.id, failures);
+		throw new LlmAllChannelsFailedError(
+			input.route.model.id,
+			failures,
+			attempts,
+		);
 	}
 
 	private async acquireSlot(

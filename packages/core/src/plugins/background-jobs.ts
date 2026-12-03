@@ -261,18 +261,14 @@ export interface BackgroundJobPluginOptions {
 	readonly illustrate?: IllustrateHandlerOptions | null;
 }
 
-function plannerOptions(plannerClient: LlmClient | null): {
-	client?: LlmClient;
-} {
-	return plannerClient === null ? {} : { client: plannerClient };
-}
-
 /** 运行时依赖按选项补齐任务类型；不设置依赖时不注册对应任务。 */
 export function createBackgroundJobPlugins(
 	options: BackgroundJobPluginOptions = {},
 ): readonly BackgroundJobPlugin[] {
 	const embedder = options.embedder ?? null;
 	const plannerClient = options.plannerClient ?? null;
+	const plannerClientOption =
+		plannerClient === null ? {} : { client: plannerClient };
 	const illustrate = options.illustrate ?? null;
 	const plugins: BackgroundJobPlugin[] = [...BACKGROUND_JOB_PLUGINS];
 	if (illustrate !== null) {
@@ -287,7 +283,8 @@ export function createBackgroundJobPlugins(
 	}
 	plugins.push(
 		backgroundJobPlugin(DIRECTOR_PLAN_JOB_PLUGIN, DIRECTOR_PLAN_JOB_KIND, {
-			handler: createDirectorPlanHandler(plannerOptions(plannerClient)),
+			handler: createDirectorPlanHandler(),
+			...plannerClientOption,
 			enqueue: "story",
 			tier: "deferred",
 			needsRun: directorPlanNeedsRun,
@@ -305,7 +302,8 @@ export function createBackgroundJobPlugins(
 			needsRun: planReviewNeedsRun,
 		}),
 		backgroundJobPlugin(CHAPTER_PLAN_JOB_PLUGIN, CHAPTER_PLAN_JOB_KIND, {
-			handler: createChapterPlanHandler(plannerOptions(plannerClient)),
+			handler: createChapterPlanHandler(),
+			...plannerClientOption,
 			enqueue: "story",
 			tier: "deferred",
 			needsRun: chapterPlanNeedsRun,
@@ -314,9 +312,8 @@ export function createBackgroundJobPlugins(
 			BLUEPRINT_SUGGESTION_JOB_PLUGIN,
 			BLUEPRINT_SUGGESTION_JOB_KIND,
 			{
-				handler: createBlueprintSuggestionHandler(
-					plannerOptions(plannerClient),
-				),
+				handler: createBlueprintSuggestionHandler(),
+				...plannerClientOption,
 				enqueue: "story",
 				tier: "gap",
 				needsRun: blueprintSuggestionNeedsRun,
@@ -326,7 +323,8 @@ export function createBackgroundJobPlugins(
 			CANDIDATE_ACTIONS_JOB_PLUGIN,
 			CANDIDATE_ACTIONS_JOB_KIND,
 			{
-				handler: createCandidateActionsHandler(plannerOptions(plannerClient)),
+				handler: createCandidateActionsHandler(),
+				...plannerClientOption,
 				enqueue: "settled",
 				tier: "gap",
 			},

@@ -1,5 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import {
+	appendBackgroundBudgetEvents,
+	createBackgroundJobRegistry,
+	drainBackgroundJobs,
+	parseChannelsConfig,
+} from "@dramaticer/core";
 import type { StoryJobsView } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
@@ -134,6 +140,89 @@ describe("GET /api/stories/:id/jobs", () => {
 			perFloorTokens: 1000,
 			oneTimeTokens: 900,
 		});
+		expect(view.budget).toMatchObject({
+			confirmedFloors: 0,
+			budgetFloors: 1,
+			regularUsed: 2,
+			regularLimit: 2,
+			remainingRegular: 0,
+			exemptUsed: { import: 2, illustration: 1, replay: 0, total: 3 },
+		});
+	});
+
+	it("budget 字段按 I11 口径分栏统计常规配额、三类豁免与延后事件", async () => {
+		const running = await startTestServer();
+		const store = running.store;
+		store.createStory({ id: "s1", title: "I11 检视器分栏" });
+		const a0 = store.appendNode({
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "开场",
+		});
+		store.appendNode({
+			storyId: "s1",
+			parentId: a0.id,
+			role: "user",
+			raw: "推进",
+		});
+		const record = (kind: string, calls: number) => {
+			const [job] = store.enqueueStoryBackgroundJobs({
+				storyId: "s1",
+				kinds: [kind],
+				createdAt: "2026-12-03T10:00:00.000Z",
+			});
+			if (job === undefined) throw new Error(`${kind} 没有入队`);
+			store.startBackgroundJob(job.id);
+			store.addBackgroundJobUsage(job.id, { calls, tokens: calls * 100 });
+			store.finishBackgroundJob(job.id);
+		};
+		record("scene_log", 2);
+		record("canon_extract", 4);
+		record("image_generate", 2);
+		record("replay_settle", 3);
+		appendBackgroundBudgetEvents(store, "s1", [
+			{
+				kind: "prepare",
+				nodeId: a0.id,
+				category: "regular",
+				code: "budget_exhausted",
+				reason: "I11 后台预算已达上限（已用 2 / 上限 2），已延后 prepare",
+				regularUsed: 2,
+				regularLimit: 2,
+				at: "2026-12-03T10:00:05.000Z",
+			},
+		]);
+
+		const view = (await (
+			await fetch(`${running.origin}/api/stories/s1/jobs`)
+		).json()) as StoryJobsView;
+		expect(view.budget).toEqual({
+			confirmedFloors: 1,
+			budgetFloors: 1,
+			regularUsed: 2,
+			regularLimit: 2,
+			remainingRegular: 0,
+			exemptUsed: {
+				import: 4,
+				illustration: 2,
+				replay: 3,
+				total: 9,
+			},
+			floorAutoRetries: {},
+			recentEvents: [
+				{
+					kind: "prepare",
+					nodeId: a0.id,
+					category: "regular",
+					code: "budget_exhausted",
+					reason: "I11 后台预算已达上限（已用 2 / 上限 2），已延后 prepare",
+					regularUsed: 2,
+					regularLimit: 2,
+					at: "2026-12-03T10:00:05.000Z",
+				},
+			],
+		});
 	});
 
 	it("故事不存在返回 404，非 GET 返回 405", async () => {
@@ -147,6 +236,118 @@ describe("GET /api/stories/:id/jobs", () => {
 			},
 		);
 		expect(wrongMethod.status).toBe(405);
+	});
+
+	it("使用活动 BackgroundJobRegistry 对自定义 budgetCategory 与 image_organize 保持与 drain 一致", async () => {
+		const dir = tempDir();
+		const webRoot = join(dir, "web");
+		writeWeb(webRoot);
+		const customRegistry = createBackgroundJobRegistry({
+			book_ingest: {
+				enqueue: "story",
+				tier: "gap",
+				budgetCategory: "exempt_import",
+				needsRun: () => false,
+				async handler({ client }) {
+					await client.complete({
+						messages: [{ role: "user", content: "ingest" }],
+					});
+				},
+			},
+		});
+		const running = await startServer({
+			dbPath: join(dir, "story.db"),
+			webRoot,
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			log: () => undefined,
+			channels: {
+				load: async () =>
+					parseChannelsConfig(
+						`
+channels:
+  c1:
+    api: openai-completions
+    baseUrl: http://127.0.0.1:9
+    apiKey: "\${TEST_KEY}"
+models:
+  main:
+    id: fake
+    channels: [c1]
+roles:
+  writer: main
+`,
+						{ TEST_KEY: "test" },
+					),
+				createBackgroundRegistry: () => customRegistry,
+			},
+		});
+		onTestFinished(() => running.close());
+		const store = running.store;
+		store.createStory({ id: "s1", title: "自定义注册表口径" });
+		store.appendNode({
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "开场",
+		});
+		const [ingest] = store.enqueueStoryBackgroundJobs({
+			storyId: "s1",
+			kinds: ["book_ingest"],
+		});
+		if (ingest === undefined) throw new Error("未入队");
+		const drain = await drainBackgroundJobs({
+			store,
+			registry: customRegistry,
+			client: {
+				async complete() {
+					return {
+						text: "ok",
+						reasoning: "",
+						toolCalls: [],
+						finishReason: "stop",
+						stopReason: "stop",
+						model: "m",
+						channel: "c",
+						usage: {
+							promptTokens: 1,
+							completionTokens: 1,
+							totalTokens: 2,
+							reasoningTokens: 0,
+							cachedTokens: 0,
+						},
+						raw: null,
+						cached: false,
+						attempts: 1,
+						rounds: 1,
+						truncation: null,
+						continuation: null,
+					};
+				},
+			},
+			storyId: "s1",
+			kinds: ["book_ingest"],
+		});
+
+		const [organize] = store.enqueueStoryBackgroundJobs({
+			storyId: "s1",
+			kinds: ["image_organize"],
+		});
+		if (organize === undefined) throw new Error("未入队");
+		store.startBackgroundJob(organize.id);
+		store.addBackgroundJobUsage(organize.id, { calls: 1, tokens: 50 });
+		store.finishBackgroundJob(organize.id);
+
+		const view = (await (
+			await fetch(`${running.origin}/api/stories/s1/jobs`)
+		).json()) as StoryJobsView;
+		expect(drain.budget?.exemptUsed.import).toBe(1);
+		expect(view.budget?.exemptUsed.import).toBe(1);
+		expect(view.budget?.regularUsed).toBe(1);
+		expect(view.calls.oneTime).toBe(1);
+		expect(view.calls.perFloor).toBe(1);
+		expect(view.calls.images).toBe(0);
 	});
 });
 

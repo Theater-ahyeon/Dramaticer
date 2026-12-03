@@ -104,6 +104,47 @@ describe("后台保底客户端", () => {
 		expect(texts).toEqual(["保底 写的"]);
 		expect((await stream.result()).text).toBe("保底 写的");
 	});
+
+	it("maxAttempts 已在主模型耗尽时不再触发保底，未耗尽时扣除已用次数并累加 attempts", async () => {
+		const fallbackCalls: number[] = [];
+		const primaryExhausted: LlmStreamingClient = {
+			async complete() {
+				throw new LlmAllChannelsFailedError(
+					"deepseek/v4",
+					[
+						{ channel: "bg-1", error: new Error("500") },
+						{ channel: "bg-2", error: new Error("500") },
+					],
+					2,
+				);
+			},
+			stream() {
+				throw new Error("not used");
+			},
+		};
+		const fallbackOk: LlmStreamingClient = {
+			async complete(_request, options) {
+				fallbackCalls.push(options?.maxAttempts ?? -1);
+				return { ...result("保底"), cached: false, attempts: 1 } as LlmResult;
+			},
+			stream() {
+				throw new Error("not used");
+			},
+		};
+		const client = createFallbackClient({
+			primary: primaryExhausted,
+			fallback: fallbackOk,
+		});
+
+		await expect(
+			client.complete(request, { maxAttempts: 2 }),
+		).rejects.toBeInstanceOf(LlmAllChannelsFailedError);
+		expect(fallbackCalls).toEqual([]);
+
+		const ok = await client.complete(request, { maxAttempts: 4 });
+		expect(fallbackCalls).toEqual([2]);
+		expect(ok.attempts).toBe(3);
+	});
 });
 
 const yaml = (backgroundExtra: string, fallbackChannel: string) => `

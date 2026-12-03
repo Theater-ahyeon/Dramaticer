@@ -458,3 +458,19 @@ describe("G4: CompiledTurnIR single exit & cold/hot lore split", () => {
 		expect(r.out).toContain("lore_constant");
 	});
 });
+
+describe("G8: I6 manual turnMode guard", () => {
+	it("rejects programmatic updateStorySettings({ turnMode }) in core/chat or core/background", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/auto-switch.ts",
+			'export function switchMode(store: { updateStorySettings(id: string, u: { turnMode: string }): void }) { store.updateStorySettings("s1", { turnMode: "deep" }); }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G8]");
+		expect(r.out).toContain("turnMode");
+	});
+});

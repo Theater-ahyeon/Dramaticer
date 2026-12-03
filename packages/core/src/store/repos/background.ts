@@ -57,6 +57,8 @@ export interface FailBackgroundJobInput {
 	readonly error: string;
 	readonly maxAttempts: number;
 	readonly finishedAt?: string;
+	/** true 时直接将 pending 任务标记为 failed（不经过 startBackgroundJob，不增加 attempts）。 */
+	readonly fromPending?: boolean;
 }
 
 function isBackgroundJobStatus(value: unknown): value is BackgroundJobStatus {
@@ -193,6 +195,7 @@ export class BackgroundRepo extends StoreRepo {
 			VALUES (?, ?, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)
 			ON CONFLICT (node_id, kind) DO UPDATE SET
 				status = 'pending',
+				attempts = 0,
 				last_error = NULL,
 				started_at = NULL,
 				finished_at = NULL,
@@ -207,12 +210,27 @@ export class BackgroundRepo extends StoreRepo {
 			VALUES (?, NULL, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)
 			ON CONFLICT (story_id, kind) WHERE node_id IS NULL DO UPDATE SET
 				status = 'pending',
+				attempts = 0,
 				last_error = NULL,
 				started_at = NULL,
 				finished_at = NULL,
 				anchor_node_id = excluded.anchor_node_id,
 				story_revision = excluded.story_revision
-			WHERE background_jobs.status IN ('done', 'failed', 'discarded', 'stale')
+			WHERE (
+				background_jobs.status IN ('done', 'discarded', 'stale')
+				OR (
+					background_jobs.status = 'pending'
+					AND background_jobs.attempts = 0
+					AND (
+						background_jobs.anchor_node_id IS NOT excluded.anchor_node_id
+						OR background_jobs.story_revision IS NOT excluded.story_revision
+					)
+				)
+				OR (
+					background_jobs.status = 'failed'
+					AND background_jobs.anchor_node_id IS NOT excluded.anchor_node_id
+				)
+			)
 			RETURNING id`,
 		);
 		const created: BackgroundJob[] = [];
@@ -302,7 +320,7 @@ export class BackgroundRepo extends StoreRepo {
 		);
 		const reopen = this.db.prepare(
 			`UPDATE background_jobs
-			SET status = 'pending', last_error = NULL, started_at = NULL, finished_at = NULL,
+			SET status = 'pending', attempts = 0, last_error = NULL, started_at = NULL, finished_at = NULL,
 				anchor_node_id = ?, story_revision = ?
 			WHERE id = ? AND status IN ('done', 'failed', 'discarded', 'stale')`,
 		);
@@ -539,6 +557,24 @@ export class BackgroundRepo extends StoreRepo {
 	 */
 	failBackgroundJob(id: number, input: FailBackgroundJobInput): BackgroundJob {
 		const job = this.#requireBackgroundJob(id);
+		if (input.fromPending === true) {
+			if (job.status !== "pending") {
+				throw new Error(
+					`后台任务 ${id} 的状态是 ${job.status}，只有 pending 可以直接拦截失败`,
+				);
+			}
+			assertNonEmptyString(input.error, "后台任务的错误信息");
+			const at = input.finishedAt ?? new Date().toISOString();
+			assertNonEmptyString(at, "后台任务的完成时间");
+			this.db
+				.prepare(
+					`UPDATE background_jobs
+					SET status = 'failed', last_error = ?, finished_at = ?
+					WHERE id = ?`,
+				)
+				.run(input.error, at, id);
+			return this.#requireBackgroundJob(id);
+		}
 		if (job.status !== "running") {
 			throw new Error(
 				`后台任务 ${id} 的状态是 ${job.status}，只有 running 可以记录失败`,
@@ -572,23 +608,30 @@ export class BackgroundRepo extends StoreRepo {
 	}
 
 	/**
-	 * 把 running 任务退回 pending，并且不消耗执行次数：任务依赖的其它任务还没完成，
-	 * 下一轮再试。
+	 * 把 running 任务退回 pending；默认不消耗执行次数（依赖未就绪等），
+	 * 传入 `keepAttempt: true` 时保留本次已消耗的执行次数（如调用过模型后触达预算墙）。
 	 */
-	deferBackgroundJob(id: number): BackgroundJob {
+	deferBackgroundJob(
+		id: number,
+		options?: { readonly keepAttempt?: boolean },
+	): BackgroundJob {
 		const job = this.#requireBackgroundJob(id);
 		if (job.status !== "running") {
 			throw new Error(
 				`后台任务 ${id} 的状态是 ${job.status}，只有 running 可以退回等待`,
 			);
 		}
+		const nextAttempts =
+			options?.keepAttempt === true
+				? job.attempts
+				: Math.max(job.attempts - 1, 0);
 		this.db
 			.prepare(
 				`UPDATE background_jobs
-				SET status = 'pending', attempts = attempts - 1, started_at = NULL, finished_at = NULL
+				SET status = 'pending', attempts = ?, started_at = NULL, finished_at = NULL
 				WHERE id = ?`,
 			)
-			.run(id);
+			.run(nextAttempts, id);
 		return this.#requireBackgroundJob(id);
 	}
 

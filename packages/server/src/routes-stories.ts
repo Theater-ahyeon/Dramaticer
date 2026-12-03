@@ -1,20 +1,22 @@
 // server 路由：故事、导入、楼层树与路径、实体、设定、后台任务、连载（refactor/06 从 routes.ts 拆出）。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-	ILLUSTRATE_JOB_KIND,
-	ONE_TIME_JOB_KINDS,
+	type BackgroundJobRegistry,
 	type StateDiff,
 	type Story,
 	type StoryStore,
 	type TimelineNode,
+	createDefaultBackgroundJobRegistry,
 	enqueueOpeningBackgroundJobs,
 	enqueueVisualProfileBackgroundJob,
 	exportSerialBook,
 	fulfillLedgerClue,
 	isJsonObject,
 	listLedgerEntities,
+	readBackgroundBudgetSnapshot,
 	readLedger,
 	readSerialView,
+	resolveBackgroundBudgetCategory,
 } from "@dramaticer/core";
 import type {
 	CreateStoryFromCardRequest,
@@ -326,12 +328,31 @@ export async function handleImport(
 	sendJson(res, 200, result);
 }
 
+let cachedDefaultRegistry: BackgroundJobRegistry | null = null;
+
+function resolveJobsRegistry(options: ApiRouteOptions): BackgroundJobRegistry {
+	if (
+		options.backgroundRegistry !== undefined &&
+		options.backgroundRegistry !== null
+	) {
+		return options.backgroundRegistry;
+	}
+	if (options.scheduler !== undefined && options.scheduler !== null) {
+		return options.scheduler.getRegistry();
+	}
+	if (cachedDefaultRegistry === null) {
+		cachedDefaultRegistry = createDefaultBackgroundJobRegistry();
+	}
+	return cachedDefaultRegistry;
+}
+
 export function handleJobs(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	storyId: string,
 ): void {
 	requireStory(options.store, storyId);
+	const registry = resolveJobsRegistry(options);
 	const counts = options.store.countBackgroundJobs({ storyId });
 	const jobs = options.store.listBackgroundJobs({ storyId });
 	const calls = {
@@ -345,11 +366,16 @@ export function handleJobs(
 	for (const job of jobs) {
 		const count = job.llmCalls ?? 0;
 		const tokens = job.llmTokens ?? 0;
-		if (job.kind === ILLUSTRATE_JOB_KIND) calls.images += count;
-		else if (ONE_TIME_JOB_KINDS.includes(job.kind)) {
+		const category = resolveBackgroundBudgetCategory(
+			job.kind,
+			registry.get(job.kind),
+		);
+		if (category === "exempt_illustration") {
+			calls.images += count;
+		} else if (category === "exempt_import") {
 			calls.oneTime += count;
 			calls.oneTimeTokens += tokens;
-		} else {
+		} else if (category === "regular") {
 			calls.perFloor += count;
 			calls.perFloorTokens += tokens;
 		}
@@ -373,7 +399,8 @@ export function handleJobs(
 			error: job.lastError ?? "",
 			recordedAt: errorTime(job),
 		}));
-	const view: StoryJobsView = { storyId, counts, recentErrors, calls };
+	const budget = readBackgroundBudgetSnapshot(options.store, storyId, registry);
+	const view: StoryJobsView = { storyId, counts, recentErrors, calls, budget };
 	sendJson(res, 200, view);
 }
 

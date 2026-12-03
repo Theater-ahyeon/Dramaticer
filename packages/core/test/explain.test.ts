@@ -4,6 +4,7 @@ import {
 	type ExplainReport,
 	type StoryStore,
 	type TurnTrace,
+	appendBackgroundBudgetEvents,
 	explainNode,
 	renderExplainReport,
 	runExplainCli,
@@ -510,6 +511,55 @@ describe("explainNode", () => {
 		expect(() => explainNode(store, "missing")).toThrow(
 			"楼层节点不存在：missing",
 		);
+	});
+
+	it("输出后台预算延后与单楼重试上限事件", () => {
+		const { store } = openTempStore();
+		seed(store);
+		appendBackgroundBudgetEvents(store, "s1", [
+			{
+				kind: "prepare",
+				nodeId: "a1",
+				category: "regular",
+				code: "budget_exhausted",
+				reason: "I11 后台预算已达上限（已用 2 / 上限 2），已延后 prepare",
+				regularUsed: 2,
+				regularLimit: 2,
+				at: "2026-12-03T10:00:00.000Z",
+			},
+			{
+				kind: "director_plan",
+				nodeId: null,
+				category: "regular",
+				code: "retry_cap_exceeded",
+				reason: "单楼自动重试已达 I11 硬上限（1 次）",
+				regularUsed: 2,
+				regularLimit: 2,
+				at: "2026-12-03T10:01:00.000Z",
+			},
+			{
+				kind: "scene_log",
+				nodeId: "other-node",
+				category: "regular",
+				code: "budget_exhausted",
+				reason: "其他楼层记录",
+				regularUsed: 2,
+				regularLimit: 2,
+				at: "2026-12-03T10:02:00.000Z",
+			},
+		]);
+
+		const report = explainNode(store, "a1");
+		expect(report.backgroundBudgetEvents).toHaveLength(2);
+		expect(report.backgroundBudgetEvents.map((e) => e.kind)).toEqual([
+			"prepare",
+			"director_plan",
+		]);
+		const text = renderExplainReport(report);
+		expect(text).toContain("11. 后台预算与延后记录");
+		expect(text).toContain("prepare（budget_exhausted）");
+		expect(text).toContain("director_plan（retry_cap_exceeded）");
+		expect(text).not.toContain("其他楼层记录");
 	});
 });
 

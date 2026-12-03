@@ -260,7 +260,7 @@ describe("后台任务执行", () => {
 		expect(second.runs).toEqual([]);
 	});
 
-	it("失败后退回 pending，累计 3 次执行后标为 failed 并保留最后错误", async () => {
+	it("失败后退回 pending，默认按 I11 自动重试上限（1 次重试、共 2 次执行）标为 failed 并保留最后错误", async () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "测试" });
 		const a = appendNode(store, "n-a", null);
@@ -298,10 +298,15 @@ describe("后台任务执行", () => {
 			now: () => FIXED_NOW,
 		});
 		expect(second.runs[0]).toMatchObject({
-			status: "pending",
+			status: "failed",
 			attempts: 2,
 			error: "第 2 次失败",
 		});
+		const failed = store.getBackgroundJob(1);
+		expect(failed?.status).toBe("failed");
+		expect(failed?.lastError).toBe("第 2 次失败");
+		expect(failed?.finishedAt).toBe(FIXED_ISO);
+		expect(failed?.startedAt).toBe(FIXED_ISO);
 
 		const third = await drainBackgroundJobs({
 			store,
@@ -312,28 +317,8 @@ describe("后台任务执行", () => {
 			limit: 1,
 			now: () => FIXED_NOW,
 		});
-		expect(third.runs[0]).toMatchObject({
-			status: "failed",
-			attempts: 3,
-			error: "第 3 次失败",
-		});
-		const failed = store.getBackgroundJob(1);
-		expect(failed?.status).toBe("failed");
-		expect(failed?.lastError).toBe("第 3 次失败");
-		expect(failed?.finishedAt).toBe(FIXED_ISO);
-		expect(failed?.startedAt).toBe(FIXED_ISO);
-
-		const fourth = await drainBackgroundJobs({
-			store,
-			registry,
-			client: unusedClient,
-			storyId: "s1",
-			kinds: ["events"],
-			limit: 1,
-			now: () => FIXED_NOW,
-		});
-		expect(fourth.runs).toEqual([]);
-		expect(attempt).toBe(3);
+		expect(third.runs).toEqual([]);
+		expect(attempt).toBe(2);
 	});
 
 	it("重试成功后清空错误并保留执行次数", async () => {

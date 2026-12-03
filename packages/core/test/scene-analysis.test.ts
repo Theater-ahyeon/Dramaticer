@@ -166,7 +166,7 @@ describe("现场分析任务", () => {
 		expect(result.runs.map((run) => run.status)).toEqual(["pending", "done"]);
 	});
 
-	it("空正文按任务重试，三次后 failed 并保留原因", async () => {
+	it("空正文按 I11 任务重试上限（2 次）后 failed 并保留原因", async () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "测试" });
 		store.appendNode({
@@ -201,14 +201,15 @@ describe("现场分析任务", () => {
 			attempts: 1,
 			error: "现场分析返回了空内容",
 		});
-		await runOnce();
-		const third = await runOnce();
-		expect(third.runs[0]).toMatchObject({
+		const second = await runOnce();
+		expect(second.runs[0]).toMatchObject({
 			status: "failed",
-			attempts: 3,
+			attempts: 2,
 			error: "现场分析返回了空内容",
 		});
-		expect(requests).toHaveLength(3);
+		const third = await runOnce();
+		expect(third.runs).toEqual([]);
+		expect(requests).toHaveLength(2);
 		for (const request of requests) {
 			expect(request.maxTokens).toBeUndefined();
 		}

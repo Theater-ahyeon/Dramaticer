@@ -879,6 +879,50 @@ if (!ts) {
 			}
 		}
 	}
+
+	// G8 (I6): Programmatic paths in core/server must never auto-mutate stored story turnMode.
+	// Only explicit player-settings persistence/routes may write turnMode.
+	const TURN_MODE_WRITE_ALLOWED = new Set([
+		"packages/core/src/store/settings.ts",
+		"packages/core/src/store/repos/stories.ts",
+		"packages/server/src/routes-stories.ts",
+		"packages/server/src/routes-setup.ts",
+	]);
+	for (const f of pkgSrcFiles) {
+		const r = rel(f);
+		if (
+			!(r.startsWith("packages/core/src/") || r.startsWith("packages/server/src/")) ||
+			TURN_MODE_WRITE_ALLOWED.has(r)
+		) {
+			continue;
+		}
+		const text = readFileSync(f, "utf8");
+		if (!text.includes("updateStorySettings") || !text.includes("turnMode")) continue;
+		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const visitTurnMode = (node) => {
+			if (
+				ts.isCallExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				node.expression.name.text === "updateStorySettings"
+			) {
+				const arg = node.arguments[1];
+				if (arg && ts.isObjectLiteralExpression(arg)) {
+					for (const prop of arg.properties) {
+						const propName =
+							(ts.isPropertyAssignment(prop) || ts.isShorthandPropertyAssignment(prop)) &&
+							(ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name))
+								? prop.name.text
+								: null;
+						if (propName === "turnMode") {
+							fail("G8", `${r} must not programmatically mutate turnMode via updateStorySettings (I6)`);
+						}
+					}
+				}
+			}
+			ts.forEachChild(node, visitTurnMode);
+		};
+		visitTurnMode(sf);
+	}
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

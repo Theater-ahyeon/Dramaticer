@@ -552,10 +552,10 @@ describe("POST /api/stories/:id/turns", () => {
 					await gate.promise;
 				},
 			},
-			summary: {
+			third_probe: {
 				enqueue: "settled",
 				handler: async ({ job }) => {
-					ran.push(`summary:${job.nodeId ?? ""}`);
+					ran.push(`third_probe:${job.nodeId ?? ""}`);
 					await gate.promise;
 				},
 			},
@@ -566,15 +566,21 @@ describe("POST /api/stories/:id/turns", () => {
 			registry,
 			configWithBackground(),
 		);
-		const response = await postTurn(running.origin, "开始。");
-		const frames = await new FrameStream(response).readAll();
-		expect(eventNames(frames).at(-1)).toBe("turn.completed");
-		await vi.waitFor(() => expect(ran.length).toBeGreaterThan(0));
-		expect(ran[0]).toMatch(/^first_probe:/);
-		gate.resolve();
-		await vi.waitFor(() =>
-			expect(running.store.countBackgroundJobs({ storyId: "s1" }).done).toBe(3),
-		);
+		try {
+			const response = await postTurn(running.origin, "开始。");
+			const frames = await new FrameStream(response).readAll();
+			expect(eventNames(frames).at(-1)).toBe("turn.completed");
+			await vi.waitFor(() => expect(ran.length).toBeGreaterThan(0));
+			expect(ran[0]).toMatch(/^first_probe:/);
+			gate.resolve();
+			await vi.waitFor(() =>
+				expect(running.store.countBackgroundJobs({ storyId: "s1" }).done).toBe(
+					3,
+				),
+			);
+		} finally {
+			gate.resolve();
+		}
 	});
 
 	it("重新生成新建兄弟助手楼层，旧楼层与旧 Trace 保留", async () => {

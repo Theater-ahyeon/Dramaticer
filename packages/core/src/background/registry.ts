@@ -1,10 +1,13 @@
+import type { LlmClient } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
+	type BackgroundBudgetCategory,
 	type BackgroundJobEnqueueCondition,
 	type BackgroundJobHandler,
 	type BackgroundJobRegistry,
 	type BackgroundJobTier,
 	type BackgroundJobType,
+	isBackgroundBudgetCategory,
 	isBackgroundJobEnqueueCondition,
 	isBackgroundJobTier,
 } from "./types.js";
@@ -14,6 +17,10 @@ export interface BackgroundJobDefinition {
 	readonly handler: BackgroundJobHandler;
 	readonly enqueue?: BackgroundJobEnqueueCondition;
 	readonly tier?: BackgroundJobTier;
+	readonly budgetCategory?: BackgroundBudgetCategory;
+	readonly priority?: number;
+	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
+	readonly client?: LlmClient;
 	/** 入队条件为 story 时必须提供；判断当前故事是否需要这个任务。 */
 	readonly needsRun?: (store: StoryStore, storyId: string) => boolean;
 }
@@ -73,10 +80,35 @@ function normaliseEntry(
 			`后台任务类型 ${kind} 的入队条件是 story，必须提供 needsRun`,
 		);
 	}
+	if (
+		entry.budgetCategory !== undefined &&
+		!isBackgroundBudgetCategory(entry.budgetCategory)
+	) {
+		throw new Error(
+			`后台任务类型 ${kind} 的 budgetCategory 不合法：${String(entry.budgetCategory)}`,
+		);
+	}
+	if (
+		entry.priority !== undefined &&
+		(typeof entry.priority !== "number" || !Number.isFinite(entry.priority))
+	) {
+		throw new Error(`后台任务类型 ${kind} 的 priority 必须是有限数字`);
+	}
+	if (
+		entry.client !== undefined &&
+		(entry.client === null || typeof entry.client.complete !== "function")
+	) {
+		throw new Error(`后台任务类型 ${kind} 的 client 必须实现 complete`);
+	}
 	return {
 		handler: entry.handler,
 		enqueue,
 		tier: resolvedTier,
+		...(entry.budgetCategory === undefined
+			? {}
+			: { budgetCategory: entry.budgetCategory }),
+		...(entry.priority === undefined ? {} : { priority: entry.priority }),
+		...(entry.client === undefined ? {} : { client: entry.client }),
 		...(needsRun === undefined ? {} : { needsRun }),
 	};
 }

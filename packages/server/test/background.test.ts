@@ -3,9 +3,12 @@ import { join } from "node:path";
 import {
 	type BackgroundJobContext,
 	type BackgroundJobRegistry,
+	DIRECTOR_PLAN_JOB_KIND,
 	type LlmClient,
+	type LlmResult,
 	StoryStore,
 	createBackgroundJobRegistry,
+	readBackgroundBudgetSnapshot,
 } from "@dramaticer/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -202,8 +205,6 @@ describe("server 后台任务调度", () => {
 		});
 		scheduler.schedule("s1");
 		await scheduler.waitForIdle();
-		scheduler.schedule("s1");
-		await scheduler.waitForIdle();
 		expect(store.countBackgroundJobs({ storyId: "s1" })).toMatchObject({
 			pending: 0,
 			failed: 1,
@@ -211,7 +212,7 @@ describe("server 后台任务调度", () => {
 		const failed = store
 			.listBackgroundJobs({ storyId: "s1" })
 			.find((job) => job.status === "failed");
-		expect(failed?.attempts).toBe(3);
+		expect(failed?.attempts).toBe(2);
 		expect(failed?.lastError).toBe("模拟失败");
 		await scheduler.close();
 	});
@@ -249,5 +250,98 @@ describe("server 后台任务调度", () => {
 		const job = store.listBackgroundJobs({ storyId: "s1" })[0];
 		expect(job?.attempts).toBe(0);
 		expect(job?.status).toBe("pending");
+	});
+
+	it("生产 BackgroundScheduler 透过 countingClient 计量 plannerClient（director_plan）并计入 2N 配额", async () => {
+		const store = tempStore();
+		store.createStory({ id: "s1", title: "scheduler plannerClient 计量" });
+		store.updateStorySettings("s1", {
+			cardName: "凛",
+			characterPrompt: "凛是图书委员。",
+		});
+		store.appendNode({
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "凛把书合上。",
+		});
+
+		let plannerCalls = 0;
+		const plannerClient: LlmClient = {
+			async complete(): Promise<LlmResult> {
+				plannerCalls += 1;
+				return {
+					text: JSON.stringify({
+						arcs: [
+							{
+								id: "arc-1",
+								title: "徽章",
+								throughLine: "查明来历",
+								difficulty: 0.4,
+								redLines: [],
+								sequences: [
+									{
+										id: "seq-1",
+										title: "开端",
+										beats: [
+											{
+												id: "beat-1",
+												goal: "对话",
+												entrySigns: ["凛合上书"],
+												fitPoints: ["徽章"],
+											},
+										],
+									},
+								],
+							},
+						],
+					}),
+					reasoning: "",
+					toolCalls: [],
+					finishReason: "stop",
+					stopReason: "stop",
+					model: "fake-planner",
+					channel: "fake-ch",
+					usage: {
+						promptTokens: 10,
+						completionTokens: 10,
+						totalTokens: 20,
+						reasoningTokens: 0,
+						cachedTokens: 0,
+					},
+					raw: null,
+					cached: false,
+					attempts: 1,
+					rounds: 1,
+					truncation: null,
+					continuation: null,
+				};
+			},
+		};
+		const scheduler = new BackgroundScheduler({
+			store,
+			runtime: {
+				async get() {
+					return {
+						backgroundClient: unusedClient,
+						plannerClient,
+						embedder: null,
+					};
+				},
+			},
+			log: () => undefined,
+		});
+		scheduler.schedule("s1");
+		await scheduler.waitForIdle();
+		await scheduler.close();
+
+		const planJob = store
+			.listBackgroundJobs({ storyId: "s1", kinds: [DIRECTOR_PLAN_JOB_KIND] })
+			.at(0);
+		expect(plannerCalls).toBe(1);
+		expect(planJob?.status).toBe("done");
+		expect(planJob?.llmCalls).toBe(1);
+		const snap = readBackgroundBudgetSnapshot(store, "s1");
+		expect(snap.regularUsed).toBe(2); // scene_log (1 failed attempt with unusedClient) + director_plan (1)
 	});
 });

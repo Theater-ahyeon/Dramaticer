@@ -1,3 +1,8 @@
+import {
+	BACKGROUND_BUDGET_CATEGORIES,
+	type BackgroundBudgetCategory,
+	isBackgroundBudgetCategory,
+} from "../domain/background.js";
 import type { LlmClient } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 
@@ -108,11 +113,23 @@ export type BackgroundJobHandler = (
 	context: BackgroundJobContext,
 ) => Promise<void> | void;
 
-/** 一种后台任务类型：处理器加上它的入队条件与档位。 */
+export {
+	BACKGROUND_BUDGET_CATEGORIES,
+	type BackgroundBudgetCategory,
+	isBackgroundBudgetCategory,
+} from "../domain/background.js";
+
+/** 一种后台任务类型：处理器加上它的入队条件、档位与可选预算口径/优先级。 */
 export interface BackgroundJobType {
 	readonly handler: BackgroundJobHandler;
 	readonly enqueue: BackgroundJobEnqueueCondition;
 	readonly tier: BackgroundJobTier;
+	/** I11 预算口径；缺省按任务类型名自动归类（常规 2N 配额或三类显式豁免）。 */
+	readonly budgetCategory?: BackgroundBudgetCategory;
+	/** 预算紧张时的调度优先级（数值越大越优先）；缺省按内置优先级表。 */
+	readonly priority?: number;
+	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
+	readonly client?: LlmClient;
 	/**
 	 * 入队条件为 story 时，判断当前故事现在是否需要这个任务。
 	 * 只有返回 true 才补建任务；其余入队条件不允许提供它。

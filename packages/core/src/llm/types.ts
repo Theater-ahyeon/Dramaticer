@@ -97,6 +97,8 @@ export interface LlmContinuationOptions {
 
 export interface LlmCallOptions {
 	readonly continuation?: LlmContinuationOptions;
+	/** 单次调用（含通道重试与续写）允许发出的最大底层请求次数。 */
+	readonly maxAttempts?: number;
 }
 
 /**
@@ -202,9 +204,15 @@ export interface LlmChannelFailure {
 }
 
 export class LlmAllChannelsFailedError extends Error {
+	readonly model: string;
 	readonly failures: readonly LlmChannelFailure[];
+	readonly totalAttempts: number;
 
-	constructor(model: string, failures: readonly LlmChannelFailure[]) {
+	constructor(
+		model: string,
+		failures: readonly LlmChannelFailure[],
+		totalAttempts?: number,
+	) {
 		const detail = failures
 			.map(
 				(failure) =>
@@ -217,6 +225,13 @@ export class LlmAllChannelsFailedError extends Error {
 			.join("；");
 		super(`模型 ${model} 的所有渠道都失败了：${detail}`);
 		this.name = "LlmAllChannelsFailedError";
+		this.model = model;
 		this.failures = failures;
+		this.totalAttempts =
+			totalAttempts !== undefined &&
+			Number.isInteger(totalAttempts) &&
+			totalAttempts >= 0
+				? Math.max(failures.length, totalAttempts)
+				: failures.length;
 	}
 }

@@ -331,14 +331,16 @@ describe("块向量索引", () => {
 				registry,
 				client: unusedClient,
 				storyId: "s1",
-				maxAttempts: 3,
 				now: () => Date.UTC(2026, 10, 7, 12, 0, 0),
 			});
-		expect((await run()).runs[0]?.status).toBe("pending");
-		expect((await run()).runs[0]?.status).toBe("pending");
+		expect((await run()).runs[0]).toMatchObject({
+			status: "pending",
+			attempts: 1,
+		});
 		const last = await run();
 		expect(last.runs[0]?.status).toBe("failed");
-		expect(last.runs[0]?.attempts).toBe(3);
+		expect(last.runs[0]?.attempts).toBe(2);
 		expect(last.runs[0]?.error).toBe("渠道不可用");
+		expect((await run()).runs).toEqual([]);
 	});
 });

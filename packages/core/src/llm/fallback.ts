@@ -39,6 +39,39 @@ function forFallback(request: LlmRequest): LlmRequest {
 	return rest;
 }
 
+function remainingCallOptions(
+	callOptions: LlmCallOptions | undefined,
+	usedAttempts: number,
+): LlmCallOptions | undefined {
+	if (callOptions === undefined) return undefined;
+	const maxAttempts =
+		callOptions.maxAttempts !== undefined &&
+		Number.isInteger(callOptions.maxAttempts) &&
+		callOptions.maxAttempts > 0
+			? Math.max(1, callOptions.maxAttempts - usedAttempts)
+			: callOptions.maxAttempts;
+	const maxRounds =
+		callOptions.continuation?.maxRounds !== undefined &&
+		maxAttempts !== undefined
+			? Math.min(
+					callOptions.continuation.maxRounds,
+					Math.max(0, maxAttempts - 1),
+				)
+			: callOptions.continuation?.maxRounds;
+	return {
+		...callOptions,
+		...(maxAttempts === undefined ? {} : { maxAttempts }),
+		...(callOptions.continuation === undefined
+			? {}
+			: {
+					continuation: {
+						...callOptions.continuation,
+						...(maxRounds === undefined ? {} : { maxRounds }),
+					},
+				}),
+	};
+}
+
 export function createFallbackClient(
 	options: FallbackClientOptions,
 ): LlmStreamingClient {
@@ -52,8 +85,39 @@ export function createFallbackClient(
 				return await primary.complete(request, callOptions);
 			} catch (error) {
 				if (!shouldFallBack(error, request.signal)) throw error;
+				const primaryAttempts = Math.max(1, error.totalAttempts);
+				if (
+					callOptions?.maxAttempts !== undefined &&
+					Number.isInteger(callOptions.maxAttempts) &&
+					callOptions.maxAttempts > 0 &&
+					callOptions.maxAttempts <= primaryAttempts
+				) {
+					throw error;
+				}
 				onFallback?.(error);
-				return fallback.complete(forFallback(request), callOptions);
+				try {
+					const result = await fallback.complete(
+						forFallback(request),
+						remainingCallOptions(callOptions, primaryAttempts),
+					);
+					return result.cached === true
+						? { ...result, cached: false, attempts: primaryAttempts }
+						: {
+								...result,
+								attempts:
+									primaryAttempts +
+									(typeof result.attempts === "number" ? result.attempts : 1),
+							};
+				} catch (fallbackError) {
+					if (fallbackError instanceof LlmAllChannelsFailedError) {
+						throw new LlmAllChannelsFailedError(
+							fallbackError.model,
+							fallbackError.failures,
+							primaryAttempts + fallbackError.totalAttempts,
+						);
+					}
+					throw fallbackError;
+				}
 			}
 		},
 		stream(request: LlmRequest, callOptions?: LlmCallOptions): LlmStream {
@@ -69,10 +133,41 @@ export function createFallbackClient(
 				} catch (error) {
 					// 已经推送过内容就不能换模型重来，否则下游会收到两段拼起来的文本。
 					if (emitted || !shouldFallBack(error, request.signal)) throw error;
+					const primaryAttempts = Math.max(1, error.totalAttempts);
+					if (
+						callOptions?.maxAttempts !== undefined &&
+						Number.isInteger(callOptions.maxAttempts) &&
+						callOptions.maxAttempts > 0 &&
+						callOptions.maxAttempts <= primaryAttempts
+					) {
+						throw error;
+					}
 					onFallback?.(error);
-					const stream = fallback.stream(forFallback(request), callOptions);
-					for await (const event of stream) emit(event);
-					return stream.result();
+					try {
+						const stream = fallback.stream(
+							forFallback(request),
+							remainingCallOptions(callOptions, primaryAttempts),
+						);
+						for await (const event of stream) emit(event);
+						const result = await stream.result();
+						return result.cached === true
+							? { ...result, cached: false, attempts: primaryAttempts }
+							: {
+									...result,
+									attempts:
+										primaryAttempts +
+										(typeof result.attempts === "number" ? result.attempts : 1),
+								};
+					} catch (fallbackError) {
+						if (fallbackError instanceof LlmAllChannelsFailedError) {
+							throw new LlmAllChannelsFailedError(
+								fallbackError.model,
+								fallbackError.failures,
+								primaryAttempts + fallbackError.totalAttempts,
+							);
+						}
+						throw fallbackError;
+					}
 				}
 			});
 		},
