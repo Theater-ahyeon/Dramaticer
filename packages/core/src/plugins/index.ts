@@ -83,15 +83,12 @@ export { ExtensionRegistry } from "./registry.js";
 export { createPluginKernel, type PluginKernelOptions } from "./runtime.js";
 export {
 	DEFAULT_TURN_HOOK_BUDGET_MS,
-	REQUEST_REWRITE_HOOK,
-	type RewrittenRequest,
 	type TurnHookBudget,
 	type TurnHookExtension,
 	type TurnHookOutcome,
 	type TurnHookRun,
 	type TurnHookTemplateTraceEntry,
 	type TurnHookTraceEntry,
-	type TurnRequestRewriter,
 	assertTurnHookBudgetMs,
 	runTurnHook,
 } from "./turn-hooks.js";
@@ -100,6 +97,8 @@ export {
 	CANON_WINDOW_SLOT_PLUGIN,
 	CHARACTER_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
+	LORE_CONSTANT_SLOT_PLUGIN,
+	LORE_DYNAMIC_SLOT_PLUGIN,
 	LORE_SLOT_PLUGIN,
 	MEMORY_SLOT_PLUGIN,
 	NAIVE_SLOT_PLUGINS,
@@ -120,6 +119,8 @@ export {
 	canonWindowSlotPlugin,
 	characterSlotPlugin,
 	historySlotPlugin,
+	loreConstantSlotPlugin,
+	loreDynamicSlotPlugin,
 	loreSlotPlugin,
 	memorySlotPlugin,
 	pagesSlotPlugin,

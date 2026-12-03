@@ -2,6 +2,7 @@ import type { TurnMode } from "./chat/mode.js";
 import type { ChatProfile } from "./chat/profile.js";
 import type { ContextTrace } from "./context/assembler.js";
 import type { ContextLayoutKind } from "./context/template.js";
+import type { CompiledCacheMeta } from "./domain/compiled-turn.js";
 import type { LlmModelRole, LlmToolTransport } from "./llm/channels.js";
 import type {
 	LlmStopReason,
@@ -32,7 +33,7 @@ export interface TurnTraceLlm {
 	readonly cached: boolean;
 }
 
-/** 渠道透传的前缀缓存统计；渠道没有报告缓存字段时两个数值都是 null。 */
+/** 渠道透传的前缀缓存统计与编译期冷前缀元信息。 */
 export interface TurnTraceCache {
 	/** 渠道报告命中的 token 数。 */
 	readonly hitTokens: number | null;
@@ -40,6 +41,13 @@ export interface TurnTraceCache {
 	readonly promptTokens: number | null;
 	/** 数值来源：`channel` 表示渠道用量里带了缓存字段，`none` 表示没有报告。 */
 	readonly source: "channel" | "none";
+	/** 启用原样模式/历史中插等破缓存布局时强制标为 true（G4）。 */
+	readonly degraded?: boolean;
+	readonly degradationReason?: string | null;
+	/** 发生前缀击穿的楼层序号（若可定位）。 */
+	readonly breakFloor?: number | null;
+	/** 冷前缀（coldPrefix + chapterArchives + historyBlocks）稳定指纹。 */
+	readonly coldPrefixHash?: string;
 }
 
 export interface TurnTraceStructuredOutput {
@@ -49,12 +57,23 @@ export interface TurnTraceStructuredOutput {
 	readonly issues: readonly StructuredOutputIssue[];
 }
 
-/** 把本轮渠道用量换成 Trace 里的缓存统计；渠道没有报告缓存字段时记 null。 */
-export function cacheTraceFromUsage(usage: LlmUsage): TurnTraceCache {
+/** 把本轮渠道用量与可选编译缓存元信息换成 Trace 里的缓存统计。 */
+export function cacheTraceFromUsage(
+	usage: LlmUsage,
+	compiled?: CompiledCacheMeta | null,
+): TurnTraceCache {
 	return {
 		hitTokens: usage.cachedTokens,
 		promptTokens: usage.promptTokens,
 		source: usage.cachedTokens === null ? "none" : "channel",
+		...(compiled === undefined || compiled === null
+			? {}
+			: {
+					degraded: compiled.degraded,
+					degradationReason: compiled.degradationReason,
+					breakFloor: compiled.breakFloor,
+					coldPrefixHash: compiled.coldPrefixHash,
+				}),
 	};
 }
 

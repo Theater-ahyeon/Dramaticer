@@ -25,6 +25,8 @@ export const SLOT_CHOICES: readonly {
 	readonly label: string;
 }[] = [
 	{ value: "lore", label: "世界书" },
+	{ value: "lore_constant", label: "常驻世界书" },
+	{ value: "lore_dynamic", label: "动态世界书" },
 	{ value: "character", label: "角色" },
 	{ value: "persona", label: "玩家扮演" },
 	{ value: "summary", label: "摘要" },

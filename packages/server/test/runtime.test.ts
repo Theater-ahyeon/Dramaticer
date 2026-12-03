@@ -179,12 +179,17 @@ describe("StoryRuntimeManager 计算输出上限", () => {
 		return (await manager.get("s1")).maxTokens;
 	}
 
-	it("没有保存设置时取 4096 与 writer 声明上限的较小值", async () => {
+	it("没有保存设置时按思考档位取默认上限（默认低思考 16384）与 writer 声明上限的较小值", async () => {
+		expect(
+			await maxTokensFor(
+				configWith([model("main", "opendesign/deepseek-v4.1-flash", 32_768)]),
+			),
+		).toBe(16_384);
 		expect(
 			await maxTokensFor(
 				configWith([model("main", "opendesign/deepseek-v4.1-flash", 8_192)]),
 			),
-		).toBe(4_096);
+		).toBe(8_192);
 		expect(
 			await maxTokensFor(
 				configWith([model("main", "opendesign/deepseek-v4.1-flash", 2_048)]),

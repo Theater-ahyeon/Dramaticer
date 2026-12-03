@@ -358,7 +358,7 @@ function turnOptions(
 		storyId,
 		template: runtime.template,
 		providers: runtime.providers,
-		requestRewriter: runtime.requestRewriter,
+		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
 		structuredOutput: runtime.settings.structuredOutput,
 		toolTransport: runtime.toolTransport,

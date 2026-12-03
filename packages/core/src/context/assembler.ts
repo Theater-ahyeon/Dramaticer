@@ -1,5 +1,9 @@
 import type { HistoryViewTrace } from "../blocks/history.js";
 import type { DirectorPush } from "../director/lines.js";
+import type {
+	CompiledChapterArchive,
+	CompiledHistoryBlock,
+} from "../domain/compiled-turn.js";
 import {
 	type TurnHookBudget,
 	type TurnHookTraceEntry,
@@ -58,6 +62,10 @@ export interface ContextSlotContent {
 	readonly items?: readonly ContextTraceItem[];
 	/** 历史槽位的块视图统计；其它槽位不产生这个字段。 */
 	readonly history?: HistoryViewTrace;
+	/** 历史槽位的节点级派生视图块（含 viewCacheKey），供 CompiledTurnIR 直接承接。 */
+	readonly historyBlocks?: readonly CompiledHistoryBlock[];
+	/** 摘要槽位的结构化章摘要块，供 CompiledTurnIR 直接承接。 */
+	readonly chapterArchives?: readonly CompiledChapterArchive[];
 	/** 记忆检索的每一路名次、融合结果与实际注入的楼层。 */
 	readonly retrieval?: ContextRetrievalTrace;
 	/** 上下文包需要复核的引用；没有引用的槽位不产生这个字段。 */
@@ -199,6 +207,8 @@ export interface AssembledContextSegment {
 	readonly source: string;
 	readonly tokens: number;
 	readonly messages: readonly ContextMessage[];
+	readonly historyBlocks?: readonly CompiledHistoryBlock[];
+	readonly chapterArchives?: readonly CompiledChapterArchive[];
 }
 
 export interface AssembledContext {
@@ -233,6 +243,8 @@ interface ResolvedSegment {
 	/** 拼接到最后一条 user 消息末尾的文本。 */
 	readonly suffix?: string;
 	readonly history?: HistoryViewTrace;
+	readonly historyBlocks?: readonly CompiledHistoryBlock[];
+	readonly chapterArchives?: readonly CompiledChapterArchive[];
 	readonly retrieval?: ContextRetrievalTrace;
 	readonly references?: ContextSlotReferences;
 	readonly items?: readonly ContextTraceItem[];
@@ -368,6 +380,12 @@ export async function assembleContext(
 				source: item.source,
 				tokens,
 				messages: item.messages ?? [],
+				...(item.historyBlocks === undefined
+					? {}
+					: { historyBlocks: item.historyBlocks }),
+				...(item.chapterArchives === undefined
+					? {}
+					: { chapterArchives: item.chapterArchives }),
 			});
 		}
 	});
@@ -483,6 +501,12 @@ async function resolveSegment(
 		...(hook === undefined ? {} : { hook }),
 		...(content.suffix === undefined ? {} : { suffix: content.suffix }),
 		...(content.history === undefined ? {} : { history: content.history }),
+		...(content.historyBlocks === undefined
+			? {}
+			: { historyBlocks: content.historyBlocks }),
+		...(content.chapterArchives === undefined
+			? {}
+			: { chapterArchives: content.chapterArchives }),
 		...(content.retrieval === undefined
 			? {}
 			: { retrieval: content.retrieval }),

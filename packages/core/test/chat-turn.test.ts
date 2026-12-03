@@ -158,9 +158,9 @@ describe("runChatTurn", () => {
 		expect(request.messages[0]?.content).toBe("你扮演山神。");
 		expect(request.messages[1]?.content).toBe("你好，旅人。");
 		expect(request.messages[2]?.content).toBe("我推开山门。");
-		expect(request.messages[3]?.content).toContain("写作契约");
-		expect(request.messages[3]?.content).toContain("<state_update>");
-		expect(request.messages[4]?.content).toContain("【写作要求】");
+		expect(request.messages[3]?.content).toContain("【写作要求】");
+		expect(request.messages[4]?.content).toContain("写作契约");
+		expect(request.messages[4]?.content).not.toContain("<state_update>");
 		expect(options[0]?.continuation?.expectedTags).toEqual([
 			"state_update",
 			"plot_note",
@@ -218,9 +218,10 @@ describe("runChatTurn", () => {
 		).toEqual([
 			["character", "included"],
 			["persona", "missing-slot"],
-			["lore", "missing-slot"],
+			["lore_constant", "missing-slot"],
 			["summary", "missing-slot"],
 			["history", "included"],
+			["lore_dynamic", "missing-slot"],
 			["world_index", "missing-slot"],
 			["situation", "missing-slot"],
 			["pages", "missing-slot"],
@@ -234,9 +235,10 @@ describe("runChatTurn", () => {
 		expect(trace?.segmentOrder).toEqual([
 			"character",
 			"persona",
-			"lore",
+			"lore_constant",
 			"summary",
 			"history",
+			"lore_dynamic",
 			"world_index",
 			"situation",
 			"pages",
@@ -246,10 +248,11 @@ describe("runChatTurn", () => {
 			"protocol",
 			"writing:写作选项",
 		]);
-		expect(trace?.cache).toEqual({
+		expect(trace?.cache).toMatchObject({
 			hitTokens: 0,
 			promptTokens: 10,
 			source: "channel",
+			degraded: false,
 		});
 		const protocolEntry = trace?.context.entries.find(
 			(entry) => entry.segmentId === "protocol",
@@ -550,10 +553,11 @@ describe("runChatTurn", () => {
 			budgetTokens: 4_000,
 			structuredOutput: "text-tags",
 		});
-		expect(result.trace.cache).toEqual({
+		expect(result.trace.cache).toMatchObject({
 			hitTokens: null,
 			promptTokens: null,
 			source: "none",
+			degraded: false,
 		});
 	});
 });

@@ -4,6 +4,8 @@ import {
 	createCanonWindowSlotProvider,
 	createCharacterSlotProvider,
 	createHistorySlotProvider,
+	createLoreConstantSlotProvider,
+	createLoreDynamicSlotProvider,
 	createLoreSlotProvider,
 	createMemorySlotProvider,
 	createPagesSlotProvider,
@@ -39,6 +41,8 @@ export const STATE_SLOT_PLUGIN = "slot.state";
 export const SUMMARY_SLOT_PLUGIN = "slot.summary";
 export const MEMORY_SLOT_PLUGIN = "slot.memory";
 export const LORE_SLOT_PLUGIN = "slot.lore";
+export const LORE_CONSTANT_SLOT_PLUGIN = "slot.lore-constant";
+export const LORE_DYNAMIC_SLOT_PLUGIN = "slot.lore-dynamic";
 export const SCENE_SLOT_PLUGIN = "slot.scene";
 export const PROFILE_SLOT_PLUGIN = "slot.profile";
 export const REUNION_SLOT_PLUGIN = "slot.reunion";
@@ -376,6 +380,36 @@ export const loreSlotPlugin: PluginDefinition = {
 	},
 };
 
+export const loreConstantSlotPlugin: PluginDefinition = {
+	name: LORE_CONSTANT_SLOT_PLUGIN,
+	apply(context, config) {
+		const values = slotConfig(LORE_CONSTANT_SLOT_PLUGIN, config);
+		const store = requireSlotStore(LORE_CONSTANT_SLOT_PLUGIN, values);
+		context.slot(
+			"lore_constant",
+			createLoreConstantSlotProvider(store, {
+				tokenLimit: values.tokenLimit as number | undefined,
+				tokenEstimator: values.tokenEstimator as TokenEstimator | undefined,
+			}),
+		);
+	},
+};
+
+export const loreDynamicSlotPlugin: PluginDefinition = {
+	name: LORE_DYNAMIC_SLOT_PLUGIN,
+	apply(context, config) {
+		const values = slotConfig(LORE_DYNAMIC_SLOT_PLUGIN, config);
+		const store = requireSlotStore(LORE_DYNAMIC_SLOT_PLUGIN, values);
+		context.slot(
+			"lore_dynamic",
+			createLoreDynamicSlotProvider(store, {
+				tokenLimit: values.tokenLimit as number | undefined,
+				tokenEstimator: values.tokenEstimator as TokenEstimator | undefined,
+			}),
+		);
+	},
+};
+
 /** 全部内置槽位插件；顺序即内核装载顺序。 */
 export const SLOT_PLUGINS: readonly PluginDefinition[] = [
 	characterSlotPlugin,
@@ -389,6 +423,8 @@ export const SLOT_PLUGINS: readonly PluginDefinition[] = [
 	summarySlotPlugin,
 	memorySlotPlugin,
 	loreSlotPlugin,
+	loreConstantSlotPlugin,
+	loreDynamicSlotPlugin,
 	sceneSlotPlugin,
 	profileSlotPlugin,
 	reunionSlotPlugin,

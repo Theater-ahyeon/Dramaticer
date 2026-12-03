@@ -1,12 +1,7 @@
-import type { ContextMessage } from "../context/template.js";
-
-/** 回合内扩展点：上下文槽位提供者与组装后的请求改写。 */
-export type TurnHookExtension = "context.slot" | "request.rewrite";
+/** 回合内扩展点：上下文槽位提供者（通用 request.rewrite 旁路已废除，见 §2.3）。 */
+export type TurnHookExtension = "context.slot";
 
 export type TurnHookOutcome = "ok" | "timeout";
-
-/** 请求改写钩子注册的事件名；水流式分发，依次把同一个请求交给下一个钩子。 */
-export const REQUEST_REWRITE_HOOK = "request.rewrite";
 
 /** 钩子里执行过一次的模板：来源、耗时、结果与调用过的函数。 */
 export interface TurnHookTemplateTraceEntry {
@@ -55,20 +50,6 @@ export const DEFAULT_TURN_HOOK_BUDGET_MS = 5_000;
  * 必须在外层截止之前结束，才有时间终止沙箱、记录 Trace 并返回结果。
  */
 const TURN_HOOK_FINISH_RESERVE_MS = 50;
-
-/** 组装后的请求；`messages` 是依次改写后的最终请求。 */
-export interface RewrittenRequest {
-	readonly messages: readonly ContextMessage[];
-	readonly hooks: readonly TurnHookTraceEntry[];
-}
-
-/** 回合只依赖这个接口，不直接持有插件内核。 */
-export interface TurnRequestRewriter {
-	rewriteRequest(
-		messages: readonly ContextMessage[],
-		budgetMs?: number,
-	): Promise<RewrittenRequest>;
-}
 
 export interface TurnHookRun<T> {
 	/** 超时被跳过时为 null。 */

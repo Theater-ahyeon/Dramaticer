@@ -12,9 +12,10 @@ import { openTempStore } from "./temp-store.js";
 const DEFAULT_SEGMENT_ORDER = [
 	"character",
 	"persona",
-	"lore",
+	"lore_constant",
 	"summary",
 	"history",
+	"lore_dynamic",
 	"world_index",
 	"situation",
 	"pages",

@@ -414,3 +414,47 @@ describe("G6: I4 SQL & NodesPort signature checks", () => {
 		expect(r.out).toContain("nodes_no_delete");
 	});
 });
+
+describe("G4: CompiledTurnIR single exit & cold/hot lore split", () => {
+	it("rejects request.rewrite / rewriteRequest in plugins/kernel-surface.ts", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"plugins/kernel-surface.ts",
+			'export class KernelSurface { async rewriteRequest(msgs: unknown[]) { return msgs; } }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G4]");
+		expect(r.out).toContain("request.rewrite");
+	});
+
+	it("rejects raw LlmMessage object literal construction in chat/turn.ts", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/turn.ts",
+			'export function leak() { return { role: "system", content: "bypass" }; }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G4]");
+		expect(r.out).toContain("LlmMessage");
+	});
+
+	it("rejects unsplit 'lore' placed before 'history' in chat/template.ts volatility order", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/template.ts",
+			'export const ORDER = { volatility: ["character", "lore", "history", "protocol"] };\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G4]");
+		expect(r.out).toContain("lore_constant");
+	});
+});

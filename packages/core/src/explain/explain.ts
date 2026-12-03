@@ -396,9 +396,9 @@ function buildSuggestions(report: ExplainReport): ExplainSuggestion[] {
 	for (const hook of report.hooks) {
 		if (hook.outcome !== "timeout") continue;
 		const label =
-			hook.extension === "context.slot"
+			(hook.extension as string) === "context.slot"
 				? `槽位 ${hook.hook}`
-				: `请求改写的 ${hook.hook}`;
+				: `钩子 ${hook.hook}`;
 		suggestions.push({
 			advice: `${label} 的钩子（插件 ${hook.plugin}）超过时间预算被跳过，这一轮按缺失处理；检查该插件的耗时，或提高回合钩子的时间预算。`,
 			evidence: `Trace hooks 里 outcome=timeout，耗时 ${hook.durationMs} 毫秒，原因：${hook.reason ?? "没有记录"}`,
@@ -616,9 +616,9 @@ export function renderExplainReport(report: ExplainReport): string {
 		lines.push(`     运行 ${report.hooks.length} 个，超时跳过 ${skipped} 个`);
 		for (const hook of report.hooks) {
 			const label =
-				hook.extension === "context.slot"
+				(hook.extension as string) === "context.slot"
 					? `槽位 ${hook.hook}`
-					: `请求改写 ${hook.hook}`;
+					: `钩子 ${hook.hook}`;
 			const outcome = hook.outcome === "ok" ? "正常" : "超时跳过，按缺失处理";
 			lines.push(
 				`     - ${label}（插件 ${hook.plugin}）：${outcome}，${hook.durationMs} 毫秒${hook.reason === null ? "" : `，原因：${hook.reason}`}`,

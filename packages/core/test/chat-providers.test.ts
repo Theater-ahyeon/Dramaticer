@@ -36,30 +36,42 @@ function compressionSections(
 }
 
 describe("createDefaultContextTemplate", () => {
-	it("文本标签模式在协议段说明标签写法", () => {
-		const template = createDefaultContextTemplate({
+	it("默认协议段为纯净 WRITING_CONTRACT；显式开启 structuredProtocol 时才附标签说明", () => {
+		const plain = createDefaultContextTemplate({
 			structuredOutput: "text-tags",
 		});
-		const protocol = template.segments.find(
+		const plainProtocol = plain.segments.find(
 			(segment) => segment.id === "protocol",
 		);
-		expect(protocol?.kind).toBe("static");
-		if (protocol?.kind !== "static") throw new Error("缺少协议段");
-		expect(protocol.text).toContain("<state_update>");
-		expect(protocol.text).toContain("<plot_note>");
-		expect(template.segments.at(-1)?.id).toBe("protocol");
-		expect(protocol.text).toContain("写作契约");
-		expect(protocol.text).toContain(
+		expect(plainProtocol?.kind).toBe("static");
+		if (plainProtocol?.kind !== "static") throw new Error("缺少协议段");
+		expect(plainProtocol.text).not.toContain("<state_update>");
+		expect(plainProtocol.text).not.toContain("<plot_note>");
+		expect(plain.segments.at(-1)?.id).toBe("protocol");
+		expect(plainProtocol.text).toContain("写作契约");
+		expect(plainProtocol.text).toContain(
 			"玩家输入是本轮演出的指引，不是已经发生的剧情",
 		);
-		expect(protocol.text).toContain("玩家不是上帝");
-		expect(protocol.text).toContain("不重复之前的正文");
-		expect(protocol.text).toContain("遵守用户意志");
+		expect(plainProtocol.text).toContain("玩家不是上帝");
+		expect(plainProtocol.text).toContain("不重复之前的正文");
+		expect(plainProtocol.text).toContain("遵守用户意志");
+
+		const optedIn = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+			structuredProtocol: true,
+		});
+		const optedProtocol = optedIn.segments.find(
+			(segment) => segment.id === "protocol",
+		);
+		if (optedProtocol?.kind !== "static") throw new Error("缺少协议段");
+		expect(optedProtocol.text).toContain("<state_update>");
+		expect(optedProtocol.text).toContain("<plot_note>");
 	});
 
-	it("函数调用模式不在协议段写标签", () => {
+	it("函数调用模式显式开启 structuredProtocol 时说明工具调用且不写标签", () => {
 		const template = createDefaultContextTemplate({
 			structuredOutput: "function-call",
+			structuredProtocol: true,
 		});
 		const protocol = template.segments.find(
 			(segment) => segment.id === "protocol",
@@ -756,6 +768,8 @@ describe("角色与标准槽位", () => {
 			"director",
 			"history",
 			"lore",
+			"lore_constant",
+			"lore_dynamic",
 			"memory",
 			"pages",
 			"profile",

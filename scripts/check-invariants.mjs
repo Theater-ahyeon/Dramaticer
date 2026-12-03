@@ -815,6 +815,70 @@ if (!ts) {
 			}
 		}
 	}
+
+	// G4: CompiledTurnIR single exit, no request.rewrite bypass, no raw LlmMessage in turn.ts, cold/hot lore split.
+	const kernelSurfaceFile = join(CORE_SRC, "plugins", "kernel-surface.ts");
+	if (existsSync(kernelSurfaceFile)) {
+		const ksText = readFileSync(kernelSurfaceFile, "utf8");
+		if (/\brewriteRequest\s*\(/.test(ksText) || /["']request\.rewrite["']/.test(ksText)) {
+			fail("G4", "plugins/kernel-surface.ts must not expose request.rewrite / rewriteRequest bypass");
+		}
+	}
+	const chatTurnFile = join(CORE_SRC, "chat", "turn.ts");
+	if (existsSync(chatTurnFile)) {
+		const turnText = readFileSync(chatTurnFile, "utf8");
+		const sf = ts.createSourceFile(chatTurnFile, turnText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const CHAT_ROLES = new Set(["system", "user", "assistant"]);
+		const visitTurn = (node) => {
+			if (ts.isImportSpecifier(node) && node.name.text === "applyWritingEntries") {
+				fail("G4", "chat/turn.ts must not import applyWritingEntries bypass outside compiler");
+			}
+			if (ts.isObjectLiteralExpression(node)) {
+				let hasChatRole = false;
+				let hasContent = false;
+				for (const prop of node.properties) {
+					if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+					const propName = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null;
+					if (propName === "content") hasContent = true;
+					if (propName === "role" && ts.isPropertyAssignment(prop)) {
+						let init = prop.initializer;
+						while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
+							init = init.expression;
+						}
+						if (ts.isStringLiteral(init) && CHAT_ROLES.has(init.text)) hasChatRole = true;
+					}
+				}
+				if (hasChatRole && hasContent) {
+					fail("G4", "chat/turn.ts must not construct raw LlmMessage literals outside CompiledTurnIR compiler");
+				}
+			}
+			ts.forEachChild(node, visitTurn);
+		};
+		visitTurn(sf);
+	}
+	const chatTemplateFile = join(CORE_SRC, "chat", "template.ts");
+	if (existsSync(chatTemplateFile)) {
+		const tplText = readFileSync(chatTemplateFile, "utf8");
+		const volMatch = /volatility\s*:\s*\[([\s\S]*?)\]/.exec(tplText);
+		if (volMatch) {
+			const items = [...volMatch[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
+			const histIdx = items.indexOf("history");
+			const constIdx = items.indexOf("lore_constant");
+			const dynIdx = items.indexOf("lore_dynamic");
+			const legacyLoreIdx = items.indexOf("lore");
+			if (histIdx !== -1) {
+				if (legacyLoreIdx !== -1 && legacyLoreIdx < histIdx) {
+					fail("G4", "chat/template.ts volatility layout must not place unsplit 'lore' before 'history'");
+				}
+				if (constIdx === -1 || constIdx > histIdx) {
+					fail("G4", "chat/template.ts volatility layout must place 'lore_constant' before 'history'");
+				}
+				if (dynIdx === -1 || dynIdx < histIdx) {
+					fail("G4", "chat/template.ts volatility layout must place 'lore_dynamic' after 'history'");
+				}
+			}
+		}
+	}
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

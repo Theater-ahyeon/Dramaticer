@@ -251,9 +251,9 @@ describe("explainNode", () => {
 					reason: "超过时间预算 1000 毫秒",
 				},
 				{
-					extension: "request.rewrite",
-					plugin: "test/rewrite",
-					hook: "request.rewrite",
+					extension: "context.slot",
+					plugin: "slot.character",
+					hook: "character",
 					durationMs: 1,
 					outcome: "ok",
 					reason: null,
@@ -273,9 +273,7 @@ describe("explainNode", () => {
 		expect(text).toContain("运行 2 个，超时跳过 1 个");
 		expect(text).toContain("槽位 memory（插件 slot.memory）");
 		expect(text).toContain("原因：超过时间预算 1000 毫秒");
-		expect(text).toContain(
-			"请求改写 request.rewrite（插件 test/rewrite）：正常",
-		);
+		expect(text).toContain("槽位 character（插件 slot.character）：正常");
 	});
 
 	it("输出模板执行的耗时、调用的函数与超时跳过原因", () => {

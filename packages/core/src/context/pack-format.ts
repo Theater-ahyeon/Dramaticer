@@ -53,6 +53,10 @@ export interface ContextPackFingerprintInput {
 	readonly featureOverrides?: Readonly<Record<string, unknown>> | null;
 	/** 本轮推进档位；原著窗口在推进时给的内容不同，不能复用旧包。 */
 	readonly directorPush?: string | null;
+	/** 故事世界书 O(1) 单调修订号（story_kv.context.lore_revision）。 */
+	readonly loreRevision?: number;
+	/** 故事写作选项/条目/剥离标签 O(1) 单调修订号（story_kv.context.writing_revision）。 */
+	readonly writingRevision?: number;
 }
 
 /**
@@ -93,6 +97,8 @@ export function contextPackFingerprint(
 			? {}
 			: { featureOverrides: sortedEntries(input.featureOverrides) }),
 		directorPush: input.directorPush ?? null,
+		loreRevision: input.loreRevision ?? 0,
+		writingRevision: input.writingRevision ?? 0,
 	});
 	return createHash("sha256").update(serialised).digest("hex");
 }

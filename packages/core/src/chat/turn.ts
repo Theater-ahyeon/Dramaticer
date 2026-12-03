@@ -3,14 +3,13 @@ import type { ParsedContent } from "../blocks/types.js";
 import {
 	type ContextSlotProviders,
 	type ContextTrace,
-	type ContextTraceEntry,
 	assembleContext,
 } from "../context/assembler.js";
 import { contextPackFingerprint } from "../context/pack-format.js";
 import { loadReusableContextPack, saveContextPack } from "../context/pack.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
-import { formatDirectorNotes } from "../director/notes.js";
+import type { TransportRewriter } from "../domain/compiled-turn.js";
 import {
 	ILLUSTRATE_TOOL,
 	type IllustrateTurnOptions,
@@ -25,7 +24,6 @@ import {
 	detectTruncations,
 } from "../llm/truncation.js";
 import type {
-	LlmMessage,
 	LlmReasoningLevel,
 	LlmStreamingClient,
 	LlmUsage,
@@ -33,25 +31,19 @@ import type {
 import type { PlotNote } from "../memory/plot-note.js";
 import {
 	type TurnHookTraceEntry,
-	type TurnRequestRewriter,
 	assertTurnHookBudgetMs,
 } from "../plugins/turn-hooks.js";
 import {
 	type RerollReason,
 	applyRerollReasonWill,
 	assertRerollReason,
-	formatRerollCorrection,
 } from "../preferences/reroll.js";
 import type { TurnRunEventInput, TurnRunFinalStatus } from "../run-log.js";
 import {
 	type FeatureSwitchOverrides,
 	readStoryFeatureState,
 } from "../settings/features.js";
-import {
-	applyWritingEntries,
-	readWritingEntries,
-} from "../settings/writing-entries.js";
-import { formatWritingDials, readWritingView } from "../settings/writing.js";
+import { readLoreRevision, readWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	collectStructuredOutputFromText,
@@ -64,7 +56,6 @@ import type {
 	StructuredOutputMode,
 } from "../structured/types.js";
 import type { NewStateDiff, StateDiff, TimelineNode } from "../timeline.js";
-import { createTokenEstimator } from "../tokens.js";
 import {
 	DEEP_TURN_TOOLS,
 	FAST_TURN_TOOLS,
@@ -116,6 +107,7 @@ import {
 	assertChatProfile,
 } from "./profile.js";
 import { detectContextLayout } from "./template.js";
+import { compileChatTurn } from "./turn-compiler.js";
 
 export interface ChatTurnOptions {
 	readonly store: StoryStore;
@@ -124,11 +116,12 @@ export interface ChatTurnOptions {
 	readonly userText: string;
 	readonly template: ContextTemplate;
 	readonly providers?: ContextSlotProviders;
-	/**
-	 * 组装后的请求改写入口；不设置时请求与组装结果一致。
-	 * 由槽位集合的内核提供，每个钩子有耗时上限。
-	 */
-	readonly requestRewriter?: TurnRequestRewriter | null;
+	/** 故事级显式原样终态序列化器（启用时强制标 cache-degraded，替代已废除的 request.rewrite）。 */
+	readonly transportRewriter?: TransportRewriter | null;
+	/** 可选尾预填充文本，按渠道 supportsPrefill 透传或回落。 */
+	readonly assistantPrefill?: string | null;
+	readonly supportsPrefill?: boolean;
+	readonly prefillFallback?: "omit" | "nudge";
 	/** 回合钩子的时间预算；不设置时使用默认值。 */
 	readonly hookBudgetMs?: number;
 	readonly budgetTokens: number;
@@ -350,39 +343,6 @@ function selectDeepTurnTools(
 	);
 }
 
-interface ExtraContextEntry {
-	/** 写进上下文构成的来源，例如 `writing:写作选项`。 */
-	readonly source: string;
-	readonly text: string;
-}
-
-/**
- * 组装之后追加的系统消息（写作要求、准备阶段、自查清单、工作区说明）
- * 同样是模型看到的上下文；按条目补进 Trace，才能在本轮上下文里读到。
- */
-function withExtraContextEntries(
-	trace: ContextTrace,
-	extras: readonly ExtraContextEntry[],
-): ContextTrace {
-	if (extras.length === 0) return trace;
-	const estimator = createTokenEstimator();
-	const entries: ContextTraceEntry[] = extras.map((extra) => ({
-		segmentId: extra.source,
-		kind: "static",
-		slot: null,
-		source: extra.source,
-		priority: 0,
-		tokens: estimator(extra.text),
-		status: "included",
-	}));
-	const addedTokens = entries.reduce((sum, entry) => sum + entry.tokens, 0);
-	return {
-		budgetTokens: trace.budgetTokens,
-		totalTokens: trace.totalTokens + addedTokens,
-		entries: [...trace.entries, ...entries],
-	};
-}
-
 /**
  * 单轮生成：追加用户楼层，组装上下文，流式生成并解析块，
  * 把回复、状态 diff 与 Trace 一起写进楼层树。
@@ -483,6 +443,8 @@ export async function generateAssistantTurn(
 		providers,
 		featureOverrides: options.featureOverrides ?? null,
 		directorPush: options.directorPush ?? null,
+		loreRevision: readLoreRevision(options.store, options.storyId),
+		writingRevision: readWritingRevision(options.store, options.storyId),
 	});
 	const cached = loadReusableContextPack(
 		options.store,
@@ -516,14 +478,7 @@ export async function generateAssistantTurn(
 			assembled,
 		});
 	}
-	const rewritten =
-		options.requestRewriter === undefined || options.requestRewriter === null
-			? { messages: assembled.messages, hooks: [] }
-			: await options.requestRewriter.rewriteRequest(
-					assembled.messages,
-					options.hookBudgetMs,
-				);
-	const turnHooks = [...slotHooks, ...rewritten.hooks];
+	const turnHooks = [...slotHooks];
 
 	const startedAt = now();
 	const functionCall =
@@ -639,37 +594,9 @@ export async function generateAssistantTurn(
 						pushGuidance: (text) => guidance.push(text),
 					},
 	});
-	// 深回合在组装后的消息之后注入手记；快回合不注入。
-	const notedRaw =
-		notes === null
-			? rewritten.messages
-			: withDirectorNotes(options.store, rewritten.messages, userNode.id);
-	// 写作条目按各自的位置与角色插进历史前后或历史中；与文风包共用一个开关。
-	// 朴素基线（B0）保持原样上下文。
-	const placed =
-		writesLedger &&
-		readWritingView(options.store, userNode.storyId).dials.stylePack
-			? applyWritingEntries(
-					notedRaw,
-					readWritingEntries(options.store, userNode.storyId),
-				)
-			: { messages: [...notedRaw], trace: [] };
-	const notedBase = placed.messages;
-	// 写作选项紧贴生成位置：玩家改了选项，下一楼的上下文就不一样。
-	// 朴素基线（B0）保持原样上下文，不加写作要求。
-	const writing = writesLedger
-		? formatWritingDials(options.store, userNode.storyId)
-		: null;
-	const extra: LlmMessage[] = [];
-	const extraTrace: ExtraContextEntry[] = [...placed.trace];
-	const appendExtra = (source: string, content: string): void => {
-		extra.push({ role: "system", content });
-		extraTrace.push({ source, text: content });
-	};
-	if (writing !== null) appendExtra("writing:写作选项", writing);
-	// 规划写法：固定的准备阶段先理清材料，再交给同一次正文调用。
-	// 间隙里已经备好时直接用，回合内不再有准备调用。
+	// 规划写法：固定的准备阶段先理清材料，再交给主编译器统一纳入预算。
 	let planTrace: PlanTurnTrace | null = null;
+	let planPreparationText: string | null = null;
 	if (
 		resolved.mode === "fast" &&
 		writesLedger &&
@@ -703,19 +630,20 @@ export async function generateAssistantTurn(
 		}
 		planTrace = preparation.trace;
 		if (preparation.text !== "") {
-			appendExtra("plan:本轮准备", preparation.text);
+			planPreparationText = preparation.text;
 		}
 	}
-	// 深度写法：程序生成的自查清单交给模型，交稿前逐项核对草稿。
+	// 深度写法：自查清单与工作区说明统一交主编译器纳入预算与 CompiledTurnIR。
+	let deepChecklistText: string | null = null;
+	let deepWorkspaceGuideText: string | null = null;
 	if (resolved.mode === "deep") {
 		const checks = buildSelfCheckList(
 			options.store,
 			options.storyId,
 			userNode.id,
 		);
-		const checklist = formatSelfCheckList(checks);
-		if (checklist !== null) {
-			appendExtra("deep:自查清单", checklist);
+		deepChecklistText = formatSelfCheckList(checks);
+		if (deepChecklistText !== null) {
 			for (const item of checks) {
 				options.onToolProgress?.({
 					type: "progress",
@@ -724,31 +652,33 @@ export async function generateAssistantTurn(
 				});
 			}
 		}
-		appendExtra(
-			"deep:工作区说明",
-			formatWorkspaceGuide({
-				store: options.store,
-				storyId: options.storyId,
-				anchorNodeId: userNode.id,
-				draft,
-				notes,
-			}),
-		);
+		deepWorkspaceGuideText = formatWorkspaceGuide({
+			store: options.store,
+			storyId: options.storyId,
+			anchorNodeId: userNode.id,
+			draft,
+			notes,
+		});
 	}
-	const noted: readonly LlmMessage[] =
-		extra.length === 0 ? notedBase : [...notedBase, ...extra];
-	const contextTrace = withExtraContextEntries(assembled.trace, extraTrace);
-	// 重 roll 的即时指示紧贴生成位置，排在历史与导演之后。
-	const messages =
-		rerollReason === null
-			? noted
-			: [
-					...noted,
-					{
-						role: "system" as const,
-						content: formatRerollCorrection(rerollReason),
-					},
-				];
+	const compiled = compileChatTurn({
+		store: options.store,
+		storyId: options.storyId,
+		userNodeId: userNode.id,
+		assembled,
+		budgetTokens: options.budgetTokens,
+		writesLedger,
+		includeDirectorNotes: notes !== null,
+		planPreparationText,
+		deepChecklistText,
+		deepWorkspaceGuideText,
+		rerollReason,
+		assistantPrefill: options.assistantPrefill,
+		supportsPrefill: options.supportsPrefill,
+		prefillFallback: options.prefillFallback,
+		transportRewriter: options.transportRewriter,
+	});
+	const contextTrace = compiled.trace;
+	const messages = compiled.messages;
 	const turnOptions = {
 		client: options.client,
 		messages,
@@ -945,7 +875,7 @@ export async function generateAssistantTurn(
 				rounds: turn.modelRounds,
 				cached: turn.cached,
 			},
-			cache: cacheTraceFromUsage(turn.usage),
+			cache: cacheTraceFromUsage(turn.usage, compiled.cache),
 			tools: {
 				transport,
 				rounds: turn.rounds,
@@ -1093,20 +1023,6 @@ function recordRerollReasonWill(
 		reason,
 		createdAt: node.createdAt,
 	});
-}
-
-/** 深回合开始前把沿当前路径累加的手记作为系统消息追加到上下文之后。 */
-function withDirectorNotes(
-	store: StoryStore,
-	messages: readonly LlmMessage[],
-	nodeId: string,
-): readonly LlmMessage[] {
-	const entries = store.readDirectorNoteEntries(nodeId);
-	if (entries.length === 0) return messages;
-	return [
-		...messages,
-		{ role: "system", content: formatDirectorNotes(entries) },
-	];
 }
 
 /** 运行结束却没有提交草稿时的原因。 */

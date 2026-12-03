@@ -9,7 +9,6 @@ import {
 	type RerankClient,
 	type StorySettings,
 	type StoryStore,
-	type TurnRequestRewriter,
 	createDefaultContextTemplate,
 	createEmbeddingClient,
 	createFallbackClient,
@@ -18,6 +17,7 @@ import {
 	createStandardChatSlots,
 	resolveDefaultMaxTokens,
 	resolveModelForRole,
+	resolveSupportsPrefill,
 	resolveToolTransport,
 } from "@dramaticer/core";
 
@@ -46,12 +46,12 @@ export interface StoryRuntime {
 	readonly modelAlias: string;
 	/** 正文模型的工具传输方式，来自模型配置或体检结果。 */
 	readonly toolTransport: LlmToolTransport;
-	/** 本轮生成的输出上限：保存过设置时用设置值，否则按 writer 模型声明计算。 */
+	/** 渠道是否支持尾预填充，来自体检结果。 */
+	readonly supportsPrefill: boolean;
+	/** 本轮生成的输出上限：保存过设置时用设置值，否则按思考档位与 writer 模型上限计算。 */
 	readonly maxTokens: number;
 	readonly template: ContextTemplate;
 	readonly providers: ContextSlotProviders;
-	/** 组装后的请求改写入口；与槽位提供者来自同一个内核。 */
-	readonly requestRewriter: TurnRequestRewriter;
 	readonly chatClient: LlmStreamingClient;
 	readonly backgroundClient: LlmStreamingClient | null;
 	readonly plannerClient: LlmStreamingClient | null;
@@ -157,6 +157,7 @@ export class StoryRuntimeManager {
 			throw new Error(`故事设置的模型 ${modelAlias} 已经被停用`);
 		}
 		const toolTransport = resolveToolTransport(model);
+		const supportsPrefill = resolveSupportsPrefill(model);
 		const settlerAlias = backgroundRoleAlias(config, "settler");
 		const plannerAlias = backgroundRoleAlias(config, "planner");
 		const template = resolveTemplate(
@@ -171,7 +172,7 @@ export class StoryRuntimeManager {
 		const reranker = createRerankClient(config);
 		const maxTokens = this.#store.hasStorySettings(storyId)
 			? settings.maxTokens
-			: resolveDefaultMaxTokens(config, modelAlias);
+			: resolveDefaultMaxTokens(config, modelAlias, settings.reasoning);
 		const slots = await createStandardChatSlots({
 			store: this.#store,
 			characterPrompt: settings.characterPrompt,
@@ -185,10 +186,10 @@ export class StoryRuntimeManager {
 			settings,
 			modelAlias,
 			toolTransport,
+			supportsPrefill,
 			maxTokens,
 			template,
 			providers: slots.providers,
-			requestRewriter: slots.kernel,
 			chatClient: this.#createClient(config, modelAlias),
 			backgroundClient:
 				settlerAlias === null

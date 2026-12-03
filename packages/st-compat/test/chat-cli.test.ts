@@ -192,9 +192,10 @@ describe("dramaticer chat", () => {
 			expect(trace?.context.entries.map((entry) => entry.segmentId)).toEqual([
 				"character",
 				"persona",
-				"lore",
+				"lore_constant",
 				"summary",
 				"history",
+				"lore_dynamic",
 				"world_index",
 				"situation",
 				"pages",
@@ -509,10 +510,10 @@ describe("dramaticer chat", () => {
 			});
 			const trace = store.getTurnTrace(result.node.id);
 			const loreEntry = trace?.context.entries.find(
-				(entry) => entry.segmentId === "lore",
+				(entry) => entry.segmentId === "lore_constant",
 			);
 			expect(loreEntry?.status).toBe("included");
-			expect(loreEntry?.source).toBe("lore:升级 常驻 1 条、检索 0 条");
+			expect(loreEntry?.source).toBe("lore_constant:升级 常驻 1 条");
 		} finally {
 			store.close();
 		}

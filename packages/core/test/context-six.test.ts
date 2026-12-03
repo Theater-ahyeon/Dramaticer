@@ -17,9 +17,10 @@ describe("默认模板的六节", () => {
 		expect(ids).toEqual([
 			"character",
 			"persona",
-			"lore",
+			"lore_constant",
 			"summary",
 			"history",
+			"lore_dynamic",
 			"world_index",
 			"situation",
 			"pages",

@@ -1,4 +1,5 @@
 export * from "./assembler.js";
+export * from "./compiler.js";
 export * from "./condition.js";
 export * from "./pack-format.js";
 export * from "./pack.js";

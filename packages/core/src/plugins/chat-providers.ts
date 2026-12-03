@@ -19,6 +19,8 @@ import {
 	CANON_WINDOW_SLOT_PLUGIN,
 	CHARACTER_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
+	LORE_CONSTANT_SLOT_PLUGIN,
+	LORE_DYNAMIC_SLOT_PLUGIN,
 	LORE_SLOT_PLUGIN,
 	MEMORY_SLOT_PLUGIN,
 	NAIVE_SLOT_PLUGINS,
@@ -148,6 +150,8 @@ export async function createStandardChatSlots(
 			reranker,
 		},
 		[LORE_SLOT_PLUGIN]: { store: options.store },
+		[LORE_CONSTANT_SLOT_PLUGIN]: { store: options.store },
+		[LORE_DYNAMIC_SLOT_PLUGIN]: { store: options.store },
 		[SCENE_SLOT_PLUGIN]: { store: options.store },
 		[PROFILE_SLOT_PLUGIN]: { store: options.store },
 		[REUNION_SLOT_PLUGIN]: {

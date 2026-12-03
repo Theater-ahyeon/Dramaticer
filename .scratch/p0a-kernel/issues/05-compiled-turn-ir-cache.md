@@ -15,16 +15,17 @@
 
 **Blocked by:** p0a-kernel/02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `kernel-surface.ts` 不再暴露无约束的 `request.rewrite` 钩子；所有原生上下文均经 `CompiledTurnIR` 唯一出口组装并受统一预算与 `dropped` 追踪
-- [ ] `CompiledTurnIR` 保持有序多角色 `hotSuffix`（`system`/`user`/`assistant`）与可选 `assistantPrefill` 透传/回落逻辑；默认 `maxTokens` 按思考档位自适应（8K/16K/32K 且受模型上限裁剪）
-- [ ] `lore_constant` 位于 `history` 之前、`lore_dynamic` 位于 `history` 之后；动态世界书条目增减时冷前缀字节 0 变化
-- [ ] 默认原生模板协议段为纯净 `WRITING_CONTRACT`（不含默认 `<state_update>` / `<plot_note>` 诱导）；`turn.ts` 不再在组装器外追加 `LlmMessage`
-- [ ] 修改 `lore_entries` 文本或写作设置时递增 `lore_revision`/`writing_revision`，同楼重生成 100% O(1) 触发 `context_pack` 失效重建；节点派生 prompt 视图按 `parserVersion + customStripTagsHash + regexFingerprint` 缓存命中
-- [ ] G4 契约测试与 AST 棘轮接入 `pnpm check` 全绿，现有 `pnpm e2e` 无回归
+- [x] `kernel-surface.ts` 不再暴露无约束的 `request.rewrite` 钩子；所有原生上下文均经 `CompiledTurnIR` 唯一出口组装并受统一预算与 `dropped` 追踪
+- [x] `CompiledTurnIR` 保持有序多角色 `hotSuffix`（`system`/`user`/`assistant`）与可选 `assistantPrefill` 透传/回落逻辑；默认 `maxTokens` 按思考档位自适应（8K/16K/32K 且受模型上限裁剪）
+- [x] `lore_constant` 位于 `history` 之前、`lore_dynamic` 位于 `history` 之后；动态世界书条目增减时冷前缀字节 0 变化
+- [x] 默认原生模板协议段为纯净 `WRITING_CONTRACT`（不含默认 `<state_update>` / `<plot_note>` 诱导）；`turn.ts` 不再在组装器外追加 `LlmMessage`
+- [x] 修改 `lore_entries` 文本或写作设置时递增 `lore_revision`/`writing_revision`，同楼重生成 100% O(1) 触发 `context_pack` 失效重建；节点派生 prompt 视图按 `parserVersion + customStripTagsHash + regexFingerprint` 缓存命中
+- [x] G4 契约测试与 AST 棘轮接入 `pnpm check` 全绿，现有 `pnpm e2e` 无回归
 
 规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.3、§3(G4)
 
 ## Comments
 可与 `p0a-kernel/03`、`p0a-kernel/04` 在独立 Git worktree 并行开发（`lore_revision`/`writing_revision` 复用 `story_kv`，不触碰 `migrations.ts`，与 `03` 零迁移版本号冲突）。默认 `maxTokens` 升级为思考档位自适应时，同步更新校验旧 `4096` 默认值的单测断言至新档位表。
+完成：2026-12-03 落地 `context/compiler.ts` + `chat/turn-compiler.ts` 唯一 `CompiledTurnIR` 出口、废除 `request.rewrite` 并引入故事级显式 `TransportRewriter`（强制标 `cache-degraded`）、拆分 `lore_constant`/`lore_dynamic` 并迁出 `chat/{lore-providers,history-provider}.ts`（`providers.ts` 缩减 433 行、`turn.ts` 缩减 81 行）、默认协议段改回纯净 `WRITING_CONTRACT`、落地 `blocks/prompt-view-cache.ts` 与 `store/revisions.ts`（`story_kv` O(1) 修订号）、自适应默认 `maxTokens`（8K/16K/32K）与 G4 门禁；`pnpm check`（311 文件 2642 单测）与 `v4-lore`/`v4-story`/`v5-inspector` Playwright E2E（10/10）全绿通过。

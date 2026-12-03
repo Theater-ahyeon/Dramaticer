@@ -1,5 +1,4 @@
-// StoryStore 的领域仓储：故事、媒体、代码插件安装、故事设置与上下文模板（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// StoriesRepo：故事、媒体、代码插件安装、故事设置与上下文模板仓储。
 import { randomUUID } from "node:crypto";
 import {
 	type HistoryBlockPolicy,
@@ -12,10 +11,10 @@ import {
 	assertContextLayout,
 } from "../../context/template.js";
 import { assertDirectorOrganizationKind } from "../../director/organization.js";
-import { assertDirectorConfig } from "../../director/types.js";
 import {
 	DEFAULT_DIRECTOR_CONFIG,
 	type DirectorConfig,
+	assertDirectorConfig,
 } from "../../director/types.js";
 import {
 	DEFAULT_IMAGE_CONFIG,
@@ -42,6 +41,10 @@ import { isStructuredOutputMode } from "../../structured/types.js";
 import type { Story } from "../../timeline.js";
 import { assertWorldModelKind } from "../../world-model/types.js";
 import { serializeJsonValue } from "../json-value.js";
+import {
+	WRITING_REVISION_KV_KEY,
+	bumpStoryRevisionByDb,
+} from "../revisions.js";
 import {
 	CONTEXT_TEMPLATE_UPDATE_KEYS,
 	type ContextTemplateRecord,
@@ -790,15 +793,7 @@ export class StoriesRepo extends StoreRepo {
 		const updatedAt = new Date().toISOString();
 		this.db
 			.prepare(
-				`INSERT INTO story_settings
-					(story_id, card_name, character_prompt, persona, template_id, model,
-					 budget_tokens, structured_output, temperature, max_tokens, reasoning,
-					 turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms,
-					 deep_context_token_limit, deep_recent_tool_steps, viewpoint,
-					 director_config, history_block_policy, context_layout, scene_log_enabled,
-					 gap_pass_enabled, gap_plan_seconds, image_config, plugin_overrides,
-					 world_model, director_organization, import_mode, blueprint_spoilers,
-					 feature_tier, feature_switches, updated_at)
+				`INSERT INTO story_settings (story_id, card_name, character_prompt, persona, template_id, model, budget_tokens, structured_output, temperature, max_tokens, reasoning, turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms, deep_context_token_limit, deep_recent_tool_steps, viewpoint, director_config, history_block_policy, context_layout, scene_log_enabled, gap_pass_enabled, gap_plan_seconds, image_config, plugin_overrides, world_model, director_organization, import_mode, blueprint_spoilers, feature_tier, feature_switches, updated_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(story_id) DO UPDATE SET
 					card_name = excluded.card_name,
@@ -878,13 +873,12 @@ export class StoriesRepo extends StoreRepo {
 				),
 				updatedAt,
 			);
-		if (next.importMode !== current.importMode) {
+		if (next.importMode !== current.importMode)
 			this.store.clearContextPacks(storyId);
-		}
+		bumpStoryRevisionByDb(this.db, storyId, WRITING_REVISION_KV_KEY, updatedAt);
 		const saved = this.getStorySettings(storyId);
-		if (saved.updatedAt !== updatedAt) {
+		if (saved.updatedAt !== updatedAt)
 			throw new Error(`故事设置写入后读取失败：${storyId}`);
-		}
 		return saved;
 	}
 

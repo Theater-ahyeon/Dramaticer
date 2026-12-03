@@ -14,7 +14,8 @@ import {
 	createDefaultContextTemplate,
 	createEventStream,
 	createHistorySlotProvider,
-	createLoreSlotProvider,
+	createLoreConstantSlotProvider,
+	createLoreDynamicSlotProvider,
 	createMemorySlotProvider,
 	createSceneSlotProvider,
 	createStateSlotProvider,
@@ -103,7 +104,12 @@ function buildProviders(store: StoryStore, counts: Counts) {
 		),
 		history: createHistorySlotProvider(store, { limit: 10 }),
 		state: createStateSlotProvider(store),
-		lore: wrapped(createLoreSlotProvider(store), counts, "lore"),
+		lore_constant: wrapped(
+			createLoreConstantSlotProvider(store),
+			counts,
+			"lore",
+		),
+		lore_dynamic: createLoreDynamicSlotProvider(store),
 		scene: wrapped(createSceneSlotProvider(store), counts, "scene"),
 		memory: wrapped(createMemorySlotProvider(store), counts, "memory"),
 	};

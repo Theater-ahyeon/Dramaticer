@@ -14,6 +14,8 @@ export interface DefaultContextTemplateOptions {
 	readonly structuredOutput: StructuredOutputMode;
 	/** 是否附上 state_update 与 plot_note 的格式说明段，默认关闭（I13）。 */
 	readonly blockFormat?: boolean;
+	/** 是否显式启用旧式结构化写入协议说明，默认关闭（纯 WRITING_CONTRACT，I13）。 */
+	readonly structuredProtocol?: boolean;
 	/** 段落排布；默认按易变性排布，`full` 是 v4 之前的顺序，用于对照。 */
 	readonly layout?: ContextLayout;
 }
@@ -100,6 +102,18 @@ const DEFAULT_SEGMENTS: Readonly<Record<string, ContextSegment>> = {
 	character: { id: "character", kind: "slot", slot: "character", priority: 90 },
 	persona: { id: "persona", kind: "slot", slot: "persona", priority: 95 },
 	lore: { id: "lore", kind: "slot", slot: "lore", priority: 80 },
+	lore_constant: {
+		id: "lore_constant",
+		kind: "slot",
+		slot: "lore_constant",
+		priority: 82,
+	},
+	lore_dynamic: {
+		id: "lore_dynamic",
+		kind: "slot",
+		slot: "lore_dynamic",
+		priority: 78,
+	},
 	summary: { id: "summary", kind: "slot", slot: "summary", priority: 70 },
 	history: { id: "history", kind: "slot", slot: "history", priority: 100 },
 	state: { id: "state", kind: "slot", slot: "state", priority: 85 },
@@ -158,15 +172,15 @@ const DEFAULT_SEGMENTS: Readonly<Record<string, ContextSegment>> = {
 export const DEFAULT_CONTEXT_SEGMENT_ORDER: Readonly<
 	Record<ContextLayout, readonly string[]>
 > = {
-	// v5 §3.3 的六节：卡与写作条目（character、lore）、世界索引、此刻局面、
-	// 相关页面（记事页整页与检索命中）、方向（只在推进时）、最近原文（远粗近细）。
-	// 状态、现场分析、场面卡、人物档案、重逢档案与蓝图摘要不再在默认模板里。
+	// 冷热严格分离：character / persona / lore_constant / summary / history 为只追加冷前缀，
+	// lore_dynamic 及每轮动态槽位全部排在 history 之后的热尾缀。
 	volatility: [
 		"character",
 		"persona",
-		"lore",
+		"lore_constant",
 		"summary",
 		"history",
+		"lore_dynamic",
 		"world_index",
 		"situation",
 		"pages",
@@ -213,14 +227,16 @@ export function detectContextLayout(
 	return "custom";
 }
 
-/** 默认的原生上下文模板：段落顺序按 `layout` 排布，protocol 写作契约固定在最后。 */
+/** 默认的原生上下文模板：段落顺序按 `layout` 排布，默认协议为纯净 WRITING_CONTRACT（I13）。 */
 export function createDefaultContextTemplate(
 	options: DefaultContextTemplateOptions,
 ): ContextTemplate {
 	const protocol =
-		options.structuredOutput === "function-call"
-			? FUNCTION_CALL_PROTOCOL
-			: TEXT_TAG_PROTOCOL;
+		options.structuredProtocol === true
+			? options.structuredOutput === "function-call"
+				? FUNCTION_CALL_PROTOCOL
+				: TEXT_TAG_PROTOCOL
+			: WRITING_CONTRACT;
 	const layout = options.layout ?? "volatility";
 	const segments = DEFAULT_CONTEXT_SEGMENT_ORDER[layout]
 		.filter((id) => id !== WRITING_CONTRACT_SEGMENT_ID)

@@ -15,6 +15,7 @@ import type {
 } from "../../domain/ports.js";
 import type { JsonValue } from "../../json.js";
 import { assertNonEmptyString } from "../repos/shared.js";
+import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 
 interface PlayerEditRow {
 	readonly id: number;
@@ -99,6 +100,14 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 				input.note ?? null,
 				createdAt,
 			);
+		if (input.kind === "lore") {
+			bumpStoryRevisionByDb(
+				this.#db,
+				input.storyId,
+				LORE_REVISION_KV_KEY,
+				createdAt,
+			);
+		}
 		return {
 			id: Number(result.lastInsertRowid),
 			storyId: input.storyId,

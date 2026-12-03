@@ -5,7 +5,6 @@ import {
 	type LlmRequest,
 	type LlmResult,
 	type LlmStreamingClient,
-	REQUEST_REWRITE_HOOK,
 	type StoryStore,
 	type TurnHookBudget,
 	assembleContext,
@@ -277,111 +276,72 @@ describe("钩子时间预算", () => {
 
 	it("没有记录模板时 Trace 不带 templates 字段", async () => {
 		const run = await runTurnHook({
-			extension: "request.rewrite",
-			hook: REQUEST_REWRITE_HOOK,
-			plugin: "test/rewrite",
+			extension: "context.slot",
+			hook: "character",
+			plugin: "test/character",
 			run: () => [],
 		});
 		expect(run.trace).not.toHaveProperty("templates");
 	});
 });
 
-describe("组装后的请求改写", () => {
-	it("按注册顺序依次改写同一个请求，并记录每个插件", async () => {
+describe("废除 request.rewrite 旁路，改为显式 TransportRewriter", () => {
+	it("插件内核不再暴露无约束的 rewriteRequest 钩子（G4）", async () => {
 		const kernel = await createPluginKernel({ plugins: [] });
-		await kernel.load({
-			name: "test/rewrite-first",
-			apply(ctx) {
-				ctx.on(REQUEST_REWRITE_HOOK, (messages) => [
-					...(messages as readonly { role: "system"; content: string }[]),
-					{ role: "system", content: "第一段" },
-				]);
-			},
-		});
-		await kernel.load({
-			name: "test/rewrite-second",
-			apply(ctx) {
-				ctx.on(REQUEST_REWRITE_HOOK, (messages) => [
-					...(messages as readonly { role: "system"; content: string }[]),
-					{ role: "system", content: "第二段" },
-				]);
-			},
-		});
-
-		const result = await kernel.rewriteRequest([
-			{ role: "user", content: "原文" },
-		]);
-
-		expect(result.messages.map((message) => message.content)).toEqual([
-			"原文",
-			"第一段",
-			"第二段",
-		]);
-		expect(result.hooks.map((hook) => hook.plugin)).toEqual([
-			"test/rewrite-first",
-			"test/rewrite-second",
-		]);
-		expect(result.hooks.every((hook) => hook.outcome === "ok")).toBe(true);
-		expect(
-			result.hooks.every((hook) => hook.extension === "request.rewrite"),
-		).toBe(true);
-
+		expect("rewriteRequest" in kernel).toBe(false);
 		await kernel.dispose();
 	});
 
-	it("超时的改写钩子被跳过，后面的钩子继续改写", async () => {
-		const kernel = await createPluginKernel({ plugins: [] });
-		await kernel.load({
-			name: "test/rewrite-slow",
-			apply(ctx) {
-				ctx.on(REQUEST_REWRITE_HOOK, () => new Promise<never>(() => {}));
+	it("显式 TransportRewriter 转换 CompiledTurnIR 并强制标记 cache-degraded", async () => {
+		const { store } = openTempStore();
+		seedStory(store);
+		const { client, requests } = createFakeClient("山门打开。");
+		const result = await runChatTurn({
+			store,
+			client,
+			storyId: "s1",
+			userText: "我推门。",
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
+			providers: {
+				character: createStaticSlotProvider(
+					[{ role: "system", content: "角色设定" }],
+					"card:角色",
+				),
 			},
-		});
-		await kernel.load({
-			name: "test/rewrite-later",
-			apply(ctx) {
-				ctx.on(REQUEST_REWRITE_HOOK, (messages) => [
-					...(messages as readonly { role: "system"; content: string }[]),
-					{ role: "system", content: "后面的钩子" },
-				]);
-			},
+			transportRewriter: (ir) => ({
+				messages: [
+					...ir.coldPrefix,
+					{ role: "system", content: "原样布局注入" },
+					...ir.historyBlocks.map((b) => ({
+						role: b.role,
+						content: b.content,
+					})),
+					...ir.hotSuffix,
+					...(ir.contract === null ? [] : [ir.contract]),
+				],
+				degraded: true,
+				degradationReason: "故事开启原样布局",
+				breakFloor: 1,
+			}),
+			budgetTokens: 4_000,
+			structuredOutput: "text-tags",
+			model: "fake",
 		});
 
-		const result = await kernel.rewriteRequest(
-			[{ role: "user", content: "原文" }],
-			20,
-		);
-
-		expect(result.messages.map((message) => message.content)).toEqual([
-			"原文",
-			"后面的钩子",
-		]);
-		expect(result.hooks[0]).toMatchObject({
-			plugin: "test/rewrite-slow",
-			outcome: "timeout",
-		});
-		expect(result.hooks[0]?.reason).toContain("超过时间预算 20 毫秒");
-		expect(result.hooks[1]?.outcome).toBe("ok");
-
-		await kernel.dispose();
+		expect(
+			requests[0]?.messages.some((m) => m.content === "原样布局注入"),
+		).toBe(true);
+		expect(result.trace.cache.degraded).toBe(true);
+		expect(result.trace.cache.degradationReason).toContain("原样布局");
+		expect(result.trace.cache.breakFloor).toBe(1);
 	});
 });
 
 describe("回合内钩子", () => {
-	it("超时槽位不进入请求，回合继续，Trace 记录两条钩子", async () => {
+	it("超时槽位不进入请求，回合继续，Trace 记录槽位钩子", async () => {
 		const { store } = openTempStore();
 		seedStory(store);
 		const { client, requests } = createFakeClient("山门打开。");
-		const kernel = await createPluginKernel({ plugins: [] });
-		await kernel.load({
-			name: "test/rewrite-turn",
-			apply(ctx) {
-				ctx.on(REQUEST_REWRITE_HOOK, (messages) => [
-					...(messages as readonly { role: "system"; content: string }[]),
-					{ role: "system", content: "改写标记" },
-				]);
-			},
-		});
 		const providers: ContextSlotProviders = {
 			character: {
 				...createStaticSlotProvider(
@@ -400,7 +360,6 @@ describe("回合内钩子", () => {
 			userText: "我推门。",
 			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers,
-			requestRewriter: kernel,
 			hookBudgetMs: 20,
 			budgetTokens: 4_000,
 			structuredOutput: "text-tags",
@@ -412,21 +371,21 @@ describe("回合内钩子", () => {
 		expect(sent.some((message) => message.content.includes("慢记忆"))).toBe(
 			false,
 		);
-		expect(sent.some((message) => message.content === "改写标记")).toBe(true);
-		expect(sent.at(-1)?.content).toContain("【写作要求】");
+		expect(
+			sent.some((message) => message.content.includes("【写作要求】")),
+		).toBe(true);
+		expect(sent.at(-1)?.content).toContain("写作契约");
 		expect(result.node.raw).toBe("山门打开。");
 		const hooks = result.trace.hooks ?? [];
 		expect(hooks.map((hook) => hook.plugin)).toEqual(
-			expect.arrayContaining(["test/slow-memory", "test/rewrite-turn"]),
+			expect.arrayContaining(["test/character", "test/slow-memory"]),
 		);
 		expect(
 			hooks.find((hook) => hook.plugin === "test/slow-memory")?.outcome,
 		).toBe("timeout");
 		expect(
-			hooks.find((hook) => hook.plugin === "test/rewrite-turn")?.outcome,
+			hooks.find((hook) => hook.plugin === "test/character")?.outcome,
 		).toBe("ok");
-
-		await kernel.dispose();
 	});
 
 	it("内核收集的槽位带插件名，每个提供者都有耗时记录", async () => {
@@ -452,7 +411,6 @@ describe("回合内钩子", () => {
 			userText: "我推门。",
 			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
 			providers: collectSlotProviders(slots.kernel),
-			requestRewriter: slots.kernel,
 			budgetTokens: 4_000,
 			structuredOutput: "text-tags",
 			model: "fake",

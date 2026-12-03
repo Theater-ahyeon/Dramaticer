@@ -237,7 +237,6 @@ export async function runChatCli(
 			userText: parsed.userText,
 			template,
 			providers: slots.providers,
-			requestRewriter: slots.kernel,
 			budgetTokens,
 			structuredOutput: mode,
 			profile: parsed.profile,

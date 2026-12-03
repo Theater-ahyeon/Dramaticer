@@ -23,6 +23,7 @@ import type {
 	NewLorePrefilterInput,
 } from "../../memory/lore.js";
 import { serializeJsonValue } from "../json-value.js";
+import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 import { StoreRepo } from "./base.js";
 import {
 	assertNonEmptyString,
@@ -248,6 +249,7 @@ export class LoreRepo extends StoreRepo {
 			ON CONFLICT DO NOTHING`,
 		);
 		const created: LoreEntry[] = [];
+		const touchedStories = new Set<string>();
 		this.db.transaction(() => {
 			for (const entry of normalised) {
 				const result = insert.run(
@@ -262,6 +264,7 @@ export class LoreRepo extends StoreRepo {
 					entry.createdAt,
 				);
 				if (result.changes === 0) continue;
+				touchedStories.add(entry.storyId);
 				created.push({
 					id: entry.id,
 					storyId: entry.storyId,
@@ -274,8 +277,70 @@ export class LoreRepo extends StoreRepo {
 					createdAt: entry.createdAt,
 				});
 			}
+			for (const sid of touchedStories) {
+				bumpStoryRevisionByDb(this.db, sid, LORE_REVISION_KV_KEY);
+			}
 		})();
 		return created;
+	}
+
+	/** 更新单条世界书条目的名称/正文/常驻标记/关键词，并递增 story_kv.lore_revision。 */
+	updateLoreEntry(input: {
+		readonly storyId: string;
+		readonly id: string;
+		readonly name?: string;
+		readonly content?: string;
+		readonly constant?: boolean;
+		readonly keywords?: readonly string[];
+	}): LoreEntry {
+		assertNonEmptyString(input.storyId, "世界书条目的 storyId");
+		assertNonEmptyString(input.id, "世界书条目的 id");
+		const existing = this.db
+			.prepare("SELECT * FROM lore_entries WHERE id = ? AND story_id = ?")
+			.get(input.id, input.storyId) as LoreEntryRow | undefined;
+		if (existing === undefined) {
+			throw new Error(`世界书条目不存在：${input.id}`);
+		}
+		const name = input.name ?? existing.name;
+		const content = input.content ?? existing.content;
+		assertNonEmptyString(name, `世界书条目 ${input.id} 的名称`);
+		assertNonEmptyString(content, `世界书条目 ${input.id} 的正文`);
+		const constant = input.constant ?? existing.constant === 1;
+		const keywords =
+			input.keywords === undefined
+				? parseStoredNameArray(
+						existing.keywords,
+						`世界书条目 ${input.id} 的关键词`,
+					)
+				: [...input.keywords];
+		this.db.transaction(() => {
+			this.db
+				.prepare(
+					`UPDATE lore_entries
+					SET name = ?, content = ?, constant = ?, keywords = ?
+					WHERE id = ? AND story_id = ?`,
+				)
+				.run(
+					name,
+					content,
+					constant ? 1 : 0,
+					JSON.stringify(keywords),
+					input.id,
+					input.storyId,
+				);
+			bumpStoryRevisionByDb(this.db, input.storyId, LORE_REVISION_KV_KEY);
+		})();
+		return {
+			id: existing.id,
+			storyId: existing.story_id,
+			entityId: existing.entity_id,
+			name,
+			content,
+			constant,
+			keywords,
+			source: existing.source,
+			createdAt: existing.created_at,
+		};
 	}
 
 	/** 按导入顺序列出故事里全部世界书条目。 */
@@ -350,6 +415,14 @@ export class LoreRepo extends StoreRepo {
 					entry.rulePrimary,
 					entry.constant ? 1 : 0,
 					entry.createdAt,
+					updatedAt,
+				);
+			}
+			if (normalised.length > 0) {
+				bumpStoryRevisionByDb(
+					this.db,
+					storyId,
+					LORE_REVISION_KV_KEY,
 					updatedAt,
 				);
 			}
@@ -428,6 +501,7 @@ export class LoreRepo extends StoreRepo {
 				WHERE story_id = ? AND source = ?`,
 			)
 			.run(resolvedKind, resolvedSource, updatedAt, storyId, source);
+		bumpStoryRevisionByDb(this.db, storyId, LORE_REVISION_KV_KEY, updatedAt);
 		return rowToImportAuditEntry({
 			...row,
 			kind: resolvedKind,
@@ -511,6 +585,7 @@ export class LoreRepo extends StoreRepo {
 					WHERE story_id = ? AND source = ?`,
 				)
 				.run(memory ? 0 : Number(restoredConstant), storyId, source);
+			bumpStoryRevisionByDb(this.db, storyId, LORE_REVISION_KV_KEY, updatedAt);
 			this.store.clearContextPacks(storyId);
 		})();
 		return rowToImportAuditEntry({
@@ -548,6 +623,7 @@ export class LoreRepo extends StoreRepo {
 				markMemory.run(updatedAt, storyId, row.source);
 				dropConstant.run(storyId, row.source);
 			}
+			bumpStoryRevisionByDb(this.db, storyId, LORE_REVISION_KV_KEY, updatedAt);
 			this.store.clearContextPacks(storyId);
 		})();
 		return rows.length;

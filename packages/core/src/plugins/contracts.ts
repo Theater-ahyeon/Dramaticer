@@ -7,7 +7,7 @@ import type {
 	ContextSlotProvider,
 	ContextSlotRequest,
 } from "../context/assembler.js";
-import type { ContextMessage, ContextSlotName } from "../context/template.js";
+import type { ContextSlotName } from "../context/template.js";
 import type { DeepToolDefinition, ToolPhase } from "../tools/registry.js";
 import type {
 	FloorRenderOutcome,
@@ -15,7 +15,6 @@ import type {
 	FloorRendererDefinition,
 	RegisteredFloorRenderer,
 } from "./floor-renderers.js";
-import type { RewrittenRequest } from "./turn-hooks.js";
 
 export type PluginState =
 	| "active"
@@ -106,11 +105,6 @@ export interface PluginKernel {
 	slotProvider(name: ContextSlotName): ContextSlotProvider | null;
 	/** 槽位当前注册的第一项，带插件名；没有注册时返回 null。 */
 	slotProviderEntry(name: ContextSlotName): SlotProviderEntry | null;
-	/** 组装后的请求改写：按注册顺序依次改写，每个钩子有耗时上限。 */
-	rewriteRequest(
-		messages: readonly ContextMessage[],
-		budgetMs?: number,
-	): Promise<RewrittenRequest>;
 	blockType(name: string): BlockTypeDefinition | null;
 	/** 已注册的块类型名，按注册顺序。 */
 	blockTypes(): readonly string[];

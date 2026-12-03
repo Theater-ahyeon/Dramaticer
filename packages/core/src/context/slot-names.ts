@@ -1,6 +1,8 @@
 /** DESIGN §9 的 harness 槽位；注册表与模板共用，不依赖工具或其他模块。 */
 export const CONTEXT_SLOT_NAMES = [
 	"lore",
+	"lore_constant",
+	"lore_dynamic",
 	"character",
 	"persona",
 	"summary",

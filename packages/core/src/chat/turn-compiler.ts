@@ -1,0 +1,199 @@
+import type { AssembledContext } from "../context/assembler.js";
+import {
+	type CompiledTurnResult,
+	type InHistoryInsertion,
+	type TurnContextSupplement,
+	compileTurnContext,
+} from "../context/compiler.js";
+import { formatDirectorNotes } from "../director/notes.js";
+import type { TransportRewriter } from "../domain/compiled-turn.js";
+import {
+	type RerollReason,
+	formatRerollCorrection,
+} from "../preferences/reroll.js";
+import {
+	type WritingEntry,
+	readWritingEntries,
+} from "../settings/writing-entries.js";
+import { formatWritingDials, readWritingView } from "../settings/writing.js";
+import type { StoryStore } from "../store/story-store.js";
+
+export interface TurnCompilationInputs {
+	readonly store: StoryStore;
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly assembled: AssembledContext;
+	readonly budgetTokens: number;
+	readonly writesLedger: boolean;
+	readonly includeDirectorNotes: boolean;
+	readonly planPreparationText: string | null;
+	readonly deepChecklistText: string | null;
+	readonly deepWorkspaceGuideText: string | null;
+	readonly rerollReason: RerollReason | null;
+	readonly assistantPrefill?: string | null;
+	readonly supportsPrefill?: boolean;
+	readonly prefillFallback?: "omit" | "nudge";
+	readonly transportRewriter?: TransportRewriter | null;
+}
+
+const PLACEMENT_LABELS: Readonly<Record<WritingEntry["placement"], string>> = {
+	"before-history": "历史之前",
+	"after-history": "历史之后",
+	"in-history": "历史中",
+};
+
+function writingEntrySource(entry: WritingEntry): string {
+	const where =
+		entry.placement === "in-history"
+			? `${PLACEMENT_LABELS[entry.placement]}·深度 ${entry.depth}`
+			: PLACEMENT_LABELS[entry.placement];
+	return `writing:条目 ${entry.name}（${where}）`;
+}
+
+/**
+ * 收编原 `turn.ts:643-751` 的全部旁路消息（导演手记、写作条目、写作选项、
+ * 规划准备、深回合自查/工作区、重 roll 纠正）进主编译器 `compileTurnContext`，
+ * 统一受预算、dropped 追踪与 CompiledTurnIR 品牌冻结管理。
+ */
+export function compileChatTurn(
+	input: TurnCompilationInputs,
+): CompiledTurnResult {
+	const supplements: TurnContextSupplement[] = [];
+	const inHistoryInsertions: InHistoryInsertion[] = [];
+
+	if (input.includeDirectorNotes) {
+		const entries = input.store.readDirectorNoteEntries(input.userNodeId);
+		if (entries.length > 0) {
+			supplements.push({
+				id: "deep:导演手记",
+				source: "deep:导演手记",
+				zone: "hotSuffix",
+				priority: 88,
+				messages: [{ role: "system", content: formatDirectorNotes(entries) }],
+			});
+		}
+	}
+
+	if (
+		input.writesLedger &&
+		readWritingView(input.store, input.storyId).dials.stylePack
+	) {
+		const active = readWritingEntries(input.store, input.storyId)
+			.map((entry, index) => ({ entry, index }))
+			.filter(
+				({ entry }) =>
+					entry.scope === "turn" &&
+					entry.enabled &&
+					entry.content.trim().length > 0,
+			)
+			.sort(
+				(left, right) =>
+					left.entry.order - right.entry.order || left.index - right.index,
+			)
+			.map(({ entry }) => entry);
+		for (const entry of active) {
+			const source = writingEntrySource(entry);
+			if (entry.placement === "before-history") {
+				supplements.push({
+					id: source,
+					source,
+					zone: "coldPrefix",
+					priority: 85,
+					messages: [{ role: entry.role, content: entry.content }],
+				});
+			} else if (entry.placement === "after-history" || entry.depth === 0) {
+				supplements.push({
+					id: source,
+					source,
+					zone: "hotSuffix",
+					priority: 85,
+					messages: [{ role: entry.role, content: entry.content }],
+				});
+			} else {
+				inHistoryInsertions.push({
+					id: source,
+					source,
+					depth: entry.depth,
+					order: entry.order,
+					priority: 85,
+					message: { role: entry.role, content: entry.content },
+				});
+			}
+		}
+	}
+
+	if (input.writesLedger) {
+		const writing = formatWritingDials(input.store, input.storyId);
+		if (writing !== null) {
+			supplements.push({
+				id: "writing:写作选项",
+				source: "writing:写作选项",
+				zone: "hotSuffix",
+				priority: 92,
+				messages: [{ role: "system", content: writing }],
+			});
+		}
+	}
+
+	if (
+		input.planPreparationText !== null &&
+		input.planPreparationText.length > 0
+	) {
+		supplements.push({
+			id: "plan:本轮准备",
+			source: "plan:本轮准备",
+			zone: "hotSuffix",
+			priority: 90,
+			messages: [{ role: "system", content: input.planPreparationText }],
+		});
+	}
+
+	if (input.deepChecklistText !== null && input.deepChecklistText.length > 0) {
+		supplements.push({
+			id: "deep:自查清单",
+			source: "deep:自查清单",
+			zone: "hotSuffix",
+			priority: 91,
+			messages: [{ role: "system", content: input.deepChecklistText }],
+		});
+	}
+
+	if (
+		input.deepWorkspaceGuideText !== null &&
+		input.deepWorkspaceGuideText.length > 0
+	) {
+		supplements.push({
+			id: "deep:工作区说明",
+			source: "deep:工作区说明",
+			zone: "hotSuffix",
+			priority: 93,
+			messages: [{ role: "system", content: input.deepWorkspaceGuideText }],
+		});
+	}
+
+	if (input.rerollReason !== null) {
+		supplements.push({
+			id: `reroll:${input.rerollReason}`,
+			source: `reroll:${input.rerollReason}`,
+			zone: "hotSuffix",
+			priority: 96,
+			messages: [
+				{
+					role: "system",
+					content: formatRerollCorrection(input.rerollReason),
+				},
+			],
+		});
+	}
+
+	return compileTurnContext({
+		assembled: input.assembled,
+		budgetTokens: input.budgetTokens,
+		supplements,
+		inHistoryInsertions,
+		assistantPrefill: input.assistantPrefill,
+		supportsPrefill: input.supportsPrefill,
+		prefillFallback: input.prefillFallback,
+		transportRewriter: input.transportRewriter,
+	});
+}

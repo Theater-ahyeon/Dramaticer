@@ -333,6 +333,10 @@ channels:
     baseUrl: \${URL}
     apiKey: \${KEY}
 models:
+  xlarge:
+    id: opendesign/deepseek-v4.1-pro
+    maxTokens: 65536
+    channels: [gateway]
   large:
     id: opendesign/deepseek-v4.1-flash
     maxTokens: 8192
@@ -343,14 +347,19 @@ models:
     channels: [gateway]
 `;
 
-	it("渠道声明大于 4096 时取 4096", () => {
+	it("按思考档位自适应默认输出上限（8K/16K/32K），并受模型上限裁剪", () => {
 		const config = parseChannelsConfig(text, { URL: "u", KEY: "k" });
-		expect(resolveDefaultMaxTokens(config, "large")).toBe(4_096);
+		expect(resolveDefaultMaxTokens(config, "xlarge")).toBe(8_192);
+		expect(resolveDefaultMaxTokens(config, "xlarge", "off")).toBe(8_192);
+		expect(resolveDefaultMaxTokens(config, "xlarge", "low")).toBe(16_384);
+		expect(resolveDefaultMaxTokens(config, "xlarge", "high")).toBe(32_768);
+		expect(resolveDefaultMaxTokens(config, "large", "high")).toBe(8_192);
 	});
 
-	it("渠道声明小于 4096 时取声明值", () => {
+	it("渠道声明小于档位默认值时取声明值", () => {
 		const config = parseChannelsConfig(text, { URL: "u", KEY: "k" });
 		expect(resolveDefaultMaxTokens(config, "small")).toBe(2_048);
+		expect(resolveDefaultMaxTokens(config, "small", "high")).toBe(2_048);
 	});
 
 	it("模型不在配置里时抛错", () => {

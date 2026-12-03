@@ -1,0 +1,91 @@
+import type Database from "better-sqlite3";
+import type { JsonValue } from "../json.js";
+
+/** `story_kv` 窄接口（零 StoryStore 依赖，杜绝 store 内文件级环）。 */
+export interface StoryKvRevisionStore {
+	getStoryValue(storyId: string, key: string): JsonValue | null;
+	setStoryValue(storyId: string, key: string, value: JsonValue | null): void;
+}
+
+/** `story_kv` 中维护的单调递增版本号键（零 DDL 迁移冲突，供 context_pack O(1) 失效校验）。 */
+export const LORE_REVISION_KV_KEY = "context.lore_revision";
+export const WRITING_REVISION_KV_KEY = "context.writing_revision";
+
+export type StoryRevisionKey =
+	| typeof LORE_REVISION_KV_KEY
+	| typeof WRITING_REVISION_KV_KEY;
+
+function parseRevision(raw: unknown): number {
+	if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
+		return raw;
+	}
+	return 0;
+}
+
+/** 直接在 SQLite 连接上读取故事单调版本号（未写入过返回 0）。 */
+export function readStoryRevisionByDb(
+	db: Database.Database,
+	storyId: string,
+	key: StoryRevisionKey,
+): number {
+	const row = db
+		.prepare("SELECT value FROM story_kv WHERE story_id = ? AND key = ?")
+		.get(storyId, key) as { readonly value: string } | undefined;
+	if (row === undefined) return 0;
+	try {
+		const parsed: unknown = JSON.parse(row.value);
+		return parseRevision(parsed);
+	} catch {
+		return 0;
+	}
+}
+
+/** 直接在 SQLite 连接上递增故事单调版本号并返回最新值。 */
+export function bumpStoryRevisionByDb(
+	db: Database.Database,
+	storyId: string,
+	key: StoryRevisionKey,
+	nowIso?: string,
+): number {
+	const next = readStoryRevisionByDb(db, storyId, key) + 1;
+	const updatedAt = nowIso ?? new Date().toISOString();
+	db.prepare(
+		`INSERT INTO story_kv (story_id, key, value, updated_at)
+		VALUES (?, ?, ?, ?)
+		ON CONFLICT(story_id, key) DO UPDATE
+		SET value = excluded.value, updated_at = excluded.updated_at`,
+	).run(storyId, key, JSON.stringify(next), updatedAt);
+	return next;
+}
+
+export function readLoreRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	return parseRevision(store.getStoryValue(storyId, LORE_REVISION_KV_KEY));
+}
+
+export function bumpLoreRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	const next = readLoreRevision(store, storyId) + 1;
+	store.setStoryValue(storyId, LORE_REVISION_KV_KEY, next);
+	return next;
+}
+
+export function readWritingRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	return parseRevision(store.getStoryValue(storyId, WRITING_REVISION_KV_KEY));
+}
+
+export function bumpWritingRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	const next = readWritingRevision(store, storyId) + 1;
+	store.setStoryValue(storyId, WRITING_REVISION_KV_KEY, next);
+	return next;
+}

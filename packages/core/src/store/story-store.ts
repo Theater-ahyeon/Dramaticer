@@ -1,5 +1,4 @@
-// 故事库的外观：打开数据库、迁移、事务，公开方法委托给 store/repos/ 下的领域仓储
-// （refactor/05）。外部调用方只认 StoryStore，签名与拆分前一致。
+// StoryStore 组合根：打开数据库、迁移、UoW 事务与领域仓储委托。
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import type {
@@ -332,6 +331,7 @@ export interface StoryStore
 			| "replaceStoryRules"
 			| "listStoryRules"
 			| "insertLoreEntries"
+			| "updateLoreEntry"
 			| "listLoreEntries"
 			| "saveImportAuditEntries"
 			| "listImportAuditEntries"
@@ -566,12 +566,7 @@ export class StoryStore {
 		return this.#db.pragma("user_version", { simple: true }) as number;
 	}
 
-	/**
-	 * 在单个事务里执行回调。回调可以跨越异步边界（例如流式读取文件），
-	 * 失败时回滚并原样抛出错误；事务未提交前其他调用方看不到写入。
-	 *
-	 * @deprecated 请改用同步单事务端口 `store.uow.run(fn)`（§1.2）；禁止新增调用，异步回调会挂起 SQLite 写锁引发 SQLITE_BUSY 雪崩。
-	 */
+	/** @deprecated 请改用同步单事务端口 `store.uow.run(fn)`（§1.2），禁止新增异步事务调用。 */
 	async runInTransaction<T>(fn: () => T | Promise<T>): Promise<T> {
 		this.#db.exec("BEGIN IMMEDIATE");
 		try {
@@ -866,6 +861,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"replaceStoryRules",
 		"listStoryRules",
 		"insertLoreEntries",
+		"updateLoreEntry",
 		"listLoreEntries",
 		"saveImportAuditEntries",
 		"listImportAuditEntries",

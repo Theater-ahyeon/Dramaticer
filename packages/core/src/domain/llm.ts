@@ -90,6 +90,30 @@ export function extractReasoningSignature(
 	return null;
 }
 
+export const DEFAULT_OUTPUT_MAX_TOKENS_BY_REASONING: Readonly<
+	Record<LlmReasoningLevel, number>
+> = Object.freeze({
+	off: 8_192,
+	minimal: 16_384,
+	low: 16_384,
+	medium: 32_768,
+	high: 32_768,
+	xhigh: 32_768,
+	max: 32_768,
+});
+
+/**
+ * 按思考档位计算默认输出上限（关闭 8192 / 低思考 16384 / 高思考 32768），
+ * 始终受模型声明上限裁剪。
+ */
+export function resolveAdaptiveMaxTokens(
+	modelMaxTokens: number,
+	reasoning?: LlmReasoningLevel | null,
+): number {
+	const target = DEFAULT_OUTPUT_MAX_TOKENS_BY_REASONING[reasoning ?? "off"];
+	return Math.min(target, modelMaxTokens);
+}
+
 export interface LlmUsage {
 	readonly promptTokens: number | null;
 	readonly completionTokens: number | null;

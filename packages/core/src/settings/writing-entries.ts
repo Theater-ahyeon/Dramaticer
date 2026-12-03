@@ -1,5 +1,6 @@
 import { type JsonValue, isJsonObject } from "../json.js";
 import type { LlmMessage, LlmRole } from "../llm/types.js";
+import { bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 
 /**
@@ -170,6 +171,7 @@ export function writeWritingEntries(
 		KV_ENTRIES,
 		clean.length === 0 ? null : (clean as unknown as JsonValue),
 	);
+	bumpWritingRevision(store, storyId);
 	return clean;
 }
 

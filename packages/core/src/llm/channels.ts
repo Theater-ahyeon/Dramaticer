@@ -1,6 +1,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseDocument, parse as parseYaml } from "yaml";
 import {
+	type LlmReasoningLevel,
+	resolveAdaptiveMaxTokens,
+} from "../domain/llm.js";
+import {
 	interpolateEnvRefs as interpolate,
 	parseApiKeyRef as parseApiKey,
 } from "../env-ref.js";
@@ -154,10 +158,7 @@ const DEFAULT_RERANK_MAX_DOCUMENT_CHARS = 4_000;
 const DEFAULT_CONTEXT_WINDOW = 131_072;
 const DEFAULT_MAX_TOKENS = 8_192;
 
-/**
- * 读取渠道配置。字符串里的 `${VAR}` 在解析时替换成环境变量，
- * apiKey 必须写成这种引用，避免密钥写进可提交的配置文件。
- */
+/** 读取渠道配置，替换字符串里的 `${VAR}` 环境变量引用并校验。 */
 export async function loadChannelsConfig(
 	filePath: string,
 	env: Readonly<Record<string, string | undefined>> = process.env,
@@ -232,31 +233,29 @@ export function resolveModelForRole(
 	return alias;
 }
 
-/**
- * 工具传输的生效值：显式配置优先；没有配置时由渠道体检决定，
- * 体检报告函数调用不支持就走文本协议，其余（含没跑过体检）走原生函数调用。
- */
+/** 工具传输生效值：显式配置优先，否则体检不支持函数调用时走文本协议。 */
 export function resolveToolTransport(model: LlmModelConfig): LlmToolTransport {
 	if (model.tools !== null) return model.tools.transport;
 	return model.probe?.functionCalling === "unsupported" ? "text" : "native";
 }
 
-/** 故事设置没有保存过时使用的输出上限：不超过 4,096 token。 */
-export const DEFAULT_OUTPUT_MAX_TOKENS = 4_096;
+/** 渠道是否支持尾预填充；体检显式 unsupported 时返回 false。 */
+export function resolveSupportsPrefill(model: LlmModelConfig): boolean {
+	return model.probe?.prefill !== "unsupported";
+}
 
-/**
- * 故事设置 `maxTokens` 的缺省值：4,096 与模型在渠道配置里声明的
- * 输出上限取小；模型不在配置里时抛错。
- */
+/** 关闭思考时的默认输出上限（8,192）；高/低思考分别自适应 32K/16K。 */
+export const DEFAULT_OUTPUT_MAX_TOKENS = 8_192;
+
+/** 故事设置 `maxTokens` 缺省值：按思考档位自适应并与模型上限取小。 */
 export function resolveDefaultMaxTokens(
 	config: LlmChannelsConfig,
 	modelAlias: string,
+	reasoning?: LlmReasoningLevel | null,
 ): number {
 	const model = config.models.get(modelAlias);
-	if (model === undefined) {
-		throw new Error(`没有配置模型 ${modelAlias}`);
-	}
-	return Math.min(DEFAULT_OUTPUT_MAX_TOKENS, model.maxTokens);
+	if (model === undefined) throw new Error(`没有配置模型 ${modelAlias}`);
+	return resolveAdaptiveMaxTokens(model.maxTokens, reasoning);
 }
 
 const MODEL_FAMILY_KEYWORDS: readonly (readonly [string, readonly string[]])[] =

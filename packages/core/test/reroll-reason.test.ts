@@ -161,9 +161,15 @@ describe("重 roll 原因", () => {
 			sourceNodeId: first.userNode.id,
 		});
 
-		const last = scripted.requests[0]?.messages.at(-1);
-		expect(last?.role).toBe("system");
-		expect(last?.content).toBe(formatRerollCorrection("not-progressed"));
+		const messages = scripted.requests[0]?.messages ?? [];
+		expect(
+			messages.some(
+				(message) =>
+					message.role === "system" &&
+					message.content === formatRerollCorrection("not-progressed"),
+			),
+		).toBe(true);
+		expect(messages.at(-1)?.content).toContain("写作契约");
 	});
 
 	it("没有原因的重 roll 不写用户意志，Trace 记 null", async () => {

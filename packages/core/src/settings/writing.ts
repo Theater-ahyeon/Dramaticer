@@ -1,4 +1,5 @@
 import { type JsonValue, isJsonObject } from "../json.js";
+import { bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type WritingEntry, readWritingEntries } from "./writing-entries.js";
 
@@ -198,6 +199,7 @@ export function writeWritingOverrides(
 ): WritingView {
 	if (patch === null) {
 		store.setStoryValue(storyId, KV_OVERRIDES, null);
+		bumpWritingRevision(store, storyId);
 		return readWritingView(store, storyId);
 	}
 	const next = {
@@ -205,6 +207,7 @@ export function writeWritingOverrides(
 		...sanitizeWritingDials(patch),
 	};
 	store.setStoryValue(storyId, KV_OVERRIDES, next as unknown as JsonValue);
+	bumpWritingRevision(store, storyId);
 	return readWritingView(store, storyId);
 }
 
@@ -220,6 +223,7 @@ export function saveRecommendedWriting(
 		KV_RECOMMENDED,
 		Object.keys(clean).length === 0 ? null : (clean as unknown as JsonValue),
 	);
+	bumpWritingRevision(store, storyId);
 }
 
 /** 保存一次预设导入的对应结果；预设里对应到选项的部分同时成为玩家的调整。 */
