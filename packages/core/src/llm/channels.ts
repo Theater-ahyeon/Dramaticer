@@ -9,11 +9,13 @@ import {
 	parseApiKeyRef as parseApiKey,
 } from "../env-ref.js";
 import { isJsonObject } from "../json.js";
+import {
+	LLM_CHANNEL_APIS,
+	type LlmChannelApi,
+	isLlmChannelApi,
+} from "./breakpoints.js";
 
-export type LlmChannelApi =
-	| "openai-completions"
-	| "google-generative-ai"
-	| "google-vertex";
+export { LLM_CHANNEL_APIS, type LlmChannelApi, isLlmChannelApi };
 
 export type LlmProbeSupport = "supported" | "unsupported" | "unknown";
 
@@ -675,16 +677,8 @@ function parseModelTools(
 
 function parseApi(value: unknown, label: string): LlmChannelApi {
 	if (value === undefined) return "openai-completions";
-	if (
-		value === "openai-completions" ||
-		value === "google-generative-ai" ||
-		value === "google-vertex"
-	) {
-		return value;
-	}
-	throw new Error(
-		`${label} 只能是 openai-completions、google-generative-ai 或 google-vertex`,
-	);
+	if (isLlmChannelApi(value)) return value;
+	throw new Error(`${label} 只能是 ${LLM_CHANNEL_APIS.join("、")}`);
 }
 
 function requireObject(value: unknown, label: string): Record<string, unknown> {

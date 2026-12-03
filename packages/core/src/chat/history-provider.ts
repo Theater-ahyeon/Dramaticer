@@ -6,6 +6,7 @@ import {
 } from "../blocks/history.js";
 import {
 	type PromptViewCache,
+	createPromptViewNodeTokenEstimator,
 	readStoryCustomStripTags,
 	renderCachedNodePromptView,
 } from "../blocks/prompt-view-cache.js";
@@ -16,6 +17,7 @@ import type {
 } from "../context/assembler.js";
 import type { ContextMessage } from "../context/template.js";
 import type { CompiledHistoryBlock } from "../domain/compiled-turn.js";
+import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 
@@ -48,8 +50,11 @@ export function createHistorySlotProvider(
 	store: StoryStore,
 	options: HistorySlotProviderOptions = {},
 ): ContextSlotProvider {
-	const limit = options.limit ?? DEFAULT_HISTORY_LIMIT;
-	if (!Number.isInteger(limit) || limit < 1) {
+	const explicitLimit = options.limit;
+	if (
+		explicitLimit !== undefined &&
+		(!Number.isInteger(explicitLimit) || explicitLimit < 1)
+	) {
 		throw new Error("历史槽位的楼数上限必须是正整数");
 	}
 	const estimator = options.estimator ?? createTokenEstimator();
@@ -57,7 +62,7 @@ export function createHistorySlotProvider(
 	const recentRawFloors = options.recentRawFloors ?? DEFAULT_RECENT_RAW_FLOORS;
 	return {
 		packKey: JSON.stringify({
-			limit,
+			limit: explicitLimit ?? null,
 			policy: options.policy ?? null,
 			recentRawFloors: options.recentRawFloors ?? null,
 			customStripTags: options.customStripTags ?? null,
@@ -65,14 +70,40 @@ export function createHistorySlotProvider(
 		}),
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
-			const path = store.getPathToNode(request.nodeId);
-			const positions = new Map(
-				path.map((node, index) => [node.id, index + 1] as const),
-			);
-			const nodes = path.slice(-limit);
 			const customStripTags =
 				options.customStripTags ??
 				readStoryCustomStripTags(store, request.storyId);
+			const reconciled = reconcileRollingArchiveForNode(
+				store,
+				request.storyId,
+				request.nodeId,
+				{
+					estimator,
+					estimateNodeTokens: createPromptViewNodeTokenEstimator(
+						store,
+						request.storyId,
+						{
+							policy,
+							recentRawFloors,
+							customStripTags,
+							regexFingerprint: options.regexFingerprint,
+							estimator,
+							cache: options.viewCache,
+						},
+					),
+				},
+			);
+			const path = reconciled.window.path;
+			const positions = new Map(
+				path.map((node, index) => [node.id, index + 1] as const),
+			);
+			const windowNodes = reconciled.window.windowNodes;
+			const nodes =
+				explicitLimit !== undefined
+					? windowNodes.slice(-explicitLimit)
+					: reconciled.window.config.enabled
+						? windowNodes
+						: windowNodes.slice(-DEFAULT_HISTORY_LIMIT);
 			const messages: ContextMessage[] = [];
 			const historyBlocks: CompiledHistoryBlock[] = [];
 			const items: ContextTraceItem[] = [];

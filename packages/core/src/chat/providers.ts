@@ -45,10 +45,6 @@ import { readSceneSegments } from "../ledger/scenes.js";
 import { USER_WILL_KINDS, type UserWillKind } from "../ledger/schema.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
-import {
-	type ChapterCompression,
-	formatCompressionSections,
-} from "../memory/compression.js";
 import { MAX_MEMORY_EVENT_LIMIT } from "../memory/event.js";
 import { readNotebookPages } from "../memory/notebook.js";
 import {
@@ -56,7 +52,6 @@ import {
 	renderSituationCard,
 	renderWorldIndex,
 } from "../memory/situation.js";
-import type { SummaryLevel } from "../memory/summary.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -84,6 +79,12 @@ export {
 	createLoreSlotProvider,
 	resolveLoreInjectionRole,
 } from "./lore-providers.js";
+export {
+	DEFAULT_COMPRESSION_TOKEN_LIMIT,
+	DEFAULT_SUMMARY_TOKEN_LIMIT,
+	type SummarySlotProviderOptions,
+	createSummarySlotProvider,
+} from "./summary-provider.js";
 
 function contextItem(
 	label: string,
@@ -1191,228 +1192,6 @@ export function createMemorySlotProvider(
 					injectedNodeIds,
 					injected,
 				},
-				items,
-			};
-		},
-	};
-}
-
-export interface SummarySlotProviderOptions {
-	/** 摘要段占用的 token 上限，默认 800。 */
-	readonly tokenLimit?: number;
-	/** 八段式压缩占用的 token 上限，默认 2,000。 */
-	readonly compressionTokenLimit?: number;
-	readonly tokenEstimator?: TokenEstimator;
-}
-export const DEFAULT_SUMMARY_TOKEN_LIMIT = 800;
-/** 实测三份 20 楼章节压缩为 1,146、1,210、1,491 token，默认预算要容得下完整八段。 */
-export const DEFAULT_COMPRESSION_TOKEN_LIMIT = 2_000;
-
-const SUMMARY_HEADER = "故事摘要：";
-const COMPRESSION_HEADER = "故事压缩：";
-
-function formatCompressionForPrompt(
-	compression: ChapterCompression,
-	willOnly: boolean,
-): string {
-	const label = compression.level === "mainline" ? "主线压缩" : "章节压缩";
-	if (willOnly) {
-		return `【${label}·用户意志】\n【用户意志】\n${compression.sections.用户意志}`;
-	}
-	return `【${label}】\n${formatCompressionSections(compression.sections)}`;
-}
-
-/**
- * 主线压缩全部注入，另加最近一条章节压缩；整段放不进预算时退化为只保留
- * 该压缩的用户意志段，用户意志段不受预算裁剪。
- */
-function buildCompressionSlotContent(
-	store: StoryStore,
-	compressions: readonly ChapterCompression[],
-	headNodeId: string,
-	tokenLimit: number,
-	estimator: TokenEstimator,
-): ContextSlotContent | null {
-	const latestChapter = compressions
-		.filter((compression) => compression.level === "chapter")
-		.at(-1);
-	const mainlines = compressions.filter(
-		(compression) => compression.level === "mainline",
-	);
-	const selected =
-		latestChapter === undefined ? mainlines : [...mainlines, latestChapter];
-	if (selected.length === 0) return null;
-	const path = store.getPathToNode(headNodeId);
-	const positions = new Map(
-		path.map((node, index) => [node.id, index] as const),
-	);
-	const byRecency = [...selected].sort(
-		(left, right) =>
-			(positions.get(right.endNodeId) ?? -1) -
-			(positions.get(left.endNodeId) ?? -1),
-	);
-	let used = estimator(COMPRESSION_HEADER);
-	const full = new Set<string>();
-	const willOnly = new Set<string>();
-	for (const compression of byRecency) {
-		const fullTokens = estimator(
-			formatCompressionForPrompt(compression, false),
-		);
-		if (used + fullTokens <= tokenLimit) {
-			used += fullTokens;
-			full.add(compression.id);
-			continue;
-		}
-		used += estimator(formatCompressionForPrompt(compression, true));
-		willOnly.add(compression.id);
-	}
-	const keptMainlines = mainlines.filter(
-		(compression) => full.has(compression.id) || willOnly.has(compression.id),
-	);
-	const chapterKept =
-		latestChapter !== undefined &&
-		(full.has(latestChapter.id) || willOnly.has(latestChapter.id));
-	const lines = [COMPRESSION_HEADER];
-	const items: ContextTraceItem[] = [];
-	for (const compression of keptMainlines) {
-		const text = formatCompressionForPrompt(
-			compression,
-			!full.has(compression.id),
-		);
-		lines.push(text);
-		items.push(
-			contextItem(
-				compression.level === "mainline" ? "主线压缩" : "章节压缩",
-				estimator(text),
-				{ kind: "summary", id: compression.id },
-			),
-		);
-	}
-	if (chapterKept && latestChapter !== undefined) {
-		const text = formatCompressionForPrompt(
-			latestChapter,
-			!full.has(latestChapter.id),
-		);
-		lines.push(text);
-		items.push(
-			contextItem("章节压缩", estimator(text), {
-				kind: "summary",
-				id: latestChapter.id,
-			}),
-		);
-	}
-	const levels: SummaryLevel[] = [];
-	if (keptMainlines.length > 0) levels.push("mainline");
-	if (chapterKept) levels.push("chapter");
-	return {
-		messages: [{ role: "system", content: lines.join("\n") }],
-		source: `compression:${levels.join("+")}`,
-		items,
-	};
-}
-
-/**
- * 返回当前分支下有效的主线摘要与最近一条章节摘要；超过 token 上限时
- * 从最久远的摘要开始丢弃。存在有效压缩时改为注入压缩，压缩段按
- * `compressionTokenLimit` 裁剪，用户意志段不裁剪。
- */
-export function createSummarySlotProvider(
-	store: StoryStore,
-	options: SummarySlotProviderOptions = {},
-): ContextSlotProvider {
-	const tokenLimit = options.tokenLimit ?? DEFAULT_SUMMARY_TOKEN_LIMIT;
-	const compressionTokenLimit =
-		options.compressionTokenLimit ?? DEFAULT_COMPRESSION_TOKEN_LIMIT;
-	if (!Number.isInteger(tokenLimit) || tokenLimit < 1) {
-		throw new Error("摘要槽位的 token 上限必须是正整数");
-	}
-	if (!Number.isInteger(compressionTokenLimit) || compressionTokenLimit < 1) {
-		throw new Error("压缩槽位的 token 上限必须是正整数");
-	}
-	const estimator = options.tokenEstimator ?? createTokenEstimator();
-	const header = SUMMARY_HEADER;
-	return {
-		packKey: `summary:${tokenLimit}:${compressionTokenLimit}`,
-		provide(request): ContextSlotContent | null {
-			const headNodeId =
-				request.nodeId ?? store.getHead(request.storyId)?.id ?? null;
-			if (headNodeId === null) return null;
-			const compressions = store.getValidCompressions(
-				request.storyId,
-				headNodeId,
-			);
-			if (compressions.length > 0) {
-				return buildCompressionSlotContent(
-					store,
-					compressions,
-					headNodeId,
-					compressionTokenLimit,
-					estimator,
-				);
-			}
-			const valid = store.getValidSummaries(request.storyId, headNodeId);
-			const latestChapter = valid
-				.filter((summary) => summary.level === "chapter")
-				.at(-1);
-			const mainlines = valid.filter((summary) => summary.level === "mainline");
-			const selected =
-				latestChapter === undefined ? mainlines : [...mainlines, latestChapter];
-			if (selected.length === 0) return null;
-
-			const path = store.getPathToNode(headNodeId);
-			const positions = new Map(
-				path.map((node, index) => [node.id, index] as const),
-			);
-			const byRecency = [...selected].sort(
-				(left, right) =>
-					(positions.get(right.endNodeId) ?? -1) -
-					(positions.get(left.endNodeId) ?? -1),
-			);
-			let used = estimator(header);
-			const kept = new Set<string>();
-			const keptTokens = new Map<string, number>();
-			for (const summary of byRecency) {
-				const tokens = estimator(summary.text);
-				if (used + tokens > tokenLimit) continue;
-				used += tokens;
-				kept.add(summary.id);
-				keptTokens.set(summary.id, tokens);
-			}
-			if (kept.size === 0) return null;
-
-			const lines = [header];
-			const items: ContextTraceItem[] = [];
-			const keptMainlines = mainlines.filter((summary) => kept.has(summary.id));
-			for (const summary of keptMainlines) {
-				lines.push(`【主线】${summary.text}`);
-			}
-			const chapterKept =
-				latestChapter !== undefined && kept.has(latestChapter.id);
-			if (chapterKept && latestChapter !== undefined) {
-				lines.push(`【章节】${latestChapter.text}`);
-			}
-			for (const summary of keptMainlines) {
-				items.push(
-					contextItem("主线摘要", keptTokens.get(summary.id) ?? 0, {
-						kind: "summary",
-						id: summary.id,
-					}),
-				);
-			}
-			if (chapterKept && latestChapter !== undefined) {
-				items.push(
-					contextItem("章节摘要", keptTokens.get(latestChapter.id) ?? 0, {
-						kind: "summary",
-						id: latestChapter.id,
-					}),
-				);
-			}
-			const levels: SummaryLevel[] = [];
-			if (keptMainlines.length > 0) levels.push("mainline");
-			if (chapterKept) levels.push("chapter");
-			return {
-				messages: [{ role: "system", content: lines.join("\n") }],
-				source: `summary:${levels.join("+")}`,
 				items,
 			};
 		},

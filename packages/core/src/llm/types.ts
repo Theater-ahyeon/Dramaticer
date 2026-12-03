@@ -1,5 +1,6 @@
 import type {
 	LlmAssistantNative,
+	LlmCacheBreakpoints,
 	LlmContinuation,
 	LlmMessage,
 	LlmReasoningLevel,
@@ -12,6 +13,7 @@ import type {
 export {
 	LLM_REASONING_LEVELS,
 	type LlmAssistantNative,
+	type LlmCacheBreakpoints,
 	type LlmContinuation,
 	type LlmMessage,
 	type LlmReasoningLevel,
@@ -47,6 +49,8 @@ export interface LlmRequest {
 	readonly reasoning?: LlmReasoningLevel;
 	/** 把已有内容交给模型接着写；聊天历史仍放在 messages 里。 */
 	readonly continuation?: LlmContinuation;
+	/** 前缀缓存三级断点索引；仅支持显式断点的适配器读取，不进入响应缓存键。 */
+	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	readonly signal?: AbortSignal;
 }
 
@@ -141,6 +145,7 @@ export interface LlmProviderRequest {
 	readonly seed?: number;
 	readonly reasoning?: LlmReasoningLevel;
 	readonly continuation?: LlmContinuation;
+	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	readonly signal?: AbortSignal;
 }
 

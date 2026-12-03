@@ -4,11 +4,13 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type AssistantChannelsSnapshot,
 	type JsonObject,
+	LLM_CHANNEL_APIS,
 	LLM_MODEL_ROLE_NAMES,
 	type LlmChannelsConfig,
 	type LlmModelProbe,
 	type LlmModelRole,
 	applyChannelsUpdate,
+	isLlmChannelApi,
 	parseChannelsConfig,
 	probeChannel,
 	readChannelWarnings,
@@ -540,14 +542,10 @@ export function readChannelUpdate(
 	const raw = requireObject(value, path);
 	assertKnownKeys(raw, CHANNEL_UPDATE_KEYS, path);
 	const api = raw.api;
-	if (
-		api !== "openai-completions" &&
-		api !== "google-generative-ai" &&
-		api !== "google-vertex"
-	) {
+	if (!isLlmChannelApi(api)) {
 		throw fieldError(
 			`${path}.api`,
-			`${path}.api 只能是 openai-completions、google-generative-ai 或 google-vertex`,
+			`${path}.api 只能是 ${LLM_CHANNEL_APIS.join("、")}`,
 		);
 	}
 	return {
@@ -775,13 +773,19 @@ export async function handleChannelModelList(
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, ["api", "baseUrl", "apiKeyEnv"]);
 	const api = requireText(body.api, "api");
-	if (api !== "openai-completions" && api !== "google-generative-ai") {
+	if (
+		api !== "openai-completions" &&
+		api !== "google-generative-ai" &&
+		api !== "anthropic-messages"
+	) {
 		throw fieldError(
 			"api",
-			"只有 OpenAI 兼容与 Gemini 接口支持自动获取模型列表",
+			"只有 OpenAI 兼容、Anthropic 与 Gemini 接口支持自动获取模型列表",
 		);
 	}
-	const baseUrl = requireText(body.baseUrl, "baseUrl").replace(/\/+$/, "");
+	const rawBaseUrl = requireText(body.baseUrl, "baseUrl").replace(/\/+$/, "");
+	const baseUrl =
+		api === "anthropic-messages" ? rawBaseUrl.replace(/\/v1$/, "") : rawBaseUrl;
 	let parsed: URL;
 	try {
 		parsed = new URL(baseUrl);
@@ -799,12 +803,16 @@ export async function handleChannelModelList(
 	const headers: Record<string, string> =
 		api === "google-generative-ai"
 			? { "x-goog-api-key": key }
-			: { Authorization: `Bearer ${key}` };
+			: api === "anthropic-messages"
+				? { "x-api-key": key, "anthropic-version": "2023-06-01" }
+				: { Authorization: `Bearer ${key}` };
+	const modelsUrl =
+		api === "anthropic-messages" ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
 	const controller = new AbortController();
 	const timer = setTimeout(() => controller.abort(), MODEL_LIST_TIMEOUT_MS);
 	let response: Response;
 	try {
-		response = await (options.fetch ?? fetch)(`${baseUrl}/models`, {
+		response = await (options.fetch ?? fetch)(modelsUrl, {
 			headers,
 			signal: controller.signal,
 		});

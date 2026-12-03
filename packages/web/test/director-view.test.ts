@@ -421,4 +421,32 @@ describe("Trace 展示", () => {
 		expect(view.context.totalTokens).toBe(3210);
 		expect(view.context.budgetTokens).toBe(12000);
 	});
+
+	it("拆分展示前缀字节稳定率与实测 cached_tokens 命中率两项独立缓存口径", () => {
+		const view = buildTraceView({
+			...traceFixture(),
+			cache: {
+				hitTokens: 2400,
+				promptTokens: 3000,
+				source: "channel",
+				prefixBytes: 8500,
+				previousPrefixBytes: 8000,
+				stablePrefixBytes: 7600,
+				prefixStabilityRate: 0.95,
+				prefixRebuildReason: "chapter_archive_roll",
+				cachedTokensRate: 0.8,
+				degraded: false,
+				breakFloor: null,
+			},
+		});
+		expect(view.cacheRows).toEqual([
+			{ label: "前缀字节稳定率", value: "95.0%（7600 / 8000 B）" },
+			{ label: "前缀重建原因", value: "章摘要滚动切换" },
+			{
+				label: "实测 cached_tokens 命中率",
+				value: "80.0%（2400 / 3000 token）",
+			},
+			{ label: "缓存布局", value: "冷热分离正常" },
+		]);
+	});
 });

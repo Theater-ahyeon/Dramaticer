@@ -326,6 +326,9 @@ export class LlmRouter implements LlmStreamingClient {
 					seed: input.request.seed,
 					reasoning: input.request.reasoning,
 					continuation: activeContinuation,
+					...(input.request.cacheBreakpoints === undefined
+						? {}
+						: { cacheBreakpoints: input.request.cacheBreakpoints }),
 					signal: input.request.signal,
 				};
 				let attemptText = "";

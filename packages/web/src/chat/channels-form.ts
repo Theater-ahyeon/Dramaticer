@@ -17,6 +17,7 @@ export const CHANNEL_API_CHOICES: readonly {
 	readonly label: string;
 }[] = [
 	{ value: "openai-completions", label: "OpenAI 兼容" },
+	{ value: "anthropic-messages", label: "Anthropic Messages" },
 	{ value: "google-generative-ai", label: "Google Generative AI" },
 	{ value: "google-vertex", label: "Google Vertex AI" },
 ];
@@ -192,11 +193,7 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 		} else {
 			channelIds.push(id);
 		}
-		if (
-			channel.api !== "openai-completions" &&
-			channel.api !== "google-generative-ai" &&
-			channel.api !== "google-vertex"
-		) {
+		if (!CHANNEL_API_CHOICES.some((item) => item.value === channel.api)) {
 			errors.push({ path: `${path}.api`, message: "接口类型不在允许范围内" });
 		}
 		if (channel.baseUrl.trim().length === 0) {

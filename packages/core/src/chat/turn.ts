@@ -5,11 +5,13 @@ import {
 	type ContextTrace,
 	assembleContext,
 } from "../context/assembler.js";
-import { contextPackFingerprint } from "../context/pack-format.js";
-import { loadReusableContextPack, saveContextPack } from "../context/pack.js";
+import { saveContextPack } from "../context/pack.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
-import type { TransportRewriter } from "../domain/compiled-turn.js";
+import type {
+	CompiledCacheMeta,
+	TransportRewriter,
+} from "../domain/compiled-turn.js";
 import {
 	ILLUSTRATE_TOOL,
 	type IllustrateTurnOptions,
@@ -43,7 +45,6 @@ import {
 	type FeatureSwitchOverrides,
 	readStoryFeatureState,
 } from "../settings/features.js";
-import { readLoreRevision, readWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	collectStructuredOutputFromText,
@@ -51,11 +52,10 @@ import {
 } from "../structured/collect.js";
 import { STRUCTURED_OUTPUT_TOOLS } from "../structured/schema.js";
 import type {
-	AcceptedStateUpdate,
 	StructuredOutputCollection,
 	StructuredOutputMode,
 } from "../structured/types.js";
-import type { NewStateDiff, StateDiff, TimelineNode } from "../timeline.js";
+import type { StateDiff, TimelineNode } from "../timeline.js";
 import {
 	DEEP_TURN_TOOLS,
 	FAST_TURN_TOOLS,
@@ -69,11 +69,7 @@ import type {
 	DeepToolDefinition,
 	ToolProgressEvent,
 } from "../tools/registry.js";
-import {
-	type TurnTrace,
-	type TurnTraceRun,
-	cacheTraceFromUsage,
-} from "../trace.js";
+import type { TurnTrace, TurnTraceRun } from "../trace.js";
 import { type DeepTurnResult, runDeepTurn } from "./deep-turn.js";
 import { TurnDraftController, type TurnDraftSnapshot } from "./draft.js";
 import {
@@ -107,6 +103,15 @@ import {
 	assertChatProfile,
 } from "./profile.js";
 import { detectContextLayout } from "./template.js";
+import {
+	buildTurnCacheTrace,
+	describeTurnRunError,
+	emptyLlmUsage,
+	emptyStructuredCollection,
+	prepareTurnContextReuse,
+	toTurnStateDiffs,
+	withProposedStateUpdates,
+} from "./turn-cache.js";
 import { compileChatTurn } from "./turn-compiler.js";
 
 export interface ChatTurnOptions {
@@ -436,22 +441,17 @@ export async function generateAssistantTurn(
 	const writesLedger = profile === "native";
 	const now = options.now ?? Date.now;
 	const providers = options.providers;
-	const fingerprint = contextPackFingerprint({
+	const { fingerprint, cached } = prepareTurnContextReuse({
+		store: options.store,
+		storyId: options.storyId,
+		userNodeId: userNode.id,
 		template: options.template,
 		budgetTokens: options.budgetTokens,
 		profile,
 		providers,
 		featureOverrides: options.featureOverrides ?? null,
 		directorPush: options.directorPush ?? null,
-		loreRevision: readLoreRevision(options.store, options.storyId),
-		writingRevision: readWritingRevision(options.store, options.storyId),
 	});
-	const cached = loadReusableContextPack(
-		options.store,
-		options.storyId,
-		userNode.id,
-		fingerprint,
-	);
 	const assembled =
 		cached ??
 		(await assembleContext({
@@ -682,6 +682,7 @@ export async function generateAssistantTurn(
 	const turnOptions = {
 		client: options.client,
 		messages,
+		cacheBreakpoints: compiled.cache.breakpoints ?? null,
 		structuredTools: functionCall ? STRUCTURED_OUTPUT_TOOLS : undefined,
 		tools,
 		disabledTools,
@@ -739,7 +740,7 @@ export async function generateAssistantTurn(
 			options.store.appendTurnRunEvent({
 				runId,
 				kind: "error",
-				payload: { message: describeRunError(error) },
+				payload: { message: describeTurnRunError(error) },
 			});
 			options.store.finishTurnRun({
 				runId,
@@ -756,6 +757,7 @@ export async function generateAssistantTurn(
 				options,
 				userNode,
 				contextTrace,
+				compiledCache: compiled.cache,
 				hooks: turnHooks,
 				startedAt,
 				error,
@@ -822,7 +824,7 @@ export async function generateAssistantTurn(
 		}
 		const savedDiffs = writesLedger
 			? options.store.appendStateDiffs(
-					toNewStateDiffs(options.storyId, node.id, structured.stateUpdates),
+					toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates),
 				)
 			: [];
 		const plotNotes = writesLedger
@@ -875,7 +877,12 @@ export async function generateAssistantTurn(
 				rounds: turn.modelRounds,
 				cached: turn.cached,
 			},
-			cache: cacheTraceFromUsage(turn.usage, compiled.cache),
+			cache: buildTurnCacheTrace(
+				options.store,
+				userNode,
+				turn.usage,
+				compiled.cache,
+			),
 			tools: {
 				transport,
 				rounds: turn.rounds,
@@ -1067,6 +1074,7 @@ async function persistAbortedTurn(input: {
 	readonly options: GenerateAssistantTurnOptions;
 	readonly userNode: TimelineNode;
 	readonly contextTrace: ContextTrace;
+	readonly compiledCache: CompiledCacheMeta;
 	readonly hooks: readonly TurnHookTraceEntry[];
 	readonly startedAt: number;
 	readonly error: TurnAbortedError;
@@ -1113,12 +1121,17 @@ async function persistAbortedTurn(input: {
 				stopReason: "aborted",
 				finishReason: null,
 				truncations: [],
-				usage: emptyUsage(),
+				usage: emptyLlmUsage(),
 				attempts: 0,
 				rounds: 0,
 				cached: false,
 			},
-			cache: cacheTraceFromUsage(emptyUsage()),
+			cache: buildTurnCacheTrace(
+				options.store,
+				userNode,
+				emptyLlmUsage(),
+				input.compiledCache,
+			),
 			tools: {
 				transport: input.transport,
 				rounds: 0,
@@ -1171,16 +1184,6 @@ async function persistAbortedTurn(input: {
 	});
 }
 
-function emptyUsage(): LlmUsage {
-	return {
-		promptTokens: null,
-		completionTokens: null,
-		totalTokens: null,
-		reasoningTokens: null,
-		cachedTokens: null,
-	};
-}
-
 /** 结束运行并把最终状态与事件条数写进 Trace；快回合没有运行行。 */
 function finishRunWithTrace(
 	store: StoryStore,
@@ -1195,49 +1198,4 @@ function finishRunWithTrace(
 		status: run.status,
 		eventCount: store.countTurnRunEvents(run.runId),
 	};
-}
-
-function describeRunError(error: unknown): string {
-	const message = error instanceof Error ? error.message : String(error);
-	return message.length > 500 ? `${message.slice(0, 500)}…` : message;
-}
-
-/** 朴素模式不收集结构化写入，返回与请求模式一致的空集合。 */
-function emptyStructuredCollection(
-	mode: StructuredOutputMode,
-): StructuredOutputCollection {
-	return { mode, stateUpdates: [], notes: [], issues: [] };
-}
-
-/** 工具收集的台账写入与标签或函数调用的结构化写入合并，提交时一起写入。 */
-function withProposedStateUpdates(
-	structured: StructuredOutputCollection,
-	proposed: readonly AcceptedStateUpdate[],
-): StructuredOutputCollection {
-	if (proposed.length === 0) return structured;
-	return {
-		...structured,
-		stateUpdates: [...structured.stateUpdates, ...proposed],
-	};
-}
-
-function toNewStateDiffs(
-	storyId: string,
-	nodeId: string,
-	updates: readonly AcceptedStateUpdate[],
-): NewStateDiff[] {
-	return updates.map((update) => {
-		const common = {
-			storyId,
-			nodeId,
-			path: update.path,
-			reason: update.reason,
-			source: "model",
-			storyTime: update.storyTime ?? null,
-			confidence: update.confidence ?? null,
-		};
-		return update.op === "set"
-			? { ...common, op: "set", value: update.value }
-			: { ...common, op: "delete" };
-	});
 }

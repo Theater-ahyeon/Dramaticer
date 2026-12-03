@@ -1,0 +1,161 @@
+import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
+import type {
+	AssembledContext,
+	ContextSlotProviders,
+} from "../context/assembler.js";
+import { contextPackFingerprint } from "../context/pack-format.js";
+import { loadReusableContextPack } from "../context/pack.js";
+import type { ContextTemplate } from "../context/template.js";
+import type { DirectorPush } from "../director/lines.js";
+import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
+import type { LlmUsage } from "../llm/types.js";
+import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
+import type { FeatureSwitchOverrides } from "../settings/features.js";
+import {
+	readLoreRevision,
+	readRollingRevision,
+	readWritingRevision,
+} from "../store/revisions.js";
+import type { StoryStore } from "../store/story-store.js";
+import type {
+	AcceptedStateUpdate,
+	StructuredOutputCollection,
+	StructuredOutputMode,
+} from "../structured/types.js";
+import type { NewStateDiff, TimelineNode } from "../timeline.js";
+import { type TurnTraceCache, cacheTraceFromUsage } from "../trace.js";
+import type { ChatProfile } from "./profile.js";
+
+export interface TurnContextReuseInput {
+	readonly store: StoryStore;
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly template: ContextTemplate;
+	readonly budgetTokens: number;
+	readonly profile: ChatProfile;
+	readonly providers: ContextSlotProviders | undefined;
+	readonly featureOverrides?: FeatureSwitchOverrides | null;
+	readonly directorPush?: DirectorPush | null;
+}
+
+export interface TurnContextReuseResult {
+	readonly fingerprint: string;
+	readonly cached: AssembledContext | null;
+}
+
+/**
+ * 先对账双水位滚动归档（85%–90% 原子切换或 95% 硬顶截断会递增 `rolling_revision`），
+ * 再计算包含 `rollingRevision` 的上下文包指纹，确保新档案立即使旧 `context_packs` 失效。
+ */
+export function prepareTurnContextReuse(
+	input: TurnContextReuseInput,
+): TurnContextReuseResult {
+	reconcileRollingArchiveForNode(input.store, input.storyId, input.userNodeId, {
+		estimateNodeTokens: createPromptViewNodeTokenEstimator(
+			input.store,
+			input.storyId,
+		),
+	});
+	const fingerprint = contextPackFingerprint({
+		template: input.template,
+		budgetTokens: input.budgetTokens,
+		profile: input.profile,
+		providers: input.providers,
+		featureOverrides: input.featureOverrides ?? null,
+		directorPush: input.directorPush ?? null,
+		loreRevision: readLoreRevision(input.store, input.storyId),
+		writingRevision: readWritingRevision(input.store, input.storyId),
+		rollingRevision: readRollingRevision(input.store, input.storyId),
+	});
+	const cached = loadReusableContextPack(
+		input.store,
+		input.storyId,
+		input.userNodeId,
+		fingerprint,
+	);
+	return { fingerprint, cached };
+}
+
+/**
+ * 沿当前分支路径向祖先回溯，寻找最近的已有助手楼层 Trace 缓存记录，
+ * 以便精确比较同分支前后两轮的前缀字节稳定率。
+ */
+export function findPreviousAssistantCacheTrace(
+	store: StoryStore,
+	userNode: TimelineNode,
+): TurnTraceCache | null {
+	const path = store.getPathToNode(userNode.id);
+	for (let i = path.length - 2; i >= 0; i -= 1) {
+		const candidate = path[i];
+		if (candidate === undefined || candidate.role !== "assistant") continue;
+		const trace = store.getTurnTrace(candidate.id);
+		if (trace?.cache !== undefined) {
+			return trace.cache;
+		}
+	}
+	return null;
+}
+
+/** 结合同分支上一助手轮次与本轮编译元信息，构造完整的双口径缓存 Trace。 */
+export function buildTurnCacheTrace(
+	store: StoryStore,
+	userNode: TimelineNode,
+	usage: LlmUsage,
+	compiled?: CompiledCacheMeta | null,
+): TurnTraceCache {
+	const previous = findPreviousAssistantCacheTrace(store, userNode);
+	return cacheTraceFromUsage(usage, compiled, previous);
+}
+
+export function emptyLlmUsage(): LlmUsage {
+	return {
+		promptTokens: null,
+		completionTokens: null,
+		totalTokens: null,
+		reasoningTokens: null,
+		cachedTokens: null,
+	};
+}
+
+export function describeTurnRunError(error: unknown): string {
+	const message = error instanceof Error ? error.message : String(error);
+	return message.length > 500 ? `${message.slice(0, 500)}…` : message;
+}
+
+export function emptyStructuredCollection(
+	mode: StructuredOutputMode,
+): StructuredOutputCollection {
+	return { mode, stateUpdates: [], notes: [], issues: [] };
+}
+
+export function withProposedStateUpdates(
+	structured: StructuredOutputCollection,
+	proposed: readonly AcceptedStateUpdate[],
+): StructuredOutputCollection {
+	if (proposed.length === 0) return structured;
+	return {
+		...structured,
+		stateUpdates: [...structured.stateUpdates, ...proposed],
+	};
+}
+
+export function toTurnStateDiffs(
+	storyId: string,
+	nodeId: string,
+	updates: readonly AcceptedStateUpdate[],
+): NewStateDiff[] {
+	return updates.map((update) => {
+		const common = {
+			storyId,
+			nodeId,
+			path: update.path,
+			reason: update.reason,
+			source: "model",
+			storyTime: update.storyTime ?? null,
+			confidence: update.confidence ?? null,
+		};
+		return update.op === "set"
+			? { ...common, op: "set", value: update.value }
+			: { ...common, op: "delete" };
+	});
+}

@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { ROLLING_REVISION_KV_KEY } from "../domain/compiled-turn.js";
 import type { JsonValue } from "../json.js";
 
 /** `story_kv` 窄接口（零 StoryStore 依赖，杜绝 store 内文件级环）。 */
@@ -10,10 +11,12 @@ export interface StoryKvRevisionStore {
 /** `story_kv` 中维护的单调递增版本号键（零 DDL 迁移冲突，供 context_pack O(1) 失效校验）。 */
 export const LORE_REVISION_KV_KEY = "context.lore_revision";
 export const WRITING_REVISION_KV_KEY = "context.writing_revision";
+export { ROLLING_REVISION_KV_KEY };
 
 export type StoryRevisionKey =
 	| typeof LORE_REVISION_KV_KEY
-	| typeof WRITING_REVISION_KV_KEY;
+	| typeof WRITING_REVISION_KV_KEY
+	| typeof ROLLING_REVISION_KV_KEY;
 
 function parseRevision(raw: unknown): number {
 	if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
@@ -87,5 +90,21 @@ export function bumpWritingRevision(
 ): number {
 	const next = readWritingRevision(store, storyId) + 1;
 	store.setStoryValue(storyId, WRITING_REVISION_KV_KEY, next);
+	return next;
+}
+
+export function readRollingRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	return parseRevision(store.getStoryValue(storyId, ROLLING_REVISION_KV_KEY));
+}
+
+export function bumpRollingRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	const next = readRollingRevision(store, storyId) + 1;
+	store.setStoryValue(storyId, ROLLING_REVISION_KV_KEY, next);
 	return next;
 }

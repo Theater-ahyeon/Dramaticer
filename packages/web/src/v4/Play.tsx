@@ -7,6 +7,7 @@ import type {
 import { parseBlocks } from "@dramaticer/core/blocks";
 import {
 	type DisplayedContent,
+	type FloorCost,
 	type FloorRenderView,
 	type ImageWorkflowsView,
 	type NodeImage,
@@ -67,13 +68,7 @@ interface FloorMeta {
 		readonly change: string | null;
 	} | null;
 	readonly notes: readonly FloorNote[];
-	readonly cost: {
-		readonly input: number | null;
-		readonly output: number | null;
-		readonly cached: number | null;
-		readonly waitMs: number | null;
-		readonly mode: string;
-	} | null;
+	readonly cost: FloorCost | null;
 }
 
 interface FloorsView {

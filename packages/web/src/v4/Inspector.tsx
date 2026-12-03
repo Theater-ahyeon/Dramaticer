@@ -1,5 +1,8 @@
-import type { ChannelProbeResult } from "@dramaticer/protocol";
-import type { SandboxRejectionsView } from "@dramaticer/protocol";
+import type {
+	ChannelProbeResult,
+	FloorCost,
+	SandboxRejectionsView,
+} from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { type RunTimelineView, buildRunTimeline } from "../chat/run-timeline";
@@ -8,16 +11,10 @@ import { errorText, formatTokens, sp, useLoad } from "./ui";
 
 // 检视器：研发与排障用的数字都在这里，一级界面不放（v5 §8.1）。
 
-interface FloorCost {
+interface FloorCostRow {
 	readonly nodeId: string;
 	readonly no: number;
-	readonly cost: {
-		readonly input: number | null;
-		readonly output: number | null;
-		readonly cached: number | null;
-		readonly waitMs: number | null;
-		readonly mode: string;
-	} | null;
+	readonly cost: FloorCost | null;
 }
 
 interface ContextBreakdown {
@@ -118,7 +115,7 @@ export function Inspector({
 }
 
 function StoryInspector({ storyId }: { readonly storyId: string }) {
-	const floors = useLoad<{ floors: readonly FloorCost[] }>(
+	const floors = useLoad<{ floors: readonly FloorCostRow[] }>(
 		() => api.get(sp(storyId, "/floors")),
 		[storyId],
 	);
@@ -139,6 +136,15 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 		.reverse()
 		.find((floor) => floor.cost !== null);
 	const cost = last?.cost ?? null;
+	const prefixStabilityRate = cost?.prefixStabilityRate ?? null;
+	const cachedTokensRate =
+		cost === null
+			? null
+			: cost.cachedTokensRate !== undefined
+				? cost.cachedTokensRate
+				: cost.cached !== null && cost.input !== null && cost.input > 0
+					? Math.min(1, cost.cached / cost.input)
+					: null;
 	const breakdown = context.data?.breakdown ?? null;
 	const calls = jobs.data?.calls;
 	const counts = jobs.data?.counts;
@@ -158,10 +164,16 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 						<dd className="num">{formatTokens(cost.input)}</dd>
 						<dt>输出</dt>
 						<dd className="num">{formatTokens(cost.output)}</dd>
-						<dt>缓存命中</dt>
+						<dt>前缀稳定率</dt>
 						<dd className="num">
-							{cost.cached !== null && cost.input !== null && cost.input > 0
-								? `${Math.round((cost.cached / cost.input) * 100)}%`
+							{prefixStabilityRate !== null
+								? `${Math.round(prefixStabilityRate * 100)}%`
+								: "—"}
+						</dd>
+						<dt>实测缓存命中</dt>
+						<dd className="num">
+							{cachedTokensRate !== null
+								? `${Math.round(cachedTokensRate * 100)}%`
 								: "—"}
 						</dd>
 						<dt>耗时</dt>

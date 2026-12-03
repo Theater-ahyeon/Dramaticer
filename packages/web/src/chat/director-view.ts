@@ -508,10 +508,72 @@ export interface TraceContextView {
 export interface TraceView {
 	readonly turnRows: readonly TraceRow[];
 	readonly llmRows: readonly TraceRow[];
+	readonly cacheRows: readonly TraceRow[];
 	readonly toolsRows: readonly TraceRow[];
 	readonly structuredRows: readonly TraceRow[];
 	readonly timingRows: readonly TraceRow[];
 	readonly context: TraceContextView;
+}
+
+function describePrefixRebuildReason(
+	reason: NonNullable<TurnTrace["cache"]>["prefixRebuildReason"],
+): string {
+	switch (reason) {
+		case "initial":
+			return "首轮建立";
+		case "cold_prefix_changed":
+			return "冷前缀变更";
+		case "chapter_archive_roll":
+			return "章摘要滚动切换";
+		case "chapter_archive_changed":
+			return "章摘要变更";
+		case "history_evicted":
+			return "历史窗口截断";
+		case "history_mutated":
+			return "历史楼层变更";
+		case "degraded_layout":
+			return "缓存布局降级";
+		default:
+			return "无重建";
+	}
+}
+
+function buildCacheRows(trace: TurnTrace): readonly TraceRow[] {
+	const cache = trace.cache;
+	const hitTokens = cache?.hitTokens ?? trace.llm.usage.cachedTokens;
+	const promptTokens = cache?.promptTokens ?? trace.llm.usage.promptTokens;
+	const cachedRate =
+		cache?.cachedTokensRate !== undefined
+			? cache.cachedTokensRate
+			: hitTokens !== null && promptTokens !== null && promptTokens > 0
+				? Math.min(1, hitTokens / promptTokens)
+				: null;
+	const stabilityText =
+		cache?.prefixStabilityRate !== undefined &&
+		cache.prefixStabilityRate !== null
+			? `${(cache.prefixStabilityRate * 100).toFixed(1)}%（${cache.stablePrefixBytes ?? 0} / ${cache.previousPrefixBytes ?? 0} B）`
+			: cache?.prefixBytes !== undefined
+				? `首轮基准（${cache.prefixBytes} B）`
+				: "没有记录";
+	const hitText =
+		cachedRate !== null
+			? `${(cachedRate * 100).toFixed(1)}%（${hitTokens ?? 0} / ${promptTokens ?? 0} token）`
+			: cache?.source === "none"
+				? "渠道未报告"
+				: "没有记录";
+	const layoutText =
+		cache?.degraded === true
+			? `已降级${cache.breakFloor === null || cache.breakFloor === undefined ? "" : `（第 ${cache.breakFloor} 楼）`}`
+			: "冷热分离正常";
+	return [
+		{ label: "前缀字节稳定率", value: stabilityText },
+		{
+			label: "前缀重建原因",
+			value: describePrefixRebuildReason(cache?.prefixRebuildReason),
+		},
+		{ label: "实测 cached_tokens 命中率", value: hitText },
+		{ label: "缓存布局", value: layoutText },
+	];
 }
 
 export function buildTraceView(trace: TurnTrace): TraceView {
@@ -560,6 +622,7 @@ export function buildTraceView(trace: TurnTrace): TraceView {
 			{ label: "模型轮次", value: String(trace.llm.rounds) },
 			{ label: "缓存命中", value: trace.llm.cached ? "是" : "否" },
 		],
+		cacheRows: buildCacheRows(trace),
 		toolsRows: [
 			{ label: "传输", value: describeTransport(trace.tools.transport) },
 			{

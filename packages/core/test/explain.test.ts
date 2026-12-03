@@ -561,6 +561,38 @@ describe("explainNode", () => {
 		expect(text).toContain("director_plan（retry_cap_exceeded）");
 		expect(text).not.toContain("其他楼层记录");
 	});
+
+	it("输出前缀字节稳定率与实测 cached_tokens 命中率双口径，降级时给出建议", () => {
+		const { store } = openTempStore();
+		seed(store);
+		store.saveTurnTrace({
+			...traceFor("a1", "u1"),
+			cache: {
+				hitTokens: 900,
+				promptTokens: 1000,
+				source: "channel",
+				prefixBytes: 4200,
+				previousPrefixBytes: 4000,
+				stablePrefixBytes: 3800,
+				prefixStabilityRate: 0.95,
+				prefixRebuildReason: "chapter_archive_roll",
+				cachedTokensRate: 0.9,
+				degraded: true,
+				degradationReason: "历史中插条目破坏冷前缀连续性",
+				breakFloor: 2,
+			},
+		});
+
+		const report = explainNode(store, "a1");
+		const text = renderExplainReport(report);
+		expect(text).toContain("前缀字节稳定率 95.0%");
+		expect(text).toContain("章摘要滚动切换");
+		expect(text).toContain("实测 cached_tokens 命中率 90.0%");
+		expect(text).toContain("布局已降级（第 2 楼）");
+		expect(
+			report.suggestions.some((s) => s.advice.includes("前缀缓存已降级")),
+		).toBe(true);
+	});
 });
 
 describe("runExplainCli", () => {

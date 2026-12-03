@@ -145,6 +145,7 @@ describe("内置后台任务插件", () => {
 			"gap_pass",
 			"scene_log",
 			"scene_archive",
+			"rolling_archive",
 			"notebook_init",
 			"opening",
 			"opening_candidates",
@@ -171,6 +172,7 @@ describe("内置后台任务插件", () => {
 			["gap_pass", "settled", "gap"],
 			["scene_log", "settled", "gap"],
 			["scene_archive", "story", "gap"],
+			["rolling_archive", "story", "gap"],
 			["opening", "story", "gap"],
 			["opening_candidates", "story", "gap"],
 			["visual_profile", "story", "gap"],
@@ -190,6 +192,7 @@ describe("内置后台任务插件", () => {
 		expect(registry.get("opening")?.needsRun).toBeTypeOf("function");
 		expect(registry.get("import_kind")?.needsRun).toBeTypeOf("function");
 		expect(registry.get("scene_archive")?.needsRun).toBeTypeOf("function");
+		expect(registry.get("rolling_archive")?.needsRun).toBeTypeOf("function");
 		expect(registry.get("chapter_plan")?.needsRun).toBeTypeOf("function");
 		expect(registry.get("blueprint_suggestion")?.needsRun).toBeTypeOf(
 			"function",

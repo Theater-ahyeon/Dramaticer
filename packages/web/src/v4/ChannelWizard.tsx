@@ -1,3 +1,4 @@
+import type { LlmChannelApi } from "@dramaticer/core";
 import type {
 	ChannelUpdateInput,
 	ChannelsUpdateRequest,
@@ -12,11 +13,12 @@ import { errorText } from "./ui";
 interface Provider {
 	readonly id: string;
 	readonly label: string;
+	readonly api?: LlmChannelApi;
 	readonly baseUrl: string;
 	readonly keyHint: string;
 }
 
-// 都走 OpenAI 兼容接口：同一条已验证的请求路径，模型列表也都是 `/models`。
+// 除 Anthropic 原生断点走 `anthropic-messages` 外，其余供应商均走已验证的 OpenAI 兼容路径。
 const PROVIDERS: readonly Provider[] = [
 	{
 		id: "deepseek",
@@ -45,7 +47,8 @@ const PROVIDERS: readonly Provider[] = [
 	{
 		id: "claude",
 		label: "Anthropic Claude",
-		baseUrl: "https://api.anthropic.com/v1",
+		api: "anthropic-messages",
+		baseUrl: "https://api.anthropic.com",
 		keyHint: "sk-ant-…",
 	},
 	{ id: "custom", label: "其他（OpenAI 兼容）", baseUrl: "", keyHint: "" },
@@ -173,7 +176,7 @@ export function ChannelWizard({
 		try {
 			if (key.trim().length > 0) await api.saveChannelKey(envName, key.trim());
 			const list = await api.listChannelModels({
-				api: "openai-completions",
+				api: provider.api ?? "openai-completions",
 				baseUrl,
 				apiKeyEnv: envName,
 			});
@@ -206,7 +209,7 @@ export function ChannelWizard({
 			if (key.trim().length > 0) await api.saveChannelKey(envName, key.trim());
 			const base = currentUpdate(view);
 			base.channels[channelId] = {
-				api: "openai-completions",
+				api: provider.api ?? "openai-completions",
 				baseUrl: baseUrl.trim(),
 				apiKeyEnv: envName,
 				requestsPerMinute: existing?.requestsPerMinute ?? 0,

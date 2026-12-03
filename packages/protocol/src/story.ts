@@ -154,3 +154,34 @@ export interface StoryTree {
 	readonly roots: readonly string[];
 	readonly nodes: readonly StoryTreeNode[];
 }
+
+/** 单楼双口径缓存摘要（框架可控前缀稳定率 + 实测渠道 cached_tokens 命中率）。 */
+export interface FloorCostCacheSummary {
+	readonly hitTokens: number | null;
+	readonly promptTokens: number | null;
+	readonly source: "channel" | "none";
+	readonly prefixBytes?: number;
+	readonly previousPrefixBytes?: number | null;
+	readonly stablePrefixBytes?: number;
+	readonly prefixStabilityRate?: number | null;
+	readonly prefixRebuildReason?: string | null;
+	readonly cachedTokensRate?: number | null;
+	readonly degraded?: boolean;
+	readonly breakFloor?: number | null;
+}
+
+/** `/api/stories/:id/floors` 返回的单楼耗时与双口径缓存开销。 */
+export interface FloorCost {
+	readonly input: number | null;
+	readonly output: number | null;
+	readonly cached: number | null;
+	readonly waitMs: number | null;
+	readonly mode: string;
+	readonly prefixStabilityRate?: number | null;
+	readonly stablePrefixBytes?: number;
+	readonly prefixBytes?: number;
+	readonly previousPrefixBytes?: number | null;
+	readonly prefixRebuildReason?: string | null;
+	readonly cachedTokensRate?: number | null;
+	readonly cache?: FloorCostCacheSummary | null;
+}

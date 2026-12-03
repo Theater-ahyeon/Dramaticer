@@ -1,6 +1,7 @@
 import type { BackgroundJobEntry } from "../background/registry.js";
 import type { BackgroundJobRegistry } from "../background/types.js";
 import type { BackgroundJobType } from "../background/types.js";
+import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
 import {
 	BLUEPRINT_SUGGESTION_JOB_KIND,
 	blueprintSuggestionNeedsRun,
@@ -94,6 +95,11 @@ import {
 	NPC_AGENDA_JOB_KIND,
 	createNpcAgendaHandler,
 } from "../memory/npc-agenda.js";
+import {
+	ROLLING_ARCHIVE_JOB_KIND,
+	createRollingArchiveHandler,
+	rollingArchiveNeedsRun,
+} from "../memory/rolling-archive.js";
 import { SCENE_JOB_KIND, createSceneHandler } from "../memory/scene.js";
 import { createSummaryHandler } from "../memory/summarize.js";
 import {
@@ -128,6 +134,7 @@ export const MEMORY_REVISION_JOB_PLUGIN = "background.memory-revision";
 export const GAP_PASS_JOB_PLUGIN = "background.gap-pass";
 export const SCENE_LOG_JOB_PLUGIN = "background.scene-log";
 export const SCENE_ARCHIVE_JOB_PLUGIN = "background.scene-archive";
+export const ROLLING_ARCHIVE_JOB_PLUGIN = "background.rolling-archive";
 export const OPENING_JOB_PLUGIN = "background.opening";
 export const OPENING_CANDIDATES_JOB_PLUGIN = "background.opening-candidates";
 export const VISUAL_PROFILE_JOB_PLUGIN = "background.visual-profile";
@@ -215,6 +222,21 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 		enqueue: "story",
 		tier: "gap",
 		needsRun: createSceneArchiveNeedsRun(),
+	}),
+	backgroundJobPlugin(ROLLING_ARCHIVE_JOB_PLUGIN, ROLLING_ARCHIVE_JOB_KIND, {
+		handler: async (ctx) =>
+			createRollingArchiveHandler({
+				estimateNodeTokens: createPromptViewNodeTokenEstimator(
+					ctx.store,
+					ctx.job.storyId,
+				),
+			})(ctx),
+		enqueue: "story",
+		tier: "gap",
+		needsRun: (store, storyId) =>
+			rollingArchiveNeedsRun(store, storyId, {
+				estimateNodeTokens: createPromptViewNodeTokenEstimator(store, storyId),
+			}),
 	}),
 	backgroundJobPlugin(NOTEBOOK_INIT_JOB_PLUGIN, NOTEBOOK_INIT_JOB_KIND, {
 		handler: ({ store, job }) => {

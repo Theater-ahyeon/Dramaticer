@@ -121,3 +121,15 @@ export interface LlmUsage {
 	readonly reasoningTokens: number | null;
 	readonly cachedTokens: number | null;
 }
+
+/**
+ * 显式三级前缀缓存断点索引（0-based 消息下标，指向 `CompiledTurnIR` 序列化的前部）：
+ * - BP1：`coldPrefix` 末条消息
+ * - BP2：`chapterArchives` 末条消息
+ * - BP3：`historyBlocks` 末条消息（降级布局时置 null）
+ */
+export interface LlmCacheBreakpoints {
+	readonly bp1MessageIndex: number | null;
+	readonly bp2MessageIndex: number | null;
+	readonly bp3MessageIndex: number | null;
+}

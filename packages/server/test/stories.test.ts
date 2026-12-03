@@ -1052,6 +1052,115 @@ describe("书架楼层编号", () => {
 		expect(view.floors.at(-1)?.nodeId).toBe(view.headNodeId);
 	});
 
+	it("GET /api/stories/:id/floors 在 cost 中同时返回前缀字节稳定率与实测 cached_tokens 命中率", async () => {
+		const { running } = await startTestServer();
+		await post(running.origin, "/api/stories", {
+			id: "story-cache",
+			title: "缓存口径",
+		});
+		const u1 = running.store.appendNode({
+			id: "u-cache-1",
+			storyId: "story-cache",
+			parentId: null,
+			role: "user",
+			raw: "开场。",
+		});
+		const a1 = running.store.appendNode({
+			id: "a-cache-1",
+			storyId: "story-cache",
+			parentId: u1.id,
+			role: "assistant",
+			raw: "回应。",
+		});
+		running.store.saveTurnTrace({
+			storyId: "story-cache",
+			nodeId: a1.id,
+			parentNodeId: u1.id,
+			templateId: "dramaticer-default",
+			turnMode: "fast",
+			profile: "native",
+			createdAt: new Date().toISOString(),
+			context: { budgetTokens: 1000, totalTokens: 100, entries: [] },
+			layout: "cold-hot",
+			llm: {
+				role: "writer",
+				model: "claude-sonnet-4-5",
+				channel: "claude",
+				stopReason: "stop",
+				finishReason: "stop",
+				truncations: [],
+				usage: {
+					promptTokens: 1000,
+					completionTokens: 40,
+					totalTokens: 1040,
+					reasoningTokens: null,
+					cachedTokens: 800,
+				},
+				attempts: 1,
+				rounds: 1,
+				cached: false,
+			},
+			cache: {
+				hitTokens: 800,
+				promptTokens: 1000,
+				source: "channel",
+				prefixBytes: 4200,
+				previousPrefixBytes: 4000,
+				stablePrefixBytes: 3800,
+				prefixStabilityRate: 0.95,
+				prefixRebuildReason: "chapter_archive_roll",
+				cachedTokensRate: 0.8,
+				degraded: false,
+				breakFloor: null,
+			},
+			tools: {
+				transport: "native",
+				rounds: 0,
+				maxRounds: 3,
+				capped: false,
+				calls: [],
+				rejected: [],
+			},
+			structured: {
+				mode: "text-tags",
+				acceptedStateUpdates: 0,
+				acceptedNotes: 0,
+				issues: [],
+			},
+			timing: { firstTokenMs: 200, durationMs: 500 },
+			deep: null,
+			run: null,
+		});
+
+		const response = await request(
+			running.origin,
+			"/api/stories/story-cache/floors",
+		);
+		expect(response.status).toBe(200);
+		const body = (await response.json()) as {
+			floors: Array<{
+				nodeId: string;
+				cost: {
+					prefixStabilityRate: number | null;
+					cachedTokensRate: number | null;
+					stablePrefixBytes?: number;
+					prefixBytes?: number;
+					previousPrefixBytes?: number | null;
+					prefixRebuildReason?: string | null;
+				} | null;
+			}>;
+		};
+		const floor = body.floors.find((f) => f.nodeId === a1.id);
+		expect(floor?.cost).toMatchObject({
+			prefixStabilityRate: 0.95,
+			cachedTokensRate: 0.8,
+			stablePrefixBytes: 3800,
+			prefixBytes: 4200,
+			previousPrefixBytes: 4000,
+			prefixRebuildReason: "chapter_archive_roll",
+		});
+	});
+
 	it("DELETE /api/stories/:id 即使已有楼层也可安全移出书架", async () => {
 		const { running } = await startTestServer();
 		await post(running.origin, "/api/stories", {

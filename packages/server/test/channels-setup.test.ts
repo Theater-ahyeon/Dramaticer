@@ -156,6 +156,20 @@ describe("新装环境的渠道向导接口", () => {
 			apiKeyEnv: "K_ONE",
 		});
 		expect(await gemini.json()).toEqual({ models: ["gemini-x"] });
+		const anthropic = await call(
+			running.origin,
+			"/api/channels/models",
+			"POST",
+			{
+				api: "anthropic-messages",
+				baseUrl: "http://127.0.0.1:9/v1",
+				apiKeyEnv: "K_ONE",
+			},
+		);
+		expect(anthropic.status).toBe(200);
+		expect(seen[2]?.url).toBe("http://127.0.0.1:9/v1/models");
+		expect(seen[2]?.headers["x-api-key"]).toBe("sk-1");
+		expect(seen[2]?.headers["anthropic-version"]).toBe("2023-06-01");
 		status = 401;
 		const denied = await call(running.origin, "/api/channels/models", "POST", {
 			api: "openai-completions",

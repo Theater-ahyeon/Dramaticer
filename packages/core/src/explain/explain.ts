@@ -466,6 +466,18 @@ function buildSuggestions(report: ExplainReport): ExplainSuggestion[] {
 			evidence: `楼层 ${report.nodeId} 有 Trace，但它对应的消息楼层没有 director_decisions 记录`,
 		});
 	}
+	if (trace?.cache?.degraded === true) {
+		suggestions.push({
+			advice: `本轮前缀缓存已降级（${trace.cache.degradationReason ?? "冷热分离布局被破坏"}），如需高缓存命中请关闭历史中插或调整易变槽位位置。`,
+			evidence: `trace.cache.degraded = true${trace.cache.breakFloor === null || trace.cache.breakFloor === undefined ? "" : `，breakFloor = ${trace.cache.breakFloor}`}`,
+		});
+	} else if (trace?.cache?.prefixRebuildReason === "cold_prefix_changed") {
+		suggestions.push({
+			advice:
+				"本轮冷前缀发生变化并触发整段重建；如非刻意修改角色卡/常驻世界书，可检查是否误改了冷前缀内容。",
+			evidence: "trace.cache.prefixRebuildReason = cold_prefix_changed",
+		});
+	}
 	return suggestions;
 }
 
@@ -482,12 +494,55 @@ function statusLabel(status: ContextTraceEntry["status"]): string {
 	}
 }
 
+function describePrefixRebuildReason(
+	reason: TurnTraceCache["prefixRebuildReason"],
+): string {
+	switch (reason) {
+		case "initial":
+			return "首轮建立";
+		case "cold_prefix_changed":
+			return "冷前缀变更";
+		case "chapter_archive_roll":
+			return "章摘要滚动切换";
+		case "chapter_archive_changed":
+			return "章摘要变更";
+		case "history_evicted":
+			return "历史窗口截断";
+		case "history_mutated":
+			return "历史楼层变更";
+		case "degraded_layout":
+			return "缓存布局降级";
+		default:
+			return "无重建";
+	}
+}
+
 function describeCache(cache: TurnTraceCache | undefined): string {
 	if (cache === undefined) return "   缓存：没有记录。";
-	if (cache.source === "none") {
-		return `   缓存：渠道没有报告缓存字段（输入 ${cache.promptTokens ?? "没有记录"} token）。`;
-	}
-	return `   缓存：命中 ${cache.hitTokens ?? "没有记录"} / 输入 ${cache.promptTokens ?? "没有记录"} token（来源 ${cache.source}）。`;
+	const rate =
+		cache.cachedTokensRate !== undefined
+			? cache.cachedTokensRate
+			: cache.hitTokens !== null &&
+					cache.promptTokens !== null &&
+					cache.promptTokens > 0
+				? Math.min(1, cache.hitTokens / cache.promptTokens)
+				: null;
+	const hitPart =
+		cache.source === "none"
+			? `实测 cached_tokens 命中率 未报告（输入 ${cache.promptTokens ?? "没有记录"} token）`
+			: `实测 cached_tokens 命中率 ${rate === null ? "没有记录" : `${(rate * 100).toFixed(1)}%`}（命中 ${cache.hitTokens ?? "没有记录"} / 输入 ${cache.promptTokens ?? "没有记录"} token，来源 ${cache.source}）`;
+	const stabilityPart =
+		cache.prefixStabilityRate !== undefined &&
+		cache.prefixStabilityRate !== null
+			? `前缀字节稳定率 ${(cache.prefixStabilityRate * 100).toFixed(1)}%（稳定 ${cache.stablePrefixBytes ?? 0} / 上轮 ${cache.previousPrefixBytes ?? 0} B，${describePrefixRebuildReason(cache.prefixRebuildReason)}）`
+			: cache.prefixBytes !== undefined
+				? `前缀字节稳定率 首轮基准（${cache.prefixBytes} B，${describePrefixRebuildReason(cache.prefixRebuildReason)}）`
+				: "前缀字节稳定率 没有记录";
+	const degradedPart =
+		cache.degraded === true
+			? `；布局已降级${cache.breakFloor === null || cache.breakFloor === undefined ? "" : `（第 ${cache.breakFloor} 楼）`}`
+			: "";
+	return `   缓存：${stabilityPart}；${hitPart}${degradedPart}。`;
 }
 
 function describeSegmentOrder(trace: TurnTrace | null): string {

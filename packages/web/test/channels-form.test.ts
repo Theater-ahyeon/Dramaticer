@@ -2,6 +2,7 @@ import type { LlmModelProbe } from "@dramaticer/core";
 import type { ChannelsView } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
 import {
+	CHANNEL_API_CHOICES,
 	type ChannelsFormDraft,
 	buildChannelsDraft,
 	describeChannelsPath,
@@ -154,6 +155,28 @@ describe("parseChannelsDraft", () => {
 			dimensions: 768,
 		});
 		expect(update.roles).toEqual({ writer: "main" });
+	});
+
+	it("支持 anthropic-messages 接口类型选择与校验", () => {
+		expect(
+			CHANNEL_API_CHOICES.some((c) => c.value === "anthropic-messages"),
+		).toBe(true);
+		const draft = draftFixture();
+		const updatedDraft: ChannelsFormDraft = {
+			...draft,
+			channels: draft.channels.map((ch, idx) =>
+				idx === 0
+					? {
+							...ch,
+							api: "anthropic-messages",
+							baseUrl: "https://example.com",
+						}
+					: ch,
+			),
+		};
+		const { update, errors } = parseChannelsDraft(updatedDraft);
+		expect(errors).toEqual([]);
+		expect(update.channels.gateway?.api).toBe("anthropic-messages");
 	});
 
 	it("拒绝空渠道 id、重复 id、空地址与越界数值", () => {

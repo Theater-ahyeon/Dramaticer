@@ -60,6 +60,7 @@ const DEFAULT_KIND_PRIORITIES: Readonly<Record<string, number>> = {
 	events: 90,
 	gap_pass: 85,
 	scene_archive: 70,
+	rolling_archive: 69,
 	summary: 68,
 	compression: 65,
 	chapter_cleanup: 60,

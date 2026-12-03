@@ -57,6 +57,8 @@ export interface ContextPackFingerprintInput {
 	readonly loreRevision?: number;
 	/** 故事写作选项/条目/剥离标签 O(1) 单调修订号（story_kv.context.writing_revision）。 */
 	readonly writingRevision?: number;
+	/** 故事滚动历史归档 O(1) 单调修订号（story_kv.context.rolling_revision）。 */
+	readonly rollingRevision?: number;
 }
 
 /**
@@ -99,6 +101,7 @@ export function contextPackFingerprint(
 		directorPush: input.directorPush ?? null,
 		loreRevision: input.loreRevision ?? 0,
 		writingRevision: input.writingRevision ?? 0,
+		rollingRevision: input.rollingRevision ?? 0,
 	});
 	return createHash("sha256").update(serialised).digest("hex");
 }

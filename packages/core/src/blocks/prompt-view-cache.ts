@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { hashDeterministicHex } from "../domain/compiled-turn.js";
 import type { JsonValue } from "../json.js";
 import type { TokenEstimator } from "../tokens.js";
 import { createTokenEstimator } from "../tokens.js";
@@ -77,10 +77,7 @@ export function hashCustomStripTags(
 ): string {
 	const normalized = normalizeCustomStripTags(tags);
 	if (normalized.length === 0) return "none";
-	return createHash("sha256")
-		.update(JSON.stringify(normalized))
-		.digest("hex")
-		.slice(0, 16);
+	return hashDeterministicHex(JSON.stringify(normalized), 16);
 }
 
 /** 计算节点级派生 prompt 视图缓存键（parserVersion + customStripTagsHash + regexFingerprint + policy）。 */
@@ -99,7 +96,7 @@ export function computePromptViewCacheKey(
 		strip: hashCustomStripTags(input.customStripTags),
 		regex: input.regexFingerprint ?? "",
 	});
-	return createHash("sha256").update(payload).digest("hex").slice(0, 24);
+	return hashDeterministicHex(payload, 24);
 }
 
 function escapeRegExp(text: string): string {
@@ -228,10 +225,7 @@ export function renderCachedNodePromptView(
 		customStripTags: input.customStripTags,
 		regexFingerprint: input.regexFingerprint,
 	});
-	const rawHash = createHash("sha256")
-		.update(input.raw)
-		.digest("hex")
-		.slice(0, 16);
+	const rawHash = hashDeterministicHex(input.raw, 16);
 	const cache = input.cache ?? DEFAULT_PROMPT_VIEW_CACHE;
 	const cached = cache.get(input.nodeId, viewCacheKey, rawHash);
 	if (cached !== undefined) return cached;
@@ -302,6 +296,45 @@ export function readStoryCustomStripTags(
 	} catch {
 		return [];
 	}
+}
+
+/** 构造与历史槽位一致的节点级 prompt 视图 token 计量回调。 */
+export function createPromptViewNodeTokenEstimator(
+	store: StoryKvReader,
+	storyId: string,
+	options: {
+		readonly policy?: HistoryBlockPolicy;
+		readonly recentRawFloors?: number;
+		readonly customStripTags?: readonly string[];
+		readonly regexFingerprint?: string;
+		readonly estimator?: TokenEstimator;
+		readonly cache?: PromptViewCache;
+	} = {},
+): (
+	node: { readonly id: string; readonly raw: string },
+	index: number,
+	windowNodes: readonly { readonly id: string }[],
+) => number {
+	const estimator = options.estimator ?? createTokenEstimator();
+	const policy = options.policy ?? DEFAULT_HISTORY_BLOCK_POLICY;
+	const recentRawFloors = options.recentRawFloors ?? 1;
+	const customStripTags =
+		options.customStripTags ?? readStoryCustomStripTags(store, storyId);
+	return (node, index, windowNodes) => {
+		const depth = windowNodes.length - 1 - index;
+		const view = renderCachedNodePromptView({
+			nodeId: node.id,
+			raw: node.raw,
+			depth,
+			policy,
+			recentRawFloors,
+			customStripTags,
+			regexFingerprint: options.regexFingerprint,
+			estimator,
+			cache: options.cache,
+		});
+		return view.text.trim().length === 0 ? 0 : estimator(view.text);
+	};
 }
 
 /** 写入故事级自定义剥离标签并校验合法性，同时递增 writing_revision。 */

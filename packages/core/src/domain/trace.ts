@@ -1,3 +1,12 @@
+export type PrefixRebuildReason =
+	| "initial"
+	| "cold_prefix_changed"
+	| "chapter_archive_roll"
+	| "chapter_archive_changed"
+	| "history_evicted"
+	| "history_mutated"
+	| "degraded_layout";
+
 /** L0 纯缓存指标契约：拆分前缀字节稳定率与实测 cached_tokens 命中率（§2.3）。 */
 export interface CoreCacheMetrics {
 	readonly hitTokens: number | null;
@@ -7,8 +16,21 @@ export interface CoreCacheMetrics {
 	readonly coldPrefixHash?: string | null;
 	/** 与上一轮对比冷前缀是否保持字节不变。 */
 	readonly prefixStable?: boolean | null;
+	/** 本轮框架可控前缀（coldPrefix + chapterArchives + historyBlocks）总字节数。 */
+	readonly prefixBytes?: number;
+	/** 同分支上一助手轮次的前缀总字节数；首轮为 null。 */
+	readonly previousPrefixBytes?: number | null;
+	/** 本轮中与上一轮字节完全一致的前缀字节数。 */
+	readonly stablePrefixBytes?: number;
+	/** 框架可控的前缀字节稳定率（0..1）；首轮为 null。 */
+	readonly prefixStabilityRate?: number | null;
+	/** 发生前缀重建时的原因分类；零重建时为 null。 */
+	readonly prefixRebuildReason?: PrefixRebuildReason | null;
+	/** 实测渠道 cached_tokens 命中率（hitTokens / promptTokens，0..1）；未知时为 null。 */
+	readonly cachedTokensRate?: number | null;
 	/** 原样模式中插等原因导致缓存降级。 */
 	readonly degraded?: boolean;
+	readonly degradationReason?: string | null;
 	readonly breakFloor?: number | null;
 }
 

@@ -1,5 +1,6 @@
 import { BlockParser, parseBlocks } from "../blocks/parser.js";
 import type { ParsedContent } from "../blocks/types.js";
+import type { LlmCacheBreakpoints } from "../domain/llm.js";
 import type { JsonObject } from "../json.js";
 import { type LlmToolTransport, assertToolTransport } from "../llm/channels.js";
 import type {
@@ -105,6 +106,8 @@ export class TurnAbortedError extends Error {
 export interface ModelTurnOptions {
 	readonly client: LlmStreamingClient;
 	readonly messages: readonly LlmMessage[];
+	/** 来自 CompiledTurnIR 的三级前缀缓存断点，由渠道适配器映射。 */
+	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	/** 结构化输出工具；只在函数调用模式下提供。 */
 	readonly structuredTools?: readonly LlmToolDefinition[];
 	/** 本模式启用的工具；读取、待提交写入与会登记的侧效应工具都走这里。 */
@@ -246,8 +249,13 @@ export async function runModelTurns(
 		}
 	}
 	const messages: LlmMessage[] = [...options.messages];
+	let activeBreakpoints = options.cacheBreakpoints ?? null;
 	if (transport === "text" && tools.length > 0) {
-		insertToolProtocol(messages, tools);
+		const insertedAt = insertToolProtocol(messages, tools);
+		activeBreakpoints = shiftBreakpointsAfterInsert(
+			activeBreakpoints,
+			insertedAt,
+		);
 	}
 	const allToolCalls: LlmToolCall[] = [];
 	const calls: ToolCallTrace[] = [];
@@ -307,6 +315,9 @@ export async function runModelTurns(
 			}
 			const request = {
 				messages,
+				...(activeBreakpoints === null
+					? {}
+					: { cacheBreakpoints: activeBreakpoints }),
 				tools: transport === "native" && tools.length > 0 ? tools : undefined,
 				model: options.model,
 				maxTokens: options.maxTokens,
@@ -813,14 +824,32 @@ function formatToolExecuteResult(value: unknown): string {
 function insertToolProtocol(
 	messages: LlmMessage[],
 	tools: readonly LlmToolDefinition[],
-): void {
+): number {
 	const protocol: LlmMessage = {
 		role: "system",
 		content: renderToolProtocol(tools),
 	};
 	const index = messages.findIndex((message) => message.role !== "system");
-	if (index === -1) messages.push(protocol);
-	else messages.splice(index, 0, protocol);
+	if (index === -1) {
+		messages.push(protocol);
+		return messages.length - 1;
+	}
+	messages.splice(index, 0, protocol);
+	return index;
+}
+
+function shiftBreakpointsAfterInsert(
+	breakpoints: LlmCacheBreakpoints | null,
+	insertedAt: number,
+): LlmCacheBreakpoints | null {
+	if (breakpoints === null) return null;
+	const shift = (idx: number | null): number | null =>
+		idx !== null && idx >= insertedAt ? idx + 1 : idx;
+	return {
+		bp1MessageIndex: shift(breakpoints.bp1MessageIndex),
+		bp2MessageIndex: shift(breakpoints.bp2MessageIndex),
+		bp3MessageIndex: shift(breakpoints.bp3MessageIndex),
+	};
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {

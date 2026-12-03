@@ -17,6 +17,7 @@ import {
 	resolveModelForRole,
 	undoDirectorArrangement,
 } from "@dramaticer/core";
+import type { FloorCost } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
 import {
@@ -253,13 +254,7 @@ function storyFloors(options: ApiRouteOptions, storyId: string) {
 			present: readonly string[];
 			change: string | null;
 		} | null = null;
-		let cost: {
-			input: number | null;
-			output: number | null;
-			cached: number | null;
-			waitMs: number | null;
-			mode: string;
-		} | null = null;
+		let cost: FloorCost | null = null;
 		if (node.role === "assistant") {
 			const scene = store.getSceneLog(node.id);
 			const sceneNo = sceneStarts.get(node.id);
@@ -307,12 +302,54 @@ function storyFloors(options: ApiRouteOptions, storyId: string) {
 			}
 			const trace = store.getTurnTrace(node.id);
 			if (trace !== null) {
+				const cache = trace.cache;
+				const cachedTokensRate =
+					cache?.cachedTokensRate !== undefined
+						? cache.cachedTokensRate
+						: trace.llm.usage.cachedTokens !== null &&
+								trace.llm.usage.promptTokens !== null &&
+								trace.llm.usage.promptTokens > 0
+							? Math.min(
+									1,
+									trace.llm.usage.cachedTokens / trace.llm.usage.promptTokens,
+								)
+							: null;
+				const prefixStabilityRate = cache?.prefixStabilityRate ?? null;
 				cost = {
 					input: trace.llm.usage.promptTokens,
 					output: trace.llm.usage.completionTokens,
 					cached: trace.llm.usage.cachedTokens,
 					waitMs: trace.timing.firstTokenMs,
 					mode: trace.turnMode,
+					prefixStabilityRate,
+					...(cache?.stablePrefixBytes === undefined
+						? {}
+						: { stablePrefixBytes: cache.stablePrefixBytes }),
+					...(cache?.prefixBytes === undefined
+						? {}
+						: { prefixBytes: cache.prefixBytes }),
+					previousPrefixBytes: cache?.previousPrefixBytes ?? null,
+					prefixRebuildReason: cache?.prefixRebuildReason ?? null,
+					cachedTokensRate,
+					cache: cache
+						? {
+								hitTokens: cache.hitTokens,
+								promptTokens: cache.promptTokens,
+								source: cache.source,
+								...(cache.prefixBytes === undefined
+									? {}
+									: { prefixBytes: cache.prefixBytes }),
+								previousPrefixBytes: cache.previousPrefixBytes ?? null,
+								...(cache.stablePrefixBytes === undefined
+									? {}
+									: { stablePrefixBytes: cache.stablePrefixBytes }),
+								prefixStabilityRate,
+								prefixRebuildReason: cache.prefixRebuildReason ?? null,
+								cachedTokensRate,
+								degraded: cache.degraded,
+								breakFloor: cache.breakFloor ?? null,
+							}
+						: null,
 				};
 			}
 		}

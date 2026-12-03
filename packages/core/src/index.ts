@@ -16,6 +16,7 @@ export * from "./explain/index.js";
 export * from "./images/index.js";
 export * from "./json.js";
 export * from "./ledger/index.js";
+export * from "./llm/breakpoints.js";
 export * from "./llm/channels.js";
 export * from "./llm/configure.js";
 export * from "./llm/embeddings.js";

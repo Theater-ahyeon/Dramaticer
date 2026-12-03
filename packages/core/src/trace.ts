@@ -2,7 +2,12 @@ import type { TurnMode } from "./chat/mode.js";
 import type { ChatProfile } from "./chat/profile.js";
 import type { ContextTrace } from "./context/assembler.js";
 import type { ContextLayoutKind } from "./context/template.js";
-import type { CompiledCacheMeta } from "./domain/compiled-turn.js";
+import {
+	type CompiledCacheMeta,
+	type CompiledPrefixZones,
+	comparePrefixStability,
+} from "./domain/compiled-turn.js";
+import type { PrefixRebuildReason } from "./domain/trace.js";
 import type { LlmModelRole, LlmToolTransport } from "./llm/channels.js";
 import type {
 	LlmStopReason,
@@ -48,6 +53,22 @@ export interface TurnTraceCache {
 	readonly breakFloor?: number | null;
 	/** 冷前缀（coldPrefix + chapterArchives + historyBlocks）稳定指纹。 */
 	readonly coldPrefixHash?: string;
+	/** 本轮框架可控前缀（coldPrefix + chapterArchives + historyBlocks）总字节数。 */
+	readonly prefixBytes?: number;
+	/** 同分支上一助手轮次的前缀总字节数；首轮为 null。 */
+	readonly previousPrefixBytes?: number | null;
+	/** 本轮中与上一轮字节完全一致的前缀字节数。 */
+	readonly stablePrefixBytes?: number;
+	/** 框架可控的前缀字节稳定率（`stablePrefixBytes / previousPrefixBytes`，0..1）；首轮为 null。 */
+	readonly prefixStabilityRate?: number | null;
+	/** 发生前缀重建时的原因分类；零重建时为 null。 */
+	readonly prefixRebuildReason?: PrefixRebuildReason | null;
+	/** 与上一轮对比冷前缀是否保持字节不变。 */
+	readonly prefixStable?: boolean;
+	/** 实测渠道 `cached_tokens` 命中率（`hitTokens / promptTokens`，0..1）；未知时为 null。 */
+	readonly cachedTokensRate?: number | null;
+	/** 分区指纹与字节长度快照，供同分支下一轮 O(1) 比较稳定率。 */
+	readonly prefixZones?: CompiledPrefixZones;
 }
 
 export interface TurnTraceStructuredOutput {
@@ -57,22 +78,64 @@ export interface TurnTraceStructuredOutput {
 	readonly issues: readonly StructuredOutputIssue[];
 }
 
-/** 把本轮渠道用量与可选编译缓存元信息换成 Trace 里的缓存统计。 */
+function computeCachedTokensRate(usage: LlmUsage): number | null {
+	if (
+		usage.cachedTokens === null ||
+		usage.promptTokens === null ||
+		usage.promptTokens <= 0
+	) {
+		return null;
+	}
+	return Math.min(1, Math.max(0, usage.cachedTokens / usage.promptTokens));
+}
+
+/** 把本轮渠道用量、可选编译缓存元信息与同分支上一轮缓存统计换成 Trace 里的双口径缓存统计。 */
 export function cacheTraceFromUsage(
 	usage: LlmUsage,
 	compiled?: CompiledCacheMeta | null,
+	previous?: TurnTraceCache | null,
 ): TurnTraceCache {
+	const cachedTokensRate = computeCachedTokensRate(usage);
+	if (compiled === undefined || compiled === null) {
+		return {
+			hitTokens: usage.cachedTokens,
+			promptTokens: usage.promptTokens,
+			source: usage.cachedTokens === null ? "none" : "channel",
+			cachedTokensRate,
+		};
+	}
+	const stability =
+		compiled.prefixZones === undefined
+			? null
+			: comparePrefixStability(
+					previous?.prefixZones ?? null,
+					compiled.prefixZones,
+					compiled.degraded,
+					compiled.breakFloor,
+				);
 	return {
 		hitTokens: usage.cachedTokens,
 		promptTokens: usage.promptTokens,
 		source: usage.cachedTokens === null ? "none" : "channel",
-		...(compiled === undefined || compiled === null
+		degraded: compiled.degraded,
+		degradationReason: compiled.degradationReason,
+		breakFloor: compiled.breakFloor,
+		coldPrefixHash: compiled.coldPrefixHash,
+		cachedTokensRate,
+		...(compiled.prefixBytes === undefined
+			? {}
+			: { prefixBytes: compiled.prefixBytes }),
+		...(compiled.prefixZones === undefined
+			? {}
+			: { prefixZones: compiled.prefixZones }),
+		...(stability === null
 			? {}
 			: {
-					degraded: compiled.degraded,
-					degradationReason: compiled.degradationReason,
-					breakFloor: compiled.breakFloor,
-					coldPrefixHash: compiled.coldPrefixHash,
+					previousPrefixBytes: stability.previousPrefixBytes,
+					stablePrefixBytes: stability.stablePrefixBytes,
+					prefixStabilityRate: stability.prefixStabilityRate,
+					prefixStable: stability.prefixStable,
+					prefixRebuildReason: stability.prefixRebuildReason,
 				}),
 	};
 }

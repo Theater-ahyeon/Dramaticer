@@ -10,11 +10,17 @@ import {
 	type ToolCall,
 	normalizeContext,
 } from "@earendil-works/pi-ai";
+import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
 import { extractReasoningSignature } from "../domain/llm.js";
 import { type JsonObject, isJsonObject } from "../json.js";
+import {
+	type ApplyBreakpointsOptions,
+	applyCacheBreakpointsToPayload,
+	prepareBreakpointMessages,
+} from "./breakpoints.js";
 import type { LlmChannelApi } from "./channels.js";
 import { createEventStream } from "./event-stream.js";
 import {
@@ -54,6 +60,10 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly timeoutMs: number;
 	/** Vertex 与 Google 适配器从这里读取项目、区域与凭证路径；缺省用进程环境。 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
+	/** 缓存保留档位（Anthropic / Gemini 适配器生效）。 */
+	readonly cacheRetention?: ApplyBreakpointsOptions["cacheRetention"];
+	/** 可选载荷观察回调（测试或诊断用）。 */
+	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
 }
 
 /** 把 pi-ai 包装成 core/llm 的渠道适配器。 */
@@ -67,6 +77,10 @@ export class PiLlmChannel implements LlmChannel {
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
 	private readonly env: Readonly<Record<string, string>>;
+	private readonly cacheRetention: ApplyBreakpointsOptions["cacheRetention"];
+	private readonly onPayloadHook:
+		| ((payload: unknown, api: LlmChannelApi) => void)
+		| undefined;
 
 	constructor(options: PiLlmChannelOptions) {
 		this.id = options.id;
@@ -78,6 +92,8 @@ export class PiLlmChannel implements LlmChannel {
 		this.retryBaseDelayMs = options.retryBaseDelayMs;
 		this.timeoutMs = options.timeoutMs;
 		this.env = compactEnv(options.env ?? process.env);
+		this.cacheRetention = options.cacheRetention;
+		this.onPayloadHook = options.onPayload;
 	}
 
 	stream(request: LlmProviderRequest): LlmProviderStream {
@@ -95,14 +111,21 @@ export class PiLlmChannel implements LlmChannel {
 		} catch (error) {
 			throw toProviderError(error, status, request.signal);
 		}
+		const prepared = prepareBreakpointMessages(
+			request.messages,
+			request.cacheBreakpoints,
+			this.api,
+		);
 		const context = normalizeContext(
 			buildPiContext(
-				request.messages,
+				prepared.messages,
 				request.continuation,
 				piModel,
 				request.tools,
 			),
 		);
+		const useOnPayload =
+			prepared.plan !== null || this.onPayloadHook !== undefined;
 		const options: SimpleStreamOptions = {
 			apiKey: resolveProviderApiKey(this.api, this.apiKey),
 			signal: request.signal,
@@ -112,11 +135,28 @@ export class PiLlmChannel implements LlmChannel {
 				? {}
 				: { samplingParams: { seed: request.seed } }),
 			reasoning: request.reasoning === "off" ? undefined : request.reasoning,
+			...(this.cacheRetention === undefined
+				? {}
+				: { cacheRetention: this.cacheRetention }),
 			timeoutMs: this.timeoutMs,
 			maxRetries: 0,
 			maxRetryDelayMs: 60_000,
 			identity: { attribution: null },
 			env: this.env,
+			...(useOnPayload
+				? {
+						onPayload: (payload) => {
+							const mapped = applyCacheBreakpointsToPayload(
+								payload,
+								this.api,
+								prepared.plan,
+								{ cacheRetention: this.cacheRetention },
+							);
+							this.onPayloadHook?.(mapped ?? payload, this.api);
+							return mapped;
+						},
+					}
+				: {}),
 			onResponse: (response) => {
 				status = response.status;
 			},
@@ -129,17 +169,23 @@ export class PiLlmChannel implements LlmChannel {
 							context,
 							options,
 						)
-					: this.api === "google-generative-ai"
-						? googleStreamSimple(
-								piModel as Model<"google-generative-ai">,
+					: this.api === "anthropic-messages"
+						? anthropicStreamSimple(
+								piModel as Model<"anthropic-messages">,
 								context,
 								options,
 							)
-						: googleVertexStreamSimple(
-								piModel as Model<"google-vertex">,
-								context,
-								options,
-							);
+						: this.api === "google-generative-ai"
+							? googleStreamSimple(
+									piModel as Model<"google-generative-ai">,
+									context,
+									options,
+								)
+							: googleVertexStreamSimple(
+									piModel as Model<"google-vertex">,
+									context,
+									options,
+								);
 			for await (const event of stream) {
 				if (event.type === "text_delta") {
 					emit({ type: "text_delta", delta: event.delta });
@@ -155,12 +201,16 @@ export class PiLlmChannel implements LlmChannel {
 	}
 
 	private buildModel(info: LlmModelInfo): Model<LlmChannelApi> {
+		const baseUrl =
+			this.api === "anthropic-messages"
+				? this.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")
+				: this.baseUrl;
 		return {
 			id: info.id,
 			name: info.id,
 			api: this.api,
 			provider: this.id,
-			baseUrl: this.baseUrl,
+			baseUrl,
 			input: ["text"],
 			cost: ZERO_COST,
 			reasoning: info.reasoning,
@@ -471,7 +521,8 @@ export function providerResultFromMessage(
 	const stopReason = mapStopReason(message.stopReason);
 	const failed = stopReason === "error";
 	const usage: LlmUsage = {
-		promptTokens: message.usage.input,
+		promptTokens:
+			message.usage.input + message.usage.cacheRead + message.usage.cacheWrite,
 		completionTokens: message.usage.output,
 		totalTokens: message.usage.totalTokens,
 		reasoningTokens: message.usage.reasoning ?? null,
