@@ -8,8 +8,8 @@
 
 > 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.6）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
 
-arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（`01` → `02` → `03`/`04`/`05` 可三线 worktree 并行 → `06`/`07`）
-arch-2. **P0-b 底线闭环**：`p0b-loops`（待 `p0a-kernel` 过半后按实盘细化建票）
+arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完成**）
+arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（`01` → `02` → `03` → `04` → `05` → `06`）
 arch-3. **P1–P3**：`p1a-decouple` → `p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
@@ -46,6 +46,17 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 | `p0a-kernel/05` | `CompiledTurnIR` 缓存主干 + 废 `request.rewrite` + 拆旁路 + G4 门禁 | 02 |
 | `p0a-kernel/06` | I11 后台硬预算（含重试与豁免口径）+ I6 手动切换 + G8 门禁 | 03、04 |
 | `p0a-kernel/07` | P0-a2：双水位块状滚动预热（含路径哈希）+ 多级缓存断点 | 05 |
+
+### P0-b 底线闭环、数据安全网与 P0 界面修复（`p0b-loops`）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p0b-loops/01` | `swipeNode` 同楼候选切换（冷候选按需懒加载）与分支树导航 | 无 |
+| `p0b-loops/02` | 统一 `/trace` + `dropped` 为单一「本轮上下文全文」视图（含一键再注入） | 01 |
+| `p0b-loops/03` | Web 接通 `chat-import`/`chat-export`（含 `note_prompt` 与 `variables -> mvu.*`）与书架软归档恢复 | 02 |
+| `p0b-loops/04` | 跨版本首次启动自动 `.sqlite.bak` 备份与旧库前向迁移 CI 测试（G6/G7） | 03 |
+| `p0b-loops/05` | `UI_UX_AUDIT` P0-1（实验写法可达 + 作用域明示）与 P0-2（走向删除确认与撤销） | 04 |
+| `p0b-loops/06` | G7 零命令行 Playwright E2E 全闭环验收（`p0b-loop.spec.ts`）与全量门禁 | 01、02、03、04、05 |
 
 ### 导演不干扰玩家（`director-yield`）
 
