@@ -1,15 +1,48 @@
 #!/usr/bin/env node
-// Mechanical enforcement of the design invariants listed in AGENTS.md.
-// Runs as part of `pnpm check`. Zero dependencies on purpose: it must work
-// before anything is installed and must not be weakened by dependency drift.
+// Mechanical enforcement of the design invariants listed in AGENTS.md, plus the
+// architecture ratchet gates G1/G2/G3/G10 from docs/synthesis/02_architecture_v2_spec.md §3.
+// The legacy checks (I1/I2/I3/I10/I15) keep zero dependencies so they work before
+// anything is installed. The ratchet gates reuse the repo's TypeScript compiler API
+// and degrade to a warning when it is unavailable.
+//
+// Modes:
+//   node scripts/check-invariants.mjs                     normal gate run (baseline = git merge-base with origin/main)
+//   node scripts/check-invariants.mjs --baseline <file>   explicit baseline snapshot (test fixtures / no git history)
+//   node scripts/check-invariants.mjs --write-baseline [file]
+//                                                         snapshot current metrics (default scripts/gate-baseline.json)
+//
+// G3 size/escape ratchets use the committed scripts/gate-baseline.json when present
+// (machine-generated, re-lock only via --write-baseline in the same commit as the
+// justified growth); G1/G2/G10 sets always compare against the merge-base tree.
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join, posix, relative, resolve, sep } from "node:path";
 
 const root = process.cwd();
 const failures = [];
 const warnings = [];
 const fail = (id, msg) => failures.push(`[${id}] ${msg}`);
+
+const argv = process.argv.slice(2);
+let baselinePath = null;
+let writeBaselinePath = null;
+for (let i = 0; i < argv.length; i++) {
+	const a = argv[i];
+	if (a === "--baseline") {
+		baselinePath = argv[++i];
+		if (!baselinePath) {
+			console.error("--baseline requires a file path");
+			process.exit(2);
+		}
+	} else if (a === "--write-baseline") {
+		const next = argv[i + 1];
+		if (next && !next.startsWith("--")) writeBaselinePath = argv[++i];
+		else writeBaselinePath = join(root, "scripts", "gate-baseline.json");
+	} else {
+		console.error(`unknown argument: ${a}`);
+		process.exit(2);
+	}
+}
 
 function walk(dir, filter, out = []) {
 	if (!existsSync(dir)) return out;
@@ -24,6 +57,508 @@ function walk(dir, filter, out = []) {
 }
 const rel = (p) => relative(root, p).split(sep).join("/");
 const isSource = (p) => /\.(m?[jt]sx?|cts|mts)$/.test(p);
+
+// ---------------------------------------------------------------------------
+// Ownership table: docs/synthesis/02_architecture_v2_spec.md §1.1 (frozen v3.4).
+// Every subdirectory and root file under packages/core/src must be registered.
+// Dependency direction: a subdomain may only depend on entries at or below its
+// own position (upper layers depend on lower layers; within a layer the declared
+// chain runs left -> right). Same-rank entries are transitional merge groups.
+// The four independent L2 subdomains are mutually edge-free and unordered
+// against the core chain (grouped partial order); cycles are always forbidden.
+// ---------------------------------------------------------------------------
+const LAYER_RANK = { L0: 0, L1: 1, L2: 2, L3: 3, FACADE: 4 };
+const OWNERSHIP = {
+	"index.ts": { layer: "FACADE" },
+	// L0 pure root files (intra-L0 edges allowed, acyclic).
+	"entity.ts": { layer: "L0" },
+	"json.ts": { layer: "L0" },
+	"tokens.ts": { layer: "L0" },
+	"state.ts": { layer: "L0" },
+	"timeline.ts": { layer: "L0" },
+	"trace.ts": { layer: "L0" },
+	"env-ref.ts": { layer: "L0" },
+	// Pre-registered per §1.1: P0-a ticket 02 sinks the minimal L0 contracts here.
+	domain: { layer: "L0" },
+	// L1: env / run-log -> llm -> store -> settings / sandbox -> retrieval
+	"env.ts": { layer: "L1", rank: 0 },
+	"run-log.ts": { layer: "L1", rank: 0 },
+	llm: { layer: "L1", rank: 1 },
+	store: { layer: "L1", rank: 2 },
+	settings: { layer: "L1", rank: 3 },
+	sandbox: { layer: "L1", rank: 3 },
+	retrieval: { layer: "L1", rank: 4 },
+	// L2 core chain: blocks -> structured -> edits -> ledger -> memory -> canon -> direction -> context
+	blocks: { layer: "L2", rank: 0 },
+	structured: { layer: "L2", rank: 1 },
+	edits: { layer: "L2", rank: 2 },
+	ledger: { layer: "L2", rank: 3 },
+	memory: { layer: "L2", rank: 4 },
+	"world-model": { layer: "L2", rank: 4 }, // transitional: merges into memory
+	canon: { layer: "L2", rank: 5 },
+	direction: { layer: "L2", rank: 6 },
+	director: { layer: "L2", rank: 6 }, // transitional: merges into direction
+	blueprint: { layer: "L2", rank: 6 }, // transitional: merges into direction
+	opening: { layer: "L2", rank: 6 }, // transitional: merges into direction
+	context: { layer: "L2", rank: 7 },
+	preferences: { layer: "L2", independent: true },
+	explain: { layer: "L2", independent: true },
+	serial: { layer: "L2", independent: true },
+	images: { layer: "L2", independent: true },
+	// L3: plugins -> tools -> background -> chat -> assistant -> cli
+	plugins: { layer: "L3", rank: 0 },
+	tools: { layer: "L3", rank: 1 },
+	background: { layer: "L3", rank: 2 },
+	chat: { layer: "L3", rank: 3 },
+	assistant: { layer: "L3", rank: 4 },
+	cli: { layer: "L3", rank: 5 },
+};
+
+function orderViolation(u, v) {
+	const a = OWNERSHIP[u];
+	const b = OWNERSHIP[v];
+	if (!a || !b) return false;
+	if (v === "index.ts") return true; // Facade must not be imported from inside the package
+	if (u === "index.ts") return false;
+	if (a.layer !== b.layer) return LAYER_RANK[a.layer] < LAYER_RANK[b.layer];
+	if (a.layer === "L0" || a.layer === "FACADE") return false;
+	if (a.independent && b.independent) return true;
+	if (a.independent || b.independent) return false; // incomparable in the partial order
+	return a.rank < b.rank;
+}
+
+const CORE_SRC = join(root, "packages", "core", "src");
+const CORE_PREFIX = "packages/core/src/";
+const BUS_METHODS = new Set(["emit", "service", "parallel", "serial", "bail", "waterfall"]);
+const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
+const isTestRel = (r) =>
+	/(^|\/)(test|tests|fixtures|__tests__)\//.test(r) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(r);
+const ownerOf = (r) => {
+	const slash = r.indexOf("/");
+	return slash === -1 ? r : r.slice(0, slash);
+};
+// wc -l compatible line count.
+function lineCount(text) {
+	if (text === "") return 0;
+	const n = text.split("\n").length;
+	return text.endsWith("\n") ? n - 1 : n;
+}
+
+async function loadTs() {
+	try {
+		const mod = await import("typescript");
+		return mod.default ?? mod;
+	} catch {
+		return null;
+	}
+}
+
+function readCurrentCore() {
+	const texts = new Map();
+	for (const p of walk(CORE_SRC, isSource)) {
+		texts.set(relative(CORE_SRC, p).split(sep).join("/"), readFileSync(p, "utf8"));
+	}
+	return texts;
+}
+
+function git(args, opts = {}) {
+	return execFileSync("git", args, {
+		cwd: root,
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "ignore"],
+		maxBuffer: 256 * 1024 * 1024,
+		...opts,
+	});
+}
+
+// Materialize the merge-base version of packages/core/src with two git calls.
+function mergeBaseTexts() {
+	let base;
+	try {
+		base = git(["merge-base", "HEAD", "origin/main"]).trim();
+	} catch {
+		try {
+			base = git(["merge-base", "HEAD", "main"]).trim();
+			warnings.push("origin/main unavailable; ratchet baseline falls back to local main");
+		} catch {
+			return null;
+		}
+	}
+	if (!base) return null;
+	try {
+		if (base === git(["rev-parse", "HEAD"]).trim()) {
+			warnings.push("ratchet baseline equals HEAD; only uncommitted changes are guarded");
+		}
+		const names = git(["ls-tree", "-r", "--name-only", base, "--", "packages/core/src"])
+			.split("\n")
+			.filter((n) => n.startsWith(CORE_PREFIX) && isSource(n));
+		if (!names.length) return null;
+		const buf = git(["cat-file", "--batch"], {
+			encoding: null,
+			stdio: ["pipe", "pipe", "ignore"],
+			input: `${names.map((n) => `${base}:${n}`).join("\n")}\n`,
+		});
+		const texts = new Map();
+		let off = 0;
+		for (const n of names) {
+			const nl = buf.indexOf(10, off);
+			if (nl === -1) break;
+			const size = Number(buf.slice(off, nl).toString("utf8").split(" ")[2]);
+			off = nl + 1;
+			if (!Number.isFinite(size)) break;
+			texts.set(n.slice(CORE_PREFIX.length), buf.slice(off, off + size).toString("utf8"));
+			off += size + 1;
+		}
+		if (texts.size !== names.length) {
+			warnings.push("merge-base tree read incomplete; ratchets skipped");
+			return null;
+		}
+		return texts;
+	} catch {
+		return null;
+	}
+}
+
+// ---------------------------------------------------------------------------
+// AST scanner. Resolves relative specifiers (.js -> .ts), penetrates barrel
+// re-exports by imported name, and counts import type as a real dependency.
+// ---------------------------------------------------------------------------
+function resolveSpec(fromRel, spec, fileSet) {
+	if (!spec.startsWith(".")) return [];
+	const base = posix.normalize(posix.join(posix.dirname(fromRel), spec));
+	const mapped = base.replace(/\.(js|jsx|mjs|cjs)$/, (m) =>
+		m === ".js" ? ".ts" : m === ".jsx" ? ".tsx" : m === ".mjs" ? ".mts" : ".cts",
+	);
+	for (const c of [mapped, `${mapped}.ts`, `${mapped}.tsx`, `${mapped}.mts`, `${mapped}.cts`, `${mapped}/index.ts`, base]) {
+		if (fileSet.has(c)) return [c];
+	}
+	return [];
+}
+
+function importNames(clause, ts) {
+	if (!clause) return null;
+	const names = [];
+	if (clause.name) names.push("default");
+	const nb = clause.namedBindings;
+	if (nb) {
+		if (nb.kind === ts.SyntaxKind.NamespaceImport) names.push("*");
+		else for (const el of nb.elements) names.push(el.propertyName ? el.propertyName.text : el.name.text);
+	}
+	return names.length ? names : null;
+}
+
+function followEntry(file, entry, out, seen, exportIndex, fileSet) {
+	if (entry.source === null) {
+		out.add(file);
+		return;
+	}
+	const targets = resolveSpec(file, entry.source, fileSet);
+	if (!targets.length) {
+		out.add(file);
+		return;
+	}
+	for (const t of targets) resolveNames(t, [entry.name], out, seen, exportIndex, fileSet);
+}
+
+function resolveNames(file, names, out, seen, exportIndex, fileSet) {
+	const key = `${file}|${names.join(",")}`;
+	if (seen.has(key)) return;
+	seen.add(key);
+	const ex = exportIndex.get(file);
+	if (!ex) {
+		out.add(file);
+		return;
+	}
+	for (const name of names) {
+		if (name === "*") {
+			for (const entry of ex.named.values()) followEntry(file, entry, out, seen, exportIndex, fileSet);
+			for (const s of ex.stars) {
+				for (const t of resolveSpec(file, s, fileSet)) resolveNames(t, ["*"], out, seen, exportIndex, fileSet);
+			}
+			if (ex.defaultEntry) out.add(file);
+			continue;
+		}
+		const entry = ex.named.get(name) ?? (name === "default" ? ex.defaultEntry : null);
+		if (entry) {
+			followEntry(file, entry, out, seen, exportIndex, fileSet);
+			continue;
+		}
+		let found = false;
+		for (const s of ex.stars) {
+			for (const t of resolveSpec(file, s, fileSet)) {
+				const tx = exportIndex.get(t);
+				if (tx && (tx.named.has(name) || (name === "default" && tx.defaultEntry) || tx.stars.length > 0)) {
+					resolveNames(t, [name], out, seen, exportIndex, fileSet);
+					found = true;
+				}
+			}
+		}
+		if (!found) out.add(file);
+	}
+}
+
+function stronglyConnected(nodes, edges) {
+	const adj = new Map();
+	for (const n of nodes) adj.set(n, []);
+	for (const e of edges) {
+		const [u, v] = e.split("->");
+		if (adj.has(u) && adj.has(v)) adj.get(u).push(v);
+	}
+	const index = new Map();
+	const low = new Map();
+	const comp = new Map();
+	const onStack = new Set();
+	const stack = [];
+	const sizes = [];
+	let next = 0;
+	let nextComp = 0;
+	const visit = (v) => {
+		index.set(v, next);
+		low.set(v, next);
+		next++;
+		stack.push(v);
+		onStack.add(v);
+		for (const w of adj.get(v)) {
+			if (!index.has(w)) {
+				visit(w);
+				low.set(v, Math.min(low.get(v), low.get(w)));
+			} else if (onStack.has(w)) {
+				low.set(v, Math.min(low.get(v), index.get(w)));
+			}
+		}
+		if (low.get(v) === index.get(v)) {
+			let size = 0;
+			for (;;) {
+				const w = stack.pop();
+				onStack.delete(w);
+				comp.set(w, nextComp);
+				size++;
+				if (w === v) break;
+			}
+			sizes[nextComp] = size;
+			nextComp++;
+		}
+	};
+	for (const n of nodes) if (!index.has(n)) visit(n);
+	return { comp, sizes };
+}
+
+// A cycle signature is the set of edges participating in a strongly connected
+// component. Edge subsets are monotone under edge deletion, so breaking a cycle
+// never trips the ratchet while any new cycle introduces at least one new edge.
+function cyclicEdges(edges, scc) {
+	return edges
+		.filter((e) => {
+			const [u, v] = e.split("->");
+			const c = scc.comp.get(u);
+			return c !== undefined && c === scc.comp.get(v) && (u === v || scc.sizes[c] > 1);
+		})
+		.sort();
+}
+
+function scanTree(texts, ts) {
+	const files = {};
+	const dirTotals = {};
+	const escapes = {};
+	const exportIndex = new Map();
+	const consts = new Set();
+	const rawImports = [];
+	const rawExports = [];
+	const dynImport = {};
+	const createRequire = {};
+	const busCalls = [];
+	const unregistered = new Set();
+	const fragments = [];
+	const fileSet = new Set(texts.keys());
+
+	for (const [relPath, text] of texts) {
+		const lines = lineCount(text);
+		files[relPath] = lines;
+		const owner = ownerOf(relPath);
+		dirTotals[owner] = (dirTotals[owner] ?? 0) + lines;
+		if (!OWNERSHIP[owner]) unregistered.add(owner);
+		if (FRAGMENT_RE.test(relPath.split("/").pop())) fragments.push(relPath);
+		const sf = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const ex = { named: new Map(), stars: [], defaultEntry: null };
+		exportIndex.set(relPath, ex);
+		const visit = (node) => {
+			if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+				rawImports.push({
+					from: relPath,
+					spec: node.moduleSpecifier.text,
+					names: importNames(node.importClause, ts),
+				});
+			}
+			if (ts.isExportDeclaration(node)) {
+				if (node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+					const spec = node.moduleSpecifier.text;
+					rawExports.push({ from: relPath, spec });
+					const clause = node.exportClause;
+					if (!clause) ex.stars.push(spec);
+					else if (ts.isNamedExports(clause)) {
+						for (const el of clause.elements) {
+							ex.named.set(el.name.text, {
+								source: spec,
+								name: el.propertyName ? el.propertyName.text : el.name.text,
+							});
+						}
+					} else if (ts.isNamespaceExport(clause)) {
+						ex.named.set(clause.name.text, { source: spec, name: "*" });
+					}
+				} else if (node.exportClause && ts.isNamedExports(node.exportClause)) {
+					for (const el of node.exportClause.elements) {
+						ex.named.set(el.name.text, {
+							source: null,
+							name: el.propertyName ? el.propertyName.text : el.name.text,
+						});
+					}
+				}
+			}
+			if (ts.isExportAssignment(node)) ex.defaultEntry = { source: null, name: "default" };
+			const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
+			const exported = mods?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
+			const isDefault = mods?.some((m) => m.kind === ts.SyntaxKind.DefaultKeyword) ?? false;
+			if (ts.isVariableStatement(node)) {
+				const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
+				for (const d of node.declarationList.declarations) {
+					if (!ts.isIdentifier(d.name)) continue;
+					if (isConst && node.parent === sf && d.initializer && ts.isStringLiteral(d.initializer)) {
+						consts.add(d.name.text);
+					}
+					if (exported) ex.named.set(d.name.text, { source: null, name: d.name.text });
+				}
+			} else if (exported && (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) || ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node))) {
+				if (node.name && ts.isIdentifier(node.name)) {
+					ex.named.set(node.name.text, { source: null, name: node.name.text });
+				}
+				if (isDefault) ex.defaultEntry = { source: null, name: "default" };
+			}
+			if (ts.isCallExpression(node)) {
+				if (node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+					const arg = node.arguments[0];
+					if (arg && ts.isStringLiteral(arg)) rawImports.push({ from: relPath, spec: arg.text, names: null });
+					else dynImport[relPath] = (dynImport[relPath] ?? 0) + 1;
+				} else if (ts.isPropertyAccessExpression(node.expression) && BUS_METHODS.has(node.expression.name.text)) {
+					const arg = node.arguments[0];
+					if (arg) busCalls.push({ rel: relPath, method: node.expression.name.text, arg });
+				}
+			}
+			if (ts.isIdentifier(node) && node.text === "createRequire") {
+				createRequire[relPath] = (createRequire[relPath] ?? 0) + 1;
+			}
+			if (ts.isAsExpression(node) && (node.type.kind === ts.SyntaxKind.AnyKeyword || node.type.kind === ts.SyntaxKind.UnknownKeyword)) {
+				escapes[owner] = (escapes[owner] ?? 0) + 1;
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	}
+
+	const fileEdges = new Set();
+	const addEdge = (u, v) => {
+		if (u !== v) fileEdges.add(`${u}->${v}`);
+	};
+	for (const { from, spec } of rawExports) {
+		for (const t of resolveSpec(from, spec, fileSet)) addEdge(from, t);
+	}
+	for (const { from, spec, names } of rawImports) {
+		const targets = resolveSpec(from, spec, fileSet);
+		if (!targets.length) continue;
+		// Importing the Facade is a violation even when names resolve through it.
+		for (const t of targets) if (t === "index.ts") addEdge(from, t);
+		if (names === null) {
+			for (const t of targets) addEdge(from, t);
+			continue;
+		}
+		const concrete = new Set();
+		const seen = new Set();
+		for (const t of targets) resolveNames(t, names, concrete, seen, exportIndex, fileSet);
+		if (concrete.size) for (const c of concrete) addEdge(from, c);
+		else for (const t of targets) addEdge(from, t);
+	}
+
+	const subEdges = new Set();
+	for (const e of fileEdges) {
+		const [u, v] = e.split("->");
+		const ou = ownerOf(u);
+		const ov = ownerOf(v);
+		if (ou !== ov) subEdges.add(`${ou}->${ov}`);
+	}
+	const subNodes = [...new Set([...subEdges].flatMap((e) => e.split("->")))];
+	const cyclicSubEdges = cyclicEdges([...subEdges], stronglyConnected(subNodes, [...subEdges]));
+	const cyclicFileEdges = cyclicEdges([...fileEdges], stronglyConnected([...texts.keys()], [...fileEdges]));
+	const orderEdges = [...subEdges]
+		.filter((e) => {
+			const [u, v] = e.split("->");
+			return orderViolation(u, v);
+		})
+		.sort();
+	const storeReverse = [...subEdges]
+		.filter((e) => {
+			const [u, v] = e.split("->");
+			return u === "store" && (OWNERSHIP[v]?.layer === "L2" || OWNERSHIP[v]?.layer === "L3");
+		})
+		.map((e) => e.split("->")[1])
+		.sort();
+
+	const bus = {};
+	for (const { rel: relPath, method, arg } of busCalls) {
+		let sig = null;
+		if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
+			sig = `${method}(${JSON.stringify(arg.text)}) @ ${relPath}`;
+		} else if (ts.isIdentifier(arg)) {
+			if (!consts.has(arg.text)) sig = `${method}(${arg.text}) @ ${relPath}`;
+		} else if (ts.isTemplateExpression(arg)) {
+			sig = `${method}(<template>) @ ${relPath}`;
+		}
+		if (sig) bus[sig] = (bus[sig] ?? 0) + 1;
+	}
+
+	return {
+		files,
+		dirTotals,
+		escapes,
+		cyclicSubEdges,
+		cyclicFileEdges,
+		orderEdges,
+		storeReverse,
+		dynImport,
+		createRequire,
+		bus,
+		unregistered: [...unregistered].sort(),
+		fragments: fragments.sort(),
+	};
+}
+
+function snapshotOf(m) {
+	return {
+		version: 1,
+		files: m.files,
+		dirTotals: m.dirTotals,
+		escapes: m.escapes,
+		cyclicSubEdges: m.cyclicSubEdges,
+		cyclicFileEdges: m.cyclicFileEdges,
+		orderEdges: m.orderEdges,
+		storeReverse: m.storeReverse,
+		dynImport: m.dynImport,
+		createRequire: m.createRequire,
+		bus: m.bus,
+	};
+}
+
+// --write-baseline: pure snapshot tool, no checks.
+if (writeBaselinePath) {
+	const ts = await loadTs();
+	if (!ts) {
+		console.error("typescript is required for --write-baseline (run pnpm install first)");
+		process.exit(1);
+	}
+	const m = scanTree(readCurrentCore(), ts);
+	const dest = resolve(root, writeBaselinePath);
+	writeFileSync(dest, `${JSON.stringify(snapshotOf(m), null, "\t")}\n`);
+	console.log(`gate baseline written: ${relative(root, dest).split(sep).join("/")}`);
+	process.exit(0);
+}
 
 // I1: core must not know about SillyTavern.
 const coreSrc = walk(join(root, "packages", "core", "src"), isSource);
@@ -116,6 +651,92 @@ for (const f of testFiles) {
 	}
 	if (/eval-private|privatePath|[A-Za-z]:[\\/]+SillyTavern/i.test(text)) {
 		fail("I10", `${rel(f)} references private data`);
+	}
+}
+
+// ---------------------------------------------------------------------------
+// G1/G2/G3/G10 ratchet gates.
+// ---------------------------------------------------------------------------
+function subsetFail(id, label, current, baseline) {
+	const base = new Set(baseline ?? []);
+	for (const item of current) {
+		if (!base.has(item)) fail(id, `${label}: ${item.split("->").join(" -> ")}`);
+	}
+}
+function countFail(id, label, current, baseline, skipAbsent = false) {
+	for (const [k, n] of Object.entries(current)) {
+		if (skipAbsent && !(k in (baseline ?? {}))) continue;
+		const b = (baseline ?? {})[k] ?? 0;
+		if (n > b) fail(id, `${label}: ${k} (${n} > baseline ${b})`);
+	}
+}
+
+const ts = await loadTs();
+if (!ts) {
+	warnings.push("typescript unavailable; G1/G2/G3/G10 ratchet gates skipped (run pnpm install)");
+} else {
+	const cur = scanTree(readCurrentCore(), ts);
+	let base = null;
+	if (baselinePath) {
+		base = JSON.parse(readFileSync(resolve(root, baselinePath), "utf8"));
+		if (base.version !== 1) {
+			console.error(`unsupported baseline version in ${baselinePath}`);
+			process.exit(2);
+		}
+	} else {
+		const texts = mergeBaseTexts();
+		if (texts) base = scanTree(texts, ts);
+	}
+
+	// Absolute rules: registration and fragment naming need no baseline.
+	for (const u of cur.unregistered) {
+		fail("G1", `unregistered core subdomain or root file: ${u} (ownership table: docs/synthesis/02_architecture_v2_spec.md §1.1)`);
+	}
+	for (const f of cur.fragments) fail("G3", `fragment naming forbidden: ${f}`);
+
+	// G3 ratchets use the committed snapshot when present (explicit re-lock path).
+	let g3Base = base;
+	const snapshotPath = join(root, "scripts", "gate-baseline.json");
+	if (!baselinePath && existsSync(snapshotPath)) {
+		try {
+			g3Base = JSON.parse(readFileSync(snapshotPath, "utf8"));
+		} catch {
+			warnings.push("scripts/gate-baseline.json unreadable; G3 falls back to merge-base");
+		}
+	}
+	if (g3Base) {
+		const baseFiles = g3Base.files ?? {};
+		for (const [r, n] of Object.entries(cur.files)) {
+			if (isTestRel(r) || r in baseFiles) continue;
+			if (n > 800) fail("G3", `new source file too large: ${r} (${n} lines > 800)`);
+			else if (n > 600) warnings.push(`[G3] new source file large: ${r} (${n} lines > 600)`);
+		}
+		for (const [r, b] of Object.entries(baseFiles)) {
+			if (b > 1000 && cur.files[r] !== undefined && cur.files[r] > b) {
+				fail("G3", `giant file grew: ${r} (${cur.files[r]} > baseline ${b})`);
+			}
+		}
+		countFail("G3", "directory total grew", cur.dirTotals, g3Base.dirTotals, true);
+		countFail("G3", "type escapes grew", cur.escapes, g3Base.escapes);
+	} else {
+		warnings.push("no merge-base or baseline file; G3 size/escape ratchets skipped");
+	}
+
+	if (base) {
+		subsetFail("G1", "new subdomain cycle edge", cur.cyclicSubEdges, base.cyclicSubEdges);
+		subsetFail("G1", "new file-level cycle edge", cur.cyclicFileEdges, base.cyclicFileEdges);
+		subsetFail("G1", "new layer-order violation", cur.orderEdges, base.orderEdges);
+		subsetFail(
+			"G2",
+			"new store reverse dependency",
+			cur.storeReverse.map((v) => `store -> ${v}`),
+			(base.storeReverse ?? []).map((v) => `store -> ${v}`),
+		);
+		countFail("G10", "dynamic import() count grew", cur.dynImport, base.dynImport);
+		countFail("G10", "createRequire count grew", cur.createRequire, base.createRequire);
+		countFail("G10", "new bus namespace", cur.bus, base.bus);
+	} else if (!baselinePath) {
+		warnings.push("no merge-base available; G1/G2/G10 subset ratchets skipped");
 	}
 }
 

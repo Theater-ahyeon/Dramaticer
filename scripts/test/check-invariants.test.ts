@@ -1,0 +1,380 @@
+// 门禁棘轮（G1/G2/G3/G10）的红灯验收测试：每个违规用例都必须把门禁打红，
+// 合法演进（破环、合法新依赖、注册常量）必须保持绿。夹具建在仓库内 /.tmp-gate-*
+// （已被 .gitignore 忽略），跑完即清理；git 集成用例在夹具里自建独立仓库。
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SCRIPT = join(repoRoot, "scripts", "check-invariants.mjs");
+const tmpDirs: string[] = [];
+
+const BEFORE: Record<string, string> = {
+	"entity.ts": "export interface Entity { id: string }\n",
+	"json.ts": "export type Json = string | number;\n",
+	"blocks/a.ts":
+		'import type { Entity } from "../entity.js";\nexport interface A { e: Entity }\nexport const a = 1;\n',
+	"blocks/b.ts": "export const b = 2;\n",
+	"blocks/index.ts": 'export { a, type A } from "./a.js";\nexport { b } from "./b.js";\n',
+	"structured/s.ts": 'import { a } from "../blocks/index.js";\nexport const s = a;\n',
+	"memory/m.ts": 'import { s } from "../structured/s.js";\nexport const m = s;\nexport type M = typeof m;\n',
+	"store/db.ts": 'import type { Entity } from "../entity.js";\nexport const db = 1;\n',
+	"chat/turn.ts": 'import { m } from "../memory/m.js";\nexport const t = m;\n',
+	"plugins/bus.ts":
+		'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); }\n',
+	"index.ts": 'export { a } from "./blocks/index.js";\n',
+};
+
+const CYCLE_FILE = 'import type { M } from "../memory/m.js";\nexport type C = M;\n';
+
+function makeFixture(files: Record<string, string>): string {
+	const dir = mkdtempSync(join(repoRoot, ".tmp-gate-"));
+	tmpDirs.push(dir);
+	for (const [rel, content] of Object.entries(files)) put(dir, rel, content);
+	return dir;
+}
+function put(dir: string, rel: string, content: string) {
+	const p = join(dir, "packages", "core", "src", rel);
+	mkdirSync(dirname(p), { recursive: true });
+	writeFileSync(p, content);
+}
+function drop(dir: string, rel: string) {
+	rmSync(join(dir, "packages", "core", "src", rel), { force: true });
+}
+function runGate(cwd: string, args: string[] = []) {
+	const r = spawnSync(process.execPath, [SCRIPT, ...args], {
+		cwd,
+		encoding: "utf8",
+		timeout: 120_000,
+	});
+	return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+}
+function lockBaseline(dir: string) {
+	const r = runGate(dir, ["--write-baseline", join(dir, "baseline.json")]);
+	expect(r.status, r.out).toBe(0);
+	return join(dir, "baseline.json");
+}
+function gated(dir: string) {
+	return runGate(dir, ["--baseline", join(dir, "baseline.json")]);
+}
+function lines(n: number): string {
+	return `${Array.from({ length: n }, (_, i) => `export const v${i} = ${i};`).join("\n")}\n`;
+}
+
+afterAll(() => {
+	for (const dir of tmpDirs) {
+		rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+	}
+});
+
+describe("gate ratchets: green paths", () => {
+	it("unchanged fixture with locked baseline passes", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		const r = gated(dir);
+		expect(r.status, r.out).toBe(0);
+		expect(r.out).toContain("check-invariants: ok");
+	});
+
+	it("registered constant bus namespace passes", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"plugins/bus.ts",
+			'export const HOOK = "demo.hook";\nexport function emitDemo(s: { emit(n: string): void }) { s.emit(HOOK); s.emit(HOOK); }\n',
+		);
+		const r = gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("legal new cross-layer dependency passes", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/turn.ts",
+			'import { m } from "../memory/m.js"; import { a } from "../blocks/index.js";\nexport const t = m + a;\n',
+		);
+		const r = gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("breaking locked cycles stays green (edge-subset monotonicity)", () => {
+		const dir = makeFixture({
+			...BEFORE,
+			"blocks/c.ts": CYCLE_FILE,
+			"edits/e.ts": 'import { l } from "../ledger/l.js";\nexport const e = l;\n',
+			"ledger/l.ts": 'import { e } from "../edits/e.js";\nexport const l = e;\n',
+		});
+		lockBaseline(dir);
+		expect(gated(dir).status).toBe(0);
+		drop(dir, "edits/e.ts");
+		drop(dir, "ledger/l.ts");
+		const r1 = gated(dir);
+		expect(r1.status, r1.out).toBe(0);
+		drop(dir, "blocks/c.ts");
+		const r2 = gated(dir);
+		expect(r2.status, r2.out).toBe(0);
+	});
+
+	it("--write-baseline emits a version-1 snapshot usable as --baseline", () => {
+		const dir = makeFixture(BEFORE);
+		const file = lockBaseline(dir);
+		const snap = JSON.parse(readFileSync(file, "utf8"));
+		expect(snap.version).toBe(1);
+		expect(snap.files["blocks/a.ts"]).toBeGreaterThan(0);
+		expect(gated(dir).status).toBe(0);
+	});
+});
+
+describe("G1: cycles, registration and layer order", () => {
+	it("new subdomain cycle via import type through a barrel turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "blocks/c.ts", CYCLE_FILE);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G1]");
+		expect(r.out).toContain("blocks -> memory");
+	});
+
+	it("new same-subdomain file-level cycle turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"blocks/a.ts",
+			'import type { Entity } from "../entity.js";\nimport { b } from "./b.js";\nexport interface A { e: Entity }\nexport const a = 1 + b;\n',
+		);
+		put(dir, "blocks/b.ts", 'import { a } from "./a.js";\nexport const b = 2 + a;\n');
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G1]");
+		expect(r.out).toContain("blocks/a.ts -> blocks/b.ts");
+		expect(r.out).toContain("blocks/b.ts -> blocks/a.ts");
+	});
+
+	it("cycle through export * barrel is detected", () => {
+		const dir = makeFixture({
+			...BEFORE,
+			"blocks/index.ts": 'export * from "./a.js";\nexport * from "./b.js";\n',
+		});
+		lockBaseline(dir);
+		put(dir, "blocks/c.ts", CYCLE_FILE);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("blocks -> memory");
+	});
+
+	it("unregistered subdirectory and root file turn red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "rogue/r.ts", "export const r = 1;\n");
+		put(dir, "extra.ts", "export const x = 1;\n");
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("unregistered core subdomain or root file: rogue");
+		expect(r.out).toContain("unregistered core subdomain or root file: extra.ts");
+	});
+
+	it("new layer-order violation without a cycle turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "cli/c.ts", "export const c = 1;\n");
+		put(dir, "blocks/o.ts", 'import { c } from "../cli/c.js";\nexport const o = c;\n');
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("new layer-order violation: blocks -> cli");
+	});
+
+	it("reverse import of the Facade index.ts turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"memory/m.ts",
+			'import { s } from "../structured/s.js";\nimport { a } from "../index.js";\nexport const m = s + a;\nexport type M = typeof m;\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("memory -> index.ts");
+	});
+});
+
+describe("G2: store reverse dependencies", () => {
+	it("new store -> L2 dependency turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"store/db.ts",
+			'import type { Entity } from "../entity.js";\nimport { m } from "../memory/m.js";\nexport const db = 1 + m;\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G2]");
+		expect(r.out).toContain("store -> memory");
+	});
+});
+
+describe("G3: file size, fragments and entropy ratchets", () => {
+	it("new source file over 800 lines turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "chat/big.ts", lines(850));
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G3]");
+		expect(r.out).toContain("chat/big.ts");
+	});
+
+	it("new source file between 600 and 800 lines only warns", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		// domain/ 是预登记的 L0 新目录：目录总量棘轮不约束基线中不存在的目录。
+		put(dir, "domain/mid.ts", lines(700));
+		const r = gated(dir);
+		expect(r.status, r.out).toBe(0);
+		expect(r.out).toContain("700 lines > 600");
+	});
+
+	it("fragment naming turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "blocks/x-part2.ts", "export const x = 1;\n");
+		put(dir, "blocks/y-misc.ts", "export const y = 1;\n");
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("fragment naming forbidden: blocks/x-part2.ts");
+		expect(r.out).toContain("fragment naming forbidden: blocks/y-misc.ts");
+	});
+
+	it("giant file growth turns red, shrinking stays green", () => {
+		const dir = makeFixture({ ...BEFORE, "store/migrations.ts": lines(1100) });
+		lockBaseline(dir);
+		put(dir, "store/migrations.ts", lines(1150));
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("giant file grew: store/migrations.ts");
+		put(dir, "store/migrations.ts", lines(1050));
+		const r2 = gated(dir);
+		expect(r2.status, r2.out).toBe(0);
+	});
+
+	it("directory total and type escape growth turn red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"memory/m.ts",
+			'import { s } from "../structured/s.js";\nexport const m = s;\nexport type M = typeof m;\nexport const extra = {} as any;\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("type escapes grew: memory");
+		expect(r.out).toContain("directory total grew: memory");
+	});
+});
+
+describe("G10: dynamic import and bus namespace escapes", () => {
+	it("new non-literal import() turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/turn.ts",
+			'import { m } from "../memory/m.js";\nexport const t = m;\nexport async function dyn(name: string) { return import("../memory/" + name); }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G10]");
+		expect(r.out).toContain("dynamic import()");
+	});
+
+	it("new createRequire turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"chat/req.ts",
+			'import { createRequire } from "node:module";\nexport const req = createRequire(import.meta.url);\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("createRequire");
+	});
+
+	it('unregistered service("ad-hoc") turns red', () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"plugins/bus.ts",
+			'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); }\nexport function adHoc(s: { service<T>(n: string): T | undefined }) { return s.service("ad-hoc"); }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G10]");
+		expect(r.out).toContain('service("ad-hoc")');
+	});
+
+	it("new emit literal turns red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"plugins/bus.ts",
+			'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); surface.emit("ad-hoc-event"); }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain('emit("ad-hoc-event")');
+	});
+});
+
+describe("merge-base mode (real git history)", () => {
+	it("committed and uncommitted violations are both caught against origin/main", () => {
+		const dir = makeFixture(BEFORE);
+		const g = (args: string[]) =>
+			execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+		g(["init", "-q", "-b", "main"]);
+		g(["add", "-A"]);
+		g([
+			"-c",
+			"user.name=gate",
+			"-c",
+			"user.email=gate@test.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			"commit",
+			"-qm",
+			"base",
+		]);
+		g(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+		expect(runGate(dir).status).toBe(0);
+
+		put(dir, "blocks/c.ts", CYCLE_FILE);
+		const uncommitted = runGate(dir);
+		expect(uncommitted.status).toBe(1);
+		expect(uncommitted.out).toContain("[G1]");
+
+		g(["add", "-A"]);
+		g([
+			"-c",
+			"user.name=gate",
+			"-c",
+			"user.email=gate@test.invalid",
+			"-c",
+			"commit.gpgsign=false",
+			"commit",
+			"-qm",
+			"mutation",
+		]);
+		const committed = runGate(dir);
+		expect(committed.status).toBe(1);
+		expect(committed.out).toContain("blocks -> memory");
+	}, 180_000);
+});

@@ -140,6 +140,15 @@
 - 手机底栏 7 项（书架、故事、记忆、大纲、设定、设置、全局）；增删导航时同步改 `v4.css` 里 `.navs .ind` 的 `calc(100% / 7)` 与 `v4-shell.spec.ts` 的数量。
 - 深度的故事数据文件树由 `tools/workspace-tools.ts` 从存储现算，故事文件只读；只有 `草稿.md` 能写与打补丁。新增文件要同时出现在 `listWorkspacePaths` 与 `readWorkspaceFile`，路径改动要同步 `web/src/chat/deep-turn.ts` 的工具文字。
 
+## 架构门禁与棘轮（2026-12-03 起，p0a-kernel/01）
+
+- **G1 执行纪律：禁止在未破环的 PR 中移动或重命名带环文件。** 文件级环签名按路径计算，移动/重命名会让签名漂移直接打红；移动、拆分必须与破环在同一个 PR 内闭环。环签名用「环参与边」集合（对删边单调），正常破环不会误红。
+- 基线机制：G1/G2/G10 的集合棘轮对照 `git merge-base HEAD origin/main` 的树自动计算（无手工白名单）；G3 的巨型文件/目录总量/类型逃逸棘轮对照提交入库的 `scripts/gate-baseline.json`。快照只由 `node scripts/check-invariants.mjs --write-baseline` 机器生成；**重锁必须与合法增长同 commit，并在提交信息写明理由**，禁止用重锁掩盖新增违规。`--baseline <file>` 用显式快照（测试夹具与无 git 历史环境）。
+- 归属表在脚本的 `OWNERSHIP` 常量（总案 §1.1）：27 子目录 + 10 根文件，另预登记 `domain/`（L0，工单 02 创建）。新增子目录或根文件必须先按总案登记，否则门禁直接失败。
+- G3 范围是 `packages/core/src`：新文件 >600 行告警、>800 行失败；目录总量棘轮不约束基线中不存在的新目录，但**往存量目录加文件会涨总量打红**——新代码优先进新目录（如 `domain/`），或与同目录删减抵消；确需净增长时走快照重锁。
+- G10 总线方法集是 `emit/service/parallel/serial/bail/waterfall`（不含 `on`，避免 Node worker 事件误报）；首参是对象（llm 流式回调）跳过；identifier 命中全库声明的字符串常量即放行，字面量与未注册 identifier 走子集棘轮。`WORKER_SOURCE` 是 `String.raw` 模板字符串，其内部的 `import()` 不属于 AST 扫描范围（Worker 边界由 I18 运行时校验治理）。
+- 门禁红灯测试在 `scripts/test/check-invariants.test.ts`（vitest unit 自动收录）；夹具建在仓库根 `/.tmp-gate-*`（已 gitignore），跑完自动清理。
+
 ## 导演与剧情走向（2026-11-27 起）
 
 - 每拍不再有程序选择的动作，也没有 `mechanisms` 引擎（direction-v5/02）。不要恢复 `selectDirectorAction` 之类按拍注入建议的路径；玩家没点推进菜单时，这一轮没有方向干预。

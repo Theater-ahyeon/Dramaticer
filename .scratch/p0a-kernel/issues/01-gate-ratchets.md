@@ -8,15 +8,16 @@
 
 **Blocked by:** 无
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/core/src/` 全部 27 子目录 + 10 根文件在门禁归属表中 100% 登记，新增未登记目录时 `pnpm check` 失败
-- [ ] G1 解析 `import type` 与 barrel re-export，在无 git 历史或独立测试夹具上支持显式 `--baseline` 模式供单元测试验证
-- [ ] 门禁单元测试覆盖以下红灯用例：新增 1 条子域环、新增 1 条同子域文件级环、新增 `store -> L2` 反引、新增 >800 行源码文件、新增 `*-part2.ts`、新增动态 `import(expr)` 或未注册 `service("ad-hoc")` 均触发失败
-- [ ] 现有代码库在未改动业务代码的前提下，`pnpm check` 全绿通过并锁定当前棘轮基线
-- [ ] 在 `docs/dev/NOTES.md` 简要记录 G1 执行纪律（禁止在未破环 PR 中移动/重命名带环文件）
+- [x] `packages/core/src/` 全部 27 子目录 + 10 根文件在门禁归属表中 100% 登记，新增未登记目录时 `pnpm check` 失败
+- [x] G1 解析 `import type` 与 barrel re-export，在无 git 历史或独立测试夹具上支持显式 `--baseline` 模式供单元测试验证
+- [x] 门禁单元测试覆盖以下红灯用例：新增 1 条子域环、新增 1 条同子域文件级环、新增 `store -> L2` 反引、新增 >800 行源码文件、新增 `*-part2.ts`、新增动态 `import(expr)` 或未注册 `service("ad-hoc")` 均触发失败
+- [x] 现有代码库在未改动业务代码的前提下，`pnpm check` 全绿通过并锁定当前棘轮基线
+- [x] 在 `docs/dev/NOTES.md` 简要记录 G1 执行纪律（禁止在未破环 PR 中移动/重命名带环文件）
 
 规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§3
 
 ## Comments
 注：`scripts/check-invariants.mjs` 属于 `.devloop/protected.sha` 保护文件，本工单须在人工授权的交互会话中执行（devloop 下次启动会自动接受新基线）。
+完成：2026-12-03 G1/G2/G3/G10 棘轮落地（环签名用环参与边集合，对删边单调；G3 尺寸棘轮走 `scripts/gate-baseline.json` 快照重锁），22 个红灯/绿灯测试与 `pnpm check` 全绿（2604 unit），基线锁定：173 子域环边、291 文件环边、59 层序违规、16 store 反引、16 巨型文件、75 类型逃逸。
