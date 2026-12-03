@@ -61,6 +61,7 @@ import {
 	type ImportStoryResult,
 	type NodeActionResult,
 	type NodeActionsView,
+	type NodeCandidatesView,
 	type NodeChoiceRequest,
 	type NodeChoiceResult,
 	type NodeCompressionsView,
@@ -163,6 +164,12 @@ export interface NodeEventsOptions {
 	readonly offset?: number;
 }
 
+export interface NodeCandidatesOptions {
+	readonly offset?: number;
+	readonly limit?: number;
+	readonly includeContent?: boolean;
+}
+
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface ApiClientOptions {
@@ -179,6 +186,16 @@ export class ApiError extends Error {
 		super(body.message);
 		this.name = "ApiError";
 	}
+}
+
+export function isCasConflictApiError(error: unknown): boolean {
+	if (!(error instanceof ApiError) || error.status !== 409) return false;
+	const details = error.body.details;
+	return (
+		typeof details === "object" &&
+		details !== null &&
+		(details as { readonly code?: unknown }).code === "CAS_CONFLICT"
+	);
 }
 
 /** 浏览器 fetch 要绑定 window，自己包一层可以安全地当值传递。 */
@@ -973,6 +990,23 @@ export class ApiClient {
 			"POST",
 			`${nodePath(nodeId)}/swipe`,
 			request,
+		);
+	}
+
+	async getNodeCandidates(
+		nodeId: string,
+		options: NodeCandidatesOptions = {},
+	): Promise<NodeCandidatesView> {
+		const query = new URLSearchParams();
+		if (options.offset !== undefined)
+			query.set("offset", String(options.offset));
+		if (options.limit !== undefined) query.set("limit", String(options.limit));
+		if (options.includeContent !== undefined) {
+			query.set("includeContent", options.includeContent ? "1" : "0");
+		}
+		return this.json<NodeCandidatesView>(
+			"GET",
+			`${nodePath(nodeId)}/candidates${queryText(query)}`,
 		);
 	}
 

@@ -460,4 +460,104 @@ describe("分支接口", () => {
 		expect(empty.hasMore).toBe(false);
 		expect(empty.headNodeId).toBeNull();
 	});
+
+	it("候选分页端点支持 20+ 冷候选懒加载，Path 回填候选元数据，且支持中段非叶节点切回", async () => {
+		const running = await startTestServer();
+		const seeded = seedStory(running);
+		const candidateIds = [seeded.replyId];
+		for (let i = 2; i <= 22; i += 1) {
+			const node = running.store.appendNode({
+				storyId: "s1",
+				parentId: seeded.userId,
+				role: "assistant",
+				raw: `候选版本 ${i}：${"夜雨连绵".repeat(25)}`,
+			});
+			candidateIds.push(node.id);
+		}
+		// 给第 3 个候选续写子楼层，模拟中段节点与深分支
+		const midNodeId = candidateIds[2];
+		if (midNodeId === undefined) throw new Error("缺少第 3 个候选");
+		const midNode = running.store.getNode(midNodeId);
+		if (midNode === null) throw new Error("缺少中段节点");
+		const followUser = running.store.appendNode({
+			storyId: "s1",
+			parentId: midNode.id,
+			role: "user",
+			raw: "继续追问。",
+		});
+		const followLeaf = running.store.appendNode({
+			storyId: "s1",
+			parentId: followUser.id,
+			role: "assistant",
+			raw: "他摇了摇头。",
+		});
+
+		const pathRes = await fetch(`${running.origin}/api/stories/s1/path`);
+		expect(pathRes.status).toBe(200);
+		const pathView = (await pathRes.json()) as StoryPath;
+		const midInPath = pathView.nodes.find((n) => n.id === midNode.id);
+		expect(midInPath?.candidateCount).toBe(22);
+		expect(midInPath?.candidateIndex).toBe(3);
+
+		const page1Res = await fetch(
+			`${running.origin}/api/nodes/${seeded.replyId}/candidates?offset=0&limit=10`,
+		);
+		expect(page1Res.status).toBe(200);
+		const page1 = (await page1Res.json()) as {
+			total: number;
+			offset: number;
+			limit: number;
+			candidates: {
+				id: string;
+				content?: string;
+				hasChildren: boolean;
+				latestLeafId: string;
+			}[];
+		};
+		expect(page1.total).toBe(22);
+		expect(page1.candidates).toHaveLength(10);
+		expect(page1.candidates.every((c) => c.content === undefined)).toBe(true);
+		expect(page1.candidates[2]?.hasChildren).toBe(true);
+		expect(page1.candidates[2]?.latestLeafId).toBe(followLeaf.id);
+
+		const singleFullRes = await fetch(
+			`${running.origin}/api/nodes/${midNode.id}/candidates?offset=2&limit=1&includeContent=1`,
+		);
+		expect(singleFullRes.status).toBe(200);
+		const singleFull = (await singleFullRes.json()) as {
+			candidates: { id: string; content?: string }[];
+		};
+		expect(singleFull.candidates).toHaveLength(1);
+		expect(singleFull.candidates[0]?.id).toBe(midNode.id);
+		expect(singleFull.candidates[0]?.content).toContain("候选版本 3");
+
+		// 切换到中段非叶节点再切回，CAS 校验有效
+		const rev = pathView.headRevision;
+		if (rev === undefined) throw new Error("缺少 headRevision");
+		const toMid = await post(`${running.origin}/api/stories/s1/head`, {
+			nodeId: midNode.id,
+			expectedHeadId: followLeaf.id,
+			expectedRevision: rev,
+		});
+		expect(toMid.status).toBe(200);
+		const midPath = (await toMid.json()) as StoryPath;
+		expect(midPath.headNodeId).toBe(midNode.id);
+		expect(midPath.nodes.at(-1)?.id).toBe(midNode.id);
+
+		const backLeaf = await post(`${running.origin}/api/stories/s1/head`, {
+			nodeId: followLeaf.id,
+			expectedHeadId: midNode.id,
+			expectedRevision: midPath.headRevision,
+		});
+		expect(backLeaf.status).toBe(200);
+
+		const badLimit = await fetch(
+			`${running.origin}/api/nodes/${seeded.replyId}/candidates?limit=99`,
+		);
+		expect(badLimit.status).toBe(400);
+		const missingNode = await fetch(
+			`${running.origin}/api/nodes/n-missing/candidates`,
+		);
+		expect(missingNode.status).toBe(404);
+	});
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiClient, ApiError } from "../src/api/client";
+import { ApiClient, ApiError, isCasConflictApiError } from "../src/api/client";
 
 interface FetchCall {
 	readonly url: string;
@@ -406,5 +406,40 @@ describe("ApiClient", () => {
 		const next = iterator.next();
 		controller.abort();
 		await expect(next).rejects.toMatchObject({ name: "AbortError" });
+	});
+
+	it("候选分页查询拼装查询参数并识别 409 CAS 冲突", async () => {
+		const { client, calls } = clientFor(() =>
+			jsonResponse({
+				nodeId: "n1",
+				parentId: "u1",
+				storyId: "s1",
+				total: 25,
+				offset: 10,
+				limit: 10,
+				candidates: [],
+			}),
+		);
+		await client.getNodeCandidates("n/1", {
+			offset: 10,
+			limit: 10,
+			includeContent: false,
+		});
+		expect(calls[0]?.url).toBe(
+			"/api/nodes/n%2F1/candidates?offset=10&limit=10&includeContent=0",
+		);
+
+		const casError = new ApiError(409, {
+			code: "conflict",
+			message: "并发冲突",
+			details: { code: "CAS_CONFLICT", storyId: "s1" },
+		});
+		const busyError = new ApiError(409, {
+			code: "conflict",
+			message: "正在生成上一轮回复",
+		});
+		expect(isCasConflictApiError(casError)).toBe(true);
+		expect(isCasConflictApiError(busyError)).toBe(false);
+		expect(isCasConflictApiError(new Error("other"))).toBe(false);
 	});
 });

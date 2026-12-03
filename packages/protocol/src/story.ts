@@ -122,6 +122,37 @@ export interface ImportStoryResult {
 /** 路径上的一个楼层：原文加附属插图；图片不属于原文。 */
 export interface StoryPathNode extends TimelineNode {
 	readonly images: readonly NodeImage[];
+	/** 同父节点下的兄弟候选总数（含自身）。 */
+	readonly candidateCount?: number;
+	/** 当前节点在同父兄弟候选中的 1-based 序号（按创建时间升序）。 */
+	readonly candidateIndex?: number;
+}
+
+/** 同一父节点下的单个候选楼层摘要（按需分页加载；冷候选正文默认省略）。 */
+export interface FloorCandidate {
+	readonly id: string;
+	readonly parentId: string | null;
+	readonly role: TimelineRole;
+	readonly createdAt: string;
+	readonly preview: string;
+	/** 仅当 `includeContent=1` 时返回完整正文；冷候选默认省略。 */
+	readonly content?: string;
+	readonly hasChildren: boolean;
+	readonly childCount: number;
+	/** 沿该候选分支继续向下延伸时的最深叶节点 id；无子节点时为自身 id。 */
+	readonly latestLeafId: string;
+	readonly isHead: boolean;
+}
+
+/** `GET /api/nodes/:id/candidates` 的分页候选视图。 */
+export interface NodeCandidatesView {
+	readonly nodeId: string;
+	readonly parentId: string | null;
+	readonly storyId: string;
+	readonly total: number;
+	readonly offset: number;
+	readonly limit: number;
+	readonly candidates: readonly FloorCandidate[];
 }
 
 /** 锚点楼层到根节点的路径，按根到当前页最后一个节点的顺序。 */

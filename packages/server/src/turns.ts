@@ -18,6 +18,7 @@ import {
 	type TurnMode,
 	type TurnStartedInfo,
 	generateAssistantTurn,
+	isCasConflictError,
 	regenerateAssistantTurn,
 	resolveTurnMode,
 } from "@dramaticer/core";
@@ -187,6 +188,7 @@ export async function handleTurnStream(
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
 	}
 	let userNodeId: string | null = null;
+	let postUserCas: HeadCasGuard | undefined;
 	await streamTurn({
 		res,
 		storyId,
@@ -202,6 +204,13 @@ export async function handleTurnStream(
 				...(inputs.cas === undefined ? {} : { cas: inputs.cas }),
 			});
 			userNodeId = userNode.id;
+			if (inputs.cas !== undefined) {
+				const headState = options.store.getHeadState(storyId);
+				postUserCas = {
+					expectedHeadId: headState.headNodeId,
+					expectedRevision: headState.headRevision,
+				};
+			}
 			return userNode.id;
 		},
 		run: async (runtime, signal, hooks) => {
@@ -214,6 +223,7 @@ export async function handleTurnStream(
 				turnMode,
 				directorPush: inputs.directorPush ?? null,
 				featureOverrides: inputs.featureOverrides ?? null,
+				...(postUserCas === undefined ? {} : { cas: postUserCas }),
 				signal,
 				...hooks,
 			});
@@ -307,12 +317,18 @@ export async function handleRegenerateStream(
 		storyId,
 		ticket,
 		options,
-		prepare: async () => userNodeId,
+		prepare: async () => {
+			if (cas !== undefined) {
+				assertHeadCas(options.store, storyId, cas);
+			}
+			return userNodeId;
+		},
 		run: async (runtime, signal, hooks) =>
 			regenerateAssistantTurn({
 				...turnOptions(runtime, storyId, options),
 				assistantNodeId: nodeId,
 				rerollReason,
+				...(cas === undefined ? {} : { cas }),
 				signal,
 				...hooks,
 			}),
@@ -563,6 +579,9 @@ function resolveRequestedTurnMode(
 }
 
 function toTurnError(error: unknown): ApiErrorBody {
+	if (isCasConflictError(error)) {
+		return { code: "conflict", message: error.message, details: error.details };
+	}
 	if (error instanceof HttpError) {
 		return error.details === undefined
 			? { code: error.code, message: error.message }

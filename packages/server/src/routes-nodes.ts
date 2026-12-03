@@ -20,6 +20,7 @@ import type {
 	DirectorDecisionView,
 	NodeActionResult,
 	NodeActionsView,
+	NodeCandidatesView,
 	NodeChoiceResult,
 	NodeCompressionsView,
 	NodeDirectorView,
@@ -96,6 +97,36 @@ export async function handleNodeChoice(
 	});
 	const view: NodeChoiceResult = { event };
 	sendJson(res, 201, view);
+}
+
+export function handleNodeCandidates(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	url: URL,
+	nodeId: string,
+): void {
+	const node = requireNode(options.store, nodeId);
+	const offset = queryInteger(url, "offset", 0, Number.MAX_SAFE_INTEGER) ?? 0;
+	const limit = queryInteger(url, "limit", 1, 50) ?? 10;
+	const rawInclude = url.searchParams.get("includeContent");
+	let includeContent = false;
+	if (rawInclude !== null) {
+		if (rawInclude === "1" || rawInclude === "true") includeContent = true;
+		else if (rawInclude === "0" || rawInclude === "false")
+			includeContent = false;
+		else {
+			throw fieldError(
+				"includeContent",
+				"includeContent 只能是 0、1、true 或 false",
+			);
+		}
+	}
+	const view: NodeCandidatesView = options.store.listNodeCandidates(node.id, {
+		offset,
+		limit,
+		includeContent,
+	});
+	sendJson(res, 200, view);
 }
 
 export function handleNodeTrace(

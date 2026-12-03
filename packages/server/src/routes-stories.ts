@@ -418,7 +418,7 @@ export function handleTree(
 	storyId: string,
 ): void {
 	requireStory(options.store, storyId);
-	const nodes = options.store.listStoryNodes(storyId);
+	const nodes = options.store.listStoryNodeSummaries(storyId);
 	const childIds = new Map<string, string[]>();
 	const roots: string[] = [];
 	for (const node of nodes) {
@@ -442,7 +442,7 @@ export function handleTree(
 				parentId: node.parentId,
 				role: node.role,
 				createdAt: node.createdAt,
-				preview: treePreview(node.raw),
+				preview: node.preview,
 				childIds: childIds.get(node.id) ?? [],
 			}),
 		),
@@ -684,11 +684,13 @@ export function buildPath(
 	};
 }
 
-/** 路径楼层带上附属图片；一次查询覆盖整页，图片按 `ordinal` 排序。 */
+/** 路径楼层带上附属图片与同楼候选信息；两次批量查询覆盖整页。 */
 export function toPathNodes(
 	store: StoryStore,
 	nodes: readonly TimelineNode[],
 ): StoryPath["nodes"] {
+	const first = nodes[0];
+	if (first === undefined) return [];
 	const grouped = new Map<string, NodeImage[]>();
 	for (const record of store.listNodeImagesForNodes(
 		nodes.map((node) => node.id),
@@ -698,10 +700,20 @@ export function toPathNodes(
 		if (list === undefined) grouped.set(record.nodeId, [view]);
 		else list.push(view);
 	}
-	return nodes.map((node) => ({
-		...node,
-		images: grouped.get(node.id) ?? [],
-	}));
+	const siblings = store.countSiblingsForNodes(
+		first.storyId,
+		nodes.map((node) => node.id),
+	);
+	return nodes.map((node) => {
+		const sibling = siblings.get(node.id);
+		return {
+			...node,
+			images: grouped.get(node.id) ?? [],
+			...(sibling === undefined
+				? {}
+				: { candidateCount: sibling.count, candidateIndex: sibling.index }),
+		};
+	});
 }
 
 export function parseCardPayload(value: unknown): ImportCharacterCard {

@@ -7,9 +7,16 @@ import { contextPackFingerprint } from "../context/pack-format.js";
 import { loadReusableContextPack } from "../context/pack.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
+import type { HeadCasGuard } from "../domain/cas.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
+import type { LlmAssistantNative } from "../domain/llm.js";
 import type { LlmUsage } from "../llm/types.js";
 import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
+import {
+	type RerollReason,
+	applyRerollReasonWill,
+	assertRerollReason,
+} from "../preferences/reroll.js";
 import type { FeatureSwitchOverrides } from "../settings/features.js";
 import {
 	readLoreRevision,
@@ -158,4 +165,54 @@ export function toTurnStateDiffs(
 			? { ...common, op: "set", value: update.value }
 			: { ...common, op: "delete" };
 	});
+}
+
+/** 写入助手楼层（含可选 CAS 与推理签名）并按需记录 swipe 偏好与长期意志。 */
+export function appendAssistantNodeWithSwipe(
+	options: {
+		readonly store: StoryStore;
+		readonly storyId: string;
+		readonly swipeFromNodeId?: string | null;
+		readonly rerollReason?: RerollReason | null;
+		readonly cas?: HeadCasGuard;
+	},
+	userNode: TimelineNode,
+	raw: string,
+	writesLedger: boolean,
+	reasoningNative?: LlmAssistantNative,
+): TimelineNode {
+	const { store, storyId, swipeFromNodeId, rerollReason, cas } = options;
+	const node = store.appendNode({
+		storyId,
+		parentId: userNode.id,
+		role: "assistant",
+		raw,
+		...(reasoningNative === undefined ? {} : { reasoningNative }),
+		...(cas === undefined ? {} : { cas }),
+	});
+	const reason = rerollReason ? assertRerollReason(rerollReason) : null;
+	if (swipeFromNodeId) {
+		store.recordPreference({
+			storyId,
+			nodeId: node.id,
+			kind: "swipe",
+			payload: {
+				abandonedNodeId: swipeFromNodeId,
+				acceptedNodeId: node.id,
+				...(reason === null ? {} : { reason }),
+			},
+			createdAt: node.createdAt,
+		});
+	}
+	if (writesLedger && reason !== null) {
+		applyRerollReasonWill({
+			store,
+			storyId,
+			nodeId: node.id,
+			sourceNodeId: userNode.id,
+			reason,
+			createdAt: node.createdAt,
+		});
+	}
+	return node;
 }

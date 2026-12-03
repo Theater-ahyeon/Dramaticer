@@ -1,5 +1,4 @@
 import type {
-	ImageWorkflowRecord,
 	PushDirection,
 	RerollReason,
 	StoryFeatureSwitchView,
@@ -10,7 +9,6 @@ import {
 	type FloorCost,
 	type FloorRenderView,
 	type ImageWorkflowsView,
-	type NodeImage,
 	type SceneControlRequest,
 	type SseEvent,
 	type StoryPath,
@@ -18,18 +16,27 @@ import {
 	type StoryView,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "../api";
-import { blockViewKind, optionLinesOf, plainTextOf } from "../chat/blocks";
+import { api, isCasConflictApiError } from "../api";
 import { PUSH_TURN_TEXT, pushDirectionText } from "../chat/push";
-import { BlockContent } from "../components/chat/BlockContent";
 import { FloorFrame } from "../components/chat/FloorFrame";
+import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import { BackgroundNotice } from "./BackgroundNotice";
 import { Dock, type DockTab } from "./Dock";
-import { FloorImage, FloorImageList } from "./FloorImages";
+import { FloorImageList } from "./FloorImages";
+import { Prose, collectOptions } from "./FloorProse";
 import { Opening } from "./Opening";
 import { usePaletteCommands } from "./Shell";
+import { buildBranchOptions, collectSiblingIds } from "./branch-tree";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -39,17 +46,7 @@ import {
 import { isDialogueLine } from "./prose";
 import { useShellActions } from "./shell-actions";
 import { stage } from "./stage";
-import {
-	Cover,
-	Seg,
-	TLink,
-	Tog,
-	errorText,
-	formatTokens,
-	sp,
-	useLoad,
-	useToast,
-} from "./ui";
+import { Cover, Seg, TLink, Tog, errorText, sp, useLoad, useToast } from "./ui";
 
 interface FloorNote {
 	readonly tone: "gold" | "plain";
@@ -204,159 +201,9 @@ function narrowScreen(): boolean {
 	return window.matchMedia("(max-width: 760px)").matches;
 }
 
-interface ParagraphCursor {
-	count: number;
-}
-
-/**
- * 正文渲染。插图按段落序号插在对应段落之后；没有段落位置或超出段落数的
- * 插图排在楼层末尾。插件渲染的楼层由调用方把插图统一放到下方。
- */
-function Prose({
-	items,
-	nodeId,
-	hideStatus = false,
-	images = [],
-	workflows = [],
-	onImagesChanged,
-	cursor,
-}: {
-	readonly items: readonly DisplayedContent[];
-	readonly nodeId: string | null;
-	/** 功能页关掉「状态面板」时不显示状态栏块。 */
-	readonly hideStatus?: boolean;
-	readonly images?: readonly NodeImage[];
-	readonly workflows?: readonly ImageWorkflowRecord[];
-	readonly onImagesChanged?: () => void;
-	/** 递归渲染内部块时共享同一份段落计数。 */
-	readonly cursor?: ParagraphCursor;
-}) {
-	const root = cursor === undefined;
-	const position = cursor ?? { count: 0 };
-	const grouped = new Map<number, NodeImage[]>();
-	for (const image of images) {
-		const at = image.insertAfterParagraph;
-		if (at === null) continue;
-		const list = grouped.get(at);
-		if (list === undefined) grouped.set(at, [image]);
-		else list.push(image);
-	}
-	const renderImage = (image: NodeImage) => (
-		<FloorImage
-			key={image.id}
-			image={image}
-			workflows={workflows}
-			onChanged={onImagesChanged ?? (() => {})}
-		/>
-	);
-
-	return (
-		<>
-			{root ? (grouped.get(0) ?? []).map((image) => renderImage(image)) : null}
-			{items.map((item, index) => {
-				const key = `${index}`;
-				if (item.kind === "text") {
-					return item.text
-						.split(/\n+/)
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0)
-						.flatMap((line, lineIndex) => {
-							position.count += 1;
-							return [
-								<p
-									// biome-ignore lint/suspicious/noArrayIndexKey: 段落没有稳定的 id
-									key={`${key}-${lineIndex}`}
-									className={isDialogueLine(line) ? "dlg" : undefined}
-								>
-									{line}
-								</p>,
-								...(grouped.get(position.count) ?? []).map((image) =>
-									renderImage(image),
-								),
-							];
-						});
-				}
-				const kind = blockViewKind(item);
-				// 行动选项放到输入台上，不在正文里重复。
-				if (kind === "options" || kind === "hidden") return null;
-				if (kind === "status" && hideStatus) return null;
-				if (kind === "status") {
-					const pairs = plainTextOf(item.content)
-						.split(/\n+/)
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0)
-						.map((line) => {
-							const at = line.search(/[:：]/);
-							return at < 0
-								? { k: "", v: line }
-								: { k: line.slice(0, at).trim(), v: line.slice(at + 1).trim() };
-						});
-					return (
-						<ul className="statusline" key={key} aria-label="状态">
-							{pairs.map((pair, pairIndex) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: 状态行没有稳定的 id
-								<li key={pairIndex}>
-									{pair.k === "" ? null : <span>{pair.k}</span>}
-									{pair.v}
-								</li>
-							))}
-						</ul>
-					);
-				}
-				if (kind === "thinking") {
-					return (
-						<details key={key}>
-							<summary>思考</summary>
-							{plainTextOf(item.content)}
-						</details>
-					);
-				}
-				if (kind === "narration" || kind === "raw") {
-					return (
-						<Prose
-							key={key}
-							items={item.content}
-							nodeId={nodeId}
-							hideStatus={hideStatus}
-							images={images}
-							workflows={workflows}
-							onImagesChanged={onImagesChanged}
-							cursor={position}
-						/>
-					);
-				}
-				return (
-					<BlockContent
-						key={key}
-						items={[item]}
-						nodeId={nodeId}
-						onChooseOption={() => {}}
-					/>
-				);
-			})}
-			{root
-				? images
-						.filter(
-							(image) =>
-								image.insertAfterParagraph === null ||
-								image.insertAfterParagraph > position.count,
-						)
-						.sort((left, right) => left.ordinal - right.ordinal)
-						.map((image) => renderImage(image))
-				: null}
-		</>
-	);
-}
-
-function collectOptions(items: readonly DisplayedContent[]): string[] {
-	const lines: string[] = [];
-	for (const item of items) {
-		if (item.kind !== "block") continue;
-		if (blockViewKind(item) === "options") lines.push(...optionLinesOf(item));
-		else lines.push(...collectOptions(item.content));
-	}
-	return lines;
-}
+const BranchTreeDrawer = lazy(() =>
+	import("./BranchTreeDrawer").then((m) => ({ default: m.BranchTreeDrawer })),
+);
 
 const PAGE = 60;
 
@@ -414,6 +261,7 @@ export function Play() {
 		}
 	});
 	const [moreOpen, setMoreOpen] = useState(false);
+	const [treeOpen, setTreeOpen] = useState(false);
 	const [headMenu, setHeadMenu] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
@@ -719,33 +567,31 @@ export function Play() {
 			});
 	};
 
-	// 每个叶子是一条分支；只有一条时不显示分支选择。
-	const branches = useMemo(() => {
-		const data = tree.data;
-		if (data === null) return [];
-		const byId = new Map(data.nodes.map((node) => [node.id, node] as const));
-		const depth = (id: string): number => {
-			let count = 0;
-			let current = byId.get(id);
-			while (current !== undefined) {
-				count += 1;
-				current =
-					current.parentId === null ? undefined : byId.get(current.parentId);
-			}
-			return count;
+	// 每个叶子是一条分支；只有一条时不显示下拉选择。
+	const branches = useMemo(() => buildBranchOptions(tree.data), [tree.data]);
+
+	const casGuard = () => {
+		const headNodeId = path.data?.headNodeId ?? tree.data?.headNodeId;
+		const headRevision = path.data?.headRevision ?? tree.data?.headRevision;
+		return {
+			...(headNodeId === undefined ? {} : { expectedHeadId: headNodeId }),
+			...(headRevision === undefined ? {} : { expectedRevision: headRevision }),
 		};
-		return data.nodes
-			.filter((node) => node.childIds.length === 0)
-			.map((node) => ({
-				id: node.id,
-				label: `第 ${depth(node.id)} 楼 · ${node.preview.slice(0, 18)}`,
-			}));
-	}, [tree.data]);
+	};
+
+	const notifyActionError = (error: unknown) => {
+		if (isCasConflictApiError(error)) {
+			toast("分支版本已变化，已自动刷新最新分支");
+			refresh();
+			return;
+		}
+		toast(errorText(error));
+	};
 
 	const consume = async (
 		events: AsyncGenerator<SseEvent>,
 		initial: Streaming,
-	) => {
+	): Promise<boolean> => {
 		setStreaming(initial);
 		setWhyOpen(false);
 		let state = initial;
@@ -753,6 +599,7 @@ export function Play() {
 			state = { ...state, ...patch };
 			setStreaming(state);
 		};
+		let casConflict = false;
 		try {
 			for await (const event of events) {
 				switch (event.event) {
@@ -782,6 +629,16 @@ export function Play() {
 						}
 						break;
 					case "turn.error":
+						if (
+							event.data.code === "conflict" &&
+							typeof event.data.details === "object" &&
+							event.data.details !== null &&
+							(event.data.details as { readonly code?: unknown }).code ===
+								"CAS_CONFLICT"
+						) {
+							casConflict = true;
+							break;
+						}
 						update({ error: event.data.message });
 						break;
 					default:
@@ -789,9 +646,22 @@ export function Play() {
 				}
 			}
 		} catch (error) {
+			if (isCasConflictApiError(error)) {
+				abort.current = null;
+				setStreaming(null);
+				toast("分支版本已变化，已自动刷新最新分支");
+				refresh();
+				return false;
+			}
 			update({ error: errorText(error) });
 		}
 		abort.current = null;
+		if (casConflict) {
+			setStreaming(null);
+			toast("分支版本已变化，已自动刷新最新分支");
+			refresh();
+			return false;
+		}
 		if (state.error === null) {
 			setStreaming(null);
 			for (const timer of bgTimers.current) clearTimeout(timer);
@@ -809,6 +679,7 @@ export function Play() {
 			];
 		}
 		refresh();
+		return state.error === null;
 	};
 
 	const send = (message: string, push: Step | null) => {
@@ -829,6 +700,7 @@ export function Play() {
 					...(push === null ? {} : { push }),
 					// 本轮临时开关只随这一次发送，发完清空。
 					...(Object.keys(once).length === 0 ? {} : { features: once }),
+					...casGuard(),
 				},
 				controller.signal,
 			),
@@ -869,7 +741,10 @@ export function Play() {
 		void consume(
 			api.streamRegenerate(
 				lastAssistant.id,
-				reason === null ? {} : { reason },
+				{
+					...(reason === null ? {} : { reason }),
+					...casGuard(),
+				},
 				controller.signal,
 			),
 			{
@@ -883,7 +758,9 @@ export function Play() {
 				error: null,
 				runId: null,
 			},
-		).then(() => toast("已重写"));
+		).then((ok) => {
+			if (ok) toast("已重写");
+		});
 	};
 
 	const startFix = (nodeId: string) => {
@@ -965,20 +842,51 @@ export function Play() {
 
 	const branchHere = async (nodeId: string, no: number | undefined) => {
 		try {
-			await api.setHead(storyId, nodeId);
+			await api.setHead(storyId, nodeId, casGuard());
 			toast(`已回到第 ${no ?? "?"} 楼`);
 			refresh();
 		} catch (error) {
-			toast(errorText(error));
+			notifyActionError(error);
 		}
 	};
 
 	const switchBranch = async (leafId: string) => {
+		if (leafId === "") return;
 		try {
-			await api.setHead(storyId, leafId);
+			await api.setHead(storyId, leafId, casGuard());
 			refresh();
 		} catch (error) {
-			toast(errorText(error));
+			notifyActionError(error);
+		}
+	};
+
+	const createSwipeCandidate = async (
+		nodeId: string,
+		rawText: string,
+	): Promise<boolean> => {
+		try {
+			await api.swipeNode(nodeId, { text: rawText, ...casGuard() });
+			toast("已新增候选");
+			refresh();
+			return true;
+		} catch (error) {
+			notifyActionError(error);
+			return false;
+		}
+	};
+
+	const editNodeCandidate = async (
+		nodeId: string,
+		rawText: string,
+	): Promise<boolean> => {
+		try {
+			await api.editNode(nodeId, { text: rawText, ...casGuard() });
+			toast("已保存编辑版本");
+			refresh();
+			return true;
+		} catch (error) {
+			notifyActionError(error);
+			return false;
 		}
 	};
 
@@ -1227,6 +1135,16 @@ export function Play() {
 									))}
 								</select>
 							) : null}
+							{(tree.data?.nodes.length ?? 0) > 0 ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="打开分支树"
+									onClick={() => setTreeOpen(true)}
+								>
+									分支树{branches.length > 1 ? ` · ${branches.length}` : ""}
+								</button>
+							) : null}
 							<span className="label">第 {nodes.length} 楼</span>
 							<div className="headmenu">
 								<button
@@ -1379,11 +1297,33 @@ export function Play() {
 						) : null}
 						{nodes.map((node) => {
 							const meta = metaById.get(node.id);
+							const candidateCount = node.candidateCount ?? 1;
+							const candidateIndex = node.candidateIndex ?? 1;
+							const siblingIds = collectSiblingIds(tree.data, node.parentId);
 							if (node.role === "user") {
 								return (
 									<div className="said" key={node.id}>
 										<span className="label">你</span>
 										<p>{node.raw}</p>
+										{candidateCount > 1 ? (
+											<div
+												className="flr-acts"
+												data-candidates=""
+												aria-label="这一句的候选"
+											>
+												<FloorSwipeControl
+													nodeId={node.id}
+													storyId={storyId}
+													candidateCount={candidateCount}
+													candidateIndex={candidateIndex}
+													siblingIds={siblingIds}
+													busy={busy}
+													onSelectCandidate={switchBranch}
+													onCreateCandidate={createSwipeCandidate}
+													onEditCandidate={editNodeCandidate}
+												/>
+											</div>
+										) : null}
 									</div>
 								);
 							}
@@ -1533,8 +1473,20 @@ export function Play() {
 									<div
 										className="flr-acts"
 										data-node-id={node.id}
+										data-candidates={candidateCount > 1 ? "" : undefined}
 										aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
 									>
+										<FloorSwipeControl
+											nodeId={node.id}
+											storyId={storyId}
+											candidateCount={candidateCount}
+											candidateIndex={candidateIndex}
+											siblingIds={siblingIds}
+											busy={busy}
+											onSelectCandidate={switchBranch}
+											onCreateCandidate={createSwipeCandidate}
+											onEditCandidate={editNodeCandidate}
+										/>
 										{node.id === lastId ? (
 											<button
 												type="button"
@@ -2151,6 +2103,17 @@ export function Play() {
 					/>
 				</div>
 			</div>
+			{treeOpen ? (
+				<Suspense fallback={null}>
+					<BranchTreeDrawer
+						open={treeOpen}
+						tree={tree.data}
+						busy={busy}
+						onClose={() => setTreeOpen(false)}
+						onSelectNode={switchBranch}
+					/>
+				</Suspense>
+			) : null}
 		</section>
 	);
 }

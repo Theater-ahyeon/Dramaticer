@@ -13,8 +13,13 @@ import {
 } from "../../domain/llm.js";
 import type {
 	AppendNodeInput,
+	ListNodeCandidatesOptions,
+	NodeCandidateEntry,
+	NodeCandidatesPage,
 	NodeIndexCallback,
+	NodeSiblingMeta,
 	NodesPort,
+	StoryNodeSummary,
 } from "../../domain/ports.js";
 import { assertPreferencePayload } from "../../domain/preferences.js";
 import { isJsonObject } from "../../json.js";
@@ -28,6 +33,29 @@ interface NodeRow {
 	readonly role: string;
 	readonly raw: string;
 	readonly created_at: string;
+}
+
+interface NodeSummaryRow {
+	readonly id: string;
+	readonly story_id: string;
+	readonly parent_id: string | null;
+	readonly role: string;
+	readonly snippet: string;
+	readonly created_at: string;
+}
+
+interface CandidateRow {
+	readonly id: string;
+	readonly parent_id: string | null;
+	readonly role: string;
+	readonly created_at: string;
+	readonly snippet: string;
+	readonly body?: string;
+	readonly child_count: number;
+}
+
+function formatNodePreview(snippet: string): string {
+	return snippet.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
 interface StoryHeadRow {
@@ -204,6 +232,203 @@ export class SqliteNodesPort implements NodesPort {
 			)
 			.all(storyId) as NodeRow[];
 		return rows.map(rowToNode);
+	}
+
+	listStoryNodeSummaries(storyId: string): StoryNodeSummary[] {
+		assertNonEmptyString(storyId, "故事 id");
+		if (!storyExists(this.#db, storyId)) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		const rows = this.#db
+			.prepare(
+				`SELECT id, story_id, parent_id, role, substr(raw, 1, 160) AS snippet, created_at
+				FROM nodes
+				WHERE story_id = ?
+				ORDER BY created_at ASC, row_id ASC`,
+			)
+			.all(storyId) as NodeSummaryRow[];
+		return rows.map((row) => ({
+			id: row.id,
+			storyId: row.story_id,
+			parentId: row.parent_id,
+			role: row.role as TimelineRole,
+			preview: formatNodePreview(row.snippet),
+			createdAt: row.created_at,
+		}));
+	}
+
+	countSiblingsForNodes(
+		storyId: string,
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, NodeSiblingMeta> {
+		assertNonEmptyString(storyId, "故事 id");
+		if (!storyExists(this.#db, storyId)) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		const uniqueIds = [...new Set(nodeIds)];
+		const result = new Map<string, NodeSiblingMeta>();
+		if (uniqueIds.length === 0) return result;
+		const requested = new Set(uniqueIds);
+		const parentIds = new Set<string>();
+		let hasNullParent = false;
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const rows = this.#db
+				.prepare(
+					`SELECT parent_id FROM nodes WHERE story_id = ? AND id IN (${placeholders})`,
+				)
+				.all(storyId, ...chunk) as { readonly parent_id: string | null }[];
+			for (const row of rows) {
+				if (row.parent_id === null) hasNullParent = true;
+				else parentIds.add(row.parent_id);
+			}
+		}
+		const nonNullParents = [...parentIds];
+		for (let i = 0; i < nonNullParents.length; i += 400) {
+			const chunk = nonNullParents.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const rows = this.#db
+				.prepare(
+					`SELECT id,
+						ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY created_at ASC, row_id ASC) AS idx,
+						COUNT(*) OVER (PARTITION BY parent_id) AS cnt
+					FROM nodes
+					WHERE story_id = ? AND parent_id IN (${placeholders})`,
+				)
+				.all(storyId, ...chunk) as {
+				readonly id: string;
+				readonly idx: number;
+				readonly cnt: number;
+			}[];
+			for (const row of rows) {
+				if (requested.has(row.id)) {
+					result.set(row.id, { count: row.cnt, index: row.idx });
+				}
+			}
+		}
+		if (hasNullParent) {
+			const rows = this.#db
+				.prepare(
+					`SELECT id,
+						ROW_NUMBER() OVER (ORDER BY created_at ASC, row_id ASC) AS idx,
+						COUNT(*) OVER () AS cnt
+					FROM nodes
+					WHERE story_id = ? AND parent_id IS NULL`,
+				)
+				.all(storyId) as {
+				readonly id: string;
+				readonly idx: number;
+				readonly cnt: number;
+			}[];
+			for (const row of rows) {
+				if (requested.has(row.id)) {
+					result.set(row.id, { count: row.cnt, index: row.idx });
+				}
+			}
+		}
+		return result;
+	}
+
+	listNodeCandidates(
+		nodeId: string,
+		options: ListNodeCandidatesOptions = {},
+	): NodeCandidatesPage {
+		assertNonEmptyString(nodeId, "楼层节点 id");
+		const anchor = this.#db
+			.prepare("SELECT id, story_id, parent_id FROM nodes WHERE id = ?")
+			.get(nodeId) as
+			| {
+					readonly id: string;
+					readonly story_id: string;
+					readonly parent_id: string | null;
+			  }
+			| undefined;
+		if (!anchor) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		const offset =
+			typeof options.offset === "number" && Number.isFinite(options.offset)
+				? Math.max(0, Math.floor(options.offset))
+				: 0;
+		const limit =
+			typeof options.limit === "number" && Number.isFinite(options.limit)
+				? Math.max(1, Math.min(50, Math.floor(options.limit)))
+				: 10;
+		const includeContent = options.includeContent === true;
+		const headNodeId = this.getHeadState(anchor.story_id).headNodeId;
+		const totalRow = (
+			anchor.parent_id === null
+				? this.#db
+						.prepare(
+							"SELECT COUNT(*) AS cnt FROM nodes WHERE story_id = ? AND parent_id IS NULL",
+						)
+						.get(anchor.story_id)
+				: this.#db
+						.prepare(
+							"SELECT COUNT(*) AS cnt FROM nodes WHERE story_id = ? AND parent_id = ?",
+						)
+						.get(anchor.story_id, anchor.parent_id)
+		) as { readonly cnt: number };
+		const bodyCol = includeContent ? ", raw AS body" : "";
+		const parentFilter =
+			anchor.parent_id === null ? "parent_id IS NULL" : "parent_id = ?";
+		const queryParams: unknown[] =
+			anchor.parent_id === null
+				? [anchor.story_id, limit, offset]
+				: [anchor.story_id, anchor.parent_id, limit, offset];
+		const rows = this.#db
+			.prepare(
+				`SELECT id, parent_id, role, created_at,
+					substr(raw, 1, 160) AS snippet${bodyCol},
+					(SELECT COUNT(*) FROM nodes AS c WHERE c.parent_id = nodes.id) AS child_count
+				FROM nodes
+				WHERE story_id = ? AND ${parentFilter}
+				ORDER BY created_at ASC, row_id ASC
+				LIMIT ? OFFSET ?`,
+			)
+			.all(...queryParams) as CandidateRow[];
+		const leafStmt = this.#db.prepare(
+			`WITH RECURSIVE sub(id, depth, created_at, row_id) AS (
+				SELECT id, 0, created_at, row_id FROM nodes WHERE id = ?
+				UNION ALL
+				SELECT n.id, sub.depth + 1, n.created_at, n.row_id
+				FROM nodes n JOIN sub ON n.parent_id = sub.id
+			)
+			SELECT id FROM sub
+			WHERE NOT EXISTS (SELECT 1 FROM nodes c WHERE c.parent_id = sub.id)
+			ORDER BY depth DESC, created_at DESC, row_id DESC
+			LIMIT 1`,
+		);
+		const candidates = rows.map((row): NodeCandidateEntry => {
+			const hasChildren = row.child_count > 0;
+			const leafRow = hasChildren
+				? (leafStmt.get(row.id) as { readonly id: string } | undefined)
+				: undefined;
+			return {
+				id: row.id,
+				parentId: row.parent_id,
+				role: row.role as TimelineRole,
+				createdAt: row.created_at,
+				preview: formatNodePreview(row.snippet),
+				...(includeContent && row.body !== undefined
+					? { content: row.body }
+					: {}),
+				hasChildren,
+				childCount: row.child_count,
+				latestLeafId: leafRow?.id ?? row.id,
+				isHead: row.id === headNodeId,
+			};
+		});
+		return {
+			nodeId: anchor.id,
+			parentId: anchor.parent_id,
+			storyId: anchor.story_id,
+			total: totalRow.cnt,
+			offset,
+			limit,
+			candidates,
+		};
 	}
 
 	getPathToNode(nodeId: string): TimelineNode[] {

@@ -1,0 +1,520 @@
+import type { FloorCandidate, NodeCandidatesView } from "@dramaticer/protocol";
+import { useCallback, useEffect, useState } from "react";
+import { api } from "../../api";
+import { errorText, useToast } from "../../v4/ui";
+
+const PAGE_SIZE = 10;
+
+export async function fetchCandidateFullContent(
+	fetchCandidates: (
+		nodeId: string,
+		options: { offset: number; limit: number; includeContent: boolean },
+	) => Promise<NodeCandidatesView>,
+	candidateId: string,
+	offset: number,
+): Promise<{ readonly content: string; readonly shifted: boolean } | null> {
+	const targetOffset =
+		Number.isFinite(offset) && offset >= 0 ? Math.floor(offset) : 0;
+	const single = await fetchCandidates(candidateId, {
+		offset: targetOffset,
+		limit: 1,
+		includeContent: true,
+	});
+	const direct = single.candidates.find((item) => item.id === candidateId);
+	if (direct?.content !== undefined) {
+		return { content: direct.content, shifted: false };
+	}
+	const SCAN_PAGE_SIZE = 50;
+	for (
+		let scanOffset = 0;
+		scanOffset < single.total;
+		scanOffset += SCAN_PAGE_SIZE
+	) {
+		const page = await fetchCandidates(candidateId, {
+			offset: scanOffset,
+			limit: SCAN_PAGE_SIZE,
+			includeContent: false,
+		});
+		if (page.candidates.length === 0) break;
+		const idx = page.candidates.findIndex((item) => item.id === candidateId);
+		if (idx !== -1) {
+			const exact = await fetchCandidates(candidateId, {
+				offset: scanOffset + idx,
+				limit: 1,
+				includeContent: true,
+			});
+			const matched = exact.candidates.find((item) => item.id === candidateId);
+			return matched?.content !== undefined
+				? { content: matched.content, shifted: true }
+				: null;
+		}
+	}
+	return null;
+}
+
+export interface FloorSwipeControlProps {
+	readonly nodeId: string;
+	readonly storyId: string;
+	readonly candidateCount: number;
+	readonly candidateIndex: number;
+	readonly siblingIds?: readonly string[];
+	readonly busy?: boolean;
+	readonly onSelectCandidate: (targetNodeId: string) => Promise<void> | void;
+	readonly onCreateCandidate: (
+		nodeId: string,
+		text: string,
+	) => Promise<boolean>;
+	readonly onEditCandidate?: (nodeId: string, text: string) => Promise<boolean>;
+}
+
+/**
+ * 同楼候选切换与冷候选分页对比控件：
+ * - 多候选楼层显示 `‹ k / N ›` 快速切换
+ * - 20+ 冷候选弹窗按页（10 条）懒加载摘要，展开全文时才请求单条完整正文
+ * - 提供「新增候选」与「整楼编辑」入口
+ */
+export function FloorSwipeControl({
+	nodeId,
+	candidateCount,
+	candidateIndex,
+	siblingIds,
+	busy = false,
+	onSelectCandidate,
+	onCreateCandidate,
+	onEditCandidate,
+}: FloorSwipeControlProps) {
+	const toast = useToast();
+	const [stepping, setStepping] = useState(false);
+	const [drawerOpen, setDrawerOpen] = useState(false);
+	const [pageOffset, setPageOffset] = useState(0);
+	const [pageView, setPageView] = useState<NodeCandidatesView | null>(null);
+	const [loadingPage, setLoadingPage] = useState(false);
+	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const [loadedContents, setLoadedContents] = useState<
+		ReadonlyMap<string, string>
+	>(() => new Map());
+	const [loadingContentId, setLoadingContentId] = useState<string | null>(null);
+	const [composerMode, setComposerMode] = useState<"swipe" | "edit" | null>(
+		null,
+	);
+	const [draft, setDraft] = useState("");
+	const [saving, setSaving] = useState(false);
+
+	const loadPage = useCallback(
+		async (offset: number) => {
+			setLoadingPage(true);
+			try {
+				const view = await api.getNodeCandidates(nodeId, {
+					offset,
+					limit: PAGE_SIZE,
+					includeContent: false,
+				});
+				setPageView(view);
+				setPageOffset(view.offset);
+			} catch (error) {
+				toast(errorText(error));
+			} finally {
+				setLoadingPage(false);
+			}
+		},
+		[nodeId, toast],
+	);
+
+	useEffect(() => {
+		if (!drawerOpen) return;
+		const initialOffset =
+			candidateIndex > PAGE_SIZE
+				? Math.floor((candidateIndex - 1) / PAGE_SIZE) * PAGE_SIZE
+				: 0;
+		void loadPage(initialOffset);
+	}, [drawerOpen, candidateIndex, loadPage]);
+
+	useEffect(() => {
+		if (!drawerOpen && composerMode === null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			if (composerMode !== null && !saving) setComposerMode(null);
+			else if (drawerOpen) setDrawerOpen(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [drawerOpen, composerMode, saving]);
+
+	const stepTo = async (targetOneBased: number) => {
+		if (
+			busy ||
+			stepping ||
+			targetOneBased < 1 ||
+			targetOneBased > candidateCount
+		) {
+			return;
+		}
+		const targetIndex = targetOneBased - 1;
+		const knownId =
+			siblingIds !== undefined && siblingIds.length === candidateCount
+				? siblingIds[targetIndex]
+				: undefined;
+		if (knownId !== undefined) {
+			await onSelectCandidate(knownId);
+			return;
+		}
+		setStepping(true);
+		try {
+			const page = await api.getNodeCandidates(nodeId, {
+				offset: targetIndex,
+				limit: 1,
+				includeContent: false,
+			});
+			const target = page.candidates[0];
+			if (target !== undefined) {
+				await onSelectCandidate(target.id);
+			}
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setStepping(false);
+		}
+	};
+
+	const toggleFullContent = async (
+		candidate: FloorCandidate,
+		offset: number,
+	) => {
+		const id = candidate.id;
+		if (expandedIds.has(id)) {
+			setExpandedIds((prev) => {
+				const next = new Set(prev);
+				next.delete(id);
+				return next;
+			});
+			return;
+		}
+		if (!loadedContents.has(id)) {
+			setLoadingContentId(id);
+			try {
+				const loaded = await fetchCandidateFullContent(
+					(targetId, opts) => api.getNodeCandidates(targetId, opts),
+					id,
+					offset,
+				);
+				if (loaded === null) {
+					toast("未能加载该候选的完整正文");
+					return;
+				}
+				setLoadedContents((prev) => new Map(prev).set(id, loaded.content));
+				if (loaded.shifted) {
+					void loadPage(pageOffset);
+				}
+			} catch (error) {
+				toast(errorText(error));
+				return;
+			} finally {
+				setLoadingContentId((cur) => (cur === id ? null : cur));
+			}
+		}
+		setExpandedIds((prev) => new Set(prev).add(id));
+	};
+
+	const submitDraft = async () => {
+		const trimmed = draft.trim();
+		if (trimmed === "" || composerMode === null) return;
+		setSaving(true);
+		try {
+			const ok =
+				composerMode === "edit" && onEditCandidate !== undefined
+					? await onEditCandidate(nodeId, draft)
+					: await onCreateCandidate(nodeId, draft);
+			if (ok) {
+				setComposerMode(null);
+				setDraft("");
+				if (drawerOpen) {
+					void loadPage(pageOffset);
+				}
+			}
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	const total = pageView?.total ?? candidateCount;
+	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+	const currentPage = Math.floor(pageOffset / PAGE_SIZE) + 1;
+
+	return (
+		<>
+			{candidateCount > 1 ? (
+				<span className="swipe-nav" aria-label="同楼候选切换">
+					<button
+						type="button"
+						aria-label="上一个候选"
+						disabled={busy || stepping || candidateIndex <= 1}
+						onClick={() => void stepTo(candidateIndex - 1)}
+					>
+						‹
+					</button>
+					<button
+						type="button"
+						className="swipe-count"
+						aria-label={`查看全部 ${candidateCount} 个候选`}
+						disabled={busy}
+						onClick={() => setDrawerOpen(true)}
+					>
+						{candidateIndex} / {candidateCount}
+					</button>
+					<button
+						type="button"
+						aria-label="下一个候选"
+						disabled={busy || stepping || candidateIndex >= candidateCount}
+						onClick={() => void stepTo(candidateIndex + 1)}
+					>
+						›
+					</button>
+				</span>
+			) : null}
+			<button
+				type="button"
+				disabled={busy}
+				onClick={() => {
+					setComposerMode((prev) => (prev === "swipe" ? null : "swipe"));
+					setDraft("");
+				}}
+			>
+				新增候选
+			</button>
+			{onEditCandidate === undefined ? null : (
+				<button
+					type="button"
+					disabled={busy}
+					onClick={() => {
+						setComposerMode((prev) => (prev === "edit" ? null : "edit"));
+						setDraft("");
+					}}
+				>
+					整楼编辑
+				</button>
+			)}
+			{composerMode !== null ? (
+				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
+				<div
+					className="scrim"
+					onClick={(event) => {
+						if (event.target === event.currentTarget && !saving) {
+							setComposerMode(null);
+						}
+					}}
+				>
+					<dialog
+						open
+						className="dialog candidate-dialog"
+						aria-label={composerMode === "edit" ? "整楼编辑" : "新增候选"}
+					>
+						<form
+							onSubmit={(event) => {
+								event.preventDefault();
+								void submitDraft();
+							}}
+						>
+							<header className="candidate-head">
+								<h2>{composerMode === "edit" ? "整楼编辑" : "新增候选"}</h2>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={saving}
+									onClick={() => setComposerMode(null)}
+								>
+									取消
+								</button>
+							</header>
+							<p className="muted">
+								{composerMode === "edit"
+									? "保留原楼层不变，写一版替换后的兄弟楼层并切换过去。"
+									: "在同一位置写一版新的候选内容，原版本保留在候选列表中。"}
+							</p>
+							<textarea
+								className="v4in candidate-textarea"
+								rows={6}
+								aria-label={
+									composerMode === "edit" ? "编辑后的楼层正文" : "新候选正文"
+								}
+								placeholder="输入候选正文…"
+								value={draft}
+								disabled={saving}
+								onChange={(event) => setDraft(event.target.value)}
+							/>
+							<footer className="candidate-foot">
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={saving}
+									onClick={() => setComposerMode(null)}
+								>
+									取消
+								</button>
+								<button
+									type="submit"
+									className="btn gold sm"
+									disabled={saving || draft.trim() === ""}
+								>
+									{saving
+										? "保存中…"
+										: composerMode === "edit"
+											? "保存编辑版本"
+											: "保存为新候选"}
+								</button>
+							</footer>
+						</form>
+					</dialog>
+				</div>
+			) : null}
+			{drawerOpen ? (
+				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
+				<div
+					className="scrim"
+					onClick={(event) => {
+						if (event.target === event.currentTarget) setDrawerOpen(false);
+					}}
+				>
+					<dialog
+						open
+						className="dialog candidate-dialog"
+						aria-label="同楼候选列表"
+					>
+						<header className="candidate-head">
+							<h2>同楼候选 · 共 {total} 项</h2>
+							<div className="candidate-head-acts">
+								<button
+									type="button"
+									className="btn sm"
+									disabled={busy}
+									onClick={() => {
+										setDrawerOpen(false);
+										setComposerMode("swipe");
+										setDraft("");
+									}}
+								>
+									新增候选
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setDrawerOpen(false)}
+								>
+									关闭
+								</button>
+							</div>
+						</header>
+						{loadingPage && pageView === null ? (
+							<p className="muted">正在加载候选列表…</p>
+						) : (
+							<ul className="candidate-list">
+								{(pageView?.candidates ?? []).map((candidate, index) => {
+									const targetOffset = (pageView?.offset ?? pageOffset) + index;
+									const ordinal = targetOffset + 1;
+									const expanded = expandedIds.has(candidate.id);
+									const body = loadedContents.get(candidate.id);
+									return (
+										<li
+											key={candidate.id}
+											className={
+												candidate.isHead
+													? "candidate-item head"
+													: "candidate-item"
+											}
+										>
+											<div className="candidate-item-top">
+												<strong>候选 #{ordinal}</strong>
+												{candidate.isHead ? (
+													<span className="pill gold">当前</span>
+												) : null}
+												{candidate.hasChildren ? (
+													<span className="pill teal">
+														含后续 {candidate.childCount} 条
+													</span>
+												) : null}
+											</div>
+											<p className="candidate-body">
+												{expanded && body !== undefined
+													? body
+													: candidate.preview || "（空）"}
+											</p>
+											<div className="candidate-item-acts">
+												<button
+													type="button"
+													className="btn ghost sm"
+													disabled={loadingContentId === candidate.id}
+													onClick={() =>
+														void toggleFullContent(candidate, targetOffset)
+													}
+												>
+													{loadingContentId === candidate.id
+														? "读取中…"
+														: expanded
+															? "收起全文"
+															: "展开全文"}
+												</button>
+												{candidate.isHead ? null : (
+													<button
+														type="button"
+														className="btn sm"
+														disabled={busy}
+														onClick={() => {
+															setDrawerOpen(false);
+															void onSelectCandidate(candidate.id);
+														}}
+													>
+														切换到此候选
+													</button>
+												)}
+												{candidate.hasChildren &&
+												candidate.latestLeafId !== candidate.id ? (
+													<button
+														type="button"
+														className="btn ghost sm"
+														disabled={busy}
+														onClick={() => {
+															setDrawerOpen(false);
+															void onSelectCandidate(candidate.latestLeafId);
+														}}
+													>
+														切到分支末端
+													</button>
+												) : null}
+											</div>
+										</li>
+									);
+								})}
+							</ul>
+						)}
+						{totalPages > 1 ? (
+							<footer className="candidate-pager">
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={loadingPage || pageOffset <= 0}
+									onClick={() =>
+										void loadPage(Math.max(0, pageOffset - PAGE_SIZE))
+									}
+								>
+									上一页
+								</button>
+								<span className="muted">
+									第 {currentPage} / {totalPages} 页
+								</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={loadingPage || pageOffset + PAGE_SIZE >= total}
+									onClick={() => void loadPage(pageOffset + PAGE_SIZE)}
+								>
+									下一页
+								</button>
+							</footer>
+						) : null}
+					</dialog>
+				</div>
+			) : null}
+		</>
+	);
+}

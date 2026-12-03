@@ -3,15 +3,14 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-03（p0a-kernel/07，收官 P0-a）：落地双水位块状滚动预热（含 `ancestor_path_hash` 校验）、Anthropic/Gemini 三级缓存断点（BP1/BP2/BP3）、双口径缓存指标与纯 JS 哈希：
-  - 新增 `hashDeterministicHex`、`computeAncestorPathHash`、`computePrefixZones`、`comparePrefixStability` 与 `resolveCacheBreakpoints`（`domain/compiled-turn.ts`、`domain/llm.ts`、`domain/trace.ts`），移除 `blocks/prompt-view-cache.ts` 的 `node:crypto` 导入，彻底消除 Vite 浏览器外部化告警。
-  - 新增 `memory/rolling-archive.ts` 与 `rolling-archive-state.ts`（窄接口 `RollingArchiveStore`、`story_kv` + `store.uow.run` + `store/revisions.ts` `context.rolling_revision` 原子失效）：70%–75% `H_max` 后台任务 `rolling_archive`（`tier: "gap"`, `regular`, 优先级 69）预热 `pending_chapter_archive` 且零冷前缀变动；85%–90% 在 `summary`/`history` 槽位与 `turn-cache.ts` 同步幂等对账，编辑/swipe/切分支 100% 拒绝脏转正；95% 硬顶仅写 `"truncated"` 截断不插摘要并丢弃过期在途摘要；重算旧档案按 `version + 1` / `supersedesId` 追加。同步抽离 `chat/summary-provider.ts` 与 `chat/turn-cache.ts`，所有 >1,000 行巨型文件均未增长。
-  - 新增 `llm/breakpoints.ts` 与 `"anthropic-messages"` 支持（`channels.ts`、`pi-channel.ts`、`routes-channels.ts`、`channels-form.ts`、`ChannelWizard.tsx`）：隔离易变 `hotSuffix` 避免被 `pi-ai` `collapseSystemMessages` 提升进 `system` / `systemInstruction`，Anthropic 挂载 BP1/BP2/BP3（`<= 4` 断点）并清除尾部自动 `cache_control`，Gemini 保持冷前缀隔离并支持可选 `cachedContent`，OpenAI 兼容渠道保持零侵入；修复 `pi-channel.ts` `promptTokens = input + cacheRead + cacheWrite`。
-  - 打通双口径缓存指标（`prefixStabilityRate` + `cachedTokensRate`）至 `TurnTraceCache`、`explainNode`、`protocol` (`FloorCost`)、`routes-next.ts`、`director-view.ts` 与 `Inspector.tsx`；同步 `scripts/gate-baseline.json`；`pnpm check`、`server`/`web` 构建、`budget.mjs`（JS 175.3/200 KB）与相关 E2E 全绿。
+- 2026-12-03（`p0b-loops/01`）：接通 Web `swipeNode` 同楼候选切换（冷候选按需懒加载）、分支树导航与路由 `React.lazy` 拆包：
+  - **Protocol & Core**：`StoryPathNode` 新增可选 `candidateCount` / `candidateIndex`，导出 `FloorCandidate` 与 `NodeCandidatesView`；`NodesPort` / `SqliteNodesPort` 新增 G6 合规只读查询 `countSiblingsForNodes`、`listNodeCandidates`（`includeContent` 延迟拉取冷候选正文）与轻量 `getTree` 摘要查询，`story-store.ts` 无净增长。
+  - **Server**：新增 `GET /api/nodes/:id/candidates?offset=0&limit=10&includeContent=0`（上限 50），`toPathNodes` 回填候选计数/索引，完善分支与回合 CAS（`expectedHeadId` / `expectedRevision`）及 409 冲突返回。
+  - **Web**：新建 `FloorSwipeControl.tsx`（`‹ k / N ›`、20+ 冷候选分页与按需预览、`swipeNode` 新建候选）、`BranchTreeDrawer.tsx`（`React.lazy` 懒加载拓扑可视化、当前路径/头节点高亮与中段非叶节点切回）与 `FloorProse.tsx`；`Play.tsx` 透传 CAS 并在 `409` 提示刷新；`App.tsx` / `Shell.tsx` 拆包次级路由与重抽屉（首屏 JS 95.7 KB gzip）。
 
 ## 下一步
-1. 待本批次审核（`ARCH_AUDIT` / `FEATURE_AUDIT` / `UI_UX_AUDIT`）并提交 `p0a-kernel/07` 后，按 `docs/synthesis/02_architecture_v2_spec.md` §4 进入 `P0-b`（`p0b-loops`：建立 `.scratch/p0b-loops/` 规格与 ≤6 张粗粒度工单）。
+1. 执行 `.scratch/p0b-loops/issues/02-unified-context-trace-reinject.md`（`p0b-loops/02`：统一 `/trace` 与 `dropped` 为单一「本轮上下文全文」视图并支持一键再注入）。
 
 ## 眼下要注意
-- 根目录未跟踪的 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 严禁提交；每次 `git add` 显式列出文件路径，不用 `git add -A`。
-- `packages/web/src/chat/channels-form.ts` 等前端代码不得 value-import `@dramaticer/core` 根桶（只用 `import type` 或浏览器安全子径），否则 Vite 会把 Node 端核心包打进首屏包并击穿 200 KB 预算。
+- 根目录未跟踪的 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 严禁提交；每次 `git add` 显式列出文件路径或 `git add -u` 加显式新文件，切勿 `git add -A`。
+- 前端代码不得 value-import `@dramaticer/core` 根桶（只用 `import type` 或浏览器安全子径），避免击穿首屏 200 KB gzip 预算。

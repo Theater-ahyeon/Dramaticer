@@ -1111,4 +1111,176 @@ describe("POST /api/stories/:id/turns", () => {
 		await new FrameStream(await postTurn(running.origin, "第四句。")).readAll();
 		expect(clientBuilds()).toBe(3);
 	});
+
+	it("regenerate 携带过期 CAS 在开流前返回 409 CAS_CONFLICT，不调用模型也不写楼层", async () => {
+		const { running, client } = await startTurnServer([
+			{ text: "初版回复" },
+			{ text: "不应该生成的回复" },
+		]);
+		const firstFrames = await new FrameStream(
+			await postTurn(running.origin, "开始。"),
+		).readAll();
+		const first = frameData(firstFrames, "turn.completed");
+		const headState = running.store.getHeadState("s1");
+		const beforeCount = running.store.listStoryNodes("s1").length;
+
+		const response = await fetch(
+			`${running.origin}/api/nodes/${first.node.id}/regenerate`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					expectedHeadId: "stale-head",
+					expectedRevision: headState.headRevision,
+				}),
+			},
+		);
+		expect(response.status).toBe(409);
+		const body = (await response.json()) as {
+			error: {
+				code: string;
+				details?: {
+					code?: string;
+					actualHeadId?: string | null;
+					actualRevision?: number;
+				};
+			};
+		};
+		expect(body.error.code).toBe("conflict");
+		expect(body.error.details).toMatchObject({
+			code: "CAS_CONFLICT",
+			actualHeadId: first.node.id,
+			actualRevision: headState.headRevision,
+		});
+		expect(client.requests).toHaveLength(1);
+		expect(running.store.listStoryNodes("s1")).toHaveLength(beforeCount);
+	});
+
+	it("regenerate 流式生成中途被 setHead 切分支时提交原子拦截，发 turn.error conflict 且不覆盖新分支", async () => {
+		const regenGate = Promise.withResolvers<void>();
+		let streamCount = 0;
+		const secondStarted = Promise.withResolvers<void>();
+		const { running } = await startTurnServer(
+			[
+				{ text: "分支一初版" },
+				{ text: "中途失效的重写", wait: regenGate.promise },
+			],
+			() => {
+				streamCount += 1;
+				if (streamCount === 2) secondStarted.resolve();
+			},
+		);
+		const firstFrames = await new FrameStream(
+			await postTurn(running.origin, "开始。"),
+		).readAll();
+		const first = frameData(firstFrames, "turn.completed");
+		const otherBranch = running.store.appendNode({
+			id: "other-branch-leaf",
+			storyId: "s1",
+			parentId: first.userNode.id,
+			role: "assistant",
+			raw: "分支二已有候选",
+			moveHead: false,
+		});
+		const cas = running.store.getHeadState("s1");
+		expect(cas.headNodeId).toBe(first.node.id);
+		const beforeCount = running.store.listStoryNodes("s1").length;
+
+		const regenPromise = fetch(
+			`${running.origin}/api/nodes/${first.node.id}/regenerate`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					expectedHeadId: cas.headNodeId,
+					expectedRevision: cas.headRevision,
+				}),
+			},
+		);
+		await secondStarted.promise;
+		const stream = new FrameStream(await regenPromise);
+		await stream.readUntil((frame) => frame.event === "turn.started");
+
+		const switchRes = await fetch(`${running.origin}/api/stories/s1/head`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ nodeId: otherBranch.id }),
+		});
+		expect(switchRes.status).toBe(200);
+		expect(running.store.getHeadState("s1").headNodeId).toBe(otherBranch.id);
+
+		regenGate.resolve();
+		const frames = await stream.readAll();
+		expect(eventNames(frames)).toContain("turn.error");
+		expect(eventNames(frames)).not.toContain("turn.completed");
+		const turnError = frameData(frames, "turn.error");
+		expect(turnError.code).toBe("conflict");
+		expect(turnError.details).toMatchObject({
+			code: "CAS_CONFLICT",
+			actualHeadId: otherBranch.id,
+		});
+		expect(running.store.getHeadState("s1").headNodeId).toBe(otherBranch.id);
+		expect(running.store.listStoryNodes("s1")).toHaveLength(beforeCount);
+	});
+
+	it("turns 流式生成中途被 setHead 切分支时提交原子拦截，深回合运行标 failed 且不覆盖新分支", async () => {
+		const turnGate = Promise.withResolvers<void>();
+		let streamCount = 0;
+		const secondStarted = Promise.withResolvers<void>();
+		const { running } = await startTurnServer(
+			[
+				{ text: "初版回复" },
+				{ text: "切走后不该落库的深回合回复", wait: turnGate.promise },
+			],
+			() => {
+				streamCount += 1;
+				if (streamCount === 2) secondStarted.resolve();
+			},
+		);
+		const firstFrames = await new FrameStream(
+			await postTurn(running.origin, "开始。"),
+		).readAll();
+		const first = frameData(firstFrames, "turn.completed");
+		const cas = running.store.getHeadState("s1");
+
+		const turnPromise = fetch(`${running.origin}/api/stories/s1/turns`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				text: "玩家新消息",
+				mode: "deep",
+				expectedHeadId: cas.headNodeId,
+				expectedRevision: cas.headRevision,
+			}),
+		});
+		await secondStarted.promise;
+		const stream = new FrameStream(await turnPromise);
+		const startedFrames = await stream.readUntil(
+			(frame) => frame.event === "turn.started",
+		);
+		const runId = frameData(startedFrames, "turn.started").runId;
+		expect(runId).not.toBeNull();
+		const countAfterUser = running.store.listStoryNodes("s1").length;
+
+		const switchRes = await fetch(`${running.origin}/api/stories/s1/head`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ nodeId: first.node.id }),
+		});
+		expect(switchRes.status).toBe(200);
+
+		turnGate.resolve();
+		const frames = await stream.readAll();
+		expect(eventNames(frames)).toContain("turn.error");
+		expect(eventNames(frames)).not.toContain("turn.completed");
+		const turnError = frameData(frames, "turn.error");
+		expect(turnError.code).toBe("conflict");
+		expect(turnError.details).toMatchObject({
+			code: "CAS_CONFLICT",
+			actualHeadId: first.node.id,
+		});
+		expect(running.store.getHeadState("s1").headNodeId).toBe(first.node.id);
+		expect(running.store.listStoryNodes("s1")).toHaveLength(countAfterUser);
+		expect(running.store.getTurnRun(runId as string)?.status).toBe("failed");
+	});
 });

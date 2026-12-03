@@ -8,6 +8,7 @@ import {
 import { saveContextPack } from "../context/pack.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
+import type { HeadCasGuard } from "../domain/cas.js";
 import type {
 	CompiledCacheMeta,
 	TransportRewriter,
@@ -18,6 +19,7 @@ import {
 	applyIllustrateCalls,
 	resolveIllustrateTool,
 } from "../images/tool.js";
+import type { JsonObject } from "../json.js";
 import { type LlmToolTransport, assertToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
@@ -37,7 +39,6 @@ import {
 } from "../plugins/turn-hooks.js";
 import {
 	type RerollReason,
-	applyRerollReasonWill,
 	assertRerollReason,
 } from "../preferences/reroll.js";
 import type { TurnRunEventInput, TurnRunFinalStatus } from "../run-log.js";
@@ -104,6 +105,7 @@ import {
 } from "./profile.js";
 import { detectContextLayout } from "./template.js";
 import {
+	appendAssistantNodeWithSwipe,
 	buildTurnCacheTrace,
 	describeTurnRunError,
 	emptyLlmUsage,
@@ -187,13 +189,13 @@ export interface GenerateAssistantTurnOptions
 	 * 写成一条长期有效的纠正，并作为本次重写的即时指示。
 	 */
 	readonly rerollReason?: RerollReason | null;
+	/** 可选头指针 CAS 护栏；在写助手楼层提交时原子校验。 */
+	readonly cas?: HeadCasGuard;
 }
 
 export interface RegenerateAssistantTurnOptions
-	extends Omit<ChatTurnOptions, "userText"> {
+	extends Omit<GenerateAssistantTurnOptions, "userNodeId" | "swipeFromNodeId"> {
 	readonly assistantNodeId: string;
-	/** 玩家给出的重 roll 原因；不填表示没有说明。 */
-	readonly rerollReason?: RerollReason | null;
 }
 
 export interface ChatTurnResult {
@@ -370,7 +372,6 @@ export async function runChatTurn(
 		options.turnMode,
 		options.maxReadRounds,
 	);
-	const providers = options.providers;
 	const head = options.store.getHead(options.storyId);
 
 	const userNode = options.store.appendNode({
@@ -381,7 +382,6 @@ export async function runChatTurn(
 	});
 	return generateAssistantTurn({
 		...options,
-		providers,
 		// 推进档位给规划准备用，生成过程不再按它重建槽位。
 		directorPush: options.directorPush ?? null,
 		userNodeId: userNode.id,
@@ -467,9 +467,9 @@ export async function generateAssistantTurn(
 				: { featureOverrides: options.featureOverrides }),
 			directorPush: options.directorPush ?? null,
 		}));
-	const slotHooks = assembled.hooks ?? [];
+	const turnHooks = assembled.hooks ?? [];
 	// 跳过的提供者按缺失处理，缺了槽位的包不能被后续回合复用。
-	const slotsSkipped = slotHooks.some((hook) => hook.outcome === "timeout");
+	const slotsSkipped = turnHooks.some((hook) => hook.outcome === "timeout");
 	if (cached === null && !slotsSkipped) {
 		saveContextPack(options.store, {
 			storyId: options.storyId,
@@ -478,7 +478,6 @@ export async function generateAssistantTurn(
 			assembled,
 		});
 	}
-	const turnHooks = [...slotHooks];
 
 	const startedAt = now();
 	const functionCall =
@@ -487,23 +486,19 @@ export async function generateAssistantTurn(
 	const illustrateTool = writesLedger
 		? resolveIllustrateTool(options.store, options.illustrate)
 		: null;
+	const featureValues = writesLedger
+		? readStoryFeatureState(
+				options.store,
+				options.storyId,
+				options.featureOverrides ?? undefined,
+			).values
+		: null;
 	const exposeReadTools =
 		resolved.mode === "deep"
 			? writesLedger
-			: writesLedger &&
-				(functionCall || transport === "text") &&
-				readStoryFeatureState(
-					options.store,
-					options.storyId,
-					options.featureOverrides ?? undefined,
-				).values.tools === true;
+			: (functionCall || transport === "text") && featureValues?.tools === true;
 	const declaredRuleCount =
-		writesLedger &&
-		readStoryFeatureState(
-			options.store,
-			options.storyId,
-			options.featureOverrides ?? undefined,
-		).values.rules === true
+		featureValues?.rules === true
 			? options.store.listStoryRules(options.storyId).length
 			: 0;
 	const readTools = exposeReadTools
@@ -736,18 +731,13 @@ export async function generateAssistantTurn(
 			});
 		}
 	} catch (error) {
-		if (runId !== null) {
-			options.store.appendTurnRunEvent({
-				runId,
-				kind: "error",
-				payload: { message: describeTurnRunError(error) },
-			});
-			options.store.finishTurnRun({
-				runId,
-				status: error instanceof TurnAbortedError ? "aborted" : "failed",
-			});
-			guidance?.close();
-		}
+		failDeepTurnRun(
+			options.store,
+			runId,
+			guidance,
+			error instanceof TurnAbortedError ? "aborted" : "failed",
+			{ message: describeTurnRunError(error) },
+		);
 		if (resolved.mode === "deep") throw error;
 		if (
 			error instanceof TurnAbortedError &&
@@ -765,7 +755,6 @@ export async function generateAssistantTurn(
 				mode: resolved,
 				profile,
 				transport,
-				runId: null,
 			});
 		}
 		throw error;
@@ -780,13 +769,10 @@ export async function generateAssistantTurn(
 	if (completion.text === null) {
 		const message = describeMissingCommit(turn.stopReason);
 		const failedRunId = runId as string;
-		options.store.appendTurnRunEvent({
-			runId: failedRunId,
-			kind: "error",
-			payload: { message, reason: turn.stopReason },
+		failDeepTurnRun(options.store, failedRunId, guidance, "failed", {
+			message,
+			reason: turn.stopReason,
 		});
-		options.store.finishTurnRun({ runId: failedRunId, status: "failed" });
-		guidance?.close();
 		throw new DeepTurnWithoutCommitError(message, failedRunId, turn.stopReason);
 	}
 	const finalText = completion.text;
@@ -805,150 +791,155 @@ export async function generateAssistantTurn(
 					: collectStructuredOutputFromText(finalText),
 				turn.proposedStateUpdates,
 			);
-	return await options.store.runInTransaction(() => {
-		const node = options.store.appendNode({
-			storyId: options.storyId,
-			parentId: userNode.id,
-			role: "assistant",
-			raw: finalText,
-			reasoningNative: result.native,
-		});
-		recordRegeneratedSwipe(options, node);
-		recordRerollReasonWill(options, node, userNode, writesLedger);
-		if (notes !== null && notes.pending.length > 0) {
-			options.store.saveDirectorNotes({
-				storyId: options.storyId,
-				nodeId: node.id,
-				diffs: notes.pending,
-			});
-		}
-		const savedDiffs = writesLedger
-			? options.store.appendStateDiffs(
-					toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates),
-				)
-			: [];
-		const plotNotes = writesLedger
-			? options.store.insertPlotNotes(
-					structured.notes.map((note) => ({
-						storyId: options.storyId,
-						sourceNodeId: node.id,
-						text: note.text,
-					})),
-				)
-			: [];
-		const imageResult = writesLedger
-			? applyIllustrateCalls({
-					store: options.store,
+	try {
+		return await options.store.runInTransaction(() => {
+			const node = appendAssistantNodeWithSwipe(
+				options,
+				userNode,
+				finalText,
+				writesLedger,
+				result.native,
+			);
+			if (notes !== null && notes.pending.length > 0) {
+				options.store.saveDirectorNotes({
 					storyId: options.storyId,
 					nodeId: node.id,
-					calls: turn.toolCalls,
-					options: options.illustrate,
-				})
-			: { accepted: 0, rejected: [], calls: [] };
-		guidance?.close();
-		const runTrace = finishRunWithTrace(
-			options.store,
-			runId,
-			"completed",
-			node.id,
-		);
-		const trace: TurnTrace = {
-			storyId: options.storyId,
-			nodeId: node.id,
-			parentNodeId: userNode.id,
-			templateId: options.template.id,
-			turnMode: resolved.mode,
-			...(planTrace === null ? {} : { plan: planTrace }),
-			profile,
-			rerollReason,
-			createdAt: node.createdAt,
-			context: contextTrace,
-			layout: detectContextLayout(options.template),
-			segmentOrder: contextTrace.entries.map((entry) => entry.segmentId),
-			llm: {
-				role: "writer",
-				model: result.model,
-				channel: result.channel,
-				stopReason: result.stopReason,
-				finishReason: result.finishReason,
-				truncations,
-				usage: turn.usage,
-				attempts: turn.attempts,
-				rounds: turn.modelRounds,
-				cached: turn.cached,
-			},
-			cache: buildTurnCacheTrace(
-				options.store,
-				userNode,
-				turn.usage,
-				compiled.cache,
-			),
-			tools: {
-				transport,
-				rounds: turn.rounds,
-				maxRounds: resolved.maxReadRounds,
-				capped: turn.capped,
-				calls: [
-					...turn.calls
-						.filter((call) => call.name !== "illustrate")
-						.map((call) => ({
-							name: call.name,
-							ok: call.ok,
-							error: call.error,
-							permission: call.permission,
+					diffs: notes.pending,
+				});
+			}
+			const savedDiffs = writesLedger
+				? options.store.appendStateDiffs(
+						toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates),
+					)
+				: [];
+			const plotNotes = writesLedger
+				? options.store.insertPlotNotes(
+						structured.notes.map((note) => ({
+							storyId: options.storyId,
+							sourceNodeId: node.id,
+							text: note.text,
 						})),
-					...imageResult.calls.map((call) => ({
-						...call,
-						permission: "side_effect" as const,
+					)
+				: [];
+			const imageResult = writesLedger
+				? applyIllustrateCalls({
+						store: options.store,
+						storyId: options.storyId,
+						nodeId: node.id,
+						calls: turn.toolCalls,
+						options: options.illustrate,
+					})
+				: { accepted: 0, rejected: [], calls: [] };
+			guidance?.close();
+			const runTrace = finishRunWithTrace(
+				options.store,
+				runId,
+				"completed",
+				node.id,
+			);
+			const trace: TurnTrace = {
+				storyId: options.storyId,
+				nodeId: node.id,
+				parentNodeId: userNode.id,
+				templateId: options.template.id,
+				turnMode: resolved.mode,
+				...(planTrace === null ? {} : { plan: planTrace }),
+				profile,
+				rerollReason,
+				createdAt: node.createdAt,
+				context: contextTrace,
+				layout: detectContextLayout(options.template),
+				segmentOrder: contextTrace.entries.map((entry) => entry.segmentId),
+				llm: {
+					role: "writer",
+					model: result.model,
+					channel: result.channel,
+					stopReason: result.stopReason,
+					finishReason: result.finishReason,
+					truncations,
+					usage: turn.usage,
+					attempts: turn.attempts,
+					rounds: turn.modelRounds,
+					cached: turn.cached,
+				},
+				cache: buildTurnCacheTrace(
+					options.store,
+					userNode,
+					turn.usage,
+					compiled.cache,
+				),
+				tools: {
+					transport,
+					rounds: turn.rounds,
+					maxRounds: resolved.maxReadRounds,
+					capped: turn.capped,
+					calls: [
+						...turn.calls
+							.filter((call) => call.name !== "illustrate")
+							.map((call) => ({
+								name: call.name,
+								ok: call.ok,
+								error: call.error,
+								permission: call.permission,
+							})),
+						...imageResult.calls.map((call) => ({
+							...call,
+							permission: "side_effect" as const,
+						})),
+					],
+					rejected: turn.rejected.map((rejection) => ({
+						name: rejection.name,
+						reason: rejection.reason,
 					})),
-				],
-				rejected: turn.rejected.map((rejection) => ({
-					name: rejection.name,
-					reason: rejection.reason,
-				})),
-			},
-			images: {
-				accepted: imageResult.accepted,
-				rejected: imageResult.rejected,
-			},
-			structured: {
-				mode: structured.mode,
-				acceptedStateUpdates: structured.stateUpdates.length,
-				acceptedNotes: structured.notes.length,
-				issues: structured.issues,
-			},
-			timing: {
-				firstTokenMs: turn.firstTokenMs,
-				durationMs: completedAt - startedAt,
-			},
-			deep:
-				deepTurn === null
-					? null
-					: {
-							maxToolCalls: deepTurn.maxToolCalls,
-							maxDurationMs: deepTurn.maxDurationMs,
-							toolCallCount: deepTurn.toolCallCount,
-							durationMs: deepTurn.durationMs,
-							stopReason: deepTurn.stopReason,
-							commit: draft?.commitMethod ?? "none",
-							drift: completion.drift,
-							contextOmitted: deepTurn.contextOmitted ?? undefined,
-						},
-			run: runTrace,
-			...(turnHooks.length === 0 ? {} : { hooks: turnHooks }),
-		};
-		options.store.saveTurnTrace(trace);
-		return {
-			userNode,
-			node,
-			stateDiffs: savedDiffs,
-			plotNotes,
-			structured,
-			blocks,
-			reasoning: result.reasoning,
-			trace,
-		};
-	});
+				},
+				images: {
+					accepted: imageResult.accepted,
+					rejected: imageResult.rejected,
+				},
+				structured: {
+					mode: structured.mode,
+					acceptedStateUpdates: structured.stateUpdates.length,
+					acceptedNotes: structured.notes.length,
+					issues: structured.issues,
+				},
+				timing: {
+					firstTokenMs: turn.firstTokenMs,
+					durationMs: completedAt - startedAt,
+				},
+				deep:
+					deepTurn === null
+						? null
+						: {
+								maxToolCalls: deepTurn.maxToolCalls,
+								maxDurationMs: deepTurn.maxDurationMs,
+								toolCallCount: deepTurn.toolCallCount,
+								durationMs: deepTurn.durationMs,
+								stopReason: deepTurn.stopReason,
+								commit: draft?.commitMethod ?? "none",
+								drift: completion.drift,
+								contextOmitted: deepTurn.contextOmitted ?? undefined,
+							},
+				run: runTrace,
+				...(turnHooks.length === 0 ? {} : { hooks: turnHooks }),
+			};
+			options.store.saveTurnTrace(trace);
+			return {
+				userNode,
+				node,
+				stateDiffs: savedDiffs,
+				plotNotes,
+				structured,
+				blocks,
+				reasoning: result.reasoning,
+				trace,
+			};
+		});
+	} catch (error) {
+		failDeepTurnRun(options.store, runId, guidance, "failed", {
+			message: describeTurnRunError(error),
+		});
+		throw error;
+	}
 }
 
 /**
@@ -982,53 +973,6 @@ export async function regenerateAssistantTurn(
 		...options,
 		userNodeId: assistantNode.parentId,
 		swipeFromNodeId: assistantNode.id,
-	});
-}
-
-/**
- * 重新生成写出新楼层时补一条 swipe 偏好；与楼层写入同一事务，
- * 中止后保存了部分正文的楼层同样记录。普通生成不传来源，只写楼层。
- */
-function recordRegeneratedSwipe(
-	options: GenerateAssistantTurnOptions,
-	node: TimelineNode,
-): void {
-	const abandonedNodeId = options.swipeFromNodeId;
-	if (abandonedNodeId === undefined || abandonedNodeId === null) return;
-	const reason =
-		options.rerollReason === undefined || options.rerollReason === null
-			? null
-			: assertRerollReason(options.rerollReason);
-	options.store.recordPreference({
-		storyId: options.storyId,
-		nodeId: node.id,
-		kind: "swipe",
-		payload: {
-			abandonedNodeId,
-			acceptedNodeId: node.id,
-			...(reason === null ? {} : { reason }),
-		},
-		createdAt: node.createdAt,
-	});
-}
-
-/** 重 roll 的原因写成长期有效的纠正；没有原因或本档不写台账时不写。 */
-function recordRerollReasonWill(
-	options: GenerateAssistantTurnOptions,
-	node: TimelineNode,
-	userNode: TimelineNode,
-	writesLedger: boolean,
-): void {
-	if (!writesLedger) return;
-	const reason = options.rerollReason;
-	if (reason === undefined || reason === null) return;
-	applyRerollReasonWill({
-		store: options.store,
-		storyId: options.storyId,
-		nodeId: node.id,
-		sourceNodeId: userNode.id,
-		reason,
-		createdAt: node.createdAt,
 	});
 }
 
@@ -1082,26 +1026,17 @@ async function persistAbortedTurn(input: {
 	readonly mode: ResolvedTurnMode;
 	readonly profile: ChatProfile;
 	readonly transport: LlmToolTransport;
-	/** 深回合的运行 id；快回合为 null。 */
-	readonly runId: string | null;
 }): Promise<ChatTurnResult> {
 	const { options, userNode, contextTrace, error } = input;
 	const completedAt = input.now();
 	return await options.store.runInTransaction(() => {
-		const node = options.store.appendNode({
-			storyId: options.storyId,
-			parentId: userNode.id,
-			role: "assistant",
-			raw: error.partialText,
-		});
-		recordRegeneratedSwipe(options, node);
-		recordRerollReasonWill(options, node, userNode, input.profile === "native");
-		const runTrace = finishRunWithTrace(
-			options.store,
-			input.runId,
-			"aborted",
-			node.id,
+		const node = appendAssistantNodeWithSwipe(
+			options,
+			userNode,
+			error.partialText,
+			input.profile === "native",
 		);
+		const durationMs = completedAt - input.startedAt;
 		const trace: TurnTrace = {
 			storyId: options.storyId,
 			nodeId: node.id,
@@ -1113,7 +1048,7 @@ async function persistAbortedTurn(input: {
 			createdAt: node.createdAt,
 			context: contextTrace,
 			layout: detectContextLayout(options.template),
-			segmentOrder: contextTrace.entries.map((entry) => entry.segmentId),
+			segmentOrder: contextTrace.entries.map((e) => e.segmentId),
 			llm: {
 				role: "writer",
 				model: options.model ?? "unknown",
@@ -1146,10 +1081,7 @@ async function persistAbortedTurn(input: {
 				acceptedNotes: 0,
 				issues: [],
 			},
-			timing: {
-				firstTokenMs: error.firstTokenMs,
-				durationMs: completedAt - input.startedAt,
-			},
+			timing: { firstTokenMs: error.firstTokenMs, durationMs },
 			deep:
 				input.mode.deep === null
 					? null
@@ -1157,12 +1089,12 @@ async function persistAbortedTurn(input: {
 							maxToolCalls: input.mode.deep.maxToolCalls,
 							maxDurationMs: input.mode.deep.maxDurationMs,
 							toolCallCount: error.toolCallCount,
-							durationMs: completedAt - input.startedAt,
+							durationMs,
 							stopReason: "aborted",
 							commit: "none",
 							drift: null,
 						},
-			run: runTrace,
+			run: null,
 			...(input.hooks.length === 0 ? {} : { hooks: input.hooks }),
 		};
 		options.store.saveTurnTrace(trace);
@@ -1171,17 +1103,26 @@ async function persistAbortedTurn(input: {
 			node,
 			stateDiffs: [],
 			plotNotes: [],
-			structured: {
-				mode: options.structuredOutput,
-				stateUpdates: [],
-				notes: [],
-				issues: [],
-			},
+			structured: emptyStructuredCollection(options.structuredOutput),
 			blocks: parseBlocks(error.partialText),
 			reasoning: error.partialReasoning,
 			trace,
 		};
 	});
+}
+
+/** 深回合出错或未提交时在事务外收尾运行状态并关闭指引句柄。 */
+function failDeepTurnRun(
+	store: StoryStore,
+	runId: string | null,
+	guidance: TurnGuidanceController | null,
+	status: TurnRunFinalStatus,
+	payload: JsonObject,
+): void {
+	if (runId === null) return;
+	store.appendTurnRunEvent({ runId, kind: "error", payload });
+	store.finishTurnRun({ runId, status });
+	guidance?.close();
 }
 
 /** 结束运行并把最终状态与事件条数写进 Trace；快回合没有运行行。 */

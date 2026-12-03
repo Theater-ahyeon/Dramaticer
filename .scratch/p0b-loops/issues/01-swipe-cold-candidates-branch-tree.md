@@ -21,15 +21,15 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `protocol` 扩展 `StoryPathNode`（`candidateCount`/`candidateIndex`）并导出 `FloorCandidate` / `NodeCandidatesView`
-- [ ] `NodesPort`/`SqliteNodesPort` 落地 G6 合法命名的 `countSiblingsForNodes`、`listNodeCandidates` 与轻量树摘要查询，且 `story-store.ts`（1009 行）无净增长
-- [ ] `GET /api/nodes/:id/candidates` 与 `StoryPath` 候选元数据上线，20+ 同楼候选单页只返回分页切片、冷候选正文按需懒加载
-- [ ] `FloorSwipeControl` 接通 `swipeNode`（新建候选）与 `setHead`（同楼切换 + CAS `expectedHeadId`/`expectedRevision`），`409` 冲突友好刷新
-- [ ] 懒加载 `BranchTreeDrawer` 支持从任意分叉点与中段非叶节点切换并恢复
-- [ ] 一级界面无 `"token"` 或英文内部 schema 键；`App.tsx`/`Shell.tsx` 完成 `React.lazy` 拆包，Web 体积预算通过且现有 `branches.spec.ts` 通过
-- [ ] 补齐单元测试（20+ 候选分页与树中段切换）与 `pnpm check` 全绿
+- [x] `protocol` 扩展 `StoryPathNode`（`candidateCount`/`candidateIndex`）并导出 `FloorCandidate` / `NodeCandidatesView`
+- [x] `NodesPort`/`SqliteNodesPort` 落地 G6 合法命名的 `countSiblingsForNodes`、`listNodeCandidates` 与轻量树摘要查询，且 `story-store.ts`（1009 行）无净增长
+- [x] `GET /api/nodes/:id/candidates` 与 `StoryPath` 候选元数据上线，20+ 同楼候选单页只返回分页切片、冷候选正文按需懒加载
+- [x] `FloorSwipeControl` 接通 `swipeNode`（新建候选）与 `setHead`（同楼切换 + CAS `expectedHeadId`/`expectedRevision`），`409` 冲突友好刷新
+- [x] 懒加载 `BranchTreeDrawer` 支持从任意分叉点与中段非叶节点切换并恢复
+- [x] 一级界面无 `"token"` 或英文内部 schema 键；`App.tsx`/`Shell.tsx` 完成 `React.lazy` 拆包，Web 体积预算通过且现有 `branches.spec.ts` 通过
+- [x] 补齐单元测试（20+ 候选分页与树中段切换）与 `pnpm check` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -41,3 +41,4 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.1、§3(G3/G6/G7)、§4(`P0-b`)
 
 ## Comments
+- 完成：2026-12-03 实现 `NodesPort`/`SqliteNodesPort` G6 只读候选分页与轻量树摘要、`GET /api/nodes/:id/candidates`、`StoryPathNode` 候选元数据、`FloorSwipeControl`、`BranchTreeDrawer`、`Play.tsx` CAS 透传与 `React.lazy` 拆包（首屏 JS 降至 95.7 KB gzip），`pnpm check`、核心/服务端/前端单测与 `branches.spec.ts` 全绿。

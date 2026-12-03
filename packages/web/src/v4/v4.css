@@ -4691,6 +4691,182 @@ div:hover > .flr-acts,
 	background: var(--field);
 	padding: 4px 8px;
 }
+
+/* ---- 同楼候选切换与分支树导航（p0b-loops/01） ---- */
+.flr-acts[data-candidates] {
+	opacity: 1;
+}
+.swipe-nav {
+	display: inline-flex;
+	align-items: center;
+	gap: 2px;
+	margin-right: 4px;
+	padding: 1px 4px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-pill);
+	background: var(--raise);
+}
+.swipe-nav button {
+	padding: 2px 6px;
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	color: var(--ink);
+}
+.swipe-nav .swipe-count {
+	min-width: 38px;
+	text-align: center;
+}
+.candidate-dialog {
+	position: static;
+	margin: 0;
+	width: min(640px, 100%);
+	max-height: 78vh;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 18px 20px;
+	background: var(--sheet);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	box-shadow: var(--lift);
+}
+.candidate-dialog > form {
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+}
+.candidate-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+}
+.candidate-head h2 {
+	margin: 0;
+	font: 600 var(--t-md) var(--f-ui);
+}
+.candidate-head-acts,
+.candidate-foot,
+.candidate-pager,
+.candidate-item-acts,
+.candidate-item-top {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.candidate-foot,
+.candidate-pager {
+	justify-content: flex-end;
+}
+.candidate-pager {
+	justify-content: space-between;
+}
+.candidate-textarea {
+	width: 100%;
+	padding: 10px 12px;
+	font: 15px / 1.7 var(--f-prose);
+	resize: vertical;
+}
+.candidate-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+.candidate-item {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding: 10px 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+}
+.candidate-item.head {
+	border-color: var(--gold);
+	background: var(--gold-wash);
+}
+.candidate-body {
+	margin: 0;
+	font: 14px / 1.75 var(--f-prose);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.branchtree {
+	width: min(460px, 100vw);
+}
+.branchtree-meta,
+.branchtree-filter {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 10px;
+}
+.branchtree-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.branchtree-item {
+	position: relative;
+	padding-left: calc(var(--branch-depth, 0) * 14px);
+}
+.branchtree-item.forked::before {
+	content: "";
+	position: absolute;
+	left: calc(max(var(--branch-depth, 1) - 1, 0) * 14px + 5px);
+	top: 10px;
+	bottom: 10px;
+	width: 2px;
+	border-radius: 2px;
+	background: var(--line-strong);
+}
+.branchtree-node {
+	width: 100%;
+	text-align: left;
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+	color: var(--ink);
+	transition: border-color var(--dur), background var(--dur);
+}
+.branchtree-node:hover:not(:disabled) {
+	border-color: var(--line-strong);
+	background: var(--field);
+}
+.branchtree-item.active .branchtree-node {
+	border-color: var(--gold);
+}
+.branchtree-item.head .branchtree-node {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+.branchtree-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	font-size: 12.5px;
+}
+.branchtree-preview {
+	font: 13px / 1.5 var(--f-prose);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
 @media (max-width: 760px) {
 	.wiki {
 		grid-template-columns: minmax(0, 1fr);

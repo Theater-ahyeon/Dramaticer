@@ -60,6 +60,7 @@ import { handleNextStoryRoute } from "./routes-next.js";
 import {
 	handleCreateProposal,
 	handleNodeActions,
+	handleNodeCandidates,
 	handleNodeChoice,
 	handleNodeCompressions,
 	handleNodeDirector,
@@ -664,6 +665,10 @@ export async function handleApiRequest(
 			case "retry":
 				requireMethod(method, ["POST"]);
 				await handleRetry(req, res, options, nodeId);
+				return;
+			case "candidates":
+				requireMethod(method, ["GET"]);
+				handleNodeCandidates(res, options, url, nodeId);
 				return;
 			case "trace":
 				requireMethod(method, ["GET"]);

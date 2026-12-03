@@ -1,4 +1,6 @@
 import {
+	Suspense,
+	lazy,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -7,14 +9,25 @@ import {
 } from "react";
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import {
-	AssistantDrawer,
-	type AssistantSummary,
-	EMPTY_ASSISTANT_SUMMARY,
-} from "../assistant/AssistantDrawer";
+import type { AssistantSummary } from "../assistant/AssistantDrawer";
 import { Mark } from "./Backdrop";
-import { Inspector } from "./Inspector";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
+
+const AssistantDrawer = lazy(() =>
+	import("../assistant/AssistantDrawer").then((m) => ({
+		default: m.AssistantDrawer,
+	})),
+);
+const Inspector = lazy(() =>
+	import("./Inspector").then((m) => ({ default: m.Inspector })),
+);
+
+const EMPTY_ASSISTANT_SUMMARY: AssistantSummary = {
+	running: false,
+	failed: false,
+	pendingActions: 0,
+	conversationId: null,
+};
 import {
 	type Theme,
 	nextTheme,
@@ -456,18 +469,22 @@ export function Shell() {
 					) : null}
 					<main className="main">
 						<div className="inner" key={location.pathname}>
-							<Outlet />
+							<Suspense fallback={null}>
+								<Outlet />
+							</Suspense>
 						</div>
 					</main>
 				</div>
 				{storyId === null ? null : (
-					<AssistantDrawer
-						key={storyId}
-						storyId={storyId}
-						open={assistantOpen}
-						onClose={closeAssistant}
-						onSummaryChange={setAssistantSummary}
-					/>
+					<Suspense fallback={null}>
+						<AssistantDrawer
+							key={storyId}
+							storyId={storyId}
+							open={assistantOpen}
+							onClose={closeAssistant}
+							onSummaryChange={setAssistantSummary}
+						/>
+					</Suspense>
 				)}
 				{storyId !== null &&
 				!assistantOpen &&
@@ -501,11 +518,13 @@ export function Shell() {
 					</button>
 				) : null}
 				{inspectorOpen ? (
-					<Inspector
-						key={location.pathname}
-						storyId={params.storyId ?? null}
-						onClose={closeInspector}
-					/>
+					<Suspense fallback={null}>
+						<Inspector
+							key={location.pathname}
+							storyId={params.storyId ?? null}
+							onClose={closeInspector}
+						/>
+					</Suspense>
 				) : null}
 				{palette ? (
 					// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理

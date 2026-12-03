@@ -38,6 +38,54 @@ export type NodeIndexCallback = (node: {
 	readonly raw: string;
 }) => void;
 
+/** 同父节点下某个节点的候选计数与序号（1-based）。 */
+export interface NodeSiblingMeta {
+	readonly count: number;
+	readonly index: number;
+}
+
+/** 分页查询同楼候选节点的只读选项（不包含任何修改或删改语义）。 */
+export interface ListNodeCandidatesOptions {
+	readonly offset?: number;
+	readonly limit?: number;
+	readonly includeContent?: boolean;
+}
+
+/** 轻量候选条目（按需懒加载正文）。 */
+export interface NodeCandidateEntry {
+	readonly id: string;
+	readonly parentId: string | null;
+	readonly role: TimelineRole;
+	readonly createdAt: string;
+	readonly preview: string;
+	readonly content?: string;
+	readonly hasChildren: boolean;
+	readonly childCount: number;
+	readonly latestLeafId: string;
+	readonly isHead: boolean;
+}
+
+/** 分页候选查询结果。 */
+export interface NodeCandidatesPage {
+	readonly nodeId: string;
+	readonly parentId: string | null;
+	readonly storyId: string;
+	readonly total: number;
+	readonly offset: number;
+	readonly limit: number;
+	readonly candidates: readonly NodeCandidateEntry[];
+}
+
+/** 楼层树摘要节点：仅读取截取后的预览片段，不把全树完整正文装入内存。 */
+export interface StoryNodeSummary {
+	readonly id: string;
+	readonly storyId: string;
+	readonly parentId: string | null;
+	readonly role: TimelineRole;
+	readonly preview: string;
+	readonly createdAt: string;
+}
+
 /**
  * `nodes` 核心表的最小窄仓储端口（I4：严禁暴露更新 raw 或删除节点的方法）。
  */
@@ -45,6 +93,15 @@ export interface NodesPort {
 	appendNode(input: AppendNodeInput): TimelineNode;
 	getNode(id: string): TimelineNode | null;
 	listStoryNodes(storyId: string): TimelineNode[];
+	listStoryNodeSummaries(storyId: string): StoryNodeSummary[];
+	countSiblingsForNodes(
+		storyId: string,
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, NodeSiblingMeta>;
+	listNodeCandidates(
+		nodeId: string,
+		options?: ListNodeCandidatesOptions,
+	): NodeCandidatesPage;
 	getPathToNode(nodeId: string): TimelineNode[];
 	getHead(storyId: string): TimelineNode | null;
 	getHeadState(storyId: string): StoryHeadState;

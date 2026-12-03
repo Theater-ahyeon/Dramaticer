@@ -403,3 +403,98 @@ describe("G6 / I17: 插件热路径超时熔断并写入 Trace", () => {
 		await kernel.dispose();
 	});
 });
+
+describe("G6 只读候选分页、兄弟计数与轻量树摘要", () => {
+	it("25 个同楼冷候选分页按需加载，默认不返回完整正文且含子孙与最深叶节点信息", () => {
+		const store = StoryStore.open(createTempDbPath());
+		store.createStory({ id: "s1", title: "冷候选分页" });
+		const user = store.appendNode({
+			id: "u1",
+			storyId: "s1",
+			parentId: null,
+			role: "user",
+			raw: "推开铁门。",
+		});
+		const candidateIds: string[] = [];
+		for (let i = 1; i <= 25; i += 1) {
+			const c = store.appendNode({
+				id: `c-${i}`,
+				storyId: "s1",
+				parentId: user.id,
+				role: "assistant",
+				raw: `第 ${i} 版候选正文：${"风雪夜归人".repeat(25)}`,
+				moveHead: i === 25,
+			});
+			candidateIds.push(c.id);
+		}
+		// 给第 2 个候选接上两层后续楼层
+		const c2Child = store.appendNode({
+			id: "c2-child",
+			storyId: "s1",
+			parentId: "c-2",
+			role: "user",
+			raw: "追上去。",
+			moveHead: false,
+		});
+		const c2Leaf = store.appendNode({
+			id: "c2-leaf",
+			storyId: "s1",
+			parentId: c2Child.id,
+			role: "assistant",
+			raw: "巷口已空。",
+			moveHead: false,
+		});
+
+		const siblings = store.countSiblingsForNodes("s1", [
+			user.id,
+			"c-1",
+			"c-25",
+			c2Leaf.id,
+		]);
+		expect(siblings.get(user.id)).toEqual({ count: 1, index: 1 });
+		expect(siblings.get("c-1")).toEqual({ count: 25, index: 1 });
+		expect(siblings.get("c-25")).toEqual({ count: 25, index: 25 });
+		expect(siblings.get(c2Leaf.id)).toEqual({ count: 1, index: 1 });
+
+		const page1 = store.listNodeCandidates("c-1", { offset: 0, limit: 10 });
+		expect(page1.total).toBe(25);
+		expect(page1.offset).toBe(0);
+		expect(page1.limit).toBe(10);
+		expect(page1.candidates).toHaveLength(10);
+		expect(page1.candidates.every((c) => c.content === undefined)).toBe(true);
+		expect(page1.candidates[0]?.preview.length).toBeLessThanOrEqual(80);
+		expect(page1.candidates[1]?.hasChildren).toBe(true);
+		expect(page1.candidates[1]?.childCount).toBe(1);
+		expect(page1.candidates[1]?.latestLeafId).toBe(c2Leaf.id);
+
+		const page3 = store.listNodeCandidates("c-1", { offset: 20, limit: 10 });
+		expect(page3.candidates).toHaveLength(5);
+		expect(page3.candidates[4]?.id).toBe("c-25");
+		expect(page3.candidates[4]?.isHead).toBe(true);
+
+		const singleFull = store.listNodeCandidates("c-2", {
+			offset: 1,
+			limit: 1,
+			includeContent: true,
+		});
+		expect(singleFull.candidates).toHaveLength(1);
+		expect(singleFull.candidates[0]?.id).toBe("c-2");
+		expect(singleFull.candidates[0]?.content).toContain("第 2 版候选正文");
+
+		const nonFinite = store.listNodeCandidates("c-1", {
+			offset: Number.NaN,
+			limit: Number.POSITIVE_INFINITY,
+		});
+		expect(nonFinite.offset).toBe(0);
+		expect(nonFinite.limit).toBe(10);
+		expect(nonFinite.candidates).toHaveLength(10);
+
+		const summaries = store.listStoryNodeSummaries("s1");
+		expect(summaries).toHaveLength(28);
+		expect(summaries[0]?.preview).toBe("推开铁门。");
+		expect(
+			summaries.every((s) => s.preview.length <= 80 && !("raw" in s)),
+		).toBe(true);
+		store.close();
+	});
+});

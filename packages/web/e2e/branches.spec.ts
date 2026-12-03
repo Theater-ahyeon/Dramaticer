@@ -1,5 +1,8 @@
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "@playwright/test";
 import {
+	DB_PATH,
 	createImportedStory,
 	expectNoHorizontalOverflow,
 	latestAssistantNodeId,
@@ -49,5 +52,178 @@ test("编辑与改写新建分支，旧楼层保留，故事页的分支下拉�
 	await branch.selectOption(originalValue ?? "");
 	await expect(page.locator("#script")).toContainText("门外的雨下了一整夜");
 	await expect(page.locator("#script")).not.toContainText("编辑出来的新分支");
+	await expectNoHorizontalOverflow(page);
+});
+
+test("25 个同楼冷候选分页懒加载、展开第 #22/#15/#2 候选用自己全文、切页与新增候选", async ({
+	page,
+}) => {
+	const storyId = await createImportedStory(page, "冷候选分页端到端");
+	const first = await latestAssistantNodeId(page, storyId);
+	for (let i = 2; i <= 25; i += 1) {
+		const res = await page.request.post(`/api/nodes/${first}/swipe`, {
+			data: {
+				text: `候选内容-${i}：${"甲".repeat(180)}【完整正文尾标-${i}】`,
+			},
+		});
+		expect(res.ok()).toBeTruthy();
+	}
+
+	await page.goto(`/stories/${storyId}/play`);
+	const swipeNav = page.locator(".swipe-nav").first();
+	const allBtn = swipeNav.getByRole("button", { name: "查看全部 25 个候选" });
+	await expect(allBtn).toContainText("25 / 25");
+
+	await swipeNav.getByRole("button", { name: "上一个候选" }).click();
+	await expect(allBtn).toContainText("24 / 25");
+	await expect(page.locator("#script")).toContainText("候选内容-24：");
+
+	await swipeNav.getByRole("button", { name: "下一个候选" }).click();
+	await expect(allBtn).toContainText("25 / 25");
+
+	await allBtn.click();
+	const dialog = page.getByRole("dialog", { name: "同楼候选列表" });
+	await expect(dialog).toBeVisible();
+	await expect(dialog.locator("h2")).toContainText("同楼候选 · 共 25 项");
+	await expect(dialog.locator(".candidate-pager")).toContainText("第 3 / 3 页");
+	await expect(dialog.locator(".candidate-item")).toHaveCount(5);
+
+	const item22 = dialog
+		.locator(".candidate-item")
+		.filter({ hasText: "候选 #22" });
+	await expect(item22.locator(".candidate-body")).toContainText(
+		"候选内容-22：",
+	);
+	await expect(item22.locator(".candidate-body")).not.toContainText(
+		"【完整正文尾标-22】",
+	);
+	await item22.getByRole("button", { name: "展开全文" }).click();
+	await expect(item22.locator(".candidate-body")).toContainText(
+		"【完整正文尾标-22】",
+	);
+	await expect(item22.locator(".candidate-body")).not.toContainText(
+		"门外的雨下了一整夜",
+	);
+	await expect(item22.getByRole("button", { name: "收起全文" })).toBeVisible();
+
+	await dialog.getByRole("button", { name: "上一页" }).click();
+	await expect(dialog.locator(".candidate-pager")).toContainText("第 2 / 3 页");
+	await expect(dialog.locator(".candidate-item")).toHaveCount(10);
+
+	const item15 = dialog
+		.locator(".candidate-item")
+		.filter({ hasText: "候选 #15" });
+	await item15.getByRole("button", { name: "展开全文" }).click();
+	await expect(item15.locator(".candidate-body")).toContainText(
+		"【完整正文尾标-15】",
+	);
+	await expect(item15.locator(".candidate-body")).not.toContainText(
+		"门外的雨下了一整夜",
+	);
+
+	await dialog.getByRole("button", { name: "上一页" }).click();
+	await expect(dialog.locator(".candidate-pager")).toContainText("第 1 / 3 页");
+	const item2 = dialog
+		.locator(".candidate-item")
+		.filter({ hasText: "候选 #2" });
+	await item2.getByRole("button", { name: "展开全文" }).click();
+	await expect(item2.locator(".candidate-body")).toContainText(
+		"【完整正文尾标-2】",
+	);
+	await expect(item2.locator(".candidate-body")).not.toContainText(
+		"门外的雨下了一整夜",
+	);
+
+	await dialog.getByRole("button", { name: "下一页" }).click();
+	await expect(dialog.locator(".candidate-pager")).toContainText("第 2 / 3 页");
+	await item15.getByRole("button", { name: "切换到此候选" }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.locator("#script")).toContainText("【完整正文尾标-15】");
+	await expect(
+		page.getByRole("button", { name: "查看全部 25 个候选" }),
+	).toContainText("15 / 25");
+
+	await page.getByRole("button", { name: "新增候选" }).first().click();
+	const createDialog = page.getByRole("dialog", { name: "新增候选" });
+	await expect(createDialog).toBeVisible();
+	await createDialog.getByLabel("新候选正文").fill("界面新增的第26个候选");
+	await createDialog.getByRole("button", { name: "保存为新候选" }).click();
+	await expect(createDialog).toHaveCount(0);
+	await expect(page.locator("#script")).toContainText("界面新增的第26个候选");
+	await expect(
+		page.getByRole("button", { name: "查看全部 26 个候选" }),
+	).toContainText("26 / 26");
+	await expectNoHorizontalOverflow(page);
+});
+
+test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从分支树恢复到分支末端", async ({
+	page,
+}) => {
+	const storyId = await createImportedStory(page, "分支树中段切换端到端");
+	const r1 = await latestAssistantNodeId(page, storyId);
+
+	const db = new DatabaseSync(DB_PATH, { timeout: 5_000 });
+	try {
+		const u1 = `n-${randomUUID()}`;
+		const a1 = `n-${randomUUID()}`;
+		const u2 = `n-${randomUUID()}`;
+		const a1b = `n-${randomUUID()}`;
+		const a2 = `n-${randomUUID()}`;
+		const insert = db.prepare(
+			"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+		);
+		const base = Date.now() + 1_000;
+		const ts = (offsetMs: number) => new Date(base + offsetMs).toISOString();
+		insert.run(u1, storyId, r1, "user", "推门进屋", ts(1));
+		insert.run(a1, storyId, u1, "assistant", "中段节点标记", ts(2));
+		insert.run(u2, storyId, a1, "user", "继续往里走", ts(3));
+		insert.run(a1b, storyId, u2, "assistant", "分支一末端标记", ts(4));
+		insert.run(a2, storyId, u1, "assistant", "分支二末端标记", ts(5));
+		db.prepare(
+			"UPDATE stories SET head_node_id = ?, head_revision = head_revision + 5 WHERE id = ?",
+		).run(a1b, storyId);
+	} finally {
+		db.close();
+	}
+
+	await page.goto(`/stories/${storyId}/play`);
+	await page.getByRole("button", { name: "打开分支树" }).click();
+	const drawer = page.getByRole("dialog", { name: "分支树" });
+	await expect(drawer).toBeVisible();
+	await expect(drawer.locator(".branchtree-list")).toBeVisible();
+	await expect(drawer.locator(".branchtree-meta")).toContainText("2 条分支");
+
+	await drawer.getByRole("button", { name: "分叉与端点" }).click();
+	await expect(
+		drawer.getByRole("button", { name: "分叉与端点" }),
+	).toHaveAttribute("aria-pressed", "true");
+	await drawer.getByRole("button", { name: "全部楼层" }).click();
+
+	await drawer.locator(".branchtree-node", { hasText: "中段节点标记" }).click();
+	await expect(drawer.locator(".branchtree-meta")).toContainText(
+		"当前停在中段",
+	);
+	await expect(
+		drawer.locator('.branchtree-node[aria-current="location"]'),
+	).toContainText("当前 · 中段");
+	await expect(page.locator("#script")).toContainText("中段节点标记");
+	await expect(page.locator("#script")).not.toContainText("分支一末端标记");
+	await expect(page.getByRole("combobox", { name: "分支" })).toHaveValue("");
+
+	await drawer
+		.locator(".branchtree-node", { hasText: "分支一末端标记" })
+		.click();
+	await expect(drawer.locator(".branchtree-meta")).not.toContainText(
+		"当前停在中段",
+	);
+	await expect(
+		drawer.locator('.branchtree-node[aria-current="location"]'),
+	).toContainText("当前位置");
+	await drawer.getByRole("button", { name: "关闭" }).click();
+	await expect(drawer).toHaveCount(0);
+	await expect(page.locator("#script")).toContainText("分支一末端标记");
+	await expect(page.getByRole("combobox", { name: "分支" })).not.toHaveValue(
+		"",
+	);
 	await expectNoHorizontalOverflow(page);
 });
