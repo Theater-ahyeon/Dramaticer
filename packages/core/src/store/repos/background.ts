@@ -23,6 +23,8 @@ interface BackgroundJobRow {
 	readonly finished_at: string | null;
 	readonly llm_calls?: number;
 	readonly llm_tokens?: number;
+	readonly anchor_node_id?: string | null;
+	readonly story_revision?: number | null;
 }
 
 export interface EnqueueBackgroundJobsInput {
@@ -63,7 +65,8 @@ function isBackgroundJobStatus(value: unknown): value is BackgroundJobStatus {
 		value === "running" ||
 		value === "done" ||
 		value === "failed" ||
-		value === "discarded"
+		value === "discarded" ||
+		value === "stale"
 	);
 }
 
@@ -90,6 +93,8 @@ function rowToBackgroundJob(row: BackgroundJobRow): BackgroundJob {
 		finishedAt: row.finished_at,
 		llmCalls: row.llm_calls ?? 0,
 		llmTokens: row.llm_tokens ?? 0,
+		anchorNodeId: row.anchor_node_id ?? null,
+		storyRevision: row.story_revision ?? null,
 	};
 }
 
@@ -181,28 +186,33 @@ export class BackgroundRepo extends StoreRepo {
 						.map((row) => row.id),
 				)
 			: new Set<string>();
+		const headState = this.store.ports.nodes.getHeadState(input.storyId);
 		const insert = this.db.prepare(
 			`INSERT INTO background_jobs
-				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at)
-			VALUES (?, ?, ?, 'pending', 0, NULL, ?, NULL, NULL)
+				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
+			VALUES (?, ?, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)
 			ON CONFLICT (node_id, kind) DO UPDATE SET
 				status = 'pending',
 				last_error = NULL,
 				started_at = NULL,
-				finished_at = NULL
-			WHERE background_jobs.status = 'discarded'
+				finished_at = NULL,
+				anchor_node_id = excluded.anchor_node_id,
+				story_revision = excluded.story_revision
+			WHERE background_jobs.status IN ('discarded', 'stale')
 			RETURNING id`,
 		);
 		const insertStoryJob = this.db.prepare(
 			`INSERT INTO background_jobs
-				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at)
-			VALUES (?, NULL, ?, 'pending', 0, NULL, ?, NULL, NULL)
+				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
+			VALUES (?, NULL, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)
 			ON CONFLICT (story_id, kind) WHERE node_id IS NULL DO UPDATE SET
 				status = 'pending',
 				last_error = NULL,
 				started_at = NULL,
-				finished_at = NULL
-			WHERE background_jobs.status IN ('done', 'failed', 'discarded')
+				finished_at = NULL,
+				anchor_node_id = excluded.anchor_node_id,
+				story_revision = excluded.story_revision
+			WHERE background_jobs.status IN ('done', 'failed', 'discarded', 'stale')
 			RETURNING id`,
 		);
 		const created: BackgroundJob[] = [];
@@ -216,9 +226,14 @@ export class BackgroundRepo extends StoreRepo {
 							? settled.has(nodeId)
 							: confirmed.has(nodeId);
 					if (!eligible) continue;
-					const row = insert.get(input.storyId, nodeId, kind, createdAt) as
-						| { readonly id: number }
-						| undefined;
+					const row = insert.get(
+						input.storyId,
+						nodeId,
+						kind,
+						createdAt,
+						headState.headNodeId,
+						headState.headRevision,
+					) as { readonly id: number } | undefined;
 					if (row === undefined) continue;
 					const job = this.getBackgroundJob(row.id);
 					if (!job) {
@@ -229,9 +244,13 @@ export class BackgroundRepo extends StoreRepo {
 			}
 			for (const kind of kinds) {
 				if (conditionFor(kind) !== "story") continue;
-				const row = insertStoryJob.get(input.storyId, kind, createdAt) as
-					| { readonly id: number }
-					| undefined;
+				const row = insertStoryJob.get(
+					input.storyId,
+					kind,
+					createdAt,
+					headState.headNodeId,
+					headState.headRevision,
+				) as { readonly id: number } | undefined;
 				if (row === undefined) continue;
 				const job = this.getBackgroundJob(row.id);
 				if (!job) {
@@ -271,19 +290,21 @@ export class BackgroundRepo extends StoreRepo {
 		if (kinds.length === 0) return [];
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "后台任务的创建时间");
+		const headState = this.store.ports.nodes.getHeadState(input.storyId);
 		const select = this.db.prepare(
 			`SELECT * FROM background_jobs
 			WHERE story_id = ? AND node_id IS NULL AND kind = ?`,
 		);
 		const insert = this.db.prepare(
 			`INSERT INTO background_jobs
-				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at)
-			VALUES (?, NULL, ?, 'pending', 0, NULL, ?, NULL, NULL)`,
+				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
+			VALUES (?, NULL, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)`,
 		);
 		const reopen = this.db.prepare(
 			`UPDATE background_jobs
-			SET status = 'pending', last_error = NULL, started_at = NULL, finished_at = NULL
-			WHERE id = ? AND status IN ('done', 'failed', 'discarded')`,
+			SET status = 'pending', last_error = NULL, started_at = NULL, finished_at = NULL,
+				anchor_node_id = ?, story_revision = ?
+			WHERE id = ? AND status IN ('done', 'failed', 'discarded', 'stale')`,
 		);
 		const jobs: BackgroundJob[] = [];
 		this.db.transaction(() => {
@@ -292,13 +313,20 @@ export class BackgroundRepo extends StoreRepo {
 					| BackgroundJobRow
 					| undefined;
 				if (existing === undefined) {
-					insert.run(input.storyId, kind, createdAt);
+					insert.run(
+						input.storyId,
+						kind,
+						createdAt,
+						headState.headNodeId,
+						headState.headRevision,
+					);
 				} else if (
 					existing.status === "done" ||
 					existing.status === "failed" ||
-					existing.status === "discarded"
+					existing.status === "discarded" ||
+					existing.status === "stale"
 				) {
-					reopen.run(existing.id);
+					reopen.run(headState.headNodeId, headState.headRevision, existing.id);
 				}
 				const row = select.get(input.storyId, kind) as BackgroundJobRow;
 				jobs.push(rowToBackgroundJob(row));
@@ -350,6 +378,7 @@ export class BackgroundRepo extends StoreRepo {
 			done: 0,
 			failed: 0,
 			discarded: 0,
+			stale: 0,
 		};
 		for (const row of rows) {
 			if (!isBackgroundJobStatus(row.status)) {
@@ -357,12 +386,14 @@ export class BackgroundRepo extends StoreRepo {
 			}
 			counts[row.status] = row.count;
 		}
+		const stale = counts.stale ?? 0;
 		return {
 			pending: counts.pending ?? 0,
 			running: counts.running ?? 0,
 			done: counts.done ?? 0,
 			failed: counts.failed ?? 0,
 			discarded: counts.discarded ?? 0,
+			...(stale > 0 ? { stale } : {}),
 		};
 	}
 
@@ -578,6 +609,30 @@ export class BackgroundRepo extends StoreRepo {
 				WHERE id = ?`,
 			)
 			.run(at, id);
+		return this.#requireBackgroundJob(id);
+	}
+
+	/** 在途或待办后台任务因分支切换/版本过期被自动标为 stale 丢弃。 */
+	markBackgroundJobStale(
+		id: number,
+		reason = "分支或故事版本已变更，任务过期丢弃",
+		finishedAt?: string,
+	): BackgroundJob {
+		const job = this.#requireBackgroundJob(id);
+		if (job.status !== "pending" && job.status !== "running") {
+			throw new Error(
+				`后台任务 ${id} 的状态是 ${job.status}，只有 pending 或 running 可以标为 stale`,
+			);
+		}
+		const at = finishedAt ?? new Date().toISOString();
+		assertNonEmptyString(at, "后台任务的过期时间");
+		this.db
+			.prepare(
+				`UPDATE background_jobs
+				SET status = 'stale', last_error = ?, finished_at = ?
+				WHERE id = ?`,
+			)
+			.run(reason, at, id);
 		return this.#requireBackgroundJob(id);
 	}
 

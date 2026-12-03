@@ -51,6 +51,8 @@ export interface NodeActionResult {
 /** `POST /api/nodes/:id/swipe` 与 `POST /api/nodes/:id/edit` 的请求体。 */
 export interface NodeTextRequest {
 	readonly text: string;
+	readonly expectedHeadId?: string | null;
+	readonly expectedRevision?: number;
 }
 
 /**
@@ -112,6 +114,8 @@ export interface NodeRetryRequest {
 /** `POST /api/stories/:id/head` 的请求体。 */
 export interface SetHeadRequest {
 	readonly nodeId: string;
+	readonly expectedHeadId?: string | null;
+	readonly expectedRevision?: number;
 }
 
 /** `GET /api/nodes/:id/ledger`：该楼层的台账快照、事实与本楼 diff。 */

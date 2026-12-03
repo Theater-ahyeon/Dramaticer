@@ -738,6 +738,83 @@ if (!ts) {
 	} else if (!baselinePath) {
 		warnings.push("no merge-base available; G1/G2/G10 subset ratchets skipped");
 	}
+
+	// G6: I4 database-level immutability + NodesPort signature + SQL normalization scan.
+	const FORBIDDEN_NODES_METHOD_RE = /^(update|delete|remove|replace|mutate)|raw/i;
+	const FORBIDDEN_NODES_SQL = [
+		{ name: "UPDATE nodes", re: /\bUPDATE\s+(?:OR\s+\w+\s+)?nodes\b/i },
+		{ name: "INSERT OR REPLACE INTO nodes", re: /\bINSERT\s+OR\s+REPLACE\s+INTO\s+nodes\b/i },
+		{ name: "REPLACE INTO nodes", re: /\bREPLACE\s+INTO\s+nodes\b/i },
+		{ name: "DELETE FROM nodes", re: /\bDELETE\s+FROM\s+nodes\b/i },
+	];
+	const checkNodesPortMembers = (filePath, text) => {
+		const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const visit = (node) => {
+			if (ts.isInterfaceDeclaration(node) && node.name.text === "NodesPort") {
+				for (const member of node.members) {
+					if ((ts.isMethodSignature(member) || ts.isPropertySignature(member)) && member.name && ts.isIdentifier(member.name)) {
+						if (FORBIDDEN_NODES_METHOD_RE.test(member.name.text)) {
+							fail("G6", `NodesPort declares forbidden raw-mutation/delete member: ${member.name.text} (${rel(filePath)})`);
+						}
+					}
+				}
+			}
+			if (ts.isClassDeclaration(node) && node.name?.text === "SqliteNodesPort") {
+				for (const member of node.members) {
+					if (ts.isMethodDeclaration(member) && member.name && ts.isIdentifier(member.name)) {
+						if (FORBIDDEN_NODES_METHOD_RE.test(member.name.text)) {
+							fail("G6", `SqliteNodesPort declares forbidden raw-mutation/delete method: ${member.name.text} (${rel(filePath)})`);
+						}
+					}
+				}
+			}
+			ts.forEachChild(node, visit);
+		};
+		visit(sf);
+	};
+	for (const portRel of ["domain/ports.ts", "store/ports/nodes-port.ts"]) {
+		const full = join(CORE_SRC, ...portRel.split("/"));
+		if (existsSync(full)) checkNodesPortMembers(full, readFileSync(full, "utf8"));
+	}
+	const pkgSrcFiles = walk(join(root, "packages"), (p) => isSource(p) && /[\\/]src[\\/]/.test(p) && !isTestRel(rel(p)));
+	for (const f of pkgSrcFiles) {
+		const text = readFileSync(f, "utf8");
+		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const checkSqlText = (rawText) => {
+			const norm = rawText.replace(/\s+/g, " ");
+			for (const pat of FORBIDDEN_NODES_SQL) {
+				if (pat.re.test(norm)) {
+					fail("G6", `${rel(f)} contains forbidden SQL "${pat.name}" on immutable nodes table`);
+				}
+			}
+		};
+		const visitSql = (node) => {
+			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
+				checkSqlText(node.text);
+			} else if (ts.isTemplateExpression(node)) {
+				const joined = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(" ");
+				checkSqlText(joined);
+			}
+			ts.forEachChild(node, visitSql);
+		};
+		visitSql(sf);
+	}
+	const mainMigrations = join(CORE_SRC, "store", "migrations.ts");
+	if (existsSync(mainMigrations)) {
+		const storeDir = join(CORE_SRC, "store");
+		const migTexts = readdirSync(storeDir)
+			.filter((n) => /^migrations.*\.ts$/.test(n))
+			.map((n) => readFileSync(join(storeDir, n), "utf8"))
+			.join("\n");
+		if (/CREATE\s+TABLE(?:\s+IF\s+NOT\s+EXISTS)?\s+nodes\b/i.test(migTexts)) {
+			if (!/CREATE\s+TRIGGER(?:\s+IF\s+NOT\s+EXISTS)?\s+nodes_immutable\b[\s\S]*?BEFORE\s+UPDATE\s+ON\s+nodes\b/i.test(migTexts)) {
+				fail("G6", "migrations missing I4 trigger: nodes_immutable (BEFORE UPDATE ON nodes)");
+			}
+			if (!/CREATE\s+TRIGGER(?:\s+IF\s+NOT\s+EXISTS)?\s+nodes_no_delete\b[\s\S]*?BEFORE\s+DELETE\s+ON\s+nodes\b/i.test(migTexts)) {
+				fail("G6", "migrations missing I4 trigger: nodes_no_delete (BEFORE DELETE ON nodes)");
+			}
+		}
+	}
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

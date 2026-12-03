@@ -8,15 +8,16 @@
 
 **Blocked by:** p0a-kernel/02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] SQLite 原生执行 `UPDATE nodes SET raw = ...` 与 `DELETE FROM nodes WHERE id = ...` 均被 `nodes_immutable` / `nodes_no_delete` Trigger 无条件中止并报错
-- [ ] 全迁移链（含合成旧版数据库升级场景）执行完毕后，`sqlite_master` 断言 `nodes_immutable` 与 `nodes_no_delete` 两道 I4 Trigger 均存在
-- [ ] 并发写入携带过期 `expectedHeadId` 或 `expectedRevision` 时，核心端口抛 CAS 冲突、HTTP 路由返回 `409` 且不污染当前分支；在途旧分支后台任务写回被自动标 `stale` 丢弃
-- [ ] `node_metadata`（或一次写入只读列）支持保存与读取 `reasoning_signature` 并在工具往返/续写请求中透传，不改写 `nodes` 也不触发 `nodes_immutable`
-- [ ] G6 门禁接入 `pnpm check` 并通过；相关 server/web E2E 通过（动到 web 发送参数时同步更新 `client.ts`）
+- [x] SQLite 原生执行 `UPDATE nodes SET raw = ...` 与 `DELETE FROM nodes WHERE id = ...` 均被 `nodes_immutable` / `nodes_no_delete` Trigger 无条件中止并报错
+- [x] 全迁移链（含合成旧版数据库升级场景）执行完毕后，`sqlite_master` 断言 `nodes_immutable` 与 `nodes_no_delete` 两道 I4 Trigger 均存在
+- [x] 并发写入携带过期 `expectedHeadId` 或 `expectedRevision` 时，核心端口抛 CAS 冲突、HTTP 路由返回 `409` 且不污染当前分支；在途旧分支后台任务写回被自动标 `stale` 丢弃
+- [x] `node_metadata`（或一次写入只读列）支持保存与读取 `reasoning_signature` 并在工具往返/续写请求中透传，不改写 `nodes` 也不触发 `nodes_immutable`
+- [x] G6 门禁接入 `pnpm check` 并通过；相关 server/web E2E 通过（动到 web 发送参数时同步更新 `client.ts`）
 
 规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.1、§3(G6)
 
 ## Comments
 可与 `p0a-kernel/04`、`p0a-kernel/05` 在独立 Git worktree 并行开发。
+完成：2026-12-03 落地迁移 v87 无条件 `nodes_no_delete` Trigger + `stories.head_revision` + `node_metadata` 独立推理签名持久化与透传 + `NodesPort`/HTTP `409` CAS 乐观锁 + 在途过期后台任务 `stale` 丢弃 + G6 门禁接入；`pnpm check`（2623 unit）与 `branches`/`v4-story` Playwright E2E（8/8）全绿通过。

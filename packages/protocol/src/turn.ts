@@ -21,6 +21,10 @@ export interface TurnRequest {
 	readonly push?: DirectorPush;
 	/** 本轮临时开关：只影响这一轮，叠在功能页的设置上；省略时按功能页。 */
 	readonly features?: FeatureSwitchOverrides;
+	/** 乐观锁期望 head 节点 id（不匹配返回 409）。 */
+	readonly expectedHeadId?: string | null;
+	/** 乐观锁期望 head_revision（不匹配返回 409）。 */
+	readonly expectedRevision?: number;
 }
 
 /**
@@ -29,6 +33,8 @@ export interface TurnRequest {
  */
 export interface NodeRegenerateRequest {
 	readonly reason?: RerollReason;
+	readonly expectedHeadId?: string | null;
+	readonly expectedRevision?: number;
 }
 
 /** SSE 的 event 字段取值；客户端按这些名字分发。 */

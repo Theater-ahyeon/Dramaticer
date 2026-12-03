@@ -37,6 +37,7 @@ import {
 	fieldError,
 	queryInteger,
 	readObjectBody,
+	readOptionalCasGuard,
 	requireNode,
 	requireRawText,
 	requireStory,
@@ -55,12 +56,13 @@ export async function handleNodeText(
 ): Promise<void> {
 	const node = requireNode(options.store, nodeId);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["text"]);
+	assertKnownKeys(body, ["text", "expectedHeadId", "expectedRevision"]);
+	const cas = readOptionalCasGuard(body);
 	const text = requireRawText(body.text, "text");
 	const created =
 		action === "swipe"
-			? options.store.swipeNode(node.id, text)
-			: options.store.editNode(node.id, text);
+			? options.store.swipeNode(node.id, text, cas)
+			: options.store.editNode(node.id, text, cas);
 	const view: NodeActionResult = {
 		node: created,
 		path: buildPath(

@@ -37,6 +37,7 @@ import {
 	assertKnownKeys,
 	fieldError,
 	readObjectBody,
+	readOptionalCasGuard,
 	requireNode,
 	requireRawText,
 	requireStory,
@@ -59,13 +60,22 @@ export async function handleTurns(
 ): Promise<void> {
 	requireStory(options.store, storyId);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["text", "mode", "push", "features"]);
+	assertKnownKeys(body, [
+		"text",
+		"mode",
+		"push",
+		"features",
+		"expectedHeadId",
+		"expectedRevision",
+	]);
+	const cas = readOptionalCasGuard(body);
 	const text = requireText(body.text, "text");
 	rememberWritingMode(options.store, storyId, body.mode);
 	await handleTurnStream(res, storyId, text, options, {
 		directorPush: readOptionalPush(body.push),
 		turnMode: readOptionalMode(body.mode),
 		featureOverrides: readOptionalFeatures(body.features),
+		...(cas === undefined ? {} : { cas }),
 	});
 }
 
@@ -178,8 +188,8 @@ export async function handleRegenerate(
 		throw fieldError("nodeId", `楼层 ${nodeId} 不是助手楼层，不能重新生成`);
 	}
 	const body = await readOptionalJsonBody(req, options.maxJsonBodyBytes);
-	const reason = readOptionalRerollReason(body);
-	await handleRegenerateStream(res, nodeId, options, reason);
+	const parsed = readOptionalRegenerateBody(body);
+	await handleRegenerateStream(res, nodeId, options, parsed.reason, parsed.cas);
 }
 
 /**
@@ -342,16 +352,30 @@ export async function applySceneControl(
 	}
 }
 
-/** 重 roll 的原因可以省略；给了就必须是已知取值。 */
+/** 重 roll 的原因与可选 CAS 字段都可以省略；给了就必须是已知取值。 */
 export function readOptionalRerollReason(body: unknown): RerollReason | null {
-	if (body === null) return null;
+	return readOptionalRegenerateBody(body).reason;
+}
+
+function readOptionalRegenerateBody(body: unknown): {
+	readonly reason: RerollReason | null;
+	readonly cas?: {
+		readonly expectedHeadId?: string | null;
+		readonly expectedRevision?: number;
+	};
+} {
+	if (body === null) return { reason: null };
 	if (!isJsonObject(body)) {
 		throw fieldError("body", "请求体必须是 JSON 对象");
 	}
-	assertKnownKeys(body, ["reason"]);
-	if (body.reason === undefined) return null;
+	assertKnownKeys(body, ["reason", "expectedHeadId", "expectedRevision"]);
+	const cas = readOptionalCasGuard(body);
+	if (body.reason === undefined) return { reason: null, cas };
 	try {
-		return assertRerollReason(body.reason, "重 roll 的 reason");
+		return {
+			reason: assertRerollReason(body.reason, "重 roll 的 reason"),
+			cas,
+		};
 	} catch (error) {
 		throw fieldError(
 			"reason",

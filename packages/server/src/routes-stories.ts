@@ -54,6 +54,7 @@ import {
 	fieldError,
 	queryInteger,
 	readObjectBody,
+	readOptionalCasGuard,
 	requireMethod,
 	requireObject,
 	requireStory,
@@ -402,9 +403,11 @@ export function handleTree(
 		if (children === undefined) childIds.set(node.parentId, [node.id]);
 		else children.push(node.id);
 	}
+	const headState = options.store.getHeadState(storyId);
 	const view: StoryTree = {
 		storyId,
-		headNodeId: options.store.getHead(storyId)?.id ?? null,
+		headNodeId: headState.headNodeId,
+		headRevision: headState.headRevision,
 		roots,
 		nodes: nodes.map(
 			(node): StoryTreeNode => ({
@@ -464,9 +467,11 @@ export function handlePath(
 		pageEnd = index;
 	}
 	const pageStart = Math.max(0, pageEnd - limit);
+	const headState = options.store.getHeadState(storyId);
 	const view: StoryPath = {
 		storyId,
-		headNodeId: options.store.getHead(storyId)?.id ?? null,
+		headNodeId: headState.headNodeId,
+		headRevision: headState.headRevision,
 		nodes: toPathNodes(options.store, anchor.slice(pageStart, pageEnd)),
 		hasMore: pageStart > 0,
 	};
@@ -481,13 +486,14 @@ export async function handleHead(
 ): Promise<void> {
 	requireStory(options.store, storyId);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["nodeId"]);
+	assertKnownKeys(body, ["nodeId", "expectedHeadId", "expectedRevision"]);
+	const cas = readOptionalCasGuard(body);
 	const node = requireStoryNode(
 		options.store,
 		storyId,
 		requireText(body.nodeId, "nodeId"),
 	);
-	options.store.setHead(storyId, node.id);
+	options.store.setHead(storyId, node.id, cas);
 	sendJson(
 		res,
 		200,
@@ -641,9 +647,11 @@ export function buildPath(
 	storyId: string,
 	nodes: readonly TimelineNode[],
 ): StoryPath {
+	const headState = store.getHeadState(storyId);
 	return {
 		storyId,
-		headNodeId: store.getHead(storyId)?.id ?? null,
+		headNodeId: headState.headNodeId,
+		headRevision: headState.headRevision,
 		nodes: toPathNodes(store, nodes),
 		hasMore: false,
 	};
@@ -702,11 +710,12 @@ export function decodePngBase64(data: string): Uint8Array {
 }
 
 export function toStoryView(story: Story, store: StoryStore): StoryView {
-	const head = store.getHead(story.id);
+	const headState = store.getHeadState(story.id);
 	return {
 		id: story.id,
 		title: story.title,
 		createdAt: story.createdAt,
-		headNodeId: head?.id ?? null,
+		headNodeId: headState.headNodeId,
+		headRevision: headState.headRevision,
 	};
 }

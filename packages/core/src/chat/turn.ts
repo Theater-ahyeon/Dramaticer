@@ -873,13 +873,13 @@ export async function generateAssistantTurn(
 					: collectStructuredOutputFromText(finalText),
 				turn.proposedStateUpdates,
 			);
-
 	return await options.store.runInTransaction(() => {
 		const node = options.store.appendNode({
 			storyId: options.storyId,
 			parentId: userNode.id,
 			role: "assistant",
 			raw: finalText,
+			reasoningNative: result.native,
 		});
 		recordRegeneratedSwipe(options, node);
 		recordRerollReasonWill(options, node, userNode, writesLedger);

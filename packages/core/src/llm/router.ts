@@ -1,4 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
+import { extractReasoningSignature } from "../domain/llm.js";
 import { createTokenEstimator } from "../tokens.js";
 import {
 	readCachedResult,
@@ -188,13 +189,25 @@ export class LlmRouter implements LlmStreamingClient {
 					continuationOptions.continueOn.includes(truncation)) ||
 					interrupted);
 			if (!shouldContinue) break;
+			const nextSignature =
+				extractReasoningSignature(round.result.native) ??
+				continuation?.reasoningSignature;
 			continuation = {
 				text: generatedText,
 				reasoning: generatedReasoning,
+				...(nextSignature === undefined
+					? {}
+					: { reasoningSignature: nextSignature }),
+				...(round.result.native === undefined
+					? {}
+					: { native: round.result.native }),
 			};
 		}
 		throwIfAborted(request.signal);
 
+		const finalSignature =
+			extractReasoningSignature(last.result.native) ??
+			continuation?.reasoningSignature;
 		const final: LlmResult = {
 			text: generatedText,
 			reasoning: generatedReasoning,
@@ -214,7 +227,16 @@ export class LlmRouter implements LlmStreamingClient {
 			truncation,
 			continuation:
 				generatedText.length > 0 || generatedReasoning.length > 0
-					? { text: generatedText, reasoning: generatedReasoning }
+					? {
+							text: generatedText,
+							reasoning: generatedReasoning,
+							...(finalSignature === undefined
+								? {}
+								: { reasoningSignature: finalSignature }),
+							...(last.result.native === undefined
+								? {}
+								: { native: last.result.native }),
+						}
 					: null,
 		};
 		if (

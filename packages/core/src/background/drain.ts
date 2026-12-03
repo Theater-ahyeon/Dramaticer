@@ -1,3 +1,4 @@
+import { isCasConflictError } from "../domain/cas.js";
 import type { LlmClient, LlmResult } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
@@ -178,16 +179,35 @@ export async function drainBackgroundJobs(
 			job.id,
 			new Date(now()).toISOString(),
 		);
+		const checkStale = (): boolean => isBackgroundJobStale(store, running);
 		const usage = { calls: 0, tokens: 0 };
 		try {
 			await type.handler({
 				store,
 				client: countingClient(options.client, usage),
 				job: running,
+				isStale: checkStale,
 				...(options.signal === undefined ? {} : { signal: options.signal }),
 			});
 		} catch (error) {
 			store.addBackgroundJobUsage(job.id, usage);
+			if (isCasConflictError(error)) {
+				const stale = store.markBackgroundJobStale(
+					job.id,
+					error.message,
+					new Date(now()).toISOString(),
+				);
+				discarded += 1;
+				runs.push({
+					jobId: stale.id,
+					nodeId: stale.nodeId,
+					kind: stale.kind,
+					status: stale.status,
+					attempts: stale.attempts,
+					error: stale.lastError,
+				});
+				continue;
+			}
 			if (error instanceof BackgroundJobDeferredError) {
 				const deferred = store.deferBackgroundJob(job.id);
 				runs.push({
@@ -229,6 +249,23 @@ export async function drainBackgroundJobs(
 			continue;
 		}
 		store.addBackgroundJobUsage(job.id, usage);
+		if (checkStale()) {
+			const stale = store.markBackgroundJobStale(
+				job.id,
+				"后台任务在途期间分支或版本已变更，已标为 stale 丢弃",
+				new Date(now()).toISOString(),
+			);
+			discarded += 1;
+			runs.push({
+				jobId: stale.id,
+				nodeId: stale.nodeId,
+				kind: stale.kind,
+				status: stale.status,
+				attempts: stale.attempts,
+				error: stale.lastError,
+			});
+			continue;
+		}
 		const done = store.finishBackgroundJob(
 			job.id,
 			new Date(now()).toISOString(),
@@ -291,4 +328,33 @@ function resolveKinds(
 		kinds.push(kind);
 	}
 	return kinds;
+}
+
+/**
+ * 校验后台任务在当前故事分支与版本下是否已过期：
+ * - 楼层级任务：所在 nodeId 已不在当前 head 祖先路径上即视为过期；
+ * - 故事级任务：记录了 anchorNodeId 且该锚点已不在当前 head 路径上，或无锚点但版本已跳变。
+ */
+export function isBackgroundJobStale(
+	store: StoryStore,
+	job: BackgroundJob,
+): boolean {
+	const currentHead = store.ports.nodes.getHeadState(job.storyId);
+	const pathIds = new Set(
+		store.getPathToHead(job.storyId).map((node) => node.id),
+	);
+	if (job.nodeId !== null) {
+		return pathIds.size > 0 && !pathIds.has(job.nodeId);
+	}
+	if (job.anchorNodeId !== null && job.anchorNodeId !== undefined) {
+		return !pathIds.has(job.anchorNodeId);
+	}
+	if (
+		job.storyRevision !== null &&
+		job.storyRevision !== undefined &&
+		currentHead.headRevision !== job.storyRevision
+	) {
+		return true;
+	}
+	return false;
 }

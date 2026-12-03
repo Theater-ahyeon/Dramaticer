@@ -6,8 +6,14 @@ import type {
 	TimelineNode,
 	TimelineRole,
 } from "../timeline.js";
-import type { HeadCasGuard } from "./cas.js";
+import type {
+	HeadCasGuard,
+	NodeReasoningMetadata,
+	SaveNodeMetadataInput,
+	StoryHeadState,
+} from "./cas.js";
 import type { NewPlayerEdit, PlayerEdit, PlayerEditKind } from "./edits.js";
+import type { LlmAssistantNative } from "./llm.js";
 
 /** 追加楼层节点的输入参数；不含任何修改已有 raw 的能力（I4）。 */
 export interface AppendNodeInput {
@@ -21,6 +27,8 @@ export interface AppendNodeInput {
 	readonly moveHead?: boolean;
 	/** 可选的头指针 CAS 护栏（p0a-kernel/03 强制校验）。 */
 	readonly cas?: HeadCasGuard;
+	/** 可选的推理原生元数据；在同事务落入独立 node_metadata 表，不改写 nodes。 */
+	readonly reasoningNative?: LlmAssistantNative;
 }
 
 /** 写入楼层后由外部（如检索层）注入的纯索引回调，避免 store 反向依赖 retrieval。 */
@@ -39,6 +47,7 @@ export interface NodesPort {
 	listStoryNodes(storyId: string): TimelineNode[];
 	getPathToNode(nodeId: string): TimelineNode[];
 	getHead(storyId: string): TimelineNode | null;
+	getHeadState(storyId: string): StoryHeadState;
 	setHead(storyId: string, nodeId: string, cas?: HeadCasGuard): TimelineNode;
 	getPathToHead(storyId: string): TimelineNode[];
 	swipeNode(nodeId: string, raw: string, cas?: HeadCasGuard): TimelineNode;
@@ -46,6 +55,8 @@ export interface NodesPort {
 	editNode(nodeId: string, raw: string, cas?: HeadCasGuard): TimelineNode;
 	isNodeConfirmed(nodeId: string): boolean;
 	countConfirmedAssistantNodesOnPath(nodeId: string): number;
+	saveNodeMetadata(input: SaveNodeMetadataInput): NodeReasoningMetadata;
+	getNodeMetadata(nodeId: string): NodeReasoningMetadata | null;
 }
 
 export interface PlayerEditFilter {

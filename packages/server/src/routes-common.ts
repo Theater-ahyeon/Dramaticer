@@ -2,6 +2,7 @@
 import type { IncomingMessage } from "node:http";
 import {
 	DIRECTOR_CONFIG_KEYS,
+	type HeadCasGuard,
 	STORY_SETTINGS_UPDATE_KEYS,
 	type Story,
 	type StoryStore,
@@ -176,4 +177,44 @@ export function requireMethod(
 	if (!allowed.includes(method)) {
 		throw new HttpError(405, "bad_request", `不支持的请求方法：${method}`);
 	}
+}
+
+/** 读取可选的乐观锁字段（expectedHeadId / expectedRevision）；非法类型返回 400。 */
+export function readOptionalCasGuard(
+	body: Record<string, unknown>,
+): HeadCasGuard | undefined {
+	const hasHead = body.expectedHeadId !== undefined;
+	const hasRev = body.expectedRevision !== undefined;
+	if (!hasHead && !hasRev) return undefined;
+	let expectedHeadId: string | null | undefined;
+	if (hasHead) {
+		if (body.expectedHeadId === null) {
+			expectedHeadId = null;
+		} else if (
+			typeof body.expectedHeadId === "string" &&
+			body.expectedHeadId.trim().length > 0
+		) {
+			expectedHeadId = body.expectedHeadId;
+		} else {
+			throw fieldError(
+				"expectedHeadId",
+				"expectedHeadId 必须是非空字符串或 null",
+			);
+		}
+	}
+	let expectedRevision: number | undefined;
+	if (hasRev) {
+		if (
+			typeof body.expectedRevision !== "number" ||
+			!Number.isInteger(body.expectedRevision) ||
+			body.expectedRevision < 0
+		) {
+			throw fieldError("expectedRevision", "expectedRevision 必须是非负整数");
+		}
+		expectedRevision = body.expectedRevision;
+	}
+	return {
+		...(hasHead ? { expectedHeadId } : {}),
+		...(hasRev ? { expectedRevision } : {}),
+	};
 }

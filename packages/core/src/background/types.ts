@@ -7,7 +7,9 @@ export type BackgroundJobStatus =
 	| "done"
 	| "failed"
 	/** 任务所在楼层已经不在当前 head 路径上，执行前被丢弃。 */
-	| "discarded";
+	| "discarded"
+	/** 在途后台任务因分支切换或版本过期在写回前被自动标为过期丢弃。 */
+	| "stale";
 
 /** 每个状态的任务条数。 */
 export interface BackgroundJobCounts {
@@ -16,6 +18,8 @@ export interface BackgroundJobCounts {
 	readonly done: number;
 	readonly failed: number;
 	readonly discarded: number;
+	/** 仅在存在 stale 记录时出现，保持既有五键视图兼容。 */
+	readonly stale?: number;
 }
 
 /**
@@ -74,6 +78,10 @@ export interface BackgroundJob {
 	readonly llmCalls?: number;
 	/** 累计的 token（输入加输出）。 */
 	readonly llmTokens?: number;
+	/** 入队时故事的 head 锚点楼层（用于检测分支切换过期）。 */
+	readonly anchorNodeId?: string | null;
+	/** 入队时故事的 head_revision 版本号。 */
+	readonly storyRevision?: number | null;
 }
 
 export interface BackgroundJobContext {
@@ -82,6 +90,8 @@ export interface BackgroundJobContext {
 	readonly job: BackgroundJob;
 	/** 调用方取消本轮执行时通知处理器；处理器要把它传给模型请求。 */
 	readonly signal?: AbortSignal;
+	/** 写回前检查该任务是否已因分支切换或版本推进而过期。 */
+	readonly isStale?: () => boolean;
 }
 
 /**

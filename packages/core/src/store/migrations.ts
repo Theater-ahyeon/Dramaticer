@@ -1,10 +1,7 @@
 import type Database from "better-sqlite3";
+import { ARCHITECTURE_MIGRATIONS, type Migration } from "./migrations-v2.js";
 
-export interface Migration {
-	readonly version: number;
-	readonly description: string;
-	readonly statements: readonly string[];
-}
+export type { Migration };
 
 const BASE_MIGRATIONS: readonly Migration[] = [
 	{
@@ -2513,14 +2510,13 @@ export function buildMigrations(
 			description: "书架移出：故事支持软归档，保留不可变楼层与日志约束",
 			statements: ["ALTER TABLE stories ADD COLUMN archived_at TEXT"],
 		},
+		...ARCHITECTURE_MIGRATIONS,
 	];
 }
 
 export const MIGRATIONS: readonly Migration[] = buildMigrations();
-
 export const LATEST_SCHEMA_VERSION: number =
 	MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
-
 function assertMigrationSequence(migrations: readonly Migration[]): void {
 	migrations.forEach((migration, index) => {
 		const expected = index + 1;

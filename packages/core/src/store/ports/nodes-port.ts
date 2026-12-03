@@ -1,11 +1,23 @@
 import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import {
+	CasConflictError,
+	type HeadCasGuard,
+	type NodeReasoningMetadata,
+	type SaveNodeMetadataInput,
+	type StoryHeadState,
+} from "../../domain/cas.js";
+import {
+	type LlmAssistantNative,
+	extractReasoningSignature,
+} from "../../domain/llm.js";
 import type {
 	AppendNodeInput,
 	NodeIndexCallback,
 	NodesPort,
 } from "../../domain/ports.js";
 import { assertPreferencePayload } from "../../domain/preferences.js";
+import { isJsonObject } from "../../json.js";
 import type { TimelineNode, TimelineRole } from "../../timeline.js";
 import { assertNonEmptyString } from "../repos/shared.js";
 
@@ -15,6 +27,19 @@ interface NodeRow {
 	readonly parent_id: string | null;
 	readonly role: string;
 	readonly raw: string;
+	readonly created_at: string;
+}
+
+interface StoryHeadRow {
+	readonly head_node_id: string | null;
+	readonly head_revision: number;
+}
+
+interface NodeMetadataRow {
+	readonly node_id: string;
+	readonly story_id: string;
+	readonly reasoning_signature: string | null;
+	readonly native_content: string | null;
 	readonly created_at: string;
 }
 
@@ -40,9 +65,25 @@ function rowToNode(row: NodeRow): TimelineNode {
 	};
 }
 
+function parseNativeContent(
+	raw: string | null,
+	nodeId: string,
+): LlmAssistantNative | null {
+	if (raw === null) return null;
+	const parsed: unknown = JSON.parse(raw);
+	if (
+		!isJsonObject(parsed) ||
+		!Array.isArray(parsed.content) ||
+		!parsed.content.every((part) => isJsonObject(part))
+	) {
+		throw new Error(`楼层 ${nodeId} 的原生推理元数据格式非法`);
+	}
+	return { content: parsed.content };
+}
+
 /**
  * `nodes` 核心表的规范 SQLite 窄端口实现（零 L2/L3 反向依赖，I4 只增不改原文）。
- * 检索分块索引通过外部注入的 `onNodeInserted` 回调解耦，不直接依赖 retrieval。
+ * 写楼/切分支/swipe/编辑支持 head_revision CAS 乐观锁；推理签名落独立 node_metadata 表。
  */
 export class SqliteNodesPort implements NodesPort {
 	readonly #db: Database.Database;
@@ -89,9 +130,12 @@ export class SqliteNodesPort implements NodesPort {
 			VALUES (?, ?, ?, ?, ?, ?)`,
 		);
 		const moveHead = this.#db.prepare(
-			"UPDATE stories SET head_node_id = ? WHERE id = ?",
+			`UPDATE stories
+			SET head_node_id = ?, head_revision = head_revision + 1
+			WHERE id = ? AND head_revision = ?`,
 		);
 		return this.#db.transaction((): TimelineNode => {
+			const current = this.#assertCas(input.storyId, input.cas);
 			insertNode.run(
 				id,
 				input.storyId,
@@ -100,12 +144,35 @@ export class SqliteNodesPort implements NodesPort {
 				input.raw,
 				createdAt,
 			);
-			if (input.moveHead !== false) moveHead.run(id, input.storyId);
+			if (input.moveHead !== false) {
+				const info = moveHead.run(id, input.storyId, current.headRevision);
+				if (info.changes !== 1) {
+					const latest = this.getHeadState(input.storyId);
+					throw new CasConflictError({
+						code: "CAS_CONFLICT",
+						storyId: input.storyId,
+						expectedHeadId: input.cas?.expectedHeadId ?? current.headNodeId,
+						actualHeadId: latest.headNodeId,
+						expectedRevision:
+							input.cas?.expectedRevision ?? current.headRevision,
+						actualRevision: latest.headRevision,
+					});
+				}
+			}
 			this.#onNodeInserted?.({
 				id,
 				storyId: input.storyId,
 				raw: input.raw,
 			});
+			if (input.reasoningNative !== undefined) {
+				this.saveNodeMetadata({
+					nodeId: id,
+					storyId: input.storyId,
+					reasoningSignature: extractReasoningSignature(input.reasoningNative),
+					native: input.reasoningNative,
+					createdAt,
+				});
+			}
 			const node = this.getNode(id);
 			if (!node) {
 				throw new Error(`楼层节点写入后读取失败：${id}`);
@@ -157,25 +224,34 @@ export class SqliteNodesPort implements NodesPort {
 		return path.reverse();
 	}
 
-	getHead(storyId: string): TimelineNode | null {
+	getHeadState(storyId: string): StoryHeadState {
 		assertNonEmptyString(storyId, "故事 id");
 		const row = this.#db
-			.prepare("SELECT head_node_id FROM stories WHERE id = ?")
-			.get(storyId) as { readonly head_node_id: string | null } | undefined;
+			.prepare("SELECT head_node_id, head_revision FROM stories WHERE id = ?")
+			.get(storyId) as StoryHeadRow | undefined;
 		if (row === undefined) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
-		if (row.head_node_id === null) return null;
-		const node = this.getNode(row.head_node_id);
+		return {
+			storyId,
+			headNodeId: row.head_node_id,
+			headRevision: row.head_revision,
+		};
+	}
+
+	getHead(storyId: string): TimelineNode | null {
+		const state = this.getHeadState(storyId);
+		if (state.headNodeId === null) return null;
+		const node = this.getNode(state.headNodeId);
 		if (!node) {
 			throw new Error(
-				`楼层树断裂：故事 ${storyId} 的 head 节点 ${row.head_node_id} 缺失`,
+				`楼层树断裂：故事 ${storyId} 的 head 节点 ${state.headNodeId} 缺失`,
 			);
 		}
 		return node;
 	}
 
-	setHead(storyId: string, nodeId: string): TimelineNode {
+	setHead(storyId: string, nodeId: string, cas?: HeadCasGuard): TimelineNode {
 		assertNonEmptyString(storyId, "故事 id");
 		assertNonEmptyString(nodeId, "楼层节点 id");
 		if (!storyExists(this.#db, storyId)) {
@@ -188,10 +264,28 @@ export class SqliteNodesPort implements NodesPort {
 		if (node.storyId !== storyId) {
 			throw new Error(`楼层节点 ${nodeId} 属于另一个故事 ${node.storyId}`);
 		}
-		this.#db
-			.prepare("UPDATE stories SET head_node_id = ? WHERE id = ?")
-			.run(nodeId, storyId);
-		return node;
+		return this.#db.transaction((): TimelineNode => {
+			const current = this.#assertCas(storyId, cas);
+			const info = this.#db
+				.prepare(
+					`UPDATE stories
+					SET head_node_id = ?, head_revision = head_revision + 1
+					WHERE id = ? AND head_revision = ?`,
+				)
+				.run(nodeId, storyId, current.headRevision);
+			if (info.changes !== 1) {
+				const latest = this.getHeadState(storyId);
+				throw new CasConflictError({
+					code: "CAS_CONFLICT",
+					storyId,
+					expectedHeadId: cas?.expectedHeadId ?? current.headNodeId,
+					actualHeadId: latest.headNodeId,
+					expectedRevision: cas?.expectedRevision ?? current.headRevision,
+					actualRevision: latest.headRevision,
+				});
+			}
+			return node;
+		})();
 	}
 
 	getPathToHead(storyId: string): TimelineNode[] {
@@ -199,9 +293,9 @@ export class SqliteNodesPort implements NodesPort {
 		return head === null ? [] : this.getPathToNode(head.id);
 	}
 
-	swipeNode(nodeId: string, raw: string): TimelineNode {
+	swipeNode(nodeId: string, raw: string, cas?: HeadCasGuard): TimelineNode {
 		return this.#db.transaction((): TimelineNode => {
-			const node = this.#appendSibling(nodeId, raw);
+			const node = this.#appendSibling(nodeId, raw, cas);
 			const payload = assertPreferencePayload("swipe", {
 				abandonedNodeId: nodeId,
 				acceptedNodeId: node.id,
@@ -241,9 +335,9 @@ export class SqliteNodesPort implements NodesPort {
 		});
 	}
 
-	editNode(nodeId: string, raw: string): TimelineNode {
+	editNode(nodeId: string, raw: string, cas?: HeadCasGuard): TimelineNode {
 		return this.#db.transaction((): TimelineNode => {
-			const node = this.#appendSibling(nodeId, raw);
+			const node = this.#appendSibling(nodeId, raw, cas);
 			const payload = assertPreferencePayload("edit", {
 				beforeNodeId: nodeId,
 				afterNodeId: node.id,
@@ -301,7 +395,98 @@ export class SqliteNodesPort implements NodesPort {
 		return row.count;
 	}
 
-	#appendSibling(nodeId: string, raw: string): TimelineNode {
+	/** 写入楼层独立推理签名元数据（落 node_metadata 表，绝不改写 nodes 表）。 */
+	saveNodeMetadata(input: SaveNodeMetadataInput): NodeReasoningMetadata {
+		assertNonEmptyString(input.nodeId, "楼层节点 id");
+		assertNonEmptyString(input.storyId, "故事 id");
+		const node = this.getNode(input.nodeId);
+		if (!node) {
+			throw new Error(`楼层节点不存在：${input.nodeId}`);
+		}
+		if (node.storyId !== input.storyId) {
+			throw new Error(
+				`楼层元数据 storyId ${input.storyId} 与楼层所属故事 ${node.storyId} 不一致`,
+			);
+		}
+		const reasoningSignature =
+			input.reasoningSignature === undefined ||
+			input.reasoningSignature === null ||
+			input.reasoningSignature.length === 0
+				? null
+				: input.reasoningSignature;
+		const native = input.native ?? null;
+		const createdAt = input.createdAt ?? new Date().toISOString();
+		this.#db
+			.prepare(
+				`INSERT INTO node_metadata (node_id, story_id, reasoning_signature, native_content, created_at)
+				VALUES (?, ?, ?, ?, ?)`,
+			)
+			.run(
+				input.nodeId,
+				input.storyId,
+				reasoningSignature,
+				native === null ? null : JSON.stringify(native),
+				createdAt,
+			);
+		return {
+			nodeId: input.nodeId,
+			storyId: input.storyId,
+			reasoningSignature,
+			...(native === null ? {} : { native }),
+			createdAt,
+		};
+	}
+
+	getNodeMetadata(nodeId: string): NodeReasoningMetadata | null {
+		assertNonEmptyString(nodeId, "楼层节点 id");
+		const row = this.#db
+			.prepare(
+				`SELECT node_id, story_id, reasoning_signature, native_content, created_at
+				FROM node_metadata WHERE node_id = ?`,
+			)
+			.get(nodeId) as NodeMetadataRow | undefined;
+		if (row === undefined) return null;
+		const native = parseNativeContent(row.native_content, row.node_id);
+		return {
+			nodeId: row.node_id,
+			storyId: row.story_id,
+			reasoningSignature: row.reasoning_signature,
+			...(native === null ? {} : { native }),
+			createdAt: row.created_at,
+		};
+	}
+
+	#assertCas(storyId: string, cas?: HeadCasGuard): StoryHeadState {
+		const current = this.getHeadState(storyId);
+		if (cas === undefined) return current;
+		const headMismatch =
+			cas.expectedHeadId !== undefined &&
+			cas.expectedHeadId !== current.headNodeId;
+		const revisionMismatch =
+			cas.expectedRevision !== undefined &&
+			cas.expectedRevision !== current.headRevision;
+		if (headMismatch || revisionMismatch) {
+			throw new CasConflictError({
+				code: "CAS_CONFLICT",
+				storyId,
+				...(cas.expectedHeadId === undefined
+					? {}
+					: { expectedHeadId: cas.expectedHeadId }),
+				actualHeadId: current.headNodeId,
+				...(cas.expectedRevision === undefined
+					? {}
+					: { expectedRevision: cas.expectedRevision }),
+				actualRevision: current.headRevision,
+			});
+		}
+		return current;
+	}
+
+	#appendSibling(
+		nodeId: string,
+		raw: string,
+		cas?: HeadCasGuard,
+	): TimelineNode {
 		assertNonEmptyString(nodeId, "楼层节点 id");
 		if (typeof raw !== "string" || raw.length === 0) {
 			throw new Error("新建楼层的原文必须是非空字符串");
@@ -315,6 +500,7 @@ export class SqliteNodesPort implements NodesPort {
 			parentId: original.parentId,
 			role: original.role,
 			raw,
+			...(cas === undefined ? {} : { cas }),
 		});
 	}
 }

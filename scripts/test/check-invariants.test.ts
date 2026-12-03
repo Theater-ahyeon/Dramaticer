@@ -378,3 +378,39 @@ describe("merge-base mode (real git history)", () => {
 		expect(committed.out).toContain("blocks -> memory");
 	}, 180_000);
 });
+
+describe("G6: I4 SQL & NodesPort signature checks", () => {
+	it("rejects UPDATE nodes / INSERT OR REPLACE INTO nodes / DELETE FROM nodes in source SQL", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "store/bad-sql.ts", 'export const q = "INSERT OR REPLACE INTO nodes (id) VALUES (?)";\n');
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G6]");
+		expect(r.out).toContain("INSERT OR REPLACE INTO nodes");
+	});
+
+	it("rejects updateRaw / deleteNode methods on NodesPort", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(dir, "domain/ports.ts", "export interface NodesPort { updateNodeRaw(id: string, raw: string): void; }\n");
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G6]");
+		expect(r.out).toContain("updateNodeRaw");
+	});
+
+	it("rejects migrations missing nodes_no_delete trigger", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"store/migrations.ts",
+			'export const M = `CREATE TABLE nodes (id TEXT); CREATE TRIGGER nodes_immutable BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, "no"); END`;\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G6]");
+		expect(r.out).toContain("nodes_no_delete");
+	});
+});

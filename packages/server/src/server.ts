@@ -13,6 +13,7 @@ import {
 	createLlmChannel,
 	emptyImagesConfig,
 	getCoreVersion,
+	isCasConflictError,
 	isJsonObject,
 	loadChannelsConfig,
 	loadImagesConfig,
@@ -315,6 +316,10 @@ function createRequestHandler(options: HandlerOptions): http.RequestListener {
 			.catch((error: unknown) => {
 				if (res.headersSent) {
 					res.destroy();
+					return;
+				}
+				if (isCasConflictError(error)) {
+					sendError(res, 409, "conflict", error.message, error.details);
 					return;
 				}
 				if (error instanceof HttpError) {

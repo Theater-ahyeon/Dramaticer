@@ -14,6 +14,8 @@ export interface StoryView {
 	readonly title: string;
 	readonly createdAt: string;
 	readonly headNodeId: string | null;
+	/** 单调递增的头指针乐观锁版本；写楼/切分支/swipe/编辑可携带校验。 */
+	readonly headRevision?: number;
 }
 
 /** 后台任务最近一次失败；重试中的任务也会出现在这里。 */
@@ -123,6 +125,7 @@ export interface StoryPathNode extends TimelineNode {
 export interface StoryPath {
 	readonly storyId: string;
 	readonly headNodeId: string | null;
+	readonly headRevision?: number;
 	readonly nodes: readonly StoryPathNode[];
 	/** 当前页之外还有更早的楼层可以继续向上加载。 */
 	readonly hasMore: boolean;
@@ -143,6 +146,7 @@ export interface StoryTreeNode {
 export interface StoryTree {
 	readonly storyId: string;
 	readonly headNodeId: string | null;
+	readonly headRevision?: number;
 	/** 根楼层 id，按创建时间升序。 */
 	readonly roots: readonly string[];
 	readonly nodes: readonly StoryTreeNode[];

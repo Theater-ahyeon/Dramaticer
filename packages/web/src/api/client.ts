@@ -320,8 +320,15 @@ export class ApiClient {
 		);
 	}
 
-	async setHead(storyId: string, nodeId: string): Promise<StoryPath> {
-		const request: SetHeadRequest = { nodeId };
+	async setHead(
+		storyId: string,
+		nodeId: string,
+		cas?: {
+			readonly expectedHeadId?: string | null;
+			readonly expectedRevision?: number;
+		},
+	): Promise<StoryPath> {
+		const request: SetHeadRequest = { nodeId, ...cas };
 		return this.json<StoryPath>("POST", `${storyPath(storyId)}/head`, request);
 	}
 
@@ -1309,13 +1316,14 @@ export class ApiClient {
 		request?: NodeRegenerateRequest,
 		signal?: AbortSignal,
 	): AsyncGenerator<SseEvent> {
-		yield* this.stream(
-			`${nodePath(nodeId)}/regenerate`,
-			request === undefined || request.reason === undefined
+		const payload: NodeRegenerateRequest | undefined =
+			request === undefined ||
+			(request.reason === undefined &&
+				request.expectedHeadId === undefined &&
+				request.expectedRevision === undefined)
 				? undefined
-				: { reason: request.reason },
-			signal,
-		);
+				: request;
+		yield* this.stream(`${nodePath(nodeId)}/regenerate`, payload, signal);
 	}
 
 	/** 以已有的用户楼层重试这一轮；不追加新的用户楼层。 */

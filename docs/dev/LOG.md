@@ -531,3 +531,4 @@
 - 2026-11-28 全站截图评审修复与收口：完成 30 张截图评审修复，完善 Play/Dock/Shell/AssistantDrawer/Memory/CanonBook/Prefs/AdvancedSettings/ImageSettings/Library/ChannelWizard/NewStoryDialog 等 14 个组件与 CSS 深色令牌，移除 Dock 一级界面 token 字样，pnpm check 与 pnpm e2e 全绿通过
 - 2026-12-03 门禁棘轮脚手架（p0a-kernel/01）：check-invariants 升级 G1/G2/G3/G10（全量归属表 + AST barrel 穿透 + merge-base 子集棘轮 + 基线快照重锁），新增 22 个红灯测试并锁定当前熵基线，pnpm check 全绿（2604 unit）
 - 2026-12-03 L0 契约与 UnitOfWork 底座（p0a-kernel/02）：新建 L0 `domain/` 纯契约层、同步防 async `SqliteUnitOfWork` 与 `NodesPort`/`PlayerEditsPort`/`LedgerDiffsPort` 三核心窄端口，清零 `store->edits`/`store->preferences` 反引（16→14）并缩减子域/文件环，重锁 G3 基线，pnpm check 全绿（2613 unit）
+- 2026-12-03 I4 双 Trigger、CAS 乐观锁与 G6 门禁（p0a-kernel/03）：新增 `migrations-v2.ts`（v87 无条件 `nodes_no_delete`、`stories.head_revision`、`node_metadata`、`background_jobs.stale`），贯通 `NodesPort`/HTTP 409 CAS 与 `reasoning_signature` 独立透传，上线 G6 静态门禁与契约测试，`pnpm check`（2623 unit）与 `branches`/`v4-story` E2E（8/8）全绿

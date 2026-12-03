@@ -1,3 +1,5 @@
+import type { CasConflictDetails } from "@dramaticer/core";
+
 /** 所有 JSON 错误响应共用的错误码。 */
 export const API_ERROR_CODES = [
 	"bad_request",
@@ -11,6 +13,9 @@ export const API_ERROR_CODES = [
 ] as const;
 
 export type ApiErrorCode = (typeof API_ERROR_CODES)[number];
+
+/** HTTP 409 乐观锁冲突的标准 details 载荷（p0a-kernel/03）。 */
+export type CasConflictErrorDetails = CasConflictDetails;
 
 export interface ApiErrorBody {
 	readonly code: ApiErrorCode;

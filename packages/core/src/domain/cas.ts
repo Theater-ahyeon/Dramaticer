@@ -1,3 +1,5 @@
+import type { LlmAssistantNative } from "./llm.js";
+
 /** 写楼、切分支、swipe 与编辑共用的头指针 CAS 护栏（§2.1）。 */
 export interface HeadCasGuard {
 	/** 期望的当前 head 节点 id；空故事为 null。 */
@@ -61,6 +63,15 @@ export function isCasConflictError(error: unknown): error is CasConflictError {
 export interface NodeReasoningMetadata {
 	readonly nodeId: string;
 	readonly storyId: string;
-	readonly reasoningSignature: string;
+	readonly reasoningSignature: string | null;
+	readonly native?: LlmAssistantNative | null;
 	readonly createdAt: string;
+}
+
+export interface SaveNodeMetadataInput {
+	readonly nodeId: string;
+	readonly storyId: string;
+	readonly reasoningSignature?: string | null;
+	readonly native?: LlmAssistantNative | null;
+	readonly createdAt?: string;
 }

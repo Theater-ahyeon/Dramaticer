@@ -13,6 +13,7 @@ import {
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
+import { extractReasoningSignature } from "../domain/llm.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import type { LlmChannelApi } from "./channels.js";
 import { createEventStream } from "./event-stream.js";
@@ -211,12 +212,7 @@ export function buildPiContext(
 	});
 	if (continuation !== undefined) {
 		converted.push(
-			syntheticAssistant(
-				model,
-				continuation.text,
-				timestamp + messages.length,
-				continuation.reasoning,
-			),
+			syntheticAssistant(model, continuation, timestamp + messages.length),
 		);
 		converted.push({
 			role: "user",
@@ -400,15 +396,32 @@ function compactEnv(
 
 function syntheticAssistant(
 	model: Model<LlmChannelApi>,
-	text: string,
+	continuation: LlmContinuation,
 	timestamp: number,
-	reasoning = "",
 ): AssistantMessage {
-	const content: AssistantMessage["content"] = [];
-	if (reasoning.length > 0) {
-		content.push({ type: "thinking", thinking: reasoning });
+	const content: AssistantMessage["content"] =
+		continuation.native !== undefined && continuation.native.content.length > 0
+			? replayNativeContent(continuation.native, [])
+			: [];
+	if (content.length === 0) {
+		if (
+			continuation.reasoning.length > 0 ||
+			(continuation.reasoningSignature !== undefined &&
+				continuation.reasoningSignature.length > 0)
+		) {
+			const block: ThinkingContent = {
+				type: "thinking",
+				thinking: continuation.reasoning,
+				...(continuation.reasoningSignature === undefined
+					? {}
+					: { thinkingSignature: continuation.reasoningSignature }),
+			};
+			content.push(block);
+		}
+		if (continuation.text.length > 0) {
+			content.push({ type: "text", text: continuation.text });
+		}
 	}
-	if (text.length > 0) content.push({ type: "text", text });
 	return {
 		role: "assistant",
 		content,
@@ -464,6 +477,7 @@ export function providerResultFromMessage(
 		reasoningTokens: message.usage.reasoning ?? null,
 		cachedTokens: message.usage.cacheRead,
 	};
+	const reasoningSignature = extractReasoningSignature(native) ?? undefined;
 	return {
 		text,
 		reasoning,
@@ -479,7 +493,14 @@ export function providerResultFromMessage(
 		status,
 		errorMessage: message.errorMessage ?? null,
 		continuation:
-			text.length > 0 || reasoning.length > 0 ? { text, reasoning } : null,
+			text.length > 0 || reasoning.length > 0
+				? {
+						text,
+						reasoning,
+						...(reasoningSignature === undefined ? {} : { reasoningSignature }),
+						...(native === undefined ? {} : { native }),
+					}
+				: null,
 	};
 }
 

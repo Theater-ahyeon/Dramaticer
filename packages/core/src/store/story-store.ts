@@ -158,33 +158,9 @@ export interface StoryStore
 			| "upsertEntityCandidate"
 			| "listEntityCandidates"
 		>,
-		Pick<
-			NodesPort,
-			| "appendNode"
-			| "getNode"
-			| "listStoryNodes"
-			| "getPathToNode"
-			| "getHead"
-			| "setHead"
-			| "getPathToHead"
-			| "swipeNode"
-			| "appendReplyVariant"
-			| "editNode"
-			| "isNodeConfirmed"
-			| "countConfirmedAssistantNodesOnPath"
-		>,
+		NodesPort,
 		Pick<NodesRepo, "recordPreference" | "listPreferenceEvents">,
-		Pick<
-			LedgerDiffsPort,
-			| "appendStateDiff"
-			| "appendStateDiffs"
-			| "getStateDiffs"
-			| "deleteStateDiffs"
-			| "getStateDiffsAlongPath"
-			| "countStateDiffsAlongPath"
-			| "getStateSnapshot"
-			| "getStateSnapshotAtHead"
-		>,
+		LedgerDiffsPort,
 		Pick<PlayerEditsPort, "savePlayerEdit" | "listPlayerEdits">,
 		Pick<
 			LedgerRepo,
@@ -423,6 +399,7 @@ export interface StoryStore
 			| "failBackgroundJob"
 			| "deferBackgroundJob"
 			| "discardBackgroundJob"
+			| "markBackgroundJobStale"
 		>,
 		Pick<
 			CanonRepo,
@@ -705,6 +682,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"listStoryNodes",
 		"getPathToNode",
 		"getHead",
+		"getHeadState",
 		"setHead",
 		"getPathToHead",
 		"swipeNode",
@@ -712,6 +690,8 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"editNode",
 		"isNodeConfirmed",
 		"countConfirmedAssistantNodesOnPath",
+		"saveNodeMetadata",
+		"getNodeMetadata",
 	],
 	nodes: ["recordPreference", "listPreferenceEvents"],
 	ledgerDiffsPort: [
@@ -950,6 +930,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"failBackgroundJob",
 		"deferBackgroundJob",
 		"discardBackgroundJob",
+		"markBackgroundJobStale",
 	],
 	canon: [
 		"createCanonBook",

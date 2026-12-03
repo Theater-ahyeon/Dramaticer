@@ -1,10 +1,12 @@
 import type { ServerResponse } from "node:http";
 import {
+	CasConflictError,
 	type ChatTurnResult,
 	DeepTurnWithoutCommitError,
 	type DirectorPush,
 	type FeatureSwitchOverrides,
 	type GenerateAssistantTurnOptions,
+	type HeadCasGuard,
 	type IllustrateTurnOptions,
 	type ImagesConfig,
 	LlmAllChannelsFailedError,
@@ -157,6 +159,8 @@ export interface TurnRequestInputs {
 	readonly turnMode?: TurnMode | null;
 	/** 本轮临时开关；请求没给时为 null。 */
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
+	/** 可选的头指针 CAS 护栏；冲突在开启 SSE 前返回 HTTP 409。 */
+	readonly cas?: HeadCasGuard;
 }
 
 /**
@@ -175,6 +179,9 @@ export async function handleTurnStream(
 		storyId,
 		inputs.turnMode ?? null,
 	);
+	if (inputs.cas !== undefined) {
+		assertHeadCas(options.store, storyId, inputs.cas);
+	}
 	const ticket = options.turns.begin(storyId);
 	if (ticket === null) {
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
@@ -192,6 +199,7 @@ export async function handleTurnStream(
 				parentId: head?.id ?? null,
 				role: "user",
 				raw: text,
+				...(inputs.cas === undefined ? {} : { cas: inputs.cas }),
 			});
 			userNodeId = userNode.id;
 			return userNode.id;
@@ -265,6 +273,7 @@ export async function handleRegenerateStream(
 	nodeId: string,
 	options: TurnRouteOptions,
 	rerollReason: RerollReason | null = null,
+	cas?: HeadCasGuard,
 ): Promise<void> {
 	const assistantNode = options.store.getNode(nodeId);
 	if (assistantNode === null) {
@@ -286,6 +295,9 @@ export async function handleRegenerateStream(
 		);
 	}
 	const storyId = assistantNode.storyId;
+	if (cas !== undefined) {
+		assertHeadCas(options.store, storyId, cas);
+	}
 	const ticket = options.turns.begin(storyId);
 	if (ticket === null) {
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
@@ -308,6 +320,33 @@ export async function handleRegenerateStream(
 }
 
 /** 两种流式回合共用的生成参数；模型、模板与预算都来自故事运行时。 */
+function assertHeadCas(
+	store: StoryStore,
+	storyId: string,
+	cas: HeadCasGuard,
+): void {
+	const current = store.getHeadState(storyId);
+	const headMismatch =
+		cas.expectedHeadId !== undefined &&
+		cas.expectedHeadId !== current.headNodeId;
+	const revisionMismatch =
+		cas.expectedRevision !== undefined &&
+		cas.expectedRevision !== current.headRevision;
+	if (headMismatch || revisionMismatch) {
+		throw new CasConflictError({
+			code: "CAS_CONFLICT",
+			storyId,
+			...(cas.expectedHeadId === undefined
+				? {}
+				: { expectedHeadId: cas.expectedHeadId }),
+			actualHeadId: current.headNodeId,
+			...(cas.expectedRevision === undefined
+				? {}
+				: { expectedRevision: cas.expectedRevision }),
+			actualRevision: current.headRevision,
+		});
+	}
+}
 function turnOptions(
 	runtime: StoryRuntime,
 	storyId: string,

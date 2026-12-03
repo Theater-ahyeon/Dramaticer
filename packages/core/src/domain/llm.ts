@@ -62,6 +62,32 @@ export type LlmTruncationReason = "length" | "unclosed_tag" | "abrupt_end";
 export interface LlmContinuation {
 	readonly text: string;
 	readonly reasoning: string;
+	/** 渠道返回的思考/推理签名（thoughtSignature / thinkingSignature），续写时原样回传。 */
+	readonly reasoningSignature?: string;
+	/** 完整的原生内容片段，存在时优先用于精确回放。 */
+	readonly native?: LlmAssistantNative;
+}
+
+/** 从渠道原生内容块中提取首条推理签名（thinkingSignature / thoughtSignature）。 */
+export function extractReasoningSignature(
+	native: LlmAssistantNative | null | undefined,
+): string | null {
+	if (native === undefined || native === null) return null;
+	for (const part of native.content) {
+		if (
+			typeof part.thinkingSignature === "string" &&
+			part.thinkingSignature.length > 0
+		) {
+			return part.thinkingSignature;
+		}
+		if (
+			typeof part.thoughtSignature === "string" &&
+			part.thoughtSignature.length > 0
+		) {
+			return part.thoughtSignature;
+		}
+	}
+	return null;
 }
 
 export interface LlmUsage {
