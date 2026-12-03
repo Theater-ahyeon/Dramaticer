@@ -6,7 +6,7 @@
 
 ## 推荐顺序
 
-> 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.4）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
+> 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.6）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
 
 arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（`01` → `02` → `03`/`04`/`05` 可三线 worktree 并行 → `06`/`07`）
 arch-2. **P0-b 底线闭环**：`p0b-loops`（待 `p0a-kernel` 过半后按实盘细化建票）

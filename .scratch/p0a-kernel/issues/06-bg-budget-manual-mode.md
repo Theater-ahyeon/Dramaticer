@@ -20,6 +20,6 @@
 - [ ] I6 测试确认无任何程序自动路径修改故事 `turnMode`
 - [ ] G8 接入 `pnpm check` 并全绿通过
 
-规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.3、§3(G8)
+规格：`.scratch/p0a-kernel/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.5、§3(G8)
 
 ## Comments
