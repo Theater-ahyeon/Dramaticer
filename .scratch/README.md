@@ -10,7 +10,8 @@
 
 arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完成**）
 arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
-arch-3. **P1–P3**：`p1a-decouple` → `p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
+arch-3. **P1-a 架构解耦与后台韧性**：`p1a-decouple` 01–07（**下一步，已建票**）
+arch-4. **P1-b 至 P3**：`p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 
@@ -57,6 +58,18 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 | `p0b-loops/04` | 跨版本首次启动自动 `.sqlite.bak` 备份与旧库前向迁移 CI 测试（G6/G7） | 03 |
 | `p0b-loops/05` | `UI_UX_AUDIT` P0-1（实验写法可达 + 作用域明示）与 P0-2（走向删除确认与撤销） | 04 |
 | `p0b-loops/06` | G7 零命令行 Playwright E2E 全闭环验收（`p0b-loop.spec.ts`）与全量门禁 | 01、02、03、04、05 |
+
+### P1-a 架构解耦、5 点总线与后台韧性（`p1a-decouple`）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p1a-decouple/01` | 完整 L0 契约下沉、`UnitOfWork` 唯一事务入口（G5）与 `store/` 零反引（`G2 = 0`） | 无 |
+| `p1a-decouple/02` | 消除 Core 全部子域环、文件环与层序违例（`G1 = 0`，严守 R6） | 01 |
+| `p1a-decouple/03` | Core 15 个超大文件内聚拆分（`canon.ts` 豁免）与 Tier A 废弃数据库表清理（`v88`） | 02 |
+| `p1a-decouple/04` | 5 点核心扩展总线（`G10 = 0`）、三档安全模型（I18）与 `server` 7 文件解耦 `@dramaticer/st-compat` | 02 |
+| `p1a-decouple/05` | 迁移 `web/src/chat/` 至 `sandbox/` & `v4/`、删除平行 `helper-sandbox.ts` 与拆分 7 个 Web 巨型文件 | 01 |
+| `p1a-decouple/06` | Dock 后台健康状态灯、范围提交与共享祖先安全的 `Replay from Node`（`v89`）与连续失败横幅 | 01、04、05 |
+| `p1a-decouple/07` | 离线 100 楼合成基线（`>=95%` 前缀稳定率）、`P1-a` 后台韧性 E2E 与全量门禁总验收 | 03、04、05、06 |
 
 ### 导演不干扰玩家（`director-yield`）
 
