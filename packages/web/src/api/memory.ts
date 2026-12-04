@@ -1,5 +1,8 @@
 import type { BlueprintSuggestionStatus } from "@dramaticer/core";
 import type {
+	BackgroundHealthView,
+	BackgroundReplayRequest,
+	BackgroundReplayResult,
 	BlueprintSuggestionAcceptRequest,
 	BlueprintSuggestionAcceptResult,
 	BlueprintSuggestionRejectResult,
@@ -32,6 +35,7 @@ import type {
 	StoryProposalCreateRequest,
 	StoryProposalCreateResult,
 	StoryProposalsView,
+	StoryReplayRunsView,
 	StorySerialView,
 } from "@dramaticer/protocol";
 import { type HttpTransport, nodePath, queryText, storyPath } from "./http";
@@ -282,6 +286,35 @@ export function createMemoryApi(http: HttpTransport) {
 
 		getActions: async (nodeId: string): Promise<NodeActionsView> => {
 			return http.json<NodeActionsView>("GET", `${nodePath(nodeId)}/actions`);
+		},
+
+		getBackgroundHealth: async (
+			storyId: string,
+		): Promise<BackgroundHealthView> => {
+			return http.json<BackgroundHealthView>(
+				"GET",
+				`${storyPath(storyId)}/background/health`,
+			);
+		},
+
+		replayBackground: async (
+			storyId: string,
+			request: BackgroundReplayRequest,
+		): Promise<BackgroundReplayResult> => {
+			return http.json<BackgroundReplayResult>(
+				"POST",
+				`${storyPath(storyId)}/background/replay`,
+				request,
+			);
+		},
+
+		listBackgroundReplayRuns: async (
+			storyId: string,
+		): Promise<StoryReplayRunsView> => {
+			return http.json<StoryReplayRunsView>(
+				"GET",
+				`${storyPath(storyId)}/background/replay-runs`,
+			);
 		},
 	};
 }

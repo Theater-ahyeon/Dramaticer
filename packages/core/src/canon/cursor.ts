@@ -23,9 +23,21 @@ export interface ResolvedCanonCursor {
 	readonly chapterOrdinal: number;
 }
 
+export type CanonCursorReadStore = Pick<
+	StoryStore,
+	| "getStoryCanonBinding"
+	| "listCanonEvents"
+	| "getHead"
+	| "getPathToNode"
+	| "getCanonCursor"
+>;
+
+export type CanonCursorWriteStore = CanonCursorReadStore &
+	Pick<StoryStore, "saveCanonCursor">;
+
 /** 主时间线；插叙不进游标。 */
 export function readCanonTimeline(
-	store: StoryStore,
+	store: Pick<StoryStore, "listCanonEvents">,
 	bookId: string,
 ): readonly CanonEventRecord[] {
 	return sortCanonTimelineEvents(store.listCanonEvents(bookId));
@@ -33,7 +45,7 @@ export function readCanonTimeline(
 
 /** 沿当前节点到根的路径取最近一条游标；找不到时回退到开局事件。 */
 export function resolveCanonCursor(
-	store: StoryStore,
+	store: CanonCursorReadStore,
 	storyId: string,
 	nodeId: string | null,
 ): ResolvedCanonCursor | null {
@@ -108,7 +120,7 @@ function eventAt(timeline: readonly CanonEventRecord[], eventId: number) {
 
 /** 在某楼层写入指向指定事件的游标；`fromHere` 表示这一件还没演过。 */
 export function writeCanonCursorAtEvent(
-	store: StoryStore,
+	store: CanonCursorWriteStore,
 	storyId: string,
 	nodeId: string,
 	eventId: number,
@@ -157,7 +169,7 @@ export function startCanonFromHere(
  * 返回新游标；没有下一件时返回 null。
  */
 export function advanceCanonCursor(
-	store: StoryStore,
+	store: CanonCursorWriteStore,
 	storyId: string,
 	nodeId: string,
 	count = 1,
@@ -174,7 +186,7 @@ export function advanceCanonCursor(
 
 /** 原地写回当前事件：玩家偏离或没演完时游标不动。 */
 export function holdCanonCursor(
-	store: StoryStore,
+	store: Pick<StoryStore, "saveCanonCursor">,
 	storyId: string,
 	nodeId: string,
 	resolved: ResolvedCanonCursor,

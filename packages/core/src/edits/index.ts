@@ -19,9 +19,17 @@ export {
 	isPlayerEditKind,
 } from "../domain/edits.js";
 
+export type EditReadStore = Pick<
+	StoryStore,
+	"getHead" | "getPathToNode" | "listPlayerEdits"
+>;
+
+export type GuardBackgroundStore = EditReadStore &
+	Pick<StoryStore, "savePlayerEdit">;
+
 /** 根到给定楼层（不给时是当前 head）的楼层 id；分支隔离靠它。 */
 export function editPathIds(
-	store: StoryStore,
+	store: Pick<StoryStore, "getHead" | "getPathToNode">,
 	storyId: string,
 	nodeId: string | null,
 ): ReadonlySet<string> {
@@ -32,7 +40,7 @@ export function editPathIds(
 
 /** 某一类对象在当前路径上生效的修改；每个对象只留最后一条。 */
 export function readEffectiveEdits(
-	store: StoryStore,
+	store: EditReadStore,
 	storyId: string,
 	nodeId: string | null,
 	kind: PlayerEditKind,
@@ -66,7 +74,7 @@ export function readEditHistory(
  * 调用方拿到 false 只能把内容当作建议。
  */
 export function guardBackgroundWrite(
-	store: StoryStore,
+	store: GuardBackgroundStore,
 	storyId: string,
 	nodeId: string | null,
 	kind: PlayerEditKind,

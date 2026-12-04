@@ -146,7 +146,7 @@ export function PlayFloorList({
 					const siblingIds = collectSiblingIds(tree.data, node.parentId);
 					if (node.role === "user") {
 						return (
-							<div className="said" key={node.id}>
+							<div className="said" id={`floor-${node.id}`} key={node.id}>
 								<span className="label">你</span>
 								<p>{node.raw}</p>
 								{candidateCount > 1 ? (

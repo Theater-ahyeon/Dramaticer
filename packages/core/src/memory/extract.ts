@@ -49,7 +49,7 @@ const BATCH_FIELDS: Readonly<Record<string, true>> = {
 	events: true,
 };
 
-const SYSTEM_PROMPT = [
+export const EVENT_EXTRACTION_SYSTEM_PROMPT = [
 	"你是故事记忆抽取器。阅读给定的楼层，只从窗口内的助手楼层抽取之后仍可能被提起的事实性事件。",
 	"只输出一个 JSON 数组，不要输出解释、前后缀或代码块标记。",
 	"数组的每一项对应一个窗口内的助手楼层，格式：",
@@ -192,7 +192,7 @@ export function createEventExtractionHandler(
 			const window = selectEventWindow(store, job.storyId, windowFloors);
 			if (window === null) return;
 			const messages: LlmMessage[] = [
-				{ role: "system", content: SYSTEM_PROMPT },
+				{ role: "system", content: EVENT_EXTRACTION_SYSTEM_PROMPT },
 				{
 					role: "user",
 					content: formatEventWindow(window, retryHint(job, window)),
@@ -234,12 +234,17 @@ export function createEventExtractionHandler(
 	};
 }
 
+export type EventExtractStore = Pick<
+	StoryStore,
+	"getNode" | "recordEventExtractions" | "saveMemoryEventQuotes"
+>;
+
 /**
  * 把一批已解析的事件写进只追加的事件表，并给窗口内每个楼层写抽取记录；
  * 没有事件的楼层也记一笔，重跑不再调用模型。
  */
 export function recordExtractedEvents(
-	store: StoryStore,
+	store: EventExtractStore,
 	storyId: string,
 	window: EventWindow,
 	batches: readonly BatchExtractedEvents[],

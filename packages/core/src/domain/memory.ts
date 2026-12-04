@@ -14,6 +14,8 @@ export interface MemoryEvent {
 	/** 事件由哪个后台任务写入，例如抽取或 NPC 议程推进。 */
 	readonly source: string;
 	readonly createdAt: string;
+	/** 重放代次；0 表示初始写入，仅在 >0 时附带。 */
+	readonly replayGeneration?: number;
 }
 
 export interface NewMemoryEventInput {
@@ -30,6 +32,7 @@ export interface NewMemoryEventInput {
 	/** 默认是事件抽取。 */
 	readonly source?: string;
 	readonly createdAt?: string;
+	readonly replayGeneration?: number;
 }
 
 export interface GetEventsForPathOptions {

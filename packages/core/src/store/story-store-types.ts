@@ -16,6 +16,7 @@ import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
 import type { OpeningsRepo } from "./repos/openings.js";
 import type { OutlineRepo } from "./repos/outline.js";
+import type { ReplayRepo } from "./repos/replay.js";
 import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
@@ -43,6 +44,7 @@ export interface Repos {
 	readonly turns: TurnsRepo;
 	readonly assistant: AssistantRepo;
 	readonly background: BackgroundRepo;
+	readonly replay: ReplayRepo;
 	readonly sandbox: SandboxRepo;
 }
 
@@ -93,10 +95,12 @@ export type StoryStoreMethods = Pick<
 	Pick<
 		LedgerRepo,
 		| "recordLedgerSettlement"
+		| "upsertLedgerSettlement"
 		| "getLedgerSettlement"
 		| "listLedgerSettlements"
 		| "listUnsettledSettledAssistantNodes"
 		| "insertLedgerChangeCard"
+		| "upsertLedgerChangeCard"
 		| "getLedgerChangeCard"
 		| "listLedgerChangeCards"
 		| "updateLedgerChangeCardStatus"
@@ -218,6 +222,7 @@ export type StoryStoreMethods = Pick<
 		| "insertMemoryEvents"
 		| "listExtractedEventNodeIds"
 		| "recordEventExtractions"
+		| "upsertEventExtraction"
 		| "getEventsForPath"
 		| "getEventsForNode"
 		| "countEventsForNode"
@@ -316,6 +321,22 @@ export type StoryStoreMethods = Pick<
 		| "deferBackgroundJob"
 		| "discardBackgroundJob"
 		| "markBackgroundJobStale"
+	> &
+	Pick<
+		ReplayRepo,
+		| "allocateNextGeneration"
+		| "createReplayRun"
+		| "getReplayRun"
+		| "listReplayRuns"
+		| "getActiveStagingReplay"
+		| "getLatestUnresolvedFailedReplay"
+		| "listCommittedReplayedNodes"
+		| "commitReplayRun"
+		| "failReplayRun"
+		| "markInterruptedReplayRuns"
+		| "listReplayStaleBranches"
+		| "clearReplayStaleBranches"
+		| "findSiblingLeafBranches"
 	> &
 	Pick<
 		CanonRepo,

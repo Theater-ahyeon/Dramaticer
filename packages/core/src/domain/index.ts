@@ -42,6 +42,7 @@ export * from "./memory.js";
 export * from "./ports.js";
 export * from "./preferences.js";
 export * from "./quote.js";
+export * from "./replay.js";
 export * from "./retrieval.js";
 export * from "./run-log.js";
 export * from "./sandbox.js";

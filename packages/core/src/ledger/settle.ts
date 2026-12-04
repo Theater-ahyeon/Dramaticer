@@ -78,12 +78,29 @@ export interface ApplySettlementOptions {
 	readonly writer?: string;
 }
 
+export type SettleStore = Pick<
+	StoryStore,
+	| "resolveEntities"
+	| "uow"
+	| "upsertEntity"
+	| "getStateSnapshot"
+	| "ports"
+	| "recordMemoryRejection"
+	| "deleteStateDiffs"
+	| "recordLedgerSettlement"
+	| "listDirectorPlanEntries"
+	| "getNode"
+	| "listDirectorBeatStatesAlongPath"
+	| "saveDirectorBeatState"
+	| "insertLedgerChangeCard"
+>;
+
 /**
  * 把整次结算输出写进台账：实体候选、实体建档、逐楼层的 diff（经统一受守结算网关）
  * 与变更卡在同一个事务里提交。
  */
 export function applySettlementProposals(
-	store: StoryStore,
+	store: SettleStore,
 	window: SettlementWindow,
 	proposals: ReadonlyMap<string, FloorProposals>,
 	options: ApplySettlementOptions = {},

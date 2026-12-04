@@ -24,6 +24,8 @@ html:root {
 	--on-cinnabar: #ffffff;
 	--ok: #2d6a43;
 	--ok-wash: rgba(45, 106, 67, 0.1);
+	--warn: #805300;
+	--warn-wash: rgba(128, 83, 0, 0.11);
 	--bad: #a3262a;
 	--bad-wash: rgba(163, 38, 42, 0.1);
 	--shadow: 0 1px 2px rgba(60, 40, 20, 0.05), 0 2px 10px rgba(60, 40, 20, 0.05);
@@ -108,6 +110,8 @@ html:root {
 		--on-cinnabar: #1a0e0a;
 		--ok: #86cfa0;
 		--ok-wash: rgba(134, 207, 160, 0.12);
+		--warn: #eab95c;
+		--warn-wash: rgba(234, 185, 92, 0.14);
 		--bad: #f2857c;
 		--bad-wash: rgba(242, 133, 124, 0.13);
 		--shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.25);
@@ -142,6 +146,8 @@ html:root[data-theme="dark"] {
 	--on-cinnabar: #1a0e0a;
 	--ok: #86cfa0;
 	--ok-wash: rgba(134, 207, 160, 0.12);
+	--warn: #eab95c;
+	--warn-wash: rgba(234, 185, 92, 0.14);
 	--bad: #f2857c;
 	--bad-wash: rgba(242, 133, 124, 0.13);
 	--shadow: 0 1px 2px rgba(0, 0, 0, 0.35), 0 2px 10px rgba(0, 0, 0, 0.25);
@@ -1720,6 +1726,70 @@ img.cover {
 .tabs button {
 	flex: 1;
 	padding-inline: 4px;
+}
+.dock-health {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r);
+	background: var(--raise);
+	font-size: 12.5px;
+}
+.dock-health.is-yellow {
+	border-color: var(--warn);
+	background: var(--warn-wash);
+}
+.dock-health.is-red {
+	border-color: var(--bad);
+	background: var(--bad-wash);
+}
+.dock-health-head,
+.dock-health-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.dock-health-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	font-weight: 500;
+}
+.health-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 999px;
+	flex: none;
+	background: var(--ok);
+}
+.health-dot.is-yellow {
+	background: var(--warn);
+}
+.health-dot.is-red {
+	background: var(--bad);
+}
+.dock-health-body,
+.dock-health-stale {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.dock-health-meta {
+	color: var(--muted);
+	font-size: 12px;
+}
+.dock-health-err {
+	color: var(--bad);
+	font-size: 12px;
+	word-break: break-word;
+}
+.dock-health-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
 }
 .thread {
 	display: grid;

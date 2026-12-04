@@ -453,9 +453,18 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 					"scene_analyses",
 					"context_templates",
 					"opening_packs",
+					"replay_runs",
+					"replay_stale_branches",
+					"replay_run_nodes",
 				]) {
 					expect(allTables).toContain(tierB);
 				}
+				expect(readTableColumns(dbPath, "memory_events")).toContain(
+					"replay_generation",
+				);
+				expect(readTableColumns(dbPath, "state_diffs")).toContain(
+					"replay_generation",
+				);
 				const allTriggers = (
 					raw
 						.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
@@ -463,6 +472,29 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 				).map((row) => row.name);
 				expect(allTriggers).toContain("memory_events_immutable");
 				expect(allTriggers).toContain("memory_events_no_delete");
+				raw
+					.prepare(
+						`INSERT INTO memory_events
+							(id, story_id, source_node_id, ordinal, story_time, location, participants, importance, knowers, text, source, created_at)
+						VALUES (?, ?, ?, 0, NULL, NULL, '[]', 0.5, '["*"]', '迁移前事件', 'events', '2026-01-15T08:00:05.000Z')`,
+					)
+					.run(
+						`evt-v${legacyVersion}`,
+						`story-v${legacyVersion}`,
+						`node-asst-v${legacyVersion}`,
+					);
+				expect(() =>
+					raw
+						.prepare(
+							"UPDATE memory_events SET text = '篡改事件' WHERE story_id = ?",
+						)
+						.run(`story-v${legacyVersion}`),
+				).toThrow();
+				expect(() =>
+					raw
+						.prepare("DELETE FROM memory_events WHERE story_id = ?")
+						.run(`story-v${legacyVersion}`),
+				).toThrow();
 				expect(() =>
 					raw
 						.prepare("UPDATE nodes SET raw = '篡改' WHERE id = ?")

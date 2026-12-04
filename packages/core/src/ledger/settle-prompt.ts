@@ -192,11 +192,26 @@ export interface SettlementWindow {
 	readonly stateDefinitions: readonly SettlementStateDefinition[];
 }
 
+export type SettleNodesPromptStore = Pick<
+	StoryStore,
+	| "getNode"
+	| "getStateDiffs"
+	| "getStateSnapshot"
+	| "getPathToHead"
+	| "getPathToNode"
+	| "listDirectorPlanEntries"
+	| "listDirectorBeatStatesAlongPath"
+	| "listImportAuditEntries"
+>;
+
+export type SettlePromptStore = SettleNodesPromptStore &
+	Pick<StoryStore, "listUnsettledSettledAssistantNodes">;
+
 /**
  * 读取当前路径上待结算的窗口。没有待结算楼层时返回 null。
  */
 export function prepareSettlement(
-	store: StoryStore,
+	store: SettlePromptStore,
 	storyId: string,
 	options: PrepareSettlementOptions = {},
 ): SettlementWindow | null {
@@ -211,7 +226,7 @@ export function prepareSettlement(
  * 按路径从旧到新，调用方保证它们都在当前 head 路径上。
  */
 export function prepareSettlementForNodes(
-	store: StoryStore,
+	store: SettleNodesPromptStore,
 	storyId: string,
 	nodeIds: readonly string[],
 	options: PrepareSettlementOptions = {},
@@ -286,7 +301,10 @@ export function resolveSettlementOptions(
 	return { windowSize, conflictWindowFloors };
 }
 
-function readWindowFloor(store: StoryStore, nodeId: string): WindowFloor {
+function readWindowFloor(
+	store: Pick<StoryStore, "getNode" | "getStateDiffs">,
+	nodeId: string,
+): WindowFloor {
 	const node = store.getNode(nodeId);
 	if (!node) {
 		throw new Error(`结算窗口里的楼层不存在：${nodeId}`);
@@ -361,7 +379,10 @@ function buildUserContent(
 
 /** 每个楼层在它父节点处的当前拍；没有计划、拍已耗尽或根楼层时不写。 */
 function readWindowBeats(
-	store: StoryStore,
+	store: Pick<
+		StoryStore,
+		"listDirectorPlanEntries" | "getNode" | "listDirectorBeatStatesAlongPath"
+	>,
 	storyId: string,
 	floors: readonly WindowFloor[],
 ): WindowBeat[] | null {
@@ -453,7 +474,7 @@ function readRequiredText(value: unknown, label: string): string {
 
 /** 结算窗口与冲突检查使用的最近楼层原文；以当前 head 为终点。 */
 function readConflictWindow(
-	store: StoryStore,
+	store: Pick<StoryStore, "getPathToHead" | "getPathToNode">,
 	storyId: string,
 	fallbackNodeId: string,
 	floors: number,

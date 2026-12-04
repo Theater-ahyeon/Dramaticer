@@ -44,8 +44,17 @@ export interface EffectiveCanonTimelineEntry extends EffectiveCanonEvent {
 	readonly state: CanonEventState;
 }
 
+export type CanonEditsReadStore = Pick<
+	StoryStore,
+	| "getPathToNode"
+	| "listCanonEventEdits"
+	| "getCanonBook"
+	| "getCanonChapter"
+	| "listCanonVoices"
+>;
+
 function pathNodeIds(
-	store: StoryStore,
+	store: Pick<StoryStore, "getPathToNode">,
 	nodeId: string | null,
 ): ReadonlySet<string> | null {
 	if (nodeId === null) return null;
@@ -53,7 +62,7 @@ function pathNodeIds(
 }
 
 function visibleEdits(
-	store: StoryStore,
+	store: Pick<StoryStore, "getPathToNode" | "listCanonEventEdits">,
 	storyId: string,
 	nodeId: string | null,
 	eventId: number,
@@ -75,7 +84,7 @@ function latestByField(
 }
 
 export function baseCanonEventPassage(
-	store: StoryStore,
+	store: Pick<StoryStore, "getCanonBook" | "getCanonChapter">,
 	event: CanonEventRecord,
 ): readonly string[] {
 	const book = store.getCanonBook(event.bookId);
@@ -88,7 +97,7 @@ export function baseCanonEventPassage(
 }
 
 export function baseCanonEventVoices(
-	store: StoryStore,
+	store: Pick<StoryStore, "listCanonVoices">,
 	event: CanonEventRecord,
 ): readonly CanonEventVoiceEdit[] {
 	return store
@@ -103,7 +112,10 @@ export function baseCanonEventVoices(
 
 /** 抽取结果里这一格原本的内容；撤销到第一版之前时用它做新记录。 */
 export function baseCanonEventFieldValue(
-	store: StoryStore,
+	store: Pick<
+		StoryStore,
+		"getCanonBook" | "getCanonChapter" | "listCanonVoices"
+	>,
 	event: CanonEventRecord,
 	field: CanonEventField,
 ): CanonEventFieldValue {
@@ -126,7 +138,7 @@ export function baseCanonEventFieldValue(
  * 抽取结果。窗口、走向页与原著页都从这里读。
  */
 export function readEffectiveCanonEvent(
-	store: StoryStore,
+	store: CanonEditsReadStore,
 	storyId: string,
 	nodeId: string | null,
 	event: CanonEventRecord,

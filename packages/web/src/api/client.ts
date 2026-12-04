@@ -163,6 +163,9 @@ export class ApiClient {
 	readonly getCompressions: MemoryApi["getCompressions"];
 	readonly getDirector: MemoryApi["getDirector"];
 	readonly getActions: MemoryApi["getActions"];
+	readonly getBackgroundHealth: MemoryApi["getBackgroundHealth"];
+	readonly replayBackground: MemoryApi["replayBackground"];
+	readonly listBackgroundReplayRuns: MemoryApi["listBackgroundReplayRuns"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -273,6 +276,9 @@ export class ApiClient {
 		this.getCompressions = memory.getCompressions;
 		this.getDirector = memory.getDirector;
 		this.getActions = memory.getActions;
+		this.getBackgroundHealth = memory.getBackgroundHealth;
+		this.replayBackground = memory.replayBackground;
+		this.listBackgroundReplayRuns = memory.listBackgroundReplayRuns;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;

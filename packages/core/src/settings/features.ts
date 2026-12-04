@@ -87,9 +87,24 @@ export {
 	sanitizeFeatureSwitchOverrides,
 };
 
+export type StoryFeatureStore = Pick<
+	StoryStore,
+	| "listImportAuditEntries"
+	| "listLoreEntries"
+	| "listEntities"
+	| "listStoryRules"
+	| "getStorySettings"
+>;
+
 /** 从导入分型、实体、规则声明与世界书推出这张卡自带的能力。 */
 export function readStoryFeatureCapabilities(
-	store: StoryStore,
+	store: Pick<
+		StoryStore,
+		| "listImportAuditEntries"
+		| "listLoreEntries"
+		| "listEntities"
+		| "listStoryRules"
+	>,
 	storyId: string,
 ): FeatureCapabilities {
 	const auditEntries = store.listImportAuditEntries(storyId);
@@ -104,7 +119,7 @@ export function readStoryFeatureCapabilities(
 
 /** 故事当前生效的开关状态；`turnOverrides` 只影响这一次解析。 */
 export function readStoryFeatureState(
-	store: StoryStore,
+	store: StoryFeatureStore,
 	storyId: string,
 	turnOverrides?: FeatureSwitchOverrides,
 ): FeatureState {

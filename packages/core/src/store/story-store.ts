@@ -30,6 +30,7 @@ import { MemoryRepo } from "./repos/memory.js";
 import { NodesRepo } from "./repos/nodes.js";
 import { OpeningsRepo } from "./repos/openings.js";
 import { OutlineRepo } from "./repos/outline.js";
+import { ReplayRepo } from "./repos/replay.js";
 import { SandboxRepo } from "./repos/sandbox.js";
 import { ScenesRepo } from "./repos/scenes.js";
 import {
@@ -148,6 +149,7 @@ export class StoryStore {
 			turns: new TurnsRepo(...args),
 			assistant: new AssistantRepo(...args),
 			background: new BackgroundRepo(...args),
+			replay: new ReplayRepo(...args),
 			sandbox: new SandboxRepo(...args),
 		};
 		this.ports = createUnitOfWorkPorts({
@@ -156,7 +158,9 @@ export class StoryStore {
 			ledgerDiffs: ledgerDiffsPort,
 			playerEdits: playerEditsPort,
 			directorLines: this[REPOS]["director-lines"],
+			directorPlan: this[REPOS]["director-plan"],
 			preferences: this[REPOS].nodes,
+			replay: this[REPOS].replay,
 		});
 		this.uow = new SqliteUnitOfWork(db, this.ports);
 	}

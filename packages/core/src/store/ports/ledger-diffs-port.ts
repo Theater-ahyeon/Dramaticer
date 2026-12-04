@@ -11,7 +11,7 @@ import type {
 	NodesPort,
 	PlayerEditsPort,
 } from "../../domain/ports.js";
-import { isJsonObject } from "../../json.js";
+import { type JsonObject, isJsonObject } from "../../json.js";
 import { applyStateDiffsTo } from "../../state.js";
 import type {
 	NewStateDiff,
@@ -37,6 +37,7 @@ interface StateDiffRow {
 	readonly story_time_end: string | null;
 	readonly confidence: number | null;
 	readonly created_at: string;
+	readonly replay_generation?: number;
 }
 
 interface StateSnapshotRow {
@@ -56,11 +57,37 @@ interface NormalisedStateDiff {
 	readonly source: string;
 	readonly storyTime: StoryTime | null;
 	readonly confidence: number | null;
+	readonly explicitGeneration: number | undefined;
+}
+
+function effectiveDiffGenSql(nodeIdExpr: string): string {
+	return `MAX(
+		COALESCE((
+			SELECT MAX(sd2.replay_generation)
+			FROM state_diffs sd2
+			JOIN replay_runs r
+				ON r.story_id = sd2.story_id
+				AND r.replay_generation = sd2.replay_generation
+				AND r.status = 'committed'
+			WHERE sd2.node_id = ${nodeIdExpr}
+				AND sd2.replay_generation > 0
+		), 0),
+		COALESCE((
+			SELECT MAX(r.replay_generation)
+			FROM replay_run_nodes rn
+			JOIN replay_runs r ON r.id = rn.replay_run_id
+			WHERE rn.node_id = ${nodeIdExpr}
+				AND rn.diffs_replayed = 1
+				AND r.status = 'committed'
+				AND r.replay_generation > 0
+		), 0)
+	)`;
 }
 
 function rowToStateDiff(row: StateDiffRow): StateDiff {
 	const path: unknown = JSON.parse(row.path);
 	assertLedgerPath(path, `状态 diff ${row.id} 的 path`);
+	const generation = row.replay_generation ?? 0;
 	return {
 		id: row.id,
 		storyId: row.story_id,
@@ -77,6 +104,7 @@ function rowToStateDiff(row: StateDiffRow): StateDiff {
 				: { start: row.story_time_start, end: row.story_time_end },
 		confidence: row.confidence,
 		createdAt: row.created_at,
+		...(generation > 0 ? { replayGeneration: generation } : {}),
 	};
 }
 
@@ -130,24 +158,20 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		);
 		const createdAt = new Date().toISOString();
 		const insert = this.#db.prepare(
-			`INSERT INTO state_diffs (story_id, node_id, ordinal, path, op, value, reason, source, story_time_start, story_time_end, confidence, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO state_diffs (story_id, node_id, ordinal, path, op, value, reason, source, story_time_start, story_time_end, confidence, created_at, replay_generation)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 		const nextOrdinal = this.#db.prepare(
 			"SELECT COALESCE(MAX(ordinal), -1) + 1 AS next_ordinal FROM state_diffs WHERE node_id = ?",
 		);
-		// 写入新的 diff 后，该楼层及其全部后代的快照都已过期。
-		const invalidateSnapshots = this.#db.prepare(
-			`WITH RECURSIVE affected(node_id) AS (
-				SELECT id FROM nodes WHERE id = ?
-				UNION ALL
-				SELECT nodes.id FROM nodes JOIN affected ON nodes.parent_id = affected.node_id
-			)
-			DELETE FROM state_snapshots WHERE node_id IN (SELECT node_id FROM affected)`,
+		const readEffectiveGen = this.#db.prepare(
+			`SELECT ${effectiveDiffGenSql("@nodeId")} AS gen`,
 		);
 		const run = this.#db.transaction(
 			(diffs: readonly NormalisedStateDiff[]): StateDiff[] => {
 				const ordinals = new Map<string, number>();
+				const effectiveGens = new Map<string, number>();
+				const invalidateNodes = new Set<string>();
 				const stored: StateDiff[] = [];
 				for (const diff of diffs) {
 					let ordinal = ordinals.get(diff.nodeId);
@@ -156,6 +180,20 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 							next_ordinal: number;
 						};
 						ordinal = row.next_ordinal;
+					}
+					let generation = diff.explicitGeneration;
+					if (generation === undefined) {
+						generation = effectiveGens.get(diff.nodeId);
+						if (generation === undefined) {
+							const row = readEffectiveGen.get({ nodeId: diff.nodeId }) as {
+								readonly gen: number;
+							};
+							generation = row.gen;
+							effectiveGens.set(diff.nodeId, generation);
+						}
+						invalidateNodes.add(diff.nodeId);
+					} else if (generation === 0) {
+						invalidateNodes.add(diff.nodeId);
 					}
 					const info = insert.run(
 						diff.storyId,
@@ -170,6 +208,7 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 						diff.storyTime?.end ?? null,
 						diff.confidence,
 						createdAt,
+						generation,
 					);
 					ordinals.set(diff.nodeId, ordinal + 1);
 					stored.push({
@@ -185,10 +224,11 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 						storyTime: diff.storyTime,
 						confidence: diff.confidence,
 						createdAt,
+						...(generation > 0 ? { replayGeneration: generation } : {}),
 					});
 				}
-				for (const nodeId of new Set(diffs.map((diff) => diff.nodeId))) {
-					invalidateSnapshots.run(nodeId);
+				if (invalidateNodes.size > 0) {
+					this.invalidateStateSnapshots([...invalidateNodes]);
 				}
 				return stored;
 			},
@@ -202,9 +242,34 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		}
 		const rows = this.#db
 			.prepare(
-				"SELECT * FROM state_diffs WHERE node_id = ? ORDER BY ordinal ASC",
+				`SELECT * FROM state_diffs
+				WHERE node_id = ?
+					AND replay_generation = ${effectiveDiffGenSql("state_diffs.node_id")}
+				ORDER BY ordinal ASC`,
 			)
 			.all(nodeId) as StateDiffRow[];
+		return rows.map(rowToStateDiff);
+	}
+
+	getStateDiffsAtGeneration(
+		nodeId: string,
+		replayGeneration: number,
+	): StateDiff[] {
+		if (!this.#nodes.getNode(nodeId)) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		if (!Number.isInteger(replayGeneration) || replayGeneration < 0) {
+			throw new Error(
+				`replayGeneration 必须是非负整数：${String(replayGeneration)}`,
+			);
+		}
+		const rows = this.#db
+			.prepare(
+				`SELECT * FROM state_diffs
+				WHERE node_id = ? AND replay_generation = ?
+				ORDER BY ordinal ASC`,
+			)
+			.all(nodeId, replayGeneration) as StateDiffRow[];
 		return rows.map(rowToStateDiff);
 	}
 
@@ -256,9 +321,16 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 					SELECT nodes.parent_id, chain.depth + 1
 					FROM nodes JOIN chain ON nodes.id = chain.node_id
 					WHERE nodes.parent_id IS NOT NULL
+				),
+				effective_gen(node_id, gen) AS (
+					SELECT chain.node_id, ${effectiveDiffGenSql("chain.node_id")}
+					FROM chain
 				)
 				SELECT state_diffs.*
-				FROM state_diffs JOIN chain ON state_diffs.node_id = chain.node_id
+				FROM state_diffs
+				JOIN chain ON state_diffs.node_id = chain.node_id
+				JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
+					AND effective_gen.gen = state_diffs.replay_generation
 				ORDER BY chain.depth DESC, state_diffs.ordinal ASC`,
 			)
 			.all(nodeId) as StateDiffRow[];
@@ -277,9 +349,16 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 					SELECT nodes.parent_id
 					FROM nodes JOIN chain ON nodes.id = chain.node_id
 					WHERE nodes.parent_id IS NOT NULL
+				),
+				effective_gen(node_id, gen) AS (
+					SELECT chain.node_id, ${effectiveDiffGenSql("chain.node_id")}
+					FROM chain
 				)
 				SELECT COUNT(*) AS count
-				FROM state_diffs JOIN chain ON state_diffs.node_id = chain.node_id`,
+				FROM state_diffs
+				JOIN chain ON state_diffs.node_id = chain.node_id
+				JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
+					AND effective_gen.gen = state_diffs.replay_generation`,
 			)
 			.get(nodeId) as { readonly count: number };
 		return row.count;
@@ -326,6 +405,53 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 	getStateSnapshotAtHead(storyId: string): StateSnapshot | null {
 		const head = this.#nodes.getHead(storyId);
 		return head === null ? null : this.getStateSnapshot(head.id);
+	}
+
+	invalidateStateSnapshots(nodeIds: readonly string[]): void {
+		const unique = [...new Set(nodeIds)];
+		if (unique.length === 0) return;
+		const invalidate = this.#db.prepare(
+			`WITH RECURSIVE affected(node_id) AS (
+				SELECT id FROM nodes WHERE id = ?
+				UNION ALL
+				SELECT nodes.id FROM nodes JOIN affected ON nodes.parent_id = affected.node_id
+			)
+			DELETE FROM state_snapshots WHERE node_id IN (SELECT node_id FROM affected)`,
+		);
+		this.#db.transaction(() => {
+			for (const nodeId of unique) {
+				invalidate.run(nodeId);
+			}
+		})();
+	}
+
+	saveStateSnapshot(
+		nodeId: string,
+		storyId: string,
+		state: JsonObject,
+		computedAt?: string,
+	): StateSnapshot {
+		const node = this.#nodes.getNode(nodeId);
+		if (!node) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		if (node.storyId !== storyId) {
+			throw new Error(`楼层 ${nodeId} 与故事 ${storyId} 不一致`);
+		}
+		if (!isJsonObject(state)) {
+			throw new Error(`楼层 ${nodeId} 的状态快照必须是 JSON 对象`);
+		}
+		const at = computedAt ?? new Date().toISOString();
+		this.#db
+			.prepare(
+				`INSERT INTO state_snapshots (node_id, story_id, state, computed_at)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT (node_id) DO UPDATE SET
+					state = excluded.state,
+					computed_at = excluded.computed_at`,
+			)
+			.run(nodeId, storyId, JSON.stringify(state), at);
+		return { nodeId, storyId, state, computedAt: at };
 	}
 
 	#dropLockedStateDiffs(inputs: readonly NewStateDiff[]): NewStateDiff[] {
@@ -416,6 +542,17 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		} else if ("value" in input && input.value !== undefined) {
 			throw new Error(`${label} 的 op 为 delete 时不能携带 value`);
 		}
+		let explicitGeneration: number | undefined;
+		if (input.replayGeneration !== undefined) {
+			if (
+				typeof input.replayGeneration !== "number" ||
+				!Number.isInteger(input.replayGeneration) ||
+				input.replayGeneration < 0
+			) {
+				throw new Error(`${label} 的 replayGeneration 必须是不小于 0 的整数`);
+			}
+			explicitGeneration = input.replayGeneration;
+		}
 		return {
 			storyId: input.storyId,
 			nodeId: input.nodeId,
@@ -429,6 +566,7 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 				input.confidence,
 				`${label} 的 confidence`,
 			),
+			explicitGeneration,
 		};
 	}
 }

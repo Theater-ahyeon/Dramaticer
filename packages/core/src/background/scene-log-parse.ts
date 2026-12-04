@@ -26,7 +26,10 @@ import {
 	type ExtractedEvent,
 	parseEventExtraction,
 } from "../memory/extract.js";
-import { readStoryFeatureState } from "../settings/features.js";
+import {
+	type StoryFeatureStore,
+	readStoryFeatureState,
+} from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 
@@ -82,7 +85,7 @@ export const SCENE_LOG_OPTION_MAX = 4;
 
 /** 按故事的功能开关决定这一楼的局面更新要顺带哪些部分。 */
 export function readSituationParts(
-	store: StoryStore,
+	store: StoryFeatureStore,
 	storyId: string,
 ): SituationParts {
 	const features = readStoryFeatureState(store, storyId).values;

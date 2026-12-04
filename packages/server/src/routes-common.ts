@@ -1,6 +1,7 @@
 // server 路由：各路由文件共用的参数校验、错误响应与视图转换（refactor/06 从 routes.ts 拆出）。
 import type { IncomingMessage } from "node:http";
 import {
+	CasConflictError,
 	DIRECTOR_CONFIG_KEYS,
 	type HeadCasGuard,
 	STORY_SETTINGS_UPDATE_KEYS,
@@ -231,4 +232,33 @@ export function readOptionalCasGuard(
 		...(hasHead ? { expectedHeadId } : {}),
 		...(hasRev ? { expectedRevision } : {}),
 	};
+}
+
+/** 校验头指针乐观锁（CAS），不匹配时抛出 CasConflictError（409）。 */
+export function assertHeadCas(
+	store: StoryStore,
+	storyId: string,
+	cas: HeadCasGuard,
+): void {
+	const current = store.getHeadState(storyId);
+	const headMismatch =
+		cas.expectedHeadId !== undefined &&
+		cas.expectedHeadId !== current.headNodeId;
+	const revisionMismatch =
+		cas.expectedRevision !== undefined &&
+		cas.expectedRevision !== current.headRevision;
+	if (headMismatch || revisionMismatch) {
+		throw new CasConflictError({
+			code: "CAS_CONFLICT",
+			storyId,
+			...(cas.expectedHeadId === undefined
+				? {}
+				: { expectedHeadId: cas.expectedHeadId }),
+			actualHeadId: current.headNodeId,
+			...(cas.expectedRevision === undefined
+				? {}
+				: { expectedRevision: cas.expectedRevision }),
+			actualRevision: current.headRevision,
+		});
+	}
 }

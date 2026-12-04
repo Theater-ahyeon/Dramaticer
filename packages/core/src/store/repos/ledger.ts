@@ -92,6 +92,18 @@ function rowToLedgerChangeCard(row: LedgerChangeCardRow): LedgerChangeCard {
 export class LedgerRepo extends StoreRepo {
 	/** 记录一个楼层的结算结果；同一楼层只允许结算一次。 */
 	recordLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement {
+		return this.#saveLedgerSettlement(input, false);
+	}
+
+	/** 原子重放提交专用：写入或更新楼层结算结果。 */
+	upsertLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement {
+		return this.#saveLedgerSettlement(input, true);
+	}
+
+	#saveLedgerSettlement(
+		input: NewLedgerSettlement,
+		allowOverwrite: boolean,
+	): LedgerSettlement {
 		assertNonEmptyString(input.nodeId, "结算记录的楼层 id");
 		assertNonEmptyString(input.storyId, "结算记录的故事 id");
 		const node = this.deps.nodes.getNode(input.nodeId);
@@ -112,7 +124,7 @@ export class LedgerRepo extends StoreRepo {
 			throw new Error("结算记录的新增条数必须是非负整数");
 		}
 		const repairs = assertLedgerRepairs(input.repairs, `楼层 ${input.nodeId}`);
-		if (this.getLedgerSettlement(input.nodeId) !== null) {
+		if (!allowOverwrite && this.getLedgerSettlement(input.nodeId) !== null) {
 			throw new Error(`楼层 ${input.nodeId} 已经结算过`);
 		}
 		const createdAt = input.createdAt ?? new Date().toISOString();
@@ -121,7 +133,12 @@ export class LedgerRepo extends StoreRepo {
 			.prepare(
 				`INSERT INTO ledger_settlements
 					(node_id, story_id, source, added_count, repairs, created_at)
-				VALUES (?, ?, ?, ?, ?, ?)`,
+				VALUES (?, ?, ?, ?, ?, ?)
+				ON CONFLICT (node_id) DO UPDATE SET
+					source = excluded.source,
+					added_count = excluded.added_count,
+					repairs = excluded.repairs,
+					created_at = excluded.created_at`,
 			)
 			.run(
 				input.nodeId,
@@ -211,6 +228,18 @@ export class LedgerRepo extends StoreRepo {
 
 	/** 写入一张变更卡；同一 id 只能写一次。 */
 	insertLedgerChangeCard(input: NewLedgerChangeCardInput): LedgerChangeCard {
+		return this.#saveLedgerChangeCard(input, false);
+	}
+
+	/** 重放原子提交专用：若同 id 卡片尚未存在则写入，已存在且仍为 pending 则更新内容。 */
+	upsertLedgerChangeCard(input: NewLedgerChangeCardInput): LedgerChangeCard {
+		return this.#saveLedgerChangeCard(input, true);
+	}
+
+	#saveLedgerChangeCard(
+		input: NewLedgerChangeCardInput,
+		allowOverwrite: boolean,
+	): LedgerChangeCard {
 		assertNonEmptyString(input.id, "变更卡 id");
 		assertNonEmptyString(input.storyId, "变更卡的故事 id");
 		if (!this.storyExists(input.storyId)) {
@@ -292,8 +321,32 @@ export class LedgerRepo extends StoreRepo {
 		} else if (decidedAt === null) {
 			throw new Error("已决定的变更卡必须有决定时间");
 		}
-		if (this.getLedgerChangeCard(input.id) !== null) {
-			throw new Error(`变更卡已存在：${input.id}`);
+		const existing = this.getLedgerChangeCard(input.id);
+		if (existing !== null) {
+			if (!allowOverwrite) {
+				throw new Error(`变更卡已存在：${input.id}`);
+			}
+			if (existing.status !== "pending") {
+				return existing;
+			}
+			this.db
+				.prepare(
+					`UPDATE ledger_change_cards
+					SET text = ?, diffs = ?, before = ?, created_at = ?
+					WHERE id = ?`,
+				)
+				.run(
+					input.text,
+					JSON.stringify(diffs),
+					JSON.stringify(before),
+					createdAt,
+					input.id,
+				);
+			const updated = this.getLedgerChangeCard(input.id);
+			if (updated === null) {
+				throw new Error(`变更卡 ${input.id} 更新后读取失败`);
+			}
+			return updated;
 		}
 		this.db
 			.prepare(

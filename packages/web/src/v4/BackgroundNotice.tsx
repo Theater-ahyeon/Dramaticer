@@ -1,4 +1,5 @@
-import type { BackgroundHealth, LlmModelRole } from "@dramaticer/core";
+import type { LlmModelRole } from "@dramaticer/core";
+import type { BackgroundHealthView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { MODEL_ROLE_CHOICES } from "./channels-form";
@@ -7,9 +8,7 @@ import { TLink, sp } from "./ui";
 // 后台失败可见（refactor/03）：后台任务连续因为渠道失败而出错时，故事页顶部显示
 // 「后台任务连续失败 N 次」与原因；后台恢复后自动消失，关掉的同一条不再出现。
 
-export type BackgroundHealthView = BackgroundHealth & {
-	readonly roles: readonly LlmModelRole[];
-};
+export type { BackgroundHealthView };
 
 const POLL_MS = 20_000;
 
@@ -41,24 +40,32 @@ export function describeRoles(roles: readonly LlmModelRole[]): string {
 export function BackgroundNotice({
 	storyId,
 	tick,
+	health: providedHealth,
+	onJumpToNode,
 }: {
 	readonly storyId: string;
 	/** 回合结束等时机变化一次，让提示重新读取后台状态。 */
 	readonly tick: number;
+	readonly health?: BackgroundHealthView | null;
+	readonly onJumpToNode?: (nodeId: string) => void;
 }) {
-	const [health, setHealth] = useState<BackgroundHealthView | null>(null);
+	const [polledHealth, setPolledHealth] = useState<BackgroundHealthView | null>(
+		null,
+	);
+	const health = providedHealth === undefined ? polledHealth : providedHealth;
 	const [dismissed, setDismissed] = useState<string | null>(() =>
 		readDismissed(storyId),
 	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: tick 只用来触发重新读取
 	useEffect(() => {
+		if (providedHealth !== undefined) return;
 		let active = true;
 		const load = () => {
 			void api
 				.get<BackgroundHealthView>(sp(storyId, "/background/health"))
 				.then((value) => {
-					if (active) setHealth(value);
+					if (active) setPolledHealth(value);
 				})
 				.catch(() => {
 					// 读不到状态时不显示提示，不打扰正文。
@@ -70,7 +77,7 @@ export function BackgroundNotice({
 			active = false;
 			window.clearInterval(timer);
 		};
-	}, [storyId, tick]);
+	}, [storyId, tick, providedHealth]);
 
 	if (health === null || !health.paused) return null;
 	const signature = signatureOf(health);
@@ -91,6 +98,19 @@ export function BackgroundNotice({
 					{health.error === null ? "" : `：${health.error}`}
 				</p>
 			</div>
+			{health.failedNodeId !== null && onJumpToNode !== undefined ? (
+				<button
+					type="button"
+					className="btn sm"
+					onClick={() => {
+						if (health.failedNodeId !== null) {
+							onJumpToNode(health.failedNodeId);
+						}
+					}}
+				>
+					定位失败楼层
+				</button>
+			) : null}
 			<TLink className="btn sm" to="/settings">
 				检查渠道
 			</TLink>

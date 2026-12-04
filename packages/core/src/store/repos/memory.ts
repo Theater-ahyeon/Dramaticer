@@ -69,6 +69,7 @@ interface MemoryEventRow {
 	readonly text: string;
 	readonly source: string;
 	readonly created_at: string;
+	readonly replay_generation?: number;
 }
 
 interface NormalisedMemoryEvent {
@@ -84,6 +85,7 @@ interface NormalisedMemoryEvent {
 	readonly text: string;
 	readonly source: string;
 	readonly createdAt: string;
+	readonly explicitGeneration: number | undefined;
 }
 
 export interface RecordEventExtractionsInput {
@@ -92,6 +94,22 @@ export interface RecordEventExtractionsInput {
 	readonly nodeIds: readonly string[];
 	readonly events: readonly NewMemoryEventInput[];
 	readonly createdAt?: string;
+	readonly replayGeneration?: number;
+}
+
+function effectiveEventsGenSql(nodeIdExpr: string): string {
+	return `MAX(
+		COALESCE((
+			SELECT MAX(me2.replay_generation) FROM memory_events me2
+			JOIN replay_runs r ON r.story_id = me2.story_id AND r.replay_generation = me2.replay_generation AND r.status = 'committed'
+			WHERE me2.source_node_id = ${nodeIdExpr} AND me2.replay_generation > 0
+		), 0),
+		COALESCE((
+			SELECT MAX(r.replay_generation) FROM replay_run_nodes rn
+			JOIN replay_runs r ON r.id = rn.replay_run_id
+			WHERE rn.node_id = ${nodeIdExpr} AND rn.events_replayed = 1 AND r.status = 'committed' AND r.replay_generation > 0
+		), 0)
+	)`;
 }
 
 function normaliseNameArray(value: unknown, label: string): string[] {
@@ -111,6 +129,7 @@ function normaliseNameArray(value: unknown, label: string): string[] {
 }
 
 function rowToMemoryEvent(row: MemoryEventRow): MemoryEvent {
+	const generation = row.replay_generation ?? 0;
 	return {
 		id: row.id,
 		storyId: row.story_id,
@@ -127,6 +146,7 @@ function rowToMemoryEvent(row: MemoryEventRow): MemoryEvent {
 		text: row.text,
 		source: row.source,
 		createdAt: row.created_at,
+		...(generation > 0 ? { replayGeneration: generation } : {}),
 	};
 }
 
@@ -155,17 +175,50 @@ export class MemoryRepo extends StoreRepo {
 		const insert = this.db.prepare(
 			`INSERT INTO memory_events
 				(id, story_id, source_node_id, ordinal, story_time, location,
-				 participants, importance, knowers, text, source, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 participants, importance, knowers, text, source, created_at, replay_generation)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		);
+		const nextOrdinalStmt = this.db.prepare(
+			"SELECT COALESCE(MAX(ordinal), -1) + 1 AS next_ordinal FROM memory_events WHERE source_node_id = ?",
+		);
+		const effectiveGenStmt = this.db.prepare(
+			`SELECT ${effectiveEventsGenSql("@nodeId")} AS gen`,
 		);
 		const created: MemoryEvent[] = [];
 		this.db.transaction(() => {
+			const nextOrdinals = new Map<string, number>();
+			const effectiveGens = new Map<string, number>();
 			for (const event of normalised) {
+				let generation = event.explicitGeneration;
+				if (generation === undefined) {
+					generation = effectiveGens.get(event.sourceNodeId);
+					if (generation === undefined) {
+						generation = (
+							effectiveGenStmt.get({ nodeId: event.sourceNodeId }) as {
+								readonly gen: number;
+							}
+						).gen;
+						effectiveGens.set(event.sourceNodeId, generation);
+					}
+				}
+				let ordinal = event.ordinal;
+				if (generation > 0) {
+					let nextOrd = nextOrdinals.get(event.sourceNodeId);
+					if (nextOrd === undefined) {
+						nextOrd = (
+							nextOrdinalStmt.get(event.sourceNodeId) as {
+								readonly next_ordinal: number;
+							}
+						).next_ordinal;
+					}
+					ordinal = Math.max(ordinal, nextOrd);
+					nextOrdinals.set(event.sourceNodeId, ordinal + 1);
+				}
 				insert.run(
 					event.id,
 					event.storyId,
 					event.sourceNodeId,
-					event.ordinal,
+					ordinal,
 					event.storyTime,
 					event.location,
 					JSON.stringify(event.participants),
@@ -174,12 +227,13 @@ export class MemoryRepo extends StoreRepo {
 					event.text,
 					event.source,
 					event.createdAt,
+					generation,
 				);
 				created.push({
 					id: event.id,
 					storyId: event.storyId,
 					sourceNodeId: event.sourceNodeId,
-					ordinal: event.ordinal,
+					ordinal,
 					storyTime: event.storyTime,
 					location: event.location,
 					participants: [...event.participants],
@@ -188,6 +242,7 @@ export class MemoryRepo extends StoreRepo {
 					text: event.text,
 					source: event.source,
 					createdAt: event.createdAt,
+					...(generation > 0 ? { replayGeneration: generation } : {}),
 				});
 			}
 		})();
@@ -207,6 +262,15 @@ export class MemoryRepo extends StoreRepo {
 			.prepare(
 				`SELECT source_node_id AS id FROM memory_events
 				WHERE story_id = ? AND source = ?
+					AND (
+						replay_generation = 0
+						OR EXISTS (
+							SELECT 1 FROM replay_runs r
+							WHERE r.story_id = memory_events.story_id
+								AND r.replay_generation = memory_events.replay_generation
+								AND r.status = 'committed'
+						)
+					)
 				UNION
 				SELECT node_id AS id FROM event_extractions WHERE story_id = ?`,
 			)
@@ -265,43 +329,67 @@ export class MemoryRepo extends StoreRepo {
 		}
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "事件抽取记录的创建时间");
-		const insertEvent = this.db.prepare(
-			`INSERT INTO memory_events
-				(id, story_id, source_node_id, ordinal, story_time, location,
-				 participants, importance, knowers, text, source, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		);
-		const insertExtraction = this.db.prepare(
-			`INSERT INTO event_extractions (node_id, story_id, event_count, created_at)
-			VALUES (?, ?, ?, ?)
-			ON CONFLICT (node_id) DO UPDATE SET event_count = excluded.event_count`,
-		);
+		const generation = input.replayGeneration;
+		if (
+			generation !== undefined &&
+			(!Number.isInteger(generation) || generation < 0)
+		) {
+			throw new Error(
+				`事件抽取记录的 replayGeneration 必须是非负整数：${String(generation)}`,
+			);
+		}
 		this.db.transaction(() => {
-			for (const event of normalised) {
-				insertEvent.run(
-					event.id,
-					event.storyId,
-					event.sourceNodeId,
-					event.ordinal,
-					event.storyTime,
-					event.location,
-					JSON.stringify(event.participants),
-					event.importance,
-					JSON.stringify(event.knowers),
-					event.text,
-					event.source,
-					event.createdAt,
+			if (normalised.length > 0) {
+				this.insertMemoryEvents(
+					normalised.map((event) => ({
+						id: event.id,
+						storyId: event.storyId,
+						sourceNodeId: event.sourceNodeId,
+						ordinal: event.ordinal,
+						storyTime: event.storyTime,
+						location: event.location,
+						participants: event.participants,
+						importance: event.importance,
+						knowers: event.knowers,
+						text: event.text,
+						source: event.source,
+						createdAt: event.createdAt,
+						...(generation !== undefined
+							? { replayGeneration: generation }
+							: event.explicitGeneration !== undefined
+								? { replayGeneration: event.explicitGeneration }
+								: {}),
+					})),
 				);
 			}
-			for (const nodeId of nodeIds) {
-				insertExtraction.run(
-					nodeId,
-					input.storyId,
-					counts.get(nodeId) ?? 0,
-					createdAt,
-				);
+			if (generation === undefined || generation === 0) {
+				for (const nodeId of nodeIds) {
+					this.upsertEventExtraction({
+						nodeId,
+						storyId: input.storyId,
+						eventCount: counts.get(nodeId) ?? 0,
+						createdAt,
+					});
+				}
 			}
 		})();
+	}
+
+	/** 写入或更新单个楼层的事件抽取记录（只用于正常写入与重放原子转正）。 */
+	upsertEventExtraction(input: {
+		readonly nodeId: string;
+		readonly storyId: string;
+		readonly eventCount: number;
+		readonly createdAt?: string;
+	}): void {
+		const createdAt = input.createdAt ?? new Date().toISOString();
+		this.db
+			.prepare(
+				`INSERT INTO event_extractions (node_id, story_id, event_count, created_at)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT (node_id) DO UPDATE SET event_count = excluded.event_count`,
+			)
+			.run(input.nodeId, input.storyId, input.eventCount, createdAt);
 	}
 
 	/** 按路径顺序（根在前、楼层内按 ordinal）读取事件，支持分页。 */
@@ -335,10 +423,16 @@ export class MemoryRepo extends StoreRepo {
 					SELECT nodes.parent_id, path.depth + 1
 					FROM path JOIN nodes ON nodes.id = path.node_id
 					WHERE nodes.parent_id IS NOT NULL
+				),
+				effective_gen(node_id, gen) AS (
+					SELECT path.node_id, ${effectiveEventsGenSql("path.node_id")}
+					FROM path
 				)
 				SELECT events.*
 				FROM memory_events AS events
 				JOIN path ON events.source_node_id = path.node_id
+				JOIN effective_gen ON effective_gen.node_id = events.source_node_id
+					AND effective_gen.gen = events.replay_generation
 				ORDER BY path.depth DESC, events.ordinal ASC
 				LIMIT ? OFFSET ?`,
 			)
@@ -356,6 +450,7 @@ export class MemoryRepo extends StoreRepo {
 			.prepare(
 				`SELECT * FROM memory_events
 				WHERE source_node_id = ?
+					AND replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}
 				ORDER BY ordinal ASC`,
 			)
 			.all(nodeId) as MemoryEventRow[];
@@ -371,10 +466,11 @@ export class MemoryRepo extends StoreRepo {
 		if (source !== undefined) {
 			assertNonEmptyString(source, "事件来源");
 		}
+		const genClause = `replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}`;
 		const statement =
 			source === undefined
-				? "SELECT COUNT(*) AS count FROM memory_events WHERE source_node_id = ?"
-				: "SELECT COUNT(*) AS count FROM memory_events WHERE source_node_id = ? AND source = ?";
+				? `SELECT COUNT(*) AS count FROM memory_events WHERE source_node_id = ? AND ${genClause}`
+				: `SELECT COUNT(*) AS count FROM memory_events WHERE source_node_id = ? AND source = ? AND ${genClause}`;
 		const params = source === undefined ? [nodeId] : [nodeId, source];
 		const row = this.db.prepare(statement).get(...params) as {
 			readonly count: number;
@@ -500,6 +596,17 @@ export class MemoryRepo extends StoreRepo {
 		assertNonEmptyString(source, `${label} 的 source`);
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, `${label} 的 createdAt`);
+		let explicitGeneration: number | undefined;
+		if (input.replayGeneration !== undefined) {
+			if (
+				typeof input.replayGeneration !== "number" ||
+				!Number.isInteger(input.replayGeneration) ||
+				input.replayGeneration < 0
+			) {
+				throw new Error(`${label} 的 replayGeneration 必须是不小于 0 的整数`);
+			}
+			explicitGeneration = input.replayGeneration;
+		}
 		return {
 			id,
 			storyId: input.storyId,
@@ -516,6 +623,7 @@ export class MemoryRepo extends StoreRepo {
 			text: input.text,
 			source,
 			createdAt,
+			explicitGeneration,
 		};
 	}
 }

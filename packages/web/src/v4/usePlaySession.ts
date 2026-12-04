@@ -1,8 +1,10 @@
 import type { PushDirection } from "@dramaticer/core";
 import { parseBlocks } from "@dramaticer/core/blocks";
 import {
+	type BackgroundHealthView,
 	type FloorRenderView,
 	type ImageWorkflowsView,
+	type ReplayMode,
 	type SceneControlRequest,
 	type StoryPath,
 	type StorySandboxView,
@@ -94,8 +96,32 @@ export function usePlaySession(storyId: string) {
 		readonly nodeId: string;
 		readonly text: string;
 	} | null>(null);
-	const [search] = useSearchParams();
+	const [backgroundHealth, setBackgroundHealth] =
+		useState<BackgroundHealthView | null>(null);
+	const [replayBusy, setReplayBusy] = useState(false);
+	const [search, setSearch] = useSearchParams();
 	const focusNode = search.get("node");
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: dockTick 只用来触发重新读取
+	useEffect(() => {
+		let active = true;
+		const load = () => {
+			void api
+				.getBackgroundHealth(storyId)
+				.then((value) => {
+					if (active) setBackgroundHealth(value);
+				})
+				.catch(() => {
+					// 读不到后台状态时不覆盖，不打扰正文。
+				});
+		};
+		load();
+		const timer = window.setInterval(load, 20_000);
+		return () => {
+			active = false;
+			window.clearInterval(timer);
+		};
+	}, [storyId, dockTick]);
 	const lastRef = useRef<HTMLElement | null>(null);
 	const dockRef = useRef<HTMLDivElement | null>(null);
 	const sheetRef = useRef<HTMLDivElement | null>(null);
@@ -198,15 +224,24 @@ export function usePlaySession(storyId: string) {
 		};
 	}, [storyId, assistantIds]);
 
-	// 从上下文跳过来时，直接翻到这一条对应的楼层。
+	// 从上下文或后台失败定位跳过来时，直接翻到这一条对应的楼层；更早楼层尚未加载时自动扩页。
 	useEffect(() => {
 		if (focusNode === null) return;
 		const node = nodes.find((item) => item.id === focusNode);
-		if (node === undefined) return;
-		document
-			.getElementById(`floor-${node.id}`)
-			?.scrollIntoView({ block: "center" });
-	}, [focusNode, nodes]);
+		if (node !== undefined) {
+			document
+				.getElementById(`floor-${node.id}`)
+				?.scrollIntoView({ block: "center" });
+			return;
+		}
+		if (path.data?.hasMore === true) {
+			setLimit((value) => {
+				if (value >= 200) return value;
+				olderRef.current = true;
+				return Math.min(200, value + PAGE);
+			});
+		}
+	}, [focusNode, nodes, path.data?.hasMore]);
 
 	const lastId = lastAssistant?.id ?? null;
 	useEffect(() => {
@@ -389,6 +424,69 @@ export function usePlaySession(storyId: string) {
 			refresh();
 		} catch (error) {
 			notifyActionError(error);
+		}
+	};
+
+	const jumpToNode = useCallback(
+		(nodeId: string) => {
+			setDockOpen(false);
+			setSearch(
+				(previous) => {
+					const next = new URLSearchParams(previous);
+					next.set("node", nodeId);
+					return next;
+				},
+				{ replace: true },
+			);
+			if (nodes.some((item) => item.id === nodeId)) {
+				document
+					.getElementById(`floor-${nodeId}`)
+					?.scrollIntoView({ block: "center" });
+				return;
+			}
+			if (path.data?.hasMore === true) {
+				setLimit((value) => {
+					if (value >= 200) return value;
+					olderRef.current = true;
+					return Math.min(200, value + PAGE);
+				});
+			}
+		},
+		[setSearch, nodes, path.data?.hasMore],
+	);
+
+	const replayBackground = async (
+		replayMode: ReplayMode,
+		startNodeId?: string,
+	) => {
+		const target =
+			startNodeId ??
+			backgroundHealth?.failedNodeId ??
+			lastId ??
+			nodes[0]?.id ??
+			null;
+		if (target === null || replayBusy) return;
+		setReplayBusy(true);
+		try {
+			const result = await api.replayBackground(storyId, {
+				startNodeId: target,
+				mode: replayMode,
+				...casGuard(),
+			});
+			if (result.status === "committed") {
+				toast(
+					replayMode === "deterministic"
+						? `已完成确定性重算（${result.recomputedNodes} 楼）`
+						: `已完成后台重放（${result.recomputedNodes} 楼）`,
+				);
+			} else {
+				toast(result.error ?? "后台重放失败");
+			}
+			refresh();
+		} catch (error) {
+			notifyActionError(error);
+		} finally {
+			setReplayBusy(false);
 		}
 	};
 
@@ -652,6 +750,10 @@ export function usePlaySession(storyId: string) {
 		sceneControl,
 		branchHere,
 		switchBranch,
+		backgroundHealth,
+		replayBusy,
+		jumpToNode,
+		replayBackground,
 		createSwipeCandidate,
 		editNodeCandidate,
 		allowBlockedDomain,

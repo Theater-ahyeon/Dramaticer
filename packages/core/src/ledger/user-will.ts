@@ -163,12 +163,20 @@ export function createUserWillHandler(
 	};
 }
 
+export type UserWillReadStore = Pick<
+	StoryStore,
+	"getStateSnapshot" | "getStateDiffsAlongPath"
+>;
+
+export type UserWillWriteStore = UserWillReadStore &
+	Pick<StoryStore, "appendStateDiffs">;
+
 /**
  * 把已经解析、并且引文已经定位到玩家楼层的用户意志写进台账：同一稳定 id
  * 在路径上已经存在时跳过，返回值是实际新增的条数。
  */
 export function applyCapturedUserWills(
-	store: StoryStore,
+	store: UserWillWriteStore,
 	storyId: string,
 	nodeId: string,
 	captured: readonly CapturedUserWill[],
@@ -208,7 +216,7 @@ export interface ExistingWills {
 }
 
 export function readExistingWills(
-	store: StoryStore,
+	store: UserWillReadStore,
 	nodeId: string,
 ): ExistingWills {
 	const value = readLedger(store, nodeId, [USER_WILL_NAMESPACE]);

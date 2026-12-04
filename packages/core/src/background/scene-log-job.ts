@@ -42,13 +42,37 @@ import {
 /** 调度说明的定界符：提示词里的占位说明。 */
 const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
 
+import type { CanonCursorWriteStore } from "../canon/cursor.js";
+import type { CanonEditsReadStore } from "../canon/edits.js";
+import type { GuardBackgroundStore } from "../edits/index.js";
+import type { ScenePathSource } from "../ledger/scenes.js";
+import type { SettleNodesPromptStore } from "../ledger/settle-prompt.js";
+import type { SettleStore } from "../ledger/settle.js";
+import type { UserWillWriteStore } from "../ledger/user-will.js";
+import type { EventExtractStore } from "../memory/extract.js";
+import type { StoryFeatureStore } from "../settings/features.js";
+
+export type SceneLogStore = ScenePathSource &
+	SettleNodesPromptStore &
+	SettleStore &
+	EventExtractStore &
+	GuardBackgroundStore &
+	UserWillWriteStore &
+	StoryFeatureStore &
+	CanonCursorWriteStore &
+	CanonEditsReadStore &
+	Pick<
+		StoryStore,
+		"getLedgerSettlement" | "saveSceneLog" | "replaceDirectorCandidateActions"
+	>;
+
 export interface SceneLogHandlerOptions {
 	/** 场记读取的最近楼层数；默认 6。 */
 	readonly windowFloors?: number;
 	/** 覆盖客户端默认模型；不设置时使用客户端的默认模型（settler 角色）。 */
 	readonly model?: string;
 	/** 按故事决定这一楼顺带哪些部分；不设置时只写场记本身。 */
-	readonly parts?: (store: StoryStore, storyId: string) => SituationParts;
+	readonly parts?: (store: SceneLogStore, storyId: string) => SituationParts;
 }
 
 /** 只放在有剧情小品时出现的说明。 */
@@ -193,7 +217,7 @@ function buildUserContent(
  */
 export function createSceneLogHandler(
 	options: SceneLogHandlerOptions = {},
-): DomainBackgroundJobHandler<StoryStore> {
+): DomainBackgroundJobHandler<SceneLogStore> {
 	const windowFloors = positiveInteger(
 		options.windowFloors ?? SCENE_LOG_WINDOW_FLOORS,
 		"场记的最近楼层窗口",

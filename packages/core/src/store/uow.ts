@@ -6,6 +6,7 @@ import {
 import {
 	AsyncUnitOfWorkError,
 	type DirectorLinesUowPort,
+	type DirectorPlanUowPort,
 	type EntitiesUowPort,
 	type ImagesUowPort,
 	type LedgerDiffsPort,
@@ -20,15 +21,18 @@ import {
 	type UnitOfWork,
 	type UnitOfWorkPorts,
 } from "../domain/ports.js";
+import type { ReplayUowPort } from "../domain/replay.js";
 import type { ChunkStrategy } from "../domain/retrieval.js";
 import type { StoreCrossRepoPorts, StoreRepoDeps } from "./repos/base.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
+import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
 import type { ImagesRepo } from "./repos/images.js";
 import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
+import type { ReplayRepo } from "./repos/replay.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
@@ -110,10 +114,12 @@ export function createUnitOfWorkPorts(input: {
 	readonly ledger: LedgerRepo;
 	readonly scenes: ScenesRepo;
 	readonly directorLines: DirectorLinesRepo;
+	readonly directorPlan: DirectorPlanRepo;
 	readonly memory: MemoryRepo;
 	readonly turns: TurnsRepo;
 	readonly images: ImagesRepo;
 	readonly preferences: NodesRepo;
+	readonly replay: ReplayRepo;
 }): UnitOfWorkPorts {
 	const stories: StoriesUowPort = {
 		createStory: (value) => input.stories.createStory(value),
@@ -130,13 +136,21 @@ export function createUnitOfWorkPorts(input: {
 	};
 	const ledger: LedgerUowPort = {
 		getLedgerChangeCard: (id) => input.ledger.getLedgerChangeCard(id),
+		upsertLedgerChangeCard: (value) =>
+			input.ledger.upsertLedgerChangeCard(value),
 		updateLedgerChangeCardStatus: (id, status, decidedAt) =>
 			input.ledger.updateLedgerChangeCardStatus(id, status, decidedAt),
 		recordLedgerSettlement: (value) =>
 			input.ledger.recordLedgerSettlement(value),
+		upsertLedgerSettlement: (value) =>
+			input.ledger.upsertLedgerSettlement(value),
 	};
 	const scenes: ScenesUowPort = {
 		saveSceneControl: (value) => input.scenes.saveSceneControl(value),
+		saveSceneLog: (value) => input.scenes.saveSceneLog(value),
+		recordMemoryRejection: (value) => input.scenes.recordMemoryRejection(value),
+		saveMemoryEventQuotes: (storyId, items) =>
+			input.scenes.saveMemoryEventQuotes(storyId, items),
 		insertSummary: (value) => input.scenes.insertSummary(value),
 		insertChapterCompression: (value) =>
 			input.scenes.insertChapterCompression(value),
@@ -148,11 +162,18 @@ export function createUnitOfWorkPorts(input: {
 			input.directorLines.saveDirectorChapterPlan(value),
 		muteDirectorLine: (storyId, lineId, nodeId) =>
 			input.directorLines.muteDirectorLine(storyId, lineId, nodeId),
+		replaceDirectorCandidateActions: (value) =>
+			input.directorLines.replaceDirectorCandidateActions(value),
+	};
+	const directorPlan: DirectorPlanUowPort = {
+		saveDirectorBeatState: (value) =>
+			input.directorPlan.saveDirectorBeatState(value),
 	};
 	const memory: MemoryEventsUowPort = {
 		getEventsForPath: (nodeId, options) =>
 			input.memory.getEventsForPath(nodeId, options),
 		insertMemoryEvents: (inputs) => input.memory.insertMemoryEvents(inputs),
+		upsertEventExtraction: (value) => input.memory.upsertEventExtraction(value),
 	};
 	const turns: TurnsUowPort = {
 		saveTurnTrace: (trace) => input.turns.saveTurnTrace(trace),
@@ -170,6 +191,22 @@ export function createUnitOfWorkPorts(input: {
 	const preferences: PreferencesUowPort = {
 		recordPreference: (value) => input.preferences.recordPreference(value),
 	};
+	const replay: ReplayUowPort = {
+		allocateNextGeneration: (storyId) =>
+			input.replay.allocateNextGeneration(storyId),
+		createReplayRun: (value) => input.replay.createReplayRun(value),
+		getReplayRun: (id) => input.replay.getReplayRun(id),
+		getActiveStagingReplay: (storyId) =>
+			input.replay.getActiveStagingReplay(storyId),
+		commitReplayRun: (value) => input.replay.commitReplayRun(value),
+		failReplayRun: (value) => input.replay.failReplayRun(value),
+		findSiblingLeafBranches: (startNodeId, currentPathIds) =>
+			input.replay.findSiblingLeafBranches(startNodeId, currentPathIds),
+		listReplayStaleBranches: (storyId) =>
+			input.replay.listReplayStaleBranches(storyId),
+		clearReplayStaleBranches: (storyId, branchHeadIds) =>
+			input.replay.clearReplayStaleBranches(storyId, branchHeadIds),
+	};
 	return Object.freeze({
 		nodes: input.nodes,
 		ledgerDiffs: input.ledgerDiffs,
@@ -179,10 +216,12 @@ export function createUnitOfWorkPorts(input: {
 		ledger: Object.freeze(ledger),
 		scenes: Object.freeze(scenes),
 		directorLines: Object.freeze(directorLines),
+		directorPlan: Object.freeze(directorPlan),
 		memory: Object.freeze(memory),
 		turns: Object.freeze(turns),
 		images: Object.freeze(images),
 		preferences: Object.freeze(preferences),
+		replay: Object.freeze(replay),
 	});
 }
 

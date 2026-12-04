@@ -42,6 +42,8 @@ export interface StateDiff {
 	/** 结算置信度，0 到 1；空表示这条事实来自正文模型而不是结算器。 */
 	readonly confidence: number | null;
 	readonly createdAt: string;
+	/** 重放代次；0 表示初始写入，仅在 >0 时附带。 */
+	readonly replayGeneration?: number;
 }
 
 interface NewStateDiffBase {
@@ -52,6 +54,7 @@ interface NewStateDiffBase {
 	readonly source: string;
 	readonly storyTime?: StoryTime | null;
 	readonly confidence?: number | null;
+	readonly replayGeneration?: number;
 }
 
 export type NewStateDiff =

@@ -1,10 +1,10 @@
 import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-	type BackgroundHealth,
 	LLM_MODEL_ROLE_NAMES,
-	type LlmModelRole,
 	countOpenPromises,
+	isReplayConflictError,
+	isReplayMode,
 	parseChannelsConfig,
 	readBackgroundHealth,
 	readDirectorArrangementLineId,
@@ -14,17 +14,30 @@ import {
 	readRerollRates,
 	readSceneSegments,
 	readStoryPromiseLimit,
+	recomputeBackgroundFromNode,
+	replayBackgroundFromNode,
 	resolveModelForRole,
 	undoDirectorArrangement,
 } from "@dramaticer/core";
-import type { FloorCost } from "@dramaticer/protocol";
+import type {
+	BackgroundHealthView,
+	BackgroundReplayResult,
+	FloorCost,
+	StoryReplayRunsView,
+} from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
 import {
+	assertHeadCas,
+	assertKnownKeys,
 	fieldError,
+	queryInteger,
 	readObjectBody,
+	readOptionalCasGuard,
 	requireMethod,
 	requireStory,
+	requireStoryNode,
+	requireText,
 } from "./routes-common.js";
 import { handleMemoryRoute } from "./routes-memory.js";
 import type { ApiRouteOptions } from "./routes.js";
@@ -59,6 +72,92 @@ export async function handleNextStoryRoute(
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
 		sendJson(res, 200, await backgroundHealthView(options, storyId));
+		return true;
+	}
+	if (third === "background" && fourth === "replay" && parts.length === 4) {
+		requireMethod(method, ["POST"]);
+		requireStory(options.store, storyId);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, [
+			"startNodeId",
+			"mode",
+			"expectedHeadId",
+			"expectedRevision",
+		]);
+		const startNodeId = requireText(body.startNodeId, "startNodeId");
+		requireStoryNode(options.store, storyId, startNodeId);
+		if (!isReplayMode(body.mode)) {
+			throw fieldError("mode", "mode 只支持 deterministic 或 llm");
+		}
+		const cas = readOptionalCasGuard(body);
+		if (cas !== undefined) {
+			assertHeadCas(options.store, storyId, cas);
+		}
+		const headPath = options.store.getPathToHead(storyId);
+		if (!headPath.some((node) => node.id === startNodeId)) {
+			throw fieldError("startNodeId", "起始楼层不在当前分支路径上");
+		}
+		if (options.store.getActiveStagingReplay(storyId) !== null) {
+			throw new HttpError(409, "conflict", "后台重放正在进行中，请稍后再试");
+		}
+		if (body.mode === "llm" && options.turns.isActive(storyId)) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"当前正在生成回复，请稍后再重放后台结算",
+			);
+		}
+		if (body.mode === "deterministic") {
+			const result: BackgroundReplayResult = recomputeBackgroundFromNode({
+				store: options.store,
+				storyId,
+				startNodeId,
+				...cas,
+			});
+			sendJson(res, 200, result);
+			return true;
+		}
+		const client =
+			options.runtime === null
+				? null
+				: await options.runtime.backgroundClient(storyId);
+		if (client === null) {
+			throw new HttpError(
+				400,
+				"bad_request",
+				"没有可用的后台模型：请在设置里配置 background 或 settler 角色",
+			);
+		}
+		try {
+			const result: BackgroundReplayResult = await replayBackgroundFromNode({
+				store: options.store,
+				client,
+				storyId,
+				startNodeId,
+				...cas,
+			});
+			sendJson(res, 200, result);
+		} catch (error) {
+			if (isReplayConflictError(error)) {
+				throw new HttpError(409, "conflict", error.message);
+			}
+			throw error;
+		}
+		return true;
+	}
+	if (
+		third === "background" &&
+		fourth === "replay-runs" &&
+		parts.length === 4
+	) {
+		requireMethod(method, ["GET"]);
+		requireStory(options.store, storyId);
+		const limit = queryInteger(url, "limit", 1, 100) ?? 20;
+		const view: StoryReplayRunsView = {
+			storyId,
+			runs: options.store.listReplayRuns(storyId, limit),
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 	if (third === "overview" && parts.length === 3) {
@@ -375,7 +474,7 @@ function summarize(value: unknown): string {
 async function backgroundHealthView(
 	options: ApiRouteOptions,
 	storyId: string,
-): Promise<BackgroundHealth & { readonly roles: readonly LlmModelRole[] }> {
+): Promise<BackgroundHealthView> {
 	const health = readBackgroundHealth(options.store, storyId);
 	if (health.model === null || options.channelsPath === null) {
 		return { ...health, roles: [] };

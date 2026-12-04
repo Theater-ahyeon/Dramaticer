@@ -30,7 +30,12 @@ export function Play() {
 
 	return (
 		<section data-view="play">
-			<BackgroundNotice storyId={storyId} tick={session.dockTick} />
+			<BackgroundNotice
+				storyId={storyId}
+				tick={session.dockTick}
+				health={session.backgroundHealth}
+				onJumpToNode={session.jumpToNode}
+			/>
 			<div className="play">
 				<div
 					className={session.notesOn ? "sheet" : "sheet nonotes"}
@@ -80,6 +85,12 @@ export function Play() {
 						tick={session.dockTick}
 						onChanged={session.refresh}
 						onOpenContextFull={session.openContextFull}
+						backgroundHealth={session.backgroundHealth}
+						replayBusy={session.replayBusy}
+						fallbackStartNodeId={session.lastId ?? session.nodes[0]?.id ?? null}
+						onJumpToNode={session.jumpToNode}
+						onReplay={session.replayBackground}
+						onSwitchBranch={session.switchBranch}
 					/>
 				</div>
 			</div>

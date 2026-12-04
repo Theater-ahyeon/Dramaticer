@@ -1,4 +1,4 @@
-import type { JsonValue } from "../json.js";
+import type { JsonObject, JsonValue } from "../json.js";
 import type {
 	NewStateDiff,
 	StateDiff,
@@ -18,9 +18,15 @@ import type {
 	NewDirectorChapterPlanInput,
 } from "./director-lines.js";
 import type {
+	DirectorCandidateAction,
 	DirectorNoteRecord,
 	NewDirectorNoteInput,
+	ReplaceDirectorCandidateActionsOptions,
 } from "./director-notes.js";
+import type {
+	DirectorBeatState,
+	NewDirectorBeatStateInput,
+} from "./director-plan.js";
 import type { NewPlayerEdit, PlayerEdit, PlayerEditKind } from "./edits.js";
 import type { Entity, NewEntityInput } from "./entity.js";
 import type {
@@ -32,6 +38,7 @@ import type {
 	LedgerChangeCard,
 	LedgerChangeCardStatus,
 	LedgerSettlement,
+	NewLedgerChangeCardInput,
 	NewLedgerSettlement,
 } from "./ledger-records.js";
 import type { LlmAssistantNative } from "./llm.js";
@@ -50,8 +57,14 @@ import type {
 	NewPreferenceEventInput,
 	PreferenceEvent,
 } from "./preferences.js";
+import type { ReplayUowPort } from "./replay.js";
 import type { TurnRunFinalStatus, TurnRunRecord } from "./run-log.js";
-import type { NewSceneControl, SceneControl } from "./scene-log.js";
+import type {
+	NewSceneControl,
+	NewSceneLog,
+	SceneControl,
+	SceneLog,
+} from "./scene-log.js";
 import type { StorySettings, StorySettingsUpdate } from "./story-settings.js";
 import type { TurnTrace } from "./turn-trace.js";
 
@@ -192,11 +205,22 @@ export interface LedgerDiffsPort {
 	appendStateDiff(input: NewStateDiff): StateDiff;
 	appendStateDiffs(inputs: readonly NewStateDiff[]): StateDiff[];
 	getStateDiffs(nodeId: string): StateDiff[];
+	getStateDiffsAtGeneration(
+		nodeId: string,
+		replayGeneration: number,
+	): StateDiff[];
 	deleteStateDiffs(nodeId: string, ids: readonly number[]): number;
 	getStateDiffsAlongPath(nodeId: string): StateDiff[];
 	countStateDiffsAlongPath(nodeId: string): number;
 	getStateSnapshot(nodeId: string): StateSnapshot;
 	getStateSnapshotAtHead(storyId: string): StateSnapshot | null;
+	invalidateStateSnapshots(nodeIds: readonly string[]): void;
+	saveStateSnapshot(
+		nodeId: string,
+		storyId: string,
+		state: JsonObject,
+		computedAt?: string,
+	): StateSnapshot;
 }
 
 export interface StoriesUowPort {
@@ -221,16 +245,24 @@ export interface EntitiesUowPort {
 
 export interface LedgerUowPort {
 	getLedgerChangeCard(id: string): LedgerChangeCard | null;
+	upsertLedgerChangeCard(input: NewLedgerChangeCardInput): LedgerChangeCard;
 	updateLedgerChangeCardStatus(
 		id: string,
 		status: LedgerChangeCardStatus,
 		decidedAt: string,
 	): LedgerChangeCard;
 	recordLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement;
+	upsertLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement;
 }
 
 export interface ScenesUowPort {
 	saveSceneControl(input: NewSceneControl): SceneControl;
+	saveSceneLog(input: NewSceneLog): SceneLog;
+	recordMemoryRejection(input: MemoryRejectionRecord): void;
+	saveMemoryEventQuotes(
+		storyId: string,
+		items: readonly { eventId: string; quote: string }[],
+	): void;
 	insertSummary(input: NewSummaryInput): Summary;
 	insertChapterCompression(
 		input: NewChapterCompressionInput,
@@ -248,6 +280,20 @@ export interface DirectorLinesUowPort {
 		lineId: string,
 		nodeId: string | null,
 	): void;
+	replaceDirectorCandidateActions(
+		input: ReplaceDirectorCandidateActionsOptions,
+	): DirectorCandidateAction[];
+}
+
+export interface DirectorPlanUowPort {
+	saveDirectorBeatState(input: NewDirectorBeatStateInput): DirectorBeatState;
+}
+
+export interface UpsertEventExtractionInput {
+	readonly nodeId: string;
+	readonly storyId: string;
+	readonly eventCount: number;
+	readonly createdAt?: string;
 }
 
 export interface MemoryEventsUowPort {
@@ -256,6 +302,7 @@ export interface MemoryEventsUowPort {
 		options?: GetEventsForPathOptions,
 	): MemoryEvent[];
 	insertMemoryEvents(inputs: readonly NewMemoryEventInput[]): MemoryEvent[];
+	upsertEventExtraction(input: UpsertEventExtractionInput): void;
 }
 
 export interface TurnsUowPort {
@@ -291,10 +338,12 @@ export interface UnitOfWorkPorts {
 	readonly ledger: LedgerUowPort;
 	readonly scenes: ScenesUowPort;
 	readonly directorLines: DirectorLinesUowPort;
+	readonly directorPlan: DirectorPlanUowPort;
 	readonly memory: MemoryEventsUowPort;
 	readonly turns: TurnsUowPort;
 	readonly images: ImagesUowPort;
 	readonly preferences: PreferencesUowPort;
+	readonly replay: ReplayUowPort;
 }
 
 /**

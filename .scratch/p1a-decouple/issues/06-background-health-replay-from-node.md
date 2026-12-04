@@ -27,14 +27,14 @@
 
 **Blocked by:** 01, 04, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `migrations-v2.ts` `v89` 落地 `replay_runs`、`replay_stale_branches` 与 ADD-only `replay_generation`，`legacy-migration-g7.test.ts` 验证四道不可变 Trigger 全存续
-- [ ] `SqliteLedgerDiffsPort` 与 `MemoryRepo` 仅读已提交代次，绝不混读 `'staging'`/`'failed'` 且绝不改删 `memory_events`
-- [ ] 0-LLM 确定性重算与 `exempt_replay` N-LLM `Replay from Node` 落地，单 `uow.run` 原子转正、中途失败标红不混读、共享祖先兄弟分支标 `stale`、祖先玩家锁 0 覆盖
-- [ ] `@dramaticer/protocol` 导出 `BackgroundHealthView` / `BackgroundReplayRequest` / `BackgroundReplayResult`；`POST /api/stories/:id/background/replay`（含 CAS `409`）与扩展 `/health` 上线
-- [ ] `Dock.tsx` 常驻绿/黄/红健康灯（点击直达失败楼层 + 触发重算/重放）与 `BackgroundNotice.tsx` 非阻塞连续失败横幅上线，一级界面无英文内部键（G7）
-- [ ] 覆盖 `replay_runs` 失败回退隔离、共享祖先 `stale`、玩家锁保留与 `exempt_replay` G8 预算的单测及 `pnpm check` 全绿通过
+- [x] `migrations-v2.ts` `v89` 落地 `replay_runs`、`replay_stale_branches` 与 ADD-only `replay_generation`，`legacy-migration-g7.test.ts` 验证四道不可变 Trigger 全存续
+- [x] `SqliteLedgerDiffsPort` 与 `MemoryRepo` 仅读已提交代次，绝不混读 `'staging'`/`'failed'` 且绝不改删 `memory_events`
+- [x] 0-LLM 确定性重算与 `exempt_replay` N-LLM `Replay from Node` 落地，单 `uow.run` 原子转正、中途失败标红不混读、共享祖先兄弟分支标 `stale`、祖先玩家锁 0 覆盖
+- [x] `@dramaticer/protocol` 导出 `BackgroundHealthView` / `BackgroundReplayRequest` / `BackgroundReplayResult`；`POST /api/stories/:id/background/replay`（含 CAS `409`）与扩展 `/health` 上线
+- [x] `Dock.tsx` 常驻绿/黄/红健康灯（点击直达失败楼层 + 触发重算/重放）与 `BackgroundNotice.tsx` 非阻塞连续失败横幅上线，一级界面无英文内部键（G7）
+- [x] 覆盖 `replay_runs` 失败回退隔离、共享祖先 `stale`、玩家锁保留与 `exempt_replay` G8 预算的单测及 `pnpm check` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -44,3 +44,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.6.1、§3(G5/G6/G8/G9)、§4(`P1-a` ④)
 
 ## Comments
+- 完成：2026-12-04 Iteration 3 并行验证波一致通过（reviewer APPROVE / challenger CONFIRM / auditor CLEAN），已落地 v89 ADD-only 重放代次表与触发器存续、0-LLM/N-LLM 范围提交与共享祖先 stale 隔离、G9 协议/路由与 Dock 常驻健康灯（红/黄/绿跳转修复与防乒乓）及连续失败横幅，pnpm check 与 E2E 全绿。

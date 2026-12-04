@@ -97,7 +97,7 @@ interface EntityOccurrence {
  * 模型直接写入时立即建档。
  */
 export function resolveWindowEntities(
-	store: StoryStore,
+	store: Pick<StoryStore, "resolveEntities">,
 	storyId: string,
 	floors: readonly WindowFloor[],
 	proposals: ReadonlyMap<string, FloorProposals>,

@@ -16,6 +16,7 @@ import {
 	getCoreVersion,
 	isCasConflictError,
 	isJsonObject,
+	isReplayConflictError,
 	loadChannelsConfig,
 	loadImagesConfig,
 	readChannelWarnings,
@@ -201,6 +202,8 @@ export async function startServer(
 	// 上一个进程在执行中途退出时留下的 running 行不在 drain 的候选里，先退回待办。
 	store.requeueRunningBackgroundJobs();
 	store.requeueRunningNodeImages();
+	// 上一个进程在 staging 中断的重放记录标记为失败，避免挡住新的重放请求。
+	store.markInterruptedReplayRuns();
 	// 原著抽取不自动续跑：上次进程留下的 running 退回 paused，等玩家点继续。
 	store.markInterruptedCanonExtractions();
 	// 全书汇编同样不自动续跑：上次进程留下的 running 标为失败，可以重新汇编。
@@ -327,6 +330,10 @@ function createRequestHandler(options: HandlerOptions): http.RequestListener {
 				}
 				if (isCasConflictError(error)) {
 					sendError(res, 409, "conflict", error.message, error.details);
+					return;
+				}
+				if (isReplayConflictError(error)) {
+					sendError(res, 409, "conflict", error.message);
 					return;
 				}
 				if (error instanceof HttpError) {

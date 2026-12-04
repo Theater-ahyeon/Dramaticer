@@ -7,6 +7,7 @@ export * from "./gap-pass.js";
 export * from "./health.js";
 export * from "./job-plugins.js";
 export * from "./registry.js";
+export * from "./replay.js";
 export * from "./scene-archive-job.js";
 export * from "./scene-log-job.js";
 export * from "./scene-log-parse.js";

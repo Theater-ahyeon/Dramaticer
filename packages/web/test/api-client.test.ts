@@ -504,4 +504,48 @@ describe("ApiClient", () => {
 			content: '{"character_name":"甲"}\n{"mes":"开场"}\n',
 		});
 	});
+
+	it("后台健康状态与重放接口拼装正确路径与参数", async () => {
+		const { client, calls } = clientFor(() =>
+			jsonResponse({
+				light: "green",
+				paused: false,
+				failures: 0,
+				failedNodeId: null,
+				failedFloorNo: null,
+				kind: null,
+				model: null,
+				channel: null,
+				error: null,
+				at: null,
+				pendingCount: 0,
+				runningCount: 0,
+				staleBranches: [],
+				activeReplay: null,
+				roles: ["settler"],
+			}),
+		);
+		await client.getBackgroundHealth("s 1");
+		await client.replayBackground("s 1", {
+			startNodeId: "n1",
+			mode: "deterministic",
+			expectedHeadId: "n2",
+			expectedRevision: 3,
+		});
+		await client.listBackgroundReplayRuns("s 1");
+
+		expect(calls.map((call) => [call.init.method, call.url])).toEqual([
+			["GET", "/api/stories/s%201/background/health"],
+			["POST", "/api/stories/s%201/background/replay"],
+			["GET", "/api/stories/s%201/background/replay-runs"],
+		]);
+		const replayCall = calls[1];
+		if (replayCall === undefined) throw new Error("缺少重放请求");
+		expect(readBody(replayCall.init)).toEqual({
+			startNodeId: "n1",
+			mode: "deterministic",
+			expectedHeadId: "n2",
+			expectedRevision: 3,
+		});
+	});
 });

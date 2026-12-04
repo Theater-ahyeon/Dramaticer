@@ -1,6 +1,5 @@
 import type { ServerResponse } from "node:http";
 import {
-	CasConflictError,
 	type ChatTurnResult,
 	DeepTurnWithoutCommitError,
 	type DirectorPush,
@@ -25,6 +24,7 @@ import {
 import { type ApiErrorBody, toDisplayedBlocks } from "@dramaticer/protocol";
 import type { BackgroundScheduler } from "./background.js";
 import { HttpError } from "./http.js";
+import { assertHeadCas } from "./routes-common.js";
 import type { StoryRuntime, StoryRuntimeManager } from "./runtime.js";
 import { type SseStream, createSseStream } from "./sse.js";
 
@@ -42,6 +42,10 @@ interface ActiveTurn {
 
 export class TurnCoordinator {
 	readonly #active = new Map<string, ActiveTurn>();
+
+	isActive(storyId: string): boolean {
+		return this.#active.has(storyId);
+	}
 
 	begin(storyId: string): TurnTicket | null {
 		if (this.#active.has(storyId)) return null;
@@ -335,34 +339,6 @@ export async function handleRegenerateStream(
 	});
 }
 
-/** 两种流式回合共用的生成参数；模型、模板与预算都来自故事运行时。 */
-function assertHeadCas(
-	store: StoryStore,
-	storyId: string,
-	cas: HeadCasGuard,
-): void {
-	const current = store.getHeadState(storyId);
-	const headMismatch =
-		cas.expectedHeadId !== undefined &&
-		cas.expectedHeadId !== current.headNodeId;
-	const revisionMismatch =
-		cas.expectedRevision !== undefined &&
-		cas.expectedRevision !== current.headRevision;
-	if (headMismatch || revisionMismatch) {
-		throw new CasConflictError({
-			code: "CAS_CONFLICT",
-			storyId,
-			...(cas.expectedHeadId === undefined
-				? {}
-				: { expectedHeadId: cas.expectedHeadId }),
-			actualHeadId: current.headNodeId,
-			...(cas.expectedRevision === undefined
-				? {}
-				: { expectedRevision: cas.expectedRevision }),
-			actualRevision: current.headRevision,
-		});
-	}
-}
 function turnOptions(
 	runtime: StoryRuntime,
 	storyId: string,

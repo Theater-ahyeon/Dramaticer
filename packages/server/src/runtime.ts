@@ -106,6 +106,15 @@ export class StoryRuntimeManager {
 	}
 
 	/**
+	 * 故事级后台重放用的客户端（settler 岗位）；不要求配置 writer 或装配槽位。
+	 */
+	async backgroundClient(_storyId: string): Promise<LlmStreamingClient | null> {
+		const config = await this.#loadConfig();
+		const alias = backgroundRoleAlias(config, "settler");
+		return alias === null ? null : this.#backgroundClient(config, alias);
+	}
+
+	/**
 	 * 原著抽取不绑定故事：按后台角色（settler）取模型，配置变化后重建客户端。
 	 * 没有可用的后台模型时返回 null，由调用方把任务标为失败。
 	 */

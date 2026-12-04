@@ -1,7 +1,9 @@
+import type { BackgroundHealthView, ReplayMode } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { DirectionPanel } from "./Direction";
+import { DockHealthBar } from "./DockHealthBar";
 import {
 	Editable,
 	Seg,
@@ -139,6 +141,12 @@ export function Dock({
 	tick,
 	onChanged,
 	onOpenContextFull,
+	backgroundHealth,
+	replayBusy = false,
+	fallbackStartNodeId = null,
+	onJumpToNode,
+	onReplay,
+	onSwitchBranch,
 }: {
 	readonly storyId: string;
 	readonly tab: DockTab;
@@ -146,6 +154,12 @@ export function Dock({
 	readonly tick: number;
 	readonly onChanged: () => void;
 	readonly onOpenContextFull?: (nodeId: string | null) => void;
+	readonly backgroundHealth?: BackgroundHealthView | null;
+	readonly replayBusy?: boolean;
+	readonly fallbackStartNodeId?: string | null;
+	readonly onJumpToNode?: (nodeId: string) => void;
+	readonly onReplay?: (mode: ReplayMode, startNodeId?: string) => void;
+	readonly onSwitchBranch?: (branchHeadId: string) => void;
 }) {
 	const act = useAct();
 	const memory = useLoad<DockView>(
@@ -170,6 +184,16 @@ export function Dock({
 
 	return (
 		<aside className="dock" id="dock">
+			{backgroundHealth !== undefined ? (
+				<DockHealthBar
+					health={backgroundHealth}
+					replayBusy={replayBusy}
+					fallbackStartNodeId={fallbackStartNodeId}
+					onJumpToNode={onJumpToNode ?? (() => {})}
+					onReplay={onReplay ?? (() => {})}
+					onSwitchBranch={onSwitchBranch}
+				/>
+			) : null}
 			<div className="tabs" role="tablist">
 				{(
 					[

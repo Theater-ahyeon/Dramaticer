@@ -12,7 +12,10 @@ import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import { OPENING_CANDIDATES_JOB_KIND } from "../opening/candidates.js";
 import { OPENING_JOB_KIND } from "../opening/opening.js";
-import { readStoryFeatureState } from "../settings/features.js";
+import {
+	type StoryFeatureStore,
+	readStoryFeatureState,
+} from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type BackgroundJobPluginOptions,
@@ -114,7 +117,7 @@ export function resolveStoryBackgroundKinds(
  * CLI 与评测脚本强制打开。
  */
 export function readStoryBackgroundSwitches(
-	store: StoryStore,
+	store: StoryFeatureStore,
 	storyId: string,
 ): Pick<
 	StoryBackgroundKindsOptions,

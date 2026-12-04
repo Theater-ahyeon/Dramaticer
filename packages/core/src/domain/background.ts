@@ -1,5 +1,31 @@
 import type { JsonValue } from "../json.js";
 import type { LlmClient } from "./llm.js";
+import type { ReplayRunSummary, ReplayStaleBranch } from "./replay.js";
+
+export type BackgroundHealthLight = "green" | "yellow" | "red";
+
+export interface BackgroundHealth {
+	readonly light: BackgroundHealthLight;
+	readonly paused: boolean;
+	/** 最近连续失败的任务条数。 */
+	readonly failures: number;
+	/** 最近失败或重放失败的楼层 id；没有时为 null。 */
+	readonly failedNodeId: string | null;
+	/** 对应在当前路径上的 1-based 楼层号；不在当前路径或无失败时为 null。 */
+	readonly failedFloorNo: number | null;
+	/** 最近一次失败的任务类型；没有失败时为 null。 */
+	readonly kind: string | null;
+	/** 出错的模型 id 与第一个出错的渠道；从错误信息里读，读不到时为 null。 */
+	readonly model: string | null;
+	readonly channel: string | null;
+	/** 错误摘要：截短，并把像密钥的长串换成省略号。 */
+	readonly error: string | null;
+	readonly at: string | null;
+	readonly pendingCount: number;
+	readonly runningCount: number;
+	readonly staleBranches: readonly ReplayStaleBranch[];
+	readonly activeReplay: ReplayRunSummary | null;
+}
 
 /** 后台预算延后与限流记录在 `story_kv` 中的键名（供 Trace / 排障 / 检视器读取）。 */
 export const BACKGROUND_BUDGET_EVENTS_KV_KEY = "background.budget_events";
