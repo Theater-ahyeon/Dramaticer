@@ -266,6 +266,81 @@ describe("后台是否暂停", () => {
 		expect(readBackgroundHealth(store, "s1").paused).toBe(false);
 	});
 
+	it("条件未触发的 0-LLM 后台任务（summary/compression/npc_agenda）不打断连续渠道失败计数，且有真实模型成功时清除暂停", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "测试" });
+		let parentId: string | null = null;
+		let latestAssistantId = "";
+		for (let i = 1; i <= 3; i += 1) {
+			const u = store.appendNode({
+				storyId: "s1",
+				parentId,
+				role: "user",
+				raw: `第${i}轮进门。`,
+			});
+			const a = store.appendNode({
+				storyId: "s1",
+				parentId: u.id,
+				role: "assistant",
+				raw: `第${i}轮灯影微晃。`,
+			});
+			parentId = a.id;
+			latestAssistantId = a.id;
+			const jobs = store.enqueueMissingBackgroundJobs({
+				storyId: "s1",
+				kinds: ["scene_log"],
+				conditions: { scene_log: "settled" },
+			});
+			const job = jobs.find((item) => item.nodeId === a.id);
+			if (job === undefined) throw new Error("任务未入队");
+			store.startBackgroundJob(job.id);
+			store.failBackgroundJob(job.id, { error: channelError, maxAttempts: 1 });
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			for (const noopKind of ["summary", "compression", "npc_agenda"]) {
+				const noopJobs = store.enqueueMissingBackgroundJobs({
+					storyId: "s1",
+					kinds: [noopKind],
+					conditions: { [noopKind]: "settled" },
+				});
+				const noop = noopJobs.find((item) => item.nodeId === a.id);
+				if (noop === undefined) throw new Error("空转任务未入队");
+				store.startBackgroundJob(noop.id);
+				store.finishBackgroundJob(noop.id);
+			}
+		}
+		const paused = readBackgroundHealth(store, "s1");
+		expect(paused.paused).toBe(true);
+		expect(paused.failures).toBe(3);
+		expect(paused.failedNodeId).toBe(latestAssistantId);
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const [storyFail] = store.enqueueStoryBackgroundJobs({
+			storyId: "s1",
+			kinds: ["opening"],
+		});
+		if (storyFail !== undefined) {
+			store.startBackgroundJob(storyFail.id);
+			store.failBackgroundJob(storyFail.id, {
+				error: channelError,
+				maxAttempts: 1,
+			});
+		}
+		expect(readBackgroundHealth(store, "s1").failedNodeId).toBe(
+			latestAssistantId,
+		);
+
+		await new Promise((resolve) => setTimeout(resolve, 5));
+		const [realOk] = store.enqueueStoryBackgroundJobs({
+			storyId: "s1",
+			kinds: ["summary"],
+		});
+		if (realOk === undefined) throw new Error("任务未入队");
+		store.startBackgroundJob(realOk.id);
+		store.addBackgroundJobUsage(realOk.id, { calls: 1, tokens: 120 });
+		store.finishBackgroundJob(realOk.id);
+		expect(readBackgroundHealth(store, "s1").paused).toBe(false);
+	});
+
 	it("不是渠道失败的错误不算暂停", async () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "测试" });

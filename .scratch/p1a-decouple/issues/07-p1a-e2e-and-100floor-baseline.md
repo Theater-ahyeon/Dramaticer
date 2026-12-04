@@ -23,13 +23,13 @@
 
 **Blocked by:** 03, 04, 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/core/test/benchmark-100-floors.test.ts` 落地且在离线合成 100 楼上稳定通过（`meanPrefixStabilityRate >= 0.95`、无网络/无私有数据）
-- [ ] `docs/dev/reports/p1a-100-floor-baseline.md` 产出完整脱敏统计基线（冷前缀稳定率、前缀重建次数、TTL `cached_tokens` 命中率与重写率）
-- [ ] `packages/web/e2e/p1a-resilience.spec.ts` 在 `desktop` 与 `mobile` 通过（Dock 健康灯点击跳转 + 0-LLM/N-LLM `Replay from Node` + 兄弟分支 `stale` + 连续失败横幅）
-- [ ] `G1 = 0`、`G2 = 0`、`G10 = 0` 与全部非豁免 `>1,000` 行巨型文件清零，`server/src/` 除组合根外零直引 `@dramaticer/st-compat`
-- [ ] `pnpm check`、`pnpm build` + `budget.mjs` 与全量 `pnpm e2e` 全绿通过
+- [x] `packages/core/test/benchmark-100-floors.test.ts` 落地且在离线合成 100 楼上稳定通过（`meanPrefixStabilityRate >= 0.95`、无网络/无私有数据）
+- [x] `docs/dev/reports/p1a-100-floor-baseline.md` 产出完整脱敏统计基线（冷前缀稳定率、前缀重建次数、TTL `cached_tokens` 命中率与重写率）
+- [x] `packages/web/e2e/p1a-resilience.spec.ts` 在 `desktop` 与 `mobile` 通过（Dock 健康灯点击跳转 + 0-LLM/N-LLM `Replay from Node` + 兄弟分支 `stale` + 连续失败横幅）
+- [x] `G1 = 0`、`G2 = 0`、`G10 = 0` 与全部非豁免 `>1,000` 行巨型文件清零，`server/src/` 除组合根外零直引 `@dramaticer/st-compat`
+- [x] `pnpm check`、`pnpm build` + `budget.mjs` 与全量 `pnpm e2e` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm exec vitest run --project unit --maxWorkers=4 packages/core/test/benchmark-100-floors.test.ts`
@@ -42,3 +42,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.6.1、§3(G1–G10)、§4(`P1-a` ⑤)
 
 ## Comments
+- 完成：2026-12-04 落地离线 100 楼合成基线（`meanPrefixStabilityRate = 0.9563`、`5` 次重 roll、`1h` TTL `84.85%` vs `5m` TTL `51.12%`）、`p1a-resilience.spec.ts`（`4/4`）与 `G1=0`/`G2=0`/`G10=0` 总门禁验收，顺修 `health.ts` 连续失败/`failedNodeId` 聚合与 `AdvancedTemplateSection.tsx` 保存徽标误重置；`pnpm check`（`325/325`）、体积预算（`130.5/17.7 KB`）及 `pnpm e2e`（`141/141`）全绿。

@@ -70,9 +70,13 @@ export function AdvancedTemplateSection({
 		const record =
 			templates.find((item) => item.id === selectedTemplateId) ?? null;
 		setCopyName(`${record?.name ?? "默认模板"} 副本`);
+	}, [selectedTemplateId, templates]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在切换故事时清空保存提示，避免重载模板列表冲掉刚保存的提示
+	useEffect(() => {
 		setTemplateErrors([]);
 		setTemplateSaved(false);
-	}, [selectedTemplateId, templates]);
+	}, [storyId]);
 
 	const templateChoiceOptions = [
 		{ value: "", label: DEFAULT_TEMPLATE_NAME },

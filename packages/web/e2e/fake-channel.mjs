@@ -89,6 +89,15 @@ function lastUserText(body) {
 	return message === undefined ? "" : textOf(message.content);
 }
 
+function targetFloorRaw(userText) {
+	const matches = [
+		...userText.matchAll(
+			/<楼层 id="[^"]+" 角色="assistant">\n([\s\S]*?)\n<\/楼层>/g,
+		),
+	];
+	return matches.length === 0 ? null : matches[matches.length - 1][1];
+}
+
 function hasToolResult(body) {
 	return body.messages.some((message) => message.role === "tool");
 }
@@ -477,6 +486,18 @@ function imageOrganizer(body) {
 
 function backgroundResponse(body) {
 	const system = systemText(body);
+	if (system.includes("你是角色视觉设定师")) {
+		return JSON.stringify({
+			profiles: [
+				{
+					character: "林雪",
+					base: ["黑发", "冷眸", "沉静"],
+					defaultOutfit: "深色长衣",
+					negative: [],
+				},
+			],
+		});
+	}
 	if (system.includes("你是画面整理师")) return imageOrganizer(body);
 	if (system.includes("你是原著的事件抽取器")) return canonExtraction(body);
 	if (system.includes("你是原著的人物与别名合并器")) return canonCompile(body);
@@ -522,7 +543,47 @@ export async function startFakeChannel(options = {}) {
 	const streamDelayMs = options.streamDelayMs ?? 0;
 	let comfyGeneration = 0;
 	const comfyJobs = new Map();
+	let backgroundRule = {
+		mode: "ok",
+		status: 402,
+		message: "402 后台渠道额度不足",
+		patterns: [],
+	};
 	const server = createServer((req, res) => {
+		if (req.url === "/__control/background" && req.method === "GET") {
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.end(JSON.stringify(backgroundRule));
+			return;
+		}
+		if (req.url === "/__control/background" && req.method === "POST") {
+			const chunks = [];
+			req.on("data", (chunk) => chunks.push(chunk));
+			req.on("end", () => {
+				try {
+					const next = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+					backgroundRule = {
+						mode:
+							next.mode === "fail-all" || next.mode === "fail-match"
+								? next.mode
+								: "ok",
+						status: typeof next.status === "number" ? next.status : 402,
+						message:
+							typeof next.message === "string"
+								? next.message
+								: "402 后台渠道额度不足",
+						patterns: Array.isArray(next.patterns)
+							? next.patterns.filter((item) => typeof item === "string")
+							: [],
+					};
+					res.writeHead(200, { "Content-Type": "application/json" });
+					res.end(JSON.stringify(backgroundRule));
+				} catch {
+					res.writeHead(400, { "Content-Type": "application/json" });
+					res.end(JSON.stringify({ error: "invalid background rule" }));
+				}
+			});
+			return;
+		}
 		// 设置页向导获取模型列表时请求 `/models`。
 		if (req.method === "GET" && req.url?.endsWith("/v1/models")) {
 			res.writeHead(200, { "Content-Type": "application/json" });
@@ -642,6 +703,28 @@ export async function startFakeChannel(options = {}) {
 				return;
 			}
 			if (req.url === BACKGROUND_PATH) {
+				const floorRaw = targetFloorRaw(lastUserText(body));
+				const shouldFail =
+					backgroundRule.mode === "fail-all" ||
+					(backgroundRule.mode === "fail-match" &&
+						floorRaw !== null &&
+						backgroundRule.patterns.some((pattern) =>
+							floorRaw.includes(pattern),
+						));
+				if (shouldFail) {
+					res.writeHead(backgroundRule.status, {
+						"content-type": "application/json; charset=utf-8",
+					});
+					res.end(
+						JSON.stringify({
+							error: {
+								message: backgroundRule.message,
+								type: "upstream_error",
+							},
+						}),
+					);
+					return;
+				}
 				// 后台任务不在界面上流式显示，按真实等待会让整仓 e2e 被积压拖住。
 				streamText(
 					res,

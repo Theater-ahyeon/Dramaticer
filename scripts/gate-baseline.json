@@ -20,7 +20,7 @@
 		"background/defaults.ts": 134,
 		"background/drain.ts": 600,
 		"background/gap-pass.ts": 501,
-		"background/health.ts": 225,
+		"background/health.ts": 254,
 		"background/index.ts": 14,
 		"background/job-plugins.ts": 387,
 		"background/plan-prepare.ts": 484,
@@ -415,7 +415,7 @@
 	},
 	"dirTotals": {
 		"assistant": 3085,
-		"background": 5530,
+		"background": 5559,
 		"blocks": 1067,
 		"blueprint": 766,
 		"canon": 3596,

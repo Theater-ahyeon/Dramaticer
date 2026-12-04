@@ -13,6 +13,27 @@ export const BACKGROUND_PAUSE_THRESHOLD = 3;
 const RECENT_JOBS = 30;
 const SUMMARY_CHARS = 120;
 const CHANNEL_FAILURE = /模型 (\S+) 的所有渠道都失败了：(.+)$/s;
+/** 条件未触发或纯本地初始化时可在 0 LLM 调用下完成、不能代表模型渠道已恢复的任务类型。 */
+const ZERO_LLM_NOOP_KINDS: ReadonlySet<string> = new Set([
+	"summary",
+	"compression",
+	"npc_agenda",
+	"notebook_init",
+	"scene_archive",
+	"rolling_archive",
+	"director_plan",
+	"chapter_plan",
+	"blueprint_suggestion",
+	"plan_prepare",
+	"plan_review",
+	"image_organizer",
+	"import_kind",
+	"visual_profile",
+	"opening",
+	"opening_candidates",
+	"embeddings",
+	"illustrate",
+]);
 
 /** 截短并去掉像密钥、令牌的长串；错误信息里不该出现，但保险起见。 */
 export function summarizeBackgroundError(message: string): string {
@@ -76,8 +97,12 @@ export function readBackgroundHealth(
 		.slice(0, RECENT_JOBS);
 	let failures = 0;
 	let latest: { job: BackgroundJob; match: RegExpExecArray } | null = null;
+	let latestFloorFailureNodeId: string | null = null;
 	for (const job of recent) {
-		if (job.status === "done") break;
+		if (job.status === "done") {
+			if (job.llmCalls === 0 && ZERO_LLM_NOOP_KINDS.has(job.kind)) continue;
+			break;
+		}
 		const match =
 			job.lastError === null ? null : CHANNEL_FAILURE.exec(job.lastError);
 		// 不是渠道失败（例如解析出错）不算暂停，也不打断计数之外的判断。
@@ -87,6 +112,9 @@ export function readBackgroundHealth(
 		}
 		failures += 1;
 		latest ??= { job, match };
+		if (latestFloorFailureNodeId === null && job.nodeId !== null) {
+			latestFloorFailureNodeId = job.nodeId;
+		}
 	}
 
 	const pendingCount = allJobs.filter(
@@ -173,8 +201,9 @@ export function readBackgroundHealth(
 
 	const failedNodeId =
 		latest?.job.nodeId ??
+		latestFloorFailureNodeId ??
 		(replayFailed ? activeReplay.failedNodeId : null) ??
-		activeFailedJobs[0]?.nodeId ??
+		activeFailedJobs.find((job) => job.nodeId !== null)?.nodeId ??
 		null;
 	const failedFloorNo =
 		failedNodeId === null ? null : (floorNoById.get(failedNodeId) ?? null);
