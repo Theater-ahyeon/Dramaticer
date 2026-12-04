@@ -20,12 +20,12 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 新增 `packages/core/src/store/migration-snapshot.ts`（符合 G3 `FRAGMENT_RE`），`migrations.ts`（2552 行）与 `story-store.ts`（1009 行）无净增长
-- [ ] `StoryStore.open` 在 `0 < user_version < LATEST_SCHEMA_VERSION` 时通过 `VACUUM INTO` + 原子重命名生成 `<dbPath>.sqlite.bak`，最新版本重开不覆盖
-- [ ] `packages/core/test/legacy-migration-g7.test.ts` 覆盖 `v1`/`v39`/`v60`/`v86` 合成旧库及 `_next` 重建表真实行、`.sqlite.bak` 验证、回滚安全与 `sqlite_master` 双 Trigger 物理拦截断言
-- [ ] `pnpm check`（含 `invariants` G3/G6、`typecheck`、`lint`、`test`）全绿通过
+- [x] 新增 `packages/core/src/store/migration-snapshot.ts`（符合 G3 `FRAGMENT_RE`），`migrations.ts`（2552 行）与 `story-store.ts`（1009 行）无净增长
+- [x] `StoryStore.open` 在 `0 < user_version < LATEST_SCHEMA_VERSION` 时通过 `VACUUM INTO` + 原子重命名生成 `<dbPath>.sqlite.bak`，最新版本重开不覆盖
+- [x] `packages/core/test/legacy-migration-g7.test.ts` 覆盖 `v1`/`v39`/`v60`/`v86` 合成旧库及 `_next` 重建表真实行、`.sqlite.bak` 验证、回滚安全与 `sqlite_master` 双 Trigger 物理拦截断言
+- [x] `pnpm check`（含 `invariants` G3/G6、`typecheck`、`lint`、`test`）全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -34,3 +34,5 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.6.2、§3(G3/G6/G7)、§4(`P0-b`)
 
 ## Comments
+
+完成：2026-12-04 实现启动前 VACUUM INTO 原子 .sqlite.bak 备份及 v1/v39/v60/v64/v86 旧库前向迁移与触发器 CI 门禁测试，Gate 04 通过。

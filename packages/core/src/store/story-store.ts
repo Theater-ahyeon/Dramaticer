@@ -13,8 +13,10 @@ import {
 	DEFAULT_CHUNK_STRATEGY,
 	isChunkStrategy,
 } from "../retrieval/chunk-text.js";
+import { ensurePreMigrationSnapshot } from "./migration-snapshot.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
+	LATEST_SCHEMA_VERSION,
 	applyMigrations,
 	buildMigrations,
 } from "./migrations.js";
@@ -91,7 +93,6 @@ export type {
 } from "./repos/canon.js";
 
 const REPOS = Symbol("StoryStore.repos");
-
 interface Repos {
 	readonly stories: StoriesRepo;
 	readonly canon: CanonRepo;
@@ -464,9 +465,7 @@ export class StoryStore {
 	readonly ports: UnitOfWorkPorts;
 	readonly uow: UnitOfWork;
 	readonly #db: Database.Database;
-
 	readonly #embeddingDimensions: number;
-
 	readonly #chunkStrategy: ChunkStrategy;
 
 	private constructor(
@@ -530,6 +529,7 @@ export class StoryStore {
 		const store = new StoryStore(db, embeddingDimensions, chunkStrategy);
 		try {
 			sqliteVec.load(db);
+			ensurePreMigrationSnapshot(db, path, LATEST_SCHEMA_VERSION);
 			applyMigrations(db, buildMigrations(embeddingDimensions));
 			store.#assertEmbeddingDimensions();
 			store.#backfillChunks();

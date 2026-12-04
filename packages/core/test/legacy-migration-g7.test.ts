@@ -1,0 +1,683 @@
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import Database from "better-sqlite3";
+import * as sqliteVec from "sqlite-vec";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	DEFAULT_DIRECTOR_CONFIG,
+	LATEST_SCHEMA_VERSION,
+	StoryStore,
+} from "../src/index.js";
+import { ensurePreMigrationSnapshot } from "../src/store/migration-snapshot.js";
+import {
+	DEFAULT_EMBEDDING_DIMENSIONS,
+	type Migration,
+	applyMigrations,
+	buildMigrations,
+} from "../src/store/migrations.js";
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), "dramaticer-g7-"));
+	tempDirs.push(dir);
+	return dir;
+}
+
+function createTempDbPath(): string {
+	return join(createTempDir(), "story.sqlite");
+}
+
+function readNodeTriggers(dbPath: string): string[] {
+	const raw = new Database(dbPath, { readonly: true });
+	try {
+		const rows = raw
+			.prepare(
+				"SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'nodes' ORDER BY name",
+			)
+			.all() as { readonly name: string }[];
+		return rows.map((row) => row.name);
+	} finally {
+		raw.close();
+	}
+}
+
+function readTableColumns(dbPath: string, tableName: string): string[] {
+	const raw = new Database(dbPath, { readonly: true });
+	try {
+		const rows = raw.prepare(`PRAGMA table_info(${tableName})`).all() as {
+			readonly name: string;
+		}[];
+		return rows.map((row) => row.name);
+	} finally {
+		raw.close();
+	}
+}
+
+function seedLegacyDatabase(
+	dbPath: string,
+	legacyVersion: number,
+	options: { readonly walMode?: boolean } = {},
+): void {
+	const db = new Database(dbPath);
+	try {
+		if (options.walMode) {
+			db.pragma("journal_mode = WAL");
+		}
+		db.pragma("foreign_keys = ON");
+		sqliteVec.load(db);
+		const migrations = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(
+			0,
+			legacyVersion,
+		);
+		applyMigrations(db, migrations);
+
+		const createdAt = "2026-01-15T08:00:00.000Z";
+		const storyId = `story-v${legacyVersion}`;
+		const userNodeId = `node-user-v${legacyVersion}`;
+		const assistantNodeId = `node-asst-v${legacyVersion}`;
+
+		if (legacyVersion >= 3) {
+			db.prepare(
+				"INSERT INTO stories (id, title, created_at, head_node_id) VALUES (?, ?, ?, NULL)",
+			).run(storyId, `旧库故事 v${legacyVersion}`, createdAt);
+		} else {
+			db.prepare(
+				"INSERT INTO stories (id, title, created_at) VALUES (?, ?, ?)",
+			).run(storyId, `旧库故事 v${legacyVersion}`, createdAt);
+		}
+
+		db.prepare(
+			"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, NULL, 'user', ?, ?)",
+		).run(userNodeId, storyId, `玩家开场 v${legacyVersion}`, createdAt);
+		db.prepare(
+			"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, ?, 'assistant', ?, ?)",
+		).run(
+			assistantNodeId,
+			storyId,
+			userNodeId,
+			`助手回应 v${legacyVersion}`,
+			"2026-01-15T08:00:05.000Z",
+		);
+
+		if (legacyVersion >= 3) {
+			db.prepare("UPDATE stories SET head_node_id = ? WHERE id = ?").run(
+				assistantNodeId,
+				storyId,
+			);
+		}
+
+		db.prepare(
+			`INSERT INTO state_diffs
+				(story_id, node_id, ordinal, path, op, value, reason, source, created_at)
+			VALUES (?, ?, 0, ?, 'set', ?, ?, 'model', ?)`,
+		).run(
+			storyId,
+			assistantNodeId,
+			JSON.stringify(["mvu", "hp"]),
+			JSON.stringify(88),
+			"旧库状态记录",
+			createdAt,
+		);
+
+		if (legacyVersion >= 29) {
+			if (legacyVersion >= 74) {
+				db.prepare(
+					`INSERT INTO background_jobs
+						(id, story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, llm_calls, llm_tokens)
+					VALUES (1, ?, ?, 'events', 'done', 1, NULL, ?, ?, ?, 2, 345)`,
+				).run(storyId, assistantNodeId, createdAt, createdAt, createdAt);
+				db.prepare(
+					`INSERT INTO background_jobs
+						(id, story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, llm_calls, llm_tokens)
+					VALUES (2, ?, NULL, 'story_opening', 'pending', 0, NULL, ?, NULL, NULL, 0, 0)`,
+				).run(storyId, createdAt);
+			} else {
+				db.prepare(
+					`INSERT INTO background_jobs
+						(id, story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at)
+					VALUES (1, ?, ?, 'events', 'done', 1, NULL, ?, ?, ?)`,
+				).run(storyId, assistantNodeId, createdAt, createdAt, createdAt);
+				db.prepare(
+					`INSERT INTO background_jobs
+						(id, story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at)
+					VALUES (2, ?, NULL, 'story_opening', 'pending', 0, NULL, ?, NULL, NULL)`,
+				).run(storyId, createdAt);
+			}
+		}
+
+		if (legacyVersion >= 24) {
+			const cardDiffs = JSON.stringify([
+				{ path: ["mvu", "hp"], op: "set", value: 90 },
+			]);
+			const cardBefore = JSON.stringify([
+				{ path: ["mvu", "hp"], existed: true, value: 88 },
+			]);
+			if (legacyVersion >= 45) {
+				db.prepare(
+					`INSERT INTO ledger_change_cards
+						(id, story_id, source, assistant_conversation_id, source_node_id, text, diffs, before, status, rejection_reason, created_at, decided_at)
+					VALUES (?, ?, 'player', NULL, ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+				).run(
+					`card-v${legacyVersion}`,
+					storyId,
+					assistantNodeId,
+					"生命调整为 90",
+					cardDiffs,
+					cardBefore,
+					createdAt,
+				);
+			} else {
+				db.prepare(
+					`INSERT INTO ledger_change_cards
+						(id, story_id, source, source_node_id, text, diffs, before, status, rejection_reason, created_at, decided_at)
+					VALUES (?, ?, 'player', ?, ?, ?, ?, 'pending', NULL, ?, NULL)`,
+				).run(
+					`card-v${legacyVersion}`,
+					storyId,
+					assistantNodeId,
+					"生命调整为 90",
+					cardDiffs,
+					cardBefore,
+					createdAt,
+				);
+			}
+		}
+
+		if (legacyVersion >= 39) {
+			db.prepare(
+				`INSERT INTO story_settings
+					(story_id, card_name, character_prompt, persona, template_id, model,
+					 budget_tokens, structured_output, temperature, max_tokens, reasoning,
+					 viewpoint, director_config, turn_mode, updated_at)
+				VALUES (?, ?, ?, ?, NULL, NULL, 16000, 'function-call', 0.7, 2048, 'off', NULL, ?, 'deep', ?)`,
+			).run(
+				storyId,
+				`测试角色 v${legacyVersion}`,
+				"沉稳守望者",
+				"旅人",
+				JSON.stringify(DEFAULT_DIRECTOR_CONFIG),
+				createdAt,
+			);
+		}
+
+		if (legacyVersion >= 54) {
+			db.prepare(
+				`INSERT INTO scene_archives
+					(end_node_id, story_id, start_node_id, floor_count, boundary, summary,
+					 present, state_changes, clues_opened, clues_closed, created_at)
+				VALUES (?, ?, ?, 2, 'scene-ends', ?, ?, ?, ?, ?, ?)`,
+			).run(
+				assistantNodeId,
+				storyId,
+				userNodeId,
+				`第一场归档摘要 v${legacyVersion}`,
+				JSON.stringify(["主角"]),
+				JSON.stringify([{ path: ["mvu", "hp"], change: "生命变为 88" }]),
+				JSON.stringify(["古钟暗号"]),
+				JSON.stringify([]),
+				createdAt,
+			);
+		}
+
+		if (legacyVersion >= 64) {
+			const blueprintDiffs = JSON.stringify([
+				{
+					action: "set",
+					entry: {
+						id: "premise-1",
+						kind: "premise",
+						source: "player",
+						locked: false,
+						coreQuestion: `谜团 v${legacyVersion}`,
+						tone: "悬疑",
+						endings: ["真相大白"],
+						redLines: ["不违背设定"],
+						tension: "medium",
+					},
+				},
+			]);
+			if (legacyVersion >= 65) {
+				db.prepare(
+					`INSERT INTO story_blueprints
+						(node_id, seq, story_id, source, diffs, created_at)
+					VALUES (?, 1, ?, 'player', ?, ?)`,
+				).run(assistantNodeId, storyId, blueprintDiffs, createdAt);
+			} else {
+				db.prepare(
+					`INSERT INTO story_blueprints
+						(node_id, story_id, source, diffs, created_at)
+					VALUES (?, ?, 'player', ?, ?)`,
+				).run(assistantNodeId, storyId, blueprintDiffs, createdAt);
+			}
+		}
+	} finally {
+		db.close();
+	}
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) {
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 5,
+				retryDelay: 50,
+			});
+		}
+	}
+});
+
+describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移", () => {
+	it.each([1, 39, 60, 64, 86])(
+		"从 v%i 合成旧库前向迁移至最新版，生成独立 .sqlite.bak、保住 _next 重建表数据并锁定双 Trigger",
+		(legacyVersion) => {
+			const dbPath = createTempDbPath();
+			const bakPath = `${dbPath}.sqlite.bak`;
+			seedLegacyDatabase(dbPath, legacyVersion);
+
+			const store = StoryStore.open(dbPath);
+			try {
+				expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+
+				const storyId = `story-v${legacyVersion}`;
+				const userNodeId = `node-user-v${legacyVersion}`;
+				const assistantNodeId = `node-asst-v${legacyVersion}`;
+
+				const story = store.getStory(storyId);
+				expect(story?.title).toBe(`旧库故事 v${legacyVersion}`);
+				expect(store.getHeadState(storyId).headRevision).toBe(0);
+
+				const snapshot = store.getStateSnapshot(assistantNodeId);
+				expect(snapshot.state).toEqual({ mvu: { hp: 88 } });
+
+				if (legacyVersion >= 3) {
+					const pathNodes = store.getPathToHead(storyId);
+					expect(pathNodes.map((n) => n.id)).toEqual([
+						userNodeId,
+						assistantNodeId,
+					]);
+				} else {
+					const pathNodes = store.getPathToNode(assistantNodeId);
+					expect(pathNodes.map((n) => n.id)).toEqual([
+						userNodeId,
+						assistantNodeId,
+					]);
+				}
+
+				if (legacyVersion >= 29) {
+					const job1 = store.getBackgroundJob(1);
+					const job2 = store.getBackgroundJob(2);
+					expect(job1?.status).toBe("done");
+					expect(job1?.nodeId).toBe(assistantNodeId);
+					expect(job1?.anchorNodeId).toBeNull();
+					expect(job1?.storyRevision).toBeNull();
+					expect(job2?.status).toBe("pending");
+					expect(job2?.nodeId).toBeNull();
+					if (legacyVersion >= 74) {
+						expect(job1?.llmCalls).toBe(2);
+						expect(job1?.llmTokens).toBe(345);
+					}
+				}
+
+				if (legacyVersion >= 24) {
+					const card = store.getLedgerChangeCard(`card-v${legacyVersion}`);
+					expect(card?.text).toBe("生命调整为 90");
+					expect(card?.status).toBe("pending");
+					expect(card?.assistantConversationId).toBeNull();
+				}
+
+				if (legacyVersion >= 39) {
+					const settings = store.getStorySettings(storyId);
+					expect(settings.cardName).toBe(`测试角色 v${legacyVersion}`);
+					expect(settings.turnMode).toBe("deep");
+				}
+
+				if (legacyVersion >= 54) {
+					const archive = store.getSceneArchive(assistantNodeId);
+					expect(archive?.summary).toBe(`第一场归档摘要 v${legacyVersion}`);
+					expect(archive?.present).toEqual(["主角"]);
+					expect(archive?.stateChanges).toEqual([
+						{ path: ["mvu", "hp"], change: "生命变为 88" },
+					]);
+					expect(archive?.cluesOpened).toEqual(["古钟暗号"]);
+				}
+
+				if (legacyVersion >= 64) {
+					const entries = store.readBlueprintEntries(assistantNodeId);
+					expect(entries).toHaveLength(1);
+					expect(entries[0]).toMatchObject({
+						id: "premise-1",
+						kind: "premise",
+						coreQuestion: `谜团 v${legacyVersion}`,
+					});
+				}
+			} finally {
+				store.close();
+			}
+
+			// 1. 校验 .sqlite.bak 独立可读、保留旧版本与旧表结构/行
+			expect(existsSync(bakPath)).toBe(true);
+			const bakDb = new Database(bakPath, { readonly: true });
+			try {
+				expect(bakDb.pragma("user_version", { simple: true })).toBe(
+					legacyVersion,
+				);
+				const bakStories = bakDb
+					.prepare("SELECT id, title FROM stories")
+					.all() as { readonly id: string; readonly title: string }[];
+				expect(bakStories).toEqual([
+					{
+						id: `story-v${legacyVersion}`,
+						title: `旧库故事 v${legacyVersion}`,
+					},
+				]);
+				const bakNodes = bakDb
+					.prepare("SELECT id, raw FROM nodes ORDER BY row_id")
+					.all() as { readonly id: string; readonly raw: string }[];
+				expect(bakNodes).toHaveLength(2);
+				expect(bakNodes[1]?.raw).toBe(`助手回应 v${legacyVersion}`);
+			} finally {
+				bakDb.close();
+			}
+
+			// 校验关键历史检查点上的备份保留的是迁移前的旧 schema
+			if (legacyVersion === 39) {
+				expect(readTableColumns(bakPath, "ledger_change_cards")).not.toContain(
+					"assistant_conversation_id",
+				);
+				expect(readTableColumns(bakPath, "story_settings")).not.toContain(
+					"director_organization",
+				);
+			}
+			if (legacyVersion === 60) {
+				expect(readTableColumns(bakPath, "scene_archives")).not.toContain(
+					"profiles",
+				);
+			}
+			if (legacyVersion === 64) {
+				expect(readTableColumns(bakPath, "story_blueprints")).not.toContain(
+					"seq",
+				);
+			}
+			if (legacyVersion === 86) {
+				expect(readTableColumns(bakPath, "stories")).not.toContain(
+					"head_revision",
+				);
+				expect(readTableColumns(bakPath, "background_jobs")).not.toContain(
+					"anchor_node_id",
+				);
+			}
+
+			// 2. 校验升级后主库 sqlite_master 双 Trigger 并物理拦截 UPDATE / DELETE
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+
+			const raw = new Database(dbPath);
+			try {
+				expect(() =>
+					raw
+						.prepare("UPDATE nodes SET raw = '篡改' WHERE id = ?")
+						.run(`node-asst-v${legacyVersion}`),
+				).toThrow(/原文不可修改/);
+				expect(() =>
+					raw
+						.prepare("DELETE FROM nodes WHERE id = ?")
+						.run(`node-asst-v${legacyVersion}`),
+				).toThrow(/I4 violation: nodes cannot be deleted/);
+			} finally {
+				raw.close();
+			}
+
+			// 3. 再次打开已升级至最新版的数据库时绝不覆盖既有 .sqlite.bak
+			const sentinel = Buffer.from("KEEP-EXISTING-SNAPSHOT-SENTINEL");
+			writeFileSync(bakPath, sentinel);
+			const mtimeBefore = statSync(bakPath).mtimeMs;
+
+			const reopened = StoryStore.open(dbPath);
+			expect(reopened.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			reopened.close();
+
+			expect(readFileSync(bakPath).equals(sentinel)).toBe(true);
+			expect(statSync(bakPath).mtimeMs).toBe(mtimeBefore);
+		},
+	);
+
+	it("WAL 模式下未 checkpoint 的旧库行会被 VACUUM INTO 完整写入 .sqlite.bak", () => {
+		const dbPath = createTempDbPath();
+		const bakPath = `${dbPath}.sqlite.bak`;
+		seedLegacyDatabase(dbPath, 86, { walMode: true });
+
+		// 打开 WAL 连接写入新楼层并关闭 checkpoint，同时用只读快照连接阻断 close() 自动截断 WAL
+		const writer = new Database(dbPath);
+		writer.pragma("wal_autocheckpoint = 0");
+		writer
+			.prepare(
+				"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, ?, 'user', ?, ?)",
+			)
+			.run(
+				"node-wal-only",
+				"story-v86",
+				"node-asst-v86",
+				"仅存在于 WAL 帧中的玩家输入",
+				"2026-01-15T09:00:00.000Z",
+			);
+		const reader = new Database(dbPath, { readonly: true });
+		reader.exec("BEGIN");
+		reader.prepare("SELECT count(*) FROM nodes").get();
+		writer.close();
+		// 此时 reader 已持有快照，writer 关闭无法回收 WAL；先结束读事务再继续让 StoryStore 接管写锁
+		reader.exec("COMMIT");
+
+		expect(existsSync(`${dbPath}-wal`)).toBe(true);
+		expect(statSync(`${dbPath}-wal`).size).toBeGreaterThan(0);
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(store.getNode("node-wal-only")?.raw).toBe(
+				"仅存在于 WAL 帧中的玩家输入",
+			);
+		} finally {
+			reader.close();
+			store.close();
+		}
+
+		// 校验 .sqlite.bak 是独立单文件且包含 WAL 帧里的那行数据
+		expect(existsSync(`${bakPath}-wal`)).toBe(false);
+		const bakDb = new Database(bakPath, { readonly: true });
+		try {
+			expect(bakDb.pragma("user_version", { simple: true })).toBe(86);
+			const row = bakDb
+				.prepare("SELECT raw FROM nodes WHERE id = 'node-wal-only'")
+				.get() as { readonly raw: string } | undefined;
+			expect(row?.raw).toBe("仅存在于 WAL 帧中的玩家输入");
+		} finally {
+			bakDb.close();
+		}
+	});
+
+	it("全新空库、:memory: 与 file::memory: 不生成也不覆盖 .sqlite.bak", () => {
+		const memStore = StoryStore.open(":memory:");
+		expect(memStore.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+		memStore.close();
+
+		const memDb = new Database(":memory:");
+		try {
+			memDb.pragma("user_version = 86");
+			expect(
+				ensurePreMigrationSnapshot(memDb, ":memory:", LATEST_SCHEMA_VERSION),
+			).toBeNull();
+			expect(
+				ensurePreMigrationSnapshot(
+					memDb,
+					"file::memory:?cache=shared",
+					LATEST_SCHEMA_VERSION,
+				),
+			).toBeNull();
+			expect(
+				ensurePreMigrationSnapshot(
+					memDb,
+					"file:story?mode=memory",
+					LATEST_SCHEMA_VERSION,
+				),
+			).toBeNull();
+		} finally {
+			memDb.close();
+		}
+
+		const dbPath = createTempDbPath();
+		const bakPath = `${dbPath}.sqlite.bak`;
+		const freshStore = StoryStore.open(dbPath);
+		expect(freshStore.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+		freshStore.close();
+		expect(existsSync(bakPath)).toBe(false);
+
+		// 已有 user_version = 0 的空库文件与已有 .sqlite.bak 共存时，不覆盖已有 .sqlite.bak
+		const emptyDbPath = createTempDbPath();
+		const emptyBakPath = `${emptyDbPath}.sqlite.bak`;
+		const rawEmpty = new Database(emptyDbPath);
+		rawEmpty.exec("CREATE TABLE scratch (id INTEGER PRIMARY KEY) STRICT");
+		rawEmpty.close();
+		const sentinel = Buffer.from("DO-NOT-TOUCH-WHEN-USER-VERSION-ZERO");
+		writeFileSync(emptyBakPath, sentinel);
+
+		const zeroVerDb = new Database(emptyDbPath);
+		try {
+			expect(
+				ensurePreMigrationSnapshot(
+					zeroVerDb,
+					emptyDbPath,
+					LATEST_SCHEMA_VERSION,
+				),
+			).toBeNull();
+		} finally {
+			zeroVerDb.close();
+		}
+		expect(readFileSync(emptyBakPath).equals(sentinel)).toBe(true);
+	});
+
+	it("迁移途中抛错触发事务回滚时，主库 user_version 与旧行不变，.sqlite.bak 完好无损", () => {
+		const dbPath = createTempDbPath();
+		const bakPath = `${dbPath}.sqlite.bak`;
+		seedLegacyDatabase(dbPath, 86);
+
+		// 预先制造 v87 第 2 条语句冲突（stories.head_revision 已存在），
+		// 使 v87 在执行完第 1 条 CREATE TRIGGER nodes_no_delete 后失败并回滚。
+		const raw = new Database(dbPath);
+		raw.exec(
+			"ALTER TABLE stories ADD COLUMN head_revision INTEGER NOT NULL DEFAULT 0",
+		);
+		raw.close();
+
+		expect(() => StoryStore.open(dbPath)).toThrow(/head_revision/);
+
+		expect(existsSync(bakPath)).toBe(true);
+		const bakDb = new Database(bakPath, { readonly: true });
+		try {
+			expect(bakDb.pragma("user_version", { simple: true })).toBe(86);
+			const story = bakDb
+				.prepare("SELECT title FROM stories WHERE id = 'story-v86'")
+				.get() as { readonly title: string } | undefined;
+			expect(story?.title).toBe("旧库故事 v86");
+		} finally {
+			bakDb.close();
+		}
+
+		const mainDb = new Database(dbPath, { readonly: true });
+		try {
+			expect(mainDb.pragma("user_version", { simple: true })).toBe(86);
+			const node = mainDb
+				.prepare("SELECT raw FROM nodes WHERE id = 'node-asst-v86'")
+				.get() as { readonly raw: string } | undefined;
+			expect(node?.raw).toBe("助手回应 v86");
+		} finally {
+			mainDb.close();
+		}
+		expect(readNodeTriggers(dbPath)).not.toContain("nodes_no_delete");
+
+		// 另外验证多语句迁移中第 2 条语句失败时整个事务原子回滚
+		const dbPath2 = createTempDbPath();
+		const bakPath2 = `${dbPath2}.sqlite.bak`;
+		seedLegacyDatabase(dbPath2, 39);
+		const baseMigs = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(0, 39);
+		const failingMigs: readonly Migration[] = [
+			...baseMigs,
+			{
+				version: 40,
+				description: "模拟中途失败的迁移",
+				statements: [
+					"CREATE TABLE should_rollback (id TEXT PRIMARY KEY NOT NULL) STRICT",
+					"INSERT INTO should_rollback (id) VALUES (NULL)",
+				],
+			},
+		];
+		const db2 = new Database(dbPath2);
+		try {
+			const snap = ensurePreMigrationSnapshot(db2, dbPath2, 40);
+			expect(snap).toBe(bakPath2);
+			expect(() => applyMigrations(db2, failingMigs)).toThrow(
+				/NOT NULL constraint failed/,
+			);
+			expect(db2.pragma("user_version", { simple: true })).toBe(39);
+			const leakedTable = db2
+				.prepare(
+					"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'should_rollback'",
+				)
+				.get();
+			expect(leakedTable).toBeUndefined();
+		} finally {
+			db2.close();
+		}
+	});
+
+	it("快照创建失败时中止迁移且不留残留临时文件", () => {
+		const dir = createTempDir();
+		const dbPath = join(dir, "story.sqlite");
+		seedLegacyDatabase(dbPath, 86);
+
+		// 目标路径所在目录不存在 -> VACUUM INTO 失败
+		const badSnapshotPath = join(dir, "missing-dir", "story.sqlite.bak");
+		const db1 = new Database(dbPath);
+		try {
+			expect(() =>
+				ensurePreMigrationSnapshot(db1, dbPath, LATEST_SCHEMA_VERSION, {
+					snapshotPath: badSnapshotPath,
+				}),
+			).toThrow();
+			expect(db1.pragma("user_version", { simple: true })).toBe(86);
+		} finally {
+			db1.close();
+		}
+
+		// 目标路径是已存在的目录 -> 中止迁移且不留临时文件
+		const occupiedDirAsBak = `${dbPath}.sqlite.bak`;
+		mkdirSync(occupiedDirAsBak);
+		writeFileSync(join(occupiedDirAsBak, "keep.txt"), "keep");
+		expect(() => StoryStore.open(dbPath)).toThrow(/目录/);
+		expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual(
+			[],
+		);
+
+		const mainDb = new Database(dbPath, { readonly: true });
+		try {
+			expect(mainDb.pragma("user_version", { simple: true })).toBe(86);
+		} finally {
+			mainDb.close();
+		}
+		expect(readNodeTriggers(dbPath)).not.toContain("nodes_no_delete");
+	});
+});
