@@ -252,7 +252,11 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await expect
 			.poll(() => rerollBodies.length, { timeout: 30_000 })
 			.toBeGreaterThan(0);
-		expect(rerollBodies.at(-1)).toEqual({ reason: "too-short" });
+		expect(rerollBodies.at(-1)).toMatchObject({
+			reason: "too-short",
+			expectedHeadId: expect.any(String),
+			expectedRevision: expect.any(Number),
+		});
 		await expect
 			.poll(() => readPreferenceCounts(storyId).get("swipe") ?? 0, {
 				timeout: 30_000,
@@ -353,15 +357,22 @@ test.describe("故事页：正文、批注与输入台", () => {
 		);
 		await page.locator(".say textarea").blur();
 
-		// 停靠栏是底部抽屉：「上下文」直接打开上下文，拉手收起。
+		// 每楼「上下文」直接打开「本轮上下文全文」弹窗；停靠栏是底部抽屉，从顶上按钮打开，拉手或 Esc 收起。
 		const drawer = page.locator(".dockwrap");
 		await expect(page.locator("#dock")).toBeHidden();
 		await page
 			.getByRole("button", { name: "上下文", exact: true })
 			.first()
 			.click();
+		const contextModal = page.getByRole("dialog", { name: "本轮上下文全文" });
+		await expect(contextModal).toBeVisible();
+		await contextModal.getByRole("button", { name: "关闭" }).click();
+		await expect(contextModal).toHaveCount(0);
+
+		await page.locator(".dockbtn").click();
 		await expect(drawer).toHaveClass(/open/);
 		await expect(page.locator("#dock")).toBeVisible();
+		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
 		await expect(
 			page.locator("#dock").getByRole("tab", { name: "上下文" }),
 		).toHaveAttribute("aria-selected", "true");

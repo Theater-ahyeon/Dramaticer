@@ -14,14 +14,14 @@
 
 **Blocked by:** 01, 02, 03, 04, 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/web/e2e/p0b-loop.spec.ts` 落地且全部使用合成数据（严禁使用私有数据或 ST 私有路径，守死 I2/I10）
-- [ ] `p0b-loop.spec.ts` 在 `desktop` 与 `mobile` 均零 CLI 通过：导入 → 重写 & swipe 对比 & 分支树中段恢复 → 全上下文 + 未带入 + 再注入 → 导出 + 归档恢复 → P0-1 & P0-2
-- [ ] 一级界面与 E2E 断言确认 `"token"` = 0、英文内部 schema 键 = 0、无水平溢出
-- [ ] `pnpm check` 全绿通过
-- [ ] `pnpm build; node packages/web/scripts/budget.mjs --dist packages/web/dist` 通过（JS `<= 200 KB` / CSS `<= 40 KB` / 字体 `0`）
-- [ ] 全量 `pnpm e2e` 通过无回归
+- [x] `packages/web/e2e/p0b-loop.spec.ts` 落地且全部使用合成数据（严禁使用私有数据或 ST 私有路径，守死 I2/I10）
+- [x] `p0b-loop.spec.ts` 在 `desktop` 与 `mobile` 均零 CLI 通过：导入 → 重写 & swipe 对比 & 分支树中段恢复 → 全上下文 + 未带入 + 再注入 → 导出 + 归档恢复 → P0-1 & P0-2
+- [x] 一级界面与 E2E 断言确认 `"token"` = 0、英文内部 schema 键 = 0、无水平溢出
+- [x] `pnpm check` 全绿通过
+- [x] `pnpm build; node packages/web/scripts/budget.mjs --dist packages/web/dist` 通过（JS `<= 200 KB` / CSS `<= 40 KB` / 字体 `0`）
+- [x] 全量 `pnpm e2e` 通过无回归
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -32,3 +32,4 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §3(G7)、§4(`P0-b`)
 
 ## Comments
+完成：2026-12-04 落地零命令行 G7 E2E 用例 packages/web/e2e/p0b-loop.spec.ts，对齐 v4-story.spec.ts 并修复阻塞全量 E2E 的 image_organize I11 预算豁免与卡图入库同步事务问题，pnpm check / budget.mjs / 全量 pnpm e2e（143 passed, 3 skipped）全部通过，P0-b 全里程碑闭环。

@@ -1,5 +1,6 @@
 // server 路由：原著书与分章原文（canon/01）。
 // 导入的 txt 可以到几十 MB，这个路由的请求体上限单独放宽。
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type CanonChapterKind,
@@ -82,7 +83,11 @@ import {
 	toStoryView,
 } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
-import { saveImportedCardMedia } from "./story-media.js";
+import {
+	cleanupPreparedCardMediaFile,
+	commitImportedCardMediaRecords,
+	prepareImportedCardMediaFile,
+} from "./story-media.js";
 
 /** 32 MB 的 txt 经 base64 是 43 MB，留出余量。 */
 export const CANON_IMPORT_MAX_BODY_BYTES = 48 * 1024 * 1024;
@@ -652,17 +657,34 @@ async function startCanonStoryRoute(
 		}
 	});
 
+	const storyId = randomUUID();
+	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
+		null;
 	let outcome: {
 		readonly started: CanonStartResult;
 		readonly cardName: string | null;
 	};
 	try {
-		outcome = await options.store.runInTransaction(startCanonInTransaction);
+		if (parsedCard !== null && request.card !== null) {
+			preparedMedia = await prepareImportedCardMediaFile({
+				storyId,
+				mediaDir: options.imagesMediaDir,
+				pngBytes: cardBytes,
+			});
+		}
+		outcome = options.store.uow.run(startCanonInTransaction);
 	} catch (error) {
+		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "canon");
 	}
-	async function startCanonInTransaction() {
+	function startCanonInTransaction() {
+		if (preparedMedia !== null) {
+			const fallbackTitle =
+				title ?? options.store.getCanonBook(bookId)?.title ?? "新故事";
+			options.store.createStory({ id: storyId, title: fallbackTitle });
+		}
 		const started = startCanonStory(options.store, {
+			...(preparedMedia === null ? {} : { storyId }),
 			bookId,
 			...(title === undefined ? {} : { title }),
 			...(startEventId === undefined ? {} : { startEventId }),
@@ -683,12 +705,11 @@ async function startCanonStoryRoute(
 				cardName: imported.cardName,
 				characterPrompt: imported.characterPrompt,
 			});
-			await saveImportedCardMedia({
+			commitImportedCardMediaRecords({
 				store: options.store,
 				storyId: started.story.id,
-				mediaDir: options.imagesMediaDir,
 				cardName: parsedCard.name,
-				pngBytes: cardBytes,
+				prepared: preparedMedia,
 			});
 			afterCardImport(
 				options.store,

@@ -45,8 +45,8 @@ export const EXEMPT_IMPORT_JOB_KINDS: ReadonlySet<string> = new Set([
 export const EXEMPT_ILLUSTRATION_JOB_KINDS: ReadonlySet<string> = new Set([
 	"illustrate",
 	"image_generate",
+	"image_organize",
 ]);
-
 /** 显式豁免的用户主动 Replay from Node 任务名集合（独立记账，不占用常规 2N 配额）。 */
 export const EXEMPT_REPLAY_JOB_KINDS: ReadonlySet<string> = new Set([
 	"replay",

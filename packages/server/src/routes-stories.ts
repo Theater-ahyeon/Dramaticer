@@ -1,4 +1,5 @@
 // server 路由：故事、导入、楼层树与路径、实体、设定、后台任务、连载（refactor/06 从 routes.ts 拆出）。
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type BackgroundJobRegistry,
@@ -70,7 +71,11 @@ import {
 } from "./routes-common.js";
 import { toNodeImage } from "./routes-media.js";
 import type { ApiRouteOptions } from "./routes.js";
-import { saveImportedCardMedia } from "./story-media.js";
+import {
+	cleanupPreparedCardMediaFile,
+	commitImportedCardMediaRecords,
+	prepareImportedCardMediaFile,
+} from "./story-media.js";
 
 export async function handleStories(
 	req: IncomingMessage,
@@ -210,8 +215,15 @@ export async function applyImportInTransaction(
 	parsed: ReturnType<typeof parseCardAndWorlds>,
 ): Promise<ImportedCardContent> {
 	let imported: ImportedCardContent;
+	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
+		null;
 	try {
-		imported = await options.store.runInTransaction(async () => {
+		preparedMedia = await prepareImportedCardMediaFile({
+			storyId,
+			mediaDir: options.imagesMediaDir,
+			pngBytes: parsed.cardBytes,
+		});
+		imported = options.store.uow.run(() => {
 			const result = importCardContent(options.store, storyId, {
 				card: parsed.parsedCard,
 				worlds: parsed.parsedWorlds,
@@ -220,16 +232,16 @@ export async function applyImportInTransaction(
 				cardName: result.cardName,
 				characterPrompt: result.characterPrompt,
 			});
-			await saveImportedCardMedia({
+			commitImportedCardMediaRecords({
 				store: options.store,
 				storyId,
-				mediaDir: options.imagesMediaDir,
 				cardName: parsed.parsedCard.name,
-				pngBytes: parsed.cardBytes,
+				prepared: preparedMedia,
 			});
 			return result;
 		});
 	} catch (error) {
+		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
 	afterCardImport(options.store, storyId, parsed.parsedCard, request.card.data);
@@ -271,12 +283,18 @@ export async function handleCreateFromCard(
 		(parsed.parsedCard.name.trim().length > 0
 			? parsed.parsedCard.name.trim()
 			: "新故事");
-	let storyId = "";
+	const storyId = randomUUID();
 	let imported: ImportedCardContent;
+	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
+		null;
 	try {
-		imported = await options.store.runInTransaction(async () => {
-			const created = options.store.createStory({ title: initialTitle });
-			storyId = created.id;
+		preparedMedia = await prepareImportedCardMediaFile({
+			storyId,
+			mediaDir: options.imagesMediaDir,
+			pngBytes: parsed.cardBytes,
+		});
+		imported = options.store.uow.run(() => {
+			options.store.createStory({ id: storyId, title: initialTitle });
 			const result = importCardContent(options.store, storyId, {
 				card: parsed.parsedCard,
 				worlds: parsed.parsedWorlds,
@@ -293,16 +311,16 @@ export async function handleCreateFromCard(
 				cardName: result.cardName,
 				characterPrompt: result.characterPrompt,
 			});
-			await saveImportedCardMedia({
+			commitImportedCardMediaRecords({
 				store: options.store,
 				storyId,
-				mediaDir: options.imagesMediaDir,
 				cardName: parsed.parsedCard.name,
-				pngBytes: parsed.cardBytes,
+				prepared: preparedMedia,
 			});
 			return result;
 		});
 	} catch (error) {
+		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
 	afterCardImport(options.store, storyId, parsed.parsedCard, request.card.data);

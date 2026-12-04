@@ -344,10 +344,11 @@ roles:
 		).json()) as StoryJobsView;
 		expect(drain.budget?.exemptUsed.import).toBe(1);
 		expect(view.budget?.exemptUsed.import).toBe(1);
-		expect(view.budget?.regularUsed).toBe(1);
+		expect(view.budget?.exemptUsed.illustration).toBe(1);
+		expect(view.budget?.regularUsed).toBe(0);
 		expect(view.calls.oneTime).toBe(1);
-		expect(view.calls.perFloor).toBe(1);
-		expect(view.calls.images).toBe(0);
+		expect(view.calls.perFloor).toBe(0);
+		expect(view.calls.images).toBe(1);
 	});
 });
 

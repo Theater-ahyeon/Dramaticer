@@ -395,7 +395,7 @@ export function applySettlementProposals(
 		proposals,
 	);
 	const knowledgeFacts = collectKnowledgeFacts(window.snapshot);
-	store.runInTransaction(() => {
+	store.uow.run(() => {
 		const beatByNode = new Map(
 			(window.beats ?? []).map((beat) => [beat.nodeId, beat]),
 		);

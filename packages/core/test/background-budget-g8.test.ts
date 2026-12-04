@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+	EXEMPT_ILLUSTRATION_JOB_KINDS,
+	resolveBackgroundBudgetCategory,
+} from "../src/background/budget.js";
+import {
 	BACKGROUND_BUDGET_PER_FLOOR,
 	BLUEPRINT_SUGGESTION_JOB_KIND,
 	BackgroundBudgetExceededError,
@@ -1027,7 +1031,7 @@ describe("I11 回归测试：plannerClient 计量、可重复 story 任务、0-c
 		expect(snap.recentEvents).toHaveLength(1);
 	});
 
-	it("image_organize 与 routes/budget 口径一致归为 regular", () => {
+	it("image_organize 与 routes/budget 口径一致归为 exempt_illustration（I11 玩家开启的插图不计入常规配额）", () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "image_organize 口径" });
 		store.appendNode({
@@ -1047,8 +1051,8 @@ describe("I11 回归测试：plannerClient 计量、可重复 story 任务、0-c
 		store.finishBackgroundJob(job.id);
 
 		const snap = readBackgroundBudgetSnapshot(store, "s1");
-		expect(snap.regularUsed).toBe(1);
-		expect(snap.exemptUsed.illustration).toBe(0);
+		expect(snap.regularUsed).toBe(0);
+		expect(snap.exemptUsed.illustration).toBe(1);
 	});
 
 	it("LlmRouter 首轮 length 截断后第二轮全渠道失败时按全轮次累计计量，不击穿 2N（Probe N1/N1b/N1c）", async () => {
@@ -1449,5 +1453,86 @@ describe("I11 回归测试：plannerClient 计量、可重复 story 任务、0-c
 			attempts: 1,
 			anchorNodeId: "a2",
 		});
+	});
+
+	it("image_organize 归入插图豁免（I11 玩家开启的插图不计入常规 2N 配额）", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-img", title: "插图豁免回归" });
+		store.appendNode({
+			id: "n1",
+			storyId: "s-img",
+			parentId: null,
+			role: "assistant",
+			raw: "第 1 楼。",
+		});
+		store.appendNode({
+			id: "n2",
+			storyId: "s-img",
+			parentId: "n1",
+			role: "user",
+			raw: "第 2 楼。",
+		});
+
+		const executed: string[] = [];
+		const registry = createBackgroundJobRegistry({
+			scene_log: {
+				enqueue: "confirmed",
+				tier: "gap",
+				priority: 100,
+				async handler({ client }) {
+					executed.push("scene_log");
+					await client.complete({
+						messages: [{ role: "user", content: "log1" }],
+					});
+					await client.complete({
+						messages: [{ role: "user", content: "log2" }],
+					});
+				},
+			},
+			[IMAGE_ORGANIZER_JOB_KIND]: {
+				enqueue: "story",
+				tier: "gap",
+				priority: 50,
+				needsRun: () => true,
+				async handler({ client }) {
+					executed.push(IMAGE_ORGANIZER_JOB_KIND);
+					await client.complete({
+						messages: [{ role: "user", content: "organize" }],
+					});
+				},
+			},
+		});
+
+		expect(EXEMPT_ILLUSTRATION_JOB_KINDS.has(IMAGE_ORGANIZER_JOB_KIND)).toBe(
+			true,
+		);
+		expect(
+			resolveBackgroundBudgetCategory(IMAGE_ORGANIZER_JOB_KIND, registry),
+		).toBe("exempt_illustration");
+
+		const fakeClient: LlmClient = {
+			async complete() {
+				return okResult();
+			},
+		};
+
+		const summary = await drainBackgroundJobs({
+			store,
+			registry,
+			client: fakeClient,
+			storyId: "s-img",
+			gapSeconds: 600,
+		});
+		// 1 个已确认楼层（n1）常规配额 = 2，已被 scene_log 用满，但 image_organize 仍作为插图豁免执行
+		expect(executed).toEqual(["scene_log", IMAGE_ORGANIZER_JOB_KIND]);
+		expect(summary.budget?.regularUsed).toBe(2);
+		expect(summary.budget?.exemptUsed.illustration).toBe(1);
+		const orgJob = store
+			.listBackgroundJobs({
+				storyId: "s-img",
+				kinds: [IMAGE_ORGANIZER_JOB_KIND],
+			})
+			.at(0);
+		expect(orgJob?.status).toBe("done");
 	});
 });

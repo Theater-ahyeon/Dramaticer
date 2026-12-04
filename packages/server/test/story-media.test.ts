@@ -1,8 +1,20 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
+import { applySettlementProposals, prepareSettlement } from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
+import {
+	cleanupPreparedCardMediaFile,
+	commitImportedCardMediaRecords,
+	prepareImportedCardMediaFile,
+} from "../src/story-media.js";
 
 function tempDir(): string {
 	const dir = mkdtempSync(join(import.meta.dirname, ".tmp-media-"));
@@ -240,5 +252,89 @@ describe("故事封面与人物立绘", () => {
 			{ headers: { cookie } },
 		);
 		expect(unknown.status).toBe(404);
+	});
+
+	it("PNG 卡媒体写盘在事务外执行，事务失败会回收新文件且结算同步提交不留悬空事务", async () => {
+		const { running, dir } = await startTestServer();
+		const mediaDir = join(dir, "media");
+		const png = buildPngCard(pngCard);
+
+		// 1. prepare 在事务外写盘；若同步事务提交失败，cleanup 只删除本次新落盘文件
+		const prepared = await prepareImportedCardMediaFile({
+			storyId: "missing-story",
+			mediaDir,
+			pngBytes: png,
+		});
+		expect(prepared).not.toBeNull();
+		expect(prepared?.created).toBe(true);
+		expect(existsSync(prepared?.target ?? "")).toBe(true);
+		expect(() =>
+			running.store.uow.run(() => {
+				commitImportedCardMediaRecords({
+					store: running.store,
+					storyId: "missing-story",
+					cardName: "云裳",
+					prepared,
+				});
+			}),
+		).toThrow();
+		await cleanupPreparedCardMediaFile(prepared);
+		expect(existsSync(prepared?.target ?? "")).toBe(false);
+
+		// 2. 已存在的同内容文件标记 created=false，cleanup 不会误删复用文件
+		const first = await prepareImportedCardMediaFile({
+			storyId: "reused-story",
+			mediaDir,
+			pngBytes: png,
+		});
+		const second = await prepareImportedCardMediaFile({
+			storyId: "reused-story",
+			mediaDir,
+			pngBytes: png,
+		});
+		expect(first?.created).toBe(true);
+		expect(second?.created).toBe(false);
+		await cleanupPreparedCardMediaFile(second);
+		expect(existsSync(first?.target ?? "")).toBe(true);
+
+		// 3. PNG from-card 导入与同步 applySettlementProposals 不冲突、不留悬空 SQLite 事务
+		const created = await fetch(`${running.origin}/api/stories/from-card`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				card: { format: "png", data: png.toString("base64") },
+			}),
+		});
+		expect(created.status).toBe(201);
+		const body = (await created.json()) as { story: { id: string } };
+		running.store.appendNode({
+			id: "n-user",
+			storyId: body.story.id,
+			parentId:
+				running.store.ports.nodes.getHeadState(body.story.id).headId ?? null,
+			role: "user",
+			raw: "推开山门。",
+		});
+		running.store.appendNode({
+			id: "n-ai",
+			storyId: body.story.id,
+			parentId: "n-user",
+			role: "assistant",
+			raw: "门后冷风扑面而来。",
+		});
+		const window = prepareSettlement(running.store, body.story.id, {
+			maxFloors: 4,
+			nodeIds: ["n-ai"],
+		});
+		expect(window).not.toBeNull();
+		if (window !== null) {
+			// 在活跃外层事务内同步执行（走 uow SAVEPOINT，不会因未 await 的事务而冲突）
+			expect(() =>
+				running.store.uow.run(() => {
+					applySettlementProposals(running.store, window, new Map());
+				}),
+			).not.toThrow();
+		}
+		expect(running.store.uow.run(() => "clean")).toBe("clean");
 	});
 });

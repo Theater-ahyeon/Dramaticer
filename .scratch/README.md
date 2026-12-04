@@ -9,7 +9,7 @@
 > 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.6）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
 
 arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完成**）
-arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（`01` → `02` → `03` → `04` → `05` → `06`）
+arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
 arch-3. **P1–P3**：`p1a-decouple` → `p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
