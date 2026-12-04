@@ -598,8 +598,8 @@ export function Prefs() {
 							<div className="stat">
 								<span>
 									{card.data?.recommendedMode
-										? `这张卡推荐：${{ fast: "快速", plan: "规划", deep: "深度" }[card.data.recommendedMode] ?? card.data.recommendedMode}`
-										: "写法在「高级 → 实验」里选择，默认快速"}
+										? `这张卡推荐：${{ fast: "快速", plan: "规划", deep: "深度" }[card.data.recommendedMode] ?? card.data.recommendedMode}；可在故事页「⋯」或「高级 → 实验」手动切换（只影响本故事）`
+										: "默认快速；可在故事页「⋯」或「高级 → 实验」手动切换（只影响本故事）"}
 								</span>
 								<Link className="btn ghost sm" to="?tab=adv">
 									去实验选择写法

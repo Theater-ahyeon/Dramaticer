@@ -2551,8 +2551,15 @@ img.cover {
 	align-items: center;
 	gap: 8px 14px;
 }
-.btn.danger {
+.btn.danger,
+.btn.ghost.danger {
 	color: var(--bad);
+}
+.btn.danger:hover:not(:disabled),
+.btn.ghost.danger:hover:not(:disabled) {
+	color: var(--bad);
+	background: var(--bad-wash);
+	border-color: color-mix(in srgb, var(--bad) 35%, transparent);
 }
 .dial .stat {
 	display: flex;
@@ -4174,6 +4181,11 @@ div:hover > .flr-acts,
 	align-items: center;
 	gap: 10px;
 	margin-top: 4px;
+}
+.dirconfirm {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
 }
 .diradd,
 .dirask {

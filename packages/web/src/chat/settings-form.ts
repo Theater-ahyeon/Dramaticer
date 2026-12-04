@@ -6,11 +6,13 @@ import type {
 	HistoryBlockPolicy,
 	HistoryBlockPolicyMode,
 	LlmReasoningLevel,
+	StructuredOutputMode,
+} from "@dramaticer/core";
+import type {
 	StorySettings,
 	StorySettingsUpdate,
-	StructuredOutputMode,
-	TurnMode,
-} from "@dramaticer/core";
+	WritingMode,
+} from "@dramaticer/protocol";
 import { ApiError } from "../api";
 import {
 	DEEP_CONTEXT_TOKEN_MINIMUM,
@@ -52,7 +54,7 @@ export const REASONING_CHOICES: readonly {
 	{ value: "max", label: "最大" },
 ];
 
-export type WritingModeChoice = TurnMode | "plan";
+export type WritingModeChoice = WritingMode;
 
 export const TURN_MODE_CHOICES: readonly {
 	readonly value: WritingModeChoice;
@@ -668,7 +670,7 @@ export function parseSettingsDraft(draft: SettingsFormDraft): {
 		temperature: temperature ?? 0,
 		maxTokens: maxTokens ?? 1,
 		reasoning: draft.reasoning,
-		turnMode: draft.turnMode as TurnMode,
+		turnMode: draft.turnMode,
 		maxReadRounds: maxReadRounds ?? 0,
 		deepMaxToolCalls:
 			deep.deepMaxToolCalls ?? DEEP_MAX_TOOL_CALLS_RANGE.minimum,

@@ -217,20 +217,34 @@ test.describe("剧情走向一页", () => {
 			})
 			.toBe("plan");
 
-		// 故事页常规展开区不把实验写法列为常规选项。
+		// P0-1：故事页始终展示全部 3 种写法并标明故事作用域，且可从 fast/plan/deep 直接手动切换。
 		await page.goto(`/stories/${storyId}/play`);
 		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		await expect(page.locator(".meta")).toContainText(
+			"本故事固定写法，仅手动切换",
+		);
 		const modes = page.locator(".meta").getByRole("group", { name: "写法" });
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
 			"规划（实验）",
+			"深度（实验）",
 		]);
+		await expect(
+			modes.getByRole("button", { name: "规划（实验）" }),
+		).toHaveAttribute("aria-pressed", "true");
 
-		await page.goto(`/stories/${storyId}/prefs?tab=adv`);
-		await page
-			.locator('section[aria-label="实验"] select')
-			.selectOption("fast");
-		await page.getByRole("button", { name: "保存故事设置" }).click();
+		await modes.getByRole("button", { name: "深度（实验）" }).click();
+		await expect
+			.poll(async () => {
+				const response = await page.request.get(
+					`/api/stories/${storyId}/settings`,
+				);
+				const settings = (await response.json()) as { turnMode: string };
+				return settings.turnMode;
+			})
+			.toBe("deep");
+
+		await modes.getByRole("button", { name: "快速" }).click();
 		await expect
 			.poll(async () => {
 				const response = await page.request.get(
@@ -240,5 +254,106 @@ test.describe("剧情走向一页", () => {
 				return settings.turnMode;
 			})
 			.toBe("fast");
+
+		await page.reload();
+		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		const reloadedModes = page
+			.locator(".meta")
+			.getByRole("group", { name: "写法" });
+		await expect(reloadedModes.getByRole("button")).toHaveText([
+			"快速",
+			"规划（实验）",
+			"深度（实验）",
+		]);
+		await expect(
+			reloadedModes.getByRole("button", { name: "快速" }),
+		).toHaveAttribute("aria-pressed", "true");
+
+		// 从默认 fast 直接切换至实验写法「规划（实验）」再切回「快速」。
+		await reloadedModes.getByRole("button", { name: "规划（实验）" }).click();
+		await expect
+			.poll(async () => {
+				const response = await page.request.get(
+					`/api/stories/${storyId}/settings`,
+				);
+				const settings = (await response.json()) as { turnMode: string };
+				return settings.turnMode;
+			})
+			.toBe("plan");
+
+		await reloadedModes.getByRole("button", { name: "快速" }).click();
+		await expect
+			.poll(async () => {
+				const response = await page.request.get(
+					`/api/stories/${storyId}/settings`,
+				);
+				const settings = (await response.json()) as { turnMode: string };
+				return settings.turnMode;
+			})
+			.toBe("fast");
+	});
+
+	test("关键事件删除具备危险样式与两步确认（取消/Esc/失焦均不误删）", async ({
+		page,
+	}, testInfo) => {
+		const storyId = `e2e-direction-${testInfo.project.name}`;
+		await page.goto(`/stories/${storyId}/outline`);
+
+		const wants = page.locator('[data-column="wants"]');
+		await wants.locator(".diradd input").fill("临时测试剧情线");
+		await wants.locator(".diradd button", { hasText: "加上" }).click();
+		const addedLine = wants.locator('.dirrow[data-kind="line"]', {
+			hasText: "临时测试剧情线",
+		});
+		await expect(addedLine).toBeVisible();
+		const completeBtn = addedLine.getByRole("button", { name: "完成" });
+		await expect(completeBtn).toBeVisible();
+		await expect(completeBtn).not.toHaveClass(/danger/);
+		await completeBtn.click();
+		await expect(addedLine).toBeHidden();
+
+		const milestone = wants.locator('[data-id="milestone:m-open"]');
+		await expect(milestone).toBeVisible();
+		const deleteBtn = milestone.getByRole("button", { name: "删除" });
+		await expect(deleteBtn).toHaveClass(/danger/);
+
+		// 首次点击「删除」只展开内联确认，不立即删除。
+		await deleteBtn.click();
+		await expect(
+			milestone.getByRole("button", { name: "确认删除" }),
+		).toBeVisible();
+		await expect(milestone.getByRole("button", { name: "取消" })).toBeVisible();
+		await expect(milestone).toBeVisible();
+
+		// 点击「取消」收起确认。
+		await milestone.getByRole("button", { name: "取消" }).click();
+		await expect(milestone.getByRole("button", { name: "删除" })).toBeVisible();
+
+		// 按 Escape 收起确认。
+		await milestone.getByRole("button", { name: "删除" }).click();
+		await expect(
+			milestone.getByRole("button", { name: "确认删除" }),
+		).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(milestone.getByRole("button", { name: "删除" })).toBeVisible();
+
+		// 失焦收起确认。
+		await milestone.getByRole("button", { name: "删除" }).click();
+		await expect(
+			milestone.getByRole("button", { name: "确认删除" }),
+		).toBeVisible();
+		await page.locator('[data-view="direction"] h1').click();
+		await expect(milestone.getByRole("button", { name: "删除" })).toBeVisible();
+
+		// 点击「确认删除」才真正删除。
+		await milestone.getByRole("button", { name: "删除" }).click();
+		await milestone.getByRole("button", { name: "确认删除" }).click();
+		await expect(milestone).toBeHidden();
+		await expect
+			.poll(async () => {
+				const view = await readDirection(page, storyId);
+				return view.wants.some((item) => item.id === "milestone:m-open");
+			})
+			.toBe(false);
 	});
 });

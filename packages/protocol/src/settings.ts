@@ -1,10 +1,26 @@
-import type { ContextStaticSegment, ContextTemplate } from "@dramaticer/core";
+import type {
+	ContextStaticSegment,
+	ContextTemplate,
+	StorySettings as CoreStorySettings,
+	StorySettingsUpdate as CoreStorySettingsUpdate,
+	TurnMode,
+} from "@dramaticer/core";
+
+/** 界面与接口层支持的写法：包含由服务层编排的规划写法 `plan`。 */
+export type WritingMode = TurnMode | "plan";
+
+export interface StorySettings extends Omit<CoreStorySettings, "turnMode"> {
+	readonly turnMode: WritingMode;
+}
+
+export interface StorySettingsUpdate
+	extends Omit<CoreStorySettingsUpdate, "turnMode"> {
+	readonly turnMode?: WritingMode;
+}
 
 export type {
 	ContextTemplateRecord,
 	CreateContextTemplateInput as CreateContextTemplateRequest,
-	StorySettings,
-	StorySettingsUpdate,
 	UpdateContextTemplateInput as UpdateContextTemplateRequest,
 } from "@dramaticer/core";
 

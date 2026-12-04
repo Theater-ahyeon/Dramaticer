@@ -69,25 +69,135 @@ export function useToast(): (message: string, undo?: () => void) => void {
 	return useContext(ToastContext);
 }
 
+export const TOAST_DEFAULT_MS = 3800;
+export const TOAST_UNDO_MS = 6000;
+
+export function toastDurationMs(hasUndo: boolean): number {
+	return hasUndo ? TOAST_UNDO_MS : TOAST_DEFAULT_MS;
+}
+
+/** 轻提示倒计时控制器：带撤销的提示停留 6000 ms，悬停或聚焦时暂停并保留剩余时间。 */
+export class ToastCountdown {
+	#onExpire: () => void;
+	#now: () => number;
+	#timer: ReturnType<typeof setTimeout> | null = null;
+	#startedAt: number | null = null;
+	#remainingMs = 0;
+	#hovered = false;
+	#focused = false;
+
+	constructor(onExpire: () => void, now: () => number = () => Date.now()) {
+		this.#onExpire = onExpire;
+		this.#now = now;
+	}
+
+	start(durationMs: number): void {
+		this.clear();
+		this.#remainingMs = Math.max(0, durationMs);
+		this.#schedule();
+	}
+
+	setHovered(hovered: boolean): void {
+		if (this.#hovered === hovered) return;
+		this.#hovered = hovered;
+		if (hovered) this.#pause();
+		else if (!this.#focused) this.#schedule();
+	}
+
+	setFocused(focused: boolean): void {
+		if (this.#focused === focused) return;
+		this.#focused = focused;
+		if (focused) this.#pause();
+		else if (!this.#hovered) this.#schedule();
+	}
+
+	clear(): void {
+		if (this.#timer !== null) {
+			clearTimeout(this.#timer);
+			this.#timer = null;
+		}
+		this.#startedAt = null;
+		this.#remainingMs = 0;
+		this.#hovered = false;
+		this.#focused = false;
+	}
+
+	get remainingMs(): number {
+		if (this.#timer !== null && this.#startedAt !== null) {
+			return Math.max(
+				0,
+				this.#remainingMs - Math.max(0, this.#now() - this.#startedAt),
+			);
+		}
+		return this.#remainingMs;
+	}
+
+	get paused(): boolean {
+		return this.#hovered || this.#focused;
+	}
+
+	#pause(): void {
+		if (this.#timer === null) return;
+		clearTimeout(this.#timer);
+		this.#timer = null;
+		if (this.#startedAt !== null) {
+			const elapsed = Math.max(0, this.#now() - this.#startedAt);
+			this.#remainingMs = Math.max(0, this.#remainingMs - elapsed);
+			this.#startedAt = null;
+		}
+	}
+
+	#schedule(): void {
+		if (this.#hovered || this.#focused || this.#timer !== null) return;
+		if (this.#remainingMs <= 0) {
+			this.#onExpire();
+			return;
+		}
+		this.#startedAt = this.#now();
+		this.#timer = setTimeout(() => {
+			this.#timer = null;
+			this.#startedAt = null;
+			this.#remainingMs = 0;
+			this.#onExpire();
+		}, this.#remainingMs);
+	}
+}
+
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
 	const [toast, setToast] = useState<ToastState | null>(null);
-	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const countdownRef = useRef<ToastCountdown | null>(null);
+	if (countdownRef.current === null) {
+		countdownRef.current = new ToastCountdown(() => setToast(null));
+	}
+	useEffect(() => () => countdownRef.current?.clear(), []);
 	const show = useCallback((message: string, undo?: () => void) => {
 		setToast({ message, undo: undo ?? null });
-		if (timer.current !== null) clearTimeout(timer.current);
-		timer.current = setTimeout(() => setToast(null), 3800);
+		countdownRef.current?.start(toastDurationMs(undo !== undefined));
 	}, []);
 	return (
 		<ToastContext.Provider value={show}>
 			{children}
 			{toast === null ? null : (
-				// biome-ignore lint/a11y/useSemanticElements: 提示条里还有撤销按钮，output 元素放不了
-				<div className="toast" role="status" key={toast.message}>
+				<div
+					// biome-ignore lint/a11y/useSemanticElements: 提示条里还有撤销按钮，output 元素放不了
+					role="status"
+					className="toast"
+					key={toast.message}
+					onMouseEnter={() => countdownRef.current?.setHovered(true)}
+					onMouseLeave={() => countdownRef.current?.setHovered(false)}
+					onFocus={() => countdownRef.current?.setFocused(true)}
+					onBlur={(event) => {
+						if (!event.currentTarget.contains(event.relatedTarget)) {
+							countdownRef.current?.setFocused(false);
+						}
+					}}
+				>
 					{toast.message}
 					{toast.undo === null ? null : (
 						<button
 							type="button"
 							onClick={() => {
+								countdownRef.current?.clear();
 								toast.undo?.();
 								setToast(null);
 							}}

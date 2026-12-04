@@ -5,7 +5,7 @@ import type {
 	DirectionView,
 	DirectionWantItem,
 } from "@dramaticer/core";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
@@ -25,7 +25,13 @@ function sourcePill(source: "player" | "ai"): [string, string] | null {
 	return source === "ai" ? ["teal", "AI 写的"] : null;
 }
 
-function WantRow({
+export function wantActionKind(
+	item: Pick<DirectionWantItem, "kind">,
+): "complete" | "delete" {
+	return item.kind === "line" ? "complete" : "delete";
+}
+
+export function WantRow({
 	item,
 	busy,
 	onEdit,
@@ -39,6 +45,20 @@ function WantRow({
 	readonly onDelete: () => void;
 }) {
 	const pill = sourcePill(item.source);
+	const actionKind = wantActionKind(item);
+	const [confirming, setConfirming] = useState(false);
+	const cancelRef = useRef<HTMLButtonElement | null>(null);
+
+	useEffect(() => {
+		if (!item.deletable || actionKind === "complete") {
+			setConfirming(false);
+		}
+	}, [item.deletable, actionKind]);
+
+	useEffect(() => {
+		if (confirming) cancelRef.current?.focus();
+	}, [confirming]);
+
 	return (
 		<div
 			className={`dirrow want kind-${item.kind}${item.done ? " done" : ""}`}
@@ -81,14 +101,64 @@ function WantRow({
 							</button>
 						)}
 						{item.deletable ? (
-							<button
-								type="button"
-								className="btn ghost sm"
-								disabled={busy}
-								onClick={onDelete}
-							>
-								{item.kind === "line" ? "完成" : "删除"}
-							</button>
+							actionKind === "complete" ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={busy}
+									onClick={onDelete}
+								>
+									完成
+								</button>
+							) : confirming ? (
+								<span
+									// biome-ignore lint/a11y/useSemanticElements: 内联二次确认按钮组
+									role="group"
+									className="dirconfirm"
+									aria-label="确认删除"
+									onKeyDown={(event) => {
+										if (event.key === "Escape") {
+											event.stopPropagation();
+											setConfirming(false);
+										}
+									}}
+									onBlur={(event) => {
+										if (!event.currentTarget.contains(event.relatedTarget)) {
+											setConfirming(false);
+										}
+									}}
+								>
+									<button
+										type="button"
+										className="btn ghost sm danger"
+										disabled={busy}
+										onClick={() => {
+											setConfirming(false);
+											onDelete();
+										}}
+									>
+										确认删除
+									</button>
+									<button
+										ref={cancelRef}
+										type="button"
+										className="btn ghost sm"
+										disabled={busy}
+										onClick={() => setConfirming(false)}
+									>
+										取消
+									</button>
+								</span>
+							) : (
+								<button
+									type="button"
+									className="btn ghost sm danger"
+									disabled={busy}
+									onClick={() => setConfirming(true)}
+								>
+									删除
+								</button>
+							)
 						) : null}
 					</div>
 				)}

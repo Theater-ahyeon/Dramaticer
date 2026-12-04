@@ -1249,7 +1249,9 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 								</select>
 							</Field>
 						</div>
-						<p className="muted">默认快速。规划与深度在故事页输入台切换。</p>
+						<p className="muted">
+							默认快速，仅影响本故事且只在手动切换时生效；也可在故事页输入台「⋯」里随时切换。
+						</p>
 					</section>
 				</>
 			)}

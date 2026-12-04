@@ -15,13 +15,13 @@
 
 **Blocked by:** 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `Play.tsx` 默认 `fast` 状态下可直接切换「快速 / 规划（实验）/ 深度（实验）」，且明确标注故事级手动作用域
-- [ ] 移除 `Play.tsx` `as "fast"` 强转与 `.catch(() => {})` 吞错；切换设置失败时正确回滚 `mode` 并弹窗提示；保持 I6/G8 零自动写入 `turnMode`
-- [ ] `Prefs.tsx` 与 `AdvancedSettings.tsx` 写法切换说明文案一致无冲突；`v5-direction.spec.ts` 同步更新并通过
-- [ ] `Direction.tsx` 「完成」与「删除」具备明确视觉区分（`danger`）与内联两步确认（「确认删除 / 取消」）；`ToastProvider` 带撤销轻提示停留 6000 ms 且支持悬停/聚焦暂停
-- [ ] `pnpm check`、Web 单测、体积预算（`<= 200 KB` JS / `<= 40 KB` CSS）及 `v5-direction.spec.ts`、`v4-story.spec.ts` 通过
+- [x] `Play.tsx` 默认 `fast` 状态下可直接切换「快速 / 规划（实验）/ 深度（实验）」，且明确标注故事级手动作用域
+- [x] 移除 `Play.tsx` `as "fast"` 强转与 `.catch(() => {})` 吞错；切换设置失败时正确回滚 `mode` 并弹窗提示；保持 I6/G8 零自动写入 `turnMode`
+- [x] `Prefs.tsx` 与 `AdvancedSettings.tsx` 写法切换说明文案一致无冲突；`v5-direction.spec.ts` 同步更新并通过
+- [x] `Direction.tsx` 「完成」与「删除」具备明确视觉区分（`danger`）与内联两步确认（「确认删除 / 取消」）；`ToastProvider` 带撤销轻提示停留 6000 ms 且支持悬停/聚焦暂停
+- [x] `pnpm check`、Web 单测、体积预算（`<= 200 KB` JS / `<= 40 KB` CSS）及 `v5-direction.spec.ts`、`v4-story.spec.ts` 通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -32,3 +32,4 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.5、§3(I6/G7/G8)、§4(`P0-b`)；`UI_UX_AUDIT` P0-1 / P0-2
 
 ## Comments
+完成：2026-12-04 完成 UI_UX_AUDIT P0-1（故事页实验写法可达、故事作用域明示与去强转/回滚提示）与 P0-2（剧情走向删除危险区分+两步确认及 6s 悬停/聚焦暂停撤销轻提示），Gate 05 通过。

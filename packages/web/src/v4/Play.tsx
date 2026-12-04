@@ -14,6 +14,7 @@ import {
 	type StoryPath,
 	type StorySandboxView,
 	type StoryView,
+	type WritingMode,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
 import {
@@ -47,6 +48,11 @@ import { isDialogueLine } from "./prose";
 import { useShellActions } from "./shell-actions";
 import { stage } from "./stage";
 import { exportStoryBookFile, exportStoryChatFile } from "./story-export";
+import {
+	PLAY_TURN_MODE_OPTIONS,
+	PLAY_TURN_MODE_SCOPE_HINT,
+	switchStoryTurnMode,
+} from "./turn-mode";
 import { Cover, Seg, TLink, Tog, errorText, sp, useLoad, useToast } from "./ui";
 
 interface FloorNote {
@@ -74,7 +80,7 @@ interface FloorsView {
 	readonly floors: readonly FloorMeta[];
 }
 
-type Mode = "fast" | "plan" | "deep";
+type Mode = WritingMode;
 type Step = "advance" | "quick" | "jump";
 
 const STEP_LABEL: Record<Step, string> = {
@@ -307,6 +313,7 @@ export function Play() {
 	const sheetRef = useRef<HTMLDivElement | null>(null);
 	const cmpRef = useRef<HTMLDivElement | null>(null);
 	const bgTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+	const modeReqRef = useRef(0);
 
 	// 输入台会随选项和「⋯」展开变高。把实际高度写进 CSS 变量，正文留白与滚动定位跟着变，
 	// 滚到底时最后几行不会被浮层盖住。
@@ -334,13 +341,14 @@ export function Play() {
 	}, [streaming]);
 
 	useEffect(() => {
-		const stored = settings.data?.turnMode as Mode | undefined;
+		const stored = settings.data?.turnMode;
 		if (stored !== undefined) setMode(stored);
 	}, [settings.data]);
 
 	// 换故事或开关菜单时复位临时拦截/确认态。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零
 	useEffect(() => {
+		modeReqRef.current += 1;
 		setBlockedDomains([]);
 		setSandboxDismissed(false);
 		setRenaming(false);
@@ -701,7 +709,7 @@ export function Play() {
 				// 写法由玩家选；服务端按这个值走对应的流程。
 				{
 					text: message,
-					mode: mode as "fast",
+					mode,
 					...(push === null ? {} : { push }),
 					// 本轮临时开关只随这一次发送，发完清空。
 					...(Object.keys(once).length === 0 ? {} : { features: once }),
@@ -956,9 +964,17 @@ export function Play() {
 		}
 	};
 
-	const changeMode = (value: Mode) => {
-		setMode(value);
-		api.updateSettings(storyId, { turnMode: value as "fast" }).catch(() => {});
+	const changeMode = async (value: Mode) => {
+		const reqId = ++modeReqRef.current;
+		await switchStoryTurnMode({
+			storyId,
+			next: value,
+			previous: mode,
+			setMode,
+			updateSettings: (id, update) => api.updateSettings(id, update),
+			onError: (error) => toast(errorText(error)),
+			isLatest: () => reqId === modeReqRef.current,
+		});
 	};
 
 	const advanceCanon = async (count: number) => {
@@ -1969,22 +1985,10 @@ export function Play() {
 										small
 										label="写法"
 										value={mode}
-										onChange={changeMode}
-										options={[
-											{ v: "fast", label: "快速" },
-											...(mode === "fast"
-												? []
-												: [
-														{
-															v: mode,
-															label:
-																mode === "plan"
-																	? "规划（实验）"
-																	: "深度（实验）",
-														},
-													]),
-										]}
+										onChange={(value) => void changeMode(value)}
+										options={PLAY_TURN_MODE_OPTIONS}
 									/>
+									<span className="metahint">{PLAY_TURN_MODE_SCOPE_HINT}</span>
 									<Tog pressed={notesOn} onChange={setNotesOn}>
 										批注
 									</Tog>

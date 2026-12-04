@@ -8,15 +8,15 @@ import type {
 	RerollReason,
 	StateDiff,
 	TimelineNode,
-	TurnMode,
 	TurnTrace,
 } from "@dramaticer/core";
 import type { ApiErrorBody } from "./errors.js";
+import type { WritingMode } from "./settings.js";
 
 export interface TurnRequest {
 	readonly text: string;
 	/** 单轮模式；省略时使用故事设置的 `turnMode`。 */
-	readonly mode?: TurnMode;
+	readonly mode?: WritingMode;
 	/** 单轮推进档位；省略时是常规回合。 */
 	readonly push?: DirectorPush;
 	/** 本轮临时开关：只影响这一轮，叠在功能页的设置上；省略时按功能页。 */
