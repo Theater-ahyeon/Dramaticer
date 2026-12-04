@@ -6,12 +6,13 @@
 
 ## 推荐顺序
 
-> 2026-12-03 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v3.6）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
+> 2026-12-04 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v4.0 Cordis 微内核与插件生态终版）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
 
 arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完成**）
 arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
 arch-3. **P1-a 架构解耦与后台韧性**：`p1a-decouple` 01–07（**已全部完成**）
-arch-4. **P1-b 至 P3**：`p1b-converge` → `p2-stage-studio` → `p3-dist`（按阶段逐批建票，避免提前写死返工）
+arch-4. **P1-b Cordis 收敛、双速记忆与插件生态（当前活跃）**：`p1b-converge` 01–08（v4.0）
+arch-5. **P2 至 P3**：`p2-stage-studio`（含跨端打包 Spike）→ `p3-dist`（按阶段逐批建票，避免提前写死返工）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 
@@ -70,6 +71,19 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 | `p1a-decouple/05` | 迁移 `web/src/chat/` 至 `sandbox/` & `v4/`、删除平行 `helper-sandbox.ts` 与拆分 7 个 Web 巨型文件 | 01 |
 | `p1a-decouple/06` | Dock 后台健康状态灯、范围提交与共享祖先安全的 `Replay from Node`（`v89`）与连续失败横幅 | 01、04、05 |
 | `p1a-decouple/07` | 离线 100 楼合成基线（`>=95%` 前缀稳定率）、`P1-a` 后台韧性 E2E 与全量门禁总验收 | 03、04、05、06 |
+
+### P1-b 架构收敛、双速记忆与插件生态（`p1b-converge`，v4.0）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p1b-converge/01` | Cordis 双作用域插件装配底座、4 套组合与旧壳清理（合入 `direction`/迁移 `gapPassEnabled`/删裸编辑器与 placebo/移出生图） | 无 |
+| `p1b-converge/02` | 原生世界容器与多角色花名册 `native.world-codex`（`v90`、L0–L3 四级供给、正向认知建模、旧故事惰性回退） | 01 |
+| `p1b-converge/03` | 三层单调缓存（`SceneAnchorBlock`、`hotSuffix <= 800t`、TTL）、双速 `native.memory-scene`、中文检索与台账全中文化 | 01、02 |
+| `p1b-converge/04` | `native.narrative-craft`（IC/OOC 分离、I4 局部重写、切场、开局校准、写作拨盘）与 `native.living-world`（`规划`下沉实验插件） | 01、02、03 |
+| `p1b-converge/05` | `native.stage-panel`（5 种零代码安全组件）、统一 Persona 库、SQLite 轻/全备份恢复、`.dramaticer.zip` 与 G9 门禁 | 01、02 |
+| `p1b-converge/06` | `st-compat` 正交子插件解耦（`compat.st-importer` 含 `xiaobaix-tasks`、`compat.st-worldbook`、`compat.st-preset`、`compat.st-mvu`） | 01、02、04 |
+| `p1b-converge/07` | `compat.st-card-sandbox`（Card-UI v2 一期：Portal 宿主、`/sandbox-assets/`、防 SSRF、`sandbox_storage` + `Proxy`、13 能力与三分组 CSP） | 01、05、06 |
+| `p1b-converge/08` | `UI_UX_AUDIT` `P1-1`…`P1-10` 收口、500/1000 楼长程基准、三态热切换与 Card-UI 安全 E2E 及 v4.0 全量 `G1–G10` 总验收 | 01、02、03、04、05、06、07 |
 
 ### 导演不干扰玩家（`director-yield`）
 
