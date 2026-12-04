@@ -160,6 +160,94 @@ describe("P0-1：故事页写法可达、故事作用域提示与失败回滚", 
 		expect(current).toBe("deep");
 		expect(errors).toHaveLength(1);
 	});
+
+	it("连续两次失败后按 confirmedModeRef 回退到服务端已确认写法，且允许切回已确认写法", async () => {
+		let current: WritingMode = "fast";
+		let confirmed: WritingMode = "fast";
+		let reqSeq = 0;
+		const errors: unknown[] = [];
+
+		const failSwitch = (next: WritingMode) => {
+			const reqId = ++reqSeq;
+			return switchStoryTurnMode({
+				storyId: "s-1",
+				next,
+				current,
+				previous: confirmed,
+				getRollbackMode: () => confirmed,
+				onConfirmed: (mode) => {
+					confirmed = mode;
+				},
+				setMode: (m) => {
+					current = m;
+				},
+				updateSettings: async () => {
+					throw new Error(`保存 ${next} 失败`);
+				},
+				onError: (err) => errors.push(err),
+				isLatest: () => reqId === reqSeq,
+			});
+		};
+
+		// 第一次 fast -> plan 在途时，第二次再点 deep 也失败，必须回到 confirmed ("fast") 而不是 "plan"。
+		const p1 = failSwitch("plan");
+		expect(current).toBe("plan");
+		const p2 = failSwitch("deep");
+		expect(current).toBe("deep");
+
+		expect(await p1).toBe(false);
+		expect(await p2).toBe(false);
+		expect(current).toBe("fast");
+		expect(confirmed).toBe("fast");
+		expect(errors).toHaveLength(2);
+
+		// 当本地还处于未确认的乐观 "plan" 时，直接点回 "fast" 也能把 UI 切回 "fast"。
+		let resolveSlow!: () => void;
+		const slowReqId = ++reqSeq;
+		const slowPlan = switchStoryTurnMode({
+			storyId: "s-1",
+			next: "plan",
+			current,
+			previous: confirmed,
+			getRollbackMode: () => confirmed,
+			onConfirmed: (mode) => {
+				if (slowReqId >= reqSeq) confirmed = mode;
+			},
+			setMode: (m) => {
+				current = m;
+			},
+			updateSettings: () =>
+				new Promise<void>((resolve) => {
+					resolveSlow = resolve;
+				}),
+			onError: (err) => errors.push(err),
+			isLatest: () => slowReqId === reqSeq,
+		});
+		expect(current).toBe("plan");
+
+		const backReqId = ++reqSeq;
+		const backFast = switchStoryTurnMode({
+			storyId: "s-1",
+			next: "fast",
+			current,
+			previous: confirmed,
+			getRollbackMode: () => confirmed,
+			onConfirmed: (mode) => {
+				confirmed = mode;
+			},
+			setMode: (m) => {
+				current = m;
+			},
+			updateSettings: async () => {},
+			onError: (err) => errors.push(err),
+			isLatest: () => backReqId === reqSeq,
+		});
+		expect(await backFast).toBe(true);
+		resolveSlow();
+		expect(await slowPlan).toBe(true);
+		expect(current).toBe("fast");
+		expect(confirmed).toBe("fast");
+	});
 });
 
 describe("P0-2：走向删除视觉区分与 6 秒可暂停撤销轻提示", () => {
@@ -258,5 +346,46 @@ describe("P0-2：走向删除视觉区分与 6 秒可暂停撤销轻提示", () 
 		countdown.clear();
 		vi.advanceTimersByTime(10_000);
 		expect(expired).toBe(0);
+	});
+
+	it("ToastCountdown 同文案重复提示时 preservePause 保留悬停与聚焦暂停态", () => {
+		vi.useFakeTimers();
+		let expired = 0;
+		const countdown = new ToastCountdown(
+			() => {
+				expired += 1;
+			},
+			() => Date.now(),
+		);
+
+		countdown.start(toastDurationMs(true));
+		countdown.setHovered(true);
+		countdown.setFocused(true);
+		expect(countdown.paused).toBe(true);
+
+		// preservePause: true 时刷新时长但不清掉 hovered/focused 暂停态。
+		countdown.start(toastDurationMs(true), { preservePause: true });
+		expect(countdown.paused).toBe(true);
+		expect(countdown.remainingMs).toBe(6000);
+		vi.advanceTimersByTime(10_000);
+		expect(expired).toBe(0);
+
+		// 恢复后从新的 6000 ms 开始倒计时。
+		countdown.setHovered(false);
+		countdown.setFocused(false);
+		expect(countdown.paused).toBe(false);
+		vi.advanceTimersByTime(5999);
+		expect(expired).toBe(0);
+		vi.advanceTimersByTime(1);
+		expect(expired).toBe(1);
+
+		// 文案切换（preservePause: false）会重置暂停态并立即开始计时。
+		expired = 0;
+		countdown.start(toastDurationMs(false));
+		countdown.setHovered(true);
+		countdown.start(toastDurationMs(false), { preservePause: false });
+		expect(countdown.paused).toBe(false);
+		vi.advanceTimersByTime(3800);
+		expect(expired).toBe(1);
 	});
 });

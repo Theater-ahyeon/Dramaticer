@@ -348,10 +348,8 @@ export async function handleSettings(
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, STORY_SETTINGS_UPDATE_KEYS);
-	if (body.turnMode !== undefined) {
-		rememberWritingMode(options.store, storyId, body.turnMode);
-		if (body.turnMode === "plan") body.turnMode = "fast";
-	}
+	const requestedTurnMode = body.turnMode;
+	if (body.turnMode === "plan") body.turnMode = "fast";
 	if (Object.keys(body).length === 0) {
 		throw fieldError("body", "设置更新至少要包含一个字段");
 	}
@@ -371,6 +369,9 @@ export async function handleSettings(
 		);
 	} catch (error) {
 		throw toBadRequest(error, inferSettingsPath(error));
+	}
+	if (requestedTurnMode !== undefined) {
+		rememberWritingMode(options.store, storyId, requestedTurnMode);
 	}
 	sendJson(res, 200, withWritingMode(options.store, settings));
 }

@@ -2,6 +2,7 @@ import type { LlmModelProbe } from "@dramaticer/core";
 import type { ChannelsView } from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
 import {
 	CHANNEL_API_CHOICES,
 	type ChannelFormDraft,
@@ -14,9 +15,8 @@ import {
 	newChannelDraft,
 	newModelDraft,
 	parseChannelsDraft,
-} from "../chat/channels-form";
-import { settingsErrorsFromFailure } from "../chat/settings-form";
-import { ErrorNotice } from "../components/ErrorNotice";
+} from "./channels-form";
+import { settingsErrorsFromFailure } from "./settings-form";
 
 function Field({
 	label,

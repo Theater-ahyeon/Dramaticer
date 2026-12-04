@@ -4,7 +4,7 @@ import {
 	imageSourceOf,
 	optionLinesOf,
 	plainTextOf,
-} from "../../chat/blocks";
+} from "../../v4/blocks";
 import { SandboxBlock } from "./SandboxBlock";
 
 export interface BlockContentProps {

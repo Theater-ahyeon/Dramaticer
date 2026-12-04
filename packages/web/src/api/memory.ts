@@ -1,0 +1,289 @@
+import type { BlueprintSuggestionStatus } from "@dramaticer/core";
+import type {
+	BlueprintSuggestionAcceptRequest,
+	BlueprintSuggestionAcceptResult,
+	BlueprintSuggestionRejectResult,
+	DirectionEditRequest,
+	DirectionEditResult,
+	DirectionView,
+	FulfillClueRequest,
+	FulfillClueResult,
+	NodeActionsView,
+	NodeCompressionsView,
+	NodeDirectorView,
+	NodeEventsView,
+	NodeLedgerView,
+	ProposalDecisionAction,
+	ProposalDecisionResult,
+	StoryBlueprintDeviationView,
+	StoryBlueprintEditRequest,
+	StoryBlueprintEditResult,
+	StoryBlueprintSuggestionCreateRequest,
+	StoryBlueprintSuggestionCreateResult,
+	StoryBlueprintSuggestionsView,
+	StoryBlueprintVersionsView,
+	StoryBlueprintView,
+	StoryBookExport,
+	StoryCluesView,
+	StoryDirectorPlanRequest,
+	StoryDirectorPlanView,
+	StoryEntitiesView,
+	StoryLoreView,
+	StoryProposalCreateRequest,
+	StoryProposalCreateResult,
+	StoryProposalsView,
+	StorySerialView,
+} from "@dramaticer/protocol";
+import { type HttpTransport, nodePath, queryText, storyPath } from "./http";
+
+export interface NodeEventsOptions {
+	readonly limit?: number;
+	readonly offset?: number;
+}
+
+export function createMemoryApi(http: HttpTransport) {
+	return {
+		getClues: async (storyId: string): Promise<StoryCluesView> => {
+			return http.json<StoryCluesView>("GET", `${storyPath(storyId)}/clues`);
+		},
+
+		getSerial: async (
+			storyId: string,
+			nodeId?: string,
+		): Promise<StorySerialView> => {
+			const query = new URLSearchParams();
+			if (nodeId !== undefined) query.set("nodeId", nodeId);
+			return http.json<StorySerialView>(
+				"GET",
+				`${storyPath(storyId)}/serial${queryText(query)}`,
+			);
+		},
+
+		exportBook: async (
+			storyId: string,
+			nodeId?: string,
+		): Promise<StoryBookExport> => {
+			const query = new URLSearchParams();
+			if (nodeId !== undefined) query.set("nodeId", nodeId);
+			return http.json<StoryBookExport>(
+				"GET",
+				`${storyPath(storyId)}/serial/export${queryText(query)}`,
+			);
+		},
+
+		requestBlueprintSuggestions: async (
+			storyId: string,
+			request: StoryBlueprintSuggestionCreateRequest,
+		): Promise<StoryBlueprintSuggestionCreateResult> => {
+			return http.json<StoryBlueprintSuggestionCreateResult>(
+				"POST",
+				`${storyPath(storyId)}/blueprint/suggestions`,
+				request,
+			);
+		},
+
+		getBlueprintSuggestions: async (
+			storyId: string,
+			status?: BlueprintSuggestionStatus | "all",
+		): Promise<StoryBlueprintSuggestionsView> => {
+			const query = new URLSearchParams();
+			if (status !== undefined) query.set("status", status);
+			return http.json<StoryBlueprintSuggestionsView>(
+				"GET",
+				`${storyPath(storyId)}/blueprint/suggestions${queryText(query)}`,
+			);
+		},
+
+		getBlueprintDeviation: async (
+			storyId: string,
+		): Promise<StoryBlueprintDeviationView> => {
+			return http.json<StoryBlueprintDeviationView>(
+				"GET",
+				`${storyPath(storyId)}/blueprint/deviation`,
+			);
+		},
+
+		getStoryBlueprint: async (
+			storyId: string,
+			nodeId?: string,
+		): Promise<StoryBlueprintView> => {
+			const query = new URLSearchParams();
+			if (nodeId !== undefined) query.set("nodeId", nodeId);
+			return http.json<StoryBlueprintView>(
+				"GET",
+				`${storyPath(storyId)}/blueprint${queryText(query)}`,
+			);
+		},
+
+		getDirection: async (storyId: string): Promise<DirectionView> => {
+			return http.json<DirectionView>("GET", `${storyPath(storyId)}/direction`);
+		},
+
+		editDirection: async (
+			storyId: string,
+			request: DirectionEditRequest,
+		): Promise<DirectionEditResult> => {
+			return http.json<DirectionEditResult>(
+				"POST",
+				`${storyPath(storyId)}/direction/edit`,
+				request,
+			);
+		},
+
+		editStoryBlueprint: async (
+			storyId: string,
+			request: StoryBlueprintEditRequest,
+		): Promise<StoryBlueprintEditResult> => {
+			return http.json<StoryBlueprintEditResult>(
+				"POST",
+				`${storyPath(storyId)}/blueprint/edit`,
+				request,
+			);
+		},
+
+		getBlueprintVersions: async (
+			storyId: string,
+			nodeId?: string,
+		): Promise<StoryBlueprintVersionsView> => {
+			const query = new URLSearchParams();
+			if (nodeId !== undefined) query.set("nodeId", nodeId);
+			return http.json<StoryBlueprintVersionsView>(
+				"GET",
+				`${storyPath(storyId)}/blueprint/versions${queryText(query)}`,
+			);
+		},
+
+		acceptBlueprintSuggestion: async (
+			suggestionId: number,
+			request: BlueprintSuggestionAcceptRequest = {},
+		): Promise<BlueprintSuggestionAcceptResult> => {
+			return http.json<BlueprintSuggestionAcceptResult>(
+				"POST",
+				`/api/blueprint-suggestions/${suggestionId}/accept`,
+				request,
+			);
+		},
+
+		rejectBlueprintSuggestion: async (
+			suggestionId: number,
+		): Promise<BlueprintSuggestionRejectResult> => {
+			return http.json<BlueprintSuggestionRejectResult>(
+				"POST",
+				`/api/blueprint-suggestions/${suggestionId}/reject`,
+			);
+		},
+
+		fulfillClue: async (
+			clueId: string,
+			request: FulfillClueRequest,
+		): Promise<FulfillClueResult> => {
+			return http.json<FulfillClueResult>(
+				"POST",
+				`/api/clues/${encodeURIComponent(clueId)}/fulfill`,
+				request,
+			);
+		},
+
+		getEntities: async (storyId: string): Promise<StoryEntitiesView> => {
+			return http.json<StoryEntitiesView>(
+				"GET",
+				`${storyPath(storyId)}/entities`,
+			);
+		},
+
+		getLore: async (storyId: string): Promise<StoryLoreView> => {
+			return http.json<StoryLoreView>("GET", `${storyPath(storyId)}/lore`);
+		},
+
+		getProposals: async (
+			storyId: string,
+			status?: string,
+		): Promise<StoryProposalsView> => {
+			const query = new URLSearchParams();
+			if (status !== undefined) query.set("status", status);
+			return http.json<StoryProposalsView>(
+				"GET",
+				`${storyPath(storyId)}/proposals${queryText(query)}`,
+			);
+		},
+
+		createProposal: async (
+			storyId: string,
+			request: StoryProposalCreateRequest,
+		): Promise<StoryProposalCreateResult> => {
+			return http.json<StoryProposalCreateResult>(
+				"POST",
+				`${storyPath(storyId)}/proposals`,
+				request,
+			);
+		},
+
+		decideProposal: async (
+			cardId: string,
+			action: ProposalDecisionAction,
+		): Promise<ProposalDecisionResult> => {
+			return http.json<ProposalDecisionResult>(
+				"POST",
+				`/api/proposals/${encodeURIComponent(cardId)}/${action}`,
+			);
+		},
+
+		getDirectorPlan: async (
+			storyId: string,
+		): Promise<StoryDirectorPlanView> => {
+			return http.json<StoryDirectorPlanView>(
+				"GET",
+				`${storyPath(storyId)}/director/plan`,
+			);
+		},
+
+		updateDirectorPlan: async (
+			storyId: string,
+			request: StoryDirectorPlanRequest,
+		): Promise<StoryDirectorPlanView> => {
+			return http.json<StoryDirectorPlanView>(
+				"PUT",
+				`${storyPath(storyId)}/director/plan`,
+				request,
+			);
+		},
+
+		getLedger: async (nodeId: string): Promise<NodeLedgerView> => {
+			return http.json<NodeLedgerView>("GET", `${nodePath(nodeId)}/ledger`);
+		},
+
+		getEvents: async (
+			nodeId: string,
+			options: NodeEventsOptions = {},
+		): Promise<NodeEventsView> => {
+			const query = new URLSearchParams();
+			if (options.limit !== undefined) {
+				query.set("limit", String(options.limit));
+			}
+			if (options.offset !== undefined) {
+				query.set("offset", String(options.offset));
+			}
+			return http.json<NodeEventsView>(
+				"GET",
+				`${nodePath(nodeId)}/events${queryText(query)}`,
+			);
+		},
+
+		getCompressions: async (nodeId: string): Promise<NodeCompressionsView> => {
+			return http.json<NodeCompressionsView>(
+				"GET",
+				`${nodePath(nodeId)}/compressions`,
+			);
+		},
+
+		getDirector: async (nodeId: string): Promise<NodeDirectorView> => {
+			return http.json<NodeDirectorView>("GET", `${nodePath(nodeId)}/director`);
+		},
+
+		getActions: async (nodeId: string): Promise<NodeActionsView> => {
+			return http.json<NodeActionsView>("GET", `${nodePath(nodeId)}/actions`);
+		},
+	};
+}
+
+export type MemoryApi = ReturnType<typeof createMemoryApi>;

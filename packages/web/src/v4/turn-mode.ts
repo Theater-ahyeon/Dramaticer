@@ -18,6 +18,9 @@ export async function switchStoryTurnMode(params: {
 	readonly storyId: string;
 	readonly next: WritingMode;
 	readonly previous: WritingMode;
+	readonly current?: WritingMode;
+	readonly getRollbackMode?: () => WritingMode;
+	readonly onConfirmed?: (mode: WritingMode) => void;
 	readonly setMode: (mode: WritingMode) => void;
 	readonly updateSettings: (
 		storyId: string,
@@ -26,14 +29,15 @@ export async function switchStoryTurnMode(params: {
 	readonly onError: (error: unknown) => void;
 	readonly isLatest?: () => boolean;
 }): Promise<boolean> {
-	if (params.next === params.previous) return true;
+	if (params.next === (params.current ?? params.previous)) return true;
 	params.setMode(params.next);
 	try {
 		await params.updateSettings(params.storyId, { turnMode: params.next });
+		params.onConfirmed?.(params.next);
 		return true;
 	} catch (error) {
 		if (params.isLatest === undefined || params.isLatest()) {
-			params.setMode(params.previous);
+			params.setMode(params.getRollbackMode?.() ?? params.previous);
 		}
 		params.onError(error);
 		return false;

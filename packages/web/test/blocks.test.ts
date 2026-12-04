@@ -6,7 +6,7 @@ import {
 	imageSourceOf,
 	optionLinesOf,
 	plainTextOf,
-} from "../src/chat/blocks";
+} from "../src/v4/blocks";
 
 function findBlock(raw: string, name: string) {
 	const block = toDisplayedBlocks(parseBlocks(raw)).find(

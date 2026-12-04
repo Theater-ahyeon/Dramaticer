@@ -5,8 +5,8 @@ import type {
 } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../api";
-import { type RunTimelineView, buildRunTimeline } from "../chat/run-timeline";
 import { RerollStats } from "./RerollStats";
+import { type RunTimelineView, buildRunTimeline } from "./run-timeline";
 import { errorText, formatTokens, sp, useLoad } from "./ui";
 
 // 检视器：研发与排障用的数字都在这里，一级界面不放（v5 §8.1）。

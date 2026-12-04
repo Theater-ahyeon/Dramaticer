@@ -4,7 +4,7 @@ import type {
 	AssistantActionView,
 	AssistantConversationView,
 } from "@dramaticer/protocol";
-import { formatLedgerPath, pathKey } from "../chat/ledger-view";
+import { formatLedgerPath, pathKey } from "../v4/ledger-view";
 
 /** 待确认视图的“全部来源”选项，其余选项是会话 id。 */
 export const REVIEW_FILTER_ALL = "all";

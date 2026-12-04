@@ -1,0 +1,671 @@
+import type { PushDirection } from "@dramaticer/core";
+import { parseBlocks } from "@dramaticer/core/blocks";
+import {
+	type FloorRenderView,
+	type ImageWorkflowsView,
+	type SceneControlRequest,
+	type StoryPath,
+	type StorySandboxView,
+	type StoryView,
+	toDisplayedBlocks,
+} from "@dramaticer/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { api, isCasConflictApiError } from "../api";
+import { collectOptions } from "./FloorProse";
+import { usePaletteCommands } from "./Shell";
+import { buildBranchOptions } from "./branch-tree";
+import type { OnceOverrides } from "./once";
+import {
+	type FloorsView,
+	type Mode,
+	PAGE,
+	type Step,
+	narrowScreen,
+} from "./play-session-types";
+import { PUSH_TURN_TEXT } from "./push";
+import { switchStoryTurnMode } from "./turn-mode";
+import { errorText, sp, useLoad, useToast } from "./ui";
+import { usePlayTurnStream } from "./usePlayTurnStream";
+
+export function usePlaySession(storyId: string) {
+	const toast = useToast();
+	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
+	// 先读最近 60 楼；往上翻时一次多读 60 楼。
+	const [limit, setLimit] = useState(PAGE);
+	const olderRef = useRef(false);
+	const path = useLoad<StoryPath>(
+		() => api.getPath(storyId, { limit }),
+		[storyId, limit],
+	);
+	const floors = useLoad<FloorsView>(
+		() => api.get<FloorsView>(sp(storyId, "/floors")),
+		[storyId],
+	);
+	const settings = useLoad(() => api.getSettings(storyId), [storyId]);
+	const imageWorkflows = useLoad<ImageWorkflowsView>(
+		() => api.getImageWorkflows(),
+		[],
+	);
+	const features = useLoad(() => api.getStoryFeatures(storyId), [storyId]);
+	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId]);
+	const switchView = useMemo(
+		() =>
+			new Map(
+				(features.data?.groups ?? []).flatMap((group) =>
+					group.switches.map((item) => [item.id, item] as const),
+				),
+			),
+		[features.data],
+	);
+	const statusOn = switchView.get("status")?.value !== false;
+	const [once, setOnce] = useState<OnceOverrides>({});
+	const dock = useLoad<{ recap: string | null }>(
+		() => api.get(sp(storyId, "/dock")),
+		[storyId],
+	);
+
+	const [mode, setMode] = useState<Mode>("fast");
+	const [step, setStep] = useState<Step>("advance");
+	const [text, setText] = useState("");
+	const [whyOpen, setWhyOpen] = useState(false);
+	// 批注默认关：正文是主角，系统记了什么去检视器或记事里看。
+	const [notesOn, setNotesOn] = useState(() => {
+		try {
+			return localStorage.getItem("dramaticer.notes") === "on";
+		} catch {
+			return false;
+		}
+	});
+	const [treeOpen, setTreeOpen] = useState(false);
+	const [contextNodeId, setContextNodeId] = useState<string | null>(null);
+	const [blockedDomains, setBlockedDomains] = useState<string[]>([]);
+	const [allowingDomain, setAllowingDomain] = useState<string | null>(null);
+	const tree = useLoad(() => api.getTree(storyId), [storyId]);
+	const [actions, setActions] = useState<readonly string[]>([]);
+	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
+	const [dockTab, setDockTab] = useState<"dir" | "mem" | "ctx">("dir");
+	const [dockTick, setDockTick] = useState(0);
+	// 手机上停靠栏是底部抽屉，批注折叠成每楼末尾的小标记。
+	const [dockOpen, setDockOpen] = useState(false);
+	const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(new Set());
+	const [organizing, setOrganizing] = useState<ReadonlySet<string>>(new Set());
+	const [imageHint, setImageHint] = useState<{
+		readonly nodeId: string;
+		readonly text: string;
+	} | null>(null);
+	const [search] = useSearchParams();
+	const focusNode = search.get("node");
+	const lastRef = useRef<HTMLElement | null>(null);
+	const dockRef = useRef<HTMLDivElement | null>(null);
+	const sheetRef = useRef<HTMLDivElement | null>(null);
+	const cmpRef = useRef<HTMLDivElement | null>(null);
+	const modeReqRef = useRef(0);
+	const confirmedReqIdRef = useRef(0);
+	const confirmedModeRef = useRef<Mode>("fast");
+
+	// 输入台会随选项和「⋯」展开变高。把实际高度写进 CSS 变量，正文留白与滚动定位跟着变，
+	// 滚到底时最后几行不会被浮层盖住。
+	useEffect(() => {
+		const cmp = cmpRef.current;
+		const sheet = sheetRef.current;
+		if (cmp === null || sheet === null) return;
+		const sync = () => {
+			sheet.style.setProperty("--cmp-h", `${cmp.offsetHeight}px`);
+		};
+		sync();
+		const observer = new ResizeObserver(sync);
+		observer.observe(cmp);
+		return () => observer.disconnect();
+	}, []);
+
+	useEffect(() => {
+		const stored = settings.data?.turnMode;
+		if (stored !== undefined) {
+			confirmedModeRef.current = stored;
+			setMode(stored);
+		}
+	}, [settings.data]);
+
+	// 换故事时复位临时拦截与写法请求计数。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零
+	useEffect(() => {
+		modeReqRef.current += 1;
+		confirmedReqIdRef.current = modeReqRef.current;
+		confirmedModeRef.current = "fast";
+		setBlockedDomains([]);
+	}, [storyId]);
+
+	const nodes = path.data?.nodes ?? [];
+	const metaById = useMemo(
+		() =>
+			new Map(
+				(floors.data?.floors ?? []).map((meta) => [meta.nodeId, meta] as const),
+			),
+		[floors.data],
+	);
+	const lastAssistant = [...nodes]
+		.reverse()
+		.find((node) => node.role === "assistant");
+	const parsed = useMemo(
+		() =>
+			new Map(
+				nodes
+					.filter((node) => node.role === "assistant")
+					.map(
+						(node) =>
+							[node.id, toDisplayedBlocks(parseBlocks(node.raw))] as const,
+					),
+			),
+		[nodes],
+	);
+	const sandbox = useLoad<StorySandboxView>(
+		() => api.getStorySandbox(storyId),
+		[storyId],
+	);
+	const assistantIds = useMemo(
+		() =>
+			nodes.filter((node) => node.role === "assistant").map((node) => node.id),
+		[nodes],
+	);
+	// 渲染片断由服务端的插件内核派生；没有渲染器认领时这里只有空结果。
+	const [rendered, setRendered] = useState<
+		ReadonlyMap<string, FloorRenderView>
+	>(() => new Map());
+	useEffect(() => {
+		if (assistantIds.length === 0) {
+			setRendered(new Map());
+			return;
+		}
+		let active = true;
+		api
+			.renderFloors(storyId, assistantIds)
+			.then((view) => {
+				if (!active) return;
+				setRendered(
+					new Map(
+						view.floors
+							.filter((floor) => floor.renderer !== null)
+							.map((floor) => [floor.nodeId, floor] as const),
+					),
+				);
+			})
+			.catch(() => {
+				if (active) setRendered(new Map());
+			});
+		return () => {
+			active = false;
+		};
+	}, [storyId, assistantIds]);
+
+	// 从上下文跳过来时，直接翻到这一条对应的楼层。
+	useEffect(() => {
+		if (focusNode === null) return;
+		const node = nodes.find((item) => item.id === focusNode);
+		if (node === undefined) return;
+		document
+			.getElementById(`floor-${node.id}`)
+			?.scrollIntoView({ block: "center" });
+	}, [focusNode, nodes]);
+
+	const lastId = lastAssistant?.id ?? null;
+	useEffect(() => {
+		if (lastId === null) {
+			setActions([]);
+			return;
+		}
+		let active = true;
+		const inline = collectOptions(parsed.get(lastId) ?? []);
+		setActions(inline);
+		api
+			.getActions(lastId)
+			.then((view) => {
+				if (!active) return;
+				const prepared = view.actions.map((action) => action.text);
+				if (prepared.length > 0)
+					setActions([...new Set([...inline, ...prepared])]);
+			})
+			.catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [lastId, parsed]);
+
+	const loadDirections = useCallback(() => {
+		let active = true;
+		api
+			.getDirection(storyId)
+			.then((view) => {
+				if (active) setDirections(view.pushDirections);
+			})
+			.catch(() => {
+				if (active) setDirections([]);
+			});
+		return () => {
+			active = false;
+		};
+	}, [storyId]);
+
+	const refresh = useCallback(() => {
+		canon.reload();
+		path.reload();
+		floors.reload();
+		dock.reload();
+		tree.reload();
+		setDockTick((value) => value + 1);
+	}, [canon.reload, path.reload, floors.reload, dock.reload, tree.reload]);
+
+	const settledRefresh = useCallback(() => {
+		floors.reload();
+		dock.reload();
+		setDockTick((value) => value + 1);
+	}, [floors.reload, dock.reload]);
+
+	// 有插图在画、或刚点了「画这一幕」时轮询路径，直到结果落定或整理出记录。
+	const imagesWorking = nodes.some((node) =>
+		node.images.some(
+			(image) => image.status === "pending" || image.status === "running",
+		),
+	);
+	useEffect(() => {
+		if (!imagesWorking && organizing.size === 0) return;
+		const timer = setInterval(() => path.reload(), 1_500);
+		return () => clearInterval(timer);
+	}, [imagesWorking, organizing.size, path.reload]);
+	useEffect(() => {
+		if (organizing.size === 0) return;
+		const arrived = nodes.filter(
+			(node) => organizing.has(node.id) && node.images.length > 0,
+		);
+		if (arrived.length === 0) return;
+		setOrganizing((previous) => {
+			const next = new Set(previous);
+			for (const node of arrived) next.delete(node.id);
+			return next;
+		});
+	}, [nodes, organizing]);
+	// 整理可能一张图都没给出；不要让轮询一直跑下去。
+	useEffect(() => {
+		if (organizing.size === 0) return;
+		const timer = setTimeout(() => setOrganizing(new Set()), 45_000);
+		return () => clearTimeout(timer);
+	}, [organizing]);
+
+	const organizeImages = (nodeId: string) => {
+		const config = settings.data?.imageConfig;
+		if (config === undefined) return;
+		if (config.mode === "off") {
+			setImageHint({
+				nodeId,
+				text: "生图模式已关闭；先在故事设置的「生图」里开启。",
+			});
+			return;
+		}
+		const workflowId = config.workflowId.trim();
+		const ready = (imageWorkflows.data?.workflows ?? []).some(
+			(workflow) => workflow.id === workflowId,
+		);
+		if (workflowId === "" || !ready) {
+			setImageHint({
+				nodeId,
+				text: "还没有可用的生图模板；先在故事设置的「生图」里选择 workflow。",
+			});
+			return;
+		}
+		setImageHint(null);
+		setOrganizing((previous) => new Set(previous).add(nodeId));
+		api
+			.organizeNodeImages(storyId, nodeId)
+			.then(() => toast("已排入后台画面整理"))
+			.catch((error: unknown) => {
+				setOrganizing((previous) => {
+					const next = new Set(previous);
+					next.delete(nodeId);
+					return next;
+				});
+				toast(errorText(error));
+			});
+	};
+
+	const branches = useMemo(() => buildBranchOptions(tree.data), [tree.data]);
+
+	const casGuard = () => {
+		const headNodeId = path.data?.headNodeId ?? tree.data?.headNodeId;
+		const headRevision = path.data?.headRevision ?? tree.data?.headRevision;
+		return {
+			...(headNodeId === undefined ? {} : { expectedHeadId: headNodeId }),
+			...(headRevision === undefined ? {} : { expectedRevision: headRevision }),
+		};
+	};
+
+	const notifyActionError = (error: unknown) => {
+		if (isCasConflictApiError(error)) {
+			toast("分支版本已变化，已自动刷新最新分支");
+			refresh();
+			return;
+		}
+		toast(errorText(error));
+	};
+
+	const turn = usePlayTurnStream({
+		storyId,
+		mode,
+		once,
+		setOnce,
+		text,
+		setText,
+		lastAssistantId: lastAssistant?.id,
+		casGuard,
+		onStartTurn: () => setWhyOpen(false),
+		onRefresh: refresh,
+		onSettledRefresh: settledRefresh,
+	});
+
+	const sceneControl = async (request: SceneControlRequest, done: string) => {
+		if (lastAssistant === undefined) return;
+		try {
+			await api.sceneControl(lastAssistant.id, request);
+			toast(done);
+			refresh();
+		} catch (error) {
+			toast(errorText(error));
+		}
+	};
+
+	const branchHere = async (nodeId: string, no: number | undefined) => {
+		try {
+			await api.setHead(storyId, nodeId, casGuard());
+			toast(`已回到第 ${no ?? "?"} 楼`);
+			refresh();
+		} catch (error) {
+			notifyActionError(error);
+		}
+	};
+
+	const switchBranch = async (leafId: string) => {
+		if (leafId === "") return;
+		try {
+			await api.setHead(storyId, leafId, casGuard());
+			refresh();
+		} catch (error) {
+			notifyActionError(error);
+		}
+	};
+
+	const createSwipeCandidate = async (
+		nodeId: string,
+		rawText: string,
+	): Promise<boolean> => {
+		try {
+			await api.swipeNode(nodeId, { text: rawText, ...casGuard() });
+			toast("已新增候选");
+			refresh();
+			return true;
+		} catch (error) {
+			notifyActionError(error);
+			return false;
+		}
+	};
+
+	const editNodeCandidate = async (
+		nodeId: string,
+		rawText: string,
+	): Promise<boolean> => {
+		try {
+			await api.editNode(nodeId, { text: rawText, ...casGuard() });
+			toast("已保存编辑版本");
+			refresh();
+			return true;
+		} catch (error) {
+			notifyActionError(error);
+			return false;
+		}
+	};
+
+	const allowBlockedDomain = async (domain: string) => {
+		setAllowingDomain(domain);
+		try {
+			await api.updateSandboxDomain(storyId, domain, true);
+			sandbox.reload();
+			setBlockedDomains((previous) =>
+				previous.filter((item) => item !== domain),
+			);
+			toast(`已放行 ${domain}`);
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setAllowingDomain(null);
+		}
+	};
+
+	const allowAllBlockedDomains = async () => {
+		const allowed = new Set(sandbox.data?.allowedDomains ?? []);
+		const targets = blockedDomains.filter((domain) => !allowed.has(domain));
+		if (targets.length === 0) return;
+		setAllowingDomain("*");
+		try {
+			for (const domain of targets) {
+				await api.updateSandboxDomain(storyId, domain, true);
+			}
+			sandbox.reload();
+			setBlockedDomains((previous) =>
+				previous.filter((domain) => !targets.includes(domain)),
+			);
+			toast(`已放行 ${targets.length} 个域名`);
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setAllowingDomain(null);
+		}
+	};
+
+	const changeMode = async (value: Mode) => {
+		const reqId = ++modeReqRef.current;
+		await switchStoryTurnMode({
+			storyId,
+			next: value,
+			current: mode,
+			previous: confirmedModeRef.current,
+			getRollbackMode: () => confirmedModeRef.current,
+			onConfirmed: (confirmed) => {
+				if (reqId >= confirmedReqIdRef.current) {
+					confirmedReqIdRef.current = reqId;
+					confirmedModeRef.current = confirmed;
+				}
+			},
+			setMode,
+			updateSettings: (id, update) => api.updateSettings(id, update),
+			onError: (error) => toast(errorText(error)),
+			isLatest: () => reqId === modeReqRef.current,
+		});
+	};
+
+	const advanceCanon = async (count: number) => {
+		try {
+			await api.advanceCanon(storyId, count);
+			canon.reload();
+			turn.send(PUSH_TURN_TEXT, step);
+		} catch (error) {
+			toast(errorText(error));
+		}
+	};
+
+	const jumpCanon = async (eventIdText: string): Promise<boolean> => {
+		const eventId = Number(eventIdText);
+		if (!Number.isInteger(eventId) || eventId < 1) return false;
+		try {
+			await api.startCanonFromHere(storyId, { eventId });
+			toast("已从这里开始");
+			refresh();
+			return true;
+		} catch (error) {
+			toast(errorText(error));
+			return false;
+		}
+	};
+
+	const openContextFull = useCallback(
+		(nodeId: string | null) => {
+			const target = nodeId ?? lastId;
+			if (target !== null) {
+				setContextNodeId(target);
+				return;
+			}
+			setDockTab("ctx");
+			if (narrowScreen()) setDockOpen(true);
+			else
+				dockRef.current?.scrollIntoView({
+					behavior: "smooth",
+					block: "nearest",
+				});
+		},
+		[lastId],
+	);
+
+	useEffect(() => {
+		if (!dockOpen) return;
+		const close = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setDockOpen(false);
+		};
+		window.addEventListener("keydown", close);
+		return () => window.removeEventListener("keydown", close);
+	}, [dockOpen]);
+
+	// 从抽屉里跳到某一楼时，抽屉让开。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在目标楼层变化时收起
+	useEffect(() => {
+		setDockOpen(false);
+	}, [focusNode]);
+
+	const toggleNotes = (nodeId: string) =>
+		setOpenNotes((current) => {
+			const next = new Set(current);
+			if (next.has(nodeId)) next.delete(nodeId);
+			else next.add(nodeId);
+			return next;
+		});
+
+	usePaletteCommands(
+		// biome-ignore lint/correctness/useExhaustiveDependencies: send 每次渲染都是新的，用它依赖的状态代替
+		useCallback(
+			() => [
+				{ label: "推进一步", run: () => turn.send(PUSH_TURN_TEXT, "advance") },
+				{ label: "查看上下文", run: () => openContextFull(lastId) },
+				{
+					label: notesOn ? "关掉批注" : "打开批注",
+					run: () => setNotesOn((v) => !v),
+				},
+			],
+			[openContextFull, lastId, notesOn, mode, storyId, turn.streaming],
+		),
+	);
+
+	useEffect(() => {
+		try {
+			localStorage.setItem("dramaticer.notes", notesOn ? "on" : "off");
+		} catch {
+			// 隐私模式下存不了，只影响下次打开时的默认值。
+		}
+	}, [notesOn]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 新楼层出现或开始写时滚到最后
+	useEffect(() => {
+		// 往上加载更早的楼层时留在原处。
+		if (olderRef.current) {
+			olderRef.current = false;
+			return;
+		}
+		lastRef.current?.scrollIntoView({ block: "nearest" });
+	}, [nodes.length, turn.streaming === null]);
+
+	const title = story.data?.title ?? "";
+	const allowedSet = new Set(sandbox.data?.allowedDomains ?? []);
+	const unallowedBlocked = blockedDomains.filter(
+		(domain) => !allowedSet.has(domain),
+	);
+
+	return {
+		story,
+		title,
+		path,
+		nodes,
+		metaById,
+		lastAssistant,
+		lastId,
+		parsed,
+		sandbox,
+		rendered,
+		imageWorkflows,
+		switchView,
+		statusOn,
+		canon,
+		dock,
+		tree,
+		branches,
+		mode,
+		step,
+		setStep,
+		text,
+		setText,
+		whyOpen,
+		setWhyOpen,
+		notesOn,
+		setNotesOn,
+		once,
+		setOnce,
+		treeOpen,
+		setTreeOpen,
+		contextNodeId,
+		setContextNodeId,
+		unallowedBlocked,
+		allowingDomain,
+		streaming: turn.streaming,
+		setStreaming: turn.setStreaming,
+		busy: turn.busy,
+		actions,
+		directions,
+		loadDirections,
+		dockTab,
+		setDockTab,
+		dockTick,
+		dockOpen,
+		setDockOpen,
+		openNotes,
+		organizing,
+		imageHint,
+		abort: turn.abort,
+		lastRef,
+		dockRef,
+		sheetRef,
+		cmpRef,
+		loadOlder: () => {
+			olderRef.current = true;
+			setLimit((value) => value + PAGE);
+		},
+		reloadPath: path.reload,
+		refresh,
+		organizeImages,
+		send: turn.send,
+		submit: turn.submit,
+		reroll: turn.reroll,
+		steer: turn.steer,
+		sceneControl,
+		branchHere,
+		switchBranch,
+		createSwipeCandidate,
+		editNodeCandidate,
+		allowBlockedDomain,
+		allowAllBlockedDomains,
+		changeMode,
+		advanceCanon,
+		jumpCanon,
+		openContextFull,
+		toggleNotes,
+		addBlockedDomain: (host: string) =>
+			setBlockedDomains((previous) =>
+				previous.includes(host) ? previous : [...previous, host],
+			),
+	};
+}
+
+export type PlaySession = ReturnType<typeof usePlaySession>;

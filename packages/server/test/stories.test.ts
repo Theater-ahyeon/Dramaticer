@@ -462,6 +462,55 @@ describe("卡的推荐与固定版本", () => {
 		expect(settings.turnMode).toBe("deep");
 	});
 
+	it("PUT /settings 校验失败时不会提前写入 rememberWritingMode", async () => {
+		const { running } = await startTestServer();
+		await post(running.origin, "/api/stories", {
+			id: "story-1",
+			title: "山门",
+		});
+
+		const initial = (await (
+			await request(running.origin, "/api/stories/story-1/settings")
+		).json()) as { turnMode: string };
+		expect(initial.turnMode).toBe("fast");
+
+		const badTemplate = await request(
+			running.origin,
+			"/api/stories/story-1/settings",
+			{
+				method: "PUT",
+				body: JSON.stringify({
+					turnMode: "plan",
+					templateId: "missing-template",
+				}),
+			},
+		);
+		expect(badTemplate.status).toBe(400);
+
+		const afterBadTemplate = (await (
+			await request(running.origin, "/api/stories/story-1/settings")
+		).json()) as { turnMode: string };
+		expect(afterBadTemplate.turnMode).toBe("fast");
+
+		const badBudget = await request(
+			running.origin,
+			"/api/stories/story-1/settings",
+			{
+				method: "PUT",
+				body: JSON.stringify({
+					turnMode: "plan",
+					budgetTokens: -1,
+				}),
+			},
+		);
+		expect(badBudget.status).toBe(400);
+
+		const afterBadBudget = (await (
+			await request(running.origin, "/api/stories/story-1/settings")
+		).json()) as { turnMode: string };
+		expect(afterBadBudget.turnMode).toBe("fast");
+	});
+
 	it("升级差异也看名称、关键词与常驻", async () => {
 		const { running } = await startTestServer();
 		await post(running.origin, "/api/stories", {

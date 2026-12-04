@@ -6,7 +6,7 @@ import type {
 } from "@dramaticer/core";
 import type { NodeRunView } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
-import { buildRunTimeline, sortRunEvents } from "../src/chat/run-timeline";
+import { buildRunTimeline, sortRunEvents } from "../src/v4/run-timeline";
 
 function event(
 	seq: number,

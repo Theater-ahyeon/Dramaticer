@@ -1,0 +1,125 @@
+import type { ReactNode } from "react";
+
+export interface Statement {
+	readonly id: string;
+	readonly text: string;
+	readonly floorNo: number | null;
+	readonly source: "auto" | "player";
+	readonly locked: boolean;
+	readonly old: boolean;
+	readonly validUntilFloor: number | null;
+	readonly quote: string | null;
+}
+
+export interface Page {
+	readonly id: string;
+	readonly kind: string;
+	readonly name: string;
+	readonly aliases: readonly string[];
+	readonly uptoFloor: number;
+	readonly lead: string;
+	readonly leadLocked: boolean;
+	readonly sections: readonly {
+		readonly title: string;
+		readonly statements: readonly Statement[];
+	}[];
+}
+
+export interface StateItem {
+	readonly target: string;
+	readonly path: readonly string[];
+	readonly owner: string;
+	readonly item: string;
+	readonly value: unknown;
+	readonly floorNo: number;
+	readonly source: string;
+	readonly locked: boolean;
+	readonly history: readonly {
+		readonly value: unknown;
+		readonly floorNo: number;
+		readonly source: string;
+	}[];
+}
+
+export interface Secret {
+	readonly id: string;
+	readonly text: string;
+	readonly knowers: readonly string[];
+	readonly unaware: readonly string[];
+	readonly floorNo: number | null;
+	readonly locked: boolean;
+	readonly edited: boolean;
+}
+
+export interface NotebookPage {
+	readonly entityId: string;
+	readonly name: string;
+	readonly base: string;
+	readonly now: string;
+	readonly past: readonly {
+		readonly text: string;
+		readonly fromFloor: number | null;
+		readonly toFloor: number | null;
+		readonly nodeId: string | null;
+	}[];
+	readonly locked: readonly string[];
+	readonly versionId: number;
+}
+
+export interface NotebookVersionView {
+	readonly id: number;
+	readonly now: string;
+	readonly source: string;
+	readonly note: string | null;
+	readonly createdAt: string;
+}
+
+export interface MemoryView {
+	readonly notebook: readonly NotebookPage[];
+	readonly pages: readonly Page[];
+	readonly situation: { readonly text: string } | null;
+	readonly state: readonly StateItem[];
+	readonly secrets: readonly Secret[];
+	readonly timeline: readonly {
+		readonly id: string;
+		readonly title: string;
+		readonly floors: number;
+		readonly summary: string;
+		readonly present: readonly string[];
+		readonly changes: readonly string[];
+		readonly locked: boolean;
+	}[];
+	readonly prefs: readonly {
+		readonly id: string;
+		readonly text: string;
+		readonly origin: string;
+		readonly disabled: boolean;
+		readonly locked: boolean;
+	}[];
+	readonly rejections: readonly {
+		readonly id: number;
+		readonly kind: string;
+		readonly text: string;
+		readonly reason: string;
+	}[];
+}
+
+export const TABS = [
+	["wiki", "故事记事"],
+	["canon", "原著"],
+	["state", "此刻局面"],
+	["secret", "秘密"],
+	["line", "时间线"],
+	["rule", "偏好"],
+] as const;
+
+export type Tab = (typeof TABS)[number][0];
+
+export type WriteMemoryFn = (
+	key: string,
+	path: string,
+	body: unknown,
+	undo?: { path: string; body: unknown },
+) => Promise<void>;
+
+export type ProblemRenderer = (key: string) => ReactNode;

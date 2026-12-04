@@ -4,7 +4,7 @@ import {
 	MAX_FLOOR_BRIDGE_TEXT,
 	buildFloorSandboxDocument,
 	parseFloorSandboxMessage,
-} from "../src/chat/floor-sandbox";
+} from "../src/sandbox/floor-sandbox";
 
 const THEME: FloorSandboxTheme = {
 	dataTheme: "dark",

@@ -7,7 +7,7 @@ import {
 	describeSettingsPath,
 	parseSettingsDraft,
 	settingsErrorsFromFailure,
-} from "../src/chat/settings-form";
+} from "../src/v4/settings-form";
 
 const DIRECTOR: DirectorConfig = {
 	mode: "transparent",

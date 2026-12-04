@@ -1,0 +1,592 @@
+import type { RerollReason } from "@dramaticer/core";
+import { useEffect, useState } from "react";
+import { api } from "../api";
+import { FloorFrame } from "../components/chat/FloorFrame";
+import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
+import { FloorImageList } from "./FloorImages";
+import { Prose } from "./FloorProse";
+import { Opening } from "./Opening";
+import { collectSiblingIds } from "./branch-tree";
+import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
+import { isDialogueLine } from "./prose";
+import { TLink, errorText, sp, useToast } from "./ui";
+import type { PlaySession } from "./usePlaySession";
+
+export function PlayFloorList({
+	storyId,
+	session,
+}: {
+	readonly storyId: string;
+	readonly session: PlaySession;
+}) {
+	const toast = useToast();
+	const [sandboxDismissed, setSandboxDismissed] = useState(false);
+	const [fix, setFix] = useState<{
+		readonly nodeId: string;
+		readonly quote: string;
+	} | null>(null);
+	const [fixText, setFixText] = useState("");
+	const [fixBusy, setFixBusy] = useState(false);
+	const [undoFor, setUndoFor] = useState<string | null>(null);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱提示状态
+	useEffect(() => {
+		setSandboxDismissed(false);
+		setFix(null);
+		setUndoFor(null);
+	}, [storyId]);
+
+	const startFix = (nodeId: string) => {
+		const selection = window.getSelection();
+		const floor = document.getElementById(`floor-${nodeId}`);
+		const selected =
+			selection !== null &&
+			floor !== null &&
+			selection.anchorNode !== null &&
+			floor.contains(selection.anchorNode)
+				? selection.toString().trim()
+				: "";
+		setFix({ nodeId, quote: selected });
+		setFixText("");
+	};
+
+	const submitFix = async () => {
+		if (fix === null) return;
+		setFixBusy(true);
+		try {
+			await api.correctNode(fix.nodeId, {
+				quote: fix.quote.trim(),
+				instruction: fixText.trim(),
+			});
+			setFix(null);
+			toast("已改写");
+			session.refresh();
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setFixBusy(false);
+		}
+	};
+
+	const undo = async (nodeId: string, rewrite: boolean) => {
+		setUndoFor(null);
+		try {
+			await api.call("POST", sp(storyId, "/director/undo"), { nodeId });
+			if (rewrite && nodeId === session.lastAssistant?.id) {
+				session.reroll("avoid-line", "别推这条线");
+			} else {
+				toast("已撤回");
+				session.refresh();
+			}
+		} catch (error) {
+			toast(errorText(error));
+		}
+	};
+
+	const {
+		path,
+		nodes,
+		metaById,
+		lastId,
+		parsed,
+		sandbox,
+		rendered,
+		imageWorkflows,
+		statusOn,
+		tree,
+		streaming,
+		setStreaming,
+		busy,
+		dockTick,
+		openNotes,
+		organizing,
+		imageHint,
+		lastRef,
+		whyOpen,
+		setWhyOpen,
+		unallowedBlocked,
+		allowingDomain,
+	} = session;
+
+	const stageNames = streaming === null ? [] : MODE_STAGES[streaming.mode];
+	const stageReached =
+		streaming === null
+			? -1
+			: reachedStage(
+					streaming.mode,
+					streaming.stages,
+					streaming.text !== "" || streaming.blocks !== null,
+				);
+
+	const reroll = (reason: RerollReason | null, label: string) => {
+		session.reroll(reason, label);
+	};
+
+	return (
+		<>
+			<div id="script">
+				{path.data?.hasMore ? (
+					<button
+						type="button"
+						className="btn ghost sm older"
+						onClick={session.loadOlder}
+					>
+						更早的楼层
+					</button>
+				) : null}
+				{nodes.length === 0 && path.data !== null ? (
+					<p className="v4empty" style={{ padding: "24px 28px" }}>
+						暂无内容
+					</p>
+				) : null}
+				{nodes.map((node) => {
+					const meta = metaById.get(node.id);
+					const candidateCount = node.candidateCount ?? 1;
+					const candidateIndex = node.candidateIndex ?? 1;
+					const siblingIds = collectSiblingIds(tree.data, node.parentId);
+					if (node.role === "user") {
+						return (
+							<div className="said" key={node.id}>
+								<span className="label">你</span>
+								<p>{node.raw}</p>
+								{candidateCount > 1 ? (
+									<div
+										className="flr-acts"
+										data-candidates=""
+										aria-label="这一句的候选"
+									>
+										<FloorSwipeControl
+											nodeId={node.id}
+											storyId={storyId}
+											candidateCount={candidateCount}
+											candidateIndex={candidateIndex}
+											siblingIds={siblingIds}
+											busy={busy}
+											onSelectCandidate={session.switchBranch}
+											onCreateCandidate={session.createSwipeCandidate}
+											onEditCandidate={session.editNodeCandidate}
+										/>
+									</div>
+								) : null}
+							</div>
+						);
+					}
+					if (node.role !== "assistant") return null;
+					const frame = rendered.get(node.id);
+					return (
+						<div key={node.id}>
+							{meta?.slate ? (
+								<div className="slate">
+									<i />
+									<span>第 {meta.slate.scene} 场</span>
+									{meta.slate.change ? <span>{meta.slate.change}</span> : null}
+									<span className="who">
+										在场：{meta.slate.present.join("、") || "—"}
+									</span>
+								</div>
+							) : null}
+							<article
+								className="flr"
+								id={`floor-${node.id}`}
+								ref={node.id === lastId ? lastRef : undefined}
+							>
+								<div className="prose">
+									{frame === undefined ? (
+										<>
+											<Prose
+												items={parsed.get(node.id) ?? []}
+												nodeId={node.id}
+												hideStatus={!statusOn}
+												images={node.images}
+												workflows={imageWorkflows.data?.workflows ?? []}
+												onImagesChanged={session.reloadPath}
+											/>
+											{meta?.no === 1 &&
+											(parsed.get(node.id) ?? []).length === 0 ? (
+												<p className="flr-empty">
+													这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
+												</p>
+											) : null}
+										</>
+									) : (
+										<>
+											<FloorFrame
+												storyId={storyId}
+												render={frame}
+												allowedDomains={sandbox.data?.allowedDomains ?? []}
+												onSendMessage={(message) => session.send(message, null)}
+												onFillInput={session.setText}
+												onRejected={(rejection) => {
+													if (rejection.kind === "network") {
+														try {
+															const host = new URL(
+																rejection.target,
+															).hostname.toLowerCase();
+															if (host !== "") {
+																session.addBlockedDomain(host);
+															}
+														} catch {
+															// 忽略非 URL 目标。
+														}
+													}
+													api
+														.recordSandboxRejection(storyId, {
+															nodeId: rejection.nodeId,
+															renderer: rejection.renderer,
+															kind: rejection.kind,
+															target: rejection.target,
+															reason: rejection.reason,
+														})
+														.catch(() => {});
+												}}
+											/>
+											<FloorImageList
+												images={node.images}
+												workflows={imageWorkflows.data?.workflows ?? []}
+												onChanged={session.reloadPath}
+											/>
+										</>
+									)}
+								</div>
+								<aside
+									className={openNotes.has(node.id) ? "notes open" : "notes"}
+								>
+									<span className="fno">第 {meta?.no ?? "?"} 楼</span>
+									{(meta?.notes ?? []).length > 0 ? (
+										<button
+											type="button"
+											className="nmark"
+											aria-expanded={openNotes.has(node.id)}
+											onClick={() => session.toggleNotes(node.id)}
+										>
+											批注 {meta?.notes.length}
+										</button>
+									) : null}
+									{(meta?.notes ?? []).map((note, index) => (
+										<div
+											// biome-ignore lint/suspicious/noArrayIndexKey: 批注没有稳定的 id
+											key={index}
+											className={note.tone === "gold" ? "note gold" : "note"}
+										>
+											<b>{note.title}</b>
+											{note.text}
+											{note.undoLineId === undefined ? null : (
+												<>
+													<br />
+													{undoFor === node.id ? (
+														<span className="undo-choice">
+															<button
+																type="button"
+																onClick={() => void undo(node.id, false)}
+															>
+																仅撤回
+															</button>
+															{node.id === lastId ? (
+																<button
+																	type="button"
+																	onClick={() => void undo(node.id, true)}
+																>
+																	撤回并重写
+																</button>
+															) : null}
+														</span>
+													) : (
+														<button
+															type="button"
+															onClick={() => setUndoFor(node.id)}
+														>
+															撤回
+														</button>
+													)}
+												</>
+											)}
+										</div>
+									))}
+								</aside>
+							</article>
+							<div
+								className="flr-acts"
+								data-node-id={node.id}
+								data-candidates={candidateCount > 1 ? "" : undefined}
+								aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
+							>
+								<FloorSwipeControl
+									nodeId={node.id}
+									storyId={storyId}
+									candidateCount={candidateCount}
+									candidateIndex={candidateIndex}
+									siblingIds={siblingIds}
+									busy={busy}
+									onSelectCandidate={session.switchBranch}
+									onCreateCandidate={session.createSwipeCandidate}
+									onEditCandidate={session.editNodeCandidate}
+								/>
+								{node.id === lastId ? (
+									<button
+										type="button"
+										disabled={busy}
+										aria-expanded={whyOpen}
+										onClick={() => setWhyOpen((value) => !value)}
+									>
+										重写
+									</button>
+								) : null}
+								<button
+									type="button"
+									disabled={busy}
+									onClick={() => startFix(node.id)}
+								>
+									改这句
+								</button>
+								{node.id === lastId ? null : (
+									<button
+										type="button"
+										disabled={busy}
+										onClick={() => void session.branchHere(node.id, meta?.no)}
+									>
+										从这里分支
+									</button>
+								)}
+								<button
+									type="button"
+									disabled={busy || organizing.has(node.id)}
+									onClick={() => session.organizeImages(node.id)}
+								>
+									{organizing.has(node.id) ? "整理中…" : "画这一幕"}
+								</button>
+								<button
+									type="button"
+									onClick={() => session.openContextFull(node.id)}
+								>
+									上下文
+								</button>
+							</div>
+							{imageHint?.nodeId === node.id ? (
+								<output className="image-hint">
+									{imageHint.text}{" "}
+									<TLink
+										to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=adv`}
+									>
+										去故事设置
+									</TLink>
+								</output>
+							) : null}
+							{node.id === lastId && whyOpen ? (
+								<div className="why">
+									<span>重写原因（可选）</span>
+									<button
+										type="button"
+										className="chip"
+										onClick={() => reroll(null, "")}
+									>
+										直接重写
+									</button>
+									{WHY.map((item) => (
+										<button
+											type="button"
+											className="chip"
+											key={item.reason}
+											onClick={() => reroll(item.reason, item.label)}
+										>
+											{item.label}
+										</button>
+									))}
+								</div>
+							) : null}
+							{fix?.nodeId === node.id ? (
+								<form
+									className="fixbox"
+									aria-label="改这句"
+									onSubmit={(event) => {
+										event.preventDefault();
+										void submitFix();
+									}}
+								>
+									<label>
+										<span>要改的原文</span>
+										<textarea
+											rows={2}
+											value={fix.quote}
+											placeholder="原句"
+											onChange={(event) =>
+												setFix({
+													nodeId: fix.nodeId,
+													quote: event.target.value,
+												})
+											}
+										/>
+									</label>
+									<label>
+										<span>改成什么样</span>
+										<textarea
+											rows={2}
+											value={fixText}
+											placeholder="改成…"
+											onChange={(event) => setFixText(event.target.value)}
+										/>
+									</label>
+									<div className="fixbox-acts">
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => setFix(null)}
+											disabled={fixBusy}
+										>
+											取消
+										</button>
+										<button
+											type="submit"
+											className="btn gold sm"
+											disabled={
+												fixBusy ||
+												fix.quote.trim() === "" ||
+												fixText.trim() === ""
+											}
+										>
+											{fixBusy ? "改写中…" : "只改这一段"}
+										</button>
+									</div>
+								</form>
+							) : null}
+						</div>
+					);
+				})}
+				{streaming === null ? (
+					<Opening
+						storyId={storyId}
+						tick={dockTick}
+						busy={busy}
+						onChanged={session.refresh}
+					/>
+				) : null}
+				{streaming === null ? null : (
+					<>
+						{streaming.pushLabel === null ? null : (
+							<div className="pushmark">▸ {streaming.pushLabel}</div>
+						)}
+						{streaming.said === null ? null : (
+							<div className="said">
+								<span className="label">你</span>
+								<p>{streaming.said}</p>
+							</div>
+						)}
+						<article className="flr" ref={lastRef}>
+							<div className="prose">
+								{stageNames.length > 0 ? (
+									<div className="stages">
+										{stageNames.map((name, index) => (
+											<span
+												key={name}
+												className={index <= stageReached ? "on" : undefined}
+											>
+												{name}
+											</span>
+										))}
+									</div>
+								) : null}
+								{streaming.checks.length > 0 ? (
+									<div className="checks">
+										{streaming.checks.map((check) => (
+											<span key={check}>{check}</span>
+										))}
+									</div>
+								) : null}
+								{streaming.blocks !== null ? (
+									<Prose
+										items={streaming.blocks}
+										nodeId={null}
+										hideStatus={!statusOn}
+									/>
+								) : (
+									streaming.text
+										.split(/\n+/)
+										.filter((line) => line.trim() !== "")
+										.map((line, index, all) => (
+											<p
+												// biome-ignore lint/suspicious/noArrayIndexKey: 流式段落
+												key={index}
+												className={
+													[
+														isDialogueLine(line) ? "dlg" : "",
+														index === all.length - 1 ? "caret" : "",
+													]
+														.join(" ")
+														.trim() || undefined
+												}
+											>
+												{line}
+											</p>
+										))
+								)}
+								{streaming.error === null ? null : (
+									<div className="v4err">
+										{streaming.error}{" "}
+										<button
+											type="button"
+											className="btn sm"
+											onClick={() => setStreaming(null)}
+										>
+											知道了
+										</button>
+									</div>
+								)}
+							</div>
+							<aside className="notes">
+								<span className="fno">正在写</span>
+							</aside>
+						</article>
+					</>
+				)}
+			</div>
+			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
+				<output className="sandbox-notice">
+					<span>
+						{unallowedBlocked.length === 1
+							? `卡片试图加载外部资源（${unallowedBlocked[0]}），已按安全沙箱拦截。`
+							: `卡片请求了 ${unallowedBlocked.length} 个外部域名（${unallowedBlocked
+									.slice(0, 3)
+									.join(
+										"、",
+									)}${unallowedBlocked.length > 3 ? " 等" : ""}），已按安全沙箱拦截。`}
+					</span>
+					{unallowedBlocked.length === 1 ? (
+						<button
+							type="button"
+							className="btn sm"
+							disabled={allowingDomain !== null}
+							onClick={() =>
+								void session.allowBlockedDomain(unallowedBlocked[0] ?? "")
+							}
+						>
+							{allowingDomain === unallowedBlocked[0]
+								? "放行中…"
+								: `允许 ${unallowedBlocked[0]}`}
+						</button>
+					) : (
+						<button
+							type="button"
+							className="btn sm"
+							disabled={allowingDomain !== null}
+							onClick={() => void session.allowAllBlockedDomains()}
+						>
+							{allowingDomain === "*" ? "放行中…" : "放行全部"}
+						</button>
+					)}
+					<TLink
+						className="btn ghost sm"
+						to={`/stories/${encodeURIComponent(storyId)}/lore`}
+					>
+						管理设定
+					</TLink>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => setSandboxDismissed(true)}
+					>
+						忽略
+					</button>
+				</output>
+			) : null}
+		</>
+	);
+}

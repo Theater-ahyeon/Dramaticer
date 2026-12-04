@@ -25,13 +25,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/web/src/chat/helper-sandbox.ts`、`test/helper-sandbox.test.ts`、`e2e/helper-sandbox.spec.ts` 已删除
-- [ ] `floor-sandbox.ts` 与 `sandbox.ts` 已迁至 `packages/web/src/sandbox/`，其余 12 个模块已迁至 `packages/web/src/v4/`，空 `packages/web/src/chat/` 目录已移除且全仓无遗留引用
-- [ ] 7 个 Web TS/TSX 巨型文件全部完成内聚拆分，每个 `.ts`/`.tsx` 文件 `<= 800` 行（绝大部分 `<= 600` 行），无 `FRAGMENT_RE` 命名
-- [ ] `P0-b` 4 项小修（`.metahint`、`confirmedModeRef`、`rememberWritingMode` 后置、`ToastProvider` 同文案保留态）全部落地
-- [ ] `packages/web` 体积预算（JS `<= 200 KB` gzip、CSS `<= 40 KB` gzip、字体 `0` 个）、Web 单测与 `pnpm check` 全绿通过
+- [x] `packages/web/src/chat/helper-sandbox.ts`、`test/helper-sandbox.test.ts`、`e2e/helper-sandbox.spec.ts` 已删除
+- [x] `floor-sandbox.ts` 与 `sandbox.ts` 已迁至 `packages/web/src/sandbox/`，其余 12 个模块已迁至 `packages/web/src/v4/`，空 `packages/web/src/chat/` 目录已移除且全仓无遗留引用
+- [x] 7 个 Web TS/TSX 巨型文件全部完成内聚拆分，每个 `.ts`/`.tsx` 文件 `<= 800` 行（绝大部分 `<= 600` 行），无 `FRAGMENT_RE` 命名
+- [x] `P0-b` 4 项小修（`.metahint`、`confirmedModeRef`、`rememberWritingMode` 后置、`ToastProvider` 同文案保留态）全部落地
+- [x] `packages/web` 体积预算（JS `<= 200 KB` gzip、CSS `<= 40 KB` gzip、字体 `0` 个）、Web 单测与 `pnpm check` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -43,3 +43,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.2、§3(G3)、§4(`P1-a` ②)
 
 ## Comments
+- 完成：2026-12-04 并行验证波一致通过（reviewer APPROVE / challenger CONFIRM / auditor CLEAN），已迁出并删除 web/src/chat/ 与平行 helper-sandbox，完成全部 8 个 >800 行 Web 文件内聚拆分（<=762 行）与 P0-b 4 项修复，首屏 JS 128.9 KB / CSS 17.5 KB、pnpm check 与 36 个相关 Playwright E2E 全绿。

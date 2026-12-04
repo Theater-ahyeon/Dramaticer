@@ -4750,6 +4750,11 @@ div:hover > .flr-acts,
 .metatitle {
 	margin-right: 4px;
 }
+.metahint {
+	font-size: 11.5px;
+	line-height: 1.4;
+	color: var(--muted);
+}
 .dirrow [contenteditable]:empty {
 	border: 1px dashed var(--line);
 	background: var(--field);

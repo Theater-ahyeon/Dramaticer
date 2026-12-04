@@ -4,7 +4,7 @@ import {
 	buildSandboxDocument,
 	parseSandboxMessage,
 	sandboxAck,
-} from "../../chat/sandbox";
+} from "../../sandbox/sandbox";
 import { ImageZoom } from "./ImageZoom";
 
 export interface SandboxBlockProps {

@@ -1,8 +1,8 @@
 import type { ImageWorkflowRecord } from "@dramaticer/core";
 import type { DisplayedContent, NodeImage } from "@dramaticer/protocol";
-import { blockViewKind, optionLinesOf, plainTextOf } from "../chat/blocks";
 import { BlockContent } from "../components/chat/BlockContent";
 import { FloorImage } from "./FloorImages";
+import { blockViewKind, optionLinesOf, plainTextOf } from "./blocks";
 import { isDialogueLine } from "./prose";
 
 interface ParagraphCursor {

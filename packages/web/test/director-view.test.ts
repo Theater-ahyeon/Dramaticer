@@ -24,7 +24,7 @@ import {
 	updateDirectorArc,
 	updateDirectorBeat,
 	updateDirectorSequence,
-} from "../src/chat/director-view";
+} from "../src/v4/director-view";
 
 const CREATED_AT = "2026-11-08T10:00:00.000Z";
 

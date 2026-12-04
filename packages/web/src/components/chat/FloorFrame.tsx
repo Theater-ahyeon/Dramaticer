@@ -11,8 +11,8 @@ import {
 	buildFloorSandboxDocument,
 	parseFloorSandboxMessage,
 	readFloorSandboxTheme,
-} from "../../chat/floor-sandbox";
-import { MIN_SANDBOX_HEIGHT, clampSandboxHeight } from "../../chat/sandbox";
+} from "../../sandbox/floor-sandbox";
+import { MIN_SANDBOX_HEIGHT, clampSandboxHeight } from "../../sandbox/sandbox";
 import { onThemeChange } from "../../v4/stage";
 import { ImageZoom } from "./ImageZoom";
 

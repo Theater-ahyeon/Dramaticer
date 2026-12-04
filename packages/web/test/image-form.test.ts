@@ -10,7 +10,7 @@ import {
 	parseWorkflowText,
 	resolveImportSlots,
 	workflowNameFromFile,
-} from "../src/chat/image-form";
+} from "../src/v4/image-form";
 
 const DETECTION: ImageWorkflowDetectionView = {
 	slots: {

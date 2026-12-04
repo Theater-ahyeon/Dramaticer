@@ -1,7 +1,7 @@
 import type { BackgroundHealth, LlmModelRole } from "@dramaticer/core";
 import { useEffect, useState } from "react";
 import { api } from "../api";
-import { MODEL_ROLE_CHOICES } from "../chat/channels-form";
+import { MODEL_ROLE_CHOICES } from "./channels-form";
 import { TLink, sp } from "./ui";
 
 // 后台失败可见（refactor/03）：后台任务连续因为渠道失败而出错时，故事页顶部显示

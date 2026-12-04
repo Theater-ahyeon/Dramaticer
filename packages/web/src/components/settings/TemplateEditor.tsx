@@ -2,7 +2,7 @@ import type { ContextSlotName, ContextStaticSegment } from "@dramaticer/core";
 import {
 	DEEP_TURN_TOOL_OPTIONS,
 	NOTE_TURN_TOOL_NAMES,
-} from "../../chat/deep-turn";
+} from "../../v4/deep-turn";
 import {
 	BLOCK_FORMAT_SEGMENT_ID,
 	type ConditionDraft,
@@ -20,7 +20,7 @@ import {
 	setDeepTurnTool,
 	switchConditionKind,
 	updateSegmentDraft,
-} from "../../chat/template-form";
+} from "../../v4/template-form";
 import { ConditionEditor } from "./ConditionEditor";
 
 export interface TemplateEditorProps {

@@ -5,11 +5,8 @@ import {
 	PUSH_CHOICES,
 	PUSH_TURN_TEXT,
 	pushLabel,
-} from "../src/chat/push";
-import {
-	REROLL_REASON_CHOICES,
-	describeRerollReason,
-} from "../src/chat/reroll";
+} from "../src/v4/push";
+import { REROLL_REASON_CHOICES, describeRerollReason } from "../src/v4/reroll";
 
 describe("推进档位与重 roll 原因的界面选项", () => {
 	it("三档与 core 的取值一一对应", () => {

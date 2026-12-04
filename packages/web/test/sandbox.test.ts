@@ -7,7 +7,7 @@ import {
 	parseSandboxMessage,
 	renderBlockTemplate,
 	sandboxAck,
-} from "../src/chat/sandbox";
+} from "../src/sandbox/sandbox";
 
 describe("沙箱文档", () => {
 	it("模板里的占位符全部换成转义后的块原文", () => {

@@ -91,7 +91,20 @@ export class ToastCountdown {
 		this.#now = now;
 	}
 
-	start(durationMs: number): void {
+	start(
+		durationMs: number,
+		options?: { readonly preservePause?: boolean },
+	): void {
+		if (options?.preservePause) {
+			if (this.#timer !== null) {
+				clearTimeout(this.#timer);
+				this.#timer = null;
+			}
+			this.#startedAt = null;
+			this.#remainingMs = Math.max(0, durationMs);
+			this.#schedule();
+			return;
+		}
 		this.clear();
 		this.#remainingMs = Math.max(0, durationMs);
 		this.#schedule();
@@ -165,14 +178,22 @@ export class ToastCountdown {
 
 export function ToastProvider({ children }: { readonly children: ReactNode }) {
 	const [toast, setToast] = useState<ToastState | null>(null);
+	const activeMessageRef = useRef<string | null>(null);
 	const countdownRef = useRef<ToastCountdown | null>(null);
 	if (countdownRef.current === null) {
-		countdownRef.current = new ToastCountdown(() => setToast(null));
+		countdownRef.current = new ToastCountdown(() => {
+			activeMessageRef.current = null;
+			setToast(null);
+		});
 	}
 	useEffect(() => () => countdownRef.current?.clear(), []);
 	const show = useCallback((message: string, undo?: () => void) => {
+		const sameMessage = activeMessageRef.current === message;
+		activeMessageRef.current = message;
 		setToast({ message, undo: undo ?? null });
-		countdownRef.current?.start(toastDurationMs(undo !== undefined));
+		countdownRef.current?.start(toastDurationMs(undo !== undefined), {
+			preservePause: sameMessage,
+		});
 	}, []);
 	return (
 		<ToastContext.Provider value={show}>
@@ -197,6 +218,7 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
 						<button
 							type="button"
 							onClick={() => {
+								activeMessageRef.current = null;
 								countdownRef.current?.clear();
 								toast.undo?.();
 								setToast(null);

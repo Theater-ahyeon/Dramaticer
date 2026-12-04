@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
 	DEEP_TURN_TOOL_NAMES,
 	NOTE_TURN_TOOL_NAMES,
-} from "../src/chat/deep-turn";
+} from "../src/v4/deep-turn";
 import {
 	BLOCK_FORMAT_SEGMENT_ID,
 	addBlockFormatSegment,
@@ -31,7 +31,7 @@ import {
 	templateDraftFrom,
 	updateSegmentDraft,
 	validateTemplateDraft,
-} from "../src/chat/template-form";
+} from "../src/v4/template-form";
 
 function templateFixture(): ContextTemplate {
 	return {

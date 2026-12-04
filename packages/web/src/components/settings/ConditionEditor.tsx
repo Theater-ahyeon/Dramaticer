@@ -4,7 +4,7 @@ import {
 	STATE_OP_CHOICES,
 	type StateConditionDraft,
 	switchConditionKind,
-} from "../../chat/template-form";
+} from "../../v4/template-form";
 
 export interface ConditionEditorProps {
 	readonly condition: ConditionDraft;

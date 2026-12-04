@@ -6,6 +6,9 @@ import type {
 } from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
+import { ErrorNotice } from "../components/ErrorNotice";
+import { NovelAiTemplateForm } from "./NovelAiTemplate";
+import { VisualProfileEditor } from "./VisualProfileEditor";
 import {
 	IMAGE_SLOT_LABELS,
 	IMAGE_SLOT_NAMES,
@@ -18,11 +21,8 @@ import {
 	resolveImportSlots,
 	slotRefLabel,
 	workflowNameFromFile,
-} from "../chat/image-form";
-import { settingsErrorsFromFailure } from "../chat/settings-form";
-import { ErrorNotice } from "../components/ErrorNotice";
-import { NovelAiTemplateForm } from "./NovelAiTemplate";
-import { VisualProfileEditor } from "./VisualProfileEditor";
+} from "./image-form";
+import { settingsErrorsFromFailure } from "./settings-form";
 
 function Field({
 	label,

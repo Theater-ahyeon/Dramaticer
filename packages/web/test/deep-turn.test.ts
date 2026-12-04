@@ -17,8 +17,8 @@ import {
 	DEEP_TIMEOUT_MS_RANGE,
 	DEEP_TURN_TOOL_OPTIONS,
 	NOTE_TURN_TOOL_NAMES,
-} from "../src/chat/deep-turn";
-import { DEEP_NUMBER_FIELDS } from "../src/chat/settings-form";
+} from "../src/v4/deep-turn";
+import { DEEP_NUMBER_FIELDS } from "../src/v4/settings-form";
 
 describe("界面里的深回合常量", () => {
 	it("工具名、顺序与阶段文字跟 core 的注册表一致", () => {
