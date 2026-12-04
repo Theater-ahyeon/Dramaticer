@@ -1,5 +1,6 @@
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type ContextCondition, parseContextCondition } from "./context.js";
+import { parseJsonOutputObject } from "./json-output.js";
 import { isLedgerNamespace } from "./ledger-schema.js";
 
 export const DIRECTOR_PLAN_SOURCES = ["player", "model", "import"] as const;
@@ -554,5 +555,60 @@ export function assertDirectorBitJudgments(
 		}
 		const reason = readNonEmptyString(object.reason, `${itemPath}.reason`);
 		return { id, matched: object.matched, reason };
+	});
+}
+
+/** 严格解析模型输出；缺少、多余、重复或非法的条目整批拒绝。 */
+export function parseDirectorBitJudgmentResponse(
+	text: string,
+	expectedIds: readonly string[],
+): DirectorBitJudgment[] {
+	const object = assertPlainObject(
+		parseJsonOutputObject(text, "条件判断"),
+		"条件判断",
+	);
+	rejectUnknownKeys(object, ["judgments"], "条件判断");
+	if (!Array.isArray(object.judgments)) {
+		throw new Error("条件判断.judgments 必须是数组");
+	}
+	const expected = new Set(expectedIds);
+	const parsed = new Map<string, DirectorBitJudgment>();
+	object.judgments.forEach((value, index) => {
+		const path = `条件判断.judgments[${index}]`;
+		const item = assertPlainObject(value, path);
+		rejectUnknownKeys(item, ["id", "matched", "reason"], path);
+		if (typeof item.id !== "string" || item.id.trim().length === 0) {
+			throw new Error(`${path}.id 必须是非空字符串`);
+		}
+		const id = item.id.trim();
+		if (!expected.has(id)) {
+			throw new Error(`${path}.id 不在待判断条件里：${id}`);
+		}
+		if (parsed.has(id)) {
+			throw new Error(`${path}.id 重复：${id}`);
+		}
+		if (typeof item.matched !== "boolean") {
+			throw new Error(`${path}.matched 必须是布尔值`);
+		}
+		if (typeof item.reason !== "string" || item.reason.trim().length === 0) {
+			throw new Error(`${path}.reason 必须是非空字符串`);
+		}
+		parsed.set(id, {
+			id,
+			matched: item.matched,
+			reason: item.reason.trim(),
+		});
+	});
+	for (const id of expectedIds) {
+		if (!parsed.has(id)) {
+			throw new Error(`条件判断缺少条件 ${id}`);
+		}
+	}
+	return expectedIds.map((id) => {
+		const judgment = parsed.get(id);
+		if (judgment === undefined) {
+			throw new Error(`条件判断缺少条件 ${id}`);
+		}
+		return judgment;
 	});
 }

@@ -627,18 +627,20 @@ describe("全文检索", () => {
 			raw: "山门之外有 dragon 的鳞片。",
 		});
 
-		const chinese = store.searchNodeText("古老的山门");
+		const chinese = store.searchChunks("古老的山门", { storyId: "story-1" });
 		expect(chinese.map((match) => match.nodeId)).toContain(user.id);
-		expect(chinese[0]?.snippet).toContain("[古老的山门]");
 
-		const english = store.searchNodeText("dragon", { storyId: "story-1" });
+		const english = store.searchChunks("dragon", { storyId: "story-1" });
 		expect(english.map((match) => match.nodeId)).toEqual([assistant.id]);
 
-		const filtered = store.searchNodeText("dragon", { storyId: "story-2" });
+		const filtered = store.searchChunks("dragon", { storyId: "story-2" });
 		expect(filtered).toHaveLength(1);
 		expect(filtered[0]?.storyId).toBe("story-2");
 
-		const limited = store.searchNodeText("dragon", { limit: 1 });
+		const limited = store.searchChunks("dragon", {
+			storyId: "story-1",
+			limit: 1,
+		});
 		expect(limited).toHaveLength(1);
 	});
 
@@ -651,20 +653,20 @@ describe("全文检索", () => {
 			role: "assistant",
 			raw: '他说"你好"之后离开。',
 		});
-		const matches = store.searchNodeText('他说"你好"');
+		const matches = store.searchChunks('他说"你好"', { storyId: "story-1" });
 		expect(matches.map((match) => match.nodeId)).toContain(node.id);
 	});
 
-	it("少于三个字符或非法条数时抛错", () => {
+	it("少于三个字符返回空，非法条数时抛错", () => {
 		const { store } = openTempStore();
 		seedStory(store);
-		expect(() => store.searchNodeText("山门")).toThrow(/至少需要 3 个字符/);
-		expect(() => store.searchNodeText("古老的山门", { limit: 0 })).toThrow(
-			/1 到 1000/,
-		);
-		expect(() => store.searchNodeText("古老的山门", { limit: 2.5 })).toThrow(
-			/1 到 1000/,
-		);
+		expect(store.searchChunks("山门", { storyId: "story-1" })).toEqual([]);
+		expect(() =>
+			store.searchChunks("古老的山门", { storyId: "story-1", limit: 0 }),
+		).toThrow(/1 到 1000/);
+		expect(() =>
+			store.searchChunks("古老的山门", { storyId: "story-1", limit: 2.5 }),
+		).toThrow(/1 到 1000/);
 	});
 });
 

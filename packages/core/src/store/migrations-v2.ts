@@ -69,4 +69,19 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			END`,
 		],
 	},
+	{
+		version: 88,
+		description:
+			"清理 Tier A 6 张孤立废弃表（world_wiki_revisions、node_text、entity_candidates、event_pool、story_director_bits、story_director_bit_judgments）及节点 FTS 触发器",
+		statements: [
+			"DROP TRIGGER IF EXISTS nodes_fts_insert",
+			"DROP TRIGGER IF EXISTS nodes_fts_delete",
+			"DROP TABLE IF EXISTS node_text",
+			"DROP TABLE IF EXISTS world_wiki_revisions",
+			"DROP TABLE IF EXISTS entity_candidates",
+			"DROP TABLE IF EXISTS event_pool",
+			"DROP TABLE IF EXISTS story_director_bit_judgments",
+			"DROP TABLE IF EXISTS story_director_bits",
+		],
+	},
 ];

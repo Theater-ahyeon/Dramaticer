@@ -58,14 +58,6 @@ export type NewStateDiff =
 	| (NewStateDiffBase & { readonly op: "set"; readonly value: unknown })
 	| (NewStateDiffBase & { readonly op: "delete" });
 
-export interface NodeTextMatch {
-	readonly nodeId: string;
-	readonly storyId: string;
-	/** bm25 分数，越小越相关。 */
-	readonly score: number;
-	readonly snippet: string;
-}
-
 /** 某个楼层末端的累计状态；缓存值，可随时由 diff 重算。 */
 export interface StateSnapshot {
 	readonly nodeId: string;

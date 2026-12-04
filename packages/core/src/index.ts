@@ -65,7 +65,6 @@ export type {
 	RecordEventExtractionsInput,
 	ResolveEntitiesOptions,
 	SearchChunksOptions,
-	SearchNodeTextOptions,
 } from "./store/story-store.js";
 export { SqliteLedgerDiffsPort } from "./store/ports/ledger-diffs-port.js";
 export { SqliteNodesPort } from "./store/ports/nodes-port.js";

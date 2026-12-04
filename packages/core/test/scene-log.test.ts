@@ -218,46 +218,6 @@ describe("场记任务", () => {
 		expect(readLedger(store, "a2", ["scene", "current"])).toBeUndefined();
 	});
 
-	it("有剧情小品时顺带给出适用小品与文本条件判断", async () => {
-		const { store } = openTempStore();
-		seedStory(store);
-		store.replaceDirectorBits({
-			storyId: "s1",
-			bits: [
-				{
-					id: "b1",
-					condition: { kind: "text", text: "凛对玩家露出笑容" },
-					instruction: "让凛笑一下，缓和气氛",
-					priority: 1,
-					cooldown: 0,
-					after: null,
-					repeatable: true,
-					fallback: false,
-				},
-			],
-		});
-		const response = JSON.stringify({
-			...JSON.parse(FOUR_FIELDS),
-			bits: ["b1", "b9"],
-			conditions: [{ id: "b1", matched: true, reason: "凛笑了" }],
-		});
-		const { client, requests } = createFakeClient([response]);
-
-		await createSceneLogHandler()({ store, client, job: jobFor("a2") });
-
-		expect(requests[0]?.messages[1]?.content).toContain("b1");
-		const log = store.getSceneLog("a2");
-		expect(log?.bits).toEqual(["b1"]);
-		expect(log?.conditions).toEqual([
-			{ id: "b1", matched: true, reason: "凛笑了" },
-		]);
-		expect(log?.repairs.map((repair) => repair.reason)).toEqual([
-			expect.stringContaining("b9"),
-		]);
-		const judgments = store.findDirectorBitJudgments("a2");
-		expect(judgments?.judgments).toEqual(log?.conditions);
-	});
-
 	it("同一楼层重复执行覆盖同一行，不新增记录", async () => {
 		const { store } = openTempStore();
 		seedStory(store);

@@ -88,26 +88,3 @@ export function assertTimeQuerySupported(
 export function isRetiredWorldModelKind(kind: WorldModelKind): boolean {
 	return kind !== DEFAULT_WORLD_MODEL_KIND;
 }
-
-// 旧的 wiki 候选写过的档案修订；表与存取方法保留，旧数据还能读。
-/** 一条实体档案修订；正文与出处楼层只追加，不覆盖。 */
-export interface WikiRevision {
-	readonly id: number;
-	readonly storyId: string;
-	readonly entityId: string;
-	readonly nodeId: string;
-	readonly text: string;
-	readonly storyTime: StoryTime | null;
-	readonly source: LedgerSource;
-	readonly createdAt: string;
-}
-
-export interface NewWikiRevision {
-	readonly storyId: string;
-	readonly entityId: string;
-	readonly nodeId: string;
-	readonly text: string;
-	readonly storyTime?: StoryTime | null;
-	readonly source: LedgerSource;
-	readonly createdAt?: string;
-}

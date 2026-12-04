@@ -568,16 +568,6 @@ describe("dramaticer chat", () => {
 
 		const store = StoryStore.open(dbPath);
 		try {
-			const events = store.listEventPool("s1");
-			expect(events.map((event) => event.sourceId)).toEqual([
-				"flood",
-				"wolves",
-			]);
-			expect(events[0]?.preconditions).toEqual({
-				kind: "state",
-				path: ["场景", "地点"],
-				op: "exists",
-			});
 			const entity = store.findEntityByName("s1", "山神");
 			const agendas = store.listNpcAgendas("s1");
 			expect(agendas).toHaveLength(1);

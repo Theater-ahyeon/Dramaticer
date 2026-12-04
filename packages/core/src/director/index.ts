@@ -1,6 +1,4 @@
 export * from "./actions-cli.js";
-export * from "./bit-judgments.js";
-export * from "./bits.js";
 export * from "./card-extension.js";
 export * from "./chapter.js";
 export * from "./chapter-plan.js";
@@ -14,6 +12,5 @@ export * from "./notes.js";
 export * from "./organization.js";
 export * from "./plan.js";
 export * from "./planner.js";
-export * from "./pool.js";
 export * from "./similarity.js";
 export * from "./types.js";

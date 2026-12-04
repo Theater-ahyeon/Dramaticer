@@ -127,8 +127,6 @@ export function createUnitOfWorkPorts(input: {
 	};
 	const entities: EntitiesUowPort = {
 		upsertEntity: (value) => input.entities.upsertEntity(value),
-		upsertEntityCandidate: (value) =>
-			input.entities.upsertEntityCandidate(value),
 	};
 	const ledger: LedgerUowPort = {
 		getLedgerChangeCard: (id) => input.ledger.getLedgerChangeCard(id),

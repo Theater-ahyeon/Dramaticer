@@ -75,11 +75,6 @@ interface BlueprintSuggestionRow {
 	readonly decided_at: string | null;
 }
 
-export interface ListBlueprintSuggestionRequestsOptions {
-	readonly storyId: string;
-	readonly status?: BlueprintSuggestionRequestStatus;
-}
-
 export interface ListBlueprintSuggestionsOptions {
 	readonly storyId: string;
 	readonly requestId?: number;
@@ -213,19 +208,6 @@ export class OutlineRepo extends StoreRepo {
 			diffs,
 			createdAt,
 		};
-	}
-
-	/** 读取一个楼层的最后一批蓝图修改；没有记录时返回 null。 */
-	getStoryBlueprintRecord(nodeId: string): StoryBlueprintRecord | null {
-		if (!this.deps.nodes.getNode(nodeId)) {
-			throw new Error(`楼层节点不存在：${nodeId}`);
-		}
-		const row = this.db
-			.prepare(
-				"SELECT * FROM story_blueprints WHERE node_id = ? ORDER BY seq DESC LIMIT 1",
-			)
-			.get(nodeId) as StoryBlueprintRow | undefined;
-		return row === undefined ? null : rowToStoryBlueprint(row);
 	}
 
 	/** 一个楼层上的全部蓝图修改批次，按 `seq` 从旧到新。 */
@@ -435,30 +417,6 @@ export class OutlineRepo extends StoreRepo {
 			.prepare("SELECT * FROM blueprint_suggestion_requests WHERE id = ?")
 			.get(id) as BlueprintSuggestionRequestRow | undefined;
 		return row === undefined ? null : rowToBlueprintSuggestionRequest(row);
-	}
-
-	listBlueprintSuggestionRequests(
-		options: ListBlueprintSuggestionRequestsOptions,
-	): BlueprintSuggestionRequest[] {
-		assertNonEmptyString(options.storyId, "蓝图建议请求的故事 id");
-		const where = ["story_id = ?"];
-		const params: unknown[] = [options.storyId];
-		if (options.status !== undefined) {
-			assertBlueprintSuggestionRequestStatus(
-				options.status,
-				"蓝图建议请求的筛选状态",
-			);
-			where.push("status = ?");
-			params.push(options.status);
-		}
-		const rows = this.db
-			.prepare(
-				`SELECT * FROM blueprint_suggestion_requests
-				WHERE ${where.join(" AND ")}
-				ORDER BY created_at, id`,
-			)
-			.all(...params) as BlueprintSuggestionRequestRow[];
-		return rows.map(rowToBlueprintSuggestionRequest);
 	}
 
 	/** 最早一条等待生成的请求；后台任务一次只处理它。 */

@@ -236,8 +236,8 @@ describe("importChatToStore", () => {
 
 		expect(store.getStory("atomic")).toBeNull();
 		expect(store.getNode("atomic:m0:s0")).toBeNull();
-		expect(store.searchNodeText("第一层正文", { storyId: "atomic" })).toEqual(
-			[],
+		expect(() => store.searchChunks("第一层", { storyId: "atomic" })).toThrow(
+			"故事不存在：atomic",
 		);
 
 		const fixed = `${header}\n${firstFloor}\n${JSON.stringify({ mes: "第二层正文" })}\n`;
@@ -247,7 +247,7 @@ describe("importChatToStore", () => {
 		expect(result.nodeCount).toBe(2);
 		expect(
 			store
-				.searchNodeText("第一层正文", { storyId: "atomic" })
+				.searchChunks("第一层", { storyId: "atomic" })
 				.map((match) => match.nodeId),
 		).toEqual(["atomic:m0:s0"]);
 	});

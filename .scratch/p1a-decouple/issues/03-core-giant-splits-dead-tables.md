@@ -27,13 +27,13 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 除 `store/repos/canon.ts` 外，全部 15 个 `>1,000` 行 Core 文件（及临界文件）均已完成内聚拆分且单文件 `<= 800` 行（绝大部分 `<= 600` 行），无 `FRAGMENT_RE` 命名
-- [ ] `G1 = 0` 与 `G2 = 0` 在拆分后保持成立（无新环、无新层序违例）
-- [ ] `migrations*.ts` 保持扁平于 `store/`，完整保留 `v1..v86` 与 `nodes_immutable` / `nodes_no_delete` 双 Trigger
-- [ ] `migrations-v2.ts` `v88` 安全删除 Tier A 6 张废弃表及 `nodes_fts_*` 触发器，死读写与无调用 `StoryStore` 方法已清理；Tier B 过渡活跃表完好无损
-- [ ] `legacy-migration-g7.test.ts` 与 `pnpm check` 全绿通过
+- [x] 除 `store/repos/canon.ts` 外，全部 15 个 `>1,000` 行 Core 文件（及临界文件）均已完成内聚拆分且单文件 `<= 800` 行（绝大部分 `<= 600` 行），无 `FRAGMENT_RE` 命名
+- [x] `G1 = 0` 与 `G2 = 0` 在拆分后保持成立（无新环、无新层序违例）
+- [x] `migrations*.ts` 保持扁平于 `store/`，完整保留 `v1..v86` 与 `nodes_immutable` / `nodes_no_delete` 双 Trigger
+- [x] `migrations-v2.ts` `v88` 安全删除 Tier A 6 张废弃表及 `nodes_fts_*` 触发器，死读写与无调用 `StoryStore` 方法已清理；Tier B 过渡活跃表完好无损
+- [x] `legacy-migration-g7.test.ts` 与 `pnpm check` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -43,3 +43,5 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.2、§3(G3/G6)、§4(`P1-a` ②)
 
 ## Comments
+- 实现完成（2026-12-04）：已完成 Tier A 6 张废弃表（`v88`）与确认零调用死方法清理，以及全部非豁免 Core 超大文件拆分（拆分后单文件全部 `<= 599` 行，仅豁免项 `store/repos/canon.ts` 保持 2,486 行未动）；已同步 `scripts/gate-baseline.json`，`check-invariants`、`typecheck`、`lint`、`unit`（321 文件 / 2,728 测试通过，7 跳过）及 web build + 体积预算全绿。按派工要求暂不提交，待并行验证波审阅后提交并置 `done`。
+- 完成：2026-12-04 并行验证波一致通过（reviewer APPROVE / challenger CONFIRM / auditor CLEAN），已清理 Tier A 6 张废弃表（v88）与零调用死方法，全部非豁免 Core 超大文件内聚拆分至 <=599 行且 G1=0 / G2=0。

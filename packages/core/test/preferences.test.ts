@@ -323,6 +323,6 @@ describe("偏好信号", () => {
 			.map((message) => message.content)
 			.join("\n");
 		expect(text).not.toContain(marker);
-		expect(store.searchNodeText(marker, { storyId: "story-1" })).toEqual([]);
+		expect(store.searchChunks(marker, { storyId: "story-1" })).toEqual([]);
 	});
 });

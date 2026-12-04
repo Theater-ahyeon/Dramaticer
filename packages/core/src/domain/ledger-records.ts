@@ -46,24 +46,6 @@ export interface NewLedgerSettlement {
 	readonly createdAt?: string;
 }
 
-/** 结算时出现、但还没有建档的实体名称。 */
-export interface EntityCandidate {
-	readonly storyId: string;
-	readonly normalizedName: string;
-	readonly kind: EntityKind;
-	readonly hits: number;
-	readonly firstNodeId: string;
-	readonly createdAt: string;
-}
-
-export interface NewEntityCandidateInput {
-	readonly storyId: string;
-	readonly name: string;
-	readonly kind: EntityKind;
-	readonly nodeId: string;
-	readonly createdAt?: string;
-}
-
 export function isLedgerRepairAction(
 	value: unknown,
 ): value is LedgerRepairAction {

@@ -5,7 +5,6 @@ import {
 	resolveCanonCursor,
 } from "../canon/cursor.js";
 import { readEffectiveCanonEvent } from "../canon/edits.js";
-import { collectDirectorBitJudgmentInput } from "../director/bit-judgments.js";
 import {
 	type DomainBackgroundJobHandler,
 	requireJobNodeId,
@@ -212,13 +211,11 @@ export function createSceneLogHandler(
 			.getPathToNode(nodeId)
 			.filter((item) => item.raw.trim().length > 0)
 			.slice(-windowFloors);
-		const bits = store.listDirectorBits(job.storyId);
-		const conditionInput = collectDirectorBitJudgmentInput(
-			store,
-			job.storyId,
-			nodeId,
-		);
-		const conditions = conditionInput?.conditions ?? [];
+		const bits: readonly DirectorBit[] = [];
+		const conditions: readonly {
+			readonly id: string;
+			readonly text: string;
+		}[] = [];
 		const segment = readSceneSegments(store, nodeId).find((item) =>
 			item.floorIds.includes(nodeId),
 		);
@@ -315,14 +312,6 @@ export function createSceneLogHandler(
 			applySettlementProposals(store, window, new Map([[nodeId, proposals]]), {
 				writer: "scene_log",
 				priority: "background_settler",
-			});
-		}
-		if (conditionInput !== null && parsed.conditions.length > 0) {
-			store.saveDirectorBitJudgments({
-				storyId: job.storyId,
-				nodeId,
-				fingerprint: conditionInput.fingerprint,
-				judgments: parsed.conditions,
 			});
 		}
 		const settlement = existingSettlement ?? store.getLedgerSettlement(nodeId);

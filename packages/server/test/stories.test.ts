@@ -240,7 +240,7 @@ describe("导入接口", () => {
 		expect(imported.imported).toEqual({
 			entities: { created: 3, merged: 0, aliases: 1, skipped: 0 },
 			lore: { inserted: 2, existing: 0, skipped: 0 },
-			events: { inserted: 1, updated: 0 },
+			events: { inserted: 0, updated: 0 },
 			npcAgendas: { inserted: 1, updated: 0 },
 			bits: { replaced: 0 },
 			rules: { replaced: 0 },
@@ -248,7 +248,6 @@ describe("导入接口", () => {
 		});
 		expect(running.store.listEntities("story-1")).toHaveLength(3);
 		expect(running.store.listLoreEntries("story-1")).toHaveLength(2);
-		expect(running.store.listEventPool("story-1")).toHaveLength(1);
 		expect(running.store.listNpcAgendas("story-1")).toHaveLength(1);
 		const profileJobs = running.store.listBackgroundJobs({
 			storyId: "story-1",
@@ -275,7 +274,7 @@ describe("导入接口", () => {
 			existing: 2,
 			skipped: 0,
 		});
-		expect(again.imported.events).toEqual({ inserted: 0, updated: 1 });
+		expect(again.imported.events).toEqual({ inserted: 0, updated: 0 });
 		expect(running.store.listEntities("story-1")).toHaveLength(3);
 		expect(running.store.listLoreEntries("story-1")).toHaveLength(2);
 	});

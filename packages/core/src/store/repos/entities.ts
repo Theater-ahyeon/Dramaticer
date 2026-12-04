@@ -15,22 +15,9 @@ import {
 	assertUniqueVisualProfiles,
 	isVisualProfileSource,
 } from "../../domain/image-profiles.js";
-import type {
-	EntityCandidate,
-	NewEntityCandidateInput,
-} from "../../domain/ledger-records.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
-
-interface EntityCandidateRow {
-	readonly story_id: string;
-	readonly normalized_name: string;
-	readonly kind: string;
-	readonly hits: number;
-	readonly first_node_id: string;
-	readonly created_at: string;
-}
 
 interface CharacterVisualProfileRow {
 	readonly story_id: string;
@@ -111,22 +98,6 @@ function rowToCharacterVisualProfile(
 		source: row.source,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
-	};
-}
-
-function rowToEntityCandidate(row: EntityCandidateRow): EntityCandidate {
-	if (!isEntityKind(row.kind)) {
-		throw new Error(
-			`实体候选 ${row.normalized_name} 的类别不合法：${row.kind}`,
-		);
-	}
-	return {
-		storyId: row.story_id,
-		normalizedName: row.normalized_name,
-		kind: row.kind,
-		hits: row.hits,
-		firstNodeId: row.first_node_id,
-		createdAt: row.created_at,
 	};
 }
 
@@ -427,71 +398,5 @@ export class EntitiesRepo extends StoreRepo {
 			}
 			return saved;
 		});
-	}
-
-	/**
-	 * 记录一次未知实体名称的出现；同一故事、同一规范化名称与类别只累加
-	 * 命中次数，首个楼层保持第一次出现的位置。
-	 */
-	upsertEntityCandidate(input: NewEntityCandidateInput): EntityCandidate {
-		assertNonEmptyString(input.storyId, "实体候选的故事 id");
-		if (!this.storyExists(input.storyId)) {
-			throw new Error(`故事不存在：${input.storyId}`);
-		}
-		if (!isEntityKind(input.kind)) {
-			throw new Error(`实体候选的 kind 不合法：${String(input.kind)}`);
-		}
-		const node = this.deps.nodes.getNode(input.nodeId);
-		if (!node) {
-			throw new Error(`楼层节点不存在：${input.nodeId}`);
-		}
-		if (node.storyId !== input.storyId) {
-			throw new Error(
-				`实体候选的 storyId 与楼层所属故事不一致：${input.storyId}`,
-			);
-		}
-		const normalizedName = normalizeEntityName(input.name);
-		if (normalizedName.length === 0) {
-			throw new Error(`实体名称去掉标点与空白后为空：${input.name}`);
-		}
-		const createdAt = input.createdAt ?? new Date().toISOString();
-		assertNonEmptyString(createdAt, "实体候选的创建时间");
-		this.db
-			.prepare(
-				`INSERT INTO entity_candidates
-					(story_id, normalized_name, kind, hits, first_node_id, created_at)
-				VALUES (?, ?, ?, 1, ?, ?)
-				ON CONFLICT (story_id, normalized_name, kind)
-				DO UPDATE SET hits = hits + 1`,
-			)
-			.run(input.storyId, normalizedName, input.kind, input.nodeId, createdAt);
-		const row = this.db
-			.prepare(
-				`SELECT * FROM entity_candidates
-				WHERE story_id = ? AND normalized_name = ? AND kind = ?`,
-			)
-			.get(input.storyId, normalizedName, input.kind) as
-			| EntityCandidateRow
-			| undefined;
-		if (row === undefined) {
-			throw new Error(`实体候选写入后读取失败：${normalizedName}`);
-		}
-		return rowToEntityCandidate(row);
-	}
-
-	/** 列出故事里还没有建档的实体名称，按规范化名称与类别排序。 */
-	listEntityCandidates(storyId: string): EntityCandidate[] {
-		assertNonEmptyString(storyId, "实体候选的故事 id");
-		if (!this.storyExists(storyId)) {
-			throw new Error(`故事不存在：${storyId}`);
-		}
-		const rows = this.db
-			.prepare(
-				`SELECT * FROM entity_candidates
-				WHERE story_id = ?
-				ORDER BY normalized_name ASC, kind ASC`,
-			)
-			.all(storyId) as EntityCandidateRow[];
-		return rows.map(rowToEntityCandidate);
 	}
 }

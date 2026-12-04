@@ -425,9 +425,44 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			const triggers = readNodeTriggers(dbPath);
 			expect(triggers).toContain("nodes_immutable");
 			expect(triggers).toContain("nodes_no_delete");
+			expect(triggers).not.toContain("nodes_fts_insert");
+			expect(triggers).not.toContain("nodes_fts_delete");
 
 			const raw = new Database(dbPath);
 			try {
+				const allTables = (
+					raw
+						.prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+						.all() as { readonly name: string }[]
+				).map((row) => row.name);
+				for (const dropped of [
+					"node_text",
+					"world_wiki_revisions",
+					"entity_candidates",
+					"event_pool",
+					"story_director_bits",
+					"story_director_bit_judgments",
+				]) {
+					expect(allTables).not.toContain(dropped);
+				}
+				for (const tierB of [
+					"gap_pass_runs",
+					"ledger_change_cards",
+					"story_arcs",
+					"director_decisions",
+					"scene_analyses",
+					"context_templates",
+					"opening_packs",
+				]) {
+					expect(allTables).toContain(tierB);
+				}
+				const allTriggers = (
+					raw
+						.prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+						.all() as { readonly name: string }[]
+				).map((row) => row.name);
+				expect(allTriggers).toContain("memory_events_immutable");
+				expect(allTriggers).toContain("memory_events_no_delete");
 				expect(() =>
 					raw
 						.prepare("UPDATE nodes SET raw = '篡改' WHERE id = ?")

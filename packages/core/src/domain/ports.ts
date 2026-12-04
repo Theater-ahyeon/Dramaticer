@@ -29,11 +29,9 @@ import type {
 	NodeImageRecord,
 } from "./image-workflows.js";
 import type {
-	EntityCandidate,
 	LedgerChangeCard,
 	LedgerChangeCardStatus,
 	LedgerSettlement,
-	NewEntityCandidateInput,
 	NewLedgerSettlement,
 } from "./ledger-records.js";
 import type { LlmAssistantNative } from "./llm.js";
@@ -219,7 +217,6 @@ export interface StoriesUowPort {
 
 export interface EntitiesUowPort {
 	upsertEntity(input: NewEntityInput): Entity;
-	upsertEntityCandidate(input: NewEntityCandidateInput): EntityCandidate;
 }
 
 export interface LedgerUowPort {

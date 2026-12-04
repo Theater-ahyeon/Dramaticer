@@ -3,16 +3,14 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-04（`p1a-decouple/02`，达成 **`G1 = 0`** 与 **`G2 = 0`**）：
-  - **破除 L3 `plugins` 倒挂与 `tools -> chat`**：内置工具插件迁至 `tools/tool-plugins.ts`、后台任务插件迁至 `background/job-plugins.ts`、上下文槽位与内置扩展装配迁至 `chat/{slot-plugins,builtin-plugins}.ts`、默认块类型下沉 `blocks/default-types.ts`、`plugins/background-contracts.ts` 承接契约；草稿/手记/引号/JSON 解析/路线解析下沉至 L0 `domain/{draft,quote,json-output,director-plan-resolve}.ts`，消除 `tools -> chat` 与 `director/undo -> chat` 环。
-  - **破除 L2 跨层反向与 `-> background` 反引**：将跨域后台处理器（`gap-pass`、`scene-log-job/parse`、`scene-archive-job`、`plan-prepare/review`）抽离至 L3 `background/`，消除 `{blueprint,director,images,ledger,memory,opening} -> background` 及全部 L2 链条反向边。
-  - **全子域文件环清零**：拆解 `plugins`/`images`/`ledger`/`director`/`context`/`tools`/`canon`/`memory`/`background`/`blocks` 内部双向引用，17 个新文件均 `<= 501` 行且 14 个 `>1000L` 巨型文件零增长，类型逃逸 `69 -> 66`。
-  - **基线与门禁**：`scripts/gate-baseline.json` 锁定 `G1 = 0`（`cyclicSubEdges = 0`、`cyclicFileEdges = 0`、`orderEdges = 0`）、`G2 = 0`（`storeReverse = 0`）、`bus = 6`；`pnpm check`（`invariants`/`typecheck`/`lint`/321 单测文件）与 Web 体积预算全绿。
+- 2026-12-04（`p1a-decouple/03`，已完成并提交）：
+  - **Core 超大文件内聚拆分（G3）**：除豁免项 `store/repos/canon.ts`（2,486 行）外，全部非豁免 Core `>1,000` 行及临界文件均完成内聚拆分，拆分后单文件全部 `<= 599` 行，无 `FRAGMENT_RE` 命名；`store/migrations*.ts` 保持扁平于 `store/`，完整保留 `v1..v86` 与 `nodes_immutable`/`nodes_no_delete` 双 Trigger。
+  - **Tier A 废弃表与死方法清理（G6）**：在 `store/migrations-v2.ts` 新增 `v88` 迁移，安全删除 `world_wiki_revisions`、`node_text`（含 `nodes_fts_insert`/`nodes_fts_delete`）、`entity_candidates`、`event_pool`、`story_director_bits`、`story_director_bit_judgments` 共 6 张 Tier A 废弃表及对应死读写和零调用 `StoryStore` 方法，Tier B 过渡活跃表完好保留；删除已废弃的 `director/{bit-judgments,bits,pool}.ts`。
+  - **门禁与验证**：`G1 = 0`、`G2 = 0` 持续成立；`scripts/gate-baseline.json` 已同步；`node scripts/check-invariants.mjs` 与 `pnpm check` 全绿，并行验证波一致通过（`reviewer APPROVE` / `challenger CONFIRM` / `auditor CLEAN`）。
 
 ## 下一步
-1. `p1a-decouple/03`（`.scratch/p1a-decouple/issues/03-*.md`）：Core 超大文件内聚拆分（`repos/canon.ts` 豁免）与 Tier A 废弃数据库表清理（`v88`）。
-2. `p1a-decouple/04`（`.scratch/p1a-decouple/issues/04-*.md`）：5 点核心扩展总线收口（`G10 = 0`）、三档安全模型（I18）与 `server` 7 文件解耦 `@dramaticer/st-compat`。
-3. `p1a-decouple/05`（`.scratch/p1a-decouple/issues/05-*.md`）：迁移 `web/src/chat/` 至 `sandbox/` & `v4/`、删除平行 `helper-sandbox.ts` 与拆分 Web 巨型文件。
+1. `p1a-decouple/04`（`.scratch/p1a-decouple/issues/04-5point-bus-security-server-decouple.md`）：5 点核心扩展总线收口（`G10 = 0`）、三档安全模型（I18）与 `server` 7 文件解耦 `@dramaticer/st-compat`。
+2. `p1a-decouple/05`（`.scratch/p1a-decouple/issues/05-*.md`）：迁移 `web/src/chat/` 至 `sandbox/` & `v4/`、删除平行 `helper-sandbox.ts` 与拆分 Web 巨型文件。
 
 ## 眼下要注意
 - 根目录未跟踪的 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 严禁提交；每次 `git add` 显式列出文件路径或使用 `git add -u` 加显式新文件，切勿 `git add -A`。

@@ -1,91 +1,22 @@
 import { parseBlocks } from "../blocks/parser.js";
-import type { ParsedContent } from "../blocks/types.js";
-import type {
-	ContextSlotProviders,
-	ContextTrace,
-} from "../context/assembler.js";
-import type { ContextTemplate } from "../context/template.js";
-import type { DirectorPush } from "../director/lines.js";
-import type { HeadCasGuard } from "../domain/cas.js";
-import type {
-	CompiledCacheMeta,
-	TransportRewriter,
-} from "../domain/compiled-turn.js";
-import {
-	type TurnHookTraceEntry,
-	assertTurnHookBudgetMs,
-} from "../domain/extensions.js";
-import {
-	ILLUSTRATE_TOOL,
-	type IllustrateTurnOptions,
-	applyIllustrateCalls,
-	resolveIllustrateTool,
-} from "../images/tool.js";
-import type { JsonObject } from "../json.js";
-import { type LlmToolTransport, assertToolTransport } from "../llm/channels.js";
-import type { EmbeddingClient } from "../llm/embeddings.js";
-import type { RerankClient } from "../llm/rerank.js";
-import {
-	DEFAULT_TRUNCATION_TERMINATORS,
-	detectTruncations,
-} from "../llm/truncation.js";
-import type {
-	LlmReasoningLevel,
-	LlmStreamingClient,
-	LlmUsage,
-} from "../llm/types.js";
-import type { PlotNote } from "../memory/plot-note.js";
-import {
-	type RerollReason,
-	assertRerollReason,
-} from "../preferences/reroll.js";
-import type { TurnRunEventInput, TurnRunFinalStatus } from "../run-log.js";
-import {
-	type FeatureSwitchOverrides,
-	readStoryFeatureState,
-} from "../settings/features.js";
-import type { StoryStore } from "../store/story-store.js";
+import { assertTurnHookBudgetMs } from "../domain/extensions.js";
+import { applyIllustrateCalls } from "../images/tool.js";
+import { assertToolTransport } from "../llm/channels.js";
+import { detectTruncations } from "../llm/truncation.js";
+import { assertRerollReason } from "../preferences/reroll.js";
 import {
 	collectStructuredOutputFromText,
 	collectStructuredOutputFromToolCalls,
 } from "../structured/collect.js";
 import { STRUCTURED_OUTPUT_TOOLS } from "../structured/schema.js";
-import type {
-	StructuredOutputCollection,
-	StructuredOutputMode,
-} from "../structured/types.js";
-import type { StateDiff, TimelineNode } from "../timeline.js";
-import {
-	DEEP_TURN_TOOLS,
-	FAST_TURN_TOOLS,
-	NOTE_READ_TOOL_NAME,
-	NOTE_WRITE_TOOL_NAME,
-	RULE_CHECK_TOOL,
-	RULE_CHECK_TOOL_NAME,
-	formatWorkspaceGuide,
-} from "../tools/index.js";
-import type {
-	DeepToolDefinition,
-	ToolProgressEvent,
-} from "../tools/registry.js";
-import type { TurnTrace, TurnTraceRun } from "../trace.js";
+import { formatWorkspaceGuide } from "../tools/index.js";
+import type { TurnTrace } from "../trace.js";
 import { type DeepTurnResult, runDeepTurn } from "./deep-turn.js";
-import { TurnDraftController, type TurnDraftSnapshot } from "./draft.js";
 import {
 	type ModelTurnResult,
 	TurnAbortedError,
 	runModelTurns,
 } from "./executor.js";
-import { TurnGuidanceController, type TurnStartedInfo } from "./guidance.js";
-import {
-	type TurnMode,
-	assertDeepContextTokenLimit,
-	assertDeepMaxToolCalls,
-	assertDeepRecentToolSteps,
-	assertDeepTimeoutMs,
-	assertMaxReadRounds,
-} from "./mode.js";
-import { TurnNoteController } from "./notes.js";
 import {
 	PLAN_PREP_PHASES,
 	type PlanTurnTrace,
@@ -96,258 +27,52 @@ import {
 	readPreparedPlan,
 	runPlanPhases,
 } from "./plan-turn.js";
-import {
-	type ChatProfile,
-	DEFAULT_CHAT_PROFILE,
-	assertChatProfile,
-} from "./profile.js";
+import { DEFAULT_CHAT_PROFILE, assertChatProfile } from "./profile.js";
 import { detectContextLayout } from "./template.js";
 import {
 	appendAssistantNodeWithSwipe,
 	buildTurnCacheTrace,
 	clearQueuedContextReinjects,
 	describeTurnRunError,
-	emptyLlmUsage,
 	emptyStructuredCollection,
 	resolveTurnAssembledContext,
 	toTurnStateDiffs,
 	withProposedStateUpdates,
 } from "./turn-cache.js";
 import { compileChatTurn } from "./turn-compiler.js";
+import {
+	applyTemplateDeepTurn,
+	describeMissingCommit,
+	failDeepTurnRun,
+	finishRunWithTrace,
+	persistAbortedTurn,
+	resolveTurnBody,
+	resolveTurnMode,
+	resolveTurnTools,
+	setupDeepTurnControllers,
+} from "./turn-lifecycle.js";
+import {
+	type ChatTurnOptions,
+	type ChatTurnResult,
+	DeepTurnWithoutCommitError,
+	type GenerateAssistantTurnOptions,
+	type RegenerateAssistantTurnOptions,
+	TRUNCATION_OPTIONS,
+	WRITE_BLOCK_TAGS,
+} from "./turn-types.js";
 
-export interface ChatTurnOptions {
-	readonly store: StoryStore;
-	readonly client: LlmStreamingClient;
-	readonly storyId: string;
-	readonly userText: string;
-	readonly template: ContextTemplate;
-	readonly providers?: ContextSlotProviders;
-	/** 故事级显式原样终态序列化器（启用时强制标 cache-degraded，替代已废除的 request.rewrite）。 */
-	readonly transportRewriter?: TransportRewriter | null;
-	/** 可选尾预填充文本，按渠道 supportsPrefill 透传或回落。 */
-	readonly assistantPrefill?: string | null;
-	readonly supportsPrefill?: boolean;
-	readonly prefillFallback?: "omit" | "nudge";
-	/** 回合钩子的时间预算；不设置时使用默认值。 */
-	readonly hookBudgetMs?: number;
-	readonly budgetTokens: number;
-	readonly structuredOutput: StructuredOutputMode;
-	/** 工具调用传输；不设置时走原生函数调用。 */
-	readonly toolTransport?: LlmToolTransport | null;
-	/** 有 embedding 客户端时 memory_search 启用向量路。 */
-	readonly embedder?: EmbeddingClient | null;
-	/** memory_search 的融合后重排序客户端。 */
-	readonly reranker?: RerankClient | null;
-	/** 知情者视角；不设置时读取工具返回全知结果。 */
-	readonly viewpoint?: string | null;
-	/** 单轮模式；不设置时使用故事设置里的锁定值。 */
-	readonly turnMode?: TurnMode | null;
-	/** 对话档位；不设置时是 native。naive 不提供读写工具，也不写台账。 */
-	readonly profile?: ChatProfile;
-	/** 读取工具软上限；不设置时使用故事设置。 */
-	readonly maxReadRounds?: number | null;
-	/** 单轮推进档位；规划准备按它取对应的备稿。 */
-	readonly directorPush?: DirectorPush | null;
-	/** 本轮临时开关：只影响这一轮，叠在功能页的设置上（DESIGN §22）。 */
-	readonly featureOverrides?: FeatureSwitchOverrides | null;
-	/** 生图设置；工具可见性与频率检查都读这里。 */
-	readonly illustrate?: IllustrateTurnOptions | null;
-	readonly model?: string;
-	readonly maxTokens?: number;
-	readonly temperature?: number;
-	/** 采样种子；评测用它区分两次同配置生成。 */
-	readonly seed?: number;
-	readonly reasoning?: LlmReasoningLevel;
-	readonly signal?: AbortSignal;
-	readonly onTextDelta?: (
-		delta: string,
-		snapshot: readonly ParsedContent[],
-	) => void;
-	readonly onThinkingDelta?: (delta: string) => void;
-	/** 每次读取工具执行后回调，服务端用它转发 SSE 事件。 */
-	readonly onToolCall?: (call: {
-		readonly name: string;
-		readonly ok: boolean;
-	}) => void;
-	/** 工具执行前的进度阶段；同一阶段连续调用只回调一次。 */
-	readonly onToolProgress?: (event: ToolProgressEvent) => void;
-	/** 深回合草稿整份替换后的快照；服务端用它发 SSE。 */
-	readonly onDraftReplace?: (draft: TurnDraftSnapshot) => void;
-	/** 运行开始后、第一次模型请求前的启动信息；快回合没有运行句柄。 */
-	readonly onTurnStarted?: (started: TurnStartedInfo) => void;
-	readonly now?: () => number;
-}
-
-export interface GenerateAssistantTurnOptions
-	extends Omit<ChatTurnOptions, "userText"> {
-	readonly userNodeId: string;
-	/** 重新生成时被放弃的助手楼层；不设置时是普通生成，不写偏好记录。 */
-	readonly swipeFromNodeId?: string | null;
-	/**
-	 * 重 roll 的原因；只与被放弃楼层一起使用。原因进入偏好信号的载荷、
-	 * 写成一条长期有效的纠正，并作为本次重写的即时指示。
-	 */
-	readonly rerollReason?: RerollReason | null;
-	/** 可选头指针 CAS 护栏；在写助手楼层提交时原子校验。 */
-	readonly cas?: HeadCasGuard;
-}
-
-export interface RegenerateAssistantTurnOptions
-	extends Omit<GenerateAssistantTurnOptions, "userNodeId" | "swipeFromNodeId"> {
-	readonly assistantNodeId: string;
-}
-
-export interface ChatTurnResult {
-	readonly userNode: TimelineNode;
-	readonly node: TimelineNode;
-	readonly stateDiffs: readonly StateDiff[];
-	readonly plotNotes: readonly PlotNote[];
-	readonly structured: StructuredOutputCollection;
-	readonly blocks: readonly ParsedContent[];
-	readonly reasoning: string;
-	readonly trace: TurnTrace;
-}
-
-/** 正文里需要成对闭合的写入标签；续写与截断检测共用。 */
-const WRITE_BLOCK_TAGS = ["state_update", "plot_note"] as const;
-
-/**
- * 截断检测口径：未闭合的写入标签、没有以结束字符收尾的正文都算截断；
- * 以完整标签收尾的回复不算突然中断。
- */
-const TRUNCATION_OPTIONS = {
-	expectedTags: WRITE_BLOCK_TAGS,
-	terminators: `${DEFAULT_TRUNCATION_TERMINATORS}>`,
-	detectAbruptEnd: true,
-} as const;
-
-export interface ResolvedDeepTurnSettings {
-	readonly maxToolCalls: number;
-	readonly maxDurationMs: number;
-	readonly contextTokenLimit: number;
-	readonly recentToolSteps: number;
-	/** 模板放开的工具名；null 表示注册表里的全部工具。 */
-	readonly tools: readonly string[] | null;
-	/** 是否放开导演手记；模板缺省为 true。 */
-	readonly notesEnabled: boolean;
-}
-
-export interface ResolvedFastTurnMode {
-	readonly mode: "fast";
-	readonly maxReadRounds: number;
-	readonly deep: null;
-}
-
-export interface ResolvedDeepTurnMode {
-	readonly mode: "deep";
-	/** 快回合的软上限；深回合不使用它。 */
-	readonly maxReadRounds: number;
-	readonly deep: ResolvedDeepTurnSettings;
-}
-
-export type ResolvedTurnMode = ResolvedFastTurnMode | ResolvedDeepTurnMode;
-
-/**
- * 深回合在达到上限、超时或没有任何正文时结束，又没有提交草稿：
- * 运行记为失败，不写助手楼层，head 停在用户楼层。
- */
-export class DeepTurnWithoutCommitError extends Error {
-	readonly runId: string;
-	readonly reason: ModelTurnResult["stopReason"];
-
-	constructor(
-		message: string,
-		runId: string,
-		reason: ModelTurnResult["stopReason"],
-	) {
-		super(message);
-		this.name = "DeepTurnWithoutCommitError";
-		this.runId = runId;
-		this.reason = reason;
-	}
-}
-
-/**
- * 模式与读取工具软上限的唯一解析口：单轮参数优先于故事设置。
- * 深回合只解析防失控上限；没有按任何运行状况切换模式的路径。
- * 服务端在写楼层之前调用它，配置非法时请求不会留下用户楼层。
- */
-export function resolveTurnMode(
-	store: StoryStore,
-	storyId: string,
-	requestedMode: TurnMode | null | undefined,
-	requestedRounds: number | null | undefined,
-): ResolvedTurnMode {
-	const settings = store.getStorySettings(storyId);
-	const mode = requestedMode ?? settings.turnMode;
-	const maxReadRounds = requestedRounds ?? settings.maxReadRounds;
-	assertMaxReadRounds(maxReadRounds, "读取工具软上限");
-	if (mode === "fast") return { mode, maxReadRounds, deep: null };
-	assertDeepMaxToolCalls(
-		settings.deepMaxToolCalls,
-		"故事设置的 deepMaxToolCalls",
-	);
-	assertDeepTimeoutMs(settings.deepTimeoutMs, "故事设置的 deepTimeoutMs");
-	assertDeepContextTokenLimit(
-		settings.deepContextTokenLimit,
-		"故事设置的 deepContextTokenLimit",
-	);
-	assertDeepRecentToolSteps(
-		settings.deepRecentToolSteps,
-		"故事设置的 deepRecentToolSteps",
-	);
-	return {
-		mode,
-		maxReadRounds,
-		deep: {
-			maxToolCalls: settings.deepMaxToolCalls,
-			maxDurationMs: settings.deepTimeoutMs,
-			contextTokenLimit: settings.deepContextTokenLimit,
-			recentToolSteps: settings.deepRecentToolSteps,
-			tools: null,
-			notesEnabled: true,
-		},
-	};
-}
-
-/**
- * 模板里的深回合配置覆盖故事设置，故事设置覆盖默认值。
- * 快回合忽略 deepTurn，模板缺省的字段保持解析出的故事设置。
- */
-function applyTemplateDeepTurn(
-	template: ContextTemplate,
-	resolved: ResolvedTurnMode,
-): ResolvedTurnMode {
-	const config = template.deepTurn;
-	if (resolved.mode !== "deep" || config === undefined) return resolved;
-	return {
-		...resolved,
-		deep: {
-			...resolved.deep,
-			maxToolCalls: config.maxToolCalls ?? resolved.deep.maxToolCalls,
-			maxDurationMs: config.maxDurationMs ?? resolved.deep.maxDurationMs,
-			tools: config.tools ?? null,
-			notesEnabled: config.notesEnabled ?? true,
-		},
-	};
-}
-
-/**
- * 深回合只暴露模板放开的工具；手记关闭时两个手记工具一并排除，
- * 名单之外的工具调用由执行器按未知工具拒绝并记录。
- */
-function selectDeepTurnTools(
-	deep: ResolvedDeepTurnSettings,
-): readonly DeepToolDefinition[] {
-	const whitelist = deep.tools === null ? null : new Set(deep.tools);
-	return DEEP_TURN_TOOLS.tools.filter(
-		(tool) =>
-			(whitelist === null || whitelist.has(tool.name)) &&
-			(deep.notesEnabled ||
-				(tool.name !== NOTE_READ_TOOL_NAME &&
-					tool.name !== NOTE_WRITE_TOOL_NAME)),
-	);
-}
+export {
+	type ChatTurnOptions,
+	type ChatTurnResult,
+	DeepTurnWithoutCommitError,
+	type GenerateAssistantTurnOptions,
+	type RegenerateAssistantTurnOptions,
+	type ResolvedDeepTurnMode,
+	type ResolvedDeepTurnSettings,
+	type ResolvedFastTurnMode,
+	type ResolvedTurnMode,
+} from "./turn-types.js";
+export { resolveTurnMode } from "./turn-lifecycle.js";
 
 /**
  * 单轮生成：追加用户楼层，组装上下文，流式生成并解析块，
@@ -458,112 +183,25 @@ export async function generateAssistantTurn(
 	const functionCall =
 		writesLedger && options.structuredOutput === "function-call";
 	const transport = assertToolTransport(options.toolTransport ?? "native");
-	const illustrateTool = writesLedger
-		? resolveIllustrateTool(options.store, options.illustrate)
-		: null;
-	const featureValues = writesLedger
-		? readStoryFeatureState(
-				options.store,
-				options.storyId,
-				options.featureOverrides ?? undefined,
-			).values
-		: null;
-	const exposeReadTools =
-		resolved.mode === "deep"
-			? writesLedger
-			: (functionCall || transport === "text") && featureValues?.tools === true;
-	const declaredRuleCount =
-		featureValues?.rules === true
-			? options.store.listStoryRules(options.storyId).length
-			: 0;
-	const readTools = exposeReadTools
-		? (resolved.mode === "deep"
-				? selectDeepTurnTools(resolved.deep)
-				: FAST_TURN_TOOLS.tools
-			).filter(
-				(tool) => tool.name !== RULE_CHECK_TOOL_NAME || declaredRuleCount > 0,
-			)
-		: [];
-	const tools =
-		readTools.length === 0 && illustrateTool === null
-			? undefined
-			: [...readTools, ...(illustrateTool === null ? [] : [illustrateTool])];
-	const advertiseDisabled = tools !== undefined || transport === "text";
-	const disabledTools = [
-		...(illustrateTool === null && advertiseDisabled ? [ILLUSTRATE_TOOL] : []),
-		...(advertiseDisabled && !(exposeReadTools && declaredRuleCount > 0)
-			? [
-					{
-						...RULE_CHECK_TOOL,
-						disabledReason:
-							declaredRuleCount === 0 ? "卡没有声明规则" : "本回合没有开放工具",
-					},
-				]
-			: []),
-	];
-	// 运行表只记录深回合；快回合保持现有 Trace 语义，不写运行行。
-	const runId =
-		resolved.mode === "deep"
-			? options.store.startTurnRun({
-					storyId: options.storyId,
-					userNodeId: userNode.id,
-					mode: "deep",
-				}).runId
-			: null;
-	const onRunEvent =
-		runId === null
-			? undefined
-			: (event: TurnRunEventInput): void => {
-					options.store.appendTurnRunEvent({ runId, ...event });
-				};
-	const draft =
-		resolved.mode === "deep"
-			? new TurnDraftController({
-					onReplace: (snapshot) => {
-						onRunEvent?.({
-							kind: "draft.replace",
-							payload: {
-								version: snapshot.version,
-								textLength: snapshot.text.length,
-							},
-						});
-						options.onDraftReplace?.(snapshot);
-					},
-					onCommit: (snapshot, method) => {
-						onRunEvent?.({
-							kind: "draft.commit",
-							payload: {
-								version: snapshot.version,
-								textLength: snapshot.text.length,
-								method,
-							},
-						});
-					},
-				})
-			: null;
-	const notes =
-		resolved.mode === "deep" && resolved.deep.notesEnabled
-			? new TurnNoteController()
-			: null;
-	const guidance =
-		resolved.mode === "deep"
-			? new TurnGuidanceController(runId as string, (text) => {
-					onRunEvent?.({
-						kind: "steering",
-						payload: { textLength: text.length },
-					});
-				})
-			: null;
-	options.onTurnStarted?.({
-		runId,
-		handle:
-			guidance === null
-				? null
-				: {
-						runId: guidance.runId,
-						pushGuidance: (text) => guidance.push(text),
-					},
+	const { tools, disabledTools } = resolveTurnTools({
+		store: options.store,
+		storyId: options.storyId,
+		resolved,
+		writesLedger,
+		functionCall,
+		transport,
+		illustrate: options.illustrate,
+		featureOverrides: options.featureOverrides,
 	});
+	const { runId, onRunEvent, draft, notes, guidance } =
+		setupDeepTurnControllers({
+			store: options.store,
+			storyId: options.storyId,
+			userNodeId: userNode.id,
+			resolved,
+			onDraftReplace: options.onDraftReplace,
+			onTurnStarted: options.onTurnStarted,
+		});
 	// 规划写法：固定的准备阶段先理清材料，再交给主编译器统一纳入预算。
 	let planTrace: PlanTurnTrace | null = null;
 	let planPreparationText: string | null = null;
@@ -945,169 +583,4 @@ export async function regenerateAssistantTurn(
 		userNodeId: assistantNode.parentId,
 		swipeFromNodeId: assistantNode.id,
 	});
-}
-
-/** 运行结束却没有提交草稿时的原因。 */
-function describeMissingCommit(reason: ModelTurnResult["stopReason"]): string {
-	if (reason === "timeout") return "深回合超过时长上限，没有提交草稿";
-	if (reason === "max_tool_calls") {
-		return "深回合达到工具调用上限，没有提交草稿";
-	}
-	return "模型没有生成正文，运行没有提交草稿";
-}
-
-/**
- * 运行结束后的楼层正文：显式提交用草稿；正常结束但没有提交时，
- * 把最后一次输出当作草稿自动提交并记漂移；达到上限、超时或没有正文
- * 且没有提交时返回 null，调用方不写助手楼层。
- */
-function resolveTurnBody(input: {
-	readonly mode: TurnMode;
-	readonly draft: TurnDraftController | null;
-	readonly turn: ModelTurnResult;
-}): { readonly text: string | null; readonly drift: "missing_commit" | null } {
-	if (input.mode !== "deep") {
-		return { text: input.turn.result.text, drift: null };
-	}
-	const draft = input.draft;
-	if (draft === null) throw new Error("深回合缺少草稿控制器");
-	if (draft.committed) return { text: draft.text, drift: null };
-	if (input.turn.stopReason !== "completed") {
-		return { text: null, drift: null };
-	}
-	const body = input.turn.result.text;
-	if (body.trim().length > 0 && body !== draft.text) draft.replace(body);
-	if (draft.version > 0) {
-		draft.commit("auto");
-		return { text: draft.text, drift: "missing_commit" };
-	}
-	return { text: null, drift: null };
-}
-
-/** 中止时保存已经生成的部分正文；没有正文时不创建楼层。 */
-async function persistAbortedTurn(input: {
-	readonly options: GenerateAssistantTurnOptions;
-	readonly userNode: TimelineNode;
-	readonly contextTrace: ContextTrace;
-	readonly compiledCache: CompiledCacheMeta;
-	readonly hooks: readonly TurnHookTraceEntry[];
-	readonly startedAt: number;
-	readonly error: TurnAbortedError;
-	readonly now: () => number;
-	readonly mode: ResolvedTurnMode;
-	readonly profile: ChatProfile;
-	readonly transport: LlmToolTransport;
-}): Promise<ChatTurnResult> {
-	const { options, userNode, contextTrace, error } = input;
-	const completedAt = input.now();
-	return options.store.uow.run((ports) => {
-		const node = appendAssistantNodeWithSwipe(
-			{ ...options, store: ports },
-			userNode,
-			error.partialText,
-			input.profile === "native",
-		);
-		const durationMs = completedAt - input.startedAt;
-		const trace: TurnTrace = {
-			storyId: options.storyId,
-			nodeId: node.id,
-			parentNodeId: userNode.id,
-			templateId: options.template.id,
-			turnMode: input.mode.mode,
-			profile: input.profile,
-			rerollReason: options.rerollReason ?? null,
-			createdAt: node.createdAt,
-			context: contextTrace,
-			layout: detectContextLayout(options.template),
-			segmentOrder: contextTrace.entries.map((e) => e.segmentId),
-			llm: {
-				role: "writer",
-				model: options.model ?? "unknown",
-				channel: null,
-				stopReason: "aborted",
-				finishReason: null,
-				truncations: [],
-				usage: emptyLlmUsage(),
-				attempts: 0,
-				rounds: 0,
-				cached: false,
-			},
-			cache: buildTurnCacheTrace(
-				ports,
-				userNode,
-				emptyLlmUsage(),
-				input.compiledCache,
-			),
-			tools: {
-				transport: input.transport,
-				rounds: 0,
-				maxRounds: input.mode.maxReadRounds,
-				capped: false,
-				calls: [],
-				rejected: [],
-			},
-			structured: {
-				mode: options.structuredOutput,
-				acceptedStateUpdates: 0,
-				acceptedNotes: 0,
-				issues: [],
-			},
-			timing: { firstTokenMs: error.firstTokenMs, durationMs },
-			deep:
-				input.mode.deep === null
-					? null
-					: {
-							maxToolCalls: input.mode.deep.maxToolCalls,
-							maxDurationMs: input.mode.deep.maxDurationMs,
-							toolCallCount: error.toolCallCount,
-							durationMs,
-							stopReason: "aborted",
-							commit: "none",
-							drift: null,
-						},
-			run: null,
-			...(input.hooks.length === 0 ? {} : { hooks: input.hooks }),
-		};
-		ports.turns.saveTurnTrace(trace);
-		return {
-			userNode,
-			node,
-			stateDiffs: [],
-			plotNotes: [],
-			structured: emptyStructuredCollection(options.structuredOutput),
-			blocks: parseBlocks(error.partialText),
-			reasoning: error.partialReasoning,
-			trace,
-		};
-	});
-}
-
-/** 深回合出错或未提交时在事务外收尾运行状态并关闭指引句柄。 */
-function failDeepTurnRun(
-	store: StoryStore,
-	runId: string | null,
-	guidance: TurnGuidanceController | null,
-	status: TurnRunFinalStatus,
-	payload: JsonObject,
-): void {
-	if (runId === null) return;
-	store.appendTurnRunEvent({ runId, kind: "error", payload });
-	store.finishTurnRun({ runId, status });
-	guidance?.close();
-}
-
-/** 结束运行并把最终状态与事件条数写进 Trace；快回合没有运行行。 */
-function finishRunWithTrace(
-	store: Pick<StoryStore, "finishTurnRun" | "countTurnRunEvents">,
-	runId: string | null,
-	status: TurnRunFinalStatus,
-	nodeId: string,
-): TurnTraceRun | null {
-	if (runId === null) return null;
-	const run = store.finishTurnRun({ runId, status, nodeId });
-	return {
-		runId: run.runId,
-		status: run.status,
-		eventCount: store.countTurnRunEvents(run.runId),
-	};
 }

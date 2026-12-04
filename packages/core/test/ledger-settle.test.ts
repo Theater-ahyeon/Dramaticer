@@ -501,9 +501,6 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 		await drain(store, client);
 
 		expect(store.listEntities("s1")).toEqual([]);
-		expect(store.listEntityCandidates("s1")).toMatchObject([
-			{ kind: "character", hits: 1, firstNodeId: "a2" },
-		]);
 		expect(store.getStateDiffs("a2").map((diff) => diff.path)).toEqual([
 			["character", "新同学", "status"],
 		]);
@@ -544,7 +541,6 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 		expect(store.listEntities("s1")).toMatchObject([
 			{ kind: "character", name: "新同学", source: "settler" },
 		]);
-		expect(store.listEntityCandidates("s1")).toEqual([]);
 		expect(store.getStateSnapshot("a2").state).toEqual({
 			character: { 新同学: { location: "走廊", status: "警觉" } },
 		});
@@ -568,7 +564,6 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 		expect(store.listEntities("s1")).toMatchObject([
 			{ kind: "character", name: "转校生", source: "model" },
 		]);
-		expect(store.listEntityCandidates("s1")).toEqual([]);
 	});
 
 	it("人物、地点与物品的名称按别名表换成规范写法", async () => {
@@ -630,7 +625,6 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 			scene: { places: { 学院: { name: "时钟塔" } } },
 			item: { 徽章: { holder: "凛" } },
 		});
-		expect(store.listEntityCandidates("s1")).toEqual([]);
 	});
 
 	it("knowledge 按知情者与 factId 去重，不同知情者各记一条", async () => {

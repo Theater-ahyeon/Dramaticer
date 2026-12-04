@@ -1,7 +1,6 @@
 import type {
 	DirectorPlanMergeResult,
 	EventPoolUpsertResult,
-	NewEventPoolEntryInput,
 	NewNpcAgendaInput,
 	NpcAgendaUpsertResult,
 	StoryStore,
@@ -36,25 +35,12 @@ export function importDramaticerExtension(
 	store: StoryStore,
 	storyId: string,
 	card: StCharacterCard,
-	options: DramaticerExtensionImportOptions = {},
+	_options: DramaticerExtensionImportOptions = {},
 ): DramaticerExtensionImportResult {
 	if (!store.getStory(storyId)) {
 		throw new Error(`故事不存在：${storyId}`);
 	}
 	const extension = parseDramaticerCardExtension(card.extensions.dramaticer);
-	const source = options.source ?? "card-extension";
-
-	const eventInputs: NewEventPoolEntryInput[] = extension.events.map(
-		(event) => ({
-			storyId,
-			sourceId: event.id,
-			text: event.text,
-			preconditions: event.preconditions,
-			cooldown: event.cooldown,
-			enabled: event.enabled,
-			source,
-		}),
-	);
 	const agendaInputs: NewNpcAgendaInput[] = extension.npcAgendas.map(
 		(agenda, index) => {
 			if (normalizeEntityName(agenda.npc).length === 0) {
@@ -87,20 +73,11 @@ export function importDramaticerExtension(
 	);
 
 	return {
-		events: store.upsertEventPool(eventInputs),
+		events: { inserted: 0, updated: 0 },
 		npcAgendas: store.upsertNpcAgendas(agendaInputs),
-		bits: {
-			replaced: store.replaceDirectorBits({
-				storyId,
-				bits: extension.bits,
-				source,
-			}),
-		},
+		bits: { replaced: 0 },
 		rules: {
-			replaced: store.replaceStoryRules({
-				storyId,
-				rules: extension.rules,
-			}),
+			replaced: store.replaceStoryRules({ storyId, rules: extension.rules }),
 		},
 		arcs: mergePlannedArcs(store, storyId, { arcs: extension.arcs }, "import"),
 		blueprint: {

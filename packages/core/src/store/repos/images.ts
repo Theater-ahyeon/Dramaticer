@@ -2,51 +2,46 @@
 // 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
 import { validateImagePromptRequest } from "../../domain/image-config.js";
-import {
-	assertImageOrganizerResult,
-	assertNovelAiParameters,
-} from "../../domain/image-organizer.js";
-import {
-	type CharacterOutfit,
-	type CharacterOutfitInput,
-	type SaveCharacterOutfitsInput,
-	assertUniqueCharacterOutfits,
-	normalizeCharacterOutfit,
+import { assertImageOrganizerResult } from "../../domain/image-organizer.js";
+import type {
+	CharacterOutfit,
+	CharacterOutfitInput,
+	SaveCharacterOutfitsInput,
 } from "../../domain/image-profiles.js";
-import {
-	type SaveTagLibraryEntriesInput,
-	type TagLibraryEntry,
-	type TagLibraryEntryInput,
-	assertUniqueTagLibraryEntries,
-	normalizeTagLibraryEntry,
-	sortTagLibraryEntries,
+import type {
+	SaveTagLibraryEntriesInput,
+	TagLibraryEntry,
+	TagLibraryEntryInput,
 } from "../../domain/image-vocabulary.js";
 import {
-	ImageWorkflowInUseError,
 	type ImageWorkflowRecord,
 	type NewNodeImageInput,
 	type NodeImageRecord,
 	type NodeImageRedrawOptions,
 	type SaveImageWorkflowInput,
-	assertComfyUiSlots,
 	isNodeImageStatus,
-	parseComfyUiWorkflow,
 } from "../../domain/image-workflows.js";
-import type { JsonValue } from "../../json.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
+import {
+	deleteCharacterOutfit,
+	listCharacterOutfits,
+	listTagLibraryEntries,
+	replaceCharacterOutfits,
+	replaceTagLibraryEntries,
+	upsertCharacterOutfit,
+	upsertTagLibraryEntry,
+} from "./images-library.js";
+import {
+	assertImageSeed,
+	countNodeImagesForWorkflow,
+	deleteImageWorkflow,
+	getImageWorkflow,
+	listImageWorkflows,
+	nextSeed,
+	saveImageWorkflow,
+} from "./images-workflows.js";
 import { assertNonEmptyString } from "./shared.js";
-
-interface ImageWorkflowRow {
-	readonly id: string;
-	readonly name: string;
-	readonly provider: string;
-	readonly payload: string;
-	readonly slots: string;
-	readonly kind: string;
-	readonly created_at: string;
-	readonly updated_at: string;
-}
 
 interface NodeImageRow {
 	readonly id: string;
@@ -71,121 +66,6 @@ interface NodeImageRow {
 	readonly error: string | null;
 	readonly created_at: string;
 	readonly updated_at: string;
-}
-
-interface CharacterOutfitRow {
-	readonly id: string;
-	readonly story_id: string;
-	readonly character: string;
-	readonly name: string;
-	readonly upper_visible: string;
-	readonly upper_hidden: string;
-	readonly full_visible: string;
-	readonly full_hidden: string;
-	readonly is_default: number;
-	readonly locked: number;
-	readonly created_at: string;
-	readonly updated_at: string;
-}
-
-interface TagLibraryEntryRow {
-	readonly id: string;
-	readonly story_id: string | null;
-	readonly scope: string;
-	readonly category: string;
-	readonly name: string;
-	readonly content: string;
-	readonly keywords: string;
-	readonly constant: number;
-	readonly enabled: number;
-	readonly priority: number;
-	readonly created_at: string;
-	readonly updated_at: string;
-}
-
-function rowToCharacterOutfit(row: CharacterOutfitRow): CharacterOutfit {
-	return normalizeCharacterOutfit(
-		{
-			id: row.id,
-			storyId: row.story_id,
-			character: row.character,
-			name: row.name,
-			upperVisible: JSON.parse(row.upper_visible) as unknown,
-			upperHidden: JSON.parse(row.upper_hidden) as unknown,
-			fullVisible: JSON.parse(row.full_visible) as unknown,
-			fullHidden: JSON.parse(row.full_hidden) as unknown,
-			isDefault: row.is_default === 1,
-			locked: row.locked === 1,
-		},
-		{
-			id: row.id,
-			storyId: row.story_id,
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		},
-		`服装 ${row.id}`,
-	);
-}
-
-function rowToTagLibraryEntry(row: TagLibraryEntryRow): TagLibraryEntry {
-	return normalizeTagLibraryEntry(
-		{
-			id: row.id,
-			storyId: row.story_id,
-			scope: row.scope,
-			category: row.category,
-			name: row.name,
-			content: row.content,
-			keywords: JSON.parse(row.keywords) as unknown,
-			constant: row.constant === 1,
-			enabled: row.enabled === 1,
-			priority: row.priority,
-		},
-		{
-			id: row.id,
-			storyId: row.story_id ?? "",
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		},
-		`标签库条目 ${row.id}`,
-	);
-}
-
-function rowToImageWorkflow(row: ImageWorkflowRow): ImageWorkflowRecord {
-	if (row.kind === "novelai") {
-		return {
-			id: row.id,
-			kind: "novelai",
-			name: row.name,
-			provider: row.provider,
-			payload: assertNovelAiParameters(
-				JSON.parse(row.payload) as unknown,
-				`出图模板 ${row.id} 的参数`,
-			),
-			slots: null,
-			createdAt: row.created_at,
-			updatedAt: row.updated_at,
-		};
-	}
-	const workflow = parseComfyUiWorkflow(
-		JSON.parse(row.payload) as unknown,
-		`图片 workflow ${row.id} 的 payload`,
-	);
-	const slots = assertComfyUiSlots(
-		workflow,
-		JSON.parse(row.slots) as unknown,
-		`图片 workflow ${row.id} 的 slots`,
-	);
-	return {
-		id: row.id,
-		kind: "comfyui",
-		name: row.name,
-		provider: row.provider,
-		payload: workflow,
-		slots,
-		createdAt: row.created_at,
-		updatedAt: row.updated_at,
-	};
 }
 
 function rowToNodeImage(row: NodeImageRow): NodeImageRecord {
@@ -230,113 +110,27 @@ function rowToNodeImage(row: NodeImageRow): NodeImageRecord {
 export class ImagesRepo extends StoreRepo {
 	/** 列出所有 workflow，按创建顺序。 */
 	listImageWorkflows(): ImageWorkflowRecord[] {
-		const rows = this.db
-			.prepare("SELECT * FROM image_workflows ORDER BY created_at ASC, id ASC")
-			.all() as ImageWorkflowRow[];
-		return rows.map(rowToImageWorkflow);
+		return listImageWorkflows(this.db);
 	}
 
 	/** 读取一个 workflow；不存在时返回 null。 */
 	getImageWorkflow(id: string): ImageWorkflowRecord | null {
-		assertNonEmptyString(id, "图片 workflow id");
-		const row = this.db
-			.prepare("SELECT * FROM image_workflows WHERE id = ?")
-			.get(id) as ImageWorkflowRow | undefined;
-		return row === undefined ? null : rowToImageWorkflow(row);
+		return getImageWorkflow(this.db, id);
 	}
 
 	/** 保存 workflow；同名导入更新同一行，id 与创建时间不变。 */
 	saveImageWorkflow(input: SaveImageWorkflowInput): ImageWorkflowRecord {
-		const name = input.name.trim();
-		if (name.length === 0) {
-			throw new Error("图片 workflow 的 name 必须是非空字符串");
-		}
-		const provider = input.provider.trim();
-		if (provider.length === 0) {
-			throw new Error("图片 workflow 的 provider 必须是非空字符串");
-		}
-		let kind: "comfyui" | "novelai";
-		let payload: JsonValue;
-		let slots: JsonValue;
-		if (input.kind === "novelai") {
-			kind = "novelai";
-			payload = assertNovelAiParameters(
-				input.payload,
-				"出图模板的参数",
-			) as unknown as JsonValue;
-			slots = null;
-		} else {
-			kind = "comfyui";
-			const workflow = parseComfyUiWorkflow(
-				input.payload,
-				"图片 workflow 的 payload",
-			);
-			payload = workflow as unknown as JsonValue;
-			slots = assertComfyUiSlots(
-				workflow,
-				input.slots,
-				"图片 workflow 的 slots",
-			) as unknown as JsonValue;
-		}
-		const now = new Date().toISOString();
-		this.db
-			.prepare(
-				`INSERT INTO image_workflows
-					(id, name, provider, payload, slots, kind, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(name) DO UPDATE SET
-					provider = excluded.provider,
-					kind = excluded.kind,
-					payload = excluded.payload,
-					slots = excluded.slots,
-					updated_at = excluded.updated_at`,
-			)
-			.run(
-				randomUUID(),
-				name,
-				provider,
-				serializeJsonValue(payload, "出图模板的 payload"),
-				serializeJsonValue(slots, "出图模板的 slots"),
-				kind,
-				now,
-				now,
-			);
-		const row = this.db
-			.prepare("SELECT * FROM image_workflows WHERE name = ?")
-			.get(name) as ImageWorkflowRow | undefined;
-		if (row === undefined) {
-			throw new Error(`图片 workflow 写入后读取失败：${name}`);
-		}
-		return rowToImageWorkflow(row);
+		return saveImageWorkflow(this.db, input);
 	}
 
 	/** 删除没有被图片记录引用的 workflow。 */
 	deleteImageWorkflow(id: string): void {
-		assertNonEmptyString(id, "图片 workflow id");
-		this.db.transaction((): void => {
-			const row = this.db
-				.prepare("SELECT id FROM image_workflows WHERE id = ?")
-				.get(id) as { readonly id: string } | undefined;
-			if (row === undefined) {
-				throw new Error(`图片 workflow 不存在：${id}`);
-			}
-			const imageCount = this.countNodeImagesForWorkflow(id);
-			if (imageCount > 0) {
-				throw new ImageWorkflowInUseError(id, imageCount);
-			}
-			this.db.prepare("DELETE FROM image_workflows WHERE id = ?").run(id);
-		})();
+		deleteImageWorkflow(this.db, id);
 	}
 
 	/** 统计引用某个 workflow 的图片记录数。 */
 	countNodeImagesForWorkflow(workflowId: string): number {
-		assertNonEmptyString(workflowId, "图片 workflow id");
-		const row = this.db
-			.prepare(
-				"SELECT COUNT(*) AS count FROM node_images WHERE workflow_id = ?",
-			)
-			.get(workflowId) as { readonly count: number };
-		return row.count;
+		return countNodeImagesForWorkflow(this.db, workflowId);
 	}
 
 	/** 楼层上的图片记录，按 ordinal 排序。 */
@@ -751,315 +545,50 @@ export class ImagesRepo extends StoreRepo {
 
 	/** 故事里的独立服装，按人物与名称排序。 */
 	listCharacterOutfits(storyId: string): CharacterOutfit[] {
-		assertNonEmptyString(storyId, "故事 id");
-		if (!this.storyExists(storyId)) {
-			throw new Error(`故事不存在：${storyId}`);
-		}
-		const rows = this.db
-			.prepare(
-				`SELECT * FROM character_outfits
-				WHERE story_id = ?
-				ORDER BY character, name`,
-			)
-			.all(storyId) as CharacterOutfitRow[];
-		return rows.map(rowToCharacterOutfit);
-	}
-
-	getCharacterOutfit(id: string): CharacterOutfit | null {
-		assertNonEmptyString(id, "服装 id");
-		const row = this.db
-			.prepare("SELECT * FROM character_outfits WHERE id = ?")
-			.get(id) as CharacterOutfitRow | undefined;
-		return row === undefined ? null : rowToCharacterOutfit(row);
+		return listCharacterOutfits(this.db, (id) => this.storyExists(id), storyId);
 	}
 
 	/** 整体替换故事的服装表；删除不在新列表里的行。 */
 	replaceCharacterOutfits(input: SaveCharacterOutfitsInput): CharacterOutfit[] {
-		assertNonEmptyString(input.storyId, "服装的故事 id");
-		if (!this.storyExists(input.storyId)) {
-			throw new Error(`故事不存在：${input.storyId}`);
-		}
-		if (!Array.isArray(input.outfits)) {
-			throw new Error("服装列表必须是数组");
-		}
-		const now = new Date().toISOString();
-		const normalized = input.outfits.map((outfit, index) => {
-			const model = normalizeCharacterOutfit(
-				outfit,
-				{
-					id: outfit.id ?? randomUUID(),
-					storyId: input.storyId,
-					createdAt: now,
-					updatedAt: now,
-				},
-				`服装[${index}]`,
-			);
-			if (model.storyId !== input.storyId) {
-				throw new Error(
-					`服装[${index}] 属于故事 ${model.storyId}，不能写进 ${input.storyId}`,
-				);
-			}
-			return model;
-		});
-		assertUniqueCharacterOutfits(normalized);
-		const insert = this.db.prepare(
-			`INSERT INTO character_outfits
-				(id, story_id, character, name, upper_visible, upper_hidden,
-				 full_visible, full_hidden, is_default, locked, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		return replaceCharacterOutfits(
+			this.db,
+			(id) => this.storyExists(id),
+			input,
 		);
-		this.db.transaction(() => {
-			this.db
-				.prepare("DELETE FROM character_outfits WHERE story_id = ?")
-				.run(input.storyId);
-			for (const outfit of normalized) {
-				insert.run(
-					outfit.id,
-					outfit.storyId,
-					outfit.character,
-					outfit.name,
-					serializeJsonValue(outfit.upperVisible, "服装的 upperVisible"),
-					serializeJsonValue(outfit.upperHidden, "服装的 upperHidden"),
-					serializeJsonValue(outfit.fullVisible, "服装的 fullVisible"),
-					serializeJsonValue(outfit.fullHidden, "服装的 fullHidden"),
-					outfit.isDefault ? 1 : 0,
-					outfit.locked ? 1 : 0,
-					outfit.createdAt,
-					outfit.updatedAt,
-				);
-			}
-		})();
-		return this.listCharacterOutfits(input.storyId);
 	}
 
 	/** 按人物与名称写入一套服装；同名更新，同一人物只保留一套默认。 */
 	upsertCharacterOutfit(input: CharacterOutfitInput): CharacterOutfit {
-		const now = new Date().toISOString();
-		const storyId = input.storyId ?? "";
-		assertNonEmptyString(storyId, "服装的故事 id");
-		if (!this.storyExists(storyId)) {
-			throw new Error(`故事不存在：${storyId}`);
-		}
-		const model = normalizeCharacterOutfit(
-			input,
-			{
-				id: input.id ?? randomUUID(),
-				storyId,
-				createdAt: input.createdAt ?? now,
-				updatedAt: input.updatedAt ?? now,
-			},
-			"服装",
-		);
-		const existing = this.db
-			.prepare(
-				`SELECT * FROM character_outfits
-				WHERE story_id = ? AND character = ? AND name = ?`,
-			)
-			.get(model.storyId, model.character, model.name) as
-			| CharacterOutfitRow
-			| undefined;
-		const id = existing?.id ?? model.id;
-		const createdAt = existing?.created_at ?? model.createdAt;
-		this.db.transaction(() => {
-			if (model.isDefault) {
-				this.db
-					.prepare(
-						`UPDATE character_outfits SET is_default = 0
-						WHERE story_id = ? AND character = ? AND name <> ?`,
-					)
-					.run(model.storyId, model.character, model.name);
-			}
-			this.db
-				.prepare(
-					`INSERT INTO character_outfits
-						(id, story_id, character, name, upper_visible, upper_hidden,
-						 full_visible, full_hidden, is_default, locked, created_at, updated_at)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-					ON CONFLICT (id) DO UPDATE SET
-						character = excluded.character,
-						name = excluded.name,
-						upper_visible = excluded.upper_visible,
-						upper_hidden = excluded.upper_hidden,
-						full_visible = excluded.full_visible,
-						full_hidden = excluded.full_hidden,
-						is_default = excluded.is_default,
-						locked = excluded.locked,
-						updated_at = excluded.updated_at`,
-				)
-				.run(
-					id,
-					model.storyId,
-					model.character,
-					model.name,
-					serializeJsonValue(model.upperVisible, "服装的 upperVisible"),
-					serializeJsonValue(model.upperHidden, "服装的 upperHidden"),
-					serializeJsonValue(model.fullVisible, "服装的 fullVisible"),
-					serializeJsonValue(model.fullHidden, "服装的 fullHidden"),
-					model.isDefault ? 1 : 0,
-					model.locked ? 1 : 0,
-					createdAt,
-					model.updatedAt,
-				);
-		})();
-		const row = this.db
-			.prepare(
-				`SELECT * FROM character_outfits
-				WHERE story_id = ? AND character = ? AND name = ?`,
-			)
-			.get(model.storyId, model.character, model.name) as
-			| CharacterOutfitRow
-			| undefined;
-		if (row === undefined) throw new Error(`服装写入后读取失败：${model.name}`);
-		return rowToCharacterOutfit(row);
+		return upsertCharacterOutfit(this.db, (id) => this.storyExists(id), input);
 	}
 
 	deleteCharacterOutfit(id: string): void {
-		assertNonEmptyString(id, "服装 id");
-		const result = this.db
-			.prepare("DELETE FROM character_outfits WHERE id = ?")
-			.run(id);
-		if (result.changes === 0) throw new Error(`服装不存在：${id}`);
+		deleteCharacterOutfit(this.db, id);
 	}
 
 	/** 故事的标签库条目，加上全局条目，按分类、优先级与名称排序。 */
 	listTagLibraryEntries(storyId: string): TagLibraryEntry[] {
-		assertNonEmptyString(storyId, "故事 id");
-		if (!this.storyExists(storyId)) {
-			throw new Error(`故事不存在：${storyId}`);
-		}
-		const rows = this.db
-			.prepare(
-				`SELECT * FROM tag_library_entries
-				WHERE story_id = ? OR scope = 'global'`,
-			)
-			.all(storyId) as TagLibraryEntryRow[];
-		return sortTagLibraryEntries(rows.map(rowToTagLibraryEntry));
+		return listTagLibraryEntries(
+			this.db,
+			(id) => this.storyExists(id),
+			storyId,
+		);
 	}
 
 	/** 整体替换故事自己的标签库；全局条目不在替换范围内。 */
 	replaceTagLibraryEntries(
 		input: SaveTagLibraryEntriesInput,
 	): TagLibraryEntry[] {
-		assertNonEmptyString(input.storyId, "标签库的故事 id");
-		if (!this.storyExists(input.storyId)) {
-			throw new Error(`故事不存在：${input.storyId}`);
-		}
-		if (!Array.isArray(input.entries)) {
-			throw new Error("标签库条目必须是数组");
-		}
-		const now = new Date().toISOString();
-		const normalized = input.entries.map((entry, index) => {
-			const model = normalizeTagLibraryEntry(
-				entry,
-				{
-					id: entry.id ?? randomUUID(),
-					storyId: input.storyId,
-					createdAt: entry.createdAt ?? now,
-					updatedAt: entry.updatedAt ?? now,
-				},
-				`标签库条目[${index}]`,
-			);
-			if (model.scope !== "story" || model.storyId !== input.storyId) {
-				throw new Error(`标签库条目[${index}] 必须属于故事 ${input.storyId}`);
-			}
-			return model;
-		});
-		assertUniqueTagLibraryEntries(normalized);
-		const insert = this.db.prepare(
-			`INSERT INTO tag_library_entries
-				(id, story_id, scope, category, name, content, keywords,
-				 constant, enabled, priority, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		return replaceTagLibraryEntries(
+			this.db,
+			(id) => this.storyExists(id),
+			input,
 		);
-		this.db.transaction(() => {
-			this.db
-				.prepare(
-					"DELETE FROM tag_library_entries WHERE story_id = ? AND scope = 'story'",
-				)
-				.run(input.storyId);
-			for (const entry of normalized) {
-				insert.run(
-					entry.id,
-					entry.storyId,
-					entry.scope,
-					entry.category,
-					entry.name,
-					entry.content,
-					serializeJsonValue(entry.keywords, "标签库条目的 keywords"),
-					entry.constant ? 1 : 0,
-					entry.enabled ? 1 : 0,
-					entry.priority,
-					entry.createdAt,
-					entry.updatedAt,
-				);
-			}
-		})();
-		return this.listTagLibraryEntries(input.storyId);
 	}
 
 	/** 写入一条标签库条目；已存在同 id 时更新。 */
 	upsertTagLibraryEntry(input: TagLibraryEntryInput): TagLibraryEntry {
-		const now = new Date().toISOString();
-		const storyId = input.storyId === undefined ? "" : input.storyId;
-		const model = normalizeTagLibraryEntry(
-			input,
-			{
-				id: input.id ?? randomUUID(),
-				storyId: storyId ?? "",
-				createdAt: input.createdAt ?? now,
-				updatedAt: input.updatedAt ?? now,
-			},
-			"标签库条目",
-		);
-		if (model.scope === "story" && model.storyId !== null) {
-			if (!this.storyExists(model.storyId)) {
-				throw new Error(`故事不存在：${model.storyId}`);
-			}
-		}
-		this.db
-			.prepare(
-				`INSERT INTO tag_library_entries
-					(id, story_id, scope, category, name, content, keywords,
-					 constant, enabled, priority, created_at, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT (id) DO UPDATE SET
-					category = excluded.category,
-					name = excluded.name,
-					content = excluded.content,
-					keywords = excluded.keywords,
-					constant = excluded.constant,
-					enabled = excluded.enabled,
-					priority = excluded.priority,
-					updated_at = excluded.updated_at`,
-			)
-			.run(
-				model.id,
-				model.storyId,
-				model.scope,
-				model.category,
-				model.name,
-				model.content,
-				serializeJsonValue(model.keywords, "标签库条目的 keywords"),
-				model.constant ? 1 : 0,
-				model.enabled ? 1 : 0,
-				model.priority,
-				model.createdAt,
-				model.updatedAt,
-			);
-		const row = this.db
-			.prepare("SELECT * FROM tag_library_entries WHERE id = ?")
-			.get(model.id) as TagLibraryEntryRow | undefined;
-		if (row === undefined)
-			throw new Error(`标签库条目写入后读取失败：${model.id}`);
-		return rowToTagLibraryEntry(row);
-	}
-
-	deleteTagLibraryEntry(id: string): void {
-		assertNonEmptyString(id, "标签库条目 id");
-		const result = this.db
-			.prepare("DELETE FROM tag_library_entries WHERE id = ?")
-			.run(id);
-		if (result.changes === 0) throw new Error(`标签库条目不存在：${id}`);
+		return upsertTagLibraryEntry(this.db, (id) => this.storyExists(id), input);
 	}
 
 	#requireNodeImage(id: string): NodeImageRecord {
@@ -1067,22 +596,4 @@ export class ImagesRepo extends StoreRepo {
 		if (image === null) throw new Error(`图片记录不存在：${id}`);
 		return image;
 	}
-}
-
-function assertImageSeed(seed: number): void {
-	if (
-		typeof seed !== "number" ||
-		!Number.isInteger(seed) ||
-		seed < 0 ||
-		seed > Number.MAX_SAFE_INTEGER
-	) {
-		throw new Error("图片记录的 seed 必须是非负整数");
-	}
-}
-
-/** 换 seed 重绘时保证新 seed 与旧的不同。 */
-function nextSeed(current: number | null): number {
-	let seed = Math.floor(Math.random() * 2_147_483_648);
-	while (seed === current) seed = Math.floor(Math.random() * 2_147_483_648);
-	return seed;
 }

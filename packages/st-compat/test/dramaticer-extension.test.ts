@@ -64,25 +64,13 @@ describe("extensions.dramaticer 导入", () => {
 
 		const result = importDramaticerExtension(store, "s1", card);
 		expect(result).toEqual({
-			events: { inserted: 2, updated: 0 },
+			events: { inserted: 0, updated: 0 },
 			npcAgendas: { inserted: 1, updated: 0 },
 			bits: { replaced: 0 },
 			rules: { replaced: 0 },
 			arcs: { inserted: 0, updated: 0, skipped: 0 },
 			blueprint: { entries: 0 },
 		});
-
-		const events = store.listEventPool("s1");
-		expect(events.map((event) => event.sourceId)).toEqual(["bridge", "wolves"]);
-		expect(events[0]).toMatchObject({
-			text: "山洪冲垮石桥",
-			cooldown: 4,
-			source: "card-extension",
-		});
-		expect(events[0]?.preconditions).toEqual(
-			extension.events[0]?.preconditions,
-		);
-		expect(events[1]?.preconditions).toBeNull();
 
 		const entity = store.findEntityByName("s1", "云裳");
 		const agendas = store.listNpcAgendas("s1");
@@ -96,7 +84,7 @@ describe("extensions.dramaticer 导入", () => {
 		});
 	});
 
-	it("剧情小品随卡导入并整批替换", () => {
+	it("剧情小品随卡校验解析但不写入已废弃小品表", () => {
 		const first = parseCharacterCardJson(
 			cardJson({
 				bits: [
@@ -110,51 +98,10 @@ describe("extensions.dramaticer 导入", () => {
 		);
 		importCharacterCardEntity(store, "s1", first);
 		const firstResult = importDramaticerExtension(store, "s1", first);
-		expect(firstResult.bits).toEqual({ replaced: 1 });
-		expect(store.listDirectorBits("s1")).toEqual([
-			{
-				id: "opening",
-				condition: { kind: "text", text: "玩家提到天气" },
-				instruction: "让山门外的雨更大",
-				priority: 0,
-				cooldown: 0,
-				after: null,
-				repeatable: true,
-				fallback: false,
-			},
-		]);
-
-		const second = parseCharacterCardJson(
-			cardJson({
-				bits: [
-					{
-						id: "quiet",
-						instruction: "留一段安静的空镜",
-						fallback: true,
-					},
-				],
-			}),
-		);
-		const secondResult = importDramaticerExtension(store, "s1", second);
-		expect(secondResult.bits).toEqual({ replaced: 1 });
-		expect(store.listDirectorBits("s1").map((bit) => bit.id)).toEqual([
-			"quiet",
-		]);
+		expect(firstResult.bits).toEqual({ replaced: 0 });
 	});
 
-	it("停用的事件保留在池里并标记为停用", () => {
-		const card = parseCharacterCardJson(
-			cardJson({ events: [{ id: "off", text: "隐藏事件", enabled: false }] }),
-		);
-		importCharacterCardEntity(store, "s1", card);
-		importDramaticerExtension(store, "s1", card);
-
-		const events = store.listEventPool("s1");
-		expect(events).toHaveLength(1);
-		expect(events[0]?.enabled).toBe(false);
-	});
-
-	it("重复导入不新增行，事件正文更新", () => {
+	it("重复导入不新增行，NPC 议程更新", () => {
 		const first = parseCharacterCardJson(cardJson(extension));
 		importCharacterCardEntity(store, "s1", first);
 		importDramaticerExtension(store, "s1", first);
@@ -169,7 +116,7 @@ describe("extensions.dramaticer 导入", () => {
 		const second = parseCharacterCardJson(cardJson(changed));
 		const result = importDramaticerExtension(store, "s1", second);
 		expect(result).toEqual({
-			events: { inserted: 0, updated: 2 },
+			events: { inserted: 0, updated: 0 },
 			npcAgendas: { inserted: 0, updated: 1 },
 			bits: { replaced: 0 },
 			rules: { replaced: 0 },
@@ -177,13 +124,6 @@ describe("extensions.dramaticer 导入", () => {
 			blueprint: { entries: 0 },
 		});
 
-		const events = store.listEventPool("s1");
-		expect(events).toHaveLength(2);
-		expect(events[0]).toMatchObject({
-			sourceId: "bridge",
-			text: "山洪冲垮石桥，道路中断",
-			cooldown: 6,
-		});
 		const agendas = store.listNpcAgendas("s1");
 		expect(agendas).toHaveLength(1);
 		expect(agendas[0]?.goal).toBe("守住山门");
@@ -200,7 +140,6 @@ describe("extensions.dramaticer 导入", () => {
 			arcs: { inserted: 0, updated: 0, skipped: 0 },
 			blueprint: { entries: 0 },
 		});
-		expect(store.listEventPool("s1")).toEqual([]);
 		expect(store.listNpcAgendas("s1")).toEqual([]);
 		expect(readDirectorPlan(store, "s1")).toEqual({ arcs: [] });
 	});
@@ -278,7 +217,7 @@ describe("extensions.dramaticer 弧线导入", () => {
 	it("弧线、序列与节拍以 import 来源写入导演计划", () => {
 		const { result } = importArcs(arcsExtension);
 		expect(result.arcs).toEqual({ inserted: 3, updated: 0, skipped: 0 });
-		expect(result.events).toEqual({ inserted: 1, updated: 0 });
+		expect(result.events).toEqual({ inserted: 0, updated: 0 });
 
 		expect(readDirectorPlan(store, "s1")).toEqual({
 			arcs: arcsExtension.arcs,

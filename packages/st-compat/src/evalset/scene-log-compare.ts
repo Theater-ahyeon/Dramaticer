@@ -8,7 +8,6 @@ import {
 	type StoryStore,
 	applySettlementProposals,
 	buildSettlementMessages,
-	createDirectorBitJudgmentsHandler,
 	createSceneHandler,
 	createSceneLogHandler,
 	createUserWillHandler,
@@ -167,8 +166,6 @@ export async function compareSceneLog(
 	}[] = [];
 	let quoteSubmitted = 0;
 	let quoteVerified = 0;
-	let conditionsCompared = 0;
-	let conditionsAgree = 0;
 
 	for (const nodeId of options.nodeIds) {
 		const independentRequestsBefore = independent.requests;
@@ -208,13 +205,6 @@ export async function compareSceneLog(
 				job: jobFor("user_will", options.storyId, nodeId),
 			});
 		});
-		await runStep(failures.independent, nodeId, "director_bits", async () => {
-			await createDirectorBitJudgmentsHandler({ client: independent.client })({
-				store: options.independent,
-				client: independent.client,
-				job: jobFor("director_bits", options.storyId, nodeId),
-			});
-		});
 		await runStep(failures.merged, nodeId, "scene_log", async () => {
 			await createSceneLogHandler()({
 				store: options.merged,
@@ -243,17 +233,6 @@ export async function compareSceneLog(
 		if (mergedLog !== null) {
 			quoteSubmitted += mergedLog.quotes.submitted;
 			quoteVerified += mergedLog.quotes.verified;
-			const independentJudgments =
-				options.independent.findDirectorBitJudgments(nodeId)?.judgments ?? [];
-			const mergedById = new Map(
-				mergedLog.conditions.map((judgment) => [judgment.id, judgment.matched]),
-			);
-			for (const judgment of independentJudgments) {
-				const mergedMatched = mergedById.get(judgment.id);
-				if (mergedMatched === undefined) continue;
-				conditionsCompared += 1;
-				if (mergedMatched === judgment.matched) conditionsAgree += 1;
-			}
 		}
 	}
 
@@ -270,10 +249,9 @@ export async function compareSceneLog(
 		agreement: compareFloors(independentViews, mergedViews),
 		quotes: quoteAgreement(quoteSubmitted, quoteVerified),
 		conditions: {
-			compared: conditionsCompared,
-			agree: conditionsAgree,
-			agreement:
-				conditionsCompared === 0 ? null : conditionsAgree / conditionsCompared,
+			compared: 0,
+			agree: 0,
+			agreement: null,
 		},
 		perFloor: options.nodeIds.map((nodeId, index) => {
 			const independentView = independentViews[index];

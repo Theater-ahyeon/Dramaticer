@@ -10,13 +10,16 @@ import type {
 	DeclarativePlugin,
 	DeclarativeRequirements,
 } from "../domain/declarative-plugins.js";
+import {
+	type DirectorBit,
+	parseDirectorBitDefinitions,
+} from "../domain/director-plan.js";
 import { normalizeEntityName } from "../entity.js";
 import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
 import {
 	type DramaticerRuleDeclaration,
 	parseDramaticerRuleDeclarations,
 } from "../ledger/rules.js";
-import { type DirectorBit, parseDirectorBitDefinitions } from "./bits.js";
 import {
 	type DramaticerEventDefinition,
 	parseDramaticerEventDefinitions,
