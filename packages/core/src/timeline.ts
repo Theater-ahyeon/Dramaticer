@@ -6,6 +6,7 @@ export interface Story {
 	readonly id: string;
 	readonly title: string;
 	readonly createdAt: string;
+	readonly archivedAt?: string | null;
 }
 
 export interface TimelineNode {

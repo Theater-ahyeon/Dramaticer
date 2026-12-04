@@ -17,6 +17,8 @@ export interface StoryView {
 	readonly headNodeId: string | null;
 	/** 单调递增的头指针乐观锁版本；写楼/切分支/swipe/编辑可携带校验。 */
 	readonly headRevision?: number;
+	/** 移出书架的时间；未归档时为 null 或省略。 */
+	readonly archivedAt?: string | null;
 }
 
 /** 后台任务最近一次失败；重试中的任务也会出现在这里。 */
@@ -117,6 +119,34 @@ export interface ImportStoryResult {
 	readonly cardName: string;
 	readonly settings: StorySettings;
 	readonly imported: ImportStoryCounts;
+}
+
+export interface ImportChatRequest {
+	/** 不填或为空时从导入内容或默认名称推导。 */
+	readonly title?: string;
+	/** 对话记录文本（JSONL 格式）。 */
+	readonly content: string;
+	/** 可选叠加的角色卡：补充设定、世界书与卡面，不覆盖对话楼层。 */
+	readonly card?: ImportCharacterCard;
+	/** 外部世界书 JSON 文本，按数组顺序导入。 */
+	readonly worlds?: readonly string[];
+}
+
+export interface ImportChatResult {
+	readonly story: StoryView;
+	readonly mainPathNodeIds: readonly string[];
+	readonly nodeCount: number;
+	readonly stateDiffCount: number;
+	readonly authorNoteImported: boolean;
+	readonly importedCard?: ImportStoryCounts;
+}
+
+export interface ExportChatResult {
+	readonly storyId: string;
+	readonly fileName: string;
+	readonly format: "jsonl";
+	readonly content: string;
+	readonly messageCount: number;
 }
 
 /** 路径上的一个楼层：原文加附属插图；图片不属于原文。 */

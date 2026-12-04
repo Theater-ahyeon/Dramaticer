@@ -66,7 +66,7 @@ test("连载的四块派生数据读同一份响应，导出不含私有路径",
 	await page.getByRole("button", { name: "故事菜单" }).click();
 	const [download] = await Promise.all([
 		page.waitForEvent("download"),
-		page.getByRole("menuitem", { name: "导出" }).click(),
+		page.getByRole("menuitem", { name: "导出正文" }).click(),
 	]);
 	expect(download.suggestedFilename()).toBe("连载视图.md");
 	const path = await download.path();

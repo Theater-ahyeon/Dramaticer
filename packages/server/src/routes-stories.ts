@@ -4,6 +4,9 @@ import {
 	type BackgroundJobRegistry,
 	type StateDiff,
 	type Story,
+	type StoryArchiveFilter,
+	StoryNotArchivedError,
+	StoryNotFoundError,
 	type StoryStore,
 	type TimelineNode,
 	createDefaultBackgroundJobRegistry,
@@ -23,6 +26,7 @@ import type {
 	CreateStoryRequest,
 	FulfillClueResult,
 	ImportCharacterCard,
+	ImportStoryCounts,
 	ImportStoryRequest,
 	ImportStoryResult,
 	NodeImage,
@@ -73,14 +77,30 @@ export async function handleStories(
 	res: ServerResponse,
 	method: string,
 	options: ApiRouteOptions,
+	url?: URL,
 ): Promise<void> {
 	requireMethod(method, ["GET", "POST"]);
 	if (method === "GET") {
+		const rawArchived = url?.searchParams.get("archived") ?? null;
+		let archived: StoryArchiveFilter = "active";
+		if (rawArchived !== null) {
+			if (
+				rawArchived !== "active" &&
+				rawArchived !== "archived" &&
+				rawArchived !== "all"
+			) {
+				throw fieldError(
+					"archived",
+					'archived 必须是 "active"、"archived" 或 "all"',
+				);
+			}
+			archived = rawArchived;
+		}
 		sendJson(
 			res,
 			200,
 			options.store
-				.listStories()
+				.listStories({ archived })
 				.map((story) => toStoryView(story, options.store)),
 		);
 		return;
@@ -136,7 +156,26 @@ export async function handleStory(
 	sendJson(res, 200, toStoryView(saved, options.store));
 }
 
-function parseCardAndWorlds(request: ImportStoryRequest): {
+export function handleRestoreStory(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+): void {
+	try {
+		const restored = options.store.restoreStory(storyId);
+		sendJson(res, 200, toStoryView(restored, options.store));
+	} catch (error) {
+		if (error instanceof StoryNotFoundError) {
+			throw new HttpError(404, "not_found", error.message);
+		}
+		if (error instanceof StoryNotArchivedError) {
+			throw new HttpError(409, "conflict", error.message);
+		}
+		throw error;
+	}
+}
+
+export function parseCardAndWorlds(request: ImportStoryRequest): {
 	readonly parsedCard: StCharacterCard;
 	readonly cardBytes: Uint8Array | null;
 	readonly parsedWorlds: ReturnType<typeof parseWorldInfoJson>[];
@@ -164,7 +203,7 @@ function parseCardAndWorlds(request: ImportStoryRequest): {
 	return { parsedCard, cardBytes, parsedWorlds };
 }
 
-async function applyImportInTransaction(
+export async function applyImportInTransaction(
 	options: ApiRouteOptions,
 	storyId: string,
 	request: ImportStoryRequest,
@@ -748,6 +787,20 @@ export function decodePngBase64(data: string): Uint8Array {
 	return new Uint8Array(Buffer.from(compact, "base64"));
 }
 
+export function toImportedCounts(
+	imported: ImportedCardContent,
+): ImportStoryCounts {
+	return {
+		entities: imported.entities,
+		lore: imported.lore,
+		events: imported.events,
+		npcAgendas: imported.npcAgendas,
+		bits: imported.bits,
+		rules: imported.rules,
+		dependencies: imported.dependencies,
+	};
+}
+
 export function toStoryView(story: Story, store: StoryStore): StoryView {
 	const headState = store.getHeadState(story.id);
 	return {
@@ -756,5 +809,6 @@ export function toStoryView(story: Story, store: StoryStore): StoryView {
 		createdAt: story.createdAt,
 		headNodeId: headState.headNodeId,
 		headRevision: headState.headRevision,
+		...(story.archivedAt !== undefined ? { archivedAt: story.archivedAt } : {}),
 	};
 }

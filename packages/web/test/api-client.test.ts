@@ -478,4 +478,30 @@ describe("ApiClient", () => {
 		expect(calls[4]?.url).toBe("/api/stories/s%201/context/reinject");
 		expect(calls[4]?.init.method).toBe("DELETE");
 	});
+
+	it("聊天记录导入导出与书架归档列表恢复拼装正确路径与参数", async () => {
+		const { client, calls } = clientFor(() => jsonResponse({}));
+		await client.listStories();
+		await client.listStories({ archived: "archived" });
+		await client.importChat({
+			title: "导入故事",
+			content: '{"character_name":"甲"}\n{"mes":"开场"}\n',
+		});
+		await client.exportChat("s 1");
+		await client.restoreStory("s 1");
+
+		expect(calls.map((call) => [call.init.method, call.url])).toEqual([
+			["GET", "/api/stories"],
+			["GET", "/api/stories?archived=archived"],
+			["POST", "/api/stories/from-chat"],
+			["GET", "/api/stories/s%201/export-chat"],
+			["POST", "/api/stories/s%201/restore"],
+		]);
+		const importCall = calls[2];
+		if (importCall === undefined) throw new Error("缺少导入请求");
+		expect(readBody(importCall.init)).toEqual({
+			title: "导入故事",
+			content: '{"character_name":"甲"}\n{"mes":"开场"}\n',
+		});
+	});
 });

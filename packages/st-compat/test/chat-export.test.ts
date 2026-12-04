@@ -1,9 +1,14 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { StoryStore } from "@dramaticer/core";
+import {
+	StoryStore,
+	readWritingEntries,
+	writeWritingEntries,
+} from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
+	ST_AUTHOR_NOTE_ENTRY_ID,
 	exportChatDocument,
 	exportChatFile,
 	exportChatJsonl,
@@ -112,7 +117,8 @@ describe("exportChatDocument", () => {
 		});
 		const exported = exportChatDocument(store, { storyId: "story-store" });
 		expect(exported.header.characterName).toBe("角色");
-		expect(exported.header.userName).toBe("User");
+		expect(exported.header.userName).toBe("用户");
+		expect(exported.header.chatMetadata).toEqual({ variables: { hp: 100 } });
 		expect(exported.messages.map((message) => message.text)).toEqual([
 			"开场",
 			"攻击",
@@ -216,5 +222,95 @@ describe("exportChatDocument", () => {
 		expect(() => exportChatDocument(store, { storyId: "empty" })).toThrow(
 			"故事还没有楼层",
 		);
+	});
+
+	it("不带源文档时无损往返 note_prompt、编辑后的作者注释、swipes 与 mvu 变量", async () => {
+		const store = openStore();
+		const imported = await importChatFileToStore(store, samplePath, {
+			storyId: "note-roundtrip",
+		});
+		expect(imported.authorNoteImported).toBe(true);
+
+		const unedited = exportChatDocument(store, { storyId: "note-roundtrip" });
+		expect(unedited.header.userName).toBe("测试用户");
+		expect(unedited.header.characterName).toBe("测试角色");
+		expect(unedited.header.chatMetadata).toEqual({
+			note_prompt: "备注",
+			variables: { hp: 1 },
+		});
+		expect(unedited.header.raw.header_extra).toBe("保留");
+		expect(unedited.messages[0]?.swipes.map((s) => s.text)).toEqual([
+			"第一条 swipe",
+			"第二条 swipe 的正文",
+		]);
+		expect(unedited.messages[0]?.swipeId).toBe(1);
+		expect(unedited.messages[0]?.variables).toEqual({
+			stat_data: { hp: 12 },
+		});
+
+		// 修改 st:author-note 后导出，chat_metadata 反映最新编辑。
+		const entries = readWritingEntries(store, "note-roundtrip");
+		writeWritingEntries(
+			store,
+			"note-roundtrip",
+			entries.map((item) =>
+				item.id === ST_AUTHOR_NOTE_ENTRY_ID
+					? {
+							...item,
+							content: "改写后的作者注释",
+							role: "user",
+							placement: "before-history",
+							depth: 0,
+						}
+					: item,
+			),
+		);
+		const edited = exportChatDocument(store, { storyId: "note-roundtrip" });
+		expect(edited.header.chatMetadata).toEqual({
+			note_prompt: "改写后的作者注释",
+			note_position: 2,
+			note_depth: 4,
+			note_role: 1,
+			variables: { hp: 1 },
+		});
+
+		// 禁用 st:author-note 后导出，note_prompt 清空。
+		writeWritingEntries(
+			store,
+			"note-roundtrip",
+			entries.map((item) =>
+				item.id === ST_AUTHOR_NOTE_ENTRY_ID
+					? { ...item, enabled: false }
+					: item,
+			),
+		);
+		const disabled = exportChatDocument(store, { storyId: "note-roundtrip" });
+		expect(disabled.header.chatMetadata).toMatchObject({
+			note_prompt: "",
+			variables: { hp: 1 },
+		});
+
+		// 删除 st:author-note 后导出，note_prompt 也清空。
+		writeWritingEntries(store, "note-roundtrip", []);
+		const deleted = exportChatDocument(store, { storyId: "note-roundtrip" });
+		expect(deleted.header.chatMetadata).toMatchObject({
+			note_prompt: "",
+			variables: { hp: 1 },
+		});
+	});
+
+	it("原生故事没有导入聊天头时导出回退默认用户名", () => {
+		const store = openStore();
+		store.createStory({ id: "native", title: "原生故事" });
+		store.appendNode({
+			storyId: "native",
+			parentId: null,
+			role: "assistant",
+			raw: "开场白。",
+		});
+		const exported = exportChatDocument(store, { storyId: "native" });
+		expect(exported.header.characterName).toBe("原生故事");
+		expect(exported.header.userName).toBe("User");
+		expect(exported.messages.map((m) => m.text)).toEqual(["开场白。"]);
 	});
 });

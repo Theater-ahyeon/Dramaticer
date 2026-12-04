@@ -122,6 +122,7 @@ export interface StoryStore
 			| "getStory"
 			| "updateStoryTitle"
 			| "archiveStory"
+			| "restoreStory"
 			| "listStories"
 			| "insertStoryMedia"
 			| "clearStoryMedia"
@@ -568,13 +569,9 @@ export class StoryStore {
 		const row = this.#db
 			.prepare("SELECT sql FROM sqlite_master WHERE name = 'chunk_vectors'")
 			.get() as { readonly sql: string } | undefined;
-		if (!row) {
-			throw new Error("数据库缺少 chunk_vectors 表");
-		}
+		if (!row) throw new Error("数据库缺少 chunk_vectors 表");
 		const match = /embedding\s+float\[(\d+)\]/i.exec(row.sql);
-		if (!match) {
-			throw new Error("无法从 chunk_vectors 表读取向量维度");
-		}
+		if (!match) throw new Error("无法从 chunk_vectors 表读取向量维度");
 		const actual = Number(match[1]);
 		if (actual !== this.#embeddingDimensions) {
 			throw new Error(
@@ -618,6 +615,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"getStory",
 		"updateStoryTitle",
 		"archiveStory",
+		"restoreStory",
 		"listStories",
 		"insertStoryMedia",
 		"clearStoryMedia",

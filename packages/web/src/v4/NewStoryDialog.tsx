@@ -8,7 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { Seg, errorText } from "./ui";
 
-type Mode = "card" | "blank" | "canon";
+type Mode = "card" | "blank" | "canon" | "chat";
 type Identity = "canon" | "custom";
 
 type CardFile = ImportStoryRequest["card"];
@@ -88,6 +88,11 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 	const [canonCard, setCanonCard] = useState<File | null>(null);
 	const [canonDragging, setCanonDragging] = useState(false);
 	const canonCardInput = useRef<HTMLInputElement>(null);
+	const [chatFile, setChatFile] = useState<File | null>(null);
+	const [chatDragging, setChatDragging] = useState(false);
+	const [chatCard, setChatCard] = useState<File | null>(null);
+	const chatInput = useRef<HTMLInputElement>(null);
+	const chatCardInput = useRef<HTMLInputElement>(null);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
@@ -194,6 +199,14 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 		if (first !== undefined) setCanonCard(first);
 	};
 
+	const onChatDrop = (event: DragEvent<HTMLButtonElement>) => {
+		event.preventDefault();
+		setChatDragging(false);
+		const files = [...event.dataTransfer.files];
+		const first = files.find((file) => /\.(jsonl|txt)$/i.test(file.name));
+		if (first !== undefined) setChatFile(first);
+	};
+
 	const submitCanon = async () => {
 		if (canonBookId === "") {
 			setError("先选一本已汇编的原著");
@@ -243,9 +256,26 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 			setError("先选一张角色卡");
 			return;
 		}
+		if (mode === "chat" && chatFile === null) {
+			setError("先选一份聊天记录");
+			return;
+		}
 		setBusy(true);
 		try {
 			const name = title.trim();
+			if (mode === "chat" && chatFile !== null) {
+				const content = await chatFile.text();
+				const parsedCard =
+					chatCard === null ? undefined : await readCard(chatCard);
+				const result = await api.importChat({
+					...(name.length > 0 ? { title: name } : {}),
+					content,
+					...(parsedCard === undefined ? {} : { card: parsedCard }),
+				});
+				onClose();
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
+				return;
+			}
 			if (mode === "card" && card !== null) {
 				const parsedCard = await readCard(card);
 				const parsedWorlds =
@@ -318,6 +348,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							{ v: "card", label: "导入角色卡" },
 							{ v: "blank", label: "空白开局" },
 							{ v: "canon", label: "从原著开局" },
+							{ v: "chat", label: "导入聊天记录" },
 						]}
 						onChange={setMode}
 					/>
@@ -553,6 +584,84 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							)}
 						</div>
 					) : null}
+					{mode === "chat" ? (
+						<>
+							<button
+								type="button"
+								className="dropzone"
+								data-dragging={chatDragging ? "" : undefined}
+								onClick={() => chatInput.current?.click()}
+								onDragOver={(event) => {
+									event.preventDefault();
+									setChatDragging(true);
+								}}
+								onDragLeave={() => setChatDragging(false)}
+								onDrop={onChatDrop}
+								disabled={busy}
+							>
+								{chatFile === null ? (
+									<>
+										<b>选择聊天记录</b>
+										<span>JSONL 文件（.jsonl），也可以拖到这里</span>
+									</>
+								) : (
+									<>
+										<b>{chatFile.name}</b>
+										<span>点击更换</span>
+									</>
+								)}
+							</button>
+							<input
+								ref={chatInput}
+								type="file"
+								accept=".jsonl,.txt,application/x-ndjson,application/json"
+								hidden
+								aria-label="聊天记录文件"
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file !== undefined) setChatFile(file);
+								}}
+							/>
+							<div className="world-pick">
+								<button
+									type="button"
+									className="btn sm"
+									onClick={() => chatCardInput.current?.click()}
+									disabled={busy}
+								>
+									叠加角色卡（可选）
+								</button>
+								<span className="muted">
+									{chatCard === null
+										? "同时导入卡内设定与世界书，保留聊天楼层"
+										: chatCard.name}
+								</span>
+								{chatCard !== null ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => setChatCard(null)}
+										disabled={busy}
+									>
+										移除
+									</button>
+								) : null}
+								<input
+									ref={chatCardInput}
+									type="file"
+									accept=".png,.json,image/png,application/json"
+									hidden
+									aria-label="聊天叠加角色卡文件"
+									onChange={(event) => {
+										const file = event.target.files?.[0];
+										event.target.value = "";
+										if (file !== undefined) setChatCard(file);
+									}}
+								/>
+							</div>
+						</>
+					) : null}
 					<label className="field">
 						<span>标题</span>
 						<input
@@ -560,11 +669,13 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							placeholder={
 								mode === "card"
 									? "留空则用卡的名字"
-									: mode === "canon"
-										? book === null
-											? "留空则用书名"
-											: `留空则用《${book.title}》`
-										: "空白故事"
+									: mode === "chat"
+										? "留空则用记录里的角色名"
+										: mode === "canon"
+											? book === null
+												? "留空则用书名"
+												: `留空则用《${book.title}》`
+											: "空白故事"
 							}
 							onChange={(event) => setTitle(event.target.value)}
 							disabled={busy}
@@ -586,7 +697,8 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							disabled={
 								busy ||
 								(mode === "canon" && canonBooks === null) ||
-								(mode === "card" && card === null)
+								(mode === "card" && card === null) ||
+								(mode === "chat" && chatFile === null)
 							}
 						>
 							{busy ? "正在创建…" : "开始"}

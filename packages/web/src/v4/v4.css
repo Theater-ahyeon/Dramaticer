@@ -3185,11 +3185,63 @@ html[data-writing] .progress {
 	gap: 8px;
 }
 
+.new-story .seg {
+	flex-wrap: wrap;
+	max-width: 100%;
+}
 .lib-bar {
 	display: flex;
+	flex-wrap: wrap;
 	justify-content: flex-end;
 	gap: 8px;
 	margin-bottom: 12px;
+}
+.archived-shelf {
+	margin-bottom: 20px;
+	padding: 14px 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+	display: grid;
+	gap: 10px;
+}
+.archived-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 8px 12px;
+}
+.archived-head h2 {
+	font: 500 15px var(--f-ui);
+}
+.archived-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 8px;
+}
+.archived-item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--field);
+}
+.archived-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 6px 12px;
+	min-width: 0;
+}
+.archived-meta strong {
+	font-weight: 500;
+	overflow-wrap: anywhere;
 }
 .global-settings .wizard-title {
 	font: 500 14.5px var(--f-ui);

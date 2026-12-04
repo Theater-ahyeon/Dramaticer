@@ -46,6 +46,7 @@ import {
 import { isDialogueLine } from "./prose";
 import { useShellActions } from "./shell-actions";
 import { stage } from "./stage";
+import { exportStoryBookFile, exportStoryChatFile } from "./story-export";
 import { Cover, Seg, TLink, Tog, errorText, sp, useLoad, useToast } from "./ui";
 
 interface FloorNote {
@@ -823,22 +824,12 @@ export function Play() {
 		}
 	};
 
-	const exportBook = async () => {
+	const runExport = async (kind: "book" | "chat") => {
 		setHeadMenu(false);
 		try {
-			const book = await api.exportBook(storyId);
-			const url = URL.createObjectURL(
-				new Blob([book.markdown], { type: "text/markdown;charset=utf-8" }),
-			);
-			const link = document.createElement("a");
-			link.href = url;
-			link.download = book.fileName;
-			link.rel = "noopener";
-			document.body.appendChild(link);
-			link.click();
-			link.remove();
-			window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-			toast("已导出");
+			if (kind === "book") await exportStoryBookFile(storyId);
+			else await exportStoryChatFile(storyId);
+			toast(kind === "book" ? "已导出正文" : "已导出聊天记录");
 		} catch (error) {
 			toast(errorText(error));
 		}
@@ -1188,9 +1179,16 @@ export function Play() {
 										<button
 											type="button"
 											role="menuitem"
-											onClick={() => void exportBook()}
+											onClick={() => void runExport("book")}
 										>
-											导出
+											导出正文
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											onClick={() => void runExport("chat")}
+										>
+											导出聊天记录
 										</button>
 										<TLink
 											role="menuitem"

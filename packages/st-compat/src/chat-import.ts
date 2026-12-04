@@ -4,7 +4,10 @@ import {
 	type Story,
 	type StoryStore,
 	type TimelineRole,
+	type WritingEntry,
 	mvuLedgerPath,
+	readWritingEntries,
+	writeWritingEntries,
 } from "@dramaticer/core";
 import type {
 	StChatDocument,
@@ -14,8 +17,15 @@ import type {
 } from "./chat-jsonl.js";
 import { parseChatJsonlFile } from "./chat-jsonl.js";
 import { currentSwipeIndex, messageNodeId, swipeNodeId } from "./node-id.js";
+import { readStAuthorNote } from "./st-content/author-note.js";
 import type { SnapshotDiff } from "./state-diff.js";
 import { diffSnapshots, readSnapshot } from "./state-diff.js";
+
+/** `story_kv` 中由 `st-compat` 拥有的聊天头元数据键，绝不进入 `core`。 */
+export const ST_CHAT_HEADER_KV_KEY = "compat.st.chat_header";
+
+/** 导入聊天记录的 `note_prompt` 映射成通用写作条目时使用的固定 id。 */
+export const ST_AUTHOR_NOTE_ENTRY_ID = "st:author-note";
 
 export interface ImportChatOptions {
 	readonly storyId: string;
@@ -34,6 +44,7 @@ export interface ChatImportResult {
 	/** 写入的楼层节点总数，包含其他 swipe 形成的兄弟节点。 */
 	readonly nodeCount: number;
 	readonly stateDiffCount: number;
+	readonly authorNoteImported: boolean;
 	/**
 	 * 导入的原始记录，包含 store 不保存的头部元数据、未知字段、swipe_info 与原始
 	 * send_date；导出时传回去可以原样补回这些字段。
@@ -68,6 +79,7 @@ export async function importChatToStore(
 	const mainPathNodeIds: string[] = [];
 	let nodeCount = 0;
 	let stateDiffCount = 0;
+	let authorNoteImported = false;
 
 	const write = async (): Promise<ChatImportResult> => {
 		for await (const entry of entries) {
@@ -79,6 +91,37 @@ export async function importChatToStore(
 				story = store.createStory({
 					id: storyId,
 					title: options.title ?? entry.header.characterName ?? storyId,
+				});
+				const note = readStAuthorNote(entry.header.chatMetadata);
+				if (note !== null) {
+					const noteEntry: WritingEntry = {
+						id: ST_AUTHOR_NOTE_ENTRY_ID,
+						name: "作者注释",
+						content: note.text,
+						role: note.role,
+						placement:
+							note.placement === "in-chat"
+								? note.depth === 0
+									? "after-history"
+									: "in-history"
+								: "before-history",
+						depth: note.placement === "in-chat" ? note.depth : 0,
+						order: 0,
+						enabled: true,
+						scope: "turn",
+					};
+					const existing = readWritingEntries(store, storyId).filter(
+						(item) => item.id !== ST_AUTHOR_NOTE_ENTRY_ID,
+					);
+					writeWritingEntries(store, storyId, [noteEntry, ...existing]);
+					authorNoteImported = true;
+				}
+				store.setStoryValue(storyId, ST_CHAT_HEADER_KV_KEY, {
+					characterName: header.characterName,
+					userName: header.userName,
+					chatMetadata: header.chatMetadata,
+					raw: header.raw,
+					authorNoteImported,
 				});
 				continue;
 			}
@@ -164,6 +207,7 @@ export async function importChatToStore(
 			mainPathNodeIds,
 			nodeCount,
 			stateDiffCount,
+			authorNoteImported,
 			document: { header, messages: sourceMessages },
 		};
 	};

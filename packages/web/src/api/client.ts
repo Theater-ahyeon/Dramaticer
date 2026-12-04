@@ -41,6 +41,7 @@ import {
 	type DirectionEditRequest,
 	type DirectionEditResult,
 	type DirectionView,
+	type ExportChatResult,
 	type FulfillClueRequest,
 	type FulfillClueResult,
 	type ImageProvidersView,
@@ -59,6 +60,8 @@ import {
 	type ImportCanonBookResult,
 	type ImportCanonPackageRequest,
 	type ImportCanonPackageResult,
+	type ImportChatRequest,
+	type ImportChatResult,
 	type ImportStoryRequest,
 	type ImportStoryResult,
 	type NodeActionResult,
@@ -221,8 +224,17 @@ export class ApiClient {
 		await this.send("POST", "/api/login", { password });
 	}
 
-	async listStories(): Promise<readonly StoryView[]> {
-		return this.json<readonly StoryView[]>("GET", "/api/stories");
+	async listStories(options?: {
+		readonly archived?: "active" | "archived" | "all";
+	}): Promise<readonly StoryView[]> {
+		const query = new URLSearchParams();
+		if (options?.archived !== undefined) {
+			query.set("archived", options.archived);
+		}
+		return this.json<readonly StoryView[]>(
+			"GET",
+			`/api/stories${queryText(query)}`,
+		);
 	}
 
 	async createStory(request: CreateStoryRequest): Promise<StoryView> {
@@ -237,6 +249,25 @@ export class ApiClient {
 			"/api/stories/from-card",
 			request,
 		);
+	}
+
+	async importChat(request: ImportChatRequest): Promise<ImportChatResult> {
+		return this.json<ImportChatResult>(
+			"POST",
+			"/api/stories/from-chat",
+			request,
+		);
+	}
+
+	async exportChat(storyId: string): Promise<ExportChatResult> {
+		return this.json<ExportChatResult>(
+			"GET",
+			`${storyPath(storyId)}/export-chat`,
+		);
+	}
+
+	async restoreStory(storyId: string): Promise<StoryView> {
+		return this.json<StoryView>("POST", `${storyPath(storyId)}/restore`);
 	}
 
 	async getStory(storyId: string): Promise<StoryView> {

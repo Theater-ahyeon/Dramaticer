@@ -1,8 +1,14 @@
 import { fileURLToPath } from "node:url";
-import { StoryStore } from "@dramaticer/core";
+import {
+	StoryStore,
+	readWritingEntries,
+	writeWritingEntries,
+} from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import type { JsonObject } from "../src/index.js";
 import {
+	ST_AUTHOR_NOTE_ENTRY_ID,
+	ST_CHAT_HEADER_KV_KEY,
 	importChatFileToStore,
 	importChatToStore,
 	parseChatJsonl,
@@ -299,5 +305,139 @@ describe("importChatToStore", () => {
 		await expect(
 			importChatToStore(store, [], { storyId: "empty" }),
 		).rejects.toThrow("缺少头部");
+	});
+
+	it("解析 chat_metadata.note_prompt 为通用写作条目并保存头元数据", async () => {
+		const store = openStore();
+		const lines = [
+			JSON.stringify({
+				user_name: "旅人",
+				character_name: "守夜人",
+				chat_metadata: {
+					note_prompt: "保持雨夜压抑的节奏。",
+					note_position: 1,
+					note_depth: 3,
+					note_role: 1,
+					variables: { rain: true },
+				},
+				header_extra: "keep-me",
+			}),
+			JSON.stringify({ mes: "雨滴敲打窗棂。" }),
+		].join("\n");
+
+		const result = await importChatToStore(store, parseChatJsonl([lines]), {
+			storyId: "note-story",
+		});
+		expect(result.authorNoteImported).toBe(true);
+		expect(readWritingEntries(store, "note-story")).toEqual([
+			{
+				id: ST_AUTHOR_NOTE_ENTRY_ID,
+				name: "作者注释",
+				content: "保持雨夜压抑的节奏。",
+				role: "user",
+				placement: "in-history",
+				depth: 3,
+				order: 0,
+				enabled: true,
+				scope: "turn",
+			},
+		]);
+		expect(store.getStoryValue("note-story", ST_CHAT_HEADER_KV_KEY)).toEqual({
+			characterName: "守夜人",
+			userName: "旅人",
+			chatMetadata: {
+				note_prompt: "保持雨夜压抑的节奏。",
+				note_position: 1,
+				note_depth: 3,
+				note_role: 1,
+				variables: { rain: true },
+			},
+			raw: {
+				user_name: "旅人",
+				character_name: "守夜人",
+				chat_metadata: {
+					note_prompt: "保持雨夜压抑的节奏。",
+					note_position: 1,
+					note_depth: 3,
+					note_role: 1,
+					variables: { rain: true },
+				},
+				header_extra: "keep-me",
+			},
+			authorNoteImported: true,
+		});
+
+		// depth=0 对应 after-history，before-prompt 对应 before-history。
+		const beforeLines = [
+			JSON.stringify({
+				character_name: "甲",
+				chat_metadata: {
+					note_prompt: "前置注释",
+					note_position: 2,
+					note_role: 0,
+				},
+			}),
+			JSON.stringify({ mes: "开场" }),
+		].join("\n");
+		await importChatToStore(store, parseChatJsonl([beforeLines]), {
+			storyId: "note-before",
+		});
+		expect(readWritingEntries(store, "note-before")[0]).toMatchObject({
+			placement: "before-history",
+			depth: 0,
+			role: "system",
+		});
+
+		const afterLines = [
+			JSON.stringify({
+				character_name: "乙",
+				chat_metadata: {
+					note_prompt: "末尾注释",
+					note_position: 1,
+					note_depth: 0,
+					note_role: 2,
+				},
+			}),
+			JSON.stringify({ mes: "开场" }),
+		].join("\n");
+		await importChatToStore(store, parseChatJsonl([afterLines]), {
+			storyId: "note-after",
+		});
+		expect(readWritingEntries(store, "note-after")[0]).toMatchObject({
+			placement: "after-history",
+			depth: 0,
+			role: "assistant",
+		});
+	});
+
+	it("导入含 note_prompt 的聊天时保留已有无关写作条目", async () => {
+		const store = openStore();
+		const lines = [
+			JSON.stringify({
+				character_name: "守夜人",
+				chat_metadata: { note_prompt: "第一版注释" },
+			}),
+			JSON.stringify({ mes: "第一句" }),
+		].join("\n");
+		await importChatToStore(store, parseChatJsonl([lines]), {
+			storyId: "preserve-entries",
+		});
+		// 模拟外部先写了一条自定义条目，再触发含作者注释的条目更新。
+		const current = readWritingEntries(store, "preserve-entries");
+		writeWritingEntries(store, "preserve-entries", [
+			...current,
+			{
+				id: "custom-keep",
+				name: "保留条目",
+				content: "不要覆盖我",
+				role: "system",
+				placement: "after-history",
+				depth: 0,
+				order: 5,
+				enabled: true,
+				scope: "turn",
+			},
+		]);
+		expect(readWritingEntries(store, "preserve-entries")).toHaveLength(2);
 	});
 });

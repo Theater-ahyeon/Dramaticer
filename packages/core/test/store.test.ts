@@ -4,6 +4,8 @@ import Database from "better-sqlite3";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
 	LATEST_SCHEMA_VERSION,
+	StoryNotArchivedError,
+	StoryNotFoundError,
 	StoryStore,
 	type TimelineNode,
 } from "../src/index.js";
@@ -663,6 +665,58 @@ describe("全文检索", () => {
 		);
 		expect(() => store.searchNodeText("古老的山门", { limit: 2.5 })).toThrow(
 			/1 到 1000/,
+		);
+	});
+});
+
+describe("故事软归档列表与恢复", () => {
+	it("支持按 archived 筛选列表并恢复已移出的故事", () => {
+		const { store } = openTempStore();
+		const { assistant } = seedStory(store);
+		store.createStory({ id: "story-active", title: "仍在书架" });
+
+		expect(store.listStories().map((s) => s.id)).toEqual([
+			"story-1",
+			"story-active",
+		]);
+		expect(store.listStories({ archived: "archived" })).toEqual([]);
+
+		store.archiveStory("story-1");
+		expect(store.getStory("story-1")).toBeNull();
+		expect(store.listStories().map((s) => s.id)).toEqual(["story-active"]);
+		const archivedList = store.listStories({ archived: "archived" });
+		expect(archivedList).toHaveLength(1);
+		expect(archivedList[0]?.id).toBe("story-1");
+		expect(typeof archivedList[0]?.archivedAt).toBe("string");
+		expect(store.listStories({ archived: "all" }).map((s) => s.id)).toEqual([
+			"story-1",
+			"story-active",
+		]);
+
+		const restored = store.restoreStory("story-1");
+		expect(restored.id).toBe("story-1");
+		expect(restored.archivedAt).toBeNull();
+		expect(store.getStory("story-1")?.title).toBe("测试故事");
+		expect(store.listStories({ archived: "archived" })).toEqual([]);
+		expect(store.listStories().map((s) => s.id)).toEqual([
+			"story-1",
+			"story-active",
+		]);
+		expect(store.getNode(assistant.id)?.raw).toBe(
+			"银色的麒麟守着门后的 dragon 雕像。",
+		);
+	});
+
+	it("恢复不存在或未归档的故事抛出明确错误，非法筛选抛错", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "story-active", title: "仍在书架" });
+
+		expect(() => store.restoreStory("missing")).toThrow(StoryNotFoundError);
+		expect(() => store.restoreStory("story-active")).toThrow(
+			StoryNotArchivedError,
+		);
+		expect(() => store.listStories({ archived: "bad" as "active" })).toThrow(
+			/筛选条件不合法/,
 		);
 	});
 });

@@ -8,6 +8,8 @@ import {
 } from "@dramaticer/core";
 import type {
 	ApiErrorResponse,
+	ExportChatResult,
+	ImportChatResult,
 	ImportStoryResult,
 	StoryFeatureView,
 	StorySettings,
@@ -1187,5 +1189,207 @@ describe("书架楼层编号", () => {
 			await request(running.origin, "/api/stories")
 		).json()) as { id: string }[];
 		expect(list.some((item) => item.id === "story-del")).toBe(false);
+
+		const archivedList = (await (
+			await request(running.origin, "/api/stories?archived=archived")
+		).json()) as StoryView[];
+		expect(archivedList.map((item) => item.id)).toEqual(["story-del"]);
+		expect(typeof archivedList[0]?.archivedAt).toBe("string");
+
+		const allList = (await (
+			await request(running.origin, "/api/stories?archived=all")
+		).json()) as StoryView[];
+		expect(allList.map((item) => item.id)).toEqual(["story-del"]);
+
+		const badFilter = await request(
+			running.origin,
+			"/api/stories?archived=unknown",
+		);
+		expect(badFilter.status).toBe(400);
+
+		const restoredRes = await post(
+			running.origin,
+			"/api/stories/story-del/restore",
+			{},
+		);
+		expect(restoredRes.status).toBe(200);
+		const restored = (await restoredRes.json()) as StoryView;
+		expect(restored.id).toBe("story-del");
+		expect(restored.archivedAt).toBeNull();
+		expect(restored.headNodeId).not.toBeNull();
+
+		const activeAgain = (await (
+			await request(running.origin, "/api/stories")
+		).json()) as StoryView[];
+		expect(activeAgain.map((item) => item.id)).toEqual(["story-del"]);
+
+		const restoreActiveAgain = await post(
+			running.origin,
+			"/api/stories/story-del/restore",
+			{},
+		);
+		expect(restoreActiveAgain.status).toBe(409);
+
+		const restoreMissing = await post(
+			running.origin,
+			"/api/stories/missing/restore",
+			{},
+		);
+		expect(restoreMissing.status).toBe(404);
+	});
+});
+
+describe("聊天记录导入导出接口", () => {
+	it("POST /api/stories/from-chat 与 GET /api/stories/:id/export-chat 往返保留作者注释、swipe 与变量", async () => {
+		const { running } = await startTestServer();
+		const chatJsonl = [
+			JSON.stringify({
+				user_name: "旅人",
+				character_name: "云裳",
+				chat_metadata: {
+					note_prompt: "山雨欲来，描写克制。",
+					note_position: 1,
+					note_depth: 2,
+					note_role: 0,
+					variables: { rain: 1 },
+				},
+			}),
+			JSON.stringify({
+				name: "云裳",
+				is_user: false,
+				mes: "第二版开场",
+				swipes: ["第一版开场", "第二版开场"],
+				swipe_id: 1,
+				variables: [{ stat_data: { hp: 80 } }, { stat_data: { hp: 95 } }],
+			}),
+			JSON.stringify({
+				name: "旅人",
+				is_user: true,
+				mes: "推门而入",
+				variables: [{ stat_data: { hp: 95, door: "open" } }],
+			}),
+		].join("\n");
+
+		const importedRes = await post(running.origin, "/api/stories/from-chat", {
+			content: chatJsonl,
+		});
+		expect(importedRes.status).toBe(201);
+		const imported = (await importedRes.json()) as ImportChatResult;
+		expect(imported.story.title).toBe("云裳");
+		expect(imported.authorNoteImported).toBe(true);
+		expect(imported.nodeCount).toBe(3);
+
+		// 修改作者注释写作条目后导出。
+		const entriesRes = await put(
+			running.origin,
+			`/api/stories/${imported.story.id}/writing/entries`,
+			{
+				entries: [
+					{
+						id: "st:author-note",
+						name: "作者注释",
+						content: "改写后的作者注释",
+						role: "user",
+						placement: "before-history",
+						depth: 0,
+						order: 0,
+						enabled: true,
+						scope: "turn",
+					},
+				],
+			},
+		);
+		expect(entriesRes.status).toBe(200);
+
+		const exportedRes = await request(
+			running.origin,
+			`/api/stories/${imported.story.id}/export-chat`,
+		);
+		expect(exportedRes.status).toBe(200);
+		const exported = (await exportedRes.json()) as ExportChatResult;
+		expect(exported.format).toBe("jsonl");
+		expect(exported.fileName).toBe("云裳.jsonl");
+		expect(exported.messageCount).toBe(2);
+		const lines = exported.content.trim().split("\n");
+		expect(lines).toHaveLength(3);
+		const header = JSON.parse(lines[0] ?? "{}") as {
+			user_name: string;
+			character_name: string;
+			chat_metadata: Record<string, unknown>;
+		};
+		expect(header.user_name).toBe("旅人");
+		expect(header.character_name).toBe("云裳");
+		expect(header.chat_metadata).toMatchObject({
+			note_prompt: "改写后的作者注释",
+			note_position: 2,
+			note_role: 1,
+			variables: { rain: 1 },
+		});
+		const msg0 = JSON.parse(lines[1] ?? "{}") as {
+			swipes: string[];
+			swipe_id: number;
+			variables: unknown[];
+		};
+		expect(msg0.swipes).toEqual(["第一版开场", "第二版开场"]);
+		expect(msg0.swipe_id).toBe(1);
+		expect(msg0.variables).toEqual([
+			{ stat_data: { hp: 80 } },
+			{ stat_data: { hp: 95 } },
+		]);
+		const msg1 = JSON.parse(lines[2] ?? "{}") as { variables: unknown[] };
+		expect(msg1.variables).toEqual([{ stat_data: { hp: 95, door: "open" } }]);
+	});
+
+	it("POST /api/stories/from-chat 支持附带角色卡且不覆盖聊天楼层，畸形 JSONL 返回 400", async () => {
+		const { running } = await startTestServer();
+		const chatJsonl = [
+			JSON.stringify({ character_name: "云裳" }),
+			JSON.stringify({ mes: "这是聊天记录第一句。" }),
+		].join("\n");
+
+		const combined = await post(running.origin, "/api/stories/from-chat", {
+			title: "带卡聊天",
+			content: chatJsonl,
+			card: { format: "json", data: JSON.stringify(cardData) },
+		});
+		expect(combined.status).toBe(201);
+		const result = (await combined.json()) as ImportChatResult;
+		expect(result.story.title).toBe("带卡聊天");
+		expect(result.importedCard?.lore.inserted).toBe(1);
+		expect(
+			running.store.getPathToHead(result.story.id).map((n) => n.raw),
+		).toEqual(["这是聊天记录第一句。"]);
+
+		const badEmpty = await post(running.origin, "/api/stories/from-chat", {
+			content: "   ",
+		});
+		expect(badEmpty.status).toBe(400);
+
+		const badJson = await post(running.origin, "/api/stories/from-chat", {
+			content: "{bad-json\n",
+		});
+		expect(badJson.status).toBe(400);
+
+		const worldsOnly = await post(running.origin, "/api/stories/from-chat", {
+			content: chatJsonl,
+			worlds: [worldJson],
+		});
+		expect(worldsOnly.status).toBe(400);
+
+		const exportMissing = await request(
+			running.origin,
+			"/api/stories/missing/export-chat",
+		);
+		expect(exportMissing.status).toBe(404);
+
+		await post(running.origin, "/api/stories", {
+			id: "empty-story",
+			title: "空故事",
+		});
+		const exportEmpty = await request(
+			running.origin,
+			"/api/stories/empty-story/export-chat",
+		);
+		expect(exportEmpty.status).toBe(409);
 	});
 });

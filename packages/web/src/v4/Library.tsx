@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog } from "./NewStoryDialog";
-import { Cover, Num, TLink, sp, useLoad } from "./ui";
+import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
 
 interface Overview {
 	readonly storyId: string;
@@ -26,12 +26,53 @@ function ago(iso: string | null): string {
 export function Library() {
 	const stories = useLoad(() => api.listStories(), []);
 	const channels = useLoad(() => api.getChannels(), []);
+	const toast = useToast();
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
 	const [creating, setCreating] = useState(false);
+	const [showArchived, setShowArchived] = useState(false);
+	const [archivedStories, setArchivedStories] = useState<
+		readonly StoryView[] | null
+	>(null);
+	const [archivedLoading, setArchivedLoading] = useState(false);
+	const [archivedError, setArchivedError] = useState<string | null>(null);
+	const [restoringId, setRestoringId] = useState<string | null>(null);
 	const [overviews, setOverviews] = useState<ReadonlyMap<string, Overview>>(
 		new Map(),
 	);
+
+	const loadArchived = async () => {
+		setArchivedLoading(true);
+		setArchivedError(null);
+		try {
+			const list = await api.listStories({ archived: "archived" });
+			setArchivedStories(list);
+		} catch (value: unknown) {
+			setArchivedError(errorText(value));
+		} finally {
+			setArchivedLoading(false);
+		}
+	};
+
+	const toggleArchived = async () => {
+		const next = !showArchived;
+		setShowArchived(next);
+		if (next) await loadArchived();
+	};
+
+	const restoreStory = async (story: StoryView) => {
+		setRestoringId(story.id);
+		try {
+			await api.restoreStory(story.id);
+			toast(`已将《${story.title}》恢复到书架`);
+			stories.reload();
+			await loadArchived();
+		} catch (value: unknown) {
+			toast(errorText(value));
+		} finally {
+			setRestoringId(null);
+		}
+	};
 
 	useEffect(() => {
 		if (stories.data === null) return;
@@ -84,6 +125,14 @@ export function Library() {
 				</TLink>
 				<button
 					type="button"
+					className="btn ghost"
+					aria-expanded={showArchived}
+					onClick={() => void toggleArchived()}
+				>
+					{showArchived ? "收起已移出书架" : "已移出书架"}
+				</button>
+				<button
+					type="button"
 					className="btn gold"
 					onClick={() => setCreating(true)}
 				>
@@ -91,6 +140,47 @@ export function Library() {
 				</button>
 			</div>
 			{creating ? <NewStoryDialog onClose={() => setCreating(false)} /> : null}
+			{showArchived ? (
+				<section className="archived-shelf" aria-label="已移出书架">
+					<div className="archived-head">
+						<h2>已移出书架</h2>
+						<span className="muted">
+							移出的故事保留全部楼层与状态，随时可恢复。
+						</span>
+					</div>
+					{archivedError !== null ? (
+						<p className="v4err">{archivedError}</p>
+					) : archivedLoading && archivedStories === null ? (
+						<p className="muted">正在读取…</p>
+					) : archivedStories === null || archivedStories.length === 0 ? (
+						<p className="muted">没有移出书架的故事。</p>
+					) : (
+						<ul className="archived-list">
+							{archivedStories.map((story) => (
+								<li className="archived-item" key={story.id}>
+									<div className="archived-meta">
+										<strong>{story.title}</strong>
+										<span className="muted">
+											移出于{" "}
+											{story.archivedAt
+												? story.archivedAt.slice(0, 10)
+												: ago(story.createdAt)}
+										</span>
+									</div>
+									<button
+										type="button"
+										className="btn sm gold"
+										disabled={restoringId === story.id}
+										onClick={() => void restoreStory(story)}
+									>
+										{restoringId === story.id ? "恢复中…" : "恢复到书架"}
+									</button>
+								</li>
+							))}
+						</ul>
+					)}
+				</section>
+			) : null}
 			{needsModel ? (
 				<output className="setup-banner">
 					<span>还没有连接模型，连接后才能开始写。</span>

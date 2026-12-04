@@ -25,14 +25,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `st-compat` `importChatToStore` 完整解析并写入 `note_prompt`（转 `WritingEntry`）与 `"compat.st.chat_header"`，`exportChatDocument` 无损回写 `chat_metadata`（含 `note_prompt`）、swipes 与 `variables`（来自 `mvu.*`）
-- [ ] `packages/core/src/` 零 ST 术语/导入（I1/I15），且 `stories.ts`（1027 行）与 `story-store.ts`（1009 行）无净增长（G3）
-- [ ] `StoryStore` 落地 `listStories({ archived })` 与 `restoreStory(id)`；`routes-stories.ts` 与 `routes-chat-transfer.ts` 落地 `from-chat`、`export-chat`、`?archived=...` 与 `restore` 接口
-- [ ] `NewStoryDialog` 支持导入 `.jsonl` 聊天记录、`Play` 支持导出 `.jsonl`、`Library` 支持查看已移出故事并一键恢复到书架
-- [ ] 一级界面无 `"token"` 或 `"mvu.*"` / `"note_prompt"` 等英文内部键；Web 体积预算 `<= 200 KB` JS / `<= 40 KB` CSS 通过
-- [ ] 补齐往返单元测试（`note_prompt` + swipes + `variables -> mvu.*` + 归档恢复），`pnpm check` 与 `import-audit.spec.ts` 通过
+- [x] `st-compat` `importChatToStore` 完整解析并写入 `note_prompt`（转 `WritingEntry`）与 `"compat.st.chat_header"`，`exportChatDocument` 无损回写 `chat_metadata`（含 `note_prompt`）、swipes 与 `variables`（来自 `mvu.*`）
+- [x] `packages/core/src/` 零 ST 术语/导入（I1/I15），且 `stories.ts`（1027 行）与 `story-store.ts`（1009 行）无净增长（G3）
+- [x] `StoryStore` 落地 `listStories({ archived })` 与 `restoreStory(id)`；`routes-stories.ts` 与 `routes-chat-transfer.ts` 落地 `from-chat`、`export-chat`、`?archived=...` 与 `restore` 接口
+- [x] `NewStoryDialog` 支持导入 `.jsonl` 聊天记录、`Play` 支持导出 `.jsonl`、`Library` 支持查看已移出故事并一键恢复到书架
+- [x] 一级界面无 `"token"` 或 `"mvu.*"` / `"note_prompt"` 等英文内部键；Web 体积预算 `<= 200 KB` JS / `<= 40 KB` CSS 通过
+- [x] 补齐往返单元测试（`note_prompt` + swipes + `variables -> mvu.*` + 归档恢复），`pnpm check` 与 `import-audit.spec.ts` 通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -44,3 +44,4 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §3(I1/I15/G3/G7)、§4(`P0-b`)
 
 ## Comments
+- 完成：2026-12-04 接通 Web ST 聊天记录导入/导出（`note_prompt`、`swipes` 与 `variables -> mvu.*` 双向无损往返）与书架软归档恢复闭环，全部单测、`pnpm check`、体积预算与 `import-audit.spec.ts` 通过（注：`e2e/v4-story.spec.ts` 第 255 行与第 363 行的旧断言对齐已安排在 `06-g7-playwright-e2e.md` 统一验收中处理）。

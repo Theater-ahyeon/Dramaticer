@@ -47,6 +47,12 @@ export { LATEST_SCHEMA_VERSION } from "./store/migrations.js";
 export * from "./store/revisions.js";
 export * from "./store/settings.js";
 export * from "./store/story-media.js";
+export {
+	type ListStoriesOptions,
+	type StoryArchiveFilter,
+	StoryNotArchivedError,
+	StoryNotFoundError,
+} from "./store/repos/story-archive.js";
 export type {
 	AppendNodeInput,
 	CanonChapterSplitResult,

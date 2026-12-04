@@ -4,8 +4,14 @@ import {
 	type JsonValue,
 	type StoryStore,
 	type TimelineNode,
+	type WritingEntry,
 	isJsonObject,
+	readWritingEntries,
 } from "@dramaticer/core";
+import {
+	ST_AUTHOR_NOTE_ENTRY_ID,
+	ST_CHAT_HEADER_KV_KEY,
+} from "./chat-import.js";
 import {
 	type StChatDocument,
 	type StChatMessage,
@@ -13,6 +19,7 @@ import {
 	serializeChatJsonl,
 	writeChatJsonlFile,
 } from "./chat-jsonl.js";
+import { readStAuthorNote } from "./st-content/author-note.js";
 
 export interface ExportChatHeader {
 	readonly userName?: string;
@@ -50,22 +57,44 @@ export function exportChatDocument(
 	}
 	const settings = store.getStorySettings(options.storyId);
 	const source = options.source;
-	const headerRaw: JsonObject = { ...(source?.header.raw ?? {}) };
+	const storedHeader =
+		source === undefined ? readStoredChatHeader(store, options.storyId) : null;
+	const headerRaw: JsonObject = {
+		...(source?.header.raw ?? storedHeader?.raw ?? {}),
+	};
 	const characterName =
 		options.header?.characterName ??
 		source?.header.characterName ??
+		storedHeader?.characterName ??
 		settings.cardName ??
 		story.title;
 	const userName =
-		options.header?.userName ?? source?.header.userName ?? "User";
+		options.header?.userName ??
+		source?.header.userName ??
+		storedHeader?.userName ??
+		"User";
 	headerRaw.character_name = characterName;
 	headerRaw.user_name = userName;
-	if (
-		options.header?.chatMetadata !== undefined ||
-		Object.hasOwn(headerRaw, "chat_metadata")
-	) {
-		headerRaw.chat_metadata =
-			options.header?.chatMetadata ?? source?.header.chatMetadata ?? {};
+	if (options.header?.chatMetadata !== undefined) {
+		headerRaw.chat_metadata = options.header.chatMetadata;
+	} else {
+		const hasBaseChatMetadata =
+			Object.hasOwn(headerRaw, "chat_metadata") ||
+			(storedHeader !== null &&
+				storedHeader.chatMetadata !== undefined &&
+				storedHeader.chatMetadata !== null);
+		const baseChatMetadata = Object.hasOwn(headerRaw, "chat_metadata")
+			? headerRaw.chat_metadata
+			: storedHeader?.chatMetadata;
+		const nextChatMetadata = mergeAuthorNoteIntoMetadata(
+			store,
+			options.storyId,
+			hasBaseChatMetadata ? (baseChatMetadata ?? {}) : undefined,
+			storedHeader?.authorNoteImported === true,
+		);
+		if (nextChatMetadata !== undefined) {
+			headerRaw.chat_metadata = nextChatMetadata;
+		}
 	}
 
 	const siblingsByParent = groupByParent(store.listStoryNodes(options.storyId));
@@ -236,4 +265,99 @@ function sortSiblings(
 		.map((sibling, position) => ({ sibling, index: indexes[position] }))
 		.sort((left, right) => left.index - right.index)
 		.map((entry) => entry.sibling);
+}
+
+interface StoredChatHeader {
+	readonly characterName: string | null;
+	readonly userName: string | null;
+	readonly chatMetadata: JsonValue | undefined;
+	readonly raw: JsonObject | null;
+	readonly authorNoteImported: boolean;
+}
+
+function readStoredChatHeader(
+	store: StoryStore,
+	storyId: string,
+): StoredChatHeader | null {
+	const value = store.getStoryValue(storyId, ST_CHAT_HEADER_KV_KEY);
+	if (!isJsonObject(value)) return null;
+	return {
+		characterName:
+			typeof value.characterName === "string" ? value.characterName : null,
+		userName: typeof value.userName === "string" ? value.userName : null,
+		chatMetadata: value.chatMetadata,
+		raw: isJsonObject(value.raw) ? value.raw : null,
+		authorNoteImported: value.authorNoteImported === true,
+	};
+}
+
+function authorNoteMatchesBase(
+	base: JsonValue | undefined,
+	entry: WritingEntry,
+): boolean {
+	if (!entry.enabled || !isJsonObject(base)) return false;
+	let existing: ReturnType<typeof readStAuthorNote>;
+	try {
+		existing = readStAuthorNote(base);
+	} catch {
+		return false;
+	}
+	if (existing === null) return false;
+	const placementMatches =
+		entry.placement === "before-history"
+			? existing.placement !== "in-chat"
+			: existing.placement === "in-chat";
+	if (!placementMatches) return false;
+	const expectedDepth =
+		entry.placement === "after-history"
+			? 0
+			: entry.placement === "in-history"
+				? entry.depth
+				: existing.depth;
+	return (
+		existing.text === entry.content &&
+		existing.role === entry.role &&
+		existing.depth === expectedDepth
+	);
+}
+
+function mergeAuthorNoteIntoMetadata(
+	store: StoryStore,
+	storyId: string,
+	base: JsonValue | undefined,
+	authorNoteImported: boolean,
+): JsonValue | undefined {
+	const entry = readWritingEntries(store, storyId).find(
+		(item) => item.id === ST_AUTHOR_NOTE_ENTRY_ID,
+	);
+	if (entry === undefined) {
+		if (authorNoteImported && isJsonObject(base)) {
+			return { ...base, note_prompt: "" };
+		}
+		return base;
+	}
+	const baseObj: JsonObject = isJsonObject(base) ? base : {};
+	if (!entry.enabled) {
+		return { ...baseObj, note_prompt: "" };
+	}
+	if (authorNoteMatchesBase(base, entry)) {
+		return base;
+	}
+	const position = entry.placement === "before-history" ? 2 : 1;
+	const depth =
+		entry.placement === "after-history"
+			? 0
+			: entry.placement === "in-history"
+				? entry.depth
+				: typeof baseObj.note_depth === "number"
+					? baseObj.note_depth
+					: 4;
+	const role = entry.role === "user" ? 1 : entry.role === "assistant" ? 2 : 0;
+	return {
+		...baseObj,
+		note_prompt: entry.content,
+		note_position: position,
+		note_depth: depth,
+		note_role: role,
+	};
 }

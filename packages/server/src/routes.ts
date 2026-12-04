@@ -28,6 +28,10 @@ import {
 	handleChannels,
 	readAssistantChannelsSnapshot,
 } from "./routes-channels.js";
+import {
+	handleCreateFromChat,
+	handleExportChat,
+} from "./routes-chat-transfer.js";
 import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
 import { handleDirectionRoute } from "./routes-direction.js";
 import {
@@ -113,6 +117,7 @@ import {
 	handleJobs,
 	handleLore,
 	handlePath,
+	handleRestoreStory,
 	handleStories,
 	handleStory,
 	handleStoryClues,
@@ -216,11 +221,15 @@ export async function handleApiRequest(
 	}
 	if (first === "stories") {
 		if (second === undefined) {
-			await handleStories(req, res, method, options);
+			await handleStories(req, res, method, options, url);
 			return;
 		}
 		if (second === "from-card" && third === undefined) {
 			await handleCreateFromCard(req, res, method, options);
+			return;
+		}
+		if (second === "from-chat" && third === undefined) {
+			await handleCreateFromChat(req, res, method, options);
 			return;
 		}
 		const storyId = second;
@@ -271,6 +280,14 @@ export async function handleApiRequest(
 		}
 		if (parts.length === 3) {
 			switch (third) {
+				case "export-chat":
+					requireMethod(method, ["GET"]);
+					handleExportChat(res, options, storyId);
+					return;
+				case "restore":
+					requireMethod(method, ["POST"]);
+					handleRestoreStory(res, options, storyId);
+					return;
 				case "import":
 					await handleImport(req, res, method, options, storyId);
 					return;

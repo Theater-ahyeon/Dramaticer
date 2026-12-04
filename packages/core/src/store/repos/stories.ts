@@ -69,6 +69,12 @@ import {
 } from "../story-media.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString, readBooleanColumn } from "./shared.js";
+import {
+	type ListStoriesOptions,
+	archiveActiveStory,
+	listStoriesWithArchiveFilter,
+	restoreArchivedStory,
+} from "./story-archive.js";
 
 interface StoryRow {
 	readonly id: string;
@@ -393,23 +399,15 @@ export class StoriesRepo extends StoreRepo {
 	}
 
 	archiveStory(id: string): void {
-		if (!this.getStory(id)) {
-			throw new Error(`故事不存在：${id}`);
-		}
-		this.db
-			.prepare(
-				"UPDATE stories SET archived_at = ? WHERE id = ? AND archived_at IS NULL",
-			)
-			.run(new Date().toISOString(), id);
+		archiveActiveStory(this.db, id);
 	}
 
-	listStories(): Story[] {
-		const rows = this.db
-			.prepare(
-				"SELECT id, title, created_at FROM stories WHERE archived_at IS NULL ORDER BY rowid ASC",
-			)
-			.all() as StoryRow[];
-		return rows.map(rowToStory);
+	restoreStory(id: string): Story {
+		return restoreArchivedStory(this.db, id);
+	}
+
+	listStories(options?: ListStoriesOptions): Story[] {
+		return listStoriesWithArchiveFilter(this.db, options);
 	}
 
 	/**
