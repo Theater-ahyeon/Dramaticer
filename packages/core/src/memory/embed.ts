@@ -1,8 +1,9 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
+import type { StoryStore } from "../store/story-store.js";
 
 export interface EmbeddingsHandlerOptions {
 	readonly embedder: EmbeddingClient;
@@ -16,7 +17,7 @@ export const EMBEDDINGS_JOB_KIND = "embeddings";
  */
 export function createEmbeddingsHandler(
 	options: EmbeddingsHandlerOptions,
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	if (options.embedder === undefined) {
 		throw new Error("embedding 处理器需要一个 EmbeddingClient");
 	}

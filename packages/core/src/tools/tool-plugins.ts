@@ -1,22 +1,22 @@
-import { COMMIT_DRAFT_TOOL, DRAFT_WRITE_TOOL } from "../tools/draft-tools.js";
-import { NOTE_WRITE_TOOL } from "../tools/note-tools.js";
-import { DEEP_ONLY_READ_TOOLS, READ_TOOLS } from "../tools/read-tools.js";
-import {
-	type DeepToolDefinition,
-	type DeepToolRegistry,
-	type ToolPhase,
-	createDeepToolRegistry,
-} from "../tools/registry.js";
-import { RULE_CHECK_TOOL } from "../tools/rule-tools.js";
+import type {
+	DeepToolDefinition,
+	DeepToolRegistry,
+	ToolPhase,
+} from "../domain/tools.js";
+import { createDeepToolRegistry } from "../domain/tools.js";
+import type { PluginDefinition, PluginKernel } from "../plugins/contracts.js";
+import { createStaticKernel } from "../plugins/static-kernel.js";
+import { COMMIT_DRAFT_TOOL, DRAFT_WRITE_TOOL } from "./draft-tools.js";
+import { NOTE_WRITE_TOOL } from "./note-tools.js";
+import { DEEP_ONLY_READ_TOOLS, READ_TOOLS } from "./read-tools.js";
+import { RULE_CHECK_TOOL } from "./rule-tools.js";
 import {
 	FILE_PATCH_TOOL,
 	FILE_READ_TOOL,
 	FILE_SEARCH_TOOL,
 	FILE_WRITE_TOOL,
-} from "../tools/workspace-tools.js";
-import { LEDGER_WRITE_TOOL } from "../tools/write-tools.js";
-import type { PluginDefinition, PluginKernel } from "./contracts.js";
-import { createStaticKernel } from "./static-kernel.js";
+} from "./workspace-tools.js";
+import { LEDGER_WRITE_TOOL } from "./write-tools.js";
 
 /** 内置工具插件：每个插件向内核注册一个模型可调用的工具。 */
 export interface ToolPlugin extends PluginDefinition {

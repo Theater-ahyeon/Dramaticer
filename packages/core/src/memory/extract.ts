@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
 	BackgroundJob,
-	BackgroundJobHandler,
-} from "../background/types.js";
+	DomainBackgroundJobHandler,
+} from "../domain/background.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
@@ -181,7 +181,7 @@ function optionalString(value: unknown, label: string): string | null {
 /** 生成事件抽取的后台任务处理器。 */
 export function createEventExtractionHandler(
 	options: EventExtractionOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const baseWindowFloors = options.windowFloors ?? EVENT_WINDOW_FLOORS;
 	if (!Number.isInteger(baseWindowFloors) || baseWindowFloors < 1) {
 		throw new Error("事件抽取窗口必须是不小于 1 的整数");

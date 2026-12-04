@@ -1,4 +1,5 @@
 import type { JsonValue } from "../json.js";
+import type { LlmClient } from "./llm.js";
 
 /** 后台预算延后与限流记录在 `story_kv` 中的键名（供 Trace / 排障 / 检视器读取）。 */
 export const BACKGROUND_BUDGET_EVENTS_KV_KEY = "background.budget_events";
@@ -173,4 +174,168 @@ export function requireJobNodeId(job: BackgroundJob): string {
 		throw new Error(`后台任务 ${job.kind} 需要楼层，但它没有绑定楼层`);
 	}
 	return job.nodeId;
+}
+
+export interface DomainBackgroundJobContext<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> {
+	readonly store: TStore;
+	readonly client: TClient;
+	readonly job: BackgroundJob;
+	/** 调用方取消本轮执行时通知处理器；处理器要把它传给模型请求。 */
+	readonly signal?: AbortSignal;
+	/** 写回前检查该任务是否已因分支切换或版本推进而过期。 */
+	readonly isStale?: () => boolean;
+}
+
+export type DomainBackgroundJobHandler<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> = (
+	context: DomainBackgroundJobContext<TStore, TClient>,
+) => Promise<void> | void;
+
+/** 一种后台任务类型：处理器加上它的入队条件、档位与可选预算口径/优先级。 */
+export interface GenericBackgroundJobType<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> {
+	readonly handler: DomainBackgroundJobHandler<TStore, TClient>;
+	readonly enqueue: BackgroundJobEnqueueCondition;
+	readonly tier: BackgroundJobTier;
+	/** I11 预算口径；缺省按任务类型名自动归类（常规 2N 配额或三类显式豁免）。 */
+	readonly budgetCategory?: BackgroundBudgetCategory;
+	/** 预算紧张时的调度优先级（数值越大越优先）；缺省按内置优先级表。 */
+	readonly priority?: number;
+	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
+	readonly client?: TClient;
+	/**
+	 * 入队条件为 story 时，判断当前故事现在是否需要这个任务。
+	 * 只有返回 true 才补建任务；其余入队条件不允许提供它。
+	 */
+	readonly needsRun?: (store: TStore, storyId: string) => boolean;
+}
+
+/** 任务类型到任务定义的映射；drain 按这里的类型补齐任务。 */
+export type GenericBackgroundJobRegistry<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> = ReadonlyMap<string, GenericBackgroundJobType<TStore, TClient>>;
+
+/** 任务定义；入队条件缺省为 confirmed，档位缺省为 gap。 */
+export interface GenericBackgroundJobDefinition<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> {
+	readonly handler: DomainBackgroundJobHandler<TStore, TClient>;
+	readonly enqueue?: BackgroundJobEnqueueCondition;
+	readonly tier?: BackgroundJobTier;
+	readonly budgetCategory?: BackgroundBudgetCategory;
+	readonly priority?: number;
+	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
+	readonly client?: TClient;
+	/** 入队条件为 story 时必须提供；判断当前故事是否需要这个任务。 */
+	readonly needsRun?: (store: TStore, storyId: string) => boolean;
+}
+
+/** 处理器可以只写函数，也可以附带入队条件与档位。 */
+export type GenericBackgroundJobEntry<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+> =
+	| DomainBackgroundJobHandler<TStore, TClient>
+	| GenericBackgroundJobDefinition<TStore, TClient>;
+
+export function createGenericBackgroundJobRegistry<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+>(
+	handlers: Readonly<
+		Record<string, GenericBackgroundJobEntry<TStore, TClient>>
+	>,
+): GenericBackgroundJobRegistry<TStore, TClient> {
+	const registry = new Map<string, GenericBackgroundJobType<TStore, TClient>>();
+	for (const [kind, entry] of Object.entries(handlers)) {
+		if (kind.length === 0 || kind !== kind.trim()) {
+			throw new Error(`后台任务类型必须是去掉首尾空白后的非空字符串：${kind}`);
+		}
+		registry.set(kind, normaliseGenericEntry(kind, entry));
+	}
+	return registry;
+}
+
+function normaliseGenericEntry<
+	TStore = unknown,
+	TClient extends LlmClient = LlmClient,
+>(
+	kind: string,
+	entry: GenericBackgroundJobEntry<TStore, TClient>,
+): GenericBackgroundJobType<TStore, TClient> {
+	if (typeof entry === "function") {
+		return { handler: entry, enqueue: "confirmed", tier: "gap" };
+	}
+	if (entry === null || typeof entry !== "object") {
+		throw new Error(`后台任务类型 ${kind} 的定义必须是函数或对象`);
+	}
+	if (typeof entry.handler !== "function") {
+		throw new Error(`后台任务类型 ${kind} 的处理器必须是函数`);
+	}
+	const enqueue = entry.enqueue ?? "confirmed";
+	if (!isBackgroundJobEnqueueCondition(enqueue)) {
+		throw new Error(
+			`后台任务类型 ${kind} 的入队条件不合法：${String(enqueue)}`,
+		);
+	}
+	const resolvedTier = entry.tier ?? "gap";
+	if (!isBackgroundJobTier(resolvedTier)) {
+		throw new Error(`后台任务类型 ${kind} 的档位不合法：${String(entry.tier)}`);
+	}
+	const needsRun = entry.needsRun;
+	if (needsRun !== undefined) {
+		if (typeof needsRun !== "function") {
+			throw new Error(`后台任务类型 ${kind} 的 needsRun 必须是函数`);
+		}
+		if (enqueue !== "story") {
+			throw new Error(
+				`后台任务类型 ${kind} 只有在入队条件为 story 时才能提供 needsRun`,
+			);
+		}
+	}
+	if (enqueue === "story" && needsRun === undefined) {
+		throw new Error(
+			`后台任务类型 ${kind} 的入队条件是 story，必须提供 needsRun`,
+		);
+	}
+	if (
+		entry.budgetCategory !== undefined &&
+		!isBackgroundBudgetCategory(entry.budgetCategory)
+	) {
+		throw new Error(
+			`后台任务类型 ${kind} 的 budgetCategory 不合法：${String(entry.budgetCategory)}`,
+		);
+	}
+	if (
+		entry.priority !== undefined &&
+		(typeof entry.priority !== "number" || !Number.isFinite(entry.priority))
+	) {
+		throw new Error(`后台任务类型 ${kind} 的 priority 必须是有限数字`);
+	}
+	if (
+		entry.client !== undefined &&
+		(entry.client === null || typeof entry.client.complete !== "function")
+	) {
+		throw new Error(`后台任务类型 ${kind} 的 client 必须实现 complete`);
+	}
+	return {
+		handler: entry.handler,
+		enqueue,
+		tier: resolvedTier,
+		...(entry.budgetCategory === undefined
+			? {}
+			: { budgetCategory: entry.budgetCategory }),
+		...(entry.priority === undefined ? {} : { priority: entry.priority }),
+		...(entry.client === undefined ? {} : { client: entry.client }),
+		...(needsRun === undefined ? {} : { needsRun }),
+	};
 }

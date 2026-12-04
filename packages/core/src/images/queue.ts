@@ -2,8 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
 	BackgroundJob,
-	BackgroundJobHandler,
-} from "../background/types.js";
+	DomainBackgroundJobHandler,
+} from "../domain/background.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type ImageClientFactory,
@@ -38,7 +38,7 @@ export interface IllustrateHandlerOptions {
  */
 export function createIllustrateHandler(
 	options: IllustrateHandlerOptions,
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const createClient =
 		options.createClient ?? createDefaultImageClientFactory();
 	const clients = new Map<string, ImageProviderClient>();

@@ -465,3 +465,14 @@ export interface NewSceneAnalysis {
 	readonly tokenCount: number;
 	readonly createdAt?: string;
 }
+
+/** 场末整理给一个人物的补丁；没有的字段不动。 */
+export interface NotebookPatch {
+	readonly who: string;
+	/** 刷新「现在」，2–3 句。 */
+	readonly now?: string | null;
+	/** 这一场的一句经历。 */
+	readonly past?: string | null;
+	/** 不可逆的转折才写，追加到底色。 */
+	readonly base?: string | null;
+}

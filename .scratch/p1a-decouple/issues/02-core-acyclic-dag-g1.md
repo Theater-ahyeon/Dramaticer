@@ -21,14 +21,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] L3 `plugins` 倒挂、`tools -> chat` 与 `{blueprint,director,images,ledger,memory,opening} -> background` 全部消除
-- [ ] L2 主链 `blocks -> structured -> edits -> ledger -> memory -> canon -> direction -> context` 单向无环且无 `orderEdges`
-- [ ] 全子域内文件环全部消除，不存在任何 2 个及以上文件的 SCC
-- [ ] `scripts/gate-baseline.json` 中 `cyclicSubEdges = 0`、`cyclicFileEdges = 0`、`orderEdges = 0`、`storeReverse = 0`（`G1 = 0`、`G2 = 0`）
-- [ ] 所有文件符合 G3 命名规范（无 `FRAGMENT_RE`）与 `OWNERSHIP` 登记要求，核心零 ST 依赖（I1/I15）
-- [ ] `pnpm check` 全绿通过
+- [x] L3 `plugins` 倒挂、`tools -> chat` 与 `{blueprint,director,images,ledger,memory,opening} -> background` 全部消除
+- [x] L2 主链 `blocks -> structured -> edits -> ledger -> memory -> canon -> direction -> context` 单向无环且无 `orderEdges`
+- [x] 全子域内文件环全部消除，不存在任何 2 个及以上文件的 SCC
+- [x] `scripts/gate-baseline.json` 中 `cyclicSubEdges = 0`、`cyclicFileEdges = 0`、`orderEdges = 0`、`storeReverse = 0`（`G1 = 0`、`G2 = 0`）
+- [x] 所有文件符合 G3 命名规范（无 `FRAGMENT_RE`）与 `OWNERSHIP` 登记要求，核心零 ST 依赖（I1/I15）
+- [x] `pnpm check` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -38,3 +38,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§3(G1/G2)、§4(`P1-a` ①)
 
 ## Comments
+完成：2026-12-04 达成 G1=0 与 G2=0（cyclicSubEdges 71->0、cyclicFileEdges 17->0、orderEdges 21->0、storeReverse=0），消除 L3 plugins 倒挂、tools->chat、L2->background 与 L2 反向边，17 个新文件均 <=501 行且 14 个巨型文件 0 增长（类型逃逸 69->66），pnpm check/typecheck/lint/321 单测/Web 体积预算全绿。

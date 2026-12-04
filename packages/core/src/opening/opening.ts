@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import type { BackgroundJobHandler } from "../background/types.js";
-import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../context/template.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
+import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../domain/context.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { normalizeEntityName } from "../entity.js";
 import {
 	type JsonObject,
@@ -8,7 +9,6 @@ import {
 	rejectUnknownKeys,
 } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { LoreEntry } from "../memory/lore.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
@@ -279,7 +279,7 @@ export function openingPackNeedsRun(
  */
 export function createOpeningHandler(
 	options: OpeningHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const input = collectOpeningInput(store, job.storyId);
 		if (input === null) return;

@@ -1,7 +1,7 @@
+import { type SceneCard, assertSceneCard } from "../domain/scene-log.js";
 import { type PlayerEdit, readEffectiveEdits } from "../edits/index.js";
 import { isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
-import { type SceneCard, assertSceneCard } from "./scene-log.js";
 import { type SceneSegment, readSceneSegments } from "./scenes.js";
 
 /** 本场目标由谁写下：场记，还是玩家。 */

@@ -12,6 +12,10 @@ import type {
 	TransportRewriter,
 } from "../domain/compiled-turn.js";
 import {
+	type TurnHookTraceEntry,
+	assertTurnHookBudgetMs,
+} from "../domain/extensions.js";
+import {
 	ILLUSTRATE_TOOL,
 	type IllustrateTurnOptions,
 	applyIllustrateCalls,
@@ -31,10 +35,6 @@ import type {
 	LlmUsage,
 } from "../llm/types.js";
 import type { PlotNote } from "../memory/plot-note.js";
-import {
-	type TurnHookTraceEntry,
-	assertTurnHookBudgetMs,
-} from "../plugins/turn-hooks.js";
 import {
 	type RerollReason,
 	assertRerollReason,

@@ -1,3 +1,4 @@
+import { BUILTIN_PLUGINS } from "../chat/builtin-plugins.js";
 import { createDefaultContextTemplate } from "../chat/template.js";
 import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../context/template.js";
 import { readDirectorPlan, resolveCurrentBeat } from "../director/plan.js";
@@ -5,7 +6,6 @@ import { explainNode, renderExplainReport } from "../explain/explain.js";
 import type { JsonObject } from "../json.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
-import { BUILTIN_PLUGINS } from "../plugins/builtin.js";
 import type { TurnRunRecord } from "../run-log.js";
 import type { StoryStore } from "../store/story-store.js";
 import {

@@ -1,7 +1,7 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
 import {
 	COMPRESSION_JOB_KIND,
 	COMPRESSION_LEVELS,
@@ -87,7 +87,7 @@ export interface CompressionHandlerOptions {
  */
 export function createCompressionHandler(
 	options: CompressionHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const chapterSize = options.chapterSize ?? DEFAULT_CHAPTER_SIZE;
 	const mainlineSize = options.mainlineSize ?? DEFAULT_MAINLINE_SIZE;
 	if (!Number.isInteger(chapterSize) || chapterSize < 2) {

@@ -23,7 +23,7 @@ import {
 	type TurnHookBudget,
 	type TurnHookTraceEntry,
 	runTurnHook,
-} from "../plugins/turn-hooks.js";
+} from "../domain/extensions.js";
 import type { FeatureSwitchOverrides } from "../settings/features.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import {
@@ -51,7 +51,7 @@ export type {
 	ContextTraceStatus,
 	RetrievalInjectionScope,
 	RetrievalInjectionTrace,
-};
+} from "../domain/context-trace.js";
 
 export interface ContextSlotRequest {
 	readonly slot: ContextSlotName;

@@ -1,4 +1,4 @@
-import type { BackgroundJobHandler } from "../background/types.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import {
 	type AcceptBlueprintSuggestionInput,
 	BLUEPRINT_SUGGESTION_JOB_KIND,
@@ -32,10 +32,10 @@ import {
 	isBlueprintSuggestionStatus,
 	readBlueprintSuggestionNote,
 } from "../domain/blueprint-suggestions.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { LlmClient, LlmMessage } from "../llm/types.js";
 import { NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import type { BlueprintEntry } from "./story-blueprint.js";
@@ -212,7 +212,7 @@ export interface BlueprintSuggestionHandlerOptions {
 /** 建议请求的后台处理器：一次调用生成一批建议，不写蓝图。 */
 export function createBlueprintSuggestionHandler(
 	options: BlueprintSuggestionHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const request = store.findPendingBlueprintSuggestionRequest(job.storyId);
 		if (request === null) return;

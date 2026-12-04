@@ -5,9 +5,9 @@ import {
 	type PlayerEditSource,
 	isPlayerEditKind,
 } from "../domain/edits.js";
+import type { LoreEntry } from "../domain/memory.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { isLedgerNamespace, validateLedgerDiff } from "../ledger/schema.js";
-import type { LoreEntry } from "../memory/lore.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export {

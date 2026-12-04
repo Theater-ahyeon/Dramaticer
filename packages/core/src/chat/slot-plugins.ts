@@ -1,4 +1,10 @@
 import type { HistoryBlockPolicy } from "../blocks/history.js";
+import type { EmbeddingClient } from "../llm/embeddings.js";
+import type { RerankClient } from "../llm/rerank.js";
+import type { PluginDefinition } from "../plugins/contracts.js";
+import type { StoryStore } from "../store/story-store.js";
+import type { TokenEstimator } from "../tokens.js";
+import type { WorldModelKind } from "../world-model/types.js";
 import {
 	createBlueprintSlotProvider,
 	createCanonWindowSlotProvider,
@@ -20,13 +26,7 @@ import {
 	createSummarySlotProvider,
 	createUserWillSlotProvider,
 	createWorldIndexSlotProvider,
-} from "../chat/providers.js";
-import type { EmbeddingClient } from "../llm/embeddings.js";
-import type { RerankClient } from "../llm/rerank.js";
-import type { StoryStore } from "../store/story-store.js";
-import type { TokenEstimator } from "../tokens.js";
-import type { WorldModelKind } from "../world-model/types.js";
-import type { PluginDefinition } from "./contracts.js";
+} from "./providers.js";
 
 /**
  * 内置槽位插件：每个插件向内核注册一个上下文槽位提供者。

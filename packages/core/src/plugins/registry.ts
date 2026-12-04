@@ -1,23 +1,24 @@
-import {
-	type BackgroundJobEntry,
-	createBackgroundJobRegistry,
-} from "../background/registry.js";
-import type { BackgroundJobType } from "../background/types.js";
 import type { BlockTypeDefinition } from "../blocks/types.js";
 import { createBlockTypeRegistry } from "../blocks/types.js";
 import type { ContextSlotProvider } from "../context/assembler.js";
+import { type ContextSlotName, isContextSlotName } from "../domain/context.js";
+import type {
+	FloorRendererDefinition,
+	RegisteredFloorRenderer,
+} from "../domain/extensions.js";
 import {
-	type ContextSlotName,
-	isContextSlotName,
-} from "../context/slot-names.js";
-import type { DeepToolDefinition, ToolPhase } from "../tools/registry.js";
-import { createDeepToolRegistry, isToolPhase } from "../tools/registry.js";
+	type DeepToolDefinition,
+	type ToolPhase,
+	createDeepToolRegistry,
+	isToolPhase,
+} from "../domain/tools.js";
+import {
+	type BackgroundJobEntry,
+	type BackgroundJobType,
+	createBackgroundJobRegistry,
+} from "./background-contracts.js";
 import type { RegisteredBackgroundJob } from "./contracts.js";
-import {
-	type FloorRendererDefinition,
-	type RegisteredFloorRenderer,
-	assertFloorRendererDefinition,
-} from "./floor-renderers.js";
+import { assertFloorRendererDefinition } from "./floor-renderers.js";
 
 interface RegisteredSlot {
 	readonly plugin: string;

@@ -1,11 +1,11 @@
-import type { BackgroundJobHandler } from "../background/types.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import {
 	type LlmClient,
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { OpeningCandidateRecord } from "../store/settings.js";
 import type { StoryStore } from "../store/story-store.js";
 import { storyAtOpening } from "./greetings.js";
@@ -151,7 +151,7 @@ export interface OpeningCandidatesHandlerOptions {
  */
 export function createOpeningCandidatesHandler(
 	options: OpeningCandidatesHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const count = assertOpeningCandidateCount(
 		options.count ?? DEFAULT_OPENING_CANDIDATE_COUNT,
 	);

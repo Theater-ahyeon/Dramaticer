@@ -1,4 +1,5 @@
-import type { BackgroundJobHandler } from "../background/types.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import type { JsonValue } from "../json.js";
 import { listLedgerEntities, readLedger } from "../ledger/read.js";
 import type {
@@ -11,7 +12,6 @@ import {
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type DirectorPlan,
@@ -219,7 +219,7 @@ export async function generateDirectorPlan(
 /** 后台任务处理器的实现；与 `dramaticer director plan --generate` 共用。 */
 export function createDirectorPlanHandler(
 	options: DirectorPlanHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		await generateDirectorPlan({
 			store,

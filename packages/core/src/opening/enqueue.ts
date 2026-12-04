@@ -1,4 +1,4 @@
-import type { BackgroundJob } from "../background/types.js";
+import type { BackgroundJob } from "../domain/background.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	OPENING_CANDIDATES_JOB_KIND,

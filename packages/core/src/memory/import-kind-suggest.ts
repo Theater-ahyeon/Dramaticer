@@ -1,4 +1,4 @@
-import type { BackgroundJobHandler } from "../background/types.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -136,7 +136,7 @@ export interface ImportKindSuggestionHandlerOptions {
  */
 export function createImportKindSuggestionHandler(
 	options: ImportKindSuggestionHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const batchSize = options.batchSize ?? IMPORT_KIND_BATCH_SIZE;
 	const maxBatches = options.maxBatches ?? IMPORT_KIND_MAX_BATCHES_PER_RUN;
 	return async ({ store, client, job, signal }) => {

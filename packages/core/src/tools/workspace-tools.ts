@@ -1,9 +1,10 @@
-import type { TurnDraftController } from "../chat/draft.js";
-import type { TurnNoteController } from "../chat/notes.js";
 import {
+	type TurnNoteController,
 	applyDirectorNoteDiffs,
 	formatDirectorNotes,
-} from "../director/notes.js";
+} from "../domain/director-notes.js";
+import type { TurnDraftController } from "../domain/draft.js";
+import type { DeepToolDefinition } from "../domain/tools.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import {
 	compileWikiPages,
@@ -14,7 +15,6 @@ import {
 } from "../memory/view.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { ReadToolContext } from "./read-tools.js";
-import type { DeepToolDefinition } from "./registry.js";
 
 export const DRAFT_FILE_PATH = "草稿.md";
 

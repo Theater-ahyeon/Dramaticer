@@ -1,25 +1,24 @@
 import { CANDIDATE_ACTIONS_JOB_KIND } from "../director/candidates.js";
+import type { LlmClient } from "../domain/llm.js";
+import { GAP_PASS_JOB_KIND, SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
+import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
 import { VISUAL_PROFILE_JOB_KIND } from "../images/profiles.js";
-import { GAP_PASS_JOB_KIND } from "../ledger/gap-pass.js";
 import { MEMORY_REVISION_JOB_KIND } from "../ledger/revision.js";
-import { SCENE_ARCHIVE_JOB_KIND } from "../ledger/scene-archive.js";
-import { SCENE_LOG_JOB_KIND } from "../ledger/scene-log.js";
 import { SETTLE_JOB_KIND } from "../ledger/settle.js";
 import { USER_WILL_JOB_KIND } from "../ledger/user-will.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
-import type { LlmClient } from "../llm/types.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
 import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import { OPENING_CANDIDATES_JOB_KIND } from "../opening/candidates.js";
 import { OPENING_JOB_KIND } from "../opening/opening.js";
+import { readStoryFeatureState } from "../settings/features.js";
+import type { StoryStore } from "../store/story-store.js";
 import {
 	type BackgroundJobPluginOptions,
 	createBackgroundJobPlugins,
 	createBackgroundJobRegistryFromPlugins,
-} from "../plugins/background-jobs.js";
-import { readStoryFeatureState } from "../settings/features.js";
-import type { StoryStore } from "../store/story-store.js";
+} from "./job-plugins.js";
 import type { BackgroundJobRegistry } from "./types.js";
 
 /**

@@ -1,5 +1,7 @@
-import type { BackgroundJobHandler } from "../background/types.js";
-import { requireJobNodeId } from "../background/types.js";
+import {
+	type DomainBackgroundJobHandler,
+	requireJobNodeId,
+} from "../domain/background.js";
 import {
 	CANDIDATE_ACTIONS_JOB_KIND,
 	CANDIDATE_ACTION_COUNT,
@@ -12,6 +14,7 @@ import {
 	type ReplaceDirectorCandidateActionsOptions,
 	isDirectorCandidateKind,
 } from "../domain/director-notes.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type LedgerEntities, listLedgerEntities } from "../ledger/read.js";
 import {
@@ -19,7 +22,6 @@ import {
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import { type DirectorIntensity, renderByIntensity } from "./intensity.js";
@@ -249,7 +251,7 @@ export interface CandidateActionsHandlerOptions {
 /** 后台任务处理器的实现。 */
 export function createCandidateActionsHandler(
 	options: CandidateActionsHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const nodeId = requireJobNodeId(job);
 		await generateCandidateActions({

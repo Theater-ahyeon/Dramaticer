@@ -1,4 +1,4 @@
-import type { ContextItemSource } from "../context/assembler.js";
+import type { ContextItemSource } from "../domain/context-trace.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
 import type { StoryStore } from "../store/story-store.js";

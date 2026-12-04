@@ -1,21 +1,33 @@
 import { parseBlocks } from "../blocks/parser.js";
 import type { ParsedContent } from "../blocks/types.js";
+import type {
+	FloorRenderBlock,
+	FloorRenderInput,
+	FloorRendererDefinition,
+} from "../domain/extensions.js";
 import {
-	FLOOR_BRIDGE_CAPABILITIES,
-	type FloorBridgeCapability,
 	assertAllowedStatePrefixes,
 	assertFloorBridgeCapabilities,
-	assertFloorBridgeCapability,
-	isFloorBridgeCapability,
 	parseFloorRendererPattern,
 } from "../domain/sandbox.js";
-import type { JsonValue } from "../json.js";
 import type { PluginDefinition } from "./contracts.js";
 import type {
 	FloorRendererPayload,
 	FloorRendererPlugin,
 } from "./declarative.js";
 
+export {
+	DEFAULT_FLOOR_RENDER_BUDGET_MS,
+	type FloorRenderBlock,
+	type FloorRenderFailure,
+	type FloorRenderInput,
+	type FloorRenderOutcome,
+	type FloorRenderRequest,
+	type FloorRenderedContent,
+	type FloorRenderedFloor,
+	type FloorRendererDefinition,
+	type RegisteredFloorRenderer,
+} from "../domain/extensions.js";
 export {
 	FLOOR_BRIDGE_CAPABILITIES,
 	type FloorBridgeCapability,
@@ -24,80 +36,7 @@ export {
 	assertFloorBridgeCapability,
 	isFloorBridgeCapability,
 	parseFloorRendererPattern,
-};
-
-/** 楼层里的一块：只给渲染器名字与块内原文，原文本身不交给它改写。 */
-export interface FloorRenderBlock {
-	readonly name: string;
-	readonly raw: string;
-}
-
-export interface FloorRenderRequest {
-	readonly nodeId: string;
-	readonly raw: string;
-	/** 当前楼层的可见状态（台账）；没有状态时为空。 */
-	readonly state?: JsonValue;
-}
-
-export interface FloorRenderInput {
-	readonly nodeId: string;
-	readonly raw: string;
-	readonly blocks: readonly FloorRenderBlock[];
-	readonly state: JsonValue | undefined;
-}
-
-/** 渲染出的显示内容；只派生，楼层原文永远不变（I8）。 */
-export interface FloorRenderedContent {
-	readonly html: string;
-	readonly script?: string | null;
-	readonly style?: string | null;
-}
-
-export interface FloorRendererDefinition {
-	/** 渲染器 id，在同一个内核里唯一。 */
-	readonly id: string;
-	/** 设置页与检视器里展示的名字。 */
-	readonly name: string;
-	/** 认领的块类型名；楼层里出现任意一个就认领。 */
-	readonly blockTypes?: readonly string[];
-	/** 认领的正则；与 blockTypes 是「或」的关系。 */
-	readonly patterns?: readonly RegExp[];
-	/** 这个渲染器要用的交互桥能力。 */
-	readonly permissions?: readonly FloorBridgeCapability[];
-	/** 可选的台账写域前缀白名单（领域中性，缺省不附加额外写域限制）。 */
-	readonly allowedStatePrefixes?: readonly string[];
-	render(
-		input: FloorRenderInput,
-	): FloorRenderedContent | null | Promise<FloorRenderedContent | null>;
-}
-
-export interface RegisteredFloorRenderer {
-	readonly plugin: string;
-	readonly definition: FloorRendererDefinition;
-}
-
-export interface FloorRenderedFloor {
-	readonly renderer: string;
-	readonly name: string;
-	readonly html: string;
-	readonly script: string | null;
-	readonly style: string | null;
-	readonly permissions: readonly FloorBridgeCapability[];
-}
-
-export interface FloorRenderFailure {
-	readonly renderer: string;
-	readonly error: string;
-}
-
-/** 一个楼层的渲染结果；没有渲染器认领时 `floor` 为 null，正文按原生方式显示。 */
-export interface FloorRenderOutcome {
-	readonly floor: FloorRenderedFloor | null;
-	readonly failures: readonly FloorRenderFailure[];
-}
-
-/** 楼层渲染的默认时间预算；超时的渲染器跳过，正文照常显示。 */
-export const DEFAULT_FLOOR_RENDER_BUDGET_MS = 500;
+} from "../domain/sandbox.js";
 
 export function assertFloorRendererDefinition(
 	definition: FloorRendererDefinition,

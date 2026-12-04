@@ -1,8 +1,10 @@
-import { MAX_DIRECTOR_NOTE_DIFFS_PER_FLOOR } from "../director/notes.js";
-import type { TurnNoteController } from "../chat/notes.js";
+import {
+	MAX_DIRECTOR_NOTE_DIFFS_PER_FLOOR,
+	type TurnNoteController,
+} from "../domain/director-notes.js";
 import { NOTE_WRITE_TOOL_NAME } from "../domain/tools.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
-import type { DeepToolDefinition } from "./registry.js";
+import type { DeepToolDefinition } from "../domain/tools.js";
 
 export { NOTE_WRITE_TOOL_NAME };
 

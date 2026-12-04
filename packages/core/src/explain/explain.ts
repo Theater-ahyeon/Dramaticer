@@ -2,17 +2,18 @@ import type {
 	ContextTraceEntry,
 	RetrievalInjectionTrace,
 } from "../context/assembler.js";
-import {
-	type ResolvedDirectorBeat,
-	readDirectorPlan,
-	resolveCurrentBeat,
-} from "../director/plan.js";
 import type { DirectorDecision } from "../director/types.js";
 import {
 	BACKGROUND_BUDGET_EVENTS_KV_KEY,
 	type BackgroundBudgetEvent,
 	parseStoredBackgroundBudgetEvents,
 } from "../domain/background.js";
+import {
+	type ResolvedDirectorBeat,
+	readDirectorPlan,
+	resolveCurrentBeat,
+} from "../domain/director-plan-resolve.js";
+import type { TurnHookTraceEntry } from "../domain/extensions.js";
 import type { LedgerFact } from "../ledger/read.js";
 import { readLedgerFacts } from "../ledger/read.js";
 import {
@@ -21,7 +22,6 @@ import {
 	type SceneBoundary,
 	readSceneSegments,
 } from "../ledger/scenes.js";
-import type { TurnHookTraceEntry } from "../plugins/turn-hooks.js";
 import type { TurnRunDetail } from "../run-log.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { StateDiff, TimelineRole } from "../timeline.js";

@@ -1,7 +1,8 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
+import { parseJsonOutputArray } from "../domain/json-output.js";
 import {
 	type JsonObject,
 	assertPlainObject,
@@ -9,7 +10,6 @@ import {
 	rejectUnknownKeys,
 } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputArray } from "../memory/json-output.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
@@ -110,7 +110,7 @@ export function parseRevisionResponse(
  */
 export function createMemoryRevisionHandler(
 	options: MemoryRevisionHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const windowFloors = options.windowFloors ?? MEMORY_REVISION_WINDOW_FLOORS;
 	if (!Number.isInteger(windowFloors) || windowFloors < 1) {
 		throw new Error("修订草案的玩家消息窗口必须是正整数");

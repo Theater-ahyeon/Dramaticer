@@ -1,17 +1,19 @@
-import type { BackgroundJobHandler } from "../background/types.js";
-import { requireJobNodeId } from "../background/types.js";
 import {
 	type DirectorBit,
 	type DirectorBitJudgment,
 	directorBitTextFingerprint,
 } from "../director/bits.js";
+import {
+	type DomainBackgroundJobHandler,
+	requireJobNodeId,
+} from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import {
 	type LlmClient,
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 
@@ -165,7 +167,7 @@ export interface DirectorBitJudgmentsHandlerOptions {
 /** 后台任务：一次调用判断本楼层全部自然语言条件。 */
 export function createDirectorBitJudgmentsHandler(
 	options: DirectorBitJudgmentsHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const nodeId = requireJobNodeId(job);
 		const input = collectDirectorBitJudgmentInput(store, job.storyId, nodeId);

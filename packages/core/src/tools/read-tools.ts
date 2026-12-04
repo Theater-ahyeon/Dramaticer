@@ -1,11 +1,15 @@
 import { parseBlocks } from "../blocks/parser.js";
 import { renderContextView } from "../blocks/view.js";
-import type { TurnDraftController } from "../chat/draft.js";
-import type { TurnNoteController } from "../chat/notes.js";
 import {
+	type TurnNoteController,
 	applyDirectorNoteDiffs,
 	formatDirectorNotes,
-} from "../director/notes.js";
+} from "../domain/director-notes.js";
+import type { TurnDraftController } from "../domain/draft.js";
+import {
+	type DeepToolDefinition,
+	NOTE_READ_TOOL_NAME,
+} from "../domain/tools.js";
 import { normalizeEntityName } from "../entity.js";
 import { readLedgerFacts } from "../ledger/read.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
@@ -14,8 +18,6 @@ import { loreEntryMatchScore } from "../memory/lore.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStateValue } from "../state.js";
 import type { StoryStore } from "../store/story-store.js";
-import { NOTE_READ_TOOL_NAME } from "../domain/tools.js";
-import type { DeepToolDefinition } from "./registry.js";
 
 /** 快回合与深回合共用的只读工具。 */
 export const READ_TOOL_NAMES = [

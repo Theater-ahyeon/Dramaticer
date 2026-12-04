@@ -3,7 +3,7 @@ import type {
 	DirectorLine,
 	DirectorLineDiff,
 	DirectorLineState,
-} from "../director/lines.js";
+} from "../domain/director-lines.js";
 import {
 	type BlueprintEntry,
 	type BlueprintMilestone,

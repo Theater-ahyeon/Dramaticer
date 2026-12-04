@@ -1,10 +1,11 @@
-import type { BackgroundJobHandler } from "../background/types.js";
 import {
 	type MilestoneProgress,
 	planMilestonePromiseDiffs,
 	readActiveMilestone,
 } from "../blueprint/milestones.js";
 import { BLUEPRINT_MILESTONE_HARDNESS_LABELS } from "../blueprint/story-blueprint.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { guardBackgroundWrite, readEffectiveEdits } from "../edits/index.js";
 import {
 	type JsonValue,
@@ -18,7 +19,6 @@ import {
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import { appendReflectionRecord } from "../memory/view.js";
 import { readStoryPromiseLimit } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -394,7 +394,7 @@ export interface ChapterPlanHandlerOptions {
 /** 章末规划的后台处理器：一次调用更新线与章末清点，写在最后一个助手楼层。 */
 export function createChapterPlanHandler(
 	options: ChapterPlanHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const nodeId = chapterPlanNodeId(store, job.storyId);
 		// 同一楼层已经清点过：这次执行不追加任何记录。

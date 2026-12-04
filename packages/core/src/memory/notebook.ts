@@ -1,3 +1,4 @@
+import type { NotebookPatch } from "../domain/memory.js";
 import type {
 	NotebookPastEntry,
 	NotebookSection,
@@ -12,6 +13,7 @@ export {
 	type NotebookSection,
 	type NotebookVersion,
 } from "../store/repos/memory.js";
+export type { NotebookPatch } from "../domain/memory.js";
 
 // 故事记事（v5 §3.1）：每个实体一页，三节——底色（只追加）、现在（2–3 句，
 // 场末刷新）、经历（带楼层锚点，只追加）。每个版本是整页快照，挂在产生它的
@@ -45,17 +47,6 @@ export interface NotebookPage {
 	readonly versionId: number;
 	readonly nodeId: string | null;
 	readonly source: NotebookVersion["source"];
-}
-
-/** 场末整理给一个人物的补丁；没有的字段不动。 */
-export interface NotebookPatch {
-	readonly who: string;
-	/** 刷新「现在」，2–3 句。 */
-	readonly now?: string | null;
-	/** 这一场的一句经历。 */
-	readonly past?: string | null;
-	/** 不可逆的转折才写，追加到底色。 */
-	readonly base?: string | null;
 }
 
 function pathIds(store: StoryStore, nodeId: string | null): Set<string> | null {

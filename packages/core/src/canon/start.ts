@@ -1,4 +1,4 @@
-import type { DirectorLine } from "../director/lines.js";
+import type { DirectorLine } from "../domain/director-lines.js";
 import type { EntityKind } from "../entity.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { Story, TimelineNode } from "../timeline.js";

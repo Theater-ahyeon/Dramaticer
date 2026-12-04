@@ -1,19 +1,18 @@
+import { BACKGROUND_JOB_PLUGINS } from "../background/job-plugins.js";
 import type { HistoryBlockPolicy } from "../blocks/history.js";
 import type {
 	ContextSlotProvider,
 	ContextSlotProviders,
 } from "../context/assembler.js";
-import {
-	CONTEXT_SLOT_NAMES,
-	type ContextSlotName,
-} from "../context/template.js";
+import { CONTEXT_SLOT_NAMES, type ContextSlotName } from "../domain/context.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
+import { BLOCK_TYPE_PLUGINS } from "../plugins/block-types.js";
+import type { PluginDefinition, PluginKernel } from "../plugins/contracts.js";
+import { createPluginKernel } from "../plugins/runtime.js";
 import type { StoryStore } from "../store/story-store.js";
+import { TOOL_PLUGINS } from "../tools/tool-plugins.js";
 import type { WorldModelKind } from "../world-model/types.js";
-import { BUILTIN_PLUGINS } from "./builtin.js";
-import type { PluginDefinition, PluginKernel } from "./contracts.js";
-import { createPluginKernel } from "./runtime.js";
 import {
 	BLUEPRINT_SLOT_PLUGIN,
 	CANON_WINDOW_SLOT_PLUGIN,
@@ -32,11 +31,24 @@ import {
 	SCENE_CARD_SLOT_PLUGIN,
 	SCENE_SLOT_PLUGIN,
 	SITUATION_SLOT_PLUGIN,
+	SLOT_PLUGINS,
 	STATE_SLOT_PLUGIN,
 	SUMMARY_SLOT_PLUGIN,
 	USER_WILL_SLOT_PLUGIN,
 	WORLD_INDEX_SLOT_PLUGIN,
-} from "./slots.js";
+} from "./slot-plugins.js";
+
+/**
+ * 内置插件清单：内核按数组顺序装载。块类型、工具与后台任务类型是
+ * 静态插件，没有配置与依赖；槽位插件需要运行环境提供存储与选项，缺配置的
+ * 内置插件在快照里标为失败。
+ */
+export const BUILTIN_PLUGINS: readonly PluginDefinition[] = [
+	...BLOCK_TYPE_PLUGINS,
+	...TOOL_PLUGINS,
+	...BACKGROUND_JOB_PLUGINS,
+	...SLOT_PLUGINS,
+];
 
 /** 一组槽位插件装载后的产物：内核负责生命周期，提供者快照供组装器使用。 */
 export interface ChatSlotSet {

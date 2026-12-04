@@ -1,7 +1,7 @@
 import type {
 	ContextItemSource,
 	ContextTraceItem,
-} from "../context/assembler.js";
+} from "../domain/context-trace.js";
 import { DEAD_STATUS_PATTERN } from "../memory/situation.js";
 import { readMemoryState } from "../memory/view.js";
 import type { StoryStore } from "../store/story-store.js";

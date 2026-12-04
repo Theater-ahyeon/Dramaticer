@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
+import { parseJsonOutputArray } from "../domain/json-output.js";
+import { quoteMatches } from "../domain/quote.js";
 import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputArray } from "../memory/json-output.js";
-import { quoteMatches } from "../memory/quote.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { NewStateDiff, TimelineNode } from "../timeline.js";
 import { readLedger } from "./read.js";
@@ -132,7 +132,7 @@ export function parseUserWillResponse(
  */
 export function createUserWillHandler(
 	options: UserWillHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const windowFloors = options.windowFloors ?? USER_WILL_WINDOW_FLOORS;
 	if (!Number.isInteger(windowFloors) || windowFloors < 1) {
 		throw new Error("用户意志的玩家消息窗口必须是正整数");

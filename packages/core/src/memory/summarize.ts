@@ -1,7 +1,7 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
 import type { LlmClient, LlmMessage } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
@@ -54,7 +54,7 @@ export function parseSummaryText(text: string): string {
  */
 export function createSummaryHandler(
 	options: SummaryHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const chapterSize = options.chapterSize ?? DEFAULT_CHAPTER_SIZE;
 	const mainlineSize = options.mainlineSize ?? DEFAULT_MAINLINE_SIZE;
 	if (!Number.isInteger(chapterSize) || chapterSize < 2) {

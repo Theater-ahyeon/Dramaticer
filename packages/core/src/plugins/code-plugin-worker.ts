@@ -3,24 +3,24 @@ import { dirname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Worker } from "node:worker_threads";
 import type { BlockTypeDefinition } from "../blocks/types.js";
-import type {
-	ContextSlotContent,
-	ContextSlotRequest,
-} from "../context/assembler.js";
-import type { ContextMessage } from "../context/template.js";
+import type { ContextSlotRequest } from "../context/assembler.js";
+import type { ContextSlotContent } from "../domain/context-trace.js";
+import type { ContextMessage } from "../domain/context.js";
+import { LLM_MODEL_ROLE_NAMES, type LlmModelRole } from "../domain/llm.js";
 import {
+	type DeepToolDefinition,
+	type ToolPhase,
+	createDeepToolRegistry,
+} from "../domain/tools.js";
+import {
+	type JsonObject,
+	type JsonValue,
 	assertJsonValue,
 	assertPlainObject,
 	isJsonObject,
 	rejectUnknownKeys,
 } from "../json.js";
-import type { JsonObject, JsonValue } from "../json.js";
-import type { LedgerDiffInput } from "../ledger/schema.js";
-import { validateLedgerDiff } from "../ledger/schema.js";
-import { LLM_MODEL_ROLE_NAMES } from "../llm/channels.js";
-import type { LlmModelRole } from "../llm/channels.js";
-import { createDeepToolRegistry } from "../tools/registry.js";
-import type { DeepToolDefinition, ToolPhase } from "../tools/registry.js";
+import { type LedgerDiffInput, validateLedgerDiff } from "../ledger/schema.js";
 import {
 	CODE_PLUGIN_PERMISSION_KINDS,
 	type CodePluginManifest,

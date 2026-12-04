@@ -10,8 +10,8 @@ import {
 	assertHistoryBlockPolicy,
 	isHistoryBlockPolicyMode,
 } from "../domain/blocks.js";
-import { defaultBlockTypeRegistry } from "../plugins/block-types.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
+import { defaultBlockTypeRegistry } from "./default-types.js";
 import { parseBlocks } from "./parser.js";
 import {
 	type BlockContextStrategy,

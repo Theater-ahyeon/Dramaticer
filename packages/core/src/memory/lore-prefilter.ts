@@ -1,8 +1,8 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
-import { resolveCurrentBeat } from "../director/plan.js";
+} from "../domain/background.js";
+import { resolveCurrentBeat } from "../domain/director-plan-resolve.js";
 import { rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -179,7 +179,7 @@ function isLatestAssistantOnHeadPath(
  */
 export function createLorePrefilterHandler(
 	options: LorePrefilterHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const limit = options.limit ?? DEFAULT_LORE_PREFILTER_LIMIT;
 	if (!Number.isInteger(limit) || limit < 1) {
 		throw new Error("世界书预筛的候选条数必须是正整数");

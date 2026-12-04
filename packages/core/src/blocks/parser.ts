@@ -1,4 +1,4 @@
-import { defaultBlockTypeRegistry } from "../plugins/block-types.js";
+import { defaultBlockTypeRegistry } from "./default-types.js";
 import {
 	type BlockTypeDefinition,
 	type BlockTypeRegistry,

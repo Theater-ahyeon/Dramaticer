@@ -1,3 +1,6 @@
+import type { JsonValue } from "../json.js";
+import type { FloorBridgeCapability } from "./sandbox.js";
+
 /**
  * 5 点核心扩展总线清单（§1.3，经 Deletion Test 收敛）。
  * 大型一方垂类（st-compat / canon / visual-stage）按独立可选工作区包挂接，不膨胀总线。
@@ -136,3 +139,188 @@ export interface TurnHookTraceEntry {
 	/** 钩子内各次模板执行的记录；没有执行模板时不写。 */
 	readonly templates?: readonly TurnHookTemplateTraceEntry[];
 }
+
+/**
+ * 钩子在本次运行里可用的时间预算。模板执行按剩余时间决定做到哪里，
+ * 每次执行都通过 `recordTemplate` 写进 Trace；钩子结束后不再接收记录。
+ */
+export interface TurnHookBudget {
+	readonly budgetMs: number;
+	/** 可供子任务使用的剩余毫秒，已扣除收尾预留；钩子结束后为 0。 */
+	remainingMs(): number;
+	recordTemplate(entry: TurnHookTemplateTraceEntry): void;
+}
+
+/**
+ * 回合内钩子的默认时间预算。内置记忆槽位会在回合内调用 embedding 与重排序渠道，
+ * 预算要留出这些调用的时间；超时的提供者按缺失处理，所以不能设得太短。
+ */
+export const DEFAULT_TURN_HOOK_BUDGET_MS = 5_000;
+
+/**
+ * 钩子收尾预留：模板等子任务按 `remainingMs()` 启动自己的超时，
+ * 必须在外层截止之前结束，才有时间终止沙箱、记录 Trace 并返回结果。
+ */
+const TURN_HOOK_FINISH_RESERVE_MS = 50;
+
+export interface TurnHookRun<T> {
+	/** 超时被跳过时为 null。 */
+	readonly value: T | null;
+	readonly trace: TurnHookTraceEntry;
+}
+
+class HookBudgetExceededError extends Error {
+	constructor(budgetMs: number) {
+		super(`超过时间预算 ${budgetMs} 毫秒`);
+		this.name = "HookBudgetExceededError";
+	}
+}
+
+export function assertTurnHookBudgetMs(value: number): void {
+	if (!Number.isInteger(value) || value <= 0) {
+		throw new Error(
+			`回合钩子的时间预算必须是正整数毫秒，实际为 ${String(value)}`,
+		);
+	}
+}
+
+/**
+ * 在预算内运行一个钩子：超时后返回 null，调用方按缺失处理；
+ * 钩子抛出的其它错误原样抛出，不做静默放行。
+ */
+export async function runTurnHook<T>(input: {
+	readonly extension: TurnHookExtension;
+	readonly hook: string;
+	readonly plugin: string;
+	readonly budgetMs?: number;
+	run(budget: TurnHookBudget): T | PromiseLike<T>;
+}): Promise<TurnHookRun<T>> {
+	const budgetMs = input.budgetMs ?? DEFAULT_TURN_HOOK_BUDGET_MS;
+	assertTurnHookBudgetMs(budgetMs);
+	const startedAt = performance.now();
+	const templates: TurnHookTemplateTraceEntry[] = [];
+	let closed = false;
+	const budget: TurnHookBudget = {
+		budgetMs,
+		remainingMs: () =>
+			closed
+				? 0
+				: Math.max(
+						0,
+						budgetMs -
+							TURN_HOOK_FINISH_RESERVE_MS -
+							(performance.now() - startedAt),
+					),
+		recordTemplate: (entry) => {
+			if (closed) return;
+			templates.push({ ...entry, functions: [...entry.functions] });
+		},
+	};
+	const traceFor = (
+		outcome: TurnHookOutcome,
+		reason: string | null,
+	): TurnHookTraceEntry => {
+		closed = true;
+		const captured = templates.slice();
+		return {
+			extension: input.extension,
+			plugin: input.plugin,
+			hook: input.hook,
+			durationMs: Math.round(performance.now() - startedAt),
+			outcome,
+			reason,
+			...(captured.length === 0 ? {} : { templates: captured }),
+		};
+	};
+	const { promise: deadline, reject: rejectDeadline } =
+		Promise.withResolvers<never>();
+	const timer = setTimeout(
+		() => rejectDeadline(new HookBudgetExceededError(budgetMs)),
+		budgetMs,
+	);
+	try {
+		const value = await Promise.race([
+			Promise.resolve().then(() => input.run(budget)),
+			deadline,
+		]);
+		return { value, trace: traceFor("ok", null) };
+	} catch (error) {
+		if (!(error instanceof HookBudgetExceededError)) throw error;
+		return { value: null, trace: traceFor("timeout", error.message) };
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+/** 楼层里的一块：只给渲染器名字与块内原文，原文本身不交给它改写。 */
+export interface FloorRenderBlock {
+	readonly name: string;
+	readonly raw: string;
+}
+
+export interface FloorRenderRequest {
+	readonly nodeId: string;
+	readonly raw: string;
+	/** 当前楼层的可见状态（台账）；没有状态时为空。 */
+	readonly state?: JsonValue;
+}
+
+export interface FloorRenderInput {
+	readonly nodeId: string;
+	readonly raw: string;
+	readonly blocks: readonly FloorRenderBlock[];
+	readonly state: JsonValue | undefined;
+}
+
+/** 渲染出的显示内容；只派生，楼层原文永远不变（I8）。 */
+export interface FloorRenderedContent {
+	readonly html: string;
+	readonly script?: string | null;
+	readonly style?: string | null;
+}
+
+export interface FloorRendererDefinition {
+	/** 渲染器 id，在同一个内核里唯一。 */
+	readonly id: string;
+	/** 设置页与检视器里展示的名字。 */
+	readonly name: string;
+	/** 认领的块类型名；楼层里出现任意一个就认领。 */
+	readonly blockTypes?: readonly string[];
+	/** 认领的正则；与 blockTypes 是「或」的关系。 */
+	readonly patterns?: readonly RegExp[];
+	/** 这个渲染器要用的交互桥能力。 */
+	readonly permissions?: readonly FloorBridgeCapability[];
+	/** 可选的台账写域前缀白名单（领域中性，缺省不附加额外写域限制）。 */
+	readonly allowedStatePrefixes?: readonly string[];
+	render(
+		input: FloorRenderInput,
+	): FloorRenderedContent | null | Promise<FloorRenderedContent | null>;
+}
+
+export interface RegisteredFloorRenderer {
+	readonly plugin: string;
+	readonly definition: FloorRendererDefinition;
+}
+
+export interface FloorRenderedFloor {
+	readonly renderer: string;
+	readonly name: string;
+	readonly html: string;
+	readonly script: string | null;
+	readonly style: string | null;
+	readonly permissions: readonly FloorBridgeCapability[];
+}
+
+export interface FloorRenderFailure {
+	readonly renderer: string;
+	readonly error: string;
+}
+
+/** 一个楼层的渲染结果；没有渲染器认领时 `floor` 为 null，正文按原生方式显示。 */
+export interface FloorRenderOutcome {
+	readonly floor: FloorRenderedFloor | null;
+	readonly failures: readonly FloorRenderFailure[];
+}
+
+/** 楼层渲染的默认时间预算；超时的渲染器跳过，正文照常显示。 */
+export const DEFAULT_FLOOR_RENDER_BUDGET_MS = 500;

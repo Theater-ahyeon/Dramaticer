@@ -1,4 +1,4 @@
-import type { TurnDraftController } from "../chat/draft.js";
+import type { TurnDraftController } from "../domain/draft.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { DeepToolDefinition } from "./registry.js";
 

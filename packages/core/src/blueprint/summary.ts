@@ -1,4 +1,4 @@
-import type { DirectorLineState } from "../director/lines.js";
+import type { DirectorLineState } from "../domain/director-lines.js";
 import {
 	type MilestoneProgress,
 	readMilestoneProgress,

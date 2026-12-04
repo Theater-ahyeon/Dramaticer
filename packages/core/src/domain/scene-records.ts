@@ -1,6 +1,9 @@
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { TimelineNode } from "../timeline.js";
 
+/** 场次归档后台任务类型。 */
+export const SCENE_ARCHIVE_JOB_KIND = "scene_archive";
+
 /** 一场的楼层数上限；到上限强制切一场。 */
 export const DEFAULT_MAX_SCENE_FLOORS = 12;
 

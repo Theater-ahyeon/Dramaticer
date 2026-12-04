@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ContextItemSource } from "../context/assembler.js";
+import type { ContextItemSource } from "../domain/context-trace.js";
 import type { MemoryEventsUowPort } from "../domain/ports.js";
 import {
 	type PlayerEdit,

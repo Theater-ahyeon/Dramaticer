@@ -1,7 +1,7 @@
 import {
 	type DirectorLineState,
 	collectDirectorLineHistoryIds,
-} from "../director/lines.js";
+} from "../domain/director-lines.js";
 import type { StoryStore } from "../store/story-store.js";
 import { readMilestoneProgress } from "./milestones.js";
 import type { BlueprintEntry } from "./story-blueprint.js";

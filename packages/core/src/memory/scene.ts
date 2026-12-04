@@ -1,8 +1,8 @@
 import {
 	BackgroundJobDeferredError,
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
 import {
 	type NewSceneAnalysis,
 	SCENE_JOB_KIND,
@@ -63,7 +63,7 @@ export function saveSceneAnalysisText(
  */
 export function createSceneHandler(
 	options: SceneHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const windowFloors = options.windowFloors ?? SCENE_WINDOW_FLOORS;
 	if (!Number.isInteger(windowFloors) || windowFloors < 1) {
 		throw new Error("现场分析的楼层窗口必须是正整数");

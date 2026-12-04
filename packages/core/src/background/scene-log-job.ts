@@ -1,460 +1,47 @@
 import {
-	type BackgroundJobHandler,
-	requireJobNodeId,
-} from "../background/types.js";
-import {
 	type ResolvedCanonCursor,
 	advanceCanonCursor,
 	holdCanonCursor,
 	resolveCanonCursor,
 } from "../canon/cursor.js";
 import { readEffectiveCanonEvent } from "../canon/edits.js";
+import { collectDirectorBitJudgmentInput } from "../director/bit-judgments.js";
 import {
-	collectDirectorBitJudgmentInput,
-	parseDirectorBitJudgmentResponse,
-} from "../director/bit-judgments.js";
-import type { DirectorBit } from "../director/bits.js";
+	type DomainBackgroundJobHandler,
+	requireJobNodeId,
+} from "../domain/background.js";
+import type { DirectorBit } from "../domain/director-plan.js";
+import { type LlmMessage, NO_CONTINUATION } from "../domain/llm.js";
 import {
 	NO_SITUATION_PARTS,
-	type NewSceneLog,
-	SCENE_LOG_JOB_KIND,
 	SCENE_LOG_WINDOW_FLOORS,
 	SECRET_LEAK_REASON,
-	type SceneCard,
-	type SceneCardActor,
-	type SceneLog,
-	type SceneLogConditionJudgment,
-	type SceneLogQuoteStats,
-	type SceneLogState,
 	type SituationParts,
-	assertNewSceneLog,
-	assertSceneCard,
-	assertSceneLogCondition,
-	assertSceneLogConditions,
-	assertSceneLogQuotes,
-	assertSceneLogState,
-	assertSceneLogStates,
 } from "../domain/scene-log.js";
 import { guardBackgroundWrite } from "../edits/index.js";
-import {
-	type JsonObject,
-	assertPlainObject,
-	rejectUnknownKeys,
-} from "../json.js";
-import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import {
-	type ExtractedEvent,
-	parseEventExtraction,
-	recordExtractedEvents,
-} from "../memory/extract.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
-import { quoteMatches } from "../memory/quote.js";
-import { readStoryFeatureState } from "../settings/features.js";
-import type { StoryStore } from "../store/story-store.js";
-import type { StateDiffOp, StoryTime, TimelineNode } from "../timeline.js";
-import {
-	bestEffortLedgerPath,
-	readLedgerPathArray,
-	readOptionalStoryTime,
-} from "./gateway.js";
-import { readSceneSegments } from "./scenes.js";
+import type { JsonObject } from "../json.js";
+import { readSceneSegments } from "../ledger/scenes.js";
 import {
 	type FloorProposals,
 	LEDGER_PATH_GUIDE,
 	applySettlementProposals,
 	prepareSettlementForNodes,
-} from "./settle.js";
-import type { LedgerRepair } from "./settlement.js";
+} from "../ledger/settle.js";
 import {
-	type CapturedUserWill,
 	applyCapturedUserWills,
-	parseUserWillResponse,
 	readExistingWills,
-} from "./user-will.js";
-
-export {
-	assertNewSceneLog,
-	assertSceneCard,
-	assertSceneLogCondition,
-	assertSceneLogConditions,
-	assertSceneLogQuotes,
-	assertSceneLogState,
-	assertSceneLogStates,
-	NO_SITUATION_PARTS,
-	type NewSceneLog,
-	SCENE_LOG_JOB_KIND,
-	SCENE_LOG_WINDOW_FLOORS,
-	SECRET_LEAK_REASON,
-	type SceneCard,
-	type SceneCardActor,
-	type SceneLog,
-	type SceneLogConditionJudgment,
-	type SceneLogQuoteStats,
-	type SceneLogState,
-	type SituationParts,
-};
+} from "../ledger/user-will.js";
+import { recordExtractedEvents } from "../memory/extract.js";
+import type { StoryStore } from "../store/story-store.js";
+import type { TimelineNode } from "../timeline.js";
+import {
+	SCENE_LOG_OPTION_MAX,
+	SCENE_LOG_OPTION_MIN,
+	parseSceneLogResponse,
+} from "./scene-log-parse.js";
 
 /** 调度说明的定界符：提示词里的占位说明。 */
 const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
-
-const STATE_FIELDS = [
-	"path",
-	"op",
-	"value",
-	"reason",
-	"confidence",
-	"storyTime",
-	"sourceQuote",
-] as const;
-
-const RESPONSE_KEYS = [
-	"beat",
-	"states",
-	"present",
-	"sceneEnds",
-	"sceneCard",
-	"bits",
-	"conditions",
-	"options",
-	"events",
-	"will",
-	"canonCompleted",
-] as const;
-
-/** 局面更新顺带产出的行动选项条数范围。 */
-const OPTION_MIN = 2;
-const OPTION_MAX = 4;
-
-/** 按故事的功能开关决定这一楼的局面更新要顺带哪些部分。 */
-export function readSituationParts(
-	store: StoryStore,
-	storyId: string,
-): SituationParts {
-	const features = readStoryFeatureState(store, storyId).values;
-	return { options: features.choices === true, events: true, will: true };
-}
-
-export interface SceneLogParseInput {
-	readonly nodeId: string;
-	/** 任务楼层的原文；引文必须逐字出现在里面。 */
-	readonly floorRaw: string;
-	/** 这一楼是否开了一个新场；新场必须给场面卡。 */
-	readonly sceneStarts: boolean;
-	/** 故事里已有的剧情小品；bits 只能从这个列表里选。 */
-	readonly bits: readonly DirectorBit[];
-	/** 需要判断的文本条件；conditions 必须恰好覆盖这些 id。 */
-	readonly conditions: readonly {
-		readonly id: string;
-		readonly text: string;
-	}[];
-	/** 要顺带的部分；不传时只解析场记本身。 */
-	readonly parts?: SituationParts;
-	/** 用户意志的引文只能来自这些玩家楼层。 */
-	readonly players?: readonly TimelineNode[];
-}
-
-export interface ParsedSceneLog {
-	readonly beat: string;
-	readonly states: readonly SceneLogState[];
-	readonly present: readonly string[];
-	readonly sceneEnds: boolean;
-	readonly sceneCard: SceneCard | null;
-	readonly bits: readonly string[];
-	readonly conditions: readonly SceneLogConditionJudgment[];
-	readonly quotes: SceneLogQuoteStats;
-	readonly repairs: readonly LedgerRepair[];
-	readonly options: readonly string[];
-	readonly events: readonly ExtractedEvent[];
-	readonly will: readonly CapturedUserWill[];
-	/** 本楼是否演完了当前原著事件；故事没有绑定原著时为 null。 */
-	readonly canonCompleted: boolean | null;
-}
-
-/**
- * 解析场记输出：形状错误整次拒绝；单条状态引文对不上只拒绝这一条，并把
- * 原因记进 repairs。`bits` 里不认识的 id 同样逐条拒绝。
- */
-export function parseSceneLogResponse(
-	text: string,
-	input: SceneLogParseInput,
-): ParsedSceneLog {
-	const record = assertPlainObject(
-		parseJsonOutputObject(text, "场记记录"),
-		"场记记录",
-	);
-	rejectUnknownKeys(record, RESPONSE_KEYS, "场记记录");
-	const beat = requireNonEmptyString(record.beat, "场记记录.beat");
-	if (!Array.isArray(record.states)) {
-		throw new Error("场记记录.states 必须是数组");
-	}
-	if (!Array.isArray(record.present)) {
-		throw new Error("场记记录.present 必须是数组");
-	}
-	if (typeof record.sceneEnds !== "boolean") {
-		throw new Error("场记记录.sceneEnds 必须是布尔值");
-	}
-	const repairs: LedgerRepair[] = [];
-	let submitted = 0;
-	let verified = 0;
-	const states: SceneLogState[] = [];
-	for (const [index, value] of record.states.entries()) {
-		submitted += 1;
-		const label = `场记记录.states[${index}]`;
-		const quote = quoteOf(value);
-		const matched = quote !== null && quoteMatches(input.floorRaw, quote);
-		if (matched) verified += 1;
-		try {
-			const state = readProposedState(value, label);
-			// v5 §3.5：引文只用来定位，对不上照样按楼层锚点写入；只有「谁得知了
-			// 什么」必须在原文里有得知的经过，否则就是让未知情者知道了秘密。
-			if (!matched && state.path[0] === "knowledge") {
-				repairs.push({
-					path: state.path,
-					action: "delete",
-					reason: `${SECRET_LEAK_REASON}：${state.path.join(".")}`,
-				});
-				continue;
-			}
-			states.push(state);
-		} catch (error) {
-			repairs.push({
-				path: bestEffortLedgerPath(value),
-				action: "delete",
-				reason: `${label}：${error instanceof Error ? error.message : String(error)}`,
-			});
-		}
-	}
-	const present = record.present.map((name, index) =>
-		requireNonEmptyString(name, `场记记录.present[${index}]`),
-	);
-	const dedupedPresent = dedupe(present);
-	const sceneCard = readSceneCard(
-		record.sceneCard,
-		input.sceneStarts,
-		dedupedPresent,
-		beat,
-		repairs,
-	);
-	const bits = readBits(record.bits, input.bits, repairs);
-	const conditions =
-		input.conditions.length === 0
-			? readEmptyConditions(record.conditions, repairs)
-			: parseDirectorBitJudgmentResponse(
-					JSON.stringify({ judgments: record.conditions }),
-					input.conditions.map((condition) => condition.id),
-				);
-	const parts = input.parts ?? NO_SITUATION_PARTS;
-	const canonCompleted = record.canonCompleted;
-	if (canonCompleted !== undefined && typeof canonCompleted !== "boolean") {
-		throw new Error("场记记录.canonCompleted 必须是布尔值");
-	}
-	return {
-		beat,
-		states,
-		present: dedupedPresent,
-		sceneEnds: record.sceneEnds,
-		sceneCard,
-		bits,
-		conditions,
-		quotes: { submitted, verified },
-		repairs,
-		options: parts.options ? readOptions(record.options, repairs) : [],
-		events: parts.events ? readEvents(record.events, repairs) : [],
-		will: parts.will ? readWill(record.will, input.players ?? [], repairs) : [],
-		canonCompleted: canonCompleted ?? null,
-	};
-}
-
-/**
- * 顺带的部分格式不对时只丢掉这一部分并记进 repairs，场记本身照常落地：
- * v5 的校验只拦冲突与泄密，格式问题由程序修复，不打回。
- */
-function readOptions(value: unknown, repairs: LedgerRepair[]): string[] {
-	if (value === undefined || value === null) return [];
-	if (!Array.isArray(value)) {
-		repairs.push({
-			path: ["options"],
-			action: "delete",
-			reason: "场记记录.options 不是数组，已丢弃",
-		});
-		return [];
-	}
-	const options = dedupe(
-		value
-			.filter((item): item is string => typeof item === "string")
-			.map((item) => item.trim())
-			.filter((item) => item.length > 0),
-	).slice(0, OPTION_MAX);
-	if (options.length < OPTION_MIN) {
-		if (value.length > 0) {
-			repairs.push({
-				path: ["options"],
-				action: "delete",
-				reason: `场记记录.options 少于 ${OPTION_MIN} 条可用选项，已丢弃`,
-			});
-		}
-		return [];
-	}
-	return options;
-}
-
-function readEvents(
-	value: unknown,
-	repairs: LedgerRepair[],
-): readonly ExtractedEvent[] {
-	if (value === undefined || value === null) return [];
-	if (!Array.isArray(value)) {
-		repairs.push({
-			path: ["events"],
-			action: "delete",
-			reason: "场记记录.events 不是数组，已丢弃",
-		});
-		return [];
-	}
-	const events: ExtractedEvent[] = [];
-	for (const [index, item] of value.entries()) {
-		try {
-			events.push(...parseEventExtraction(JSON.stringify([item])));
-		} catch (error) {
-			repairs.push({
-				path: ["events", String(index)],
-				action: "delete",
-				reason: `场记记录.events[${index}]：${error instanceof Error ? error.message : String(error)}`,
-			});
-		}
-	}
-	return events;
-}
-
-function readWill(
-	value: unknown,
-	players: readonly TimelineNode[],
-	repairs: LedgerRepair[],
-): readonly CapturedUserWill[] {
-	if (value === undefined || value === null) return [];
-	if (!Array.isArray(value)) {
-		repairs.push({
-			path: ["will"],
-			action: "delete",
-			reason: "场记记录.will 不是数组，已丢弃",
-		});
-		return [];
-	}
-	const captured: CapturedUserWill[] = [];
-	for (const [index, item] of value.entries()) {
-		try {
-			captured.push(...parseUserWillResponse(JSON.stringify([item]), players));
-		} catch (error) {
-			repairs.push({
-				path: ["will", String(index)],
-				action: "delete",
-				reason: `场记记录.will[${index}]：${error instanceof Error ? error.message : String(error)}`,
-			});
-		}
-	}
-	return captured;
-}
-
-/**
- * 场面卡只在新场的第一楼要求；其余楼层模型照旧给出时按空处理并记入
- * repairs，不整次拒绝。
- */
-function readSceneCard(
-	value: unknown,
-	sceneStarts: boolean,
-	present: readonly string[],
-	beat: string,
-	repairs: LedgerRepair[],
-): SceneCard | null {
-	if (value === undefined || value === null) {
-		if (sceneStarts) {
-			repairs.push({
-				path: ["sceneCard"],
-				action: "fill",
-				reason: "开新场缺少 sceneCard，已按在场人物与本楼变化自动补齐",
-			});
-			return {
-				present: present.map((who) => ({ who, want: "应对当前局面" })),
-				change: beat,
-			};
-		}
-		return null;
-	}
-	if (!sceneStarts) {
-		repairs.push({
-			path: ["sceneCard"],
-			action: "delete",
-			reason: "这一楼没有开场，sceneCard 已丢弃",
-		});
-		return null;
-	}
-	return assertSceneCard(value, "场记记录.sceneCard");
-}
-
-function readEmptyConditions(
-	value: unknown,
-	repairs: LedgerRepair[],
-): readonly SceneLogConditionJudgment[] {
-	if (value === undefined) return [];
-	if (!Array.isArray(value)) {
-		throw new Error("场记记录.conditions 必须是数组");
-	}
-	if (value.length > 0) {
-		repairs.push({
-			path: ["conditions"],
-			action: "delete",
-			reason: "故事里没有待判断的文本条件，conditions 里给出的条目已丢弃",
-		});
-	}
-	return [];
-}
-
-function readBits(
-	value: unknown,
-	known: readonly DirectorBit[],
-	repairs: LedgerRepair[],
-): readonly string[] {
-	if (value === undefined) return [];
-	if (!Array.isArray(value)) {
-		throw new Error("场记记录.bits 必须是数组");
-	}
-	const allowed = new Set(known.map((bit) => bit.id));
-	const selected: string[] = [];
-	for (const [index, item] of value.entries()) {
-		const id = requireNonEmptyString(item, `场记记录.bits[${index}]`);
-		if (!allowed.has(id)) {
-			repairs.push({
-				path: ["bits", id],
-				action: "delete",
-				reason: `场记记录.bits[${index}] 不是这个故事的剧情小品：${id}`,
-			});
-			continue;
-		}
-		selected.push(id);
-	}
-	return dedupe(selected);
-}
-
-function readProposedState(value: unknown, label: string): SceneLogState {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, STATE_FIELDS, label);
-	const state = assertSceneLogState(
-		{
-			...record,
-			value: record.op === "delete" ? null : record.value,
-		},
-		label,
-	);
-	return state;
-}
-
-function quoteOf(value: unknown): string | null {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) {
-		return null;
-	}
-	const quote = (value as Record<string, unknown>).sourceQuote;
-	return typeof quote === "string" && quote.length > 0 ? quote : null;
-}
 
 export interface SceneLogHandlerOptions {
 	/** 场记读取的最近楼层数；默认 6。 */
@@ -527,7 +114,7 @@ function buildSystemPrompt(
 			: []),
 		...(parts.options
 			? [
-					`- options：玩家下一步可以直接发送的 ${OPTION_MIN} 到 ${OPTION_MAX} 条行动或台词，第一人称，具体到人和物，互不重复，不复述已经发生的事。`,
+					`- options：玩家下一步可以直接发送的 ${SCENE_LOG_OPTION_MIN} 到 ${SCENE_LOG_OPTION_MAX} 条行动或台词，第一人称，具体到人和物，互不重复，不复述已经发生的事。`,
 				]
 			: []),
 		...(parts.events
@@ -607,7 +194,7 @@ function buildUserContent(
  */
 export function createSceneLogHandler(
 	options: SceneLogHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const windowFloors = positiveInteger(
 		options.windowFloors ?? SCENE_LOG_WINDOW_FLOORS,
 		"场记的最近楼层窗口",
@@ -821,24 +408,6 @@ export function createSceneLogHandler(
 			applyCapturedUserWills(store, job.storyId, nodeId, parsed.will);
 		}
 	};
-}
-
-function requireNonEmptyString(value: unknown, label: string): string {
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${label} 必须是非空字符串`);
-	}
-	return value.trim();
-}
-
-function dedupe(values: readonly string[]): string[] {
-	const seen = new Set<string>();
-	const result: string[] = [];
-	for (const value of values) {
-		if (seen.has(value)) continue;
-		seen.add(value);
-		result.push(value);
-	}
-	return result;
 }
 
 function positiveInteger(value: number, label: string): number {

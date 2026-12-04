@@ -1,11 +1,11 @@
 import type {
 	BackgroundJob,
-	BackgroundJobHandler,
-} from "../background/types.js";
+	DomainBackgroundJobHandler,
+} from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { normalizeEntityName } from "../entity.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import type { LoreEntry } from "../memory/lore.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
@@ -200,7 +200,7 @@ export interface VisualProfileHandlerOptions {
  */
 export function createVisualProfileHandler(
 	options: VisualProfileHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const input = collectVisualProfileInput(store, job.storyId);
 		if (input === null) return;

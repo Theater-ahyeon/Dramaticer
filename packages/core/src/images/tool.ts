@@ -1,7 +1,7 @@
 import type { UnitOfWorkPorts } from "../domain/ports.js";
+import type { DeepToolDefinition } from "../domain/tools.js";
 import type { LlmToolCall } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
-import type { DeepToolDefinition } from "../tools/registry.js";
 import { IMAGE_SHOTS, MAX_IMAGE_PROMPT_CHARACTERS } from "./prompt.js";
 import {
 	MAX_IMAGE_SCENE_CHARS,

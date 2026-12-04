@@ -2,18 +2,20 @@ import {
 	type BlueprintEntry,
 	assertBlueprintEntries,
 } from "../blueprint/story-blueprint.js";
+import {
+	parseDeclarativePlugins,
+	parseDeclarativeRequirements,
+} from "../domain/declarative-parsers.js";
+import type {
+	DeclarativePlugin,
+	DeclarativeRequirements,
+} from "../domain/declarative-plugins.js";
 import { normalizeEntityName } from "../entity.js";
 import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
 import {
 	type DramaticerRuleDeclaration,
 	parseDramaticerRuleDeclarations,
 } from "../ledger/rules.js";
-import {
-	type DeclarativePlugin,
-	type DeclarativeRequirements,
-	parseDeclarativePlugins,
-	parseDeclarativeRequirements,
-} from "../plugins/declarative.js";
 import { type DirectorBit, parseDirectorBitDefinitions } from "./bits.js";
 import {
 	type DramaticerEventDefinition,

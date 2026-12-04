@@ -1,8 +1,10 @@
 import {
 	BackgroundJobDeferredError,
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
+} from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
+import { type LlmMessage, NO_CONTINUATION } from "../domain/llm.js";
 import {
 	GAP_PASS_DROPPED_SEGMENTS,
 	GAP_PASS_JOB_KIND,
@@ -22,24 +24,11 @@ import {
 	assertPlainObject,
 	rejectUnknownKeys,
 } from "../json.js";
-import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { EVENT_WINDOW_FLOORS } from "../memory/event.js";
-import {
-	type EventWindow,
-	formatEventWindow,
-	parseEventBatchExtraction,
-	recordExtractedEvents,
-	selectEventWindow,
-} from "../memory/extract.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
-import { SCENE_WINDOW_FLOORS, saveSceneAnalysisText } from "../memory/scene.js";
-import type { StoryStore } from "../store/story-store.js";
-import type { TimelineNode } from "../timeline.js";
 import {
 	MEMORY_REVISION_WINDOW_FLOORS,
 	applyRevisionDrafts,
 	parseRevisionResponse,
-} from "./revision.js";
+} from "../ledger/revision.js";
 import {
 	LEDGER_PATH_GUIDE,
 	type PrepareSettlementOptions,
@@ -50,13 +39,24 @@ import {
 	formatStateDefinitions,
 	parseSettleResponse,
 	prepareSettlement,
-} from "./settle.js";
+} from "../ledger/settle.js";
 import {
 	USER_WILL_WINDOW_FLOORS,
 	applyCapturedUserWills,
 	parseUserWillResponse,
 	readExistingWills,
-} from "./user-will.js";
+} from "../ledger/user-will.js";
+import { EVENT_WINDOW_FLOORS } from "../memory/event.js";
+import {
+	type EventWindow,
+	formatEventWindow,
+	parseEventBatchExtraction,
+	recordExtractedEvents,
+	selectEventWindow,
+} from "../memory/extract.js";
+import { SCENE_WINDOW_FLOORS, saveSceneAnalysisText } from "../memory/scene.js";
+import type { StoryStore } from "../store/story-store.js";
+import type { TimelineNode } from "../timeline.js";
 
 export {
 	assertGapPassDroppedEntries,
@@ -71,7 +71,7 @@ export {
 	type GapPassSegmentRejection,
 	isGapPassSegment,
 	type NewGapPassRun,
-};
+} from "../domain/scene-log.js";
 
 export interface GapPassHandlerOptions extends PrepareSettlementOptions {
 	/** 现场分析读取的最近楼层数；默认 6。 */
@@ -103,7 +103,7 @@ interface GapPassInputs {
  */
 export function createGapPassHandler(
 	options: GapPassHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const settlementOptions: PrepareSettlementOptions = {
 		windowSize: options.windowSize,
 		conflictWindowFloors: options.conflictWindowFloors,

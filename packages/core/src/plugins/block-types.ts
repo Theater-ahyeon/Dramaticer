@@ -1,4 +1,4 @@
-import { IMAGE_BLOCK_TEMPLATE } from "../blocks/templates.js";
+import { DEFAULT_BLOCK_TYPES } from "../blocks/default-types.js";
 import type {
 	BlockTypeDefinition,
 	BlockTypeRegistry,
@@ -6,6 +6,11 @@ import type {
 import { createBlockTypeRegistry } from "../blocks/types.js";
 import type { PluginDefinition, PluginKernel } from "./contracts.js";
 import { createStaticKernel } from "./static-kernel.js";
+
+export {
+	DEFAULT_BLOCK_TYPES,
+	defaultBlockTypeRegistry,
+} from "../blocks/default-types.js";
 
 /** 内置块类型插件：每个插件向内核注册一个块类型。 */
 export interface BlockTypePlugin extends PluginDefinition {
@@ -25,85 +30,30 @@ function blockTypePlugin(
 	};
 }
 
-/** DESIGN §6 的原生协议块与 §11 的写入类文本标签；顺序即注册顺序。 */
-export const BLOCK_TYPE_PLUGINS: readonly BlockTypePlugin[] = [
-	blockTypePlugin("block.thinking", {
-		name: "thinking",
-		display: { kind: "hidden" },
-		context: { kind: "drop" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.options", {
-		name: "选项",
-		display: { kind: "native", component: "options" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.status", {
-		name: "状态栏",
-		display: { kind: "native", component: "status" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.variables", {
-		name: "变量更新",
-		display: { kind: "hidden" },
-		context: { kind: "drop" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.analysis", {
-		name: "分析",
-		display: { kind: "native", component: "analysis" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.image", {
-		name: "图片",
-		display: { kind: "html", template: IMAGE_BLOCK_TEMPLATE },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.header", {
-		name: "页眉",
-		display: { kind: "native", component: "header" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.whisper", {
-		name: "悄悄话",
-		display: { kind: "native", component: "whisper" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.narration", {
-		name: "旁白",
-		display: { kind: "native", component: "narration" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.memo", {
-		name: "备忘",
-		display: { kind: "native", component: "memo" },
-		context: { kind: "keep" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.state-update", {
-		name: "state_update",
-		display: { kind: "hidden" },
-		context: { kind: "drop" },
-		semantics: { kind: "none" },
-	}),
-	blockTypePlugin("block.plot-note", {
-		name: "plot_note",
-		display: { kind: "hidden" },
-		context: { kind: "drop" },
-		semantics: { kind: "none" },
-	}),
-];
+const BLOCK_TYPE_PLUGIN_NAMES: Readonly<Record<string, string>> = {
+	thinking: "block.thinking",
+	选项: "block.options",
+	状态栏: "block.status",
+	变量更新: "block.variables",
+	分析: "block.analysis",
+	图片: "block.image",
+	页眉: "block.header",
+	悄悄话: "block.whisper",
+	旁白: "block.narration",
+	备忘: "block.memo",
+	state_update: "block.state-update",
+	plot_note: "block.plot-note",
+};
 
-/** 内置块类型定义，顺序与注册顺序一致。 */
-export const DEFAULT_BLOCK_TYPES: readonly BlockTypeDefinition[] =
-	BLOCK_TYPE_PLUGINS.map((plugin) => plugin.definition);
+/** DESIGN §6 的原生协议块与 §11 的写入类文本标签；顺序即注册顺序。 */
+export const BLOCK_TYPE_PLUGINS: readonly BlockTypePlugin[] =
+	DEFAULT_BLOCK_TYPES.map((definition) => {
+		const pluginName = BLOCK_TYPE_PLUGIN_NAMES[definition.name];
+		if (pluginName === undefined) {
+			throw new Error(`未知内置块类型：${definition.name}`);
+		}
+		return blockTypePlugin(pluginName, definition);
+	});
 
 /** 只装载内置块类型的内核；解析器的缺省块类型从这里取。 */
 export const DEFAULT_BLOCK_TYPE_KERNEL: PluginKernel =
@@ -121,9 +71,4 @@ export function blockTypeRegistryFromKernel(
 		return definition;
 	});
 	return createBlockTypeRegistry(types);
-}
-
-/** 缺省块类型注册表；解析器与历史视图在没有传块类型时按内核当前注册读取。 */
-export function defaultBlockTypeRegistry(): BlockTypeRegistry {
-	return blockTypeRegistryFromKernel(DEFAULT_BLOCK_TYPE_KERNEL);
 }

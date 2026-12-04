@@ -1,13 +1,13 @@
 import type {
 	BackgroundJob,
-	BackgroundJobHandler,
-} from "../background/types.js";
+	DomainBackgroundJobHandler,
+} from "../domain/background.js";
+import { parseJsonOutputObject } from "../domain/json-output.js";
 import { normalizeEntityName } from "../entity.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { JsonObject } from "../json.js";
 import type { LlmClient, LlmMessage } from "../llm/types.js";
 import { NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputObject } from "../memory/json-output.js";
 import { readNotebookPages } from "../memory/notebook.js";
 import type { NotebookPage } from "../memory/notebook.js";
 import { renderWorldIndex } from "../memory/situation.js";
@@ -631,7 +631,7 @@ function organizeFloor(
 /** 后台岗位「画面整理」：一次调用整理一楼，成功后再排 illustrate。 */
 export function createImageOrganizerHandler(
 	options: ImageOrganizerHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	return async ({ store, client, job, signal }) => {
 		const config = store.getStorySettings(job.storyId).imageConfig;
 		if (config.mode === "off" || !workflowReady(store, config)) return;

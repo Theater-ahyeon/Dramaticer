@@ -17,4 +17,3 @@ export * from "./planner.js";
 export * from "./pool.js";
 export * from "./similarity.js";
 export * from "./types.js";
-export * from "./undo.js";

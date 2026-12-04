@@ -1,8 +1,8 @@
 import {
-	type BackgroundJobHandler,
+	type DomainBackgroundJobHandler,
 	requireJobNodeId,
-} from "../background/types.js";
-import type { NpcAgenda } from "../director/pool.js";
+} from "../domain/background.js";
+import type { NpcAgenda } from "../domain/director.js";
 import { normalizeEntityName } from "../entity.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -78,7 +78,7 @@ export function parseNpcAgendaProgress(text: string): NpcAgendaProgress[] {
  */
 export function createNpcAgendaHandler(
 	options: NpcAgendaHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const chapterSize = options.chapterSize ?? DEFAULT_CHAPTER_SIZE;
 	if (!Number.isInteger(chapterSize) || chapterSize < 2) {
 		throw new Error("NPC 议程的章节窗口必须是不小于 2 的整数");

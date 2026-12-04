@@ -1,21 +1,9 @@
-import type { BackgroundJobEntry } from "../background/registry.js";
-import type { BackgroundJobRegistry } from "../background/types.js";
-import type { BackgroundJobType } from "../background/types.js";
 import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
 import {
 	BLUEPRINT_SUGGESTION_JOB_KIND,
 	blueprintSuggestionNeedsRun,
 	createBlueprintSuggestionHandler,
 } from "../blueprint/suggestions.js";
-import {
-	PLAN_PREPARE_JOB_KIND,
-	PLAN_REVIEW_JOB_KIND,
-	createPlanPrepareHandler,
-	createPlanReviewHandler,
-	planPrepareNeedsRun,
-	planReviewNeedsRun,
-} from "../chat/plan-turn.js";
-import {} from "../director/bit-judgments.js";
 import {
 	CANDIDATE_ACTIONS_JOB_KIND,
 	createCandidateActionsHandler,
@@ -30,6 +18,7 @@ import {
 	createDirectorPlanHandler,
 	directorPlanNeedsRun,
 } from "../director/planner.js";
+import type { LlmClient } from "../domain/llm.js";
 import {
 	IMAGE_ORGANIZER_JOB_KIND,
 	createImageOrganizerHandler,
@@ -46,28 +35,16 @@ import {
 	createIllustrateHandler,
 	illustrateNeedsRun,
 } from "../images/queue.js";
-import { GAP_PASS_JOB_KIND, createGapPassHandler } from "../ledger/gap-pass.js";
 import {
 	MEMORY_REVISION_JOB_KIND,
 	createMemoryRevisionHandler,
 } from "../ledger/revision.js";
-import {
-	SCENE_ARCHIVE_JOB_KIND,
-	createSceneArchiveHandler,
-	createSceneArchiveNeedsRun,
-} from "../ledger/scene-archive.js";
-import {
-	SCENE_LOG_JOB_KIND,
-	createSceneLogHandler,
-	readSituationParts,
-} from "../ledger/scene-log.js";
 import { SETTLE_JOB_KIND, createSettleHandler } from "../ledger/settle.js";
 import {
 	USER_WILL_JOB_KIND,
 	createUserWillHandler,
 } from "../ledger/user-will.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
-import type { LlmClient } from "../llm/types.js";
 import {
 	COMPRESSION_JOB_KIND,
 	createCompressionHandler,
@@ -112,8 +89,28 @@ import {
 	createOpeningHandler,
 	openingPackNeedsRun,
 } from "../opening/opening.js";
-import type { PluginDefinition } from "./contracts.js";
-import { createStaticKernel } from "./static-kernel.js";
+import type { PluginDefinition } from "../plugins/contracts.js";
+import { createStaticKernel } from "../plugins/static-kernel.js";
+import { GAP_PASS_JOB_KIND, createGapPassHandler } from "./gap-pass.js";
+import {
+	PLAN_PREPARE_JOB_KIND,
+	createPlanPrepareHandler,
+	planPrepareNeedsRun,
+} from "./plan-prepare.js";
+import {
+	PLAN_REVIEW_JOB_KIND,
+	createPlanReviewHandler,
+	planReviewNeedsRun,
+} from "./plan-review.js";
+import type { BackgroundJobEntry } from "./registry.js";
+import {
+	SCENE_ARCHIVE_JOB_KIND,
+	createSceneArchiveHandler,
+	createSceneArchiveNeedsRun,
+} from "./scene-archive-job.js";
+import { createSceneLogHandler } from "./scene-log-job.js";
+import { SCENE_LOG_JOB_KIND, readSituationParts } from "./scene-log-parse.js";
+import type { BackgroundJobRegistry, BackgroundJobType } from "./types.js";
 
 /** 内置后台任务插件：每个插件向内核注册一种任务类型。 */
 export interface BackgroundJobPlugin extends PluginDefinition {

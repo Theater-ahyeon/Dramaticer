@@ -1,20 +1,22 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import type { BackgroundJobEntry } from "../background/registry.js";
-import type { BackgroundJobType } from "../background/types.js";
 import type { BlockTypeDefinition } from "../blocks/types.js";
 import type {
-	ContextSlotContent,
 	ContextSlotProvider,
 	ContextSlotRequest,
 } from "../context/assembler.js";
-import type { ContextSlotName } from "../context/template.js";
-import type { DeepToolDefinition, ToolPhase } from "../tools/registry.js";
+import type { ContextSlotContent } from "../domain/context-trace.js";
+import type { ContextSlotName } from "../domain/context.js";
 import type {
 	FloorRenderOutcome,
 	FloorRenderRequest,
 	FloorRendererDefinition,
 	RegisteredFloorRenderer,
-} from "./floor-renderers.js";
+} from "../domain/extensions.js";
+import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
+import type {
+	BackgroundJobEntry,
+	BackgroundJobType,
+} from "./background-contracts.js";
 
 export type PluginState =
 	| "active"

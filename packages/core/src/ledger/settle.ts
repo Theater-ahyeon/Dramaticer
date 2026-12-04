@@ -1,10 +1,12 @@
-import type { BackgroundJobHandler } from "../background/types.js";
+import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import {
 	type ResolvedDirectorBeat,
 	resolveCurrentBeat,
-} from "../director/plan.js";
+} from "../domain/director-plan-resolve.js";
 import { findLockingPrefix } from "../domain/edits.js";
+import { parseJsonOutputArray } from "../domain/json-output.js";
 import type { LedgerWritePriority } from "../domain/ledger.js";
+import { quoteMatches } from "../domain/quote.js";
 import {
 	type EntityKind,
 	type NewEntityInput,
@@ -17,8 +19,6 @@ import {
 	rejectUnknownKeys,
 } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
-import { parseJsonOutputArray } from "../memory/json-output.js";
-import { quoteMatches } from "../memory/quote.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { StateDiffOp, StoryTime, TimelineNode } from "../timeline.js";
 import { ledgerChangeCardId, readBeforeEntry } from "./cards.js";
@@ -350,7 +350,7 @@ export function buildSettlementMessages(
 /** 生成台账结算的后台任务处理器。 */
 export function createSettleHandler(
 	options: SettleHandlerOptions = {},
-): BackgroundJobHandler {
+): DomainBackgroundJobHandler<StoryStore> {
 	const resolved = resolveSettlementOptions(options);
 	return async ({ store, client, job, signal }) => {
 		const window = prepareSettlement(store, job.storyId, resolved);
