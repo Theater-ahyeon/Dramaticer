@@ -9,6 +9,7 @@ export const DEEP_TURN_TOOL_OPTIONS: readonly {
 	readonly label: string;
 }[] = [
 	{ value: "memory_search", label: "回忆中……（memory_search）" },
+	{ value: "codex_lookup", label: "翻阅世界图谱……（codex_lookup）" },
 	{ value: "lore_lookup", label: "查阅设定……（lore_lookup）" },
 	{ value: "state_get", label: "读取状态……（state_get）" },
 	{ value: "ledger_read", label: "读取台账……（ledger_read）" },

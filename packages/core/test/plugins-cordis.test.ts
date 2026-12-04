@@ -13,7 +13,6 @@ import {
 	migrateLoreEntriesToNative,
 	readLoreRevision,
 	readPluginsScopeRevision,
-	readStagedWorldAxioms,
 	readStoryBackgroundSwitches,
 	readStoryPluginScopeState,
 	readWritingEntries,
@@ -24,8 +23,8 @@ import {
 import { openTempStore } from "./temp-store.js";
 
 describe("Cordis L0 插件元数据、互斥矩阵与 4 套预设档案", () => {
-	it("完整登记 12 个正交粗粒度插件与 4 套档案，卸载默认 retain 且 schema 保持 v89", () => {
-		expect(LATEST_SCHEMA_VERSION).toBe(89);
+	it("完整登记 12 个正交粗粒度插件与 4 套档案，卸载默认 retain 且 schema 保持 v90", () => {
+		expect(LATEST_SCHEMA_VERSION).toBe(90);
 		expect(CORDIS_PLUGIN_CATALOG).toHaveLength(12);
 		expect(CORDIS_PLUGIN_CATALOG.map((item) => item.id)).toEqual([
 			"native.world-codex",
@@ -309,15 +308,15 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		expect(
 			readWritingEntries(store, "s1").some((item) => item.name === "文风约束"),
 		).toBe(true);
-		expect(
-			readStagedWorldAxioms(store, "s1").map((item) => item.title),
-		).toEqual(["灵脉铁律"]);
+		expect(store.listWorldAxioms("s1").map((item) => item.title)).toEqual([
+			"灵脉铁律",
+		]);
 
 		// 二次运行严格幂等，不重复写入
 		const second = migrateLoreEntriesToNative(store, "s1");
 		expect(second.migratedNow).toBe(0);
 		expect(second.alreadyMigrated).toBe(4);
-		expect(readStagedWorldAxioms(store, "s1")).toHaveLength(1);
+		expect(store.listWorldAxioms("s1")).toHaveLength(1);
 		expect(readWritingEntries(store, "s1")).toHaveLength(1);
 	});
 
@@ -364,7 +363,7 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		expect(scopeDefault.providers.lore_constant).toBeDefined();
 		await scopeDefault.dispose();
 
-		// 切到 minimalist-pure-write 后再装配，记忆与世界图谱任务停用，lore_entries / staged_axioms 仍保留
+		// 切到 minimalist-pure-write 后再装配，记忆与世界图谱任务停用，lore_entries / world_axioms 仍保留
 		updateStoryPluginScope(store, "s1", {
 			profileId: "minimalist-pure-write",
 		});
@@ -375,7 +374,7 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		});
 		expect(scopeMinimal.backgroundRegistry.has(SETTLE_JOB_KIND)).toBe(false);
 		expect(scopeMinimal.backgroundRegistry.has(SCENE_JOB_KIND)).toBe(false);
-		expect(readStagedWorldAxioms(store, "s1")).toHaveLength(1);
+		expect(store.listWorldAxioms("s1")).toHaveLength(1);
 		await scopeMinimal.dispose();
 	});
 });

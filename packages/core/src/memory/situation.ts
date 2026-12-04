@@ -6,7 +6,9 @@ import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import { readNotebookPages } from "./notebook.js";
 import {
 	type MemoryStateItem,
+	collectPositiveBeliefLines,
 	compileWikiPages,
+	formatKnowerOnlySecretLine,
 	readMemorySecrets,
 	readMemoryState,
 } from "./view.js";
@@ -90,8 +92,8 @@ function groupByOwner(
 
 /**
  * 把当前路径上的状态、在场者、场面目标与秘密渲染成局面卡。没有任何可写的
- * 内容时返回 null。秘密只出现在「知情边界」一节里，并写明谁不知道；人物
- * 自己的那一行只写状态、位置与衣着，不带秘密内容。
+ * 内容时返回 null。秘密仅在独立「私密事实（仅知情者）」与「局部认知」行呈现，
+ * 不出现未列为知情者的角色姓名；人物自己的那一行只写状态、位置与衣着。
  */
 export function renderSituationCard(
 	store: StoryStore,
@@ -235,16 +237,29 @@ export function renderSituationCard(
 		}
 	}
 
-	const secrets = readMemorySecrets(store, storyId, nodeId)
-		.filter((secret) => secret.unaware.length > 0)
-		.slice(-6);
+	const secrets = readMemorySecrets(store, storyId, nodeId).slice(-6);
+	const presentBeliefFilter = presentSet.size > 0 ? presentSet : undefined;
+	for (const belief of collectPositiveBeliefLines(
+		secrets,
+		presentBeliefFilter,
+	)) {
+		lines.push({
+			text: `局部认知：${belief.line}`,
+			source: {
+				kind: "state",
+				target: `belief|${belief.actor}`,
+				label: `${belief.actor} 的局部认知`,
+			},
+			priority: 2,
+		});
+	}
 	for (const secret of secrets) {
 		lines.push({
-			text: `知情边界：「${secret.text}」——${secret.knowers.length > 0 ? `${secret.knowers.join("、")}知道；` : ""}${secret.unaware.join("、")}不知道`,
+			text: formatKnowerOnlySecretLine(secret),
 			source: {
 				kind: "state",
 				target: `secret|${secret.id}`,
-				label: "知情边界",
+				label: "私密事实",
 			},
 			priority: 2,
 		});
@@ -311,7 +326,7 @@ export interface WorldIndex {
 
 /**
  * 世界索引：每个实体与每条未收的线一行，从记事页的一行简介拼出，约 200 字。
- * 解决「模型不会去搜它不知道自己忘了的东西」。没有内容时返回 null。
+ * 给模型一张全局地图以主动按需检索。没有内容时返回 null。
  */
 export function renderWorldIndex(
 	store: StoryStore,

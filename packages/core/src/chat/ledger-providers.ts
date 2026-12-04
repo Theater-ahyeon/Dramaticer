@@ -257,17 +257,20 @@ export function createProfileSlotProvider(
 				sections.push(`人物档案：\n${blocks.join("\n\n")}`);
 			}
 			if (annotatedScenes.length > 0) {
-				const lines = annotatedScenes.map(
-					(fact) =>
-						`- 场次 ${fact.endNodeId}（${clipProfileSummary(fact.summary)}）：${fact.uninformed.join("、")}不在场、不知情`,
-				);
-				sections.push(`知情标注：\n${lines.join("\n")}`);
+				const lines = annotatedScenes.map((fact) => {
+					const knowersText =
+						fact.informed.length > 0
+							? `仅 ${fact.informed.join("、")} 知情`
+							: "仅当场知情者知晓";
+					return `- 场次 ${fact.endNodeId}（${clipProfileSummary(fact.summary)}）：${knowersText}`;
+				});
+				sections.push(`知情标注（仅列知情者）：\n${lines.join("\n")}`);
 				for (const fact of annotatedScenes) {
 					items.push(
 						contextItem(
 							`场次 ${fact.endNodeId} 的知情标注`,
 							estimator(
-								`${clipProfileSummary(fact.summary)}：${fact.uninformed.join("、")}`,
+								`${clipProfileSummary(fact.summary)}：${fact.informed.join("、")}`,
 							),
 							{ kind: "scene", nodeId: fact.endNodeId },
 						),

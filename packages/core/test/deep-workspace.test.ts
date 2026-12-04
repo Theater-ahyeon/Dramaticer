@@ -220,7 +220,7 @@ function systemText(request: LlmRequest): string {
 }
 
 describe("深回合的自查清单", () => {
-	it("包含状态、不知情者、最近节拍、偏好与待埋伏笔", async () => {
+	it("包含状态、正向私密边界、最近节拍、偏好与待埋伏笔", async () => {
 		const { store } = openTempStore();
 		seedStory(store);
 		const { client, requests } = createScriptedClient([{ text: "正文。" }]);
@@ -232,8 +232,10 @@ describe("深回合的自查清单", () => {
 		expect(system).toContain("状态对得上");
 		expect(system).toContain("凛");
 		expect(system).toContain("青铜匕首");
-		expect(system).toContain("没有写出不知情的人知道的事");
-		expect(system).toContain("卫宫不知道「匕首是假的」");
+		expect(system).toContain("私密事实仅限知情者知晓");
+		expect(system).toContain("仅凛知晓「匕首是假的」");
+		expect(system).not.toContain("不知道");
+		expect(system).not.toContain("不知情");
 		expect(system).toContain("上两楼的节拍是「试探、对峙」");
 		expect(system).toContain("别写死角色");
 		expect(system).toContain("把匕首还给卫宫");

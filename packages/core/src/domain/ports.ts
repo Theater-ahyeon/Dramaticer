@@ -67,6 +67,7 @@ import type {
 } from "./scene-log.js";
 import type { StorySettings, StorySettingsUpdate } from "./story-settings.js";
 import type { TurnTrace } from "./turn-trace.js";
+import type { WorldCodexUowPort } from "./world-codex.js";
 
 /** 追加楼层节点的输入参数；不含任何修改已有 raw 的能力（I4）。 */
 export interface AppendNodeInput {
@@ -344,6 +345,7 @@ export interface UnitOfWorkPorts {
 	readonly images: ImagesUowPort;
 	readonly preferences: PreferencesUowPort;
 	readonly replay: ReplayUowPort;
+	readonly worldCodex: WorldCodexUowPort;
 }
 
 /**

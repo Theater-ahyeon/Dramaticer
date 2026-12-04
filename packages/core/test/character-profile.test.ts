@@ -286,7 +286,9 @@ describe("人物档案", () => {
 			"想要：离开这里（场次 a4）",
 		);
 		expect(content?.messages[0]?.content).toContain("上次出场：场次 a4");
-		expect(content?.messages[0]?.content).toContain("门卫不在场、不知情");
+		expect(content?.messages[0]?.content).toContain("知情标注（仅列知情者）：");
+		expect(content?.messages[0]?.content).toContain("仅 凛、老师 知情");
+		expect(content?.messages[0]?.content).not.toContain("不知情");
 		expect(content?.source).toBe("profile:2 人，知情标注 2 场");
 
 		// 人物档案不在 v5 的默认模板里（由相关页面取代），自定义模板照样能用。

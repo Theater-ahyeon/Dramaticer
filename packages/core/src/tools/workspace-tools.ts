@@ -268,10 +268,14 @@ function renderSecrets(context: WorkspaceContext): string {
 	);
 	if (secrets.length === 0) return "还没有记下任何秘密。";
 	return secrets
-		.map(
-			(secret) =>
-				`- 「${secret.text}」\n  知道：${secret.knowers.join("、")}\n  不知道：${secret.unaware.join("、")}`,
-		)
+		.map((secret) => {
+			const knowers =
+				secret.knowers.length > 0 ? secret.knowers.join("、") : "暂无";
+			const beliefs = Object.entries(secret.mistakenBeliefs).map(
+				([actor, belief]) => `\n  局部认知（${actor}）：${belief}`,
+			);
+			return `- 「${secret.text}」\n  仅知情者：${knowers}${beliefs.join("")}`;
+		})
 		.join("\n");
 }
 

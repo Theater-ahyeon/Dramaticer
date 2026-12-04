@@ -135,7 +135,8 @@ describe("秘密投影", () => {
 		expect(before).toHaveLength(1);
 		expect(before[0]?.text).toBe("凛把钥匙藏进钟楼");
 		expect(before[0]?.knowers).toEqual(["凛"]);
-		expect(before[0]?.unaware).toEqual(["卫宫", "远坂"]);
+		expect(before[0]?.mistakenBeliefs).toEqual({});
+		expect("unaware" in (before[0] ?? {})).toBe(false);
 
 		setState(store, "n2", ["knowledge", "卫宫", "k1"], {
 			factId: secret.id,
@@ -144,7 +145,7 @@ describe("秘密投影", () => {
 		const after = readMemorySecrets(store, "s1", "n2");
 		expect(after).toHaveLength(1);
 		expect(after[0]?.knowers).toEqual(["凛", "卫宫"]);
-		expect(after[0]?.unaware).toEqual(["远坂"]);
+		expect(after[0]?.mistakenBeliefs).toEqual({});
 	});
 
 	it("公开事件与标了星号的事件不算秘密", () => {

@@ -12,6 +12,7 @@ import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import { MAX_MEMORY_EVENT_LIMIT } from "../memory/event.js";
 import { renderSituationCard } from "../memory/situation.js";
+import { recallCodexL2Fallback } from "../memory/world-codex-retrieval.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -54,8 +55,13 @@ export {
 	createSummarySlotProvider,
 } from "./summary-provider.js";
 export {
+	type PagesSlotProviderOptions,
+	type WorldIndexSlotProviderOptions,
 	createBlueprintSlotProvider,
 	createCanonWindowSlotProvider,
+	createCodexCharacterSlotProvider,
+	createCodexConstantSlotProvider,
+	createCodexDynamicSlotProvider,
 	createPagesSlotProvider,
 	createSceneCardSlotProvider,
 	createSceneSlotProvider,
@@ -114,6 +120,8 @@ export interface MemorySlotProviderOptions {
 	readonly reranker?: RerankClient | null;
 	/** 判断整个故事是否还放得下上下文时使用；默认按字符估算。 */
 	readonly tokenEstimator?: TokenEstimator;
+	/** 启用 `native.world-codex` 时开启非在场深层档案与开放伏笔 L2 兜底召回。 */
+	readonly codexFallback?: boolean;
 }
 
 export const DEFAULT_MEMORY_SLOT_LIMIT = 6;
@@ -132,12 +140,14 @@ export function createMemorySlotProvider(
 	}
 	const embedder = options.embedder ?? null;
 	const reranker = options.reranker ?? null;
+	const codexFallback = options.codexFallback === true;
 	const estimator = options.tokenEstimator ?? createTokenEstimator();
 	return {
 		packKey: JSON.stringify({
 			limit,
 			embedder: embedder !== null,
 			reranker: reranker !== null,
+			codexFallback,
 		}),
 		async provide(request): Promise<ContextSlotContent | null> {
 			if (request.nodeId === null) return null;
@@ -156,10 +166,35 @@ export function createMemorySlotProvider(
 				);
 			}
 			const pathBefore = store.getPathToNode(request.nodeId).slice(0, -1);
-			if (pathBefore.length === 0) return null;
+			const recentQuery = [
+				...pathBefore.slice(-2).map((node) => node.raw),
+				current.raw,
+			]
+				.filter((text) => text.trim().length > 0)
+				.join("\n");
+			const codexResult = codexFallback
+				? recallCodexL2Fallback(
+						store,
+						request.storyId,
+						request.nodeId,
+						recentQuery,
+						{
+							estimator,
+						},
+					)
+				: null;
+			if (pathBefore.length === 0) {
+				if (codexResult === null) return null;
+				return {
+					messages: [{ role: "system", content: codexResult.text }],
+					source: codexResult.source,
+					items: codexResult.items,
+				};
+			}
 			const lastBefore = pathBefore[pathBefore.length - 1];
 			if (lastBefore === undefined) return null;
-			// 整个故事都放得下、并且原文窗口能带全时，检索只会重复注入同一批内容。
+			// 整个故事都放得下、并且原文窗口能带全时，检索只会重复注入同一批楼层原文；
+			// 但图谱中未在场的深层设定与伏笔仍通过 L2 召回补充。
 			if (
 				request.budgetTokens !== undefined &&
 				pathBefore.length <= DEFAULT_HISTORY_LIMIT
@@ -168,7 +203,14 @@ export function createMemorySlotProvider(
 					(total, node) => total + estimator(node.raw),
 					0,
 				);
-				if (storyTokens <= request.budgetTokens) return null;
+				if (storyTokens <= request.budgetTokens) {
+					if (codexResult === null) return null;
+					return {
+						messages: [{ role: "system", content: codexResult.text }],
+						source: codexResult.source,
+						items: codexResult.items,
+					};
+				}
 			}
 			const eventsByNode = new Map<string, { id: string; text: string }[]>();
 			const eventTimes = new Map<string, string | null>();
@@ -315,22 +357,39 @@ export function createMemorySlotProvider(
 					);
 				}
 			}
-			if (lines.length === 0) return null;
+			if (lines.length === 0) {
+				if (codexResult === null) return null;
+				return {
+					messages: [{ role: "system", content: codexResult.text }],
+					source: codexResult.source,
+					items: codexResult.items,
+				};
+			}
+			const combinedContent =
+				codexResult === null
+					? `相关记忆（按故事时间排序）：\n${lines.join("\n")}`
+					: `相关记忆（按故事时间排序）：\n${lines.join("\n")}\n\n${codexResult.text}`;
+			const combinedItems =
+				codexResult === null ? items : [...items, ...codexResult.items];
+			const combinedSource =
+				codexResult === null
+					? `memory:${lines.length}`
+					: `memory:${lines.length} + ${codexResult.source}`;
 			return {
 				messages: [
 					{
 						role: "system",
-						content: `相关记忆（按故事时间排序）：\n${lines.join("\n")}`,
+						content: combinedContent,
 					},
 				],
-				source: `memory:${lines.length}`,
+				source: combinedSource,
 				retrieval: {
 					routes: result.routes,
 					hits: result.hits,
 					injectedNodeIds,
 					injected,
 				},
-				items,
+				items: combinedItems,
 			};
 		},
 	};

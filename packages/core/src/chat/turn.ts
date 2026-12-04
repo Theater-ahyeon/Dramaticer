@@ -192,6 +192,7 @@ export async function generateAssistantTurn(
 		transport,
 		illustrate: options.illustrate,
 		featureOverrides: options.featureOverrides,
+		activePluginIds: options.activePluginIds,
 	});
 	const { runId, onRunEvent, draft, notes, guidance } =
 		setupDeepTurnControllers({

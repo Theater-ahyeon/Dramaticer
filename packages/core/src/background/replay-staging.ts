@@ -279,6 +279,7 @@ export function createReplayStagingStore(
 		images: store.ports.images,
 		preferences: store.ports.preferences,
 		replay: store.ports.replay,
+		worldCodex: store.ports.worldCodex,
 	};
 
 	const stagingUow: UnitOfWork = {

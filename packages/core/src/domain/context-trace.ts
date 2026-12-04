@@ -73,6 +73,12 @@ export type ContextItemSource =
 			readonly bookId: string;
 			readonly eventId: number;
 			readonly chapterOrdinal: number;
+	  }
+	| {
+			readonly kind: "codex";
+			readonly section: "axiom" | "profile" | "relation" | "thread";
+			readonly id: string;
+			readonly name: string;
 	  };
 
 /** 上下文里一条可单独定位的内容；tokens 由槽位提供者估算。 */

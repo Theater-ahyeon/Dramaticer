@@ -370,6 +370,21 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"listCanonEventEdits",
 	],
 	sandbox: ["recordSandboxRejection", "listSandboxRejections"],
+	worldCodex: [
+		"listWorldAxioms",
+		"upsertWorldAxiom",
+		"deleteWorldAxiom",
+		"getEntityProfile",
+		"listEntityProfiles",
+		"upsertEntityProfile",
+		"deleteEntityProfile",
+		"listEntityRelations",
+		"upsertEntityRelation",
+		"deleteEntityRelation",
+		"listOpenThreads",
+		"upsertOpenThread",
+		"deleteOpenThread",
+	],
 };
 
 export function attachStoryStoreDelegates<

@@ -358,6 +358,7 @@ function turnOptions(
 		embedder: runtime.embedder,
 		reranker: runtime.reranker,
 		viewpoint: runtime.settings.viewpoint,
+		activePluginIds: runtime.storyScope.activePluginIds,
 		model: runtime.modelAlias,
 		maxTokens: runtime.maxTokens,
 		temperature: runtime.settings.temperature,

@@ -524,6 +524,17 @@ html.theme-swap img.cover {
 	padding-inline: clamp(0px, 1.5vw, 18px);
 }
 @media (max-width: 760px) {
+	html {
+		scroll-padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+	}
+	.codex-console,
+	.codex-console input,
+	.codex-console textarea,
+	.codex-console select {
+		max-width: 100%;
+		min-width: 0;
+		box-sizing: border-box;
+	}
 	.app {
 		grid-template-columns: minmax(0, 1fr);
 	}

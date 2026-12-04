@@ -9,11 +9,7 @@ import type {
 	BackgroundJobType,
 } from "../background/types.js";
 import type { HistoryBlockPolicy } from "../blocks/history.js";
-import type {
-	ContextSlotContent,
-	ContextSlotProvider,
-	ContextSlotProviders,
-} from "../context/assembler.js";
+import type { ContextSlotProviders } from "../context/assembler.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import {
 	CORE_BUS_SERVICES,
@@ -48,17 +44,14 @@ import { NPC_AGENDA_JOB_KIND } from "../memory/npc-agenda.js";
 import { ROLLING_ARCHIVE_JOB_KIND } from "../memory/rolling-archive.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import { BLOCK_TYPE_PLUGINS } from "../plugins/block-types.js";
-import type { PluginDefinition, PluginKernel } from "../plugins/contracts.js";
+import type { PluginKernel } from "../plugins/contracts.js";
 import { createDeclarativeFloorRendererPlugin } from "../plugins/floor-renderers.js";
 import { LiteKernel } from "../plugins/lite-kernel.js";
 import { readStoryFloorRenderers } from "../sandbox/index.js";
-import {
-	readStagedWorldAxioms,
-	readStoryPluginScopeState,
-} from "../settings/story-plugins.js";
+import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
-import { createTokenEstimator } from "../tokens.js";
 import {
+	CODEX_LOOKUP_TOOL_PLUGIN,
 	HISTORY_READ_TOOL_PLUGIN,
 	LEDGER_READ_TOOL_PLUGIN,
 	LORE_LOOKUP_TOOL_PLUGIN,
@@ -90,6 +83,9 @@ import {
 	SUMMARY_SLOT_PLUGIN,
 	USER_WILL_SLOT_PLUGIN,
 	WORLD_INDEX_SLOT_PLUGIN,
+	codexCharacterSlotPlugin,
+	codexConstantSlotPlugin,
+	codexDynamicSlotPlugin,
 } from "./slot-plugins.js";
 
 export interface StoryPluginAssemblerOptions {
@@ -129,7 +125,6 @@ export interface StoryAssembledScope {
 }
 
 const ALWAYS_ON_SLOTS: ReadonlySet<string> = new Set([
-	CHARACTER_SLOT_PLUGIN,
 	PERSONA_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
 	CANON_WINDOW_SLOT_PLUGIN,
@@ -207,6 +202,9 @@ function isSlotPluginActive(
 	enabled: ReadonlySet<string>,
 ): boolean {
 	if (ALWAYS_ON_SLOTS.has(slotPluginName)) return true;
+	if (slotPluginName === CHARACTER_SLOT_PLUGIN) {
+		return !enabled.has("native.world-codex");
+	}
 	if (WORLD_CODEX_SLOTS.has(slotPluginName)) {
 		return enabled.has("native.world-codex");
 	}
@@ -230,10 +228,11 @@ function isToolPluginActive(
 	enabled: ReadonlySet<string>,
 ): boolean {
 	if (ALWAYS_ON_READ_TOOLS.has(toolPluginName)) return true;
+	if (toolPluginName === CODEX_LOOKUP_TOOL_PLUGIN) {
+		return enabled.has("native.world-codex");
+	}
 	if (toolPluginName === LORE_LOOKUP_TOOL_PLUGIN) {
-		return (
-			enabled.has("native.world-codex") || enabled.has("compat.st-worldbook")
-		);
+		return enabled.has("compat.st-worldbook");
 	}
 	if (toolPluginName === MEMORY_SEARCH_TOOL_PLUGIN) {
 		return enabled.has("native.memory-scene");
@@ -270,43 +269,6 @@ function isBackgroundJobActive(
 		return enabled.has("native.visual-stage");
 	}
 	return true;
-}
-
-function createStagedAxiomsSlotPlugin(
-	store: StoryStore,
-	storyId: string,
-): PluginDefinition {
-	const estimator = createTokenEstimator();
-	return {
-		name: "slot.world-codex-axioms",
-		apply(context) {
-			const provider: ContextSlotProvider = {
-				packKey: "world_codex_axioms",
-				provide(request): ContextSlotContent | null {
-					if (request.storyId !== storyId) return null;
-					const axioms = readStagedWorldAxioms(store, request.storyId);
-					if (axioms.length === 0) return null;
-					const lines = axioms.map(
-						(axiom) => `【世界设定·${axiom.title}】${axiom.content}`,
-					);
-					const text = `世界公理与设定：\n${lines.join("\n")}`;
-					return {
-						messages: [{ role: "system", content: text }],
-						source: `world_codex:暂存公理 ${axioms.length} 条`,
-						items: axioms.map((axiom, index) => ({
-							label: axiom.title,
-							tokens: estimator(lines[index] ?? axiom.content),
-							source: {
-								kind: "segment",
-								segmentId: "lore_constant",
-							},
-						})),
-					};
-				},
-			};
-			context.slot("lore_constant", provider);
-		},
-	};
 }
 
 /**
@@ -355,6 +317,9 @@ export class StoryPluginAssembler {
 				}
 			}
 
+			const codexActive =
+				activePluginIds.has("native.world-codex") &&
+				!activePluginIds.has("compat.st-worldbook");
 			const slotConfigs: Record<string, unknown> = {
 				[CHARACTER_SLOT_PLUGIN]: { prompt: options.characterPrompt },
 				[PERSONA_SLOT_PLUGIN]: {
@@ -370,14 +335,21 @@ export class StoryPluginAssembler {
 					worldModel: options.worldModel,
 				},
 				[SITUATION_SLOT_PLUGIN]: { store },
-				[WORLD_INDEX_SLOT_PLUGIN]: { store },
-				[PAGES_SLOT_PLUGIN]: { store },
+				[WORLD_INDEX_SLOT_PLUGIN]: {
+					store,
+					suppressWhenCodexDirectoryActive: codexActive,
+				},
+				[PAGES_SLOT_PLUGIN]: {
+					store,
+					skipPresentWhenCodexActive: codexActive,
+				},
 				[CANON_WINDOW_SLOT_PLUGIN]: { store },
 				[SUMMARY_SLOT_PLUGIN]: { store },
 				[MEMORY_SLOT_PLUGIN]: {
 					store,
 					embedder: options.embedder ?? null,
 					reranker: options.reranker ?? null,
+					codexFallback: codexActive,
 				},
 				[LORE_SLOT_PLUGIN]: { store },
 				[LORE_CONSTANT_SLOT_PLUGIN]: { store },
@@ -401,18 +373,19 @@ export class StoryPluginAssembler {
 					);
 				}
 			}
-			if (
-				activePluginIds.has("native.world-codex") &&
-				!activePluginIds.has("compat.st-worldbook")
-			) {
-				const stagedAxioms = readStagedWorldAxioms(store, storyId);
-				if (stagedAxioms.length > 0) {
-					const status = await kernel.load(
-						createStagedAxiomsSlotPlugin(store, storyId),
-					);
+			if (codexActive) {
+				for (const [plugin, config] of [
+					[
+						codexCharacterSlotPlugin,
+						{ store, prompt: options.characterPrompt },
+					],
+					[codexConstantSlotPlugin, { store }],
+					[codexDynamicSlotPlugin, { store }],
+				] as const) {
+					const status = await kernel.load(plugin, config);
 					if (status.state !== "active") {
 						throw new Error(
-							`原生世界公理槽位装配失败：${status.reason ?? "未激活"}`,
+							`原生世界图谱槽位 ${plugin.name} 装配失败：${status.reason ?? "未激活"}`,
 						);
 					}
 				}

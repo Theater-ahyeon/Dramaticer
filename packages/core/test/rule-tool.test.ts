@@ -187,7 +187,7 @@ describe("rule_check 工具", () => {
 			"state_update",
 			"plot_note",
 			"memory_search",
-			"lore_lookup",
+			"codex_lookup",
 			"state_get",
 			"ledger_read",
 			"rule_check",

@@ -16,6 +16,7 @@ import {
 	isVisualProfileSource,
 } from "../../domain/image-profiles.js";
 import { serializeJsonValue } from "../json-value.js";
+import { CODEX_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -151,6 +152,12 @@ export class EntitiesRepo extends StoreRepo {
 						alias.normalized,
 					);
 				}
+				bumpStoryRevisionByDb(
+					this.db,
+					input.storyId,
+					CODEX_REVISION_KV_KEY,
+					createdAt,
+				);
 				const merged = this.getEntity(existing.id);
 				if (!merged) {
 					throw new Error(`实体读取失败：${existing.id}`);
@@ -181,6 +188,12 @@ export class EntitiesRepo extends StoreRepo {
 			for (const alias of aliases) {
 				insertAlias.run(id, input.storyId, alias.alias, alias.normalized);
 			}
+			bumpStoryRevisionByDb(
+				this.db,
+				input.storyId,
+				CODEX_REVISION_KV_KEY,
+				createdAt,
+			);
 			const entity = this.getEntity(id);
 			if (!entity) {
 				throw new Error(`实体写入后读取失败：${id}`);
@@ -275,13 +288,16 @@ export class EntitiesRepo extends StoreRepo {
 		if (normalized.length === 0) {
 			throw new Error(`实体别名去掉标点与空白后为空：${alias}`);
 		}
-		this.db
-			.prepare(
-				`INSERT INTO entity_aliases (entity_id, story_id, alias, normalized_alias)
-				VALUES (?, ?, ?, ?)
-				ON CONFLICT (entity_id, normalized_alias) DO NOTHING`,
-			)
-			.run(entity.id, entity.storyId, alias, normalized);
+		this.db.transaction(() => {
+			this.db
+				.prepare(
+					`INSERT INTO entity_aliases (entity_id, story_id, alias, normalized_alias)
+					VALUES (?, ?, ?, ?)
+					ON CONFLICT (entity_id, normalized_alias) DO NOTHING`,
+				)
+				.run(entity.id, entity.storyId, alias, normalized);
+			bumpStoryRevisionByDb(this.db, entity.storyId, CODEX_REVISION_KV_KEY);
+		})();
 		const updated = this.getEntity(entity.id);
 		if (!updated) {
 			throw new Error(`实体读取失败：${entity.id}`);

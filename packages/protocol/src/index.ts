@@ -12,3 +12,4 @@ export * from "./sandbox.js";
 export * from "./settings.js";
 export * from "./story.js";
 export * from "./turn.js";
+export * from "./world-codex.js";

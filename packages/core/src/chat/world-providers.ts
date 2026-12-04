@@ -26,6 +26,12 @@ import {
 	WORLD_INDEX_MAX_CHARS,
 	renderWorldIndex,
 } from "../memory/situation.js";
+import {
+	hasCodexL0Content,
+	renderCodexCharacterL0,
+	renderCodexConstantL0,
+	renderCodexSceneL1,
+} from "../memory/world-codex.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import { createTokenEstimator } from "../tokens.js";
@@ -41,16 +47,23 @@ function contextItem(
 /** 相关页面里每页最多带的经历条数；更早的在归档里，检索命中时再带。 */
 const PAGE_PAST_LIMIT = 6;
 
+export interface PagesSlotProviderOptions {
+	/** 当 `native.world-codex` L1 已注入在场实体当下设定时，跳过在场者的 now/base 以防重复注入。 */
+	readonly skipPresentWhenCodexActive?: boolean;
+}
+
 /**
  * 相关页面（v5 §3.3 第四节）：在场者与被提到的久未出场者的记事页整页
  * （现在、底色、最近的经历）。功能页「故事记事」关掉时不注入。
  */
 export function createPagesSlotProvider(
 	store: StoryStore,
+	options: PagesSlotProviderOptions = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
+	const skipPresent = options.skipPresentWhenCodexActive === true;
 	return {
-		packKey: "pages",
+		packKey: skipPresent ? "pages:codex" : "pages",
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
 			const features = readStoryFeatureState(
@@ -66,9 +79,9 @@ export function createPagesSlotProvider(
 				binding === null
 					? null
 					: resolveCanonCursor(store, request.storyId, nodeId);
-			const names: string[] = [
-				...(store.getLatestSceneLogOnPath(nodeId)?.present ?? []),
-			];
+			const presentList = store.getLatestSceneLogOnPath(nodeId)?.present ?? [];
+			const presentSet = new Set(presentList);
+			const names: string[] = [...presentList];
 			if (canon !== null) {
 				for (const participant of canon.event.participants) {
 					names.push(participant);
@@ -109,9 +122,12 @@ export function createPagesSlotProvider(
 				past: readonly string[],
 				source: ContextItemSource,
 			): void => {
+				const omitNowBase = skipPresent && presentSet.has(name);
 				const lines = [
-					now.trim().length > 0 ? `现在：${now.trim()}` : null,
-					base.trim().length > 0 ? `底色：${base.trim()}` : null,
+					!omitNowBase && now.trim().length > 0 ? `现在：${now.trim()}` : null,
+					!omitNowBase && base.trim().length > 0
+						? `底色：${base.trim()}`
+						: null,
 					past.length > 0
 						? `经历：\n${past.map((line) => `- ${line}`).join("\n")}`
 						: null,
@@ -192,24 +208,38 @@ export function createPagesSlotProvider(
 	};
 }
 
+export interface WorldIndexSlotProviderOptions {
+	/** 当 `native.world-codex` L0 目录已在冷前缀注入时，抑制热尾缀重复输出。 */
+	readonly suppressWhenCodexDirectoryActive?: boolean;
+}
+
 /**
  * 世界索引（v5 §3.1）：每个实体与每条未收的线一行，约 200 字，常驻上下文。
  * 功能页「故事记事」关掉时不注入。
  */
 export function createWorldIndexSlotProvider(
 	store: StoryStore,
+	options: WorldIndexSlotProviderOptions = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
+	const suppressByCodex = options.suppressWhenCodexDirectoryActive === true;
 	return {
-		packKey: "world_index",
+		packKey: suppressByCodex ? "world_index:codex" : "world_index",
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
 			const on =
 				readStoryFeatureState(store, request.storyId, request.featureOverrides)
 					.values.notebook !== false;
 			if (!on) return null;
-			const index = renderWorldIndex(store, request.storyId, request.nodeId);
 			const binding = store.getStoryCanonBinding(request.storyId);
+			if (
+				suppressByCodex &&
+				binding === null &&
+				hasCodexL0Content(store, request.storyId)
+			) {
+				return null;
+			}
+			const index = renderWorldIndex(store, request.storyId, request.nodeId);
 			const canon =
 				binding === null
 					? null
@@ -457,6 +487,85 @@ export function createBlueprintSlotProvider(
 				messages: [{ role: "system", content: formatted.text }],
 				source: formatted.source,
 				items,
+			};
+		},
+	};
+}
+
+/**
+ * `native.world-codex` L0 角色槽位（BP1 冷前缀）：
+ * 当存在 `protagonist`/`main` 原生角色档案时渲染核心花名册并抑制原始 `characterPrompt` 防双注入；
+ * 旧故事尚无原生档案时惰性回退 `characterPrompt`。
+ */
+export function createCodexCharacterSlotProvider(
+	store: StoryStore,
+	characterPrompt: string | null,
+): ContextSlotProvider {
+	const estimator = createTokenEstimator();
+	return {
+		packKey: `codex_character:${characterPrompt ?? ""}`,
+		provide(request): ContextSlotContent | null {
+			const rendered = renderCodexCharacterL0(
+				store,
+				request.storyId,
+				request.nodeId,
+				characterPrompt,
+				estimator,
+			);
+			if (rendered === null) return null;
+			return {
+				messages: [{ role: "system", content: rendered.text }],
+				source: rendered.source,
+				items: rendered.items,
+			};
+		},
+	};
+}
+
+/** `native.world-codex` L0 世界骨架槽位（BP1 冷前缀）：世界公理 + 全实体一句话目录 + 开放伏笔索引。 */
+export function createCodexConstantSlotProvider(
+	store: StoryStore,
+): ContextSlotProvider {
+	const estimator = createTokenEstimator();
+	return {
+		packKey: "codex_constant",
+		provide(request): ContextSlotContent | null {
+			const rendered = renderCodexConstantL0(
+				store,
+				request.storyId,
+				request.nodeId,
+				estimator,
+			);
+			if (rendered === null) return null;
+			return {
+				messages: [{ role: "system", content: rendered.text }],
+				source: rendered.source,
+				items: rendered.items,
+			};
+		},
+	};
+}
+
+/** `native.world-codex` L1 场景确定性加载（0-LLM，热尾缀）：当前地点/在场人物/互动物品 + 一跳关联边。 */
+export function createCodexDynamicSlotProvider(
+	store: StoryStore,
+): ContextSlotProvider {
+	const estimator = createTokenEstimator();
+	return {
+		packKey: "codex_dynamic",
+		provide(request): ContextSlotContent | null {
+			if (request.nodeId === null) return null;
+			const rendered = renderCodexSceneL1(
+				store,
+				request.storyId,
+				request.nodeId,
+				estimator,
+			);
+			if (rendered === null) return null;
+			return {
+				messages: [{ role: "system", content: rendered.text }],
+				source: rendered.source,
+				items: rendered.items,
 			};
 		},
 	};

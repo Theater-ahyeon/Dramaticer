@@ -15,6 +15,7 @@ import { readLedgerFacts } from "../ledger/read.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import { loreEntryMatchScore } from "../memory/lore.js";
+import { lookupCodexEntries } from "../memory/world-codex-retrieval.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStateValue } from "../state.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -22,6 +23,7 @@ import type { StoryStore } from "../store/story-store.js";
 /** 快回合与深回合共用的只读工具。 */
 export const READ_TOOL_NAMES = [
 	"memory_search",
+	"codex_lookup",
 	"lore_lookup",
 	"state_get",
 	"ledger_read",
@@ -65,6 +67,38 @@ const MEMORY_SEARCH_SCHEMA: Record<string, unknown> = {
 			minimum: 1,
 			maximum: MAX_MEMORY_SEARCH_LIMIT,
 			description: `最多返回多少条，默认 8，上限 ${MAX_MEMORY_SEARCH_LIMIT}`,
+		},
+	},
+	required: ["query"],
+	additionalProperties: false,
+};
+
+const CODEX_LOOKUP_SCHEMA: Record<string, unknown> = {
+	type: "object",
+	properties: {
+		query: {
+			type: "string",
+			minLength: 1,
+			description: "要检索的关键词、人物名、世界公理或伏笔",
+		},
+		entityId: {
+			type: "string",
+			minLength: 1,
+			description: "可选：精确指定实体 id 查看完整深层档案",
+		},
+		includeRelations: {
+			type: "boolean",
+			description: "是否附带一跳关联边，默认 true",
+		},
+		includeThreads: {
+			type: "boolean",
+			description: "是否附带关联开放伏笔，默认 true",
+		},
+		limit: {
+			type: "integer",
+			minimum: 1,
+			maximum: MAX_READ_TOOL_LIMIT,
+			description: `最多返回多少条，默认 5，上限 ${MAX_READ_TOOL_LIMIT}`,
 		},
 	},
 	required: ["query"],
@@ -151,6 +185,14 @@ export const READ_TOOLS: readonly DeepToolDefinition[] = [
 		parameters: MEMORY_SEARCH_SCHEMA,
 		permission: "read",
 		progressLabel: "回忆中……",
+	},
+	{
+		name: "codex_lookup",
+		description:
+			"按需翻阅世界图谱中的深层档案、世界公理、人物关系与开放伏笔；调用不会修改任何数据。",
+		parameters: CODEX_LOOKUP_SCHEMA,
+		permission: "read",
+		progressLabel: "翻阅世界图谱……",
 	},
 	{
 		name: "lore_lookup",
@@ -261,6 +303,44 @@ export function validateReadToolArguments(
 		rejectUnknownKeys(name, args, []);
 		return {};
 	}
+	if (name === "codex_lookup") {
+		rejectUnknownKeys(name, args, [
+			"query",
+			"entityId",
+			"includeRelations",
+			"includeThreads",
+			"limit",
+		]);
+		const query = args.query;
+		if (typeof query !== "string" || query.trim().length === 0) {
+			throw new Error(`${name}.query 必须是非空字符串`);
+		}
+		const result: Record<string, unknown> = { query: query.trim() };
+		if (args.entityId !== undefined) {
+			if (
+				typeof args.entityId !== "string" ||
+				args.entityId.trim().length === 0
+			) {
+				throw new Error(`${name}.entityId 必须是非空字符串`);
+			}
+			result.entityId = args.entityId.trim();
+		}
+		if (args.includeRelations !== undefined) {
+			if (typeof args.includeRelations !== "boolean") {
+				throw new Error(`${name}.includeRelations 必须是布尔值`);
+			}
+			result.includeRelations = args.includeRelations;
+		}
+		if (args.includeThreads !== undefined) {
+			if (typeof args.includeThreads !== "boolean") {
+				throw new Error(`${name}.includeThreads 必须是布尔值`);
+			}
+			result.includeThreads = args.includeThreads;
+		}
+		const limit = readLimit(args.limit, `${name}.limit`, MAX_READ_TOOL_LIMIT);
+		if (limit !== null) result.limit = limit;
+		return result;
+	}
 	rejectUnknownKeys(name, args, ["query", "limit"]);
 	const query = args.query;
 	if (typeof query !== "string" || query.trim().length === 0) {
@@ -283,6 +363,17 @@ export async function executeReadTool(
 	switch (name) {
 		case "memory_search":
 			return await runMemorySearch(args, context);
+		case "codex_lookup":
+			return fitResult(
+				lookupCodexEntries(context.store, context.storyId, context.beforeNodeId, {
+					query: args.query as string,
+					entityId: args.entityId as string | undefined,
+					includeRelations: args.includeRelations as boolean | undefined,
+					includeThreads: args.includeThreads as boolean | undefined,
+					limit: args.limit as number | undefined,
+					viewpoint: context.viewpoint ?? null,
+				}),
+			);
 		case "lore_lookup":
 			return runLoreLookup(args, context);
 		case "state_get":

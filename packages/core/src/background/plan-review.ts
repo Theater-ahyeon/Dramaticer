@@ -8,6 +8,8 @@ import {
 import { normalizeEntityName } from "../entity.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import {
+	collectPositiveBeliefLines,
+	formatKnowerOnlySecretLine,
 	readMemoryPrefs,
 	readMemorySecrets,
 	readMemoryState,
@@ -104,7 +106,7 @@ export function planReviewNeedsRun(
 
 const REVIEW_SYSTEM_PROMPT = [
 	"你是规划写法的复查阶段。检查这一楼正文有没有状态矛盾与串戏。",
-	"状态矛盾指位置、衣着、伤势、物品、在场者与前文或台账对不上；串戏指写出了某人不知道的事，或让不在场的人出现。",
+	"状态矛盾指位置、衣着、伤势、物品、在场者与前文或台账对不上；串戏指让未列入知情者名单的角色引用了私密事实，或违背了角色当前的局部认知，或让不在场的人出现。",
 	"只根据给出的材料判断，不要新增设定。",
 	'只输出一个 JSON 对象：{"issues":["..."],"rewrite":"修正后的完整正文"}。',
 	"没有问题时空数组与空字符串；有问题时 rewrite 输出修正后的完整正文，长度与文风接近原文，只改有矛盾的地方。",
@@ -141,17 +143,26 @@ export function createPlanReviewHandler(
 				(item) =>
 					`- ${item.owner} 的${item.item}：${showPlanValue(item.value)}`,
 			);
-		const secrets = readMemorySecrets(store, job.storyId, anchor)
-			.filter((secret) => secret.unaware.some((name) => present.includes(name)))
-			.slice(0, 6)
-			.map(
-				(secret) => `- ${secret.text}（${secret.unaware.join("、")}不知道）`,
-			);
+		const presentSet = new Set(present);
+		const rawSecrets = readMemorySecrets(store, job.storyId, anchor).slice(
+			0,
+			6,
+		);
+		const beliefLines = collectPositiveBeliefLines(
+			rawSecrets,
+			presentSet.size > 0 ? presentSet : undefined,
+		).map((item) => `- ${item.line}`);
+		const secretLines = rawSecrets.map(
+			(secret) => `- ${formatKnowerOnlySecretLine(secret)}`,
+		);
+		const secrets = [...beliefLines, ...secretLines];
 		const user = [
 			`这一楼的正文：\n${node.raw}`,
 			present.length > 0 ? `在场者：${present.join("、")}` : "",
 			state.length > 0 ? `在场者的状态：\n${state.join("\n")}` : "",
-			secrets.length > 0 ? `要守住的秘密：\n${secrets.join("\n")}` : "",
+			secrets.length > 0
+				? `角色局部认知与私密事实：\n${secrets.join("\n")}`
+				: "",
 		]
 			.filter((part) => part !== "")
 			.join("\n\n");
@@ -203,7 +214,7 @@ export function createPlanReviewHandler(
 }
 
 /**
- * 深度写法的自查清单：由程序从状态、不知情者、最近节拍、偏好与待埋伏笔生成，
+ * 深度写法的自查清单：由程序从状态、正向知情边界、最近节拍、偏好与待埋伏笔生成，
  * 模型交稿前逐项对一遍。清单只陈述事实，不规定怎么写。
  */
 export function buildSelfCheckList(
@@ -227,12 +238,25 @@ export function buildSelfCheckList(
 			`状态对得上：${state.map((item) => `${item.owner} 的${item.item}是${clipPlanText(showPlanValue(item.value), 40)}`).join("；")}`,
 		);
 	}
-	const unaware = readMemorySecrets(store, storyId, anchorNodeId)
-		.filter((secret) => secret.unaware.some((name) => present.includes(name)))
-		.slice(0, 5);
-	if (unaware.length > 0) {
+	const presentSet = new Set(present);
+	const secrets = readMemorySecrets(store, storyId, anchorNodeId).slice(0, 5);
+	const beliefChecks = collectPositiveBeliefLines(
+		secrets,
+		presentSet.size > 0 ? presentSet : undefined,
+	);
+	if (beliefChecks.length > 0) {
 		items.push(
-			`没有写出不知情的人知道的事：${unaware.map((secret) => `${secret.unaware.filter((name) => present.includes(name)).join("、")}不知道「${clipPlanText(secret.text, 40)}」`).join("；")}`,
+			`角色局部认知核对：${beliefChecks.map((item) => item.line).join("；")}`,
+		);
+	}
+	if (secrets.length > 0) {
+		items.push(
+			`私密事实仅限知情者知晓：${secrets
+				.map(
+					(secret) =>
+						`仅${secret.knowers.length > 0 ? secret.knowers.join("、") : "暂无"}知晓「${clipPlanText(secret.text, 40)}」`,
+				)
+				.join("；")}`,
 		);
 	}
 	const beats = store

@@ -161,10 +161,11 @@ describe("深回合工具注册表", () => {
 		).toThrow("progressLabel 必须是非空字符串");
 	});
 
-	it("深回合注册十五个工具，权限各自声明", () => {
+	it("深回合注册十六个工具，权限各自声明", () => {
 		const registry = DEEP_TURN_TOOLS;
 		expect(registry.tools.map((tool) => tool.name)).toEqual([
 			"memory_search",
+			"codex_lookup",
 			"lore_lookup",
 			"state_get",
 			"ledger_read",

@@ -332,7 +332,7 @@ describe("玩家直接修改记忆", () => {
 			value: {
 				text: "钥匙在钟楼的横梁上",
 				knowers: ["凛", "卫宫"],
-				unaware: [],
+				mistakenBeliefs: { 远坂: "以为钥匙在大门石缝里" },
 			},
 			locked: true,
 		});
@@ -340,7 +340,7 @@ describe("玩家直接修改记忆", () => {
 			id: secret.id,
 			text: "钥匙在钟楼的横梁上",
 			knowers: ["凛", "卫宫"],
-			unaware: [],
+			mistakenBeliefs: { 远坂: "以为钥匙在大门石缝里" },
 			locked: true,
 			edited: true,
 		});

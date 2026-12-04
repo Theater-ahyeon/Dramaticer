@@ -590,8 +590,9 @@ function saveEdit(
 			throw fieldError("value", "内容不能为空；不想要这一条可以删掉它");
 		}
 		if (kind === "secret" && next !== null && typeof next === "object") {
-			for (const field of ["knowers", "unaware"] as const) {
-				const names = (next as Record<string, unknown>)[field];
+			const record = next as Record<string, unknown>;
+			for (const field of ["knowers", "knownBy"] as const) {
+				const names = record[field];
 				if (names === undefined) continue;
 				if (
 					!Array.isArray(names) ||
@@ -601,6 +602,35 @@ function saveEdit(
 				) {
 					throw fieldError("value", `${field} 必须是名字组成的数组`);
 				}
+			}
+			if (record.mistakenBeliefs !== undefined) {
+				const beliefs = record.mistakenBeliefs;
+				if (
+					typeof beliefs !== "object" ||
+					beliefs === null ||
+					Array.isArray(beliefs)
+				) {
+					throw fieldError("value", "mistakenBeliefs 必须是对象");
+				}
+				for (const [actor, belief] of Object.entries(beliefs)) {
+					if (
+						actor.trim().length === 0 ||
+						typeof belief !== "string" ||
+						belief.trim().length === 0
+					) {
+						throw fieldError(
+							"value",
+							"mistakenBeliefs 中的角色与认知内容都必须是非空字符串",
+						);
+					}
+				}
+			}
+			if (
+				record.unlockWhen !== undefined &&
+				record.unlockWhen !== null &&
+				typeof record.unlockWhen !== "string"
+			) {
+				throw fieldError("value", "unlockWhen 必须是字符串或 null");
 			}
 		}
 		value = next;
@@ -889,10 +919,7 @@ function dockView(options: ApiRouteOptions, storyId: string) {
 			pageId: page?.id ?? null,
 			want: wants.get(name) ?? null,
 			hides: secrets
-				.filter(
-					(secret) =>
-						secret.knowers.includes(name) && secret.unaware.length > 0,
-				)
+				.filter((secret) => secret.knowers.includes(name))
 				.slice(0, 2)
 				.map((secret) => secret.text),
 			now: state

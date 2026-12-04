@@ -39,6 +39,7 @@ import type {
 	UpdateStoryRequest,
 } from "@dramaticer/protocol";
 import { type CanonApi, createCanonApi } from "./canon";
+import { type CodexApi, createCodexApi } from "./codex";
 import {
 	type ApiClientOptions,
 	ApiError,
@@ -188,6 +189,18 @@ export class ApiClient {
 	readonly getStoryPlugins: SettingsApi["getStoryPlugins"];
 	readonly updateStoryPlugins: SettingsApi["updateStoryPlugins"];
 	readonly migrateStoryLore: SettingsApi["migrateStoryLore"];
+	readonly getCodex: CodexApi["getCodex"];
+	readonly createCodexAxiom: CodexApi["createCodexAxiom"];
+	readonly updateCodexAxiom: CodexApi["updateCodexAxiom"];
+	readonly deleteCodexAxiom: CodexApi["deleteCodexAxiom"];
+	readonly createCodexEntity: CodexApi["createCodexEntity"];
+	readonly updateCodexEntityProfile: CodexApi["updateCodexEntityProfile"];
+	readonly createCodexRelation: CodexApi["createCodexRelation"];
+	readonly deleteCodexRelation: CodexApi["deleteCodexRelation"];
+	readonly createCodexThread: CodexApi["createCodexThread"];
+	readonly updateCodexThread: CodexApi["updateCodexThread"];
+	readonly deleteCodexThread: CodexApi["deleteCodexThread"];
+	readonly migrateCodexLore: CodexApi["migrateCodexLore"];
 	readonly getOpenings: SettingsApi["getOpenings"];
 	readonly generateOpenings: SettingsApi["generateOpenings"];
 	readonly getGreetings: SettingsApi["getGreetings"];
@@ -305,6 +318,19 @@ export class ApiClient {
 		this.getStoryPlugins = settings.getStoryPlugins;
 		this.updateStoryPlugins = settings.updateStoryPlugins;
 		this.migrateStoryLore = settings.migrateStoryLore;
+		const codex = createCodexApi(this.http);
+		this.getCodex = codex.getCodex;
+		this.createCodexAxiom = codex.createCodexAxiom;
+		this.updateCodexAxiom = codex.updateCodexAxiom;
+		this.deleteCodexAxiom = codex.deleteCodexAxiom;
+		this.createCodexEntity = codex.createCodexEntity;
+		this.updateCodexEntityProfile = codex.updateCodexEntityProfile;
+		this.createCodexRelation = codex.createCodexRelation;
+		this.deleteCodexRelation = codex.deleteCodexRelation;
+		this.createCodexThread = codex.createCodexThread;
+		this.updateCodexThread = codex.updateCodexThread;
+		this.deleteCodexThread = codex.deleteCodexThread;
+		this.migrateCodexLore = codex.migrateCodexLore;
 		this.getOpenings = settings.getOpenings;
 		this.generateOpenings = settings.generateOpenings;
 		this.getGreetings = settings.getGreetings;

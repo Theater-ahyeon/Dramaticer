@@ -144,14 +144,38 @@ export function MemorySecretTab({
 	readonly onWrite: WriteMemoryFn;
 	readonly problem: ProblemRenderer;
 }) {
+	const formatBeliefs = (beliefs: Readonly<Record<string, string>>) =>
+		Object.entries(beliefs)
+			.map(([actor, belief]) => `${actor}：${belief}`)
+			.join("；");
+	const parseBeliefs = (
+		raw: string,
+		fallback: Readonly<Record<string, string>>,
+	): Record<string, string> => {
+		const trimmed = raw.trim();
+		if (trimmed === "") return {};
+		const out: Record<string, string> = {};
+		for (const part of trimmed.split(/[；;]+/)) {
+			const item = part.trim();
+			if (item === "") continue;
+			const sep = item.search(/[：:]/);
+			if (sep <= 0) return { ...fallback };
+			const actor = item.slice(0, sep).trim();
+			const belief = item.slice(sep + 1).trim();
+			if (actor !== "" && belief !== "") {
+				out[actor] = belief;
+			}
+		}
+		return out;
+	};
 	return (
 		<div className="tblwrap">
 			<table className="tbl">
 				<thead>
 					<tr>
 						<th>秘密</th>
-						<th>知道的人</th>
-						<th>不知道的人</th>
+						<th>仅知情者</th>
+						<th>局部认知 / 误解</th>
 						<th>来源</th>
 					</tr>
 				</thead>
@@ -167,7 +191,9 @@ export function MemorySecretTab({
 									value: {
 										text: patch.text ?? secret.text,
 										knowers: patch.knowers ?? secret.knowers,
-										unaware: patch.unaware ?? secret.unaware,
+										mistakenBeliefs:
+											patch.mistakenBeliefs ?? secret.mistakenBeliefs,
+										unlockWhen: patch.unlockWhen ?? secret.unlockWhen,
 									},
 								},
 								{
@@ -195,8 +221,15 @@ export function MemorySecretTab({
 									/>
 									<Editable
 										as="td"
-										value={secret.unaware.join("、")}
-										onCommit={(text) => void save({ unaware: names(text) })}
+										value={formatBeliefs(secret.mistakenBeliefs)}
+										onCommit={(text) =>
+											void save({
+												mistakenBeliefs: parseBeliefs(
+													text,
+													secret.mistakenBeliefs,
+												),
+											})
+										}
 									/>
 									<td className="num" style={{ color: "var(--muted)" }}>
 										{secret.floorNo === null
@@ -218,7 +251,8 @@ export function MemorySecretTab({
 														value: {
 															text: secret.text,
 															knowers: secret.knowers,
-															unaware: secret.unaware,
+															mistakenBeliefs: secret.mistakenBeliefs,
+															unlockWhen: secret.unlockWhen,
 														},
 														disabled: true,
 													},

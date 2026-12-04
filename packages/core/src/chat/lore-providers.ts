@@ -6,6 +6,7 @@ import type {
 import { readEffectiveLore } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import type { ImportAuditInjectionRule } from "../memory/import-audit.js";
+import { readMigratedLoreEntries } from "../memory/lore-migrate.js";
 import {
 	type LoreEntry,
 	type LorePrefilter,
@@ -160,7 +161,10 @@ function createScopedLoreSlotProvider(
 					normalizedQuery = normalizeEntityName(node.raw);
 				}
 			}
-			const entries = readEffectiveLore(store, request.storyId, nodeId);
+			const migratedMap = readMigratedLoreEntries(store, request.storyId);
+			const entries = readEffectiveLore(store, request.storyId, nodeId).filter(
+				(entry) => !Object.hasOwn(migratedMap, entry.id),
+			);
 			if (entries.length === 0) return null;
 
 			const mode = store.getStorySettings(request.storyId).importMode;

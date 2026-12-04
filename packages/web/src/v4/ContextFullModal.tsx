@@ -51,6 +51,8 @@ export function contextItemHref(
 			return `${base}/prefs?tab=adv`;
 		case "canon":
 			return `${base}/memory?tab=canon&event=${source.eventId}`;
+		case "codex":
+			return `${base}/lore?codex=${encodeURIComponent(source.section)}&focus=${encodeURIComponent(source.id)}`;
 		default:
 			return `${base}/${page}${tab === null ? "" : `?tab=${tab}`}`;
 	}

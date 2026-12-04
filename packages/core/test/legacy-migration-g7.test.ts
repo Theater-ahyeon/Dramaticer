@@ -747,4 +747,55 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		}
 		expect(readNodeTriggers(dbPath)).not.toContain("nodes_no_delete");
 	});
+
+	it("从 v89 升级至 v90：晋升 world_codex.staged_axioms 到 world_axioms，保持 nodes 双 Trigger 与 entities 完整", () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 89);
+
+		const db = new Database(dbPath);
+		try {
+			db.prepare(
+				`INSERT INTO entities (id, story_id, kind, name, normalized_name, description, source, created_at)
+				 VALUES ('ent-lin', 'story-v89', 'character', '林雪', '林雪', '旧宅守夜人', 'character-card', '2026-01-15T08:00:00.000Z')`,
+			).run();
+			db.prepare(
+				`INSERT INTO story_kv (story_id, key, value, updated_at)
+				 VALUES ('story-v89', 'world_codex.staged_axioms', ?, '2026-01-15T08:05:00.000Z')`,
+			).run(
+				JSON.stringify([
+					{
+						id: "ax-1",
+						title: "禁制",
+						content: "午夜后不得离开主屋。",
+						updatedAt: "2026-01-15T08:05:00.000Z",
+					},
+					{
+						id: "ax-2",
+						title: "银器",
+						content: "旧宅门环皆为纯银。",
+						updatedAt: "2026-01-15T08:05:00.000Z",
+					},
+				]),
+			);
+		} finally {
+			db.close();
+		}
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(
+				store.getStoryValue("story-v89", "world_codex.staged_axioms"),
+			).toBeNull();
+			const axioms = store.listWorldAxioms("story-v89");
+			expect(axioms.map((item) => item.title)).toEqual(["禁制", "银器"]);
+			expect(axioms[0]?.content).toBe("午夜后不得离开主屋。");
+			expect(store.getEntity("ent-lin")?.name).toBe("林雪");
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+		} finally {
+			store.close();
+		}
+	});
 });

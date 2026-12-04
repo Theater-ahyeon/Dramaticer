@@ -22,6 +22,7 @@ import {
 
 const FAST_TOOL_NAMES = [
 	"memory_search",
+	"codex_lookup",
 	"lore_lookup",
 	"state_get",
 	"ledger_read",
@@ -30,6 +31,7 @@ const FAST_TOOL_NAMES = [
 
 const DEEP_TOOL_NAMES = [
 	"memory_search",
+	"codex_lookup",
 	"lore_lookup",
 	"state_get",
 	"ledger_read",

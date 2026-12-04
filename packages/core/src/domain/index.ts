@@ -53,5 +53,6 @@ export * from "./structured.js";
 export * from "./tools.js";
 export * from "./trace.js";
 export * from "./turn-trace.js";
+export * from "./world-codex.js";
 export * from "./world-model.js";
 export * from "./writing.js";

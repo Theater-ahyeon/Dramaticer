@@ -62,6 +62,8 @@ export interface ChatTurnOptions {
 	readonly directorPush?: DirectorPush | null;
 	/** 本轮临时开关：只影响这一轮，叠在功能页的设置上（DESIGN §22）。 */
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
+	/** 故事作用域已解析启用的插件集合（用于按插件能力过滤可用工具）。 */
+	readonly activePluginIds?: ReadonlySet<string> | null;
 	/** 生图设置；工具可见性与频率检查都读这里。 */
 	readonly illustrate?: IllustrateTurnOptions | null;
 	readonly model?: string;

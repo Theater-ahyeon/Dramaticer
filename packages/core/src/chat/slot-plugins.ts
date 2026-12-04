@@ -9,6 +9,9 @@ import {
 	createBlueprintSlotProvider,
 	createCanonWindowSlotProvider,
 	createCharacterSlotProvider,
+	createCodexCharacterSlotProvider,
+	createCodexConstantSlotProvider,
+	createCodexDynamicSlotProvider,
 	createHistorySlotProvider,
 	createLoreConstantSlotProvider,
 	createLoreDynamicSlotProvider,
@@ -34,6 +37,9 @@ import {
  */
 
 export const CHARACTER_SLOT_PLUGIN = "slot.character";
+export const CODEX_CHARACTER_SLOT_PLUGIN = "slot.codex-character";
+export const CODEX_CONSTANT_SLOT_PLUGIN = "slot.codex-constant";
+export const CODEX_DYNAMIC_SLOT_PLUGIN = "slot.codex-dynamic";
 export const PERSONA_SLOT_PLUGIN = "slot.persona";
 export const HISTORY_SLOT_PLUGIN = "slot.history";
 export const RAW_HISTORY_SLOT_PLUGIN = "slot.history.raw";
@@ -144,6 +150,38 @@ export const characterSlotPlugin: PluginDefinition = {
 	},
 };
 
+export const codexCharacterSlotPlugin: PluginDefinition = {
+	name: CODEX_CHARACTER_SLOT_PLUGIN,
+	apply(context, config) {
+		const values = slotConfig(CODEX_CHARACTER_SLOT_PLUGIN, config);
+		const store = requireSlotStore(CODEX_CHARACTER_SLOT_PLUGIN, values);
+		const prompt = optionalSlotText(
+			CODEX_CHARACTER_SLOT_PLUGIN,
+			values,
+			"prompt",
+		);
+		context.slot("character", createCodexCharacterSlotProvider(store, prompt));
+	},
+};
+
+export const codexConstantSlotPlugin: PluginDefinition = {
+	name: CODEX_CONSTANT_SLOT_PLUGIN,
+	apply(context, config) {
+		const values = slotConfig(CODEX_CONSTANT_SLOT_PLUGIN, config);
+		const store = requireSlotStore(CODEX_CONSTANT_SLOT_PLUGIN, values);
+		context.slot("lore_constant", createCodexConstantSlotProvider(store));
+	},
+};
+
+export const codexDynamicSlotPlugin: PluginDefinition = {
+	name: CODEX_DYNAMIC_SLOT_PLUGIN,
+	apply(context, config) {
+		const values = slotConfig(CODEX_DYNAMIC_SLOT_PLUGIN, config);
+		const store = requireSlotStore(CODEX_DYNAMIC_SLOT_PLUGIN, values);
+		context.slot("lore_dynamic", createCodexDynamicSlotProvider(store));
+	},
+};
+
 export const personaSlotPlugin: PluginDefinition = {
 	name: PERSONA_SLOT_PLUGIN,
 	apply(context, config) {
@@ -227,6 +265,10 @@ export const worldIndexSlotPlugin: PluginDefinition = {
 			"world_index",
 			createWorldIndexSlotProvider(
 				requireSlotStore(WORLD_INDEX_SLOT_PLUGIN, values),
+				{
+					suppressWhenCodexDirectoryActive:
+						values.suppressWhenCodexDirectoryActive === true,
+				},
 			),
 		);
 	},
@@ -251,7 +293,9 @@ export const pagesSlotPlugin: PluginDefinition = {
 		const values = slotConfig(PAGES_SLOT_PLUGIN, config);
 		context.slot(
 			"pages",
-			createPagesSlotProvider(requireSlotStore(PAGES_SLOT_PLUGIN, values)),
+			createPagesSlotProvider(requireSlotStore(PAGES_SLOT_PLUGIN, values), {
+				skipPresentWhenCodexActive: values.skipPresentWhenCodexActive === true,
+			}),
 		);
 	},
 };
@@ -360,6 +404,7 @@ export const memorySlotPlugin: PluginDefinition = {
 				limit: values.limit as number | undefined,
 				embedder: values.embedder as EmbeddingClient | null | undefined,
 				reranker: values.reranker as RerankClient | null | undefined,
+				codexFallback: values.codexFallback === true,
 			}),
 		);
 	},

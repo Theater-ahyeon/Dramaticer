@@ -148,4 +148,172 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX state_diffs_node_gen_idx ON state_diffs(node_id, replay_generation, ordinal)",
 		],
 	},
+	{
+		version: 90,
+		description:
+			"原生世界图谱（world_axioms、entity_profiles、entity_relations、open_threads）并升表迁入暂存公理",
+		statements: [
+			`CREATE TABLE world_axioms (
+				id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+				content TEXT NOT NULL CHECK (length(trim(content)) > 0),
+				sort_order INTEGER NOT NULL DEFAULT 0,
+				enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX world_axioms_story_order_idx ON world_axioms(story_id, sort_order, id)",
+			`CREATE TABLE entity_profiles (
+				entity_id TEXT PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				role_in_story TEXT NOT NULL CHECK (role_in_story IN ('protagonist', 'main', 'supporting', 'background')),
+				summary TEXT NOT NULL DEFAULT '',
+				public_profile TEXT NOT NULL DEFAULT '',
+				deep_profile TEXT NOT NULL DEFAULT '',
+				secrets_json TEXT NOT NULL DEFAULT '[]',
+				habits_json TEXT NOT NULL DEFAULT '[]',
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX entity_profiles_story_role_idx ON entity_profiles(story_id, role_in_story, entity_id)",
+			`CREATE TRIGGER entity_profiles_story_matches_entity
+			BEFORE INSERT ON entity_profiles
+			WHEN COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id
+			BEGIN
+				SELECT RAISE(ABORT, '实体档案的 story_id 必须与实体一致');
+			END`,
+			`CREATE TRIGGER entity_profiles_update_matches_entity
+			BEFORE UPDATE ON entity_profiles
+			WHEN NEW.entity_id <> OLD.entity_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id
+			BEGIN
+				SELECT RAISE(ABORT, '实体档案的 entity_id 不可跨实体或跨故事修改');
+			END`,
+			`CREATE TABLE entity_relations (
+				id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				source_entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+				relation_type TEXT NOT NULL CHECK (length(trim(relation_type)) > 0),
+				target_entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+				note TEXT NOT NULL DEFAULT '',
+				anchor_node_id TEXT REFERENCES nodes(id),
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX entity_relations_story_src_idx ON entity_relations(story_id, source_entity_id)",
+			"CREATE INDEX entity_relations_story_tgt_idx ON entity_relations(story_id, target_entity_id)",
+			"CREATE INDEX entity_relations_anchor_idx ON entity_relations(anchor_node_id)",
+			`CREATE TRIGGER entity_relations_story_matches
+			BEFORE INSERT ON entity_relations
+			WHEN COALESCE((SELECT story_id FROM entities WHERE id = NEW.source_entity_id), '') <> NEW.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.target_entity_id), '') <> NEW.story_id
+				OR (
+					NEW.anchor_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.anchor_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '实体关系边的实体与锚点楼层必须属于同一个故事');
+			END`,
+			`CREATE TRIGGER entity_relations_update_story_matches
+			BEFORE UPDATE ON entity_relations
+			WHEN NEW.story_id <> OLD.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.source_entity_id), '') <> NEW.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.target_entity_id), '') <> NEW.story_id
+				OR (
+					NEW.anchor_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.anchor_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '实体关系边不可跨故事修改');
+			END`,
+			`CREATE TABLE open_threads (
+				id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+				status TEXT NOT NULL CHECK (status IN ('open', 'advancing', 'resolved', 'abandoned')),
+				entity_ids_json TEXT NOT NULL DEFAULT '[]',
+				location_entity_id TEXT REFERENCES entities(id) ON DELETE SET NULL,
+				source_node_id TEXT REFERENCES nodes(id),
+				resolved_node_id TEXT REFERENCES nodes(id),
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX open_threads_story_status_idx ON open_threads(story_id, status, updated_at)",
+			`CREATE TRIGGER open_threads_story_matches
+			BEFORE INSERT ON open_threads
+			WHEN (
+					NEW.location_entity_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.location_entity_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.source_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.resolved_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.resolved_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '开放伏笔引用的地点与楼层必须属于同一个故事');
+			END`,
+			`CREATE TRIGGER open_threads_update_story_matches
+			BEFORE UPDATE ON open_threads
+			WHEN NEW.story_id <> OLD.story_id
+				OR (
+					NEW.location_entity_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.location_entity_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.source_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.resolved_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.resolved_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '开放伏笔不可跨故事修改');
+			END`,
+			`INSERT OR IGNORE INTO world_axioms (id, story_id, title, content, sort_order, enabled, updated_at)
+			SELECT
+				json_extract(j.value, '$.id'),
+				kv.story_id,
+				trim(json_extract(j.value, '$.title')),
+				trim(json_extract(j.value, '$.content')),
+				CAST(j.key AS INTEGER),
+				1,
+				COALESCE(NULLIF(json_extract(j.value, '$.migratedAt'), ''), kv.updated_at)
+			FROM story_kv AS kv, json_each(kv.value) AS j
+			WHERE kv.key = 'world_codex.staged_axioms'
+				AND json_valid(kv.value)
+				AND json_type(kv.value) = 'array'
+				AND typeof(json_extract(j.value, '$.id')) = 'text'
+				AND length(json_extract(j.value, '$.id')) > 0
+				AND typeof(json_extract(j.value, '$.title')) = 'text'
+				AND length(trim(json_extract(j.value, '$.title'))) > 0
+				AND typeof(json_extract(j.value, '$.content')) = 'text'
+				AND length(trim(json_extract(j.value, '$.content'))) > 0`,
+			`INSERT INTO story_kv (story_id, key, value, updated_at)
+			SELECT
+				kv.story_id,
+				'context.codex_revision',
+				CAST(
+					COALESCE(
+						(
+							SELECT CASE
+								WHEN json_valid(r.value) AND json_type(r.value) IN ('integer', 'real')
+								THEN CAST(r.value AS INTEGER)
+								ELSE 0
+							END
+							FROM story_kv AS r
+							WHERE r.story_id = kv.story_id AND r.key = 'context.codex_revision'
+						),
+						0
+					) + 1 AS TEXT
+				),
+				kv.updated_at
+			FROM story_kv AS kv
+			WHERE kv.key = 'world_codex.staged_axioms'
+			ON CONFLICT(story_id, key) DO UPDATE
+			SET value = excluded.value, updated_at = excluded.updated_at`,
+			"DELETE FROM story_kv WHERE key = 'world_codex.staged_axioms'",
+		],
+	},
 ];

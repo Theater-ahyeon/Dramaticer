@@ -49,7 +49,7 @@ interface MemoryView {
 		readonly id: string;
 		readonly text: string;
 		readonly knowers: readonly string[];
-		readonly unaware: readonly string[];
+		readonly mistakenBeliefs: Readonly<Record<string, string>>;
 		readonly locked: boolean;
 		readonly edited: boolean;
 	}[];
@@ -510,7 +510,7 @@ describe("记忆的玩家修改接口", () => {
 				value: {
 					text: "钥匙在钟楼的横梁上",
 					knowers: ["凛", "卫宫"],
-					unaware: [],
+					mistakenBeliefs: { 远坂: "以为钥匙在大门石缝里" },
 				},
 			},
 		);
@@ -518,7 +518,7 @@ describe("记忆的玩家修改接口", () => {
 		expect((await memory(running.origin)).secrets[0]).toMatchObject({
 			text: "钥匙在钟楼的横梁上",
 			knowers: ["凛", "卫宫"],
-			unaware: [],
+			mistakenBeliefs: { 远坂: "以为钥匙在大门石缝里" },
 			locked: true,
 			edited: true,
 		});

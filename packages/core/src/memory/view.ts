@@ -24,6 +24,12 @@ export {
 	readContextBreakdown,
 } from "./view-context.js";
 export {
+	type MemorySecret,
+	collectPositiveBeliefLines,
+	formatKnowerOnlySecretLine,
+	readMemorySecrets,
+} from "./epistemic.js";
+export {
 	type WikiPage,
 	type WikiStatement,
 	type WikiStatementEdit,
@@ -70,17 +76,6 @@ export interface MemoryStateItem {
 	readonly source: string;
 	readonly locked: boolean;
 	readonly history: readonly MemoryStateVersion[];
-}
-
-export interface MemorySecret {
-	readonly id: string;
-	readonly text: string;
-	readonly knowers: readonly string[];
-	readonly unaware: readonly string[];
-	readonly nodeId: string | null;
-	readonly floorNo: number | null;
-	readonly locked: boolean;
-	readonly edited: boolean;
 }
 
 export interface MemoryTimelineScene {
@@ -221,94 +216,6 @@ export function readMemoryState(
 			: left.owner.localeCompare(right.owner),
 	);
 	return items;
-}
-
-function readNames(value: unknown): string[] {
-	if (!Array.isArray(value)) return [];
-	return value.filter((item): item is string => typeof item === "string");
-}
-
-/**
- * 秘密：自动记录标出知情者的事件。在场即知道；其余出场过的人物列为不知道；
- * 台账里记了「某人得知某事」之后，那个人移到知道的一边。
- */
-export function readMemorySecrets(
-	store: StoryStore,
-	storyId: string,
-	nodeId: string | null = null,
-): MemorySecret[] {
-	const anchor = requireAnchor(store, storyId, nodeId);
-	const edits = readEffectiveEdits(store, storyId, anchor, "secret");
-	const secrets: MemorySecret[] = [];
-	const seen = new Set<string>();
-	if (anchor !== null) {
-		const index = indexPath(store, anchor);
-		const events = store.getEventsForPath(anchor, { limit: 1000 });
-		const cast = new Set<string>();
-		for (const event of events) {
-			for (const name of event.participants) cast.add(name);
-			for (const name of event.knowers) if (name !== "*") cast.add(name);
-		}
-		const told = new Map<string, Set<string>>();
-		const knowledge = store.getStateSnapshot(anchor).state as unknown;
-		const table = isJsonObject(knowledge) ? knowledge.knowledge : undefined;
-		if (isJsonObject(table)) {
-			for (const [knower, entries] of Object.entries(table)) {
-				if (!isJsonObject(entries)) continue;
-				for (const entry of Object.values(entries)) {
-					if (!isJsonObject(entry) || typeof entry.factId !== "string")
-						continue;
-					const set = told.get(entry.factId) ?? new Set<string>();
-					set.add(knower);
-					told.set(entry.factId, set);
-				}
-			}
-		}
-		for (const event of events) {
-			if (event.knowers.length === 0 || event.knowers.includes("*")) continue;
-			const knowers = new Set([...event.knowers, ...event.participants]);
-			for (const name of told.get(event.id) ?? []) knowers.add(name);
-			const unaware = [...cast].filter((name) => !knowers.has(name));
-			if (unaware.length === 0) continue;
-			seen.add(event.id);
-			const edit = edits.get(event.id);
-			if (edit?.disabled === true) continue;
-			const override = isJsonObject(edit?.value) ? edit.value : null;
-			secrets.push({
-				id: event.id,
-				text: typeof override?.text === "string" ? override.text : event.text,
-				knowers:
-					override?.knowers !== undefined
-						? readNames(override.knowers)
-						: [...knowers],
-				unaware:
-					override?.unaware !== undefined
-						? readNames(override.unaware)
-						: unaware,
-				nodeId: event.sourceNodeId,
-				floorNo: index.floorOf.get(event.sourceNodeId) ?? null,
-				locked: edit?.locked === true,
-				edited: override !== null,
-			});
-		}
-	}
-	// 玩家自己加的秘密没有对应的事件，只存在于修改表里。
-	for (const [target, edit] of edits) {
-		if (seen.has(target) || edit.disabled || !isJsonObject(edit.value))
-			continue;
-		if (typeof edit.value.text !== "string") continue;
-		secrets.push({
-			id: target,
-			text: edit.value.text,
-			knowers: readNames(edit.value.knowers),
-			unaware: readNames(edit.value.unaware),
-			nodeId: edit.nodeId,
-			floorNo: null,
-			locked: edit.locked,
-			edited: true,
-		});
-	}
-	return secrets;
 }
 
 /** 时间线：当前路径上每一场的摘要；玩家改过的摘要以修改为准。 */

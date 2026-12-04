@@ -258,6 +258,19 @@ function assertTraceItems(value: unknown, label: string): void {
 				assertNonEmptyStringField(source.id, `${sourceLabel}.id`);
 				assertNonEmptyStringField(source.name, `${sourceLabel}.name`);
 				return;
+			case "codex": {
+				if (
+					source.section !== "axiom" &&
+					source.section !== "profile" &&
+					source.section !== "relation" &&
+					source.section !== "thread"
+				) {
+					throw new Error(`${sourceLabel}.section 不合法`);
+				}
+				assertNonEmptyStringField(source.id, `${sourceLabel}.id`);
+				assertNonEmptyStringField(source.name, `${sourceLabel}.name`);
+				return;
+			}
 			case "state":
 				assertNonEmptyStringField(source.target, `${sourceLabel}.target`);
 				assertNonEmptyStringField(source.label, `${sourceLabel}.label`);

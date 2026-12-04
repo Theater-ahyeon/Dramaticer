@@ -126,8 +126,11 @@ describe("此刻局面卡", () => {
 		const card = renderSituationCard(store, "s1", "a2");
 		expect(card?.text).toContain("时间地点：雨夜，门厅");
 		expect(card?.text).toContain("在场：林雪（警觉）");
-		expect(card?.text).toContain("知情边界：「林雪把信藏进袖子里」");
-		expect(card?.text).toContain("阿宁不知道");
+		expect(card?.text).toContain(
+			"私密事实（仅知情者：林雪）：「林雪把信藏进袖子里」",
+		);
+		expect(card?.text).not.toContain("阿宁不知道");
+		expect(card?.text).not.toContain("不知");
 		expect(card?.tokens ?? 999).toBeLessThanOrEqual(500);
 	});
 
@@ -193,7 +196,7 @@ describe("此刻局面卡", () => {
 		expect(card?.text).not.toContain("时间地点");
 		expect(card?.text).not.toContain("警觉");
 		expect(card?.text).toContain("在场：林雪");
-		expect(card?.text).toContain("知情边界");
+		expect(card?.text).toContain("私密事实（仅知情者：林雪）");
 	});
 
 	it("分支切换后按当前路径重算", () => {

@@ -1,7 +1,6 @@
 import { readLoreCopy } from "../edits/index.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import {
-	type StagedWorldAxiom,
 	WORLD_CODEX_STAGED_AXIOMS_KV_KEY,
 	readStagedWorldAxioms,
 } from "../settings/story-plugins.js";
@@ -45,6 +44,13 @@ export interface LoreMigrationResult {
 	readonly status: LoreMigrationStatus;
 }
 
+function summarizeLoreContent(text: string): string {
+	const trimmed = text.trim().replace(/\s+/g, " ");
+	const end = trimmed.search(/[。！？!?\n]/);
+	const sentence = end < 0 ? trimmed : trimmed.slice(0, end);
+	return sentence.length > 60 ? `${sentence.slice(0, 60)}…` : sentence;
+}
+
 export function readMigratedLoreEntries(
 	store: Pick<StoryStore, "getStoryValue">,
 	storyId: string,
@@ -75,7 +81,10 @@ export function readMigratedLoreEntries(
 }
 
 export function getLoreMigrationStatus(
-	store: Pick<StoryStore, "listLoreEntries" | "getStoryValue" | "getStory">,
+	store: Pick<
+		StoryStore,
+		"listLoreEntries" | "getStoryValue" | "getStory" | "listWorldAxioms"
+	>,
 	storyId: string,
 ): LoreMigrationStatus {
 	if (store.getStory(storyId) === null) {
@@ -83,6 +92,7 @@ export function getLoreMigrationStatus(
 	}
 	const entries = store.listLoreEntries(storyId);
 	const migrated = readMigratedLoreEntries(store, storyId);
+	const persistedAxioms = store.listWorldAxioms(storyId);
 	const stagedAxioms = readStagedWorldAxioms(store, storyId);
 	let migratedCount = 0;
 	for (const entry of entries) {
@@ -92,7 +102,7 @@ export function getLoreMigrationStatus(
 		totalCount: entries.length,
 		migratedCount,
 		pendingCount: entries.length - migratedCount,
-		stagedAxiomCount: stagedAxioms.length,
+		stagedAxiomCount: persistedAxioms.length + stagedAxioms.length,
 	};
 }
 
@@ -105,10 +115,11 @@ function classifyLoreEntryKind(
 }
 
 /**
- * 一键将既有 `lore_entries` 拆包迁入原生结构：
- * - 不消费 schema `v90`（`v90` 预留给工单 02），使用 `story_kv["lore.migrated_entries"]` 记录已迁移状态防双注入；
- * - `entity` 合并进 `entities`；`writing` 迁入 `writing.entries`；`plugin-residue`/`presentation`/`options` 标为 `skipped`；
- * - 其余设定条目暂存至 `story_kv["world_codex.staged_axioms"]` 供原生世界知识立即注入并在 `v90` 升表；
+ * 一键将既有 `lore_entries` 拆包迁入原生世界图谱（schema v90）：
+ * - 使用 `story_kv["lore.migrated_entries"]` 记录已迁移状态防双注入；
+ * - `entity` 合并进 `entities` 并初始化默认 `entity_profiles`；
+ * - `writing` 迁入 `writing.entries`；`plugin-residue`/`presentation`/`options` 标为 `skipped`；
+ * - 其余有效设定条目直接写入 `world_axioms`（并清理旧版 `world_codex.staged_axioms`）；
  * - 幂等：重复执行跳过已标 `migrated` 的条目。
  */
 export function migrateLoreEntriesToNative(
@@ -129,12 +140,36 @@ export function migrateLoreEntriesToNative(
 		const migratedMap: Record<string, LoreMigratedEntryRecord> = {
 			...readMigratedLoreEntries(ports.stories, storyId),
 		};
-		const stagedAxioms: StagedWorldAxiom[] = [
-			...readStagedWorldAxioms(ports.stories, storyId),
-		];
-		const stagedSourceIds = new Set(
-			stagedAxioms.map((item) => item.sourceEntryId),
-		);
+
+		// 若历史遗留了未升表的 staged_axioms，一并转入 world_axioms 后清除暂存键。
+		const leftoverStaged = readStagedWorldAxioms(ports.stories, storyId);
+		const existingAxioms = ports.worldCodex.listWorldAxioms(storyId);
+		const existingAxiomIds = new Set(existingAxioms.map((item) => item.id));
+		let nextSortOrder =
+			existingAxioms.reduce((max, item) => Math.max(max, item.sortOrder), -1) +
+			1;
+		for (const staged of leftoverStaged) {
+			if (!existingAxiomIds.has(staged.id)) {
+				existingAxiomIds.add(staged.id);
+				ports.worldCodex.upsertWorldAxiom({
+					id: staged.id,
+					storyId,
+					title: staged.title,
+					content: staged.content,
+					sortOrder: nextSortOrder++,
+					enabled: true,
+					updatedAt: staged.migratedAt || nowIso,
+				});
+			}
+		}
+		if (leftoverStaged.length > 0) {
+			ports.stories.setStoryValue(
+				storyId,
+				WORLD_CODEX_STAGED_AXIOMS_KV_KEY,
+				null,
+			);
+		}
+
 		const existingWriting = readWritingEntries(ports.stories, storyId);
 		const nextWriting = [...existingWriting];
 		const writingIds = new Set(existingWriting.map((entry) => entry.id));
@@ -205,6 +240,19 @@ export function migrateLoreEntriesToNative(
 					source: "lore-migration",
 					createdAt: nowIso,
 				});
+				if (ports.worldCodex.getEntityProfile(upserted.id) === null) {
+					ports.worldCodex.upsertEntityProfile({
+						entityId: upserted.id,
+						storyId,
+						roleInStory: "supporting",
+						summary: summarizeLoreContent(entry.content),
+						publicProfile: entry.content,
+						deepProfile: "",
+						secrets: [],
+						habits: [],
+						updatedAt: nowIso,
+					});
+				}
 				entitiesUpserted += 1;
 				migratedMap[entry.id] = {
 					migratedAt: nowIso,
@@ -213,18 +261,18 @@ export function migrateLoreEntriesToNative(
 				};
 				continue;
 			}
-			// common / rule / conditional / event / unknown -> 暂存为 world_codex.staged_axioms
-			const axiomId = `staged-axiom-${entry.id}`;
-			if (!stagedSourceIds.has(entry.id)) {
-				stagedSourceIds.add(entry.id);
-				stagedAxioms.push({
+			// common / rule / conditional / event / unknown -> 直接写入 world_axioms
+			const axiomId = `codex-axiom-${entry.id}`;
+			if (!existingAxiomIds.has(axiomId)) {
+				existingAxiomIds.add(axiomId);
+				ports.worldCodex.upsertWorldAxiom({
 					id: axiomId,
-					sourceEntryId: entry.id,
+					storyId,
 					title: entry.name,
 					content: entry.content,
-					kind,
-					keywords: [...entry.keywords],
-					migratedAt: nowIso,
+					sortOrder: nextSortOrder++,
+					enabled: true,
+					updatedAt: nowIso,
 				});
 				axiomsStaged += 1;
 			}
@@ -245,24 +293,10 @@ export function migrateLoreEntriesToNative(
 				};
 				serializedMap[id] = item;
 			}
-			const serializedAxioms: JsonValue[] = stagedAxioms.map((item) => ({
-				id: item.id,
-				sourceEntryId: item.sourceEntryId,
-				title: item.title,
-				content: item.content,
-				kind: item.kind,
-				keywords: [...item.keywords],
-				migratedAt: item.migratedAt,
-			}));
 			ports.stories.setStoryValue(
 				storyId,
 				LORE_MIGRATED_ENTRIES_KV_KEY,
 				serializedMap,
-			);
-			ports.stories.setStoryValue(
-				storyId,
-				WORLD_CODEX_STAGED_AXIOMS_KV_KEY,
-				serializedAxioms,
 			);
 			if (writingEntriesAdded > 0) {
 				writeWritingEntries(ports.stories, storyId, nextWriting);
@@ -272,6 +306,7 @@ export function migrateLoreEntriesToNative(
 			bumpLoreRevision(ports.stories, storyId);
 		}
 
+		const totalAxioms = ports.worldCodex.listWorldAxioms(storyId).length;
 		return {
 			storyId,
 			migratedNow,
@@ -284,7 +319,7 @@ export function migrateLoreEntriesToNative(
 				totalCount: copyEntries.length,
 				migratedCount: copyEntries.length,
 				pendingCount: 0,
-				stagedAxiomCount: stagedAxioms.length,
+				stagedAxiomCount: totalAxioms,
 			},
 		};
 	});

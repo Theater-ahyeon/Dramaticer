@@ -30,6 +30,7 @@ import {
 } from "../preferences/reroll.js";
 import type { FeatureSwitchOverrides } from "../settings/features.js";
 import {
+	readCodexRevision,
 	readLoreRevision,
 	readPluginsScopeRevision,
 	readRollingRevision,
@@ -88,6 +89,7 @@ export function prepareTurnContextReuse(
 		loreRevision: readLoreRevision(input.store, input.storyId),
 		writingRevision: readWritingRevision(input.store, input.storyId),
 		rollingRevision: readRollingRevision(input.store, input.storyId),
+		codexRevision: readCodexRevision(input.store, input.storyId),
 		pluginsScopeRevision: readPluginsScopeRevision(input.store, input.storyId),
 	});
 	const forceIncludeSegmentIds = readQueuedContextReinjects(

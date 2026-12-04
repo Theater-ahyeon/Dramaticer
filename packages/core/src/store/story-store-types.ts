@@ -21,6 +21,7 @@ import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
+import type { WorldCodexRepo } from "./repos/world-codex.js";
 
 export const REPOS = Symbol("StoryStore.repos");
 
@@ -46,6 +47,7 @@ export interface Repos {
 	readonly background: BackgroundRepo;
 	readonly replay: ReplayRepo;
 	readonly sandbox: SandboxRepo;
+	readonly worldCodex: WorldCodexRepo;
 }
 
 export type StoryStoreMethods = Pick<
@@ -391,4 +393,20 @@ export type StoryStoreMethods = Pick<
 		| "appendCanonEventEdit"
 		| "listCanonEventEdits"
 	> &
-	Pick<SandboxRepo, "recordSandboxRejection" | "listSandboxRejections">;
+	Pick<SandboxRepo, "recordSandboxRejection" | "listSandboxRejections"> &
+	Pick<
+		WorldCodexRepo,
+		| "listWorldAxioms"
+		| "upsertWorldAxiom"
+		| "deleteWorldAxiom"
+		| "getEntityProfile"
+		| "listEntityProfiles"
+		| "upsertEntityProfile"
+		| "deleteEntityProfile"
+		| "listEntityRelations"
+		| "upsertEntityRelation"
+		| "deleteEntityRelation"
+		| "listOpenThreads"
+		| "upsertOpenThread"
+		| "deleteOpenThread"
+	>;

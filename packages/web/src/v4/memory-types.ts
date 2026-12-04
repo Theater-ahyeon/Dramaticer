@@ -45,7 +45,8 @@ export interface Secret {
 	readonly id: string;
 	readonly text: string;
 	readonly knowers: readonly string[];
-	readonly unaware: readonly string[];
+	readonly mistakenBeliefs: Readonly<Record<string, string>>;
+	readonly unlockWhen: string | null;
 	readonly floorNo: number | null;
 	readonly locked: boolean;
 	readonly edited: boolean;

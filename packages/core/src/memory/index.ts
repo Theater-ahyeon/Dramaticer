@@ -1,4 +1,5 @@
 export * from "./compression.js";
+export * from "./epistemic.js";
 export * from "./event.js";
 export * from "./embed.js";
 export * from "./extract.js";
@@ -18,3 +19,5 @@ export * from "./situation.js";
 export * from "./notebook.js";
 export * from "./quote.js";
 export * from "./rolling-archive.js";
+export * from "./world-codex.js";
+export * from "./world-codex-retrieval.js";

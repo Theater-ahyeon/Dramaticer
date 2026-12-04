@@ -25,6 +25,7 @@ export interface ToolPlugin extends PluginDefinition {
 }
 
 export const MEMORY_SEARCH_TOOL_PLUGIN = "tool.memory-search";
+export const CODEX_LOOKUP_TOOL_PLUGIN = "tool.codex-lookup";
 export const LORE_LOOKUP_TOOL_PLUGIN = "tool.lore-lookup";
 export const STATE_GET_TOOL_PLUGIN = "tool.state-get";
 export const LEDGER_READ_TOOL_PLUGIN = "tool.ledger-read";
@@ -71,6 +72,11 @@ export const TOOL_PLUGINS: readonly ToolPlugin[] = [
 	toolPlugin(
 		MEMORY_SEARCH_TOOL_PLUGIN,
 		toolByName(READ_TOOLS, "memory_search"),
+		["fast", "deep"],
+	),
+	toolPlugin(
+		CODEX_LOOKUP_TOOL_PLUGIN,
+		toolByName(READ_TOOLS, "codex_lookup"),
 		["fast", "deep"],
 	),
 	toolPlugin(LORE_LOOKUP_TOOL_PLUGIN, toolByName(READ_TOOLS, "lore_lookup"), [

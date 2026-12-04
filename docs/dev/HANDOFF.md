@@ -3,15 +3,15 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-04（`p1b-converge/01` 完成，`feat(p1b-converge/01)`）：
-  - **Cordis 双作用域底座**：落地 L0 正交能力组元数据、`resolveStoryPluginSet` 最小互斥矩阵（`world-knowledge` 互斥；`compat.st-card-sandbox`/`compat.st-mvu` 为 `additive`）与 4 套开箱组合；实现 `StoryPluginAssembler`、`StoryRuntimeManager`/`BackgroundScheduler`/`renderStoryFloors` 故事作用域隔离与 `story_kv`（`plugins.scope_overrides` / `plugins.scope_revision`）原子热重载（`scope_revision++ -> dispose -> writing_revision++`）。
-  - **留存迁移与控制台**：停用默认 `retain` 留存；实现 `lore_entries` 拆包暂存迁移（带 `migrated` 防双注入）；补齐 `@dramaticer/protocol`、`/api/stories/:id/plugins*` 与 Web 中文功能控制台。
-  - **旧壳清理与收敛**：`director`/`blueprint`/`opening` 合并入 `direction` 并同步 `OWNERSHIP` 与基线；`gapPassEnabled` 迁入插件开关；删除 12/20 槽裸编辑器、`Prefs` 空壳 `model` 页与走向 `tension` placebo；生图五大块移出设定与设置主页进入默认关闭可选插件组。
-  - **实测门禁**：`pnpm check`（326/326 单测文件 / 2758 passed, 7 live skipped）、10 组 Playwright E2E（28/28）、`check-invariants`（`G1=0`/`G2=0`/`G10=0`）与 `budget.mjs` 全绿。
+- 2026-12-04（`p1b-converge/02` 完成，`feat(p1b-converge/02)`）：
+  - **迁移 `v90` 与指纹失效**：在 `migrations-v2.ts` 新增 `v90`（`world_axioms`、`entity_profiles` 1:1 FK、`entity_relations`、`open_threads`），晋升 `world_codex.staged_axioms` 并保持 `nodes_immutable`/`nodes_no_delete`；全图谱写入经 `UnitOfWorkPorts` 原子递增 `story_kv.codex_revision` 并纳入 `contextPackFingerprint` 实现 O(1) 精确失效。
+  - **`native.world-codex` L0–L3 与回退**：注册 `world-knowledge` 互斥插件，落地 L0 冷目录骨架（BP1）、L1 在场+1-hop 确定性供给、L2 混合检索兜底与 L3 `codex_lookup` 只读工具；旧故事无 `entity_profiles` 时惰性回退 `entities.description`/`notebook_versions`/`characterPrompt`，配合 `lore_entries.migrated` 防双注入。
+  - **正向认知建模与工作台**：落地 `secrets_json`（`knownBy`/`mistakenBeliefs`），彻底清除 `memory/` 与 `background/` 中“X不知道”粉红大象措辞（`rg` 0 命中）；补齐 `@dramaticer/protocol`、`/api/stories/:id/codex*` 路由与全中文 Web「世界图谱」控制台。
+  - **实测门禁**：Ticket 02 门禁通过（PASS）；收尾复验 targeted 单测 4 文件 / 20 用例全过、`rg`“不知道” 0 命中、`check-invariants`（`G1=0`/`G2=0`/`G10=0`）与 `pnpm run lint` 全绿。
 
 ## 下一步
-1. **推进 `p1b-converge/02`**：落地原生 `native.world-codex` 插件（迁移 `v90`：`world_axioms`、`entity_profiles`、`entity_relations`、`open_threads`、`codex_revision` 绑定 `contextPackFingerprint`，L0–L3 四级喂入、旧故事惰性回退与防双注入）。
-2. 后续依次推进 `p1b-converge/03`..`08`。
+1. **推进 `p1b-converge/03`**：落地三层单调只追加缓存（内联 `SceneAnchorBlock`、`hotSuffix <= 800t`、渠道 TTL 保鲜档）、双速后台结算 `native.memory-scene`（`Track B-Fast` 与 `Track B-Deep`）、中文 FTS5 两字分词与 `embedding_model_id` 漂移守卫、真重算刷新、台账一级界面全中文化及清理 `core/src/world-model/`。
+2. 后续依次推进 `p1b-converge/04`..`08`。
 
 ## 眼下要注意
 - **严守不变量与红线（I1–I18）**：`packages/core` 零 ST 概念且零工作区跨包依赖；严禁修改或删除 `nodes.raw`（无条件 `nodes_no_delete`）；严禁全仓任何沙箱出现 `allow-same-origin`；I6 回合模式纯手动切换；`.dramaticer.zip` 严守 I3 零新增 npm 依赖。

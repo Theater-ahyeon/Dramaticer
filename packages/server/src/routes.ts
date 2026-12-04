@@ -33,6 +33,7 @@ import {
 	handleCreateFromChat,
 	handleExportChat,
 } from "./routes-chat-transfer.js";
+import { handleCodexRoute } from "./routes-codex.js";
 import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
 import { handleDirectionRoute } from "./routes-direction.js";
 import {
@@ -501,6 +502,9 @@ export async function handleApiRequest(
 			return;
 		}
 		if (await handleDirectionRoute(req, res, method, options, storyId, parts)) {
+			return;
+		}
+		if (await handleCodexRoute(req, res, method, options, storyId, parts)) {
 			return;
 		}
 		if (

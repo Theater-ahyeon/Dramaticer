@@ -36,6 +36,7 @@ import type { ReplayRepo } from "./repos/replay.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
+import type { WorldCodexRepo } from "./repos/world-codex.js";
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
 	return (
@@ -120,6 +121,7 @@ export function createUnitOfWorkPorts(input: {
 	readonly images: ImagesRepo;
 	readonly preferences: NodesRepo;
 	readonly replay: ReplayRepo;
+	readonly worldCodex: WorldCodexRepo;
 }): UnitOfWorkPorts {
 	const stories: StoriesUowPort = {
 		createStory: (value) => input.stories.createStory(value),
@@ -207,6 +209,30 @@ export function createUnitOfWorkPorts(input: {
 		clearReplayStaleBranches: (storyId, branchHeadIds) =>
 			input.replay.clearReplayStaleBranches(storyId, branchHeadIds),
 	};
+	const worldCodex: UnitOfWorkPorts["worldCodex"] = {
+		listWorldAxioms: (storyId, options) =>
+			input.worldCodex.listWorldAxioms(storyId, options),
+		upsertWorldAxiom: (value) => input.worldCodex.upsertWorldAxiom(value),
+		deleteWorldAxiom: (storyId, id) =>
+			input.worldCodex.deleteWorldAxiom(storyId, id),
+		getEntityProfile: (entityId) => input.worldCodex.getEntityProfile(entityId),
+		listEntityProfiles: (storyId, options) =>
+			input.worldCodex.listEntityProfiles(storyId, options),
+		upsertEntityProfile: (value) => input.worldCodex.upsertEntityProfile(value),
+		deleteEntityProfile: (entityId) =>
+			input.worldCodex.deleteEntityProfile(entityId),
+		listEntityRelations: (storyId, options) =>
+			input.worldCodex.listEntityRelations(storyId, options),
+		upsertEntityRelation: (value) =>
+			input.worldCodex.upsertEntityRelation(value),
+		deleteEntityRelation: (storyId, id) =>
+			input.worldCodex.deleteEntityRelation(storyId, id),
+		listOpenThreads: (storyId, options) =>
+			input.worldCodex.listOpenThreads(storyId, options),
+		upsertOpenThread: (value) => input.worldCodex.upsertOpenThread(value),
+		deleteOpenThread: (storyId, id) =>
+			input.worldCodex.deleteOpenThread(storyId, id),
+	};
 	return Object.freeze({
 		nodes: input.nodes,
 		ledgerDiffs: input.ledgerDiffs,
@@ -222,6 +248,7 @@ export function createUnitOfWorkPorts(input: {
 		images: Object.freeze(images),
 		preferences: Object.freeze(preferences),
 		replay: Object.freeze(replay),
+		worldCodex: Object.freeze(worldCodex),
 	});
 }
 

@@ -33,7 +33,8 @@ interface DockView {
 	readonly secrets: readonly {
 		readonly id: string;
 		readonly text: string;
-		readonly unaware: readonly string[];
+		readonly knowers: readonly string[];
+		readonly mistakenBeliefs: Readonly<Record<string, string>>;
 	}[];
 	readonly soon: readonly {
 		readonly pageId: string;
@@ -69,6 +70,12 @@ type ContextSource =
 			readonly bookId: string;
 			readonly eventId: number;
 			readonly chapterOrdinal: number;
+	  }
+	| {
+			readonly kind: "codex";
+			readonly section: "axiom" | "profile" | "relation" | "thread";
+			readonly id: string;
+			readonly name: string;
 	  };
 
 interface ContextItemView {
@@ -116,6 +123,8 @@ function contextHref(base: string, item: ContextItemView): string {
 			return `${base}/prefs?tab=adv`;
 		case "canon":
 			return `${base}/memory?tab=canon&event=${source.eventId}`;
+		case "codex":
+			return `${base}/lore?codex=${encodeURIComponent(source.section)}&focus=${encodeURIComponent(source.id)}`;
 		default:
 			return `${base}/${item.page}${item.tab === null ? "" : `?tab=${item.tab}`}`;
 	}
@@ -293,7 +302,11 @@ export function Dock({
 							(memory.data?.secrets ?? []).map((secret) => (
 								<div key={secret.id}>
 									<span>{secret.text}</span>
-									<span>{secret.unaware.join("、")}不知道</span>
+									<span>
+										{secret.knowers.length > 0
+											? `仅 ${secret.knowers.join("、")} 知情`
+											: "尚无人知晓"}
+									</span>
 								</div>
 							))
 						)}

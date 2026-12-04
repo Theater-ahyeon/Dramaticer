@@ -309,6 +309,7 @@ describe("读取工具", () => {
 	it("工具定义带 JSON Schema、权限与进度阶段", () => {
 		expect(READ_TOOLS.map((tool) => tool.name)).toEqual([
 			"memory_search",
+			"codex_lookup",
 			"lore_lookup",
 			"state_get",
 			"ledger_read",

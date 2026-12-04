@@ -91,12 +91,13 @@ export function readCharacterProfiles(
 	}));
 }
 
-/** 一场里谁知道什么：`uninformed` 是既不在场、之后也没有被告知的人物。 */
+/** 一场里谁知道什么：`informed` 为在场或后续被告知的知情者，`uninformed` 仅作只读统计对照。 */
 export interface SceneKnowledgeFact {
 	readonly endNodeId: string;
 	readonly startNodeId: string;
 	readonly summary: string;
 	readonly present: readonly string[];
+	readonly informed: readonly string[];
 	readonly uninformed: readonly string[];
 }
 
@@ -148,24 +149,29 @@ export function readSceneKnowledge(
 	const facts: SceneKnowledgeFact[] = archives.map((archive) => {
 		const archivePosition = position.get(archive.endNodeId) ?? -1;
 		const present = new Set(archive.present);
-		const uninformed = cast.filter((who) => {
-			if (present.has(who)) return false;
-			if (informed.has(knowledgeKey(who, archive.endNodeId))) return false;
+		const informedCast = cast.filter((who) => {
+			if (present.has(who)) return true;
+			if (informed.has(knowledgeKey(who, archive.endNodeId))) return true;
 			const sceneKnown = knownAt.get(knowledgeKey(who, archive.endNodeId));
-			if (sceneKnown !== undefined && sceneKnown >= archivePosition)
-				return false;
+			if (sceneKnown !== undefined && sceneKnown >= archivePosition) {
+				return true;
+			}
 			for (const clueId of archive.cluesOpened) {
 				const clueKnown = knownAt.get(knowledgeKey(who, clueId));
-				if (clueKnown !== undefined && clueKnown >= archivePosition)
-					return false;
+				if (clueKnown !== undefined && clueKnown >= archivePosition) {
+					return true;
+				}
 			}
-			return true;
+			return false;
 		});
+		const informedSet = new Set(informedCast);
+		const uninformed = cast.filter((who) => !informedSet.has(who));
 		return {
 			endNodeId: archive.endNodeId,
 			startNodeId: archive.startNodeId,
 			summary: archive.summary,
 			present: [...archive.present],
+			informed: informedCast,
 			uninformed,
 		};
 	});

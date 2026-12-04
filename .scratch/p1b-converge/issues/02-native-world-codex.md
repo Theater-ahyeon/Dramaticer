@@ -25,13 +25,13 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `migrations-v2.ts` 新增 `v90`（`world_axioms`、`entity_profiles` 1:1 FK、`entity_relations`、`open_threads`），`legacy-migration-g7.test.ts` 验证全迁移链与 `nodes_immutable`/`nodes_no_delete` 存续
-- [ ] `codex_revision` 与 `plugins.scope_revision` 纳入 `contextPackFingerprint`，图谱变更 O(1) 失效 `context_pack`
-- [ ] `native.world-codex` 实现 L0–L3 四级供给（BP1 冷目录、L1 确定性+1-hop、L2 语义兜底、L3 只读工具）
-- [ ] `secrets_json` 与正向认知渲染上线，彻底消除 `situation.ts`/`plan-prepare.ts`/`plan-review.ts` 中的“X不知道”粉红大象表述（单测断言未知者姓名不出现在秘密块中）
-- [ ] 旧故事无 `entity_profiles` 时惰性回退读取 `entities.description`/`notebook_versions`/`characterPrompt`；`migrated` 标记与互斥开关确保零双注入；Web 图谱面板全中文化且 `pnpm check` 全绿
+- [x] `migrations-v2.ts` 新增 `v90`（`world_axioms`、`entity_profiles` 1:1 FK、`entity_relations`、`open_threads`），`legacy-migration-g7.test.ts` 验证全迁移链与 `nodes_immutable`/`nodes_no_delete` 存续
+- [x] `codex_revision` 与 `plugins.scope_revision` 纳入 `contextPackFingerprint`，图谱变更 O(1) 失效 `context_pack`
+- [x] `native.world-codex` 实现 L0–L3 四级供给（BP1 冷目录、L1 确定性+1-hop、L2 语义兜底、L3 只读工具）
+- [x] `secrets_json` 与正向认知渲染上线，彻底消除 `situation.ts`/`plan-prepare.ts`/`plan-review.ts` 中的“X不知道”粉红大象表述（单测断言未知者姓名不出现在秘密块中）
+- [x] 旧故事无 `entity_profiles` 时惰性回退读取 `entities.description`/`notebook_versions`/`characterPrompt`；`migrated` 标记与互斥开关确保零双注入；Web 图谱面板全中文化且 `pnpm check` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -41,3 +41,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.2、§3(G4/G6/G7/G9)、§4(`P1-b` `02`)
 
 ## Comments
+- 完成：2026-12-04 落地数据库迁移 `v90`（`world_axioms`、`entity_profiles` 1:1 FK、`entity_relations`、`open_threads`）与 `codex_revision`/`plugins.scope_revision` 指纹失效、`native.world-codex` L0–L3 四级按需供给、结构化秘密正向认知模型（根除“X不知道”粉红大象）、旧故事惰性回退与零双注入，以及 `@dramaticer/protocol`/`server` 路由与全中文 Web「世界图谱」工作台；门禁、`invariants`、`lint` 与 targeted 单测均通过。

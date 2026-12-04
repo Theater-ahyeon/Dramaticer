@@ -15,6 +15,7 @@ import {
 	type FeatureSwitchOverrides,
 	readStoryFeatureState,
 } from "../settings/features.js";
+import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
@@ -141,6 +142,30 @@ export interface ResolvedTurnToolSet {
 	readonly disabledTools: readonly DeepToolDefinition[];
 }
 
+const ALWAYS_ON_TOOL_NAMES: ReadonlySet<string> = new Set([
+	"state_get",
+	"ledger_read",
+	"history_read",
+	NOTE_READ_TOOL_NAME,
+]);
+
+function isTurnToolEnabledByPlugins(
+	toolName: string,
+	enabledPluginIds: ReadonlySet<string>,
+): boolean {
+	if (ALWAYS_ON_TOOL_NAMES.has(toolName)) return true;
+	if (toolName === "codex_lookup") {
+		return enabledPluginIds.has("native.world-codex");
+	}
+	if (toolName === "lore_lookup") {
+		return enabledPluginIds.has("compat.st-worldbook");
+	}
+	if (toolName === "memory_search") {
+		return enabledPluginIds.has("native.memory-scene");
+	}
+	return enabledPluginIds.has("native.narrative-craft");
+}
+
 /** 计算本轮暴露给模型的读取/生图工具清单与禁用声明。 */
 export function resolveTurnTools(input: {
 	readonly store: StoryStore;
@@ -151,7 +176,13 @@ export function resolveTurnTools(input: {
 	readonly transport: LlmToolTransport;
 	readonly illustrate?: IllustrateTurnOptions | null;
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
+	readonly activePluginIds?: ReadonlySet<string> | null;
 }): ResolvedTurnToolSet {
+	const enabledPluginIds =
+		input.activePluginIds ??
+		new Set(
+			readStoryPluginScopeState(input.store, input.storyId).resolved.enabledIds,
+		);
 	const illustrateTool = input.writesLedger
 		? resolveIllustrateTool(input.store, input.illustrate)
 		: null;
@@ -176,7 +207,9 @@ export function resolveTurnTools(input: {
 				? selectDeepTurnTools(input.resolved.deep)
 				: FAST_TURN_TOOLS.tools
 			).filter(
-				(tool) => tool.name !== RULE_CHECK_TOOL_NAME || declaredRuleCount > 0,
+				(tool) =>
+					isTurnToolEnabledByPlugins(tool.name, enabledPluginIds) &&
+					(tool.name !== RULE_CHECK_TOOL_NAME || declaredRuleCount > 0),
 			)
 		: [];
 	const tools =

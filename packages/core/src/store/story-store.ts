@@ -39,6 +39,7 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
+import { WorldCodexRepo } from "./repos/world-codex.js";
 import {
 	REPOS,
 	type Repos,
@@ -151,6 +152,7 @@ export class StoryStore {
 			background: new BackgroundRepo(...args),
 			replay: new ReplayRepo(...args),
 			sandbox: new SandboxRepo(...args),
+			worldCodex: new WorldCodexRepo(...args),
 		};
 		this.ports = createUnitOfWorkPorts({
 			...this[REPOS],
@@ -161,6 +163,7 @@ export class StoryStore {
 			directorPlan: this[REPOS]["director-plan"],
 			preferences: this[REPOS].nodes,
 			replay: this[REPOS].replay,
+			worldCodex: this[REPOS].worldCodex,
 		});
 		this.uow = new SqliteUnitOfWork(db, this.ports);
 	}

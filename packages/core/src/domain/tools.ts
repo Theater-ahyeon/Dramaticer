@@ -16,12 +16,14 @@ export type ToolPermission = (typeof TOOL_PERMISSIONS)[number];
 
 const TOOL_PERMISSION_SET: ReadonlySet<string> = new Set(TOOL_PERMISSIONS);
 
+export const CODEX_LOOKUP_TOOL_NAME = "codex_lookup";
 export const NOTE_READ_TOOL_NAME = "note_read";
 export const NOTE_WRITE_TOOL_NAME = "note_write";
 
 /** 内置深回合工具名集合，供上下文模板在 L0 阶段静态校验。 */
 export const BUILTIN_DEEP_TURN_TOOL_NAMES = [
 	"memory_search",
+	CODEX_LOOKUP_TOOL_NAME,
 	"lore_lookup",
 	"state_get",
 	"ledger_read",

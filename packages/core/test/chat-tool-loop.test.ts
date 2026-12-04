@@ -143,7 +143,7 @@ describe("单轮执行器的读取工具循环", () => {
 			"state_update",
 			"plot_note",
 			"memory_search",
-			"lore_lookup",
+			"codex_lookup",
 			"state_get",
 			"ledger_read",
 		]);

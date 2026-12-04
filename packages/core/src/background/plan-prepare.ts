@@ -15,7 +15,9 @@ import { normalizeEntityName } from "../entity.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
 import {
+	collectPositiveBeliefLines,
 	compileWikiPages,
+	formatKnowerOnlySecretLine,
 	readMemorySecrets,
 	readMemoryState,
 } from "../memory/view.js";
@@ -359,12 +361,16 @@ export async function runPlanPhases(
 
 		// 阶段三：把上面的材料收成这一楼的计划。只写局面，不写写作命令。
 		input.onProgress?.("定计划", "这一楼要发生什么");
-		const unaware = secrets
-			.filter((secret) => secret.unaware.some((name) => present.includes(name)))
-			.slice(0, 6)
-			.map(
-				(secret) => `- ${secret.text}（${secret.unaware.join("、")}不知道）`,
-			);
+		const presentSet = new Set(present);
+		const restrictedSecrets = secrets.slice(0, 6);
+		const beliefLines = collectPositiveBeliefLines(
+			restrictedSecrets,
+			presentSet.size > 0 ? presentSet : undefined,
+		).map((item) => `- ${item.line}`);
+		const secretLines = restrictedSecrets.map(
+			(secret) => `- ${formatKnowerOnlySecretLine(secret)}`,
+		);
+		const epistemicMaterial = [...beliefLines, ...secretLines];
 		const lines = store
 			.readDirectorLineStates(anchorNodeId)
 			.slice(0, 6)
@@ -377,7 +383,9 @@ export async function runPlanPhases(
 				playerLine,
 				`最近的楼层：\n${recent}`,
 				...sections,
-				unaware.length > 0 ? `要守住的秘密：\n${unaware.join("\n")}` : "",
+				epistemicMaterial.length > 0
+					? `角色局部认知与私密事实：\n${epistemicMaterial.join("\n")}`
+					: "",
 				input.push !== null && lines.length > 0
 					? `在走的剧情线：\n${lines.join("\n")}`
 					: "",
