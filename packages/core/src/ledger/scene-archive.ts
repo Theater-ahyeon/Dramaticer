@@ -1,4 +1,12 @@
 import type { BackgroundJobHandler } from "../background/types.js";
+import {
+	type NewSceneArchive,
+	type SceneArchive,
+	type SceneStateChange,
+	assertNewSceneArchive,
+	assertSceneStateChange,
+	assertSceneStateChanges,
+} from "../domain/scene-records.js";
 import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import { parseJsonOutputObject } from "../memory/json-output.js";
@@ -20,9 +28,17 @@ import {
 	type SceneBoundary,
 	type SceneSegment,
 	assertMaxSceneFloors,
-	isSceneBoundary,
 	readSceneSegments,
 } from "./scenes.js";
+
+export {
+	assertNewSceneArchive,
+	assertSceneStateChange,
+	assertSceneStateChanges,
+	type NewSceneArchive,
+	type SceneArchive,
+	type SceneStateChange,
+};
 
 export const SCENE_ARCHIVE_JOB_KIND = "scene_archive";
 
@@ -39,51 +55,8 @@ const RESPONSE_KEYS = [
 
 const NOTEBOOK_KEYS = ["who", "now", "past", "base"] as const;
 
-const STATE_CHANGE_KEYS = ["path", "change"] as const;
-
-const SCENE_BOUNDARIES_TEXT = "scene-ends、max-floors 或 player-ends";
-
 /** 归档提示词里带上的之前场次数量上限；informed 只能引用这些 id。 */
 const PRIOR_SCENE_LIMIT = 6;
-
-/** 一条状态变化：这一场改过的台账路径与变化内容。 */
-export interface SceneStateChange {
-	readonly path: readonly string[];
-	readonly change: string;
-}
-
-/** 一场结束时的归档；按结束楼层保存，同一场次只有一行。 */
-export interface SceneArchive {
-	readonly endNodeId: string;
-	readonly storyId: string;
-	readonly startNodeId: string;
-	readonly floorCount: number;
-	readonly boundary: SceneBoundary;
-	readonly summary: string;
-	readonly present: readonly string[];
-	readonly profiles: readonly SceneProfileUpdate[];
-	readonly informed: readonly SceneInformed[];
-	readonly stateChanges: readonly SceneStateChange[];
-	readonly cluesOpened: readonly string[];
-	readonly cluesClosed: readonly string[];
-	readonly createdAt: string;
-}
-
-export interface NewSceneArchive {
-	readonly endNodeId: string;
-	readonly storyId: string;
-	readonly startNodeId: string;
-	readonly floorCount: number;
-	readonly boundary: SceneBoundary;
-	readonly summary: string;
-	readonly present: readonly string[];
-	readonly profiles: readonly SceneProfileUpdate[];
-	readonly informed: readonly SceneInformed[];
-	readonly stateChanges: readonly SceneStateChange[];
-	readonly cluesOpened: readonly string[];
-	readonly cluesClosed: readonly string[];
-	readonly createdAt?: string;
-}
 
 /** 归档输出里由模型填写的部分。 */
 export interface ParsedSceneArchive {
@@ -95,89 +68,6 @@ export interface ParsedSceneArchive {
 	readonly cluesOpened: readonly string[];
 	readonly cluesClosed: readonly string[];
 	readonly notebook: readonly NotebookPatch[];
-}
-
-/** 校验存储里的一条状态变化；路径只查形状。 */
-export function assertSceneStateChange(
-	value: unknown,
-	label: string,
-): SceneStateChange {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, STATE_CHANGE_KEYS, label);
-	if (!Array.isArray(record.path) || record.path.length === 0) {
-		throw new Error(`${label}.path 必须是字符串组成的非空数组`);
-	}
-	const path: string[] = [];
-	for (const [index, segment] of record.path.entries()) {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label}.path[${index}] 必须是非空字符串`);
-		}
-		path.push(segment);
-	}
-	return {
-		path,
-		change: requireNonEmptyString(record.change, `${label}.change`),
-	};
-}
-
-/** 校验存储里的一组状态变化；错误信息带序号。 */
-export function assertSceneStateChanges(
-	value: unknown,
-	label: string,
-): readonly SceneStateChange[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) =>
-		assertSceneStateChange(item, `${label}[${index}]`),
-	);
-}
-
-/** 供存储层读取时复用的完整校验；返回字段齐全的副本。 */
-export function assertNewSceneArchive(input: NewSceneArchive): NewSceneArchive {
-	const startNodeId = requireNonEmptyString(
-		input.startNodeId,
-		"场次归档的起始楼层 id",
-	);
-	const endNodeId = requireNonEmptyString(
-		input.endNodeId,
-		"场次归档的结束楼层 id",
-	);
-	if (!isSceneBoundary(input.boundary)) {
-		throw new Error(
-			`场次归档的结束原因只能是 ${SCENE_BOUNDARIES_TEXT}：${String(input.boundary)}`,
-		);
-	}
-	if (!Number.isInteger(input.floorCount) || input.floorCount < 1) {
-		throw new Error("场次归档的楼层数必须是正整数");
-	}
-	const present = readStringArray(input.present, "场次归档的 present");
-	const profiles = assertSceneProfileUpdates(
-		input.profiles,
-		"场次归档的 profiles",
-	);
-	const informed = assertSceneInformedList(
-		input.informed,
-		"场次归档的 informed",
-	);
-	assertSceneArchiveLinks(present, profiles, informed, "场次归档");
-	return {
-		endNodeId,
-		storyId: requireNonEmptyString(input.storyId, "场次归档的故事 id"),
-		startNodeId,
-		floorCount: input.floorCount,
-		boundary: input.boundary,
-		summary: requireNonEmptyString(input.summary, "场次归档的摘要"),
-		present,
-		profiles,
-		informed,
-		stateChanges: assertSceneStateChanges(
-			input.stateChanges,
-			"场次归档的 stateChanges",
-		),
-		cluesOpened: readStringArray(input.cluesOpened, "场次归档的 cluesOpened"),
-		cluesClosed: readStringArray(input.cluesClosed, "场次归档的 cluesClosed"),
-	};
 }
 
 /**

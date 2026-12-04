@@ -6,6 +6,7 @@ import type {
 	LlmReasoningLevel,
 	LlmStopReason,
 	LlmToolCall,
+	LlmToolDefinition,
 	LlmTruncationReason,
 	LlmUsage,
 } from "../domain/llm.js";
@@ -20,17 +21,11 @@ export {
 	type LlmRole,
 	type LlmStopReason,
 	type LlmToolCall,
+	type LlmToolDefinition,
 	type LlmTruncationReason,
 	type LlmUsage,
 	isLlmReasoningLevel,
 } from "../domain/llm.js";
-
-export interface LlmToolDefinition {
-	readonly name: string;
-	readonly description: string;
-	/** JSON Schema 对象，描述工具参数的形状。 */
-	readonly parameters: Record<string, unknown>;
-}
 
 export interface LlmRequest {
 	readonly messages: readonly LlmMessage[];

@@ -274,15 +274,15 @@ describe("偏好信号", () => {
 		expect(store.listPreferenceEvents("story-1")).toHaveLength(1);
 	});
 
-	it("事务失败时偏好记录与对应操作一起回滚", async () => {
+	it("事务失败时偏好记录与对应操作一起回滚", () => {
 		const { store } = openTempStore();
 		const { user, assistant } = seedStory(store);
 		const headBefore = store.getHead("story-1")?.id;
 
-		await expect(
-			store.runInTransaction(async () => {
-				store.swipeNode(assistant.id, "会被回滚的重 roll");
-				store.recordPreference({
+		expect(() =>
+			store.uow.run(({ nodes, preferences }) => {
+				nodes.swipeNode(assistant.id, "会被回滚的重 roll");
+				preferences.recordPreference({
 					storyId: "story-1",
 					nodeId: user.id,
 					kind: "choice",
@@ -290,7 +290,7 @@ describe("偏好信号", () => {
 				});
 				throw new Error("提交前失败");
 			}),
-		).rejects.toThrow("提交前失败");
+		).toThrow("提交前失败");
 
 		expect(store.getHead("story-1")?.id).toBe(headBefore);
 		expect(store.listPreferenceEvents("story-1")).toEqual([]);

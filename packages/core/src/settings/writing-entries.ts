@@ -1,6 +1,9 @@
 import { type JsonValue, isJsonObject } from "../json.js";
 import type { LlmMessage, LlmRole } from "../llm/types.js";
-import { bumpWritingRevision } from "../store/revisions.js";
+import {
+	type StoryKvRevisionStore,
+	bumpWritingRevision,
+} from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 
 /**
@@ -147,7 +150,7 @@ export function assertWritingEntries(
 
 /** 故事保存的写作条目；没有或数据损坏时返回空数组。 */
 export function readWritingEntries(
-	store: StoryStore,
+	store: Pick<StoryKvRevisionStore, "getStoryValue">,
 	storyId: string,
 ): WritingEntry[] {
 	const value = store.getStoryValue(storyId, KV_ENTRIES);
@@ -161,7 +164,7 @@ export function readWritingEntries(
 
 /** 整体替换故事的写作条目；空数组表示清空。 */
 export function writeWritingEntries(
-	store: StoryStore,
+	store: StoryKvRevisionStore,
 	storyId: string,
 	entries: unknown,
 ): WritingEntry[] {

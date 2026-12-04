@@ -1,114 +1,47 @@
 import { createHash } from "node:crypto";
 import {
-	type JsonObject,
-	assertJsonValue,
-	assertPlainObject,
-	isJsonObject,
-	rejectUnknownKeys,
-} from "../json.js";
+	LEDGER_CHANGE_CARD_SOURCES,
+	LEDGER_CHANGE_CARD_STATUSES,
+	type LedgerBeforeEntry,
+	type LedgerChangeCard,
+	type LedgerChangeCardDiff,
+	LedgerChangeCardError,
+	type LedgerChangeCardErrorCode,
+	type LedgerChangeCardSource,
+	type LedgerChangeCardStatus,
+	type NewLedgerChangeCardInput,
+	assertLedgerBeforeEntries,
+	assertLedgerChangeCardDiff,
+	assertLedgerChangeCardDiffs,
+	isLedgerChangeCardStatus,
+} from "../domain/ledger-records.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import { readStateValue } from "../state.js";
 import type { StoryStore } from "../store/story-store.js";
-import type { NewStateDiff, StateDiffOp } from "../timeline.js";
+import type { NewStateDiff } from "../timeline.js";
 import { readLedger } from "./read.js";
 import { validateLedgerDiff } from "./schema.js";
 import { userWillStableId } from "./user-will.js";
 
-export const LEDGER_CHANGE_CARD_STATUSES = [
-	"pending",
-	"approved",
-	"rejected",
-	"rolled_back",
-] as const;
-export type LedgerChangeCardStatus =
-	(typeof LEDGER_CHANGE_CARD_STATUSES)[number];
-
-/** 变更卡来源；助手生成的卡片单独标注，批准后事实来源仍是 `player`。 */
-export const LEDGER_CHANGE_CARD_SOURCES = [
-	"model",
-	"settler",
-	"player",
-	"import",
-	"assistant",
-] as const;
-export type LedgerChangeCardSource =
-	(typeof LEDGER_CHANGE_CARD_SOURCES)[number];
-
-/** 变更卡操作失败的原因；调用方据此区分“不存在”和“状态不允许”。 */
-export type LedgerChangeCardErrorCode = "not_found" | "invalid_status";
-
-export class LedgerChangeCardError extends Error {
-	readonly code: LedgerChangeCardErrorCode;
-
-	constructor(code: LedgerChangeCardErrorCode, message: string) {
-		super(message);
-		this.name = "LedgerChangeCardError";
-		this.code = code;
-	}
-}
+export {
+	LEDGER_CHANGE_CARD_SOURCES,
+	LEDGER_CHANGE_CARD_STATUSES,
+	type LedgerBeforeEntry,
+	type LedgerChangeCard,
+	type LedgerChangeCardDiff,
+	LedgerChangeCardError,
+	type LedgerChangeCardErrorCode,
+	type LedgerChangeCardSource,
+	type LedgerChangeCardStatus,
+	type NewLedgerChangeCardInput,
+	assertLedgerBeforeEntries,
+	assertLedgerChangeCardDiff,
+	assertLedgerChangeCardDiffs,
+	isLedgerChangeCardStatus,
+};
 
 /** `userWill` 台账路径的第一段。 */
 const USER_WILL_NAMESPACE = "userWill";
-
-const DIFF_KEYS = ["path", "op", "value"] as const;
-const BEFORE_KEYS = ["path", "existed", "value"] as const;
-
-/** 变更卡里的一条台账修改；批准时按它写入。 */
-export interface LedgerChangeCardDiff {
-	readonly path: readonly string[];
-	readonly op: StateDiffOp;
-	/** op 为 set 时的值；delete 时不出现。 */
-	readonly value?: unknown;
-}
-
-/** 批准前该路径上的原值，回滚时用它恢复。 */
-export interface LedgerBeforeEntry {
-	readonly path: readonly string[];
-	readonly existed: boolean;
-	/** existed 为 true 时的原值。 */
-	readonly value?: unknown;
-}
-
-export interface LedgerChangeCard {
-	readonly id: string;
-	readonly storyId: string;
-	/** 卡片来源：玩家提出、结算冲突、正文模型提案或应用内助手。 */
-	readonly source: LedgerChangeCardSource;
-	/** 助手生成的卡片所属会话；其余来源为 null。 */
-	readonly assistantConversationId: string | null;
-	readonly sourceNodeId: string;
-	readonly text: string;
-	readonly diffs: readonly LedgerChangeCardDiff[];
-	readonly before: readonly LedgerBeforeEntry[];
-	readonly status: LedgerChangeCardStatus;
-	/** 草案被拒绝时的原因；其余情况为 null。 */
-	readonly rejectionReason: string | null;
-	readonly createdAt: string;
-	readonly decidedAt: string | null;
-}
-
-export interface NewLedgerChangeCardInput {
-	readonly id: string;
-	readonly storyId: string;
-	readonly source: LedgerChangeCardSource;
-	readonly assistantConversationId?: string | null;
-	readonly sourceNodeId: string;
-	readonly text: string;
-	readonly diffs: readonly LedgerChangeCardDiff[];
-	readonly before: readonly LedgerBeforeEntry[];
-	readonly status: LedgerChangeCardStatus;
-	readonly rejectionReason?: string | null;
-	readonly createdAt?: string;
-	readonly decidedAt?: string | null;
-}
-
-export function isLedgerChangeCardStatus(
-	value: unknown,
-): value is LedgerChangeCardStatus {
-	return (
-		typeof value === "string" &&
-		(LEDGER_CHANGE_CARD_STATUSES as readonly string[]).includes(value)
-	);
-}
 
 /**
  * 变更卡 id：全部组成部分规范化后取摘要，同样的内容永远得到同一个 id，
@@ -119,91 +52,6 @@ export function ledgerChangeCardId(parts: readonly string[]): string {
 		.update(parts.join("\u0000"))
 		.digest("hex");
 	return `card-${digest.slice(0, 16)}`;
-}
-
-/** 校验一条变更卡修改；写库前与批准前都用同一套台账规则。 */
-export function assertLedgerChangeCardDiff(
-	value: unknown,
-	label: string,
-): LedgerChangeCardDiff {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, DIFF_KEYS, label);
-	const path = readPath(record.path, `${label}.path`);
-	const op = record.op;
-	if (op !== "set" && op !== "delete") {
-		throw new Error(`${label}.op 只能是 set 或 delete，收到 ${String(op)}`);
-	}
-	if (op === "delete") {
-		if (Object.hasOwn(record, "value")) {
-			throw new Error(`${label} 的 delete 不能带 value`);
-		}
-		validateLedgerDiff({ path, op, source: "player" });
-		return { path, op };
-	}
-	if (!Object.hasOwn(record, "value")) {
-		throw new Error(`${label} 的 set 必须带 value`);
-	}
-	validateLedgerDiff({ path, op, value: record.value, source: "player" });
-	return { path, op, value: record.value };
-}
-
-export function assertLedgerChangeCardDiffs(
-	value: unknown,
-	label: string,
-): LedgerChangeCardDiff[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) =>
-		assertLedgerChangeCardDiff(item, `${label}[${index}]`),
-	);
-}
-
-/**
- * 校验批准前的原值记录：与 diffs 一一对应，路径序列必须相同；
- * 不存在过的路径不能带 value。
- */
-export function assertLedgerBeforeEntries(
-	value: unknown,
-	diffs: readonly LedgerChangeCardDiff[],
-	label: string,
-): LedgerBeforeEntry[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	if (value.length !== diffs.length) {
-		throw new Error(
-			`${label} 的条数必须与 diffs 相同：${value.length} 与 ${diffs.length}`,
-		);
-	}
-	return value.map((item, index) => {
-		const itemLabel = `${label}[${index}]`;
-		const record = assertPlainObject(item, itemLabel);
-		rejectUnknownKeys(record, BEFORE_KEYS, itemLabel);
-		const path = readPath(record.path, `${itemLabel}.path`);
-		const expected = diffs[index] as LedgerChangeCardDiff;
-		if (JSON.stringify(path) !== JSON.stringify(expected.path)) {
-			throw new Error(
-				`${itemLabel}.path 必须与 diffs[${index}].path 相同：${path
-					.map((segment) => JSON.stringify(segment))
-					.join(".")}`,
-			);
-		}
-		if (typeof record.existed !== "boolean") {
-			throw new Error(`${itemLabel}.existed 必须是布尔值`);
-		}
-		if (!record.existed) {
-			if (Object.hasOwn(record, "value")) {
-				throw new Error(`${itemLabel} 不存在过的路径不能带 value`);
-			}
-			return { path, existed: false };
-		}
-		if (!Object.hasOwn(record, "value")) {
-			throw new Error(`${itemLabel} 存在过的路径必须带原值 value`);
-		}
-		assertJsonValue(record.value, `${itemLabel}.value`);
-		return { path, existed: true, value: record.value };
-	});
 }
 
 /** 从台账快照读出某条修改的原值，作为变更卡的 before 记录。 */
@@ -293,16 +141,16 @@ export async function approveLedgerChangeCard(
 	cardId: string,
 	options: ChangeCardDecisionOptions = {},
 ): Promise<LedgerChangeCard> {
-	return store.runInTransaction(() => {
-		const card = requirePendingCard(store, cardId, "批准");
-		const head = requireHead(store, card.storyId, "批准");
+	return store.uow.run(({ ledger, ledgerDiffs, nodes }) => {
+		const card = requirePendingCard(ledger, cardId, "批准");
+		const head = requireHead(nodes, card.storyId, "批准");
 		const decidedAt = resolveDecidedAt(options);
 		const writes: NewStateDiff[] = card.diffs.map((diff) =>
-			cardDiffToFact(store, card, head.id, diff, `变更卡 ${card.id}`),
+			cardDiffToFact(card, head.id, diff, `变更卡 ${card.id}`),
 		);
 		if (card.source === "player") {
 			const willId = userWillStableId(card.text);
-			if (!hasUserWill(store, head.id, willId)) {
+			if (!hasUserWill(ledgerDiffs, head.id, willId)) {
 				const path = [USER_WILL_NAMESPACE, willId];
 				const value = {
 					kind: "correction",
@@ -322,8 +170,8 @@ export async function approveLedgerChangeCard(
 				});
 			}
 		}
-		if (writes.length > 0) store.appendStateDiffs(writes);
-		return store.updateLedgerChangeCardStatus(cardId, "approved", decidedAt);
+		if (writes.length > 0) ledgerDiffs.appendStateDiffs(writes);
+		return ledger.updateLedgerChangeCardStatus(cardId, "approved", decidedAt);
 	});
 }
 
@@ -333,9 +181,9 @@ export async function rejectLedgerChangeCard(
 	cardId: string,
 	options: ChangeCardDecisionOptions = {},
 ): Promise<LedgerChangeCard> {
-	return store.runInTransaction(() => {
-		requirePendingCard(store, cardId, "拒绝");
-		return store.updateLedgerChangeCardStatus(
+	return store.uow.run(({ ledger }) => {
+		requirePendingCard(ledger, cardId, "拒绝");
+		return ledger.updateLedgerChangeCardStatus(
 			cardId,
 			"rejected",
 			resolveDecidedAt(options),
@@ -352,15 +200,15 @@ export async function rollbackLedgerChangeCard(
 	cardId: string,
 	options: ChangeCardDecisionOptions = {},
 ): Promise<LedgerChangeCard> {
-	return store.runInTransaction(() => {
-		const card = requireCard(store, cardId);
+	return store.uow.run(({ ledger, ledgerDiffs, nodes }) => {
+		const card = requireCard(ledger, cardId);
 		if (card.status !== "approved") {
 			throw new LedgerChangeCardError(
 				"invalid_status",
 				`变更卡 ${cardId} 的状态是 ${card.status}，只有已批准的卡片可以回滚`,
 			);
 		}
-		const head = requireHead(store, card.storyId, "回滚");
+		const head = requireHead(nodes, card.storyId, "回滚");
 		const writes: NewStateDiff[] = card.before.map((entry) => {
 			const common = {
 				storyId: card.storyId,
@@ -378,8 +226,8 @@ export async function rollbackLedgerChangeCard(
 			});
 			return { ...common, op: "set", value: entry.value };
 		});
-		if (writes.length > 0) store.appendStateDiffs(writes);
-		return store.updateLedgerChangeCardStatus(
+		if (writes.length > 0) ledgerDiffs.appendStateDiffs(writes);
+		return ledger.updateLedgerChangeCardStatus(
 			cardId,
 			"rolled_back",
 			resolveDecidedAt(options),
@@ -414,7 +262,11 @@ function requirePendingCard(
 	return card;
 }
 
-function requireHead(store: StoryStore, storyId: string, action: string) {
+function requireHead(
+	store: Pick<StoryStore, "getHead">,
+	storyId: string,
+	action: string,
+) {
 	const head = store.getHead(storyId);
 	if (head === null) {
 		throw new Error(`故事 ${storyId} 还没有楼层，不能${action}变更卡`);
@@ -431,7 +283,6 @@ function resolveDecidedAt(options: ChangeCardDecisionOptions): string {
 }
 
 function cardDiffToFact(
-	store: StoryStore,
 	card: LedgerChangeCard,
 	nodeId: string,
 	diff: LedgerChangeCardDiff,
@@ -450,24 +301,10 @@ function cardDiffToFact(
 }
 
 function hasUserWill(
-	store: StoryStore,
+	store: Pick<StoryStore, "getStateSnapshot" | "getStateDiffsAlongPath">,
 	nodeId: string,
 	willId: string,
 ): boolean {
 	const value = readLedger(store, nodeId, [USER_WILL_NAMESPACE]);
 	return isJsonObject(value) && Object.hasOwn(value, willId);
-}
-
-function readPath(value: unknown, label: string): string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${label} 必须是字符串组成的非空数组`);
-	}
-	const path: string[] = [];
-	for (const [index, segment] of value.entries()) {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label}[${index}] 必须是非空字符串`);
-		}
-		path.push(segment);
-	}
-	return path;
 }

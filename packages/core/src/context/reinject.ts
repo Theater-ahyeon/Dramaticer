@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
+import type { StoryKvRevisionStore } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 
 /** `story_kv` 键名：一次性上下文再注入队列（下一回合成功提交后原子清空）。 */
@@ -157,7 +158,7 @@ export function removeContextReinject(
 
 /** 在回合提交事务内原子清空一次性再注入队列。 */
 export function clearQueuedContextReinjects(
-	store: StoryStore,
+	store: Pick<StoryKvRevisionStore, "setStoryValue">,
 	storyId: string,
 ): void {
 	store.setStoryValue(storyId, CONTEXT_REINJECT_KV_KEY, null);

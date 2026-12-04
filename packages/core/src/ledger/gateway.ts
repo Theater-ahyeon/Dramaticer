@@ -4,11 +4,18 @@ import {
 	isPathPrefix,
 } from "../domain/edits.js";
 import {
+	bestEffortLedgerPath,
+	readLedgerPathArray,
+	readOptionalStoryTime,
+} from "../domain/ledger-records.js";
+import {
 	LEDGER_WRITE_PRIORITIES,
 	type LedgerSource,
 	type LedgerWritePriority,
 	type LedgerWriteScope,
 } from "../domain/ledger.js";
+
+export { bestEffortLedgerPath, readLedgerPathArray, readOptionalStoryTime };
 import type {
 	LedgerDiffsPort,
 	MemoryRejectionRecord,
@@ -378,51 +385,6 @@ export function diffVolatileFieldOverwrites<T extends VolatileFieldProposal>(
 	return result;
 }
 
-/** 校验并复制一条台账路径（非空字符串组成的非空数组）。 */
-export function readLedgerPathArray(
-	value: unknown,
-	label: string,
-): readonly string[] {
-	if (!Array.isArray(value) || value.length === 0) {
-		throw new Error(`${label} 必须是字符串组成的非空数组`);
-	}
-	return value.map((segment, index) => {
-		if (typeof segment !== "string" || segment.length === 0) {
-			throw new Error(`${label}[${index}] 必须是非空字符串`);
-		}
-		return segment;
-	});
-}
-
-/** 校验可选的 storyTime 对象；缺省或 null 返回 null。 */
-export function readOptionalStoryTime(
-	value: unknown,
-	label: string,
-): StoryTime | null {
-	if (value === undefined || value === null) return null;
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, ["start", "end"], label);
-	return {
-		start: readStoryTimeBound(record.start, `${label}.start`),
-		end: readStoryTimeBound(record.end, `${label}.end`),
-	};
-}
-
-/** 从未知提案对象里尽量提取路径用于错误/拒收展示，失败时退回 `["-"]`。 */
-export function bestEffortLedgerPath(value: unknown): readonly string[] {
-	if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-		const path = (value as Record<string, unknown>).path;
-		if (
-			Array.isArray(path) &&
-			path.length > 0 &&
-			path.every((segment) => typeof segment === "string" && segment.length > 0)
-		) {
-			return path as readonly string[];
-		}
-	}
-	return ["-"];
-}
-
 function arbitrateBatchPriority(
 	candidates: readonly ResolvedProposal[],
 	rejected: GuardedLedgerRejection[],
@@ -514,14 +476,6 @@ function findScopeViolation(
 		}
 	}
 	return null;
-}
-
-function readStoryTimeBound(value: unknown, label: string): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${label} 必须是非空字符串或 null`);
-	}
-	return value;
 }
 
 function resolvePriority(

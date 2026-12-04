@@ -14,6 +14,27 @@ import {
 	parseDirectorBitJudgmentResponse,
 } from "../director/bit-judgments.js";
 import type { DirectorBit } from "../director/bits.js";
+import {
+	NO_SITUATION_PARTS,
+	type NewSceneLog,
+	SCENE_LOG_JOB_KIND,
+	SCENE_LOG_WINDOW_FLOORS,
+	SECRET_LEAK_REASON,
+	type SceneCard,
+	type SceneCardActor,
+	type SceneLog,
+	type SceneLogConditionJudgment,
+	type SceneLogQuoteStats,
+	type SceneLogState,
+	type SituationParts,
+	assertNewSceneLog,
+	assertSceneCard,
+	assertSceneLogCondition,
+	assertSceneLogConditions,
+	assertSceneLogQuotes,
+	assertSceneLogState,
+	assertSceneLogStates,
+} from "../domain/scene-log.js";
 import { guardBackgroundWrite } from "../edits/index.js";
 import {
 	type JsonObject,
@@ -43,7 +64,7 @@ import {
 	applySettlementProposals,
 	prepareSettlementForNodes,
 } from "./settle.js";
-import { type LedgerRepair, assertLedgerRepairs } from "./settlement.js";
+import type { LedgerRepair } from "./settlement.js";
 import {
 	type CapturedUserWill,
 	applyCapturedUserWills,
@@ -51,13 +72,27 @@ import {
 	readExistingWills,
 } from "./user-will.js";
 
-export const SCENE_LOG_JOB_KIND = "scene_log";
-
-/** 后台写入被拒的第二种原因（v5 §3.5）；另一种是与玩家锁定的事实冲突。 */
-export const SECRET_LEAK_REASON = "让未知情者知道了秘密，原文里没有得知的经过";
-
-/** 场记读取的最近楼层数；默认 6，与现场分析一致。 */
-export const SCENE_LOG_WINDOW_FLOORS = 6;
+export {
+	assertNewSceneLog,
+	assertSceneCard,
+	assertSceneLogCondition,
+	assertSceneLogConditions,
+	assertSceneLogQuotes,
+	assertSceneLogState,
+	assertSceneLogStates,
+	NO_SITUATION_PARTS,
+	type NewSceneLog,
+	SCENE_LOG_JOB_KIND,
+	SCENE_LOG_WINDOW_FLOORS,
+	SECRET_LEAK_REASON,
+	type SceneCard,
+	type SceneCardActor,
+	type SceneLog,
+	type SceneLogConditionJudgment,
+	type SceneLogQuoteStats,
+	type SceneLogState,
+	type SituationParts,
+};
 
 /** 调度说明的定界符：提示词里的占位说明。 */
 const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
@@ -90,25 +125,6 @@ const RESPONSE_KEYS = [
 const OPTION_MIN = 2;
 const OPTION_MAX = 4;
 
-/**
- * 局面更新（v5）在场记这一次调用里顺带产出的部分；每楼只发这一次后台调用，
- * 替代候选行动、事件抽取与用户意志的分散调用。
- */
-export interface SituationParts {
-	/** 2–4 条行动选项；功能页「行动选项」关掉时不要。 */
-	readonly options: boolean;
-	/** 这一楼值得记住的事件，写进只追加的记录表。 */
-	readonly events: boolean;
-	/** 最近一条玩家消息里跨楼层有效的偏好、底线与纠正。 */
-	readonly will: boolean;
-}
-
-export const NO_SITUATION_PARTS: SituationParts = {
-	options: false,
-	events: false,
-	will: false,
-};
-
 /** 按故事的功能开关决定这一楼的局面更新要顺带哪些部分。 */
 export function readSituationParts(
 	store: StoryStore,
@@ -116,220 +132,6 @@ export function readSituationParts(
 ): SituationParts {
 	const features = readStoryFeatureState(store, storyId).values;
 	return { options: features.choices === true, events: true, will: true };
-}
-
-const CONDITION_KEYS = ["id", "matched", "reason"] as const;
-
-const SCENE_CARD_KEYS = ["present", "change"] as const;
-
-const SCENE_CARD_PRESENT_KEYS = ["who", "want"] as const;
-
-/** 场面卡里一个在场者：谁、此刻想要什么。 */
-export interface SceneCardActor {
-	readonly who: string;
-	readonly want: string;
-}
-
-/** 一场开始时写下的场面卡；这一场结束时应该改变什么也在这里。 */
-export interface SceneCard {
-	readonly present: readonly SceneCardActor[];
-	readonly change: string;
-}
-
-/** 一条通过引文校验的硬状态提案；引文逐字摘自任务楼层的原文。 */
-export interface SceneLogState {
-	readonly path: readonly string[];
-	readonly op: StateDiffOp;
-	/** op 为 delete 时为 null。 */
-	readonly value: unknown;
-	readonly storyTime: StoryTime | null;
-	readonly confidence: number;
-	readonly reason: string | null;
-	readonly sourceQuote: string;
-}
-
-/** 对一条文本条件的判断；与剧情小品任务共用同一形状。 */
-export interface SceneLogConditionJudgment {
-	readonly id: string;
-	readonly matched: boolean;
-	readonly reason: string;
-}
-
-export interface SceneLogQuoteStats {
-	/** 模型提交的 states 条目数。 */
-	readonly submitted: number;
-	/** 引文逐字出现在任务楼层原文里的条目数。 */
-	readonly verified: number;
-}
-
-/** 一个楼层的场记记录；与楼层绑定，同一楼层只有一行。 */
-export interface SceneLog {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly beat: string;
-	readonly present: readonly string[];
-	readonly sceneEnds: boolean;
-	/** 这一楼开了一个新场时写下的场面卡；其余楼层为 null。 */
-	readonly sceneCard: SceneCard | null;
-	readonly bits: readonly string[];
-	readonly conditions: readonly SceneLogConditionJudgment[];
-	readonly states: readonly SceneLogState[];
-	readonly quotes: SceneLogQuoteStats;
-	readonly repairs: readonly LedgerRepair[];
-	readonly createdAt: string;
-}
-
-export interface NewSceneLog {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly beat: string;
-	readonly present: readonly string[];
-	readonly sceneEnds: boolean;
-	readonly sceneCard: SceneCard | null;
-	readonly bits: readonly string[];
-	readonly conditions: readonly SceneLogConditionJudgment[];
-	readonly states: readonly SceneLogState[];
-	readonly quotes: SceneLogQuoteStats;
-	readonly repairs: readonly LedgerRepair[];
-	readonly createdAt?: string;
-}
-
-/** 校验场面卡；空在场者、空文本与重复人物都拒绝。 */
-export function assertSceneCard(value: unknown, label: string): SceneCard {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, SCENE_CARD_KEYS, label);
-	if (!Array.isArray(record.present)) {
-		throw new Error(`${label}.present 必须是数组`);
-	}
-	if (record.present.length === 0) {
-		throw new Error(`${label}.present 至少要有一个人`);
-	}
-	const seen = new Set<string>();
-	const present = record.present.map((item, index): SceneCardActor => {
-		const path = `${label}.present[${index}]`;
-		const actor = assertPlainObject(item, path);
-		rejectUnknownKeys(actor, SCENE_CARD_PRESENT_KEYS, path);
-		const who = requireNonEmptyString(actor.who, `${path}.who`);
-		if (seen.has(who)) {
-			throw new Error(`${path}.who 与前面的人物重复：${who}`);
-		}
-		seen.add(who);
-		return { who, want: requireNonEmptyString(actor.want, `${path}.want`) };
-	});
-	return {
-		present,
-		change: requireNonEmptyString(record.change, `${label}.change`),
-	};
-}
-
-/** 校验存储里的一条场记状态；引文只查形状，原文可能已经不在当前路径上。 */
-export function assertSceneLogState(
-	value: unknown,
-	label: string,
-): SceneLogState {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, STATE_FIELDS, label);
-	const path = readLedgerPathArray(record.path, `${label}.path`);
-	const op = record.op;
-	if (op !== "set" && op !== "delete") {
-		throw new Error(`${label}.op 只能是 set 或 delete`);
-	}
-	if (op === "delete" && record.value !== null) {
-		throw new Error(`${label} 的 delete 的 value 必须是 null`);
-	}
-	if (op === "set" && !Object.hasOwn(record, "value")) {
-		throw new Error(`${label} 的 set 必须带 value`);
-	}
-	const confidence = record.confidence;
-	if (
-		typeof confidence !== "number" ||
-		!Number.isFinite(confidence) ||
-		confidence < 0 ||
-		confidence > 1
-	) {
-		throw new Error(`${label}.confidence 必须是 0 到 1 的数字`);
-	}
-	const storyTime = readOptionalStoryTime(
-		record.storyTime,
-		`${label}.storyTime`,
-	);
-	const reason = readNullableText(record.reason, `${label}.reason`);
-	const sourceQuote = requireNonEmptyString(
-		record.sourceQuote,
-		`${label}.sourceQuote`,
-	);
-	return {
-		path,
-		op,
-		value: op === "set" ? record.value : null,
-		storyTime,
-		confidence,
-		reason,
-		sourceQuote,
-	};
-}
-
-/** 校验存储里的一组状态；错误信息带序号。 */
-export function assertSceneLogStates(
-	value: unknown,
-	label: string,
-): readonly SceneLogState[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) =>
-		assertSceneLogState(item, `${label}[${index}]`),
-	);
-}
-
-/** 校验一条存储里的条件判断。 */
-export function assertSceneLogCondition(
-	value: unknown,
-	label: string,
-): SceneLogConditionJudgment {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, CONDITION_KEYS, label);
-	const id = requireNonEmptyString(record.id, `${label}.id`);
-	if (typeof record.matched !== "boolean") {
-		throw new Error(`${label}.matched 必须是布尔值`);
-	}
-	const reason = requireNonEmptyString(record.reason, `${label}.reason`);
-	return { id, matched: record.matched, reason };
-}
-
-/** 校验一组条件判断；错误信息带序号。 */
-export function assertSceneLogConditions(
-	value: unknown,
-	label: string,
-): readonly SceneLogConditionJudgment[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) =>
-		assertSceneLogCondition(item, `${label}[${index}]`),
-	);
-}
-
-/** 校验引文统计。 */
-export function assertSceneLogQuotes(
-	value: unknown,
-	label: string,
-): SceneLogQuoteStats {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, ["submitted", "verified"], label);
-	const submitted = readCount(record.submitted, `${label}.submitted`);
-	const verified = readCount(record.verified, `${label}.verified`);
-	if (verified > submitted) {
-		throw new Error(`${label}.verified 不能大于 submitted`);
-	}
-	return { submitted, verified };
-}
-
-function readCount(value: unknown, label: string): number {
-	if (typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-		throw new Error(`${label} 必须是非负整数`);
-	}
-	return value;
 }
 
 export interface SceneLogParseInput {
@@ -1021,11 +823,6 @@ export function createSceneLogHandler(
 	};
 }
 
-function readNullableText(value: unknown, label: string): string | null {
-	if (value === undefined || value === null) return null;
-	return requireNonEmptyString(value, label);
-}
-
 function requireNonEmptyString(value: unknown, label: string): string {
 	if (typeof value !== "string" || value.trim().length === 0) {
 		throw new Error(`${label} 必须是非空字符串`);
@@ -1049,31 +846,4 @@ function positiveInteger(value: number, label: string): number {
 		throw new Error(`${label}必须是正整数`);
 	}
 	return value;
-}
-
-/** 供存储层读取时复用的完整校验；返回字段齐全的副本。 */
-export function assertNewSceneLog(input: NewSceneLog): NewSceneLog {
-	return {
-		nodeId: requireNonEmptyString(input.nodeId, "场记记录的楼层 id"),
-		storyId: requireNonEmptyString(input.storyId, "场记记录的故事 id"),
-		beat: requireNonEmptyString(input.beat, "场记记录的 beat"),
-		present: input.present.map((name, index) =>
-			requireNonEmptyString(name, `场记记录的 present[${index}]`),
-		),
-		sceneEnds: input.sceneEnds,
-		sceneCard:
-			input.sceneCard === null
-				? null
-				: assertSceneCard(input.sceneCard, "场记记录的 sceneCard"),
-		bits: input.bits.map((id, index) =>
-			requireNonEmptyString(id, `场记记录的 bits[${index}]`),
-		),
-		conditions: assertSceneLogConditions(
-			input.conditions,
-			"场记记录的 conditions",
-		),
-		states: assertSceneLogStates(input.states, "场记记录的 states"),
-		quotes: assertSceneLogQuotes(input.quotes, "场记记录的 quotes"),
-		repairs: assertLedgerRepairs(input.repairs, "场记记录的 repairs"),
-	};
 }

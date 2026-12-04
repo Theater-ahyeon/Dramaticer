@@ -1,20 +1,18 @@
 // StoryStore 的领域仓储：出图工作流与楼层插图（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
-import { assertNovelAiParameters } from "../../images/novelai-params.js";
-import { assertImageOrganizerResult } from "../../images/organizer.js";
+import { validateImagePromptRequest } from "../../domain/image-config.js";
+import {
+	assertImageOrganizerResult,
+	assertNovelAiParameters,
+} from "../../domain/image-organizer.js";
 import {
 	type CharacterOutfit,
 	type CharacterOutfitInput,
 	type SaveCharacterOutfitsInput,
 	assertUniqueCharacterOutfits,
 	normalizeCharacterOutfit,
-} from "../../images/outfits.js";
-import { validateImagePromptRequest } from "../../images/request.js";
-import {
-	assertComfyUiSlots,
-	parseComfyUiWorkflow,
-} from "../../images/slots.js";
+} from "../../domain/image-profiles.js";
 import {
 	type SaveTagLibraryEntriesInput,
 	type TagLibraryEntry,
@@ -22,7 +20,7 @@ import {
 	assertUniqueTagLibraryEntries,
 	normalizeTagLibraryEntry,
 	sortTagLibraryEntries,
-} from "../../images/tags.js";
+} from "../../domain/image-vocabulary.js";
 import {
 	ImageWorkflowInUseError,
 	type ImageWorkflowRecord,
@@ -30,8 +28,10 @@ import {
 	type NodeImageRecord,
 	type NodeImageRedrawOptions,
 	type SaveImageWorkflowInput,
+	assertComfyUiSlots,
 	isNodeImageStatus,
-} from "../../images/types.js";
+	parseComfyUiWorkflow,
+} from "../../domain/image-workflows.js";
 import type { JsonValue } from "../../json.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
@@ -427,10 +427,10 @@ export class ImagesRepo extends StoreRepo {
 	insertNodeImage(input: NewNodeImageInput): NodeImageRecord {
 		assertNonEmptyString(input.storyId, "图片记录的故事 id");
 		assertNonEmptyString(input.nodeId, "图片记录的楼层 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (node === null) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -752,7 +752,7 @@ export class ImagesRepo extends StoreRepo {
 	/** 故事里的独立服装，按人物与名称排序。 */
 	listCharacterOutfits(storyId: string): CharacterOutfit[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -776,7 +776,7 @@ export class ImagesRepo extends StoreRepo {
 	/** 整体替换故事的服装表；删除不在新列表里的行。 */
 	replaceCharacterOutfits(input: SaveCharacterOutfitsInput): CharacterOutfit[] {
 		assertNonEmptyString(input.storyId, "服装的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!Array.isArray(input.outfits)) {
@@ -837,7 +837,7 @@ export class ImagesRepo extends StoreRepo {
 		const now = new Date().toISOString();
 		const storyId = input.storyId ?? "";
 		assertNonEmptyString(storyId, "服装的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const model = normalizeCharacterOutfit(
@@ -924,7 +924,7 @@ export class ImagesRepo extends StoreRepo {
 	/** 故事的标签库条目，加上全局条目，按分类、优先级与名称排序。 */
 	listTagLibraryEntries(storyId: string): TagLibraryEntry[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -941,7 +941,7 @@ export class ImagesRepo extends StoreRepo {
 		input: SaveTagLibraryEntriesInput,
 	): TagLibraryEntry[] {
 		assertNonEmptyString(input.storyId, "标签库的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!Array.isArray(input.entries)) {
@@ -1012,7 +1012,7 @@ export class ImagesRepo extends StoreRepo {
 			"标签库条目",
 		);
 		if (model.scope === "story" && model.storyId !== null) {
-			if (!this.store.getStory(model.storyId)) {
+			if (!this.storyExists(model.storyId)) {
 				throw new Error(`故事不存在：${model.storyId}`);
 			}
 		}

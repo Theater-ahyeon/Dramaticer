@@ -5,7 +5,7 @@
 export {
 	FLOOR_BRIDGE_CAPABILITIES,
 	type FloorBridgeCapability,
-} from "../plugins/floor-renderers.js";
+} from "../domain/sandbox.js";
 export {
 	assertSandboxDomain,
 	buildSandboxContentSecurityPolicy,

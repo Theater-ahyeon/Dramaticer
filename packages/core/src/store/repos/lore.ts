@@ -1,27 +1,25 @@
 // StoryStore 的领域仓储：世界书、导入分型、预筛与规则（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
 import {
 	type DramaticerRuleDeclaration,
 	parseDramaticerRuleDeclarations,
-} from "../../ledger/rules.js";
+} from "../../domain/ledger-records.js";
 import {
 	type ImportAuditEntry,
 	type ImportAuditInjectionRule,
 	type ImportEntryKind,
 	type ImportEntryKindSource,
 	type ImportEntryMatch,
+	type LoreEntry,
+	type LorePrefilter,
 	type NewImportAuditEntry,
+	type NewLoreEntryInput,
+	type NewLorePrefilterInput,
 	assertImportEntryKind,
 	assertImportEntryKindSource,
 	assertImportEntryMatches,
-} from "../../memory/import-audit.js";
-import type {
-	LoreEntry,
-	LorePrefilter,
-	NewLoreEntryInput,
-	NewLorePrefilterInput,
-} from "../../memory/lore.js";
+} from "../../domain/memory.js";
 import { serializeJsonValue } from "../json-value.js";
 import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 import { StoreRepo } from "./base.js";
@@ -178,7 +176,7 @@ export class LoreRepo extends StoreRepo {
 		readonly createdAt?: string;
 	}): number {
 		assertNonEmptyString(input.storyId, "规则声明的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		const rules = parseDramaticerRuleDeclarations(
@@ -210,7 +208,7 @@ export class LoreRepo extends StoreRepo {
 	/** 读出故事的规则声明，按导入顺序；没有声明时返回空数组。 */
 	listStoryRules(storyId: string): DramaticerRuleDeclaration[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -346,7 +344,7 @@ export class LoreRepo extends StoreRepo {
 	/** 按导入顺序列出故事里全部世界书条目。 */
 	listLoreEntries(storyId: string): LoreEntry[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -368,7 +366,7 @@ export class LoreRepo extends StoreRepo {
 		entries: readonly NewImportAuditEntry[],
 	): ImportAuditEntry[] {
 		assertNonEmptyString(storyId, "导入审计的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		if (!Array.isArray(entries)) {
@@ -445,7 +443,7 @@ export class LoreRepo extends StoreRepo {
 	/** 按导入顺序列出故事里的分型结果。 */
 	listImportAuditEntries(storyId: string): ImportAuditEntry[] {
 		assertNonEmptyString(storyId, "导入审计的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -515,7 +513,7 @@ export class LoreRepo extends StoreRepo {
 	 */
 	listImportAuditInjectionRules(storyId: string): ImportAuditInjectionRule[] {
 		assertNonEmptyString(storyId, "导入审计的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -586,7 +584,7 @@ export class LoreRepo extends StoreRepo {
 				)
 				.run(memory ? 0 : Number(restoredConstant), storyId, source);
 			bumpStoryRevisionByDb(this.db, storyId, LORE_REVISION_KV_KEY, updatedAt);
-			this.store.clearContextPacks(storyId);
+			this.deps.cross.clearContextPacks(storyId);
 		})();
 		return rowToImportAuditEntry({
 			...row,
@@ -598,7 +596,7 @@ export class LoreRepo extends StoreRepo {
 	/** 把所有仍是插件残留的条目一次转成初始记忆；返回本次转换的条数。 */
 	convertImportAuditPluginResidueToMemory(storyId: string): number {
 		assertNonEmptyString(storyId, "导入审计的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -624,7 +622,7 @@ export class LoreRepo extends StoreRepo {
 				dropConstant.run(storyId, row.source);
 			}
 			bumpStoryRevisionByDb(this.db, storyId, LORE_REVISION_KV_KEY, updatedAt);
-			this.store.clearContextPacks(storyId);
+			this.deps.cross.clearContextPacks(storyId);
 		})();
 		return rows.length;
 	}
@@ -636,7 +634,7 @@ export class LoreRepo extends StoreRepo {
 	saveLorePrefilter(input: NewLorePrefilterInput): LorePrefilter {
 		assertNonEmptyString(input.nodeId, "世界书预筛的楼层 id");
 		assertNonEmptyString(input.storyId, "世界书预筛的 storyId");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -668,7 +666,7 @@ export class LoreRepo extends StoreRepo {
 	/** 读取一个楼层的预筛结果；没有记录时返回 null。 */
 	getLorePrefilter(nodeId: string): LorePrefilter | null {
 		assertNonEmptyString(nodeId, "世界书预筛的楼层 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -731,7 +729,7 @@ export class LoreRepo extends StoreRepo {
 			throw new Error(`${label} 必须是对象`);
 		}
 		assertNonEmptyString(input.storyId, `${label} 的 storyId`);
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		assertNonEmptyString(input.name, `${label} 的 name`);
@@ -768,7 +766,7 @@ export class LoreRepo extends StoreRepo {
 		const entityId = input.entityId ?? null;
 		if (entityId !== null) {
 			assertNonEmptyString(entityId, `${label} 的 entityId`);
-			const entity = this.store.getEntity(entityId);
+			const entity = this.deps.cross.getEntity(entityId);
 			if (!entity) {
 				throw new Error(`${label} 指向的实体不存在：${entityId}`);
 			}

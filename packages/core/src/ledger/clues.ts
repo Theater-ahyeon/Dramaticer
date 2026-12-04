@@ -65,5 +65,7 @@ export async function fulfillLedgerClue(
 			source: write.source,
 		});
 	}
-	return store.runInTransaction(() => store.appendStateDiffs(writes));
+	return store.uow.run(({ ledgerDiffs }) =>
+		ledgerDiffs.appendStateDiffs(writes),
+	);
 }

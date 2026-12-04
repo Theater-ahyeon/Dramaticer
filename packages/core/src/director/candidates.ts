@@ -1,5 +1,17 @@
 import type { BackgroundJobHandler } from "../background/types.js";
 import { requireJobNodeId } from "../background/types.js";
+import {
+	CANDIDATE_ACTIONS_JOB_KIND,
+	CANDIDATE_ACTION_COUNT,
+	CANDIDATE_WINDOW_FLOORS,
+	type CandidateActions,
+	DIRECTOR_CANDIDATE_KINDS,
+	type DirectorCandidateAction,
+	type DirectorCandidateKind,
+	type NewDirectorCandidateActionInput,
+	type ReplaceDirectorCandidateActionsOptions,
+	isDirectorCandidateKind,
+} from "../domain/director-notes.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type LedgerEntities, listLedgerEntities } from "../ledger/read.js";
 import {
@@ -14,56 +26,18 @@ import { type DirectorIntensity, renderByIntensity } from "./intensity.js";
 import { type ResolvedDirectorBeat, resolveCurrentBeat } from "./plan.js";
 import { formatClue, formatRelation } from "./planner.js";
 
-/** 后台任务类型：在间隙里为下一轮准备候选行动与场景变化。 */
-export const CANDIDATE_ACTIONS_JOB_KIND = "candidate_actions";
-
-/** 一次调用必须产出的行动条数；场景变化另算一条。 */
-export const CANDIDATE_ACTION_COUNT = 4;
-
-/** 候选行动输入的楼层窗口：最近 3 楼原文。 */
-export const CANDIDATE_WINDOW_FLOORS = 3;
-
-export const DIRECTOR_CANDIDATE_KINDS = ["action", "scene_change"] as const;
-
-export type DirectorCandidateKind = (typeof DIRECTOR_CANDIDATE_KINDS)[number];
-
-export function isDirectorCandidateKind(
-	value: unknown,
-): value is DirectorCandidateKind {
-	return (
-		typeof value === "string" &&
-		(DIRECTOR_CANDIDATE_KINDS as readonly string[]).includes(value)
-	);
-}
-
-/** 某个楼层读出的一条候选；顺序按 `ordinal`。 */
-export interface DirectorCandidateAction {
-	readonly id: string;
-	readonly storyId: string;
-	readonly nodeId: string;
-	readonly ordinal: number;
-	readonly kind: DirectorCandidateKind;
-	readonly text: string;
-	readonly createdAt: string;
-}
-
-export interface NewDirectorCandidateActionInput {
-	readonly kind: DirectorCandidateKind;
-	readonly text: string;
-}
-
-export interface ReplaceDirectorCandidateActionsOptions {
-	readonly storyId: string;
-	readonly nodeId: string;
-	readonly actions: readonly NewDirectorCandidateActionInput[];
-	readonly createdAt?: string;
-}
-
-/** 模型输出：4 条行动加 1 条场景变化，顺序固定为行动在前。 */
-export interface CandidateActions {
-	readonly actions: readonly string[];
-	readonly sceneChange: string;
-}
+export {
+	CANDIDATE_ACTIONS_JOB_KIND,
+	CANDIDATE_ACTION_COUNT,
+	CANDIDATE_WINDOW_FLOORS,
+	type CandidateActions,
+	DIRECTOR_CANDIDATE_KINDS,
+	type DirectorCandidateAction,
+	type DirectorCandidateKind,
+	type NewDirectorCandidateActionInput,
+	type ReplaceDirectorCandidateActionsOptions,
+	isDirectorCandidateKind,
+};
 
 const SYSTEM_PROMPT = [
 	"你是故事的导演，正在为玩家的下一次输入准备选项。",

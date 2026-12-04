@@ -8,6 +8,7 @@ import {
 	CORE_BUS_SERVICES,
 	CORE_EXTENSION_POINTS,
 	CasConflictError,
+	DEFAULT_NOVELAI_PARAMETERS,
 	StoryStore,
 	createCompiledTurnIR,
 	findLockingPrefix,
@@ -435,5 +436,135 @@ describe("三核心表窄端口行为契约", () => {
 			expect(name.toLowerCase()).not.toContain("raw");
 		}
 		store.close();
+	});
+
+	it("G5 扩展子端口跨域写入支持全量原子提交与回滚（stories/entities/ledger/scenes/directorLines/memory/turns/images/preferences）", () => {
+		const store = openTempStore();
+		try {
+			store.createStory({ id: "s1", title: "初始标题" });
+			const root = store.appendNode({
+				id: "n-root",
+				storyId: "s1",
+				parentId: null,
+				role: "user",
+				raw: "开场请求",
+			});
+			const assistant = store.appendNode({
+				id: "n-assistant",
+				storyId: "s1",
+				parentId: root.id,
+				role: "assistant",
+				raw: "首轮回复",
+			});
+			const workflow = store.saveImageWorkflow({
+				kind: "novelai",
+				name: "测试工作流",
+				provider: "novelai",
+				payload: DEFAULT_NOVELAI_PARAMETERS,
+			});
+			const card = store.insertLedgerChangeCard({
+				id: "card-1",
+				storyId: "s1",
+				source: "player",
+				sourceNodeId: assistant.id,
+				text: "修改台账",
+				diffs: [{ path: ["time", "current"], op: "set", value: "深夜" }],
+				before: [{ path: ["time", "current"], existed: false }],
+				status: "pending",
+			});
+			expect(card.status).toBe("pending");
+
+			// 跨域写入中途抛错 -> 所有子端口改动全部回滚
+			expect(() =>
+				store.uow.run((ports) => {
+					ports.stories.updateStoryTitle("s1", "应回滚的标题");
+					ports.stories.setStoryValue("s1", "test.uow.flag", true);
+					ports.entities.upsertEntity({
+						id: "ent-1",
+						storyId: "s1",
+						kind: "character",
+						name: "林雪",
+						description: "主角",
+						source: "player",
+					});
+					ports.ledger.updateLedgerChangeCardStatus(
+						"card-1",
+						"approved",
+						"2026-01-01T00:00:00.000Z",
+					);
+					ports.scenes.saveSceneControl({
+						storyId: "s1",
+						nodeId: assistant.id,
+						kind: "end-scene",
+						payload: { note: "应回滚" },
+					});
+					ports.directorLines.insertPlotNotes([
+						{
+							storyId: "s1",
+							sourceNodeId: assistant.id,
+							text: "应回滚的伏笔",
+						},
+					]);
+					ports.memory.insertMemoryEvents([
+						{
+							id: "mem-1",
+							storyId: "s1",
+							sourceNodeId: assistant.id,
+							ordinal: 1,
+							participants: ["林雪"],
+							knowers: ["林雪"],
+							importance: 0.7,
+							text: "应回滚的记忆事件",
+							source: "reflection",
+						},
+					]);
+					ports.images.insertNodeImage({
+						storyId: "s1",
+						nodeId: assistant.id,
+						workflowId: workflow.id,
+						request: {
+							characters: ["林雪"],
+							scene: "雨夜街角",
+							shot: "medium",
+						},
+						seed: 42,
+					});
+					ports.preferences.recordPreference({
+						storyId: "s1",
+						nodeId: assistant.id,
+						kind: "choice",
+						payload: { choiceText: "应回滚的选择" },
+					});
+					throw new Error("跨域事务中途失败");
+				}),
+			).toThrow("跨域事务中途失败");
+
+			expect(store.getStory("s1")?.title).toBe("初始标题");
+			expect(store.getStoryValue("s1", "test.uow.flag")).toBeNull();
+			expect(store.getEntity("ent-1")).toBeNull();
+			expect(store.getLedgerChangeCard("card-1")?.status).toBe("pending");
+			expect(store.getSceneControl(assistant.id, "end-scene")).toBeNull();
+			expect(store.getOpenPlotNotes("s1")).toEqual([]);
+			expect(store.getEventsForPath(assistant.id)).toEqual([]);
+			expect(store.countNodeImages(assistant.id)).toBe(0);
+			expect(store.listPreferenceEvents("s1")).toEqual([]);
+
+			// 嵌套异步回调也必须立即抛出 AsyncUnitOfWorkError 并回滚
+			expect(() =>
+				store.uow.run((ports) => {
+					ports.stories.setStoryValue("s1", "test.uow.outer", "ok");
+					expect(() =>
+						store.uow.run(async (inner) => {
+							inner.stories.setStoryValue("s1", "test.uow.inner", "bad");
+						}),
+					).toThrow(AsyncUnitOfWorkError);
+				}),
+			).not.toThrow();
+			expect(store.getStoryValue("s1", "test.uow.outer")).toBe("ok");
+			expect(store.getStoryValue("s1", "test.uow.inner")).toBeNull();
+			expect(isAsyncUnitOfWorkError(new AsyncUnitOfWorkError())).toBe(true);
+		} finally {
+			store.close();
+		}
 	});
 });

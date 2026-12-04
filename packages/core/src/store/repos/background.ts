@@ -1,12 +1,12 @@
 // StoryStore 的领域仓储：后台任务队列（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import {
 	type BackgroundJob,
 	type BackgroundJobCounts,
 	type BackgroundJobEnqueueCondition,
 	type BackgroundJobStatus,
 	isBackgroundJobEnqueueCondition,
-} from "../../background/types.js";
+} from "../../domain/background.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -109,7 +109,7 @@ export class BackgroundRepo extends StoreRepo {
 		if (!Array.isArray(input.kinds)) {
 			throw new Error("后台任务类型必须是数组");
 		}
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		const kinds: string[] = [];
@@ -147,7 +147,7 @@ export class BackgroundRepo extends StoreRepo {
 		const requiresConfirmed = kinds.some(
 			(kind) => conditionFor(kind) === "confirmed",
 		);
-		const nodeIds = this.store
+		const nodeIds = this.deps.nodes
 			.getPathToHead(input.storyId)
 			.map((node) => node.id);
 		const pathNodeIds = new Set(nodeIds);
@@ -188,7 +188,7 @@ export class BackgroundRepo extends StoreRepo {
 						.map((row) => row.id),
 				)
 			: new Set<string>();
-		const headState = this.store.ports.nodes.getHeadState(input.storyId);
+		const headState = this.deps.nodes.getHeadState(input.storyId);
 		const insert = this.db.prepare(
 			`INSERT INTO background_jobs
 				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
@@ -291,7 +291,7 @@ export class BackgroundRepo extends StoreRepo {
 		if (!Array.isArray(input.kinds)) {
 			throw new Error("后台任务类型必须是数组");
 		}
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		const kinds: string[] = [];
@@ -308,7 +308,7 @@ export class BackgroundRepo extends StoreRepo {
 		if (kinds.length === 0) return [];
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "后台任务的创建时间");
-		const headState = this.store.ports.nodes.getHeadState(input.storyId);
+		const headState = this.deps.nodes.getHeadState(input.storyId);
 		const select = this.db.prepare(
 			`SELECT * FROM background_jobs
 			WHERE story_id = ? AND node_id IS NULL AND kind = ?`,

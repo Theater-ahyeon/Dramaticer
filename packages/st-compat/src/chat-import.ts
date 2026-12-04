@@ -71,24 +71,29 @@ export async function importChatToStore(
 		requireNonEmpty(options.title, "故事标题");
 	}
 
-	let story: Story | null = null;
-	let header: StChatHeader | null = null;
-	const sourceMessages: StChatMessage[] = [];
-	let parentId: string | null = null;
-	let currentVariables: JsonObject | null = null;
-	const mainPathNodeIds: string[] = [];
-	let nodeCount = 0;
-	let stateDiffCount = 0;
-	let authorNoteImported = false;
+	const bufferedEntries: StChatEntry[] = [];
+	for await (const entry of entries) {
+		bufferedEntries.push(entry);
+	}
 
-	const write = async (): Promise<ChatImportResult> => {
-		for await (const entry of entries) {
+	return store.uow.run(({ stories, nodes, ledgerDiffs }): ChatImportResult => {
+		let story: Story | null = null;
+		let header: StChatHeader | null = null;
+		const sourceMessages: StChatMessage[] = [];
+		let parentId: string | null = null;
+		let currentVariables: JsonObject | null = null;
+		const mainPathNodeIds: string[] = [];
+		let nodeCount = 0;
+		let stateDiffCount = 0;
+		let authorNoteImported = false;
+
+		for (const entry of bufferedEntries) {
 			if (entry.kind === "header") {
 				if (story) {
 					throw new Error("聊天记录里出现了第二个头部");
 				}
 				header = entry.header;
-				story = store.createStory({
+				story = stories.createStory({
 					id: storyId,
 					title: options.title ?? entry.header.characterName ?? storyId,
 				});
@@ -110,13 +115,13 @@ export async function importChatToStore(
 						enabled: true,
 						scope: "turn",
 					};
-					const existing = readWritingEntries(store, storyId).filter(
+					const existing = readWritingEntries(stories, storyId).filter(
 						(item) => item.id !== ST_AUTHOR_NOTE_ENTRY_ID,
 					);
-					writeWritingEntries(store, storyId, [noteEntry, ...existing]);
+					writeWritingEntries(stories, storyId, [noteEntry, ...existing]);
 					authorNoteImported = true;
 				}
-				store.setStoryValue(storyId, ST_CHAT_HEADER_KV_KEY, {
+				stories.setStoryValue(storyId, ST_CHAT_HEADER_KV_KEY, {
 					characterName: header.characterName,
 					userName: header.userName,
 					chatMetadata: header.chatMetadata,
@@ -135,7 +140,7 @@ export async function importChatToStore(
 			const mainNodeId = messageNodeId(idPrefix, message);
 			const currentSwipe = currentSwipeIndex(message);
 
-			store.appendNode({
+			nodes.appendNode({
 				id: mainNodeId,
 				storyId,
 				parentId,
@@ -163,7 +168,7 @@ export async function importChatToStore(
 				if (index === currentSwipe) continue;
 				const swipe = message.swipes[index];
 				const siblingId = swipeNodeId(idPrefix, message.index, index);
-				store.appendNode({
+				nodes.appendNode({
 					id: siblingId,
 					storyId,
 					parentId,
@@ -186,7 +191,7 @@ export async function importChatToStore(
 				);
 			}
 
-			stateDiffCount += store.appendStateDiffs(diffs).length;
+			stateDiffCount += ledgerDiffs.appendStateDiffs(diffs).length;
 			mainPathNodeIds.push(mainNodeId);
 			parentId = mainNodeId;
 			if (mainVariables !== null) {
@@ -200,7 +205,7 @@ export async function importChatToStore(
 		// 其他 swipe 是后追加的兄弟节点，head 要回到主路径末端。
 		const lastMainNodeId = mainPathNodeIds[mainPathNodeIds.length - 1];
 		if (lastMainNodeId !== undefined) {
-			store.setHead(story.id, lastMainNodeId);
+			nodes.setHead(story.id, lastMainNodeId);
 		}
 		return {
 			story,
@@ -210,12 +215,10 @@ export async function importChatToStore(
 			authorNoteImported,
 			document: { header, messages: sourceMessages },
 		};
-	};
-
-	return store.runInTransaction(write);
+	});
 }
 
-/** 从文件导入，逐行流式读取，不把整个聊天记录载入内存。 */
+/** 从文件逐行流式解析 JSONL 条目，并在进入同步 UoW 事务前先收集条目，避免事务跨异步 I/O 持有写锁。 */
 export async function importChatFileToStore(
 	store: StoryStore,
 	path: string,

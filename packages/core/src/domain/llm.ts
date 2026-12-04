@@ -133,3 +133,42 @@ export interface LlmCacheBreakpoints {
 	readonly bp2MessageIndex: number | null;
 	readonly bp3MessageIndex: number | null;
 }
+
+/** 工具调用的传输方式：原生函数调用，或正文里的 `<tool>` 文本协议。 */
+export const LLM_TOOL_TRANSPORTS = ["native", "text"] as const;
+
+export type LlmToolTransport = (typeof LLM_TOOL_TRANSPORTS)[number];
+
+export function isToolTransport(value: unknown): value is LlmToolTransport {
+	return (
+		typeof value === "string" &&
+		(LLM_TOOL_TRANSPORTS as readonly string[]).includes(value)
+	);
+}
+
+export function assertToolTransport(
+	value: unknown,
+	label = "工具传输方式",
+): LlmToolTransport {
+	if (!isToolTransport(value)) {
+		throw new Error(`${label}只能是 native、text：${String(value)}`);
+	}
+	return value;
+}
+
+/** 按岗位区分的模型角色。 */
+export const LLM_MODEL_ROLE_NAMES = [
+	"writer",
+	"settler",
+	"planner",
+	"judge",
+] as const;
+
+export interface LlmToolDefinition {
+	readonly name: string;
+	readonly description: string;
+	/** JSON Schema 对象，描述工具参数的形状。 */
+	readonly parameters: Record<string, unknown>;
+}
+
+export type LlmModelRole = (typeof LLM_MODEL_ROLE_NAMES)[number];

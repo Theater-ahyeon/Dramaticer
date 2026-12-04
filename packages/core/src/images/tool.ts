@@ -1,3 +1,4 @@
+import type { UnitOfWorkPorts } from "../domain/ports.js";
 import type { LlmToolCall } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { DeepToolDefinition } from "../tools/registry.js";
@@ -84,7 +85,7 @@ export interface IllustrateCallResult {
 }
 
 export interface ApplyIllustrateCallsInput {
-	readonly store: StoryStore;
+	readonly ports: Pick<UnitOfWorkPorts, "nodes" | "images">;
 	readonly storyId: string;
 	readonly nodeId: string;
 	readonly calls: readonly LlmToolCall[];
@@ -111,7 +112,7 @@ export function applyIllustrateCalls(
 		}
 		const options = input.options as IllustrateTurnOptions;
 		const request = validateImagePromptRequest(call.arguments);
-		input.store.insertNodeImage({
+		input.ports.images.insertNodeImage({
 			storyId: input.storyId,
 			nodeId: input.nodeId,
 			request,
@@ -147,17 +148,17 @@ function rejectReason(
 	if (workflowId.length === 0) {
 		return "故事没有选择生图 workflow";
 	}
-	if (input.store.getImageWorkflow(workflowId) === null) {
+	if (input.ports.images.getImageWorkflow(workflowId) === null) {
 		return `生图 workflow 不存在：${workflowId}`;
 	}
 	if (options.providerConfigured === false) {
 		return `生图 workflow 的 provider 没有配置：${workflowId}`;
 	}
-	if (input.store.countNodeImages(input.nodeId) >= options.maxPerFloor) {
+	if (input.ports.images.countNodeImages(input.nodeId) >= options.maxPerFloor) {
 		return `本楼已经达到每楼最多 ${options.maxPerFloor} 张的上限`;
 	}
 	const gap = assistantFloorsSinceLastImage(
-		input.store,
+		input.ports,
 		input.storyId,
 		input.nodeId,
 	);
@@ -174,16 +175,16 @@ function describeMode(mode: ImageMode): string {
 
 /** 当前楼层与最近一次出图之间隔了多少个助手楼层；没有历史图片时不受限。 */
 function assistantFloorsSinceLastImage(
-	store: StoryStore,
+	ports: Pick<UnitOfWorkPorts, "nodes" | "images">,
 	storyId: string,
 	nodeId: string,
 ): number {
-	const path = store.getPathToHead(storyId);
+	const path = ports.nodes.getPathToHead(storyId);
 	const currentIndex = path.findIndex((node) => node.id === nodeId);
 	if (currentIndex === -1) {
 		throw new Error(`楼层 ${nodeId} 不在当前 head 路径上`);
 	}
-	const imageNodes = new Set(store.listNodeImageNodeIds(storyId));
+	const imageNodes = new Set(ports.images.listNodeImageNodeIds(storyId));
 	let lastImageIndex = -1;
 	for (let index = currentIndex; index >= 0; index -= 1) {
 		if (imageNodes.has(path[index]?.id as string)) {

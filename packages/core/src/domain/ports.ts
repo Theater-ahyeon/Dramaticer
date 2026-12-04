@@ -3,6 +3,7 @@ import type {
 	NewStateDiff,
 	StateDiff,
 	StateSnapshot,
+	Story,
 	TimelineNode,
 	TimelineRole,
 } from "../timeline.js";
@@ -12,8 +13,49 @@ import type {
 	SaveNodeMetadataInput,
 	StoryHeadState,
 } from "./cas.js";
+import type {
+	DirectorChapterPlanRecord,
+	NewDirectorChapterPlanInput,
+} from "./director-lines.js";
+import type {
+	DirectorNoteRecord,
+	NewDirectorNoteInput,
+} from "./director-notes.js";
 import type { NewPlayerEdit, PlayerEdit, PlayerEditKind } from "./edits.js";
+import type { Entity, NewEntityInput } from "./entity.js";
+import type {
+	ImageWorkflowRecord,
+	NewNodeImageInput,
+	NodeImageRecord,
+} from "./image-workflows.js";
+import type {
+	EntityCandidate,
+	LedgerChangeCard,
+	LedgerChangeCardStatus,
+	LedgerSettlement,
+	NewEntityCandidateInput,
+	NewLedgerSettlement,
+} from "./ledger-records.js";
 import type { LlmAssistantNative } from "./llm.js";
+import type {
+	ChapterCompression,
+	GetEventsForPathOptions,
+	MemoryEvent,
+	NewChapterCompressionInput,
+	NewMemoryEventInput,
+	NewPlotNoteInput,
+	NewSummaryInput,
+	PlotNote,
+	Summary,
+} from "./memory.js";
+import type {
+	NewPreferenceEventInput,
+	PreferenceEvent,
+} from "./preferences.js";
+import type { TurnRunFinalStatus, TurnRunRecord } from "./run-log.js";
+import type { NewSceneControl, SceneControl } from "./scene-log.js";
+import type { StorySettings, StorySettingsUpdate } from "./story-settings.js";
+import type { TurnTrace } from "./turn-trace.js";
 
 /** 追加楼层节点的输入参数；不含任何修改已有 raw 的能力（I4）。 */
 export interface AppendNodeInput {
@@ -159,11 +201,103 @@ export interface LedgerDiffsPort {
 	getStateSnapshotAtHead(storyId: string): StateSnapshot | null;
 }
 
+export interface StoriesUowPort {
+	createStory(input: {
+		readonly id?: string;
+		readonly title: string;
+		readonly createdAt?: string;
+	}): Story;
+	updateStoryTitle(id: string, title: string): Story;
+	getStorySettings(storyId: string): StorySettings;
+	updateStorySettings(
+		storyId: string,
+		update: StorySettingsUpdate,
+	): StorySettings;
+	getStoryValue(storyId: string, key: string): JsonValue | null;
+	setStoryValue(storyId: string, key: string, value: JsonValue | null): void;
+}
+
+export interface EntitiesUowPort {
+	upsertEntity(input: NewEntityInput): Entity;
+	upsertEntityCandidate(input: NewEntityCandidateInput): EntityCandidate;
+}
+
+export interface LedgerUowPort {
+	getLedgerChangeCard(id: string): LedgerChangeCard | null;
+	updateLedgerChangeCardStatus(
+		id: string,
+		status: LedgerChangeCardStatus,
+		decidedAt: string,
+	): LedgerChangeCard;
+	recordLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement;
+}
+
+export interface ScenesUowPort {
+	saveSceneControl(input: NewSceneControl): SceneControl;
+	insertSummary(input: NewSummaryInput): Summary;
+	insertChapterCompression(
+		input: NewChapterCompressionInput,
+	): ChapterCompression;
+}
+
+export interface DirectorLinesUowPort {
+	saveDirectorNotes(input: NewDirectorNoteInput): DirectorNoteRecord;
+	insertPlotNotes(inputs: readonly NewPlotNoteInput[]): PlotNote[];
+	saveDirectorChapterPlan(
+		input: NewDirectorChapterPlanInput,
+	): DirectorChapterPlanRecord;
+	muteDirectorLine(
+		storyId: string,
+		lineId: string,
+		nodeId: string | null,
+	): void;
+}
+
+export interface MemoryEventsUowPort {
+	getEventsForPath(
+		nodeId: string,
+		options?: GetEventsForPathOptions,
+	): MemoryEvent[];
+	insertMemoryEvents(inputs: readonly NewMemoryEventInput[]): MemoryEvent[];
+}
+
+export interface TurnsUowPort {
+	saveTurnTrace(trace: TurnTrace): void;
+	getTurnTrace(nodeId: string): TurnTrace | null;
+	finishTurnRun(input: {
+		readonly runId: string;
+		readonly status: TurnRunFinalStatus;
+		readonly nodeId?: string | null;
+		readonly finishedAt?: string;
+	}): TurnRunRecord;
+	countTurnRunEvents(runId: string): number;
+}
+
+export interface ImagesUowPort {
+	getImageWorkflow(id: string): ImageWorkflowRecord | null;
+	countNodeImages(nodeId: string): number;
+	listNodeImageNodeIds(storyId: string): string[];
+	insertNodeImage(input: NewNodeImageInput): NodeImageRecord;
+}
+
+export interface PreferencesUowPort {
+	recordPreference(input: NewPreferenceEventInput): PreferenceEvent;
+}
+
 /** 同步 UnitOfWork 事务作用域内发放的窄端口集合（§1.2）。 */
 export interface UnitOfWorkPorts {
 	readonly nodes: NodesPort;
 	readonly ledgerDiffs: LedgerDiffsPort;
 	readonly playerEdits: PlayerEditsPort;
+	readonly stories: StoriesUowPort;
+	readonly entities: EntitiesUowPort;
+	readonly ledger: LedgerUowPort;
+	readonly scenes: ScenesUowPort;
+	readonly directorLines: DirectorLinesUowPort;
+	readonly memory: MemoryEventsUowPort;
+	readonly turns: TurnsUowPort;
+	readonly images: ImagesUowPort;
+	readonly preferences: PreferencesUowPort;
 }
 
 /**

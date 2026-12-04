@@ -1,9 +1,7 @@
+import { parseDeclarativePlugin } from "../domain/declarative-parsers.js";
+import type { FloorRendererPlugin } from "../domain/declarative-plugins.js";
+import type { FloorBridgeCapability } from "../domain/sandbox.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
-import {
-	type FloorRendererPlugin,
-	parseDeclarativePlugin,
-} from "../plugins/declarative.js";
-import type { FloorBridgeCapability } from "../plugins/floor-renderers.js";
 import type { StoryStore } from "../store/story-store.js";
 import { assertSandboxDomain, scanSandboxDomains } from "./domains.js";
 

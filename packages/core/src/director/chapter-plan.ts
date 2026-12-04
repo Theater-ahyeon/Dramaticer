@@ -441,11 +441,11 @@ export function createChapterPlanHandler(
 					?.locked !== true,
 		);
 		// 反思、清点与线修改一起提交：任何一步失败都不留下半截记录。
-		await store.runInTransaction(() => {
+		store.uow.run(({ memory, directorLines }) => {
 			if (plan.reflection !== null && plan.reflection !== undefined) {
-				appendReflectionRecord(store, job.storyId, nodeId, plan.reflection);
+				appendReflectionRecord(memory, job.storyId, nodeId, plan.reflection);
 			}
-			store.saveDirectorChapterPlan({
+			directorLines.saveDirectorChapterPlan({
 				nodeId,
 				storyId: job.storyId,
 				diffs,

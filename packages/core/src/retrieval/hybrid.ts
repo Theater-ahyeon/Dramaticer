@@ -1,44 +1,39 @@
+import { MAX_MEMORY_EVENT_LIMIT, type MemoryEvent } from "../domain/memory.js";
+import {
+	DEFAULT_RERANK_CANDIDATES,
+	DEFAULT_ROUTE_WEIGHTS,
+	MAX_RERANK_CANDIDATES,
+	type RetrievalFilterSummary,
+	type RetrievalHit,
+	type RetrievalKind,
+	type RetrievalResult,
+	type RetrievalRoute,
+	type RetrievalRouteItem,
+	type RetrievalRouteRanking,
+	type RetrievalRouteWeights,
+	type RetrievalSource,
+	normalizeRetrievalText,
+} from "../domain/retrieval.js";
 import { type Entity, normalizeEntityName } from "../entity.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
-import { MAX_MEMORY_EVENT_LIMIT, type MemoryEvent } from "../memory/event.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
-import { normalizeRetrievalText } from "./chunk-index.js";
 
-export type RetrievalKind = "chunk" | "event";
-
-/** 参与排名融合的每一路。 */
-export type RetrievalRoute = "bm25" | "vector" | "entity" | "event" | "recent";
-
-/** 每一路在 RRF 融合里的权重；没有写出的路按 1 计算。 */
-export type RetrievalRouteWeights = Partial<Record<RetrievalRoute, number>>;
-
-/** 生产默认权重；来自 R1-T04.b 三对话留一交叉验证，见 ADR-0084。 */
-export const DEFAULT_ROUTE_WEIGHTS: Readonly<Record<RetrievalRoute, number>> = {
-	bm25: 2,
-	vector: 1,
-	entity: 0.5,
-	event: 0.5,
-	recent: 1,
+export {
+	DEFAULT_RERANK_CANDIDATES,
+	DEFAULT_ROUTE_WEIGHTS,
+	MAX_RERANK_CANDIDATES,
+	type RetrievalFilterSummary,
+	type RetrievalHit,
+	type RetrievalKind,
+	type RetrievalResult,
+	type RetrievalRoute,
+	type RetrievalRouteItem,
+	type RetrievalRouteRanking,
+	type RetrievalRouteWeights,
+	type RetrievalSource,
 };
-
-export interface RetrievalSource {
-	readonly route: RetrievalRoute;
-	readonly rank: number;
-}
-
-export interface RetrievalHit {
-	readonly kind: RetrievalKind;
-	readonly nodeId: string;
-	readonly score: number;
-	/** 父段在楼层内的序号；事件与旧分块为 null。 */
-	readonly parentOrdinal: number | null;
-	/** 命中父段的文本；事件与旧分块为 null。 */
-	readonly parentText: string | null;
-	/** 命中来自哪些路，以及在该路上的名次（从 1 开始） */
-	readonly sources: readonly RetrievalSource[];
-}
 
 export interface RetrieveMemoryOptions {
 	readonly store: StoryStore;
@@ -60,39 +55,6 @@ export interface RetrieveMemoryOptions {
 	readonly rerankCandidates?: number;
 }
 
-/** 知情者过滤的统计，供 Trace 观察过滤量。 */
-export interface RetrievalFilterSummary {
-	/** null 表示全知视图 */
-	readonly viewpoint: string | null;
-	/** 知情者过滤前沿路径读取到的事件数 */
-	readonly eventsBeforeFilter: number;
-	/** 通过知情者过滤的事件数 */
-	readonly eventsAfterFilter: number;
-	/** 视角存在时原文块一律不注入 */
-	readonly chunksExcluded: boolean;
-}
-
-export interface RetrievalResult {
-	readonly hits: readonly RetrievalHit[];
-	readonly filter: RetrievalFilterSummary;
-	/** 每一路的原始名次，供 Trace 与排障命令单独观察。 */
-	readonly routes: readonly RetrievalRouteRanking[];
-}
-
-/** 一路检索的原始名次，供评测与 Trace 单独观察每一路。 */
-export interface RetrievalRouteItem {
-	readonly kind: RetrievalKind;
-	readonly nodeId: string;
-	/** 父段的序号与文本；事件、新近度与旧分块为 null。 */
-	readonly parentOrdinal?: number | null;
-	readonly parentText?: string | null;
-}
-
-export interface RetrievalRouteRanking {
-	readonly route: RetrievalRoute;
-	readonly items: readonly RetrievalRouteItem[];
-}
-
 export interface MemoryRouteRankings {
 	readonly routes: readonly RetrievalRouteRanking[];
 	readonly filter: RetrievalFilterSummary;
@@ -100,9 +62,6 @@ export interface MemoryRouteRankings {
 
 const DEFAULT_RETRIEVAL_LIMIT = 8;
 const MAX_RETRIEVAL_LIMIT = 50;
-/** 融合后交给重排序的默认候选条数。 */
-export const DEFAULT_RERANK_CANDIDATES = 20;
-export const MAX_RERANK_CANDIDATES = 200;
 const RRF_K = 60;
 const VECTOR_CANDIDATE_FACTOR = 4;
 const ROUTE_ORDER: readonly RetrievalRoute[] = [

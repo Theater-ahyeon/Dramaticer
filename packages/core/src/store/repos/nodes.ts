@@ -13,8 +13,11 @@ import {
 	assertPreferencePayload,
 	isPreferenceEventKind,
 } from "../../domain/preferences.js";
-import { normalizeRetrievalText } from "../../retrieval/chunk-index.js";
-import { chunkText, chunkTextByParent } from "../../retrieval/chunk-text.js";
+import {
+	chunkText,
+	chunkTextByParent,
+	normalizeRetrievalText,
+} from "../../domain/retrieval.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -56,13 +59,13 @@ export class NodesRepo extends StoreRepo {
 	recordPreference(input: NewPreferenceEventInput): PreferenceEvent {
 		assertNonEmptyString(input.storyId, "偏好记录的故事 id");
 		assertNonEmptyString(input.nodeId, "偏好记录的楼层 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isPreferenceEventKind(input.kind)) {
 			throw new Error(`偏好记录的种类不合法：${String(input.kind)}`);
 		}
-		const node = this.store.ports.nodes.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`偏好记录的楼层不存在：${input.nodeId}`);
 		}
@@ -111,7 +114,7 @@ export class NodesRepo extends StoreRepo {
 		options: ListPreferenceEventsOptions = {},
 	): PreferenceEvent[] {
 		assertNonEmptyString(storyId, "偏好记录的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const kind = options.kind;
@@ -166,7 +169,7 @@ export class NodesRepo extends StoreRepo {
 			this.#assertPreferenceNodeInStory(beforeNodeId, storyId, "编辑前的楼层");
 		} else if (kind === "card_decision") {
 			const { cardId } = payload as CardDecisionPreferencePayload;
-			const card = this.store.getLedgerChangeCard(cardId);
+			const card = this.deps.cross.getLedgerChangeCard(cardId);
 			if (card === null) {
 				throw new Error(`变更卡不存在：${cardId}`);
 			}
@@ -186,7 +189,7 @@ export class NodesRepo extends StoreRepo {
 		storyId: string,
 		label: string,
 	): void {
-		const node = this.store.ports.nodes.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`${label}不存在：${nodeId}`);
 		}
@@ -211,7 +214,7 @@ export class NodesRepo extends StoreRepo {
 			VALUES (?, ?, ?, ?)`,
 		);
 		const fragments =
-			this.chunkStrategy === "parent-child"
+			this.deps.chunkStrategy === "parent-child"
 				? chunkTextByParent(node.raw)
 				: chunkText(node.raw).map((text) => ({
 						parentOrdinal: null,

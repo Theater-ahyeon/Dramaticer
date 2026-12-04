@@ -1,17 +1,15 @@
+import {
+	type BlockContextStrategy,
+	type BlockDisplayStrategy,
+	assertBlockContextStrategy,
+} from "../domain/blocks.js";
 import type { StateDiffOp } from "../timeline.js";
 
-/** 显示策略：原生组件、沙箱 iframe 里的 HTML 模板，或者不显示。 */
-export type BlockDisplayStrategy =
-	| { readonly kind: "native"; readonly component: string }
-	| { readonly kind: "html"; readonly template: string }
-	| { readonly kind: "hidden" };
-
-/** 上下文策略：块内容进入 prompt 的方式。压缩的具体实现留给后续任务。 */
-export type BlockContextStrategy =
-	| { readonly kind: "keep" }
-	| { readonly kind: "drop" }
-	| { readonly kind: "keep-depth"; readonly depth: number }
-	| { readonly kind: "compress" };
+export {
+	type BlockContextStrategy,
+	type BlockDisplayStrategy,
+	assertBlockContextStrategy,
+};
 
 /** 语义策略的输出：状态变更或剧情笔记。 */
 export type BlockSemanticEffect =
@@ -89,25 +87,6 @@ function assertDisplayStrategy(
 	}
 	if (display.kind !== "hidden") {
 		throw new Error(`块类型 ${name} 的显示策略未知：${String(display)}`);
-	}
-}
-
-export function assertBlockContextStrategy(
-	context: BlockContextStrategy,
-	name: string,
-): void {
-	if (context.kind === "keep-depth") {
-		if (!Number.isInteger(context.depth) || context.depth < 1) {
-			throw new Error(`块类型 ${name} 的 keep-depth 深度必须是正整数`);
-		}
-		return;
-	}
-	if (
-		context.kind !== "keep" &&
-		context.kind !== "drop" &&
-		context.kind !== "compress"
-	) {
-		throw new Error(`块类型 ${name} 的上下文策略未知：${String(context)}`);
 	}
 }
 

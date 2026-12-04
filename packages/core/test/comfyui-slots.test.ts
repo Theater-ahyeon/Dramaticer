@@ -67,6 +67,33 @@ describe("parseComfyUiWorkflow", () => {
 		).toThrow(/workflow\.3\.inputs/);
 		expect(() => parseComfyUiWorkflow([])).toThrow(/workflow/);
 	});
+
+	it("拒绝 __proto__、constructor、prototype 等保留节点 id", () => {
+		const soloProto = JSON.parse(
+			'{"__proto__":{"class_type":"KSampler","inputs":{"seed":1}}}',
+		) as unknown;
+		expect(() => parseComfyUiWorkflow(soloProto)).toThrow(
+			/保留节点 id：__proto__/,
+		);
+
+		const mixedProto = JSON.parse(
+			'{"3":{"class_type":"KSampler","inputs":{"seed":1}},"__proto__":{"class_type":"Evil","inputs":{"x":1}}}',
+		) as unknown;
+		expect(() => parseComfyUiWorkflow(mixedProto)).toThrow(
+			/保留节点 id：__proto__/,
+		);
+
+		for (const reserved of ["constructor", "prototype"]) {
+			expect(() =>
+				parseComfyUiWorkflow({
+					[reserved]: { class_type: "KSampler", inputs: { seed: 1 } },
+				}),
+			).toThrow(new RegExp(`保留节点 id：${reserved}`));
+		}
+
+		const parsed = parseComfyUiWorkflow(baseWorkflow());
+		expect(Object.getPrototypeOf(parsed)).toBe(Object.prototype);
+	});
 });
 
 describe("detectComfyUiSlots", () => {
@@ -239,5 +266,27 @@ describe("assertComfyUiSlots", () => {
 			}),
 		).toThrow(/slots\.positive\.input/);
 		expect(() => assertComfyUiSlots(workflow, null)).toThrow(/slots/);
+	});
+
+	it("slot 指向原型链属性名（如 toString）时抛出节点不存在校验错误而非 TypeError", () => {
+		for (const inheritedKey of [
+			"toString",
+			"constructor",
+			"__proto__",
+			"valueOf",
+		]) {
+			let caught: unknown;
+			try {
+				assertComfyUiSlots(workflow, {
+					positive: { nodeId: inheritedKey, input: "text" },
+					seed: { nodeId: "3", input: "seed" },
+				});
+			} catch (err) {
+				caught = err;
+			}
+			expect(caught).toBeInstanceOf(Error);
+			expect(caught).not.toBeInstanceOf(TypeError);
+			expect((caught as Error).message).toMatch(/slots\.positive\.nodeId/);
+		}
 	});
 });

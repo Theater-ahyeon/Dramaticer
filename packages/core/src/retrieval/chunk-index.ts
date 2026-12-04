@@ -1,4 +1,10 @@
 import Database from "better-sqlite3";
+import {
+	buildTrigramQuery,
+	normalizeRetrievalText,
+} from "../domain/retrieval.js";
+
+export { buildTrigramQuery, normalizeRetrievalText };
 
 export interface ChunkInput {
 	readonly storyId: string;
@@ -28,35 +34,7 @@ interface ChunkRow {
 const DEFAULTS = {
 	searchLimit: 20,
 	maxSearchLimit: 1000,
-	minQueryChars: 3,
 } as const;
-
-/**
- * 写入索引和构造查询共用的规范化：先做 NFKC，再去掉标点、符号和空白。
- * 两侧必须一致，否则全角字符与标点会把同一个词切成不同的三字窗口。
- */
-export function normalizeRetrievalText(text: string): string {
-	if (typeof text !== "string") {
-		throw new Error("检索文本必须是字符串");
-	}
-	return text.normalize("NFKC").replace(/[\p{P}\p{S}\s]/gu, "");
-}
-
-/**
- * 把检索文本转成 FTS5 trigram 查询：规范化后取全部连续三字窗口，用 OR 连接。
- * 少于三个字符时返回 null。
- */
-export function buildTrigramQuery(text: string): string | null {
-	const chars = [...normalizeRetrievalText(text)];
-	if (chars.length < DEFAULTS.minQueryChars) return null;
-	const grams = new Set<string>();
-	for (let start = 0; start + DEFAULTS.minQueryChars <= chars.length; start++) {
-		grams.add(chars.slice(start, start + DEFAULTS.minQueryChars).join(""));
-	}
-	return [...grams]
-		.map((gram) => `"${gram.replaceAll('"', '""')}"`)
-		.join(" OR ");
-}
 
 /**
  * 只存文本块的 FTS5 索引，充当记忆引擎的 BM25 基线。

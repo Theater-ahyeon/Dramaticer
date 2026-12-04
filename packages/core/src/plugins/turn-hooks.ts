@@ -1,32 +1,16 @@
-/** 回合内扩展点：上下文槽位提供者（通用 request.rewrite 旁路已废除，见 §2.3）。 */
-export type TurnHookExtension = "context.slot";
+import type {
+	TurnHookExtension,
+	TurnHookOutcome,
+	TurnHookTemplateTraceEntry,
+	TurnHookTraceEntry,
+} from "../domain/extensions.js";
 
-export type TurnHookOutcome = "ok" | "timeout";
-
-/** 钩子里执行过一次的模板：来源、耗时、结果与调用过的函数。 */
-export interface TurnHookTemplateTraceEntry {
-	readonly source: string;
-	readonly durationMs: number;
-	readonly outcome: TurnHookOutcome;
-	readonly reason: string | null;
-	/** 模板调用过的函数名，按首次调用顺序去重。 */
-	readonly functions: readonly string[];
-}
-
-/**
- * 一次钩子运行。超时的钩子被跳过，扩展点、插件、耗时与原因都写进 Trace（I17）。
- */
-export interface TurnHookTraceEntry {
-	readonly extension: TurnHookExtension;
-	readonly plugin: string;
-	/** 扩展点内的具体位置：槽位名，或者请求改写的事件名。 */
-	readonly hook: string;
-	readonly durationMs: number;
-	readonly outcome: TurnHookOutcome;
-	readonly reason: string | null;
-	/** 钩子内各次模板执行的记录；没有执行模板时不写。 */
-	readonly templates?: readonly TurnHookTemplateTraceEntry[];
-}
+export type {
+	TurnHookExtension,
+	TurnHookOutcome,
+	TurnHookTemplateTraceEntry,
+	TurnHookTraceEntry,
+};
 
 /**
  * 钩子在本次运行里可用的时间预算。模板执行按剩余时间决定做到哪里，

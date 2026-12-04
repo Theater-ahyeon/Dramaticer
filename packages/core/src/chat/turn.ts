@@ -767,28 +767,28 @@ export async function generateAssistantTurn(
 				turn.proposedStateUpdates,
 			);
 	try {
-		return await options.store.runInTransaction(() => {
+		return options.store.uow.run((ports) => {
 			const node = appendAssistantNodeWithSwipe(
-				options,
+				{ ...options, store: ports },
 				userNode,
 				finalText,
 				writesLedger,
 				result.native,
 			);
 			if (notes !== null && notes.pending.length > 0) {
-				options.store.saveDirectorNotes({
+				ports.directorLines.saveDirectorNotes({
 					storyId: options.storyId,
 					nodeId: node.id,
 					diffs: notes.pending,
 				});
 			}
 			const savedDiffs = writesLedger
-				? options.store.appendStateDiffs(
+				? ports.ledgerDiffs.appendStateDiffs(
 						toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates),
 					)
 				: [];
 			const plotNotes = writesLedger
-				? options.store.insertPlotNotes(
+				? ports.directorLines.insertPlotNotes(
 						structured.notes.map((note) => ({
 							storyId: options.storyId,
 							sourceNodeId: node.id,
@@ -798,7 +798,7 @@ export async function generateAssistantTurn(
 				: [];
 			const imageResult = writesLedger
 				? applyIllustrateCalls({
-						store: options.store,
+						ports,
 						storyId: options.storyId,
 						nodeId: node.id,
 						calls: turn.toolCalls,
@@ -807,7 +807,7 @@ export async function generateAssistantTurn(
 				: { accepted: 0, rejected: [], calls: [] };
 			guidance?.close();
 			const runTrace = finishRunWithTrace(
-				options.store,
+				ports.turns,
 				runId,
 				"completed",
 				node.id,
@@ -837,12 +837,7 @@ export async function generateAssistantTurn(
 					rounds: turn.modelRounds,
 					cached: turn.cached,
 				},
-				cache: buildTurnCacheTrace(
-					options.store,
-					userNode,
-					turn.usage,
-					compiled.cache,
-				),
+				cache: buildTurnCacheTrace(ports, userNode, turn.usage, compiled.cache),
 				tools: {
 					transport,
 					rounds: turn.rounds,
@@ -897,8 +892,8 @@ export async function generateAssistantTurn(
 				run: runTrace,
 				...(turnHooks.length === 0 ? {} : { hooks: turnHooks }),
 			};
-			options.store.saveTurnTrace(trace);
-			clearQueuedContextReinjects(options.store, options.storyId);
+			ports.turns.saveTurnTrace(trace);
+			clearQueuedContextReinjects(ports.stories, options.storyId);
 			return {
 				userNode,
 				node,
@@ -1005,9 +1000,9 @@ async function persistAbortedTurn(input: {
 }): Promise<ChatTurnResult> {
 	const { options, userNode, contextTrace, error } = input;
 	const completedAt = input.now();
-	return await options.store.runInTransaction(() => {
+	return options.store.uow.run((ports) => {
 		const node = appendAssistantNodeWithSwipe(
-			options,
+			{ ...options, store: ports },
 			userNode,
 			error.partialText,
 			input.profile === "native",
@@ -1038,7 +1033,7 @@ async function persistAbortedTurn(input: {
 				cached: false,
 			},
 			cache: buildTurnCacheTrace(
-				options.store,
+				ports,
 				userNode,
 				emptyLlmUsage(),
 				input.compiledCache,
@@ -1073,7 +1068,7 @@ async function persistAbortedTurn(input: {
 			run: null,
 			...(input.hooks.length === 0 ? {} : { hooks: input.hooks }),
 		};
-		options.store.saveTurnTrace(trace);
+		ports.turns.saveTurnTrace(trace);
 		return {
 			userNode,
 			node,
@@ -1103,7 +1098,7 @@ function failDeepTurnRun(
 
 /** 结束运行并把最终状态与事件条数写进 Trace；快回合没有运行行。 */
 function finishRunWithTrace(
-	store: StoryStore,
+	store: Pick<StoryStore, "finishTurnRun" | "countTurnRunEvents">,
 	runId: string | null,
 	status: TurnRunFinalStatus,
 	nodeId: string,

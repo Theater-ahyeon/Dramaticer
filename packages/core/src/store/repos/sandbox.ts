@@ -4,7 +4,7 @@ import {
 	type SandboxRejection,
 	type SandboxRejectionKind,
 	isSandboxRejectionKind,
-} from "../../sandbox/rejections.js";
+} from "../../domain/sandbox.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 

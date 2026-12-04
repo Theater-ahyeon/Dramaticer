@@ -3,32 +3,23 @@ import {
 	type BackgroundJobHandler,
 	requireJobNodeId,
 } from "../background/types.js";
+import {
+	type NewSceneAnalysis,
+	SCENE_JOB_KIND,
+	SCENE_WINDOW_FLOORS,
+	type SceneAnalysis,
+} from "../domain/memory.js";
 import type { LlmMessage } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import { createTokenEstimator } from "../tokens.js";
 
-export const SCENE_JOB_KIND = "scene";
-
-/** 现场分析读取的最近楼层数；默认 6。 */
-export const SCENE_WINDOW_FLOORS = 6;
-
-/** 一个楼层的现场分析；与楼层绑定，同一楼层只有一行。 */
-export interface SceneAnalysis {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly text: string;
-	readonly tokenCount: number;
-	readonly createdAt: string;
-}
-
-export interface NewSceneAnalysis {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly text: string;
-	readonly tokenCount: number;
-	readonly createdAt?: string;
-}
+export {
+	type NewSceneAnalysis,
+	SCENE_JOB_KIND,
+	SCENE_WINDOW_FLOORS,
+	type SceneAnalysis,
+};
 
 export interface SceneHandlerOptions {
 	/** 读取的最近楼层数；默认 6。 */

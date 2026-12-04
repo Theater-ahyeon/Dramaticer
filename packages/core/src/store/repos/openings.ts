@@ -1,7 +1,6 @@
 // StoryStore 的领域仓储：开场候选（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
-import { isJsonObject } from "../../json.js";
 import {
 	type AppendOpeningCandidatesInput,
 	type ChooseOpeningCandidateResult,
@@ -10,7 +9,8 @@ import {
 	type OpeningPackRecord,
 	type SaveOpeningPackInput,
 	isOpeningCandidateStatus,
-} from "../settings.js";
+} from "../../domain/story-settings.js";
+import { isJsonObject } from "../../json.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -65,7 +65,7 @@ export class OpeningsRepo extends StoreRepo {
 	/** 写入开局包；同一故事只保留一行，重复生成覆盖旧内容。 */
 	saveOpeningPack(input: SaveOpeningPackInput): OpeningPackRecord {
 		assertNonEmptyString(input.storyId, "开局包的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isJsonObject(input.payload)) {
@@ -74,7 +74,7 @@ export class OpeningsRepo extends StoreRepo {
 		assertNonEmptyString(input.inputHash, "开局包的输入摘要");
 		if (input.sourceNodeId !== null) {
 			assertNonEmptyString(input.sourceNodeId, "开局包的来源楼层 id");
-			const node = this.store.getNode(input.sourceNodeId);
+			const node = this.deps.nodes.getNode(input.sourceNodeId);
 			if (!node) {
 				throw new Error(`楼层节点不存在：${input.sourceNodeId}`);
 			}
@@ -114,7 +114,7 @@ export class OpeningsRepo extends StoreRepo {
 	/** 读取故事的开局包；没有生成过时返回 null。 */
 	getOpeningPack(storyId: string): OpeningPackRecord | null {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const row = this.db
@@ -131,7 +131,7 @@ export class OpeningsRepo extends StoreRepo {
 		input: AppendOpeningCandidatesInput,
 	): OpeningCandidateRecord[] {
 		assertNonEmptyString(input.storyId, "开场候选的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!Array.isArray(input.raws) || input.raws.length === 0) {
@@ -175,7 +175,7 @@ export class OpeningsRepo extends StoreRepo {
 		options: ListOpeningCandidatesOptions = {},
 	): OpeningCandidateRecord[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		if (
@@ -240,7 +240,7 @@ export class OpeningsRepo extends StoreRepo {
 					`故事 ${candidate.storyId} 已经有楼层 ${started.id}，开场候选只能替换开场`,
 				);
 			}
-			const node = this.store.appendNode({
+			const node = this.deps.nodes.appendNode({
 				storyId: candidate.storyId,
 				parentId: null,
 				role: "assistant",

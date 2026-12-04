@@ -1,5 +1,5 @@
 // StoryStore 的领域仓储：应用内助手的会话、消息、事件与动作（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
 import {
 	type AssistantAction,
@@ -14,7 +14,7 @@ import {
 	assertAssistantActionStatus,
 	canonicalAssistantActionPayload,
 	isAssistantActionStatus,
-} from "../../assistant/actions.js";
+} from "../../domain/assistant-actions.js";
 import {
 	type AssistantCompaction,
 	type AssistantConversation,
@@ -46,14 +46,14 @@ import {
 	assertAssistantMessageRole,
 	assertAssistantPermission,
 	assertAssistantThinking,
-} from "../../assistant/types.js";
+} from "../../domain/assistant.js";
+import { buildTrigramQuery } from "../../domain/retrieval.js";
 import {
 	type JsonObject,
 	type JsonValue,
 	assertJsonValue,
 	isJsonObject,
 } from "../../json.js";
-import { buildTrigramQuery } from "../../retrieval/chunk-index.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
@@ -295,7 +295,7 @@ export class AssistantRepo extends StoreRepo {
 		const storyId = input.storyId ?? null;
 		if (storyId !== null) {
 			assertNonEmptyString(storyId, "助手会话的故事 id");
-			if (!this.store.getStory(storyId)) {
+			if (!this.storyExists(storyId)) {
 				throw new Error(`故事不存在：${storyId}`);
 			}
 		}
@@ -364,7 +364,7 @@ export class AssistantRepo extends StoreRepo {
 		const storyId = options.storyId ?? null;
 		if (storyId !== null) {
 			assertNonEmptyString(storyId, "助手会话的故事 id");
-			if (!this.store.getStory(storyId)) {
+			if (!this.storyExists(storyId)) {
 				throw new Error(`故事不存在：${storyId}`);
 			}
 		}
@@ -418,7 +418,7 @@ export class AssistantRepo extends StoreRepo {
 		const storyId = options.storyId ?? null;
 		if (storyId !== null) {
 			assertNonEmptyString(storyId, "助手会话的故事 id");
-			if (!this.store.getStory(storyId)) {
+			if (!this.storyExists(storyId)) {
 				throw new Error(`故事不存在：${storyId}`);
 			}
 		}
@@ -1096,7 +1096,7 @@ export class AssistantRepo extends StoreRepo {
 		if (storyId === null && input.kind !== "channels") {
 			throw new Error(`动作 ${input.kind} 必须来自关联故事的会话`);
 		}
-		if (storyId !== null && this.store.getStory(storyId) === null) {
+		if (storyId !== null && !this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const createdAt = input.createdAt ?? new Date().toISOString();
@@ -1167,7 +1167,7 @@ export class AssistantRepo extends StoreRepo {
 		}
 		if (options.storyId !== undefined) {
 			assertNonEmptyString(options.storyId, "助手动作的故事 id");
-			if (this.store.getStory(options.storyId) === null) {
+			if (!this.storyExists(options.storyId)) {
 				throw new Error(`故事不存在：${options.storyId}`);
 			}
 			conditions.push("story_id = ?");

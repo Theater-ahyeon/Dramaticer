@@ -1,5 +1,5 @@
 // StoryStore 的领域仓储：记忆事件、分块、向量与检索（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
 import {
 	DEFAULT_MEMORY_EVENT_LIMIT,
@@ -8,8 +8,8 @@ import {
 	MAX_MEMORY_EVENT_LIMIT,
 	type MemoryEvent,
 	type NewMemoryEventInput,
-} from "../../memory/event.js";
-import { buildTrigramQuery } from "../../retrieval/chunk-index.js";
+} from "../../domain/memory.js";
+import { buildTrigramQuery } from "../../domain/retrieval.js";
 import type { NodeTextMatch } from "../../timeline.js";
 import { StoreRepo } from "./base.js";
 import {
@@ -384,7 +384,7 @@ export class MemoryRepo extends StoreRepo {
 	 */
 	listExtractedEventNodeIds(storyId: string): string[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -406,7 +406,7 @@ export class MemoryRepo extends StoreRepo {
 	 */
 	recordEventExtractions(input: RecordEventExtractionsInput): void {
 		assertNonEmptyString(input.storyId, "故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!Array.isArray(input.nodeIds) || input.nodeIds.length === 0) {
@@ -424,7 +424,7 @@ export class MemoryRepo extends StoreRepo {
 			throw new Error("事件抽取窗口的楼层重复");
 		}
 		for (const nodeId of nodeIds) {
-			const node = this.store.getNode(nodeId);
+			const node = this.deps.nodes.getNode(nodeId);
 			if (!node) {
 				throw new Error(`事件抽取窗口指向的楼层节点不存在：${nodeId}`);
 			}
@@ -494,7 +494,7 @@ export class MemoryRepo extends StoreRepo {
 		options: GetEventsForPathOptions = {},
 	): MemoryEvent[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const limit = options.limit ?? DEFAULT_MEMORY_EVENT_LIMIT;
@@ -533,7 +533,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 读取某个楼层产生的全部事件，按 ordinal 排列。 */
 	getEventsForNode(nodeId: string): MemoryEvent[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -549,7 +549,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 统计某个楼层已经写入的事件数；可按来源过滤，重复执行前用它判断是否已经处理过。 */
 	countEventsForNode(nodeId: string, source?: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		if (source !== undefined) {
@@ -569,7 +569,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 统计某个楼层写入的检索块数。 */
 	countChunksForNode(nodeId: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -581,7 +581,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 统计某个楼层的父段数；旧分块没有父段时返回 0。 */
 	countChunkParentsForNode(nodeId: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -597,7 +597,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 统计某个楼层已经写入的向量数。 */
 	countChunkVectorsForNode(nodeId: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -609,7 +609,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 返回某个楼层里还没有向量的块，按序号排序。 */
 	listChunksMissingVectors(nodeId: string): ChunkWithoutVector[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -629,7 +629,7 @@ export class MemoryRepo extends StoreRepo {
 	/** 返回某个楼层已写入的块向量，按块序号排序。 */
 	listChunkVectorsForNode(nodeId: string): ChunkVectorForNode[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -707,7 +707,7 @@ export class MemoryRepo extends StoreRepo {
 		options: SearchVectorsOptions,
 	): VectorSearchMatch[] {
 		assertNonEmptyString(options.storyId, "故事 id");
-		if (!this.store.getStory(options.storyId)) {
+		if (!this.storyExists(options.storyId)) {
 			throw new Error(`故事不存在：${options.storyId}`);
 		}
 		const query = this.#normaliseEmbedding(vector, "查询向量");
@@ -724,7 +724,7 @@ export class MemoryRepo extends StoreRepo {
 		const beforeNodeId = options.beforeNodeId ?? null;
 		if (beforeNodeId !== null) {
 			assertNonEmptyString(beforeNodeId, "楼层节点 id");
-			const node = this.store.getNode(beforeNodeId);
+			const node = this.deps.nodes.getNode(beforeNodeId);
 			if (!node) {
 				throw new Error(`楼层节点不存在：${beforeNodeId}`);
 			}
@@ -786,7 +786,7 @@ export class MemoryRepo extends StoreRepo {
 			throw new Error("检索语句必须是字符串");
 		}
 		assertNonEmptyString(options.storyId, "故事 id");
-		if (!this.store.getStory(options.storyId)) {
+		if (!this.storyExists(options.storyId)) {
 			throw new Error(`故事不存在：${options.storyId}`);
 		}
 		const ftsQuery = buildTrigramQuery(query);
@@ -804,7 +804,7 @@ export class MemoryRepo extends StoreRepo {
 		const beforeNodeId = options.beforeNodeId ?? null;
 		if (beforeNodeId !== null) {
 			assertNonEmptyString(beforeNodeId, "楼层节点 id");
-			const node = this.store.getNode(beforeNodeId);
+			const node = this.deps.nodes.getNode(beforeNodeId);
 			if (!node) {
 				throw new Error(`楼层节点不存在：${beforeNodeId}`);
 			}
@@ -925,9 +925,9 @@ export class MemoryRepo extends StoreRepo {
 		if (!Array.isArray(value)) {
 			throw new Error(`${label} 必须是数字数组`);
 		}
-		if (value.length !== this.embeddingDimensions) {
+		if (value.length !== this.deps.embeddingDimensions) {
 			throw new Error(
-				`${label} 的维度必须是 ${this.embeddingDimensions}，实际为 ${value.length}`,
+				`${label} 的维度必须是 ${this.deps.embeddingDimensions}，实际为 ${value.length}`,
 			);
 		}
 		const numbers = value.map((item, index) => {
@@ -949,7 +949,7 @@ export class MemoryRepo extends StoreRepo {
 		}
 		assertNonEmptyString(input.storyId, `${label} 的 storyId`);
 		assertNonEmptyString(input.sourceNodeId, `${label} 的 sourceNodeId`);
-		const node = this.store.getNode(input.sourceNodeId);
+		const node = this.deps.nodes.getNode(input.sourceNodeId);
 		if (!node) {
 			throw new Error(`${label} 指向的楼层节点不存在：${input.sourceNodeId}`);
 		}

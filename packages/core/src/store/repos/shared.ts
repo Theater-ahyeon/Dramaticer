@@ -1,7 +1,15 @@
 // StoryStore 各领域共用的行类型、转换与校验（refactor/05 从 story-store.ts 拆出）。
+import type Database from "better-sqlite3";
+import type { ChunkStrategy } from "../../domain/retrieval.js";
 import { assertPlainObject, rejectUnknownKeys } from "../../json.js";
-import type { ChunkStrategy } from "../../retrieval/chunk-text.js";
 import type { StoryTime } from "../../timeline.js";
+
+export function storyExists(db: Database.Database, storyId: string): boolean {
+	const row = db
+		.prepare("SELECT 1 AS present FROM stories WHERE id = ?")
+		.get(storyId) as { readonly present: number } | undefined;
+	return row !== undefined;
+}
 
 export interface StoryStoreOpenOptions {
 	/** 向量维度；必须与数据库中已有的 chunk_vectors 表一致。 */

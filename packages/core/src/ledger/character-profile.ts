@@ -1,230 +1,46 @@
-import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
+import {
+	CHARACTER_PROFILE_FIELDS,
+	CHARACTER_PROFILE_FIELD_LABELS,
+	CHARACTER_PROFILE_TEXT_LIMIT,
+	type CharacterProfile,
+	type CharacterProfileField,
+	type CharacterProfileNote,
+	type CharacterProfileScene,
+	type ProfileSceneArchive,
+	SCENE_INFORMED_VIA,
+	type SceneInformed,
+	type SceneInformedVia,
+	type SceneProfileUpdate,
+	assertSceneArchiveLinks,
+	assertSceneInformed,
+	assertSceneInformedList,
+	assertSceneProfileUpdate,
+	assertSceneProfileUpdates,
+	isSceneInformedVia,
+} from "../domain/scene-records.js";
+import { isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
 
-/** 人物档案的四个可更新字段；上次出场由在场记录派生，不单独写。 */
-export const CHARACTER_PROFILE_FIELDS = [
-	"want",
-	"hide",
-	"speech",
-	"unresolved",
-] as const;
-export type CharacterProfileField = (typeof CHARACTER_PROFILE_FIELDS)[number];
-
-/** 档案字段的中文说法；注入与界面共用一套措辞。 */
-export const CHARACTER_PROFILE_FIELD_LABELS: Readonly<
-	Record<CharacterProfileField, string>
-> = {
-	want: "想要",
-	hide: "瞒着",
-	speech: "说话样本",
-	unresolved: "未了结",
+export {
+	assertSceneArchiveLinks,
+	assertSceneInformed,
+	assertSceneInformedList,
+	assertSceneProfileUpdate,
+	assertSceneProfileUpdates,
+	CHARACTER_PROFILE_FIELD_LABELS,
+	CHARACTER_PROFILE_FIELDS,
+	CHARACTER_PROFILE_TEXT_LIMIT,
+	type CharacterProfile,
+	type CharacterProfileField,
+	type CharacterProfileNote,
+	type CharacterProfileScene,
+	isSceneInformedVia,
+	type ProfileSceneArchive,
+	SCENE_INFORMED_VIA,
+	type SceneInformed,
+	type SceneInformedVia,
+	type SceneProfileUpdate,
 };
-
-/** 单个档案字段的字数上限。 */
-export const CHARACTER_PROFILE_TEXT_LIMIT = 500;
-
-/** 角色在之后某一场里被告知的方式：当面告知或听人转述。 */
-export const SCENE_INFORMED_VIA = ["told", "relayed"] as const;
-export type SceneInformedVia = (typeof SCENE_INFORMED_VIA)[number];
-
-/** 一场归档里对某个人物档案的更新；没有变化的字段为 null。 */
-export interface SceneProfileUpdate {
-	readonly who: string;
-	readonly want: string | null;
-	readonly hide: string | null;
-	readonly speech: string | null;
-	readonly unresolved: string | null;
-}
-
-/** 这一场里某人得知以前某一场发生的事；`factId` 是那一场的结束楼层。 */
-export interface SceneInformed {
-	readonly who: string;
-	readonly factId: string;
-	readonly via: SceneInformedVia;
-}
-
-const PROFILE_UPDATE_KEYS = [
-	"who",
-	"want",
-	"hide",
-	"speech",
-	"unresolved",
-] as const;
-
-const INFORMED_KEYS = ["who", "factId", "via"] as const;
-
-export function isSceneInformedVia(value: unknown): value is SceneInformedVia {
-	return (
-		typeof value === "string" &&
-		(SCENE_INFORMED_VIA as readonly string[]).includes(value)
-	);
-}
-
-function requireNonEmptyString(value: unknown, label: string): string {
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${label} 必须是非空字符串`);
-	}
-	return value.trim();
-}
-
-function readProfileText(value: unknown, label: string): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string") {
-		throw new Error(`${label} 必须是字符串或 null`);
-	}
-	const text = value.trim();
-	if (text.length === 0) {
-		throw new Error(`${label} 不能是空字符串；没有内容时写 null`);
-	}
-	if (text.length > CHARACTER_PROFILE_TEXT_LIMIT) {
-		throw new Error(
-			`${label} 不能超过 ${CHARACTER_PROFILE_TEXT_LIMIT} 字，收到 ${text.length} 字`,
-		);
-	}
-	return text;
-}
-
-/** 校验归档里的一条人物档案更新。 */
-export function assertSceneProfileUpdate(
-	value: unknown,
-	label: string,
-): SceneProfileUpdate {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, PROFILE_UPDATE_KEYS, label);
-	const update: SceneProfileUpdate = {
-		who: requireNonEmptyString(record.who, `${label}.who`),
-		want: readProfileText(record.want, `${label}.want`),
-		hide: readProfileText(record.hide, `${label}.hide`),
-		speech: readProfileText(record.speech, `${label}.speech`),
-		unresolved: readProfileText(record.unresolved, `${label}.unresolved`),
-	};
-	if (
-		update.want === null &&
-		update.hide === null &&
-		update.speech === null &&
-		update.unresolved === null
-	) {
-		throw new Error(`${label} 至少要有一个字段有内容`);
-	}
-	return update;
-}
-
-/** 校验一组档案更新；同一个人在同一场里只能出现一次。 */
-export function assertSceneProfileUpdates(
-	value: unknown,
-	label: string,
-): readonly SceneProfileUpdate[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	const seen = new Set<string>();
-	const updates: SceneProfileUpdate[] = [];
-	for (const [index, item] of value.entries()) {
-		const update = assertSceneProfileUpdate(item, `${label}[${index}]`);
-		if (seen.has(update.who)) {
-			throw new Error(`${label} 里的人物重复：${update.who}`);
-		}
-		seen.add(update.who);
-		updates.push(update);
-	}
-	return updates;
-}
-
-/** 校验归档里的一条知情记录。 */
-export function assertSceneInformed(
-	value: unknown,
-	label: string,
-): SceneInformed {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, INFORMED_KEYS, label);
-	if (!isSceneInformedVia(record.via)) {
-		throw new Error(
-			`${label}.via 只能是 ${SCENE_INFORMED_VIA.join(" 或 ")}，收到 ${JSON.stringify(record.via)}`,
-		);
-	}
-	return {
-		who: requireNonEmptyString(record.who, `${label}.who`),
-		factId: requireNonEmptyString(record.factId, `${label}.factId`),
-		via: record.via,
-	};
-}
-
-/** 校验一组知情记录；同一个人对同一场的记录只能有一条。 */
-export function assertSceneInformedList(
-	value: unknown,
-	label: string,
-): readonly SceneInformed[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	const seen = new Set<string>();
-	const entries: SceneInformed[] = [];
-	for (const [index, item] of value.entries()) {
-		const entry = assertSceneInformed(item, `${label}[${index}]`);
-		const key = `${entry.who}\u0000${entry.factId}`;
-		if (seen.has(key)) {
-			throw new Error(`${label} 里的记录重复：${entry.who} 对 ${entry.factId}`);
-		}
-		seen.add(key);
-		entries.push(entry);
-	}
-	return entries;
-}
-
-/** 档案更新与知情记录只能指向这一场的在场者。 */
-export function assertSceneArchiveLinks(
-	present: readonly string[],
-	profiles: readonly SceneProfileUpdate[],
-	informed: readonly SceneInformed[],
-	label: string,
-): void {
-	const names = new Set(present);
-	for (const update of profiles) {
-		if (!names.has(update.who)) {
-			throw new Error(
-				`${label}.profiles 里的人物不在这场：${update.who}；在场者为 ${present.join("、")}`,
-			);
-		}
-	}
-	for (const entry of informed) {
-		if (!names.has(entry.who)) {
-			throw new Error(
-				`${label}.informed 里的人物不在这场：${entry.who}；在场者为 ${present.join("、")}`,
-			);
-		}
-	}
-}
-
-/** 读取时只依赖场次归档的这些字段，避免读写两侧互相引用。 */
-export interface ProfileSceneArchive {
-	readonly endNodeId: string;
-	readonly startNodeId: string;
-	readonly summary: string;
-	readonly present: readonly string[];
-	readonly cluesOpened: readonly string[];
-	readonly profiles: readonly SceneProfileUpdate[];
-	readonly informed: readonly SceneInformed[];
-}
-
-export interface CharacterProfileScene {
-	readonly endNodeId: string;
-	readonly startNodeId: string;
-}
-
-/** 一条带出处场次的档案内容。 */
-export interface CharacterProfileNote {
-	readonly field: CharacterProfileField;
-	readonly text: string;
-	readonly sceneEndNodeId: string;
-	readonly sceneStartNodeId: string;
-}
-
-/** 一个人物沿当前路径累加出的档案。 */
-export interface CharacterProfile {
-	readonly who: string;
-	readonly notes: readonly CharacterProfileNote[];
-	readonly lastScene: CharacterProfileScene | null;
-}
 
 interface ProfileAccumulator {
 	readonly notes: CharacterProfileNote[];

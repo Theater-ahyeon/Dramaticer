@@ -1,9 +1,10 @@
 import { MAX_DIRECTOR_NOTE_DIFFS_PER_FLOOR } from "../director/notes.js";
 import type { TurnNoteController } from "../chat/notes.js";
+import { NOTE_WRITE_TOOL_NAME } from "../domain/tools.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { DeepToolDefinition } from "./registry.js";
 
-export const NOTE_WRITE_TOOL_NAME = "note_write";
+export { NOTE_WRITE_TOOL_NAME };
 
 const NOTE_WRITE_SCHEMA: Record<string, unknown> = {
 	type: "object",

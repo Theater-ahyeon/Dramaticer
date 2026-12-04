@@ -1,18 +1,3 @@
-// StoryStore 的领域仓储：大纲（故事蓝图）与 AI 建议（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
-import {
-	type BlueprintEntry,
-	type BlueprintRollbackInput,
-	type BlueprintVersion,
-	type NewStoryBlueprintRecordInput,
-	type StoryBlueprintRecord,
-	applyBlueprintDiffs,
-	assertBlueprintDiffs,
-	assertBlueprintEntries,
-	assertBlueprintSource,
-	assertBlueprintWriteAllowed,
-	planBlueprintRollback,
-} from "../../blueprint/story-blueprint.js";
 import {
 	type AcceptBlueprintSuggestionInput,
 	type BlueprintSuggestion,
@@ -30,7 +15,22 @@ import {
 	assertStoredBlueprintSuggestion,
 	filterLockedBlueprintDiffs,
 	readBlueprintSuggestionNote,
-} from "../../blueprint/suggestions.js";
+} from "../../domain/blueprint-suggestions.js";
+// StoryStore 的领域仓储：大纲（故事蓝图）与 AI 建议（refactor/05）。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
+import {
+	type BlueprintEntry,
+	type BlueprintRollbackInput,
+	type BlueprintVersion,
+	type NewStoryBlueprintRecordInput,
+	type StoryBlueprintRecord,
+	applyBlueprintDiffs,
+	assertBlueprintDiffs,
+	assertBlueprintEntries,
+	assertBlueprintSource,
+	assertBlueprintWriteAllowed,
+	planBlueprintRollback,
+} from "../../domain/blueprint.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -167,7 +167,7 @@ export class OutlineRepo extends StoreRepo {
 	): StoryBlueprintRecord {
 		assertNonEmptyString(input.nodeId, "蓝图修改的楼层 id");
 		assertNonEmptyString(input.storyId, "蓝图修改的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -217,7 +217,7 @@ export class OutlineRepo extends StoreRepo {
 
 	/** 读取一个楼层的最后一批蓝图修改；没有记录时返回 null。 */
 	getStoryBlueprintRecord(nodeId: string): StoryBlueprintRecord | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -230,7 +230,7 @@ export class OutlineRepo extends StoreRepo {
 
 	/** 一个楼层上的全部蓝图修改批次，按 `seq` 从旧到新。 */
 	listStoryBlueprintRecords(nodeId: string): StoryBlueprintRecord[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -249,7 +249,7 @@ export class OutlineRepo extends StoreRepo {
 		createdAt?: string,
 	): BlueprintEntry[] {
 		assertNonEmptyString(storyId, "默认蓝图的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const validated = assertBlueprintEntries(entries, "默认蓝图").sort(
@@ -278,7 +278,7 @@ export class OutlineRepo extends StoreRepo {
 	/** 卡导入的默认蓝图；没有时是空蓝图。 */
 	readStoryBlueprintBaseline(storyId: string): BlueprintEntry[] {
 		assertNonEmptyString(storyId, "默认蓝图的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const row = this.db
@@ -296,7 +296,7 @@ export class OutlineRepo extends StoreRepo {
 	 * 修改算一版，`entries` 是该批写完之后沿路径累加的结果。其他分支不参与。
 	 */
 	listBlueprintVersions(nodeId: string): BlueprintVersion[] {
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
@@ -338,7 +338,7 @@ export class OutlineRepo extends StoreRepo {
 		const versions = this.listBlueprintVersions(nodeId);
 		const latest = versions[versions.length - 1];
 		if (latest !== undefined) return [...latest.entries];
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
@@ -360,7 +360,7 @@ export class OutlineRepo extends StoreRepo {
 		) {
 			throw new Error("蓝图回滚的批次序号必须是正整数");
 		}
-		const versionNode = this.store.getNode(input.versionNodeId);
+		const versionNode = this.deps.nodes.getNode(input.versionNodeId);
 		if (versionNode === null) {
 			throw new Error(`楼层节点不存在：${input.versionNodeId}`);
 		}
@@ -406,7 +406,7 @@ export class OutlineRepo extends StoreRepo {
 		input: NewBlueprintSuggestionRequestInput,
 	): BlueprintSuggestionRequest {
 		assertNonEmptyString(input.storyId, "蓝图建议请求的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		const operation = assertBlueprintSuggestionOperation(input.operation);
@@ -586,7 +586,7 @@ export class OutlineRepo extends StoreRepo {
 		if (suggestion.status !== "pending") {
 			throw new Error(`蓝图建议 ${input.id} 已经决定过，不能再接受`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (node === null) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}

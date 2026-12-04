@@ -1,14 +1,13 @@
 // StoryStore 的领域仓储：上下文包、回合 Trace 与运行（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
-import { type TurnMode, isTurnMode } from "../../chat/mode.js";
+import { type TurnMode, isTurnMode } from "../../domain/chat.js";
 import {
 	type ContextPack,
 	type NewContextPackInput,
 	parseContextPackPayload,
 	serializeContextPackPayload,
-} from "../../context/pack-format.js";
-import { isJsonObject } from "../../json.js";
+} from "../../domain/context-pack.js";
 import {
 	type TurnRunEvent,
 	type TurnRunEventInput,
@@ -17,8 +16,9 @@ import {
 	assertTurnRunEventKind,
 	isTurnRunFinalStatus,
 	isTurnRunStatus,
-} from "../../run-log.js";
-import type { TurnTrace } from "../../trace.js";
+} from "../../domain/run-log.js";
+import type { TurnTrace } from "../../domain/turn-trace.js";
+import { isJsonObject } from "../../json.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -110,7 +110,7 @@ export class TurnsRepo extends StoreRepo {
 	saveContextPack(input: NewContextPackInput): ContextPack {
 		assertNonEmptyString(input.nodeId, "上下文包的楼层 id");
 		assertNonEmptyString(input.storyId, "上下文包的 storyId");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -142,7 +142,7 @@ export class TurnsRepo extends StoreRepo {
 	/** 读取玩家楼层的上下文包；没有记录时返回 null。 */
 	getContextPack(nodeId: string): ContextPack | null {
 		assertNonEmptyString(nodeId, "上下文包的楼层 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -157,7 +157,7 @@ export class TurnsRepo extends StoreRepo {
 	 */
 	clearContextPacks(storyId: string): number {
 		assertNonEmptyString(storyId, "上下文包的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const result = this.db
@@ -171,7 +171,7 @@ export class TurnsRepo extends StoreRepo {
 		assertNonEmptyString(trace.nodeId, "Trace 的 nodeId");
 		assertNonEmptyString(trace.storyId, "Trace 的 storyId");
 		assertNonEmptyString(trace.createdAt, "Trace 的 createdAt");
-		const node = this.store.getNode(trace.nodeId);
+		const node = this.deps.nodes.getNode(trace.nodeId);
 		if (!node) {
 			throw new Error(`Trace 指向的楼层节点不存在：${trace.nodeId}`);
 		}
@@ -200,7 +200,7 @@ export class TurnsRepo extends StoreRepo {
 	}
 
 	getTurnTrace(nodeId: string): TurnTrace | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -239,10 +239,10 @@ export class TurnsRepo extends StoreRepo {
 		if (!isTurnMode(input.mode)) {
 			throw new Error(`回合模式不合法：${String(input.mode)}`);
 		}
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
-		const userNode = this.store.getNode(input.userNodeId);
+		const userNode = this.deps.nodes.getNode(input.userNodeId);
 		if (!userNode) {
 			throw new Error(`用户楼层不存在：${input.userNodeId}`);
 		}
@@ -305,7 +305,7 @@ export class TurnsRepo extends StoreRepo {
 	/** 一个故事的运行记录，最新的在前。 */
 	listTurnRuns(storyId: string): TurnRunRecord[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -412,7 +412,7 @@ export class TurnsRepo extends StoreRepo {
 		const nodeId = input.nodeId ?? null;
 		if (nodeId !== null) {
 			assertNonEmptyString(nodeId, "助手楼层 id");
-			const node = this.store.getNode(nodeId);
+			const node = this.deps.nodes.getNode(nodeId);
 			if (!node) {
 				throw new Error(`助手楼层不存在：${nodeId}`);
 			}

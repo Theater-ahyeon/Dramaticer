@@ -15,6 +15,12 @@ import type { DirectorPush } from "../director/lines.js";
 import type { HeadCasGuard } from "../domain/cas.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
 import type { LlmAssistantNative } from "../domain/llm.js";
+import type {
+	LedgerDiffsPort,
+	NodesPort,
+	PreferencesUowPort,
+	TurnsUowPort,
+} from "../domain/ports.js";
 import type { LlmUsage } from "../llm/types.js";
 import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import {
@@ -163,15 +169,26 @@ export function maybeSaveTurnContextPack(input: {
  * 沿当前分支路径向祖先回溯，寻找最近的已有助手楼层 Trace 缓存记录，
  * 以便精确比较同分支前后两轮的前缀字节稳定率。
  */
+export type TurnCacheReadPorts = {
+	readonly nodes: Pick<NodesPort, "getPathToNode">;
+	readonly turns: Pick<TurnsUowPort, "getTurnTrace">;
+};
+
+export type AppendAssistantNodePorts = {
+	readonly nodes: Pick<NodesPort, "appendNode">;
+	readonly preferences: Pick<PreferencesUowPort, "recordPreference">;
+	readonly ledgerDiffs: LedgerDiffsPort;
+};
+
 export function findPreviousAssistantCacheTrace(
-	store: StoryStore,
+	store: TurnCacheReadPorts,
 	userNode: TimelineNode,
 ): TurnTraceCache | null {
-	const path = store.getPathToNode(userNode.id);
+	const path = store.nodes.getPathToNode(userNode.id);
 	for (let i = path.length - 2; i >= 0; i -= 1) {
 		const candidate = path[i];
 		if (candidate === undefined || candidate.role !== "assistant") continue;
-		const trace = store.getTurnTrace(candidate.id);
+		const trace = store.turns.getTurnTrace(candidate.id);
 		if (trace?.cache !== undefined) {
 			return trace.cache;
 		}
@@ -181,7 +198,7 @@ export function findPreviousAssistantCacheTrace(
 
 /** 结合同分支上一助手轮次与本轮编译元信息，构造完整的双口径缓存 Trace。 */
 export function buildTurnCacheTrace(
-	store: StoryStore,
+	store: TurnCacheReadPorts,
 	userNode: TimelineNode,
 	usage: LlmUsage,
 	compiled?: CompiledCacheMeta | null,
@@ -246,7 +263,7 @@ export function toTurnStateDiffs(
 /** 写入助手楼层（含可选 CAS 与推理签名）并按需记录 swipe 偏好与长期意志。 */
 export function appendAssistantNodeWithSwipe(
 	options: {
-		readonly store: StoryStore;
+		readonly store: AppendAssistantNodePorts;
 		readonly storyId: string;
 		readonly swipeFromNodeId?: string | null;
 		readonly rerollReason?: RerollReason | null;
@@ -258,7 +275,7 @@ export function appendAssistantNodeWithSwipe(
 	reasoningNative?: LlmAssistantNative,
 ): TimelineNode {
 	const { store, storyId, swipeFromNodeId, rerollReason, cas } = options;
-	const node = store.appendNode({
+	const node = store.nodes.appendNode({
 		storyId,
 		parentId: userNode.id,
 		role: "assistant",
@@ -268,7 +285,7 @@ export function appendAssistantNodeWithSwipe(
 	});
 	const reason = rerollReason ? assertRerollReason(rerollReason) : null;
 	if (swipeFromNodeId) {
-		store.recordPreference({
+		store.preferences.recordPreference({
 			storyId,
 			nodeId: node.id,
 			kind: "swipe",
@@ -282,7 +299,7 @@ export function appendAssistantNodeWithSwipe(
 	}
 	if (writesLedger && reason !== null) {
 		applyRerollReasonWill({
-			store,
+			store: store.ledgerDiffs,
 			storyId,
 			nodeId: node.id,
 			sourceNodeId: userNode.id,

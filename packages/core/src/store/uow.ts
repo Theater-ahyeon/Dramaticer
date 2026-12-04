@@ -1,9 +1,37 @@
 import type Database from "better-sqlite3";
 import {
+	computeStoryFeatureCapabilities,
+	computeStoryPromiseLimit,
+} from "../domain/features.js";
+import {
 	AsyncUnitOfWorkError,
+	type DirectorLinesUowPort,
+	type EntitiesUowPort,
+	type ImagesUowPort,
+	type LedgerDiffsPort,
+	type LedgerUowPort,
+	type MemoryEventsUowPort,
+	type NodesPort,
+	type PlayerEditsPort,
+	type PreferencesUowPort,
+	type ScenesUowPort,
+	type StoriesUowPort,
+	type TurnsUowPort,
 	type UnitOfWork,
 	type UnitOfWorkPorts,
 } from "../domain/ports.js";
+import type { ChunkStrategy } from "../domain/retrieval.js";
+import type { StoreCrossRepoPorts, StoreRepoDeps } from "./repos/base.js";
+import type { DirectorLinesRepo } from "./repos/director-lines.js";
+import type { EntitiesRepo } from "./repos/entities.js";
+import type { ImagesRepo } from "./repos/images.js";
+import type { LedgerRepo } from "./repos/ledger.js";
+import type { LoreRepo } from "./repos/lore.js";
+import type { MemoryRepo } from "./repos/memory.js";
+import type { NodesRepo } from "./repos/nodes.js";
+import type { ScenesRepo } from "./repos/scenes.js";
+import type { StoriesRepo } from "./repos/stories.js";
+import type { TurnsRepo } from "./repos/turns.js";
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
 	return (
@@ -11,6 +39,153 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 		(typeof value === "object" || typeof value === "function") &&
 		typeof (value as { readonly then?: unknown }).then === "function"
 	);
+}
+
+/** 构造所有领域仓储共用的窄依赖包；跨仓储回调延迟读取组合根里的仓储实例。 */
+export function buildStoreRepoDeps(input: {
+	readonly nodes: NodesPort;
+	readonly playerEdits: PlayerEditsPort;
+	readonly embeddingDimensions: number;
+	readonly chunkStrategy: ChunkStrategy;
+	readonly getRepos: () => {
+		readonly stories: StoriesRepo;
+		readonly entities: EntitiesRepo;
+		readonly memory: MemoryRepo;
+		readonly turns: TurnsRepo;
+		readonly assistant: {
+			readonly getAssistantConversation: (
+				id: string,
+			) => ReturnType<
+				import("./repos/assistant.js").AssistantRepo["getAssistantConversation"]
+			>;
+		};
+		readonly nodes: NodesRepo;
+		readonly ledger: LedgerRepo;
+		readonly lore: LoreRepo;
+	};
+}): StoreRepoDeps {
+	const cross: StoreCrossRepoPorts = {
+		getEntity: (entityId) => input.getRepos().entities.getEntity(entityId),
+		insertMemoryEvents: (events) =>
+			input.getRepos().memory.insertMemoryEvents(events),
+		clearContextPacks: (storyId) =>
+			input.getRepos().turns.clearContextPacks(storyId),
+		getAssistantConversation: (id) =>
+			input.getRepos().assistant.getAssistantConversation(id),
+		recordPreference: (pref) => input.getRepos().nodes.recordPreference(pref),
+		getLedgerChangeCard: (cardId) =>
+			input.getRepos().ledger.getLedgerChangeCard(cardId),
+		readPromiseLimit: (storyId) => {
+			const repos = input.getRepos();
+			const settings = repos.stories.getStorySettings(storyId);
+			const capabilities = computeStoryFeatureCapabilities({
+				auditEntries: repos.lore.listImportAuditEntries(storyId),
+				loreCount: repos.lore.listLoreEntries(storyId).length,
+				entityCount: repos.entities.listEntities(storyId).length,
+				ruleCount: repos.lore.listStoryRules(storyId).length,
+			});
+			return computeStoryPromiseLimit({
+				tier: settings.featureTier,
+				overrides: settings.featureSwitches,
+				capabilities,
+			});
+		},
+	};
+	return Object.freeze({
+		nodes: input.nodes,
+		playerEdits: input.playerEdits,
+		embeddingDimensions: input.embeddingDimensions,
+		chunkStrategy: input.chunkStrategy,
+		cross: Object.freeze(cross),
+	});
+}
+
+/** 构造发放给同步 UnitOfWork.run 的全领域窄端口集合（§1.2）。 */
+export function createUnitOfWorkPorts(input: {
+	readonly nodes: NodesPort;
+	readonly ledgerDiffs: LedgerDiffsPort;
+	readonly playerEdits: PlayerEditsPort;
+	readonly stories: StoriesRepo;
+	readonly entities: EntitiesRepo;
+	readonly ledger: LedgerRepo;
+	readonly scenes: ScenesRepo;
+	readonly directorLines: DirectorLinesRepo;
+	readonly memory: MemoryRepo;
+	readonly turns: TurnsRepo;
+	readonly images: ImagesRepo;
+	readonly preferences: NodesRepo;
+}): UnitOfWorkPorts {
+	const stories: StoriesUowPort = {
+		createStory: (value) => input.stories.createStory(value),
+		updateStoryTitle: (id, title) => input.stories.updateStoryTitle(id, title),
+		getStorySettings: (storyId) => input.stories.getStorySettings(storyId),
+		updateStorySettings: (storyId, update) =>
+			input.stories.updateStorySettings(storyId, update),
+		getStoryValue: (storyId, key) => input.stories.getStoryValue(storyId, key),
+		setStoryValue: (storyId, key, value) =>
+			input.stories.setStoryValue(storyId, key, value),
+	};
+	const entities: EntitiesUowPort = {
+		upsertEntity: (value) => input.entities.upsertEntity(value),
+		upsertEntityCandidate: (value) =>
+			input.entities.upsertEntityCandidate(value),
+	};
+	const ledger: LedgerUowPort = {
+		getLedgerChangeCard: (id) => input.ledger.getLedgerChangeCard(id),
+		updateLedgerChangeCardStatus: (id, status, decidedAt) =>
+			input.ledger.updateLedgerChangeCardStatus(id, status, decidedAt),
+		recordLedgerSettlement: (value) =>
+			input.ledger.recordLedgerSettlement(value),
+	};
+	const scenes: ScenesUowPort = {
+		saveSceneControl: (value) => input.scenes.saveSceneControl(value),
+		insertSummary: (value) => input.scenes.insertSummary(value),
+		insertChapterCompression: (value) =>
+			input.scenes.insertChapterCompression(value),
+	};
+	const directorLines: DirectorLinesUowPort = {
+		saveDirectorNotes: (value) => input.directorLines.saveDirectorNotes(value),
+		insertPlotNotes: (values) => input.directorLines.insertPlotNotes(values),
+		saveDirectorChapterPlan: (value) =>
+			input.directorLines.saveDirectorChapterPlan(value),
+		muteDirectorLine: (storyId, lineId, nodeId) =>
+			input.directorLines.muteDirectorLine(storyId, lineId, nodeId),
+	};
+	const memory: MemoryEventsUowPort = {
+		getEventsForPath: (nodeId, options) =>
+			input.memory.getEventsForPath(nodeId, options),
+		insertMemoryEvents: (inputs) => input.memory.insertMemoryEvents(inputs),
+	};
+	const turns: TurnsUowPort = {
+		saveTurnTrace: (trace) => input.turns.saveTurnTrace(trace),
+		getTurnTrace: (nodeId) => input.turns.getTurnTrace(nodeId),
+		finishTurnRun: (value) => input.turns.finishTurnRun(value),
+		countTurnRunEvents: (runId) => input.turns.countTurnRunEvents(runId),
+	};
+	const images: ImagesUowPort = {
+		getImageWorkflow: (id) => input.images.getImageWorkflow(id),
+		countNodeImages: (nodeId) => input.images.countNodeImages(nodeId),
+		listNodeImageNodeIds: (storyId) =>
+			input.images.listNodeImageNodeIds(storyId),
+		insertNodeImage: (value) => input.images.insertNodeImage(value),
+	};
+	const preferences: PreferencesUowPort = {
+		recordPreference: (value) => input.preferences.recordPreference(value),
+	};
+	return Object.freeze({
+		nodes: input.nodes,
+		ledgerDiffs: input.ledgerDiffs,
+		playerEdits: input.playerEdits,
+		stories: Object.freeze(stories),
+		entities: Object.freeze(entities),
+		ledger: Object.freeze(ledger),
+		scenes: Object.freeze(scenes),
+		directorLines: Object.freeze(directorLines),
+		memory: Object.freeze(memory),
+		turns: Object.freeze(turns),
+		images: Object.freeze(images),
+		preferences: Object.freeze(preferences),
+	});
 }
 
 /**

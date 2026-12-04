@@ -1,5 +1,5 @@
 // StoryStore 的领域仓储：实体、实体候选与角色外观（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
 import {
 	type Entity,
@@ -7,18 +7,18 @@ import {
 	type NewEntityInput,
 	isEntityKind,
 	normalizeEntityName,
-} from "../../entity.js";
+} from "../../domain/entity.js";
 import {
 	type CharacterVisualProfileRecord,
 	type SaveCharacterVisualProfilesInput,
 	assertCharacterVisualProfile,
 	assertUniqueVisualProfiles,
 	isVisualProfileSource,
-} from "../../images/types.js";
+} from "../../domain/image-profiles.js";
 import type {
 	EntityCandidate,
 	NewEntityCandidateInput,
-} from "../../ledger/settlement.js";
+} from "../../domain/ledger-records.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
@@ -150,7 +150,7 @@ export class EntitiesRepo extends StoreRepo {
 		if (normalizedName.length === 0) {
 			throw new Error(`实体名称去掉标点与空白后为空：${input.name}`);
 		}
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (input.id !== undefined) {
@@ -273,7 +273,7 @@ export class EntitiesRepo extends StoreRepo {
 		}
 		if (options.storyId !== undefined) {
 			assertNonEmptyString(options.storyId, "故事 id");
-			if (!this.store.getStory(options.storyId)) {
+			if (!this.storyExists(options.storyId)) {
 				throw new Error(`故事不存在：${options.storyId}`);
 			}
 		}
@@ -342,7 +342,7 @@ export class EntitiesRepo extends StoreRepo {
 	/** 列出故事的视觉档案，按写入顺序。 */
 	listCharacterVisualProfiles(storyId: string): CharacterVisualProfileRecord[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -360,7 +360,7 @@ export class EntitiesRepo extends StoreRepo {
 	): CharacterVisualProfileRecord | null {
 		assertNonEmptyString(storyId, "故事 id");
 		assertNonEmptyString(character, "视觉档案的人物名");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const row = this.db
@@ -379,7 +379,7 @@ export class EntitiesRepo extends StoreRepo {
 		input: SaveCharacterVisualProfilesInput,
 	): CharacterVisualProfileRecord[] {
 		assertNonEmptyString(input.storyId, "视觉档案的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isVisualProfileSource(input.source)) {
@@ -435,13 +435,13 @@ export class EntitiesRepo extends StoreRepo {
 	 */
 	upsertEntityCandidate(input: NewEntityCandidateInput): EntityCandidate {
 		assertNonEmptyString(input.storyId, "实体候选的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isEntityKind(input.kind)) {
 			throw new Error(`实体候选的 kind 不合法：${String(input.kind)}`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -482,7 +482,7 @@ export class EntitiesRepo extends StoreRepo {
 	/** 列出故事里还没有建档的实体名称，按规范化名称与类别排序。 */
 	listEntityCandidates(storyId: string): EntityCandidate[] {
 		assertNonEmptyString(storyId, "实体候选的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { ContextItemSource } from "../context/assembler.js";
+import type { MemoryEventsUowPort } from "../domain/ports.js";
 import {
 	type PlayerEdit,
 	editState,
@@ -127,7 +128,6 @@ export interface MemoryPref {
 interface PathIndex {
 	readonly nodeId: string;
 	readonly floorOf: ReadonlyMap<string, number>;
-	readonly rawOf: ReadonlyMap<string, string>;
 }
 
 function indexPath(store: StoryStore, nodeId: string): PathIndex {
@@ -135,7 +135,6 @@ function indexPath(store: StoryStore, nodeId: string): PathIndex {
 	return {
 		nodeId,
 		floorOf: new Map(path.map((node, index) => [node.id, index + 1] as const)),
-		rawOf: new Map(path.map((node) => [node.id, node.raw] as const)),
 	};
 }
 
@@ -144,8 +143,7 @@ function requireAnchor(
 	storyId: string,
 	nodeId: string | null,
 ) {
-	const anchor = nodeId ?? store.getHead(storyId)?.id ?? null;
-	return anchor;
+	return nodeId ?? store.getHead(storyId)?.id ?? null;
 }
 
 function show(value: unknown): string {
@@ -207,7 +205,7 @@ export const REFLECTION_EVENT_SOURCE = "reflection";
 
 /** 追加一条章末反思；与其他记录一样不可改、不可删。 */
 export function appendReflectionRecord(
-	store: StoryStore,
+	store: Pick<MemoryEventsUowPort, "getEventsForPath" | "insertMemoryEvents">,
 	storyId: string,
 	nodeId: string,
 	text: string,

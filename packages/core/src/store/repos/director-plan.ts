@@ -1,29 +1,29 @@
 // StoryStore 的领域仓储：导演计划、节拍、桥段、事件池与 NPC 议程（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
-import { parseContextCondition } from "../../context/condition.js";
-import type { ContextCondition } from "../../context/template.js";
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import {
-	type DirectorBit,
-	type DirectorBitJudgments,
-	type NewDirectorBitJudgmentsInput,
-	type ReplaceDirectorBitsInput,
-	assertDirectorBitJudgments,
-	parseDirectorBitDefinitions,
-} from "../../director/bits.js";
+	type ContextCondition,
+	parseContextCondition,
+} from "../../domain/context.js";
 import {
 	type DirectorBeatState,
+	type DirectorBit,
+	type DirectorBitJudgments,
 	type DirectorPlan,
 	type DirectorPlanEntries,
 	type DirectorPlanMergeResult,
 	type DirectorPlanMergeSource,
 	type DirectorPlanSource,
 	type NewDirectorBeatStateInput,
+	type NewDirectorBitJudgmentsInput,
+	type ReplaceDirectorBitsInput,
 	type StoredDirectorArc,
 	type StoredDirectorBeat,
 	type StoredDirectorSequence,
+	assertDirectorBitJudgments,
 	isDirectorPlanSource,
+	parseDirectorBitDefinitions,
 	parseDirectorPlan,
-} from "../../director/plan.js";
+} from "../../domain/director-plan.js";
 import type {
 	AdvanceNpcAgendasInput,
 	EventPoolEntry,
@@ -32,11 +32,11 @@ import type {
 	NewNpcAgendaInput,
 	NpcAgenda,
 	NpcAgendaUpsertResult,
-} from "../../director/pool.js";
+} from "../../domain/director.js";
 import {
 	type MemoryEvent,
 	NPC_AGENDA_EVENT_SOURCE,
-} from "../../memory/event.js";
+} from "../../domain/memory.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
@@ -278,7 +278,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 读出故事的全部计划行，按各自 `ordinal` 排序；嵌套结构由调用方还原。 */
 	listDirectorPlanEntries(storyId: string): DirectorPlanEntries {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const arcRows = this.db
@@ -310,7 +310,7 @@ export class DirectorPlanRepo extends StoreRepo {
 		source: DirectorPlanSource = "player",
 	): void {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		if (!isDirectorPlanSource(source)) {
@@ -394,7 +394,7 @@ export class DirectorPlanRepo extends StoreRepo {
 		source: DirectorPlanMergeSource,
 	): DirectorPlanMergeResult {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		if (source !== "model" && source !== "import") {
@@ -588,7 +588,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 读取某个楼层的拍状态；没有写过时返回 null。 */
 	getDirectorBeatState(nodeId: string): DirectorBeatState | null {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
@@ -609,10 +609,10 @@ export class DirectorPlanRepo extends StoreRepo {
 		}
 		assertNonEmptyString(input.nodeId, "拍状态的 nodeId");
 		assertNonEmptyString(input.storyId, "拍状态的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -666,7 +666,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 按从给定楼层到根的路径顺序返回拍状态，最近一条在前。 */
 	listDirectorBeatStatesAlongPath(nodeId: string): DirectorBeatState[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -693,7 +693,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	 */
 	replaceDirectorBits(input: ReplaceDirectorBitsInput): number {
 		assertNonEmptyString(input.storyId, "剧情小品的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		const bits = parseDirectorBitDefinitions(
@@ -729,7 +729,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 读出故事的全部剧情小品，按导入顺序；保存时已经过完整校验。 */
 	listDirectorBits(storyId: string): DirectorBit[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -760,7 +760,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	): DirectorBitJudgments {
 		assertNonEmptyString(input.storyId, "条件判断的 storyId");
 		assertNonEmptyString(input.nodeId, "条件判断的 nodeId");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -805,7 +805,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 沿当前路径找最近一层（含自身）的自然语言条件判断；没有时返回 null。 */
 	findDirectorBitJudgments(nodeId: string): DirectorBitJudgments | null {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
@@ -921,7 +921,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 按导入顺序列出故事里的事件池。 */
 	listEventPool(storyId: string): EventPoolEntry[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -1000,7 +1000,7 @@ export class DirectorPlanRepo extends StoreRepo {
 	/** 按首次导入顺序列出故事里的 NPC 议程。 */
 	listNpcAgendas(storyId: string): NpcAgenda[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -1020,11 +1020,11 @@ export class DirectorPlanRepo extends StoreRepo {
 	 */
 	advanceNpcAgendas(input: AdvanceNpcAgendasInput): MemoryEvent[] {
 		assertNonEmptyString(input.storyId, "故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		assertNonEmptyString(input.nodeId, "楼层节点 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -1071,7 +1071,7 @@ export class DirectorPlanRepo extends StoreRepo {
 			if (row === undefined) {
 				throw new Error(`${label} 找不到 NPC 议程：${advance.entityId}`);
 			}
-			const entity = this.store.getEntity(advance.entityId);
+			const entity = this.deps.cross.getEntity(advance.entityId);
 			if (entity === null) {
 				throw new Error(`${label} 对应的实体不存在：${advance.entityId}`);
 			}
@@ -1108,7 +1108,7 @@ export class DirectorPlanRepo extends StoreRepo {
 					throw new Error(`NPC 议程更新失败：${item.entityId}`);
 				}
 			}
-			created = this.store.insertMemoryEvents(
+			created = this.deps.cross.insertMemoryEvents(
 				prepared.map((item, index) => ({
 					storyId: input.storyId,
 					sourceNodeId: input.nodeId,
@@ -1133,7 +1133,7 @@ export class DirectorPlanRepo extends StoreRepo {
 			throw new Error(`${label} 必须是对象`);
 		}
 		assertNonEmptyString(input.storyId, `${label} 的 storyId`);
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		assertNonEmptyString(input.sourceId, `${label} 的 sourceId`);
@@ -1193,11 +1193,11 @@ export class DirectorPlanRepo extends StoreRepo {
 			throw new Error(`${label} 必须是对象`);
 		}
 		assertNonEmptyString(input.storyId, `${label} 的 storyId`);
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		assertNonEmptyString(input.entityId, `${label} 的 entityId`);
-		const entity = this.store.getEntity(input.entityId);
+		const entity = this.deps.cross.getEntity(input.entityId);
 		if (!entity) {
 			throw new Error(`${label} 指向的实体不存在：${input.entityId}`);
 		}

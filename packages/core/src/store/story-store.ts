@@ -12,7 +12,7 @@ import {
 	type ChunkStrategy,
 	DEFAULT_CHUNK_STRATEGY,
 	isChunkStrategy,
-} from "../retrieval/chunk-text.js";
+} from "../domain/retrieval.js";
 import { ensurePreMigrationSnapshot } from "./migration-snapshot.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
@@ -44,7 +44,11 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
-import { SqliteUnitOfWork } from "./uow.js";
+import {
+	SqliteUnitOfWork,
+	buildStoreRepoDeps,
+	createUnitOfWorkPorts,
+} from "./uow.js";
 
 export type { CreateStoryInput } from "./repos/stories.js";
 export type { AppendNodeInput } from "./repos/nodes.js";
@@ -466,7 +470,6 @@ export class StoryStore {
 	readonly uow: UnitOfWork;
 	readonly #db: Database.Database;
 	readonly #embeddingDimensions: number;
-	readonly #chunkStrategy: ChunkStrategy;
 
 	private constructor(
 		db: Database.Database,
@@ -475,7 +478,6 @@ export class StoryStore {
 	) {
 		this.#db = db;
 		this.#embeddingDimensions = embeddingDimensions;
-		this.#chunkStrategy = chunkStrategy;
 		const nodesPort = new SqliteNodesPort(db, (node) =>
 			this[REPOS].nodes.indexNodeChunks(node),
 		);
@@ -485,13 +487,14 @@ export class StoryStore {
 			nodesPort,
 			playerEditsPort,
 		);
-		this.ports = Object.freeze({
+		const repoDeps = buildStoreRepoDeps({
 			nodes: nodesPort,
-			ledgerDiffs: ledgerDiffsPort,
 			playerEdits: playerEditsPort,
+			embeddingDimensions,
+			chunkStrategy,
+			getRepos: () => this[REPOS],
 		});
-		this.uow = new SqliteUnitOfWork(db, this.ports);
-		const args = [db, this, embeddingDimensions, chunkStrategy] as const;
+		const args = [db, repoDeps] as const;
 		this[REPOS] = {
 			stories: new StoriesRepo(...args),
 			canon: new CanonRepo(...args),
@@ -514,6 +517,15 @@ export class StoryStore {
 			background: new BackgroundRepo(...args),
 			sandbox: new SandboxRepo(...args),
 		};
+		this.ports = createUnitOfWorkPorts({
+			...this[REPOS],
+			nodes: nodesPort,
+			ledgerDiffs: ledgerDiffsPort,
+			playerEdits: playerEditsPort,
+			directorLines: this[REPOS]["director-lines"],
+			preferences: this[REPOS].nodes,
+		});
+		this.uow = new SqliteUnitOfWork(db, this.ports);
 	}
 
 	static open(path: string, options: StoryStoreOpenOptions = {}): StoryStore {
@@ -546,19 +558,6 @@ export class StoryStore {
 
 	getSchemaVersion(): number {
 		return this.#db.pragma("user_version", { simple: true }) as number;
-	}
-
-	/** @deprecated 请改用同步单事务端口 `store.uow.run(fn)`（§1.2），禁止新增异步事务调用。 */
-	async runInTransaction<T>(fn: () => T | Promise<T>): Promise<T> {
-		this.#db.exec("BEGIN IMMEDIATE");
-		try {
-			const result = await fn();
-			this.#db.exec("COMMIT");
-			return result;
-		} catch (error) {
-			if (this.#db.inTransaction) this.#db.exec("ROLLBACK");
-			throw error;
-		}
 	}
 
 	/**

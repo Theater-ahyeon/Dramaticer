@@ -49,10 +49,10 @@ export async function undoDirectorArrangement(
 	if (node.storyId !== storyId) {
 		throw new Error(`楼层节点 ${nodeId} 属于另一个故事 ${node.storyId}`);
 	}
-	return store.runInTransaction(() => {
-		store.muteDirectorLine(storyId, lineId, nodeId);
+	return store.uow.run(({ directorLines, ledgerDiffs }) => {
+		directorLines.muteDirectorLine(storyId, lineId, nodeId);
 		const preferenceAdded = applyRerollReasonWill({
-			store,
+			store: ledgerDiffs,
 			storyId,
 			nodeId,
 			sourceNodeId: node.role === "user" ? node.id : (node.parentId ?? node.id),

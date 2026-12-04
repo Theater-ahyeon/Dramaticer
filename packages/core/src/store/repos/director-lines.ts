@@ -1,48 +1,43 @@
 // StoryStore 的领域仓储：导演的剧情线、伏笔、章节复盘、候选行动与决策（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
-import {
-	type DirectorCandidateAction,
-	type ReplaceDirectorCandidateActionsOptions,
-	isDirectorCandidateKind,
-} from "../../director/candidates.js";
 import {
 	type DirectorChapterPlanRecord,
 	type DirectorChapterReview,
-	type NewDirectorChapterPlanInput,
-	type NewDirectorChapterReviewInput,
-	assertChapterReviewMatchesLines,
-	assertDirectorChapterReviewPayload,
-} from "../../director/chapter.js";
-import {
 	type DirectorLineRecord,
 	type DirectorLineState,
+	type NewDirectorChapterPlanInput,
+	type NewDirectorChapterReviewInput,
 	type NewDirectorLineRecordInput,
 	applyDirectorLineDiffs,
+	assertChapterReviewMatchesLines,
+	assertDirectorChapterReviewPayload,
 	assertDirectorLine,
 	assertDirectorLineDiffs,
 	assertPromiseBudget,
-} from "../../director/lines.js";
+} from "../../domain/director-lines.js";
 import {
+	type DirectorCandidateAction,
 	type DirectorNoteEntry,
 	type DirectorNoteRecord,
 	type NewDirectorNoteInput,
+	type ReplaceDirectorCandidateActionsOptions,
 	applyDirectorNoteDiffs,
 	assertDirectorNoteDiffs,
-} from "../../director/notes.js";
+	isDirectorCandidateKind,
+} from "../../domain/director-notes.js";
 import type {
 	DirectorDecision,
 	DirectorMechanismRecord,
 	NewDirectorDecisionInput,
-} from "../../director/types.js";
+} from "../../domain/director.js";
 import type { PlayerEdit } from "../../domain/edits.js";
-import { type JsonObject, isJsonObject } from "../../json.js";
 import {
 	type NewPlotNoteInput,
 	type PlotNote,
 	isPlotNoteStatus,
-} from "../../memory/plot-note.js";
-import { readStoryPromiseLimit } from "../../settings/features.js";
+} from "../../domain/memory.js";
+import { type JsonObject, isJsonObject } from "../../json.js";
 import { serializeJsonValue } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString, optionalTrimmedString } from "./shared.js";
@@ -239,7 +234,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	saveDirectorNotes(input: NewDirectorNoteInput): DirectorNoteRecord {
 		assertNonEmptyString(input.nodeId, "导演手记的楼层 id");
 		assertNonEmptyString(input.storyId, "导演手记的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -265,7 +260,7 @@ export class DirectorLinesRepo extends StoreRepo {
 
 	/** 读取一个楼层的手记修改；没有记录时返回 null。 */
 	getDirectorNotes(nodeId: string): DirectorNoteRecord | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -279,7 +274,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	 * `delete` 移除键。其他分支的记录不参与累加。
 	 */
 	readDirectorNoteEntries(nodeId: string): DirectorNoteEntry[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -307,7 +302,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	saveDirectorLines(input: NewDirectorLineRecordInput): DirectorLineRecord {
 		assertNonEmptyString(input.nodeId, "线修改的楼层 id");
 		assertNonEmptyString(input.storyId, "线修改的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -330,7 +325,7 @@ export class DirectorLinesRepo extends StoreRepo {
 		assertPromiseBudget(
 			this.readDirectorLineStates(input.nodeId),
 			diffs,
-			readStoryPromiseLimit(this.store, input.storyId),
+			this.deps.cross.readPromiseLimit(input.storyId),
 		);
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "线修改的创建时间");
@@ -351,8 +346,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	): void {
 		assertNonEmptyString(storyId, "撤回剧情线的故事 id");
 		assertNonEmptyString(lineId, "撤回的剧情线 id");
-		if (!this.store.getStory(storyId))
-			throw new Error(`故事不存在：${storyId}`);
+		if (!this.storyExists(storyId)) throw new Error(`故事不存在：${storyId}`);
 		this.db
 			.prepare(
 				`INSERT OR IGNORE INTO director_muted_lines (story_id, line_id, node_id, created_at)
@@ -393,7 +387,7 @@ export class DirectorLinesRepo extends StoreRepo {
 
 	/** 读取一个楼层的线修改；没有记录时返回 null。 */
 	getDirectorLines(nodeId: string): DirectorLineRecord | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -407,12 +401,12 @@ export class DirectorLinesRepo extends StoreRepo {
 	 * 已经出现的助手楼层数，冷热据此计算。其他分支的记录不参与累加。
 	 */
 	readDirectorLineStates(nodeId: string): DirectorLineState[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const depths = new Map<string, number>();
 		let depth = 0;
-		for (const item of this.store.getPathToNode(nodeId)) {
+		for (const item of this.deps.nodes.getPathToNode(nodeId)) {
 			if (item.role === "assistant") depth += 1;
 			depths.set(item.id, depth);
 		}
@@ -454,7 +448,7 @@ export class DirectorLinesRepo extends StoreRepo {
 		states: DirectorLineState[],
 		depth: number,
 	): DirectorLineState[] {
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) return states;
 		const latest = this.#lineEditsOnPath(nodeId, node.storyId);
 		if (latest.size === 0) return states;
@@ -480,10 +474,12 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 当前路径上每条线最后一条生效的玩家修改；被挡下的后台写入不算。 */
 	#lineEditsOnPath(nodeId: string, storyId: string): Map<string, PlayerEdit> {
 		const latest = new Map<string, PlayerEdit>();
-		const edits = this.store.listPlayerEdits(storyId, { kind: "line" });
+		const edits = this.deps.playerEdits.listPlayerEdits(storyId, {
+			kind: "line",
+		});
 		if (edits.length === 0) return latest;
 		const ids = new Set(
-			this.store.getPathToNode(nodeId).map((item) => item.id),
+			this.deps.nodes.getPathToNode(nodeId).map((item) => item.id),
 		);
 		for (const edit of edits) {
 			if (edit.source === "rejected") continue;
@@ -495,7 +491,7 @@ export class DirectorLinesRepo extends StoreRepo {
 
 	/** 沿节点所在的路径按从旧到新的顺序读出线修改记录；其他分支不参与。 */
 	listDirectorLinesAlongPath(nodeId: string): DirectorLineRecord[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -524,7 +520,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	): DirectorChapterReview {
 		assertNonEmptyString(input.nodeId, "章末清点的楼层 id");
 		assertNonEmptyString(input.storyId, "章末清点的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -603,7 +599,7 @@ export class DirectorLinesRepo extends StoreRepo {
 
 	/** 读取一个楼层的章末清点；没有记录时返回 null。 */
 	getDirectorChapterReview(nodeId: string): DirectorChapterReview | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -614,7 +610,7 @@ export class DirectorLinesRepo extends StoreRepo {
 
 	/** 沿节点所在的路径按从旧到新的顺序读出章末清点；其他分支不参与。 */
 	listDirectorChapterReviewsAlongPath(nodeId: string): DirectorChapterReview[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -676,7 +672,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 按创建顺序返回故事里尚未兑现的剧情笔记。 */
 	getOpenPlotNotes(storyId: string): PlotNote[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -714,7 +710,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 统计某个楼层新建的剧情笔记数；已兑现的笔记同样计入。 */
 	countPlotNotesForNode(nodeId: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -734,7 +730,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	): DirectorCandidateAction[] {
 		assertNonEmptyString(input.storyId, "候选行动的故事 id");
 		assertNonEmptyString(input.nodeId, "候选行动的楼层 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (node === null) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -783,7 +779,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 按 `ordinal` 读出某个楼层的候选行动；没有时返回空数组。 */
 	listDirectorCandidateActions(nodeId: string): DirectorCandidateAction[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -832,7 +828,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 读取某个楼层的导演决策；没有评估过时返回 null。 */
 	getDirectorDecision(nodeId: string): DirectorDecision | null {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		const node = this.store.getNode(nodeId);
+		const node = this.deps.nodes.getNode(nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
@@ -849,7 +845,7 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 按根到给定楼层的路径顺序返回决策记录，其他分支的记录不参与。 */
 	getDirectorDecisionsAlongPath(nodeId: string): DirectorDecision[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -879,11 +875,11 @@ export class DirectorLinesRepo extends StoreRepo {
 			throw new Error(`${label} 必须是对象`);
 		}
 		assertNonEmptyString(input.storyId, `${label} 的 storyId`);
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		assertNonEmptyString(input.sourceNodeId, `${label} 的 sourceNodeId`);
-		const node = this.store.getNode(input.sourceNodeId);
+		const node = this.deps.nodes.getNode(input.sourceNodeId);
 		if (!node) {
 			throw new Error(`${label} 指向的楼层节点不存在：${input.sourceNodeId}`);
 		}
@@ -920,10 +916,10 @@ export class DirectorLinesRepo extends StoreRepo {
 		}
 		assertNonEmptyString(input.nodeId, "导演决策的 nodeId");
 		assertNonEmptyString(input.storyId, "导演决策的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}

@@ -21,14 +21,14 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/core/src/domain/` 完成 L0 纯契约下沉，L0 根文件（`trace.ts`/`entity.ts`）与 L1（`run-log.ts`/`sandbox/`/`store/`）无向上层序违例
-- [ ] `StoreRepo` 解除对 `StoryStore` 的直接依赖，`storeReverse` 由 `14` 清零至 `0`（`G2 = 0`）
-- [ ] `UnitOfWorkPorts` 覆盖全跨域写端口，全部 12 处生产 `runInTransaction` 调用方及 3 处测试迁移至 `uow.run(...)`
-- [ ] `@deprecated StoryStore.runInTransaction` 彻底删除（`rg "runInTransaction" packages/` 为空），G5 同步防 `async` 与中途抛错整体回滚测试通过
-- [ ] 全程遵守 R6，未顺手移动/重命名未破环文件；`core/src` 零 ST 概念（I1/I15）
-- [ ] `pnpm check` 全绿（含 `node scripts/check-invariants.mjs`）
+- [x] `packages/core/src/domain/` 完成 L0 纯契约下沉，L0 根文件（`trace.ts`/`entity.ts`）与 L1（`run-log.ts`/`sandbox/`/`store/`）无向上层序违例
+- [x] `StoreRepo` 解除对 `StoryStore` 的直接依赖，`storeReverse` 由 `14` 清零至 `0`（`G2 = 0`）
+- [x] `UnitOfWorkPorts` 覆盖全跨域写端口，全部 12 处生产 `runInTransaction` 调用方及 3 处测试迁移至 `uow.run(...)`
+- [x] `@deprecated StoryStore.runInTransaction` 彻底删除（`rg "runInTransaction" packages/` 为空），G5 同步防 `async` 与中途抛错整体回滚测试通过
+- [x] 全程遵守 R6，未顺手移动/重命名未破环文件；`core/src` 零 ST 概念（I1/I15）
+- [x] `pnpm check` 全绿（含 `node scripts/check-invariants.mjs`）
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -39,3 +39,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§1.2、§3(G2/G5)、§4(`P1-a` ①)
 
 ## Comments
+完成：2026-12-04 完成 L0 纯契约全量下沉（domain/ 42 个内聚新文件）、StoreRepo 与 17 仓储解耦（G2 storeReverse 14->0，G1 顺降 170->71 sub / 275->17 file / 56->21 order）、UnitOfWorkPorts 扩充与 12 处生产+3 处测试迁移及删除 runInTransaction（G5）、修补 ComfyUI 保留键与原型链校验，pnpm check/typecheck/lint/321 单测/Web 体积预算全绿。

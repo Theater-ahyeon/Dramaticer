@@ -1,3 +1,4 @@
+import type { LedgerDiffsPort } from "../domain/ports.js";
 import {
 	REROLL_REASONS,
 	type RerollReason,
@@ -7,7 +8,6 @@ import { isJsonObject } from "../json.js";
 import { readLedger } from "../ledger/read.js";
 import { validateLedgerDiff } from "../ledger/schema.js";
 import { userWillStableId } from "../ledger/user-will.js";
-import type { StoryStore } from "../store/story-store.js";
 
 export {
 	REROLL_REASONS,
@@ -70,7 +70,7 @@ export function formatRerollCorrection(reason: RerollReason): string {
 const USER_WILL_NAMESPACE = "userWill";
 
 export interface RerollReasonWillInput {
-	readonly store: StoryStore;
+	readonly store: LedgerDiffsPort;
 	readonly storyId: string;
 	/** 写入这条事实的楼层；与楼层写入同一个事务。 */
 	readonly nodeId: string;

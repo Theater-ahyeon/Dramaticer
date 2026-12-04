@@ -14,7 +14,7 @@ import type {
 	PlayerEditsPort,
 } from "../../domain/ports.js";
 import type { JsonValue } from "../../json.js";
-import { assertNonEmptyString } from "../repos/shared.js";
+import { assertNonEmptyString, storyExists } from "../repos/shared.js";
 import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 
 interface PlayerEditRow {
@@ -29,13 +29,6 @@ interface PlayerEditRow {
 	readonly source: string;
 	readonly note: string | null;
 	readonly created_at: string;
-}
-
-function storyExists(db: Database.Database, storyId: string): boolean {
-	const row = db
-		.prepare("SELECT 1 AS present FROM stories WHERE id = ?")
-		.get(storyId) as { readonly present: number } | undefined;
-	return row !== undefined;
 }
 
 function rowToPlayerEdit(row: PlayerEditRow): PlayerEdit {

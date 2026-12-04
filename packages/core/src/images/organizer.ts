@@ -33,367 +33,54 @@ import type {
 	ImageTrigger,
 } from "./types.js";
 
-export const IMAGE_ORGANIZER_JOB_KIND = "image_organize";
+import {
+	type ExpandedOrganizerCharacter,
+	type ExpandedOrganizerImage,
+	IMAGE_ORGANIZER_ANGLES,
+	IMAGE_ORGANIZER_BODIES,
+	IMAGE_ORGANIZER_EXPOSURES,
+	IMAGE_ORGANIZER_JOB_KIND,
+	type ImageOrganizerAngle,
+	type ImageOrganizerBody,
+	type ImageOrganizerCenter,
+	type ImageOrganizerCharacter,
+	type ImageOrganizerExposure,
+	type ImageOrganizerImage,
+	type ImageOrganizerResult,
+	MAX_ORGANIZER_ACTION_CHARS,
+	MAX_ORGANIZER_CHARACTERS,
+	MAX_ORGANIZER_COMPOSITION_CHARS,
+	MAX_ORGANIZER_NEGATIVE_CHARS,
+	MAX_ORGANIZER_SCENE_CHARS,
+	MAX_ORGANIZER_TITLE_CHARS,
+	assertImageOrganizerResult,
+	assertOrganizerImage,
+} from "../domain/image-organizer.js";
+
+export {
+	assertImageOrganizerResult,
+	type ExpandedOrganizerCharacter,
+	type ExpandedOrganizerImage,
+	IMAGE_ORGANIZER_ANGLES,
+	IMAGE_ORGANIZER_BODIES,
+	IMAGE_ORGANIZER_EXPOSURES,
+	IMAGE_ORGANIZER_JOB_KIND,
+	type ImageOrganizerAngle,
+	type ImageOrganizerBody,
+	type ImageOrganizerCenter,
+	type ImageOrganizerCharacter,
+	type ImageOrganizerExposure,
+	type ImageOrganizerImage,
+	type ImageOrganizerResult,
+	MAX_ORGANIZER_ACTION_CHARS,
+	MAX_ORGANIZER_CHARACTERS,
+	MAX_ORGANIZER_COMPOSITION_CHARS,
+	MAX_ORGANIZER_NEGATIVE_CHARS,
+	MAX_ORGANIZER_SCENE_CHARS,
+	MAX_ORGANIZER_TITLE_CHARS,
+};
 
 const ORGANIZE_REQUEST_KEY = "images.organizeRequests";
-
-export const MAX_ORGANIZER_TITLE_CHARS = 60;
-export const MAX_ORGANIZER_SCENE_CHARS = 500;
-export const MAX_ORGANIZER_COMPOSITION_CHARS = 300;
-export const MAX_ORGANIZER_ACTION_CHARS = 200;
-export const MAX_ORGANIZER_NEGATIVE_CHARS = 500;
-export const MAX_ORGANIZER_CHARACTERS = 4;
-
-export const IMAGE_ORGANIZER_ANGLES = ["front", "back"] as const;
-export type ImageOrganizerAngle = (typeof IMAGE_ORGANIZER_ANGLES)[number];
-
-export const IMAGE_ORGANIZER_BODIES = ["face", "upper", "full"] as const;
-export type ImageOrganizerBody = (typeof IMAGE_ORGANIZER_BODIES)[number];
-
-export const IMAGE_ORGANIZER_EXPOSURES = ["clothed", "bare", "hidden"] as const;
-export type ImageOrganizerExposure = (typeof IMAGE_ORGANIZER_EXPOSURES)[number];
-
-export interface ImageOrganizerCenter {
-	readonly x: number;
-	readonly y: number;
-}
-
-export interface ImageOrganizerCharacter {
-	readonly name: string;
-	readonly angle: ImageOrganizerAngle;
-	readonly body: ImageOrganizerBody;
-	readonly exposure: ImageOrganizerExposure;
-	readonly outfitName: string | null;
-	readonly action: string | null;
-	readonly negative: string | null;
-	readonly center: ImageOrganizerCenter | null;
-}
-
-export interface ImageOrganizerImage {
-	readonly insertAfterParagraph: number;
-	readonly title: string;
-	readonly scene: string;
-	readonly composition: string;
-	readonly characters: readonly ImageOrganizerCharacter[];
-	readonly negativePrompt: string | null;
-}
-
-export interface ExpandedOrganizerCharacter {
-	readonly name: string;
-	readonly prompt: string;
-	readonly negative: string;
-	readonly center: ImageOrganizerCenter | null;
-	readonly outfitId: string | null;
-}
-
-export interface ExpandedOrganizerImage {
-	readonly insertAfterParagraph: number;
-	readonly title: string;
-	readonly prompt: string;
-	readonly negativePrompt: string;
-	readonly characters: readonly ExpandedOrganizerCharacter[];
-}
-
-/** 存进 `node_images.organizer_result` 的完整结果；重试与重绘都复用它。 */
-export interface ImageOrganizerResult {
-	readonly images: readonly ImageOrganizerImage[];
-	readonly expanded: readonly ExpandedOrganizerImage[];
-}
-
-function requireText(value: unknown, label: string, maxChars: number): string {
-	if (typeof value !== "string" || value.trim().length === 0) {
-		throw new Error(`${label} 必须是非空字符串`);
-	}
-	const text = value.trim();
-	if (text.length > maxChars) {
-		throw new Error(
-			`${label} 最多 ${maxChars} 个字符，实际为 ${text.length} 个`,
-		);
-	}
-	return text;
-}
-
-function optionalText(
-	value: unknown,
-	label: string,
-	maxChars: number,
-): string | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "string") {
-		throw new Error(`${label} 必须是字符串或 null`);
-	}
-	const text = value.trim();
-	if (text.length === 0) return null;
-	if (text.length > maxChars) {
-		throw new Error(
-			`${label} 最多 ${maxChars} 个字符，实际为 ${text.length} 个`,
-		);
-	}
-	return text;
-}
-
-function requireEnum<T extends string>(
-	value: unknown,
-	allowed: readonly T[],
-	label: string,
-): T {
-	if (
-		typeof value !== "string" ||
-		!(allowed as readonly string[]).includes(value)
-	) {
-		throw new Error(`${label} 只能是 ${allowed.join("、")}`);
-	}
-	return value as T;
-}
-
-function assertCenter(
-	value: unknown,
-	label: string,
-): ImageOrganizerCenter | null {
-	if (value === undefined || value === null) return null;
-	if (typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${label} 必须是 {x, y} 对象或 null`);
-	}
-	const record = value as Record<string, unknown>;
-	rejectUnknownKeys(record, ["x", "y"], label);
-	const x = record.x;
-	const y = record.y;
-	if (
-		typeof x !== "number" ||
-		!Number.isFinite(x) ||
-		x < 0 ||
-		x > 1 ||
-		typeof y !== "number" ||
-		!Number.isFinite(y) ||
-		y < 0 ||
-		y > 1
-	) {
-		throw new Error(`${label}.x 与 y 必须是 0 到 1 之间的数字`);
-	}
-	return { x, y };
-}
-
-function assertOrganizerCharacter(
-	value: unknown,
-	label: string,
-): ImageOrganizerCharacter {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(
-		record,
-		[
-			"name",
-			"angle",
-			"body",
-			"exposure",
-			"outfitName",
-			"action",
-			"negative",
-			"center",
-		],
-		label,
-	);
-	return {
-		name: requireText(record.name, `${label}.name`, 80),
-		angle: requireEnum(record.angle, IMAGE_ORGANIZER_ANGLES, `${label}.angle`),
-		body: requireEnum(record.body, IMAGE_ORGANIZER_BODIES, `${label}.body`),
-		exposure: requireEnum(
-			record.exposure,
-			IMAGE_ORGANIZER_EXPOSURES,
-			`${label}.exposure`,
-		),
-		outfitName: optionalText(record.outfitName, `${label}.outfitName`, 120),
-		action: optionalText(
-			record.action,
-			`${label}.action`,
-			MAX_ORGANIZER_ACTION_CHARS,
-		),
-		negative: optionalText(
-			record.negative,
-			`${label}.negative`,
-			MAX_ORGANIZER_NEGATIVE_CHARS,
-		),
-		center: assertCenter(record.center, `${label}.center`),
-	};
-}
-
-function assertOrganizerImage(
-	value: unknown,
-	label: string,
-	paragraphCount: number,
-): ImageOrganizerImage {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(
-		record,
-		[
-			"insertAfterParagraph",
-			"title",
-			"scene",
-			"composition",
-			"characters",
-			"negativePrompt",
-		],
-		label,
-	);
-	const insertAfterParagraph = record.insertAfterParagraph;
-	if (
-		typeof insertAfterParagraph !== "number" ||
-		!Number.isInteger(insertAfterParagraph) ||
-		insertAfterParagraph < 0 ||
-		insertAfterParagraph > paragraphCount
-	) {
-		throw new Error(
-			`${label}.insertAfterParagraph 必须是 0 到 ${paragraphCount} 之间的整数`,
-		);
-	}
-	const composition = record.composition;
-	if (typeof composition !== "string") {
-		throw new Error(`${label}.composition 必须是字符串`);
-	}
-	if (composition.trim().length > MAX_ORGANIZER_COMPOSITION_CHARS) {
-		throw new Error(
-			`${label}.composition 最多 ${MAX_ORGANIZER_COMPOSITION_CHARS} 个字符`,
-		);
-	}
-	if (!Array.isArray(record.characters)) {
-		throw new Error(`${label}.characters 必须是数组`);
-	}
-	if (record.characters.length > MAX_ORGANIZER_CHARACTERS) {
-		throw new Error(`${label}.characters 最多 ${MAX_ORGANIZER_CHARACTERS} 个`);
-	}
-	const characters = record.characters.map((item, index) =>
-		assertOrganizerCharacter(item, `${label}.characters[${index}]`),
-	);
-	const names = new Set<string>();
-	for (const [index, character] of characters.entries()) {
-		const key = normalizeEntityName(character.name);
-		if (names.has(key)) {
-			throw new Error(
-				`${label}.characters[${index}].name 重复：${character.name}`,
-			);
-		}
-		names.add(key);
-	}
-	return {
-		insertAfterParagraph,
-		title: requireText(
-			record.title,
-			`${label}.title`,
-			MAX_ORGANIZER_TITLE_CHARS,
-		),
-		scene: requireText(
-			record.scene,
-			`${label}.scene`,
-			MAX_ORGANIZER_SCENE_CHARS,
-		),
-		composition: composition.trim(),
-		characters,
-		negativePrompt: optionalText(
-			record.negativePrompt,
-			`${label}.negativePrompt`,
-			MAX_ORGANIZER_NEGATIVE_CHARS,
-		),
-	};
-}
-
-function assertExpandedCharacter(
-	value: unknown,
-	label: string,
-): ExpandedOrganizerCharacter {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(
-		record,
-		["name", "prompt", "negative", "center", "outfitId"],
-		label,
-	);
-	const prompt = record.prompt;
-	const negative = record.negative;
-	if (typeof prompt !== "string") {
-		throw new Error(`${label}.prompt 必须是字符串`);
-	}
-	if (typeof negative !== "string") {
-		throw new Error(`${label}.negative 必须是字符串`);
-	}
-	const outfitId = record.outfitId;
-	if (outfitId !== null && typeof outfitId !== "string") {
-		throw new Error(`${label}.outfitId 必须是字符串或 null`);
-	}
-	return {
-		name: requireText(record.name, `${label}.name`, 80),
-		prompt,
-		negative,
-		center: assertCenter(record.center, `${label}.center`),
-		outfitId,
-	};
-}
-
-function assertExpandedImage(
-	value: unknown,
-	label: string,
-): ExpandedOrganizerImage {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(
-		record,
-		["insertAfterParagraph", "title", "prompt", "negativePrompt", "characters"],
-		label,
-	);
-	const insertAfterParagraph = record.insertAfterParagraph;
-	if (
-		typeof insertAfterParagraph !== "number" ||
-		!Number.isInteger(insertAfterParagraph) ||
-		insertAfterParagraph < 0
-	) {
-		throw new Error(`${label}.insertAfterParagraph 必须是非负整数`);
-	}
-	const prompt = record.prompt;
-	const negativePrompt = record.negativePrompt;
-	if (typeof prompt !== "string") {
-		throw new Error(`${label}.prompt 必须是字符串`);
-	}
-	if (typeof negativePrompt !== "string") {
-		throw new Error(`${label}.negativePrompt 必须是字符串`);
-	}
-	if (!Array.isArray(record.characters)) {
-		throw new Error(`${label}.characters 必须是数组`);
-	}
-	return {
-		insertAfterParagraph,
-		title: requireText(
-			record.title,
-			`${label}.title`,
-			MAX_ORGANIZER_TITLE_CHARS,
-		),
-		prompt,
-		negativePrompt,
-		characters: record.characters.map((item, index) =>
-			assertExpandedCharacter(item, `${label}.characters[${index}]`),
-		),
-	};
-}
-
-/** 校验存进数据库或从数据库读出的整理结果；未知字段直接拒绝。 */
-export function assertImageOrganizerResult(
-	value: unknown,
-	label = "画面整理结果",
-): ImageOrganizerResult {
-	const record = assertPlainObject(value, label);
-	rejectUnknownKeys(record, ["images", "expanded"], label);
-	if (!Array.isArray(record.images) || record.images.length === 0) {
-		throw new Error(`${label}.images 至少需要一项`);
-	}
-	if (!Array.isArray(record.expanded)) {
-		throw new Error(`${label}.expanded 必须是数组`);
-	}
-	if (record.images.length !== record.expanded.length) {
-		throw new Error(`${label}.images 与 expanded 的条数必须相同`);
-	}
-	const images = record.images.map((item, index) =>
-		assertOrganizerImage(item, `${label}.images[${index}]`, 100_000),
-	);
-	const expanded = record.expanded.map((item, index) =>
-		assertExpandedImage(item, `${label}.expanded[${index}]`),
-	);
-	return { images, expanded };
-}
 
 /** 解析模型输出；插入段落必须在目标楼层的段落数以内。 */
 export function parseImageOrganizerResponse(

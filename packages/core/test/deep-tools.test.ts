@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	BUILTIN_DEEP_TURN_TOOL_NAMES,
 	DEEP_TURN_TOOLS,
 	type DeepToolDefinition,
 	type LlmCallOptions,
@@ -483,5 +484,12 @@ describe("深回合内的台账写入", () => {
 		);
 		expect(guide?.status).toBe("included");
 		expect(guide?.tokens).toBeGreaterThan(0);
+	});
+
+	it("L0 BUILTIN_DEEP_TURN_TOOL_NAMES 与 DEEP_TURN_TOOLS 注册名保持同步", () => {
+		const registeredNames = DEEP_TURN_TOOLS.tools
+			.map((tool) => tool.name)
+			.sort();
+		expect([...BUILTIN_DEEP_TURN_TOOL_NAMES].sort()).toEqual(registeredNames);
 	});
 });

@@ -160,8 +160,8 @@ export async function rewriteFloorSegment(
 		value: willValue,
 		source: "player",
 	});
-	return input.store.runInTransaction(() => {
-		const created = input.store.editNode(node.id, raw);
+	return input.store.uow.run(({ nodes, ledgerDiffs }) => {
+		const created = nodes.editNode(node.id, raw);
 		const diffs: NewStateDiff[] = [
 			{
 				storyId: input.storyId,
@@ -173,7 +173,7 @@ export async function rewriteFloorSegment(
 				reason: "就地纠正",
 			},
 		];
-		input.store.appendStateDiffs(diffs);
+		ledgerDiffs.appendStateDiffs(diffs);
 		return {
 			node: created,
 			beforeNodeId: node.id,

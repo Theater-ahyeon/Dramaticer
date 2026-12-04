@@ -4,6 +4,20 @@ import {
 	requireJobNodeId,
 } from "../background/types.js";
 import {
+	GAP_PASS_DROPPED_SEGMENTS,
+	GAP_PASS_JOB_KIND,
+	GAP_PASS_SEGMENTS,
+	type GapPassDroppedEntry,
+	type GapPassDroppedSegment,
+	type GapPassRun,
+	type GapPassSegment,
+	type GapPassSegmentRejection,
+	type NewGapPassRun,
+	assertGapPassDroppedEntries,
+	assertGapPassRejections,
+	isGapPassSegment,
+} from "../domain/scene-log.js";
+import {
 	type JsonObject,
 	assertPlainObject,
 	rejectUnknownKeys,
@@ -44,119 +58,20 @@ import {
 	readExistingWills,
 } from "./user-will.js";
 
-export const GAP_PASS_JOB_KIND = "gap_pass";
-
-/** 合并调用输出里的段落名；每个段落各自校验、各自写入。 */
-export const GAP_PASS_SEGMENTS = [
-	"settlement",
-	"scene",
-	"userWill",
-	"revision",
-	"events",
-] as const;
-export type GapPassSegment = (typeof GAP_PASS_SEGMENTS)[number];
-
-export function isGapPassSegment(value: unknown): value is GapPassSegment {
-	return (
-		typeof value === "string" &&
-		(GAP_PASS_SEGMENTS as readonly string[]).includes(value)
-	);
-}
-
-/** 一次合并调用里被拒绝的段落与原因；其余段落照常写入。 */
-export interface GapPassSegmentRejection {
-	readonly segment: GapPassSegment;
-	readonly reason: string;
-}
-
-/** 会按楼层逐条判定的段落：窗口外的条目丢弃，不连累同一段的其他条目。 */
-export const GAP_PASS_DROPPED_SEGMENTS = ["settlement", "events"] as const;
-export type GapPassDroppedSegment = (typeof GAP_PASS_DROPPED_SEGMENTS)[number];
-
-/** 合并调用里逐条丢弃的窗口外条目；只丢弃这一条，不整段拒绝。 */
-export interface GapPassDroppedEntry {
-	readonly segment: GapPassDroppedSegment;
-	readonly nodeId: string;
-	readonly reason: string;
-}
-
-/** 一个楼层的合并调用执行记录；同一楼层重复执行覆盖同一行。 */
-export interface GapPassRun {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly rejectedSegments: readonly GapPassSegmentRejection[];
-	readonly droppedEntries: readonly GapPassDroppedEntry[];
-	readonly createdAt: string;
-}
-
-export interface NewGapPassRun {
-	readonly nodeId: string;
-	readonly storyId: string;
-	readonly rejectedSegments: readonly GapPassSegmentRejection[];
-	readonly droppedEntries?: readonly GapPassDroppedEntry[];
-	readonly createdAt?: string;
-}
-
-/** 校验一组段落拒绝记录并返回去掉首尾空白的副本。 */
-export function assertGapPassRejections(
-	value: unknown,
-	label: string,
-): readonly GapPassSegmentRejection[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) => {
-		const entryLabel = `${label}[${index}]`;
-		const record = assertPlainObject(item, entryLabel);
-		rejectUnknownKeys(record, ["segment", "reason"], entryLabel);
-		if (!isGapPassSegment(record.segment)) {
-			throw new Error(
-				`${entryLabel}.segment 只能是 ${GAP_PASS_SEGMENTS.join("、")}`,
-			);
-		}
-		const reason = record.reason;
-		if (typeof reason !== "string" || reason.trim().length === 0) {
-			throw new Error(`${entryLabel}.reason 必须是非空字符串`);
-		}
-		return { segment: record.segment, reason: reason.trim() };
-	});
-}
-
-/** 校验一组丢弃记录并返回去掉首尾空白的副本。 */
-export function assertGapPassDroppedEntries(
-	value: unknown,
-	label: string,
-): readonly GapPassDroppedEntry[] {
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	return value.map((item, index) => {
-		const entryLabel = `${label}[${index}]`;
-		const record = assertPlainObject(item, entryLabel);
-		rejectUnknownKeys(record, ["segment", "nodeId", "reason"], entryLabel);
-		if (
-			typeof record.segment !== "string" ||
-			!(GAP_PASS_DROPPED_SEGMENTS as readonly string[]).includes(record.segment)
-		) {
-			throw new Error(
-				`${entryLabel}.segment 只能是 ${GAP_PASS_DROPPED_SEGMENTS.join("、")}`,
-			);
-		}
-		const nodeId = record.nodeId;
-		if (typeof nodeId !== "string" || nodeId.trim().length === 0) {
-			throw new Error(`${entryLabel}.nodeId 必须是非空字符串`);
-		}
-		const reason = record.reason;
-		if (typeof reason !== "string" || reason.trim().length === 0) {
-			throw new Error(`${entryLabel}.reason 必须是非空字符串`);
-		}
-		return {
-			segment: record.segment as GapPassDroppedSegment,
-			nodeId: nodeId.trim(),
-			reason: reason.trim(),
-		};
-	});
-}
+export {
+	assertGapPassDroppedEntries,
+	assertGapPassRejections,
+	GAP_PASS_DROPPED_SEGMENTS,
+	GAP_PASS_JOB_KIND,
+	GAP_PASS_SEGMENTS,
+	type GapPassDroppedEntry,
+	type GapPassDroppedSegment,
+	type GapPassRun,
+	type GapPassSegment,
+	type GapPassSegmentRejection,
+	isGapPassSegment,
+	type NewGapPassRun,
+};
 
 export interface GapPassHandlerOptions extends PrepareSettlementOptions {
 	/** 现场分析读取的最近楼层数；默认 6。 */

@@ -1,58 +1,54 @@
 // StoryStore 的领域仓储：现场分析、百科修订、场记、场次归档与控制、摘要与章节压缩（refactor/05）。
-// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经 this.store。
+// 公开方法由 StoryStore 原样委托过来，签名不变；跨领域调用经窄依赖注入。
 import { randomUUID } from "node:crypto";
+import { assertLedgerRepairs } from "../../domain/ledger-records.js";
 import { LEDGER_SOURCES, type LedgerSource } from "../../domain/ledger.js";
-import { isJsonObject } from "../../json.js";
-import {
-	type SceneInformed,
-	assertSceneInformedList,
-	assertSceneProfileUpdates,
-} from "../../ledger/character-profile.js";
-import {
-	type GapPassRun,
-	type NewGapPassRun,
-	assertGapPassDroppedEntries,
-	assertGapPassRejections,
-} from "../../ledger/gap-pass.js";
-import {
-	type NewSceneArchive,
-	type SceneArchive,
-	assertNewSceneArchive,
-	assertSceneStateChanges,
-} from "../../ledger/scene-archive.js";
-import {
-	type NewSceneControl,
-	type SceneControl,
-	type SceneControlKind,
-	assertSceneControlKind,
-	assertSceneControlPayload,
-} from "../../ledger/scene-control.js";
-import {
-	type NewSceneLog,
-	type SceneLog,
-	assertNewSceneLog,
-	assertSceneCard,
-	assertSceneLogConditions,
-	assertSceneLogQuotes,
-	assertSceneLogStates,
-} from "../../ledger/scene-log.js";
-import { isSceneBoundary } from "../../ledger/scenes.js";
-import { assertLedgerRepairs } from "../../ledger/settlement.js";
 import {
 	type ChapterCompression,
 	type NewChapterCompressionInput,
+	type NewSceneAnalysis,
+	type NewSummaryInput,
+	type SceneAnalysis,
+	type Summary,
 	assertCompressionSections,
 	formatCompressionSections,
 	isCompressionLevel,
-} from "../../memory/compression.js";
-import type { NewSceneAnalysis, SceneAnalysis } from "../../memory/scene.js";
-import {
-	type NewSummaryInput,
-	type Summary,
 	isSummaryLevel,
-} from "../../memory/summary.js";
+} from "../../domain/memory.js";
+import {
+	type GapPassRun,
+	type NewGapPassRun,
+	type NewSceneControl,
+	type NewSceneLog,
+	type SceneControl,
+	type SceneControlKind,
+	type SceneLog,
+	assertGapPassDroppedEntries,
+	assertGapPassRejections,
+	assertNewSceneLog,
+	assertSceneCard,
+	assertSceneControlKind,
+	assertSceneControlPayload,
+	assertSceneLogConditions,
+	assertSceneLogQuotes,
+	assertSceneLogStates,
+} from "../../domain/scene-log.js";
+import {
+	type NewSceneArchive,
+	type SceneArchive,
+	type SceneInformed,
+	assertNewSceneArchive,
+	assertSceneInformedList,
+	assertSceneProfileUpdates,
+	assertSceneStateChanges,
+	isSceneBoundary,
+} from "../../domain/scene-records.js";
+import type {
+	NewWikiRevision,
+	WikiRevision,
+} from "../../domain/world-model.js";
+import { isJsonObject } from "../../json.js";
 import { createTokenEstimator } from "../../tokens.js";
-import type { NewWikiRevision, WikiRevision } from "../../world-model/types.js";
 import { StoreRepo } from "./base.js";
 import {
 	assertNonEmptyString,
@@ -381,7 +377,7 @@ export class ScenesRepo extends StoreRepo {
 	saveSceneAnalysis(input: NewSceneAnalysis): SceneAnalysis {
 		assertNonEmptyString(input.nodeId, "现场分析的楼层 id");
 		assertNonEmptyString(input.storyId, "现场分析的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -425,7 +421,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 读取一个楼层的现场分析；没有时返回 null。 */
 	getSceneAnalysis(nodeId: string): SceneAnalysis | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -436,7 +432,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 沿节点所在的路径取最近一层的现场分析；没有时返回 null。 */
 	getLatestSceneAnalysisOnPath(nodeId: string): SceneAnalysis | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -509,7 +505,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 按当前路径取实体档案修订，根在前；越早的版本排在前面。 */
 	listWikiRevisionsAlongPath(nodeId: string): WikiRevision[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -612,7 +608,7 @@ export class ScenesRepo extends StoreRepo {
 	saveGapPassRun(input: NewGapPassRun): GapPassRun {
 		assertNonEmptyString(input.nodeId, "合并调用记录的楼层 id");
 		assertNonEmptyString(input.storyId, "合并调用记录的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -658,7 +654,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 读取一个楼层的合并调用执行记录；没有时返回 null。 */
 	getGapPassRun(nodeId: string): GapPassRun | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -670,7 +666,7 @@ export class ScenesRepo extends StoreRepo {
 	/** 写入一个楼层的场记记录；同一楼层重复执行覆盖同一行。 */
 	saveSceneLog(input: NewSceneLog): SceneLog {
 		const normalised = assertNewSceneLog(input);
-		const node = this.store.getNode(normalised.nodeId);
+		const node = this.deps.nodes.getNode(normalised.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${normalised.nodeId}`);
 		}
@@ -723,7 +719,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 读取一个楼层的场记记录；没有时返回 null。 */
 	getSceneLog(nodeId: string): SceneLog | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -734,7 +730,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 沿节点所在的路径取最近一层的场记记录；没有时返回 null。 */
 	getLatestSceneLogOnPath(nodeId: string): SceneLog | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -758,7 +754,7 @@ export class ScenesRepo extends StoreRepo {
 	/** 写入一场的归档；同一场次（结束楼层）重复执行覆盖同一行。 */
 	saveSceneArchive(input: NewSceneArchive): SceneArchive {
 		const normalised = assertNewSceneArchive(input);
-		const end = this.store.getNode(normalised.endNodeId);
+		const end = this.deps.nodes.getNode(normalised.endNodeId);
 		if (!end) {
 			throw new Error(`楼层节点不存在：${normalised.endNodeId}`);
 		}
@@ -770,7 +766,7 @@ export class ScenesRepo extends StoreRepo {
 		if (end.role !== "assistant") {
 			throw new Error(`场次归档只能挂在助手楼层上：${normalised.endNodeId}`);
 		}
-		const start = this.store.getNode(normalised.startNodeId);
+		const start = this.deps.nodes.getNode(normalised.startNodeId);
 		if (!start) {
 			throw new Error(`楼层节点不存在：${normalised.startNodeId}`);
 		}
@@ -784,7 +780,7 @@ export class ScenesRepo extends StoreRepo {
 				`场次归档的起始楼层必须是助手楼层：${normalised.startNodeId}`,
 			);
 		}
-		const path = this.store.getPathToNode(normalised.endNodeId);
+		const path = this.deps.nodes.getPathToNode(normalised.endNodeId);
 		const endPosition = path.findIndex(
 			(node) => node.id === normalised.endNodeId,
 		);
@@ -805,7 +801,7 @@ export class ScenesRepo extends StoreRepo {
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		assertNonEmptyString(createdAt, "场次归档的创建时间");
 		const previousSummary = this.getSceneArchive(normalised.endNodeId)?.summary;
-		const lockedSummary = this.store.ports.playerEdits.getLockedEditValue(
+		const lockedSummary = this.deps.playerEdits.getLockedEditValue(
 			normalised.storyId,
 			"summary",
 			normalised.endNodeId,
@@ -871,7 +867,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 读取一场的归档；没有时返回 null。 */
 	getSceneArchive(endNodeId: string): SceneArchive | null {
-		if (!this.store.getNode(endNodeId)) {
+		if (!this.deps.nodes.getNode(endNodeId)) {
 			throw new Error(`楼层节点不存在：${endNodeId}`);
 		}
 		const row = this.db
@@ -882,7 +878,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 按路径顺序读出已经归档的场次；分支切换后只返回当前分支上的场次。 */
 	listSceneArchivesAlongPath(nodeId: string): SceneArchive[] {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -906,7 +902,7 @@ export class ScenesRepo extends StoreRepo {
 	saveSceneControl(input: NewSceneControl): SceneControl {
 		assertNonEmptyString(input.storyId, "场面控制的故事 id");
 		assertNonEmptyString(input.nodeId, "场面控制的楼层 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -949,7 +945,7 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 读取一个楼层的场面控制；没有时返回 null。 */
 	getSceneControl(nodeId: string, kind: SceneControlKind): SceneControl | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -963,7 +959,7 @@ export class ScenesRepo extends StoreRepo {
 		nodeId: string,
 		kind: SceneControlKind,
 	): ReadonlySet<string> {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const rows = this.db
@@ -1021,12 +1017,12 @@ export class ScenesRepo extends StoreRepo {
 
 	/** 起止节点都在 head 的路径上、且起点在终点之前的摘要才有效。 */
 	isSummaryValid(summary: Summary, headNodeId: string): boolean {
-		const head = this.store.getNode(headNodeId);
+		const head = this.deps.nodes.getNode(headNodeId);
 		if (!head) {
 			throw new Error(`楼层节点不存在：${headNodeId}`);
 		}
 		if (head.storyId !== summary.storyId) return false;
-		const path = this.store.getPathToNode(headNodeId);
+		const path = this.deps.nodes.getPathToNode(headNodeId);
 		const startIndex = path.findIndex(
 			(node) => node.id === summary.startNodeId,
 		);
@@ -1038,7 +1034,7 @@ export class ScenesRepo extends StoreRepo {
 	/** 只返回在当前 head 路径上仍然有效的摘要；先章节后主线，各自从早到晚。 */
 	getValidSummaries(storyId: string, headNodeId: string): Summary[] {
 		assertNonEmptyString(storyId, "故事 id");
-		const head = this.store.getNode(headNodeId);
+		const head = this.deps.nodes.getNode(headNodeId);
 		if (!head) {
 			throw new Error(`楼层节点不存在：${headNodeId}`);
 		}
@@ -1098,12 +1094,12 @@ export class ScenesRepo extends StoreRepo {
 		compression: ChapterCompression,
 		headNodeId: string,
 	): boolean {
-		const head = this.store.getNode(headNodeId);
+		const head = this.deps.nodes.getNode(headNodeId);
 		if (!head) {
 			throw new Error(`楼层节点不存在：${headNodeId}`);
 		}
 		if (head.storyId !== compression.storyId) return false;
-		const path = this.store.getPathToNode(headNodeId);
+		const path = this.deps.nodes.getPathToNode(headNodeId);
 		const startIndex = path.findIndex(
 			(node) => node.id === compression.startNodeId,
 		);
@@ -1120,7 +1116,7 @@ export class ScenesRepo extends StoreRepo {
 		headNodeId: string,
 	): ChapterCompression[] {
 		assertNonEmptyString(storyId, "故事 id");
-		const head = this.store.getNode(headNodeId);
+		const head = this.deps.nodes.getNode(headNodeId);
 		if (!head) {
 			throw new Error(`楼层节点不存在：${headNodeId}`);
 		}
@@ -1153,7 +1149,7 @@ export class ScenesRepo extends StoreRepo {
 			throw new Error("压缩必须是对象");
 		}
 		assertNonEmptyString(input.storyId, "压缩的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isCompressionLevel(input.level)) {
@@ -1161,7 +1157,7 @@ export class ScenesRepo extends StoreRepo {
 		}
 		assertNonEmptyString(input.startNodeId, "压缩的 startNodeId");
 		assertNonEmptyString(input.endNodeId, "压缩的 endNodeId");
-		const start = this.store.getNode(input.startNodeId);
+		const start = this.deps.nodes.getNode(input.startNodeId);
 		if (!start) {
 			throw new Error(`压缩的起点楼层不存在：${input.startNodeId}`);
 		}
@@ -1170,7 +1166,7 @@ export class ScenesRepo extends StoreRepo {
 				`压缩的起点楼层属于另一个故事 ${start.storyId}：${input.startNodeId}`,
 			);
 		}
-		const end = this.store.getNode(input.endNodeId);
+		const end = this.deps.nodes.getNode(input.endNodeId);
 		if (!end) {
 			throw new Error(`压缩的终点楼层不存在：${input.endNodeId}`);
 		}
@@ -1183,7 +1179,7 @@ export class ScenesRepo extends StoreRepo {
 			input.sections,
 			"压缩的 sections",
 		);
-		const path = this.store.getPathToNode(input.endNodeId);
+		const path = this.deps.nodes.getPathToNode(input.endNodeId);
 		const startIndex = path.findIndex((node) => node.id === input.startNodeId);
 		if (startIndex === -1) {
 			throw new Error(
@@ -1214,7 +1210,7 @@ export class ScenesRepo extends StoreRepo {
 			throw new Error("摘要必须是对象");
 		}
 		assertNonEmptyString(input.storyId, "摘要的 storyId");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (!isSummaryLevel(input.level)) {
@@ -1222,7 +1218,7 @@ export class ScenesRepo extends StoreRepo {
 		}
 		assertNonEmptyString(input.startNodeId, "摘要的 startNodeId");
 		assertNonEmptyString(input.endNodeId, "摘要的 endNodeId");
-		const start = this.store.getNode(input.startNodeId);
+		const start = this.deps.nodes.getNode(input.startNodeId);
 		if (!start) {
 			throw new Error(`摘要的起点楼层不存在：${input.startNodeId}`);
 		}
@@ -1231,7 +1227,7 @@ export class ScenesRepo extends StoreRepo {
 				`摘要的起点楼层属于另一个故事 ${start.storyId}：${input.startNodeId}`,
 			);
 		}
-		const end = this.store.getNode(input.endNodeId);
+		const end = this.deps.nodes.getNode(input.endNodeId);
 		if (!end) {
 			throw new Error(`摘要的终点楼层不存在：${input.endNodeId}`);
 		}
@@ -1247,7 +1243,7 @@ export class ScenesRepo extends StoreRepo {
 		if (text.length === 0) {
 			throw new Error("摘要的 text 不能是空字符串");
 		}
-		const path = this.store.getPathToNode(input.endNodeId);
+		const path = this.deps.nodes.getPathToNode(input.endNodeId);
 		const startIndex = path.findIndex((node) => node.id === input.startNodeId);
 		if (startIndex === -1) {
 			throw new Error(
@@ -1289,7 +1285,7 @@ export class ScenesRepo extends StoreRepo {
 				`${label} 的 source 只能是 ${LEDGER_SOURCES.join("、")}，收到 ${JSON.stringify(input.source)}`,
 			);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`${label} 指向的楼层节点不存在：${input.nodeId}`);
 		}

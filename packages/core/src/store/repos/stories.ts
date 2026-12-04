@@ -3,48 +3,37 @@ import { randomUUID } from "node:crypto";
 import {
 	type HistoryBlockPolicy,
 	assertHistoryBlockPolicy,
-} from "../../blocks/history.js";
-import { assertBlueprintSpoilerMode } from "../../blueprint/spoilers.js";
-import { isTurnMode } from "../../chat/mode.js";
+} from "../../domain/blocks.js";
+import { assertBlueprintSpoilerMode } from "../../domain/blueprint-suggestions.js";
+import { isTurnMode } from "../../domain/chat.js";
+import {
+	type CodePluginInstallationRecord,
+	assertCodePluginInstallSource,
+	diffCodePluginPermissions,
+	parseCodePluginManifest,
+	parseCodePluginPermissions,
+} from "../../domain/code-plugins.js";
 import {
 	DEFAULT_CONTEXT_TEMPLATE_ID,
 	assertContextLayout,
-} from "../../context/template.js";
-import { assertDirectorOrganizationKind } from "../../director/organization.js";
+} from "../../domain/context.js";
 import {
 	DEFAULT_DIRECTOR_CONFIG,
 	type DirectorConfig,
 	assertDirectorConfig,
-} from "../../director/types.js";
-import {
-	DEFAULT_IMAGE_CONFIG,
-	type ImageConfig,
-	assertImageConfig,
-} from "../../images/types.js";
-import { type JsonValue, rejectUnknownKeys } from "../../json.js";
-import { isLlmReasoningLevel } from "../../llm/types.js";
-import {
-	diffCodePluginPermissions,
-	parseCodePluginManifest,
-	parseCodePluginPermissions,
-} from "../../plugins/code-plugins.js";
-import {
-	type CodePluginInstallationRecord,
-	assertCodePluginInstallSource,
-} from "../../plugins/installation.js";
+	assertDirectorOrganizationKind,
+} from "../../domain/director.js";
 import {
 	EMPTY_FEATURE_SWITCH_OVERRIDES,
 	assertFeatureSwitchOverrides,
 	assertFeatureTier,
-} from "../../settings/features.js";
-import { isStructuredOutputMode } from "../../structured/types.js";
-import type { Story } from "../../timeline.js";
-import { assertWorldModelKind } from "../../world-model/types.js";
-import { serializeJsonValue } from "../json-value.js";
+} from "../../domain/features.js";
 import {
-	WRITING_REVISION_KV_KEY,
-	bumpStoryRevisionByDb,
-} from "../revisions.js";
+	DEFAULT_IMAGE_CONFIG,
+	type ImageConfig,
+	assertImageConfig,
+} from "../../domain/image-config.js";
+import { isLlmReasoningLevel } from "../../domain/llm.js";
 import {
 	CONTEXT_TEMPLATE_UPDATE_KEYS,
 	type ContextTemplateRecord,
@@ -59,7 +48,16 @@ import {
 	assertStoredContextTemplate,
 	assertStorySettingsUpdate,
 	parseStoryPluginOverrides,
-} from "../settings.js";
+} from "../../domain/story-settings.js";
+import { isStructuredOutputMode } from "../../domain/structured.js";
+import { assertWorldModelKind } from "../../domain/world-model.js";
+import { type JsonValue, rejectUnknownKeys } from "../../json.js";
+import type { Story } from "../../timeline.js";
+import { serializeJsonValue } from "../json-value.js";
+import {
+	WRITING_REVISION_KV_KEY,
+	bumpStoryRevisionByDb,
+} from "../revisions.js";
 import {
 	type NewStoryMediaInput,
 	type StoryMediaRecord,
@@ -872,7 +870,7 @@ export class StoriesRepo extends StoreRepo {
 				updatedAt,
 			);
 		if (next.importMode !== current.importMode)
-			this.store.clearContextPacks(storyId);
+			this.deps.cross.clearContextPacks(storyId);
 		bumpStoryRevisionByDb(this.db, storyId, WRITING_REVISION_KV_KEY, updatedAt);
 		const saved = this.getStorySettings(storyId);
 		if (saved.updatedAt !== updatedAt)

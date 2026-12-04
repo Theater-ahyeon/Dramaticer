@@ -1,93 +1,30 @@
 import {
+	CODE_PLUGIN_INSTALL_SOURCE_KINDS,
+	type CodePluginInstallPlan,
+	type CodePluginInstallSource,
+	type CodePluginInstallSourceKind,
+	type CodePluginInstallationRecord,
+	type CodePluginInstallationStore,
 	type CodePluginManifest,
 	type CodePluginPermission,
 	type CodePluginPermissionChange,
+	type ConfirmCodePluginInstallationOptions,
+	assertCodePluginInstallSource,
 	codePluginPermissionKey,
 	diffCodePluginPermissions,
 	parseCodePluginManifest,
-} from "./code-plugins.js";
+} from "../domain/code-plugins.js";
 
-/** 代码插件的三种安装来源；P4.d 的安装命令复用同一套校验。 */
-export const CODE_PLUGIN_INSTALL_SOURCE_KINDS = ["npm", "git", "zip"] as const;
-
-export type CodePluginInstallSourceKind =
-	(typeof CODE_PLUGIN_INSTALL_SOURCE_KINDS)[number];
-
-/** 来源类型加上可展示的来源说明：包名与版本、仓库地址或文件路径。 */
-export interface CodePluginInstallSource {
-	readonly kind: CodePluginInstallSourceKind;
-	readonly spec: string;
-}
-
-/** 一个代码插件的安装记录；安装与升级都覆盖同一行。 */
-export interface CodePluginInstallationRecord {
-	readonly name: string;
-	readonly version: string;
-	readonly manifest: CodePluginManifest;
-	/** 用户确认过的权限；写入记录时等于清单声明的权限。 */
-	readonly grantedPermissions: readonly CodePluginPermission[];
-	readonly source: CodePluginInstallSource;
-	readonly installedAt: string;
-}
-
-/** 安装记录的最小存储接口；`StoryStore` 直接满足这个形状。 */
-export interface CodePluginInstallationStore {
-	getCodePluginInstallation(name: string): CodePluginInstallationRecord | null;
-	saveCodePluginInstallation(
-		record: CodePluginInstallationRecord,
-	): CodePluginInstallationRecord;
-	listCodePluginInstallations(): CodePluginInstallationRecord[];
-	/** 删除安装记录；记录不存在时返回 false。 */
-	deleteCodePluginInstallation(name: string): boolean;
-}
-
-/** 待确认的安装计划：安装界面按 `added` 与 `removed` 逐条展示。 */
-export interface CodePluginInstallPlan {
-	readonly manifest: CodePluginManifest;
-	readonly source: CodePluginInstallSource;
-	/** 已安装的版本；首次安装为 null。 */
-	readonly previousVersion: string | null;
-	/** 首次安装是全部权限，升级只含新增权限。 */
-	readonly added: readonly CodePluginPermissionChange[];
-	readonly removed: readonly CodePluginPermissionChange[];
-	readonly requiresConfirmation: boolean;
-}
-
-export interface ConfirmCodePluginInstallationOptions {
-	readonly installedAt?: string;
-}
-
-export function assertCodePluginInstallSource(
-	value: unknown,
-	path = "source",
-): CodePluginInstallSource {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
-		throw new Error(`${path} 必须是对象`);
-	}
-	const record = value as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		if (key !== "kind" && key !== "spec") {
-			throw new Error(`${path}.${key} 是未知字段`);
-		}
-	}
-	const kind = record.kind;
-	if (
-		typeof kind !== "string" ||
-		!(CODE_PLUGIN_INSTALL_SOURCE_KINDS as readonly string[]).includes(kind)
-	) {
-		throw new Error(
-			`${path}.kind 必须是 ${CODE_PLUGIN_INSTALL_SOURCE_KINDS.join("、")} 之一`,
-		);
-	}
-	const spec = record.spec;
-	if (typeof spec !== "string" || spec.trim().length === 0) {
-		throw new Error(`${path}.spec 必须是非空字符串`);
-	}
-	if (spec.trim() !== spec) {
-		throw new Error(`${path}.spec 不能以空白开头或结尾`);
-	}
-	return { kind: kind as CodePluginInstallSourceKind, spec };
-}
+export {
+	CODE_PLUGIN_INSTALL_SOURCE_KINDS,
+	type CodePluginInstallPlan,
+	type CodePluginInstallSource,
+	type CodePluginInstallSourceKind,
+	type CodePluginInstallationRecord,
+	type CodePluginInstallationStore,
+	type ConfirmCodePluginInstallationOptions,
+	assertCodePluginInstallSource,
+};
 
 /**
  * 计算安装或升级需要用户确认的权限。首次安装列出全部权限并要求确认；

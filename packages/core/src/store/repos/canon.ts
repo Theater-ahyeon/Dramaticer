@@ -50,7 +50,7 @@ import {
 	isCanonExtractionStatus,
 	isCanonIdentityKind,
 	isCanonWindowMode,
-} from "../../canon/index.js";
+} from "../../domain/canon.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString, readBooleanColumn } from "./shared.js";
 
@@ -2097,7 +2097,7 @@ export class CanonRepo extends StoreRepo {
 		assertNonEmptyString(input.storyId, "故事 id");
 		assertNonEmptyString(input.bookId, "原著 id");
 		assertNonEmptyString(input.playerEntityName, "扮演人物名");
-		if (this.store.getStory(input.storyId) === null) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		this.#requireBook(input.bookId);
@@ -2226,7 +2226,7 @@ export class CanonRepo extends StoreRepo {
 		if (binding === null) {
 			throw new Error(`故事 ${input.storyId} 还没有绑定原著`);
 		}
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (node === null) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -2331,7 +2331,7 @@ export class CanonRepo extends StoreRepo {
 			throw new Error(`原著事件 ${input.eventId} 不属于绑定的原著`);
 		}
 		if (input.nodeId !== null) {
-			const node = this.store.getNode(input.nodeId);
+			const node = this.deps.nodes.getNode(input.nodeId);
 			if (node === null) {
 				throw new Error(`楼层节点不存在：${input.nodeId}`);
 			}

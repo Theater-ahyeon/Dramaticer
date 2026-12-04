@@ -3,6 +3,19 @@ import {
 	requireJobNodeId,
 } from "../background/types.js";
 import {
+	COMPRESSION_JOB_KIND,
+	COMPRESSION_LEVELS,
+	COMPRESSION_SECTION_KEYS,
+	type ChapterCompression,
+	type CompressionLevel,
+	type CompressionSectionKey,
+	type CompressionSections,
+	type NewChapterCompressionInput,
+	assertCompressionSections,
+	formatCompressionSections,
+	isCompressionLevel,
+} from "../domain/memory.js";
+import {
 	type LlmClient,
 	type LlmMessage,
 	NO_CONTINUATION,
@@ -12,111 +25,24 @@ import { parseJsonOutputObject } from "./json-output.js";
 import { DEFAULT_CHAPTER_SIZE, DEFAULT_MAINLINE_SIZE } from "./summary.js";
 import { formatFloors } from "./window.js";
 
-/** 后台任务类型：在章节边界生成八段式压缩。 */
-export const COMPRESSION_JOB_KIND = "compression";
-
-export const COMPRESSION_LEVELS = ["chapter", "mainline"] as const;
-export type CompressionLevel = (typeof COMPRESSION_LEVELS)[number];
-
-export function isCompressionLevel(value: unknown): value is CompressionLevel {
-	return (
-		typeof value === "string" &&
-		(COMPRESSION_LEVELS as readonly string[]).includes(value)
-	);
-}
-
-/** 八段的固定顺序；存储与渲染都按这个顺序。 */
-export const COMPRESSION_SECTION_KEYS = [
-	"剧情脉络",
-	"人物档案",
-	"关系网",
-	"世界与设定",
-	"物品与资源",
-	"伏笔与约定",
-	"当前情况",
-	"用户意志",
-] as const;
-
-export type CompressionSectionKey = (typeof COMPRESSION_SECTION_KEYS)[number];
-
-export type CompressionSections = Readonly<
-	Record<CompressionSectionKey, string>
->;
-
-export interface ChapterCompression {
-	readonly id: string;
-	readonly storyId: string;
-	readonly level: CompressionLevel;
-	/** 覆盖区间的第一楼；必须位于终点楼层所在路径上。 */
-	readonly startNodeId: string;
-	/** 覆盖区间的最后一楼。 */
-	readonly endNodeId: string;
-	readonly sections: CompressionSections;
-	/** 由写入时的估算器按渲染后的八段正文计算，不接受调用方传入。 */
-	readonly tokenCount: number;
-	readonly createdAt: string;
-}
-
-export interface NewChapterCompressionInput {
-	readonly id?: string;
-	readonly storyId: string;
-	readonly level: CompressionLevel;
-	readonly startNodeId: string;
-	readonly endNodeId: string;
-	readonly sections: CompressionSections;
-	readonly createdAt?: string;
-}
-
-const SECTION_KEYS: ReadonlySet<string> = new Set(COMPRESSION_SECTION_KEYS);
-
-/**
- * 校验八段对象并按其固定顺序重建：缺键、未知键、非字符串与空正文都抛错，
- * 错误信息带上出问题的字段名。
- */
-export function assertCompressionSections(
-	value: unknown,
-	label: string,
-): CompressionSections {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) {
-		throw new Error(`${label}必须是对象`);
-	}
-	const record = value as Record<string, unknown>;
-	for (const key of Object.keys(record)) {
-		if (!SECTION_KEYS.has(key)) {
-			throw new Error(`${label}包含未知字段 ${key}`);
-		}
-	}
-	const sections = {} as Record<CompressionSectionKey, string>;
-	for (const key of COMPRESSION_SECTION_KEYS) {
-		if (!Object.hasOwn(record, key)) {
-			throw new Error(`${label}缺少字段 ${key}`);
-		}
-		const text = record[key];
-		if (typeof text !== "string") {
-			throw new Error(`${label}的字段 ${key} 必须是字符串`);
-		}
-		const trimmed = text.trim();
-		if (trimmed.length === 0) {
-			throw new Error(`${label}的字段 ${key} 不能是空字符串`);
-		}
-		sections[key] = trimmed;
-	}
-	return sections;
-}
+export {
+	COMPRESSION_JOB_KIND,
+	COMPRESSION_LEVELS,
+	COMPRESSION_SECTION_KEYS,
+	type ChapterCompression,
+	type CompressionLevel,
+	type CompressionSectionKey,
+	type CompressionSections,
+	type NewChapterCompressionInput,
+	assertCompressionSections,
+	formatCompressionSections,
+	isCompressionLevel,
+};
 
 /** 解析模型输出的八段 JSON；允许整体包在 Markdown 代码块里。 */
 export function parseCompressionSections(text: string): CompressionSections {
 	const parsed = parseJsonOutputObject(text, "章节压缩输出");
 	return assertCompressionSections(parsed, "章节压缩输出");
-}
-
-/** 按固定顺序渲染八段正文。 */
-export function formatCompressionSections(
-	sections: CompressionSections,
-): string {
-	return COMPRESSION_SECTION_KEYS.map(
-		(key) => `【${key}】\n${sections[key]}`,
-	).join("\n");
 }
 
 function formatCompressionBlock(compression: ChapterCompression): string {

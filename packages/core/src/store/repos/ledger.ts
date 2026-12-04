@@ -1,21 +1,19 @@
-// StoryStore 的领域仓储：结算记录与变更卡；状态 diff、状态快照与玩家修改已迁入规范窄端口。
-import { LEDGER_SOURCES, type LedgerSource } from "../../domain/ledger.js";
 import {
 	LEDGER_CHANGE_CARD_SOURCES,
 	LEDGER_CHANGE_CARD_STATUSES,
 	type LedgerChangeCard,
 	type LedgerChangeCardSource,
 	type LedgerChangeCardStatus,
+	type LedgerSettlement,
 	type NewLedgerChangeCardInput,
+	type NewLedgerSettlement,
 	assertLedgerBeforeEntries,
 	assertLedgerChangeCardDiffs,
-	isLedgerChangeCardStatus,
-} from "../../ledger/cards.js";
-import {
-	type LedgerSettlement,
-	type NewLedgerSettlement,
 	assertLedgerRepairs,
-} from "../../ledger/settlement.js";
+	isLedgerChangeCardStatus,
+} from "../../domain/ledger-records.js";
+// StoryStore 的领域仓储：结算记录与变更卡；状态 diff、状态快照与玩家修改已迁入规范窄端口。
+import { LEDGER_SOURCES, type LedgerSource } from "../../domain/ledger.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -96,7 +94,7 @@ export class LedgerRepo extends StoreRepo {
 	recordLedgerSettlement(input: NewLedgerSettlement): LedgerSettlement {
 		assertNonEmptyString(input.nodeId, "结算记录的楼层 id");
 		assertNonEmptyString(input.storyId, "结算记录的故事 id");
-		const node = this.store.getNode(input.nodeId);
+		const node = this.deps.nodes.getNode(input.nodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.nodeId}`);
 		}
@@ -145,7 +143,7 @@ export class LedgerRepo extends StoreRepo {
 
 	/** 读取某个楼层的结算结果；没有结算过时返回 null。 */
 	getLedgerSettlement(nodeId: string): LedgerSettlement | null {
-		if (!this.store.getNode(nodeId)) {
+		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const row = this.db
@@ -157,7 +155,7 @@ export class LedgerRepo extends StoreRepo {
 	/** 按创建顺序列出故事的结算记录。 */
 	listLedgerSettlements(storyId: string): LedgerSettlement[] {
 		assertNonEmptyString(storyId, "结算记录的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const rows = this.db
@@ -176,13 +174,13 @@ export class LedgerRepo extends StoreRepo {
 	 */
 	listUnsettledSettledAssistantNodes(storyId: string, limit: number): string[] {
 		assertNonEmptyString(storyId, "故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		if (!Number.isInteger(limit) || limit < 1) {
 			throw new Error("结算窗口的楼层数必须是正整数");
 		}
-		const head = this.store.getHead(storyId);
+		const head = this.deps.nodes.getHead(storyId);
 		if (head === null) return [];
 		const rows = this.db
 			.prepare(
@@ -215,7 +213,7 @@ export class LedgerRepo extends StoreRepo {
 	insertLedgerChangeCard(input: NewLedgerChangeCardInput): LedgerChangeCard {
 		assertNonEmptyString(input.id, "变更卡 id");
 		assertNonEmptyString(input.storyId, "变更卡的故事 id");
-		if (!this.store.getStory(input.storyId)) {
+		if (!this.storyExists(input.storyId)) {
 			throw new Error(`故事不存在：${input.storyId}`);
 		}
 		if (
@@ -230,7 +228,7 @@ export class LedgerRepo extends StoreRepo {
 			if (assistantConversationId === null) {
 				throw new Error("助手生成的变更卡必须写明 assistantConversationId");
 			}
-			const conversation = this.store.getAssistantConversation(
+			const conversation = this.deps.cross.getAssistantConversation(
 				assistantConversationId,
 			);
 			if (conversation === null) {
@@ -247,7 +245,7 @@ export class LedgerRepo extends StoreRepo {
 		} else if (assistantConversationId !== null) {
 			throw new Error("只有助手生成的变更卡可以带 assistantConversationId");
 		}
-		const node = this.store.getNode(input.sourceNodeId);
+		const node = this.deps.nodes.getNode(input.sourceNodeId);
 		if (!node) {
 			throw new Error(`楼层节点不存在：${input.sourceNodeId}`);
 		}
@@ -339,7 +337,7 @@ export class LedgerRepo extends StoreRepo {
 		options: { readonly status?: LedgerChangeCardStatus } = {},
 	): LedgerChangeCard[] {
 		assertNonEmptyString(storyId, "变更卡的故事 id");
-		if (!this.store.getStory(storyId)) {
+		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
 		const status = options.status;
@@ -397,7 +395,7 @@ export class LedgerRepo extends StoreRepo {
 				throw new Error(`变更卡不存在：${cardId}`);
 			}
 			if (status === "approved" || status === "rejected") {
-				this.store.recordPreference({
+				this.deps.cross.recordPreference({
 					storyId: existing.storyId,
 					nodeId: existing.sourceNodeId,
 					kind: "card_decision",

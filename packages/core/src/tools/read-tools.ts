@@ -14,6 +14,7 @@ import { loreEntryMatchScore } from "../memory/lore.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStateValue } from "../state.js";
 import type { StoryStore } from "../store/story-store.js";
+import { NOTE_READ_TOOL_NAME } from "../domain/tools.js";
 import type { DeepToolDefinition } from "./registry.js";
 
 /** 快回合与深回合共用的只读工具。 */
@@ -24,7 +25,7 @@ export const READ_TOOL_NAMES = [
 	"ledger_read",
 ] as const;
 
-export const NOTE_READ_TOOL_NAME = "note_read";
+export { NOTE_READ_TOOL_NAME };
 
 /** 只有深回合开放的只读工具。 */
 export const DEEP_ONLY_READ_TOOL_NAMES = [
