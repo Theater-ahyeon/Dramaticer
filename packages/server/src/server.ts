@@ -125,6 +125,7 @@ interface HandlerOptions {
 	readonly sessions: SessionStore;
 	readonly maxJsonBodyBytes: number;
 	readonly runtime: StoryRuntimeManager | null;
+	readonly scopeManager: StoryRuntimeManager;
 	readonly assistantRuntime: AssistantRuntimeManager | null;
 	readonly assistantRuns: AssistantRunCoordinator;
 	readonly assistantCompactions: AssistantCompactionCoordinator;
@@ -212,15 +213,22 @@ export async function startServer(
 	store.markInterruptedTurnRuns();
 	// 助手运行不在进程里排队：上一次进程留下的 running 直接标为中断。
 	store.markInterruptedAssistantConversations();
+	const illustrateOptions =
+		images === null ? null : { config: imagesConfig, mediaDir: imagesMediaDir };
+	const scopeManager = new StoryRuntimeManager({
+		store,
+		loadConfig,
+		extensions,
+		illustrate: illustrateOptions,
+		...(channels?.createClient === undefined
+			? {}
+			: { createClient: channels.createClient }),
+		...(channels?.createEmbedder === undefined
+			? {}
+			: { createEmbedder: channels.createEmbedder }),
+	});
 	const runtime =
-		channels === null || loadConfig === null
-			? null
-			: new StoryRuntimeManager({
-					store,
-					loadConfig,
-					createClient: channels.createClient,
-					createEmbedder: channels.createEmbedder,
-				});
+		channels === null || loadConfig === null ? null : scopeManager;
 	const assistantRuntime =
 		channels === null || loadConfig === null
 			? null
@@ -265,6 +273,7 @@ export async function startServer(
 			sessions: createSessionStore(),
 			maxJsonBodyBytes: options.maxJsonBodyBytes ?? MAX_JSON_BODY_BYTES,
 			runtime,
+			scopeManager,
 			assistantRuntime,
 			assistantRuns,
 			assistantCompactions,
@@ -308,6 +317,7 @@ export async function startServer(
 			await assistantRuns.abortAll();
 			await canonWorker?.close();
 			await scheduler?.close();
+			await scopeManager.close();
 			const finished = Promise.withResolvers<void>();
 			server.close((error) =>
 				error ? finished.reject(error) : finished.resolve(),
@@ -412,6 +422,7 @@ async function handleRequest(
 			store: options.store,
 			maxJsonBodyBytes: options.maxJsonBodyBytes,
 			runtime: options.runtime,
+			scopeManager: options.scopeManager,
 			assistantRuntime: options.assistantRuntime,
 			assistantRuns: options.assistantRuns,
 			assistantCompactions: options.assistantCompactions,

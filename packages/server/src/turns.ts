@@ -350,6 +350,7 @@ function turnOptions(
 		storyId,
 		template: runtime.template,
 		providers: runtime.providers,
+		transportRewriter: runtime.transportRewriter,
 		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
 		structuredOutput: runtime.settings.structuredOutput,
@@ -365,15 +366,17 @@ function turnOptions(
 			options.store,
 			storyId,
 			options.imagesConfig,
+			runtime.storyScope.isPluginEnabled("native.visual-stage"),
 		),
 	};
 }
 
-/** 工具可见性与回合内的频率检查共用故事设置里的 imageConfig。 */
+/** 工具可见性与回合内的频率检查共用故事设置里的 imageConfig 与 visual-stage 门控。 */
 function resolveIllustrateOptions(
 	store: StoryStore,
 	storyId: string,
 	imagesConfig: ImagesConfig | undefined,
+	visualStageEnabled: boolean,
 ): IllustrateTurnOptions {
 	const config = store.getStorySettings(storyId).imageConfig;
 	const workflow =
@@ -382,7 +385,9 @@ function resolveIllustrateOptions(
 			: store.getImageWorkflow(config.workflowId.trim());
 	return {
 		...config,
+		mode: visualStageEnabled ? config.mode : "off",
 		providerConfigured:
+			visualStageEnabled &&
 			workflow !== null &&
 			imagesConfig !== undefined &&
 			imagesConfig.providers.has(workflow.provider),

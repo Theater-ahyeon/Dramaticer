@@ -20,6 +20,7 @@ import {
 	drainBackgroundJobs,
 	generateAssistantTurn,
 	readGapWorkBacklog,
+	readStoryBackgroundSwitches,
 	regenerateAssistantTurn,
 	resolveStoryBackgroundKinds,
 	runChatTurn,
@@ -519,11 +520,8 @@ async function runGapDrain(
 ): Promise<PlaytestDrainRecord | null> {
 	const background = options.background ?? null;
 	if (background === null || options.profile === "naive") return null;
-	const settings = options.store.getStorySettings(options.storyId);
-	const kinds = resolveStoryBackgroundKinds(background.registry, {
-		sceneLogEnabled: settings.sceneLogEnabled,
-		gapPassEnabled: settings.gapPassEnabled,
-	});
+	const switches = readStoryBackgroundSwitches(options.store, options.storyId);
+	const kinds = resolveStoryBackgroundKinds(background.registry, switches);
 	const result = await drainBackgroundJobs({
 		store: options.store,
 		registry: background.registry,

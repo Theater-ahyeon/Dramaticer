@@ -41,6 +41,7 @@ import {
 	drainBackgroundJobs,
 	parseSettleResponse,
 	prepareSettlementForNodes,
+	readStoryBackgroundSwitches,
 	resolveStoryBackgroundKinds,
 	runChatTurn,
 } from "@dramaticer/core";
@@ -909,10 +910,11 @@ async function runProfile(
 				writer.stats.cachedRequests - writerCachedStart;
 			let backgroundRequests = 0;
 			if (options.profile === "native" && error === null) {
-				const kinds = resolveStoryBackgroundKinds(options.background.registry, {
-					sceneLogEnabled: settings.sceneLogEnabled,
-					gapPassEnabled: settings.gapPassEnabled,
-				});
+				const switches = readStoryBackgroundSwitches(store, options.story);
+				const kinds = resolveStoryBackgroundKinds(
+					options.background.registry,
+					switches,
+				);
 				await drainBackgroundJobs({
 					store,
 					registry: options.background.registry,

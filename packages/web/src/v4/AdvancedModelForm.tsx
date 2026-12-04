@@ -41,7 +41,6 @@ export function AdvancedModelForm({
 	onUpdateDirector,
 	onSetDeepNumber,
 	onSetDirectorNumber,
-	imageSection,
 }: {
 	readonly draft: SettingsFormDraft;
 	readonly settingsBusy: boolean;
@@ -49,7 +48,6 @@ export function AdvancedModelForm({
 	readonly onUpdateDirector: (patch: Partial<DirectorFormDraft>) => void;
 	readonly onSetDeepNumber: (key: DeepNumberKey, value: string) => void;
 	readonly onSetDirectorNumber: (key: DirectorNumberKey, value: string) => void;
-	readonly imageSection: ReactNode;
 }) {
 	return (
 		<>
@@ -231,17 +229,6 @@ export function AdvancedModelForm({
 				<header className="director-section-head">
 					<h2>间隙后台</h2>
 				</header>
-				<label className="settings-check">
-					<input
-						type="checkbox"
-						checked={draft.gapPassEnabled}
-						onChange={(event) =>
-							onUpdateDraft({ gapPassEnabled: event.target.checked })
-						}
-						disabled={settingsBusy}
-					/>
-					<span>用一次合并调用代替几个独立后台任务</span>
-				</label>
 				<div className="settings-grid">
 					<Field label="可延后任务的间隙秒数">
 						<input
@@ -256,7 +243,6 @@ export function AdvancedModelForm({
 					</Field>
 				</div>
 			</section>
-			{imageSection}
 			<section className="director-section" aria-label="历史块策略">
 				<header className="director-section-head">
 					<h2>历史块策略</h2>

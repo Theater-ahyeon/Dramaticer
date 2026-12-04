@@ -5,6 +5,7 @@ import type {
 	ChannelsView,
 	ContextTemplateRecord,
 	CreateContextTemplateRequest,
+	MigrateLoreResult,
 	RecordSandboxRejectionRequest,
 	SandboxRejectionView,
 	SandboxRejectionsView,
@@ -17,12 +18,14 @@ import type {
 	StoryOpeningGenerateResult,
 	StoryOpeningPickResult,
 	StoryOpeningsView,
+	StoryPluginsView,
 	StoryRenderView,
 	StorySandboxView,
 	StorySettings,
 	StorySettingsUpdate,
 	StoryTemplateView,
 	UpdateContextTemplateRequest,
+	UpdateStoryPluginsRequest,
 } from "@dramaticer/protocol";
 import { type HttpTransport, queryText, storyPath } from "./http";
 
@@ -193,6 +196,32 @@ export function createSettingsApi(http: HttpTransport) {
 			return http.json<StoryFeatureView>(
 				"GET",
 				`${storyPath(storyId)}/features`,
+			);
+		},
+
+		getStoryPlugins: async (storyId: string): Promise<StoryPluginsView> => {
+			return http.json<StoryPluginsView>(
+				"GET",
+				`${storyPath(storyId)}/plugins`,
+			);
+		},
+
+		updateStoryPlugins: async (
+			storyId: string,
+			request: UpdateStoryPluginsRequest,
+		): Promise<StoryPluginsView> => {
+			return http.json<StoryPluginsView>(
+				"PUT",
+				`${storyPath(storyId)}/plugins`,
+				request,
+			);
+		},
+
+		migrateStoryLore: async (storyId: string): Promise<MigrateLoreResult> => {
+			return http.json<MigrateLoreResult>(
+				"POST",
+				`${storyPath(storyId)}/plugins/migrate-lore`,
+				{},
 			);
 		},
 

@@ -6,7 +6,7 @@ test.describe("剧情走向页", () => {
 		await login(page);
 	});
 
-	test("核心问题与分卷带着状态与锁定，约束默认弱，AI 写的可以隐藏", async ({
+	test("核心问题与分卷带着状态与锁定，AI 写的可以隐藏", async ({
 		page,
 	}, testInfo) => {
 		const storyId = `e2e-outline-${testInfo.project.name}`;
@@ -15,13 +15,9 @@ test.describe("剧情走向页", () => {
 		const pageView = page.locator('[data-view="direction"]');
 		await expect(pageView).toBeVisible();
 		await expect(pageView.locator("h1")).toHaveText("剧情走向");
-
-		// 约束默认弱。
-		const tension = pageView.getByRole("group", { name: "剧情走向的约束" });
-		await expect(tension.getByRole("button", { name: "弱" })).toHaveAttribute(
-			"aria-pressed",
-			"true",
-		);
+		await expect(
+			pageView.getByRole("group", { name: "剧情走向的约束" }),
+		).toHaveCount(0);
 
 		// 总纲：核心问题、基调与不要发生。
 		const wants = pageView.locator('[data-column="wants"]');
@@ -41,24 +37,6 @@ test.describe("剧情走向页", () => {
 		await expect(wants.locator('[data-id="milestone:m-ai"]')).toContainText(
 			"AI 写的",
 		);
-
-		// 调整约束后刷新仍保留。
-		await tension.getByRole("button", { name: "中" }).click();
-		await expect
-			.poll(async () => {
-				const response = await page.request.get(
-					`/api/stories/${storyId}/direction`,
-				);
-				return ((await response.json()) as { tension: string }).tension;
-			})
-			.toBe("medium");
-		await page.reload();
-		await expect(
-			page
-				.locator('[data-view="direction"]')
-				.getByRole("group", { name: "剧情走向的约束" })
-				.getByRole("button", { name: "中" }),
-		).toHaveAttribute("aria-pressed", "true");
 
 		// AI 写的部分可以对玩家隐藏，并告诉玩家藏了几条。
 		await page.getByRole("button", { name: "隐藏 AI 写的" }).click();

@@ -31,7 +31,7 @@ describe("contextItemHref", () => {
 		).toBe(`${base}/memory?tab=state&focus=char.location`);
 		expect(
 			contextItemHref(base, { kind: "card", id: "character" }, "lore", null),
-		).toBe(`${base}/prefs?tab=model`);
+		).toBe(`${base}/prefs?tab=adv`);
 		expect(
 			contextItemHref(
 				base,

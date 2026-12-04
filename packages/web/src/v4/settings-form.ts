@@ -339,7 +339,6 @@ export interface SettingsFormDraft {
 	readonly maxReadRounds: string;
 	readonly deep: Readonly<Record<DeepNumberKey, string>>;
 	readonly viewpoint: string;
-	readonly gapPassEnabled: boolean;
 	readonly gapPlanSeconds: string;
 	readonly image: ImageSettingsDraft;
 	readonly director: DirectorFormDraft;
@@ -364,7 +363,6 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 	deepContextTokenLimit: "深回合工具往返 token 上限",
 	deepRecentToolSteps: "深回合保留的最近工具步骤",
 	viewpoint: "知情者视角",
-	gapPassEnabled: "间隙合并调用",
 	gapPlanSeconds: "可延后任务的间隙秒数",
 	directorConfig: "导演配置",
 	historyBlockPolicy: "历史块策略",
@@ -420,7 +418,6 @@ export function buildSettingsDraft(settings: StorySettings): SettingsFormDraft {
 			deepRecentToolSteps: String(settings.deepRecentToolSteps),
 		},
 		viewpoint: settings.viewpoint ?? "",
-		gapPassEnabled: settings.gapPassEnabled,
 		gapPlanSeconds: String(settings.gapPlanSeconds),
 		image: buildImageSettingsDraft(settings.imageConfig),
 		director: {
@@ -680,7 +677,6 @@ export function parseSettingsDraft(draft: SettingsFormDraft): {
 		deepRecentToolSteps:
 			deep.deepRecentToolSteps ?? DEEP_RECENT_TOOL_STEPS_RANGE.minimum,
 		viewpoint: nullableText(draft.viewpoint),
-		gapPassEnabled: draft.gapPassEnabled,
 		gapPlanSeconds: gapPlanSeconds ?? 0,
 		imageConfig: image.config,
 		directorConfig,

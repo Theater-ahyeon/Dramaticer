@@ -1,15 +1,8 @@
-import type {
-	ContextTemplateRecord,
-	ImageWorkflowView,
-	StorySettings,
-	StoryTemplateView,
-} from "@dramaticer/protocol";
+import type { StorySettings } from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { AdvancedImageSection } from "./AdvancedImageSection";
 import { AdvancedModelForm } from "./AdvancedModelForm";
-import { AdvancedTemplateSection } from "./AdvancedTemplateSection";
 import {
 	type DeepNumberKey,
 	type DirectorFormDraft,
@@ -22,19 +15,6 @@ import {
 	parseSettingsDraft,
 	settingsErrorsFromFailure,
 } from "./settings-form";
-import { type TemplateFormDraft, templateDraftFrom } from "./template-form";
-
-const DEFAULT_TEMPLATE_NAME = "内置默认模板";
-
-function normalizeDraft(
-	settings: StorySettings,
-	templateId: string,
-): SettingsFormDraft {
-	return buildSettingsDraft({
-		...settings,
-		templateId: templateId.length === 0 ? null : templateId,
-	});
-}
 
 function Field({
 	label,
@@ -56,21 +36,6 @@ function Field({
 export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 	const [settings, setSettings] = useState<StorySettings | null>(null);
 	const [draft, setDraft] = useState<SettingsFormDraft | null>(null);
-	const [templates, setTemplates] = useState<readonly ContextTemplateRecord[]>(
-		[],
-	);
-	const [imageWorkflows, setImageWorkflows] = useState<
-		readonly ImageWorkflowView[]
-	>([]);
-	const [templateView, setTemplateView] = useState<StoryTemplateView | null>(
-		null,
-	);
-	const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(
-		null,
-	);
-	const [templateDraft, setTemplateDraft] = useState<TemplateFormDraft | null>(
-		null,
-	);
 	const [loadError, setLoadError] = useState<unknown>(null);
 	const [settingsErrors, setSettingsErrors] = useState<
 		readonly FormFieldError[]
@@ -84,37 +49,15 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 		requestRef.current += 1;
 		setSettings(null);
 		setDraft(null);
-		setTemplates([]);
-		setTemplateView(null);
-		setSelectedTemplateId(null);
-		setTemplateDraft(null);
 		setLoadError(null);
 		setSettingsErrors([]);
 		setSettingsSaved(false);
 		void (async () => {
 			try {
-				const [loadedSettings, list, view, workflows] = await Promise.all([
-					api.getSettings(storyId),
-					api.listTemplates(),
-					api.getStoryTemplate(storyId),
-					api.getImageWorkflows(),
-				]);
+				const loadedSettings = await api.getSettings(storyId);
 				if (!active) return;
-				const templateId =
-					view.source === "stored" ? (view.templateId ?? "") : "";
-				const record = list.find((item) => item.id === templateId) ?? null;
 				setSettings(loadedSettings);
-				setDraft(normalizeDraft(loadedSettings, templateId));
-				setTemplates(list);
-				setTemplateView(view);
-				setSelectedTemplateId(record?.id ?? null);
-				setImageWorkflows(workflows.workflows);
-				setTemplateDraft(
-					templateDraftFrom(
-						view.template,
-						record?.name ?? DEFAULT_TEMPLATE_NAME,
-					),
-				);
+				setDraft(buildSettingsDraft(loadedSettings));
 			} catch (error) {
 				if (active) setLoadError(error);
 			}
@@ -127,24 +70,10 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 	const reload = async (): Promise<void> => {
 		const request = requestRef.current + 1;
 		requestRef.current = request;
-		const [loadedSettings, list, view, workflows] = await Promise.all([
-			api.getSettings(storyId),
-			api.listTemplates(),
-			api.getStoryTemplate(storyId),
-			api.getImageWorkflows(),
-		]);
+		const loadedSettings = await api.getSettings(storyId);
 		if (requestRef.current !== request) return;
-		const templateId = view.source === "stored" ? (view.templateId ?? "") : "";
-		const record = list.find((item) => item.id === templateId) ?? null;
 		setSettings(loadedSettings);
-		setDraft(normalizeDraft(loadedSettings, templateId));
-		setTemplates(list);
-		setTemplateView(view);
-		setSelectedTemplateId(record?.id ?? null);
-		setImageWorkflows(workflows.workflows);
-		setTemplateDraft(
-			templateDraftFrom(view.template, record?.name ?? DEFAULT_TEMPLATE_NAME),
-		);
+		setDraft(buildSettingsDraft(loadedSettings));
 	};
 
 	const updateDraft = (patch: Partial<SettingsFormDraft>): void => {
@@ -194,25 +123,6 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 			});
 	};
 
-	const applyTemplateChoice = (): void => {
-		if (draft === null || settingsBusy) return;
-		setSettingsBusy(true);
-		void api
-			.updateSettings(storyId, {
-				templateId: draft.templateId.length === 0 ? null : draft.templateId,
-			})
-			.then(async () => {
-				await reload();
-				setSettingsSaved(true);
-			})
-			.catch((error: unknown) => {
-				setSettingsErrors(settingsErrorsFromFailure(error));
-			})
-			.finally(() => {
-				setSettingsBusy(false);
-			});
-	};
-
 	return (
 		<div className="settings-page">
 			<header className="ledger-floor-head">
@@ -230,20 +140,6 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 						onUpdateDirector={updateDirector}
 						onSetDeepNumber={setDeepNumber}
 						onSetDirectorNumber={setDirectorNumber}
-						imageSection={
-							<AdvancedImageSection
-								storyId={storyId}
-								image={draft.image}
-								imageWorkflows={imageWorkflows}
-								settingsBusy={settingsBusy}
-								onUpdateImage={(patch) =>
-									updateDraft({ image: { ...draft.image, ...patch } })
-								}
-								onError={(error) =>
-									setSettingsErrors(settingsErrorsFromFailure(error))
-								}
-							/>
-						}
 					/>
 					{settingsErrors.length > 0 ? (
 						<ul className="settings-errors" role="alert">
@@ -273,19 +169,6 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 						</button>
 						{settingsSaved ? <span className="ledger-tag">已保存</span> : null}
 					</div>
-					<AdvancedTemplateSection
-						storyId={storyId}
-						templateId={draft.templateId}
-						templates={templates}
-						templateView={templateView}
-						selectedTemplateId={selectedTemplateId}
-						templateDraft={templateDraft}
-						settingsBusy={settingsBusy}
-						onTemplateIdChange={(value) => updateDraft({ templateId: value })}
-						onTemplateDraftChange={setTemplateDraft}
-						onApplyTemplateChoice={applyTemplateChoice}
-						onReload={reload}
-					/>
 					<section className="director-section" aria-label="实验">
 						<header className="director-section-head">
 							<h2>实验</h2>

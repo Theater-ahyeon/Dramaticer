@@ -22,7 +22,7 @@ export type ContextVolatility = "cold" | "hot";
 export type ExtensionStorageAnchor = "story-level" | "path-anchored";
 
 /** 有状态扩展卸载时的数据留存策略（M5 契约）。 */
-export type ExtensionUninstallPolicy = "retain" | "purge";
+export type { ExtensionUninstallPolicy } from "./cordis-plugins.js";
 
 /**
  * 领域中性的沙箱交互桥通用原语（§1.3、§2.7，核心零特定生态概念 I1/I15）。
@@ -397,3 +397,34 @@ export interface FloorRenderOutcome {
 
 /** 楼层渲染的默认时间预算；超时的渲染器跳过，正文照常显示。 */
 export const DEFAULT_FLOOR_RENDER_BUDGET_MS = 500;
+
+export {
+	CAPABILITY_GROUPS,
+	CAPABILITY_GROUP_LABELS,
+	COMPAT_CORDIS_PLUGIN_CATALOG,
+	CORDIS_PLUGIN_CATALOG,
+	DEFAULT_STORY_PLUGIN_PROFILE_ID,
+	NATIVE_CORDIS_PLUGIN_CATALOG,
+	PLUGIN_EXCLUSIVITIES,
+	PLUGIN_ORIGINS,
+	PLUGIN_SCOPES,
+	STORY_PLUGIN_PROFILES,
+	STORY_PLUGIN_PROFILE_IDS,
+	type CapabilityGroup,
+	type CordisPluginDescriptor,
+	type PluginExclusivity,
+	type PluginOrigin,
+	type PluginScope,
+	type StoryPluginOverrides,
+	type StoryPluginProfile,
+	type StoryPluginProfileId,
+} from "./cordis-plugins.js";
+export {
+	type ResolvedStoryPluginSet,
+	type StoryPluginConflict,
+	type StoryPluginConflictKind,
+	type StoryPluginSwitchSuggestion,
+	getStoryPluginProfile,
+	isStoryPluginProfileId,
+	resolveStoryPluginSet,
+} from "./cordis-resolver.js";

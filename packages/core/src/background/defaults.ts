@@ -1,4 +1,6 @@
-import { CANDIDATE_ACTIONS_JOB_KIND } from "../director/candidates.js";
+import { CANDIDATE_ACTIONS_JOB_KIND } from "../direction/candidates.js";
+import { OPENING_CANDIDATES_JOB_KIND } from "../direction/opening-candidates.js";
+import { OPENING_JOB_KIND } from "../direction/opening.js";
 import type { LlmClient } from "../domain/llm.js";
 import { GAP_PASS_JOB_KIND, SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
@@ -10,12 +12,14 @@ import type { EmbeddingClient } from "../llm/embeddings.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
 import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
-import { OPENING_CANDIDATES_JOB_KIND } from "../opening/candidates.js";
-import { OPENING_JOB_KIND } from "../opening/opening.js";
 import {
 	type StoryFeatureStore,
 	readStoryFeatureState,
 } from "../settings/features.js";
+import {
+	readStoryPluginOption,
+	readStoryPluginScopeState,
+} from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type BackgroundJobPluginOptions,
@@ -117,7 +121,7 @@ export function resolveStoryBackgroundKinds(
  * CLI 与评测脚本强制打开。
  */
 export function readStoryBackgroundSwitches(
-	store: StoryFeatureStore,
+	store: StoryFeatureStore & Partial<Pick<StoryStore, "getStoryValue">>,
 	storyId: string,
 ): Pick<
 	StoryBackgroundKindsOptions,
@@ -125,10 +129,32 @@ export function readStoryBackgroundSwitches(
 > {
 	const settings = store.getStorySettings(storyId);
 	const features = readStoryFeatureState(store, storyId).values;
+	let memorySceneOn = true;
+	let gapPassOverride: boolean | undefined;
+	if (typeof store.getStoryValue === "function") {
+		const scope = readStoryPluginScopeState(
+			{ getStoryValue: store.getStoryValue.bind(store) },
+			storyId,
+		);
+		if (scope.resolved.ok) {
+			memorySceneOn = scope.resolved.enabledIds.includes("native.memory-scene");
+		}
+		gapPassOverride = readStoryPluginOption<boolean>(
+			scope.overrides,
+			"native.memory-scene",
+			"gapPassEnabled",
+		);
+	}
 	return {
-		sceneLogEnabled: settings.sceneLogEnabled || features.scribe === true,
-		archiveEnabled: settings.sceneLogEnabled || features.archive === true,
+		sceneLogEnabled:
+			memorySceneOn && (settings.sceneLogEnabled || features.scribe === true),
+		archiveEnabled:
+			memorySceneOn && (settings.sceneLogEnabled || features.archive === true),
 		choicesEnabled: features.choices === true,
-		gapPassEnabled: settings.gapPassEnabled,
+		gapPassEnabled: memorySceneOn
+			? typeof gapPassOverride === "boolean"
+				? gapPassOverride
+				: settings.gapPassEnabled
+			: false,
 	};
 }

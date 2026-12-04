@@ -1,4 +1,4 @@
-import { parseDirectorPlan } from "../director/plan.js";
+import { parseDirectorPlan } from "../direction/plan.js";
 import { type JsonObject, rejectUnknownKeys } from "../json.js";
 import {
 	type LedgerChangeCardDiff,

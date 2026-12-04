@@ -1,7 +1,7 @@
 import {
 	type BlueprintEntry,
 	assertBlueprintEntries,
-} from "../blueprint/story-blueprint.js";
+} from "../domain/blueprint.js";
 import {
 	parseDeclarativePlugins,
 	parseDeclarativeRequirements,
@@ -14,16 +14,16 @@ import {
 	type DirectorBit,
 	parseDirectorBitDefinitions,
 } from "../domain/director-plan.js";
+import {
+	type DramaticerEventDefinition,
+	parseDramaticerEventDefinitions,
+} from "../domain/director.js";
 import { normalizeEntityName } from "../entity.js";
 import { assertPlainObject, isJsonObject, rejectUnknownKeys } from "../json.js";
 import {
 	type DramaticerRuleDeclaration,
 	parseDramaticerRuleDeclarations,
 } from "../ledger/rules.js";
-import {
-	type DramaticerEventDefinition,
-	parseDramaticerEventDefinitions,
-} from "./event-definition.js";
 import { type DirectorArc, parseDirectorPlan } from "./plan.js";
 
 export interface DramaticerNpcAgendaDefinition {

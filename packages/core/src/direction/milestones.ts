@@ -1,14 +1,14 @@
 import { createHash } from "node:crypto";
+import {
+	type BlueprintEntry,
+	type BlueprintMilestone,
+	assertBlueprintEntries,
+} from "../domain/blueprint.js";
 import type {
 	DirectorLine,
 	DirectorLineDiff,
 	DirectorLineState,
 } from "../domain/director-lines.js";
-import {
-	type BlueprintEntry,
-	type BlueprintMilestone,
-	assertBlueprintEntries,
-} from "./story-blueprint.js";
 
 /** 里程碑的前提条件生成的伏笔线 id 前缀。 */
 export const MILESTONE_PROMISE_LINE_ID_PREFIX = "milestone.";

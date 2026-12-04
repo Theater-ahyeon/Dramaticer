@@ -366,8 +366,17 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await expect(treeDrawer).toHaveCount(0);
 		await expectNoHorizontalOverflow(page);
 
-		// ── 步骤 3：收紧预算制造 dropped → 从楼层与 Dock 打开「本轮上下文全文」→ 校验洁净度与 note_prompt → 一键下轮带入 ──
+		// ── 步骤 3：启用原样设定书触发并收紧预算制造 dropped → 从楼层与 Dock 打开「本轮上下文全文」→ 校验洁净度与 note_prompt → 一键下轮带入 ──
 		await goViaRail(page, "设置");
+		await page
+			.locator(".subtabs")
+			.getByRole("button", { name: "功能" })
+			.click();
+		await page.getByRole("switch", { name: "原生世界图谱" }).click();
+		await page.getByRole("switch", { name: "原样设定书触发" }).click();
+		await expect(
+			page.getByRole("switch", { name: "原样设定书触发" }),
+		).toHaveAttribute("aria-checked", "true");
 		await page
 			.locator(".subtabs")
 			.getByRole("button", { name: "高级" })

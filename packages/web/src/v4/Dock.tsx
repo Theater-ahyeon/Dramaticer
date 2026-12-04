@@ -113,7 +113,7 @@ function contextHref(base: string, item: ContextItemView): string {
 		case "scene":
 			return `${base}/play?node=${encodeURIComponent(source.nodeId)}`;
 		case "card":
-			return `${base}/prefs?tab=model`;
+			return `${base}/prefs?tab=adv`;
 		case "canon":
 			return `${base}/memory?tab=canon&event=${source.eventId}`;
 		default:

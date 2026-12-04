@@ -5,6 +5,7 @@ import {
 	type HostExtensions,
 	type JsonValue,
 	type SandboxRejection,
+	type StoryAssembledScope,
 	type StoryStore,
 	allowStorySandboxDomain,
 	assertJsonValue,
@@ -15,6 +16,7 @@ import {
 	listSandboxRejections,
 	parseDeclarativePlugin,
 	readLedger,
+	readStoryPluginScopeState,
 	readStorySandboxDomains,
 	recordSandboxRejection,
 	setStoryFloorRendererEnabled,
@@ -52,15 +54,34 @@ export function sandboxView(
 	store: StoryStore,
 	storyId: string,
 	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
+	scope?: StoryAssembledScope,
 ): StorySandboxView {
 	const domains = readStorySandboxDomains(store, storyId);
+	const cardSandboxEnabled =
+		scope !== undefined
+			? scope.isPluginEnabled("compat.st-card-sandbox")
+			: (() => {
+					const state = readStoryPluginScopeState(store, storyId);
+					return (
+						state.resolved.ok &&
+						state.resolved.enabledIds.includes("compat.st-card-sandbox")
+					);
+				})();
+	const hostSummaries = extensions.floorRenderers.providers.flatMap(
+		(provider) => {
+			if (provider.id === "st-card-ui" && !cardSandboxEnabled) {
+				return [];
+			}
+			return provider.listSummaries(store, storyId);
+		},
+	);
 	return {
 		storyId,
 		allowedDomains: domains.allowed,
 		detectedDomains: domains.detected,
 		renderers: [
 			...storySandboxRendererSummaries(store, storyId),
-			...extensions.floorRenderers.listSummaries(store, storyId),
+			...hostSummaries,
 		],
 	};
 }
@@ -87,11 +108,20 @@ export async function handleStoryRender(
 		}
 	}
 	const request: StoryRenderRequest = { nodeIds: nodeIds as string[] };
+	const scope =
+		options.scopeManager !== undefined && options.scopeManager !== null
+			? await options.scopeManager.getScope(storyId)
+			: options.runtime !== null
+				? await options.runtime.getScope(storyId)
+				: undefined;
 	const view: StoryRenderView = await renderStoryFloors(
 		options.store,
 		storyId,
 		request.nodeIds,
-		options.extensions,
+		{
+			extensions: options.extensions,
+			...(scope === undefined ? {} : { scope }),
+		},
 	);
 	sendJson(res, 200, view);
 }
@@ -159,6 +189,8 @@ export async function handleStorySandboxRoute(
 		} catch (error) {
 			throw toBadRequest(error, "enabled");
 		}
+		await options.scopeManager?.disposeStory(storyId);
+		await options.runtime?.disposeStory(storyId);
 		sendJson(res, 200, sandboxView(options.store, storyId, options.extensions));
 		return;
 	}
@@ -176,6 +208,8 @@ export async function handleStorySandboxRoute(
 		} catch (error) {
 			throw toBadRequest(error, "plugin");
 		}
+		await options.scopeManager?.disposeStory(storyId);
+		await options.runtime?.disposeStory(storyId);
 		sendJson(res, 200, sandboxView(options.store, storyId, options.extensions));
 		return;
 	}
@@ -241,11 +275,18 @@ export async function handleStorySandboxRoute(
 		);
 		const write = requireObject(body.write, "write");
 		assertKnownKeys(write, ["path", "op", "value"], "write");
+		const scope =
+			options.scopeManager !== undefined && options.scopeManager !== null
+				? await options.scopeManager.getScope(storyId)
+				: options.runtime !== null
+					? await options.runtime.getScope(storyId)
+					: undefined;
 		const policy = storyRendererWritePolicy(
 			options.store,
 			storyId,
 			renderer,
 			options.extensions,
+			scope,
 		);
 		if (policy === null) {
 			throw new HttpError(

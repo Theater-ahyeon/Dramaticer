@@ -60,11 +60,40 @@ test.describe("新界面设置页", () => {
 			.click();
 		await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 
-		// 功能页：默认标准档。
+		// 功能页：默认标准档，且不再有「模型」分页，Cordis 插件控制台纯中文无英文 schema 键。
+		await expect(
+			page.locator(".subtabs").getByRole("button", { name: "模型" }),
+		).toHaveCount(0);
 		await page
 			.locator(".subtabs")
 			.getByRole("button", { name: "功能" })
 			.click();
+		const pluginConsole = page.getByRole("region", { name: "能力组合与扩展" });
+		await expect(pluginConsole).toBeVisible();
+		await expect(
+			pluginConsole.getByRole("button", { name: /次世代原生/ }),
+		).toHaveAttribute("aria-pressed", "true");
+		const consoleText = (await pluginConsole.innerText()).toLowerCase();
+		expect(consoleText).not.toContain("native.");
+		expect(consoleText).not.toContain("compat.");
+		expect(consoleText).not.toContain("capabilitygroup");
+		// 互斥拦截 + 一键切换建议
+		await pluginConsole.getByRole("switch", { name: "原样设定书触发" }).click();
+		const conflictBanner = page.getByTestId("plugin-conflict-banner");
+		await expect(conflictBanner).toBeVisible();
+		await expect(conflictBanner).toContainText("世界知识");
+		await conflictBanner
+			.getByRole("button", { name: /只保留「原样设定书触发」/ })
+			.click();
+		await expect(conflictBanner).toHaveCount(0);
+		await expect(
+			pluginConsole.getByRole("switch", { name: "原样设定书触发" }),
+		).toHaveAttribute("aria-checked", "true");
+		await pluginConsole.getByRole("button", { name: /次世代原生/ }).click();
+		await expect(
+			pluginConsole.getByRole("switch", { name: "原生世界图谱" }),
+		).toHaveAttribute("aria-checked", "true");
+
 		const groups = page.locator("#groups");
 		await expect(groups).toBeVisible();
 		// 北极星指标（每百楼带原因重写率）在检视器里，不在设置页。

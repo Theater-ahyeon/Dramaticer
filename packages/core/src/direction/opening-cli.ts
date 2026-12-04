@@ -15,7 +15,7 @@ import type { TimelineNode } from "../timeline.js";
 import {
 	assertOpeningCandidateCount,
 	generateOpeningCandidates,
-} from "./candidates.js";
+} from "./opening-candidates.js";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 

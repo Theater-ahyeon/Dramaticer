@@ -1,11 +1,14 @@
 import type { ChannelsView } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "../api";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
-import { ImageSettings } from "./ImageSettings";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, errorText } from "./ui";
+
+const LazyImageSettings = lazy(() =>
+	import("./ImageSettings").then((mod) => ({ default: mod.ImageSettings })),
+);
 
 const ROLE_LABELS: Readonly<Record<string, string>> = {
 	writer: "正文",
@@ -20,6 +23,7 @@ export function GlobalSettings() {
 	const [error, setError] = useState<string | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [advanced, setAdvanced] = useState(0);
+	const [visualExpanded, setVisualExpanded] = useState(false);
 
 	useEffect(() => onThemeChange(setThemeState), []);
 	useEffect(() => {
@@ -90,8 +94,20 @@ export function GlobalSettings() {
 			</div>
 
 			<div className="card-block">
-				<h2>生图</h2>
-				<ImageSettings storyId={null} />
+				<h2>视觉舞台扩展</h2>
+				<p className="muted">
+					生图后端与工作流模板默认收纳；需要时再按需展开，具体故事开关请到故事「设置
+					· 功能」启用。
+				</p>
+				{visualExpanded ? (
+					<Suspense fallback={<p className="muted">正在加载视觉控制台…</p>}>
+						<LazyImageSettings storyId={null} />
+					</Suspense>
+				) : (
+					<button type="button" onClick={() => setVisualExpanded(true)}>
+						配置全局生图后端与模板
+					</button>
+				)}
 			</div>
 
 			<div className="card-block">

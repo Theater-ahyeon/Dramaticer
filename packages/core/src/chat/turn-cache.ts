@@ -11,7 +11,7 @@ import {
 	readQueuedContextReinjects,
 } from "../context/reinject.js";
 import type { ContextTemplate } from "../context/template.js";
-import type { DirectorPush } from "../director/lines.js";
+import type { DirectorPush } from "../direction/lines.js";
 import type { HeadCasGuard } from "../domain/cas.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
 import type { LlmAssistantNative } from "../domain/llm.js";
@@ -31,6 +31,7 @@ import {
 import type { FeatureSwitchOverrides } from "../settings/features.js";
 import {
 	readLoreRevision,
+	readPluginsScopeRevision,
 	readRollingRevision,
 	readWritingRevision,
 } from "../store/revisions.js";
@@ -87,6 +88,7 @@ export function prepareTurnContextReuse(
 		loreRevision: readLoreRevision(input.store, input.storyId),
 		writingRevision: readWritingRevision(input.store, input.storyId),
 		rollingRevision: readRollingRevision(input.store, input.storyId),
+		pluginsScopeRevision: readPluginsScopeRevision(input.store, input.storyId),
 	});
 	const forceIncludeSegmentIds = readQueuedContextReinjects(
 		input.store,

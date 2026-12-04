@@ -1,10 +1,10 @@
+import type { BlueprintEntry } from "../domain/blueprint.js";
 import {
 	type DirectorLineState,
 	collectDirectorLineHistoryIds,
 } from "../domain/director-lines.js";
 import type { StoryStore } from "../store/story-store.js";
 import { readMilestoneProgress } from "./milestones.js";
-import type { BlueprintEntry } from "./story-blueprint.js";
 
 /** 章末检查的里程碑四态。 */
 export const MILESTONE_DEVIATION_STATES = [

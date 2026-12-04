@@ -45,9 +45,17 @@ export function usePlaySession(storyId: string) {
 		[storyId],
 	);
 	const settings = useLoad(() => api.getSettings(storyId), [storyId]);
+	const storyPlugins = useLoad(() => api.getStoryPlugins(storyId), [storyId]);
+	const visualStageEnabled =
+		storyPlugins.data?.plugins.some(
+			(item) => item.id === "native.visual-stage" && item.enabled,
+		) === true;
 	const imageWorkflows = useLoad<ImageWorkflowsView>(
-		() => api.getImageWorkflows(),
-		[],
+		() =>
+			visualStageEnabled
+				? api.getImageWorkflows()
+				: Promise.resolve({ workflows: [] }),
+		[visualStageEnabled],
 	);
 	const features = useLoad(() => api.getStoryFeatures(storyId), [storyId]);
 	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId]);
@@ -693,6 +701,7 @@ export function usePlaySession(storyId: string) {
 		parsed,
 		sandbox,
 		rendered,
+		visualStageEnabled,
 		imageWorkflows,
 		switchView,
 		statusOn,

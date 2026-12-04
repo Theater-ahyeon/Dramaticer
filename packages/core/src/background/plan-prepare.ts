@@ -3,7 +3,7 @@ import {
 	type DirectorPush,
 	formatDirectorLine,
 	readPlayerIntent,
-} from "../director/lines.js";
+} from "../direction/lines.js";
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import {
 	type LlmClient,

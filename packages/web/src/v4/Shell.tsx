@@ -275,7 +275,6 @@ export function Shell() {
 			go("改设定", "lore");
 			go("设置 · 写作", "prefs");
 			go("设置 · 功能", "prefs?tab=feat");
-			go("设置 · 模型", "prefs?tab=model");
 			go("设置 · 高级", "prefs?tab=adv");
 		}
 		if (palette) {

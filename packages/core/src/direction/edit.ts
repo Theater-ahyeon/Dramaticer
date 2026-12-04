@@ -1,18 +1,16 @@
-import {
-	type BlueprintDiff,
-	type BlueprintEntry,
-	type BlueprintMilestone,
-	type BlueprintPremise,
-	type BlueprintTension,
-	type BlueprintVolume,
-	assertBlueprintTension,
-} from "../blueprint/index.js";
-import type { DirectorLine } from "../director/lines.js";
+import type {
+	BlueprintDiff,
+	BlueprintEntry,
+	BlueprintMilestone,
+	BlueprintPremise,
+	BlueprintVolume,
+} from "../domain/blueprint.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import type { JsonValue } from "../json.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { editSceneGoal, readSceneGoal } from "../ledger/scene-goal.js";
 import type { StoryStore } from "../store/story-store.js";
+import type { DirectorLine } from "./lines.js";
 import { type DirectionEditResult, readDirectionView } from "./view.js";
 
 /** 剧情走向页的写入命令。 */
@@ -21,7 +19,6 @@ export const DIRECTION_EDIT_OPS = [
 	"edit-want",
 	"lock-want",
 	"delete-want",
-	"set-tension",
 	"edit-open",
 	"lock-open",
 	"close-open",
@@ -34,7 +31,6 @@ export type DirectionEdit =
 	| { readonly op: "edit-want"; readonly id: string; readonly text: string }
 	| { readonly op: "lock-want"; readonly id: string; readonly locked: boolean }
 	| { readonly op: "delete-want"; readonly id: string }
-	| { readonly op: "set-tension"; readonly tension: BlueprintTension }
 	| { readonly op: "edit-open"; readonly id: string; readonly text: string }
 	| { readonly op: "lock-open"; readonly id: string; readonly locked: boolean }
 	| { readonly op: "close-open"; readonly id: string };
@@ -69,13 +65,6 @@ export function assertDirectionEdit(value: unknown): DirectionEdit {
 	if (op === "add-want") {
 		rejectUnknownKeys(record, ["op", "text"], "走向修改");
 		return { op, text: readText(record.text, "走向修改.text") };
-	}
-	if (op === "set-tension") {
-		rejectUnknownKeys(record, ["op", "tension"], "走向修改");
-		return {
-			op,
-			tension: assertBlueprintTension(record.tension, "走向修改.tension"),
-		};
 	}
 	if (op === "edit-want" || op === "edit-open") {
 		rejectUnknownKeys(record, ["op", "id", "text"], "走向修改");
@@ -508,23 +497,6 @@ function closeOpen(
 	});
 }
 
-/** 调整约束档位；没有总纲时先建一条。 */
-function setTension(
-	store: StoryStore,
-	storyId: string,
-	nodeId: string,
-	tension: BlueprintTension,
-): void {
-	const entries = store.readBlueprintEntries(nodeId);
-	const premise =
-		entries.find(
-			(entry): entry is BlueprintPremise => entry.kind === "premise",
-		) ?? emptyPremise();
-	saveWants(store, storyId, nodeId, [
-		{ action: "set", entry: { ...premise, source: "player", tension } },
-	]);
-}
-
 /** 玩家写下的一条新方向：作为主线方向存进剧情线，并按规则自动锁定。 */
 function addWant(
 	store: StoryStore,
@@ -562,8 +534,6 @@ export function applyDirectionEdit(
 		lockWant(store, storyId, nodeId, edit.id, edit.locked);
 	} else if (edit.op === "delete-want") {
 		deleteWant(store, storyId, nodeId, edit.id);
-	} else if (edit.op === "set-tension") {
-		setTension(store, storyId, nodeId, edit.tension);
 	} else if (edit.op === "edit-open") {
 		editOpen(store, storyId, nodeId, edit.id, edit.text);
 	} else if (edit.op === "lock-open") {

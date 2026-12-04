@@ -1,28 +1,28 @@
-import {
-	type MilestoneDeviation,
-	readMilestoneDeviation,
-} from "../blueprint/deviations.js";
-import {
-	type BlueprintHiddenCounts,
-	type BlueprintMilestone,
-	type BlueprintPremise,
-	type BlueprintSource,
-	type BlueprintSpoilerMode,
-	type BlueprintTension,
-	type BlueprintVolume,
-	readBlueprintTension,
-	readBlueprintView,
-} from "../blueprint/index.js";
 import { resolveCanonCursor } from "../canon/cursor.js";
 import { listEffectiveCanonTimeline } from "../canon/edits.js";
 import type { CanonWindowMode } from "../canon/types.js";
-import type { DirectorLineKind, DirectorLineState } from "../director/lines.js";
-import { DIRECTOR_LINE_KIND_LABELS } from "../director/lines.js";
+import {
+	type BlueprintHiddenCounts,
+	type BlueprintSpoilerMode,
+	readBlueprintView,
+} from "../domain/blueprint-suggestions.js";
+import type {
+	BlueprintMilestone,
+	BlueprintPremise,
+	BlueprintSource,
+	BlueprintVolume,
+} from "../domain/blueprint.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import { isJsonObject } from "../json.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
 import { readStoryPromiseLimit } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
+import {
+	type MilestoneDeviation,
+	readMilestoneDeviation,
+} from "./deviations.js";
+import type { DirectorLineKind, DirectorLineState } from "./lines.js";
+import { DIRECTOR_LINE_KIND_LABELS } from "./lines.js";
 
 /** 「想发生的」一栏里的条目种类。 */
 export const DIRECTION_WANT_KINDS = [
@@ -104,12 +104,11 @@ export interface CanonDirectionView {
 	readonly allowFullBookSpoilers: boolean;
 }
 
-/** 剧情走向一页：两栏与约束、剧透设置。 */
+/** 剧情走向一页：两栏与剧透设置。 */
 export interface DirectionView {
 	readonly storyId: string;
 	readonly nodeId: string | null;
 	readonly spoilers: BlueprintSpoilerMode;
-	readonly tension: BlueprintTension;
 	readonly wants: readonly DirectionWantItem[];
 	readonly opens: readonly DirectionOpenItem[];
 	/** 推进菜单里给玩家点选的 2–3 个方向。 */
@@ -508,7 +507,6 @@ export function readDirectionView(
 		storyId,
 		nodeId: head,
 		spoilers: settings.blueprintSpoilers,
-		tension: readBlueprintTension(entries) ?? "loose",
 		wants,
 		opens,
 		pushDirections: [

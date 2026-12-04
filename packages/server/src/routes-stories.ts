@@ -24,6 +24,7 @@ import {
 	readBackgroundBudgetSnapshot,
 	readLedger,
 	readSerialView,
+	readStoryPluginScopeState,
 	resolveBackgroundBudgetCategory,
 } from "@dramaticer/core";
 import type {
@@ -124,8 +125,14 @@ export async function handleStories(
 		title: requireText(body.title, "title"),
 	};
 	const story = options.store.createStory(request);
-	enqueueOpeningBackgroundJobs(options.store, story.id);
-	enqueueVisualProfileBackgroundJob(options.store, story.id);
+	const pluginSwitches = readStoryPluginScopeState(options.store, story.id)
+		.resolved.switches;
+	if (pluginSwitches["native.living-world"] === true) {
+		enqueueOpeningBackgroundJobs(options.store, story.id);
+	}
+	if (pluginSwitches["native.visual-stage"] === true) {
+		enqueueVisualProfileBackgroundJob(options.store, story.id);
+	}
 	options.scheduler?.schedule(story.id);
 	sendJson(res, 201, toStoryView(story, options.store));
 }
@@ -255,8 +262,14 @@ export async function applyImportInTransaction(
 		request.card.data,
 		cardCodec,
 	);
-	enqueueOpeningBackgroundJobs(options.store, storyId);
-	enqueueVisualProfileBackgroundJob(options.store, storyId);
+	const pluginSwitches = readStoryPluginScopeState(options.store, storyId)
+		.resolved.switches;
+	if (pluginSwitches["native.living-world"] === true) {
+		enqueueOpeningBackgroundJobs(options.store, storyId);
+	}
+	if (pluginSwitches["native.visual-stage"] === true) {
+		enqueueVisualProfileBackgroundJob(options.store, storyId);
+	}
 	options.scheduler?.schedule(storyId);
 	return imported;
 }
@@ -344,8 +357,14 @@ export async function handleCreateFromCard(
 		request.card.data,
 		cardCodec,
 	);
-	enqueueOpeningBackgroundJobs(options.store, storyId);
-	enqueueVisualProfileBackgroundJob(options.store, storyId);
+	const pluginSwitches = readStoryPluginScopeState(options.store, storyId)
+		.resolved.switches;
+	if (pluginSwitches["native.living-world"] === true) {
+		enqueueOpeningBackgroundJobs(options.store, storyId);
+	}
+	if (pluginSwitches["native.visual-stage"] === true) {
+		enqueueVisualProfileBackgroundJob(options.store, storyId);
+	}
 	options.scheduler?.schedule(storyId);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),

@@ -3,20 +3,15 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-04（M3.5：v4.0 Cordis 架构总案与 `ADR-0171` 独立文档同步提交；前序 M3 `P1-a` `p1a-decouple/01..07` 已完成于 `f85ae8f5`）：
-  - **M3 `P1-a` 基线**：微内核全量 L0 下沉与 `UnitOfWork`、`G1=0` / `G2=0` / `G10=0`、5 点核心扩展总线解耦、`Replay from Node`（`v89` 代次隔离）、100 楼合成基线（`meanPrefixStabilityRate = 0.9563`）与全量门禁（`pnpm check` 325/325、`pnpm e2e` 141/141）全绿。
-  - **M3.5 v4.0 架构收敛**：`docs/synthesis/02_architecture_v2_spec.md` 已升级至 **v4.0 冻结终版（Cordis 微内核 + 全局/故事双作用域可插拔生态）**，并在 `docs/dev/DECISIONS.md` 追加 `ADR-0171`、同步更新 `docs/dev/LOG.md`；`P0-a`–`P1-a` 零返工，`pnpm run invariants` 与 `pnpm run lint` 通过。
+- 2026-12-04（`p1b-converge/01` 完成，`feat(p1b-converge/01)`）：
+  - **Cordis 双作用域底座**：落地 L0 正交能力组元数据、`resolveStoryPluginSet` 最小互斥矩阵（`world-knowledge` 互斥；`compat.st-card-sandbox`/`compat.st-mvu` 为 `additive`）与 4 套开箱组合；实现 `StoryPluginAssembler`、`StoryRuntimeManager`/`BackgroundScheduler`/`renderStoryFloors` 故事作用域隔离与 `story_kv`（`plugins.scope_overrides` / `plugins.scope_revision`）原子热重载（`scope_revision++ -> dispose -> writing_revision++`）。
+  - **留存迁移与控制台**：停用默认 `retain` 留存；实现 `lore_entries` 拆包暂存迁移（带 `migrated` 防双注入）；补齐 `@dramaticer/protocol`、`/api/stories/:id/plugins*` 与 Web 中文功能控制台。
+  - **旧壳清理与收敛**：`director`/`blueprint`/`opening` 合并入 `direction` 并同步 `OWNERSHIP` 与基线；`gapPassEnabled` 迁入插件开关；删除 12/20 槽裸编辑器、`Prefs` 空壳 `model` 页与走向 `tension` placebo；生图五大块移出设定与设置主页进入默认关闭可选插件组。
+  - **实测门禁**：`pnpm check`（326/326 单测文件 / 2758 passed, 7 live skipped）、10 组 Playwright E2E（28/28）、`check-invariants`（`G1=0`/`G2=0`/`G10=0`）与 `budget.mjs` 全绿。
 
 ## 下一步
-1. **启动 `M4: P1-b`（`.scratch/p1b-converge/`）**：按 `docs/synthesis/02_architecture_v2_spec.md` §4 建立新版 8 张粗粒度垂直切片工单并依次推进：
-   - `01` Cordis 插件装配底座（`StoryPluginAssembler` / 双作用域 / 互斥矩阵 / 4 Profiles / `retain`）与旧壳清理
-   - `02` 原生 `native.world-codex` 插件（迁移 `v90`，L0–L3 四级图谱与旧故事惰性回退）
-   - `03` 三层缓存与 `native.memory-scene`（内联 `SceneAnchorBlock`、`hotSuffix ≤ 800t`、双速 `Track B-Fast/Deep`、中文 FTS5 与台账全中文化）
-   - `04` `native.narrative-craft` & `native.living-world`（IC/OOC 物理分离、I4 局部重写、开局校准、写作拨盘、节奏锁提案、规划实验插件化）
-   - `05` `native.stage-panel`（扩展 `declarative.ts`）与资产安全网（Persona 库、在线轻/全备份、`.dramaticer.zip` 复用 `fflate`+`yaml` 零新依赖）
-   - `06` `st-compat` 正交子插件群（`st-importer` / `st-worldbook` / `st-preset` / `st-mvu`）
-   - `07` `compat.st-card-sandbox`（Card-UI v2 一期：Portal 宿主、`/sandbox-assets/`、防 SSRF、`sandbox_storage`、`Proxy` 零 `allow-same-origin`、头楼 CAS、三分组 CSP）
-   - `08` `UI_UX_AUDIT` P1-1…P1-10 收口与 500/1000 楼长程、三态插件热开关、Card-UI 安全与全量 G1–G10 验收。
+1. **推进 `p1b-converge/02`**：落地原生 `native.world-codex` 插件（迁移 `v90`：`world_axioms`、`entity_profiles`、`entity_relations`、`open_threads`、`codex_revision` 绑定 `contextPackFingerprint`，L0–L3 四级喂入、旧故事惰性回退与防双注入）。
+2. 后续依次推进 `p1b-converge/03`..`08`。
 
 ## 眼下要注意
 - **严守不变量与红线（I1–I18）**：`packages/core` 零 ST 概念且零工作区跨包依赖；严禁修改或删除 `nodes.raw`（无条件 `nodes_no_delete`）；严禁全仓任何沙箱出现 `allow-same-origin`；I6 回合模式纯手动切换；`.dramaticer.zip` 严守 I3 零新增 npm 依赖。

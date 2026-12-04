@@ -1,23 +1,33 @@
 import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
 import {
-	BLUEPRINT_SUGGESTION_JOB_KIND,
-	blueprintSuggestionNeedsRun,
-	createBlueprintSuggestionHandler,
-} from "../blueprint/suggestions.js";
-import {
 	CANDIDATE_ACTIONS_JOB_KIND,
 	createCandidateActionsHandler,
-} from "../director/candidates.js";
+} from "../direction/candidates.js";
 import {
 	CHAPTER_PLAN_JOB_KIND,
 	chapterPlanNeedsRun,
 	createChapterPlanHandler,
-} from "../director/chapter-plan.js";
+} from "../direction/chapter-plan.js";
+import {
+	OPENING_CANDIDATES_JOB_KIND,
+	createOpeningCandidatesHandler,
+	openingCandidatesNeedRun,
+} from "../direction/opening-candidates.js";
+import {
+	OPENING_JOB_KIND,
+	createOpeningHandler,
+	openingPackNeedsRun,
+} from "../direction/opening.js";
 import {
 	DIRECTOR_PLAN_JOB_KIND,
 	createDirectorPlanHandler,
 	directorPlanNeedsRun,
-} from "../director/planner.js";
+} from "../direction/planner.js";
+import {
+	BLUEPRINT_SUGGESTION_JOB_KIND,
+	blueprintSuggestionNeedsRun,
+	createBlueprintSuggestionHandler,
+} from "../direction/suggestions.js";
 import type { LlmClient } from "../domain/llm.js";
 import {
 	IMAGE_ORGANIZER_JOB_KIND,
@@ -79,16 +89,6 @@ import {
 } from "../memory/rolling-archive.js";
 import { SCENE_JOB_KIND, createSceneHandler } from "../memory/scene.js";
 import { createSummaryHandler } from "../memory/summarize.js";
-import {
-	OPENING_CANDIDATES_JOB_KIND,
-	createOpeningCandidatesHandler,
-	openingCandidatesNeedRun,
-} from "../opening/candidates.js";
-import {
-	OPENING_JOB_KIND,
-	createOpeningHandler,
-	openingPackNeedsRun,
-} from "../opening/opening.js";
 import type { PluginDefinition } from "../plugins/contracts.js";
 import { createStaticKernel } from "../plugins/static-kernel.js";
 import { GAP_PASS_JOB_KIND, createGapPassHandler } from "./gap-pass.js";

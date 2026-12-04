@@ -3,7 +3,6 @@ import type { StorySandboxView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { ImageSettings } from "./ImageSettings";
 import { ImportInto } from "./ImportInto";
 import {
 	Cover,
@@ -654,7 +653,6 @@ export function Lore() {
 					</div>
 				</>
 			) : null}
-			<ImageSettings storyId={storyId} />
 		</section>
 	);
 }

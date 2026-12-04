@@ -185,6 +185,9 @@ export class ApiClient {
 	readonly updateTemplate: SettingsApi["updateTemplate"];
 	readonly deleteTemplate: SettingsApi["deleteTemplate"];
 	readonly getStoryFeatures: SettingsApi["getStoryFeatures"];
+	readonly getStoryPlugins: SettingsApi["getStoryPlugins"];
+	readonly updateStoryPlugins: SettingsApi["updateStoryPlugins"];
+	readonly migrateStoryLore: SettingsApi["migrateStoryLore"];
 	readonly getOpenings: SettingsApi["getOpenings"];
 	readonly generateOpenings: SettingsApi["generateOpenings"];
 	readonly getGreetings: SettingsApi["getGreetings"];
@@ -299,6 +302,9 @@ export class ApiClient {
 		this.updateTemplate = settings.updateTemplate;
 		this.deleteTemplate = settings.deleteTemplate;
 		this.getStoryFeatures = settings.getStoryFeatures;
+		this.getStoryPlugins = settings.getStoryPlugins;
+		this.updateStoryPlugins = settings.updateStoryPlugins;
+		this.migrateStoryLore = settings.migrateStoryLore;
 		this.getOpenings = settings.getOpenings;
 		this.generateOpenings = settings.generateOpenings;
 		this.getGreetings = settings.getGreetings;

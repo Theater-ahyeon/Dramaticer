@@ -141,6 +141,8 @@ export interface ApiRouteOptions {
 	readonly store: StoryStore;
 	readonly maxJsonBodyBytes: number;
 	readonly runtime: StoryRuntimeManager | null;
+	/** 故事级插件作用域与内核缓存管理器（独立于渠道配置，供楼层渲染与插件热重载使用）。 */
+	readonly scopeManager?: StoryRuntimeManager | null;
 	/** 助手运行时；没有配置渠道时为 null。 */
 	readonly assistantRuntime: AssistantRuntimeManager | null;
 	readonly assistantRuns: AssistantRunCoordinator;

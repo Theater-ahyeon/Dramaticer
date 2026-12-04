@@ -134,6 +134,10 @@ async function importStCardStory(
 	};
 	const node = body.nodes.find((item) => item.role === "assistant");
 	if (node === undefined) throw new Error("导入后没有开场楼层");
+	const pluginEnable = await page.request.put(`/api/stories/${id}/plugins`, {
+		data: { switches: { "compat.st-card-sandbox": true } },
+	});
+	expect(pluginEnable.ok()).toBeTruthy();
 	return { storyId: id, nodeId: node.id };
 }
 

@@ -2,9 +2,9 @@ import type {
 	ContextTraceEntry,
 	RetrievalInjectionTrace,
 } from "../context/assembler.js";
-import type { DirectorDecision } from "../director/types.js";
 import type { BackgroundBudgetEvent } from "../domain/background.js";
 import type { ResolvedDirectorBeat } from "../domain/director-plan-resolve.js";
+import type { DirectorDecision } from "../domain/director.js";
 import type { TurnHookTraceEntry } from "../domain/extensions.js";
 import type { LedgerFact } from "../ledger/read.js";
 import type { SceneBoundary } from "../ledger/scenes.js";

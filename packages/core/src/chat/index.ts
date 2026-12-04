@@ -12,6 +12,7 @@ export * from "./plan-turn.js";
 export * from "./profile.js";
 export * from "./providers.js";
 export * from "./slot-plugins.js";
+export * from "./story-assembler.js";
 export * from "./template.js";
 export * from "./turn-compiler.js";
 export * from "./turn.js";

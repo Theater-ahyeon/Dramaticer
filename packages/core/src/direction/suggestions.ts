@@ -32,13 +32,13 @@ import {
 	isBlueprintSuggestionStatus,
 	readBlueprintSuggestionNote,
 } from "../domain/blueprint-suggestions.js";
+import type { BlueprintEntry } from "../domain/blueprint.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import type { LlmClient, LlmMessage } from "../llm/types.js";
 import { NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
-import type { BlueprintEntry } from "./story-blueprint.js";
 
 export {
 	type AcceptBlueprintSuggestionInput,

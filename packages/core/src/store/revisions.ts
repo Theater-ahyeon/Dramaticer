@@ -11,12 +11,15 @@ export interface StoryKvRevisionStore {
 /** `story_kv` 中维护的单调递增版本号键（零 DDL 迁移冲突，供 context_pack O(1) 失效校验）。 */
 export const LORE_REVISION_KV_KEY = "context.lore_revision";
 export const WRITING_REVISION_KV_KEY = "context.writing_revision";
+export const PLUGINS_SCOPE_OVERRIDES_KV_KEY = "plugins.scope_overrides";
+export const PLUGINS_SCOPE_REVISION_KV_KEY = "plugins.scope_revision";
 export { ROLLING_REVISION_KV_KEY };
 
 export type StoryRevisionKey =
 	| typeof LORE_REVISION_KV_KEY
 	| typeof WRITING_REVISION_KV_KEY
-	| typeof ROLLING_REVISION_KV_KEY;
+	| typeof ROLLING_REVISION_KV_KEY
+	| typeof PLUGINS_SCOPE_REVISION_KV_KEY;
 
 function parseRevision(raw: unknown): number {
 	if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
@@ -106,5 +109,23 @@ export function bumpRollingRevision(
 ): number {
 	const next = readRollingRevision(store, storyId) + 1;
 	store.setStoryValue(storyId, ROLLING_REVISION_KV_KEY, next);
+	return next;
+}
+
+export function readPluginsScopeRevision(
+	store: Pick<StoryKvRevisionStore, "getStoryValue">,
+	storyId: string,
+): number {
+	return parseRevision(
+		store.getStoryValue(storyId, PLUGINS_SCOPE_REVISION_KV_KEY),
+	);
+}
+
+export function bumpPluginsScopeRevision(
+	store: StoryKvRevisionStore,
+	storyId: string,
+): number {
+	const next = readPluginsScopeRevision(store, storyId) + 1;
+	store.setStoryValue(storyId, PLUGINS_SCOPE_REVISION_KV_KEY, next);
 	return next;
 }

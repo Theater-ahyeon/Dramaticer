@@ -6,8 +6,8 @@ import {
 	compileTurnContext,
 } from "../context/compiler.js";
 import { readQueuedContextReinjects } from "../context/reinject.js";
-import { formatDirectorNotes } from "../director/notes.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
+import { formatDirectorNotes } from "../domain/director-notes.js";
 import {
 	type RerollReason,
 	formatRerollCorrection,

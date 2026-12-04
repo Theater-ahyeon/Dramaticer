@@ -14,6 +14,10 @@ import {
 	type ReplaceDirectorCandidateActionsOptions,
 	isDirectorCandidateKind,
 } from "../domain/director-notes.js";
+import {
+	type DirectorIntensity,
+	renderByIntensity,
+} from "../domain/director.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { type LedgerEntities, listLedgerEntities } from "../ledger/read.js";
@@ -24,7 +28,6 @@ import {
 } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
-import { type DirectorIntensity, renderByIntensity } from "./intensity.js";
 import { type ResolvedDirectorBeat, resolveCurrentBeat } from "./plan.js";
 import { formatClue, formatRelation } from "./planner.js";
 

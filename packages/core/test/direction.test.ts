@@ -162,7 +162,6 @@ describe("剧情走向两栏", () => {
 		seed(store);
 		const view = readDirectionView(store, "s1");
 		expect(view.nodeId).toBe("a2");
-		expect(view.tension).toBe("medium");
 		expect(view.wants.map((item) => item.id)).toEqual([
 			"premise:question",
 			"premise:tone",

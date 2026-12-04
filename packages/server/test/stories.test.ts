@@ -249,6 +249,22 @@ describe("导入接口", () => {
 		expect(running.store.listEntities("story-1")).toHaveLength(3);
 		expect(running.store.listLoreEntries("story-1")).toHaveLength(2);
 		expect(running.store.listNpcAgendas("story-1")).toHaveLength(1);
+		expect(
+			running.store.listBackgroundJobs({
+				storyId: "story-1",
+				kinds: [VISUAL_PROFILE_JOB_KIND],
+			}),
+		).toHaveLength(0);
+
+		const enableVisual = await request(
+			running.origin,
+			"/api/stories/story-1/plugins",
+			{
+				method: "PUT",
+				body: JSON.stringify({ switches: { "native.visual-stage": true } }),
+			},
+		);
+		expect(enableVisual.status).toBe(200);
 		const profileJobs = running.store.listBackgroundJobs({
 			storyId: "story-1",
 			kinds: [VISUAL_PROFILE_JOB_KIND],

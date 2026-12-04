@@ -1,10 +1,10 @@
-import {
-	type MilestoneProgress,
-	planMilestonePromiseDiffs,
-	readActiveMilestone,
-} from "../blueprint/milestones.js";
-import { BLUEPRINT_MILESTONE_HARDNESS_LABELS } from "../blueprint/story-blueprint.js";
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
+import { BLUEPRINT_MILESTONE_HARDNESS_LABELS } from "../domain/blueprint.js";
+import {
+	type DirectorChapterReviewPayload,
+	MIN_CHAPTER_FOCUS_LINES,
+	assertDirectorChapterReviewPayload,
+} from "../domain/director-lines.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
 import { guardBackgroundWrite, readEffectiveEdits } from "../edits/index.js";
 import {
@@ -24,11 +24,6 @@ import { readStoryPromiseLimit } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
-	type DirectorChapterReviewPayload,
-	MIN_CHAPTER_FOCUS_LINES,
-	assertDirectorChapterReviewPayload,
-} from "./chapter.js";
-import {
 	type DirectorLineDiff,
 	type DirectorLineState,
 	assertDirectorLineDiffs,
@@ -37,6 +32,11 @@ import {
 	formatDirectorLine,
 	readPlayerIntent,
 } from "./lines.js";
+import {
+	type MilestoneProgress,
+	planMilestonePromiseDiffs,
+	readActiveMilestone,
+} from "./milestones.js";
 
 /** 后台任务类型：章末在间隙里清点伏笔、规划下一章并更新线。 */
 export const CHAPTER_PLAN_JOB_KIND = "chapter_plan";

@@ -1,7 +1,7 @@
 import type { ParsedContent } from "../blocks/types.js";
 import type { ContextSlotProviders } from "../context/assembler.js";
 import type { ContextTemplate } from "../context/template.js";
-import type { DirectorPush } from "../director/lines.js";
+import type { DirectorPush } from "../direction/lines.js";
 import type { HeadCasGuard } from "../domain/cas.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import type { IllustrateTurnOptions } from "../images/tool.js";

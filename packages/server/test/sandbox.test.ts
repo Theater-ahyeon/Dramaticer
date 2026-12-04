@@ -376,6 +376,16 @@ describe("楼层渲染接口", () => {
 			},
 		);
 		expect(imported.status).toBe(200);
+		expect(
+			(
+				await request(running.origin, `/api/stories/${storyId}/plugins`, {
+					method: "PUT",
+					body: JSON.stringify({
+						switches: { "compat.st-card-sandbox": true },
+					}),
+				})
+			).status,
+		).toBe(200);
 		const path = (await (
 			await request(running.origin, `/api/stories/${storyId}/path`)
 		).json()) as StoryPath;
@@ -492,6 +502,16 @@ describe("楼层渲染接口", () => {
 			(
 				await post(running.origin, `/api/stories/${storyId}/import`, {
 					card: { format: "json", data: stCard() },
+				})
+			).status,
+		).toBe(200);
+		expect(
+			(
+				await request(running.origin, `/api/stories/${storyId}/plugins`, {
+					method: "PUT",
+					body: JSON.stringify({
+						switches: { "compat.st-card-sandbox": true },
+					}),
 				})
 			).status,
 		).toBe(200);

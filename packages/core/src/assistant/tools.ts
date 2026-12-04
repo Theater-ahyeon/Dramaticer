@@ -1,7 +1,7 @@
 import { BUILTIN_PLUGINS } from "../chat/builtin-plugins.js";
 import { createDefaultContextTemplate } from "../chat/template.js";
 import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../context/template.js";
-import { readDirectorPlan, resolveCurrentBeat } from "../director/plan.js";
+import { readDirectorPlan, resolveCurrentBeat } from "../direction/plan.js";
 import { explainNode, renderExplainReport } from "../explain/explain.js";
 import type { JsonObject } from "../json.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";

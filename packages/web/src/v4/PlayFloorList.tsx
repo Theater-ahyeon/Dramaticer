@@ -347,13 +347,15 @@ export function PlayFloorList({
 										从这里分支
 									</button>
 								)}
-								<button
-									type="button"
-									disabled={busy || organizing.has(node.id)}
-									onClick={() => session.organizeImages(node.id)}
-								>
-									{organizing.has(node.id) ? "整理中…" : "画这一幕"}
-								</button>
+								{session.visualStageEnabled ? (
+									<button
+										type="button"
+										disabled={busy || organizing.has(node.id)}
+										onClick={() => session.organizeImages(node.id)}
+									>
+										{organizing.has(node.id) ? "整理中…" : "画这一幕"}
+									</button>
+								) : null}
 								<button
 									type="button"
 									onClick={() => session.openContextFull(node.id)}
@@ -365,7 +367,7 @@ export function PlayFloorList({
 								<output className="image-hint">
 									{imageHint.text}{" "}
 									<TLink
-										to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=adv`}
+										to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}
 									>
 										去故事设置
 									</TLink>

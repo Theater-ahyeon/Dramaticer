@@ -2,7 +2,7 @@ import {
 	type ContextTemplate,
 	assertContextTemplate,
 } from "../context/template.js";
-import { parseDirectorPlan, replaceDirectorPlan } from "../director/plan.js";
+import { parseDirectorPlan, replaceDirectorPlan } from "../direction/plan.js";
 import {
 	ASSISTANT_ACTION_KINDS,
 	ASSISTANT_ACTION_STATUSES,

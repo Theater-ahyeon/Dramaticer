@@ -55,7 +55,6 @@ interface View {
 		readonly text: string;
 		readonly locked: boolean;
 	}[];
-	readonly tension: string;
 }
 
 function seed(running: RunningServer): void {
@@ -138,13 +137,6 @@ describe("剧情走向的接口", () => {
 		expect(afterEdit.view.wants[0]?.locked).toBe(true);
 		expect(afterEdit.view.wants[0]?.text).toBe("门外的人想要什么");
 
-		const tension = await post(
-			running.origin,
-			"/api/stories/s1/direction/edit",
-			{ op: "set-tension", tension: "tight" },
-		);
-		expect(tension.status).toBe(200);
-
 		const locked = await post(
 			running.origin,
 			"/api/stories/s1/direction/edit",
@@ -155,7 +147,6 @@ describe("剧情走向的接口", () => {
 			running.origin,
 			"/api/stories/s1/direction",
 		);
-		expect(afterLock.tension).toBe("tight");
 		expect(
 			afterLock.opens.find((item) => item.id === "line:rel-1")?.locked,
 		).toBe(true);

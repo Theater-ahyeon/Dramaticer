@@ -40,6 +40,7 @@ import {
 	requireText,
 } from "./routes-common.js";
 import { handleMemoryRoute } from "./routes-memory.js";
+import { handlePluginsRoute } from "./routes-plugins.js";
 import type { ApiRouteOptions } from "./routes.js";
 
 /**
@@ -60,6 +61,9 @@ export async function handleNextStoryRoute(
 		return true;
 	}
 	if (await handleCardRoute(req, res, method, options, storyId, parts)) {
+		return true;
+	}
+	if (await handlePluginsRoute(req, res, method, options, storyId, parts)) {
 		return true;
 	}
 	if (third === "stats" && fourth === "rerolls" && parts.length === 4) {

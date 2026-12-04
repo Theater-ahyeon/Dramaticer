@@ -1,8 +1,4 @@
 import {
-	formatWritingBlueprintSummary,
-	readWritingBlueprintSummary,
-} from "../blueprint/summary.js";
-import {
 	buildCanonWorldIndex,
 	sliceCanonEntityPage,
 } from "../canon/compile.js";
@@ -17,7 +13,11 @@ import type {
 import {
 	collectDirectorLineHistoryIds,
 	readPlayerIntent,
-} from "../director/lines.js";
+} from "../direction/lines.js";
+import {
+	formatWritingBlueprintSummary,
+	readWritingBlueprintSummary,
+} from "../direction/summary.js";
 import { selectReunionMentions } from "../ledger/reunion.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
 import { readSceneSegments } from "../ledger/scenes.js";

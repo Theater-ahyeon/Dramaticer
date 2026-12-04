@@ -4,9 +4,10 @@ import type {
 	WritingEntry,
 } from "@dramaticer/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AdvancedSettings } from "./AdvancedSettings";
+import { PluginConsole } from "./PluginConsole";
 import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
@@ -110,11 +111,10 @@ const DIALS: readonly {
 const TABS = [
 	["write", "写作"],
 	["feat", "功能"],
-	["model", "模型"],
 	["adv", "高级"],
 ] as const;
 
-/** 设置页：写作选项、功能开关与档位、模型。 */
+/** 设置页：写作选项、功能开关与档位、高级设置。 */
 export function Prefs() {
 	const { storyId = "" } = useParams();
 	const [search, setSearch] = useSearchParams();
@@ -132,17 +132,6 @@ export function Prefs() {
 	const stats = useLoad<FeatureStats>(
 		() => api.get(sp(storyId, "/features/stats")),
 		[storyId],
-	);
-	// 渠道配置提醒（例如后台保底与主模型共用渠道）；没有渠道文件时为空。
-	const channelWarnings = useLoad<readonly string[]>(
-		() =>
-			tab === "model"
-				? api
-						.getChannels()
-						.then((view) => view.warnings)
-						.catch(() => [])
-				: Promise.resolve([]),
-		[tab],
 	);
 	const card = useLoad<CardView>(
 		() => api.get(sp(storyId, "/card")),
@@ -509,6 +498,7 @@ export function Prefs() {
 
 			{tab === "feat" ? (
 				<div>
+					<PluginConsole storyId={storyId} />
 					<div id="groups">
 						{(features.data?.groups ?? []).map((group) => (
 							<div className="grp" key={group.group}>
@@ -583,39 +573,6 @@ export function Prefs() {
 				</div>
 			) : null}
 
-			{tab === "model" ? (
-				<div id="models">
-					<div className="dial">
-						<div>
-							<h3>渠道与模型</h3>
-							{(channelWarnings.data ?? []).length > 0 ? (
-								<ul className="channel-warnings" aria-label="渠道配置提醒">
-									{(channelWarnings.data ?? []).map((warning) => (
-										<li key={warning}>{warning}</li>
-									))}
-								</ul>
-							) : null}
-							<div className="stat">
-								<span>
-									{card.data?.recommendedMode
-										? `这张卡推荐：${{ fast: "快速", plan: "规划", deep: "深度" }[card.data.recommendedMode] ?? card.data.recommendedMode}；可在故事页「⋯」或「高级 → 实验」手动切换（只影响本故事）`
-										: "默认快速；可在故事页「⋯」或「高级 → 实验」手动切换（只影响本故事）"}
-								</span>
-								<Link className="btn ghost sm" to="?tab=adv">
-									去实验选择写法
-								</Link>
-							</div>
-						</div>
-						<Link
-							className="btn"
-							style={{ textDecoration: "none" }}
-							to="/settings"
-						>
-							选渠道和模型
-						</Link>
-					</div>
-				</div>
-			) : null}
 			{tab === "adv" ? <AdvancedSettings storyId={storyId} /> : null}
 		</section>
 	);

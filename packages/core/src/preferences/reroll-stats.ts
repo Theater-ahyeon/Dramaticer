@@ -1,7 +1,7 @@
 import {
 	type DirectorInterferenceStats,
 	readDirectorInterferenceStats,
-} from "../director/interference.js";
+} from "../direction/interference.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	REROLL_REASONS,

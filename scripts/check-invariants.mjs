@@ -97,9 +97,6 @@ const OWNERSHIP = {
 	"world-model": { layer: "L2", rank: 4 }, // transitional: merges into memory
 	canon: { layer: "L2", rank: 5 },
 	direction: { layer: "L2", rank: 6 },
-	director: { layer: "L2", rank: 6 }, // transitional: merges into direction
-	blueprint: { layer: "L2", rank: 6 }, // transitional: merges into direction
-	opening: { layer: "L2", rank: 6 }, // transitional: merges into direction
 	context: { layer: "L2", rank: 7 },
 	preferences: { layer: "L2", independent: true },
 	explain: { layer: "L2", independent: true },

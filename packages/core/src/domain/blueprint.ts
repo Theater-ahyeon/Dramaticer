@@ -85,8 +85,8 @@ export interface BlueprintPremise extends BlueprintEntryBase {
 	readonly tone: string;
 	readonly endings: readonly string[];
 	readonly redLines: readonly string[];
-	/** 拉力：松、中、紧；只影响导演的候选顺序，不改变玩家当轮的行动。 */
-	readonly tension: BlueprintTension;
+	/** 历史兼容字段（已废弃 placebo，仅保留读取旧库）。 */
+	readonly tension?: BlueprintTension;
 }
 
 /** 一卷：这一卷的核心问题与起止状态。 */
@@ -463,7 +463,7 @@ export function readBlueprintTension(
 	const premise = entries.find(
 		(entry): entry is BlueprintPremise => entry.kind === "premise",
 	);
-	return premise === undefined ? null : premise.tension;
+	return premise === undefined ? null : (premise.tension ?? null);
 }
 
 /** 校验一条蓝图修改；`set` 必须带完整条目，`delete` 只带 id。 */

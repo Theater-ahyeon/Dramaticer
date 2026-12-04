@@ -11,11 +11,12 @@ import {
 	resolveStoryBackgroundKinds,
 } from "@dramaticer/core";
 
-/** 调度只用运行时里的后台客户端与 embedding 客户端；测试可以给别的实现。 */
+/** 调度只用运行时里的后台客户端、embedding 客户端与故事级任务注册表；测试可以给别的实现。 */
 export interface BackgroundRuntime {
 	readonly backgroundClient: LlmClient | null;
 	readonly plannerClient: LlmClient | null;
 	readonly embedder: EmbeddingClient | null;
+	readonly backgroundRegistry?: BackgroundJobRegistry;
 }
 
 export interface BackgroundRuntimeSource {
@@ -44,7 +45,7 @@ export interface BackgroundSchedulerOptions {
 export class BackgroundScheduler {
 	readonly #store: StoryStore;
 	readonly #runtime: BackgroundRuntimeSource;
-	readonly #createRegistry: BackgroundRegistryFactory;
+	readonly #createRegistry: BackgroundRegistryFactory | null;
 	readonly #log: (line: string) => void;
 	readonly #limit: number | undefined;
 	readonly #now: (() => number) | undefined;
@@ -60,14 +61,7 @@ export class BackgroundScheduler {
 	constructor(options: BackgroundSchedulerOptions) {
 		this.#store = options.store;
 		this.#runtime = options.runtime;
-		this.#createRegistry =
-			options.createRegistry ??
-			((runtime) =>
-				createDefaultBackgroundJobRegistry({
-					embedder: runtime.embedder,
-					plannerClient: runtime.plannerClient,
-					illustrate: this.#illustrate,
-				}));
+		this.#createRegistry = options.createRegistry ?? null;
 		this.#log = options.log;
 		this.#limit = options.limit;
 		this.#now = options.now;
@@ -76,14 +70,19 @@ export class BackgroundScheduler {
 
 	/** 返回最近运行或默认参数构造的后台任务注册表，供只读状态/预算查询使用。 */
 	getRegistry(): BackgroundJobRegistry {
-		return (
-			this.#lastRegistry ??
-			this.#createRegistry({
+		if (this.#lastRegistry !== null) return this.#lastRegistry;
+		if (this.#createRegistry !== null) {
+			return this.#createRegistry({
 				backgroundClient: null,
 				plannerClient: null,
 				embedder: null,
-			})
-		);
+			});
+		}
+		return createDefaultBackgroundJobRegistry({
+			embedder: null,
+			plannerClient: null,
+			illustrate: this.#illustrate,
+		});
 	}
 
 	/** 把一个故事排进后台队列；最近调度的故事排在最前，重复调度只保留一次。 */
@@ -154,7 +153,15 @@ export class BackgroundScheduler {
 			this.#log("后台任务跳过：没有可用的后台客户端");
 			return false;
 		}
-		const registry = this.#createRegistry(runtime);
+		const registry =
+			this.#createRegistry !== null
+				? this.#createRegistry(runtime)
+				: (runtime.backgroundRegistry ??
+					createDefaultBackgroundJobRegistry({
+						embedder: runtime.embedder,
+						plannerClient: runtime.plannerClient,
+						illustrate: this.#illustrate,
+					}));
 		this.#lastRegistry = registry;
 		const kinds = resolveStoryBackgroundKinds(
 			registry,

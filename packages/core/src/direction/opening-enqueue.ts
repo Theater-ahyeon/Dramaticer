@@ -3,7 +3,7 @@ import type { StoryStore } from "../store/story-store.js";
 import {
 	OPENING_CANDIDATES_JOB_KIND,
 	openingCandidatesNeedRun,
-} from "./candidates.js";
+} from "./opening-candidates.js";
 import { OPENING_JOB_KIND, openingPackNeedsRun } from "./opening.js";
 
 /**

@@ -101,7 +101,6 @@ describe("故事设置表单", () => {
 			structuredOutput: "function-call",
 			reasoning: "high",
 			viewpoint: "云裳",
-			gapPassEnabled: true,
 			directorConfig: {
 				...DIRECTOR,
 				mode: "blind",
@@ -137,7 +136,6 @@ describe("故事设置表单", () => {
 			deepContextTokenLimit: 48_000,
 			deepRecentToolSteps: 4,
 			viewpoint: "云裳",
-			gapPassEnabled: true,
 			gapPlanSeconds: 212,
 			imageConfig: settings.imageConfig,
 			directorConfig: settings.directorConfig,

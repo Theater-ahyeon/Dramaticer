@@ -1,15 +1,15 @@
+import {
+	type BlueprintEntry,
+	type BlueprintMilestone,
+	type BlueprintVolume,
+	assertBlueprintEntries,
+} from "../domain/blueprint.js";
 import type { DirectorLineState } from "../domain/director-lines.js";
 import {
 	type MilestoneProgress,
 	readMilestoneProgress,
 	selectActiveMilestone,
 } from "./milestones.js";
-import {
-	type BlueprintEntry,
-	type BlueprintMilestone,
-	type BlueprintVolume,
-	assertBlueprintEntries,
-} from "./story-blueprint.js";
 
 /** 写作上下文能看到的蓝图摘要；完整蓝图只留在导演层。 */
 export interface WritingBlueprintSummary {

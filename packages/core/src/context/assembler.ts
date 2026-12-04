@@ -1,4 +1,4 @@
-import type { DirectorPush } from "../director/lines.js";
+import type { DirectorPush } from "../direction/lines.js";
 import type { HistoryViewTrace } from "../domain/blocks.js";
 import type {
 	CompiledChapterArchive,

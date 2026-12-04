@@ -1,6 +1,5 @@
 import type {
 	BlueprintSuggestionOperation,
-	BlueprintTension,
 	DirectionOpenItem,
 	DirectionView,
 	DirectionWantItem,
@@ -9,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
-import { Editable, Seg, Tog, useAct, useLoad, useToast } from "./ui";
+import { Editable, Tog, useAct, useLoad, useToast } from "./ui";
 
 const OPERATIONS: readonly {
 	op: BlueprintSuggestionOperation;
@@ -278,17 +277,6 @@ export function DirectionPanel({
 		<>
 			{compact ? null : (
 				<div className="dirhead">
-					<span className="label">约束</span>
-					<Seg<BlueprintTension>
-						label="剧情走向的约束"
-						value={data.tension}
-						options={[
-							{ v: "loose", label: "弱" },
-							{ v: "medium", label: "中" },
-							{ v: "tight", label: "强" },
-						]}
-						onChange={(tension) => run({ op: "set-tension", tension })}
-					/>
 					<Tog
 						pressed={data.spoilers === "hide"}
 						onChange={(hide) =>

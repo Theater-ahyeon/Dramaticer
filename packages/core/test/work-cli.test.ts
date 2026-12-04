@@ -309,7 +309,9 @@ describe("dramaticer work", () => {
 
 		const store = StoryStore.open(dbPath);
 		try {
-			store.updateStorySettings("s1", { gapPassEnabled: true });
+			store.setStoryValue("s1", "plugins.scope_overrides", {
+				options: { "native.memory-scene": { gapPassEnabled: true } },
+			});
 		} finally {
 			store.close();
 		}

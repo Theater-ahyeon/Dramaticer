@@ -22,14 +22,14 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] L0 `domain/extensions.ts` 补齐正交能力组元数据、4 套 Profiles 与最小互斥矩阵（`world-knowledge` 互斥；`compat.st-card-sandbox`/`compat.st-mvu` 为 `additive`），`resolveStoryPluginSet` 拒绝冲突并给出中文切换建议
-- [ ] `StoryPluginAssembler`、`StoryRuntimeManager`、`BackgroundScheduler`、`renderStoryFloors` 完成故事作用域隔离与 `dispose()`；`story_kv` 落地 `plugins.scope_overrides` 与 `plugins.scope_revision`（`scope_revision++ -> dispose -> writing_revision++`）
-- [ ] 半途切换默认 `retain` 留存；一键 `lore_entries` 迁移带 `migrated` 标记防双注入；`@dramaticer/protocol` + `/api/stories/:id/plugins*` + Web 中文功能控制台上线
-- [ ] `director`/`blueprint`/`opening` 全部合并入 `direction`（更新 `OWNERSHIP` 与 `--write-baseline`，维持 `G1=0`/`G2=0`/`G10=0`）；`gapPassEnabled` 迁入插件开关
-- [ ] 删除 12/20 槽裸编辑器（`AdvancedTemplateSection`/`TemplateEditor`）、`Prefs` 空壳 `model` 页与走向 `tension` placebo；生图五大块移出设定与设置主页进入默认关闭可选插件组
-- [ ] 单测覆盖 `resolveStoryPluginSet` 互斥校验、故事作用域隔离与热重载 `dispose()`、`retain` 与 `lore_entries` 迁移；`pnpm check` 与 `budget.mjs` 全绿
+- [x] L0 `domain/extensions.ts` 补齐正交能力组元数据、4 套 Profiles 与最小互斥矩阵（`world-knowledge` 互斥；`compat.st-card-sandbox`/`compat.st-mvu` 为 `additive`），`resolveStoryPluginSet` 拒绝冲突并给出中文切换建议
+- [x] `StoryPluginAssembler`、`StoryRuntimeManager`、`BackgroundScheduler`、`renderStoryFloors` 完成故事作用域隔离与 `dispose()`；`story_kv` 落地 `plugins.scope_overrides` 与 `plugins.scope_revision`（`scope_revision++ -> dispose -> writing_revision++`）
+- [x] 半途切换默认 `retain` 留存；一键 `lore_entries` 迁移带 `migrated` 标记防双注入；`@dramaticer/protocol` + `/api/stories/:id/plugins*` + Web 中文功能控制台上线
+- [x] `director`/`blueprint`/`opening` 全部合并入 `direction`（更新 `OWNERSHIP` 与 `--write-baseline`，维持 `G1=0`/`G2=0`/`G10=0`）；`gapPassEnabled` 迁入插件开关
+- [x] 删除 12/20 槽裸编辑器（`AdvancedTemplateSection`/`TemplateEditor`）、`Prefs` 空壳 `model` 页与走向 `tension` placebo；生图五大块移出设定与设置主页进入默认关闭可选插件组
+- [x] 单测覆盖 `resolveStoryPluginSet` 互斥校验、故事作用域隔离与热重载 `dispose()`、`retain` 与 `lore_entries` 迁移；`pnpm check` 与 `budget.mjs` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -40,3 +40,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.2、§1.1、§1.3、§1.4、§3(G1/G3/G10)、§4(`P1-b` `01`)
 
 ## Comments
+完成：2026-12-04 落地 Cordis 双作用域插件装配底座、4 套组合与中文功能控制台、lore_entries 拆包暂存迁移与 4 项旧壳清理（director/blueprint/opening 合入 direction、gapPassEnabled 迁入插件、删三处空/裸壳、生图五大块迁入懒加载默认关闭插件组），全量 pnpm check（326/326 单测文件 / 2758 passed, 7 live skipped）与 10 组 Playwright E2E（28/28）及 budget.mjs 全绿（未执行 git commit，留待 Verification Wave 验收）。

@@ -147,12 +147,20 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await seedVisuals(page, storyId);
 
 	await page.goto(`/stories/${storyId}/prefs?tab=adv`);
+	await expect(page.getByRole("region", { name: "生图" })).toHaveCount(0);
+
+	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+	const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
+	await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
+	await visualSwitch.click();
+	await expect(visualSwitch).toHaveAttribute("aria-checked", "true");
+
 	const imageSection = page.getByRole("region", { name: "生图" });
 	await expect(imageSection).toBeVisible();
 	await imageSection.getByLabel("workflow").selectOption(workflowId);
 	for (const trigger of ["manual", "scene_end"] as const) {
 		await imageSection.getByLabel("触发频率").selectOption(trigger);
-		await page.getByRole("button", { name: "保存故事设置" }).click();
+		await page.getByRole("button", { name: "保存生图设置" }).click();
 		await expect(page.getByText("已保存", { exact: true })).toBeVisible();
 		await page.reload();
 		await expect(
@@ -165,7 +173,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await imageSection.getByRole("button", { name: "新增替换规则" }).click();
 	await imageSection.getByLabel("规则 1 查找").fill("门厅");
 	await imageSection.getByLabel("规则 1 替换为").fill("大厅");
-	await page.getByRole("button", { name: "保存故事设置" }).click();
+	await page.getByRole("button", { name: "保存生图设置" }).click();
 	await expect(page.getByText("已保存", { exact: true })).toBeVisible();
 
 	await page.reload();
@@ -175,6 +183,9 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await expect(reloaded.getByLabel("规则 1 替换为")).toHaveValue("大厅");
 
 	await page.goto(`/stories/${storyId}/play`);
+	await expect(
+		page.getByRole("button", { name: "画这一幕" }).first(),
+	).toBeVisible();
 	await sendTurn(page, storyId, "我推门走进门厅。");
 	const nodeId = await latestAssistantNodeId(page, storyId);
 	const first = await waitForImages(page, nodeId, 1);
@@ -207,7 +218,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	expect(second.map((image) => image.status)).toEqual(["done", "done"]);
 	expect(second[1]?.insertAfterParagraph).toBe(1);
 
-	await page.goto(`/stories/${storyId}/prefs?tab=adv`);
+	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
 	const preview = page.getByRole("region", { name: "生图" });
 	await expect(preview.getByText("门厅的灯").first()).toBeVisible();
 });
@@ -216,6 +227,11 @@ test("画面整理失败时故事页正文照常显示", async ({ page }) => {
 	await login(page);
 	const storyId = await createImportedStory(page, `整理失败 ${Date.now()}`);
 	const workflowId = await importWorkflow(page);
+	const pluginEnable = await page.request.put(
+		`/api/stories/${storyId}/plugins`,
+		{ data: { switches: { "native.visual-stage": true } } },
+	);
+	expect(pluginEnable.ok()).toBeTruthy();
 	const settings = await page.request.put(`/api/stories/${storyId}/settings`, {
 		data: {
 			imageConfig: {

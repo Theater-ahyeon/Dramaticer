@@ -1,20 +1,27 @@
 import {
+	type BackgroundJobRegistry,
 	type ContextSlotProviders,
 	type ContextTemplate,
 	DEFAULT_CONTEXT_TEMPLATE_ID,
 	type EmbeddingClient,
+	type HostExtensions,
+	type IllustrateHandlerOptions,
 	type LlmChannelsConfig,
 	type LlmStreamingClient,
 	type LlmToolTransport,
 	type RerankClient,
+	type StoryAssembledScope,
+	StoryPluginAssembler,
 	type StorySettings,
 	type StoryStore,
+	type TransportRewriter,
 	createDefaultContextTemplate,
 	createEmbeddingClient,
 	createFallbackClient,
 	createLlmClient,
 	createRerankClient,
-	createStandardChatSlots,
+	emptyHostExtensions,
+	readPluginsScopeRevision,
 	resolveDefaultMaxTokens,
 	resolveModelForRole,
 	resolveSupportsPrefill,
@@ -40,9 +47,12 @@ export interface BookBackgroundRuntime {
 	readonly model: string;
 }
 
-/** 一个故事跑一回合需要的全部东西；设置或渠道配置变化后整体重建。 */
+/** 一个故事跑一回合需要的全部东西；设置、插件作用域或渠道配置变化后整体重建。 */
 export interface StoryRuntime {
 	readonly settings: StorySettings;
+	readonly storyScope: StoryAssembledScope;
+	readonly backgroundRegistry: BackgroundJobRegistry;
+	readonly transportRewriter: TransportRewriter | null;
 	readonly modelAlias: string;
 	/** 正文模型的工具传输方式，来自模型配置或体检结果。 */
 	readonly toolTransport: LlmToolTransport;
@@ -61,23 +71,37 @@ export interface StoryRuntime {
 
 export interface StoryRuntimeManagerOptions {
 	readonly store: StoryStore;
-	readonly loadConfig: () => Promise<LlmChannelsConfig>;
+	readonly loadConfig?: (() => Promise<LlmChannelsConfig>) | null;
+	readonly extensions?: HostExtensions<StoryStore>;
+	readonly illustrate?: IllustrateHandlerOptions | null;
+	readonly globalPluginDefaults?: Readonly<Record<string, boolean>>;
 	readonly createClient?: RuntimeClientFactory;
 	readonly createEmbedder?: RuntimeEmbedderFactory;
 }
 
 interface CachedRuntime {
 	readonly key: string;
+	readonly scopeKey: string;
 	readonly runtime: StoryRuntime;
 }
 
-/** 设置更新时间或渠道配置内容变化后重建运行时，其余时候复用缓存。 */
+interface CachedScope {
+	readonly key: string;
+	readonly scope: StoryAssembledScope;
+}
+
+/** 设置更新时间、插件作用域版本或渠道配置变化后重建并回收旧故事运行时，其余时候复用缓存。 */
 export class StoryRuntimeManager {
 	readonly #store: StoryStore;
-	readonly #loadConfig: () => Promise<LlmChannelsConfig>;
+	readonly #loadConfig: (() => Promise<LlmChannelsConfig>) | null;
+	readonly #extensions: HostExtensions<StoryStore>;
+	readonly #illustrate: IllustrateHandlerOptions | null;
+	readonly #globalPluginDefaults: Readonly<Record<string, boolean>>;
+	readonly #assembler = new StoryPluginAssembler();
 	readonly #createClient: RuntimeClientFactory;
 	readonly #createEmbedder: RuntimeEmbedderFactory;
 	readonly #cache = new Map<string, CachedRuntime>();
+	readonly #scopeCache = new Map<string, CachedScope>();
 	#bookBackground: {
 		readonly key: string;
 		readonly runtime: BookBackgroundRuntime | null;
@@ -85,7 +109,10 @@ export class StoryRuntimeManager {
 
 	constructor(options: StoryRuntimeManagerOptions) {
 		this.#store = options.store;
-		this.#loadConfig = options.loadConfig;
+		this.#loadConfig = options.loadConfig ?? null;
+		this.#extensions = options.extensions ?? emptyHostExtensions<StoryStore>();
+		this.#illustrate = options.illustrate ?? null;
+		this.#globalPluginDefaults = options.globalPluginDefaults ?? {};
 		this.#createClient =
 			options.createClient ??
 			((config, alias) =>
@@ -95,20 +122,93 @@ export class StoryRuntimeManager {
 	}
 
 	async get(storyId: string): Promise<StoryRuntime> {
+		if (this.#loadConfig === null) {
+			throw new Error("服务端没有配置渠道");
+		}
 		const settings = this.#store.getStorySettings(storyId);
+		const scopeRevision = readPluginsScopeRevision(this.#store, storyId);
 		const config = await this.#loadConfig();
-		const key = `${settings.updatedAt}\u0000${configFingerprint(config)}`;
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}`;
+		const key = `${scopeKey}\u0000${configFingerprint(config)}`;
 		const cached = this.#cache.get(storyId);
 		if (cached?.key === key) return cached.runtime;
 		const runtime = await this.#build(storyId, settings, config);
-		this.#cache.set(storyId, { key, runtime });
+		if (cached !== undefined) {
+			await cached.runtime.storyScope.dispose();
+		}
+		const oldScope = this.#scopeCache.get(storyId);
+		if (oldScope !== undefined) {
+			this.#scopeCache.delete(storyId);
+			await oldScope.scope.dispose();
+		}
+		this.#cache.set(storyId, { key, scopeKey, runtime });
 		return runtime;
+	}
+
+	/** 取得故事作用域装配结果（供楼层渲染与沙箱策略复用，不要求已配置模型渠道）。 */
+	async getScope(storyId: string): Promise<StoryAssembledScope> {
+		const settings = this.#store.getStorySettings(storyId);
+		const scopeRevision = readPluginsScopeRevision(this.#store, storyId);
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}`;
+		const cachedRuntime = this.#cache.get(storyId);
+		if (cachedRuntime?.scopeKey === scopeKey) {
+			return cachedRuntime.runtime.storyScope;
+		}
+		const cachedScope = this.#scopeCache.get(storyId);
+		if (cachedScope?.key === scopeKey) {
+			return cachedScope.scope;
+		}
+		const scope = await this.#assembler.assemble({
+			store: this.#store,
+			storyId,
+			characterPrompt: settings.characterPrompt,
+			persona: settings.persona,
+			historyBlockPolicy: settings.historyBlockPolicy,
+			worldModel: settings.worldModel,
+			illustrate: this.#illustrate,
+			extensions: this.#extensions,
+			globalDefaults: this.#globalPluginDefaults,
+		});
+		if (cachedScope !== undefined) {
+			await cachedScope.scope.dispose();
+		}
+		this.#scopeCache.set(storyId, { key: scopeKey, scope });
+		return scope;
+	}
+
+	/** 原子热重载或配置变更时释放并移除单个故事运行时实例。 */
+	async disposeStory(storyId: string): Promise<void> {
+		const cached = this.#cache.get(storyId);
+		if (cached !== undefined) {
+			this.#cache.delete(storyId);
+			await cached.runtime.storyScope.dispose();
+		}
+		const cachedScope = this.#scopeCache.get(storyId);
+		if (cachedScope !== undefined) {
+			this.#scopeCache.delete(storyId);
+			await cachedScope.scope.dispose();
+		}
+	}
+
+	/** 关闭服务端时统一释放全部故事级内核与资源。 */
+	async close(): Promise<void> {
+		const runtimes = [...this.#cache.values()];
+		this.#cache.clear();
+		const scopes = [...this.#scopeCache.values()];
+		this.#scopeCache.clear();
+		for (const item of runtimes) {
+			await item.runtime.storyScope.dispose();
+		}
+		for (const item of scopes) {
+			await item.scope.dispose();
+		}
 	}
 
 	/**
 	 * 故事级后台重放用的客户端（settler 岗位）；不要求配置 writer 或装配槽位。
 	 */
 	async backgroundClient(_storyId: string): Promise<LlmStreamingClient | null> {
+		if (this.#loadConfig === null) return null;
 		const config = await this.#loadConfig();
 		const alias = backgroundRoleAlias(config, "settler");
 		return alias === null ? null : this.#backgroundClient(config, alias);
@@ -119,6 +219,7 @@ export class StoryRuntimeManager {
 	 * 没有可用的后台模型时返回 null，由调用方把任务标为失败。
 	 */
 	async bookBackground(): Promise<BookBackgroundRuntime | null> {
+		if (this.#loadConfig === null) return null;
 		const config = await this.#loadConfig();
 		const key = configFingerprint(config);
 		if (this.#bookBackground?.key === key) return this.#bookBackground.runtime;
@@ -182,32 +283,43 @@ export class StoryRuntimeManager {
 		const maxTokens = this.#store.hasStorySettings(storyId)
 			? settings.maxTokens
 			: resolveDefaultMaxTokens(config, modelAlias, settings.reasoning);
-		const slots = await createStandardChatSlots({
+		const chatClient = this.#createClient(config, modelAlias);
+		const backgroundClient =
+			settlerAlias === null
+				? null
+				: this.#backgroundClient(config, settlerAlias);
+		const plannerClient =
+			plannerAlias === null
+				? null
+				: this.#backgroundClient(config, plannerAlias);
+		const storyScope = await this.#assembler.assemble({
 			store: this.#store,
+			storyId,
 			characterPrompt: settings.characterPrompt,
 			persona: settings.persona,
 			embedder,
 			reranker,
 			historyBlockPolicy: settings.historyBlockPolicy,
 			worldModel: settings.worldModel,
+			plannerClient,
+			illustrate: this.#illustrate,
+			extensions: this.#extensions,
+			globalDefaults: this.#globalPluginDefaults,
 		});
 		return {
 			settings,
+			storyScope,
+			backgroundRegistry: storyScope.backgroundRegistry,
+			transportRewriter: storyScope.transportRewriter,
 			modelAlias,
 			toolTransport,
 			supportsPrefill,
 			maxTokens,
 			template,
-			providers: slots.providers,
-			chatClient: this.#createClient(config, modelAlias),
-			backgroundClient:
-				settlerAlias === null
-					? null
-					: this.#backgroundClient(config, settlerAlias),
-			plannerClient:
-				plannerAlias === null
-					? null
-					: this.#backgroundClient(config, plannerAlias),
+			providers: storyScope.providers,
+			chatClient,
+			backgroundClient,
+			plannerClient,
 			embedder,
 			reranker,
 		};
