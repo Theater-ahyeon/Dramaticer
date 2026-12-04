@@ -3,6 +3,10 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type BackgroundJobRegistry,
+	type CardContentCodec,
+	type CardContentImportResult,
+	type ParsedCardHandle,
+	type ParsedWorldHandle,
 	type StateDiff,
 	type Story,
 	type StoryArchiveFilter,
@@ -43,14 +47,6 @@ import type {
 	StoryTreeNode,
 	StoryView,
 } from "@dramaticer/protocol";
-import {
-	type ImportedCardContent,
-	type StCharacterCard,
-	importCardContent,
-	parseCharacterCardJson,
-	parseCharacterCardPng,
-	parseWorldInfoJson,
-} from "@dramaticer/st-compat";
 import { HttpError, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
 
@@ -62,6 +58,7 @@ import {
 	queryInteger,
 	readObjectBody,
 	readOptionalCasGuard,
+	requireExtensionCodec,
 	requireMethod,
 	requireObject,
 	requireStory,
@@ -180,19 +177,25 @@ export function handleRestoreStory(
 	}
 }
 
-export function parseCardAndWorlds(request: ImportStoryRequest): {
-	readonly parsedCard: StCharacterCard;
+export function parseCardAndWorlds(
+	request: ImportStoryRequest,
+	cardCodec: CardContentCodec<StoryStore>,
+): {
+	readonly parsedCard: ParsedCardHandle;
 	readonly cardBytes: Uint8Array | null;
-	readonly parsedWorlds: ReturnType<typeof parseWorldInfoJson>[];
+	readonly parsedWorlds: ParsedWorldHandle[];
 } {
-	let parsedCard: StCharacterCard;
+	let parsedCard: ParsedCardHandle;
 	let cardBytes: Uint8Array | null = null;
 	try {
 		if (request.card.format === "png") {
 			cardBytes = decodePngBase64(request.card.data);
-			parsedCard = parseCharacterCardPng(cardBytes);
+			parsedCard = cardCodec.parseCard({ format: "png", data: cardBytes });
 		} else {
-			parsedCard = parseCharacterCardJson(request.card.data);
+			parsedCard = cardCodec.parseCard({
+				format: "json",
+				data: request.card.data,
+			});
 		}
 	} catch (error) {
 		throw toBadRequest(error, "card");
@@ -200,7 +203,7 @@ export function parseCardAndWorlds(request: ImportStoryRequest): {
 	const parsedWorlds =
 		request.worlds?.map((text, index) => {
 			try {
-				return parseWorldInfoJson(text);
+				return cardCodec.parseWorld(text);
 			} catch (error) {
 				throw toBadRequest(error, `worlds[${index}]`);
 			}
@@ -213,8 +216,9 @@ export async function applyImportInTransaction(
 	storyId: string,
 	request: ImportStoryRequest,
 	parsed: ReturnType<typeof parseCardAndWorlds>,
-): Promise<ImportedCardContent> {
-	let imported: ImportedCardContent;
+	cardCodec: CardContentCodec<StoryStore>,
+): Promise<CardContentImportResult> {
+	let imported: CardContentImportResult;
 	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
 		null;
 	try {
@@ -224,7 +228,7 @@ export async function applyImportInTransaction(
 			pngBytes: parsed.cardBytes,
 		});
 		imported = options.store.uow.run(() => {
-			const result = importCardContent(options.store, storyId, {
+			const result = cardCodec.importContent(options.store, storyId, {
 				card: parsed.parsedCard,
 				worlds: parsed.parsedWorlds,
 			});
@@ -244,7 +248,13 @@ export async function applyImportInTransaction(
 		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
-	afterCardImport(options.store, storyId, parsed.parsedCard, request.card.data);
+	afterCardImport(
+		options.store,
+		storyId,
+		parsed.parsedCard,
+		request.card.data,
+		cardCodec,
+	);
 	enqueueOpeningBackgroundJobs(options.store, storyId);
 	enqueueVisualProfileBackgroundJob(options.store, storyId);
 	options.scheduler?.schedule(storyId);
@@ -258,6 +268,10 @@ export async function handleCreateFromCard(
 	options: ApiRouteOptions,
 ): Promise<void> {
 	requireMethod(method, ["POST"]);
+	const cardCodec = requireExtensionCodec(
+		options.extensions.content.card,
+		"角色卡",
+	);
 	const body = await readObjectBody(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
@@ -277,14 +291,14 @@ export async function handleCreateFromCard(
 		card,
 		worlds,
 	};
-	const parsed = parseCardAndWorlds(request);
+	const parsed = parseCardAndWorlds(request, cardCodec);
 	const initialTitle =
 		customTitle ??
 		(parsed.parsedCard.name.trim().length > 0
 			? parsed.parsedCard.name.trim()
 			: "新故事");
 	const storyId = randomUUID();
-	let imported: ImportedCardContent;
+	let imported: CardContentImportResult;
 	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
 		null;
 	try {
@@ -295,7 +309,7 @@ export async function handleCreateFromCard(
 		});
 		imported = options.store.uow.run(() => {
 			options.store.createStory({ id: storyId, title: initialTitle });
-			const result = importCardContent(options.store, storyId, {
+			const result = cardCodec.importContent(options.store, storyId, {
 				card: parsed.parsedCard,
 				worlds: parsed.parsedWorlds,
 			});
@@ -323,7 +337,13 @@ export async function handleCreateFromCard(
 		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
-	afterCardImport(options.store, storyId, parsed.parsedCard, request.card.data);
+	afterCardImport(
+		options.store,
+		storyId,
+		parsed.parsedCard,
+		request.card.data,
+		cardCodec,
+	);
 	enqueueOpeningBackgroundJobs(options.store, storyId);
 	enqueueVisualProfileBackgroundJob(options.store, storyId);
 	options.scheduler?.schedule(storyId);
@@ -331,15 +351,7 @@ export async function handleCreateFromCard(
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
 		settings: options.store.getStorySettings(storyId),
-		imported: {
-			entities: imported.entities,
-			lore: imported.lore,
-			events: imported.events,
-			npcAgendas: imported.npcAgendas,
-			bits: imported.bits,
-			rules: imported.rules,
-			dependencies: imported.dependencies,
-		},
+		imported: toImportedCounts(imported),
 	};
 	sendJson(res, 201, result);
 }
@@ -353,6 +365,10 @@ export async function handleImport(
 ): Promise<void> {
 	requireMethod(method, ["POST"]);
 	requireStory(options.store, storyId);
+	const cardCodec = requireExtensionCodec(
+		options.extensions.content.card,
+		"角色卡",
+	);
 	const body = await readObjectBody(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
@@ -361,26 +377,19 @@ export async function handleImport(
 	const card = parseCardPayload(body.card);
 	const worlds = parseWorldPayload(body.worlds);
 	const request: ImportStoryRequest = { card, worlds };
-	const parsed = parseCardAndWorlds(request);
+	const parsed = parseCardAndWorlds(request, cardCodec);
 	const imported = await applyImportInTransaction(
 		options,
 		storyId,
 		request,
 		parsed,
+		cardCodec,
 	);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
 		settings: options.store.getStorySettings(storyId),
-		imported: {
-			entities: imported.entities,
-			lore: imported.lore,
-			events: imported.events,
-			npcAgendas: imported.npcAgendas,
-			bits: imported.bits,
-			rules: imported.rules,
-			dependencies: imported.dependencies,
-		},
+		imported: toImportedCounts(imported),
 	};
 	sendJson(res, 200, result);
 }
@@ -806,7 +815,7 @@ export function decodePngBase64(data: string): Uint8Array {
 }
 
 export function toImportedCounts(
-	imported: ImportedCardContent,
+	imported: CardContentImportResult,
 ): ImportStoryCounts {
 	return {
 		entities: imported.entities,

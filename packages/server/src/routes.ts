@@ -3,6 +3,7 @@ import {
 	type AssistantDocsIndex,
 	type AssistantSearchClient,
 	type BackgroundJobRegistry,
+	type HostExtensions,
 	type ImagesConfig,
 	type LlmChannel,
 	type LlmChannelConfig,
@@ -172,6 +173,8 @@ export interface ApiRouteOptions {
 	readonly imagesMediaDir: string;
 	/** 渠道体检用；测试注入假通道。 */
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
+	/** 宿主注入的领域中性编解码与楼层渲染扩展（I15）。 */
+	readonly extensions: HostExtensions<StoryStore>;
 }
 
 /** 处理 `/api` 下的故事、导入、设置与模板接口；不认识的路径返回 404。 */

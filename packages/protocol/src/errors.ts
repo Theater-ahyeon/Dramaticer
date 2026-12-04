@@ -9,6 +9,7 @@ export const API_ERROR_CODES = [
 	"conflict",
 	"payload_too_large",
 	"upstream_error",
+	"not_implemented",
 	"internal",
 ] as const;
 

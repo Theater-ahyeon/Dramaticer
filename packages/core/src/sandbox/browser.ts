@@ -3,6 +3,14 @@
  * 不要在这里导出依赖数据库或 Node 内建模块的模块。
  */
 export {
+	HIGH_PRIVILEGE_SANDBOX_CAPABILITIES,
+	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBridgeCapability,
+	assertSandboxBridgeCapabilityAllowed,
+	isHighPrivilegeSandboxCapability,
+	resolveSandboxBridgeCapabilities,
+} from "../domain/extensions.js";
+export {
 	FLOOR_BRIDGE_CAPABILITIES,
 	type FloorBridgeCapability,
 } from "../domain/sandbox.js";

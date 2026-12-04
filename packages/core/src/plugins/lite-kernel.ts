@@ -1,3 +1,9 @@
+import {
+	type CoreBusEventName,
+	type CoreBusServiceName,
+	assertRegisteredBusEvent,
+	assertRegisteredBusService,
+} from "../domain/extensions.js";
 import type {
 	EventListener,
 	KernelSnapshot,
@@ -38,7 +44,7 @@ async function resolveConfig(
  */
 export class LiteKernel extends KernelSurface implements PluginKernel {
 	private readonly plugins = new Map<string, LiteEntry>();
-	private readonly serviceValues = new Map<string, unknown>();
+	private readonly serviceValues = new Map<CoreBusServiceName, unknown>();
 	private disposed = false;
 
 	async load(
@@ -85,7 +91,7 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		if (this.dependenciesMet(definition)) {
 			const cleanups: Cleanup[] = [];
 			entry.cleanups = cleanups;
-			const provided = new Set<string>();
+			const provided = new Set<CoreBusServiceName>();
 			try {
 				definition.apply(
 					this.createPluginContext(entry, cleanups, provided),
@@ -169,7 +175,7 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 
 	snapshot(): KernelSnapshot {
 		const plugins = [...this.plugins.keys()].map((name) => this.status(name));
-		const missingServices: string[] = [];
+		const missingServices: CoreBusServiceName[] = [];
 		for (const plugin of plugins) {
 			for (const service of plugin.missing) {
 				if (!missingServices.includes(service)) missingServices.push(service);
@@ -189,8 +195,10 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		};
 	}
 
-	service<T>(name: string): T | undefined {
-		return this.serviceValues.get(name) as T | undefined;
+	service<T>(name: CoreBusServiceName): T | undefined {
+		return this.serviceValues.get(assertRegisteredBusService(name)) as
+			| T
+			| undefined;
 	}
 
 	private async settle(): Promise<void> {
@@ -221,7 +229,7 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 	private async activate(entry: LiteEntry): Promise<void> {
 		const cleanups: Cleanup[] = [];
 		entry.cleanups = cleanups;
-		const provided = new Set<string>();
+		const provided = new Set<CoreBusServiceName>();
 		try {
 			const config = await resolveConfig(entry.definition.Config, entry.config);
 			entry.definition.apply(
@@ -251,7 +259,7 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 	private createPluginContext(
 		entry: LiteEntry,
 		cleanups: Cleanup[],
-		provided: Set<string>,
+		provided: Set<CoreBusServiceName>,
 	): PluginContext {
 		const definition = entry.definition;
 		return {
@@ -264,18 +272,22 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 					this.registry.addBlockType(definition.name, blockDefinition),
 				);
 			},
-			provide: <T>(name: string, value: T) => {
-				if (!(definition.provide ?? []).includes(name)) {
-					throw new Error(`插件 ${definition.name} 没有声明服务 ${name}`);
+			provide: <T>(name: CoreBusServiceName, value: T) => {
+				const serviceName = assertRegisteredBusService(name);
+				if (!(definition.provide ?? []).includes(serviceName)) {
+					throw new Error(
+						`插件 ${definition.name} 没有声明服务 ${serviceName}`,
+					);
 				}
-				this.serviceValues.set(name, value);
-				provided.add(name);
+				this.serviceValues.set(serviceName, value);
+				provided.add(serviceName);
 				cleanups.push(() => {
-					this.serviceValues.delete(name);
+					this.serviceValues.delete(serviceName);
 				});
 			},
-			service: <T>(name: string) => this.service<T>(name),
-			on: (name, listener) => {
+			service: <T>(name: CoreBusServiceName) => this.service<T>(name),
+			on: (name: CoreBusEventName, listener) => {
+				assertRegisteredBusEvent(name);
 				cleanups.push(this.bus.on(name, listener, definition.name));
 			},
 			backgroundJob: (kind, entry) => {
@@ -310,15 +322,19 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 	}
 
 	private assertServicesAvailable(definition: PluginDefinition): void {
+		for (const service of definition.inject ?? []) {
+			assertRegisteredBusService(service);
+		}
 		for (const service of definition.provide ?? []) {
-			const owners = this.serviceProviders(service);
+			const serviceName = assertRegisteredBusService(service);
+			const owners = this.serviceProviders(serviceName);
 			if (owners.length > 0) {
 				throw new Error(
-					`服务重复：${service}（已经由 ${owners.join("、")} 提供）`,
+					`服务重复：${serviceName}（已经由 ${owners.join("、")} 提供）`,
 				);
 			}
-			if (this.serviceValues.has(service)) {
-				throw new Error(`服务重复：${service}（内核已经提供）`);
+			if (this.serviceValues.has(serviceName)) {
+				throw new Error(`服务重复：${serviceName}（内核已经提供）`);
 			}
 		}
 	}
@@ -328,8 +344,8 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		return (definition.inject ?? []).every((service) => active.has(service));
 	}
 
-	private activeServiceNames(): readonly string[] {
-		const names: string[] = [];
+	private activeServiceNames(): readonly CoreBusServiceName[] {
+		const names: CoreBusServiceName[] = [];
 		for (const entry of this.plugins.values()) {
 			if (entry.state !== "active") continue;
 			for (const name of entry.definition.provide ?? []) names.push(name);
@@ -337,11 +353,11 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		return names;
 	}
 
-	private activeServices(): ReadonlySet<string> {
+	private activeServices(): ReadonlySet<CoreBusServiceName> {
 		return new Set(this.activeServiceNames());
 	}
 
-	private serviceProviders(service: string): readonly string[] {
+	private serviceProviders(service: CoreBusServiceName): readonly string[] {
 		const providers: string[] = [];
 		for (const [name, entry] of this.plugins) {
 			if (entry.state === "failed") continue;
@@ -350,7 +366,9 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		return providers;
 	}
 
-	private missingServices(definition: PluginDefinition): readonly string[] {
+	private missingServices(
+		definition: PluginDefinition,
+	): readonly CoreBusServiceName[] {
 		const active = this.activeServices();
 		return (definition.inject ?? []).filter(
 			(service) =>

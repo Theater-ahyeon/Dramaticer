@@ -1,34 +1,26 @@
+import {
+	WRITING_DIAL_CHOICES,
+	type WritingDialId,
+	type WritingDials,
+	type WritingEntry,
+	type WritingPresetMapping,
+	type WritingView,
+} from "../domain/writing.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
-import { type WritingEntry, readWritingEntries } from "./writing-entries.js";
+import { readWritingEntries } from "./writing-entries.js";
 
-/**
- * 写作选项：玩家用几个明确的选项定下文风、人称、长度、节奏、尺度、思考与
- * 是否替自己行动。每一项的取值是固定的几个词，进入上下文时换成一句要求。
- */
-export const WRITING_DIAL_CHOICES = {
-	style: ["card", "cold", "rich", "spoken"],
-	person: ["second", "first", "third"],
-	length: ["short", "medium", "long"],
-	pace: ["slow", "medium", "fast"],
-	rating: ["card", "restrained"],
-	thinking: ["off", "low", "high"],
-} as const;
+export {
+	WRITING_DIAL_CHOICES,
+	type WritingDialId,
+	type WritingDials,
+	type WritingPresetMapping,
+	type WritingView,
+};
 
 /** 故事级配置里记「玩家选了规划写法」的键；存储层的回合模式仍是快速或深度。 */
 export const WRITING_MODE_KEY = "writingMode";
-
-export type WritingDialId = keyof typeof WRITING_DIAL_CHOICES;
-
-export type WritingDials = {
-	readonly [K in WritingDialId]: (typeof WRITING_DIAL_CHOICES)[K][number];
-} & {
-	/** 关掉后，角色不会替玩家说话或做决定。 */
-	readonly actForMe: boolean;
-	/** 导入预设里对应不上选项的条目，作为文风包整体开关。 */
-	readonly stylePack: boolean;
-};
 
 export const DEFAULT_WRITING_DIALS: WritingDials = {
 	style: "card",
@@ -107,27 +99,6 @@ const DIAL_SENTENCES: {
 const KV_OVERRIDES = "writing.overrides";
 const KV_RECOMMENDED = "writing.recommended";
 const KV_PRESET = "writing.preset";
-
-/** 导入预设后的对应结果：多少条对应到了选项，多少条进了文风包。 */
-export interface WritingPresetMapping {
-	readonly name: string;
-	readonly total: number;
-	readonly mapped: number;
-	readonly packCount: number;
-	/** 文风包的正文：对应不上的条目按原顺序拼接。 */
-	readonly packText: string;
-}
-
-export interface WritingView {
-	readonly dials: WritingDials;
-	/** 卡的推荐；卡没有带时为 null。 */
-	readonly recommended: Partial<WritingDials> | null;
-	/** 玩家叠在推荐之上的调整。 */
-	readonly overrides: Partial<WritingDials>;
-	readonly preset: Omit<WritingPresetMapping, "packText"> | null;
-	/** 写作条目：按位置与角色放进上下文的写作指令（导入预设或玩家自建）。 */
-	readonly entries: readonly WritingEntry[];
-}
 
 /** 只留下合法的选项值；来历不明的字段直接丢掉。 */
 export function sanitizeWritingDials(value: unknown): Partial<WritingDials> {

@@ -5,6 +5,7 @@ import path from "node:path";
 import {
 	AssistantDocsIndex,
 	type AssistantSearchClient,
+	type HostExtensions,
 	type ImagesConfig,
 	type LlmChannel,
 	type LlmChannelConfig,
@@ -19,6 +20,7 @@ import {
 	loadImagesConfig,
 	readChannelWarnings,
 } from "@dramaticer/core";
+import { createStCompatHostExtensions } from "@dramaticer/st-compat";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
 	AssistantCompactionCoordinator,
@@ -102,6 +104,8 @@ export interface StartServerOptions {
 	readonly docsRoot?: string;
 	/** 显式开启资料员联网搜索；不设置时不注册 web_search。 */
 	readonly assistantSearch?: AssistantSearchClient | null;
+	/** 宿主注入的编解码与楼层渲染扩展；默认挂载 st-compat 适配器。 */
+	readonly extensions?: HostExtensions<StoryStore>;
 	readonly heartbeatMs?: number;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
@@ -125,6 +129,7 @@ interface HandlerOptions {
 	readonly assistantCompactions: AssistantCompactionCoordinator;
 	readonly docsIndex: AssistantDocsIndex;
 	readonly assistantSearch: AssistantSearchClient | null;
+	readonly extensions: HostExtensions<StoryStore>;
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
 	readonly scheduler: BackgroundScheduler | null;
@@ -156,6 +161,7 @@ export async function startServer(
 		options.docsRoot ?? path.join(repoRoot, "docs"),
 	);
 	const assistantSearch = options.assistantSearch ?? null;
+	const extensions = options.extensions ?? createStCompatHostExtensions();
 	const channels = options.channels ?? null;
 	const images = options.images ?? null;
 	// 设置页保存的密钥要立即生效，所以环境变量用一份可写的表；测试传入的表复制一份再改。
@@ -261,6 +267,7 @@ export async function startServer(
 			assistantCompactions,
 			docsIndex,
 			assistantSearch,
+			extensions,
 			turns,
 			runs,
 			scheduler,
@@ -416,6 +423,7 @@ async function handleRequest(
 			imagesConfig: options.imagesConfig,
 			imagesMediaDir: options.imagesMediaDir,
 			createChannel: options.createChannel,
+			extensions: options.extensions,
 			log: options.log,
 			heartbeatMs: options.heartbeatMs,
 			now: options.now,

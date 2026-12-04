@@ -40,10 +40,6 @@ import type {
 	StoryTagLibraryView,
 	StoryVisualProfilesView,
 } from "@dramaticer/protocol";
-import {
-	importImageCharacterLibrary,
-	importImagePromptPreset,
-} from "@dramaticer/st-compat";
 import { renderCoverPlaceholder } from "./cover-placeholder.js";
 import { HttpError, sendEmpty, sendJson } from "./http.js";
 import {
@@ -51,6 +47,7 @@ import {
 	assertKnownKeys,
 	fieldError,
 	readObjectBody,
+	requireExtensionCodec,
 	requireNode,
 	requireStory,
 	requireText,
@@ -350,6 +347,10 @@ export async function handleStoryImageImport(
 	storyId: string,
 ): Promise<void> {
 	requireStory(options.store, storyId);
+	const imageCodec = requireExtensionCodec(
+		options.extensions.content.imageImport,
+		"画面预设",
+	);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, ["kind", "data"]);
 	if (body.kind !== "characters" && body.kind !== "preset") {
@@ -361,7 +362,7 @@ export async function handleStoryImageImport(
 	let result: StoryImageImportResult;
 	try {
 		if (body.kind === "characters") {
-			const imported = importImageCharacterLibrary(
+			const imported = imageCodec.importCharacters(
 				options.store,
 				storyId,
 				body.data,
@@ -374,7 +375,7 @@ export async function handleStoryImageImport(
 				writingEntries: 0,
 			};
 		} else {
-			const imported = importImagePromptPreset(
+			const imported = imageCodec.importPreset(
 				options.store,
 				storyId,
 				body.data,

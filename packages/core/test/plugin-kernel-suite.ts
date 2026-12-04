@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type {
-	ContextSlotRequest,
-	PluginDefinition,
-	PluginKernel,
+import {
+	CORE_BUS_EVENTS,
+	CORE_BUS_SERVICES,
+	type ContextSlotRequest,
+	type PluginDefinition,
+	type PluginKernel,
 } from "../src/index.js";
 import {
 	createBlockPlugin,
@@ -38,7 +40,9 @@ export function describeKernel(
 			const snapshot = kernel.snapshot();
 			expect(snapshot.slots.scene).toEqual(["test/scene-weather"]);
 			expect(snapshot.blockTypes).toEqual(["weather"]);
-			expect(snapshot.services).toEqual(["weather"]);
+			expect(snapshot.services).toEqual([
+				CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS,
+			]);
 			expect(snapshot.plugins.map((plugin) => plugin.state)).toEqual([
 				"active",
 				"active",
@@ -61,8 +65,10 @@ export function describeKernel(
 			const kernel = createKernel();
 			const blocked = await kernel.load(createScenePlugin());
 			expect(blocked.state).toBe("blocked");
-			expect(blocked.missing).toEqual(["weather"]);
-			expect(blocked.reason).toBe("缺少服务：weather");
+			expect(blocked.missing).toEqual([CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS]);
+			expect(blocked.reason).toBe(
+				`缺少服务：${CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS}`,
+			);
 
 			await kernel.load(weatherServicePlugin);
 			expect(kernel.status("test/scene-weather").state).toBe("active");
@@ -95,15 +101,19 @@ export function describeKernel(
 			await kernel.load(weatherServicePlugin);
 			const copy: PluginDefinition = {
 				name: "test/weather-copy",
-				provide: ["weather"],
+				provide: [CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS],
 				apply(ctx) {
-					ctx.provide("weather", { forecast: () => "副本" });
+					ctx.provide(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS, {
+						forecast: () => "副本",
+					});
 				},
 			};
 			await expect(kernel.load(copy)).rejects.toThrow(
-				"服务重复：weather（已经由 test/weather-service 提供）",
+				`服务重复：${CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS}（已经由 test/weather-service 提供）`,
 			);
-			expect(kernel.snapshot().services).toEqual(["weather"]);
+			expect(kernel.snapshot().services).toEqual([
+				CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS,
+			]);
 
 			await kernel.dispose();
 		});
@@ -154,9 +164,13 @@ export function describeKernel(
 			const kernel = createKernel();
 			await loadWeatherStack(kernel);
 			await kernel.load(
-				createListenerPlugin("test/listener", "test/event", () => "hit"),
+				createListenerPlugin(
+					"test/listener",
+					CORE_BUS_EVENTS.FLOOR_ADDED,
+					() => "hit",
+				),
 			);
-			expect(await kernel.serial("test/event")).toEqual(["hit"]);
+			expect(await kernel.serial(CORE_BUS_EVENTS.FLOOR_ADDED)).toEqual(["hit"]);
 
 			await kernel.unload("test/scene-weather");
 			await kernel.unload("test/block-weather");
@@ -164,11 +178,13 @@ export function describeKernel(
 			const snapshot = kernel.snapshot();
 			expect(snapshot.slots).toEqual({});
 			expect(snapshot.blockTypes).toEqual([]);
-			expect(await kernel.serial("test/event")).toEqual([]);
+			expect(await kernel.serial(CORE_BUS_EVENTS.FLOOR_ADDED)).toEqual([]);
 
 			await kernel.unload("test/weather-service");
 			expect(kernel.snapshot().services).toEqual([]);
-			expect(kernel.service("weather")).toBeUndefined();
+			expect(
+				kernel.service(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS),
+			).toBeUndefined();
 
 			await kernel.dispose();
 		});
@@ -206,23 +222,31 @@ export function describeKernel(
 			const kernel = createKernel();
 			const emitted: number[] = [];
 			await kernel.load(
-				createListenerPlugin("test/emit-1", "test/emit", (value) => {
-					emitted.push(value as number);
-				}),
+				createListenerPlugin(
+					"test/emit-1",
+					CORE_BUS_EVENTS.FLOOR_UPDATED,
+					(value) => {
+						emitted.push(value as number);
+					},
+				),
 			);
 			await kernel.load(
-				createListenerPlugin("test/emit-2", "test/emit", (value) => {
-					emitted.push((value as number) * 10);
-				}),
+				createListenerPlugin(
+					"test/emit-2",
+					CORE_BUS_EVENTS.FLOOR_UPDATED,
+					(value) => {
+						emitted.push((value as number) * 10);
+					},
+				),
 			);
-			kernel.emit("test/emit", 2);
+			kernel.emit(CORE_BUS_EVENTS.FLOOR_UPDATED, 2);
 			expect(emitted).toEqual([2, 20]);
 
 			for (const value of [1, 2, 3]) {
 				await kernel.load(
 					createListenerPlugin(
 						`test/parallel-${value}`,
-						"test/parallel",
+						CORE_BUS_EVENTS.TURN_BEFORE_COMPILE,
 						async () => {
 							await Promise.resolve();
 							return value;
@@ -232,43 +256,63 @@ export function describeKernel(
 				await kernel.load(
 					createListenerPlugin(
 						`test/serial-${value}`,
-						"test/serial",
+						CORE_BUS_EVENTS.TURN_AFTER_COMMIT,
 						() => value,
 					),
 				);
 			}
-			expect(await kernel.parallel("test/parallel")).toEqual([1, 2, 3]);
-			expect(await kernel.serial("test/serial")).toEqual([1, 2, 3]);
+			expect(
+				await kernel.parallel(CORE_BUS_EVENTS.TURN_BEFORE_COMPILE),
+			).toEqual([1, 2, 3]);
+			expect(await kernel.serial(CORE_BUS_EVENTS.TURN_AFTER_COMMIT)).toEqual([
+				1, 2, 3,
+			]);
 
 			await kernel.load(
-				createListenerPlugin("test/bail-1", "test/bail", () => undefined),
+				createListenerPlugin(
+					"test/bail-1",
+					CORE_BUS_EVENTS.STATE_CHANGED,
+					() => undefined,
+				),
 			);
 			await kernel.load(
-				createListenerPlugin("test/bail-2", "test/bail", () => false),
+				createListenerPlugin(
+					"test/bail-2",
+					CORE_BUS_EVENTS.STATE_CHANGED,
+					() => false,
+				),
 			);
 			await kernel.load(
-				createListenerPlugin("test/bail-3", "test/bail", () => "first"),
+				createListenerPlugin(
+					"test/bail-3",
+					CORE_BUS_EVENTS.STATE_CHANGED,
+					() => "first",
+				),
 			);
 			await kernel.load(
-				createListenerPlugin("test/bail-4", "test/bail", () => "second"),
+				createListenerPlugin(
+					"test/bail-4",
+					CORE_BUS_EVENTS.STATE_CHANGED,
+					() => "second",
+				),
 			);
-			expect(kernel.bail("test/bail")).toBe("first");
+			expect(kernel.bail(CORE_BUS_EVENTS.STATE_CHANGED)).toBe("first");
 
 			await kernel.load(
 				createListenerPlugin(
 					"test/waterfall-1",
-					"test/waterfall",
+					CORE_BUS_EVENTS.LORE_CHANGED,
 					(value) => (value as number) + 1,
 				),
 			);
 			await kernel.load(
 				createListenerPlugin(
 					"test/waterfall-2",
-					"test/waterfall",
+					CORE_BUS_EVENTS.LORE_CHANGED,
 					(value) => (value as number) * 2,
 				),
 			);
-			expect(kernel.waterfall("test/waterfall", 2)).toBe(6);
+			expect(kernel.waterfall(CORE_BUS_EVENTS.LORE_CHANGED, 2)).toBe(6);
 
 			await kernel.dispose();
 		});
@@ -281,7 +325,78 @@ export function describeKernel(
 			expect(status.state).toBe("failed");
 			expect(status.reason).toContain("unit 必须是 c 或 f");
 			expect(kernel.snapshot().services).toEqual([]);
-			expect(kernel.service("weather")).toBeUndefined();
+			expect(
+				kernel.service(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS),
+			).toBeUndefined();
+
+			await kernel.dispose();
+		});
+
+		it("运行时拒绝未在核心命名空间注册的事件与服务名称（G10）", async () => {
+			const kernel = createKernel();
+			const invalidEvent = "ad-hoc:event" as never;
+			const invalidService = "ad-hoc:service" as never;
+
+			expect(() => kernel.on(invalidEvent, () => {})).toThrow(
+				"未注册的核心总线事件",
+			);
+			expect(() => kernel.emit(invalidEvent)).toThrow("未注册的核心总线事件");
+			await expect(kernel.parallel(invalidEvent)).rejects.toThrow(
+				"未注册的核心总线事件",
+			);
+			await expect(kernel.serial(invalidEvent)).rejects.toThrow(
+				"未注册的核心总线事件",
+			);
+			expect(() => kernel.bail(invalidEvent)).toThrow("未注册的核心总线事件");
+			expect(() => kernel.waterfall(invalidEvent, 1)).toThrow(
+				"未注册的核心总线事件",
+			);
+			expect(() => kernel.service(invalidService)).toThrow(
+				"未注册的核心总线服务",
+			);
+
+			await expect(
+				kernel.load({
+					name: "test/invalid-provide-decl",
+					provide: [invalidService],
+					apply() {},
+				}),
+			).rejects.toThrow("未注册的核心总线服务");
+
+			await expect(
+				kernel.load({
+					name: "test/invalid-inject-decl",
+					inject: [invalidService],
+					apply() {},
+				}),
+			).rejects.toThrow("未注册的核心总线服务");
+
+			const badProvide = await kernel.load({
+				name: "test/invalid-provide-call",
+				apply(ctx) {
+					ctx.provide(invalidService, 123);
+				},
+			});
+			expect(badProvide.state).toBe("failed");
+			expect(badProvide.reason).toContain("未注册的核心总线服务");
+
+			const badOn = await kernel.load({
+				name: "test/invalid-on-call",
+				apply(ctx) {
+					ctx.on(invalidEvent, () => {});
+				},
+			});
+			expect(badOn.state).toBe("failed");
+			expect(badOn.reason).toContain("未注册的核心总线事件");
+
+			const badService = await kernel.load({
+				name: "test/invalid-service-call",
+				apply(ctx) {
+					ctx.service(invalidService);
+				},
+			});
+			expect(badService.state).toBe("failed");
+			expect(badService.reason).toContain("未注册的核心总线服务");
 
 			await kernel.dispose();
 		});

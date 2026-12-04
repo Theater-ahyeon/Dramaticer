@@ -7,6 +7,8 @@ import type {
 import type { ContextSlotContent } from "../domain/context-trace.js";
 import type { ContextSlotName } from "../domain/context.js";
 import type {
+	CoreBusEventName,
+	CoreBusServiceName,
 	FloorRenderOutcome,
 	FloorRenderRequest,
 	FloorRendererDefinition,
@@ -30,19 +32,19 @@ export interface PluginStatus {
 	readonly state: PluginState;
 	readonly reason: string | null;
 	/** 尚未就绪的服务名。 */
-	readonly missing: readonly string[];
+	readonly missing: readonly CoreBusServiceName[];
 }
 
 export interface KernelSnapshot {
 	readonly plugins: readonly PluginStatus[];
 	/** 所有阻塞插件缺少的服务；已经由某个插件声明的服务不算缺失。 */
-	readonly missingServices: readonly string[];
+	readonly missingServices: readonly CoreBusServiceName[];
 	readonly slots: Readonly<Record<string, readonly string[]>>;
 	readonly blockTypes: readonly string[];
 	readonly backgroundJobs: readonly string[];
 	readonly tools: readonly string[];
 	readonly floorRenderers: readonly string[];
-	readonly services: readonly string[];
+	readonly services: readonly CoreBusServiceName[];
 }
 
 /** 插件注册的后台任务类型；由内核在装载成功后归一化。 */
@@ -61,9 +63,9 @@ export interface PluginContext {
 	readonly name: string;
 	slot(name: ContextSlotName, provider: ContextSlotProvider): void;
 	blockType(definition: BlockTypeDefinition): void;
-	provide<T>(name: string, value: T): void;
-	service<T>(name: string): T | undefined;
-	on(name: string, listener: EventListener): void;
+	provide<T>(name: CoreBusServiceName, value: T): void;
+	service<T>(name: CoreBusServiceName): T | undefined;
+	on(name: CoreBusEventName, listener: EventListener): void;
 	backgroundJob(kind: string, entry: BackgroundJobEntry): void;
 	/** 注册一个模型可调用的工具；阶段决定快回合与深回合是否开放。 */
 	tool(definition: DeepToolDefinition, phases: readonly ToolPhase[]): void;
@@ -78,8 +80,8 @@ export interface PluginContext {
 
 export interface PluginDefinition {
 	readonly name: string;
-	readonly inject?: readonly string[];
-	readonly provide?: readonly string[];
+	readonly inject?: readonly CoreBusServiceName[];
+	readonly provide?: readonly CoreBusServiceName[];
 	readonly Config?: StandardSchemaV1<unknown, unknown>;
 	apply(context: PluginContext, config: unknown): void;
 }
@@ -122,12 +124,18 @@ export interface PluginKernel {
 		request: FloorRenderRequest,
 		budgetMs?: number,
 	): Promise<FloorRenderOutcome>;
-	service<T>(name: string): T | undefined;
-	on(name: string, listener: EventListener): () => void;
-	emit(name: string, ...args: unknown[]): void;
-	parallel(name: string, ...args: unknown[]): Promise<readonly unknown[]>;
-	serial(name: string, ...args: unknown[]): Promise<readonly unknown[]>;
-	bail(name: string, ...args: unknown[]): unknown;
-	waterfall<T>(name: string, value: T): T;
+	service<T>(name: CoreBusServiceName): T | undefined;
+	on(name: CoreBusEventName, listener: EventListener): () => void;
+	emit(name: CoreBusEventName, ...args: unknown[]): void;
+	parallel(
+		name: CoreBusEventName,
+		...args: unknown[]
+	): Promise<readonly unknown[]>;
+	serial(
+		name: CoreBusEventName,
+		...args: unknown[]
+	): Promise<readonly unknown[]>;
+	bail(name: CoreBusEventName, ...args: unknown[]): unknown;
+	waterfall<T>(name: CoreBusEventName, value: T): T;
 	dispose(): Promise<void>;
 }

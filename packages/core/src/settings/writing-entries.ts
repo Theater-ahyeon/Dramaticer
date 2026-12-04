@@ -1,45 +1,24 @@
+import {
+	WRITING_ENTRY_PLACEMENTS,
+	WRITING_ENTRY_SCOPES,
+	type WritingEntry,
+	type WritingEntryPlacement,
+	type WritingEntryScope,
+} from "../domain/writing.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import type { LlmMessage, LlmRole } from "../llm/types.js";
 import {
 	type StoryKvRevisionStore,
 	bumpWritingRevision,
 } from "../store/revisions.js";
-import type { StoryStore } from "../store/story-store.js";
 
-/**
- * 写作条目：玩家或导入的写作指令，按位置与角色放进本轮上下文。
- * - `before-history`：系统设定之后、第一条历史消息之前；
- * - `after-history`：全部历史之后、紧贴生成位置；
- * - `in-history`：插在历史里，`depth` 是它后面还有几条历史消息（0 等于最末尾）。
- */
-export const WRITING_ENTRY_PLACEMENTS = [
-	"before-history",
-	"after-history",
-	"in-history",
-] as const;
-
-export type WritingEntryPlacement = (typeof WRITING_ENTRY_PLACEMENTS)[number];
-
-/**
- * 条目用在哪个回合槽位：正文回合，或者画面整理。两套互不混入。
- */
-export const WRITING_ENTRY_SCOPES = ["turn", "image_organizer"] as const;
-
-export type WritingEntryScope = (typeof WRITING_ENTRY_SCOPES)[number];
-
-export interface WritingEntry {
-	readonly id: string;
-	readonly name: string;
-	readonly content: string;
-	readonly role: LlmRole;
-	readonly placement: WritingEntryPlacement;
-	/** 只对 `in-history` 有意义；其余位置为 0。 */
-	readonly depth: number;
-	/** 同一位置（同一深度）里从小到大排列。 */
-	readonly order: number;
-	readonly enabled: boolean;
-	readonly scope: WritingEntryScope;
-}
+export {
+	WRITING_ENTRY_PLACEMENTS,
+	WRITING_ENTRY_SCOPES,
+	type WritingEntry,
+	type WritingEntryPlacement,
+	type WritingEntryScope,
+};
 
 /** 只防失控：条数、单条与总字数的上限。 */
 export const MAX_WRITING_ENTRIES = 64;

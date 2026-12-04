@@ -129,7 +129,10 @@ function orderViolation(u, v) {
 
 const CORE_SRC = join(root, "packages", "core", "src");
 const CORE_PREFIX = "packages/core/src/";
-const BUS_METHODS = new Set(["emit", "service", "parallel", "serial", "bail", "waterfall"]);
+const BUS_EVENT_METHODS = new Set(["emit", "parallel", "serial", "bail", "waterfall"]);
+const BUS_SERVICE_METHODS = new Set(["service"]);
+const BUS_RECEIVER_NAMES = new Set(["bus", "kernel", "ctx", "context", "surface", "liteKernel"]);
+const SERVER_ST_COMPAT_ROOTS = new Set(["packages/server/src/server.ts"]);
 const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
 const isTestRel = (r) =>
 	/(^|\/)(test|tests|fixtures|__tests__)\//.test(r) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(r);
@@ -356,12 +359,44 @@ function cyclicEdges(edges, scc) {
 		.sort();
 }
 
+function isBusReceiver(expr, ts) {
+	if (ts.isIdentifier(expr)) return BUS_RECEIVER_NAMES.has(expr.text);
+	if (
+		ts.isPropertyAccessExpression(expr) &&
+		expr.expression.kind === ts.SyntaxKind.ThisKeyword
+	) {
+		return expr.name.text === "bus" || expr.name.text === "kernel";
+	}
+	return false;
+}
+
+function hasTypedBusParam(callNode, identName, expectedKind, ts) {
+	const expectedType =
+		expectedKind === "service" ? "CoreBusServiceName" : "CoreBusEventName";
+	let cur = callNode.parent;
+	while (cur) {
+		if (ts.isFunctionLike(cur) && cur.parameters) {
+			for (const param of cur.parameters) {
+				if (ts.isIdentifier(param.name) && param.name.text === identName) {
+					return Boolean(
+						param.type &&
+							ts.isTypeReferenceNode(param.type) &&
+							ts.isIdentifier(param.type.typeName) &&
+							param.type.typeName.text === expectedType,
+					);
+				}
+			}
+		}
+		cur = cur.parent;
+	}
+	return false;
+}
+
 function scanTree(texts, ts) {
 	const files = {};
 	const dirTotals = {};
 	const escapes = {};
 	const exportIndex = new Map();
-	const consts = new Set();
 	const rawImports = [];
 	const rawExports = [];
 	const dynImport = {};
@@ -381,6 +416,7 @@ function scanTree(texts, ts) {
 		const sf = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 		const ex = { named: new Map(), stars: [], defaultEntry: null };
 		exportIndex.set(relPath, ex);
+		const fileConsts = new Map();
 		const visit = (node) => {
 			if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
 				rawImports.push({
@@ -422,8 +458,16 @@ function scanTree(texts, ts) {
 				const isConst = (node.declarationList.flags & ts.NodeFlags.Const) !== 0;
 				for (const d of node.declarationList.declarations) {
 					if (!ts.isIdentifier(d.name)) continue;
-					if (isConst && node.parent === sf && d.initializer && ts.isStringLiteral(d.initializer)) {
-						consts.add(d.name.text);
+					if (isConst && d.initializer) {
+						let init = d.initializer;
+						while (ts.isParenthesizedExpression(init)) init = init.expression;
+						if (ts.isPropertyAccessExpression(init) && ts.isIdentifier(init.expression)) {
+							if (init.expression.text === "CORE_BUS_EVENTS") {
+								fileConsts.set(d.name.text, "event");
+							} else if (init.expression.text === "CORE_BUS_SERVICES") {
+								fileConsts.set(d.name.text, "service");
+							}
+						}
 					}
 					if (exported) ex.named.set(d.name.text, { source: null, name: d.name.text });
 				}
@@ -438,9 +482,46 @@ function scanTree(texts, ts) {
 					const arg = node.arguments[0];
 					if (arg && ts.isStringLiteral(arg)) rawImports.push({ from: relPath, spec: arg.text, names: null });
 					else dynImport[relPath] = (dynImport[relPath] ?? 0) + 1;
-				} else if (ts.isPropertyAccessExpression(node.expression) && BUS_METHODS.has(node.expression.name.text)) {
+				} else if (ts.isPropertyAccessExpression(node.expression)) {
+					const method = node.expression.name.text;
+					const receiver = node.expression.expression;
 					const arg = node.arguments[0];
-					if (arg) busCalls.push({ rel: relPath, method: node.expression.name.text, arg });
+					if (arg) {
+						if (BUS_EVENT_METHODS.has(method)) {
+							busCalls.push({
+								rel: relPath,
+								method,
+								kind: "event",
+								receiver,
+								arg,
+								callNode: node,
+								fileConsts,
+							});
+						} else if (BUS_SERVICE_METHODS.has(method)) {
+							busCalls.push({
+								rel: relPath,
+								method,
+								kind: "service",
+								receiver,
+								arg,
+								callNode: node,
+								fileConsts,
+							});
+						} else if (
+							(method === "on" || method === "provide") &&
+							isBusReceiver(receiver, ts)
+						) {
+							busCalls.push({
+								rel: relPath,
+								method,
+								kind: method === "provide" ? "service" : "event",
+								receiver,
+								arg,
+								callNode: node,
+								fileConsts,
+							});
+						}
+					}
 				}
 			}
 			if (ts.isIdentifier(node) && node.text === "createRequire") {
@@ -502,14 +583,49 @@ function scanTree(texts, ts) {
 		.sort();
 
 	const bus = {};
-	for (const { rel: relPath, method, arg } of busCalls) {
+	for (const {
+		rel: relPath,
+		method,
+		kind,
+		receiver,
+		arg,
+		callNode,
+		fileConsts,
+	} of busCalls) {
+		let expr = arg;
+		while (ts.isParenthesizedExpression(expr)) expr = expr.expression;
+		if (
+			method === "emit" &&
+			ts.isObjectLiteralExpression(expr) &&
+			!isBusReceiver(receiver, ts)
+		) {
+			continue;
+		}
 		let sig = null;
-		if (ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) {
-			sig = `${method}(${JSON.stringify(arg.text)}) @ ${relPath}`;
-		} else if (ts.isIdentifier(arg)) {
-			if (!consts.has(arg.text)) sig = `${method}(${arg.text}) @ ${relPath}`;
-		} else if (ts.isTemplateExpression(arg)) {
+		if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) {
+			sig = `${method}(${JSON.stringify(expr.text)}) @ ${relPath}`;
+		} else if (ts.isTemplateExpression(expr)) {
 			sig = `${method}(<template>) @ ${relPath}`;
+		} else if (ts.isPropertyAccessExpression(expr)) {
+			const expectedNamespace =
+				kind === "service" ? "CORE_BUS_SERVICES" : "CORE_BUS_EVENTS";
+			if (
+				!(
+					ts.isIdentifier(expr.expression) &&
+					expr.expression.text === expectedNamespace
+				)
+			) {
+				sig = `${method}(<prop:${expr.name.text}>) @ ${relPath}`;
+			}
+		} else if (ts.isIdentifier(expr)) {
+			if (
+				fileConsts.get(expr.text) !== kind &&
+				!hasTypedBusParam(callNode, expr.text, kind, ts)
+			) {
+				sig = `${method}(${expr.text}) @ ${relPath}`;
+			}
+		} else {
+			sig = `${method}(<expr:${ts.SyntaxKind[expr.kind]}>) @ ${relPath}`;
 		}
 		if (sig) bus[sig] = (bus[sig] ?? 0) + 1;
 	}
@@ -776,28 +892,77 @@ if (!ts) {
 		const full = join(CORE_SRC, ...portRel.split("/"));
 		if (existsSync(full)) checkNodesPortMembers(full, readFileSync(full, "utf8"));
 	}
+	const isForbiddenStCompatSpec = (spec, filePath) =>
+		spec === "@dramaticer/st-compat" ||
+		spec.startsWith("@dramaticer/st-compat/") ||
+		/(^|[\\/])st-compat([\\/]|$)/.test(spec) ||
+		(spec.startsWith(".") &&
+			resolve(dirname(filePath), spec).startsWith(
+				join(root, "packages", "st-compat") + sep,
+			));
 	const pkgSrcFiles = walk(join(root, "packages"), (p) => isSource(p) && /[\\/]src[\\/]/.test(p) && !isTestRel(rel(p)));
 	for (const f of pkgSrcFiles) {
+		const r = rel(f);
 		const text = readFileSync(f, "utf8");
-		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const kind =
+			f.endsWith(".tsx") || f.endsWith(".jsx")
+				? ts.ScriptKind.TSX
+				: ts.ScriptKind.TS;
+		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, kind);
+		const checkAllowSameOrigin =
+			r.startsWith("packages/web/src/") ||
+			r.startsWith("packages/core/src/") ||
+			r.startsWith("packages/st-compat/src/");
+		const checkServerStCompat =
+			r.startsWith("packages/server/src/") && !SERVER_ST_COMPAT_ROOTS.has(r);
 		const checkSqlText = (rawText) => {
 			const norm = rawText.replace(/\s+/g, " ");
 			for (const pat of FORBIDDEN_NODES_SQL) {
 				if (pat.re.test(norm)) {
-					fail("G6", `${rel(f)} contains forbidden SQL "${pat.name}" on immutable nodes table`);
+					fail("G6", `${r} contains forbidden SQL "${pat.name}" on immutable nodes table`);
 				}
 			}
 		};
-		const visitSql = (node) => {
+		const visitPkgSrc = (node) => {
 			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
 				checkSqlText(node.text);
+				if (checkAllowSameOrigin && node.text.includes("allow-same-origin")) {
+					fail("G10", `${r} contains forbidden sandbox attribute "allow-same-origin" (I18)`);
+				}
 			} else if (ts.isTemplateExpression(node)) {
 				const joined = [node.head.text, ...node.templateSpans.map((s) => s.literal.text)].join(" ");
 				checkSqlText(joined);
+				if (checkAllowSameOrigin && joined.includes("allow-same-origin")) {
+					fail("G10", `${r} contains forbidden sandbox attribute "allow-same-origin" (I18)`);
+				}
 			}
-			ts.forEachChild(node, visitSql);
+			if (checkServerStCompat) {
+				let spec = null;
+				if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+					spec = node.moduleSpecifier.text;
+				} else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+					spec = node.moduleSpecifier.text;
+				} else if (
+					ts.isCallExpression(node) &&
+					node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+					node.arguments[0] &&
+					ts.isStringLiteral(node.arguments[0])
+				) {
+					spec = node.arguments[0].text;
+				} else if (
+					ts.isImportEqualsDeclaration(node) &&
+					ts.isExternalModuleReference(node.moduleReference) &&
+					ts.isStringLiteral(node.moduleReference.expression)
+				) {
+					spec = node.moduleReference.expression.text;
+				}
+				if (spec !== null && isForbiddenStCompatSpec(spec, f)) {
+					fail("I15", `${r} must not import "${spec}" outside composition root server.ts`);
+				}
+			}
+			ts.forEachChild(node, visitPkgSrc);
 		};
-		visitSql(sf);
+		visitPkgSrc(sf);
 	}
 	const mainMigrations = join(CORE_SRC, "store", "migrations.ts");
 	if (existsSync(mainMigrations)) {

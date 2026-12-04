@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type PluginDefinition, createPluginKernel } from "../src/index.js";
+import {
+	CORE_BUS_SERVICES,
+	type PluginDefinition,
+	createPluginKernel,
+} from "../src/index.js";
 import {
 	createBlockPlugin,
 	createScenePlugin,
@@ -34,7 +38,7 @@ describe("createPluginKernel", () => {
 		expect(snapshot.missingServices).toEqual([]);
 		expect(snapshot.slots.scene).toEqual(["test/scene-weather"]);
 		expect(snapshot.blockTypes).toEqual(["weather"]);
-		expect(snapshot.services).toEqual(["weather"]);
+		expect(snapshot.services).toEqual([CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS]);
 
 		const runs = await kernel.runSlot(slotRequest);
 		expect(runs[0]?.content?.messages[0]?.content).toContain("灯塔 64 °F");
@@ -49,10 +53,14 @@ describe("createPluginKernel", () => {
 
 		const status = kernel.status("test/scene-weather");
 		expect(status.state).toBe("blocked");
-		expect(status.missing).toEqual(["weather"]);
-		expect(status.reason).toBe("缺少服务：weather");
+		expect(status.missing).toEqual([CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS]);
+		expect(status.reason).toBe(
+			`缺少服务：${CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS}`,
+		);
 		const snapshot = kernel.snapshot();
-		expect(snapshot.missingServices).toEqual(["weather"]);
+		expect(snapshot.missingServices).toEqual([
+			CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS,
+		]);
 		expect(snapshot.slots).toEqual({});
 
 		await kernel.dispose();
@@ -62,9 +70,11 @@ describe("createPluginKernel", () => {
 		let disposed = false;
 		const provider: PluginDefinition = {
 			name: "test/provider",
-			provide: ["weather"],
+			provide: [CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS],
 			apply(ctx) {
-				ctx.provide("weather", { forecast: () => "晴" });
+				ctx.provide(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS, {
+					forecast: () => "晴",
+				});
 				ctx.onDispose(() => {
 					disposed = true;
 				});
@@ -72,15 +82,19 @@ describe("createPluginKernel", () => {
 		};
 		const copy: PluginDefinition = {
 			name: "test/provider-copy",
-			provide: ["weather"],
+			provide: [CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS],
 			apply(ctx) {
-				ctx.provide("weather", { forecast: () => "阴" });
+				ctx.provide(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS, {
+					forecast: () => "阴",
+				});
 			},
 		};
 
 		await expect(
 			createPluginKernel({ plugins: [provider, copy] }),
-		).rejects.toThrow("服务重复：weather（已经由 test/provider 提供）");
+		).rejects.toThrow(
+			`服务重复：${CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS}（已经由 test/provider 提供）`,
+		);
 		expect(disposed).toBe(true);
 	});
 });

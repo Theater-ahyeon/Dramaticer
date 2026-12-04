@@ -23,7 +23,7 @@ const BEFORE: Record<string, string> = {
 	"store/db.ts": 'import type { Entity } from "../entity.js";\nexport const db = 1;\n',
 	"chat/turn.ts": 'import { m } from "../memory/m.js";\nexport const t = m;\n',
 	"plugins/bus.ts":
-		'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); }\n',
+		'export const HOOK = CORE_BUS_EVENTS.FLOOR_ADDED;\nexport function emitDemo(surface: { emit(n: unknown): void }) { surface.emit(HOOK); }\n',
 	"index.ts": 'export { a } from "./blocks/index.js";\n',
 };
 
@@ -84,7 +84,7 @@ describe("gate ratchets: green paths", () => {
 		put(
 			dir,
 			"plugins/bus.ts",
-			'export const HOOK = "demo.hook";\nexport function emitDemo(s: { emit(n: string): void }) { s.emit(HOOK); s.emit(HOOK); }\n',
+			'export const HOOK = CORE_BUS_EVENTS.FLOOR_ADDED;\nexport function emitDemo(s: { emit(n: unknown): void }, k: { service<T>(n: CoreBusServiceName): T | undefined }, svc: CoreBusServiceName) { s.emit(HOOK); s.emit(CORE_BUS_EVENTS.FLOOR_UPDATED); return k.service(svc); }\n',
 		);
 		const r = gated(dir);
 		expect(r.status, r.out).toBe(0);
@@ -313,7 +313,7 @@ describe("G10: dynamic import and bus namespace escapes", () => {
 		put(
 			dir,
 			"plugins/bus.ts",
-			'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); }\nexport function adHoc(s: { service<T>(n: string): T | undefined }) { return s.service("ad-hoc"); }\n',
+			'export const HOOK = CORE_BUS_EVENTS.FLOOR_ADDED;\nexport function emitDemo(surface: { emit(n: unknown): void }) { surface.emit(HOOK); }\nexport function adHoc(s: { service<T>(n: string): T | undefined }) { return s.service("ad-hoc"); }\n',
 		);
 		const r = gated(dir);
 		expect(r.status).toBe(1);
@@ -327,11 +327,38 @@ describe("G10: dynamic import and bus namespace escapes", () => {
 		put(
 			dir,
 			"plugins/bus.ts",
-			'export const HOOK = "demo.hook";\nexport function emitDemo(surface: { emit(n: string): void }) { surface.emit(HOOK); surface.emit("ad-hoc-event"); }\n',
+			'export const HOOK = CORE_BUS_EVENTS.FLOOR_ADDED;\nexport function emitDemo(surface: { emit(n: unknown): void }) { surface.emit(HOOK); surface.emit("ad-hoc-event"); }\n',
 		);
 		const r = gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain('emit("ad-hoc-event")');
+	});
+
+	it("arbitrary const, open string param, unapproved prop/element access, and as-cast escape turn red", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		put(
+			dir,
+			"plugins/bus.ts",
+			[
+				'const RAW = "ad-hoc";',
+				"const OBJ = { ev: RAW };",
+				"export function bad(s: { emit(n: unknown): void; service<T>(n: unknown): T | undefined }, openParam: string) {",
+				"  s.emit(RAW);",
+				"  s.emit(openParam);",
+				'  s.emit("hack" as CoreBusEventName);',
+				"  s.emit(OBJ.ev);",
+				'  s.service(OBJ["ev"]);',
+				"}",
+			].join("\n"),
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("emit(RAW)");
+		expect(r.out).toContain("emit(openParam)");
+		expect(r.out).toContain("emit(<expr:AsExpression>)");
+		expect(r.out).toContain("emit(<prop:ev>)");
+		expect(r.out).toContain("service(<expr:ElementAccessExpression>)");
 	});
 });
 
@@ -472,5 +499,55 @@ describe("G8: I6 manual turnMode guard", () => {
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[G8]");
 		expect(r.out).toContain("turnMode");
+	});
+});
+
+function putPkg(dir: string, relPath: string, content: string) {
+	const p = join(dir, relPath);
+	mkdirSync(dirname(p), { recursive: true });
+	writeFileSync(p, content);
+}
+
+describe("I18 allow-same-origin & I15 server st-compat boundary", () => {
+	it("rejects allow-same-origin string/template literals in web/core/st-compat src while allowing comments", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		putPkg(
+			dir,
+			"packages/web/src/ok.ts",
+			'// never add allow-same-origin here\nexport const SANDBOX = "allow-scripts";\n',
+		);
+		expect(gated(dir).status).toBe(0);
+
+		putPkg(
+			dir,
+			"packages/web/src/bad.ts",
+			'export const SANDBOX = "allow-scripts allow-same-origin";\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G10]");
+		expect(r.out).toContain("allow-same-origin");
+	});
+
+	it("allows @dramaticer/st-compat in server.ts and rejects it in other server src files", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		putPkg(
+			dir,
+			"packages/server/src/server.ts",
+			'import { createStCompatHostExtensions } from "@dramaticer/st-compat";\nexport const ext = createStCompatHostExtensions;\n',
+		);
+		expect(gated(dir).status).toBe(0);
+
+		putPkg(
+			dir,
+			"packages/server/src/routes-leak.ts",
+			'import { parsePresetJson } from "@dramaticer/st-compat";\nexport { parsePresetJson };\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[I15]");
+		expect(r.out).toContain("packages/server/src/routes-leak.ts");
 	});
 });

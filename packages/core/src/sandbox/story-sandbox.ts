@@ -1,5 +1,9 @@
 import { parseDeclarativePlugin } from "../domain/declarative-parsers.js";
 import type { FloorRendererPlugin } from "../domain/declarative-plugins.js";
+import {
+	type SandboxBridgeCapability,
+	isHighPrivilegeSandboxCapability,
+} from "../domain/extensions.js";
 import type { FloorBridgeCapability } from "../domain/sandbox.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -7,6 +11,7 @@ import { assertSandboxDomain, scanSandboxDomains } from "./domains.js";
 
 const ALLOWED_DOMAINS_KEY = "sandbox.allowedDomains";
 const DETECTED_DOMAINS_KEY = "sandbox.detectedDomains";
+const GRANTED_CAPABILITIES_KEY = "sandbox.grantedCapabilities";
 const RENDERERS_KEY = "sandbox.renderers";
 
 export const SANDBOX_RENDERER_SOURCES = ["card", "player"] as const;
@@ -108,6 +113,51 @@ export function recordStorySandboxDetectedDomains(
 		...current,
 		...domains,
 	]);
+}
+
+/** 故事级显式授予的高权限沙箱能力；默认空列表（全部关闭，I18）。 */
+export function readStorySandboxGrantedCapabilities(
+	store: StoryStore,
+	storyId: string,
+): SandboxBridgeCapability[] {
+	const value = store.getStoryValue(storyId, GRANTED_CAPABILITIES_KEY);
+	if (value === null) return [];
+	if (!Array.isArray(value)) {
+		throw new Error(`故事的 ${GRANTED_CAPABILITIES_KEY} 必须是数组`);
+	}
+	const seen = new Set<SandboxBridgeCapability>();
+	for (const [index, item] of value.entries()) {
+		if (typeof item !== "string" || !isHighPrivilegeSandboxCapability(item)) {
+			throw new Error(
+				`${GRANTED_CAPABILITIES_KEY}[${index}] 必须是高权限沙箱能力`,
+			);
+		}
+		seen.add(item as SandboxBridgeCapability);
+	}
+	return [...seen];
+}
+
+/** 开启或关闭一项故事级高权限沙箱能力授权（I18）。 */
+export function setStorySandboxCapabilityGranted(
+	store: StoryStore,
+	storyId: string,
+	capability: SandboxBridgeCapability,
+	granted: boolean,
+): SandboxBridgeCapability[] {
+	if (!isHighPrivilegeSandboxCapability(capability)) {
+		throw new Error(`只有高权限沙箱能力需要显式授权：${capability}`);
+	}
+	if (typeof granted !== "boolean") {
+		throw new Error("granted 必须是布尔值");
+	}
+	const current = readStorySandboxGrantedCapabilities(store, storyId);
+	const next = granted
+		? current.includes(capability)
+			? current
+			: [...current, capability]
+		: current.filter((item) => item !== capability);
+	store.setStoryValue(storyId, GRANTED_CAPABILITIES_KEY, next);
+	return next;
 }
 
 /** 从卡的 `extensions.dramaticer.plugins` 里安装随卡带的渲染器；其它插件类型忽略。 */

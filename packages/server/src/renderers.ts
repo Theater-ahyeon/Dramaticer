@@ -1,39 +1,37 @@
-// 楼层渲染：把故事上安装的声明式渲染器装进真正的主内核，再按注册顺序认领楼层。
+// 楼层渲染：把故事上安装的声明式渲染器与宿主扩展渲染器装进真正的主内核，再按注册顺序认领楼层。
 // 渲染只产出显示内容，楼层原文不动（I8）；没有渲染器认领或渲染失败时返回空结果，
-// 前端按原生方式显示正文。酒馆卡片的渲染配置由 st-compat 转成原生渲染器（I15）。
+// 前端按原生方式显示正文。
 import {
 	type FloorBridgeCapability,
 	type FloorRenderFailure,
+	type HostExtensions,
 	LiteKernel,
+	type StoryStore,
 	createDeclarativeFloorRendererPlugin,
+	emptyHostExtensions,
 	readLedger,
 	readStoryFloorRenderers,
 } from "@dramaticer/core";
-import type { StoryStore } from "@dramaticer/core";
 import type {
 	FloorRenderFailureView,
 	FloorRenderView,
 	StoryRenderView,
 } from "@dramaticer/protocol";
-import {
-	createStCardFloorRenderer,
-	readStCardUiConfig,
-	stRendererAllowedStatePrefixes,
-	stRendererPermissions,
-} from "@dramaticer/st-compat";
 
 export async function renderStoryFloors(
 	store: StoryStore,
 	storyId: string,
 	nodeIds: readonly string[],
+	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
 ): Promise<StoryRenderView> {
 	const stored = readStoryFloorRenderers(store, storyId).filter(
 		(entry) => entry.enabled,
 	);
-	const stRenderer = createStCardFloorRenderer(
-		readStCardUiConfig(store, storyId),
+	const extRenderers = extensions.floorRenderers.createFloorRenderers(
+		store,
+		storyId,
 	);
-	if (stored.length === 0 && stRenderer === null) {
+	if (stored.length === 0 && extRenderers.length === 0) {
 		return { storyId, floors: nodeIds.map(emptyFloorView) };
 	}
 	const kernel = new LiteKernel();
@@ -50,16 +48,16 @@ export async function renderStoryFloors(
 				});
 			}
 		}
-		if (stRenderer !== null) {
+		for (const extRenderer of extRenderers) {
 			const status = await kernel.load({
-				name: "st-card-ui",
+				name: extRenderer.plugin,
 				apply(context) {
-					context.floorRenderer(stRenderer);
+					context.floorRenderer(extRenderer.definition);
 				},
 			});
 			if (status.state !== "active") {
 				loadFailures.push({
-					renderer: stRenderer.id,
+					renderer: extRenderer.definition.id,
 					error: status.reason ?? "渲染器没有激活",
 				});
 			}
@@ -102,11 +100,12 @@ export interface StoryRendererWritePolicy {
 	readonly allowedStatePrefixes?: readonly string[];
 }
 
-/** 交互桥写状态前的权限与写域策略查询：声明式渲染器与 ST 兼容渲染器共用一条路径。 */
+/** 交互桥写状态前的权限与写域策略查询：声明式渲染器与宿主扩展渲染器共用一条路径。 */
 export function storyRendererWritePolicy(
 	store: StoryStore,
 	storyId: string,
 	id: string,
+	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
 ): StoryRendererWritePolicy | null {
 	const stored = readStoryFloorRenderers(store, storyId).find(
 		(entry) => entry.id === id,
@@ -119,26 +118,20 @@ export function storyRendererWritePolicy(
 			...(prefixes === undefined ? {} : { allowedStatePrefixes: prefixes }),
 		};
 	}
-	const permissions = stRendererPermissions(store, storyId, id);
-	if (permissions === null) return null;
-	const allowedStatePrefixes = stRendererAllowedStatePrefixes(
-		store,
-		storyId,
-		id,
-	);
-	return {
-		permissions,
-		...(allowedStatePrefixes === null ? {} : { allowedStatePrefixes }),
-	};
+	return extensions.floorRenderers.getWritePolicy(store, storyId, id);
 }
 
-/** 交互桥写状态前的权限查询：声明式渲染器与 ST 兼容渲染器共用一条路径。 */
+/** 交互桥写状态前的权限查询：声明式渲染器与宿主扩展渲染器共用一条路径。 */
 export function storyRendererPermissions(
 	store: StoryStore,
 	storyId: string,
 	id: string,
+	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
 ): readonly FloorBridgeCapability[] | null {
-	return storyRendererWritePolicy(store, storyId, id)?.permissions ?? null;
+	return (
+		storyRendererWritePolicy(store, storyId, id, extensions)?.permissions ??
+		null
+	);
 }
 
 function emptyFloorView(nodeId: string): FloorRenderView {

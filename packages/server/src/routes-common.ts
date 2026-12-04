@@ -65,6 +65,20 @@ export function requireStory(store: StoryStore, storyId: string): Story {
 	return story;
 }
 
+export function requireExtensionCodec<T>(
+	codec: T | null | undefined,
+	label: string,
+): T {
+	if (codec === null || codec === undefined) {
+		throw new HttpError(
+			501,
+			"not_implemented",
+			`未安装支持「${label}」的内容编解码扩展`,
+		);
+	}
+	return codec;
+}
+
 export async function readObjectBody(
 	req: IncomingMessage,
 	maxJsonBodyBytes: number,

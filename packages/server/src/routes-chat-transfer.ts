@@ -1,23 +1,17 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ParsedChatHandle } from "@dramaticer/core";
 import type {
 	ExportChatResult,
 	ImportChatResult,
 	ImportStoryRequest,
 } from "@dramaticer/protocol";
-import {
-	type StChatDocument,
-	type StChatEntry,
-	exportChatDocument,
-	importChatToStore,
-	parseChatDocument,
-	serializeChatJsonl,
-} from "@dramaticer/st-compat";
 import { HttpError, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
 	fieldError,
 	readObjectBody,
+	requireExtensionCodec,
 	requireMethod,
 	requireRawText,
 	requireStory,
@@ -51,6 +45,10 @@ export async function handleCreateFromChat(
 	options: ApiRouteOptions,
 ): Promise<void> {
 	requireMethod(method, ["POST"]);
+	const chatCodec = requireExtensionCodec(
+		options.extensions.content.chat,
+		"聊天记录",
+	);
 	const body = await readObjectBody(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
@@ -65,29 +63,35 @@ export async function handleCreateFromChat(
 			: null;
 	const content = requireRawText(body.content, "content");
 
-	let doc: StChatDocument;
+	let doc: ParsedChatHandle;
 	try {
-		doc = await parseChatDocument([content]);
+		doc = await chatCodec.parseChat(content);
 	} catch (error) {
 		throw toBadRequest(error, "content");
 	}
 
 	let cardRequest: ImportStoryRequest | undefined;
 	let parsedCard: ReturnType<typeof parseCardAndWorlds> | undefined;
+	let cardCodec:
+		| NonNullable<ApiRouteOptions["extensions"]["content"]["card"]>
+		| undefined;
 	if (body.card !== undefined) {
+		cardCodec = requireExtensionCodec(
+			options.extensions.content.card,
+			"角色卡",
+		);
 		const card = parseCardPayload(body.card);
 		const worlds = parseWorldPayload(body.worlds);
 		cardRequest = { card, worlds };
-		parsedCard = parseCardAndWorlds(cardRequest);
+		parsedCard = parseCardAndWorlds(cardRequest, cardCodec);
 	} else if (body.worlds !== undefined) {
 		throw fieldError("worlds", "提供 worlds 时必须同时提供 card");
 	}
 
 	const storyId = randomUUID();
 	const headerTitle =
-		doc.header.characterName !== null &&
-		doc.header.characterName.trim().length > 0
-			? doc.header.characterName.trim()
+		doc.characterName !== null && doc.characterName.trim().length > 0
+			? doc.characterName.trim()
 			: null;
 	const cardTitle =
 		parsedCard !== undefined && parsedCard.parsedCard.name.trim().length > 0
@@ -95,15 +99,9 @@ export async function handleCreateFromChat(
 			: null;
 	const resolvedTitle = customTitle ?? headerTitle ?? cardTitle ?? "导入的聊天";
 
-	const entries: StChatEntry[] = [
-		{ kind: "header", header: doc.header },
-		...doc.messages.map(
-			(message): StChatEntry => ({ kind: "message", message }),
-		),
-	];
-	let importedChat: Awaited<ReturnType<typeof importChatToStore>>;
+	let importedChat: Awaited<ReturnType<typeof chatCodec.importChat>>;
 	try {
-		importedChat = await importChatToStore(options.store, entries, {
+		importedChat = await chatCodec.importChat(options.store, doc, {
 			storyId,
 			title: resolvedTitle,
 		});
@@ -112,12 +110,17 @@ export async function handleCreateFromChat(
 	}
 
 	let importedCardCounts: ImportChatResult["importedCard"];
-	if (cardRequest !== undefined && parsedCard !== undefined) {
+	if (
+		cardRequest !== undefined &&
+		parsedCard !== undefined &&
+		cardCodec !== undefined
+	) {
 		const importedCard = await applyImportInTransaction(
 			options,
 			storyId,
 			cardRequest,
 			parsedCard,
+			cardCodec,
 		);
 		importedCardCounts = toImportedCounts(importedCard);
 	}
@@ -142,9 +145,13 @@ export function handleExportChat(
 	storyId: string,
 ): void {
 	const story = requireStory(options.store, storyId);
-	let doc: StChatDocument;
+	const chatCodec = requireExtensionCodec(
+		options.extensions.content.chat,
+		"聊天记录",
+	);
+	let exported: ReturnType<typeof chatCodec.exportChat>;
 	try {
-		doc = exportChatDocument(options.store, { storyId: story.id });
+		exported = chatCodec.exportChat(options.store, story.id);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		if (message.includes("还没有楼层")) {
@@ -152,12 +159,18 @@ export function handleExportChat(
 		}
 		throw toBadRequest(error, "storyId");
 	}
+	if (exported.format !== "jsonl") {
+		throw toBadRequest(
+			new Error(`不支持的聊天导出格式：${exported.format}`),
+			"storyId",
+		);
+	}
 	const result: ExportChatResult = {
 		storyId: story.id,
 		fileName: buildChatFileName(story.title, story.id),
-		format: "jsonl",
-		content: serializeChatJsonl(doc),
-		messageCount: doc.messages.length,
+		format: exported.format,
+		content: exported.content,
+		messageCount: exported.messageCount,
 	};
 	sendJson(res, 200, result);
 }

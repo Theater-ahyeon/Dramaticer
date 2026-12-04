@@ -6,6 +6,8 @@ import type {
 import type { ContextSlotContent } from "../domain/context-trace.js";
 import type { ContextSlotName } from "../domain/context.js";
 import {
+	type CoreBusEventName,
+	type CoreBusServiceName,
 	DEFAULT_FLOOR_RENDER_BUDGET_MS,
 	type FloorRenderFailure,
 	type FloorRenderOutcome,
@@ -34,7 +36,7 @@ export abstract class KernelSurface {
 	protected readonly registry = new ExtensionRegistry();
 	protected readonly bus = new EventBus();
 
-	abstract service<T>(name: string): T | undefined;
+	abstract service<T>(name: CoreBusServiceName): T | undefined;
 
 	async runSlot(
 		request: ContextSlotRequest,
@@ -130,27 +132,33 @@ export abstract class KernelSurface {
 		return { floor: null, failures };
 	}
 
-	on(name: string, listener: EventListener): () => void {
+	on(name: CoreBusEventName, listener: EventListener): () => void {
 		return this.bus.on(name, listener);
 	}
 
-	emit(name: string, ...args: unknown[]): void {
+	emit(name: CoreBusEventName, ...args: unknown[]): void {
 		this.bus.emit(name, ...args);
 	}
 
-	parallel(name: string, ...args: unknown[]): Promise<readonly unknown[]> {
+	parallel(
+		name: CoreBusEventName,
+		...args: unknown[]
+	): Promise<readonly unknown[]> {
 		return this.bus.parallel(name, ...args);
 	}
 
-	serial(name: string, ...args: unknown[]): Promise<readonly unknown[]> {
+	serial(
+		name: CoreBusEventName,
+		...args: unknown[]
+	): Promise<readonly unknown[]> {
 		return this.bus.serial(name, ...args);
 	}
 
-	bail(name: string, ...args: unknown[]): unknown {
+	bail(name: CoreBusEventName, ...args: unknown[]): unknown {
 		return this.bus.bail(name, ...args);
 	}
 
-	waterfall<T>(name: string, value: T): T {
+	waterfall<T>(name: CoreBusEventName, value: T): T {
 		return this.bus.waterfall(name, value);
 	}
 }

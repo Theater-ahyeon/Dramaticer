@@ -2,12 +2,14 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type DeclarativePlugin,
+	type HostExtensions,
 	type JsonValue,
 	type SandboxRejection,
 	type StoryStore,
 	allowStorySandboxDomain,
 	assertJsonValue,
 	commitGuardedLedgerWrites,
+	emptyHostExtensions,
 	installStoryFloorRenderer,
 	isSandboxRejectionKind,
 	listSandboxRejections,
@@ -27,12 +29,6 @@ import type {
 	StoryRenderView,
 	StorySandboxView,
 } from "@dramaticer/protocol";
-import {
-	isStRendererId,
-	readStCardUiConfig,
-	setStRendererEnabled,
-	stRendererSummaries,
-} from "@dramaticer/st-compat";
 import { HttpError, sendJson } from "./http.js";
 import { renderStoryFloors, storyRendererWritePolicy } from "./renderers.js";
 import {
@@ -55,6 +51,7 @@ export const MAX_RENDER_NODES = 200;
 export function sandboxView(
 	store: StoryStore,
 	storyId: string,
+	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
 ): StorySandboxView {
 	const domains = readStorySandboxDomains(store, storyId);
 	return {
@@ -63,7 +60,7 @@ export function sandboxView(
 		detectedDomains: domains.detected,
 		renderers: [
 			...storySandboxRendererSummaries(store, storyId),
-			...stRendererSummaries(readStCardUiConfig(store, storyId)),
+			...extensions.floorRenderers.listSummaries(store, storyId),
 		],
 	};
 }
@@ -94,6 +91,7 @@ export async function handleStoryRender(
 		options.store,
 		storyId,
 		request.nodeIds,
+		options.extensions,
 	);
 	sendJson(res, 200, view);
 }
@@ -111,7 +109,7 @@ export async function handleStorySandboxRoute(
 	const rest = parts.slice(3);
 	if (rest.length === 0) {
 		requireMethod(method, ["GET"]);
-		sendJson(res, 200, sandboxView(options.store, storyId));
+		sendJson(res, 200, sandboxView(options.store, storyId, options.extensions));
 		return;
 	}
 	if (rest[0] === "domains" && rest.length === 1) {
@@ -134,7 +132,7 @@ export async function handleStorySandboxRoute(
 			throw toBadRequest(error, "domain");
 		}
 		sendJson(res, 200, {
-			...sandboxView(options.store, storyId),
+			...sandboxView(options.store, storyId, options.extensions),
 			allowedDomains: allowed,
 		});
 		return;
@@ -148,15 +146,20 @@ export async function handleStorySandboxRoute(
 		}
 		const id = rest[1] as string;
 		try {
-			if (isStRendererId(id)) {
-				setStRendererEnabled(options.store, storyId, id, body.enabled);
+			if (options.extensions.floorRenderers.ownsRendererId(id)) {
+				options.extensions.floorRenderers.setEnabled(
+					options.store,
+					storyId,
+					id,
+					body.enabled,
+				);
 			} else {
 				setStoryFloorRendererEnabled(options.store, storyId, id, body.enabled);
 			}
 		} catch (error) {
 			throw toBadRequest(error, "enabled");
 		}
-		sendJson(res, 200, sandboxView(options.store, storyId));
+		sendJson(res, 200, sandboxView(options.store, storyId, options.extensions));
 		return;
 	}
 	if (rest[0] === "renderers" && rest.length === 1) {
@@ -173,7 +176,7 @@ export async function handleStorySandboxRoute(
 		} catch (error) {
 			throw toBadRequest(error, "plugin");
 		}
-		sendJson(res, 200, sandboxView(options.store, storyId));
+		sendJson(res, 200, sandboxView(options.store, storyId, options.extensions));
 		return;
 	}
 	if (rest[0] === "rejections" && rest.length === 1) {
@@ -238,7 +241,12 @@ export async function handleStorySandboxRoute(
 		);
 		const write = requireObject(body.write, "write");
 		assertKnownKeys(write, ["path", "op", "value"], "write");
-		const policy = storyRendererWritePolicy(options.store, storyId, renderer);
+		const policy = storyRendererWritePolicy(
+			options.store,
+			storyId,
+			renderer,
+			options.extensions,
+		);
 		if (policy === null) {
 			throw new HttpError(
 				403,

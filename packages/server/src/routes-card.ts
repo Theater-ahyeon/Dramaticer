@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+	type CardContentCodec,
 	type JsonValue,
+	type ParsedCardHandle,
 	type StoryStore,
 	applyCardRecommendedConfig,
 	installStoryFloorRenderer,
@@ -14,28 +16,14 @@ import {
 	recordStorySandboxDetectedDomains,
 	saveStoryCardSnapshot,
 	saveStoryGreetings,
-	saveWritingPreset,
 	scanSandboxDomains,
 	storyCardVersion,
-	writeWritingEntries,
 } from "@dramaticer/core";
-import {
-	type StCharacterCard,
-	type StPreset,
-	importCharacterBookLore,
-	importStCardUi,
-	importStPresetRegexes,
-	listCharacterGreetings,
-	mapPresetToWritingDials,
-	parseCharacterCardJson,
-	parseCharacterCardPng,
-	parsePresetJson,
-	worldInfoFromCharacterBook,
-} from "@dramaticer/st-compat";
 import { sendJson } from "./http.js";
 import {
 	fieldError,
 	readObjectBody,
+	requireExtensionCodec,
 	requireMethod,
 	requireStory,
 } from "./routes-common.js";
@@ -52,15 +40,21 @@ const FEATURE_COSTS: Readonly<Record<string, number>> = {
 	tools: 300,
 };
 
-function parseCard(payload: unknown): { card: StCharacterCard; data: string } {
+function parseCard(
+	payload: unknown,
+	cardCodec: CardContentCodec<StoryStore>,
+): { card: ParsedCardHandle; data: string } {
 	if (!isJsonObject(payload) || typeof payload.data !== "string") {
 		throw fieldError("card", "必须提供卡片内容");
 	}
 	try {
-		const card =
-			payload.format === "png"
-				? parseCharacterCardPng(Buffer.from(payload.data, "base64"))
-				: parseCharacterCardJson(payload.data);
+		const card = cardCodec.parseCard({
+			format: payload.format === "png" ? "png" : "json",
+			data:
+				payload.format === "png"
+					? Buffer.from(payload.data, "base64")
+					: payload.data,
+		});
 		return { card, data: payload.data };
 	} catch (error) {
 		throw fieldError(
@@ -112,11 +106,12 @@ function sameCardLoreEntry(
 export function afterCardImport(
 	store: StoryStore,
 	storyId: string,
-	card: StCharacterCard,
+	card: ParsedCardHandle,
 	data: string,
+	cardCodec: CardContentCodec<StoryStore>,
 ): void {
 	const firstLoad = readStoryCardSnapshot(store, storyId) === null;
-	const extension = parseDramaticerCardExtension(card.extensions.dramaticer);
+	const extension = parseDramaticerCardExtension(card.nativeExtension);
 	const config = extension.config ?? null;
 	const recommendation = parseCardRecommendedConfig(config);
 	for (const plugin of extension.plugins) {
@@ -124,12 +119,12 @@ export function afterCardImport(
 			installStoryFloorRenderer(store, storyId, plugin, "card");
 		}
 	}
-	// 酒馆的美化正则与助手脚本转成故事上的渲染插件；原文仍然只读（I8）。
-	const stCardUi = importStCardUi(store, storyId, card);
+	// 扩展包负责把随卡携带的前端呈现配置转成渲染扩展；原文仍然只读（I8）。
+	const codecOutcome = cardCodec.afterImport(store, storyId, card);
 	// 沙箱默认不联网；卡里出现的外部域名先列出来，玩家逐个允许。
 	recordStorySandboxDetectedDomains(store, storyId, [
 		...scanSandboxDomains(JSON.stringify(card.raw)),
-		...stCardUi.domains,
+		...codecOutcome.detectedDomains,
 	]);
 	saveStoryCardSnapshot(store, storyId, {
 		name: card.name,
@@ -139,8 +134,8 @@ export function afterCardImport(
 	applyCardRecommendedConfig(store, storyId, config, {
 		applySettings: firstLoad,
 	});
-	const greetings = listCharacterGreetings(card).map((greeting) =>
-		fillGreetingNames(greeting.text, card.name),
+	const greetings = card.greetings.map((text) =>
+		fillGreetingNames(text, card.name),
 	);
 	saveStoryGreetings(store, storyId, greetings);
 	// 空故事导卡后，第一条开场白立即成为开场楼层；换开场白、选候选都在开玩之前。
@@ -189,11 +184,15 @@ export async function handleCardRoute(
 	if (third === "card" && fourth === "diff" && parts.length === 4) {
 		requireMethod(method, ["POST"]);
 		requireStory(options.store, storyId);
+		const cardCodec = requireExtensionCodec(
+			options.extensions.content.card,
+			"角色卡",
+		);
 		const body = await readObjectBody(
 			req,
 			Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
 		);
-		const { card, data } = parseCard(body.card);
+		const { card, data } = parseCard(body.card, cardCodec);
 		const current = readStoryCardSnapshot(store, storyId);
 		const same = current !== null && current.version === storyCardVersion(data);
 		const incoming = new Map<
@@ -205,17 +204,14 @@ export async function handleCardRoute(
 				keywords: readonly string[];
 			}
 		>();
-		if (card.characterBook !== null) {
-			for (const entry of worldInfoFromCharacterBook(
-				card.characterBook,
-				card.name,
-			).entries) {
+		if (card.hasEmbeddedWorld) {
+			for (const entry of cardCodec.listEmbeddedWorldEntries(card)) {
 				if (entry.disabled || entry.content.trim() === "") continue;
 				incoming.set(`character-book:${card.name}:${entry.sourceKey}`, {
-					name: entry.comment || entry.keys[0] || entry.sourceKey,
+					name: entry.name,
 					content: entry.content.trim(),
 					constant: entry.constant,
-					keywords: [...entry.keys],
+					keywords: [...entry.keywords],
 				});
 			}
 		}
@@ -259,8 +255,8 @@ export async function handleCardRoute(
 			.filter((item) => !incoming.has(item.original.source))
 			.map((item) => item.original.name);
 		if (body.apply === true) {
-			if (card.characterBook !== null) {
-				importCharacterBookLore(store, storyId, card.characterBook, card.name);
+			if (card.hasEmbeddedWorld) {
+				cardCodec.importEmbeddedWorld(store, storyId, card);
 			}
 			for (const item of copy) {
 				if (incoming.has(item.original.source)) continue;
@@ -281,7 +277,7 @@ export async function handleCardRoute(
 					note: "卡升级后不再包含这条",
 				});
 			}
-			afterCardImport(store, storyId, card, data);
+			afterCardImport(store, storyId, card, data, cardCodec);
 		}
 		sendJson(res, 200, { storyId, same, added, changed, removed });
 		return true;
@@ -290,43 +286,25 @@ export async function handleCardRoute(
 	if (third === "writing" && fourth === "preset" && parts.length === 4) {
 		requireMethod(method, ["POST"]);
 		requireStory(options.store, storyId);
+		const presetCodec = requireExtensionCodec(
+			options.extensions.content.preset,
+			"预设",
+		);
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
 		if (typeof body.preset !== "string")
 			throw fieldError("preset", "必须提供预设文件的内容");
-		let result: ReturnType<typeof mapPresetToWritingDials>;
-		let preset: StPreset;
-		let cardName: string | null;
 		try {
-			cardName = store.getStorySettings(storyId)?.cardName ?? null;
-			preset = parsePresetJson(body.preset);
-			result = mapPresetToWritingDials(
-				preset,
-				typeof body.name === "string" ? body.name : "预设",
-				cardName === null ? {} : { char: cardName },
-			);
+			const imported = presetCodec.importPreset(store, storyId, {
+				preset: body.preset,
+				...(typeof body.name === "string" ? { name: body.name } : {}),
+			});
+			sendJson(res, 200, { ...imported.view, report: imported.report });
 		} catch (error) {
 			throw fieldError(
 				"preset",
 				error instanceof Error ? error.message : String(error),
 			);
 		}
-		// 预设带的显示层美化正则也进故事，与卡里的正则一起在沙箱里渲染。
-		const stPreset = importStPresetRegexes(
-			store,
-			storyId,
-			preset.regexScripts,
-			cardName ?? "预设",
-		);
-		recordStorySandboxDetectedDomains(store, storyId, stPreset.domains);
-		// 预设里对应不上选项的条目按原来的位置与角色成为写作条目，替换上一份预设的条目。
-		writeWritingEntries(store, storyId, result.entries);
-		const view = saveWritingPreset(
-			store,
-			storyId,
-			result.mapping,
-			result.dials,
-		);
-		sendJson(res, 200, { ...view, report: result.report });
 		return true;
 	}
 

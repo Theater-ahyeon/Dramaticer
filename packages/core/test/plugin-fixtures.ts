@@ -1,5 +1,10 @@
 import type { StandardSchemaV1 } from "@standard-schema/spec";
-import type { ContextSlotContent, PluginDefinition } from "../src/index.js";
+import {
+	CORE_BUS_SERVICES,
+	type ContextSlotContent,
+	type CoreBusEventName,
+	type PluginDefinition,
+} from "../src/index.js";
 
 export interface WeatherService {
 	forecast(city: string): string;
@@ -30,11 +35,11 @@ export const weatherConfigSchema: StandardSchemaV1<unknown, WeatherConfig> = {
 /** 提供 weather 服务的插件，用来验证注入与配置校验。 */
 export const weatherServicePlugin: PluginDefinition = {
 	name: "test/weather-service",
-	provide: ["weather"],
+	provide: [CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS],
 	Config: weatherConfigSchema,
 	apply(ctx, config) {
 		const { unit } = config as WeatherConfig;
-		ctx.provide<WeatherService>("weather", {
+		ctx.provide<WeatherService>(CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS, {
 			forecast: (city) => `${city} ${unit === "c" ? "18 °C" : "64 °F"}`,
 		});
 	},
@@ -44,12 +49,14 @@ export const weatherServicePlugin: PluginDefinition = {
 export function createScenePlugin(intro = "海雾正在升起"): PluginDefinition {
 	return {
 		name: "test/scene-weather",
-		inject: ["weather"],
+		inject: [CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS],
 		apply(ctx) {
 			ctx.slot("scene", {
 				packKey: "test/weather",
 				provide: (request): ContextSlotContent => {
-					const weather = ctx.service<WeatherService>("weather");
+					const weather = ctx.service<WeatherService>(
+						CORE_BUS_SERVICES.CONTEXT_CONTRIBUTORS,
+					);
 					return {
 						source: `test/weather:${request.storyId}`,
 						messages: [
@@ -88,18 +95,18 @@ export function createCyclePlugins(): readonly [
 	return [
 		{
 			name: "test/cycle-a",
-			inject: ["cycle.b"],
-			provide: ["cycle.a"],
+			inject: [CORE_BUS_SERVICES.GAP_JOB_REGISTRY],
+			provide: [CORE_BUS_SERVICES.WORLD_GUARD_REGISTRY],
 			apply(ctx) {
-				ctx.provide("cycle.a", "a");
+				ctx.provide(CORE_BUS_SERVICES.WORLD_GUARD_REGISTRY, "a");
 			},
 		},
 		{
 			name: "test/cycle-b",
-			inject: ["cycle.a"],
-			provide: ["cycle.b"],
+			inject: [CORE_BUS_SERVICES.WORLD_GUARD_REGISTRY],
+			provide: [CORE_BUS_SERVICES.GAP_JOB_REGISTRY],
 			apply(ctx) {
-				ctx.provide("cycle.b", "b");
+				ctx.provide(CORE_BUS_SERVICES.GAP_JOB_REGISTRY, "b");
 			},
 		},
 	];
@@ -107,7 +114,7 @@ export function createCyclePlugins(): readonly [
 
 export function createListenerPlugin(
 	name: string,
-	event: string,
+	event: CoreBusEventName,
 	listener: (...args: unknown[]) => unknown,
 ): PluginDefinition {
 	return {

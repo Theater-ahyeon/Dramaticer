@@ -29,14 +29,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `KernelSurface`、`LiteKernel`、`EventBus`、`PluginContext` 全面强类型绑定 `CORE_BUS_EVENTS` / `CORE_BUS_SERVICES`，`scripts/gate-baseline.json` `bus = 0`（`G10 = 0`）
-- [ ] 三档安全模型（声明式零执行、沙箱禁 `allow-same-origin` + 高权限默认关、Worker I18 未授权拒绝与审计）具备完整契约测试
-- [ ] `domain/extensions.ts` 落地 `ContentCodecRegistry` 与 `FloorRendererProviderRegistry`；`st-compat` 导出 `createStCompatHostExtensions()`
-- [ ] `packages/server/src/` 上述全部 7 个文件零 `@dramaticer/st-compat` 导入，仅 `server.ts`/`cli.ts` 组合根注入；`check-invariants.mjs` 锁死该边界
-- [ ] 注入空扩展启动 `server` 时核心叙事接口正常运转，注入 ST 兼容扩展时既有导入/导出/渲染器/沙箱接口全兼容无退化
-- [ ] `pnpm check` 全绿通过
+- [x] `KernelSurface`、`LiteKernel`、`EventBus`、`PluginContext` 全面强类型绑定 `CORE_BUS_EVENTS` / `CORE_BUS_SERVICES`，`scripts/gate-baseline.json` `bus = 0`（`G10 = 0`）
+- [x] 三档安全模型（声明式零执行、沙箱禁 `allow-same-origin` + 高权限默认关、Worker I18 未授权拒绝与审计）具备完整契约测试
+- [x] `domain/extensions.ts` 落地 `ContentCodecRegistry` 与 `FloorRendererProviderRegistry`；`st-compat` 导出 `createStCompatHostExtensions()`
+- [x] `packages/server/src/` 上述全部 7 个文件零 `@dramaticer/st-compat` 导入，仅 `server.ts`/`cli.ts` 组合根注入；`check-invariants.mjs` 锁死该边界
+- [x] 注入空扩展启动 `server` 时核心叙事接口正常运转，注入 ST 兼容扩展时既有导入/导出/渲染器/沙箱接口全兼容无退化
+- [x] `pnpm check` 全绿通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -47,3 +47,4 @@
 规格：`.scratch/p1a-decouple/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.3、§3(G10)、§4(`P1-a` ③)
 
 ## Comments
+- 完成：2026-12-04 并行验证波一致通过（reviewer APPROVE / challenger CONFIRM / auditor CLEAN），已实现 5 点核心扩展总线强类型收口（G10 bus=0）、三档安全模型与 I18 契约门控及 server 全部 7 个文件解耦 @dramaticer/st-compat（仅 server.ts 组合根注入并锁死不变式）。

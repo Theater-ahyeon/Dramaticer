@@ -38,6 +38,12 @@ import {
 	startCanonStory,
 } from "@dramaticer/core";
 import type {
+	CardContentCodec,
+	ParsedCardHandle,
+	ParsedWorldHandle,
+	StoryStore,
+} from "@dramaticer/core";
+import type {
 	CanonBookDetailView,
 	CanonBooksView,
 	CanonChapterDetailView,
@@ -55,13 +61,6 @@ import type {
 	StoryCanonPageView,
 	StoryCanonView,
 } from "@dramaticer/protocol";
-import {
-	type StCharacterCard,
-	importCardContent,
-	parseCharacterCardJson,
-	parseCharacterCardPng,
-	parseWorldInfoJson,
-} from "@dramaticer/st-compat";
 import { HttpError, readJsonBody, sendEmpty, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
 import {
@@ -70,6 +69,7 @@ import {
 	pathSegments,
 	queryInteger,
 	readObjectBody,
+	requireExtensionCodec,
 	requireMethod,
 	requireStory,
 	requireText,
@@ -635,27 +635,39 @@ async function startCanonStoryRoute(
 		card: body.card === undefined ? null : parseCardPayload(body.card),
 		worlds: parseWorldPayload(body.worlds),
 	};
-	let parsedCard: StCharacterCard | null = null;
+	let cardCodec: CardContentCodec<StoryStore> | null = null;
+	if (request.card !== null || request.worlds.length > 0) {
+		cardCodec = requireExtensionCodec(
+			options.extensions.content.card,
+			"角色卡",
+		);
+	}
+	let parsedCard: ParsedCardHandle | null = null;
 	let cardBytes: Uint8Array | null = null;
-	if (request.card !== null) {
+	if (request.card !== null && cardCodec !== null) {
 		try {
 			if (request.card.format === "png") {
 				cardBytes = decodePngBase64(request.card.data);
-				parsedCard = parseCharacterCardPng(cardBytes);
+				parsedCard = cardCodec.parseCard({ format: "png", data: cardBytes });
 			} else {
-				parsedCard = parseCharacterCardJson(request.card.data);
+				parsedCard = cardCodec.parseCard({
+					format: "json",
+					data: request.card.data,
+				});
 			}
 		} catch (error) {
 			throw toBadRequest(error, "card");
 		}
 	}
-	const parsedWorlds = request.worlds.map((text, index) => {
-		try {
-			return parseWorldInfoJson(text);
-		} catch (error) {
-			throw toBadRequest(error, `worlds[${index}]`);
-		}
-	});
+	const parsedWorlds: ParsedWorldHandle[] = request.worlds.map(
+		(text, index) => {
+			try {
+				return (cardCodec as CardContentCodec<StoryStore>).parseWorld(text);
+			} catch (error) {
+				throw toBadRequest(error, `worlds[${index}]`);
+			}
+		},
+	);
 
 	const storyId = randomUUID();
 	let preparedMedia: Awaited<ReturnType<typeof prepareImportedCardMediaFile>> =
@@ -695,12 +707,16 @@ async function startCanonStoryRoute(
 			},
 		});
 		let cardName: string | null = null;
-		if (parsedCard !== null && request.card !== null) {
-			const imported = importCardContent(options.store, started.story.id, {
-				card: parsedCard,
-				worlds: parsedWorlds,
-				skipCharacterEntity: true,
-			});
+		if (parsedCard !== null && request.card !== null && cardCodec !== null) {
+			const imported = cardCodec.importContent(
+				options.store,
+				started.story.id,
+				{
+					card: parsedCard,
+					worlds: parsedWorlds,
+					skipCharacterEntity: true,
+				},
+			);
 			options.store.updateStorySettings(started.story.id, {
 				cardName: imported.cardName,
 				characterPrompt: imported.characterPrompt,
@@ -716,6 +732,7 @@ async function startCanonStoryRoute(
 				started.story.id,
 				parsedCard,
 				request.card.data,
+				cardCodec,
 			);
 			cardName = imported.cardName;
 		}

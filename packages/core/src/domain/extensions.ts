@@ -57,6 +57,65 @@ export const HIGH_PRIVILEGE_SANDBOX_CAPABILITIES: readonly SandboxBridgeCapabili
 		"backgroundGenerate",
 	]);
 
+const HIGH_PRIVILEGE_CAPABILITY_SET: ReadonlySet<string> = new Set(
+	HIGH_PRIVILEGE_SANDBOX_CAPABILITIES,
+);
+
+const ALL_SANDBOX_CAPABILITY_SET: ReadonlySet<string> = new Set(
+	SANDBOX_BRIDGE_CAPABILITIES,
+);
+
+export function isHighPrivilegeSandboxCapability(
+	capability: SandboxBridgeCapability | string,
+): boolean {
+	return HIGH_PRIVILEGE_CAPABILITY_SET.has(capability);
+}
+
+/** 解析沙箱实际开放的能力列表：高权限能力默认关闭，须显式授予才生效（I18）。 */
+export function resolveSandboxBridgeCapabilities(
+	declared: readonly SandboxBridgeCapability[],
+	grantedHighPrivilege: readonly SandboxBridgeCapability[] = [],
+): SandboxBridgeCapability[] {
+	const granted = new Set<string>(grantedHighPrivilege);
+	const resolved: SandboxBridgeCapability[] = [];
+	for (const capability of declared) {
+		if (!ALL_SANDBOX_CAPABILITY_SET.has(capability)) continue;
+		if (
+			HIGH_PRIVILEGE_CAPABILITY_SET.has(capability) &&
+			!granted.has(capability)
+		) {
+			continue;
+		}
+		if (!resolved.includes(capability)) resolved.push(capability);
+	}
+	return resolved;
+}
+
+export function assertSandboxBridgeCapabilityAllowed(
+	capability: string,
+	declared: readonly SandboxBridgeCapability[],
+	grantedHighPrivilege: readonly SandboxBridgeCapability[] = [],
+):
+	| { readonly allowed: true }
+	| { readonly allowed: false; readonly reason: string } {
+	if (!ALL_SANDBOX_CAPABILITY_SET.has(capability)) {
+		return { allowed: false, reason: `未声明的沙箱交互桥能力：${capability}` };
+	}
+	if (!declared.includes(capability as SandboxBridgeCapability)) {
+		return { allowed: false, reason: `渲染器未声明 ${capability} 权限` };
+	}
+	if (
+		HIGH_PRIVILEGE_CAPABILITY_SET.has(capability) &&
+		!grantedHighPrivilege.includes(capability as SandboxBridgeCapability)
+	) {
+		return {
+			allowed: false,
+			reason: `高权限沙箱能力 ${capability} 默认关闭，尚未获得玩家显式授权`,
+		};
+	}
+	return { allowed: true };
+}
+
 /**
  * 强类型核心事件命名空间注册表（G10）。
  * 总线 emit/on/parallel/serial/bail/waterfall 只允许消费此处声明的常量。
@@ -81,6 +140,13 @@ const REGISTERED_BUS_EVENTS: ReadonlySet<string> = new Set(
 
 export function isRegisteredBusEvent(name: string): name is CoreBusEventName {
 	return REGISTERED_BUS_EVENTS.has(name);
+}
+
+export function assertRegisteredBusEvent(name: string): CoreBusEventName {
+	if (!isRegisteredBusEvent(name)) {
+		throw new Error(`未注册的核心总线事件：${String(name)}`);
+	}
+	return name;
 }
 
 /**
@@ -108,6 +174,13 @@ export function isRegisteredBusService(
 	name: string,
 ): name is CoreBusServiceName {
 	return REGISTERED_BUS_SERVICES.has(name);
+}
+
+export function assertRegisteredBusService(name: string): CoreBusServiceName {
+	if (!isRegisteredBusService(name)) {
+		throw new Error(`未注册的核心总线服务：${String(name)}`);
+	}
+	return name;
 }
 
 /** 回合内扩展点：上下文槽位提供者（通用 request.rewrite 旁路已废除，见 §2.3）。 */
