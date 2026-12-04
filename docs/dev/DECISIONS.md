@@ -2709,3 +2709,9 @@
 - **背景**：人类指出方案过于依赖并过拟合其个人数据与习惯（DESIGN §2 的诊断、B1 回放、界面参照、原著与插图参照都来自同一位玩家）。目标是面向所有人的最好的 AIRP 项目。
 - **决定**：DESIGN §3 加原则 12；§2 标明数字是单一样本；§14.3 评测加多种模拟玩家画像与公开或合成卡片，单一来源的胜负不算达标；规格里对发起人本机内容的参照一律写成「参考之一」，并同时参考通用惯例与社区做法；只有一个人的数据支持的结论做成可调选项，不做默认。
 - **影响**：不改不变量与里程碑；`ui-v2`、`canon`、`image-v2` 规格的来源说明已改；后续工单在设计取舍时按原则 12 说明依据。
+
+## ADR-0171 v4.0 Cordis 式微内核与作用域可插拔生态收敛（2026-12-04）
+
+- **背景**：`P0-a`、`P0-b`、`P1-a` 已完成微内核去环与 5 点总线底座；为支持「纯血原生」「原生大脑 + 原卡前端混搭」「单故事按需酒馆兼容」且避免全局单例串味，需在 `P1-b` 开工前将架构总案由 v3.6 升级至 v4.0。
+- **决定**：`docs/synthesis/02_architecture_v2_spec.md` 升级为 v4.0：确立 `StoryPluginAssembler` 全局/故事双作用域热重载（`story_kv` `plugins.scope_overrides`/`scope_revision`）、最小互斥矩阵（`world-knowledge` 互斥、`compat.st-card-sandbox`/`st-mvu` 为 `additive`）与 4 套 Profiles；原生采用 `world-codex`（`v90`）+ 内联只追加 `SceneAnchorBlock` 与 `hotSuffix ≤ 800t` + 双速 `Track B-Fast/Deep` + I4 局部重写/IC-OOC 物理分离 + `native.stage-panel` & `.dramaticer.zip`（零新依赖）；Card-UI v2 分一期必做（零 `allow-same-origin`）与二期可选实验；同步扩展 G4/G6/G8/G10 并收敛 `P1-b` 8 张工单与 `P2` 独立垂类包。
+- **影响**：严守 I1–I18 不变，已完成的 `P0-a`–`P1-a` 零返工；后续 `.scratch/p1b-converge/` 与 `.scratch/p2-stage-studio/` 按 v4.0 总案建票实施。
