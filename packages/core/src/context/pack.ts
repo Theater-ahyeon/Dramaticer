@@ -11,6 +11,7 @@ export interface SaveContextPackInput {
 	readonly nodeId: string;
 	readonly fingerprint: string;
 	readonly assembled: AssembledContext;
+	readonly reinjected?: boolean;
 }
 
 /** 把一次组装的结果与引用打包写进玩家楼层；同一楼层覆盖同一行。 */
@@ -36,6 +37,7 @@ export function saveContextPack(
 			retrievalNodeIds: input.assembled.references.retrievalNodeIds,
 			ledgerSnapshot: { nodeId: input.nodeId, diffCount },
 		},
+		...(input.reinjected === true ? { reinjected: true } : {}),
 	};
 	return store.saveContextPack({
 		nodeId: input.nodeId,
@@ -59,6 +61,7 @@ export function loadReusableContextPack(
 	if (pack === null) return null;
 	if (pack.storyId !== storyId) return null;
 	const payload = pack.payload;
+	if (payload.reinjected === true) return null;
 	if (payload.fingerprint !== fingerprint) return null;
 	const references = payload.references;
 	if (references.ledgerSnapshot.nodeId !== nodeId) return null;

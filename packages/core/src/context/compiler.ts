@@ -55,6 +55,7 @@ export interface CompileTurnContextInput extends SerializeCompiledTurnOptions {
 	readonly assistantPrefill?: string | null;
 	readonly transportRewriter?: TransportRewriter | null;
 	readonly tokenEstimator?: TokenEstimator;
+	readonly forceIncludeSegmentIds?: readonly string[];
 }
 
 export interface CompiledTurnResult {
@@ -73,6 +74,19 @@ function estimateMessagesTokens(
 		total += estimator(message.content);
 	}
 	return total;
+}
+
+function formatSupplementPreview(
+	messages: readonly CompiledPromptMessage[],
+	maxLength = 2000,
+): string | undefined {
+	const text = messages
+		.map((msg) => msg.content.trim())
+		.filter((part) => part.length > 0)
+		.join("\n")
+		.trim();
+	if (text.length === 0) return undefined;
+	return text.length <= maxLength ? text : `${text.slice(0, maxLength)}…`;
 }
 
 function applySuffixToHistoryBlocks(
@@ -251,6 +265,12 @@ export function compileTurnContext(
 			}
 			return;
 		}
+		if (segment.zone === "hotSuffix") {
+			for (const message of segment.messages) {
+				hotSuffix.push({ role: message.role, content: message.content });
+			}
+			return;
+		}
 		if (historyIdx !== -1 && index === historyIdx) {
 			historyBlocks = applySuffixToHistoryBlocks(
 				input.assembled,
@@ -320,20 +340,80 @@ export function compileTurnContext(
 		orderIndex += 1;
 	}
 
-	const ranked = [...candidates].sort(
+	const forceIncludeSet = new Set(input.forceIncludeSegmentIds ?? []);
+	const initialBudget = Math.max(
+		0,
+		input.budgetTokens - input.assembled.trace.totalTokens,
+	);
+	const byPriority = [...candidates].sort(
 		(left, right) =>
 			right.item.priority - left.item.priority ||
 			left.orderIndex - right.orderIndex,
 	);
-	let remainingBudget = Math.max(
-		0,
-		input.budgetTokens - input.assembled.trace.totalTokens,
-	);
+	const baselineOrders = new Set<number>();
+	{
+		let baselineRemaining = initialBudget;
+		for (const candidate of byPriority) {
+			if (candidate.tokens <= baselineRemaining) {
+				baselineOrders.add(candidate.orderIndex);
+				baselineRemaining -= candidate.tokens;
+			}
+		}
+	}
+
 	const keptOrders = new Set<number>();
-	for (const candidate of ranked) {
-		if (candidate.tokens <= remainingBudget) {
+	const forcedToHotOrders = new Set<number>();
+	if (forceIncludeSet.size === 0) {
+		for (const order of baselineOrders) keptOrders.add(order);
+	} else {
+		let remainingBudget = initialBudget;
+		// 1) 先锁定基准轮已入选的冷前缀补充项，保证 G4 coldHash/coldBytes 不变。
+		for (const candidate of candidates) {
+			if (
+				baselineOrders.has(candidate.orderIndex) &&
+				candidate.kind === "supplement" &&
+				candidate.item.zone === "coldPrefix"
+			) {
+				keptOrders.add(candidate.orderIndex);
+				remainingBudget -= candidate.tokens;
+			}
+		}
+		// 2) 强制带入的补充项即使剩余预算为 0 也要进入热后缀（且绝不写入冷前缀）。
+		for (const candidate of byPriority) {
+			if (
+				keptOrders.has(candidate.orderIndex) ||
+				!forceIncludeSet.has(candidate.item.id)
+			) {
+				continue;
+			}
 			keptOrders.add(candidate.orderIndex);
 			remainingBudget -= candidate.tokens;
+			if (
+				candidate.kind === "supplement" &&
+				candidate.item.zone === "coldPrefix"
+			) {
+				forcedToHotOrders.add(candidate.orderIndex);
+			}
+		}
+		// 3) 剩余未强制的非冷前缀补充项按优先级填充剩余预算；优先挤出低优先级热后缀项。
+		for (const candidate of byPriority) {
+			if (
+				keptOrders.has(candidate.orderIndex) ||
+				forceIncludeSet.has(candidate.item.id)
+			) {
+				continue;
+			}
+			if (
+				candidate.kind === "supplement" &&
+				candidate.item.zone === "coldPrefix" &&
+				!baselineOrders.has(candidate.orderIndex)
+			) {
+				continue;
+			}
+			if (candidate.tokens <= remainingBudget) {
+				keptOrders.add(candidate.orderIndex);
+				remainingBudget -= candidate.tokens;
+			}
 		}
 	}
 
@@ -342,6 +422,16 @@ export function compileTurnContext(
 	let addedTokens = 0;
 	for (const candidate of candidates) {
 		const included = keptOrders.has(candidate.orderIndex);
+		const zone =
+			candidate.kind === "in-history"
+				? "in-history"
+				: forcedToHotOrders.has(candidate.orderIndex)
+					? "hotSuffix"
+					: candidate.item.zone;
+		const preview =
+			candidate.kind === "in-history"
+				? formatSupplementPreview([candidate.item.message])
+				: formatSupplementPreview(candidate.item.messages);
 		extraEntries.push({
 			segmentId: candidate.item.id,
 			kind: "static",
@@ -350,12 +440,14 @@ export function compileTurnContext(
 			priority: candidate.item.priority,
 			tokens: candidate.tokens,
 			status: included ? "included" : "budget-dropped",
+			zone,
+			...(preview === undefined ? {} : { preview }),
 		});
 		if (!included) continue;
 		addedTokens += candidate.tokens;
 		if (candidate.kind === "in-history") {
 			keptInHistory.push(candidate.item);
-		} else if (candidate.item.zone === "coldPrefix") {
+		} else if (zone === "coldPrefix") {
 			for (const msg of candidate.item.messages) {
 				coldPrefix.push({ role: msg.role, content: msg.content });
 			}

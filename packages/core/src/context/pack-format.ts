@@ -28,6 +28,8 @@ export interface ContextPackPayload {
 	readonly fingerprint: string;
 	readonly assembled: ContextPackAssembled;
 	readonly references: ContextPackReferences;
+	/** 是否包含一次性再注入分段；为 true 时仅供详情视图还原正文，不作为后续生成的复用缓存。 */
+	readonly reinjected?: boolean;
 }
 
 export interface ContextPack {
@@ -124,6 +126,12 @@ export function assertContextPackPayload(payload: ContextPackPayload): void {
 	}
 	assertAssembled(payload.assembled, "上下文包 assembled");
 	assertReferences(payload.references, "上下文包 references");
+	if (
+		payload.reinjected !== undefined &&
+		typeof payload.reinjected !== "boolean"
+	) {
+		throw new Error("上下文包的 reinjected 必须是布尔值");
+	}
 }
 
 export function serializeContextPackPayload(

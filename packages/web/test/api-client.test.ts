@@ -442,4 +442,40 @@ describe("ApiClient", () => {
 		expect(isCasConflictApiError(busyError)).toBe(false);
 		expect(isCasConflictApiError(new Error("other"))).toBe(false);
 	});
+
+	it("上下文全文与再注入接口拼装正确路径与参数", async () => {
+		const { client, calls } = clientFor(() =>
+			jsonResponse({
+				storyId: "s 1",
+				items: [],
+			}),
+		);
+		await client.getNodeContextDetail("n/1");
+		await client.listContextReinjects("s 1");
+		await client.reinjectContext("s 1", {
+			segmentId: "memory",
+			label: "记忆检索",
+		});
+		await client.cancelContextReinject("s 1", "seg:memory");
+		await client.cancelContextReinject("s 1");
+
+		expect(calls[0]?.url).toBe("/api/nodes/n%2F1/context-detail");
+		expect(calls[0]?.init.method).toBe("GET");
+		expect(calls[1]?.url).toBe("/api/stories/s%201/context/reinject");
+		expect(calls[1]?.init.method).toBe("GET");
+		expect(calls[2]?.url).toBe("/api/stories/s%201/context/reinject");
+		expect(calls[2]?.init.method).toBe("POST");
+		const postCall = calls[2];
+		if (postCall === undefined) throw new Error("缺少 POST 请求");
+		expect(readBody(postCall.init)).toEqual({
+			segmentId: "memory",
+			label: "记忆检索",
+		});
+		expect(calls[3]?.url).toBe(
+			"/api/stories/s%201/context/reinject?id=seg%3Amemory",
+		);
+		expect(calls[3]?.init.method).toBe("DELETE");
+		expect(calls[4]?.url).toBe("/api/stories/s%201/context/reinject");
+		expect(calls[4]?.init.method).toBe("DELETE");
+	});
 });

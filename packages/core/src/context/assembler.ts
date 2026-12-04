@@ -21,6 +21,7 @@ import {
 	type ContextSegment,
 	type ContextSlotName,
 	type ContextTemplate,
+	WRITING_CONTRACT_SEGMENT_ID,
 	assertContextTemplate,
 	evaluateContextCondition,
 } from "./template.js";
@@ -167,6 +168,8 @@ export interface ContextAssemblyInput {
 	readonly featureOverrides?: FeatureSwitchOverrides;
 	/** 本轮推进档位；原著窗口据此在推进时多给「接下来」几件。 */
 	readonly directorPush?: DirectorPush | null;
+	/** 一次性强制优先带入的分段 id（在预算分配中提权，绝不改写冷前缀顺序）。 */
+	readonly forceIncludeSegmentIds?: readonly string[];
 }
 
 export type ContextTraceStatus =
@@ -183,6 +186,10 @@ export interface ContextTraceEntry {
 	readonly priority: number;
 	readonly tokens: number;
 	readonly status: ContextTraceStatus;
+	/** 片段正文摘要（可选，供丢弃分段与回合补充项在详情视图中预览；兼容历史 Trace）。 */
+	readonly preview?: string;
+	/** 补充项所在分区（可选，供详情视图还原投喂位置）。 */
+	readonly zone?: "coldPrefix" | "hotSuffix" | "in-history";
 	/** 这一片段里逐条内容的来源对象；旧 Trace 没有这个字段。 */
 	readonly items?: readonly ContextTraceItem[];
 	/** suffix 实际拼接到最后一条 user 消息时记录；没有玩家消息时槽位记为 missing-slot。 */
@@ -207,6 +214,7 @@ export interface AssembledContextSegment {
 	readonly source: string;
 	readonly tokens: number;
 	readonly messages: readonly ContextMessage[];
+	readonly zone?: "hotSuffix";
 	readonly historyBlocks?: readonly CompiledHistoryBlock[];
 	readonly chapterArchives?: readonly CompiledChapterArchive[];
 }
@@ -287,27 +295,36 @@ export async function assembleContext(
 		countSegmentTokens(item, estimator),
 	);
 
-	const keptIndexes = selectWithinBudget(
+	const forceIncludeSet = new Set(input.forceIncludeSegmentIds ?? []);
+	const { keptIndexes, forcedHotIndexes } = selectWithinBudget(
 		resolved,
 		tokenCounts,
 		input.budgetTokens,
+		forceIncludeSet,
 	);
+	const emitOrder = buildEmitOrder(resolved, forcedHotIndexes);
 
-	// 先把保留下来的消息按模板顺序拼起来，再决定 suffix 落到哪一条 user 消息上。
+	// 先把保留下来的消息按模板顺序（被强制落入热后缀的分段移至历史之后、契约之前）拼起来，再决定 suffix 落到哪一条 user 消息上。
 	const messages: ContextMessage[] = [];
-	const suffixIndexes: number[] = [];
+	const suffixIndexes = new Set<number>();
 	const suffixes: string[] = [];
 	const loreEntryIds: string[] = [];
 	const retrievalNodeIds: string[] = [];
 	const seenLoreEntryIds = new Set<string>();
 	const seenRetrievalNodeIds = new Set<string>();
 	let sceneAnalysisNodeId: string | null = null;
-	resolved.forEach((item, index) => {
-		if (item.status !== "candidate" || !keptIndexes.has(index)) return;
+	for (const index of emitOrder) {
+		const item = resolved[index] as ResolvedSegment;
+		if (item.status !== "candidate" || !keptIndexes.has(index)) continue;
+		const routedToHot = forcedHotIndexes.has(index);
 		messages.push(...(item.messages ?? []));
 		if (item.suffix !== undefined) {
-			suffixIndexes.push(index);
-			suffixes.push(item.suffix);
+			if (routedToHot) {
+				messages.push({ role: "system", content: item.suffix });
+			} else {
+				suffixIndexes.add(index);
+				suffixes.push(item.suffix);
+			}
 		}
 		for (const entryId of item.references?.loreEntryIds ?? []) {
 			if (seenLoreEntryIds.has(entryId)) continue;
@@ -322,7 +339,7 @@ export async function assembleContext(
 			seenRetrievalNodeIds.add(nodeId);
 			retrievalNodeIds.push(nodeId);
 		}
-	});
+	}
 	let lastUserIndex = -1;
 	for (let index = messages.length - 1; index >= 0; index -= 1) {
 		if (messages[index]?.role === "user") {
@@ -330,7 +347,7 @@ export async function assembleContext(
 			break;
 		}
 	}
-	const suffixLanded = suffixIndexes.length > 0 && lastUserIndex >= 0;
+	const suffixLanded = suffixIndexes.size > 0 && lastUserIndex >= 0;
 	if (suffixLanded) {
 		const target = messages[lastUserIndex] as ContextMessage;
 		messages[lastUserIndex] = {
@@ -342,8 +359,10 @@ export async function assembleContext(
 	const segments: AssembledContextSegment[] = [];
 	const entries: ContextTraceEntry[] = [];
 	let totalTokens = 0;
-	resolved.forEach((item, index) => {
-		const hasSuffix = suffixIndexes.includes(index);
+	for (const index of emitOrder) {
+		const item = resolved[index] as ResolvedSegment;
+		const hasSuffix = suffixIndexes.has(index);
+		const routedToHot = forcedHotIndexes.has(index);
 		const tokens = tokenCounts[index] as number;
 		let status: ContextTraceStatus =
 			item.status === "candidate"
@@ -357,6 +376,11 @@ export async function assembleContext(
 		}
 		const entryTokens = status === "missing-slot" ? 0 : tokens;
 		if (status === "included") totalTokens += entryTokens;
+		const preview =
+			status === "budget-dropped" ||
+			(status === "included" && forceIncludeSet.has(item.segment.id))
+				? buildSegmentPreview(item.messages, item.suffix)
+				: undefined;
 		entries.push({
 			segmentId: item.segment.id,
 			kind: item.segment.kind,
@@ -365,6 +389,10 @@ export async function assembleContext(
 			priority: item.segment.priority ?? 0,
 			tokens: entryTokens,
 			status,
+			...(status === "included" && routedToHot
+				? { zone: "hotSuffix" as const }
+				: {}),
+			...(preview === undefined ? {} : { preview }),
 			...(status === "included" && hasSuffix
 				? { appendedTo: "last-user" as const }
 				: {}),
@@ -373,13 +401,21 @@ export async function assembleContext(
 			...(item.items === undefined ? {} : { items: item.items }),
 		});
 		if (status === "included") {
+			const segMessages =
+				routedToHot && item.suffix !== undefined
+					? [
+							...(item.messages ?? []),
+							{ role: "system" as const, content: item.suffix },
+						]
+					: (item.messages ?? []);
 			segments.push({
 				segmentId: item.segment.id,
 				kind: item.segment.kind,
 				slot: item.segment.kind === "slot" ? item.segment.slot : null,
 				source: item.source,
 				tokens,
-				messages: item.messages ?? [],
+				messages: segMessages,
+				...(routedToHot ? { zone: "hotSuffix" as const } : {}),
 				...(item.historyBlocks === undefined
 					? {}
 					: { historyBlocks: item.historyBlocks }),
@@ -388,7 +424,7 @@ export async function assembleContext(
 					: { chapterArchives: item.chapterArchives }),
 			});
 		}
-	});
+	}
 
 	const hooks = resolved.flatMap((item) =>
 		item.hook === undefined ? [] : [item.hook],
@@ -629,15 +665,39 @@ function countMessageTokens(
 	return total;
 }
 
-function selectWithinBudget(
+function buildSegmentPreview(
+	messages: readonly ContextMessage[] | null,
+	suffix?: string,
+	maxLength = 600,
+): string | undefined {
+	const parts: string[] = [];
+	for (const message of messages ?? []) {
+		const trimmed = message.content.trim();
+		if (trimmed.length > 0) parts.push(trimmed);
+	}
+	if (suffix !== undefined && suffix.trim().length > 0) {
+		parts.push(suffix.trim());
+	}
+	const joined = parts.join("\n").trim();
+	if (joined.length === 0) return undefined;
+	return joined.length <= maxLength ? joined : `${joined.slice(0, maxLength)}…`;
+}
+
+const COLD_PREFIX_SLOTS: ReadonlySet<string> = new Set([
+	"character",
+	"persona",
+	"lore_constant",
+	"summary",
+]);
+
+function selectBaselineIndexes(
 	resolved: readonly ResolvedSegment[],
 	tokenCounts: readonly number[],
 	budgetTokens: number,
-): ReadonlySet<number> {
+): Set<number> {
 	const candidates = resolved.flatMap((item, index) =>
 		item.status === "candidate" ? [index] : [],
 	);
-	// 高优先级先选；同优先级保留模板里靠前的片段，尽量维持前缀稳定。
 	candidates.sort((left, right) => {
 		const leftPriority = resolved[left]?.segment.priority ?? 0;
 		const rightPriority = resolved[right]?.segment.priority ?? 0;
@@ -653,4 +713,145 @@ function selectWithinBudget(
 		}
 	}
 	return kept;
+}
+
+function isProtectedPrefixSegment(
+	item: ResolvedSegment,
+	index: number,
+	historyIndex: number,
+): boolean {
+	if (item.segment.id === WRITING_CONTRACT_SEGMENT_ID) return false;
+	if (
+		item.segment.id === "history" ||
+		(item.segment.kind === "slot" && item.segment.slot === "history")
+	) {
+		return true;
+	}
+	if (
+		COLD_PREFIX_SLOTS.has(item.segment.id) ||
+		(item.segment.kind === "slot" && COLD_PREFIX_SLOTS.has(item.segment.slot))
+	) {
+		return true;
+	}
+	return historyIndex !== -1 && index < historyIndex;
+}
+
+function buildEmitOrder(
+	resolved: readonly ResolvedSegment[],
+	forcedHotIndexes: ReadonlySet<number>,
+): number[] {
+	if (forcedHotIndexes.size === 0) {
+		return resolved.map((_, index) => index);
+	}
+	const main: number[] = [];
+	const hot: number[] = [];
+	const contract: number[] = [];
+	resolved.forEach((item, index) => {
+		if (item.segment.id === WRITING_CONTRACT_SEGMENT_ID) {
+			contract.push(index);
+		} else if (forcedHotIndexes.has(index)) {
+			hot.push(index);
+		} else {
+			main.push(index);
+		}
+	});
+	return [...main, ...hot, ...contract];
+}
+
+function selectWithinBudget(
+	resolved: readonly ResolvedSegment[],
+	tokenCounts: readonly number[],
+	budgetTokens: number,
+	forceIncludeSet: ReadonlySet<string>,
+): {
+	readonly keptIndexes: ReadonlySet<number>;
+	readonly forcedHotIndexes: ReadonlySet<number>;
+} {
+	const baselineKept = selectBaselineIndexes(
+		resolved,
+		tokenCounts,
+		budgetTokens,
+	);
+	if (forceIncludeSet.size === 0) {
+		return { keptIndexes: baselineKept, forcedHotIndexes: new Set() };
+	}
+
+	const historyIndex = resolved.findIndex(
+		(item) =>
+			item.segment.id === "history" ||
+			(item.segment.kind === "slot" && item.segment.slot === "history"),
+	);
+	const keptIndexes = new Set<number>();
+	const forcedHotIndexes = new Set<number>();
+	let used = 0;
+
+	// 第一轮：先锁定基准轮已入选的冷前缀、历史与写作契约，确保 G4 coldHash/coldBytes 绝不被再注入挤出。
+	for (const index of baselineKept) {
+		const item = resolved[index] as ResolvedSegment;
+		if (
+			isProtectedPrefixSegment(item, index, historyIndex) ||
+			item.segment.id === WRITING_CONTRACT_SEGMENT_ID
+		) {
+			keptIndexes.add(index);
+			used += tokenCounts[index] as number;
+		}
+	}
+
+	// 第二轮：强制带入分段（曾丢弃的冷前缀段或预算溢出段一律落入热后缀，不改写冷前缀）。
+	const forcedCandidates = resolved
+		.flatMap((item, index) =>
+			item.status === "candidate" &&
+			!keptIndexes.has(index) &&
+			forceIncludeSet.has(item.segment.id)
+				? [index]
+				: [],
+		)
+		.sort((left, right) => {
+			const leftPriority = resolved[left]?.segment.priority ?? 0;
+			const rightPriority = resolved[right]?.segment.priority ?? 0;
+			return rightPriority - leftPriority || left - right;
+		});
+	for (const index of forcedCandidates) {
+		const item = resolved[index] as ResolvedSegment;
+		const tokens = tokenCounts[index] as number;
+		const isPrefix = isProtectedPrefixSegment(item, index, historyIndex);
+		keptIndexes.add(index);
+		if (isPrefix || used + tokens > budgetTokens) {
+			forcedHotIndexes.add(index);
+		}
+		used += tokens;
+	}
+
+	// 第三轮：按优先级填满剩余预算（不让基准轮未选中的冷前缀段趁机改写冷前缀）。
+	const remainingCandidates = resolved
+		.flatMap((item, index) => {
+			if (
+				item.status !== "candidate" ||
+				keptIndexes.has(index) ||
+				forceIncludeSet.has(item.segment.id)
+			) {
+				return [];
+			}
+			if (
+				isProtectedPrefixSegment(item, index, historyIndex) &&
+				!baselineKept.has(index)
+			) {
+				return [];
+			}
+			return [index];
+		})
+		.sort((left, right) => {
+			const leftPriority = resolved[left]?.segment.priority ?? 0;
+			const rightPriority = resolved[right]?.segment.priority ?? 0;
+			return rightPriority - leftPriority || left - right;
+		});
+	for (const index of remainingCandidates) {
+		const tokens = tokenCounts[index] as number;
+		if (used + tokens <= budgetTokens) {
+			keptIndexes.add(index);
+			used += tokens;
+		}
+	}
+
+	return { keptIndexes, forcedHotIndexes };
 }

@@ -78,6 +78,8 @@ interface ContextItemView {
 }
 
 interface ContextView {
+	readonly nodeId?: string | null;
+	readonly droppedCount?: number;
 	readonly breakdown: {
 		readonly totalTokens: number;
 		readonly categories: readonly {
@@ -136,12 +138,14 @@ export function Dock({
 	onTab,
 	tick,
 	onChanged,
+	onOpenContextFull,
 }: {
 	readonly storyId: string;
 	readonly tab: DockTab;
 	readonly onTab: (tab: DockTab) => void;
 	readonly tick: number;
 	readonly onChanged: () => void;
+	readonly onOpenContextFull?: (nodeId: string | null) => void;
 }) {
 	const act = useAct();
 	const memory = useLoad<DockView>(
@@ -294,12 +298,34 @@ export function Dock({
 				<div className="sec">
 					<div className="label">
 						<span>本轮上下文</span>
-						{context.data?.breakdown === null ||
-						context.data?.breakdown === undefined ? null : (
-							<span className="num">
-								共 {formatTokens(context.data.breakdown.totalTokens)}
-							</span>
-						)}
+						<span className="ctxhead-acts">
+							{(context.data?.droppedCount ?? 0) > 0 ? (
+								<span className="pill mute">
+									未带入 {context.data?.droppedCount}
+								</span>
+							) : null}
+							{context.data?.breakdown === null ||
+							context.data?.breakdown === undefined ? null : (
+								<span className="num">
+									共 {formatTokens(context.data.breakdown.totalTokens)}
+								</span>
+							)}
+							{onOpenContextFull === undefined ? null : (
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={
+										context.data?.nodeId === null ||
+										context.data?.nodeId === undefined
+									}
+									onClick={() =>
+										onOpenContextFull(context.data?.nodeId ?? null)
+									}
+								>
+									查看上下文全文
+								</button>
+							)}
+						</span>
 					</div>
 					{context.data !== null && context.data.breakdown === null ? (
 						<p className="v4empty" style={{ padding: 0 }}>

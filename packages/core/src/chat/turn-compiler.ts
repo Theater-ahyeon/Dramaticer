@@ -5,6 +5,7 @@ import {
 	type TurnContextSupplement,
 	compileTurnContext,
 } from "../context/compiler.js";
+import { readQueuedContextReinjects } from "../context/reinject.js";
 import { formatDirectorNotes } from "../director/notes.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import {
@@ -186,11 +187,44 @@ export function compileChatTurn(
 		});
 	}
 
+	const forceIncludeSegmentIds: string[] = [];
+	const includedSegments = new Set(
+		input.assembled.segments.map((segment) => segment.segmentId),
+	);
+	const supplementIds = new Set(supplements.map((supplement) => supplement.id));
+	const inHistoryIds = new Set(
+		inHistoryInsertions.map((insertion) => insertion.id),
+	);
+	for (const item of readQueuedContextReinjects(input.store, input.storyId)) {
+		if (item.segmentId !== undefined && item.segmentId.length > 0) {
+			forceIncludeSegmentIds.push(item.segmentId);
+		}
+		if (
+			item.content !== undefined &&
+			item.content.trim().length > 0 &&
+			(item.segmentId === undefined ||
+				(!includedSegments.has(item.segmentId) &&
+					!supplementIds.has(item.segmentId) &&
+					!inHistoryIds.has(item.segmentId)))
+		) {
+			const supplementId = `reinject:${item.id}`;
+			forceIncludeSegmentIds.push(supplementId);
+			supplements.push({
+				id: supplementId,
+				source: item.source ?? `reinject:${item.label}`,
+				zone: "hotSuffix",
+				priority: 95,
+				messages: [{ role: "system", content: item.content }],
+			});
+		}
+	}
+
 	return compileTurnContext({
 		assembled: input.assembled,
 		budgetTokens: input.budgetTokens,
 		supplements,
 		inHistoryInsertions,
+		...(forceIncludeSegmentIds.length > 0 ? { forceIncludeSegmentIds } : {}),
 		assistantPrefill: input.assistantPrefill,
 		supportsPrefill: input.supportsPrefill,
 		prefillFallback: input.prefillFallback,

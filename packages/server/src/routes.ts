@@ -63,6 +63,7 @@ import {
 	handleNodeCandidates,
 	handleNodeChoice,
 	handleNodeCompressions,
+	handleNodeContextDetail,
 	handleNodeDirector,
 	handleNodeEvents,
 	handleNodeLedger,
@@ -673,6 +674,10 @@ export async function handleApiRequest(
 			case "trace":
 				requireMethod(method, ["GET"]);
 				handleNodeTrace(res, options, nodeId);
+				return;
+			case "context-detail":
+				requireMethod(method, ["GET"]);
+				handleNodeContextDetail(res, options, nodeId);
 				return;
 			case "run":
 				requireMethod(method, ["GET"]);

@@ -8,6 +8,14 @@ import type {
 	BlueprintSuggestionOperation,
 	BlueprintSuggestionRequest,
 	BlueprintSuggestionStatus,
+	ContextBlockZone,
+	ContextDetailBlock,
+	ContextDetailBlockMessage,
+	ContextDetailCategory,
+	ContextDetailCategoryItem,
+	ContextDetailDroppedItem,
+	ContextDetailSkippedItem,
+	ContextReinjectEntry,
 	DirectorCandidateAction,
 	DirectorConfig,
 	DirectorMechanismRecord,
@@ -23,6 +31,7 @@ import type {
 	LoreEntry,
 	MemoryEvent,
 	MilestoneDeviation,
+	NodeContextDetail,
 	OpeningCandidateRecord,
 	OpeningCandidateStatus,
 	PreferenceEvent,
@@ -415,4 +424,34 @@ export interface StoryBlueprintVersionsView {
 	/** 读取所在的楼层；故事还没有楼层时为 null，此时没有版本。 */
 	readonly nodeId: string | null;
 	readonly versions: readonly StoryBlueprintVersionSummary[];
+}
+
+export type {
+	ContextBlockZone,
+	ContextDetailBlock,
+	ContextDetailBlockMessage,
+	ContextDetailCategory,
+	ContextDetailCategoryItem,
+	ContextDetailDroppedItem,
+	ContextDetailSkippedItem,
+};
+
+/** 一次性上下文再注入队列条目。 */
+export type ContextReinjectItem = ContextReinjectEntry;
+
+/** `GET /api/nodes/:id/context-detail`：合并编译区块、分类构成、未带入与未触发条目的完整上下文视图。 */
+export type NodeContextDetailView = NodeContextDetail;
+
+/** `POST /api/stories/:id/context/reinject` 的请求体。 */
+export interface ContextReinjectRequest {
+	readonly label?: string;
+	readonly segmentId?: string;
+	readonly content?: string;
+	readonly source?: string;
+}
+
+/** `GET / POST / DELETE /api/stories/:id/context/reinject` 的响应。 */
+export interface ContextReinjectQueueView {
+	readonly storyId: string;
+	readonly items: readonly ContextReinjectItem[];
 }

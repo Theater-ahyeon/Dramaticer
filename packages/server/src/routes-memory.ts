@@ -13,6 +13,7 @@ import {
 	editSceneGoal,
 	editState,
 	editWikiStatement,
+	enqueueContextReinject,
 	ensureNotebookInit,
 	isPlayerEditKind,
 	listNotebookHistory,
@@ -29,9 +30,11 @@ import {
 	readMemoryTimeline,
 	readNotebookPages,
 	readPinnedLineIds,
+	readQueuedContextReinjects,
 	readSceneGoal,
 	readStoryFeatureState,
 	readWritingView,
+	removeContextReinject,
 	renderSituationCard,
 	resetToCardRecommended,
 	resolveLoreInjectionRole,
@@ -42,12 +45,15 @@ import {
 	writeWritingEntries,
 	writeWritingOverrides,
 } from "@dramaticer/core";
+import type { ContextReinjectQueueView } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
+	assertKnownKeys,
 	fieldError,
 	readObjectBody,
 	requireMethod,
 	requireStory,
+	toBadRequest,
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
@@ -265,11 +271,78 @@ export async function handleMemoryRoute(
 				[...path].reverse().find((node) => node.role === "assistant")?.id ??
 				null;
 		}
+		const breakdown =
+			nodeId === null || store.getNode(nodeId) === null
+				? null
+				: readContextBreakdown(store, nodeId);
+		const trace =
+			nodeId === null || store.getNode(nodeId) === null
+				? null
+				: store.getTurnTrace(nodeId);
+		const droppedCount =
+			trace === null
+				? 0
+				: trace.context.entries.filter(
+						(entry) => entry.status === "budget-dropped",
+					).length;
 		sendJson(res, 200, {
 			storyId,
 			nodeId,
-			breakdown: nodeId === null ? null : readContextBreakdown(store, nodeId),
+			breakdown,
+			droppedCount,
 		});
+		return true;
+	}
+
+	if (third === "context" && parts.length === 4 && fourth === "reinject") {
+		requireMethod(method, ["GET", "POST", "DELETE"]);
+		requireStory(options.store, storyId);
+		if (method === "GET") {
+			const view: ContextReinjectQueueView = {
+				storyId,
+				items: readQueuedContextReinjects(store, storyId),
+			};
+			sendJson(res, 200, view);
+			return true;
+		}
+		if (method === "POST") {
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			assertKnownKeys(body, ["label", "segmentId", "content", "source"]);
+			for (const field of [
+				"label",
+				"segmentId",
+				"content",
+				"source",
+			] as const) {
+				if (body[field] !== undefined && typeof body[field] !== "string") {
+					throw fieldError(field, `${field} 必须是字符串`);
+				}
+			}
+			try {
+				const items = enqueueContextReinject(store, storyId, {
+					label: typeof body.label === "string" ? body.label : undefined,
+					segmentId:
+						typeof body.segmentId === "string" ? body.segmentId : undefined,
+					content: typeof body.content === "string" ? body.content : undefined,
+					source: typeof body.source === "string" ? body.source : undefined,
+				});
+				const view: ContextReinjectQueueView = { storyId, items };
+				sendJson(res, 200, view);
+				return true;
+			} catch (error) {
+				throw toBadRequest(error, "segmentId");
+			}
+		}
+		const idParam = url.searchParams.get("id");
+		const items = removeContextReinject(
+			store,
+			storyId,
+			idParam === null || idParam.trim().length === 0
+				? undefined
+				: idParam.trim(),
+		);
+		const view: ContextReinjectQueueView = { storyId, items };
+		sendJson(res, 200, view);
 		return true;
 	}
 

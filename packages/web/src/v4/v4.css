@@ -4896,3 +4896,146 @@ div:hover > .flr-acts,
 		border-color: var(--gold);
 	}
 }
+.ctxhead-acts {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.ctxmodal {
+	position: static;
+	margin: 0;
+	width: min(760px, 100%);
+	max-height: 82vh;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding: 18px 20px;
+	background: var(--sheet);
+	color: var(--ink);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	box-shadow: var(--lift);
+}
+.ctxmodal-head,
+.ctxmodal-toolbar,
+.ctxmodal-card-head,
+.ctxmodal-card-acts,
+.ctxmodal-skip-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+}
+.ctxmodal-head h2 {
+	margin: 0;
+	font: 600 var(--t-lg) var(--f-ui);
+}
+.ctxmodal-summary {
+	margin: 4px 0 0;
+	font-size: var(--t-xs);
+}
+.ctxmodal-tabs {
+	flex: none;
+}
+.ctxmodal-body {
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	padding-right: 2px;
+	scrollbar-width: thin;
+}
+.ctxmodal-queued {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 10px;
+	border: 1px solid var(--gold);
+	border-radius: var(--r-md);
+	background: var(--gold-wash);
+	font-size: var(--t-xs);
+}
+.ctxmodal-pill-x {
+	margin-left: 6px;
+	border: 0;
+	background: transparent;
+	color: inherit;
+	cursor: pointer;
+	text-decoration: underline;
+	font: inherit;
+}
+.ctxmodal-list {
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.ctxmodal-block,
+.ctxmodal-card {
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+	padding: 10px 12px;
+}
+.ctxmodal-block summary {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	cursor: pointer;
+	list-style: none;
+}
+.ctxmodal-block-title {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+}
+.ctxmodal-block-body {
+	margin-top: 10px;
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.ctxmodal-msg {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+.ctxmodal-role {
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+.ctxmodal-pre {
+	margin: 0;
+	padding: 8px 10px;
+	border-radius: var(--r-sm);
+	background: var(--field);
+	font: 13.5px / 1.65 var(--f-prose);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.ctxmodal-preview {
+	margin: 8px 0;
+}
+.ctxmodal-preview summary {
+	cursor: pointer;
+	font-size: var(--t-xs);
+	color: var(--muted);
+	margin-bottom: 6px;
+}
+.ctxmodal-card-acts {
+	justify-content: flex-end;
+}
+.ctxmodal-subsec h3 {
+	margin: 0 0 8px;
+	font-size: var(--t-sm);
+}
+.ctxmodal-skip-row {
+	padding: 8px 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}

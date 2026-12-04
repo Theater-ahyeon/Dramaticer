@@ -32,6 +32,8 @@ import {
 	type ChannelProbeResult,
 	type ChannelsUpdateRequest,
 	type ChannelsView,
+	type ContextReinjectQueueView,
+	type ContextReinjectRequest,
 	type ContextTemplateRecord,
 	type CreateContextTemplateRequest,
 	type CreateStoryFromCardRequest,
@@ -65,6 +67,7 @@ import {
 	type NodeChoiceRequest,
 	type NodeChoiceResult,
 	type NodeCompressionsView,
+	type NodeContextDetailView,
 	type NodeCorrectRequest,
 	type NodeCorrectResult,
 	type NodeDirectorView,
@@ -1076,6 +1079,45 @@ export class ApiClient {
 		return this.json<TurnCompletedPayload["trace"]>(
 			"GET",
 			`${nodePath(nodeId)}/trace`,
+		);
+	}
+
+	async getNodeContextDetail(nodeId: string): Promise<NodeContextDetailView> {
+		return this.json<NodeContextDetailView>(
+			"GET",
+			`${nodePath(nodeId)}/context-detail`,
+		);
+	}
+
+	async listContextReinjects(
+		storyId: string,
+	): Promise<ContextReinjectQueueView> {
+		return this.json<ContextReinjectQueueView>(
+			"GET",
+			`${storyPath(storyId)}/context/reinject`,
+		);
+	}
+
+	async reinjectContext(
+		storyId: string,
+		request: ContextReinjectRequest,
+	): Promise<ContextReinjectQueueView> {
+		return this.json<ContextReinjectQueueView>(
+			"POST",
+			`${storyPath(storyId)}/context/reinject`,
+			request,
+		);
+	}
+
+	async cancelContextReinject(
+		storyId: string,
+		id?: string,
+	): Promise<ContextReinjectQueueView> {
+		const query = new URLSearchParams();
+		if (id !== undefined && id.length > 0) query.set("id", id);
+		return this.json<ContextReinjectQueueView>(
+			"DELETE",
+			`${storyPath(storyId)}/context/reinject${queryText(query)}`,
 		);
 	}
 

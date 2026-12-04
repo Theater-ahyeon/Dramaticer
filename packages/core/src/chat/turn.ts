@@ -1,11 +1,9 @@
 import { parseBlocks } from "../blocks/parser.js";
 import type { ParsedContent } from "../blocks/types.js";
-import {
-	type ContextSlotProviders,
-	type ContextTrace,
-	assembleContext,
+import type {
+	ContextSlotProviders,
+	ContextTrace,
 } from "../context/assembler.js";
-import { saveContextPack } from "../context/pack.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
 import type { HeadCasGuard } from "../domain/cas.js";
@@ -107,10 +105,11 @@ import { detectContextLayout } from "./template.js";
 import {
 	appendAssistantNodeWithSwipe,
 	buildTurnCacheTrace,
+	clearQueuedContextReinjects,
 	describeTurnRunError,
 	emptyLlmUsage,
 	emptyStructuredCollection,
-	prepareTurnContextReuse,
+	resolveTurnAssembledContext,
 	toTurnStateDiffs,
 	withProposedStateUpdates,
 } from "./turn-cache.js";
@@ -441,7 +440,7 @@ export async function generateAssistantTurn(
 	const writesLedger = profile === "native";
 	const now = options.now ?? Date.now;
 	const providers = options.providers;
-	const { fingerprint, cached } = prepareTurnContextReuse({
+	const assembled = await resolveTurnAssembledContext({
 		store: options.store,
 		storyId: options.storyId,
 		userNodeId: userNode.id,
@@ -449,35 +448,11 @@ export async function generateAssistantTurn(
 		budgetTokens: options.budgetTokens,
 		profile,
 		providers,
+		hookBudgetMs: options.hookBudgetMs,
 		featureOverrides: options.featureOverrides ?? null,
 		directorPush: options.directorPush ?? null,
 	});
-	const assembled =
-		cached ??
-		(await assembleContext({
-			template: options.template,
-			budgetTokens: options.budgetTokens,
-			storyId: options.storyId,
-			nodeId: userNode.id,
-			providers,
-			hookBudgetMs: options.hookBudgetMs,
-			...(options.featureOverrides === undefined ||
-			options.featureOverrides === null
-				? {}
-				: { featureOverrides: options.featureOverrides }),
-			directorPush: options.directorPush ?? null,
-		}));
 	const turnHooks = assembled.hooks ?? [];
-	// 跳过的提供者按缺失处理，缺了槽位的包不能被后续回合复用。
-	const slotsSkipped = turnHooks.some((hook) => hook.outcome === "timeout");
-	if (cached === null && !slotsSkipped) {
-		saveContextPack(options.store, {
-			storyId: options.storyId,
-			nodeId: userNode.id,
-			fingerprint,
-			assembled,
-		});
-	}
 
 	const startedAt = now();
 	const functionCall =
@@ -923,6 +898,7 @@ export async function generateAssistantTurn(
 				...(turnHooks.length === 0 ? {} : { hooks: turnHooks }),
 			};
 			options.store.saveTurnTrace(trace);
+			clearQueuedContextReinjects(options.store, options.storyId);
 			return {
 				userNode,
 				node,

@@ -21,14 +21,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 新增 `explain/context-detail.ts` 与 `context/reinject.ts`，`memory/view.ts`（1003 行）与 `chat/turn.ts`（1201 行）零净增长
-- [ ] `lore_constant` 与 `lore_dynamic` 在上下文类别拆解中归属「设定」而非「其他」
-- [ ] `GET /api/nodes/:id/context-detail` 合并 `/trace`、`context_packs` 正文与 `dropped`/`missing-slot`/`condition-false` 状态，兼容历史无 `preview` Trace
-- [ ] `GET / POST / DELETE /api/stories/:id/context/reinject` 落地，一次性再注入进入 `hotSuffix`（或 `forceIncludeSegmentIds`）并在下轮提交后原子清空，不破坏 `coldPrefix` 字节稳定率（G4）
-- [ ] 懒加载 `ContextFullModal` 接通 Dock 与每楼「上下文」按钮，一级界面 0 `"token"`、0 英文内部 schema 键
-- [ ] 补齐 Core/Server 单元测试（含 G4 冷前缀不变断言与再注入一次性清空）及前端体积检查，`pnpm check` 全绿
+- [x] 新增 `explain/context-detail.ts` 与 `context/reinject.ts`，`memory/view.ts`（1003 行）与 `chat/turn.ts`（1201 行）零净增长
+- [x] `lore_constant` 与 `lore_dynamic` 在上下文类别拆解中归属「设定」而非「其他」
+- [x] `GET /api/nodes/:id/context-detail` 合并 `/trace`、`context_packs` 正文与 `dropped`/`missing-slot`/`condition-false` 状态，兼容历史无 `preview` Trace
+- [x] `GET / POST / DELETE /api/stories/:id/context/reinject` 落地，一次性再注入进入 `hotSuffix`（或 `forceIncludeSegmentIds`）并在下轮提交后原子清空，不破坏 `coldPrefix` 字节稳定率（G4）
+- [x] 懒加载 `ContextFullModal` 接通 Dock 与每楼「上下文」按钮，一级界面 0 `"token"`、0 英文内部 schema 键
+- [x] 补齐 Core/Server 单元测试（含 G4 冷前缀不变断言与再注入一次性清空）及前端体积检查，`pnpm check` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -40,3 +40,4 @@
 规格：`.scratch/p0b-loops/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §3(G3/G4/G7)、§4(`P0-b`)
 
 ## Comments
+完成：2026-12-03 新增 `explain/context-detail.ts` 与 `context/reinject.ts`（`memory/view.ts` 零净增长、`chat/turn.ts` 净缩减），修复 `lore_constant`/`lore_dynamic` 类别归属并打通 `GET /api/nodes/:id/context-detail` 与 `GET/POST/DELETE /api/stories/:id/context/reinject`（仅进 `hotSuffix`/`forceIncludeSegmentIds` 且提交后原子清空、不改 `coldPrefix`），接通懒加载 `ContextFullModal`、Dock 与楼层「上下文」入口并满足 G7 洁净度；Gate 02 迭代 2 审查/挑战/审计全通过，`pnpm run invariants` 与 `pnpm run lint` 全绿。

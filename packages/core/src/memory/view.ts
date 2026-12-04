@@ -917,7 +917,7 @@ const CONTEXT_CATEGORIES: readonly {
 	{
 		id: "lore",
 		label: "设定",
-		slots: ["lore", "character", "persona"],
+		slots: ["lore", "lore_constant", "lore_dynamic", "character", "persona"],
 		page: "lore",
 		tab: null,
 	},

@@ -1,10 +1,15 @@
 import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
-import type {
-	AssembledContext,
-	ContextSlotProviders,
+import {
+	type AssembledContext,
+	type ContextSlotProviders,
+	assembleContext,
 } from "../context/assembler.js";
 import { contextPackFingerprint } from "../context/pack-format.js";
-import { loadReusableContextPack } from "../context/pack.js";
+import { loadReusableContextPack, saveContextPack } from "../context/pack.js";
+import {
+	clearQueuedContextReinjects,
+	readQueuedContextReinjects,
+} from "../context/reinject.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../director/lines.js";
 import type { HeadCasGuard } from "../domain/cas.js";
@@ -45,9 +50,12 @@ export interface TurnContextReuseInput {
 	readonly directorPush?: DirectorPush | null;
 }
 
+export { clearQueuedContextReinjects };
+
 export interface TurnContextReuseResult {
 	readonly fingerprint: string;
 	readonly cached: AssembledContext | null;
+	readonly forceIncludeSegmentIds: readonly string[];
 }
 
 /**
@@ -74,13 +82,81 @@ export function prepareTurnContextReuse(
 		writingRevision: readWritingRevision(input.store, input.storyId),
 		rollingRevision: readRollingRevision(input.store, input.storyId),
 	});
-	const cached = loadReusableContextPack(
+	const forceIncludeSegmentIds = readQueuedContextReinjects(
 		input.store,
 		input.storyId,
-		input.userNodeId,
+	)
+		.map((item) => item.segmentId)
+		.filter((id): id is string => typeof id === "string" && id.length > 0);
+	const cached =
+		forceIncludeSegmentIds.length > 0
+			? null
+			: loadReusableContextPack(
+					input.store,
+					input.storyId,
+					input.userNodeId,
+					fingerprint,
+				);
+	return { fingerprint, cached, forceIncludeSegmentIds };
+}
+
+/** 复用或重新组装本轮基础上下文，并按需写回上下文包缓存。 */
+export async function resolveTurnAssembledContext(
+	input: TurnContextReuseInput & { readonly hookBudgetMs?: number },
+): Promise<AssembledContext> {
+	const { fingerprint, cached, forceIncludeSegmentIds } =
+		prepareTurnContextReuse(input);
+	const assembled =
+		cached ??
+		(await assembleContext({
+			template: input.template,
+			budgetTokens: input.budgetTokens,
+			storyId: input.storyId,
+			nodeId: input.userNodeId,
+			providers: input.providers,
+			hookBudgetMs: input.hookBudgetMs,
+			...(input.featureOverrides
+				? { featureOverrides: input.featureOverrides }
+				: {}),
+			directorPush: input.directorPush ?? null,
+			...(forceIncludeSegmentIds.length === 0
+				? {}
+				: { forceIncludeSegmentIds }),
+		}));
+	maybeSaveTurnContextPack({
+		store: input.store,
+		storyId: input.storyId,
+		userNodeId: input.userNodeId,
 		fingerprint,
+		assembled,
+		cached,
+		forceIncludeSegmentIds,
+	});
+	return assembled;
+}
+
+/** 未命中复用且无超时时持久化上下文包；包含一次性重注时标 `reinjected: true` 供详情视图使用且不参与后续复用。 */
+export function maybeSaveTurnContextPack(input: {
+	readonly store: StoryStore;
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly fingerprint: string;
+	readonly assembled: AssembledContext;
+	readonly cached: AssembledContext | null;
+	readonly forceIncludeSegmentIds: readonly string[];
+}): void {
+	const slotsSkipped = (input.assembled.hooks ?? []).some(
+		(hook) => hook.outcome === "timeout",
 	);
-	return { fingerprint, cached };
+	if (input.cached === null && !slotsSkipped) {
+		saveContextPack(input.store, {
+			storyId: input.storyId,
+			nodeId: input.userNodeId,
+			fingerprint: input.fingerprint,
+			assembled: input.assembled,
+			...(input.forceIncludeSegmentIds.length > 0 ? { reinjected: true } : {}),
+		});
+	}
 }
 
 /**

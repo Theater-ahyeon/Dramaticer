@@ -13,6 +13,7 @@ import {
 	createPlayerLedgerChangeCard,
 	isLedgerChangeCardStatus,
 	readLedgerFacts,
+	readNodeContextDetail,
 	rejectLedgerChangeCard,
 	rollbackLedgerChangeCard,
 } from "@dramaticer/core";
@@ -23,6 +24,7 @@ import type {
 	NodeCandidatesView,
 	NodeChoiceResult,
 	NodeCompressionsView,
+	NodeContextDetailView,
 	NodeDirectorView,
 	NodeEventsView,
 	NodeLedgerView,
@@ -140,6 +142,22 @@ export function handleNodeTrace(
 		throw new HttpError(404, "not_found", `楼层 ${nodeId} 没有 Trace`);
 	}
 	sendJson(res, 200, trace);
+}
+
+export function handleNodeContextDetail(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	nodeId: string,
+): void {
+	requireNode(options.store, nodeId);
+	const detail: NodeContextDetailView | null = readNodeContextDetail(
+		options.store,
+		nodeId,
+	);
+	if (detail === null) {
+		throw new HttpError(404, "not_found", `楼层不存在：${nodeId}`);
+	}
+	sendJson(res, 200, detail);
 }
 
 export function handleNodeRun(

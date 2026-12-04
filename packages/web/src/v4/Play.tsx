@@ -204,6 +204,9 @@ function narrowScreen(): boolean {
 const BranchTreeDrawer = lazy(() =>
 	import("./BranchTreeDrawer").then((m) => ({ default: m.BranchTreeDrawer })),
 );
+const ContextFullModal = lazy(() =>
+	import("./ContextFullModal").then((m) => ({ default: m.ContextFullModal })),
+);
 
 const PAGE = 60;
 
@@ -262,6 +265,7 @@ export function Play() {
 	});
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [treeOpen, setTreeOpen] = useState(false);
+	const [contextNodeId, setContextNodeId] = useState<string | null>(null);
 	const [headMenu, setHeadMenu] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
@@ -1004,12 +1008,23 @@ export function Play() {
 		}
 	};
 
-	const showContext = useCallback(() => {
-		setDockTab("ctx");
-		if (narrowScreen()) setDockOpen(true);
-		else
-			dockRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-	}, []);
+	const openContextFull = useCallback(
+		(nodeId: string | null) => {
+			const target = nodeId ?? lastId;
+			if (target !== null) {
+				setContextNodeId(target);
+				return;
+			}
+			setDockTab("ctx");
+			if (narrowScreen()) setDockOpen(true);
+			else
+				dockRef.current?.scrollIntoView({
+					behavior: "smooth",
+					block: "nearest",
+				});
+		},
+		[lastId],
+	);
 
 	useEffect(() => {
 		if (!dockOpen) return;
@@ -1039,13 +1054,13 @@ export function Play() {
 		useCallback(
 			() => [
 				{ label: "推进一步", run: () => send(PUSH_TURN_TEXT, "advance") },
-				{ label: "查看上下文", run: showContext },
+				{ label: "查看上下文", run: () => openContextFull(lastId) },
 				{
 					label: notesOn ? "关掉批注" : "打开批注",
 					run: () => setNotesOn((v) => !v),
 				},
 			],
-			[showContext, notesOn, mode, storyId, streaming],
+			[openContextFull, lastId, notesOn, mode, storyId, streaming],
 		),
 	);
 
@@ -1520,7 +1535,10 @@ export function Play() {
 										>
 											{organizing.has(node.id) ? "整理中…" : "画这一幕"}
 										</button>
-										<button type="button" onClick={showContext}>
+										<button
+											type="button"
+											onClick={() => openContextFull(node.id)}
+										>
 											上下文
 										</button>
 									</div>
@@ -2100,6 +2118,7 @@ export function Play() {
 						onTab={setDockTab}
 						tick={dockTick}
 						onChanged={refresh}
+						onOpenContextFull={openContextFull}
 					/>
 				</div>
 			</div>
@@ -2111,6 +2130,17 @@ export function Play() {
 						busy={busy}
 						onClose={() => setTreeOpen(false)}
 						onSelectNode={switchBranch}
+					/>
+				</Suspense>
+			) : null}
+			{contextNodeId !== null ? (
+				<Suspense fallback={null}>
+					<ContextFullModal
+						open
+						storyId={storyId}
+						nodeId={contextNodeId}
+						onClose={() => setContextNodeId(null)}
+						onReinjectChanged={refresh}
 					/>
 				</Suspense>
 			) : null}
