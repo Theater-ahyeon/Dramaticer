@@ -37,8 +37,6 @@ export const EXEMPT_IMPORT_JOB_KINDS: ReadonlySet<string> = new Set([
 	"import_kind",
 	"import_kind_suggest",
 	"visual_profile",
-	"canon_extract",
-	"canon_compile",
 ]);
 
 /** 显式豁免的插图类任务名集合（独立记账，不占用常规 2N 配额）。 */

@@ -596,7 +596,7 @@ export function writeStoryPackDbSnapshot(
 		});
 	}
 
-	// 8. 玩家编辑、拒绝记录、开场与原著绑定。
+	// 8. 玩家编辑、拒绝记录与开场。
 	for (const edit of snapshot.playerEdits) {
 		const rawTarget = String(edit.target);
 		const target =
@@ -632,24 +632,6 @@ export function writeStoryPackDbSnapshot(
 			id: randomUUID(),
 			pack_id: packId,
 		});
-	}
-	if (snapshot.storyCanon !== null) {
-		insertRow(
-			db,
-			"story_canon",
-			{ ...snapshot.storyCanon, story_id: newStoryId },
-			true,
-		);
-	}
-	for (const cur of snapshot.canonCursors) {
-		const nodeId = remapVal(options.nodeIdMap, cur.node_id);
-		if (nodeId === null) continue;
-		insertRow(
-			db,
-			"canon_cursors",
-			{ ...cur, story_id: newStoryId, node_id: nodeId },
-			true,
-		);
 	}
 	if (
 		snapshot.sandboxStorage.length > 0 &&

@@ -15,8 +15,6 @@ export interface StoryPackDbSnapshot {
 	readonly contextTemplate: RawSqlRow | null;
 	readonly imageWorkflows: readonly RawSqlRow[];
 	readonly storyKv: readonly RawSqlRow[];
-	readonly storyCanon: RawSqlRow | null;
-	readonly canonCursors: readonly RawSqlRow[];
 	readonly worldAxioms: readonly RawSqlRow[];
 	readonly entities: readonly RawSqlRow[];
 	readonly entityAliases: readonly RawSqlRow[];
@@ -244,11 +242,6 @@ export function readStoryPackDbSnapshot(
 		contextTemplate,
 		imageWorkflows,
 		storyKv: selectByStory(db, "story_kv", storyId, "key ASC"),
-		storyCanon:
-			(db
-				.prepare("SELECT * FROM story_canon WHERE story_id = ?")
-				.get(storyId) as RawSqlRow | undefined) ?? null,
-		canonCursors: selectByStory(db, "canon_cursors", storyId, "created_at ASC"),
 		worldAxioms: selectByStory(
 			db,
 			"world_axioms",

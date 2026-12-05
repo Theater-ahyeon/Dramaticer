@@ -392,6 +392,8 @@ function turnOptions(
 			: { transportRewriterPlugin }),
 		worldGuards: runtime.storyScope.worldGuards,
 		afterTurnHooks: runtime.storyScope.afterTurnHooks,
+		pluginTools: runtime.storyScope.toolsByPhase,
+		turnCommitHooks: runtime.storyScope.turnCommitHooks,
 		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
 		structuredOutput: runtime.settings.structuredOutput,
@@ -540,10 +542,6 @@ async function streamTurn(stream: StreamTurnOptions): Promise<void> {
 				blocks: toDisplayedBlocks(result.blocks),
 				commit: deep.commit,
 			});
-		}
-		// 「推进 N 件」只消费这一轮；回合落定后清空待办。
-		if (options.store.getStoryCanonBinding(storyId) !== null) {
-			options.store.updateStoryCanonSettings(storyId, { pendingAdvance: 0 });
 		}
 		if (result.trace.llm.stopReason === "aborted") {
 			sse.send("turn.error", {

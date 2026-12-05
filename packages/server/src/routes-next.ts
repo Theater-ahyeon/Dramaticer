@@ -151,12 +151,17 @@ export async function handleNextStoryRoute(
 				"没有可用的后台模型：请在设置里配置 background 或 settler 角色",
 			);
 		}
+		const scope =
+			options.scopeManager !== undefined && options.scopeManager !== null
+				? await options.scopeManager.getScope(storyId)
+				: null;
 		try {
 			const result: BackgroundReplayResult = await replayBackgroundFromNode({
 				store: options.store,
 				client,
 				storyId,
 				startNodeId,
+				...(scope === null ? {} : { turnCommitHooks: scope.turnCommitHooks }),
 				...cas,
 			});
 			sendJson(res, 200, result);

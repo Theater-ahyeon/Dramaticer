@@ -1,9 +1,9 @@
 import type {
 	BlueprintSuggestionOperation,
 	DirectionOpenItem,
-	DirectionView,
 	DirectionWantItem,
 } from "@dramaticer/core";
+import type { DirectionView } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../api";

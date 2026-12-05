@@ -5,6 +5,7 @@ import type {
 	BlueprintPremise,
 	BlueprintVolume,
 } from "../domain/blueprint.js";
+import type { StoryDirectionContributor } from "../domain/host-extensions.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import type { JsonValue } from "../json.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
@@ -521,6 +522,7 @@ export function applyDirectionEdit(
 	store: StoryStore,
 	storyId: string,
 	value: unknown,
+	contributors?: readonly StoryDirectionContributor<StoryStore>[],
 ): DirectionEditResult {
 	if (store.getStory(storyId) === null) {
 		throw new Error(`故事不存在：${storyId}`);
@@ -541,5 +543,8 @@ export function applyDirectionEdit(
 	} else {
 		closeOpen(store, storyId, nodeId, edit.id);
 	}
-	return { storyId, view: readDirectionView(store, storyId) };
+	return {
+		storyId,
+		view: readDirectionView(store, storyId, undefined, contributors),
+	};
 }

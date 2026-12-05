@@ -2,7 +2,7 @@ import type { JsonValue } from "../json.js";
 
 /**
  * 5 点核心扩展总线清单（§1.3，经 Deletion Test 收敛）。
- * 大型一方垂类（st-compat / canon / visual-stage）按独立可选工作区包挂接，不膨胀总线。
+ * 大型一方垂类（st-compat / 原著扩展 / 视觉舞台等）按独立可选工作区包挂接，不膨胀总线。
  */
 export const CORE_EXTENSION_POINTS = [
 	"content.codec",

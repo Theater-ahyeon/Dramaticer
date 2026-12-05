@@ -431,12 +431,22 @@ export async function handleImport(
 
 let cachedDefaultRegistry: BackgroundJobRegistry | null = null;
 
-function resolveJobsRegistry(options: ApiRouteOptions): BackgroundJobRegistry {
+async function resolveJobsRegistry(
+	options: ApiRouteOptions,
+	storyId: string,
+): Promise<BackgroundJobRegistry> {
 	if (
 		options.backgroundRegistry !== undefined &&
 		options.backgroundRegistry !== null
 	) {
 		return options.backgroundRegistry;
+	}
+	if (options.scheduler?.hasCustomRegistry()) {
+		return options.scheduler.getRegistry();
+	}
+	if (options.scopeManager !== undefined && options.scopeManager !== null) {
+		const scope = await options.scopeManager.getScope(storyId);
+		return scope.backgroundRegistry;
 	}
 	if (options.scheduler !== undefined && options.scheduler !== null) {
 		return options.scheduler.getRegistry();
@@ -447,13 +457,13 @@ function resolveJobsRegistry(options: ApiRouteOptions): BackgroundJobRegistry {
 	return cachedDefaultRegistry;
 }
 
-export function handleJobs(
+export async function handleJobs(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	storyId: string,
-): void {
+): Promise<void> {
 	requireStory(options.store, storyId);
-	const registry = resolveJobsRegistry(options);
+	const registry = await resolveJobsRegistry(options, storyId);
 	const counts = options.store.countBackgroundJobs({ storyId });
 	const jobs = options.store.listBackgroundJobs({ storyId });
 	const calls = {
@@ -909,6 +919,7 @@ export function handleExportStoryPack(
 		options.extensions.content.storyPack ?? DEFAULT_CORE_STORY_PACK_CODEC;
 	const { fileName, zipBytes } = codec.exportPack(options.store, storyId, {
 		imagesMediaDir: options.imagesMediaDir,
+		sections: options.extensions.storyPackSections,
 	});
 	const encoded = encodeURIComponent(fileName);
 	res.writeHead(200, {
@@ -962,6 +973,7 @@ export async function handleCreateFromPack(
 			new Uint8Array(Buffer.concat(chunks)),
 			{
 				imagesMediaDir: options.imagesMediaDir,
+				sections: options.extensions.storyPackSections,
 				...(titleOverride === undefined ? {} : { titleOverride }),
 			},
 		);

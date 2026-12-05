@@ -55,7 +55,9 @@ export async function runTool(
 	switch (definition.permission) {
 		case "read": {
 			if (definition.execute !== undefined) {
-				const content = formatToolExecuteResult(await definition.execute(args));
+				const content = formatToolExecuteResult(
+					await definition.execute(args, context),
+				);
 				return { content, ok: true, error: null };
 			}
 			if (isWorkspaceReadToolName(definition.name)) {

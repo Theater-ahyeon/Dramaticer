@@ -22,21 +22,22 @@
 
 **Blocked by:** none
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `StoryExtensionPluginContext` 落地 4 个窄钩子（`registerTool`、`registerBackgroundJob`、`registerDirectionContributor`、`registerTurnCommitHook`）及 `StoryPack` / `UnitOfWork` 受控扩展端口，`G10 = 0`
-- [ ] `CORDIS_PLUGIN_CATALOG` 注册 `native.canon`（`scope: "story"`、`capabilityGroup: "canon"`、`exclusivity: "additive"`、`uninstallPolicy: "retain"`），支持按故事热开关且 `retain` 不毁表
-- [ ] `packages/canon` 独立工作区包建立并完整迁移 `core/src/canon/*`、`domain/canon*.ts`、`store/repos/canon.ts` 与 `server/{canon-worker,routes-canon}.ts`，`repos/canon.ts` 与 `routes-canon.ts` 已内聚拆分（单文件 `<= 600` 行）
-- [ ] `packages/core/src/` 零 `canon` 残留引用；`packages/server/src/` 仅组合根 `server.ts` 装配 `@dramaticer/canon`；`packages/protocol` 与 `packages/canon` DTO 对齐且 `G9 = 0`
-- [ ] `scripts/check-invariants.mjs` 更新 `OWNERSHIP` 与组合根边界并 `--write-baseline`，`scripts/gate-baseline.json` 彻底清零 `>1000` 行巨型文件豁免，`G1 = 0`、`G2 = 0`、`G10 = 0`
-- [ ] 迁移与新增单测（含 `native.canon` 开关/`retain`/事务 ACID/故事包往返）及 `v5-canon*.spec.ts` Playwright E2E 全部通过，`pnpm check` 全绿
+- [x] `StoryExtensionPluginContext` 落地 4 个窄钩子（`registerTool`、`registerBackgroundJob`、`registerDirectionContributor`、`registerTurnCommitHook`）及 `StoryPack` / `UnitOfWork` 受控扩展端口，`G10 = 0`
+- [x] `CORDIS_PLUGIN_CATALOG` 注册 `native.canon`（`scope: "story"`、`capabilityGroup: "canon"`、`exclusivity: "additive"`、`uninstallPolicy: "retain"`），支持按故事热开关且 `retain` 不毁表
+- [x] `packages/canon` 独立工作区包建立并完整迁移 `core/src/canon/*`、`domain/canon*.ts`、`store/repos/canon.ts` 与 `server/{canon-worker,routes-canon}.ts`，`repos/canon.ts` 与 `routes-canon.ts` 已内聚拆分（单文件 `<= 600` 行）
+- [x] `packages/core/src/` 零 `canon` 残留引用；`packages/server/src/` 仅组合根 `server.ts` 装配 `@dramaticer/canon`；`packages/protocol` 与 `packages/canon` DTO 对齐且 `G9 = 0`
+- [x] `scripts/check-invariants.mjs` 更新 `OWNERSHIP` 与组合根边界并 `--write-baseline`，`scripts/gate-baseline.json` 彻底清零 `>1000` 行巨型文件豁免，`G1 = 0`、`G2 = 0`、`G10 = 0`
+- [x] 迁移与新增单测（含 `native.canon` 开关/`retain`/事务 ACID/故事包往返）及 `v5-canon*.spec.ts` Playwright E2E 全部通过，`pnpm check` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
 - `node scripts/check-invariants.mjs`
 - `pnpm exec vitest run --project unit --maxWorkers=4 packages/canon/test/`
-- `pnpm --filter @dramaticer/web exec playwright test e2e/v5-canon-import.spec.ts e2e/v5-canon-play.spec.ts e2e/v5-canon-compile.spec.ts e2e/v5-canon-edits.spec.ts`
+- `pnpm --filter @dramaticer/web exec playwright test e2e/v5-canon.spec.ts e2e/v5-canon-start.spec.ts e2e/v5-canon-page.spec.ts e2e/v5-canon-window.spec.ts`
 
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.2、§1.1–§1.4、§3(`G1`/`G2`/`G3`/`G5`/`G9`/`G10`)、§4(`P2` ②)
 
 ## Comments
+完成：2026-12-05 完成 L0 `StoryExtensionPluginContext` 4 个窄钩子、`HostExtensions.storyPackSections`、`UnitOfWork`/`StoryStore` `SqliteExtensionPort`、`native.canon` 目录登记与独立工作区包 `@dramaticer/canon`（34 源文件均 <= 530 行、G9 = 0、`gate-baseline.json` 清零 >1000 行巨型文件），`pnpm check`（348 文件 / 2872 用例）与 `v5-canon*.spec.ts`（22/22 E2E）全绿。

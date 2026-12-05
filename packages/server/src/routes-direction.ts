@@ -1,11 +1,13 @@
 // server 路由：剧情走向一页（两栏合并视图）与写入命令。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+	type DirectionView as CoreDirectionView,
 	applyDirectionEdit,
 	evaluateStoryRhythmLock,
 	readDirectionView,
 } from "@dramaticer/core";
 import type {
+	CanonDirectionView,
 	DirectionEditResult,
 	DirectionView,
 	LivingWorldStateView,
@@ -22,14 +24,34 @@ import {
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
+function toProtocolDirectionView(view: CoreDirectionView): DirectionView {
+	const { extensions, ...rest } = view;
+	const canon =
+		extensions?.canon !== undefined
+			? (extensions.canon as CanonDirectionView | null)
+			: null;
+	return { ...rest, canon };
+}
+
 /** `GET /api/stories/:id/direction`：合并后的两栏。 */
-export function handleDirection(
+export async function handleDirection(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	storyId: string,
-): void {
+): Promise<void> {
 	requireStory(options.store, storyId);
-	const view: DirectionView = readDirectionView(options.store, storyId);
+	const scope =
+		options.scopeManager !== undefined && options.scopeManager !== null
+			? await options.scopeManager.getScope(storyId)
+			: null;
+	const view: DirectionView = toProtocolDirectionView(
+		readDirectionView(
+			options.store,
+			storyId,
+			undefined,
+			scope?.directionContributors,
+		),
+	);
 	sendJson(res, 200, view);
 }
 
@@ -45,9 +67,22 @@ export async function handleDirectionEdit(
 ): Promise<void> {
 	requireStory(options.store, storyId);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	const scope =
+		options.scopeManager !== undefined && options.scopeManager !== null
+			? await options.scopeManager.getScope(storyId)
+			: null;
 	let result: DirectionEditResult;
 	try {
-		result = applyDirectionEdit(options.store, storyId, body);
+		const raw = applyDirectionEdit(
+			options.store,
+			storyId,
+			body,
+			scope?.directionContributors,
+		);
+		result = {
+			storyId: raw.storyId,
+			view: toProtocolDirectionView(raw.view),
+		};
 	} catch (error) {
 		throw toBadRequest(error, "direction");
 	}
@@ -125,7 +160,7 @@ export async function handleDirectionRoute(
 	if (third !== "direction") return false;
 	if (fourth === undefined && parts.length === 3) {
 		requireMethod(method, ["GET"]);
-		handleDirection(res, options, storyId);
+		await handleDirection(res, options, storyId);
 		return true;
 	}
 	if (fourth === "edit" && parts.length === 4) {

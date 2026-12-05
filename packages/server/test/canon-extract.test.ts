@@ -29,7 +29,7 @@ const FIXTURES = join(
 	import.meta.dirname,
 	"..",
 	"..",
-	"core",
+	"canon",
 	"test",
 	"fixtures",
 );

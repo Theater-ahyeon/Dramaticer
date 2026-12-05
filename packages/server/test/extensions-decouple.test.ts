@@ -1,16 +1,16 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	CANON_PACKAGE_FORMAT,
-	CANON_PACKAGE_VERSION,
 	DECLARATIVE_PLUGIN_FORMAT,
 	DECLARATIVE_PLUGIN_FORMAT_VERSION,
 	emptyHostExtensions,
 } from "@dramaticer/core";
-import type {
-	ApiErrorResponse,
-	StorySandboxView,
-	StoryView,
+import {
+	type ApiErrorResponse,
+	CANON_PACKAGE_FORMAT,
+	CANON_PACKAGE_VERSION,
+	type StorySandboxView,
+	type StoryView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";

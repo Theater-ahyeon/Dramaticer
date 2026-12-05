@@ -31,7 +31,7 @@ export interface ScenePrefilterInput {
 	readonly nodeId: string;
 	readonly raw: string;
 	readonly sceneStarts: boolean;
-	readonly hasCanon: boolean;
+	readonly suppressZeroLlmSkip?: boolean;
 	readonly lastPlayerRaw: string | null;
 	readonly parts: SituationParts;
 	readonly bannedWords?: readonly string[];
@@ -304,7 +304,7 @@ export function runScenePrefilter(
 		existingSelf === null &&
 		priorLog !== null &&
 		!input.sceneStarts &&
-		!input.hasCanon &&
+		input.suppressZeroLlmSkip !== true &&
 		!input.parts.options &&
 		!hasWillCue &&
 		!hasHardSignal &&

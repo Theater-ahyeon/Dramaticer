@@ -59,6 +59,10 @@ export abstract class KernelSurface {
 		return this.registry.slotProviders(name)[0] ?? null;
 	}
 
+	slotProviderEntries(name: ContextSlotName): readonly SlotProviderEntry[] {
+		return this.registry.slotProviders(name);
+	}
+
 	blockType(name: string): BlockTypeDefinition | null {
 		return this.registry.blockType(name);
 	}

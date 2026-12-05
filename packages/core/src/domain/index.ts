@@ -4,7 +4,6 @@ export * from "./background.js";
 export * from "./blocks.js";
 export * from "./blueprint.js";
 export * from "./blueprint-suggestions.js";
-export * from "./canon.js";
 export * from "./card-dependencies.js";
 export * from "./cas.js";
 export * from "./chat.js";

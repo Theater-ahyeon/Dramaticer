@@ -824,7 +824,6 @@ describe("角色与标准槽位", () => {
 		expect(Object.keys(providers).sort()).toEqual([
 			"blueprint",
 			"character",
-			"director",
 			"history",
 			"lore",
 			"lore_constant",

@@ -49,8 +49,14 @@ export function contextItemHref(
 			return `${base}/play?node=${encodeURIComponent(source.nodeId)}`;
 		case "card":
 			return `${base}/prefs?tab=adv`;
-		case "canon":
-			return `${base}/memory?tab=canon&event=${source.eventId}`;
+		case "extension":
+			if (
+				source.pluginId === "native.canon" &&
+				source.meta?.eventId !== undefined
+			) {
+				return `${base}/memory?tab=canon&event=${String(source.meta.eventId)}`;
+			}
+			return `${base}/${page}${tab === null ? "" : `?tab=${tab}`}`;
 		case "codex":
 			return `${base}/lore?codex=${encodeURIComponent(source.section)}&focus=${encodeURIComponent(source.id)}`;
 		default:

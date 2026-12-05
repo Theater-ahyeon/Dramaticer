@@ -361,8 +361,27 @@ export interface PersonasUowPort {
 	deletePersona(id: string): boolean;
 }
 
+export interface SqliteRunResult {
+	readonly changes: number;
+	readonly lastInsertRowid: number | bigint;
+}
+
+export interface SqliteStatementLike {
+	run(...params: unknown[]): SqliteRunResult;
+	get(...params: unknown[]): unknown;
+	all(...params: unknown[]): unknown[];
+}
+
+/** 受控的同步 SQLite 扩展端口：供独立工作区包在同一 UoW 事务内读写自身表。 */
+export interface SqliteExtensionPort {
+	prepare(sql: string): SqliteStatementLike;
+	exec(sql: string): void;
+	transaction<T>(fn: () => T): () => T;
+}
+
 /** 同步 UnitOfWork 事务作用域内发放的窄端口集合（§1.2）。 */
 export interface UnitOfWorkPorts {
+	readonly sqlite: SqliteExtensionPort;
 	readonly nodes: NodesPort;
 	readonly ledgerDiffs: LedgerDiffsPort;
 	readonly playerEdits: PlayerEditsPort;

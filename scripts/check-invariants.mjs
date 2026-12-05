@@ -88,13 +88,12 @@ const OWNERSHIP = {
 	settings: { layer: "L1", rank: 3 },
 	sandbox: { layer: "L1", rank: 3 },
 	retrieval: { layer: "L1", rank: 4 },
-	// L2 core chain: blocks -> structured -> edits -> ledger -> memory -> canon -> direction -> context
+	// L2 core chain: blocks -> structured -> edits -> ledger -> memory -> direction -> context
 	blocks: { layer: "L2", rank: 0 },
 	structured: { layer: "L2", rank: 1 },
 	edits: { layer: "L2", rank: 2 },
 	ledger: { layer: "L2", rank: 3 },
 	memory: { layer: "L2", rank: 4 },
-	canon: { layer: "L2", rank: 5 },
 	direction: { layer: "L2", rank: 6 },
 	context: { layer: "L2", rank: 7 },
 	preferences: { layer: "L2", independent: true },
@@ -128,7 +127,7 @@ const CORE_PREFIX = "packages/core/src/";
 const BUS_EVENT_METHODS = new Set(["emit", "parallel", "serial", "bail", "waterfall"]);
 const BUS_SERVICE_METHODS = new Set(["service"]);
 const BUS_RECEIVER_NAMES = new Set(["bus", "kernel", "ctx", "context", "surface", "liteKernel"]);
-const SERVER_ST_COMPAT_ROOTS = new Set(["packages/server/src/server.ts"]);
+const SERVER_COMPOSITION_ROOTS = new Set(["packages/server/src/server.ts"]);
 const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
 const isTestRel = (r) =>
 	/(^|\/)(test|tests|fixtures|__tests__)\//.test(r) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(r);
@@ -728,7 +727,11 @@ function scanG9Metrics(ts, pkgAsts) {
 			}
 		}
 		protoImportsByFile.set(r, names);
-		if (r.startsWith("packages/server/src/") && names.size > 0) {
+		if (
+			(r.startsWith("packages/server/src/") ||
+				r.startsWith("packages/canon/src/")) &&
+			names.size > 0
+		) {
 			const recordHelper = (node) => {
 				if (
 					(ts.isFunctionDeclaration(node) ||
@@ -774,8 +777,10 @@ function scanG9Metrics(ts, pkgAsts) {
 		const protoNames = protoImportsByFile.get(r) ?? new Set();
 
 		if (
-			r.startsWith("packages/server/src/") &&
-			r !== "packages/server/src/http.ts"
+			(r.startsWith("packages/server/src/") &&
+				r !== "packages/server/src/http.ts") ||
+			(r.startsWith("packages/canon/src/") &&
+				r !== "packages/canon/src/routes-common.ts")
 		) {
 			const typedLocalIds = new Set();
 			const localProtoFns = new Set();
@@ -1334,20 +1339,46 @@ if (!ts) {
 		const full = join(CORE_SRC, ...portRel.split("/"));
 		if (existsSync(full)) checkNodesPortMembers(full, readFileSync(full, "utf8"));
 	}
-	const isForbiddenStCompatSpec = (spec, filePath) =>
-		spec === "@dramaticer/st-compat" ||
-		spec.startsWith("@dramaticer/st-compat/") ||
-		/(^|[\\/])st-compat([\\/]|$)/.test(spec) ||
+	const isPackageSpec = (pkgName, spec, filePath) =>
+		spec === `@dramaticer/${pkgName}` ||
+		spec.startsWith(`@dramaticer/${pkgName}/`) ||
+		(!spec.startsWith(".") &&
+			new RegExp(`(^|[\\\\/])${pkgName}([\\\\/]|$)`).test(spec)) ||
 		(spec.startsWith(".") &&
 			resolve(dirname(filePath), spec).startsWith(
-				join(root, "packages", "st-compat") + sep,
+				join(root, "packages", pkgName) + sep,
 			));
+	const canonDomainRefRe = /\bcanon\b|canon_|_canon|Canon(?!ical)/;
 	const pkgAsts = collectPkgSrcAsts(ts);
 	for (const { f, r, text, sf } of pkgAsts) {
+		if (r.startsWith("packages/canon/src/") && !isTestRel(r)) {
+			if (FRAGMENT_RE.test(r)) {
+				fail("G3", `fragment naming forbidden in canon: ${r}`);
+			}
+			const n = lineCount(text);
+			if (n > 600) {
+				fail("G3", `canon source file too large: ${r} (${n} lines > 600)`);
+			}
+		}
+		if (
+			r.startsWith("packages/core/src/") &&
+			!/^packages\/core\/src\/store\/migrations.*\.ts$/.test(r) &&
+			r !== "packages/core/src/domain/cordis-plugins.ts"
+		) {
+			if (canonDomainRefRe.test(text)) {
+				fail("I15", `${r} must not reference canon domain concepts in core`);
+			}
+		}
 		const checkAllowSameOrigin =
 			/^packages\/[^/]+\/src\//.test(r) && !isTestRel(r);
-		const checkServerStCompat =
-			r.startsWith("packages/server/src/") && !SERVER_ST_COMPAT_ROOTS.has(r);
+		const checkServerBoundary =
+			r.startsWith("packages/server/src/") && !SERVER_COMPOSITION_ROOTS.has(r);
+		const checkNoCanonImport =
+			r.startsWith("packages/core/src/") ||
+			r.startsWith("packages/protocol/src/") ||
+			r.startsWith("packages/st-compat/src/") ||
+			r.startsWith("packages/web/src/");
+		const checkCanonBoundary = r.startsWith("packages/canon/src/");
 		const checkSqlText = (rawText) => {
 			const norm = rawText.replace(/\s+/g, " ");
 			for (const pat of FORBIDDEN_NODES_SQL) {
@@ -1369,28 +1400,40 @@ if (!ts) {
 					fail("G10", `${r} contains forbidden sandbox attribute "allow-same-origin" (I18)`);
 				}
 			}
-			if (checkServerStCompat) {
-				let spec = null;
-				if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-					spec = node.moduleSpecifier.text;
-				} else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
-					spec = node.moduleSpecifier.text;
-				} else if (
-					ts.isCallExpression(node) &&
-					node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-					node.arguments[0] &&
-					ts.isStringLiteral(node.arguments[0])
+			let spec = null;
+			if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+				spec = node.moduleSpecifier.text;
+			} else if (ts.isExportDeclaration(node) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
+				spec = node.moduleSpecifier.text;
+			} else if (
+				ts.isCallExpression(node) &&
+				node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+				node.arguments[0] &&
+				ts.isStringLiteral(node.arguments[0])
+			) {
+				spec = node.arguments[0].text;
+			} else if (
+				ts.isImportEqualsDeclaration(node) &&
+				ts.isExternalModuleReference(node.moduleReference) &&
+				ts.isStringLiteral(node.moduleReference.expression)
+			) {
+				spec = node.moduleReference.expression.text;
+			}
+			if (spec !== null) {
+				if (
+					checkServerBoundary &&
+					(isPackageSpec("st-compat", spec, f) || isPackageSpec("canon", spec, f))
 				) {
-					spec = node.arguments[0].text;
-				} else if (
-					ts.isImportEqualsDeclaration(node) &&
-					ts.isExternalModuleReference(node.moduleReference) &&
-					ts.isStringLiteral(node.moduleReference.expression)
-				) {
-					spec = node.moduleReference.expression.text;
-				}
-				if (spec !== null && isForbiddenStCompatSpec(spec, f)) {
 					fail("I15", `${r} must not import "${spec}" outside composition root server.ts`);
+				}
+				if (checkNoCanonImport && isPackageSpec("canon", spec, f)) {
+					fail("I15", `${r} must not import "${spec}"`);
+				}
+				if (
+					checkCanonBoundary &&
+					(isPackageSpec("st-compat", spec, f) || isPackageSpec("server", spec, f))
+				) {
+					fail("I15", `${r} must not import "${spec}"`);
 				}
 			}
 			ts.forEachChild(node, visitPkgSrc);

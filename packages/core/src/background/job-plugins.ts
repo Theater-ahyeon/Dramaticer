@@ -28,6 +28,7 @@ import {
 	blueprintSuggestionNeedsRun,
 	createBlueprintSuggestionHandler,
 } from "../direction/suggestions.js";
+import type { StoryTurnCommitHook } from "../domain/host-extensions.js";
 import type { LlmClient } from "../domain/llm.js";
 import {
 	IMAGE_ORGANIZER_JOB_KIND,
@@ -95,6 +96,7 @@ import { SCENE_JOB_KIND, createSceneHandler } from "../memory/scene.js";
 import { createSummaryHandler } from "../memory/summarize.js";
 import type { PluginDefinition } from "../plugins/contracts.js";
 import { createStaticKernel } from "../plugins/static-kernel.js";
+import type { StoryStore } from "../store/story-store.js";
 import { GAP_PASS_JOB_KIND, createGapPassHandler } from "./gap-pass.js";
 import {
 	PLAN_PREPARE_JOB_KIND,
@@ -288,6 +290,8 @@ export interface BackgroundJobPluginOptions {
 	readonly plannerClient?: LlmClient | null;
 	/** 生图队列；不设置时不注册 illustrate 任务。 */
 	readonly illustrate?: IllustrateHandlerOptions | null;
+	/** 扩展注册的楼层提交/场景观察钩子。 */
+	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
 }
 
 /** 运行时依赖按选项补齐任务类型；不设置依赖时不注册对应任务。 */
@@ -299,16 +303,33 @@ export function createBackgroundJobPlugins(
 	const plannerClientOption =
 		plannerClient === null ? {} : { client: plannerClient };
 	const illustrate = options.illustrate ?? null;
-	const plugins: BackgroundJobPlugin[] = BACKGROUND_JOB_PLUGINS.map((plugin) =>
-		plugin.name === SCENE_ARCHIVE_JOB_PLUGIN
-			? backgroundJobPlugin(SCENE_ARCHIVE_JOB_PLUGIN, SCENE_ARCHIVE_JOB_KIND, {
-					handler: createSceneArchiveHandler(),
-					...plannerClientOption,
-					enqueue: "story",
-					tier: "gap",
-					needsRun: createSceneArchiveNeedsRun(),
-				})
-			: plugin,
+	const turnCommitHooks = options.turnCommitHooks;
+	const plugins: BackgroundJobPlugin[] = BACKGROUND_JOB_PLUGINS.map(
+		(plugin) => {
+			if (plugin.name === SCENE_LOG_JOB_PLUGIN) {
+				return backgroundJobPlugin(SCENE_LOG_JOB_PLUGIN, SCENE_LOG_JOB_KIND, {
+					handler: createSceneLogHandler({
+						parts: readSituationParts,
+						turnCommitHooks,
+					}),
+					enqueue: "settled",
+				});
+			}
+			if (plugin.name === SCENE_ARCHIVE_JOB_PLUGIN) {
+				return backgroundJobPlugin(
+					SCENE_ARCHIVE_JOB_PLUGIN,
+					SCENE_ARCHIVE_JOB_KIND,
+					{
+						handler: createSceneArchiveHandler(),
+						...plannerClientOption,
+						enqueue: "story",
+						tier: "gap",
+						needsRun: createSceneArchiveNeedsRun(),
+					},
+				);
+			}
+			return plugin;
+		},
 	);
 	if (illustrate !== null) {
 		plugins.push(

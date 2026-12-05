@@ -69,10 +69,11 @@ export type ContextItemSource =
 	| { readonly kind: "slot"; readonly slot: ContextSlotName }
 	| { readonly kind: "segment"; readonly segmentId: string }
 	| {
-			readonly kind: "canon";
-			readonly bookId: string;
-			readonly eventId: number;
-			readonly chapterOrdinal: number;
+			readonly kind: "extension";
+			readonly pluginId: string;
+			readonly refType: string;
+			readonly refId: string;
+			readonly meta?: Readonly<Record<string, string | number | boolean>>;
 	  }
 	| {
 			readonly kind: "codex";

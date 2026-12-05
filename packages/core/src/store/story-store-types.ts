@@ -5,7 +5,6 @@ import type {
 } from "../domain/ports.js";
 import type { AssistantRepo } from "./repos/assistant.js";
 import type { BackgroundRepo } from "./repos/background.js";
-import type { CanonRepo } from "./repos/canon.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
 import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
@@ -28,7 +27,6 @@ export const REPOS = Symbol("StoryStore.repos");
 
 export interface Repos {
 	readonly stories: StoriesRepo;
-	readonly canon: CanonRepo;
 	readonly entities: EntitiesRepo;
 	readonly nodesPort: NodesPort;
 	readonly nodes: NodesRepo;
@@ -352,59 +350,6 @@ export type StoryStoreMethods = Pick<
 		| "listReplayStaleBranches"
 		| "clearReplayStaleBranches"
 		| "findSiblingLeafBranches"
-	> &
-	Pick<
-		CanonRepo,
-		| "createCanonBook"
-		| "listCanonBooks"
-		| "getCanonBook"
-		| "listCanonChapters"
-		| "listCanonChapterRecords"
-		| "getCanonChapter"
-		| "updateCanonChapter"
-		| "mergeCanonChapterWithNext"
-		| "splitCanonChapter"
-		| "deleteCanonBook"
-		| "getCanonExtraction"
-		| "ensureCanonExtraction"
-		| "markCanonExtractionRunning"
-		| "pauseCanonExtraction"
-		| "finishCanonExtraction"
-		| "addCanonExtractionUsage"
-		| "refreshCanonExtraction"
-		| "markInterruptedCanonExtractions"
-		| "getCanonChapterExtraction"
-		| "listCanonChapterExtractions"
-		| "setCanonChapterExtraction"
-		| "resetCanonChapterExtraction"
-		| "clearCanonChapterResults"
-		| "insertCanonChunkResults"
-		| "listCanonEntities"
-		| "upsertCanonEntities"
-		| "replaceCanonEntities"
-		| "listCanonEvents"
-		| "listCanonTimeline"
-		| "listCanonVoices"
-		| "listCanonFacts"
-		| "getCanonCompilation"
-		| "ensureCanonCompilation"
-		| "markCanonCompilationRunning"
-		| "addCanonCompilationUsage"
-		| "finishCanonCompilation"
-		| "markInterruptedCanonCompilations"
-		| "listCanonCompiledEntities"
-		| "replaceCanonCompiledEntities"
-		| "applyCanonEntityMerges"
-		| "applyCanonEventTimeline"
-		| "importCanonPackage"
-		| "saveStoryCanonBinding"
-		| "getStoryCanonBinding"
-		| "updateStoryCanonSettings"
-		| "saveCanonCursor"
-		| "getCanonCursor"
-		| "getLatestCanonCursor"
-		| "appendCanonEventEdit"
-		| "listCanonEventEdits"
 	> &
 	Pick<
 		SandboxRepo,

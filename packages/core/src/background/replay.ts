@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { CasConflictError, isCasConflictError } from "../domain/cas.js";
 import { computeAncestorPathHash } from "../domain/compiled-turn.js";
 import { findLockingPrefix } from "../domain/edits.js";
+import type { StoryTurnCommitHook } from "../domain/host-extensions.js";
 import {
 	type BackgroundReplayResult,
 	ReplayConflictError,
@@ -32,6 +33,7 @@ import type { StateDiff, TimelineNode } from "../timeline.js";
 import { readStoryBackgroundSwitches } from "./defaults.js";
 import { summarizeBackgroundError } from "./health.js";
 import {
+	createReplayStagingBuffer,
 	createReplayStagingStore,
 	createStagingMutations,
 	flushReplayStagingMutations,
@@ -51,6 +53,7 @@ export interface RunLlmReplayOptions extends RunDeterministicReplayOptions {
 	readonly client: LlmClient;
 	readonly signal?: AbortSignal;
 	readonly model?: string;
+	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
 }
 
 export interface RunBackgroundReplayOptions
@@ -59,6 +62,7 @@ export interface RunBackgroundReplayOptions
 	readonly client?: LlmClient | null;
 	readonly signal?: AbortSignal;
 	readonly model?: string;
+	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
 }
 
 const STALE_BRANCH_REASON = "共享祖先楼层已重放，请按需重放本分支";
@@ -286,6 +290,7 @@ export async function replayBackgroundFromNode(
 	const stagedSnapshots = new Map<string, JsonObject>();
 	const stagedNodeIds = new Set(range.map((node) => node.id));
 	const mutations = createStagingMutations();
+	const stagingBuffer = createReplayStagingBuffer(mutations);
 	let currentNodeId: string | null = null;
 	let currentParentSnapshot: JsonObject = runningSnapshot;
 
@@ -302,7 +307,12 @@ export async function replayBackgroundFromNode(
 	const usage = { calls: 0, tokens: 0 };
 	const countingClient = createReplayCountingClient(options.client, usage);
 	const sceneLogHandler = switches.sceneLogEnabled
-		? createSceneLogHandler({ parts: readSituationParts, model: options.model })
+		? createSceneLogHandler({
+				parts: readSituationParts,
+				model: options.model,
+				turnCommitHooks: options.turnCommitHooks,
+				staging: stagingBuffer,
+			})
 		: null;
 	const replayedNodes: {
 		readonly nodeId: string;
@@ -470,6 +480,13 @@ export async function replayBackgroundFromNode(
 				});
 			}
 			flushReplayStagingMutations(store, ports, storyId, mutations);
+			for (const hook of options.turnCommitHooks ?? []) {
+				hook.flushReplayStage?.({
+					ports,
+					storyId,
+					staging: stagingBuffer,
+				});
+			}
 			const siblingHeads = ports.replay.findSiblingLeafBranches(
 				startNodeId,
 				pathIds,

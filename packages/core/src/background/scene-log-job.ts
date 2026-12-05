@@ -1,15 +1,14 @@
 import {
-	type ResolvedCanonCursor,
-	advanceCanonCursor,
-	holdCanonCursor,
-	resolveCanonCursor,
-} from "../canon/cursor.js";
-import { readEffectiveCanonEvent } from "../canon/edits.js";
-import {
 	type DomainBackgroundJobHandler,
 	requireJobNodeId,
 } from "../domain/background.js";
 import type { DirectorBit } from "../domain/director-plan.js";
+import type {
+	SceneObservationContribution,
+	SceneObservationSchemaField,
+	StoryReplayStagingBuffer,
+	StoryTurnCommitHook,
+} from "../domain/host-extensions.js";
 import { type LlmMessage, NO_CONTINUATION } from "../domain/llm.js";
 import {
 	NO_SITUATION_PARTS,
@@ -17,20 +16,31 @@ import {
 	SECRET_LEAK_REASON,
 	type SituationParts,
 } from "../domain/scene-log.js";
-import { guardBackgroundWrite } from "../edits/index.js";
+import {
+	type GuardBackgroundStore,
+	guardBackgroundWrite,
+} from "../edits/index.js";
 import type { JsonObject } from "../json.js";
-import { readSceneSegments } from "../ledger/scenes.js";
-import { FLOOR_FACTS_LEDGER_PATH_GUIDE } from "../ledger/settle-prompt.js";
+import { type ScenePathSource, readSceneSegments } from "../ledger/scenes.js";
+import {
+	FLOOR_FACTS_LEDGER_PATH_GUIDE,
+	type SettleNodesPromptStore,
+} from "../ledger/settle-prompt.js";
 import {
 	type FloorProposals,
+	type SettleStore,
 	applySettlementProposals,
 	prepareSettlementForNodes,
 } from "../ledger/settle.js";
 import {
+	type UserWillWriteStore,
 	applyCapturedUserWills,
 	readExistingWills,
 } from "../ledger/user-will.js";
-import { recordExtractedEvents } from "../memory/extract.js";
+import {
+	type EventExtractStore,
+	recordExtractedEvents,
+} from "../memory/extract.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
@@ -47,14 +57,6 @@ import { runScenePrefilter } from "./scene-prefilter.js";
 /** 调度说明的定界符：提示词里的占位说明。 */
 const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
 
-import type { CanonCursorWriteStore } from "../canon/cursor.js";
-import type { CanonEditsReadStore } from "../canon/edits.js";
-import type { GuardBackgroundStore } from "../edits/index.js";
-import type { ScenePathSource } from "../ledger/scenes.js";
-import type { SettleNodesPromptStore } from "../ledger/settle-prompt.js";
-import type { SettleStore } from "../ledger/settle.js";
-import type { UserWillWriteStore } from "../ledger/user-will.js";
-import type { EventExtractStore } from "../memory/extract.js";
 import type { StoryFeatureStore } from "../settings/features.js";
 
 import type { ScenePrefilterStore } from "./scene-prefilter.js";
@@ -66,16 +68,16 @@ export type SceneLogStore = ScenePathSource &
 	GuardBackgroundStore &
 	UserWillWriteStore &
 	StoryFeatureStore &
-	CanonCursorWriteStore &
-	CanonEditsReadStore &
 	ScenePrefilterStore &
 	Pick<
 		StoryStore,
+		| "extensionDb"
 		| "getLedgerSettlement"
 		| "saveSceneLog"
 		| "replaceDirectorCandidateActions"
 		| "getPathToHead"
 		| "listBackgroundJobs"
+		| "getStoryValue"
 		| "setStoryValue"
 	>;
 
@@ -86,6 +88,10 @@ export interface SceneLogHandlerOptions {
 	readonly model?: string;
 	/** 按故事决定这一楼顺带哪些部分；不设置时只写场记本身。 */
 	readonly parts?: (store: SceneLogStore, storyId: string) => SituationParts;
+	/** 扩展注册的楼层提交/场景观察钩子。 */
+	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
+	/** 重放阶段提供的扩展暂存区；不传时直接落盘。 */
+	readonly staging?: StoryReplayStagingBuffer;
 }
 
 /** 只放在有剧情小品时出现的说明。 */
@@ -94,7 +100,7 @@ function buildSystemPrompt(
 	hasConditions: boolean,
 	sceneStarts: boolean,
 	parts: SituationParts = NO_SITUATION_PARTS,
-	hasCanon = false,
+	extraFields: readonly SceneObservationSchemaField[] = [],
 ): string {
 	const shape = [
 		'"beat":"试探"',
@@ -121,7 +127,7 @@ function buildSystemPrompt(
 					'"will":[{"kind":"preference","text":"剧情保持轻松","sourceQuote":"玩家原话"}]',
 				]
 			: []),
-		...(hasCanon ? ['"canonCompleted":false'] : []),
+		...extraFields.map((field) => field.exampleJson),
 	];
 	return [
 		"你是故事的场记（模式：floor_facts）。回复落定后，只提取这一楼的硬事实变化并写一条极简记录（目标总输出 150–250 token）。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
@@ -163,11 +169,7 @@ function buildSystemPrompt(
 					"- will：只看最近一条玩家消息里玩家明确说出的、跨楼层仍然有效的偏好（preference）、底线（boundary）或纠正（correction）；角色台词与这一轮的具体行动不算；已经记录过的不要重复；sourceQuote 逐字摘自玩家原话。没有就给空数组。",
 				]
 			: []),
-		...(hasCanon
-			? [
-					"- canonCompleted：当前原著事件是否已经在这一楼演完，只判断是或否；不要写任何时刻格式，也不要为了对上原著而硬推剧情。",
-				]
-			: []),
+		...extraFields.map((field) => field.promptRule),
 		"命名空间与路径：",
 		...FLOOR_FACTS_LEDGER_PATH_GUIDE,
 	].join("\n");
@@ -182,23 +184,17 @@ function buildUserContent(
 		readonly text: string;
 	}[],
 	knownWills: readonly string[] = [],
-	canon: ResolvedCanonCursor | null = null,
+	extraSections: readonly string[] = [],
 ): string {
 	const lines: string[] = [
 		"当前台账快照（截至这一楼）：",
 		JSON.stringify(snapshot),
 		"",
 	];
-	if (canon !== null) {
-		lines.push(
-			"当前原著事件（只判断这一楼是否演完，不写时刻）：",
-			`- 「${canon.event.title}」（第 ${canon.chapterOrdinal} 章）`,
-			`- 概要：${canon.event.summary}`,
-			canon.event.digest.trim().length === 0
-				? ""
-				: `- 缩写：${canon.event.digest}`,
-			"",
-		);
+	for (const section of extraSections) {
+		if (section.trim().length > 0) {
+			lines.push(section, "");
+		}
 	}
 	lines.push("最近楼层的原文：");
 	for (const node of floors) {
@@ -267,27 +263,32 @@ export function createSceneLogHandler(
 			...parts,
 			will: parts.will && players.length > 0,
 		};
-		const resolvedCanon = resolveCanonCursor(store, job.storyId, nodeId);
-		// 场记提示词里引用的标题与概要也要用玩家改过的版本。
-		const canon =
-			resolvedCanon === null
-				? null
-				: {
-						...resolvedCanon,
-						event: readEffectiveCanonEvent(
-							store,
-							job.storyId,
-							nodeId,
-							resolvedCanon.event,
-						).event,
-					};
+		const contributions: SceneObservationContribution[] = [];
+		for (const hook of options.turnCommitHooks ?? []) {
+			const contribution = hook.prepareSceneObservation?.({
+				store,
+				storyId: job.storyId,
+				nodeId,
+				staging: options.staging,
+			});
+			if (contribution !== undefined && contribution !== null) {
+				contributions.push(contribution);
+			}
+		}
+		const suppressZeroLlmSkip = contributions.some(
+			(item) => item.suppressZeroLlmSkip === true,
+		);
+		const extraFields = contributions.flatMap((item) => item.fields ?? []);
+		const extraSections = contributions.flatMap(
+			(item) => item.promptSections ?? [],
+		);
 		const prefilter = runScenePrefilter({
 			store,
 			storyId: job.storyId,
 			nodeId,
 			raw: node.raw,
 			sceneStarts,
-			hasCanon: canon !== null,
+			suppressZeroLlmSkip,
 			lastPlayerRaw: lastPlayer?.raw ?? null,
 			parts: effective,
 		});
@@ -331,7 +332,7 @@ export function createSceneLogHandler(
 					conditions.length > 0,
 					sceneStarts,
 					effective,
-					canon !== null,
+					extraFields,
 				),
 			},
 			{
@@ -342,7 +343,7 @@ export function createSceneLogHandler(
 					bits,
 					conditions,
 					effective.will ? readExistingWills(store, nodeId).texts : [],
-					canon,
+					extraSections,
 				),
 			},
 		];
@@ -366,6 +367,7 @@ export function createSceneLogHandler(
 			conditions,
 			parts: effective,
 			players,
+			extraFields,
 		});
 		const window = prepareSettlementForNodes(store, job.storyId, [nodeId]);
 		if (window === null) {
@@ -428,23 +430,14 @@ export function createSceneLogHandler(
 			repairs: [...parsed.repairs, ...(settlementRepairs ?? [])],
 			hints: prefilter.hints,
 		});
-		// 原著游标：只有模型明确说这一楼演完了当前事件才前进；玩家偏离或
-		// 没演完时原地写回。「从这里开始」的待演出游标先消费一格，不自动前进。
-		if (canon !== null) {
-			const anchored = canon.cursor?.fromHere === true;
-			const advanced =
-				parsed.canonCompleted === true && !anchored
-					? advanceCanonCursor(store, job.storyId, nodeId)
-					: null;
-			if (advanced === null) {
-				holdCanonCursor(
-					store,
-					job.storyId,
-					nodeId,
-					canon,
-					anchored && parsed.canonCompleted !== true,
-				);
-			}
+		for (const contribution of contributions) {
+			contribution.onCommit({
+				store,
+				storyId: job.storyId,
+				nodeId,
+				parsedExtra: parsed.extraFields,
+				staging: options.staging,
+			});
 		}
 		// 被拦下的泄密写入进检视器的拒收列表。
 		for (const repair of parsed.repairs) {

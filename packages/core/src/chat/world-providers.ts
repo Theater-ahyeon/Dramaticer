@@ -1,19 +1,10 @@
-import {
-	buildCanonWorldIndex,
-	sliceCanonEntityPage,
-} from "../canon/compile.js";
-import { resolveCanonCursor } from "../canon/cursor.js";
-import { buildCanonWindow } from "../canon/window.js";
 import type {
 	ContextItemSource,
 	ContextSlotContent,
 	ContextSlotProvider,
 	ContextTraceItem,
 } from "../context/assembler.js";
-import {
-	collectDirectorLineHistoryIds,
-	readPlayerIntent,
-} from "../direction/lines.js";
+import { collectDirectorLineHistoryIds } from "../direction/lines.js";
 import {
 	formatWritingBlueprintSummary,
 	readWritingBlueprintSummary,
@@ -22,10 +13,7 @@ import { selectReunionMentions } from "../ledger/reunion.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
 import { readSceneSegments } from "../ledger/scenes.js";
 import { readNotebookPages } from "../memory/notebook.js";
-import {
-	WORLD_INDEX_MAX_CHARS,
-	renderWorldIndex,
-} from "../memory/situation.js";
+import { renderWorldIndex } from "../memory/situation.js";
 import {
 	hasCodexL0Content,
 	renderCodexCharacterL0,
@@ -74,19 +62,9 @@ export function createPagesSlotProvider(
 			if (features.notebook === false) return null;
 			const nodeId = request.nodeId;
 			const pages = readNotebookPages(store, request.storyId, nodeId);
-			const binding = store.getStoryCanonBinding(request.storyId);
-			const canon =
-				binding === null
-					? null
-					: resolveCanonCursor(store, request.storyId, nodeId);
 			const presentList = store.getLatestSceneLogOnPath(nodeId)?.present ?? [];
 			const presentSet = new Set(presentList);
 			const names: string[] = [...presentList];
-			if (canon !== null) {
-				for (const participant of canon.event.participants) {
-					names.push(participant);
-				}
-			}
 			if (features.reunion === true) {
 				const path = store.getPathToNode(nodeId);
 				const lastUser = [...path]
@@ -103,16 +81,8 @@ export function createPagesSlotProvider(
 					}
 				}
 			}
-			if (pages.length === 0 && canon === null) return null;
+			if (pages.length === 0) return null;
 			const wanted = new Set(names);
-			const notebookByName = new Map(pages.map((page) => [page.name, page]));
-			const canonEntities =
-				binding === null ? [] : store.listCanonCompiledEntities(binding.bookId);
-			const canonByName = new Map<string, (typeof canonEntities)[number]>();
-			for (const entity of canonEntities) {
-				canonByName.set(entity.name, entity);
-				for (const alias of entity.aliases) canonByName.set(alias, entity);
-			}
 			const blocks: string[] = [];
 			const items: ContextTraceItem[] = [];
 			const renderPage = (
@@ -139,61 +109,16 @@ export function createPagesSlotProvider(
 			};
 			for (const page of pages) {
 				if (!wanted.has(page.name)) continue;
-				if (binding !== null && page.name === binding.playerEntityName)
-					continue;
 				const past = page.past
 					.slice(-PAGE_PAST_LIMIT)
 					.map(
 						(entry) =>
 							`${entry.fromFloor === null ? "" : `[F${entry.fromFloor}${entry.toFloor !== null && entry.toFloor !== entry.fromFloor ? `–F${entry.toFloor}` : ""}] `}${entry.text}`,
 					);
-				const compiled = canonByName.get(page.name);
-				if (binding === null || compiled === undefined) {
-					renderPage(page.name, page.base, page.now, past, {
-						kind: "wiki",
-						id: page.entityId,
-						name: page.name,
-					});
-					continue;
-				}
-				const slice =
-					binding.allowFullBookSpoilers || canon === null
-						? compiled
-						: sliceCanonEntityPage(compiled, canon.chapterOrdinal);
-				if (slice === null) continue;
-				renderPage(page.name, slice.base, page.now, past, {
-					kind: "canon",
-					bookId: binding.bookId,
-					eventId: canon?.event.id ?? binding.startEventId,
-					chapterOrdinal:
-						("entries" in slice
-							? slice.entries.at(-1)?.chapterOrdinal
-							: slice.baseEntries.at(-1)?.chapterOrdinal) ??
-						canon?.chapterOrdinal ??
-						binding.startChapterOrdinal,
-				});
-			}
-			// 原著人物还没建记事页时，游标所在章节的在场者与窗口参与者也给一页。
-			for (const name of wanted) {
-				if (binding === null || canon === null) break;
-				if (name === binding.playerEntityName) continue;
-				const compiled = canonByName.get(name);
-				if (compiled === undefined) continue;
-				if (compiled.name === binding.playerEntityName) continue;
-				if (notebookByName.has(compiled.name)) continue;
-				const slice = binding.allowFullBookSpoilers
-					? compiled
-					: sliceCanonEntityPage(compiled, canon.chapterOrdinal);
-				if (slice === null) continue;
-				renderPage(compiled.name, slice.base, "", [], {
-					kind: "canon",
-					bookId: binding.bookId,
-					eventId: canon.event.id,
-					chapterOrdinal:
-						("entries" in slice
-							? slice.entries.at(-1)?.chapterOrdinal
-							: slice.baseEntries.at(-1)?.chapterOrdinal) ??
-						canon.chapterOrdinal,
+				renderPage(page.name, page.base, page.now, past, {
+					kind: "wiki",
+					id: page.entityId,
+					name: page.name,
 				});
 			}
 			if (blocks.length === 0) return null;
@@ -231,129 +156,21 @@ export function createWorldIndexSlotProvider(
 				readStoryFeatureState(store, request.storyId, request.featureOverrides)
 					.values.notebook !== false;
 			if (!on) return null;
-			const binding = store.getStoryCanonBinding(request.storyId);
-			if (
-				suppressByCodex &&
-				binding === null &&
-				hasCodexL0Content(store, request.storyId)
-			) {
+			if (suppressByCodex && hasCodexL0Content(store, request.storyId)) {
 				return null;
 			}
 			const index = renderWorldIndex(store, request.storyId, request.nodeId);
-			const canon =
-				binding === null
-					? null
-					: resolveCanonCursor(store, request.storyId, request.nodeId);
-			if (binding === null || canon === null) {
-				if (index === null) return null;
-				return {
-					messages: [{ role: "system", content: index.text }],
-					source: `world_index:${index.lines.length} 行`,
-					items: index.lines.map((line) =>
-						contextItem(
-							line.text.split("——")[0] ?? "",
-							estimator(line.text),
-							line.source,
-						),
-					),
-				};
-			}
-			const book = store.getCanonBook(binding.bookId);
-			const canonNames = new Set(
-				store
-					.listCanonCompiledEntities(binding.bookId)
-					.map((entity) => entity.name),
-			);
-			const canonIndex = buildCanonWorldIndex(
-				store,
-				binding.bookId,
-				binding.allowFullBookSpoilers
-					? (book?.chapterCount ?? canon.chapterOrdinal)
-					: canon.chapterOrdinal,
-				{ maxChars: WORLD_INDEX_MAX_CHARS },
-			);
-			const lines: {
-				readonly text: string;
-				readonly source: ContextItemSource;
-			}[] = [];
-			for (const line of canonIndex?.lines ?? []) {
-				if (line.entityName === binding.playerEntityName) continue;
-				lines.push({
-					text: line.text,
-					source: {
-						kind: "canon",
-						bookId: binding.bookId,
-						eventId: canon.event.id,
-						chapterOrdinal: canon.chapterOrdinal,
-					},
-				});
-			}
-			for (const line of index?.lines ?? []) {
-				const name = line.text.split("——")[0] ?? "";
-				if (canonNames.has(name) || name === binding.playerEntityName) continue;
-				lines.push({ text: line.text, source: line.source });
-			}
-			if (lines.length === 0) return null;
-			const kept: typeof lines = [];
-			let used = 0;
-			for (const line of lines) {
-				if (kept.length > 0 && used + line.text.length > WORLD_INDEX_MAX_CHARS)
-					break;
-				kept.push(line);
-				used += line.text.length;
-			}
-			const text = ["世界索引：", ...kept.map((line) => `- ${line.text}`)].join(
-				"\n",
-			);
+			if (index === null) return null;
 			return {
-				messages: [{ role: "system", content: text }],
-				source: `world_index:${kept.length} 行`,
-				items: kept.map((line) =>
+				messages: [{ role: "system", content: index.text }],
+				source: `world_index:${index.lines.length} 行`,
+				items: index.lines.map((line) =>
 					contextItem(
 						line.text.split("——")[0] ?? "",
 						estimator(line.text),
 						line.source,
 					),
 				),
-			};
-		},
-	};
-}
-
-/**
- * 原著窗口（canon/05）：每轮给当前一件，推进时加接下来 1–3 件或玩家指定的
- * 件数。窗口模式、防剧透切片与死人剔除都在 `buildCanonWindow` 里完成。
- */
-export function createCanonWindowSlotProvider(
-	store: StoryStore,
-): ContextSlotProvider {
-	return {
-		packKey: "canon_window",
-		provide(request): ContextSlotContent | null {
-			if (request.nodeId === null) return null;
-			const binding = store.getStoryCanonBinding(request.storyId);
-			if (binding === null) return null;
-			const node = store.getNode(request.nodeId);
-			const playerMessage =
-				node !== null && node.role === "user" ? node.raw : null;
-			const intent = readPlayerIntent(
-				playerMessage,
-				request.directorPush ?? null,
-			);
-			const upcoming =
-				binding.pendingAdvance > 0
-					? binding.pendingAdvance
-					: intent.kind === "push"
-						? 3
-						: 0;
-			const window = buildCanonWindow(store, request.storyId, request.nodeId, {
-				upcoming,
-			});
-			if (window === null) return null;
-			return {
-				messages: [{ role: "system", content: window.text }],
-				source: window.source,
-				items: window.items,
 			};
 		},
 	};

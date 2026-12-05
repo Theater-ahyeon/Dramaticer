@@ -294,21 +294,25 @@ function assertTraceItems(value: unknown, label: string): void {
 			case "outline":
 				assertNonEmptyStringField(source.id, `${sourceLabel}.id`);
 				return;
-			case "canon": {
-				assertNonEmptyStringField(source.bookId, `${sourceLabel}.bookId`);
-				if (
-					typeof source.eventId !== "number" ||
-					!Number.isInteger(source.eventId) ||
-					source.eventId < 1
-				) {
-					throw new Error(`${sourceLabel}.eventId 必须是正整数`);
-				}
-				if (
-					typeof source.chapterOrdinal !== "number" ||
-					!Number.isInteger(source.chapterOrdinal) ||
-					source.chapterOrdinal < 1
-				) {
-					throw new Error(`${sourceLabel}.chapterOrdinal 必须是正整数`);
+			case "extension": {
+				assertNonEmptyStringField(source.pluginId, `${sourceLabel}.pluginId`);
+				assertNonEmptyStringField(source.refType, `${sourceLabel}.refType`);
+				assertNonEmptyStringField(source.refId, `${sourceLabel}.refId`);
+				if (source.meta !== undefined) {
+					if (!isJsonObject(source.meta)) {
+						throw new Error(`${sourceLabel}.meta 必须是对象`);
+					}
+					for (const [k, v] of Object.entries(source.meta)) {
+						if (
+							typeof v !== "string" &&
+							typeof v !== "number" &&
+							typeof v !== "boolean"
+						) {
+							throw new Error(
+								`${sourceLabel}.meta.${k} 必须是 string、number 或 boolean`,
+							);
+						}
+					}
 				}
 				return;
 			}

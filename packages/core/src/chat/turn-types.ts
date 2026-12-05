@@ -6,8 +6,10 @@ import type { HeadCasGuard, NodeTurnKind } from "../domain/cas.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import type {
 	StoryAfterTurnHook,
+	StoryTurnCommitHook,
 	WorldSchemaAndGuard,
 } from "../domain/host-extensions.js";
+import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
 import type { IllustrateTurnOptions } from "../images/tool.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
@@ -48,6 +50,12 @@ export interface ChatTurnOptions {
 	readonly rewriterBudgetMs?: number;
 	readonly worldGuards?: readonly WorldSchemaAndGuard[];
 	readonly afterTurnHooks?: readonly StoryAfterTurnHook[];
+	/** 插件注册的按阶段工具列表；默认按 fast/deep 并入模型可用工具。 */
+	readonly pluginTools?: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
+	/** 插件注册的楼层提交/场景观察扩展钩子。 */
+	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
 	/** 可选尾预填充文本，按渠道 supportsPrefill 透传或回落。 */
 	readonly assistantPrefill?: string | null;
 	readonly supportsPrefill?: boolean;

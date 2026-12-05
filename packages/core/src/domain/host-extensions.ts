@@ -1,17 +1,30 @@
 import type { JsonObject } from "../json.js";
 import type { JsonValue } from "../json.js";
+import type { TimelineNode } from "../timeline.js";
+import type {
+	BackgroundJobEnqueueCondition,
+	BackgroundJobTier,
+	DomainBackgroundJobHandler,
+} from "./background.js";
 import type { CardDependencyReport } from "./card-dependencies.js";
 import type { TransportRewriter } from "./compiled-turn.js";
 import type { ContextSlotContent } from "./context-trace.js";
 import type { ContextSlotName } from "./context.js";
+import type { DirectorPush } from "./director-lines.js";
 import type {
 	RegisteredFloorRenderer,
 	SandboxBridgeCapability,
 	TurnHookBudget,
 	TurnHookOutcome,
 } from "./extensions.js";
+import type { FeatureSwitchOverrides } from "./features-catalog.js";
 import type { LedgerWritePriority } from "./ledger.js";
-import type { UnitOfWorkPorts } from "./ports.js";
+import type { SqliteExtensionPort, UnitOfWorkPorts } from "./ports.js";
+import type {
+	DeepToolDefinition,
+	StoryToolExecutor,
+	ToolPhase,
+} from "./tools.js";
 import type { WritingView } from "./writing.js";
 
 /** 解析后的角色卡句柄；原始生态结构由编解码扩展包在内部维护（I15）。 */
@@ -260,7 +273,10 @@ export interface StoryPackContentCodec<TStore = unknown> {
 	exportPack(
 		store: TStore,
 		storyId: string,
-		options: { readonly imagesMediaDir: string },
+		options: {
+			readonly imagesMediaDir: string;
+			readonly sections?: readonly StoryPackSectionCodec[];
+		},
 	): StoryPackExportOutput;
 	importPack(
 		store: TStore,
@@ -268,6 +284,7 @@ export interface StoryPackContentCodec<TStore = unknown> {
 		options: {
 			readonly imagesMediaDir: string;
 			readonly titleOverride?: string;
+			readonly sections?: readonly StoryPackSectionCodec[];
 		},
 	): StoryPackImportOutcome;
 }
@@ -418,6 +435,133 @@ export interface StorySlotRequest {
 	readonly state: unknown;
 	readonly budgetTokens?: number;
 	readonly budget?: TurnHookBudget;
+	readonly featureOverrides?: FeatureSwitchOverrides;
+	readonly directorPush?: DirectorPush | null;
+}
+
+export interface StorySlotRegistrationOptions {
+	/** 优先级越高越先执行；核心内置槽位默认为 0，扩展插件建议 >= 10。 */
+	readonly priority?: number;
+}
+
+export interface StoryBackgroundJobRegistration<TStore = unknown> {
+	readonly handler: DomainBackgroundJobHandler<TStore>;
+	readonly enqueue?: BackgroundJobEnqueueCondition;
+	readonly tier?: BackgroundJobTier;
+	readonly budgetCategory?:
+		| "regular"
+		| "exempt_import"
+		| "exempt_illustration"
+		| "exempt_replay";
+	readonly priority?: number;
+	readonly needsRun?: (store: TStore, storyId: string) => boolean;
+}
+
+export interface DirectionPickContribution {
+	readonly id: string;
+	readonly text: string;
+	readonly detail: string | null;
+	readonly from: string;
+	readonly priority?: number;
+}
+
+export interface StoryDirectionContribution {
+	readonly picks?: readonly DirectionPickContribution[];
+	readonly extensions?: Readonly<Record<string, unknown>>;
+}
+
+export interface StoryDirectionContributor<TStore = unknown> {
+	readonly id: string;
+	contribute(input: {
+		readonly store: TStore;
+		readonly storyId: string;
+		readonly headNodeId: string | null;
+	}): StoryDirectionContribution | null;
+}
+
+export interface FloorCommitHookInput<TPorts = UnitOfWorkPorts> {
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly assistantNodeId: string;
+	readonly raw: string;
+	readonly ports: TPorts;
+}
+
+export interface SceneObservationSchemaField {
+	readonly key: string;
+	readonly exampleJson: string;
+	readonly promptRule: string;
+	readonly validate?: (value: unknown) => void;
+}
+
+export interface StoryReplayStagingBuffer {
+	get<T>(namespace: string, key: string): T | undefined;
+	set(namespace: string, key: string, value: unknown): void;
+	entries<T>(namespace: string): readonly (readonly [string, T])[];
+}
+
+export interface SceneObservationStore {
+	readonly extensionDb: SqliteExtensionPort;
+	getHead(storyId: string): TimelineNode | null;
+	getPathToNode(nodeId: string): readonly TimelineNode[];
+	getPathToHead(storyId: string): readonly TimelineNode[];
+	getStoryValue(storyId: string, key: string): JsonValue | null;
+}
+
+export interface SceneObservationContribution {
+	readonly suppressZeroLlmSkip?: boolean;
+	readonly fields?: readonly SceneObservationSchemaField[];
+	readonly promptSections?: readonly string[];
+	onCommit(input: {
+		readonly store: SceneObservationStore;
+		readonly storyId: string;
+		readonly nodeId: string;
+		readonly parsedExtra: Readonly<Record<string, unknown>>;
+		readonly staging?: StoryReplayStagingBuffer;
+	}): void;
+}
+
+export interface StoryTurnCommitHook<
+	_TStore = unknown,
+	TPorts = UnitOfWorkPorts,
+> {
+	readonly pluginId: string;
+	/** 在回合提交的同步 `store.uow.run(ports => ...)` 内执行（G5 ACID）。 */
+	onFloorCommit?(input: FloorCommitHookInput<TPorts>): void;
+	/** 准备每楼场景观察的额外 schema/提示词与落盘回调（兼顾实时与重放）。 */
+	prepareSceneObservation?(input: {
+		readonly store: SceneObservationStore;
+		readonly storyId: string;
+		readonly nodeId: string;
+		readonly staging?: StoryReplayStagingBuffer;
+	}): SceneObservationContribution | null;
+	/** 在重放最终 `store.uow.run(ports => ...)` 内原子刷入暂存的扩展状态。 */
+	flushReplayStage?(input: {
+		readonly ports: TPorts;
+		readonly storyId: string;
+		readonly staging: StoryReplayStagingBuffer;
+	}): void;
+}
+
+export interface StoryPackSectionExport {
+	readonly worldEntries?: Readonly<Record<string, unknown>>;
+	readonly files?: Readonly<Record<string, Uint8Array>>;
+}
+
+export interface StoryPackSectionCodec {
+	readonly sectionId: string;
+	exportSection(input: {
+		readonly db: SqliteExtensionPort;
+		readonly storyId: string;
+	}): StoryPackSectionExport | null;
+	importSection(input: {
+		readonly db: SqliteExtensionPort;
+		readonly storyId: string;
+		readonly worldData: Readonly<Record<string, unknown>>;
+		readonly files: Readonly<Record<string, Uint8Array>>;
+		readonly nodeIdMap: ReadonlyMap<string, string>;
+		readonly entityIdMap: ReadonlyMap<string, string>;
+	}): void;
 }
 
 /** 故事扩展工厂注册的槽位提供者。 */
@@ -490,7 +634,24 @@ export interface StoryExtensionPluginContext<TStore = unknown> {
 	readonly pluginOptions: Readonly<
 		Record<string, boolean | number | string | null>
 	>;
-	registerSlot(slot: ContextSlotName, provider: StorySlotProvider): void;
+	registerSlot(
+		slot: ContextSlotName,
+		provider: StorySlotProvider,
+		options?: StorySlotRegistrationOptions,
+	): void;
+	registerTool(
+		spec: DeepToolDefinition,
+		executor: StoryToolExecutor,
+		phases?: readonly ToolPhase[],
+	): void;
+	registerBackgroundJob(
+		kind: string,
+		entry: StoryBackgroundJobRegistration<TStore>,
+	): void;
+	registerDirectionContributor(
+		contributor: StoryDirectionContributor<TStore>,
+	): void;
+	registerTurnCommitHook(hook: StoryTurnCommitHook<TStore>): void;
 	registerTransportRewriter(
 		contribution: StoryTransportRewriterContribution,
 	): void;
@@ -510,6 +671,7 @@ export interface HostExtensions<TStore = unknown> {
 	readonly content: ContentCodecRegistry<TStore>;
 	readonly floorRenderers: FloorRendererProviderRegistry<TStore>;
 	readonly storyPlugins?: readonly StoryExtensionPluginFactory<TStore>[];
+	readonly storyPackSections?: readonly StoryPackSectionCodec[];
 }
 
 export function emptyHostExtensions<
@@ -519,5 +681,6 @@ export function emptyHostExtensions<
 		content: {},
 		floorRenderers: createFloorRendererProviderRegistry<TStore>([]),
 		storyPlugins: [],
+		storyPackSections: [],
 	};
 }

@@ -167,6 +167,17 @@ export const NATIVE_CORDIS_PLUGIN_CATALOG: readonly CordisPluginDescriptor[] =
 			defaultEnabled: false,
 			uninstallPolicy: "retain",
 		},
+		{
+			id: "native.canon",
+			title: "原著窗口与时间线",
+			description: "原著拆章抽取、全书汇编、防剧透实体底色与动态事件游标窗口。",
+			origin: "native",
+			scope: "story",
+			capabilityGroup: "canon",
+			exclusivity: "additive",
+			defaultEnabled: true,
+			uninstallPolicy: "retain",
+		},
 	]);
 
 /** 兼容生态能力包元数据（具体兼容运行时由兼容包挂载）。 */
@@ -231,7 +242,7 @@ export const COMPAT_CORDIS_PLUGIN_CATALOG: readonly CordisPluginDescriptor[] =
 		},
 	]);
 
-/** 内置 12 个正交粗粒度能力包完整目录。 */
+/** 内置 13 个正交粗粒度能力包完整目录。 */
 export const CORDIS_PLUGIN_CATALOG: readonly CordisPluginDescriptor[] =
 	Object.freeze([
 		...NATIVE_CORDIS_PLUGIN_CATALOG,
@@ -254,6 +265,7 @@ export const STORY_PLUGIN_PROFILES: readonly StoryPluginProfile[] =
 				"native.stage-panel": true,
 				"native.visual-stage": false,
 				"native.plan-mode": false,
+				"native.canon": true,
 				"compat.st-worldbook": false,
 				"compat.st-preset": false,
 				"compat.st-mvu": false,
@@ -272,6 +284,7 @@ export const STORY_PLUGIN_PROFILES: readonly StoryPluginProfile[] =
 				"native.stage-panel": true,
 				"native.visual-stage": false,
 				"native.plan-mode": false,
+				"native.canon": true,
 				"compat.st-worldbook": false,
 				"compat.st-preset": false,
 				"compat.st-mvu": false,
@@ -290,6 +303,7 @@ export const STORY_PLUGIN_PROFILES: readonly StoryPluginProfile[] =
 				"native.stage-panel": false,
 				"native.visual-stage": false,
 				"native.plan-mode": false,
+				"native.canon": true,
 				"compat.st-worldbook": false,
 				"compat.st-preset": false,
 				"compat.st-mvu": false,
@@ -308,6 +322,7 @@ export const STORY_PLUGIN_PROFILES: readonly StoryPluginProfile[] =
 				"native.stage-panel": false,
 				"native.visual-stage": false,
 				"native.plan-mode": false,
+				"native.canon": true,
 				"compat.st-worldbook": true,
 				"compat.st-preset": true,
 				"compat.st-mvu": true,

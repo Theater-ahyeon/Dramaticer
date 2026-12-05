@@ -21,10 +21,8 @@ import {
 	handleAssistantRequest,
 } from "./assistant.js";
 import type { BackgroundScheduler } from "./background.js";
-import type { CanonExtractionWorker } from "./canon-worker.js";
 import { HttpError, sendJson } from "./http.js";
 import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
-import { handleCanonRoute, handleStoryCanonRoute } from "./routes-canon.js";
 import {
 	applyChannelsActionPayload,
 	handleChannelKey,
@@ -147,6 +145,23 @@ import type { StoryRuntimeManager } from "./runtime.js";
 import type { SandboxAssetsContext } from "./sandbox-assets.js";
 import type { TurnCoordinator, TurnRunRegistry } from "./turns.js";
 
+export interface ServerRouteExtension {
+	readonly id: string;
+	handle(input: {
+		readonly req: IncomingMessage;
+		readonly res: ServerResponse;
+		readonly url: URL;
+		readonly method: string;
+		readonly parts: readonly string[];
+	}): Promise<boolean>;
+}
+
+export interface BackgroundWorkerControl {
+	pause(options?: { readonly abortInFlight?: boolean }): Promise<void>;
+	resume(): void;
+	close(): Promise<void>;
+}
+
 export interface ApiRouteOptions {
 	readonly store: StoryStore;
 	readonly maxJsonBodyBytes: number;
@@ -164,8 +179,10 @@ export interface ApiRouteOptions {
 	readonly scheduler?: BackgroundScheduler | null;
 	/** 后台任务注册表；未传时从 scheduler 或默认注册表解析，供只读预算统计使用。 */
 	readonly backgroundRegistry?: BackgroundJobRegistry | null;
-	/** 原著抽取的后台调度；没有配置渠道时为 null。 */
-	readonly canonWorker?: CanonExtractionWorker | null;
+	/** 可暂停/恢复的额外后台工作者（由组合根注册，备份恢复时统一暂停）。 */
+	readonly backgroundWorkers?: readonly BackgroundWorkerControl[];
+	/** 扩展模块路由处理器（由组合根注册）。 */
+	readonly routeExtensions?: readonly ServerRouteExtension[];
 	readonly log: (line: string) => void;
 	readonly heartbeatMs: number;
 	readonly now?: () => number;
@@ -254,9 +271,10 @@ export async function handleApiRequest(
 		await handleGlobalPluginsRoute(req, res, method, options);
 		return;
 	}
-	if (first === "canon") {
-		await handleCanonRoute(req, res, url, method, options);
-		return;
+	for (const extension of options.routeExtensions ?? []) {
+		if (await extension.handle({ req, res, url, method, parts })) {
+			return;
+		}
 	}
 	if (first === "stories") {
 		if (second === undefined) {
@@ -361,7 +379,7 @@ export async function handleApiRequest(
 				}
 				case "jobs":
 					requireMethod(method, ["GET"]);
-					handleJobs(res, options, storyId);
+					await handleJobs(res, options, storyId);
 					return;
 				case "tree":
 					requireMethod(method, ["GET"]);
@@ -374,9 +392,6 @@ export async function handleApiRequest(
 				case "head":
 					requireMethod(method, ["POST"]);
 					await handleHead(req, res, options, storyId);
-					return;
-				case "canon":
-					await handleStoryCanonRoute(req, res, url, method, options, storyId);
 					return;
 				case "clues":
 					requireMethod(method, ["GET"]);
@@ -541,10 +556,6 @@ export async function handleApiRequest(
 		) {
 			requireMethod(method, ["POST"]);
 			handleNodeOrganizeImages(res, options, storyId, parts[3] as string);
-			return;
-		}
-		if (third === "canon" && parts.length > 3) {
-			await handleStoryCanonRoute(req, res, url, method, options, storyId);
 			return;
 		}
 		if (await handleDirectionRoute(req, res, method, options, storyId, parts)) {

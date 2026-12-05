@@ -360,7 +360,9 @@ export async function handleBackupRoute(
 			const dbDir = dirname(options.store.getDatabasePath());
 			tmpDir = mkdtempSync(join(dbDir, ".restore-work-"));
 			await options.scheduler?.pause({ abortInFlight: true });
-			await options.canonWorker?.pause({ abortInFlight: true });
+			for (const worker of options.backgroundWorkers ?? []) {
+				await worker.pause({ abortInFlight: true });
+			}
 			await options.scopeManager?.close();
 			await options.runtime?.close();
 
@@ -477,7 +479,9 @@ export async function handleBackupRoute(
 		} finally {
 			if (options.maintenanceState) options.maintenanceState.restoring = false;
 			options.scheduler?.resume();
-			options.canonWorker?.resume();
+			for (const worker of options.backgroundWorkers ?? []) {
+				worker.resume();
+			}
 			if (tmpDir !== null) {
 				rmSync(tmpDir, { recursive: true, force: true });
 			}

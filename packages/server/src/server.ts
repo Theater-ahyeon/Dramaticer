@@ -4,6 +4,13 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import {
+	CanonExtractionWorker,
+	type CanonStartStoryHostSupport,
+	canonStore,
+	dispatchCanonApiRoute,
+	withCanonHostExtensions,
+} from "@dramaticer/canon";
+import {
 	AssistantDocsIndex,
 	type AssistantSearchClient,
 	type HostExtensions,
@@ -11,6 +18,8 @@ import {
 	type LlmChannel,
 	type LlmChannelConfig,
 	type LlmChannelsConfig,
+	type ParsedCardHandle,
+	type ParsedWorldHandle,
 	StoryStore,
 	createLlmChannel,
 	emptyImagesConfig,
@@ -23,7 +32,11 @@ import {
 	readChannelWarnings,
 	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
-import type { HealthView, SandboxVendorAssetUrls } from "@dramaticer/protocol";
+import type {
+	ApiErrorCode,
+	HealthView,
+	SandboxVendorAssetUrls,
+} from "@dramaticer/protocol";
 import {
 	createStCompatHostExtensions,
 	readStVendorAssets,
@@ -47,7 +60,6 @@ import {
 	type BackgroundRegistryFactory,
 	BackgroundScheduler,
 } from "./background.js";
-import { CanonExtractionWorker } from "./canon-worker.js";
 import { repoRoot } from "./config.js";
 import {
 	HttpError,
@@ -60,7 +72,25 @@ import {
 	type MaintenanceState,
 	createMaintenanceState,
 } from "./routes-backup.js";
-import { handleApiRequest } from "./routes.js";
+import { afterCardImport } from "./routes-card.js";
+import {
+	requireExtensionCodec,
+	requireStory,
+	toBadRequest,
+} from "./routes-common.js";
+import { resolveRequestedPersona } from "./routes-personas.js";
+import {
+	CARD_IMPORT_MAX_BODY_BYTES,
+	decodePngBase64,
+	parseCardPayload,
+	parseWorldPayload,
+	toStoryView,
+} from "./routes-stories.js";
+import {
+	type BackgroundWorkerControl,
+	type ServerRouteExtension,
+	handleApiRequest,
+} from "./routes.js";
 import {
 	type RuntimeClientFactory,
 	type RuntimeEmbedderFactory,
@@ -73,6 +103,11 @@ import {
 } from "./sandbox-assets.js";
 import { SSE_HEARTBEAT_MS } from "./sse.js";
 import { resolveStaticFile, serveStaticFile } from "./static-files.js";
+import {
+	cleanupPreparedCardMediaFile,
+	commitImportedCardMediaRecords,
+	prepareImportedCardMediaFile,
+} from "./story-media.js";
 import { TurnCoordinator, TurnRunRegistry } from "./turns.js";
 
 /** 角色卡以 base64 JSON 上传，这个上限要能装下一张卡。 */
@@ -153,7 +188,8 @@ interface HandlerOptions {
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
 	readonly scheduler: BackgroundScheduler | null;
-	readonly canonWorker: CanonExtractionWorker | null;
+	readonly backgroundWorkers: readonly BackgroundWorkerControl[];
+	readonly routeExtensions: readonly ServerRouteExtension[];
 	readonly channelsPath: string | null;
 	readonly channelsEnv: Record<string, string | undefined>;
 	readonly envFile: string | null;
@@ -184,7 +220,9 @@ export async function startServer(
 		options.docsRoot ?? path.join(repoRoot, "docs"),
 	);
 	const assistantSearch = options.assistantSearch ?? null;
-	const extensions = options.extensions ?? createStCompatHostExtensions();
+	const extensions = withCanonHostExtensions(
+		options.extensions ?? createStCompatHostExtensions(),
+	);
 	const channels = options.channels ?? null;
 	const images = options.images ?? null;
 	// 设置页保存的密钥要立即生效，所以环境变量用一份可写的表；测试传入的表复制一份再改。
@@ -240,9 +278,10 @@ export async function startServer(
 	// 上一个进程在 staging 中断的重放记录标记为失败，避免挡住新的重放请求。
 	store.markInterruptedReplayRuns();
 	// 原著抽取不自动续跑：上次进程留下的 running 退回 paused，等玩家点继续。
-	store.markInterruptedCanonExtractions();
+	const canonDb = canonStore(store);
+	canonDb.markInterruptedCanonExtractions();
 	// 全书汇编同样不自动续跑：上次进程留下的 running 标为失败，可以重新汇编。
-	store.markInterruptedCanonCompilations();
+	canonDb.markInterruptedCanonCompilations();
 	// 上一次进程留下的深回合运行没有结束，保留事件并标为中断。
 	store.markInterruptedTurnRuns();
 	// 助手运行不在进程里排队：上一次进程留下的 running 直接标为中断。
@@ -315,13 +354,138 @@ export async function startServer(
 					runtime: { get: () => runtime.bookBackground() },
 					log,
 				});
+	const maxJsonBodyBytes = options.maxJsonBodyBytes ?? MAX_JSON_BODY_BYTES;
+	const canonStartSupport: CanonStartStoryHostSupport = {
+		maxCardBodyBytes: CARD_IMPORT_MAX_BODY_BYTES,
+		resolvePersona(body) {
+			const { personaRecord, personaText } = resolveRequestedPersona(
+				store,
+				body,
+			);
+			return {
+				playerNameFallback: personaRecord?.name ?? null,
+				personaText,
+			};
+		},
+		async prepareCardImport(body, storyId) {
+			const request = {
+				card: body.card === undefined ? null : parseCardPayload(body.card),
+				worlds: parseWorldPayload(body.worlds),
+			};
+			if (request.card === null && request.worlds.length === 0) {
+				return null;
+			}
+			const cardCodec = requireExtensionCodec(
+				extensions.content.card,
+				"角色卡",
+				store,
+			);
+			let parsedCard: ParsedCardHandle | null = null;
+			let cardBytes: Uint8Array | null = null;
+			if (request.card !== null) {
+				try {
+					if (request.card.format === "png") {
+						cardBytes = decodePngBase64(request.card.data);
+						parsedCard = cardCodec.parseCard({
+							format: "png",
+							data: cardBytes,
+						});
+					} else {
+						parsedCard = cardCodec.parseCard({
+							format: "json",
+							data: request.card.data,
+						});
+					}
+				} catch (error) {
+					throw toBadRequest(error, "card");
+				}
+			}
+			const parsedWorlds: ParsedWorldHandle[] = request.worlds.map(
+				(text, index) => {
+					try {
+						return cardCodec.parseWorld(text);
+					} catch (error) {
+						throw toBadRequest(error, `worlds[${index}]`);
+					}
+				},
+			);
+			const preparedMedia =
+				parsedCard !== null && request.card !== null
+					? await prepareImportedCardMediaFile({
+							storyId,
+							mediaDir: imagesMediaDir,
+							pngBytes: cardBytes,
+						})
+					: null;
+			return {
+				cardName: parsedCard?.name ?? null,
+				prepareStory: (fallbackTitle) => {
+					store.createStory({ id: storyId, title: fallbackTitle });
+				},
+				applyInTransaction(startedStoryId) {
+					if (parsedCard === null || request.card === null) return null;
+					const imported = cardCodec.importContent(store, startedStoryId, {
+						card: parsedCard,
+						worlds: parsedWorlds,
+						skipCharacterEntity: true,
+					});
+					store.updateStorySettings(startedStoryId, {
+						cardName: imported.cardName,
+						characterPrompt: imported.characterPrompt,
+					});
+					commitImportedCardMediaRecords({
+						store,
+						storyId: startedStoryId,
+						cardName: parsedCard.name,
+						prepared: preparedMedia,
+					});
+					afterCardImport(
+						store,
+						startedStoryId,
+						parsedCard,
+						request.card.data,
+						cardCodec,
+					);
+					return imported.cardName;
+				},
+				async cleanup() {
+					await cleanupPreparedCardMediaFile(preparedMedia);
+				},
+			};
+		},
+		toStoryView(storyId) {
+			return toStoryView(requireStory(store, storyId), store);
+		},
+	};
+	const canonRouteExtension: ServerRouteExtension = {
+		id: "native.canon",
+		handle: ({ req, res, url, method, parts }) =>
+			dispatchCanonApiRoute({
+				req,
+				res,
+				url,
+				method,
+				parts,
+				ctx: {
+					store,
+					maxJsonBodyBytes,
+					worker: canonWorker,
+					startStorySupport: canonStartSupport,
+				},
+			}),
+	};
+	const backgroundWorkers: readonly BackgroundWorkerControl[] =
+		canonWorker === null ? [] : [canonWorker];
+	const routeExtensions: readonly ServerRouteExtension[] = [
+		canonRouteExtension,
+	];
 	const server = http.createServer(
 		createRequestHandler({
 			store,
 			webRoot: options.webRoot,
 			password,
 			sessions: createSessionStore(),
-			maxJsonBodyBytes: options.maxJsonBodyBytes ?? MAX_JSON_BODY_BYTES,
+			maxJsonBodyBytes,
 			runtime,
 			scopeManager,
 			assistantRuntime,
@@ -333,7 +497,8 @@ export async function startServer(
 			turns,
 			runs,
 			scheduler,
-			canonWorker,
+			backgroundWorkers,
+			routeExtensions,
 			channelsPath: channels?.path ?? null,
 			channelsEnv,
 			envFile: channels?.envFile ?? null,
@@ -400,7 +565,7 @@ function createRequestHandler(options: HandlerOptions): http.RequestListener {
 					sendError(res, 409, "conflict", error.message);
 					return;
 				}
-				if (error instanceof HttpError) {
+				if (isHttpErrorLike(error)) {
 					sendError(
 						res,
 						error.status,
@@ -497,7 +662,8 @@ async function handleRequest(
 			turns: options.turns,
 			runs: options.runs,
 			scheduler: options.scheduler,
-			canonWorker: options.canonWorker,
+			backgroundWorkers: options.backgroundWorkers,
+			routeExtensions: options.routeExtensions,
 			channelsPath: options.channelsPath,
 			channelsEnv: options.channelsEnv,
 			envFile: options.envFile,
@@ -587,4 +753,19 @@ function resolveChannelsLoader(
 
 function formatHost(host: string): string {
 	return host.includes(":") ? `[${host}]` : host;
+}
+
+function isHttpErrorLike(error: unknown): error is {
+	readonly status: number;
+	readonly code: ApiErrorCode;
+	readonly message: string;
+	readonly details?: unknown;
+} {
+	if (error instanceof HttpError) return true;
+	return (
+		error instanceof Error &&
+		error.name === "HttpError" &&
+		typeof (error as { status?: unknown }).status === "number" &&
+		typeof (error as { code?: unknown }).code === "string"
+	);
 }

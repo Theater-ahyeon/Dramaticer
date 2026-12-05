@@ -14,6 +14,7 @@ import type {
 	StoryPackExportOutput,
 	StoryPackImportOutcome,
 	StoryPackManifest,
+	StoryPackSectionCodec,
 } from "../domain/host-extensions.js";
 import {
 	assertSafeArchiveEntryPath,
@@ -44,7 +45,10 @@ export { STORY_PACK_FORMAT, STORY_PACK_VERSION };
 export function exportStoryPack(
 	store: StoryStore,
 	storyId: string,
-	options: { readonly imagesMediaDir: string },
+	options: {
+		readonly imagesMediaDir: string;
+		readonly sections?: readonly StoryPackSectionCodec[];
+	},
 ): StoryPackExportOutput {
 	const snap = store.readStoryPackSnapshot(storyId);
 	const entries: Record<string, Uint8Array> = {};
@@ -160,21 +164,34 @@ export function exportStoryPack(
 	};
 	entries["manifest.yaml"] = utf8Encode(stringifyYaml(manifest));
 
-	entries["world.yaml"] = utf8Encode(
-		stringifyYaml({
-			worldAxioms: snap.worldAxioms,
-			storyKv: nonWritingKv,
-			storySettings: snap.storySettings,
-			contextTemplate: snap.contextTemplate,
-			imageWorkflows: snap.imageWorkflows,
-			storyCanon: snap.storyCanon,
-			canonCursors: snap.canonCursors,
-			characterOutfits: snap.characterOutfits,
-			tagLibraryEntries: snap.tagLibraryEntries,
-			openingPacks: snap.openingPacks,
-			openingCandidates: snap.openingCandidates,
-		}),
-	);
+	const worldData: Record<string, unknown> = {
+		worldAxioms: snap.worldAxioms,
+		storyKv: nonWritingKv,
+		storySettings: snap.storySettings,
+		contextTemplate: snap.contextTemplate,
+		imageWorkflows: snap.imageWorkflows,
+		characterOutfits: snap.characterOutfits,
+		tagLibraryEntries: snap.tagLibraryEntries,
+		openingPacks: snap.openingPacks,
+		openingCandidates: snap.openingCandidates,
+	};
+	for (const section of options.sections ?? []) {
+		const exportedSection = section.exportSection({
+			db: store.extensionDb,
+			storyId,
+		});
+		if (exportedSection === null) continue;
+		if (exportedSection.worldEntries !== undefined) {
+			Object.assign(worldData, exportedSection.worldEntries);
+		}
+		if (exportedSection.files !== undefined) {
+			for (const [entryPath, bytes] of Object.entries(exportedSection.files)) {
+				assertSafeArchiveEntryPath(entryPath);
+				entries[entryPath] = bytes;
+			}
+		}
+	}
+	entries["world.yaml"] = utf8Encode(stringifyYaml(worldData));
 
 	const aliasesByEntity = new Map<string, string[]>();
 	for (const row of snap.entityAliases) {
@@ -336,7 +353,11 @@ function asArray(value: unknown): RawSqlRow[] {
 export function importStoryPack(
 	store: StoryStore,
 	zipBytes: Uint8Array,
-	options: { readonly imagesMediaDir: string; readonly titleOverride?: string },
+	options: {
+		readonly imagesMediaDir: string;
+		readonly titleOverride?: string;
+		readonly sections?: readonly StoryPackSectionCodec[];
+	},
 ): StoryPackImportOutcome {
 	const entries = readBackupArchive(zipBytes);
 	const manifestRaw = entries["manifest.yaml"];
@@ -561,8 +582,6 @@ export function importStoryPack(
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
 			imageWorkflows: asArray(world.imageWorkflows),
 			storyKv: [...asArray(world.storyKv), ...writingKv],
-			storyCanon: (world.storyCanon as RawSqlRow | null) ?? null,
-			canonCursors: asArray(world.canonCursors),
 			worldAxioms: asArray(world.worldAxioms),
 			entities,
 			entityAliases,
@@ -610,12 +629,29 @@ export function importStoryPack(
 			sandboxStorage: manifest.sandboxStorage?.entries ?? [],
 		};
 
+		const sections = options.sections ?? [];
 		const imported = store.importStoryPackSnapshot(snapshot, {
 			...(options.titleOverride === undefined
 				? {}
 				: { titleOverride: options.titleOverride }),
 			nodeIdMap,
 			entityIdMap,
+			...(sections.length === 0
+				? {}
+				: {
+						onImported: (ports, importedStoryId) => {
+							for (const section of sections) {
+								section.importSection({
+									db: ports.sqlite,
+									storyId: importedStoryId,
+									worldData: world,
+									files: entries,
+									nodeIdMap,
+									entityIdMap,
+								});
+							}
+						},
+					}),
 		});
 		return {
 			...imported,

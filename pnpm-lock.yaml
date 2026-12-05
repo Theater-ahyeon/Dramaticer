@@ -33,6 +33,15 @@ importers:
         specifier: ^3.0.7
         version: 3.2.7(@types/node@24.19.2)(lightningcss@1.33.0)(yaml@2.9.1)
 
+  packages/canon:
+    dependencies:
+      '@dramaticer/core':
+        specifier: workspace:*
+        version: link:../core
+      '@dramaticer/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
   packages/core:
     dependencies:
       '@earendil-works/pi-ai':
@@ -75,6 +84,9 @@ importers:
 
   packages/server:
     dependencies:
+      '@dramaticer/canon':
+        specifier: workspace:*
+        version: link:../canon
       '@dramaticer/core':
         specifier: workspace:*
         version: link:../core

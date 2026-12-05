@@ -10,6 +10,7 @@ import type {
 } from "../background/types.js";
 import type { HistoryBlockPolicy } from "../blocks/history.js";
 import type { ContextSlotProviders } from "../context/assembler.js";
+import type { DomainBackgroundJobContext } from "../domain/background.js";
 import {
 	type CompiledPromptMessage,
 	type TransportRewriter,
@@ -26,8 +27,11 @@ import {
 	type FloorRendererWritePolicy,
 	type HostExtensions,
 	type StoryAfterTurnHook,
+	type StoryBackgroundJobRegistration,
+	type StoryDirectionContributor,
 	type StorySlotProvider,
 	type StoryTransportRewriterContribution,
+	type StoryTurnCommitHook,
 	type WorldSchemaAndGuard,
 	emptyHostExtensions,
 } from "../domain/host-extensions.js";
@@ -35,6 +39,11 @@ import type { LlmMessage } from "../domain/llm.js";
 import type { LlmClient } from "../domain/llm.js";
 import { SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
+import type {
+	DeepToolDefinition,
+	StoryToolExecutor,
+	ToolPhase,
+} from "../domain/tools.js";
 import type { WorldModelKind } from "../domain/world-model.js";
 import { IMAGE_ORGANIZER_JOB_KIND } from "../images/organizer.js";
 import { VISUAL_PROFILE_JOB_KIND } from "../images/profiles.js";
@@ -79,7 +88,6 @@ import {
 import { collectSlotProviders } from "./builtin-plugins.js";
 import {
 	BLUEPRINT_SLOT_PLUGIN,
-	CANON_WINDOW_SLOT_PLUGIN,
 	CHARACTER_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
 	LORE_CONSTANT_SLOT_PLUGIN,
@@ -132,6 +140,11 @@ export interface StoryAssembledScope {
 	readonly kernel: PluginKernel;
 	readonly providers: ContextSlotProviders;
 	readonly backgroundRegistry: BackgroundJobRegistry;
+	readonly toolsByPhase: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
+	readonly directionContributors: readonly StoryDirectionContributor<StoryStore>[];
+	readonly turnCommitHooks: readonly StoryTurnCommitHook<StoryStore>[];
 	readonly transportRewriter: TransportRewriter | null;
 	readonly worldGuards: readonly WorldSchemaAndGuard[];
 	readonly afterTurnHooks: readonly StoryAfterTurnHook[];
@@ -144,7 +157,6 @@ export interface StoryAssembledScope {
 const ALWAYS_ON_SLOTS: ReadonlySet<string> = new Set([
 	PERSONA_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
-	CANON_WINDOW_SLOT_PLUGIN,
 ]);
 
 const ALWAYS_ON_READ_TOOLS: ReadonlySet<string> = new Set([
@@ -438,18 +450,6 @@ export class StoryPluginAssembler {
 				}
 			}
 
-			const jobPlugins: readonly BackgroundJobPlugin[] =
-				createBackgroundJobPlugins({
-					embedder: options.embedder ?? null,
-					plannerClient: options.plannerClient ?? null,
-					illustrate: options.illustrate ?? null,
-				});
-			for (const jobPlugin of jobPlugins) {
-				if (isBackgroundJobActive(jobPlugin.kind, activePluginIds)) {
-					kernel.installSync(jobPlugin);
-				}
-			}
-
 			const codexActive =
 				activePluginIds.has("native.world-codex") &&
 				!activePluginIds.has("compat.st-worldbook");
@@ -479,7 +479,6 @@ export class StoryPluginAssembler {
 					store,
 					skipPresentWhenCodexActive: codexActive,
 				},
-				[CANON_WINDOW_SLOT_PLUGIN]: { store },
 				[SUMMARY_SLOT_PLUGIN]: { store },
 				[MEMORY_SLOT_PLUGIN]: {
 					store,
@@ -588,6 +587,13 @@ export class StoryPluginAssembler {
 			const rewriterContributions: StoryTransportRewriterContribution[] = [];
 			const worldGuards: WorldSchemaAndGuard[] = [];
 			const afterTurnHooks: StoryAfterTurnHook[] = [];
+			const directionContributors: StoryDirectionContributor<StoryStore>[] = [];
+			const turnCommitHooks: StoryTurnCommitHook<StoryStore>[] = [];
+			const registeredPluginJobs: {
+				readonly pluginId: string;
+				readonly kind: string;
+				readonly entry: StoryBackgroundJobRegistration<StoryStore>;
+			}[] = [];
 			for (const factory of extensions.storyPlugins ?? []) {
 				if (!activePluginIds.has(factory.pluginId)) continue;
 				const pluginOptions =
@@ -595,6 +601,12 @@ export class StoryPluginAssembler {
 				const slotRegistrations: {
 					readonly slot: ContextSlotName;
 					readonly provider: StorySlotProvider;
+					readonly priority: number;
+				}[] = [];
+				const toolRegistrations: {
+					readonly spec: DeepToolDefinition;
+					readonly executor: StoryToolExecutor;
+					readonly phases: readonly ToolPhase[];
 				}[] = [];
 				await factory.apply({
 					storyId,
@@ -603,8 +615,32 @@ export class StoryPluginAssembler {
 					characterPrompt: options.characterPrompt,
 					persona: options.persona ?? null,
 					pluginOptions,
-					registerSlot(slot, provider) {
-						slotRegistrations.push({ slot, provider });
+					registerSlot(slot, provider, regOpts) {
+						slotRegistrations.push({
+							slot,
+							provider,
+							priority: regOpts?.priority ?? 0,
+						});
+					},
+					registerTool(spec, executor, phases) {
+						toolRegistrations.push({
+							spec,
+							executor,
+							phases: phases ?? ["fast", "deep"],
+						});
+					},
+					registerBackgroundJob(kind, entry) {
+						registeredPluginJobs.push({
+							pluginId: factory.pluginId,
+							kind,
+							entry,
+						});
+					},
+					registerDirectionContributor(contributor) {
+						directionContributors.push(contributor);
+					},
+					registerTurnCommitHook(hook) {
+						turnCommitHooks.push(hook);
 					},
 					registerTransportRewriter(contribution) {
 						rewriterContributions.push(contribution);
@@ -619,14 +655,18 @@ export class StoryPluginAssembler {
 						pluginDisposers.push(cleanup);
 					},
 				});
-				for (const { slot, provider } of slotRegistrations) {
+				for (const { slot, provider, priority } of slotRegistrations) {
 					const status = await kernel.load({
 						name: `${factory.pluginId}:slot:${slot}`,
 						apply(kCtx) {
-							kCtx.slot(slot, {
-								...provider,
-								plugin: provider.plugin ?? factory.pluginId,
-							});
+							kCtx.slot(
+								slot,
+								{
+									...provider,
+									plugin: provider.plugin ?? factory.pluginId,
+								},
+								{ priority },
+							);
 						},
 					});
 					if (status.state !== "active") {
@@ -634,6 +674,63 @@ export class StoryPluginAssembler {
 							`故事扩展插件 ${factory.pluginId} 槽位 ${slot} 装配失败：${status.reason ?? "未激活"}`,
 						);
 					}
+				}
+				for (const { spec, executor, phases } of toolRegistrations) {
+					const status = await kernel.load({
+						name: `${factory.pluginId}:tool:${spec.name}`,
+						apply(kCtx) {
+							kCtx.tool(
+								{
+									...spec,
+									execute: (args, context) => {
+										if (context === undefined) {
+											throw new Error(`工具 ${spec.name} 缺少执行上下文`);
+										}
+										return executor(args, context);
+									},
+								},
+								phases,
+							);
+						},
+					});
+					if (status.state !== "active") {
+						throw new Error(
+							`故事扩展插件 ${factory.pluginId} 工具 ${spec.name} 装配失败：${status.reason ?? "未激活"}`,
+						);
+					}
+				}
+			}
+
+			const jobPlugins: readonly BackgroundJobPlugin[] =
+				createBackgroundJobPlugins({
+					embedder: options.embedder ?? null,
+					plannerClient: options.plannerClient ?? null,
+					illustrate: options.illustrate ?? null,
+					turnCommitHooks,
+				});
+			for (const jobPlugin of jobPlugins) {
+				if (isBackgroundJobActive(jobPlugin.kind, activePluginIds)) {
+					kernel.installSync(jobPlugin);
+				}
+			}
+			for (const { pluginId, kind, entry } of registeredPluginJobs) {
+				const status = await kernel.load({
+					name: `${pluginId}:job:${kind}`,
+					apply(kCtx) {
+						kCtx.backgroundJob(kind, {
+							handler: async (ctx) => entry.handler(ctx),
+							enqueue: entry.enqueue,
+							tier: entry.tier,
+							budgetCategory: entry.budgetCategory,
+							priority: entry.priority,
+							needsRun: entry.needsRun,
+						});
+					},
+				});
+				if (status.state !== "active") {
+					throw new Error(
+						`故事扩展插件 ${pluginId} 后台任务 ${kind} 装配失败：${status.reason ?? "未激活"}`,
+					);
 				}
 			}
 
@@ -676,6 +773,12 @@ export class StoryPluginAssembler {
 			for (const job of kernel.backgroundJobs()) {
 				backgroundRegistry.set(job.kind, job.type);
 			}
+			const toolsByPhase: Readonly<
+				Record<ToolPhase, readonly DeepToolDefinition[]>
+			> = {
+				fast: kernel.tools("fast"),
+				deep: kernel.tools("deep"),
+			};
 
 			const providers = collectSlotProviders(kernel);
 			const transportRewriter =
@@ -691,6 +794,9 @@ export class StoryPluginAssembler {
 				kernel,
 				providers,
 				backgroundRegistry,
+				toolsByPhase,
+				directionContributors,
+				turnCommitHooks,
 				transportRewriter,
 				worldGuards,
 				afterTurnHooks,

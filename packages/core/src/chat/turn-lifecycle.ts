@@ -3,6 +3,7 @@ import type { ContextTrace } from "../context/assembler.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
 import type { TurnHookTraceEntry } from "../domain/extensions.js";
+import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
 import {
 	ILLUSTRATE_TOOL,
 	type IllustrateTurnOptions,
@@ -26,7 +27,6 @@ import {
 	RULE_CHECK_TOOL,
 	RULE_CHECK_TOOL_NAME,
 } from "../tools/index.js";
-import type { DeepToolDefinition } from "../tools/registry.js";
 import type { TurnTrace, TurnTraceRun } from "../trace.js";
 import { TurnDraftController, type TurnDraftSnapshot } from "./draft.js";
 import type { ModelTurnResult, TurnAbortedError } from "./executor.js";
@@ -177,6 +177,9 @@ export function resolveTurnTools(input: {
 	readonly illustrate?: IllustrateTurnOptions | null;
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
 	readonly activePluginIds?: ReadonlySet<string> | null;
+	readonly pluginTools?: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
 }): ResolvedTurnToolSet {
 	const enabledPluginIds =
 		input.activePluginIds ??
@@ -202,7 +205,7 @@ export function resolveTurnTools(input: {
 		featureValues?.rules === true
 			? input.store.listStoryRules(input.storyId).length
 			: 0;
-	const readTools = exposeReadTools
+	const builtinReadTools = exposeReadTools
 		? (input.resolved.mode === "deep"
 				? selectDeepTurnTools(input.resolved.deep)
 				: FAST_TURN_TOOLS.tools
@@ -212,6 +215,21 @@ export function resolveTurnTools(input: {
 					(tool.name !== RULE_CHECK_TOOL_NAME || declaredRuleCount > 0),
 			)
 		: [];
+	const modeKey: ToolPhase = input.resolved.mode === "deep" ? "deep" : "fast";
+	const extraPluginTools = exposeReadTools
+		? (input.pluginTools?.[modeKey] ?? []).filter(
+				(tool) => tool.permission === "read",
+			)
+		: [];
+	const seenToolNames = new Set(builtinReadTools.map((tool) => tool.name));
+	const readTools = [
+		...builtinReadTools,
+		...extraPluginTools.filter((tool) => {
+			if (seenToolNames.has(tool.name)) return false;
+			seenToolNames.add(tool.name);
+			return true;
+		}),
+	];
 	const tools =
 		readTools.length === 0 && illustrateTool === null
 			? undefined

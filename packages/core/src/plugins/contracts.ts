@@ -61,7 +61,11 @@ export type EventListener = {
 
 export interface PluginContext {
 	readonly name: string;
-	slot(name: ContextSlotName, provider: ContextSlotProvider): void;
+	slot(
+		name: ContextSlotName,
+		provider: ContextSlotProvider,
+		options?: { readonly priority?: number },
+	): void;
 	blockType(definition: BlockTypeDefinition): void;
 	provide<T>(name: CoreBusServiceName, value: T): void;
 	service<T>(name: CoreBusServiceName): T | undefined;
@@ -91,10 +95,11 @@ export interface SlotRunResult {
 	readonly content: ContextSlotContent | null;
 }
 
-/** 槽位注册项：插件名与它注册的提供者。 */
+/** 槽位注册项：插件名、提供者与可选优先级。 */
 export interface SlotProviderEntry {
 	readonly plugin: string;
 	readonly provider: ContextSlotProvider;
+	readonly priority?: number;
 }
 
 /** 插件内核的对外接口，运行环境与测试按这个接口取用。 */
@@ -109,6 +114,8 @@ export interface PluginKernel {
 	slotProvider(name: ContextSlotName): ContextSlotProvider | null;
 	/** 槽位当前注册的第一项，带插件名；没有注册时返回 null。 */
 	slotProviderEntry(name: ContextSlotName): SlotProviderEntry | null;
+	/** 槽位已注册的全部提供者项（按优先级降序、注册顺序稳定）。 */
+	slotProviderEntries(name: ContextSlotName): readonly SlotProviderEntry[];
 	blockType(name: string): BlockTypeDefinition | null;
 	/** 已注册的块类型名，按注册顺序。 */
 	blockTypes(): readonly string[];

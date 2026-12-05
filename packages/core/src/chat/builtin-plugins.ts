@@ -15,7 +15,6 @@ import type { StoryStore } from "../store/story-store.js";
 import { TOOL_PLUGINS } from "../tools/tool-plugins.js";
 import {
 	BLUEPRINT_SLOT_PLUGIN,
-	CANON_WINDOW_SLOT_PLUGIN,
 	CHARACTER_SLOT_PLUGIN,
 	HISTORY_SLOT_PLUGIN,
 	LORE_CONSTANT_SLOT_PLUGIN,
@@ -56,17 +55,42 @@ export interface ChatSlotSet {
 	readonly providers: ContextSlotProviders;
 }
 
-/** 从内核读出当前每个槽位的第一个提供者；没有注册的槽位不出现在结果里。 */
+/**
+ * 从内核读出当前每个槽位的提供者；同一槽位若有多个按优先级注册的提供者，
+ * 按优先级降序依次尝试，返回第一个非 null 结果（扩展插件可覆盖或回落到核心实现）。
+ */
 export function collectSlotProviders(
 	kernel: PluginKernel,
 ): ContextSlotProviders {
 	const providers: Partial<Record<ContextSlotName, ContextSlotProvider>> = {};
 	for (const name of CONTEXT_SLOT_NAMES) {
-		const entry = kernel.slotProviderEntry(name);
-		if (entry === null) continue;
+		const entries = kernel.slotProviderEntries(name);
+		if (entries.length === 0) continue;
+		const first = entries[0];
+		if (entries.length === 1 && first !== undefined) {
+			providers[name] = {
+				...first.provider,
+				plugin: first.provider.plugin ?? first.plugin,
+			};
+			continue;
+		}
+		const packKeys = entries
+			.map((entry) => entry.provider.packKey)
+			.filter(
+				(key): key is string => typeof key === "string" && key.length > 0,
+			);
 		providers[name] = {
-			...entry.provider,
-			plugin: entry.provider.plugin ?? entry.plugin,
+			...(packKeys.length > 0 ? { packKey: packKeys.join("+") } : {}),
+			...(first !== undefined
+				? { plugin: first.provider.plugin ?? first.plugin }
+				: {}),
+			async provide(request) {
+				for (const entry of entries) {
+					const content = await entry.provider.provide(request);
+					if (content !== null) return content;
+				}
+				return null;
+			},
 		};
 	}
 	return providers;
@@ -157,7 +181,6 @@ export async function createStandardChatSlots(
 		[SITUATION_SLOT_PLUGIN]: { store: options.store },
 		[WORLD_INDEX_SLOT_PLUGIN]: { store: options.store },
 		[PAGES_SLOT_PLUGIN]: { store: options.store },
-		[CANON_WINDOW_SLOT_PLUGIN]: { store: options.store },
 		[SUMMARY_SLOT_PLUGIN]: { store: options.store },
 		[MEMORY_SLOT_PLUGIN]: {
 			store: options.store,

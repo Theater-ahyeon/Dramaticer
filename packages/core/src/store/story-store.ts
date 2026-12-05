@@ -9,7 +9,11 @@ import {
 import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
-import type { UnitOfWork, UnitOfWorkPorts } from "../domain/ports.js";
+import type {
+	SqliteExtensionPort,
+	UnitOfWork,
+	UnitOfWorkPorts,
+} from "../domain/ports.js";
 import {
 	type ChunkStrategy,
 	DEFAULT_CHUNK_STRATEGY,
@@ -34,7 +38,6 @@ import { SqliteNodesPort } from "./ports/nodes-port.js";
 import { SqlitePlayerEditsPort } from "./ports/player-edits-port.js";
 import { AssistantRepo } from "./repos/assistant.js";
 import { BackgroundRepo } from "./repos/background.js";
-import { CanonRepo } from "./repos/canon.js";
 import { DirectorLinesRepo } from "./repos/director-lines.js";
 import { DirectorPlanRepo } from "./repos/director-plan.js";
 import { EntitiesRepo } from "./repos/entities.js";
@@ -72,6 +75,7 @@ import {
 	SqliteUnitOfWork,
 	type UnitOfWorkPortsSource,
 	buildStoreRepoDeps,
+	createSqliteExtensionPort,
 	createUnitOfWorkPorts,
 } from "./uow.js";
 
@@ -103,21 +107,6 @@ export type {
 	ListBlueprintSuggestionsOptions,
 	SaveBlueprintSuggestionsInput,
 } from "./repos/outline.js";
-export type {
-	CanonChapterExtractionDefaults,
-	CanonChapterExtractionPatch,
-	CanonChapterSplitResult,
-	CanonChapterUpdate,
-	CanonChunkResultsInput,
-	CanonCompiledEntityInput,
-	CanonEntityInput,
-	CanonEventTimelinePatch,
-	CanonStorySettingsUpdate,
-	CreateCanonBookInput,
-	AppendCanonEventEditInput,
-	SaveCanonCursorInput,
-	SaveStoryCanonBindingInput,
-} from "./repos/canon.js";
 
 export interface StoryStore extends StoryStoreMethods {}
 
@@ -130,6 +119,9 @@ export class StoryStore {
 	);
 	#uow!: UnitOfWork;
 	#db: Database.Database;
+	readonly #extensionDb: SqliteExtensionPort = createSqliteExtensionPort(
+		() => this.#db,
+	);
 	readonly #dbPath: string;
 	readonly #embeddingDimensions: number;
 	readonly #chunkStrategy: ChunkStrategy;
@@ -144,6 +136,10 @@ export class StoryStore {
 
 	get ports(): UnitOfWorkPorts {
 		return this.#ports;
+	}
+
+	get extensionDb(): SqliteExtensionPort {
+		return this.#extensionDb;
 	}
 
 	private constructor(
@@ -180,7 +176,6 @@ export class StoryStore {
 		const args = [db, repoDeps] as const;
 		this.#repos = {
 			stories: new StoriesRepo(...args),
-			canon: new CanonRepo(...args),
 			entities: new EntitiesRepo(...args),
 			nodesPort,
 			nodes: new NodesRepo(...args),
@@ -205,6 +200,7 @@ export class StoryStore {
 		};
 		this.#portTargets = {
 			...this.#repos,
+			sqlite: this.#extensionDb,
 			nodes: nodesPort,
 			ledgerDiffs: ledgerDiffsPort,
 			playerEdits: playerEditsPort,
@@ -389,6 +385,7 @@ export class StoryStore {
 			readonly titleOverride?: string;
 			readonly nodeIdMap: ReadonlyMap<string, string>;
 			readonly entityIdMap: ReadonlyMap<string, string>;
+			readonly onImported?: (ports: UnitOfWorkPorts, storyId: string) => void;
 		},
 	): {
 		readonly storyId: string;
@@ -397,12 +394,14 @@ export class StoryStore {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
 	} {
-		return this.uow.run(() =>
-			writeStoryPackDbSnapshot(this.#db, snapshot, {
+		return this.uow.run((ports) => {
+			const outcome = writeStoryPackDbSnapshot(this.#db, snapshot, {
 				...options,
 				onNodeInserted: (node) => this.#repos.nodes.indexNodeChunks(node),
-			}),
-		);
+			});
+			options.onImported?.(ports, outcome.storyId);
+			return outcome;
+		});
 	}
 
 	/**

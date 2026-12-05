@@ -1,7 +1,6 @@
-import {
-	type DirectorBit,
-	parseDirectorBitJudgmentResponse,
-} from "../domain/director-plan.js";
+import type { DirectorBit } from "../domain/director-plan.js";
+import { parseDirectorBitJudgmentResponse } from "../domain/director-plan.js";
+import type { SceneObservationSchemaField } from "../domain/host-extensions.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
 import { quoteMatches } from "../domain/quote.js";
 import {
@@ -77,7 +76,6 @@ const RESPONSE_KEYS = [
 	"options",
 	"events",
 	"will",
-	"canonCompleted",
 ] as const;
 
 /** 局面更新顺带产出的行动选项条数范围。 */
@@ -110,6 +108,8 @@ export interface SceneLogParseInput {
 	readonly parts?: SituationParts;
 	/** 用户意志的引文只能来自这些玩家楼层。 */
 	readonly players?: readonly TimelineNode[];
+	/** 扩展钩子追加的可选响应字段 schema。 */
+	readonly extraFields?: readonly SceneObservationSchemaField[];
 }
 
 export interface ParsedSceneLog {
@@ -125,8 +125,8 @@ export interface ParsedSceneLog {
 	readonly options: readonly string[];
 	readonly events: readonly ExtractedEvent[];
 	readonly will: readonly CapturedUserWill[];
-	/** 本楼是否演完了当前原著事件；故事没有绑定原著时为 null。 */
-	readonly canonCompleted: boolean | null;
+	/** 扩展钩子追加字段的已校验解析结果。 */
+	readonly extraFields: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -141,7 +141,11 @@ export function parseSceneLogResponse(
 		parseJsonOutputObject(text, "场记记录"),
 		"场记记录",
 	);
-	rejectUnknownKeys(record, RESPONSE_KEYS, "场记记录");
+	const allowedKeys = [
+		...RESPONSE_KEYS,
+		...(input.extraFields ?? []).map((field) => field.key),
+	];
+	rejectUnknownKeys(record, allowedKeys, "场记记录");
 	const beat = requireNonEmptyString(record.beat, "场记记录.beat");
 	if (!Array.isArray(record.states)) {
 		throw new Error("场记记录.states 必须是数组");
@@ -211,9 +215,13 @@ export function parseSceneLogResponse(
 					input.conditions.map((condition) => condition.id),
 				);
 	const parts = input.parts ?? NO_SITUATION_PARTS;
-	const canonCompleted = record.canonCompleted;
-	if (canonCompleted !== undefined && typeof canonCompleted !== "boolean") {
-		throw new Error("场记记录.canonCompleted 必须是布尔值");
+	const extraFields: Record<string, unknown> = {};
+	for (const field of input.extraFields ?? []) {
+		const rawValue = record[field.key];
+		field.validate?.(rawValue);
+		if (rawValue !== undefined) {
+			extraFields[field.key] = rawValue;
+		}
 	}
 	return {
 		beat,
@@ -228,7 +236,7 @@ export function parseSceneLogResponse(
 		options: parts.options ? readOptions(record.options, repairs) : [],
 		events: parts.events ? readEvents(record.events, repairs) : [],
 		will: parts.will ? readWill(record.will, input.players ?? [], repairs) : [],
-		canonCompleted: canonCompleted ?? null,
+		extraFields,
 	};
 }
 

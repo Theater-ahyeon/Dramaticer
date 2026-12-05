@@ -1,6 +1,3 @@
-import { resolveCanonCursor } from "../canon/cursor.js";
-import { listEffectiveCanonTimeline } from "../canon/edits.js";
-import type { CanonWindowMode } from "../canon/types.js";
 import {
 	type BlueprintHiddenCounts,
 	type BlueprintSpoilerMode,
@@ -12,6 +9,7 @@ import type {
 	BlueprintSource,
 	BlueprintVolume,
 } from "../domain/blueprint.js";
+import type { StoryDirectionContributor } from "../domain/host-extensions.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import { isJsonObject } from "../json.js";
 import { readSceneGoal } from "../ledger/scene-goal.js";
@@ -76,32 +74,13 @@ export interface DirectionOpenItem {
 	readonly introducedDepth: number;
 }
 
-/** 推进菜单里的一个方向：从走向页的两栏里取，越老越靠前。 */
+/** 推进菜单里的一个方向：从走向页的两栏或扩展贡献里取，越老越靠前。 */
 export interface PushDirection {
 	/** 对应走向页那一行的 id。 */
 	readonly id: string;
 	readonly text: string;
 	readonly detail: string | null;
-	readonly from: "want" | "open" | "canon";
-}
-
-/** 剧情走向页上的原著位置；没有绑定原著时为 null。 */
-export interface CanonDirectionView {
-	readonly bookId: string;
-	readonly bookTitle: string;
-	readonly eventId: number;
-	readonly eventOrdinal: number;
-	readonly chapterOrdinal: number;
-	readonly title: string;
-	readonly summary: string;
-	readonly upcoming: readonly {
-		readonly id: number;
-		readonly title: string;
-		readonly summary: string;
-	}[];
-	readonly pendingAdvance: number;
-	readonly windowMode: CanonWindowMode;
-	readonly allowFullBookSpoilers: boolean;
+	readonly from: string;
 }
 
 /** 剧情走向一页：两栏与剧透设置。 */
@@ -117,8 +96,8 @@ export interface DirectionView {
 	readonly maxOpenPromises: number;
 	/** 故事已经有楼层，可以新增方向。 */
 	readonly canAdd: boolean;
-	/** 原著故事当前演到的事件与接下来几件。 */
-	readonly canon: CanonDirectionView | null;
+	/** 扩展插件注入的只读视图投影（例如原著位置）。 */
+	readonly extensions?: Readonly<Record<string, unknown>>;
 }
 
 /** 编辑命令返回的结果：写入后重新读出的整页内容。 */
@@ -296,6 +275,7 @@ export function readDirectionView(
 	store: StoryStore,
 	storyId: string,
 	nodeId?: string | null,
+	contributors?: readonly StoryDirectionContributor<StoryStore>[],
 ): DirectionView {
 	const story = store.getStory(storyId);
 	if (story === null) throw new Error(`故事不存在：${storyId}`);
@@ -463,64 +443,64 @@ export function readDirectionView(
 			: left.introducedDepth - right.introducedDepth,
 	);
 
-	const resolvedCanon =
-		head === null ? null : resolveCanonCursor(store, storyId, head);
-	const book =
-		resolvedCanon === null
-			? null
-			: store.getCanonBook(resolvedCanon.binding.bookId);
-	const canonTimeline =
-		resolvedCanon === null
-			? []
-			: listEffectiveCanonTimeline(store, storyId, head);
-	const canonCurrent =
-		resolvedCanon === null ? undefined : canonTimeline[resolvedCanon.index];
-	const canon: CanonDirectionView | null =
-		resolvedCanon === null || canonCurrent === undefined
-			? null
-			: {
-					bookId: resolvedCanon.binding.bookId,
-					bookTitle: book?.title ?? "",
-					eventId: canonCurrent.event.id,
-					eventOrdinal: resolvedCanon.eventOrdinal,
-					chapterOrdinal: resolvedCanon.chapterOrdinal,
-					title: canonCurrent.event.title,
-					summary: canonCurrent.event.summary,
-					upcoming: canonTimeline
-						.slice(resolvedCanon.index + 1, resolvedCanon.index + 4)
-						.map((entry) => ({
-							id: entry.event.id,
-							title: entry.event.title,
-							summary: entry.event.summary,
-						})),
-					pendingAdvance: resolvedCanon.binding.pendingAdvance,
-					windowMode: resolvedCanon.binding.windowMode,
-					allowFullBookSpoilers: resolvedCanon.binding.allowFullBookSpoilers,
-				};
-	const canonPicks: PushDirection[] =
-		resolvedCanon === null
-			? []
-			: canonTimeline
-					.slice(resolvedCanon.index, resolvedCanon.index + MAX_PUSH_DIRECTIONS)
-					.map((entry) => ({
-						id: `canon:${entry.event.id}`,
-						text: entry.event.title,
-						detail: entry.event.summary,
-						from: "canon" as const,
-					}));
+	const contributorEarlyPicks: PushDirection[] = [];
+	const contributorLatePicks: PushDirection[] = [];
+	const extensionViews: Record<string, unknown> = {};
+	const allPicks: {
+		readonly item: PushDirection;
+		readonly priority: number;
+	}[] = [];
+	for (const contributor of contributors ?? []) {
+		const contribution = contributor.contribute({
+			store,
+			storyId,
+			headNodeId: head,
+		});
+		if (contribution === null) continue;
+		for (const pick of contribution.picks ?? []) {
+			allPicks.push({
+				priority: pick.priority ?? 100,
+				item: {
+					id: pick.id,
+					text: pick.text,
+					detail: pick.detail,
+					from: pick.from,
+				},
+			});
+		}
+		if (contribution.extensions !== undefined) {
+			Object.assign(extensionViews, contribution.extensions);
+		}
+	}
+	allPicks.sort((left, right) => left.priority - right.priority);
+	for (const entry of allPicks) {
+		if (entry.priority < 100) contributorEarlyPicks.push(entry.item);
+		else contributorLatePicks.push(entry.item);
+	}
+	const pushDirections: PushDirection[] = [];
+	const seenPickTexts = new Set<string>();
+	for (const candidate of [
+		...contributorEarlyPicks,
+		...pushDirectionsFromView(wants, opens),
+		...contributorLatePicks,
+	]) {
+		if (pushDirections.length >= MAX_PUSH_DIRECTIONS) break;
+		if (seenPickTexts.has(candidate.text)) continue;
+		seenPickTexts.add(candidate.text);
+		pushDirections.push(candidate);
+	}
 	return {
 		storyId,
 		nodeId: head,
 		spoilers: settings.blueprintSpoilers,
 		wants,
 		opens,
-		pushDirections: [
-			...canonPicks,
-			...pushDirectionsFromView(wants, opens),
-		].slice(0, MAX_PUSH_DIRECTIONS),
+		pushDirections,
 		hidden: visible.hidden,
 		maxOpenPromises: readStoryPromiseLimit(store, storyId),
 		canAdd: head !== null,
-		canon,
+		...(Object.keys(extensionViews).length > 0
+			? { extensions: extensionViews }
+			: {}),
 	};
 }

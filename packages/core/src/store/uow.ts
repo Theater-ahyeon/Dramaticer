@@ -17,6 +17,7 @@ import {
 	type PlayerEditsPort,
 	type PreferencesUowPort,
 	type ScenesUowPort,
+	type SqliteExtensionPort,
 	type StoriesUowPort,
 	type TurnsUowPort,
 	type UnitOfWork,
@@ -107,7 +108,29 @@ export function buildStoreRepoDeps(input: {
 	});
 }
 
+export function createSqliteExtensionPort(
+	getDb: () => Database.Database,
+): SqliteExtensionPort {
+	return {
+		prepare(sql: string) {
+			const stmt = getDb().prepare(sql);
+			return {
+				run: (...params: unknown[]) => stmt.run(...params),
+				get: (...params: unknown[]) => stmt.get(...params),
+				all: (...params: unknown[]) => stmt.all(...params),
+			};
+		},
+		exec(sql: string) {
+			getDb().exec(sql);
+		},
+		transaction<T>(fn: () => T): () => T {
+			return getDb().transaction(fn);
+		},
+	};
+}
+
 export interface UnitOfWorkPortsSource {
+	readonly sqlite: SqliteExtensionPort;
 	readonly nodes: NodesPort;
 	readonly ledgerDiffs: LedgerDiffsPort;
 	readonly playerEdits: PlayerEditsPort;
@@ -335,7 +358,13 @@ export function createUnitOfWorkPorts(
 		deleteOpenThread: (storyId, id) =>
 			getInput().worldCodex.deleteOpenThread(storyId, id),
 	};
+	const sqlite: SqliteExtensionPort = {
+		prepare: (sql) => getInput().sqlite.prepare(sql),
+		exec: (sql) => getInput().sqlite.exec(sql),
+		transaction: (fn) => getInput().sqlite.transaction(fn),
+	};
 	return Object.freeze({
+		sqlite: Object.freeze(sqlite),
 		nodes: Object.freeze(nodes),
 		ledgerDiffs: Object.freeze(ledgerDiffs),
 		playerEdits: Object.freeze(playerEdits),

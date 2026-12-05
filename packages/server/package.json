@@ -19,6 +19,7 @@
 		"build": "tsc"
 	},
 	"dependencies": {
+		"@dramaticer/canon": "workspace:*",
 		"@dramaticer/core": "workspace:*",
 		"@dramaticer/protocol": "workspace:*",
 		"@dramaticer/st-compat": "workspace:*"

@@ -172,7 +172,7 @@ describe("Track B-Fast（0-LLM 预筛、floor_facts 与禁写每楼情绪弧）"
 			nodeId: "a3",
 			raw: "作为AI我提醒你：禁忌词X与银怀表夹层都在这里。",
 			sceneStarts: false,
-			hasCanon: false,
+			suppressZeroLlmSkip: false,
 			lastPlayerRaw: null,
 			parts: { options: false, events: false, will: false },
 		});
@@ -945,7 +945,7 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 			nodeId: "a1",
 			raw: "沈青发现茶凉了，林雪顺口提起暗门密道。",
 			sceneStarts: false,
-			hasCanon: false,
+			suppressZeroLlmSkip: false,
 			lastPlayerRaw: null,
 			parts: { options: false, events: false, will: false },
 		});
@@ -957,7 +957,7 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 			nodeId: "a1",
 			raw: "沈青推开书架，发现暗门密道。",
 			sceneStarts: false,
-			hasCanon: false,
+			suppressZeroLlmSkip: false,
 			lastPlayerRaw: null,
 			parts: { options: false, events: false, will: false },
 		});

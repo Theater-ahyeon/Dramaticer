@@ -264,8 +264,15 @@ export class LiteKernel extends KernelSurface implements PluginKernel {
 		const definition = entry.definition;
 		return {
 			name: definition.name,
-			slot: (name, provider) => {
-				cleanups.push(this.registry.addSlot(name, definition.name, provider));
+			slot: (name, provider, options) => {
+				cleanups.push(
+					this.registry.addSlot(
+						name,
+						definition.name,
+						provider,
+						options?.priority ?? 0,
+					),
+				);
 			},
 			blockType: (blockDefinition) => {
 				cleanups.push(

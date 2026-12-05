@@ -1,6 +1,5 @@
 import { parseBlocks } from "../blocks/parser.js";
 import { renderContextView } from "../blocks/view.js";
-import { renderCanonPlayerPersona } from "../canon/window.js";
 import type {
 	ContextItemSource,
 	ContextSlotContent,
@@ -60,7 +59,6 @@ export {
 	type PagesSlotProviderOptions,
 	type WorldIndexSlotProviderOptions,
 	createBlueprintSlotProvider,
-	createCanonWindowSlotProvider,
 	createCodexCharacterSlotProvider,
 	createCodexConstantSlotProvider,
 	createCodexDynamicSlotProvider,
@@ -477,7 +475,7 @@ export function createCharacterSlotProvider(
 /** persona 槽位使用故事设置里的玩家人设；来源只记录长度，不重复正文。 */
 export function createPersonaSlotProvider(
 	persona: string,
-	store?: StoryStore,
+	_store?: StoryStore,
 ): ContextSlotProvider {
 	if (typeof persona !== "string" || persona.trim().length === 0) {
 		throw new Error("persona 必须是非空字符串");
@@ -485,19 +483,7 @@ export function createPersonaSlotProvider(
 	const estimator = createTokenEstimator();
 	return {
 		packKey: `persona:${persona}`,
-		provide(request): ContextSlotContent {
-			// 扮演原著人物时，玩家角色资料随游标章节解锁；其余故事照原样注入。
-			const canon =
-				store === undefined
-					? null
-					: renderCanonPlayerPersona(store, request.storyId, request.nodeId);
-			if (canon !== null) {
-				return {
-					messages: [{ role: "system", content: canon.text }],
-					source: `persona:${canon.text.length} 字符`,
-					items: [contextItem("玩家人设", estimator(canon.text), canon.source)],
-				};
-			}
+		provide(): ContextSlotContent {
 			return {
 				messages: [{ role: "system", content: persona }],
 				source: `persona:${persona.length} 字符`,

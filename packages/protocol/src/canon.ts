@@ -1,57 +1,36 @@
 import type {
-	CanonBookRecord,
-	CanonChapterExtractionRecord,
-	CanonChapterKind,
-	CanonChapterRecord,
-	CanonChapterSummary,
 	CanonCompilationRecord,
 	CanonCompiledEntityRecord,
 	CanonCursorRecord,
-	CanonEntityRecord,
 	CanonEventEditSource,
 	CanonEventField,
 	CanonEventFieldValue,
-	CanonEventRecord,
 	CanonExtractionEstimate,
-	CanonExtractionRecord,
-	CanonFactRecord,
 	CanonIdentityKind,
 	CanonPackage,
 	CanonPlayerPage,
 	CanonStartingPage,
 	CanonStoryBindingRecord,
-	CanonVoiceKind,
-	CanonVoiceRecord,
 	CanonWindowMode,
 	CanonWorldIndex,
-} from "@dramaticer/core";
-import type { ImportStoryRequest, StoryView } from "./story.js";
-
-export type {
+} from "./canon-compile.js";
+import type {
 	CanonBookRecord,
 	CanonChapterExtractionRecord,
 	CanonChapterKind,
 	CanonChapterRecord,
-	CanonCompilationRecord,
-	CanonCompiledEntityRecord,
-	CanonCursorRecord,
+	CanonChapterSummary,
 	CanonEntityRecord,
-	CanonEventEditSource,
-	CanonEventField,
-	CanonEventFieldValue,
 	CanonEventRecord,
-	CanonExtractionEstimate,
 	CanonExtractionRecord,
 	CanonFactRecord,
-	CanonIdentityKind,
-	CanonPlayerPage,
-	CanonStartingPage,
-	CanonStoryBindingRecord,
 	CanonVoiceKind,
 	CanonVoiceRecord,
-	CanonWindowMode,
-	CanonWorldIndex,
-};
+} from "./canon-records.js";
+import type { ImportStoryRequest, StoryView } from "./story.js";
+
+export * from "./canon-records.js";
+export * from "./canon-compile.js";
 
 export interface CanonTimelineEntryView {
 	readonly id: number;

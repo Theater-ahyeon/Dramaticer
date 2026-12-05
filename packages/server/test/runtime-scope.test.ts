@@ -86,7 +86,7 @@ describe("Cordis 双作用域故事运行时、热重载与 API 契约", () => {
 		expect(initial.profileId).toBe("next-gen-native");
 		expect(initial.scopeRevision).toBe(0);
 		expect(initial.profiles).toHaveLength(4);
-		expect(initial.plugins).toHaveLength(12);
+		expect(initial.plugins).toHaveLength(13);
 		expect(initial.loreMigration.pendingCount).toBe(1);
 
 		// 开启与 native.world-codex 互斥的 compat.st-worldbook -> 409 中文原因 + 切换建议

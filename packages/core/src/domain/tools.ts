@@ -48,6 +48,21 @@ export function isBuiltinDeepTurnToolName(name: string): boolean {
 	return BUILTIN_DEEP_TURN_TOOL_NAME_SET.has(name);
 }
 
+/** 插件提供的工具执行上下文；运行期由工具执行器注入。 */
+export interface StoryToolContext {
+	readonly storyId: string;
+	readonly beforeNodeId: string;
+	readonly store: unknown;
+	readonly embedder?: unknown;
+	readonly reranker?: unknown;
+	readonly viewpoint?: string | null;
+}
+
+export type StoryToolExecutor = (
+	args: JsonObject,
+	context: StoryToolContext,
+) => unknown;
+
 /** 深回合可用的工具定义：在模型看到的定义之上声明权限与进度阶段。 */
 export interface DeepToolDefinition extends LlmToolDefinition {
 	readonly permission: ToolPermission;
@@ -57,7 +72,7 @@ export interface DeepToolDefinition extends LlmToolDefinition {
 	 * 插件提供的只读工具执行函数；返回 JSON 值或字符串。
 	 * 内置工具没有这个字段，按工具名走内置实现。
 	 */
-	readonly execute?: (args: JsonObject) => unknown;
+	readonly execute?: (args: JsonObject, context?: StoryToolContext) => unknown;
 	/**
 	 * 只用在 `disabledTools` 里：模型调用这个未启用的工具时，
 	 * 拒绝原因随工具错误一起写进 Trace 与工具结果。

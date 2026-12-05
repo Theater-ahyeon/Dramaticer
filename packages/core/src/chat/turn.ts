@@ -213,6 +213,7 @@ export async function generateAssistantTurn(
 		illustrate: options.illustrate,
 		featureOverrides: options.featureOverrides,
 		activePluginIds: options.activePluginIds,
+		pluginTools: options.pluginTools,
 	});
 	const { runId, onRunEvent, draft, notes, guidance } =
 		setupDeepTurnControllers({
@@ -518,6 +519,15 @@ export async function generateAssistantTurn(
 						reason: `规则守卫执行失败：${message}`,
 					});
 				}
+			}
+			for (const commitHook of options.turnCommitHooks ?? []) {
+				commitHook.onFloorCommit?.({
+					storyId: options.storyId,
+					userNodeId: userNode.id,
+					assistantNodeId: node.id,
+					raw: finalText,
+					ports,
+				});
 			}
 			const imageResult = writesLedger
 				? applyIllustrateCalls({

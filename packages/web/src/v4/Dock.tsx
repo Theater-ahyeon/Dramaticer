@@ -75,10 +75,11 @@ type ContextSource =
 	| { readonly kind: "slot"; readonly slot: string }
 	| { readonly kind: "segment"; readonly segmentId: string }
 	| {
-			readonly kind: "canon";
-			readonly bookId: string;
-			readonly eventId: number;
-			readonly chapterOrdinal: number;
+			readonly kind: "extension";
+			readonly pluginId: string;
+			readonly refType: string;
+			readonly refId: string;
+			readonly meta?: Readonly<Record<string, unknown>>;
 	  }
 	| {
 			readonly kind: "codex";
@@ -130,8 +131,14 @@ function contextHref(base: string, item: ContextItemView): string {
 			return `${base}/play?node=${encodeURIComponent(source.nodeId)}`;
 		case "card":
 			return `${base}/prefs?tab=adv`;
-		case "canon":
-			return `${base}/memory?tab=canon&event=${source.eventId}`;
+		case "extension":
+			if (
+				source.pluginId === "native.canon" &&
+				source.meta?.eventId !== undefined
+			) {
+				return `${base}/memory?tab=canon&event=${String(source.meta.eventId)}`;
+			}
+			return `${base}/${item.page}${item.tab === null ? "" : `?tab=${item.tab}`}`;
 		case "codex":
 			return `${base}/lore?codex=${encodeURIComponent(source.section)}&focus=${encodeURIComponent(source.id)}`;
 		default:

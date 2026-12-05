@@ -1,22 +1,22 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-	CANON_PACKAGE_FORMAT,
-	CANON_PACKAGE_VERSION,
-	type CanonPackage,
 	assembleContext,
 	compileChatTurn,
 	createDefaultContextTemplate,
 	createLoreSlotProvider,
 	readWritingEntries,
 } from "@dramaticer/core";
-import type {
-	CanonCompiledView,
-	ImportCanonPackageResult,
-	StartCanonStoryResult,
-	StoryCanonView,
-	StoryEntitiesView,
-	StoryView,
+import {
+	CANON_PACKAGE_FORMAT,
+	CANON_PACKAGE_VERSION,
+	type CanonCompiledView,
+	type CanonPackage,
+	type ImportCanonPackageResult,
+	type StartCanonStoryResult,
+	type StoryCanonView,
+	type StoryEntitiesView,
+	type StoryView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";

@@ -23,6 +23,8 @@ import { assertFloorRendererDefinition } from "./floor-renderers.js";
 interface RegisteredSlot {
 	readonly plugin: string;
 	readonly provider: ContextSlotProvider;
+	readonly priority: number;
+	readonly seq: number;
 }
 
 interface RegisteredBlockType {
@@ -39,6 +41,7 @@ interface RegisteredTool {
 /** 扩展点注册表；每次注册返回一个幂等的撤销函数。 */
 export class ExtensionRegistry {
 	private readonly slotsByName = new Map<ContextSlotName, RegisteredSlot[]>();
+	private slotSeq = 0;
 	private readonly blockTypesByName = new Map<string, RegisteredBlockType>();
 	private readonly backgroundJobsByKind = new Map<
 		string,
@@ -54,6 +57,7 @@ export class ExtensionRegistry {
 		name: string,
 		plugin: string,
 		provider: ContextSlotProvider,
+		priority = 0,
 	): () => void {
 		if (!isContextSlotName(name)) {
 			throw new Error(`未知的上下文槽位：${name}`);
@@ -61,9 +65,15 @@ export class ExtensionRegistry {
 		if (typeof provider.provide !== "function") {
 			throw new Error(`槽位 ${name} 的提供者必须有 provide 方法`);
 		}
-		const registered: RegisteredSlot = { plugin, provider };
+		const registered: RegisteredSlot = {
+			plugin,
+			provider,
+			priority,
+			seq: this.slotSeq++,
+		};
 		const list = this.slotsByName.get(name) ?? [];
 		list.push(registered);
+		list.sort((a, b) => b.priority - a.priority || a.seq - b.seq);
 		this.slotsByName.set(name, list);
 		return () => {
 			const current = this.slotsByName.get(name);

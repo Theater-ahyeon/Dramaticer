@@ -8,6 +8,7 @@ import type {
 } from "../domain/director-plan.js";
 import type { NewPlayerEdit, PlayerEdit } from "../domain/edits.js";
 import type { Entity, NewEntityInput } from "../domain/entity.js";
+import type { StoryReplayStagingBuffer } from "../domain/host-extensions.js";
 import type {
 	LedgerChangeCard,
 	LedgerSettlement,
@@ -31,10 +32,6 @@ import type { StoryStore } from "../store/story-store.js";
 import type { NewStateDiff, StateDiff, StateSnapshot } from "../timeline.js";
 import type { SceneLogStore } from "./scene-log-job.js";
 
-export type StagedCanonCursorInput = Parameters<
-	StoryStore["saveCanonCursor"]
->[0];
-
 export interface ReplayStagingMutations {
 	readonly entities: NewEntityInput[];
 	readonly playerEdits: NewPlayerEdit[];
@@ -49,7 +46,7 @@ export interface ReplayStagingMutations {
 	>;
 	readonly beatStates: Map<string, NewDirectorBeatStateInput>;
 	readonly changeCards: Map<string, NewLedgerChangeCardInput>;
-	readonly canonCursors: Map<string, StagedCanonCursorInput>;
+	readonly extensionData: Map<string, Map<string, unknown>>;
 }
 
 export function createStagingMutations(): ReplayStagingMutations {
@@ -64,7 +61,30 @@ export function createStagingMutations(): ReplayStagingMutations {
 		candidateActions: new Map(),
 		beatStates: new Map(),
 		changeCards: new Map(),
-		canonCursors: new Map(),
+		extensionData: new Map(),
+	};
+}
+
+export function createReplayStagingBuffer(
+	mutations: ReplayStagingMutations,
+): StoryReplayStagingBuffer {
+	return {
+		get<T>(namespace: string, key: string): T | undefined {
+			return mutations.extensionData.get(namespace)?.get(key) as T | undefined;
+		},
+		set(namespace: string, key: string, value: unknown): void {
+			let bucket = mutations.extensionData.get(namespace);
+			if (bucket === undefined) {
+				bucket = new Map();
+				mutations.extensionData.set(namespace, bucket);
+			}
+			bucket.set(key, value);
+		},
+		entries<T>(namespace: string): readonly (readonly [string, T])[] {
+			const bucket = mutations.extensionData.get(namespace);
+			if (bucket === undefined) return [];
+			return [...bucket.entries()] as (readonly [string, T])[];
+		},
 	};
 }
 
@@ -212,6 +232,7 @@ export function createReplayStagingStore(
 	};
 
 	const stagingPorts: UnitOfWorkPorts = {
+		sqlite: store.extensionDb,
 		nodes: store.ports.nodes,
 		ledgerDiffs: stagingLedgerDiffs,
 		playerEdits: stagingPlayerEdits,
@@ -410,48 +431,12 @@ export function createReplayStagingStore(
 			}
 		},
 		saveMemoryEventQuotes: stagingPorts.scenes.saveMemoryEventQuotes,
-		getStoryCanonBinding: (targetStoryId) =>
-			store.getStoryCanonBinding(targetStoryId),
-		listCanonEvents: (bookId) => store.listCanonEvents(bookId),
-		getCanonCursor: (targetStoryId, nodeId) => {
-			const staged = mutations.canonCursors.get(nodeId);
-			if (staged !== undefined && staged.storyId === targetStoryId) {
-				return {
-					storyId: staged.storyId,
-					nodeId: staged.nodeId,
-					eventId: staged.eventId,
-					eventOrdinal: staged.eventOrdinal,
-					chapterOrdinal: staged.chapterOrdinal,
-					fromHere: staged.fromHere === true,
-					createdAt: staged.createdAt ?? nowIso(),
-				};
-			}
-			return store.getCanonCursor(targetStoryId, nodeId);
-		},
-		saveCanonCursor: (input) => {
-			mutations.canonCursors.set(input.nodeId, input);
-			return {
-				storyId: input.storyId,
-				nodeId: input.nodeId,
-				eventId: input.eventId,
-				eventOrdinal: input.eventOrdinal,
-				chapterOrdinal: input.chapterOrdinal,
-				fromHere: input.fromHere === true,
-				createdAt: input.createdAt ?? nowIso(),
-			};
-		},
-		listCanonEventEdits: (targetStoryId, eventId) =>
-			store.listCanonEventEdits(targetStoryId, eventId),
-		getCanonBook: (bookId) => store.getCanonBook(bookId),
-		getCanonChapter: (bookId, chapterId) =>
-			store.getCanonChapter(bookId, chapterId),
-		listCanonVoices: (bookId, options) =>
-			store.listCanonVoices(bookId, options),
+		extensionDb: store.extensionDb,
 	};
 }
 
 export function flushReplayStagingMutations(
-	store: StoryStore,
+	_store: StoryStore,
 	ports: UnitOfWorkPorts,
 	storyId: string,
 	mutations: ReplayStagingMutations,
@@ -485,9 +470,6 @@ export function flushReplayStagingMutations(
 	}
 	for (const beatState of mutations.beatStates.values()) {
 		ports.directorPlan.saveDirectorBeatState(beatState);
-	}
-	for (const cursor of mutations.canonCursors.values()) {
-		store.saveCanonCursor(cursor);
 	}
 }
 

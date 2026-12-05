@@ -70,6 +70,11 @@ export class BackgroundScheduler {
 		this.#illustrate = options.illustrate ?? null;
 	}
 
+	/** 是否注入了自定义的后台任务注册表工厂。 */
+	hasCustomRegistry(): boolean {
+		return this.#createRegistry !== null;
+	}
+
 	/** 返回最近运行或默认参数构造的后台任务注册表，供只读状态/预算查询使用。 */
 	getRegistry(): BackgroundJobRegistry {
 		if (this.#lastRegistry !== null) return this.#lastRegistry;
