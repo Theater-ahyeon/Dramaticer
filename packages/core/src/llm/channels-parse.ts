@@ -1,8 +1,12 @@
 import { parse as parseYaml } from "yaml";
 import {
+	CACHE_RETENTION_VALUES,
+	type CacheRetention,
+	DEFAULT_CACHE_RETENTION,
 	LLM_MODEL_ROLE_NAMES,
 	LLM_TOOL_TRANSPORTS,
 	type LlmModelRole,
+	isCacheRetention,
 } from "../domain/llm.js";
 import {
 	interpolateEnvRefs as interpolate,
@@ -170,7 +174,17 @@ function parseChannel(
 			DEFAULT_TIMEOUT_MS,
 			1,
 		),
+		cacheRetention: parseCacheRetention(
+			value.cacheRetention,
+			`${label}.cacheRetention`,
+		),
 	};
+}
+
+function parseCacheRetention(value: unknown, label: string): CacheRetention {
+	if (value === undefined) return DEFAULT_CACHE_RETENTION;
+	if (isCacheRetention(value)) return value;
+	throw new Error(`${label} 只能是 ${CACHE_RETENTION_VALUES.join("、")}`);
 }
 
 function parseEmbedding(

@@ -22,14 +22,14 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `SceneAnchorBlock` 在 `historyBlocks` 按场第 1 楼前只追加插入，跨场切换前序楼层 0 字节破坏且 `breakpoints.ts` 正确处理不破缓存；原生 `hotSuffix <= 800t`；渠道 `cacheRetention`（`1h`/`5m`）贯通配置与 UI
-- [ ] `Track B-Fast`（0-LLM 预筛/短路 + 150–250t `floor_facts` 禁改内心好感）与 `Track B-Deep`（场末强模型 `scene_review` 含双轴情感、动机、伏笔图、版本化实体及实体合并派生缓存）上线，均摊调用 `<= 2N`（G8）
-- [ ] 中文 FTS5 二字词检索通过单测；`chunk_vectors.embedding_model_id` 漂移检测标 `stale`、支持重建并在检视器告警
-- [ ] 注入事件带相对时间坐标；零增量 `suspectedInfoLeak`/`suspectedOoc` 在楼层角落展示非阻塞操作提示；`MemoryWikiPanel`「重新整理」接通真实重算且锁句恒胜
-- [ ] `MemoryLedgerTabs.tsx` / `Dock.tsx` / `view.ts` 完成全中文化（一级界面英文 schema 键 = 0）；`core/src/world-model/` 已并入删除并同步 `OWNERSHIP` 与 `--write-baseline`（`G1=0`、`G2=0`）
-- [ ] `pnpm check` 与对应单测（G4/G8/中文检索/漂移/双速预算）全绿
+- [x] `SceneAnchorBlock` 在 `historyBlocks` 按场第 1 楼前只追加插入，跨场切换前序楼层 0 字节破坏且 `breakpoints.ts` 正确处理不破缓存；原生 `hotSuffix <= 800t`；渠道 `cacheRetention`（`1h`/`5m`）贯通配置与 UI
+- [x] `Track B-Fast`（0-LLM 预筛/短路 + 150–250t `floor_facts` 禁改内心好感）与 `Track B-Deep`（场末强模型 `scene_review` 含双轴情感、动机、伏笔图、版本化实体及实体合并派生缓存）上线，均摊调用 `<= 2N`（G8）
+- [x] 中文 FTS5 二字词检索通过单测；`chunk_vectors.embedding_model_id` 漂移检测标 `stale`、支持重建并在检视器告警
+- [x] 注入事件带相对时间坐标；零增量 `suspectedInfoLeak`/`suspectedOoc` 在楼层角落展示非阻塞操作提示；`MemoryWikiPanel`「重新整理」接通真实重算且锁句恒胜
+- [x] `MemoryLedgerTabs.tsx` / `Dock.tsx` / `view.ts` 完成全中文化（一级界面英文 schema 键 = 0）；`core/src/world-model/` 已并入删除并同步 `OWNERSHIP` 与 `--write-baseline`（`G1=0`、`G2=0`）
+- [x] `pnpm check` 与对应单测（G4/G8/中文检索/漂移/双速预算）全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -39,3 +39,6 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§2.3、§2.4、§3(G4/G7/G8)、§4(`P1-b` `03`)
 
 ## Comments
+
+- 2026-12-05（worker_t03）：完成 03 工单 6 个垂直切片（三层单调缓存 `SceneAnchorBlock`/`hotSuffix <= 800t`/`cacheRetention`、双速 `native.memory-scene` + G8 `<= 2N`、`v91` 中文二字 bigram 检索/向量模型漂移守卫/设置、相对时间/禁第四面墙/角标轻提示/百科真重算与同主题锁恒胜/L1 台账全中文化/`lookupCodexEntries` secret 叠加、并入删除 `core/src/world-model/` 并同步基线，以及单测/路由测试/E2E 全量验证），待 Verification Wave 复核验收（未执行 git commit）。
+- 完成：2026-12-05 Ticket 03 Iteration 2 通过 pnpm check (332 文件 / 2791 用例)、budget.mjs (134.5/200 KB JS)、8 项 Playwright E2E (28/28)、8/8 对抗探针及法证审计 (CLEAN)。

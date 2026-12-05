@@ -24,6 +24,7 @@ import {
 import type { LlmClient } from "../domain/llm.js";
 import { SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
+import type { WorldModelKind } from "../domain/world-model.js";
 import { IMAGE_ORGANIZER_JOB_KIND } from "../images/organizer.js";
 import { VISUAL_PROFILE_JOB_KIND } from "../images/profiles.js";
 import {
@@ -60,7 +61,6 @@ import {
 	STATE_GET_TOOL_PLUGIN,
 	TOOL_PLUGINS,
 } from "../tools/tool-plugins.js";
-import type { WorldModelKind } from "../world-model/types.js";
 import { collectSlotProviders } from "./builtin-plugins.js";
 import {
 	BLUEPRINT_SLOT_PLUGIN,
@@ -334,7 +334,10 @@ export class StoryPluginAssembler {
 					store,
 					worldModel: options.worldModel,
 				},
-				[SITUATION_SLOT_PLUGIN]: { store },
+				[SITUATION_SLOT_PLUGIN]: {
+					store,
+					skipCodexDuplicates: codexActive,
+				},
 				[WORLD_INDEX_SLOT_PLUGIN]: {
 					store,
 					suppressWhenCodexDirectoryActive: codexActive,

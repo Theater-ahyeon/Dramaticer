@@ -10,6 +10,11 @@ import { userWillStableId } from "../ledger/user-will.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { StateDiff } from "../timeline.js";
 import {
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerOwner,
+} from "./ledger-labels.js";
+import {
 	NON_STATE_NAMESPACES,
 	REFLECTION_EVENT_SOURCE,
 	indexPath,
@@ -70,6 +75,9 @@ export interface MemoryStateItem {
 	readonly path: readonly string[];
 	readonly owner: string;
 	readonly item: string;
+	readonly ownerLabel?: string;
+	readonly itemLabel?: string;
+	readonly valueLabel?: JsonValue;
 	readonly value: JsonValue;
 	readonly nodeId: string;
 	readonly floorNo: number;
@@ -125,6 +133,10 @@ export function readMemoryRecords(
 	}
 	for (const diff of store.getStateDiffsAlongPath(anchor)) {
 		if (NON_STATE_NAMESPACES.has(diff.path[0] ?? "")) continue;
+		const owner = translateLedgerOwner(diff.path);
+		const field = translateLedgerField(diff.path[diff.path.length - 1] ?? "");
+		const prefix = diff.path.length > 1 ? `${owner} · ${field}` : owner;
+		const displayValue = translateLedgerDisplayValue(diff.value);
 		records.push({
 			id: `fact:${diff.id}`,
 			kind: "fact",
@@ -132,8 +144,8 @@ export function readMemoryRecords(
 			floorNo: index.floorOf.get(diff.nodeId) ?? 0,
 			text:
 				diff.op === "delete"
-					? `${diff.path.join(" · ")}：不再成立`
-					: `${diff.path.join(" · ")}：${show(diff.value)}`,
+					? `${prefix}：不再成立`
+					: `${prefix}：${show(displayValue)}`,
 			entities: diff.path.slice(1, 2),
 			storyTime: diff.storyTime?.start ?? null,
 			importance: null,
@@ -197,6 +209,9 @@ export function readMemoryState(
 			path,
 			owner: path.slice(0, -1).join(" · ") || (path[0] ?? ""),
 			item: path[path.length - 1] ?? "",
+			ownerLabel: translateLedgerOwner(path),
+			itemLabel: translateLedgerField(path[path.length - 1] ?? ""),
+			valueLabel: translateLedgerDisplayValue(latest.value) as JsonValue,
 			value: latest.value as JsonValue,
 			nodeId: latest.nodeId,
 			floorNo: index.floorOf.get(latest.nodeId) ?? 0,
@@ -239,9 +254,15 @@ export function readMemoryTimeline(
 			floors: archive.floorCount,
 			summary: override ?? archive.summary,
 			present: archive.present,
-			changes: archive.stateChanges.map(
-				(change) => `${change.path.join(" · ")}：${change.change}`,
-			),
+			changes: archive.stateChanges.map((change) => {
+				const owner = translateLedgerOwner(change.path);
+				const field = translateLedgerField(
+					change.path[change.path.length - 1] ?? "",
+				);
+				const prefix = change.path.length > 1 ? `${owner} · ${field}` : owner;
+				const changeText = String(translateLedgerDisplayValue(change.change));
+				return `${prefix}：${changeText}`;
+			}),
 			locked: edit?.locked === true,
 		};
 	});

@@ -1,5 +1,13 @@
-import type { LlmCacheBreakpoints, LlmMessage } from "../domain/llm.js";
+import {
+	type CacheRetention,
+	DEFAULT_CACHE_RETENTION,
+	type LlmCacheBreakpoints,
+	type LlmMessage,
+} from "../domain/llm.js";
 import { isJsonObject } from "../json.js";
+
+export type { CacheRetention };
+export { DEFAULT_CACHE_RETENTION };
 
 export const LLM_CHANNEL_APIS = [
 	"openai-completions",
@@ -49,7 +57,7 @@ export interface GeminiExplicitCacheRef {
 }
 
 export interface ApplyBreakpointsOptions {
-	readonly cacheRetention?: "none" | "short" | "long";
+	readonly cacheRetention?: CacheRetention;
 	readonly geminiCachedContent?: GeminiExplicitCacheRef | null;
 }
 
@@ -64,9 +72,10 @@ function isNonEmptyMessage(msg: LlmMessage): boolean {
 }
 
 /**
- * 隔离易变的 `hotSuffix` system 消息（防止 `pi-ai` 的 `collapseSystemMessages`
- * 将其提升至首条 system 导致冷前缀每轮失效），并记录 BP1 / BP2 / BP3 在序列化消息中的精确位置。
- * `openai-completions` 保持零侵入，原样返回输入。
+ * 隔离易变的 `hotSuffix` 与历史内嵌 `system` 消息（如 `SceneAnchorBlock`），
+ * 防止 `pi-ai` 的 `collapseSystemMessages` 将其提升至首条 system 导致冷前缀每轮失效，
+ * 并为 Anthropic / Gemini 记录 BP1 / BP2 / BP3 在序列化消息中的精确位置。
+ * `openai-completions` 仍不注入任何 `cache_control`（`plan: null`），但同样保护历史/热后缀 `system` 不被上提。
  */
 export function prepareBreakpointMessages(
 	messages: readonly LlmMessage[],
@@ -74,7 +83,7 @@ export function prepareBreakpointMessages(
 	api: LlmChannelApi,
 ): PreparedBreakpointMessages {
 	const mode = resolveChannelCacheMode(api);
-	if (mode === "none" || breakpoints === undefined || breakpoints === null) {
+	if (breakpoints === undefined || breakpoints === null) {
 		return { messages, plan: null };
 	}
 
@@ -97,7 +106,32 @@ export function prepareBreakpointMessages(
 		breakpoints.bp3MessageIndex < len
 			? breakpoints.bp3MessageIndex
 			: archiveEnd;
-	const prefixEnd = Math.max(coldEnd, archiveEnd, historyEnd);
+
+	if (mode === "none") {
+		const rewrittenNone: LlmMessage[] = [];
+		for (let i = 0; i < len; i += 1) {
+			const msg = messages[i];
+			if (msg === undefined) continue;
+			if (i <= archiveEnd) {
+				rewrittenNone.push(msg);
+				continue;
+			}
+			if (i <= historyEnd) {
+				rewrittenNone.push(
+					msg.role === "system" ? { role: "user", content: msg.content } : msg,
+				);
+				continue;
+			}
+			if (msg.role === "system") {
+				if (msg.content.trim().length > 0) {
+					rewrittenNone.push({ role: "user", content: msg.content });
+				}
+			} else {
+				rewrittenNone.push(msg);
+			}
+		}
+		return { messages: rewrittenNone, plan: null };
+	}
 
 	const coldSystemTexts: string[] = [];
 	const archiveSystemTexts: string[] = [];
@@ -264,6 +298,7 @@ export function applyCacheBreakpointsToPayload(
 	if (mode === "none" || plan === null || !isJsonObject(payload)) {
 		return undefined;
 	}
+	const retention = options.cacheRetention ?? DEFAULT_CACHE_RETENTION;
 	if (mode === "gemini") {
 		const params = payload as Record<string, unknown>;
 		if (isJsonObject(params.config)) {
@@ -272,7 +307,7 @@ export function applyCacheBreakpointsToPayload(
 				Reflect.deleteProperty(config, "cache_control");
 			}
 			const ref = options.geminiCachedContent;
-			if (ref !== undefined && ref !== null) {
+			if (retention !== "none" && ref !== undefined && ref !== null) {
 				config.cachedContent = ref.name;
 				Reflect.deleteProperty(config, "systemInstruction");
 				Reflect.deleteProperty(config, "tools");
@@ -297,7 +332,6 @@ export function applyCacheBreakpointsToPayload(
 	}
 
 	const params = payload as Record<string, unknown>;
-	const retention = options.cacheRetention ?? "short";
 	const cacheControl: CacheControlMarker | null =
 		retention === "none"
 			? null
@@ -376,7 +410,19 @@ export function applyCacheBreakpointsToPayload(
 		}
 	}
 
-	// 4. 守住 Anthropic 单请求最多 4 个 cache_control 块的协议上限
+	// 4. 同步工具的 TTL 并守住 Anthropic 单请求最多 4 个 cache_control 块的协议上限
+	if (Array.isArray(params.tools)) {
+		for (const tool of params.tools) {
+			if (!isJsonObject(tool)) continue;
+			if (cacheControl === null) {
+				if ("cache_control" in tool) {
+					Reflect.deleteProperty(tool, "cache_control");
+				}
+			} else if (tool.cache_control !== undefined) {
+				(tool as Record<string, unknown>).cache_control = { ...cacheControl };
+			}
+		}
+	}
 	if (countAnthropicBreakpoints(params) > 4 && Array.isArray(params.tools)) {
 		for (const tool of params.tools) {
 			if (isJsonObject(tool) && "cache_control" in tool) {

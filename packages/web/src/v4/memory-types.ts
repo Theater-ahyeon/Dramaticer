@@ -30,6 +30,9 @@ export interface StateItem {
 	readonly path: readonly string[];
 	readonly owner: string;
 	readonly item: string;
+	readonly ownerLabel?: string;
+	readonly itemLabel?: string;
+	readonly valueLabel?: unknown;
 	readonly value: unknown;
 	readonly floorNo: number;
 	readonly source: string;

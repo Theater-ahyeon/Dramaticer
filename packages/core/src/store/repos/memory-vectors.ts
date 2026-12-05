@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import { buildTrigramQuery } from "../../domain/retrieval.js";
+import { buildRetrievalQuery } from "../../domain/retrieval.js";
 import type { StoreRepoDeps } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -64,6 +64,12 @@ export interface ChunkWithoutVector {
 export interface ChunkVectorInput {
 	readonly chunkId: number;
 	readonly embedding: readonly number[];
+	readonly embeddingModelId?: string;
+}
+
+export interface StaleVectorStats {
+	readonly staleCount: number;
+	readonly driftedModel: string | null;
 }
 
 export interface ChunkVectorForNode {
@@ -197,8 +203,13 @@ export function listChunksMissingVectors(
 			`SELECT c.id AS chunk_id, c.text
 			FROM chunks AS c
 			WHERE c.node_id = ?
-				AND NOT EXISTS (
-					SELECT 1 FROM chunk_vectors AS v WHERE v.chunk_id = c.id
+				AND (
+					NOT EXISTS (
+						SELECT 1 FROM chunk_vectors AS v WHERE v.chunk_id = c.id
+					)
+					OR EXISTS (
+						SELECT 1 FROM chunk_vector_meta AS m WHERE m.chunk_id = c.id AND m.stale = 1
+					)
 				)
 			ORDER BY c.ordinal ASC`,
 		)
@@ -244,12 +255,13 @@ export function insertChunkVectors(
 	}
 	if (inputs.length === 0) return;
 	const seen = new Set<number>();
+	const nowIso = new Date().toISOString();
 	const rows = inputs.map((input, index) => {
 		const label = `块向量[${index}]`;
 		if (input === null || typeof input !== "object" || Array.isArray(input)) {
 			throw new Error(`${label} 必须是对象`);
 		}
-		const { chunkId, embedding } = input;
+		const { chunkId, embedding, embeddingModelId } = input;
 		if (!Number.isInteger(chunkId) || chunkId < 1) {
 			throw new Error(`${label}.chunkId 必须是正整数`);
 		}
@@ -263,10 +275,15 @@ export function insertChunkVectors(
 		if (!chunk) {
 			throw new Error(`${label} 引用了不存在的块 ${chunkId}`);
 		}
+		const modelId =
+			typeof embeddingModelId === "string" && embeddingModelId.trim().length > 0
+				? embeddingModelId.trim()
+				: "default";
 		return {
 			chunkId,
 			storyId: chunk.story_id,
 			nodeId: chunk.node_id,
+			embeddingModelId: modelId,
 			embedding: normaliseEmbedding(
 				deps.embeddingDimensions,
 				embedding,
@@ -274,15 +291,166 @@ export function insertChunkVectors(
 			),
 		};
 	});
+	const removeOld = db.prepare("DELETE FROM chunk_vectors WHERE chunk_id = ?");
 	const insert = db.prepare(
 		`INSERT INTO chunk_vectors (chunk_id, story_id, node_id, embedding)
 		VALUES (?, ?, ?, ?)`,
 	);
+	const upsertMeta = db.prepare(
+		`INSERT INTO chunk_vector_meta (chunk_id, story_id, node_id, embedding_model_id, stale, updated_at)
+		VALUES (?, ?, ?, ?, 0, ?)
+		ON CONFLICT (chunk_id) DO UPDATE SET
+			embedding_model_id = excluded.embedding_model_id,
+			stale = 0,
+			updated_at = excluded.updated_at`,
+	);
 	db.transaction(() => {
 		for (const row of rows) {
+			removeOld.run(BigInt(row.chunkId));
 			insert.run(BigInt(row.chunkId), row.storyId, row.nodeId, row.embedding);
+			upsertMeta.run(
+				row.chunkId,
+				row.storyId,
+				row.nodeId,
+				row.embeddingModelId,
+				nowIso,
+			);
 		}
 	})();
+}
+
+export function markStaleVectorsIfModelChanged(
+	db: Database.Database,
+	currentModelId: string,
+	storyId?: string,
+): number {
+	assertNonEmptyString(currentModelId, "嵌入模型 id");
+	const trimmedModel = currentModelId.trim();
+	const nowIso = new Date().toISOString();
+	if (storyId !== undefined) {
+		assertNonEmptyString(storyId, "故事 id");
+		const result = db
+			.prepare(
+				`UPDATE chunk_vector_meta
+				SET stale = 1, updated_at = ?
+				WHERE story_id = ? AND embedding_model_id <> ? AND stale = 0`,
+			)
+			.run(nowIso, storyId, trimmedModel);
+		return result.changes;
+	}
+	const result = db
+		.prepare(
+			`UPDATE chunk_vector_meta
+			SET stale = 1, updated_at = ?
+			WHERE embedding_model_id <> ? AND stale = 0`,
+		)
+		.run(nowIso, trimmedModel);
+	return result.changes;
+}
+
+export function getStaleVectorStats(
+	db: Database.Database,
+	storyExists: (storyId: string) => boolean,
+	storyId: string,
+): StaleVectorStats {
+	assertNonEmptyString(storyId, "故事 id");
+	if (!storyExists(storyId)) {
+		throw new Error(`故事不存在：${storyId}`);
+	}
+	const row = db
+		.prepare<
+			[string],
+			{
+				readonly stale_count: number;
+				readonly drifted_model: string | null;
+			}
+		>(
+			`SELECT COUNT(*) AS stale_count, MIN(embedding_model_id) AS drifted_model
+			FROM chunk_vector_meta
+			WHERE story_id = ? AND stale = 1`,
+		)
+		.get(storyId);
+	const staleCount = row?.stale_count ?? 0;
+	return {
+		staleCount,
+		driftedModel: staleCount > 0 ? (row?.drifted_model ?? null) : null,
+	};
+}
+
+export function listNodeIdsWithStaleVectors(
+	db: Database.Database,
+	storyId: string,
+	limit: number,
+): readonly string[] {
+	assertNonEmptyString(storyId, "故事 id");
+	if (!Number.isInteger(limit) || limit < 1) {
+		throw new Error("批量上限必须是正整数");
+	}
+	const rows = db
+		.prepare<[string, number], { readonly node_id: string }>(
+			`SELECT m.node_id
+			FROM chunk_vector_meta AS m
+			JOIN chunks AS c ON c.id = m.chunk_id
+			WHERE m.story_id = ? AND m.stale = 1
+				AND NOT EXISTS (
+					SELECT 1
+					FROM background_jobs AS j
+					WHERE j.node_id = m.node_id
+						AND j.kind = 'embeddings'
+						AND j.status IN ('pending', 'running')
+				)
+			GROUP BY m.node_id
+			ORDER BY MIN(c.id) ASC
+			LIMIT ?`,
+		)
+		.all(storyId, limit);
+	return rows.map((row) => row.node_id);
+}
+
+export function requeueStaleEmbeddingsJobs(
+	db: Database.Database,
+	storyId: string,
+	limit: number,
+): number {
+	const nodeIds = listNodeIdsWithStaleVectors(db, storyId, limit);
+	if (nodeIds.length === 0) return 0;
+	const createdAt = new Date().toISOString();
+	const headRow = db
+		.prepare<
+			[string],
+			{ readonly head_node_id: string | null; readonly head_revision: number }
+		>("SELECT head_node_id, head_revision FROM stories WHERE id = ?")
+		.get(storyId);
+	const anchorNodeId = headRow?.head_node_id ?? null;
+	const storyRevision = headRow?.head_revision ?? 0;
+	const upsert = db.prepare(
+		`INSERT INTO background_jobs
+			(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
+		VALUES (?, ?, 'embeddings', 'pending', 0, NULL, ?, NULL, NULL, ?, ?)
+		ON CONFLICT (node_id, kind) DO UPDATE SET
+			status = 'pending',
+			attempts = 0,
+			last_error = NULL,
+			started_at = NULL,
+			finished_at = NULL,
+			anchor_node_id = excluded.anchor_node_id,
+			story_revision = excluded.story_revision
+		WHERE background_jobs.status IN ('done', 'failed', 'discarded', 'stale')`,
+	);
+	let changed = 0;
+	db.transaction(() => {
+		for (const nodeId of nodeIds) {
+			const res = upsert.run(
+				storyId,
+				nodeId,
+				createdAt,
+				anchorNodeId,
+				storyRevision,
+			);
+			changed += res.changes;
+		}
+	})();
+	return changed;
 }
 
 export function searchVectors(
@@ -378,8 +546,8 @@ export function searchChunks(
 	if (!storyExists(options.storyId)) {
 		throw new Error(`故事不存在：${options.storyId}`);
 	}
-	const ftsQuery = buildTrigramQuery(query);
-	if (ftsQuery === null) return [];
+	const plan = buildRetrievalQuery(query);
+	if (plan === null) return [];
 	const limit = options.limit ?? DEFAULTS.searchLimit;
 	if (
 		!Number.isInteger(limit) ||
@@ -403,6 +571,36 @@ export function searchChunks(
 			);
 		}
 	}
+	const matchBranches: string[] = [];
+	const params: Record<string, string | number | null> = {
+		storyId: options.storyId,
+		beforeNodeId,
+		limit,
+	};
+	if (plan.trigramQuery !== null) {
+		params.trigramQuery = plan.trigramQuery;
+		matchBranches.push(`SELECT c.id AS chunk_id, c.node_id, c.story_id,
+				c.parent_ordinal, c.parent_text,
+				chunks_fts.rank AS score
+			FROM chunks_fts
+			JOIN chunks AS c ON c.id = chunks_fts.rowid
+			WHERE chunks_fts MATCH @trigramQuery
+				AND c.story_id = @storyId
+				AND (@beforeNodeId IS NULL
+					OR c.node_id IN (SELECT node_id FROM ancestors))`);
+	}
+	if (plan.bigramQuery !== null) {
+		params.bigramQuery = plan.bigramQuery;
+		matchBranches.push(`SELECT c.id AS chunk_id, c.node_id, c.story_id,
+				c.parent_ordinal, c.parent_text,
+				chunks_fts_bigram.rank AS score
+			FROM chunks_fts_bigram
+			JOIN chunks AS c ON c.id = chunks_fts_bigram.rowid
+			WHERE chunks_fts_bigram MATCH @bigramQuery
+				AND c.story_id = @storyId
+				AND (@beforeNodeId IS NULL
+					OR c.node_id IN (SELECT node_id FROM ancestors))`);
+	}
 	const rows = db
 		.prepare(
 			`WITH RECURSIVE ancestors(node_id) AS (
@@ -413,15 +611,7 @@ export function searchChunks(
 				WHERE nodes.parent_id IS NOT NULL
 			),
 			matches AS (
-				SELECT c.id AS chunk_id, c.node_id, c.story_id,
-					c.parent_ordinal, c.parent_text,
-					bm25(chunks_fts) AS score
-				FROM chunks_fts
-				JOIN chunks AS c ON c.id = chunks_fts.rowid
-				WHERE chunks_fts MATCH @query
-					AND c.story_id = @storyId
-					AND (@beforeNodeId IS NULL
-						OR c.node_id IN (SELECT node_id FROM ancestors))
+				${matchBranches.join("\n\t\t\tUNION ALL\n\t\t\t")}
 			),
 			ranked AS (
 				SELECT chunk_id, node_id, story_id, parent_ordinal, parent_text,
@@ -439,12 +629,7 @@ export function searchChunks(
 			ORDER BY score ASC, chunk_id ASC
 			LIMIT @limit`,
 		)
-		.all({
-			query: ftsQuery,
-			storyId: options.storyId,
-			beforeNodeId,
-			limit,
-		}) as ChunkRow[];
+		.all(params) as ChunkRow[];
 	return rows.map((row) => ({
 		storyId: row.story_id,
 		nodeId: row.node_id,

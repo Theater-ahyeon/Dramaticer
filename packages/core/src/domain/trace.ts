@@ -1,3 +1,12 @@
+/** 编译产物的分段估算 token 统计，供 G4 预算护栏与 Trace 展示。 */
+export interface CompiledZoneTokens {
+	readonly coldPrefix: number;
+	readonly chapterArchives: number;
+	readonly historyBlocks: number;
+	readonly hotSuffix: number;
+	readonly contract: number;
+}
+
 export type PrefixRebuildReason =
 	| "initial"
 	| "cold_prefix_changed"
@@ -32,6 +41,8 @@ export interface CoreCacheMetrics {
 	readonly degraded?: boolean;
 	readonly degradationReason?: string | null;
 	readonly breakFloor?: number | null;
+	/** 各分区估算 token 数（coldPrefix / chapterArchives / historyBlocks / hotSuffix / contract）。 */
+	readonly zoneTokens?: CompiledZoneTokens;
 }
 
 /** 回合内扩展点执行结果（I17）。 */

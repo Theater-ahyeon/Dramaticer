@@ -76,6 +76,8 @@ describe("故事设置", () => {
 			blueprintSpoilers: "show",
 			featureTier: "standard",
 			featureSwitches: {},
+			excludedLorePatterns: [],
+			batchMaxFloors: 20,
 			updatedAt: createdAt,
 		});
 		close();

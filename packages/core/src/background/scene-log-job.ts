@@ -20,9 +20,9 @@ import {
 import { guardBackgroundWrite } from "../edits/index.js";
 import type { JsonObject } from "../json.js";
 import { readSceneSegments } from "../ledger/scenes.js";
+import { FLOOR_FACTS_LEDGER_PATH_GUIDE } from "../ledger/settle-prompt.js";
 import {
 	type FloorProposals,
-	LEDGER_PATH_GUIDE,
 	applySettlementProposals,
 	prepareSettlementForNodes,
 } from "../ledger/settle.js";
@@ -34,10 +34,15 @@ import { recordExtractedEvents } from "../memory/extract.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
+	appendBackgroundBudgetEvents,
+	readBackgroundBudgetSnapshot,
+} from "./budget.js";
+import {
 	SCENE_LOG_OPTION_MAX,
 	SCENE_LOG_OPTION_MIN,
 	parseSceneLogResponse,
 } from "./scene-log-parse.js";
+import { runScenePrefilter } from "./scene-prefilter.js";
 
 /** 调度说明的定界符：提示词里的占位说明。 */
 const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
@@ -52,6 +57,8 @@ import type { UserWillWriteStore } from "../ledger/user-will.js";
 import type { EventExtractStore } from "../memory/extract.js";
 import type { StoryFeatureStore } from "../settings/features.js";
 
+import type { ScenePrefilterStore } from "./scene-prefilter.js";
+
 export type SceneLogStore = ScenePathSource &
 	SettleNodesPromptStore &
 	SettleStore &
@@ -61,9 +68,15 @@ export type SceneLogStore = ScenePathSource &
 	StoryFeatureStore &
 	CanonCursorWriteStore &
 	CanonEditsReadStore &
+	ScenePrefilterStore &
 	Pick<
 		StoryStore,
-		"getLedgerSettlement" | "saveSceneLog" | "replaceDirectorCandidateActions"
+		| "getLedgerSettlement"
+		| "saveSceneLog"
+		| "replaceDirectorCandidateActions"
+		| "getPathToHead"
+		| "listBackgroundJobs"
+		| "setStoryValue"
 	>;
 
 export interface SceneLogHandlerOptions {
@@ -111,10 +124,10 @@ function buildSystemPrompt(
 		...(hasCanon ? ['"canonCompleted":false'] : []),
 	];
 	return [
-		"你是故事的场记。回复落定后，你为这一楼写一条记录。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
+		"你是故事的场记（模式：floor_facts）。回复落定后，只提取这一楼的硬事实变化并写一条极简记录（目标总输出 150–250 token）。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
 		`{${shape.join(",")}}`,
 		`- beat：这一楼的节拍标签，一个短语，例如 ${BEAT_EXAMPLES}。`,
-		"- states：这一楼确立的硬状态变化。只写位置、衣着、伤势、姿态、情绪、状态、持有物、故事时间、在场者与卡定义的变量这类下一楼必须对得上的项；性格、关系史这类软知识不要写。",
+		"- states：只写本楼确立的硬状态变化（位置、衣着、伤势、姿态、情绪、状态、持有物、故事时间、线索与卡定义变量）。禁止写入关系情绪弧（affectionInner/affectionOuter/inertia/turningPoint）或软知识（留给场末深线 scene_review）。",
 		"- 易变角色字段（location、outfit、injuries、status、posture、mood）变化时，必须输出该字段的完整新值（禁止在旧值上拼接碎片）；injuries 输出当前全部伤势的字符串数组（痊愈给 []）或按 injuries.<伤势键> 逐条写/删。",
 		"- 每条 states 带 sourceQuote，摘自这一楼正文里支撑它的原句，尽量照抄。knowledge（谁得知了什么）必须是正文里确实写了得知的经过。",
 		"- op 只能是 set 或 delete；delete 不能带 value；confidence 是 0 到 1 的数字。",
@@ -156,7 +169,7 @@ function buildSystemPrompt(
 				]
 			: []),
 		"命名空间与路径：",
-		...LEDGER_PATH_GUIDE,
+		...FLOOR_FACTS_LEDGER_PATH_GUIDE,
 	].join("\n");
 }
 
@@ -268,6 +281,48 @@ export function createSceneLogHandler(
 							resolvedCanon.event,
 						).event,
 					};
+		const prefilter = runScenePrefilter({
+			store,
+			storyId: job.storyId,
+			nodeId,
+			raw: node.raw,
+			sceneStarts,
+			hasCanon: canon !== null,
+			lastPlayerRaw: lastPlayer?.raw ?? null,
+			parts: effective,
+		});
+		if (prefilter.shouldSkipLlm) {
+			store.saveSceneLog({
+				nodeId,
+				storyId: job.storyId,
+				beat: "过渡",
+				present: prefilter.carriedPresent,
+				sceneEnds: false,
+				sceneCard: null,
+				bits: [],
+				conditions: [],
+				states: [],
+				quotes: { submitted: 0, verified: 0 },
+				repairs: [],
+				hints: prefilter.hints,
+			});
+			const snapshot = readBackgroundBudgetSnapshot(store, job.storyId);
+			appendBackgroundBudgetEvents(store, job.storyId, [
+				{
+					kind: job.kind,
+					nodeId,
+					category: "regular",
+					code: "prefilter_skipped",
+					reason:
+						prefilter.skipReason ??
+						"0-LLM 预筛跳过低信号短回合（沿用上楼在场与状态）",
+					regularUsed: snapshot.regularUsed,
+					regularLimit: snapshot.regularLimit,
+					at: new Date().toISOString(),
+				},
+			]);
+			return;
+		}
 		const messages: LlmMessage[] = [
 			{
 				role: "system",
@@ -291,10 +346,13 @@ export function createSceneLogHandler(
 				),
 			},
 		];
+		const narrowFloorFacts =
+			!effective.options && !effective.events && !effective.will;
 		const result = await client.complete(
 			{
 				messages,
 				model: options.model,
+				maxTokens: narrowFloorFacts ? 320 : 480,
 				temperature: 0,
 				signal,
 			},
@@ -368,6 +426,7 @@ export function createSceneLogHandler(
 			states: parsed.states,
 			quotes: parsed.quotes,
 			repairs: [...parsed.repairs, ...(settlementRepairs ?? [])],
+			hints: prefilter.hints,
 		});
 		// 原著游标：只有模型明确说这一楼演完了当前事件才前进；玩家偏离或
 		// 没演完时原地写回。「从这里开始」的待演出游标先消费一格，不自动前进。

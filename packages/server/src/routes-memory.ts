@@ -34,6 +34,7 @@ import {
 	readSceneGoal,
 	readStoryFeatureState,
 	readWritingView,
+	recomputeMemoryWiki,
 	removeContextReinject,
 	renderSituationCard,
 	resetToCardRecommended,
@@ -255,6 +256,25 @@ export async function handleMemoryRoute(
 				);
 			}
 			sendJson(res, 200, { ok: true });
+			return true;
+		}
+		if (fourth === "wiki" && fifth === "recompute" && parts.length === 5) {
+			requireMethod(method, ["POST"]);
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			const pageId =
+				typeof body.pageId === "string" && body.pageId.trim().length > 0
+					? body.pageId.trim()
+					: null;
+			const nodeId =
+				typeof body.nodeId === "string" && body.nodeId.trim().length > 0
+					? body.nodeId.trim()
+					: null;
+			const result = recomputeMemoryWiki(store, storyId, pageId, nodeId);
+			sendJson(res, 200, {
+				ok: true,
+				pages: result.pages,
+				page: result.page,
+			});
 			return true;
 		}
 	}

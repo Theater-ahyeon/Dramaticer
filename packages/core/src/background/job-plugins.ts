@@ -289,7 +289,17 @@ export function createBackgroundJobPlugins(
 	const plannerClientOption =
 		plannerClient === null ? {} : { client: plannerClient };
 	const illustrate = options.illustrate ?? null;
-	const plugins: BackgroundJobPlugin[] = [...BACKGROUND_JOB_PLUGINS];
+	const plugins: BackgroundJobPlugin[] = BACKGROUND_JOB_PLUGINS.map((plugin) =>
+		plugin.name === SCENE_ARCHIVE_JOB_PLUGIN
+			? backgroundJobPlugin(SCENE_ARCHIVE_JOB_PLUGIN, SCENE_ARCHIVE_JOB_KIND, {
+					handler: createSceneArchiveHandler(),
+					...plannerClientOption,
+					enqueue: "story",
+					tier: "gap",
+					needsRun: createSceneArchiveNeedsRun(),
+				})
+			: plugin,
+	);
 	if (illustrate !== null) {
 		plugins.push(
 			backgroundJobPlugin(ILLUSTRATE_JOB_PLUGIN, ILLUSTRATE_JOB_KIND, {

@@ -12,6 +12,7 @@ import {
 } from "../domain/world-codex.js";
 import { type Entity, normalizeEntityName } from "../entity.js";
 import { isJsonObject } from "../json.js";
+import { readLedger } from "../ledger/read.js";
 import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
@@ -21,6 +22,7 @@ import {
 	readMemorySecrets,
 } from "./epistemic.js";
 import { readNotebookPages } from "./notebook.js";
+import { formatRelativeStoryTime } from "./time-format.js";
 import { readMemoryState } from "./view.js";
 
 export const CODEX_DIRECTORY_MAX_CHARS = 600;
@@ -432,6 +434,50 @@ export function renderCodexSceneL1(
 
 	const memoryState = readMemoryState(store, storyId, nodeId);
 	const secrets = readMemorySecrets(store, storyId, nodeId);
+	const pathNodes = store.getPathToNode(nodeId);
+	const floorById = new Map(pathNodes.map((n, idx) => [n.id, idx + 1]));
+	const nodeById = new Map(pathNodes.map((n) => [n.id, n]));
+	const headNode = pathNodes[pathNodes.length - 1];
+	const eventTimeByNode = new Map<string, string>();
+	for (const event of store.getEventsForPath(nodeId, { limit: 1000 })) {
+		if (event.storyTime && !eventTimeByNode.has(event.sourceNodeId)) {
+			eventTimeByNode.set(event.sourceNodeId, event.storyTime);
+		}
+	}
+	const timeCurrentByNode = new Map<string, string>();
+	const diffStoryTimeByNode = new Map<string, string>();
+	for (const diff of store.getStateDiffsAlongPath(nodeId)) {
+		if (
+			diff.path.length === 2 &&
+			diff.path[0] === "time" &&
+			diff.path[1] === "current" &&
+			diff.op === "set" &&
+			typeof diff.value === "string"
+		) {
+			timeCurrentByNode.set(diff.nodeId, diff.value);
+		}
+		if (diff.storyTime?.start && !diffStoryTimeByNode.has(diff.nodeId)) {
+			diffStoryTimeByNode.set(diff.nodeId, diff.storyTime.start);
+		}
+	}
+	const runningTimeByNode = new Map<string, string>();
+	let runningStoryTime: string | null = null;
+	for (const pNode of pathNodes) {
+		const explicitTime = timeCurrentByNode.get(pNode.id);
+		if (explicitTime !== undefined) runningStoryTime = explicitTime;
+		if (runningStoryTime !== null) {
+			runningTimeByNode.set(pNode.id, runningStoryTime);
+		}
+	}
+	const ledgerHeadTime = readLedger(store, nodeId, ["time", "current"]);
+	const headStoryTime =
+		typeof ledgerHeadTime === "string" ? ledgerHeadTime : runningStoryTime;
+	const notebookPages = new Map(
+		readNotebookPages(store, storyId, nodeId).map((page) => [
+			page.entityId,
+			page,
+		]),
+	);
 	const coveredEntityIds = new Set<string>(activeMap.keys());
 	const blocks: string[] = [];
 	const items: ContextTraceItem[] = [];
@@ -445,7 +491,20 @@ export function renderCodexSceneL1(
 			lines.push(`设定：${active.publicProfile.trim()}`);
 		}
 		if (active.dynamicNow.length > 0) {
-			lines.push(`当下：${active.dynamicNow}`);
+			const pageNodeId = notebookPages.get(active.entity.id)?.nodeId ?? nodeId;
+			const targetStoryTime =
+				eventTimeByNode.get(pageNodeId) ??
+				diffStoryTimeByNode.get(pageNodeId) ??
+				runningTimeByNode.get(pageNodeId) ??
+				null;
+			const relTime = formatRelativeStoryTime({
+				floorNo: floorById.get(pageNodeId) ?? pathNodes.length,
+				targetTime: targetStoryTime,
+				nowTime: headStoryTime,
+				fallbackTargetTime: nodeById.get(pageNodeId)?.createdAt ?? null,
+				fallbackNowTime: headNode?.createdAt ?? null,
+			});
+			lines.push(`当下（${relTime}）：${active.dynamicNow}`);
 		}
 		const actorNorm = normalizeEntityName(active.entity.name);
 		const actorState = memoryState

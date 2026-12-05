@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type AssistantChannelsSnapshot,
+	CACHE_RETENTION_VALUES,
+	DEFAULT_CACHE_RETENTION,
 	type JsonObject,
 	LLM_CHANNEL_APIS,
 	LLM_MODEL_ROLE_NAMES,
@@ -10,11 +12,13 @@ import {
 	type LlmModelProbe,
 	type LlmModelRole,
 	applyChannelsUpdate,
+	isCacheRetention,
 	isLlmChannelApi,
 	parseChannelsConfig,
 	probeChannel,
 	readChannelWarnings,
 	readChannelsKeyRefs,
+	reconcileEmbeddingModelDrift,
 	resolveModelForRole,
 	setModelProbeInText,
 	validateRoleModelFamilies,
@@ -79,6 +83,23 @@ export async function handleChannels(
 	const config = parseChannelsText(candidate, options, filePath);
 	assertChannelsUsable(config);
 	await writeChannelsText(filePath, candidate);
+	const defaultEmbedModel = config.embeddings.get("default")?.model;
+	if (
+		defaultEmbedModel !== undefined &&
+		typeof options.store?.markStaleVectorsIfModelChanged === "function"
+	) {
+		const drift = reconcileEmbeddingModelDrift(
+			options.store,
+			defaultEmbedModel,
+		);
+		if (drift.requeued > 0 && options.scheduler != null) {
+			for (const story of options.store.listStories()) {
+				if (options.store.getStaleVectorStats(story.id).staleCount > 0) {
+					options.scheduler.schedule(story.id);
+				}
+			}
+		}
+	}
 	sendJson(res, 200, buildChannelsView(candidate, config, options));
 }
 
@@ -327,6 +348,7 @@ export function buildChannelsView(
 				maxRetries: channel.maxRetries,
 				retryBaseDelayMs: channel.retryBaseDelayMs,
 				timeoutMs: channel.timeoutMs,
+				cacheRetention: channel.cacheRetention,
 			};
 		}),
 		models: [...config.models.values()].map((model) => ({
@@ -407,6 +429,7 @@ export async function readAssistantChannelsSnapshot(
 				maxRetries: channel.maxRetries,
 				retryBaseDelayMs: channel.retryBaseDelayMs,
 				timeoutMs: channel.timeoutMs,
+				cacheRetention: channel.cacheRetention,
 			};
 		}),
 		models: [...config.models.values()].map((model) => ({
@@ -456,6 +479,7 @@ export const CHANNEL_UPDATE_KEYS = [
 	"maxRetries",
 	"retryBaseDelayMs",
 	"timeoutMs",
+	"cacheRetention",
 ] as const;
 
 export const MODEL_UPDATE_KEYS = [
@@ -548,6 +572,16 @@ export function readChannelUpdate(
 			`${path}.api 只能是 ${LLM_CHANNEL_APIS.join("、")}`,
 		);
 	}
+	let cacheRetention = DEFAULT_CACHE_RETENTION;
+	if (raw.cacheRetention !== undefined) {
+		if (!isCacheRetention(raw.cacheRetention)) {
+			throw fieldError(
+				`${path}.cacheRetention`,
+				`${path}.cacheRetention 只能是 ${CACHE_RETENTION_VALUES.join("、")}`,
+			);
+		}
+		cacheRetention = raw.cacheRetention;
+	}
 	return {
 		api,
 		baseUrl: requireEnvText(raw.baseUrl, `${path}.baseUrl`, env),
@@ -564,6 +598,7 @@ export function readChannelUpdate(
 			0,
 		),
 		timeoutMs: requireInteger(raw.timeoutMs, `${path}.timeoutMs`, 1),
+		cacheRetention,
 	};
 }
 

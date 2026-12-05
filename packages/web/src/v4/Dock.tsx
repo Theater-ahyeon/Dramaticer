@@ -1,3 +1,8 @@
+import {
+	parseLocalizedLedgerValue,
+	translateLedgerDisplayValue,
+	translateLedgerField,
+} from "@dramaticer/core/ledger-labels";
 import type { BackgroundHealthView, ReplayMode } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -8,7 +13,6 @@ import {
 	Editable,
 	Seg,
 	formatTokens,
-	parseValue,
 	showValue,
 	sp,
 	useAct,
@@ -264,16 +268,20 @@ export function Dock({
 								)}
 								{person.now.map((item) => (
 									<span key={item.target} style={{ display: "contents" }}>
-										<dt>{item.item}</dt>
+										<dt>{translateLedgerField(item.item)}</dt>
 										<Editable
 											as="dd"
-											value={showValue(item.value)}
+											value={showValue(translateLedgerDisplayValue(item.value))}
 											onCommit={(text) =>
 												act(
 													() =>
 														api.call("POST", sp(storyId, "/memory/state"), {
 															path: item.path,
-															value: parseValue(text, item.value),
+															value: parseLocalizedLedgerValue(
+																text,
+																item.path,
+																item.value,
+															),
 														}),
 													"已保存并锁定，下一轮生效",
 												)

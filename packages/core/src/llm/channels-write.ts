@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { parseDocument, parse as parseYaml } from "yaml";
+import { DEFAULT_CACHE_RETENTION } from "../domain/llm.js";
 import { isJsonObject } from "../json.js";
 import type {
 	ChannelsKeyRefs,
@@ -134,6 +135,14 @@ export function applyChannelsUpdate(
 			input.retryBaseDelayMs,
 		);
 		document.setIn(["channels", id, "timeoutMs"], input.timeoutMs);
+		if (
+			input.cacheRetention === undefined ||
+			input.cacheRetention === DEFAULT_CACHE_RETENTION
+		) {
+			document.deleteIn(["channels", id, "cacheRetention"]);
+		} else {
+			document.setIn(["channels", id, "cacheRetention"], input.cacheRetention);
+		}
 	}
 	for (const alias of yamlSectionKeys(root, "models", label)) {
 		if (!(alias in update.models)) document.deleteIn(["models", alias]);

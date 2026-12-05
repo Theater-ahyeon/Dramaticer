@@ -1,5 +1,7 @@
 import type { LlmCacheBreakpoints, LlmMessage, LlmRole } from "./llm.js";
-import type { PrefixRebuildReason } from "./trace.js";
+import type { CompiledZoneTokens, PrefixRebuildReason } from "./trace.js";
+
+export type { CompiledZoneTokens };
 
 /** `story_kv` 中滚动归档状态变更的单调版本号键（零 DDL 迁移冲突，供 context_pack O(1) 失效校验）。 */
 export const ROLLING_REVISION_KV_KEY = "context.rolling_revision";
@@ -15,13 +17,27 @@ export interface CompiledPromptMessage {
 	readonly content: string;
 }
 
-/** 历史区的一条楼层派生视图块，按节点缓存并绑定视图缓存键（I8）。 */
-export interface CompiledHistoryBlock {
+/** 历史区内置只追加场锚点块：仅在切场后的首条非空楼层之前插入，零破坏前序缓存。 */
+export interface SceneAnchorBlock {
+	readonly kind: "scene-anchor";
 	readonly nodeId: string;
-	readonly role: LlmRole;
+	readonly sceneStartNodeId: string;
+	readonly anchorHash: string;
+	readonly role: "system";
 	readonly content: string;
 	readonly viewCacheKey?: string;
 }
+
+/** 历史区的一条楼层派生视图块或内联只追加场锚点块（I8）。 */
+export type CompiledHistoryBlock =
+	| {
+			readonly kind?: "floor";
+			readonly nodeId: string;
+			readonly role: LlmRole;
+			readonly content: string;
+			readonly viewCacheKey?: string;
+	  }
+	| SceneAnchorBlock;
 
 /** 只追加的已定稿章摘要块，与冷前缀一起锁定缓存。 */
 export interface CompiledChapterArchive {
@@ -77,6 +93,8 @@ export interface CompiledCacheMeta {
 	readonly prefixBytes?: number;
 	/** 分区指纹与字节长度，供写入 TurnTrace 时与上轮比对。 */
 	readonly prefixZones?: CompiledPrefixZones;
+	/** 各分区估算 token 数（coldPrefix / chapterArchives / historyBlocks / hotSuffix / contract）。 */
+	readonly zoneTokens?: CompiledZoneTokens;
 }
 
 /**
@@ -106,6 +124,7 @@ export interface CompiledTurnIRInput {
 		readonly degradationReason?: string | null;
 		readonly breakFloor?: number | null;
 		readonly coldPrefixHash?: string;
+		readonly zoneTokens?: CompiledZoneTokens;
 	};
 }
 
@@ -201,6 +220,19 @@ export function computeAncestorPathHash(
 	return hashDeterministicHex(acc, 24);
 }
 
+/** 计算内联场锚点的确定性不可变哈希。 */
+export function computeSceneAnchorHash(input: {
+	readonly sceneNumber: number;
+	readonly previousEndNodeId: string;
+	readonly sceneStartNodeId: string;
+	readonly boundary: string;
+}): string {
+	return hashDeterministicHex(
+		`scene-anchor\u0000${input.sceneNumber}\u0000${input.previousEndNodeId}\u0000${input.sceneStartNodeId}\u0000${input.boundary}`,
+		16,
+	);
+}
+
 /** 按前缀三区（coldPrefix / chapterArchives / historyBlocks）构造可比较的冻结分区摘要。 */
 export function computePrefixZones(
 	coldPrefix: readonly CompiledPromptMessage[],
@@ -230,7 +262,13 @@ export function computePrefixZones(
 		historyBlocks.map((h) =>
 			Object.freeze({
 				nodeId: h.nodeId,
-				hash: hashDeterministicHex(`${h.role}\u0000${h.content}`, 16),
+				hash:
+					h.kind === "scene-anchor"
+						? hashDeterministicHex(
+								`${h.kind}\u0000${h.sceneStartNodeId}\u0000${h.anchorHash}\u0000${h.role}\u0000${h.content}`,
+								16,
+							)
+						: hashDeterministicHex(`${h.role}\u0000${h.content}`, 16),
 				bytes: utf8ByteLength(h.content),
 			}),
 		);
@@ -467,6 +505,11 @@ export function fingerprintColdPrefix(
 	}
 	for (const h of historyBlocks) {
 		feed("history");
+		if (h.kind === "scene-anchor") {
+			feed(h.kind);
+			feed(h.sceneStartNodeId);
+			feed(h.anchorHash);
+		}
 		feed(h.nodeId);
 		feed(h.role);
 		feed(h.content);
@@ -501,7 +544,35 @@ export function createCompiledTurnIR(
 					`historyBlocks[${i}] 的消息角色不合法：${String(h.role)}`,
 				);
 			}
+			if (h.kind === "scene-anchor") {
+				if (h.role !== "system") {
+					throw new Error(`historyBlocks[${i}] 的场锚点消息角色必须是 system`);
+				}
+				if (
+					typeof h.sceneStartNodeId !== "string" ||
+					h.sceneStartNodeId.length === 0
+				) {
+					throw new Error(
+						`historyBlocks[${i}] 的 sceneStartNodeId 必须是非空字符串`,
+					);
+				}
+				if (typeof h.anchorHash !== "string" || h.anchorHash.length === 0) {
+					throw new Error(`historyBlocks[${i}] 的 anchorHash 必须是非空字符串`);
+				}
+				return Object.freeze({
+					kind: "scene-anchor" as const,
+					nodeId: h.nodeId,
+					sceneStartNodeId: h.sceneStartNodeId,
+					anchorHash: h.anchorHash,
+					role: "system" as const,
+					content: h.content,
+					...(h.viewCacheKey === undefined
+						? {}
+						: { viewCacheKey: h.viewCacheKey }),
+				});
+			}
 			return Object.freeze({
+				...(h.kind === "floor" ? { kind: "floor" as const } : {}),
 				nodeId: h.nodeId,
 				role: h.role,
 				content: h.content,
@@ -543,6 +614,10 @@ export function createCompiledTurnIR(
 		degraded,
 		breakFloor,
 	});
+	const zoneTokens =
+		input.cache?.zoneTokens === undefined
+			? undefined
+			: Object.freeze({ ...input.cache.zoneTokens });
 	const cache: CompiledCacheMeta = Object.freeze({
 		degraded,
 		degradationReason,
@@ -551,6 +626,7 @@ export function createCompiledTurnIR(
 		breakpoints,
 		prefixBytes,
 		prefixZones,
+		...(zoneTokens === undefined ? {} : { zoneTokens }),
 	});
 	const ir = {
 		coldPrefix,

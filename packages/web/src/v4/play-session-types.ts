@@ -10,6 +10,11 @@ export interface FloorNote {
 	readonly title: string;
 	readonly text: string;
 	readonly undoLineId?: string;
+	readonly hintAction?: {
+		readonly kind: "suspectedInfoLeak" | "suspectedOoc" | "bannedWords";
+		readonly reason: string;
+		readonly excerpt?: string;
+	};
 }
 
 export interface FloorMeta {

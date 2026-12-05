@@ -361,6 +361,19 @@ export function createReplayStagingStore(
 			store.listEntities(targetStoryId, options),
 		listStoryRules: (targetStoryId) => store.listStoryRules(targetStoryId),
 		getStorySettings: (targetStoryId) => store.getStorySettings(targetStoryId),
+		getLatestSceneLogOnPath: (nodeId) => store.getLatestSceneLogOnPath(nodeId),
+		listEntityProfiles: (targetStoryId, options) =>
+			store.listEntityProfiles(targetStoryId, options),
+		getStoryValue: (targetStoryId, key) =>
+			store.getStoryValue(targetStoryId, key),
+		setStoryValue: () => undefined,
+		listBackgroundJobs: (options) => store.listBackgroundJobs(options),
+		listSceneArchivesAlongPath: (nodeId) =>
+			store.listSceneArchivesAlongPath(nodeId),
+		getMemoryEventQuotes: (targetStoryId) =>
+			store.getMemoryEventQuotes(targetStoryId),
+		getEventsForPath: (nodeId, options) =>
+			store.getEventsForPath(nodeId, options),
 		listPlayerEdits: stagingPlayerEdits.listPlayerEdits,
 		savePlayerEdit: stagingPlayerEdits.savePlayerEdit,
 		recordEventExtractions: (input: RecordEventExtractionsInput) => {
@@ -577,6 +590,7 @@ function toSceneLog(input: NewSceneLog): SceneLog {
 		states: [...(input.states ?? [])],
 		quotes: input.quotes ?? { submitted: 0, verified: 0 },
 		repairs: [...(input.repairs ?? [])],
+		...(input.hints === undefined ? {} : { hints: [...input.hints] }),
 		createdAt: input.createdAt ?? new Date().toISOString(),
 	};
 }

@@ -17,6 +17,9 @@ import {
 	recomputeBackgroundFromNode,
 	replayBackgroundFromNode,
 	resolveModelForRole,
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerSegment,
 	undoDirectorArrangement,
 } from "@dramaticer/core";
 import type {
@@ -176,6 +179,26 @@ export async function handleNextStoryRoute(
 		sendJson(res, 200, storyFloors(options, storyId));
 		return true;
 	}
+	if (third === "embeddings" && fourth === "rebuild" && parts.length === 4) {
+		requireMethod(method, ["POST"]);
+		requireStory(options.store, storyId);
+		const batchLimit = options.store.getStorySettings(storyId).batchMaxFloors;
+		const requeued = options.store.requeueStaleEmbeddingsJobs(
+			storyId,
+			batchLimit,
+		);
+		if (requeued > 0 && options.scheduler != null) {
+			options.scheduler.schedule(storyId);
+		}
+		const vectorStats = options.store.getStaleVectorStats(storyId);
+		sendJson(res, 200, {
+			storyId,
+			requeued,
+			staleVectorCount: vectorStats.staleCount,
+			driftedEmbeddingModel: vectorStats.driftedModel,
+		});
+		return true;
+	}
 	if (third === "director") {
 		if (fourth === "stats" && parts.length === 4) {
 			requireMethod(method, ["GET"]);
@@ -333,7 +356,19 @@ interface FloorNote {
 	readonly text: string;
 	/** 这条批注是导演的安排并且锚定了一条剧情线时，可以撤回。 */
 	readonly undoLineId?: string;
+	/** 0-LLM 预筛的非阻断角标提示（可触发一键修改或按原因重写）。 */
+	readonly hintAction?: {
+		readonly kind: "suspectedInfoLeak" | "suspectedOoc" | "bannedWords";
+		readonly reason: string;
+		readonly excerpt?: string;
+	};
 }
+
+const HINT_TITLES: Readonly<Record<string, string>> = {
+	suspectedInfoLeak: "怀疑提前泄密",
+	suspectedOoc: "疑似出戏 / 元叙事",
+	bannedWords: "触发禁用词",
+};
 
 /** 当前路径上每一楼的场次条、批注与开销；正文仍从路径接口读。 */
 function storyFloors(options: ApiRouteOptions, storyId: string) {
@@ -399,6 +434,18 @@ function storyFloors(options: ApiRouteOptions, storyId: string) {
 						...(typeof lineId === "string" ? { undoLineId: lineId } : {}),
 					});
 				}
+			}
+			for (const hint of scene?.hints ?? []) {
+				notes.push({
+					tone: "gold",
+					title: HINT_TITLES[hint.kind] ?? "内容提醒",
+					text: hint.reason,
+					hintAction: {
+						kind: hint.kind,
+						reason: hint.reason,
+						...(hint.excerpt === undefined ? {} : { excerpt: hint.excerpt }),
+					},
+				});
 			}
 			for (const diff of store.getStateDiffs(node.id).slice(0, 6)) {
 				notes.push(stateNote(diff.path, diff.op === "delete", diff.value));
@@ -505,55 +552,18 @@ async function backgroundHealthView(
 	}
 }
 
-/** 状态路径第一段是分类；批注标题用分类的中文名，正文只说「谁的什么变成了什么」。 */
-const STATE_CATEGORY: Readonly<Record<string, string>> = {
-	userWill: "偏好",
-	character: "人物",
-	characters: "人物",
-	clue: "线索",
-	clues: "线索",
-	location: "地点",
-	locations: "地点",
-	item: "物品",
-	items: "物品",
-	player: "主角",
-	world: "世界",
-	scene: "场面",
-	relationship: "关系",
-	relationships: "关系",
-};
-
-const STATE_FIELD: Readonly<Record<string, string>> = {
-	status: "状态",
-	mood: "情绪",
-	location: "位置",
-	text: "内容",
-	hp: "体力",
-	health: "体力",
-	outfit: "衣着",
-	clothes: "衣着",
-	pose: "姿势",
-	action: "行为",
-	attitude: "态度",
-	affection: "好感",
-	trust: "信任",
-	knows: "知道",
-	alive: "生死",
-	owner: "归属",
-	count: "数量",
-	note: "备注",
-};
-
 function stateNote(
 	path: readonly string[],
 	removed: boolean,
 	value: unknown,
 ): { tone: "plain"; title: string; text: string } {
 	const [head = "", ...rest] = path;
-	const title = STATE_CATEGORY[head] ?? "状态";
-	const segments = STATE_CATEGORY[head] === undefined ? path : rest;
+	const translatedHead = translateLedgerSegment(head);
+	const hasKnownCategory = translatedHead !== head;
+	const title = hasKnownCategory ? translatedHead : "状态";
+	const segments = hasKnownCategory ? rest : path;
 	const [subject, ...fields] = segments;
-	const field = fields.map((part) => STATE_FIELD[part] ?? part).join("的");
+	const field = fields.map((part) => translateLedgerField(part)).join("的");
 	const who =
 		subject === undefined
 			? title
@@ -563,6 +573,8 @@ function stateNote(
 	return {
 		tone: "plain",
 		title,
-		text: removed ? `${who}：不再记录` : `${who}：${summarize(value)}`,
+		text: removed
+			? `${who}：不再记录`
+			: `${who}：${summarize(translateLedgerDisplayValue(value))}`,
 	};
 }

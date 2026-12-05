@@ -24,7 +24,8 @@ const CHUNK_DEFAULTS = {
 	maxChars: 400,
 	overlapChars: 80,
 	parentMaxChars: 1200,
-	minQueryChars: 3,
+	minQueryChars: 2,
+	minTrigramChars: 3,
 } as const;
 
 /** 索引策略：固定窗口是旧行为，父子分块检索小块并注入父段。 */
@@ -145,20 +146,62 @@ export function normalizeRetrievalText(text: string): string {
  */
 export function buildTrigramQuery(text: string): string | null {
 	const chars = [...normalizeRetrievalText(text)];
-	if (chars.length < CHUNK_DEFAULTS.minQueryChars) return null;
+	if (chars.length < CHUNK_DEFAULTS.minTrigramChars) return null;
 	const grams = new Set<string>();
 	for (
 		let start = 0;
-		start + CHUNK_DEFAULTS.minQueryChars <= chars.length;
+		start + CHUNK_DEFAULTS.minTrigramChars <= chars.length;
 		start++
 	) {
 		grams.add(
-			chars.slice(start, start + CHUNK_DEFAULTS.minQueryChars).join(""),
+			chars.slice(start, start + CHUNK_DEFAULTS.minTrigramChars).join(""),
 		);
 	}
 	return [...grams]
 		.map((gram) => `"${gram.replaceAll('"', '""')}"`)
 		.join(" OR ");
+}
+
+const HAN_CHAR_RE = /\p{Script=Han}/u;
+
+/**
+ * 提取连续汉字二元组（bigram），解决 FTS5 trigram 对 2 字中文人名/专有名词无法索引的问题。
+ */
+export function extractCjkBigrams(text: string): readonly string[] {
+	const chars = [...normalizeRetrievalText(text)];
+	if (chars.length < CHUNK_DEFAULTS.minQueryChars) return [];
+	const grams: string[] = [];
+	const seen = new Set<string>();
+	for (let i = 0; i + 1 < chars.length; i += 1) {
+		const left = chars[i] ?? "";
+		const right = chars[i + 1] ?? "";
+		if (!HAN_CHAR_RE.test(left) || !HAN_CHAR_RE.test(right)) continue;
+		const gram = `${left}${right}`;
+		if (seen.has(gram)) continue;
+		seen.add(gram);
+		grams.push(gram);
+	}
+	return grams;
+}
+
+export interface RetrievalQueryPlan {
+	readonly trigramQuery: string | null;
+	readonly bigramQuery: string | null;
+}
+
+/** 构造混合检索查询计划：3+ 字符走 trigram，2+ 汉字走 bigram 精确召回。 */
+export function buildRetrievalQuery(text: string): RetrievalQueryPlan | null {
+	const normalized = normalizeRetrievalText(text);
+	const chars = [...normalized];
+	if (chars.length < CHUNK_DEFAULTS.minQueryChars) return null;
+	const trigramQuery = buildTrigramQuery(normalized);
+	const bigrams = extractCjkBigrams(normalized);
+	const bigramQuery =
+		bigrams.length > 0
+			? bigrams.map((gram) => `"${gram.replaceAll('"', '""')}"`).join(" OR ")
+			: null;
+	if (trigramQuery === null && bigramQuery === null) return null;
+	return { trigramQuery, bigramQuery };
 }
 
 export type RetrievalKind = "chunk" | "event";

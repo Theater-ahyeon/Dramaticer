@@ -14,6 +14,10 @@ import {
 	type RetrievalSource,
 	normalizeRetrievalText,
 } from "../domain/retrieval.js";
+import {
+	compileExcludedLoreMatchers,
+	matchesExcludedLore,
+} from "../domain/story-settings.js";
 import { type Entity, normalizeEntityName } from "../entity.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
@@ -279,6 +283,12 @@ export async function rankMemoryRoutes(
 	const chunksExcluded = viewpointAliases !== null;
 
 	const emptyQuery = normalizeRetrievalText(query).length === 0;
+	const excludedMatchers =
+		typeof store.getStorySettings === "function"
+			? compileExcludedLoreMatchers(
+					store.getStorySettings(storyId).excludedLorePatterns,
+				)
+			: [];
 	const routes: RouteResult[] = [];
 	const branchOptions = beforeNodeId === null ? {} : { beforeNodeId };
 
@@ -291,12 +301,17 @@ export async function rankMemoryRoutes(
 			});
 			routes.push({
 				route: "bm25",
-				items: bm25.map((match) => ({
-					kind: "chunk",
-					nodeId: match.nodeId,
-					parentOrdinal: match.parentOrdinal,
-					parentText: match.parentText,
-				})),
+				items: bm25
+					.filter(
+						(match) =>
+							!matchesExcludedLore(excludedMatchers, [match.parentText]),
+					)
+					.map((match) => ({
+						kind: "chunk",
+						nodeId: match.nodeId,
+						parentOrdinal: match.parentOrdinal,
+						parentText: match.parentText,
+					})),
 			});
 
 			if (options.embedder) {
@@ -313,12 +328,17 @@ export async function rankMemoryRoutes(
 				routes.push({
 					route: "vector",
 					items: dedupeChunkItems(
-						matches.map((match) => ({
-							kind: "chunk" as const,
-							nodeId: match.nodeId,
-							parentOrdinal: match.parentOrdinal,
-							parentText: match.parentText,
-						})),
+						matches
+							.filter(
+								(match) =>
+									!matchesExcludedLore(excludedMatchers, [match.parentText]),
+							)
+							.map((match) => ({
+								kind: "chunk" as const,
+								nodeId: match.nodeId,
+								parentOrdinal: match.parentOrdinal,
+								parentText: match.parentText,
+							})),
 						limit,
 					),
 				});

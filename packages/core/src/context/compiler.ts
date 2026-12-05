@@ -4,6 +4,7 @@ import {
 	type CompiledHistoryBlock,
 	type CompiledPromptMessage,
 	type CompiledTurnIR,
+	type CompiledZoneTokens,
 	type SerializeCompiledTurnOptions,
 	type TransportRewriter,
 	createCompiledTurnIR,
@@ -19,6 +20,9 @@ import type {
 	ContextTraceEntry,
 } from "./assembler.js";
 import { WRITING_CONTRACT_SEGMENT_ID } from "./template.js";
+
+/** 原生模式 `hotSuffix` 默认预算上限（tokens），守住三层单调缓存热后缀紧凑性。 */
+export const DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET = 800;
 
 /** 冷前缀允许放置的静态/常驻槽位；其余槽位出现在 history 之前将触发缓存降级标记。 */
 const COLD_SLOT_NAMES: ReadonlySet<string> = new Set([
@@ -50,6 +54,8 @@ export interface InHistoryInsertion {
 export interface CompileTurnContextInput extends SerializeCompiledTurnOptions {
 	readonly assembled: AssembledContext;
 	readonly budgetTokens: number;
+	/** 原生热后缀硬上限（可选，原生模式默认 800 tokens）。 */
+	readonly hotSuffixBudgetTokens?: number;
 	readonly supplements?: readonly TurnContextSupplement[];
 	readonly inHistoryInsertions?: readonly InHistoryInsertion[];
 	readonly assistantPrefill?: string | null;
@@ -109,7 +115,7 @@ function applySuffixToHistoryBlocks(
 	const next = [...blocks];
 	for (let i = next.length - 1; i >= 0; i -= 1) {
 		const block = next[i];
-		if (block?.role === "user") {
+		if (block?.kind !== "scene-anchor" && block?.role === "user") {
 			next[i] = { ...block, content: lastAssembledUser };
 			break;
 		}
@@ -251,11 +257,34 @@ export function compileTurnContext(
 	const coldPrefix: CompiledPromptMessage[] = [];
 	const chapterArchives: CompiledChapterArchive[] = [];
 	let historyBlocks: CompiledHistoryBlock[] = [];
-	const hotSuffix: CompiledPromptMessage[] = [];
 	let contract: CompiledPromptMessage | null = null;
 	let layoutDegraded = false;
 	let layoutDegradationReason: string | null = null;
 	let layoutBreakFloor: number | null = null;
+
+	const assembledEntries = input.assembled.trace.entries.map((entry) => ({
+		...entry,
+	}));
+	const assembledEntryById = new Map<
+		string,
+		(typeof assembledEntries)[number]
+	>();
+	for (const entry of assembledEntries) {
+		if (entry.status === "included") {
+			assembledEntryById.set(entry.segmentId, entry);
+		}
+	}
+
+	interface HotSuffixEntry {
+		readonly sourceKind: "assembled" | "supplement";
+		readonly segmentId: string;
+		readonly priority: number;
+		readonly forced: boolean;
+		readonly tokens: number;
+		readonly messages: readonly CompiledPromptMessage[];
+	}
+	const hotSuffixEntries: HotSuffixEntry[] = [];
+	const forceIncludeSet = new Set(input.forceIncludeSegmentIds ?? []);
 
 	segments.forEach((segment, index) => {
 		if (segment.segmentId === WRITING_CONTRACT_SEGMENT_ID) {
@@ -266,9 +295,21 @@ export function compileTurnContext(
 			return;
 		}
 		if (segment.zone === "hotSuffix") {
-			for (const message of segment.messages) {
-				hotSuffix.push({ role: message.role, content: message.content });
-			}
+			const msgs = segment.messages.map((m) => ({
+				role: m.role,
+				content: m.content,
+			}));
+			const traceEntry = assembledEntryById.get(segment.segmentId);
+			hotSuffixEntries.push({
+				sourceKind: "assembled",
+				segmentId: segment.segmentId,
+				priority: traceEntry?.priority ?? 0,
+				forced:
+					forceIncludeSet.has(segment.segmentId) ||
+					msgs.some((m) => m.role === "user"),
+				tokens: estimateMessagesTokens(msgs, estimator),
+				messages: msgs,
+			});
 			return;
 		}
 		if (historyIdx !== -1 && index === historyIdx) {
@@ -298,9 +339,21 @@ export function compileTurnContext(
 			}
 			return;
 		}
-		for (const message of segment.messages) {
-			hotSuffix.push({ role: message.role, content: message.content });
-		}
+		const msgs = segment.messages.map((m) => ({
+			role: m.role,
+			content: m.content,
+		}));
+		const traceEntry = assembledEntryById.get(segment.segmentId);
+		hotSuffixEntries.push({
+			sourceKind: "assembled",
+			segmentId: segment.segmentId,
+			priority: traceEntry?.priority ?? 0,
+			forced:
+				forceIncludeSet.has(segment.segmentId) ||
+				msgs.some((m) => m.role === "user"),
+			tokens: estimateMessagesTokens(msgs, estimator),
+			messages: msgs,
+		});
 	});
 
 	// 统一预算裁剪回合补充项与历史中插项，并完整记入 trace.entries（含 budget-dropped）。
@@ -340,7 +393,6 @@ export function compileTurnContext(
 		orderIndex += 1;
 	}
 
-	const forceIncludeSet = new Set(input.forceIncludeSegmentIds ?? []);
 	const initialBudget = Math.max(
 		0,
 		input.budgetTokens - input.assembled.trace.totalTokens,
@@ -419,6 +471,7 @@ export function compileTurnContext(
 
 	const keptInHistory: InHistoryInsertion[] = [];
 	const extraEntries: ContextTraceEntry[] = [];
+	const extraEntryById = new Map<string, ContextTraceEntry>();
 	let addedTokens = 0;
 	for (const candidate of candidates) {
 		const included = keptOrders.has(candidate.orderIndex);
@@ -432,7 +485,7 @@ export function compileTurnContext(
 			candidate.kind === "in-history"
 				? formatSupplementPreview([candidate.item.message])
 				: formatSupplementPreview(candidate.item.messages);
-		extraEntries.push({
+		const entry: ContextTraceEntry = {
 			segmentId: candidate.item.id,
 			kind: "static",
 			slot: null,
@@ -442,7 +495,9 @@ export function compileTurnContext(
 			status: included ? "included" : "budget-dropped",
 			zone,
 			...(preview === undefined ? {} : { preview }),
-		});
+		};
+		extraEntries.push(entry);
+		extraEntryById.set(candidate.item.id, entry);
 		if (!included) continue;
 		addedTokens += candidate.tokens;
 		if (candidate.kind === "in-history") {
@@ -452,11 +507,98 @@ export function compileTurnContext(
 				coldPrefix.push({ role: msg.role, content: msg.content });
 			}
 		} else {
-			for (const msg of candidate.item.messages) {
-				hotSuffix.push({ role: msg.role, content: msg.content });
+			const msgs = candidate.item.messages.map((msg) => ({
+				role: msg.role,
+				content: msg.content,
+			}));
+			hotSuffixEntries.push({
+				sourceKind: "supplement",
+				segmentId: candidate.item.id,
+				priority: candidate.item.priority,
+				forced:
+					forceIncludeSet.has(candidate.item.id) ||
+					candidate.item.id.startsWith("reroll:") ||
+					candidate.item.id.startsWith("reinject:") ||
+					msgs.some((msg) => msg.role === "user"),
+				tokens: candidate.tokens,
+				messages: msgs,
+			});
+		}
+	}
+
+	let droppedAssembledTokens = 0;
+	if (input.hotSuffixBudgetTokens !== undefined) {
+		let hotTokens = hotSuffixEntries.reduce(
+			(sum, item) => sum + item.tokens,
+			0,
+		);
+		while (hotTokens > input.hotSuffixBudgetTokens) {
+			let dropIndex = -1;
+			let lowestPriority = Number.POSITIVE_INFINITY;
+			for (let i = 0; i < hotSuffixEntries.length; i += 1) {
+				const item = hotSuffixEntries[i];
+				if (item === undefined || item.forced) continue;
+				if (item.priority <= lowestPriority) {
+					lowestPriority = item.priority;
+					dropIndex = i;
+				}
+			}
+			if (dropIndex === -1) break;
+			const [dropped] = hotSuffixEntries.splice(dropIndex, 1);
+			if (dropped === undefined) break;
+			hotTokens -= dropped.tokens;
+			if (dropped.sourceKind === "assembled") {
+				const traceIdx = assembledEntries.findIndex(
+					(entry) =>
+						entry.segmentId === dropped.segmentId &&
+						entry.status === "included",
+				);
+				if (traceIdx !== -1) {
+					const prev = assembledEntries[traceIdx] as ContextTraceEntry;
+					const preview =
+						prev.preview ?? formatSupplementPreview(dropped.messages);
+					assembledEntries[traceIdx] = {
+						...prev,
+						status: "budget-dropped",
+						zone: "hotSuffix",
+						...(preview === undefined ? {} : { preview }),
+					};
+					droppedAssembledTokens += prev.tokens;
+				}
+			} else {
+				const extraIdx = extraEntries.findIndex(
+					(entry) =>
+						entry.segmentId === dropped.segmentId &&
+						entry.status === "included",
+				);
+				if (extraIdx !== -1) {
+					const prev = extraEntries[extraIdx] as ContextTraceEntry;
+					extraEntries[extraIdx] = {
+						...prev,
+						status: "budget-dropped",
+					};
+					addedTokens -= prev.tokens;
+				}
 			}
 		}
 	}
+	const hotSuffix: CompiledPromptMessage[] = hotSuffixEntries.flatMap(
+		(item) => item.messages,
+	);
+
+	const zoneTokens: CompiledZoneTokens = {
+		coldPrefix: estimateMessagesTokens(coldPrefix, estimator),
+		chapterArchives: chapterArchives.reduce(
+			(sum, archive) => sum + estimator(archive.content),
+			0,
+		),
+		historyBlocks: historyBlocks.reduce(
+			(sum, block) => sum + estimator(block.content),
+			0,
+		),
+		hotSuffix: estimateMessagesTokens(hotSuffix, estimator),
+		contract: contract === null ? 0 : estimator(contract.content),
+	};
 
 	const coldPrefixHash = fingerprintColdPrefix(
 		coldPrefix,
@@ -475,6 +617,7 @@ export function compileTurnContext(
 			degradationReason: layoutDegradationReason,
 			breakFloor: layoutBreakFloor,
 			coldPrefixHash,
+			zoneTokens,
 		},
 	});
 
@@ -506,6 +649,7 @@ export function compileTurnContext(
 				degradationReason: rewritten.degradationReason,
 				breakFloor: rewritten.breakFloor,
 				coldPrefixHash,
+				zoneTokens,
 			},
 		});
 	} else {
@@ -514,8 +658,11 @@ export function compileTurnContext(
 
 	const trace: ContextTrace = {
 		budgetTokens: input.budgetTokens,
-		totalTokens: input.assembled.trace.totalTokens + addedTokens,
-		entries: [...input.assembled.trace.entries, ...extraEntries],
+		totalTokens: Math.max(
+			0,
+			input.assembled.trace.totalTokens - droppedAssembledTokens + addedTokens,
+		),
+		entries: [...assembledEntries, ...extraEntries],
 	};
 
 	return {

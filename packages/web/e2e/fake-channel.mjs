@@ -82,11 +82,62 @@ function systemText(body) {
 		.join("\n");
 }
 
+const HOT_SUFFIX_PREFIXES = [
+	"写作契约：",
+	"块格式参考：",
+	"请直接以以下开头",
+	"此刻局面",
+	"相关记忆",
+	"动态命中世界书",
+	"当前场景图谱：",
+	"远距图谱召回：",
+	"世界图谱",
+	"当前状态：",
+	"人物档案：",
+	"知情标注（",
+	"重逢档案：",
+	"用户意志：",
+	"相关页面：",
+	"世界索引：",
+	"现场分析：",
+	"场面卡：",
+	"当前卷",
+	"剧情走向",
+	"剧情小品",
+	"导演",
+	"写作选项",
+	"【写作要求】",
+	"【重写原因】",
+	"【第 ",
+	"【场景",
+	"【主线】",
+	"【章节】",
+	"【记忆】",
+	"【实体】",
+	"【规则】",
+	"【检索】",
+	"【文风】",
+	"【索引】",
+	"【常识】",
+	"【常驻】",
+	"【玩家在运行中追加的指引】",
+	"场景锚点",
+	"本轮准备",
+	"自查清单",
+	"工作区说明",
+	"重写纠偏",
+];
+
 function lastUserText(body) {
-	const message = [...body.messages]
-		.reverse()
-		.find((item) => item.role === "user");
-	return message === undefined ? "" : textOf(message.content);
+	const userMessages = body.messages.filter((item) => item.role === "user");
+	for (let index = userMessages.length - 1; index >= 0; index -= 1) {
+		const text = textOf(userMessages[index].content);
+		if (!HOT_SUFFIX_PREFIXES.some((prefix) => text.startsWith(prefix))) {
+			return text;
+		}
+	}
+	const fallback = userMessages.at(-1);
+	return fallback === undefined ? "" : textOf(fallback.content);
 }
 
 function targetFloorRaw(userText) {

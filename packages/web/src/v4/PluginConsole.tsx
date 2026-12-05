@@ -5,7 +5,14 @@ import type {
 	StoryPluginsView,
 	UpdateStoryPluginsRequest,
 } from "@dramaticer/protocol";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { ApiError, api } from "../api";
 import { Sw, errorText, useToast } from "./ui";
 
@@ -71,53 +78,93 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	const [actionError, setActionError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [migrating, setMigrating] = useState(false);
+	const queueRef = useRef<Promise<void>>(Promise.resolve());
+	const inFlightCountRef = useRef(0);
+	const pendingSwitchesRef = useRef<Map<string, boolean>>(new Map());
+	const mountedRef = useRef(true);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
 
 	const load = useCallback(async () => {
 		try {
 			const next = await api.getStoryPlugins(storyId);
-			setView(next);
-			setLoadError(null);
+			if (mountedRef.current) {
+				setView(next);
+				setLoadError(null);
+			}
 		} catch (error) {
-			setLoadError(errorText(error));
+			if (mountedRef.current) {
+				setLoadError(errorText(error));
+			}
 		}
 	}, [storyId]);
 
 	useEffect(() => {
+		pendingSwitchesRef.current.clear();
 		void load();
 	}, [load]);
 
-	const applyUpdate = async (
+	const applyUpdate = (
 		request: UpdateStoryPluginsRequest,
 		notice?: string,
+		onSettled?: () => void,
 	) => {
-		if (busy) return;
+		inFlightCountRef.current += 1;
 		setBusy(true);
-		setActionError(null);
-		try {
-			const updated = await api.updateStoryPlugins(storyId, request);
-			setView(updated);
-			setConflict(null);
-			if (notice) toast(notice);
-		} catch (error) {
-			const details = extractConflictDetails(error);
-			if (details !== null) {
-				setConflict(details);
-			} else {
-				setActionError(errorText(error));
+		const run = async () => {
+			if (mountedRef.current) setActionError(null);
+			try {
+				const updated = await api.updateStoryPlugins(storyId, request);
+				if (mountedRef.current) {
+					setView(updated);
+					setConflict(null);
+					if (notice) toast(notice);
+				}
+			} catch (error) {
+				if (mountedRef.current) {
+					const details = extractConflictDetails(error);
+					if (details !== null) {
+						setConflict(details);
+					} else {
+						setActionError(errorText(error));
+					}
+				}
+			} finally {
+				onSettled?.();
+				inFlightCountRef.current -= 1;
+				if (mountedRef.current && inFlightCountRef.current === 0) {
+					setBusy(false);
+				}
 			}
-		} finally {
-			setBusy(false);
-		}
+		};
+		const next = queueRef.current.then(run, run);
+		queueRef.current = next;
+		return next;
 	};
 
 	const selectProfile = (profileId: StoryPluginProfileId, title: string) => {
+		pendingSwitchesRef.current.clear();
 		void applyUpdate({ profileId }, `已切换为「${title}」`);
 	};
 
-	const togglePlugin = (item: StoryPluginItemView, nextEnabled: boolean) => {
+	const togglePlugin = (item: StoryPluginItemView) => {
+		const currentEnabled =
+			pendingSwitchesRef.current.get(item.id) ?? item.enabled;
+		const nextEnabled = !currentEnabled;
+		pendingSwitchesRef.current.set(item.id, nextEnabled);
 		void applyUpdate(
 			{ switches: { [item.id]: nextEnabled } },
 			`${nextEnabled ? "已开启" : "已停用（保留既有数据）"}「${item.title}」`,
+			() => {
+				if (pendingSwitchesRef.current.get(item.id) === nextEnabled) {
+					pendingSwitchesRef.current.delete(item.id);
+				}
+			},
 		);
 	};
 
@@ -306,7 +353,7 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 							<Sw
 								label={item.title}
 								checked={item.enabled}
-								onChange={(checked) => togglePlugin(item, checked)}
+								onChange={() => togglePlugin(item)}
 							/>
 						</div>
 					))}

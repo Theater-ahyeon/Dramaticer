@@ -9,9 +9,12 @@ import type { LlmChannelsConfig, LlmModelConfig } from "./channel-types.js";
 import { parseChannelsConfig } from "./channels-parse.js";
 
 export {
+	CACHE_RETENTION_VALUES,
+	type CacheRetention,
 	type ChannelYamlInput,
 	type ChannelsKeyRefs,
 	type ChannelsYamlUpdate,
+	DEFAULT_CACHE_RETENTION,
 	DEFAULT_OUTPUT_MAX_TOKENS,
 	type EmbeddingApi,
 	type EmbeddingProviderConfig,
@@ -32,7 +35,9 @@ export {
 	type ModelYamlInput,
 	type RerankerApi,
 	type RerankerProviderConfig,
+	assertCacheRetention,
 	assertToolTransport,
+	isCacheRetention,
 	isLlmChannelApi,
 	isToolTransport,
 } from "./channel-types.js";

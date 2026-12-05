@@ -1,14 +1,18 @@
 import type { NotebookPatch } from "../domain/memory.js";
 import type {
+	EntitySummaryCacheEntry,
 	NotebookPastEntry,
 	NotebookSection,
 	NotebookVersion,
 } from "../store/repos/memory.js";
 import type { StoryStore } from "../store/story-store.js";
+import { requireAnchor } from "./view-shared.js";
+import { type WikiPage, compileWikiPages } from "./view-wiki.js";
 import { readMemoryState } from "./view.js";
 
 export {
 	NOTEBOOK_SECTIONS,
+	type EntitySummaryCacheEntry,
 	type NotebookPastEntry,
 	type NotebookSection,
 	type NotebookVersion,
@@ -334,4 +338,140 @@ export function rollbackNotebook(
 		source: "rollback",
 		note: `回到第 ${versionId} 版`,
 	});
+}
+
+export const ENTITY_BASE_PROFILE_DIRTY_KV_PREFIX = "memory.base_profile_dirty:";
+
+export function markEntityBaseProfileDirty(
+	store: Pick<StoryStore, "setStoryValue">,
+	storyId: string,
+	entityId: string,
+	nodeId: string,
+): void {
+	store.setStoryValue(
+		storyId,
+		`${ENTITY_BASE_PROFILE_DIRTY_KV_PREFIX}${entityId}`,
+		nodeId,
+	);
+}
+
+export function clearEntityBaseProfileDirty(
+	store: Pick<StoryStore, "setStoryValue">,
+	storyId: string,
+	entityId: string,
+): void {
+	store.setStoryValue(
+		storyId,
+		`${ENTITY_BASE_PROFILE_DIRTY_KV_PREFIX}${entityId}`,
+		null,
+	);
+}
+
+export function isEntityBaseProfileDirty(
+	store: Pick<StoryStore, "getStoryValue">,
+	storyId: string,
+	entityId: string,
+): boolean {
+	return (
+		store.getStoryValue(
+			storyId,
+			`${ENTITY_BASE_PROFILE_DIRTY_KV_PREFIX}${entityId}`,
+		) !== null
+	);
+}
+
+const MAX_ENTITY_SUMMARY_CHARS = 360;
+
+function clipSummary(text: string, limit = MAX_ENTITY_SUMMARY_CHARS): string {
+	const trimmed = text.trim();
+	return trimmed.length <= limit ? trimmed : `${trimmed.slice(0, limit)}…`;
+}
+
+/**
+ * 确定性实体派生缓存（500/1000 楼长程防膨胀）：
+ * 仅从当前路径上的 `scene_archives` + `entity_profiles` + `notebook_versions`
+ * 重建每个实体的 merged 摘要并写入 `entity_summary_cache`，可随时删除后无损重算。
+ */
+export function rebuildEntitySummaryCache(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string,
+): readonly EntitySummaryCacheEntry[] {
+	const archives = store.listSceneArchivesAlongPath(nodeId);
+	const entities = store.listEntities(storyId);
+	const profiles = new Map(
+		store.listEntityProfiles(storyId).map((p) => [p.entityId, p] as const),
+	);
+	const pages = new Map(
+		readNotebookPages(store, storyId, nodeId).map((p) => [p.entityId, p]),
+	);
+
+	// 按实体名汇总沿路归档里出现的最近动机/状态轨迹（最多保留最近 4 场，防 500/1000 楼上下文爆炸）。
+	const recentFragmentsByEntityName = new Map<string, string[]>();
+	for (const archive of archives) {
+		for (const profile of archive.profiles) {
+			const parts = [
+				profile.want ? `想要:${profile.want}` : "",
+				profile.unresolved ? `未了:${profile.unresolved}` : "",
+			].filter((s) => s.length > 0);
+			if (parts.length === 0) continue;
+			const list = recentFragmentsByEntityName.get(profile.who) ?? [];
+			list.push(parts.join("；"));
+			if (list.length > 4) list.shift();
+			recentFragmentsByEntityName.set(profile.who, list);
+		}
+	}
+
+	const saved: EntitySummaryCacheEntry[] = [];
+	const updatedAt = new Date().toISOString();
+	for (const entity of entities) {
+		const profile = profiles.get(entity.id);
+		const page = pages.get(entity.id);
+		const selfReality = (profile?.deepProfile || page?.base || "").trim();
+		const publicReputation = (
+			profile?.publicProfile || entity.description
+		).trim();
+		const fragments = recentFragmentsByEntityName.get(entity.name) ?? [];
+		const mergedParts = [
+			selfReality.length > 0
+				? `自身实况：${clipSummary(selfReality, 120)}`
+				: "",
+			publicReputation.length > 0
+				? `外界口碑：${clipSummary(publicReputation, 120)}`
+				: "",
+			page?.now.trim() ? `近况：${clipSummary(page.now, 100)}` : "",
+			fragments.length > 0 ? `近期轨迹：${fragments.join(" / ")}` : "",
+		].filter((part) => part.length > 0);
+		const mergedSummary = clipSummary(mergedParts.join("｜"));
+		saved.push(
+			store.saveEntitySummaryCache({
+				storyId,
+				nodeId,
+				entityId: entity.id,
+				selfReality,
+				publicReputation,
+				mergedSummary,
+				sourceArchiveCount: archives.length,
+				updatedAt,
+			}),
+		);
+	}
+	return saved;
+}
+
+/** 从记录与归档重新整理百科与实体摘要缓存，保持同主题玩家锁定条目优先胜出。 */
+export function recomputeMemoryWiki(
+	store: StoryStore,
+	storyId: string,
+	pageId: string | null = null,
+	nodeId: string | null = null,
+): { readonly pages: WikiPage[]; readonly page: WikiPage | null } {
+	const anchor = requireAnchor(store, storyId, nodeId);
+	if (anchor !== null && store.listSceneArchivesAlongPath(anchor).length > 0) {
+		rebuildEntitySummaryCache(store, storyId, anchor);
+	}
+	const pages = compileWikiPages(store, storyId, anchor);
+	const page =
+		pageId === null ? null : (pages.find((item) => item.id === pageId) ?? null);
+	return { pages, page };
 }

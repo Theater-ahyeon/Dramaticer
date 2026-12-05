@@ -300,6 +300,36 @@ export function PlayFloorList({
 													)}
 												</>
 											)}
+											{note.hintAction === undefined ? null : (
+												<>
+													<br />
+													<span className="undo-choice">
+														<button
+															type="button"
+															disabled={busy}
+															onClick={() => startFix(node.id)}
+														>
+															一键改这句
+														</button>
+														{node.id === lastId ? (
+															<button
+																type="button"
+																disabled={busy}
+																onClick={() =>
+																	reroll(
+																		note.hintAction?.kind === "suspectedOoc"
+																			? "off-character"
+																			: "ignored-instruction",
+																		note.hintAction?.reason ?? "修改本楼问题",
+																	)
+																}
+															>
+																按此原因重写
+															</button>
+														) : null}
+													</span>
+												</>
+											)}
 										</div>
 									))}
 								</aside>

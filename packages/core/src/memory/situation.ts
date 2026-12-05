@@ -102,10 +102,15 @@ export function renderSituationCard(
 	options: {
 		readonly maxTokens?: number;
 		readonly estimator?: TokenEstimator;
+		/** 当 `native.world-codex` L1 已覆盖在场角色与场景认知边界时跳过重复行。 */
+		readonly skipCodexDuplicates?: boolean;
 	} = {},
 ): SituationCard | null {
 	const estimator = options.estimator ?? createTokenEstimator();
 	const maxTokens = options.maxTokens ?? SITUATION_MAX_TOKENS;
+	const skipCodexDuplicates =
+		options.skipCodexDuplicates === true &&
+		store.listEntities(storyId).length > 0;
 	const items = readMemoryState(store, storyId, nodeId);
 	const cardStateful = items.some((item) => item.path[0] === "mvu");
 	const groups = groupByOwner(items);
@@ -159,7 +164,7 @@ export function renderSituationCard(
 							Math.max(...[...left.fields.values()].map((f) => f.floorNo)),
 					)
 					.slice(0, 4);
-	for (const person of shown) {
+	for (const person of skipCodexDuplicates ? [] : shown) {
 		const details = cardStateful
 			? []
 			: CHARACTER_FIELDS.flatMap(({ field, label }) => {
@@ -221,6 +226,48 @@ export function renderSituationCard(
 			priority: 2,
 		});
 	}
+	const latestArchive = store.listSceneArchivesAlongPath(nodeId).at(-1);
+	if (latestArchive !== undefined) {
+		const rawMotivations = store.getStoryValue(
+			storyId,
+			`memory.scene_motivations:${latestArchive.endNodeId}`,
+		);
+		if (Array.isArray(rawMotivations)) {
+			for (const entry of rawMotivations) {
+				if (
+					entry === null ||
+					typeof entry !== "object" ||
+					Array.isArray(entry)
+				) {
+					continue;
+				}
+				const rec = entry as Record<string, unknown>;
+				const who = typeof rec.who === "string" ? rec.who.trim() : "";
+				const surface =
+					typeof rec.surfaceAttitude === "string"
+						? rec.surfaceAttitude.trim()
+						: "";
+				const desire =
+					typeof rec.trueDesire === "string" ? rec.trueDesire.trim() : "";
+				const hiding = typeof rec.hiding === "string" ? rec.hiding.trim() : "";
+				if (who.length === 0 || presentSet.size === 0 || !presentSet.has(who)) {
+					continue;
+				}
+				if (
+					surface.length === 0 &&
+					desire.length === 0 &&
+					hiding.length === 0
+				) {
+					continue;
+				}
+				lines.push({
+					text: `角色动机（${who}）：表面态度：${surface || "平常"}｜真实诉求：${desire || "待观察"}｜正在隐瞒什么：${hiding || "无"}`,
+					source: { kind: "scene", nodeId: latestArchive.endNodeId },
+					priority: 2,
+				});
+			}
+		}
+	}
 
 	const dead = characters.filter((person) => {
 		const status = textOf(person.fields.get("status")?.value);
@@ -237,7 +284,9 @@ export function renderSituationCard(
 		}
 	}
 
-	const secrets = readMemorySecrets(store, storyId, nodeId).slice(-6);
+	const secrets = skipCodexDuplicates
+		? []
+		: readMemorySecrets(store, storyId, nodeId).slice(-6);
 	const presentBeliefFilter = presentSet.size > 0 ? presentSet : undefined;
 	for (const belief of collectPositiveBeliefLines(
 		secrets,

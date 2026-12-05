@@ -6,7 +6,16 @@ import {
 	compileWikiPage,
 	compileWikiPages,
 	editWikiStatement,
+	formatLocalizedLedgerError,
+	formatRelativeStoryTime,
+	parseLocalizedLedgerValue,
 	readMemoryRecords,
+	readMemoryTimeline,
+	recomputeMemoryWiki,
+	reverseTranslateLedgerValue,
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerOwner,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
@@ -245,5 +254,134 @@ describe("百科页面由记录汇编", () => {
 		expect(
 			records.find((record) => record.id === statement?.recordId)?.kind,
 		).toBe("reflection");
+	});
+
+	it("recomputeMemoryWiki 重算百科并保持同主题玩家锁定条目优先胜出", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "测试" });
+		addEntity(store, "凛");
+		append(store, "n1", null, "assistant", "凛在教室。");
+		setState(store, "n1", LOCATION, "教室");
+		const [page] = compileWikiPages(store, "s1", "n1");
+		if (page === undefined) throw new Error("没有汇编出页面");
+
+		// 玩家在旧条目 id (@0) 或当前 id 上锁定地点为「旧阁楼」
+		editWikiStatement(store, "s1", {
+			pageId: page.id,
+			statementId: `${LOCATION_ID}@0`,
+			text: "location：旧阁楼",
+			locked: true,
+		});
+
+		append(store, "n2", "n1", "assistant", "凛又去了操场。");
+		setState(store, "n2", LOCATION, "操场");
+
+		const recomputed = recomputeMemoryWiki(store, "s1", page.id, "n2");
+		if (recomputed.page === null) throw new Error("重算后没有返回百科页面");
+		const statements = statementsOf(recomputed.page);
+		// 同主题（location）下只有玩家锁定的「旧阁楼」留存，不能再出现自动派生的「操场」副本
+		expect(statements.some((s) => s.text.includes("旧阁楼"))).toBe(true);
+		expect(statements.some((s) => s.text.includes("操场"))).toBe(false);
+	});
+
+	it("相对时间格式化与台账中文化标签 SSOT 正确工作", () => {
+		expect(
+			formatRelativeStoryTime({
+				floorNo: 12,
+				targetTime: "2026-01-01T10:00:00.000Z",
+				nowTime: "2026-01-04T10:00:00.000Z",
+			}),
+		).toBe("距今 3 天前 · 第 12 楼");
+		expect(translateLedgerOwner(["character", "林雪", "location"])).toBe(
+			"角色 · 林雪",
+		);
+		expect(translateLedgerField("affectionInner")).toBe("内在好感");
+		expect(translateLedgerDisplayValue("lead")).toBe("核心");
+		expect(translateLedgerDisplayValue("minor")).toBe("次要");
+		expect(translateLedgerDisplayValue("fulfilled")).toBe("已兑现");
+		expect(translateLedgerDisplayValue(true)).toBe("是");
+		expect(translateLedgerDisplayValue(false)).toBe("否");
+
+		// 反向映射：中文化枚举与布尔值还原为规范键值
+		expect(
+			parseLocalizedLedgerValue("已兑现", ["clue", "c1", "status"], "open"),
+		).toBe("fulfilled");
+		expect(
+			parseLocalizedLedgerValue("推进中", ["clue", "c1", "status"], "open"),
+		).toBe("progress");
+		expect(
+			parseLocalizedLedgerValue("未解", ["clue", "c1", "status"], "fulfilled"),
+		).toBe("open");
+		expect(
+			parseLocalizedLedgerValue("次要", ["character", "林雪", "tier"], "lead"),
+		).toBe("minor");
+		expect(
+			parseLocalizedLedgerValue("核心", ["character", "林雪", "tier"], "minor"),
+		).toBe("lead");
+		expect(parseLocalizedLedgerValue("否", ["mvu", "flag"], true)).toBe(false);
+		expect(parseLocalizedLedgerValue("是", ["mvu", "flag"], false)).toBe(true);
+		expect(
+			reverseTranslateLedgerValue(
+				"核心配角",
+				["x", "roleInStory"],
+				"supporting",
+			),
+		).toBe("main");
+		expect(
+			formatLocalizedLedgerError(
+				'台账路径 "clue"."c1"."status" 无效：status 只能是 open、progress、fulfilled',
+			),
+		).toBe("台账「线索 · c1 · 状态」无效：状态 只能是 未解、推进中、已兑现");
+	});
+
+	it("readMemoryRecords 与 readMemoryTimeline 全量中文化，不泄露英文 schema 键", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "中文化视图" });
+		append(store, "a1", null, "assistant", "林雪现身旧书店。");
+		setState(store, "a1", ["character", "林雪", "tier"], "lead");
+		setState(store, "a1", ["clue", "c1", "status"], "open");
+		setState(store, "a1", ["scene", "current", "place"], "旧书店");
+		setState(
+			store,
+			"a1",
+			["relation", "林雪", "主角", "affectionInner"],
+			"亲近",
+		);
+		store.saveSceneArchive({
+			storyId: "s1",
+			endNodeId: "a1",
+			startNodeId: "a1",
+			floorCount: 1,
+			boundary: "scene-ends",
+			summary: "第一场。",
+			present: ["林雪"],
+			profiles: [],
+			informed: [],
+			stateChanges: [
+				{
+					path: ["scene", "current", "place"],
+					change: "来到书店",
+				},
+			],
+			cluesOpened: [],
+			cluesClosed: [],
+		});
+
+		const records = readMemoryRecords(store, "s1", "a1").map((r) => r.text);
+		expect(records).toEqual(
+			expect.arrayContaining([
+				"角色 · 林雪 · 角色层级：核心",
+				"线索 · c1 · 状态：未解",
+				"场面 · 当前 · 地点：旧书店",
+				"关系 · 林雪 · 主角 · 内在好感：亲近",
+			]),
+		);
+		for (const line of records) {
+			expect(line).not.toMatch(
+				/\b(tier|lead|open|scene|current|place|affectionInner)\b/,
+			);
+		}
+		const timeline = readMemoryTimeline(store, "s1", "a1");
+		expect(timeline[0]?.changes).toEqual(["场面 · 当前 · 地点：来到书店"]);
 	});
 });

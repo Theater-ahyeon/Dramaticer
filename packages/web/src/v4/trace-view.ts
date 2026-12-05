@@ -106,7 +106,7 @@ function buildCacheRows(trace: TurnTrace): readonly TraceRow[] {
 		cache?.degraded === true
 			? `已降级${cache.breakFloor === null || cache.breakFloor === undefined ? "" : `（第 ${cache.breakFloor} 楼）`}`
 			: "冷热分离正常";
-	return [
+	const rows: TraceRow[] = [
 		{ label: "前缀字节稳定率", value: stabilityText },
 		{
 			label: "前缀重建原因",
@@ -115,6 +115,14 @@ function buildCacheRows(trace: TurnTrace): readonly TraceRow[] {
 		{ label: "实测 cached_tokens 命中率", value: hitText },
 		{ label: "缓存布局", value: layoutText },
 	];
+	if (cache?.zoneTokens !== undefined) {
+		const z = cache.zoneTokens;
+		rows.push({
+			label: "分段 token",
+			value: `冷前缀 ${z.coldPrefix} · 章归档 ${z.chapterArchives} · 历史 ${z.historyBlocks} · 热后缀 ${z.hotSuffix} · 契约 ${z.contract}`,
+		});
+	}
+	return rows;
 }
 
 export function buildTraceView(trace: TurnTrace): TraceView {

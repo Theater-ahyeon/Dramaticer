@@ -1,16 +1,19 @@
-import { isJsonObject } from "../json.js";
-import { readLedger } from "../ledger/read.js";
-import { validateLedgerDiff } from "../ledger/schema.js";
-import type { StoryStore } from "../store/story-store.js";
-import type { NewStateDiff } from "../timeline.js";
 import {
+	DEFAULT_WORLD_MODEL_KIND,
 	type WorldModel,
+	type WorldModelKind,
 	type WorldModelReadOptions,
 	type WorldModelView,
 	type WorldModelWrite,
 	type WorldModelWriteResult,
 	assertTimeQuerySupported,
-} from "./types.js";
+	assertWorldModelKind,
+} from "../domain/world-model.js";
+import { isJsonObject } from "../json.js";
+import { readLedger } from "../ledger/read.js";
+import { validateLedgerDiff } from "../ledger/schema.js";
+import type { StoryStore } from "../store/story-store.js";
+import type { NewStateDiff } from "../timeline.js";
 
 /** 现有台账作为世界模型：读取状态快照，写入校验后追加 diff。 */
 export function createLedgerWorldModel(store: StoryStore): WorldModel {
@@ -52,6 +55,18 @@ export function createLedgerWorldModel(store: StoryStore): WorldModel {
 			return { written: inputs.length };
 		},
 	};
+}
+
+/**
+ * 按种类创建世界模型。只剩台账一种实现；旧库里存的 `wiki`、`temporal_graph`
+ * 按台账处理（ADR-0166）。
+ */
+export function createWorldModel(
+	store: StoryStore,
+	kind: WorldModelKind = DEFAULT_WORLD_MODEL_KIND,
+): WorldModel {
+	assertWorldModelKind(kind);
+	return createLedgerWorldModel(store);
 }
 
 function toStateDiff(

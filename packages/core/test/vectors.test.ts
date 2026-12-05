@@ -213,9 +213,11 @@ describe("块向量索引", () => {
 			]),
 		).toThrow("重复写入块");
 		store.insertChunkVectors([{ chunkId, embedding: vectorAt(0) }]);
-		expect(() =>
-			store.insertChunkVectors([{ chunkId, embedding: vectorAt(1) }]),
-		).toThrow();
+		// 支持 drift / 模型切换时覆盖重建同一块向量而不触发 vec0 主键冲突
+		store.insertChunkVectors([
+			{ chunkId, embedding: vectorAt(1), embeddingModelId: "embed-v2" },
+		]);
+		expect(store.getStaleVectorStats("s1").staleCount).toBe(0);
 		expect(() => store.searchVectors([1, 0], { storyId: "s1" })).toThrow(
 			"维度必须是 1024",
 		);

@@ -1,4 +1,5 @@
 import type {
+	CacheRetention,
 	LlmChannelApi,
 	LlmModelProbe,
 	LlmModelRole,
@@ -11,6 +12,15 @@ import type {
 	ModelUpdateInput,
 } from "@dramaticer/protocol";
 import type { FormFieldError } from "./settings-form";
+
+export const CACHE_RETENTION_CHOICES: readonly {
+	readonly value: CacheRetention;
+	readonly label: string;
+}[] = [
+	{ value: "short", label: "标准（5 分钟）" },
+	{ value: "long", label: "长间隔（1 小时）" },
+	{ value: "none", label: "关闭" },
+];
 
 export const CHANNEL_API_CHOICES: readonly {
 	readonly value: LlmChannelApi;
@@ -47,6 +57,7 @@ export interface ChannelFormDraft {
 	readonly maxRetries: string;
 	readonly retryBaseDelayMs: string;
 	readonly timeoutMs: string;
+	readonly cacheRetention: CacheRetention;
 }
 
 export interface ModelFormDraft {
@@ -104,6 +115,7 @@ export function buildChannelsDraft(view: ChannelsView): ChannelsFormDraft {
 			maxRetries: String(channel.maxRetries),
 			retryBaseDelayMs: String(channel.retryBaseDelayMs),
 			timeoutMs: String(channel.timeoutMs),
+			cacheRetention: channel.cacheRetention ?? "short",
 		})),
 		models: view.models.map((model) => ({
 			key: nextDraftKey("model"),
@@ -148,6 +160,7 @@ export function newChannelDraft(): ChannelFormDraft {
 		maxRetries: "2",
 		retryBaseDelayMs: "1000",
 		timeoutMs: "300000",
+		cacheRetention: "short",
 	};
 }
 
@@ -230,6 +243,16 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 			1,
 			errors,
 		);
+		if (
+			!CACHE_RETENTION_CHOICES.some(
+				(item) => item.value === channel.cacheRetention,
+			)
+		) {
+			errors.push({
+				path: `${path}.cacheRetention`,
+				message: "缓存保鲜档位不在允许范围内",
+			});
+		}
 		if (id.length > 0 && !(id in channels)) {
 			channels[id] = {
 				api: channel.api,
@@ -239,6 +262,7 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 				maxRetries: maxRetries ?? 0,
 				retryBaseDelayMs: retryBaseDelayMs ?? 0,
 				timeoutMs: timeoutMs ?? 1,
+				cacheRetention: channel.cacheRetention,
 			};
 		}
 	});
@@ -521,6 +545,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 	maxRetries: "重试次数",
 	retryBaseDelayMs: "重试间隔",
 	timeoutMs: "超时",
+	cacheRetention: "缓存保鲜",
 	contextWindow: "上下文窗口",
 	maxTokens: "输出上限",
 	reasoning: "思考",

@@ -529,3 +529,149 @@ describe("G4：节点级 prompt 视图缓存（含 customStripTags）与 pack.ts
 		).toBe(false);
 	});
 });
+
+describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预算与 zoneTokens", () => {
+	it("Scene 1 无锚点块；切场后在首条非空楼层前插入不可变 SceneAnchorBlock 且受滚动归档自然驱逐", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-anchor", title: "锚点测试" });
+		store.appendNode({
+			id: "a1",
+			storyId: "s-anchor",
+			parentId: null,
+			role: "assistant",
+			raw: "第一场开场。",
+		});
+		store.appendNode({
+			id: "u1",
+			storyId: "s-anchor",
+			parentId: "a1",
+			role: "user",
+			raw: "告别离开。",
+		});
+		store.appendNode({
+			id: "a2",
+			storyId: "s-anchor",
+			parentId: "u1",
+			role: "assistant",
+			raw: "第一场尾声。",
+		});
+		store.saveSceneLog({
+			nodeId: "a2",
+			storyId: "s-anchor",
+			beat: "收束",
+			present: ["凛"],
+			sceneEnds: true,
+			sceneCard: null,
+			bits: [],
+			conditions: [],
+			states: [],
+			quotes: { submitted: 0, verified: 0 },
+			repairs: [],
+		});
+		store.saveSceneArchive({
+			endNodeId: "a2",
+			storyId: "s-anchor",
+			startNodeId: "a1",
+			floorCount: 2,
+			boundary: "scene-ends",
+			summary: "第一场在雨夜收尾。",
+			present: ["凛"],
+			profiles: [],
+			informed: [],
+			stateChanges: [],
+			cluesOpened: [],
+			cluesClosed: [],
+		});
+		store.appendNode({
+			id: "u2",
+			storyId: "s-anchor",
+			parentId: "a2",
+			role: "user",
+			raw: "次日来到钟楼。",
+		});
+		store.appendNode({
+			id: "a3",
+			storyId: "s-anchor",
+			parentId: "u2",
+			role: "assistant",
+			raw: "第二场开始。",
+		});
+
+		const provider = createHistorySlotProvider(store, { limit: 10 });
+		const beforeCut = await provider.provide({
+			slot: "history",
+			storyId: "s-anchor",
+			nodeId: "a2",
+			switches: {},
+			state: undefined,
+		});
+		expect(
+			beforeCut?.historyBlocks?.some((b) => b.kind === "scene-anchor"),
+		).toBe(false);
+
+		const afterCut = await provider.provide({
+			slot: "history",
+			storyId: "s-anchor",
+			nodeId: "a3",
+			switches: {},
+			state: undefined,
+		});
+		const blocks = afterCut?.historyBlocks ?? [];
+		const anchorIdx = blocks.findIndex((b) => b.kind === "scene-anchor");
+		expect(anchorIdx).toBeGreaterThan(0);
+		const anchorBlock = blocks[anchorIdx];
+		expect(anchorBlock?.kind).toBe("scene-anchor");
+		if (anchorBlock?.kind === "scene-anchor") {
+			expect(anchorBlock.nodeId).toBe("scene-anchor:u2");
+			expect(anchorBlock.sceneStartNodeId).toBe("u2");
+			expect(anchorBlock.role).toBe("system");
+			expect(anchorBlock.content).toContain("第 2 场");
+		}
+		// 第一场前缀字节与切场前完全一致（零破坏缓存）
+		expect(blocks.slice(0, anchorIdx).map((b) => b.content)).toEqual(
+			(beforeCut?.historyBlocks ?? []).map((b) => b.content),
+		);
+
+		// 默认原生 hotSuffix <= 800t 门控裁掉超限的非强制项并记录 zoneTokens
+		const compiled = compileTurnContext({
+			assembled: {
+				messages: [{ role: "system", content: "COLD" }],
+				segments: [],
+				trace: { totalTokens: 10, budgetTokens: 16_000, entries: [] },
+				zones: {
+					coldPrefix: [{ role: "system", content: "COLD" }],
+					chapterArchives: [],
+					historyBlocks: blocks,
+					hotSuffix: [
+						{ role: "system", content: "HOT_IMPORTANT" },
+						{ role: "system", content: "HOT_NOISE_".repeat(140) },
+					],
+					contract: { role: "system", content: WRITING_CONTRACT },
+					assistantPrefill: null,
+					degraded: false,
+					degradationReason: null,
+					breakFloor: null,
+				},
+			},
+			budgetTokens: 16_000,
+			hotSuffixBudgetTokens: 800,
+			supplements: [
+				{
+					id: "low-prio-extra",
+					source: "deep:低优补充",
+					zone: "hotSuffix",
+					priority: 5,
+					messages: [{ role: "system", content: "补充碎片".repeat(450) }],
+				},
+			],
+		});
+		expect(compiled.ir.cache.zoneTokens).toBeDefined();
+		expect(compiled.ir.cache.zoneTokens?.hotSuffix ?? 9999).toBeLessThanOrEqual(
+			800,
+		);
+		expect(
+			compiled.trace.entries.find((e) => e.segmentId === "low-prio-extra")
+				?.status,
+		).toBe("budget-dropped");
+	});
+});

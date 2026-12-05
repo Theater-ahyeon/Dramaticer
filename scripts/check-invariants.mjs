@@ -94,7 +94,6 @@ const OWNERSHIP = {
 	edits: { layer: "L2", rank: 2 },
 	ledger: { layer: "L2", rank: 3 },
 	memory: { layer: "L2", rank: 4 },
-	"world-model": { layer: "L2", rank: 4 }, // transitional: merges into memory
 	canon: { layer: "L2", rank: 5 },
 	direction: { layer: "L2", rank: 6 },
 	context: { layer: "L2", rank: 7 },

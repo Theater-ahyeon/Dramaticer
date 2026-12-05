@@ -485,7 +485,16 @@ export function handleJobs(
 			recordedAt: errorTime(job),
 		}));
 	const budget = readBackgroundBudgetSnapshot(options.store, storyId, registry);
-	const view: StoryJobsView = { storyId, counts, recentErrors, calls, budget };
+	const vectorStats = options.store.getStaleVectorStats(storyId);
+	const view: StoryJobsView = {
+		storyId,
+		counts,
+		recentErrors,
+		calls,
+		budget,
+		staleVectorCount: vectorStats.staleCount,
+		driftedEmbeddingModel: vectorStats.driftedModel,
+	};
 	sendJson(res, 200, view);
 }
 

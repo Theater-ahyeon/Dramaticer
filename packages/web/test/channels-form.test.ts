@@ -40,6 +40,7 @@ function viewFixture(overrides: Partial<ChannelsView> = {}): ChannelsView {
 				maxRetries: 2,
 				retryBaseDelayMs: 1_000,
 				timeoutMs: 300_000,
+				cacheRetention: "short",
 			},
 			{
 				id: "backup",
@@ -51,6 +52,7 @@ function viewFixture(overrides: Partial<ChannelsView> = {}): ChannelsView {
 				maxRetries: 0,
 				retryBaseDelayMs: 500,
 				timeoutMs: 60_000,
+				cacheRetention: "short",
 			},
 		],
 		models: [
@@ -147,6 +149,7 @@ describe("parseChannelsDraft", () => {
 			maxRetries: 2,
 			retryBaseDelayMs: 1_000,
 			timeoutMs: 300_000,
+			cacheRetention: "short",
 		});
 		expect(update.models.main?.channels).toEqual(["gateway", "backup"]);
 		expect(update.embeddings["local-embed"]).toMatchObject({

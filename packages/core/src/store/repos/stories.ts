@@ -241,6 +241,8 @@ export class StoriesRepo extends StoreRepo {
 			blueprintSpoilers: DEFAULT_STORY_SETTINGS_VALUES.blueprintSpoilers,
 			featureTier: DEFAULT_STORY_SETTINGS_VALUES.featureTier,
 			featureSwitches: DEFAULT_STORY_SETTINGS_VALUES.featureSwitches,
+			excludedLorePatterns: DEFAULT_STORY_SETTINGS_VALUES.excludedLorePatterns,
+			batchMaxFloors: DEFAULT_STORY_SETTINGS_VALUES.batchMaxFloors,
 			updatedAt: story.createdAt,
 		};
 	}
@@ -399,12 +401,20 @@ export class StoriesRepo extends StoreRepo {
 									: EMPTY_FEATURE_SWITCH_OVERRIDES),
 								...update.featureSwitches,
 							},
+			excludedLorePatterns:
+				update.excludedLorePatterns !== undefined
+					? update.excludedLorePatterns
+					: current.excludedLorePatterns,
+			batchMaxFloors:
+				update.batchMaxFloors !== undefined
+					? update.batchMaxFloors
+					: current.batchMaxFloors,
 		};
 		const updatedAt = new Date().toISOString();
 		this.db
 			.prepare(
-				`INSERT INTO story_settings (story_id, card_name, character_prompt, persona, template_id, model, budget_tokens, structured_output, temperature, max_tokens, reasoning, turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms, deep_context_token_limit, deep_recent_tool_steps, viewpoint, director_config, history_block_policy, context_layout, scene_log_enabled, gap_pass_enabled, gap_plan_seconds, image_config, plugin_overrides, world_model, director_organization, import_mode, blueprint_spoilers, feature_tier, feature_switches, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO story_settings (story_id, card_name, character_prompt, persona, template_id, model, budget_tokens, structured_output, temperature, max_tokens, reasoning, turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms, deep_context_token_limit, deep_recent_tool_steps, viewpoint, director_config, history_block_policy, context_layout, scene_log_enabled, gap_pass_enabled, gap_plan_seconds, image_config, plugin_overrides, world_model, director_organization, import_mode, blueprint_spoilers, feature_tier, feature_switches, excluded_lore_patterns, batch_max_floors, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(story_id) DO UPDATE SET
 					card_name = excluded.card_name,
 					character_prompt = excluded.character_prompt,
@@ -437,6 +447,8 @@ export class StoriesRepo extends StoreRepo {
 					blueprint_spoilers = excluded.blueprint_spoilers,
 					feature_tier = excluded.feature_tier,
 					feature_switches = excluded.feature_switches,
+					excluded_lore_patterns = excluded.excluded_lore_patterns,
+					batch_max_floors = excluded.batch_max_floors,
 					updated_at = excluded.updated_at`,
 			)
 			.run(
@@ -481,6 +493,11 @@ export class StoriesRepo extends StoreRepo {
 					),
 					"故事设置的 featureSwitches",
 				),
+				serializeJsonValue(
+					[...next.excludedLorePatterns],
+					"故事设置的 excludedLorePatterns",
+				),
+				next.batchMaxFloors,
 				updatedAt,
 			);
 		if (next.importMode !== current.importMode)

@@ -9,6 +9,8 @@ export interface EmbeddingCallOptions {
 /** 文本嵌入客户端；返回的向量顺序与输入一致。 */
 export interface EmbeddingClient {
 	readonly dimensions: number;
+	/** 底层嵌入模型标识，用于检测模型切换导致的向量漂移。 */
+	readonly model?: string;
 	embed(
 		texts: readonly string[],
 		options?: EmbeddingCallOptions,
@@ -44,7 +46,7 @@ export class OpenAiEmbeddingClient implements EmbeddingClient {
 	readonly dimensions: number;
 	private readonly endpoint: string;
 	private readonly apiKey: string;
-	private readonly model: string;
+	readonly model: string;
 	private readonly batchSize: number;
 	private readonly requestsPerMinute: number;
 	private readonly maxRetries: number;

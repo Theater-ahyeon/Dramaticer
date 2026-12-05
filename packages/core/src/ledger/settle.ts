@@ -16,6 +16,7 @@ import {
 	type SettleHandlerOptions,
 	type SettlementWindow,
 	buildSettlementMessages,
+	isForbiddenPerFloorRelationPath,
 	parseSettleResponse,
 	prepareSettlement,
 	resolveSettlementOptions,
@@ -139,8 +140,27 @@ export function applySettlementProposals(
 			if (plan.deleteIds.length > 0) {
 				store.deleteStateDiffs(plan.nodeId, plan.deleteIds);
 			}
+			const writer = options.writer ?? "settle";
+			const perFloorAllowedDiffs = [];
+			const forbiddenRelationRepairs: LedgerRepair[] = [];
+			for (const diff of plan.diffs) {
+				if (
+					(writer === "settle" ||
+						writer === "scene_log" ||
+						writer === "gap_pass") &&
+					isForbiddenPerFloorRelationPath(diff.path)
+				) {
+					forbiddenRelationRepairs.push({
+						path: diff.path,
+						action: "delete",
+						reason: `每楼结算禁止写入关系情绪弧（由场末深线 scene_review 写入）：${diff.path.join(".")}`,
+					});
+					continue;
+				}
+				perFloorAllowedDiffs.push(diff);
+			}
 			const gateway =
-				plan.diffs.length === 0
+				perFloorAllowedDiffs.length === 0
 					? { accepted: [], rejected: [] }
 					: commitGuardedLedgerWrites(store, {
 							storyId: window.storyId,
@@ -148,8 +168,8 @@ export function applySettlementProposals(
 							priority: options.priority ?? "background_settler",
 							source: "settler",
 							allowedPrefixes: options.allowedPrefixes,
-							writer: options.writer ?? "settle",
-							proposals: plan.diffs,
+							writer,
+							proposals: perFloorAllowedDiffs,
 						});
 			const fills: LedgerRepair[] = gateway.accepted.map((diff) => ({
 				path: diff.path,
@@ -165,7 +185,8 @@ export function applySettlementProposals(
 				!plan.rejected &&
 				gateway.accepted.length === 0 &&
 				gateway.rejected.length === 0 &&
-				plan.repairs.length === 0
+				plan.repairs.length === 0 &&
+				forbiddenRelationRepairs.length === 0
 					? "model"
 					: "settler";
 			store.recordLedgerSettlement({
@@ -173,7 +194,12 @@ export function applySettlementProposals(
 				storyId: window.storyId,
 				source,
 				addedCount: gateway.accepted.length,
-				repairs: [...plan.repairs, ...fills, ...guardRepairs],
+				repairs: [
+					...plan.repairs,
+					...forbiddenRelationRepairs,
+					...fills,
+					...guardRepairs,
+				],
 			});
 			const beat = beatByNode.get(plan.nodeId);
 			if (

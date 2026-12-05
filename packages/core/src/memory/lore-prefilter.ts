@@ -3,6 +3,10 @@ import {
 	requireJobNodeId,
 } from "../domain/background.js";
 import { resolveCurrentBeat } from "../domain/director-plan-resolve.js";
+import {
+	compileExcludedLoreMatchers,
+	matchesExcludedLore,
+} from "../domain/story-settings.js";
 import { rejectUnknownKeys } from "../json.js";
 import { type LlmMessage, NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -143,9 +147,20 @@ export function buildLorePrefilterInput(
 			`契合点：${beat.beat.fitPoints.join("；")}`,
 		);
 	}
+	const excludedMatchers = compileExcludedLoreMatchers(
+		store.getStorySettings(storyId).excludedLorePatterns,
+	);
 	const entries = store
 		.listLoreEntries(storyId)
-		.filter((entry) => !entry.constant);
+		.filter(
+			(entry) =>
+				!entry.constant &&
+				!matchesExcludedLore(excludedMatchers, [
+					entry.name,
+					entry.content,
+					...entry.keywords,
+				]),
+		);
 	const query = queryParts.filter((part) => part.length > 0).join("\n");
 	const candidates = rankLoreEntriesByBm25(entries, query, limit).map(
 		(match) => match.entry,

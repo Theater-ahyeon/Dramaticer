@@ -1,3 +1,4 @@
+import { formatLocalizedLedgerError } from "@dramaticer/core/ledger-labels";
 import {
 	type ReactNode,
 	createContext,
@@ -17,8 +18,8 @@ export function sp(storyId: string, rest = ""): string {
 }
 
 export function errorText(error: unknown): string {
-	if (error instanceof Error) return error.message;
-	return String(error);
+	const raw = error instanceof Error ? error.message : String(error);
+	return formatLocalizedLedgerError(raw);
 }
 
 /** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据。 */
@@ -506,6 +507,11 @@ export function showValue(value: unknown): string {
 /** 就地修改的文本转回状态值：能当 JSON 读就按 JSON，否则是字符串。 */
 export function parseValue(text: string, previous: unknown): unknown {
 	if (typeof previous === "string") return text;
+	if (typeof previous === "boolean") {
+		const trimmed = text.trim();
+		if (trimmed === "是" || trimmed === "true") return true;
+		if (trimmed === "否" || trimmed === "false") return false;
+	}
 	try {
 		return JSON.parse(text);
 	} catch {

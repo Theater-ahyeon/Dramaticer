@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import {
+	CACHE_RETENTION_CHOICES,
 	CHANNEL_API_CHOICES,
 	type ChannelFormDraft,
 	type ChannelsFormDraft,
@@ -691,6 +692,24 @@ export function ChannelsAdvanced() {
 											}
 											disabled={busy}
 										/>
+									</Field>
+									<Field label="缓存保鲜档位">
+										<select
+											value={channel.cacheRetention}
+											onChange={(event) =>
+												updateChannel(index, {
+													cacheRetention: event.target
+														.value as ChannelFormDraft["cacheRetention"],
+												})
+											}
+											disabled={busy}
+										>
+											{CACHE_RETENTION_CHOICES.map((choice) => (
+												<option key={choice.value} value={choice.value}>
+													{choice.label}
+												</option>
+											))}
+										</select>
 									</Field>
 								</div>
 								<KeyState channel={channel} view={view} />

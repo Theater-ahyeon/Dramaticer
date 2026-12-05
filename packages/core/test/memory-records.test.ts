@@ -142,12 +142,12 @@ describe("记忆记录", () => {
 		}
 
 		expect(readMemoryRecords(store, "s1").map((record) => record.text)).toEqual(
-			["共同事件", "左边事件", "character · 凛 · location：左边教室"],
+			["共同事件", "左边事件", "角色 · 凛 · 位置：左边教室"],
 		);
 
 		store.setHead("s1", "a3");
 		expect(readMemoryRecords(store, "s1").map((record) => record.text)).toEqual(
-			["共同事件", "右边事件", "character · 凛 · location：右边走廊"],
+			["共同事件", "右边事件", "角色 · 凛 · 位置：右边走廊"],
 		);
 	});
 
@@ -179,7 +179,7 @@ describe("记忆记录", () => {
 				kind: "fact",
 				nodeId: "a1",
 				floorNo: 1,
-				text: "character · 凛 · location：旧校舍",
+				text: "角色 · 凛 · 位置：旧校舍",
 				entities: ["凛"],
 				storyTime: "第二天",
 				quote: null,
@@ -187,7 +187,7 @@ describe("记忆记录", () => {
 			}),
 			expect.objectContaining({
 				kind: "fact",
-				text: "character · 凛 · injury：不再成立",
+				text: "角色 · 凛 · 伤势：不再成立",
 				source: "settler",
 			}),
 		]);

@@ -17,6 +17,7 @@ import {
 } from "../domain/scene-log.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
 import { bestEffortLedgerPath } from "../ledger/gateway.js";
+import { isForbiddenPerFloorRelationPath } from "../ledger/settle-prompt.js";
 import type { LedgerRepair } from "../ledger/settlement.js";
 import {
 	type CapturedUserWill,
@@ -163,6 +164,14 @@ export function parseSceneLogResponse(
 		if (matched) verified += 1;
 		try {
 			const state = readProposedState(value, label);
+			if (isForbiddenPerFloorRelationPath(state.path)) {
+				repairs.push({
+					path: state.path,
+					action: "delete",
+					reason: `每楼快线（floor_facts）禁止写入关系情绪弧（由场末深线 scene_review 写入）：${state.path.join(".")}`,
+				});
+				continue;
+			}
 			// v5 §3.5：引文只用来定位，对不上照样按楼层锚点写入；只有「谁得知了
 			// 什么」必须在原文里有得知的经过，否则就是让未知情者知道了秘密。
 			if (!matched && state.path[0] === "knowledge") {

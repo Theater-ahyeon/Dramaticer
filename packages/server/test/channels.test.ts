@@ -321,6 +321,7 @@ describe("GET /api/channels", () => {
 				maxRetries: 2,
 				retryBaseDelayMs: 1_000,
 				timeoutMs: 300_000,
+				cacheRetention: "short",
 			},
 		]);
 		expect(view.models.map((model) => model.alias)).toEqual([

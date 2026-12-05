@@ -6,6 +6,10 @@ import {
 	isPlayerEditKind,
 } from "../domain/edits.js";
 import type { LoreEntry } from "../domain/memory.js";
+import {
+	compileExcludedLoreMatchers,
+	matchesExcludedLore,
+} from "../domain/story-settings.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { isLedgerNamespace, validateLedgerDiff } from "../ledger/schema.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -277,16 +281,35 @@ export function readLoreCopy(
 	});
 }
 
-/** 上下文组装用的设定：带上玩家的修改，去掉停用的条目。 */
+/** 上下文组装用的设定：带上玩家的修改，去掉停用的条目与故事排除规则命中的条目。 */
 export function readEffectiveLore(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null = null,
 ): LoreEntry[] {
+	const excludedMatchers =
+		typeof store.getStorySettings === "function"
+			? compileExcludedLoreMatchers(
+					store.getStorySettings(storyId).excludedLorePatterns,
+				)
+			: [];
+	const filterExcluded = (entries: LoreEntry[]): LoreEntry[] =>
+		excludedMatchers.length === 0
+			? entries
+			: entries.filter(
+					(entry) =>
+						!matchesExcludedLore(excludedMatchers, [
+							entry.name,
+							entry.content,
+							...entry.keywords,
+						]),
+				);
 	if (store.listPlayerEdits(storyId, { kind: "lore" }).length === 0) {
-		return store.listLoreEntries(storyId);
+		return filterExcluded(store.listLoreEntries(storyId));
 	}
-	return readLoreCopy(store, storyId, nodeId)
-		.filter((item) => !item.disabled)
-		.map((item) => item.entry);
+	return filterExcluded(
+		readLoreCopy(store, storyId, nodeId)
+			.filter((item) => !item.disabled)
+			.map((item) => item.entry),
+	);
 }

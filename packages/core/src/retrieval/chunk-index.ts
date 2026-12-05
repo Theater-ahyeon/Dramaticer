@@ -1,10 +1,12 @@
 import Database from "better-sqlite3";
 import {
+	buildRetrievalQuery,
 	buildTrigramQuery,
+	extractCjkBigrams,
 	normalizeRetrievalText,
 } from "../domain/retrieval.js";
 
-export { buildTrigramQuery, normalizeRetrievalText };
+export { buildRetrievalQuery, buildTrigramQuery, normalizeRetrievalText };
 
 export interface ChunkInput {
 	readonly storyId: string;
@@ -60,6 +62,12 @@ export class ChunkIndex {
 				story_id UNINDEXED,
 				tokenize = 'trigram'
 			)`);
+			db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunk_text_bigram USING fts5(
+				bigrams,
+				node_id UNINDEXED,
+				story_id UNINDEXED,
+				tokenize = 'unicode61'
+			)`);
 		} catch (error) {
 			db.close();
 			throw error;
@@ -75,6 +83,9 @@ export class ChunkIndex {
 		const insert = this.#db.prepare(
 			"INSERT INTO chunk_text (text, node_id, story_id) VALUES (?, ?, ?)",
 		);
+		const insertBigram = this.#db.prepare(
+			"INSERT INTO chunk_text_bigram (rowid, bigrams, node_id, story_id) VALUES (?, ?, ?, ?)",
+		);
 		const run = this.#db.transaction((items: readonly ChunkInput[]) => {
 			for (const [index, item] of items.entries()) {
 				const label = `文本块[${index}]`;
@@ -83,7 +94,16 @@ export class ChunkIndex {
 				assertNonEmptyString(item.text, `${label} 的 text`);
 				const normalized = normalizeRetrievalText(item.text);
 				if (normalized === "") continue;
-				insert.run(normalized, item.nodeId, item.storyId);
+				const info = insert.run(normalized, item.nodeId, item.storyId);
+				const bigrams = extractCjkBigrams(normalized);
+				if (bigrams.length > 0) {
+					insertBigram.run(
+						info.lastInsertRowid,
+						bigrams.join(" "),
+						item.nodeId,
+						item.storyId,
+					);
+				}
 			}
 		});
 		run(chunks);
@@ -97,8 +117,8 @@ export class ChunkIndex {
 	}
 
 	search(query: string, options: ChunkSearchOptions = {}): ChunkMatch[] {
-		const ftsQuery = buildTrigramQuery(query);
-		if (ftsQuery === null) return [];
+		const plan = buildRetrievalQuery(query);
+		if (plan === null) return [];
 		const limit = options.limit ?? DEFAULTS.searchLimit;
 		if (
 			!Number.isInteger(limit) ||
@@ -122,22 +142,44 @@ export class ChunkIndex {
 			}
 			if (nodeIds.length === 0) return [];
 		}
+		const branches: string[] = [];
+		const params: Record<string, string | number | null> = {
+			storyId: storyId ?? null,
+			nodeIds: nodeIds === undefined ? null : JSON.stringify(nodeIds),
+			limit,
+		};
+		if (plan.trigramQuery !== null) {
+			params.trigramQuery = plan.trigramQuery;
+			branches.push(`SELECT rowid, story_id, node_id, chunk_text.rank AS score
+				FROM chunk_text
+				WHERE chunk_text MATCH @trigramQuery
+					AND (@storyId IS NULL OR story_id = @storyId)
+					AND (@nodeIds IS NULL OR node_id IN (SELECT value FROM json_each(@nodeIds)))`);
+		}
+		if (plan.bigramQuery !== null) {
+			params.bigramQuery = plan.bigramQuery;
+			branches.push(`SELECT rowid, story_id, node_id, chunk_text_bigram.rank AS score
+				FROM chunk_text_bigram
+				WHERE chunk_text_bigram MATCH @bigramQuery
+					AND (@storyId IS NULL OR story_id = @storyId)
+					AND (@nodeIds IS NULL OR node_id IN (SELECT value FROM json_each(@nodeIds)))`);
+		}
 		const rows = this.#db
 			.prepare(
-				`SELECT story_id, node_id, bm25(chunk_text) AS score
-				FROM chunk_text
-				WHERE chunk_text MATCH @query
-					AND (@storyId IS NULL OR story_id = @storyId)
-					AND (@nodeIds IS NULL OR node_id IN (SELECT value FROM json_each(@nodeIds)))
+				`WITH combined AS (
+					${branches.join("\n\t\t\t\t\tUNION ALL\n\t\t\t\t\t")}
+				),
+				dedup AS (
+					SELECT rowid, story_id, node_id, MIN(score) AS score
+					FROM combined
+					GROUP BY rowid, story_id, node_id
+				)
+				SELECT story_id, node_id, score
+				FROM dedup
 				ORDER BY score ASC, rowid ASC
 				LIMIT @limit`,
 			)
-			.all({
-				query: ftsQuery,
-				storyId: storyId ?? null,
-				nodeIds: nodeIds === undefined ? null : JSON.stringify(nodeIds),
-				limit,
-			}) as ChunkRow[];
+			.all(params) as ChunkRow[];
 		return rows.map((row) => ({
 			storyId: row.story_id,
 			nodeId: row.node_id,

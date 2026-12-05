@@ -117,3 +117,106 @@ function thisDbQuery(db: Database.Database, storyId: string): unknown[] {
 		.prepare("SELECT * FROM notebook_versions WHERE story_id = ? ORDER BY id")
 		.all(storyId);
 }
+
+export interface EntitySummaryCacheEntry {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly entityId: string;
+	readonly selfReality: string;
+	readonly publicReputation: string;
+	readonly mergedSummary: string;
+	readonly sourceArchiveCount: number;
+	readonly updatedAt: string;
+}
+
+export interface SaveEntitySummaryCacheInput {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly entityId: string;
+	readonly selfReality: string;
+	readonly publicReputation: string;
+	readonly mergedSummary: string;
+	readonly sourceArchiveCount: number;
+	readonly updatedAt?: string;
+}
+
+interface EntitySummaryCacheRow {
+	readonly story_id: string;
+	readonly node_id: string;
+	readonly entity_id: string;
+	readonly self_reality: string;
+	readonly public_reputation: string;
+	readonly merged_summary: string;
+	readonly source_archive_count: number;
+	readonly updated_at: string;
+}
+
+export function saveEntitySummaryCache(
+	db: Database.Database,
+	input: SaveEntitySummaryCacheInput,
+): EntitySummaryCacheEntry {
+	assertNonEmptyString(input.storyId, "故事 id");
+	assertNonEmptyString(input.nodeId, "楼层 id");
+	assertNonEmptyString(input.entityId, "实体 id");
+	const updatedAt = input.updatedAt ?? new Date().toISOString();
+	db.prepare(
+		`INSERT INTO entity_summary_cache
+			(story_id, node_id, entity_id, self_reality, public_reputation, merged_summary, source_archive_count, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (story_id, node_id, entity_id) DO UPDATE SET
+			self_reality = excluded.self_reality,
+			public_reputation = excluded.public_reputation,
+			merged_summary = excluded.merged_summary,
+			source_archive_count = excluded.source_archive_count,
+			updated_at = excluded.updated_at`,
+	).run(
+		input.storyId,
+		input.nodeId,
+		input.entityId,
+		input.selfReality,
+		input.publicReputation,
+		input.mergedSummary,
+		input.sourceArchiveCount,
+		updatedAt,
+	);
+	return {
+		storyId: input.storyId,
+		nodeId: input.nodeId,
+		entityId: input.entityId,
+		selfReality: input.selfReality,
+		publicReputation: input.publicReputation,
+		mergedSummary: input.mergedSummary,
+		sourceArchiveCount: input.sourceArchiveCount,
+		updatedAt,
+	};
+}
+
+export function listEntitySummaryCache(
+	db: Database.Database,
+	storyId: string,
+	nodeId?: string,
+): EntitySummaryCacheEntry[] {
+	assertNonEmptyString(storyId, "故事 id");
+	const rows =
+		nodeId === undefined
+			? db
+					.prepare<[string], EntitySummaryCacheRow>(
+						"SELECT * FROM entity_summary_cache WHERE story_id = ? ORDER BY updated_at DESC",
+					)
+					.all(storyId)
+			: db
+					.prepare<[string, string], EntitySummaryCacheRow>(
+						"SELECT * FROM entity_summary_cache WHERE story_id = ? AND node_id = ? ORDER BY entity_id ASC",
+					)
+					.all(storyId, nodeId);
+	return rows.map((row) => ({
+		storyId: row.story_id,
+		nodeId: row.node_id,
+		entityId: row.entity_id,
+		selfReality: row.self_reality,
+		publicReputation: row.public_reputation,
+		mergedSummary: row.merged_summary,
+		sourceArchiveCount: row.source_archive_count,
+		updatedAt: row.updated_at,
+	}));
+}

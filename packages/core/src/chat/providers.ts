@@ -8,10 +8,12 @@ import type {
 	ContextTraceItem,
 	RetrievalInjectionTrace,
 } from "../context/assembler.js";
+import { readLedger } from "../ledger/read.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import { MAX_MEMORY_EVENT_LIMIT } from "../memory/event.js";
 import { renderSituationCard } from "../memory/situation.js";
+import { formatRelativeStoryTime } from "../memory/time-format.js";
 import { recallCodexL2Fallback } from "../memory/world-codex-retrieval.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStoryFeatureState } from "../settings/features.js";
@@ -82,10 +84,12 @@ function contextItem(
  */
 export function createSituationSlotProvider(
 	store: StoryStore,
+	options: { readonly skipCodexDuplicates?: boolean } = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
+	const skipCodexDuplicates = options.skipCodexDuplicates === true;
 	return {
-		packKey: "situation",
+		packKey: skipCodexDuplicates ? "situation:codex" : "situation",
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
 			const on =
@@ -94,6 +98,7 @@ export function createSituationSlotProvider(
 			if (!on) return null;
 			const card = renderSituationCard(store, request.storyId, request.nodeId, {
 				estimator,
+				skipCodexDuplicates,
 			});
 			if (card === null) return null;
 			return {
@@ -134,13 +139,14 @@ export function createMemorySlotProvider(
 	store: StoryStore,
 	options: MemorySlotProviderOptions = {},
 ): ContextSlotProvider {
-	const limit = options.limit ?? DEFAULT_MEMORY_SLOT_LIMIT;
+	const codexFallback = options.codexFallback === true;
+	const limit =
+		options.limit ?? (codexFallback ? 2 : DEFAULT_MEMORY_SLOT_LIMIT);
 	if (!Number.isInteger(limit) || limit < 1) {
 		throw new Error("记忆槽位的检索条数必须是正整数");
 	}
 	const embedder = options.embedder ?? null;
 	const reranker = options.reranker ?? null;
-	const codexFallback = options.codexFallback === true;
 	const estimator = options.tokenEstimator ?? createTokenEstimator();
 	return {
 		packKey: JSON.stringify({
@@ -179,6 +185,7 @@ export function createMemorySlotProvider(
 						request.nodeId,
 						recentQuery,
 						{
+							maxTokens: 180,
 							estimator,
 						},
 					)
@@ -229,6 +236,37 @@ export function createMemorySlotProvider(
 					eventTimes.set(event.sourceNodeId, event.storyTime);
 				}
 			}
+			const timeCurrentByNode = new Map<string, string>();
+			const diffStoryTimeByNode = new Map<string, string>();
+			for (const diff of store.getStateDiffsAlongPath(lastBefore.id)) {
+				if (
+					diff.path.length === 2 &&
+					diff.path[0] === "time" &&
+					diff.path[1] === "current" &&
+					diff.op === "set" &&
+					typeof diff.value === "string"
+				) {
+					timeCurrentByNode.set(diff.nodeId, diff.value);
+				}
+				if (diff.storyTime?.start && !diffStoryTimeByNode.has(diff.nodeId)) {
+					diffStoryTimeByNode.set(diff.nodeId, diff.storyTime.start);
+				}
+			}
+			const runningTimeByNode = new Map<string, string>();
+			let runningStoryTime: string | null = null;
+			for (const pNode of pathBefore) {
+				const explicitTime = timeCurrentByNode.get(pNode.id);
+				if (explicitTime !== undefined) runningStoryTime = explicitTime;
+				if (runningStoryTime !== null) {
+					runningTimeByNode.set(pNode.id, runningStoryTime);
+				}
+			}
+			const ledgerHeadTime = readLedger(store, request.nodeId, [
+				"time",
+				"current",
+			]);
+			const headStoryTime =
+				typeof ledgerHeadTime === "string" ? ledgerHeadTime : runningStoryTime;
 			const presentNames: string[] = [];
 			const sceneLog = store.getLatestSceneLogOnPath(request.nodeId);
 			if (sceneLog !== null) {
@@ -334,9 +372,22 @@ export function createMemorySlotProvider(
 					parentOrdinal: hit.parentOrdinal,
 				});
 				const kind = hit.kind === "event" ? "事件" : "原文块";
-				const line = `- 楼层 ${hit.nodeId}（${kind}）：${text}`;
-				lines.push(line);
 				const floorNo = (positions.get(hit.nodeId) ?? -1) + 1;
+				const headNode = pathBefore[pathBefore.length - 1];
+				const targetStoryTime =
+					eventTimes.get(hit.nodeId) ??
+					diffStoryTimeByNode.get(hit.nodeId) ??
+					runningTimeByNode.get(hit.nodeId) ??
+					null;
+				const relTime = formatRelativeStoryTime({
+					floorNo,
+					targetTime: targetStoryTime,
+					nowTime: headStoryTime,
+					fallbackTargetTime: sourceNode.createdAt,
+					fallbackNowTime: headNode?.createdAt ?? null,
+				});
+				const line = `- ${relTime}（${kind}）：${text}`;
+				lines.push(line);
 				if (hit.kind === "event") {
 					const events = eventsByNode.get(hit.nodeId) ?? [];
 					items.push(

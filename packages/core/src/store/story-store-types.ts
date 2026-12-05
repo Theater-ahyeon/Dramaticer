@@ -234,6 +234,12 @@ export type StoryStoreMethods = Pick<
 		| "listChunksMissingVectors"
 		| "listChunkVectorsForNode"
 		| "insertChunkVectors"
+		| "markStaleVectorsIfModelChanged"
+		| "getStaleVectorStats"
+		| "listNodeIdsWithStaleVectors"
+		| "requeueStaleEmbeddingsJobs"
+		| "saveEntitySummaryCache"
+		| "listEntitySummaryCache"
 		| "searchVectors"
 		| "searchChunks"
 	> &

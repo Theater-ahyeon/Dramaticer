@@ -16,6 +16,11 @@
 			"import": "./dist/blocks/index.js",
 			"default": "./dist/blocks/index.js"
 		},
+		"./ledger-labels": {
+			"types": "./dist/memory/ledger-labels.d.ts",
+			"import": "./dist/memory/ledger-labels.js",
+			"default": "./dist/memory/ledger-labels.js"
+		},
 		"./image-vocabulary": {
 			"types": "./dist/images/vocabulary.d.ts",
 			"import": "./dist/images/vocabulary.js",

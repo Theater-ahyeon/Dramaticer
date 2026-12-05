@@ -1,4 +1,5 @@
 import type {
+	CacheRetention,
 	LlmChannelApi,
 	LlmModelProbe,
 	LlmModelRole,
@@ -17,6 +18,7 @@ export interface ChannelView {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly cacheRetention: CacheRetention;
 }
 
 export interface ModelView {
@@ -70,6 +72,7 @@ export interface ChannelUpdateInput {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly cacheRetention?: CacheRetention;
 }
 
 export interface ModelUpdateInput {

@@ -5,7 +5,9 @@ import {
 	type OpenThread,
 	type WorldAxiom,
 } from "../domain/world-codex.js";
+import { type PlayerEdit, readEffectiveEdits } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
+import { isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import {
@@ -252,21 +254,80 @@ export function lookupCodexEntries(
 			if (item.habits.length > 0) {
 				parts.push(`  生活习惯：${item.habits.join("；")}`);
 			}
-			const visibleSecrets = item.secrets.filter((secret) => {
+			const secretNodeId = nodeId ?? store.getHead(storyId)?.id ?? null;
+			const secretEdits: ReadonlyMap<string, PlayerEdit> =
+				secretNodeId !== null
+					? readEffectiveEdits(store, storyId, secretNodeId, "secret")
+					: new Map();
+			const effectiveSecrets = item.secrets.flatMap((secret) => {
+				const edit = secretEdits.get(secret.id);
+				if (edit?.disabled === true) return [];
+				const val = isJsonObject(edit?.value) ? edit.value : null;
+				const fact =
+					val !== null &&
+					typeof val.text === "string" &&
+					val.text.trim().length > 0
+						? val.text.trim()
+						: secret.fact;
+				const knownBy =
+					val !== null && Array.isArray(val.knownBy)
+						? val.knownBy.filter((k): k is string => typeof k === "string")
+						: val !== null && Array.isArray(val.knowers)
+							? val.knowers.filter((k): k is string => typeof k === "string")
+							: secret.knownBy;
+				const mistakenBeliefs: Record<string, string> = {
+					...(secret.mistakenBeliefs ?? {}),
+				};
+				if (val !== null && isJsonObject(val.mistakenBeliefs)) {
+					for (const [k, v] of Object.entries(val.mistakenBeliefs)) {
+						if (typeof v === "string" && v.trim().length > 0) {
+							mistakenBeliefs[k] = v.trim();
+						}
+					}
+				}
+				return [{ ...secret, fact, knownBy, mistakenBeliefs }];
+			});
+			const visibleSecrets = effectiveSecrets.filter((secret) => {
 				if (viewpointNorm === null) return true;
-				return secret.knownBy.some(
+				const isKnower = secret.knownBy.some(
 					(knower) =>
 						normalizeEntityName(byId.get(knower)?.entity.name ?? knower) ===
 						viewpointNorm,
 				);
+				const hasBelief = Object.keys(secret.mistakenBeliefs ?? {}).some(
+					(actor) =>
+						normalizeEntityName(byId.get(actor)?.entity.name ?? actor) ===
+						viewpointNorm,
+				);
+				return isKnower || hasBelief;
 			});
 			for (const secret of visibleSecrets) {
-				const knowerNames = secret.knownBy.map(
-					(k) => byId.get(k)?.entity.name ?? k,
-				);
-				parts.push(
-					`  私密事实（仅知情者：${knowerNames.join("、") || "暂无"}）：${secret.fact}`,
-				);
+				const isKnowerView =
+					viewpointNorm === null ||
+					secret.knownBy.some(
+						(knower) =>
+							normalizeEntityName(byId.get(knower)?.entity.name ?? knower) ===
+							viewpointNorm,
+					);
+				if (isKnowerView) {
+					const knowerNames = secret.knownBy.map(
+						(k) => byId.get(k)?.entity.name ?? k,
+					);
+					parts.push(
+						`  私密事实（仅知情者：${knowerNames.join("、") || "暂无"}）：${secret.fact}`,
+					);
+				}
+				const beliefs = Object.entries(secret.mistakenBeliefs ?? {});
+				for (const [actor, belief] of beliefs) {
+					const actorName = byId.get(actor)?.entity.name ?? actor;
+					if (
+						viewpointNorm !== null &&
+						normalizeEntityName(actorName) !== viewpointNorm
+					) {
+						continue;
+					}
+					parts.push(`  局部认知（${actorName}误以为）：${belief}`);
+				}
 			}
 			return parts.join("\n");
 		});

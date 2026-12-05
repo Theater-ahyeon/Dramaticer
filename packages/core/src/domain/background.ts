@@ -51,7 +51,8 @@ export function isBackgroundBudgetCategory(
 
 export type BackgroundBudgetEventCode =
 	| "budget_exhausted"
-	| "retry_cap_exceeded";
+	| "retry_cap_exceeded"
+	| "prefilter_skipped";
 
 export interface BackgroundBudgetEvent {
 	readonly kind: string;
@@ -79,7 +80,9 @@ export function parseStoredBackgroundBudgetEvents(
 			typeof rec.kind !== "string" ||
 			(rec.nodeId !== null && typeof rec.nodeId !== "string") ||
 			!isBackgroundBudgetCategory(rec.category) ||
-			(rec.code !== "budget_exhausted" && rec.code !== "retry_cap_exceeded") ||
+			(rec.code !== "budget_exhausted" &&
+				rec.code !== "retry_cap_exceeded" &&
+				rec.code !== "prefilter_skipped") ||
 			typeof rec.reason !== "string" ||
 			typeof rec.regularUsed !== "number" ||
 			typeof rec.regularLimit !== "number" ||

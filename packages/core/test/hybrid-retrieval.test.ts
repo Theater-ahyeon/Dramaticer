@@ -285,14 +285,14 @@ describe("多路融合检索", () => {
 			storyId: "s3",
 			parentId: null,
 			role: "user",
-			raw: "无关乙",
+			raw: "甲段文本",
 		});
 		const second = store.appendNode({
 			id: "n-second",
 			storyId: "s3",
 			parentId: first.id,
 			role: "assistant",
-			raw: "无关甲",
+			raw: "乙段文本",
 		});
 		const multi = store.appendNode({
 			id: "n-multi",

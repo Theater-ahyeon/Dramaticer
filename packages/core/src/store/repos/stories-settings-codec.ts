@@ -22,8 +22,12 @@ import {
 } from "../../domain/image-config.js";
 import { isLlmReasoningLevel } from "../../domain/llm.js";
 import {
+	DEFAULT_BATCH_MAX_FLOORS,
+	DEFAULT_EXCLUDED_LORE_PATTERNS,
 	DIRECTOR_CONFIG_KEYS,
 	type StorySettings,
+	assertBatchMaxFloors,
+	assertExcludedLorePatterns,
 	assertImportMode,
 	parseStoryPluginOverrides,
 } from "../../domain/story-settings.js";
@@ -66,6 +70,8 @@ export interface StorySettingsRow {
 	readonly blueprint_spoilers: string;
 	readonly feature_tier: string;
 	readonly feature_switches: string;
+	readonly excluded_lore_patterns?: string;
+	readonly batch_max_floors?: number;
 	readonly updated_at: string;
 }
 
@@ -91,6 +97,10 @@ function readStoredDirectorConfig(value: unknown): DirectorConfig {
 	};
 	assertDirectorConfig(config);
 	return config;
+}
+
+function parseJsonValueRaw(text: string): unknown {
+	return JSON.parse(text);
 }
 
 export function rowToStorySettings(row: StorySettingsRow): StorySettings {
@@ -180,6 +190,20 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 			JSON.parse(row.feature_switches) as unknown,
 			`故事 ${row.story_id} 的 featureSwitches`,
 		),
+		excludedLorePatterns:
+			row.excluded_lore_patterns === undefined
+				? DEFAULT_EXCLUDED_LORE_PATTERNS
+				: assertExcludedLorePatterns(
+						parseJsonValueRaw(row.excluded_lore_patterns),
+						`故事 ${row.story_id} 的 excludedLorePatterns`,
+					),
+		batchMaxFloors:
+			row.batch_max_floors === undefined
+				? DEFAULT_BATCH_MAX_FLOORS
+				: assertBatchMaxFloors(
+						row.batch_max_floors,
+						`故事 ${row.story_id} 的 batchMaxFloors`,
+					),
 		updatedAt: row.updated_at,
 	};
 }

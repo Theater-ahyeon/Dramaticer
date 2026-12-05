@@ -316,4 +316,74 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"DELETE FROM story_kv WHERE key = 'world_codex.staged_axioms'",
 		],
 	},
+	{
+		version: 91,
+		description:
+			"双字中文 FTS5 二元组索引（chunks_fts_bigram）、向量模型漂移元数据（chunk_vector_meta）、场记提示（scene_logs.hints_json）、实体摘要缓存与故事级记忆设置",
+		statements: [
+			`CREATE VIRTUAL TABLE chunks_fts_bigram USING fts5(
+				bigrams,
+				node_id UNINDEXED,
+				story_id UNINDEXED,
+				tokenize = 'unicode61'
+			)`,
+			`WITH RECURSIVE chars(rowid, text, node_id, story_id, pos, len) AS (
+				SELECT rowid, text, node_id, story_id, 1, length(text)
+				FROM chunks_fts
+				WHERE length(text) >= 2
+				UNION ALL
+				SELECT rowid, text, node_id, story_id, pos + 1, len
+				FROM chars
+				WHERE pos + 1 < len
+			),
+			grams(rowid, node_id, story_id, gram) AS (
+				SELECT rowid, node_id, story_id, substr(text, pos, 2)
+				FROM chars
+				WHERE pos < len
+					AND (
+						(unicode(substr(text, pos, 1)) BETWEEN 19968 AND 40959)
+						OR (unicode(substr(text, pos, 1)) BETWEEN 13312 AND 19903)
+						OR (unicode(substr(text, pos, 1)) BETWEEN 63744 AND 64255)
+						OR (unicode(substr(text, pos, 1)) >= 131072)
+					)
+					AND (
+						(unicode(substr(text, pos + 1, 1)) BETWEEN 19968 AND 40959)
+						OR (unicode(substr(text, pos + 1, 1)) BETWEEN 13312 AND 19903)
+						OR (unicode(substr(text, pos + 1, 1)) BETWEEN 63744 AND 64255)
+						OR (unicode(substr(text, pos + 1, 1)) >= 131072)
+					)
+			)
+			INSERT INTO chunks_fts_bigram (rowid, bigrams, node_id, story_id)
+			SELECT rowid, group_concat(gram, ' '), node_id, story_id
+			FROM grams
+			GROUP BY rowid, node_id, story_id`,
+			`CREATE TABLE chunk_vector_meta (
+				chunk_id INTEGER PRIMARY KEY REFERENCES chunks(id) ON DELETE CASCADE,
+				story_id TEXT NOT NULL,
+				node_id TEXT NOT NULL,
+				embedding_model_id TEXT NOT NULL,
+				stale INTEGER NOT NULL DEFAULT 0 CHECK (stale IN (0, 1)),
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX idx_chunk_vector_meta_story_stale ON chunk_vector_meta(story_id, stale)",
+			`INSERT INTO chunk_vector_meta (chunk_id, story_id, node_id, embedding_model_id, stale, updated_at)
+			SELECT v.chunk_id, c.story_id, c.node_id, 'legacy-unknown', 1, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+			FROM chunk_vectors AS v
+			JOIN chunks AS c ON c.id = v.chunk_id`,
+			"ALTER TABLE scene_logs ADD COLUMN hints_json TEXT NOT NULL DEFAULT '[]'",
+			"ALTER TABLE story_settings ADD COLUMN excluded_lore_patterns TEXT NOT NULL DEFAULT '[]'",
+			"ALTER TABLE story_settings ADD COLUMN batch_max_floors INTEGER NOT NULL DEFAULT 20 CHECK (batch_max_floors >= 1)",
+			`CREATE TABLE entity_summary_cache (
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				node_id TEXT NOT NULL REFERENCES nodes(id),
+				entity_id TEXT NOT NULL REFERENCES entities(id) ON DELETE CASCADE,
+				self_reality TEXT NOT NULL DEFAULT '',
+				public_reputation TEXT NOT NULL DEFAULT '',
+				merged_summary TEXT NOT NULL DEFAULT '',
+				source_archive_count INTEGER NOT NULL DEFAULT 0 CHECK (source_archive_count >= 0),
+				updated_at TEXT NOT NULL,
+				PRIMARY KEY (story_id, node_id, entity_id)
+			) STRICT`,
+		],
+	},
 ];

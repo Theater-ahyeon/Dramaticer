@@ -1,5 +1,6 @@
 import { createDefaultContextTemplate } from "../chat/template.js";
 import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../context/template.js";
+import type { CacheRetention } from "../domain/llm.js";
 import { type JsonObject, rejectUnknownKeys } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { DeepToolDefinition } from "../tools/registry.js";
@@ -36,6 +37,7 @@ export interface AssistantChannelsSnapshot {
 		readonly maxRetries: number;
 		readonly retryBaseDelayMs: number;
 		readonly timeoutMs: number;
+		readonly cacheRetention?: CacheRetention;
 	}[];
 	readonly models: readonly {
 		readonly alias: string;

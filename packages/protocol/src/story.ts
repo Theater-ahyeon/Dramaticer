@@ -55,6 +55,10 @@ export interface StoryJobsView {
 	};
 	/** I11 后台预算核算：常规 2N 配额、单楼自动重试、三类显式豁免独立记账与延后原因。 */
 	readonly budget?: BackgroundBudgetSnapshot;
+	/** 嵌入模型漂移或旧库待重建向量数（v91 chunk_vector_meta.stale = 1）。 */
+	readonly staleVectorCount?: number;
+	/** 最近检测到的漂移旧模型标识（例如 legacy-unknown 或前代模型名）。 */
+	readonly driftedEmbeddingModel?: string | null;
 }
 
 export interface CreateStoryRequest {

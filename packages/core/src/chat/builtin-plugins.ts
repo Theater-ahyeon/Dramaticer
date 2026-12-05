@@ -5,6 +5,7 @@ import type {
 	ContextSlotProviders,
 } from "../context/assembler.js";
 import { CONTEXT_SLOT_NAMES, type ContextSlotName } from "../domain/context.js";
+import type { WorldModelKind } from "../domain/world-model.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import { BLOCK_TYPE_PLUGINS } from "../plugins/block-types.js";
@@ -12,7 +13,6 @@ import type { PluginDefinition, PluginKernel } from "../plugins/contracts.js";
 import { createPluginKernel } from "../plugins/runtime.js";
 import type { StoryStore } from "../store/story-store.js";
 import { TOOL_PLUGINS } from "../tools/tool-plugins.js";
-import type { WorldModelKind } from "../world-model/types.js";
 import {
 	BLUEPRINT_SLOT_PLUGIN,
 	CANON_WINDOW_SLOT_PLUGIN,

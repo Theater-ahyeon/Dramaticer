@@ -2,6 +2,7 @@ import type { ChatProfile, TurnMode } from "./chat.js";
 import {
 	type CompiledCacheMeta,
 	type CompiledPrefixZones,
+	type CompiledZoneTokens,
 	comparePrefixStability,
 } from "./compiled-turn.js";
 import type { ContextTrace } from "./context-trace.js";
@@ -69,6 +70,8 @@ export interface TurnTraceCache {
 	readonly cachedTokensRate?: number | null;
 	/** 分区指纹与字节长度快照，供同分支下一轮 O(1) 比较稳定率。 */
 	readonly prefixZones?: CompiledPrefixZones;
+	/** 各分区估算 token 数（coldPrefix / chapterArchives / historyBlocks / hotSuffix / contract）。 */
+	readonly zoneTokens?: CompiledZoneTokens;
 }
 
 export interface TurnTraceStructuredOutput {
@@ -128,6 +131,9 @@ export function cacheTraceFromUsage(
 		...(compiled.prefixZones === undefined
 			? {}
 			: { prefixZones: compiled.prefixZones }),
+		...(compiled.zoneTokens === undefined
+			? {}
+			: { zoneTokens: compiled.zoneTokens }),
 		...(stability === null
 			? {}
 			: {

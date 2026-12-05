@@ -595,4 +595,177 @@ describe("L0-L3 四级分层喂给与防双注入", () => {
 		const dynSlot = createCodexDynamicSlotProvider(store);
 		expect(dynSlot).toBeDefined();
 	});
+
+	it("lookupCodexEntries 叠加 secret 玩家编辑/禁用并发出 mistakenBeliefs，且 WRITING_CONTRACT 禁止打破第四面墙", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-sec", title: "秘密视图" });
+		const n1 = store.appendNode({
+			id: "n1",
+			storyId: "s-sec",
+			parentId: null,
+			role: "assistant",
+			raw: "林雪把信放进抽屉。",
+		});
+		const lin = store.upsertEntity({
+			storyId: "s-sec",
+			kind: "character",
+			name: "林雪",
+			source: "character-card",
+		});
+		const shen = store.upsertEntity({
+			storyId: "s-sec",
+			kind: "character",
+			name: "沈青",
+			source: "character-card",
+		});
+		store.upsertEntityProfile({
+			entityId: lin.id,
+			storyId: "s-sec",
+			roleInStory: "main",
+			summary: "守夜人",
+			publicProfile: "冷静克制",
+			deepProfile: "藏着旧信",
+			secrets: [
+				{
+					id: "sec-letter",
+					fact: "旧信真正署名是林雪的母亲",
+					knownBy: [lin.id],
+					mistakenBeliefs: {
+						[shen.id]: "以为旧信只是普通欠条",
+					},
+					unlockWhen: null,
+				},
+				{
+					id: "sec-disabled",
+					fact: "这条秘密将被玩家禁用",
+					knownBy: [lin.id],
+					mistakenBeliefs: {},
+					unlockWhen: null,
+				},
+			],
+		});
+		store.savePlayerEdit({
+			storyId: "s-sec",
+			nodeId: n1.id,
+			kind: "secret",
+			target: "sec-disabled",
+			value: { text: "禁用" },
+			locked: true,
+			disabled: true,
+		});
+		store.savePlayerEdit({
+			storyId: "s-sec",
+			nodeId: n1.id,
+			kind: "secret",
+			target: "sec-letter",
+			value: {
+				text: "旧信实际隐藏着当年火灾真相",
+				knowers: [lin.id],
+				mistakenBeliefs: {
+					[shen.id]: "以为是林雪寄给老师的信",
+				},
+			},
+			locked: true,
+			disabled: false,
+		});
+
+		const omni = await executeReadTool(
+			CODEX_LOOKUP_TOOL_NAME,
+			{ query: "林雪" },
+			{ store, storyId: "s-sec", beforeNodeId: n1.id },
+		);
+		expect(omni).toContain("旧信实际隐藏着当年火灾真相");
+		expect(omni).toContain("局部认知（沈青误以为）：以为是林雪寄给老师的信");
+		expect(omni).not.toContain("这条秘密将被玩家禁用");
+
+		// 沈青视角只看到自己的误解，不看到林雪独占的真相
+		store.updateStorySettings("s-sec", { viewpoint: "沈青" });
+		const povShen = await executeReadTool(
+			CODEX_LOOKUP_TOOL_NAME,
+			{ query: "林雪" },
+			{ store, storyId: "s-sec", beforeNodeId: n1.id },
+		);
+		expect(povShen).not.toContain("旧信实际隐藏着当年火灾真相");
+		expect(povShen).toContain("局部认知（沈青误以为）：以为是林雪寄给老师的信");
+
+		const { WRITING_CONTRACT } = await import("../src/index.js");
+		expect(WRITING_CONTRACT).toContain("第四面墙");
+	});
+
+	it("renderCodexSceneL1 基于故事内 storyTime / time.current 计算相对时间而非挂钟 createdAt", async () => {
+		const { renderCodexSceneL1 } = await import("../src/index.js");
+		const { store } = openTempStore();
+		store.createStory({ id: "s-codex-time", title: "图谱时间" });
+		const lin = store.upsertEntity({
+			storyId: "s-codex-time",
+			kind: "character",
+			name: "林雪",
+			source: "character-card",
+		});
+		store.upsertEntityProfile({
+			entityId: lin.id,
+			storyId: "s-codex-time",
+			roleInStory: "supporting",
+			summary: "守夜人",
+			publicProfile: "冷静",
+		});
+		store.appendNode({
+			id: "n1",
+			storyId: "s-codex-time",
+			parentId: null,
+			role: "assistant",
+			raw: "林雪在灯下整理旧信。",
+			createdAt: "2026-12-05T00:00:00.000Z",
+		});
+		store.appendStateDiff({
+			storyId: "s-codex-time",
+			nodeId: "n1",
+			path: ["time", "current"],
+			op: "set",
+			value: "2026-11-20T12:00:00.000Z",
+			source: "settler",
+		});
+		store.appendNotebookVersion({
+			storyId: "s-codex-time",
+			entityId: lin.id,
+			nodeId: "n1",
+			base: "守夜人",
+			now: "正在查找旧信线索。",
+			past: [],
+			locked: [],
+			source: "compile",
+		});
+		store.appendNode({
+			id: "n2",
+			storyId: "s-codex-time",
+			parentId: "n1",
+			role: "assistant",
+			raw: "半个月后，林雪再次出现。",
+			createdAt: "2026-12-05T00:01:00.000Z",
+		});
+		store.appendStateDiff({
+			storyId: "s-codex-time",
+			nodeId: "n2",
+			path: ["time", "current"],
+			op: "set",
+			value: "2026-12-04T12:00:00.000Z",
+			source: "settler",
+		});
+		store.saveSceneLog({
+			nodeId: "n2",
+			storyId: "s-codex-time",
+			beat: "重逢",
+			present: ["林雪"],
+			sceneEnds: false,
+			sceneCard: null,
+			bits: [],
+			conditions: [],
+			states: [],
+			quotes: { submitted: 0, verified: 0 },
+			repairs: [],
+		});
+
+		const rendered = renderCodexSceneL1(store, "s-codex-time", "n2");
+		expect(rendered?.text).toContain("当下（距今 14 天前 · 第 1 楼）");
+	});
 });

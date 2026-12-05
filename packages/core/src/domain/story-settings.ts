@@ -150,6 +150,10 @@ export interface StorySettings {
 	readonly featureTier: FeatureTier;
 	/** 故事级开关覆盖；没有出现的开关沿用档位默认值。 */
 	readonly featureSwitches: FeatureSwitchOverrides;
+	/** 检索与预筛排除的正则模式（区分或忽略大小写，按行匹配条目文本）。 */
+	readonly excludedLorePatterns: readonly string[];
+	/** 后台批处理（向量重建与追赶归档）每轮最多处理的楼层数。 */
+	readonly batchMaxFloors: number;
 	readonly updatedAt: string;
 }
 
@@ -187,6 +191,8 @@ export interface StorySettingsUpdate {
 	readonly featureTier?: FeatureTier;
 	/** 局部覆盖按开关逐项合并；null 清空全部覆盖。 */
 	readonly featureSwitches?: FeatureSwitchOverrides | null;
+	readonly excludedLorePatterns?: readonly string[];
+	readonly batchMaxFloors?: number;
 }
 
 export const STORY_SETTINGS_UPDATE_KEYS: readonly (keyof StorySettingsUpdate)[] =
@@ -222,7 +228,12 @@ export const STORY_SETTINGS_UPDATE_KEYS: readonly (keyof StorySettingsUpdate)[] 
 		"blueprintSpoilers",
 		"featureTier",
 		"featureSwitches",
+		"excludedLorePatterns",
+		"batchMaxFloors",
 	];
+
+export const DEFAULT_EXCLUDED_LORE_PATTERNS: readonly string[] = [];
+export const DEFAULT_BATCH_MAX_FLOORS = 20;
 
 /** 尚未保存设置时使用的数值与枚举；故事 id 与更新时间由调用方补齐。 */
 export const DEFAULT_STORY_SETTINGS_VALUES = {
@@ -251,6 +262,8 @@ export const DEFAULT_STORY_SETTINGS_VALUES = {
 	blueprintSpoilers: DEFAULT_BLUEPRINT_SPOILER_MODE,
 	featureTier: DEFAULT_FEATURE_TIER,
 	featureSwitches: EMPTY_FEATURE_SWITCH_OVERRIDES,
+	excludedLorePatterns: DEFAULT_EXCLUDED_LORE_PATTERNS,
+	batchMaxFloors: DEFAULT_BATCH_MAX_FLOORS,
 } as const;
 
 export interface ContextTemplateRecord {
@@ -533,6 +546,89 @@ export function assertStorySettingsUpdate(update: StorySettingsUpdate): void {
 			"故事设置的 featureSwitches",
 		);
 	}
+	if (update.excludedLorePatterns !== undefined) {
+		assertExcludedLorePatterns(
+			update.excludedLorePatterns,
+			"故事设置的 excludedLorePatterns",
+		);
+	}
+	if (update.batchMaxFloors !== undefined) {
+		assertBatchMaxFloors(update.batchMaxFloors, "故事设置的 batchMaxFloors");
+	}
+}
+
+export function assertExcludedLorePatterns(
+	value: unknown,
+	label = "排除世界书匹配规则",
+): readonly string[] {
+	if (!Array.isArray(value)) {
+		throw new Error(`${label} 必须是字符串数组`);
+	}
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const [index, item] of value.entries()) {
+		if (typeof item !== "string" || item.trim().length === 0) {
+			throw new Error(`${label}[${index}] 必须是非空字符串`);
+		}
+		const trimmed = item.trim();
+		try {
+			new RegExp(trimmed, "i");
+		} catch (error) {
+			throw new Error(
+				`${label}[${index}] 不是合法的正则表达式：${error instanceof Error ? error.message : String(error)}`,
+			);
+		}
+		if (!seen.has(trimmed)) {
+			seen.add(trimmed);
+			out.push(trimmed);
+		}
+	}
+	return out;
+}
+
+export function assertBatchMaxFloors(
+	value: unknown,
+	label = "批处理最大楼层数",
+): number {
+	if (
+		typeof value !== "number" ||
+		!Number.isInteger(value) ||
+		value < 1 ||
+		value > 500
+	) {
+		throw new Error(`${label} 必须是 1 到 500 之间的整数`);
+	}
+	return value;
+}
+
+export function compileExcludedLoreMatchers(
+	patterns: readonly string[],
+): readonly RegExp[] {
+	const matchers: RegExp[] = [];
+	for (const pattern of patterns) {
+		const trimmed = pattern.trim();
+		if (trimmed.length === 0) continue;
+		try {
+			matchers.push(new RegExp(trimmed, "i"));
+		} catch {
+			// 已在写入设置时校验过；兜底忽略异常正则，不阻塞读取。
+		}
+	}
+	return matchers;
+}
+
+export function matchesExcludedLore(
+	matchers: readonly RegExp[],
+	fields: readonly (string | null | undefined)[],
+): boolean {
+	if (matchers.length === 0) return false;
+	for (const field of fields) {
+		if (typeof field !== "string" || field.length === 0) continue;
+		for (const regex of matchers) {
+			if (regex.test(field)) return true;
+		}
+	}
+	return false;
 }
 
 /** 模板必须是结构完整的非空模板，空模板无法产生任何消息。 */

@@ -20,6 +20,7 @@ import {
 	loadChannelsConfig,
 	loadImagesConfig,
 	readChannelWarnings,
+	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
 import { createStCompatHostExtensions } from "@dramaticer/st-compat";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
@@ -257,6 +258,22 @@ export async function startServer(
 					log,
 					...(options.now === undefined ? {} : { now: options.now }),
 				});
+	const defaultEmbedModel = initialConfig?.embeddings.get("default")?.model;
+	if (defaultEmbedModel !== undefined) {
+		const drift = reconcileEmbeddingModelDrift(store, defaultEmbedModel);
+		if (drift.markedStale > 0 || drift.requeued > 0) {
+			log(
+				`嵌入模型变更：已标记 ${drift.markedStale} 条旧向量待重建，已入队 ${drift.requeued} 楼增量重算`,
+			);
+		}
+		if (drift.requeued > 0 && scheduler !== null) {
+			for (const story of store.listStories()) {
+				if (store.getStaleVectorStats(story.id).staleCount > 0) {
+					scheduler.schedule(story.id);
+				}
+			}
+		}
+	}
 	const canonWorker =
 		runtime === null
 			? null

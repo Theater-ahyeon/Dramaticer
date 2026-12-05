@@ -371,7 +371,10 @@ export async function executeReadTool(
 					includeRelations: args.includeRelations as boolean | undefined,
 					includeThreads: args.includeThreads as boolean | undefined,
 					limit: args.limit as number | undefined,
-					viewpoint: context.viewpoint ?? null,
+					viewpoint:
+						context.viewpoint !== undefined
+							? context.viewpoint
+							: context.store.getStorySettings(context.storyId).viewpoint,
 				}),
 			);
 		case "lore_lookup":

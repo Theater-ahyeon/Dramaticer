@@ -1,3 +1,8 @@
+import {
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerSegment,
+} from "@dramaticer/core/ledger-labels";
 import { Fragment, type ReactNode, useState } from "react";
 import { api } from "../api";
 import type {
@@ -313,6 +318,16 @@ function NotebookBlock({
 	);
 }
 
+function localizeWikiStatementText(text: string): string {
+	const sep = text.indexOf("：");
+	if (sep <= 0) return text;
+	const key = text.slice(0, sep).trim();
+	const val = text.slice(sep + 1).trim();
+	const mappedKey = translateLedgerField(key);
+	const mappedVal = String(translateLedgerDisplayValue(val));
+	return `${mappedKey}：${mappedVal}`;
+}
+
 export function MemoryWikiPanel({
 	storyId,
 	data,
@@ -393,7 +408,9 @@ export function MemoryWikiPanel({
 							}}
 						/>
 						<h2>{page.name}</h2>
-						<span className="pill teal">{page.kind}</span>
+						<span className="pill teal">
+							{translateLedgerSegment(page.kind)}
+						</span>
 						{page.uptoFloor > 0 ? (
 							<span className="pill mute">写到第 {page.uptoFloor} 楼</span>
 						) : null}
@@ -401,8 +418,17 @@ export function MemoryWikiPanel({
 							type="button"
 							className="btn sm"
 							onClick={() => {
-								onReload();
-								toast("已从记录重新整理这一页；你锁定的句子保持不变");
+								void api
+									.call("POST", sp(storyId, "/memory/wiki/recompute"), {
+										pageId: page.id,
+									})
+									.then(() => {
+										onReload();
+										toast("已从记录重新整理这一页；你锁定的句子保持不变");
+									})
+									.catch((error) => {
+										toast(errorText(error));
+									});
 							}}
 						>
 							重新整理
@@ -496,7 +522,7 @@ export function MemoryWikiPanel({
 										key={statement.id}
 									>
 										<LinkedText
-											text={statement.text}
+											text={localizeWikiStatementText(statement.text)}
 											pages={data.pages}
 											self={page.id}
 											open={onSelectPage}

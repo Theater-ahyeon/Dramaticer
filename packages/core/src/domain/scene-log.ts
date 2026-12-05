@@ -200,6 +200,69 @@ export interface SceneLogQuoteStats {
 	readonly verified: number;
 }
 
+export const SCENE_LOG_HINT_KINDS = [
+	"suspectedInfoLeak",
+	"suspectedOoc",
+	"bannedWords",
+] as const;
+
+export type SceneLogHintKind = (typeof SCENE_LOG_HINT_KINDS)[number];
+
+/** 0-LLM 预筛写出的非阻断楼层角标提示（泄密嫌疑 / OOC / 违禁词）。 */
+export interface SceneLogHint {
+	readonly kind: SceneLogHintKind;
+	readonly reason: string;
+	readonly excerpt?: string;
+	readonly target?: string;
+}
+
+export function isSceneLogHintKind(value: unknown): value is SceneLogHintKind {
+	return (
+		typeof value === "string" &&
+		(SCENE_LOG_HINT_KINDS as readonly string[]).includes(value)
+	);
+}
+
+/** 校验一组场记非阻断角标提示。 */
+export function assertSceneLogHints(
+	value: unknown,
+	label: string,
+): readonly SceneLogHint[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) {
+		throw new Error(`${label} 必须是数组`);
+	}
+	return value.map((item, index) => {
+		const entryLabel = `${label}[${index}]`;
+		const record = assertPlainObject(item, entryLabel);
+		rejectUnknownKeys(
+			record,
+			["kind", "reason", "excerpt", "target"],
+			entryLabel,
+		);
+		if (!isSceneLogHintKind(record.kind)) {
+			throw new Error(
+				`${entryLabel}.kind 只能是 ${SCENE_LOG_HINT_KINDS.join("、")}`,
+			);
+		}
+		const reason = requireNonEmptyString(record.reason, `${entryLabel}.reason`);
+		const excerpt =
+			record.excerpt === undefined
+				? undefined
+				: requireNonEmptyString(record.excerpt, `${entryLabel}.excerpt`);
+		const target =
+			record.target === undefined
+				? undefined
+				: requireNonEmptyString(record.target, `${entryLabel}.target`);
+		return {
+			kind: record.kind,
+			reason,
+			...(excerpt === undefined ? {} : { excerpt }),
+			...(target === undefined ? {} : { target }),
+		};
+	});
+}
+
 /** 一个楼层的场记记录；与楼层绑定，同一楼层只有一行。 */
 export interface SceneLog {
 	readonly nodeId: string;
@@ -214,6 +277,7 @@ export interface SceneLog {
 	readonly states: readonly SceneLogState[];
 	readonly quotes: SceneLogQuoteStats;
 	readonly repairs: readonly LedgerRepair[];
+	readonly hints?: readonly SceneLogHint[];
 	readonly createdAt: string;
 }
 
@@ -229,6 +293,7 @@ export interface NewSceneLog {
 	readonly states: readonly SceneLogState[];
 	readonly quotes: SceneLogQuoteStats;
 	readonly repairs: readonly LedgerRepair[];
+	readonly hints?: readonly SceneLogHint[];
 	readonly createdAt?: string;
 }
 
@@ -406,6 +471,9 @@ export function assertNewSceneLog(input: NewSceneLog): NewSceneLog {
 		states: assertSceneLogStates(input.states, "场记记录的 states"),
 		quotes: assertSceneLogQuotes(input.quotes, "场记记录的 quotes"),
 		repairs: assertLedgerRepairs(input.repairs, "场记记录的 repairs"),
+		...(input.hints !== undefined && input.hints.length > 0
+			? { hints: assertSceneLogHints(input.hints, "场记记录的 hints") }
+			: {}),
 	};
 }
 

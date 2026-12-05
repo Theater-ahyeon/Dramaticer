@@ -89,6 +89,7 @@ function currentUpdate(view: ChannelsView): {
 			maxRetries: channel.maxRetries,
 			retryBaseDelayMs: channel.retryBaseDelayMs,
 			timeoutMs: channel.timeoutMs,
+			cacheRetention: channel.cacheRetention,
 		};
 	}
 	const models: Record<string, ModelUpdateInput> = {};
@@ -216,6 +217,7 @@ export function ChannelWizard({
 				maxRetries: existing?.maxRetries ?? 2,
 				retryBaseDelayMs: existing?.retryBaseDelayMs ?? 1000,
 				timeoutMs: existing?.timeoutMs ?? 120000,
+				cacheRetention: existing?.cacheRetention ?? "short",
 			};
 			const aliasFor = (id: string) => `${channelId}-${slug(id)}`;
 			const writerAlias = aliasFor(writerId);

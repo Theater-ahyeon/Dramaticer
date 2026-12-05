@@ -5,6 +5,10 @@ import type {
 	ContextTraceItem,
 } from "../context/assembler.js";
 import type { ContextMessage } from "../context/template.js";
+import {
+	type WorldModelKind,
+	isRetiredWorldModelKind,
+} from "../domain/world-model.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import {
 	CHARACTER_PROFILE_FIELD_LABELS,
@@ -22,14 +26,10 @@ import {
 	selectReunionMentions,
 } from "../ledger/reunion.js";
 import { USER_WILL_KINDS, type UserWillKind } from "../ledger/schema.js";
+import { createWorldModel } from "../memory/world-model.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
-import {
-	type WorldModelKind,
-	createWorldModel,
-	isRetiredWorldModelKind,
-} from "../world-model/index.js";
 
 function contextItem(
 	label: string,

@@ -11,4 +11,5 @@ export * from "./replay.js";
 export * from "./scene-archive-job.js";
 export * from "./scene-log-job.js";
 export * from "./scene-log-parse.js";
+export * from "./scene-prefilter.js";
 export * from "./types.js";

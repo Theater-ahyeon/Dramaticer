@@ -657,10 +657,13 @@ describe("全文检索", () => {
 		expect(matches.map((match) => match.nodeId)).toContain(node.id);
 	});
 
-	it("少于三个字符返回空，非法条数时抛错", () => {
+	it("单字符返回空，两字中文走 bigram 召回，非法条数时抛错", () => {
 		const { store } = openTempStore();
 		seedStory(store);
-		expect(store.searchChunks("山门", { storyId: "story-1" })).toEqual([]);
+		expect(store.searchChunks("山", { storyId: "story-1" })).toEqual([]);
+		expect(
+			store.searchChunks("山门", { storyId: "story-1" }).map((m) => m.nodeId),
+		).toContain("n-user");
 		expect(() =>
 			store.searchChunks("古老的山门", { storyId: "story-1", limit: 0 }),
 		).toThrow(/1 到 1000/);

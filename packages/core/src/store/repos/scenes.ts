@@ -22,6 +22,7 @@ import {
 	assertNewSceneLog,
 	assertSceneCard,
 	assertSceneLogConditions,
+	assertSceneLogHints,
 	assertSceneLogQuotes,
 	assertSceneLogStates,
 } from "../../domain/scene-log.js";
@@ -74,6 +75,7 @@ interface SceneLogRow {
 	readonly quote_submitted: number;
 	readonly quote_verified: number;
 	readonly repairs: string;
+	readonly hints_json?: string;
 	readonly created_at: string;
 }
 
@@ -93,6 +95,10 @@ function rowToSceneAnalysis(row: SceneAnalysisRow): SceneAnalysis {
 		tokenCount: row.token_count,
 		createdAt: row.created_at,
 	};
+}
+
+function parseJsonValueRaw(text: string): unknown {
+	return JSON.parse(text);
 }
 
 function rowToSceneLog(row: SceneLogRow): SceneLog {
@@ -130,6 +136,16 @@ function rowToSceneLog(row: SceneLogRow): SceneLog {
 			JSON.parse(row.repairs) as unknown,
 			`${label}.repairs`,
 		),
+		...((): { hints?: ReturnType<typeof assertSceneLogHints> } => {
+			const hints =
+				row.hints_json === undefined
+					? []
+					: assertSceneLogHints(
+							parseJsonValueRaw(row.hints_json),
+							`${label}.hints`,
+						);
+			return hints.length > 0 ? { hints } : {};
+		})(),
 		createdAt: row.created_at,
 	};
 }
@@ -346,8 +362,8 @@ export class ScenesRepo extends StoreRepo {
 				`INSERT INTO scene_logs
 					(node_id, story_id, beat, present, scene_ends, scene_card, bits,
 					 conditions, states, quote_submitted, quote_verified, repairs,
-					 created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 hints_json, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (node_id) DO UPDATE SET
 					beat = excluded.beat,
 					present = excluded.present,
@@ -359,6 +375,7 @@ export class ScenesRepo extends StoreRepo {
 					quote_submitted = excluded.quote_submitted,
 					quote_verified = excluded.quote_verified,
 					repairs = excluded.repairs,
+					hints_json = excluded.hints_json,
 					created_at = excluded.created_at`,
 			)
 			.run(
@@ -376,6 +393,7 @@ export class ScenesRepo extends StoreRepo {
 				normalised.quotes.submitted,
 				normalised.quotes.verified,
 				JSON.stringify(normalised.repairs),
+				JSON.stringify(normalised.hints ?? []),
 				createdAt,
 			);
 		return { ...normalised, createdAt };

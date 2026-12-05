@@ -16,6 +16,7 @@ import {
 import {
 	chunkText,
 	chunkTextByParent,
+	extractCjkBigrams,
 	normalizeRetrievalText,
 } from "../../domain/retrieval.js";
 import { StoreRepo } from "./base.js";
@@ -213,6 +214,10 @@ export class NodesRepo extends StoreRepo {
 			`INSERT INTO chunks_fts (rowid, text, node_id, story_id)
 			VALUES (?, ?, ?, ?)`,
 		);
+		const insertBigram = this.db.prepare(
+			`INSERT INTO chunks_fts_bigram (rowid, bigrams, node_id, story_id)
+			VALUES (?, ?, ?, ?)`,
+		);
 		const fragments =
 			this.deps.chunkStrategy === "parent-child"
 				? chunkTextByParent(node.raw)
@@ -234,6 +239,15 @@ export class NodesRepo extends StoreRepo {
 			);
 			if (info.changes !== 1) continue;
 			insertText.run(info.lastInsertRowid, normalized, node.id, node.storyId);
+			const bigrams = extractCjkBigrams(normalized);
+			if (bigrams.length > 0) {
+				insertBigram.run(
+					info.lastInsertRowid,
+					bigrams.join(" "),
+					node.id,
+					node.storyId,
+				);
+			}
 		}
 	}
 }

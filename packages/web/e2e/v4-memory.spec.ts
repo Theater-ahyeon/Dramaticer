@@ -46,6 +46,28 @@ function seedMemory(storyId: string): void {
 
 		insertState(db, storyId, first, 0, "警觉");
 		insertState(db, storyId, second, 0, "放松");
+		db.prepare(
+			`INSERT INTO state_diffs
+				(story_id, node_id, ordinal, path, op, value, reason, source, created_at)
+			 VALUES (?, ?, 1, ?, 'set', ?, '确立角色层级', 'settler', ?)`,
+		).run(
+			storyId,
+			second,
+			JSON.stringify(["character", "阿蘅", "tier"]),
+			JSON.stringify("lead"),
+			createdAt,
+		);
+		db.prepare(
+			`INSERT INTO state_diffs
+				(story_id, node_id, ordinal, path, op, value, reason, source, created_at)
+			 VALUES (?, ?, 2, ?, 'set', ?, '埋下钥匙线索', 'settler', ?)`,
+		).run(
+			storyId,
+			second,
+			JSON.stringify(["clue", "旧钥匙", "status"]),
+			JSON.stringify("open"),
+			createdAt,
+		);
 
 		db.prepare(
 			`INSERT INTO memory_events
@@ -207,7 +229,7 @@ test.describe("新界面记忆页", () => {
 			.click();
 		const stateRow = memory
 			.locator(".tbl tbody tr")
-			.filter({ hasText: "status" })
+			.filter({ hasText: "状态" })
 			.first();
 		const stateCell = stateRow.locator("td").nth(2);
 		await editFloor(page, stateCell, "戒备");
@@ -216,6 +238,39 @@ test.describe("新界面记忆页", () => {
 		).toBeVisible();
 		await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
 		await expect(stateCell).toHaveText("放松");
+
+		// 中文化枚举就地编辑：角色层级「核心」→「次要」、线索状态「未解」→「已兑现」，且历史抽屉无裸英文键
+		const tierRow = memory
+			.locator(".tbl tbody tr")
+			.filter({ hasText: "角色层级" })
+			.first();
+		const tierCell = tierRow.locator("td").nth(2);
+		await expect(tierCell).toHaveText("核心");
+		await editFloor(page, tierCell, "次要");
+		await expect(tierRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
+		await expect(tierCell).toHaveText("次要");
+		await tierRow.getByRole("button", { name: /历史/ }).click();
+		const tierHistory = memory.locator(".tbl tbody .hist").first();
+		await expect(tierHistory).toContainText("核心");
+		await expect(tierHistory).toContainText("次要");
+		await expect(tierHistory).not.toContainText(/\b(lead|minor)\b/);
+
+		const clueRow = memory
+			.locator(".tbl tbody tr")
+			.filter({ hasText: "线索 · 旧钥匙" })
+			.first();
+		const clueCell = clueRow.locator("td").nth(2);
+		await expect(clueCell).toHaveText("未解");
+		await editFloor(page, clueCell, "已兑现");
+		await expect(clueRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
+		await expect(clueCell).toHaveText("已兑现");
+		await clueRow.getByRole("button", { name: /历史/ }).click();
+		const clueHistory = memory.locator(".tbl tbody .hist").last();
+		await expect(clueHistory).toContainText("未解");
+		await expect(clueHistory).toContainText("已兑现");
+		await expect(clueHistory).not.toContainText(
+			/\b(open|progress|fulfilled)\b/,
+		);
 
 		// 秘密：改正文后显示锁定。
 		await memory

@@ -1,3 +1,9 @@
+import {
+	parseLocalizedLedgerValue,
+	translateLedgerDisplayValue,
+	translateLedgerField,
+	translateLedgerOwner,
+} from "@dramaticer/core/ledger-labels";
 import { Fragment, useState } from "react";
 import type {
 	MemoryView,
@@ -5,7 +11,7 @@ import type {
 	Secret,
 	WriteMemoryFn,
 } from "./memory-types";
-import { Editable, parseValue, showValue } from "./ui";
+import { Editable, showValue } from "./ui";
 
 export function MemoryStateTab({
 	data,
@@ -45,18 +51,25 @@ export function MemoryStateTab({
 									className={focus === item.target ? "is-focus" : undefined}
 									data-focus={item.target}
 								>
-									<td>{item.owner}</td>
-									<td>{item.item}</td>
+									<td>{item.ownerLabel ?? translateLedgerOwner(item.path)}</td>
+									<td>{item.itemLabel ?? translateLedgerField(item.item)}</td>
 									<Editable
 										as="td"
-										value={showValue(item.value)}
+										value={showValue(
+											item.valueLabel ??
+												translateLedgerDisplayValue(item.value),
+										)}
 										onCommit={(text) =>
 											void onWrite(
 												item.target,
 												"/memory/state",
 												{
 													path: item.path,
-													value: parseValue(text, item.value),
+													value: parseLocalizedLedgerValue(
+														text,
+														item.path,
+														item.value,
+													),
 												},
 												{
 													path: "/memory/rollback",
@@ -103,7 +116,9 @@ export function MemoryStateTab({
 														{version.source === "player" ? "你" : "自动"} ·{" "}
 														{version.value === null
 															? "（移除）"
-															: showValue(version.value)}{" "}
+															: showValue(
+																	translateLedgerDisplayValue(version.value),
+																)}{" "}
 														<button
 															type="button"
 															onClick={() =>

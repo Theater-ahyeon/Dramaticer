@@ -1,9 +1,14 @@
 import {
+	CACHE_RETENTION_VALUES,
+	type CacheRetention,
+	DEFAULT_CACHE_RETENTION,
 	LLM_MODEL_ROLE_NAMES,
 	LLM_TOOL_TRANSPORTS,
 	type LlmModelRole,
 	type LlmToolTransport,
+	assertCacheRetention,
 	assertToolTransport,
+	isCacheRetention,
 	isToolTransport,
 } from "../domain/llm.js";
 import {
@@ -43,15 +48,21 @@ export interface LlmChannelConfig {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly cacheRetention: CacheRetention;
 }
 
 /** 工具调用的传输方式：原生函数调用，或正文里的 `<tool>` 文本协议。 */
 export {
+	CACHE_RETENTION_VALUES,
+	type CacheRetention,
+	DEFAULT_CACHE_RETENTION,
 	LLM_MODEL_ROLE_NAMES,
 	LLM_TOOL_TRANSPORTS,
 	type LlmModelRole,
 	type LlmToolTransport,
+	assertCacheRetention,
 	assertToolTransport,
+	isCacheRetention,
 	isToolTransport,
 };
 
@@ -146,6 +157,7 @@ export interface ChannelYamlInput {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly cacheRetention?: CacheRetention;
 }
 
 /** PUT /api/channels 写入的一个模型；`tools` 与 `probe` 保留原值。 */

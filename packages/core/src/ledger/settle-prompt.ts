@@ -34,12 +34,28 @@ export interface SettleHandlerOptions extends PrepareSettlementOptions {
 	readonly model?: string;
 }
 
+/** 每楼快线（floor_facts / settle）禁止写入的关系情绪弧字段；仅场末深线（scene_review）写入。 */
+export const PER_FLOOR_FORBIDDEN_RELATION_FIELDS: ReadonlySet<string> = new Set(
+	["affectionInner", "affectionOuter", "inertia", "turningPoint"],
+);
+
+export function isForbiddenPerFloorRelationPath(
+	path: readonly string[],
+): boolean {
+	if (path[0] !== "relation") return false;
+	const field = path[3];
+	return (
+		typeof field === "string" && PER_FLOOR_FORBIDDEN_RELATION_FIELDS.has(field)
+	);
+}
+
 /**
  * 台账命名空间与路径的说明；单独导出给合并调用复用，避免两处各写一份。
+ * 每楼快线仅提取硬事实，情绪弧字段在场末复盘（scene_review）写入。
  */
-export const LEDGER_PATH_GUIDE: readonly string[] = [
+export const FLOOR_FACTS_LEDGER_PATH_GUIDE: readonly string[] = [
 	"- character.<人物 id>.<tier|identity|appearance|outfit|status|location|posture|mood|injuries>，tier 取 lead 或 minor；injuries 为当前全部伤势的字符串数组（痊愈给 []），或用 character.<人物 id>.injuries.<伤势键> 逐条记录",
-	'- relation.<from>.<to>.<type|stage|turningPoint|affectionInner|affectionOuter|inertia>，好感取 "敌对"、"冷淡"、"平常"、"亲近"、"倾心"，inertia 是 0 到 1',
+	"- relation.<from>.<to>.<type|stage>（每楼快线只记录显性关系类别或阶段；affectionInner/affectionOuter/inertia/turningPoint 禁止在此写入，由场末深线复盘）",
 	"- item.<物品 id>.<holder|location|origin>；item.<物品 id>.log.<条目 id> 的值是 {text,nodeId,at}",
 	"- scene.places.<地点 id>.<name|description|parent>；scene.current.<place|posture|atmosphere|participants>",
 	"- time.current 的值是故事内时间",
@@ -49,6 +65,9 @@ export const LEDGER_PATH_GUIDE: readonly string[] = [
 	"- mvu.<原始变量路径> 表示导入的 MVU 变量",
 	"- 人物、地点、物品的 id 直接写名称，程序会按实体表规范化。",
 ];
+
+export const LEDGER_PATH_GUIDE: readonly string[] =
+	FLOOR_FACTS_LEDGER_PATH_GUIDE;
 
 const BASE_SYSTEM_PROMPT = [
 	"你是故事台账的结算器。阅读结算窗口里的楼层正文、最近楼层的原文与当前台账快照，为每个楼层补齐正文已经确立、但楼层自己没有写入的台账事实。",

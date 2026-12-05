@@ -33,6 +33,7 @@ export function createLlmChannel(
 		maxRetries: config.maxRetries,
 		retryBaseDelayMs: config.retryBaseDelayMs,
 		timeoutMs: config.timeoutMs,
+		cacheRetention: config.cacheRetention,
 		env,
 	});
 }

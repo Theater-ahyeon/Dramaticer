@@ -85,6 +85,8 @@ function settingsFixture(
 		blueprintSpoilers: "show",
 		featureTier: "standard",
 		featureSwitches: {},
+		excludedLorePatterns: [],
+		batchMaxFloors: 20,
 		updatedAt: "2026-11-08T10:00:00.000Z",
 		...overrides,
 	};

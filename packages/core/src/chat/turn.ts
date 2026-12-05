@@ -1,4 +1,5 @@
 import { parseBlocks } from "../blocks/parser.js";
+import { DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET } from "../context/compiler.js";
 import { assertTurnHookBudgetMs } from "../domain/extensions.js";
 import { applyIllustrateCalls } from "../images/tool.js";
 import { assertToolTransport } from "../llm/channels.js";
@@ -269,12 +270,24 @@ export async function generateAssistantTurn(
 			notes,
 		});
 	}
+	const isCompatActive =
+		options.activePluginIds?.has("compat.st-worldbook") === true ||
+		options.activePluginIds?.has("compat.st-preset") === true ||
+		options.activePluginIds?.has("compat.st-mvu") === true;
+	const hotSuffixBudgetTokens =
+		writesLedger &&
+		!isCompatActive &&
+		(options.transportRewriter === undefined ||
+			options.transportRewriter === null)
+			? DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET
+			: undefined;
 	const compiled = compileChatTurn({
 		store: options.store,
 		storyId: options.storyId,
 		userNodeId: userNode.id,
 		assembled,
 		budgetTokens: options.budgetTokens,
+		...(hotSuffixBudgetTokens === undefined ? {} : { hotSuffixBudgetTokens }),
 		writesLedger,
 		includeDirectorNotes: notes !== null,
 		planPreparationText,

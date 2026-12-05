@@ -11,10 +11,14 @@ import {
 } from "../../domain/memory.js";
 import { StoreRepo } from "./base.js";
 import {
+	type EntitySummaryCacheEntry,
 	type NewNotebookVersion,
 	type NotebookVersion,
+	type SaveEntitySummaryCacheInput,
 	appendNotebookVersion,
+	listEntitySummaryCache,
 	listNotebookVersions,
+	saveEntitySummaryCache,
 } from "./memory-notebook.js";
 import {
 	type ChunkSearchMatch,
@@ -23,13 +27,18 @@ import {
 	type ChunkWithoutVector,
 	type SearchChunksOptions,
 	type SearchVectorsOptions,
+	type StaleVectorStats,
 	type VectorSearchMatch,
 	countChunkParentsForNode,
 	countChunkVectorsForNode,
 	countChunksForNode,
+	getStaleVectorStats,
 	insertChunkVectors,
 	listChunkVectorsForNode,
 	listChunksMissingVectors,
+	listNodeIdsWithStaleVectors,
+	markStaleVectorsIfModelChanged,
+	requeueStaleEmbeddingsJobs,
 	searchChunks,
 	searchVectors,
 } from "./memory-vectors.js";
@@ -41,10 +50,12 @@ import {
 
 export {
 	NOTEBOOK_SECTIONS,
+	type EntitySummaryCacheEntry,
 	type NewNotebookVersion,
 	type NotebookPastEntry,
 	type NotebookSection,
 	type NotebookVersion,
+	type SaveEntitySummaryCacheInput,
 } from "./memory-notebook.js";
 export type {
 	ChunkSearchMatch,
@@ -53,6 +64,7 @@ export type {
 	ChunkWithoutVector,
 	SearchChunksOptions,
 	SearchVectorsOptions,
+	StaleVectorStats,
 	VectorSearchMatch,
 } from "./memory-vectors.js";
 
@@ -509,6 +521,41 @@ export class MemoryRepo extends StoreRepo {
 	 */
 	insertChunkVectors(inputs: readonly ChunkVectorInput[]): void {
 		insertChunkVectors(this.db, this.deps, inputs);
+	}
+
+	markStaleVectorsIfModelChanged(
+		currentModelId: string,
+		storyId?: string,
+	): number {
+		return markStaleVectorsIfModelChanged(this.db, currentModelId, storyId);
+	}
+
+	getStaleVectorStats(storyId: string): StaleVectorStats {
+		return getStaleVectorStats(this.db, (id) => this.storyExists(id), storyId);
+	}
+
+	listNodeIdsWithStaleVectors(
+		storyId: string,
+		limit: number,
+	): readonly string[] {
+		return listNodeIdsWithStaleVectors(this.db, storyId, limit);
+	}
+
+	requeueStaleEmbeddingsJobs(storyId: string, limit: number): number {
+		return requeueStaleEmbeddingsJobs(this.db, storyId, limit);
+	}
+
+	saveEntitySummaryCache(
+		input: SaveEntitySummaryCacheInput,
+	): EntitySummaryCacheEntry {
+		return saveEntitySummaryCache(this.db, input);
+	}
+
+	listEntitySummaryCache(
+		storyId: string,
+		nodeId?: string,
+	): EntitySummaryCacheEntry[] {
+		return listEntitySummaryCache(this.db, storyId, nodeId);
 	}
 
 	/**

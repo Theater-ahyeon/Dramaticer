@@ -7,7 +7,6 @@ import {
 	WORLD_MODEL_KINDS,
 	createLedgerWorldModel,
 	createStateSlotProvider,
-	createTemporalGraphWorldModel,
 	createWorldModel,
 	isWorldModelKind,
 } from "../src/index.js";

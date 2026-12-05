@@ -149,6 +149,19 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 	const calls = jobs.data?.calls;
 	const counts = jobs.data?.counts;
 	const budget = jobs.data?.budget;
+	const staleVectorCount = jobs.data?.staleVectorCount ?? 0;
+	const driftedEmbeddingModel = jobs.data?.driftedEmbeddingModel ?? null;
+	const [rebuildingVectors, setRebuildingVectors] = useState(false);
+
+	const triggerVectorRebuild = async () => {
+		setRebuildingVectors(true);
+		try {
+			await api.rebuildEmbeddings(storyId);
+			jobs.reload();
+		} finally {
+			setRebuildingVectors(false);
+		}
+	};
 
 	return (
 		<>
@@ -266,6 +279,22 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 									</li>
 								))}
 							</ul>
+						) : null}
+						{staleVectorCount > 0 ? (
+							<div className="inspdrift">
+								<p className="v4err">
+									嵌入模型已变更（{driftedEmbeddingModel ?? "旧版本"}），尚有{" "}
+									{staleVectorCount} 条向量待重建
+								</p>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={rebuildingVectors}
+									onClick={() => void triggerVectorRebuild()}
+								>
+									{rebuildingVectors ? "已入队…" : "重建向量"}
+								</button>
+							</div>
 						) : null}
 						{(jobs.data?.recentErrors ?? []).length > 0 ? (
 							<ul className="insplist">

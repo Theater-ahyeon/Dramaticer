@@ -480,6 +480,15 @@ export class ApiClient {
 		return this.http.json<StoryJobsView>("GET", `${storyPath(storyId)}/jobs`);
 	}
 
+	async rebuildEmbeddings(storyId: string): Promise<{
+		readonly storyId: string;
+		readonly requeued: number;
+		readonly staleVectorCount: number;
+		readonly driftedEmbeddingModel: string | null;
+	}> {
+		return this.http.json("POST", `${storyPath(storyId)}/embeddings/rebuild`);
+	}
+
 	async getTree(storyId: string): Promise<StoryTree> {
 		return this.http.json<StoryTree>("GET", `${storyPath(storyId)}/tree`);
 	}

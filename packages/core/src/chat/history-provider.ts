@@ -16,7 +16,12 @@ import type {
 	ContextTraceItem,
 } from "../context/assembler.js";
 import type { ContextMessage } from "../context/template.js";
-import type { CompiledHistoryBlock } from "../domain/compiled-turn.js";
+import {
+	type CompiledHistoryBlock,
+	type SceneAnchorBlock,
+	computeSceneAnchorHash,
+} from "../domain/compiled-turn.js";
+import { SCENE_BOUNDARY_LABELS, readSceneSegments } from "../ledger/scenes.js";
 import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
@@ -112,6 +117,12 @@ export function createHistorySlotProvider(
 				{ characters: number; tokens: number }
 			>();
 
+			const renderedNodes: {
+				readonly node: (typeof nodes)[number];
+				readonly text: string;
+				readonly viewCacheKey: string;
+			}[] = [];
+
 			nodes.forEach((node, index) => {
 				const depth = nodes.length - 1 - index;
 				const rendered = renderCachedNodePromptView({
@@ -136,21 +147,96 @@ export function createHistorySlotProvider(
 				}
 				const text = rendered.text;
 				if (text.trim().length === 0) return;
-				messages.push({ role: node.role, content: text });
-				historyBlocks.push({
-					nodeId: node.id,
-					role: node.role,
-					content: text,
+				renderedNodes.push({
+					node,
+					text,
 					viewCacheKey: rendered.viewCacheKey,
 				});
-				const floorNo = positions.get(node.id) ?? 0;
+			});
+			if (renderedNodes.length === 0) return null;
+
+			const pathIndexById = new Map(
+				path.map((node, index) => [node.id, index] as const),
+			);
+			const windowIds = new Set(nodes.map((node) => node.id));
+			const renderedIds = new Set(renderedNodes.map((entry) => entry.node.id));
+			const anchorByTargetId = new Map<
+				string,
+				{ readonly sceneNumber: number; readonly block: SceneAnchorBlock }
+			>();
+			const segments = readSceneSegments(store, request.nodeId);
+			for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
+				const seg = segments[segIdx];
+				if (
+					seg === undefined ||
+					seg.endNodeId === null ||
+					seg.boundary === null
+				) {
+					continue;
+				}
+				const endIdx = pathIndexById.get(seg.endNodeId);
+				if (endIdx === undefined) continue;
+				for (let j = endIdx + 1; j < path.length; j += 1) {
+					const candidate = path[j];
+					if (candidate === undefined) continue;
+					if (windowIds.has(candidate.id)) {
+						if (!renderedIds.has(candidate.id)) continue;
+					} else if (candidate.raw.trim().length === 0) {
+						continue;
+					}
+					if (renderedIds.has(candidate.id)) {
+						const sceneNumber = segIdx + 2;
+						const anchorHash = computeSceneAnchorHash({
+							sceneNumber,
+							previousEndNodeId: seg.endNodeId,
+							sceneStartNodeId: candidate.id,
+							boundary: seg.boundary,
+						});
+						const content = `【第 ${sceneNumber} 场开始 · 上场${SCENE_BOUNDARY_LABELS[seg.boundary]}】`;
+						anchorByTargetId.set(candidate.id, {
+							sceneNumber,
+							block: {
+								kind: "scene-anchor",
+								nodeId: `scene-anchor:${candidate.id}`,
+								sceneStartNodeId: candidate.id,
+								anchorHash,
+								role: "system",
+								content,
+							},
+						});
+					}
+					break;
+				}
+			}
+
+			for (const entry of renderedNodes) {
+				const anchor = anchorByTargetId.get(entry.node.id);
+				if (anchor !== undefined) {
+					messages.push({
+						role: anchor.block.role,
+						content: anchor.block.content,
+					});
+					historyBlocks.push(anchor.block);
+					items.push({
+						label: `第 ${anchor.sceneNumber} 场锚点`,
+						tokens: estimator(anchor.block.content),
+						source: { kind: "scene", nodeId: entry.node.id },
+					});
+				}
+				messages.push({ role: entry.node.role, content: entry.text });
+				historyBlocks.push({
+					nodeId: entry.node.id,
+					role: entry.node.role,
+					content: entry.text,
+					viewCacheKey: entry.viewCacheKey,
+				});
+				const floorNo = positions.get(entry.node.id) ?? 0;
 				items.push({
 					label: `第 ${floorNo} 楼`,
-					tokens: estimator(text),
-					source: { kind: "floor", nodeId: node.id, floorNo },
+					tokens: estimator(entry.text),
+					source: { kind: "floor", nodeId: entry.node.id, floorNo },
 				});
-			});
-			if (messages.length === 0) return null;
+			}
 			const omitted: HistoryViewOmission[] = [...omittedMap.entries()]
 				.map(([blockType, stat]) => ({ blockType, ...stat }))
 				.sort(

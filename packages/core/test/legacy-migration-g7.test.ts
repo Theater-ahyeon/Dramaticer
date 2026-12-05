@@ -753,6 +753,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		seedLegacyDatabase(dbPath, 89);
 
 		const db = new Database(dbPath);
+		sqliteVec.load(db);
 		try {
 			db.prepare(
 				`INSERT INTO entities (id, story_id, kind, name, normalized_name, description, source, created_at)
@@ -791,6 +792,63 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			expect(axioms.map((item) => item.title)).toEqual(["禁制", "银器"]);
 			expect(axioms[0]?.content).toBe("午夜后不得离开主屋。");
 			expect(store.getEntity("ent-lin")?.name).toBe("林雪");
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+		} finally {
+			store.close();
+		}
+	});
+
+	it("升级至 v91：回填 chunks_fts_bigram 支持 2 字中文检索，回填 chunk_vector_meta('legacy-unknown', stale=1)，保留 v1..v90 与 Trigger", () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 89);
+
+		const db = new Database(dbPath);
+		sqliteVec.load(db);
+		try {
+			db.prepare(
+				`INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at)
+				 VALUES ('n-legacy-1', 'story-v89', NULL, 'assistant', '林雪把旧信放进木盒里。', '2026-01-15T08:00:00.000Z')`,
+			).run();
+			db.prepare(
+				`INSERT INTO chunks (id, story_id, node_id, ordinal, text, parent_ordinal, parent_text)
+				 VALUES (1, 'story-v89', 'n-legacy-1', 0, '林雪把旧信放进木盒里。', 0, '林雪把旧信放进木盒里。')`,
+			).run();
+			db.prepare(
+				`INSERT INTO chunks_fts (rowid, text, node_id, story_id)
+				 VALUES (1, '林雪把旧信放进木盒里', 'n-legacy-1', 'story-v89')`,
+			).run();
+			const vec = Buffer.from(new Float32Array(1024).fill(0.1).buffer);
+			db.prepare(
+				`INSERT INTO chunk_vectors (chunk_id, story_id, node_id, embedding)
+				 VALUES (1, 'story-v89', 'n-legacy-1', ?)`,
+			).run(vec);
+		} finally {
+			db.close();
+		}
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(store.getSchemaVersion()).toBe(91);
+			// 2 字中文精准召回
+			const hits = store.searchChunks("林雪", { storyId: "story-v89" });
+			expect(hits).toHaveLength(1);
+			expect(hits[0]?.nodeId).toBe("n-legacy-1");
+			const hits2 = store.searchChunks("旧信", { storyId: "story-v89" });
+			expect(hits2).toHaveLength(1);
+
+			// legacy 向量自动标记为 legacy-unknown + stale=1
+			const stale = store.getStaleVectorStats("story-v89");
+			expect(stale.staleCount).toBe(1);
+			expect(stale.driftedModel).toBe("legacy-unknown");
+			expect(store.listChunksMissingVectors("n-legacy-1")).toHaveLength(1);
+
+			// story_settings 与触发器完整
+			expect(store.getStorySettings("story-v89").excludedLorePatterns).toEqual(
+				[],
+			);
+			expect(store.getStorySettings("story-v89").batchMaxFloors).toBe(20);
 			const triggers = readNodeTriggers(dbPath);
 			expect(triggers).toContain("nodes_immutable");
 			expect(triggers).toContain("nodes_no_delete");

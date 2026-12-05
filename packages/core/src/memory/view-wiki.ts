@@ -198,22 +198,52 @@ function buildWikiPages(
 	return pages;
 }
 
+function topicKeyOfStatementId(statementId: string): string | null {
+	if (statementId.startsWith("state:")) {
+		const rest = statementId.slice("state:".length);
+		const atIdx = rest.lastIndexOf("@");
+		const base = atIdx >= 0 ? rest.slice(0, atIdx) : rest;
+		return `state:${base}`;
+	}
+	if (statementId.startsWith("event:")) {
+		return statementId;
+	}
+	return null;
+}
+
 /**
  * 玩家的修改叠在汇编结果上。锁定的句子连同出处一起冻结；底下的记录后来
  * 变了或被删掉，这一句仍然留在页面上，不会被重新汇编抹掉。
+ * 同主题下玩家锁定的条目始终覆盖新生成的自动条目（always-wins）。
  */
 function applyWikiEdits(
 	page: WikiPage,
 	edits: ReadonlyMap<string, PlayerEdit>,
 ): WikiPage {
 	const seen = new Set<string>();
+	const lockedTopics = new Set<string>();
+	for (const [target, edit] of edits) {
+		if (!edit.locked || edit.disabled || !target.startsWith(`${page.id}|`)) {
+			continue;
+		}
+		const statementId = target.slice(page.id.length + 1);
+		const topic = topicKeyOfStatementId(statementId);
+		if (topic !== null) lockedTopics.add(topic);
+	}
 	const sections: { title: string; statements: WikiStatement[] }[] =
 		page.sections.map((section) => ({
 			title: section.title,
 			statements: section.statements.flatMap((statement) => {
 				seen.add(statement.id);
 				const edit = edits.get(`${page.id}|${statement.id}`);
-				if (edit === undefined) return [statement];
+				if (edit === undefined) {
+					const topic = topicKeyOfStatementId(statement.id);
+					if (topic !== null && lockedTopics.has(topic)) {
+						// 同主题已存在玩家锁定的语句，抑制自动派生副本
+						return [];
+					}
+					return [statement];
+				}
 				if (edit.disabled) return [];
 				const value = isJsonObject(edit.value) ? edit.value : null;
 				const text =

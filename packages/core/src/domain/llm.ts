@@ -139,6 +139,33 @@ export const LLM_TOOL_TRANSPORTS = ["native", "text"] as const;
 
 export type LlmToolTransport = (typeof LLM_TOOL_TRANSPORTS)[number];
 
+/** 渠道缓存保鲜档位：关闭 / 标准（5 分钟）/ 长间隔（1 小时）。 */
+export const CACHE_RETENTION_VALUES = ["none", "short", "long"] as const;
+
+export type CacheRetention = (typeof CACHE_RETENTION_VALUES)[number];
+
+export const DEFAULT_CACHE_RETENTION: CacheRetention = "short";
+
+const CACHE_RETENTION_SET: ReadonlySet<string> = new Set(
+	CACHE_RETENTION_VALUES,
+);
+
+export function isCacheRetention(value: unknown): value is CacheRetention {
+	return typeof value === "string" && CACHE_RETENTION_SET.has(value);
+}
+
+export function assertCacheRetention(
+	value: unknown,
+	label = "缓存保鲜档位",
+): CacheRetention {
+	if (!isCacheRetention(value)) {
+		throw new Error(
+			`${label}只能是 ${CACHE_RETENTION_VALUES.join("、")}：${String(value)}`,
+		);
+	}
+	return value;
+}
+
 export function isToolTransport(value: unknown): value is LlmToolTransport {
 	return (
 		typeof value === "string" &&

@@ -25,6 +25,7 @@ export interface TurnCompilationInputs {
 	readonly userNodeId: string;
 	readonly assembled: AssembledContext;
 	readonly budgetTokens: number;
+	readonly hotSuffixBudgetTokens?: number;
 	readonly writesLedger: boolean;
 	readonly includeDirectorNotes: boolean;
 	readonly planPreparationText: string | null;
@@ -222,6 +223,9 @@ export function compileChatTurn(
 	return compileTurnContext({
 		assembled: input.assembled,
 		budgetTokens: input.budgetTokens,
+		...(input.hotSuffixBudgetTokens === undefined
+			? {}
+			: { hotSuffixBudgetTokens: input.hotSuffixBudgetTokens }),
 		supplements,
 		inHistoryInsertions,
 		...(forceIncludeSegmentIds.length > 0 ? { forceIncludeSegmentIds } : {}),

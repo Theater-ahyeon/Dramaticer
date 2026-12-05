@@ -490,7 +490,7 @@ models:
 
 	it("prompt-view-cache.ts 零 node:crypto 依赖，纯 JS 哈希与 ancestorPathHash 稳定且对变更敏感", () => {
 		const src = readFileSync(
-			join(process.cwd(), "packages/core/src/blocks/prompt-view-cache.ts"),
+			join(import.meta.dirname, "../src/blocks/prompt-view-cache.ts"),
 			"utf8",
 		);
 		expect(src).not.toContain("node:crypto");
@@ -524,5 +524,101 @@ models:
 		expect(computeAncestorPathHash(basePath)).not.toBe(
 			computeAncestorPathHash(swipedPath),
 		);
+	});
+
+	it("mode === 'none' 时仍改写 archiveEnd 之后的 system -> user，且同步 tools.cache_control TTL 与 cacheRetention='none' 跳过 Gemini 缓存", () => {
+		const ir = createCompiledTurnIR({
+			coldPrefix: [{ role: "system", content: "COLD_SYS" }],
+			chapterArchives: [
+				{
+					id: "ch-1",
+					startNodeId: "n1",
+					endNodeId: "n2",
+					content: "ARCHIVE_1",
+				},
+			],
+			historyBlocks: [
+				{
+					kind: "scene-anchor",
+					nodeId: "scene-anchor:u3",
+					sceneStartNodeId: "u3",
+					anchorHash: "h1",
+					role: "system",
+					content: "SCENE_ANCHOR_2",
+				},
+				{ nodeId: "u3", role: "user", content: "继续走" },
+			],
+			hotSuffix: [{ role: "system", content: "HOT_SUFFIX_SYS" }],
+			contract: { role: "system", content: WRITING_CONTRACT },
+		});
+		const messages = serializeCompiledTurnIR(ir);
+		const prepNone = prepareBreakpointMessages(
+			messages,
+			ir.cache.breakpoints,
+			"openai-completions",
+		);
+		expect(prepNone.plan).toBeNull();
+		// archiveEnd 之后的 system 消息必须降级为 user，避免 collapseSystemMessages 合并到 messages[0]
+		expect(prepNone.messages[0]?.role).toBe("system");
+		expect(prepNone.messages[1]?.role).toBe("system");
+		expect(prepNone.messages[2]?.role).toBe("user");
+		expect(prepNone.messages[2]?.content).toBe("SCENE_ANCHOR_2");
+		expect(prepNone.messages[4]?.role).toBe("user");
+		expect(prepNone.messages[5]?.role).toBe("user");
+
+		// Anthropic 1h cacheRetention 同步 tools[*].cache_control TTL
+		const anthropicMessages = [
+			{ role: "system" as const, content: "COLD" },
+			{ role: "user" as const, content: "HI" },
+		];
+		const anthropicPayload: Record<string, unknown> = {
+			system: "COLD",
+			messages: [{ role: "user", content: [{ type: "text", text: "HI" }] }],
+			tools: [
+				{
+					name: "read_notes",
+					cache_control: { type: "ephemeral" },
+				},
+			],
+		};
+		const prepLong = prepareBreakpointMessages(
+			anthropicMessages,
+			{ bp1MessageIndex: 0, bp2MessageIndex: null, bp3MessageIndex: 1 },
+			"anthropic-messages",
+		);
+		applyCacheBreakpointsToPayload(
+			anthropicPayload,
+			"anthropic-messages",
+			prepLong.plan,
+			{ cacheRetention: "long" },
+		);
+		const tools = anthropicPayload.tools as Array<{
+			cache_control?: { type: string; ttl?: string };
+		}>;
+		expect(tools[0]?.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+
+		// Gemini cacheRetention='none' 跳过 cachedContent
+		const prepGemini = prepareBreakpointMessages(
+			anthropicMessages,
+			{ bp1MessageIndex: 0, bp2MessageIndex: null, bp3MessageIndex: 1 },
+			"google-generative-ai",
+		);
+		const geminiPayload: {
+			config: Record<string, unknown>;
+			contents: unknown[];
+		} = {
+			config: { systemInstruction: "COLD" },
+			contents: [{ role: "user", parts: [{ text: "HI" }] }],
+		};
+		applyCacheBreakpointsToPayload(
+			geminiPayload,
+			"google-generative-ai",
+			prepGemini.plan,
+			{
+				cacheRetention: "none",
+				geminiCachedContent: { name: "cachedContents/test-123" },
+			},
+		);
+		expect(geminiPayload.config.cachedContent).toBeUndefined();
 	});
 });

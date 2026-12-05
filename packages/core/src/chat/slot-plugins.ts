@@ -1,10 +1,10 @@
 import type { HistoryBlockPolicy } from "../blocks/history.js";
+import type { WorldModelKind } from "../domain/world-model.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import type { PluginDefinition } from "../plugins/contracts.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TokenEstimator } from "../tokens.js";
-import type { WorldModelKind } from "../world-model/types.js";
 import {
 	createBlueprintSlotProvider,
 	createCanonWindowSlotProvider,
@@ -252,6 +252,9 @@ export const situationSlotPlugin: PluginDefinition = {
 			"situation",
 			createSituationSlotProvider(
 				requireSlotStore(SITUATION_SLOT_PLUGIN, values),
+				{
+					skipCodexDuplicates: values.skipCodexDuplicates === true,
+				},
 			),
 		);
 	},

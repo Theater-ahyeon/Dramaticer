@@ -5,16 +5,29 @@ import {
 	SCENE_ARCHIVE_JOB_KIND,
 	assertMaxSceneFloors,
 } from "../domain/scene-records.js";
+import { guardBackgroundWrite, readEffectiveEdits } from "../edits/index.js";
 import { readLedger } from "../ledger/read.js";
 import {
 	type PendingScene,
+	type SceneActorMotivation,
+	type SceneEmotionArcUpdate,
+	type SceneEntityStateUpdate,
+	type SceneOpenThreadUpdate,
 	findSceneNeedingArchive,
 	parseSceneArchiveResponse,
 } from "../ledger/scene-archive.js";
-import { applyNotebookPatches } from "../memory/notebook.js";
+import { validateLedgerDiff } from "../ledger/schema.js";
+import {
+	applyNotebookPatches,
+	markEntityBaseProfileDirty,
+	readNotebookPages,
+	rebuildEntitySummaryCache,
+} from "../memory/notebook.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
+
+export const SCENE_MOTIVATIONS_KV_PREFIX = "memory.scene_motivations:";
 
 /** 归档提示词里带上的之前场次数量上限；informed 只能引用这些 id。 */
 const PRIOR_SCENE_LIMIT = 6;
@@ -43,23 +56,28 @@ export function createSceneArchiveNeedsRun(
 
 function buildSystemPrompt(): string {
 	const shape =
-		'{"summary":"…","notebook":[{"who":"凛","now":"凛还在等那封信的下落。","past":"在教室试探玩家，没拿回信","base":null}],"present":["凛"],"profiles":[{"who":"凛","want":"拿回那封信","hide":null,"speech":"「把书还我。」","unresolved":"信还在老师手里"}],"informed":[{"who":"老师","factId":"a2","via":"told"}],"stateChanges":[{"path":["scene","current","place"],"change":"从教室换到走廊"}],"cluesOpened":["旧信"],"cluesClosed":[]}';
+		'{"summary":"…","notebook":[{"who":"凛","now":"凛还在等那封信的下落。","past":"在教室试探玩家，没拿回信","base":null}],"present":["凛"],"profiles":[{"who":"凛","want":"拿回那封信","hide":null,"speech":"「把书还我。」","unresolved":"信还在老师手里"}],"informed":[{"who":"老师","factId":"a2","via":"told"}],"stateChanges":[{"path":["scene","current","place"],"change":"从教室换到走廊"}],"cluesOpened":["旧信"],"cluesClosed":[],"emotionArcs":[{"from":"凛","to":"主角","affectionInner":"亲近","affectionOuter":"冷淡","inertia":0.7,"turningPoint":"坦白借信原因","reason":"嘴硬心软"}],"motivations":[{"who":"凛","surfaceAttitude":"防备试探","trueDesire":"拿回旧信","hiding":"其实知道对方不是恶意"}],"openThreads":[{"title":"旧信下落","status":"advancing","entityNames":["凛"]}],"entityStates":[{"who":"凛","selfReality":"表面镇定实则焦急","publicReputation":"冷静克制","baseProfileDirty":false}]}';
 	return [
-		"你是故事的档案员。一场戏结束时，你把这一场归档成一条记录。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
+		"你是故事的档案员（模式：scene_review，Track B-Deep 场末深线复盘）。一场戏结束时，你把这一场归档成一条结构化复盘记录。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
 		shape,
 		"- summary：这一场发生了什么、结果如何，写给几章之后的自己看；不要照抄原文，不要写未来会发生的事。",
 		"- present：这一场里真正在场的人物名称，用卡里的写法。",
 		"- profiles：这一场里档案有变化的人物。who 必须出现在 present 里；want 是他想要什么，hide 是他瞒着什么，speech 是他在这一场里说过的一句话（逐字取原文），unresolved 是尚未了结的事；没有变化的字段写 null，每个字段不超过 500 字。没有档案变化就给空数组。",
 		"- informed：这一场里有人被明确告知以前某一场发生的事。who 必须在这一场的 present 里；factId 只能写「之前的场次」列表里的场次 id；via 取 told（当面被告知）或 relayed（听人转述）。没有就给空数组。",
-		"- stateChanges：这一场真正改变的硬状态，每条写台账路径与变化内容；没有变化就给空数组。",
+		"- stateChanges：这一场真正改变的硬状态（需尊重玩家已锁定事实，不推翻玩家改写的硬状态），每条写台账路径与变化内容；没有变化就给空数组。",
 		"- cluesOpened：这一场里新开或继续推进的线索 id，只能写台账 clue 命名空间里已经存在的 id。",
 		"- cluesClosed：这一场里已经收束的线索 id，必须是台账里状态为 fulfilled 的线索。",
 		"- notebook：在场人物的记事页补丁。now 用 2–3 句写他此刻的处境与打算（会替换旧的「现在」）；past 用一句话写他在这一场的经历；base 只在发生不可逆的转折（身份、生死、立场彻底改变）时写一句，否则 null。who 必须在 present 里。",
+		"- emotionArcs（可选）：这一场沉淀下来的双轴关系情绪弧更新（from -> to），含 affectionInner（敌对/冷淡/平常/亲近/倾心）、affectionOuter、inertia（0–1）、turningPoint 与一句话 reason。",
+		"- motivations（可选）：这一场在场人物的三维动机（who、surfaceAttitude 表面态度、trueDesire 真实诉求、hiding 正在隐瞒什么）。",
+		"- openThreads（可选）：需要登记或推进的剧情未解线（id 可选，更新已有未解线时优先复用既有的 id 或原标题；title、status 取 open/advancing/resolved/abandoned、entityNames、locationName）。",
+		"- entityStates（可选）：角色双视角实况更新（selfReality 自身实况、publicReputation 外界口碑、baseProfileDirty 是否触发核心底色重整）。",
 	].join("\n");
 }
 
 function buildUserContent(
 	store: StoryStore,
+	storyId: string,
 	scene: PendingScene,
 	floors: readonly {
 		readonly id: string;
@@ -110,7 +128,265 @@ function buildUserContent(
 			);
 		}
 	}
+	const activeThreads = store
+		.listOpenThreads(storyId)
+		.filter(
+			(thread) => thread.status === "open" || thread.status === "advancing",
+		);
+	lines.push(
+		"",
+		"当前未收束的开放伏笔（openThreads 更新已有伏笔时优先复用 id 或原 title）：",
+	);
+	if (activeThreads.length === 0) {
+		lines.push("没有。");
+	} else {
+		for (const thread of activeThreads) {
+			lines.push(
+				`- id=${thread.id} | status=${thread.status} | title=${thread.title}`,
+			);
+		}
+	}
 	return lines.join("\n");
+}
+
+function applyDeepSceneReviewOutputs(
+	store: StoryStore,
+	storyId: string,
+	endNodeId: string,
+	parsed: {
+		readonly emotionArcs: readonly SceneEmotionArcUpdate[];
+		readonly motivations: readonly SceneActorMotivation[];
+		readonly openThreads: readonly SceneOpenThreadUpdate[];
+		readonly entityStates: readonly SceneEntityStateUpdate[];
+	},
+): void {
+	// 1. 情绪弧（仅在场末深线写入，受 player_edits 锁定保护）
+	const diffsToWrite: {
+		readonly storyId: string;
+		readonly nodeId: string;
+		readonly path: readonly string[];
+		readonly op: "set";
+		readonly value: unknown;
+		readonly reason: string | null;
+		readonly source: "settler";
+	}[] = [];
+	for (const arc of parsed.emotionArcs) {
+		const fields: readonly (readonly [string, unknown])[] = [
+			["affectionInner", arc.affectionInner],
+			["affectionOuter", arc.affectionOuter],
+			["inertia", arc.inertia],
+			["turningPoint", arc.turningPoint],
+		];
+		for (const [field, value] of fields) {
+			if (value === undefined) continue;
+			const path = ["relation", arc.from, arc.to, field];
+			try {
+				validateLedgerDiff({ path, op: "set", value, source: "settler" });
+			} catch {
+				continue;
+			}
+			const allowed = guardBackgroundWrite(
+				store,
+				storyId,
+				endNodeId,
+				"state",
+				JSON.stringify(path),
+				value as never,
+				"场末深线",
+			);
+			if (!allowed) continue;
+			diffsToWrite.push({
+				storyId,
+				nodeId: endNodeId,
+				path,
+				op: "set",
+				value,
+				reason: arc.reason ?? "场末深线（scene_review）双轴情绪弧沉淀",
+				source: "settler",
+			});
+		}
+	}
+	if (diffsToWrite.length > 0) {
+		store.appendStateDiffs(diffsToWrite);
+	}
+
+	// 2. 局面卡三维角色动机（表面态度 / 真实诉求 / 正在隐瞒什么）
+	if (parsed.motivations.length > 0) {
+		store.setStoryValue(
+			storyId,
+			`${SCENE_MOTIVATIONS_KV_PREFIX}${endNodeId}`,
+			parsed.motivations.map((item) => ({
+				who: item.who,
+				surfaceAttitude: item.surfaceAttitude,
+				trueDesire: item.trueDesire,
+				hiding: item.hiding,
+			})),
+		);
+	}
+
+	// 3. 实体双视角实况（自身实况 deepProfile / 外界口碑 publicProfile + base_profile_dirty）与未解线（Ticket 02 WorldCodexUowPort）
+	if (parsed.entityStates.length > 0 || parsed.openThreads.length > 0) {
+		const codex = store.ports.worldCodex;
+		const normalizeThreadTitle = (title: string) =>
+			title.trim().replace(/\s+/g, "").toLowerCase();
+		store.uow.run(() => {
+			const wikiEdits = readEffectiveEdits(store, storyId, endNodeId, "wiki");
+			const notebookPages = new Map(
+				readNotebookPages(store, storyId, endNodeId).map((page) => [
+					page.entityId,
+					page,
+				]),
+			);
+			for (const state of parsed.entityStates) {
+				const entity = store.findEntityByName(storyId, state.who);
+				if (entity === null) continue;
+				const existing = codex.getEntityProfile(entity.id);
+				const editTarget = `entity:${entity.id}`;
+				const leadEdit = wikiEdits.get(`${entity.id}|lead`);
+				const wikiLeadLocked =
+					leadEdit?.locked === true && leadEdit.disabled !== true;
+				let hasWikiTopicLock = false;
+				for (const [target, edit] of wikiEdits) {
+					if (
+						target.startsWith(`${entity.id}|`) &&
+						edit.locked &&
+						edit.disabled !== true
+					) {
+						hasWikiTopicLock = true;
+						break;
+					}
+				}
+				const nbLocked = new Set(notebookPages.get(entity.id)?.locked ?? []);
+				const nbBaseLocked = nbLocked.has("base");
+				const nbNowLocked = nbLocked.has("now");
+				const nbPastLocked = nbLocked.has("past");
+
+				const attemptedPublic =
+					state.publicReputation !== undefined &&
+					state.publicReputation !== null
+						? state.publicReputation
+						: (existing?.publicProfile ?? entity.description);
+				const attemptedDeep =
+					state.selfReality !== undefined && state.selfReality !== null
+						? state.selfReality
+						: (existing?.deepProfile ?? "");
+				const entityEditAllowed = guardBackgroundWrite(
+					store,
+					storyId,
+					endNodeId,
+					"wiki",
+					editTarget,
+					{
+						publicProfile: attemptedPublic,
+						deepProfile: attemptedDeep,
+					},
+					"场末深线",
+				);
+				const publicLocked =
+					wikiLeadLocked || nbBaseLocked || !entityEditAllowed;
+				const deepLocked =
+					wikiLeadLocked ||
+					nbBaseLocked ||
+					nbNowLocked ||
+					nbPastLocked ||
+					hasWikiTopicLock ||
+					!entityEditAllowed;
+
+				const nextPublic = publicLocked
+					? (existing?.publicProfile ?? entity.description)
+					: attemptedPublic;
+				const nextDeep = deepLocked
+					? (existing?.deepProfile ?? "")
+					: attemptedDeep;
+
+				if (
+					entityEditAllowed &&
+					((publicLocked &&
+						state.publicReputation !== undefined &&
+						state.publicReputation !== null) ||
+						(deepLocked &&
+							state.selfReality !== undefined &&
+							state.selfReality !== null))
+				) {
+					store.savePlayerEdit({
+						storyId,
+						nodeId: endNodeId,
+						kind: "wiki",
+						target: `${entity.id}|lead`,
+						value: {
+							publicProfile: attemptedPublic,
+							deepProfile: attemptedDeep,
+						},
+						locked: true,
+						source: "rejected",
+						note: "场末深线的写入被玩家百科/记事锁定挡下",
+					});
+				}
+
+				if (!(publicLocked && deepLocked)) {
+					codex.upsertEntityProfile({
+						entityId: entity.id,
+						storyId,
+						roleInStory: existing?.roleInStory ?? "supporting",
+						summary: existing?.summary ?? "",
+						publicProfile: nextPublic,
+						deepProfile: nextDeep,
+						secrets: existing?.secrets ?? [],
+						habits: existing?.habits ?? [],
+					});
+				}
+				if (state.baseProfileDirty === true && !publicLocked) {
+					markEntityBaseProfileDirty(store, storyId, entity.id, endNodeId);
+				}
+			}
+
+			const existingThreads = codex.listOpenThreads(storyId);
+			const threadsById = new Map(
+				existingThreads.map((thread) => [thread.id, thread]),
+			);
+			const threadsByTitle = new Map(
+				existingThreads.map((thread) => [
+					normalizeThreadTitle(thread.title),
+					thread,
+				]),
+			);
+			for (const thread of parsed.openThreads) {
+				const entityIds = (thread.entityNames ?? [])
+					.map((name) => store.findEntityByName(storyId, name)?.id ?? null)
+					.filter((id): id is string => id !== null);
+				const locationEntityId =
+					thread.locationName === undefined || thread.locationName === null
+						? null
+						: (store.findEntityByName(storyId, thread.locationName)?.id ??
+							null);
+				const matched =
+					(thread.id !== undefined ? threadsById.get(thread.id) : undefined) ??
+					threadsByTitle.get(normalizeThreadTitle(thread.title));
+				const nextStatus = thread.status ?? matched?.status ?? "open";
+				const upserted = codex.upsertOpenThread({
+					...(matched !== undefined
+						? { id: matched.id }
+						: thread.id === undefined
+							? {}
+							: { id: thread.id }),
+					storyId,
+					title: thread.title,
+					status: nextStatus,
+					entityIds:
+						entityIds.length > 0 ? entityIds : (matched?.entityIds ?? []),
+					locationEntityId:
+						locationEntityId ?? matched?.locationEntityId ?? null,
+					sourceNodeId: matched?.sourceNodeId ?? endNodeId,
+					resolvedNodeId:
+						nextStatus === "resolved" || nextStatus === "abandoned"
+							? (matched?.resolvedNodeId ?? endNodeId)
+							: null,
+				});
+				threadsById.set(upserted.id, upserted);
+				threadsByTitle.set(normalizeThreadTitle(upserted.title), upserted);
+			}
+		});
+	}
 }
 
 /**
@@ -140,7 +416,7 @@ export function createSceneArchiveHandler(
 			{ role: "system", content: buildSystemPrompt() },
 			{
 				role: "user",
-				content: buildUserContent(store, pending, floors),
+				content: buildUserContent(store, job.storyId, pending, floors),
 			},
 		];
 		const result = await client.complete(
@@ -177,5 +453,7 @@ export function createSceneArchiveHandler(
 			{ endNodeId: scene.endNodeId, startNodeId: scene.startNodeId },
 			parsed.notebook,
 		);
+		applyDeepSceneReviewOutputs(store, job.storyId, scene.endNodeId, parsed);
+		rebuildEntitySummaryCache(store, job.storyId, scene.endNodeId);
 	};
 }

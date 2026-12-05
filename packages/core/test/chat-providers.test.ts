@@ -324,16 +324,75 @@ describe("记忆与摘要槽位", () => {
 		expect(content?.messages).toHaveLength(1);
 		expect(content?.messages[0]?.role).toBe("system");
 		const text = content?.messages[0]?.content ?? "";
-		expect(text).toContain("n-greet");
+		expect(text).toContain("距今 0 天前 · 第 1 楼");
 		expect(text).toContain("（原文块）");
 		expect(text).toContain("山门口站着守卫，道路被拦住。");
-		expect(text.split("n-greet").length - 1).toBe(1);
+		expect(text.split("第 1 楼").length - 1).toBe(1);
 		expect(text).not.toContain("n-side");
 		expect(content?.retrieval?.routes.map((route) => route.route)).toContain(
 			"bm25",
 		);
 		expect(content?.retrieval?.hits[0]?.nodeId).toBe("n-greet");
 		expect(content?.retrieval?.injectedNodeIds).toEqual(["n-greet"]);
+	});
+
+	it("记忆槽位优先依据故事内 storyTime / time.current 计算相对天数（createdAt 相差 1 分钟而 storyTime 相差 14 天 -> 距今 14 天前）", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-time", title: "故事内时间" });
+		store.appendNode({
+			id: "n1",
+			storyId: "s-time",
+			parentId: null,
+			role: "assistant",
+			raw: "林雪把旧信放进银匣子。",
+			createdAt: "2026-12-05T00:00:00.000Z",
+		});
+		store.insertMemoryEvents([
+			{
+				storyId: "s-time",
+				sourceNodeId: "n1",
+				ordinal: 0,
+				participants: ["林雪"],
+				importance: 0.9,
+				knowers: ["林雪"],
+				text: "林雪把旧信放进银匣子",
+				storyTime: "2026-11-20T12:00:00.000Z",
+			},
+		]);
+		let parent = "n1";
+		for (let i = 2; i <= 22; i += 1) {
+			const id = `n${i}`;
+			store.appendNode({
+				id,
+				storyId: "s-time",
+				parentId: parent,
+				role: i % 2 === 0 ? "user" : "assistant",
+				raw: `第 ${i} 楼日常对话。`,
+				createdAt: "2026-12-05T00:01:00.000Z",
+			});
+			parent = id;
+		}
+		store.appendStateDiff({
+			storyId: "s-time",
+			nodeId: "n22",
+			path: ["time", "current"],
+			op: "set",
+			value: "2026-12-04T12:00:00.000Z",
+			source: "settler",
+		});
+		store.appendNode({
+			id: "n23",
+			storyId: "s-time",
+			parentId: "n22",
+			role: "user",
+			raw: "银匣子里的旧信",
+			createdAt: "2026-12-05T00:01:30.000Z",
+		});
+
+		const provider = createMemorySlotProvider(store, { limit: 2 });
+		const content = await provider.provide(request("s-time", "n23", "memory"));
+		const text = content?.messages[0]?.content ?? "";
+		expect(text).toContain("距今 14 天前 · 第 1 楼");
 	});
 
 	it("记忆槽位注入父段而不是整楼，并在 Trace 记录范围", async () => {
