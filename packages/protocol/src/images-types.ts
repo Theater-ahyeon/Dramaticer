@@ -430,3 +430,75 @@ export type SaveImageWorkflowInput =
 			readonly provider: string;
 			readonly payload: NovelAiParameters;
 	  };
+
+/** 舞台背景资产记录（v96 `background_assets` 表）。 */
+export interface BackgroundAssetRecord {
+	readonly id: string;
+	readonly storyId: string;
+	readonly sceneKey: string;
+	readonly location: string;
+	readonly moodTag: string;
+	readonly promptSummary: string;
+	readonly mediaPath: string | null;
+	/** 仅在 mediaPath 存在时由服务端填充可读路径 `/api/stories/:id/stage/background/:assetId/file?v=...`。 */
+	readonly mediaUrl: string | null;
+	readonly sourceNodeId: string | null;
+	readonly createdAt: string;
+	readonly updatedAt: string;
+}
+
+export interface BackgroundAssetUpsertInput {
+	readonly sceneKey?: string;
+	readonly location?: string;
+	readonly moodTag?: string;
+	readonly promptSummary?: string;
+	readonly mediaPath?: string | null;
+	readonly sourceNodeId?: string | null;
+}
+
+export interface StageModeBackgroundActionRequest {
+	readonly mode: "bind" | "generate";
+	readonly sceneKey?: string;
+	readonly location?: string;
+	readonly moodTag?: string;
+	readonly promptSummary?: string;
+	readonly mediaPath?: string | null;
+	readonly sourceNodeId?: string | null;
+	readonly workflowId?: string;
+}
+
+export interface StageModeBackgroundActionResult {
+	readonly storyId: string;
+	readonly asset: BackgroundAssetRecord;
+	readonly jobEnqueued: boolean;
+}
+
+export interface StageCharacterLayerView {
+	readonly name: string;
+	readonly entityId: string | null;
+	readonly portraitUrl: string | null;
+	readonly outfit: string | null;
+	readonly mood: string | null;
+	readonly posture: string | null;
+	readonly status: string | null;
+	readonly injuries: string | null;
+	readonly surfaceAttitude: string | null;
+	readonly lockedFields: readonly VisualLockedField[];
+}
+
+export interface StageModeStateView {
+	readonly enabled: boolean;
+	readonly storyId: string;
+	readonly nodeId: string | null;
+	readonly sceneKey: string | null;
+	readonly location: string | null;
+	readonly weather: string | null;
+	readonly atmosphere: string | null;
+	readonly moodTag: string | null;
+	readonly sceneSummary: string | null;
+	readonly sceneReviewNodeId: string | null;
+	readonly activeBackground: BackgroundAssetRecord | null;
+	readonly availableBackgrounds: readonly BackgroundAssetRecord[];
+	readonly characters: readonly StageCharacterLayerView[];
+	readonly pendingBackgroundJob: boolean;
+}

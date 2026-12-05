@@ -1,12 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { type StoryStore, readStoryPluginScopeState } from "@dramaticer/core";
-import { VISUAL_STAGE_PLUGIN_ID } from "./plugin.js";
 import {
-	VisualStageHttpError,
 	type VisualStageRouteContext,
 	requireMethod,
 	requireNode,
-	requireStory,
+	requireVisualStageEnabled,
 } from "./routes-common.js";
 import {
 	handleImageDelete,
@@ -32,6 +29,17 @@ import {
 	handleStoryVisualProfilesSave,
 } from "./routes-profiles.js";
 import {
+	handleStoryStage,
+	handleStoryStageBackground,
+	handleStoryStageBackgroundFile,
+} from "./routes-stage.js";
+import {
+	handleStoryTtsAttribute,
+	handleStoryTtsGet,
+	handleStoryTtsPut,
+	handleStoryTtsSpeak,
+} from "./routes-tts.js";
+import {
 	handleImageWorkflowDelete,
 	handleImageWorkflowDetect,
 	handleImageWorkflowImport,
@@ -39,19 +47,6 @@ import {
 	handleNovelAiTemplateSave,
 } from "./routes-workflows.js";
 import { visualStageStore } from "./visual-stage-store.js";
-
-function requireVisualStageEnabled(store: StoryStore, storyId: string): void {
-	requireStory(store, storyId);
-	const scope = readStoryPluginScopeState(store, storyId);
-	if (scope.resolved.switches[VISUAL_STAGE_PLUGIN_ID] !== true) {
-		throw new VisualStageHttpError(
-			409,
-			"conflict",
-			"本故事未启用视觉舞台插件（native.visual-stage）",
-			{ pluginId: VISUAL_STAGE_PLUGIN_ID },
-		);
-	}
-}
 
 function requireVisualStageEnabledForImage(
 	ctx: VisualStageRouteContext,
@@ -72,7 +67,7 @@ export async function dispatchVisualStageApiRoute(input: {
 	readonly parts: readonly string[];
 	readonly ctx: VisualStageRouteContext;
 }): Promise<boolean> {
-	const { req, res, method, parts, ctx } = input;
+	const { req, res, url, method, parts, ctx } = input;
 	const [first, second, third] = parts;
 
 	if (first === "images") {
@@ -189,9 +184,47 @@ export async function dispatchVisualStageApiRoute(input: {
 					requireVisualStageEnabled(ctx.store, storyId);
 					handleStoryImageTags(res, ctx, storyId);
 					return true;
+				case "stage":
+					requireMethod(method, ["GET"]);
+					handleStoryStage(res, url, ctx, storyId);
+					return true;
+				case "tts":
+					if (method === "PUT") {
+						await handleStoryTtsPut(req, res, ctx, storyId);
+						return true;
+					}
+					requireMethod(method, ["GET"]);
+					handleStoryTtsGet(res, ctx, storyId);
+					return true;
 				default:
 					return false;
 			}
+		}
+		if (third === "stage" && parts.length === 4 && parts[3] === "background") {
+			requireMethod(method, ["POST"]);
+			await handleStoryStageBackground(req, res, ctx, storyId);
+			return true;
+		}
+		if (
+			third === "stage" &&
+			parts.length === 6 &&
+			parts[3] === "background" &&
+			parts[4] !== undefined &&
+			parts[5] === "file"
+		) {
+			requireMethod(method, ["GET"]);
+			await handleStoryStageBackgroundFile(res, ctx, storyId, parts[4]);
+			return true;
+		}
+		if (third === "tts" && parts.length === 4 && parts[3] === "attribute") {
+			requireMethod(method, ["POST"]);
+			await handleStoryTtsAttribute(req, res, ctx, storyId);
+			return true;
+		}
+		if (third === "tts" && parts.length === 4 && parts[3] === "speak") {
+			requireMethod(method, ["POST"]);
+			await handleStoryTtsSpeak(req, res, ctx, storyId);
+			return true;
 		}
 		if (
 			third === "visual-profiles" &&

@@ -231,12 +231,15 @@ export interface StoryPackManifest {
 		readonly entries: readonly StoryPackSandboxStorageEntry[];
 	};
 	readonly media: readonly {
-		readonly kind: "story-media" | "node-image";
+		readonly kind: "story-media" | "node-image" | "background-asset";
 		readonly archivePath: string;
 		readonly slot?: string;
 		readonly name?: string;
 		readonly nodeId?: string;
 		readonly ordinal?: number;
+		readonly sceneKey?: string;
+		readonly location?: string;
+		readonly moodTag?: string;
 		readonly mediaType: string;
 		readonly byteSize?: number;
 		readonly width?: number | null;

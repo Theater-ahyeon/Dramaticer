@@ -2,6 +2,7 @@ import type {
 	DisplayedContent,
 	ImageWorkflowRecord,
 	NodeImage,
+	TtsAttributedParagraph,
 } from "@dramaticer/protocol";
 import type { ReactNode } from "react";
 import { BlockContent } from "../components/chat/BlockContent";
@@ -19,6 +20,17 @@ interface ParagraphCursor {
 	rawOffset: number;
 }
 
+export interface ProseTtsProps {
+	readonly activeParagraph: number | null;
+	readonly status: "loading" | "playing" | null;
+	readonly speakers?: ReadonlyMap<number, TtsAttributedParagraph>;
+	readonly onToggleParagraph: (
+		paragraphIndex: number,
+		text: string,
+		speaker: TtsAttributedParagraph | null,
+	) => void;
+}
+
 function buildProseElements(
 	items: readonly DisplayedContent[],
 	position: ParagraphCursor,
@@ -28,6 +40,7 @@ function buildProseElements(
 		readonly hideStatus: boolean;
 		readonly grouped: ReadonlyMap<number, NodeImage[]>;
 		readonly renderImage: (image: NodeImage) => ReactNode;
+		readonly tts?: ProseTtsProps;
 	},
 ): ReactNode[] {
 	const out: ReactNode[] = [];
@@ -48,16 +61,70 @@ function buildProseElements(
 				const rawStart = baseOffset + (match.index ?? 0) + leadingWs;
 				const rawEnd = rawStart + trimmed.length;
 				position.count += 1;
-				out.push(
+				const paragraphIndex = position.count;
+				const pElement = (
 					<p
-						key={`${key}-${lineIndex}`}
+						key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
 						className={isDialogueLine(trimmed) ? "dlg" : undefined}
 						data-raw-start={rawStart}
 						data-raw-end={rawEnd}
 					>
 						{trimmed}
-					</p>,
+					</p>
 				);
+				if (ctx.tts === undefined) {
+					out.push(pElement);
+				} else {
+					const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
+					const isActive = ctx.tts.activeParagraph === paragraphIndex;
+					const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
+					const speakerLabel = speaker !== null ? speaker.speakerName : "旁白";
+					const ttsControl = ctx.tts;
+					out.push(
+						<div
+							className="prose-tts-row"
+							key={`${key}-${lineIndex}`}
+							data-paragraph-index={paragraphIndex}
+						>
+							{pElement}
+							<button
+								type="button"
+								className="tts-p-btn"
+								data-tts-state={ttsState}
+								data-speaker={speakerLabel}
+								aria-label={
+									isActive
+										? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+										: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+								}
+								aria-pressed={isActive}
+								onClick={() =>
+									ttsControl.onToggleParagraph(paragraphIndex, trimmed, speaker)
+								}
+							>
+								<svg
+									viewBox="0 0 16 16"
+									width="14"
+									height="14"
+									aria-hidden="true"
+								>
+									{isActive ? (
+										<rect
+											x="4"
+											y="4"
+											width="8"
+											height="8"
+											rx="1"
+											fill="currentColor"
+										/>
+									) : (
+										<path d="M5 3.5v9l8-4.5-8-4.5z" fill="currentColor" />
+									)}
+								</svg>
+							</button>
+						</div>,
+					);
+				}
 				lineIndex += 1;
 				for (const image of ctx.grouped.get(position.count) ?? []) {
 					out.push(ctx.renderImage(image));
@@ -170,6 +237,7 @@ export function Prose({
 	workflows = [],
 	onImagesChanged,
 	cursor,
+	tts,
 }: {
 	readonly items: readonly DisplayedContent[];
 	readonly nodeId: string | null;
@@ -180,6 +248,8 @@ export function Prose({
 	readonly onImagesChanged?: () => void;
 	/** 递归渲染内部块时共享同一份段落计数。 */
 	readonly cursor?: ParagraphCursor;
+	/** 仅在开启逐段朗读时传入，不改变 `<p>` 内文字偏移。 */
+	readonly tts?: ProseTtsProps;
 }) {
 	const root = cursor === undefined;
 	const position = cursor ?? { count: 0, rawOffset: 0 };
@@ -205,6 +275,7 @@ export function Prose({
 		hideStatus,
 		grouped,
 		renderImage,
+		tts,
 	});
 
 	return (

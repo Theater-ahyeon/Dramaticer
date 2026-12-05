@@ -1,5 +1,7 @@
 import type { SqliteExtensionPort } from "@dramaticer/core";
 import type {
+	BackgroundAssetRecord,
+	BackgroundAssetUpsertInput,
 	CharacterOutfit,
 	CharacterOutfitInput,
 	CharacterVisualProfileRecord,
@@ -14,6 +16,14 @@ import type {
 	TagLibraryEntry,
 	TagLibraryEntryInput,
 } from "@dramaticer/protocol";
+import {
+	deleteBackgroundAsset,
+	getBackgroundAsset,
+	getBackgroundAssetBySceneKey,
+	listBackgroundAssets,
+	updateBackgroundAssetMedia,
+	upsertBackgroundAsset,
+} from "./repo-backgrounds.js";
 import {
 	countNodeImages,
 	deleteNodeImage,
@@ -220,6 +230,40 @@ export class VisualStageStore {
 
 	upsertTagLibraryEntry(input: TagLibraryEntryInput): TagLibraryEntry {
 		return upsertTagLibraryEntry(this.#db, input);
+	}
+
+	listBackgroundAssets(storyId: string): BackgroundAssetRecord[] {
+		return listBackgroundAssets(this.#db, storyId);
+	}
+
+	getBackgroundAsset(id: string): BackgroundAssetRecord | null {
+		return getBackgroundAsset(this.#db, id);
+	}
+
+	getBackgroundAssetBySceneKey(
+		storyId: string,
+		sceneKey: string,
+	): BackgroundAssetRecord | null {
+		return getBackgroundAssetBySceneKey(this.#db, storyId, sceneKey);
+	}
+
+	upsertBackgroundAsset(
+		storyId: string,
+		input: BackgroundAssetUpsertInput,
+	): BackgroundAssetRecord {
+		return upsertBackgroundAsset(this.#db, storyId, input);
+	}
+
+	updateBackgroundAssetMedia(
+		id: string,
+		mediaPath: string | null,
+		updatedAt?: string,
+	): BackgroundAssetRecord {
+		return updateBackgroundAssetMedia(this.#db, id, mediaPath, updatedAt);
+	}
+
+	deleteBackgroundAsset(id: string): boolean {
+		return deleteBackgroundAsset(this.#db, id);
 	}
 }
 

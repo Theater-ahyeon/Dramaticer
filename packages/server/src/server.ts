@@ -485,6 +485,7 @@ export async function startServer(
 				},
 			}),
 	};
+	const activeServerPort: { value?: number } = {};
 	const visualStageRouteExtension: ServerRouteExtension = {
 		id: "native.visual-stage",
 		handle: ({ req, res, url, method, parts }) =>
@@ -503,6 +504,8 @@ export async function startServer(
 					imagesMediaDir,
 					extensions,
 					scheduler,
+					ttsEnv: channelsEnv,
+					serverPort: () => activeServerPort.value,
 				},
 			}),
 	};
@@ -560,6 +563,7 @@ export async function startServer(
 		throw error;
 	}
 	const address = server.address() as AddressInfo;
+	activeServerPort.value = address.port;
 	const origin = `http://${formatHost(address.address)}:${address.port}`;
 	let closed = false;
 	return {

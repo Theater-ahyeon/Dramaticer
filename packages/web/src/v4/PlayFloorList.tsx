@@ -1,11 +1,12 @@
 import type { RerollReason } from "@dramaticer/core";
 import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
-import { useEffect, useState } from "react";
+import type { TtsAttributedParagraph } from "@dramaticer/protocol";
+import { useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import { FloorFrame } from "../components/chat/FloorFrame";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import { FloorImageList } from "./FloorImages";
-import { Prose } from "./FloorProse";
+import { Prose, type ProseTtsProps } from "./FloorProse";
 import { Opening } from "./Opening";
 import {
 	type NodeCorrectMode,
@@ -17,6 +18,7 @@ import {
 import { collectSiblingIds } from "./branch-tree";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
 import { isDialogueLine } from "./prose";
+import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
 import { TLink, errorText, sp, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
 
@@ -50,8 +52,16 @@ export function PlayFloorList({
 		Readonly<Record<string, Partial<Record<SandboxDomainGroup, boolean>>>>
 	>({});
 	const [applyingSandboxPerms, setApplyingSandboxPerms] = useState(false);
+	const [ttsPlayback, setTtsPlayback] = useState<TtsPlaybackState | null>(null);
+	const [ttsAttributions, setTtsAttributions] = useState<
+		ReadonlyMap<string, ReadonlyMap<number, TtsAttributedParagraph>>
+	>(() => new Map());
+	const ttsControllerRef = useRef<TtsPlaybackController | null>(null);
+	const ttsSettingsRef = useRef(session.ttsSettings);
+	ttsSettingsRef.current = session.ttsSettings;
+	const ttsFetchedRef = useRef<Set<string>>(new Set());
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱提示状态
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱与朗读状态
 	useEffect(() => {
 		setSandboxDismissed(false);
 		setFix(null);
@@ -60,7 +70,68 @@ export function PlayFloorList({
 		setRevealedHidden(new Set());
 		setMoreActsNodeId(null);
 		setSelectedSandboxPerms({});
+		ttsControllerRef.current?.stop();
+		setTtsPlayback(null);
+		setTtsAttributions(new Map());
+		ttsFetchedRef.current.clear();
 	}, [storyId]);
+
+	useEffect(() => {
+		if (!session.ttsActive) {
+			ttsControllerRef.current?.stop();
+			ttsControllerRef.current = null;
+			setTtsPlayback(null);
+			return;
+		}
+		let cancelled = false;
+		void import("./tts-player").then(({ createTtsPlaybackController }) => {
+			if (cancelled) return;
+			ttsControllerRef.current = createTtsPlaybackController({
+				storyId,
+				getSettings: () => ttsSettingsRef.current,
+				onStateChange: setTtsPlayback,
+				onError: (msg) => toast(msg),
+			});
+		});
+		return () => {
+			cancelled = true;
+			ttsControllerRef.current?.stop();
+			ttsControllerRef.current = null;
+		};
+	}, [session.ttsActive, storyId, toast]);
+
+	useEffect(() => {
+		if (!session.ttsActive) return;
+		const assistantNodes = session.nodes.filter(
+			(item) =>
+				item.role === "assistant" && !ttsFetchedRef.current.has(item.id),
+		);
+		if (assistantNodes.length === 0) return;
+		let active = true;
+		for (const node of assistantNodes) {
+			ttsFetchedRef.current.add(node.id);
+			void api
+				.attributeStoryTts(storyId, { nodeId: node.id })
+				.then((result) => {
+					if (!active) return;
+					const byPara = new Map<number, TtsAttributedParagraph>();
+					for (const p of result.paragraphs) {
+						byPara.set(p.paragraphIndex, p);
+					}
+					setTtsAttributions((prev) => {
+						const next = new Map(prev);
+						next.set(node.id, byPara);
+						return next;
+					});
+				})
+				.catch(() => {
+					ttsFetchedRef.current.delete(node.id);
+				});
+		}
+		return () => {
+			active = false;
+		};
+	}, [session.ttsActive, session.nodes, storyId]);
 
 	useEffect(() => {
 		if (selectionPop === null) return;
@@ -352,6 +423,32 @@ export function PlayFloorList({
 												images={node.images}
 												workflows={imageWorkflows.data?.workflows ?? []}
 												onImagesChanged={session.reloadPath}
+												tts={
+													session.ttsActive
+														? ({
+																activeParagraph:
+																	ttsPlayback?.nodeId === node.id
+																		? ttsPlayback.paragraphIndex
+																		: null,
+																status:
+																	ttsPlayback?.nodeId === node.id
+																		? ttsPlayback.status
+																		: null,
+																speakers: ttsAttributions.get(node.id),
+																onToggleParagraph: (
+																	paragraphIndex,
+																	text,
+																	speaker,
+																) =>
+																	ttsControllerRef.current?.toggleParagraph(
+																		node.id,
+																		paragraphIndex,
+																		text,
+																		speaker,
+																	),
+															} satisfies ProseTtsProps)
+														: undefined
+												}
 											/>
 											{meta?.no === 1 &&
 											(parsed.get(node.id) ?? []).length === 0 ? (

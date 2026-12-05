@@ -7,6 +7,7 @@ import {
 	type StoryStore,
 	type TimelineNode,
 	isJsonObject,
+	readStoryPluginScopeState,
 } from "@dramaticer/core";
 import {
 	type ApiErrorCode,
@@ -21,6 +22,7 @@ import {
 	loadImagesConfig,
 } from "./config.js";
 import { assertImageConfig } from "./domain-config.js";
+import { VISUAL_STAGE_PLUGIN_ID } from "./types.js";
 
 export class VisualStageHttpError extends Error {
 	readonly status: number;
@@ -54,6 +56,32 @@ export interface VisualStageRouteContext {
 	readonly imagesMediaDir: string;
 	readonly extensions: HostExtensions<StoryStore>;
 	readonly scheduler?: VisualStageSchedulerPort | null;
+	readonly ttsEnv?: Readonly<Record<string, string | undefined>>;
+	readonly ttsFetch?: typeof fetch;
+	readonly serverPort?: number | (() => number | undefined);
+}
+
+export function resolveRouteServerPort(
+	ctx: VisualStageRouteContext,
+): number | undefined {
+	if (typeof ctx.serverPort === "function") return ctx.serverPort();
+	return ctx.serverPort;
+}
+
+export function requireVisualStageEnabled(
+	store: StoryStore,
+	storyId: string,
+): void {
+	requireStory(store, storyId);
+	const scope = readStoryPluginScopeState(store, storyId);
+	if (scope.resolved.switches[VISUAL_STAGE_PLUGIN_ID] !== true) {
+		throw new VisualStageHttpError(
+			409,
+			"conflict",
+			"本故事未启用视觉舞台插件（native.visual-stage）",
+			{ pluginId: VISUAL_STAGE_PLUGIN_ID },
+		);
+	}
 }
 
 export const IMAGE_MEDIA_TYPES: Readonly<Record<string, true>> = {

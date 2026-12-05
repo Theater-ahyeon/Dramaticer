@@ -21,6 +21,9 @@ export function PlayHeader({
 	busy,
 	dockOpen,
 	recap,
+	visualStageEnabled = false,
+	stageModeOpen = false,
+	onToggleStageMode,
 	onSwitchBranch,
 	onOpenTree,
 	onOpenDock,
@@ -35,6 +38,9 @@ export function PlayHeader({
 	readonly busy: boolean;
 	readonly dockOpen: boolean;
 	readonly recap: string | null | undefined;
+	readonly visualStageEnabled?: boolean;
+	readonly stageModeOpen?: boolean;
+	readonly onToggleStageMode?: () => void;
 	readonly onSwitchBranch: (leafId: string) => Promise<void>;
 	readonly onOpenTree: () => void;
 	readonly onOpenDock: () => void;
@@ -292,6 +298,16 @@ export function PlayHeader({
 								原卡面板
 							</button>
 						)
+					) : null}
+					{visualStageEnabled && onToggleStageMode !== undefined ? (
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-pressed={stageModeOpen}
+							onClick={onToggleStageMode}
+						>
+							舞台模式
+						</button>
 					) : null}
 					<button
 						type="button"

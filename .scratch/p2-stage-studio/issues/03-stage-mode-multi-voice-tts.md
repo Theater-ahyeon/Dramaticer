@@ -16,14 +16,14 @@
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `migrations-v2.ts` 新增 `v96` `background_assets` 表并纳入轻/全量备份与前向迁移 `legacy-migration-g7.test.ts` 校验
-- [ ] `@dramaticer/protocol` 导出 `BackgroundAssetRecord`、`StageModeStateView`、`TtsVoiceConfig` / `TtsVoiceAssignment` 契约且 `G9 = 0`
-- [ ] 实现零主模型 Token 开销舞台模式：单测断言开启舞台模式/TTS 前后 `compileChatTurn` 产出的 `CompiledTurnIR` 字节完全一致（0 token 增量），背景生成不阻塞正文且符合 `I11`
-- [ ] 实现逐段确定性角色归因与可选点击多声线朗读（默认关闭，支持 `speechSynthesis` 与可配置兼容端点，服务端代理含 SSRF 守卫）
-- [ ] Web 舞台模式视图与朗读控制全中文化（无英文 schema 键）、懒加载打包后 `budget.mjs` 维持 `<= 200 KB` gzip JS / `<= 40 KB` gzip CSS / `0` 字体
-- [ ] 单测覆盖舞台状态投影、零 Token 增量契约、`v96` 迁移与多声线归因；Playwright E2E 覆盖舞台模式与 TTS 开关交互，`pnpm check` 全绿
+- [x] `migrations-v2.ts` 新增 `v96` `background_assets` 表并纳入轻/全量备份与前向迁移 `legacy-migration-g7.test.ts` 校验
+- [x] `@dramaticer/protocol` 导出 `BackgroundAssetRecord`、`StageModeStateView`、`TtsVoiceConfig` / `TtsVoiceAssignment` 契约且 `G9 = 0`
+- [x] 实现零主模型 Token 开销舞台模式：单测断言开启舞台模式/TTS 前后 `compileChatTurn` 产出的 `CompiledTurnIR` 字节完全一致（0 token 增量），背景生成不阻塞正文且符合 `I11`
+- [x] 实现逐段确定性角色归因与可选点击多声线朗读（默认关闭，支持 `speechSynthesis` 与可配置兼容端点，服务端代理含 SSRF 守卫）
+- [x] Web 舞台模式视图与朗读控制全中文化（无英文 schema 键）、懒加载打包后 `budget.mjs` 维持 `<= 200 KB` gzip JS / `<= 40 KB` gzip CSS / `0` 字体
+- [x] 单测覆盖舞台状态投影、零 Token 增量契约、`v96` 迁移与多声线归因；Playwright E2E 覆盖舞台模式与 TTS 开关交互，`pnpm check` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -34,3 +34,4 @@
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.1、§3(`G4`/`G7`/`G8`/`G9`)、§4(`P2` ①)
 
 ## Comments
+完成：2026-12-05 新增 `v96` `background_assets` 表与前向迁移/备份校验、零主模型 Token 增量舞台模式投影与 `illustration_stage_background` 豁免后台任务、默认关闭的确定性多声线归因与双渠道 TTS（含防混淆/自端口/DNS 重绑定 SSRF 代理及 `.dramaticer.zip` 脱敏）、懒加载纸墨风 Web 舞台模式与朗读面板；Verification Wave（Reviewer APPROVE / Challenger PASSED / Auditor CLEAN）全量复核通过：`pnpm build` + `budget.mjs`（157.3/200 KB JS、19.2/40 KB CSS、0 字体）、`pnpm check`（353/353 文件、2906 passed、7 skipped、`G1=0`/`G2=0`/`G9=0`/`G10=0`）及 `e2e/v5-stage-mode-tts.spec.ts`（8/8 passed）。

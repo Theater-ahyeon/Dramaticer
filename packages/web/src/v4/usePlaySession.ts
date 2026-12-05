@@ -11,6 +11,7 @@ import {
 	type StoryPath,
 	type StorySandboxView,
 	type StoryView,
+	type TtsStoryView,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -69,6 +70,20 @@ export function usePlaySession(storyId: string) {
 				: Promise.resolve({ workflows: [] }),
 		[visualStageEnabled],
 	);
+	const ttsView = useLoad<TtsStoryView | null>(
+		() =>
+			visualStageEnabled ? api.getStoryTts(storyId) : Promise.resolve(null),
+		[storyId, visualStageEnabled],
+	);
+	const ttsActive =
+		visualStageEnabled && ttsView.data?.settings.enabled === true;
+	const [stageModeOpen, setStageModeOpen] = useState(() => {
+		try {
+			return localStorage.getItem("dramaticer.stageMode") === "on";
+		} catch {
+			return false;
+		}
+	});
 	const features = useLoad(() => api.getStoryFeatures(storyId), [storyId]);
 	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId]);
 	const switchView = useMemo(
@@ -739,10 +754,38 @@ export function usePlaySession(storyId: string) {
 					label: notesOn ? "关掉批注" : "打开批注",
 					run: () => setNotesOn((v) => !v),
 				},
+				...(visualStageEnabled
+					? [
+							{
+								label: stageModeOpen ? "关闭舞台模式" : "打开舞台模式",
+								run: () => setStageModeOpen((v) => !v),
+							},
+						]
+					: []),
 			],
-			[openContextFull, lastId, notesOn, mode, storyId, turn.streaming],
+			[
+				openContextFull,
+				lastId,
+				notesOn,
+				visualStageEnabled,
+				stageModeOpen,
+				mode,
+				storyId,
+				turn.streaming,
+			],
 		),
 	);
+
+	useEffect(() => {
+		try {
+			localStorage.setItem(
+				"dramaticer.stageMode",
+				stageModeOpen ? "on" : "off",
+			);
+		} catch {
+			// 隐私模式忽略。
+		}
+	}, [stageModeOpen]);
 
 	useEffect(() => {
 		try {
@@ -781,6 +824,10 @@ export function usePlaySession(storyId: string) {
 		rendered,
 		visualStageEnabled,
 		planModeEnabled,
+		stageModeOpen: visualStageEnabled && stageModeOpen,
+		setStageModeOpen,
+		ttsSettings: ttsView.data?.settings ?? null,
+		ttsActive,
 		imageWorkflows,
 		switchView,
 		statusOn,

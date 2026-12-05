@@ -1,4 +1,5 @@
 export * from "./vocabulary.js";
+export const VISUAL_STAGE_PLUGIN_ID = "native.visual-stage";
 export type {
 	CharacterOutfit,
 	CharacterOutfitInput,

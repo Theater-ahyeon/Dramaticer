@@ -574,3 +574,4 @@
 - 2026-12-05 修复 p2-stage-studio/01 Wave 2：.dramaticer.zip 跨库 importSection 增加 canon_books/canon_events 外键守卫（含冲突 book_id 防误绑）与 ALLOWED_CANON_TABLE_COLUMNS 列白名单并补齐集成测试，pnpm check 全绿
 
 - 2026-12-05 完成 p2-stage-studio/02：抽离独立工作区包 @dramaticer/visual-stage（story_media 封面/头像保留在 server）、清理 web/src/v4/ @dramaticer/core 直引（G9 = 0）与 st-compat 单向依赖（I15），实现视觉 DNA lockedFields 实时融合与 NovelAI/ComfyUI 验证，并完成 Wave 2 词条分类/路由 409 门控/跨库工作流重映射/编辑器草稿同步修复；pnpm build、budget.mjs（154.4/18.8 KB）、pnpm check（350 文件/2883 用例，G1=0/G2=0/G9=0/G10=0）与 4 份 Playwright E2E（10/10）全绿
+- 2026-12-05 完成 p2-stage-studio/03：新增 v96 background_assets 持久化（含备份与 .dramaticer.zip 编解码）、零主模型 Token 增量舞台模式（CompiledTurnIR 字节一致 + exempt_illustration 间隙生图）与默认关闭的可选逐段确定性多声线 TTS（speechSynthesis + 防混淆/自端口/DNS 重绑定 SSRF 代理及导入脱敏），Web 懒加载界面全中文化且不影响划词改写偏移；Verification Wave 全量复核通过，pnpm build、budget.mjs（157.3/19.2 KB）、pnpm check（353 文件/2906 用例，G1=0/G2=0/G9=0/G10=0）与 e2e/v5-stage-mode-tts.spec.ts（8/8）全绿

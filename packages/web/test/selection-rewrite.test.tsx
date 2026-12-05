@@ -88,6 +88,27 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		);
 		// 隐藏选项不会残留但后续偏移依然精确匹配
 		expect(html).not.toContain("推门进去");
+
+		// 开启逐段点击朗读时：<p> 内文与 data-raw-start/end 保持 100% 一致，且 .tts-p-btn 无文本节点
+		const htmlWithTts = renderToStaticMarkup(
+			<Prose
+				items={items}
+				nodeId="n1"
+				images={images}
+				tts={{
+					activeParagraph: 2,
+					status: "playing",
+					onToggleParagraph: () => {},
+				}}
+			/>,
+		);
+		const ttsBounds = collectParagraphRawBounds(htmlWithTts);
+		expect(ttsBounds).toEqual(bounds);
+		expect(htmlWithTts).toContain('class="prose-tts-row"');
+		expect(htmlWithTts).toContain('class="tts-p-btn"');
+		expect(htmlWithTts).not.toMatch(
+			/<button[^>]*class="tts-p-btn"[^>]*>[^<]+<\/button>/,
+		);
 	});
 
 	it("resolveSelectionFromRawOffsets 区分重复短语并按 validateBlockSpanBoundary 生成按钮禁用状态", () => {

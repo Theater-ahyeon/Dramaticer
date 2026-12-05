@@ -13,6 +13,9 @@ import type {
 	NodeImageRecord,
 	NodeImageRedrawRequest,
 	NodeImagesView,
+	StageModeBackgroundActionRequest,
+	StageModeBackgroundActionResult,
+	StageModeStateView,
 	StoryCharacterOutfitsView,
 	StoryImageImportRequest,
 	StoryImageImportResult,
@@ -23,8 +26,13 @@ import type {
 	StoryVisualProfileGenerateResult,
 	StoryVisualProfilesView,
 	TagLibraryEntry,
+	TtsAttributeRequest,
+	TtsFloorAttributionView,
+	TtsSettingsUpdateRequest,
+	TtsSpeakRequest,
+	TtsStoryView,
 } from "@dramaticer/protocol";
-import { type HttpTransport, nodePath, storyPath } from "./http";
+import { type HttpTransport, nodePath, queryText, storyPath } from "./http";
 
 export function createImagesApi(http: HttpTransport) {
 	return {
@@ -213,6 +221,71 @@ export function createImagesApi(http: HttpTransport) {
 				"POST",
 				`${storyPath(storyId)}/nodes/${encodeURIComponent(nodeId)}/organize-images`,
 			);
+		},
+
+		getStoryStage: async (
+			storyId: string,
+			nodeId?: string,
+		): Promise<StageModeStateView> => {
+			const query = new URLSearchParams();
+			if (nodeId !== undefined && nodeId.trim().length > 0) {
+				query.set("nodeId", nodeId.trim());
+			}
+			return http.json<StageModeStateView>(
+				"GET",
+				`${storyPath(storyId)}/stage${queryText(query)}`,
+			);
+		},
+
+		saveStoryStageBackground: async (
+			storyId: string,
+			request: StageModeBackgroundActionRequest,
+		): Promise<StageModeBackgroundActionResult> => {
+			return http.json<StageModeBackgroundActionResult>(
+				"POST",
+				`${storyPath(storyId)}/stage/background`,
+				request,
+			);
+		},
+
+		getStoryTts: async (storyId: string): Promise<TtsStoryView> => {
+			return http.json<TtsStoryView>("GET", `${storyPath(storyId)}/tts`);
+		},
+
+		saveStoryTts: async (
+			storyId: string,
+			request: TtsSettingsUpdateRequest,
+		): Promise<TtsStoryView> => {
+			return http.json<TtsStoryView>(
+				"PUT",
+				`${storyPath(storyId)}/tts`,
+				request,
+			);
+		},
+
+		attributeStoryTts: async (
+			storyId: string,
+			request: TtsAttributeRequest,
+		): Promise<TtsFloorAttributionView> => {
+			return http.json<TtsFloorAttributionView>(
+				"POST",
+				`${storyPath(storyId)}/tts/attribute`,
+				request,
+			);
+		},
+
+		speakStoryTts: async (
+			storyId: string,
+			request: TtsSpeakRequest,
+			signal?: AbortSignal,
+		): Promise<Blob> => {
+			const response = await http.send(
+				"POST",
+				`${storyPath(storyId)}/tts/speak`,
+				request,
+				signal,
+			);
+			return response.blob();
 		},
 	};
 }

@@ -491,4 +491,42 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX sandbox_storage_story_idx ON sandbox_storage(story_id, scope)",
 		],
 	},
+	{
+		version: 96,
+		description: "舞台背景资产表（background_assets STRICT 表，I4 同故事约束）",
+		statements: [
+			`CREATE TABLE background_assets (
+				id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				scene_key TEXT NOT NULL CHECK (length(trim(scene_key)) > 0),
+				location TEXT NOT NULL DEFAULT '',
+				mood_tag TEXT NOT NULL DEFAULT '',
+				prompt_summary TEXT NOT NULL DEFAULT '',
+				media_path TEXT,
+				source_node_id TEXT REFERENCES nodes(id),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				UNIQUE (story_id, scene_key)
+			) STRICT`,
+			"CREATE INDEX background_assets_story_updated_idx ON background_assets(story_id, updated_at DESC, id)",
+			"CREATE INDEX background_assets_source_node_idx ON background_assets(source_node_id)",
+			`CREATE TRIGGER background_assets_story_matches_node
+			BEFORE INSERT ON background_assets
+			WHEN NEW.source_node_id IS NOT NULL
+				AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+			BEGIN
+				SELECT RAISE(ABORT, '舞台背景资产引用的楼层必须属于同一个故事');
+			END`,
+			`CREATE TRIGGER background_assets_update_story_matches
+			BEFORE UPDATE ON background_assets
+			WHEN NEW.story_id <> OLD.story_id
+				OR (
+					NEW.source_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '舞台背景资产不可跨故事修改或引用其他故事楼层');
+			END`,
+		],
+	},
 ];

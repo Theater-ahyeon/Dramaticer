@@ -20,6 +20,7 @@ import type {
 
 export * from "./images-vocab.js";
 export * from "./images-types.js";
+export * from "./images-tts.js";
 
 export interface ImageOrganizerCenterView {
 	readonly x: number;

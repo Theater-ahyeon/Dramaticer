@@ -16,6 +16,9 @@ const BranchTreeDrawer = lazy(() =>
 const ContextFullModal = lazy(() =>
 	import("./ContextFullModal").then((m) => ({ default: m.ContextFullModal })),
 );
+const StageModeView = lazy(() =>
+	import("./StageModeView").then((m) => ({ default: m.StageModeView })),
+);
 
 /** 故事页：书页式正文、页边批注、玻璃输入台，右侧是停靠栏。 */
 export function Play() {
@@ -78,6 +81,11 @@ export function Play() {
 						busy={session.busy}
 						dockOpen={session.dockOpen}
 						recap={session.dock.data?.recap}
+						visualStageEnabled={session.visualStageEnabled}
+						stageModeOpen={session.stageModeOpen}
+						onToggleStageMode={() =>
+							session.setStageModeOpen((value) => !value)
+						}
 						onSwitchBranch={session.switchBranch}
 						onOpenTree={() => session.setTreeOpen(true)}
 						onOpenDock={() => session.setDockOpen(true)}
@@ -160,6 +168,18 @@ export function Play() {
 								</button>
 							</div>
 						</aside>
+					) : null}
+					{session.stageModeOpen ? (
+						<Suspense fallback={null}>
+							<StageModeView
+								storyId={storyId}
+								dockTick={session.dockTick}
+								hasWorkflows={
+									(session.imageWorkflows.data?.workflows.length ?? 0) > 0
+								}
+								onClose={() => session.setStageModeOpen(false)}
+							/>
+						</Suspense>
 					) : null}
 					<PlayFloorList storyId={storyId} session={session} />
 					<PlayComposer storyId={storyId} session={session} />

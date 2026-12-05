@@ -866,4 +866,114 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			store.close();
 		}
 	});
+
+	it("从 v95 升级至 v96：建立 background_assets STRICT 表与同故事触发器，保持 nodes_immutable/nodes_no_delete 并支持备份恢复", async () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 95);
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(LATEST_SCHEMA_VERSION).toBe(96);
+			expect(store.getSchemaVersion()).toBe(96);
+			const columns = readTableColumns(dbPath, "background_assets");
+			expect(columns).toEqual([
+				"id",
+				"story_id",
+				"scene_key",
+				"location",
+				"mood_tag",
+				"prompt_summary",
+				"media_path",
+				"source_node_id",
+				"created_at",
+				"updated_at",
+			]);
+
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+
+			store.createStory({ id: "story-other", title: "另一个故事" });
+			const otherNode = store.appendNode({
+				storyId: "story-other",
+				parentId: null,
+				role: "assistant",
+				raw: "其他故事楼层",
+			});
+
+			const db = store.extensionDb;
+			const now = "2026-02-01T00:00:00.000Z";
+			db.prepare(
+				`INSERT INTO background_assets (
+					id, story_id, scene_key, location, mood_tag, prompt_summary, media_path, source_node_id, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			).run(
+				"bg-1",
+				"story-v95",
+				"station-rain",
+				"站台",
+				"夜雨",
+				"rainy station",
+				"backgrounds/story-v95/bg-1.png",
+				"node-asst-v95",
+				now,
+				now,
+			);
+
+			expect(() =>
+				db
+					.prepare(
+						`INSERT INTO background_assets (
+							id, story_id, scene_key, location, mood_tag, prompt_summary, media_path, source_node_id, created_at, updated_at
+						) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					)
+					.run(
+						"bg-cross",
+						"story-v95",
+						"cross-story",
+						"站台",
+						"夜雨",
+						"cross",
+						null,
+						otherNode.id,
+						now,
+						now,
+					),
+			).toThrow(/同一个故事/);
+
+			expect(() =>
+				db
+					.prepare("UPDATE background_assets SET story_id = ? WHERE id = ?")
+					.run("story-other", "bg-1"),
+			).toThrow(/跨故事/);
+
+			// 轻量备份并恢复到新库后仍保留 background_assets
+			const backupPath = join(createTempDir(), "light-backup.sqlite");
+			await store.exportLightBackup(backupPath);
+			const restoredPath = createTempDbPath();
+			const restored = StoryStore.open(restoredPath);
+			try {
+				restored.replaceDatabaseFromFile(backupPath);
+				expect(restored.getSchemaVersion()).toBe(96);
+				const row = restored.extensionDb
+					.prepare(
+						"SELECT scene_key, media_path FROM background_assets WHERE id = ?",
+					)
+					.get("bg-1") as
+					| { scene_key: string; media_path: string | null }
+					| undefined;
+				expect(row).toEqual({
+					scene_key: "station-rain",
+					media_path: "backgrounds/story-v95/bg-1.png",
+				});
+				const restoredTriggers = readNodeTriggers(restoredPath);
+				expect(restoredTriggers).toContain("nodes_immutable");
+				expect(restoredTriggers).toContain("nodes_no_delete");
+			} finally {
+				restored.close();
+			}
+		} finally {
+			store.close();
+		}
+	});
 });

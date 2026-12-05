@@ -137,6 +137,12 @@ export class ApiClient {
 	readonly getImageOrganizerRules: ImagesApi["getImageOrganizerRules"];
 	readonly saveImageOrganizerRules: ImagesApi["saveImageOrganizerRules"];
 	readonly organizeNodeImages: ImagesApi["organizeNodeImages"];
+	readonly getStoryStage: ImagesApi["getStoryStage"];
+	readonly saveStoryStageBackground: ImagesApi["saveStoryStageBackground"];
+	readonly getStoryTts: ImagesApi["getStoryTts"];
+	readonly saveStoryTts: ImagesApi["saveStoryTts"];
+	readonly attributeStoryTts: ImagesApi["attributeStoryTts"];
+	readonly speakStoryTts: ImagesApi["speakStoryTts"];
 
 	readonly getClues: MemoryApi["getClues"];
 	readonly getSerial: MemoryApi["getSerial"];
@@ -291,6 +297,12 @@ export class ApiClient {
 		this.getImageOrganizerRules = images.getImageOrganizerRules;
 		this.saveImageOrganizerRules = images.saveImageOrganizerRules;
 		this.organizeNodeImages = images.organizeNodeImages;
+		this.getStoryStage = images.getStoryStage;
+		this.saveStoryStageBackground = images.saveStoryStageBackground;
+		this.getStoryTts = images.getStoryTts;
+		this.saveStoryTts = images.saveStoryTts;
+		this.attributeStoryTts = images.attributeStoryTts;
+		this.speakStoryTts = images.speakStoryTts;
 
 		const memory = createMemoryApi(this.http);
 		this.getClues = memory.getClues;
