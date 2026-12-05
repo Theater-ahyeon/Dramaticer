@@ -52,7 +52,7 @@ export function exportStoryPack(
 ): StoryPackExportOutput {
 	const snap = store.readStoryPackSnapshot(storyId);
 	const entries: Record<string, Uint8Array> = {};
-	const mediaManifest: StoryPackManifest["media"][number][] = [];
+	const storyMediaManifest: StoryPackManifest["media"][number][] = [];
 	const archivePathsUsed = new Set<string>();
 
 	const addMediaFile = (relDiskPath: string, archivePath: string): boolean => {
@@ -85,7 +85,7 @@ export function exportStoryPack(
 		const ext = extFromMediaType(mediaType);
 		const archivePath = `media/story-media/${safeSlug(slot, "media")}-${safeSlug(name, "item")}.${ext}`;
 		if (addMediaFile(relFile, archivePath)) {
-			mediaManifest.push({
+			storyMediaManifest.push({
 				kind: "story-media",
 				archivePath,
 				slot,
@@ -97,39 +97,68 @@ export function exportStoryPack(
 		}
 	}
 
-	const nodeImageArchiveById = new Map<string, string>();
-	for (const row of snap.nodeImages) {
-		const fileName = row.file_name;
-		if (typeof fileName !== "string" || fileName.length === 0) continue;
-		const mediaType =
-			typeof row.media_type === "string" && row.media_type.length > 0
-				? row.media_type
-				: "image/png";
-		const ext = extFromMediaType(mediaType);
-		const archivePath = `media/nodes/${safeSlug(String(row.node_id), "node")}-${Number(row.ordinal ?? 0)}.${ext}`;
-		if (addMediaFile(fileName, archivePath)) {
-			nodeImageArchiveById.set(String(row.id), archivePath);
-			mediaManifest.push({
-				kind: "node-image",
-				archivePath,
-				nodeId: String(row.node_id),
-				ordinal: Number(row.ordinal ?? 0),
-				mediaType,
-				width: typeof row.width === "number" ? row.width : null,
-				height: typeof row.height === "number" ? row.height : null,
-				prompt: typeof row.prompt === "string" ? row.prompt : undefined,
-				status: String(row.status),
-				createdAt: String(row.created_at),
-			});
-		}
-	}
-
 	const writingKv: RawSqlRow[] = [];
 	const nonWritingKv: RawSqlRow[] = [];
 	for (const kv of snap.storyKv) {
 		if (String(kv.key).startsWith("writing.")) writingKv.push(kv);
 		else nonWritingKv.push(kv);
 	}
+
+	const worldData: Record<string, unknown> = {
+		worldAxioms: snap.worldAxioms,
+		storyKv: nonWritingKv,
+		storySettings: snap.storySettings,
+		contextTemplate: snap.contextTemplate,
+		openingPacks: snap.openingPacks,
+		openingCandidates: snap.openingCandidates,
+	};
+	const extraMediaManifest: StoryPackManifest["media"][number][] = [];
+	const entityFrontmatterByCharacter: Record<
+		string,
+		Record<string, unknown>
+	> = {};
+	const timelineExtrasByNodeId: Record<string, Record<string, unknown>> = {};
+	for (const section of options.sections ?? []) {
+		const exportedSection = section.exportSection({
+			db: store.extensionDb,
+			storyId,
+			imagesMediaDir: options.imagesMediaDir,
+		});
+		if (exportedSection === null) continue;
+		if (exportedSection.worldEntries !== undefined) {
+			Object.assign(worldData, exportedSection.worldEntries);
+		}
+		if (exportedSection.files !== undefined) {
+			for (const [entryPath, bytes] of Object.entries(exportedSection.files)) {
+				assertSafeArchiveEntryPath(entryPath);
+				entries[entryPath] = bytes;
+			}
+		}
+		if (exportedSection.mediaEntries !== undefined) {
+			extraMediaManifest.push(...exportedSection.mediaEntries);
+		}
+		if (exportedSection.entityFrontmatterByCharacter !== undefined) {
+			for (const [charName, extras] of Object.entries(
+				exportedSection.entityFrontmatterByCharacter,
+			)) {
+				entityFrontmatterByCharacter[charName] = {
+					...(entityFrontmatterByCharacter[charName] ?? {}),
+					...extras,
+				};
+			}
+		}
+		if (exportedSection.timelineEntriesByNodeId !== undefined) {
+			for (const [nid, extras] of Object.entries(
+				exportedSection.timelineEntriesByNodeId,
+			)) {
+				timelineExtrasByNodeId[nid] = {
+					...(timelineExtrasByNodeId[nid] ?? {}),
+					...extras,
+				};
+			}
+		}
+	}
+	const mediaManifest = [...storyMediaManifest, ...extraMediaManifest];
 
 	const manifest: StoryPackManifest = {
 		format: STORY_PACK_FORMAT,
@@ -163,34 +192,6 @@ export function exportStoryPack(
 		media: mediaManifest,
 	};
 	entries["manifest.yaml"] = utf8Encode(stringifyYaml(manifest));
-
-	const worldData: Record<string, unknown> = {
-		worldAxioms: snap.worldAxioms,
-		storyKv: nonWritingKv,
-		storySettings: snap.storySettings,
-		contextTemplate: snap.contextTemplate,
-		imageWorkflows: snap.imageWorkflows,
-		characterOutfits: snap.characterOutfits,
-		tagLibraryEntries: snap.tagLibraryEntries,
-		openingPacks: snap.openingPacks,
-		openingCandidates: snap.openingCandidates,
-	};
-	for (const section of options.sections ?? []) {
-		const exportedSection = section.exportSection({
-			db: store.extensionDb,
-			storyId,
-		});
-		if (exportedSection === null) continue;
-		if (exportedSection.worldEntries !== undefined) {
-			Object.assign(worldData, exportedSection.worldEntries);
-		}
-		if (exportedSection.files !== undefined) {
-			for (const [entryPath, bytes] of Object.entries(exportedSection.files)) {
-				assertSafeArchiveEntryPath(entryPath);
-				entries[entryPath] = bytes;
-			}
-		}
-	}
 	entries["world.yaml"] = utf8Encode(stringifyYaml(worldData));
 
 	const aliasesByEntity = new Map<string, string[]>();
@@ -202,19 +203,19 @@ export function exportStoryPack(
 		else list.push(alias);
 	}
 	const profileByEntity = oneByKey(snap.entityProfiles, "entity_id");
-	const visualByChar = oneByKey(snap.characterVisualProfiles, "character");
 	for (const entity of snap.entities) {
 		const eid = String(entity.id);
 		const shortId = eid.replace(/[^a-zA-Z0-9]/g, "").slice(0, 8) || "ent";
 		const slug = safeSlug(String(entity.name), "entity");
 		const entryPath = `entities/${slug}-${shortId}.md`;
 		assertSafeArchiveEntryPath(entryPath);
+		const frontmatterExtras = entityFrontmatterByCharacter[String(entity.name)];
 		entries[entryPath] = utf8Encode(
 			serializeEntityMarkdown({
 				entity,
 				aliases: aliasesByEntity.get(eid) ?? [],
 				profile: profileByEntity.get(eid) ?? null,
-				visualProfile: visualByChar.get(String(entity.name)) ?? null,
+				...(frontmatterExtras === undefined ? {} : { frontmatterExtras }),
 			}),
 		);
 	}
@@ -287,7 +288,6 @@ export function exportStoryPack(
 	const ctlByNode = oneByKey(snap.sceneControls, "node_id");
 	const prefByNode = groupByKey(snap.preferenceEvents, "node_id");
 	const nbByNode = groupByKey(snap.notebookVersions, "node_id");
-	const imgByNode = groupByKey(snap.nodeImages, "node_id");
 
 	const timelineLines = snap.nodes.map((node) => {
 		const nid = String(node.id);
@@ -295,10 +295,7 @@ export function exportStoryPack(
 		const quotes = events
 			.map((ev) => quoteByEvent.get(String(ev.id)))
 			.filter((q): q is RawSqlRow => q !== undefined);
-		const nodeImgs = (imgByNode.get(nid) ?? []).map((img) => ({
-			...img,
-			archivePath: nodeImageArchiveById.get(String(img.id)) ?? null,
-		}));
+		const sectionExtras = timelineExtrasByNodeId[nid] ?? {};
 		return JSON.stringify({
 			node,
 			metadata: metaByNode.get(nid) ?? null,
@@ -321,7 +318,7 @@ export function exportStoryPack(
 			sceneControl: ctlByNode.get(nid) ?? null,
 			preferenceEvents: prefByNode.get(nid) ?? [],
 			notebookVersions: nbByNode.get(nid) ?? [],
-			nodeImages: nodeImgs,
+			...sectionExtras,
 		});
 	});
 	// 补齐无 node_id 的蓝图/记事记录（若有）。
@@ -404,7 +401,7 @@ export function importStoryPack(
 	const entities: RawSqlRow[] = [];
 	const entityAliases: RawSqlRow[] = [];
 	const entityProfiles: RawSqlRow[] = [];
-	const characterVisualProfiles: RawSqlRow[] = [];
+	const entityVisualProfiles: RawSqlRow[] = [];
 	const entityPaths = Object.keys(entries)
 		.filter((name) => name.startsWith("entities/") && name.endsWith(".md"))
 		.sort();
@@ -422,7 +419,7 @@ export function importStoryPack(
 		}
 		if (parsed.profile !== null) entityProfiles.push(parsed.profile);
 		if (parsed.visualProfile !== null) {
-			characterVisualProfiles.push(parsed.visualProfile);
+			entityVisualProfiles.push(parsed.visualProfile);
 		}
 	}
 
@@ -447,13 +444,14 @@ export function importStoryPack(
 	const sceneControls: RawSqlRow[] = [];
 	const preferenceEvents: RawSqlRow[] = [];
 	const notebookVersions: RawSqlRow[] = [];
-	const rawNodeImages: (RawSqlRow & { archivePath?: string | null })[] = [];
+	const timelineRecords: Record<string, unknown>[] = [];
 
 	const timelineText = utf8Decode(timelineRaw).trim();
 	if (timelineText.length > 0) {
 		for (const line of timelineText.split("\n")) {
 			if (line.trim().length === 0) continue;
 			const rec = JSON.parse(line) as Record<string, unknown>;
+			timelineRecords.push(rec);
 			if (rec.node !== null && typeof rec.node === "object") {
 				nodes.push(rec.node as RawSqlRow);
 			}
@@ -495,11 +493,6 @@ export function importStoryPack(
 			}
 			preferenceEvents.push(...asArray(rec.preferenceEvents));
 			notebookVersions.push(...asArray(rec.notebookVersions));
-			rawNodeImages.push(
-				...asArray(rec.nodeImages).map(
-					(img) => img as RawSqlRow & { archivePath?: string | null },
-				),
-			);
 		}
 	}
 
@@ -532,8 +525,6 @@ export function importStoryPack(
 	};
 
 	const storyMediaRows: RawSqlRow[] = [];
-	const nodeImageRows: RawSqlRow[] = [];
-	const archiveToNodeImgFile = new Map<string, string>();
 	try {
 		for (const item of manifest.media ?? []) {
 			if (item.kind === "story-media") {
@@ -552,21 +543,6 @@ export function importStoryPack(
 				});
 			}
 		}
-		for (const rawImg of rawNodeImages) {
-			const { archivePath, ...rest } = rawImg;
-			let fileName = rest.file_name;
-			if (typeof archivePath === "string" && archivePath.length > 0) {
-				let mapped = archiveToNodeImgFile.get(archivePath);
-				if (mapped === undefined) {
-					const base = archivePath.split("/").pop() ?? "img.png";
-					mapped = `pack-${packMediaTag}/${base}`;
-					writePackMedia(archivePath, mapped);
-					archiveToNodeImgFile.set(archivePath, mapped);
-				}
-				fileName = mapped;
-			}
-			nodeImageRows.push({ ...rest, file_name: fileName ?? null });
-		}
 
 		const snapshot: StoryPackDbSnapshot = {
 			schemaVersion: manifest.schemaVersion,
@@ -580,7 +556,6 @@ export function importStoryPack(
 			},
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
-			imageWorkflows: asArray(world.imageWorkflows),
 			storyKv: [...asArray(world.storyKv), ...writingKv],
 			worldAxioms: asArray(world.worldAxioms),
 			entities,
@@ -596,9 +571,6 @@ export function importStoryPack(
 			blueprintBaselines: asArray(rules.blueprintBaselines),
 			sandboxRejections: asArray(rules.sandboxRejections),
 			directorMutedLines: asArray(rules.directorMutedLines),
-			characterVisualProfiles,
-			characterOutfits: asArray(world.characterOutfits),
-			tagLibraryEntries: asArray(world.tagLibraryEntries),
 			storyMedia: storyMediaRows,
 			playerEdits: asArray(edits.playerEdits),
 			memoryRejections: asArray(edits.memoryRejections),
@@ -625,11 +597,11 @@ export function importStoryPack(
 			sceneControls,
 			preferenceEvents,
 			notebookVersions,
-			nodeImages: nodeImageRows,
 			sandboxStorage: manifest.sandboxStorage?.entries ?? [],
 		};
 
 		const sections = options.sections ?? [];
+		let sectionImportedMedia = 0;
 		const imported = store.importStoryPackSnapshot(snapshot, {
 			...(options.titleOverride === undefined
 				? {}
@@ -641,14 +613,23 @@ export function importStoryPack(
 				: {
 						onImported: (ports, importedStoryId) => {
 							for (const section of sections) {
-								section.importSection({
+								const outcome = section.importSection({
 									db: ports.sqlite,
 									storyId: importedStoryId,
 									worldData: world,
 									files: entries,
 									nodeIdMap,
 									entityIdMap,
+									imagesMediaDir: options.imagesMediaDir,
+									packMediaTag,
+									trackCreatedFile: (diskPath) => {
+										createdDiskFiles.push(diskPath);
+									},
+									entityVisualProfiles,
+									timelineRecords,
+									manifestMedia: manifest.media,
 								});
+								sectionImportedMedia += outcome?.importedMediaFiles ?? 0;
 							}
 						},
 					}),
@@ -661,7 +642,7 @@ export function importStoryPack(
 				axioms: snapshot.worldAxioms.length,
 				rules: snapshot.storyRules.length,
 				playerEdits: snapshot.playerEdits.length,
-				mediaFiles: storyMediaRows.length + archiveToNodeImgFile.size,
+				mediaFiles: storyMediaRows.length + sectionImportedMedia,
 			},
 		};
 	} catch (error) {

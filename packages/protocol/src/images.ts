@@ -1,32 +1,30 @@
+import type { WritingEntry } from "@dramaticer/core";
 import type {
 	CharacterOutfit,
-	CharacterVisualProfile,
 	CharacterVisualProfileRecord,
 	ComfyUiSlotCandidates,
-	ComfyUiSlotName,
 	ComfyUiSlots,
 	ComfyUiWorkflow,
+	ImageReplacementRule,
+	ImageWorkflowRecord,
+	TagLibraryEntry,
+} from "./images-types.js";
+import type {
+	ComfyUiSlotName,
 	ImageOrganizerAngle,
 	ImageOrganizerBody,
-	ImageOrganizerCenter,
 	ImageOrganizerExposure,
-	ImageReplacementRule,
 	ImageTrigger,
-	ImageWorkflowRecord,
-	NodeImageRecord,
 	NodeImageStatus,
-	TagLibraryEntry,
-	WritingEntry,
-} from "@dramaticer/core";
+} from "./images-vocab.js";
 
-export type {
-	CharacterOutfit,
-	CharacterVisualProfile,
-	ImageReplacementRule,
-	NodeImageRecord,
-	TagLibraryEntry,
-	WritingEntry,
-};
+export * from "./images-vocab.js";
+export * from "./images-types.js";
+
+export interface ImageOrganizerCenterView {
+	readonly x: number;
+	readonly y: number;
+}
 
 /** 生图后端的状态；不包含密钥值。 */
 export interface ImageProviderView {
@@ -169,7 +167,7 @@ export interface NodeImageOrganizerCharacter {
 	readonly outfitName: string | null;
 	readonly action: string | null;
 	readonly negative: string | null;
-	readonly center: ImageOrganizerCenter | null;
+	readonly center: ImageOrganizerCenterView | null;
 }
 
 /** `GET /api/nodes/:id/images` 的载荷。 */

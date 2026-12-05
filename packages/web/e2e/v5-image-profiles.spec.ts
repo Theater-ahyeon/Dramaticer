@@ -125,6 +125,27 @@ test("设定页不再混入生图块；开启视觉舞台插件后在设置功�
 	await rin.getByRole("button", { name: "保存视觉档案" }).click();
 	await expect(importSection.getByText("已保存 凛 的视觉档案")).toBeVisible();
 
+	const alan = profiles.locator('[data-character="阿岚"]');
+	await expect(alan).toBeVisible();
+	const alanHairLock = alan.getByRole("switch", {
+		name: "阿岚 锁定发型发色",
+	});
+	const alanEyesLock = alan.getByRole("switch", { name: "阿岚 锁定瞳色眼型" });
+	await expect(alanHairLock).toHaveAttribute("aria-checked", "false");
+	await alanHairLock.click();
+	await expect(alanHairLock).toHaveAttribute("aria-checked", "true");
+	await alanEyesLock.click();
+	await expect(alanEyesLock).toHaveAttribute("aria-checked", "true");
+	// 打开编辑分格时切换锁定维度并保存，不能回滚已切换的锁定状态
+	await alan.getByRole("button", { name: "编辑分格" }).click();
+	const alanSkinLock = alan.getByRole("switch", {
+		name: "阿岚 锁定肤色特征",
+	});
+	await alanSkinLock.click();
+	await expect(alanSkinLock).toHaveAttribute("aria-checked", "true");
+	await alan.getByRole("button", { name: "保存视觉档案" }).click();
+	await expect(importSection.getByText("已保存 阿岚 的视觉档案")).toBeVisible();
+
 	const outfits = prefs.getByRole("region", { name: "独立服装" });
 	await expect(outfits.locator('[data-outfit="深蓝校服"]')).toBeVisible();
 	await expect(outfits.locator('[data-outfit="灰色夹克"]')).toBeVisible();
@@ -172,6 +193,19 @@ test("设定页不再混入生图块；开启视觉舞台插件后在设置功�
 	await expect(reloadedRin.getByLabel("凛 全身·背面·裸露")).toHaveValue(
 		"back scar",
 	);
+	const reloadedAlan = reloadedProfiles.locator('[data-character="阿岚"]');
+	await expect(
+		reloadedAlan.getByRole("switch", { name: "阿岚 锁定发型发色" }),
+	).toHaveAttribute("aria-checked", "true");
+	await expect(
+		reloadedAlan.getByRole("switch", { name: "阿岚 锁定瞳色眼型" }),
+	).toHaveAttribute("aria-checked", "true");
+	await expect(
+		reloadedAlan.getByRole("switch", { name: "阿岚 锁定肤色特征" }),
+	).toHaveAttribute("aria-checked", "true");
+	await expect(
+		reloadedAlan.getByRole("switch", { name: "阿岚 锁定默认服装" }),
+	).toHaveAttribute("aria-checked", "false");
 	await expect(
 		prefs
 			.getByRole("region", { name: "独立服装" })

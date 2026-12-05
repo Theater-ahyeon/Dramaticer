@@ -11,7 +11,6 @@ import {
 	type StorySettings,
 	type StorySettingsUpdate,
 	type UpdateContextTemplateInput,
-	VISUAL_PROFILE_JOB_KIND,
 	buildImportAuditReport,
 	createBlockFormatSegment,
 	createDefaultContextTemplate,
@@ -41,8 +40,6 @@ import {
 	type StoryOpeningPickResult,
 	type StoryOpeningsView,
 	type StoryTemplateView,
-	type StoryVisualProfileGenerateResult,
-	type StoryVisualProfilesView,
 	isImportAuditPlayerSource,
 } from "@dramaticer/protocol";
 import { HttpError, sendEmpty, sendJson } from "./http.js";
@@ -88,41 +85,6 @@ export function handleOpenings(
 		),
 	};
 	sendJson(res, 200, view);
-}
-
-export function handleStoryVisualProfiles(
-	res: ServerResponse,
-	options: ApiRouteOptions,
-	storyId: string,
-): void {
-	requireStory(options.store, storyId);
-	const view: StoryVisualProfilesView = {
-		storyId,
-		profiles: options.store.listCharacterVisualProfiles(storyId),
-	};
-	sendJson(res, 200, view);
-}
-
-export function handleStoryVisualProfilesGenerate(
-	res: ServerResponse,
-	options: ApiRouteOptions,
-	storyId: string,
-): void {
-	requireStory(options.store, storyId);
-	const [job] = options.store.enqueueStoryBackgroundJobs({
-		storyId,
-		kinds: [VISUAL_PROFILE_JOB_KIND],
-	});
-	if (job === undefined) {
-		throw new Error(`故事 ${storyId} 的视觉档案任务没有入队`);
-	}
-	options.scheduler?.schedule(storyId);
-	const view: StoryVisualProfileGenerateResult = {
-		storyId,
-		jobId: job.id,
-		kind: job.kind,
-	};
-	sendJson(res, 202, view);
 }
 
 /** 导入体检数据：条数、需要逐条查看的条目与常驻 token 的前后估算。 */
@@ -332,6 +294,7 @@ export function handleOpeningPick(
 			options.store,
 			storyId,
 			options.store.getPathToNode(result.node.id),
+			options.listNodeImagesForNodes,
 		),
 	};
 	sendJson(res, 200, view);
@@ -350,7 +313,11 @@ export async function handleSettings(
 		sendJson(
 			res,
 			200,
-			withWritingMode(options.store, options.store.getStorySettings(storyId)),
+			withWritingMode(
+				options.store,
+				options.store.getStorySettings(storyId),
+				options.extensions.validateImageConfig,
+			),
 		);
 		return;
 	}
@@ -361,6 +328,17 @@ export async function handleSettings(
 	if (body.turnMode === "plan") body.turnMode = "fast";
 	if (Object.keys(body).length === 0) {
 		throw fieldError("body", "设置更新至少要包含一个字段");
+	}
+	if (body.imageConfig !== undefined && body.imageConfig !== null) {
+		try {
+			body.imageConfig =
+				options.extensions.validateImageConfig?.(
+					body.imageConfig,
+					"故事设置的 imageConfig",
+				) ?? body.imageConfig;
+		} catch (error) {
+			throw toBadRequest(error, "imageConfig");
+		}
 	}
 	const templateId = body.templateId;
 	if (
@@ -382,7 +360,15 @@ export async function handleSettings(
 	if (requestedTurnMode !== undefined) {
 		rememberWritingMode(options.store, storyId, requestedTurnMode);
 	}
-	sendJson(res, 200, withWritingMode(options.store, settings));
+	sendJson(
+		res,
+		200,
+		withWritingMode(
+			options.store,
+			settings,
+			options.extensions.validateImageConfig,
+		),
+	);
 }
 
 /** 返回故事实际使用的上下文模板；故事使用内置默认模板时 source 为 default。 */
@@ -568,6 +554,7 @@ export function handleGreetingUse(
 			options.store,
 			storyId,
 			options.store.getPathToNode(node.id),
+			options.listNodeImagesForNodes,
 		),
 	};
 	sendJson(res, 200, view);

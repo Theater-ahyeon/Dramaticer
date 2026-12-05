@@ -1,4 +1,4 @@
-import type { JsonObject } from "../json.js";
+import { type JsonObject, assertJsonValue, isJsonObject } from "../json.js";
 import type { TimelineNode } from "../timeline.js";
 import {
 	DEFAULT_HISTORY_BLOCK_POLICY,
@@ -51,11 +51,6 @@ import {
 	assertFeatureSwitchOverrides,
 	assertFeatureTier,
 } from "./features.js";
-import {
-	DEFAULT_IMAGE_CONFIG,
-	type ImageConfig,
-	assertImageConfig,
-} from "./image-config.js";
 import { type LlmReasoningLevel, isLlmReasoningLevel } from "./llm.js";
 import {
 	type StructuredOutputMode,
@@ -136,8 +131,8 @@ export interface StorySettings {
 	readonly gapPassEnabled: boolean;
 	/** 执行可延后档后台任务所需的间隙秒数；默认 212。 */
 	readonly gapPlanSeconds: number;
-	/** 生图模式、workflow 与频率设置。 */
-	readonly imageConfig: ImageConfig;
+	/** 生图模式、workflow 与频率设置（由 visual-stage 扩展解析与补齐默认值）。 */
+	readonly imageConfig: JsonObject | null;
 	/** 故事级插件开关与配置覆盖；同一故事的所有分支共享。 */
 	readonly pluginOverrides: PlaypackUserOverrides;
 	/** 世界模型的表示方式；默认台账，对比实验按它切换候选。 */
@@ -182,7 +177,7 @@ export interface StorySettingsUpdate {
 	readonly sceneLogEnabled?: boolean;
 	readonly gapPassEnabled?: boolean;
 	readonly gapPlanSeconds?: number;
-	readonly imageConfig?: ImageConfig;
+	readonly imageConfig?: JsonObject | null;
 	readonly pluginOverrides?: PlaypackUserOverrides;
 	readonly worldModel?: WorldModelKind;
 	readonly importMode?: ImportMode;
@@ -255,7 +250,7 @@ export const DEFAULT_STORY_SETTINGS_VALUES = {
 	sceneLogEnabled: false,
 	gapPassEnabled: false,
 	gapPlanSeconds: 212,
-	imageConfig: DEFAULT_IMAGE_CONFIG,
+	imageConfig: null as JsonObject | null,
 	pluginOverrides: EMPTY_PLAYPACK_USER_OVERRIDES,
 	worldModel: DEFAULT_WORLD_MODEL_KIND,
 	importMode: DEFAULT_IMPORT_MODE,
@@ -519,8 +514,11 @@ export function assertStorySettingsUpdate(update: StorySettingsUpdate): void {
 			throw new Error("故事设置的 gapPlanSeconds 必须是非负整数");
 		}
 	}
-	if (update.imageConfig !== undefined) {
-		assertImageConfig(update.imageConfig);
+	if (update.imageConfig !== undefined && update.imageConfig !== null) {
+		if (!isJsonObject(update.imageConfig)) {
+			throw new Error("故事设置的 imageConfig 必须是 JSON 对象或 null");
+		}
+		assertJsonValue(update.imageConfig, "故事设置的 imageConfig");
 	}
 	if (update.pluginOverrides !== undefined) {
 		parseStoryPluginOverrides(update.pluginOverrides);

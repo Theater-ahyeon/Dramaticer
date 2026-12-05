@@ -1,14 +1,28 @@
 import {
+	backgroundJobPlugin,
 	runActionsCli,
 	runDirectorCli,
 	runExplainCli,
-	runImagesCli,
 	runLedgerCli,
 	runOpeningCli,
 	runProbeCli,
 	runStatsCli,
 	runWorkCli,
 } from "@dramaticer/core";
+import {
+	ILLUSTRATE_JOB_KIND,
+	IMAGE_ORGANIZER_JOB_KIND,
+	VISUAL_PROFILE_JOB_KIND,
+	createIllustrateHandler,
+	createImageOrganizerHandler,
+	createVisualProfileHandler,
+	illustrateNeedsRun,
+	imageOrganizerNeedsRun,
+	loadImagesConfig,
+	runImagesCli,
+	visualProfileNeedsRun,
+	visualStageStore,
+} from "@dramaticer/visual-stage";
 import { runChatCli } from "./chat/cli.js";
 
 const USAGE =
@@ -25,7 +39,47 @@ async function main(args: readonly string[]): Promise<void> {
 		return;
 	}
 	if (command === "work") {
-		await runWorkCli(args);
+		await runWorkCli(args, {
+			resolveExtraWorkExtension: async ({ imagesPath, mediaDir }) => {
+				const imagesConfig = await loadImagesConfig(imagesPath);
+				return {
+					extraPlugins: [
+						backgroundJobPlugin(
+							"background.visual-profile",
+							VISUAL_PROFILE_JOB_KIND,
+							{
+								handler: createVisualProfileHandler(),
+								enqueue: "story",
+								tier: "gap",
+								needsRun: visualProfileNeedsRun,
+							},
+						),
+						backgroundJobPlugin(
+							"background.image-organizer",
+							IMAGE_ORGANIZER_JOB_KIND,
+							{
+								handler: createImageOrganizerHandler(),
+								enqueue: "story",
+								tier: "gap",
+								needsRun: imageOrganizerNeedsRun,
+							},
+						),
+						backgroundJobPlugin("background.illustrate", ILLUSTRATE_JOB_KIND, {
+							handler: createIllustrateHandler({
+								config: imagesConfig,
+								mediaDir,
+							}),
+							enqueue: "story",
+							tier: "gap",
+							needsRun: illustrateNeedsRun,
+						}),
+					],
+					beforeDrain: (store) => {
+						visualStageStore(store.extensionDb).requeueRunningNodeImages();
+					},
+				};
+			},
+		});
 		return;
 	}
 	if (command === "ledger") {

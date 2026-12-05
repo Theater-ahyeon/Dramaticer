@@ -15,11 +15,6 @@ import {
 	assertFeatureSwitchOverrides,
 	assertFeatureTier,
 } from "../../domain/features.js";
-import {
-	DEFAULT_IMAGE_CONFIG,
-	type ImageConfig,
-	assertImageConfig,
-} from "../../domain/image-config.js";
 import { isLlmReasoningLevel } from "../../domain/llm.js";
 import {
 	DEFAULT_BATCH_MAX_FLOORS,
@@ -33,7 +28,11 @@ import {
 } from "../../domain/story-settings.js";
 import { isStructuredOutputMode } from "../../domain/structured.js";
 import { assertWorldModelKind } from "../../domain/world-model.js";
-import { rejectUnknownKeys } from "../../json.js";
+import {
+	type JsonObject,
+	assertPlainObject,
+	rejectUnknownKeys,
+} from "../../json.js";
 import { serializeJsonValue } from "../json-value.js";
 import { readBooleanColumn } from "./shared.js";
 
@@ -75,9 +74,11 @@ export interface StorySettingsRow {
 	readonly updated_at: string;
 }
 
-function readStoredImageConfig(value: string | null): ImageConfig {
-	if (value === null || value.trim().length === 0) return DEFAULT_IMAGE_CONFIG;
-	return assertImageConfig(JSON.parse(value) as unknown);
+function readStoredImageConfig(value: string | null): JsonObject | null {
+	if (value === null || value.trim().length === 0) return null;
+	const parsed = JSON.parse(value) as unknown;
+	if (parsed === null) return null;
+	return assertPlainObject(parsed, "故事设置的 imageConfig") as JsonObject;
 }
 
 function readStoredDirectorConfig(value: unknown): DirectorConfig {

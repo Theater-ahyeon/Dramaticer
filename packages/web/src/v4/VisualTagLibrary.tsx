@@ -1,8 +1,8 @@
-import type { TagLibraryEntry } from "@dramaticer/core";
 import {
 	TAG_LIBRARY_CATEGORIES,
 	TAG_LIBRARY_CATEGORY_LABELS,
-} from "@dramaticer/core/image-vocabulary";
+	type TagLibraryEntry,
+} from "@dramaticer/protocol";
 import { useState } from "react";
 import { api } from "../api";
 import { Sw } from "./ui";

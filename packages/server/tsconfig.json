@@ -9,6 +9,7 @@
 		{ "path": "../canon" },
 		{ "path": "../core" },
 		{ "path": "../protocol" },
-		{ "path": "../st-compat" }
+		{ "path": "../st-compat" },
+		{ "path": "../visual-stage" }
 	]
 }

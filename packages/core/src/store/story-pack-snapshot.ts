@@ -13,7 +13,6 @@ export interface StoryPackDbSnapshot {
 	};
 	readonly storySettings: RawSqlRow | null;
 	readonly contextTemplate: RawSqlRow | null;
-	readonly imageWorkflows: readonly RawSqlRow[];
 	readonly storyKv: readonly RawSqlRow[];
 	readonly worldAxioms: readonly RawSqlRow[];
 	readonly entities: readonly RawSqlRow[];
@@ -29,9 +28,6 @@ export interface StoryPackDbSnapshot {
 	readonly blueprintBaselines: readonly RawSqlRow[];
 	readonly sandboxRejections: readonly RawSqlRow[];
 	readonly directorMutedLines: readonly RawSqlRow[];
-	readonly characterVisualProfiles: readonly RawSqlRow[];
-	readonly characterOutfits: readonly RawSqlRow[];
-	readonly tagLibraryEntries: readonly RawSqlRow[];
 	readonly storyMedia: readonly RawSqlRow[];
 	readonly playerEdits: readonly RawSqlRow[];
 	readonly memoryRejections: readonly RawSqlRow[];
@@ -58,7 +54,6 @@ export interface StoryPackDbSnapshot {
 	readonly sceneControls: readonly RawSqlRow[];
 	readonly preferenceEvents: readonly RawSqlRow[];
 	readonly notebookVersions: readonly RawSqlRow[];
-	readonly nodeImages: readonly RawSqlRow[];
 	readonly sandboxStorage: readonly StoryPackSandboxStorageEntry[];
 }
 
@@ -185,27 +180,6 @@ export function readStoryPackDbSnapshot(
 						`SELECT * FROM opening_candidates WHERE pack_id IN (${packIds.map(() => "?").join(", ")}) ORDER BY ordinal ASC`,
 					)
 					.all(...packIds) as RawSqlRow[]);
-	const nodeImages = selectByStory(
-		db,
-		"node_images",
-		storyId,
-		"created_at ASC, ordinal ASC",
-	);
-	const workflowIds = [
-		...new Set(
-			nodeImages
-				.map((row) => row.workflow_id)
-				.filter((id): id is string => typeof id === "string" && id.length > 0),
-		),
-	];
-	const imageWorkflows =
-		workflowIds.length === 0
-			? []
-			: (db
-					.prepare(
-						`SELECT * FROM image_workflows WHERE id IN (${workflowIds.map(() => "?").join(", ")})`,
-					)
-					.all(...workflowIds) as RawSqlRow[]);
 	const rawNodes = selectByStory(db, "nodes", storyId, "row_id ASC");
 	const nodes = sortNodesTopologically(rawNodes);
 	const sandboxStorage = tableExists(db, "sandbox_storage")
@@ -240,7 +214,6 @@ export function readStoryPackDbSnapshot(
 		},
 		storySettings,
 		contextTemplate,
-		imageWorkflows,
 		storyKv: selectByStory(db, "story_kv", storyId, "key ASC"),
 		worldAxioms: selectByStory(
 			db,
@@ -300,24 +273,6 @@ export function readStoryPackDbSnapshot(
 			"director_muted_lines",
 			storyId,
 			"line_id ASC",
-		),
-		characterVisualProfiles: selectByStory(
-			db,
-			"character_visual_profiles",
-			storyId,
-			"character ASC",
-		),
-		characterOutfits: selectByStory(
-			db,
-			"character_outfits",
-			storyId,
-			"character ASC, name ASC",
-		),
-		tagLibraryEntries: selectByStory(
-			db,
-			"tag_library_entries",
-			storyId,
-			"category ASC, priority ASC, name ASC",
 		),
 		storyMedia: selectByStory(db, "story_media", storyId, "slot ASC, name ASC"),
 		playerEdits: selectByStory(db, "player_edits", storyId, "id ASC"),
@@ -395,7 +350,6 @@ export function readStoryPackDbSnapshot(
 		),
 		preferenceEvents: selectByStory(db, "preference_events", storyId, "id ASC"),
 		notebookVersions: selectByStory(db, "notebook_versions", storyId, "id ASC"),
-		nodeImages,
 		sandboxStorage,
 	};
 }

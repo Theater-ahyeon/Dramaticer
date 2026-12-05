@@ -31,22 +31,6 @@ import {
 import type { StoryTurnCommitHook } from "../domain/host-extensions.js";
 import type { LlmClient } from "../domain/llm.js";
 import {
-	IMAGE_ORGANIZER_JOB_KIND,
-	createImageOrganizerHandler,
-	imageOrganizerNeedsRun,
-} from "../images/organizer.js";
-import {
-	VISUAL_PROFILE_JOB_KIND,
-	createVisualProfileHandler,
-	visualProfileNeedsRun,
-} from "../images/profiles.js";
-import {
-	ILLUSTRATE_JOB_KIND,
-	type IllustrateHandlerOptions,
-	createIllustrateHandler,
-	illustrateNeedsRun,
-} from "../images/queue.js";
-import {
 	MEMORY_REVISION_JOB_KIND,
 	createMemoryRevisionHandler,
 } from "../ledger/revision.js";
@@ -140,9 +124,6 @@ export const SCENE_ARCHIVE_JOB_PLUGIN = "background.scene-archive";
 export const ROLLING_ARCHIVE_JOB_PLUGIN = "background.rolling-archive";
 export const OPENING_JOB_PLUGIN = "background.opening";
 export const OPENING_CANDIDATES_JOB_PLUGIN = "background.opening-candidates";
-export const VISUAL_PROFILE_JOB_PLUGIN = "background.visual-profile";
-export const IMAGE_ORGANIZER_JOB_PLUGIN = "background.image-organizer";
-export const ILLUSTRATE_JOB_PLUGIN = "background.illustrate";
 export const DIRECTOR_PLAN_JOB_PLUGIN = "background.director-plan";
 export const CHAPTER_PLAN_JOB_PLUGIN = "background.chapter-plan";
 export const BLUEPRINT_SUGGESTION_JOB_PLUGIN =
@@ -269,18 +250,6 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 			needsRun: openingCandidatesNeedRun,
 		},
 	),
-	backgroundJobPlugin(VISUAL_PROFILE_JOB_PLUGIN, VISUAL_PROFILE_JOB_KIND, {
-		handler: createVisualProfileHandler(),
-		enqueue: "story",
-		tier: "gap",
-		needsRun: visualProfileNeedsRun,
-	}),
-	backgroundJobPlugin(IMAGE_ORGANIZER_JOB_PLUGIN, IMAGE_ORGANIZER_JOB_KIND, {
-		handler: createImageOrganizerHandler(),
-		enqueue: "story",
-		tier: "gap",
-		needsRun: imageOrganizerNeedsRun,
-	}),
 ];
 
 export interface BackgroundJobPluginOptions {
@@ -288,10 +257,10 @@ export interface BackgroundJobPluginOptions {
 	readonly embedder?: EmbeddingClient | null;
 	/** 规划器专用客户端；不设置时规划任务使用任务上下文里的后台客户端。 */
 	readonly plannerClient?: LlmClient | null;
-	/** 生图队列；不设置时不注册 illustrate 任务。 */
-	readonly illustrate?: IllustrateHandlerOptions | null;
 	/** 扩展注册的楼层提交/场景观察钩子。 */
 	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
+	/** 宿主额外注入的后台任务插件（如 `@dramaticer/visual-stage`）。 */
+	readonly extraPlugins?: readonly BackgroundJobPlugin[];
 }
 
 /** 运行时依赖按选项补齐任务类型；不设置依赖时不注册对应任务。 */
@@ -302,7 +271,6 @@ export function createBackgroundJobPlugins(
 	const plannerClient = options.plannerClient ?? null;
 	const plannerClientOption =
 		plannerClient === null ? {} : { client: plannerClient };
-	const illustrate = options.illustrate ?? null;
 	const turnCommitHooks = options.turnCommitHooks;
 	const plugins: BackgroundJobPlugin[] = BACKGROUND_JOB_PLUGINS.map(
 		(plugin) => {
@@ -331,15 +299,8 @@ export function createBackgroundJobPlugins(
 			return plugin;
 		},
 	);
-	if (illustrate !== null) {
-		plugins.push(
-			backgroundJobPlugin(ILLUSTRATE_JOB_PLUGIN, ILLUSTRATE_JOB_KIND, {
-				handler: createIllustrateHandler(illustrate),
-				enqueue: "story",
-				tier: "gap",
-				needsRun: illustrateNeedsRun,
-			}),
-		);
+	if (options.extraPlugins !== undefined) {
+		plugins.push(...options.extraPlugins);
 	}
 	plugins.push(
 		backgroundJobPlugin(DIRECTOR_PLAN_JOB_PLUGIN, DIRECTOR_PLAN_JOB_KIND, {

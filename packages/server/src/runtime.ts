@@ -5,7 +5,6 @@ import {
 	DEFAULT_CONTEXT_TEMPLATE_ID,
 	type EmbeddingClient,
 	type HostExtensions,
-	type IllustrateHandlerOptions,
 	type LlmChannelsConfig,
 	type LlmStreamingClient,
 	type LlmToolTransport,
@@ -74,7 +73,6 @@ export interface StoryRuntimeManagerOptions {
 	readonly store: StoryStore;
 	readonly loadConfig?: (() => Promise<LlmChannelsConfig>) | null;
 	readonly extensions?: HostExtensions<StoryStore>;
-	readonly illustrate?: IllustrateHandlerOptions | null;
 	readonly globalPluginDefaults?: Readonly<Record<string, boolean>>;
 	readonly createClient?: RuntimeClientFactory;
 	readonly createEmbedder?: RuntimeEmbedderFactory;
@@ -96,7 +94,6 @@ export class StoryRuntimeManager {
 	readonly #store: StoryStore;
 	readonly #loadConfig: (() => Promise<LlmChannelsConfig>) | null;
 	readonly #extensions: HostExtensions<StoryStore>;
-	readonly #illustrate: IllustrateHandlerOptions | null;
 	readonly #globalPluginDefaults: Readonly<Record<string, boolean>>;
 	readonly #assembler = new StoryPluginAssembler();
 	readonly #createClient: RuntimeClientFactory;
@@ -112,7 +109,6 @@ export class StoryRuntimeManager {
 		this.#store = options.store;
 		this.#loadConfig = options.loadConfig ?? null;
 		this.#extensions = options.extensions ?? emptyHostExtensions<StoryStore>();
-		this.#illustrate = options.illustrate ?? null;
 		this.#globalPluginDefaults = options.globalPluginDefaults ?? {};
 		this.#createClient =
 			options.createClient ??
@@ -174,7 +170,6 @@ export class StoryRuntimeManager {
 			persona: settings.persona,
 			historyBlockPolicy: settings.historyBlockPolicy,
 			worldModel: settings.worldModel,
-			illustrate: this.#illustrate,
 			extensions: this.#extensions,
 			globalDefaults: mergedGlobals,
 		});
@@ -311,7 +306,6 @@ export class StoryRuntimeManager {
 			historyBlockPolicy: settings.historyBlockPolicy,
 			worldModel: settings.worldModel,
 			plannerClient,
-			illustrate: this.#illustrate,
 			extensions: this.#extensions,
 			globalDefaults: {
 				...readGlobalPluginSettings(this.#store),

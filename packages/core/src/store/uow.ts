@@ -8,7 +8,6 @@ import {
 	type DirectorLinesUowPort,
 	type DirectorPlanUowPort,
 	type EntitiesUowPort,
-	type ImagesUowPort,
 	type LedgerDiffsPort,
 	type LedgerUowPort,
 	type MemoryEventsUowPort,
@@ -29,7 +28,6 @@ import type { StoreCrossRepoPorts, StoreRepoDeps } from "./repos/base.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
 import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
-import type { ImagesRepo } from "./repos/images.js";
 import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MemoryRepo } from "./repos/memory.js";
@@ -142,7 +140,6 @@ export interface UnitOfWorkPortsSource {
 	readonly directorPlan: DirectorPlanRepo;
 	readonly memory: MemoryRepo;
 	readonly turns: TurnsRepo;
-	readonly images: ImagesRepo;
 	readonly preferences: NodesRepo;
 	readonly personas: PersonasRepo;
 	readonly replay: ReplayRepo;
@@ -299,13 +296,6 @@ export function createUnitOfWorkPorts(
 		finishTurnRun: (value) => getInput().turns.finishTurnRun(value),
 		countTurnRunEvents: (runId) => getInput().turns.countTurnRunEvents(runId),
 	};
-	const images: ImagesUowPort = {
-		getImageWorkflow: (id) => getInput().images.getImageWorkflow(id),
-		countNodeImages: (nodeId) => getInput().images.countNodeImages(nodeId),
-		listNodeImageNodeIds: (storyId) =>
-			getInput().images.listNodeImageNodeIds(storyId),
-		insertNodeImage: (value) => getInput().images.insertNodeImage(value),
-	};
 	const preferences: PreferencesUowPort = {
 		recordPreference: (value) => getInput().preferences.recordPreference(value),
 	};
@@ -376,7 +366,6 @@ export function createUnitOfWorkPorts(
 		directorPlan: Object.freeze(directorPlan),
 		memory: Object.freeze(memory),
 		turns: Object.freeze(turns),
-		images: Object.freeze(images),
 		preferences: Object.freeze(preferences),
 		personas: Object.freeze(personas),
 		replay: Object.freeze(replay),

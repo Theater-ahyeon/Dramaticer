@@ -6,8 +6,8 @@ import type {
 	ImageMode,
 	ImageReplacementRule,
 	ImageTrigger,
-} from "@dramaticer/core";
-import type { ImageWorkflowDetectionView } from "@dramaticer/protocol";
+	ImageWorkflowDetectionView,
+} from "@dramaticer/protocol";
 
 export interface ImageFieldError {
 	readonly path: string;

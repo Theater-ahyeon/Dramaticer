@@ -33,11 +33,13 @@ import {
 	rewriteFloorSegment,
 	setScenePace,
 } from "@dramaticer/core";
-import type {
-	NodeCorrectResult,
-	SceneControlResult,
-	TurnSteeringAcceptedView,
-	WritingModeSettingsView,
+import {
+	DEFAULT_IMAGE_CONFIG,
+	type ImageConfig,
+	type NodeCorrectResult,
+	type SceneControlResult,
+	type TurnSteeringAcceptedView,
+	type WritingModeSettingsView,
 } from "@dramaticer/protocol";
 import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import {
@@ -212,15 +214,33 @@ export function rememberWritingMode(
 	}
 }
 
-/** 故事设置里的写法：玩家选了规划时，对界面报告 plan。 */
+/** 故事设置里的写法与生图配置：补齐默认 imageConfig，规划时对界面报告 plan。 */
 export function withWritingMode(
 	store: StoryStore,
 	settings: StorySettings,
+	validateImageConfig?: (value: unknown, label?: string) => unknown,
 ): WritingModeSettingsView {
-	return settings.turnMode === "fast" &&
-		isPlanWritingMode(store, settings.storyId)
-		? { ...settings, turnMode: "plan" }
-		: settings;
+	const hydratedImageConfig: ImageConfig =
+		settings.imageConfig === null
+			? DEFAULT_IMAGE_CONFIG
+			: validateImageConfig !== undefined
+				? (validateImageConfig(
+						{ ...DEFAULT_IMAGE_CONFIG, ...settings.imageConfig },
+						"故事设置的 imageConfig",
+					) as ImageConfig)
+				: ({
+						...DEFAULT_IMAGE_CONFIG,
+						...settings.imageConfig,
+					} as ImageConfig);
+	const turnMode =
+		settings.turnMode === "fast" && isPlanWritingMode(store, settings.storyId)
+			? ("plan" as const)
+			: settings.turnMode;
+	return {
+		...settings,
+		turnMode,
+		imageConfig: hydratedImageConfig,
+	};
 }
 
 export function readOptionalPush(value: unknown): DirectorPush | null {
@@ -348,6 +368,7 @@ export async function handleNodeCorrect(
 			options.store,
 			node.storyId,
 			options.store.getPathToNode(result.node.id),
+			options.listNodeImagesForNodes,
 		),
 		beforeNodeId: result.beforeNodeId,
 		mode: result.mode,

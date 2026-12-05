@@ -1,5 +1,4 @@
-import type { JsonObject } from "../json.js";
-import type { JsonValue } from "../json.js";
+import type { JsonObject, JsonValue } from "../json.js";
 import type { TimelineNode } from "../timeline.js";
 import type {
 	BackgroundJobEnqueueCondition,
@@ -19,10 +18,12 @@ import type {
 } from "./extensions.js";
 import type { FeatureSwitchOverrides } from "./features-catalog.js";
 import type { LedgerWritePriority } from "./ledger.js";
+import type { LlmToolCall } from "./llm.js";
 import type { SqliteExtensionPort, UnitOfWorkPorts } from "./ports.js";
 import type {
 	DeepToolDefinition,
 	StoryToolExecutor,
+	ToolPermission,
 	ToolPhase,
 } from "./tools.js";
 import type { WritingView } from "./writing.js";
@@ -485,6 +486,24 @@ export interface FloorCommitHookInput<TPorts = UnitOfWorkPorts> {
 	readonly assistantNodeId: string;
 	readonly raw: string;
 	readonly ports: TPorts;
+	readonly toolCalls?: readonly LlmToolCall[];
+	readonly writesLedger?: boolean;
+}
+
+export interface FloorCommitHookToolTrace {
+	readonly name: string;
+	readonly ok: boolean;
+	readonly error: string | null;
+	readonly permission: ToolPermission;
+}
+
+export interface FloorCommitHookResult {
+	readonly handledToolNames?: readonly string[];
+	readonly toolTraces?: readonly FloorCommitHookToolTrace[];
+	readonly images?: {
+		readonly accepted: number;
+		readonly rejected: readonly string[];
+	};
 }
 
 export interface SceneObservationSchemaField {
@@ -527,7 +546,10 @@ export interface StoryTurnCommitHook<
 > {
 	readonly pluginId: string;
 	/** 在回合提交的同步 `store.uow.run(ports => ...)` 内执行（G5 ACID）。 */
-	onFloorCommit?(input: FloorCommitHookInput<TPorts>): void;
+	onFloorCommit?(
+		input: FloorCommitHookInput<TPorts>,
+		// biome-ignore lint/suspicious/noConfusingVoidType: TypeScript 回调无返回值推断为 void，须保留与可选结果联合
+	): FloorCommitHookResult | void;
 	/** 准备每楼场景观察的额外 schema/提示词与落盘回调（兼顾实时与重放）。 */
 	prepareSceneObservation?(input: {
 		readonly store: SceneObservationStore;
@@ -546,6 +568,17 @@ export interface StoryTurnCommitHook<
 export interface StoryPackSectionExport {
 	readonly worldEntries?: Readonly<Record<string, unknown>>;
 	readonly files?: Readonly<Record<string, Uint8Array>>;
+	readonly mediaEntries?: readonly StoryPackManifest["media"][number][];
+	readonly entityFrontmatterByCharacter?: Readonly<
+		Record<string, Readonly<Record<string, unknown>>>
+	>;
+	readonly timelineEntriesByNodeId?: Readonly<
+		Record<string, Readonly<Record<string, unknown>>>
+	>;
+}
+
+export interface StoryPackSectionImportOutcome {
+	readonly importedMediaFiles?: number;
 }
 
 export interface StoryPackSectionCodec {
@@ -553,6 +586,7 @@ export interface StoryPackSectionCodec {
 	exportSection(input: {
 		readonly db: SqliteExtensionPort;
 		readonly storyId: string;
+		readonly imagesMediaDir?: string;
 	}): StoryPackSectionExport | null;
 	importSection(input: {
 		readonly db: SqliteExtensionPort;
@@ -561,7 +595,16 @@ export interface StoryPackSectionCodec {
 		readonly files: Readonly<Record<string, Uint8Array>>;
 		readonly nodeIdMap: ReadonlyMap<string, string>;
 		readonly entityIdMap: ReadonlyMap<string, string>;
-	}): void;
+		readonly imagesMediaDir?: string;
+		readonly packMediaTag?: string;
+		readonly trackCreatedFile?: (diskPath: string) => void;
+		readonly entityVisualProfiles?: readonly Readonly<
+			Record<string, unknown>
+		>[];
+		readonly timelineRecords?: readonly Readonly<Record<string, unknown>>[];
+		readonly manifestMedia?: readonly StoryPackManifest["media"][number][];
+		// biome-ignore lint/suspicious/noConfusingVoidType: TypeScript 回调无返回值推断为 void，须保留与可选结果联合
+	}): StoryPackSectionImportOutcome | void;
 }
 
 /** 故事扩展工厂注册的槽位提供者。 */
@@ -644,6 +687,10 @@ export interface StoryExtensionPluginContext<TStore = unknown> {
 		executor: StoryToolExecutor,
 		phases?: readonly ToolPhase[],
 	): void;
+	registerDisabledTool?(
+		spec: DeepToolDefinition,
+		phases?: readonly ToolPhase[],
+	): void;
 	registerBackgroundJob(
 		kind: string,
 		entry: StoryBackgroundJobRegistration<TStore>,
@@ -672,6 +719,7 @@ export interface HostExtensions<TStore = unknown> {
 	readonly floorRenderers: FloorRendererProviderRegistry<TStore>;
 	readonly storyPlugins?: readonly StoryExtensionPluginFactory<TStore>[];
 	readonly storyPackSections?: readonly StoryPackSectionCodec[];
+	readonly validateImageConfig?: (value: unknown, label?: string) => JsonObject;
 }
 
 export function emptyHostExtensions<

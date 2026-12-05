@@ -41,7 +41,6 @@ import { BackgroundRepo } from "./repos/background.js";
 import { DirectorLinesRepo } from "./repos/director-lines.js";
 import { DirectorPlanRepo } from "./repos/director-plan.js";
 import { EntitiesRepo } from "./repos/entities.js";
-import { ImagesRepo } from "./repos/images.js";
 import { LedgerRepo } from "./repos/ledger.js";
 import { LoreRepo } from "./repos/lore.js";
 import { MemoryRepo } from "./repos/memory.js";
@@ -186,7 +185,6 @@ export class StoryStore {
 			"director-lines": new DirectorLinesRepo(...args),
 			outline: new OutlineRepo(...args),
 			openings: new OpeningsRepo(...args),
-			images: new ImagesRepo(...args),
 			memory: new MemoryRepo(...args),
 			"director-plan": new DirectorPlanRepo(...args),
 			lore: new LoreRepo(...args),

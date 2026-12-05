@@ -17,6 +17,7 @@
 	},
 	"dependencies": {
 		"@dramaticer/core": "workspace:*",
+		"@dramaticer/visual-stage": "workspace:*",
 		"better-sqlite3": "^13.0.3",
 		"droll": "^0.2.1",
 		"ejs": "^3.1.10",

@@ -1,8 +1,7 @@
 import {
+	type BackgroundJobPlugin,
 	type BackgroundJobRegistry,
 	type EmbeddingClient,
-	ILLUSTRATE_JOB_KIND,
-	type IllustrateHandlerOptions,
 	type LlmClient,
 	type StoryStore,
 	createDefaultBackgroundJobRegistry,
@@ -34,8 +33,10 @@ export interface BackgroundSchedulerOptions {
 	readonly log: (line: string) => void;
 	readonly limit?: number;
 	readonly now?: () => number;
-	/** 生图队列；不设置时不注册 illustrate 任务。 */
-	readonly illustrate?: IllustrateHandlerOptions | null;
+	/** 额外注入的后台任务插件（如 `@dramaticer/visual-stage`）。 */
+	readonly extraPlugins?: readonly BackgroundJobPlugin[];
+	/** 一轮 drain 后若仍存在这些种类的 pending 任务则补跑一轮。 */
+	readonly followUpJobKinds?: readonly string[];
 }
 
 /**
@@ -49,7 +50,8 @@ export class BackgroundScheduler {
 	readonly #log: (line: string) => void;
 	readonly #limit: number | undefined;
 	readonly #now: (() => number) | undefined;
-	readonly #illustrate: IllustrateHandlerOptions | null;
+	readonly #extraPlugins: readonly BackgroundJobPlugin[];
+	readonly #followUpJobKinds: readonly string[];
 	readonly #queue: string[] = [];
 	readonly #priorities = new Map<string, number>();
 	#nextPriority = 0;
@@ -67,7 +69,8 @@ export class BackgroundScheduler {
 		this.#log = options.log;
 		this.#limit = options.limit;
 		this.#now = options.now;
-		this.#illustrate = options.illustrate ?? null;
+		this.#extraPlugins = options.extraPlugins ?? [];
+		this.#followUpJobKinds = options.followUpJobKinds ?? [];
 	}
 
 	/** 是否注入了自定义的后台任务注册表工厂。 */
@@ -88,7 +91,7 @@ export class BackgroundScheduler {
 		return createDefaultBackgroundJobRegistry({
 			embedder: null,
 			plannerClient: null,
-			illustrate: this.#illustrate,
+			extraPlugins: this.#extraPlugins,
 		});
 	}
 
@@ -194,7 +197,7 @@ export class BackgroundScheduler {
 					createDefaultBackgroundJobRegistry({
 						embedder: runtime.embedder,
 						plannerClient: runtime.plannerClient,
-						illustrate: this.#illustrate,
+						extraPlugins: this.#extraPlugins,
 					}));
 		this.#lastRegistry = registry;
 		const kinds = resolveStoryBackgroundKinds(
@@ -219,21 +222,23 @@ export class BackgroundScheduler {
 			signal,
 			...(this.#now === undefined ? {} : { now: this.#now }),
 		});
-		// 画面整理会插一批待出图记录；队列已经取过待办，这里补一轮只跑插图。
-		const followsImageOrganize =
-			registry.has(ILLUSTRATE_JOB_KIND) &&
-			this.#store.countBackgroundJobs({
-				storyId,
-				kinds: [ILLUSTRATE_JOB_KIND],
-			}).pending > 0;
+		// 画面整理等会插一批待办记录；补跑指定 followUpJobKinds。
+		const activeFollowUps = this.#followUpJobKinds.filter(
+			(kind) =>
+				registry.has(kind) &&
+				this.#store.countBackgroundJobs({
+					storyId,
+					kinds: [kind],
+				}).pending > 0,
+		);
 		let runs = result.runs;
-		if (followsImageOrganize && !signal.aborted) {
+		if (activeFollowUps.length > 0 && !signal.aborted) {
 			const followUp = await drainBackgroundJobs({
 				store: this.#store,
 				registry,
 				client,
 				storyId,
-				kinds: [ILLUSTRATE_JOB_KIND],
+				kinds: activeFollowUps,
 				...limitOpt,
 				sessionEnded: true,
 				signal,

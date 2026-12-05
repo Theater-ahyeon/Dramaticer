@@ -1,0 +1,251 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { type StoryStore, readStoryPluginScopeState } from "@dramaticer/core";
+import { VISUAL_STAGE_PLUGIN_ID } from "./plugin.js";
+import {
+	VisualStageHttpError,
+	type VisualStageRouteContext,
+	requireMethod,
+	requireNode,
+	requireStory,
+} from "./routes-common.js";
+import {
+	handleImageDelete,
+	handleImageFile,
+	handleImageProviders,
+	handleImageRedraw,
+	handleImageRetry,
+	handleNodeImageList,
+	handleNodeImages,
+	handleNodeOrganizeImages,
+	handleStoryImageImport,
+	handleStoryImageOrganizerEntries,
+	handleStoryImageOrganizerRules,
+	handleStoryImageOrganizerRulesSave,
+} from "./routes-media.js";
+import {
+	handleStoryImageTags,
+	handleStoryImageTagsSave,
+	handleStoryOutfits,
+	handleStoryOutfitsSave,
+	handleStoryVisualProfiles,
+	handleStoryVisualProfilesGenerate,
+	handleStoryVisualProfilesSave,
+} from "./routes-profiles.js";
+import {
+	handleImageWorkflowDelete,
+	handleImageWorkflowDetect,
+	handleImageWorkflowImport,
+	handleImageWorkflows,
+	handleNovelAiTemplateSave,
+} from "./routes-workflows.js";
+import { visualStageStore } from "./visual-stage-store.js";
+
+function requireVisualStageEnabled(store: StoryStore, storyId: string): void {
+	requireStory(store, storyId);
+	const scope = readStoryPluginScopeState(store, storyId);
+	if (scope.resolved.switches[VISUAL_STAGE_PLUGIN_ID] !== true) {
+		throw new VisualStageHttpError(
+			409,
+			"conflict",
+			"本故事未启用视觉舞台插件（native.visual-stage）",
+			{ pluginId: VISUAL_STAGE_PLUGIN_ID },
+		);
+	}
+}
+
+function requireVisualStageEnabledForImage(
+	ctx: VisualStageRouteContext,
+	imageId: string,
+): void {
+	const image = visualStageStore(ctx.store.extensionDb).getNodeImage(imageId);
+	if (image !== null) {
+		requireVisualStageEnabled(ctx.store, image.storyId);
+	}
+}
+
+/** 分发 `native.visual-stage` 负责的 `/api/*` 路由；未匹配时返回 `false`。 */
+export async function dispatchVisualStageApiRoute(input: {
+	readonly req: IncomingMessage;
+	readonly res: ServerResponse;
+	readonly url: URL;
+	readonly method: string;
+	readonly parts: readonly string[];
+	readonly ctx: VisualStageRouteContext;
+}): Promise<boolean> {
+	const { req, res, method, parts, ctx } = input;
+	const [first, second, third] = parts;
+
+	if (first === "images") {
+		if (second === "providers" && parts.length === 2) {
+			requireMethod(method, ["GET"]);
+			await handleImageProviders(res, ctx);
+			return true;
+		}
+		if (second === "workflows") {
+			if (parts.length === 2) {
+				requireMethod(method, ["GET"]);
+				handleImageWorkflows(res, ctx);
+				return true;
+			}
+			if (parts.length === 3 && third === "detect") {
+				requireMethod(method, ["POST"]);
+				await handleImageWorkflowDetect(req, res, ctx);
+				return true;
+			}
+			if (parts.length === 3 && third === "novelai") {
+				requireMethod(method, ["POST"]);
+				await handleNovelAiTemplateSave(req, res, ctx);
+				return true;
+			}
+			if (parts.length === 3 && third === "import") {
+				requireMethod(method, ["POST"]);
+				await handleImageWorkflowImport(req, res, ctx);
+				return true;
+			}
+			if (parts.length === 3 && third !== undefined) {
+				requireMethod(method, ["DELETE"]);
+				handleImageWorkflowDelete(res, ctx, third);
+				return true;
+			}
+			return false;
+		}
+		if (parts.length === 3 && second !== undefined && third === "retry") {
+			requireMethod(method, ["POST"]);
+			requireVisualStageEnabledForImage(ctx, second);
+			handleImageRetry(res, ctx, second);
+			return true;
+		}
+		if (parts.length === 3 && second !== undefined && third === "redraw") {
+			requireMethod(method, ["POST"]);
+			requireVisualStageEnabledForImage(ctx, second);
+			await handleImageRedraw(req, res, ctx, second);
+			return true;
+		}
+		if (
+			parts.length === 2 &&
+			second !== undefined &&
+			second !== "providers" &&
+			second !== "workflows"
+		) {
+			requireMethod(method, ["DELETE"]);
+			requireVisualStageEnabledForImage(ctx, second);
+			await handleImageDelete(res, ctx, second);
+			return true;
+		}
+		if (parts.length === 3 && second !== undefined && third === "file") {
+			requireMethod(method, ["GET"]);
+			await handleImageFile(res, ctx, second);
+			return true;
+		}
+		return false;
+	}
+
+	if (first === "nodes" && second !== undefined && parts.length === 3) {
+		if (third === "images") {
+			requireMethod(method, ["GET", "POST"]);
+			const node = requireNode(ctx.store, second);
+			requireVisualStageEnabled(ctx.store, node.storyId);
+			if (method === "GET") {
+				handleNodeImageList(res, ctx, second);
+				return true;
+			}
+			await handleNodeImages(req, res, ctx, second);
+			return true;
+		}
+		return false;
+	}
+
+	if (first === "stories" && second !== undefined) {
+		const storyId = second;
+		if (parts.length === 3) {
+			switch (third) {
+				case "visual-profiles":
+					if (method === "PUT") {
+						requireVisualStageEnabled(ctx.store, storyId);
+						await handleStoryVisualProfilesSave(req, res, ctx, storyId);
+						return true;
+					}
+					requireMethod(method, ["GET"]);
+					requireVisualStageEnabled(ctx.store, storyId);
+					handleStoryVisualProfiles(res, ctx, storyId);
+					return true;
+				case "outfits":
+					if (method === "PUT") {
+						requireVisualStageEnabled(ctx.store, storyId);
+						await handleStoryOutfitsSave(req, res, ctx, storyId);
+						return true;
+					}
+					requireMethod(method, ["GET"]);
+					requireVisualStageEnabled(ctx.store, storyId);
+					handleStoryOutfits(res, ctx, storyId);
+					return true;
+				case "image-tags":
+					if (method === "PUT") {
+						requireVisualStageEnabled(ctx.store, storyId);
+						await handleStoryImageTagsSave(req, res, ctx, storyId);
+						return true;
+					}
+					requireMethod(method, ["GET"]);
+					requireVisualStageEnabled(ctx.store, storyId);
+					handleStoryImageTags(res, ctx, storyId);
+					return true;
+				default:
+					return false;
+			}
+		}
+		if (
+			third === "visual-profiles" &&
+			parts.length === 4 &&
+			parts[3] === "generate"
+		) {
+			requireMethod(method, ["POST"]);
+			requireVisualStageEnabled(ctx.store, storyId);
+			handleStoryVisualProfilesGenerate(res, ctx, storyId);
+			return true;
+		}
+		if (third === "images" && parts.length === 4 && parts[3] === "import-st") {
+			requireMethod(method, ["POST"]);
+			requireVisualStageEnabled(ctx.store, storyId);
+			await handleStoryImageImport(req, res, ctx, storyId);
+			return true;
+		}
+		if (
+			third === "image-organizer" &&
+			parts.length === 4 &&
+			parts[3] === "entries"
+		) {
+			requireMethod(method, ["GET"]);
+			requireVisualStageEnabled(ctx.store, storyId);
+			handleStoryImageOrganizerEntries(res, ctx, storyId);
+			return true;
+		}
+		if (
+			third === "image-organizer" &&
+			parts.length === 4 &&
+			parts[3] === "rules"
+		) {
+			if (method === "PUT") {
+				requireVisualStageEnabled(ctx.store, storyId);
+				await handleStoryImageOrganizerRulesSave(req, res, ctx, storyId);
+				return true;
+			}
+			requireMethod(method, ["GET"]);
+			requireVisualStageEnabled(ctx.store, storyId);
+			handleStoryImageOrganizerRules(res, ctx, storyId);
+			return true;
+		}
+		if (
+			third === "nodes" &&
+			parts.length === 5 &&
+			parts[3] !== undefined &&
+			parts[4] === "organize-images"
+		) {
+			requireMethod(method, ["POST"]);
+			requireVisualStageEnabled(ctx.store, storyId);
+			handleNodeOrganizeImages(res, ctx, storyId, parts[3]);
+			return true;
+		}
+	}
+
+	return false;
+}

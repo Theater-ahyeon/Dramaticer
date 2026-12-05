@@ -1,8 +1,5 @@
-import {
-	type JsonObject,
-	type TagLibraryCategory,
-	isJsonObject,
-} from "@dramaticer/core";
+import { type JsonObject, isJsonObject } from "@dramaticer/core";
+import type { TagLibraryCategory } from "@dramaticer/visual-stage";
 
 export interface ParsedTagLibraryEntry {
 	readonly category: TagLibraryCategory;

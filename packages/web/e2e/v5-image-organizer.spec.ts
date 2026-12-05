@@ -144,7 +144,6 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await login(page);
 	const storyId = await createImportedStory(page, `画面整理 ${Date.now()}`);
 	const workflowId = await importWorkflow(page);
-	await seedVisuals(page, storyId);
 
 	await page.goto(`/stories/${storyId}/prefs?tab=adv`);
 	await expect(page.getByRole("region", { name: "生图" })).toHaveCount(0);
@@ -154,6 +153,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
 	await visualSwitch.click();
 	await expect(visualSwitch).toHaveAttribute("aria-checked", "true");
+	await seedVisuals(page, storyId);
 
 	const imageSection = page.getByRole("region", { name: "生图" });
 	await expect(imageSection).toBeVisible();

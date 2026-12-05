@@ -9,8 +9,8 @@ export * from "./domain/index.js";
 export * from "./edits/index.js";
 export * from "./entity.js";
 export * from "./env.js";
+export * from "./env-ref.js";
 export * from "./explain/index.js";
-export * from "./images/index.js";
 export * from "./json.js";
 export * from "./ledger/index.js";
 export * from "./llm/breakpoints.js";
@@ -71,6 +71,7 @@ export {
 	readBackupArchive,
 	validateSqliteBackupFile,
 } from "./store/backup.js";
+export { serializeJsonValue } from "./store/json-value.js";
 export { StoryStore } from "./store/story-store.js";
 export { SqliteUnitOfWork } from "./store/uow.js";
 export * from "./structured/index.js";

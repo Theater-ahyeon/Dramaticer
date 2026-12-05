@@ -8,7 +8,6 @@ import type { BackgroundRepo } from "./repos/background.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
 import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
-import type { ImagesRepo } from "./repos/images.js";
 import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MemoryRepo } from "./repos/memory.js";
@@ -37,7 +36,6 @@ export interface Repos {
 	readonly "director-lines": DirectorLinesRepo;
 	readonly outline: OutlineRepo;
 	readonly openings: OpeningsRepo;
-	readonly images: ImagesRepo;
 	readonly memory: MemoryRepo;
 	readonly "director-plan": DirectorPlanRepo;
 	readonly lore: LoreRepo;
@@ -86,9 +84,6 @@ export type StoryStoreMethods = Pick<
 		| "listEntities"
 		| "resolveEntities"
 		| "addEntityAlias"
-		| "listCharacterVisualProfiles"
-		| "getCharacterVisualProfile"
-		| "saveCharacterVisualProfiles"
 	> &
 	NodesPort &
 	Pick<NodesRepo, "recordPreference" | "listPreferenceEvents"> &
@@ -187,36 +182,6 @@ export type StoryStoreMethods = Pick<
 		| "listOpeningCandidates"
 		| "getOpeningCandidate"
 		| "chooseOpeningCandidate"
-	> &
-	Pick<
-		ImagesRepo,
-		| "listImageWorkflows"
-		| "getImageWorkflow"
-		| "saveImageWorkflow"
-		| "deleteImageWorkflow"
-		| "countNodeImagesForWorkflow"
-		| "listNodeImages"
-		| "listNodeImagesForNodes"
-		| "listStoryNodeImages"
-		| "listPendingNodeImages"
-		| "getNodeImage"
-		| "countNodeImages"
-		| "listNodeImageNodeIds"
-		| "insertNodeImage"
-		| "startNodeImage"
-		| "finishNodeImage"
-		| "failNodeImage"
-		| "requeueRunningNodeImages"
-		| "retryNodeImage"
-		| "redrawNodeImage"
-		| "deleteNodeImage"
-		| "listCharacterOutfits"
-		| "replaceCharacterOutfits"
-		| "upsertCharacterOutfit"
-		| "deleteCharacterOutfit"
-		| "listTagLibraryEntries"
-		| "replaceTagLibraryEntries"
-		| "upsertTagLibraryEntry"
 	> &
 	Pick<
 		MemoryRepo,

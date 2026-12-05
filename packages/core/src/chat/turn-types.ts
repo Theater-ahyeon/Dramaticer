@@ -10,7 +10,6 @@ import type {
 	WorldSchemaAndGuard,
 } from "../domain/host-extensions.js";
 import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
-import type { IllustrateTurnOptions } from "../images/tool.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
@@ -54,6 +53,10 @@ export interface ChatTurnOptions {
 	readonly pluginTools?: Readonly<
 		Record<ToolPhase, readonly DeepToolDefinition[]>
 	>;
+	/** 插件注册的未启用工具声明；用于在调用时给出明确禁用原因。 */
+	readonly disabledPluginTools?: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
 	/** 插件注册的楼层提交/场景观察扩展钩子。 */
 	readonly turnCommitHooks?: readonly StoryTurnCommitHook<StoryStore>[];
 	/** 可选尾预填充文本，按渠道 supportsPrefill 透传或回落。 */
@@ -84,8 +87,6 @@ export interface ChatTurnOptions {
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
 	/** 故事作用域已解析启用的插件集合（用于按插件能力过滤可用工具）。 */
 	readonly activePluginIds?: ReadonlySet<string> | null;
-	/** 生图设置；工具可见性与频率检查都读这里。 */
-	readonly illustrate?: IllustrateTurnOptions | null;
 	readonly model?: string;
 	readonly maxTokens?: number;
 	readonly temperature?: number;

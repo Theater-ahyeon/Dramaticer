@@ -1,33 +1,10 @@
-import type {
-	NovelAiNegativePreset,
-	NovelAiParameters,
-} from "@dramaticer/core";
+import {
+	DEFAULT_NOVELAI_PARAMETERS,
+	type NovelAiNegativePreset,
+	type NovelAiParameters,
+} from "@dramaticer/protocol";
 import { type ReactNode, useState } from "react";
 import { api } from "../api";
-
-// 与 core 的 DEFAULT_NOVELAI_PARAMETERS 一致；前端不引入 core 的运行时代码。
-const DEFAULTS: NovelAiParameters = {
-	model: "nai-diffusion-4-5-full",
-	width: 832,
-	height: 1216,
-	steps: 28,
-	scale: 5,
-	sampler: "k_euler_ancestral",
-	noiseSchedule: "karras",
-	sm: false,
-	smDyn: false,
-	varietyBoost: false,
-	qualityTags: "best quality, amazing quality, very aesthetic, absurdres",
-	negativeTags:
-		"lowres, bad anatomy, bad hands, text, error, worst quality, jpeg artifacts, watermark, signature",
-	mediumTier: false,
-	negativePreset: "heavy",
-	fixedSeed: null,
-	useCoords: false,
-	straightAlpha: false,
-	tagHintQt: false,
-	tagHintUcPreset: false,
-};
 
 const MODELS: readonly [string, string][] = [
 	["nai-diffusion-5-full", "V5 Full"],
@@ -88,7 +65,9 @@ export function NovelAiTemplateForm({
 }) {
 	const [name, setName] = useState("NovelAI");
 	const [provider, setProvider] = useState(providers[0] ?? "");
-	const [params, setParams] = useState<NovelAiParameters>(DEFAULTS);
+	const [params, setParams] = useState<NovelAiParameters>(
+		DEFAULT_NOVELAI_PARAMETERS,
+	);
 	const [customModel, setCustomModel] = useState(false);
 	const [customModelId, setCustomModelId] = useState("");
 	const [busy, setBusy] = useState(false);

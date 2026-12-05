@@ -99,7 +99,6 @@ const OWNERSHIP = {
 	preferences: { layer: "L2", independent: true },
 	explain: { layer: "L2", independent: true },
 	serial: { layer: "L2", independent: true },
-	images: { layer: "L2", independent: true },
 	// L3: plugins -> tools -> background -> chat -> assistant -> cli
 	plugins: { layer: "L3", rank: 0 },
 	tools: { layer: "L3", rank: 1 },
@@ -729,7 +728,8 @@ function scanG9Metrics(ts, pkgAsts) {
 		protoImportsByFile.set(r, names);
 		if (
 			(r.startsWith("packages/server/src/") ||
-				r.startsWith("packages/canon/src/")) &&
+				r.startsWith("packages/canon/src/") ||
+				r.startsWith("packages/visual-stage/src/")) &&
 			names.size > 0
 		) {
 			const recordHelper = (node) => {
@@ -780,7 +780,9 @@ function scanG9Metrics(ts, pkgAsts) {
 			(r.startsWith("packages/server/src/") &&
 				r !== "packages/server/src/http.ts") ||
 			(r.startsWith("packages/canon/src/") &&
-				r !== "packages/canon/src/routes-common.ts")
+				r !== "packages/canon/src/routes-common.ts") ||
+			(r.startsWith("packages/visual-stage/src/") &&
+				r !== "packages/visual-stage/src/routes-common.ts")
 		) {
 			const typedLocalIds = new Set();
 			const localProtoFns = new Set();
@@ -1360,6 +1362,22 @@ if (!ts) {
 				fail("G3", `canon source file too large: ${r} (${n} lines > 600)`);
 			}
 		}
+		if (r.startsWith("packages/visual-stage/src/") && !isTestRel(r)) {
+			if (FRAGMENT_RE.test(r)) {
+				fail("G3", `fragment naming forbidden in visual-stage: ${r}`);
+			}
+			const n = lineCount(text);
+			if (n > 600) {
+				fail("G3", `visual-stage source file too large: ${r} (${n} lines > 600)`);
+			}
+		}
+		if (
+			r.startsWith("packages/core/src/images/") ||
+			/^packages\/core\/src\/domain\/image-/.test(r) ||
+			/^packages\/core\/src\/store\/repos\/images/.test(r)
+		) {
+			fail("I15", `visual-stage domain/store module must not exist in core: ${r}`);
+		}
 		if (
 			r.startsWith("packages/core/src/") &&
 			!/^packages\/core\/src\/store\/migrations.*\.ts$/.test(r) &&
@@ -1379,6 +1397,11 @@ if (!ts) {
 			r.startsWith("packages/st-compat/src/") ||
 			r.startsWith("packages/web/src/");
 		const checkCanonBoundary = r.startsWith("packages/canon/src/");
+		const checkNoVisualStageImport =
+			r.startsWith("packages/core/src/") ||
+			r.startsWith("packages/protocol/src/") ||
+			r.startsWith("packages/web/src/");
+		const checkVisualStageBoundary = r.startsWith("packages/visual-stage/src/");
 		const checkSqlText = (rawText) => {
 			const norm = rawText.replace(/\s+/g, " ");
 			for (const pat of FORBIDDEN_NODES_SQL) {
@@ -1422,15 +1445,23 @@ if (!ts) {
 			if (spec !== null) {
 				if (
 					checkServerBoundary &&
-					(isPackageSpec("st-compat", spec, f) || isPackageSpec("canon", spec, f))
+					(isPackageSpec("st-compat", spec, f) ||
+						isPackageSpec("canon", spec, f) ||
+						isPackageSpec("visual-stage", spec, f))
 				) {
 					fail("I15", `${r} must not import "${spec}" outside composition root server.ts`);
 				}
 				if (checkNoCanonImport && isPackageSpec("canon", spec, f)) {
 					fail("I15", `${r} must not import "${spec}"`);
 				}
+				if (checkCanonBoundary && (isPackageSpec("st-compat", spec, f) || isPackageSpec("server", spec, f))) {
+					fail("I15", `${r} must not import "${spec}"`);
+				}
+				if (checkNoVisualStageImport && isPackageSpec("visual-stage", spec, f)) {
+					fail("I15", `${r} must not import "${spec}"`);
+				}
 				if (
-					checkCanonBoundary &&
+					checkVisualStageBoundary &&
 					(isPackageSpec("st-compat", spec, f) || isPackageSpec("server", spec, f))
 				) {
 					fail("I15", `${r} must not import "${spec}"`);

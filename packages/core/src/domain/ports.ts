@@ -30,11 +30,6 @@ import type {
 import type { NewPlayerEdit, PlayerEdit, PlayerEditKind } from "./edits.js";
 import type { Entity, NewEntityInput } from "./entity.js";
 import type {
-	ImageWorkflowRecord,
-	NewNodeImageInput,
-	NodeImageRecord,
-} from "./image-workflows.js";
-import type {
 	LedgerChangeCard,
 	LedgerChangeCardStatus,
 	LedgerSettlement,
@@ -342,13 +337,6 @@ export interface TurnsUowPort {
 	countTurnRunEvents(runId: string): number;
 }
 
-export interface ImagesUowPort {
-	getImageWorkflow(id: string): ImageWorkflowRecord | null;
-	countNodeImages(nodeId: string): number;
-	listNodeImageNodeIds(storyId: string): string[];
-	insertNodeImage(input: NewNodeImageInput): NodeImageRecord;
-}
-
 export interface PreferencesUowPort {
 	recordPreference(input: NewPreferenceEventInput): PreferenceEvent;
 }
@@ -393,7 +381,6 @@ export interface UnitOfWorkPorts {
 	readonly directorPlan: DirectorPlanUowPort;
 	readonly memory: MemoryEventsUowPort;
 	readonly turns: TurnsUowPort;
-	readonly images: ImagesUowPort;
 	readonly preferences: PreferencesUowPort;
 	readonly personas: PersonasUowPort;
 	readonly replay: ReplayUowPort;

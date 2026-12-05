@@ -17,6 +17,7 @@
 | `@earendil-works/pi-ai` | 根目录 | dev | `spikes/pi/` 的验证脚本使用（ADR-0009） |
 | `@earendil-works/pi-agent-core` | 根目录 | dev | `spikes/pi/` 验证钩子使用；运行时执行器由 `packages/core` 自己实现（ADR-0022） |
 | `yaml` | `packages/core` | runtime | 解析 `data/channels.yaml` 与 `data/images.yaml` 配置 |
+| `yaml` | `packages/visual-stage` | runtime | 解析 `data/images.yaml` 配置 |
 | `yaml` | `packages/st-compat` | runtime | 改写沙箱 ST 的 `config.yaml` 并保留原有键与注释（C-T01.b） |
 | `ejs` | `packages/st-compat` | runtime | ST-Prompt-Template 的模板语法与编译（Apache-2.0，ADR-0111） |
 | `lodash` | `packages/st-compat` | runtime | EJS 变量的路径读写与深合语义（MIT，ADR-0111） |

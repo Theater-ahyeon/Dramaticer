@@ -1,11 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import {
-	DEFAULT_DIRECTOR_CONFIG,
-	VISUAL_PROFILE_JOB_KIND,
-	readLoreCopy,
-} from "@dramaticer/core";
+import { DEFAULT_DIRECTOR_CONFIG, readLoreCopy } from "@dramaticer/core";
 import type {
 	ApiErrorResponse,
 	ExportChatResult,
@@ -15,6 +11,7 @@ import type {
 	StorySettings,
 	StoryView,
 } from "@dramaticer/protocol";
+import { VISUAL_PROFILE_JOB_KIND } from "@dramaticer/visual-stage";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 

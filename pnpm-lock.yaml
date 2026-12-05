@@ -96,12 +96,18 @@ importers:
       '@dramaticer/st-compat':
         specifier: workspace:*
         version: link:../st-compat
+      '@dramaticer/visual-stage':
+        specifier: workspace:*
+        version: link:../visual-stage
 
   packages/st-compat:
     dependencies:
       '@dramaticer/core':
         specifier: workspace:*
         version: link:../core
+      '@dramaticer/visual-stage':
+        specifier: workspace:*
+        version: link:../visual-stage
       better-sqlite3:
         specifier: ^13.0.3
         version: 13.0.3
@@ -145,6 +151,18 @@ importers:
       '@types/seedrandom':
         specifier: ^3.0.8
         version: 3.0.8
+
+  packages/visual-stage:
+    dependencies:
+      '@dramaticer/core':
+        specifier: workspace:*
+        version: link:../core
+      '@dramaticer/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
 
   packages/web:
     dependencies:

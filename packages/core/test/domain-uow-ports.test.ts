@@ -8,7 +8,6 @@ import {
 	CORE_BUS_SERVICES,
 	CORE_EXTENSION_POINTS,
 	CasConflictError,
-	DEFAULT_NOVELAI_PARAMETERS,
 	StoryStore,
 	createCompiledTurnIR,
 	findLockingPrefix,
@@ -456,12 +455,6 @@ describe("三核心表窄端口行为契约", () => {
 				role: "assistant",
 				raw: "首轮回复",
 			});
-			const workflow = store.saveImageWorkflow({
-				kind: "novelai",
-				name: "测试工作流",
-				provider: "novelai",
-				payload: DEFAULT_NOVELAI_PARAMETERS,
-			});
 			const card = store.insertLedgerChangeCard({
 				id: "card-1",
 				storyId: "s1",
@@ -518,17 +511,6 @@ describe("三核心表窄端口行为契约", () => {
 							source: "reflection",
 						},
 					]);
-					ports.images.insertNodeImage({
-						storyId: "s1",
-						nodeId: assistant.id,
-						workflowId: workflow.id,
-						request: {
-							characters: ["林雪"],
-							scene: "雨夜街角",
-							shot: "medium",
-						},
-						seed: 42,
-					});
 					ports.preferences.recordPreference({
 						storyId: "s1",
 						nodeId: assistant.id,
@@ -546,7 +528,6 @@ describe("三核心表窄端口行为契约", () => {
 			expect(store.getSceneControl(assistant.id, "end-scene")).toBeNull();
 			expect(store.getOpenPlotNotes("s1")).toEqual([]);
 			expect(store.getEventsForPath(assistant.id)).toEqual([]);
-			expect(store.countNodeImages(assistant.id)).toBe(0);
 			expect(store.listPreferenceEvents("s1")).toEqual([]);
 
 			// 嵌套异步回调也必须立即抛出 AsyncUnitOfWorkError 并回滚

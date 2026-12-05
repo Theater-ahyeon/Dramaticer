@@ -1,5 +1,6 @@
-import type { ComfyUiSlotName, ComfyUiWorkflow } from "@dramaticer/core";
 import type {
+	ComfyUiSlotName,
+	ComfyUiWorkflow,
 	ImageProviderView,
 	ImageWorkflowDetectionView,
 	ImageWorkflowView,

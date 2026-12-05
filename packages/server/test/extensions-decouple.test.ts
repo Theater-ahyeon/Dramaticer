@@ -209,6 +209,15 @@ describe("server 与 @dramaticer/st-compat 解耦（emptyHostExtensions）", () 
 			body: JSON.stringify({ title: "无扩展故事" }),
 		});
 		const story = (await created.json()) as StoryView;
+		const enableVisualStage = await request(
+			origin,
+			`/api/stories/${story.id}/plugins`,
+			{
+				method: "PUT",
+				body: JSON.stringify({ switches: { "native.visual-stage": true } }),
+			},
+		);
+		expect(enableVisualStage.status).toBe(200);
 
 		const checks: Array<{ path: string; method: string; body?: unknown }> = [
 			{

@@ -7,22 +7,24 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type {
-	ApiErrorResponse,
-	ImageProvidersView,
-	ImageWorkflowDetectionView,
-	ImageWorkflowsView,
-	NodeImage,
-	NodeImagesView,
-	StoryCharacterOutfitsView,
-	StoryImageImportResult,
-	StoryImageOrganizeResult,
-	StoryImageOrganizerRulesView,
-	StoryPath,
-	StoryTagLibraryView,
-	StoryVisualProfileGenerateResult,
-	StoryVisualProfilesView,
+import {
+	type ApiErrorResponse,
+	DEFAULT_IMAGE_CONFIG,
+	type ImageProvidersView,
+	type ImageWorkflowDetectionView,
+	type ImageWorkflowsView,
+	type NodeImage,
+	type NodeImagesView,
+	type StoryCharacterOutfitsView,
+	type StoryImageImportResult,
+	type StoryImageOrganizeResult,
+	type StoryImageOrganizerRulesView,
+	type StoryPath,
+	type StoryTagLibraryView,
+	type StoryVisualProfileGenerateResult,
+	type StoryVisualProfilesView,
 } from "@dramaticer/protocol";
+import { visualStageStore } from "@dramaticer/visual-stage";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 
@@ -120,6 +122,19 @@ async function request(
 		headers: { "Content-Type": "application/json" },
 		...(body === undefined ? {} : { body: JSON.stringify(body) }),
 	});
+}
+
+async function enableVisualStage(
+	origin: string,
+	storyId = "s1",
+): Promise<void> {
+	const response = await request(
+		origin,
+		`/api/stories/${storyId}/plugins`,
+		"PUT",
+		{ switches: { "native.visual-stage": true } },
+	);
+	expect(response.status).toBe(200);
 }
 
 async function errorOf(response: Response): Promise<ApiErrorResponse["error"]> {
@@ -346,13 +361,15 @@ describe("生图接口", () => {
 
 	it("手动登记插图：off 返回 409，manual 与 auto 可用，retry 只接受 failed", async () => {
 		const { running } = await startImagesServer();
-		const savedWorkflow = running.store.saveImageWorkflow({
+		const vsStore = visualStageStore(running.store.extensionDb);
+		const savedWorkflow = vsStore.saveImageWorkflow({
 			name: "默认",
 			provider: "comfy",
 			payload: workflow() as never,
 			slots: SLOTS,
 		});
 		running.store.createStory({ id: "s1", title: "测试" });
+		await enableVisualStage(running.origin, "s1");
 		running.store.appendNode({
 			id: "n1",
 			storyId: "s1",
@@ -404,7 +421,9 @@ describe("生图接口", () => {
 			ordinal: 0,
 			request: { scene: "雨夜的站台" },
 		});
-		expect(running.store.listNodeImages("n1")).toHaveLength(1);
+		expect(
+			visualStageStore(running.store.extensionDb).listNodeImages("n1"),
+		).toHaveLength(1);
 		const jobs = running.store.listBackgroundJobs({
 			storyId: "s1",
 			kinds: ["illustrate"],
@@ -425,11 +444,11 @@ describe("生图接口", () => {
 		);
 		expect(pendingRetry.status).toBe(409);
 
-		running.store.startNodeImage(first.id, {
+		vsStore.startNodeImage(first.id, {
 			prompt: "p",
 			negativePrompt: "n",
 		});
-		running.store.failNodeImage(first.id, {
+		vsStore.failNodeImage(first.id, {
 			error: "后端失败",
 			maxAttempts: 1,
 		});
@@ -457,8 +476,9 @@ describe("生图接口", () => {
 	it("visual-profiles 返回档案、来源与更新时间，缺失故事 404", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "测试" });
+		await enableVisualStage(running.origin, "s1");
 		const timestamp = "2026-11-09T00:00:00.000Z";
-		running.store.saveCharacterVisualProfiles({
+		visualStageStore(running.store.extensionDb).saveCharacterVisualProfiles({
 			storyId: "s1",
 			source: "model",
 			createdAt: timestamp,
@@ -497,6 +517,7 @@ describe("生图接口", () => {
 						seed: 42,
 						backends: {},
 						locked: false,
+						lockedFields: [],
 						slots: {
 							face: {
 								front: { clothed: [], bare: [] },
@@ -529,8 +550,10 @@ describe("生图接口", () => {
 	it("visual-profiles/generate 只入队，已有档案也允许重新生成", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "测试" });
+		await enableVisualStage(running.origin, "s1");
 		const timestamp = "2026-11-09T00:00:00.000Z";
-		running.store.saveCharacterVisualProfiles({
+		const vsStore = visualStageStore(running.store.extensionDb);
+		vsStore.saveCharacterVisualProfiles({
 			storyId: "s1",
 			source: "model",
 			createdAt: timestamp,
@@ -564,7 +587,7 @@ describe("生图接口", () => {
 		expect(jobs).toHaveLength(1);
 		expect(jobs[0]?.id).toBe(view.jobId);
 		expect(jobs[0]?.status).toBe("pending");
-		expect(running.store.listCharacterVisualProfiles("s1")).toHaveLength(1);
+		expect(vsStore.listCharacterVisualProfiles("s1")).toHaveLength(1);
 
 		const missing = await request(
 			running.origin,
@@ -577,6 +600,7 @@ describe("生图接口", () => {
 	it("分格档案、独立服装与标签库可保存；兼容导入分到正确存储", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "测试" });
+		await enableVisualStage(running.origin, "s1");
 
 		const savedProfile = await request(
 			running.origin,
@@ -728,8 +752,9 @@ describe("生图接口", () => {
 			tagEntries: 0,
 			writingEntries: 0,
 		});
-		expect(running.store.listCharacterVisualProfiles("s1")).toHaveLength(2);
-		expect(running.store.listCharacterOutfits("s1")).toHaveLength(3);
+		const vsStore = visualStageStore(running.store.extensionDb);
+		expect(vsStore.listCharacterVisualProfiles("s1")).toHaveLength(2);
+		expect(vsStore.listCharacterOutfits("s1")).toHaveLength(3);
 
 		const presetImport = await request(
 			running.origin,
@@ -782,6 +807,7 @@ describe("生图接口", () => {
 	it("path 与节点图片接口返回按 ordinal 排序的图片，url 只在 done 时出现", async () => {
 		const { running, dbPath } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "测试" });
+		await enableVisualStage(running.origin, "s1");
 		running.store.appendNode({
 			id: "n1",
 			storyId: "s1",
@@ -796,7 +822,9 @@ describe("生图接口", () => {
 			role: "assistant",
 			raw: "第二楼",
 		});
-		const savedWorkflow = running.store.saveImageWorkflow({
+		const savedWorkflow = visualStageStore(
+			running.store.extensionDb,
+		).saveImageWorkflow({
 			name: "默认",
 			provider: "comfy",
 			payload: workflow() as never,
@@ -886,7 +914,9 @@ describe("生图接口", () => {
 		mkdirSync(join(mediaDir, "s1"), { recursive: true });
 		const bytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 		writeFileSync(join(mediaDir, "s1", "img-done.png"), bytes);
-		const savedWorkflow = running.store.saveImageWorkflow({
+		const savedWorkflow = visualStageStore(
+			running.store.extensionDb,
+		).saveImageWorkflow({
 			name: "默认",
 			provider: "comfy",
 			payload: workflow() as never,
@@ -978,7 +1008,9 @@ describe("生图接口", () => {
 		const mediaDir = join(dir, "images");
 		mkdirSync(join(mediaDir, "s1"), { recursive: true });
 		writeFileSync(join(mediaDir, "s1", "img.png"), Buffer.from([1]));
-		const savedWorkflow = running.store.saveImageWorkflow({
+		const savedWorkflow = visualStageStore(
+			running.store.extensionDb,
+		).saveImageWorkflow({
 			name: "默认",
 			provider: "comfy",
 			payload: workflow() as never,
@@ -1001,6 +1033,7 @@ describe("生图接口", () => {
 	it("画面整理的触发频率与替换规则可以保存并读回", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "整理" });
+		await enableVisualStage(running.origin, "s1");
 		const initial = await request(
 			running.origin,
 			"/api/stories/s1/image-organizer/rules",
@@ -1063,6 +1096,7 @@ describe("生图接口", () => {
 	it("手动触发画面整理只入队，关闭或缺少 workflow 时拒绝", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "手动整理" });
+		await enableVisualStage(running.origin, "s1");
 		const node = running.store.appendNode({
 			id: "n1",
 			storyId: "s1",
@@ -1070,7 +1104,9 @@ describe("生图接口", () => {
 			role: "assistant",
 			raw: "第一段。\n\n第二段。",
 		});
-		const savedWorkflow = running.store.saveImageWorkflow({
+		const savedWorkflow = visualStageStore(
+			running.store.extensionDb,
+		).saveImageWorkflow({
 			name: "默认",
 			provider: "comfy",
 			payload: workflow() as never,
@@ -1107,7 +1143,8 @@ describe("生图接口", () => {
 
 		running.store.updateStorySettings("s1", {
 			imageConfig: {
-				...running.store.getStorySettings("s1").imageConfig,
+				...(running.store.getStorySettings("s1").imageConfig ??
+					DEFAULT_IMAGE_CONFIG),
 				mode: "off",
 			},
 		});
@@ -1120,7 +1157,8 @@ describe("生图接口", () => {
 
 		running.store.updateStorySettings("s1", {
 			imageConfig: {
-				...running.store.getStorySettings("s1").imageConfig,
+				...(running.store.getStorySettings("s1").imageConfig ??
+					DEFAULT_IMAGE_CONFIG),
 				mode: "manual",
 				workflowId: "",
 			},
@@ -1138,6 +1176,7 @@ describe("插图重绘与删除", () => {
 	it("三种重绘更新记录并重新入队，楼层原文不变", async () => {
 		const { running } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "重绘" });
+		await enableVisualStage(running.origin, "s1");
 		running.store.appendNode({
 			id: "n1",
 			storyId: "s1",
@@ -1145,19 +1184,20 @@ describe("插图重绘与删除", () => {
 			role: "assistant",
 			raw: "第一段。\n\n第二段。\n\n第三段。",
 		});
-		const first = running.store.saveImageWorkflow({
+		const vsStore = visualStageStore(running.store.extensionDb);
+		const first = vsStore.saveImageWorkflow({
 			name: "模板一",
 			provider: "comfy",
 			payload: workflow() as never,
 			slots: SLOTS,
 		});
-		const second = running.store.saveImageWorkflow({
+		const second = vsStore.saveImageWorkflow({
 			name: "模板二",
 			provider: "comfy",
 			payload: workflow("另一只猫") as never,
 			slots: SLOTS,
 		});
-		const image = running.store.insertNodeImage({
+		const image = vsStore.insertNodeImage({
 			storyId: "s1",
 			nodeId: "n1",
 			request: { scene: "门厅" },
@@ -1192,7 +1232,7 @@ describe("插图重绘与删除", () => {
 			seed: 7,
 			error: null,
 		});
-		expect(running.store.getNodeImage(image.id)?.promptEdited).toBe(true);
+		expect(vsStore.getNodeImage(image.id)?.promptEdited).toBe(true);
 		expect(
 			running.store.listBackgroundJobs({
 				storyId: "s1",
@@ -1238,6 +1278,7 @@ describe("插图重绘与删除", () => {
 	it("删除插图清理记录与生成文件，原文不变；缺失与参数错误各自报错", async () => {
 		const { running, dir } = await startImagesServer();
 		running.store.createStory({ id: "s1", title: "删除" });
+		await enableVisualStage(running.origin, "s1");
 		running.store.appendNode({
 			id: "n1",
 			storyId: "s1",
@@ -1245,24 +1286,25 @@ describe("插图重绘与删除", () => {
 			role: "assistant",
 			raw: "第一段。\n\n第二段。",
 		});
-		const saved = running.store.saveImageWorkflow({
+		const vsStore = visualStageStore(running.store.extensionDb);
+		const saved = vsStore.saveImageWorkflow({
 			name: "模板",
 			provider: "comfy",
 			payload: workflow() as never,
 			slots: SLOTS,
 		});
-		const image = running.store.insertNodeImage({
+		const image = vsStore.insertNodeImage({
 			storyId: "s1",
 			nodeId: "n1",
 			request: { scene: "门厅" },
 			workflowId: saved.id,
 			seed: 3,
 		});
-		running.store.startNodeImage(image.id, {
+		vsStore.startNodeImage(image.id, {
 			prompt: "p",
 			negativePrompt: "n",
 		});
-		running.store.finishNodeImage(image.id, {
+		vsStore.finishNodeImage(image.id, {
 			fileName: "s1/done.png",
 			mediaType: "image/png",
 			width: 8,
@@ -1272,16 +1314,16 @@ describe("插图重绘与删除", () => {
 		mkdirSync(mediaDir, { recursive: true });
 		const filePath = join(mediaDir, "done.png");
 		writeFileSync(filePath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
-		expect((running.store.getNodeImage(image.id) ?? null)?.status).toBe("done");
+		expect((vsStore.getNodeImage(image.id) ?? null)?.status).toBe("done");
 
-		const runningImage = running.store.insertNodeImage({
+		const runningImage = vsStore.insertNodeImage({
 			storyId: "s1",
 			nodeId: "n1",
 			request: { scene: "正在画" },
 			workflowId: saved.id,
 			seed: 4,
 		});
-		running.store.startNodeImage(runningImage.id, {
+		vsStore.startNodeImage(runningImage.id, {
 			prompt: "p",
 			negativePrompt: "n",
 		});
@@ -1298,7 +1340,7 @@ describe("插图重绘与删除", () => {
 			"DELETE",
 		);
 		expect(busyDelete.status).toBe(409);
-		running.store.requeueRunningNodeImages("s1");
+		vsStore.requeueRunningNodeImages("s1");
 
 		const invalid = await request(
 			running.origin,
@@ -1322,7 +1364,7 @@ describe("插图重绘与删除", () => {
 		);
 		expect(removed.status).toBe(200);
 		expect(await removed.json()).toEqual({ deleted: true, id: image.id });
-		expect(running.store.getNodeImage(image.id)).toBeNull();
+		expect(vsStore.getNodeImage(image.id)).toBeNull();
 		expect(existsSync(filePath)).toBe(false);
 		expect(running.store.getNode("n1")?.raw).toBe("第一段。\n\n第二段。");
 
@@ -1332,5 +1374,207 @@ describe("插图重绘与删除", () => {
 			"DELETE",
 		);
 		expect(missing.status).toBe(404);
+	});
+
+	it("停用 native.visual-stage 时 story_media 封面与人物立绘仍正常返回", async () => {
+		const { running, dir } = await startImagesServer();
+		running.store.createStory({ id: "s1", title: "核心媒体" });
+		const toggled = await request(
+			running.origin,
+			"/api/stories/s1/plugins",
+			"PUT",
+			{ switches: { "native.visual-stage": false } },
+		);
+		expect(toggled.status).toBe(200);
+
+		const png = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		]);
+		const mediaDir = join(dir, "images", "stories", "s1");
+		mkdirSync(mediaDir, { recursive: true });
+		writeFileSync(join(mediaDir, "cover.png"), png);
+		writeFileSync(join(mediaDir, "portrait.png"), png);
+		running.store.insertStoryMedia("s1", {
+			slot: "cover",
+			name: "cover",
+			mediaType: "image/png",
+			fileName: "stories/s1/cover.png",
+			byteSize: png.length,
+		});
+		running.store.insertStoryMedia("s1", {
+			slot: "portrait",
+			name: "凛",
+			mediaType: "image/png",
+			fileName: "stories/s1/portrait.png",
+			byteSize: png.length,
+		});
+
+		const cover = await fetch(`${running.origin}/api/stories/s1/cover`);
+		expect(cover.status).toBe(200);
+		expect(cover.headers.get("content-type")).toBe("image/png");
+		expect(new Uint8Array(await cover.arrayBuffer())).toEqual(png);
+
+		const portrait = await fetch(
+			`${running.origin}/api/stories/s1/portrait/${encodeURIComponent("凛")}`,
+		);
+		expect(portrait.status).toBe(200);
+		expect(portrait.headers.get("content-type")).toBe("image/png");
+		expect(new Uint8Array(await portrait.arrayBuffer())).toEqual(png);
+	});
+
+	it("停用 native.visual-stage 时故事/楼层/图片变更路由返回 409 且 0 后台任务入队，全局与只读文件路由保持可用", async () => {
+		const { running, dir } = await startImagesServer();
+		running.store.createStory({ id: "s-off", title: "插件关闭门禁" });
+		const node = running.store.appendNode({
+			id: "n-off-1",
+			storyId: "s-off",
+			parentId: null,
+			role: "assistant",
+			raw: "站台雨夜。",
+		});
+		const vsStore = visualStageStore(running.store.extensionDb);
+		const wf = vsStore.saveImageWorkflow({
+			name: "默认",
+			provider: "comfy",
+			payload: workflow() as never,
+			slots: SLOTS,
+		});
+		running.store.updateStorySettings("s-off", {
+			imageConfig: {
+				mode: "manual",
+				workflowId: wf.id,
+				maxPerFloor: 2,
+				minFloorsBetween: 0,
+				trigger: "manual",
+				recentPromptHistory: 3,
+				replacementRules: [],
+			},
+		});
+		const failedImg = vsStore.insertNodeImage({
+			storyId: "s-off",
+			nodeId: node.id,
+			request: { scene: "雨夜" },
+			workflowId: wf.id,
+			seed: 1,
+		});
+		vsStore.startNodeImage(failedImg.id, { prompt: "p", negativePrompt: "n" });
+		vsStore.failNodeImage(failedImg.id, { error: "err", maxAttempts: 1 });
+
+		const doneImg = vsStore.insertNodeImage({
+			storyId: "s-off",
+			nodeId: node.id,
+			request: { scene: "灯塔" },
+			workflowId: wf.id,
+			seed: 2,
+		});
+		vsStore.startNodeImage(doneImg.id, { prompt: "p2", negativePrompt: "n2" });
+		const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+		mkdirSync(join(dir, "images", "s-off"), { recursive: true });
+		writeFileSync(join(dir, "images", "s-off", `${doneImg.id}.png`), png);
+		vsStore.finishNodeImage(doneImg.id, {
+			fileName: `s-off/${doneImg.id}.png`,
+			mediaType: "image/png",
+			width: 1,
+			height: 1,
+		});
+
+		const blockedCalls: Array<{
+			readonly path: string;
+			readonly method: string;
+			readonly body?: unknown;
+		}> = [
+			{ path: "/api/stories/s-off/visual-profiles", method: "GET" },
+			{
+				path: "/api/stories/s-off/visual-profiles",
+				method: "PUT",
+				body: {
+					profiles: [
+						{ character: "凛", base: ["黑长直"], defaultOutfit: "校服" },
+					],
+				},
+			},
+			{ path: "/api/stories/s-off/visual-profiles/generate", method: "POST" },
+			{ path: "/api/stories/s-off/outfits", method: "GET" },
+			{
+				path: "/api/stories/s-off/outfits",
+				method: "PUT",
+				body: { outfits: [] },
+			},
+			{ path: "/api/stories/s-off/image-tags", method: "GET" },
+			{
+				path: "/api/stories/s-off/image-tags",
+				method: "PUT",
+				body: { entries: [] },
+			},
+			{
+				path: "/api/stories/s-off/images/import-st",
+				method: "POST",
+				body: { kind: "preset", data: { prompts: [] } },
+			},
+			{ path: "/api/stories/s-off/image-organizer/entries", method: "GET" },
+			{ path: "/api/stories/s-off/image-organizer/rules", method: "GET" },
+			{
+				path: "/api/stories/s-off/image-organizer/rules",
+				method: "PUT",
+				body: { trigger: "manual" },
+			},
+			{
+				path: `/api/stories/s-off/nodes/${node.id}/organize-images`,
+				method: "POST",
+			},
+			{ path: `/api/nodes/${node.id}/images`, method: "GET" },
+			{
+				path: `/api/nodes/${node.id}/images`,
+				method: "POST",
+				body: { scene: "不被入队" },
+			},
+			{ path: `/api/images/${failedImg.id}/retry`, method: "POST" },
+			{
+				path: `/api/images/${doneImg.id}/redraw`,
+				method: "POST",
+				body: { mode: "new_seed" },
+			},
+			{ path: `/api/images/${doneImg.id}`, method: "DELETE" },
+		];
+
+		for (const call of blockedCalls) {
+			const res = await request(
+				running.origin,
+				call.path,
+				call.method,
+				call.body,
+			);
+			expect(res.status, `${call.method} ${call.path}`).toBe(409);
+			expect((await errorOf(res)).code).toBe("conflict");
+		}
+
+		expect(
+			running.store.listBackgroundJobs({
+				storyId: "s-off",
+				kinds: ["visual_profile", "illustrate", "image_organize"],
+			}),
+		).toEqual([]);
+		expect(vsStore.listNodeImages(node.id)).toHaveLength(2);
+
+		// 全局路由与只读文件路由保持可用
+		expect(
+			(await request(running.origin, "/api/images/providers")).status,
+		).toBe(200);
+		expect(
+			(await request(running.origin, "/api/images/workflows")).status,
+		).toBe(200);
+		expect(
+			(await request(running.origin, `/api/images/${doneImg.id}/file`)).status,
+		).toBe(200);
+
+		// 重新开启后恢复
+		await enableVisualStage(running.origin, "s-off");
+		expect(
+			(await request(running.origin, "/api/stories/s-off/visual-profiles"))
+				.status,
+		).toBe(200);
+		expect(
+			(await request(running.origin, `/api/nodes/${node.id}/images`)).status,
+		).toBe(200);
 	});
 });

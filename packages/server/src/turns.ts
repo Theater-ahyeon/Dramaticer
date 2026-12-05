@@ -6,8 +6,6 @@ import {
 	type FeatureSwitchOverrides,
 	type GenerateAssistantTurnOptions,
 	type HeadCasGuard,
-	type IllustrateTurnOptions,
-	type ImagesConfig,
 	LlmAllChannelsFailedError,
 	LlmProviderError,
 	type NodeTurnKind,
@@ -126,8 +124,6 @@ export interface TurnRouteOptions {
 	readonly heartbeatMs: number;
 	readonly scheduler?: BackgroundScheduler | null;
 	readonly now?: () => number;
-	/** 启动时读取的生图配置；不设置时按没有 provider 处理。 */
-	readonly imagesConfig?: ImagesConfig;
 }
 
 interface GenerationHooks {
@@ -393,6 +389,7 @@ function turnOptions(
 		worldGuards: runtime.storyScope.worldGuards,
 		afterTurnHooks: runtime.storyScope.afterTurnHooks,
 		pluginTools: runtime.storyScope.toolsByPhase,
+		disabledPluginTools: runtime.storyScope.disabledToolsByPhase,
 		turnCommitHooks: runtime.storyScope.turnCommitHooks,
 		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
@@ -406,35 +403,6 @@ function turnOptions(
 		maxTokens: runtime.maxTokens,
 		temperature: runtime.settings.temperature,
 		reasoning: runtime.settings.reasoning,
-		illustrate: resolveIllustrateOptions(
-			options.store,
-			storyId,
-			options.imagesConfig,
-			runtime.storyScope.isPluginEnabled("native.visual-stage"),
-		),
-	};
-}
-
-/** 工具可见性与回合内的频率检查共用故事设置里的 imageConfig 与 visual-stage 门控。 */
-function resolveIllustrateOptions(
-	store: StoryStore,
-	storyId: string,
-	imagesConfig: ImagesConfig | undefined,
-	visualStageEnabled: boolean,
-): IllustrateTurnOptions {
-	const config = store.getStorySettings(storyId).imageConfig;
-	const workflow =
-		config.workflowId.trim().length === 0
-			? null
-			: store.getImageWorkflow(config.workflowId.trim());
-	return {
-		...config,
-		mode: visualStageEnabled ? config.mode : "off",
-		providerConfigured:
-			visualStageEnabled &&
-			workflow !== null &&
-			imagesConfig !== undefined &&
-			imagesConfig.providers.has(workflow.provider),
 	};
 }
 

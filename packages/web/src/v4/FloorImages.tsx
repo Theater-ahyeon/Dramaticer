@@ -1,5 +1,4 @@
-import type { ImageWorkflowRecord } from "@dramaticer/core";
-import type { NodeImage } from "@dramaticer/protocol";
+import type { ImageWorkflowRecord, NodeImage } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";

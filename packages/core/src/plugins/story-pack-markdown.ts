@@ -209,9 +209,9 @@ export function serializeEntityMarkdown(input: {
 	readonly entity: RawSqlRow;
 	readonly aliases: readonly string[];
 	readonly profile: RawSqlRow | null;
-	readonly visualProfile: RawSqlRow | null;
+	readonly frontmatterExtras?: Readonly<Record<string, unknown>>;
 }): string {
-	const { entity, aliases, profile, visualProfile } = input;
+	const { entity, aliases, profile, frontmatterExtras } = input;
 	let secrets: unknown[] = [];
 	let habits: unknown[] = [];
 	if (profile !== null) {
@@ -266,7 +266,7 @@ export function serializeEntityMarkdown(input: {
 		createdAt: entity.created_at,
 		roleInStory: profile?.role_in_story ?? null,
 		profileUpdatedAt: profile?.updated_at ?? null,
-		visualProfile: visualProfile ?? null,
+		...(frontmatterExtras ?? {}),
 		...(sectionToken === null ? {} : { sectionToken }),
 	};
 	const body = [

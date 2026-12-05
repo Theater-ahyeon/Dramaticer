@@ -4,11 +4,6 @@ import type { ContextTemplate } from "../context/template.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
 import type { TurnHookTraceEntry } from "../domain/extensions.js";
 import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
-import {
-	ILLUSTRATE_TOOL,
-	type IllustrateTurnOptions,
-	resolveIllustrateTool,
-} from "../images/tool.js";
 import type { JsonObject } from "../json.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { TurnRunEventInput, TurnRunFinalStatus } from "../run-log.js";
@@ -166,7 +161,7 @@ function isTurnToolEnabledByPlugins(
 	return enabledPluginIds.has("native.narrative-craft");
 }
 
-/** 计算本轮暴露给模型的读取/生图工具清单与禁用声明。 */
+/** 计算本轮暴露给模型的工具清单与禁用声明。 */
 export function resolveTurnTools(input: {
 	readonly store: StoryStore;
 	readonly storyId: string;
@@ -174,10 +169,12 @@ export function resolveTurnTools(input: {
 	readonly writesLedger: boolean;
 	readonly functionCall: boolean;
 	readonly transport: LlmToolTransport;
-	readonly illustrate?: IllustrateTurnOptions | null;
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
 	readonly activePluginIds?: ReadonlySet<string> | null;
 	readonly pluginTools?: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
+	readonly disabledPluginTools?: Readonly<
 		Record<ToolPhase, readonly DeepToolDefinition[]>
 	>;
 }): ResolvedTurnToolSet {
@@ -186,9 +183,6 @@ export function resolveTurnTools(input: {
 		new Set(
 			readStoryPluginScopeState(input.store, input.storyId).resolved.enabledIds,
 		);
-	const illustrateTool = input.writesLedger
-		? resolveIllustrateTool(input.store, input.illustrate)
-		: null;
 	const featureValues = input.writesLedger
 		? readStoryFeatureState(
 				input.store,
@@ -216,13 +210,14 @@ export function resolveTurnTools(input: {
 			)
 		: [];
 	const modeKey: ToolPhase = input.resolved.mode === "deep" ? "deep" : "fast";
-	const extraPluginTools = exposeReadTools
-		? (input.pluginTools?.[modeKey] ?? []).filter(
-				(tool) => tool.permission === "read",
-			)
-		: [];
+	const candidatePluginTools = input.pluginTools?.[modeKey] ?? [];
+	const extraPluginTools = candidatePluginTools.filter(
+		(tool) =>
+			(tool.permission === "read" && exposeReadTools) ||
+			(tool.permission === "side_effect" && input.writesLedger),
+	);
 	const seenToolNames = new Set(builtinReadTools.map((tool) => tool.name));
-	const readTools = [
+	const enabledTools = [
 		...builtinReadTools,
 		...extraPluginTools.filter((tool) => {
 			if (seenToolNames.has(tool.name)) return false;
@@ -230,13 +225,23 @@ export function resolveTurnTools(input: {
 			return true;
 		}),
 	];
-	const tools =
-		readTools.length === 0 && illustrateTool === null
-			? undefined
-			: [...readTools, ...(illustrateTool === null ? [] : [illustrateTool])];
+	const tools = enabledTools.length === 0 ? undefined : enabledTools;
 	const advertiseDisabled = tools !== undefined || input.transport === "text";
+	const disabledFromPlugins = advertiseDisabled
+		? [
+				...(input.disabledPluginTools?.[modeKey] ?? []),
+				...candidatePluginTools
+					.filter(
+						(tool) => tool.permission === "side_effect" && !input.writesLedger,
+					)
+					.map((tool) => ({
+						...tool,
+						disabledReason: tool.disabledReason ?? "本回合不写入楼层，不能调用",
+					})),
+			].filter((tool) => !seenToolNames.has(tool.name))
+		: [];
 	const disabledTools = [
-		...(illustrateTool === null && advertiseDisabled ? [ILLUSTRATE_TOOL] : []),
+		...disabledFromPlugins,
 		...(advertiseDisabled && !(exposeReadTools && declaredRuleCount > 0)
 			? [
 					{

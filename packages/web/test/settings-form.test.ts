@@ -1,4 +1,5 @@
-import type { DirectorConfig, StorySettings } from "@dramaticer/core";
+import type { DirectorConfig } from "@dramaticer/core";
+import type { StorySettings } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/api";
 import {

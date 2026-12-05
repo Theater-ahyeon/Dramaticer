@@ -7,19 +7,23 @@ import type {
 	SessionZeroCalibration,
 	TurnMode,
 } from "@dramaticer/core";
+import type { ImageConfig } from "./images-types.js";
 
 /** 界面与接口层支持的写法：包含由服务层编排的规划写法 `plan`。 */
 export type WritingMode = TurnMode | "plan";
 
-export interface StorySettings extends Omit<CoreStorySettings, "turnMode"> {
+export interface StorySettings
+	extends Omit<CoreStorySettings, "turnMode" | "imageConfig"> {
 	readonly turnMode: WritingMode;
+	readonly imageConfig: ImageConfig;
 }
 
 export type WritingModeSettingsView = StorySettings;
 
 export interface StorySettingsUpdate
-	extends Omit<CoreStorySettingsUpdate, "turnMode"> {
+	extends Omit<CoreStorySettingsUpdate, "turnMode" | "imageConfig"> {
 	readonly turnMode?: WritingMode;
+	readonly imageConfig?: ImageConfig;
 }
 
 export type ContextTemplateListView = readonly ContextTemplateRecord[];

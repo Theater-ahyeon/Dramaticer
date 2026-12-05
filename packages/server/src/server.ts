@@ -14,7 +14,6 @@ import {
 	AssistantDocsIndex,
 	type AssistantSearchClient,
 	type HostExtensions,
-	type ImagesConfig,
 	type LlmChannel,
 	type LlmChannelConfig,
 	type LlmChannelsConfig,
@@ -22,25 +21,34 @@ import {
 	type ParsedWorldHandle,
 	StoryStore,
 	createLlmChannel,
-	emptyImagesConfig,
 	getCoreVersion,
 	isCasConflictError,
 	isJsonObject,
 	isReplayConflictError,
 	loadChannelsConfig,
-	loadImagesConfig,
 	readChannelWarnings,
 	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
 import type {
 	ApiErrorCode,
 	HealthView,
+	NodeImage,
 	SandboxVendorAssetUrls,
 } from "@dramaticer/protocol";
 import {
 	createStCompatHostExtensions,
 	readStVendorAssets,
 } from "@dramaticer/st-compat";
+import {
+	createVisualStageBackgroundPlugins,
+	dispatchVisualStageApiRoute,
+	emptyImagesConfig,
+	enqueueVisualProfileBackgroundJob,
+	loadImagesConfig,
+	toNodeImage,
+	visualStageStore,
+	withVisualStageHostExtensions,
+} from "@dramaticer/visual-stage";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
 	AssistantCompactionCoordinator,
@@ -194,11 +202,12 @@ interface HandlerOptions {
 	readonly channelsEnv: Record<string, string | undefined>;
 	readonly envFile: string | null;
 	readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-	readonly imagesPath: string | null;
-	readonly imagesEnv: Readonly<Record<string, string | undefined>>;
-	readonly imagesConfig: ImagesConfig;
 	readonly imagesMediaDir: string;
 	readonly mediaDir?: string;
+	readonly listNodeImagesForNodes?: (
+		nodeIds: readonly string[],
+	) => readonly NodeImage[];
+	readonly onVisualStageStoryReady?: (storyId: string) => void;
 	readonly sandboxAssets: SandboxAssetsContext;
 	readonly maintenanceState: MaintenanceState;
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
@@ -220,14 +229,25 @@ export async function startServer(
 		options.docsRoot ?? path.join(repoRoot, "docs"),
 	);
 	const assistantSearch = options.assistantSearch ?? null;
-	const extensions = withCanonHostExtensions(
-		options.extensions ?? createStCompatHostExtensions(),
-	);
 	const channels = options.channels ?? null;
 	const images = options.images ?? null;
 	// 设置页保存的密钥要立即生效，所以环境变量用一份可写的表；测试传入的表复制一份再改。
 	const channelsEnv: Record<string, string | undefined> =
 		channels?.env === undefined ? process.env : { ...channels.env };
+	const imagesEnv = images?.env ?? channelsEnv;
+	const imagesConfig =
+		images === null
+			? emptyImagesConfig()
+			: await loadImagesConfig(images.path, imagesEnv);
+	const imagesMediaDir =
+		images?.mediaDir ?? path.join(path.dirname(options.dbPath), "images");
+	const baseExtensions = withCanonHostExtensions(
+		options.extensions ?? createStCompatHostExtensions(),
+	);
+	const extensions = withVisualStageHostExtensions(baseExtensions, {
+		imagesConfig,
+		mediaDir: imagesMediaDir,
+	});
 	const loadConfig =
 		channels === null ? null : resolveChannelsLoader(channels, channelsEnv);
 	// 新装环境还没有渠道文件时照常启动，由设置页的向导创建；文件写错了仍然启动失败。
@@ -246,13 +266,6 @@ export async function startServer(
 			log(`渠道配置提醒：${warning}`);
 		}
 	}
-	const imagesEnv = images?.env ?? channelsEnv;
-	const imagesConfig =
-		images === null
-			? emptyImagesConfig()
-			: await loadImagesConfig(images.path, imagesEnv);
-	const imagesMediaDir =
-		images?.mediaDir ?? path.join(path.dirname(options.dbPath), "images");
 	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
 	const bootNonce = randomBytes(16).toString("hex");
 	const vendorUrls: SandboxVendorAssetUrls = await ensureVendorSandboxAssets(
@@ -274,7 +287,7 @@ export async function startServer(
 	);
 	// 上一个进程在执行中途退出时留下的 running 行不在 drain 的候选里，先退回待办。
 	store.requeueRunningBackgroundJobs();
-	store.requeueRunningNodeImages();
+	visualStageStore(store.extensionDb).requeueRunningNodeImages();
 	// 上一个进程在 staging 中断的重放记录标记为失败，避免挡住新的重放请求。
 	store.markInterruptedReplayRuns();
 	// 原著抽取不自动续跑：上次进程留下的 running 退回 paused，等玩家点继续。
@@ -286,13 +299,10 @@ export async function startServer(
 	store.markInterruptedTurnRuns();
 	// 助手运行不在进程里排队：上一次进程留下的 running 直接标为中断。
 	store.markInterruptedAssistantConversations();
-	const illustrateOptions =
-		images === null ? null : { config: imagesConfig, mediaDir: imagesMediaDir };
 	const scopeManager = new StoryRuntimeManager({
 		store,
 		loadConfig,
 		extensions,
-		illustrate: illustrateOptions,
 		...(channels?.createClient === undefined
 			? {}
 			: { createClient: channels.createClient }),
@@ -323,10 +333,11 @@ export async function startServer(
 					...(channels?.createBackgroundRegistry === undefined
 						? {}
 						: { createRegistry: channels.createBackgroundRegistry }),
-					illustrate:
-						images === null
-							? undefined
-							: { config: imagesConfig, mediaDir: imagesMediaDir },
+					extraPlugins: createVisualStageBackgroundPlugins({
+						imagesConfig,
+						mediaDir: imagesMediaDir,
+					}),
+					followUpJobKinds: ["illustrate"],
 					log,
 					...(options.now === undefined ? {} : { now: options.now }),
 				});
@@ -474,10 +485,32 @@ export async function startServer(
 				},
 			}),
 	};
+	const visualStageRouteExtension: ServerRouteExtension = {
+		id: "native.visual-stage",
+		handle: ({ req, res, url, method, parts }) =>
+			dispatchVisualStageApiRoute({
+				req,
+				res,
+				url,
+				method,
+				parts,
+				ctx: {
+					store,
+					maxJsonBodyBytes,
+					imagesConfig,
+					imagesPath: images?.path ?? null,
+					imagesEnv,
+					imagesMediaDir,
+					extensions,
+					scheduler,
+				},
+			}),
+	};
 	const backgroundWorkers: readonly BackgroundWorkerControl[] =
 		canonWorker === null ? [] : [canonWorker];
 	const routeExtensions: readonly ServerRouteExtension[] = [
 		canonRouteExtension,
+		visualStageRouteExtension,
 	];
 	const server = http.createServer(
 		createRequestHandler({
@@ -503,11 +536,15 @@ export async function startServer(
 			channelsEnv,
 			envFile: channels?.envFile ?? null,
 			...(channels?.fetch === undefined ? {} : { fetch: channels.fetch }),
-			imagesPath: images?.path ?? null,
-			imagesEnv,
-			imagesConfig,
 			imagesMediaDir,
 			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			listNodeImagesForNodes: (nodeIds) =>
+				visualStageStore(store.extensionDb)
+					.listNodeImagesForNodes(nodeIds)
+					.map(toNodeImage),
+			onVisualStageStoryReady: (storyId) => {
+				enqueueVisualProfileBackgroundJob(store, storyId);
+			},
 			sandboxAssets,
 			maintenanceState,
 			createChannel: channels?.createChannel ?? createLlmChannel,
@@ -668,11 +705,14 @@ async function handleRequest(
 			channelsEnv: options.channelsEnv,
 			envFile: options.envFile,
 			...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-			imagesPath: options.imagesPath,
-			imagesEnv: options.imagesEnv,
-			imagesConfig: options.imagesConfig,
 			imagesMediaDir: options.imagesMediaDir,
 			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			...(options.listNodeImagesForNodes === undefined
+				? {}
+				: { listNodeImagesForNodes: options.listNodeImagesForNodes }),
+			...(options.onVisualStageStoryReady === undefined
+				? {}
+				: { onVisualStageStoryReady: options.onVisualStageStoryReady }),
 			sandboxAssets: options.sandboxAssets,
 			maintenanceState: options.maintenanceState,
 			createChannel: options.createChannel,

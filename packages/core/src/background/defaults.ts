@@ -4,7 +4,6 @@ import { OPENING_JOB_KIND } from "../direction/opening.js";
 import type { LlmClient } from "../domain/llm.js";
 import { GAP_PASS_JOB_KIND, SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
-import { VISUAL_PROFILE_JOB_KIND } from "../images/profiles.js";
 import { MEMORY_REVISION_JOB_KIND } from "../ledger/revision.js";
 import { SETTLE_JOB_KIND } from "../ledger/settle.js";
 import { USER_WILL_JOB_KIND } from "../ledger/user-will.js";
@@ -36,7 +35,7 @@ export const ONE_TIME_JOB_KINDS: readonly string[] = [
 	OPENING_JOB_KIND,
 	OPENING_CANDIDATES_JOB_KIND,
 	IMPORT_KIND_JOB_KIND,
-	VISUAL_PROFILE_JOB_KIND,
+	"visual_profile",
 ];
 
 export interface DefaultBackgroundRegistryOptions {
@@ -44,8 +43,8 @@ export interface DefaultBackgroundRegistryOptions {
 	readonly embedder?: EmbeddingClient | null;
 	/** 规划器专用客户端；不设置时规划任务使用任务上下文里的后台客户端。 */
 	readonly plannerClient?: LlmClient | null;
-	/** 生图队列；不设置时不注册 illustrate 任务。 */
-	readonly illustrate?: BackgroundJobPluginOptions["illustrate"];
+	/** 宿主额外注入的后台任务插件（如 `@dramaticer/visual-stage`）。 */
+	readonly extraPlugins?: BackgroundJobPluginOptions["extraPlugins"];
 }
 
 /** 生产环境与自动试玩共用的任务注册表。 */

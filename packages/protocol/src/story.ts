@@ -5,12 +5,11 @@ import type {
 	CardDependencyReport,
 	NodeRewriteRange,
 	NodeTurnKind,
-	StorySettings,
 	TimelineNode,
 	TimelineRole,
 } from "@dramaticer/core";
 import type { NodeImage } from "./images.js";
-import type { WritingView } from "./settings.js";
+import type { StorySettings, WritingView } from "./settings.js";
 
 export interface HealthView {
 	readonly status: string;

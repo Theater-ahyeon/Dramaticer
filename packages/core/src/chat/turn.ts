@@ -1,7 +1,7 @@
 import { parseBlocks } from "../blocks/parser.js";
 import { DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET } from "../context/compiler.js";
 import { assertTurnHookBudgetMs } from "../domain/extensions.js";
-import { applyIllustrateCalls } from "../images/tool.js";
+import type { FloorCommitHookToolTrace } from "../domain/host-extensions.js";
 import { assertToolTransport } from "../llm/channels.js";
 import { detectTruncations } from "../llm/truncation.js";
 import { assertRerollReason } from "../preferences/reroll.js";
@@ -210,10 +210,10 @@ export async function generateAssistantTurn(
 		writesLedger,
 		functionCall,
 		transport,
-		illustrate: options.illustrate,
 		featureOverrides: options.featureOverrides,
 		activePluginIds: options.activePluginIds,
 		pluginTools: options.pluginTools,
+		disabledPluginTools: options.disabledPluginTools,
 	});
 	const { runId, onRunEvent, draft, notes, guidance } =
 		setupDeepTurnControllers({
@@ -520,24 +520,38 @@ export async function generateAssistantTurn(
 					});
 				}
 			}
+			const hookHandledToolNames = new Set<string>();
+			const hookToolTraces: FloorCommitHookToolTrace[] = [];
+			let acceptedImages = 0;
+			const rejectedImages: string[] = [];
 			for (const commitHook of options.turnCommitHooks ?? []) {
-				commitHook.onFloorCommit?.({
+				const hookOutcome = commitHook.onFloorCommit?.({
 					storyId: options.storyId,
 					userNodeId: userNode.id,
 					assistantNodeId: node.id,
 					raw: finalText,
 					ports,
+					toolCalls: turn.toolCalls,
+					writesLedger,
 				});
+				if (hookOutcome !== undefined) {
+					for (const name of hookOutcome.handledToolNames ?? []) {
+						hookHandledToolNames.add(name);
+					}
+					for (const toolTrace of hookOutcome.toolTraces ?? []) {
+						hookHandledToolNames.add(toolTrace.name);
+						hookToolTraces.push(toolTrace);
+					}
+					if (hookOutcome.images !== undefined) {
+						acceptedImages += hookOutcome.images.accepted;
+						rejectedImages.push(...hookOutcome.images.rejected);
+					}
+				}
 			}
-			const imageResult = writesLedger
-				? applyIllustrateCalls({
-						ports,
-						storyId: options.storyId,
-						nodeId: node.id,
-						calls: turn.toolCalls,
-						options: options.illustrate,
-					})
-				: { accepted: 0, rejected: [], calls: [] };
+			const imageResult = {
+				accepted: acceptedImages,
+				rejected: rejectedImages,
+			};
 			guidance?.close();
 			const runTrace = finishRunWithTrace(
 				ports.turns,
@@ -578,17 +592,14 @@ export async function generateAssistantTurn(
 					capped: turn.capped,
 					calls: [
 						...turn.calls
-							.filter((call) => call.name !== "illustrate")
+							.filter((call) => !hookHandledToolNames.has(call.name))
 							.map((call) => ({
 								name: call.name,
 								ok: call.ok,
 								error: call.error,
 								permission: call.permission,
 							})),
-						...imageResult.calls.map((call) => ({
-							...call,
-							permission: "side_effect" as const,
-						})),
+						...hookToolTraces,
 					],
 					rejected: turn.rejected.map((rejection) => ({
 						name: rejection.name,

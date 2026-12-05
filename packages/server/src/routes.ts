@@ -4,13 +4,13 @@ import {
 	type AssistantSearchClient,
 	type BackgroundJobRegistry,
 	type HostExtensions,
-	type ImagesConfig,
 	type LlmChannel,
 	type LlmChannelConfig,
 	type StoryStore,
 	readStoryFeatureView,
 } from "@dramaticer/core";
 import {
+	type NodeImage,
 	type StoryFeatureView,
 	isProposalDecisionAction,
 } from "@dramaticer/protocol";
@@ -38,32 +38,7 @@ import {
 import { handleCodexRoute } from "./routes-codex.js";
 import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
 import { handleDirectionRoute } from "./routes-direction.js";
-import {
-	handleImageDelete,
-	handleImageFile,
-	handleImageProviders,
-	handleImageRedraw,
-	handleImageRetry,
-	handleImageWorkflowDelete,
-	handleImageWorkflowDetect,
-	handleImageWorkflowImport,
-	handleImageWorkflows,
-	handleNodeImageList,
-	handleNodeImages,
-	handleNodeOrganizeImages,
-	handleNovelAiTemplateSave,
-	handleStoryCover,
-	handleStoryImageImport,
-	handleStoryImageOrganizerEntries,
-	handleStoryImageOrganizerRules,
-	handleStoryImageOrganizerRulesSave,
-	handleStoryImageTags,
-	handleStoryImageTagsSave,
-	handleStoryOutfits,
-	handleStoryOutfitsSave,
-	handleStoryPortrait,
-	handleStoryVisualProfilesSave,
-} from "./routes-media.js";
+import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
 import { handleNextStoryRoute } from "./routes-next.js";
 import {
 	handleCreateProposal,
@@ -109,8 +84,6 @@ import {
 	handleOpenings,
 	handleSettings,
 	handleStoryTemplate,
-	handleStoryVisualProfiles,
-	handleStoryVisualProfilesGenerate,
 	handleTemplate,
 	handleTemplates,
 } from "./routes-setup.js";
@@ -194,12 +167,14 @@ export interface ApiRouteOptions {
 	readonly envFile: string | null;
 	/** 获取模型列表用；测试注入假实现。 */
 	readonly fetch?: (url: string, init?: RequestInit) => Promise<Response>;
-	/** 生图配置文件的路径；没有配置时 provider 列表为空。 */
-	readonly imagesPath: string | null;
-	readonly imagesEnv: Readonly<Record<string, string | undefined>>;
-	readonly imagesConfig: ImagesConfig;
-	/** 生成文件目录；媒体接口只在这里读取。 */
+	/** 生成文件目录；故事封面/立绘与全量备份只在这里读取。 */
 	readonly imagesMediaDir: string;
+	/** 可选批量读取楼层插图状态（由视觉舞台组合根注入）。 */
+	readonly listNodeImagesForNodes?: (
+		nodeIds: readonly string[],
+	) => readonly NodeImage[];
+	/** 视觉舞台插件启用后触发人设抽取（由视觉舞台组合根注入）。 */
+	readonly onVisualStageStoryReady?: (storyId: string) => void;
 	/** 可选独立媒体目录（全量备份/恢复时一并纳入归档）。 */
 	readonly mediaDir?: string;
 	/** 外置沙箱静态资产上下文（bootNonce、vendor URLs 与磁盘目录）。 */
@@ -253,6 +228,9 @@ export async function handleApiRequest(
 					: async (payload) => {
 							await applyChannelsActionPayload(payload, options);
 						},
+			...(options.extensions.validateImageConfig === undefined
+				? {}
+				: { validateImageConfig: options.extensions.validateImageConfig }),
 			now: options.now,
 			log: options.log,
 		});
@@ -429,33 +407,18 @@ export async function handleApiRequest(
 					requireMethod(method, ["GET"]);
 					handleGreetings(res, options, storyId);
 					return;
-				case "visual-profiles":
-					if (method === "PUT") {
-						await handleStoryVisualProfilesSave(req, res, options, storyId);
-						return;
-					}
+				case "cover":
 					requireMethod(method, ["GET"]);
-					handleStoryVisualProfiles(res, options, storyId);
-					return;
-				case "outfits":
-					if (method === "PUT") {
-						await handleStoryOutfitsSave(req, res, options, storyId);
-						return;
-					}
-					requireMethod(method, ["GET"]);
-					handleStoryOutfits(res, options, storyId);
-					return;
-				case "image-tags":
-					if (method === "PUT") {
-						await handleStoryImageTagsSave(req, res, options, storyId);
-						return;
-					}
-					requireMethod(method, ["GET"]);
-					handleStoryImageTags(res, options, storyId);
+					await handleStoryCover(res, options, storyId);
 					return;
 				default:
 					break;
 			}
+		}
+		if (third === "portrait" && parts.length === 4 && parts[3] !== undefined) {
+			requireMethod(method, ["GET"]);
+			await handleStoryPortrait(res, options, storyId, parts[3]);
+			return;
 		}
 		if (third === "greetings" && parts.length === 4 && parts[3] !== undefined) {
 			requireMethod(method, ["POST"]);
@@ -511,51 +474,6 @@ export async function handleApiRequest(
 		) {
 			requireMethod(method, ["POST"]);
 			handleOpeningPick(res, options, storyId, parts[3]);
-			return;
-		}
-		if (
-			third === "visual-profiles" &&
-			parts.length === 4 &&
-			parts[3] === "generate"
-		) {
-			requireMethod(method, ["POST"]);
-			handleStoryVisualProfilesGenerate(res, options, storyId);
-			return;
-		}
-		if (third === "images" && parts.length === 4 && parts[3] === "import-st") {
-			requireMethod(method, ["POST"]);
-			await handleStoryImageImport(req, res, options, storyId);
-			return;
-		}
-		if (
-			third === "image-organizer" &&
-			parts.length === 4 &&
-			parts[3] === "entries"
-		) {
-			requireMethod(method, ["GET"]);
-			handleStoryImageOrganizerEntries(res, options, storyId);
-			return;
-		}
-		if (
-			third === "image-organizer" &&
-			parts.length === 4 &&
-			parts[3] === "rules"
-		) {
-			if (method === "PUT") {
-				await handleStoryImageOrganizerRulesSave(req, res, options, storyId);
-				return;
-			}
-			requireMethod(method, ["GET"]);
-			handleStoryImageOrganizerRules(res, options, storyId);
-			return;
-		}
-		if (
-			third === "nodes" &&
-			parts.length === 5 &&
-			parts[4] === "organize-images"
-		) {
-			requireMethod(method, ["POST"]);
-			handleNodeOrganizeImages(res, options, storyId, parts[3] as string);
 			return;
 		}
 		if (await handleDirectionRoute(req, res, method, options, storyId, parts)) {
@@ -643,64 +561,6 @@ export async function handleApiRequest(
 			return;
 		}
 	}
-	if (first === "images") {
-		if (second === "providers" && parts.length === 2) {
-			requireMethod(method, ["GET"]);
-			await handleImageProviders(res, options);
-			return;
-		}
-		if (second === "workflows") {
-			if (parts.length === 2) {
-				requireMethod(method, ["GET"]);
-				handleImageWorkflows(res, options);
-				return;
-			}
-			if (parts.length === 3 && third === "detect") {
-				requireMethod(method, ["POST"]);
-				await handleImageWorkflowDetect(req, res, options);
-				return;
-			}
-			if (parts.length === 3 && third === "novelai") {
-				requireMethod(method, ["POST"]);
-				await handleNovelAiTemplateSave(req, res, options);
-				return;
-			}
-			if (parts.length === 3 && third === "import") {
-				requireMethod(method, ["POST"]);
-				await handleImageWorkflowImport(req, res, options);
-				return;
-			}
-			if (parts.length === 3) {
-				requireMethod(method, ["DELETE"]);
-				handleImageWorkflowDelete(res, options, third);
-				return;
-			}
-		}
-		if (parts.length === 3 && third === "retry") {
-			requireMethod(method, ["POST"]);
-			handleImageRetry(res, options, second);
-			return;
-		}
-		if (parts.length === 3 && third === "redraw") {
-			requireMethod(method, ["POST"]);
-			await handleImageRedraw(req, res, options, second);
-			return;
-		}
-		if (
-			parts.length === 2 &&
-			second !== "providers" &&
-			second !== "workflows"
-		) {
-			requireMethod(method, ["DELETE"]);
-			await handleImageDelete(res, options, second);
-			return;
-		}
-		if (parts.length === 3 && third === "file") {
-			requireMethod(method, ["GET"]);
-			await handleImageFile(res, options, second);
-			return;
-		}
-	}
 	if (first === "proposals" && second !== undefined && parts.length === 3) {
 		const action = third;
 		if (isProposalDecisionAction(action)) {
@@ -785,14 +645,6 @@ export async function handleApiRequest(
 			case "actions":
 				requireMethod(method, ["GET"]);
 				handleNodeActions(res, options, nodeId);
-				return;
-			case "images":
-				requireMethod(method, ["GET", "POST"]);
-				if (method === "GET") {
-					handleNodeImageList(res, options, nodeId);
-					return;
-				}
-				await handleNodeImages(req, res, options, nodeId);
 				return;
 			default:
 				break;

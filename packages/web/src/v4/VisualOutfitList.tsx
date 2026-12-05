@@ -1,4 +1,4 @@
-import type { CharacterOutfit } from "@dramaticer/core";
+import type { CharacterOutfit } from "@dramaticer/protocol";
 import { useState } from "react";
 import { api } from "../api";
 import { Sw } from "./ui";

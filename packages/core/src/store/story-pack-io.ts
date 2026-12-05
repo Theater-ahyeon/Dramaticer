@@ -155,12 +155,9 @@ export function writeStoryPackDbSnapshot(
 		snapshot.story.archivedAt,
 	);
 
-	// 2. 可选全局模板与生图模板。
+	// 2. 可选全局模板。
 	if (snapshot.contextTemplate !== null) {
 		insertRow(db, "context_templates", snapshot.contextTemplate, true);
-	}
-	for (const wf of snapshot.imageWorkflows) {
-		insertRow(db, "image_workflows", wf, true);
 	}
 
 	// 3. 故事设置与 KV。
@@ -345,23 +342,6 @@ export function writeStoryPackDbSnapshot(
 			...muted,
 			story_id: newStoryId,
 			node_id: remapVal(options.nodeIdMap, muted.node_id),
-		});
-	}
-	for (const vp of snapshot.characterVisualProfiles) {
-		insertRow(db, "character_visual_profiles", { ...vp, story_id: newStoryId });
-	}
-	for (const outfit of snapshot.characterOutfits) {
-		insertRow(db, "character_outfits", {
-			...outfit,
-			id: randomUUID(),
-			story_id: newStoryId,
-		});
-	}
-	for (const tag of snapshot.tagLibraryEntries) {
-		insertRow(db, "tag_library_entries", {
-			...tag,
-			id: randomUUID(),
-			story_id: newStoryId,
 		});
 	}
 	for (const media of snapshot.storyMedia) {
@@ -583,16 +563,6 @@ export function writeStoryPackDbSnapshot(
 			story_id: newStoryId,
 			entity_id: entityId,
 			node_id: remapVal(options.nodeIdMap, nb.node_id),
-		});
-	}
-	for (const img of snapshot.nodeImages) {
-		const nodeId = remapVal(options.nodeIdMap, img.node_id);
-		if (nodeId === null) continue;
-		insertRow(db, "node_images", {
-			...img,
-			id: randomUUID(),
-			story_id: newStoryId,
-			node_id: nodeId,
 		});
 	}
 

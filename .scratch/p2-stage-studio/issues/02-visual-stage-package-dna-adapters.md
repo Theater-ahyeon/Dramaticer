@@ -18,14 +18,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `packages/visual-stage` 独立工作区包建立并完整迁移 `core/src/images/*`、`domain/image-*.ts`、`store/repos/images*.ts`、`entities.ts` 视觉档案方法与 `routes-media.ts` 舞台生图路由；`story_media` 封面/头像保留在 `packages/server`
-- [ ] `packages/core/src/` 零 `images` 残留引用（删除 `./image-vocabulary` 导出）；`packages/st-compat/src/image-import` 迁移至单向依赖 `@dramaticer/visual-stage`（`I15`）
-- [ ] `@dramaticer/protocol` 导出完整视觉词汇与 `lockedFields` DTO；`web/src/v4/{FloorImages,FloorProse,VisualProfileList}.tsx` 彻底消除 `@dramaticer/core` 导入（`G9 = 0`）
-- [ ] 实现视觉 DNA `lockedFields` 锁字段（换装/战损/抽取时锁字段 0 漂移）与未锁字段直读实时 `entity_profiles` + 台账 `state_snapshots` 融合编译，且 Web 档案界面可逐字段切换锁定
-- [ ] NovelAI 与 ComfyUI 适配器单测（含 `novelai.live.test.ts` 门控结构检查，单元测试零联网 `I10`）及 `native.visual-stage` 开关/`retain` 测试全部通过
-- [ ] 更新 `OWNERSHIP` 与 `--write-baseline`，`pnpm check`（`G1=0`/`G2=0`/`G9=0`/`G10=0`）、`budget.mjs` 与 `v5-image-*.spec.ts` / `v5-novelai-template.spec.ts` Playwright E2E 全部通过
+- [x] `packages/visual-stage` 独立工作区包建立并完整迁移 `core/src/images/*`、`domain/image-*.ts`、`store/repos/images*.ts`、`entities.ts` 视觉档案方法与 `routes-media.ts` 舞台生图路由；`story_media` 封面/头像保留在 `packages/server`
+- [x] `packages/core/src/` 零 `images` 残留引用（删除 `./image-vocabulary` 导出）；`packages/st-compat/src/image-import` 迁移至单向依赖 `@dramaticer/visual-stage`（`I15`）
+- [x] `@dramaticer/protocol` 导出完整视觉词汇与 `lockedFields` DTO；`web/src/v4/{FloorImages,FloorProse,VisualProfileList}.tsx` 彻底消除 `@dramaticer/core` 导入（`G9 = 0`）
+- [x] 实现视觉 DNA `lockedFields` 锁字段（换装/战损/抽取时锁字段 0 漂移）与未锁字段直读实时 `entity_profiles` + 台账 `state_snapshots` 融合编译，且 Web 档案界面可逐字段切换锁定
+- [x] NovelAI 与 ComfyUI 适配器单测（含 `novelai.live.test.ts` 门控结构检查，单元测试零联网 `I10`）及 `native.visual-stage` 开关/`retain` 测试全部通过
+- [x] 更新 `OWNERSHIP` 与 `--write-baseline`，`pnpm check`（`G1=0`/`G2=0`/`G9=0`/`G10=0`）、`budget.mjs` 与 `v5-image-*.spec.ts` / `v5-novelai-template.spec.ts` Playwright E2E 全部通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -36,3 +36,5 @@
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §0.1、§1.1、§1.3、§3(`G1`/`G2`/`G3`/`G9`/`G10`)、§4(`P2` ①)
 
 ## Comments
+- 实现与全量门禁验证已完成（保留工作区未提交变更以待 Verification Wave 审计）：`pnpm run build`、`pnpm check`（350 test files / 2880 tests passed, 7 live skipped; 1297 files biome clean; invariants ok）、`budget.mjs`（首屏 JS 154.1/200 KB、CSS 18.8/40 KB）与 4 份 Playwright E2E（10/10 passed）全部通过。
+完成：2026-12-05 抽离独立工作区包 `@dramaticer/visual-stage`（`story_media` 封面/头像保留在 `packages/server`），清理 `packages/core` `images` 残留与 `web/src/v4/` `@dramaticer/core` 直引（`G9 = 0`），`packages/st-compat/src/image-import` 迁至单向依赖 `@dramaticer/visual-stage`（`I15`），落地视觉 DNA `lockedFields` 逐字段锁定与实时 `entity_profiles` + `state_snapshots` 融合编译及 NovelAI/ComfyUI 适配器验证；Wave 2 修复 `lockedFields` 多语词条分类与标签拆分零漂移、`native.visual-stage` 按故事路由/入队门控（停用返回 `409`）、`.dramaticer.zip` 跨库同名工作流 ID 重映射及前端锁切换草稿同步后，`pnpm build`、`budget.mjs`（首屏 JS 154.4/200 KB、CSS 18.8/40 KB）、`pnpm check`（350 文件 / 2883 用例通过，7 live 跳过；1297 文件 Biome Clean；`invariants` `G1=0`/`G2=0`/`G9=0`/`G10=0`）与 4 份 Playwright E2E（10/10）全绿。

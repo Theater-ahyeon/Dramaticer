@@ -6,6 +6,7 @@ import {
 	readWritingEntries,
 	writeWritingEntries,
 } from "@dramaticer/core";
+import { visualStageStore } from "@dramaticer/visual-stage";
 import { describe, expect, it } from "vitest";
 import {
 	importImageCharacterLibrary,
@@ -75,13 +76,17 @@ describe("智绘姬角色 / 服装库导入", () => {
 		const store = storeWithStory();
 		const result = importImageCharacterLibrary(store, "s1", characters);
 		expect(result).toEqual({ profiles: 2, outfits: 4 });
-		const profiles = store.listCharacterVisualProfiles("s1");
+		const profiles = visualStageStore(
+			store.extensionDb,
+		).listCharacterVisualProfiles("s1");
 		expect(profiles.map((record) => record.profile.character)).toEqual([
 			"凛",
 			"阿岚",
 		]);
 		expect(profiles[0]?.profile.locked).toBe(true);
-		const outfits = store.listCharacterOutfits("s1");
+		const outfits = visualStageStore(store.extensionDb).listCharacterOutfits(
+			"s1",
+		);
 		expect(outfits).toHaveLength(4);
 		expect(
 			outfits.find((outfit) => outfit.name === "深蓝校服")?.upperVisible,
@@ -128,7 +133,9 @@ describe("智绘姬生图提示词预设导入", () => {
 		const result = importImagePromptPreset(store, "s1", preset);
 
 		expect(result).toEqual({ tagEntries: 2, writingEntries: 3 });
-		const tags = store.listTagLibraryEntries("s1");
+		const tags = visualStageStore(store.extensionDb).listTagLibraryEntries(
+			"s1",
+		);
 		expect(tags.map((entry) => entry.name)).toEqual(["动作·拔剑", "表情·微笑"]);
 		expect(tags.every((entry) => entry.scope === "story")).toBe(true);
 		const entries = readWritingEntries(store, "s1");

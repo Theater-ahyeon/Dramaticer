@@ -17,7 +17,6 @@ import {
 	type TimelineNode,
 	createDefaultBackgroundJobRegistry,
 	enqueueOpeningBackgroundJobs,
-	enqueueVisualProfileBackgroundJob,
 	exportSerialBook,
 	fulfillLedgerClue,
 	isJsonObject,
@@ -54,6 +53,7 @@ import type {
 import { HttpError, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
+import { withWritingMode } from "./routes-turns.js";
 
 /** 大图角色卡（40–90 MB PNG 经 base64 编码后约 55–120 MB）单独放宽请求体上限。 */
 export const CARD_IMPORT_MAX_BODY_BYTES = 128 * 1024 * 1024;
@@ -71,7 +71,6 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
-import { toNodeImage } from "./routes-media.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
 	cleanupPreparedCardMediaFile,
@@ -142,7 +141,7 @@ export async function handleStories(
 		enqueueOpeningBackgroundJobs(options.store, story.id);
 	}
 	if (pluginSwitches["native.visual-stage"] === true) {
-		enqueueVisualProfileBackgroundJob(options.store, story.id);
+		options.onVisualStageStoryReady?.(story.id);
 	}
 	options.scheduler?.schedule(story.id);
 	sendJson(res, 201, toStoryView(story, options.store));
@@ -280,7 +279,7 @@ export async function applyImportInTransaction(
 		enqueueOpeningBackgroundJobs(options.store, storyId);
 	}
 	if (pluginSwitches["native.visual-stage"] === true) {
-		enqueueVisualProfileBackgroundJob(options.store, storyId);
+		options.onVisualStageStoryReady?.(storyId);
 	}
 	options.scheduler?.schedule(storyId);
 	return imported;
@@ -378,13 +377,17 @@ export async function handleCreateFromCard(
 		enqueueOpeningBackgroundJobs(options.store, storyId);
 	}
 	if (pluginSwitches["native.visual-stage"] === true) {
-		enqueueVisualProfileBackgroundJob(options.store, storyId);
+		options.onVisualStageStoryReady?.(storyId);
 	}
 	options.scheduler?.schedule(storyId);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
-		settings: options.store.getStorySettings(storyId),
+		settings: withWritingMode(
+			options.store,
+			options.store.getStorySettings(storyId),
+			options.extensions.validateImageConfig,
+		),
 		imported: toImportedCounts(imported),
 	};
 	sendJson(res, 201, result);
@@ -423,7 +426,11 @@ export async function handleImport(
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
-		settings: options.store.getStorySettings(storyId),
+		settings: withWritingMode(
+			options.store,
+			options.store.getStorySettings(storyId),
+			options.extensions.validateImageConfig,
+		),
 		imported: toImportedCounts(imported),
 	};
 	sendJson(res, 200, result);
@@ -619,7 +626,11 @@ export function handlePath(
 		storyId,
 		headNodeId: headState.headNodeId,
 		headRevision: headState.headRevision,
-		nodes: toPathNodes(options.store, anchor.slice(pageStart, pageEnd)),
+		nodes: toPathNodes(
+			options.store,
+			anchor.slice(pageStart, pageEnd),
+			options.listNodeImagesForNodes,
+		),
 		hasMore: pageStart > 0,
 	};
 	sendJson(res, 200, view);
@@ -644,7 +655,12 @@ export async function handleHead(
 	sendJson(
 		res,
 		200,
-		buildPath(options.store, storyId, options.store.getPathToNode(node.id)),
+		buildPath(
+			options.store,
+			storyId,
+			options.store.getPathToNode(node.id),
+			options.listNodeImagesForNodes,
+		),
 	);
 }
 
@@ -793,13 +809,14 @@ export function buildPath(
 	store: StoryStore,
 	storyId: string,
 	nodes: readonly TimelineNode[],
+	listNodeImagesForNodes?: (nodeIds: readonly string[]) => readonly NodeImage[],
 ): StoryPath {
 	const headState = store.getHeadState(storyId);
 	return {
 		storyId,
 		headNodeId: headState.headNodeId,
 		headRevision: headState.headRevision,
-		nodes: toPathNodes(store, nodes),
+		nodes: toPathNodes(store, nodes, listNodeImagesForNodes),
 		hasMore: false,
 	};
 }
@@ -808,17 +825,17 @@ export function buildPath(
 export function toPathNodes(
 	store: StoryStore,
 	nodes: readonly TimelineNode[],
+	listNodeImagesForNodes?: (nodeIds: readonly string[]) => readonly NodeImage[],
 ): StoryPath["nodes"] {
 	const first = nodes[0];
 	if (first === undefined) return [];
 	const grouped = new Map<string, NodeImage[]>();
-	for (const record of store.listNodeImagesForNodes(
-		nodes.map((node) => node.id),
-	)) {
-		const list = grouped.get(record.nodeId);
-		const view = toNodeImage(record);
-		if (list === undefined) grouped.set(record.nodeId, [view]);
-		else list.push(view);
+	if (listNodeImagesForNodes !== undefined) {
+		for (const view of listNodeImagesForNodes(nodes.map((node) => node.id))) {
+			const list = grouped.get(view.nodeId);
+			if (list === undefined) grouped.set(view.nodeId, [view]);
+			else list.push(view);
+		}
 	}
 	const siblings = store.countSiblingsForNodes(
 		first.storyId,

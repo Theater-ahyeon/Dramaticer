@@ -27,7 +27,6 @@ import {
 	isAssistantActionKind,
 	isAssistantActionStatus,
 } from "../domain/assistant-actions.js";
-import type { ImageConfig } from "../images/types.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import type { NewLoreEntryInput } from "../memory/lore.js";
 import type { StorySettingsUpdate } from "../store/settings.js";
@@ -62,6 +61,8 @@ export interface AssistantActionApproveOptions {
 	readonly decidedAt?: string;
 	/** 渠道配置在仓库文件里，由 server 注入写入函数。 */
 	readonly applyChannels?: (payload: JsonObject) => void | Promise<void>;
+	/** 可选生图配置校验器（由 @dramaticer/visual-stage 注入）。 */
+	readonly validateImageConfig?: (value: unknown, label?: string) => JsonObject;
 }
 
 /**
@@ -136,8 +137,15 @@ export async function approveAssistantAction(
 			if (action.storyId === null) {
 				throw new AssistantActionPayloadError("生图配置动作必须关联故事");
 			}
+			const nextImageConfig =
+				options.validateImageConfig === undefined
+					? (action.payload.imageConfig as JsonObject)
+					: options.validateImageConfig(
+							action.payload.imageConfig,
+							"payload.imageConfig",
+						);
 			store.updateStorySettings(action.storyId, {
-				imageConfig: action.payload.imageConfig as unknown as ImageConfig,
+				imageConfig: nextImageConfig,
 			});
 			break;
 		}

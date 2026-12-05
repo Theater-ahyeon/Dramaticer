@@ -1,15 +1,16 @@
-import type {
-	CharacterVisualProfile,
-	VisualDressState,
-	VisualSlotPart,
-	VisualSlotView,
-} from "@dramaticer/core";
 import {
+	type CharacterVisualProfile,
+	type StoryVisualProfilesView,
 	VISUAL_DRESS_STATES,
+	VISUAL_LOCKED_FIELDS,
+	VISUAL_LOCKED_FIELD_LABELS,
 	VISUAL_SLOT_PARTS,
 	VISUAL_SLOT_VIEWS,
-} from "@dramaticer/core/image-vocabulary";
-import type { StoryVisualProfilesView } from "@dramaticer/protocol";
+	type VisualDressState,
+	type VisualLockedField,
+	type VisualSlotPart,
+	type VisualSlotView,
+} from "@dramaticer/protocol";
 import { useState } from "react";
 import { api } from "../api";
 import { Sw } from "./ui";
@@ -96,6 +97,43 @@ export function VisualProfileList({
 		});
 	};
 
+	const toggleLockedField = (
+		record: StoryVisualProfilesView["profiles"][number],
+		field: VisualLockedField,
+		checked: boolean,
+	): void => {
+		const current = new Set<VisualLockedField>(
+			record.profile.lockedFields ?? [],
+		);
+		if (checked) {
+			current.add(field);
+		} else {
+			current.delete(field);
+		}
+		const nextFields = VISUAL_LOCKED_FIELDS.filter((item) => current.has(item));
+		void run(
+			() =>
+				api.saveVisualProfiles(
+					storyId,
+					profiles.map((item) =>
+						item.character === record.character
+							? { ...item.profile, lockedFields: nextFields }
+							: item.profile,
+					),
+				),
+			checked
+				? `已锁定 ${record.character} 的${VISUAL_LOCKED_FIELD_LABELS[field]}`
+				: `已解锁 ${record.character} 的${VISUAL_LOCKED_FIELD_LABELS[field]}`,
+		).then((ok) => {
+			if (!ok) return;
+			setProfileDraft((draft) =>
+				draft !== null && draft.character === record.character
+					? { ...draft, lockedFields: nextFields }
+					: draft,
+			);
+		});
+	};
+
 	return (
 		<section className="director-section" aria-label="分格视觉档案">
 			<header className="director-section-head">
@@ -149,7 +187,14 @@ export function VisualProfileList({
 											locked
 												? `已锁定 ${record.character}`
 												: `已解锁 ${record.character}`,
-										);
+										).then((ok) => {
+											if (!ok) return;
+											setProfileDraft((draft) =>
+												draft !== null && draft.character === record.character
+													? { ...draft, locked }
+													: draft,
+											);
+										});
 									}}
 								/>
 							</div>
@@ -157,6 +202,27 @@ export function VisualProfileList({
 								基础：{record.profile.base.join("、")} · 默认服装：
 								{record.profile.defaultOutfit}
 							</p>
+							<fieldset
+								className="visual-locked-fields"
+								aria-label={`${record.character} 维度锁定`}
+							>
+								{VISUAL_LOCKED_FIELDS.map((field) => {
+									const active =
+										record.profile.locked ||
+										(record.profile.lockedFields ?? []).includes(field);
+									return (
+										<Sw
+											key={field}
+											checked={active}
+											disabled={busy || record.profile.locked}
+											label={`${record.character} 锁定${VISUAL_LOCKED_FIELD_LABELS[field]}`}
+											onChange={(checked) =>
+												toggleLockedField(record, field, checked)
+											}
+										/>
+									);
+								})}
+							</fieldset>
 							<button
 								type="button"
 								className="btn sm"

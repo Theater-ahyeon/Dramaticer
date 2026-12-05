@@ -114,6 +114,9 @@ async function runDeep(input: {
 		readonly phase: string;
 		readonly detail: string;
 	}) => void;
+	readonly disabledPluginTools?: Readonly<
+		Partial<Record<"fast" | "deep", readonly DeepToolDefinition[]>>
+	>;
 }) {
 	return runChatTurn({
 		store: input.store,
@@ -129,6 +132,7 @@ async function runDeep(input: {
 		toolTransport: input.transport ?? "native",
 		turnMode: "deep",
 		onToolProgress: input.onToolProgress,
+		disabledPluginTools: input.disabledPluginTools,
 	});
 }
 
@@ -418,12 +422,28 @@ describe("深回合内的台账写入", () => {
 			{ text: "我收回手。" },
 		]);
 
-		const turn = await runDeep({ store, client, userText: "我想画一张。" });
+		const turn = await runDeep({
+			store,
+			client,
+			userText: "我想画一张。",
+			disabledPluginTools: {
+				deep: [
+					{
+						name: "illustrate",
+						description: "配图",
+						parameters: { type: "object", properties: {} },
+						permission: "side_effect",
+						progressLabel: "构思插图……",
+						disabledReason: "故事没有配置生图",
+					},
+				],
+			},
+		});
 
 		expect(turn.trace.tools.calls).toContainEqual({
 			name: "illustrate",
 			ok: false,
-			error: "故事没有配置生图",
+			error: "工具未启用：illustrate（故事没有配置生图）",
 			permission: "side_effect",
 		});
 		expect(turn.trace.tools.rejected).toEqual([

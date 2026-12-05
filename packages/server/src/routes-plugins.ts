@@ -4,7 +4,6 @@ import {
 	CORDIS_PLUGIN_CATALOG,
 	STORY_PLUGIN_PROFILES,
 	type StoryPluginProfileId,
-	enqueueVisualProfileBackgroundJob,
 	getLoreMigrationStatus,
 	migrateLoreEntriesToNative,
 	readGlobalPluginSettings,
@@ -167,7 +166,7 @@ export async function handlePluginsRoute(
 		await options.scopeManager?.disposeStory(storyId);
 		await options.runtime?.disposeStory(storyId);
 		if (result.state.resolved.switches["native.visual-stage"] === true) {
-			enqueueVisualProfileBackgroundJob(options.store, storyId);
+			options.onVisualStageStoryReady?.(storyId);
 			options.scheduler?.schedule(storyId);
 		}
 		sendJson(res, 200, buildStoryPluginsView(options, storyId));

@@ -16,7 +16,6 @@ import {
 	createPluginKernel,
 	createStaticKernel,
 	createToolRegistryFromPlugins,
-	emptyImagesConfig,
 	resolveStoryBackgroundKinds,
 } from "../src/index.js";
 
@@ -152,8 +151,6 @@ describe("内置后台任务插件", () => {
 			"notebook_init",
 			"opening",
 			"opening_candidates",
-			"visual_profile",
-			"image_organize",
 			"director_plan",
 			"plan_prepare",
 			"plan_review",
@@ -179,8 +176,6 @@ describe("内置后台任务插件", () => {
 			["rolling_archive", "story", "gap"],
 			["opening", "story", "gap"],
 			["opening_candidates", "story", "gap"],
-			["visual_profile", "story", "gap"],
-			["image_organize", "story", "gap"],
 			["director_plan", "story", "deferred"],
 			["plan_prepare", "story", "gap"],
 			["plan_review", "story", "gap"],
@@ -201,7 +196,6 @@ describe("内置后台任务插件", () => {
 		expect(registry.get("blueprint_suggestion")?.needsRun).toBeTypeOf(
 			"function",
 		);
-		expect(registry.get("image_organize")?.needsRun).toBeTypeOf("function");
 		expect(registry.get("settle")?.needsRun).toBeUndefined();
 	});
 
@@ -253,15 +247,21 @@ describe("内置后台任务插件", () => {
 		const plugins = createBackgroundJobPlugins({ embedder });
 		expect(plugins.at(-1)?.kind).toBe("embeddings");
 
-		const withImages = createDefaultBackgroundJobRegistry({
-			illustrate: { config: emptyImagesConfig(), mediaDir: "images" },
+		const extra = backgroundJobPlugin("background.extra-test", "extra_test", {
+			handler: () => {},
+			enqueue: "story",
+			tier: "gap",
+			needsRun: () => false,
 		});
-		expect(withImages.get("illustrate")).toMatchObject({
+		const withExtra = createDefaultBackgroundJobRegistry({
+			extraPlugins: [extra],
+		});
+		expect(withExtra.get("extra_test")).toMatchObject({
 			enqueue: "story",
 			tier: "gap",
 		});
-		expect(withImages.get("illustrate")?.needsRun).toBeTypeOf("function");
-		expect(withImages.has("embeddings")).toBe(false);
+		expect(withExtra.get("extra_test")?.needsRun).toBeTypeOf("function");
+		expect(withExtra.has("embeddings")).toBe(false);
 	});
 
 	it("任务插件没有激活时建立注册表直接抛错", () => {

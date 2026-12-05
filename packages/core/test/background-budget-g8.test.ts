@@ -3,6 +3,8 @@ import {
 	EXEMPT_ILLUSTRATION_JOB_KINDS,
 	resolveBackgroundBudgetCategory,
 } from "../src/background/budget.js";
+
+const IMAGE_ORGANIZER_JOB_KIND = "image_organize";
 import {
 	BACKGROUND_BUDGET_PER_FLOOR,
 	BLUEPRINT_SUGGESTION_JOB_KIND,
@@ -11,7 +13,6 @@ import {
 	CANDIDATE_ACTIONS_JOB_KIND,
 	CHAPTER_PLAN_JOB_KIND,
 	DIRECTOR_PLAN_JOB_KIND,
-	IMAGE_ORGANIZER_JOB_KIND,
 	type LlmChannel,
 	type LlmClient,
 	type LlmModelInfo,

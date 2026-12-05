@@ -476,7 +476,9 @@ export class StoriesRepo extends StoreRepo {
 				next.sceneLogEnabled ? 1 : 0,
 				next.gapPassEnabled ? 1 : 0,
 				next.gapPlanSeconds,
-				serializeJsonValue(next.imageConfig, "故事设置的 imageConfig"),
+				next.imageConfig === null
+					? null
+					: serializeJsonValue(next.imageConfig, "故事设置的 imageConfig"),
 				serializeJsonValue(
 					parseStoryPluginOverrides(next.pluginOverrides),
 					"故事设置的 pluginOverrides",

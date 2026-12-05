@@ -73,6 +73,7 @@ export async function handleNodeText(
 			options.store,
 			created.storyId,
 			options.store.getPathToNode(created.id),
+			options.listNodeImagesForNodes,
 		),
 	};
 	sendJson(res, 201, view);

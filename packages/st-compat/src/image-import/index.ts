@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
 	type StoryStore,
-	type TagLibraryEntryInput,
 	type WritingEntry,
 	readWritingEntries,
 	writeWritingEntries,
 } from "@dramaticer/core";
+import {
+	type TagLibraryEntryInput,
+	visualStageStore,
+} from "@dramaticer/visual-stage";
 import {
 	type ParsedImageCharacterLibrary,
 	parseImageCharacterLibrary,
@@ -35,13 +38,14 @@ export function importImageCharacterLibrary(
 	if (parsed.profiles.length === 0) {
 		throw new Error("角色库文件里没有可导入的角色");
 	}
-	store.saveCharacterVisualProfiles({
+	const vsStore = visualStageStore(store.extensionDb);
+	vsStore.saveCharacterVisualProfiles({
 		storyId,
 		profiles: parsed.profiles,
 		source: "import",
 	});
 	for (const outfit of parsed.outfits) {
-		store.upsertCharacterOutfit({ ...outfit, storyId });
+		vsStore.upsertCharacterOutfit({ ...outfit, storyId }, { source: "import" });
 	}
 	return { profiles: parsed.profiles.length, outfits: parsed.outfits.length };
 }
@@ -58,7 +62,8 @@ export function importImagePromptPreset(
 	const parsed = parseImagePromptPreset(input);
 	const now = new Date().toISOString();
 	if (parsed.tags.length > 0) {
-		const existingTags = store
+		const vsStore = visualStageStore(store.extensionDb);
+		const existingTags = vsStore
 			.listTagLibraryEntries(storyId)
 			.filter((entry) => entry.scope === "story")
 			.map((entry): TagLibraryEntryInput => ({ ...entry }));
@@ -70,7 +75,7 @@ export function importImagePromptPreset(
 			createdAt: now,
 			updatedAt: now,
 		}));
-		store.replaceTagLibraryEntries({
+		vsStore.replaceTagLibraryEntries({
 			storyId,
 			entries: [...existingTags, ...additions],
 		});

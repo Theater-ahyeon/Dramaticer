@@ -1,6 +1,5 @@
 import { type JsonObject, assertJsonValue, isJsonObject } from "../json.js";
 import { parseDirectorPlan } from "./director-plan.js";
-import { assertImageConfig } from "./image-config.js";
 import {
 	STORY_SETTINGS_UPDATE_KEYS,
 	type StorySettingsUpdate,
@@ -305,8 +304,13 @@ function assertCardPayload(payload: JsonObject): void {
 
 function assertImageConfigPayload(payload: JsonObject): void {
 	assertKnownKeys(payload, ["imageConfig"], "payload");
+	if (!isJsonObject(payload.imageConfig)) {
+		throw new AssistantActionPayloadError(
+			"payload.imageConfig 必须是 JSON 对象",
+		);
+	}
 	try {
-		assertImageConfig(payload.imageConfig, "payload.imageConfig");
+		assertJsonValue(payload.imageConfig, "payload.imageConfig");
 	} catch (error) {
 		throw new AssistantActionPayloadError(
 			error instanceof Error ? error.message : String(error),

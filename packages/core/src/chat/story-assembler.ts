@@ -45,12 +45,6 @@ import type {
 	ToolPhase,
 } from "../domain/tools.js";
 import type { WorldModelKind } from "../domain/world-model.js";
-import { IMAGE_ORGANIZER_JOB_KIND } from "../images/organizer.js";
-import { VISUAL_PROFILE_JOB_KIND } from "../images/profiles.js";
-import {
-	ILLUSTRATE_JOB_KIND,
-	type IllustrateHandlerOptions,
-} from "../images/queue.js";
 import { MEMORY_REVISION_JOB_KIND } from "../ledger/revision.js";
 import { SETTLE_JOB_KIND } from "../ledger/settle.js";
 import { USER_WILL_JOB_KIND } from "../ledger/user-will.js";
@@ -121,7 +115,6 @@ export interface StoryPluginAssemblerOptions {
 	readonly historyBlockPolicy?: HistoryBlockPolicy;
 	readonly worldModel?: WorldModelKind;
 	readonly plannerClient?: LlmClient | null;
-	readonly illustrate?: IllustrateHandlerOptions | null;
 	readonly extensions?: HostExtensions<StoryStore>;
 	readonly globalDefaults?: Readonly<Record<string, boolean>>;
 }
@@ -141,6 +134,9 @@ export interface StoryAssembledScope {
 	readonly providers: ContextSlotProviders;
 	readonly backgroundRegistry: BackgroundJobRegistry;
 	readonly toolsByPhase: Readonly<
+		Record<ToolPhase, readonly DeepToolDefinition[]>
+	>;
+	readonly disabledToolsByPhase: Readonly<
 		Record<ToolPhase, readonly DeepToolDefinition[]>
 	>;
 	readonly directionContributors: readonly StoryDirectionContributor<StoryStore>[];
@@ -221,12 +217,6 @@ const LIVING_WORLD_JOBS: ReadonlySet<string> = new Set([
 	"candidate_actions",
 ]);
 
-const VISUAL_STAGE_JOBS: ReadonlySet<string> = new Set([
-	VISUAL_PROFILE_JOB_KIND,
-	IMAGE_ORGANIZER_JOB_KIND,
-	ILLUSTRATE_JOB_KIND,
-]);
-
 function isSlotPluginActive(
 	slotPluginName: string,
 	enabled: ReadonlySet<string>,
@@ -292,9 +282,6 @@ function isBackgroundJobActive(
 	}
 	if (jobKind === PLAN_PREPARE_JOB_KIND || jobKind === PLAN_REVIEW_JOB_KIND) {
 		return enabled.has("native.plan-mode");
-	}
-	if (VISUAL_STAGE_JOBS.has(jobKind)) {
-		return enabled.has("native.visual-stage");
 	}
 	return true;
 }
@@ -594,6 +581,8 @@ export class StoryPluginAssembler {
 				readonly kind: string;
 				readonly entry: StoryBackgroundJobRegistration<StoryStore>;
 			}[] = [];
+			const disabledToolsFast: DeepToolDefinition[] = [];
+			const disabledToolsDeep: DeepToolDefinition[] = [];
 			for (const factory of extensions.storyPlugins ?? []) {
 				if (!activePluginIds.has(factory.pluginId)) continue;
 				const pluginOptions =
@@ -628,6 +617,11 @@ export class StoryPluginAssembler {
 							executor,
 							phases: phases ?? ["fast", "deep"],
 						});
+					},
+					registerDisabledTool(spec, phases) {
+						const targetPhases = phases ?? ["fast", "deep"];
+						if (targetPhases.includes("fast")) disabledToolsFast.push(spec);
+						if (targetPhases.includes("deep")) disabledToolsDeep.push(spec);
 					},
 					registerBackgroundJob(kind, entry) {
 						registeredPluginJobs.push({
@@ -705,7 +699,6 @@ export class StoryPluginAssembler {
 				createBackgroundJobPlugins({
 					embedder: options.embedder ?? null,
 					plannerClient: options.plannerClient ?? null,
-					illustrate: options.illustrate ?? null,
 					turnCommitHooks,
 				});
 			for (const jobPlugin of jobPlugins) {
@@ -779,6 +772,12 @@ export class StoryPluginAssembler {
 				fast: kernel.tools("fast"),
 				deep: kernel.tools("deep"),
 			};
+			const disabledToolsByPhase: Readonly<
+				Record<ToolPhase, readonly DeepToolDefinition[]>
+			> = {
+				fast: disabledToolsFast,
+				deep: disabledToolsDeep,
+			};
 
 			const providers = collectSlotProviders(kernel);
 			const transportRewriter =
@@ -795,6 +794,7 @@ export class StoryPluginAssembler {
 				providers,
 				backgroundRegistry,
 				toolsByPhase,
+				disabledToolsByPhase,
 				directionContributors,
 				turnCommitHooks,
 				transportRewriter,

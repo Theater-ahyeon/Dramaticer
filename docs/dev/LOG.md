@@ -572,3 +572,5 @@
 
 - 2026-12-05 完成 p2-stage-studio/01：拓宽 L0 StoryExtensionPluginContext 4 个窄钩子与 HostExtensions.storyPackSections / SqliteExtensionPort，注册 native.canon（13 插件），抽离并拆分独立工作区包 @dramaticer/canon（单文件 <= 530 行、G9 = 0、gate-baseline.json 清零 >1000 行巨型文件），pnpm check（348 文件/2872 用例）与 v5-canon*.spec.ts（22/22 E2E）全绿
 - 2026-12-05 修复 p2-stage-studio/01 Wave 2：.dramaticer.zip 跨库 importSection 增加 canon_books/canon_events 外键守卫（含冲突 book_id 防误绑）与 ALLOWED_CANON_TABLE_COLUMNS 列白名单并补齐集成测试，pnpm check 全绿
+
+- 2026-12-05 完成 p2-stage-studio/02：抽离独立工作区包 @dramaticer/visual-stage（story_media 封面/头像保留在 server）、清理 web/src/v4/ @dramaticer/core 直引（G9 = 0）与 st-compat 单向依赖（I15），实现视觉 DNA lockedFields 实时融合与 NovelAI/ComfyUI 验证，并完成 Wave 2 词条分类/路由 409 门控/跨库工作流重映射/编辑器草稿同步修复；pnpm build、budget.mjs（154.4/18.8 KB）、pnpm check（350 文件/2883 用例，G1=0/G2=0/G9=0/G10=0）与 4 份 Playwright E2E（10/10）全绿

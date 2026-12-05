@@ -2,8 +2,6 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDotEnv } from "../env.js";
-import type { ImageClientFactory } from "../images/client.js";
-import { type ImagesConfig, loadImagesConfig } from "../images/config.js";
 import {
 	type LlmChannelsConfig,
 	loadChannelsConfig,
@@ -28,12 +26,18 @@ import {
 	DEFAULT_BACKGROUND_JOB_LIMIT,
 	drainBackgroundJobs,
 } from "./drain.js";
+import type { BackgroundJobPlugin } from "./job-plugins.js";
 import type { BackgroundJobCounts, BackgroundJobRegistry } from "./types.js";
 
 const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
 
 const USAGE =
 	"用法：dramaticer work --db <path> [--limit <n>] [--kind <kind>] [--gap-seconds <n>] [--images <path>] [--media-dir <path>]（--limit 是每个故事本轮最多执行的任务数；--gap-seconds 是上一轮落定到现在的秒数，不给时按会话结束处理）";
+
+export interface WorkCliExtraSetup {
+	readonly extraPlugins?: readonly BackgroundJobPlugin[];
+	readonly beforeDrain?: (store: StoryStore) => void;
+}
 
 export interface WorkCliDependencies {
 	readonly envPath?: string;
@@ -42,12 +46,15 @@ export interface WorkCliDependencies {
 	readonly mediaDir?: string;
 	readonly loadEnv?: (filePath: string) => void;
 	readonly loadConfig?: (filePath: string) => Promise<LlmChannelsConfig>;
-	readonly loadImagesConfig?: (filePath: string) => Promise<ImagesConfig>;
 	readonly createClient?: (config: LlmChannelsConfig) => LlmClient;
 	readonly createPlannerClient?: (config: LlmChannelsConfig) => LlmClient;
-	readonly createImageClient?: ImageClientFactory;
 	readonly createEmbedder?: (config: LlmChannelsConfig) => EmbeddingClient;
 	readonly registry?: BackgroundJobRegistry;
+	readonly resolveExtraWorkExtension?: (context: {
+		readonly dbPath: string;
+		readonly imagesPath: string;
+		readonly mediaDir: string;
+	}) => Promise<WorkCliExtraSetup>;
 	readonly now?: () => number;
 	readonly log?: (message: string) => void;
 }
@@ -100,25 +107,26 @@ export async function runWorkCli(
 		? (dependencies.createEmbedder ?? createEmbeddingClient)(config)
 		: null;
 	const imagesPath = dependencies.imagesPath ?? parsed.imagesPath;
-	const imagesConfig = await (
-		dependencies.loadImagesConfig ?? loadImagesConfig
-	)(imagesPath);
 	const mediaDir =
 		dependencies.mediaDir ??
 		parsed.mediaDir ??
 		path.join(path.dirname(parsed.dbPath), "images");
+	const extra =
+		dependencies.resolveExtraWorkExtension === undefined
+			? undefined
+			: await dependencies.resolveExtraWorkExtension({
+					dbPath: parsed.dbPath,
+					imagesPath,
+					mediaDir,
+				});
 	const registry: BackgroundJobRegistry =
 		dependencies.registry ??
 		createDefaultBackgroundJobRegistry({
 			embedder,
 			plannerClient: createPlannerClient(config),
-			illustrate: {
-				config: imagesConfig,
-				mediaDir,
-				...(dependencies.createImageClient === undefined
-					? {}
-					: { createClient: dependencies.createImageClient }),
-			},
+			...(extra?.extraPlugins === undefined
+				? {}
+				: { extraPlugins: extra.extraPlugins }),
 		});
 
 	const store = StoryStore.open(parsed.dbPath, {
@@ -128,7 +136,7 @@ export async function runWorkCli(
 	try {
 		// 上一次进程中断留下的 running 行不会被 drain 取到，先退回待办。
 		store.requeueRunningBackgroundJobs();
-		store.requeueRunningNodeImages();
+		extra?.beforeDrain?.(store);
 		store.markInterruptedTurnRuns();
 		const stories = store.listStories();
 		const runs: BackgroundJobRun[] = [];

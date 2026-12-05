@@ -1,5 +1,8 @@
-import type { ImageWorkflowRecord } from "@dramaticer/core";
-import type { DisplayedContent, NodeImage } from "@dramaticer/protocol";
+import type {
+	DisplayedContent,
+	ImageWorkflowRecord,
+	NodeImage,
+} from "@dramaticer/protocol";
 import type { ReactNode } from "react";
 import { BlockContent } from "../components/chat/BlockContent";
 import { FloorImage } from "./FloorImages";

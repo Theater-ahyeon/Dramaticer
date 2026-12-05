@@ -1,13 +1,12 @@
+import { type JsonObject, isJsonObject } from "@dramaticer/core";
 import {
 	type CharacterOutfitInput,
 	type CharacterVisualProfile,
-	type JsonObject,
 	type VisualDressState,
 	type VisualSlotPart,
 	type VisualSlotView,
 	assertCharacterVisualProfile,
-	isJsonObject,
-} from "@dramaticer/core";
+} from "@dramaticer/visual-stage";
 
 const PART_KEYS: Readonly<Record<VisualSlotPart, readonly string[]>> = {
 	face: ["face", "facePrompt", "face_prompt", "脸部", "脸"],

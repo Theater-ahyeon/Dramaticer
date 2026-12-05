@@ -88,6 +88,8 @@ export interface AssistantRouteOptions {
 	readonly heartbeatMs: number;
 	/** 批准渠道动作时调用；没有渠道文件时为 null。 */
 	readonly applyChannelsAction?: (payload: JsonObject) => Promise<void>;
+	/** 批准生图配置动作时调用的可选校验器。 */
+	readonly validateImageConfig?: (value: unknown, label?: string) => JsonObject;
 	readonly now?: () => number;
 	readonly log: (line: string) => void;
 }
@@ -574,6 +576,9 @@ async function handleActionApprove(
 			...(options.applyChannelsAction === undefined
 				? {}
 				: { applyChannels: options.applyChannelsAction }),
+			...(options.validateImageConfig === undefined
+				? {}
+				: { validateImageConfig: options.validateImageConfig }),
 		});
 	} catch (error) {
 		throw toActionDecisionError(error);

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
+
+const IMAGE_ORGANIZER_JOB_KIND = "image_organize";
 import {
 	CORDIS_PLUGIN_CATALOG,
 	DEFAULT_STORY_PLUGIN_PROFILE_ID,
-	IMAGE_ORGANIZER_JOB_KIND,
 	LATEST_SCHEMA_VERSION,
 	type LlmClient,
 	type LlmResult,
