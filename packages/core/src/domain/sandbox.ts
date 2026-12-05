@@ -1,58 +1,3 @@
-/**
- * 楼层渲染插件可以申请的交互桥权限。沙箱里只存在这五个方法，
- * 每个渲染器还要在自己的定义里逐项声明；没声明的一律拒绝并记入检视器。
- */
-export const FLOOR_BRIDGE_CAPABILITIES = [
-	"sendMessage",
-	"fillInput",
-	"readState",
-	"writeState",
-	"openImage",
-] as const;
-
-export type FloorBridgeCapability = (typeof FLOOR_BRIDGE_CAPABILITIES)[number];
-
-export function isFloorBridgeCapability(
-	value: unknown,
-): value is FloorBridgeCapability {
-	return (
-		typeof value === "string" &&
-		(FLOOR_BRIDGE_CAPABILITIES as readonly string[]).includes(value)
-	);
-}
-
-export function assertFloorBridgeCapability(
-	value: unknown,
-	label: string,
-): FloorBridgeCapability {
-	if (!isFloorBridgeCapability(value)) {
-		throw new Error(
-			`${label} 只能是 ${FLOOR_BRIDGE_CAPABILITIES.join("、")}，实际为 ${String(value)}`,
-		);
-	}
-	return value;
-}
-
-/** 权限列表：允许省略，出现时不能重复。 */
-export function assertFloorBridgeCapabilities(
-	value: unknown,
-	label: string,
-): FloorBridgeCapability[] {
-	if (value === undefined) return [];
-	if (!Array.isArray(value)) {
-		throw new Error(`${label} 必须是数组`);
-	}
-	const seen = new Set<FloorBridgeCapability>();
-	return value.map((item, index) => {
-		const capability = assertFloorBridgeCapability(item, `${label}[${index}]`);
-		if (seen.has(capability)) {
-			throw new Error(`${label} 重复声明了 ${capability}`);
-		}
-		seen.add(capability);
-		return capability;
-	});
-}
-
 /** 校验写域前缀列表：允许省略，出现时每项为非空点分隔路径且不重复。 */
 export function assertAllowedStatePrefixes(
 	value: unknown,
@@ -125,4 +70,24 @@ export interface RecordSandboxRejectionInput {
 	readonly kind: SandboxRejectionKind;
 	readonly target: string;
 	readonly reason: string;
+}
+
+export const SANDBOX_STORAGE_SCOPES = ["local", "session"] as const;
+
+export type SandboxStorageScope = (typeof SANDBOX_STORAGE_SCOPES)[number];
+
+export function isSandboxStorageScope(
+	value: unknown,
+): value is SandboxStorageScope {
+	return value === "local" || value === "session";
+}
+
+export const SANDBOX_STORAGE_STORY_QUOTA_BYTES = 2 * 1024 * 1024;
+
+export interface SandboxStorageEntry {
+	readonly storyId: string;
+	readonly scope: SandboxStorageScope;
+	readonly key: string;
+	readonly value: string;
+	readonly updatedAt: string;
 }

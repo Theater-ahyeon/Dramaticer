@@ -4,10 +4,17 @@ import {
 	type FloorRendererWritePolicy,
 	type HostExtensions,
 	type RegisteredFloorRenderer,
+	type StorySandboxHostPayload,
+	type StorySandboxHostPayloadInput,
 	type StoryStore,
 	createFloorRendererProviderRegistry,
+	isJsonObject,
 } from "@dramaticer/core";
+import { ST_HELPER_TAVERN_EVENTS } from "./st-helper-host/events.js";
 import {
+	ST_HELPER_RENDERER_ID,
+	ST_RENDERER_ALLOWED_STATE_PREFIXES,
+	ST_RENDERER_PERMISSIONS,
 	isStRendererId,
 	readStCardUiConfig,
 	setStRendererEnabled,
@@ -17,7 +24,13 @@ import {
 } from "./st-renderer/config.js";
 import { createStCardFloorRenderer } from "./st-renderer/renderer.js";
 import {
+	type StCardUiFloorWindowItem,
+	type StCardUiLoreItem,
+	buildStCardUiScript,
+} from "./st-renderer/shim.js";
+import {
 	createStCardContentCodec,
+	createStCardSandboxPluginFactory,
 	createStChatContentCodec,
 	createStImageImportCodec,
 	createStImporterPluginFactory,
@@ -73,11 +86,59 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			...(allowedStatePrefixes === null ? {} : { allowedStatePrefixes }),
 		};
 	},
+	createHostPayload(
+		store: StoryStore,
+		storyId: string,
+		input: StorySandboxHostPayloadInput,
+	): StorySandboxHostPayload | null {
+		const config = readStCardUiConfig(store, storyId);
+		if (
+			config === null ||
+			!config.helperEnabled ||
+			config.scripts.length === 0
+		) {
+			return null;
+		}
+		const stateObj = isJsonObject(input.state) ? input.state : null;
+		const mvu =
+			stateObj !== null && isJsonObject(stateObj.mvu) ? stateObj.mvu : {};
+		const bootstrapScript = buildStCardUiScript({
+			storyId,
+			rendererId: ST_HELPER_RENDERER_ID,
+			nodeId: input.headNodeId ?? storyId,
+			characterName: config.characterName,
+			raw: "",
+			mvu,
+			nativeState: input.nativeProjection,
+			floorsWindow:
+				input.floorsWindow as unknown as readonly StCardUiFloorWindowItem[],
+			loreEntries: input.loreEntries as unknown as readonly StCardUiLoreItem[],
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		return {
+			renderer: ST_HELPER_RENDERER_ID,
+			characterName: config.characterName,
+			permissions: [...ST_RENDERER_PERMISSIONS],
+			allowedStatePrefixes: [...ST_RENDERER_ALLOWED_STATE_PREFIXES],
+			bootstrapScript,
+			scripts: config.scripts.map((s) => ({
+				id: s.id,
+				name: s.name,
+				content: s.content,
+				isModule:
+					/^\s*(?:import(?:\s+[\s\S]*?\s+from\s+|\s*["'])|export\s+)/m.test(
+						s.content,
+					),
+			})),
+			events: ST_HELPER_TAVERN_EVENTS,
+		};
+	},
 };
 
 /**
  * 装配 SillyTavern 生态的编解码、正交子插件与楼层渲染适配扩展，仅由服务端组合根挂载（I15）。
- * 拆分为 4 个正交 Cordis 子插件：`compat.st-importer` / `compat.st-worldbook` / `compat.st-preset` / `compat.st-mvu`。
+ * 拆分为 5 个正交 Cordis 子插件：`compat.st-importer` / `compat.st-worldbook` / `compat.st-preset` / `compat.st-mvu` / `compat.st-card-sandbox`。
  */
 export function createStCompatHostExtensions(): HostExtensions<StoryStore> {
 	return {
@@ -95,6 +156,7 @@ export function createStCompatHostExtensions(): HostExtensions<StoryStore> {
 			createStWorldbookPluginFactory(),
 			createStPresetPluginFactory(),
 			createStMvuPluginFactory(),
+			createStCardSandboxPluginFactory(),
 		],
 	};
 }

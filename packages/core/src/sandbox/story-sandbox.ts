@@ -4,14 +4,21 @@ import {
 	type SandboxBridgeCapability,
 	isHighPrivilegeSandboxCapability,
 } from "../domain/extensions.js";
-import type { FloorBridgeCapability } from "../domain/sandbox.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
-import { assertSandboxDomain, scanSandboxDomains } from "./domains.js";
+import {
+	type SandboxDomainGroup,
+	type SandboxDomainGroups,
+	assertSandboxDomain,
+	isSandboxDomainGroup,
+	scanSandboxDomains,
+} from "./domains.js";
 
 const ALLOWED_DOMAINS_KEY = "sandbox.allowedDomains";
+const ALLOWED_DOMAIN_GROUPS_KEY = "sandbox.allowedDomainGroups";
 const DETECTED_DOMAINS_KEY = "sandbox.detectedDomains";
 const GRANTED_CAPABILITIES_KEY = "sandbox.grantedCapabilities";
+const HIDDEN_NODES_KEY = "sandbox.hiddenNodes";
 const RENDERERS_KEY = "sandbox.renderers";
 
 export const SANDBOX_RENDERER_SOURCES = ["card", "player"] as const;
@@ -34,22 +41,90 @@ export interface StorySandboxRendererSummary {
 	readonly id: string;
 	readonly plugin: string;
 	readonly name: string;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly enabled: boolean;
 }
 
-/** 故事级的联网允许名单与检测结果；默认都不联网。 */
+/** 故事级的联网允许名单（三分组）与检测结果；默认都不联网。 */
 export function readStorySandboxDomains(
 	store: StoryStore,
 	storyId: string,
 ): {
 	readonly allowed: readonly string[];
+	readonly allowedGroups: SandboxDomainGroups;
 	readonly detected: readonly string[];
 } {
+	const allowedGroups = readDomainGroups(store, storyId);
+	const union = [
+		...new Set([
+			...allowedGroups.media,
+			...allowedGroups.cdn,
+			...allowedGroups.api,
+		]),
+	].sort();
 	return {
-		allowed: readDomainList(store, storyId, ALLOWED_DOMAINS_KEY),
+		allowed: union,
+		allowedGroups,
 		detected: readDomainList(store, storyId, DETECTED_DOMAINS_KEY),
 	};
+}
+
+function readDomainGroups(
+	store: StoryStore,
+	storyId: string,
+): SandboxDomainGroups {
+	const raw = store.getStoryValue(storyId, ALLOWED_DOMAIN_GROUPS_KEY);
+	if (raw === null) {
+		const legacy = readDomainList(store, storyId, ALLOWED_DOMAINS_KEY);
+		return { media: legacy, cdn: [], api: [] };
+	}
+	if (!isJsonObject(raw)) {
+		throw new Error(`故事的 ${ALLOWED_DOMAIN_GROUPS_KEY} 必须是对象`);
+	}
+	const readGroup = (key: SandboxDomainGroup): string[] => {
+		const val = raw[key];
+		if (val === undefined || val === null) return [];
+		if (!Array.isArray(val)) {
+			throw new Error(`故事的 ${ALLOWED_DOMAIN_GROUPS_KEY}.${key} 必须是数组`);
+		}
+		return [
+			...new Set(
+				val.map((item, index) =>
+					assertSandboxDomain(
+						item,
+						`${ALLOWED_DOMAIN_GROUPS_KEY}.${key}[${index}]`,
+					),
+				),
+			),
+		].sort();
+	};
+	return {
+		media: readGroup("media"),
+		cdn: readGroup("cdn"),
+		api: readGroup("api"),
+	};
+}
+
+function writeDomainGroups(
+	store: StoryStore,
+	storyId: string,
+	groups: SandboxDomainGroups,
+): { readonly allowed: string[]; readonly allowedGroups: SandboxDomainGroups } {
+	const normalized: SandboxDomainGroups = {
+		media: [...new Set(groups.media.map((d) => assertSandboxDomain(d)))].sort(),
+		cdn: [...new Set(groups.cdn.map((d) => assertSandboxDomain(d)))].sort(),
+		api: [...new Set(groups.api.map((d) => assertSandboxDomain(d)))].sort(),
+	};
+	const union = [
+		...new Set([...normalized.media, ...normalized.cdn, ...normalized.api]),
+	].sort();
+	store.setStoryValue(storyId, ALLOWED_DOMAIN_GROUPS_KEY, {
+		media: [...normalized.media],
+		cdn: [...normalized.cdn],
+		api: [...normalized.api],
+	});
+	store.setStoryValue(storyId, ALLOWED_DOMAINS_KEY, [...union]);
+	return { allowed: union, allowedGroups: normalized };
 }
 
 function readDomainList(
@@ -79,27 +154,99 @@ function writeDomainList(
 	return unique;
 }
 
-/** 玩家逐个允许或取消允许；只动这一条，保存后立即生效。 */
+/** 玩家逐个允许或取消允许；只动这一条，保存后立即生效。默认安全落入 `media` 分组。 */
 export function allowStorySandboxDomain(
 	store: StoryStore,
 	storyId: string,
 	domain: unknown,
 	allowed: boolean,
+	group?: SandboxDomainGroup,
 ): string[] {
+	if (group !== undefined && !isSandboxDomainGroup(group)) {
+		throw new Error(`未知的沙箱域名分组：${String(group)}`);
+	}
 	const normalized = assertSandboxDomain(domain);
-	const current = readDomainList(store, storyId, ALLOWED_DOMAINS_KEY);
-	const next = allowed
-		? [...current, normalized]
-		: current.filter((item) => item !== normalized);
-	return writeDomainList(store, storyId, ALLOWED_DOMAINS_KEY, next);
+	const current = readDomainGroups(store, storyId);
+	if (allowed) {
+		const targetGroup: SandboxDomainGroup = group ?? "media";
+		const nextGroups: SandboxDomainGroups = {
+			media:
+				targetGroup === "media"
+					? [...current.media, normalized]
+					: [...current.media],
+			cdn:
+				targetGroup === "cdn" ? [...current.cdn, normalized] : [...current.cdn],
+			api:
+				targetGroup === "api" ? [...current.api, normalized] : [...current.api],
+		};
+		return writeDomainGroups(store, storyId, nextGroups).allowed;
+	}
+	const nextGroups: SandboxDomainGroups = {
+		media:
+			group === undefined || group === "media"
+				? current.media.filter((item) => item !== normalized)
+				: [...current.media],
+		cdn:
+			group === undefined || group === "cdn"
+				? current.cdn.filter((item) => item !== normalized)
+				: [...current.cdn],
+		api:
+			group === undefined || group === "api"
+				? current.api.filter((item) => item !== normalized)
+				: [...current.api],
+	};
+	return writeDomainGroups(store, storyId, nextGroups).allowed;
 }
 
 export function setStorySandboxAllowedDomains(
 	store: StoryStore,
 	storyId: string,
 	domains: readonly string[],
+	group: SandboxDomainGroup = "media",
 ): string[] {
-	return writeDomainList(store, storyId, ALLOWED_DOMAINS_KEY, domains);
+	const current = readDomainGroups(store, storyId);
+	const nextGroups: SandboxDomainGroups = {
+		media: group === "media" ? domains : current.media,
+		cdn: group === "cdn" ? domains : current.cdn,
+		api: group === "api" ? domains : current.api,
+	};
+	return writeDomainGroups(store, storyId, nextGroups).allowed;
+}
+
+/** 沙箱脚本设置的楼层隐藏列表（仅影响显示视图，不动 nodes.raw）。 */
+export function readStoryHiddenFloorIds(
+	store: StoryStore,
+	storyId: string,
+): string[] {
+	const value = store.getStoryValue(storyId, HIDDEN_NODES_KEY);
+	if (value === null) return [];
+	if (!Array.isArray(value)) return [];
+	return [
+		...new Set(
+			value.filter(
+				(item): item is string => typeof item === "string" && item.length > 0,
+			),
+		),
+	];
+}
+
+export function setStoryFloorHidden(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string,
+	hidden: boolean,
+): string[] {
+	if (typeof nodeId !== "string" || nodeId.trim().length === 0) {
+		throw new Error("nodeId 必须是非空字符串");
+	}
+	const current = readStoryHiddenFloorIds(store, storyId);
+	const next = hidden
+		? current.includes(nodeId)
+			? current
+			: [...current, nodeId]
+		: current.filter((id) => id !== nodeId);
+	store.setStoryValue(storyId, HIDDEN_NODES_KEY, next as JsonValue);
+	return next;
 }
 
 /** 检测结果只增不减：脚本改过后旧域名仍列着，玩家可以自己取消允许。 */

@@ -41,6 +41,9 @@ export function PlayFloorList({
 	const [fixText, setFixText] = useState("");
 	const [fixBusy, setFixBusy] = useState(false);
 	const [undoFor, setUndoFor] = useState<string | null>(null);
+	const [revealedHidden, setRevealedHidden] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱提示状态
 	useEffect(() => {
@@ -48,6 +51,7 @@ export function PlayFloorList({
 		setFix(null);
 		setSelectionPop(null);
 		setUndoFor(null);
+		setRevealedHidden(new Set());
 	}, [storyId]);
 
 	useEffect(() => {
@@ -348,20 +352,65 @@ export function PlayFloorList({
 												</p>
 											) : null}
 										</>
+									) : frame.isHidden && !revealedHidden.has(node.id) ? (
+										<div className="flr-hidden">
+											<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() =>
+													setRevealedHidden((previous) => {
+														const next = new Set(previous);
+														next.add(node.id);
+														return next;
+													})
+												}
+											>
+												显示原文
+											</button>
+										</div>
 									) : (
 										<>
+											{frame.isHidden ? (
+												<div className="flr-hidden">
+													<span>当前为隐藏楼层的展开视图</span>
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() =>
+															setRevealedHidden((previous) => {
+																const next = new Set(previous);
+																next.delete(node.id);
+																return next;
+															})
+														}
+													>
+														收起
+													</button>
+												</div>
+											) : null}
 											<FloorFrame
 												storyId={storyId}
 												render={frame}
+												allowedDomainGroups={sandbox.data?.allowedDomainGroups}
 												allowedDomains={sandbox.data?.allowedDomains ?? []}
+												grantedCapabilities={
+													sandbox.data?.grantedCapabilities ?? []
+												}
+												headNodeId={session.headNodeId}
+												headRevision={session.headRevision ?? undefined}
 												onSendMessage={(message) => session.send(message, null)}
 												onFillInput={session.setText}
+												onFloorsMutated={session.refresh}
 												onRejected={(rejection) => {
 													if (rejection.kind === "network") {
 														try {
-															const host = new URL(
-																rejection.target,
-															).hostname.toLowerCase();
+															const targetUrl = new URL(rejection.target);
+															const host = (
+																targetUrl.port
+																	? targetUrl.host
+																	: targetUrl.hostname
+															).toLowerCase();
 															if (host !== "") {
 																session.addBlockedDomain(host);
 															}
@@ -779,36 +828,33 @@ export function PlayFloorList({
 				<output className="sandbox-notice">
 					<span>
 						{unallowedBlocked.length === 1
-							? `卡片试图加载外部资源（${unallowedBlocked[0]}），已按安全沙箱拦截。`
+							? `卡片试图加载外部资源（${unallowedBlocked[0]}），已按安全沙箱拦截。可按用途逐个放行，或前往管理设定配置 API 权限。`
 							: `卡片请求了 ${unallowedBlocked.length} 个外部域名（${unallowedBlocked
 									.slice(0, 3)
 									.join(
 										"、",
-									)}${unallowedBlocked.length > 3 ? " 等" : ""}），已按安全沙箱拦截。`}
+									)}${unallowedBlocked.length > 3 ? " 等" : ""}），已按安全沙箱拦截。请按用途逐项放行。`}
 					</span>
-					{unallowedBlocked.length === 1 ? (
-						<button
-							type="button"
-							className="btn sm"
-							disabled={allowingDomain !== null}
-							onClick={() =>
-								void session.allowBlockedDomain(unallowedBlocked[0] ?? "")
-							}
-						>
-							{allowingDomain === unallowedBlocked[0]
-								? "放行中…"
-								: `允许 ${unallowedBlocked[0]}`}
-						</button>
-					) : (
-						<button
-							type="button"
-							className="btn sm"
-							disabled={allowingDomain !== null}
-							onClick={() => void session.allowAllBlockedDomains()}
-						>
-							{allowingDomain === "*" ? "放行中…" : "放行全部"}
-						</button>
-					)}
+					{unallowedBlocked.slice(0, 2).map((domain) => (
+						<span key={domain} className="sandbox-notice-actions">
+							<button
+								type="button"
+								className="btn sm"
+								disabled={allowingDomain !== null}
+								onClick={() => void session.allowBlockedDomain(domain, "media")}
+							>
+								{allowingDomain === domain ? "放行中…" : `允许图床 ${domain}`}
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={allowingDomain !== null}
+								onClick={() => void session.allowBlockedDomain(domain, "cdn")}
+							>
+								允许 CDN
+							</button>
+						</span>
+					))}
 					<TLink
 						className="btn ghost sm"
 						to={`/stories/${encodeURIComponent(storyId)}/lore`}

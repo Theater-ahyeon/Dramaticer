@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import type { BranchOption } from "./branch-tree";
 import { useShellActions } from "./shell-actions";
 import {
@@ -42,6 +43,7 @@ export function PlayHeader({
 	const navigate = useNavigate();
 	const toast = useToast();
 	const shell = useShellActions();
+	const sandboxHost = useStorySandboxHost();
 	const [headMenu, setHeadMenu] = useState(false);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
@@ -266,6 +268,31 @@ export function PlayHeader({
 							</div>
 						) : null}
 					</div>
+					{sandboxHost.enabled ? (
+						sandboxHost.overlays.length > 0 ? (
+							sandboxHost.overlays.map((overlay) => (
+								<button
+									key={overlay.id}
+									type="button"
+									className="btn ghost sm"
+									aria-label={overlay.label}
+									onClick={() => sandboxHost.openHost(overlay.id)}
+								>
+									{overlay.icon ? `${overlay.icon} ` : ""}
+									{overlay.label}
+									{overlay.badge !== undefined ? ` (${overlay.badge})` : ""}
+								</button>
+							))
+						) : (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => sandboxHost.openHost()}
+							>
+								原卡面板
+							</button>
+						)
+					) : null}
 					<button
 						type="button"
 						className="btn sm dockbtn"

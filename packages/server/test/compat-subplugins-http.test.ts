@@ -195,8 +195,15 @@ describe("Ticket 06 HTTP 契约：全局插件开关、导入警告、预设兼�
 			);
 			expect(renderRes.status).toBe(200);
 			const renderBody = (await renderRes.json()) as StoryRenderView;
-			expect(renderBody.floors[0]?.script).toContain('"mood":"专注"');
-			expect(renderBody.floors[0]?.script).toContain("getNativeVariables");
+			const floorScript =
+				renderBody.floors[0]?.script ??
+				(await (
+					await fetch(
+						`${origin}${renderBody.floors[0]?.externalAssets?.[0]?.url ?? ""}`,
+					)
+				).text());
+			expect(floorScript).toContain('"mood":"专注"');
+			expect(floorScript).toContain("getNativeVariables");
 		}
 		// 关闭全局开关 -> /card/diff (apply: false & apply: true) 也返回 403
 		const offAgainRes = await reqJson(origin, "PUT", "/api/plugins/global", {

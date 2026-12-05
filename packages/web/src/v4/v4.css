@@ -5384,3 +5384,109 @@ div:hover > .flr-acts,
 	gap: 8px;
 	align-items: center;
 }
+
+/* ---- Card-UI v2 故事级原卡宿主浮层 & 分组沙箱控制 ---- */
+.story-sandbox-portal {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	display: flex;
+	background: color-mix(in srgb, var(--ink) 32%, transparent);
+	justify-content: flex-end;
+	align-items: stretch;
+}
+.story-sandbox-portal.hidden {
+	width: 0;
+	height: 0;
+	inset: auto;
+	overflow: hidden;
+	opacity: 0;
+	pointer-events: none;
+	visibility: hidden;
+}
+.story-sandbox-portal.open.modal {
+	justify-content: center;
+	align-items: center;
+	padding: 20px;
+}
+.story-sandbox-panel {
+	display: flex;
+	flex-direction: column;
+	width: min(560px, 100vw);
+	height: 100%;
+	background: var(--sheet);
+	border-left: 1px solid var(--line);
+	box-shadow: var(--lift);
+}
+.story-sandbox-portal.open.modal .story-sandbox-panel {
+	width: min(980px, 94vw);
+	height: min(86vh, 840px);
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	overflow: hidden;
+}
+.story-sandbox-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--line);
+	background: var(--raise);
+}
+.story-sandbox-bar-actions {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+}
+.story-sandbox-panel iframe {
+	flex: 1 1 auto;
+	width: 100%;
+	height: 100%;
+	border: 0;
+	background: transparent;
+}
+.sandbox-notice-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.sandbox-domain-add {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-block: 8px 12px;
+}
+.sandbox-domain-add input {
+	flex: 1 1 220px;
+}
+.sandbox-group {
+	margin-top: 12px;
+	padding-top: 10px;
+	border-top: 1px solid var(--line);
+}
+.sandbox-group h4 {
+	margin: 0 0 4px;
+	font: 500 14px var(--f-ui);
+}
+.sandbox-warn {
+	margin: 4px 0 8px;
+	padding: 6px 10px;
+	border-radius: var(--r-sm);
+	background: var(--bad-wash);
+	color: var(--bad);
+	font-size: var(--t-xs);
+}
+.flr-hidden {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 8px 12px;
+	margin-bottom: 8px;
+	border: 1px dashed var(--line);
+	border-radius: var(--r-sm);
+	background: var(--soft);
+	color: var(--muted);
+	font-size: var(--t-xs);
+}

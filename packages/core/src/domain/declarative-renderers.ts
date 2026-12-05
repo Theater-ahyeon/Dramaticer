@@ -20,9 +20,9 @@ import {
 	readDeclarativeNonEmptyString,
 	readDeclarativeOptionalNumber,
 } from "./declarative-plugins.js";
+import { assertSandboxBridgeCapabilities } from "./extensions.js";
 import {
 	assertAllowedStatePrefixes,
-	assertFloorBridgeCapabilities,
 	parseFloorRendererPattern,
 } from "./sandbox.js";
 
@@ -267,7 +267,7 @@ export function parseFloorRendererPayload(
 		name,
 		blockTypes,
 		patterns,
-		permissions: assertFloorBridgeCapabilities(
+		permissions: assertSandboxBridgeCapabilities(
 			object.permissions,
 			`${path}.permissions`,
 		),

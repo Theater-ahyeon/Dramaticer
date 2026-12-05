@@ -26,14 +26,14 @@
 
 **Blocked by:** 01, 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `StorySandboxHost`（顶层稳定 Portal、CSS 隐藏/显示零重挂、永久关闭逃生舱、原生 `overlay` 启动钮）与轻量 `FloorSandbox` 及故事级事件总线（环路深度/限流）上线
-- [ ] `/sandbox-assets/<bootNonce>/<sha256>.(js|mjs|css)` 端点上线（Cookie 旁路、无重定向、窄 CORS、`async=false`、`crossorigin="anonymous"`、延迟 `DOMContentLoaded`）
-- [ ] `domains.ts` 分块全量扫描 + `//host` + `assertSandboxDomain` 拒回环/内网 SSRF；`about:srcdoc` 相对路径无误报；桥上限拆分为 16 KB 文本 / 512 KB JSON + 令牌桶
-- [ ] `sandbox_storage`（M5）表与零 `allow-same-origin` 同步预水合 `Proxy localStorage/sessionStorage` 上线；本地 `$`/`_`/`toastr`/`window.Mvu`/只读 `SillyTavern.getContext()`（含原生只读投影）就绪；阻断 `parent.document`/`top.document`
-- [ ] 彻底废除旧 5 能力 `domain/sandbox.ts` 运行时接线，全量切至 L0 13 能力 + `readStorySandboxGrantedCapabilities()`（5 项高权限默认关闭 I18）；头楼 `setChatMessages` 走 CAS 兄弟节点、非头 `is_hidden` 走 `PluginDisplayState`、三分组 CSP 严格生效
-- [ ] `pnpm check`、沙箱安全/SSRF/CSP/Proxy 存储/头楼 CAS 单测及 `budget.mjs` 全绿
+- [x] `StorySandboxHost`（顶层稳定 Portal、CSS 隐藏/显示零重挂、永久关闭逃生舱、原生 `overlay` 启动钮）与轻量 `FloorSandbox` 及故事级事件总线（环路深度/限流）上线
+- [x] `/sandbox-assets/<bootNonce>/<sha256>.(js|mjs|css)` 端点上线（Cookie 旁路、无重定向、窄 CORS、`async=false`、`crossorigin="anonymous"`、延迟 `DOMContentLoaded`）
+- [x] `domains.ts` 分块全量扫描 + `//host` + `assertSandboxDomain` 拒回环/内网 SSRF；`about:srcdoc` 相对路径无误报；桥上限拆分为 16 KB 文本 / 512 KB JSON + 令牌桶
+- [x] `sandbox_storage`（M5）表与零 `allow-same-origin` 同步预水合 `Proxy localStorage/sessionStorage` 上线；本地 `$`/`_`/`toastr`/`window.Mvu`/只读 `SillyTavern.getContext()`（含原生只读投影）就绪；阻断 `parent.document`/`top.document`
+- [x] 彻底废除旧 5 能力 `domain/sandbox.ts` 运行时接线，全量切至 L0 13 能力 + `readStorySandboxGrantedCapabilities()`（5 项高权限默认关闭 I18）；头楼 `setChatMessages` 走 CAS 兄弟节点、非头 `is_hidden` 走 `PluginDisplayState`、三分组 CSP 严格生效
+- [x] `pnpm check`、沙箱安全/SSRF/CSP/Proxy 存储/头楼 CAS 单测及 `budget.mjs` 全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -43,3 +43,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.3、§2.7（Card-UI v2 一期）、§3(G6/G10)、§4(`P1-b` `07`)
 
 ## Comments
+完成：2026-12-05 落地 Card-UI v2 一期与 `compat.st-card-sandbox`（Portal `StorySandboxHost`、轻量 `FloorSandbox` 与故事级事件总线，`/sandbox-assets/<bootNonce>/<sha256>.(js|mjs|css)` 外置端点与延迟 `DOMContentLoaded`，`v95` `sandbox_storage` + 零 `allow-same-origin` 预水合 `Proxy localStorage/sessionStorage`，本地 `$`/`_`/`toastr`/`window.Mvu`/只读 `SillyTavern.getContext()` 含原生只读投影，L0 13 能力 `I18` 默认关高权限，头楼 `setChatMessages` CAS 兄弟节点与非头 `is_hidden` 派生 `PluginDisplayState`，防 SSRF 全量分块扫描与三分组 CSP）；Wave 2 复核通过，`pnpm check`（346/346、2862 passed | 7 skipped）、`budget.mjs`（152.5/200 KB JS，18.4/40 KB CSS）及 8 项 E2E（36/36）全绿。

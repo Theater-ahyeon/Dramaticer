@@ -405,7 +405,17 @@ export type StoryStoreMethods = Pick<
 		| "appendCanonEventEdit"
 		| "listCanonEventEdits"
 	> &
-	Pick<SandboxRepo, "recordSandboxRejection" | "listSandboxRejections"> &
+	Pick<
+		SandboxRepo,
+		| "recordSandboxRejection"
+		| "listSandboxRejections"
+		| "listSandboxStorage"
+		| "getSandboxStorageUsageBytes"
+		| "setSandboxStorageItem"
+		| "removeSandboxStorageItem"
+		| "clearSandboxStorage"
+		| "purgeStorySandboxStorage"
+	> &
 	Pick<
 		WorldCodexRepo,
 		| "listWorldAxioms"

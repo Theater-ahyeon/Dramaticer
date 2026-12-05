@@ -476,4 +476,19 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX IF NOT EXISTS idx_personas_updated_at ON personas(updated_at DESC, name ASC)",
 		],
 	},
+	{
+		version: 95,
+		description: "沙箱持久化键值存储（sandbox_storage STRICT 表，M5 契约）",
+		statements: [
+			`CREATE TABLE sandbox_storage (
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				scope TEXT NOT NULL CHECK (scope IN ('local', 'session')),
+				key TEXT NOT NULL,
+				value TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				PRIMARY KEY (story_id, scope, key)
+			) STRICT`,
+			"CREATE INDEX sandbox_storage_story_idx ON sandbox_storage(story_id, scope)",
+		],
+	},
 ];

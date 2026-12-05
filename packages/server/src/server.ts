@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -22,8 +23,11 @@ import {
 	readChannelWarnings,
 	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
-import type { HealthView } from "@dramaticer/protocol";
-import { createStCompatHostExtensions } from "@dramaticer/st-compat";
+import type { HealthView, SandboxVendorAssetUrls } from "@dramaticer/protocol";
+import {
+	createStCompatHostExtensions,
+	readStVendorAssets,
+} from "@dramaticer/st-compat";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
 	AssistantCompactionCoordinator,
@@ -62,6 +66,11 @@ import {
 	type RuntimeEmbedderFactory,
 	StoryRuntimeManager,
 } from "./runtime.js";
+import {
+	type SandboxAssetsContext,
+	ensureVendorSandboxAssets,
+	handleSandboxAssetRequest,
+} from "./sandbox-assets.js";
 import { SSE_HEARTBEAT_MS } from "./sse.js";
 import { resolveStaticFile, serveStaticFile } from "./static-files.js";
 import { TurnCoordinator, TurnRunRegistry } from "./turns.js";
@@ -122,6 +131,7 @@ export interface StartServerOptions {
 
 export interface RunningServer {
 	readonly origin: string;
+	readonly bootNonce: string;
 	readonly store: StoryStore;
 	close(): Promise<void>;
 }
@@ -153,6 +163,7 @@ interface HandlerOptions {
 	readonly imagesConfig: ImagesConfig;
 	readonly imagesMediaDir: string;
 	readonly mediaDir?: string;
+	readonly sandboxAssets: SandboxAssetsContext;
 	readonly maintenanceState: MaintenanceState;
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
 	readonly heartbeatMs: number;
@@ -204,6 +215,18 @@ export async function startServer(
 			: await loadImagesConfig(images.path, imagesEnv);
 	const imagesMediaDir =
 		images?.mediaDir ?? path.join(path.dirname(options.dbPath), "images");
+	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
+	const bootNonce = randomBytes(16).toString("hex");
+	const vendorUrls: SandboxVendorAssetUrls = await ensureVendorSandboxAssets(
+		sandboxAssetsDir,
+		bootNonce,
+		readStVendorAssets(),
+	);
+	const sandboxAssets: SandboxAssetsContext = {
+		dir: sandboxAssetsDir,
+		bootNonce,
+		vendorUrls,
+	};
 	const maintenanceState = createMaintenanceState();
 	const embeddingDimensions =
 		initialConfig?.embeddings.get("default")?.dimensions;
@@ -320,6 +343,7 @@ export async function startServer(
 			imagesConfig,
 			imagesMediaDir,
 			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			sandboxAssets,
 			maintenanceState,
 			createChannel: channels?.createChannel ?? createLlmChannel,
 			heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
@@ -338,6 +362,7 @@ export async function startServer(
 	let closed = false;
 	return {
 		origin,
+		bootNonce,
 		store,
 		async close(): Promise<void> {
 			if (closed) return;
@@ -412,6 +437,17 @@ async function handleRequest(
 		throw new HttpError(403, "forbidden", "请求来源不被允许");
 	}
 	const url = parseRequestUrl(req, options.log);
+	if (
+		await handleSandboxAssetRequest(
+			res,
+			url.pathname,
+			method,
+			options.sandboxAssets.dir,
+			options.sandboxAssets.bootNonce,
+		)
+	) {
+		return;
+	}
 	if (url.pathname === "/api/health") {
 		requireMethod(method, ["GET"]);
 		const health: HealthView = {
@@ -471,6 +507,7 @@ async function handleRequest(
 			imagesConfig: options.imagesConfig,
 			imagesMediaDir: options.imagesMediaDir,
 			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			sandboxAssets: options.sandboxAssets,
 			maintenanceState: options.maintenanceState,
 			createChannel: options.createChannel,
 			extensions: options.extensions,

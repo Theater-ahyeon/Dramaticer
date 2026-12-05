@@ -1,10 +1,18 @@
+import vm from "node:vm";
+import type { SandboxFloorsMutateRequest } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
+import { createStorySandboxHeadController } from "../src/sandbox/StorySandboxHost";
 import {
 	type FloorSandboxTheme,
 	MAX_FLOOR_BRIDGE_TEXT,
 	buildFloorSandboxDocument,
 	parseFloorSandboxMessage,
 } from "../src/sandbox/floor-sandbox";
+import {
+	MAX_EVENT_LOOP_DEPTH,
+	StorySandboxEventBus,
+	sanitizeSandboxEventDepth,
+} from "../src/sandbox/story-event-bus";
 
 const THEME: FloorSandboxTheme = {
 	dataTheme: "dark",
@@ -18,7 +26,7 @@ function build(
 		html: '<div id="probe">气力：3</div>',
 		script: 'window.dramaticerBridge.sendMessage("继续");',
 		style: ".probe{color:var(--ink)}",
-		allowedDomains: [],
+		allowedDomainGroups: { media: [], cdn: [], api: [] },
 		theme: THEME,
 		permissions: ["sendMessage"],
 		...overrides,
@@ -26,7 +34,7 @@ function build(
 }
 
 describe("楼层沙箱文档", () => {
-	it("默认不联网，CSP 只允许内联脚本与样式", () => {
+	it("默认不联网，CSP 只允许内联脚本与样式，严格禁用 allow-same-origin", () => {
 		const document = build();
 		expect(document).toContain("default-src 'none'");
 		expect(document).toContain("script-src 'unsafe-inline'");
@@ -34,11 +42,32 @@ describe("楼层沙箱文档", () => {
 		expect(document).not.toContain("allow-same-origin");
 	});
 
-	it("允许的域名进入 CSP；非法域名直接失败", () => {
-		const document = build({ allowedDomains: ["example.com"] });
-		expect(document).toContain("connect-src http://example.com");
-		expect(document).toContain("wss://example.com");
-		expect(() => build({ allowedDomains: ["a;b"] })).toThrow();
+	it("三分组域名各自严格进入对应 CSP 指令；本地与非法域名直接失败", () => {
+		const document = build({
+			allowedDomainGroups: {
+				media: ["example.org"],
+				cdn: ["example.com"],
+				api: ["example.invalid:8443"],
+			},
+		});
+		expect(document).toContain(
+			"img-src data: blob: http://example.org https://example.org",
+		);
+		expect(document).toContain(
+			"script-src 'unsafe-inline' https://example.com",
+		);
+		expect(document).toContain(
+			"connect-src http://example.invalid:8443 https://example.invalid:8443 ws://example.invalid:8443 wss://example.invalid:8443",
+		);
+		expect(document).toContain("wss://example.invalid:8443");
+		expect(() =>
+			build({ allowedDomainGroups: { media: ["a;b"], cdn: [], api: [] } }),
+		).toThrow();
+		expect(() =>
+			build({
+				allowedDomainGroups: { media: [], cdn: [], api: ["127.0.0.1:8080"] },
+			}),
+		).toThrow();
 	});
 
 	it("主题变量与 data-theme 一起进沙箱", () => {
@@ -52,14 +81,24 @@ describe("楼层沙箱文档", () => {
 		expect(document).toContain("--paper");
 	});
 
-	it("交互桥只暴露白名单里的五个方法，并带联网拦截与高度上报", () => {
-		const document = build();
+	it("交互桥暴露 L0 13 能力方法、Proxy localStorage 与 about:srcdoc 相对路径保护", () => {
+		const document = build({
+			storageSnapshot: { local: { hp: "100" }, session: {} },
+		});
 		for (const method of [
 			"sendMessage",
 			"fillInput",
 			"readState",
 			"writeState",
 			"openImage",
+			"overlay",
+			"events",
+			"storage",
+			"readFloors",
+			"mutateFloors",
+			"readLore",
+			"writeLore",
+			"backgroundGenerate",
 		]) {
 			expect(document).toContain(method);
 		}
@@ -68,12 +107,326 @@ describe("楼层沙箱文档", () => {
 		expect(document).toContain("ResizeObserver");
 		expect(document).toContain("MutationObserver");
 		expect(document).toContain("floor:bridge-result");
+		expect(document).toContain("about:srcdoc");
+		expect(document).toContain("hp");
+		expect(MAX_FLOOR_BRIDGE_TEXT).toBe(16_384);
 	});
 
 	it("渲染内容以 JSON 注入，无法闭合脚本标签", () => {
 		const document = build({ html: '</script><img src=x onerror="alert(1)">' });
 		expect(document).not.toContain("</script><img");
 		expect(document).toContain("\\u003c/script");
+	});
+
+	it("生成文档保留完整主机名并允许已审批 api 域名的 fetch/XHR/WebSocket 请求", async () => {
+		const htmlDoc = build({
+			html: '<div id="probe">ok</div>',
+			script: null,
+			allowedDomainGroups: {
+				media: ["example.org"],
+				cdn: ["example.com"],
+				api: ["api.example.net", "api.example.net:8443"],
+			},
+			inlineScripts: [
+				{
+					id: "fallback-1",
+					name: "回退脚本",
+					content: "window.__inlineFallbackRan = true;",
+					isModule: false,
+				},
+			],
+		});
+		expect(htmlDoc).toContain('replace(/\\.$/, "")');
+		expect(htmlDoc).not.toContain('replace(/.$/, "")');
+
+		const scriptMatch = /<script>\n([\s\S]*?)\n<\/script>\n<\/body>/.exec(
+			htmlDoc,
+		);
+		expect(scriptMatch).not.toBeNull();
+		const inlineJs = scriptMatch?.[1] ?? "";
+
+		const posted: unknown[] = [];
+		const fetchedUrls: string[] = [];
+		const appendedScripts: { textContent: string; type: string }[] = [];
+		const listeners = new Map<string, ((...args: unknown[]) => void)[]>();
+		const docListeners = new Map<string, ((...args: unknown[]) => void)[]>();
+		const floorRoot = {
+			innerHTML: "",
+			querySelectorAll: () => [],
+		};
+		const makeEl = (tag: string) => ({
+			tagName: tag,
+			textContent: "",
+			type: "",
+			style: { setProperty: () => {} },
+			attributes: [],
+			setAttribute: () => {},
+			addEventListener: () => {},
+		});
+		const fakeDocument = {
+			documentElement: {
+				scrollHeight: 100,
+				setAttribute: () => {},
+				removeAttribute: () => {},
+				style: { setProperty: () => {} },
+			},
+			body: {
+				scrollHeight: 100,
+				appendChild: (el: {
+					tagName?: string;
+					textContent: string;
+					type: string;
+				}) => {
+					if (el.tagName === "script" && el.textContent) {
+						appendedScripts.push({
+							textContent: el.textContent,
+							type: el.type,
+						});
+					}
+					return el;
+				},
+			},
+			head: { appendChild: () => {} },
+			createElement: (tag: string) => makeEl(tag),
+			getElementById: (id: string) => (id === "floor-root" ? floorRoot : null),
+			addEventListener: (type: string, fn: (...args: unknown[]) => void) => {
+				const arr = docListeners.get(type) ?? [];
+				arr.push(fn);
+				docListeners.set(type, arr);
+			},
+		};
+		function FakeXhr() {}
+		FakeXhr.prototype.open = (method: string, url: string) => {
+			fetchedUrls.push(`XHR:${method}:${url}`);
+		};
+		function FakeWs(this: { url: string }, url: string) {
+			this.url = url;
+			fetchedUrls.push(`WS:${url}`);
+		}
+		const fakeWindow: Record<string, unknown> = {
+			URL,
+			Event: class Event {
+				readonly type: string;
+				constructor(type: string) {
+					this.type = type;
+				}
+			},
+			XMLHttpRequest: FakeXhr,
+			WebSocket: FakeWs,
+			fetch: async (url: string) => {
+				fetchedUrls.push(`FETCH:${url}`);
+				return { ok: true };
+			},
+			addEventListener: (type: string, fn: (...args: unknown[]) => void) => {
+				const arr = listeners.get(type) ?? [];
+				arr.push(fn);
+				listeners.set(type, arr);
+			},
+		};
+		fakeWindow.window = fakeWindow;
+		fakeWindow.document = fakeDocument;
+		fakeWindow.parent = {
+			postMessage: (msg: unknown) => {
+				posted.push(msg);
+			},
+		};
+
+		vm.createContext(fakeWindow);
+		vm.runInContext(inlineJs, fakeWindow);
+		for (const s of appendedScripts) {
+			vm.runInContext(s.textContent, fakeWindow);
+		}
+		expect(fakeWindow.__inlineFallbackRan).toBe(true);
+
+		const runFetch = fakeWindow.fetch as (url: string) => Promise<unknown>;
+		const apiHttpUrl = ["https", "://api.example.net/v1/chat"].join("");
+		const apiPortUrl = ["https", "://api.example.net:8443/v1/chat"].join("");
+		const apiXhrUrl = ["https", "://api.example.net/v1/stream"].join("");
+		const apiWsUrl = ["wss", "://api.example.net:8443/ws"].join("");
+		await expect(runFetch(apiHttpUrl)).resolves.toBeDefined();
+		await expect(runFetch(apiPortUrl)).resolves.toBeDefined();
+
+		const xhr = new (
+			fakeWindow.XMLHttpRequest as new () => {
+				open: (m: string, u: string) => void;
+			}
+		)();
+		expect(() => xhr.open("POST", apiXhrUrl)).not.toThrow();
+		expect(
+			() => new (fakeWindow.WebSocket as new (u: string) => unknown)(apiWsUrl),
+		).not.toThrow();
+
+		// 非 api 组域名与本地 API 仍被拒绝
+		expect(() => runFetch("https://example.org/pic.png")).toThrow(
+			/沙箱拒绝联网请求/,
+		);
+		expect(() => runFetch("https://example.com/lib.js")).toThrow(
+			/沙箱拒绝联网请求/,
+		);
+		expect(() => runFetch("/api/stories/s1")).toThrow(/沙箱拒绝联网请求/);
+		expect(fetchedUrls).toEqual([
+			`FETCH:${apiHttpUrl}`,
+			`FETCH:${apiPortUrl}`,
+			`XHR:POST:${apiXhrUrl}`,
+			`WS:${apiWsUrl}`,
+		]);
+		expect(
+			posted.some(
+				(msg) =>
+					typeof msg === "object" &&
+					msg !== null &&
+					(msg as { type?: string }).type === "floor:violation",
+			),
+		).toBe(true);
+	});
+});
+
+describe("StorySandboxEventBus 环路深度校验与 StorySandboxHost CAS 刷新", () => {
+	it("拦截负数、NaN、Infinity、小数与 >= MAX_EVENT_LOOP_DEPTH 的事件深度", () => {
+		const bus = new StorySandboxEventBus();
+		const received: unknown[] = [];
+		bus.registerFrame(
+			"f2",
+			() =>
+				({
+					postMessage: (msg: unknown) => {
+						received.push(msg);
+					},
+				}) as unknown as Window,
+		);
+
+		for (const badDepth of [
+			-1,
+			-10,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			Number.NEGATIVE_INFINITY,
+			1.5,
+			MAX_EVENT_LOOP_DEPTH,
+			MAX_EVENT_LOOP_DEPTH + 1,
+		]) {
+			expect(sanitizeSandboxEventDepth(badDepth)).toBeNull();
+			const res = bus.emit(
+				"floor:added",
+				{ badDepth },
+				{ sourceFrameId: "f1", depth: badDepth },
+			);
+			expect(res.delivered).toBe(0);
+			expect(res.droppedReason).toBeDefined();
+		}
+		expect(received).toHaveLength(0);
+
+		expect(sanitizeSandboxEventDepth(undefined)).toBe(0);
+		expect(sanitizeSandboxEventDepth(3)).toBe(3);
+		const okRes = bus.emit(
+			"floor:added",
+			{ ok: true },
+			{ sourceFrameId: "f1", depth: 3 },
+		);
+		expect(okRes.delivered).toBe(1);
+		expect(received).toEqual([
+			{
+				type: "sandbox:event",
+				event: "floor:added",
+				payload: { ok: true },
+				depth: 4,
+			},
+		]);
+	});
+
+	it("StorySandboxHost CAS 控制器在连续 mutateFloors 与回合变更事件后刷新 headNodeId 与 headRevision", async () => {
+		const bus = new StorySandboxEventBus();
+		const sentRequests: SandboxFloorsMutateRequest[] = [];
+		let serverHead = { headNodeId: "n1", headRevision: 1 };
+		let fetchCount = 0;
+		const windowListeners = new Set<() => void>();
+		let onFloorMutatedCalls = 0;
+
+		const controller = createStorySandboxHeadController({
+			storyId: "story-1",
+			hostFrameId: "story-host:story-1",
+			initialHead: serverHead,
+			eventBus: bus,
+			fetchHostBootstrap: async () => {
+				fetchCount += 1;
+				return serverHead;
+			},
+			mutateSandboxFloors: async (_storyId, request) => {
+				sentRequests.push(request);
+				if (
+					request.expectedHeadId !== serverHead.headNodeId ||
+					request.expectedRevision !== serverHead.headRevision
+				) {
+					throw new Error("409 CAS_CONFLICT");
+				}
+				const nextRev = serverHead.headRevision + 1;
+				serverHead = { headNodeId: `n${nextRev}`, headRevision: nextRev };
+				return {
+					storyId: "story-1",
+					headNodeId: serverHead.headNodeId,
+					headRevision: serverHead.headRevision,
+					createdNodeIds: [serverHead.headNodeId],
+					hiddenChangedNodeIds: [],
+					messages: [],
+				};
+			},
+			onFloorMutated: () => {
+				onFloorMutatedCalls += 1;
+				for (const fn of windowListeners) fn();
+			},
+			subscribeFloorsMutated: (handler) => {
+				windowListeners.add(handler);
+				return () => {
+					windowListeners.delete(handler);
+				};
+			},
+		});
+
+		// 1. 连续调用两次 mutateFloors（模拟 setChatMessages + createChatMessages）
+		const res1 = await controller.mutateFloors("st-helper-host", [
+			{ op: "set", message_id: 0, message: "更新头楼" },
+		]);
+		const res2 = await controller.mutateFloors("st-helper-host", [
+			{ op: "create", role: "assistant", message: "追加楼层" },
+		]);
+		expect(res1.headNodeId).toBe("n2");
+		expect(res1.headRevision).toBe(2);
+		expect(res2.headNodeId).toBe("n3");
+		expect(res2.headRevision).toBe(3);
+		expect(onFloorMutatedCalls).toBe(2);
+		// 自身触发的 onFloorMutated 不应引起多余 bootstrap 回拉
+		expect(fetchCount).toBe(0);
+
+		// 2. 外部回合完成触发 floor:added，应自动拉取最新 head 并反映到后续 mutateFloors
+		serverHead = { headNodeId: "n4", headRevision: 4 };
+		bus.emit("floor:added", { nodeId: "n4" });
+		const res3 = await controller.mutateFloors("st-helper-host", [
+			{ op: "set", message_id: 1, message: "回合后编辑" },
+		]);
+		expect(fetchCount).toBe(1);
+		expect(res3.headNodeId).toBe("n5");
+		expect(res3.headRevision).toBe(5);
+
+		// 3. 外部 dramaticer:floors-mutated 事件同样刷新 CAS
+		serverHead = { headNodeId: "n6", headRevision: 6 };
+		for (const fn of windowListeners) fn();
+		const res4 = await controller.mutateFloors("st-helper-host", [
+			{ op: "create", role: "assistant", message: "再次追加" },
+		]);
+		expect(fetchCount).toBe(2);
+		expect(res4.headNodeId).toBe("n7");
+		expect(res4.headRevision).toBe(7);
+
+		expect(
+			sentRequests.map((r) => [r.expectedHeadId, r.expectedRevision]),
+		).toEqual([
+			["n1", 1],
+			["n2", 2],
+			["n4", 4],
+			["n6", 6],
+		]);
+
+		controller.dispose();
 	});
 });
 

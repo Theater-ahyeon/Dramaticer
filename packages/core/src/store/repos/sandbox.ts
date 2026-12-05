@@ -1,9 +1,12 @@
-// StoryStore 的领域仓储：沙箱拒绝记录（v5 §7）。
-// 允许名单与检测结果存在故事的 kv 上；这里只负责追加与读取拒绝事件。
+// StoryStore 的领域仓储：沙箱拒绝记录与沙箱持久化存储（M5 契约）。
 import {
+	SANDBOX_STORAGE_STORY_QUOTA_BYTES,
 	type SandboxRejection,
 	type SandboxRejectionKind,
+	type SandboxStorageEntry,
+	type SandboxStorageScope,
 	isSandboxRejectionKind,
+	isSandboxStorageScope,
 } from "../../domain/sandbox.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
@@ -17,6 +20,14 @@ interface SandboxRejectionRow {
 	readonly target: string;
 	readonly reason: string;
 	readonly created_at: string;
+}
+
+interface SandboxStorageRow {
+	readonly story_id: string;
+	readonly scope: string;
+	readonly key: string;
+	readonly value: string;
+	readonly updated_at: string;
 }
 
 function rowToRejection(row: SandboxRejectionRow): SandboxRejection {
@@ -35,9 +46,31 @@ function rowToRejection(row: SandboxRejectionRow): SandboxRejection {
 	};
 }
 
+function rowToStorageEntry(row: SandboxStorageRow): SandboxStorageEntry {
+	if (!isSandboxStorageScope(row.scope)) {
+		throw new Error(`沙箱存储作用域不合法：${row.scope}`);
+	}
+	return {
+		storyId: row.story_id,
+		scope: row.scope,
+		key: row.key,
+		value: row.value,
+		updatedAt: row.updated_at,
+	};
+}
+
 function assertRecordText(value: unknown, label: string): string {
 	if (typeof value !== "string" || value.trim().length === 0) {
 		throw new Error(`${label} 必须是非空字符串`);
+	}
+	return value;
+}
+
+function assertStorageScope(value: unknown): SandboxStorageScope {
+	if (!isSandboxStorageScope(value)) {
+		throw new Error(
+			`沙箱存储 scope 只能是 local 或 session，实际为 ${String(value)}`,
+		);
 	}
 	return value;
 }
@@ -103,5 +136,134 @@ export class SandboxRepo extends StoreRepo {
 			)
 			.all(storyId, limit) as SandboxRejectionRow[];
 		return rows.map(rowToRejection);
+	}
+
+	listSandboxStorage(
+		storyId: string,
+		scope?: SandboxStorageScope,
+	): readonly SandboxStorageEntry[] {
+		assertNonEmptyString(storyId, "storyId");
+		if (scope !== undefined) {
+			assertStorageScope(scope);
+			const rows = this.db
+				.prepare(
+					`SELECT story_id, scope, key, value, updated_at
+					FROM sandbox_storage
+					WHERE story_id = ? AND scope = ?
+					ORDER BY key ASC`,
+				)
+				.all(storyId, scope) as SandboxStorageRow[];
+			return rows.map(rowToStorageEntry);
+		}
+		const rows = this.db
+			.prepare(
+				`SELECT story_id, scope, key, value, updated_at
+				FROM sandbox_storage
+				WHERE story_id = ?
+				ORDER BY scope ASC, key ASC`,
+			)
+			.all(storyId) as SandboxStorageRow[];
+		return rows.map(rowToStorageEntry);
+	}
+
+	getSandboxStorageUsageBytes(storyId: string): number {
+		assertNonEmptyString(storyId, "storyId");
+		const row = this.db
+			.prepare(
+				`SELECT COALESCE(SUM(length(CAST(key AS BLOB)) + length(CAST(value AS BLOB))), 0) AS total
+				FROM sandbox_storage
+				WHERE story_id = ?`,
+			)
+			.get(storyId) as { readonly total: number } | undefined;
+		return Number(row?.total ?? 0);
+	}
+
+	setSandboxStorageItem(
+		storyId: string,
+		scope: SandboxStorageScope,
+		key: string,
+		value: string,
+	): { readonly totalBytes: number } {
+		assertNonEmptyString(storyId, "storyId");
+		assertStorageScope(scope);
+		if (typeof key !== "string" || key.length === 0) {
+			throw new Error("沙箱存储键必须是非空字符串");
+		}
+		if (typeof value !== "string") {
+			throw new Error("沙箱存储值必须是字符串");
+		}
+		const itemBytes =
+			Buffer.byteLength(key, "utf8") + Buffer.byteLength(value, "utf8");
+		if (itemBytes > SANDBOX_STORAGE_STORY_QUOTA_BYTES) {
+			throw new Error(
+				`沙箱存储条目超出单故事 ${SANDBOX_STORAGE_STORY_QUOTA_BYTES} 字节配额`,
+			);
+		}
+		const now = new Date().toISOString();
+		return this.db.transaction(() => {
+			const existing = this.db
+				.prepare(
+					`SELECT length(CAST(key AS BLOB)) + length(CAST(value AS BLOB)) AS bytes
+					FROM sandbox_storage
+					WHERE story_id = ? AND scope = ? AND key = ?`,
+				)
+				.get(storyId, scope, key) as { readonly bytes: number } | undefined;
+			const currentTotal = this.getSandboxStorageUsageBytes(storyId);
+			const nextTotal = currentTotal - Number(existing?.bytes ?? 0) + itemBytes;
+			if (nextTotal > SANDBOX_STORAGE_STORY_QUOTA_BYTES) {
+				throw new Error(
+					`沙箱存储总量将达到 ${nextTotal} 字节，超出单故事 ${SANDBOX_STORAGE_STORY_QUOTA_BYTES} 字节配额`,
+				);
+			}
+			this.db
+				.prepare(
+					`INSERT INTO sandbox_storage (story_id, scope, key, value, updated_at)
+					VALUES (?, ?, ?, ?, ?)
+					ON CONFLICT(story_id, scope, key) DO UPDATE SET
+						value = excluded.value,
+						updated_at = excluded.updated_at`,
+				)
+				.run(storyId, scope, key, value, now);
+			return { totalBytes: nextTotal };
+		})();
+	}
+
+	removeSandboxStorageItem(
+		storyId: string,
+		scope: SandboxStorageScope,
+		key: string,
+	): void {
+		assertNonEmptyString(storyId, "storyId");
+		assertStorageScope(scope);
+		if (typeof key !== "string" || key.length === 0) {
+			throw new Error("沙箱存储键必须是非空字符串");
+		}
+		this.db
+			.prepare(
+				"DELETE FROM sandbox_storage WHERE story_id = ? AND scope = ? AND key = ?",
+			)
+			.run(storyId, scope, key);
+	}
+
+	clearSandboxStorage(storyId: string, scope?: SandboxStorageScope): void {
+		assertNonEmptyString(storyId, "storyId");
+		if (scope !== undefined) {
+			assertStorageScope(scope);
+			this.db
+				.prepare("DELETE FROM sandbox_storage WHERE story_id = ? AND scope = ?")
+				.run(storyId, scope);
+			return;
+		}
+		this.db
+			.prepare("DELETE FROM sandbox_storage WHERE story_id = ?")
+			.run(storyId);
+	}
+
+	purgeStorySandboxStorage(storyId: string): number {
+		assertNonEmptyString(storyId, "storyId");
+		const result = this.db
+			.prepare("DELETE FROM sandbox_storage WHERE story_id = ?")
+			.run(storyId);
+		return Number(result.changes);
 	}
 }

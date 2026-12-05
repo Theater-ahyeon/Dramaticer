@@ -1,5 +1,4 @@
 import type { JsonValue } from "../json.js";
-import type { FloorBridgeCapability } from "./sandbox.js";
 
 /**
  * 5 点核心扩展总线清单（§1.3，经 Deletion Test 收敛）。
@@ -69,6 +68,47 @@ export function isHighPrivilegeSandboxCapability(
 	capability: SandboxBridgeCapability | string,
 ): boolean {
 	return HIGH_PRIVILEGE_CAPABILITY_SET.has(capability);
+}
+
+export function isSandboxBridgeCapability(
+	value: unknown,
+): value is SandboxBridgeCapability {
+	return typeof value === "string" && ALL_SANDBOX_CAPABILITY_SET.has(value);
+}
+
+export function assertSandboxBridgeCapability(
+	value: unknown,
+	label: string,
+): SandboxBridgeCapability {
+	if (!isSandboxBridgeCapability(value)) {
+		throw new Error(
+			`${label} 只能是 ${SANDBOX_BRIDGE_CAPABILITIES.join("、")}，实际为 ${String(value)}`,
+		);
+	}
+	return value;
+}
+
+/** 沙箱能力列表：允许省略，出现时不能重复。 */
+export function assertSandboxBridgeCapabilities(
+	value: unknown,
+	label: string,
+): SandboxBridgeCapability[] {
+	if (value === undefined) return [];
+	if (!Array.isArray(value)) {
+		throw new Error(`${label} 必须是数组`);
+	}
+	const seen = new Set<SandboxBridgeCapability>();
+	return value.map((item, index) => {
+		const capability = assertSandboxBridgeCapability(
+			item,
+			`${label}[${index}]`,
+		);
+		if (seen.has(capability)) {
+			throw new Error(`${label} 重复声明了 ${capability}`);
+		}
+		seen.add(capability);
+		return capability;
+	});
 }
 
 /** 解析沙箱实际开放的能力列表：高权限能力默认关闭，须显式授予才生效（I18）。 */
@@ -365,7 +405,7 @@ export interface FloorRendererDefinition {
 	/** 认领的正则；与 blockTypes 是「或」的关系。 */
 	readonly patterns?: readonly RegExp[];
 	/** 这个渲染器要用的交互桥能力。 */
-	readonly permissions?: readonly FloorBridgeCapability[];
+	readonly permissions?: readonly SandboxBridgeCapability[];
 	/** 可选的台账写域前缀白名单（领域中性，缺省不附加额外写域限制）。 */
 	readonly allowedStatePrefixes?: readonly string[];
 	render(
@@ -384,7 +424,7 @@ export interface FloorRenderedFloor {
 	readonly html: string;
 	readonly script: string | null;
 	readonly style: string | null;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 }
 
 export interface FloorRenderFailure {

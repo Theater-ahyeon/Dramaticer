@@ -1,32 +1,79 @@
 import type { JsonValue } from "@dramaticer/core";
 import type { StHelperScript } from "../st-helper-host/scripts.js";
 
+export interface StCardUiFloorWindowItem {
+	readonly message_id: number;
+	readonly nodeId?: string;
+	readonly role: "system" | "user" | "assistant";
+	readonly name: string;
+	readonly message: string;
+	readonly is_hidden: boolean;
+	readonly swipe_id: number;
+	readonly swipes?: readonly string[];
+}
+
+export interface StCardUiLoreItem {
+	readonly id: string;
+	readonly name: string;
+	readonly content: string;
+	readonly constant: boolean;
+	readonly keywords: readonly string[];
+	readonly edited?: boolean;
+	readonly disabled?: boolean;
+	readonly locked?: boolean;
+}
+
 /**
- * 楼层沙箱里的酒馆前端垫片：把 `getVariables` 一类叫法映射到
- * `window.dramaticerBridge`，变量落在台账的 `mvu.*` 命名空间，写入由服务端
- * 结算器校验（I16）。读走本地缓存，保持酒馆脚本习惯的同步调用。
+ * 楼层沙箱与故事级常驻沙箱共用的酒馆前端垫片：
+ * - 变量落 `mvu.*` 经受守网关校验（I16），`$native` 与 `SillyTavern.getContext()` 严格只读冻结；
+ * - 提供 `window.Mvu`、只读 `SillyTavern.getContext()`、`getChatMessages`/`setChatMessages`/`createChatMessages`、
+ *   `getLorebookEntries`/`setLorebookEntries` 与 `overlay` 声明式浮层入口；
+ * - 每个脚本独立隔离执行，捕获 `SecurityError`（如访问 `parent.document`/`top.document`）不波及同页其它脚本。
  */
 export interface StCardUiScriptInput {
+	readonly storyId?: string;
+	readonly rendererId?: string;
 	readonly nodeId: string;
 	readonly characterName: string;
 	readonly raw: string;
 	readonly mvu: JsonValue;
 	readonly nativeState?: JsonValue;
+	readonly floorsWindow?: readonly StCardUiFloorWindowItem[];
+	readonly loreEntries?: readonly StCardUiLoreItem[];
 	readonly scripts: readonly Pick<StHelperScript, "id" | "name" | "content">[];
 	readonly events: Readonly<Record<string, string>>;
 }
 
 export function buildStCardUiScript(input: StCardUiScriptInput): string {
+	const fallbackMessage: StCardUiFloorWindowItem = {
+		message_id: 0,
+		nodeId: input.nodeId,
+		role: "assistant",
+		name: input.characterName,
+		message: input.raw,
+		is_hidden: false,
+		swipe_id: 0,
+		swipes: [input.raw],
+	};
+	const initialFloors =
+		input.floorsWindow && input.floorsWindow.length > 0
+			? input.floorsWindow
+			: [fallbackMessage];
 	const bootstrap = JSON.stringify({
+		storyId: input.storyId ?? "",
+		rendererId: input.rendererId ?? "st-helper-host",
 		nodeId: input.nodeId,
 		characterName: input.characterName,
 		raw: input.raw,
 		mvu: input.mvu,
 		nativeState: input.nativeState ?? {},
+		floorsWindow: initialFloors,
+		loreEntries: input.loreEntries ?? [],
 		events: input.events,
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
 		input.scripts.map((script) => ({
+			id: script.id,
 			name: script.name,
 			content: script.content,
 			isModule: isEsModuleScript(script.content),
@@ -37,6 +84,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	var boot = ${bootstrap};
 	var local = isObject(boot.mvu) ? clone(boot.mvu) : {};
 	var listeners = Object.create(null);
+	var floorsCache = Array.isArray(boot.floorsWindow) ? clone(boot.floorsWindow) : [];
+	var loreCache = Array.isArray(boot.loreEntries) ? clone(boot.loreEntries) : [];
 
 	function isObject(value) {
 		return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -59,6 +108,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	var nativeView = deepFreeze(isObject(boot.nativeState) ? clone(boot.nativeState) : {});
 	function report(error) {
 		console.error("[st-compat]", error);
+	}
+	function reportSecurityError(scriptName, error) {
+		var message = error && error.message ? error.message : String(error);
+		report("脚本「" + scriptName + "」触发安全隔离：" + message);
+		try {
+			if (typeof parent !== "undefined" && parent && typeof parent.postMessage === "function") {
+				parent.postMessage({
+					type: "floor:violation",
+					kind: "bridge",
+					target: "parent.document",
+					reason: "安全沙箱已隔离跨域 DOM 访问（" + scriptName + "）：" + message
+				}, "*");
+			}
+		} catch (_ignored) {}
 	}
 	function splitPath(path) {
 		if (Array.isArray(path)) return path.map(String);
@@ -92,10 +155,16 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}
 		delete current[path[path.length - 1]];
 	}
+	function callBridge(method, arg) {
+		if (!window.dramaticerBridge || typeof window.dramaticerBridge[method] !== "function") {
+			return Promise.reject(new Error("沙箱未开放交互桥能力：" + method));
+		}
+		return window.dramaticerBridge[method](arg);
+	}
 	function writeState(path, op, value) {
 		var write = { path: path, op: op };
 		if (op === "set") write.value = value;
-		return window.dramaticerBridge.writeState(write).catch(function (error) {
+		return callBridge("writeState", write).catch(function (error) {
 			report(error);
 			return null;
 		});
@@ -207,29 +276,139 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		listeners = Object.create(null);
 	}
 
-	var message = {
-		message_id: 0,
-		role: "assistant",
-		message: boot.raw,
-		name: boot.characterName,
-		is_hidden: false,
-		swipe_id: 0,
-		swipes: [boot.raw]
-	};
-	function getChatMessages() {
-		return [clone(message)];
+	function resolveIndex(index, len) {
+		return index < 0 ? len + index : index;
 	}
-	function getChatMessage() {
-		return clone(message);
+	function resolveRange(range, len) {
+		if (len === 0) return [0, -1];
+		if (range === undefined || range === null) return [0, len - 1];
+		if (typeof range === "number") {
+			if (range <= 0) return [0, -1];
+			return [Math.max(0, len - range), len - 1];
+		}
+		if (typeof range === "string") {
+			var text = range.trim();
+			if (text === "latest") return [len - 1, len - 1];
+			var match = /^(-?\d+)-(-?\d+|latest)$/.exec(text);
+			if (match !== null) {
+				var start = resolveIndex(Number(match[1]), len);
+				var end = match[2] === "latest" ? len - 1 : resolveIndex(Number(match[2]), len);
+				return [Math.max(0, start), Math.min(len - 1, end)];
+			}
+			var single = Number(text);
+			if (Number.isInteger(single)) {
+				var idx = resolveIndex(single, len);
+				return [idx, idx];
+			}
+		}
+		if (isObject(range)) {
+			var s = range.start === undefined ? 0 : resolveIndex(range.start, len);
+			var e = range.end === undefined ? len - 1 : resolveIndex(range.end, len);
+			return [Math.max(0, s), Math.min(len - 1, e)];
+		}
+		return [0, len - 1];
+	}
+	function getChatMessages(range, options) {
+		var bounds = resolveRange(range, floorsCache.length);
+		var out = [];
+		for (var i = bounds[0]; i <= bounds[1]; i += 1) {
+			var item = floorsCache[i];
+			if (!item) continue;
+			if (options && options.role && options.role !== "all" && item.role !== options.role) continue;
+			if (options && options.hide_state && options.hide_state !== "all") {
+				if (item.is_hidden !== (options.hide_state === "hidden")) continue;
+			}
+			out.push(clone(item));
+		}
+		return out;
+	}
+	function getChatMessage(messageId) {
+		var target = floorsCache[messageId];
+		if (!target) return null;
+		return clone(target);
 	}
 	function getLastMessageId() {
-		return 0;
+		return floorsCache.length > 0 ? floorsCache.length - 1 : 0;
 	}
 	function getCurrentMessageId() {
-		return 0;
+		return getLastMessageId();
 	}
-	function setChatMessages() {
-		throw new Error("楼层原文不可修改（I4）");
+	function refreshChatMessages(query) {
+		return callBridge("readFloors", query || {}).then(function (result) {
+			if (result && Array.isArray(result.messages)) {
+				floorsCache = clone(result.messages);
+			}
+			return getChatMessages();
+		});
+	}
+	function setChatMessages(updates) {
+		if (!Array.isArray(updates)) {
+			return Promise.reject(new Error("setChatMessages 的参数必须是数组"));
+		}
+		var operations = updates.map(function (item) {
+			return {
+				op: "set",
+				message_id: item.message_id,
+				...(item.message !== undefined ? { message: item.message } : {}),
+				...(item.is_hidden !== undefined ? { is_hidden: item.is_hidden } : {}),
+				...(item.swipe_id !== undefined ? { swipe_id: item.swipe_id } : {})
+			};
+		});
+		return callBridge("mutateFloors", {
+			renderer: boot.rendererId,
+			operations: operations
+		}).then(function (result) {
+			if (result && Array.isArray(result.messages)) {
+				floorsCache = clone(result.messages);
+			}
+			return result;
+		});
+	}
+	function createChatMessages(messages) {
+		if (!Array.isArray(messages)) {
+			return Promise.reject(new Error("createChatMessages 的参数必须是数组"));
+		}
+		var operations = messages.map(function (item) {
+			return {
+				op: "create",
+				role: item.role || "assistant",
+				message: String(item.message || "")
+			};
+		});
+		return callBridge("mutateFloors", {
+			renderer: boot.rendererId,
+			operations: operations
+		}).then(function (result) {
+			if (result && Array.isArray(result.messages)) {
+				floorsCache = clone(result.messages);
+			}
+			return result;
+		});
+	}
+	function getLorebookEntries() {
+		return callBridge("readLore", {}).then(function (result) {
+			if (result && Array.isArray(result.entries)) {
+				loreCache = clone(result.entries);
+			}
+			return clone(loreCache);
+		});
+	}
+	function setLorebookEntries(entries) {
+		if (!Array.isArray(entries)) {
+			return Promise.reject(new Error("setLorebookEntries 的参数必须是数组"));
+		}
+		return callBridge("writeLore", {
+			renderer: boot.rendererId,
+			entries: entries
+		}).then(function (result) {
+			if (result && Array.isArray(result.entries)) {
+				loreCache = clone(result.entries);
+			}
+			return result;
+		});
+	}
+	function registerOverlay(descriptor) {
+		return callBridge("overlay", descriptor);
 	}
 
 	function triggerSlash(command) {
@@ -244,12 +423,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			if (argument.trim().length === 0) {
 				return Promise.reject(new Error("/send 后面要有消息内容"));
 			}
-			return window.dramaticerBridge.sendMessage(argument).then(function () {
+			return callBridge("sendMessage", argument).then(function () {
 				return "";
 			});
 		}
 		if (name === "setinput" || name === "input") {
-			return window.dramaticerBridge.fillInput(argument).then(function () {
+			return callBridge("fillInput", argument).then(function () {
 				return "";
 			});
 		}
@@ -260,7 +439,68 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		return Promise.reject(new Error("不支持的指令：/" + name));
 	}
 	function openImage(source) {
-		return window.dramaticerBridge.openImage(source);
+		return callBridge("openImage", source);
+	}
+
+	var mvuGlobal = Object.freeze({
+		getMvuData: function () { return { stat_data: getVariables() }; },
+		getVariable: getVariable,
+		setVariable: insertOrAssignVariable,
+		insertOrAssignVariable: insertOrAssignVariable,
+		insertOrAssignVariables: insertOrAssignVariables,
+		replaceVariables: replaceVariables,
+		updateVariablesWith: updateVariablesWith,
+		deleteVariable: deleteVariable
+	});
+	window.Mvu = mvuGlobal;
+
+	function buildReadOnlyStContext() {
+		return deepFreeze({
+			chat: clone(floorsCache),
+			name1: "你",
+			name2: boot.characterName,
+			characterId: 0,
+			chatId: boot.storyId || boot.nodeId,
+			characters: [{ name: boot.characterName }],
+			chatMetadata: {},
+			extensionSettings: {},
+			eventSource: {
+				on: eventOn,
+				once: eventOnce,
+				emit: eventEmit,
+				removeListener: eventRemoveListener
+			},
+			event_types: clone(boot.events),
+			$native: clone(nativeView),
+			nativeProjection: clone(nativeView)
+		});
+	}
+	var frozenSillyTavern = Object.freeze({
+		getContext: buildReadOnlyStContext
+	});
+	window.SillyTavern = frozenSillyTavern;
+
+	if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+		window.addEventListener("message", function (event) {
+			if (typeof parent !== "undefined" && event.source !== parent) return;
+			var data = event.data;
+			if (!data || typeof data !== "object" || data.type !== "sandbox:event") return;
+			var evtName = data.event;
+			var payload = data.payload;
+			if (evtName === "state:changed" && isObject(payload)) {
+				if (isObject(payload.mvu)) local = clone(payload.mvu);
+				if (isObject(payload.nativeState)) nativeView = deepFreeze(clone(payload.nativeState));
+			}
+			if (evtName === "floor:added" || evtName === "floor:updated" || evtName === "branch:switched") {
+				if (payload && Array.isArray(payload.floorsWindow)) {
+					floorsCache = clone(payload.floorsWindow);
+				}
+				if (evtName === "floor:added") eventEmit(boot.events.MESSAGE_RECEIVED || "message_received", getLastMessageId());
+				if (evtName === "floor:updated") eventEmit(boot.events.MESSAGE_UPDATED || "message_updated", getLastMessageId());
+				if (evtName === "branch:switched") eventEmit(boot.events.CHAT_CHANGED || "chat_changed", boot.storyId || boot.nodeId);
+			}
+			eventEmit(evtName, payload);
+		});
 	}
 
 	var api = {
@@ -283,7 +523,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		getChatMessage: getChatMessage,
 		getLastMessageId: getLastMessageId,
 		getCurrentMessageId: getCurrentMessageId,
+		refreshChatMessages: refreshChatMessages,
 		setChatMessages: setChatMessages,
+		createChatMessages: createChatMessages,
+		getLorebookEntries: getLorebookEntries,
+		setLorebookEntries: setLorebookEntries,
+		registerOverlay: registerOverlay,
 		triggerSlash: triggerSlash,
 		openImage: openImage,
 		tavern_events: boot.events
@@ -293,6 +538,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	});
 	window.TavernHelper = api;
 	window.tavern_events = boot.events;
+
+	window.__stReportSecurityError = reportSecurityError;
 
 	var scripts = ${scriptsJson};
 	scripts.forEach(function (entry) {
@@ -308,11 +555,15 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				element.textContent =
 					"try {\n\t(function () {\n\t\treturn (async function () {\n" +
 					entry.content +
-					"\n\t\t})();\n\t})().catch(function (error) {\n\t\tconsole.error(" +
+					"\n\t\t})();\n\t})().catch(function (error) {\n\t\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\t\twindow.__stReportSecurityError(" +
+					JSON.stringify(entry.name) +
+					", error);\n\t\t} else {\n\t\t\tconsole.error(" +
 					JSON.stringify("[st-compat] 脚本「" + entry.name + "」失败：") +
-					" + error);\n\t});\n} catch (error) {\n\tconsole.error(" +
+					" + error);\n\t\t}\n\t});\n} catch (error) {\n\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\twindow.__stReportSecurityError(" +
+					JSON.stringify(entry.name) +
+					", error);\n\t} else {\n\t\tconsole.error(" +
 					JSON.stringify("[st-compat] 脚本「" + entry.name + "」无法执行：") +
-					" + error);\n}";
+					" + error);\n\t}\n}";
 			}
 			document.body.appendChild(element);
 			return;
@@ -321,10 +572,18 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		try {
 			var runner = new Function("return (async function () {\n" + entry.content + "\n})();");
 			Promise.resolve(runner()).catch(function (error) {
-				console.error("[st-compat] 脚本「" + entry.name + "」失败：" + error);
+				if (error && error.name === "SecurityError") {
+					reportSecurityError(entry.name, error);
+				} else {
+					console.error("[st-compat] 脚本「" + entry.name + "」失败：" + error);
+				}
 			});
 		} catch (error) {
-			console.error("[st-compat] 脚本「" + entry.name + "」无法执行：" + error);
+			if (error && error.name === "SecurityError") {
+				reportSecurityError(entry.name, error);
+			} else {
+				console.error("[st-compat] 脚本「" + entry.name + "」无法执行：" + error);
+			}
 		}
 	});
 })();`;

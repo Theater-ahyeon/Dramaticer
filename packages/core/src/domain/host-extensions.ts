@@ -1,16 +1,17 @@
 import type { JsonObject } from "../json.js";
+import type { JsonValue } from "../json.js";
 import type { CardDependencyReport } from "./card-dependencies.js";
 import type { TransportRewriter } from "./compiled-turn.js";
 import type { ContextSlotContent } from "./context-trace.js";
 import type { ContextSlotName } from "./context.js";
 import type {
 	RegisteredFloorRenderer,
+	SandboxBridgeCapability,
 	TurnHookBudget,
 	TurnHookOutcome,
 } from "./extensions.js";
 import type { LedgerWritePriority } from "./ledger.js";
 import type { UnitOfWorkPorts } from "./ports.js";
-import type { FloorBridgeCapability } from "./sandbox.js";
 import type { WritingView } from "./writing.js";
 
 /** 解析后的角色卡句柄；原始生态结构由编解码扩展包在内部维护（I15）。 */
@@ -284,13 +285,39 @@ export interface FloorRendererSummary {
 	readonly id: string;
 	readonly plugin: string;
 	readonly name: string;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly enabled: boolean;
 }
 
 export interface FloorRendererWritePolicy {
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly allowedStatePrefixes?: readonly string[];
+}
+
+export interface StorySandboxHostScriptEntry {
+	readonly id: string;
+	readonly name: string;
+	readonly content: string;
+	readonly isModule: boolean;
+}
+
+export interface StorySandboxHostPayload {
+	readonly renderer: string;
+	readonly characterName: string;
+	readonly permissions: readonly SandboxBridgeCapability[];
+	readonly allowedStatePrefixes?: readonly string[];
+	readonly bootstrapScript: string;
+	readonly scripts: readonly StorySandboxHostScriptEntry[];
+	readonly events: Readonly<Record<string, string>>;
+}
+
+export interface StorySandboxHostPayloadInput {
+	readonly storyId: string;
+	readonly headNodeId: string | null;
+	readonly state: JsonValue;
+	readonly nativeProjection: JsonValue;
+	readonly floorsWindow: readonly JsonValue[];
+	readonly loreEntries: readonly JsonValue[];
 }
 
 /** `view.stageAndBlock` 外部楼层渲染提供者端口。 */
@@ -316,6 +343,11 @@ export interface FloorRendererProvider<TStore = unknown> {
 		storyId: string,
 		id: string,
 	): FloorRendererWritePolicy | null;
+	createHostPayload?(
+		store: TStore,
+		storyId: string,
+		input: StorySandboxHostPayloadInput,
+	): StorySandboxHostPayload | null;
 }
 
 /** `view.stageAndBlock` 外部楼层渲染注册表。 */

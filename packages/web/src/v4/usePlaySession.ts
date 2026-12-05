@@ -1,5 +1,6 @@
 import type { PushDirection } from "@dramaticer/core";
 import { parseBlocks } from "@dramaticer/core/blocks";
+import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import {
 	type BackgroundHealthView,
 	type FloorRenderView,
@@ -14,6 +15,10 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, isCasConflictApiError } from "../api";
+import {
+	notifyStorySandboxRefresh,
+	useStorySandboxHost,
+} from "../sandbox/story-sandbox-context";
 import type { DockTab } from "./Dock";
 import { collectOptions } from "./FloorProse";
 import { usePaletteCommands } from "./Shell";
@@ -34,6 +39,7 @@ import { usePlayTurnStream } from "./usePlayTurnStream";
 
 export function usePlaySession(storyId: string) {
 	const toast = useToast();
+	const sandboxHost = useStorySandboxHost();
 	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
 	// 先读最近 60 楼；往上翻时一次多读 60 楼。
 	const [limit, setLimit] = useState(PAGE);
@@ -209,6 +215,7 @@ export function usePlaySession(storyId: string) {
 		() => api.getStorySandbox(storyId),
 		[storyId],
 	);
+	const grantedKey = (sandbox.data?.grantedCapabilities ?? []).join(",");
 	const assistantIds = useMemo(
 		() =>
 			nodes.filter((node) => node.role === "assistant").map((node) => node.id),
@@ -218,6 +225,7 @@ export function usePlaySession(storyId: string) {
 	const [rendered, setRendered] = useState<
 		ReadonlyMap<string, FloorRenderView>
 	>(() => new Map());
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 授权能力集合变化时重新获取楼层渲染许可
 	useEffect(() => {
 		if (assistantIds.length === 0) {
 			setRendered(new Map());
@@ -242,7 +250,7 @@ export function usePlaySession(storyId: string) {
 		return () => {
 			active = false;
 		};
-	}, [storyId, assistantIds]);
+	}, [storyId, assistantIds, grantedKey]);
 
 	// 从上下文或后台失败定位跳过来时，直接翻到这一条对应的楼层；更早楼层尚未加载时自动扩页。
 	useEffect(() => {
@@ -314,7 +322,8 @@ export function usePlaySession(storyId: string) {
 		floors.reload();
 		dock.reload();
 		setDockTick((value) => value + 1);
-	}, [floors.reload, dock.reload]);
+		sandboxHost.eventBus.emit("state:changed", { storyId });
+	}, [floors.reload, dock.reload, sandboxHost.eventBus, storyId]);
 
 	// 有插图在画、或刚点了「画这一幕」时轮询路径，直到结果落定或整理出记录。
 	const imagesWorking = nodes.some((node) =>
@@ -418,6 +427,7 @@ export function usePlaySession(storyId: string) {
 		onRefresh: refresh,
 		onSettledRefresh: settledRefresh,
 		onTurnCompleted: (payload) => {
+			sandboxHost.eventBus.emit("floor:added", { nodeId: payload.node.id });
 			const timeoutHook = findCompatTimeoutHook(payload.trace.hooks);
 			if (timeoutHook !== undefined) {
 				setCompatNotice({
@@ -433,6 +443,7 @@ export function usePlaySession(storyId: string) {
 		try {
 			await api.sceneControl(lastAssistant.id, request);
 			toast(done);
+			sandboxHost.eventBus.emit("floor:updated", { nodeId: lastAssistant.id });
 			refresh();
 		} catch (error) {
 			toast(errorText(error));
@@ -443,6 +454,7 @@ export function usePlaySession(storyId: string) {
 		try {
 			await api.setHead(storyId, nodeId, casGuard());
 			toast(`已回到第 ${no ?? "?"} 楼`);
+			sandboxHost.eventBus.emit("branch:switched", { headNodeId: nodeId });
 			refresh();
 		} catch (error) {
 			notifyActionError(error);
@@ -453,6 +465,7 @@ export function usePlaySession(storyId: string) {
 		if (leafId === "") return;
 		try {
 			await api.setHead(storyId, leafId, casGuard());
+			sandboxHost.eventBus.emit("branch:switched", { headNodeId: leafId });
 			refresh();
 		} catch (error) {
 			notifyActionError(error);
@@ -529,6 +542,7 @@ export function usePlaySession(storyId: string) {
 		try {
 			await api.swipeNode(nodeId, { text: rawText, ...casGuard() });
 			toast("已新增候选");
+			sandboxHost.eventBus.emit("floor:updated", { nodeId });
 			refresh();
 			return true;
 		} catch (error) {
@@ -544,6 +558,7 @@ export function usePlaySession(storyId: string) {
 		try {
 			await api.editNode(nodeId, { text: rawText, ...casGuard() });
 			toast("已保存编辑版本");
+			sandboxHost.eventBus.emit("floor:updated", { nodeId });
 			refresh();
 			return true;
 		} catch (error) {
@@ -552,36 +567,75 @@ export function usePlaySession(storyId: string) {
 		}
 	};
 
-	const allowBlockedDomain = async (domain: string) => {
+	const composerHandlerRef = useRef({
+		send: turn.send,
+		setText,
+	});
+	composerHandlerRef.current = { send: turn.send, setText };
+
+	useEffect(() => {
+		const onSandboxRefresh = (event: Event) => {
+			const detail = (event as CustomEvent<{ readonly storyId?: string }>)
+				.detail;
+			if (!detail?.storyId || detail.storyId === storyId) {
+				sandbox.reload();
+				storyPlugins.reload();
+			}
+		};
+		const onFloorsMutated = (event: Event) => {
+			const detail = (event as CustomEvent<{ readonly storyId?: string }>)
+				.detail;
+			if (!detail?.storyId || detail.storyId === storyId) {
+				refresh();
+			}
+		};
+		const onComposerAction = (event: Event) => {
+			const detail = (
+				event as CustomEvent<{
+					readonly storyId?: string;
+					readonly kind?: "fillInput" | "sendMessage";
+					readonly text?: string;
+				}>
+			).detail;
+			if (!detail || detail.storyId !== storyId || !detail.text) return;
+			if (detail.kind === "fillInput") {
+				composerHandlerRef.current.setText(detail.text);
+			} else if (detail.kind === "sendMessage") {
+				composerHandlerRef.current.send(detail.text, null);
+			}
+		};
+		window.addEventListener("dramaticer:sandbox-refresh", onSandboxRefresh);
+		window.addEventListener("dramaticer:floors-mutated", onFloorsMutated);
+		window.addEventListener(
+			"dramaticer:sandbox-composer-action",
+			onComposerAction,
+		);
+		return () => {
+			window.removeEventListener(
+				"dramaticer:sandbox-refresh",
+				onSandboxRefresh,
+			);
+			window.removeEventListener("dramaticer:floors-mutated", onFloorsMutated);
+			window.removeEventListener(
+				"dramaticer:sandbox-composer-action",
+				onComposerAction,
+			);
+		};
+	}, [storyId, sandbox.reload, storyPlugins.reload, refresh]);
+
+	const allowBlockedDomain = async (
+		domain: string,
+		group: SandboxDomainGroup = "media",
+	) => {
 		setAllowingDomain(domain);
 		try {
-			await api.updateSandboxDomain(storyId, domain, true);
+			await api.updateSandboxDomain(storyId, domain, true, group);
 			sandbox.reload();
+			notifyStorySandboxRefresh(storyId);
 			setBlockedDomains((previous) =>
 				previous.filter((item) => item !== domain),
 			);
 			toast(`已放行 ${domain}`);
-		} catch (error) {
-			toast(errorText(error));
-		} finally {
-			setAllowingDomain(null);
-		}
-	};
-
-	const allowAllBlockedDomains = async () => {
-		const allowed = new Set(sandbox.data?.allowedDomains ?? []);
-		const targets = blockedDomains.filter((domain) => !allowed.has(domain));
-		if (targets.length === 0) return;
-		setAllowingDomain("*");
-		try {
-			for (const domain of targets) {
-				await api.updateSandboxDomain(storyId, domain, true);
-			}
-			sandbox.reload();
-			setBlockedDomains((previous) =>
-				previous.filter((domain) => !targets.includes(domain)),
-			);
-			toast(`已放行 ${targets.length} 个域名`);
 		} catch (error) {
 			toast(errorText(error));
 		} finally {
@@ -792,7 +846,8 @@ export function usePlaySession(storyId: string) {
 		createSwipeCandidate,
 		editNodeCandidate,
 		allowBlockedDomain,
-		allowAllBlockedDomains,
+		headNodeId: path.data?.headNodeId ?? tree.data?.headNodeId ?? null,
+		headRevision: path.data?.headRevision ?? tree.data?.headRevision ?? null,
 		changeMode,
 		advanceCanon,
 		jumpCanon,

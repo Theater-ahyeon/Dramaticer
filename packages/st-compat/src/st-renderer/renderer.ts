@@ -77,6 +77,7 @@ export function createStCardFloorRenderer(
 				}>${body}</div></div>`,
 				style: ST_CARD_UI_STYLE,
 				script: buildStCardUiScript({
+					rendererId: id,
 					nodeId: input.nodeId,
 					characterName: config.characterName,
 					raw: input.raw,

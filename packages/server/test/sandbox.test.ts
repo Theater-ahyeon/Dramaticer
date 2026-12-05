@@ -196,7 +196,18 @@ describe("楼层渲染接口", () => {
 		expect(rendered.floors[0]?.renderer).toBe("test-status");
 		expect(rendered.floors[0]?.html).toContain("气力：3");
 		expect(rendered.floors[0]?.html).toContain("&lt;状态栏&gt;");
-		expect(rendered.floors[0]?.permissions).toEqual(["sendMessage"]);
+		// I18：高权限能力 sendMessage 默认关闭；显式授予后 permissions 才包含 sendMessage
+		expect(rendered.floors[0]?.permissions).toEqual([]);
+		await post(running.origin, `/api/stories/${storyId}/sandbox/capabilities`, {
+			capability: "sendMessage",
+			granted: true,
+		});
+		const renderedAfterGrant = (await (
+			await post(running.origin, `/api/stories/${storyId}/render`, {
+				nodeIds: [nodeId],
+			})
+		).json()) as StoryRenderView;
+		expect(renderedAfterGrant.floors[0]?.permissions).toEqual(["sendMessage"]);
 
 		const after = (await (
 			await request(running.origin, `/api/stories/${storyId}/path`)
@@ -216,6 +227,11 @@ describe("楼层渲染接口", () => {
 		expect(allowed.status).toBe(200);
 		const view = (await allowed.json()) as StorySandboxView;
 		expect(view.allowedDomains).toEqual(["example.com"]);
+		expect(view.allowedDomainGroups).toEqual({
+			media: ["example.com"],
+			cdn: [],
+			api: [],
+		});
 
 		const again = (await (
 			await request(running.origin, `/api/stories/${storyId}/sandbox`)
@@ -226,9 +242,17 @@ describe("楼层渲染接口", () => {
 			await post(running.origin, `/api/stories/${storyId}/sandbox/domains`, {
 				domain: "example.com",
 				allowed: false,
+				group: "media",
 			})
 		).json()) as StorySandboxView;
 		expect(removed.allowedDomains).toEqual([]);
+
+		const ssrfBlocked = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/domains`,
+			{ domain: "127.0.0.1:8080", allowed: true, group: "api" },
+		);
+		expect(ssrfBlocked.status).toBe(400);
 
 		const invalid = await post(
 			running.origin,
@@ -294,7 +318,7 @@ describe("楼层渲染接口", () => {
 		);
 		expect(denied.status).toBe(403);
 		expect((await errorBody(denied)).error.message).toContain(
-			"没有声明 writeState 权限",
+			"渲染器未声明 writeState 权限",
 		);
 
 		const installed = await post(
@@ -310,6 +334,31 @@ describe("楼层渲染接口", () => {
 			},
 		);
 		expect(installed.status).toBe(200);
+
+		// I18：高权限能力 writeState 默认关闭，未显式授予前仍被 403 拦截并写入拒收日志
+		const deniedBeforeGrant = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "test-writer",
+				nodeId,
+				write: { path: ["mvu", "counter"], op: "set", value: 3 },
+			},
+		);
+		expect(deniedBeforeGrant.status).toBe(403);
+		expect((await errorBody(deniedBeforeGrant)).error.message).toContain(
+			"默认关闭",
+		);
+
+		const grantedRes = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/capabilities`,
+			{ capability: "writeState", granted: true },
+		);
+		expect(grantedRes.status).toBe(200);
+		expect(
+			((await grantedRes.json()) as StorySandboxView).grantedCapabilities,
+		).toContain("writeState");
 
 		const written = await post(
 			running.origin,
@@ -351,7 +400,7 @@ describe("楼层渲染接口", () => {
 		).json()) as SandboxRejectionsView;
 		expect(
 			rejections.rejections.map((item) => item.reason).join(" | "),
-		).toMatch(/没有声明 writeState 权限/);
+		).toMatch(/渲染器未声明 writeState 权限/);
 		expect(
 			rejections.rejections.map((item) => item.reason).join(" | "),
 		).toMatch(/未知台账命名空间/);
@@ -409,8 +458,42 @@ describe("楼层渲染接口", () => {
 		expect(rendered.floors[0]?.renderer).toBe("st-helper-host");
 		expect(rendered.floors[0]?.html).toContain('class="statusbar"');
 		expect(rendered.floors[0]?.html).toContain("气力：3");
-		expect(rendered.floors[0]?.script).toContain("window.rest");
-		expect(rendered.floors[0]?.permissions).toContain("writeState");
+		// 助手垫片 + 卡脚本体积超过 16 KB 时自动外置为 /sandbox-assets/ 脚本并可读取
+		const inlineOrExternalScript =
+			rendered.floors[0]?.script ??
+			(await (
+				await fetch(
+					`${running.origin}${rendered.floors[0]?.externalAssets?.[0]?.url ?? ""}`,
+				)
+			).text());
+		expect(inlineOrExternalScript).toContain("window.rest");
+		// I18：未授予高权限前 permissions 不含 writeState
+		expect(rendered.floors[0]?.permissions).not.toContain("writeState");
+		const deniedWrite = await post(
+			running.origin,
+			`/api/stories/${storyId}/sandbox/state`,
+			{
+				renderer: "st-helper-host",
+				nodeId,
+				write: { path: ["mvu", "energy"], op: "set", value: 4 },
+			},
+		);
+		expect(deniedWrite.status).toBe(403);
+		expect(
+			(
+				await post(
+					running.origin,
+					`/api/stories/${storyId}/sandbox/capabilities`,
+					{ capability: "writeState", granted: true },
+				)
+			).status,
+		).toBe(200);
+		const renderedAfterGrant = (await (
+			await post(running.origin, `/api/stories/${storyId}/render`, {
+				nodeIds: [nodeId],
+			})
+		).json()) as StoryRenderView;
+		expect(renderedAfterGrant.floors[0]?.permissions).toContain("writeState");
 		const raw = (await (
 			await request(running.origin, `/api/stories/${storyId}/path`)
 		).json()) as StoryPath;
@@ -520,6 +603,16 @@ describe("楼层渲染接口", () => {
 		).json()) as StoryPath;
 		const nodeId = path.nodes.find((item) => item.role === "assistant")?.id;
 		if (nodeId === undefined) throw new Error("导入后没有开场楼层");
+
+		expect(
+			(
+				await post(
+					running.origin,
+					`/api/stories/${storyId}/sandbox/capabilities`,
+					{ capability: "writeState", granted: true },
+				)
+			).status,
+		).toBe(200);
 
 		// 1. 合法写 mvu.*：落盘 source 必须是 settler（绝不伪造为 player）
 		const ok = await post(

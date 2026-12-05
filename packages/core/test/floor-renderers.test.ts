@@ -279,15 +279,24 @@ describe("沙箱联网允许名单", () => {
 		expect(scanSandboxDomains("没有地址")).toEqual([]);
 	});
 
-	it("默认不联网；允许的域名进入脚本、样式、图片与请求来源", () => {
-		expect(buildSandboxContentSecurityPolicy([])).toBe(
+	it("默认不联网；三分组 CSP 只放行对应指令且禁止任意联网", () => {
+		expect(buildSandboxContentSecurityPolicy({})).toBe(
 			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; media-src data: blob:; connect-src 'none'",
 		);
-		const csp = buildSandboxContentSecurityPolicy(["example.com"]);
-		expect(csp).toContain("script-src 'unsafe-inline' http://example.com");
-		expect(csp).toContain("connect-src");
-		expect(csp).toContain("wss://example.com");
-		expect(() => buildSandboxContentSecurityPolicy(["a;b"])).toThrow();
+		const csp = buildSandboxContentSecurityPolicy({
+			media: ["example.org"],
+			cdn: ["example.com"],
+			api: ["example.invalid:8443"],
+		});
+		expect(csp).toContain(
+			"img-src data: blob: http://example.org https://example.org",
+		);
+		expect(csp).toContain("script-src 'unsafe-inline' https://example.com");
+		expect(csp).not.toContain("connect-src 'none'");
+		expect(csp).toContain(
+			"connect-src http://example.invalid:8443 https://example.invalid:8443 ws://example.invalid:8443 wss://example.invalid:8443",
+		);
+		expect(() => buildSandboxContentSecurityPolicy({ api: ["a;b"] })).toThrow();
 	});
 
 	it("允许名单与检测结果存在故事上，重开数据库仍在", () => {
@@ -295,6 +304,7 @@ describe("沙箱联网允许名单", () => {
 		store.createStory({ id: "s1", title: "沙箱" });
 		expect(readStorySandboxDomains(store, "s1")).toEqual({
 			allowed: [],
+			allowedGroups: { media: [], cdn: [], api: [] },
 			detected: [],
 		});
 		allowStorySandboxDomain(store, "s1", "Example.com", true);
@@ -309,6 +319,7 @@ describe("沙箱联网允许名单", () => {
 		try {
 			expect(readStorySandboxDomains(reopened, "s1")).toEqual({
 				allowed: ["example.com"],
+				allowedGroups: { media: ["example.com"], cdn: [], api: [] },
 				detected: ["example.org"],
 			});
 		} finally {

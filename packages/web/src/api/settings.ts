@@ -11,11 +11,22 @@ import type {
 	PresetCompatReport,
 	PresetCompatReportView,
 	RecordSandboxRejectionRequest,
+	SandboxCapabilityUpdateRequest,
+	SandboxDomainUpdateRequest,
+	SandboxFloorsMutateRequest,
+	SandboxFloorsMutateResult,
+	SandboxFloorsView,
+	SandboxLoreMutateRequest,
+	SandboxLoreMutateResult,
+	SandboxLoreView,
 	SandboxRejectionView,
 	SandboxRejectionsView,
 	SandboxStateQueryView,
 	SandboxStateWriteRequest,
 	SandboxStateWriteResult,
+	SandboxStorageMutationRequest,
+	SandboxStorageMutationResult,
+	SandboxStorageSnapshotView,
 	SessionZeroUpdateInput,
 	SessionZeroView,
 	StoryFeatureView,
@@ -26,6 +37,7 @@ import type {
 	StoryOpeningsView,
 	StoryPluginsView,
 	StoryRenderView,
+	StorySandboxHostBootstrapView,
 	StorySandboxView,
 	StorySettings,
 	StorySettingsUpdate,
@@ -65,11 +77,110 @@ export function createSettingsApi(http: HttpTransport) {
 			storyId: string,
 			domain: string,
 			allowed: boolean,
+			group?: SandboxDomainUpdateRequest["group"],
 		): Promise<StorySandboxView> => {
+			const payload: SandboxDomainUpdateRequest = {
+				domain,
+				allowed,
+				...(group === undefined ? {} : { group }),
+			};
 			return http.json<StorySandboxView>(
 				"POST",
 				`${storyPath(storyId)}/sandbox/domains`,
-				{ domain, allowed },
+				payload,
+			);
+		},
+
+		updateSandboxCapability: async (
+			storyId: string,
+			capability: SandboxCapabilityUpdateRequest["capability"],
+			granted: boolean,
+		): Promise<StorySandboxView> => {
+			const payload: SandboxCapabilityUpdateRequest = { capability, granted };
+			return http.json<StorySandboxView>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/capabilities`,
+				payload,
+			);
+		},
+
+		getStorySandboxHost: async (
+			storyId: string,
+		): Promise<StorySandboxHostBootstrapView> => {
+			return http.json<StorySandboxHostBootstrapView>(
+				"GET",
+				`${storyPath(storyId)}/sandbox/host`,
+			);
+		},
+
+		getSandboxStorage: async (
+			storyId: string,
+		): Promise<SandboxStorageSnapshotView> => {
+			return http.json<SandboxStorageSnapshotView>(
+				"GET",
+				`${storyPath(storyId)}/sandbox/storage`,
+			);
+		},
+
+		mutateSandboxStorage: async (
+			storyId: string,
+			request: SandboxStorageMutationRequest,
+		): Promise<SandboxStorageMutationResult> => {
+			return http.json<SandboxStorageMutationResult>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/storage`,
+				request,
+			);
+		},
+
+		getSandboxFloors: async (
+			storyId: string,
+			options: {
+				readonly start?: number;
+				readonly end?: number;
+				readonly limit?: number;
+				readonly includeSwipes?: boolean;
+			} = {},
+		): Promise<SandboxFloorsView> => {
+			const query = new URLSearchParams();
+			if (options.start !== undefined)
+				query.set("start", String(options.start));
+			if (options.end !== undefined) query.set("end", String(options.end));
+			if (options.limit !== undefined)
+				query.set("limit", String(options.limit));
+			if (options.includeSwipes) query.set("includeSwipes", "true");
+			return http.json<SandboxFloorsView>(
+				"GET",
+				`${storyPath(storyId)}/sandbox/floors${queryText(query)}`,
+			);
+		},
+
+		mutateSandboxFloors: async (
+			storyId: string,
+			request: SandboxFloorsMutateRequest,
+		): Promise<SandboxFloorsMutateResult> => {
+			return http.json<SandboxFloorsMutateResult>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/floors`,
+				request,
+			);
+		},
+
+		getSandboxLore: async (storyId: string): Promise<SandboxLoreView> => {
+			return http.json<SandboxLoreView>(
+				"GET",
+				`${storyPath(storyId)}/sandbox/lore`,
+			);
+		},
+
+		mutateSandboxLore: async (
+			storyId: string,
+			request: SandboxLoreMutateRequest,
+		): Promise<SandboxLoreMutateResult> => {
+			return http.json<SandboxLoreMutateResult>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/lore`,
+				request,
 			);
 		},
 

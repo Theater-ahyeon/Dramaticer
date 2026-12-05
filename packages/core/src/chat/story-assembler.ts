@@ -20,6 +20,7 @@ import {
 	CORE_BUS_SERVICES,
 	type CordisPluginDescriptor,
 	type ResolvedStoryPluginSet,
+	resolveSandboxBridgeCapabilities,
 } from "../domain/extensions.js";
 import {
 	type FloorRendererWritePolicy,
@@ -59,7 +60,10 @@ import { BLOCK_TYPE_PLUGINS } from "../plugins/block-types.js";
 import type { PluginKernel } from "../plugins/contracts.js";
 import { createDeclarativeFloorRendererPlugin } from "../plugins/floor-renderers.js";
 import { LiteKernel } from "../plugins/lite-kernel.js";
-import { readStoryFloorRenderers } from "../sandbox/index.js";
+import {
+	readStoryFloorRenderers,
+	readStorySandboxGrantedCapabilities,
+} from "../sandbox/index.js";
 import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
@@ -695,8 +699,17 @@ export class StoryPluginAssembler {
 					return activePluginIds.has(pluginId);
 				},
 				getWritePolicy(rendererId: string): FloorRendererWritePolicy | null {
+					const granted = readStorySandboxGrantedCapabilities(store, storyId);
 					const declarative = declarativePolicies.get(rendererId);
-					if (declarative !== undefined) return declarative;
+					if (declarative !== undefined) {
+						return {
+							...declarative,
+							permissions: resolveSandboxBridgeCapabilities(
+								declarative.permissions,
+								granted,
+							),
+						};
+					}
 					if (!cardSandboxEnabled) {
 						const stProvider = extensions.floorRenderers.providers.find(
 							(provider) => provider.id === "st-card-ui",
@@ -705,11 +718,19 @@ export class StoryPluginAssembler {
 							return null;
 						}
 					}
-					return extensions.floorRenderers.getWritePolicy(
+					const policy = extensions.floorRenderers.getWritePolicy(
 						store,
 						storyId,
 						rendererId,
 					);
+					if (policy === null) return null;
+					return {
+						...policy,
+						permissions: resolveSandboxBridgeCapabilities(
+							policy.permissions,
+							granted,
+						),
+					};
 				},
 				async dispose(): Promise<void> {
 					try {

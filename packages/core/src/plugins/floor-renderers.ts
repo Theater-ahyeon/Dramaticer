@@ -1,13 +1,13 @@
 import { parseBlocks } from "../blocks/parser.js";
 import type { ParsedContent } from "../blocks/types.js";
-import type {
-	FloorRenderBlock,
-	FloorRenderInput,
-	FloorRendererDefinition,
+import {
+	type FloorRenderBlock,
+	type FloorRenderInput,
+	type FloorRendererDefinition,
+	assertSandboxBridgeCapabilities,
 } from "../domain/extensions.js";
 import {
 	assertAllowedStatePrefixes,
-	assertFloorBridgeCapabilities,
 	parseFloorRendererPattern,
 } from "../domain/sandbox.js";
 import type { PluginDefinition } from "./contracts.js";
@@ -27,14 +27,14 @@ export {
 	type FloorRenderedFloor,
 	type FloorRendererDefinition,
 	type RegisteredFloorRenderer,
+	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBridgeCapability,
+	assertSandboxBridgeCapabilities,
+	assertSandboxBridgeCapability,
+	isSandboxBridgeCapability,
 } from "../domain/extensions.js";
 export {
-	FLOOR_BRIDGE_CAPABILITIES,
-	type FloorBridgeCapability,
 	assertAllowedStatePrefixes,
-	assertFloorBridgeCapabilities,
-	assertFloorBridgeCapability,
-	isFloorBridgeCapability,
 	parseFloorRendererPattern,
 } from "../domain/sandbox.js";
 
@@ -74,7 +74,7 @@ export function assertFloorRendererDefinition(
 			`楼层渲染器 ${definition.id} 至少要声明 blockTypes 或 patterns`,
 		);
 	}
-	assertFloorBridgeCapabilities(
+	assertSandboxBridgeCapabilities(
 		definition.permissions,
 		`楼层渲染器 ${definition.id} 的 permissions`,
 	);

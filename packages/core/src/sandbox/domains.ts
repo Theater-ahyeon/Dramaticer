@@ -1,30 +1,335 @@
 import type { JsonValue } from "../json.js";
 
-/** 脚本里出现的外部地址最多扫这么多个字符，避免异常输入拖慢导入。 */
-const MAX_SCAN_LENGTH = 2_000_000;
+const SCAN_CHUNK_SIZE = 512 * 1024;
+const SCAN_CHUNK_OVERLAP = 4_096;
 
 const HOSTNAME_PATTERN =
 	/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
 
-/**
- * 从脚本、模板与样式里列出外部域名。只认 http 与 https 地址；
- * 结果小写、去重、排序，本机名不进名单（沙箱默认也不允许联网）。
- */
-export function scanSandboxDomains(text: string): string[] {
-	const source =
-		text.length > MAX_SCAN_LENGTH ? text.slice(0, MAX_SCAN_LENGTH) : text;
-	const found = new Set<string>();
-	for (const match of source.matchAll(/https?:\/\/[^\s"'`<>()\\]+/gi)) {
+const NUMERIC_OR_HEX_TLD_PATTERN = /(?:^|\.)(?:\d+|0x[0-9a-f]+)$/i;
+
+export const SANDBOX_DOMAIN_GROUPS = ["media", "cdn", "api"] as const;
+
+export type SandboxDomainGroup = (typeof SANDBOX_DOMAIN_GROUPS)[number];
+
+export interface SandboxDomainGroups {
+	readonly media: readonly string[];
+	readonly cdn: readonly string[];
+	readonly api: readonly string[];
+}
+
+export interface SandboxCspOptions {
+	readonly media?: readonly string[];
+	readonly cdn?: readonly string[];
+	readonly api?: readonly string[];
+	/** 本地静态资产根来源（仅用于 `/sandbox-assets/<bootNonce>/` 脚本、样式与字体，严禁进入 connect-src）。 */
+	readonly localAssetOrigin?: string | null;
+	readonly bootNonce?: string | null;
+}
+
+export function isSandboxDomainGroup(
+	value: unknown,
+): value is SandboxDomainGroup {
+	return value === "media" || value === "cdn" || value === "api";
+}
+
+function splitHostAndPort(value: string): {
+	readonly host: string;
+	readonly port: string | null;
+	readonly isBracketedIpv6: boolean;
+} | null {
+	if (value.startsWith("[")) {
+		const close = value.indexOf("]");
+		if (close <= 1) return null;
+		const host = value.slice(1, close);
+		const rest = value.slice(close + 1);
+		if (rest === "") {
+			return { host, port: null, isBracketedIpv6: true };
+		}
+		if (!rest.startsWith(":")) return null;
+		const port = rest.slice(1);
+		return { host, port, isBracketedIpv6: true };
+	}
+	const firstColon = value.indexOf(":");
+	if (firstColon < 0) {
+		return { host: value, port: null, isBracketedIpv6: false };
+	}
+	const lastColon = value.lastIndexOf(":");
+	if (firstColon !== lastColon) {
+		// 未加方括号的 IPv6（如 ::1、fe80::1）
+		return { host: value, port: null, isBracketedIpv6: false };
+	}
+	return {
+		host: value.slice(0, firstColon),
+		port: value.slice(firstColon + 1),
+		isBracketedIpv6: false,
+	};
+}
+
+function parseIpv4Octets(
+	host: string,
+): readonly [number, number, number, number] | null {
+	const parts = host.split(".");
+	if (parts.length !== 4) return null;
+	const nums: number[] = [];
+	for (const part of parts) {
+		if (!/^(?:0|[1-9]\d{0,2})$/.test(part)) return null;
+		const n = Number(part);
+		if (n < 0 || n > 255) return null;
+		nums.push(n);
+	}
+	return [
+		nums[0] as number,
+		nums[1] as number,
+		nums[2] as number,
+		nums[3] as number,
+	];
+}
+
+function isForbiddenIpv4Octets(
+	octets: readonly [number, number, number, number],
+): boolean {
+	const [a, b] = octets;
+	if (a === 0) return true; // 0.0.0.0/8
+	if (a === 127) return true; // 127.0.0.0/8 回环
+	if (a === 10) return true; // 10.0.0.0/8 RFC1918
+	if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
+	if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
+	if (a === 169 && b === 254) return true; // 169.254.0.0/16 链路本地
+	if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
+	return false;
+}
+
+function parseIpv6Groups(raw: string): number[] | null {
+	const lower = raw.toLowerCase();
+	const zoneIndex = lower.indexOf("%");
+	const addr = zoneIndex >= 0 ? lower.slice(0, zoneIndex) : lower;
+	if (!addr.includes(":")) return null;
+	const halves = addr.split("::");
+	if (halves.length > 2) return null;
+
+	const parseSide = (side: string): number[] | null => {
+		if (side === "") return [];
+		const parts = side.split(":");
+		const groups: number[] = [];
+		for (let i = 0; i < parts.length; i += 1) {
+			const part = parts[i] ?? "";
+			if (part.includes(".")) {
+				if (i !== parts.length - 1) return null;
+				const octets = parseIpv4Octets(part);
+				if (octets === null) return null;
+				groups.push((octets[0] << 8) | octets[1]);
+				groups.push((octets[2] << 8) | octets[3]);
+			} else {
+				if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+				groups.push(Number.parseInt(part, 16));
+			}
+		}
+		return groups;
+	};
+
+	if (halves.length === 1) {
+		const groups = parseSide(halves[0] ?? "");
+		return groups !== null && groups.length === 8 ? groups : null;
+	}
+	const left = parseSide(halves[0] ?? "");
+	const right = parseSide(halves[1] ?? "");
+	if (left === null || right === null) return null;
+	const missing = 8 - (left.length + right.length);
+	if (missing < 1) return null;
+	return [...left, ...new Array<number>(missing).fill(0), ...right];
+}
+
+function isForbiddenIpv6Groups(groups: readonly number[]): boolean {
+	const allZeroExceptLast =
+		groups.slice(0, 7).every((g) => g === 0) &&
+		(groups[7] === 0 || groups[7] === 1);
+	if (allZeroExceptLast) return true; // :: 与 ::1
+
+	const g0 = groups[0] ?? 0;
+	if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA 内网
+	if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 链路本地
+
+	// ::ffff:0:0/96 IPv4 映射地址
+	const isV4Mapped =
+		groups[0] === 0 &&
+		groups[1] === 0 &&
+		groups[2] === 0 &&
+		groups[3] === 0 &&
+		groups[4] === 0 &&
+		groups[5] === 0xffff;
+	if (isV4Mapped) {
+		const hi = groups[6] ?? 0;
+		const lo = groups[7] ?? 0;
+		return isForbiddenIpv4Octets([
+			(hi >>> 8) & 0xff,
+			hi & 0xff,
+			(lo >>> 8) & 0xff,
+			lo & 0xff,
+		]);
+	}
+	return false;
+}
+
+/** 检测回环、通配、链路本地与 RFC1918 等内网 SSRF 目标。 */
+export function isForbiddenSsrfHost(hostOrHostPort: string): boolean {
+	const trimmed = hostOrHostPort.trim().toLowerCase();
+	if (trimmed.length === 0) return true;
+	const split = splitHostAndPort(trimmed);
+	const rawHost = (split?.host ?? trimmed).replace(/\.$/, "");
+	if (rawHost.length === 0) return true;
+
+	if (
+		rawHost === "localhost" ||
+		rawHost.endsWith(".localhost") ||
+		rawHost.endsWith(".local") ||
+		rawHost.endsWith(".internal")
+	) {
+		return true;
+	}
+	// 纯整数或十六进制单段 IP（如 2130706433 / 0x7f000001 / 0）
+	if (/^\d+$/.test(rawHost) || /^0x[0-9a-f]+$/i.test(rawHost)) {
+		return true;
+	}
+	// 八进制或十六进制点分形式（如 0177.0.0.1）
+	if (
+		/^(?:0[0-7]+|0x[0-9a-f]+)(?:\.(?:0[0-7]+|0x[0-9a-f]+|\d+)){3}$/i.test(
+			rawHost,
+		)
+	) {
+		return true;
+	}
+	const ipv4 = parseIpv4Octets(rawHost);
+	if (ipv4 !== null) {
+		return isForbiddenIpv4Octets(ipv4);
+	}
+	const ipv6 = parseIpv6Groups(rawHost);
+	if (ipv6 !== null) {
+		return isForbiddenIpv6Groups(ipv6);
+	}
+	if (rawHost.startsWith("::ffff:")) {
+		const mappedTail = rawHost.slice("::ffff:".length);
+		if (mappedTail.length > 0 && isForbiddenSsrfHost(mappedTail)) {
+			return true;
+		}
+	}
+	if (!rawHost.includes(":") && !rawHost.includes("[")) {
+		try {
+			const normalized = new URL(`http://${rawHost}`).hostname
+				.toLowerCase()
+				.replace(/\.$/, "");
+			const normalizedIpv4 = parseIpv4Octets(normalized);
+			if (normalizedIpv4 !== null) {
+				return isForbiddenIpv4Octets(normalizedIpv4);
+			}
+		} catch {
+			// 非法八进制或非标准数字点分写法（如 127.0.0.08）：按十进制兜底拦截 SSRF
+			const parts = rawHost.split(".");
+			if (
+				parts.length >= 1 &&
+				parts.length <= 4 &&
+				parts.every((part) => /^\d{1,3}$/.test(part))
+			) {
+				const nums = parts.map((part) => Number(part));
+				if (nums.every((n) => n >= 0 && n <= 255)) {
+					const expanded: readonly [number, number, number, number] =
+						nums.length === 4
+							? [
+									nums[0] as number,
+									nums[1] as number,
+									nums[2] as number,
+									nums[3] as number,
+								]
+							: nums.length === 3
+								? [nums[0] as number, nums[1] as number, 0, nums[2] as number]
+								: nums.length === 2
+									? [nums[0] as number, 0, 0, nums[1] as number]
+									: [0, 0, 0, nums[0] as number];
+					if (isForbiddenIpv4Octets(expanded)) return true;
+				}
+			}
+		}
+	}
+	return false;
+}
+
+function collectMatchesFromChunk(
+	chunk: string,
+	found: Set<string>,
+	isFinalChunk: boolean,
+): void {
+	const extract = (rawUrl: string): void => {
 		let url: URL;
 		try {
-			url = new URL(match[0]);
+			url = new URL(rawUrl);
 		} catch {
-			continue;
+			return;
 		}
 		const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
-		if (hostname.length === 0 || hostname === "localhost") continue;
-		if (!HOSTNAME_PATTERN.test(hostname)) continue;
-		found.add(hostname);
+		if (hostname.length === 0) return;
+		if (isForbiddenSsrfHost(hostname)) return;
+		const isIpv6 = hostname.startsWith("[");
+		const isCanonicalIpv4 = parseIpv4Octets(hostname) !== null;
+		if (!isIpv6 && !isCanonicalIpv4) {
+			if (
+				!HOSTNAME_PATTERN.test(hostname) ||
+				NUMERIC_OR_HEX_TLD_PATTERN.test(hostname)
+			) {
+				return;
+			}
+		}
+		if (!isIpv6 && !hostname.includes(".") && url.port === "") {
+			return;
+		}
+		if (url.port !== "") {
+			const portNum = Number(url.port);
+			if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) return;
+			found.add(`${hostname}:${url.port}`);
+		} else {
+			found.add(hostname);
+		}
+	};
+
+	for (const match of chunk.matchAll(/https?:\/\/[^\s"'`<>()\\]+/gi)) {
+		const endIndex = (match.index ?? 0) + match[0].length;
+		const afterScheme = match[0].slice(match[0].indexOf("://") + 3);
+		const authorityComplete = /[/?#]/.test(afterScheme);
+		if (!isFinalChunk && endIndex === chunk.length && !authorityComplete) {
+			continue;
+		}
+		extract(match[0]);
+	}
+	for (const match of chunk.matchAll(
+		/(?:^|[\s"'`(=,:])(\/\/[a-z0-9\[][^\s"'`<>()\\]*)/gi,
+	)) {
+		const candidate = match[1];
+		if (candidate === undefined || candidate.startsWith("///")) continue;
+		const endIndex = (match.index ?? 0) + match[0].length;
+		const afterSlashes = candidate.slice(2);
+		const authorityComplete = /[/?#]/.test(afterSlashes);
+		if (!isFinalChunk && endIndex === chunk.length && !authorityComplete) {
+			continue;
+		}
+		extract(`https:${candidate}`);
+	}
+}
+
+/**
+ * 分块全量扫描脚本、模板与样式里的外部域名（支持 http/https 与协议相对 `//host/...`，
+ * 消除 2 MB 截断盲区）；自动过滤回环与内网 SSRF 地址。
+ */
+export function scanSandboxDomains(text: string): string[] {
+	const found = new Set<string>();
+	if (text.length <= SCAN_CHUNK_SIZE) {
+		collectMatchesFromChunk(text, found, true);
+		return [...found].sort();
+	}
+	const step = SCAN_CHUNK_SIZE - SCAN_CHUNK_OVERLAP;
+	for (let offset = 0; offset < text.length; offset += step) {
+		const isFinalChunk = offset + SCAN_CHUNK_SIZE >= text.length;
+		const slice = text.slice(offset, offset + SCAN_CHUNK_SIZE);
+		collectMatchesFromChunk(slice, found, isFinalChunk);
+		if (isFinalChunk) break;
 	}
 	return [...found].sort();
 }
@@ -38,22 +343,68 @@ export function scanSandboxDomainsInTexts(texts: readonly string[]): string[] {
 	return [...found].sort();
 }
 
-/** 允许名单里只保存主机名：小写、无协议、无路径、无端口。 */
+/**
+ * 校验并规范化外部主机名（支持可选 `:port`）。
+ * 严禁协议/路径/空白/分号，且硬拒回环、通配与内网 SSRF 地址。
+ */
 export function assertSandboxDomain(value: unknown, label = "域名"): string {
 	if (typeof value !== "string") {
 		throw new Error(`${label} 必须是字符串`);
 	}
-	const domain = value.trim().toLowerCase().replace(/\.$/, "");
-	if (domain.length === 0 || domain.length > 253) {
-		throw new Error(`${label} 必须是 1 到 253 个字符的主机名`);
+	const raw = value.trim().toLowerCase();
+	if (raw.length === 0 || raw.length > 260) {
+		throw new Error(`${label} 必须是 1 到 260 个字符的主机名`);
 	}
-	if (domain.includes("://") || domain.includes("/")) {
-		throw new Error(`${label} 只能是主机名，不带协议或路径：${domain}`);
+	if (
+		raw.includes("://") ||
+		raw.includes("/") ||
+		raw.includes("?") ||
+		raw.includes("#") ||
+		raw.includes("@") ||
+		raw.includes(";") ||
+		/\s/.test(raw)
+	) {
+		throw new Error(
+			`${label} 只能是主机名（可选 :port），不带协议或路径：${raw}`,
+		);
 	}
-	if (!HOSTNAME_PATTERN.test(domain)) {
-		throw new Error(`${label} 不是合法的主机名：${domain}`);
+	const split = splitHostAndPort(raw);
+	if (split === null) {
+		throw new Error(`${label} 不是合法的主机名：${raw}`);
 	}
-	return domain;
+	const host = split.host.replace(/\.$/, "");
+	if (host.length === 0 || host.length > 253) {
+		throw new Error(`${label} 主机名长度不合法：${raw}`);
+	}
+	if (split.port !== null) {
+		if (!/^\d{1,5}$/.test(split.port)) {
+			throw new Error(`${label} 的端口必须是 1 到 65535 的整数：${raw}`);
+		}
+		const portNum = Number(split.port);
+		if (portNum < 1 || portNum > 65535) {
+			throw new Error(`${label} 的端口必须在 1 到 65535 之间：${raw}`);
+		}
+	}
+	const ipv6 = split.isBracketedIpv6
+		? parseIpv6Groups(host)
+		: parseIpv6Groups(raw);
+	if (ipv6 !== null) {
+		if (isForbiddenSsrfHost(raw)) {
+			throw new Error(`${label} 禁止使用回环或内网地址（SSRF 防护）：${raw}`);
+		}
+		return split.port !== null ? `[${host}]:${split.port}` : `[${host}]`;
+	}
+	if (isForbiddenSsrfHost(raw)) {
+		throw new Error(`${label} 禁止使用回环或内网地址（SSRF 防护）：${raw}`);
+	}
+	const ipv4 = parseIpv4Octets(host);
+	if (
+		ipv4 === null &&
+		(!HOSTNAME_PATTERN.test(host) || NUMERIC_OR_HEX_TLD_PATTERN.test(host))
+	) {
+		throw new Error(`${label} 不是合法的主机名：${raw}`);
+	}
+	return split.port !== null ? `${host}:${split.port}` : host;
 }
 
 export function normalizeSandboxDomains(
@@ -68,34 +419,124 @@ export function normalizeSandboxDomains(
 		.filter((domain, index, all) => all.indexOf(domain) === index);
 }
 
+/** 仅用于界面的默认分组提示；绝不绕过玩家审批。 */
+export function classifySandboxDomainHint(
+	domain: string,
+	texts: readonly string[] = [],
+): SandboxDomainGroup {
+	const lower = domain.toLowerCase();
+	if (lower.includes(":")) return "api";
+	if (/(?:^|\.)(?:api|ws|wss|rpc|graphql)\./.test(lower)) return "api";
+	if (
+		/(?:^|\.)(?:cdn|unpkg|jsdelivr|cdnjs|esm\.sh|skypack|bootcdn|staticfile)\./.test(
+			lower,
+		) ||
+		lower.includes("cdn.")
+	) {
+		return "cdn";
+	}
+	const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const joined = texts.join("\n");
+	if (
+		new RegExp(
+			`(?:fetch|XMLHttpRequest|WebSocket|EventSource)[^\\n]{0,160}${escaped}`,
+			"i",
+		).test(joined)
+	) {
+		return "api";
+	}
+	if (
+		new RegExp(
+			`(?:<script|<link[^>]+stylesheet|import\\s+[^\\n]*)${escaped}|${escaped}[^\\s"']*\\.(?:m?js|css)\\b`,
+			"i",
+		).test(joined)
+	) {
+		return "cdn";
+	}
+	return "media";
+}
+
+function validateLocalAssetPrefix(
+	localAssetOrigin: string | null | undefined,
+	bootNonce: string | null | undefined,
+): string | null {
+	if (
+		typeof localAssetOrigin !== "string" ||
+		localAssetOrigin.trim() === "" ||
+		typeof bootNonce !== "string" ||
+		!/^[a-f0-9]{16,128}$/i.test(bootNonce)
+	) {
+		return null;
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(localAssetOrigin);
+	} catch {
+		return null;
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		return null;
+	}
+	return `${parsed.origin}/sandbox-assets/${bootNonce}/`;
+}
+
 /**
- * 沙箱文档的 CSP。默认什么都不允许；允许的域名同时放进脚本、样式、
- * 图片与请求四类来源。`connect-src` 没有允许项时是 'none'。
+ * 三分组分指令收紧的沙箱文档 CSP：
+ * 1. `media`（图床与静态媒体）：仅进 `img-src` / `media-src` / `font-src`，严禁 `script-src` / `connect-src`；
+ * 2. `cdn`（公开前端 CDN）：仅 `https://` 进 `script-src` / `style-src` / `font-src`，严禁 `connect-src`；
+ * 3. `api`（自定义 API）：仅进 `connect-src`（`http`/`https`/`ws`/`wss`，支持 `:port`）；
+ * 4. `/sandbox-assets/<bootNonce>/` 仅进 `script-src` / `style-src` / `font-src`，严禁进入 `connect-src`。
  */
 export function buildSandboxContentSecurityPolicy(
-	allowedDomains: readonly string[],
+	input: SandboxCspOptions = {},
 ): string {
-	const origins: string[] = [];
-	const connect: string[] = [];
-	for (const value of allowedDomains) {
-		const domain = assertSandboxDomain(value);
-		origins.push(`http://${domain}`, `https://${domain}`);
-		connect.push(
-			`http://${domain}`,
-			`https://${domain}`,
-			`ws://${domain}`,
-			`wss://${domain}`,
-		);
-	}
-	const resource = origins.length === 0 ? "" : ` ${origins.join(" ")}`;
+	const mediaDomains = normalizeSandboxDomains(input.media ?? [], "media 域名");
+	const cdnDomains = normalizeSandboxDomains(input.cdn ?? [], "cdn 域名");
+	const apiDomains = normalizeSandboxDomains(input.api ?? [], "api 域名");
+
+	const assetPrefix = validateLocalAssetPrefix(
+		input.localAssetOrigin,
+		input.bootNonce,
+	);
+	const mediaOrigins = mediaDomains.flatMap((d) => [
+		`http://${d}`,
+		`https://${d}`,
+	]);
+	const cdnHttpsOrigins = cdnDomains.map((d) => `https://${d}`);
+	const apiConnectOrigins = apiDomains.flatMap((d) => [
+		`http://${d}`,
+		`https://${d}`,
+		`ws://${d}`,
+		`wss://${d}`,
+	]);
+
+	const scriptSources = [
+		"'unsafe-inline'",
+		...(assetPrefix === null ? [] : [assetPrefix]),
+		...cdnHttpsOrigins,
+	];
+	const styleSources = [
+		"'unsafe-inline'",
+		...(assetPrefix === null ? [] : [assetPrefix]),
+		...cdnHttpsOrigins,
+	];
+	const imgSources = ["data:", "blob:", ...mediaOrigins];
+	const mediaSources = ["data:", "blob:", ...mediaOrigins];
+	const fontSources = [
+		...(assetPrefix === null ? [] : [assetPrefix]),
+		...mediaOrigins,
+		...cdnHttpsOrigins,
+	];
+	const connectSources = apiConnectOrigins;
+
 	return [
 		"default-src 'none'",
-		`script-src 'unsafe-inline'${resource}`,
-		`style-src 'unsafe-inline'${resource}`,
-		`img-src data: blob:${resource}`,
-		`font-src${resource === "" ? " 'none'" : resource}`,
-		`media-src data: blob:${resource}`,
-		`connect-src ${connect.length === 0 ? "'none'" : connect.join(" ")}`,
+		`script-src ${scriptSources.join(" ")}`,
+		`style-src ${styleSources.join(" ")}`,
+		`img-src ${imgSources.join(" ")}`,
+		`font-src ${fontSources.length === 0 ? "'none'" : fontSources.join(" ")}`,
+		`media-src ${mediaSources.join(" ")}`,
+		`connect-src ${connectSources.length === 0 ? "'none'" : connectSources.join(" ")}`,
 	].join("; ");
 }
 

@@ -1,8 +1,15 @@
 import {
-	FLOOR_BRIDGE_CAPABILITIES,
-	type FloorBridgeCapability,
+	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBridgeCapability,
+	type SandboxDomainGroups,
 	buildSandboxContentSecurityPolicy,
 } from "@dramaticer/core/sandbox";
+import type {
+	SandboxAssetLinkView,
+	SandboxOverlayDescriptor,
+	SandboxVendorAssetUrls,
+	StorySandboxHostInlineScript,
+} from "@dramaticer/protocol";
 import {
 	MAX_SANDBOX_HEIGHT,
 	MIN_SANDBOX_HEIGHT,
@@ -12,8 +19,9 @@ import {
 /** iframe 只能用 allow-scripts；没有 allow-same-origin 才是不同源。 */
 export const FLOOR_SANDBOX_ATTRIBUTES = "allow-scripts";
 
-/** 父页面与楼层沙箱交换的消息上限。 */
-export const MAX_FLOOR_BRIDGE_TEXT = 4_000;
+/** 父页面与楼层沙箱交换的文本上限与结构化 JSON 桥载荷上限。 */
+export const MAX_FLOOR_BRIDGE_TEXT = 16_384;
+export const MAX_SANDBOX_BRIDGE_JSON_BYTES = 512 * 1024;
 export const MAX_FLOOR_VIOLATION_LENGTH = 500;
 
 export const FLOOR_THEME_VARIABLES = [
@@ -62,7 +70,6 @@ export function readFloorSandboxTheme(): FloorSandboxTheme {
 		const value = style.getPropertyValue(name).trim();
 		if (value.length > 0) variables[name] = value;
 	}
-	// v4 的纸面颜色叫 --sheet；渲染面板统一用 --paper 这个名字。
 	if (variables["--paper"] === undefined) {
 		const paper = variables["--sheet"] ?? variables["--bg"];
 		if (paper !== undefined) variables["--paper"] = paper;
@@ -74,29 +81,111 @@ export interface FloorSandboxDocumentInput {
 	readonly html: string;
 	readonly script: string | null;
 	readonly style: string | null;
-	readonly allowedDomains: readonly string[];
+	readonly allowedDomainGroups?: SandboxDomainGroups;
+	/** 兼容旧单组传参；未传分组时安全收口到 `media`（绝不开放 `connect-src`）。 */
+	readonly allowedDomains?: readonly string[];
 	readonly theme: FloorSandboxTheme;
-	/** 声明过的交互桥权限；父页面按它放行，iframe 只暴露白名单里的方法。 */
-	readonly permissions: readonly FloorBridgeCapability[];
+	/** 已解析过的开放能力；高权限默认关闭（I18）。 */
+	readonly permissions: readonly SandboxBridgeCapability[];
+	readonly localAssetOrigin?: string | null;
+	readonly bootNonce?: string | null;
+	readonly vendorAssets?: SandboxVendorAssetUrls | null;
+	readonly externalAssets?: readonly SandboxAssetLinkView[];
+	readonly inlineScripts?: readonly StorySandboxHostInlineScript[];
+	readonly storageSnapshot?: {
+		readonly local: Readonly<Record<string, string>>;
+		readonly session: Readonly<Record<string, string>>;
+	};
+}
+
+function resolveLocalAssetOrigin(explicit?: string | null): string | null {
+	if (typeof explicit === "string" && explicit.trim().length > 0) {
+		return explicit;
+	}
+	if (
+		typeof window !== "undefined" &&
+		typeof window.location?.origin === "string" &&
+		(window.location.origin.startsWith("http://") ||
+			window.location.origin.startsWith("https://"))
+	) {
+		return window.location.origin;
+	}
+	return null;
+}
+
+function toAbsoluteAssetUrl(
+	assetPath: string,
+	localAssetOrigin: string | null,
+): string {
+	if (localAssetOrigin === null) return assetPath;
+	if (assetPath.startsWith("http://") || assetPath.startsWith("https://")) {
+		return assetPath;
+	}
+	return `${localAssetOrigin}${assetPath.startsWith("/") ? "" : "/"}${assetPath}`;
 }
 
 /**
- * 生成楼层渲染 iframe 的完整文档：CSP 按故事的允许名单生成，
- * 主题变量、交互桥、联网拦截与高度上报都在同一段只读脚本里。
+ * 生成沙箱 iframe 的完整文档：
+ * - 三分组分指令 CSP（media / cdn / api + `/sandbox-assets/<bootNonce>/`）；
+ * - 零 `allow-same-origin` 同步预水合 `Proxy localStorage` / `sessionStorage`；
+ * - 修正 `about:srcdoc` 相对路径误报并仅对 `api` 放行组放行 `fetch`/`XHR`/`WebSocket`；
+ * - 外置脚本 `async = false`、`crossorigin = "anonymous"` 并延迟派发 `DOMContentLoaded`。
  */
 export function buildFloorSandboxDocument(
 	input: FloorSandboxDocumentInput,
 ): string {
+	const groups: SandboxDomainGroups = input.allowedDomainGroups ?? {
+		media: input.allowedDomains ?? [],
+		cdn: [],
+		api: [],
+	};
+	const localAssetOrigin = resolveLocalAssetOrigin(input.localAssetOrigin);
+	const csp = buildSandboxContentSecurityPolicy({
+		media: groups.media,
+		cdn: groups.cdn,
+		api: groups.api,
+		localAssetOrigin,
+		bootNonce: input.bootNonce ?? null,
+	});
+	const externalAssets: SandboxAssetLinkView[] = [];
+	if (input.vendorAssets) {
+		externalAssets.push(
+			{
+				kind: "css",
+				url: toAbsoluteAssetUrl(input.vendorAssets.toastrCss, localAssetOrigin),
+			},
+			{
+				kind: "js",
+				url: toAbsoluteAssetUrl(input.vendorAssets.jqueryJs, localAssetOrigin),
+			},
+			{
+				kind: "js",
+				url: toAbsoluteAssetUrl(input.vendorAssets.lodashJs, localAssetOrigin),
+			},
+			{
+				kind: "js",
+				url: toAbsoluteAssetUrl(input.vendorAssets.toastrJs, localAssetOrigin),
+			},
+		);
+	}
+	for (const asset of input.externalAssets ?? []) {
+		externalAssets.push({
+			kind: asset.kind,
+			url: toAbsoluteAssetUrl(asset.url, localAssetOrigin),
+		});
+	}
 	const config = JSON.stringify({
 		html: input.html,
 		script: input.script,
 		style: input.style,
-		allowedDomains: input.allowedDomains,
+		allowedApiDomains: groups.api,
 		permissions: input.permissions,
 		theme: input.theme,
-		bridge: FLOOR_BRIDGE_CAPABILITIES,
+		bridge: SANDBOX_BRIDGE_CAPABILITIES,
+		externalAssets,
+		inlineScripts: input.inlineScripts ?? [],
+		storageSnapshot: input.storageSnapshot ?? { local: {}, session: {} },
 	}).replaceAll("<", "\\u003c");
-	const csp = buildSandboxContentSecurityPolicy(input.allowedDomains);
 	const themeAttribute =
 		input.theme.dataTheme === null || input.theme.dataTheme === ""
 			? ""
@@ -154,29 +243,169 @@ img { max-width: 100%; height: auto; }
 		post({ type: "floor:height", height: height });
 	}
 
-	var allowed = new Set(config.allowedDomains || []);
+	// 隔离沙箱下的同步预水合 Proxy localStorage / sessionStorage
+	function createStorageProxy(scopeName, initialObj) {
+		var store = new Map();
+		if (initialObj && typeof initialObj === "object") {
+			var keys = Object.keys(initialObj);
+			for (var i = 0; i < keys.length; i += 1) {
+				store.set(String(keys[i]), String(initialObj[keys[i]]));
+			}
+		}
+		var emitOp = function (op, key, value) {
+			post({
+				type: "floor:storage",
+				scope: scopeName,
+				op: op,
+				key: key,
+				value: value
+			});
+		};
+		var methods = {
+			getItem: function (key) {
+				var k = String(key);
+				return store.has(k) ? store.get(k) : null;
+			},
+			setItem: function (key, value) {
+				var k = String(key);
+				var v = String(value);
+				store.set(k, v);
+				emitOp("set", k, v);
+			},
+			removeItem: function (key) {
+				var k = String(key);
+				store.delete(k);
+				emitOp("remove", k);
+			},
+			clear: function () {
+				store.clear();
+				emitOp("clear");
+			},
+			key: function (index) {
+				var idx = Number(index);
+				if (!Number.isInteger(idx) || idx < 0 || idx >= store.size) return null;
+				return Array.from(store.keys())[idx] || null;
+			}
+		};
+		var target = Object.create(null);
+		var proxy = new Proxy(target, {
+			get: function (_t, prop) {
+				if (prop === "length") return store.size;
+				if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(methods, prop)) {
+					return methods[prop];
+				}
+				if (typeof prop === "string") {
+					return store.has(prop) ? store.get(prop) : undefined;
+				}
+				return undefined;
+			},
+			set: function (_t, prop, value) {
+				if (typeof prop === "string") {
+					if (prop === "length" || Object.prototype.hasOwnProperty.call(methods, prop)) {
+						return false;
+					}
+					var v = String(value);
+					store.set(prop, v);
+					emitOp("set", prop, v);
+					return true;
+				}
+				return false;
+			},
+			deleteProperty: function (_t, prop) {
+				if (typeof prop === "string" && store.has(prop)) {
+					store.delete(prop);
+					emitOp("remove", prop);
+				}
+				return true;
+			},
+			has: function (_t, prop) {
+				return typeof prop === "string" && (store.has(prop) || prop === "length" || Object.prototype.hasOwnProperty.call(methods, prop));
+			},
+			ownKeys: function () {
+				return Array.from(store.keys());
+			},
+			getOwnPropertyDescriptor: function (_t, prop) {
+				if (typeof prop === "string" && store.has(prop)) {
+					return {
+						enumerable: true,
+						configurable: true,
+						writable: true,
+						value: store.get(prop)
+					};
+				}
+				return undefined;
+			}
+		});
+		return { proxy: proxy, store: store };
+	}
 
-	function hostOf(url) {
+	var localStorageBox = createStorageProxy("local", config.storageSnapshot && config.storageSnapshot.local);
+	var sessionStorageBox = createStorageProxy("session", config.storageSnapshot && config.storageSnapshot.session);
+	try {
+		Object.defineProperty(window, "localStorage", {
+			configurable: true,
+			get: function () { return localStorageBox.proxy; }
+		});
+	} catch (_ignored) {}
+	try {
+		Object.defineProperty(window, "sessionStorage", {
+			configurable: true,
+			get: function () { return sessionStorageBox.proxy; }
+		});
+	} catch (_ignored) {}
+
+	window.addEventListener("pagehide", function () {
+		post({ type: "floor:storage-flush" });
+	});
+
+	var allowedApi = new Set(config.allowedApiDomains || []);
+
+	function extractTarget(rawInput) {
+		var text = String(rawInput === undefined || rawInput === null ? "" : rawInput).trim();
+		if (text === "") return { kind: "ignore", hostPort: "", host: "" };
+		if (/^(?:about|data|blob):/i.test(text)) {
+			return { kind: "ignore", hostPort: "", host: "" };
+		}
+		// 仅协议相对 //host 与显式 scheme URL 属于外部请求；about:srcdoc 下相对路径不再误报。
+		if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(text) && !text.startsWith("//")) {
+			if (text.startsWith("/api/") || text === "/api" || text.startsWith("/sandbox-assets/")) {
+				return { kind: "forbidden-local", hostPort: text, host: "" };
+			}
+			return { kind: "ignore", hostPort: "", host: "" };
+		}
 		try {
-			return new URL(String(url), document.baseURI).hostname.toLowerCase();
-		} catch (error) {
-			return "";
+			var parsed = new URL(text.startsWith("//") ? "https:" + text : text);
+			if (parsed.pathname.indexOf("/sandbox-assets/") === 0) {
+				return { kind: "forbidden-local", hostPort: parsed.host.toLowerCase(), host: parsed.hostname.toLowerCase() };
+			}
+			var hostname = parsed.hostname.toLowerCase().replace(/\\.$/, "");
+			var hostPort = parsed.port ? hostname + ":" + parsed.port : hostname;
+			return { kind: "external", hostPort: hostPort, host: hostname };
+		} catch (_err) {
+			return { kind: "invalid", hostPort: text, host: "" };
 		}
 	}
 
-	function sandboxRefusal(target) {
+	function sandboxRefusal(target, label) {
 		post({
 			type: "floor:violation",
 			kind: "network",
 			target: String(target).slice(0, 500),
-			reason: "沙箱默认禁止联网：" + hostOf(target)
+			reason: "沙箱仅允许自定义 API 分组联网：" + (label || target)
 		});
 		throw new Error("沙箱拒绝联网请求：" + target);
 	}
 
 	function assertAllowed(url) {
-		if (allowed.has(hostOf(url))) return;
-		sandboxRefusal(url);
+		var info = extractTarget(url);
+		if (info.kind === "ignore") return;
+		if (info.kind === "forbidden-local") {
+			sandboxRefusal(url, info.hostPort);
+		}
+		if (info.kind === "external") {
+			if (allowedApi.has(info.hostPort) || allowedApi.has(info.host)) return;
+		}
+		sandboxRefusal(url, info.hostPort || info.host);
 	}
 
 	var nativeFetch = window.fetch;
@@ -187,7 +416,7 @@ img { max-width: 100%; height: auto; }
 		return nativeFetch.apply(this, arguments);
 	};
 	var nativeOpen = XMLHttpRequest.prototype.open;
-	XMLHttpRequest.prototype.open = function (method, url) {
+	XMLHttpRequest.prototype.open = function (_method, url) {
 		assertAllowed(url);
 		return nativeOpen.apply(this, arguments);
 	};
@@ -200,10 +429,12 @@ img { max-width: 100%; height: auto; }
 	};
 	window.WebSocket.prototype = NativeWebSocket.prototype;
 	document.addEventListener("securitypolicyviolation", function (event) {
+		var blocked = String(event.blockedURI || "");
+		if (blocked === "" || blocked === "about" || blocked === "inline") return;
 		post({
 			type: "floor:violation",
 			kind: "network",
-			target: String(event.blockedURI || "").slice(0, 500),
+			target: blocked.slice(0, 500),
 			reason: String(event.violatedDirective || "CSP").slice(0, 500)
 		});
 	});
@@ -240,6 +471,17 @@ img { max-width: 100%; height: auto; }
 		if (data.type === "floor:theme") {
 			applyTheme(data.theme);
 			postHeight();
+			return;
+		}
+		if (data.type === "sandbox:event" && data.event === "storage:updated" && data.payload) {
+			var box = data.payload.scope === "session" ? sessionStorageBox : localStorageBox;
+			if (data.payload.op === "set" && typeof data.payload.key === "string") {
+				box.store.set(data.payload.key, String(data.payload.value || ""));
+			} else if (data.payload.op === "remove" && typeof data.payload.key === "string") {
+				box.store.delete(data.payload.key);
+			} else if (data.payload.op === "clear") {
+				box.store.clear();
+			}
 		}
 	});
 
@@ -263,40 +505,93 @@ img { max-width: 100%; height: auto; }
 		}
 		return nativeAddEventListener(type, listener, options);
 	};
+
 	if (config.html) {
 		document.getElementById("floor-root").innerHTML = config.html;
 	}
-	if (config.script) {
-		var script = document.createElement("script");
-		script.textContent = config.script;
-		document.body.appendChild(script);
+
+	var loadPromises = [];
+	var assets = Array.isArray(config.externalAssets) ? config.externalAssets : [];
+	for (var assetIndex = 0; assetIndex < assets.length; assetIndex += 1) {
+		(function (asset) {
+			if (asset.kind === "css") {
+				var link = document.createElement("link");
+				link.rel = "stylesheet";
+				link.href = asset.url;
+				link.crossOrigin = "anonymous";
+				document.head.appendChild(link);
+				return;
+			}
+			var extScript = document.createElement("script");
+			extScript.async = false;
+			extScript.crossOrigin = "anonymous";
+			if (asset.kind === "mjs") extScript.type = "module";
+			extScript.src = asset.url;
+			loadPromises.push(
+				new Promise(function (resolve) {
+					extScript.addEventListener("load", resolve);
+					extScript.addEventListener("error", resolve);
+				})
+			);
+			document.body.appendChild(extScript);
+		})(assets[assetIndex]);
 	}
-	if (config.html) {
-		var floorRoot = document.getElementById("floor-root");
-		var inlineScripts = floorRoot ? floorRoot.querySelectorAll("script") : [];
-		for (var scriptIndex = 0; scriptIndex < inlineScripts.length; scriptIndex += 1) {
-			var oldScript = inlineScripts[scriptIndex];
-			var nextScript = document.createElement("script");
-			for (var attrIndex = 0; attrIndex < oldScript.attributes.length; attrIndex += 1) {
-				var attr = oldScript.attributes[attrIndex];
-				nextScript.setAttribute(attr.name, attr.value);
-			}
-			if (!oldScript.src) {
-				nextScript.textContent = oldScript.textContent || "";
-			}
-			if (oldScript.parentNode) {
-				oldScript.parentNode.replaceChild(nextScript, oldScript);
+
+	function runInlineAndReady() {
+		if (config.script) {
+			var script = document.createElement("script");
+			script.textContent = config.script;
+			document.body.appendChild(script);
+		}
+		if (config.html) {
+			var floorRoot = document.getElementById("floor-root");
+			var inlineScripts = floorRoot ? floorRoot.querySelectorAll("script") : [];
+			for (var scriptIndex = 0; scriptIndex < inlineScripts.length; scriptIndex += 1) {
+				var oldScript = inlineScripts[scriptIndex];
+				var nextScript = document.createElement("script");
+				for (var attrIndex = 0; attrIndex < oldScript.attributes.length; attrIndex += 1) {
+					var attr = oldScript.attributes[attrIndex];
+					nextScript.setAttribute(attr.name, attr.value);
+				}
+				if (oldScript.src) {
+					nextScript.async = false;
+					nextScript.crossOrigin = "anonymous";
+				} else {
+					nextScript.textContent = oldScript.textContent || "";
+				}
+				if (oldScript.parentNode) {
+					oldScript.parentNode.replaceChild(nextScript, oldScript);
+				}
 			}
 		}
-	}
-	deferDomContentLoaded = false;
-	for (var readyIndex = 0; readyIndex < deferredReadyCallbacks.length; readyIndex += 1) {
-		try {
-			deferredReadyCallbacks[readyIndex].call(document, new Event("DOMContentLoaded"));
-		} catch (error) {
-			console.error("[floor-sandbox] DOMContentLoaded 回调失败", error);
+		if (Array.isArray(config.inlineScripts)) {
+			for (var inlineIdx = 0; inlineIdx < config.inlineScripts.length; inlineIdx += 1) {
+				var inlineEntry = config.inlineScripts[inlineIdx];
+				if (!inlineEntry || typeof inlineEntry.content !== "string") continue;
+				var inlineEl = document.createElement("script");
+				if (inlineEntry.isModule) inlineEl.type = "module";
+				inlineEl.textContent = inlineEntry.content;
+				document.body.appendChild(inlineEl);
+			}
 		}
+		deferDomContentLoaded = false;
+		for (var readyIndex = 0; readyIndex < deferredReadyCallbacks.length; readyIndex += 1) {
+			try {
+				deferredReadyCallbacks[readyIndex].call(document, new Event("DOMContentLoaded"));
+			} catch (error) {
+				console.error("[floor-sandbox] DOMContentLoaded 回调失败", error);
+			}
+		}
+		postHeight();
+		post({ type: "floor:ready" });
 	}
+
+	if (loadPromises.length === 0) {
+		runInlineAndReady();
+	} else {
+		Promise.allSettled(loadPromises).then(runInlineAndReady);
+	}
+
 	if (typeof ResizeObserver === "function") {
 		new ResizeObserver(postHeight).observe(document.documentElement);
 	}
@@ -310,8 +605,6 @@ img { max-width: 100%; height: auto; }
 	}
 	window.addEventListener("load", postHeight);
 	window.addEventListener("resize", postHeight);
-	postHeight();
-	post({ type: "floor:ready" });
 })();
 </script>
 </body>
@@ -332,9 +625,61 @@ export type FloorSandboxMessage =
 			readonly rejection: "bridge" | "network";
 			readonly target: string;
 			readonly reason: string;
-	  };
+	  }
+	| {
+			readonly kind: "storage";
+			readonly scope: "local" | "session";
+			readonly op: "set" | "remove" | "clear";
+			readonly key?: string;
+			readonly value?: string;
+	  }
+	| { readonly kind: "storage-flush" };
 
-/** 只认固定形状：其它消息一律忽略，不做任何反射式转发。 */
+function jsonByteLength(value: unknown): number {
+	try {
+		const encoded = JSON.stringify(value);
+		if (encoded === undefined) return 0;
+		return new TextEncoder().encode(encoded).byteLength;
+	} catch {
+		return MAX_SANDBOX_BRIDGE_JSON_BYTES + 1;
+	}
+}
+
+export function normalizeOverlayDescriptors(
+	value: unknown,
+): SandboxOverlayDescriptor[] {
+	const list = Array.isArray(value) ? value : [value];
+	const out: SandboxOverlayDescriptor[] = [];
+	const seen = new Set<string>();
+	for (const item of list.slice(0, 16)) {
+		if (typeof item !== "object" || item === null || Array.isArray(item)) {
+			continue;
+		}
+		const obj = item as Record<string, unknown>;
+		const id = typeof obj.id === "string" ? obj.id.trim().slice(0, 64) : "";
+		const label =
+			typeof obj.label === "string" ? obj.label.trim().slice(0, 40) : "";
+		if (id === "" || label === "" || seen.has(id)) continue;
+		seen.add(id);
+		const icon =
+			typeof obj.icon === "string" && obj.icon.trim() !== ""
+				? obj.icon.trim().slice(0, 16)
+				: undefined;
+		const badge =
+			typeof obj.badge === "string" && obj.badge.trim() !== ""
+				? obj.badge.trim().slice(0, 16)
+				: undefined;
+		out.push({
+			id,
+			label,
+			...(icon === undefined ? {} : { icon }),
+			...(badge === undefined ? {} : { badge }),
+		});
+	}
+	return out;
+}
+
+/** 只认固定形状与体积上限（512 KB JSON）：其它消息一律忽略，不做反射式转发。 */
 export function parseFloorSandboxMessage(
 	value: unknown,
 ): FloorSandboxMessage | null {
@@ -350,6 +695,10 @@ export function parseFloorSandboxMessage(
 		readonly kind?: unknown;
 		readonly target?: unknown;
 		readonly reason?: unknown;
+		readonly scope?: unknown;
+		readonly op?: unknown;
+		readonly key?: unknown;
+		readonly value?: unknown;
 	};
 	switch (message.type) {
 		case "floor:ready":
@@ -374,6 +723,9 @@ export function parseFloorSandboxMessage(
 				return null;
 			}
 			if (!Array.isArray(message.args) || message.args.length > 8) return null;
+			if (jsonByteLength(message.args) > MAX_SANDBOX_BRIDGE_JSON_BYTES) {
+				return null;
+			}
 			return { kind: "bridge", id, method, args: message.args };
 		}
 		case "floor:violation": {
@@ -388,6 +740,39 @@ export function parseFloorSandboxMessage(
 				reason: reason.slice(0, MAX_FLOOR_VIOLATION_LENGTH),
 			};
 		}
+		case "floor:storage": {
+			if (message.scope !== "local" && message.scope !== "session") return null;
+			if (
+				message.op !== "set" &&
+				message.op !== "remove" &&
+				message.op !== "clear"
+			) {
+				return null;
+			}
+			if (message.op !== "clear") {
+				if (typeof message.key !== "string" || message.key.length === 0) {
+					return null;
+				}
+			}
+			if (message.op === "set") {
+				if (typeof message.value !== "string") return null;
+				if (
+					jsonByteLength({ key: message.key, value: message.value }) >
+					MAX_SANDBOX_BRIDGE_JSON_BYTES
+				) {
+					return null;
+				}
+			}
+			return {
+				kind: "storage",
+				scope: message.scope,
+				op: message.op,
+				...(typeof message.key === "string" ? { key: message.key } : {}),
+				...(typeof message.value === "string" ? { value: message.value } : {}),
+			};
+		}
+		case "floor:storage-flush":
+			return { kind: "storage-flush" };
 		default:
 			return null;
 	}

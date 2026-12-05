@@ -77,7 +77,7 @@ describe("编译产物", () => {
 		const health: HealthView = {
 			status: "ok",
 			version: { major: 0, minor: 1, patch: 0 },
-			schemaVersion: 94,
+			schemaVersion: 95,
 		};
 		const stagePanel: StoryStagePanelsResponse = {
 			enabled: true,
@@ -101,7 +101,7 @@ describe("编译产物", () => {
 		};
 		const backupStatus: BackupStatusView = {
 			fileBacked: true,
-			schemaVersion: 94,
+			schemaVersion: 95,
 			dbSizeBytes: 4096,
 			mediaFileCount: 1,
 			mediaSizeBytes: 512,
@@ -125,7 +125,7 @@ describe("编译产物", () => {
 				mediaFiles: 0,
 			},
 		};
-		expect(health.schemaVersion).toBe(94);
+		expect(health.schemaVersion).toBe(95);
 		expect(stagePanel.panels[0]?.panelId).toBe("native.default");
 		expect(persona.name).toBe("药师");
 		expect(backupStatus.fileBacked).toBe(true);

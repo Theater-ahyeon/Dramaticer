@@ -86,6 +86,21 @@ function seed(store: StoryStore): void {
 	});
 }
 
+const EXPECTED_ST_PERMISSIONS = [
+	"readState",
+	"openImage",
+	"storage",
+	"events",
+	"overlay",
+	"readFloors",
+	"readLore",
+	"fillInput",
+	"sendMessage",
+	"writeState",
+	"mutateFloors",
+	"writeLore",
+];
+
 describe("酒馆卡片渲染插件", () => {
 	it("把显示层正则与助手脚本转成渲染器，原文不动", () => {
 		const store = openStore();
@@ -100,26 +115,14 @@ describe("酒馆卡片渲染插件", () => {
 				id: ST_CONTENT_RENDERER_ID,
 				plugin: ST_CONTENT_RENDERER_ID,
 				name: "酒馆美化正则",
-				permissions: [
-					"sendMessage",
-					"fillInput",
-					"readState",
-					"writeState",
-					"openImage",
-				],
+				permissions: EXPECTED_ST_PERMISSIONS,
 				enabled: true,
 			},
 			{
 				id: ST_HELPER_RENDERER_ID,
 				plugin: ST_HELPER_RENDERER_ID,
 				name: "酒馆助手脚本",
-				permissions: [
-					"sendMessage",
-					"fillInput",
-					"readState",
-					"writeState",
-					"openImage",
-				],
+				permissions: EXPECTED_ST_PERMISSIONS,
 				enabled: true,
 			},
 		]);

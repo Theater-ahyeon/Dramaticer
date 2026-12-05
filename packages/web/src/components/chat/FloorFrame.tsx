@@ -1,18 +1,28 @@
 import {
-	FLOOR_BRIDGE_CAPABILITIES,
-	type FloorBridgeCapability,
+	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBridgeCapability,
+	type SandboxDomainGroups,
+	assertSandboxBridgeCapabilityAllowed,
+	isHighPrivilegeSandboxCapability,
 } from "@dramaticer/core/sandbox";
 import type { FloorRenderView } from "@dramaticer/protocol";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import {
 	FLOOR_SANDBOX_ATTRIBUTES,
 	MAX_FLOOR_BRIDGE_TEXT,
 	buildFloorSandboxDocument,
+	normalizeOverlayDescriptors,
 	parseFloorSandboxMessage,
 	readFloorSandboxTheme,
 } from "../../sandbox/floor-sandbox";
 import { MIN_SANDBOX_HEIGHT, clampSandboxHeight } from "../../sandbox/sandbox";
+import {
+	MAX_EVENT_LOOP_DEPTH,
+	createFrameTokenBucket,
+	sanitizeSandboxEventDepth,
+} from "../../sandbox/story-event-bus";
+import { useStorySandboxHost } from "../../sandbox/story-sandbox-context";
 import { onThemeChange } from "../../v4/stage";
 import { ImageZoom } from "./ImageZoom";
 
@@ -27,31 +37,57 @@ export interface FloorFrameRejection {
 export interface FloorFrameProps {
 	readonly storyId: string;
 	readonly render: FloorRenderView;
-	readonly allowedDomains: readonly string[];
+	readonly allowedDomainGroups?: SandboxDomainGroups;
+	readonly allowedDomains?: readonly string[];
+	readonly grantedCapabilities?: readonly SandboxBridgeCapability[];
+	readonly headNodeId?: string | null;
+	readonly headRevision?: number;
 	readonly onSendMessage: (text: string) => void;
 	readonly onFillInput: (text: string) => void;
 	readonly onRejected: (rejection: FloorFrameRejection) => void;
+	readonly onFloorsMutated?: () => void;
 }
 
 /**
- * 楼层渲染 iframe：只加 allow-scripts，文档的 CSP 按故事的允许名单生成。
- * 交互桥的每个方法都要同时出现在白名单和渲染器声明里；否则拒绝、回传错误、
- * 记入检视器。高度由 iframe 内的观察者上报，父页面同步，避免双滚动条。
+ * 轻量化楼层渲染 iframe：
+ * - 严格 `sandbox="allow-scripts"`（零 `allow-same-origin`）；
+ * - 遵循 L0 13 能力模型（高权限默认关闭 I18）与令牌桶限流；
+ * - 接入故事级事件总线同步楼层/状态/存储变更。
  */
 export function FloorFrame({
 	storyId,
 	render,
+	allowedDomainGroups,
 	allowedDomains,
+	grantedCapabilities = [],
+	headNodeId = null,
+	headRevision = 0,
 	onSendMessage,
 	onFillInput,
 	onRejected,
+	onFloorsMutated,
 }: FloorFrameProps) {
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
+	const headRef = useRef({ headNodeId, headRevision });
+	headRef.current = { headNodeId, headRevision };
 	const [height, setHeight] = useState(MIN_SANDBOX_HEIGHT);
 	const [theme, setTheme] = useState(readFloorSandboxTheme);
 	const [zoomed, setZoomed] = useState<string | null>(null);
-	const callbacks = useRef({ onSendMessage, onFillInput, onRejected });
-	callbacks.current = { onSendMessage, onFillInput, onRejected };
+	const host = useStorySandboxHost();
+	const callbacks = useRef({
+		onSendMessage,
+		onFillInput,
+		onRejected,
+		onFloorsMutated,
+		setOverlays: host.setOverlays,
+	});
+	callbacks.current = {
+		onSendMessage,
+		onFillInput,
+		onRejected,
+		onFloorsMutated,
+		setOverlays: host.setOverlays,
+	};
 
 	useEffect(() => {
 		const update = () => {
@@ -78,8 +114,15 @@ export function FloorFrame({
 	useEffect(() => {
 		const frame = frameRef.current;
 		if (frame === null) return;
-		const declared = new Set<FloorBridgeCapability>(permissions);
-		const known = new Set<string>(FLOOR_BRIDGE_CAPABILITIES);
+		const frameId = `floor:${nodeId}`;
+		const unregister = host.eventBus.registerFrame(
+			frameId,
+			() => frame.contentWindow,
+		);
+		const bucket = createFrameTokenBucket();
+		const allowed = new Set<SandboxBridgeCapability>(permissions);
+		const known = new Set<string>(SANDBOX_BRIDGE_CAPABILITIES);
+		const grantedSet = new Set<SandboxBridgeCapability>(grantedCapabilities);
 		const record = (
 			kind: "bridge" | "network",
 			target: string,
@@ -112,6 +155,7 @@ export function FloorFrame({
 			if (event.origin !== "null") return;
 			const message = parseFloorSandboxMessage(event.data);
 			if (message === null) return;
+			if (message.kind === "ready") return;
 			if (message.kind === "height") {
 				setHeight(clampSandboxHeight(message.height));
 				return;
@@ -120,7 +164,25 @@ export function FloorFrame({
 				record(message.rejection, message.target, message.reason);
 				return;
 			}
+			if (message.kind === "storage-flush") return;
+			if (message.kind === "storage") {
+				const op = {
+					scope: message.scope,
+					op: message.op,
+					...(message.key !== undefined ? { key: message.key } : {}),
+					...(message.value !== undefined ? { value: message.value } : {}),
+				};
+				host.eventBus.emit("storage:updated", op, { sourceFrameId: frameId });
+				void api.mutateSandboxStorage(storyId, op).catch(() => {});
+				return;
+			}
 			if (message.kind !== "bridge") return;
+			if (!bucket.consume(1)) {
+				const reason = "沙箱桥调用过于频繁，已限流";
+				reply(message.id, false, undefined, reason);
+				record("bridge", message.method, reason);
+				return;
+			}
 			const { id, method, args } = message;
 			if (!known.has(method)) {
 				const reason = `未知的交互桥方法：${method}`;
@@ -128,19 +190,40 @@ export function FloorFrame({
 				record("bridge", method, reason);
 				return;
 			}
-			if (!declared.has(method as FloorBridgeCapability)) {
-				const reason = `渲染器没有声明 ${method} 权限`;
+			const cap = method as SandboxBridgeCapability;
+			const hasCap =
+				allowed.has(cap) &&
+				(!isHighPrivilegeSandboxCapability(cap) || grantedSet.has(cap));
+			if (!hasCap) {
+				const check = assertSandboxBridgeCapabilityAllowed(
+					cap,
+					permissions,
+					grantedCapabilities,
+				);
+				const reason = !check.allowed
+					? check.reason
+					: isHighPrivilegeSandboxCapability(cap)
+						? `高权限沙箱能力 ${cap} 默认关闭，尚未获得玩家显式授权`
+						: `渲染器没有声明 ${cap} 权限`;
 				reply(id, false, undefined, reason);
 				record("bridge", method, reason);
 				return;
 			}
-			void runBridge(method as FloorBridgeCapability, args, {
+			void runBridge(cap, args, {
 				storyId,
 				nodeId,
 				renderer,
+				getHead: () => headRef.current,
+				setHead: (next) => {
+					headRef.current = next;
+				},
+				frameId,
+				eventBus: host.eventBus,
+				setOverlays: callbacks.current.setOverlays,
 				onSendMessage: callbacks.current.onSendMessage,
 				onFillInput: callbacks.current.onFillInput,
 				openImage: setZoomed,
+				onFloorsMutated: callbacks.current.onFloorsMutated,
 			}).then(
 				(value) => reply(id, true, value),
 				(error: unknown) => {
@@ -151,24 +234,53 @@ export function FloorFrame({
 			);
 		};
 		window.addEventListener("message", onMessage);
-		return () => window.removeEventListener("message", onMessage);
-	}, [storyId, nodeId, renderer, permissions]);
+		return () => {
+			unregister();
+			window.removeEventListener("message", onMessage);
+		};
+	}, [
+		storyId,
+		nodeId,
+		renderer,
+		permissions,
+		grantedCapabilities,
+		host.eventBus,
+	]);
+
+	const groups: SandboxDomainGroups = useMemo(
+		() =>
+			allowedDomainGroups ?? {
+				media: allowedDomains ?? [],
+				cdn: [],
+				api: [],
+			},
+		[allowedDomainGroups, allowedDomains],
+	);
+
+	const srcDoc = useMemo(
+		() =>
+			buildFloorSandboxDocument({
+				html: render.html ?? "",
+				script: render.script,
+				style: render.style,
+				allowedDomainGroups: groups,
+				theme,
+				permissions,
+				bootNonce: render.bootNonce ?? null,
+				vendorAssets: render.vendorAssets ?? null,
+				externalAssets: render.externalAssets ?? [],
+			}),
+		[render, groups, theme, permissions],
+	);
 
 	return (
 		<div className="floor-sandbox">
 			<iframe
-				key={`${render.nodeId}:${allowedDomains.join(",")}`}
+				key={`${render.nodeId}:${groups.media.join(",")}|${groups.cdn.join(",")}|${groups.api.join(",")}`}
 				ref={frameRef}
 				title={`楼层渲染：${render.name ?? renderer}`}
 				sandbox={FLOOR_SANDBOX_ATTRIBUTES}
-				srcDoc={buildFloorSandboxDocument({
-					html: render.html ?? "",
-					script: render.script,
-					style: render.style,
-					allowedDomains,
-					theme,
-					permissions,
-				})}
+				srcDoc={srcDoc}
 				style={{ height: `${height}px` }}
 			/>
 			{zoomed === null ? null : (
@@ -179,15 +291,29 @@ export function FloorFrame({
 }
 
 async function runBridge(
-	method: FloorBridgeCapability,
+	method: SandboxBridgeCapability,
 	args: readonly unknown[],
 	context: {
 		readonly storyId: string;
 		readonly nodeId: string;
 		readonly renderer: string;
+		readonly getHead: () => {
+			readonly headNodeId: string | null;
+			readonly headRevision: number;
+		};
+		readonly setHead: (next: {
+			readonly headNodeId: string | null;
+			readonly headRevision: number;
+		}) => void;
+		readonly frameId: string;
+		readonly eventBus: ReturnType<typeof useStorySandboxHost>["eventBus"];
+		readonly setOverlays: (
+			items: ReturnType<typeof normalizeOverlayDescriptors>,
+		) => void;
 		readonly onSendMessage: (text: string) => void;
 		readonly onFillInput: (text: string) => void;
 		readonly openImage: (src: string) => void;
+		readonly onFloorsMutated?: () => void;
 	},
 ): Promise<unknown> {
 	switch (method) {
@@ -217,12 +343,98 @@ async function runBridge(
 				nodeId: context.nodeId,
 				write,
 			});
+			context.eventBus.emit(
+				"state:changed",
+				{ nodeId: context.nodeId },
+				{ sourceFrameId: context.frameId },
+			);
 			return result;
 		}
 		case "openImage": {
 			context.openImage(readImageSource(args[0]));
 			return null;
 		}
+		case "storage": {
+			return await api.getSandboxStorage(context.storyId);
+		}
+		case "events": {
+			const payload = args[0] as {
+				readonly event?: string;
+				readonly payload?: unknown;
+				readonly depth?: unknown;
+			};
+			if (!payload || typeof payload.event !== "string") {
+				throw new Error("events 调用缺少事件名");
+			}
+			const depth = sanitizeSandboxEventDepth(payload.depth);
+			if (depth === null) {
+				return {
+					delivered: 0,
+					droppedReason: `沙箱事件环路深度非法或超过上限（${MAX_EVENT_LOOP_DEPTH}）`,
+				};
+			}
+			return context.eventBus.emit(payload.event, payload.payload, {
+				sourceFrameId: context.frameId,
+				depth,
+			});
+		}
+		case "overlay": {
+			const next = normalizeOverlayDescriptors(args[0]);
+			if (next.length === 0) throw new Error("overlay 描述不能为空");
+			context.setOverlays(next);
+			return next;
+		}
+		case "readFloors": {
+			const q =
+				typeof args[0] === "object" && args[0] !== null
+					? (args[0] as Record<string, unknown>)
+					: {};
+			return await api.getSandboxFloors(context.storyId, {
+				...(typeof q.start === "number" ? { start: q.start } : {}),
+				...(typeof q.end === "number" ? { end: q.end } : {}),
+				...(typeof q.limit === "number" ? { limit: q.limit } : {}),
+				...(q.includeSwipes === true ? { includeSwipes: true } : {}),
+			});
+		}
+		case "mutateFloors": {
+			const body = args[0] as { readonly operations?: unknown };
+			if (!body || !Array.isArray(body.operations)) {
+				throw new Error("mutateFloors 需要 operations 数组");
+			}
+			const head = context.getHead();
+			const result = await api.mutateSandboxFloors(context.storyId, {
+				renderer: context.renderer,
+				expectedHeadId: head.headNodeId,
+				expectedRevision: head.headRevision,
+				operations: body.operations as never,
+			});
+			context.setHead({
+				headNodeId: result.headNodeId,
+				headRevision: result.headRevision,
+			});
+			context.onFloorsMutated?.();
+			context.eventBus.emit(
+				"floor:updated",
+				{ floorsWindow: result.messages },
+				{ sourceFrameId: context.frameId },
+			);
+			return result;
+		}
+		case "readLore": {
+			return await api.getSandboxLore(context.storyId);
+		}
+		case "writeLore": {
+			const body = args[0] as { readonly entries?: unknown };
+			if (!body || !Array.isArray(body.entries)) {
+				throw new Error("writeLore 需要 entries 数组");
+			}
+			return await api.mutateSandboxLore(context.storyId, {
+				renderer: context.renderer,
+				entries: body.entries as never,
+			});
+		}
+		case "backgroundGenerate":
+			throw new Error("backgroundGenerate 属于二期实验能力，一期暂不开放");
 	}
 }
 

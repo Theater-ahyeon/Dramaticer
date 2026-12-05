@@ -178,17 +178,73 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 	const frame = page.frameLocator('iframe[title^="楼层渲染"]').first();
 	await expect(frame.locator("#value")).toHaveText("气力：3");
 
-	// 默认禁止联网：CSP 里没有卡脚本的域名。
+	// 默认禁止联网且无 allow-same-origin：CSP 里没有卡脚本的域名。
+	await expect(
+		page.locator('iframe[title^="楼层渲染"]').first(),
+	).toHaveAttribute("sandbox", "allow-scripts");
 	const cspBefore = await frame
 		.locator('meta[http-equiv="Content-Security-Policy"]')
 		.getAttribute("content");
 	expect(cspBefore).toContain("default-src 'none'");
 	expect(cspBefore).toContain("connect-src 'none'");
 	expect(cspBefore).not.toContain("cdn.example.com");
+	// 不再提供危险的"放行全部"按钮
+	await expect(page.getByRole("button", { name: "放行全部" })).toHaveCount(0);
 
-	// 合成插件在 iframe 里画按钮；点击后经交互桥发送一条玩家消息。
+	// I18：高权限 sendMessage 默认关闭；未授权前点击按钮被拒绝并写入拒收日志。
 	const before = await pathNodeCount(page, storyId);
 	await frame.getByRole("button", { name: "继续" }).click();
+	await expect
+		.poll(() => rejectionKinds(page, storyId), { timeout: 15_000 })
+		.toEqual(
+			expect.arrayContaining([
+				expect.stringContaining("bridge:sendMessage"),
+				expect.stringContaining("bridge:writeState"),
+				expect.stringContaining("network:https://cdn.example.com"),
+			]),
+		);
+	expect(await pathNodeCount(page, storyId)).toBe(before);
+
+	// 设定页：显式授予 sendMessage 高权限能力，并在 cdn 分组允许 cdn.example.com。
+	await page.goto(`/stories/${storyId}/lore`);
+	const perms = page.getByRole("region", { name: "卡片脚本与联网" });
+	await expect(perms).toBeVisible();
+	await expect(perms).toContainText("测试状态栏");
+	await expect(perms).toContainText("发送消息");
+	const sendCapSwitch = perms.getByRole("switch", {
+		name: "授予 发送消息（高权限）",
+	});
+	await expect(sendCapSwitch).toHaveAttribute("aria-checked", "false");
+	await sendCapSwitch.click();
+	await expect(sendCapSwitch).toHaveAttribute("aria-checked", "true");
+
+	const toggle = perms.getByRole("switch", {
+		name: "在 cdn 允许 cdn.example.com",
+	});
+	await expect(toggle).toHaveAttribute("aria-checked", "false");
+	await toggle.click();
+	await expect(toggle).toHaveAttribute("aria-checked", "true");
+	await page.reload();
+	const afterReload = page
+		.getByRole("region", { name: "卡片脚本与联网" })
+		.getByRole("switch", { name: "在 cdn 允许 cdn.example.com" });
+	await expect(afterReload).toHaveAttribute("aria-checked", "true");
+
+	// 允许后回到游戏页：CSP 带上 cdn.example.com（仅 script/style/font，不进 connect-src），且授权后按钮可以发消息。
+	await page.goto(`/stories/${storyId}/play`);
+	const allowedFrame = page.frameLocator('iframe[title^="楼层渲染"]').first();
+	const cspAfter = await allowedFrame
+		.locator('meta[http-equiv="Content-Security-Policy"]')
+		.getAttribute("content");
+	expect(cspAfter).toContain("https://cdn.example.com");
+	const connectDirective = cspAfter
+		?.split(";")
+		.map((s) => s.trim())
+		.find((s) => s.startsWith("connect-src "));
+	expect(connectDirective).not.toContain("cdn.example.com");
+	await expect(allowedFrame.locator("#value")).toHaveText("气力：3");
+
+	await allowedFrame.getByRole("button", { name: "继续" }).click();
 	await expect
 		.poll(() => pathNodeCount(page, storyId), { timeout: 30_000 })
 		.toBeGreaterThan(before + 1);
@@ -196,15 +252,7 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 		page.locator(".said").filter({ hasText: "我按下按钮" }).first(),
 	).toBeVisible();
 
-	// 未声明 writeState 的调用被拒绝；外部域名请求被拦截并记录。
-	await expect
-		.poll(() => rejectionKinds(page, storyId), { timeout: 15_000 })
-		.toEqual(
-			expect.arrayContaining([
-				expect.stringContaining("bridge:writeState"),
-				expect.stringContaining("network:https://cdn.example.com"),
-			]),
-		);
+	// 检视器里可见桥拒绝与联网拦截记录。
 	await page.getByRole("button", { name: "写法与本轮设置" }).click();
 	await page
 		.locator(".meta")
@@ -218,41 +266,35 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 	await expect(sandboxSection).toContainText("联网");
 	await expect(sandboxSection).toContainText("cdn.example.com");
 	await page.keyboard.press("Escape");
-
-	// 设定页：脚本里的域名默认未允许，点一下允许后刷新仍在名单里。
-	await page.goto(`/stories/${storyId}/lore`);
-	const perms = page.getByRole("region", { name: "卡片脚本与联网" });
-	await expect(perms).toBeVisible();
-	await expect(perms).toContainText("测试状态栏");
-	await expect(perms).toContainText("发送消息");
-	const toggle = perms.getByRole("switch", { name: "允许 cdn.example.com" });
-	await expect(toggle).toHaveAttribute("aria-checked", "false");
-	await toggle.click();
-	await expect(toggle).toHaveAttribute("aria-checked", "true");
-	await page.reload();
-	const afterReload = page
-		.getByRole("region", { name: "卡片脚本与联网" })
-		.getByRole("switch", { name: "允许 cdn.example.com" });
-	await expect(afterReload).toHaveAttribute("aria-checked", "true");
-
-	// 允许后沙箱的 CSP 带上这个域名。
-	await page.goto(`/stories/${storyId}/play`);
-	const allowedFrame = page.frameLocator('iframe[title^="楼层渲染"]').first();
-	const cspAfter = await allowedFrame
-		.locator('meta[http-equiv="Content-Security-Policy"]')
-		.getAttribute("content");
-	expect(cspAfter).toContain("https://cdn.example.com");
-	await expect(allowedFrame.locator("#value")).toHaveText("气力：3");
 });
 
-test("酒馆卡的状态栏与按钮在沙箱里可点；关掉渲染插件后回到原文", async ({
+test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载切换且一键可停用；关掉渲染插件后回到原文", async ({
 	page,
 }) => {
 	const { storyId, nodeId } = await importStCardStory(page);
+	// 显式授予 writeState 与 sendMessage 权限（I18 默认关闭）
+	for (const capability of ["writeState", "sendMessage"]) {
+		const res = await page.request.post(
+			`/api/stories/${storyId}/sandbox/capabilities`,
+			{ data: { capability, granted: true } },
+		);
+		expect(res.ok()).toBeTruthy();
+	}
+
 	await page.goto(`/stories/${storyId}/play`);
 	const frame = page.frameLocator('iframe[title^="楼层渲染"]').first();
 	await expect(frame.locator("#energy")).toHaveText("气力：3");
 	await expect(frame.getByRole("button", { name: "休息" })).toBeVisible();
+
+	// 顶栏原卡面板按钮可以打开 Portal 常驻宿主抽屉并切换关闭，且不重挂载。
+	const hostButton = page.getByRole("button", { name: "原卡面板" });
+	await expect(hostButton).toBeVisible();
+	const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
+	await expect(hostPortal).toHaveClass(/hidden/);
+	await hostButton.click();
+	await expect(hostPortal).toHaveClass(/open drawer/);
+	await hostPortal.getByRole("button", { name: "收起" }).click();
+	await expect(hostPortal).toHaveClass(/hidden/);
 
 	// 按钮经助手脚本 → 事件总线 → 写 mvu.*（结算器校验）→ 发消息。
 	await frame.getByRole("button", { name: "休息" }).click();

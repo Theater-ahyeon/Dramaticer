@@ -380,7 +380,16 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"appendCanonEventEdit",
 		"listCanonEventEdits",
 	],
-	sandbox: ["recordSandboxRejection", "listSandboxRejections"],
+	sandbox: [
+		"recordSandboxRejection",
+		"listSandboxRejections",
+		"listSandboxStorage",
+		"getSandboxStorageUsageBytes",
+		"setSandboxStorageItem",
+		"removeSandboxStorageItem",
+		"clearSandboxStorage",
+		"purgeStorySandboxStorage",
+	],
 	worldCodex: [
 		"listWorldAxioms",
 		"upsertWorldAxiom",

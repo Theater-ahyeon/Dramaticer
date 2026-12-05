@@ -1,8 +1,15 @@
 import type { ImportEntryKind, ImportMode } from "@dramaticer/core";
+import {
+	HIGH_PRIVILEGE_SANDBOX_CAPABILITIES,
+	type SandboxBridgeCapability,
+	type SandboxDomainGroup,
+	classifySandboxDomainHint,
+} from "@dramaticer/core/sandbox";
 import type { StorySandboxView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
 import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
 import {
@@ -57,11 +64,40 @@ const EDIT_SOURCE: Record<EditRecord["source"], string> = {
 };
 
 const BRIDGE_LABEL: Readonly<Record<string, string>> = {
-	sendMessage: "发送消息",
 	fillInput: "填入输入框",
-	readState: "读状态",
-	writeState: "写状态",
+	sendMessage: "发送消息（高权限）",
 	openImage: "看图片",
+	overlay: "原卡交互浮层",
+	events: "楼层事件总线",
+	storage: "卡片持久化存储",
+	readState: "读状态",
+	writeState: "写状态（高权限）",
+	readFloors: "读多楼层窗口",
+	mutateFloors: "修改最新楼层（高权限）",
+	readLore: "读故事世界书",
+	writeLore: "修改故事世界书（高权限）",
+	backgroundGenerate: "后台静默生成（高权限）",
+};
+
+const DOMAIN_GROUP_INFO: Readonly<
+	Record<
+		SandboxDomainGroup,
+		{ readonly title: string; readonly desc: string; readonly warn?: string }
+	>
+> = {
+	media: {
+		title: "图床与静态媒体（img / media / font）",
+		desc: "仅用于图片、音视频与字体加载，禁止脚本执行与任意联网请求。",
+	},
+	cdn: {
+		title: "公开前端 CDN（HTTPS script / style / font）",
+		desc: "仅允许 HTTPS 加载脚本与样式库，禁止发往该域名的 fetch / WebSocket 请求。",
+	},
+	api: {
+		title: "自定义后端与 WebSocket API（connect-src）",
+		desc: "允许卡片脚本通过 fetch / XHR / WebSocket 访问（支持 host:port）。",
+		warn: "安全提示：开启后卡片脚本可向该地址发送网络请求；禁止放行 localhost 或内网 IP。",
+	},
 };
 
 const KIND: Record<string, { label: string; color: string; when: string }> = {
@@ -111,6 +147,8 @@ export function Lore() {
 		edits: readonly EditRecord[];
 	} | null>(null);
 	const [search] = useSearchParams();
+	const [customDomain, setCustomDomain] = useState("");
+	const [customGroup, setCustomGroup] = useState<SandboxDomainGroup>("media");
 	const entryParam = search.get("entry");
 	// 从上下文跳过来时，打开这一条并翻到它。
 	useEffect(() => {
@@ -189,20 +227,51 @@ export function Lore() {
 			},
 		);
 
-	const toggleDomain = (domain: string, allowed: boolean) =>
+	const toggleDomain = (
+		domain: string,
+		allowed: boolean,
+		group: SandboxDomainGroup = "media",
+	) =>
 		act(
-			() => api.updateSandboxDomain(storyId, domain, allowed),
+			() => api.updateSandboxDomain(storyId, domain, allowed, group),
 			() => {
 				sandbox.reload();
-				toast(allowed ? `已允许 ${domain}` : `已取消允许 ${domain}`);
+				notifyStorySandboxRefresh(storyId);
+				toast(
+					allowed
+						? `已在 ${group} 组允许 ${domain}`
+						: `已在 ${group} 组取消允许 ${domain}`,
+				);
 			},
 		);
+
+	const toggleCapability = (
+		capability: SandboxBridgeCapability,
+		granted: boolean,
+	) =>
+		act(
+			() => api.updateSandboxCapability(storyId, capability, granted),
+			() => {
+				sandbox.reload();
+				notifyStorySandboxRefresh(storyId);
+				const label = BRIDGE_LABEL[capability] ?? capability;
+				toast(granted ? `已授权 ${label}` : `已收回 ${label}`);
+			},
+		);
+
+	const addCustomDomain = () => {
+		const trimmed = customDomain.trim();
+		if (trimmed === "") return;
+		toggleDomain(trimmed, true, customGroup);
+		setCustomDomain("");
+	};
 
 	const toggleRenderer = (id: string, name: string, enabled: boolean) =>
 		act(
 			() => api.setFloorRendererEnabled(storyId, id, enabled),
 			() => {
 				sandbox.reload();
+				notifyStorySandboxRefresh(storyId);
 				toast(enabled ? `已开启 ${name}` : `已关闭 ${name}，正文按原文显示`);
 			},
 		);
@@ -402,23 +471,96 @@ export function Lore() {
 								)}
 							</div>
 							<div className="sandbox-block">
-								<h3>脚本里出现的域名</h3>
-								{sandboxData.detectedDomains.length === 0 ? (
-									<p className="muted">没有检测到外部域名。</p>
-								) : (
-									<ul className="domainlist">
-										{sandboxData.detectedDomains.map((domain) => (
-											<li key={domain}>
-												<span>{domain}</span>
-												<Sw
-													checked={sandboxData.allowedDomains.includes(domain)}
-													label={`允许 ${domain}`}
-													onChange={(value) => toggleDomain(domain, value)}
-												/>
-											</li>
-										))}
-									</ul>
-								)}
+								<h3>高权限桥接能力（I18 默认关闭）</h3>
+								<p className="muted">
+									涉及代发消息、改写状态、改写最新楼层、改写世界书或后台生成的权限默认关闭，需要由你逐项显式授予当前故事。
+								</p>
+								<ul className="domainlist">
+									{HIGH_PRIVILEGE_SANDBOX_CAPABILITIES.map((cap) => (
+										<li key={cap}>
+											<span>{BRIDGE_LABEL[cap] ?? cap}</span>
+											<Sw
+												checked={sandboxData.grantedCapabilities.includes(cap)}
+												label={`授予 ${BRIDGE_LABEL[cap] ?? cap}`}
+												onChange={(value) => toggleCapability(cap, value)}
+											/>
+										</li>
+									))}
+								</ul>
+							</div>
+							<div className="sandbox-block">
+								<h3>外部域名与分组权限（三组隔离 CSP）</h3>
+								<p className="muted">
+									按资源用途分别放行；本地地址与内网 IP 段（localhost /
+									127.0.0.1 / 10.* / 192.168.* 等）始终禁止。
+								</p>
+								<div className="sandbox-domain-add">
+									<input
+										type="text"
+										placeholder="输入域名或 host:port（如 example.com:8443）"
+										value={customDomain}
+										onChange={(event) => setCustomDomain(event.target.value)}
+									/>
+									<select
+										aria-label="域名用途分组"
+										value={customGroup}
+										onChange={(event) =>
+											setCustomGroup(event.target.value as SandboxDomainGroup)
+										}
+									>
+										<option value="media">图床与媒体 (media)</option>
+										<option value="cdn">前端 CDN (cdn)</option>
+										<option value="api">自定义 API (api)</option>
+									</select>
+									<button
+										type="button"
+										className="btn sm"
+										disabled={customDomain.trim() === ""}
+										onClick={addCustomDomain}
+									>
+										添加放行
+									</button>
+								</div>
+								{(["media", "cdn", "api"] as const).map((group) => {
+									const info = DOMAIN_GROUP_INFO[group];
+									const allowedForGroup =
+										sandboxData.allowedDomainGroups[group];
+									const detectedForGroup = sandboxData.detectedDomains.filter(
+										(domain) =>
+											classifySandboxDomainHint(domain) === group ||
+											allowedForGroup.includes(domain),
+									);
+									const groupDomains = Array.from(
+										new Set([...allowedForGroup, ...detectedForGroup]),
+									);
+									return (
+										<div key={group} className="sandbox-group">
+											<h4>{info.title}</h4>
+											<p className="muted">{info.desc}</p>
+											{info.warn ? (
+												<p className="sandbox-warn">{info.warn}</p>
+											) : null}
+											{groupDomains.length === 0 ? (
+												<p className="muted">该分组暂无记录。</p>
+											) : (
+												<ul className="domainlist">
+													{groupDomains.map((domain) => (
+														<li key={`${group}:${domain}`}>
+															<span>{domain}</span>
+															<Sw
+																checked={allowedForGroup.includes(domain)}
+																label={`在 ${group} 允许 ${domain}`}
+																onChange={(value) =>
+																	toggleDomain(domain, value, group)
+																}
+															/>
+														</li>
+													))}
+												</ul>
+											)}
+										</div>
+									);
+								})}
 							</div>
 						</>
 					)}

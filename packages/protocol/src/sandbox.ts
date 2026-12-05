@@ -1,12 +1,44 @@
 import type {
-	FloorBridgeCapability,
+	SandboxBridgeCapability,
+	SandboxDomainGroup,
 	SandboxRejectionKind,
+	SandboxStorageScope,
 } from "@dramaticer/core";
 
 /** 楼层渲染失败的渲染器；其余渲染器继续尝试，正文照常兜底显示。 */
 export interface FloorRenderFailureView {
 	readonly renderer: string;
 	readonly error: string;
+}
+
+export interface SandboxAssetLinkView {
+	readonly kind: "js" | "mjs" | "css";
+	readonly url: string;
+}
+
+export interface SandboxVendorAssetUrls {
+	readonly jqueryJs: string;
+	readonly lodashJs: string;
+	readonly toastrJs: string;
+	readonly toastrCss: string;
+}
+
+export interface SandboxOverlayDescriptor {
+	readonly id: string;
+	readonly label: string;
+	readonly icon?: string;
+	readonly badge?: string;
+}
+
+export interface SandboxAllowedDomainGroupsView {
+	readonly media: readonly string[];
+	readonly cdn: readonly string[];
+	readonly api: readonly string[];
+}
+
+export interface SandboxDomainSuggestionView {
+	readonly domain: string;
+	readonly suggestedGroup: SandboxDomainGroup;
 }
 
 /** 一个楼层的渲染结果；`renderer` 为空表示没有渲染器认领。 */
@@ -17,8 +49,12 @@ export interface FloorRenderView {
 	readonly html: string | null;
 	readonly script: string | null;
 	readonly style: string | null;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly failures: readonly FloorRenderFailureView[];
+	readonly isHidden?: boolean;
+	readonly bootNonce?: string;
+	readonly vendorAssets?: SandboxVendorAssetUrls;
+	readonly externalAssets?: readonly SandboxAssetLinkView[];
 }
 
 export interface StoryRenderRequest {
@@ -36,7 +72,7 @@ export interface StoryFloorRendererView {
 	readonly id: string;
 	readonly plugin: string;
 	readonly name: string;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	/** 关掉后这个渲染器不再认领楼层，正文回到原生显示。 */
 	readonly enabled: boolean;
 }
@@ -46,17 +82,26 @@ export interface SandboxRendererUpdateRequest {
 	readonly enabled: boolean;
 }
 
-/** 设置页的沙箱区块：允许的域名、脚本里检测到的域名与渲染器。 */
+/** 设置页的沙箱区块：三分组允许名单、脚本里检测到的域名、已授予高权限能力与渲染器。 */
 export interface StorySandboxView {
 	readonly storyId: string;
 	readonly allowedDomains: readonly string[];
+	readonly allowedDomainGroups: SandboxAllowedDomainGroupsView;
 	readonly detectedDomains: readonly string[];
+	readonly detectedDomainSuggestions: readonly SandboxDomainSuggestionView[];
+	readonly grantedCapabilities: readonly SandboxBridgeCapability[];
 	readonly renderers: readonly StoryFloorRendererView[];
 }
 
 export interface SandboxDomainUpdateRequest {
 	readonly domain: string;
 	readonly allowed: boolean;
+	readonly group?: SandboxDomainGroup;
+}
+
+export interface SandboxCapabilityUpdateRequest {
+	readonly capability: SandboxBridgeCapability;
+	readonly granted: boolean;
 }
 
 export interface SandboxRejectionView {
@@ -110,4 +155,155 @@ export interface SandboxStateWriteResult {
 
 export interface InstallFloorRendererRequest {
 	readonly plugin: unknown;
+}
+
+export interface SandboxStorageSnapshotView {
+	readonly storyId: string;
+	readonly quotaBytes: number;
+	readonly usedBytes: number;
+	readonly local: Readonly<Record<string, string>>;
+	readonly session: Readonly<Record<string, string>>;
+}
+
+export interface SandboxStorageMutationRequest {
+	readonly renderer?: string;
+	readonly op: "set" | "remove" | "clear" | "purge";
+	readonly scope?: SandboxStorageScope;
+	readonly key?: string;
+	readonly value?: string;
+	readonly confirm?: boolean;
+}
+
+export interface SandboxStorageMutationResult {
+	readonly ok: true;
+	readonly usedBytes: number;
+	readonly quotaBytes: number;
+}
+
+export interface SandboxChatMessageView {
+	readonly message_id: number;
+	readonly nodeId: string;
+	readonly role: "system" | "user" | "assistant";
+	readonly name: string;
+	readonly message: string;
+	readonly is_hidden: boolean;
+	readonly swipe_id: number;
+	readonly swipes?: readonly string[];
+}
+
+export interface SandboxFloorsView {
+	readonly storyId: string;
+	readonly headNodeId: string | null;
+	readonly headRevision: number;
+	readonly totalFloors: number;
+	readonly messages: readonly SandboxChatMessageView[];
+}
+
+export type SandboxFloorOperation =
+	| {
+			readonly op: "set";
+			readonly message_id: number;
+			readonly message?: string;
+			readonly is_hidden?: boolean;
+			readonly swipe_id?: number;
+	  }
+	| {
+			readonly op: "create";
+			readonly role: "user" | "assistant" | "system";
+			readonly message: string;
+	  };
+
+export interface SandboxFloorsMutateRequest {
+	readonly renderer: string;
+	readonly expectedHeadId?: string | null;
+	readonly expectedRevision?: number;
+	readonly operations: readonly SandboxFloorOperation[];
+}
+
+export interface SandboxFloorsMutateResult {
+	readonly storyId: string;
+	readonly headNodeId: string | null;
+	readonly headRevision: number;
+	readonly createdNodeIds: readonly string[];
+	readonly hiddenChangedNodeIds: readonly string[];
+	readonly messages: readonly SandboxChatMessageView[];
+}
+
+export interface SandboxLoreEntryView {
+	readonly id: string;
+	readonly name: string;
+	readonly content: string;
+	readonly constant: boolean;
+	readonly keywords: readonly string[];
+	readonly edited: boolean;
+	readonly disabled: boolean;
+	readonly locked: boolean;
+}
+
+export interface SandboxLoreView {
+	readonly storyId: string;
+	readonly loreRevision: number;
+	readonly entries: readonly SandboxLoreEntryView[];
+}
+
+export interface SandboxLoreMutationItem {
+	readonly id?: string;
+	readonly name?: string;
+	readonly content?: string;
+	readonly constant?: boolean;
+	readonly keywords?: readonly string[];
+	readonly disabled?: boolean;
+}
+
+export interface SandboxLoreMutateRequest {
+	readonly renderer: string;
+	readonly entries: readonly SandboxLoreMutationItem[];
+}
+
+export interface SandboxLoreMutateResult {
+	readonly storyId: string;
+	readonly loreRevision: number;
+	readonly updated: number;
+	readonly created: number;
+	readonly entries: readonly SandboxLoreEntryView[];
+}
+
+export interface StorySandboxHostInlineScript {
+	readonly id: string;
+	readonly name: string;
+	readonly content: string;
+	readonly isModule: boolean;
+}
+
+export interface StorySandboxHostAsset {
+	readonly id: string;
+	readonly name: string;
+	readonly kind: "js" | "mjs" | "css";
+	readonly url: string;
+}
+
+export interface StorySandboxHostBootstrapView {
+	readonly storyId: string;
+	readonly enabled: boolean;
+	readonly renderer: string | null;
+	readonly characterName: string;
+	readonly bootNonce: string;
+	readonly vendorAssetUrls: SandboxVendorAssetUrls | null;
+	readonly storyAssets: readonly StorySandboxHostAsset[];
+	readonly inlineScripts: readonly StorySandboxHostInlineScript[];
+	readonly allowedDomainGroups: SandboxAllowedDomainGroupsView;
+	readonly grantedCapabilities: readonly SandboxBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
+	readonly storageQuotaBytes: number;
+	readonly storageSnapshot: {
+		readonly local: Readonly<Record<string, string>>;
+		readonly session: Readonly<Record<string, string>>;
+	};
+	readonly mvuState: unknown;
+	readonly nativeProjection: unknown;
+	readonly floorsWindow: readonly SandboxChatMessageView[];
+	readonly headNodeId: string | null;
+	readonly headRevision: number;
+	readonly loreEntries: readonly SandboxLoreEntryView[];
+	readonly events: Readonly<Record<string, string>>;
 }

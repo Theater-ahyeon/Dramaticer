@@ -141,6 +141,7 @@ import {
 	handleTurns,
 } from "./routes-turns.js";
 import type { StoryRuntimeManager } from "./runtime.js";
+import type { SandboxAssetsContext } from "./sandbox-assets.js";
 import type { TurnCoordinator, TurnRunRegistry } from "./turns.js";
 
 export interface ApiRouteOptions {
@@ -181,6 +182,8 @@ export interface ApiRouteOptions {
 	readonly imagesMediaDir: string;
 	/** 可选独立媒体目录（全量备份/恢复时一并纳入归档）。 */
 	readonly mediaDir?: string;
+	/** 外置沙箱静态资产上下文（bootNonce、vendor URLs 与磁盘目录）。 */
+	readonly sandboxAssets?: SandboxAssetsContext;
 	/** 在线备份与恢复维护态锁。 */
 	readonly maintenanceState?: MaintenanceState;
 	/** 渠道体检用；测试注入假通道。 */

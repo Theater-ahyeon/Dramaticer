@@ -1,11 +1,10 @@
 // 楼层渲染：直接复用故事作用域装配好的内核（StoryPluginAssembler），不再逐请求新建/销毁 LiteKernel。
-// 渲染只产出显示内容，楼层原文不动（I8）；没有渲染器认领或渲染失败时返回空结果，
-// 前端按原生方式显示正文。
+// 渲染只产出显示内容，楼层原文不动（I8）；高权限能力默认关闭，须玩家显式授权（I18）。
 import {
-	type FloorBridgeCapability,
 	type FloorRenderFailure,
 	type FloorRendererWritePolicy,
 	type HostExtensions,
+	type SandboxBridgeCapability,
 	type StoryAssembledScope,
 	StoryPluginAssembler,
 	type StoryStore,
@@ -14,17 +13,27 @@ import {
 	isJsonObject,
 	readLedger,
 	readStoryFloorRenderers,
+	readStoryHiddenFloorIds,
 	readStoryPluginScopeState,
+	readStorySandboxGrantedCapabilities,
+	resolveSandboxBridgeCapabilities,
 } from "@dramaticer/core";
 import type {
 	FloorRenderFailureView,
 	FloorRenderView,
+	SandboxAssetLinkView,
 	StoryRenderView,
 } from "@dramaticer/protocol";
+import {
+	FLOOR_INLINE_SCRIPT_EXTERNALIZE_THRESHOLD,
+	type SandboxAssetsContext,
+	ensureSandboxAsset,
+} from "./sandbox-assets.js";
 
 export interface RenderStoryFloorsOptions {
 	readonly extensions?: HostExtensions<StoryStore>;
 	readonly scope?: StoryAssembledScope;
+	readonly sandboxAssets?: SandboxAssetsContext;
 }
 
 function isHostExtensions(value: unknown): value is HostExtensions<StoryStore> {
@@ -59,6 +68,11 @@ export async function renderStoryFloors(
 			characterPrompt: null,
 			extensions,
 		}));
+	const grantedCapabilities = readStorySandboxGrantedCapabilities(
+		store,
+		storyId,
+	);
+	const hiddenSet = new Set(readStoryHiddenFloorIds(store, storyId));
 	const loadFailures: FloorRenderFailureView[] = scope.rendererLoadFailures.map(
 		(failure) => ({ renderer: failure.renderer, error: failure.error }),
 	);
@@ -67,20 +81,24 @@ export async function renderStoryFloors(
 			return {
 				storyId,
 				floors: nodeIds.map((nodeId) => ({
-					...emptyFloorView(nodeId),
+					...emptyFloorView(nodeId, hiddenSet.has(nodeId)),
 					failures: loadFailures,
 				})),
 			};
 		}
 		const floors: FloorRenderView[] = [];
 		for (const nodeId of nodeIds) {
+			const isHidden = hiddenSet.has(nodeId);
 			const node = store.getNode(nodeId);
 			if (
 				node === null ||
 				node.storyId !== storyId ||
 				node.role !== "assistant"
 			) {
-				floors.push({ ...emptyFloorView(nodeId), failures: loadFailures });
+				floors.push({
+					...emptyFloorView(nodeId, isHidden),
+					failures: loadFailures,
+				});
 				continue;
 			}
 			const ledgerState = readLedger(store, nodeId);
@@ -97,15 +115,48 @@ export async function renderStoryFloors(
 				raw: node.raw,
 				state: stateWithProjection,
 			});
+			const resolvedPermissions = outcome.floor
+				? resolveSandboxBridgeCapabilities(
+						outcome.floor.permissions,
+						grantedCapabilities,
+					)
+				: [];
+
+			let script = outcome.floor?.script ?? null;
+			const externalAssets: SandboxAssetLinkView[] = [];
+			if (
+				options.sandboxAssets !== undefined &&
+				script !== null &&
+				Buffer.byteLength(script, "utf8") >
+					FLOOR_INLINE_SCRIPT_EXTERNALIZE_THRESHOLD
+			) {
+				const stored = await ensureSandboxAsset(
+					options.sandboxAssets.dir,
+					options.sandboxAssets.bootNonce,
+					script,
+					"js",
+				);
+				externalAssets.push({ kind: "js", url: stored.urlPath });
+				script = null;
+			}
+
 			floors.push({
 				nodeId,
 				renderer: outcome.floor?.renderer ?? null,
 				name: outcome.floor?.name ?? null,
 				html: outcome.floor?.html ?? null,
-				script: outcome.floor?.script ?? null,
+				script,
 				style: outcome.floor?.style ?? null,
-				permissions: outcome.floor?.permissions ?? [],
+				permissions: resolvedPermissions,
 				failures: [...loadFailures, ...outcome.failures.map(toFailureView)],
+				...(isHidden ? { isHidden: true } : {}),
+				...(options.sandboxAssets !== undefined && outcome.floor !== null
+					? {
+							bootNonce: options.sandboxAssets.bootNonce,
+							vendorAssets: options.sandboxAssets.vendorUrls,
+						}
+					: {}),
+				...(externalAssets.length > 0 ? { externalAssets } : {}),
 			});
 		}
 		return { storyId, floors };
@@ -118,17 +169,13 @@ export async function renderStoryFloors(
 
 export type StoryRendererWritePolicy = FloorRendererWritePolicy;
 
-/** 交互桥写状态前的权限与写域策略查询：遵循故事作用域门控（compat.st-card-sandbox 关闭时不放行 st-card-ui）。 */
-export function storyRendererWritePolicy(
+/** 查询渲染器声明的原始权限（未过滤高权限开关）；用于向玩家展示能力需求与错误原因。 */
+export function storyRendererDeclaredPolicy(
 	store: StoryStore,
 	storyId: string,
 	id: string,
 	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
-	scope?: StoryAssembledScope,
 ): StoryRendererWritePolicy | null {
-	if (scope !== undefined) {
-		return scope.getWritePolicy(id);
-	}
 	const stored = readStoryFloorRenderers(store, storyId).find(
 		(entry) => entry.id === id,
 	);
@@ -162,6 +209,29 @@ export function storyRendererWritePolicy(
 	return extensions.floorRenderers.getWritePolicy(store, storyId, id);
 }
 
+/** 交互桥写状态前的权限与写域策略查询：遵循故事作用域门控与 I18 高权限默认关闭。 */
+export function storyRendererWritePolicy(
+	store: StoryStore,
+	storyId: string,
+	id: string,
+	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
+	scope?: StoryAssembledScope,
+): StoryRendererWritePolicy | null {
+	if (scope !== undefined) {
+		return scope.getWritePolicy(id);
+	}
+	const rawPolicy = storyRendererDeclaredPolicy(store, storyId, id, extensions);
+	if (rawPolicy === null) return null;
+	const granted = readStorySandboxGrantedCapabilities(store, storyId);
+	return {
+		...rawPolicy,
+		permissions: resolveSandboxBridgeCapabilities(
+			rawPolicy.permissions,
+			granted,
+		),
+	};
+}
+
 /** 交互桥写状态前的权限查询：声明式渲染器与宿主扩展渲染器共用一条路径。 */
 export function storyRendererPermissions(
 	store: StoryStore,
@@ -169,14 +239,14 @@ export function storyRendererPermissions(
 	id: string,
 	extensions: HostExtensions<StoryStore> = emptyHostExtensions(),
 	scope?: StoryAssembledScope,
-): readonly FloorBridgeCapability[] | null {
+): readonly SandboxBridgeCapability[] | null {
 	return (
 		storyRendererWritePolicy(store, storyId, id, extensions, scope)
 			?.permissions ?? null
 	);
 }
 
-function emptyFloorView(nodeId: string): FloorRenderView {
+function emptyFloorView(nodeId: string, isHidden = false): FloorRenderView {
 	return {
 		nodeId,
 		renderer: null,
@@ -186,6 +256,7 @@ function emptyFloorView(nodeId: string): FloorRenderView {
 		style: null,
 		permissions: [],
 		failures: [],
+		...(isHidden ? { isHidden: true } : {}),
 	};
 }
 

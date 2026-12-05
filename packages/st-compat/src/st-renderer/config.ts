@@ -1,6 +1,6 @@
 import {
-	type FloorBridgeCapability,
 	type JsonValue,
+	type SandboxBridgeCapability,
 	type StoryStore,
 	isJsonObject,
 	scanSandboxDomains,
@@ -28,13 +28,22 @@ export const ST_RENDERER_IDS = [
 
 export type StRendererId = (typeof ST_RENDERER_IDS)[number];
 
-/** 两个渲染插件都通过楼层交互桥读写变量与发消息。 */
-export const ST_RENDERER_PERMISSIONS: readonly FloorBridgeCapability[] = [
-	"sendMessage",
-	"fillInput",
+/**
+ * ST 卡片渲染器声明的 L0 13 能力列表（高权限能力在运行时默认关闭，须玩家显式授予 I18）。
+ */
+export const ST_RENDERER_PERMISSIONS: readonly SandboxBridgeCapability[] = [
 	"readState",
-	"writeState",
 	"openImage",
+	"storage",
+	"events",
+	"overlay",
+	"readFloors",
+	"readLore",
+	"fillInput",
+	"sendMessage",
+	"writeState",
+	"mutateFloors",
+	"writeLore",
 ];
 
 /** ST 渲染器写域严格锁定在 `mvu.*`，严禁覆写原生 `character.*` / `scene.*`（§2.2、I15）。 */
@@ -64,7 +73,7 @@ export interface StRendererSummary {
 	readonly id: StRendererId;
 	readonly plugin: string;
 	readonly name: string;
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly enabled: boolean;
 }
 
@@ -259,7 +268,7 @@ export function stRendererPermissions(
 	store: StoryStore,
 	storyId: string,
 	id: string,
-): readonly FloorBridgeCapability[] | null {
+): readonly SandboxBridgeCapability[] | null {
 	const config = readStCardUiConfig(store, storyId);
 	if (config === null) return null;
 	for (const entry of stRendererSummaries(config)) {

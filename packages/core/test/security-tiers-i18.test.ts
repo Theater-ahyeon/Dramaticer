@@ -242,7 +242,7 @@ describe("三档安全模型（I18）", () => {
 		});
 
 		it("默认 CSP 全面禁止外部连接并排除 localhost 域名误报", () => {
-			const csp = buildSandboxContentSecurityPolicy([]);
+			const csp = buildSandboxContentSecurityPolicy({});
 			expect(csp).toContain("default-src 'none'");
 			expect(csp).toContain("connect-src 'none'");
 			expect(csp).not.toContain("allow-same-origin");

@@ -10,8 +10,8 @@ import {
 import type { BlockContextStrategy, BlockDisplayStrategy } from "./blocks.js";
 import type { ContextCondition, ContextTemplate } from "./context.js";
 import type { DirectorConfig, DramaticerEventDefinition } from "./director.js";
+import type { SandboxBridgeCapability } from "./extensions.js";
 import type { LedgerNamespace } from "./ledger-schema.js";
-import type { FloorBridgeCapability } from "./sandbox.js";
 import type { StagePanelPayload } from "./stage-panel.js";
 
 /** 最上层的手工覆盖，不写回任何玩法包文件。 */
@@ -209,7 +209,7 @@ export interface FloorRendererPayload {
 	readonly blockTypes: readonly string[];
 	/** 认领的正则源码；不允许带标志。 */
 	readonly patterns: readonly string[];
-	readonly permissions: readonly FloorBridgeCapability[];
+	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly allowedStatePrefixes?: readonly string[];
 	readonly template: string;
 	readonly script?: string;

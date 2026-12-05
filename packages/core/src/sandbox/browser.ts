@@ -6,17 +6,23 @@ export {
 	HIGH_PRIVILEGE_SANDBOX_CAPABILITIES,
 	SANDBOX_BRIDGE_CAPABILITIES,
 	type SandboxBridgeCapability,
+	assertSandboxBridgeCapabilities,
+	assertSandboxBridgeCapability,
 	assertSandboxBridgeCapabilityAllowed,
 	isHighPrivilegeSandboxCapability,
+	isSandboxBridgeCapability,
 	resolveSandboxBridgeCapabilities,
 } from "../domain/extensions.js";
 export {
-	FLOOR_BRIDGE_CAPABILITIES,
-	type FloorBridgeCapability,
-} from "../domain/sandbox.js";
-export {
+	SANDBOX_DOMAIN_GROUPS,
+	type SandboxCspOptions,
+	type SandboxDomainGroup,
+	type SandboxDomainGroups,
 	assertSandboxDomain,
 	buildSandboxContentSecurityPolicy,
+	classifySandboxDomainHint,
+	isForbiddenSsrfHost,
+	isSandboxDomainGroup,
 	normalizeSandboxDomains,
 	scanSandboxDomains,
 	scanSandboxDomainsInTexts,

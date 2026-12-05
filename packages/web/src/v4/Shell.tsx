@@ -10,6 +10,7 @@ import {
 import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import type { AssistantSummary } from "../assistant/AssistantDrawer";
+import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
 import { Mark } from "./Backdrop";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
 
@@ -20,6 +21,11 @@ const AssistantDrawer = lazy(() =>
 );
 const Inspector = lazy(() =>
 	import("./Inspector").then((m) => ({ default: m.Inspector })),
+);
+const StorySandboxHost = lazy(() =>
+	import("../sandbox/StorySandboxHost").then((m) => ({
+		default: m.StorySandboxHost,
+	})),
 );
 
 const EMPTY_ASSISTANT_SUMMARY: AssistantSummary = {
@@ -327,279 +333,288 @@ export function Shell() {
 
 	return (
 		<ToastProvider>
-			<ShellActionsContext.Provider value={actions}>
-				<div className="app">
-					<nav
-						className="rail"
-						aria-label="主导航"
-						style={{ "--i": activeIndex } as React.CSSProperties}
-					>
-						<TLink className="logo" to="/" aria-label="Dramaticer">
-							<Mark />
-						</TLink>
-						<div className="navs">
-							<span className="ind" />
-							<TLink
-								className="nav"
-								to="/"
-								aria-current={current === "library" ? "page" : undefined}
-							>
-								<i>书</i>书架
-							</TLink>
-							{NAV.map((item) => (
-								<TLink
-									key={item.view}
-									className={base === null ? "nav disabled" : "nav"}
-									to={base === null ? "/" : `${base}/${item.view}`}
-									aria-disabled={base === null ? true : undefined}
-									title={base === null ? "先在书架打开一个故事" : undefined}
-									aria-current={current === item.view ? "page" : undefined}
-								>
-									<i>{item.glyph}</i>
-									{item.label}
-								</TLink>
-							))}
-							<TLink
-								className="nav"
-								to="/settings"
-								aria-current={current === "settings" ? "page" : undefined}
-							>
-								<i>⚙</i>
-								全局
-							</TLink>
-						</div>
-						<span className="sp" />
-						<button
-							type="button"
-							className="btn ghost toolsbtn"
-							aria-label="工具"
-							aria-haspopup="menu"
-							aria-expanded={toolsOpen}
-							onClick={() => setToolsOpen((value) => !value)}
+			<StorySandboxContextProvider storyId={storyId}>
+				<ShellActionsContext.Provider value={actions}>
+					<div className="app">
+						<nav
+							className="rail"
+							aria-label="主导航"
+							style={{ "--i": activeIndex } as React.CSSProperties}
 						>
-							⋯
-						</button>
-						{storyId === null ? null : (
+							<TLink className="logo" to="/" aria-label="Dramaticer">
+								<Mark />
+							</TLink>
+							<div className="navs">
+								<span className="ind" />
+								<TLink
+									className="nav"
+									to="/"
+									aria-current={current === "library" ? "page" : undefined}
+								>
+									<i>书</i>书架
+								</TLink>
+								{NAV.map((item) => (
+									<TLink
+										key={item.view}
+										className={base === null ? "nav disabled" : "nav"}
+										to={base === null ? "/" : `${base}/${item.view}`}
+										aria-disabled={base === null ? true : undefined}
+										title={base === null ? "先在书架打开一个故事" : undefined}
+										aria-current={current === item.view ? "page" : undefined}
+									>
+										<i>{item.glyph}</i>
+										{item.label}
+									</TLink>
+								))}
+								<TLink
+									className="nav"
+									to="/settings"
+									aria-current={current === "settings" ? "page" : undefined}
+								>
+									<i>⚙</i>
+									全局
+								</TLink>
+							</div>
+							<span className="sp" />
+							<button
+								type="button"
+								className="btn ghost toolsbtn"
+								aria-label="工具"
+								aria-haspopup="menu"
+								aria-expanded={toolsOpen}
+								onClick={() => setToolsOpen((value) => !value)}
+							>
+								⋯
+							</button>
+							{storyId === null ? null : (
+								<button
+									type="button"
+									className="btn ghost toolbtn"
+									aria-label="打开助手"
+									title="助手（Ctrl+Shift+A）"
+									onClick={openAssistant}
+								>
+									<i>助</i>
+									<span>助手</span>
+								</button>
+							)}
 							<button
 								type="button"
 								className="btn ghost toolbtn"
-								aria-label="打开助手"
-								title="助手（Ctrl+Shift+A）"
-								onClick={openAssistant}
+								aria-label="打开检视器"
+								title="检视器（Ctrl+.）"
+								onClick={openInspector}
 							>
-								<i>助</i>
-								<span>助手</span>
+								<i>检</i>
+								<span>检视</span>
 							</button>
-						)}
-						<button
-							type="button"
-							className="btn ghost toolbtn"
-							aria-label="打开检视器"
-							title="检视器（Ctrl+.）"
-							onClick={openInspector}
-						>
-							<i>检</i>
-							<span>检视</span>
-						</button>
-						<button
-							type="button"
-							className="btn ghost themebtn"
-							aria-label={`外观：${THEME_LABEL[theme]}，点一下切换`}
-							title={`外观：${THEME_LABEL[theme]}`}
-							data-mode={theme}
-							onClick={() => {
-								const value = nextTheme(theme);
-								setThemeState(value);
-								setTheme(value);
-							}}
-						>
-							<span className="orb">
-								<ThemeIcon theme={theme} />
-							</span>
-						</button>
-						<button
-							type="button"
-							className="btn ghost kbdbtn"
-							aria-label="打开命令面板"
-							onClick={() => {
-								setPalette(true);
-								setQuery("");
-								setSelected(0);
-							}}
-						>
-							<span className="kbd">Ctrl K</span>
-						</button>
-					</nav>
-					{toolsOpen ? (
-						<div className="toolmenu" role="menu" aria-label="工具">
 							<button
 								type="button"
-								role="menuitem"
+								className="btn ghost themebtn"
+								aria-label={`外观：${THEME_LABEL[theme]}，点一下切换`}
+								title={`外观：${THEME_LABEL[theme]}`}
+								data-mode={theme}
 								onClick={() => {
 									const value = nextTheme(theme);
 									setThemeState(value);
 									setTheme(value);
 								}}
 							>
-								外观：{THEME_LABEL[theme]}，点一下切换
+								<span className="orb">
+									<ThemeIcon theme={theme} />
+								</span>
 							</button>
 							<button
 								type="button"
-								role="menuitem"
-								disabled={storyId === null}
+								className="btn ghost kbdbtn"
+								aria-label="打开命令面板"
 								onClick={() => {
-									setToolsOpen(false);
-									openAssistant();
-								}}
-							>
-								助手
-							</button>
-							<button
-								type="button"
-								role="menuitem"
-								onClick={() => {
-									setToolsOpen(false);
-									openInspector();
-								}}
-							>
-								检视器
-							</button>
-						</div>
-					) : null}
-					<main className="main">
-						<div className="inner" key={location.pathname}>
-							<Suspense fallback={null}>
-								<Outlet />
-							</Suspense>
-						</div>
-					</main>
-				</div>
-				{storyId === null ? null : (
-					<Suspense fallback={null}>
-						<AssistantDrawer
-							key={storyId}
-							storyId={storyId}
-							open={assistantOpen}
-							onClose={closeAssistant}
-							onSummaryChange={setAssistantSummary}
-						/>
-					</Suspense>
-				)}
-				{storyId !== null &&
-				!assistantOpen &&
-				(assistantSummary.running ||
-					assistantSummary.failed ||
-					assistantSummary.pendingActions > 0) ? (
-					// 助手有状态要报（在跑、出错、有待确认）时才浮出来；平时从导航或快捷键打开。
-					<button
-						type="button"
-						className={
-							assistantSummary.running
-								? "assistant-badge running"
-								: assistantSummary.failed
-									? "assistant-badge failed"
-									: "assistant-badge"
-						}
-						onClick={openAssistant}
-					>
-						<span>
-							{assistantSummary.running
-								? "助手运行中"
-								: assistantSummary.failed
-									? "助手失败"
-									: "助手"}
-						</span>
-						{assistantSummary.pendingActions > 0 ? (
-							<span className="assistant-badge-count">
-								{assistantSummary.pendingActions}
-							</span>
-						) : null}
-					</button>
-				) : null}
-				{inspectorOpen ? (
-					<Suspense fallback={null}>
-						<Inspector
-							key={location.pathname}
-							storyId={params.storyId ?? null}
-							onClose={closeInspector}
-						/>
-					</Suspense>
-				) : null}
-				{palette ? (
-					// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
-					<div
-						className="scrim"
-						onClick={(event) => {
-							if (event.target === event.currentTarget) setPalette(false);
-						}}
-					>
-						{/* biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口 */}
-						<div className="pal" role="dialog" aria-label="命令面板">
-							<input
-								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
-								autoFocus
-								placeholder="搜索页面或动作"
-								autoComplete="off"
-								value={query}
-								onChange={(event) => {
-									setQuery(event.target.value);
+									setPalette(true);
+									setQuery("");
 									setSelected(0);
 								}}
-								onKeyDown={(event) => {
-									if (event.key === "Escape") setPalette(false);
-									if (event.key === "ArrowDown") {
-										event.preventDefault();
-										setSelected((value) =>
-											Math.min(value + 1, commands.length - 1),
-										);
-									}
-									if (event.key === "ArrowUp") {
-										event.preventDefault();
-										setSelected((value) => Math.max(value - 1, 0));
-									}
-									if (event.key === "Enter") {
-										event.preventDefault();
-										run(selected);
-									}
-								}}
-							/>
-							<ul>
-								{commands.map((command, index) => (
-									// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
-									// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
-									<li
-										key={command.label}
-										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
-										// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
-										role="option"
-										aria-selected={index === selected}
-										style={
-											{ "--n": Math.min(index, 12) } as React.CSSProperties
-										}
-										onClick={() => run(index)}
-									>
-										<span>{command.label}</span>
-										<small>{command.kind}</small>
-									</li>
-								))}
-							</ul>
-							{commands.length === 0 ? <p className="none">没有结果</p> : null}
-							<footer>
-								<span>
-									<span className="kbd">↑</span>
-									<span className="kbd">↓</span> 选择
-								</span>
-								<span>
-									<span className="kbd">Enter</span> 执行
-								</span>
-								<span>
-									<span className="kbd">Esc</span> 关闭
-								</span>
-							</footer>
-						</div>
+							>
+								<span className="kbd">Ctrl K</span>
+							</button>
+						</nav>
+						{toolsOpen ? (
+							<div className="toolmenu" role="menu" aria-label="工具">
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => {
+										const value = nextTheme(theme);
+										setThemeState(value);
+										setTheme(value);
+									}}
+								>
+									外观：{THEME_LABEL[theme]}，点一下切换
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									disabled={storyId === null}
+									onClick={() => {
+										setToolsOpen(false);
+										openAssistant();
+									}}
+								>
+									助手
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => {
+										setToolsOpen(false);
+										openInspector();
+									}}
+								>
+									检视器
+								</button>
+							</div>
+						) : null}
+						<main className="main">
+							<div className="inner" key={location.pathname}>
+								<Suspense fallback={null}>
+									<Outlet />
+								</Suspense>
+							</div>
+						</main>
 					</div>
-				) : null}
-			</ShellActionsContext.Provider>
+					{storyId === null ? null : (
+						<Suspense fallback={null}>
+							<AssistantDrawer
+								key={storyId}
+								storyId={storyId}
+								open={assistantOpen}
+								onClose={closeAssistant}
+								onSummaryChange={setAssistantSummary}
+							/>
+						</Suspense>
+					)}
+					{storyId === null ? null : (
+						<Suspense fallback={null}>
+							<StorySandboxHost key={storyId} storyId={storyId} />
+						</Suspense>
+					)}
+					{storyId !== null &&
+					!assistantOpen &&
+					(assistantSummary.running ||
+						assistantSummary.failed ||
+						assistantSummary.pendingActions > 0) ? (
+						// 助手有状态要报（在跑、出错、有待确认）时才浮出来；平时从导航或快捷键打开。
+						<button
+							type="button"
+							className={
+								assistantSummary.running
+									? "assistant-badge running"
+									: assistantSummary.failed
+										? "assistant-badge failed"
+										: "assistant-badge"
+							}
+							onClick={openAssistant}
+						>
+							<span>
+								{assistantSummary.running
+									? "助手运行中"
+									: assistantSummary.failed
+										? "助手失败"
+										: "助手"}
+							</span>
+							{assistantSummary.pendingActions > 0 ? (
+								<span className="assistant-badge-count">
+									{assistantSummary.pendingActions}
+								</span>
+							) : null}
+						</button>
+					) : null}
+					{inspectorOpen ? (
+						<Suspense fallback={null}>
+							<Inspector
+								key={location.pathname}
+								storyId={params.storyId ?? null}
+								onClose={closeInspector}
+							/>
+						</Suspense>
+					) : null}
+					{palette ? (
+						// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
+						<div
+							className="scrim"
+							onClick={(event) => {
+								if (event.target === event.currentTarget) setPalette(false);
+							}}
+						>
+							{/* biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口 */}
+							<div className="pal" role="dialog" aria-label="命令面板">
+								<input
+									// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
+									autoFocus
+									placeholder="搜索页面或动作"
+									autoComplete="off"
+									value={query}
+									onChange={(event) => {
+										setQuery(event.target.value);
+										setSelected(0);
+									}}
+									onKeyDown={(event) => {
+										if (event.key === "Escape") setPalette(false);
+										if (event.key === "ArrowDown") {
+											event.preventDefault();
+											setSelected((value) =>
+												Math.min(value + 1, commands.length - 1),
+											);
+										}
+										if (event.key === "ArrowUp") {
+											event.preventDefault();
+											setSelected((value) => Math.max(value - 1, 0));
+										}
+										if (event.key === "Enter") {
+											event.preventDefault();
+											run(selected);
+										}
+									}}
+								/>
+								<ul>
+									{commands.map((command, index) => (
+										// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
+										// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
+										<li
+											key={command.label}
+											// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
+											// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
+											role="option"
+											aria-selected={index === selected}
+											style={
+												{ "--n": Math.min(index, 12) } as React.CSSProperties
+											}
+											onClick={() => run(index)}
+										>
+											<span>{command.label}</span>
+											<small>{command.kind}</small>
+										</li>
+									))}
+								</ul>
+								{commands.length === 0 ? (
+									<p className="none">没有结果</p>
+								) : null}
+								<footer>
+									<span>
+										<span className="kbd">↑</span>
+										<span className="kbd">↓</span> 选择
+									</span>
+									<span>
+										<span className="kbd">Enter</span> 执行
+									</span>
+									<span>
+										<span className="kbd">Esc</span> 关闭
+									</span>
+								</footer>
+							</div>
+						</div>
+					) : null}
+				</ShellActionsContext.Provider>
+			</StorySandboxContextProvider>
 		</ToastProvider>
 	);
 }
