@@ -1,4 +1,4 @@
-import type { StorySettings } from "@dramaticer/protocol";
+import type { StoryPluginsView, StorySettings } from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -9,9 +9,9 @@ import {
 	type DirectorNumberKey,
 	type FormFieldError,
 	type SettingsFormDraft,
-	TURN_MODE_CHOICES,
 	buildSettingsDraft,
 	describeSettingsPath,
+	getTurnModeChoices,
 	parseSettingsDraft,
 	settingsErrorsFromFailure,
 } from "./settings-form";
@@ -35,6 +35,7 @@ function Field({
 /** 本故事设置的「高级」分页：模型参数、历史块、导演参数与上下文模板。 */
 export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 	const [settings, setSettings] = useState<StorySettings | null>(null);
+	const [plugins, setPlugins] = useState<StoryPluginsView | null>(null);
 	const [draft, setDraft] = useState<SettingsFormDraft | null>(null);
 	const [loadError, setLoadError] = useState<unknown>(null);
 	const [settingsErrors, setSettingsErrors] = useState<
@@ -48,15 +49,20 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 		let active = true;
 		requestRef.current += 1;
 		setSettings(null);
+		setPlugins(null);
 		setDraft(null);
 		setLoadError(null);
 		setSettingsErrors([]);
 		setSettingsSaved(false);
 		void (async () => {
 			try {
-				const loadedSettings = await api.getSettings(storyId);
+				const [loadedSettings, loadedPlugins] = await Promise.all([
+					api.getSettings(storyId),
+					api.getStoryPlugins(storyId).catch(() => null),
+				]);
 				if (!active) return;
 				setSettings(loadedSettings);
+				setPlugins(loadedPlugins);
 				setDraft(buildSettingsDraft(loadedSettings));
 			} catch (error) {
 				if (active) setLoadError(error);
@@ -66,6 +72,12 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 			active = false;
 		};
 	}, [storyId]);
+
+	const planModeEnabled =
+		plugins?.plugins.some(
+			(item) => item.id === "native.plan-mode" && item.enabled,
+		) === true;
+	const turnModeChoices = getTurnModeChoices(planModeEnabled);
 
 	const reload = async (): Promise<void> => {
 		const request = requestRef.current + 1;
@@ -177,7 +189,11 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 						<div className="settings-grid">
 							<Field label="写法">
 								<select
-									value={draft.turnMode}
+									value={
+										!planModeEnabled && draft.turnMode === "plan"
+											? "fast"
+											: draft.turnMode
+									}
 									onChange={(event) =>
 										updateDraft({
 											turnMode: event.target
@@ -186,7 +202,7 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 									}
 									disabled={settingsBusy}
 								>
-									{TURN_MODE_CHOICES.map((choice) => (
+									{turnModeChoices.map((choice) => (
 										<option key={choice.value} value={choice.value}>
 											{choice.label}
 										</option>

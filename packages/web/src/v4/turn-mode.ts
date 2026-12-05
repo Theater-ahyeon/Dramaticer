@@ -1,12 +1,18 @@
+import { WRITING_MODE_DESCRIPTORS } from "@dramaticer/core/writing";
 import type { WritingMode } from "@dramaticer/protocol";
 import type { SegOption } from "./ui";
 
-/** 故事页输入台「写法」分段选项：默认 fast 时也始终可达全部 3 种写法（P0-1）。 */
-export const PLAY_TURN_MODE_OPTIONS: readonly SegOption<WritingMode>[] = [
-	{ v: "fast", label: "快速" },
-	{ v: "plan", label: "规划（实验）" },
-	{ v: "deep", label: "深度（实验）" },
-];
+/**
+ * 故事页输入台「写法」分段选项：
+ * 默认只暴露「快速」与「深度（实验）」；只有玩家手动启用 `native.plan-mode` 后才显示「规划（实验）」（I6）。
+ */
+export function getPlayTurnModeOptions(
+	planModeEnabled: boolean,
+): readonly SegOption<WritingMode>[] {
+	return WRITING_MODE_DESCRIPTORS.filter(
+		(item) => planModeEnabled || item.value !== "plan",
+	).map((item) => ({ v: item.value, label: item.label }));
+}
 
 export const PLAY_TURN_MODE_SCOPE_HINT = "本故事固定写法，仅手动切换";
 

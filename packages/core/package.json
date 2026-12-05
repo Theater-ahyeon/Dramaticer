@@ -30,6 +30,11 @@
 			"types": "./dist/sandbox/browser.d.ts",
 			"import": "./dist/sandbox/browser.js",
 			"default": "./dist/sandbox/browser.js"
+		},
+		"./writing": {
+			"types": "./dist/domain/writing.d.ts",
+			"import": "./dist/domain/writing.js",
+			"default": "./dist/domain/writing.js"
 		}
 	},
 	"scripts": {

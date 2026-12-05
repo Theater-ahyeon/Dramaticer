@@ -25,6 +25,7 @@ describe("内置块类型插件", () => {
 			"备忘",
 			"state_update",
 			"plot_note",
+			"background",
 		]);
 		expect(DEFAULT_BLOCK_TYPE_KERNEL.blockTypes()).toEqual(names);
 		expect(BLOCK_TYPE_PLUGINS.map(({ name }) => name)).toHaveLength(

@@ -32,6 +32,9 @@ export interface DramaticerNpcAgendaDefinition {
 	readonly goal: string;
 	readonly everyChapters: number;
 	readonly importance: number;
+	readonly dueAtStoryTime?: string | null;
+	readonly triggerLocation?: string | null;
+	readonly triggerEventTag?: string | null;
 }
 
 export interface DramaticerCardExtension {
@@ -70,7 +73,15 @@ const EMPTY_EXTENSION: DramaticerCardExtension = {
 	blueprint: [],
 };
 
-const AGENDA_KEYS = ["npc", "goal", "everyChapters", "importance"];
+const AGENDA_KEYS = [
+	"npc",
+	"goal",
+	"everyChapters",
+	"importance",
+	"dueAtStoryTime",
+	"triggerLocation",
+	"triggerEventTag",
+];
 
 /**
  * 解析卡的 `extensions.dramaticer`。没有这个字段时返回空扩展；有了就必须完全合法，
@@ -189,11 +200,26 @@ function parseAgenda(
 	) {
 		throw new Error(`${path}.importance 必须是 0 到 1 之间的数字`);
 	}
+	const dueAtStoryTime =
+		object.dueAtStoryTime === undefined || object.dueAtStoryTime === null
+			? null
+			: readNonEmptyString(object.dueAtStoryTime, `${path}.dueAtStoryTime`);
+	const triggerLocation =
+		object.triggerLocation === undefined || object.triggerLocation === null
+			? null
+			: readNonEmptyString(object.triggerLocation, `${path}.triggerLocation`);
+	const triggerEventTag =
+		object.triggerEventTag === undefined || object.triggerEventTag === null
+			? null
+			: readNonEmptyString(object.triggerEventTag, `${path}.triggerEventTag`);
 	return {
 		npc,
 		goal,
 		everyChapters: everyChapters as number,
 		importance,
+		...(dueAtStoryTime === null ? {} : { dueAtStoryTime }),
+		...(triggerLocation === null ? {} : { triggerLocation }),
+		...(triggerEventTag === null ? {} : { triggerEventTag }),
 	};
 }
 

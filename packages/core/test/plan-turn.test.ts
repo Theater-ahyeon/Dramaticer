@@ -22,6 +22,7 @@ import {
 	readPreparedPlan,
 	runChatTurn,
 	runPlanPhases,
+	updateStoryPluginScope,
 } from "../src/index.js";
 import type { StoryStore } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
@@ -105,6 +106,9 @@ function scriptedClient(
 
 function seedPlanStory(store: StoryStore): void {
 	store.createStory({ id: "s1", title: "测试" });
+	updateStoryPluginScope(store, "s1", {
+		switches: { "native.plan-mode": true },
+	});
 	store.appendNode({
 		id: "a1",
 		storyId: "s1",

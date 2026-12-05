@@ -122,8 +122,14 @@ export function createHistorySlotProvider(
 				readonly text: string;
 				readonly viewCacheKey: string;
 			}[] = [];
+			const metadataByNodeId = store.listNodeMetadataForNodes(
+				nodes.map((node) => node.id),
+			);
 
 			nodes.forEach((node, index) => {
+				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
+					return;
+				}
 				const depth = nodes.length - 1 - index;
 				const rendered = renderCachedNodePromptView({
 					nodeId: node.id,
@@ -280,7 +286,14 @@ export function createRawHistorySlotProvider(
 			const messages: ContextMessage[] = [];
 			const historyBlocks: CompiledHistoryBlock[] = [];
 			const items: ContextTraceItem[] = [];
-			for (const node of path.slice(-limit)) {
+			const windowNodes = path.slice(-limit);
+			const metadataByNodeId = store.listNodeMetadataForNodes(
+				windowNodes.map((node) => node.id),
+			);
+			for (const node of windowNodes) {
+				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
+					continue;
+				}
 				if (node.raw.trim().length === 0) continue;
 				messages.push({ role: node.role, content: node.raw });
 				historyBlocks.push({

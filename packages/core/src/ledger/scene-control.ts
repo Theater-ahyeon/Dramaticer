@@ -161,6 +161,81 @@ export async function jumpSceneTime(
 	});
 }
 
+export interface CutSceneFactsInput {
+	readonly store: StoryStore;
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly note?: string | null;
+	readonly time?: string | null;
+	readonly createdAt?: string;
+}
+
+/**
+ * 一键切场（原子台账事务）：在同一 `uow.run` 中写入本场结束锚点（`end-scene`），
+ * 如提供新故事时间则同步写入 `time.current` 玩家台账 diff 与 `jump-time` 记录。
+ */
+export function cutSceneFacts(input: CutSceneFactsInput): {
+	readonly endControl: SceneControl;
+	readonly jumpControl: SceneControl | null;
+	readonly timeDiff: StateDiff | null;
+} {
+	requireSceneControlFloor(input.store, input.storyId, input.nodeId);
+	const endPayload = assertSceneControlPayload(
+		"end-scene",
+		{ note: input.note ?? null },
+		"结束这一场的载荷",
+	);
+	const trimmedTime = typeof input.time === "string" ? input.time.trim() : "";
+	let jumpPayload: JumpTimePayload | null = null;
+	if (trimmedTime.length > 0) {
+		validateLedgerDiff({
+			path: ["time", "current"],
+			op: "set",
+			value: trimmedTime,
+			source: "player",
+		});
+		jumpPayload = assertSceneControlPayload(
+			"jump-time",
+			{ time: trimmedTime },
+			"跳到某个时间的载荷",
+		) as JumpTimePayload;
+	}
+	return input.store.uow.run(({ ledgerDiffs, scenes }) => {
+		const endControl = scenes.saveSceneControl({
+			nodeId: input.nodeId,
+			storyId: input.storyId,
+			kind: "end-scene",
+			payload: endPayload,
+			...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
+		});
+		if (jumpPayload === null) {
+			return { endControl, jumpControl: null, timeDiff: null };
+		}
+		const [timeDiff] = ledgerDiffs.appendStateDiffs([
+			{
+				storyId: input.storyId,
+				nodeId: input.nodeId,
+				path: ["time", "current"],
+				op: "set",
+				value: trimmedTime,
+				source: "player",
+				reason: "玩家切场并推进时间",
+			},
+		]);
+		if (timeDiff === undefined) {
+			throw new Error("故事时间锚点写入失败");
+		}
+		const jumpControl = scenes.saveSceneControl({
+			nodeId: input.nodeId,
+			storyId: input.storyId,
+			kind: "jump-time",
+			payload: jumpPayload,
+			...(input.createdAt === undefined ? {} : { createdAt: input.createdAt }),
+		});
+		return { endControl, jumpControl, timeDiff };
+	});
+}
+
 export interface SetScenePaceInput {
 	readonly store: StoryStore;
 	readonly storyId: string;

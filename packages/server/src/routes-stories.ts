@@ -798,14 +798,28 @@ export function toPathNodes(
 		first.storyId,
 		nodes.map((node) => node.id),
 	);
+	const metadataById = store.listNodeMetadataForNodes(
+		nodes.map((node) => node.id),
+	);
 	return nodes.map((node) => {
 		const sibling = siblings.get(node.id);
+		const meta = metadataById.get(node.id);
 		return {
 			...node,
 			images: grouped.get(node.id) ?? [],
 			...(sibling === undefined
 				? {}
 				: { candidateCount: sibling.count, candidateIndex: sibling.index }),
+			...(meta?.turnKind === undefined ? {} : { turnKind: meta.turnKind }),
+			...(meta?.oocDirective === undefined
+				? {}
+				: { oocDirective: meta.oocDirective }),
+			...(meta?.rewriteSourceNodeId === undefined
+				? {}
+				: { rewriteSourceNodeId: meta.rewriteSourceNodeId }),
+			...(meta?.rewriteRange === undefined
+				? {}
+				: { rewriteRange: meta.rewriteRange }),
 		};
 	});
 }

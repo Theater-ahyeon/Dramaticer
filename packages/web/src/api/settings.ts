@@ -12,6 +12,8 @@ import type {
 	SandboxStateQueryView,
 	SandboxStateWriteRequest,
 	SandboxStateWriteResult,
+	SessionZeroUpdateInput,
+	SessionZeroView,
 	StoryFeatureView,
 	StoryGreetingUseResult,
 	StoryGreetingsView,
@@ -26,6 +28,7 @@ import type {
 	StoryTemplateView,
 	UpdateContextTemplateRequest,
 	UpdateStoryPluginsRequest,
+	WritingView,
 } from "@dramaticer/protocol";
 import { type HttpTransport, queryText, storyPath } from "./http";
 
@@ -313,6 +316,35 @@ export function createSettingsApi(http: HttpTransport) {
 				"POST",
 				"/api/channels/probe",
 				request,
+			);
+		},
+
+		updateWritingExemplars: async (
+			storyId: string,
+			exemplars: readonly string[],
+		): Promise<WritingView> => {
+			return http.json<WritingView>(
+				"PUT",
+				`${storyPath(storyId)}/writing/exemplars`,
+				{ exemplars },
+			);
+		},
+
+		getSessionZero: async (storyId: string): Promise<SessionZeroView> => {
+			return http.json<SessionZeroView>(
+				"GET",
+				`${storyPath(storyId)}/craft/session-zero`,
+			);
+		},
+
+		updateSessionZero: async (
+			storyId: string,
+			patch: SessionZeroUpdateInput,
+		): Promise<SessionZeroView> => {
+			return http.json<SessionZeroView>(
+				"PATCH",
+				`${storyPath(storyId)}/craft/session-zero`,
+				patch,
 			);
 		},
 	};

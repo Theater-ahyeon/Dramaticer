@@ -6,6 +6,10 @@ import {
 	compileTurnContext,
 } from "../context/compiler.js";
 import { readQueuedContextReinjects } from "../context/reinject.js";
+import {
+	formatWorldBeatsSupplementWithIds,
+	selectReleasableWorldBeats,
+} from "../direction/rhythm-lock.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import { formatDirectorNotes } from "../domain/director-notes.js";
 import {
@@ -16,7 +20,12 @@ import {
 	type WritingEntry,
 	readWritingEntries,
 } from "../settings/writing-entries.js";
-import { formatWritingDials, readWritingView } from "../settings/writing.js";
+import {
+	formatSessionZero,
+	formatStyleExemplars,
+	formatWritingDials,
+	readWritingView,
+} from "../settings/writing.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export interface TurnCompilationInputs {
@@ -32,10 +41,15 @@ export interface TurnCompilationInputs {
 	readonly deepChecklistText: string | null;
 	readonly deepWorkspaceGuideText: string | null;
 	readonly rerollReason: RerollReason | null;
+	readonly activePluginIds?: ReadonlySet<string> | null;
 	readonly assistantPrefill?: string | null;
 	readonly supportsPrefill?: boolean;
 	readonly prefillFallback?: "omit" | "nudge";
 	readonly transportRewriter?: TransportRewriter | null;
+}
+
+export interface CompiledChatTurnResult extends CompiledTurnResult {
+	readonly surfacedWorldBeatIds: readonly string[];
 }
 
 const PLACEMENT_LABELS: Readonly<Record<WritingEntry["placement"], string>> = {
@@ -59,9 +73,64 @@ function writingEntrySource(entry: WritingEntry): string {
  */
 export function compileChatTurn(
 	input: TurnCompilationInputs,
-): CompiledTurnResult {
+): CompiledChatTurnResult {
 	const supplements: TurnContextSupplement[] = [];
 	const inHistoryInsertions: InHistoryInsertion[] = [];
+	let candidateWorldBeatIds: readonly string[] = [];
+	const forceIncludeSegmentIds: string[] = [];
+	const userNode =
+		typeof input.userNodeId === "string" && input.userNodeId.length > 0
+			? input.store.getNode(input.userNodeId)
+			: null;
+	const userMeta =
+		typeof input.userNodeId === "string" && input.userNodeId.length > 0
+			? input.store.getNodeMetadata(input.userNodeId)
+			: null;
+	const craftActive =
+		input.activePluginIds === undefined ||
+		input.activePluginIds === null ||
+		input.activePluginIds.has("native.narrative-craft");
+	const livingWorldActive =
+		input.activePluginIds === undefined ||
+		input.activePluginIds === null ||
+		input.activePluginIds.has("native.living-world");
+
+	if (userMeta?.turnKind === "director_cue") {
+		const cueText = userMeta.oocDirective ?? userNode?.raw ?? "";
+		if (cueText.trim().length > 0) {
+			forceIncludeSegmentIds.push("craft:director-cue");
+			supplements.push({
+				id: "craft:director-cue",
+				source: "craft:director-cue",
+				zone: "hotSuffix",
+				priority: 97,
+				messages: [
+					{
+						role: "user",
+						content: `【导演提示（请据此推进下一段正文）】\n${cueText.trim()}`,
+					},
+				],
+			});
+		}
+	} else if (
+		userMeta?.oocDirective !== undefined &&
+		userMeta.oocDirective !== null &&
+		userMeta.oocDirective.trim().length > 0
+	) {
+		forceIncludeSegmentIds.push("craft:ooc-directive");
+		supplements.push({
+			id: "craft:ooc-directive",
+			source: "craft:ooc-directive",
+			zone: "hotSuffix",
+			priority: 97,
+			messages: [
+				{
+					role: "system",
+					content: `【导演批注（仅本轮生效，勿写进正文或复述）】\n${userMeta.oocDirective.trim()}`,
+				},
+			],
+		});
+	}
 
 	if (input.includeDirectorNotes) {
 		const entries = input.store.readDirectorNoteEntries(input.userNodeId);
@@ -135,10 +204,52 @@ export function compileChatTurn(
 				messages: [{ role: "system", content: writing }],
 			});
 		}
+		if (craftActive) {
+			const exemplars = formatStyleExemplars(input.store, input.storyId);
+			if (exemplars !== null) {
+				supplements.push({
+					id: "craft:style-exemplars",
+					source: "craft:style-exemplars",
+					zone: "hotSuffix",
+					priority: 87,
+					messages: [{ role: "system", content: exemplars }],
+				});
+			}
+			const sessionZero = formatSessionZero(input.store, input.storyId);
+			if (sessionZero !== null) {
+				supplements.push({
+					id: "craft:session-zero",
+					source: "craft:session-zero",
+					zone: "hotSuffix",
+					priority: 86,
+					messages: [{ role: "system", content: sessionZero }],
+				});
+			}
+		}
+		if (livingWorldActive) {
+			const anchorNodeId = userNode?.parentId ?? input.userNodeId;
+			const { beats } = selectReleasableWorldBeats(
+				input.store,
+				input.storyId,
+				anchorNodeId,
+				2,
+			);
+			const formattedWorld = formatWorldBeatsSupplementWithIds(beats);
+			if (formattedWorld !== null) {
+				supplements.push({
+					id: "world:幕后动态",
+					source: "world:幕后动态",
+					zone: "hotSuffix",
+					priority: 84,
+					messages: [{ role: "system", content: formattedWorld.text }],
+				});
+				candidateWorldBeatIds = formattedWorld.includedBeatIds;
+			}
+		}
 	}
 
 	if (
-		input.planPreparationText !== null &&
+		typeof input.planPreparationText === "string" &&
 		input.planPreparationText.length > 0
 	) {
 		supplements.push({
@@ -150,7 +261,10 @@ export function compileChatTurn(
 		});
 	}
 
-	if (input.deepChecklistText !== null && input.deepChecklistText.length > 0) {
+	if (
+		typeof input.deepChecklistText === "string" &&
+		input.deepChecklistText.length > 0
+	) {
 		supplements.push({
 			id: "deep:自查清单",
 			source: "deep:自查清单",
@@ -161,7 +275,7 @@ export function compileChatTurn(
 	}
 
 	if (
-		input.deepWorkspaceGuideText !== null &&
+		typeof input.deepWorkspaceGuideText === "string" &&
 		input.deepWorkspaceGuideText.length > 0
 	) {
 		supplements.push({
@@ -173,7 +287,7 @@ export function compileChatTurn(
 		});
 	}
 
-	if (input.rerollReason !== null) {
+	if (input.rerollReason !== undefined && input.rerollReason !== null) {
 		supplements.push({
 			id: `reroll:${input.rerollReason}`,
 			source: `reroll:${input.rerollReason}`,
@@ -188,7 +302,6 @@ export function compileChatTurn(
 		});
 	}
 
-	const forceIncludeSegmentIds: string[] = [];
 	const includedSegments = new Set(
 		input.assembled.segments.map((segment) => segment.segmentId),
 	);
@@ -220,7 +333,7 @@ export function compileChatTurn(
 		}
 	}
 
-	return compileTurnContext({
+	const compiled = compileTurnContext({
 		assembled: input.assembled,
 		budgetTokens: input.budgetTokens,
 		...(input.hotSuffixBudgetTokens === undefined
@@ -234,4 +347,12 @@ export function compileChatTurn(
 		prefillFallback: input.prefillFallback,
 		transportRewriter: input.transportRewriter,
 	});
+	const worldIncluded = compiled.trace.entries.some(
+		(entry) =>
+			entry.segmentId === "world:幕后动态" && entry.status === "included",
+	);
+	return {
+		...compiled,
+		surfacedWorldBeatIds: worldIncluded ? candidateWorldBeatIds : [],
+	};
 }

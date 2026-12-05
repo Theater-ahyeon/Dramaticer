@@ -11,6 +11,7 @@ export type BlockViewKind =
 	| "memo"
 	| "status"
 	| "analysis"
+	| "background"
 	| "html"
 	| "hidden"
 	| "raw";
@@ -20,6 +21,7 @@ const NATIVE_VIEW_KINDS: Readonly<Record<string, BlockViewKind>> = {
 	options: "options",
 	status: "status",
 	analysis: "analysis",
+	background: "background",
 	header: "header",
 	whisper: "whisper",
 	narration: "narration",
@@ -71,4 +73,16 @@ export function imageSourceOf(raw: string): string | null {
 	const value = raw.trim();
 	if (/\s/.test(value)) return null;
 	return /^(https?:\/\/|data:image\/)/.test(value) ? value : null;
+}
+
+/** 计算解析内容项在原始字符串中的精确字符长度（含开闭标签）。 */
+export function contentRawLength(item: DisplayedContent): number {
+	if (item.kind === "text") return item.text.length;
+	let inner = 0;
+	for (const child of item.content) {
+		inner += contentRawLength(child);
+	}
+	return (
+		item.name.length + 2 + inner + (item.complete ? item.name.length + 3 : 0)
+	);
 }

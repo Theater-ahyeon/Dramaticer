@@ -1,11 +1,18 @@
 import type { RerollReason } from "@dramaticer/core";
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, isCasConflictApiError } from "../api";
 import { FloorFrame } from "../components/chat/FloorFrame";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import { FloorImageList } from "./FloorImages";
 import { Prose } from "./FloorProse";
 import { Opening } from "./Opening";
+import {
+	type NodeCorrectMode,
+	type ProseSelectionTarget,
+	SelectionRewritePopover,
+	extractProseSelection,
+	resolveUniqueSelectionRange,
+} from "./SelectionRewritePopover";
 import { collectSiblingIds } from "./branch-tree";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
 import { isDialogueLine } from "./prose";
@@ -24,7 +31,13 @@ export function PlayFloorList({
 	const [fix, setFix] = useState<{
 		readonly nodeId: string;
 		readonly quote: string;
+		readonly mode: NodeCorrectMode;
+		readonly range?: { readonly start: number; readonly end: number };
+		readonly persistWill: boolean;
 	} | null>(null);
+	const [selectionPop, setSelectionPop] = useState<ProseSelectionTarget | null>(
+		null,
+	);
 	const [fixText, setFixText] = useState("");
 	const [fixBusy, setFixBusy] = useState(false);
 	const [undoFor, setUndoFor] = useState<string | null>(null);
@@ -33,21 +46,97 @@ export function PlayFloorList({
 	useEffect(() => {
 		setSandboxDismissed(false);
 		setFix(null);
+		setSelectionPop(null);
 		setUndoFor(null);
 	}, [storyId]);
 
-	const startFix = (nodeId: string) => {
-		const selection = window.getSelection();
-		const floor = document.getElementById(`floor-${nodeId}`);
-		const selected =
-			selection !== null &&
-			floor !== null &&
-			selection.anchorNode !== null &&
-			floor.contains(selection.anchorNode)
-				? selection.toString().trim()
-				: "";
-		setFix({ nodeId, quote: selected });
+	useEffect(() => {
+		if (selectionPop === null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setSelectionPop(null);
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(".sel-rewrite-pop") !== null
+			) {
+				return;
+			}
+			setSelectionPop(null);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("pointerdown", onPointerDown);
+		};
+	}, [selectionPop]);
+
+	const startFix = (
+		nodeId: string,
+		override?: {
+			readonly quote?: string;
+			readonly mode?: NodeCorrectMode;
+			readonly range?: { readonly start: number; readonly end: number };
+		},
+	) => {
+		const nodeRaw = session.nodes.find((item) => item.id === nodeId)?.raw ?? "";
+		let selected = override?.quote ?? "";
+		let range = override?.range;
+		if (override === undefined) {
+			const proseEl = document.querySelector(
+				`#floor-${CSS.escape(nodeId)} .prose`,
+			);
+			if (proseEl instanceof HTMLElement) {
+				const extracted = extractProseSelection(
+					proseEl,
+					nodeRaw,
+					window.getSelection(),
+				);
+				if (extracted !== null && !("error" in extracted)) {
+					selected = extracted.quote;
+					range = extracted.range;
+				}
+			}
+		} else if (range === undefined && selected.trim() !== "") {
+			range = resolveUniqueSelectionRange(nodeRaw, selected);
+		}
+		setSelectionPop(null);
+		setFix({
+			nodeId,
+			quote: selected,
+			mode: override?.mode ?? "replace",
+			...(range === undefined ? {} : { range }),
+			persistWill: false,
+		});
 		setFixText("");
+	};
+
+	const inspectProseSelection = (
+		nodeId: string,
+		raw: string,
+		proseEl: HTMLElement,
+	) => {
+		if (session.busy) return;
+		const extracted = extractProseSelection(
+			proseEl,
+			raw,
+			window.getSelection(),
+		);
+		if (extracted === null) {
+			setSelectionPop(null);
+			return;
+		}
+		if ("error" in extracted) {
+			setSelectionPop(null);
+			toast(extracted.error);
+			return;
+		}
+		setSelectionPop({
+			nodeId,
+			...extracted,
+		});
 	};
 
 	const submitFix = async () => {
@@ -56,12 +145,24 @@ export function PlayFloorList({
 		try {
 			await api.correctNode(fix.nodeId, {
 				quote: fix.quote.trim(),
-				instruction: fixText.trim(),
+				instruction:
+					fixText.trim() ||
+					(fix.mode === "truncate_continue" ? "从此处继续重写后续发展" : ""),
+				mode: fix.mode,
+				...(fix.range === undefined ? {} : { range: fix.range }),
+				...(fix.persistWill ? { persistWill: true } : {}),
+				...session.casGuard(),
 			});
 			setFix(null);
-			toast("已改写");
+			toast(fix.mode === "truncate_continue" ? "已从选段续写" : "已改写");
 			session.refresh();
 		} catch (error) {
+			if (isCasConflictApiError(error)) {
+				setFix(null);
+				toast("分支版本已变化，已自动刷新最新分支");
+				session.refresh();
+				return;
+			}
 			toast(errorText(error));
 		} finally {
 			setFixBusy(false);
@@ -145,10 +246,33 @@ export function PlayFloorList({
 					const candidateIndex = node.candidateIndex ?? 1;
 					const siblingIds = collectSiblingIds(tree.data, node.parentId);
 					if (node.role === "user") {
+						const isDirectorCue = node.turnKind === "director_cue";
+						const oocText = node.oocDirective?.trim() ?? "";
 						return (
-							<div className="said" id={`floor-${node.id}`} key={node.id}>
-								<span className="label">你</span>
-								<p>{node.raw}</p>
+							<div
+								className={isDirectorCue ? "said director-cue" : "said"}
+								id={`floor-${node.id}`}
+								key={node.id}
+							>
+								{isDirectorCue ? (
+									<details className="director-cue-badge">
+										<summary>
+											<span className="pill gold">导演提示</span>
+										</summary>
+										<p>{oocText !== "" ? oocText : node.raw}</p>
+									</details>
+								) : (
+									<>
+										<span className="label">你</span>
+										<p>{node.raw}</p>
+										{oocText !== "" ? (
+											<details className="ooc-note-pill">
+												<summary className="pill">附带批注</summary>
+												<p>{oocText}</p>
+											</details>
+										) : null}
+									</>
+								)}
 								{candidateCount > 1 ? (
 									<div
 										className="flr-acts"
@@ -190,7 +314,23 @@ export function PlayFloorList({
 								id={`floor-${node.id}`}
 								ref={node.id === lastId ? lastRef : undefined}
 							>
-								<div className="prose">
+								<div
+									className="prose"
+									onMouseUp={(event) =>
+										inspectProseSelection(
+											node.id,
+											node.raw,
+											event.currentTarget,
+										)
+									}
+									onKeyUp={(event) =>
+										inspectProseSelection(
+											node.id,
+											node.raw,
+											event.currentTarget,
+										)
+									}
+								>
 									{frame === undefined ? (
 										<>
 											<Prose
@@ -428,34 +568,79 @@ export function PlayFloorList({
 							{fix?.nodeId === node.id ? (
 								<form
 									className="fixbox"
-									aria-label="改这句"
+									aria-label={
+										fix.mode === "truncate_continue"
+											? "从此处截断续写"
+											: "改这句"
+									}
 									onSubmit={(event) => {
 										event.preventDefault();
 										void submitFix();
 									}}
 								>
 									<label>
-										<span>要改的原文</span>
+										<span>
+											{fix.mode === "truncate_continue"
+												? "截断锚点（将保留此处之前并从头续写之后）"
+												: "要改的原文"}
+										</span>
 										<textarea
 											rows={2}
 											value={fix.quote}
 											placeholder="原句"
-											onChange={(event) =>
+											onChange={(event) => {
+												const nextQuote = event.target.value;
+												const nextRange = resolveUniqueSelectionRange(
+													node.raw,
+													nextQuote,
+												);
+												const { range: _prevRange, ...rest } = fix;
 												setFix({
-													nodeId: fix.nodeId,
-													quote: event.target.value,
-												})
-											}
+													...rest,
+													quote: nextQuote,
+													...(nextRange === undefined
+														? {}
+														: { range: nextRange }),
+												});
+											}}
 										/>
 									</label>
 									<label>
-										<span>改成什么样</span>
+										<span>
+											{fix.mode === "truncate_continue"
+												? "续写要求（可选）"
+												: "改成什么样"}
+										</span>
 										<textarea
 											rows={2}
 											value={fixText}
-											placeholder="改成…"
+											placeholder={
+												fix.mode === "truncate_continue"
+													? "从此处往后怎么展开（留空则按当前剧情自然续写）"
+													: "改成…"
+											}
 											onChange={(event) => setFixText(event.target.value)}
 										/>
+									</label>
+									<label
+										style={{
+											display: "flex",
+											alignItems: "center",
+											gap: 6,
+											fontSize: "0.85rem",
+										}}
+									>
+										<input
+											type="checkbox"
+											checked={fix.persistWill}
+											onChange={(event) =>
+												setFix({
+													...fix,
+													persistWill: event.target.checked,
+												})
+											}
+										/>
+										<span>将这次改写要求设为持久约束（Writer Will）</span>
 									</label>
 									<div className="fixbox-acts">
 										<button
@@ -472,10 +657,14 @@ export function PlayFloorList({
 											disabled={
 												fixBusy ||
 												fix.quote.trim() === "" ||
-												fixText.trim() === ""
+												(fix.mode === "replace" && fixText.trim() === "")
 											}
 										>
-											{fixBusy ? "改写中…" : "只改这一段"}
+											{fixBusy
+												? "改写中…"
+												: fix.mode === "truncate_continue"
+													? "截断并续写"
+													: "只改这一段"}
 										</button>
 									</div>
 								</form>
@@ -483,6 +672,22 @@ export function PlayFloorList({
 						</div>
 					);
 				})}
+				{selectionPop !== null && !busy ? (
+					<SelectionRewritePopover
+						selection={selectionPop}
+						disabled={busy}
+						onChoose={(mode) => {
+							startFix(selectionPop.nodeId, {
+								quote: selectionPop.quote,
+								mode,
+								...(selectionPop.range === undefined
+									? {}
+									: { range: selectionPop.range }),
+							});
+						}}
+						onDismiss={() => setSelectionPop(null)}
+					/>
+				) : null}
 				{streaming === null ? (
 					<Opening
 						storyId={storyId}

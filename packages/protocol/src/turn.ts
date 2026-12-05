@@ -3,6 +3,7 @@ import type {
 	DirectorPush,
 	FeatureSwitchOverrides,
 	LlmUsage,
+	NodeTurnKind,
 	ParsedContent,
 	PlotNote,
 	RerollReason,
@@ -15,6 +16,10 @@ import type { WritingMode } from "./settings.js";
 
 export interface TurnRequest {
 	readonly text: string;
+	/** 可选导演批注（IC+OOC 附注或纯 OOC 导演推进）。 */
+	readonly oocDirective?: string;
+	/** 可选楼层交互类型（`normal` 或纯 OOC `director_cue`）。 */
+	readonly turnKind?: NodeTurnKind;
 	/** 单轮模式；省略时使用故事设置的 `turnMode`。 */
 	readonly mode?: WritingMode;
 	/** 单轮推进档位；省略时是常规回合。 */

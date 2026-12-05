@@ -1,8 +1,11 @@
-import type {
-	FeatureTier,
-	StoryFeatureSwitchView,
-	WritingEntry,
-} from "@dramaticer/core";
+import type { FeatureTier, StoryFeatureSwitchView } from "@dramaticer/core";
+import {
+	MAX_STYLE_EXEMPLARS,
+	MAX_STYLE_EXEMPLAR_CHARS,
+	WRITING_DIAL_CATALOG,
+	WRITING_DIAL_SWITCH_META,
+} from "@dramaticer/core/writing";
+import type { WritingView } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -12,19 +15,6 @@ import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, Sw, sp, useAct, useLoad, useToast } from "./ui";
-
-interface WritingView {
-	readonly dials: Readonly<Record<string, string | boolean>>;
-	readonly recommended: Readonly<Record<string, string | boolean>> | null;
-	readonly overrides: Readonly<Record<string, string | boolean>>;
-	readonly preset: {
-		readonly name: string;
-		readonly total: number;
-		readonly mapped: number;
-		readonly packCount: number;
-	} | null;
-	readonly entries?: readonly WritingEntry[];
-}
 
 interface FeatureStats {
 	readonly costs: Readonly<Record<string, number>>;
@@ -39,74 +29,6 @@ interface CardView {
 	} | null;
 	readonly recommendedMode: string | null;
 }
-
-const DIALS: readonly {
-	id: string;
-	title: string;
-	hint: string;
-	choices: readonly [string, string][];
-}[] = [
-	{
-		id: "style",
-		title: "文风",
-		hint: "跟着卡 / 冷叙述 / 细腻 / 口语",
-		choices: [
-			["card", "跟着卡"],
-			["cold", "冷叙述"],
-			["rich", "细腻"],
-			["spoken", "口语"],
-		],
-	},
-	{
-		id: "person",
-		title: "人称",
-		hint: "叙述时怎么称呼你",
-		choices: [
-			["second", "你"],
-			["first", "我"],
-			["third", "他"],
-		],
-	},
-	{
-		id: "length",
-		title: "长度",
-		hint: "每一楼写多少",
-		choices: [
-			["short", "短"],
-			["medium", "中"],
-			["long", "长"],
-		],
-	},
-	{
-		id: "pace",
-		title: "节奏",
-		hint: "没有你指示时走多快",
-		choices: [
-			["slow", "慢"],
-			["medium", "适中"],
-			["fast", "快"],
-		],
-	},
-	{
-		id: "rating",
-		title: "尺度",
-		hint: "跟着卡的设定，或者收一点",
-		choices: [
-			["card", "跟着卡"],
-			["restrained", "收敛"],
-		],
-	},
-	{
-		id: "thinking",
-		title: "思考",
-		hint: "写之前想多久",
-		choices: [
-			["off", "关闭"],
-			["low", "低"],
-			["high", "高"],
-		],
-	},
-];
 
 const TABS = [
 	["write", "写作"],
@@ -137,6 +59,32 @@ export function Prefs() {
 		() => api.get(sp(storyId, "/card")),
 		[storyId],
 	);
+	const calibration = useLoad(
+		() => api.getSessionZero(storyId).catch(() => null),
+		[storyId],
+	);
+	const [exemplarDraft, setExemplarDraft] = useState<
+		readonly { readonly key: number; readonly text: string }[]
+	>([{ key: 1, text: "" }]);
+	const exemplarKeyRef = useRef(2);
+	const [entryPoint, setEntryPoint] = useState("");
+	const [initialTension, setInitialTension] = useState("");
+	const [boundaries, setBoundaries] = useState("");
+	useEffect(() => {
+		const data = calibration.data;
+		if (data === null || data === undefined) return;
+		setExemplarDraft(
+			data.exemplars.length > 0
+				? data.exemplars.map((text) => ({
+						key: exemplarKeyRef.current++,
+						text,
+					}))
+				: [{ key: exemplarKeyRef.current++, text: "" }],
+		);
+		setEntryPoint(data.sessionZero?.entryPoint ?? "");
+		setInitialTension(data.sessionZero?.initialTension ?? "");
+		setBoundaries(data.sessionZero?.boundaries ?? "");
+	}, [calibration.data]);
 	const presetFile = useRef<HTMLInputElement | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	useEffect(() => onThemeChange(setThemeState), []);
@@ -305,7 +253,7 @@ export function Prefs() {
 							}}
 						/>
 					</div>
-					{DIALS.map((dial) => (
+					{WRITING_DIAL_CATALOG.map((dial) => (
 						<div className="dial" key={dial.id}>
 							<div>
 								<h3>
@@ -320,7 +268,10 @@ export function Prefs() {
 							<Seg<string>
 								label={dial.title}
 								value={String(writing.data?.dials[dial.id] ?? "")}
-								options={dial.choices.map(([v, label]) => ({ v, label }))}
+								options={dial.choices.map((choice) => ({
+									v: choice.value,
+									label: choice.label,
+								}))}
 								onChange={(value) => setDial({ [dial.id]: value })}
 							/>
 						</div>
@@ -335,6 +286,151 @@ export function Prefs() {
 							checked={writing.data.dials.actForMe === true}
 							onChange={(value) => setDial({ actForMe: value })}
 						/>
+					</div>
+					{WRITING_DIAL_SWITCH_META.map((item) => (
+						<div className="dial" key={item.id}>
+							<div>
+								<h3>{item.title}</h3>
+								<p>{item.hint}</p>
+							</div>
+							<Sw
+								label={item.title}
+								checked={writing.data?.dials[item.id] === true}
+								onChange={(value) => setDial({ [item.id]: value })}
+							/>
+						</div>
+					))}
+					<div className="dial">
+						<div>
+							<h3>文风示范片段</h3>
+							<p>
+								最多 {MAX_STYLE_EXEMPLARS} 段、每段不超过{" "}
+								{MAX_STYLE_EXEMPLAR_CHARS} 字，作为当前写作基调参考。
+							</p>
+							<div className="rows" style={{ marginTop: 8 }}>
+								{exemplarDraft.map((snippet, index) => (
+									<div key={snippet.key} style={{ display: "flex", gap: 6 }}>
+										<textarea
+											className="v4in"
+											rows={2}
+											style={{ flex: 1 }}
+											maxLength={MAX_STYLE_EXEMPLAR_CHARS}
+											value={snippet.text}
+											placeholder={`示范片段 ${index + 1}`}
+											onChange={(event) => {
+												const text = event.target.value;
+												setExemplarDraft((prev) =>
+													prev.map((item) =>
+														item.key === snippet.key ? { ...item, text } : item,
+													),
+												);
+											}}
+										/>
+										{exemplarDraft.length > 1 ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() =>
+													setExemplarDraft((prev) =>
+														prev.filter((item) => item.key !== snippet.key),
+													)
+												}
+											>
+												删
+											</button>
+										) : null}
+									</div>
+								))}
+							</div>
+							<div className="stat" style={{ marginTop: 6 }}>
+								{exemplarDraft.length < MAX_STYLE_EXEMPLARS ? (
+									<button
+										type="button"
+										className="btn sm"
+										onClick={() =>
+											setExemplarDraft((prev) => [
+												...prev,
+												{ key: exemplarKeyRef.current++, text: "" },
+											])
+										}
+									>
+										新增片段
+									</button>
+								) : null}
+								<button
+									type="button"
+									className="btn gold sm"
+									onClick={() =>
+										act(
+											() =>
+												api.updateWritingExemplars(
+													storyId,
+													exemplarDraft
+														.map((item) => item.text.trim())
+														.filter((item) => item.length > 0),
+												),
+											() => {
+												calibration.reload();
+												toast("文风示范已保存");
+											},
+										)
+									}
+								>
+									保存示范
+								</button>
+							</div>
+						</div>
+					</div>
+					<div className="dial">
+						<div>
+							<h3>开局校准（Session Zero）</h3>
+							<p>可选：约定主角切入点、开局张力与创作边界。</p>
+							<div className="rows" style={{ marginTop: 8, gap: 6 }}>
+								<input
+									className="v4in"
+									aria-label="主角切入点"
+									placeholder="主角切入点（例：以失忆调查员身份赴约）"
+									value={entryPoint}
+									onChange={(event) => setEntryPoint(event.target.value)}
+								/>
+								<input
+									className="v4in"
+									aria-label="初始关系张力"
+									placeholder="初始关系张力（例：彼此试探但必须合作）"
+									value={initialTension}
+									onChange={(event) => setInitialTension(event.target.value)}
+								/>
+								<input
+									className="v4in"
+									aria-label="创作边界"
+									placeholder="创作边界 / 避雷（可选）"
+									value={boundaries}
+									onChange={(event) => setBoundaries(event.target.value)}
+								/>
+							</div>
+							<div className="stat" style={{ marginTop: 6 }}>
+								<button
+									type="button"
+									className="btn gold sm"
+									onClick={() =>
+										act(
+											() =>
+												api.updateSessionZero(storyId, {
+													entryPoint,
+													initialTension,
+													boundaries,
+												}),
+											() => {
+												calibration.reload();
+												toast("开局校准已保存");
+											},
+										)
+									}
+								>
+									保存校准
+								</button>
+							</div>
+						</div>
 					</div>
 					<div className="dial">
 						<div>

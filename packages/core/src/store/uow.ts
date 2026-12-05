@@ -170,6 +170,15 @@ export function createUnitOfWorkPorts(input: {
 	const directorPlan: DirectorPlanUowPort = {
 		saveDirectorBeatState: (value) =>
 			input.directorPlan.saveDirectorBeatState(value),
+		insertPendingWorldBeats: (values) =>
+			input.directorPlan.insertPendingWorldBeats(values),
+		updatePendingWorldBeatStatus: (storyId, beatId, status, surfacedNodeId) =>
+			input.directorPlan.updatePendingWorldBeatStatus(
+				storyId,
+				beatId,
+				status,
+				surfacedNodeId,
+			),
 	};
 	const memory: MemoryEventsUowPort = {
 		getEventsForPath: (nodeId, options) =>

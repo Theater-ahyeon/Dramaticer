@@ -202,7 +202,21 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await expect(spent).toContainText("40");
 		await page.keyboard.press("Escape");
 
-		// 规划写法：在设置里选，请求带 plan，进度按挑记忆、角色意图、定计划依次出现。
+		// 规划写法：未手动开启 native.plan-mode 时拒绝写入，手动启用后请求带 plan，进度按挑记忆、角色意图、定计划依次出现。
+		const rejectedPlan = await page.request.put(
+			`/api/stories/${storyId}/settings`,
+			{
+				data: { turnMode: "plan" },
+			},
+		);
+		expect(rejectedPlan.status()).toBe(400);
+		const enabledPlanPlugin = await page.request.put(
+			`/api/stories/${storyId}/plugins`,
+			{
+				data: { switches: { "native.plan-mode": true } },
+			},
+		);
+		expect(enabledPlanPlugin.ok()).toBe(true);
 		await page.request.put(`/api/stories/${storyId}/settings`, {
 			data: { turnMode: "plan" },
 		});
@@ -420,5 +434,47 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await push.click();
 		await expect(committed).toHaveCount(3, { timeout: 60_000 });
 		expect(bodies.at(-1)?.features).toBeUndefined();
+	});
+
+	test("新建故事后开局校准横幅：从弹窗跳过立即隐藏且刷新后不再出现", async ({
+		page,
+	}) => {
+		await page.goto("/");
+		await page.getByRole("button", { name: "＋ 新建故事" }).click();
+		const dialog = page.getByRole("dialog", { name: "新建故事" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByLabel("角色卡文件").setInputFiles({
+			name: "sz-card.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(
+				JSON.stringify({
+					spec: "chara_card_v2",
+					spec_version: "2.0",
+					data: {
+						name: "林雪",
+						description: "旧宅守夜人。",
+						first_mes: "门厅里亮着一盏灯。",
+					},
+				}),
+				"utf8",
+			),
+		});
+		await dialog.getByLabel("标题").fill(`开局校准跳过-${Date.now()}`);
+		await dialog.getByRole("button", { name: "开始" }).click();
+		await expect(page).toHaveURL(/\/stories\/[^/]+\/play/);
+
+		const banner = page.locator(".sz-banner");
+		await expect(banner).toBeVisible();
+		await banner.getByRole("button", { name: "30 秒开局校准" }).click();
+		const szDialog = page.getByRole("dialog", { name: "30 秒开局校准" });
+		await expect(szDialog).toBeVisible();
+		await szDialog.getByRole("button", { name: "跳过直接开演" }).click();
+
+		await expect(szDialog).toHaveCount(0);
+		await expect(banner).toHaveCount(0);
+
+		await page.reload();
+		await expect(page.locator('[data-view="play"]')).toBeVisible();
+		await expect(page.locator(".sz-banner")).toHaveCount(0);
 	});
 });

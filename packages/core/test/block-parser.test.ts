@@ -209,6 +209,7 @@ describe("BlockParser", () => {
 			"备忘",
 			"state_update",
 			"plot_note",
+			"background",
 		]);
 		expect(registry.get("thinking")?.display).toEqual({ kind: "hidden" });
 		expect(registry.get("thinking")?.context).toEqual({ kind: "drop" });

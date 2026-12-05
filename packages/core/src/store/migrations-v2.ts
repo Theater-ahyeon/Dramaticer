@@ -386,4 +386,79 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			) STRICT`,
 		],
 	},
+	{
+		version: 92,
+		description:
+			"物理 IC/OOC 分离与 I4 段落局部重写来源记录（node_metadata 扩展 ooc_directive、turn_kind、rewrite_source_node_id、rewrite_range_json）",
+		statements: [
+			"ALTER TABLE node_metadata ADD COLUMN ooc_directive TEXT",
+			"ALTER TABLE node_metadata ADD COLUMN turn_kind TEXT NOT NULL DEFAULT 'normal' CHECK (turn_kind IN ('normal', 'director_cue'))",
+			"ALTER TABLE node_metadata ADD COLUMN rewrite_source_node_id TEXT",
+			"ALTER TABLE node_metadata ADD COLUMN rewrite_range_json TEXT",
+		],
+	},
+	{
+		version: 93,
+		description:
+			"三层活体世界（npc_agendas 确定性时钟字段与 pending_world_beats 待触发幕后提案表）",
+		statements: [
+			"ALTER TABLE npc_agendas ADD COLUMN due_at_story_time TEXT",
+			"ALTER TABLE npc_agendas ADD COLUMN trigger_location TEXT",
+			"ALTER TABLE npc_agendas ADD COLUMN trigger_event_tag TEXT",
+			"ALTER TABLE npc_agendas ADD COLUMN clock_ticks INTEGER NOT NULL DEFAULT 0 CHECK (clock_ticks >= 0)",
+			"ALTER TABLE npc_agendas ADD COLUMN last_tick_node_id TEXT REFERENCES nodes(id)",
+			`CREATE TRIGGER npc_agendas_tick_story_matches
+			BEFORE UPDATE OF last_tick_node_id ON npc_agendas
+			WHEN NEW.last_tick_node_id IS NOT NULL
+				AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.last_tick_node_id), '') <> NEW.story_id
+			BEGIN
+				SELECT RAISE(ABORT, 'NPC 议程时钟锚点楼层必须属于同一个故事');
+			END`,
+			`CREATE TABLE pending_world_beats (
+				id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+				source_node_id TEXT NOT NULL REFERENCES nodes(id),
+				entity_id TEXT REFERENCES entities(id) ON DELETE SET NULL,
+				title TEXT NOT NULL CHECK (length(trim(title)) > 0),
+				summary TEXT NOT NULL CHECK (length(trim(summary)) > 0),
+				suggested_hook TEXT NOT NULL DEFAULT '',
+				visibility TEXT NOT NULL CHECK (visibility IN ('offscreen', 'rumor', 'approach')),
+				status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'queued', 'surfaced', 'dismissed', 'expired')),
+				story_time TEXT,
+				surfaced_node_id TEXT REFERENCES nodes(id),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX pending_world_beats_story_status_idx ON pending_world_beats(story_id, status, created_at)",
+			`CREATE TRIGGER pending_world_beats_story_matches
+			BEFORE INSERT ON pending_world_beats
+			WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+				OR (
+					NEW.entity_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.surfaced_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.surfaced_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '幕后提案引用的楼层与实体必须属于同一个故事');
+			END`,
+			`CREATE TRIGGER pending_world_beats_update_story_matches
+			BEFORE UPDATE ON pending_world_beats
+			WHEN NEW.story_id <> OLD.story_id
+				OR COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id
+				OR (
+					NEW.entity_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id
+				)
+				OR (
+					NEW.surfaced_node_id IS NOT NULL
+					AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.surfaced_node_id), '') <> NEW.story_id
+				)
+			BEGIN
+				SELECT RAISE(ABORT, '幕后提案不可跨故事修改');
+			END`,
+		],
+	},
 ];

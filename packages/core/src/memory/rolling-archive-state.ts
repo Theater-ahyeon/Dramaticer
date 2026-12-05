@@ -62,6 +62,9 @@ export interface RollingArchiveStore {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
 	};
+	listNodeMetadataForNodes?(
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, { readonly turnKind?: string }>;
 	readonly uow: {
 		run<T>(fn: () => T): T;
 	};

@@ -1,0 +1,163 @@
+import { parseBlocks } from "@dramaticer/core/blocks";
+import { type NodeImage, toDisplayedBlocks } from "@dramaticer/protocol";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { Prose } from "../src/v4/FloorProse";
+import {
+	SelectionRewritePopover,
+	resolveSelectionFromRawOffsets,
+} from "../src/v4/SelectionRewritePopover";
+
+function collectParagraphRawBounds(
+	html: string,
+): { readonly start: number; readonly end: number; readonly text: string }[] {
+	const matches: { start: number; end: number; text: string }[] = [];
+	const re =
+		/<p[^>]*data-raw-start="(\d+)" data-raw-end="(\d+)"[^>]*>([^<]*)<\/p>/g;
+	for (const match of html.matchAll(re)) {
+		matches.push({
+			start: Number(match[1]),
+			end: Number(match[2]),
+			text: match[3] ?? "",
+		});
+	}
+	return matches;
+}
+
+describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
+	it("Prose 为所有正文段落输出精确 data-raw-start/data-raw-end，并为非正文块标出 data-non-prose", () => {
+		const raw = [
+			"<thinking>先想一想人物动机。</thinking>",
+			"  第一段：屋檐滴水。 ",
+			"<旁白>第二段：街灯闪烁。\n  第三段：旧门吱呀作响。</旁白>",
+			"<状态栏>地点：旧宅\n状态：警觉</状态栏>",
+			"<选项>推门进去\n转身离开</选项>",
+			"<background>巡防营正在街尾换岗。</background>",
+			"第四段：屋檐滴水。\n\n第五段：门口有人。",
+		].join("\n");
+
+		const items = toDisplayedBlocks(parseBlocks(raw));
+		const images: NodeImage[] = [
+			{
+				id: "img-1",
+				nodeId: "n1",
+				ordinal: 1,
+				insertAfterParagraph: 2,
+				prompt: "night street",
+				negativePrompt: "",
+				title: "夜街灯影",
+				workflowId: "wf-1",
+				status: "done",
+				url: "/media/img-1.png",
+				width: 512,
+				height: 512,
+				error: null,
+				seed: null,
+			},
+		];
+
+		const html = renderToStaticMarkup(
+			<Prose items={items} nodeId="n1" images={images} />,
+		);
+
+		const bounds = collectParagraphRawBounds(html);
+		expect(bounds).toHaveLength(5);
+		for (const item of bounds) {
+			expect(raw.slice(item.start, item.end)).toBe(item.text);
+		}
+		expect(bounds.map((b) => b.text)).toEqual([
+			"第一段：屋檐滴水。",
+			"第二段：街灯闪烁。",
+			"第三段：旧门吱呀作响。",
+			"第四段：屋檐滴水。",
+			"第五段：门口有人。",
+		]);
+
+		// 非正文元素均带有 data-non-prose="true"
+		expect(html).toContain(
+			'<details data-non-prose="true"><summary>思考</summary>',
+		);
+		expect(html).toContain(
+			'<ul class="statusline" data-non-prose="true" aria-label="状态">',
+		);
+		expect(html).toContain(
+			'<details class="block block-background" data-non-prose="true">',
+		);
+		expect(html).toContain(
+			'<figure class="floor-ill" data-image-id="img-1" data-non-prose="true">',
+		);
+		// 隐藏选项不会残留但后续偏移依然精确匹配
+		expect(html).not.toContain("推门进去");
+	});
+
+	it("resolveSelectionFromRawOffsets 区分重复短语并按 validateBlockSpanBoundary 生成按钮禁用状态", () => {
+		const raw =
+			"第一段：屋檐滴水。\n\n第二段：<旁白>旧灯摇曳</旁白>。\n\n第三段：屋檐滴水。";
+		const firstStart = raw.indexOf("屋檐滴水");
+		const secondStart = raw.lastIndexOf("屋檐滴水");
+		expect(firstStart).not.toBe(secondStart);
+
+		// (a) 重复短语用精确 start/end 消除歧义
+		const second = resolveSelectionFromRawOffsets(
+			raw,
+			secondStart,
+			secondStart + "屋檐滴水".length,
+		);
+		expect(second).toEqual({
+			quote: "屋檐滴水",
+			range: { start: secondStart, end: secondStart + "屋檐滴水".length },
+		});
+
+		// (b) 单换行内的多行选区允许局部重写
+		const multiLineRaw = "甲段：雨落。\n乙段：风起。";
+		const multiLine = resolveSelectionFromRawOffsets(
+			multiLineRaw,
+			0,
+			multiLineRaw.length,
+		);
+		expect(multiLine?.replaceDisabledReason).toBeUndefined();
+		expect(multiLine?.truncateDisabledReason).toBeUndefined();
+
+		// (c) 跨空行段落锯齿选区：禁用局部重写但允许从此处截断续写
+		const plainMultiPara = "第一段：屋檐滴水。\n\n第二段：门口有人。";
+		const jaggedStart = plainMultiPara.indexOf("滴水");
+		const jaggedEnd = plainMultiPara.indexOf("门口") + 2;
+		const jagged = resolveSelectionFromRawOffsets(
+			plainMultiPara,
+			jaggedStart,
+			jaggedEnd,
+		);
+		expect(jagged?.replaceDisabledReason).toContain("跨段落");
+		expect(jagged?.truncateDisabledReason).toBeUndefined();
+
+		const popHtml = renderToStaticMarkup(
+			<SelectionRewritePopover
+				selection={{
+					nodeId: "n1",
+					quote: jagged?.quote ?? "",
+					range: jagged?.range,
+					replaceDisabledReason: jagged?.replaceDisabledReason,
+					truncateDisabledReason: jagged?.truncateDisabledReason,
+					top: 20,
+					left: 20,
+				}}
+				disabled={false}
+				onChoose={() => {}}
+				onDismiss={() => {}}
+			/>,
+		);
+		expect(popHtml).toContain("disabled");
+		expect(popHtml).toContain("跨段落");
+
+		// (d) 跨越未闭合 <旁白> 标签边界（从旁白内部结束、开头在旁白外）：同时禁用局部重写与截断续写
+		const crossNarrationStart = raw.indexOf("第二段");
+		const crossNarrationEnd = raw.indexOf("旧灯") + 2;
+		const crossNarration = resolveSelectionFromRawOffsets(
+			raw,
+			crossNarrationStart,
+			crossNarrationEnd,
+		);
+		expect(crossNarration?.replaceDisabledReason).toBeDefined();
+		expect(crossNarration?.truncateDisabledReason).toBeDefined();
+	});
+});

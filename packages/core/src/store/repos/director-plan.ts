@@ -15,11 +15,17 @@ import type {
 	NpcAgenda,
 	NpcAgendaUpsertResult,
 } from "../../domain/director.js";
+import type {
+	NewPendingWorldBeatInput,
+	PendingWorldBeat,
+	PendingWorldBeatStatus,
+} from "../../domain/living-world.js";
 import type { MemoryEvent } from "../../domain/memory.js";
 import { StoreRepo } from "./base.js";
 import {
 	advanceNpcAgendas,
 	listNpcAgendas,
+	recordAgendaClockTick,
 	upsertNpcAgendas,
 } from "./director-agendas.js";
 import {
@@ -30,6 +36,11 @@ import {
 	replaceDirectorPlan,
 	saveDirectorBeatState,
 } from "./director-plan-tree.js";
+import {
+	insertPendingWorldBeats,
+	listPendingWorldBeats,
+	updatePendingWorldBeatStatus,
+} from "./living-world.js";
 
 export class DirectorPlanRepo extends StoreRepo {
 	/** 读出故事的全部计划行，按各自 `ordinal` 排序；嵌套结构由调用方还原。 */
@@ -125,6 +136,61 @@ export class DirectorPlanRepo extends StoreRepo {
 			this.deps,
 			(id) => this.storyExists(id),
 			input,
+		);
+	}
+
+	/** 第一层 0-LLM 时钟拍数累加（同一楼层幂等）。 */
+	recordAgendaClockTick(
+		storyId: string,
+		nodeId: string,
+		entityIds?: readonly string[],
+	): number {
+		return recordAgendaClockTick(
+			this.db,
+			this.deps,
+			(id) => this.storyExists(id),
+			storyId,
+			nodeId,
+			entityIds,
+		);
+	}
+
+	insertPendingWorldBeats(
+		inputs: readonly NewPendingWorldBeatInput[],
+	): PendingWorldBeat[] {
+		return insertPendingWorldBeats(
+			this.db,
+			this.deps,
+			(id) => this.storyExists(id),
+			inputs,
+		);
+	}
+
+	listPendingWorldBeats(
+		storyId: string,
+		options?: { readonly status?: PendingWorldBeatStatus | "all" },
+	): PendingWorldBeat[] {
+		return listPendingWorldBeats(
+			this.db,
+			(id) => this.storyExists(id),
+			storyId,
+			options,
+		);
+	}
+
+	updatePendingWorldBeatStatus(
+		storyId: string,
+		beatId: string,
+		status: PendingWorldBeatStatus,
+		surfacedNodeId?: string | null,
+	): PendingWorldBeat {
+		return updatePendingWorldBeatStatus(
+			this.db,
+			this.deps,
+			storyId,
+			beatId,
+			status,
+			surfacedNodeId,
 		);
 	}
 }

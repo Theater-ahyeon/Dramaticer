@@ -688,4 +688,68 @@ describe("p0a-kernel/07：双水位块状滚动预热与路径哈希守卫", () 
 		expect(readRollingArchives(store, "s1")).toHaveLength(1);
 		store.close();
 	});
+
+	it("recomputeRollingChapterArchive 剥离 turnKind='director_cue' 的导演提示节点 (I8)", async () => {
+		const { store } = openTempStore();
+		seedStory(store, 400);
+		let parent = "a0";
+		for (let i = 1; i <= 7; i += 1) {
+			const u = store.appendNode({
+				id: `u${i}`,
+				storyId: "s1",
+				parentId: parent,
+				role: "user",
+				raw: `第${i}轮：青石镇夜巡记录，详细登记各处街道、商铺与行人动态。`,
+			});
+			if (i === 2) {
+				store.saveNodeMetadata({
+					storyId: "s1",
+					nodeId: u.id,
+					turnKind: "director_cue",
+					oocDirective: "秘密导演提示：让暗哨在第三夜露面",
+				});
+			}
+			const a = store.appendNode({
+				id: `a${i}`,
+				storyId: "s1",
+				parentId: u.id,
+				role: "assistant",
+				raw: `第${i}轮：灯火摇曳中，远处码头传来号子声与木桨拍水声，雾气渐浓。`,
+			});
+			parent = a.id;
+		}
+		const { client: bgClient, calls } = createSummaryClient("过滤OOC");
+		const pre = await prewarmRollingArchive({
+			store,
+			client: bgClient,
+			storyId: "s1",
+		});
+		expect(pre.status).toBe("prewarmed");
+		const tail = store.appendNode({
+			id: "u-swap",
+			storyId: "s1",
+			parentId: parent,
+			role: "user",
+			raw: "我用力推开沉重的古庙木门，观察殿内香炉与供桌上的牌位摆放情况，同时核对值更名册。".repeat(
+				2,
+			),
+		});
+		reconcileRollingArchiveForNode(store, "s1", tail.id);
+		const v1 = readRollingArchives(store, "s1")[0];
+		if (v1 === undefined) throw new Error("missing v1");
+
+		await recomputeRollingChapterArchive({
+			store,
+			client: bgClient,
+			storyId: "s1",
+			archiveId: v1.id,
+		});
+		expect(calls).toHaveLength(2);
+		const recomputePrompt = (calls[1]?.messages ?? [])
+			.map((m) => m.content)
+			.join("\n");
+		expect(recomputePrompt).not.toContain("第2轮：青石镇夜巡记录");
+		expect(recomputePrompt).toContain("第1轮：青石镇夜巡记录");
+		store.close();
+	});
 });

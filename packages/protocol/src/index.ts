@@ -6,6 +6,7 @@ export * from "./direction.js";
 export * from "./errors.js";
 export * from "./images.js";
 export * from "./import-audit.js";
+export * from "./living-world.js";
 export * from "./panels.js";
 export * from "./plugins.js";
 export * from "./sandbox.js";

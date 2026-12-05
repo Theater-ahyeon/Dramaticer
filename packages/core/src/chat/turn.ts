@@ -5,6 +5,7 @@ import { applyIllustrateCalls } from "../images/tool.js";
 import { assertToolTransport } from "../llm/channels.js";
 import { detectTruncations } from "../llm/truncation.js";
 import { assertRerollReason } from "../preferences/reroll.js";
+import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import {
 	collectStructuredOutputFromText,
 	collectStructuredOutputFromToolCalls,
@@ -82,7 +83,17 @@ export { resolveTurnMode } from "./turn-lifecycle.js";
 export async function runChatTurn(
 	options: ChatTurnOptions,
 ): Promise<ChatTurnResult> {
-	if (typeof options.userText !== "string" || options.userText.length === 0) {
+	const turnKind = options.turnKind ?? "normal";
+	const oocDirective =
+		typeof options.oocDirective === "string" &&
+		options.oocDirective.trim().length > 0
+			? options.oocDirective.trim()
+			: null;
+	const rawUserText =
+		turnKind === "director_cue"
+			? (oocDirective ?? options.userText.trim())
+			: options.userText;
+	if (typeof rawUserText !== "string" || rawUserText.length === 0) {
 		throw new Error("用户消息必须是非空字符串");
 	}
 	if (!Number.isInteger(options.budgetTokens) || options.budgetTokens < 0) {
@@ -103,7 +114,15 @@ export async function runChatTurn(
 		storyId: options.storyId,
 		parentId: head?.id ?? null,
 		role: "user",
-		raw: options.userText,
+		raw: rawUserText,
+		...(turnKind !== "normal" || oocDirective !== null
+			? {
+					metadata: {
+						turnKind,
+						...(oocDirective !== null ? { oocDirective } : {}),
+					},
+				}
+			: {}),
 	});
 	return generateAssistantTurn({
 		...options,
@@ -204,12 +223,18 @@ export async function generateAssistantTurn(
 			onDraftReplace: options.onDraftReplace,
 			onTurnStarted: options.onTurnStarted,
 		});
-	// 规划写法：固定的准备阶段先理清材料，再交给主编译器统一纳入预算。
+	// 规划写法：需手动开启 `native.plan-mode` 实验插件（I6），固定准备阶段先理清材料，再交给主编译器统一纳入预算。
+	const planPluginActive =
+		options.activePluginIds !== undefined && options.activePluginIds !== null
+			? options.activePluginIds.has("native.plan-mode")
+			: readStoryPluginScopeState(options.store, options.storyId).resolved
+					.switches["native.plan-mode"] === true;
 	let planTrace: PlanTurnTrace | null = null;
 	let planPreparationText: string | null = null;
 	if (
 		resolved.mode === "fast" &&
 		writesLedger &&
+		planPluginActive &&
 		isPlanWritingMode(options.store, options.storyId)
 	) {
 		const anchorNodeId = userNode.parentId ?? userNode.id;
@@ -294,6 +319,7 @@ export async function generateAssistantTurn(
 		deepChecklistText,
 		deepWorkspaceGuideText,
 		rerollReason,
+		activePluginIds: options.activePluginIds,
 		assistantPrefill: options.assistantPrefill,
 		supportsPrefill: options.supportsPrefill,
 		prefillFallback: options.prefillFallback,
@@ -427,6 +453,14 @@ export async function generateAssistantTurn(
 				writesLedger,
 				result.native,
 			);
+			for (const beatId of compiled.surfacedWorldBeatIds) {
+				ports.directorPlan.updatePendingWorldBeatStatus(
+					options.storyId,
+					beatId,
+					"surfaced",
+					node.id,
+				);
+			}
 			if (notes !== null && notes.pending.length > 0) {
 				ports.directorLines.saveDirectorNotes({
 					storyId: options.storyId,

@@ -84,7 +84,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		await expect(run).toContainText("追加要求");
 	});
 
-	test("场面控制：结束这一场、跳到某个时间", async ({ page }) => {
+	test("场面控制：结束这一场、切场、跳到某个时间", async ({ page }) => {
 		const storyId = await createImportedStory(page, "场面控制");
 		await page.goto(`/stories/${storyId}/play`);
 		await sendTurn(page, storyId, "读取状态");
@@ -105,6 +105,69 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		await jump.fill("三天后的清晨");
 		await jump.press("Enter");
 		await expect.poll(() => results.length).toBe(2);
+
+		await jump.fill("次日入夜");
+		await page.getByRole("button", { name: "切场", exact: true }).click();
+		await expect.poll(() => results.length).toBe(3);
 		await expectNoHorizontalOverflow(page);
+	});
+
+	test("选段浮动工具条局部重写：创建兄弟节点并支持 swipe 切回原稿 (I4)", async ({
+		page,
+	}) => {
+		const storyId = await createImportedStory(page, "选段局部重写");
+		await page.goto(`/stories/${storyId}/play`);
+		await sendTurn(page, storyId, "推门查看灯影");
+
+		const lastFloor = floors(page).last();
+		const targetPara = lastFloor.locator(".prose p", {
+			hasText: "风从门缝里灌进来，灯影摇了一下。",
+		});
+		await expect(targetPara).toBeVisible();
+
+		await targetPara.evaluate((el) => {
+			const textNode = el.firstChild;
+			if (!textNode) throw new Error("missing text node");
+			const range = document.createRange();
+			range.setStart(textNode, 0);
+			range.setEnd(textNode, (textNode.textContent ?? "").length);
+			const sel = window.getSelection();
+			sel?.removeAllRanges();
+			sel?.addRange(range);
+			el.closest(".prose")?.dispatchEvent(
+				new MouseEvent("mouseup", { bubbles: true }),
+			);
+		});
+
+		const pop = page.locator(".sel-rewrite-pop");
+		await expect(pop).toBeVisible();
+		await expect(pop.getByRole("button", { name: "改这句" })).toBeEnabled();
+		await expect(pop.getByRole("button", { name: "局部重写" })).toBeEnabled();
+		await expect(
+			pop.getByRole("button", { name: "从此处截断续写" }),
+		).toBeEnabled();
+
+		await pop.getByRole("button", { name: "改这句" }).click();
+		const fixBox = page.locator("form.fixbox");
+		await expect(fixBox).toBeVisible();
+		await fixBox.getByLabel("改成什么样").fill("改成屋内安静无风");
+
+		const correctResPromise = page.waitForResponse(
+			(res) =>
+				res.url().includes("/correct") && res.request().method() === "POST",
+		);
+		await fixBox.getByRole("button", { name: "只改这一段" }).click();
+		const correctRes = await correctResPromise;
+		expect(correctRes.status()).toBe(201);
+
+		const updatedFloor = floors(page).last();
+		await expect(updatedFloor).toContainText("改过的这一段。");
+
+		const acts = page.locator(".flr-acts").last();
+		await expect(acts.locator(".swipe-count")).toHaveText("2 / 2");
+		await acts.getByRole("button", { name: "上一个候选" }).click();
+		await expect(floors(page).last()).toContainText(
+			"风从门缝里灌进来，灯影摇了一下。",
+		);
 	});
 });

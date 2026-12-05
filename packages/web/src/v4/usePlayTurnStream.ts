@@ -105,6 +105,15 @@ export function usePlayTurnStream({
 							});
 						}
 						break;
+					case "turn.steering": {
+						const note = `追加指令：${event.data.text}`;
+						if (!state.checks.includes(note)) {
+							update({
+								checks: [...state.checks, note].slice(-8),
+							});
+						}
+						break;
+					}
 					case "turn.error":
 						if (
 							event.data.code === "conflict" &&
@@ -151,12 +160,21 @@ export function usePlayTurnStream({
 		return state.error === null;
 	};
 
-	const send = (message: string, push: Step | null) => {
+	const send = (
+		message: string,
+		push: Step | null,
+		extra?: {
+			readonly oocDirective?: string;
+			readonly turnKind?: "normal" | "director_cue";
+		},
+	) => {
 		if (streaming !== null && streaming.error === null) return;
 		const controller = new AbortController();
 		abort.current = controller;
 		stage.pulse(push === null ? 0.8 : 1.3);
 		setOnce({});
+		const oocDirective = extra?.oocDirective?.trim();
+		const turnKind = extra?.turnKind;
 		void consume(
 			api.streamTurn(
 				storyId,
@@ -164,6 +182,10 @@ export function usePlayTurnStream({
 					text: message,
 					mode,
 					...(push === null ? {} : { push }),
+					...(turnKind === undefined ? {} : { turnKind }),
+					...(oocDirective === undefined || oocDirective === ""
+						? {}
+						: { oocDirective }),
 					...(Object.keys(once).length === 0 ? {} : { features: once }),
 					...casGuard(),
 				},
@@ -171,7 +193,12 @@ export function usePlayTurnStream({
 			),
 			{
 				mode,
-				said: push === null ? message : null,
+				said:
+					push === null
+						? turnKind === "director_cue"
+							? `[导演提示] ${message}`
+							: message
+						: null,
 				pushLabel:
 					push === null
 						? null
@@ -186,14 +213,25 @@ export function usePlayTurnStream({
 		);
 	};
 
-	const submit = () => {
+	const submit = (extra?: {
+		readonly oocDirective?: string;
+		readonly turnKind?: "normal" | "director_cue";
+	}) => {
 		const message = text.trim();
 		if (message === "") {
 			toast("输入为空");
 			return;
 		}
+		if (busy) {
+			if (streaming?.runId != null) {
+				void steer();
+			} else {
+				toast("正在生成中，请稍候或完成后再发送");
+			}
+			return;
+		}
 		setText("");
-		send(message, null);
+		send(message, null, extra);
 	};
 
 	const reroll = (reason: RerollReason | null, label: string) => {

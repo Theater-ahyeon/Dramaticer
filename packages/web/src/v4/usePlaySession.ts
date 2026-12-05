@@ -50,6 +50,10 @@ export function usePlaySession(storyId: string) {
 		storyPlugins.data?.plugins.some(
 			(item) => item.id === "native.visual-stage" && item.enabled,
 		) === true;
+	const planModeEnabled =
+		storyPlugins.data?.plugins.some(
+			(item) => item.id === "native.plan-mode" && item.enabled,
+		) === true;
 	const imageWorkflows = useLoad<ImageWorkflowsView>(
 		() =>
 			visualStageEnabled
@@ -156,10 +160,11 @@ export function usePlaySession(storyId: string) {
 	useEffect(() => {
 		const stored = settings.data?.turnMode;
 		if (stored !== undefined) {
-			confirmedModeRef.current = stored;
-			setMode(stored);
+			const effective = !planModeEnabled && stored === "plan" ? "fast" : stored;
+			confirmedModeRef.current = effective;
+			setMode(effective);
 		}
-	}, [settings.data]);
+	}, [settings.data, planModeEnabled]);
 
 	// 换故事时复位临时拦截与写法请求计数。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零
@@ -702,6 +707,7 @@ export function usePlaySession(storyId: string) {
 		sandbox,
 		rendered,
 		visualStageEnabled,
+		planModeEnabled,
 		imageWorkflows,
 		switchView,
 		statusOn,
@@ -751,6 +757,7 @@ export function usePlaySession(storyId: string) {
 		},
 		reloadPath: path.reload,
 		refresh,
+		casGuard,
 		organizeImages,
 		send: turn.send,
 		submit: turn.submit,

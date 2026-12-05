@@ -15,6 +15,7 @@ export * from "./opening-cli.js";
 export * from "./opening-enqueue.js";
 export * from "./plan.js";
 export * from "./planner.js";
+export * from "./rhythm-lock.js";
 export * from "./similarity.js";
 export * from "./suggestions.js";
 export * from "./summary.js";

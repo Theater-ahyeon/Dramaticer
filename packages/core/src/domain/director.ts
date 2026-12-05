@@ -444,17 +444,27 @@ export interface EventPoolUpsertResult {
 	readonly updated: number;
 }
 
-/** 一条 NPC 议程：目标由后台在章节边界推进，进度保留在本地。 */
+/** 一条 NPC 议程：目标由后台在章节边界或时钟命中时推进，进度保留在本地。 */
 export interface NpcAgenda {
 	readonly storyId: string;
 	readonly entityId: string;
 	readonly goal: string;
-	/** 每隔几个章节推进一次。 */
+	/** 每隔几个章节推进一次（章末宏观兜底间隔）。 */
 	readonly everyChapters: number;
 	readonly importance: number;
 	/** 后台模型最近一次写出的进度；尚未推进时为空字符串。 */
 	readonly progress: string;
 	readonly lastAdvancedNodeId: string | null;
+	/** 确定性时钟触发条件：到达的故事时间（可选）。 */
+	readonly dueAtStoryTime: string | null;
+	/** 确定性时钟触发条件：命中的地点名称（可选）。 */
+	readonly triggerLocation: string | null;
+	/** 确定性时钟触发条件：命中的事件/节拍标签（可选）。 */
+	readonly triggerEventTag: string | null;
+	/** 第一层 0-LLM 时钟累计走过的楼层拍数。 */
+	readonly clockTicks: number;
+	/** 最近一次走过第一层时钟的楼层（幂等保护）。 */
+	readonly lastTickNodeId: string | null;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 }
@@ -465,6 +475,9 @@ export interface NewNpcAgendaInput {
 	readonly goal: string;
 	readonly everyChapters?: number;
 	readonly importance?: number;
+	readonly dueAtStoryTime?: string | null;
+	readonly triggerLocation?: string | null;
+	readonly triggerEventTag?: string | null;
 	readonly createdAt?: string;
 }
 

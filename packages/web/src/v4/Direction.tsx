@@ -373,6 +373,7 @@ export function DirectionPage() {
 		[storyId],
 	);
 	const versions = useLoad(() => api.getBlueprintVersions(storyId), [storyId]);
+	const livingWorld = useLoad(() => api.getLivingWorld(storyId), [storyId]);
 	const [idea, setIdea] = useState("");
 
 	usePaletteCommands(
@@ -527,6 +528,110 @@ export function DirectionPage() {
 						</div>
 					</details>
 				) : null}
+				<div className="label" style={{ marginTop: 12 }}>
+					<span>活体世界与幕后提案</span>
+					<button type="button" className="btn sm" onClick={livingWorld.reload}>
+						刷新
+					</button>
+				</div>
+				{livingWorld.data === null ? null : (
+					<div className="rows" style={{ gap: 8 }}>
+						<div className="dirsug">
+							<span className="pill">
+								节奏：{livingWorld.data.rhythm.phase}
+								{livingWorld.data.rhythm.throttled ? " · 缓行锁定" : ""}
+							</span>
+							<p>{livingWorld.data.rhythm.reason}</p>
+						</div>
+						{(() => {
+							const activeBeats = livingWorld.data.beats
+								.filter(
+									(beat) =>
+										beat.status === "pending" || beat.status === "queued",
+								)
+								.sort(
+									(left, right) =>
+										(left.status === "queued" ? -1 : 0) -
+										(right.status === "queued" ? -1 : 0),
+								);
+							if (activeBeats.length === 0) {
+								return <p className="v4empty">暂无待释放的幕后动态。</p>;
+							}
+							return activeBeats.map((beat) => {
+								const queued = beat.status === "queued";
+								return (
+									<div className="dirsug" key={beat.id}>
+										<div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+											<span className="pill teal">
+												{beat.title} · {beat.visibility}
+											</span>
+											{queued ? (
+												<span className="pill gold">已安排下一轮</span>
+											) : null}
+										</div>
+										<p>{beat.summary}</p>
+										<div className="dirctl">
+											<button
+												type="button"
+												className="btn sm gold"
+												disabled={queued}
+												onClick={() =>
+													act(
+														() =>
+															api.updateWorldBeat(storyId, beat.id, {
+																action: "surface",
+															}),
+														() => {
+															livingWorld.reload();
+															toast("已安排在下一轮自然浮现");
+														},
+													)
+												}
+											>
+												{queued ? "已安排" : "推到台前"}
+											</button>
+											<button
+												type="button"
+												className="btn sm"
+												onClick={() =>
+													act(
+														() =>
+															api.updateWorldBeat(storyId, beat.id, {
+																action: "dismiss",
+															}),
+														() => {
+															livingWorld.reload();
+															toast("已忽略这条幕后动态");
+														},
+													)
+												}
+											>
+												忽略
+											</button>
+										</div>
+									</div>
+								);
+							});
+						})()}
+						{livingWorld.data.agendas.length > 0 ? (
+							<details>
+								<summary className="label">
+									角色暗线时钟 · {livingWorld.data.agendas.length} 条
+								</summary>
+								<div className="rows">
+									{livingWorld.data.agendas.map((agenda) => (
+										<div key={agenda.entityId}>
+											<span>
+												{agenda.entityName} · {agenda.goal}（推演{" "}
+												{agenda.clockTicks} 次）
+											</span>
+										</div>
+									))}
+								</div>
+							</details>
+						) : null}
+					</div>
+				)}
 			</div>
 		</section>
 	);

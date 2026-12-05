@@ -70,6 +70,10 @@ import {
 	importKindSuggestionsNeedRun,
 } from "../memory/import-kind-suggest.js";
 import {
+	OFFSCREEN_TICK_JOB_KIND,
+	createOffscreenTickHandler,
+} from "../memory/living-world.js";
+import {
 	LORE_PREFILTER_JOB_KIND,
 	createLorePrefilterHandler,
 } from "../memory/lore-prefilter.js";
@@ -142,6 +146,7 @@ export const CHAPTER_PLAN_JOB_PLUGIN = "background.chapter-plan";
 export const BLUEPRINT_SUGGESTION_JOB_PLUGIN =
 	"background.blueprint-suggestion";
 export const CANDIDATE_ACTIONS_JOB_PLUGIN = "background.candidate-actions";
+export const OFFSCREEN_TICK_JOB_PLUGIN = "background.offscreen-tick";
 export const EMBEDDINGS_JOB_PLUGIN = "background.embeddings";
 export const NOTEBOOK_INIT_JOB_PLUGIN = "background.notebook-init";
 
@@ -178,6 +183,11 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 	backgroundJobPlugin(NPC_AGENDA_JOB_PLUGIN, NPC_AGENDA_JOB_KIND, {
 		handler: createNpcAgendaHandler(),
 		tier: "deferred",
+	}),
+	backgroundJobPlugin(OFFSCREEN_TICK_JOB_PLUGIN, OFFSCREEN_TICK_JOB_KIND, {
+		handler: createOffscreenTickHandler(),
+		enqueue: "settled",
+		tier: "gap",
 	}),
 	backgroundJobPlugin(LORE_PREFILTER_JOB_PLUGIN, LORE_PREFILTER_JOB_KIND, {
 		handler: createLorePrefilterHandler(),

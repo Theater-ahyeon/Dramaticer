@@ -3,6 +3,7 @@ import type {
 	ContextTemplate,
 	StorySettings as CoreStorySettings,
 	StorySettingsUpdate as CoreStorySettingsUpdate,
+	SessionZeroCalibration,
 	TurnMode,
 } from "@dramaticer/core";
 
@@ -28,9 +29,16 @@ export type {
 	FeatureSwitchChoice as StoryFeatureSwitchChoice,
 	FeatureSwitchGroup,
 	FeatureTier,
+	SessionZeroCalibration,
+	SessionZeroUpdateInput,
 	StoryFeatureGroupView,
 	StoryFeatureSwitchView,
 	StoryFeatureView,
+	WritingDialChoiceMeta,
+	WritingDialId,
+	WritingDialMeta,
+	WritingDials,
+	WritingView,
 } from "@dramaticer/core";
 
 /**
@@ -44,4 +52,11 @@ export interface StoryTemplateView {
 	readonly template: ContextTemplate;
 	/** 当前 `structuredOutput` 对应的 `block_format` 段，界面用它增删该段。 */
 	readonly blockFormatSegment: ContextStaticSegment;
+}
+
+/** `GET/PATCH /api/stories/:id/craft/session-zero` 的响应。 */
+export interface SessionZeroView {
+	readonly storyId: string;
+	readonly sessionZero: SessionZeroCalibration | null;
+	readonly exemplars: readonly string[];
 }

@@ -39,6 +39,7 @@ import type { RerankClient } from "../llm/rerank.js";
 import { COMPRESSION_JOB_KIND } from "../memory/compression.js";
 import { EMBEDDINGS_JOB_KIND } from "../memory/embed.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
+import { OFFSCREEN_TICK_JOB_KIND } from "../memory/living-world.js";
 import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { NOTEBOOK_INIT_JOB_KIND } from "../memory/notebook.js";
 import { NPC_AGENDA_JOB_KIND } from "../memory/npc-agenda.js";
@@ -183,6 +184,7 @@ const MEMORY_SCENE_JOBS: ReadonlySet<string> = new Set([
 
 const LIVING_WORLD_JOBS: ReadonlySet<string> = new Set([
 	NPC_AGENDA_JOB_KIND,
+	OFFSCREEN_TICK_JOB_KIND,
 	"opening",
 	"opening_candidates",
 	"director_plan",
@@ -261,9 +263,7 @@ function isBackgroundJobActive(
 		return enabled.has("native.living-world");
 	}
 	if (jobKind === PLAN_PREPARE_JOB_KIND || jobKind === PLAN_REVIEW_JOB_KIND) {
-		return (
-			enabled.has("native.plan-mode") || enabled.has("native.narrative-craft")
-		);
+		return enabled.has("native.plan-mode");
 	}
 	if (VISUAL_STAGE_JOBS.has(jobKind)) {
 		return enabled.has("native.visual-stage");

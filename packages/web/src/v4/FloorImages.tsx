@@ -210,7 +210,11 @@ export function FloorImage({
 
 	if (image.status === "pending" || image.status === "running") {
 		return (
-			<output className="floor-ill pending" data-image-id={image.id}>
+			<output
+				className="floor-ill pending"
+				data-image-id={image.id}
+				data-non-prose="true"
+			>
 				正在绘制：{label}…
 			</output>
 		);
@@ -218,7 +222,11 @@ export function FloorImage({
 
 	if (image.status === "failed") {
 		return (
-			<figure className="floor-ill failed" data-image-id={image.id}>
+			<figure
+				className="floor-ill failed"
+				data-image-id={image.id}
+				data-non-prose="true"
+			>
 				<div className="floor-ill-head">
 					<figcaption>{label}</figcaption>
 				</div>
@@ -242,7 +250,11 @@ export function FloorImage({
 
 	return (
 		<>
-			<figure className="floor-ill" data-image-id={image.id}>
+			<figure
+				className="floor-ill"
+				data-image-id={image.id}
+				data-non-prose="true"
+			>
 				<div className="floor-ill-head">
 					<figcaption>{label}</figcaption>
 					<button

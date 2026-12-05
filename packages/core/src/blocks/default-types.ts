@@ -79,6 +79,12 @@ export const DEFAULT_BLOCK_TYPES: readonly BlockTypeDefinition[] = [
 		context: { kind: "drop" },
 		semantics: { kind: "none" },
 	},
+	{
+		name: "background",
+		display: { kind: "native", component: "background" },
+		context: { kind: "drop" },
+		semantics: { kind: "none" },
+	},
 ];
 
 const DEFAULT_REGISTRY: BlockTypeRegistry =

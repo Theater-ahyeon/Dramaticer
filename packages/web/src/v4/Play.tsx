@@ -1,10 +1,12 @@
-import { Suspense, lazy } from "react";
-import { useParams } from "react-router-dom";
+import { Suspense, lazy, useEffect, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { api } from "../api";
 import { BackgroundNotice } from "./BackgroundNotice";
 import { Dock } from "./Dock";
 import { PlayComposer } from "./PlayComposer";
 import { PlayFloorList } from "./PlayFloorList";
 import { PlayHeader } from "./PlayHeader";
+import { SessionZeroModal } from "./SessionZeroModal";
 import { TLink } from "./ui";
 import { usePlaySession } from "./usePlaySession";
 
@@ -18,7 +20,31 @@ const ContextFullModal = lazy(() =>
 /** 故事页：书页式正文、页边批注、玻璃输入台，右侧是停靠栏。 */
 export function Play() {
 	const { storyId = "" } = useParams();
+	const location = useLocation();
+	const navigate = useNavigate();
 	const session = usePlaySession(storyId);
+	const navState = location.state as {
+		readonly sessionZeroPrompt?: boolean;
+	} | null;
+	const [szBanner, setSzBanner] = useState(
+		navState?.sessionZeroPrompt === true,
+	);
+	const [szModalOpen, setSzModalOpen] = useState(false);
+
+	const dismissSzBanner = () => {
+		setSzBanner(false);
+		if (navState?.sessionZeroPrompt === true) {
+			void navigate(".", { replace: true, state: null });
+		}
+	};
+
+	useEffect(() => {
+		const nextState = location.state as {
+			readonly sessionZeroPrompt?: boolean;
+		} | null;
+		setSzBanner(nextState?.sessionZeroPrompt === true);
+		setSzModalOpen(false);
+	}, [location.state]);
 
 	if (session.path.error !== null) {
 		return (
@@ -57,6 +83,47 @@ export function Play() {
 						onOpenDock={() => session.setDockOpen(true)}
 						onReloadStory={session.story.reload}
 					/>
+					{szBanner ? (
+						<aside
+							className="sz-banner"
+							aria-label="开局校准引导"
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "space-between",
+								gap: 8,
+								padding: "8px 14px",
+								margin: "6px 0",
+								borderRadius: 8,
+								background: "var(--surface-2, rgba(255,255,255,0.04))",
+							}}
+						>
+							<span className="muted">
+								可先花 30 秒校准开局切入点与关系张力，也可直接开演。
+							</span>
+							<div style={{ display: "flex", gap: 6 }}>
+								<button
+									type="button"
+									className="btn gold sm"
+									onClick={() => setSzModalOpen(true)}
+								>
+									30 秒开局校准
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => {
+										dismissSzBanner();
+										void api
+											.updateSessionZero(storyId, { skipped: true })
+											.catch(() => {});
+									}}
+								>
+									跳过
+								</button>
+							</div>
+						</aside>
+					) : null}
 					<PlayFloorList storyId={storyId} session={session} />
 					<PlayComposer storyId={storyId} session={session} />
 				</div>
@@ -116,6 +183,18 @@ export function Play() {
 					/>
 				</Suspense>
 			) : null}
+			<SessionZeroModal
+				storyId={storyId}
+				open={szModalOpen}
+				onClose={() => setSzModalOpen(false)}
+				onSaved={() => {
+					dismissSzBanner();
+					session.refresh();
+				}}
+				onSkipped={() => {
+					dismissSzBanner();
+				}}
+			/>
 		</section>
 	);
 }

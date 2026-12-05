@@ -167,6 +167,8 @@ export class ApiClient {
 	readonly getBackgroundHealth: MemoryApi["getBackgroundHealth"];
 	readonly replayBackground: MemoryApi["replayBackground"];
 	readonly listBackgroundReplayRuns: MemoryApi["listBackgroundReplayRuns"];
+	readonly getLivingWorld: MemoryApi["getLivingWorld"];
+	readonly updateWorldBeat: MemoryApi["updateWorldBeat"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -211,6 +213,9 @@ export class ApiClient {
 	readonly saveChannelKey: SettingsApi["saveChannelKey"];
 	readonly listChannelModels: SettingsApi["listChannelModels"];
 	readonly probeChannel: SettingsApi["probeChannel"];
+	readonly updateWritingExemplars: SettingsApi["updateWritingExemplars"];
+	readonly getSessionZero: SettingsApi["getSessionZero"];
+	readonly updateSessionZero: SettingsApi["updateSessionZero"];
 
 	constructor(options: ApiClientOptions = {}) {
 		this.http = new HttpTransport(options);
@@ -295,6 +300,8 @@ export class ApiClient {
 		this.getBackgroundHealth = memory.getBackgroundHealth;
 		this.replayBackground = memory.replayBackground;
 		this.listBackgroundReplayRuns = memory.listBackgroundReplayRuns;
+		this.getLivingWorld = memory.getLivingWorld;
+		this.updateWorldBeat = memory.updateWorldBeat;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;
@@ -341,6 +348,9 @@ export class ApiClient {
 		this.saveChannelKey = settings.saveChannelKey;
 		this.listChannelModels = settings.listChannelModels;
 		this.probeChannel = settings.probeChannel;
+		this.updateWritingExemplars = settings.updateWritingExemplars;
+		this.getSessionZero = settings.getSessionZero;
+		this.updateSessionZero = settings.updateSessionZero;
 	}
 
 	async health(): Promise<HealthView> {

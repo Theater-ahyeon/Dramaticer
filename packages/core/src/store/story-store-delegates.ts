@@ -68,6 +68,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"countConfirmedAssistantNodesOnPath",
 		"saveNodeMetadata",
 		"getNodeMetadata",
+		"listNodeMetadataForNodes",
 	],
 	nodes: ["recordPreference", "listPreferenceEvents"],
 	ledgerDiffsPort: [
@@ -236,6 +237,10 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"upsertNpcAgendas",
 		"listNpcAgendas",
 		"advanceNpcAgendas",
+		"recordAgendaClockTick",
+		"insertPendingWorldBeats",
+		"listPendingWorldBeats",
+		"updatePendingWorldBeatStatus",
 	],
 	lore: [
 		"replaceStoryRules",

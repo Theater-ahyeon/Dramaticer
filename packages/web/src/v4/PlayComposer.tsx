@@ -15,7 +15,7 @@ import {
 } from "./play-session-types";
 import { PUSH_TURN_TEXT, pushDirectionText } from "./push";
 import { useShellActions } from "./shell-actions";
-import { PLAY_TURN_MODE_OPTIONS, PLAY_TURN_MODE_SCOPE_HINT } from "./turn-mode";
+import { PLAY_TURN_MODE_SCOPE_HINT, getPlayTurnModeOptions } from "./turn-mode";
 import { Seg, Tog } from "./ui";
 import type { PlaySession } from "./usePlaySession";
 
@@ -71,6 +71,8 @@ export function PlayComposer({
 	const [pushMenu, setPushMenu] = useState(false);
 	const [jumpTo, setJumpTo] = useState("");
 	const [fromHere, setFromHere] = useState("");
+	const [sendKind, setSendKind] = useState<"ic" | "ooc" | "note">("ic");
+	const [oocNote, setOocNote] = useState("");
 
 	const {
 		actions,
@@ -87,6 +89,7 @@ export function PlayComposer({
 		loadDirections,
 		canon,
 		mode,
+		planModeEnabled,
 		notesOn,
 		setNotesOn,
 		switchView,
@@ -95,12 +98,37 @@ export function PlayComposer({
 		cmpRef,
 	} = session;
 
+	const sendWithKind = () => {
+		if (busy) {
+			session.submit();
+			return;
+		}
+		if (sendKind === "ooc") {
+			session.submit({
+				turnKind: "director_cue",
+				oocDirective: text.trim(),
+			});
+			return;
+		}
+		if (sendKind === "note") {
+			const note = oocNote.trim();
+			setOocNote("");
+			session.submit(
+				note === "" ? undefined : { turnKind: "normal", oocDirective: note },
+			);
+			return;
+		}
+		session.submit();
+	};
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
 		setPushMenu(false);
 		setMoreOpen(false);
 		setJumpTo("");
 		setFromHere("");
+		setSendKind("ic");
+		setOocNote("");
 	}, [storyId]);
 
 	useEffect(() => {
@@ -177,6 +205,47 @@ export function PlayComposer({
 					))}
 				</div>
 			) : null}
+			<fieldset
+				className="send-kind"
+				aria-label="输入类型"
+				style={{
+					border: 0,
+					padding: 0,
+					margin: "0 0 6px",
+					display: "flex",
+					gap: 6,
+					flexWrap: "wrap",
+					alignItems: "center",
+				}}
+			>
+				{(
+					[
+						["ic", "正文 (IC)"],
+						["ooc", "导演提示 (OOC)"],
+						["note", "附带批注"],
+					] as const
+				).map(([value, label]) => (
+					<button
+						key={value}
+						type="button"
+						className={`btn sm${sendKind === value ? " gold" : " ghost"}`}
+						aria-pressed={sendKind === value}
+						onClick={() => setSendKind(value)}
+					>
+						{label}
+					</button>
+				))}
+				{sendKind === "note" ? (
+					<input
+						className="v4in"
+						style={{ flex: 1, minWidth: 180 }}
+						aria-label="附带导演批注"
+						placeholder="只作用于本轮导演，不记入剧情历史（可选）"
+						value={oocNote}
+						onChange={(event) => setOocNote(event.target.value)}
+					/>
+				) : null}
+			</fieldset>
 			<div className="say">
 				<button
 					type="button"
@@ -191,7 +260,11 @@ export function PlayComposer({
 					rows={1}
 					aria-label="输入行动或对话"
 					value={text}
-					placeholder="输入行动或对话"
+					placeholder={
+						sendKind === "ooc"
+							? "输入纯导演提示（OOC，不会写入剧情历史）"
+							: "输入行动或对话"
+					}
 					onChange={(event) => setText(event.target.value)}
 					onKeyDown={(event) => {
 						if (
@@ -201,7 +274,7 @@ export function PlayComposer({
 							!narrowScreen()
 						) {
 							event.preventDefault();
-							if (text.trim() !== "") session.submit();
+							if (text.trim() !== "") sendWithKind();
 						}
 					}}
 				/>
@@ -223,7 +296,7 @@ export function PlayComposer({
 						停下
 					</button>
 				) : text.trim() !== "" ? (
-					<button type="button" className="btn gold" onClick={session.submit}>
+					<button type="button" className="btn gold" onClick={sendWithKind}>
 						发送
 					</button>
 				) : (
@@ -341,7 +414,7 @@ export function PlayComposer({
 							label="写法"
 							value={mode}
 							onChange={(value) => void session.changeMode(value)}
-							options={PLAY_TURN_MODE_OPTIONS}
+							options={getPlayTurnModeOptions(planModeEnabled)}
 						/>
 						<span className="metahint">{PLAY_TURN_MODE_SCOPE_HINT}</span>
 						<Tog pressed={notesOn} onChange={setNotesOn}>
@@ -365,6 +438,24 @@ export function PlayComposer({
 									}
 								>
 									结束这一场
+								</button>
+								<button
+									type="button"
+									className="btn sm"
+									disabled={busy}
+									onClick={() => {
+										const time = jumpTo.trim();
+										if (time !== "") setJumpTo("");
+										void session.sceneControl(
+											{
+												kind: "scene-cut",
+												...(time === "" ? {} : { time }),
+											},
+											"已切场",
+										);
+									}}
+								>
+									切场
 								</button>
 								<form
 									className="jumpto"

@@ -10,6 +10,7 @@ import {
 	type ImagesConfig,
 	LlmAllChannelsFailedError,
 	LlmProviderError,
+	type NodeTurnKind,
 	type ParsedContent,
 	type RerollReason,
 	type StoryStore,
@@ -166,6 +167,10 @@ export interface TurnRequestInputs {
 	readonly featureOverrides?: FeatureSwitchOverrides | null;
 	/** 可选的头指针 CAS 护栏；冲突在开启 SSE 前返回 HTTP 409。 */
 	readonly cas?: HeadCasGuard;
+	/** 可选本轮 OOC 导演批注（绝不进入 nodes.raw）。 */
+	readonly oocDirective?: string | null;
+	/** 可选楼层交互类型（`normal` 或纯 OOC `director_cue`）。 */
+	readonly turnKind?: NodeTurnKind;
 }
 
 /**
@@ -200,12 +205,28 @@ export async function handleTurnStream(
 		options,
 		prepare: async () => {
 			const head = options.store.getHead(storyId);
+			const turnKind = inputs.turnKind ?? "normal";
+			const oocDirective =
+				typeof inputs.oocDirective === "string" &&
+				inputs.oocDirective.trim().length > 0
+					? inputs.oocDirective.trim()
+					: null;
+			const raw =
+				turnKind === "director_cue" ? (oocDirective ?? text.trim()) : text;
 			const userNode = options.store.appendNode({
 				storyId,
 				parentId: head?.id ?? null,
 				role: "user",
-				raw: text,
+				raw,
 				...(inputs.cas === undefined ? {} : { cas: inputs.cas }),
+				...(turnKind !== "normal" || oocDirective !== null
+					? {
+							metadata: {
+								turnKind,
+								...(oocDirective !== null ? { oocDirective } : {}),
+							},
+						}
+					: {}),
 			});
 			userNodeId = userNode.id;
 			if (inputs.cas !== undefined) {

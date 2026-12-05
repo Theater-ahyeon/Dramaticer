@@ -1,12 +1,158 @@
 import type { ImageWorkflowRecord } from "@dramaticer/core";
 import type { DisplayedContent, NodeImage } from "@dramaticer/protocol";
+import type { ReactNode } from "react";
 import { BlockContent } from "../components/chat/BlockContent";
 import { FloorImage } from "./FloorImages";
-import { blockViewKind, optionLinesOf, plainTextOf } from "./blocks";
+import {
+	blockViewKind,
+	contentRawLength,
+	optionLinesOf,
+	plainTextOf,
+} from "./blocks";
 import { isDialogueLine } from "./prose";
 
 interface ParagraphCursor {
 	count: number;
+	rawOffset: number;
+}
+
+function buildProseElements(
+	items: readonly DisplayedContent[],
+	position: ParagraphCursor,
+	ctx: {
+		readonly keyPrefix: string;
+		readonly nodeId: string | null;
+		readonly hideStatus: boolean;
+		readonly grouped: ReadonlyMap<number, NodeImage[]>;
+		readonly renderImage: (image: NodeImage) => ReactNode;
+	},
+): ReactNode[] {
+	const out: ReactNode[] = [];
+	for (let index = 0; index < items.length; index += 1) {
+		const item = items[index];
+		if (item === undefined) continue;
+		const key = `${ctx.keyPrefix}-${index}`;
+		if (item.kind === "text") {
+			const baseOffset = position.rawOffset;
+			position.rawOffset += item.text.length;
+			let lineIndex = 0;
+			const linePattern = /[^\n]+/g;
+			for (const match of item.text.matchAll(linePattern)) {
+				const segment = match[0];
+				const leadingWs = segment.length - segment.trimStart().length;
+				const trimmed = segment.trim();
+				if (trimmed.length === 0) continue;
+				const rawStart = baseOffset + (match.index ?? 0) + leadingWs;
+				const rawEnd = rawStart + trimmed.length;
+				position.count += 1;
+				out.push(
+					<p
+						key={`${key}-${lineIndex}`}
+						className={isDialogueLine(trimmed) ? "dlg" : undefined}
+						data-raw-start={rawStart}
+						data-raw-end={rawEnd}
+					>
+						{trimmed}
+					</p>,
+				);
+				lineIndex += 1;
+				for (const image of ctx.grouped.get(position.count) ?? []) {
+					out.push(ctx.renderImage(image));
+				}
+			}
+			continue;
+		}
+		const blockStart = position.rawOffset;
+		const blockTotalLen = contentRawLength(item);
+		const kind = blockViewKind(item);
+		// 行动选项放到输入台上，不在正文里重复。
+		if (kind === "options" || kind === "hidden") {
+			position.rawOffset += blockTotalLen;
+			continue;
+		}
+		if (kind === "status" && ctx.hideStatus) {
+			position.rawOffset += blockTotalLen;
+			continue;
+		}
+		if (kind === "status") {
+			position.rawOffset += blockTotalLen;
+			const pairs = plainTextOf(item.content)
+				.split(/\n+/)
+				.map((line) => line.trim())
+				.filter((line) => line.length > 0)
+				.map((line) => {
+					const at = line.search(/[:：]/);
+					return at < 0
+						? { k: "", v: line }
+						: { k: line.slice(0, at).trim(), v: line.slice(at + 1).trim() };
+				});
+			out.push(
+				<ul
+					className="statusline"
+					data-non-prose="true"
+					key={key}
+					aria-label="状态"
+				>
+					{pairs.map((pair, pairIndex) => (
+						// biome-ignore lint/suspicious/noArrayIndexKey: 状态行没有稳定的 id
+						<li key={pairIndex}>
+							{pair.k === "" ? null : <span>{pair.k}</span>}
+							{pair.v}
+						</li>
+					))}
+				</ul>,
+			);
+			continue;
+		}
+		if (kind === "thinking") {
+			position.rawOffset += blockTotalLen;
+			out.push(
+				<details data-non-prose="true" key={key}>
+					<summary>思考</summary>
+					{plainTextOf(item.content)}
+				</details>,
+			);
+			continue;
+		}
+		if (kind === "background") {
+			position.rawOffset += blockTotalLen;
+			out.push(
+				<details
+					className="block block-background"
+					data-non-prose="true"
+					key={key}
+				>
+					<summary>幕后世界动态</summary>
+					{plainTextOf(item.content)}
+				</details>,
+			);
+			continue;
+		}
+		if (kind === "narration" || kind === "raw") {
+			position.rawOffset += item.name.length + 2;
+			out.push(
+				...buildProseElements(item.content, position, {
+					...ctx,
+					keyPrefix: key,
+				}),
+			);
+			if (item.complete) {
+				position.rawOffset += item.name.length + 3;
+			}
+			continue;
+		}
+		position.rawOffset += blockTotalLen;
+		out.push(
+			<BlockContent
+				key={key}
+				items={[item]}
+				nodeId={ctx.nodeId}
+				onChooseOption={() => {}}
+				rawOffset={blockStart}
+			/>,
+		);
+	}
+	return out;
 }
 
 /**
@@ -33,7 +179,7 @@ export function Prose({
 	readonly cursor?: ParagraphCursor;
 }) {
 	const root = cursor === undefined;
-	const position = cursor ?? { count: 0 };
+	const position = cursor ?? { count: 0, rawOffset: 0 };
 	const grouped = new Map<number, NodeImage[]>();
 	for (const image of images) {
 		const at = image.insertAfterParagraph;
@@ -50,91 +196,18 @@ export function Prose({
 			onChanged={onImagesChanged ?? (() => {})}
 		/>
 	);
+	const body = buildProseElements(items, position, {
+		keyPrefix: "p",
+		nodeId,
+		hideStatus,
+		grouped,
+		renderImage,
+	});
 
 	return (
 		<>
 			{root ? (grouped.get(0) ?? []).map((image) => renderImage(image)) : null}
-			{items.map((item, index) => {
-				const key = `${index}`;
-				if (item.kind === "text") {
-					return item.text
-						.split(/\n+/)
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0)
-						.flatMap((line, lineIndex) => {
-							position.count += 1;
-							return [
-								<p
-									// biome-ignore lint/suspicious/noArrayIndexKey: 段落没有稳定的 id
-									key={`${key}-${lineIndex}`}
-									className={isDialogueLine(line) ? "dlg" : undefined}
-								>
-									{line}
-								</p>,
-								...(grouped.get(position.count) ?? []).map((image) =>
-									renderImage(image),
-								),
-							];
-						});
-				}
-				const kind = blockViewKind(item);
-				// 行动选项放到输入台上，不在正文里重复。
-				if (kind === "options" || kind === "hidden") return null;
-				if (kind === "status" && hideStatus) return null;
-				if (kind === "status") {
-					const pairs = plainTextOf(item.content)
-						.split(/\n+/)
-						.map((line) => line.trim())
-						.filter((line) => line.length > 0)
-						.map((line) => {
-							const at = line.search(/[:：]/);
-							return at < 0
-								? { k: "", v: line }
-								: { k: line.slice(0, at).trim(), v: line.slice(at + 1).trim() };
-						});
-					return (
-						<ul className="statusline" key={key} aria-label="状态">
-							{pairs.map((pair, pairIndex) => (
-								// biome-ignore lint/suspicious/noArrayIndexKey: 状态行没有稳定的 id
-								<li key={pairIndex}>
-									{pair.k === "" ? null : <span>{pair.k}</span>}
-									{pair.v}
-								</li>
-							))}
-						</ul>
-					);
-				}
-				if (kind === "thinking") {
-					return (
-						<details key={key}>
-							<summary>思考</summary>
-							{plainTextOf(item.content)}
-						</details>
-					);
-				}
-				if (kind === "narration" || kind === "raw") {
-					return (
-						<Prose
-							key={key}
-							items={item.content}
-							nodeId={nodeId}
-							hideStatus={hideStatus}
-							images={images}
-							workflows={workflows}
-							onImagesChanged={onImagesChanged}
-							cursor={position}
-						/>
-					);
-				}
-				return (
-					<BlockContent
-						key={key}
-						items={[item]}
-						nodeId={nodeId}
-						onChooseOption={() => {}}
-					/>
-				);
-			})}
+			{body}
 			{root
 				? images
 						.filter(

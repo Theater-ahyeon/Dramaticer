@@ -830,7 +830,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(store.getSchemaVersion()).toBe(91);
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			// 2 字中文精准召回
 			const hits = store.searchChunks("林雪", { storyId: "story-v89" });
 			expect(hits).toHaveLength(1);

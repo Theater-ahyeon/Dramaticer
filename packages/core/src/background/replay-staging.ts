@@ -261,6 +261,15 @@ export function createReplayStagingStore(
 		},
 		directorPlan: {
 			saveDirectorBeatState: (input) => stageBeatState(mutations, input),
+			insertPendingWorldBeats: (inputs) =>
+				store.ports.directorPlan.insertPendingWorldBeats(inputs),
+			updatePendingWorldBeatStatus: (storyId, beatId, status, surfacedNodeId) =>
+				store.ports.directorPlan.updatePendingWorldBeatStatus(
+					storyId,
+					beatId,
+					status,
+					surfacedNodeId,
+				),
 		},
 		memory: {
 			getEventsForPath: (nodeId, options) =>

@@ -1,5 +1,11 @@
+import { DatabaseSync } from "node:sqlite";
 import { type Page, expect, test } from "@playwright/test";
-import { expectNoHorizontalOverflow, login, pathNodeCount } from "./helpers";
+import {
+	DB_PATH,
+	expectNoHorizontalOverflow,
+	login,
+	pathNodeCount,
+} from "./helpers";
 
 /** 手机上停靠栏是底部抽屉，先从故事页打开；桌面上它一直在。 */
 async function openDock(page: Page): Promise<void> {
@@ -201,6 +207,18 @@ test.describe("剧情走向一页", () => {
 		await expect(writing).toHaveValue("fast");
 		await expect(writing.locator("option")).toHaveText([
 			"快速（默认）",
+			"深度（实验）",
+		]);
+
+		// 手动开启实验插件 native.plan-mode 后，「规划（实验）」才会出现并允许切换。
+		const enablePlanPlugin = await page.request.put(
+			`/api/stories/${storyId}/plugins`,
+			{ data: { switches: { "native.plan-mode": true } } },
+		);
+		expect(enablePlanPlugin.ok()).toBe(true);
+		await page.reload();
+		await expect(writing.locator("option")).toHaveText([
+			"快速（默认）",
 			"规划（实验）",
 			"深度（实验）",
 		]);
@@ -355,5 +373,89 @@ test.describe("剧情走向一页", () => {
 				return view.wants.some((item) => item.id === "milestone:m-open");
 			})
 			.toBe(false);
+	});
+
+	test("活体世界：角色暗线时钟显示角色名，推到台前进入 queued 并在下一轮转成 surfaced", async ({
+		page,
+	}, testInfo) => {
+		const storyId = `e2e-direction-${testInfo.project.name}`;
+		const entityId = `${storyId}-npc-shen`;
+		const beatId = `${storyId}-beat-queue`;
+		const now = new Date().toISOString();
+		const db = new DatabaseSync(DB_PATH, { timeout: 5_000 });
+		let headNodeId = "";
+		try {
+			const storyRow = db
+				.prepare("SELECT head_node_id FROM stories WHERE id = ?")
+				.get(storyId) as { head_node_id: string | null } | undefined;
+			headNodeId = storyRow?.head_node_id ?? "";
+			if (headNodeId === "") throw new Error("missing head node");
+			db.prepare(
+				`INSERT OR REPLACE INTO entities (id, story_id, kind, name, normalized_name, description, source, created_at)
+				 VALUES (?, ?, 'character', '沈掌柜', '沈掌柜', '雾港茶寮掌柜', 'manual', ?)`,
+			).run(entityId, storyId, now);
+			db.prepare(
+				`INSERT OR REPLACE INTO npc_agendas (story_id, entity_id, goal, every_chapters, importance, progress, last_advanced_node_id, clock_ticks, created_at, updated_at)
+				 VALUES (?, ?, '暗中核对旧货单', 1, 0.8, '刚翻出账本', ?, 2, ?, ?)`,
+			).run(storyId, entityId, headNodeId, now, now);
+			db.prepare(
+				`INSERT OR REPLACE INTO pending_world_beats
+				 (id, story_id, source_node_id, entity_id, title, summary, suggested_hook, visibility, status, story_time, surfaced_node_id, created_at, updated_at)
+				 VALUES (?, ?, ?, ?, '茶寮账房异动', '沈掌柜连夜拆封了旧货箱。', '茶寮门口传来木箱落地的沉响', 'approach', 'pending', NULL, NULL, ?, ?)`,
+			).run(beatId, storyId, headNodeId, entityId, now, now);
+		} finally {
+			db.close();
+		}
+
+		await page.goto(`/stories/${storyId}/outline`);
+		const clockSummary = page.locator("details", { hasText: "角色暗线时钟" });
+		await expect(clockSummary).toBeVisible();
+		await clockSummary.locator("summary").click();
+		await expect(clockSummary).toContainText("沈掌柜");
+		await expect(clockSummary).not.toContainText(entityId);
+
+		const beatCard = page.locator(".dirsug", { hasText: "茶寮账房异动" });
+		await expect(beatCard).toBeVisible();
+		await beatCard.getByRole("button", { name: "推到台前" }).click();
+		await expect(beatCard).toContainText("已安排下一轮");
+		await expect(
+			beatCard.getByRole("button", { name: "已安排" }),
+		).toBeDisabled();
+
+		await expect
+			.poll(async () => {
+				const res = await page.request.get(
+					`/api/stories/${storyId}/living-world`,
+				);
+				const json = (await res.json()) as {
+					beats: readonly { id: string; status: string }[];
+				};
+				return json.beats.find((b) => b.id === beatId)?.status;
+			})
+			.toBe("queued");
+
+		// 回到故事页发一轮：queued 提案在回合内浮现并转为 surfaced
+		await page.goto(`/stories/${storyId}/play`);
+		const before = await pathNodeCount(page, storyId);
+		await page.locator(".say textarea").fill("我往茶寮方向走去。");
+		await page.getByRole("button", { name: "发送" }).click();
+		await expect
+			.poll(() => pathNodeCount(page, storyId), { timeout: 30_000 })
+			.toBeGreaterThanOrEqual(before + 2);
+		await expect(page.getByRole("button", { name: "停下" })).toHaveCount(0, {
+			timeout: 30_000,
+		});
+
+		await expect
+			.poll(async () => {
+				const res = await page.request.get(
+					`/api/stories/${storyId}/living-world`,
+				);
+				const json = (await res.json()) as {
+					beats: readonly { id: string; status: string }[];
+				};
+				return json.beats.find((b) => b.id === beatId)?.status;
+			})
+			.toBe("surfaced");
 	});
 });

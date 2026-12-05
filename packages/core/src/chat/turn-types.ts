@@ -2,7 +2,7 @@ import type { ParsedContent } from "../blocks/types.js";
 import type { ContextSlotProviders } from "../context/assembler.js";
 import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../direction/lines.js";
-import type { HeadCasGuard } from "../domain/cas.js";
+import type { HeadCasGuard, NodeTurnKind } from "../domain/cas.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
 import type { IllustrateTurnOptions } from "../images/tool.js";
 import type { LlmToolTransport } from "../llm/channels.js";
@@ -32,6 +32,10 @@ export interface ChatTurnOptions {
 	readonly client: LlmStreamingClient;
 	readonly storyId: string;
 	readonly userText: string;
+	/** 可选本轮导演批注（IC+OOC 附注或纯 OOC 导演推进）。 */
+	readonly oocDirective?: string | null;
+	/** 可选楼层交互类型（默认为 `normal`）。 */
+	readonly turnKind?: NodeTurnKind;
 	readonly template: ContextTemplate;
 	readonly providers?: ContextSlotProviders;
 	/** 故事级显式原样终态序列化器（启用时强制标 cache-degraded，替代已废除的 request.rewrite）。 */

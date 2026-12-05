@@ -56,7 +56,11 @@ import {
 	toBadRequest,
 } from "./routes-common.js";
 import { buildPath } from "./routes-stories.js";
-import { rememberWritingMode, withWritingMode } from "./routes-turns.js";
+import {
+	assertPlanModeAllowed,
+	rememberWritingMode,
+	withWritingMode,
+} from "./routes-turns.js";
 import type { ApiRouteOptions } from "./routes.js";
 
 export function handleOpenings(
@@ -349,6 +353,7 @@ export async function handleSettings(
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, STORY_SETTINGS_UPDATE_KEYS);
 	const requestedTurnMode = body.turnMode;
+	assertPlanModeAllowed(options.store, storyId, requestedTurnMode, "turnMode");
 	if (body.turnMode === "plan") body.turnMode = "fast";
 	if (Object.keys(body).length === 0) {
 		throw fieldError("body", "设置更新至少要包含一个字段");

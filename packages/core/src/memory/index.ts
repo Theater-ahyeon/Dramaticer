@@ -3,6 +3,7 @@ export * from "./epistemic.js";
 export * from "./event.js";
 export * from "./embed.js";
 export * from "./extract.js";
+export * from "./living-world.js";
 export * from "./import-audit.js";
 export * from "./import-audit-report.js";
 export * from "./import-kind-suggest.js";

@@ -239,7 +239,9 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 				...(canonCard === null ? {} : { card: await readCard(canonCard) }),
 			});
 			onClose();
-			navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
+			navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
+				state: { sessionZeroPrompt: true },
+			});
 		} catch (value) {
 			setError(errorText(value));
 			setBusy(false);
@@ -273,7 +275,9 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 					...(parsedCard === undefined ? {} : { card: parsedCard }),
 				});
 				onClose();
-				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
+					state: { sessionZeroPrompt: true },
+				});
 				return;
 			}
 			if (mode === "card" && card !== null) {
@@ -288,14 +292,18 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 					...(parsedWorlds === undefined ? {} : { worlds: parsedWorlds }),
 				});
 				onClose();
-				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
+					state: { sessionZeroPrompt: true },
+				});
 				return;
 			}
 			const story = await api.createStory({
 				title: name.length > 0 ? name : "空白故事",
 			});
 			onClose();
-			navigate(`/stories/${encodeURIComponent(story.id)}/play`);
+			navigate(`/stories/${encodeURIComponent(story.id)}/play`, {
+				state: { sessionZeroPrompt: true },
+			});
 		} catch (value) {
 			setError(errorText(value));
 			setBusy(false);

@@ -29,7 +29,7 @@ test.describe("新界面设置页", () => {
 		// 写作选项就在第一页，改一项后落定。
 		const dials = page.locator("#dials");
 		await expect(dials).toBeVisible();
-		const person = dials.locator(".dial").filter({ hasText: "人称" });
+		const person = dials.getByRole("group", { name: "人称", exact: true });
 		await person.getByRole("button", { name: "我" }).click();
 		await expect(person.getByRole("button", { name: "我" })).toHaveAttribute(
 			"aria-pressed",
@@ -38,10 +38,97 @@ test.describe("新界面设置页", () => {
 		await page.reload();
 		await expect(
 			page
-				.locator("#dials .dial")
-				.filter({ hasText: "人称" })
+				.locator("#dials")
+				.getByRole("group", { name: "人称", exact: true })
 				.getByRole("button", { name: "我" }),
 		).toHaveAttribute("aria-pressed", "true");
+
+		// Ticket 04 新增写作拨盘：主角人称、角色人称、输入处理（含与替我行动协同）、防媚 User、去油腻。
+		const reloadedDialsBefore = page.locator("#dials");
+		const protagonistPerson = reloadedDialsBefore.getByRole("group", {
+			name: "主角人称",
+			exact: true,
+		});
+		await protagonistPerson.getByRole("button", { name: "他" }).click();
+		await expect(
+			protagonistPerson.getByRole("button", { name: "他" }),
+		).toHaveAttribute("aria-pressed", "true");
+
+		const characterPerson = reloadedDialsBefore.getByRole("group", {
+			name: "角色人称",
+			exact: true,
+		});
+		await characterPerson
+			.getByRole("button", { name: "多视角第一人称" })
+			.click();
+		await expect(
+			characterPerson.getByRole("button", { name: "多视角第一人称" }),
+		).toHaveAttribute("aria-pressed", "true");
+
+		const inputHandling = reloadedDialsBefore.getByRole("group", {
+			name: "输入处理",
+			exact: true,
+		});
+		await inputHandling
+			.getByRole("button", { name: "顺势推进少量动作" })
+			.click();
+		await expect(
+			reloadedDialsBefore.getByRole("switch", {
+				name: "替我行动",
+				exact: true,
+			}),
+		).toHaveAttribute("aria-checked", "true");
+		await inputHandling.getByRole("button", { name: "严格防抢话" }).click();
+		await expect(
+			inputHandling.getByRole("button", { name: "严格防抢话" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			reloadedDialsBefore.getByRole("switch", {
+				name: "替我行动",
+				exact: true,
+			}),
+		).toHaveAttribute("aria-checked", "false");
+
+		const antiSycophancy = reloadedDialsBefore.getByRole("switch", {
+			name: "防媚 User",
+			exact: true,
+		});
+		await antiSycophancy.click();
+		await expect(antiSycophancy).toHaveAttribute("aria-checked", "true");
+
+		const antiGrease = reloadedDialsBefore.getByRole("switch", {
+			name: "去油腻",
+			exact: true,
+		});
+		await antiGrease.click();
+		await expect(antiGrease).toHaveAttribute("aria-checked", "true");
+
+		await page.reload();
+		const reloadedDials = page.locator("#dials");
+		await expect(
+			reloadedDials
+				.getByRole("group", { name: "主角人称", exact: true })
+				.getByRole("button", { name: "他" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			reloadedDials
+				.getByRole("group", { name: "角色人称", exact: true })
+				.getByRole("button", { name: "多视角第一人称" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			reloadedDials
+				.getByRole("group", { name: "输入处理", exact: true })
+				.getByRole("button", { name: "严格防抢话" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			reloadedDials.getByRole("switch", { name: "替我行动", exact: true }),
+		).toHaveAttribute("aria-checked", "false");
+		await expect(
+			reloadedDials.getByRole("switch", { name: "防媚 User", exact: true }),
+		).toHaveAttribute("aria-checked", "true");
+		await expect(
+			reloadedDials.getByRole("switch", { name: "去油腻", exact: true }),
+		).toHaveAttribute("aria-checked", "true");
 
 		// 外观：固定成暗色后刷新仍然生效，改回跟随系统就去掉固定。
 		const looks = page.getByRole("group", { name: "外观" });

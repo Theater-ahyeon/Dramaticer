@@ -209,3 +209,149 @@ function cloneBlock(block: MutableBlock): ParsedBlock {
 			.join(""),
 	};
 }
+
+interface TagToken {
+	readonly start: number;
+	readonly end: number;
+	readonly isClose: boolean;
+	readonly name: string;
+}
+
+function scanTagTokens(
+	raw: string,
+	options: BlockParserOptions = {},
+): readonly TagToken[] {
+	const registry =
+		options.registry ??
+		(options.types
+			? createBlockTypeRegistry(options.types)
+			: defaultBlockTypeRegistry());
+	const tags = registry.names
+		.flatMap((name) => [`<${name}>`, `</${name}>`])
+		.sort((left, right) => right.length - left.length);
+	const tokens: TagToken[] = [];
+	let index = 0;
+	while (index < raw.length) {
+		if (raw[index] !== "<") {
+			const next = raw.indexOf("<", index);
+			if (next === -1) break;
+			index = next;
+		}
+		const rest = raw.slice(index);
+		let matched: string | null = null;
+		for (const tag of tags) {
+			if (rest.startsWith(tag)) {
+				matched = tag;
+				break;
+			}
+		}
+		if (matched !== null) {
+			const isClose = matched.startsWith("</");
+			tokens.push({
+				start: index,
+				end: index + matched.length,
+				isClose,
+				name: isClose ? matched.slice(2, -1) : matched.slice(1, -1),
+			});
+			index += matched.length;
+		} else {
+			index += 1;
+		}
+	}
+	return tokens;
+}
+
+function hasIncompleteBlock(items: readonly ParsedContent[]): boolean {
+	for (const item of items) {
+		if (item.kind !== "block") continue;
+		if (!item.complete || hasIncompleteBlock(item.content)) return true;
+	}
+	return false;
+}
+
+/**
+ * 校验局部重写或截断续写的字符区间（I4 段落边界守卫）：
+ * - 禁止把块标签字面量切开；
+ * - 禁止跨越未闭合的块标签（或落在未闭合块内部截断）；
+ * - 局部重写禁止跨越空行段落边界只选半段。
+ */
+export function validateBlockSpanBoundary(
+	raw: string,
+	start: number,
+	end: number,
+	mode: "replace" | "truncate_continue",
+	options: BlockParserOptions = {},
+): void {
+	if (
+		!Number.isInteger(start) ||
+		!Number.isInteger(end) ||
+		start < 0 ||
+		end > raw.length ||
+		start >= end
+	) {
+		throw new Error("选中的字符范围超出楼层原文边界");
+	}
+	const tokens = scanTagTokens(raw, options);
+	for (const token of tokens) {
+		if (
+			(start > token.start && start < token.end) ||
+			(end > token.start && end < token.end)
+		) {
+			throw new Error("选中范围不能切开块标签");
+		}
+	}
+	if (mode === "truncate_continue") {
+		const prefixParsed = parseBlocks(raw.slice(0, end), options);
+		if (hasIncompleteBlock(prefixParsed)) {
+			throw new Error("截断位置不能落在未闭合的块标签内");
+		}
+		return;
+	}
+	const openStackBefore = (pos: number): string[] => {
+		const stack: string[] = [];
+		for (const token of tokens) {
+			if (token.end > pos) break;
+			if (!token.isClose) {
+				stack.push(token.name);
+			} else if (stack.at(-1) === token.name) {
+				stack.pop();
+			}
+		}
+		return stack;
+	};
+	const beforeStack = openStackBefore(start);
+	const afterStack = openStackBefore(end);
+	if (
+		beforeStack.length !== afterStack.length ||
+		beforeStack.some((name, idx) => afterStack[idx] !== name)
+	) {
+		throw new Error("选中范围不能跨越未闭合的块标签");
+	}
+	const sliceTokens = tokens.filter(
+		(token) => token.start >= start && token.end <= end,
+	);
+	const innerStack: string[] = [];
+	for (const token of sliceTokens) {
+		if (!token.isClose) {
+			innerStack.push(token.name);
+		} else if (innerStack.at(-1) === token.name) {
+			innerStack.pop();
+		} else {
+			throw new Error("选中范围不能包含不配对的闭合块标签");
+		}
+	}
+	if (innerStack.length > 0) {
+		throw new Error("选中范围不能跨越未闭合的块标签");
+	}
+	const selected = raw.slice(start, end);
+	if (/\r?\n\s*\r?\n/.test(selected)) {
+		const alignedStart = start === 0 || raw[start - 1] === "\n";
+		const alignedEnd =
+			end === raw.length || raw[end] === "\n" || raw[end] === "\r";
+		if (!alignedStart || !alignedEnd) {
+			throw new Error(
+				"局部重写不能跨段落只选半句，请对齐完整段落或在单段内框选",
+			);
+		}
+	}
+}

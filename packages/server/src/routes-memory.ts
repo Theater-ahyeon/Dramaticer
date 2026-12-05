@@ -32,7 +32,9 @@ import {
 	readPinnedLineIds,
 	readQueuedContextReinjects,
 	readSceneGoal,
+	readSessionZero,
 	readStoryFeatureState,
+	readStyleExemplars,
 	readWritingView,
 	recomputeMemoryWiki,
 	removeContextReinject,
@@ -43,10 +45,16 @@ import {
 	rollbackPlayerEdit,
 	stateTargetOf,
 	writeMemoryPref,
+	writeSessionZero,
+	writeStyleExemplars,
 	writeWritingEntries,
 	writeWritingOverrides,
 } from "@dramaticer/core";
-import type { ContextReinjectQueueView } from "@dramaticer/protocol";
+import type {
+	ContextReinjectQueueView,
+	SessionZeroUpdateInput,
+	SessionZeroView,
+} from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
@@ -517,6 +525,72 @@ export async function handleMemoryRoute(
 			);
 		}
 		sendJson(res, 200, readWritingView(store, storyId));
+		return true;
+	}
+
+	if (third === "writing" && fourth === "exemplars" && parts.length === 4) {
+		requireMethod(method, ["PUT"]);
+		requireStory(options.store, storyId);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, ["exemplars"]);
+		if (!Array.isArray(body.exemplars)) {
+			throw fieldError("exemplars", "exemplars 必须是字符串数组");
+		}
+		writeStyleExemplars(
+			store,
+			storyId,
+			body.exemplars.filter((item): item is string => typeof item === "string"),
+		);
+		sendJson(res, 200, readWritingView(store, storyId));
+		return true;
+	}
+
+	if (third === "craft" && fourth === "session-zero" && parts.length === 4) {
+		requireMethod(method, ["GET", "PATCH"]);
+		requireStory(options.store, storyId);
+		if (method === "GET") {
+			const view: SessionZeroView = {
+				storyId,
+				sessionZero: readSessionZero(store, storyId),
+				exemplars: readStyleExemplars(store, storyId),
+			};
+			sendJson(res, 200, view);
+			return true;
+		}
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, [
+			"entryPoint",
+			"initialTension",
+			"boundaries",
+			"skipped",
+			"exemplars",
+		]);
+		const patch: SessionZeroUpdateInput = {
+			...(typeof body.entryPoint === "string"
+				? { entryPoint: body.entryPoint }
+				: {}),
+			...(typeof body.initialTension === "string"
+				? { initialTension: body.initialTension }
+				: {}),
+			...(typeof body.boundaries === "string"
+				? { boundaries: body.boundaries }
+				: {}),
+			...(typeof body.skipped === "boolean" ? { skipped: body.skipped } : {}),
+			...(Array.isArray(body.exemplars)
+				? {
+						exemplars: body.exemplars.filter(
+							(item): item is string => typeof item === "string",
+						),
+					}
+				: {}),
+		};
+		const saved = writeSessionZero(store, storyId, patch);
+		const view: SessionZeroView = {
+			storyId,
+			sessionZero: saved.sessionZero,
+			exemplars: saved.exemplars,
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 

@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type DirectorPush,
 	type FeatureSwitchOverrides,
+	type NodeRewriteMode,
+	type NodeTurnKind,
 	type RerollReason,
 	type SceneControl,
 	type SceneControlKind,
@@ -18,13 +20,16 @@ import {
 	assertRerollReason,
 	assertSceneControlKind,
 	assertScenePace,
+	cutSceneFacts,
 	endSceneAt,
+	isCasConflictError,
 	isJsonObject,
 	isPlanWritingMode,
 	isTurnMode,
 	jumpSceneTime,
 	locateCorrectionSpan,
 	readSceneSegments,
+	readStoryPluginScopeState,
 	rewriteFloorSegment,
 	setScenePace,
 } from "@dramaticer/core";
@@ -62,6 +67,8 @@ export async function handleTurns(
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, [
 		"text",
+		"oocDirective",
+		"turnKind",
 		"mode",
 		"push",
 		"features",
@@ -69,14 +76,62 @@ export async function handleTurns(
 		"expectedRevision",
 	]);
 	const cas = readOptionalCasGuard(body);
-	const text = requireText(body.text, "text");
+	const turnKind = readOptionalTurnKind(body.turnKind);
+	const oocDirective = readOptionalOocDirective(body.oocDirective);
+	let text: string;
+	if (turnKind === "director_cue") {
+		const rawText = typeof body.text === "string" ? body.text.trim() : "";
+		if (oocDirective === null && rawText.length === 0) {
+			throw fieldError("oocDirective", "纯导演提示模式需要填写 OOC 指示");
+		}
+		text = rawText;
+	} else {
+		text = requireText(body.text, "text");
+	}
+	assertPlanModeAllowed(options.store, storyId, body.mode, "mode");
 	rememberWritingMode(options.store, storyId, body.mode);
 	await handleTurnStream(res, storyId, text, options, {
 		directorPush: readOptionalPush(body.push),
 		turnMode: readOptionalMode(body.mode),
 		featureOverrides: readOptionalFeatures(body.features),
 		...(cas === undefined ? {} : { cas }),
+		...(oocDirective === null ? {} : { oocDirective }),
+		...(turnKind === "normal" ? {} : { turnKind }),
 	});
+}
+
+function readOptionalTurnKind(value: unknown): NodeTurnKind {
+	if (value === undefined || value === null) return "normal";
+	if (value === "normal" || value === "director_cue") return value;
+	throw fieldError("turnKind", "turnKind 只接受 normal 或 director_cue");
+}
+
+function readOptionalOocDirective(value: unknown): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") {
+		throw fieldError("oocDirective", "oocDirective 必须是字符串");
+	}
+	const trimmed = value.trim();
+	return trimmed.length === 0 ? null : trimmed;
+}
+
+export function assertPlanModeAllowed(
+	store: StoryStore,
+	storyId: string,
+	mode: unknown,
+	path: string,
+): void {
+	if (mode !== "plan") return;
+	const active =
+		readStoryPluginScopeState(store, storyId).resolved.switches[
+			"native.plan-mode"
+		] === true;
+	if (!active) {
+		throw fieldError(
+			path,
+			"规划写法需要手动在插件控制台开启「规划写法（实验）」插件",
+		);
+	}
 }
 
 /** 本轮临时开关：不认识的开关或非法值按 400 拒绝，不悄悄忽略。 */
@@ -211,11 +266,49 @@ export async function handleNodeCorrect(
 		throw new HttpError(500, "internal", "服务端没有配置渠道");
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["quote", "instruction"]);
+	assertKnownKeys(body, [
+		"quote",
+		"instruction",
+		"mode",
+		"range",
+		"persistWill",
+		"expectedHeadId",
+		"expectedRevision",
+	]);
 	const quote = requireRawText(body.quote, "quote");
 	const instruction = requireText(body.instruction, "instruction");
+	const mode: NodeRewriteMode =
+		body.mode === undefined
+			? "replace"
+			: body.mode === "replace" || body.mode === "truncate_continue"
+				? body.mode
+				: (() => {
+						throw fieldError(
+							"mode",
+							"mode 只接受 replace 或 truncate_continue",
+						);
+					})();
+	let range: { readonly start: number; readonly end: number } | undefined;
+	if (body.range !== undefined) {
+		if (
+			!isJsonObject(body.range) ||
+			typeof body.range.start !== "number" ||
+			typeof body.range.end !== "number"
+		) {
+			throw fieldError("range", "range 必须包含数值 start 与 end");
+		}
+		range = { start: body.range.start, end: body.range.end };
+	}
+	let persistWill: boolean | undefined;
+	if (body.persistWill !== undefined) {
+		if (typeof body.persistWill !== "boolean") {
+			throw fieldError("persistWill", "persistWill 必须是布尔值");
+		}
+		persistWill = body.persistWill;
+	}
+	const cas = readOptionalCasGuard(body);
 	try {
-		locateCorrectionSpan(node.raw, quote);
+		locateCorrectionSpan(node.raw, quote, { range, mode });
 	} catch (error) {
 		throw fieldError(
 			"quote",
@@ -223,17 +316,29 @@ export async function handleNodeCorrect(
 		);
 	}
 	const runtime = await options.runtime.get(node.storyId);
-	const result = await rewriteFloorSegment({
-		store: options.store,
-		client: runtime.chatClient,
-		storyId: node.storyId,
-		nodeId: node.id,
-		quote,
-		instruction,
-		model: runtime.modelAlias,
-		maxTokens: runtime.maxTokens,
-		temperature: runtime.settings.temperature,
-	});
+	let result: Awaited<ReturnType<typeof rewriteFloorSegment>>;
+	try {
+		result = await rewriteFloorSegment({
+			store: options.store,
+			client: runtime.chatClient,
+			storyId: node.storyId,
+			nodeId: node.id,
+			quote,
+			instruction,
+			mode,
+			...(range === undefined ? {} : { range }),
+			...(persistWill === undefined ? {} : { persistWill }),
+			...(cas === undefined ? {} : { cas }),
+			model: runtime.modelAlias,
+			maxTokens: runtime.maxTokens,
+			temperature: runtime.settings.temperature,
+		});
+	} catch (error) {
+		if (isCasConflictError(error)) {
+			throw new HttpError(409, "conflict", error.message, error.details);
+		}
+		throw error;
+	}
 	const view: NodeCorrectResult = {
 		node: result.node,
 		path: buildPath(
@@ -242,6 +347,8 @@ export async function handleNodeCorrect(
 			options.store.getPathToNode(result.node.id),
 		),
 		beforeNodeId: result.beforeNodeId,
+		mode: result.mode,
+		rewriteRange: result.rewriteRange,
 		replacement: result.replacement,
 		willId: result.willId,
 	};
@@ -249,8 +356,8 @@ export async function handleNodeCorrect(
 }
 
 /**
- * 场面控制：结束这一场、跳到某个时间、调整节奏。三种操作都落在当前路径的
- * 助手楼层上；非法载荷在写入任何东西之前拒绝。
+ * 场面控制：结束这一场、跳到某个时间、调整节奏、一键切场（`scene-cut`）。
+ * 均落在当前路径的助手楼层上；非法载荷在写入任何东西之前拒绝。
  */
 export async function handleSceneControl(
 	req: IncomingMessage,
@@ -263,6 +370,44 @@ export async function handleSceneControl(
 		throw fieldError("nodeId", `楼层 ${nodeId} 不是助手楼层，不能做场面控制`);
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	if (body.kind === "scene-cut") {
+		assertKnownKeys(body, ["kind", "note", "time"]);
+		if (body.note !== undefined && typeof body.note !== "string") {
+			throw fieldError("note", "note 必须是字符串");
+		}
+		if (body.time !== undefined && typeof body.time !== "string") {
+			throw fieldError("time", "time 必须是字符串");
+		}
+		let control: SceneControl;
+		try {
+			control = cutSceneFacts({
+				store: options.store,
+				storyId: node.storyId,
+				nodeId: node.id,
+				note: typeof body.note === "string" ? body.note : null,
+				time: typeof body.time === "string" ? body.time : null,
+			}).endControl;
+		} catch (error) {
+			throw toBadRequest(error, "kind");
+		}
+		const enqueued = options.store.enqueueStoryBackgroundJobs({
+			storyId: node.storyId,
+			kinds: ["scene_archive"],
+		});
+		if (enqueued.length > 0) {
+			options.scheduler?.schedule(node.storyId);
+		}
+		const head = options.store.getHead(node.storyId);
+		const scenes = readSceneSegments(options.store, head?.id ?? control.nodeId);
+		const view: SceneControlResult = {
+			control,
+			scenes,
+			directorConfig: null,
+			sceneArchiveEnqueued: enqueued.length > 0,
+		};
+		sendJson(res, 201, view);
+		return;
+	}
 	const kind = readSceneControlKind(body.kind);
 	const control = await applySceneControl(options, node, kind, body);
 	const head = options.store.getHead(node.storyId);
@@ -391,8 +536,9 @@ export async function handleRetry(
 	options: ApiRouteOptions,
 	nodeId: string,
 ): Promise<void> {
-	requireNode(options.store, nodeId);
+	const node = requireNode(options.store, nodeId);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, ["mode"]);
+	assertPlanModeAllowed(options.store, node.storyId, body.mode, "mode");
 	await handleRetryStream(res, nodeId, options, readOptionalMode(body.mode));
 }

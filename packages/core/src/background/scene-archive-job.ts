@@ -411,7 +411,14 @@ export function createSceneArchiveHandler(
 				`场次归档的起始楼层 ${scene.startNodeId} 不在楼层 ${scene.endNodeId} 的路径上`,
 			);
 		}
-		const floors = path.slice(startIndex);
+		const rawFloors = path.slice(startIndex);
+		const metaById = store.listNodeMetadataForNodes(
+			rawFloors.map((node) => node.id),
+		);
+		const floors = rawFloors.filter(
+			(node) => metaById.get(node.id)?.turnKind !== "director_cue",
+		);
+		if (floors.length === 0) return;
 		const messages: LlmMessage[] = [
 			{ role: "system", content: buildSystemPrompt() },
 			{

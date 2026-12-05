@@ -58,7 +58,7 @@ export function SandboxBlock({
 	}, [nodeId, onChooseOption]);
 
 	return (
-		<div className="block block-sandbox">
+		<div className="block block-sandbox" data-non-prose="true">
 			<iframe
 				ref={frameRef}
 				title={`沙箱块：${blockName}`}

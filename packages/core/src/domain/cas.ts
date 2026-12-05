@@ -59,12 +59,30 @@ export function isCasConflictError(error: unknown): error is CasConflictError {
 	);
 }
 
-/** 楼层独立推理签名元数据（不改写 nodes.raw，不触发 nodes_immutable）。 */
+/** 楼层交互类型：普通角色扮演发言或纯 OOC 导演推进锚点。 */
+export const NODE_TURN_KINDS = ["normal", "director_cue"] as const;
+export type NodeTurnKind = (typeof NODE_TURN_KINDS)[number];
+
+/** 段落级局部重写的两种模式。 */
+export const NODE_REWRITE_MODES = ["replace", "truncate_continue"] as const;
+export type NodeRewriteMode = (typeof NODE_REWRITE_MODES)[number];
+
+export interface NodeRewriteRange {
+	readonly start: number;
+	readonly end: number;
+	readonly mode: NodeRewriteMode;
+}
+
+/** 楼层独立推理签名及创作元数据（不改写 nodes.raw，不触发 nodes_immutable）。 */
 export interface NodeReasoningMetadata {
 	readonly nodeId: string;
 	readonly storyId: string;
 	readonly reasoningSignature: string | null;
 	readonly native?: LlmAssistantNative | null;
+	readonly oocDirective?: string | null;
+	readonly turnKind?: NodeTurnKind;
+	readonly rewriteSourceNodeId?: string | null;
+	readonly rewriteRange?: NodeRewriteRange | null;
 	readonly createdAt: string;
 }
 
@@ -73,5 +91,9 @@ export interface SaveNodeMetadataInput {
 	readonly storyId: string;
 	readonly reasoningSignature?: string | null;
 	readonly native?: LlmAssistantNative | null;
+	readonly oocDirective?: string | null;
+	readonly turnKind?: NodeTurnKind;
+	readonly rewriteSourceNodeId?: string | null;
+	readonly rewriteRange?: NodeRewriteRange | null;
 	readonly createdAt?: string;
 }

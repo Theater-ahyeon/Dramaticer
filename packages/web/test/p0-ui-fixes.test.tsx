@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WantRow, wantActionKind } from "../src/v4/Direction";
 import {
-	PLAY_TURN_MODE_OPTIONS,
 	PLAY_TURN_MODE_SCOPE_HINT,
+	getPlayTurnModeOptions,
 	switchStoryTurnMode,
 } from "../src/v4/turn-mode";
 import {
@@ -39,20 +39,33 @@ function wantItemFixture(
 }
 
 describe("P0-1：故事页写法可达、故事作用域提示与失败回滚", () => {
-	it("默认 fast 状态下依然渲染全部 3 个写法按钮且附带故事级作用域提示", () => {
-		const html = renderToStaticMarkup(
+	it("默认 fast 且未启用 native.plan-mode 时仅渲染快速与深度（实验），手动启用后露出规划（实验）", () => {
+		const defaultHtml = renderToStaticMarkup(
 			<Seg<WritingMode>
 				small
 				label="写法"
 				value="fast"
 				onChange={() => {}}
-				options={PLAY_TURN_MODE_OPTIONS}
+				options={getPlayTurnModeOptions(false)}
 			/>,
 		);
-		expect(html).toContain(">快速<");
-		expect(html).toContain(">规划（实验）<");
-		expect(html).toContain(">深度（实验）<");
-		expect(html).toContain('aria-pressed="true"');
+		expect(defaultHtml).toContain(">快速<");
+		expect(defaultHtml).not.toContain(">规划（实验）<");
+		expect(defaultHtml).toContain(">深度（实验）<");
+		expect(defaultHtml).toContain('aria-pressed="true"');
+
+		const planHtml = renderToStaticMarkup(
+			<Seg<WritingMode>
+				small
+				label="写法"
+				value="fast"
+				onChange={() => {}}
+				options={getPlayTurnModeOptions(true)}
+			/>,
+		);
+		expect(planHtml).toContain(">快速<");
+		expect(planHtml).toContain(">规划（实验）<");
+		expect(planHtml).toContain(">深度（实验）<");
 		expect(PLAY_TURN_MODE_SCOPE_HINT).toContain("本故事");
 		expect(PLAY_TURN_MODE_SCOPE_HINT).toContain("手动切换");
 		expect(PLAY_TURN_MODE_SCOPE_HINT).not.toMatch(/token|turnMode/i);

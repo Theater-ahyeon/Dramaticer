@@ -20,6 +20,11 @@ interface NpcAgendaRow {
 	readonly importance: number;
 	readonly progress: string;
 	readonly last_advanced_node_id: string | null;
+	readonly due_at_story_time: string | null;
+	readonly trigger_location: string | null;
+	readonly trigger_event_tag: string | null;
+	readonly clock_ticks: number;
+	readonly last_tick_node_id: string | null;
 	readonly created_at: string;
 	readonly updated_at: string;
 }
@@ -30,6 +35,9 @@ interface NormalisedNpcAgenda {
 	readonly goal: string;
 	readonly everyChapters: number;
 	readonly importance: number;
+	readonly dueAtStoryTime: string | null;
+	readonly triggerLocation: string | null;
+	readonly triggerEventTag: string | null;
 	readonly createdAt: string;
 }
 
@@ -42,9 +50,26 @@ function rowToNpcAgenda(row: NpcAgendaRow): NpcAgenda {
 		importance: row.importance,
 		progress: row.progress,
 		lastAdvancedNodeId: row.last_advanced_node_id,
+		dueAtStoryTime: row.due_at_story_time,
+		triggerLocation: row.trigger_location,
+		triggerEventTag: row.trigger_event_tag,
+		clockTicks: row.clock_ticks,
+		lastTickNodeId: row.last_tick_node_id,
 		createdAt: row.created_at,
 		updatedAt: row.updated_at,
 	};
+}
+
+function normaliseOptionalTrigger(
+	value: unknown,
+	label: string,
+): string | null {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "string") {
+		throw new Error(`${label} 必须是字符串或 null`);
+	}
+	const trimmed = value.trim();
+	return trimmed.length === 0 ? null : trimmed;
 }
 
 function normaliseNpcAgenda(
@@ -97,12 +122,27 @@ function normaliseNpcAgenda(
 	}
 	const createdAt = input.createdAt ?? new Date().toISOString();
 	assertNonEmptyString(createdAt, `${label} 的 createdAt`);
+	const dueAtStoryTime = normaliseOptionalTrigger(
+		input.dueAtStoryTime,
+		`${label} 的 dueAtStoryTime`,
+	);
+	const triggerLocation = normaliseOptionalTrigger(
+		input.triggerLocation,
+		`${label} 的 triggerLocation`,
+	);
+	const triggerEventTag = normaliseOptionalTrigger(
+		input.triggerEventTag,
+		`${label} 的 triggerEventTag`,
+	);
 	return {
 		storyId: input.storyId,
 		entityId: entity.id,
 		goal,
 		everyChapters,
 		importance,
+		dueAtStoryTime,
+		triggerLocation,
+		triggerEventTag,
 		createdAt,
 	};
 }
@@ -133,12 +173,15 @@ export function upsertNpcAgendas(
 	);
 	const upsert = db.prepare(
 		`INSERT INTO npc_agendas
-			(story_id, entity_id, goal, every_chapters, importance, progress, last_advanced_node_id, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, '', NULL, ?, ?)
+			(story_id, entity_id, goal, every_chapters, importance, progress, last_advanced_node_id, due_at_story_time, trigger_location, trigger_event_tag, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, '', NULL, ?, ?, ?, ?, ?)
 		ON CONFLICT (story_id, entity_id) DO UPDATE SET
 			goal = excluded.goal,
 			every_chapters = excluded.every_chapters,
 			importance = excluded.importance,
+			due_at_story_time = excluded.due_at_story_time,
+			trigger_location = excluded.trigger_location,
+			trigger_event_tag = excluded.trigger_event_tag,
 			updated_at = excluded.updated_at`,
 	);
 	const result: { inserted: number; updated: number } = {
@@ -156,6 +199,9 @@ export function upsertNpcAgendas(
 				agenda.goal,
 				agenda.everyChapters,
 				agenda.importance,
+				agenda.dueAtStoryTime,
+				agenda.triggerLocation,
+				agenda.triggerEventTag,
 				agenda.createdAt,
 				now,
 			);
@@ -297,4 +343,62 @@ export function advanceNpcAgendas(
 		);
 	})();
 	return created;
+}
+
+/**
+ * 第一层 0-LLM 时钟拍数累加：同一 `nodeId` 对同一条议程最多计 1 拍（幂等）。
+ * 若 `entityIds` 为空，则只推进尚未在此 `nodeId` 记过拍的该故事全部议程。
+ */
+export function recordAgendaClockTick(
+	db: Database.Database,
+	deps: StoreRepoDeps,
+	storyExists: (storyId: string) => boolean,
+	storyId: string,
+	nodeId: string,
+	entityIds?: readonly string[],
+): number {
+	assertNonEmptyString(storyId, "故事 id");
+	if (!storyExists(storyId)) {
+		throw new Error(`故事不存在：${storyId}`);
+	}
+	assertNonEmptyString(nodeId, "楼层节点 id");
+	const node = deps.nodes.getNode(nodeId);
+	if (!node) {
+		throw new Error(`楼层节点不存在：${nodeId}`);
+	}
+	if (node.storyId !== storyId) {
+		throw new Error(`楼层节点属于另一个故事：${nodeId}`);
+	}
+	const now = new Date().toISOString();
+	if (entityIds !== undefined && entityIds.length === 0) return 0;
+	if (entityIds === undefined) {
+		const info = db
+			.prepare(
+				`UPDATE npc_agendas
+				SET clock_ticks = clock_ticks + 1,
+					last_tick_node_id = ?,
+					updated_at = ?
+				WHERE story_id = ?
+					AND (last_tick_node_id IS NULL OR last_tick_node_id <> ?)`,
+			)
+			.run(nodeId, now, storyId, nodeId);
+		return info.changes;
+	}
+	const uniqueIds = [...new Set(entityIds)];
+	const stmt = db.prepare(
+		`UPDATE npc_agendas
+		SET clock_ticks = clock_ticks + 1,
+			last_tick_node_id = ?,
+			updated_at = ?
+		WHERE story_id = ? AND entity_id = ?
+			AND (last_tick_node_id IS NULL OR last_tick_node_id <> ?)`,
+	);
+	let changed = 0;
+	db.transaction(() => {
+		for (const entityId of uniqueIds) {
+			const info = stmt.run(nodeId, now, storyId, entityId, nodeId);
+			changed += info.changes;
+		}
+	})();
+	return changed;
 }

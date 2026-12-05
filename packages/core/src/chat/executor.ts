@@ -479,6 +479,10 @@ export async function runModelTurns(
 				});
 			}
 			if (options.draft?.committed === true) {
+				if ((options.guidance?.pendingCount ?? 0) > 0) {
+					options.draft.reopenForGuidance();
+					continue;
+				}
 				stopReason = "completed";
 				finalText = options.draft.text;
 				blocks = parseBlocks(finalText);
@@ -498,6 +502,12 @@ export async function runModelTurns(
 				break;
 			}
 			if (!followUp) {
+				if (
+					body.trim().length === 0 &&
+					(options.guidance?.pendingCount ?? 0) > 0
+				) {
+					continue;
+				}
 				finalText = body;
 				blocks = transport === "text" ? parseBlocks(body) : parser.finish();
 				break;

@@ -24,7 +24,7 @@ import { openTempStore } from "./temp-store.js";
 
 describe("Cordis L0 插件元数据、互斥矩阵与 4 套预设档案", () => {
 	it("完整登记 12 个正交粗粒度插件与 4 套档案，卸载默认 retain 且 schema 升级至 v91", () => {
-		expect(LATEST_SCHEMA_VERSION).toBe(91);
+		expect(LATEST_SCHEMA_VERSION).toBe(93);
 		expect(CORDIS_PLUGIN_CATALOG).toHaveLength(12);
 		expect(CORDIS_PLUGIN_CATALOG.map((item) => item.id)).toEqual([
 			"native.world-codex",
@@ -358,10 +358,24 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 			false,
 		);
 		expect(scopeDefault.backgroundRegistry.has(PLAN_PREPARE_JOB_KIND)).toBe(
-			true,
+			false,
 		);
 		expect(scopeDefault.providers.lore_constant).toBeDefined();
 		await scopeDefault.dispose();
+
+		// 手动开启实验插件 native.plan-mode 后，plan_prepare 才会装配
+		updateStoryPluginScope(store, "s1", {
+			switches: { "native.plan-mode": true },
+		});
+		const scopeWithPlan = await assembler.assemble({
+			store,
+			storyId: "s1",
+			characterPrompt: "你是守港人。",
+		});
+		expect(scopeWithPlan.backgroundRegistry.has(PLAN_PREPARE_JOB_KIND)).toBe(
+			true,
+		);
+		await scopeWithPlan.dispose();
 
 		// 切到 minimalist-pure-write 后再装配，记忆与世界图谱任务停用，lore_entries / world_axioms 仍保留
 		updateStoryPluginScope(store, "s1", {

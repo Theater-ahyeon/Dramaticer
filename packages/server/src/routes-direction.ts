@@ -1,9 +1,19 @@
 // server 路由：剧情走向一页（两栏合并视图）与写入命令。
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { applyDirectionEdit, readDirectionView } from "@dramaticer/core";
-import type { DirectionEditResult, DirectionView } from "@dramaticer/protocol";
-import { sendJson } from "./http.js";
 import {
+	applyDirectionEdit,
+	evaluateStoryRhythmLock,
+	readDirectionView,
+} from "@dramaticer/core";
+import type {
+	DirectionEditResult,
+	DirectionView,
+	LivingWorldStateView,
+	UpdateWorldBeatRequest,
+} from "@dramaticer/protocol";
+import { HttpError, sendJson } from "./http.js";
+import {
+	assertKnownKeys,
 	fieldError,
 	readObjectBody,
 	requireMethod,
@@ -44,8 +54,29 @@ export async function handleDirectionEdit(
 	sendJson(res, 200, result);
 }
 
+function buildLivingWorldView(
+	options: ApiRouteOptions,
+	storyId: string,
+): LivingWorldStateView {
+	const head = options.store.getHead(storyId);
+	const entityNames = new Map(
+		options.store
+			.listEntities(storyId)
+			.map((entity) => [entity.id, entity.name] as const),
+	);
+	return {
+		storyId,
+		agendas: options.store.listNpcAgendas(storyId).map((agenda) => ({
+			...agenda,
+			entityName: entityNames.get(agenda.entityId) ?? "未知角色",
+		})),
+		beats: options.store.listPendingWorldBeats(storyId, { status: "all" }),
+		rhythm: evaluateStoryRhythmLock(options.store, storyId, head?.id ?? null),
+	};
+}
+
 /**
- * 剧情走向的故事级路由分发；返回 true 表示已经处理。
+ * 剧情走向与活体世界的故事级路由分发；返回 true 表示已经处理。
  * `parts` 是整条路径按 `/` 切开的结果。
  */
 export async function handleDirectionRoute(
@@ -56,7 +87,41 @@ export async function handleDirectionRoute(
 	storyId: string,
 	parts: readonly string[],
 ): Promise<boolean> {
-	const [, , third, fourth] = parts;
+	const [, , third, fourth, fifth] = parts;
+	if (third === "living-world") {
+		if (fourth === undefined && parts.length === 3) {
+			requireMethod(method, ["GET"]);
+			requireStory(options.store, storyId);
+			sendJson(res, 200, buildLivingWorldView(options, storyId));
+			return true;
+		}
+		if (fourth === "beats" && fifth !== undefined && parts.length === 5) {
+			requireMethod(method, ["POST"]);
+			requireStory(options.store, storyId);
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			assertKnownKeys(body, ["action"]);
+			if (body.action !== "dismiss" && body.action !== "surface") {
+				throw fieldError("action", "action 只支持 dismiss 或 surface");
+			}
+			const reqBody: UpdateWorldBeatRequest = { action: body.action };
+			try {
+				options.store.updatePendingWorldBeatStatus(
+					storyId,
+					fifth,
+					reqBody.action === "dismiss" ? "dismissed" : "queued",
+					reqBody.action === "surface" ? null : undefined,
+				);
+			} catch (error) {
+				if (error instanceof Error && error.message.includes("不存在")) {
+					throw new HttpError(404, "not_found", error.message);
+				}
+				throw toBadRequest(error, "action");
+			}
+			sendJson(res, 200, buildLivingWorldView(options, storyId));
+			return true;
+		}
+		throw fieldError("living-world", `没有这个接口：${parts.join("/")}`);
+	}
 	if (third !== "direction") return false;
 	if (fourth === undefined && parts.length === 3) {
 		requireMethod(method, ["GET"]);

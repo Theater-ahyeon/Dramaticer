@@ -37,6 +37,7 @@ export * from "./json-output.js";
 export * from "./ledger.js";
 export * from "./ledger-records.js";
 export * from "./ledger-schema.js";
+export * from "./living-world.js";
 export * from "./llm.js";
 export * from "./memory.js";
 export * from "./ports.js";

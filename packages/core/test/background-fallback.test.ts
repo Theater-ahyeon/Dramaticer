@@ -341,6 +341,60 @@ describe("后台是否暂停", () => {
 		expect(readBackgroundHealth(store, "s1").paused).toBe(false);
 	});
 
+	it("0-LLM 的 offscreen_tick 与其他条件跳过任务不清除连续失败计数", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "测试" });
+		let parentId: string | null = null;
+		for (let i = 1; i <= 3; i += 1) {
+			const u = store.appendNode({
+				storyId: "s1",
+				parentId,
+				role: "user",
+				raw: `第${i}轮。`,
+			});
+			const a = store.appendNode({
+				storyId: "s1",
+				parentId: u.id,
+				role: "assistant",
+				raw: `第${i}轮回复。`,
+			});
+			parentId = a.id;
+			const failedJobs = store.enqueueMissingBackgroundJobs({
+				storyId: "s1",
+				kinds: ["scene_log"],
+				conditions: { scene_log: "settled" },
+			});
+			const failedJob = failedJobs.find((item) => item.nodeId === a.id);
+			if (failedJob === undefined) throw new Error("任务未入队");
+			store.startBackgroundJob(failedJob.id);
+			store.failBackgroundJob(failedJob.id, {
+				error: channelError,
+				maxAttempts: 1,
+			});
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			for (const noopKind of [
+				"offscreen_tick",
+				"lore_prefilter",
+				"events",
+				"settle",
+			]) {
+				const noopJobs = store.enqueueMissingBackgroundJobs({
+					storyId: "s1",
+					kinds: [noopKind],
+					conditions: { [noopKind]: "settled" },
+				});
+				const noop = noopJobs.find((item) => item.nodeId === a.id);
+				if (noop === undefined) throw new Error(`空转任务 ${noopKind} 未入队`);
+				store.startBackgroundJob(noop.id);
+				store.finishBackgroundJob(noop.id);
+				await new Promise((resolve) => setTimeout(resolve, 5));
+			}
+		}
+		const health = readBackgroundHealth(store, "s1");
+		expect(health.paused).toBe(true);
+		expect(health.failures).toBe(3);
+	});
+
 	it("不是渠道失败的错误不算暂停", async () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "测试" });

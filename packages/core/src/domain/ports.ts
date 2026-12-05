@@ -41,6 +41,11 @@ import type {
 	NewLedgerChangeCardInput,
 	NewLedgerSettlement,
 } from "./ledger-records.js";
+import type {
+	NewPendingWorldBeatInput,
+	PendingWorldBeat,
+	PendingWorldBeatStatus,
+} from "./living-world.js";
 import type { LlmAssistantNative } from "./llm.js";
 import type {
 	ChapterCompression,
@@ -83,6 +88,8 @@ export interface AppendNodeInput {
 	readonly cas?: HeadCasGuard;
 	/** 可选的推理原生元数据；在同事务落入独立 node_metadata 表，不改写 nodes。 */
 	readonly reasoningNative?: LlmAssistantNative;
+	/** 可选的楼层交互/批注元数据；在同事务落入 node_metadata 表，不改写 nodes。 */
+	readonly metadata?: Omit<SaveNodeMetadataInput, "nodeId" | "storyId">;
 }
 
 /** 写入楼层后由外部（如检索层）注入的纯索引回调，避免 store 反向依赖 retrieval。 */
@@ -168,6 +175,9 @@ export interface NodesPort {
 	countConfirmedAssistantNodesOnPath(nodeId: string): number;
 	saveNodeMetadata(input: SaveNodeMetadataInput): NodeReasoningMetadata;
 	getNodeMetadata(nodeId: string): NodeReasoningMetadata | null;
+	listNodeMetadataForNodes(
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, NodeReasoningMetadata>;
 }
 
 export interface PlayerEditFilter {
@@ -288,6 +298,15 @@ export interface DirectorLinesUowPort {
 
 export interface DirectorPlanUowPort {
 	saveDirectorBeatState(input: NewDirectorBeatStateInput): DirectorBeatState;
+	insertPendingWorldBeats(
+		inputs: readonly NewPendingWorldBeatInput[],
+	): PendingWorldBeat[];
+	updatePendingWorldBeatStatus(
+		storyId: string,
+		beatId: string,
+		status: PendingWorldBeatStatus,
+		surfacedNodeId?: string | null,
+	): PendingWorldBeat;
 }
 
 export interface UpsertEventExtractionInput {

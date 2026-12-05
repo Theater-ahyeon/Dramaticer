@@ -254,6 +254,10 @@ export type StoryStoreMethods = Pick<
 		| "upsertNpcAgendas"
 		| "listNpcAgendas"
 		| "advanceNpcAgendas"
+		| "recordAgendaClockTick"
+		| "insertPendingWorldBeats"
+		| "listPendingWorldBeats"
+		| "updatePendingWorldBeatStatus"
 	> &
 	Pick<
 		LoreRepo,

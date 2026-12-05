@@ -43,6 +43,7 @@ const BLOCK_TYPE_PLUGIN_NAMES: Readonly<Record<string, string>> = {
 	备忘: "block.memo",
 	state_update: "block.state-update",
 	plot_note: "block.plot-note",
+	background: "block.background",
 };
 
 /** DESIGN §6 的原生协议块与 §11 的写入类文本标签；顺序即注册顺序。 */

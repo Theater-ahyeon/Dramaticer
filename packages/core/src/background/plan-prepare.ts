@@ -22,6 +22,7 @@ import {
 	readMemoryState,
 } from "../memory/view.js";
 import { readStoryFeatureState } from "../settings/features.js";
+import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import { WRITING_MODE_KEY } from "../settings/writing.js";
 import type { StoryStore } from "../store/story-store.js";
 
@@ -416,9 +417,16 @@ export async function runPlanPhases(
 	};
 }
 
-/** 这个故事现在是不是规划写法。 */
+/** 这个故事现在是不是规划写法（需故事级手动开启 `native.plan-mode` 实验插件，I6）。 */
 export function isPlanWritingMode(store: StoryStore, storyId: string): boolean {
-	return store.getStoryValue(storyId, WRITING_MODE_KEY) === "plan";
+	if (store.getStoryValue(storyId, WRITING_MODE_KEY) !== "plan") {
+		return false;
+	}
+	return (
+		readStoryPluginScopeState(store, storyId).resolved.switches[
+			"native.plan-mode"
+		] === true
+	);
 }
 
 /** 后台任务类型：回复落定后把推进的准备阶段先跑一遍。 */

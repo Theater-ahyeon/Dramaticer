@@ -3,6 +3,8 @@ import type {
 	BackgroundJobCounts,
 	BackgroundJobStatus,
 	CardDependencyReport,
+	NodeRewriteRange,
+	NodeTurnKind,
 	StorySettings,
 	TimelineNode,
 	TimelineRole,
@@ -160,6 +162,14 @@ export interface StoryPathNode extends TimelineNode {
 	readonly candidateCount?: number;
 	/** 当前节点在同父兄弟候选中的 1-based 序号（按创建时间升序）。 */
 	readonly candidateIndex?: number;
+	/** 交互类型：普通对话或纯 OOC 导演提示锚点。 */
+	readonly turnKind?: NodeTurnKind;
+	/** 附带 OOC 导演批注（绝不进入 nodes.raw）。 */
+	readonly oocDirective?: string | null;
+	/** 局部重写/截断续写的来源节点 id。 */
+	readonly rewriteSourceNodeId?: string | null;
+	/** 局部重写/截断续写的字符范围。 */
+	readonly rewriteRange?: NodeRewriteRange | null;
 }
 
 /** 同一父节点下的单个候选楼层摘要（按需分页加载；冷候选正文默认省略）。 */

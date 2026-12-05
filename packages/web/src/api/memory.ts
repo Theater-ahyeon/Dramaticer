@@ -11,6 +11,7 @@ import type {
 	DirectionView,
 	FulfillClueRequest,
 	FulfillClueResult,
+	LivingWorldStateView,
 	NodeActionsView,
 	NodeCompressionsView,
 	NodeDirectorView,
@@ -37,6 +38,7 @@ import type {
 	StoryProposalsView,
 	StoryReplayRunsView,
 	StorySerialView,
+	UpdateWorldBeatRequest,
 } from "@dramaticer/protocol";
 import { type HttpTransport, nodePath, queryText, storyPath } from "./http";
 
@@ -314,6 +316,25 @@ export function createMemoryApi(http: HttpTransport) {
 			return http.json<StoryReplayRunsView>(
 				"GET",
 				`${storyPath(storyId)}/background/replay-runs`,
+			);
+		},
+
+		getLivingWorld: async (storyId: string): Promise<LivingWorldStateView> => {
+			return http.json<LivingWorldStateView>(
+				"GET",
+				`${storyPath(storyId)}/living-world`,
+			);
+		},
+
+		updateWorldBeat: async (
+			storyId: string,
+			beatId: string,
+			request: UpdateWorldBeatRequest,
+		): Promise<LivingWorldStateView> => {
+			return http.json<LivingWorldStateView>(
+				"POST",
+				`${storyPath(storyId)}/living-world/beats/${encodeURIComponent(beatId)}`,
+				request,
 			);
 		},
 	};

@@ -21,14 +21,14 @@
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `migrations-v2.ts` 新增增量迁移扩展 `node_metadata`（`ooc_directive`、`turn_kind`、`rewrite_source_node_id`、`rewrite_range_json`）；纯 OOC `director_cue` 在 `historyBlocks` 自动剥离（I8），IC+OOC 附注仅进当轮 `hotSuffix`
-- [ ] 段落级局部重写 / 截断续写经 `parseBlocks` 校验并用 `NodesPort` CAS 创建同父兄弟节点，绝不 `UPDATE nodes`（G6），原稿可通过 swipe 切回
-- [ ] 一键切场（`scene_review` + 时钟 + 新 `SceneAnchorBlock`）、可选 30s Session Zero 校准、文风示范片段与升级版写作拨盘（双人称/三档输入/防媚去油腻/`steer` 修复）全链路贯通
-- [ ] `native.living-world` 三层活体世界落地（0-LLM 时钟 → `viewpoint` 掩码异步 `offscreen_tick` → 节奏锁 Pending World Beats + 可选 `<background>` 卡片，符合 I11 `<= 2N`）
-- [ ] `规划`（`plan`）写法下沉为默认关闭、纯手动切换的可选实验插件（`G8` 扫描程序写 `turnMode` = 0）
-- [ ] `pnpm check`、相关单测（IC/OOC 剥离、局部重写 CAS/I4、三层活体世界时钟与掩码、`G6`/`G8`）全绿
+- [x] `migrations-v2.ts` 新增增量迁移扩展 `node_metadata`（`ooc_directive`、`turn_kind`、`rewrite_source_node_id`、`rewrite_range_json`）；纯 OOC `director_cue` 在 `historyBlocks` 自动剥离（I8），IC+OOC 附注仅进当轮 `hotSuffix`
+- [x] 段落级局部重写 / 截断续写经 `parseBlocks` 校验并用 `NodesPort` CAS 创建同父兄弟节点，绝不 `UPDATE nodes`（G6），原稿可通过 swipe 切回
+- [x] 一键切场（`scene_review` + 时钟 + 新 `SceneAnchorBlock`）、可选 30s Session Zero 校准、文风示范片段与升级版写作拨盘（双人称/三档输入/防媚去油腻/`steer` 修复）全链路贯通
+- [x] `native.living-world` 三层活体世界落地（0-LLM 时钟 → `viewpoint` 掩码异步 `offscreen_tick` → 节奏锁 Pending World Beats + 可选 `<background>` 卡片，符合 I11 `<= 2N`）
+- [x] `规划`（`plan`）写法下沉为默认关闭、纯手动切换的可选实验插件（`G8` 扫描程序写 `turnMode` = 0）
+- [x] `pnpm check`、相关单测（IC/OOC 剥离、局部重写 CAS/I4、三层活体世界时钟与掩码、`G6`/`G8`）全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -37,3 +37,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §2.1、§2.5、§3(G6/G8/G9)、§4(`P1-b` `04`)
 
 ## Comments
+完成：2026-12-05 落地 `native.narrative-craft` 与 `native.living-world`（迁移 `v92`/`v93`、物理 IC/OOC 分离与 `director_cue` I8 剥离、I4 同父兄弟节点 CAS 局部重写/截断续写、一键切场、30s Session Zero + 文风示范 + 写作拨盘 SSOT 升级与 `steer` 修复、三层活体世界与节奏锁、纯手动 `native.plan-mode` 隔离及 `SelectionRewritePopover` DOM 加固）；Iteration 2 验证波通过 `pnpm check`（336/336 文件、2811/2811 用例）、`budget.mjs`（141.1/200 KB JS，17.7/40 KB CSS）、8 项 Playwright E2E（42/42）、12/12 对抗套件与 10/10 实证探针及法证审计（CLEAN）。

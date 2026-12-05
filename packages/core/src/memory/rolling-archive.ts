@@ -377,7 +377,13 @@ export async function prewarmRollingArchive(
 	);
 	const startIdx = indexById.get(startNodeId) ?? active.maxEndIdx + 1;
 	const sliceNodes = path.slice(startIdx, globalCutEndIdx + 1);
-	if (sliceNodes.length === 0) {
+	const metaMap = store.listNodeMetadataForNodes?.(
+		sliceNodes.map((node) => node.id),
+	);
+	const contentNodes = sliceNodes.filter(
+		(node) => metaMap?.get(node.id)?.turnKind !== "director_cue",
+	);
+	if (contentNodes.length === 0) {
 		return { status: "skipped", reason: "empty_slice" };
 	}
 
@@ -391,7 +397,7 @@ export async function prewarmRollingArchive(
 
 	const messages: LlmMessage[] = [
 		{ role: "system", content: ROLLING_CHAPTER_PROMPT },
-		{ role: "user", content: formatFloors(sliceNodes) },
+		{ role: "user", content: formatFloors(contentNodes) },
 	];
 	const result = await client.complete(
 		{
@@ -652,11 +658,20 @@ export async function recomputeRollingChapterArchive(
 		throw new Error(`滚动章摘要 ${archiveId} 不在当前有效分支路径上`);
 	}
 	const sliceNodes = path.slice(startIdx, endIdx + 1);
+	const metaMap = store.listNodeMetadataForNodes?.(
+		sliceNodes.map((node) => node.id),
+	);
+	const contentNodes = sliceNodes.filter(
+		(node) => metaMap?.get(node.id)?.turnKind !== "director_cue",
+	);
+	if (contentNodes.length === 0) {
+		throw new Error(`滚动章摘要 ${archiveId} 区间没有可摘要的叙事楼层`);
+	}
 	const result = await client.complete(
 		{
 			messages: [
 				{ role: "system", content: ROLLING_CHAPTER_PROMPT },
-				{ role: "user", content: formatFloors(sliceNodes) },
+				{ role: "user", content: formatFloors(contentNodes) },
 			],
 			model: input.model,
 			temperature: 0,

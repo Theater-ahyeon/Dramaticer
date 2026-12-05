@@ -87,4 +87,9 @@ export class TurnDraftController {
 		this.#onCommit?.(snapshot, method);
 		return snapshot;
 	}
+
+	/** 提交后若玩家在同轮追加了指引，重新放开草稿以接纳新一轮修订。 */
+	reopenForGuidance(): void {
+		this.#commitMethod = null;
+	}
 }

@@ -8,7 +8,10 @@ import type {
 	LlmReasoningLevel,
 	StructuredOutputMode,
 } from "@dramaticer/core";
+import { WRITING_MODE_DESCRIPTORS } from "@dramaticer/core/writing";
 import type {
+	ChannelProbeResult,
+	ChannelsView,
 	StorySettings,
 	StorySettingsUpdate,
 	WritingMode,
@@ -56,14 +59,17 @@ export const REASONING_CHOICES: readonly {
 
 export type WritingModeChoice = WritingMode;
 
-export const TURN_MODE_CHOICES: readonly {
+export function getTurnModeChoices(planModeEnabled: boolean): readonly {
 	readonly value: WritingModeChoice;
 	readonly label: string;
-}[] = [
-	{ value: "fast", label: "快速（默认）" },
-	{ value: "plan", label: "规划（实验）" },
-	{ value: "deep", label: "深度（实验）" },
-];
+}[] {
+	return WRITING_MODE_DESCRIPTORS.filter(
+		(item) => planModeEnabled || item.value !== "plan",
+	).map((item) => ({
+		value: item.value,
+		label: item.settingsLabel,
+	}));
+}
 
 export const HISTORY_MODE_CHOICES: readonly {
 	readonly value: HistoryBlockPolicyMode;

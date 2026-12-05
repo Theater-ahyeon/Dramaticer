@@ -541,13 +541,28 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		const modes = page.locator(".meta").getByRole("group", { name: "写法" });
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
-			"规划（实验）",
 			"深度（实验）",
 		]);
 		await expect(modes.getByRole("button", { name: "快速" })).toHaveAttribute(
 			"aria-pressed",
 			"true",
 		);
+
+		const storyIdMatch = /\/stories\/([^/]+)\/play/.exec(page.url());
+		expect(storyIdMatch).not.toBeNull();
+		const loopStoryId = (storyIdMatch as RegExpExecArray)[1];
+		const enablePlanRes = await page.request.put(
+			`/api/stories/${loopStoryId}/plugins`,
+			{ data: { switches: { "native.plan-mode": true } } },
+		);
+		expect(enablePlanRes.ok()).toBe(true);
+		await page.reload();
+		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		await expect(modes.getByRole("button")).toHaveText([
+			"快速",
+			"规划（实验）",
+			"深度（实验）",
+		]);
 
 		const savePlanPromise = page.waitForResponse(
 			(res) =>
