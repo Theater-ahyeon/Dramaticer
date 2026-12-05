@@ -180,6 +180,13 @@ export const BACKGROUND_ROLES = [
 	"planner",
 ] as const satisfies readonly LlmModelRole[];
 
+const ROLE_DISPLAY_NAMES: Readonly<Record<LlmModelRole, string>> = {
+	writer: "正文",
+	settler: "记忆整理",
+	planner: "规划",
+	judge: "评测",
+};
+
 /**
  * 渠道配置里值得提醒的地方，启动日志与设置页的模型分页都显示。只看配置，
  * 不发请求，不碰密钥。
@@ -196,14 +203,14 @@ export function readChannelWarnings(config: LlmChannelsConfig): string[] {
 		);
 		if (shared.length > 0) {
 			warnings.push(
-				`模型 ${model.alias} 的保底 ${fallbackAlias} 和它共用渠道 ${shared.join("、")}：这个渠道额度耗尽或被停用时两者会一起停，建议让保底走另一家供应商`,
+				`模型 ${model.id} 的保底模型 ${fallback.id} 与其共用渠道 ${shared.join("、")}：该渠道额度耗尽或停用时两者会同时中断，建议将保底配置到其他供应商`,
 			);
 		}
 		if (!fallback.enabled) {
-			warnings.push(`模型 ${model.alias} 的保底 ${fallbackAlias} 已经被停用`);
+			warnings.push(`模型 ${model.id} 的保底模型 ${fallback.id} 已被停用`);
 		}
 	}
-	const reported = new Set<string>();
+	const reported = new Map<string, string[]>();
 	for (const role of BACKGROUND_ROLES) {
 		let alias: string;
 		try {
@@ -211,15 +218,19 @@ export function readChannelWarnings(config: LlmChannelsConfig): string[] {
 		} catch {
 			continue;
 		}
-		if (reported.has(alias)) continue;
-		reported.add(alias);
+		const roles = reported.get(alias) ?? [];
+		roles.push(ROLE_DISPLAY_NAMES[role]);
+		reported.set(alias, roles);
+	}
+	for (const [alias, roleNames] of reported) {
 		const model = config.models.get(alias);
 		if (model === undefined || (model.fallback ?? null) !== null) continue;
+		const rolePrefix = roleNames.join(" / ");
 		const conventional = `${alias}-fallback`;
 		warnings.push(
 			config.models.has(conventional)
-				? `后台模型 ${alias} 没有指向保底：有 ${conventional} 但 ${alias} 没写 fallback: ${conventional}`
-				: `后台模型 ${alias} 没有配置保底（fallback）：主渠道失败时后台任务会中断`,
+				? `${rolePrefix}岗位模型 ${model.id} 未绑定保底模型：已存在备用配置 ${conventional}，但尚未设为保底`
+				: `${rolePrefix}岗位模型 ${model.id} 没有配置保底模型：主渠道失败时后台任务会中断`,
 		);
 	}
 	return warnings;

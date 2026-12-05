@@ -123,6 +123,7 @@ export type StoryStoreMethods = Pick<
 		| "saveSceneLog"
 		| "getSceneLog"
 		| "getLatestSceneLogOnPath"
+		| "listSceneEndNodeIdsOnPath"
 		| "saveSceneArchive"
 		| "getSceneArchive"
 		| "listSceneArchivesAlongPath"

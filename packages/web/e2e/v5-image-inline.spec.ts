@@ -125,6 +125,13 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	});
 	expect(settings.ok()).toBeTruthy();
 
+	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+	const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
+	if ((await visualSwitch.getAttribute("aria-checked")) !== "true") {
+		await visualSwitch.click();
+		await expect(visualSwitch).toHaveAttribute("aria-checked", "true");
+	}
+
 	const pathResponse = await page.request.get(`/api/stories/${storyId}/path`);
 	const path = (await pathResponse.json()) as {
 		nodes: readonly { id: string; role: string }[];
@@ -152,6 +159,10 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 		"第三段，门后的脚步停了。",
 	]);
 
+	const moreBtn = actions.locator(".flr-more-btn");
+	if (await moreBtn.isVisible()) {
+		await moreBtn.click();
+	}
 	await actions.getByRole("button", { name: "画这一幕" }).click();
 	const figure = floor.locator("figure.floor-ill");
 	await expect(figure).toBeVisible({ timeout: 60_000 });
@@ -233,6 +244,9 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	await expect(paragraphs).toHaveCount(3);
 	expect(await paragraphs.allTextContents()).toEqual(beforeTexts);
 
+	if (await moreBtn.isVisible()) {
+		await moreBtn.click();
+	}
 	await actions.getByRole("button", { name: "画这一幕" }).click();
 	await expect(floor.locator("figure.floor-ill")).toBeVisible({
 		timeout: 60_000,

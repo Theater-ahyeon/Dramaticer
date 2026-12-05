@@ -4,11 +4,17 @@ import {
 	DEFAULT_STORY_PLUGIN_PROFILE_ID,
 	IMAGE_ORGANIZER_JOB_KIND,
 	LATEST_SCHEMA_VERSION,
+	type LlmClient,
+	type LlmResult,
+	type LlmStreamingClient,
 	PLAN_PREPARE_JOB_KIND,
 	SCENE_JOB_KIND,
 	SETTLE_JOB_KIND,
 	STORY_PLUGIN_PROFILES,
 	StoryPluginAssembler,
+	createDefaultContextTemplate,
+	createEventStream,
+	drainBackgroundJobs,
 	getLoreMigrationStatus,
 	migrateLoreEntriesToNative,
 	readLoreRevision,
@@ -18,6 +24,7 @@ import {
 	readWritingEntries,
 	readWritingRevision,
 	resolveStoryPluginSet,
+	runChatTurn,
 	updateStoryPluginScope,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
@@ -390,5 +397,158 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		expect(scopeMinimal.backgroundRegistry.has(SCENE_JOB_KIND)).toBe(false);
 		expect(store.listWorldAxioms("s1")).toHaveLength(1);
 		await scopeMinimal.dispose();
+	});
+
+	it("全原生 next-gen-native 端到端回合 + 后台排空零 ST 依赖，且互斥/叠加矩阵符合契约", async () => {
+		// 互斥组（world-knowledge）硬拒绝，可叠加组（compat.st-card-sandbox / compat.st-mvu / compat.st-preset）允许与原生共存
+		const exclusiveConflict = resolveStoryPluginSet(
+			CORDIS_PLUGIN_CATALOG,
+			{},
+			{
+				profileId: "next-gen-native",
+				switches: { "compat.st-worldbook": true },
+			},
+		);
+		expect(exclusiveConflict.ok).toBe(false);
+		if (!exclusiveConflict.ok) {
+			expect(
+				exclusiveConflict.conflicts.some(
+					(c) =>
+						c.kind === "exclusive-group" &&
+						c.pluginIds.includes("native.world-codex") &&
+						c.pluginIds.includes("compat.st-worldbook"),
+				),
+			).toBe(true);
+		}
+		const additiveOk = resolveStoryPluginSet(
+			CORDIS_PLUGIN_CATALOG,
+			{},
+			{
+				profileId: "next-gen-native",
+				switches: { "compat.st-card-sandbox": true, "compat.st-mvu": true },
+			},
+		);
+		expect(additiveOk.ok).toBe(true);
+
+		const { store } = openTempStore();
+		store.createStory({ id: "s-native-e2e", title: "纯原生端到端" });
+		const assembler = new StoryPluginAssembler();
+		const scope = await assembler.assemble({
+			store,
+			storyId: "s-native-e2e",
+			characterPrompt: "你是旧港守灯人。",
+			persona: "沉静的旅人。",
+		});
+		try {
+			expect(scope.activePluginIds.has("compat.st-worldbook")).toBe(false);
+			expect(scope.activePluginIds.has("compat.st-preset")).toBe(false);
+			expect(scope.activePluginIds.has("compat.st-mvu")).toBe(false);
+			expect(scope.activePluginIds.has("compat.st-card-sandbox")).toBe(false);
+
+			const writerClient: LlmStreamingClient = {
+				async complete() {
+					throw new Error("unused");
+				},
+				stream() {
+					const text = "港灯在海雾里缓缓转过半圈，照见石阶上的潮痕。";
+					return createEventStream(async (emit) => {
+						emit({ type: "text_delta", delta: text });
+						return {
+							text,
+							reasoning: "",
+							toolCalls: [],
+							finishReason: "stop",
+							stopReason: "stop",
+							model: "native-writer",
+							channel: "local",
+							usage: {
+								promptTokens: 80,
+								completionTokens: 20,
+								totalTokens: 100,
+								reasoningTokens: 0,
+								cachedTokens: 0,
+							},
+							raw: null,
+							cached: false,
+							attempts: 1,
+							rounds: 1,
+							truncation: null,
+							continuation: { text, reasoning: "" },
+						};
+					});
+				},
+			};
+			const bgClient: LlmClient = {
+				async complete() {
+					return {
+						text: JSON.stringify({
+							beat: "守灯巡夜",
+							states: [],
+							present: ["守灯人"],
+							sceneEnds: false,
+							sceneCard: {
+								present: [{ who: "守灯人", want: "确认港灯正常" }],
+								change: "海雾渐浓",
+							},
+							options: ["检查灯芯", "下楼查看潮尺"],
+							events: [],
+							will: [],
+						}),
+						reasoning: "",
+						toolCalls: [],
+						finishReason: "stop",
+						stopReason: "stop",
+						model: "native-bg",
+						channel: "local",
+						usage: {
+							promptTokens: 60,
+							completionTokens: 20,
+							totalTokens: 80,
+							reasoningTokens: 0,
+							cachedTokens: 0,
+						},
+						raw: null,
+						cached: false,
+						attempts: 1,
+						rounds: 1,
+						truncation: null,
+						continuation: null,
+					};
+				},
+			};
+
+			const turn = await runChatTurn({
+				store,
+				client: writerClient,
+				storyId: "s-native-e2e",
+				userText: "我点亮马灯走上石阶。",
+				template: createDefaultContextTemplate({
+					structuredOutput: "text-tags",
+				}),
+				providers: scope.providers,
+				activePluginIds: scope.activePluginIds,
+				budgetTokens: 16_000,
+				structuredOutput: "text-tags",
+				model: "native-writer",
+			});
+			expect(turn.node.raw).toContain("港灯在海雾里缓缓转过半圈");
+
+			const drain = await drainBackgroundJobs({
+				store,
+				registry: scope.backgroundRegistry,
+				client: bgClient,
+				storyId: "s-native-e2e",
+				kinds: ["scene_log"],
+				gapSeconds: 20,
+				limit: 5,
+			});
+			expect(
+				drain.runs.filter((run) => run.status === "done").length,
+			).toBeGreaterThanOrEqual(1);
+			expect(store.getSceneLog(turn.node.id)?.beat).toBe("守灯巡夜");
+		} finally {
+			await scope.dispose();
+			store.close();
+		}
 	});
 });

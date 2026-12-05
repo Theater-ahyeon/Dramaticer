@@ -182,6 +182,8 @@ describe("渠道配置警告", () => {
 		const warnings = readChannelWarnings(config);
 		expect(warnings).toHaveLength(1);
 		expect(warnings[0]).toContain("共用渠道 bg");
+		expect(warnings[0]).toContain("deepseek/v4");
+		expect(warnings[0]).toContain("qwen/q3");
 	});
 
 	it("保底走另一家时没有警告", () => {
@@ -196,7 +198,9 @@ describe("渠道配置警告", () => {
 		const config = parseChannelsConfig(yaml("", "other"), { FAKE_KEY: "test" });
 		const warnings = readChannelWarnings(config);
 		expect(warnings).toHaveLength(1);
-		expect(warnings[0]).toContain("后台模型 background 没有配置保底");
+		expect(warnings[0]).toContain(
+			"记忆整理 / 规划岗位模型 deepseek/v4 没有配置保底模型",
+		);
 	});
 
 	it("fallback 指向不存在的模型或自己时启动失败", () => {

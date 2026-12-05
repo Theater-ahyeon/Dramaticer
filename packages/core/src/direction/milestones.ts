@@ -54,7 +54,7 @@ export function milestonePromiseLine(
 	return {
 		id: milestonePromiseLineId(milestone.id, prerequisite),
 		kind: "promise",
-		who: `里程碑 ${milestone.id}`,
+		who: milestone.want,
 		want: prerequisite,
 		obstacle: MILESTONE_PROMISE_OBSTACLE,
 		countdown: null,

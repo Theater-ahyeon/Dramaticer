@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+	prepareTurnContextReuse,
+	resolveTurnAssembledContext,
+} from "../src/chat/turn-cache.js";
+import {
 	type ContextSlotProviders,
 	type LlmRequest,
 	type LlmResult,
@@ -20,12 +24,14 @@ import {
 	createStaticSlotProvider,
 	isCompiledTurnIR,
 	readLoreRevision,
+	readPluginsScopeRevision,
 	readWritingRevision,
 	regenerateAssistantTurn,
 	renderCachedNodePromptView,
 	resolveAdaptiveMaxTokens,
 	runChatTurn,
 	serializeCompiledTurnIR,
+	updateStoryPluginScope,
 	writeStoryCustomStripTags,
 	writeWritingEntries,
 	writeWritingOverrides,
@@ -673,5 +679,82 @@ describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预�
 			compiled.trace.entries.find((e) => e.segmentId === "low-prio-extra")
 				?.status,
 		).toBe("budget-dropped");
+	});
+
+	it("updateStoryPluginScope 原子递增 plugins.scope_revision 并使 prepareTurnContextReuse 的 context_pack O(1) 立即失效", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-scope-pack", title: "插件作用域缓存失效" });
+		const userNode = store.appendNode({
+			id: "u-scope-1",
+			storyId: "s-scope-pack",
+			parentId: null,
+			role: "user",
+			raw: "推开档案室门。",
+		});
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
+		const providers: ContextSlotProviders = {
+			character: createStaticSlotProvider(
+				[{ role: "system", content: "角色设定" }],
+				"card:scope",
+			),
+		};
+
+		const rev0 = readPluginsScopeRevision(store, "s-scope-pack");
+		expect(rev0).toBe(0);
+
+		const beforeReuse = prepareTurnContextReuse({
+			store,
+			storyId: "s-scope-pack",
+			userNodeId: userNode.id,
+			template,
+			budgetTokens: 16_000,
+			profile: "native",
+			providers,
+		});
+		expect(beforeReuse.cached).toBeNull();
+
+		await resolveTurnAssembledContext({
+			store,
+			storyId: "s-scope-pack",
+			userNodeId: userNode.id,
+			template,
+			budgetTokens: 16_000,
+			profile: "native",
+			providers,
+		});
+
+		const hit = prepareTurnContextReuse({
+			store,
+			storyId: "s-scope-pack",
+			userNodeId: userNode.id,
+			template,
+			budgetTokens: 16_000,
+			profile: "native",
+			providers,
+		});
+		expect(hit.cached).not.toBeNull();
+		expect(hit.fingerprint).toBe(beforeReuse.fingerprint);
+
+		const updated = updateStoryPluginScope(store, "s-scope-pack", {
+			switches: { "native.visual-stage": true },
+		});
+		expect(updated.ok).toBe(true);
+		const rev1 = readPluginsScopeRevision(store, "s-scope-pack");
+		expect(rev1).toBe(rev0 + 1);
+
+		const afterToggle = prepareTurnContextReuse({
+			store,
+			storyId: "s-scope-pack",
+			userNodeId: userNode.id,
+			template,
+			budgetTokens: 16_000,
+			profile: "native",
+			providers,
+		});
+		expect(afterToggle.fingerprint).not.toBe(beforeReuse.fingerprint);
+		expect(afterToggle.cached).toBeNull();
+		store.close();
 	});
 });

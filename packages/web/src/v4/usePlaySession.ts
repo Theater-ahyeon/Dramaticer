@@ -7,6 +7,7 @@ import {
 	type ImageWorkflowsView,
 	type ReplayMode,
 	type SceneControlRequest,
+	type StoryFloorsView,
 	type StoryPath,
 	type StorySandboxView,
 	type StoryView,
@@ -25,7 +26,6 @@ import { usePaletteCommands } from "./Shell";
 import { buildBranchOptions } from "./branch-tree";
 import type { OnceOverrides } from "./once";
 import {
-	type FloorsView,
 	type Mode,
 	PAGE,
 	type Step,
@@ -48,8 +48,8 @@ export function usePlaySession(storyId: string) {
 		() => api.getPath(storyId, { limit }),
 		[storyId, limit],
 	);
-	const floors = useLoad<FloorsView>(
-		() => api.get<FloorsView>(sp(storyId, "/floors")),
+	const floors = useLoad<StoryFloorsView>(
+		() => api.get<StoryFloorsView>(sp(storyId, "/floors")),
 		[storyId],
 	);
 	const settings = useLoad(() => api.getSettings(storyId), [storyId]);

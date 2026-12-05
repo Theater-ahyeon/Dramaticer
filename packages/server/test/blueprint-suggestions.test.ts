@@ -462,7 +462,7 @@ describe("蓝图建议接口", () => {
 				{
 					milestoneId: "m1",
 					state: "lost",
-					reason: `铺垫线 ${promise.id} 在章末清点里被作废`,
+					reason: `前提铺垫 「${promise.want}」 在章末清点里被作废`,
 					options: [...MILESTONE_DEVIATION_OPTIONS],
 				},
 			],

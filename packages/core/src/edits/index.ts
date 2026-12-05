@@ -49,11 +49,16 @@ export function readEffectiveEdits(
 	nodeId: string | null,
 	kind: PlayerEditKind,
 ): Map<string, PlayerEdit> {
-	const ids = editPathIds(store, storyId, nodeId);
+	const edits = store.listPlayerEdits(storyId, { kind });
 	const result = new Map<string, PlayerEdit>();
-	for (const edit of store.listPlayerEdits(storyId, { kind })) {
+	if (edits.length === 0) return result;
+	let ids: ReadonlySet<string> | null = null;
+	for (const edit of edits) {
 		if (edit.source === "rejected") continue;
-		if (edit.nodeId !== null && !ids.has(edit.nodeId)) continue;
+		if (edit.nodeId !== null) {
+			if (ids === null) ids = editPathIds(store, storyId, nodeId);
+			if (!ids.has(edit.nodeId)) continue;
+		}
 		result.set(edit.target, edit);
 	}
 	return result;
@@ -67,10 +72,14 @@ export function readEditHistory(
 	kind: PlayerEditKind,
 	target: string,
 ): PlayerEdit[] {
-	const ids = editPathIds(store, storyId, nodeId);
-	return store
-		.listPlayerEdits(storyId, { kind, target })
-		.filter((edit) => edit.nodeId === null || ids.has(edit.nodeId));
+	const edits = store.listPlayerEdits(storyId, { kind, target });
+	if (edits.length === 0) return [];
+	let ids: ReadonlySet<string> | null = null;
+	return edits.filter((edit) => {
+		if (edit.nodeId === null) return true;
+		if (ids === null) ids = editPathIds(store, storyId, nodeId);
+		return ids.has(edit.nodeId);
+	});
 }
 
 /**

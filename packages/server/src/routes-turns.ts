@@ -36,6 +36,8 @@ import {
 import type {
 	NodeCorrectResult,
 	SceneControlResult,
+	TurnSteeringAcceptedView,
+	WritingModeSettingsView,
 } from "@dramaticer/protocol";
 import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import {
@@ -184,7 +186,8 @@ export async function handleTurnSteering(
 		}
 		throw fieldError("text", error.message);
 	}
-	sendJson(res, 202, { runId });
+	const accepted: TurnSteeringAcceptedView = { runId };
+	sendJson(res, 202, accepted);
 }
 
 export function readOptionalMode(value: unknown): TurnMode | null {
@@ -213,7 +216,7 @@ export function rememberWritingMode(
 export function withWritingMode(
 	store: StoryStore,
 	settings: StorySettings,
-): unknown {
+): WritingModeSettingsView {
 	return settings.turnMode === "fast" &&
 		isPlanWritingMode(store, settings.storyId)
 		? { ...settings, turnMode: "plan" }

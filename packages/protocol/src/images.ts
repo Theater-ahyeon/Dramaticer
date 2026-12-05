@@ -1,5 +1,6 @@
 import type {
 	CharacterOutfit,
+	CharacterVisualProfile,
 	CharacterVisualProfileRecord,
 	ComfyUiSlotCandidates,
 	ComfyUiSlotName,
@@ -12,10 +13,20 @@ import type {
 	ImageReplacementRule,
 	ImageTrigger,
 	ImageWorkflowRecord,
+	NodeImageRecord,
 	NodeImageStatus,
 	TagLibraryEntry,
 	WritingEntry,
 } from "@dramaticer/core";
+
+export type {
+	CharacterOutfit,
+	CharacterVisualProfile,
+	ImageReplacementRule,
+	NodeImageRecord,
+	TagLibraryEntry,
+	WritingEntry,
+};
 
 /** 生图后端的状态；不包含密钥值。 */
 export interface ImageProviderView {

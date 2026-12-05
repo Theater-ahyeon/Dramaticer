@@ -26,6 +26,7 @@ export const LEDGER_NAMESPACE_LABELS: Readonly<Record<string, string>> = {
 
 export const LEDGER_FIELD_LABELS: Readonly<Record<string, string>> = {
 	tier: "角色层级",
+	roleInStory: "故事角色定位",
 	identity: "身份",
 	appearance: "外貌",
 	outfit: "衣着",

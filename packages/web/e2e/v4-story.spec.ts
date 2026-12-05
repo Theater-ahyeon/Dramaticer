@@ -374,6 +374,10 @@ test.describe("故事页：正文、批注与输入台", () => {
 		// 每楼「上下文」直接打开「本轮上下文全文」弹窗；停靠栏是底部抽屉，从顶上按钮打开，拉手或 Esc 收起。
 		const drawer = page.locator(".dockwrap");
 		await expect(page.locator("#dock")).toBeHidden();
+		const moreBtn = page.locator(".flr-more-btn").first();
+		if (await moreBtn.isVisible()) {
+			await moreBtn.click();
+		}
 		await page
 			.getByRole("button", { name: "上下文", exact: true })
 			.first()

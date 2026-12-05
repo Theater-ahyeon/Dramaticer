@@ -3,6 +3,7 @@ import {
 	translateLedgerField,
 	translateLedgerSegment,
 } from "@dramaticer/core/ledger-labels";
+import type { NotebookHistoryView } from "@dramaticer/protocol";
 import { Fragment, type ReactNode, useState } from "react";
 import { api } from "../api";
 import type {
@@ -187,7 +188,7 @@ function NotebookBlock({
 			return;
 		}
 		try {
-			const view = await api.get<{ versions: readonly NotebookVersionView[] }>(
+			const view = await api.get<NotebookHistoryView>(
 				sp(
 					storyId,
 					`/memory/notebook/history?entity=${encodeURIComponent(page.entityId)}`,

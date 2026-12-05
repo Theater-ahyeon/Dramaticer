@@ -18,7 +18,6 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PluginConsole } from "./PluginConsole";
 import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
-import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, Sw, sp, useAct, useLoad, useToast } from "./ui";
 
 const TABS = [
@@ -81,8 +80,6 @@ export function Prefs() {
 		setBoundaries(data.sessionZero?.boundaries ?? "");
 	}, [calibration.data]);
 	const presetFile = useRef<HTMLInputElement | null>(null);
-	const [theme, setThemeState] = useState<Theme>(storedTheme);
-	useEffect(() => onThemeChange(setThemeState), []);
 	const cardFile = useRef<HTMLInputElement | null>(null);
 
 	const setDial = (patch: Record<string, string | boolean>) =>
@@ -229,25 +226,6 @@ export function Prefs() {
 							</div>
 						</div>
 					)}
-					<div className="dial">
-						<div>
-							<h3>外观</h3>
-							<p>跟随系统时随设备切换深浅色</p>
-						</div>
-						<Seg<Theme>
-							label="外观"
-							value={theme}
-							options={[
-								{ v: "auto", label: "跟随系统" },
-								{ v: "light", label: "亮" },
-								{ v: "dark", label: "暗" },
-							]}
-							onChange={(value) => {
-								setThemeState(value);
-								setTheme(value);
-							}}
-						/>
-					</div>
 					{WRITING_DIAL_CATALOG.map((dial) => (
 						<div className="dial" key={dial.id}>
 							<div>

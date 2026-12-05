@@ -1,4 +1,6 @@
 import type {
+	ChannelKeySavedView,
+	ChannelModelsView,
 	ChannelProbeRequest,
 	ChannelProbeResult,
 	ChannelsUpdateRequest,
@@ -404,11 +406,10 @@ export function createSettingsApi(http: HttpTransport) {
 
 		/** 保存密钥到服务端的 env 文件；响应不含密钥值。 */
 		saveChannelKey: async (name: string, value: string): Promise<void> => {
-			await http.json<{ name: string; set: boolean }>(
-				"POST",
-				"/api/channels/keys",
-				{ name, value },
-			);
+			await http.json<ChannelKeySavedView>("POST", "/api/channels/keys", {
+				name,
+				value,
+			});
 		},
 
 		/** 用已保存的密钥向供应商要模型列表。 */
@@ -417,7 +418,7 @@ export function createSettingsApi(http: HttpTransport) {
 			readonly baseUrl: string;
 			readonly apiKeyEnv: string;
 		}): Promise<readonly string[]> => {
-			const result = await http.json<{ models: string[] }>(
+			const result = await http.json<ChannelModelsView>(
 				"POST",
 				"/api/channels/models",
 				request,

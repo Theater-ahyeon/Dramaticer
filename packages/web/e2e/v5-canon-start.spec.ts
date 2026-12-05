@@ -151,8 +151,9 @@ test.describe("从原著开局", () => {
 		const lore = page.locator('[data-view="lore"]');
 		await expect(lore).toBeVisible();
 		await expect(lore).toContainText("文风守则");
-		await lore.getByRole("heading", { name: /文风守则/ }).click();
-		await expect(lore.locator("textarea")).toHaveValue(/禁止出现括号/);
+		const styleEntry = lore.locator(".entry", { hasText: "文风守则" }).first();
+		await styleEntry.locator(".head").click();
+		await expect(styleEntry.locator("textarea")).toHaveValue(/禁止出现括号/);
 
 		await page.goto(`/stories/${storyId}/memory`);
 		const memory = page.locator('[data-view="memory"]');

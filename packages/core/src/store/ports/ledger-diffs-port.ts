@@ -384,20 +384,116 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 			}
 			return snapshot;
 		}
-		const baseState =
-			node.parentId === null ? {} : this.getStateSnapshot(node.parentId).state;
-		const state = applyStateDiffsTo(baseState, this.getStateDiffs(nodeId));
-		const computedAt = new Date().toISOString();
-		this.#db
+		interface WalkRow {
+			readonly id: string;
+			readonly story_id: string;
+			readonly parent_id: string | null;
+			readonly depth: number;
+			readonly snap_node_id: string | null;
+			readonly snap_story_id: string | null;
+			readonly snap_state: string | null;
+			readonly snap_computed_at: string | null;
+		}
+		const chain = this.#db
 			.prepare(
-				`INSERT INTO state_snapshots (node_id, story_id, state, computed_at)
-				VALUES (?, ?, ?, ?)`,
+				`WITH RECURSIVE walk(id, story_id, parent_id, depth, snap_node_id, snap_story_id, snap_state, snap_computed_at) AS (
+					SELECT n.id, n.story_id, n.parent_id, 0, s.node_id, s.story_id, s.state, s.computed_at
+					FROM nodes n
+					LEFT JOIN state_snapshots s ON s.node_id = n.id
+					WHERE n.id = ?
+					UNION ALL
+					SELECT p.id, p.story_id, p.parent_id, walk.depth + 1, ps.node_id, ps.story_id, ps.state, ps.computed_at
+					FROM nodes p
+					JOIN walk ON p.id = walk.parent_id
+					LEFT JOIN state_snapshots ps ON ps.node_id = p.id
+					WHERE walk.snap_node_id IS NULL
+				)
+				SELECT id, story_id, parent_id, depth, snap_node_id, snap_story_id, snap_state, snap_computed_at
+				FROM walk
+				ORDER BY depth DESC`,
 			)
-			.run(nodeId, node.storyId, JSON.stringify(state), computedAt);
+			.all(nodeId) as WalkRow[];
+		if (chain.length === 0) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		const anchor = chain[0] as WalkRow;
+		let baseState: JsonObject = {};
+		let startIdx = 0;
+		if (anchor.snap_node_id !== null && anchor.snap_state !== null) {
+			const anchorSnap = rowToStateSnapshot({
+				node_id: anchor.snap_node_id,
+				story_id: anchor.snap_story_id ?? anchor.story_id,
+				state: anchor.snap_state,
+				computed_at: anchor.snap_computed_at ?? "",
+			});
+			if (anchorSnap.storyId !== anchor.story_id) {
+				throw new Error(
+					`楼层 ${anchor.id} 的状态快照与楼层所属故事不一致：${anchorSnap.storyId}`,
+				);
+			}
+			baseState = anchorSnap.state;
+			startIdx = 1;
+		} else if (anchor.parent_id !== null) {
+			throw new Error(`楼层树断裂：${anchor.id} 的父节点缺失`);
+		}
+		const uncached = chain.slice(startIdx);
+		const diffsByNode = new Map<string, StateDiff[]>();
+		if (uncached.length > 0) {
+			const maxUncachedDepth = uncached[0]?.depth ?? 0;
+			const diffRows = this.#db
+				.prepare(
+					`WITH RECURSIVE suffix(node_id, parent_id, depth) AS (
+						SELECT id, parent_id, 0 FROM nodes WHERE id = ?
+						UNION ALL
+						SELECT n.id, n.parent_id, suffix.depth + 1
+						FROM nodes n
+						JOIN suffix ON n.id = suffix.parent_id
+						WHERE suffix.depth < ?
+					),
+					effective_gen(node_id, gen) AS (
+						SELECT suffix.node_id, ${effectiveDiffGenSql("suffix.node_id")}
+						FROM suffix
+					)
+					SELECT state_diffs.*
+					FROM state_diffs
+					JOIN suffix ON state_diffs.node_id = suffix.node_id
+					JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
+						AND effective_gen.gen = state_diffs.replay_generation
+					ORDER BY suffix.depth DESC, state_diffs.ordinal ASC`,
+				)
+				.all(nodeId, maxUncachedDepth) as StateDiffRow[];
+			for (const row of diffRows) {
+				const diff = rowToStateDiff(row);
+				const list = diffsByNode.get(diff.nodeId);
+				if (list === undefined) diffsByNode.set(diff.nodeId, [diff]);
+				else list.push(diff);
+			}
+		}
+		const computedAt = new Date().toISOString();
+		const insertSnap = this.#db.prepare(
+			`INSERT OR IGNORE INTO state_snapshots (node_id, story_id, state, computed_at)
+			VALUES (?, ?, ?, ?)`,
+		);
+		let currentState: JsonObject = baseState;
+		const toPersist: { id: string; storyId: string; stateJson: string }[] = [];
+		for (const step of uncached) {
+			const nodeDiffs = diffsByNode.get(step.id) ?? [];
+			currentState = applyStateDiffsTo(currentState, nodeDiffs);
+			toPersist.push({
+				id: step.id,
+				storyId: step.story_id,
+				stateJson: JSON.stringify(currentState),
+			});
+		}
+		this.#db.transaction(() => {
+			for (const row of toPersist) {
+				insertSnap.run(row.id, row.storyId, row.stateJson, computedAt);
+			}
+		})();
 		return {
 			nodeId,
 			storyId: node.storyId,
-			state,
+			state: currentState,
 			computedAt,
 		};
 	}

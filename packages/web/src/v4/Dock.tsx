@@ -3,7 +3,11 @@ import {
 	translateLedgerDisplayValue,
 	translateLedgerField,
 } from "@dramaticer/core/ledger-labels";
-import type { BackgroundHealthView, ReplayMode } from "@dramaticer/protocol";
+import type {
+	BackgroundHealthView,
+	ChannelsView,
+	ReplayMode,
+} from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
@@ -184,7 +188,22 @@ export function Dock({
 		() => api.get(sp(storyId, "/context")),
 		[storyId, tick],
 	);
+	const channels = useLoad<ChannelsView | null>(
+		() => api.getChannels().catch(() => null),
+		[storyId],
+	);
 	const [category, setCategory] = useState<string | null>(null);
+	const writerAlias = channels.data?.roles.writer ?? null;
+	const writerModel =
+		writerAlias === null
+			? null
+			: (channels.data?.models.find((m) => m.alias === writerAlias) ?? null);
+	const writerChannel =
+		writerModel === null
+			? null
+			: (channels.data?.channels.find(
+					(c) => c.id === writerModel.channels[0],
+				) ?? null);
 
 	const categories = context.data?.breakdown?.categories ?? [];
 	useEffect(() => {
@@ -385,6 +404,18 @@ export function Dock({
 							暂无
 						</p>
 					) : null}
+					<div className="ctx-model-badge">
+						<span className="muted">当前正文模型</span>
+						<Link
+							to="/settings"
+							className="pill"
+							style={{ textDecoration: "none" }}
+						>
+							{writerModel
+								? `${writerModel.id}${writerChannel ? ` · ${writerChannel.id}` : ""}`
+								: "未设置模型"}
+						</Link>
+					</div>
 					<div className="ctxbar">
 						{categories.map((item) => (
 							<button

@@ -59,7 +59,7 @@ function ContextRing({ usage }: { usage: AssistantContextUsage }) {
 				{contextPercentLabel(usage)}
 			</span>
 			<span className="assistant-context-used">
-				{usage.used}/{usage.budget}
+				已用 {usage.used}/{usage.budget} 字
 			</span>
 		</div>
 	);
@@ -146,84 +146,89 @@ export function AssistantChatPane({
 			) : (
 				<>
 					<div className="assistant-controls">
-						<label>
-							技能
-							<select
-								value={active.skill}
-								disabled={busy}
-								onChange={(event) => {
-									const skill = event.target.value;
-									if (!isAssistantSkillId(skill)) return;
-									void onUpdateConversation({ skill });
-								}}
-							>
-								{skills.map((skill) => (
-									<option key={skill.id} value={skill.id}>
-										{skill.name}
-									</option>
-								))}
-							</select>
-						</label>
-						<label>
-							权限
-							<select
-								value={active.permission}
-								disabled={busy}
-								onChange={(event) =>
-									void onUpdateConversation({
-										permission: event.target.value as AssistantPermission,
-									})
-								}
-							>
-								{ASSISTANT_PERMISSION_OPTIONS.map((option) => (
-									<option key={option.value} value={option.value}>
-										{option.label}
-									</option>
-								))}
-							</select>
-						</label>
-						<label>
-							思考
-							<select
-								value={active.thinking}
-								disabled={busy}
-								onChange={(event) =>
-									void onUpdateConversation({
-										thinking: event.target.value as AssistantThinking,
-									})
-								}
-							>
-								{ASSISTANT_THINKING_OPTIONS.map((option) => (
-									<option key={option.value} value={option.value}>
-										{option.label}
-									</option>
-								))}
-							</select>
-						</label>
-						<label>
-							模型
-							<select
-								value={active.modelAlias ?? ""}
-								disabled={busy}
-								onChange={(event) =>
-									void onUpdateConversation({
-										modelAlias:
-											event.target.value.length === 0
-												? null
-												: event.target.value,
-									})
-								}
-							>
-								<option value="">默认（writer 岗位）</option>
-								{models
-									.filter((model) => model.enabled)
-									.map((model) => (
-										<option key={model.alias} value={model.alias}>
-											{model.alias}
-										</option>
-									))}
-							</select>
-						</label>
+						<details className="assistant-settings-toggle">
+							<summary>会话设置</summary>
+							<div className="assistant-settings-grid">
+								<label>
+									技能
+									<select
+										value={active.skill}
+										disabled={busy}
+										onChange={(event) => {
+											const skill = event.target.value;
+											if (!isAssistantSkillId(skill)) return;
+											void onUpdateConversation({ skill });
+										}}
+									>
+										{skills.map((skill) => (
+											<option key={skill.id} value={skill.id}>
+												{skill.name}
+											</option>
+										))}
+									</select>
+								</label>
+								<label>
+									权限
+									<select
+										value={active.permission}
+										disabled={busy}
+										onChange={(event) =>
+											void onUpdateConversation({
+												permission: event.target.value as AssistantPermission,
+											})
+										}
+									>
+										{ASSISTANT_PERMISSION_OPTIONS.map((option) => (
+											<option key={option.value} value={option.value}>
+												{option.label}
+											</option>
+										))}
+									</select>
+								</label>
+								<label>
+									思考
+									<select
+										value={active.thinking}
+										disabled={busy}
+										onChange={(event) =>
+											void onUpdateConversation({
+												thinking: event.target.value as AssistantThinking,
+											})
+										}
+									>
+										{ASSISTANT_THINKING_OPTIONS.map((option) => (
+											<option key={option.value} value={option.value}>
+												{option.label}
+											</option>
+										))}
+									</select>
+								</label>
+								<label>
+									模型
+									<select
+										value={active.modelAlias ?? ""}
+										disabled={busy}
+										onChange={(event) =>
+											void onUpdateConversation({
+												modelAlias:
+													event.target.value.length === 0
+														? null
+														: event.target.value,
+											})
+										}
+									>
+										<option value="">默认（正文岗位）</option>
+										{models
+											.filter((model) => model.enabled)
+											.map((model) => (
+												<option key={model.alias} value={model.alias}>
+													{model.alias}
+												</option>
+											))}
+									</select>
+								</label>
+							</div>
+						</details>
 						<span className="assistant-status">
 							{conversationStatusLabel(statusValue)}
 						</span>
@@ -242,6 +247,27 @@ export function AssistantChatPane({
 						}
 					/>
 					<div className="assistant-messages" aria-live="polite">
+						{messages.length === 0 && !running ? (
+							<div className="assistant-starters" aria-label="快捷提问引导">
+								<p className="muted">你可以直接问我，或点击下方引导开始：</p>
+								<div className="assistant-starter-chips">
+									{[
+										"帮我检查当前故事的设定与记忆有没有冲突",
+										"总结最近几楼的剧情走向与人物动机",
+										"帮我调整当前故事的文风与写作偏好",
+									].map((promptText) => (
+										<button
+											key={promptText}
+											type="button"
+											className="chip"
+											onClick={() => onInputChange(promptText)}
+										>
+											{promptText}
+										</button>
+									))}
+								</div>
+							</div>
+						) : null}
 						{detail?.compaction === null ||
 						detail?.compaction === undefined ? null : (
 							<details className="assistant-compaction">
@@ -355,9 +381,6 @@ export function AssistantChatPane({
 							}}
 						/>
 						<div className="assistant-composer-actions">
-							<span className="muted">
-								{conversationStatusLabel(statusValue)}
-							</span>
 							<button
 								type="submit"
 								disabled={streaming || input.trim().length === 0}

@@ -10,7 +10,10 @@ import {
 	type StoryStore,
 	readStoryFeatureView,
 } from "@dramaticer/core";
-import { isProposalDecisionAction } from "@dramaticer/protocol";
+import {
+	type StoryFeatureView,
+	isProposalDecisionAction,
+} from "@dramaticer/protocol";
 import type { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
 	type AssistantCompactionCoordinator,
@@ -346,11 +349,16 @@ export async function handleApiRequest(
 					requireMethod(method, ["GET"]);
 					handleStoryTemplate(res, options, storyId);
 					return;
-				case "features":
+				case "features": {
 					requireMethod(method, ["GET"]);
 					requireStory(options.store, storyId);
-					sendJson(res, 200, readStoryFeatureView(options.store, storyId));
+					const view: StoryFeatureView = readStoryFeatureView(
+						options.store,
+						storyId,
+					);
+					sendJson(res, 200, view);
 					return;
+				}
 				case "jobs":
 					requireMethod(method, ["GET"]);
 					handleJobs(res, options, storyId);

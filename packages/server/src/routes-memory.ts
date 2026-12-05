@@ -51,9 +51,25 @@ import {
 	writeWritingOverrides,
 } from "@dramaticer/core";
 import type {
+	ApiOkResult,
+	ContextBreakdownResponse,
 	ContextReinjectQueueView,
+	LoreEditHistoryView,
+	MemoryEditHistoryView,
+	MemoryRecomputeWikiResult,
+	MemoryRecordsView,
+	NotebookHistoryView,
+	NotebookUpdateResponse,
+	SceneGoalUpdateResult,
 	SessionZeroUpdateInput,
 	SessionZeroView,
+	StoryDockSceneGoalView,
+	StoryDockView,
+	StoryLoreCopyEntryView,
+	StoryLoreCopyView,
+	StoryLorePreviewView,
+	StoryMemoryView,
+	WritingView,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
@@ -86,7 +102,7 @@ export async function handleMemoryRoute(
 			requireMethod(method, ["GET"]);
 			// 旧故事第一次打开时，用已有记录给每个实体建初版记事页（不调用模型）。
 			ensureNotebookInit(store, storyId);
-			sendJson(res, 200, {
+			const view: StoryMemoryView = {
 				storyId,
 				headNodeId: head(),
 				notebook: readNotebookPages(store, storyId, head()),
@@ -104,7 +120,8 @@ export async function handleMemoryRoute(
 				timeline: readMemoryTimeline(store, storyId),
 				prefs: readMemoryPrefs(store, storyId),
 				rejections: store.listMemoryRejections(storyId, 30),
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (fourth === "notebook" && fifth === "history" && parts.length === 5) {
@@ -113,11 +130,12 @@ export async function handleMemoryRoute(
 			if (entityId === null || entityId.length === 0) {
 				throw fieldError("entity", "查看记事页历史必须提供 entity");
 			}
-			sendJson(res, 200, {
+			const view: NotebookHistoryView = {
 				storyId,
 				entityId,
 				versions: listNotebookHistory(store, storyId, entityId, head()),
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (fourth === "notebook" && fifth === "rollback" && parts.length === 5) {
@@ -135,10 +153,11 @@ export async function handleMemoryRoute(
 					error instanceof Error ? error.message : String(error),
 				);
 			}
-			sendJson(res, 200, {
+			const view: NotebookUpdateResponse = {
 				storyId,
 				notebook: readNotebookPages(store, storyId, head()),
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (fourth === "notebook" && parts.length === 4) {
@@ -163,18 +182,20 @@ export async function handleMemoryRoute(
 					: {}),
 				...(typeof body.locked === "boolean" ? { locked: body.locked } : {}),
 			});
-			sendJson(res, 200, {
+			const view: NotebookUpdateResponse = {
 				storyId,
 				notebook: readNotebookPages(store, storyId, head()),
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (fourth === "records" && parts.length === 4) {
 			requireMethod(method, ["GET"]);
-			sendJson(res, 200, {
+			const view: MemoryRecordsView = {
 				storyId,
 				records: readMemoryRecords(store, storyId),
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (fourth === "history" && parts.length === 4) {
@@ -184,7 +205,7 @@ export async function handleMemoryRoute(
 			if (!isPlayerEditKind(kind) || target === null) {
 				throw fieldError("kind", "查看历史必须提供 kind 与 target");
 			}
-			sendJson(res, 200, {
+			const view: MemoryEditHistoryView = {
 				storyId,
 				kind,
 				target,
@@ -195,7 +216,8 @@ export async function handleMemoryRoute(
 								(item) => item.target === target,
 							)?.history ?? [])
 						: [],
-			});
+			};
+			sendJson(res, 200, view);
 			return true;
 		}
 		if (parts.length === 4) {
@@ -263,7 +285,8 @@ export async function handleMemoryRoute(
 					error instanceof Error ? error.message : String(error),
 				);
 			}
-			sendJson(res, 200, { ok: true });
+			const okResult: ApiOkResult = { ok: true };
+			sendJson(res, 200, okResult);
 			return true;
 		}
 		if (fourth === "wiki" && fifth === "recompute" && parts.length === 5) {
@@ -278,11 +301,12 @@ export async function handleMemoryRoute(
 					? body.nodeId.trim()
 					: null;
 			const result = recomputeMemoryWiki(store, storyId, pageId, nodeId);
-			sendJson(res, 200, {
+			const payload: MemoryRecomputeWikiResult = {
 				ok: true,
 				pages: result.pages,
 				page: result.page,
-			});
+			};
+			sendJson(res, 200, payload);
 			return true;
 		}
 	}
@@ -313,12 +337,13 @@ export async function handleMemoryRoute(
 				: trace.context.entries.filter(
 						(entry) => entry.status === "budget-dropped",
 					).length;
-		sendJson(res, 200, {
+		const response: ContextBreakdownResponse = {
 			storyId,
 			nodeId,
 			breakdown,
 			droppedCount,
-		});
+		};
+		sendJson(res, 200, response);
 		return true;
 	}
 
@@ -468,9 +493,10 @@ export async function handleMemoryRoute(
 		}
 		if (fourth !== undefined && fifth === "history" && parts.length === 5) {
 			requireMethod(method, ["GET"]);
-			sendJson(res, 200, {
+			const historyView: LoreEditHistoryView = {
 				edits: readEditHistory(store, storyId, null, "lore", fourth),
-			});
+			};
+			sendJson(res, 200, historyView);
 			return true;
 		}
 	}
@@ -488,10 +514,11 @@ export async function handleMemoryRoute(
 				error instanceof Error ? error.message : String(error),
 			);
 		}
-		sendJson(res, 200, {
+		const result: SceneGoalUpdateResult = {
 			ok: true,
 			sceneGoal: sceneGoalView(options, storyId),
-		});
+		};
+		sendJson(res, 200, result);
 		return true;
 	}
 
@@ -508,7 +535,8 @@ export async function handleMemoryRoute(
 				error instanceof Error ? error.message : String(error),
 			);
 		}
-		sendJson(res, 200, { ok: true });
+		const okResult: ApiOkResult = { ok: true };
+		sendJson(res, 200, okResult);
 		return true;
 	}
 
@@ -524,7 +552,8 @@ export async function handleMemoryRoute(
 				error instanceof Error ? error.message : String(error),
 			);
 		}
-		sendJson(res, 200, readWritingView(store, storyId));
+		const view: WritingView = readWritingView(store, storyId);
+		sendJson(res, 200, view);
 		return true;
 	}
 
@@ -541,7 +570,8 @@ export async function handleMemoryRoute(
 			storyId,
 			body.exemplars.filter((item): item is string => typeof item === "string"),
 		);
-		sendJson(res, 200, readWritingView(store, storyId));
+		const view: WritingView = readWritingView(store, storyId);
+		sendJson(res, 200, view);
 		return true;
 	}
 
@@ -598,12 +628,15 @@ export async function handleMemoryRoute(
 		requireMethod(method, ["GET", "PUT", "DELETE"]);
 		requireStory(options.store, storyId);
 		if (method === "GET") {
-			sendJson(res, 200, readWritingView(store, storyId));
+			const view: WritingView = readWritingView(store, storyId);
+			sendJson(res, 200, view);
 		} else if (method === "DELETE") {
-			sendJson(res, 200, resetToCardRecommended(store, storyId));
+			const view: WritingView = resetToCardRecommended(store, storyId);
+			sendJson(res, 200, view);
 		} else {
 			const body = await readObjectBody(req, options.maxJsonBodyBytes);
-			sendJson(res, 200, writeWritingOverrides(store, storyId, body));
+			const view: WritingView = writeWritingOverrides(store, storyId, body);
+			sendJson(res, 200, view);
 		}
 		return true;
 	}
@@ -821,7 +854,10 @@ function saveSceneGoalEdit(
 	});
 }
 
-function loreCopyView(options: ApiRouteOptions, storyId: string) {
+function loreCopyView(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryLoreCopyView {
 	const store = options.store;
 	const estimate = createTokenEstimator();
 	const audit = new Map(
@@ -832,11 +868,11 @@ function loreCopyView(options: ApiRouteOptions, storyId: string) {
 	const copy = readLoreCopy(store, storyId);
 	let before = 0;
 	let after = 0;
-	const kinds = new Map<string, number>();
+	const kinds = new Map<StoryLoreCopyEntryView["kind"], number>();
 	const entries = copy.map((item) => {
 		const tokens = estimate(item.entry.content);
 		const record = audit.get(item.original.source);
-		const kind = record?.kind ?? "unknown";
+		const kind: StoryLoreCopyEntryView["kind"] = record?.kind ?? "unknown";
 		kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
 		if (item.original.constant) before += estimate(item.original.content);
 		// 优化后每轮固定带入的只剩常识类的常驻条目；其余按用法分流。
@@ -883,7 +919,7 @@ function lorePreview(
 	options: ApiRouteOptions,
 	storyId: string,
 	entryId: string,
-) {
+): StoryLorePreviewView {
 	const store = options.store;
 	const item = readLoreCopy(store, storyId).find(
 		(candidate) => candidate.original.id === entryId,
@@ -963,7 +999,10 @@ function lorePreview(
 	};
 }
 
-function sceneGoalView(options: ApiRouteOptions, storyId: string) {
+function sceneGoalView(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryDockSceneGoalView | null {
 	const head = options.store.getHead(storyId);
 	if (head === null) return null;
 	const goal = readSceneGoal(options.store, storyId, head.id);
@@ -978,7 +1017,7 @@ function sceneGoalView(options: ApiRouteOptions, storyId: string) {
 }
 
 /** 故事页停靠栏的「记忆」一页：在场的人、秘密、快要相关的人。 */
-function dockView(options: ApiRouteOptions, storyId: string) {
+function dockView(options: ApiRouteOptions, storyId: string): StoryDockView {
 	const store = options.store;
 	const head = store.getHead(storyId);
 	if (head === null) {

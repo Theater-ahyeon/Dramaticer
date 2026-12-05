@@ -38,6 +38,7 @@ import type {
 	ImportStoryRequest,
 	ImportStoryResult,
 	NodeImage,
+	StoryArchivedView,
 	StoryBookExport,
 	StoryCluesView,
 	StoryEntitiesView,
@@ -162,7 +163,8 @@ export async function handleStory(
 	}
 	if (method === "DELETE") {
 		options.store.archiveStory(story.id);
-		sendJson(res, 200, { archived: true });
+		const result: StoryArchivedView = { archived: true };
+		sendJson(res, 200, result);
 		return;
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);

@@ -70,45 +70,13 @@ export function recallCodexL2Fallback(
 ): CodexSlotRenderResult | null {
 	const estimator = options.estimator ?? createTokenEstimator();
 	const maxTokens = options.maxTokens ?? CODEX_L2_MAX_TOKENS;
-	const excluded =
-		options.excludedEntityIds ??
-		new Set(
-			renderCodexSceneL1(store, storyId, nodeId, estimator)?.coveredEntityIds ??
-				[],
-		);
 	const tokens = extractQueryTokens(query);
 	if (tokens.length === 0) return null;
 
 	const resolved = resolveCodexEntities(store, storyId, nodeId);
-	const entityMatches: {
-		readonly item: ResolvedCodexEntity;
-		readonly score: number;
-	}[] = [];
-	for (const item of resolved) {
-		if (excluded.has(item.entity.id)) continue;
-		const deep = item.deepProfile.trim();
-		if (deep.length === 0) continue;
-		const nameScore = item.entity.aliases.reduce((best, alias) => {
-			const normAlias = normalizeEntityName(alias);
-			if (
-				normAlias.length >= 2 &&
-				normalizeEntityName(query).includes(normAlias)
-			) {
-				return Math.max(best, normAlias.length * 4);
-			}
-			return best;
-		}, 0);
-		const textScore = scoreTextMatch(
-			`${item.entity.name} ${item.summary} ${deep}`,
-			tokens,
-		);
-		const totalScore = nameScore + textScore;
-		if (totalScore > 0) {
-			entityMatches.push({ item, score: totalScore });
-		}
-	}
-	entityMatches.sort((a, b) => b.score - a.score);
-
+	const hasDeepCandidates = resolved.some(
+		(item) => item.deepProfile.trim().length > 0,
+	);
 	const openThreads = store
 		.listOpenThreads(storyId)
 		.filter(
@@ -123,6 +91,49 @@ export function recallCodexL2Fallback(
 		if (score > 0) threadMatches.push({ thread, score });
 	}
 	threadMatches.sort((a, b) => b.score - a.score);
+
+	if (!hasDeepCandidates && threadMatches.length === 0) {
+		return null;
+	}
+
+	const excluded = hasDeepCandidates
+		? (options.excludedEntityIds ??
+			new Set(
+				renderCodexSceneL1(store, storyId, nodeId, estimator)
+					?.coveredEntityIds ?? [],
+			))
+		: new Set<string>();
+
+	const entityMatches: {
+		readonly item: ResolvedCodexEntity;
+		readonly score: number;
+	}[] = [];
+	if (hasDeepCandidates) {
+		for (const item of resolved) {
+			if (excluded.has(item.entity.id)) continue;
+			const deep = item.deepProfile.trim();
+			if (deep.length === 0) continue;
+			const nameScore = item.entity.aliases.reduce((best, alias) => {
+				const normAlias = normalizeEntityName(alias);
+				if (
+					normAlias.length >= 2 &&
+					normalizeEntityName(query).includes(normAlias)
+				) {
+					return Math.max(best, normAlias.length * 4);
+				}
+				return best;
+			}, 0);
+			const textScore = scoreTextMatch(
+				`${item.entity.name} ${item.summary} ${deep}`,
+				tokens,
+			);
+			const totalScore = nameScore + textScore;
+			if (totalScore > 0) {
+				entityMatches.push({ item, score: totalScore });
+			}
+		}
+		entityMatches.sort((a, b) => b.score - a.score);
+	}
 
 	const lines: string[] = [];
 	const traceItems: ContextTraceItem[] = [];

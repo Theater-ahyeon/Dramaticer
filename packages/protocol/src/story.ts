@@ -322,3 +322,55 @@ export interface FloorCost {
 	readonly cachedTokensRate?: number | null;
 	readonly cache?: FloorCostCacheSummary | null;
 }
+
+export interface StoryArchivedView {
+	readonly archived: boolean;
+}
+
+export interface StoryOverviewView {
+	readonly storyId: string;
+	readonly floors: number;
+	readonly chapter: number;
+	readonly lines: number;
+	readonly openPromises: number;
+	readonly recap: string;
+	readonly updatedAt: string | null;
+}
+
+export interface FloorNoteView {
+	readonly tone: "gold" | "plain";
+	readonly title: string;
+	readonly text: string;
+	readonly undoLineId?: string;
+	readonly hintAction?: {
+		readonly kind: "suspectedInfoLeak" | "suspectedOoc" | "bannedWords";
+		readonly reason: string;
+		readonly excerpt?: string;
+	};
+}
+
+export interface FloorMetaView {
+	readonly nodeId: string;
+	readonly role: string;
+	readonly no: number;
+	readonly slate: {
+		readonly scene: number;
+		readonly present: readonly string[];
+		readonly change: string | null;
+	} | null;
+	readonly notes: readonly FloorNoteView[];
+	readonly cost: FloorCost | null;
+}
+
+export interface StoryFloorsView {
+	readonly storyId?: string;
+	readonly headNodeId: string | null;
+	readonly floors: readonly FloorMetaView[];
+}
+
+export interface VectorRequeueResult {
+	readonly storyId: string;
+	readonly requeued: number;
+	readonly staleVectorCount: number;
+	readonly driftedEmbeddingModel: string | null;
+}

@@ -941,6 +941,38 @@ button.scene-control[aria-pressed="true"] {
 	font-size: 0.78rem;
 }
 
+.assistant-settings-toggle {
+	flex: 1 1 100%;
+}
+
+.assistant-settings-toggle > summary {
+	cursor: pointer;
+	color: var(--muted);
+	user-select: none;
+}
+
+.assistant-settings-grid {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+	margin-top: 6px;
+}
+
+.assistant-starters {
+	display: grid;
+	gap: 8px;
+	padding: 10px;
+	border: 1px dashed var(--border);
+	border-radius: var(--r-sm);
+	background: var(--surface);
+}
+
+.assistant-starter-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+
 .assistant-controls label {
 	display: flex;
 	align-items: center;

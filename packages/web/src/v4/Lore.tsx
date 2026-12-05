@@ -5,7 +5,12 @@ import {
 	type SandboxDomainGroup,
 	classifySandboxDomainHint,
 } from "@dramaticer/core/sandbox";
-import type { StorySandboxView } from "@dramaticer/protocol";
+import type {
+	LoreEditHistoryView,
+	PlayerEdit,
+	StoryLorePreviewView,
+	StorySandboxView,
+} from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -47,14 +52,7 @@ interface LoreView {
 	readonly fixedTokens: { before: number; after: number };
 }
 
-interface EditRecord {
-	readonly id: number;
-	readonly value: { readonly content?: string } | null;
-	readonly disabled: boolean;
-	readonly source: "player" | "restore" | "ai" | "rejected";
-	readonly note: string | null;
-	readonly createdAt: string;
-}
+type EditRecord = PlayerEdit;
 
 const EDIT_SOURCE: Record<EditRecord["source"], string> = {
 	player: "你改的",
@@ -205,7 +203,7 @@ export function Lore() {
 
 	const loadHistory = (entry: Entry) =>
 		api
-			.get<{ edits: readonly EditRecord[] }>(
+			.get<LoreEditHistoryView>(
 				sp(
 					storyId,
 					`/memory/history?kind=lore&target=${encodeURIComponent(entry.id)}`,
@@ -726,12 +724,7 @@ export function Lore() {
 												className="btn sm"
 												onClick={() =>
 													api
-														.get<{
-															kind: string;
-															condition: string;
-															hit: boolean;
-															reason: string;
-														}>(
+														.get<StoryLorePreviewView>(
 															sp(
 																storyId,
 																`/lore-copy/${encodeURIComponent(entry.id)}/preview`,
@@ -824,7 +817,12 @@ export function Lore() {
 																<span>
 																	{edit.disabled
 																		? "已停用"
-																		: (edit.value?.content ?? "恢复原卡")}
+																		: edit.value !== null &&
+																				typeof edit.value === "object" &&
+																				!Array.isArray(edit.value) &&
+																				typeof edit.value.content === "string"
+																			? edit.value.content
+																			: "恢复原卡"}
 																</span>{" "}
 																{index < history.edits.length - 1 ? (
 																	<button

@@ -183,6 +183,11 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await expect(reloaded.getByLabel("规则 1 替换为")).toHaveValue("大厅");
 
 	await page.goto(`/stories/${storyId}/play`);
+	await page.locator(".flr-acts").first().waitFor({ state: "visible" });
+	const firstMore = page.locator(".flr-more-btn").first();
+	if (await firstMore.isVisible()) {
+		await firstMore.click();
+	}
 	await expect(
 		page.getByRole("button", { name: "画这一幕" }).first(),
 	).toBeVisible();

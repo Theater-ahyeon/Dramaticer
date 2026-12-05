@@ -133,7 +133,7 @@ test.describe("命令面板与手机全流程", () => {
 		const memory = page.locator('[data-view="memory"]');
 		const stateRow = memory
 			.locator(".tbl tbody tr")
-			.filter({ hasText: "status" })
+			.filter({ hasText: "状态" })
 			.first();
 		await expect(stateRow).toBeVisible();
 		const cell = stateRow.locator("td").nth(2);

@@ -1,19 +1,9 @@
-import type { StoryView } from "@dramaticer/protocol";
+import type { StoryOverviewView, StoryView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog, type NewStoryMode } from "./NewStoryDialog";
 import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
-
-interface Overview {
-	readonly storyId: string;
-	readonly floors: number;
-	readonly chapter: number;
-	readonly lines: number;
-	readonly openPromises: number;
-	readonly recap: string;
-	readonly updatedAt: string | null;
-}
 
 function ago(iso: string | null): string {
 	if (iso === null) return "还没开始";
@@ -37,9 +27,9 @@ export function Library() {
 	const [archivedLoading, setArchivedLoading] = useState(false);
 	const [archivedError, setArchivedError] = useState<string | null>(null);
 	const [restoringId, setRestoringId] = useState<string | null>(null);
-	const [overviews, setOverviews] = useState<ReadonlyMap<string, Overview>>(
-		new Map(),
-	);
+	const [overviews, setOverviews] = useState<
+		ReadonlyMap<string, StoryOverviewView>
+	>(new Map());
 
 	const loadArchived = async () => {
 		setArchivedLoading(true);
@@ -79,11 +69,11 @@ export function Library() {
 		let active = true;
 		Promise.all(
 			stories.data.map((story) =>
-				api.get<Overview>(sp(story.id, "/overview")).catch(() => null),
+				api.get<StoryOverviewView>(sp(story.id, "/overview")).catch(() => null),
 			),
 		).then((list) => {
 			if (!active) return;
-			const map = new Map<string, Overview>();
+			const map = new Map<string, StoryOverviewView>();
 			for (const item of list) if (item !== null) map.set(item.storyId, item);
 			setOverviews(map);
 		});

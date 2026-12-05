@@ -28,6 +28,7 @@ import {
 import type {
 	ImageProvidersView,
 	ImageWorkflowDetectionView,
+	ImageWorkflowView,
 	ImageWorkflowsView,
 	NodeImage,
 	NodeImageDeleteResult,
@@ -456,7 +457,7 @@ export async function handleImageWorkflowImport(
 		throw toBadRequest(error, "provider");
 	}
 	try {
-		const saved = options.store.saveImageWorkflow({
+		const saved: ImageWorkflowView = options.store.saveImageWorkflow({
 			name,
 			provider: providerId,
 			payload: workflow,
@@ -485,11 +486,17 @@ export async function handleNovelAiTemplateSave(
 			? emptyImagesConfig()
 			: await loadImagesConfig(options.imagesPath, options.imagesEnv);
 	try {
-		const saved = saveNovelAiTemplate(options.store, config, {
-			name,
-			parameters: body.parameters,
-			...(typeof body.provider === "string" ? { provider: body.provider } : {}),
-		});
+		const saved: ImageWorkflowView = saveNovelAiTemplate(
+			options.store,
+			config,
+			{
+				name,
+				parameters: body.parameters,
+				...(typeof body.provider === "string"
+					? { provider: body.provider }
+					: {}),
+			},
+		);
 		sendJson(res, 200, saved);
 	} catch (error) {
 		throw toBadRequest(error, "parameters");

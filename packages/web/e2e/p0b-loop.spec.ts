@@ -397,9 +397,11 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await sendTurnViaUi(page, "我拿出青铜徽记仔细端详，询问它的来历。");
 
 		// 3a. 从本楼「上下文」按钮打开「本轮上下文全文」
-		await page
-			.locator(".flr-acts")
-			.last()
+		const lastMoreBtn = lastFloorActs.locator(".flr-more-btn");
+		if (await lastMoreBtn.isVisible()) {
+			await lastMoreBtn.click();
+		}
+		await lastFloorActs
 			.getByRole("button", { name: "上下文", exact: true })
 			.click();
 		const ctxModal = page.getByRole("dialog", { name: "本轮上下文全文" });

@@ -518,7 +518,14 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		);
 		expect(casFail.status).toBe(409);
 
-		// 正确 headId：通过 sibling edit 新建节点，原头节点 raw 保持不可变 (I4)
+		// 正确 headId：通过 sibling edit 新建节点，原头节点 raw 保持不可变 (I4) 且其他分支既有子孙不截断
+		const branchUser = running.store.appendNode({
+			storyId: "s-floors",
+			parentId: firstFloor,
+			role: "user",
+			raw: "另一分支既有后续",
+			moveHead: false,
+		});
 		const headEdit = await authRequest(
 			running.origin,
 			cookie,
@@ -537,6 +544,7 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		expect(newHeadId).not.toBe(headNode.id);
 		expect(running.store.getNode(headNode.id)?.raw).toBe("洞穴里微光闪烁。");
 		expect(running.store.getNode(newHeadId ?? "")?.raw).toBe("改写后的新版本");
+		expect(running.store.getNode(branchUser.id)?.raw).toBe("另一分支既有后续");
 
 		// readLore / writeLore 只改写故事世界书副本并递增 lore_revision
 		const loreBefore = (await (

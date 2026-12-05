@@ -53,11 +53,13 @@ import type {
 	CanonEstimateView,
 	CanonExtractionOverviewView,
 	CanonExtractionView,
+	CanonPackageView,
 	CanonPageEventView,
 	ImportCanonBookResult,
 	ImportCanonPackageResult,
 	StartCanonStoryResult,
 	StoryCanonBindingView,
+	StoryCanonCursorResult,
 	StoryCanonPageView,
 	StoryCanonView,
 } from "@dramaticer/protocol";
@@ -578,7 +580,11 @@ export async function handleStoryCanonRoute(
 		} catch (error) {
 			throw toBadRequest(error, "canon");
 		}
-		sendJson(res, 200, { cursor, canon: readStoryCanonView(options, storyId) });
+		const result: StoryCanonCursorResult = {
+			cursor,
+			canon: readStoryCanonView(options, storyId),
+		};
+		sendJson(res, 200, result);
 		return;
 	}
 	throw new HttpError(404, "not_found", "没有这个接口");
@@ -888,7 +894,7 @@ export async function handleCanonRoute(
 		if (raw !== null && raw !== "0" && raw !== "1") {
 			throw fieldError("includeText", "includeText 只能是 0 或 1");
 		}
-		let payload: CanonPackage;
+		let payload: CanonPackageView;
 		try {
 			payload = exportCanonPackage(options.store, bookId, {
 				includeText: raw === "1",

@@ -130,22 +130,8 @@ test.describe("新界面设置页", () => {
 			reloadedDials.getByRole("switch", { name: "去油腻", exact: true }),
 		).toHaveAttribute("aria-checked", "true");
 
-		// 外观：固定成暗色后刷新仍然生效，改回跟随系统就去掉固定。
-		const looks = page.getByRole("group", { name: "外观" });
-		await looks.getByRole("button", { name: "暗" }).click();
-		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-		await page.reload();
-		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-		await expect(
-			page
-				.getByRole("group", { name: "外观" })
-				.getByRole("button", { name: "暗" }),
-		).toHaveAttribute("aria-pressed", "true");
-		await page
-			.getByRole("group", { name: "外观" })
-			.getByRole("button", { name: "跟随系统" })
-			.click();
-		await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
+		// P1-10：全局外观不在单故事 prefs 出现；在全局设置页固定暗色并持久化，改回跟随系统去掉固定。
+		await expect(page.getByRole("group", { name: "外观" })).toHaveCount(0);
 
 		// 功能页：默认标准档，且不再有「模型」分页，Cordis 插件控制台纯中文无英文 schema 键。
 		await expect(
@@ -249,5 +235,23 @@ test.describe("新界面设置页", () => {
 			viewport?.width ?? 0,
 		);
 		await expectNoHorizontalOverflow(page);
+
+		// 全局设置页的外观固定成暗色后刷新仍然生效，改回跟随系统就去掉固定。
+		await page.goto("/settings");
+		const looks = page.getByRole("group", { name: "外观" });
+		await looks.getByRole("button", { name: "暗" }).click();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+		await page.reload();
+		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+		await expect(
+			page
+				.getByRole("group", { name: "外观" })
+				.getByRole("button", { name: "暗" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await page
+			.getByRole("group", { name: "外观" })
+			.getByRole("button", { name: "跟随系统" })
+			.click();
+		await expect(page.locator("html")).not.toHaveAttribute("data-theme", /.+/);
 	});
 });

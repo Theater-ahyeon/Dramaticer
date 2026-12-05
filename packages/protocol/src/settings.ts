@@ -1,6 +1,7 @@
 import type {
 	ContextStaticSegment,
 	ContextTemplate,
+	ContextTemplateRecord,
 	StorySettings as CoreStorySettings,
 	StorySettingsUpdate as CoreStorySettingsUpdate,
 	SessionZeroCalibration,
@@ -14,10 +15,14 @@ export interface StorySettings extends Omit<CoreStorySettings, "turnMode"> {
 	readonly turnMode: WritingMode;
 }
 
+export type WritingModeSettingsView = StorySettings;
+
 export interface StorySettingsUpdate
 	extends Omit<CoreStorySettingsUpdate, "turnMode"> {
 	readonly turnMode?: WritingMode;
 }
+
+export type ContextTemplateListView = readonly ContextTemplateRecord[];
 
 export type {
 	ContextTemplateRecord,

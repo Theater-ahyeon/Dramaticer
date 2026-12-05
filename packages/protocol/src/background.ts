@@ -3,21 +3,28 @@ import type {
 	BackgroundHealthLight,
 	BackgroundReplayRequest,
 	BackgroundReplayResult,
+	DirectorInterferenceStats,
 	LlmModelRole,
 	ReplayMode,
 	ReplayRunStatus,
 	ReplayRunSummary,
 	ReplayStaleBranch,
+	RerollRateReport,
 } from "@dramaticer/core";
 
 export type {
 	BackgroundHealthLight,
 	BackgroundReplayRequest,
 	BackgroundReplayResult,
+	DirectorInterferenceStats,
 	ReplayMode,
 	ReplayRunStatus,
 	ReplayRunSummary,
+	RerollRateReport,
 };
+
+export type RerollRatesView = RerollRateReport;
+export type DirectorInterferenceStatsView = DirectorInterferenceStats;
 
 export type ReplayStaleBranchSummary = ReplayStaleBranch;
 

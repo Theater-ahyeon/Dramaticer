@@ -268,7 +268,7 @@ describe("写作要求记进上下文构成", () => {
 				item.source.kind === "segment" &&
 				item.source.segmentId === "writing:写作选项",
 		);
-		expect(writing?.label).toBe("writing:写作选项");
+		expect(writing?.label).toBe("写作选项");
 		expect(writing?.tokens).toBeGreaterThan(0);
 		expect(other?.tokens).toBeGreaterThan(0);
 		expect(

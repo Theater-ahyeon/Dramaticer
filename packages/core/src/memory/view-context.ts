@@ -1,6 +1,91 @@
 import type { ContextItemSource } from "../domain/context-trace.js";
 import type { StoryStore } from "../store/story-store.js";
 
+const CONTEXT_SLOT_LABELS: Readonly<Record<string, string>> = {
+	user_will: "偏好",
+	summary: "时间线",
+	history: "原文",
+	situation: "此刻局面",
+	state: "状态",
+	scene: "场面",
+	scene_card: "本场目标",
+	memory: "记录",
+	world_index: "世界索引",
+	pages: "百科页",
+	profile: "人物档案",
+	reunion: "重逢提醒",
+	lore: "设定",
+	lore_constant: "常驻设定",
+	lore_dynamic: "动态设定",
+	character: "角色底色",
+	persona: "人设",
+	director: "导演",
+	blueprint: "剧情走向",
+};
+
+const CONTEXT_SOURCE_LABELS: Readonly<Record<string, string>> = {
+	"craft:director-cue": "导演提示（本轮）",
+	"craft:ooc-directive": "附带导演批注",
+	"craft:style-exemplars": "文风示范片段",
+	"craft:session-zero": "开局校准",
+	"writing:写作选项": "写作选项",
+	"world:幕后动态": "幕后动态",
+	"plan:本轮准备": "规划准备",
+	"deep:导演手记": "导演手记",
+	"deep:自查清单": "自查清单",
+	"deep:工作区说明": "草稿工作区说明",
+	model: "模型输出",
+};
+
+const CONTEXT_SOURCE_PREFIX_LABELS: Readonly<Record<string, string>> = {
+	state: "状态",
+	history: "正文历史",
+	persona: "人设",
+	character: "角色底色",
+	summary: "时间线摘要",
+	compression: "章节压缩",
+	profile: "人物档案",
+	reunion: "重逢提醒",
+	userWill: "偏好",
+	situation: "此刻局面",
+	world_index: "世界索引",
+	pages: "百科页",
+	scene: "场面分析",
+	scene_card: "本场目标",
+	reroll: "重写原因",
+	reinject: "再次带入",
+	blueprint: "剧情走向",
+	codex: "世界图谱",
+	lore: "设定",
+	slot: "插槽",
+};
+
+function formatContextFallbackLabel(
+	slot: string | null,
+	source: string,
+): string {
+	const direct = CONTEXT_SOURCE_LABELS[source];
+	if (direct !== undefined) return direct;
+	const colon = source.indexOf(":");
+	let localizedSource = source;
+	if (colon > 0) {
+		const prefix = source.slice(0, colon);
+		const rest = source.slice(colon + 1).trim();
+		const prefixLabel = CONTEXT_SOURCE_PREFIX_LABELS[prefix];
+		if (prefixLabel !== undefined) {
+			const cleanRest = rest
+				.replace(/\s*\bdiff\b/g, "变化")
+				.replace(/^rolling\((.+)\)$/, "滚动归档 $1 卷");
+			localizedSource =
+				cleanRest.length > 0 ? `${prefixLabel}：${cleanRest}` : prefixLabel;
+		}
+	}
+	if (slot === null) return localizedSource;
+	const slotLabel = CONTEXT_SLOT_LABELS[slot] ?? slot;
+	if (localizedSource.startsWith(`${slotLabel}：`)) return localizedSource;
+	return `${slotLabel} · ${localizedSource}`;
+}
+
 /** 上下文里的一条内容：多少 token，来自哪个对象，去哪里改。 */
 export interface ContextBreakdownItem {
 	readonly label: string;
@@ -121,10 +206,7 @@ export function readContextBreakdown(
 		const items = entry.items ?? [];
 		if (items.length === 0) {
 			bucket.items.push({
-				label:
-					entry.slot === null
-						? entry.source
-						: `${entry.slot} · ${entry.source}`,
+				label: formatContextFallbackLabel(entry.slot, entry.source),
 				tokens: entry.tokens,
 				status: entry.status,
 				page: category.page,

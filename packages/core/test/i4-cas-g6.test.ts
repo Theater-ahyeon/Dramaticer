@@ -10,12 +10,17 @@ import {
 	LiteKernel,
 	type LlmClient,
 	type LlmResult,
+	type LlmStreamingClient,
 	StoryStore,
 	buildPiContext,
 	createBackgroundJobRegistry,
+	createDefaultContextTemplate,
+	createEventStream,
 	drainBackgroundJobs,
 	extractReasoningSignature,
 	isCasConflictError,
+	rewriteFloorSegment,
+	runChatTurn,
 	runTurnHook,
 } from "../src/index.js";
 import {
@@ -496,5 +501,177 @@ describe("G6 只读候选分页、兄弟计数与轻量树摘要", () => {
 			summaries.every((s) => s.preview.length <= 80 && !("raw" in s)),
 		).toBe(true);
 		store.close();
+	});
+
+	it("局部重写（replace / truncate_continue）与 director_cue / ooc_directive 通过真触发器且不截断既有兄弟/子孙", async () => {
+		const dbPath = createTempDbPath();
+		const store = StoryStore.open(dbPath);
+		let t1Id = "";
+		let preservedChildId = "";
+		try {
+			store.createStory({ id: "s-rewrite", title: "局部重写与导演提示" });
+			const template = createDefaultContextTemplate({
+				structuredOutput: "text-tags",
+			});
+
+			const streamClient: LlmStreamingClient = {
+				async complete(request) {
+					const usr = request.messages.at(-1)?.content ?? "";
+					const replacement = usr.includes("截断")
+						? "铜钟突然在雾里响了三声。"
+						: "夜风把港灯吹得微晃，远处的潮声更清晰了。";
+					return {
+						text: replacement,
+						reasoning: "",
+						toolCalls: [],
+						finishReason: "stop",
+						stopReason: "stop",
+						model: "fake",
+						channel: "local",
+						usage: {
+							promptTokens: 20,
+							completionTokens: 10,
+							totalTokens: 30,
+							reasoningTokens: 0,
+							cachedTokens: 0,
+						},
+						raw: null,
+						cached: false,
+						attempts: 1,
+						rounds: 1,
+						truncation: null,
+						continuation: null,
+					};
+				},
+				stream() {
+					const text =
+						"林雪站在码头边，远处旧灯塔的灯火一明一灭。门外传来了低沉的脚步声。";
+					return createEventStream(async (emit) => {
+						emit({ type: "text_delta", delta: text });
+						return {
+							text,
+							reasoning: "",
+							toolCalls: [],
+							finishReason: "stop",
+							stopReason: "stop",
+							model: "fake",
+							channel: "local",
+							usage: {
+								promptTokens: 30,
+								completionTokens: 20,
+								totalTokens: 50,
+								reasoningTokens: 0,
+								cachedTokens: 0,
+							},
+							raw: null,
+							cached: false,
+							attempts: 1,
+							rounds: 1,
+							truncation: null,
+							continuation: { text, reasoning: "" },
+						};
+					});
+				},
+			};
+
+			// 1) 正常回合 + OOC 批注，再分出既有子孙枝条
+			const t1 = await runChatTurn({
+				store,
+				client: streamClient,
+				storyId: "s-rewrite",
+				userText: "我走向码头查看。",
+				oocDirective: "保持克制冷静的悬疑基调",
+				template,
+				budgetTokens: 16_000,
+				structuredOutput: "text-tags",
+				model: "fake",
+			});
+			t1Id = t1.node.id;
+			expect(store.getNodeMetadata(t1.userNode.id)?.oocDirective).toBe(
+				"保持克制冷静的悬疑基调",
+			);
+			expect(store.getNodeMetadata(t1.userNode.id)?.turnKind ?? "normal").toBe(
+				"normal",
+			);
+
+			// 2) director_cue 导演指示（无截断，且后续建一个兄弟与子孙验证零截断）
+			const tCue = await runChatTurn({
+				store,
+				client: streamClient,
+				storyId: "s-rewrite",
+				userText: "",
+				oocDirective: "让守港人推门进来并带出线索",
+				turnKind: "director_cue",
+				template,
+				budgetTokens: 16_000,
+				structuredOutput: "text-tags",
+				model: "fake",
+			});
+			expect(store.getNodeMetadata(tCue.userNode.id)?.turnKind).toBe(
+				"director_cue",
+			);
+			expect(store.getNode(tCue.userNode.id)?.raw).toBe(
+				"让守港人推门进来并带出线索",
+			);
+			const preservedChild = store.appendNode({
+				id: "child-descendant",
+				storyId: "s-rewrite",
+				parentId: tCue.node.id,
+				role: "user",
+				raw: "后续既有子孙节点",
+			});
+			preservedChildId = preservedChild.id;
+
+			// 3) 对 t1.node（带既有子孙 tCue/preservedChild）做局部重写（replace 与 truncate_continue）
+			const t1OriginalRaw = t1.node.raw;
+			const replaced = await rewriteFloorSegment({
+				store,
+				client: streamClient,
+				storyId: "s-rewrite",
+				nodeId: t1.node.id,
+				quote: "远处旧灯塔的灯火一明一灭。",
+				instruction: "改写灯光氛围",
+				mode: "replace",
+			});
+			expect(replaced.node.id).not.toBe(t1.node.id);
+			expect(replaced.node.parentId).toBe(t1.node.parentId);
+			expect(store.getNode(t1.node.id)?.raw).toBe(t1OriginalRaw);
+			expect(store.getNode(preservedChild.id)?.raw).toBe("后续既有子孙节点");
+			expect(store.getNodeMetadata(replaced.node.id)?.rewriteSourceNodeId).toBe(
+				t1.node.id,
+			);
+
+			const truncated = await rewriteFloorSegment({
+				store,
+				client: streamClient,
+				storyId: "s-rewrite",
+				nodeId: t1.node.id,
+				quote: "林雪站在码头边，",
+				instruction: "从这里截断并转为钟声",
+				mode: "truncate_continue",
+			});
+			expect(truncated.node.parentId).toBe(t1.node.parentId);
+			expect(truncated.node.raw).toContain("铜钟突然在雾里响了三声。");
+			expect(store.getNode(t1.node.id)?.raw).toBe(t1OriginalRaw);
+			expect(store.getNode(preservedChild.id)?.raw).toBe("后续既有子孙节点");
+			expect(store.getNodeMetadata(truncated.node.id)?.rewriteRange?.mode).toBe(
+				"truncate_continue",
+			);
+		} finally {
+			store.close();
+		}
+
+		// 4) 验证真数据库触发器 nodes_immutable & nodes_no_delete 拦截篡改/删除
+		const rawDb = new Database(dbPath);
+		try {
+			expect(() =>
+				rawDb.prepare("UPDATE nodes SET raw = '篡改' WHERE id = ?").run(t1Id),
+			).toThrow(/原文不可修改/);
+			expect(() =>
+				rawDb.prepare("DELETE FROM nodes WHERE id = ?").run(preservedChildId),
+			).toThrow(/I4 violation/);
+		} finally {
+			rawDb.close();
+		}
 	});
 });

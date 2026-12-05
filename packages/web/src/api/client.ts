@@ -30,14 +30,17 @@ import type {
 	SceneControlResult,
 	SetHeadRequest,
 	SseEvent,
+	StoryArchivedView,
 	StoryJobsView,
 	StoryPath,
 	StoryTree,
 	StoryView,
 	TurnCompletedPayload,
 	TurnRequest,
+	TurnSteeringAcceptedView,
 	TurnSteeringRequest,
 	UpdateStoryRequest,
+	VectorRequeueResult,
 } from "@dramaticer/protocol";
 import { type AssetsApi, createAssetsApi } from "./assets";
 import { type CanonApi, createCanonApi } from "./canon";
@@ -470,11 +473,8 @@ export class ApiClient {
 		return this.http.json<StoryView>("PATCH", storyPath(storyId), request);
 	}
 
-	async deleteStory(storyId: string): Promise<{ readonly archived: boolean }> {
-		return this.http.json<{ readonly archived: boolean }>(
-			"DELETE",
-			storyPath(storyId),
-		);
+	async deleteStory(storyId: string): Promise<StoryArchivedView> {
+		return this.http.json<StoryArchivedView>("DELETE", storyPath(storyId));
 	}
 
 	async importCard(
@@ -532,13 +532,11 @@ export class ApiClient {
 		return this.http.json<StoryJobsView>("GET", `${storyPath(storyId)}/jobs`);
 	}
 
-	async rebuildEmbeddings(storyId: string): Promise<{
-		readonly storyId: string;
-		readonly requeued: number;
-		readonly staleVectorCount: number;
-		readonly driftedEmbeddingModel: string | null;
-	}> {
-		return this.http.json("POST", `${storyPath(storyId)}/embeddings/rebuild`);
+	async rebuildEmbeddings(storyId: string): Promise<VectorRequeueResult> {
+		return this.http.json<VectorRequeueResult>(
+			"POST",
+			`${storyPath(storyId)}/embeddings/rebuild`,
+		);
 	}
 
 	async getTree(storyId: string): Promise<StoryTree> {
@@ -659,7 +657,7 @@ export class ApiClient {
 		runId: string,
 		request: TurnSteeringRequest,
 	): Promise<void> {
-		await this.http.json<{ runId: string }>(
+		await this.http.json<TurnSteeringAcceptedView>(
 			"POST",
 			`${storyPath(storyId)}/turns/${encodeURIComponent(runId)}/steering`,
 			request,

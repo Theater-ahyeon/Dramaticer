@@ -110,6 +110,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"saveSceneLog",
 		"getSceneLog",
 		"getLatestSceneLogOnPath",
+		"listSceneEndNodeIdsOnPath",
 		"saveSceneArchive",
 		"getSceneArchive",
 		"listSceneArchivesAlongPath",

@@ -20,6 +20,7 @@ import type {
 	StartCanonStoryRequest,
 	StartCanonStoryResult,
 	StoryCanonCursorRequest,
+	StoryCanonCursorResult,
 	StoryCanonPageView,
 	StoryCanonSettingsRequest,
 	StoryCanonView,
@@ -264,8 +265,8 @@ export function createCanonApi(http: HttpTransport) {
 		startCanonFromHere: async (
 			storyId: string,
 			request: StoryCanonCursorRequest,
-		): Promise<{ readonly canon: StoryCanonView }> => {
-			return http.json<{ readonly canon: StoryCanonView }>(
+		): Promise<StoryCanonCursorResult> => {
+			return http.json<StoryCanonCursorResult>(
 				"POST",
 				`${storyPath(storyId)}/canon/cursor`,
 				request,

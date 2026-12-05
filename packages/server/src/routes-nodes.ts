@@ -33,6 +33,7 @@ import type {
 	ProposalDecisionResult,
 	StoryProposalCreateResult,
 	StoryProposalsView,
+	TurnTrace,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
@@ -137,7 +138,7 @@ export function handleNodeTrace(
 	nodeId: string,
 ): void {
 	requireNode(options.store, nodeId);
-	const trace = options.store.getTurnTrace(nodeId);
+	const trace: TurnTrace | null = options.store.getTurnTrace(nodeId);
 	if (trace === null) {
 		throw new HttpError(404, "not_found", `楼层 ${nodeId} 没有 Trace`);
 	}

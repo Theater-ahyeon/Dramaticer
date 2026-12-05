@@ -3,7 +3,6 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type ChooseOpeningCandidateResult,
 	type ContextTemplate,
-	type ContextTemplateRecord,
 	DEFAULT_CONTEXT_TEMPLATE_ID,
 	IMPORT_KIND_JOB_KIND,
 	OPENING_CANDIDATES_JOB_KIND,
@@ -26,6 +25,8 @@ import {
 	switchStoryGreeting,
 } from "@dramaticer/core";
 import {
+	type ContextTemplateListView,
+	type ContextTemplateRecord,
 	type CreateContextTemplateRequest,
 	type ImportAuditEntryKindUpdateRequest,
 	type ImportAuditEntryKindUpdateResult,
@@ -426,7 +427,9 @@ export async function handleTemplates(
 ): Promise<void> {
 	requireMethod(method, ["GET", "POST"]);
 	if (method === "GET") {
-		sendJson(res, 200, options.store.listContextTemplates());
+		const templates: ContextTemplateListView =
+			options.store.listContextTemplates();
+		sendJson(res, 200, templates);
 		return;
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
@@ -463,7 +466,8 @@ export async function handleTemplate(
 	templateId: string,
 ): Promise<void> {
 	requireMethod(method, ["GET", "PUT", "DELETE"]);
-	const current = options.store.getContextTemplate(templateId);
+	const current: ContextTemplateRecord | null =
+		options.store.getContextTemplate(templateId);
 	if (current === null) {
 		throw new HttpError(404, "not_found", `上下文模板不存在：${templateId}`);
 	}

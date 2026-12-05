@@ -29,3 +29,8 @@ export interface ApiErrorBody {
 export interface ApiErrorResponse {
 	readonly error: ApiErrorBody;
 }
+
+/** 仅表示操作成功确认的通用响应。 */
+export interface ApiOkResult {
+	readonly ok: true;
+}

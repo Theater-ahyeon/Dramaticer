@@ -138,6 +138,11 @@ const OPEN_LINE_LABELS: Record<string, string> = DIRECTOR_LINE_KIND_LABELS;
 function lineText(state: DirectorLineState): string {
 	const line = state.line;
 	if (line.who === "玩家") return line.want;
+	if (line.id.startsWith("milestone.")) {
+		return line.who === line.want
+			? line.want
+			: `${line.who}（前提：${line.want}）`;
+	}
 	return `${line.who}想要${line.want}`;
 }
 

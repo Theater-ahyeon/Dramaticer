@@ -14,6 +14,8 @@ import type {
 import type { ApiErrorBody } from "./errors.js";
 import type { WritingMode } from "./settings.js";
 
+export type { TurnTrace };
+
 export interface TurnRequest {
 	readonly text: string;
 	/** 可选导演批注（IC+OOC 附注或纯 OOC 导演推进）。 */
@@ -134,6 +136,10 @@ export interface DraftReplacePayload {
 /** `POST /api/stories/:id/turns/:runId/steering` 的请求体。 */
 export interface TurnSteeringRequest {
 	readonly text: string;
+}
+
+export interface TurnSteeringAcceptedView {
+	readonly runId: string;
 }
 
 /** 运行中接受的追加要求回显；不写楼层，只影响后续步骤。 */

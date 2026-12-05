@@ -135,6 +135,11 @@ export function PlayComposer({
 		if (busy) setPushMenu(false);
 	}, [busy]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 楼层推进或切换故事后预加载推进方向建议
+	useEffect(() => {
+		return loadDirections();
+	}, [loadDirections, lastId]);
+
 	useEffect(() => {
 		if (!pushMenu) return;
 		return loadDirections();
@@ -171,12 +176,33 @@ export function PlayComposer({
 			data-busy={busy ? "" : undefined}
 			onMouseDown={(event) => {
 				if ((event.target as HTMLElement).closest("button") !== null) {
+					const active = document.activeElement;
+					if (active instanceof HTMLElement && active.isContentEditable) {
+						active.blur();
+					}
 					event.preventDefault();
 				}
 			}}
 		>
-			{actions.length > 0 && !busy ? (
+			{!busy &&
+			(actions.length > 0 || (text.trim() === "" && directions.length > 0)) ? (
 				<div className="opts">
+					{text.trim() === ""
+						? directions.slice(0, 2).map((direction) => (
+								<span className="opt" key={`dir:${direction.id}`}>
+									<button
+										type="button"
+										className="chip dir-chip"
+										title={direction.detail ?? direction.text}
+										onClick={() =>
+											session.send(pushDirectionText(direction.text), step)
+										}
+									>
+										{direction.text}
+									</button>
+								</span>
+							))
+						: null}
 					{actions.slice(0, 4).map((action) => (
 						<span className="opt" key={action}>
 							<button

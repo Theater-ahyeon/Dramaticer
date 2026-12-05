@@ -1270,21 +1270,31 @@ if (!ts) {
 		warnings.push("no merge-base or baseline file; G3 size/escape ratchets skipped");
 	}
 
-	if (base) {
+	if (baselinePath) {
 		subsetFail("G1", "new subdomain cycle edge", cur.cyclicSubEdges, base.cyclicSubEdges);
 		subsetFail("G1", "new file-level cycle edge", cur.cyclicFileEdges, base.cyclicFileEdges);
 		subsetFail("G1", "new layer-order violation", cur.orderEdges, base.orderEdges);
-		subsetFail(
-			"G2",
-			"new store reverse dependency",
-			cur.storeReverse.map((v) => `store -> ${v}`),
-			(base.storeReverse ?? []).map((v) => `store -> ${v}`),
-		);
+		subsetFail("G2", "new store reverse dependency", cur.storeReverse, base.storeReverse);
+	} else {
+		for (const e of cur.cyclicSubEdges) {
+			fail("G1", `subdomain cycle edge: ${e.split("->").join(" -> ")}`);
+		}
+		for (const e of cur.cyclicFileEdges) {
+			fail("G1", `file-level cycle edge: ${e.split("->").join(" -> ")}`);
+		}
+		for (const e of cur.orderEdges) {
+			fail("G1", `layer-order violation: ${e.split("->").join(" -> ")}`);
+		}
+		for (const v of cur.storeReverse) {
+			fail("G2", `store reverse dependency: store -> ${v}`);
+		}
+	}
+	if (base) {
 		countFail("G10", "dynamic import() count grew", cur.dynImport, base.dynImport);
 		countFail("G10", "createRequire count grew", cur.createRequire, base.createRequire);
 		countFail("G10", "new bus namespace", cur.bus, base.bus);
 	} else if (!baselinePath) {
-		warnings.push("no merge-base available; G1/G2/G10 subset ratchets skipped");
+		warnings.push("no merge-base available; G10 ratchet skipped");
 	}
 
 	// G6: I4 database-level immutability + NodesPort signature + SQL normalization scan.
@@ -1335,9 +1345,7 @@ if (!ts) {
 	const pkgAsts = collectPkgSrcAsts(ts);
 	for (const { f, r, text, sf } of pkgAsts) {
 		const checkAllowSameOrigin =
-			r.startsWith("packages/web/src/") ||
-			r.startsWith("packages/core/src/") ||
-			r.startsWith("packages/st-compat/src/");
+			/^packages\/[^/]+\/src\//.test(r) && !isTestRel(r);
 		const checkServerStCompat =
 			r.startsWith("packages/server/src/") && !SERVER_ST_COMPAT_ROOTS.has(r);
 		const checkSqlText = (rawText) => {
@@ -1414,37 +1422,91 @@ if (!ts) {
 			fail("G4", "plugins/kernel-surface.ts must not expose request.rewrite / rewriteRequest bypass");
 		}
 	}
-	const chatTurnFile = join(CORE_SRC, "chat", "turn.ts");
-	if (existsSync(chatTurnFile)) {
-		const turnText = readFileSync(chatTurnFile, "utf8");
-		const sf = ts.createSourceFile(chatTurnFile, turnText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-		const CHAT_ROLES = new Set(["system", "user", "assistant"]);
+	const CHAT_ROLES = new Set(["system", "user", "assistant"]);
+	const hasChatRoleAndContentProps = (objNode) => {
+		let hasChatRole = false;
+		let hasContent = false;
+		for (const prop of objNode.properties) {
+			if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+			const propName = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null;
+			if (propName === "content") hasContent = true;
+			if (propName === "role" && ts.isPropertyAssignment(prop)) {
+				let init = prop.initializer;
+				while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
+					init = init.expression;
+				}
+				if (ts.isStringLiteral(init) && CHAT_ROLES.has(init.text)) hasChatRole = true;
+			}
+		}
+		return hasChatRole && hasContent;
+	};
+	for (const chatRel of ["chat/turn.ts", "chat/turn-lifecycle.ts"]) {
+		const fullChatFile = join(CORE_SRC, ...chatRel.split("/"));
+		if (!existsSync(fullChatFile)) continue;
+		const turnText = readFileSync(fullChatFile, "utf8");
+		const sf = ts.createSourceFile(fullChatFile, turnText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 		const visitTurn = (node) => {
 			if (ts.isImportSpecifier(node) && node.name.text === "applyWritingEntries") {
-				fail("G4", "chat/turn.ts must not import applyWritingEntries bypass outside compiler");
+				fail("G4", `${chatRel} must not import applyWritingEntries bypass outside compiler`);
 			}
-			if (ts.isObjectLiteralExpression(node)) {
-				let hasChatRole = false;
-				let hasContent = false;
-				for (const prop of node.properties) {
-					if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
-					const propName = ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name) ? prop.name.text : null;
-					if (propName === "content") hasContent = true;
-					if (propName === "role" && ts.isPropertyAssignment(prop)) {
-						let init = prop.initializer;
-						while (ts.isAsExpression(init) || ts.isSatisfiesExpression(init) || ts.isParenthesizedExpression(init)) {
-							init = init.expression;
-						}
-						if (ts.isStringLiteral(init) && CHAT_ROLES.has(init.text)) hasChatRole = true;
-					}
-				}
-				if (hasChatRole && hasContent) {
-					fail("G4", "chat/turn.ts must not construct raw LlmMessage literals outside CompiledTurnIR compiler");
-				}
+			if (ts.isObjectLiteralExpression(node) && hasChatRoleAndContentProps(node)) {
+				fail("G4", `${chatRel} must not construct raw LlmMessage literals outside CompiledTurnIR compiler`);
 			}
 			ts.forEachChild(node, visitTurn);
 		};
 		visitTurn(sf);
+	}
+	const turnCompilerFile = join(CORE_SRC, "chat", "turn-compiler.ts");
+	if (existsSync(turnCompilerFile)) {
+		const compilerText = readFileSync(turnCompilerFile, "utf8");
+		const sf = ts.createSourceFile(turnCompilerFile, compilerText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		let callsCompileTurnContext = false;
+		const isSupplementPushDescendant = (node) => {
+			let p = node.parent;
+			while (p) {
+				if (
+					ts.isCallExpression(p) &&
+					ts.isPropertyAccessExpression(p.expression) &&
+					ts.isIdentifier(p.expression.expression) &&
+					(p.expression.expression.text === "supplements" ||
+						p.expression.expression.text === "inHistoryInsertions") &&
+					p.expression.name.text === "push"
+				) {
+					return true;
+				}
+				p = p.parent;
+			}
+			return false;
+		};
+		const visitCompiler = (node) => {
+			if (
+				ts.isImportSpecifier(node) &&
+				(node.name.text === "applyWritingEntries" ||
+					node.name.text === "createCompiledTurnIR" ||
+					node.name.text === "serializeCompiledTurnIR")
+			) {
+				fail("G4", `chat/turn-compiler.ts must route through compileTurnContext, not ${node.name.text}`);
+			}
+			if (
+				ts.isCallExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				node.expression.text === "compileTurnContext"
+			) {
+				callsCompileTurnContext = true;
+			}
+			if (
+				ts.isObjectLiteralExpression(node) &&
+				hasChatRoleAndContentProps(node) &&
+				!isSupplementPushDescendant(node)
+			) {
+				fail("G4", "chat/turn-compiler.ts must not construct raw LlmMessage literals outside compileTurnContext supplements");
+			}
+			ts.forEachChild(node, visitCompiler);
+		};
+		visitCompiler(sf);
+		if (!callsCompileTurnContext) {
+			fail("G4", "chat/turn-compiler.ts must invoke compileTurnContext single exit");
+		}
 	}
 	const chatTemplateFile = join(CORE_SRC, "chat", "template.ts");
 	if (existsSync(chatTemplateFile)) {
@@ -1514,14 +1576,101 @@ if (!ts) {
 	// G9: Single Source of Truth for cross-end HTTP DTOs (@dramaticer/protocol).
 	checkG9ProtocolHardInvariants(ts, pkgAsts, fail);
 	const g9Cur = scanG9Metrics(ts, pkgAsts);
-	const g9Base = g3Base?.g9 ?? null;
-	if (g9Base) {
-		countFail("G9", "untyped sendJson body in server", g9Cur.serverUntypedSendJson, g9Base.serverUntypedSendJson);
-		countFail("G9", "@dramaticer/core import in web/api", g9Cur.webApiCoreImports, g9Base.webApiCoreImports);
-		countFail("G9", "inline DTO in web/api", g9Cur.webApiInlineDtos, g9Base.webApiInlineDtos);
-		countFail("G9", "inline API generic in web/v4", g9Cur.webUiInlineApiGenerics, g9Base.webUiInlineApiGenerics);
-	} else {
-		warnings.push("scripts/gate-baseline.json missing g9 section; G9 ratchet skipped (run --write-baseline)");
+	for (const [k, n] of Object.entries(g9Cur.serverUntypedSendJson)) {
+		if (n > 0) fail("G9", `untyped sendJson body in server: ${k} (${n})`);
+	}
+	for (const [k, n] of Object.entries(g9Cur.webApiCoreImports)) {
+		if (n > 0) fail("G9", `@dramaticer/core import in web/api: ${k} (${n})`);
+	}
+	for (const [k, n] of Object.entries(g9Cur.webApiInlineDtos)) {
+		if (n > 0) fail("G9", `inline DTO in web/api: ${k} (${n})`);
+	}
+	for (const [k, n] of Object.entries(g9Cur.webUiInlineApiGenerics)) {
+		if (n > 0) fail("G9", `inline API generic in web/v4: ${k} (${n})`);
+	}
+
+	// G10: Sandbox default-deny high-privilege capabilities & /sandbox-assets/ excluded from connect-src.
+	const domainExtFile = join(CORE_SRC, "domain", "extensions.ts");
+	if (existsSync(domainExtFile)) {
+		const extText = readFileSync(domainExtFile, "utf8");
+		const sf = ts.createSourceFile(domainExtFile, extText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		let foundHighPriv = false;
+		const visitExt = (node) => {
+			if (
+				ts.isVariableDeclaration(node) &&
+				ts.isIdentifier(node.name) &&
+				node.name.text === "HIGH_PRIVILEGE_SANDBOX_CAPABILITIES" &&
+				node.initializer
+			) {
+				let expr = node.initializer;
+				if (
+					ts.isCallExpression(expr) &&
+					ts.isPropertyAccessExpression(expr.expression) &&
+					expr.expression.name.text === "freeze" &&
+					expr.arguments[0]
+				) {
+					expr = expr.arguments[0];
+				}
+				if (ts.isArrayLiteralExpression(expr) && expr.elements.length > 0) {
+					foundHighPriv = true;
+				}
+			}
+			ts.forEachChild(node, visitExt);
+		};
+		visitExt(sf);
+		if (!foundHighPriv) {
+			fail("G10", "domain/extensions.ts HIGH_PRIVILEGE_SANDBOX_CAPABILITIES must be non-empty");
+		}
+	}
+	const storySandboxFile = join(CORE_SRC, "sandbox", "story-sandbox.ts");
+	if (existsSync(storySandboxFile)) {
+		const sbText = readFileSync(storySandboxFile, "utf8");
+		const sf = ts.createSourceFile(storySandboxFile, sbText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		let defaultsEmpty = false;
+		const visitSb = (node) => {
+			if (
+				ts.isFunctionDeclaration(node) &&
+				node.name?.text === "readStorySandboxGrantedCapabilities" &&
+				node.body
+			) {
+				const fnText = sbText.slice(node.body.pos, node.body.end);
+				if (/if\s*\(\s*value\s*===\s*null\s*\)\s*return\s*\[\s*\]\s*;/.test(fnText)) {
+					defaultsEmpty = true;
+				}
+			}
+			ts.forEachChild(node, visitSb);
+		};
+		visitSb(sf);
+		if (!defaultsEmpty) {
+			fail("G10", "sandbox/story-sandbox.ts readStorySandboxGrantedCapabilities must default to [] (I18)");
+		}
+	}
+	const sandboxDomainsFile = join(CORE_SRC, "sandbox", "domains.ts");
+	if (existsSync(sandboxDomainsFile)) {
+		const domText = readFileSync(sandboxDomainsFile, "utf8");
+		const sf = ts.createSourceFile(sandboxDomainsFile, domText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		let connectIsolated = false;
+		const visitDom = (node) => {
+			if (
+				ts.isFunctionDeclaration(node) &&
+				node.name?.text === "buildSandboxContentSecurityPolicy" &&
+				node.body
+			) {
+				const fnText = domText.slice(node.body.pos, node.body.end);
+				if (
+					/const\s+connectSources\s*=\s*apiConnectOrigins\s*;/.test(fnText) &&
+					!/connect-src[^;`]*assetPrefix/.test(fnText) &&
+					!/connect-src[^;`]*sandbox-assets/.test(fnText)
+				) {
+					connectIsolated = true;
+				}
+			}
+			ts.forEachChild(node, visitDom);
+		};
+		visitDom(sf);
+		if (!connectIsolated) {
+			fail("G10", "sandbox/domains.ts buildSandboxContentSecurityPolicy must exclude /sandbox-assets/ from connect-src");
+		}
 	}
 }
 

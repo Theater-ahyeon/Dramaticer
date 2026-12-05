@@ -1,4 +1,3 @@
-import type { BlueprintSuggestionStatus } from "@dramaticer/core";
 import type {
 	BackgroundHealthView,
 	BackgroundReplayRequest,
@@ -6,6 +5,7 @@ import type {
 	BlueprintSuggestionAcceptRequest,
 	BlueprintSuggestionAcceptResult,
 	BlueprintSuggestionRejectResult,
+	BlueprintSuggestionStatus,
 	DirectionEditRequest,
 	DirectionEditResult,
 	DirectionView,

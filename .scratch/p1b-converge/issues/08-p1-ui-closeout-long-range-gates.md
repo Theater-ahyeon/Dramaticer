@@ -33,13 +33,13 @@
 
 **Blocked by:** 01, 02, 03, 04, 05, 06, 07
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `UI_UX_AUDIT` `P1-1`…`P1-10` 全部修复验证（含 `P1-8` 于 `AssistantChatPane.tsx`、一级界面英文 schema 键 = 0、三分组 CSP 勾选取代一键 `放行全部`）
-- [ ] 离线 500/1000 楼长程合成基准与开放伏笔/正向认知 A/B 测试通过，产出脱敏统计报告 `docs/dev/reports/p1b-long-range-baseline.md`
-- [ ] Playwright E2E 通过插件三态热切换（纯原生 / 原生大脑+原卡前端混搭 / 酒馆全原样）、`retain` 与一键迁移、冲突阻断及 Card-UI v2 一期全量安全/CSP/SSRF 场景
-- [ ] `scripts/check-invariants.mjs` 与契约测试覆盖并跑通全部 v4.0 扩展门禁（`G1=0`、`G2=0`、`G3`、`G4`、`G5`、`G6`、`G7`、`G8`、`G9=0`、`G10=0`）
-- [ ] `pnpm check`、`pnpm build` + `budget.mjs` 与全量 `pnpm e2e` 全绿；`ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 保持未跟踪
+- [x] `UI_UX_AUDIT` `P1-1`…`P1-10` 全部修复验证（含 `P1-8` 于 `AssistantChatPane.tsx`、一级界面英文 schema 键 = 0、三分组 CSP 勾选取代一键 `放行全部`）
+- [x] 离线 500/1000 楼长程合成基准与开放伏笔/正向认知 A/B 测试通过，产出脱敏统计报告 `docs/dev/reports/p1b-long-range-baseline.md`
+- [x] Playwright E2E 通过插件三态热切换（纯原生 / 原生大脑+原卡前端混搭 / 酒馆全原样）、`retain` 与一键迁移、冲突阻断及 Card-UI v2 一期全量安全/CSP/SSRF 场景
+- [x] `scripts/check-invariants.mjs` 与契约测试覆盖并跑通全部 v4.0 扩展门禁（`G1=0`、`G2=0`、`G3`、`G4`、`G5`、`G6`、`G7`、`G8`、`G9=0`、`G10=0`）
+- [x] `pnpm check`、`pnpm build` + `budget.mjs` 与全量 `pnpm e2e` 全绿；`ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 保持未跟踪
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -51,3 +51,5 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §3(G1–G10)、§4(`P1-b` `08`)
 
 ## Comments
+
+完成：2026-12-05 完成 G1=0/G2=0/G9=0/G10=0、UI_UX_AUDIT P1-1..P1-10、离线 500/1000 楼合成基准与开放伏笔/正向认知 A/B（`docs/dev/reports/p1b-long-range-baseline.md`）、v4.0 G1–G10 门禁与契约测试、`v5-plugin-states`/`v5-card-ui-security` Playwright E2E（desktop+mobile 153 passed/3 skipped），`pnpm check`（347/347 文件、2868 用例）与 `pnpm build` + `budget.mjs`（153.6/200 KB JS、18.8/40 KB CSS）全绿，收官 `M4: P1-b`。

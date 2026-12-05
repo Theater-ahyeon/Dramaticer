@@ -24,6 +24,8 @@ import {
 	validateRoleModelFamilies,
 } from "@dramaticer/core";
 import type {
+	ChannelKeySavedView,
+	ChannelModelsView,
 	ChannelProbeResult,
 	ChannelUpdateInput,
 	ChannelsUpdateRequest,
@@ -791,7 +793,8 @@ export async function handleChannelKey(
 	}
 	await upsertEnvFile(options.envFile, name, value);
 	options.channelsEnv[name] = value;
-	sendJson(res, 200, { name, set: true });
+	const saved: ChannelKeySavedView = { name, set: true };
+	sendJson(res, 200, saved);
 }
 
 const MODEL_LIST_TIMEOUT_MS = 15_000;
@@ -877,7 +880,8 @@ export async function handleChannelModelList(
 	} catch {
 		throw new HttpError(502, "upstream_error", "模型列表不是 JSON");
 	}
-	sendJson(res, 200, { models: readModelIds(payload) });
+	const result: ChannelModelsView = { models: readModelIds(payload) };
+	sendJson(res, 200, result);
 }
 
 /** OpenAI 格式 `{data:[{id}]}`；Gemini 格式 `{models:[{name:"models/x"}]}`。 */

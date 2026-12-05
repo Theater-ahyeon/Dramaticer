@@ -1,12 +1,8 @@
 import type {
 	CharacterOutfit,
 	CharacterVisualProfile,
-	ImageReplacementRule,
-	NodeImageRecord,
-	TagLibraryEntry,
-} from "@dramaticer/core";
-import type {
 	ImageProvidersView,
+	ImageReplacementRule,
 	ImageWorkflowDetectRequest,
 	ImageWorkflowDetectionView,
 	ImageWorkflowImportRequest,
@@ -14,6 +10,7 @@ import type {
 	ImageWorkflowsView,
 	NodeImage,
 	NodeImageDeleteResult,
+	NodeImageRecord,
 	NodeImageRedrawRequest,
 	NodeImagesView,
 	StoryCharacterOutfitsView,
@@ -25,6 +22,7 @@ import type {
 	StoryTagLibraryView,
 	StoryVisualProfileGenerateResult,
 	StoryVisualProfilesView,
+	TagLibraryEntry,
 } from "@dramaticer/protocol";
 import { type HttpTransport, nodePath, storyPath } from "./http";
 

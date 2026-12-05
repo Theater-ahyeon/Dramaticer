@@ -204,6 +204,11 @@ export interface StoryCanonView {
 	readonly bound: StoryCanonBindingView | null;
 }
 
+export interface StoryCanonCursorResult {
+	readonly cursor: CanonCursorRecord;
+	readonly canon: StoryCanonView;
+}
+
 /** 事件在轨道上的位置：已演、当前、未来。 */
 export type CanonPageEventState = "past" | "current" | "future";
 

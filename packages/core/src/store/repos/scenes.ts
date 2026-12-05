@@ -433,6 +433,28 @@ export class ScenesRepo extends StoreRepo {
 		return row === undefined ? null : rowToSceneLog(row);
 	}
 
+	/** 沿路径一次查出所有被场记判定为场末（scene_ends = 1）的楼层 id。 */
+	listSceneEndNodeIdsOnPath(nodeId: string): ReadonlySet<string> {
+		if (!this.deps.nodes.getNode(nodeId)) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		const rows = this.db
+			.prepare(
+				`WITH RECURSIVE chain(node_id) AS (
+					SELECT id FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT nodes.parent_id
+					FROM nodes JOIN chain ON nodes.id = chain.node_id
+					WHERE nodes.parent_id IS NOT NULL
+				)
+				SELECT scene_logs.node_id
+				FROM scene_logs JOIN chain ON scene_logs.node_id = chain.node_id
+				WHERE scene_logs.scene_ends = 1`,
+			)
+			.all(nodeId) as { readonly node_id: string }[];
+		return new Set(rows.map((row) => row.node_id));
+	}
+
 	/** 写入一场的归档；同一场次（结束楼层）重复执行覆盖同一行。 */
 	saveSceneArchive(input: NewSceneArchive): SceneArchive {
 		return saveSceneArchive(this.db, this.deps, input);

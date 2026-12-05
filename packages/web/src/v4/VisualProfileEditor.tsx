@@ -1,4 +1,4 @@
-import type { WritingEntry } from "@dramaticer/core";
+import type { WritingEntry, WritingView } from "@dramaticer/protocol";
 import { useState } from "react";
 import { api } from "../api";
 import { VisualOutfitList } from "./VisualOutfitList";
@@ -20,8 +20,7 @@ export function VisualProfileEditor({
 	);
 	const tagsLoad = useLoad(() => api.getStoryTagLibrary(storyId), [storyId]);
 	const writingLoad = useLoad(
-		() =>
-			api.get<{ entries?: readonly WritingEntry[] }>(sp(storyId, "/writing")),
+		() => api.get<WritingView>(sp(storyId, "/writing")),
 		[storyId],
 	);
 	const [entryDraft, setEntryDraft] = useState<WritingEntry | null>(null);

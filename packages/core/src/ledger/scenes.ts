@@ -25,7 +25,8 @@ export {
 export type ScenePathSource = Pick<
 	StoryStore,
 	"getNode" | "getPathToNode" | "getSceneLog" | "listSceneControlKindsOnPath"
->;
+> &
+	Partial<Pick<StoryStore, "listSceneEndNodeIdsOnPath">>;
 
 /**
  * 读出节点所在路径的场次划分；场记没有记录过的楼层按未结束处理。
@@ -41,9 +42,15 @@ export function readSceneSegments(
 	}
 	const path = store.getPathToNode(nodeId);
 	const playerEnds = store.listSceneControlKindsOnPath(nodeId, "end-scene");
+	const sceneEnds =
+		typeof store.listSceneEndNodeIdsOnPath === "function"
+			? store.listSceneEndNodeIdsOnPath(nodeId)
+			: null;
 	return deriveSceneSegments(
 		path,
-		(id) => store.getSceneLog(id)?.sceneEnds === true,
+		sceneEnds === null
+			? (id) => store.getSceneLog(id)?.sceneEnds === true
+			: (id) => sceneEnds.has(id),
 		maxSceneFloors,
 		(id) => playerEnds.has(id),
 	);

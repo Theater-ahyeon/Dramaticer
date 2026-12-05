@@ -120,3 +120,12 @@ export interface ChannelProbeResult {
 	readonly channel: string;
 	readonly probe: LlmModelProbe;
 }
+
+export interface ChannelKeySavedView {
+	readonly name: string;
+	readonly set: boolean;
+}
+
+export interface ChannelModelsView {
+	readonly models: readonly string[];
+}

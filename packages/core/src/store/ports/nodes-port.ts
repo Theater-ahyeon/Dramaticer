@@ -489,21 +489,30 @@ export class SqliteNodesPort implements NodesPort {
 	}
 
 	getPathToNode(nodeId: string): TimelineNode[] {
-		const start = this.getNode(nodeId);
-		if (!start) {
+		const rows = this.#db
+			.prepare(
+				`WITH RECURSIVE chain(id, story_id, parent_id, role, raw, created_at, depth) AS (
+					SELECT id, story_id, parent_id, role, raw, created_at, 0
+					FROM nodes
+					WHERE id = ?
+					UNION ALL
+					SELECT n.id, n.story_id, n.parent_id, n.role, n.raw, n.created_at, chain.depth + 1
+					FROM nodes n
+					JOIN chain ON n.id = chain.parent_id
+				)
+				SELECT id, story_id, parent_id, role, raw, created_at
+				FROM chain
+				ORDER BY depth DESC`,
+			)
+			.all(nodeId) as NodeRow[];
+		if (rows.length === 0) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
-		const path: TimelineNode[] = [start];
-		let current = start;
-		while (current.parentId !== null) {
-			const parent = this.getNode(current.parentId);
-			if (!parent) {
-				throw new Error(`楼层树断裂：${current.id} 的父节点缺失`);
-			}
-			path.push(parent);
-			current = parent;
+		const root = rows[0] as NodeRow;
+		if (root.parent_id !== null) {
+			throw new Error(`楼层树断裂：${root.id} 的父节点缺失`);
 		}
-		return path.reverse();
+		return rows.map(rowToNode);
 	}
 
 	getHeadState(storyId: string): StoryHeadState {

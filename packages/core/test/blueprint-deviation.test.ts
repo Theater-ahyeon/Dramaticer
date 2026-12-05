@@ -132,7 +132,7 @@ describe("里程碑四态检查", () => {
 		);
 		expect(deviations[0]?.state).toBe("blocked");
 		expect(deviations[0]?.reason).toBe(
-			`铺垫线 ${line.id} 已经至少 4 楼没有被触及`,
+			"前提铺垫 「拿到通行证」 已经至少 4 楼没有被触及",
 		);
 		expect(deviations[0]?.options).toEqual([...MILESTONE_DEVIATION_OPTIONS]);
 		expect(deviations[0]?.options[0]).toBe("adjust-blueprint");
@@ -161,7 +161,9 @@ describe("里程碑四态检查", () => {
 			{ ...INPUT, retiredLineIds: [line.id] },
 		);
 		expect(deviations[0]?.state).toBe("lost");
-		expect(deviations[0]?.reason).toBe(`铺垫线 ${line.id} 在章末清点里被作废`);
+		expect(deviations[0]?.reason).toBe(
+			"前提铺垫 「拿到通行证」 在章末清点里被作废",
+		);
 		expect(deviations[0]?.options).toEqual([...MILESTONE_DEVIATION_OPTIONS]);
 	});
 
@@ -254,7 +256,7 @@ describe("章末读取偏离", () => {
 			{
 				milestoneId: "m1",
 				state: "lost",
-				reason: `铺垫线 ${promise.id} 在章末清点里被作废`,
+				reason: "前提铺垫 「拿到通行证」 在章末清点里被作废",
 				options: [...MILESTONE_DEVIATION_OPTIONS],
 			},
 		]);

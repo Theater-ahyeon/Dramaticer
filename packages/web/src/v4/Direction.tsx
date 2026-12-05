@@ -293,7 +293,15 @@ export function DirectionPanel({
 					</Tog>
 				</div>
 			)}
-			<div className={compact ? "dirgrid compact" : "dirgrid"}>
+			<div
+				className={
+					compact
+						? "dirgrid compact"
+						: data.opens.length === 0
+							? "dirgrid opens-empty"
+							: "dirgrid"
+				}
+			>
 				<section className="dircol" data-column="wants" aria-label="想发生的">
 					<div className="dircolhead">
 						<h2>想发生的</h2>
@@ -342,11 +350,19 @@ export function DirectionPanel({
 						</div>
 					) : null}
 				</section>
-				<section className="dircol" data-column="opens" aria-label="还没收的线">
+				<section
+					className={data.opens.length === 0 ? "dircol dircol-empty" : "dircol"}
+					data-column="opens"
+					aria-label="还没收的线"
+				>
 					<div className="dircolhead">
 						<h2>还没收的线</h2>
+						{data.opens.length === 0 ? (
+							<span className="muted" style={{ fontSize: 12.5 }}>
+								暂无未收伏笔
+							</span>
+						) : null}
 					</div>
-					{data.opens.length === 0 ? <p className="v4empty">暂无内容</p> : null}
 					{data.opens.map((item) => (
 						<OpenRow
 							key={item.id}
@@ -423,9 +439,7 @@ export function DirectionPage() {
 			<div className="vh">
 				<h1>剧情走向</h1>
 			</div>
-			<DirectionPanel storyId={storyId} />
-
-			<div className="dirside">
+			<div className="dirask-bar">
 				<div className="dirask">
 					<input
 						value={idea}
@@ -443,6 +457,10 @@ export function DirectionPage() {
 						</button>
 					))}
 				</div>
+			</div>
+			<DirectionPanel storyId={storyId} />
+
+			<div className="dirside">
 				<div className="label">
 					<span>AI 建议</span>
 					<button type="button" className="btn sm" onClick={suggestions.reload}>

@@ -9,6 +9,7 @@ import type {
 	BlueprintSuggestionRequest,
 	BlueprintSuggestionStatus,
 	ContextBlockZone,
+	ContextBreakdownCategory,
 	ContextDetailBlock,
 	ContextDetailBlockMessage,
 	ContextDetailCategory,
@@ -18,10 +19,14 @@ import type {
 	ContextReinjectEntry,
 	DirectorCandidateAction,
 	DirectorConfig,
+	DirectorLine,
+	DirectorLineKind,
 	DirectorMechanismRecord,
 	DirectorMode,
 	DirectorPlan,
 	Entity,
+	ImportEntryKind,
+	ImportMode,
 	JsonObject,
 	JsonValue,
 	LedgerChangeCard,
@@ -30,13 +35,24 @@ import type {
 	LedgerFact,
 	LoreEntry,
 	MemoryEvent,
+	MemoryPref,
+	MemoryRecord,
+	MemorySecret,
+	MemoryStateItem,
+	MemoryTimelineScene,
 	MilestoneDeviation,
 	NodeContextDetail,
 	NodeRewriteMode,
 	NodeRewriteRange,
+	NotebookPage,
+	NotebookVersion,
 	OpeningCandidateRecord,
 	OpeningCandidateStatus,
+	PlayerEdit,
+	PlayerEditKind,
 	PreferenceEvent,
+	SceneCard,
+	SceneCardActor,
 	SceneControl,
 	ScenePace,
 	SceneSegment,
@@ -50,8 +66,17 @@ import type {
 	TurnRunEvent,
 	TurnRunRecord,
 	TurnTrace,
+	WikiPage,
 } from "@dramaticer/core";
 import type { StoryPath } from "./story.js";
+
+export type {
+	BlueprintSuggestionStatus,
+	ImportEntryKind,
+	ImportMode,
+	NotebookVersion,
+	PlayerEdit,
+};
 
 /** 对某个楼层操作后返回新楼层与操作后的当前路径。 */
 export interface NodeActionResult {
@@ -470,4 +495,191 @@ export interface ContextReinjectRequest {
 export interface ContextReinjectQueueView {
 	readonly storyId: string;
 	readonly items: readonly ContextReinjectItem[];
+}
+
+export interface DirectorMutedLineView {
+	readonly lineId: string;
+	readonly nodeId: string | null;
+	readonly createdAt: string;
+}
+
+export interface DirectorLineItemView extends DirectorLine {
+	readonly pinned: boolean;
+	readonly locked: boolean;
+	readonly by: "player" | "ai";
+	readonly openedDepth: number;
+	readonly lastTouchedDepth: number;
+	readonly remaining: number | null;
+	readonly muted: boolean;
+}
+
+export interface DirectorLinesView {
+	readonly storyId: string;
+	readonly headNodeId: string | null;
+	readonly muted: readonly DirectorMutedLineView[];
+	readonly pinned: readonly string[];
+	readonly maxOpenPromises: number;
+	readonly lines: readonly DirectorLineItemView[];
+}
+
+export interface DirectorLineUndoResult extends DirectorLinesView {
+	readonly mutedLineId: string;
+}
+
+export interface StoryMemorySituationView {
+	readonly text: string;
+	readonly cardStateful: boolean;
+}
+
+export interface StoryMemoryRejectionView {
+	readonly id: number;
+	readonly nodeId: string | null;
+	readonly kind: string;
+	readonly text: string;
+	readonly reason: string;
+	readonly createdAt: string;
+}
+
+export interface StoryMemoryView {
+	readonly storyId: string;
+	readonly headNodeId: string | null;
+	readonly notebook: readonly NotebookPage[];
+	readonly pages: readonly WikiPage[];
+	readonly situation: StoryMemorySituationView | null;
+	readonly state: readonly MemoryStateItem[];
+	readonly secrets: readonly MemorySecret[];
+	readonly timeline: readonly MemoryTimelineScene[];
+	readonly prefs: readonly MemoryPref[];
+	readonly rejections: readonly StoryMemoryRejectionView[];
+}
+
+export interface NotebookHistoryView {
+	readonly storyId: string;
+	readonly entityId: string;
+	readonly versions: readonly NotebookVersion[];
+}
+
+export interface NotebookUpdateResponse {
+	readonly storyId: string;
+	readonly notebook: readonly NotebookPage[];
+}
+
+export interface MemoryRecordsView {
+	readonly storyId: string;
+	readonly records: readonly MemoryRecord[];
+}
+
+export interface MemoryEditHistoryView {
+	readonly storyId: string;
+	readonly kind: PlayerEditKind;
+	readonly target: string;
+	readonly edits: readonly PlayerEdit[];
+	readonly versions: readonly MemoryStateItem["history"][number][];
+}
+
+export interface MemoryRecomputeWikiResult {
+	readonly ok: true;
+	readonly pages: readonly WikiPage[];
+	readonly page: WikiPage | null;
+}
+
+export interface ContextBreakdownDetailView {
+	readonly nodeId: string;
+	readonly totalTokens: number;
+	readonly budgetTokens: number;
+	readonly categories: readonly ContextBreakdownCategory[];
+}
+
+export interface ContextBreakdownResponse {
+	readonly storyId: string;
+	readonly nodeId: string | null;
+	readonly breakdown: ContextBreakdownDetailView | null;
+	readonly droppedCount: number;
+}
+
+export interface StoryDockPresentActorView {
+	readonly name: string;
+	readonly pageId: string | null;
+	readonly want: string | null;
+	readonly hides: readonly string[];
+	readonly now: readonly {
+		readonly target: string;
+		readonly path: readonly string[];
+		readonly item: string;
+		readonly value: JsonValue;
+	}[];
+}
+
+export interface StoryDockSoonActorView {
+	readonly pageId: string;
+	readonly name: string;
+	readonly floorsAgo: number;
+}
+
+export interface StoryDockSceneGoalView {
+	readonly nodeId: string;
+	readonly present: readonly SceneCardActor[];
+	readonly change: string;
+	readonly source: string;
+	readonly locked: boolean;
+}
+
+export interface StoryDockView {
+	readonly storyId: string;
+	readonly present: readonly StoryDockPresentActorView[];
+	readonly secrets: readonly MemorySecret[];
+	readonly soon: readonly StoryDockSoonActorView[];
+	readonly sceneGoal: StoryDockSceneGoalView | null;
+	readonly recap: string | null;
+}
+
+export interface StoryLoreCopyEntryView {
+	readonly id: string;
+	readonly source: string;
+	readonly name: string;
+	readonly content: string;
+	readonly constant: boolean;
+	readonly keywords: readonly string[];
+	readonly kind: ImportEntryKind;
+	readonly tokens: number;
+	readonly edited: boolean;
+	readonly disabled: boolean;
+	readonly locked: boolean;
+	readonly memory: boolean;
+}
+
+export interface StoryLoreKindCountView {
+	readonly kind: ImportEntryKind;
+	readonly count: number;
+}
+
+export interface StoryLoreCopyView {
+	readonly storyId: string;
+	readonly cardName: string | null;
+	readonly importMode: ImportMode;
+	readonly entries: readonly StoryLoreCopyEntryView[];
+	readonly kinds: readonly StoryLoreKindCountView[];
+	readonly fixedTokens: {
+		readonly before: number;
+		readonly after: number;
+	};
+}
+
+export interface StoryLorePreviewView {
+	readonly id: string;
+	readonly kind: ImportEntryKind;
+	readonly constant: boolean;
+	readonly keywords: readonly string[];
+	readonly condition: string;
+	readonly hit: boolean;
+	readonly reason: string;
+}
+
+export interface LoreEditHistoryView {
+	readonly edits: readonly PlayerEdit[];
+}
+
+export interface SceneGoalUpdateResult {
+	readonly ok: true;
+	readonly sceneGoal: StoryDockSceneGoalView | null;
 }

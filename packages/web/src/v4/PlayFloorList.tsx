@@ -1,4 +1,5 @@
 import type { RerollReason } from "@dramaticer/core";
+import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import { useEffect, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import { FloorFrame } from "../components/chat/FloorFrame";
@@ -44,6 +45,11 @@ export function PlayFloorList({
 	const [revealedHidden, setRevealedHidden] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
+	const [moreActsNodeId, setMoreActsNodeId] = useState<string | null>(null);
+	const [selectedSandboxPerms, setSelectedSandboxPerms] = useState<
+		Readonly<Record<string, Partial<Record<SandboxDomainGroup, boolean>>>>
+	>({});
+	const [applyingSandboxPerms, setApplyingSandboxPerms] = useState(false);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱提示状态
 	useEffect(() => {
@@ -52,6 +58,8 @@ export function PlayFloorList({
 		setSelectionPop(null);
 		setUndoFor(null);
 		setRevealedHidden(new Set());
+		setMoreActsNodeId(null);
+		setSelectedSandboxPerms({});
 	}, [storyId]);
 
 	useEffect(() => {
@@ -566,20 +574,48 @@ export function PlayFloorList({
 										从这里分支
 									</button>
 								)}
-								{session.visualStageEnabled ? (
+								<span
+									className={
+										moreActsNodeId === node.id
+											? "flr-acts-extra open"
+											: "flr-acts-extra"
+									}
+								>
+									{session.visualStageEnabled ? (
+										<button
+											type="button"
+											disabled={busy || organizing.has(node.id)}
+											onClick={() => {
+												setMoreActsNodeId(null);
+												session.organizeImages(node.id);
+											}}
+										>
+											{organizing.has(node.id) ? "整理中…" : "画这一幕"}
+										</button>
+									) : null}
 									<button
 										type="button"
-										disabled={busy || organizing.has(node.id)}
-										onClick={() => session.organizeImages(node.id)}
+										disabled={busy}
+										onClick={() => {
+											setMoreActsNodeId(null);
+											session.openContextFull(node.id);
+										}}
 									>
-										{organizing.has(node.id) ? "整理中…" : "画这一幕"}
+										上下文
 									</button>
-								) : null}
+								</span>
 								<button
 									type="button"
-									onClick={() => session.openContextFull(node.id)}
+									className="flr-more-btn"
+									aria-label="更多楼层操作"
+									aria-expanded={moreActsNodeId === node.id}
+									onClick={() =>
+										setMoreActsNodeId((current) =>
+											current === node.id ? null : node.id,
+										)
+									}
 								>
-									上下文
+									⋯
 								</button>
 							</div>
 							{imageHint?.nodeId === node.id ? (
@@ -826,48 +862,134 @@ export function PlayFloorList({
 			</div>
 			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
 				<output className="sandbox-notice">
-					<span>
-						{unallowedBlocked.length === 1
-							? `卡片试图加载外部资源（${unallowedBlocked[0]}），已按安全沙箱拦截。可按用途逐个放行，或前往管理设定配置 API 权限。`
-							: `卡片请求了 ${unallowedBlocked.length} 个外部域名（${unallowedBlocked
-									.slice(0, 3)
-									.join(
-										"、",
-									)}${unallowedBlocked.length > 3 ? " 等" : ""}），已按安全沙箱拦截。请按用途逐项放行。`}
-					</span>
-					{unallowedBlocked.slice(0, 2).map((domain) => (
-						<span key={domain} className="sandbox-notice-actions">
-							<button
-								type="button"
-								className="btn sm"
-								disabled={allowingDomain !== null}
-								onClick={() => void session.allowBlockedDomain(domain, "media")}
-							>
-								{allowingDomain === domain ? "放行中…" : `允许图床 ${domain}`}
-							</button>
-							<button
-								type="button"
-								className="btn ghost sm"
-								disabled={allowingDomain !== null}
-								onClick={() => void session.allowBlockedDomain(domain, "cdn")}
-							>
-								允许 CDN
-							</button>
-						</span>
-					))}
-					<TLink
-						className="btn ghost sm"
-						to={`/stories/${encodeURIComponent(storyId)}/lore`}
-					>
-						管理设定
-					</TLink>
-					<button
-						type="button"
-						className="btn ghost sm"
-						onClick={() => setSandboxDismissed(true)}
-					>
-						忽略
-					</button>
+					<div className="sandbox-notice-head">
+						<strong>
+							{unallowedBlocked.length === 1
+								? `卡片请求加载外部域名（${unallowedBlocked[0]}），已按安全沙箱拦截`
+								: `卡片请求了 ${unallowedBlocked.length} 个外部域名，已按安全沙箱拦截`}
+						</strong>
+						<span>请按分组逐项勾选确认需要放行的权限（默认全部拦截）：</span>
+					</div>
+					<div className="sandbox-notice-checklist">
+						{(
+							[
+								[
+									"media",
+									"图床与静态媒体",
+									"仅允许图片、音视频与字体，禁止脚本与联网请求",
+								],
+								[
+									"cdn",
+									"公开前端 CDN",
+									"仅允许 HTTPS 加载脚本与样式，禁止请求该域名接口",
+								],
+								[
+									"api",
+									"自定义 API",
+									"允许卡片通过 fetch/XHR/WebSocket 通信（禁止内网 IP）",
+								],
+							] as const
+						).map(([group, title, desc]) => (
+							<div key={group} className="sandbox-notice-group">
+								<div className="sandbox-notice-group-meta">
+									<strong>{title}</strong>
+									<span className="muted">{desc}</span>
+								</div>
+								<div className="sandbox-notice-domains">
+									{unallowedBlocked.map((domain) => {
+										const checked =
+											selectedSandboxPerms[domain]?.[group] === true;
+										return (
+											<label
+												key={`${group}:${domain}`}
+												className="sandbox-notice-check"
+											>
+												<input
+													type="checkbox"
+													checked={checked}
+													disabled={
+														applyingSandboxPerms || allowingDomain !== null
+													}
+													onChange={(event) => {
+														const nextChecked = event.target.checked;
+														setSelectedSandboxPerms((prev) => ({
+															...prev,
+															[domain]: {
+																...(prev[domain] ?? {}),
+																[group]: nextChecked,
+															},
+														}));
+													}}
+												/>
+												<span>{domain}</span>
+											</label>
+										);
+									})}
+								</div>
+							</div>
+						))}
+					</div>
+					<div className="sandbox-notice-actions">
+						<button
+							type="button"
+							className="btn sm gold"
+							disabled={
+								applyingSandboxPerms ||
+								allowingDomain !== null ||
+								!unallowedBlocked.some((domain) => {
+									const groups = selectedSandboxPerms[domain];
+									return (
+										groups !== undefined &&
+										(groups.media === true ||
+											groups.cdn === true ||
+											groups.api === true)
+									);
+								})
+							}
+							onClick={() => {
+								const tasks: { domain: string; group: SandboxDomainGroup }[] =
+									[];
+								for (const domain of unallowedBlocked) {
+									const groups = selectedSandboxPerms[domain];
+									if (groups === undefined) continue;
+									for (const group of ["media", "cdn", "api"] as const) {
+										if (groups[group] === true) {
+											tasks.push({ domain, group });
+										}
+									}
+								}
+								if (tasks.length === 0) return;
+								setApplyingSandboxPerms(true);
+								void (async () => {
+									try {
+										for (const item of tasks) {
+											await session.allowBlockedDomain(item.domain, item.group);
+										}
+										setSelectedSandboxPerms({});
+									} finally {
+										setApplyingSandboxPerms(false);
+									}
+								})();
+							}}
+						>
+							{applyingSandboxPerms || allowingDomain !== null
+								? "放行中…"
+								: "确认放行所选权限"}
+						</button>
+						<TLink
+							className="btn ghost sm"
+							to={`/stories/${encodeURIComponent(storyId)}/lore`}
+						>
+							管理设定
+						</TLink>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => setSandboxDismissed(true)}
+						>
+							忽略
+						</button>
+					</div>
 				</output>
 			) : null}
 		</>

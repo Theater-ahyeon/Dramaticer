@@ -336,13 +336,15 @@ export function Tog({
 	);
 }
 
-/** 就地修改：点一下就能改，离开时内容变了才提交。 */
+/** 就地修改：点一下就能改，离开时内容变了才提交，Esc 撤回。 */
 export function Editable({
 	value,
 	onCommit,
 	as = "p",
 	className,
 	placeholder,
+	ariaLabel,
+	multiline,
 }: {
 	readonly value: string;
 	readonly onCommit: (text: string) => void;
@@ -350,19 +352,52 @@ export function Editable({
 	readonly className?: string;
 	/** 空的时候显示的浅色提示；不算内容，也不会被保存。 */
 	readonly placeholder?: string;
+	readonly ariaLabel?: string;
+	readonly multiline?: boolean;
 }) {
 	const Tag = as;
+	const [dirty, setDirty] = useState(false);
+	const [trackedValue, setTrackedValue] = useState(value);
+	if (trackedValue !== value) {
+		setTrackedValue(value);
+		setDirty(false);
+	}
+	const skipCommitRef = useRef(false);
+	const isMultiline = multiline ?? (as === "p" || as === "dd");
 	return (
 		<Tag
 			className={className}
+			// biome-ignore lint/a11y/useSemanticElements: contentEditable <Tag> preserves inline p/h3/dd semantics while exposing textbox role
+			role="textbox"
+			aria-label={ariaLabel ?? placeholder ?? "可编辑内容"}
+			aria-multiline={isMultiline ? "true" : undefined}
 			data-placeholder={placeholder}
+			data-dirty={dirty ? "" : undefined}
 			contentEditable
 			suppressContentEditableWarning
-			onBlur={(event) => {
+			onInput={(event) => {
 				const text = (event.currentTarget.textContent ?? "").trim();
+				setDirty(text !== value.trim());
+			}}
+			onBlur={(event) => {
+				if (skipCommitRef.current) {
+					skipCommitRef.current = false;
+					setDirty(false);
+					return;
+				}
+				const text = (event.currentTarget.textContent ?? "").trim();
+				setDirty(false);
 				if (text !== value.trim()) onCommit(text);
 			}}
 			onKeyDown={(event) => {
+				if (event.key === "Escape") {
+					event.preventDefault();
+					skipCommitRef.current = true;
+					event.currentTarget.textContent = value;
+					setDirty(false);
+					event.currentTarget.blur();
+					return;
+				}
 				if (event.key === "Enter" && !event.shiftKey) {
 					event.preventDefault();
 					event.currentTarget.blur();

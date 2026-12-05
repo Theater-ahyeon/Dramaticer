@@ -1,10 +1,13 @@
-import type { BlueprintEntry } from "../domain/blueprint.js";
+import type {
+	BlueprintEntry,
+	BlueprintMilestone,
+} from "../domain/blueprint.js";
 import {
 	type DirectorLineState,
 	collectDirectorLineHistoryIds,
 } from "../domain/director-lines.js";
 import type { StoryStore } from "../store/story-store.js";
-import { readMilestoneProgress } from "./milestones.js";
+import { milestonePromiseLineId, readMilestoneProgress } from "./milestones.js";
 
 /** 章末检查的里程碑四态。 */
 export const MILESTONE_DEVIATION_STATES = [
@@ -69,6 +72,24 @@ function assertNonNegativeInteger(value: number, label: string): void {
 	}
 }
 
+function formatMilestoneLineLabels(
+	lineIds: readonly string[],
+	milestone: BlueprintMilestone,
+	byLineId: ReadonlyMap<string, DirectorLineState>,
+): string {
+	return lineIds
+		.map((id) => {
+			const live = byLineId.get(id)?.line.want;
+			if (live !== undefined && live.trim().length > 0) return `「${live}」`;
+			const matched = milestone.prerequisites.find(
+				(prereq) => milestonePromiseLineId(milestone.id, prereq) === id,
+			);
+			if (matched !== undefined) return `「${matched}」`;
+			return `「${milestone.want}」`;
+		})
+		.join("、");
+}
+
 /**
  * 逐条判定里程碑状态：
  * - 有前提条件被章末清点作废 → 已不可能；
@@ -96,7 +117,7 @@ export function checkMilestoneDeviation(
 			return {
 				milestoneId: item.milestone.id,
 				state: "lost",
-				reason: `铺垫线 ${retiredLines.join("、")} 在章末清点里被作废`,
+				reason: `前提铺垫 ${formatMilestoneLineLabels(retiredLines, item.milestone, byLineId)} 在章末清点里被作废`,
 				options: [...MILESTONE_DEVIATION_OPTIONS],
 			};
 		}
@@ -127,7 +148,7 @@ export function checkMilestoneDeviation(
 			return {
 				milestoneId: item.milestone.id,
 				state: "blocked",
-				reason: `铺垫线 ${staleLineIds.join("、")} 已经至少 ${input.clueAgeWarning} 楼没有被触及`,
+				reason: `前提铺垫 ${formatMilestoneLineLabels(staleLineIds, item.milestone, byLineId)} 已经至少 ${input.clueAgeWarning} 楼没有被触及`,
 				options: [...MILESTONE_DEVIATION_OPTIONS],
 			};
 		}

@@ -27,9 +27,17 @@ import {
 import type {
 	BackgroundHealthView,
 	BackgroundReplayResult,
+	DirectorInterferenceStatsView,
+	DirectorLineUndoResult,
+	DirectorLinesView,
 	FloorCost,
+	FloorNoteView,
+	RerollRatesView,
+	StoryFloorsView,
+	StoryOverviewView,
 	StoryReplayRunsView,
 	StoryStagePanelsResponse,
+	VectorRequeueResult,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
@@ -75,13 +83,18 @@ export async function handleNextStoryRoute(
 	if (third === "stats" && fourth === "rerolls" && parts.length === 4) {
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
-		sendJson(res, 200, readRerollRates(options.store, storyId));
+		const report: RerollRatesView = readRerollRates(options.store, storyId);
+		sendJson(res, 200, report);
 		return true;
 	}
 	if (third === "background" && fourth === "health" && parts.length === 4) {
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
-		sendJson(res, 200, await backgroundHealthView(options, storyId));
+		const health: BackgroundHealthView = await backgroundHealthView(
+			options,
+			storyId,
+		);
+		sendJson(res, 200, health);
 		return true;
 	}
 	if (third === "background" && fourth === "replay" && parts.length === 4) {
@@ -225,19 +238,22 @@ export async function handleNextStoryRoute(
 			options.scheduler.schedule(storyId);
 		}
 		const vectorStats = options.store.getStaleVectorStats(storyId);
-		sendJson(res, 200, {
+		const result: VectorRequeueResult = {
 			storyId,
 			requeued,
 			staleVectorCount: vectorStats.staleCount,
 			driftedEmbeddingModel: vectorStats.driftedModel,
-		});
+		};
+		sendJson(res, 200, result);
 		return true;
 	}
 	if (third === "director") {
 		if (fourth === "stats" && parts.length === 4) {
 			requireMethod(method, ["GET"]);
 			requireStory(options.store, storyId);
-			sendJson(res, 200, readDirectorInterferenceStats(options.store, storyId));
+			const stats: DirectorInterferenceStatsView =
+				readDirectorInterferenceStats(options.store, storyId);
+			sendJson(res, 200, stats);
 			return true;
 		}
 		if (fourth === "lines" && parts.length === 4) {
@@ -293,17 +309,21 @@ export async function handleNextStoryRoute(
 				nodeId,
 				lineId,
 			});
-			sendJson(res, 200, {
+			const result: DirectorLineUndoResult = {
 				...directorLinesView(options, storyId),
 				mutedLineId: lineId,
-			});
+			};
+			sendJson(res, 200, result);
 			return true;
 		}
 	}
 	return false;
 }
 
-function directorLinesView(options: ApiRouteOptions, storyId: string) {
+function directorLinesView(
+	options: ApiRouteOptions,
+	storyId: string,
+): DirectorLinesView {
 	const head = options.store.getHead(storyId);
 	const muted = options.store.listMutedDirectorLines(storyId);
 	const mutedIds = new Set(muted.map((item) => item.lineId));
@@ -354,7 +374,10 @@ function plainExcerpt(raw: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-function storyOverview(options: ApiRouteOptions, storyId: string) {
+function storyOverview(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryOverviewView {
 	const store = options.store;
 	const head = store.getHead(storyId);
 	if (head === null) {
@@ -405,7 +428,10 @@ const HINT_TITLES: Readonly<Record<string, string>> = {
 };
 
 /** 当前路径上每一楼的场次条、批注与开销；正文仍从路径接口读。 */
-function storyFloors(options: ApiRouteOptions, storyId: string) {
+function storyFloors(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryFloorsView {
 	const store = options.store;
 	const head = store.getHead(storyId);
 	if (head === null) return { storyId, headNodeId: null, floors: [] };
@@ -420,7 +446,7 @@ function storyFloors(options: ApiRouteOptions, storyId: string) {
 		sceneStarts.set(segment.startNodeId, index + 1);
 	});
 	const floors = path.map((node, index) => {
-		const notes: FloorNote[] = [];
+		const notes: FloorNoteView[] = [];
 		let slate: {
 			scene: number;
 			present: readonly string[];

@@ -277,7 +277,7 @@ describe("本轮上下文的构成", () => {
 
 		const breakdown = readContextBreakdown(store, "a1");
 		const item = breakdown?.categories[0]?.items[0];
-		expect(item?.label).toBe("state · state:3 条 diff");
+		expect(item?.label).toBe("状态：3 条变化");
 		expect(item?.source).toEqual({ kind: "segment", segmentId: "state" });
 	});
 });

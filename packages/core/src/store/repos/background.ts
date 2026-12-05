@@ -233,12 +233,30 @@ export class BackgroundRepo extends StoreRepo {
 			)
 			RETURNING id`,
 		);
+		const existingRows = this.db
+			.prepare(
+				`SELECT node_id, kind, status
+				FROM background_jobs
+				WHERE story_id = ? AND node_id IS NOT NULL`,
+			)
+			.all(input.storyId) as {
+			readonly node_id: string;
+			readonly kind: string;
+			readonly status: string;
+		}[];
+		const existingActive = new Set<string>();
+		for (const row of existingRows) {
+			if (row.status !== "discarded" && row.status !== "stale") {
+				existingActive.add(`${row.node_id}\u0000${row.kind}`);
+			}
+		}
 		const created: BackgroundJob[] = [];
 		this.db.transaction(() => {
 			for (const nodeId of nodeIds) {
 				for (const kind of kinds) {
 					const condition = conditionFor(kind);
 					if (condition === "story") continue;
+					if (existingActive.has(`${nodeId}\u0000${kind}`)) continue;
 					const eligible =
 						condition === "settled"
 							? settled.has(nodeId)
