@@ -94,6 +94,7 @@ export function Lore() {
 	);
 	const codex = useLoad(() => api.getCodex(storyId), [storyId]);
 	const plugins = useLoad(() => api.getStoryPlugins(storyId), [storyId]);
+	const importAudit = useLoad(() => api.getImportAudit(storyId), [storyId]);
 	const [filter, setFilter] = useState<string>("all");
 	const [importing, setImporting] = useState(false);
 	const [open, setOpen] = useState<string | null>(null);
@@ -273,8 +274,31 @@ export function Lore() {
 						lore.reload();
 						codex.reload();
 						story.reload();
+						importAudit.reload();
 					}}
 				/>
+			) : null}
+			{(importAudit.data?.warnings?.length ?? 0) > 0 ? (
+				<aside
+					className="v4err"
+					aria-label="导入提示"
+					data-testid="import-audit-warnings"
+					style={{ marginBottom: 12 }}
+				>
+					<strong>导入提示</strong>
+					<ul>
+						{(importAudit.data?.warnings ?? []).map((w) => (
+							<li key={w.code}>
+								<div>
+									<b>{w.title}</b>：{w.message}
+								</div>
+								{w.itemNames && w.itemNames.length > 0 ? (
+									<div className="muted">涉及项：{w.itemNames.join("、")}</div>
+								) : null}
+							</li>
+						))}
+					</ul>
+				</aside>
 			) : null}
 			{codex.data?.worldCodexEnabled &&
 			(!showLoreCopy || search.get("codex") !== null) ? (

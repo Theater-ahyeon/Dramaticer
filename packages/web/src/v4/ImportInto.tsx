@@ -1,4 +1,5 @@
 import type {
+	ImportAuditWarning,
 	ImportStoryCounts,
 	ImportStoryRequest,
 	ImportStoryResult,
@@ -27,6 +28,7 @@ export function ImportInto({
 	const [reading, setReading] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [result, setResult] = useState<ImportStoryResult | null>(null);
+	const [warnings, setWarnings] = useState<readonly ImportAuditWarning[]>([]);
 	const [error, setError] = useState<unknown>(null);
 
 	const onCardChange = async (
@@ -79,6 +81,12 @@ export function ImportInto({
 			};
 			const imported = await api.importCard(storyId, request);
 			setResult(imported);
+			try {
+				const audit = await api.getImportAudit(storyId);
+				setWarnings(audit.warnings ?? []);
+			} catch {
+				setWarnings([]);
+			}
 			onDone();
 		} catch (value) {
 			setError(value);
@@ -116,6 +124,25 @@ export function ImportInto({
 				<div className="import-result">
 					<h2>{result.cardName}</h2>
 					<ImportCounts counts={result.imported} />
+					{warnings.length > 0 ? (
+						<aside
+							className="v4err"
+							aria-label="导入提示"
+							data-testid="import-result-warnings"
+						>
+							<strong>导入提示：</strong>
+							<ul>
+								{warnings.map((w) => (
+									<li key={w.code}>
+										{w.title}：{w.message}
+										{w.itemNames && w.itemNames.length > 0
+											? `（${w.itemNames.join("、")}）`
+											: ""}
+									</li>
+								))}
+							</ul>
+						</aside>
+					) : null}
 				</div>
 			)}
 		</section>

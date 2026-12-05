@@ -373,6 +373,13 @@ function turnOptions(
 	storyId: string,
 	options: TurnRouteOptions,
 ): Omit<GenerateAssistantTurnOptions, "userNodeId"> {
+	const transportRewriterPlugin = runtime.storyScope.isPluginEnabled(
+		"compat.st-worldbook",
+	)
+		? "compat.st-worldbook"
+		: runtime.storyScope.isPluginEnabled("compat.st-preset")
+			? "compat.st-preset"
+			: undefined;
 	return {
 		store: options.store,
 		client: runtime.chatClient,
@@ -380,6 +387,11 @@ function turnOptions(
 		template: runtime.template,
 		providers: runtime.providers,
 		transportRewriter: runtime.transportRewriter,
+		...(transportRewriterPlugin === undefined
+			? {}
+			: { transportRewriterPlugin }),
+		worldGuards: runtime.storyScope.worldGuards,
+		afterTurnHooks: runtime.storyScope.afterTurnHooks,
 		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
 		structuredOutput: runtime.settings.structuredOutput,

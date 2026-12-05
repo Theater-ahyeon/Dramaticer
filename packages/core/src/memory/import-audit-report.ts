@@ -1,3 +1,9 @@
+import {
+	IMPORT_AUDIT_WARNINGS_KV_KEY,
+	type ImportAuditWarning,
+} from "../domain/memory.js";
+import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
+import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import {
 	IMPORT_ENTRY_KINDS,
@@ -57,6 +63,7 @@ export interface ImportAuditReport {
 	readonly authorOptions: readonly ImportAuditReviewEntry[];
 	readonly pluginResidue: readonly ImportAuditReviewEntry[];
 	readonly tokens: ImportAuditTokenEstimate;
+	readonly warnings?: readonly ImportAuditWarning[];
 }
 
 export interface BuildImportAuditReportInput {
@@ -64,6 +71,7 @@ export interface BuildImportAuditReportInput {
 	readonly entries: readonly ImportAuditEntry[];
 	readonly loreEntries: readonly LoreEntry[];
 	readonly estimator?: TokenEstimator;
+	readonly warnings?: readonly ImportAuditWarning[];
 }
 
 /**
@@ -150,7 +158,88 @@ export function buildImportAuditReport(
 			beforeEntries: beforeLines.length,
 			afterEntries: afterLines.length,
 		},
+		...(input.warnings !== undefined && input.warnings.length > 0
+			? { warnings: input.warnings }
+			: {}),
 	};
+}
+
+function parseImportAuditWarning(raw: JsonValue): ImportAuditWarning | null {
+	if (!isJsonObject(raw)) return null;
+	const code = typeof raw.code === "string" ? raw.code.trim() : "";
+	const severity =
+		raw.severity === "warning" || raw.severity === "info"
+			? raw.severity
+			: "warning";
+	const title = typeof raw.title === "string" ? raw.title.trim() : "";
+	const message = typeof raw.message === "string" ? raw.message.trim() : "";
+	if (code.length === 0 || title.length === 0 || message.length === 0) {
+		return null;
+	}
+	const itemNames = Array.isArray(raw.itemNames)
+		? raw.itemNames.filter(
+				(item): item is string =>
+					typeof item === "string" && item.trim().length > 0,
+			)
+		: undefined;
+	return {
+		code,
+		severity,
+		title,
+		message,
+		...(itemNames !== undefined && itemNames.length > 0 ? { itemNames } : {}),
+	};
+}
+
+function serializeImportAuditWarning(warning: ImportAuditWarning): JsonObject {
+	return {
+		code: warning.code,
+		severity: warning.severity,
+		title: warning.title,
+		message: warning.message,
+		...(warning.itemNames !== undefined && warning.itemNames.length > 0
+			? { itemNames: [...warning.itemNames] }
+			: {}),
+	};
+}
+
+export function readImportAuditWarnings(
+	store: Pick<StoryStore, "getStoryValue">,
+	storyId: string,
+): ImportAuditWarning[] {
+	const raw = store.getStoryValue(storyId, IMPORT_AUDIT_WARNINGS_KV_KEY);
+	if (!Array.isArray(raw)) return [];
+	const parsed: ImportAuditWarning[] = [];
+	for (const item of raw) {
+		const warning = parseImportAuditWarning(item);
+		if (warning !== null) parsed.push(warning);
+	}
+	return parsed;
+}
+
+export function writeImportAuditWarnings(
+	store: Pick<StoryStore, "setStoryValue">,
+	storyId: string,
+	warnings: readonly ImportAuditWarning[],
+): void {
+	store.setStoryValue(
+		storyId,
+		IMPORT_AUDIT_WARNINGS_KV_KEY,
+		warnings.map(serializeImportAuditWarning),
+	);
+}
+
+export function mergeImportAuditWarnings(
+	store: Pick<StoryStore, "getStoryValue" | "setStoryValue">,
+	storyId: string,
+	incoming: readonly ImportAuditWarning[],
+): void {
+	if (incoming.length === 0) return;
+	const existing = readImportAuditWarnings(store, storyId);
+	const byCode = new Map<string, ImportAuditWarning>();
+	for (const item of existing) byCode.set(item.code, item);
+	for (const item of incoming) byCode.set(item.code, item);
+	writeImportAuditWarnings(store, storyId, [...byCode.values()]);
 }
 
 function estimateSection(

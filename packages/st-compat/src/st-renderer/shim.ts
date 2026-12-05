@@ -11,6 +11,7 @@ export interface StCardUiScriptInput {
 	readonly characterName: string;
 	readonly raw: string;
 	readonly mvu: JsonValue;
+	readonly nativeState?: JsonValue;
 	readonly scripts: readonly Pick<StHelperScript, "id" | "name" | "content">[];
 	readonly events: Readonly<Record<string, string>>;
 }
@@ -21,6 +22,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		characterName: input.characterName,
 		raw: input.raw,
 		mvu: input.mvu,
+		nativeState: input.nativeState ?? {},
 		events: input.events,
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
@@ -43,6 +45,18 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		if (value === undefined) return undefined;
 		return JSON.parse(JSON.stringify(value));
 	}
+	function deepFreeze(value) {
+		if (Array.isArray(value)) {
+			for (var i = 0; i < value.length; i += 1) deepFreeze(value[i]);
+			return Object.freeze(value);
+		}
+		if (isObject(value)) {
+			Object.keys(value).forEach(function (k) { deepFreeze(value[k]); });
+			return Object.freeze(value);
+		}
+		return value;
+	}
+	var nativeView = deepFreeze(isObject(boot.nativeState) ? clone(boot.nativeState) : {});
 	function report(error) {
 		console.error("[st-compat]", error);
 	}
@@ -90,18 +104,30 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function getVariables() {
 		return clone(local);
 	}
+	function getNativeVariables() {
+		return clone(nativeView);
+	}
+	function getNativeVariable(path) {
+		return clone(readPath(nativeView, splitPath(path)));
+	}
 	function getVariable(path) {
-		return clone(readPath(local, splitPath(path)));
+		var segments = splitPath(path);
+		if (segments[0] === "$native") {
+			return clone(readPath(nativeView, segments.slice(1)));
+		}
+		return clone(readPath(local, segments));
 	}
 	function insertOrAssignVariable(path, value) {
 		var segments = splitPath(path);
 		if (segments.length === 0) throw new Error("变量路径不能为空");
+		if (segments[0] === "$native") throw new Error("禁止写入只读原生投影 $native");
 		writePath(local, segments, clone(value));
 		writeState(["mvu"].concat(segments), "set", clone(value));
 	}
 	function insertOrAssignVariables(values) {
 		if (!isObject(values)) throw new Error("变量必须是对象");
 		Object.keys(values).forEach(function (key) {
+			if (key === "$native") return;
 			writePath(local, [key], clone(values[key]));
 			writeState(["mvu", key], "set", clone(values[key]));
 		});
@@ -109,12 +135,16 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function deleteVariable(path) {
 		var segments = splitPath(path);
 		if (segments.length === 0) return;
+		if (segments[0] === "$native") throw new Error("禁止修改只读原生投影 $native");
 		deletePath(local, segments);
 		writeState(["mvu"].concat(segments), "delete");
 	}
 	function replaceVariables(values) {
 		var before = local;
 		var after = isObject(values) ? clone(values) : {};
+		if (isObject(after) && Object.prototype.hasOwnProperty.call(after, "$native")) {
+			delete after.$native;
+		}
 		local = after;
 		Object.keys(after).forEach(function (key) {
 			writeState(["mvu", key], "set", clone(after[key]));
@@ -235,6 +265,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 
 	var api = {
 		getVariables: getVariables,
+		getNativeVariables: getNativeVariables,
+		getNativeVariable: getNativeVariable,
 		getVariable: getVariable,
 		insertOrAssignVariable: insertOrAssignVariable,
 		insertOrAssignVariables: insertOrAssignVariables,

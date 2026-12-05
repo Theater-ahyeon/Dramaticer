@@ -294,6 +294,7 @@ export async function handleCreateFromCard(
 	const cardCodec = requireExtensionCodec(
 		options.extensions.content.card,
 		"角色卡",
+		options.store,
 	);
 	const body = await readObjectBody(
 		req,
@@ -399,6 +400,7 @@ export async function handleImport(
 	const cardCodec = requireExtensionCodec(
 		options.extensions.content.card,
 		"角色卡",
+		options.store,
 	);
 	const body = await readObjectBody(
 		req,

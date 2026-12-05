@@ -1,3 +1,4 @@
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import {
 	CORDIS_PLUGIN_CATALOG,
 	type CordisPluginDescriptor,
@@ -34,6 +35,92 @@ export interface StagedWorldAxiom {
 }
 
 export const WORLD_CODEX_STAGED_AXIOMS_KV_KEY = "world_codex.staged_axioms";
+
+const GLOBAL_PLUGIN_SETTINGS_CACHE = new WeakMap<
+	object,
+	Record<string, boolean>
+>();
+
+function resolveGlobalPluginFilePath(store: object): string | null {
+	if (
+		"isFileBacked" in store &&
+		typeof store.isFileBacked === "function" &&
+		store.isFileBacked() === true &&
+		"getDatabasePath" in store &&
+		typeof store.getDatabasePath === "function"
+	) {
+		const dbPath: unknown = store.getDatabasePath();
+		if (typeof dbPath === "string" && dbPath.trim().length > 0) {
+			return `${dbPath}.plugins.json`;
+		}
+	}
+	return null;
+}
+
+function sanitizeGlobalPluginRecord(raw: unknown): Record<string, boolean> {
+	if (!isJsonObject(raw)) return {};
+	const clean: Record<string, boolean> = {};
+	for (const [key, val] of Object.entries(raw)) {
+		if (typeof val === "boolean") {
+			clean[key] = val;
+		}
+	}
+	return clean;
+}
+
+/** 读取宿主级全局插件默认开关（优先读内存缓存，文件库持久化至 `<dbPath>.plugins.json`）。 */
+export function readGlobalPluginSettings(
+	store: object,
+): Record<string, boolean> {
+	const cached = GLOBAL_PLUGIN_SETTINGS_CACHE.get(store);
+	if (cached !== undefined) return { ...cached };
+
+	const filePath = resolveGlobalPluginFilePath(store);
+	let loaded: Record<string, boolean> = {};
+	if (filePath !== null && existsSync(filePath)) {
+		try {
+			const parsed: unknown = JSON.parse(readFileSync(filePath, "utf8"));
+			loaded = sanitizeGlobalPluginRecord(parsed);
+		} catch {
+			loaded = {};
+		}
+	}
+	GLOBAL_PLUGIN_SETTINGS_CACHE.set(store, loaded);
+	return { ...loaded };
+}
+
+/** 写入或合并宿主级全局插件开关；返回最新完整映射。 */
+export function updateGlobalPluginSettings(
+	store: object,
+	patch: Readonly<Record<string, boolean>>,
+): Record<string, boolean> {
+	const current = readGlobalPluginSettings(store);
+	const next: Record<string, boolean> = {
+		...current,
+		...sanitizeGlobalPluginRecord(patch),
+	};
+	GLOBAL_PLUGIN_SETTINGS_CACHE.set(store, next);
+	const filePath = resolveGlobalPluginFilePath(store);
+	if (filePath !== null) {
+		writeFileSync(filePath, JSON.stringify(next, null, 2), "utf8");
+	}
+	return { ...next };
+}
+
+/** 查询某个全局级插件当前是否启用；未覆写时遵循目录 `defaultEnabled`。 */
+export function isGlobalPluginEnabled(
+	store: object,
+	pluginId: string,
+): boolean {
+	const settings = readGlobalPluginSettings(store);
+	if (Object.hasOwn(settings, pluginId)) {
+		return settings[pluginId] === true;
+	}
+	const descriptor = CORDIS_PLUGIN_CATALOG.find(
+		(entry) => entry.id === pluginId,
+	);
+	return descriptor?.defaultEnabled ?? true;
+}
 
 export function parseStoryPluginOverridesValue(
 	value: JsonValue | null,
@@ -108,9 +195,13 @@ export function readStoryPluginScopeState(
 ): StoryPluginScopeState {
 	const overrides = readStoryPluginOverrides(store, storyId);
 	const scopeRevision = readPluginsScopeRevision(store, storyId);
+	const mergedGlobals = {
+		...readGlobalPluginSettings(store),
+		...globalDefaults,
+	};
 	const resolved = resolveStoryPluginSet(
 		CORDIS_PLUGIN_CATALOG,
-		globalDefaults,
+		mergedGlobals,
 		overrides,
 	);
 	return {
@@ -254,9 +345,13 @@ export function updateStoryPluginScope(
 		options: nextOptions,
 	};
 
+	const mergedGlobals = {
+		...readGlobalPluginSettings(store),
+		...globalDefaults,
+	};
 	const resolved = resolveStoryPluginSet(
 		CORDIS_PLUGIN_CATALOG,
-		globalDefaults,
+		mergedGlobals,
 		nextOverrides,
 	);
 	if (!resolved.ok) {

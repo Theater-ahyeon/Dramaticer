@@ -21,6 +21,7 @@ import {
 	createLlmClient,
 	createRerankClient,
 	emptyHostExtensions,
+	readGlobalPluginSettings,
 	readPluginsScopeRevision,
 	resolveDefaultMaxTokens,
 	resolveModelForRole,
@@ -127,8 +128,12 @@ export class StoryRuntimeManager {
 		}
 		const settings = this.#store.getStorySettings(storyId);
 		const scopeRevision = readPluginsScopeRevision(this.#store, storyId);
+		const mergedGlobals = {
+			...readGlobalPluginSettings(this.#store),
+			...this.#globalPluginDefaults,
+		};
 		const config = await this.#loadConfig();
-		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}`;
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const key = `${scopeKey}\u0000${configFingerprint(config)}`;
 		const cached = this.#cache.get(storyId);
 		if (cached?.key === key) return cached.runtime;
@@ -149,7 +154,11 @@ export class StoryRuntimeManager {
 	async getScope(storyId: string): Promise<StoryAssembledScope> {
 		const settings = this.#store.getStorySettings(storyId);
 		const scopeRevision = readPluginsScopeRevision(this.#store, storyId);
-		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}`;
+		const mergedGlobals = {
+			...readGlobalPluginSettings(this.#store),
+			...this.#globalPluginDefaults,
+		};
+		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const cachedRuntime = this.#cache.get(storyId);
 		if (cachedRuntime?.scopeKey === scopeKey) {
 			return cachedRuntime.runtime.storyScope;
@@ -167,7 +176,7 @@ export class StoryRuntimeManager {
 			worldModel: settings.worldModel,
 			illustrate: this.#illustrate,
 			extensions: this.#extensions,
-			globalDefaults: this.#globalPluginDefaults,
+			globalDefaults: mergedGlobals,
 		});
 		if (cachedScope !== undefined) {
 			await cachedScope.scope.dispose();
@@ -304,7 +313,10 @@ export class StoryRuntimeManager {
 			plannerClient,
 			illustrate: this.#illustrate,
 			extensions: this.#extensions,
-			globalDefaults: this.#globalPluginDefaults,
+			globalDefaults: {
+				...readGlobalPluginSettings(this.#store),
+				...this.#globalPluginDefaults,
+			},
 		});
 		return {
 			settings,

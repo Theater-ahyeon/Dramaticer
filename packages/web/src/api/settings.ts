@@ -5,7 +5,11 @@ import type {
 	ChannelsView,
 	ContextTemplateRecord,
 	CreateContextTemplateRequest,
+	GlobalPluginsView,
+	ImportAuditReportView,
 	MigrateLoreResult,
+	PresetCompatReport,
+	PresetCompatReportView,
 	RecordSandboxRejectionRequest,
 	SandboxRejectionView,
 	SandboxRejectionsView,
@@ -27,6 +31,7 @@ import type {
 	StorySettingsUpdate,
 	StoryTemplateView,
 	UpdateContextTemplateRequest,
+	UpdateGlobalPluginsRequest,
 	UpdateStoryPluginsRequest,
 	WritingView,
 } from "@dramaticer/protocol";
@@ -345,6 +350,37 @@ export function createSettingsApi(http: HttpTransport) {
 				"PATCH",
 				`${storyPath(storyId)}/craft/session-zero`,
 				patch,
+			);
+		},
+
+		getImportAudit: async (storyId: string): Promise<ImportAuditReportView> => {
+			return http.json<ImportAuditReportView>(
+				"GET",
+				`${storyPath(storyId)}/import-audit`,
+			);
+		},
+
+		getPresetCompatReport: async (
+			storyId: string,
+		): Promise<PresetCompatReport | null> => {
+			const res = await http.json<PresetCompatReportView>(
+				"GET",
+				`${storyPath(storyId)}/writing/preset/report`,
+			);
+			return res.report;
+		},
+
+		getGlobalPlugins: async (): Promise<GlobalPluginsView> => {
+			return http.json<GlobalPluginsView>("GET", "/api/plugins/global");
+		},
+
+		updateGlobalPlugins: async (
+			request: UpdateGlobalPluginsRequest,
+		): Promise<GlobalPluginsView> => {
+			return http.json<GlobalPluginsView>(
+				"PUT",
+				"/api/plugins/global",
+				request,
 			);
 		},
 	};

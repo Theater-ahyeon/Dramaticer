@@ -1,9 +1,12 @@
 import type {
 	ImportAuditEntry,
 	ImportAuditReport,
+	ImportAuditWarning,
 	ImportEntryKind,
 	ImportMode,
 } from "@dramaticer/core";
+
+export type { ImportAuditWarning };
 
 /**
  * `GET /api/stories/:id/import-audit` 的载荷：导入分型的体检数据，

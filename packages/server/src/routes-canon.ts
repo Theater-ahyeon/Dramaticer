@@ -646,6 +646,7 @@ async function startCanonStoryRoute(
 		cardCodec = requireExtensionCodec(
 			options.extensions.content.card,
 			"角色卡",
+			options.store,
 		);
 	}
 	let parsedCard: ParsedCardHandle | null = null;

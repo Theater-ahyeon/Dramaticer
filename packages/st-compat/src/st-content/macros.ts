@@ -7,6 +7,14 @@ export interface StMacroSubstituteOptions {
 	readonly postProcess?: (value: string) => string;
 	/** 正则的 `trimStrings` 用当前说话的角色覆盖 `{{char}}`。 */
 	readonly charOverride?: string;
+	readonly maxMacroRecursionDepth?: number;
+	readonly maxMacroExpansions?: number;
+}
+
+export interface StMacroFuelStats {
+	readonly recursionLimitHits: number;
+	readonly expansionLimitHits: number;
+	readonly totalExpansions: number;
 }
 
 export type StMacroSubstitute = (
@@ -73,6 +81,11 @@ export interface StMacroOptions {
 	readonly random?: () => number;
 	/** 扩展注册的宏；按插入顺序在环境宏之后求值。 */
 	readonly extra?: Readonly<Record<string, string | (() => string)>>;
+	/** 嵌套宏展开的默认最大递归轮数（默认 8）。 */
+	readonly maxMacroRecursionDepth?: number;
+	/** 单次替换最多执行的宏展开次数（默认 200）。 */
+	readonly maxMacroExpansions?: number;
+	readonly onFuelExhausted?: (kind: "recursion" | "expansion") => void;
 }
 
 export interface StMacroEngine {
@@ -80,6 +93,7 @@ export interface StMacroEngine {
 	readonly substitute: StMacroSubstitute;
 	/** 列出文本里剩余的宏名（不含花括号），用于检查替换后的残留。 */
 	unresolved(text: string): readonly string[];
+	getFuelStats(): StMacroFuelStats;
 }
 
 interface MacroEvaluation {
@@ -649,6 +663,9 @@ export function createStMacroEngine(
 	const now = options.now ?? (() => new Date());
 	const random = options.random ?? Math.random;
 	const chatIdHash = stStringHash(options.chatId ?? "");
+	let recursionLimitHits = 0;
+	let expansionLimitHits = 0;
+	let totalExpansions = 0;
 
 	function buildEnvironment(
 		charOverride: string | undefined,
@@ -701,14 +718,16 @@ export function createStMacroEngine(
 
 	function buildEnvironmentRules(
 		env: ReadonlyMap<string, () => string>,
+		canExpand: () => boolean,
 	): MacroRule[] {
 		return [...env.keys()].map((name) => {
 			const pattern = new RegExp(`{{${escapeRegex(name)}}}`, "gi");
 			return {
 				apply: (text: string, context: MacroEvaluation) =>
-					text.replace(pattern, () =>
-						context.post(context.env.get(name)?.() ?? ""),
-					),
+					text.replace(pattern, (whole) => {
+						if (!canExpand()) return whole;
+						return context.post(context.env.get(name)?.() ?? "");
+					}),
 			};
 		});
 	}
@@ -719,42 +738,101 @@ export function createStMacroEngine(
 	): string {
 		if (!text) return "";
 		const post = substituteOptions.postProcess ?? ((value: string) => value);
+		const maxDepth = Math.max(
+			1,
+			Math.trunc(
+				substituteOptions.maxMacroRecursionDepth ??
+					options.maxMacroRecursionDepth ??
+					8,
+			),
+		);
+		const maxExpansions = Math.max(
+			1,
+			Math.trunc(
+				substituteOptions.maxMacroExpansions ??
+					options.maxMacroExpansions ??
+					200,
+			),
+		);
 		const env = buildEnvironment(substituteOptions.charOverride);
-		const context: MacroEvaluation = {
-			post,
-			variables,
-			env,
-			rawContent: text,
-			messages,
-			nowDate: now(),
-			random,
-			chatIdHash,
-			outlets,
-			input: options.input ?? "",
-			maxPrompt: options.maxPrompt,
-			maxContext: options.maxContext,
-			maxResponse: options.maxResponse,
-			firstIncludedMessageId:
-				options.firstIncludedMessageId === undefined ||
-				options.firstIncludedMessageId === null
-					? ""
-					: String(options.firstIncludedMessageId),
-			firstDisplayedMessageId:
-				options.firstDisplayedMessageId === undefined ||
-				options.firstDisplayedMessageId === null
-					? ""
-					: String(options.firstDisplayedMessageId),
+		let passExpansions = 0;
+		let expansionExhausted = false;
+		const canExpand = (): boolean => {
+			if (passExpansions >= maxExpansions) {
+				expansionExhausted = true;
+				return false;
+			}
+			return true;
+		};
+		const guardedPost = (value: string): string => {
+			passExpansions += 1;
+			totalExpansions += 1;
+			if (passExpansions > maxExpansions) {
+				expansionExhausted = true;
+				return value;
+			}
+			return post(value);
 		};
 		const rules = [
 			...PRE_ENV_RULES,
-			...buildEnvironmentRules(env),
+			...buildEnvironmentRules(env, canExpand),
 			...POST_ENV_RULES,
 		];
 		let content = text;
-		for (const rule of rules) {
-			if (!content) break;
-			if (rule.legacy !== true && !content.includes("{{")) break;
-			content = rule.apply(content, context);
+		for (let depth = 0; depth < maxDepth; depth += 1) {
+			const prevContent = content;
+			const context: MacroEvaluation = {
+				post: guardedPost,
+				variables,
+				env,
+				rawContent: content,
+				messages,
+				nowDate: now(),
+				random,
+				chatIdHash,
+				outlets,
+				input: options.input ?? "",
+				maxPrompt: options.maxPrompt,
+				maxContext: options.maxContext,
+				maxResponse: options.maxResponse,
+				firstIncludedMessageId:
+					options.firstIncludedMessageId === undefined ||
+					options.firstIncludedMessageId === null
+						? ""
+						: String(options.firstIncludedMessageId),
+				firstDisplayedMessageId:
+					options.firstDisplayedMessageId === undefined ||
+					options.firstDisplayedMessageId === null
+						? ""
+						: String(options.firstDisplayedMessageId),
+			};
+			for (const rule of rules) {
+				if (!content) break;
+				if (expansionExhausted || passExpansions >= maxExpansions) {
+					expansionExhausted = true;
+					break;
+				}
+				if (rule.legacy !== true && !content.includes("{{")) break;
+				const beforeRule = content;
+				const afterRule = rule.apply(content, context);
+				if (afterRule !== beforeRule && passExpansions === 0) {
+					passExpansions += 1;
+					totalExpansions += 1;
+				}
+				content = afterRule;
+			}
+			if (expansionExhausted) {
+				expansionLimitHits += 1;
+				options.onFuelExhausted?.("expansion");
+				break;
+			}
+			if (!content.includes("{{") || content === prevContent) {
+				break;
+			}
+			if (depth + 1 >= maxDepth) {
+				recursionLimitHits += 1;
+				options.onFuelExhausted?.("recursion");
+			}
 		}
 		return content;
 	}
@@ -765,6 +843,13 @@ export function createStMacroEngine(
 		unresolved(text: string): readonly string[] {
 			const matches = text.match(/\{\{[^{}]*\}\}/g) ?? [];
 			return [...new Set(matches.map((match) => match.slice(2, -2)))];
+		},
+		getFuelStats(): StMacroFuelStats {
+			return {
+				recursionLimitHits,
+				expansionLimitHits,
+				totalExpansions,
+			};
 		},
 	};
 }

@@ -20,6 +20,7 @@ import {
 	importKindSuggestionsNeedRun,
 	isImportEntryKind,
 	isOpeningCandidateStatus,
+	readImportAuditWarnings,
 	readStoryGreetings,
 	storyAtOpening,
 	switchStoryGreeting,
@@ -128,11 +129,13 @@ export function buildImportAuditReportView(
 	options: ApiRouteOptions,
 	storyId: string,
 ): ImportAuditReportView {
+	const warnings = readImportAuditWarnings(options.store, storyId);
 	return {
 		...buildImportAuditReport({
 			storyId,
 			entries: options.store.listImportAuditEntries(storyId),
 			loreEntries: options.store.listLoreEntries(storyId),
+			...(warnings.length > 0 ? { warnings } : {}),
 		}),
 		importMode: options.store.getStorySettings(storyId).importMode,
 	};

@@ -14,7 +14,7 @@ import { type StPreset, selectStPromptOrderGroup } from "./preset.js";
 const MAX_PACK_CHARS = 8000;
 
 /** 一条预设条目能对应上的写作选项；对应不上时返回 null，条目进文风包。 */
-function matchDial(
+export function matchDial(
 	name: string,
 	content: string,
 ): Partial<WritingDials> | null {
@@ -26,6 +26,32 @@ function matchDial(
 		)
 	) {
 		return { actForMe: false };
+	}
+	if (/主角人称|protagonist.?person/i.test(title)) {
+		if (/跟随|继承|inherit/i.test(content))
+			return { protagonistPerson: "inherit" };
+		if (/第一人称|first/i.test(content)) return { protagonistPerson: "first" };
+		if (/第二人称|second/i.test(content))
+			return { protagonistPerson: "second" };
+		if (/第三人称|third/i.test(content)) return { protagonistPerson: "third" };
+	}
+	if (/角色人称|character.?person|他视角|她视角/i.test(title)) {
+		if (/第一人称|多视角第一|first/i.test(content))
+			return { characterPerson: "first" };
+		if (/第三人称|third/i.test(content)) return { characterPerson: "third" };
+	}
+	if (/输入处理|input.?handling|玩家输入/i.test(title)) {
+		if (/严格|逐字|原样|strict/i.test(content))
+			return { inputHandling: "strict" };
+		if (/润色|修饰|polish/i.test(content)) return { inputHandling: "polish" };
+		if (/顺延|推进|followthrough/i.test(content))
+			return { inputHandling: "followthrough" };
+	}
+	if (/防媚|不媚|反顺从|拒绝无条件顺从|anti.?sycophancy/i.test(text)) {
+		return { antiSycophancy: true };
+	}
+	if (/去油腻|防油腻|去.?ai.?味|anti.?grease/i.test(text)) {
+		return { antiGrease: true };
 	}
 	if (/第一人称/.test(text)) return { person: "first" };
 	if (/第三人称/.test(text)) return { person: "third" };

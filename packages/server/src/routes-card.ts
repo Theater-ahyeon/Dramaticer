@@ -21,11 +21,89 @@ import {
 } from "@dramaticer/core";
 import type {
 	ImportWritingPresetResult,
+	PresetCompatReport,
+	PresetCompatReportView,
 	StoryCardDiffResult,
 	StoryCardView,
 	StoryFeatureStatsView,
 } from "@dramaticer/protocol";
 import { sendJson } from "./http.js";
+
+function parsePresetCompatReport(
+	raw: JsonValue | null,
+): PresetCompatReport | null {
+	if (!isJsonObject(raw)) return null;
+	const directivesRaw = isJsonObject(raw.directives) ? raw.directives : {};
+	const diagnosticsRaw = Array.isArray(raw.diagnostics) ? raw.diagnostics : [];
+	const diagnostics: PresetCompatReport["diagnostics"][number][] = [];
+	for (const entry of diagnosticsRaw) {
+		if (!isJsonObject(entry)) continue;
+		const status =
+			entry.status === "mapped" ||
+			entry.status === "in-history" ||
+			entry.status === "macro-fallback" ||
+			entry.status === "dropped" ||
+			entry.status === "conflict"
+				? entry.status
+				: "dropped";
+		diagnostics.push({
+			identifier: typeof entry.identifier === "string" ? entry.identifier : "",
+			name: typeof entry.name === "string" ? entry.name : "",
+			status,
+			reason: typeof entry.reason === "string" ? entry.reason : "",
+			...(typeof entry.target === "string" || entry.target === null
+				? { target: entry.target }
+				: {}),
+		});
+	}
+	return {
+		presetName: typeof raw.presetName === "string" ? raw.presetName : null,
+		importedAt: typeof raw.importedAt === "string" ? raw.importedAt : "",
+		totalEntries: typeof raw.totalEntries === "number" ? raw.totalEntries : 0,
+		enabledEntries:
+			typeof raw.enabledEntries === "number" ? raw.enabledEntries : 0,
+		nativeMappedEntries:
+			typeof raw.nativeMappedEntries === "number" ? raw.nativeMappedEntries : 0,
+		keptInHistoryEntries:
+			typeof raw.keptInHistoryEntries === "number"
+				? raw.keptInHistoryEntries
+				: 0,
+		macroFallbackCount:
+			typeof raw.macroFallbackCount === "number" ? raw.macroFallbackCount : 0,
+		regexRulesCount:
+			typeof raw.regexRulesCount === "number" ? raw.regexRulesCount : 0,
+		spresetDetected: raw.spresetDetected === true,
+		directives: {
+			chatSquash: directivesRaw.chatSquash === true,
+			macroNest: directivesRaw.macroNest === true,
+			messageInjections:
+				typeof directivesRaw.messageInjections === "number"
+					? directivesRaw.messageInjections
+					: 0,
+			regexBindings:
+				typeof directivesRaw.regexBindings === "number"
+					? directivesRaw.regexBindings
+					: 0,
+			outputPreprocessing:
+				typeof directivesRaw.outputPreprocessing === "number"
+					? directivesRaw.outputPreprocessing
+					: 0,
+		},
+		conflicts: Array.isArray(raw.conflicts)
+			? raw.conflicts.filter((c): c is string => typeof c === "string")
+			: [],
+		unresolvedMacros: Array.isArray(raw.unresolvedMacros)
+			? raw.unresolvedMacros.filter((m): m is string => typeof m === "string")
+			: [],
+		diagnostics,
+		...(typeof raw.macroRecursionLimitHits === "number"
+			? { macroRecursionLimitHits: raw.macroRecursionLimitHits }
+			: {}),
+		...(typeof raw.macroExpansionLimitHits === "number"
+			? { macroExpansionLimitHits: raw.macroExpansionLimitHits }
+			: {}),
+	};
+}
 import {
 	fieldError,
 	readObjectBody,
@@ -194,6 +272,7 @@ export async function handleCardRoute(
 		const cardCodec = requireExtensionCodec(
 			options.extensions.content.card,
 			"角色卡",
+			options.store,
 		);
 		const body = await readObjectBody(
 			req,
@@ -303,6 +382,7 @@ export async function handleCardRoute(
 		const presetCodec = requireExtensionCodec(
 			options.extensions.content.preset,
 			"预设",
+			options.store,
 		);
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
 		if (typeof body.preset !== "string")
@@ -323,6 +403,21 @@ export async function handleCardRoute(
 				error instanceof Error ? error.message : String(error),
 			);
 		}
+		return true;
+	}
+
+	if (
+		third === "writing" &&
+		fourth === "preset" &&
+		parts[4] === "report" &&
+		parts.length === 5
+	) {
+		requireMethod(method, ["GET"]);
+		requireStory(options.store, storyId);
+		const raw = store.getStoryValue(storyId, "st.preset.compatReport.v1");
+		const report = parsePresetCompatReport(raw);
+		const view: PresetCompatReportView = { report };
+		sendJson(res, 200, view);
 		return true;
 	}
 

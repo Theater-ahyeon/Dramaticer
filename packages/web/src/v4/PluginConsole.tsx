@@ -1,4 +1,5 @@
 import type {
+	GlobalPluginsView,
 	StoryPluginConflictErrorDetails,
 	StoryPluginItemView,
 	StoryPluginProfileId,
@@ -72,6 +73,7 @@ function extractConflictDetails(
 export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	const toast = useToast();
 	const [view, setView] = useState<StoryPluginsView | null>(null);
+	const [globalView, setGlobalView] = useState<GlobalPluginsView | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [conflict, setConflict] =
 		useState<StoryPluginConflictErrorDetails | null>(null);
@@ -92,9 +94,13 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 
 	const load = useCallback(async () => {
 		try {
-			const next = await api.getStoryPlugins(storyId);
+			const [next, nextGlobal] = await Promise.all([
+				api.getStoryPlugins(storyId),
+				api.getGlobalPlugins().catch(() => null),
+			]);
 			if (mountedRef.current) {
 				setView(next);
+				if (nextGlobal !== null) setGlobalView(nextGlobal);
 				setLoadError(null);
 			}
 		} catch (error) {
@@ -200,7 +206,31 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	}
 
 	const storyPlugins = view.plugins.filter((item) => item.scope === "story");
-	const globalPlugins = view.plugins.filter((item) => item.scope === "global");
+	const globalPlugins =
+		globalView?.plugins ??
+		view.plugins.filter((item) => item.scope === "global");
+	const toggleGlobalPlugin = async (item: StoryPluginItemView) => {
+		setBusy(true);
+		setActionError(null);
+		try {
+			const updated = await api.updateGlobalPlugins({
+				switches: { [item.id]: !item.enabled },
+			});
+			if (mountedRef.current) {
+				setGlobalView(updated);
+				toast(
+					updated.switches[item.id]
+						? `已全局启用「${item.title}」`
+						: `已全局停用「${item.title}」`,
+				);
+			}
+			await load();
+		} catch (error) {
+			if (mountedRef.current) setActionError(errorText(error));
+		} finally {
+			if (mountedRef.current) setBusy(false);
+		}
+	};
 	const grouped = new Map<
 		string,
 		{ label: string; items: StoryPluginItemView[] }
@@ -373,9 +403,11 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 								</h3>
 								<p>{item.description}</p>
 							</div>
-							<span className="ledger-tag">
-								{item.enabled ? "已全局启用" : "已停用"}
-							</span>
+							<Sw
+								label={item.title}
+								checked={item.enabled}
+								onChange={() => void toggleGlobalPlugin(item)}
+							/>
 						</div>
 					))}
 				</div>

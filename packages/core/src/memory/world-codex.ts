@@ -11,7 +11,7 @@ import {
 	codexRolePriority,
 } from "../domain/world-codex.js";
 import { type Entity, normalizeEntityName } from "../entity.js";
-import { isJsonObject } from "../json.js";
+import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import { readLedger } from "../ledger/read.js";
 import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -21,6 +21,7 @@ import {
 	formatKnowerOnlySecretLine,
 	readMemorySecrets,
 } from "./epistemic.js";
+import { readMigratedLoreEntries } from "./lore-migrate.js";
 import { readNotebookPages } from "./notebook.js";
 import { formatRelativeStoryTime } from "./time-format.js";
 import { readMemoryState } from "./view.js";
@@ -95,16 +96,37 @@ export function resolveCodexEntities(
 	const cardNameNorm = settings.cardName
 		? normalizeEntityName(settings.cardName)
 		: "";
+	const migratedLore = readMigratedLoreEntries(store, storyId);
+	const activeLoreEntityIds = new Set<string>();
+	const nonEntityMigratedLoreEntityIds = new Set<string>();
+	for (const entry of store.listLoreEntries(storyId)) {
+		if (entry.entityId === null) continue;
+		const mig = migratedLore[entry.id];
+		if (mig === undefined || mig.destination === "entity") {
+			activeLoreEntityIds.add(entry.entityId);
+		} else {
+			nonEntityMigratedLoreEntityIds.add(entry.entityId);
+		}
+	}
 
-	return entities.map((entity) => {
+	const resolved: ResolvedCodexEntity[] = [];
+	for (const entity of entities) {
 		const profile = profiles.get(entity.id);
+		if (
+			profile === undefined &&
+			entity.kind === "lore" &&
+			nonEntityMigratedLoreEntityIds.has(entity.id) &&
+			!activeLoreEntityIds.has(entity.id)
+		) {
+			continue;
+		}
 		const notebook = notebooks.get(entity.id);
 		const dynamicNow = notebook?.now.trim() ?? "";
 		if (profile !== undefined) {
 			const fallbackSummary = firstSentence(
 				dynamicNow || profile.publicProfile || entity.description,
 			);
-			return {
+			resolved.push({
 				entity,
 				roleInStory: profile.roleInStory,
 				summary: profile.summary.trim() || fallbackSummary,
@@ -114,7 +136,8 @@ export function resolveCodexEntities(
 				habits: profile.habits,
 				dynamicNow,
 				isFallback: false,
-			};
+			});
+			continue;
 		}
 		const isCardMain =
 			entity.source === "character-card" ||
@@ -124,7 +147,7 @@ export function resolveCodexEntities(
 		const publicProfile = entity.description.trim();
 		const deepProfile = notebook?.base.trim() ?? "";
 		const summary = firstSentence(dynamicNow || deepProfile || publicProfile);
-		return {
+		resolved.push({
 			entity,
 			roleInStory,
 			summary,
@@ -134,8 +157,9 @@ export function resolveCodexEntities(
 			habits: [],
 			dynamicNow,
 			isFallback: true,
-		};
-	});
+		});
+	}
+	return resolved;
 }
 
 export function hasNativeMainProfiles(
@@ -634,4 +658,107 @@ export function renderCodexSceneL1(
 		items,
 		coveredEntityIds: [...coveredEntityIds],
 	};
+}
+
+function deepFreezeJsonValue(value: JsonValue): JsonValue {
+	if (Array.isArray(value)) {
+		const copy: JsonValue[] = value.map((item) => deepFreezeJsonValue(item));
+		Object.freeze(copy);
+		return copy;
+	}
+	if (isJsonObject(value)) {
+		const out: JsonObject = {};
+		for (const [key, entry] of Object.entries(value)) {
+			if (entry !== undefined) {
+				out[key] = deepFreezeJsonValue(entry);
+			}
+		}
+		Object.freeze(out);
+		return out;
+	}
+	return value;
+}
+
+/**
+ * 构建只读单向 `$native` 投影（仅从原生台账与世界图谱派生，冻结不可写回）。
+ * 排除 `mvu` 命名空间自身以免循环覆盖。
+ */
+export function buildReadOnlyNativeProjection(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string | null = null,
+): JsonObject {
+	const ledgerRoot: JsonObject = {};
+	const rawLedger = nodeId === null ? undefined : readLedger(store, nodeId);
+	if (isJsonObject(rawLedger)) {
+		for (const [key, value] of Object.entries(rawLedger)) {
+			if (key === "mvu" || value === undefined) continue;
+			ledgerRoot[key] = deepFreezeJsonValue(value);
+		}
+	}
+
+	const entitiesByName: JsonObject = {};
+	const entityList: JsonValue[] = [];
+	for (const item of resolveCodexEntities(store, storyId, nodeId)) {
+		const habitsCopy: JsonValue[] = [...item.habits];
+		Object.freeze(habitsCopy);
+		const summaryObj: JsonObject = {
+			id: item.entity.id,
+			name: item.entity.name,
+			roleInStory: item.roleInStory,
+			summary: item.summary,
+			publicProfile: item.publicProfile,
+			dynamicNow: item.dynamicNow,
+			habits: habitsCopy,
+		};
+		Object.freeze(summaryObj);
+		entitiesByName[item.entity.name] = summaryObj;
+		entityList.push(summaryObj);
+	}
+	Object.freeze(entitiesByName);
+	Object.freeze(entityList);
+
+	const axioms: JsonValue[] = store
+		.listWorldAxioms(storyId, { enabledOnly: true })
+		.map((axiom) => {
+			const obj: JsonObject = {
+				id: axiom.id,
+				title: axiom.title,
+				content: axiom.content,
+			};
+			Object.freeze(obj);
+			return obj;
+		});
+	Object.freeze(axioms);
+
+	const openThreads: JsonValue[] = store
+		.listOpenThreads(storyId)
+		.filter(
+			(thread) => thread.status === "open" || thread.status === "advancing",
+		)
+		.map((thread) => {
+			const obj: JsonObject = {
+				id: thread.id,
+				title: thread.title,
+				status: thread.status,
+			};
+			Object.freeze(obj);
+			return obj;
+		});
+	Object.freeze(openThreads);
+
+	const codexObj: JsonObject = {
+		entities: entitiesByName,
+		entityList,
+		axioms,
+		openThreads,
+	};
+	Object.freeze(codexObj);
+
+	const result: JsonObject = {
+		...ledgerRoot,
+		codex: codexObj,
+	};
+	Object.freeze(result);
+	return result;
 }

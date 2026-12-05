@@ -10,7 +10,12 @@ import type {
 } from "../background/types.js";
 import type { HistoryBlockPolicy } from "../blocks/history.js";
 import type { ContextSlotProviders } from "../context/assembler.js";
-import type { TransportRewriter } from "../domain/compiled-turn.js";
+import {
+	type CompiledPromptMessage,
+	type TransportRewriter,
+	createCompiledTurnIR,
+} from "../domain/compiled-turn.js";
+import type { ContextSlotName } from "../domain/context.js";
 import {
 	CORE_BUS_SERVICES,
 	type CordisPluginDescriptor,
@@ -19,8 +24,13 @@ import {
 import {
 	type FloorRendererWritePolicy,
 	type HostExtensions,
+	type StoryAfterTurnHook,
+	type StorySlotProvider,
+	type StoryTransportRewriterContribution,
+	type WorldSchemaAndGuard,
 	emptyHostExtensions,
 } from "../domain/host-extensions.js";
+import type { LlmMessage } from "../domain/llm.js";
 import type { LlmClient } from "../domain/llm.js";
 import { SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
@@ -119,6 +129,8 @@ export interface StoryAssembledScope {
 	readonly providers: ContextSlotProviders;
 	readonly backgroundRegistry: BackgroundJobRegistry;
 	readonly transportRewriter: TransportRewriter | null;
+	readonly worldGuards: readonly WorldSchemaAndGuard[];
+	readonly afterTurnHooks: readonly StoryAfterTurnHook[];
 	readonly rendererLoadFailures: readonly AssembledFloorRendererFailure[];
 	isPluginEnabled(pluginId: string): boolean;
 	getWritePolicy(rendererId: string): FloorRendererWritePolicy | null;
@@ -275,6 +287,122 @@ function isBackgroundJobActive(
  * Cordis 故事作用域装配器（§1.4.1）：
  * 将原本全局共享的槽位、后台任务、渲染器提供者与写域守卫下沉至单故事独立 `LiteKernel` 实例并支持 `dispose()`。
  */
+function toPromptMessages(
+	messages: readonly LlmMessage[],
+): CompiledPromptMessage[] {
+	return messages.map((m) => ({
+		role:
+			m.role === "system" || m.role === "user" || m.role === "assistant"
+				? m.role
+				: "system",
+		content: m.content,
+	}));
+}
+
+function buildStageCompiledTurnIR(
+	baseIR: Parameters<TransportRewriter>[0],
+	messages: ReturnType<TransportRewriter>["messages"],
+	degradationReason: string,
+	breakFloor: number | null,
+) {
+	const firstNonSystem = messages.findIndex((m) => m.role !== "system");
+	let coldPrefix: CompiledPromptMessage[] = [];
+	let historyMsgs: CompiledPromptMessage[] = [];
+	let hotSuffix: CompiledPromptMessage[] = [];
+
+	if (firstNonSystem === -1) {
+		hotSuffix = toPromptMessages(messages);
+	} else {
+		coldPrefix = toPromptMessages(messages.slice(0, firstNonSystem));
+		let lastDialogueIdx = firstNonSystem - 1;
+		for (let i = messages.length - 1; i >= firstNonSystem; i -= 1) {
+			if (messages[i]?.role === "user" || messages[i]?.role === "assistant") {
+				lastDialogueIdx = i;
+				break;
+			}
+		}
+		historyMsgs = toPromptMessages(
+			messages.slice(firstNonSystem, lastDialogueIdx + 1),
+		);
+		hotSuffix = toPromptMessages(messages.slice(lastDialogueIdx + 1));
+	}
+
+	const lastBaseNodeId =
+		baseIR.historyBlocks[baseIR.historyBlocks.length - 1]?.nodeId;
+	const historyBlocks = historyMsgs.map((msg, idx) => ({
+		nodeId:
+			idx === historyMsgs.length - 1 && lastBaseNodeId !== undefined
+				? lastBaseNodeId
+				: (baseIR.historyBlocks[idx]?.nodeId ?? `stage-msg-${idx}`),
+		role: msg.role,
+		content: msg.content,
+	}));
+
+	return createCompiledTurnIR({
+		coldPrefix,
+		chapterArchives: [],
+		historyBlocks,
+		hotSuffix,
+		contract: null,
+		assistantPrefill: null,
+		cache: {
+			degraded: true,
+			degradationReason,
+			breakFloor,
+			coldPrefixHash: baseIR.cache.coldPrefixHash,
+			zoneTokens: baseIR.cache.zoneTokens,
+		},
+	});
+}
+
+function composeTransportRewriters(
+	contributions: readonly StoryTransportRewriterContribution[],
+): TransportRewriter {
+	const sorted = [...contributions].sort(
+		(a, b) => a.order - b.order || a.pluginId.localeCompare(b.pluginId),
+	);
+	const first = sorted[0];
+	if (first === undefined) {
+		throw new Error("至少需要一个传输改写器贡献项");
+	}
+	if (sorted.length === 1) {
+		return first.rewriter;
+	}
+	return (baseIR) => {
+		let current = first.rewriter(baseIR);
+		const reasons: string[] = [current.degradationReason];
+		let earliestBreakFloor: number | null = current.breakFloor;
+
+		for (let i = 1; i < sorted.length; i += 1) {
+			const next = sorted[i];
+			if (next === undefined) continue;
+			const stageIR = buildStageCompiledTurnIR(
+				baseIR,
+				current.messages,
+				reasons.join("；"),
+				earliestBreakFloor,
+			);
+			current = next.rewriter(stageIR);
+			if (!reasons.includes(current.degradationReason)) {
+				reasons.push(current.degradationReason);
+			}
+			if (current.breakFloor !== null) {
+				earliestBreakFloor =
+					earliestBreakFloor === null
+						? current.breakFloor
+						: Math.min(earliestBreakFloor, current.breakFloor);
+			}
+		}
+
+		return {
+			messages: current.messages,
+			degraded: true,
+			degradationReason: reasons.join("；"),
+			breakFloor: earliestBreakFloor,
+		};
+	};
+}
+
 export class StoryPluginAssembler {
 	async assemble(
 		options: StoryPluginAssemblerOptions,
@@ -294,6 +422,7 @@ export class StoryPluginAssembler {
 		const resolved = scopeState.resolved;
 		const activePluginIds = new Set<string>(resolved.enabledIds);
 
+		const pluginDisposers: (() => void | Promise<void>)[] = [];
 		const kernel = new LiteKernel();
 		try {
 			for (const blockPlugin of BLOCK_TYPE_PLUGINS) {
@@ -364,7 +493,16 @@ export class StoryPluginAssembler {
 				[BLUEPRINT_SLOT_PLUGIN]: { store },
 				[USER_WILL_SLOT_PLUGIN]: { store },
 			};
+			const storyPluginIds = new Set(
+				(extensions.storyPlugins ?? []).map((plugin) => plugin.pluginId),
+			);
 			for (const slotPlugin of SLOT_PLUGINS) {
+				if (
+					ST_WORLDBOOK_SLOTS.has(slotPlugin.name) &&
+					storyPluginIds.has("compat.st-worldbook")
+				) {
+					continue;
+				}
 				if (!isSlotPluginActive(slotPlugin.name, activePluginIds)) continue;
 				const status = await kernel.load(
 					slotPlugin,
@@ -443,6 +581,93 @@ export class StoryPluginAssembler {
 				}
 			}
 
+			const rewriterContributions: StoryTransportRewriterContribution[] = [];
+			const worldGuards: WorldSchemaAndGuard[] = [];
+			const afterTurnHooks: StoryAfterTurnHook[] = [];
+			for (const factory of extensions.storyPlugins ?? []) {
+				if (!activePluginIds.has(factory.pluginId)) continue;
+				const pluginOptions =
+					scopeState.overrides.options?.[factory.pluginId] ?? {};
+				const slotRegistrations: {
+					readonly slot: ContextSlotName;
+					readonly provider: StorySlotProvider;
+				}[] = [];
+				await factory.apply({
+					storyId,
+					store,
+					activePluginIds,
+					characterPrompt: options.characterPrompt,
+					persona: options.persona ?? null,
+					pluginOptions,
+					registerSlot(slot, provider) {
+						slotRegistrations.push({ slot, provider });
+					},
+					registerTransportRewriter(contribution) {
+						rewriterContributions.push(contribution);
+					},
+					registerAfterTurnHook(hook) {
+						afterTurnHooks.push(hook);
+					},
+					registerWorldGuard(guard) {
+						worldGuards.push(guard);
+					},
+					onDispose(cleanup) {
+						pluginDisposers.push(cleanup);
+					},
+				});
+				for (const { slot, provider } of slotRegistrations) {
+					const status = await kernel.load({
+						name: `${factory.pluginId}:slot:${slot}`,
+						apply(kCtx) {
+							kCtx.slot(slot, {
+								...provider,
+								plugin: provider.plugin ?? factory.pluginId,
+							});
+						},
+					});
+					if (status.state !== "active") {
+						throw new Error(
+							`故事扩展插件 ${factory.pluginId} 槽位 ${slot} 装配失败：${status.reason ?? "未激活"}`,
+						);
+					}
+				}
+			}
+
+			if (rewriterContributions.length > 0) {
+				const composedRewriter = composeTransportRewriters(
+					rewriterContributions,
+				);
+				const rewriterStatus = await kernel.load({
+					name: "host:transport-rewriter-composer",
+					provide: [CORE_BUS_SERVICES.TRANSPORT_REWRITER],
+					apply(kCtx) {
+						kCtx.provide(
+							CORE_BUS_SERVICES.TRANSPORT_REWRITER,
+							composedRewriter,
+						);
+					},
+				});
+				if (rewriterStatus.state !== "active") {
+					throw new Error(
+						`传输改写器合成服务装配失败：${rewriterStatus.reason ?? "未激活"}`,
+					);
+				}
+			}
+			if (worldGuards.length > 0) {
+				const guardStatus = await kernel.load({
+					name: "host:world-guard-registry",
+					provide: [CORE_BUS_SERVICES.WORLD_GUARD_REGISTRY],
+					apply(kCtx) {
+						kCtx.provide(CORE_BUS_SERVICES.WORLD_GUARD_REGISTRY, worldGuards);
+					},
+				});
+				if (guardStatus.state !== "active") {
+					throw new Error(
+						`世界守卫注册服务装配失败：${guardStatus.reason ?? "未激活"}`,
+					);
+				}
+			}
+
 			const backgroundRegistry = new Map<string, BackgroundJobType>();
 			for (const job of kernel.backgroundJobs()) {
 				backgroundRegistry.set(job.kind, job.type);
@@ -463,6 +688,8 @@ export class StoryPluginAssembler {
 				providers,
 				backgroundRegistry,
 				transportRewriter,
+				worldGuards,
+				afterTurnHooks,
 				rendererLoadFailures,
 				isPluginEnabled(pluginId: string): boolean {
 					return activePluginIds.has(pluginId);
@@ -485,11 +712,23 @@ export class StoryPluginAssembler {
 					);
 				},
 				async dispose(): Promise<void> {
-					await kernel.dispose();
+					try {
+						for (const cleanup of [...pluginDisposers].reverse()) {
+							await cleanup();
+						}
+					} finally {
+						await kernel.dispose();
+					}
 				},
 			};
 		} catch (error) {
-			await kernel.dispose();
+			try {
+				for (const cleanup of [...pluginDisposers].reverse()) {
+					await cleanup();
+				}
+			} finally {
+				await kernel.dispose();
+			}
 			throw error;
 		}
 	}

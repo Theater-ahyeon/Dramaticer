@@ -213,6 +213,9 @@ export class ApiClient {
 	readonly updateWritingExemplars: SettingsApi["updateWritingExemplars"];
 	readonly getSessionZero: SettingsApi["getSessionZero"];
 	readonly updateSessionZero: SettingsApi["updateSessionZero"];
+	readonly getPresetCompatReport: SettingsApi["getPresetCompatReport"];
+	readonly getGlobalPlugins: SettingsApi["getGlobalPlugins"];
+	readonly updateGlobalPlugins: SettingsApi["updateGlobalPlugins"];
 
 	readonly getStoryStagePanel: AssetsApi["getStoryStagePanel"];
 	readonly listPersonas: AssetsApi["listPersonas"];
@@ -359,6 +362,9 @@ export class ApiClient {
 		this.updateWritingExemplars = settings.updateWritingExemplars;
 		this.getSessionZero = settings.getSessionZero;
 		this.updateSessionZero = settings.updateSessionZero;
+		this.getPresetCompatReport = settings.getPresetCompatReport;
+		this.getGlobalPlugins = settings.getGlobalPlugins;
+		this.updateGlobalPlugins = settings.updateGlobalPlugins;
 
 		const assets = createAssetsApi(this.http);
 		this.getStoryStagePanel = assets.getStoryStagePanel;

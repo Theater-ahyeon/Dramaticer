@@ -4,7 +4,11 @@ import {
 	CANON_PACKAGE_FORMAT,
 	CANON_PACKAGE_VERSION,
 	type CanonPackage,
+	assembleContext,
+	compileChatTurn,
+	createDefaultContextTemplate,
 	createLoreSlotProvider,
+	readWritingEntries,
 } from "@dramaticer/core";
 import type {
 	CanonCompiledView,
@@ -236,6 +240,7 @@ describe("从原著开局接口", () => {
 		expect(writing?.constant).toBe(true);
 		expect(writing?.content).toContain("禁止出现括号");
 
+		// Ticket 06 默认原生拆包升级：writing 条目已迁移至 writing.entries，旧 lore 槽位不再双注入
 		const provider = createLoreSlotProvider(running.store);
 		const content = await provider.provide({
 			slot: "lore",
@@ -244,8 +249,33 @@ describe("从原著开局接口", () => {
 			switches: {},
 			state: null,
 		});
-		const injected =
-			content?.messages.map((message) => message.content).join("\n") ?? "";
+		expect(content).toBeNull();
+		const writingEntries = readWritingEntries(running.store, storyId);
+		expect(writingEntries.some((entry) => entry.name === "文风守则")).toBe(
+			true,
+		);
+		const assembled = await assembleContext({
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
+			budgetTokens: 16_000,
+			storyId,
+			nodeId: head?.id ?? null,
+		});
+		const compiledTurn = compileChatTurn({
+			store: running.store,
+			storyId,
+			userNodeId: head?.id ?? "",
+			assembled,
+			budgetTokens: 16_000,
+			writesLedger: true,
+			includeDirectorNotes: false,
+			planPreparationText: null,
+			deepChecklistText: null,
+			deepWorkspaceGuideText: null,
+			rerollReason: null,
+		});
+		const injected = compiledTurn.messages
+			.map((message) => message.content)
+			.join("\n");
 		expect(injected).toContain("文风：句子短");
 		expect(injected).toContain("禁止出现括号");
 

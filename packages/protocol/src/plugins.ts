@@ -66,3 +66,12 @@ export interface StoryPluginConflictErrorDetails {
 	readonly conflicts: readonly StoryPluginConflictView[];
 	readonly suggestions: readonly StoryPluginSwitchSuggestion[];
 }
+
+export interface GlobalPluginsView {
+	readonly plugins: readonly StoryPluginItemView[];
+	readonly switches: Readonly<Record<string, boolean>>;
+}
+
+export interface UpdateGlobalPluginsRequest {
+	readonly switches: Readonly<Record<string, boolean>>;
+}

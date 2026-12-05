@@ -11,12 +11,15 @@ import {
 } from "./entity-import.js";
 import { buildWorldbookAuditEntries } from "./import-audit.js";
 import { type StWorldInfo, worldInfoFromCharacterBook } from "./world-info.js";
+import { classifyWorldbookEntries } from "./worldbook-classify.js";
 
 export interface LoreImportOptions {
 	/** 来源前缀，默认 `world-info`；完整来源是 `<前缀>:<世界书名称>:<条目键>`。 */
 	readonly source?: string;
 	/** 世界书名称；没有时用 `StWorldInfo.name`，再没有时用 `world`。 */
 	readonly worldName?: string;
+	/** 实体写入模式：默认 `all`（兼容旧调用）；`classified` 仅对分型为 `entity` 的有效条目建实体。 */
+	readonly entitiesMode?: "all" | "classified";
 }
 
 export interface LoreImportResult {
@@ -30,7 +33,7 @@ export interface LoreImportResult {
 }
 
 /**
- * 世界书条目转换成通用 lore 条目：先导入实体，再把条目关联到实体。
+ * 世界书条目转换成通用 lore 条目：按模式导入实体，再把条目写入 lore 表。
  * 来源里带上世界书名称与条目键，重复导入同一份世界书不会产生重复行。
  */
 export function importWorldInfoLore(
@@ -41,7 +44,26 @@ export function importWorldInfoLore(
 ): LoreImportResult {
 	const sourcePrefix = options.source ?? "world-info";
 	const worldName = options.worldName ?? worldInfo.name ?? "world";
-	const entities = importWorldInfoEntities(store, storyId, worldInfo, {
+	const entitiesMode = options.entitiesMode ?? "all";
+	let worldForEntities = worldInfo;
+	if (entitiesMode === "classified") {
+		const classification = classifyWorldbookEntries(worldInfo.entries);
+		const kindByKey = new Map(
+			classification.entries.map(
+				(item) => [item.sourceKey, item.primaryKind] as const,
+			),
+		);
+		worldForEntities = {
+			...worldInfo,
+			entries: worldInfo.entries.filter(
+				(entry) =>
+					!entry.disabled &&
+					entry.content.trim().length > 0 &&
+					kindByKey.get(entry.sourceKey) === "entity",
+			),
+		};
+	}
+	const entities = importWorldInfoEntities(store, storyId, worldForEntities, {
 		source: sourcePrefix,
 	});
 	const inputs: NewLoreEntryInput[] = [];
@@ -58,14 +80,14 @@ export function importWorldInfoLore(
 			continue;
 		}
 		const entity = store.findEntityByName(storyId, name);
-		if (entity === null) {
+		if (entitiesMode !== "classified" && entity === null) {
 			throw new Error(
 				`世界书条目 "${entry.sourceKey}" 的实体没有导入成功：${name}`,
 			);
 		}
 		inputs.push({
 			storyId,
-			entityId: entity.id,
+			entityId: entity?.id ?? null,
 			name,
 			content,
 			constant: entry.constant,
@@ -105,6 +127,9 @@ export function importCharacterBookLore(
 		{
 			source: options.source ?? "character-book",
 			worldName: options.worldName ?? characterName,
+			...(options.entitiesMode === undefined
+				? {}
+				: { entitiesMode: options.entitiesMode }),
 		},
 	);
 }

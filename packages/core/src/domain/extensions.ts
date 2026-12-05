@@ -183,8 +183,11 @@ export function assertRegisteredBusService(name: string): CoreBusServiceName {
 	return name;
 }
 
-/** 回合内扩展点：上下文槽位提供者（通用 request.rewrite 旁路已废除，见 §2.3）。 */
-export type TurnHookExtension = "context.slot";
+/** 回合内扩展点：上下文槽位提供者、显式传输改写器与世界守卫。 */
+export type TurnHookExtension =
+	| "context.slot"
+	| "transport.rewriter"
+	| "world.schemaAndGuard";
 
 export type TurnHookOutcome = "ok" | "timeout";
 
@@ -242,9 +245,9 @@ export interface TurnHookRun<T> {
 	readonly trace: TurnHookTraceEntry;
 }
 
-class HookBudgetExceededError extends Error {
-	constructor(budgetMs: number) {
-		super(`超过时间预算 ${budgetMs} 毫秒`);
+export class HookBudgetExceededError extends Error {
+	constructor(budgetMs: number, message?: string) {
+		super(message ?? `超过时间预算 ${budgetMs} 毫秒`);
 		this.name = "HookBudgetExceededError";
 	}
 }

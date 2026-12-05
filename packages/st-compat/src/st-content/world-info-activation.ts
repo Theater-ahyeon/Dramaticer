@@ -1,10 +1,13 @@
-import type {
-	ContextMessage,
-	ContextSlotContent,
-	ContextSlotProvider,
-	ContextSlotRequest,
-	LlmRole,
-	StoryStore,
+import {
+	type ContextMessage,
+	type ContextSlotContent,
+	type ContextSlotProvider,
+	type ContextSlotRequest,
+	type JsonObject,
+	type JsonValue,
+	type LlmRole,
+	type StoryStore,
+	isJsonObject,
 } from "@dramaticer/core";
 import type { StRegexScript } from "../preset.js";
 import type { StWorldInfo, StWorldInfoEntry } from "../world-info.js";
@@ -35,6 +38,8 @@ const DEFAULT_ENTRY_DEPTH = 4;
 const DEFAULT_ENTRY_ORDER = 100;
 const DEFAULT_GROUP_WEIGHT = 100;
 const MAX_SCAN_DEPTH = 1000;
+export const DEFAULT_MAX_WORLD_INFO_RECURSION_STEPS = 16;
+export const HARD_MAX_WORLD_INFO_RECURSION_STEPS = 64;
 const MATCHER = "\u0001";
 const JOINER = `\n${MATCHER}`;
 const DEPTH_ROLES: Readonly<Record<number, LlmRole>> = {
@@ -332,8 +337,21 @@ export function activateStWorldInfo(
 		return active.some((candidate) => candidate.key === item.key);
 	}
 
+	const effectiveMaxSteps =
+		settings.maxRecursionSteps > 0
+			? Math.min(
+					settings.maxRecursionSteps,
+					HARD_MAX_WORLD_INFO_RECURSION_STEPS,
+				)
+			: DEFAULT_MAX_WORLD_INFO_RECURSION_STEPS;
+
 	while (scanState !== null) {
-		if (settings.maxRecursionSteps > 0 && settings.maxRecursionSteps <= steps) {
+		if (steps >= effectiveMaxSteps) {
+			issues.push({
+				world: "*",
+				uid: -1,
+				code: "recursion-cap-exceeded",
+			});
 			break;
 		}
 		if (input.deadline !== undefined && now() >= input.deadline) {
@@ -1265,5 +1283,64 @@ export function createStWorldInfoProviders(
 				},
 			};
 		},
+	};
+}
+
+function parseTimedEffectMap(
+	raw: unknown,
+): Record<string, StWorldInfoTimedEffect> {
+	if (!isJsonObject(raw)) return {};
+	const out: Record<string, StWorldInfoTimedEffect> = {};
+	for (const [key, item] of Object.entries(raw)) {
+		if (!isJsonObject(item)) continue;
+		if (
+			typeof item.hash !== "string" ||
+			typeof item.start !== "number" ||
+			typeof item.end !== "number" ||
+			typeof item.protected !== "boolean"
+		) {
+			continue;
+		}
+		out[key] = {
+			hash: item.hash,
+			start: item.start,
+			end: item.end,
+			protected: item.protected,
+		};
+	}
+	return out;
+}
+
+export function parseTimedEffectsState(
+	raw: JsonValue | null,
+): StWorldInfoTimedEffectsState {
+	if (!isJsonObject(raw)) return EMPTY_ST_WORLD_INFO_TIMED_EFFECTS;
+	return {
+		sticky: parseTimedEffectMap(raw.sticky),
+		cooldown: parseTimedEffectMap(raw.cooldown),
+	};
+}
+
+function serializeTimedEffectMap(
+	map: Readonly<Record<string, StWorldInfoTimedEffect>>,
+): JsonObject {
+	const out: JsonObject = {};
+	for (const [key, item] of Object.entries(map)) {
+		out[key] = {
+			hash: item.hash,
+			start: item.start,
+			end: item.end,
+			protected: item.protected,
+		};
+	}
+	return out;
+}
+
+export function serializeTimedEffectsState(
+	state: StWorldInfoTimedEffectsState,
+): JsonObject {
+	return {
+		sticky: serializeTimedEffectMap(state.sticky),
+		cooldown: serializeTimedEffectMap(state.cooldown),
 	};
 }

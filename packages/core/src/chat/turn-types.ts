@@ -4,6 +4,10 @@ import type { ContextTemplate } from "../context/template.js";
 import type { DirectorPush } from "../direction/lines.js";
 import type { HeadCasGuard, NodeTurnKind } from "../domain/cas.js";
 import type { TransportRewriter } from "../domain/compiled-turn.js";
+import type {
+	StoryAfterTurnHook,
+	WorldSchemaAndGuard,
+} from "../domain/host-extensions.js";
 import type { IllustrateTurnOptions } from "../images/tool.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
@@ -40,6 +44,10 @@ export interface ChatTurnOptions {
 	readonly providers?: ContextSlotProviders;
 	/** 故事级显式原样终态序列化器（启用时强制标 cache-degraded，替代已废除的 request.rewrite）。 */
 	readonly transportRewriter?: TransportRewriter | null;
+	readonly transportRewriterPlugin?: string;
+	readonly rewriterBudgetMs?: number;
+	readonly worldGuards?: readonly WorldSchemaAndGuard[];
+	readonly afterTurnHooks?: readonly StoryAfterTurnHook[];
 	/** 可选尾预填充文本，按渠道 supportsPrefill 透传或回落。 */
 	readonly assistantPrefill?: string | null;
 	readonly supportsPrefill?: boolean;

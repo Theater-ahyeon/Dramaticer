@@ -878,7 +878,7 @@ function readFormats(preset: StPreset): StPresetFormatMapping {
 	};
 }
 
-function mapSampling(
+export function mapSampling(
 	preset: StPreset,
 	issues: StPresetMappingIssue[],
 ): StPresetSamplingMapping {

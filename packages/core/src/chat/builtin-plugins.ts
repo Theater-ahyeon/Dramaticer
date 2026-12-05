@@ -64,7 +64,10 @@ export function collectSlotProviders(
 	for (const name of CONTEXT_SLOT_NAMES) {
 		const entry = kernel.slotProviderEntry(name);
 		if (entry === null) continue;
-		providers[name] = { ...entry.provider, plugin: entry.plugin };
+		providers[name] = {
+			...entry.provider,
+			plugin: entry.provider.plugin ?? entry.plugin,
+		};
 	}
 	return providers;
 }

@@ -152,4 +152,47 @@ describe("世界书条目分型", () => {
 		);
 		expect(second).toEqual(first);
 	});
+
+	it("[initvar] 无论大小写与是否混入实体/规则字段，primaryKind 均为 state", () => {
+		const longYaml = [
+			"$meta:",
+			"  extensible: true",
+			"hp: 100",
+			"mp: 50",
+			"stamina: 100",
+			"luck: 10",
+			"bag:",
+			"  gold: 100",
+			"  potions: 5",
+			"  weapon: iron_sword",
+			"  armor: leather_vest",
+			"  notes: long_yaml_padding_exceeding_160_chars_for_regression_check",
+		].join("\n");
+		const entries = [
+			entryFromJson({
+				comment: "[initvar]",
+				content: "$meta:\n  extensible: true\nhp: 100\nmp: 50",
+				constant: true,
+			}),
+			entryFromJson({
+				comment: "[InitVar]",
+				key: ["init"],
+				content: longYaml,
+			}),
+			entryFromJson({
+				comment: "角色初始属性",
+				content: "[INITVAR]\n姓名: 苏清\n年龄: 18\nHP: 100",
+			}),
+		];
+		const result = classifyWorldbookEntries(entries);
+		const [e0, e1, e2] = result.entries;
+		if (!e0 || !e1 || !e2) throw new Error("缺少分型结果");
+		expect(e0.primaryKind).toBe("state");
+		expect(matchesOf(e0, "state")).toEqual(["title:state"]);
+		expect(e1.primaryKind).toBe("state");
+		expect(matchesOf(e1, "state")).toEqual(["title:state"]);
+		expect(e2.primaryKind).toBe("state");
+		expect(e2.mixed).toBe(true);
+		expect(matchesOf(e2, "state")).toEqual(["content:mvu"]);
+	});
 });

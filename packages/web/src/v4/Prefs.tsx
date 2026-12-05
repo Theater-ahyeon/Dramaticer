@@ -50,6 +50,10 @@ export function Prefs() {
 		() => api.get(sp(storyId, "/card")),
 		[storyId],
 	);
+	const presetReport = useLoad(
+		() => api.getPresetCompatReport(storyId).catch(() => null),
+		[storyId],
+	);
 	const calibration = useLoad(
 		() => api.getSessionZero(storyId).catch(() => null),
 		[storyId],
@@ -457,12 +461,63 @@ export function Prefs() {
 												}),
 											() => {
 												writing.reload();
+												presetReport.reload();
 												toast("预设已导入");
 											},
 										);
 									}}
 								/>
 							</div>
+							{presetReport.data !== null ? (
+								<details
+									className="compat-preset-report"
+									data-testid="preset-compat-report"
+									style={{ marginTop: 10 }}
+								>
+									<summary style={{ cursor: "pointer" }}>
+										查看预设兼容报告（已映射{" "}
+										{presetReport.data.nativeMappedEntries}、历史内嵌{" "}
+										{presetReport.data.keptInHistoryEntries}、动态宏回退{" "}
+										{presetReport.data.macroFallbackCount}、正则{" "}
+										{presetReport.data.regexRulesCount}）
+									</summary>
+									<div
+										className="muted"
+										style={{ marginTop: 6, fontSize: "0.9em" }}
+									>
+										{presetReport.data.spresetDetected ? (
+											<p>
+												检测到 SPreset 扩展指令：
+												{presetReport.data.directives.chatSquash
+													? " 合并同角色消息"
+													: ""}
+												{presetReport.data.directives.macroNest
+													? " 嵌套宏展开"
+													: ""}
+												{presetReport.data.directives.messageInjections > 0
+													? ` 消息注入 ${presetReport.data.directives.messageInjections} 条`
+													: ""}
+												{presetReport.data.directives.regexBindings > 0
+													? ` 正则绑定 ${presetReport.data.directives.regexBindings} 条`
+													: ""}
+											</p>
+										) : null}
+										{presetReport.data.conflicts.length > 0 ? (
+											<ul>
+												{presetReport.data.conflicts.map((c) => (
+													<li key={c}>{c}</li>
+												))}
+											</ul>
+										) : null}
+										{presetReport.data.unresolvedMacros.length > 0 ? (
+											<p>
+												未识别宏：
+												{presetReport.data.unresolvedMacros.join("、")}
+											</p>
+										) : null}
+									</div>
+								</details>
+							) : null}
 						</div>
 						<div className="sw-row">
 							<span className="num">文风包</span>

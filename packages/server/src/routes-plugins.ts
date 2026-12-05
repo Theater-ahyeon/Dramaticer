@@ -1,15 +1,19 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	CAPABILITY_GROUP_LABELS,
+	CORDIS_PLUGIN_CATALOG,
 	STORY_PLUGIN_PROFILES,
 	type StoryPluginProfileId,
 	enqueueVisualProfileBackgroundJob,
 	getLoreMigrationStatus,
 	migrateLoreEntriesToNative,
+	readGlobalPluginSettings,
 	readStoryPluginScopeState,
+	updateGlobalPluginSettings,
 	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
+	GlobalPluginsView,
 	MigrateLoreResult,
 	StoryPluginConflictErrorDetails,
 	StoryPluginsView,
@@ -182,4 +186,55 @@ export async function handlePluginsRoute(
 		return true;
 	}
 	return false;
+}
+
+function buildGlobalPluginsView(options: ApiRouteOptions): GlobalPluginsView {
+	const overrides = readGlobalPluginSettings(options.store);
+	const switches: Record<string, boolean> = {};
+	const plugins = CORDIS_PLUGIN_CATALOG.filter(
+		(descriptor) => descriptor.scope === "global",
+	).map((descriptor) => {
+		const enabled = Object.hasOwn(overrides, descriptor.id)
+			? overrides[descriptor.id] === true
+			: descriptor.defaultEnabled;
+		switches[descriptor.id] = enabled;
+		return {
+			...descriptor,
+			enabled,
+			capabilityGroupLabel: CAPABILITY_GROUP_LABELS[descriptor.capabilityGroup],
+		};
+	});
+	return { plugins, switches };
+}
+
+/** `GET/PUT /api/plugins/global`：读取或切换全局作用域插件开关（如 `compat.st-importer`）。 */
+export async function handleGlobalPluginsRoute(
+	req: IncomingMessage,
+	res: ServerResponse,
+	method: string,
+	options: ApiRouteOptions,
+): Promise<void> {
+	requireMethod(method, ["GET", "PUT"]);
+	if (method === "GET") {
+		sendJson(res, 200, buildGlobalPluginsView(options));
+		return;
+	}
+	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	assertKnownKeys(body, ["switches"]);
+	const switches = parseSwitchesInput(body.switches);
+	if (switches === undefined) {
+		throw fieldError("switches", "switches 必须是插件开关对象");
+	}
+	const globalIds = new Set(
+		CORDIS_PLUGIN_CATALOG.filter((d) => d.scope === "global").map((d) => d.id),
+	);
+	const sanitized: Record<string, boolean> = {};
+	for (const [id, enabled] of Object.entries(switches)) {
+		if (!globalIds.has(id)) {
+			throw fieldError(`switches.${id}`, `插件 ${id} 不是全局作用域插件`);
+		}
+		sanitized[id] = enabled;
+	}
+	updateGlobalPluginSettings(options.store, sanitized);
+	sendJson(res, 200, buildGlobalPluginsView(options));
 }

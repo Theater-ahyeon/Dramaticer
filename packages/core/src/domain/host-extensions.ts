@@ -1,6 +1,15 @@
 import type { JsonObject } from "../json.js";
 import type { CardDependencyReport } from "./card-dependencies.js";
-import type { RegisteredFloorRenderer } from "./extensions.js";
+import type { TransportRewriter } from "./compiled-turn.js";
+import type { ContextSlotContent } from "./context-trace.js";
+import type { ContextSlotName } from "./context.js";
+import type {
+	RegisteredFloorRenderer,
+	TurnHookBudget,
+	TurnHookOutcome,
+} from "./extensions.js";
+import type { LedgerWritePriority } from "./ledger.js";
+import type { UnitOfWorkPorts } from "./ports.js";
 import type { FloorBridgeCapability } from "./sandbox.js";
 import type { WritingView } from "./writing.js";
 
@@ -368,10 +377,107 @@ export function createFloorRendererProviderRegistry<TStore = unknown>(
 	};
 }
 
+/** 故事扩展工厂提供的槽位请求（L0 领域边界，结构化兼容 `ContextSlotRequest`）。 */
+export interface StorySlotRequest {
+	readonly slot: ContextSlotName;
+	readonly storyId: string;
+	readonly nodeId: string | null;
+	readonly switches: Readonly<Record<string, boolean>>;
+	readonly state: unknown;
+	readonly budgetTokens?: number;
+	readonly budget?: TurnHookBudget;
+}
+
+/** 故事扩展工厂注册的槽位提供者。 */
+export interface StorySlotProvider {
+	readonly packKey?: string;
+	readonly plugin?: string;
+	provide(
+		request: StorySlotRequest,
+	): ContextSlotContent | null | PromiseLike<ContextSlotContent | null>;
+}
+
+/** 显式传输改写器贡献项：按 `order` 从小到大依次合成单一 `TRANSPORT_REWRITER`。 */
+export interface StoryTransportRewriterContribution {
+	readonly pluginId: string;
+	readonly order: number;
+	readonly rewriter: TransportRewriter;
+}
+
+export interface StoryAfterTurnInput {
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly assistantNodeId: string;
+	readonly raw: string;
+}
+
+export interface StoryAfterTurnHook {
+	readonly pluginId: string;
+	onAfterTurn(input: StoryAfterTurnInput): void | PromiseLike<void>;
+}
+
+export interface WorldGuardTurnInput<TPorts = UnitOfWorkPorts> {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly parentNodeId: string | null;
+	readonly raw: string;
+	readonly ports: TPorts;
+}
+
+export interface WorldGuardTurnRejection {
+	readonly path: string;
+	readonly reason: string;
+}
+
+export interface WorldGuardTurnOutcome {
+	readonly plugin: string;
+	readonly durationMs: number;
+	readonly outcome: TurnHookOutcome;
+	readonly reason: string | null;
+	readonly appliedCount?: number;
+	readonly rejections?: readonly WorldGuardTurnRejection[];
+}
+
+/** 故事域结构化台账规则与写域守卫（在回合提交同一事务内运行）。 */
+export interface WorldSchemaAndGuard<TPorts = UnitOfWorkPorts> {
+	readonly pluginId: string;
+	readonly allowedPrefixes: readonly string[];
+	readonly priority: LedgerWritePriority;
+	onAfterAssistantTurn(
+		input: WorldGuardTurnInput<TPorts>,
+	): WorldGuardTurnOutcome;
+}
+
+/** `StoryPluginAssembler` 向每个激活的故事子插件暴露的故事作用域装配上下文。 */
+export interface StoryExtensionPluginContext<TStore = unknown> {
+	readonly storyId: string;
+	readonly store: TStore;
+	readonly activePluginIds: ReadonlySet<string>;
+	readonly characterPrompt: string | null;
+	readonly persona: string | null;
+	readonly pluginOptions: Readonly<
+		Record<string, boolean | number | string | null>
+	>;
+	registerSlot(slot: ContextSlotName, provider: StorySlotProvider): void;
+	registerTransportRewriter(
+		contribution: StoryTransportRewriterContribution,
+	): void;
+	registerAfterTurnHook(hook: StoryAfterTurnHook): void;
+	registerWorldGuard(guard: WorldSchemaAndGuard): void;
+	onDispose(cleanup: () => void | Promise<void>): void;
+}
+
+/** 由宿主注入的故事级子插件工厂（I1/I15：按 `pluginId` 与故事插件解析结果按需装配）。 */
+export interface StoryExtensionPluginFactory<TStore = unknown> {
+	readonly pluginId: string;
+	apply(context: StoryExtensionPluginContext<TStore>): void | PromiseLike<void>;
+}
+
 /** 宿主运行期注入的领域扩展组合；默认空扩展不依赖任何外部生态包。 */
 export interface HostExtensions<TStore = unknown> {
 	readonly content: ContentCodecRegistry<TStore>;
 	readonly floorRenderers: FloorRendererProviderRegistry<TStore>;
+	readonly storyPlugins?: readonly StoryExtensionPluginFactory<TStore>[];
 }
 
 export function emptyHostExtensions<
@@ -380,5 +486,6 @@ export function emptyHostExtensions<
 	return {
 		content: {},
 		floorRenderers: createFloorRendererProviderRegistry<TStore>([]),
+		storyPlugins: [],
 	};
 }

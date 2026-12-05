@@ -42,6 +42,8 @@ export interface ImportCardContentOptions {
 	readonly availableDependencies?: CardDependencyCatalog;
 	/** 叠加到原著故事时跳过卡自己的角色实体，只取文风、规则与推荐配置。 */
 	readonly skipCharacterEntity?: boolean;
+	/** 世界书实体写入模式；默认 `all`，原生拆包传入 `classified` 避免把公理与状态条建为实体。 */
+	readonly entitiesMode?: "all" | "classified";
 }
 
 export interface ImportedLoreTotals {
@@ -132,18 +134,23 @@ export function importCardContent(
 		? { created: 0, merged: 0, aliases: 0, skipped: 0 }
 		: importCharacterCardEntity(store, storyId, card);
 	let lore: ImportedLoreTotals = { inserted: 0, existing: 0, skipped: 0 };
+	const loreOptions =
+		options.entitiesMode === undefined
+			? undefined
+			: { entitiesMode: options.entitiesMode };
 	if (card.characterBook !== null) {
 		const result = importCharacterBookLore(
 			store,
 			storyId,
 			card.characterBook,
 			card.name,
+			loreOptions,
 		);
 		entities = addEntities(entities, result.entities);
 		lore = addLore(lore, result);
 	}
 	for (const worldInfo of options.worlds ?? []) {
-		const result = importWorldInfoLore(store, storyId, worldInfo);
+		const result = importWorldInfoLore(store, storyId, worldInfo, loreOptions);
 		entities = addEntities(entities, result.entities);
 		lore = addLore(lore, result);
 	}

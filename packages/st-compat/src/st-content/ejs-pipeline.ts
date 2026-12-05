@@ -5,12 +5,14 @@ import {
 	type ContextSlotProviders,
 	type ContextSlotRequest,
 	type ContextTemplate,
+	type JsonObject,
 	type JsonValue,
 	PendingLedgerView,
 	type PendingLedgerWrite,
 	type StoryStore,
 	WRITING_CONTRACT_SEGMENT_ID,
 	assertJsonValue,
+	buildReadOnlyNativeProjection,
 	isJsonObject,
 } from "@dramaticer/core";
 import lodash from "lodash";
@@ -110,18 +112,22 @@ export function createStEjsTurnBudget(
 class StEjsMvuVariableBackend implements StEjsVariableBackend {
 	readonly #storyId: string;
 	readonly #view: PendingLedgerView;
+	readonly #nativeProjection: JsonObject | undefined;
 
 	constructor(input: {
 		readonly store: StoryStore;
 		readonly storyId: string;
 		readonly nodeId: string;
 		readonly initial: StEjsVariableTree;
+		readonly nativeProjection?: JsonObject;
 	}) {
 		this.#storyId = input.storyId;
+		this.#nativeProjection = input.nativeProjection;
 		this.#view = PendingLedgerView.open(input.store, input.nodeId, ["mvu"]);
 		if (this.#view.read() !== undefined) return;
 		const writes: PendingLedgerWrite[] = [];
 		for (const [key, value] of Object.entries(input.initial)) {
+			if (key === "$native") continue;
 			writes.push({
 				path: ["mvu", key],
 				op: "set",
@@ -141,11 +147,22 @@ class StEjsMvuVariableBackend implements StEjsVariableBackend {
 
 	read(): StEjsVariableTree {
 		const value = this.#view.read();
-		if (value === undefined) return {};
+		if (value === undefined) {
+			return this.#nativeProjection === undefined
+				? {}
+				: { $native: lodash.cloneDeep(this.#nativeProjection) };
+		}
 		if (!isJsonObject(value)) {
 			throw new StEjsVariableError("台账 mvu 子树必须是对象");
 		}
-		return lodash.cloneDeep(value);
+		const base = lodash.cloneDeep(value);
+		if (this.#nativeProjection !== undefined) {
+			return {
+				...base,
+				$native: lodash.cloneDeep(this.#nativeProjection),
+			};
+		}
+		return base;
 	}
 
 	write(key: string | null, value: unknown): void {
@@ -155,18 +172,27 @@ class StEjsMvuVariableBackend implements StEjsVariableBackend {
 			if (!isJsonObject(next)) {
 				throw new StEjsVariableError("整棵变量树必须是对象");
 			}
+			const cleanNext: Record<string, JsonValue> = {};
+			for (const [k, v] of Object.entries(next)) {
+				if (k === "$native" || v === undefined) continue;
+				cleanNext[k] = v;
+			}
 			const current = this.read();
 			for (const existing of Object.keys(current)) {
-				if (!Object.hasOwn(next, existing)) {
+				if (existing === "$native") continue;
+				if (!Object.hasOwn(cleanNext, existing)) {
 					writes.push({ path: ["mvu", existing], op: "delete" });
 				}
 			}
-			for (const [name, item] of Object.entries(next)) {
+			for (const [name, item] of Object.entries(cleanNext)) {
 				writes.push({ path: ["mvu", name], op: "set", value: item });
 			}
 		} else {
-			const segments = lodash.toPath(key);
-			const path = ["mvu", ...segments.map(String)];
+			const segments = lodash.toPath(key).map(String);
+			if (segments[0] === "$native") {
+				throw new StEjsVariableError("禁止写入只读原生投影 $native");
+			}
+			const path = ["mvu", ...segments];
 			writes.push(
 				value === undefined
 					? { path, op: "delete" }
@@ -198,6 +224,7 @@ export function createStEjsMvuVariableBackend(input: {
 	readonly storyId: string;
 	readonly nodeId: string;
 	readonly initial: StEjsVariableTree;
+	readonly nativeProjection?: JsonObject;
 }): StEjsVariableBackend {
 	return new StEjsMvuVariableBackend(input);
 }
@@ -418,6 +445,11 @@ export class StEjsContentPipeline {
 						storyId: this.#storyId,
 						nodeId,
 						initial: init.state?.data ?? {},
+						nativeProjection: buildReadOnlyNativeProjection(
+							this.#store,
+							this.#storyId,
+							nodeId,
+						),
 					});
 		const messages = path.map((node, index) => ({
 			id: index,

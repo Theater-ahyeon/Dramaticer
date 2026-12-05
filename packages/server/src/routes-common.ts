@@ -8,6 +8,7 @@ import {
 	type Story,
 	type StoryStore,
 	type TimelineNode,
+	isGlobalPluginEnabled,
 	isJsonObject,
 } from "@dramaticer/core";
 import { HttpError, readJsonBody } from "./http.js";
@@ -69,12 +70,23 @@ export function requireStory(store: StoryStore, storyId: string): Story {
 export function requireExtensionCodec<T>(
 	codec: T | null | undefined,
 	label: string,
+	store?: StoryStore,
 ): T {
 	if (codec === null || codec === undefined) {
 		throw new HttpError(
 			501,
 			"not_implemented",
 			`未安装支持「${label}」的内容编解码扩展`,
+		);
+	}
+	if (
+		store !== undefined &&
+		!isGlobalPluginEnabled(store, "compat.st-importer")
+	) {
+		throw new HttpError(
+			403,
+			"forbidden",
+			`全局插件「经典卡与预设导入」（compat.st-importer）已停用，无法使用「${label}」导入`,
 		);
 	}
 	return codec;

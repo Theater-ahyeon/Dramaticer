@@ -24,6 +24,7 @@ import {
 	type Mode,
 	PAGE,
 	type Step,
+	findCompatTimeoutHook,
 	narrowScreen,
 } from "./play-session-types";
 import { PUSH_TURN_TEXT } from "./push";
@@ -139,6 +140,10 @@ export function usePlaySession(storyId: string) {
 	const dockRef = useRef<HTMLDivElement | null>(null);
 	const sheetRef = useRef<HTMLDivElement | null>(null);
 	const cmpRef = useRef<HTMLDivElement | null>(null);
+	const [compatNotice, setCompatNotice] = useState<{
+		readonly nodeId: string;
+		readonly summary: string;
+	} | null>(null);
 	const modeReqRef = useRef(0);
 	const confirmedReqIdRef = useRef(0);
 	const confirmedModeRef = useRef<Mode>("fast");
@@ -174,6 +179,7 @@ export function usePlaySession(storyId: string) {
 		confirmedReqIdRef.current = modeReqRef.current;
 		confirmedModeRef.current = "fast";
 		setBlockedDomains([]);
+		setCompatNotice(null);
 	}, [storyId]);
 
 	const nodes = path.data?.nodes ?? [];
@@ -405,9 +411,21 @@ export function usePlaySession(storyId: string) {
 		setText,
 		lastAssistantId: lastAssistant?.id,
 		casGuard,
-		onStartTurn: () => setWhyOpen(false),
+		onStartTurn: () => {
+			setWhyOpen(false);
+			setCompatNotice(null);
+		},
 		onRefresh: refresh,
 		onSettledRefresh: settledRefresh,
+		onTurnCompleted: (payload) => {
+			const timeoutHook = findCompatTimeoutHook(payload.trace.hooks);
+			if (timeoutHook !== undefined) {
+				setCompatNotice({
+					nodeId: payload.node.id,
+					summary: "兼容扩展本轮执行超时，已跳过以保障正文正常显示。",
+				});
+			}
+		},
 	});
 
 	const sceneControl = async (request: SceneControlRequest, done: string) => {
@@ -779,6 +797,8 @@ export function usePlaySession(storyId: string) {
 		advanceCanon,
 		jumpCanon,
 		openContextFull,
+		compatNotice,
+		dismissCompatNotice: () => setCompatNotice(null),
 		toggleNotes,
 		addBlockedDomain: (host: string) =>
 			setBlockedDomains((previous) =>

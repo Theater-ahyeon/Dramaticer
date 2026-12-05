@@ -69,6 +69,8 @@ export function createStCardFloorRenderer(
 				: escapeFloorHtml(unwrapped.trimEnd());
 			const state = isJsonObject(input.state) ? input.state : null;
 			const mvu = state !== null && isJsonObject(state.mvu) ? state.mvu : {};
+			const nativeState =
+				state !== null && isJsonObject(state.$native) ? state.$native : {};
 			return {
 				html: `<div class="st-card-ui"><div id="st-floor-root"${
 					htmlMode ? ' data-st-html="true"' : ""
@@ -79,6 +81,7 @@ export function createStCardFloorRenderer(
 					characterName: config.characterName,
 					raw: input.raw,
 					mvu,
+					nativeState,
 					scripts: helperActive ? config.scripts : [],
 					events: ST_HELPER_TAVERN_EVENTS,
 				}),

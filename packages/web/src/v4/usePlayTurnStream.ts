@@ -1,5 +1,5 @@
 import type { RerollReason } from "@dramaticer/core";
-import type { SseEvent } from "@dramaticer/protocol";
+import type { SseEvent, TurnCompletedPayload } from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import type { OnceOverrides } from "./once";
@@ -19,6 +19,7 @@ export function usePlayTurnStream({
 	onStartTurn,
 	onRefresh,
 	onSettledRefresh,
+	onTurnCompleted,
 }: {
 	readonly storyId: string;
 	readonly mode: Mode;
@@ -34,6 +35,7 @@ export function usePlayTurnStream({
 	readonly onStartTurn: () => void;
 	readonly onRefresh: () => void;
 	readonly onSettledRefresh: () => void;
+	readonly onTurnCompleted?: (payload: TurnCompletedPayload) => void;
 }) {
 	const toast = useToast();
 	const [streaming, setStreaming] = useState<Streaming | null>(null);
@@ -114,6 +116,9 @@ export function usePlayTurnStream({
 						}
 						break;
 					}
+					case "turn.completed":
+						onTurnCompleted?.(event.data);
+						break;
 					case "turn.error":
 						if (
 							event.data.code === "conflict" &&

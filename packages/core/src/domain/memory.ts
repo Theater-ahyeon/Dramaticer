@@ -479,3 +479,14 @@ export interface NotebookPatch {
 	/** 不可逆的转折才写，追加到底色。 */
 	readonly base?: string | null;
 }
+
+/** 导入体检告警：提示未自动执行、静态保留或冲突的导入项。 */
+export interface ImportAuditWarning {
+	readonly code: string;
+	readonly severity: "info" | "warning";
+	readonly title: string;
+	readonly message: string;
+	readonly itemNames?: readonly string[];
+}
+
+export const IMPORT_AUDIT_WARNINGS_KV_KEY = "import.audit_warnings";

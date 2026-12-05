@@ -123,4 +123,17 @@ export function narrowScreen(): boolean {
 	return window.matchMedia("(max-width: 760px)").matches;
 }
 
+export function findCompatTimeoutHook<
+	T extends {
+		readonly outcome: string;
+		readonly templates?: readonly { readonly outcome: string }[];
+	},
+>(hooks: readonly T[] | undefined): T | undefined {
+	return (hooks ?? []).find(
+		(hook) =>
+			hook.outcome === "timeout" ||
+			(hook.templates ?? []).some((t) => t.outcome === "timeout"),
+	);
+}
+
 export const PAGE = 60;

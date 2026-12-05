@@ -350,6 +350,7 @@ export async function handleStoryImageImport(
 	const imageCodec = requireExtensionCodec(
 		options.extensions.content.imageImport,
 		"画面预设",
+		options.store,
 	);
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, ["kind", "data"]);

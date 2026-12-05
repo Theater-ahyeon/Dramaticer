@@ -49,6 +49,7 @@ export async function handleCreateFromChat(
 	const chatCodec = requireExtensionCodec(
 		options.extensions.content.chat,
 		"聊天记录",
+		options.store,
 	);
 	const body = await readObjectBody(
 		req,
@@ -88,6 +89,7 @@ export async function handleCreateFromChat(
 		cardCodec = requireExtensionCodec(
 			options.extensions.content.card,
 			"角色卡",
+			options.store,
 		);
 		const card = parseCardPayload(body.card);
 		const worlds = parseWorldPayload(body.worlds);

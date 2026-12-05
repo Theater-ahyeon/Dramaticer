@@ -1,4 +1,6 @@
+import type { CodexSecret } from "../domain/world-codex.js";
 import { readLoreCopy } from "../edits/index.js";
+import { normalizeEntityName } from "../entity.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
 import {
 	WORLD_CODEX_STAGED_AXIOMS_KV_KEY,
@@ -49,6 +51,77 @@ function summarizeLoreContent(text: string): string {
 	const end = trimmed.search(/[。！？!?\n]/);
 	const sentence = end < 0 ? trimmed : trimmed.slice(0, end);
 	return sentence.length > 60 ? `${sentence.slice(0, 60)}…` : sentence;
+}
+
+function extractLoreSecrets(
+	entryId: string,
+	entityName: string,
+	content: string,
+): CodexSecret[] {
+	const secrets: CodexSecret[] = [];
+	const seenFacts = new Set<string>();
+	const pushFact = (rawFact: string): void => {
+		const fact = rawFact.trim();
+		if (fact.length === 0 || seenFacts.has(fact)) return;
+		seenFacts.add(fact);
+		secrets.push({
+			id: `migrated-${entryId}-secret-${secrets.length + 1}`,
+			fact,
+			knownBy: entityName.trim().length > 0 ? [entityName.trim()] : [],
+			mistakenBeliefs: {},
+		});
+	};
+	for (const match of content.matchAll(/<secret>([\s\S]*?)<\/secret>/gi)) {
+		pushFact(match[1] ?? "");
+	}
+	for (const match of content.matchAll(
+		/(?:^|\n)\s*(?:【秘密】|秘密\s*[：:]|隐瞒\s*[：:]|不为人知\s*[：:])\s*([^\n]+)/g,
+	)) {
+		pushFact(match[1] ?? "");
+	}
+	return secrets;
+}
+
+function extractLoreRelationCandidates(
+	content: string,
+): { targetName: string; relationType: string; note: string }[] {
+	const out: { targetName: string; relationType: string; note: string }[] = [];
+	const seen = new Set<string>();
+	const add = (
+		targetName: string,
+		relationType: string,
+		note: string,
+	): void => {
+		const cleanTarget = targetName.trim();
+		const cleanType = relationType.trim();
+		if (cleanTarget.length === 0 || cleanType.length === 0) return;
+		const key = `${cleanTarget}::${cleanType}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		out.push({
+			targetName: cleanTarget,
+			relationType: cleanType,
+			note: note.trim(),
+		});
+	};
+
+	for (const match of content.matchAll(
+		/与\s*([^\s，,。：:；;]{1,20}?)\s*(?:的)?关系\s*[：:]\s*([^\n。；;]+)/g,
+	)) {
+		const target = match[1] ?? "";
+		const detail = (match[2] ?? "").trim();
+		const typeMatch = detail.match(/^([^\s，,（(]{1,12})/);
+		add(target, typeMatch?.[1] ?? detail, detail);
+	}
+	for (const match of content.matchAll(
+		/(?:^|\n)\s*[-*•]?\s*([^\s：:\n]{1,20})\s*[：:]\s*((?:师父|师兄|师姐|师弟|师妹|父|母|兄|弟|姐|妹|盟友|宿敌|敌对|恋人|夫妻|主仆|挚友|同伴|上下级|仇敌)[^\n。；;]*)/g,
+	)) {
+		const target = match[1] ?? "";
+		const detail = (match[2] ?? "").trim();
+		const typeMatch = detail.match(/^([^\s，,（(]{1,12})/);
+		add(target, typeMatch?.[1] ?? detail, detail);
+	}
+	return out;
 }
 
 export function readMigratedLoreEntries(
@@ -137,6 +210,20 @@ export function migrateLoreEntriesToNative(
 				.listImportAuditEntries(storyId)
 				.map((item) => [item.source, item] as const),
 		);
+		const entityNameMap = new Map<string, string>();
+		for (const existing of store.listEntities(storyId)) {
+			entityNameMap.set(normalizeEntityName(existing.name), existing.id);
+			for (const alias of existing.aliases) {
+				if (alias.trim().length > 0) {
+					entityNameMap.set(normalizeEntityName(alias), existing.id);
+				}
+			}
+		}
+		const migratedEntityEntries: {
+			entryId: string;
+			entityId: string;
+			content: string;
+		}[] = [];
 		const migratedMap: Record<string, LoreMigratedEntryRecord> = {
 			...readMigratedLoreEntries(ports.stories, storyId),
 		};
@@ -197,6 +284,7 @@ export function migrateLoreEntriesToNative(
 				kind === "plugin-residue" ||
 				kind === "presentation" ||
 				kind === "options" ||
+				kind === "state" ||
 				entry.content.trim().length === 0
 			) {
 				migratedMap[entry.id] = {
@@ -240,7 +328,19 @@ export function migrateLoreEntriesToNative(
 					source: "lore-migration",
 					createdAt: nowIso,
 				});
-				if (ports.worldCodex.getEntityProfile(upserted.id) === null) {
+				entityNameMap.set(normalizeEntityName(upserted.name), upserted.id);
+				for (const alias of upserted.aliases) {
+					if (alias.trim().length > 0) {
+						entityNameMap.set(normalizeEntityName(alias), upserted.id);
+					}
+				}
+				const extractedSecrets = extractLoreSecrets(
+					entry.id,
+					upserted.name,
+					entry.content,
+				);
+				const existingProfile = ports.worldCodex.getEntityProfile(upserted.id);
+				if (existingProfile === null) {
 					ports.worldCodex.upsertEntityProfile({
 						entityId: upserted.id,
 						storyId,
@@ -248,11 +348,31 @@ export function migrateLoreEntriesToNative(
 						summary: summarizeLoreContent(entry.content),
 						publicProfile: entry.content,
 						deepProfile: "",
-						secrets: [],
+						secrets: extractedSecrets,
 						habits: [],
 						updatedAt: nowIso,
 					});
+				} else if (
+					existingProfile.secrets.length === 0 &&
+					extractedSecrets.length > 0
+				) {
+					ports.worldCodex.upsertEntityProfile({
+						entityId: upserted.id,
+						storyId,
+						roleInStory: existingProfile.roleInStory,
+						summary: existingProfile.summary,
+						publicProfile: existingProfile.publicProfile,
+						deepProfile: existingProfile.deepProfile,
+						secrets: extractedSecrets,
+						habits: existingProfile.habits,
+						updatedAt: nowIso,
+					});
 				}
+				migratedEntityEntries.push({
+					entryId: entry.id,
+					entityId: upserted.id,
+					content: entry.content,
+				});
 				entitiesUpserted += 1;
 				migratedMap[entry.id] = {
 					migratedAt: nowIso,
@@ -281,6 +401,43 @@ export function migrateLoreEntriesToNative(
 				destination: "axiom-staging",
 				targetId: axiomId,
 			};
+		}
+
+		if (migratedEntityEntries.length > 0) {
+			const existingRelKeys = new Set(
+				ports.worldCodex
+					.listEntityRelations(storyId)
+					.map(
+						(rel) =>
+							`${rel.sourceEntityId}::${rel.targetEntityId}::${rel.relationType}`,
+					),
+			);
+			for (const item of migratedEntityEntries) {
+				const candidates = extractLoreRelationCandidates(item.content);
+				for (const rel of candidates) {
+					const targetEntityId = entityNameMap.get(
+						normalizeEntityName(rel.targetName),
+					);
+					if (
+						targetEntityId === undefined ||
+						targetEntityId === item.entityId
+					) {
+						continue;
+					}
+					const key = `${item.entityId}::${targetEntityId}::${rel.relationType}`;
+					if (existingRelKeys.has(key)) continue;
+					existingRelKeys.add(key);
+					ports.worldCodex.upsertEntityRelation({
+						id: `migrated-rel-${item.entryId}-${targetEntityId}-${existingRelKeys.size}`,
+						storyId,
+						sourceEntityId: item.entityId,
+						relationType: rel.relationType,
+						targetEntityId,
+						note: rel.note,
+						updatedAt: nowIso,
+					});
+				}
+			}
 		}
 
 		if (migratedNow > 0) {

@@ -181,6 +181,7 @@ const RULES: readonly WorldbookRule[] = [
 		id: "title:state",
 		kind: "state",
 		test: (input) =>
+			/\[initvar\]/i.test(input.title) ||
 			/变量|状态定义|状态表|初始值|更新规则|变量列表|属性表|数值定义|初始设定/.test(
 				input.title,
 			),
@@ -189,7 +190,8 @@ const RULES: readonly WorldbookRule[] = [
 		id: "content:mvu",
 		kind: "state",
 		test: (input) =>
-			/\[InitVar\]|UpdateVariable|_.set\(|_.add\(|initvar|变量更新|更新变量|初始变量|变量声明|变量规则/.test(
+			/\[initvar\]/i.test(input.content) ||
+			/UpdateVariable|_.set\(|_.add\(|initvar|变量更新|更新变量|初始变量|变量声明|变量规则/.test(
 				input.content,
 			),
 	},
@@ -363,11 +365,15 @@ export function classifyWorldbookEntry(
 			fallbackMatch(input) ?? { kind: "unknown", rules: ["no-rule"] },
 		);
 	}
+	// 兼容 ST MVU 的 [initvar] 常附带人物字段或数值规则词，命中 state 时优先定为主类型以免误入实体/世界公理
+	const primaryKind = matches.some((match) => match.kind === "state")
+		? "state"
+		: (matches[0]?.kind ?? "unknown");
 	return {
 		sourceKey: entry.sourceKey,
 		title: input.title,
 		matches,
-		primaryKind: matches[0]?.kind ?? "unknown",
+		primaryKind,
 		mixed: matches.filter((match) => match.kind !== "unknown").length > 1,
 	};
 }

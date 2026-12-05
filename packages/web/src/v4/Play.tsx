@@ -124,6 +124,43 @@ export function Play() {
 							</div>
 						</aside>
 					) : null}
+					{session.compatNotice !== null ? (
+						<aside
+							className="sz-banner"
+							aria-label="兼容扩展提示"
+							data-testid="compat-turn-banner"
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "space-between",
+								gap: 8,
+								padding: "8px 14px",
+								margin: "6px 0",
+								borderRadius: 8,
+								background: "var(--surface-2, rgba(255,255,255,0.04))",
+							}}
+						>
+							<span className="muted">{session.compatNotice.summary}</span>
+							<div style={{ display: "flex", gap: 6 }}>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() =>
+										session.openContextFull(session.compatNotice?.nodeId ?? "")
+									}
+								>
+									查看组装详情
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={session.dismissCompatNotice}
+								>
+									忽略
+								</button>
+							</div>
+						</aside>
+					) : null}
 					<PlayFloorList storyId={storyId} session={session} />
 					<PlayComposer storyId={storyId} session={session} />
 				</div>

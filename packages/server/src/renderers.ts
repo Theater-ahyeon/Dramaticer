@@ -9,7 +9,9 @@ import {
 	type StoryAssembledScope,
 	StoryPluginAssembler,
 	type StoryStore,
+	buildReadOnlyNativeProjection,
 	emptyHostExtensions,
+	isJsonObject,
 	readLedger,
 	readStoryFloorRenderers,
 	readStoryPluginScopeState,
@@ -81,10 +83,19 @@ export async function renderStoryFloors(
 				floors.push({ ...emptyFloorView(nodeId), failures: loadFailures });
 				continue;
 			}
+			const ledgerState = readLedger(store, nodeId);
+			const nativeProjection = buildReadOnlyNativeProjection(
+				store,
+				storyId,
+				nodeId,
+			);
+			const stateWithProjection = isJsonObject(ledgerState)
+				? { ...ledgerState, $native: nativeProjection }
+				: { $native: nativeProjection };
 			const outcome = await scope.kernel.renderFloor({
 				nodeId,
 				raw: node.raw,
-				state: readLedger(store, nodeId),
+				state: stateWithProjection,
 			});
 			floors.push({
 				nodeId,

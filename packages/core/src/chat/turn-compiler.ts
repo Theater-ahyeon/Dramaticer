@@ -46,6 +46,8 @@ export interface TurnCompilationInputs {
 	readonly supportsPrefill?: boolean;
 	readonly prefillFallback?: "omit" | "nudge";
 	readonly transportRewriter?: TransportRewriter | null;
+	readonly transportRewriterPlugin?: string;
+	readonly rewriterBudgetMs?: number;
 }
 
 export interface CompiledChatTurnResult extends CompiledTurnResult {
@@ -94,6 +96,8 @@ export function compileChatTurn(
 		input.activePluginIds === undefined ||
 		input.activePluginIds === null ||
 		input.activePluginIds.has("native.living-world");
+	const compatPresetActive =
+		input.activePluginIds?.has("compat.st-preset") === true;
 
 	if (userMeta?.turnKind === "director_cue") {
 		const cueText = userMeta.oocDirective ?? userNode?.raw ?? "";
@@ -147,6 +151,7 @@ export function compileChatTurn(
 
 	if (
 		input.writesLedger &&
+		!compatPresetActive &&
 		readWritingView(input.store, input.storyId).dials.stylePack
 	) {
 		const active = readWritingEntries(input.store, input.storyId)
@@ -194,26 +199,30 @@ export function compileChatTurn(
 	}
 
 	if (input.writesLedger) {
-		const writing = formatWritingDials(input.store, input.storyId);
-		if (writing !== null) {
-			supplements.push({
-				id: "writing:写作选项",
-				source: "writing:写作选项",
-				zone: "hotSuffix",
-				priority: 92,
-				messages: [{ role: "system", content: writing }],
-			});
+		if (!compatPresetActive) {
+			const writing = formatWritingDials(input.store, input.storyId);
+			if (writing !== null) {
+				supplements.push({
+					id: "writing:写作选项",
+					source: "writing:写作选项",
+					zone: "hotSuffix",
+					priority: 92,
+					messages: [{ role: "system", content: writing }],
+				});
+			}
 		}
 		if (craftActive) {
-			const exemplars = formatStyleExemplars(input.store, input.storyId);
-			if (exemplars !== null) {
-				supplements.push({
-					id: "craft:style-exemplars",
-					source: "craft:style-exemplars",
-					zone: "hotSuffix",
-					priority: 87,
-					messages: [{ role: "system", content: exemplars }],
-				});
+			if (!compatPresetActive) {
+				const exemplars = formatStyleExemplars(input.store, input.storyId);
+				if (exemplars !== null) {
+					supplements.push({
+						id: "craft:style-exemplars",
+						source: "craft:style-exemplars",
+						zone: "hotSuffix",
+						priority: 87,
+						messages: [{ role: "system", content: exemplars }],
+					});
+				}
 			}
 			const sessionZero = formatSessionZero(input.store, input.storyId);
 			if (sessionZero !== null) {
@@ -346,6 +355,12 @@ export function compileChatTurn(
 		supportsPrefill: input.supportsPrefill,
 		prefillFallback: input.prefillFallback,
 		transportRewriter: input.transportRewriter,
+		...(input.transportRewriterPlugin === undefined
+			? {}
+			: { transportRewriterPlugin: input.transportRewriterPlugin }),
+		...(input.rewriterBudgetMs === undefined
+			? {}
+			: { rewriterBudgetMs: input.rewriterBudgetMs }),
 	});
 	const worldIncluded = compiled.trace.entries.some(
 		(entry) =>

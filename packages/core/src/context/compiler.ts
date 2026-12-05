@@ -11,6 +11,10 @@ import {
 	fingerprintColdPrefix,
 	serializeCompiledTurnIR,
 } from "../domain/compiled-turn.js";
+import {
+	DEFAULT_TURN_HOOK_BUDGET_MS,
+	type TurnHookTraceEntry,
+} from "../domain/extensions.js";
 import type { LlmMessage } from "../domain/llm.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import type {
@@ -60,6 +64,8 @@ export interface CompileTurnContextInput extends SerializeCompiledTurnOptions {
 	readonly inHistoryInsertions?: readonly InHistoryInsertion[];
 	readonly assistantPrefill?: string | null;
 	readonly transportRewriter?: TransportRewriter | null;
+	readonly transportRewriterPlugin?: string;
+	readonly rewriterBudgetMs?: number;
 	readonly tokenEstimator?: TokenEstimator;
 	readonly forceIncludeSegmentIds?: readonly string[];
 }
@@ -69,6 +75,7 @@ export interface CompiledTurnResult {
 	readonly messages: readonly LlmMessage[];
 	readonly trace: ContextTrace;
 	readonly cache: CompiledCacheMeta;
+	readonly hookTrace?: TurnHookTraceEntry;
 }
 
 function estimateMessagesTokens(
@@ -634,24 +641,91 @@ export function compileTurnContext(
 
 	let messages: readonly LlmMessage[];
 	let finalIR: CompiledTurnIR = baseIR;
+	let hookTrace: TurnHookTraceEntry | undefined;
 	if (activeRewriter !== null) {
-		const rewritten = activeRewriter(baseIR);
-		messages = rewritten.messages;
-		finalIR = createCompiledTurnIR({
-			coldPrefix,
-			chapterArchives,
-			historyBlocks,
-			hotSuffix,
-			contract,
-			assistantPrefill: input.assistantPrefill ?? null,
-			cache: {
-				degraded: true,
-				degradationReason: rewritten.degradationReason,
-				breakFloor: rewritten.breakFloor,
-				coldPrefixHash,
-				zoneTokens,
-			},
-		});
+		const rewriterBudgetMs =
+			input.rewriterBudgetMs ?? DEFAULT_TURN_HOOK_BUDGET_MS;
+		const rewriterPlugin =
+			input.transportRewriterPlugin ?? "transport.rewriter";
+		const startedAt = performance.now();
+		try {
+			const rewritten = activeRewriter(baseIR);
+			const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+			if (durationMs > rewriterBudgetMs) {
+				const reason = `传输改写器超时（${durationMs}ms > ${rewriterBudgetMs}ms），已跳过改写并回退原生编译序列`;
+				messages = serializeCompiledTurnIR(baseIR, serializeOptions);
+				finalIR = createCompiledTurnIR({
+					coldPrefix,
+					chapterArchives,
+					historyBlocks,
+					hotSuffix,
+					contract,
+					assistantPrefill: input.assistantPrefill ?? null,
+					cache: {
+						degraded: true,
+						degradationReason: reason,
+						breakFloor: baseIR.cache.breakFloor,
+						coldPrefixHash,
+						zoneTokens,
+					},
+				});
+				hookTrace = {
+					extension: "transport.rewriter",
+					plugin: rewriterPlugin,
+					hook: "transport.rewriter",
+					durationMs,
+					outcome: "timeout",
+					reason,
+				};
+			} else {
+				messages = rewritten.messages;
+				finalIR = createCompiledTurnIR({
+					coldPrefix,
+					chapterArchives,
+					historyBlocks,
+					hotSuffix,
+					contract,
+					assistantPrefill: input.assistantPrefill ?? null,
+					cache: {
+						degraded: true,
+						degradationReason: rewritten.degradationReason,
+						breakFloor: rewritten.breakFloor,
+						coldPrefixHash,
+						zoneTokens,
+					},
+				});
+			}
+		} catch (error) {
+			const durationMs = Math.max(0, Math.round(performance.now() - startedAt));
+			const reason =
+				error instanceof Error
+					? `传输改写器异常回退：${error.message}`
+					: "传输改写器异常，已回退原生编译序列";
+			messages = serializeCompiledTurnIR(baseIR, serializeOptions);
+			finalIR = createCompiledTurnIR({
+				coldPrefix,
+				chapterArchives,
+				historyBlocks,
+				hotSuffix,
+				contract,
+				assistantPrefill: input.assistantPrefill ?? null,
+				cache: {
+					degraded: true,
+					degradationReason: reason,
+					breakFloor: baseIR.cache.breakFloor,
+					coldPrefixHash,
+					zoneTokens,
+				},
+			});
+			hookTrace = {
+				extension: "transport.rewriter",
+				plugin: rewriterPlugin,
+				hook: "transport.rewriter",
+				durationMs,
+				outcome: "timeout",
+				reason,
+			};
+		}
 	} else {
 		messages = serializeCompiledTurnIR(baseIR, serializeOptions);
 	}
@@ -670,5 +744,6 @@ export function compileTurnContext(
 		messages,
 		trace,
 		cache: finalIR.cache,
+		...(hookTrace === undefined ? {} : { hookTrace }),
 	};
 }

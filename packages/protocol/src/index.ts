@@ -11,6 +11,7 @@ export * from "./living-world.js";
 export * from "./panels.js";
 export * from "./personas.js";
 export * from "./plugins.js";
+export * from "./preset-compat.js";
 export * from "./sandbox.js";
 export * from "./settings.js";
 export * from "./stage-panel.js";

@@ -20,13 +20,13 @@
 
 **Blocked by:** 01, 02, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `compat.st-importer` 上线（全局默认开）：默认「原生拆包升级」且无损保留原卡前端/正则资产，导入检查明确识别并展示 `xiaobaix-tasks` 提示
-- [ ] `compat.st-worldbook` 上线（故事级默认关，仅与 `native.world-codex` 互斥）：完整支持次关键词/概率/`sticky`/`cooldown`/`delay`/EJS/深度中插，经 `TransportRewriter` 标 `cache-degraded` + 精确击穿报告 + 燃料/I17 超时熔断
-- [ ] `compat.st-preset` 上线（故事级默认关，`additive`）：全保真宏/`SPreset` 与结构化降级报告，可单独关闭切回原生拨盘
-- [ ] `compat.st-mvu` 上线（故事级默认关，`additive` 可与原生共存）：`mvu.*` 写域硬隔离过受守网关与玩家锁，支持单向只读原生状态投影
-- [ ] `packages/core/src/` 仍保持零 ST 概念、`server` 除组合根外零导入 `st-compat`（I1/I15），`pnpm check` 及 `st-compat` 全部单测全绿
+- [x] `compat.st-importer` 上线（全局默认开）：默认「原生拆包升级」且无损保留原卡前端/正则资产，导入检查明确识别并展示 `xiaobaix-tasks` 提示
+- [x] `compat.st-worldbook` 上线（故事级默认关，仅与 `native.world-codex` 互斥）：完整支持次关键词/概率/`sticky`/`cooldown`/`delay`/EJS/深度中插，经 `TransportRewriter` 标 `cache-degraded` + 精确击穿报告 + 燃料/I17 超时熔断
+- [x] `compat.st-preset` 上线（故事级默认关，`additive`）：全保真宏/`SPreset` 与结构化降级报告，可单独关闭切回原生拨盘
+- [x] `compat.st-mvu` 上线（故事级默认关，`additive` 可与原生共存）：`mvu.*` 写域硬隔离过受守网关与玩家锁，支持单向只读原生状态投影
+- [x] `packages/core/src/` 仍保持零 ST 概念、`server` 除组合根外零导入 `st-compat`（I1/I15），`pnpm check` 及 `st-compat` 全部单测全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -36,3 +36,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.4、§2.7、§3(G5/G10)、§4(`P1-b` `06`)
 
 ## Comments
+完成：2026-12-05 解耦 `st-compat` 为 4 个正交 Cordis 子插件（`compat.st-importer` 含 `xiaobaix-tasks` 提示、`compat.st-worldbook` 含燃料与 I17 超时熔断及 `cache-degraded` 报告、`compat.st-preset` 含 `SPreset` 与降级报告、`compat.st-mvu` 含 `mvu.*` 写域硬隔离与原生只读投影），同步修复 `worldbook-classify.ts` `[initvar]` 归类（`A2`）；`pnpm check`（343/343、2848 passed）与 `budget.mjs`（144.5 KB JS / 18.2 KB CSS）全绿；既有 3 项 `p1b-converge/01-03` E2E 漂移转交 `08` 处理。

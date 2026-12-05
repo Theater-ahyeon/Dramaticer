@@ -324,7 +324,13 @@ export async function generateAssistantTurn(
 		supportsPrefill: options.supportsPrefill,
 		prefillFallback: options.prefillFallback,
 		transportRewriter: options.transportRewriter,
+		transportRewriterPlugin: options.transportRewriterPlugin,
+		rewriterBudgetMs: options.rewriterBudgetMs ?? options.hookBudgetMs,
 	});
+	const turnHooksAll =
+		compiled.hookTrace === undefined
+			? [...turnHooks]
+			: [...turnHooks, compiled.hookTrace];
 	const contextTrace = compiled.trace;
 	const messages = compiled.messages;
 	const turnOptions = {
@@ -401,7 +407,7 @@ export async function generateAssistantTurn(
 				userNode,
 				contextTrace,
 				compiledCache: compiled.cache,
-				hooks: turnHooks,
+				hooks: turnHooksAll,
 				startedAt,
 				error,
 				now,
@@ -445,7 +451,7 @@ export async function generateAssistantTurn(
 				turn.proposedStateUpdates,
 			);
 	try {
-		return options.store.uow.run((ports) => {
+		const committed = options.store.uow.run((ports) => {
 			const node = appendAssistantNodeWithSwipe(
 				{ ...options, store: ports },
 				userNode,
@@ -482,6 +488,37 @@ export async function generateAssistantTurn(
 						})),
 					)
 				: [];
+			for (const guard of options.worldGuards ?? []) {
+				const guardStart = performance.now();
+				try {
+					const guardOutcome = guard.onAfterAssistantTurn({
+						storyId: options.storyId,
+						nodeId: node.id,
+						parentNodeId: userNode.id,
+						raw: finalText,
+						ports,
+					});
+					turnHooksAll.push({
+						extension: "world.schemaAndGuard",
+						plugin: guardOutcome.plugin,
+						hook: "onAfterAssistantTurn",
+						durationMs: guardOutcome.durationMs,
+						outcome: guardOutcome.outcome,
+						reason: guardOutcome.reason,
+					});
+				} catch (error) {
+					const message =
+						error instanceof Error ? error.message : String(error);
+					turnHooksAll.push({
+						extension: "world.schemaAndGuard",
+						plugin: guard.pluginId,
+						hook: "onAfterAssistantTurn",
+						durationMs: Math.max(0, Math.round(performance.now() - guardStart)),
+						outcome: "timeout",
+						reason: `规则守卫执行失败：${message}`,
+					});
+				}
+			}
 			const imageResult = writesLedger
 				? applyIllustrateCalls({
 						ports,
@@ -576,7 +613,7 @@ export async function generateAssistantTurn(
 								contextOmitted: deepTurn.contextOmitted ?? undefined,
 							},
 				run: runTrace,
-				...(turnHooks.length === 0 ? {} : { hooks: turnHooks }),
+				...(turnHooksAll.length === 0 ? {} : { hooks: turnHooksAll }),
 			};
 			ports.turns.saveTurnTrace(trace);
 			clearQueuedContextReinjects(ports.stories, options.storyId);
@@ -591,6 +628,15 @@ export async function generateAssistantTurn(
 				trace,
 			};
 		});
+		for (const hook of options.afterTurnHooks ?? []) {
+			await hook.onAfterTurn({
+				storyId: options.storyId,
+				userNodeId: userNode.id,
+				assistantNodeId: committed.node.id,
+				raw: finalText,
+			});
+		}
+		return committed;
 	} catch (error) {
 		failDeepTurnRun(options.store, runId, guidance, "failed", {
 			message: describeTurnRunError(error),
