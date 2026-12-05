@@ -12,7 +12,7 @@ arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完�
 arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
 arch-3. **P1-a 架构解耦与后台韧性**：`p1a-decouple` 01–07（**已全部完成**）
 arch-4. **P1-b Cordis 收敛、双速记忆与插件生态**：`p1b-converge` 01–08（v4.0，**已全部完成**）
-arch-5. **P2 至 P3**：`p2-stage-studio`（**下一步**，含跨端打包 Spike）→ `p3-dist`（按阶段逐批建票，避免提前写死返工）
+arch-5. **P2 至 P3**：`p2-stage-studio` `01–06`（**下一步**，含跨端打包 Spike，止步于 P3 前）→ `p3-dist`（待 Spike 人类拍板后按阶段建票）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 
@@ -84,6 +84,17 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 | `p1b-converge/06` | `st-compat` 正交子插件解耦（`compat.st-importer` 含 `xiaobaix-tasks`、`compat.st-worldbook`、`compat.st-preset`、`compat.st-mvu`） | 01、02、04 |
 | `p1b-converge/07` | `compat.st-card-sandbox`（Card-UI v2 一期：Portal 宿主、`/sandbox-assets/`、防 SSRF、`sandbox_storage` + `Proxy`、13 能力与三分组 CSP） | 01、05、06 |
 | `p1b-converge/08` | `UI_UX_AUDIT` `P1-1`…`P1-10` 收口、500/1000 楼长程基准、三态热切换与 Card-UI 安全 E2E 及 v4.0 全量 `G1–G10` 总验收 | 01、02、03、04、05、06、07 |
+
+### P2 垂类包解耦、多模态舞台、创世工坊与 P3 打包实测（`p2-stage-studio`，v4.0）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p2-stage-studio/01` | L0 扩展总线最小拓宽（4 窄钩子 + `StoryPack`/`UnitOfWork` 端口）、注册 `native.canon` 并抽离独立工作区包 `packages/canon`（清零全仓 `>1000` 行文件豁免） | 无 |
+| `p2-stage-studio/02` | 抽离独立工作区包 `packages/visual-stage`（`story_media` 保留在 `server`）、清理 `web/src/v4/` `@dramaticer/core` 直引、视觉 DNA `lockedFields` 与 NovelAI/ComfyUI 适配 | 01 |
+| `p2-stage-studio/03` | `v96` `background_assets`、零主模型 Token 开销舞台模式（复用 `scene_review`）与默认关闭的可选逐段点击多声线朗读（TTS） | 02 |
+| `p2-stage-studio/04` | 受众隔离 `SKILL.md`（`audience: writer \| auditor \| both` + `bannedWords` 0 泄露主写手）与应用层对话式创世工坊 `worldsmith`（原生输出 `world-codex`/`.dramaticer.zip`） | 01 |
+| `p2-stage-studio/05` | `UI_UX_AUDIT` P2 全部视觉打磨、`GLOSSARY.md` 全站命名一致、首屏 `<= 200 KB` 预算与 M5 全量 `pnpm check`/`pnpm e2e`/`G1–G10` 验收 | 02、03、04 |
+| `p2-stage-studio/06` | 隔离临时目录实测 4 套 P3 打包方案（`Node+node:sqlite` / `Electron` / `Tauri v2` / `Node SEA`），产出 `docs/dev/reports/p2-packaging-spike.md` 与 `HUMAN.md` 拍板入口（止步于 P3 前） | 05 |
 
 ### 导演不干扰玩家（`director-yield`）
 
