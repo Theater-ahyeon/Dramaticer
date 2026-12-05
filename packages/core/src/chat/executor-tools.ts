@@ -3,6 +3,10 @@ import type { JsonObject } from "../json.js";
 import type { LlmMessage, LlmToolDefinition, LlmUsage } from "../llm/types.js";
 import type { AcceptedStateUpdate } from "../structured/types.js";
 import {
+	AUDIT_DRAFT_TOOL_NAME,
+	executeAuditDraftTool,
+} from "../tools/audit-tools.js";
+import {
 	COMMIT_DRAFT_TOOL_NAME,
 	DRAFT_WRITE_TOOL_NAME,
 	executeDraftCommitTool,
@@ -58,6 +62,10 @@ export async function runTool(
 				const content = formatToolExecuteResult(
 					await definition.execute(args, context),
 				);
+				return { content, ok: true, error: null };
+			}
+			if (definition.name === AUDIT_DRAFT_TOOL_NAME) {
+				const content = executeAuditDraftTool(args, context);
 				return { content, ok: true, error: null };
 			}
 			if (isWorkspaceReadToolName(definition.name)) {

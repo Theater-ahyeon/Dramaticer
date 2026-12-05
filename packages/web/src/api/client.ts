@@ -63,6 +63,7 @@ import {
 	createMemoryApi,
 } from "./memory";
 import { type SettingsApi, createSettingsApi } from "./settings";
+import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
 
 export {
 	ApiError,
@@ -245,6 +246,21 @@ export class ApiClient {
 	readonly exportStoryPack: AssetsApi["exportStoryPack"];
 	readonly importStoryPack: AssetsApi["importStoryPack"];
 
+	readonly listWorldsmithSessions: WorldsmithApi["listWorldsmithSessions"];
+	readonly createWorldsmithSession: WorldsmithApi["createWorldsmithSession"];
+	readonly getWorldsmithSession: WorldsmithApi["getWorldsmithSession"];
+	readonly updateWorldsmithSession: WorldsmithApi["updateWorldsmithSession"];
+	readonly deleteWorldsmithSession: WorldsmithApi["deleteWorldsmithSession"];
+	readonly streamWorldsmithTurn: WorldsmithApi["streamWorldsmithTurn"];
+	readonly cancelWorldsmithTurn: WorldsmithApi["cancelWorldsmithTurn"];
+	readonly finalizeWorldsmithSession: WorldsmithApi["finalizeWorldsmithSession"];
+	readonly exportWorldsmithPack: WorldsmithApi["exportWorldsmithPack"];
+	readonly parseSkillMarkdown: WorldsmithApi["parseSkillMarkdown"];
+	readonly listStorySkills: WorldsmithApi["listStorySkills"];
+	readonly installStorySkill: WorldsmithApi["installStorySkill"];
+	readonly updateStorySkill: WorldsmithApi["updateStorySkill"];
+	readonly deleteStorySkill: WorldsmithApi["deleteStorySkill"];
+
 	constructor(options: ApiClientOptions = {}) {
 		this.http = new HttpTransport(options);
 		const canon = createCanonApi(this.http);
@@ -408,6 +424,22 @@ export class ApiClient {
 		this.restoreBackup = assets.restoreBackup;
 		this.exportStoryPack = assets.exportStoryPack;
 		this.importStoryPack = assets.importStoryPack;
+
+		const worldsmith = createWorldsmithApi(this.http);
+		this.listWorldsmithSessions = worldsmith.listWorldsmithSessions;
+		this.createWorldsmithSession = worldsmith.createWorldsmithSession;
+		this.getWorldsmithSession = worldsmith.getWorldsmithSession;
+		this.updateWorldsmithSession = worldsmith.updateWorldsmithSession;
+		this.deleteWorldsmithSession = worldsmith.deleteWorldsmithSession;
+		this.streamWorldsmithTurn = worldsmith.streamWorldsmithTurn;
+		this.cancelWorldsmithTurn = worldsmith.cancelWorldsmithTurn;
+		this.finalizeWorldsmithSession = worldsmith.finalizeWorldsmithSession;
+		this.exportWorldsmithPack = worldsmith.exportWorldsmithPack;
+		this.parseSkillMarkdown = worldsmith.parseSkillMarkdown;
+		this.listStorySkills = worldsmith.listStorySkills;
+		this.installStorySkill = worldsmith.installStorySkill;
+		this.updateStorySkill = worldsmith.updateStorySkill;
+		this.deleteStorySkill = worldsmith.deleteStorySkill;
 	}
 
 	async health(): Promise<HealthView> {

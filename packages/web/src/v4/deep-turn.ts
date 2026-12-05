@@ -24,6 +24,7 @@ export const DEEP_TURN_TOOL_OPTIONS: readonly {
 	{ value: "draft_write", label: "整理草稿……（draft_write）" },
 	{ value: "commit_draft", label: "提交正文……（commit_draft）" },
 	{ value: "rule_check", label: "执行检定……（rule_check）" },
+	{ value: "audit_draft", label: "核查草稿规范……（audit_draft）" },
 ];
 
 export const DEEP_TURN_TOOL_NAMES: readonly string[] =

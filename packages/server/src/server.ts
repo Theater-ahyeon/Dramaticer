@@ -26,6 +26,7 @@ import {
 	isJsonObject,
 	isReplayConflictError,
 	loadChannelsConfig,
+	markInterruptedWorldsmithSessions,
 	readChannelWarnings,
 	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
@@ -94,6 +95,7 @@ import {
 	parseWorldPayload,
 	toStoryView,
 } from "./routes-stories.js";
+import { WorldsmithRunCoordinator } from "./routes-worldsmith.js";
 import {
 	type BackgroundWorkerControl,
 	type ServerRouteExtension,
@@ -190,6 +192,7 @@ interface HandlerOptions {
 	readonly assistantRuntime: AssistantRuntimeManager | null;
 	readonly assistantRuns: AssistantRunCoordinator;
 	readonly assistantCompactions: AssistantCompactionCoordinator;
+	readonly worldsmithRuns: WorldsmithRunCoordinator;
 	readonly docsIndex: AssistantDocsIndex;
 	readonly assistantSearch: AssistantSearchClient | null;
 	readonly extensions: HostExtensions<StoryStore>;
@@ -299,6 +302,8 @@ export async function startServer(
 	store.markInterruptedTurnRuns();
 	// 助手运行不在进程里排队：上一次进程留下的 running 直接标为中断。
 	store.markInterruptedAssistantConversations();
+	// 创世工坊运行同样不在进程里排队：上一次进程留下的 running 标为中断。
+	markInterruptedWorldsmithSessions(store);
 	const scopeManager = new StoryRuntimeManager({
 		store,
 		loadConfig,
@@ -322,6 +327,7 @@ export async function startServer(
 				});
 	const assistantRuns = new AssistantRunCoordinator();
 	const assistantCompactions = new AssistantCompactionCoordinator();
+	const worldsmithRuns = new WorldsmithRunCoordinator();
 	const turns = new TurnCoordinator();
 	const runs = new TurnRunRegistry();
 	const scheduler =
@@ -527,6 +533,7 @@ export async function startServer(
 			assistantRuntime,
 			assistantRuns,
 			assistantCompactions,
+			worldsmithRuns,
 			docsIndex,
 			assistantSearch,
 			extensions,
@@ -575,6 +582,7 @@ export async function startServer(
 			closed = true;
 			await turns.abortAll();
 			await assistantRuns.abortAll();
+			await worldsmithRuns.abortAll();
 			await canonWorker?.close();
 			await scheduler?.close();
 			await scopeManager.close();
@@ -698,6 +706,7 @@ async function handleRequest(
 			assistantRuntime: options.assistantRuntime,
 			assistantRuns: options.assistantRuns,
 			assistantCompactions: options.assistantCompactions,
+			worldsmithRuns: options.worldsmithRuns,
 			docsIndex: options.docsIndex,
 			assistantSearch: options.assistantSearch,
 			turns: options.turns,

@@ -10,3 +10,6 @@ export * from "./setup.js";
 export * from "./skills.js";
 export * from "./tools.js";
 export * from "./types.js";
+export * from "./worldsmith-store.js";
+export * from "./worldsmith-tools.js";
+export * from "./worldsmith.js";

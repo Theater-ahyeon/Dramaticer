@@ -19,6 +19,7 @@ const TOOL_PERMISSION_SET: ReadonlySet<string> = new Set(TOOL_PERMISSIONS);
 export const CODEX_LOOKUP_TOOL_NAME = "codex_lookup";
 export const NOTE_READ_TOOL_NAME = "note_read";
 export const NOTE_WRITE_TOOL_NAME = "note_write";
+export const AUDIT_DRAFT_TOOL_NAME = "audit_draft";
 
 /** 内置深回合工具名集合，供上下文模板在 L0 阶段静态校验。 */
 export const BUILTIN_DEEP_TURN_TOOL_NAMES = [
@@ -38,6 +39,7 @@ export const BUILTIN_DEEP_TURN_TOOL_NAMES = [
 	"draft_write",
 	"commit_draft",
 	"rule_check",
+	AUDIT_DRAFT_TOOL_NAME,
 ] as const;
 
 const BUILTIN_DEEP_TURN_TOOL_NAME_SET: ReadonlySet<string> = new Set(

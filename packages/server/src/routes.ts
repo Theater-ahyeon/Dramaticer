@@ -114,6 +114,10 @@ import {
 	handleTurnSteering,
 	handleTurns,
 } from "./routes-turns.js";
+import {
+	WorldsmithRunCoordinator,
+	handleWorldsmithRequest,
+} from "./routes-worldsmith.js";
 import type { StoryRuntimeManager } from "./runtime.js";
 import type { SandboxAssetsContext } from "./sandbox-assets.js";
 import type { TurnCoordinator, TurnRunRegistry } from "./turns.js";
@@ -145,6 +149,7 @@ export interface ApiRouteOptions {
 	readonly assistantRuntime: AssistantRuntimeManager | null;
 	readonly assistantRuns: AssistantRunCoordinator;
 	readonly assistantCompactions: AssistantCompactionCoordinator;
+	readonly worldsmithRuns?: WorldsmithRunCoordinator;
 	readonly docsIndex: AssistantDocsIndex;
 	readonly assistantSearch: AssistantSearchClient | null;
 	readonly turns: TurnCoordinator;
@@ -234,6 +239,20 @@ export async function handleApiRequest(
 			now: options.now,
 			log: options.log,
 		});
+		return;
+	}
+	if (
+		url.pathname === "/api/worldsmith" ||
+		url.pathname.startsWith("/api/worldsmith/")
+	) {
+		await handleWorldsmithRequest(
+			req,
+			res,
+			url,
+			method,
+			options,
+			options.worldsmithRuns ?? new WorldsmithRunCoordinator(),
+		);
 		return;
 	}
 	const parts = pathSegments(url.pathname);

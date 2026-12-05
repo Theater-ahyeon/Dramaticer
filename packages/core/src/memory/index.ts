@@ -26,3 +26,4 @@ export * from "./world-codex-retrieval.js";
 export * from "./world-model.js";
 export * from "./time-format.js";
 export * from "./ledger-labels.js";
+export * from "./text-audit.js";

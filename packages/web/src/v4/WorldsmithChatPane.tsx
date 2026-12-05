@@ -1,0 +1,216 @@
+import type { ChannelsView, WorldsmithSessionView } from "@dramaticer/protocol";
+import { type RefObject, useEffect } from "react";
+
+export type ThinkingOption = NonNullable<WorldsmithSessionView["thinking"]>;
+
+export interface StreamingTurnState {
+	readonly active: boolean;
+	readonly text: string;
+	readonly thinking: string;
+	readonly tools: readonly {
+		readonly id: string;
+		readonly name: string;
+		readonly detail: string;
+		readonly done: boolean;
+		readonly ok?: boolean;
+	}[];
+}
+
+export const EMPTY_STREAM: StreamingTurnState = {
+	active: false,
+	text: "",
+	thinking: "",
+	tools: [],
+};
+
+const QUICK_STARTERS: readonly string[] = [
+	"我想共创一个雾港暗黑侦探社世界：两位性格反差的搭档、一条失踪案主线，并加一条防出戏审计禁用词规则。",
+	"我想共创一个东方修真宗门暗战世界：内门试炼将启、各方势力暗流涌动，强调克制留白的古风叙事。",
+	"我想共创一个近未来轨道空间站生活剧：资源配给紧张但人物关系温暖细腻，重点打磨角色档案与开场白。",
+];
+
+export function WorldsmithChatPane({
+	session,
+	channels,
+	stream,
+	input,
+	modelAlias,
+	thinking,
+	busy,
+	isRunning,
+	chatLogRef,
+	onInputChange,
+	onModelChange,
+	onThinkingChange,
+	onSend,
+	onCancel,
+}: {
+	readonly session: WorldsmithSessionView;
+	readonly channels: ChannelsView | null;
+	readonly stream: StreamingTurnState;
+	readonly input: string;
+	readonly modelAlias: string;
+	readonly thinking: ThinkingOption;
+	readonly busy: boolean;
+	readonly isRunning: boolean;
+	readonly chatLogRef: RefObject<HTMLDivElement | null>;
+	readonly onInputChange: (val: string) => void;
+	readonly onModelChange: (val: string) => void;
+	readonly onThinkingChange: (val: ThinkingOption) => void;
+	readonly onSend: (promptOverride?: string) => void;
+	readonly onCancel: () => void;
+}) {
+	const enabledModels = (channels?.models ?? []).filter((m) => m.enabled);
+	const messageCount = session.messages.length;
+	const streamLen = stream.text.length + stream.tools.length;
+
+	useEffect(() => {
+		const el = chatLogRef.current;
+		if (el && (messageCount >= 0 || streamLen >= 0)) {
+			el.scrollTop = el.scrollHeight;
+		}
+	}, [chatLogRef, messageCount, streamLen]);
+
+	return (
+		<section className="ws-pane" aria-label="创世向导对话">
+			<div className="ws-pane-head">
+				<h2>共创对话</h2>
+				<span className="ws-subtitle">共 {session.messages.length} 条记录</span>
+			</div>
+
+			<div className="ws-chat-log" ref={chatLogRef}>
+				{session.messages.length === 0 && !stream.active ? (
+					<div className="ws-empty-chat">
+						<div>
+							直接描述你想构建的题材、角色、文风或规则，向导会自动把设定同步到右侧活体草案里。
+						</div>
+						<div className="ws-prompt-chips">
+							{QUICK_STARTERS.map((starter, idx) => (
+								<button
+									key={starter}
+									type="button"
+									className="btn ghost"
+									disabled={busy || isRunning}
+									onClick={() => onSend(starter)}
+								>
+									示例 {idx + 1}：{starter.slice(0, 18)}…
+								</button>
+							))}
+						</div>
+					</div>
+				) : null}
+
+				{session.messages.map((msg) => (
+					<article key={msg.id} className="ws-msg" data-role={msg.role}>
+						<div className="ws-msg-head">
+							<strong>{msg.role === "user" ? "创作者" : "创世向导"}</strong>
+							<span>{new Date(msg.createdAt).toLocaleTimeString()}</span>
+						</div>
+						{msg.toolCalls && msg.toolCalls.length > 0 ? (
+							<div className="ws-tool-list">
+								{msg.toolCalls.map((call, idx) => (
+									<span
+										key={`${msg.id}-${call.name}-${idx}`}
+										className="ws-tool-chip"
+									>
+										{call.name}
+									</span>
+								))}
+							</div>
+						) : null}
+						<p className="ws-msg-body">{msg.text}</p>
+					</article>
+				))}
+
+				{stream.active ? (
+					<article className="ws-msg" data-role="assistant">
+						<div className="ws-msg-head">
+							<strong>创世向导（构思中…）</strong>
+						</div>
+						{stream.tools.length > 0 ? (
+							<div className="ws-tool-list">
+								{stream.tools.map((tool) => (
+									<span
+										key={tool.id}
+										className="ws-tool-chip"
+										data-active={!tool.done}
+									>
+										{tool.name}
+										{tool.done ? (tool.ok ? " ✓" : " ✗") : " …"}
+									</span>
+								))}
+							</div>
+						) : null}
+						{stream.thinking ? (
+							<div className="ws-thinking-box">{stream.thinking}</div>
+						) : null}
+						<p className="ws-msg-body">
+							{stream.text || "正在推演设定与写入草案…"}
+						</p>
+					</article>
+				) : null}
+			</div>
+
+			<div className="ws-composer">
+				<textarea
+					aria-label="向创世向导发送消息"
+					value={input}
+					disabled={busy || isRunning}
+					placeholder="说说世界规则、主角性格、主要矛盾，或想加入的写作/审计技能…（Ctrl+Enter 发送）"
+					onChange={(e) => onInputChange(e.target.value)}
+					onKeyDown={(e) => {
+						if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+							e.preventDefault();
+							onSend();
+						}
+					}}
+				/>
+				<div className="ws-composer-bar">
+					<div className="ws-composer-controls">
+						<select
+							aria-label="选择构思模型"
+							value={modelAlias}
+							disabled={busy || isRunning}
+							onChange={(e) => onModelChange(e.target.value)}
+						>
+							<option value="">默认写手模型</option>
+							{enabledModels.map((m) => (
+								<option key={m.alias} value={m.alias}>
+									{m.alias}
+								</option>
+							))}
+						</select>
+						<select
+							aria-label="思考强度"
+							value={thinking}
+							disabled={busy || isRunning}
+							onChange={(e) =>
+								onThinkingChange(e.target.value as ThinkingOption)
+							}
+						>
+							<option value="off">思考：关闭</option>
+							<option value="low">思考：低</option>
+							<option value="high">思考：高</option>
+						</select>
+					</div>
+					<div className="ws-topbar-actions">
+						{isRunning ? (
+							<button type="button" className="btn ghost" onClick={onCancel}>
+								停止
+							</button>
+						) : (
+							<button
+								type="button"
+								className="btn gold"
+								disabled={busy || input.trim().length === 0}
+								onClick={() => onSend()}
+							>
+								发送
+							</button>
+						)}
+					</div>
+				</div>
+			</div>
+		</section>
+	);
+}

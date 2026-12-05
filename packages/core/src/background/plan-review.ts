@@ -15,6 +15,11 @@ import {
 	readMemoryState,
 } from "../memory/view.js";
 import { readStoryFeatureState } from "../settings/features.js";
+import {
+	formatAuditorSkillsPrompt,
+	readAuditorBannedWords,
+	readAuditorSkills,
+} from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type PlanPhaseTrace,
@@ -156,6 +161,10 @@ export function createPlanReviewHandler(
 			(secret) => `- ${formatKnowerOnlySecretLine(secret)}`,
 		);
 		const secrets = [...beliefLines, ...secretLines];
+		const auditorGuidance = formatAuditorSkillsPrompt(
+			readAuditorSkills(store, job.storyId),
+			readAuditorBannedWords(store, job.storyId),
+		);
 		const user = [
 			`这一楼的正文：\n${node.raw}`,
 			present.length > 0 ? `在场者：${present.join("、")}` : "",
@@ -163,6 +172,7 @@ export function createPlanReviewHandler(
 			secrets.length > 0
 				? `角色局部认知与私密事实：\n${secrets.join("\n")}`
 				: "",
+			auditorGuidance ?? "",
 		]
 			.filter((part) => part !== "")
 			.join("\n\n");

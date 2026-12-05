@@ -1,5 +1,6 @@
 import { defaultToolRegistry } from "./tool-plugins.js";
 
+export * from "./audit-tools.js";
 export * from "./draft-tools.js";
 export * from "./note-tools.js";
 export * from "./read-tools.js";

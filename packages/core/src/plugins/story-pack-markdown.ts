@@ -1,7 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { isAbsolute, relative, sep } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { formatFrontmatter, splitFrontmatter } from "../domain/frontmatter.js";
 import type { RawSqlRow } from "../store/story-pack-io.js";
+
+export { formatFrontmatter, splitFrontmatter };
 
 export const STORY_PACK_FORMAT = "dramaticer-story-pack" as const;
 export const STORY_PACK_VERSION = 1 as const;
@@ -37,34 +40,6 @@ export function extFromMediaType(mediaType: string, fallback = "png"): string {
 	if (sub === "jpeg") return "jpg";
 	if (/^[a-z0-9]{2,5}$/.test(sub)) return sub;
 	return fallback;
-}
-
-export function splitFrontmatter(text: string): {
-	readonly data: Record<string, unknown>;
-	readonly body: string;
-} {
-	if (!text.startsWith("---\n")) {
-		return { data: {}, body: text };
-	}
-	const endIdx = text.indexOf("\n---\n", 4);
-	if (endIdx < 0) {
-		return { data: {}, body: text };
-	}
-	const yamlBlock = text.slice(4, endIdx);
-	const body = text.slice(endIdx + 5);
-	const parsed: unknown = parseYaml(yamlBlock);
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-		return { data: {}, body };
-	}
-	return { data: parsed as Record<string, unknown>, body };
-}
-
-export function formatFrontmatter(
-	data: Record<string, unknown>,
-	body: string,
-): string {
-	const header = stringifyYaml(data).trimEnd();
-	return `---\n${header}\n---\n\n${body}`;
 }
 
 const KNOWN_ENTITY_SECTION_HEADINGS = new Set([

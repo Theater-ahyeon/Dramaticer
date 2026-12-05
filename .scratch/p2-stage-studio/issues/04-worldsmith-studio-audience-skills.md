@@ -21,14 +21,14 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `SkillPayload` 扩展 `audience: "writer" | "auditor" | "both"` 与 `bannedWords`；实现 `parseSkillMarkdown`（复用 `yaml` 零新依赖 `I3`）及 `routes-card.ts` / `.dramaticer.zip` 故事级技能持久化
-- [ ] 单测与契约检查断言 **`auditor` 技能内容与 `bannedWords` 0 泄露进入主写手 `CompiledTurnIR`**（`I7`），并正确路由至 `scene-prefilter`、`plan-review`、`scene-archive-job` 与 `deep` 只读 `audit_draft` 工具
-- [ ] `packages/protocol/src/worldsmith.ts` 定义全部 `Worldsmith*` DTO 并通过 `G9 = 0`；应用层 `core/src/assistant/worldsmith.ts` 复用 `AssistantRuntime` 驱动对话式创世（0 新增内核总线点，`G10 = 0`）
-- [ ] `materializeWorldsmithDraft` 在单次 `uow.run` 原子写入 `world_axioms` / `entity_profiles` / `entity_relations` / `open_threads` / `writing.exemplars` / `plugins.skills`，并支持直接导出 `.dramaticer.zip`
-- [ ] `routes-worldsmith.ts` 与懒加载 `/worldsmith` Web 创世工坊上线（全中文符合 `GLOSSARY.md`，`budget.mjs` 首屏仍 `<= 200 KB` gzip JS）
-- [ ] 单测、`worldsmith` + `SKILL.md` 隔离 Playwright E2E 与 `pnpm check` 全部通过
+- [x] `SkillPayload` 扩展 `audience: "writer" | "auditor" | "both"` 与 `bannedWords`；实现 `parseSkillMarkdown`（复用 `yaml` 零新依赖 `I3`）及 `routes-card.ts` / `.dramaticer.zip` 故事级技能持久化
+- [x] 单测与契约检查断言 **`auditor` 技能内容与 `bannedWords` 0 泄露进入主写手 `CompiledTurnIR`**（`I7`），并正确路由至 `scene-prefilter`、`plan-review`、`scene-archive-job` 与 `deep` 只读 `audit_draft` 工具
+- [x] `packages/protocol/src/worldsmith.ts` 定义全部 `Worldsmith*` DTO 并通过 `G9 = 0`；应用层 `core/src/assistant/worldsmith.ts` 复用 `AssistantRuntime` 驱动对话式创世（0 新增内核总线点，`G10 = 0`）
+- [x] `materializeWorldsmithDraft` 在单次 `uow.run` 原子写入 `world_axioms` / `entity_profiles` / `entity_relations` / `open_threads` / `writing.exemplars` / `plugins.skills`，并支持直接导出 `.dramaticer.zip`
+- [x] `routes-worldsmith.ts` 与懒加载 `/worldsmith` Web 创世工坊上线（全中文符合 `GLOSSARY.md`，`budget.mjs` 首屏仍 `<= 200 KB` gzip JS）
+- [x] 单测、`worldsmith` + `SKILL.md` 隔离 Playwright E2E 与 `pnpm check` 全部通过
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -38,3 +38,4 @@
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.1、§1.3、§2.5、§3(`G4`/`G5`/`G9`/`G10`)、§4(`P2` ③)
 
 ## Comments
+完成：2026-12-05 落地声明式 `SKILL.md` 受众隔离（`audience: "writer" | "auditor" | "both"`、`bannedWords`、`parseSkillMarkdown`、`routes-card.ts` 与 `.dramaticer.zip` 故事级持久化，守住 `auditor` 与 `bannedWords` 0 字节进入主写手 `CompiledTurnIR` 并路由至 `scene-prefilter`/`plan-review`/`scene-archive-job`/`audit_draft`）与应用层对话式创世工坊 `worldsmith`（`v97` `worldsmith_sessions` 表、`@dramaticer/protocol` `Skill*`/`Worldsmith*` DTO、单次 `uow.run` 原子物化 `world-codex`/`plugins.skills`/开场白节点与 `.dramaticer.zip` 导出、`/api/worldsmith/*` 路由及懒加载 `/worldsmith` 中文工作台）；Verification Wave 2（`APPROVE` + `PASS` + `CLEAN`）与收尾复核全量通过：`pnpm check`（`check-invariants: ok`，`biome check` 1335 文件 0 错误，356/356 测试文件 / 2919 passed / 7 skipped，`G1=0`/`G2=0`/`G9=0`/`G10=0`）、`budget.mjs`（首屏 JS `158.1 / 200 KB`、CSS `20.6 / 40 KB` gzip、0 字体）及 `e2e/v5-worldsmith.spec.ts`（2/2 passed）。

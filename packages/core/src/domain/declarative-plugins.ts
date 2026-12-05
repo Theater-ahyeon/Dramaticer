@@ -218,9 +218,30 @@ export interface FloorRendererPayload {
 
 export const FLOOR_RENDERER_TEXT_LIMIT = 200_000;
 
+export const SKILL_AUDIENCES = ["writer", "auditor", "both"] as const;
+
+export type SkillAudience = (typeof SKILL_AUDIENCES)[number];
+
+export function isSkillAudience(value: unknown): value is SkillAudience {
+	return (
+		typeof value === "string" &&
+		(SKILL_AUDIENCES as readonly string[]).includes(value)
+	);
+}
+
+export function normalizeSkillAudience(
+	audience?: SkillAudience,
+): SkillAudience {
+	return audience ?? "writer";
+}
+
 export interface SkillPayload {
 	readonly name: string;
 	readonly description: string;
+	/** 受众隔离：`writer` 仅给主写手，`auditor` 仅给后台审校/自检工具，`both` 双方各自接收适配部分（写手侧永不接收 `bannedWords`）。 */
+	readonly audience?: SkillAudience;
+	/** 仅在 `audience` 为 `auditor` 或 `both` 时流入审计路径；0 字节进入主写手提示词（I7）。 */
+	readonly bannedWords?: readonly string[];
 	/** `SKILL.md` 的正文，按原文保存。 */
 	readonly content: string;
 }

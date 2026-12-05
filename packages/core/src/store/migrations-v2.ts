@@ -529,4 +529,24 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			END`,
 		],
 	},
+	{
+		version: 97,
+		description:
+			"应用层创世工坊会话与草稿持久化表（worldsmith_sessions STRICT 表）",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS worldsmith_sessions (
+				id TEXT PRIMARY KEY,
+				title TEXT NOT NULL DEFAULT '未命名构思',
+				status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle', 'running', 'interrupted', 'error')),
+				model_alias TEXT,
+				thinking TEXT NOT NULL DEFAULT 'low' CHECK (thinking IN ('off', 'low', 'medium', 'high')),
+				draft_json TEXT NOT NULL,
+				messages_json TEXT NOT NULL DEFAULT '[]',
+				finalized_story_id TEXT REFERENCES stories(id) ON DELETE SET NULL,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX IF NOT EXISTS worldsmith_sessions_updated_idx ON worldsmith_sessions(updated_at DESC)",
+		],
+	},
 ];

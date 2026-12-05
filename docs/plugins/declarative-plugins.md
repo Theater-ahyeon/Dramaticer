@@ -147,9 +147,11 @@
 |---|---|
 | `name` | 技能名，非空字符串 |
 | `description` | 一句话说明，非空字符串 |
+| `audience` | 可选，受众隔离：`writer`（默认，仅给主写手）、`auditor`（仅给后台审校与 `audit_draft` 工具，0 字节进入主写手提示词）、`both`（写手仅得正文，审计得正文与 `bannedWords`） |
+| `bannedWords` | 可选，禁用词字符串数组；仅在 `audience` 为 `auditor` 或 `both` 时流入审计路径，绝不进入主写手提示词（I7） |
 | `content` | `SKILL.md` 正文，非空字符串，按原文保存 |
 
-技能是提示词素材；它不注册工具，也不在回合内执行代码。
+技能也可以直接写成标准 `SKILL.md`（YAML frontmatter 含 `name`、`description`、`audience`、`bannedWords`，正文为技能规则），由 `parseSkillMarkdown` 解析。技能是受众隔离的提示词与审校素材；它不自行注册外部代码工具，也不在回合内执行脚本。
 
 ### `director-config` 导演配置
 

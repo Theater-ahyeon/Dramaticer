@@ -25,6 +25,11 @@ const Memory = lazy(() =>
 const Prefs = lazy(() =>
 	import("./v4/Prefs").then((m) => ({ default: m.Prefs })),
 );
+const WorldsmithStudio = lazy(() =>
+	import("./v4/WorldsmithStudio").then((m) => ({
+		default: m.WorldsmithStudio,
+	})),
+);
 
 export function App() {
 	return (
@@ -42,6 +47,8 @@ function AppRoutes() {
 				<Route path="/login" element={<Login />} />
 				<Route element={<Shell />}>
 					<Route path="/" element={<Library />} />
+					<Route path="/worldsmith" element={<WorldsmithStudio />} />
+					<Route path="/worldsmith/:sessionId" element={<WorldsmithStudio />} />
 					<Route path="/canon" element={<CanonLibrary />} />
 					<Route path="/canon/:bookId" element={<CanonBook />} />
 					<Route path="/settings" element={<GlobalSettings />} />

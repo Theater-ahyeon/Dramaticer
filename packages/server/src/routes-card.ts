@@ -6,6 +6,7 @@ import {
 	type StoryStore,
 	applyCardRecommendedConfig,
 	installStoryFloorRenderer,
+	installStorySkill,
 	isJsonObject,
 	parseCardRecommendedConfig,
 	parseDramaticerCardExtension,
@@ -201,6 +202,8 @@ export function afterCardImport(
 	for (const plugin of extension.plugins) {
 		if (plugin.kind === "floor-renderer") {
 			installStoryFloorRenderer(store, storyId, plugin, "card");
+		} else if (plugin.kind === "skill") {
+			installStorySkill(store, storyId, plugin, "card");
 		}
 	}
 	// 扩展包负责把随卡携带的前端呈现配置转成渲染扩展；原文仍然只读（I8）。

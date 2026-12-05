@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+import { parseSkillMarkdownDocument } from "../domain/declarative-parsers.js";
 import { normalizeEntityName } from "../domain/entity.js";
 import type {
 	StoryPackContentCodec,
@@ -16,6 +17,13 @@ import type {
 	StoryPackManifest,
 	StoryPackSectionCodec,
 } from "../domain/host-extensions.js";
+import {
+	STORY_SKILLS_KV_KEY,
+	type StoredStorySkill,
+	buildStoredStorySkill,
+	readStorySkills,
+	serializeStoredStorySkill,
+} from "../settings/skills.js";
 import {
 	assertSafeArchiveEntryPath,
 	createBackupArchive,
@@ -100,7 +108,9 @@ export function exportStoryPack(
 	const writingKv: RawSqlRow[] = [];
 	const nonWritingKv: RawSqlRow[] = [];
 	for (const kv of snap.storyKv) {
-		if (String(kv.key).startsWith("writing.")) writingKv.push(kv);
+		const key = String(kv.key);
+		if (key === STORY_SKILLS_KV_KEY) continue;
+		if (key.startsWith("writing.")) writingKv.push(kv);
 		else nonWritingKv.push(kv);
 	}
 
@@ -261,6 +271,35 @@ export function exportStoryPack(
 	].join("\n\n");
 	entries["style.md"] = utf8Encode(formatFrontmatter({ writingKv }, styleBody));
 
+	const storySkills = readStorySkills(store, storyId);
+	const usedSkillPaths = new Set<string>();
+	for (const skill of storySkills) {
+		const baseSlug = safeSlug(skill.id, "skill");
+		let entryPath = `skills/${baseSlug}.md`;
+		let suffix = 2;
+		while (usedSkillPaths.has(entryPath)) {
+			entryPath = `skills/${baseSlug}-${suffix}.md`;
+			suffix += 1;
+		}
+		usedSkillPaths.add(entryPath);
+		assertSafeArchiveEntryPath(entryPath);
+		const skillFrontmatter: Record<string, unknown> = {
+			id: skill.id,
+			version: skill.version,
+			name: skill.name,
+			description: skill.description,
+			audience: skill.audience,
+			...(skill.bannedWords.length > 0
+				? { bannedWords: [...skill.bannedWords] }
+				: {}),
+			enabled: skill.enabled,
+			source: skill.source,
+		};
+		entries[entryPath] = utf8Encode(
+			formatFrontmatter(skillFrontmatter, skill.content),
+		);
+	}
+
 	entries["player-edits.yaml"] = utf8Encode(
 		stringifyYaml({
 			playerEdits: snap.playerEdits,
@@ -397,6 +436,42 @@ export function importStoryPack(
 	>;
 	const styleData = styleRaw ? splitFrontmatter(utf8Decode(styleRaw)).data : {};
 	const writingKv = asArray(styleData.writingKv);
+
+	const importedSkills: StoredStorySkill[] = [];
+	const skillPaths = Object.keys(entries)
+		.filter((name) => name.startsWith("skills/") && name.endsWith(".md"))
+		.sort();
+	for (const p of skillPaths) {
+		const doc = parseSkillMarkdownDocument(
+			utf8Decode(entries[p] as Uint8Array),
+		);
+		const nowIso = new Date().toISOString();
+		importedSkills.push(
+			buildStoredStorySkill({
+				plugin: doc.plugin,
+				source: doc.source ?? "pack",
+				enabled: doc.enabled ?? true,
+				installedAt: nowIso,
+				updatedAt: nowIso,
+			}),
+		);
+	}
+	const worldStoryKv = asArray(world.storyKv).filter(
+		(kv) => skillPaths.length === 0 || String(kv.key) !== STORY_SKILLS_KV_KEY,
+	);
+	const importedSkillsKv: RawSqlRow[] =
+		importedSkills.length > 0
+			? [
+					{
+						story_id: "",
+						key: STORY_SKILLS_KV_KEY,
+						value: JSON.stringify(
+							importedSkills.map((item) => serializeStoredStorySkill(item)),
+						),
+						updated_at: new Date().toISOString(),
+					},
+				]
+			: [];
 
 	const entities: RawSqlRow[] = [];
 	const entityAliases: RawSqlRow[] = [];
@@ -556,7 +631,7 @@ export function importStoryPack(
 			},
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
-			storyKv: [...asArray(world.storyKv), ...writingKv],
+			storyKv: [...worldStoryKv, ...writingKv, ...importedSkillsKv],
 			worldAxioms: asArray(world.worldAxioms),
 			entities,
 			entityAliases,

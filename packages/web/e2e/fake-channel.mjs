@@ -723,6 +723,25 @@ export async function startFakeChannel(options = {}) {
 					);
 					return;
 				}
+				if (systemText(body).includes("创世工坊向导")) {
+					const afterTool =
+						hasToolResult(body) ||
+						body.messages.some(
+							(message) =>
+								message.role === "user" &&
+								textOf(message.content).includes("<tool_result"),
+						);
+					const reply = afterTool
+						? "已根据你的想法建立《雾港档案社》世界法则、主角林默以及仅限后台审计的防出戏规则。"
+						: [
+								'<tool name="draft_set_story_meta">{"title":"雾港档案社","summary":"海雾与旧档案交织的悬疑城市。","protagonistKey":"lin-mo","openingGreeting":"雾气漫过石堤时，林默推开了档案室的木门。"}</tool>',
+								'<tool name="draft_upsert_world_axiom">{"key":"fog-law","title":"十点海雾宵禁","content":"钟声十响后所有渡轮不得离岸。","enabled":true}</tool>',
+								'<tool name="draft_upsert_entity">{"key":"lin-mo","kind":"character","name":"林默","roleInStory":"protagonist","summary":"冷静敏锐的档案调查员","publicProfile":"衣领别着一枚旧铜徽。"}</tool>',
+								'<tool name="draft_upsert_skill">{"id":"e2e-auditor-skill","name":"雾港防出戏审计","description":"后台审校禁用词","audience":"auditor","bannedWords":["系统面板","打卡下班"],"content":"禁止现代网络缩写与第四面墙提示。","enabled":true}</tool>',
+							].join("\n");
+					streamText(res, splitForStream(reply), streamDelayMs);
+					return;
+				}
 				if (systemText(body).includes("你是 Dramaticer 的应用内助手")) {
 					const slow = userText.includes("慢速");
 					const reply = slow

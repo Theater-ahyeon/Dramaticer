@@ -873,8 +873,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(96);
-			expect(store.getSchemaVersion()).toBe(96);
+			expect(LATEST_SCHEMA_VERSION).toBe(97);
+			expect(store.getSchemaVersion()).toBe(97);
 			const columns = readTableColumns(dbPath, "background_assets");
 			expect(columns).toEqual([
 				"id",
@@ -954,7 +954,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			const restored = StoryStore.open(restoredPath);
 			try {
 				restored.replaceDatabaseFromFile(backupPath);
-				expect(restored.getSchemaVersion()).toBe(96);
+				expect(restored.getSchemaVersion()).toBe(97);
 				const row = restored.extensionDb
 					.prepare(
 						"SELECT scene_key, media_path FROM background_assets WHERE id = ?",
@@ -966,6 +966,79 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 					scene_key: "station-rain",
 					media_path: "backgrounds/story-v95/bg-1.png",
 				});
+				const restoredTriggers = readNodeTriggers(restoredPath);
+				expect(restoredTriggers).toContain("nodes_immutable");
+				expect(restoredTriggers).toContain("nodes_no_delete");
+			} finally {
+				restored.close();
+			}
+		} finally {
+			store.close();
+		}
+	});
+
+	it("从 v96 升级至 v97：建立 worldsmith_sessions STRICT 表，保持 nodes_immutable/nodes_no_delete 并支持备份恢复", async () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 96);
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(LATEST_SCHEMA_VERSION).toBe(97);
+			expect(store.getSchemaVersion()).toBe(97);
+			const columns = readTableColumns(dbPath, "worldsmith_sessions");
+			expect(columns).toEqual([
+				"id",
+				"title",
+				"status",
+				"model_alias",
+				"thinking",
+				"draft_json",
+				"messages_json",
+				"finalized_story_id",
+				"created_at",
+				"updated_at",
+			]);
+
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+
+			const now = "2026-03-01T00:00:00.000Z";
+			store.extensionDb
+				.prepare(
+					`INSERT INTO worldsmith_sessions (
+							id, title, status, model_alias, thinking, draft_json, messages_json, finalized_story_id, created_at, updated_at
+						) VALUES (?, ?, 'idle', NULL, 'low', ?, '[]', NULL, ?, ?)`,
+				)
+				.run(
+					"ws-v96",
+					"旧库构思",
+					JSON.stringify({ title: "新故事" }),
+					now,
+					now,
+				);
+
+			expect(() =>
+				store.extensionDb
+					.prepare(
+						`INSERT INTO worldsmith_sessions (
+								id, title, status, model_alias, thinking, draft_json, messages_json, finalized_story_id, created_at, updated_at
+							) VALUES (?, ?, 'bad_status', NULL, 'low', '{}', '[]', NULL, ?, ?)`,
+					)
+					.run("ws-bad", "非法状态", now, now),
+			).toThrow();
+
+			const backupPath = join(createTempDir(), "light-backup-v97.sqlite");
+			await store.exportLightBackup(backupPath);
+			const restoredPath = createTempDbPath();
+			const restored = StoryStore.open(restoredPath);
+			try {
+				restored.replaceDatabaseFromFile(backupPath);
+				expect(restored.getSchemaVersion()).toBe(97);
+				const row = restored.extensionDb
+					.prepare("SELECT title, status FROM worldsmith_sessions WHERE id = ?")
+					.get("ws-v96") as { title: string; status: string } | undefined;
+				expect(row).toEqual({ title: "旧库构思", status: "idle" });
 				const restoredTriggers = readNodeTriggers(restoredPath);
 				expect(restoredTriggers).toContain("nodes_immutable");
 				expect(restoredTriggers).toContain("nodes_no_delete");

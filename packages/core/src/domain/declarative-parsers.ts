@@ -19,7 +19,11 @@ import {
 	type LedgerFieldType,
 	type LedgerSchemaPayload,
 	type PlotBeatPayload,
+	SKILL_AUDIENCES,
+	type SkillAudience,
 	type SkillPayload,
+	type SkillPlugin,
+	isSkillAudience,
 	readDeclarativeNonEmptyString,
 	readDeclarativeOptionalNumber,
 	readPluginName,
@@ -37,6 +41,7 @@ import {
 	assertDirectorConfig,
 	parseDramaticerEventDefinitions,
 } from "./director.js";
+import { splitFrontmatter } from "./frontmatter.js";
 import { isLedgerNamespace } from "./ledger-schema.js";
 import { assertStagePanelPayload } from "./stage-panel.js";
 
@@ -369,17 +374,211 @@ function parsePlotBeatPayload(value: unknown, path: string): PlotBeatPayload {
 	};
 }
 
+function parseSkillAudience(value: unknown, path: string): SkillAudience {
+	if (!isSkillAudience(value)) {
+		throw new Error(
+			`${path} 必须是 ${SKILL_AUDIENCES.join("、")} 之一，实际为 ${JSON.stringify(value)}`,
+		);
+	}
+	return value;
+}
+
+function parseSkillBannedWords(
+	value: unknown,
+	path: string,
+): readonly string[] {
+	if (!Array.isArray(value)) {
+		throw new Error(`${path} 必须是字符串数组`);
+	}
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (let index = 0; index < value.length; index += 1) {
+		const word = readDeclarativeNonEmptyString(
+			value[index],
+			`${path}[${index}]`,
+		);
+		if (!seen.has(word)) {
+			seen.add(word);
+			out.push(word);
+		}
+	}
+	return out;
+}
+
 function parseSkillPayload(value: unknown, path: string): SkillPayload {
 	const object = assertPlainObject(value, path);
-	rejectUnknownKeys(object, ["name", "description", "content"], path);
+	rejectUnknownKeys(
+		object,
+		["name", "description", "audience", "bannedWords", "content"],
+		path,
+	);
+	const audience =
+		object.audience === undefined
+			? undefined
+			: parseSkillAudience(object.audience, `${path}.audience`);
+	const bannedWords =
+		object.bannedWords === undefined
+			? undefined
+			: parseSkillBannedWords(object.bannedWords, `${path}.bannedWords`);
 	return {
 		name: readDeclarativeNonEmptyString(object.name, `${path}.name`),
 		description: readDeclarativeNonEmptyString(
 			object.description,
 			`${path}.description`,
 		),
+		...(audience === undefined ? {} : { audience }),
+		...(bannedWords === undefined ? {} : { bannedWords }),
 		content: readDeclarativeNonEmptyString(object.content, `${path}.content`),
 	};
+}
+
+export interface SkillMarkdownDefaults {
+	readonly id?: string;
+	readonly version?: string;
+	readonly name?: string;
+	readonly description?: string;
+	readonly audience?: SkillAudience;
+}
+
+export interface ParsedSkillMarkdownDocument {
+	readonly plugin: SkillPlugin;
+	readonly enabled?: boolean;
+	readonly source?: "manual" | "card" | "pack";
+}
+
+const SKILL_MARKDOWN_FRONTMATTER_KEYS = [
+	"id",
+	"name",
+	"version",
+	"title",
+	"description",
+	"audience",
+	"bannedWords",
+	"enabled",
+	"source",
+] as const;
+
+function fnv1aHex(text: string): string {
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i += 1) {
+		hash ^= text.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193) >>> 0;
+	}
+	return hash.toString(16).padStart(8, "0");
+}
+
+function deriveSkillPluginId(name: string): string {
+	const ascii = name
+		.trim()
+		.toLowerCase()
+		.replace(/[^a-z0-9._-]+/g, "-")
+		.replace(/^[._-]+|[._-]+$/g, "")
+		.slice(0, 48);
+	if (ascii.length > 0 && /^[a-z0-9]/.test(ascii)) {
+		return `skill.${ascii}`;
+	}
+	return `skill-${fnv1aHex(name)}`;
+}
+
+/** 解析标准 `SKILL.md`（YAML frontmatter + 正文）及其可选持久化元信息。 */
+export function parseSkillMarkdownDocument(
+	rawText: string,
+	defaults: SkillMarkdownDefaults = {},
+): ParsedSkillMarkdownDocument {
+	if (typeof rawText !== "string") {
+		throw new Error("SKILL.md 内容必须是字符串");
+	}
+	const { data, body } = splitFrontmatter(rawText);
+	const path = "skillMarkdown";
+	const frontmatter = assertPlainObject(data, `${path}.frontmatter`);
+	rejectUnknownKeys(
+		frontmatter,
+		SKILL_MARKDOWN_FRONTMATTER_KEYS,
+		`${path}.frontmatter`,
+	);
+
+	const displayName = readDeclarativeNonEmptyString(
+		frontmatter.name ?? defaults.name,
+		`${path}.frontmatter.name`,
+	);
+	const description = readDeclarativeNonEmptyString(
+		frontmatter.description ?? defaults.description,
+		`${path}.frontmatter.description`,
+	);
+	const pluginIdRaw =
+		frontmatter.id ?? defaults.id ?? deriveSkillPluginId(displayName);
+	const pluginName = readPluginName(pluginIdRaw, `${path}.frontmatter.id`);
+	const version = readPluginVersion(
+		frontmatter.version ?? defaults.version ?? "1.0.0",
+		`${path}.frontmatter.version`,
+	);
+	const title =
+		frontmatter.title === undefined
+			? undefined
+			: readDeclarativeNonEmptyString(
+					frontmatter.title,
+					`${path}.frontmatter.title`,
+				);
+	const audienceRaw = frontmatter.audience ?? defaults.audience;
+	const audience =
+		audienceRaw === undefined
+			? undefined
+			: parseSkillAudience(audienceRaw, `${path}.frontmatter.audience`);
+	const bannedWords =
+		frontmatter.bannedWords === undefined
+			? undefined
+			: parseSkillBannedWords(
+					frontmatter.bannedWords,
+					`${path}.frontmatter.bannedWords`,
+				);
+	const content = readDeclarativeNonEmptyString(body, `${path}.content`);
+	let enabled: boolean | undefined;
+	if (frontmatter.enabled !== undefined) {
+		if (typeof frontmatter.enabled !== "boolean") {
+			throw new Error(`${path}.frontmatter.enabled 必须是布尔值`);
+		}
+		enabled = frontmatter.enabled;
+	}
+	let source: "manual" | "card" | "pack" | undefined;
+	if (frontmatter.source !== undefined) {
+		if (
+			frontmatter.source !== "manual" &&
+			frontmatter.source !== "card" &&
+			frontmatter.source !== "pack"
+		) {
+			throw new Error(`${path}.frontmatter.source 必须是 manual、card 或 pack`);
+		}
+		source = frontmatter.source;
+	}
+
+	const plugin: SkillPlugin = {
+		format: DECLARATIVE_PLUGIN_FORMAT,
+		formatVersion: DECLARATIVE_PLUGIN_FORMAT_VERSION,
+		name: pluginName,
+		version,
+		...(title === undefined ? {} : { title }),
+		kind: "skill",
+		payload: {
+			name: displayName,
+			description,
+			...(audience === undefined ? {} : { audience }),
+			...(bannedWords === undefined ? {} : { bannedWords }),
+			content,
+		},
+	};
+	return {
+		plugin,
+		...(enabled === undefined ? {} : { enabled }),
+		...(source === undefined ? {} : { source }),
+	};
+}
+
+/** 解析标准 `SKILL.md`（YAML frontmatter + 正文）为声明式 `SkillPlugin`。 */
+export function parseSkillMarkdown(
+	rawText: string,
+	defaults?: SkillMarkdownDefaults,
+): SkillPlugin {
+	return parseSkillMarkdownDocument(rawText, defaults).plugin;
 }
 
 function parseDirectorConfigPayload(

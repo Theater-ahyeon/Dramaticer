@@ -110,6 +110,9 @@ export function Library() {
 	return (
 		<section data-view="library">
 			<div className="lib-bar">
+				<TLink className="btn" to="/worldsmith">
+					创世工坊
+				</TLink>
 				<TLink className="btn" to="/canon">
 					原著
 				</TLink>

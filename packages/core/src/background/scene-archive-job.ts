@@ -23,6 +23,11 @@ import {
 	readNotebookPages,
 	rebuildEntitySummaryCache,
 } from "../memory/notebook.js";
+import {
+	formatAuditorSkillsPrompt,
+	readAuditorBannedWords,
+	readAuditorSkills,
+} from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
@@ -145,6 +150,13 @@ function buildUserContent(
 				`- id=${thread.id} | status=${thread.status} | title=${thread.title}`,
 			);
 		}
+	}
+	const auditorGuidance = formatAuditorSkillsPrompt(
+		readAuditorSkills(store, storyId),
+		readAuditorBannedWords(store, storyId),
+	);
+	if (auditorGuidance !== null) {
+		lines.push("", auditorGuidance);
 	}
 	return lines.join("\n");
 }

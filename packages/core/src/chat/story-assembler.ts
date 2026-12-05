@@ -70,6 +70,7 @@ import {
 import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
+	AUDIT_DRAFT_TOOL_PLUGIN,
 	CODEX_LOOKUP_TOOL_PLUGIN,
 	HISTORY_READ_TOOL_PLUGIN,
 	LEDGER_READ_TOOL_PLUGIN,
@@ -256,6 +257,9 @@ function isToolPluginActive(
 	}
 	if (toolPluginName === MEMORY_SEARCH_TOOL_PLUGIN) {
 		return enabled.has("native.memory-scene");
+	}
+	if (toolPluginName === AUDIT_DRAFT_TOOL_PLUGIN) {
+		return enabled.has("native.narrative-craft");
 	}
 	return enabled.has("native.narrative-craft");
 }

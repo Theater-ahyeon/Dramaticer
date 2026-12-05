@@ -9,7 +9,13 @@ import { api } from "../api";
 import { PersonaPicker, type PersonaSelection } from "./PersonaPicker";
 import { Seg, errorText } from "./ui";
 
-export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
+export type NewStoryMode =
+	| "card"
+	| "blank"
+	| "canon"
+	| "chat"
+	| "pack"
+	| "worldsmith";
 type Identity = "canon" | "custom";
 
 type CardFile = ImportStoryRequest["card"];
@@ -287,6 +293,11 @@ export function NewStoryDialog({
 
 	const submit = async () => {
 		setError(null);
+		if (mode === "worldsmith") {
+			onClose();
+			navigate("/worldsmith");
+			return;
+		}
 		if (mode === "canon") {
 			await submitCanon();
 			return;
@@ -413,6 +424,7 @@ export function NewStoryDialog({
 							{ v: "canon", label: "从原著开局" },
 							{ v: "chat", label: "导入聊天记录" },
 							{ v: "pack", label: "导入故事包" },
+							{ v: "worldsmith", label: "创世工坊" },
 						]}
 						onChange={setMode}
 					/>
@@ -783,27 +795,33 @@ export function NewStoryDialog({
 							disabled={busy}
 						/>
 					) : null}
-					<label className="field">
-						<span>标题</span>
-						<input
-							value={title}
-							placeholder={
-								mode === "card"
-									? "留空则用卡的名字"
-									: mode === "chat"
-										? "留空则用记录里的角色名"
-										: mode === "pack"
-											? "留空则用故事包内标题"
-											: mode === "canon"
-												? book === null
-													? "留空则用书名"
-													: `留空则用《${book.title}》`
-												: "空白故事"
-							}
-							onChange={(event) => setTitle(event.target.value)}
-							disabled={busy}
-						/>
-					</label>
+					{mode === "worldsmith" ? (
+						<p className="v4note">
+							进入创世工坊，通过多轮对话共创世界法则、角色花名册、开放伏笔、文风与审计技能，确认后一键生成活体故事。
+						</p>
+					) : (
+						<label className="field">
+							<span>标题</span>
+							<input
+								value={title}
+								placeholder={
+									mode === "card"
+										? "留空则用卡的名字"
+										: mode === "chat"
+											? "留空则用记录里的角色名"
+											: mode === "pack"
+												? "留空则用故事包内标题"
+												: mode === "canon"
+													? book === null
+														? "留空则用书名"
+														: `留空则用《${book.title}》`
+													: "空白故事"
+								}
+								onChange={(event) => setTitle(event.target.value)}
+								disabled={busy}
+							/>
+						</label>
+					)}
 					{error === null ? null : <p className="v4err">{error}</p>}
 					<footer>
 						<button
@@ -825,7 +843,11 @@ export function NewStoryDialog({
 								(mode === "pack" && packFile === null)
 							}
 						>
-							{busy ? "正在创建…" : "开始"}
+							{busy
+								? "正在创建…"
+								: mode === "worldsmith"
+									? "进入创世工坊"
+									: "开始"}
 						</button>
 					</footer>
 				</form>

@@ -6,6 +6,7 @@ import type {
 import { createDeepToolRegistry } from "../domain/tools.js";
 import type { PluginDefinition, PluginKernel } from "../plugins/contracts.js";
 import { createStaticKernel } from "../plugins/static-kernel.js";
+import { AUDIT_DRAFT_TOOL } from "./audit-tools.js";
 import { COMMIT_DRAFT_TOOL, DRAFT_WRITE_TOOL } from "./draft-tools.js";
 import { NOTE_WRITE_TOOL } from "./note-tools.js";
 import { DEEP_ONLY_READ_TOOLS, READ_TOOLS } from "./read-tools.js";
@@ -40,6 +41,7 @@ export const FILE_SEARCH_TOOL_PLUGIN = "tool.file-search";
 export const FILE_WRITE_TOOL_PLUGIN = "tool.file-write";
 export const FILE_PATCH_TOOL_PLUGIN = "tool.file-patch";
 export const RULE_CHECK_TOOL_PLUGIN = "tool.rule-check";
+export const AUDIT_DRAFT_TOOL_PLUGIN = "tool.audit-draft";
 
 function toolPlugin(
 	plugin: string,
@@ -110,6 +112,7 @@ export const TOOL_PLUGINS: readonly ToolPlugin[] = [
 	toolPlugin(DRAFT_WRITE_TOOL_PLUGIN, DRAFT_WRITE_TOOL, ["deep"]),
 	toolPlugin(COMMIT_DRAFT_TOOL_PLUGIN, COMMIT_DRAFT_TOOL, ["deep"]),
 	toolPlugin(RULE_CHECK_TOOL_PLUGIN, RULE_CHECK_TOOL, ["fast", "deep"]),
+	toolPlugin(AUDIT_DRAFT_TOOL_PLUGIN, AUDIT_DRAFT_TOOL, ["deep"]),
 ];
 
 /** 只装载内置工具的内核；工具注册表从这里读出。 */

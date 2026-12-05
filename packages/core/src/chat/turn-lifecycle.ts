@@ -15,6 +15,7 @@ import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
 import {
+	AUDIT_DRAFT_TOOL_NAME,
 	DEEP_TURN_TOOLS,
 	FAST_TURN_TOOLS,
 	NOTE_READ_TOOL_NAME,
@@ -157,6 +158,9 @@ function isTurnToolEnabledByPlugins(
 	}
 	if (toolName === "memory_search") {
 		return enabledPluginIds.has("native.memory-scene");
+	}
+	if (toolName === AUDIT_DRAFT_TOOL_NAME) {
+		return enabledPluginIds.has("native.narrative-craft");
 	}
 	return enabledPluginIds.has("native.narrative-craft");
 }

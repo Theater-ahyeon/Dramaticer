@@ -45,6 +45,7 @@ const DEEP_TOOL_NAMES = [
 	"draft_write",
 	"commit_draft",
 	"rule_check",
+	"audit_draft",
 ];
 
 describe("内置工具插件", () => {

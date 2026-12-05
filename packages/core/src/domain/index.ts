@@ -26,6 +26,7 @@ export * from "./entity.js";
 export * from "./extensions.js";
 export * from "./features.js";
 export * from "./features-catalog.js";
+export * from "./frontmatter.js";
 export * from "./host-extensions.js";
 export * from "./json-output.js";
 export * from "./ledger.js";

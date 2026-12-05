@@ -1,7 +1,11 @@
 export {
+	type ParsedSkillMarkdownDocument,
+	type SkillMarkdownDefaults,
 	parseDeclarativePlugin,
 	parseDeclarativePlugins,
 	parseDeclarativeRequirements,
+	parseSkillMarkdown,
+	parseSkillMarkdownDocument,
 } from "../domain/declarative-parsers.js";
 export {
 	type BlockRendererPayload,
@@ -28,9 +32,13 @@ export {
 	type LedgerSchemaPlugin,
 	type PlotBeatPayload,
 	type PlotBeatPlugin,
+	SKILL_AUDIENCES,
+	type SkillAudience,
 	type SkillPayload,
 	type SkillPlugin,
 	type StagePanelPlugin,
+	isSkillAudience,
+	normalizeSkillAudience,
 	readPluginName,
 	readPluginVersion,
 } from "../domain/declarative-plugins.js";

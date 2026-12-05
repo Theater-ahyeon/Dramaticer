@@ -17,6 +17,10 @@ import {
 	formatRerollCorrection,
 } from "../preferences/reroll.js";
 import {
+	formatWriterSkillsPrompt,
+	readWriterSkills,
+} from "../settings/skills.js";
+import {
 	type WritingEntry,
 	readWritingEntries,
 } from "../settings/writing-entries.js";
@@ -199,6 +203,18 @@ export function compileChatTurn(
 	}
 
 	if (input.writesLedger) {
+		const writerSkills = formatWriterSkillsPrompt(
+			readWriterSkills(input.store, input.storyId),
+		);
+		if (writerSkills !== null) {
+			supplements.push({
+				id: "skills:writer",
+				source: "skills:writer",
+				zone: "coldPrefix",
+				priority: 85,
+				messages: [{ role: "system", content: writerSkills }],
+			});
+		}
 		if (!compatPresetActive) {
 			const writing = formatWritingDials(input.store, input.storyId);
 			if (writing !== null) {

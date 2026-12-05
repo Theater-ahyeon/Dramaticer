@@ -5,6 +5,13 @@ import type {
 } from "../domain/scene-log.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import { readMemorySecrets } from "../memory/epistemic.js";
+import {
+	detectBannedWordHits,
+	detectOocHits,
+	extractSalientSecretTerms,
+	isClauseLearningTerm,
+} from "../memory/text-audit.js";
+import { readAuditorBannedWords } from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export type ScenePrefilterStore = Pick<
@@ -45,55 +52,12 @@ export interface ScenePrefilterResult {
 }
 
 const SHORT_TURN_MAX_CHARS = 160;
-const OOC_PATTERNS: readonly RegExp[] = [
-	/作为\s*(?:AI|人工智能|语言模型|助手)/i,
-	/\bOOC\b/i,
-	/\[(?:系统提示|系统消息|旁白注|OOC)\]/i,
-	/【(?:系统|作者注|作者按|提示词)】/,
-	/打破第四面墙|上下文窗口|提示词约束/,
-];
 
 const HARD_FACT_VERBS_OR_NOUNS =
 	/[「“"『]|走进|走入|离开|来到|回到|前往|抵达|进入|站在|檐下|房间|教室|走廊|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
 
 const USER_WILL_SIGNAL_RE =
 	/不要|别|以后|记住|禁止|保持|不喜欢|偏好|希望|千万|务必|少写|多写/;
-
-const LEARNING_VERB_RE = /告诉|得知|发现|看到|听见|揭露|坦白|说明|交代|读到/;
-
-function isClauseLearningTerm(raw: string, term: string): boolean {
-	const clauses = raw.split(/[，,。！？!?；;\n\r]+/);
-	const matchingClauses = clauses.filter((clause) => clause.includes(term));
-	if (matchingClauses.length === 0) {
-		const idx = raw.indexOf(term);
-		if (idx === -1) return false;
-		const start = Math.max(0, idx - 16);
-		const end = Math.min(raw.length, idx + term.length + 16);
-		return LEARNING_VERB_RE.test(raw.slice(start, end));
-	}
-	return matchingClauses.every((clause) => LEARNING_VERB_RE.test(clause));
-}
-
-const STOPWORDS = new Set([
-	"已经",
-	"刚才",
-	"现在",
-	"其实",
-	"因为",
-	"所以",
-	"如果",
-	"虽然",
-	"但是",
-	"自己",
-	"知道",
-	"事情",
-	"这个",
-	"那个",
-	"这里",
-	"那里",
-	"什么",
-	"怎么",
-]);
 
 function readStoryBannedWords(
 	store: Pick<ScenePrefilterStore, "getStoryValue">,
@@ -114,37 +78,8 @@ function readStoryBannedWords(
 	if (Array.isArray(raw)) {
 		for (const item of raw) add(item);
 	}
+	for (const item of readAuditorBannedWords(store, storyId)) add(item);
 	return words;
-}
-
-function extractSalientSecretTerms(fact: string): string[] {
-	const terms = new Set<string>();
-	for (const m of fact.matchAll(/[「“"『]([^」”"』]{2,16})[」”"』]/g)) {
-		const candidate = m[1]?.trim() ?? "";
-		if (candidate.length >= 2 && !STOPWORDS.has(candidate)) {
-			terms.add(candidate);
-		}
-	}
-	for (const m of fact.matchAll(/[\p{Script=Han}]{2,}/gu)) {
-		const run = m[0];
-		if (run === undefined) continue;
-		if (run.length <= 6) {
-			if (!STOPWORDS.has(run)) terms.add(run);
-			continue;
-		}
-		const step = run.length <= 14 ? 1 : 2;
-		for (let i = 0; i <= run.length - 4; i += step) {
-			const gram4 = run.slice(i, i + 4);
-			if (!STOPWORDS.has(gram4)) terms.add(gram4);
-			if (i + 5 <= run.length) {
-				const gram5 = run.slice(i, i + 5);
-				if (!STOPWORDS.has(gram5)) terms.add(gram5);
-			}
-		}
-		if (!STOPWORDS.has(run.slice(-4))) terms.add(run.slice(-4));
-		if (!STOPWORDS.has(run.slice(-5))) terms.add(run.slice(-5));
-	}
-	return [...terms].slice(0, 16);
 }
 
 function resolveKnowerNames(
@@ -263,27 +198,22 @@ export function runScenePrefilter(
 	const hints: SceneLogHint[] = [];
 
 	const bannedWords = readStoryBannedWords(store, storyId, input.bannedWords);
-	for (const word of bannedWords) {
-		if (raw.includes(word)) {
-			hints.push({
-				kind: "bannedWords",
-				reason: `包含禁用词「${word}」`,
-				excerpt: word,
-			});
-			break;
-		}
+	const bannedHit = detectBannedWordHits(raw, bannedWords)[0];
+	if (bannedHit !== undefined) {
+		hints.push({
+			kind: "bannedWords",
+			reason: `包含禁用词「${bannedHit}」`,
+			excerpt: bannedHit,
+		});
 	}
 
-	for (const pattern of OOC_PATTERNS) {
-		const match = pattern.exec(raw);
-		if (match !== null) {
-			hints.push({
-				kind: "suspectedOoc",
-				reason: `疑似出现出戏或元叙事表述「${match[0]}」`,
-				excerpt: match[0],
-			});
-			break;
-		}
+	const oocHit = detectOocHits(raw)[0];
+	if (oocHit !== undefined) {
+		hints.push({
+			kind: "suspectedOoc",
+			reason: `疑似出现出戏或元叙事表述「${oocHit}」`,
+			excerpt: oocHit,
+		});
 	}
 
 	const priorPresent = priorLog?.present ?? [];
