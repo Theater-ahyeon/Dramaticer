@@ -54,8 +54,10 @@ export class BackgroundScheduler {
 	readonly #priorities = new Map<string, number>();
 	#nextPriority = 0;
 	readonly #controller = new AbortController();
+	#runController = new AbortController();
 	#pump: Promise<void> | null = null;
 	#lastRegistry: BackgroundJobRegistry | null = null;
+	#paused = false;
 	#closed = false;
 
 	constructor(options: BackgroundSchedulerOptions) {
@@ -93,7 +95,30 @@ export class BackgroundScheduler {
 		this.#nextPriority += 1;
 		this.#priorities.set(storyId, this.#nextPriority);
 		this.#queue.unshift(storyId);
-		if (this.#pump === null) this.#pump = this.#runQueue();
+		if (!this.#paused && this.#pump === null) this.#pump = this.#runQueue();
+	}
+
+	/** 暂停后台调度（可选中止当前轮次并等泵退出），供在线备份与原子恢复使用。 */
+	async pause(
+		options: { readonly abortInFlight?: boolean } = {},
+	): Promise<void> {
+		this.#paused = true;
+		if (options.abortInFlight === true && !this.#runController.signal.aborted) {
+			this.#runController.abort(new Error("后台调度暂停"));
+		}
+		await this.waitForIdle();
+	}
+
+	/** 恢复后台调度；若队列仍有待处理故事则立即重启泵。 */
+	resume(): void {
+		if (this.#closed) return;
+		this.#paused = false;
+		if (this.#runController.signal.aborted) {
+			this.#runController = new AbortController();
+		}
+		if (this.#queue.length > 0 && this.#pump === null) {
+			this.#pump = this.#runQueue();
+		}
 	}
 
 	/** 等到队列里所有已排的任务都结束；服务端关闭时用它收尾。 */
@@ -105,16 +130,20 @@ export class BackgroundScheduler {
 	async close(): Promise<void> {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#paused = true;
 		this.#queue.length = 0;
 		if (!this.#controller.signal.aborted) {
 			this.#controller.abort(new Error("服务端关闭"));
+		}
+		if (!this.#runController.signal.aborted) {
+			this.#runController.abort(new Error("服务端关闭"));
 		}
 		await this.waitForIdle();
 	}
 
 	async #runQueue(): Promise<void> {
 		try {
-			while (!this.#closed) {
+			while (!this.#closed && !this.#paused) {
 				const storyId = this.#queue.shift();
 				if (storyId === undefined) break;
 				let more = false;
@@ -168,6 +197,10 @@ export class BackgroundScheduler {
 			readStoryBackgroundSwitches(this.#store, storyId),
 		);
 		if (kinds.length === 0) return false;
+		const signal = AbortSignal.any([
+			this.#controller.signal,
+			this.#runController.signal,
+		]);
 		const limitOpt = this.#limit === undefined ? {} : { limit: this.#limit };
 		const result = await drainBackgroundJobs({
 			store: this.#store,
@@ -178,7 +211,7 @@ export class BackgroundScheduler {
 			...limitOpt,
 			// 服务端不知道玩家下次什么时候输入；一轮结束后按间隙已经耗尽处理。
 			sessionEnded: true,
-			signal: this.#controller.signal,
+			signal,
 			...(this.#now === undefined ? {} : { now: this.#now }),
 		});
 		// 画面整理会插一批待出图记录；队列已经取过待办，这里补一轮只跑插图。
@@ -189,7 +222,7 @@ export class BackgroundScheduler {
 				kinds: [ILLUSTRATE_JOB_KIND],
 			}).pending > 0;
 		let runs = result.runs;
-		if (followsImageOrganize && !this.#controller.signal.aborted) {
+		if (followsImageOrganize && !signal.aborted) {
 			const followUp = await drainBackgroundJobs({
 				store: this.#store,
 				registry,
@@ -198,7 +231,7 @@ export class BackgroundScheduler {
 				kinds: [ILLUSTRATE_JOB_KIND],
 				...limitOpt,
 				sessionEnded: true,
-				signal: this.#controller.signal,
+				signal,
 				...(this.#now === undefined ? {} : { now: this.#now }),
 			});
 			runs = [...runs, ...followUp.runs];

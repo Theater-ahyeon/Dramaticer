@@ -5,6 +5,7 @@ import {
 	type BackgroundJobRegistry,
 	type CardContentCodec,
 	type CardContentImportResult,
+	DEFAULT_CORE_STORY_PACK_CODEC,
 	type ParsedCardHandle,
 	type ParsedWorldHandle,
 	type StateDiff,
@@ -33,6 +34,7 @@ import type {
 	FulfillClueResult,
 	ImportCharacterCard,
 	ImportStoryCounts,
+	ImportStoryPackResult,
 	ImportStoryRequest,
 	ImportStoryResult,
 	NodeImage,
@@ -50,6 +52,7 @@ import type {
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
+import { resolveRequestedPersona } from "./routes-personas.js";
 
 /** 大图角色卡（40–90 MB PNG 经 base64 编码后约 55–120 MB）单独放宽请求体上限。 */
 export const CARD_IMPORT_MAX_BODY_BYTES = 128 * 1024 * 1024;
@@ -109,7 +112,8 @@ export async function handleStories(
 		return;
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["id", "title"]);
+	assertKnownKeys(body, ["id", "title", "personaId", "persona"]);
+	const { personaText } = resolveRequestedPersona(options.store, body);
 	if (body.id !== undefined) {
 		if (typeof body.id !== "string" || body.id.trim().length === 0) {
 			throw fieldError("id", "故事 id 必须是非空字符串");
@@ -124,7 +128,13 @@ export async function handleStories(
 		...(typeof body.id === "string" ? { id: body.id } : {}),
 		title: requireText(body.title, "title"),
 	};
-	const story = options.store.createStory(request);
+	const story = options.store.uow.run(() => {
+		const created = options.store.createStory(request);
+		if (personaText !== null) {
+			options.store.updateStorySettings(created.id, { persona: personaText });
+		}
+		return created;
+	});
 	const pluginSwitches = readStoryPluginScopeState(options.store, story.id)
 		.resolved.switches;
 	if (pluginSwitches["native.living-world"] === true) {
@@ -289,7 +299,8 @@ export async function handleCreateFromCard(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
 	);
-	assertKnownKeys(body, ["title", "card", "worlds"]);
+	assertKnownKeys(body, ["title", "card", "worlds", "personaId", "persona"]);
+	const { personaText } = resolveRequestedPersona(options.store, body);
 	const customTitle =
 		typeof body.title === "string" && body.title.trim().length > 0
 			? body.title.trim()
@@ -337,6 +348,7 @@ export async function handleCreateFromCard(
 			options.store.updateStorySettings(storyId, {
 				cardName: result.cardName,
 				characterPrompt: result.characterPrompt,
+				...(personaText === null ? {} : { persona: personaText }),
 			});
 			commitImportedCardMediaRecords({
 				store: options.store,
@@ -880,4 +892,84 @@ export function toStoryView(story: Story, store: StoryStore): StoryView {
 		headRevision: headState.headRevision,
 		...(story.archivedAt !== undefined ? { archivedAt: story.archivedAt } : {}),
 	};
+}
+
+/** `GET /api/stories/:id/export-pack`：导出开放可读的 `.dramaticer.zip` 原生无损故事包。 */
+export function handleExportStoryPack(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+): void {
+	requireStory(options.store, storyId);
+	const codec =
+		options.extensions.content.storyPack ?? DEFAULT_CORE_STORY_PACK_CODEC;
+	const { fileName, zipBytes } = codec.exportPack(options.store, storyId, {
+		imagesMediaDir: options.imagesMediaDir,
+	});
+	const encoded = encodeURIComponent(fileName);
+	res.writeHead(200, {
+		"Content-Type": "application/zip",
+		"Content-Length": zipBytes.byteLength,
+		"Content-Disposition": `attachment; filename="story.dramaticer.zip"; filename*=UTF-8''${encoded}`,
+		"X-Content-Type-Options": "nosniff",
+	});
+	res.end(zipBytes);
+}
+
+/** `POST /api/stories/from-pack`：导入 `.dramaticer.zip` 原生无损故事包并重建故事。 */
+export async function handleCreateFromPack(
+	req: IncomingMessage,
+	res: ServerResponse,
+	method: string,
+	options: ApiRouteOptions,
+	url: URL,
+): Promise<void> {
+	requireMethod(method, ["POST"]);
+	const chunks: Buffer[] = [];
+	let size = 0;
+	for await (const chunk of req) {
+		const buffer = Buffer.isBuffer(chunk)
+			? chunk
+			: Buffer.from(chunk as Uint8Array);
+		size += buffer.length;
+		if (size <= CARD_IMPORT_MAX_BODY_BYTES) chunks.push(buffer);
+	}
+	if (size > CARD_IMPORT_MAX_BODY_BYTES) {
+		throw new HttpError(
+			413,
+			"payload_too_large",
+			`故事包超过 ${CARD_IMPORT_MAX_BODY_BYTES} 字节上限`,
+		);
+	}
+	if (size === 0) {
+		throw new HttpError(400, "bad_request", "请求体不能为空");
+	}
+	const titleParam = url.searchParams.get("title");
+	const titleOverride =
+		titleParam !== null && titleParam.trim().length > 0
+			? titleParam.trim()
+			: undefined;
+	const codec =
+		options.extensions.content.storyPack ?? DEFAULT_CORE_STORY_PACK_CODEC;
+	let imported: ReturnType<typeof codec.importPack>;
+	try {
+		imported = codec.importPack(
+			options.store,
+			new Uint8Array(Buffer.concat(chunks)),
+			{
+				imagesMediaDir: options.imagesMediaDir,
+				...(titleOverride === undefined ? {} : { titleOverride }),
+			},
+		);
+	} catch (error) {
+		throw toBadRequest(error, "pack");
+	}
+	const result: ImportStoryPackResult = {
+		story: toStoryView(
+			requireStory(options.store, imported.storyId),
+			options.store,
+		),
+		counts: imported.counts,
+	};
+	sendJson(res, 201, result);
 }

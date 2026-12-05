@@ -461,4 +461,19 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			END`,
 		],
 	},
+	{
+		version: 94,
+		description: "三开局统一玩家人设库（personas STRICT 表）",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS personas (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+				description TEXT NOT NULL CHECK (length(trim(description)) > 0),
+				default_role_slot TEXT,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX IF NOT EXISTS idx_personas_updated_at ON personas(updated_at DESC, name ASC)",
+		],
+	},
 ];

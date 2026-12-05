@@ -20,7 +20,7 @@ function pluginWith(kind: string, payload: unknown): Record<string, unknown> {
 }
 
 describe("声明式插件外壳", () => {
-	it("八种类型都有合法样例并通过解析", () => {
+	it("九种类型都有合法样例并通过解析", () => {
 		const ledger = parseDeclarativePlugin(
 			pluginWith("ledger-schema", {
 				namespace: "character",
@@ -106,6 +106,30 @@ describe("声明式插件外壳", () => {
 			}),
 		);
 		expect(pool.kind).toBe("event-pool");
+
+		const stagePanel = parseDeclarativePlugin(
+			pluginWith("stage-panel", {
+				panelId: "hud",
+				title: "舞台仪表",
+				placement: "dock",
+				sections: [
+					{
+						id: "sec-1",
+						title: "核心状态",
+						widgets: [
+							{
+								id: "bars",
+								kind: "stat_bars",
+								title: "状态条",
+								source: "ledger",
+								bars: [{ key: "hp", label: "体力", max: 100 }],
+							},
+						],
+					},
+				],
+			}),
+		);
+		expect(stagePanel.kind).toBe("stage-panel");
 	});
 
 	it("外壳字段非法时指出路径", () => {

@@ -23,6 +23,31 @@ export type StoryRevisionKey =
 	| typeof ROLLING_REVISION_KV_KEY
 	| typeof PLUGINS_SCOPE_REVISION_KV_KEY;
 
+export const ALL_STORY_REVISION_KEYS: readonly StoryRevisionKey[] = [
+	LORE_REVISION_KV_KEY,
+	WRITING_REVISION_KV_KEY,
+	CODEX_REVISION_KV_KEY,
+	PLUGINS_SCOPE_REVISION_KV_KEY,
+	ROLLING_REVISION_KV_KEY,
+];
+
+/** 恢复数据库或全局重置后，为全部故事（含归档）递增所有作用域版本号。 */
+export function bumpAllStoryRevisionsByDb(
+	db: Database.Database,
+	nowIso?: string,
+): string[] {
+	const rows = db.prepare("SELECT id FROM stories").all() as {
+		readonly id: string;
+	}[];
+	const ts = nowIso ?? new Date().toISOString();
+	for (const row of rows) {
+		for (const key of ALL_STORY_REVISION_KEYS) {
+			bumpStoryRevisionByDb(db, row.id, key, ts);
+		}
+	}
+	return rows.map((row) => row.id);
+}
+
 function parseRevision(raw: unknown): number {
 	if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) {
 		return raw;

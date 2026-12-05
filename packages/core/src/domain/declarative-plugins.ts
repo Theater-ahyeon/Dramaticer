@@ -12,6 +12,7 @@ import type { ContextCondition, ContextTemplate } from "./context.js";
 import type { DirectorConfig, DramaticerEventDefinition } from "./director.js";
 import type { LedgerNamespace } from "./ledger-schema.js";
 import type { FloorBridgeCapability } from "./sandbox.js";
+import type { StagePanelPayload } from "./stage-panel.js";
 
 /** 最上层的手工覆盖，不写回任何玩法包文件。 */
 export interface PlaypackUserOverrides {
@@ -147,6 +148,7 @@ export const DECLARATIVE_PLUGIN_KINDS = [
 	"skill",
 	"director-config",
 	"event-pool",
+	"stage-panel",
 ] as const;
 
 export type DeclarativePluginKind = (typeof DECLARATIVE_PLUGIN_KINDS)[number];
@@ -282,6 +284,11 @@ export interface EventPoolPlugin extends DeclarativePluginBase {
 	readonly payload: EventPoolPayload;
 }
 
+export interface StagePanelPlugin extends DeclarativePluginBase {
+	readonly kind: "stage-panel";
+	readonly payload: StagePanelPayload;
+}
+
 export type DeclarativePlugin =
 	| LedgerSchemaPlugin
 	| PlotBeatPlugin
@@ -290,7 +297,8 @@ export type DeclarativePlugin =
 	| FloorRendererPlugin
 	| SkillPlugin
 	| DirectorConfigPlugin
-	| EventPoolPlugin;
+	| EventPoolPlugin
+	| StagePanelPlugin;
 
 /** 卡片声明的一条例外依赖；`versionRange` 使用 semver 范围语法，导入时按已安装版本匹配。 */
 export interface DeclarativeDependency {

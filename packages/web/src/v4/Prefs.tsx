@@ -5,7 +5,12 @@ import {
 	WRITING_DIAL_CATALOG,
 	WRITING_DIAL_SWITCH_META,
 } from "@dramaticer/core/writing";
-import type { WritingView } from "@dramaticer/protocol";
+import type {
+	StoryCardDiffResult,
+	StoryCardView,
+	StoryFeatureStatsView,
+	WritingView,
+} from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -15,20 +20,6 @@ import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, Sw, sp, useAct, useLoad, useToast } from "./ui";
-
-interface FeatureStats {
-	readonly costs: Readonly<Record<string, number>>;
-	readonly uses: Readonly<Record<string, string>>;
-}
-
-interface CardView {
-	readonly card: {
-		readonly name: string;
-		readonly version: string;
-		readonly importedAt: string;
-	} | null;
-	readonly recommendedMode: string | null;
-}
 
 const TABS = [
 	["write", "写作"],
@@ -51,11 +42,11 @@ export function Prefs() {
 	);
 	const features = useLoad(() => api.getStoryFeatures(storyId), [storyId]);
 	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId]);
-	const stats = useLoad<FeatureStats>(
+	const stats = useLoad<StoryFeatureStatsView>(
 		() => api.get(sp(storyId, "/features/stats")),
 		[storyId],
 	);
-	const card = useLoad<CardView>(
+	const card = useLoad<StoryCardView>(
 		() => api.get(sp(storyId, "/card")),
 		[storyId],
 	);
@@ -532,12 +523,11 @@ export function Prefs() {
 										}
 										const payload = { format: isPng ? "png" : "json", data };
 										try {
-											const diff = await api.call<{
-												same: boolean;
-												added: readonly string[];
-												changed: readonly string[];
-												removed: readonly string[];
-											}>("POST", sp(storyId, "/card/diff"), { card: payload });
+											const diff = await api.call<StoryCardDiffResult>(
+												"POST",
+												sp(storyId, "/card/diff"),
+												{ card: payload },
+											);
 											if (diff.same) {
 												toast("这张卡和故事正在用的是同一版");
 												return;

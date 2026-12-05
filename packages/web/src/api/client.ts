@@ -4,6 +4,7 @@ import type {
 	CreateStoryFromCardRequest,
 	CreateStoryRequest,
 	ExportChatResult,
+	HealthView,
 	ImportAuditEntryKindUpdateRequest,
 	ImportAuditEntryKindUpdateResult,
 	ImportAuditEntryMemoryUpdateRequest,
@@ -38,6 +39,7 @@ import type {
 	TurnSteeringRequest,
 	UpdateStoryRequest,
 } from "@dramaticer/protocol";
+import { type AssetsApi, createAssetsApi } from "./assets";
 import { type CanonApi, createCanonApi } from "./canon";
 import { type CodexApi, createCodexApi } from "./codex";
 import {
@@ -65,14 +67,9 @@ export {
 	readApiError,
 	type ApiClientOptions,
 	type FetchLike,
+	type HealthView,
 	type NodeEventsOptions,
 };
-
-export interface HealthView {
-	readonly status: string;
-	readonly version: string;
-	readonly schemaVersion: number;
-}
 
 export interface StoryPathOptions {
 	readonly nodeId?: string;
@@ -217,6 +214,17 @@ export class ApiClient {
 	readonly getSessionZero: SettingsApi["getSessionZero"];
 	readonly updateSessionZero: SettingsApi["updateSessionZero"];
 
+	readonly getStoryStagePanel: AssetsApi["getStoryStagePanel"];
+	readonly listPersonas: AssetsApi["listPersonas"];
+	readonly createPersona: AssetsApi["createPersona"];
+	readonly updatePersona: AssetsApi["updatePersona"];
+	readonly deletePersona: AssetsApi["deletePersona"];
+	readonly getBackupStatus: AssetsApi["getBackupStatus"];
+	readonly downloadBackup: AssetsApi["downloadBackup"];
+	readonly restoreBackup: AssetsApi["restoreBackup"];
+	readonly exportStoryPack: AssetsApi["exportStoryPack"];
+	readonly importStoryPack: AssetsApi["importStoryPack"];
+
 	constructor(options: ApiClientOptions = {}) {
 		this.http = new HttpTransport(options);
 		const canon = createCanonApi(this.http);
@@ -351,6 +359,18 @@ export class ApiClient {
 		this.updateWritingExemplars = settings.updateWritingExemplars;
 		this.getSessionZero = settings.getSessionZero;
 		this.updateSessionZero = settings.updateSessionZero;
+
+		const assets = createAssetsApi(this.http);
+		this.getStoryStagePanel = assets.getStoryStagePanel;
+		this.listPersonas = assets.listPersonas;
+		this.createPersona = assets.createPersona;
+		this.updatePersona = assets.updatePersona;
+		this.deletePersona = assets.deletePersona;
+		this.getBackupStatus = assets.getBackupStatus;
+		this.downloadBackup = assets.downloadBackup;
+		this.restoreBackup = assets.restoreBackup;
+		this.exportStoryPack = assets.exportStoryPack;
+		this.importStoryPack = assets.importStoryPack;
 	}
 
 	async health(): Promise<HealthView> {

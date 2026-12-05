@@ -59,6 +59,11 @@ import type {
 	Summary,
 } from "./memory.js";
 import type {
+	CreatePersonaInput,
+	PersonaRecord,
+	UpdatePersonaInput,
+} from "./personas.js";
+import type {
 	NewPreferenceEventInput,
 	PreferenceEvent,
 } from "./preferences.js";
@@ -348,6 +353,14 @@ export interface PreferencesUowPort {
 	recordPreference(input: NewPreferenceEventInput): PreferenceEvent;
 }
 
+export interface PersonasUowPort {
+	listPersonas(): PersonaRecord[];
+	getPersona(id: string): PersonaRecord | null;
+	createPersona(input: CreatePersonaInput): PersonaRecord;
+	updatePersona(id: string, patch: UpdatePersonaInput): PersonaRecord;
+	deletePersona(id: string): boolean;
+}
+
 /** 同步 UnitOfWork 事务作用域内发放的窄端口集合（§1.2）。 */
 export interface UnitOfWorkPorts {
 	readonly nodes: NodesPort;
@@ -363,6 +376,7 @@ export interface UnitOfWorkPorts {
 	readonly turns: TurnsUowPort;
 	readonly images: ImagesUowPort;
 	readonly preferences: PreferencesUowPort;
+	readonly personas: PersonasUowPort;
 	readonly replay: ReplayUowPort;
 	readonly worldCodex: WorldCodexUowPort;
 }

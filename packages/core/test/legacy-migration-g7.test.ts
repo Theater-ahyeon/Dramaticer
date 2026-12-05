@@ -852,6 +852,16 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			const triggers = readNodeTriggers(dbPath);
 			expect(triggers).toContain("nodes_immutable");
 			expect(triggers).toContain("nodes_no_delete");
+
+			// v94: personas 表与索引完整建立，可写入与查询
+			const persona = store.createPersona({
+				name: "旧库迁移旅人",
+				description: "从旧版数据库迁移后新建的预设身份。",
+			});
+			expect(persona.name).toBe("旧库迁移旅人");
+			expect(store.listPersonas().some((item) => item.id === persona.id)).toBe(
+				true,
+			);
 		} finally {
 			store.close();
 		}

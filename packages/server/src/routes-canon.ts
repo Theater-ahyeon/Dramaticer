@@ -75,6 +75,7 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
+import { resolveRequestedPersona } from "./routes-personas.js";
 import {
 	CARD_IMPORT_MAX_BODY_BYTES,
 	decodePngBase64,
@@ -599,6 +600,7 @@ async function startCanonStoryRoute(
 		"startEventId",
 		"identityKind",
 		"playerName",
+		"personaId",
 		"persona",
 		"card",
 		"worlds",
@@ -608,7 +610,16 @@ async function startCanonStoryRoute(
 		throw fieldError("identityKind", "identityKind 只能是 canon 或 custom");
 	}
 	const identityKind = body.identityKind;
-	const playerName = requireText(body.playerName, "playerName");
+	const { personaRecord, personaText } = resolveRequestedPersona(
+		options.store,
+		body,
+	);
+	const playerName =
+		body.playerName === undefined &&
+		identityKind === "custom" &&
+		personaRecord !== null
+			? personaRecord.name
+			: requireText(body.playerName, "playerName");
 	if (body.title !== undefined && typeof body.title !== "string") {
 		throw fieldError("title", "title 必须是字符串");
 	}
@@ -616,13 +627,8 @@ async function startCanonStoryRoute(
 		typeof body.title === "string" && body.title.trim().length > 0
 			? body.title.trim()
 			: undefined;
-	if (body.persona !== undefined && typeof body.persona !== "string") {
-		throw fieldError("persona", "persona 必须是字符串");
-	}
 	const persona =
-		typeof body.persona === "string" && body.persona.trim().length > 0
-			? body.persona
-			: undefined;
+		identityKind === "custom" ? (personaText ?? undefined) : undefined;
 	let startEventId: number | undefined;
 	if (body.startEventId !== undefined) {
 		const value = body.startEventId;

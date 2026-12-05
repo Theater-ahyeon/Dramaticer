@@ -642,7 +642,422 @@ function scanTree(texts, ts) {
 	};
 }
 
-function snapshotOf(m) {
+const ALLOWED_WEB_API_INLINE_TYPES = new Set([
+	"FetchLike",
+	"RawSseEvent",
+	"NodeEventsOptions",
+]);
+
+function collectPkgSrcAsts(ts) {
+	const files = walk(
+		join(root, "packages"),
+		(p) => isSource(p) && /[\\/]src[\\/]/.test(p) && !isTestRel(rel(p)),
+	);
+	return files.map((f) => {
+		const r = rel(f);
+		const text = readFileSync(f, "utf8");
+		const kind =
+			f.endsWith(".tsx") || f.endsWith(".jsx")
+				? ts.ScriptKind.TSX
+				: ts.ScriptKind.TS;
+		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, kind);
+		return { f, r, text, sf };
+	});
+}
+
+function sortedCounts(obj) {
+	const out = {};
+	for (const k of Object.keys(obj).sort()) {
+		if (obj[k] > 0) out[k] = obj[k];
+	}
+	return out;
+}
+
+function scanG9Metrics(ts, pkgAsts) {
+	const protoImportsByFile = new Map();
+	const serverProtoHelpers = new Set();
+
+	const rootIdOfTypeName = (typeName) => {
+		let cur = typeName;
+		while (ts.isQualifiedName(cur)) cur = cur.left;
+		return ts.isIdentifier(cur) ? cur.text : null;
+	};
+
+	const typeNodeUsesNames = (typeNode, names) => {
+		if (!typeNode || names.size === 0) return false;
+		let matched = false;
+		const walkType = (n) => {
+			if (matched || !n) return;
+			if (ts.isTypeReferenceNode(n)) {
+				const rootName = rootIdOfTypeName(n.typeName);
+				if (rootName && names.has(rootName)) {
+					matched = true;
+					return;
+				}
+			}
+			ts.forEachChild(n, walkType);
+		};
+		walkType(typeNode);
+		return matched;
+	};
+
+	const unwrapExpr = (expr) => {
+		let cur = expr;
+		while (cur && ts.isParenthesizedExpression(cur)) cur = cur.expression;
+		return cur;
+	};
+
+	// Pass A: collect @dramaticer/protocol imports per file + server helper functions returning protocol types.
+	for (const { r, sf } of pkgAsts) {
+		const names = new Set();
+		for (const stmt of sf.statements) {
+			if (
+				ts.isImportDeclaration(stmt) &&
+				ts.isStringLiteral(stmt.moduleSpecifier) &&
+				(stmt.moduleSpecifier.text === "@dramaticer/protocol" ||
+					stmt.moduleSpecifier.text.startsWith("@dramaticer/protocol/"))
+			) {
+				const clause = stmt.importClause;
+				if (!clause) continue;
+				if (clause.name) names.add(clause.name.text);
+				if (clause.namedBindings && ts.isNamedImports(clause.namedBindings)) {
+					for (const el of clause.namedBindings.elements) {
+						names.add(el.name.text);
+					}
+				}
+			}
+		}
+		protoImportsByFile.set(r, names);
+		if (r.startsWith("packages/server/src/") && names.size > 0) {
+			const recordHelper = (node) => {
+				if (
+					(ts.isFunctionDeclaration(node) ||
+						ts.isMethodDeclaration(node) ||
+						ts.isArrowFunction(node) ||
+						ts.isFunctionExpression(node)) &&
+					node.type &&
+					typeNodeUsesNames(node.type, names)
+				) {
+					if (ts.isFunctionDeclaration(node) && node.name) {
+						serverProtoHelpers.add(node.name.text);
+					} else if (
+						(ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
+						node.parent &&
+						ts.isVariableDeclaration(node.parent) &&
+						ts.isIdentifier(node.parent.name)
+					) {
+						serverProtoHelpers.add(node.parent.name.text);
+					}
+				}
+				ts.forEachChild(node, recordHelper);
+			};
+			recordHelper(sf);
+		}
+	}
+
+	const serverUntypedSendJson = {};
+	const webApiCoreImports = {};
+	const webApiInlineDtos = {};
+	const webUiInlineApiGenerics = {};
+	const NON_PROTO_TRIVIAL = new Set([
+		"unknown",
+		"string",
+		"number",
+		"boolean",
+		"void",
+		"Record",
+		"ReadonlyArray",
+		"Array",
+	]);
+
+	for (const { r, sf } of pkgAsts) {
+		const protoNames = protoImportsByFile.get(r) ?? new Set();
+
+		if (
+			r.startsWith("packages/server/src/") &&
+			r !== "packages/server/src/http.ts"
+		) {
+			const typedLocalIds = new Set();
+			const localProtoFns = new Set();
+			const exprIsProto = (rawExpr, extraIds = typedLocalIds) => {
+				const e = unwrapExpr(rawExpr);
+				if (!e) return false;
+				if (
+					(ts.isAsExpression(e) || ts.isSatisfiesExpression(e)) &&
+					typeNodeUsesNames(e.type, protoNames)
+				) {
+					return true;
+				}
+				if (ts.isIdentifier(e) && extraIds.has(e.text)) return true;
+				if (
+					ts.isPropertyAccessExpression(e) &&
+					ts.isIdentifier(unwrapExpr(e.expression)) &&
+					extraIds.has(unwrapExpr(e.expression).text)
+				) {
+					return true;
+				}
+				if (ts.isCallExpression(e)) {
+					const callee = unwrapExpr(e.expression);
+					if (
+						ts.isIdentifier(callee) &&
+						(serverProtoHelpers.has(callee.text) ||
+							localProtoFns.has(callee.text))
+					) {
+						return true;
+					}
+					if (
+						ts.isPropertyAccessExpression(callee) &&
+						callee.name.text === "map" &&
+						e.arguments[0]
+					) {
+						const mapper = unwrapExpr(e.arguments[0]);
+						if (
+							ts.isIdentifier(mapper) &&
+							(serverProtoHelpers.has(mapper.text) ||
+								localProtoFns.has(mapper.text))
+						) {
+							return true;
+						}
+						if (ts.isArrowFunction(mapper)) {
+							if (ts.isBlock(mapper.body)) {
+								// check simple return statements inside map block
+								const ret = mapper.body.statements.find((s) =>
+									ts.isReturnStatement(s),
+								);
+								if (ret?.expression && exprIsProto(ret.expression, extraIds)) {
+									return true;
+								}
+							} else if (exprIsProto(mapper.body, extraIds)) {
+								return true;
+							}
+						}
+					}
+				}
+				if (ts.isArrayLiteralExpression(e)) {
+					return (
+						e.elements.length > 0 &&
+						e.elements.every((el) => exprIsProto(el, extraIds))
+					);
+				}
+				if (ts.isConditionalExpression(e)) {
+					return (
+						exprIsProto(e.whenTrue, extraIds) &&
+						exprIsProto(e.whenFalse, extraIds)
+					);
+				}
+				return false;
+			};
+
+			const collectDecls = (node) => {
+				if (
+					ts.isFunctionDeclaration(node) &&
+					node.name &&
+					node.type &&
+					typeNodeUsesNames(node.type, protoNames)
+				) {
+					localProtoFns.add(node.name.text);
+				} else if (
+					ts.isVariableDeclaration(node) &&
+					ts.isIdentifier(node.name)
+				) {
+					if (node.type && typeNodeUsesNames(node.type, protoNames)) {
+						typedLocalIds.add(node.name.text);
+					} else if (
+						node.initializer &&
+						(ts.isArrowFunction(node.initializer) ||
+							ts.isFunctionExpression(node.initializer)) &&
+						node.initializer.type &&
+						typeNodeUsesNames(node.initializer.type, protoNames)
+					) {
+						localProtoFns.add(node.name.text);
+					} else if (node.initializer && exprIsProto(node.initializer)) {
+						typedLocalIds.add(node.name.text);
+					}
+				} else if (
+					ts.isParameter(node) &&
+					ts.isIdentifier(node.name) &&
+					node.type &&
+					typeNodeUsesNames(node.type, protoNames)
+				) {
+					typedLocalIds.add(node.name.text);
+				}
+				ts.forEachChild(node, collectDecls);
+			};
+			// Run two passes inside file so declarations appearing after helpers or initialized from prior typed vars work.
+			collectDecls(sf);
+			collectDecls(sf);
+
+			const checkCalls = (node) => {
+				if (
+					ts.isCallExpression(node) &&
+					ts.isIdentifier(node.expression) &&
+					node.expression.text === "sendJson" &&
+					node.arguments.length >= 3
+				) {
+					const bodyArg = node.arguments[2];
+					if (!exprIsProto(bodyArg)) {
+						serverUntypedSendJson[r] = (serverUntypedSendJson[r] ?? 0) + 1;
+					}
+				}
+				ts.forEachChild(node, checkCalls);
+			};
+			checkCalls(sf);
+		}
+
+		if (
+			r.startsWith("packages/web/src/api/") &&
+			r !== "packages/web/src/api/index.ts" &&
+			r !== "packages/web/src/api/http.ts" &&
+			r !== "packages/web/src/api/sse.ts"
+		) {
+			const visitWebApi = (node) => {
+				if (
+					(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) &&
+					node.moduleSpecifier &&
+					ts.isStringLiteral(node.moduleSpecifier)
+				) {
+					const spec = node.moduleSpecifier.text;
+					if (spec === "@dramaticer/core" || spec.startsWith("@dramaticer/core/")) {
+						webApiCoreImports[r] = (webApiCoreImports[r] ?? 0) + 1;
+					}
+				}
+				if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node)) {
+					const name = node.name.text;
+					const allowedHelper =
+						ALLOWED_WEB_API_INLINE_TYPES.has(name) ||
+						name.endsWith("Options") ||
+						name.endsWith("Api");
+					if (!allowedHelper) {
+						webApiInlineDtos[r] = (webApiInlineDtos[r] ?? 0) + 1;
+					}
+				}
+				if (
+					ts.isCallExpression(node) &&
+					node.typeArguments &&
+					node.typeArguments.length > 0
+				) {
+					for (const ta of node.typeArguments) {
+						if (ts.isTypeLiteralNode(ta)) {
+							webApiInlineDtos[r] = (webApiInlineDtos[r] ?? 0) + 1;
+						}
+					}
+				}
+				ts.forEachChild(node, visitWebApi);
+			};
+			visitWebApi(sf);
+		}
+
+		if (r.startsWith("packages/web/src/v4/")) {
+			const visitWebUi = (node) => {
+				if (
+					ts.isCallExpression(node) &&
+					node.typeArguments &&
+					node.typeArguments.length > 0 &&
+					ts.isPropertyAccessExpression(node.expression)
+				) {
+					const obj = unwrapExpr(node.expression.expression);
+					const method = node.expression.name.text;
+					if (
+						ts.isIdentifier(obj) &&
+						obj.text === "api" &&
+						(method === "get" ||
+							method === "call" ||
+							method === "post" ||
+							method === "put" ||
+							method === "patch" ||
+							method === "delete")
+					) {
+						for (const ta of node.typeArguments) {
+							if (ts.isTypeLiteralNode(ta)) {
+								webUiInlineApiGenerics[r] =
+									(webUiInlineApiGenerics[r] ?? 0) + 1;
+							} else if (ts.isTypeReferenceNode(ta)) {
+								const rootName = rootIdOfTypeName(ta.typeName);
+								if (
+									rootName &&
+									!protoNames.has(rootName) &&
+									!NON_PROTO_TRIVIAL.has(rootName)
+								) {
+									webUiInlineApiGenerics[r] =
+										(webUiInlineApiGenerics[r] ?? 0) + 1;
+								}
+							}
+						}
+					}
+				}
+				ts.forEachChild(node, visitWebUi);
+			};
+			visitWebUi(sf);
+		}
+	}
+
+	return {
+		serverUntypedSendJson: sortedCounts(serverUntypedSendJson),
+		webApiCoreImports: sortedCounts(webApiCoreImports),
+		webApiInlineDtos: sortedCounts(webApiInlineDtos),
+		webUiInlineApiGenerics: sortedCounts(webUiInlineApiGenerics),
+	};
+}
+
+function checkG9ProtocolHardInvariants(ts, pkgAsts, reportFail) {
+	// 1. packages/protocol/src/**/*.ts: no non-type imports/exports of @dramaticer/core.
+	for (const { r, sf } of pkgAsts) {
+		if (!r.startsWith("packages/protocol/src/")) continue;
+		for (const stmt of sf.statements) {
+			if (
+				ts.isImportDeclaration(stmt) &&
+				ts.isStringLiteral(stmt.moduleSpecifier) &&
+				(stmt.moduleSpecifier.text === "@dramaticer/core" ||
+					stmt.moduleSpecifier.text.startsWith("@dramaticer/core/"))
+			) {
+				const clause = stmt.importClause;
+				const allNamedTypeOnly =
+					clause?.namedBindings &&
+					ts.isNamedImports(clause.namedBindings) &&
+					clause.namedBindings.elements.length > 0 &&
+					clause.namedBindings.elements.every((el) => el.isTypeOnly);
+				if (!clause || (!clause.isTypeOnly && !allNamedTypeOnly)) {
+					reportFail(
+						"G9",
+						`${r} contains non-type import of "${stmt.moduleSpecifier.text}"`,
+					);
+				}
+			}
+			if (
+				ts.isExportDeclaration(stmt) &&
+				stmt.moduleSpecifier &&
+				ts.isStringLiteral(stmt.moduleSpecifier) &&
+				(stmt.moduleSpecifier.text === "@dramaticer/core" ||
+					stmt.moduleSpecifier.text.startsWith("@dramaticer/core/")) &&
+				!stmt.isTypeOnly
+			) {
+				reportFail(
+					"G9",
+					`${r} contains value re-export of "${stmt.moduleSpecifier.text}"`,
+				);
+			}
+		}
+	}
+
+	// 2. packages/protocol/dist/*.js (if built): zero runtime references to @dramaticer/core.
+	const protoDistDir = join(root, "packages", "protocol", "dist");
+	if (existsSync(protoDistDir)) {
+		const distJsFiles = walk(protoDistDir, (p) => /\.(m?js|cjs)$/.test(p));
+		const coreRefRe =
+			/(?:from|import|require\s*\()\s*["']@dramaticer\/core(?:\/[^"']*)?["']/;
+		for (const f of distJsFiles) {
+			const text = readFileSync(f, "utf8");
+			if (coreRefRe.test(text)) {
+				reportFail(
+					"G9",
+					`${rel(f)} imports "@dramaticer/core" at runtime (protocol must remain type-only over core)`,
+				);
+			}
+		}
+	}
+}
+
+function snapshotOf(m, g9) {
 	return {
 		version: 1,
 		files: m.files,
@@ -655,10 +1070,11 @@ function snapshotOf(m) {
 		dynImport: m.dynImport,
 		createRequire: m.createRequire,
 		bus: m.bus,
+		...(g9 ? { g9 } : {}),
 	};
 }
 
-// --write-baseline: pure snapshot tool, no checks.
+// --write-baseline: pure snapshot tool, no checks (G9 stays monotonically non-increasing).
 if (writeBaselinePath) {
 	const ts = await loadTs();
 	if (!ts) {
@@ -666,8 +1082,28 @@ if (writeBaselinePath) {
 		process.exit(1);
 	}
 	const m = scanTree(readCurrentCore(), ts);
+	const g9 = scanG9Metrics(ts, collectPkgSrcAsts(ts));
 	const dest = resolve(root, writeBaselinePath);
-	writeFileSync(dest, `${JSON.stringify(snapshotOf(m), null, "\t")}\n`);
+	if (existsSync(dest)) {
+		try {
+			const prev = JSON.parse(readFileSync(dest, "utf8"));
+			if (prev?.g9 && typeof prev.g9 === "object") {
+				for (const cat of Object.keys(g9)) {
+					const prevCat = prev.g9[cat] ?? {};
+					for (const [k, n] of Object.entries(g9[cat])) {
+						const b = prevCat[k] ?? 0;
+						if (n > b) {
+							console.error(`--write-baseline refused: G9 ${cat} grew for ${k} (${n} > ${b})`);
+							process.exit(1);
+						}
+					}
+				}
+			}
+		} catch {
+			// unreadable previous file will be overwritten cleanly
+		}
+	}
+	writeFileSync(dest, `${JSON.stringify(snapshotOf(m, g9), null, "\t")}\n`);
 	console.log(`gate baseline written: ${relative(root, dest).split(sep).join("/")}`);
 	process.exit(0);
 }
@@ -896,15 +1332,8 @@ if (!ts) {
 			resolve(dirname(filePath), spec).startsWith(
 				join(root, "packages", "st-compat") + sep,
 			));
-	const pkgSrcFiles = walk(join(root, "packages"), (p) => isSource(p) && /[\\/]src[\\/]/.test(p) && !isTestRel(rel(p)));
-	for (const f of pkgSrcFiles) {
-		const r = rel(f);
-		const text = readFileSync(f, "utf8");
-		const kind =
-			f.endsWith(".tsx") || f.endsWith(".jsx")
-				? ts.ScriptKind.TSX
-				: ts.ScriptKind.TS;
-		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, kind);
+	const pkgAsts = collectPkgSrcAsts(ts);
+	for (const { f, r, text, sf } of pkgAsts) {
 		const checkAllowSameOrigin =
 			r.startsWith("packages/web/src/") ||
 			r.startsWith("packages/core/src/") ||
@@ -1049,17 +1478,14 @@ if (!ts) {
 		"packages/server/src/routes-stories.ts",
 		"packages/server/src/routes-setup.ts",
 	]);
-	for (const f of pkgSrcFiles) {
-		const r = rel(f);
+	for (const { r, text, sf } of pkgAsts) {
 		if (
 			!(r.startsWith("packages/core/src/") || r.startsWith("packages/server/src/")) ||
 			TURN_MODE_WRITE_ALLOWED.has(r)
 		) {
 			continue;
 		}
-		const text = readFileSync(f, "utf8");
 		if (!text.includes("updateStorySettings") || !text.includes("turnMode")) continue;
-		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 		const visitTurnMode = (node) => {
 			if (
 				ts.isCallExpression(node) &&
@@ -1083,6 +1509,19 @@ if (!ts) {
 			ts.forEachChild(node, visitTurnMode);
 		};
 		visitTurnMode(sf);
+	}
+
+	// G9: Single Source of Truth for cross-end HTTP DTOs (@dramaticer/protocol).
+	checkG9ProtocolHardInvariants(ts, pkgAsts, fail);
+	const g9Cur = scanG9Metrics(ts, pkgAsts);
+	const g9Base = g3Base?.g9 ?? null;
+	if (g9Base) {
+		countFail("G9", "untyped sendJson body in server", g9Cur.serverUntypedSendJson, g9Base.serverUntypedSendJson);
+		countFail("G9", "@dramaticer/core import in web/api", g9Cur.webApiCoreImports, g9Base.webApiCoreImports);
+		countFail("G9", "inline DTO in web/api", g9Cur.webApiInlineDtos, g9Base.webApiInlineDtos);
+		countFail("G9", "inline API generic in web/v4", g9Cur.webUiInlineApiGenerics, g9Base.webUiInlineApiGenerics);
+	} else {
+		warnings.push("scripts/gate-baseline.json missing g9 section; G9 ratchet skipped (run --write-baseline)");
 	}
 }
 

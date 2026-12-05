@@ -68,7 +68,7 @@ function makeCodeManifest(
 
 describe("三档安全模型（I18）", () => {
 	describe("Tier 1：声明式包纯数据校验与零执行路径", () => {
-		it("全部 8 种声明式插件拒绝函数与类实例等非 JSON 值", () => {
+		it("全部 9 种声明式插件拒绝函数与类实例等非 JSON 值", () => {
 			class CustomPayload {
 				readonly x = 1;
 			}
@@ -91,6 +91,37 @@ describe("三档安全模型（I18）", () => {
 						version: "1.0.0",
 						kind,
 						payload: new CustomPayload(),
+					}),
+				).toThrow();
+			}
+		});
+
+		it("stage-panel 声明式插件拒绝 HTML 标签、script、iframe 与事件处理器", () => {
+			for (const badTitle of [
+				"<script>alert(1)</script>",
+				"<iframe src='x'></iframe>",
+				"javascript:alert(1)",
+				"<img src=x onerror=alert(1)>",
+			]) {
+				expect(() =>
+					parseDeclarativePlugin({
+						format: DECLARATIVE_PLUGIN_FORMAT,
+						formatVersion: DECLARATIVE_PLUGIN_FORMAT_VERSION,
+						name: "test.bad-panel",
+						version: "1.0.0",
+						kind: "stage-panel",
+						payload: {
+							panelId: "bad",
+							title: badTitle,
+							placement: "dock",
+							sections: [
+								{
+									id: "s1",
+									title: "测试",
+									widgets: [{ id: "w1", kind: "kv_grid", title: "字段" }],
+								},
+							],
+						},
 					}),
 				).toThrow();
 			}

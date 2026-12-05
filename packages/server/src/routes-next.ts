@@ -13,10 +13,12 @@ import {
 	readPinnedLineIds,
 	readRerollRates,
 	readSceneSegments,
+	readStoryPluginScopeState,
 	readStoryPromiseLimit,
 	recomputeBackgroundFromNode,
 	replayBackgroundFromNode,
 	resolveModelForRole,
+	resolveStoryStagePanels,
 	translateLedgerDisplayValue,
 	translateLedgerField,
 	translateLedgerSegment,
@@ -27,6 +29,7 @@ import type {
 	BackgroundReplayResult,
 	FloorCost,
 	StoryReplayRunsView,
+	StoryStagePanelsResponse,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
@@ -177,6 +180,37 @@ export async function handleNextStoryRoute(
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
 		sendJson(res, 200, storyFloors(options, storyId));
+		return true;
+	}
+	if (third === "stage-panel" && parts.length === 3) {
+		requireMethod(method, ["GET"]);
+		requireStory(options.store, storyId);
+		const rawNodeId = url.searchParams.get("nodeId");
+		let nodeId: string | null = null;
+		if (rawNodeId !== null) {
+			if (rawNodeId.trim().length === 0) {
+				throw fieldError("nodeId", "nodeId 不能为空");
+			}
+			nodeId = requireStoryNode(options.store, storyId, rawNodeId).id;
+		} else {
+			nodeId = options.store.getHead(storyId)?.id ?? null;
+		}
+		const enabled = readStoryPluginScopeState(
+			options.store,
+			storyId,
+		).resolved.enabledIds.includes("native.stage-panel");
+		const view: StoryStagePanelsResponse = enabled
+			? {
+					enabled: true,
+					nodeId,
+					panels: resolveStoryStagePanels(options.store, storyId, nodeId),
+				}
+			: {
+					enabled: false,
+					nodeId,
+					panels: [],
+				};
+		sendJson(res, 200, view);
 		return true;
 	}
 	if (third === "embeddings" && fourth === "rebuild" && parts.length === 4) {

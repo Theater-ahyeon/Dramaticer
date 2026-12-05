@@ -396,6 +396,13 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"upsertOpenThread",
 		"deleteOpenThread",
 	],
+	personas: [
+		"listPersonas",
+		"getPersona",
+		"createPersona",
+		"updatePersona",
+		"deletePersona",
+	],
 };
 
 export function attachStoryStoreDelegates<

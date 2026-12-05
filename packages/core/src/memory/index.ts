@@ -17,6 +17,7 @@ export * from "./summarize.js";
 export * from "./summary.js";
 export * from "./view.js";
 export * from "./situation.js";
+export * from "./stage-panel.js";
 export * from "./notebook.js";
 export * from "./quote.js";
 export * from "./rolling-archive.js";

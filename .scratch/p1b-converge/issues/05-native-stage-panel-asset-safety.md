@@ -20,13 +20,13 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `declarative.ts` / `domain/declarative-plugins.ts` 支持 `stage-panel` 与 5 种内置安全组件（`stat_bars`、`kv_grid`、`entity_cards`、`inventory_list`、`relation_list`），零 JS/零 iframe 只读渲染
-- [ ] Persona 人设库落地（`personas` 迁移、`@dramaticer/protocol`、`/api/personas*`），`NewStoryDialog.tsx` 的 `card`/`blank`/`canon`（及 `chat`）全部支持选取/创建 Persona
-- [ ] SQLite 在线轻备份（仅 DB）与完整备份/恢复（DB + `data/media/`，WAL 静默 + 停后台 + 递增 revision + 清缓存 + 校验不可变 Trigger）贯通前后端
-- [ ] `.dramaticer.zip` 原生无损故事包导出/回导上线（复用 `fflate` + `yaml`，`package.json` 零新增依赖 I3），往返导入导出无损测试通过
-- [ ] `scripts/check-invariants.mjs` 落地 **`G9`** 静态 DTO 扫描门禁并锁定基线，`pnpm check` 与相关单测全绿
+- [x] `declarative.ts` / `domain/declarative-plugins.ts` 支持 `stage-panel` 与 5 种内置安全组件（`stat_bars`、`kv_grid`、`entity_cards`、`inventory_list`、`relation_list`），零 JS/零 iframe 只读渲染
+- [x] Persona 人设库落地（`personas` 迁移、`@dramaticer/protocol`、`/api/personas*`），`NewStoryDialog.tsx` 的 `card`/`blank`/`canon`（及 `chat`）全部支持选取/创建 Persona
+- [x] SQLite 在线轻备份（仅 DB）与完整备份/恢复（DB + `data/media/`，WAL 静默 + 停后台 + 递增 revision + 清缓存 + 校验不可变 Trigger）贯通前后端
+- [x] `.dramaticer.zip` 原生无损故事包导出/回导上线（复用 `fflate` + `yaml`，`package.json` 零新增依赖 I3），往返导入导出无损测试通过
+- [x] `scripts/check-invariants.mjs` 落地 **`G9`** 静态 DTO 扫描门禁并锁定基线，`pnpm check` 与相关单测全绿
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -36,3 +36,4 @@
 规格：`.scratch/p1b-converge/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §1.3、§2.6、§3(G9)、§4(`P1-b` `05`)
 
 ## Comments
+完成：2026-12-05 交付原生声明式状态面板 `native.stage-panel`（5 种零 JS/零 iframe 只读组件：`stat_bars`、`kv_grid`、`entity_cards`、`inventory_list`、`relation_list`）、`v94` `personas` 统一模板库（覆盖 `card`/`blank`/`canon`/`chat` 开局与 `/api/personas*`）、SQLite 在线轻/全量备份与原子恢复（停后台队列、校验归档与不可变 Trigger、递增 revision 并清缓存）、基于现有 `fflate`+`yaml` 零新增 npm 依赖（I3）的开放可读 `.dramaticer.zip` 无损故事包，以及 `scripts/check-invariants.mjs` + `gate-baseline.json` 的 `G9` 静态 DTO 扫描棘轮；Iteration 3 验收全过：`pnpm check`（340/340 文件、2831/2831 用例，含 `G9`）、`budget.mjs`（144.1/18.2 KB）、8 项 Playwright E2E（42/42）、6 套件（55/55）与 15 楼双往返实证探针（PASS）及法证审计（CLEAN）。

@@ -69,6 +69,57 @@ export class HttpTransport {
 						body: JSON.stringify(body),
 					}),
 		};
+		return this.dispatch(path, init);
+	}
+
+	async sendBinary(
+		method: string,
+		path: string,
+		bytes: Uint8Array,
+		contentType = "application/octet-stream",
+		signal?: AbortSignal,
+	): Promise<Response> {
+		const init: RequestInit = {
+			method,
+			credentials: "include",
+			...(signal === undefined ? {} : { signal }),
+			headers: { "Content-Type": contentType },
+			body: new Uint8Array(bytes),
+		};
+		return this.dispatch(path, init);
+	}
+
+	async binaryJson<T>(
+		method: string,
+		path: string,
+		bytes: Uint8Array,
+		contentType = "application/octet-stream",
+		signal?: AbortSignal,
+	): Promise<T> {
+		const response = await this.sendBinary(
+			method,
+			path,
+			bytes,
+			contentType,
+			signal,
+		);
+		return (await response.json()) as T;
+	}
+
+	async downloadBinary(
+		path: string,
+		signal?: AbortSignal,
+	): Promise<{ readonly bytes: Uint8Array; readonly filename: string | null }> {
+		const response = await this.send("GET", path, undefined, signal);
+		const buffer = await response.arrayBuffer();
+		const disposition = response.headers.get("content-disposition");
+		return {
+			bytes: new Uint8Array(buffer),
+			filename: parseContentDispositionFilename(disposition),
+		};
+	}
+
+	private async dispatch(path: string, init: RequestInit): Promise<Response> {
 		let response: Response;
 		try {
 			response = await this.fetchImpl(`${this.baseUrl}${path}`, init);
@@ -156,4 +207,18 @@ function isApiErrorResponse(value: unknown): value is ApiErrorResponse {
 		typeof error.code === "string" &&
 		(API_ERROR_CODES as readonly string[]).includes(error.code)
 	);
+}
+
+function parseContentDispositionFilename(header: string | null): string | null {
+	if (!header) return null;
+	const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(header);
+	if (utf8Match?.[1]) {
+		try {
+			return decodeURIComponent(utf8Match[1].trim().replace(/^"|"$/g, ""));
+		} catch {
+			return utf8Match[1].trim().replace(/^"|"$/g, "");
+		}
+	}
+	const basicMatch = /filename="?([^";]+)"?/i.exec(header);
+	return basicMatch?.[1] ? basicMatch[1].trim() : null;
 }

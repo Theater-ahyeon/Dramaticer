@@ -6,9 +6,10 @@ import type {
 import { type DragEvent, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { PersonaPicker, type PersonaSelection } from "./PersonaPicker";
 import { Seg, errorText } from "./ui";
 
-type Mode = "card" | "blank" | "canon" | "chat";
+export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
 type Identity = "canon" | "custom";
 
 type CardFile = ImportStoryRequest["card"];
@@ -56,13 +57,26 @@ function timeline(events: readonly CanonEventRecord[]): CanonEventRecord[] {
 		});
 }
 
-/** 新建故事：导入角色卡、空白开局，或从一本已汇编的原著开局。 */
-export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
+/** 新建故事：导入角色卡、空白开局、原著开局、聊天记录或开放故事包。 */
+export function NewStoryDialog({
+	onClose,
+	initialMode = "card",
+}: {
+	readonly onClose: () => void;
+	readonly initialMode?: NewStoryMode;
+}) {
 	const navigate = useNavigate();
-	const [mode, setMode] = useState<Mode>("card");
+	const [mode, setMode] = useState<NewStoryMode>(initialMode);
 	const [title, setTitle] = useState("");
 	const [card, setCard] = useState<File | null>(null);
 	const [worlds, setWorlds] = useState<readonly File[]>([]);
+	const [persona, setPersona] = useState<PersonaSelection>({
+		personaId: null,
+		personaText: "",
+	});
+	const [packFile, setPackFile] = useState<File | null>(null);
+	const [packDragging, setPackDragging] = useState(false);
+	const packInput = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [dragging, setDragging] = useState(false);
@@ -207,6 +221,25 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 		if (first !== undefined) setChatFile(first);
 	};
 
+	const onPackDrop = (event: DragEvent<HTMLButtonElement>) => {
+		event.preventDefault();
+		setPackDragging(false);
+		const files = [...event.dataTransfer.files];
+		const first = files.find((file) => /\.zip$/i.test(file.name));
+		if (first !== undefined) setPackFile(first);
+	};
+
+	const personaFields = (): {
+		readonly personaId?: string;
+		readonly persona?: string;
+	} => {
+		if (persona.personaId !== null) {
+			return { personaId: persona.personaId };
+		}
+		const trimmed = persona.personaText.trim();
+		return trimmed.length > 0 ? { persona: trimmed } : {};
+	};
+
 	const submitCanon = async () => {
 		if (canonBookId === "") {
 			setError("先选一本已汇编的原著");
@@ -233,8 +266,12 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 				startEventId: canonEventId,
 				identityKind: identity,
 				playerName: identity === "canon" ? characterName : customName.trim(),
-				...(identity === "custom" && customPersona.trim().length > 0
-					? { persona: customPersona }
+				...(identity === "custom"
+					? persona.personaId !== null
+						? { personaId: persona.personaId }
+						: customPersona.trim().length > 0
+							? { persona: customPersona }
+							: {}
 					: {}),
 				...(canonCard === null ? {} : { card: await readCard(canonCard) }),
 			});
@@ -262,9 +299,24 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 			setError("先选一份聊天记录");
 			return;
 		}
+		if (mode === "pack" && packFile === null) {
+			setError("先选一个故事包文件（.dramaticer.zip）");
+			return;
+		}
 		setBusy(true);
 		try {
 			const name = title.trim();
+			const extraPersona = personaFields();
+			if (mode === "pack" && packFile !== null) {
+				const bytes = new Uint8Array(await packFile.arrayBuffer());
+				const result = await api.importStoryPack(
+					bytes,
+					name.length > 0 ? name : undefined,
+				);
+				onClose();
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
+				return;
+			}
 			if (mode === "chat" && chatFile !== null) {
 				const content = await chatFile.text();
 				const parsedCard =
@@ -273,6 +325,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 					...(name.length > 0 ? { title: name } : {}),
 					content,
 					...(parsedCard === undefined ? {} : { card: parsedCard }),
+					...extraPersona,
 				});
 				onClose();
 				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
@@ -290,6 +343,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 					...(name.length > 0 ? { title: name } : {}),
 					card: parsedCard,
 					...(parsedWorlds === undefined ? {} : { worlds: parsedWorlds }),
+					...extraPersona,
 				});
 				onClose();
 				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
@@ -299,6 +353,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 			}
 			const story = await api.createStory({
 				title: name.length > 0 ? name : "空白故事",
+				...extraPersona,
 			});
 			onClose();
 			navigate(`/stories/${encodeURIComponent(story.id)}/play`, {
@@ -349,7 +404,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							✕
 						</button>
 					</header>
-					<Seg<Mode>
+					<Seg<NewStoryMode>
 						label="开局方式"
 						value={mode}
 						options={[
@@ -357,6 +412,7 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							{ v: "blank", label: "空白开局" },
 							{ v: "canon", label: "从原著开局" },
 							{ v: "chat", label: "导入聊天记录" },
+							{ v: "pack", label: "导入故事包" },
 						]}
 						onChange={setMode}
 					/>
@@ -536,18 +592,27 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 													disabled={busy}
 												/>
 											</label>
-											<label className="field">
-												<span>人设（可选）</span>
-												<textarea
-													value={customPersona}
-													placeholder="身份与来历"
-													rows={3}
-													onChange={(event) =>
-														setCustomPersona(event.target.value)
-													}
-													disabled={busy}
-												/>
-											</label>
+											<PersonaPicker
+												value={persona}
+												allowInline={false}
+												label="套用人设库（可选）"
+												onChange={(next) => setPersona(next)}
+												disabled={busy}
+											/>
+											{persona.personaId === null ? (
+												<label className="field">
+													<span>人设（可选）</span>
+													<textarea
+														value={customPersona}
+														placeholder="身份与来历"
+														rows={3}
+														onChange={(event) =>
+															setCustomPersona(event.target.value)
+														}
+														disabled={busy}
+													/>
+												</label>
+											) : null}
 										</>
 									)}
 									<button
@@ -670,6 +735,54 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 							</div>
 						</>
 					) : null}
+					{mode === "pack" ? (
+						<>
+							<button
+								type="button"
+								className="dropzone"
+								data-dragging={packDragging ? "" : undefined}
+								onClick={() => packInput.current?.click()}
+								onDragOver={(event) => {
+									event.preventDefault();
+									setPackDragging(true);
+								}}
+								onDragLeave={() => setPackDragging(false)}
+								onDrop={onPackDrop}
+								disabled={busy}
+							>
+								{packFile === null ? (
+									<>
+										<b>选择开放故事包</b>
+										<span>.dramaticer.zip，也可拖到这里</span>
+									</>
+								) : (
+									<>
+										<b>{packFile.name}</b>
+										<span>点击更换</span>
+									</>
+								)}
+							</button>
+							<input
+								ref={packInput}
+								type="file"
+								accept=".zip,application/zip"
+								hidden
+								aria-label="故事包文件"
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file !== undefined) setPackFile(file);
+								}}
+							/>
+						</>
+					) : null}
+					{mode === "card" || mode === "blank" || mode === "chat" ? (
+						<PersonaPicker
+							value={persona}
+							onChange={setPersona}
+							disabled={busy}
+						/>
+					) : null}
 					<label className="field">
 						<span>标题</span>
 						<input
@@ -679,11 +792,13 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 									? "留空则用卡的名字"
 									: mode === "chat"
 										? "留空则用记录里的角色名"
-										: mode === "canon"
-											? book === null
-												? "留空则用书名"
-												: `留空则用《${book.title}》`
-											: "空白故事"
+										: mode === "pack"
+											? "留空则用故事包内标题"
+											: mode === "canon"
+												? book === null
+													? "留空则用书名"
+													: `留空则用《${book.title}》`
+												: "空白故事"
 							}
 							onChange={(event) => setTitle(event.target.value)}
 							disabled={busy}
@@ -706,7 +821,8 @@ export function NewStoryDialog({ onClose }: { readonly onClose: () => void }) {
 								busy ||
 								(mode === "canon" && canonBooks === null) ||
 								(mode === "card" && card === null) ||
-								(mode === "chat" && chatFile === null)
+								(mode === "chat" && chatFile === null) ||
+								(mode === "pack" && packFile === null)
 							}
 						>
 							{busy ? "正在创建…" : "开始"}

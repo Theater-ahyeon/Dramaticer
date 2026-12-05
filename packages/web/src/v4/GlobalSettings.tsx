@@ -1,6 +1,7 @@
 import type { ChannelsView } from "@dramaticer/protocol";
 import { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "../api";
+import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
@@ -109,6 +110,8 @@ export function GlobalSettings() {
 					</button>
 				)}
 			</div>
+
+			<BackupSection />
 
 			<div className="card-block">
 				<h2>外观</h2>

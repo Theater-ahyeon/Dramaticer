@@ -290,6 +290,7 @@ export interface StartCanonStoryRequest {
 	readonly startEventId?: number;
 	readonly identityKind: CanonIdentityKind;
 	readonly playerName: string;
+	readonly personaId?: string;
 	/** 自创人物的人设；扮演原著人物时忽略。 */
 	readonly persona?: string;
 	readonly card?: ImportStoryRequest["card"];

@@ -19,6 +19,12 @@ import {
 	scanSandboxDomains,
 	storyCardVersion,
 } from "@dramaticer/core";
+import type {
+	ImportWritingPresetResult,
+	StoryCardDiffResult,
+	StoryCardView,
+	StoryFeatureStatsView,
+} from "@dramaticer/protocol";
 import { sendJson } from "./http.js";
 import {
 	fieldError,
@@ -173,11 +179,12 @@ export async function handleCardRoute(
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
 		const card = readStoryCardSnapshot(store, storyId);
-		sendJson(res, 200, {
+		const view: StoryCardView = {
 			storyId,
 			card,
 			recommendedMode: card?.recommendedMode ?? null,
-		});
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 
@@ -279,7 +286,14 @@ export async function handleCardRoute(
 			}
 			afterCardImport(store, storyId, card, data, cardCodec);
 		}
-		sendJson(res, 200, { storyId, same, added, changed, removed });
+		const view: StoryCardDiffResult = {
+			storyId,
+			same,
+			added,
+			changed,
+			removed,
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 
@@ -298,7 +312,11 @@ export async function handleCardRoute(
 				preset: body.preset,
 				...(typeof body.name === "string" ? { name: body.name } : {}),
 			});
-			sendJson(res, 200, { ...imported.view, report: imported.report });
+			const view: ImportWritingPresetResult = {
+				...imported.view,
+				report: imported.report,
+			};
+			sendJson(res, 200, view);
 		} catch (error) {
 			throw fieldError(
 				"preset",
@@ -311,11 +329,12 @@ export async function handleCardRoute(
 	if (third === "features" && fourth === "stats" && parts.length === 4) {
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
-		sendJson(res, 200, {
+		const view: StoryFeatureStatsView = {
 			storyId,
 			costs: FEATURE_COSTS,
 			uses: featureUses(store, storyId),
-		});
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 

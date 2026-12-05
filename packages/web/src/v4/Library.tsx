@@ -2,7 +2,7 @@ import type { StoryView } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { NewStoryDialog } from "./NewStoryDialog";
+import { NewStoryDialog, type NewStoryMode } from "./NewStoryDialog";
 import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
 
 interface Overview {
@@ -29,7 +29,7 @@ export function Library() {
 	const toast = useToast();
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
-	const [creating, setCreating] = useState(false);
+	const [createMode, setCreateMode] = useState<NewStoryMode | null>(null);
 	const [showArchived, setShowArchived] = useState(false);
 	const [archivedStories, setArchivedStories] = useState<
 		readonly StoryView[] | null
@@ -133,13 +133,25 @@ export function Library() {
 				</button>
 				<button
 					type="button"
+					className="btn ghost"
+					onClick={() => setCreateMode("pack")}
+				>
+					导入故事包
+				</button>
+				<button
+					type="button"
 					className="btn gold"
-					onClick={() => setCreating(true)}
+					onClick={() => setCreateMode("card")}
 				>
 					＋ 新建故事
 				</button>
 			</div>
-			{creating ? <NewStoryDialog onClose={() => setCreating(false)} /> : null}
+			{createMode !== null ? (
+				<NewStoryDialog
+					initialMode={createMode}
+					onClose={() => setCreateMode(null)}
+				/>
+			) : null}
 			{showArchived ? (
 				<section className="archived-shelf" aria-label="已移出书架">
 					<div className="archived-head">
@@ -266,7 +278,7 @@ export function Library() {
 						</TLink>
 					);
 				})}
-				<NewStoryCard onOpen={() => setCreating(true)} />
+				<NewStoryCard onOpen={() => setCreateMode("card")} />
 			</div>
 		</section>
 	);

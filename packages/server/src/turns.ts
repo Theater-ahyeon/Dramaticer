@@ -48,6 +48,14 @@ export class TurnCoordinator {
 		return this.#active.has(storyId);
 	}
 
+	hasAnyActive(): boolean {
+		return this.#active.size > 0;
+	}
+
+	activeCount(): number {
+		return this.#active.size;
+	}
+
 	begin(storyId: string): TurnTicket | null {
 		if (this.#active.has(storyId)) return null;
 		const controller = new AbortController();

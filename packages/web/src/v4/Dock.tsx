@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { DirectionPanel } from "./Direction";
 import { DockHealthBar } from "./DockHealthBar";
+import { StagePanelView } from "./StagePanelView";
 import {
 	Editable,
 	Seg,
@@ -19,7 +20,7 @@ import {
 	useLoad,
 } from "./ui";
 
-export type DockTab = "dir" | "mem" | "ctx";
+export type DockTab = "stage" | "dir" | "mem" | "ctx";
 
 interface DockView {
 	readonly present: readonly {
@@ -210,6 +211,7 @@ export function Dock({
 			<div className="tabs" role="tablist">
 				{(
 					[
+						["stage", "舞台"],
 						["dir", "导演"],
 						["mem", "记忆"],
 						["ctx", "上下文"],
@@ -226,6 +228,12 @@ export function Dock({
 					</button>
 				))}
 			</div>
+
+			{tab === "stage" ? (
+				<div className="sec">
+					<StagePanelView storyId={storyId} tick={tick} />
+				</div>
+			) : null}
 
 			{tab === "dir" ? (
 				<div className="sec">

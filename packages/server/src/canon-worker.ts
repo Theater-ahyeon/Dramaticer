@@ -41,9 +41,11 @@ export class CanonExtractionWorker {
 	readonly #log: (line: string) => void;
 	readonly #queue: CanonWorkerTask[] = [];
 	readonly #controller = new AbortController();
+	#runController = new AbortController();
 	#pump: Promise<void> | null = null;
 	#activeBookId: string | null = null;
 	#activeKind: CanonWorkerTask["kind"] | null = null;
+	#paused = false;
 	#closed = false;
 
 	constructor(options: CanonExtractionWorkerOptions) {
@@ -81,12 +83,37 @@ export class CanonExtractionWorker {
 		while (this.#pump !== null) await this.#pump;
 	}
 
+	async pause(
+		options: { readonly abortInFlight?: boolean } = {},
+	): Promise<void> {
+		this.#paused = true;
+		if (options.abortInFlight === true && !this.#runController.signal.aborted) {
+			this.#runController.abort(new Error("原著后台调度暂停"));
+		}
+		await this.waitForIdle();
+	}
+
+	resume(): void {
+		if (this.#closed) return;
+		this.#paused = false;
+		if (this.#runController.signal.aborted) {
+			this.#runController = new AbortController();
+		}
+		if (this.#queue.length > 0 && this.#pump === null) {
+			this.#pump = this.#runQueue();
+		}
+	}
+
 	async close(): Promise<void> {
 		if (this.#closed) return;
 		this.#closed = true;
+		this.#paused = true;
 		this.#queue.length = 0;
 		if (!this.#controller.signal.aborted) {
 			this.#controller.abort(new Error("服务端关闭"));
+		}
+		if (!this.#runController.signal.aborted) {
+			this.#runController.abort(new Error("服务端关闭"));
 		}
 		await this.waitForIdle();
 	}
@@ -108,12 +135,12 @@ export class CanonExtractionWorker {
 				item.kind === task.kind,
 		);
 		if (!duplicate) this.#queue.unshift(task);
-		if (this.#pump === null) this.#pump = this.#runQueue();
+		if (!this.#paused && this.#pump === null) this.#pump = this.#runQueue();
 	}
 
 	async #runQueue(): Promise<void> {
 		try {
-			while (!this.#closed) {
+			while (!this.#closed && !this.#paused) {
 				const task = this.#queue.shift();
 				if (task === undefined) break;
 				this.#activeBookId = task.bookId;
@@ -175,13 +202,17 @@ export class CanonExtractionWorker {
 			}
 			return;
 		}
+		const signal = AbortSignal.any([
+			this.#controller.signal,
+			this.#runController.signal,
+		]);
 		if (task.kind === "compile") {
 			await runCanonCompilation({
 				store: this.#store,
 				client: runtime.client,
 				model: runtime.model,
 				bookId: task.bookId,
-				signal: this.#controller.signal,
+				signal,
 			});
 			return;
 		}
@@ -191,7 +222,7 @@ export class CanonExtractionWorker {
 				client: runtime.client,
 				model: runtime.model,
 				bookId: task.bookId,
-				signal: this.#controller.signal,
+				signal,
 			});
 			return;
 		}
@@ -202,7 +233,7 @@ export class CanonExtractionWorker {
 			bookId: task.bookId,
 			chapterId: task.chapterId,
 			mode: task.mode,
-			signal: this.#controller.signal,
+			signal,
 		});
 		if (this.#store.getCanonExtraction(task.bookId)?.status === "running") {
 			finalizeCanonExtraction(this.#store, task.bookId);

@@ -17,6 +17,7 @@ import {
 	requireStory,
 	toBadRequest,
 } from "./routes-common.js";
+import { resolveRequestedPersona } from "./routes-personas.js";
 import {
 	CARD_IMPORT_MAX_BODY_BYTES,
 	applyImportInTransaction,
@@ -53,7 +54,15 @@ export async function handleCreateFromChat(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
 	);
-	assertKnownKeys(body, ["title", "content", "card", "worlds"]);
+	assertKnownKeys(body, [
+		"title",
+		"content",
+		"card",
+		"worlds",
+		"personaId",
+		"persona",
+	]);
+	const { personaText } = resolveRequestedPersona(options.store, body);
 	if (body.title !== undefined && typeof body.title !== "string") {
 		throw fieldError("title", "title 必须是字符串");
 	}
@@ -123,6 +132,9 @@ export async function handleCreateFromChat(
 			cardCodec,
 		);
 		importedCardCounts = toImportedCounts(importedCard);
+	}
+	if (personaText !== null) {
+		options.store.updateStorySettings(storyId, { persona: personaText });
 	}
 
 	const result: ImportChatResult = {

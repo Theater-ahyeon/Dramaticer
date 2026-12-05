@@ -551,3 +551,82 @@ describe("I18 allow-same-origin & I15 server st-compat boundary", () => {
 		expect(r.out).toContain("packages/server/src/routes-leak.ts");
 	});
 });
+
+describe("G9: protocol SSOT and static DTO ratchets", () => {
+	it("passes when server, protocol, and web use @dramaticer/protocol types", () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(
+			dir,
+			"packages/protocol/src/demo.ts",
+			'import type { Entity } from "@dramaticer/core";\nexport interface DemoView { readonly entity?: Entity; readonly ok: boolean }\n',
+		);
+		putPkg(
+			dir,
+			"packages/server/src/routes-demo.ts",
+			'import type { DemoView } from "@dramaticer/protocol";\nfunction sendJson(_res: unknown, _code: number, _body: unknown) {}\nexport function handle(res: unknown) { const body: DemoView = { ok: true }; sendJson(res, 200, body); }\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/api/demo.ts",
+			'import type { DemoView } from "@dramaticer/protocol";\nexport type DemoApi = { load(): Promise<DemoView> };\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/Demo.tsx",
+			'import type { DemoView } from "@dramaticer/protocol";\nexport function load(api: { get<T>(u: string): Promise<T> }) { return api.get<DemoView>("/api/demo"); }\n',
+		);
+		lockBaseline(dir);
+		expect(gated(dir).status).toBe(0);
+	});
+
+	it("rejects @dramaticer/core value import in protocol src and runtime import in protocol dist", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		putPkg(
+			dir,
+			"packages/protocol/src/bad.ts",
+			'import { createStory } from "@dramaticer/core";\nexport const fn = createStory;\n',
+		);
+		const r1 = gated(dir);
+		expect(r1.status).toBe(1);
+		expect(r1.out).toContain("[G9]");
+		expect(r1.out).toContain("non-type import");
+
+		putPkg(dir, "packages/protocol/src/bad.ts", "export const ok = true;\n");
+		putPkg(
+			dir,
+			"packages/protocol/dist/bad.js",
+			'import { createStory } from "@dramaticer/core";\nexport const fn = createStory;\n',
+		);
+		const r2 = gated(dir);
+		expect(r2.status).toBe(1);
+		expect(r2.out).toContain("[G9]");
+		expect(r2.out).toContain("runtime");
+	});
+
+	it("rejects untyped sendJson in server, inline DTO / core import in web/api, and inline API generic in web/v4", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		putPkg(
+			dir,
+			"packages/server/src/routes-untyped.ts",
+			'function sendJson(_res: unknown, _code: number, _body: unknown) {}\nexport function bad(res: unknown) { sendJson(res, 200, { ok: true }); }\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/api/bad.ts",
+			'import type { Entity } from "@dramaticer/core";\nexport interface InlineDto { readonly e: Entity }\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/BadView.tsx",
+			'interface LocalShape { readonly ok: boolean }\nexport function load(api: { get<T>(u: string): Promise<T>; post<T>(u: string, b: unknown): Promise<T> }) { return [api.get<{ x: string }>("/x"), api.post<LocalShape>("/y", {})]; }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("untyped sendJson body in server: packages/server/src/routes-untyped.ts");
+		expect(r.out).toContain("@dramaticer/core import in web/api: packages/web/src/api/bad.ts");
+		expect(r.out).toContain("inline DTO in web/api: packages/web/src/api/bad.ts");
+		expect(r.out).toContain("inline API generic in web/v4: packages/web/src/v4/BadView.tsx");
+	});
+});

@@ -15,6 +15,12 @@ import {
 	resolveCodexEntities,
 } from "@dramaticer/core";
 import type {
+	CodexAxiomResult,
+	CodexDeleteResult,
+	CodexMigrateLoreResult,
+	CodexProfileResult,
+	CodexRelationResult,
+	CodexThreadResult,
 	EntityProfileView,
 	EntityRelationView,
 	MigrateLoreResult,
@@ -240,10 +246,11 @@ export async function handleCodexRoute(
 		);
 		await options.scopeManager?.disposeStory(storyId);
 		await options.runtime?.disposeStory(storyId);
-		sendJson(res, 200, {
+		const response: CodexMigrateLoreResult = {
 			...result,
 			codexRevision: readCodexRevision(store, storyId),
-		});
+		};
+		sendJson(res, 200, response);
 		return true;
 	}
 
@@ -263,10 +270,11 @@ export async function handleCodexRoute(
 				...(sortOrder === undefined ? {} : { sortOrder }),
 				...(enabled === undefined ? {} : { enabled }),
 			});
-			sendJson(res, 201, {
+			const response: CodexAxiomResult = {
 				axiom,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 201, response);
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
@@ -280,10 +288,11 @@ export async function handleCodexRoute(
 			if (!store.deleteWorldAxiom(storyId, axiomId)) {
 				throw new HttpError(404, "not_found", `世界法则不存在：${axiomId}`);
 			}
-			sendJson(res, 200, {
+			const response: CodexDeleteResult = {
 				ok: true,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 200, response);
 			return true;
 		}
 		const existing = store
@@ -307,10 +316,11 @@ export async function handleCodexRoute(
 				sortOrder: sortOrder ?? existing.sortOrder,
 				enabled: enabled ?? existing.enabled,
 			});
-			sendJson(res, 200, {
+			const response: CodexAxiomResult = {
 				axiom,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 200, response);
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
@@ -379,10 +389,11 @@ export async function handleCodexRoute(
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
-		sendJson(res, 201, {
+		const response: CodexProfileResult = {
 			profile: buildEntityProfileView(store, storyId, entityId),
 			codexRevision: readCodexRevision(store, storyId),
-		});
+		};
+		sendJson(res, 201, response);
 		return true;
 	}
 
@@ -431,10 +442,11 @@ export async function handleCodexRoute(
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
-		sendJson(res, 200, {
+		const response: CodexProfileResult = {
 			profile: buildEntityProfileView(store, storyId, entityId),
 			codexRevision: readCodexRevision(store, storyId),
-		});
+		};
+		sendJson(res, 200, response);
 		return true;
 	}
 
@@ -475,10 +487,11 @@ export async function handleCodexRoute(
 				sourceName: entityNameById.get(sourceEntityId) ?? sourceEntityId,
 				targetName: entityNameById.get(targetEntityId) ?? targetEntityId,
 			};
-			sendJson(res, 201, {
+			const response: CodexRelationResult = {
 				relation: relationView,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 201, response);
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
@@ -491,10 +504,11 @@ export async function handleCodexRoute(
 		if (!store.deleteEntityRelation(storyId, relationId)) {
 			throw new HttpError(404, "not_found", `实体关系不存在：${relationId}`);
 		}
-		sendJson(res, 200, {
+		const response: CodexDeleteResult = {
 			ok: true,
 			codexRevision: readCodexRevision(store, storyId),
-		});
+		};
+		sendJson(res, 200, response);
 		return true;
 	}
 
@@ -557,10 +571,11 @@ export async function handleCodexRoute(
 						: (entityNameById.get(thread.locationEntityId) ??
 							thread.locationEntityId),
 			};
-			sendJson(res, 201, {
+			const response: CodexThreadResult = {
 				thread: threadView,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 201, response);
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}
@@ -574,10 +589,11 @@ export async function handleCodexRoute(
 			if (!store.deleteOpenThread(storyId, threadId)) {
 				throw new HttpError(404, "not_found", `开放伏笔不存在：${threadId}`);
 			}
-			sendJson(res, 200, {
+			const response: CodexDeleteResult = {
 				ok: true,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 200, response);
 			return true;
 		}
 		const existing = store
@@ -651,10 +667,11 @@ export async function handleCodexRoute(
 						: (entityNameById.get(thread.locationEntityId) ??
 							thread.locationEntityId),
 			};
-			sendJson(res, 200, {
+			const response: CodexThreadResult = {
 				thread: threadView,
 				codexRevision: readCodexRevision(store, storyId),
-			});
+			};
+			sendJson(res, 200, response);
 		} catch (error) {
 			throw toBadRequest(error, "body");
 		}

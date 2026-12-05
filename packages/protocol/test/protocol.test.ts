@@ -4,7 +4,12 @@ import { parseBlocks } from "@dramaticer/core/blocks";
 import { describe, expect, it } from "vitest";
 import {
 	API_ERROR_CODES,
+	type BackupStatusView,
+	type HealthView,
+	type ImportStoryPackResult,
+	type PersonaDto,
 	SSE_EVENT_NAMES,
+	type StoryStagePanelsResponse,
 	toDisplayedBlocks,
 } from "../src/index.js";
 
@@ -67,4 +72,63 @@ describe("编译产物", () => {
 			}
 		},
 	);
+
+	it("Ticket 05 新增协议类型（舞台面板、人设、备份、故事包、健康状态）可零运行时依赖构造", () => {
+		const health: HealthView = {
+			status: "ok",
+			version: { major: 0, minor: 1, patch: 0 },
+			schemaVersion: 94,
+		};
+		const stagePanel: StoryStagePanelsResponse = {
+			enabled: true,
+			nodeId: "n-1",
+			panels: [
+				{
+					panelId: "native.default",
+					title: "当前局面",
+					placement: "dock",
+					sections: [],
+				},
+			],
+		};
+		const persona: PersonaDto = {
+			id: "p-1",
+			name: "药师",
+			description: "随身携带药箱的旅人",
+			defaultRoleSlot: null,
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-01T00:00:00.000Z",
+		};
+		const backupStatus: BackupStatusView = {
+			fileBacked: true,
+			schemaVersion: 94,
+			dbSizeBytes: 4096,
+			mediaFileCount: 1,
+			mediaSizeBytes: 512,
+			activeTurnCount: 0,
+			activeAssistantCount: 0,
+			lastBackupAt: null,
+		};
+		const packResult: ImportStoryPackResult = {
+			story: {
+				id: "s-1",
+				title: "故事",
+				createdAt: "2026-01-01T00:00:00.000Z",
+				headNodeId: null,
+			},
+			counts: {
+				nodes: 1,
+				entities: 1,
+				axioms: 0,
+				rules: 0,
+				playerEdits: 0,
+				mediaFiles: 0,
+			},
+		};
+		expect(health.schemaVersion).toBe(94);
+		expect(stagePanel.panels[0]?.panelId).toBe("native.default");
+		expect(persona.name).toBe("药师");
+		expect(backupStatus.fileBacked).toBe(true);
+		expect(packResult.counts.nodes).toBe(1);
+	});
 });

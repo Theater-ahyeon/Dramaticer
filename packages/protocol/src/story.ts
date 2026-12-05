@@ -10,6 +10,17 @@ import type {
 	TimelineRole,
 } from "@dramaticer/core";
 import type { NodeImage } from "./images.js";
+import type { WritingView } from "./settings.js";
+
+export interface HealthView {
+	readonly status: string;
+	readonly version: {
+		readonly major: number;
+		readonly minor: number;
+		readonly patch: number;
+	};
+	readonly schemaVersion: number;
+}
 
 /** 故事列表与详情共用的视图；head 为空表示还没有楼层。 */
 export interface StoryView {
@@ -67,6 +78,8 @@ export interface CreateStoryRequest {
 	/** 不提供时由服务端生成。 */
 	readonly id?: string;
 	readonly title: string;
+	readonly personaId?: string;
+	readonly persona?: string;
 }
 
 export interface UpdateStoryRequest {
@@ -96,6 +109,8 @@ export interface ImportStoryRequest {
 export interface CreateStoryFromCardRequest extends ImportStoryRequest {
 	/** 不填或为空时取卡片名称。 */
 	readonly title?: string;
+	readonly personaId?: string;
+	readonly persona?: string;
 }
 
 export interface ImportStoryCounts {
@@ -136,6 +151,53 @@ export interface ImportChatRequest {
 	readonly card?: ImportCharacterCard;
 	/** 外部世界书 JSON 文本，按数组顺序导入。 */
 	readonly worlds?: readonly string[];
+	readonly personaId?: string;
+	readonly persona?: string;
+}
+
+export interface ImportStoryPackResult {
+	readonly story: StoryView;
+	readonly counts: {
+		readonly nodes: number;
+		readonly entities: number;
+		readonly axioms: number;
+		readonly rules: number;
+		readonly playerEdits: number;
+		readonly mediaFiles: number;
+	};
+}
+
+export interface StoryCardView {
+	readonly storyId: string;
+	readonly card: {
+		readonly name: string;
+		readonly version: string;
+		readonly importedAt: string;
+		readonly recommendedMode?: string | null;
+	} | null;
+	readonly recommendedMode: string | null;
+}
+
+export interface StoryCardDiffResult {
+	readonly storyId: string;
+	readonly same: boolean;
+	readonly added: readonly string[];
+	readonly changed: readonly string[];
+	readonly removed: readonly string[];
+}
+
+export interface StoryFeatureStatsView {
+	readonly storyId: string;
+	readonly costs: Readonly<Record<string, number>>;
+	readonly uses: Readonly<Record<string, string>>;
+}
+
+export interface ImportWritingPresetResult extends WritingView {
+	readonly report: {
+		readonly inHistory: number;
+		readonly unresolvedMacros: number;
+		readonly dropped: number;
+	};
 }
 
 export interface ImportChatResult {

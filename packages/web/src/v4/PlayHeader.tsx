@@ -3,7 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import type { BranchOption } from "./branch-tree";
 import { useShellActions } from "./shell-actions";
-import { exportStoryBookFile, exportStoryChatFile } from "./story-export";
+import {
+	exportStoryBookFile,
+	exportStoryChatFile,
+	exportStoryPackFile,
+} from "./story-export";
 import { Cover, TLink, errorText, useToast } from "./ui";
 
 export function PlayHeader({
@@ -74,12 +78,19 @@ export function PlayHeader({
 		};
 	}, [headMenu]);
 
-	const runExport = async (kind: "book" | "chat") => {
+	const runExport = async (kind: "book" | "chat" | "pack") => {
 		setHeadMenu(false);
 		try {
 			if (kind === "book") await exportStoryBookFile(storyId);
-			else await exportStoryChatFile(storyId);
-			toast(kind === "book" ? "已导出正文" : "已导出聊天记录");
+			else if (kind === "chat") await exportStoryChatFile(storyId);
+			else await exportStoryPackFile(storyId, title);
+			toast(
+				kind === "book"
+					? "已导出正文"
+					: kind === "chat"
+						? "已导出聊天记录"
+						: "已导出开放故事包",
+			);
 		} catch (error) {
 			toast(errorText(error));
 		}
@@ -197,6 +208,13 @@ export function PlayHeader({
 								>
 									导出聊天记录
 								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => void runExport("pack")}
+								>
+									导出故事包
+								</button>
 								<TLink
 									role="menuitem"
 									to={`/stories/${encodeURIComponent(storyId)}/prefs`}
@@ -255,7 +273,7 @@ export function PlayHeader({
 						aria-controls="dock"
 						onClick={onOpenDock}
 					>
-						导演 · 记忆 · 上下文
+						舞台 · 导演 · 记忆 · 上下文
 					</button>
 				</div>
 			</div>

@@ -109,6 +109,14 @@ interface ActiveAssistantRun {
 export class AssistantRunCoordinator {
 	readonly #active = new Map<string, ActiveAssistantRun>();
 
+	hasAnyActive(): boolean {
+		return this.#active.size > 0;
+	}
+
+	activeCount(): number {
+		return this.#active.size;
+	}
+
 	begin(conversationId: string): AssistantRunTicket | null {
 		if (this.#active.has(conversationId)) return null;
 		const controller = new AbortController();

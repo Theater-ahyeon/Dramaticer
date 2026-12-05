@@ -20,6 +20,7 @@ import {
 import type { BackgroundScheduler } from "./background.js";
 import type { CanonExtractionWorker } from "./canon-worker.js";
 import { HttpError, sendJson } from "./http.js";
+import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
 import { handleCanonRoute, handleStoryCanonRoute } from "./routes-canon.js";
 import {
 	applyChannelsActionPayload,
@@ -88,6 +89,7 @@ import {
 	handleStoryBlueprintEdit,
 	handleStoryBlueprintVersions,
 } from "./routes-outline.js";
+import { handlePersonasRoute } from "./routes-personas.js";
 import {
 	handleStoryRender,
 	handleStorySandboxRoute,
@@ -113,7 +115,9 @@ import {
 import {
 	handleClueFulfill,
 	handleCreateFromCard,
+	handleCreateFromPack,
 	handleEntities,
+	handleExportStoryPack,
 	handleHead,
 	handleImport,
 	handleJobs,
@@ -174,6 +178,10 @@ export interface ApiRouteOptions {
 	readonly imagesConfig: ImagesConfig;
 	/** 生成文件目录；媒体接口只在这里读取。 */
 	readonly imagesMediaDir: string;
+	/** 可选独立媒体目录（全量备份/恢复时一并纳入归档）。 */
+	readonly mediaDir?: string;
+	/** 在线备份与恢复维护态锁。 */
+	readonly maintenanceState?: MaintenanceState;
 	/** 渠道体检用；测试注入假通道。 */
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
 	/** 宿主注入的领域中性编解码与楼层渲染扩展（I15）。 */
@@ -190,6 +198,13 @@ export async function handleApiRequest(
 ): Promise<void> {
 	if (!url.pathname.startsWith("/api/")) {
 		throw new HttpError(404, "not_found", "没有这个接口");
+	}
+	if (
+		options.maintenanceState?.restoring === true &&
+		!url.pathname.startsWith("/api/backup") &&
+		url.pathname !== "/api/restore"
+	) {
+		throw new HttpError(503, "internal", "系统正在恢复数据，请稍后重试");
 	}
 	if (
 		url.pathname === "/api/assistant" ||
@@ -221,6 +236,13 @@ export async function handleApiRequest(
 	}
 	const parts = pathSegments(url.pathname);
 	const [first, second, third] = parts;
+	if (await handleBackupRoute(req, res, url, method, options, parts)) {
+		return;
+	}
+	if (first === "personas") {
+		await handlePersonasRoute(req, res, method, options, parts);
+		return;
+	}
 	if (first === "canon") {
 		await handleCanonRoute(req, res, url, method, options);
 		return;
@@ -236,6 +258,10 @@ export async function handleApiRequest(
 		}
 		if (second === "from-chat" && third === undefined) {
 			await handleCreateFromChat(req, res, method, options);
+			return;
+		}
+		if (second === "from-pack" && third === undefined) {
+			await handleCreateFromPack(req, res, method, options, url);
 			return;
 		}
 		const storyId = second;
@@ -286,6 +312,10 @@ export async function handleApiRequest(
 		}
 		if (parts.length === 3) {
 			switch (third) {
+				case "export-pack":
+					requireMethod(method, ["GET"]);
+					handleExportStoryPack(res, options, storyId);
+					return;
 				case "export-chat":
 					requireMethod(method, ["GET"]);
 					handleExportChat(res, options, storyId);

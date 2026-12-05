@@ -13,6 +13,7 @@ import {
 	type LedgerUowPort,
 	type MemoryEventsUowPort,
 	type NodesPort,
+	type PersonasUowPort,
 	type PlayerEditsPort,
 	type PreferencesUowPort,
 	type ScenesUowPort,
@@ -32,6 +33,7 @@ import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
+import type { PersonasRepo } from "./repos/personas.js";
 import type { ReplayRepo } from "./repos/replay.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
@@ -105,8 +107,7 @@ export function buildStoreRepoDeps(input: {
 	});
 }
 
-/** 构造发放给同步 UnitOfWork.run 的全领域窄端口集合（§1.2）。 */
-export function createUnitOfWorkPorts(input: {
+export interface UnitOfWorkPortsSource {
 	readonly nodes: NodesPort;
 	readonly ledgerDiffs: LedgerDiffsPort;
 	readonly playerEdits: PlayerEditsPort;
@@ -120,60 +121,141 @@ export function createUnitOfWorkPorts(input: {
 	readonly turns: TurnsRepo;
 	readonly images: ImagesRepo;
 	readonly preferences: NodesRepo;
+	readonly personas: PersonasRepo;
 	readonly replay: ReplayRepo;
 	readonly worldCodex: WorldCodexRepo;
-}): UnitOfWorkPorts {
+}
+
+/** 构造发放给同步 UnitOfWork.run 与 StoryStore.ports 的动态委托端口集合（§1.2）。 */
+export function createUnitOfWorkPorts(
+	inputOrGetter: UnitOfWorkPortsSource | (() => UnitOfWorkPortsSource),
+): UnitOfWorkPorts {
+	const getInput =
+		typeof inputOrGetter === "function" ? inputOrGetter : () => inputOrGetter;
+	const nodes: NodesPort = {
+		appendNode: (value) => getInput().nodes.appendNode(value),
+		getNode: (id) => getInput().nodes.getNode(id),
+		listStoryNodes: (storyId) => getInput().nodes.listStoryNodes(storyId),
+		listStoryNodeSummaries: (storyId) =>
+			getInput().nodes.listStoryNodeSummaries(storyId),
+		countSiblingsForNodes: (storyId, nodeIds) =>
+			getInput().nodes.countSiblingsForNodes(storyId, nodeIds),
+		listNodeCandidates: (nodeId, options) =>
+			getInput().nodes.listNodeCandidates(nodeId, options),
+		getPathToNode: (nodeId) => getInput().nodes.getPathToNode(nodeId),
+		getHead: (storyId) => getInput().nodes.getHead(storyId),
+		getHeadState: (storyId) => getInput().nodes.getHeadState(storyId),
+		setHead: (storyId, nodeId, cas) =>
+			getInput().nodes.setHead(storyId, nodeId, cas),
+		getPathToHead: (storyId) => getInput().nodes.getPathToHead(storyId),
+		swipeNode: (nodeId, raw, cas) =>
+			getInput().nodes.swipeNode(nodeId, raw, cas),
+		appendReplyVariant: (nodeId, raw) =>
+			getInput().nodes.appendReplyVariant(nodeId, raw),
+		editNode: (nodeId, raw, cas) => getInput().nodes.editNode(nodeId, raw, cas),
+		isNodeConfirmed: (nodeId) => getInput().nodes.isNodeConfirmed(nodeId),
+		countConfirmedAssistantNodesOnPath: (nodeId) =>
+			getInput().nodes.countConfirmedAssistantNodesOnPath(nodeId),
+		saveNodeMetadata: (value) => getInput().nodes.saveNodeMetadata(value),
+		getNodeMetadata: (nodeId) => getInput().nodes.getNodeMetadata(nodeId),
+		listNodeMetadataForNodes: (nodeIds) =>
+			getInput().nodes.listNodeMetadataForNodes(nodeIds),
+	};
+	const ledgerDiffs: LedgerDiffsPort = {
+		appendStateDiff: (value) => getInput().ledgerDiffs.appendStateDiff(value),
+		appendStateDiffs: (values) =>
+			getInput().ledgerDiffs.appendStateDiffs(values),
+		getStateDiffs: (nodeId) => getInput().ledgerDiffs.getStateDiffs(nodeId),
+		getStateDiffsAtGeneration: (nodeId, replayGeneration) =>
+			getInput().ledgerDiffs.getStateDiffsAtGeneration(
+				nodeId,
+				replayGeneration,
+			),
+		deleteStateDiffs: (nodeId, ids) =>
+			getInput().ledgerDiffs.deleteStateDiffs(nodeId, ids),
+		getStateDiffsAlongPath: (nodeId) =>
+			getInput().ledgerDiffs.getStateDiffsAlongPath(nodeId),
+		countStateDiffsAlongPath: (nodeId) =>
+			getInput().ledgerDiffs.countStateDiffsAlongPath(nodeId),
+		getStateSnapshot: (nodeId) =>
+			getInput().ledgerDiffs.getStateSnapshot(nodeId),
+		getStateSnapshotAtHead: (storyId) =>
+			getInput().ledgerDiffs.getStateSnapshotAtHead(storyId),
+		invalidateStateSnapshots: (nodeIds) =>
+			getInput().ledgerDiffs.invalidateStateSnapshots(nodeIds),
+		saveStateSnapshot: (nodeId, storyId, state, computedAt) =>
+			getInput().ledgerDiffs.saveStateSnapshot(
+				nodeId,
+				storyId,
+				state,
+				computedAt,
+			),
+	};
+	const playerEdits: PlayerEditsPort = {
+		savePlayerEdit: (value) => getInput().playerEdits.savePlayerEdit(value),
+		listPlayerEdits: (storyId, filter) =>
+			getInput().playerEdits.listPlayerEdits(storyId, filter),
+		getLockedEditValue: (storyId, kind, target, nodeId) =>
+			getInput().playerEdits.getLockedEditValue(storyId, kind, target, nodeId),
+		listLockedStatePaths: (storyId, nodeId) =>
+			getInput().playerEdits.listLockedStatePaths(storyId, nodeId),
+	};
 	const stories: StoriesUowPort = {
-		createStory: (value) => input.stories.createStory(value),
-		updateStoryTitle: (id, title) => input.stories.updateStoryTitle(id, title),
-		getStorySettings: (storyId) => input.stories.getStorySettings(storyId),
+		createStory: (value) => getInput().stories.createStory(value),
+		updateStoryTitle: (id, title) =>
+			getInput().stories.updateStoryTitle(id, title),
+		getStorySettings: (storyId) => getInput().stories.getStorySettings(storyId),
 		updateStorySettings: (storyId, update) =>
-			input.stories.updateStorySettings(storyId, update),
-		getStoryValue: (storyId, key) => input.stories.getStoryValue(storyId, key),
+			getInput().stories.updateStorySettings(storyId, update),
+		getStoryValue: (storyId, key) =>
+			getInput().stories.getStoryValue(storyId, key),
 		setStoryValue: (storyId, key, value) =>
-			input.stories.setStoryValue(storyId, key, value),
+			getInput().stories.setStoryValue(storyId, key, value),
 	};
 	const entities: EntitiesUowPort = {
-		upsertEntity: (value) => input.entities.upsertEntity(value),
+		upsertEntity: (value) => getInput().entities.upsertEntity(value),
 	};
 	const ledger: LedgerUowPort = {
-		getLedgerChangeCard: (id) => input.ledger.getLedgerChangeCard(id),
+		getLedgerChangeCard: (id) => getInput().ledger.getLedgerChangeCard(id),
 		upsertLedgerChangeCard: (value) =>
-			input.ledger.upsertLedgerChangeCard(value),
+			getInput().ledger.upsertLedgerChangeCard(value),
 		updateLedgerChangeCardStatus: (id, status, decidedAt) =>
-			input.ledger.updateLedgerChangeCardStatus(id, status, decidedAt),
+			getInput().ledger.updateLedgerChangeCardStatus(id, status, decidedAt),
 		recordLedgerSettlement: (value) =>
-			input.ledger.recordLedgerSettlement(value),
+			getInput().ledger.recordLedgerSettlement(value),
 		upsertLedgerSettlement: (value) =>
-			input.ledger.upsertLedgerSettlement(value),
+			getInput().ledger.upsertLedgerSettlement(value),
 	};
 	const scenes: ScenesUowPort = {
-		saveSceneControl: (value) => input.scenes.saveSceneControl(value),
-		saveSceneLog: (value) => input.scenes.saveSceneLog(value),
-		recordMemoryRejection: (value) => input.scenes.recordMemoryRejection(value),
+		saveSceneControl: (value) => getInput().scenes.saveSceneControl(value),
+		saveSceneLog: (value) => getInput().scenes.saveSceneLog(value),
+		recordMemoryRejection: (value) =>
+			getInput().scenes.recordMemoryRejection(value),
 		saveMemoryEventQuotes: (storyId, items) =>
-			input.scenes.saveMemoryEventQuotes(storyId, items),
-		insertSummary: (value) => input.scenes.insertSummary(value),
+			getInput().scenes.saveMemoryEventQuotes(storyId, items),
+		insertSummary: (value) => getInput().scenes.insertSummary(value),
 		insertChapterCompression: (value) =>
-			input.scenes.insertChapterCompression(value),
+			getInput().scenes.insertChapterCompression(value),
 	};
 	const directorLines: DirectorLinesUowPort = {
-		saveDirectorNotes: (value) => input.directorLines.saveDirectorNotes(value),
-		insertPlotNotes: (values) => input.directorLines.insertPlotNotes(values),
+		saveDirectorNotes: (value) =>
+			getInput().directorLines.saveDirectorNotes(value),
+		insertPlotNotes: (values) =>
+			getInput().directorLines.insertPlotNotes(values),
 		saveDirectorChapterPlan: (value) =>
-			input.directorLines.saveDirectorChapterPlan(value),
+			getInput().directorLines.saveDirectorChapterPlan(value),
 		muteDirectorLine: (storyId, lineId, nodeId) =>
-			input.directorLines.muteDirectorLine(storyId, lineId, nodeId),
+			getInput().directorLines.muteDirectorLine(storyId, lineId, nodeId),
 		replaceDirectorCandidateActions: (value) =>
-			input.directorLines.replaceDirectorCandidateActions(value),
+			getInput().directorLines.replaceDirectorCandidateActions(value),
 	};
 	const directorPlan: DirectorPlanUowPort = {
 		saveDirectorBeatState: (value) =>
-			input.directorPlan.saveDirectorBeatState(value),
+			getInput().directorPlan.saveDirectorBeatState(value),
 		insertPendingWorldBeats: (values) =>
-			input.directorPlan.insertPendingWorldBeats(values),
+			getInput().directorPlan.insertPendingWorldBeats(values),
 		updatePendingWorldBeatStatus: (storyId, beatId, status, surfacedNodeId) =>
-			input.directorPlan.updatePendingWorldBeatStatus(
+			getInput().directorPlan.updatePendingWorldBeatStatus(
 				storyId,
 				beatId,
 				status,
@@ -182,70 +264,81 @@ export function createUnitOfWorkPorts(input: {
 	};
 	const memory: MemoryEventsUowPort = {
 		getEventsForPath: (nodeId, options) =>
-			input.memory.getEventsForPath(nodeId, options),
-		insertMemoryEvents: (inputs) => input.memory.insertMemoryEvents(inputs),
-		upsertEventExtraction: (value) => input.memory.upsertEventExtraction(value),
+			getInput().memory.getEventsForPath(nodeId, options),
+		insertMemoryEvents: (inputs) =>
+			getInput().memory.insertMemoryEvents(inputs),
+		upsertEventExtraction: (value) =>
+			getInput().memory.upsertEventExtraction(value),
 	};
 	const turns: TurnsUowPort = {
-		saveTurnTrace: (trace) => input.turns.saveTurnTrace(trace),
-		getTurnTrace: (nodeId) => input.turns.getTurnTrace(nodeId),
-		finishTurnRun: (value) => input.turns.finishTurnRun(value),
-		countTurnRunEvents: (runId) => input.turns.countTurnRunEvents(runId),
+		saveTurnTrace: (trace) => getInput().turns.saveTurnTrace(trace),
+		getTurnTrace: (nodeId) => getInput().turns.getTurnTrace(nodeId),
+		finishTurnRun: (value) => getInput().turns.finishTurnRun(value),
+		countTurnRunEvents: (runId) => getInput().turns.countTurnRunEvents(runId),
 	};
 	const images: ImagesUowPort = {
-		getImageWorkflow: (id) => input.images.getImageWorkflow(id),
-		countNodeImages: (nodeId) => input.images.countNodeImages(nodeId),
+		getImageWorkflow: (id) => getInput().images.getImageWorkflow(id),
+		countNodeImages: (nodeId) => getInput().images.countNodeImages(nodeId),
 		listNodeImageNodeIds: (storyId) =>
-			input.images.listNodeImageNodeIds(storyId),
-		insertNodeImage: (value) => input.images.insertNodeImage(value),
+			getInput().images.listNodeImageNodeIds(storyId),
+		insertNodeImage: (value) => getInput().images.insertNodeImage(value),
 	};
 	const preferences: PreferencesUowPort = {
-		recordPreference: (value) => input.preferences.recordPreference(value),
+		recordPreference: (value) => getInput().preferences.recordPreference(value),
+	};
+	const personas: PersonasUowPort = {
+		listPersonas: () => getInput().personas.listPersonas(),
+		getPersona: (id) => getInput().personas.getPersona(id),
+		createPersona: (value) => getInput().personas.createPersona(value),
+		updatePersona: (id, patch) => getInput().personas.updatePersona(id, patch),
+		deletePersona: (id) => getInput().personas.deletePersona(id),
 	};
 	const replay: ReplayUowPort = {
 		allocateNextGeneration: (storyId) =>
-			input.replay.allocateNextGeneration(storyId),
-		createReplayRun: (value) => input.replay.createReplayRun(value),
-		getReplayRun: (id) => input.replay.getReplayRun(id),
+			getInput().replay.allocateNextGeneration(storyId),
+		createReplayRun: (value) => getInput().replay.createReplayRun(value),
+		getReplayRun: (id) => getInput().replay.getReplayRun(id),
 		getActiveStagingReplay: (storyId) =>
-			input.replay.getActiveStagingReplay(storyId),
-		commitReplayRun: (value) => input.replay.commitReplayRun(value),
-		failReplayRun: (value) => input.replay.failReplayRun(value),
+			getInput().replay.getActiveStagingReplay(storyId),
+		commitReplayRun: (value) => getInput().replay.commitReplayRun(value),
+		failReplayRun: (value) => getInput().replay.failReplayRun(value),
 		findSiblingLeafBranches: (startNodeId, currentPathIds) =>
-			input.replay.findSiblingLeafBranches(startNodeId, currentPathIds),
+			getInput().replay.findSiblingLeafBranches(startNodeId, currentPathIds),
 		listReplayStaleBranches: (storyId) =>
-			input.replay.listReplayStaleBranches(storyId),
+			getInput().replay.listReplayStaleBranches(storyId),
 		clearReplayStaleBranches: (storyId, branchHeadIds) =>
-			input.replay.clearReplayStaleBranches(storyId, branchHeadIds),
+			getInput().replay.clearReplayStaleBranches(storyId, branchHeadIds),
 	};
 	const worldCodex: UnitOfWorkPorts["worldCodex"] = {
 		listWorldAxioms: (storyId, options) =>
-			input.worldCodex.listWorldAxioms(storyId, options),
-		upsertWorldAxiom: (value) => input.worldCodex.upsertWorldAxiom(value),
+			getInput().worldCodex.listWorldAxioms(storyId, options),
+		upsertWorldAxiom: (value) => getInput().worldCodex.upsertWorldAxiom(value),
 		deleteWorldAxiom: (storyId, id) =>
-			input.worldCodex.deleteWorldAxiom(storyId, id),
-		getEntityProfile: (entityId) => input.worldCodex.getEntityProfile(entityId),
+			getInput().worldCodex.deleteWorldAxiom(storyId, id),
+		getEntityProfile: (entityId) =>
+			getInput().worldCodex.getEntityProfile(entityId),
 		listEntityProfiles: (storyId, options) =>
-			input.worldCodex.listEntityProfiles(storyId, options),
-		upsertEntityProfile: (value) => input.worldCodex.upsertEntityProfile(value),
+			getInput().worldCodex.listEntityProfiles(storyId, options),
+		upsertEntityProfile: (value) =>
+			getInput().worldCodex.upsertEntityProfile(value),
 		deleteEntityProfile: (entityId) =>
-			input.worldCodex.deleteEntityProfile(entityId),
+			getInput().worldCodex.deleteEntityProfile(entityId),
 		listEntityRelations: (storyId, options) =>
-			input.worldCodex.listEntityRelations(storyId, options),
+			getInput().worldCodex.listEntityRelations(storyId, options),
 		upsertEntityRelation: (value) =>
-			input.worldCodex.upsertEntityRelation(value),
+			getInput().worldCodex.upsertEntityRelation(value),
 		deleteEntityRelation: (storyId, id) =>
-			input.worldCodex.deleteEntityRelation(storyId, id),
+			getInput().worldCodex.deleteEntityRelation(storyId, id),
 		listOpenThreads: (storyId, options) =>
-			input.worldCodex.listOpenThreads(storyId, options),
-		upsertOpenThread: (value) => input.worldCodex.upsertOpenThread(value),
+			getInput().worldCodex.listOpenThreads(storyId, options),
+		upsertOpenThread: (value) => getInput().worldCodex.upsertOpenThread(value),
 		deleteOpenThread: (storyId, id) =>
-			input.worldCodex.deleteOpenThread(storyId, id),
+			getInput().worldCodex.deleteOpenThread(storyId, id),
 	};
 	return Object.freeze({
-		nodes: input.nodes,
-		ledgerDiffs: input.ledgerDiffs,
-		playerEdits: input.playerEdits,
+		nodes: Object.freeze(nodes),
+		ledgerDiffs: Object.freeze(ledgerDiffs),
+		playerEdits: Object.freeze(playerEdits),
 		stories: Object.freeze(stories),
 		entities: Object.freeze(entities),
 		ledger: Object.freeze(ledger),
@@ -256,6 +349,7 @@ export function createUnitOfWorkPorts(input: {
 		turns: Object.freeze(turns),
 		images: Object.freeze(images),
 		preferences: Object.freeze(preferences),
+		personas: Object.freeze(personas),
 		replay: Object.freeze(replay),
 		worldCodex: Object.freeze(worldCodex),
 	});

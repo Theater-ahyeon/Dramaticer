@@ -12,7 +12,7 @@
 | `formatVersion` | 是 | 固定为 `1`；不认识的版本直接拒绝 |
 | `name` | 是 | 插件名，只含小写字母、数字、`.`、`_`、`-`，并以字母或数字开头 |
 | `version` | 是 | 插件自身版本，形如 `1.2.3` 或 `1.2.3-beta.1` |
-| `kind` | 是 | `ledger-schema`、`plot-beat`、`context-template`、`block-renderer`、`floor-renderer`、`skill`、`director-config`、`event-pool` 之一 |
+| `kind` | 是 | `ledger-schema`、`plot-beat`、`context-template`、`block-renderer`、`floor-renderer`、`skill`、`director-config`、`event-pool`、`stage-panel` 之一 |
 | `title` | 否 | 展示标题，非空字符串 |
 | `description` | 否 | 说明文字，非空字符串 |
 | `payload` | 是 | 由 `kind` 决定的结构，见下一节 |
@@ -34,7 +34,7 @@
 }
 ```
 
-## 八种负载
+## 九种负载
 
 ### `ledger-schema` 台账字段
 
@@ -202,6 +202,50 @@
 - `events` 必须非空；`id` 在池内唯一。
 - `text` 非空；`preconditions` 省略或 `null` 表示无条件，否则是条件表达式，且不能含 `switch`。
 - `cooldown` 是非负整数，省略时为 `0`；`enabled` 是布尔值，省略时为 `true`。
+
+### `stage-panel` 舞台面板
+
+零代码只读面板，绑定 `world-codex` 与台账快照，绝不执行 JS、绝不挂载 iframe（I8、I16、I18）：
+
+| 字段 | 必填 | 规则 |
+|---|---|---|
+| `panelId` | 是 | 面板唯一标识，非空字符串 |
+| `title` | 是 | 显示标题，非空字符串 |
+| `placement` | 否 | `dock`（默认）或 `stage_top` |
+| `priority` | 否 | 有限数字 |
+| `sections` | 是 | 非空分区数组；每个分区含 `id`、`title` 与非空 `widgets` 数组 |
+
+内置 5 种只读组件（`kind`）：
+- `stat_bars`：数值条（数据源 `ledger` 或 `codex_entities`，含 `bars` 配置）
+- `kv_grid`：键值网格（数据源 `ledger`、`codex_axioms` 或 `codex_threads`）
+- `entity_cards`：人物/地点卡片（数据源 `codex_entities` 或 `ledger`）
+- `inventory_list`：持有物清单（数据源 `ledger`，支持 `item` 与 `inventory` 别名）
+- `relation_list`：关系清单（数据源 `codex_relations` 或 `ledger`）
+
+所有字符串字段禁止包含 HTML 标签、`<script`、`javascript:` 等可执行片段。
+
+```json
+{
+	"panelId": "cultivation-stage",
+	"title": "修为与随身",
+	"sections": [
+		{
+			"id": "main",
+			"title": "当前状态",
+			"widgets": [
+				{
+					"id": "hp-bar",
+					"kind": "stat_bars",
+					"title": "气血",
+					"source": "ledger",
+					"path": ["character"],
+					"bars": [{ "key": "hp", "label": "气血", "max": 100, "tone": "ok" }]
+				}
+			]
+		}
+	]
+}
+```
 
 ### 条件表达式
 

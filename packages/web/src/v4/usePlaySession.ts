@@ -14,6 +14,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, isCasConflictApiError } from "../api";
+import type { DockTab } from "./Dock";
 import { collectOptions } from "./FloorProse";
 import { usePaletteCommands } from "./Shell";
 import { buildBranchOptions } from "./branch-tree";
@@ -98,7 +99,7 @@ export function usePlaySession(storyId: string) {
 	const tree = useLoad(() => api.getTree(storyId), [storyId]);
 	const [actions, setActions] = useState<readonly string[]>([]);
 	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
-	const [dockTab, setDockTab] = useState<"dir" | "mem" | "ctx">("dir");
+	const [dockTab, setDockTab] = useState<DockTab>("dir");
 	const [dockTick, setDockTick] = useState(0);
 	// 手机上停靠栏是底部抽屉，批注折叠成每楼末尾的小标记。
 	const [dockOpen, setDockOpen] = useState(false);

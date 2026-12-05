@@ -287,6 +287,7 @@ export function createReplayStagingStore(
 		turns: store.ports.turns,
 		images: store.ports.images,
 		preferences: store.ports.preferences,
+		personas: store.ports.personas,
 		replay: store.ports.replay,
 		worldCodex: store.ports.worldCodex,
 	};

@@ -22,6 +22,7 @@ import {
 	readChannelWarnings,
 	reconcileEmbeddingModelDrift,
 } from "@dramaticer/core";
+import type { HealthView } from "@dramaticer/protocol";
 import { createStCompatHostExtensions } from "@dramaticer/st-compat";
 import { AssistantRuntimeManager } from "./assistant-runtime.js";
 import {
@@ -51,6 +52,10 @@ import {
 	sendError,
 	sendJson,
 } from "./http.js";
+import {
+	type MaintenanceState,
+	createMaintenanceState,
+} from "./routes-backup.js";
 import { handleApiRequest } from "./routes.js";
 import {
 	type RuntimeClientFactory,
@@ -108,6 +113,8 @@ export interface StartServerOptions {
 	readonly assistantSearch?: AssistantSearchClient | null;
 	/** 宿主注入的编解码与楼层渲染扩展；默认挂载 st-compat 适配器。 */
 	readonly extensions?: HostExtensions<StoryStore>;
+	/** 可选独立媒体目录（全量备份/恢复时一并纳入归档）。 */
+	readonly mediaDir?: string;
 	readonly heartbeatMs?: number;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
@@ -145,6 +152,8 @@ interface HandlerOptions {
 	readonly imagesEnv: Readonly<Record<string, string | undefined>>;
 	readonly imagesConfig: ImagesConfig;
 	readonly imagesMediaDir: string;
+	readonly mediaDir?: string;
+	readonly maintenanceState: MaintenanceState;
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
 	readonly heartbeatMs: number;
 	readonly now?: () => number;
@@ -195,6 +204,7 @@ export async function startServer(
 			: await loadImagesConfig(images.path, imagesEnv);
 	const imagesMediaDir =
 		images?.mediaDir ?? path.join(path.dirname(options.dbPath), "images");
+	const maintenanceState = createMaintenanceState();
 	const embeddingDimensions =
 		initialConfig?.embeddings.get("default")?.dimensions;
 	const store = StoryStore.open(
@@ -309,6 +319,8 @@ export async function startServer(
 			imagesEnv,
 			imagesConfig,
 			imagesMediaDir,
+			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			maintenanceState,
 			createChannel: channels?.createChannel ?? createLlmChannel,
 			heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
 			now: options.now,
@@ -402,11 +414,12 @@ async function handleRequest(
 	const url = parseRequestUrl(req, options.log);
 	if (url.pathname === "/api/health") {
 		requireMethod(method, ["GET"]);
-		sendJson(res, 200, {
+		const health: HealthView = {
 			status: "ok",
 			version: getCoreVersion(),
 			schemaVersion: options.store.getSchemaVersion(),
-		});
+		};
+		sendJson(res, 200, health);
 		return;
 	}
 	if (url.pathname === "/api/login") {
@@ -457,6 +470,8 @@ async function handleRequest(
 			imagesEnv: options.imagesEnv,
 			imagesConfig: options.imagesConfig,
 			imagesMediaDir: options.imagesMediaDir,
+			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+			maintenanceState: options.maintenanceState,
 			createChannel: options.createChannel,
 			extensions: options.extensions,
 			log: options.log,

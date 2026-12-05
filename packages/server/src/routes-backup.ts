@@ -1,0 +1,488 @@
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { dirname, join, relative, resolve, sep } from "node:path";
+import { createBackupArchive, readBackupArchive } from "@dramaticer/core";
+import type {
+	BackupManifest,
+	BackupMode,
+	BackupStatusView,
+	RestoreResult,
+} from "@dramaticer/protocol";
+import { HttpError, sendJson } from "./http.js";
+import { fieldError, requireMethod, toBadRequest } from "./routes-common.js";
+import type { ApiRouteOptions } from "./routes.js";
+
+/** 二进制恢复请求体上限（512 MiB）。 */
+export const BACKUP_RESTORE_MAX_BODY_BYTES = 512 * 1024 * 1024;
+
+const SQLITE_HEADER = Buffer.from("SQLite format 3\0", "ascii");
+
+export interface MaintenanceState {
+	restoring: boolean;
+	lastBackupAt: string | null;
+}
+
+export function createMaintenanceState(): MaintenanceState {
+	return { restoring: false, lastBackupAt: null };
+}
+
+function collectMediaStats(dirs: readonly string[]): {
+	readonly count: number;
+	readonly bytes: number;
+} {
+	const seen = new Set<string>();
+	let count = 0;
+	let bytes = 0;
+	const walkDir = (dir: string) => {
+		if (!existsSync(dir)) return;
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				walkDir(full);
+			} else if (entry.isFile()) {
+				const st = statSync(full);
+				count += 1;
+				bytes += st.size;
+			}
+		}
+	};
+	for (const dir of dirs) {
+		const normalized = resolve(dir);
+		if (seen.has(normalized)) continue;
+		seen.add(normalized);
+		walkDir(normalized);
+	}
+	return { count, bytes };
+}
+
+function walkDirectoryBytes(
+	rootDir: string,
+	archivePrefix: string,
+	out: Record<string, Uint8Array>,
+): number {
+	if (!existsSync(rootDir)) return 0;
+	let count = 0;
+	const visit = (dir: string) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				visit(full);
+			} else if (entry.isFile()) {
+				const rel = relative(rootDir, full).split(sep).join("/");
+				if (rel.length === 0) continue;
+				out[`${archivePrefix}/${rel}`] = new Uint8Array(readFileSync(full));
+				count += 1;
+			}
+		}
+	};
+	visit(rootDir);
+	return count;
+}
+
+async function readBinaryBody(
+	req: IncomingMessage,
+	limitBytes: number,
+): Promise<Buffer> {
+	const chunks: Buffer[] = [];
+	let size = 0;
+	for await (const chunk of req) {
+		const buffer = Buffer.isBuffer(chunk)
+			? chunk
+			: Buffer.from(chunk as Uint8Array);
+		size += buffer.length;
+		if (size <= limitBytes) chunks.push(buffer);
+	}
+	if (size > limitBytes) {
+		throw new HttpError(
+			413,
+			"payload_too_large",
+			`恢复文件超过 ${limitBytes} 字节上限`,
+			{ limitBytes, size },
+		);
+	}
+	if (size === 0) {
+		throw new HttpError(400, "bad_request", "请求体不能为空");
+	}
+	return Buffer.concat(chunks);
+}
+
+function isSqliteBytes(buf: Buffer): boolean {
+	return (
+		buf.length >= SQLITE_HEADER.length &&
+		buf.subarray(0, SQLITE_HEADER.length).equals(SQLITE_HEADER)
+	);
+}
+
+function isZipBytes(buf: Buffer): boolean {
+	return (
+		buf.length >= 4 &&
+		buf[0] === 0x50 &&
+		buf[1] === 0x4b &&
+		(buf[2] === 0x03 || buf[2] === 0x05) &&
+		(buf[3] === 0x04 || buf[3] === 0x06)
+	);
+}
+
+function distinctMediaDirs(options: ApiRouteOptions): string[] {
+	const dirs = [resolve(options.imagesMediaDir)];
+	if (
+		options.mediaDir !== undefined &&
+		resolve(options.mediaDir) !== resolve(options.imagesMediaDir)
+	) {
+		dirs.push(resolve(options.mediaDir));
+	}
+	return dirs;
+}
+
+function writePrefixedMediaToDir(
+	entries: Record<string, Uint8Array>,
+	prefix: string,
+	destDir: string,
+): number {
+	let count = 0;
+	mkdirSync(destDir, { recursive: true });
+	for (const [entryPath, bytes] of Object.entries(entries)) {
+		if (!entryPath.startsWith(prefix)) continue;
+		const rel = entryPath.slice(prefix.length);
+		if (rel.length === 0) continue;
+		const target = resolve(destDir, ...rel.split("/"));
+		const check = relative(destDir, target);
+		if (check.length === 0 || check === ".." || check.startsWith(`..${sep}`)) {
+			throw new Error(`恢复媒体路径越界：${entryPath}`);
+		}
+		mkdirSync(dirname(target), { recursive: true });
+		writeFileSync(target, bytes);
+		count += 1;
+	}
+	return count;
+}
+
+interface MediaSwapHandle {
+	readonly commit: () => void;
+	readonly rollback: () => void;
+}
+
+function swapMediaDirectory(
+	stagedDir: string,
+	liveDir: string,
+): MediaSwapHandle {
+	const parent = dirname(liveDir);
+	mkdirSync(parent, { recursive: true });
+	const backupDir = join(
+		parent,
+		`.media-bak-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,
+	);
+	let movedOld = false;
+	if (existsSync(liveDir)) {
+		renameSync(liveDir, backupDir);
+		movedOld = true;
+	}
+	try {
+		renameSync(stagedDir, liveDir);
+	} catch (error) {
+		if (movedOld && existsSync(backupDir) && !existsSync(liveDir)) {
+			try {
+				renameSync(backupDir, liveDir);
+			} catch {
+				// 保留原始错误。
+			}
+		}
+		throw error;
+	}
+	return {
+		commit: () => {
+			if (movedOld && existsSync(backupDir)) {
+				rmSync(backupDir, { recursive: true, force: true });
+			}
+		},
+		rollback: () => {
+			if (existsSync(liveDir)) {
+				if (!existsSync(stagedDir)) {
+					renameSync(liveDir, stagedDir);
+				} else {
+					rmSync(liveDir, { recursive: true, force: true });
+				}
+			}
+			if (movedOld && existsSync(backupDir)) {
+				renameSync(backupDir, liveDir);
+			}
+		},
+	};
+}
+
+/** 处理 `/api/backup/status`、`GET /api/backup` 与 `POST /api/restore`。 */
+export async function handleBackupRoute(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	method: string,
+	options: ApiRouteOptions,
+	parts: readonly string[],
+): Promise<boolean> {
+	const [first, second] = parts;
+	if (first === "backup") {
+		if (second === "status" && parts.length === 2) {
+			requireMethod(method, ["GET"]);
+			const dbPath = options.store.getDatabasePath();
+			const fileBacked = options.store.isFileBacked();
+			const dbSizeBytes =
+				fileBacked && existsSync(dbPath) ? statSync(dbPath).size : 0;
+			const mediaStats = collectMediaStats(distinctMediaDirs(options));
+			const view: BackupStatusView = {
+				fileBacked,
+				schemaVersion: options.store.getSchemaVersion(),
+				dbSizeBytes,
+				mediaFileCount: mediaStats.count,
+				mediaSizeBytes: mediaStats.bytes,
+				activeTurnCount: options.turns.activeCount(),
+				activeAssistantCount: options.assistantRuns.activeCount(),
+				lastBackupAt: options.maintenanceState?.lastBackupAt ?? null,
+			};
+			sendJson(res, 200, view);
+			return true;
+		}
+		if (second === undefined && parts.length === 1) {
+			requireMethod(method, ["GET"]);
+			const rawMode = url.searchParams.get("mode") ?? "full";
+			if (rawMode !== "light" && rawMode !== "full") {
+				throw fieldError("mode", 'mode 只支持 "light" 或 "full"');
+			}
+			const mode: BackupMode = rawMode;
+			const baseDir = options.store.isFileBacked()
+				? dirname(options.store.getDatabasePath())
+				: dirname(options.imagesMediaDir);
+			mkdirSync(baseDir, { recursive: true });
+			const tmpDir = mkdtempSync(join(baseDir, ".backup-tmp-"));
+			const sqlitePath = join(tmpDir, "database.sqlite");
+			const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+			try {
+				const { schemaVersion } =
+					await options.store.exportLightBackup(sqlitePath);
+				const sqliteBytes = new Uint8Array(readFileSync(sqlitePath));
+				if (options.maintenanceState) {
+					options.maintenanceState.lastBackupAt = new Date().toISOString();
+				}
+				if (mode === "light") {
+					const fileName = `dramaticer-light-${stamp}.sqlite`;
+					res.writeHead(200, {
+						"Content-Type": "application/vnd.sqlite3",
+						"Content-Length": sqliteBytes.byteLength,
+						"Content-Disposition": `attachment; filename="${fileName}"`,
+						"X-Content-Type-Options": "nosniff",
+					});
+					res.end(sqliteBytes);
+					return true;
+				}
+				const archiveEntries: Record<string, Uint8Array> = {
+					"database.sqlite": sqliteBytes,
+				};
+				let mediaFileCount = walkDirectoryBytes(
+					options.imagesMediaDir,
+					"images",
+					archiveEntries,
+				);
+				if (
+					options.mediaDir !== undefined &&
+					resolve(options.mediaDir) !== resolve(options.imagesMediaDir)
+				) {
+					mediaFileCount += walkDirectoryBytes(
+						options.mediaDir,
+						"media",
+						archiveEntries,
+					);
+				}
+				const manifest: BackupManifest = {
+					format: "dramaticer-backup",
+					version: 1,
+					kind: "full",
+					createdAt: new Date().toISOString(),
+					schemaVersion,
+					includesMedia: true,
+					mediaFileCount,
+				};
+				archiveEntries["backup-manifest.json"] = Buffer.from(
+					JSON.stringify(manifest, null, 2),
+					"utf8",
+				);
+				const zipBytes = createBackupArchive(archiveEntries);
+				const fileName = `dramaticer-full-${stamp}.zip`;
+				res.writeHead(200, {
+					"Content-Type": "application/zip",
+					"Content-Length": zipBytes.byteLength,
+					"Content-Disposition": `attachment; filename="${fileName}"`,
+					"X-Content-Type-Options": "nosniff",
+				});
+				res.end(zipBytes);
+				return true;
+			} finally {
+				rmSync(tmpDir, { recursive: true, force: true });
+			}
+		}
+	}
+
+	if (first === "restore" && parts.length === 1) {
+		requireMethod(method, ["POST"]);
+		if (!options.store.isFileBacked()) {
+			throw new HttpError(
+				400,
+				"bad_request",
+				"当前使用内存数据库，不支持文件替换恢复",
+			);
+		}
+		if (options.turns.hasAnyActive() || options.assistantRuns.hasAnyActive()) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"当前仍有正在进行的写作回合或助手运行，请等待完成后再恢复",
+			);
+		}
+		if (options.maintenanceState?.restoring) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"系统正在执行恢复操作，请勿重复提交",
+			);
+		}
+		if (options.maintenanceState) options.maintenanceState.restoring = true;
+		let tmpDir: string | null = null;
+		try {
+			const payload = await readBinaryBody(req, BACKUP_RESTORE_MAX_BODY_BYTES);
+			const dbDir = dirname(options.store.getDatabasePath());
+			tmpDir = mkdtempSync(join(dbDir, ".restore-work-"));
+			await options.scheduler?.pause({ abortInFlight: true });
+			await options.canonWorker?.pause({ abortInFlight: true });
+			await options.scopeManager?.close();
+			await options.runtime?.close();
+
+			let kind: BackupMode;
+			const candidateDbPath = join(tmpDir, "candidate.sqlite");
+			let stagedImagesDir: string | null = null;
+			let stagedMediaDir: string | null = null;
+			let restoredMediaFiles = 0;
+
+			if (isSqliteBytes(payload)) {
+				kind = "light";
+				writeFileSync(candidateDbPath, payload);
+			} else if (isZipBytes(payload)) {
+				kind = "full";
+				let archive: Record<string, Uint8Array>;
+				try {
+					archive = readBackupArchive(payload);
+				} catch (error) {
+					throw toBadRequest(error, "backup");
+				}
+				const dbBytes = archive["database.sqlite"];
+				if (dbBytes === undefined || dbBytes.byteLength === 0) {
+					throw fieldError("backup", "完整备份压缩包缺少 database.sqlite");
+				}
+				const manifestBytes = archive["backup-manifest.json"];
+				if (manifestBytes !== undefined) {
+					try {
+						const parsed = JSON.parse(
+							Buffer.from(manifestBytes).toString("utf8"),
+						) as Partial<BackupManifest>;
+						if (parsed.format !== "dramaticer-backup" || parsed.version !== 1) {
+							throw new Error("backup-manifest.json 格式不受支持");
+						}
+					} catch (error) {
+						throw toBadRequest(error, "backup");
+					}
+				}
+				writeFileSync(candidateDbPath, dbBytes);
+				const hasImages = Object.keys(archive).some((k) =>
+					k.startsWith("images/"),
+				);
+				if (hasImages) {
+					stagedImagesDir = join(tmpDir, "staged-images");
+					restoredMediaFiles += writePrefixedMediaToDir(
+						archive,
+						"images/",
+						stagedImagesDir,
+					);
+				}
+				if (
+					options.mediaDir !== undefined &&
+					resolve(options.mediaDir) !== resolve(options.imagesMediaDir) &&
+					Object.keys(archive).some((k) => k.startsWith("media/"))
+				) {
+					stagedMediaDir = join(tmpDir, "staged-media");
+					restoredMediaFiles += writePrefixedMediaToDir(
+						archive,
+						"media/",
+						stagedMediaDir,
+					);
+				}
+			} else {
+				throw fieldError(
+					"backup",
+					"不支持的备份文件格式，请上传 .sqlite 或完整备份 .zip",
+				);
+			}
+
+			const safetyPath = `${options.store.getDatabasePath()}.pre-restore-${Date.now()}.sqlite.bak`;
+			let swapResult: {
+				readonly schemaVersion: number;
+				readonly bumpedStoryIds: readonly string[];
+			};
+			try {
+				swapResult = options.store.replaceDatabaseFromFile(candidateDbPath, {
+					preRestoreBackupPath: safetyPath,
+				});
+			} catch (error) {
+				throw toBadRequest(error, "backup");
+			}
+
+			const swaps: MediaSwapHandle[] = [];
+			try {
+				if (stagedImagesDir !== null) {
+					swaps.push(
+						swapMediaDirectory(stagedImagesDir, options.imagesMediaDir),
+					);
+				}
+				if (stagedMediaDir !== null && options.mediaDir !== undefined) {
+					swaps.push(swapMediaDirectory(stagedMediaDir, options.mediaDir));
+				}
+				for (const swap of swaps) swap.commit();
+			} catch (error) {
+				for (let i = swaps.length - 1; i >= 0; i -= 1) {
+					try {
+						swaps[i]?.rollback();
+					} catch {
+						// 尽量回滚；保留原始异常。
+					}
+				}
+				throw error;
+			}
+
+			const result: RestoreResult = {
+				ok: true,
+				kind,
+				schemaVersion: swapResult.schemaVersion,
+				restoredStoriesCount: swapResult.bumpedStoryIds.length,
+				restoredMediaFiles,
+				preRestoreSafetyPath: existsSync(safetyPath) ? safetyPath : null,
+			};
+			sendJson(res, 200, result);
+			return true;
+		} finally {
+			if (options.maintenanceState) options.maintenanceState.restoring = false;
+			options.scheduler?.resume();
+			options.canonWorker?.resume();
+			if (tmpDir !== null) {
+				rmSync(tmpDir, { recursive: true, force: true });
+			}
+		}
+	}
+
+	return false;
+}

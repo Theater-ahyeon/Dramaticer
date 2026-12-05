@@ -170,12 +170,105 @@ export interface ImageImportContentCodec<TStore = unknown> {
 	): ImagePromptPresetImportOutcome;
 }
 
+export interface StoryPackSandboxStorageEntry {
+	readonly scope: string;
+	readonly key: string;
+	readonly value: string;
+	readonly updatedAt: string;
+}
+
+export interface StoryPackManifest {
+	readonly format: "dramaticer-story-pack";
+	readonly version: 1;
+	readonly exportedAt: string;
+	readonly schemaVersion: number;
+	readonly story: {
+		readonly originalId: string;
+		readonly title: string;
+		readonly createdAt: string;
+		readonly headNodeId: string | null;
+		readonly headRevision: number;
+		readonly archivedAt: string | null;
+	};
+	readonly counts: {
+		readonly nodes: number;
+		readonly entities: number;
+		readonly axioms: number;
+		readonly relations: number;
+		readonly openThreads: number;
+		readonly rules: number;
+		readonly loreEntries: number;
+		readonly playerEdits: number;
+		readonly mediaFiles: number;
+	};
+	readonly sandboxStorage: {
+		readonly schemaReserved: true;
+		readonly protocolVersion: "m5";
+		readonly entries: readonly StoryPackSandboxStorageEntry[];
+	};
+	readonly media: readonly {
+		readonly kind: "story-media" | "node-image";
+		readonly archivePath: string;
+		readonly slot?: string;
+		readonly name?: string;
+		readonly nodeId?: string;
+		readonly ordinal?: number;
+		readonly mediaType: string;
+		readonly byteSize?: number;
+		readonly width?: number | null;
+		readonly height?: number | null;
+		readonly prompt?: string;
+		readonly status?: string;
+		readonly createdAt: string;
+	}[];
+}
+
+export interface StoryPackExportOutput {
+	readonly fileName: string;
+	readonly zipBytes: Uint8Array;
+	readonly manifest: StoryPackManifest;
+}
+
+export interface StoryPackImportOutcome {
+	readonly storyId: string;
+	readonly title: string;
+	readonly createdAt: string;
+	readonly headNodeId: string | null;
+	readonly headRevision: number;
+	readonly counts: {
+		readonly nodes: number;
+		readonly entities: number;
+		readonly axioms: number;
+		readonly rules: number;
+		readonly playerEdits: number;
+		readonly mediaFiles: number;
+	};
+}
+
+/** `content.codec` 原生无损 `.dramaticer.zip` 故事包编解码端口。 */
+export interface StoryPackContentCodec<TStore = unknown> {
+	exportPack(
+		store: TStore,
+		storyId: string,
+		options: { readonly imagesMediaDir: string },
+	): StoryPackExportOutput;
+	importPack(
+		store: TStore,
+		zipBytes: Uint8Array,
+		options: {
+			readonly imagesMediaDir: string;
+			readonly titleOverride?: string;
+		},
+	): StoryPackImportOutcome;
+}
+
 /** `content.codec` 统一注册表；未挂载的编解码器为 null/undefined。 */
 export interface ContentCodecRegistry<TStore = unknown> {
 	readonly card?: CardContentCodec<TStore> | null;
 	readonly preset?: PresetContentCodec<TStore> | null;
 	readonly chat?: ChatContentCodec<TStore> | null;
 	readonly imageImport?: ImageImportContentCodec<TStore> | null;
+	readonly storyPack?: StoryPackContentCodec<TStore> | null;
 }
 
 export interface FloorRendererSummary {

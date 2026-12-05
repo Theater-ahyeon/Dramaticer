@@ -66,6 +66,15 @@ export type {
 export { SqliteLedgerDiffsPort } from "./store/ports/ledger-diffs-port.js";
 export { SqliteNodesPort } from "./store/ports/nodes-port.js";
 export { SqlitePlayerEditsPort } from "./store/ports/player-edits-port.js";
+export {
+	MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES,
+	type ValidateSqliteBackupOptions,
+	assertSafeArchiveEntryPath,
+	createBackupArchive,
+	prepareMigratedRestoreFile,
+	readBackupArchive,
+	validateSqliteBackupFile,
+} from "./store/backup.js";
 export { StoryStore } from "./store/story-store.js";
 export { SqliteUnitOfWork } from "./store/uow.js";
 export * from "./structured/index.js";

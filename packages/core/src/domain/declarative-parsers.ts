@@ -38,6 +38,7 @@ import {
 	parseDramaticerEventDefinitions,
 } from "./director.js";
 import { isLedgerNamespace } from "./ledger-schema.js";
+import { assertStagePanelPayload } from "./stage-panel.js";
 
 const PLUGIN_KEYS = [
 	"format",
@@ -153,6 +154,12 @@ export function parseDeclarativePlugin(
 				...base,
 				kind: "event-pool",
 				payload: parseEventPoolPayload(object.payload, payloadPath),
+			};
+		case "stage-panel":
+			return {
+				...base,
+				kind: "stage-panel",
+				payload: assertStagePanelPayload(object.payload, payloadPath),
 			};
 	}
 }

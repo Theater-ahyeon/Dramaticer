@@ -16,6 +16,7 @@ import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
 import type { OpeningsRepo } from "./repos/openings.js";
 import type { OutlineRepo } from "./repos/outline.js";
+import type { PersonasRepo } from "./repos/personas.js";
 import type { ReplayRepo } from "./repos/replay.js";
 import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
@@ -48,6 +49,7 @@ export interface Repos {
 	readonly replay: ReplayRepo;
 	readonly sandbox: SandboxRepo;
 	readonly worldCodex: WorldCodexRepo;
+	readonly personas: PersonasRepo;
 }
 
 export type StoryStoreMethods = Pick<
@@ -419,4 +421,12 @@ export type StoryStoreMethods = Pick<
 		| "listOpenThreads"
 		| "upsertOpenThread"
 		| "deleteOpenThread"
+	> &
+	Pick<
+		PersonasRepo,
+		| "listPersonas"
+		| "getPersona"
+		| "createPersona"
+		| "updatePersona"
+		| "deletePersona"
 	>;

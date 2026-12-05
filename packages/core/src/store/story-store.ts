@@ -1,4 +1,12 @@
 // StoryStore 组合根：打开数据库、迁移、UoW 事务与领域仓储委托。
+import {
+	copyFileSync,
+	existsSync,
+	renameSync,
+	rmSync,
+	statSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import type { UnitOfWork, UnitOfWorkPorts } from "../domain/ports.js";
@@ -7,7 +15,14 @@ import {
 	DEFAULT_CHUNK_STRATEGY,
 	isChunkStrategy,
 } from "../domain/retrieval.js";
-import { ensurePreMigrationSnapshot } from "./migration-snapshot.js";
+import {
+	prepareMigratedRestoreFile,
+	validateSqliteBackupFile,
+} from "./backup.js";
+import {
+	ensurePreMigrationSnapshot,
+	isFileBackedDatabasePath,
+} from "./migration-snapshot.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	LATEST_SCHEMA_VERSION,
@@ -30,6 +45,7 @@ import { MemoryRepo } from "./repos/memory.js";
 import { NodesRepo } from "./repos/nodes.js";
 import { OpeningsRepo } from "./repos/openings.js";
 import { OutlineRepo } from "./repos/outline.js";
+import { PersonasRepo } from "./repos/personas.js";
 import { ReplayRepo } from "./repos/replay.js";
 import { SandboxRepo } from "./repos/sandbox.js";
 import { ScenesRepo } from "./repos/scenes.js";
@@ -40,6 +56,12 @@ import {
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
 import { WorldCodexRepo } from "./repos/world-codex.js";
+import { bumpAllStoryRevisionsByDb } from "./revisions.js";
+import {
+	type StoryPackDbSnapshot,
+	readStoryPackDbSnapshot,
+	writeStoryPackDbSnapshot,
+} from "./story-pack-io.js";
 import {
 	REPOS,
 	type Repos,
@@ -48,6 +70,7 @@ import {
 } from "./story-store-delegates.js";
 import {
 	SqliteUnitOfWork,
+	type UnitOfWorkPortsSource,
 	buildStoreRepoDeps,
 	createUnitOfWorkPorts,
 } from "./uow.js";
@@ -100,21 +123,46 @@ export interface StoryStore extends StoryStoreMethods {}
 
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: StoryStore 的公开仓储委托方法通过原型转发挂载
 export class StoryStore {
-	readonly [REPOS]: Repos;
-	readonly ports: UnitOfWorkPorts;
-	readonly uow: UnitOfWork;
-	readonly #db: Database.Database;
+	#repos!: Repos;
+	#portTargets!: UnitOfWorkPortsSource;
+	readonly #ports: UnitOfWorkPorts = createUnitOfWorkPorts(
+		() => this.#portTargets,
+	);
+	#uow!: UnitOfWork;
+	#db: Database.Database;
+	readonly #dbPath: string;
 	readonly #embeddingDimensions: number;
+	readonly #chunkStrategy: ChunkStrategy;
+
+	readonly uow: UnitOfWork = {
+		run: <T>(fn: (ports: UnitOfWorkPorts) => T): T => this.#uow.run(fn),
+	};
+
+	get [REPOS](): Repos {
+		return this.#repos;
+	}
+
+	get ports(): UnitOfWorkPorts {
+		return this.#ports;
+	}
 
 	private constructor(
 		db: Database.Database,
+		dbPath: string,
 		embeddingDimensions: number,
 		chunkStrategy: ChunkStrategy,
 	) {
 		this.#db = db;
+		this.#dbPath = dbPath;
 		this.#embeddingDimensions = embeddingDimensions;
+		this.#chunkStrategy = chunkStrategy;
+		this.#bindDatabase(db);
+	}
+
+	#bindDatabase(db: Database.Database): void {
+		this.#db = db;
 		const nodesPort = new SqliteNodesPort(db, (node) =>
-			this[REPOS].nodes.indexNodeChunks(node),
+			this.#repos.nodes.indexNodeChunks(node),
 		);
 		const playerEditsPort = new SqlitePlayerEditsPort(db, nodesPort);
 		const ledgerDiffsPort = new SqliteLedgerDiffsPort(
@@ -125,12 +173,12 @@ export class StoryStore {
 		const repoDeps = buildStoreRepoDeps({
 			nodes: nodesPort,
 			playerEdits: playerEditsPort,
-			embeddingDimensions,
-			chunkStrategy,
-			getRepos: () => this[REPOS],
+			embeddingDimensions: this.#embeddingDimensions,
+			chunkStrategy: this.#chunkStrategy,
+			getRepos: () => this.#repos,
 		});
 		const args = [db, repoDeps] as const;
-		this[REPOS] = {
+		this.#repos = {
 			stories: new StoriesRepo(...args),
 			canon: new CanonRepo(...args),
 			entities: new EntitiesRepo(...args),
@@ -153,19 +201,21 @@ export class StoryStore {
 			replay: new ReplayRepo(...args),
 			sandbox: new SandboxRepo(...args),
 			worldCodex: new WorldCodexRepo(...args),
+			personas: new PersonasRepo(...args),
 		};
-		this.ports = createUnitOfWorkPorts({
-			...this[REPOS],
+		this.#portTargets = {
+			...this.#repos,
 			nodes: nodesPort,
 			ledgerDiffs: ledgerDiffsPort,
 			playerEdits: playerEditsPort,
-			directorLines: this[REPOS]["director-lines"],
-			directorPlan: this[REPOS]["director-plan"],
-			preferences: this[REPOS].nodes,
-			replay: this[REPOS].replay,
-			worldCodex: this[REPOS].worldCodex,
-		});
-		this.uow = new SqliteUnitOfWork(db, this.ports);
+			directorLines: this.#repos["director-lines"],
+			directorPlan: this.#repos["director-plan"],
+			preferences: this.#repos.nodes,
+			personas: this.#repos.personas,
+			replay: this.#repos.replay,
+			worldCodex: this.#repos.worldCodex,
+		};
+		this.#uow = new SqliteUnitOfWork(db, this.#ports);
 	}
 
 	static open(path: string, options: StoryStoreOpenOptions = {}): StoryStore {
@@ -178,7 +228,7 @@ export class StoryStore {
 		}
 		const db = new Database(path);
 		db.pragma("foreign_keys = ON");
-		const store = new StoryStore(db, embeddingDimensions, chunkStrategy);
+		const store = new StoryStore(db, path, embeddingDimensions, chunkStrategy);
 		try {
 			sqliteVec.load(db);
 			ensurePreMigrationSnapshot(db, path, LATEST_SCHEMA_VERSION);
@@ -196,8 +246,163 @@ export class StoryStore {
 		this.#db.close();
 	}
 
+	getDatabasePath(): string {
+		return this.#dbPath;
+	}
+
+	isFileBacked(): boolean {
+		return isFileBackedDatabasePath(this.#dbPath);
+	}
+
 	getSchemaVersion(): number {
 		return this.#db.pragma("user_version", { simple: true }) as number;
+	}
+
+	/**
+	 * 在线轻量热备份（不阻塞读）：WAL checkpoint(PASSIVE) -> better-sqlite3 `.backup()` ->
+	 * 合并为单文件 DELETE 日志模式 -> 校验 `integrity_check` 与 I4 触发器 -> 原子重命名落盘。
+	 */
+	async exportLightBackup(destinationPath: string): Promise<{
+		readonly schemaVersion: number;
+		readonly sizeBytes: number;
+		readonly totalPages: number;
+	}> {
+		assertNonEmptyString(destinationPath, "备份目标路径");
+		this.#db.pragma("wal_checkpoint(PASSIVE)");
+		const tmpPath = `${destinationPath}.${process.pid}.${Date.now()}.tmp`;
+		try {
+			const meta = await this.#db.backup(tmpPath);
+			const staged = new Database(tmpPath);
+			try {
+				staged.pragma("journal_mode = DELETE");
+			} finally {
+				staged.close();
+			}
+			const { schemaVersion } = validateSqliteBackupFile(tmpPath, {
+				requireNoDeleteTrigger: this.getSchemaVersion() >= 87,
+				expectedEmbeddingDimensions: this.#embeddingDimensions,
+			});
+			renameSync(tmpPath, destinationPath);
+			const sizeBytes = statSync(destinationPath).size;
+			return { schemaVersion, sizeBytes, totalPages: meta.totalPages };
+		} finally {
+			if (existsSync(tmpPath)) {
+				try {
+					rmSync(tmpPath, { force: true });
+				} catch {
+					// 保留原始异常。
+				}
+			}
+		}
+	}
+
+	/**
+	 * 原子替换当前底层数据库文件：
+	 * 先校验并前向迁移待恢复库，关闭现有连接并保留可选恢复前安全备份，
+	 * 替换后重新打开并重绑全部仓储/端口，递增全部故事作用域 revision 并清空派生缓存。
+	 */
+	replaceDatabaseFromFile(
+		candidateDbPath: string,
+		options: { readonly preRestoreBackupPath?: string } = {},
+	): {
+		readonly schemaVersion: number;
+		readonly bumpedStoryIds: readonly string[];
+	} {
+		if (!this.isFileBacked()) {
+			throw new Error("内存数据库不支持替换恢复");
+		}
+		assertNonEmptyString(candidateDbPath, "待恢复数据库路径");
+		const dir = dirname(this.#dbPath);
+		const stagedPath = join(
+			dir,
+			`.restore-staged-${process.pid}-${Date.now()}.sqlite`,
+		);
+		const { schemaVersion } = prepareMigratedRestoreFile(
+			candidateDbPath,
+			stagedPath,
+			this.#embeddingDimensions,
+		);
+		const safetyPath = options.preRestoreBackupPath;
+		try {
+			try {
+				this.#db.pragma("wal_checkpoint(TRUNCATE)");
+			} catch {
+				// WAL 可能未启用，继续关闭。
+			}
+			this.#db.close();
+			for (const suffix of ["-wal", "-shm"]) {
+				const sidecar = `${this.#dbPath}${suffix}`;
+				if (existsSync(sidecar)) rmSync(sidecar, { force: true });
+			}
+			if (safetyPath !== undefined && existsSync(this.#dbPath)) {
+				copyFileSync(this.#dbPath, safetyPath);
+			}
+			try {
+				renameSync(stagedPath, this.#dbPath);
+			} catch (swapError) {
+				if (safetyPath !== undefined && existsSync(safetyPath)) {
+					try {
+						copyFileSync(safetyPath, this.#dbPath);
+					} catch {
+						// 回滚失败时不掩盖原始替换错误。
+					}
+				}
+				throw swapError;
+			}
+			const reopened = new Database(this.#dbPath);
+			reopened.pragma("foreign_keys = ON");
+			try {
+				reopened.pragma("journal_mode = WAL");
+			} catch {
+				// 若文件系统不支持 WAL，保持默认模式。
+			}
+			sqliteVec.load(reopened);
+			this.#bindDatabase(reopened);
+			this.#assertEmbeddingDimensions();
+			this.#backfillChunks();
+			const bumpedStoryIds = this.uow.run(() => {
+				const ids = bumpAllStoryRevisionsByDb(this.#db);
+				this.#db.exec(
+					"DELETE FROM context_packs; DELETE FROM state_snapshots;",
+				);
+				return ids;
+			});
+			return { schemaVersion, bumpedStoryIds };
+		} finally {
+			if (existsSync(stagedPath)) {
+				try {
+					rmSync(stagedPath, { force: true });
+				} catch {
+					// 忽略临时文件清理异常。
+				}
+			}
+		}
+	}
+
+	readStoryPackSnapshot(storyId: string): StoryPackDbSnapshot {
+		return readStoryPackDbSnapshot(this.#db, storyId);
+	}
+
+	importStoryPackSnapshot(
+		snapshot: StoryPackDbSnapshot,
+		options: {
+			readonly titleOverride?: string;
+			readonly nodeIdMap: ReadonlyMap<string, string>;
+			readonly entityIdMap: ReadonlyMap<string, string>;
+		},
+	): {
+		readonly storyId: string;
+		readonly title: string;
+		readonly createdAt: string;
+		readonly headNodeId: string | null;
+		readonly headRevision: number;
+	} {
+		return this.uow.run(() =>
+			writeStoryPackDbSnapshot(this.#db, snapshot, {
+				...options,
+				onNodeInserted: (node) => this.#repos.nodes.indexNodeChunks(node),
+			}),
+		);
 	}
 
 	/**
