@@ -41,3 +41,4 @@
 
 ## Comments
 完成：2026-12-05 完成 L0 `StoryExtensionPluginContext` 4 个窄钩子、`HostExtensions.storyPackSections`、`UnitOfWork`/`StoryStore` `SqliteExtensionPort`、`native.canon` 目录登记与独立工作区包 `@dramaticer/canon`（34 源文件均 <= 530 行、G9 = 0、`gate-baseline.json` 清零 >1000 行巨型文件），`pnpm check`（348 文件 / 2872 用例）与 `v5-canon*.spec.ts`（22/22 E2E）全绿。
+Wave 2 修复：2026-12-05 为 `.dramaticer.zip` 跨库 `importSection` 补齐 `canon_books`/`canon_events` 外键守卫（含冲突 `book_id` 防误绑）与 `ALLOWED_CANON_TABLE_COLUMNS` 列白名单，并新增跨库与列过滤集成测试（`packages/canon/test/` 7 文件 / 49 用例通过）。

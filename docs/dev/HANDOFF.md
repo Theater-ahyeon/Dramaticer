@@ -7,6 +7,7 @@
   - **L0 扩展总线最小拓宽**：`StoryExtensionPluginContext` 新增 `registerTool`、`registerBackgroundJob`、`registerDirectionContributor`、`registerTurnCommitHook` 4 窄钩子；`collectSlotProviders` 支持 `priority` 与空回退；`HostExtensions` 增加 `storyPackSections`；`UnitOfWorkPorts`/`StoryStore` 增加受控 `SqliteExtensionPort`（`G5` 同步事务）；`ContextItemSource` 改用领域中性 `kind: "extension"`；`CORDIS_PLUGIN_CATALOG` 注册 `native.canon`（13 插件、`uninstallPolicy: "retain"`）。
   - **独立包 `packages/canon`（`@dramaticer/canon`）抽离与拆巨**：完整迁出 `core/src/canon/*`、`domain/canon*.ts`、`store/repos/canon.ts` 与 `server/{canon-worker,routes-canon}.ts`，按职责内聚拆分为 `34` 个单文件 `<= 530` 行的模块（零 `*-part2`/`*-misc`）；仅在组合根 `packages/server/src/server.ts` 装配；纯 DTO 收口至 `packages/protocol/src/canon-{records,compile}.ts`（`G9 = 0`）。
   - **门禁与全量验证**：`scripts/check-invariants.mjs` 泛化 `SERVER_COMPOSITION_ROOTS` 并 `--write-baseline`，全仓 `>1000` 行文件豁免清零（`0` 个），`G1=0`/`G2=0`/`G9=0`/`G10=0`；`pnpm check`（348 文件 / 2872 用例，含 `native.canon` 开关 `retain`、`.dramaticer.zip` 往返、ACID 回滚与 `DirectionView`/`Replay` 协同）与 `v5-canon*.spec.ts`（22/22 E2E）全绿。
+  - **Wave 2 故事包跨库修复**：`packages/canon/src/plugin.ts` 的 `importSection` 新增 `canon_books`/`canon_events` 跨库外键守卫（含 `book_id` 校验防自增 `event_id` 误绑）与 `ALLOWED_CANON_TABLE_COLUMNS` 列白名单，并补齐跨库集成测试。
 
 ## 下一步
 1. **领取 `p2-stage-studio/02`（`Blocked by: 01` 已解除）**：抽离独立工作区包 `packages/visual-stage`（`story_media` 保留在 `server`）、清理 `web/src/v4/` `@dramaticer/core` 直引、视觉 DNA `lockedFields` 与 NovelAI/ComfyUI 适配。

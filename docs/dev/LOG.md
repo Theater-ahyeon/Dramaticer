@@ -571,3 +571,4 @@
 - 2026-12-05 建立 M5（P2）`.scratch/p2-stage-studio/spec.md` 与 6 张粗粒度垂直切片工单（`01` L0 扩展总线与 `packages/canon`、`02` `packages/visual-stage` 与 `lockedFields`、`03` 舞台模式与可选 TTS、`04` `SKILL.md` 受众隔离与 `worldsmith`、`05` `UI_UX_AUDIT` P2 打磨与 M5 门禁、`06` P3 打包 Spike 实测报告止步 P3 前），同步 `.scratch/README.md` 与 `docs/dev/HANDOFF.md`；`pnpm run invariants` 与 `pnpm run lint` 通过
 
 - 2026-12-05 完成 p2-stage-studio/01：拓宽 L0 StoryExtensionPluginContext 4 个窄钩子与 HostExtensions.storyPackSections / SqliteExtensionPort，注册 native.canon（13 插件），抽离并拆分独立工作区包 @dramaticer/canon（单文件 <= 530 行、G9 = 0、gate-baseline.json 清零 >1000 行巨型文件），pnpm check（348 文件/2872 用例）与 v5-canon*.spec.ts（22/22 E2E）全绿
+- 2026-12-05 修复 p2-stage-studio/01 Wave 2：.dramaticer.zip 跨库 importSection 增加 canon_books/canon_events 外键守卫（含冲突 book_id 防误绑）与 ALLOWED_CANON_TABLE_COLUMNS 列白名单并补齐集成测试，pnpm check 全绿

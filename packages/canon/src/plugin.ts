@@ -245,6 +245,34 @@ export function createCanonStoryPluginFactory(): StoryExtensionPluginFactory<Sto
 	};
 }
 
+const ALLOWED_CANON_TABLE_COLUMNS: Record<
+	"story_canon" | "canon_cursors",
+	ReadonlySet<string>
+> = {
+	story_canon: new Set([
+		"story_id",
+		"book_id",
+		"start_event_id",
+		"start_chapter_ordinal",
+		"identity_kind",
+		"player_entity_name",
+		"player_page",
+		"allow_full_book_spoilers",
+		"window_mode",
+		"pending_advance",
+		"created_at",
+	]),
+	canon_cursors: new Set([
+		"story_id",
+		"node_id",
+		"event_id",
+		"event_ordinal",
+		"chapter_ordinal",
+		"from_here",
+		"created_at",
+	]),
+};
+
 /** 故事包导入/导出的原著片段编解码器（`storyCanon` + `canonCursors`）。 */
 export function createCanonStoryPackSectionCodec(): StoryPackSectionCodec {
 	return {
@@ -269,23 +297,55 @@ export function createCanonStoryPackSectionCodec(): StoryPackSectionCodec {
 		},
 		importSection({ db, storyId, worldData, nodeIdMap }) {
 			const rawCanon = worldData.storyCanon;
-			if (isJsonObject(rawCanon) && typeof rawCanon.book_id === "string") {
+			const hasStoryCanonPayload = rawCanon !== undefined && rawCanon !== null;
+			let importedBookId: string | null = null;
+			if (
+				isJsonObject(rawCanon) &&
+				typeof rawCanon.book_id === "string" &&
+				typeof rawCanon.start_event_id === "number" &&
+				Number.isInteger(rawCanon.start_event_id)
+			) {
 				const bookExists = db
 					.prepare("SELECT 1 FROM canon_books WHERE id = ?")
 					.get(rawCanon.book_id);
-				if (bookExists !== undefined) {
+				const startEventExists =
+					bookExists !== undefined &&
+					db
+						.prepare("SELECT 1 FROM canon_events WHERE id = ? AND book_id = ?")
+						.get(rawCanon.start_event_id, rawCanon.book_id) !== undefined;
+				if (bookExists !== undefined && startEventExists) {
 					insertRowCompat(db, "story_canon", {
 						...rawCanon,
 						story_id: storyId,
 					});
+					importedBookId = rawCanon.book_id;
 				}
 			}
+			const canImportCursors = importedBookId !== null || !hasStoryCanonPayload;
 			const rawCursors = worldData.canonCursors;
-			if (Array.isArray(rawCursors)) {
+			if (canImportCursors && Array.isArray(rawCursors)) {
 				for (const item of rawCursors) {
-					if (!isJsonObject(item) || typeof item.node_id !== "string") continue;
+					if (
+						!isJsonObject(item) ||
+						typeof item.node_id !== "string" ||
+						typeof item.event_id !== "number" ||
+						!Number.isInteger(item.event_id)
+					) {
+						continue;
+					}
 					const mappedNodeId = nodeIdMap.get(item.node_id);
 					if (mappedNodeId === undefined) continue;
+					const eventExists =
+						importedBookId !== null
+							? db
+									.prepare(
+										"SELECT 1 FROM canon_events WHERE id = ? AND book_id = ?",
+									)
+									.get(item.event_id, importedBookId) !== undefined
+							: db
+									.prepare("SELECT 1 FROM canon_events WHERE id = ?")
+									.get(item.event_id) !== undefined;
+					if (!eventExists) continue;
 					insertRowCompat(db, "canon_cursors", {
 						...item,
 						story_id: storyId,
@@ -299,14 +359,16 @@ export function createCanonStoryPackSectionCodec(): StoryPackSectionCodec {
 
 function insertRowCompat(
 	db: Parameters<StoryPackSectionCodec["importSection"]>[0]["db"],
-	table: string,
+	table: "story_canon" | "canon_cursors",
 	row: Record<string, unknown>,
 ): void {
-	const cols = Object.keys(row);
+	const allowed = ALLOWED_CANON_TABLE_COLUMNS[table];
+	const cols = Object.keys(row).filter((col) => allowed.has(col));
+	if (cols.length === 0) return;
 	const placeholders = cols.map(() => "?").join(", ");
 	db.prepare(
 		`INSERT OR IGNORE INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`,
-	).run(...cols.map((col) => row[col]));
+	).run(...cols.map((col) => row[col] ?? null));
 }
 
 /** 将原著故事插件与故事包片段编解码器叠加到现有 `HostExtensions`（幂等去重）。 */
