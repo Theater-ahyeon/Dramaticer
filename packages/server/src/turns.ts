@@ -17,15 +17,28 @@ import {
 	type TurnStartedInfo,
 	generateAssistantTurn,
 	isCasConflictError,
+	isPlanWritingMode,
 	regenerateAssistantTurn,
 	resolveTurnMode,
 } from "@dramaticer/core";
-import { type ApiErrorBody, toDisplayedBlocks } from "@dramaticer/protocol";
+import {
+	type ActiveTurnStatusView,
+	type ApiErrorBody,
+	type TurnAbortResultView,
+	type WritingMode,
+	toDisplayedBlocks,
+} from "@dramaticer/protocol";
+import {
+	ActiveTurnHub,
+	type ActiveTurnHubOptions,
+	type ActiveTurnSession,
+	type AttachActiveTurnOptions,
+	type BeginActiveTurnOptions,
+} from "./active-turns.js";
 import type { BackgroundScheduler } from "./background.js";
 import { HttpError } from "./http.js";
 import { assertHeadCas } from "./routes-common.js";
 import type { StoryRuntime, StoryRuntimeManager } from "./runtime.js";
-import { type SseStream, createSseStream } from "./sse.js";
 
 /** 每个故事同一时间只允许一个回合；冲突的请求直接返回 409。 */
 export interface TurnTicket {
@@ -34,53 +47,65 @@ export interface TurnTicket {
 	release(): void;
 }
 
-interface ActiveTurn {
-	readonly controller: AbortController;
-	readonly done: Promise<void>;
-}
-
 export class TurnCoordinator {
-	readonly #active = new Map<string, ActiveTurn>();
+	readonly #hub: ActiveTurnHub;
+
+	constructor(options?: ActiveTurnHubOptions) {
+		this.#hub = new ActiveTurnHub(options);
+	}
 
 	isActive(storyId: string): boolean {
-		return this.#active.has(storyId);
+		return this.#hub.isActive(storyId);
 	}
 
 	hasAnyActive(): boolean {
-		return this.#active.size > 0;
+		return this.#hub.hasAnyActive();
 	}
 
 	activeCount(): number {
-		return this.#active.size;
+		return this.#hub.activeCount();
+	}
+
+	beginSession(
+		storyId: string,
+		options?: BeginActiveTurnOptions,
+	): ActiveTurnSession | null {
+		return this.#hub.begin(storyId, options);
 	}
 
 	begin(storyId: string): TurnTicket | null {
-		if (this.#active.has(storyId)) return null;
-		const controller = new AbortController();
-		const finished = Promise.withResolvers<void>();
-		this.#active.set(storyId, { controller, done: finished.promise });
-		let released = false;
+		const session = this.#hub.begin(storyId);
+		if (session === null) return null;
 		return {
-			signal: controller.signal,
-			abort: (reason?: unknown) => {
-				if (!controller.signal.aborted) controller.abort(reason);
-			},
-			release: () => {
-				if (released) return;
-				released = true;
-				this.#active.delete(storyId);
-				finished.resolve();
-			},
+			signal: session.signal,
+			abort: (reason?: unknown) => session.abort(reason),
+			release: () => session.discard(),
 		};
+	}
+
+	getActiveStatus(storyId: string): ActiveTurnStatusView {
+		return this.#hub.getStatus(storyId);
+	}
+
+	attachStream(
+		storyId: string,
+		res: ServerResponse,
+		options?: AttachActiveTurnOptions,
+	): Promise<void> | null {
+		return this.#hub.attachStream(storyId, res, options);
+	}
+
+	abortTurn(
+		storyId: string,
+		runId: string,
+		reason?: unknown,
+	): Promise<TurnAbortResultView | null> {
+		return this.#hub.abortTurn(storyId, runId, reason);
 	}
 
 	/** 服务端关闭时中止全部回合，并等它们把已生成的内容写完。 */
 	async abortAll(reason: unknown = new Error("服务端关闭")): Promise<void> {
-		const entries = [...this.#active.values()];
-		for (const entry of entries) {
-			if (!entry.controller.signal.aborted) entry.controller.abort(reason);
-		}
-		await Promise.all(entries.map((entry) => entry.done));
+		await this.#hub.abortAll(reason);
 	}
 }
 
@@ -148,7 +173,7 @@ interface GenerationHooks {
 interface StreamTurnOptions {
 	readonly res: ServerResponse;
 	readonly storyId: string;
-	readonly ticket: TurnTicket;
+	readonly session: ActiveTurnSession;
 	readonly options: TurnRouteOptions;
 	/** 流开始前准备楼层，返回 turn.started 里要带的用户楼层 id。 */
 	readonly prepare: (
@@ -178,8 +203,8 @@ export interface TurnRequestInputs {
 }
 
 /**
- * `POST /api/stories/:id/turns` 的 SSE 实现：先建用户楼层，再流式生成；
- * 客户端断开时中止上游并保存已经生成的部分正文。
+ * `POST /api/stories/:id/turns` 的 SSE 实现：先建用户楼层，再启动由服务端持有生命周期的流式生成；
+ * 客户端断开/切页仅断开当前 SSE 订阅，后台继续生成并落库，可随时按 `?from=<seq>` 续接。
  */
 export async function handleTurnStream(
 	res: ServerResponse,
@@ -193,11 +218,20 @@ export async function handleTurnStream(
 		storyId,
 		inputs.turnMode ?? null,
 	);
+	const displayMode = resolveDisplayWritingMode(
+		options.store,
+		storyId,
+		turnMode,
+	);
 	if (inputs.cas !== undefined) {
 		assertHeadCas(options.store, storyId, inputs.cas);
 	}
-	const ticket = options.turns.begin(storyId);
-	if (ticket === null) {
+	const session = options.turns.beginSession(storyId, {
+		mode: displayMode,
+		heartbeatMs: options.heartbeatMs,
+		...(options.now === undefined ? {} : { now: options.now }),
+	});
+	if (session === null) {
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
 	}
 	let userNodeId: string | null = null;
@@ -205,7 +239,7 @@ export async function handleTurnStream(
 	await streamTurn({
 		res,
 		storyId,
-		ticket,
+		session,
 		options,
 		prepare: async () => {
 			const head = options.store.getHead(storyId);
@@ -282,14 +316,23 @@ export async function handleRetryStream(
 		);
 	}
 	const storyId = userNode.storyId;
-	const ticket = options.turns.begin(storyId);
-	if (ticket === null) {
+	const resolvedMode = resolveRequestedTurnMode(
+		options.store,
+		storyId,
+		turnMode,
+	);
+	const session = options.turns.beginSession(storyId, {
+		mode: resolveDisplayWritingMode(options.store, storyId, resolvedMode),
+		heartbeatMs: options.heartbeatMs,
+		...(options.now === undefined ? {} : { now: options.now }),
+	});
+	if (session === null) {
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
 	}
 	await streamTurn({
 		res,
 		storyId,
-		ticket,
+		session,
 		options,
 		prepare: async () => userNode.id,
 		run: async (runtime, signal, hooks) =>
@@ -337,14 +380,19 @@ export async function handleRegenerateStream(
 	if (cas !== undefined) {
 		assertHeadCas(options.store, storyId, cas);
 	}
-	const ticket = options.turns.begin(storyId);
-	if (ticket === null) {
+	const resolvedMode = resolveRequestedTurnMode(options.store, storyId, null);
+	const session = options.turns.beginSession(storyId, {
+		mode: resolveDisplayWritingMode(options.store, storyId, resolvedMode),
+		heartbeatMs: options.heartbeatMs,
+		...(options.now === undefined ? {} : { now: options.now }),
+	});
+	if (session === null) {
 		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
 	}
 	await streamTurn({
 		res,
 		storyId,
-		ticket,
+		session,
 		options,
 		prepare: async () => {
 			if (cas !== undefined) {
@@ -407,42 +455,78 @@ function turnOptions(
 }
 
 async function streamTurn(stream: StreamTurnOptions): Promise<void> {
-	const { res, storyId, ticket, options } = stream;
-	let sse: SseStream | null = null;
-	let clientGone = false;
-	let heartbeat: NodeJS.Timeout | undefined;
+	const { res, storyId, session, options } = stream;
 	let userNodeId: string | null = null;
-	let started = false;
-	const activeRuns: string[] = [];
-	const sendStarted = (runId: string | null): void => {
-		if (started || sse === null || clientGone || userNodeId === null) return;
-		started = true;
-		sse.send("turn.started", { storyId, userNodeId, runId });
-	};
-	const onClose = (): void => {
-		if (res.writableEnded) return;
-		clientGone = true;
-		ticket.abort(new Error("客户端断开连接"));
-	};
-	res.once("close", onClose);
+	let runtime: StoryRuntime;
 	try {
 		if (options.runtime === null) {
 			throw new HttpError(500, "internal", "服务端没有配置渠道");
 		}
-		const runtime = await options.runtime.get(storyId);
-		if (clientGone || ticket.signal.aborted) return;
-		userNodeId = await stream.prepare(runtime, ticket.signal);
-		if (clientGone || ticket.signal.aborted) return;
-		sse = createSseStream(res);
-		heartbeat = setInterval(
-			() => sse?.comment("ping"),
-			Math.max(1, options.heartbeatMs),
-		);
-		heartbeat.unref();
-		const now = options.now ?? Date.now;
-		let lastBlocksAt = Number.NEGATIVE_INFINITY;
-		let lastDraftAt = Number.NEGATIVE_INFINITY;
-		const result = await stream.run(runtime, ticket.signal, {
+		runtime = await options.runtime.get(storyId);
+		if (session.signal.aborted) {
+			session.discard();
+			return;
+		}
+		userNodeId = await stream.prepare(runtime, session.signal);
+		session.setUserNodeId(userNodeId);
+		if (session.signal.aborted) {
+			session.discard();
+			return;
+		}
+	} catch (error) {
+		session.discard();
+		throw error;
+	}
+
+	const subscriberDone =
+		res.writableEnded || res.destroyed
+			? Promise.resolve()
+			: session.attach(res, 0);
+
+	void runDetachedTurn({
+		storyId,
+		userNodeId,
+		runtime,
+		session,
+		options,
+		run: stream.run,
+	});
+
+	await subscriberDone;
+}
+
+async function runDetachedTurn(input: {
+	readonly storyId: string;
+	readonly userNodeId: string;
+	readonly runtime: StoryRuntime;
+	readonly session: ActiveTurnSession;
+	readonly options: TurnRouteOptions;
+	readonly run: StreamTurnOptions["run"];
+}): Promise<void> {
+	const { storyId, userNodeId, runtime, session, options, run } = input;
+	let started = false;
+	const activeRuns: string[] = [];
+	const sendStarted = (runId: string | null): void => {
+		if (started) return;
+		started = true;
+		if (runId !== null) session.setDeepRunId(runId);
+		session.emit("turn.started", {
+			storyId,
+			userNodeId,
+			runId,
+			streamId: session.streamId,
+		});
+	};
+	const unregisterRuns = (): void => {
+		for (const runId of activeRuns) options.runs.unregister(runId);
+		activeRuns.length = 0;
+	};
+	const now = options.now ?? Date.now;
+	let lastBlocksAt = Number.NEGATIVE_INFINITY;
+	let lastDraftAt = Number.NEGATIVE_INFINITY;
+	let shouldScheduleBackground = false;
+	try {
+		const result = await run(runtime, session.signal, {
 			onTurnStarted: (startedTurn) => {
 				sendStarted(startedTurn.runId);
 				const handle = startedTurn.handle;
@@ -453,44 +537,37 @@ async function streamTurn(stream: StreamTurnOptions): Promise<void> {
 					storyId,
 					push: (text) => {
 						handle.pushGuidance(text);
-						if (!clientGone && sse !== null) {
-							sse.send("turn.steering", { runId: handle.runId, text });
-						}
+						session.emit("turn.steering", { runId: handle.runId, text });
 					},
 				});
 			},
 			onTextDelta: (delta, snapshot) => {
-				if (clientGone || sse === null) return;
-				sse.send("text.delta", { delta });
+				session.emit("text.delta", { delta });
 				const current = now();
 				if (current - lastBlocksAt >= 100) {
 					lastBlocksAt = current;
-					sse.send("blocks.replace", {
+					session.emit("blocks.replace", {
 						blocks: toDisplayedBlocks(snapshot),
 					});
 				}
 			},
 			onThinkingDelta: (delta) => {
-				if (clientGone || sse === null) return;
-				sse.send("thinking.delta", { delta });
+				session.emit("thinking.delta", { delta });
 			},
 			onToolCall: (call) => {
-				if (clientGone || sse === null) return;
-				sse.send("tool.call", { name: call.name, ok: call.ok });
+				session.emit("tool.call", { name: call.name, ok: call.ok });
 			},
 			onToolProgress: (event) => {
-				if (clientGone || sse === null) return;
-				sse.send("turn.progress", {
+				session.emit("turn.progress", {
 					phase: event.phase,
 					detail: event.detail,
 				});
 			},
 			onDraftReplace: (draft) => {
-				if (clientGone || sse === null) return;
 				const current = now();
 				if (current - lastDraftAt >= 100) {
 					lastDraftAt = current;
-					sse.send("draft.replace", {
+					session.emit("draft.replace", {
 						text: draft.text,
 						version: draft.version,
 					});
@@ -498,28 +575,31 @@ async function streamTurn(stream: StreamTurnOptions): Promise<void> {
 			},
 			now,
 		});
-		if (clientGone || sse === null) return;
-		sse.send("blocks.replace", { blocks: toDisplayedBlocks(result.blocks) });
+		session.emit("blocks.replace", {
+			blocks: toDisplayedBlocks(result.blocks),
+		});
 		const deep = result.trace.deep;
-		const run = result.trace.run;
-		if (deep !== null && run !== null && deep.commit !== "none") {
-			sse.send("turn.committed", {
+		const traceRun = result.trace.run;
+		if (deep !== null && traceRun !== null && deep.commit !== "none") {
+			session.emit("turn.committed", {
 				storyId,
-				runId: run.runId,
+				runId: traceRun.runId,
 				nodeId: result.node.id,
 				blocks: toDisplayedBlocks(result.blocks),
 				commit: deep.commit,
 			});
 		}
 		if (result.trace.llm.stopReason === "aborted") {
-			sse.send("turn.error", {
+			session.emit("turn.error", {
 				code: "upstream_error",
 				message: "回合被中止，已经生成的内容已保存",
 			});
 			options.log("回合被中止：已保留部分正文");
+			unregisterRuns();
+			session.finish("aborted");
 			return;
 		}
-		sse.send("turn.completed", {
+		session.emit("turn.completed", {
 			storyId,
 			userNode: result.userNode,
 			node: result.node,
@@ -530,23 +610,47 @@ async function streamTurn(stream: StreamTurnOptions): Promise<void> {
 			trace: result.trace,
 			firstTokenMs: result.trace.timing.firstTokenMs,
 		});
-		options.scheduler?.schedule(storyId);
+		unregisterRuns();
+		session.finish("completed");
+		shouldScheduleBackground = true;
 	} catch (error) {
-		if (sse === null) throw error;
-		if (!clientGone) {
-			sendStarted(null);
-			sse.send("turn.error", toTurnError(error));
+		sendStarted(null);
+		if (session.signal.aborted) {
+			session.emit("turn.error", {
+				code: "upstream_error",
+				message: "回合已中止",
+			});
+			options.log("回合已中止");
+			unregisterRuns();
+			session.finish("aborted");
+		} else {
+			session.emit("turn.error", toTurnError(error));
 			options.log(
 				`回合失败：${error instanceof Error ? (error.stack ?? error.message) : String(error)}`,
 			);
+			unregisterRuns();
+			session.finish("error");
 		}
 	} finally {
-		clearInterval(heartbeat);
-		res.off("close", onClose);
-		for (const runId of activeRuns) options.runs.unregister(runId);
-		ticket.release();
-		sse?.close();
+		unregisterRuns();
+		if (!session.isFinished) {
+			session.finish("error");
+		}
+		if (shouldScheduleBackground) {
+			options.scheduler?.schedule(storyId);
+		}
 	}
+}
+
+function resolveDisplayWritingMode(
+	store: StoryStore,
+	storyId: string,
+	turnMode: TurnMode,
+): WritingMode {
+	if (turnMode === "fast" && isPlanWritingMode(store, storyId)) {
+		return "plan";
+	}
+	return turnMode;
 }
 
 /** 写任何楼层之前先解析模式与防失控上限；配置非法时按 400 拒绝。 */

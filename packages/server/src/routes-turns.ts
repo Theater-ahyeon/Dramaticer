@@ -34,10 +34,12 @@ import {
 	setScenePace,
 } from "@dramaticer/core";
 import {
+	type ActiveTurnStatusView,
 	DEFAULT_IMAGE_CONFIG,
 	type ImageConfig,
 	type NodeCorrectResult,
 	type SceneControlResult,
+	type TurnAbortResultView,
 	type TurnSteeringAcceptedView,
 	type WritingModeSettingsView,
 } from "@dramaticer/protocol";
@@ -190,6 +192,74 @@ export async function handleTurnSteering(
 	}
 	const accepted: TurnSteeringAcceptedView = { runId };
 	sendJson(res, 202, accepted);
+}
+
+/**
+ * `GET /api/stories/:id/turns/active`：
+ * - 不带 `from` 且未请求 SSE 时，返回该故事当前生成流状态（`ActiveTurnStatusView`）；
+ * - 携带 `?from=<seq>` 或 `Accept: text/event-stream` 时，回放 `seq > from` 的缓冲事件并无缝续接实时流。
+ */
+export async function handleActiveTurn(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	options: ApiRouteOptions,
+	storyId: string,
+): Promise<void> {
+	requireStory(options.store, storyId);
+	const fromParam = url.searchParams.get("from");
+	const accept = req.headers.accept ?? "";
+	const wantsSse = fromParam !== null || accept.includes("text/event-stream");
+	if (!wantsSse) {
+		const status: ActiveTurnStatusView = options.turns.getActiveStatus(storyId);
+		sendJson(res, 200, status);
+		return;
+	}
+	let fromSeq = 0;
+	if (fromParam !== null) {
+		if (!/^(0|[1-9]\d*)$/.test(fromParam)) {
+			throw fieldError("from", "from 必须是非负整数");
+		}
+		const parsed = Number(fromParam);
+		if (!Number.isSafeInteger(parsed)) {
+			throw fieldError("from", "from 超出合法整数范围");
+		}
+		fromSeq = parsed;
+	}
+	const runIdParam = url.searchParams.get("runId");
+	const runId =
+		runIdParam !== null && runIdParam.trim().length > 0
+			? runIdParam.trim()
+			: undefined;
+	const attached = options.turns.attachStream(storyId, res, {
+		fromSeq,
+		...(runId === undefined ? {} : { runId }),
+	});
+	if (attached === null) {
+		throw new HttpError(404, "not_found", "这个故事当前没有可续接的生成流");
+	}
+	await attached;
+}
+
+/**
+ * `POST /api/stories/:id/turns/:runId/abort`：
+ * 显式中止指定故事正在运行的生成流，等待上游退出并保存已生成正文后返回结果。
+ */
+export async function handleTurnAbort(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+	runId: string,
+): Promise<void> {
+	requireStory(options.store, storyId);
+	const result: TurnAbortResultView | null = await options.turns.abortTurn(
+		storyId,
+		runId,
+	);
+	if (result === null) {
+		throw new HttpError(404, "not_found", `运行不存在：${runId}`);
+	}
+	sendJson(res, 200, result);
 }
 
 export function readOptionalMode(value: unknown): TurnMode | null {

@@ -548,4 +548,77 @@ describe("ApiClient", () => {
 			expectedRevision: 3,
 		});
 	});
+
+	it("活跃回合查询、?from=<seq> 续接流与显式中止接口拼装正确路径与方法", async () => {
+		const { client: statusClient, calls: statusCalls } = clientFor(() =>
+			jsonResponse({
+				storyId: "s 1",
+				active: true,
+				status: "running",
+				runId: "turn-1",
+				deepRunId: null,
+				userNodeId: "u1",
+				mode: "fast",
+				lastSeq: 5,
+				firstSeq: 1,
+				startedAt: 1000,
+				firstTokenMs: 120,
+				finishedAt: null,
+			}),
+		);
+		const status = await statusClient.getActiveTurn("s 1");
+		expect(status.active).toBe(true);
+		expect(status.runId).toBe("turn-1");
+		expect(statusCalls[0]?.init.method).toBe("GET");
+		expect(statusCalls[0]?.url).toBe("/api/stories/s%201/turns/active");
+
+		const { client: streamClient, calls: streamCalls } = clientFor(() =>
+			sseResponse(
+				'id: 6\nevent: text.delta\ndata: {"delta":"续"}\n\n' +
+					'id: 7\nevent: turn.completed\ndata: {"storyId":"s 1"}\n\n',
+			),
+		);
+		const controller = new AbortController();
+		const events = [];
+		for await (const event of streamClient.streamActiveTurn(
+			"s 1",
+			5,
+			controller.signal,
+		)) {
+			events.push(event);
+		}
+		expect(events.map((e) => e.event)).toEqual([
+			"text.delta",
+			"turn.completed",
+		]);
+		expect(streamCalls[0]?.init.method).toBe("GET");
+		expect(streamCalls[0]?.url).toBe("/api/stories/s%201/turns/active?from=5");
+		expect(streamCalls[0]?.init.signal).toBe(controller.signal);
+
+		const { client: errStreamClient } = clientFor(() =>
+			sseResponse(
+				'id: 8\nevent: turn.error\ndata: {"code":"upstream_error","message":"回合已中止"}\n\n',
+			),
+		);
+		await expect(async () => {
+			for await (const _ of errStreamClient.streamActiveTurn("s 1", 7)) {
+				// consume
+			}
+		}).rejects.toMatchObject({
+			body: { code: "upstream_error", message: "回合已中止" },
+		});
+
+		const { client: abortClient, calls: abortCalls } = clientFor(() =>
+			jsonResponse({
+				storyId: "s 1",
+				runId: "run/1",
+				aborted: true,
+				status: "aborted",
+			}),
+		);
+		const aborted = await abortClient.abortTurn("s 1", "run/1");
+		expect(aborted.aborted).toBe(true);
+		expect(abortCalls[0]?.init.method).toBe("POST");
+		expect(abortCalls[0]?.url).toBe("/api/stories/s%201/turns/run%2F1/abort");
+	});
 });

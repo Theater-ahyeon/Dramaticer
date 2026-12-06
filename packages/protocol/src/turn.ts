@@ -67,6 +67,44 @@ export interface TurnStartedPayload {
 	readonly userNodeId: string;
 	/** 深回合的运行 id；快回合没有运行记录，为 null。 */
 	readonly runId: string | null;
+	/** 服务端流式生命周期 id（快/规划/深度回合均有，用于断线续接与显式中止）。 */
+	readonly streamId?: string;
+}
+
+/** 故事当前回合生成流的运行状态。 */
+export type ActiveTurnStatus =
+	| "idle"
+	| "running"
+	| "completed"
+	| "aborted"
+	| "error";
+
+/** `GET /api/stories/:id/turns/active` 的只读状态快照。 */
+export interface ActiveTurnStatusView {
+	readonly storyId: string;
+	readonly active: boolean;
+	readonly status: ActiveTurnStatus;
+	/** 用于显式中止与断线续接的运行 id（进行中或短窗口回放内非空）。 */
+	readonly runId: string | null;
+	/** 深回合的持久化运行 id（仅深回合非空，用于追加指引）。 */
+	readonly deepRunId: string | null;
+	readonly userNodeId: string | null;
+	readonly mode: WritingMode | null;
+	/** 当前缓冲中最新事件序号（无事件时为 0）。 */
+	readonly lastSeq: number;
+	/** 当前缓冲中最早可回放事件序号（无事件时为 0）。 */
+	readonly firstSeq: number;
+	readonly startedAt: number | null;
+	readonly firstTokenMs: number | null;
+	readonly finishedAt: number | null;
+}
+
+/** `POST /api/stories/:id/turns/:runId/abort` 的响应体。 */
+export interface TurnAbortResultView {
+	readonly storyId: string;
+	readonly runId: string;
+	readonly aborted: boolean;
+	readonly status: ActiveTurnStatus;
 }
 
 export interface TextDeltaPayload {
