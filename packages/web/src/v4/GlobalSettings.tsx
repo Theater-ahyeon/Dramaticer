@@ -23,6 +23,12 @@ const LazyImageSettings = lazy(() =>
 	import("./ImageSettings").then((mod) => ({ default: mod.ImageSettings })),
 );
 
+const LazyUsageDiagnosticsCard = lazy(() =>
+	import("./UsageDiagnosticsCard").then((mod) => ({
+		default: mod.UsageDiagnosticsCard,
+	})),
+);
+
 const ROLE_LABELS: Readonly<Record<string, string>> = {
 	writer: "正文",
 	settler: "记忆整理",
@@ -30,7 +36,13 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 	judge: "评测",
 };
 
-type SettingsSection = "channels" | "presets" | "visual" | "lan" | "appearance";
+type SettingsSection =
+	| "channels"
+	| "presets"
+	| "visual"
+	| "lan"
+	| "diagnostics"
+	| "appearance";
 
 const SECTIONS: readonly {
 	readonly id: SettingsSection;
@@ -40,6 +52,7 @@ const SECTIONS: readonly {
 	{ id: "presets", label: "预设库" },
 	{ id: "visual", label: "视觉与朗读" },
 	{ id: "lan", label: "局域网配对" },
+	{ id: "diagnostics", label: "用量与诊断" },
 	{ id: "appearance", label: "外观与备份" },
 ];
 
@@ -84,7 +97,7 @@ export function GlobalSettings() {
 				<div>
 					<h1>全局设置</h1>
 					<p>
-						管理模型渠道、预设库、视觉后端、局域网配对、外观与备份，跨所有故事共用。
+						管理模型渠道、预设库、视觉后端、局域网配对、用量与诊断及外观备份，跨所有故事共用。
 					</p>
 				</div>
 			</div>
@@ -201,6 +214,14 @@ export function GlobalSettings() {
 					{section === "lan" ? (
 						<div className="gs-section">
 							<LanAccessSection />
+						</div>
+					) : null}
+
+					{section === "diagnostics" ? (
+						<div className="gs-section" data-testid="diagnostics-section">
+							<Suspense fallback={<p className="muted">正在加载用量与诊断…</p>}>
+								<LazyUsageDiagnosticsCard />
+							</Suspense>
 						</div>
 					) : null}
 

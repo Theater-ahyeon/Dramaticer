@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpTransport } from "../src/api/http";
+import { GlobalSettings } from "../src/v4/GlobalSettings";
 import { LanAccessSection } from "../src/v4/LanAccessSection";
 import { UsageDiagnosticsCard } from "../src/v4/UsageDiagnosticsCard";
 import { exportStoryFile } from "../src/v4/story-export";
@@ -83,5 +85,15 @@ describe("用量统计与诊断卡片 / 局域网配对区块渲染", () => {
 	it("LanAccessSection 可无报错服务端渲染", () => {
 		const html = renderToStaticMarkup(<LanAccessSection />);
 		expect(html).toContain("局域网访问");
+	});
+
+	it("GlobalSettings?section=diagnostics 展示用量与诊断分组入口", () => {
+		const html = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/settings?section=diagnostics"]}>
+				<GlobalSettings />
+			</MemoryRouter>,
+		);
+		expect(html).toContain("用量与诊断");
+		expect(html).toContain('data-testid="diagnostics-section"');
 	});
 });
