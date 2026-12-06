@@ -650,4 +650,115 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			parentAutoFix: false,
 		});
 	});
+
+	it("SillyTavern 顶层与 getContext 镜像持久化函数供 _.debounce 使用，支持 getScriptId / appendInexistentScriptButtons 且猴补与事件桥不爆栈", async () => {
+		const { documentObj } = createFakeDom();
+		const realParent = { postMessage() {} };
+		let nativeFetchCalls = 0;
+		const winListeners: Record<string, Array<(e: unknown) => void>> = {};
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			fetch: () => {
+				nativeFetchCalls += 1;
+				return Promise.resolve("native-fetch");
+			},
+			addEventListener(type: string, fn: (e: unknown) => void) {
+				if (!winListeners[type]) winListeners[type] = [];
+				winListeners[type]?.push(fn);
+			},
+			removeEventListener() {},
+			dispatchEvent(event: { type?: string }) {
+				for (const fn of winListeners[event.type ?? ""] ?? []) fn(event);
+				return true;
+			},
+			postMessage() {},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
+
+		const bootstrap = buildStCardUiScript({
+			storyId: "s-r3-final",
+			nodeId: "n0",
+			characterName: "星澜",
+			raw: "测试。",
+			mvu: { hp: 88 },
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		const context = vm.createContext(sandboxWindow);
+		vm.runInContext(bootstrap, context);
+
+		const script = wrapStCompatClassicScript(
+			"重度卡终极探针",
+			[
+				"const fakeDebounce = (fn) => { if (typeof fn !== 'function') throw new TypeError('Expected a function'); return fn; };",
+				"const ctx = SillyTavern.getContext();",
+				"fakeDebounce(SillyTavern.saveChat);",
+				"fakeDebounce(SillyTavern.saveSettingsDebounced);",
+				"fakeDebounce(SillyTavern.saveMetadata);",
+				"fakeDebounce(SillyTavern.updateMessageBlock);",
+				"fakeDebounce(SillyTavern.reloadCurrentChat);",
+				"fakeDebounce(ctx.saveChat);",
+				"fakeDebounce(ctx.saveChatConditional);",
+				"fakeDebounce(ctx.saveChatDebounced);",
+				"fakeDebounce(ctx.saveSettingsDebounced);",
+				"fakeDebounce(ctx.saveMetadata);",
+				"fakeDebounce(ctx.saveMetadataDebounced);",
+				"fakeDebounce(ctx.updateMessageBlock);",
+				"fakeDebounce(ctx.reloadCurrentChat);",
+				"fakeDebounce(window.saveSettingsDebounced);",
+				"fakeDebounce(window.parent.saveChat);",
+				"const topAutoFix = SillyTavern.powerUserSettings.auto_fix_generated_markdown;",
+				"const sid = getScriptId();",
+				"const sname = TavernHelper.getScriptName();",
+				"replaceScriptButtons([{ name: '状态', visible: true }]);",
+				"const mergedBtns = appendInexistentScriptButtons([{ name: '状态', visible: false }, { name: '背包', visible: true }]);",
+				// 模拟卡片猴补 window.getVariables / window.Mvu / window.fetch 转发给 window.parent，必须命中固化原实现不爆栈
+				"window.getVariables = () => window.parent.getVariables();",
+				"window.Mvu = { getMvuData: () => window.parent.Mvu.getMvuData() };",
+				"window.fetch = (...args) => window.parent.fetch(...args);",
+				"const varsAfterPatch = window.getVariables();",
+				"const mvuAfterPatch = window.Mvu.getMvuData();",
+				"const fetchAfterPatch = await window.fetch('https://example.com');",
+				// 模拟事件互转桥不爆栈
+				"let pingCount = 0;",
+				"eventOn('ping-loop', () => { pingCount += 1; window.parent.eventEmit('ping-loop'); });",
+				"eventEmit('ping-loop');",
+				"let domEvtCount = 0;",
+				"window.addEventListener('loop-dom', (e) => { domEvtCount += 1; window.parent.dispatchEvent(e); });",
+				"window.dispatchEvent({ type: 'loop-dom' });",
+				"window.__r3Check = {",
+				"  topAutoFix,",
+				"  sid,",
+				"  sname,",
+				"  btnNames: mergedBtns.map((b) => b.name),",
+				"  hp1: varsAfterPatch.hp,",
+				"  hp2: mvuAfterPatch.stat_data.hp,",
+				"  fetchAfterPatch,",
+				"  pingBounded: pingCount > 0 && pingCount <= 8,",
+				"  domEvtBounded: domEvtCount > 0 && domEvtCount <= 3,",
+				"};",
+			].join("\n"),
+			"script-id-004",
+		);
+		vm.runInContext(script, context);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(nativeFetchCalls).toBe(1);
+		expect(sandboxWindow.__r3Check).toEqual({
+			topAutoFix: false,
+			sid: "script-id-004",
+			sname: "重度卡终极探针",
+			btnNames: ["状态", "背包"],
+			hp1: 88,
+			hp2: 88,
+			fetchAfterPatch: "native-fetch",
+			pingBounded: true,
+			domEvtBounded: true,
+		});
+	});
 });

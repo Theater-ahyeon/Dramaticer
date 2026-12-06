@@ -337,17 +337,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function eventMakeLast(type, listener) {
 		return addListener(type, listener, false, "last");
 	}
+	var emitDepth = Object.create(null);
 	function eventEmit(type) {
-		var args = Array.prototype.slice.call(arguments, 1);
-		var list = (listeners[type] || []).slice();
-		for (var index = 0; index < list.length; index += 1) {
-			var entry = list[index];
-			if (entry.once) removeListener(type, entry);
-			try {
-				entry.listener.apply(undefined, args);
-			} catch (error) {
-				report(error);
+		var depth = emitDepth[type] || 0;
+		if (depth >= 8) return;
+		emitDepth[type] = depth + 1;
+		try {
+			var args = Array.prototype.slice.call(arguments, 1);
+			var list = (listeners[type] || []).slice();
+			for (var index = 0; index < list.length; index += 1) {
+				var entry = list[index];
+				if (entry.once) removeListener(type, entry);
+				try {
+					entry.listener.apply(undefined, args);
+				} catch (error) {
+					report(error);
+				}
 			}
+		} finally {
+			emitDepth[type] = depth;
 		}
 	}
 	function eventRemoveListener(type, listener) {
@@ -1207,6 +1215,23 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		return "1.12.11";
 	}
 	var scriptButtonsCache = [];
+	var scriptInfoCache = "";
+	function getScriptId() {
+		return String(window.__stCurrentScriptId || boot.rendererId || boot.storyId || "st-helper-host");
+	}
+	function getScriptName() {
+		return String(window.__stCurrentScriptName || boot.characterName || "card-script");
+	}
+	function getScriptInfo() {
+		return scriptInfoCache;
+	}
+	function replaceScriptInfo(info) {
+		scriptInfoCache = info === undefined || info === null ? "" : String(info);
+		return scriptInfoCache;
+	}
+	function getIframeName() {
+		return String(window.__stCurrentScriptId || boot.nodeId || boot.storyId || "st-frame");
+	}
 	function getScriptButtons() {
 		return clone(scriptButtonsCache);
 	}
@@ -1215,6 +1240,104 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			scriptButtonsCache = clone(buttons);
 		}
 		return clone(scriptButtonsCache);
+	}
+	function appendInexistentScriptButtons(buttons) {
+		if (!Array.isArray(buttons)) return clone(scriptButtonsCache);
+		var existing = Object.create(null);
+		for (var i = 0; i < scriptButtonsCache.length; i += 1) {
+			var item = scriptButtonsCache[i];
+			if (item && typeof item.name === "string") existing[item.name] = 1;
+		}
+		for (var j = 0; j < buttons.length; j += 1) {
+			var candidate = buttons[j];
+			if (!candidate || typeof candidate !== "object") continue;
+			var name = typeof candidate.name === "string" ? candidate.name : "";
+			if (name && existing[name]) continue;
+			if (name) existing[name] = 1;
+			scriptButtonsCache.push(clone(candidate));
+		}
+		return clone(scriptButtonsCache);
+	}
+	function saveChat() {
+		return Promise.resolve();
+	}
+	function saveChatConditional() {
+		return Promise.resolve();
+	}
+	function saveChatDebounced() {
+		return Promise.resolve();
+	}
+	function saveSettings() {
+		return Promise.resolve();
+	}
+	function saveSettingsDebounced() {
+		return Promise.resolve();
+	}
+	function saveMetadata() {
+		return Promise.resolve();
+	}
+	function saveMetadataDebounced() {
+		return Promise.resolve();
+	}
+	function reloadCurrentChat() {
+		return refreshChatMessages().then(function () {}, function () {});
+	}
+	function updateMessageBlock() {
+		syncVirtualStDom();
+	}
+	function updateChatMetadata() {
+		return Promise.resolve();
+	}
+	function printMessages() {
+		syncVirtualStDom();
+		return Promise.resolve();
+	}
+	function getThumbnailUrl() {
+		return "";
+	}
+	function getRequestHeaders() {
+		return {};
+	}
+	function renderExtensionTemplateAsync() {
+		return Promise.resolve("");
+	}
+	function writeExtensionField() {
+		return Promise.resolve();
+	}
+	function addOneMessage() {}
+	function registerMacro() {}
+	function unregisterMacro() {}
+	function callPopup() {
+		return Promise.resolve(true);
+	}
+	function reloadIframe() {}
+	function refreshOneMessage() {
+		return refreshChatMessages();
+	}
+	function isAdmin() {
+		return true;
+	}
+	function initializeGlobal(name, value) {
+		if (typeof name === "string" && window[name] === undefined) {
+			window[name] = value;
+		}
+		return typeof name === "string" ? window[name] : value;
+	}
+	function setExtensionPrompt(key, value, position, depth, _scan, role) {
+		var promptId = String(key || "ext-prompt");
+		var text = value === undefined || value === null ? "" : String(value);
+		if (text.trim().length === 0) {
+			return uninjectPrompts([promptId]);
+		}
+		var posMap = { 0: "after_prompt", 1: "in_chat", 2: "before_prompt" };
+		var roleMap = { 0: "system", 1: "user", 2: "assistant" };
+		return injectPrompts([{
+			id: promptId,
+			content: text,
+			position: typeof position === "number" ? (posMap[position] || "in_chat") : normalizePromptPosition(position),
+			depth: typeof depth === "number" && isFinite(depth) ? depth : 0,
+			role: typeof role === "number" ? (roleMap[role] || "system") : normalizePromptRole(role)
+		}]);
 	}
 	var defaultPowerUserSettings = {
 		auto_fix_generated_markdown: false,
@@ -1233,6 +1356,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	if (!isObject(window.power_user)) {
 		window.power_user = clone(defaultPowerUserSettings);
 	}
+	if (!isObject(window.powerUserSettings)) {
+		window.powerUserSettings = window.power_user;
+	}
+	if (!isObject(window.extension_settings)) {
+		window.extension_settings = {};
+	}
+	if (!isObject(window.chat_metadata)) {
+		window.chat_metadata = {};
+	}
+	window.saveChat = saveChat;
+	window.saveChatConditional = saveChatConditional;
+	window.saveChatDebounced = saveChatDebounced;
+	window.saveSettings = saveSettings;
+	window.saveSettingsDebounced = saveSettingsDebounced;
+	window.saveMetadata = saveMetadata;
+	window.saveMetadataDebounced = saveMetadataDebounced;
+	window.reloadCurrentChat = reloadCurrentChat;
+	window.updateMessageBlock = updateMessageBlock;
+	window.updateChatMetadata = updateChatMetadata;
 
 	var mvuGlobal = Object.freeze({
 		getMvuData: function () { return { stat_data: getVariables() }; },
@@ -1251,9 +1393,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			.replace(/\{\{char\}\}/gi, boot.characterName)
 			.replace(/\{\{user\}\}/gi, "你");
 	}
+	var stEventSource = Object.freeze({
+		on: eventOn,
+		once: eventOnce,
+		emit: eventEmit,
+		removeListener: eventRemoveListener,
+		makeFirst: eventMakeFirst,
+		makeLast: eventMakeLast
+	});
 	function buildReadOnlyStContext() {
 		var chatSnapshot = floorsCache.map(toStChatMessage);
 		var firstMes = chatSnapshot.length > 0 ? chatSnapshot[0].message : "";
+		var powerSettings = clone(
+			isObject(window.power_user) ? window.power_user : defaultPowerUserSettings
+		);
 		return deepFreeze({
 			chat: chatSnapshot,
 			name1: "你",
@@ -1267,11 +1420,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				first_mes: firstMes,
 				data: { name: boot.characterName }
 			}],
-			chatMetadata: {},
-			extensionSettings: {},
-			powerUserSettings: clone(
-				isObject(window.power_user) ? window.power_user : defaultPowerUserSettings
-			),
+			chatMetadata: clone(isObject(window.chat_metadata) ? window.chat_metadata : {}),
+			extensionSettings: clone(isObject(window.extension_settings) ? window.extension_settings : {}),
+			powerUserSettings: powerSettings,
+			power_user: clone(powerSettings),
+			chatCompletionSettings: {},
+			mainApi: "openai",
 			maxContext: boot.maxContext || 8192,
 			onlineStatus: "connected",
 			eventSource: {
@@ -1284,14 +1438,96 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			},
 			event_types: clone(boot.events),
 			getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
+			getCharacterCardFields: function () {
+				return { name: boot.characterName, description: "", first_mes: firstMes };
+			},
 			substituteParams: substituteParams,
+			executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
 			executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
+			saveChat: saveChat,
+			saveChatConditional: saveChatConditional,
+			saveChatDebounced: saveChatDebounced,
+			saveSettings: saveSettings,
+			saveSettingsDebounced: saveSettingsDebounced,
+			saveMetadata: saveMetadata,
+			saveMetadataDebounced: saveMetadataDebounced,
+			updateChatMetadata: updateChatMetadata,
+			reloadCurrentChat: reloadCurrentChat,
+			updateMessageBlock: updateMessageBlock,
+			printMessages: printMessages,
+			getThumbnailUrl: getThumbnailUrl,
+			getRequestHeaders: getRequestHeaders,
+			renderExtensionTemplateAsync: renderExtensionTemplateAsync,
+			writeExtensionField: writeExtensionField,
+			addOneMessage: addOneMessage,
+			setExtensionPrompt: setExtensionPrompt,
+			generateQuietPrompt: function (prompt) { return generateQuiet(prompt); },
+			generateRaw: generateRaw,
+			registerMacro: registerMacro,
+			unregisterMacro: unregisterMacro,
+			callPopup: callPopup,
+			callGenericPopup: callPopup,
+			Popup: {
+				show: {
+					confirm: callPopup,
+					input: function () { return Promise.resolve(""); },
+					text: callPopup
+				}
+			},
 			$native: clone(nativeView),
 			nativeProjection: clone(nativeView)
 		});
 	}
 	var frozenSillyTavern = Object.freeze({
-		getContext: buildReadOnlyStContext
+		getContext: buildReadOnlyStContext,
+		get chat() { return floorsCache.map(toStChatMessage); },
+		get name1() { return "你"; },
+		get name2() { return boot.characterName; },
+		get characterId() { return 0; },
+		get groupId() { return null; },
+		get chatId() { return boot.storyId || boot.nodeId; },
+		get characters() {
+			var firstMes = floorsCache.length > 0 ? String(floorsCache[0].message || "") : "";
+			return [{
+				name: boot.characterName,
+				description: "",
+				first_mes: firstMes,
+				data: { name: boot.characterName }
+			}];
+		},
+		get chatMetadata() { return isObject(window.chat_metadata) ? window.chat_metadata : {}; },
+		get extensionSettings() { return isObject(window.extension_settings) ? window.extension_settings : {}; },
+		get powerUserSettings() { return isObject(window.power_user) ? window.power_user : defaultPowerUserSettings; },
+		get power_user() { return isObject(window.power_user) ? window.power_user : defaultPowerUserSettings; },
+		get eventSource() { return stEventSource; },
+		get event_types() { return clone(boot.events); },
+		getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
+		substituteParams: substituteParams,
+		executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
+		executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
+		saveChat: saveChat,
+		saveChatConditional: saveChatConditional,
+		saveChatDebounced: saveChatDebounced,
+		saveSettings: saveSettings,
+		saveSettingsDebounced: saveSettingsDebounced,
+		saveMetadata: saveMetadata,
+		saveMetadataDebounced: saveMetadataDebounced,
+		updateChatMetadata: updateChatMetadata,
+		reloadCurrentChat: reloadCurrentChat,
+		updateMessageBlock: updateMessageBlock,
+		printMessages: printMessages,
+		getThumbnailUrl: getThumbnailUrl,
+		getRequestHeaders: getRequestHeaders,
+		renderExtensionTemplateAsync: renderExtensionTemplateAsync,
+		writeExtensionField: writeExtensionField,
+		addOneMessage: addOneMessage,
+		setExtensionPrompt: setExtensionPrompt,
+		generateQuietPrompt: function (prompt) { return generateQuiet(prompt); },
+		generateRaw: generateRaw,
+		registerMacro: registerMacro,
+		unregisterMacro: unregisterMacro,
+		callPopup: callPopup,
+		callGenericPopup: callPopup
 	});
 	window.SillyTavern = frozenSillyTavern;
 
@@ -1338,6 +1574,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		getVariable: getVariable,
 		insertOrAssignVariable: insertOrAssignVariable,
 		insertOrAssignVariables: insertOrAssignVariables,
+		insertVariables: insertOrAssignVariables,
 		replaceVariables: replaceVariables,
 		updateVariablesWith: updateVariablesWith,
 		deleteVariable: deleteVariable,
@@ -1358,6 +1595,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		getCurrentMessageId: getCurrentMessageId,
 		refreshChatMessages: refreshChatMessages,
 		setChatMessages: setChatMessages,
+		updateChatMessages: setChatMessages,
 		createChatMessages: createChatMessages,
 		deleteChatMessages: deleteChatMessages,
 		getLorebookEntries: getLorebookEntries,
@@ -1383,8 +1621,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		isCharacterTavernRegexesEnabled: isCharacterTavernRegexesEnabled,
 		getTavernHelperVersion: getTavernHelperVersion,
 		getTavernVersion: getTavernVersion,
+		getScriptId: getScriptId,
+		getScriptName: getScriptName,
+		getScriptInfo: getScriptInfo,
+		replaceScriptInfo: replaceScriptInfo,
+		getIframeName: getIframeName,
 		getScriptButtons: getScriptButtons,
 		replaceScriptButtons: replaceScriptButtons,
+		appendInexistentScriptButtons: appendInexistentScriptButtons,
+		reloadIframe: reloadIframe,
+		refreshOneMessage: refreshOneMessage,
+		registerMacroLike: registerMacro,
+		unregisterMacroLike: unregisterMacro,
+		isAdmin: isAdmin,
+		initializeGlobal: initializeGlobal,
 		substitudeMacros: substituteParams,
 		substituteMacros: substituteParams,
 		tavern_events: boot.events
@@ -1448,7 +1698,11 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	};
 	var FORWARDED_WINDOW_GLOBALS = Object.create(null);
 	[
-		"SillyTavern", "TavernHelper", "Mvu", "tavern_events", "power_user",
+		"SillyTavern", "TavernHelper", "Mvu", "tavern_events",
+		"power_user", "powerUserSettings", "extension_settings", "chat_metadata",
+		"saveChat", "saveChatConditional", "saveChatDebounced",
+		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
+		"reloadCurrentChat", "updateMessageBlock",
 		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod",
 		"marked", "DOMPurify", "hljs", "Handlebars", "ejs", "YAML", "jsyaml", "moment", "dayjs",
 		"localStorage", "sessionStorage", "indexedDB", "IDBKeyRange", "caches", "crypto", "performance",
@@ -1471,10 +1725,31 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	].concat(Object.keys(api)).forEach(function (key) {
 		FORWARDED_WINDOW_GLOBALS[key] = 1;
 	});
+	// 固化启动时原生窗口方法与垫片 API 引用，防止卡片猴补 window[x] 转发给 window.parent[x] 时引发无限递归爆栈
+	var pinnedNativeMethods = Object.create(null);
+	Object.keys(BOUND_WINDOW_METHOD_NAMES).forEach(function (methodName) {
+		if (typeof window[methodName] === "function") {
+			pinnedNativeMethods[methodName] = window[methodName];
+		}
+	});
+	var pinnedPostMessage = typeof window.postMessage === "function" ? window.postMessage : null;
+	var dispatchingParentEvent = false;
+	var pinnedApiGlobals = Object.create(null);
+	[
+		"SillyTavern", "TavernHelper", "Mvu", "tavern_events",
+		"saveChat", "saveChatConditional", "saveChatDebounced",
+		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
+		"reloadCurrentChat", "updateMessageBlock",
+		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod"
+	].concat(Object.keys(api)).forEach(function (key) {
+		if (window[key] !== undefined) {
+			pinnedApiGlobals[key] = window[key];
+		}
+	});
 	function safeLocalPostMessage(message, targetOrigin) {
 		try {
-			if (typeof window.postMessage === "function") {
-				window.postMessage(message, targetOrigin || "*");
+			if (pinnedPostMessage !== null) {
+				pinnedPostMessage.call(window, message, targetOrigin || "*");
 			}
 		} catch (_ignored) {}
 	}
@@ -1510,19 +1785,33 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				if (Object.prototype.hasOwnProperty.call(target, prop)) {
 					return target[prop];
 				}
-				if (
-					typeof prop === "string" &&
-					BOUND_WINDOW_METHOD_NAMES[prop] &&
-					typeof window[prop] === "function"
-				) {
+				if (typeof prop === "string" && BOUND_WINDOW_METHOD_NAMES[prop]) {
 					if (!boundWindowMethods[prop]) {
-						boundWindowMethods[prop] = (function (methodName) {
-							return function () {
-								return window[methodName].apply(window, arguments);
-							};
-						})(prop);
+						var nativeFn = pinnedNativeMethods[prop] || (typeof window[prop] === "function" ? window[prop] : null);
+						if (nativeFn !== null) {
+							if (prop === "dispatchEvent") {
+								boundWindowMethods[prop] = function () {
+									if (dispatchingParentEvent) return false;
+									dispatchingParentEvent = true;
+									try {
+										return nativeFn.apply(window, arguments);
+									} finally {
+										dispatchingParentEvent = false;
+									}
+								};
+							} else {
+								boundWindowMethods[prop] = (function (fn) {
+									return function () {
+										return fn.apply(window, arguments);
+									};
+								})(nativeFn);
+							}
+						}
 					}
 					return boundWindowMethods[prop];
+				}
+				if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(pinnedApiGlobals, prop)) {
+					return pinnedApiGlobals[prop];
 				}
 				if (typeof prop === "string" && FORWARDED_WINDOW_GLOBALS[prop]) {
 					return window[prop];
@@ -1623,7 +1912,11 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				});
 			} else {
 				element.textContent =
-					"try {\n\t(function (parent, top) {\n\t\treturn (async function () {\n" +
+					"try {\n\twindow.__stCurrentScriptId = " +
+					JSON.stringify(entry.id || entry.name) +
+					";\n\twindow.__stCurrentScriptName = " +
+					JSON.stringify(entry.name) +
+					";\n\t(function (parent, top) {\n\t\treturn (async function () {\n" +
 					entry.content +
 					"\n\t\t})();\n\t})(window.__stParentShim || window, window.__stParentShim || window).catch(function (error) {\n\t\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\t\twindow.__stReportSecurityError(" +
 					JSON.stringify(entry.name) +
@@ -1672,11 +1965,15 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 export function wrapStCompatClassicScript(
 	scriptName: string,
 	content: string,
+	scriptId?: string,
 ): string {
 	const nameLiteral = JSON.stringify(scriptName);
+	const idLiteral = JSON.stringify(scriptId ?? scriptName);
 	const rewritten = rewriteStCompatParentRefs(content);
 	return [
 		"try {",
+		`\twindow.__stCurrentScriptId = ${idLiteral};`,
+		`\twindow.__stCurrentScriptName = ${nameLiteral};`,
 		"\t(function (parent, top) {",
 		"\t\treturn (async function () {",
 		rewritten,

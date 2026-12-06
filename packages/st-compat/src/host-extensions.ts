@@ -144,7 +144,7 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 					name: s.name,
 					content: isModule
 						? wrapStCompatModuleScript(s.content)
-						: wrapStCompatClassicScript(s.name, s.content),
+						: wrapStCompatClassicScript(s.name, s.content, s.id),
 					isModule,
 				};
 			}),
