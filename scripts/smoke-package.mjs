@@ -157,6 +157,14 @@ async function main() {
 		if (!manifestRes.ok) {
 			throw new Error(`/manifest.webmanifest 返回 ${manifestRes.status}`);
 		}
+		const lanRes = await fetch(`${baseUrl}/api/lan/status`);
+		if (!lanRes.ok) {
+			throw new Error(`/api/lan/status 返回 ${lanRes.status}`);
+		}
+		const lanStatus = await lanRes.json();
+		if (lanStatus.enabled !== false) {
+			throw new Error(`局域网默认状态应为关闭，实际：${JSON.stringify(lanStatus)}`);
+		}
 
 		// 验证内置 node.exe 子进程确实运行于隔离目录内
 		const beforeKillNodes = listNodePidsForDir(workDir);

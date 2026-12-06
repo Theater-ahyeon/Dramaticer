@@ -16,3 +16,5 @@ packages/*/test/.tmp-*/
 .alma-snapshots
 .worktrees/
 packages/web/.walk/
+apps/desktop/target/
+apps/desktop/gen/

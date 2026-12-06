@@ -1,6 +1,6 @@
 # p3-dist/03：方案 C 桌面应用壳（Tauri v2 + Node Sidecar + Windows Job Object）与统一发布流水线
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** 01、02
 
 ## 目标
@@ -19,8 +19,9 @@
    - `scripts/smoke-package.mjs`：自动化冒烟验证工具（解压桌面/便携包到隔离目录、无 `.env` 实测冷启 `/api/health` 200、验证 `seed-v97` 与 `/sandbox-assets/`、`taskkill /F /PID` 无 `/T` 验证 0 孤儿 `node.exe` 与 0 SQLite 锁库）。
 
 ## 验收项
-- [ ] `apps/desktop/` 在本机通过 `pnpm run package:desktop` 成功编译并生成 `dist-release/dramaticer-desktop-v<ver>-win32-x64.zip`（体积约 50–60 MiB）。
-- [ ] 自动化冒烟测试 `scripts/smoke-package.mjs` 对方案 C 桌面包与方案 A 绿色便携包均实测通过（冷启 `/api/health` 200、0 孤儿进程、0 SQLite 锁库）。
-- [ ] `pnpm check` 与 `check-invariants.mjs` 全绿，零未登记 npm 依赖（I3）。
+- [x] `apps/desktop/` 在本机通过 `pnpm run package:desktop` 成功编译并生成 `dist-release/dramaticer-desktop-v<ver>-win32-x64.zip`（体积约 50–60 MiB）。
+- [x] 自动化冒烟测试 `scripts/smoke-package.mjs` 对方案 C 桌面包与方案 A 绿色便携包均实测通过（冷启 `/api/health` 200、0 孤儿进程、0 SQLite 锁库）。
+- [x] `pnpm check` 与 `check-invariants.mjs` 全绿，零未登记 npm 依赖（I3）。
 
 ## Comments
+- 完成：2026-12-06 落地 `apps/desktop/` Tauri v2 桌面壳（内置 Node Sidecar + Windows Job Object + 系统托盘 + 原创图标生成）与统一发布流水线 `package:desktop` / `package:all`；实测桌面版 `53.00 MiB`（`Dramaticer.exe` 6.41 MiB，3.55s 冷启）与便携版 `50.79 MiB`（4.79s 冷启）均通过双包真机冒烟测试（0 孤儿 `node.exe`、SQLite `quick_check: ok`、默认局域网关闭），全量 `invariants`/`typecheck`/`lint`/`vitest`（358 文件 / 2,928 单测）全绿。
