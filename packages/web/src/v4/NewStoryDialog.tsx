@@ -116,7 +116,11 @@ export function NewStoryDialog({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && !busy) onClose();
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape" && !busy) {
+				event.preventDefault();
+				onClose();
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -339,9 +343,7 @@ export function NewStoryDialog({
 					...extraPersona,
 				});
 				onClose();
-				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
-					state: { sessionZeroPrompt: true },
-				});
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
 				return;
 			}
 			if (mode === "card" && card !== null) {
@@ -388,13 +390,7 @@ export function NewStoryDialog({
 				if (event.target === event.currentTarget && !busy) onClose();
 			}}
 		>
-			{/* biome-ignore lint/a11y/useSemanticElements: 弹窗随状态挂载，不用 dialog 元素的开合接口 */}
-			<div
-				role="dialog"
-				aria-modal="true"
-				aria-label="新建故事"
-				style={{ display: "contents" }}
-			>
+			<dialog open className="dialog-host" aria-label="新建故事">
 				<form
 					className="dialog new-story"
 					aria-label="新建故事"
@@ -415,414 +411,474 @@ export function NewStoryDialog({
 							✕
 						</button>
 					</header>
-					<Seg<NewStoryMode>
-						label="开局方式"
-						value={mode}
-						options={[
-							{ v: "card", label: "导入角色卡" },
-							{ v: "blank", label: "空白开局" },
-							{ v: "canon", label: "从原著开局" },
-							{ v: "chat", label: "导入聊天记录" },
-							{ v: "pack", label: "导入故事包" },
-							{ v: "worldsmith", label: "创世工坊" },
-						]}
-						onChange={setMode}
-					/>
-					{mode === "card" ? (
-						<>
-							<button
-								type="button"
-								className="dropzone"
-								data-dragging={dragging ? "" : undefined}
-								onClick={() => cardInput.current?.click()}
-								onDragOver={(event) => {
-									event.preventDefault();
-									setDragging(true);
-								}}
-								onDragLeave={() => setDragging(false)}
-								onDrop={onDrop}
-								disabled={busy}
-							>
-								{card === null ? (
-									<>
-										<b>选择角色卡</b>
-										<span>PNG 或 JSON，也可以拖到这里</span>
-									</>
-								) : (
-									<>
-										<b>{card.name}</b>
-										<span>点击更换</span>
-									</>
-								)}
-							</button>
-							<input
-								ref={cardInput}
-								type="file"
-								accept=".png,.json,image/png,application/json"
-								hidden
-								aria-label="角色卡文件"
-								onChange={(event) => {
-									const file = event.target.files?.[0];
-									event.target.value = "";
-									if (file !== undefined) setCard(file);
-								}}
-							/>
-							<div className="world-pick">
+					<div className="new-story-body">
+						<fieldset className="new-story-modes" aria-label="开局方式">
+							{(
+								[
+									["card", "导入角色卡"],
+									["blank", "空白开局"],
+									["canon", "从原著开局"],
+									["chat", "导入聊天记录"],
+									["pack", "导入故事包"],
+									["worldsmith", "创世工坊"],
+								] as const
+							).map(([value, label]) => (
 								<button
+									key={value}
 									type="button"
-									className="btn sm"
-									onClick={() => worldInput.current?.click()}
-									disabled={busy}
-								>
-									添加世界书（可选）
-								</button>
-								<span className="muted">
-									{worlds.length === 0
-										? "卡里自带的世界书会一起导入"
-										: worlds.map((file) => file.name).join("、")}
-								</span>
-								<input
-									ref={worldInput}
-									type="file"
-									accept=".json,application/json"
-									multiple
-									hidden
-									aria-label="世界书文件"
-									onChange={(event) => {
-										setWorlds([...(event.target.files ?? [])]);
-										event.target.value = "";
+									className="new-story-mode-btn"
+									aria-pressed={mode === value}
+									onClick={() => {
+										setMode(value);
+										setError(null);
 									}}
-								/>
-							</div>
-						</>
-					) : null}
-					{mode === "canon" ? (
-						<div className="canon-start">
-							{canonBooks === null ? (
-								<p className="muted">
-									{canonLoading ? "正在读取原著…" : "正在准备原著列表…"}
-								</p>
-							) : canonBooks.length === 0 ? (
-								<p className="muted">还没有汇编过的原著。</p>
-							) : (
+								>
+									{label}
+								</button>
+							))}
+						</fieldset>
+						<div className="new-story-pane">
+							{mode === "card" ? (
 								<>
-									<label className="field">
-										<span>原著</span>
-										<select
-											aria-label="原著"
-											value={canonBookId}
-											onChange={(event) => setCanonBookId(event.target.value)}
-											disabled={busy}
-										>
-											{canonBooks.map((item) => (
-												<option key={item.id} value={item.id}>
-													{item.title}
-												</option>
-											))}
-										</select>
-									</label>
-									<label className="field">
-										<span>开局事件</span>
-										<select
-											aria-label="开局事件"
-											value={canonEventId === null ? "" : String(canonEventId)}
-											onChange={(event) => {
-												const value = Number(event.target.value);
-												setCanonEventId(
-													Number.isInteger(value) && value > 0 ? value : null,
-												);
-											}}
-											disabled={busy || canonEvents.length === 0}
-										>
-											{canonEvents.length === 0 ? (
-												<option value="">没有主时间线事件</option>
-											) : null}
-											{canonEvents.map((item, index) => (
-												<option key={item.id} value={String(item.id)}>
-													{`${index + 1}. ${item.title}${
-														item.isTurningPoint ? "（关键转折）" : ""
-													}`}
-												</option>
-											))}
-										</select>
-									</label>
-									{event === null ? null : (
-										<p className="muted">
-											第 {event.chapterOrdinal} 章 · {event.summary}
-										</p>
-									)}
-									<Seg<Identity>
-										label="扮演身份"
-										value={identity}
-										options={[
-											{ v: "canon", label: "原著人物" },
-											{ v: "custom", label: "自创人物" },
-										]}
-										onChange={setIdentity}
-									/>
-									{identity === "canon" ? (
-										canonPages.length === 0 ? (
-											<p className="muted">可以改用自创人物。</p>
-										) : (
-											<>
-												<label className="field">
-													<span>扮演人物</span>
-													<select
-														aria-label="扮演人物"
-														value={characterName}
-														onChange={(event) =>
-															setCharacterName(event.target.value)
-														}
-														disabled={busy}
-													>
-														{canonPages.map((page) => (
-															<option key={page.name} value={page.name}>
-																{page.name}
-															</option>
-														))}
-													</select>
-												</label>
-												{selectedPage === undefined ? null : (
-													<p className="muted">
-														{selectedPage.lead.length === 0
-															? "开局前还没有简介。"
-															: selectedPage.lead}
-													</p>
-												)}
-											</>
-										)
-									) : (
-										<>
-											<label className="field">
-												<span>扮演名字</span>
-												<input
-													value={customName}
-													placeholder="你在这个故事里的名字"
-													onChange={(event) =>
-														setCustomName(event.target.value)
-													}
-													disabled={busy}
-												/>
-											</label>
-											<PersonaPicker
-												value={persona}
-												allowInline={false}
-												label="套用人设库（可选）"
-												onChange={(next) => setPersona(next)}
-												disabled={busy}
-											/>
-											{persona.personaId === null ? (
-												<label className="field">
-													<span>人设（可选）</span>
-													<textarea
-														value={customPersona}
-														placeholder="身份与来历"
-														rows={3}
-														onChange={(event) =>
-															setCustomPersona(event.target.value)
-														}
-														disabled={busy}
-													/>
-												</label>
-											) : null}
-										</>
-									)}
 									<button
 										type="button"
 										className="dropzone"
-										data-dragging={canonDragging ? "" : undefined}
-										onClick={() => canonCardInput.current?.click()}
+										data-dragging={dragging ? "" : undefined}
+										onClick={() => cardInput.current?.click()}
 										onDragOver={(event) => {
 											event.preventDefault();
-											setCanonDragging(true);
+											setDragging(true);
 										}}
-										onDragLeave={() => setCanonDragging(false)}
-										onDrop={onCanonDrop}
+										onDragLeave={() => setDragging(false)}
+										onDrop={onDrop}
 										disabled={busy}
 									>
-										{canonCard === null ? (
+										{card === null ? (
 											<>
-												<b>叠加角色卡（可选，提供文风与规则）</b>
+												<b>选择角色卡</b>
 												<span>PNG 或 JSON，也可以拖到这里</span>
 											</>
 										) : (
 											<>
-												<b>{canonCard.name}</b>
+												<b>{card.name}</b>
 												<span>点击更换</span>
 											</>
 										)}
 									</button>
 									<input
-										ref={canonCardInput}
+										ref={cardInput}
 										type="file"
 										accept=".png,.json,image/png,application/json"
 										hidden
-										aria-label="叠加角色卡文件"
+										aria-label="角色卡文件"
 										onChange={(event) => {
 											const file = event.target.files?.[0];
 											event.target.value = "";
-											if (file !== undefined) setCanonCard(file);
+											if (file !== undefined) setCard(file);
 										}}
 									/>
-									<p className="muted">卡只提供文风与规则。</p>
+									<div className="world-pick">
+										<button
+											type="button"
+											className="btn sm"
+											onClick={() => worldInput.current?.click()}
+											disabled={busy}
+										>
+											添加世界书（可选）
+										</button>
+										<span className="muted">
+											{worlds.length === 0 ? (
+												"卡里自带的世界书会一起导入"
+											) : (
+												<span className="file-chip-list">
+													{worlds.map((file, idx) => (
+														<span
+															key={`${file.name}-${idx}`}
+															className="pill mute"
+														>
+															{file.name}
+															<button
+																type="button"
+																className="chip-x"
+																aria-label={`移除世界书 ${file.name}`}
+																onClick={() =>
+																	setWorlds((prev) =>
+																		prev.filter((_, i) => i !== idx),
+																	)
+																}
+															>
+																×
+															</button>
+														</span>
+													))}
+												</span>
+											)}
+										</span>
+										<input
+											ref={worldInput}
+											type="file"
+											accept=".json,application/json"
+											multiple
+											hidden
+											aria-label="世界书文件"
+											onChange={(event) => {
+												const added = [...(event.target.files ?? [])];
+												if (added.length > 0) {
+													setWorlds((prev) => [...prev, ...added]);
+												}
+												event.target.value = "";
+											}}
+										/>
+									</div>
 								</>
-							)}
-						</div>
-					) : null}
-					{mode === "chat" ? (
-						<>
-							<button
-								type="button"
-								className="dropzone"
-								data-dragging={chatDragging ? "" : undefined}
-								onClick={() => chatInput.current?.click()}
-								onDragOver={(event) => {
-									event.preventDefault();
-									setChatDragging(true);
-								}}
-								onDragLeave={() => setChatDragging(false)}
-								onDrop={onChatDrop}
-								disabled={busy}
-							>
-								{chatFile === null ? (
-									<>
-										<b>选择聊天记录</b>
-										<span>JSONL 文件（.jsonl），也可以拖到这里</span>
-									</>
-								) : (
-									<>
-										<b>{chatFile.name}</b>
-										<span>点击更换</span>
-									</>
-								)}
-							</button>
-							<input
-								ref={chatInput}
-								type="file"
-								accept=".jsonl,.txt,application/x-ndjson,application/json"
-								hidden
-								aria-label="聊天记录文件"
-								onChange={(event) => {
-									const file = event.target.files?.[0];
-									event.target.value = "";
-									if (file !== undefined) setChatFile(file);
-								}}
-							/>
-							<div className="world-pick">
-								<button
-									type="button"
-									className="btn sm"
-									onClick={() => chatCardInput.current?.click()}
-									disabled={busy}
-								>
-									叠加角色卡（可选）
-								</button>
-								<span className="muted">
-									{chatCard === null
-										? "同时导入卡内设定与世界书，保留聊天楼层"
-										: chatCard.name}
-								</span>
-								{chatCard !== null ? (
+							) : null}
+							{mode === "canon" ? (
+								<div className="canon-start">
+									{canonBooks === null ? (
+										<p className="muted">
+											{canonLoading ? "正在读取原著…" : "正在准备原著列表…"}
+										</p>
+									) : canonBooks.length === 0 ? (
+										<div className="welcome-actions">
+											<p className="muted">还没有汇编过的原著。</p>
+											<button
+												type="button"
+												className="btn sm"
+												onClick={() => {
+													onClose();
+													navigate("/canon");
+												}}
+											>
+												前往原著书架导入 →
+											</button>
+										</div>
+									) : (
+										<>
+											<label className="field">
+												<span>原著</span>
+												<select
+													aria-label="原著"
+													value={canonBookId}
+													onChange={(event) =>
+														setCanonBookId(event.target.value)
+													}
+													disabled={busy}
+												>
+													{canonBooks.map((item) => (
+														<option key={item.id} value={item.id}>
+															{item.title}
+														</option>
+													))}
+												</select>
+											</label>
+											<label className="field">
+												<span>开局事件</span>
+												<select
+													aria-label="开局事件"
+													value={
+														canonEventId === null ? "" : String(canonEventId)
+													}
+													onChange={(event) => {
+														const value = Number(event.target.value);
+														setCanonEventId(
+															Number.isInteger(value) && value > 0
+																? value
+																: null,
+														);
+													}}
+													disabled={busy || canonEvents.length === 0}
+												>
+													{canonEvents.length === 0 ? (
+														<option value="">没有主时间线事件</option>
+													) : null}
+													{canonEvents.map((item, index) => (
+														<option key={item.id} value={String(item.id)}>
+															{`${index + 1}. ${item.title}${
+																item.isTurningPoint ? "（关键转折）" : ""
+															}`}
+														</option>
+													))}
+												</select>
+											</label>
+											{event === null ? null : (
+												<p className="muted">
+													第 {event.chapterOrdinal} 章 · {event.summary}
+												</p>
+											)}
+											<Seg<Identity>
+												label="扮演身份"
+												value={identity}
+												options={[
+													{ v: "canon", label: "原著人物" },
+													{ v: "custom", label: "自创人物" },
+												]}
+												onChange={setIdentity}
+											/>
+											{identity === "canon" ? (
+												canonPages.length === 0 ? (
+													<p className="muted">可以改用自创人物。</p>
+												) : (
+													<>
+														<label className="field">
+															<span>扮演人物</span>
+															<select
+																aria-label="扮演人物"
+																value={characterName}
+																onChange={(event) =>
+																	setCharacterName(event.target.value)
+																}
+																disabled={busy}
+															>
+																{canonPages.map((page) => (
+																	<option key={page.name} value={page.name}>
+																		{page.name}
+																	</option>
+																))}
+															</select>
+														</label>
+														{selectedPage === undefined ? null : (
+															<p className="muted">
+																{selectedPage.lead.length === 0
+																	? "开局前还没有简介。"
+																	: selectedPage.lead}
+															</p>
+														)}
+													</>
+												)
+											) : (
+												<>
+													<label className="field">
+														<span>扮演名字</span>
+														<input
+															value={customName}
+															placeholder="你在这个故事里的名字"
+															onChange={(event) =>
+																setCustomName(event.target.value)
+															}
+															disabled={busy}
+														/>
+													</label>
+													<PersonaPicker
+														value={persona}
+														allowInline={false}
+														label="套用人设库（可选）"
+														onChange={(next) => setPersona(next)}
+														disabled={busy}
+													/>
+													{persona.personaId === null ? (
+														<label className="field">
+															<span>人设（可选）</span>
+															<textarea
+																value={customPersona}
+																placeholder="身份与来历"
+																rows={3}
+																onChange={(event) =>
+																	setCustomPersona(event.target.value)
+																}
+																disabled={busy}
+															/>
+														</label>
+													) : null}
+												</>
+											)}
+											<button
+												type="button"
+												className="dropzone"
+												data-dragging={canonDragging ? "" : undefined}
+												onClick={() => canonCardInput.current?.click()}
+												onDragOver={(event) => {
+													event.preventDefault();
+													setCanonDragging(true);
+												}}
+												onDragLeave={() => setCanonDragging(false)}
+												onDrop={onCanonDrop}
+												disabled={busy}
+											>
+												{canonCard === null ? (
+													<>
+														<b>叠加角色卡（可选，提供文风与规则）</b>
+														<span>PNG 或 JSON，也可以拖到这里</span>
+													</>
+												) : (
+													<>
+														<b>{canonCard.name}</b>
+														<span>点击更换</span>
+													</>
+												)}
+											</button>
+											<input
+												ref={canonCardInput}
+												type="file"
+												accept=".png,.json,image/png,application/json"
+												hidden
+												aria-label="叠加角色卡文件"
+												onChange={(event) => {
+													const file = event.target.files?.[0];
+													event.target.value = "";
+													if (file !== undefined) setCanonCard(file);
+												}}
+											/>
+											<p className="muted">卡只提供文风与规则。</p>
+										</>
+									)}
+								</div>
+							) : null}
+							{mode === "chat" ? (
+								<>
 									<button
 										type="button"
-										className="btn ghost sm"
-										onClick={() => setChatCard(null)}
+										className="dropzone"
+										data-dragging={chatDragging ? "" : undefined}
+										onClick={() => chatInput.current?.click()}
+										onDragOver={(event) => {
+											event.preventDefault();
+											setChatDragging(true);
+										}}
+										onDragLeave={() => setChatDragging(false)}
+										onDrop={onChatDrop}
 										disabled={busy}
 									>
-										移除
+										{chatFile === null ? (
+											<>
+												<b>选择聊天记录</b>
+												<span>JSONL 文件（.jsonl），也可以拖到这里</span>
+											</>
+										) : (
+											<>
+												<b>{chatFile.name}</b>
+												<span>点击更换</span>
+											</>
+										)}
 									</button>
-								) : null}
-								<input
-									ref={chatCardInput}
-									type="file"
-									accept=".png,.json,image/png,application/json"
-									hidden
-									aria-label="聊天叠加角色卡文件"
-									onChange={(event) => {
-										const file = event.target.files?.[0];
-										event.target.value = "";
-										if (file !== undefined) setChatCard(file);
-									}}
+									<input
+										ref={chatInput}
+										type="file"
+										accept=".jsonl,.txt,application/x-ndjson,application/json"
+										hidden
+										aria-label="聊天记录文件"
+										onChange={(event) => {
+											const file = event.target.files?.[0];
+											event.target.value = "";
+											if (file !== undefined) setChatFile(file);
+										}}
+									/>
+									<div className="world-pick">
+										<button
+											type="button"
+											className="btn sm"
+											onClick={() => chatCardInput.current?.click()}
+											disabled={busy}
+										>
+											叠加角色卡（可选）
+										</button>
+										<span className="muted">
+											{chatCard === null
+												? "同时导入卡内设定与世界书，保留聊天楼层"
+												: chatCard.name}
+										</span>
+										{chatCard !== null ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => setChatCard(null)}
+												disabled={busy}
+											>
+												移除
+											</button>
+										) : null}
+										<input
+											ref={chatCardInput}
+											type="file"
+											accept=".png,.json,image/png,application/json"
+											hidden
+											aria-label="聊天叠加角色卡文件"
+											onChange={(event) => {
+												const file = event.target.files?.[0];
+												event.target.value = "";
+												if (file !== undefined) setChatCard(file);
+											}}
+										/>
+									</div>
+								</>
+							) : null}
+							{mode === "pack" ? (
+								<>
+									<button
+										type="button"
+										className="dropzone"
+										data-dragging={packDragging ? "" : undefined}
+										onClick={() => packInput.current?.click()}
+										onDragOver={(event) => {
+											event.preventDefault();
+											setPackDragging(true);
+										}}
+										onDragLeave={() => setPackDragging(false)}
+										onDrop={onPackDrop}
+										disabled={busy}
+									>
+										{packFile === null ? (
+											<>
+												<b>选择开放故事包</b>
+												<span>.dramaticer.zip，也可拖到这里</span>
+											</>
+										) : (
+											<>
+												<b>{packFile.name}</b>
+												<span>点击更换</span>
+											</>
+										)}
+									</button>
+									<input
+										ref={packInput}
+										type="file"
+										accept=".zip,application/zip"
+										hidden
+										aria-label="故事包文件"
+										onChange={(event) => {
+											const file = event.target.files?.[0];
+											event.target.value = "";
+											if (file !== undefined) setPackFile(file);
+										}}
+									/>
+								</>
+							) : null}
+							{mode === "card" || mode === "blank" || mode === "chat" ? (
+								<PersonaPicker
+									value={persona}
+									onChange={setPersona}
+									disabled={busy}
 								/>
-							</div>
-						</>
-					) : null}
-					{mode === "pack" ? (
-						<>
-							<button
-								type="button"
-								className="dropzone"
-								data-dragging={packDragging ? "" : undefined}
-								onClick={() => packInput.current?.click()}
-								onDragOver={(event) => {
-									event.preventDefault();
-									setPackDragging(true);
-								}}
-								onDragLeave={() => setPackDragging(false)}
-								onDrop={onPackDrop}
-								disabled={busy}
-							>
-								{packFile === null ? (
-									<>
-										<b>选择开放故事包</b>
-										<span>.dramaticer.zip，也可拖到这里</span>
-									</>
-								) : (
-									<>
-										<b>{packFile.name}</b>
-										<span>点击更换</span>
-									</>
-								)}
-							</button>
-							<input
-								ref={packInput}
-								type="file"
-								accept=".zip,application/zip"
-								hidden
-								aria-label="故事包文件"
-								onChange={(event) => {
-									const file = event.target.files?.[0];
-									event.target.value = "";
-									if (file !== undefined) setPackFile(file);
-								}}
-							/>
-						</>
-					) : null}
-					{mode === "card" || mode === "blank" || mode === "chat" ? (
-						<PersonaPicker
-							value={persona}
-							onChange={setPersona}
-							disabled={busy}
-						/>
-					) : null}
-					{mode === "worldsmith" ? (
-						<p className="v4note">
-							进入创世工坊，通过多轮对话共创世界法则、角色花名册、开放伏笔、文风与审计技能，确认后一键生成活体故事。
-						</p>
-					) : (
-						<label className="field">
-							<span>标题</span>
-							<input
-								value={title}
-								placeholder={
-									mode === "card"
-										? "留空则用卡的名字"
-										: mode === "chat"
-											? "留空则用记录里的角色名"
-											: mode === "pack"
-												? "留空则用故事包内标题"
-												: mode === "canon"
-													? book === null
-														? "留空则用书名"
-														: `留空则用《${book.title}》`
-													: "空白故事"
-								}
-								onChange={(event) => setTitle(event.target.value)}
-								disabled={busy}
-							/>
-						</label>
-					)}
-					{error === null ? null : <p className="v4err">{error}</p>}
+							) : null}
+							{mode === "worldsmith" ? (
+								<p className="v4note">
+									进入创世工坊，通过多轮对话共创世界法则、角色花名册、开放伏笔、文风与审计技能，确认后一键生成活体故事。
+								</p>
+							) : (
+								<label className="field">
+									<span>标题</span>
+									<input
+										value={title}
+										placeholder={
+											mode === "card"
+												? "留空则用卡的名字"
+												: mode === "chat"
+													? "留空则用记录里的角色名"
+													: mode === "pack"
+														? "留空则用故事包内标题"
+														: mode === "canon"
+															? book === null
+																? "留空则用书名"
+																: `留空则用《${book.title}》`
+															: "空白故事"
+										}
+										onChange={(event) => setTitle(event.target.value)}
+										disabled={busy}
+									/>
+								</label>
+							)}
+							{error === null ? null : <p className="v4err">{error}</p>}
+						</div>
+					</div>
 					<footer>
 						<button
 							type="button"
@@ -837,7 +893,8 @@ export function NewStoryDialog({
 							className="btn gold"
 							disabled={
 								busy ||
-								(mode === "canon" && canonBooks === null) ||
+								(mode === "canon" &&
+									(canonBooks === null || canonBooks.length === 0)) ||
 								(mode === "card" && card === null) ||
 								(mode === "chat" && chatFile === null) ||
 								(mode === "pack" && packFile === null)
@@ -851,7 +908,7 @@ export function NewStoryDialog({
 						</button>
 					</footer>
 				</form>
-			</div>
+			</dialog>
 		</div>
 	);
 }

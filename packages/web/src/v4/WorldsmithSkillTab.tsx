@@ -5,7 +5,7 @@ import type {
 } from "@dramaticer/protocol";
 import { type ChangeEvent, useState } from "react";
 import { api } from "../api";
-import { errorText } from "./ui";
+import { TagListInput, errorText } from "./ui";
 
 const AUDIENCE_LABEL: Readonly<Record<SkillAudienceDto, string>> = {
 	writer: "写手用",
@@ -199,15 +199,14 @@ export function WorldsmithSkillTab({
 								}
 							/>
 						</label>
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: TagListInput 内部渲染 input 控件 */}
 						<label className="ws-field">
-							<span>禁用词（仅审计侧生效，逗号或换行分隔）</span>
-							<input
-								value={skill.bannedWords.join(", ")}
+							<span>禁用词（仅审计侧生效，逗号或顿号分隔）</span>
+							<TagListInput
+								value={skill.bannedWords}
 								disabled={disabled}
-								placeholder="例如：系统提示、突然觉醒"
-								onChange={(e) =>
-									patchSkill(index, { bannedWords: splitList(e.target.value) })
-								}
+								placeholder="例如：系统提示, 突然觉醒"
+								onCommit={(bannedWords) => patchSkill(index, { bannedWords })}
 							/>
 						</label>
 						<label className="ws-field">

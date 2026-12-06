@@ -71,7 +71,7 @@ export function FloorFrame({
 	const headRef = useRef({ headNodeId, headRevision });
 	headRef.current = { headNodeId, headRevision };
 	const [height, setHeight] = useState(MIN_SANDBOX_HEIGHT);
-	const [theme, setTheme] = useState(readFloorSandboxTheme);
+	const initialThemeRef = useRef(readFloorSandboxTheme());
 	const [zoomed, setZoomed] = useState<string | null>(null);
 	const host = useStorySandboxHost();
 	const callbacks = useRef({
@@ -92,7 +92,7 @@ export function FloorFrame({
 	useEffect(() => {
 		const update = () => {
 			const next = readFloorSandboxTheme();
-			setTheme(next);
+			initialThemeRef.current = next;
 			frameRef.current?.contentWindow?.postMessage(
 				{ type: "floor:theme", theme: next },
 				"*",
@@ -264,13 +264,13 @@ export function FloorFrame({
 				script: render.script,
 				style: render.style,
 				allowedDomainGroups: groups,
-				theme,
+				theme: initialThemeRef.current,
 				permissions,
 				bootNonce: render.bootNonce ?? null,
 				vendorAssets: render.vendorAssets ?? null,
 				externalAssets: render.externalAssets ?? [],
 			}),
-		[render, groups, theme, permissions],
+		[render, groups, permissions],
 	);
 
 	return (

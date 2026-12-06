@@ -1,5 +1,34 @@
 import type { ChannelsView, WorldsmithSessionView } from "@dramaticer/protocol";
-import { type RefObject, useEffect } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
+import { isImeComposing } from "./ui";
+
+const WS_MD_INLINE_RE = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*/g;
+
+function renderWsInlineMarkdown(text: string): ReactNode {
+	WS_MD_INLINE_RE.lastIndex = 0;
+	if (!WS_MD_INLINE_RE.test(text)) return text;
+	WS_MD_INLINE_RE.lastIndex = 0;
+	const out: ReactNode[] = [];
+	let cursor = 0;
+	let key = 0;
+	for (const match of text.matchAll(WS_MD_INLINE_RE)) {
+		const idx = match.index ?? 0;
+		if (idx > cursor) {
+			out.push(text.slice(cursor, idx));
+		}
+		if (match[1] !== undefined) {
+			out.push(<strong key={`b-${key}`}>{match[1]}</strong>);
+		} else if (match[2] !== undefined) {
+			out.push(<code key={`c-${key}`}>{match[2]}</code>);
+		} else if (match[3] !== undefined) {
+			out.push(<em key={`i-${key}`}>{match[3]}</em>);
+		}
+		key += 1;
+		cursor = idx + match[0].length;
+	}
+	if (cursor < text.length) out.push(text.slice(cursor));
+	return out;
+}
 
 export type ThinkingOption = NonNullable<WorldsmithSessionView["thinking"]>;
 
@@ -77,39 +106,54 @@ export function WorldsmithChatPane({
 	readonly onCancel: () => void;
 }) {
 	const enabledModels = (channels?.models ?? []).filter((m) => m.enabled);
+	const needsModel = channels !== null && channels.roles.writer === null;
+	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const pinnedRef = useRef(true);
 	const messageCount = session.messages.length;
 	const streamLen = stream.text.length + stream.tools.length;
 
 	useEffect(() => {
 		const el = chatLogRef.current;
-		if (el && (messageCount >= 0 || streamLen >= 0)) {
+		if (!el || !pinnedRef.current) return;
+		if (messageCount >= 0 || streamLen >= 0) {
 			el.scrollTop = el.scrollHeight;
 		}
 	}, [chatLogRef, messageCount, streamLen]);
 
 	return (
-		<section className="ws-pane" aria-label="创世向导对话">
+		<section className="ws-pane ws-chat-pane" aria-label="创世向导对话">
 			<div className="ws-pane-head">
 				<h2>共创对话</h2>
 				<span className="ws-subtitle">共 {session.messages.length} 条记录</span>
 			</div>
 
-			<div className="ws-chat-log" ref={chatLogRef}>
+			<div
+				className="ws-chat-log"
+				ref={chatLogRef}
+				onScroll={(event) => {
+					const el = event.currentTarget;
+					pinnedRef.current =
+						el.scrollHeight - (el.scrollTop + el.clientHeight) < 80;
+				}}
+			>
 				{session.messages.length === 0 && !stream.active ? (
 					<div className="ws-empty-chat">
 						<div>
-							直接描述你想构建的题材、角色、文风或规则，向导会自动把设定同步到右侧活体草案里。
+							直接描述你想构建的题材、角色、文风或规则，向导会自动把设定同步到右侧活体草案里。点击下方示例可直接填入输入框修改：
 						</div>
 						<div className="ws-prompt-chips">
 							{QUICK_STARTERS.map((starter, idx) => (
 								<button
 									key={starter}
 									type="button"
-									className="btn ghost"
+									className="btn sm"
 									disabled={busy || isRunning}
-									onClick={() => onSend(starter)}
+									onClick={() => {
+										onInputChange(starter);
+										textareaRef.current?.focus();
+									}}
 								>
-									示例 {idx + 1}：{starter.slice(0, 18)}…
+									示例 {idx + 1}：{starter}
 								</button>
 							))}
 						</div>
@@ -134,7 +178,7 @@ export function WorldsmithChatPane({
 								))}
 							</div>
 						) : null}
-						<p className="ws-msg-body">{msg.text}</p>
+						<p className="ws-msg-body">{renderWsInlineMarkdown(msg.text)}</p>
 					</article>
 				))}
 
@@ -161,7 +205,9 @@ export function WorldsmithChatPane({
 							<div className="ws-thinking-box">{stream.thinking}</div>
 						) : null}
 						<p className="ws-msg-body">
-							{stream.text || "正在推演设定与写入草案…"}
+							{stream.text
+								? renderWsInlineMarkdown(stream.text)
+								: "正在推演设定与写入草案…"}
 						</p>
 					</article>
 				) : null}
@@ -169,13 +215,22 @@ export function WorldsmithChatPane({
 
 			<div className="ws-composer">
 				<textarea
+					ref={textareaRef}
 					aria-label="向创世向导发送消息"
 					value={input}
 					disabled={busy || isRunning}
-					placeholder="说说世界规则、主角性格、主要矛盾，或想加入的写作/审计技能…（Ctrl+Enter 发送）"
+					placeholder={
+						needsModel
+							? "请先前往「全局设置」连接模型后再发送…"
+							: "说说世界规则、主角性格、主要矛盾，或想加入的写作/审计技能…（Ctrl+Enter 发送）"
+					}
 					onChange={(e) => onInputChange(e.target.value)}
 					onKeyDown={(e) => {
-						if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+						if (
+							!isImeComposing(e) &&
+							e.key === "Enter" &&
+							(e.ctrlKey || e.metaKey)
+						) {
 							e.preventDefault();
 							onSend();
 						}

@@ -4,15 +4,23 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { ApiError, api } from "../api";
-import { errorText } from "./ui";
+import { errorText, useToast } from "./ui";
 
 export function LanAccessSection() {
+	const toast = useToast();
 	const [status, setStatus] = useState<LanAccessStatus | null>(null);
 	const [tokenView, setTokenView] = useState<LanPairingTokenView | null>(null);
+	const [nowMs, setNowMs] = useState(() => Date.now());
 	const [forbidden, setForbidden] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [notice, setNotice] = useState<string | null>(null);
+
+	useEffect(() => {
+		if (tokenView === null) return;
+		const timer = window.setInterval(() => setNowMs(Date.now()), 1_000);
+		return () => window.clearInterval(timer);
+	}, [tokenView]);
 
 	const load = useCallback(async () => {
 		try {
@@ -99,7 +107,7 @@ export function LanAccessSection() {
 	async function copyText(text: string, label: string) {
 		try {
 			await navigator.clipboard.writeText(text);
-			setNotice(`已复制${label}。`);
+			toast(`已复制${label}`);
 		} catch {
 			setNotice(`请手动选中并复制${label}。`);
 		}
@@ -195,48 +203,67 @@ export function LanAccessSection() {
 							</div>
 
 							{tokenView !== null ? (
-								<div className="lan-token-box" data-testid="lan-pairing-token">
-									<div className="lan-token-head">
-										<span>一次性配对码（用后立即失效）</span>
-										<span className="muted">
-											有效期至{" "}
-											{new Date(tokenView.expiresAt).toLocaleTimeString()}
-										</span>
-									</div>
-									<div className="lan-token-code">
-										<code>{tokenView.token}</code>
-										<button
-											type="button"
-											className="btn sm"
-											onClick={() => void copyText(tokenView.token, "配对码")}
+								(() => {
+									const remainSec = Math.max(
+										0,
+										Math.ceil((Date.parse(tokenView.expiresAt) - nowMs) / 1000),
+									);
+									const expired = remainSec <= 0;
+									return (
+										<div
+											className="lan-token-box"
+											data-testid="lan-pairing-token"
 										>
-											复制配对码
-										</button>
-										<button
-											type="button"
-											className="btn sm"
-											disabled={busy}
-											onClick={() => void clearToken()}
-										>
-											作废
-										</button>
-									</div>
-									{tokenView.pairUrl !== null ? (
-										<div className="lan-pair-link">
-											<span className="muted">直连配对链接：</span>
-											<code>{tokenView.pairUrl}</code>
-											<button
-												type="button"
-												className="btn sm"
-												onClick={() =>
-													void copyText(tokenView.pairUrl ?? "", "配对链接")
-												}
-											>
-												复制链接
-											</button>
+											<div className="lan-token-head">
+												<span>
+													{expired
+														? "配对码已过期，请重新生成"
+														: "一次性配对码（用后立即失效）"}
+												</span>
+												<span className="muted">
+													{expired
+														? "已失效"
+														: `剩余 ${Math.floor(remainSec / 60)}:${String(remainSec % 60).padStart(2, "0")}`}
+												</span>
+											</div>
+											<div className="lan-token-code">
+												<code>{tokenView.token}</code>
+												<button
+													type="button"
+													className="btn sm"
+													onClick={() =>
+														void copyText(tokenView.token, "配对码")
+													}
+												>
+													复制配对码
+												</button>
+												<button
+													type="button"
+													className="btn sm"
+													disabled={busy}
+													onClick={() => void clearToken()}
+												>
+													作废
+												</button>
+											</div>
+											{tokenView.pairUrl !== null ? (
+												<div className="lan-pair-link">
+													<span className="muted">直连配对链接：</span>
+													<code>{tokenView.pairUrl}</code>
+													<button
+														type="button"
+														className="btn sm"
+														onClick={() =>
+															void copyText(tokenView.pairUrl ?? "", "配对链接")
+														}
+													>
+														复制链接
+													</button>
+												</div>
+											) : null}
 										</div>
-									) : null}
-								</div>
+									);
+								})()
 							) : status.activeTokenExpiresAt !== null ? (
 								<p className="muted">
 									当前存在 1 枚生效中的配对码（有效期至{" "}

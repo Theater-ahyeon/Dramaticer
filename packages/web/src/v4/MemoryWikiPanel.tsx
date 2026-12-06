@@ -1,11 +1,10 @@
-import {
-	translateLedgerDisplayValue,
-	translateLedgerField,
-	translateLedgerSegment,
-} from "@dramaticer/core/ledger-labels";
 import type { NotebookHistoryView } from "@dramaticer/protocol";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import {
+	localizeMemoryParagraph,
+	localizeSegmentName,
+} from "./memory-localize";
 import type {
 	MemoryView,
 	NotebookPage,
@@ -14,7 +13,7 @@ import type {
 	ProblemRenderer,
 	WriteMemoryFn,
 } from "./memory-types";
-import { Editable, errorText, sp, useToast } from "./ui";
+import { Editable, TLink, errorText, isImeComposing, sp, useToast } from "./ui";
 
 const NB_SOURCE: Readonly<Record<string, string>> = {
 	init: "初版",
@@ -90,6 +89,7 @@ function formatWikiLead(text: string): string {
 
 function LinkedText({
 	text,
+	placeholder,
 	className,
 	pages,
 	self,
@@ -98,6 +98,7 @@ function LinkedText({
 	formatText,
 }: {
 	readonly text: string;
+	readonly placeholder?: string;
 	readonly className?: string;
 	readonly pages: readonly Page[];
 	readonly self: string;
@@ -107,42 +108,72 @@ function LinkedText({
 	readonly formatText?: (text: string) => string;
 }) {
 	const [editing, setEditing] = useState(false);
+	const editRef = useRef<HTMLParagraphElement | null>(null);
+	const cancelRef = useRef(false);
+
+	useEffect(() => {
+		if (editing) editRef.current?.focus();
+	}, [editing]);
+
 	if (!editing) {
-		const display = formatText === undefined ? text : formatText(text);
+		const isEmpty = text.trim() === "";
+		const display = isEmpty
+			? (placeholder ?? "")
+			: formatText === undefined
+				? text
+				: formatText(text);
 		return (
 			<p
-				className={className}
+				className={
+					isEmpty && className
+						? `${className} muted`
+						: isEmpty
+							? "muted"
+							: className
+				}
 				// biome-ignore lint/a11y/noNoninteractiveTabindex: 可以聚焦后进入修改
 				tabIndex={0}
-				onClick={() => setEditing(true)}
+				onClick={() => {
+					if ((window.getSelection()?.toString() ?? "") !== "") return;
+					setEditing(true);
+				}}
 				onKeyDown={(event) => {
 					if (event.key === "Enter") setEditing(true);
 				}}
 				style={{ cursor: "text" }}
 			>
-				{linkify(display, pages, self, open)}
+				{isEmpty ? display : linkify(display, pages, self, open)}
 			</p>
 		);
 	}
 	return (
 		<p
+			ref={editRef}
 			className={className}
 			contentEditable
 			suppressContentEditableWarning
-			ref={(element) => element?.focus()}
+			data-placeholder={placeholder}
 			onBlur={(event) => {
+				if (cancelRef.current) {
+					cancelRef.current = false;
+					setEditing(false);
+					return;
+				}
 				const next = (event.currentTarget.textContent ?? "").trim();
 				setEditing(false);
 				if (next !== text.trim()) onCommit(next);
 			}}
 			// 键盘也能完成修改：回车提交，Esc 放弃。
 			onKeyDown={(event) => {
-				if (event.nativeEvent.isComposing) return;
+				if (isImeComposing(event)) return;
 				if (event.key === "Enter" && !event.shiftKey) {
 					event.preventDefault();
 					event.currentTarget.blur();
 				}
 				if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation();
+					cancelRef.current = true;
 					event.currentTarget.textContent = text;
 					event.currentTarget.blur();
 				}
@@ -159,11 +190,13 @@ function NotebookBlock({
 	page,
 	onChanged,
 	duplicateBase = false,
+	editMode = false,
 }: {
 	readonly storyId: string;
 	readonly page: NotebookPage;
 	readonly onChanged: () => void;
 	readonly duplicateBase?: boolean;
+	readonly editMode?: boolean;
 }) {
 	const toast = useToast();
 	const [versions, setVersions] = useState<
@@ -177,7 +210,13 @@ function NotebookBlock({
 			});
 			setVersions(null);
 			onChanged();
-			toast("已保存并锁定");
+			const msg =
+				body.locked === false
+					? "已解锁，后台可继续整理"
+					: body.rollbackVersion !== undefined
+						? "已恢复到该版本"
+						: "已保存并锁定";
+			toast(msg);
 		} catch (error) {
 			toast(errorText(error));
 		}
@@ -211,18 +250,19 @@ function NotebookBlock({
 			toast(errorText(error));
 		}
 	};
-	const lockButton = (section: string) => (
-		<button
-			type="button"
-			className="lock"
-			aria-pressed={page.locked.includes(section)}
-			onClick={() =>
-				void save({ section, locked: !page.locked.includes(section) })
-			}
-		>
-			{page.locked.includes(section) ? "已锁定" : "锁定"}
-		</button>
-	);
+	const lockButton = (section: string) => {
+		const isLocked = page.locked.includes(section);
+		return (
+			<button
+				type="button"
+				className={isLocked ? "lock" : "lock st-edit-ctrl"}
+				aria-pressed={isLocked}
+				onClick={() => void save({ section, locked: !isLocked })}
+			>
+				{isLocked ? "已锁定" : "锁定"}
+			</button>
+		);
+	};
 	return (
 		<section className="nb" aria-label="故事记事">
 			<div className="nbsec">
@@ -231,77 +271,89 @@ function NotebookBlock({
 					{lockButton("now")}
 				</div>
 				<Editable
-					value={page.now}
+					value={localizeMemoryParagraph(page.now)}
 					placeholder="现在的处境"
 					onCommit={(text) => void save({ section: "now", text })}
 				/>
 			</div>
-			<div className="nbsec">
-				<div className="nbhead">
-					<span className="label">底色</span>
-					{lockButton("base")}
+			{editMode || !duplicateBase ? (
+				<div className="nbsec">
+					<div className="nbhead">
+						<span className="label">底色</span>
+						{lockButton("base")}
+					</div>
+					{duplicateBase ? (
+						<Editable
+							value=""
+							placeholder="同上方「来自设定」，点此单独改写"
+							onCommit={(text) => void save({ section: "base", text })}
+						/>
+					) : (
+						<Editable
+							value={localizeMemoryParagraph(page.base)}
+							placeholder="开场前的设定"
+							onCommit={(text) => void save({ section: "base", text })}
+						/>
+					)}
 				</div>
-				{duplicateBase ? (
-					<Editable
-						value=""
-						placeholder="同上方「来自设定」，点此单独改写"
-						onCommit={(text) => void save({ section: "base", text })}
-					/>
-				) : (
-					<Editable
-						value={page.base}
-						placeholder="开场前的设定"
-						onCommit={(text) => void save({ section: "base", text })}
-					/>
-				)}
-			</div>
-			<div className="nbsec">
-				<div className="nbhead">
-					<span className="label">经历</span>
-					{lockButton("past")}
+			) : null}
+			{editMode || page.past.length > 0 ? (
+				<div className="nbsec">
+					<div className="nbhead">
+						<span className="label">经历</span>
+						{lockButton("past")}
+					</div>
+					{page.past.length === 0 ? (
+						<p className="muted">暂无</p>
+					) : (
+						<ul className="nbpast">
+							{page.past.map((entry, index) => (
+								<li key={`${entry.nodeId ?? ""}-${index}`}>
+									<span className="num">
+										{anchor(entry.fromFloor, entry.toFloor)}
+									</span>{" "}
+									<Editable
+										as="span"
+										value={localizeMemoryParagraph(entry.text)}
+										onCommit={(text) =>
+											void save({
+												section: "past",
+												past: page.past.map((item, at) =>
+													at === index ? { ...item, text } : item,
+												),
+											})
+										}
+									/>
+								</li>
+							))}
+						</ul>
+					)}
 				</div>
-				{page.past.length === 0 ? (
-					<p className="muted">暂无</p>
-				) : (
-					<ul className="nbpast">
-						{page.past.map((entry, index) => (
-							<li key={`${entry.nodeId ?? ""}-${index}`}>
-								<span className="num">
-									{anchor(entry.fromFloor, entry.toFloor)}
-								</span>{" "}
-								<Editable
-									as="span"
-									value={entry.text}
-									onCommit={(text) =>
-										void save({
-											section: "past",
-											past: page.past.map((item, at) =>
-												at === index ? { ...item, text } : item,
-											),
-										})
-									}
-								/>
-							</li>
-						))}
-					</ul>
-				)}
-			</div>
+			) : null}
 			<button
 				type="button"
 				className="btn ghost sm"
 				aria-expanded={versions !== null}
 				onClick={() => void loadVersions()}
 			>
-				版本
+				{versions === null ? "版本" : "收起版本"}
 			</button>
-			{versions === null ? null : (
+			{versions === null ? null : versions.length === 0 ? (
+				<p className="muted" style={{ marginTop: 6, fontSize: 12.5 }}>
+					还没有历史版本。
+				</p>
+			) : (
 				<ol className="nbversions">
 					{versions.map((version, index) => (
 						<li key={version.id}>
 							<span className="pill mute">
 								{NB_SOURCE[version.source] ?? version.source}
 							</span>{" "}
-							<span>{version.now || "（现在为空）"}</span>{" "}
+							<span>
+								{version.now
+									? localizeMemoryParagraph(version.now)
+									: "（现在为空）"}
+							</span>{" "}
 							{index === 0 ? null : (
 								<button
 									type="button"
@@ -320,13 +372,7 @@ function NotebookBlock({
 }
 
 function localizeWikiStatementText(text: string): string {
-	const sep = text.indexOf("：");
-	if (sep <= 0) return text;
-	const key = text.slice(0, sep).trim();
-	const val = text.slice(sep + 1).trim();
-	const mappedKey = translateLedgerField(key);
-	const mappedVal = String(translateLedgerDisplayValue(val));
-	return `${mappedKey}：${mappedVal}`;
+	return localizeMemoryParagraph(text);
 }
 
 export function MemoryWikiPanel({
@@ -352,92 +398,140 @@ export function MemoryWikiPanel({
 }) {
 	const toast = useToast();
 	const [raw, setRaw] = useState<ReadonlySet<string>>(new Set());
+	const [recomputing, setRecomputing] = useState(false);
+	const [editMode, setEditMode] = useState(false);
+	const [entityQuery, setEntityQuery] = useState("");
+	const needle = entityQuery.trim().toLowerCase();
+	const filteredPages =
+		needle.length === 0
+			? data.pages
+			: data.pages.filter(
+					(item) =>
+						item.name.toLowerCase().includes(needle) ||
+						localizeSegmentName(item.kind).toLowerCase().includes(needle),
+				);
 	let lastKind = "";
 
 	return (
-		<div className="wiki">
-			<div className="plist">
-				{data.pages.length === 0 ? (
-					<p className="v4empty">还没有页面。写几楼之后会出现。</p>
+		<div className={editMode ? "wiki is-editing" : "wiki"}>
+			<div className="plist-col">
+				{data.pages.length > 6 ? (
+					<input
+						type="search"
+						className="v4in plist-search"
+						aria-label="筛选人物或设定"
+						placeholder={`筛选 ${data.pages.length} 条记事…`}
+						value={entityQuery}
+						onChange={(event) => setEntityQuery(event.target.value)}
+					/>
 				) : null}
-				{data.pages.map((item) => {
-					const header =
-						item.kind === lastKind ? null : (
-							<span className="label">{item.kind}</span>
+				<div className="plist">
+					{data.pages.length === 0 ? (
+						<div className="v4empty" style={{ display: "grid", gap: 8 }}>
+							<p>
+								还没有故事记事。推进几楼之后，人物、地点与事件档案会自动汇总在这里。
+							</p>
+							<div>
+								<TLink
+									className="btn sm"
+									to={`/stories/${encodeURIComponent(storyId)}/play`}
+								>
+									回到故事继续推进
+								</TLink>
+							</div>
+						</div>
+					) : filteredPages.length === 0 ? (
+						<p className="muted" style={{ padding: "8px 10px", fontSize: 13 }}>
+							没有匹配的条目
+						</p>
+					) : null}
+					{filteredPages.map((item) => {
+						const header =
+							item.kind === lastKind ? null : (
+								<span className="label">{localizeSegmentName(item.kind)}</span>
+							);
+						lastKind = item.kind;
+						return (
+							<Fragment key={item.id}>
+								{header}
+								<button
+									type="button"
+									aria-pressed={item.id === pageId}
+									onClick={() => onSelectPage(item.id)}
+								>
+									<span>{item.name}</span>
+									<small>
+										{item.uptoFloor > 0 ? `第 ${item.uptoFloor} 楼` : ""}
+									</small>
+								</button>
+							</Fragment>
 						);
-					lastKind = item.kind;
-					return (
-						<Fragment key={item.id}>
-							{header}
-							<button
-								type="button"
-								aria-pressed={item.id === pageId}
-								onClick={() => onSelectPage(item.id)}
-							>
-								<span>{item.name}</span>
-								<small>
-									{item.uptoFloor > 0 ? `第 ${item.uptoFloor} 楼` : ""}
-								</small>
-							</button>
-						</Fragment>
-					);
-				})}
+					})}
+				</div>
 			</div>
 			{page === null ? null : (
 				<article
 					className={page.id === pageParam ? "page is-focus" : "page"}
 					data-focus={page.id}
+					data-selected-param={page.id === pageParam ? "true" : undefined}
 				>
-					<div
-						style={{
-							display: "flex",
-							flexWrap: "wrap",
-							alignItems: "center",
-							gap: 10,
-						}}
-					>
-						<img
-							key={page.id}
-							className="portrait"
-							src={api.storyPortraitUrl(storyId, page.name)}
-							alt={`${page.name}的立绘`}
-							width={48}
-							height={64}
-							// 只有卡里带立绘的人物才有图，其余页面不占位。
-							onError={(event) => {
-								event.currentTarget.hidden = true;
-							}}
-						/>
+					<div className="page-head">
+						{page.kind === "character" || page.kind === "人物" ? (
+							<img
+								key={page.id}
+								className="portrait"
+								src={api.storyPortraitUrl(storyId, page.name)}
+								alt={`${page.name}的立绘`}
+								width={48}
+								height={64}
+								// 只有卡里带立绘的人物才有图，其余页面不占位。
+								onError={(event) => {
+									event.currentTarget.hidden = true;
+								}}
+							/>
+						) : null}
 						<h2>{page.name}</h2>
-						<span className="pill teal">
-							{translateLedgerSegment(page.kind)}
-						</span>
+						<span className="pill teal">{localizeSegmentName(page.kind)}</span>
 						{page.uptoFloor > 0 ? (
 							<span className="pill mute">写到第 {page.uptoFloor} 楼</span>
 						) : null}
-						<button
-							type="button"
-							className="btn sm"
-							onClick={() => {
-								void api
-									.call("POST", sp(storyId, "/memory/wiki/recompute"), {
-										pageId: page.id,
-									})
-									.then(() => {
-										onReload();
-										toast("已从记录重新整理这一页；你锁定的句子保持不变");
-									})
-									.catch((error) => {
-										toast(errorText(error));
-									});
-							}}
-						>
-							重新整理
-						</button>
+						<div className="page-head-acts">
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-pressed={editMode}
+								onClick={() => setEditMode((value) => !value)}
+							>
+								{editMode ? "完成编辑" : "编辑"}
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={recomputing}
+								onClick={() => {
+									setRecomputing(true);
+									void api
+										.call("POST", sp(storyId, "/memory/wiki/recompute"), {
+											pageId: page.id,
+										})
+										.then(() => {
+											onReload();
+											toast("已从记录重新整理这一页；你锁定的句子保持不变");
+										})
+										.catch((error) => {
+											toast(errorText(error));
+										})
+										.finally(() => setRecomputing(false));
+								}}
+							>
+								{recomputing ? "整理中…" : "重新整理"}
+							</button>
+						</div>
 					</div>
 					<LinkedText
 						className="lead"
-						text={page.lead || "（还没有简介，点这里写一句）"}
+						text={page.lead}
+						placeholder="（还没有简介，点这里写一句）"
 						formatText={formatWikiLead}
 						pages={data.pages}
 						self={page.id}
@@ -462,18 +556,11 @@ export function MemoryWikiPanel({
 							)
 						}
 					/>
-					<div
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: 10,
-							marginTop: 8,
-						}}
-					>
+					<div className="lead-meta">
 						<span className="num">来自设定</span>
 						<button
 							type="button"
-							className="lock"
+							className={page.leadLocked ? "lock" : "lock st-edit-ctrl"}
 							aria-pressed={page.leadLocked}
 							onClick={() =>
 								void onWrite(
@@ -499,118 +586,136 @@ export function MemoryWikiPanel({
 					{problem(`${page.id}|lead`)}
 					{(() => {
 						const note = data.notebook.find((item) => item.name === page.name);
-						return note === undefined ? null : (
-							<NotebookBlock
-								key={note.versionId}
-								storyId={storyId}
-								page={note}
-								onChanged={onReload}
-								duplicateBase={
-									note.base.trim() !== "" &&
-									note.base.trim() === page.lead.trim()
-								}
-							/>
+						return (
+							<>
+								{note === undefined ? null : (
+									<NotebookBlock
+										key={note.versionId}
+										storyId={storyId}
+										page={note}
+										onChanged={onReload}
+										editMode={editMode}
+										duplicateBase={
+											note.base.trim() !== "" &&
+											note.base.trim() === page.lead.trim()
+										}
+									/>
+								)}
+								{page.sections.map((section) => (
+									<Fragment key={section.title}>
+										<h3>
+											{note !== undefined && section.title === "现在"
+												? "状态与事实"
+												: section.title}
+										</h3>
+										{section.statements.map((statement) => {
+											const target = `${page.id}|${statement.id}`;
+											return (
+												<div
+													className={statement.old ? "st old" : "st"}
+													key={statement.id}
+												>
+													<LinkedText
+														text={localizeWikiStatementText(statement.text)}
+														pages={data.pages}
+														self={page.id}
+														open={onSelectPage}
+														onCommit={(text) =>
+															void onWrite(
+																target,
+																"/memory/edit",
+																{ kind: "wiki", target, value: { text } },
+																{
+																	path: "/memory/edit",
+																	body: { kind: "wiki", target, reset: true },
+																},
+															)
+														}
+													/>
+													<div className="m">
+														<span className="num">
+															{statement.old &&
+															statement.validUntilFloor !== null
+																? `至第 ${statement.validUntilFloor} 楼`
+																: statement.floorNo === null
+																	? ""
+																	: `第 ${statement.floorNo} 楼`}
+														</span>
+														{statement.source === "player" ? (
+															<span className="pill gold src">你改的</span>
+														) : (
+															<span className="pill mute src st-edit-ctrl">
+																自动
+															</span>
+														)}
+														{statement.quote === null ? null : (
+															<button
+																type="button"
+																className="btn ghost sm"
+																onClick={() => {
+																	const next = new Set(raw);
+																	if (next.has(target)) next.delete(target);
+																	else next.add(target);
+																	setRaw(next);
+																}}
+															>
+																原文
+															</button>
+														)}
+														<span className="st-ops">
+															<button
+																type="button"
+																className={
+																	statement.locked
+																		? "lock"
+																		: "lock st-edit-ctrl"
+																}
+																aria-pressed={statement.locked}
+																onClick={() =>
+																	void onWrite(target, "/memory/edit", {
+																		kind: "wiki",
+																		target,
+																		locked: !statement.locked,
+																	})
+																}
+															>
+																{statement.locked ? "已锁定" : "锁定"}
+															</button>
+															<button
+																type="button"
+																className="btn ghost sm st-edit-ctrl"
+																onClick={() =>
+																	void onWrite(
+																		target,
+																		"/memory/edit",
+																		{ kind: "wiki", target, disabled: true },
+																		{
+																			path: "/memory/edit",
+																			body: {
+																				kind: "wiki",
+																				target,
+																				disabled: false,
+																			},
+																		},
+																	)
+																}
+															>
+																删掉
+															</button>
+														</span>
+													</div>
+													{statement.quote !== null && raw.has(target) ? (
+														<div className="raw">{statement.quote}</div>
+													) : null}
+													{problem(target)}
+												</div>
+											);
+										})}
+									</Fragment>
+								))}
+							</>
 						);
 					})()}
-					{page.sections.map((section) => (
-						<Fragment key={section.title}>
-							<h3>{section.title}</h3>
-							{section.statements.map((statement) => {
-								const target = `${page.id}|${statement.id}`;
-								return (
-									<div
-										className={statement.old ? "st old" : "st"}
-										key={statement.id}
-									>
-										<LinkedText
-											text={localizeWikiStatementText(statement.text)}
-											pages={data.pages}
-											self={page.id}
-											open={onSelectPage}
-											onCommit={(text) =>
-												void onWrite(
-													target,
-													"/memory/edit",
-													{ kind: "wiki", target, value: { text } },
-													{
-														path: "/memory/edit",
-														body: { kind: "wiki", target, reset: true },
-													},
-												)
-											}
-										/>
-										<div className="m">
-											<span className="num">
-												{statement.old && statement.validUntilFloor !== null
-													? `至第 ${statement.validUntilFloor} 楼`
-													: statement.floorNo === null
-														? ""
-														: `第 ${statement.floorNo} 楼`}
-											</span>
-											<span
-												className={`pill ${statement.source === "player" ? "gold" : "mute"} src`}
-											>
-												{statement.source === "player" ? "你改的" : "自动"}
-											</span>
-											{statement.quote === null ? null : (
-												<button
-													type="button"
-													className="btn ghost sm"
-													onClick={() => {
-														const next = new Set(raw);
-														if (next.has(target)) next.delete(target);
-														else next.add(target);
-														setRaw(next);
-													}}
-												>
-													原文
-												</button>
-											)}
-											<button
-												type="button"
-												className="lock"
-												aria-pressed={statement.locked}
-												onClick={() =>
-													void onWrite(target, "/memory/edit", {
-														kind: "wiki",
-														target,
-														locked: !statement.locked,
-													})
-												}
-											>
-												{statement.locked ? "已锁定" : "锁定"}
-											</button>
-											<button
-												type="button"
-												className="btn ghost sm"
-												onClick={() =>
-													void onWrite(
-														target,
-														"/memory/edit",
-														{ kind: "wiki", target, disabled: true },
-														{
-															path: "/memory/edit",
-															body: {
-																kind: "wiki",
-																target,
-																disabled: false,
-															},
-														},
-													)
-												}
-											>
-												删掉
-											</button>
-										</div>
-										{statement.quote !== null && raw.has(target) ? (
-											<div className="raw">{statement.quote}</div>
-										) : null}
-										{problem(target)}
-									</div>
-								);
-							})}
-						</Fragment>
-					))}
 				</article>
 			)}
 		</div>

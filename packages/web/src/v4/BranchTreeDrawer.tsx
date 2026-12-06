@@ -1,6 +1,7 @@
 import type { StoryTree } from "@dramaticer/protocol";
 import { useEffect, useMemo, useState } from "react";
 import { buildBranchTreeRows } from "./branch-tree";
+import { useToast } from "./ui";
 
 export interface BranchTreeDrawerProps {
 	readonly open: boolean;
@@ -24,12 +25,18 @@ export function BranchTreeDrawer({
 	onClose,
 	onSelectNode,
 }: BranchTreeDrawerProps) {
+	const toast = useToast();
 	const [onlyKeyNodes, setOnlyKeyNodes] = useState(false);
+	const [switchingId, setSwitchingId] = useState<string | null>(null);
 
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onClose();
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -58,8 +65,13 @@ export function BranchTreeDrawer({
 		<>
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理 */}
 			<div className="inspscrim" aria-hidden="true" onClick={onClose} />
-			{/* biome-ignore lint/a11y/useSemanticElements: 侧滑抽屉按状态挂载 */}
-			<aside className="inspector branchtree" role="dialog" aria-label="分支树">
+			<aside
+				className="inspector branchtree branch-drawer"
+				// biome-ignore lint/a11y/useSemanticElements: 侧滑抽屉按状态挂载
+				role="dialog"
+				aria-modal="true"
+				aria-label="分支树"
+			>
 				<header>
 					<h2>分支树</h2>
 					<button type="button" className="btn ghost sm" onClick={onClose}>
@@ -121,10 +133,16 @@ export function BranchTreeDrawer({
 										<button
 											type="button"
 											className="branchtree-node"
-											disabled={busy}
+											disabled={busy || switchingId !== null}
 											aria-current={row.isHead ? "location" : undefined}
-											onClick={() => {
-												void onSelectNode(row.node.id);
+											onClick={async () => {
+												setSwitchingId(row.node.id);
+												try {
+													await onSelectNode(row.node.id);
+													toast(`已切换到第 ${row.floorNo} 楼`);
+												} finally {
+													setSwitchingId(null);
+												}
 											}}
 										>
 											<span className="branchtree-head">

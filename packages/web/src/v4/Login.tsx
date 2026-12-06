@@ -57,7 +57,12 @@ export function Login() {
 				await api.login(password);
 			}
 			stage.pulse(1.2);
-			travel("/", () => navigate("/"));
+			const nextParam = searchParams.get("next");
+			const target =
+				nextParam?.startsWith("/") && !nextParam.startsWith("//")
+					? nextParam
+					: "/";
+			travel(target, () => navigate(target, { replace: true }));
 		} catch (value) {
 			setError(value);
 		} finally {

@@ -261,7 +261,10 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		const pop = page.locator(".sel-rewrite-pop");
 		await expect(pop).toBeVisible();
 		await expect(pop.getByRole("button", { name: "改这句" })).toBeEnabled();
-		await expect(pop.getByRole("button", { name: "局部重写" })).toBeEnabled();
+		await expect(
+			pop.getByRole("button", { name: "从此处截断续写" }),
+		).toBeEnabled();
+		await expect(pop.getByRole("button", { name: "复制" })).toBeEnabled();
 		await expectNoHorizontalOverflow(page);
 	});
 

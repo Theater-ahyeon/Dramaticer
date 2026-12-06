@@ -167,9 +167,18 @@ async function goViaRail(page: Page, label: string): Promise<void> {
 	if ((await input.count()) > 0) {
 		await input.blur();
 	}
-	await page
+	const direct = page
 		.locator("nav.rail")
 		.getByRole("link", { name: new RegExp(label) })
+		.first();
+	if ((await direct.count()) > 0 && (await direct.isVisible())) {
+		await direct.click();
+		return;
+	}
+	await page.locator("nav.rail .toolsbtn").click();
+	await page
+		.locator(".toolmenu")
+		.getByRole("menuitem", { name: new RegExp(label) })
 		.first()
 		.click();
 }
@@ -417,10 +426,11 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 		);
 
 		// 3. 回到共享祖先 A2 分叉创建主线 A_A1、A_A2
-		await page
-			.locator(`.flr-acts[data-node-id="${ancestorId}"]`)
-			.getByRole("button", { name: "从这里分支" })
-			.click();
+		const ancestorActs = page.locator(
+			`.flr-acts[data-node-id="${ancestorId}"]`,
+		);
+		await ancestorActs.locator(".flr-more-btn").click();
+		await ancestorActs.getByRole("button", { name: "从这里分支" }).click();
 		await expect(page.locator("#script")).not.toContainText("旁支探索");
 
 		await sendTurnViaUi(page, "主线推进：我走近柜台检查锁孔。");

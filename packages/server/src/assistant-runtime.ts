@@ -12,6 +12,7 @@ import {
 	resolveModelForRole,
 	resolveToolTransport,
 } from "@dramaticer/core";
+import { HttpError } from "./http.js";
 import type {
 	RuntimeClientFactory,
 	RuntimeEmbedderFactory,
@@ -49,7 +50,11 @@ export class AssistantRuntimeManager {
 		this.#createClient =
 			options.createClient ??
 			((config, alias) =>
-				createLlmClient(config, { defaultModel: alias, cacheDir: null }));
+				createLlmClient(config, {
+					defaultModel: alias,
+					cacheDir: null,
+					allowSameJudgeFamily: true,
+				}));
 		this.#createEmbedder =
 			options.createEmbedder ?? ((config) => createEmbeddingClient(config));
 	}
@@ -57,15 +62,52 @@ export class AssistantRuntimeManager {
 	async get(
 		conversation: Pick<AssistantConversation, "modelAlias">,
 	): Promise<AssistantRuntime> {
-		const config = await this.#loadConfig();
-		const modelAlias =
-			conversation.modelAlias ?? resolveModelForRole(config, "writer");
+		let config: LlmChannelsConfig;
+		try {
+			config = await this.#loadConfig();
+		} catch (error) {
+			if (
+				error instanceof Error &&
+				((error as NodeJS.ErrnoException).code === "ENOENT" ||
+					/的顶层必须是对象/.test(error.message))
+			) {
+				throw new HttpError(
+					400,
+					"bad_request",
+					"还没有连接模型，请先前往「全局设置」配置模型与渠道",
+					{ code: "NO_CHANNEL" },
+				);
+			}
+			throw error;
+		}
+		let modelAlias: string;
+		try {
+			modelAlias =
+				conversation.modelAlias ?? resolveModelForRole(config, "writer");
+		} catch {
+			throw new HttpError(
+				400,
+				"bad_request",
+				"还没有连接模型，请先前往「全局设置」配置模型与渠道",
+				{ code: "NO_CHANNEL" },
+			);
+		}
 		const model = config.models.get(modelAlias);
 		if (model === undefined) {
-			throw new Error(`助手模型 ${modelAlias} 不在渠道配置里`);
+			throw new HttpError(
+				400,
+				"bad_request",
+				`助手模型 ${modelAlias} 不在渠道配置里`,
+				{ code: "NO_CHANNEL" },
+			);
 		}
 		if (!model.enabled) {
-			throw new Error(`助手模型 ${modelAlias} 已经被停用`);
+			throw new HttpError(
+				400,
+				"bad_request",
+				`助手模型 ${modelAlias} 已经被停用`,
+				{ code: "NO_CHANNEL" },
+			);
 		}
 		return {
 			client: this.#createClient(config, modelAlias),

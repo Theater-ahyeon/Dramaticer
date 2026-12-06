@@ -15,6 +15,7 @@ import {
 	describeSettingsPath,
 	settingsErrorsFromFailure,
 } from "./settings-form";
+import { useToast } from "./ui";
 
 /**
  * 视觉舞台扩展控制台（按需懒加载）：仅在故事启用 `native.visual-stage` 后挂载，
@@ -25,6 +26,7 @@ export function VisualStageConsolePanel({
 }: {
 	readonly storyId: string;
 }) {
+	const toast = useToast();
 	const [draft, setDraft] = useState<ImageSettingsDraft | null>(null);
 	const [workflows, setWorkflows] = useState<readonly ImageWorkflowView[]>([]);
 	const [loadError, setLoadError] = useState<unknown>(null);
@@ -71,6 +73,7 @@ export function VisualStageConsolePanel({
 			.then((updated) => {
 				setDraft(buildImageSettingsDraft(updated.imageConfig));
 				setSaved(true);
+				toast("生图设置已保存");
 			})
 			.catch((error: unknown) => {
 				setErrors(settingsErrorsFromFailure(error));
@@ -116,9 +119,9 @@ export function VisualStageConsolePanel({
 						{saved ? <span className="ledger-tag">已保存</span> : null}
 					</div>
 				</>
-			) : (
+			) : loadError === null ? (
 				<p className="muted">正在读取画面整理配置…</p>
-			)}
+			) : null}
 			<ImageSettings storyId={storyId} />
 			<TtsSettingsSection storyId={storyId} />
 		</div>

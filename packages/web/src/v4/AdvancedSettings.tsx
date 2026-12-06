@@ -153,34 +153,6 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 						onSetDeepNumber={setDeepNumber}
 						onSetDirectorNumber={setDirectorNumber}
 					/>
-					{settingsErrors.length > 0 ? (
-						<ul className="settings-errors" role="alert">
-							{settingsErrors.map((error, index) => (
-								<li key={`${error.path}-${index}`}>
-									{error.path.length === 0
-										? error.message
-										: `${describeSettingsPath(error.path)}：${error.message}`}
-								</li>
-							))}
-						</ul>
-					) : null}
-					<div className="plan-toolbar">
-						<button
-							type="button"
-							onClick={saveSettings}
-							disabled={settingsBusy}
-						>
-							{settingsBusy ? "正在保存…" : "保存故事设置"}
-						</button>
-						<button
-							type="button"
-							onClick={() => setDraft(buildSettingsDraft(settings))}
-							disabled={settingsBusy}
-						>
-							重置表单
-						</button>
-						{settingsSaved ? <span className="ledger-tag">已保存</span> : null}
-					</div>
 					<section className="director-section" aria-label="实验">
 						<header className="director-section-head">
 							<h2>实验</h2>
@@ -214,6 +186,40 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 							默认快速，仅影响本故事且只在手动切换时生效；也可在故事页输入台「⋯」里随时切换。
 						</p>
 					</section>
+					{settingsErrors.length > 0 ? (
+						<ul className="settings-errors" role="alert">
+							{settingsErrors.map((error, index) => (
+								<li key={`${error.path}-${index}`}>
+									{error.path.length === 0
+										? error.message
+										: `${describeSettingsPath(error.path)}：${error.message}`}
+								</li>
+							))}
+						</ul>
+					) : null}
+					<div className="plan-toolbar">
+						<button
+							type="button"
+							className="btn gold"
+							onClick={saveSettings}
+							disabled={settingsBusy}
+						>
+							{settingsBusy ? "正在保存…" : "保存故事设置"}
+						</button>
+						<button
+							type="button"
+							className="btn"
+							onClick={() => {
+								setDraft(buildSettingsDraft(settings));
+								setSettingsErrors([]);
+								setSettingsSaved(false);
+							}}
+							disabled={settingsBusy}
+						>
+							重置表单
+						</button>
+						{settingsSaved ? <span className="ledger-tag">已保存</span> : null}
+					</div>
 				</>
 			)}
 		</div>

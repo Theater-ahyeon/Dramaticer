@@ -1,5 +1,5 @@
 import type { StoryFeatureSwitchView } from "@dramaticer/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import {
 	ONCE_SWITCH_IDS,
@@ -7,17 +7,20 @@ import {
 	onceValue,
 	toggleOnce,
 } from "./once";
-import {
-	type Mode,
-	STEP_HINT,
-	STEP_LABEL,
-	narrowScreen,
-} from "./play-session-types";
+import { type Mode, STEP_HINT, STEP_LABEL } from "./play-session-types";
 import { PUSH_TURN_TEXT, pushDirectionText } from "./push";
 import { useShellActions } from "./shell-actions";
 import { PLAY_TURN_MODE_SCOPE_HINT, getPlayTurnModeOptions } from "./turn-mode";
-import { Seg, Tog } from "./ui";
+import { Seg, Tog, isImeComposing } from "./ui";
 import type { PlaySession } from "./usePlaySession";
+
+function isTouchPrimary(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(pointer: coarse)").matches
+	);
+}
 
 /** 输入台的「本轮」：几个影响这一轮怎么写的开关，只随下一次发送生效。 */
 function OncePanel({
@@ -60,7 +63,7 @@ function OncePanel({
 }
 
 export const ESCAPE_ABORT_OVERLAY_SELECTOR =
-	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop';
+	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop, .flr-more-menu, .fixbox, .why, .rename-bar, .once[open]';
 
 export function shouldAbortOnEscape(options: {
 	readonly key: string;
@@ -101,10 +104,12 @@ export function PlayComposer({
 	const shell = useShellActions();
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [pushMenu, setPushMenu] = useState(false);
+	const [optsCollapsed, setOptsCollapsed] = useState(false);
 	const [jumpTo, setJumpTo] = useState("");
 	const [fromHere, setFromHere] = useState("");
 	const [sendKind, setSendKind] = useState<"ic" | "ooc" | "note">("ic");
 	const [oocNote, setOocNote] = useState("");
+	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
 	const {
 		actions,
@@ -135,23 +140,41 @@ export function PlayComposer({
 			session.submit();
 			return;
 		}
+		if (text.trim() === "") {
+			session.submit();
+			return;
+		}
 		if (sendKind === "ooc") {
-			session.submit({
+			const sent = session.submit({
 				turnKind: "director_cue",
 				oocDirective: text.trim(),
 			});
+			if (sent) setSendKind("ic");
 			return;
 		}
 		if (sendKind === "note") {
 			const note = oocNote.trim();
-			setOocNote("");
-			session.submit(
+			const sent = session.submit(
 				note === "" ? undefined : { turnKind: "normal", oocDirective: note },
 			);
+			if (sent) {
+				setOocNote("");
+				setSendKind("ic");
+			}
 			return;
 		}
 		session.submit();
 	};
+
+	// 为不支持 CSS field-sizing: content 的浏览器（如 Firefox / 旧 Safari）同步输入框高度。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入文本变化时同步高度
+	useEffect(() => {
+		const el = textareaRef.current;
+		if (el === null) return;
+		el.style.height = "auto";
+		const maxH = Math.min(200, Math.round(window.innerHeight * 0.32));
+		el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
+	}, [text]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
@@ -202,22 +225,42 @@ export function PlayComposer({
 	useEffect(() => {
 		if (!pushMenu && !moreOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
+			if (event.defaultPrevented || event.key !== "Escape") return;
+			event.preventDefault();
 			setPushMenu(false);
 			setMoreOpen(false);
 		};
-		const onPointerDown = (event: PointerEvent) => {
+		const onOutsideClick = (event: MouseEvent) => {
 			const target = event.target as HTMLElement | null;
 			if (target === null) return;
-			if (pushMenu && target.closest(".pushsplit") === null) {
+			const path =
+				typeof event.composedPath === "function" ? event.composedPath() : [];
+			if (
+				pushMenu &&
+				target.closest(".pushsplit") === null &&
+				!path.some(
+					(node) =>
+						node instanceof HTMLElement && node.classList.contains("pushsplit"),
+				)
+			) {
 				setPushMenu(false);
+			}
+			if (
+				moreOpen &&
+				target.closest(".cmp") === null &&
+				!path.some(
+					(node) =>
+						node instanceof HTMLElement && node.classList.contains("cmp"),
+				)
+			) {
+				setMoreOpen(false);
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
-		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("click", onOutsideClick);
 		return () => {
 			window.removeEventListener("keydown", onKeyDown);
-			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("click", onOutsideClick);
 		};
 	}, [pushMenu, moreOpen]);
 
@@ -228,6 +271,7 @@ export function PlayComposer({
 			className="cmp"
 			ref={cmpRef}
 			data-busy={busy ? "" : undefined}
+			data-more-open={moreOpen ? "true" : undefined}
 			onMouseDown={(event) => {
 				if ((event.target as HTMLElement).closest("button") !== null) {
 					const active = document.activeElement;
@@ -238,263 +282,150 @@ export function PlayComposer({
 				}
 			}}
 		>
-			{!busy &&
-			(actions.length > 0 || (text.trim() === "" && directions.length > 0)) ? (
-				<div className="opts">
-					{text.trim() === ""
-						? directions.slice(0, 2).map((direction) => (
-								<span className="opt" key={`dir:${direction.id}`}>
-									<button
-										type="button"
-										className="chip dir-chip"
-										title={direction.detail ?? direction.text}
-										onClick={() =>
-											session.send(pushDirectionText(direction.text), step)
-										}
-									>
-										{direction.text}
-									</button>
-								</span>
-							))
-						: null}
-					{actions.slice(0, 4).map((action) => (
-						<span className="opt" key={action}>
-							<button
-								type="button"
-								className="chip"
-								onClick={() => {
-									// 选了哪个选项是偏好信号；记录失败不影响发送。
-									if (lastId !== null) {
-										api.recordChoice(lastId, { text: action }).catch(() => {});
-									}
-									session.send(action, null);
-								}}
-							>
-								{action}
-							</button>
-							<button
-								type="button"
-								className="chip-edit"
-								aria-label={`改一改再发：${action}`}
-								title="改后再发"
-								onClick={() => setText(action)}
-							>
-								✎
-							</button>
-						</span>
-					))}
-				</div>
-			) : null}
-			<fieldset
-				className="send-kind"
-				aria-label="输入类型"
-				style={{
-					border: 0,
-					padding: 0,
-					margin: "0 0 6px",
-					display: "flex",
-					gap: 6,
-					flexWrap: "wrap",
-					alignItems: "center",
-				}}
-			>
-				{(
-					[
-						["ic", "正文"],
-						["ooc", "导演提示"],
-						["note", "附带批注"],
-					] as const
-				).map(([value, label]) => (
-					<button
-						key={value}
-						type="button"
-						className={`btn sm${sendKind === value ? " gold" : " ghost"}`}
-						aria-pressed={sendKind === value}
-						onClick={() => setSendKind(value)}
-					>
-						{label}
-					</button>
-				))}
-				{sendKind === "note" ? (
-					<input
-						className="v4in"
-						style={{ flex: 1, minWidth: 180 }}
-						aria-label="附带导演批注"
-						placeholder="只作用于本轮导演，不记入剧情历史（可选）"
-						value={oocNote}
-						onChange={(event) => setOocNote(event.target.value)}
-					/>
-				) : null}
-			</fieldset>
-			<div className="say">
+			{session.showJumpBottom ? (
 				<button
 					type="button"
-					className="btn ghost cmp-more-btn"
-					aria-label="写法与本轮设置"
-					aria-expanded={moreOpen}
-					onClick={() => setMoreOpen((value) => !value)}
+					className="btn sm jump-bottom"
+					onClick={session.scrollToBottom}
 				>
-					⋯
+					↓ 回到最新
 				</button>
-				<textarea
-					rows={1}
-					aria-label="输入行动或对话"
-					value={text}
-					placeholder={
-						sendKind === "ooc"
-							? "输入纯导演提示（不会写入剧情历史）"
-							: "输入行动或对话"
-					}
-					onChange={(event) => setText(event.target.value)}
-					onKeyDown={(event) => {
-						if (
-							event.key === "Enter" &&
-							!event.shiftKey &&
-							!event.nativeEvent.isComposing &&
-							!narrowScreen()
-						) {
-							event.preventDefault();
-							if (text.trim() !== "") sendWithKind();
-						}
-					}}
-				/>
-				{busy && text.trim() !== "" && streaming?.runId != null ? (
-					<button
-						type="button"
-						className="btn gold"
-						onClick={() => void session.steer()}
-					>
-						追加
-					</button>
-				) : null}
-				{busy ? (
-					<button
-						type="button"
-						className="btn stopbtn"
-						aria-label="停下"
-						aria-keyshortcuts="Escape"
-						title="停下（Esc）"
-						onClick={() => abort.current?.abort()}
-					>
-						停下
-						<span className="kbd" aria-hidden="true">
-							Esc
-						</span>
-					</button>
-				) : text.trim() !== "" ? (
-					<button type="button" className="btn gold" onClick={sendWithKind}>
-						发送
-					</button>
-				) : (
-					<div className="pushsplit">
-						<button
-							type="button"
-							className="btn gold"
-							onClick={() => {
-								setPushMenu(false);
-								session.send(PUSH_TURN_TEXT, step);
-							}}
-						>
-							推进<span className="steplbl"> · {STEP_LABEL[step]}</span>
-						</button>
-						<button
-							type="button"
-							className="btn gold caret"
-							aria-label="选择推进多少"
-							aria-haspopup="menu"
-							aria-expanded={pushMenu}
-							onClick={() => setPushMenu((value) => !value)}
-						>
-							▾
-						</button>
-						{pushMenu ? (
-							<div className="pushmenu" role="menu" aria-label="推进">
-								{directions.length === 0 ? null : (
-									<>
-										<small className="menuhead">往哪走</small>
-										{directions.map((direction) => (
+			) : null}
+			<div className="cmp-inner">
+				{!busy &&
+				(actions.length > 0 ||
+					(text.trim() === "" && directions.length > 0)) ? (
+					<div className="opts-wrap">
+						{optsCollapsed ? null : (
+							<div className="opts" aria-label="建议方向与行动">
+								{text.trim() === ""
+									? directions.slice(0, 3).map((direction) => (
 											<button
+												key={`dir:${direction.id}`}
 												type="button"
-												role="menuitem"
-												key={direction.id}
-												data-direction={direction.id}
-												onClick={() => {
-													setPushMenu(false);
-													session.send(pushDirectionText(direction.text), step);
-												}}
+												className="chip suggest-pill"
+												title={direction.detail ?? direction.text}
+												onClick={() =>
+													session.send(pushDirectionText(direction.text), step)
+												}
 											>
-												<span>{direction.text}</span>
-												{direction.detail === null ? null : (
-													<small>{direction.detail}</small>
-												)}
+												<span className="suggest-dot dir" aria-hidden="true" />
+												<span className="suggest-text">{direction.text}</span>
 											</button>
-										))}
-									</>
-								)}
-								{canon.data?.bound === null ||
-								canon.data?.bound === undefined ? null : (
-									<>
-										<small className="menuhead">原著</small>
+										))
+									: null}
+								{actions.slice(0, 4).map((action) => (
+									<span key={action} className="suggest-item">
 										<button
 											type="button"
-											role="menuitem"
-											data-canon-advance="1"
+											className="chip suggest-pill"
 											onClick={() => {
-												setPushMenu(false);
-												void session.advanceCanon(1);
+												if (lastId !== null) {
+													api
+														.recordChoice(lastId, { text: action })
+														.catch(() => {});
+												}
+												session.send(action, null);
 											}}
 										>
-											推进到下一件
+											<span className="suggest-dot act" aria-hidden="true" />
+											<span className="suggest-text">{action}</span>
 										</button>
-										{([2, 3] as const).map((count) => (
-											<button
-												type="button"
-												role="menuitem"
-												key={count}
-												data-canon-advance={count}
-												onClick={() => {
-													setPushMenu(false);
-													void session.advanceCanon(count);
-												}}
-											>
-												推进 {count} 件
-											</button>
-										))}
-									</>
-								)}
-								<small className="menuhead">走多远</small>
-								{(["advance", "quick", "jump"] as const).map((value) => (
-									<button
-										type="button"
-										role="menuitem"
-										key={value}
-										aria-current={step === value ? "true" : undefined}
-										onClick={() => {
-											setStep(value);
-											setPushMenu(false);
-											session.send(PUSH_TURN_TEXT, value);
-										}}
-									>
-										<span>
-											{STEP_LABEL[value]}
-											{step === value ? (
-												<span className="stepmark" aria-hidden="true">
-													✓
-												</span>
-											) : null}
-										</span>
-										<small>{STEP_HINT[value]}</small>
-									</button>
+										<button
+											type="button"
+											className="suggest-edit"
+											aria-label={`改一改再发：${action}`}
+											title="填入输入框改一改再发"
+											onClick={() => {
+												setText(action);
+												textareaRef.current?.focus();
+											}}
+										>
+											✎
+										</button>
+									</span>
 								))}
 							</div>
-						) : null}
+						)}
+						<button
+							type="button"
+							className="btn ghost sm opts-toggle"
+							aria-expanded={!optsCollapsed}
+							onClick={() => setOptsCollapsed((v) => !v)}
+						>
+							{optsCollapsed ? "展开建议" : "收起"}
+						</button>
 					</div>
-				)}
-			</div>
-			{moreOpen ? (
-				<div className="meta">
-					<div className="metagroup" aria-label="写法与开关">
-						<span className="label metatitle">写法与开关</span>
+				) : null}
+				<div className="cmp-card" data-more={moreOpen ? "true" : undefined}>
+					{sendKind === "note" ? (
+						<div className="cmp-note-row">
+							<input
+								className="v4in"
+								aria-label="附带导演批注"
+								placeholder="附带批注：只作用于本轮导演，不记入剧情历史（可选）"
+								value={oocNote}
+								onChange={(event) => setOocNote(event.target.value)}
+							/>
+						</div>
+					) : null}
+					<div className="say">
+						<button
+							type="button"
+							className="btn ghost cmp-plus-btn"
+							aria-label="写法与本轮设置"
+							aria-expanded={moreOpen}
+							onClick={() => setMoreOpen((value) => !value)}
+						>
+							＋
+						</button>
+						<textarea
+							ref={textareaRef}
+							rows={1}
+							aria-label="输入行动或对话"
+							title="Enter 发送，Shift+Enter 换行"
+							value={text}
+							placeholder={
+								sendKind === "ooc"
+									? "输入纯导演提示（不写入剧情历史）…"
+									: "输入行动或对话…"
+							}
+							onChange={(event) => setText(event.target.value)}
+							onKeyDown={(event) => {
+								if (
+									event.key === "Enter" &&
+									!event.shiftKey &&
+									!isImeComposing(event) &&
+									!isTouchPrimary()
+								) {
+									event.preventDefault();
+									if (text.trim() !== "") sendWithKind();
+								}
+							}}
+						/>
+					</div>
+					<div className="cmp-bar-left">
+						<fieldset className="send-kind" aria-label="输入类型">
+							{(
+								[
+									["ic", "正文"],
+									["ooc", "导演提示"],
+									["note", "附带批注"],
+								] as const
+							).map(([value, label]) => (
+								<button
+									key={value}
+									type="button"
+									className={
+										sendKind === value ? "cmp-pill active" : "cmp-pill"
+									}
+									aria-pressed={sendKind === value}
+									onClick={() => setSendKind(value)}
+								>
+									{label}
+								</button>
+							))}
+						</fieldset>
 						<Seg<Mode>
 							small
 							label="写法"
@@ -502,133 +433,304 @@ export function PlayComposer({
 							onChange={(value) => void session.changeMode(value)}
 							options={getPlayTurnModeOptions(planModeEnabled)}
 						/>
-						<span className="metahint">{PLAY_TURN_MODE_SCOPE_HINT}</span>
 						<Tog pressed={notesOn} onChange={setNotesOn}>
 							批注
 						</Tog>
-						<OncePanel switches={switchView} once={once} onChange={setOnce} />
+						<button
+							type="button"
+							className="btn ghost sm cmp-more-btn"
+							aria-label="写法与本轮设置"
+							aria-expanded={moreOpen}
+							onClick={() => setMoreOpen((value) => !value)}
+						>
+							本轮 ▾
+						</button>
 					</div>
-					<div className="metagroup" aria-label="场景跳转">
-						<span className="label metatitle">场景跳转</span>
-						{lastAssistant === undefined ? null : (
-							<div className="scenectl">
-								<button
-									type="button"
-									className="btn sm"
-									disabled={busy}
-									onClick={() =>
-										void session.sceneControl(
-											{ kind: "end-scene" },
-											"这一场已结束",
-										)
-									}
-								>
-									结束这一场
-								</button>
-								<button
-									type="button"
-									className="btn sm"
-									disabled={busy}
-									onClick={() => {
-										const time = jumpTo.trim();
-										if (time !== "") setJumpTo("");
-										void session.sceneControl(
-											{
-												kind: "scene-cut",
-												...(time === "" ? {} : { time }),
-											},
-											"已切场",
-										);
-									}}
-								>
-									切场
-								</button>
-								<form
-									className="jumpto"
-									onSubmit={(event) => {
-										event.preventDefault();
-										const time = jumpTo.trim();
-										if (time === "") return;
-										setJumpTo("");
-										void session.sceneControl(
-											{ kind: "jump-time", time },
-											`已跳到${time}`,
-										);
-									}}
-								>
-									<span className="jumpto-label">跳到</span>
-									<input
-										className="v4in"
-										aria-label="跳到的时间"
-										placeholder="某个时间"
-										value={jumpTo}
-										onChange={(event) => setJumpTo(event.target.value)}
-									/>
-									<button
-										type="submit"
-										className="btn sm"
-										disabled={busy || jumpTo.trim() === ""}
-									>
-										跳转
-									</button>
-								</form>
-							</div>
-						)}
-						{canon.data?.bound === null ||
-						canon.data?.bound === undefined ? null : (
-							<div className="canonctl" aria-label="原著">
-								<span>
-									原著 · {canon.data.bound.currentEvent?.title ?? "—"}
-									{canon.data.bound.pendingAdvance > 0
-										? ` · 待推进 ${canon.data.bound.pendingAdvance} 件`
-										: ""}
+					<div className="cmp-cta">
+						{busy && text.trim() !== "" && streaming?.runId != null ? (
+							<button
+								type="button"
+								className="btn gold sm"
+								onClick={() => void session.steer()}
+							>
+								追加
+							</button>
+						) : null}
+						{busy ? (
+							<button
+								type="button"
+								className="btn stopbtn sm"
+								aria-label="停下"
+								aria-keyshortcuts="Escape"
+								title="停下（Esc）"
+								onClick={() => abort.current?.abort()}
+							>
+								停下
+								<span className="kbd" aria-hidden="true">
+									Esc
 								</span>
-								<select
-									className="v4in"
-									aria-label="从这里开始"
-									value={fromHere}
-									onChange={(event) => setFromHere(event.target.value)}
-								>
-									<option value="">从这里开始…</option>
-									{canon.data.bound.timeline.map((event) => (
-										<option key={event.id} value={event.id}>
-											{event.eventOrdinal}. {event.title}
-										</option>
-									))}
-								</select>
+							</button>
+						) : text.trim() !== "" ? (
+							<button
+								type="button"
+								className="btn gold sm"
+								onClick={sendWithKind}
+							>
+								发送
+							</button>
+						) : (
+							<div className="pushsplit">
 								<button
 									type="button"
-									className="btn sm"
-									disabled={fromHere === "" || busy}
-									onClick={() =>
-										void session.jumpCanon(fromHere).then((ok) => {
-											if (ok) setFromHere("");
-										})
-									}
+									className="btn gold sm"
+									onClick={() => {
+										setPushMenu(false);
+										session.send(PUSH_TURN_TEXT, step);
+									}}
 								>
-									跳到这里
+									推进<span className="steplbl"> · {STEP_LABEL[step]}</span>
 								</button>
+								<button
+									type="button"
+									className="btn gold caret sm"
+									aria-label="选择推进多少"
+									aria-haspopup="menu"
+									aria-expanded={pushMenu}
+									onClick={() => setPushMenu((value) => !value)}
+								>
+									▾
+								</button>
+								{pushMenu ? (
+									<div className="pushmenu" role="menu" aria-label="推进">
+										{directions.length === 0 ? null : (
+											<>
+												<small className="menuhead">往哪走</small>
+												{directions.map((direction) => (
+													<button
+														type="button"
+														role="menuitem"
+														key={direction.id}
+														data-direction={direction.id}
+														onClick={() => {
+															setPushMenu(false);
+															session.send(
+																pushDirectionText(direction.text),
+																step,
+															);
+														}}
+													>
+														<span>{direction.text}</span>
+														{direction.detail === null ? null : (
+															<small>{direction.detail}</small>
+														)}
+													</button>
+												))}
+											</>
+										)}
+										{canon.data?.bound === null ||
+										canon.data?.bound === undefined ? null : (
+											<>
+												<small className="menuhead">原著</small>
+												<button
+													type="button"
+													role="menuitem"
+													data-canon-advance="1"
+													onClick={() => {
+														setPushMenu(false);
+														void session.advanceCanon(1);
+													}}
+												>
+													推进到下一件
+												</button>
+												{([2, 3] as const).map((count) => (
+													<button
+														type="button"
+														role="menuitem"
+														key={count}
+														data-canon-advance={count}
+														onClick={() => {
+															setPushMenu(false);
+															void session.advanceCanon(count);
+														}}
+													>
+														推进 {count} 件
+													</button>
+												))}
+											</>
+										)}
+										<small className="menuhead">走多远（点选立即推进）</small>
+										{(["advance", "quick", "jump"] as const).map((value) => (
+											<button
+												type="button"
+												role="menuitem"
+												key={value}
+												aria-current={step === value ? "true" : undefined}
+												onClick={() => {
+													setStep(value);
+													setPushMenu(false);
+													session.send(PUSH_TURN_TEXT, value);
+												}}
+											>
+												<span>
+													{STEP_LABEL[value]}
+													{step === value ? (
+														<span className="stepmark" aria-hidden="true">
+															{" "}
+															✓
+														</span>
+													) : null}
+												</span>
+												<small>{STEP_HINT[value]}</small>
+											</button>
+										))}
+									</div>
+								) : null}
 							</div>
 						)}
 					</div>
-					<div className="metagroup metatools" aria-label="工具">
-						<button
-							type="button"
-							className="btn ghost sm meta-tool"
-							onClick={shell.openInspector}
-						>
-							检视器
-						</button>
-						<button
-							type="button"
-							className="btn ghost sm meta-tool"
-							onClick={shell.openAssistant}
-						>
-							助手
-						</button>
-					</div>
+					{moreOpen ? (
+						<div className="meta">
+							<div className="metagroup" aria-label="本轮开关">
+								<span className="metahint">{PLAY_TURN_MODE_SCOPE_HINT}</span>
+								<OncePanel
+									switches={switchView}
+									once={once}
+									onChange={setOnce}
+								/>
+							</div>
+							{lastAssistant !== undefined ||
+							(canon.data?.bound !== null &&
+								canon.data?.bound !== undefined) ? (
+								<div className="metagroup" aria-label="场景跳转">
+									<span className="label metatitle">场景跳转</span>
+									{lastAssistant === undefined ? null : (
+										<div className="scenectl">
+											<button
+												type="button"
+												className="btn sm"
+												disabled={busy}
+												onClick={() =>
+													void session.sceneControl(
+														{ kind: "end-scene" },
+														"这一场已结束",
+													)
+												}
+											>
+												结束这一场
+											</button>
+											<button
+												type="button"
+												className="btn sm"
+												disabled={busy}
+												onClick={() => {
+													const time = jumpTo.trim();
+													if (time !== "") setJumpTo("");
+													void session.sceneControl(
+														{
+															kind: "scene-cut",
+															...(time === "" ? {} : { time }),
+														},
+														"已切场",
+													);
+												}}
+											>
+												切场
+											</button>
+											<form
+												className="jumpto"
+												onSubmit={(event) => {
+													event.preventDefault();
+													const time = jumpTo.trim();
+													if (time === "") return;
+													setJumpTo("");
+													void session.sceneControl(
+														{ kind: "jump-time", time },
+														`已跳到${time}`,
+													);
+												}}
+											>
+												<span className="jumpto-label">跳到</span>
+												<input
+													className="v4in"
+													aria-label="跳到的时间"
+													placeholder="某个时间"
+													value={jumpTo}
+													onChange={(event) => setJumpTo(event.target.value)}
+												/>
+												<button
+													type="submit"
+													className="btn sm"
+													disabled={busy || jumpTo.trim() === ""}
+												>
+													跳转
+												</button>
+											</form>
+										</div>
+									)}
+									{canon.data?.bound === null ||
+									canon.data?.bound === undefined ? null : (
+										<div className="canonctl" aria-label="原著">
+											<span>
+												原著 · {canon.data.bound.currentEvent?.title ?? "—"}
+												{canon.data.bound.pendingAdvance > 0
+													? ` · 待推进 ${canon.data.bound.pendingAdvance} 件`
+													: ""}
+											</span>
+											<select
+												className="v4in"
+												aria-label="从这里开始"
+												value={fromHere}
+												onChange={(event) => setFromHere(event.target.value)}
+											>
+												<option value="">从这里开始…</option>
+												{canon.data.bound.timeline.map((event) => (
+													<option key={event.id} value={event.id}>
+														{event.eventOrdinal}. {event.title}
+													</option>
+												))}
+											</select>
+											<button
+												type="button"
+												className="btn sm"
+												disabled={fromHere === "" || busy}
+												onClick={() =>
+													void session.jumpCanon(fromHere).then((ok) => {
+														if (ok) setFromHere("");
+													})
+												}
+											>
+												跳到这里
+											</button>
+										</div>
+									)}
+								</div>
+							) : null}
+							<div className="metagroup metatools" aria-label="工具">
+								<button
+									type="button"
+									className="btn sm meta-tool"
+									onClick={() => {
+										setMoreOpen(false);
+										shell.openInspector();
+									}}
+								>
+									检视器
+								</button>
+								<button
+									type="button"
+									className="btn sm meta-tool"
+									onClick={() => {
+										setMoreOpen(false);
+										shell.openAssistant();
+									}}
+								>
+									助手
+								</button>
+							</div>
+						</div>
+					) : null}
 				</div>
-			) : null}
+			</div>
 		</div>
 	);
 }

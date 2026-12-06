@@ -100,15 +100,19 @@ export async function handleCreateFromChat(
 	}
 
 	const storyId = randomUUID();
-	const headerTitle =
+	const rawHeaderTitle =
 		doc.characterName !== null && doc.characterName.trim().length > 0
 			? doc.characterName.trim()
+			: null;
+	const headerTitle =
+		rawHeaderTitle !== null && rawHeaderTitle.toLowerCase() !== "unused"
+			? rawHeaderTitle
 			: null;
 	const cardTitle =
 		parsedCard !== undefined && parsedCard.parsedCard.name.trim().length > 0
 			? parsedCard.parsedCard.name.trim()
 			: null;
-	const resolvedTitle = customTitle ?? headerTitle ?? cardTitle ?? "导入的聊天";
+	const resolvedTitle = customTitle ?? cardTitle ?? headerTitle ?? "导入的聊天";
 
 	let importedChat: Awaited<ReturnType<typeof chatCodec.importChat>>;
 	try {

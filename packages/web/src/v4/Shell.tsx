@@ -1,3 +1,4 @@
+import type { StoryView } from "@dramaticer/protocol";
 import {
 	Suspense,
 	lazy,
@@ -5,9 +6,16 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
-import { Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
+import {
+	Outlet,
+	useLocation,
+	useNavigate,
+	useNavigationType,
+	useParams,
+} from "react-router-dom";
 import { api } from "../api";
 import type { AssistantSummary } from "../assistant/AssistantDrawer";
 import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
@@ -43,10 +51,27 @@ import {
 	storedTheme,
 	travel,
 } from "./stage";
-import { TLink, ToastProvider } from "./ui";
+import { TLink, ToastProvider, isImeComposing, onStoryMutated } from "./ui";
 import "./v4.css";
 
 const LAST_STORY_KEY = "dramaticer.lastStory";
+const RAIL_COLLAPSED_KEY = "dramaticer.railCollapsed";
+
+function storedRailCollapsed(): boolean {
+	try {
+		return localStorage.getItem(RAIL_COLLAPSED_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function saveRailCollapsed(collapsed: boolean): void {
+	try {
+		localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0");
+	} catch {
+		// 隐私模式下仅本次生效。
+	}
+}
 
 export function rememberStory(storyId: string): void {
 	try {
@@ -72,12 +97,171 @@ function forgetStory(): void {
 	}
 }
 
-const NAV = [
-	{ view: "play", glyph: "文", label: "故事" },
-	{ view: "memory", glyph: "忆", label: "记忆" },
-	{ view: "outline", glyph: "走", label: "走向" },
-	{ view: "lore", glyph: "设", label: "设定" },
-	{ view: "prefs", glyph: "调", label: "设置" },
+type NavIconKind =
+	| "library"
+	| "back"
+	| "play"
+	| "memory"
+	| "outline"
+	| "lore"
+	| "prefs"
+	| "worldsmith"
+	| "canon"
+	| "settings"
+	| "assistant"
+	| "inspector"
+	| "more"
+	| "collapse";
+
+function navIconPaths(kind: NavIconKind) {
+	switch (kind) {
+		case "library":
+			return (
+				<>
+					<path d="M4 19.5V5a2 2 0 0 1 2-2h3v16.5H6a2 2 0 0 0-2 2Z" />
+					<path d="M9 3h5v16.5H9" />
+					<path d="M14 4.5 19.5 6v14.5L14 19" />
+				</>
+			);
+		case "back":
+			return <path d="m15 18-6-6 6-6" />;
+		case "play":
+			return (
+				<>
+					<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21.5Z" />
+					<path d="M8 7h8M8 11h6" />
+				</>
+			);
+		case "memory":
+			return (
+				<>
+					<circle cx="12" cy="12" r="8.5" />
+					<path d="M12 7.5V12l3 2" />
+				</>
+			);
+		case "outline":
+			return (
+				<>
+					<circle cx="6" cy="6" r="2.5" />
+					<circle cx="18" cy="12" r="2.5" />
+					<circle cx="6" cy="18" r="2.5" />
+					<path d="M8.5 6.8 15.5 11M15.5 13l-7 4.2" />
+				</>
+			);
+		case "lore":
+			return (
+				<>
+					<path d="M5 4h14v16H5z" />
+					<path d="M9 8h6M9 12h6M9 16h4" />
+				</>
+			);
+		case "prefs":
+			return (
+				<>
+					<path d="M4 7h10M18 7h2M4 17h4M12 17h8" />
+					<circle cx="16" cy="7" r="2" />
+					<circle cx="10" cy="17" r="2" />
+				</>
+			);
+		case "worldsmith":
+			return (
+				<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" />
+			);
+		case "canon":
+			return (
+				<>
+					<path d="M4 5.5C4 4.7 4.7 4 5.5 4H11a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H5.5A1.5 1.5 0 0 1 4 16.5Z" />
+					<path d="M20 5.5C20 4.7 19.3 4 18.5 4H13a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h5.5a1.5 1.5 0 0 0 1.5-1.5Z" />
+				</>
+			);
+		case "settings":
+			return (
+				<>
+					<circle cx="12" cy="12" r="3" />
+					<path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h.1a1.6 1.6 0 0 0 .9-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v.1a1.6 1.6 0 0 0 1.5.9H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1Z" />
+				</>
+			);
+		case "assistant":
+			return (
+				<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.5 8.5 0 1 1 16.1-3.8Z" />
+			);
+		case "inspector":
+			return <path d="M3 12h4l2.5-6 4 12 2.5-6H21" />;
+		case "more":
+			return (
+				<>
+					<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none" />
+					<circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+					<circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none" />
+				</>
+			);
+		case "collapse":
+			return (
+				<>
+					<rect x="3" y="4" width="18" height="16" rx="2" />
+					<path d="M9 4v16" />
+				</>
+			);
+	}
+}
+
+/** 统一 16×16 线性 SVG 图标（stroke-width: 1.75，零外部图标库）。 */
+function NavIcon({ kind }: { readonly kind: NavIconKind }) {
+	return (
+		<svg
+			viewBox="0 0 24 24"
+			width="16"
+			height="16"
+			fill="none"
+			stroke="currentColor"
+			strokeWidth="1.75"
+			strokeLinecap="round"
+			strokeLinejoin="round"
+			aria-hidden="true"
+			className="nav-ic"
+		>
+			{navIconPaths(kind)}
+		</svg>
+	);
+}
+
+const STORY_NAV = [
+	{ view: "play", icon: "play" as const, label: "故事", mobilePrimary: true },
+	{
+		view: "memory",
+		icon: "memory" as const,
+		label: "记忆",
+		mobilePrimary: true,
+	},
+	{
+		view: "outline",
+		icon: "outline" as const,
+		label: "走向",
+		mobilePrimary: true,
+	},
+	{ view: "lore", icon: "lore" as const, label: "设定", mobilePrimary: true },
+	{
+		view: "prefs",
+		icon: "prefs" as const,
+		label: "设置",
+		mobilePrimary: false,
+	},
+] as const;
+
+const GLOBAL_NAV = [
+	{
+		id: "worldsmith",
+		to: "/worldsmith",
+		icon: "worldsmith" as const,
+		label: "创世工坊",
+	},
+	{ id: "canon", to: "/canon", icon: "canon" as const, label: "原著" },
+	{
+		id: "settings",
+		to: "/settings",
+		icon: "settings" as const,
+		label: "全局设置",
+	},
 ] as const;
 
 const THEME_LABEL: Record<Theme, string> = {
@@ -160,14 +344,31 @@ export function usePaletteCommands(
 
 /** 新界面的外壳：桌面在左侧、手机在底部的印章式导航，加命令面板。 */
 export function Shell() {
+	return (
+		<ToastProvider>
+			<ShellInner />
+		</ToastProvider>
+	);
+}
+
+function ShellInner() {
 	const params = useParams();
 	const location = useLocation();
+	const navigationType = useNavigationType();
 	const navigate = useNavigate();
 	const [validatedStoryId, setValidatedStoryId] = useState<string | null>(null);
+	const [storyTitle, setStoryTitle] = useState<string>("");
+	const inStory = params.storyId !== undefined;
 	const storyId = params.storyId ?? validatedStoryId;
+	const [railCollapsed, setRailCollapsed] =
+		useState<boolean>(storedRailCollapsed);
 	const [palette, setPalette] = useState(false);
 	const [query, setQuery] = useState("");
 	const [selected, setSelected] = useState(0);
+	const [paletteStories, setPaletteStories] = useState<readonly StoryView[]>(
+		[],
+	);
+	const palListRef = useRef<HTMLUListElement | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -177,10 +378,14 @@ export function Shell() {
 	);
 	const openAssistant = useCallback(() => {
 		setInspectorOpen(false);
+		setToolsOpen(false);
+		window.dispatchEvent(new Event("dramaticer:close-mobile-dock"));
 		setAssistantOpen(true);
 	}, []);
 	const openInspector = useCallback(() => {
 		setAssistantOpen(false);
+		setToolsOpen(false);
+		window.dispatchEvent(new Event("dramaticer:close-mobile-dock"));
 		setInspectorOpen(true);
 	}, []);
 	const closeAssistant = useCallback(() => setAssistantOpen(false), []);
@@ -197,14 +402,75 @@ export function Shell() {
 		setAssistantSummary(EMPTY_ASSISTANT_SUMMARY);
 	}, [storyId]);
 
+	// 路由变化时自动收起工具菜单。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换页时收起浮层菜单
+	useEffect(() => {
+		setToolsOpen(false);
+	}, [location.pathname]);
+
+	// 工具菜单点击外部自动收起。
+	useEffect(() => {
+		if (!toolsOpen) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as HTMLElement | null;
+			if (target?.closest(".toolmenu, .toolsbtn") === null) {
+				setToolsOpen(false);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		return () => window.removeEventListener("pointerdown", onPointerDown);
+	}, [toolsOpen]);
+
+	// 命令面板打开时拉取故事列表用于快速切换。
+	useEffect(() => {
+		if (!palette) return;
+		let active = true;
+		api
+			.listStories()
+			.then((list) => {
+				if (active) setPaletteStories(list);
+			})
+			.catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [palette]);
+
+	// 方向键切换命令面板选项时自动滚入视口。
+	useEffect(() => {
+		if (!palette) return;
+		const item = palListRef.current?.children[selected] as
+			| HTMLElement
+			| undefined;
+		item?.scrollIntoView({ block: "nearest" });
+	}, [palette, selected]);
+
 	useEffect(() => onThemeChange(setThemeState), []);
 
 	useEffect(() => {
 		if (params.storyId !== undefined) {
-			rememberStory(params.storyId);
-			setValidatedStoryId(params.storyId);
-			return;
+			const sid = params.storyId;
+			rememberStory(sid);
+			setValidatedStoryId(sid);
+			let active = true;
+			const loadTitle = () => {
+				api
+					.getStory(sid)
+					.then((story) => {
+						if (active) setStoryTitle(story.title);
+					})
+					.catch(() => {
+						if (active) setStoryTitle("");
+					});
+			};
+			loadTitle();
+			const off = onStoryMutated(sid, loadTitle);
+			return () => {
+				active = false;
+				off();
+			};
 		}
+		setStoryTitle("");
 		const cached = lastStory();
 		if (cached === null) {
 			setValidatedStoryId(null);
@@ -225,10 +491,13 @@ export function Shell() {
 		};
 	}, [params.storyId]);
 
-	// 新页面一提交就回到顶部，并告诉转场可以拍新画面了。
+	// 新页面一提交就回到顶部（浏览器后退和故事页由各自控制滚动），并告诉转场可以拍新画面了。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在换页时执行
 	useLayoutEffect(() => {
-		window.scrollTo(0, 0);
+		const isPlayRoute = /^\/stories\/[^/]+\/play$/.test(location.pathname);
+		if (navigationType !== "POP" && !isPlayRoute) {
+			window.scrollTo(0, 0);
+		}
 		routeCommitted();
 	}, [location.pathname]);
 
@@ -238,42 +507,63 @@ export function Shell() {
 		location.pathname === "/"
 			? "library"
 			: location.pathname.startsWith("/canon")
-				? "library"
+				? "canon"
 				: location.pathname.startsWith("/worldsmith")
-					? "library"
+					? "worldsmith"
 					: location.pathname.startsWith("/settings")
 						? "settings"
 						: location.pathname.split("/")[3];
-	const viewIndex = NAV.findIndex((item) => item.view === current);
-	// 书架第 0 格，五个主页面第 1 到 5 格，全局设置最后一格。
-	const activeIndex =
-		current === "library"
-			? 0
-			: current === "settings"
-				? NAV.length + 1
-				: Math.max(viewIndex, 0) + 1;
+	const innerKey = location.pathname.startsWith("/worldsmith")
+		? "worldsmith"
+		: location.pathname;
+	const toggleRailCollapsed = () => {
+		setRailCollapsed((prev) => {
+			const next = !prev;
+			saveRailCollapsed(next);
+			return next;
+		});
+	};
 
 	const commands = useMemo(() => {
 		const visit = (path: string) => travel(path, () => navigate(path));
-		const list: { label: string; kind: string; run: () => void }[] = [
-			{ label: "去书架", kind: "前往", run: () => visit("/") },
-			{
-				label: "创世工坊 · 对话共创世界",
-				kind: "前往",
-				run: () => visit("/worldsmith"),
-			},
-			{ label: "原著 · 导入与分章", kind: "前往", run: () => visit("/canon") },
-			{ label: "打开检视器", kind: "执行", run: openInspector },
-			{
-				label: "设置 · 模型与渠道",
-				kind: "前往",
-				run: () => visit("/settings"),
-			},
-		];
+		const list: { id: string; label: string; kind: string; run: () => void }[] =
+			[
+				{ id: "go:/", label: "去书架", kind: "前往", run: () => visit("/") },
+				{
+					id: "go:/worldsmith",
+					label: "创世工坊 · 对话共创世界",
+					kind: "前往",
+					run: () => visit("/worldsmith"),
+				},
+				{
+					id: "go:/canon",
+					label: "原著 · 导入与分章",
+					kind: "前往",
+					run: () => visit("/canon"),
+				},
+				{
+					id: "act:inspector",
+					label: "打开检视器",
+					kind: "执行",
+					run: openInspector,
+				},
+				{
+					id: "go:/settings",
+					label: "全局设置 · 模型与渠道",
+					kind: "前往",
+					run: () => visit("/settings"),
+				},
+			];
 		if (base !== null) {
-			list.push({ label: "打开助手", kind: "执行", run: openAssistant });
+			list.push({
+				id: "act:assistant",
+				label: "打开助手",
+				kind: "执行",
+				run: openAssistant,
+			});
 			const go = (label: string, path: string) =>
 				list.push({
+					id: `story:${path}`,
 					label,
 					kind: "前往",
 					run: () => visit(`${base}/${path}`),
@@ -286,50 +576,113 @@ export function Shell() {
 			go("打开记忆 · 偏好", "memory?tab=rule");
 			go("打开剧情走向", "outline");
 			go("改设定", "lore");
-			go("设置 · 写作", "prefs");
-			go("设置 · 功能", "prefs?tab=feat");
-			go("设置 · 高级", "prefs?tab=adv");
+			go("故事设置 · 写作", "prefs");
+			go("故事设置 · 功能", "prefs?tab=feat");
+			go("故事设置 · 高级", "prefs?tab=adv");
 		}
 		if (palette) {
+			for (const story of paletteStories) {
+				if (story.id === storyId) continue;
+				list.push({
+					id: `switch:${story.id}`,
+					label: `打开故事 · ${story.title}`,
+					kind: "故事",
+					run: () => visit(`/stories/${encodeURIComponent(story.id)}/play`),
+				});
+			}
+			let pageIdx = 0;
 			for (const provider of pageCommands) {
 				for (const command of provider()) {
-					list.push({ label: command.label, kind: "执行", run: command.run });
+					list.push({
+						id: `page:${pageIdx++}:${command.label}`,
+						label: command.label,
+						kind: "执行",
+						run: command.run,
+					});
 				}
 			}
 		}
-		const text = query.trim();
-		return list.filter((command) => command.label.includes(text));
-	}, [base, navigate, query, palette, openAssistant, openInspector]);
+		const text = query.trim().toLowerCase();
+		if (text === "") return list;
+		return list.filter((command) => command.label.toLowerCase().includes(text));
+	}, [
+		base,
+		navigate,
+		query,
+		palette,
+		paletteStories,
+		storyId,
+		openAssistant,
+		openInspector,
+	]);
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			// 助手 Ctrl+Shift+A，检视器 Ctrl+.；都是开合切换。
-			if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "a") {
+			if (event.defaultPrevented) return;
+			// 助手 Ctrl/Cmd+Shift+A，检视器 Ctrl/Cmd+.；都是开合切换。
+			if (
+				(event.ctrlKey || event.metaKey) &&
+				event.shiftKey &&
+				event.key.toLowerCase() === "a"
+			) {
+				if (storyId === null) return;
 				event.preventDefault();
 				setInspectorOpen(false);
+				setToolsOpen(false);
+				setPalette(false);
 				setAssistantOpen((value) => !value);
 				return;
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key === ".") {
 				event.preventDefault();
 				setAssistantOpen(false);
+				setToolsOpen(false);
+				setPalette(false);
 				setInspectorOpen((value) => !value);
 				return;
 			}
-			if (event.key === "Escape") {
-				setAssistantOpen(false);
-				setToolsOpen(false);
-			}
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
+				setToolsOpen(false);
 				setPalette((value) => !value);
 				setQuery("");
 				setSelected(0);
+				return;
+			}
+			if (event.key === "Escape") {
+				// 分层弹栈：优先关闭最顶层弹层，避免一次 Esc 连环关闭底层抽屉。
+				if (palette) {
+					event.preventDefault();
+					setPalette(false);
+					return;
+				}
+				// 如果页面上还有更上层的弹窗/浮层（新建故事、上下文详情、开局校准、分支树等），交由它们先处理。
+				if (
+					document.querySelector(
+						".scrim:not(.pal-scrim), .branch-drawer, .image-zoom, .sel-rewrite-pop",
+					) !== null
+				) {
+					return;
+				}
+				if (toolsOpen) {
+					event.preventDefault();
+					setToolsOpen(false);
+					return;
+				}
+				if (inspectorOpen) {
+					event.preventDefault();
+					setInspectorOpen(false);
+					return;
+				}
+				if (assistantOpen) {
+					event.preventDefault();
+					setAssistantOpen(false);
+				}
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, []);
+	}, [palette, toolsOpen, inspectorOpen, assistantOpen, storyId]);
 
 	const run = (index: number) => {
 		const command = commands[index];
@@ -339,66 +692,116 @@ export function Shell() {
 	};
 
 	return (
-		<ToastProvider>
-			<StorySandboxContextProvider storyId={storyId}>
-				<ShellActionsContext.Provider value={actions}>
-					<div className="app">
-						<nav
-							className="rail"
-							aria-label="主导航"
-							style={
-								{
-									"--i": activeIndex,
-									"--nav-count": NAV.length + 2,
-								} as React.CSSProperties
-							}
-						>
+		<StorySandboxContextProvider storyId={storyId}>
+			<ShellActionsContext.Provider value={actions}>
+				<div
+					className={railCollapsed ? "app rail-collapsed" : "app"}
+					data-in-story={inStory ? "true" : "false"}
+				>
+					<nav
+						className="rail"
+						aria-label="主导航"
+						data-collapsed={railCollapsed ? "true" : undefined}
+					>
+						<div className="rail-head">
 							<TLink className="logo" to="/" aria-label="Dramaticer">
 								<Mark />
+								<span className="logo-word">Dramaticer</span>
 							</TLink>
-							<div className="navs">
-								<span className="ind" />
-								<TLink
-									className="nav"
-									to="/"
-									aria-current={current === "library" ? "page" : undefined}
-								>
-									<i>书</i>书架
-								</TLink>
-								{NAV.map((item) => (
-									<TLink
-										key={item.view}
-										className={base === null ? "nav disabled" : "nav"}
-										to={base === null ? "/" : `${base}/${item.view}`}
-										aria-disabled={base === null ? true : undefined}
-										title={base === null ? "先在书架打开一个故事" : undefined}
-										aria-current={current === item.view ? "page" : undefined}
-									>
-										<i>{item.glyph}</i>
-										{item.label}
-									</TLink>
-								))}
-								<TLink
-									className="nav"
-									to="/settings"
-									aria-current={current === "settings" ? "page" : undefined}
-								>
-									<i>⚙</i>
-									全局
-								</TLink>
-							</div>
-							<span className="sp" />
 							<button
 								type="button"
-								className="btn ghost toolsbtn"
-								aria-label="工具"
-								aria-haspopup="menu"
-								aria-expanded={toolsOpen}
-								onClick={() => setToolsOpen((value) => !value)}
+								className="btn ghost rail-collapse-btn"
+								aria-label={railCollapsed ? "展开侧栏" : "收起侧栏"}
+								aria-pressed={railCollapsed}
+								title={railCollapsed ? "展开侧栏" : "收起侧栏"}
+								onClick={toggleRailCollapsed}
 							>
-								<i>⋯</i>
-								<span>工具</span>
+								<NavIcon kind="collapse" />
 							</button>
+						</div>
+						<div className="navs">
+							{inStory && base !== null ? (
+								<>
+									<TLink
+										className="nav nav-back nav-desktop-only"
+										to="/"
+										title="返回书架"
+									>
+										<NavIcon kind="back" />
+										<span className="nav-label">书架</span>
+									</TLink>
+									{storyTitle ? (
+										<div className="rail-story-title" title={storyTitle}>
+											{storyTitle}
+										</div>
+									) : null}
+									{STORY_NAV.map((item) => (
+										<TLink
+											key={item.view}
+											className={
+												item.mobilePrimary ? "nav" : "nav nav-desktop-only"
+											}
+											to={`${base}/${item.view}`}
+											title={item.label}
+											aria-current={current === item.view ? "page" : undefined}
+										>
+											<NavIcon kind={item.icon} />
+											<span className="nav-label">{item.label}</span>
+										</TLink>
+									))}
+									<hr className="rail-sep" />
+									{GLOBAL_NAV.map((item) => (
+										<TLink
+											key={item.id}
+											className="nav nav-desktop-only"
+											to={item.to}
+											title={item.label}
+											aria-current={current === item.id ? "page" : undefined}
+										>
+											<NavIcon kind={item.icon} />
+											<span className="nav-label">{item.label}</span>
+										</TLink>
+									))}
+								</>
+							) : (
+								<>
+									<TLink
+										className="nav"
+										to="/"
+										title="书架"
+										aria-current={current === "library" ? "page" : undefined}
+									>
+										<NavIcon kind="library" />
+										<span className="nav-label">书架</span>
+									</TLink>
+									{GLOBAL_NAV.map((item) => (
+										<TLink
+											key={item.id}
+											className="nav"
+											to={item.to}
+											title={item.label}
+											aria-current={current === item.id ? "page" : undefined}
+										>
+											<NavIcon kind={item.icon} />
+											<span className="nav-label">{item.label}</span>
+										</TLink>
+									))}
+								</>
+							)}
+						</div>
+						<span className="sp" />
+						<button
+							type="button"
+							className="btn ghost toolsbtn"
+							aria-label="工具"
+							aria-haspopup="menu"
+							aria-expanded={toolsOpen}
+							onClick={() => setToolsOpen((value) => !value)}
+						>
+							<NavIcon kind="more" />
+							<span className="nav-label">工具</span>
+						</button>
+						<div className="rail-foot">
 							{storyId === null ? null : (
 								<button
 									type="button"
@@ -407,8 +810,8 @@ export function Shell() {
 									title="助手（Ctrl+Shift+A）"
 									onClick={openAssistant}
 								>
-									<i>助</i>
-									<span>助手</span>
+									<NavIcon kind="assistant" />
+									<span className="nav-label">助手</span>
 								</button>
 							)}
 							<button
@@ -418,216 +821,282 @@ export function Shell() {
 								title="检视器（Ctrl+.）"
 								onClick={openInspector}
 							>
-								<i>检</i>
-								<span>检视</span>
+								<NavIcon kind="inspector" />
+								<span className="nav-label">检视</span>
 							</button>
-							<button
-								type="button"
-								className="btn ghost themebtn"
-								aria-label={`外观：${THEME_LABEL[theme]}，点一下切换`}
-								title={`外观：${THEME_LABEL[theme]}`}
-								data-mode={theme}
-								onClick={() => {
-									const value = nextTheme(theme);
-									setThemeState(value);
-									setTheme(value);
-								}}
-							>
-								<span className="orb">
-									<ThemeIcon theme={theme} />
-								</span>
-							</button>
-							<button
-								type="button"
-								className="btn ghost kbdbtn"
-								aria-label="打开命令面板"
-								onClick={() => {
-									setPalette(true);
-									setQuery("");
-									setSelected(0);
-								}}
-							>
-								<span className="kbd">Ctrl K</span>
-							</button>
-						</nav>
-						{toolsOpen ? (
-							<div className="toolmenu" role="menu" aria-label="工具">
+							<div className="rail-foot-row">
 								<button
 									type="button"
-									role="menuitem"
+									className="btn ghost themebtn"
+									aria-label={`外观：${THEME_LABEL[theme]}，点一下切换`}
+									title={`外观：${THEME_LABEL[theme]}`}
+									data-mode={theme}
 									onClick={() => {
 										const value = nextTheme(theme);
 										setThemeState(value);
 										setTheme(value);
 									}}
 								>
-									外观：{THEME_LABEL[theme]}，点一下切换
+									<span className="orb">
+										<ThemeIcon theme={theme} />
+									</span>
+									<span className="nav-label">主题</span>
 								</button>
 								<button
 									type="button"
-									role="menuitem"
-									disabled={storyId === null}
+									className="btn ghost kbdbtn"
+									aria-label="打开命令面板"
+									title="命令面板（Ctrl K）"
 									onClick={() => {
-										setToolsOpen(false);
-										openAssistant();
-									}}
-								>
-									助手
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => {
-										setToolsOpen(false);
-										openInspector();
-									}}
-								>
-									检视器
-								</button>
-							</div>
-						) : null}
-						<main className="main">
-							<div className="inner" key={location.pathname}>
-								<Suspense fallback={null}>
-									<Outlet />
-								</Suspense>
-							</div>
-						</main>
-					</div>
-					{storyId === null ? null : (
-						<Suspense fallback={null}>
-							<AssistantDrawer
-								key={storyId}
-								storyId={storyId}
-								open={assistantOpen}
-								onClose={closeAssistant}
-								onSummaryChange={setAssistantSummary}
-							/>
-						</Suspense>
-					)}
-					{storyId === null ? null : (
-						<Suspense fallback={null}>
-							<StorySandboxHost key={storyId} storyId={storyId} />
-						</Suspense>
-					)}
-					{storyId !== null &&
-					!assistantOpen &&
-					(assistantSummary.running ||
-						assistantSummary.failed ||
-						assistantSummary.pendingActions > 0) ? (
-						// 助手有状态要报（在跑、出错、有待确认）时才浮出来；平时从导航或快捷键打开。
-						<button
-							type="button"
-							className={
-								assistantSummary.running
-									? "assistant-badge running"
-									: assistantSummary.failed
-										? "assistant-badge failed"
-										: "assistant-badge"
-							}
-							onClick={openAssistant}
-						>
-							<span>
-								{assistantSummary.running
-									? "助手运行中"
-									: assistantSummary.failed
-										? "助手失败"
-										: "助手"}
-							</span>
-							{assistantSummary.pendingActions > 0 ? (
-								<span className="assistant-badge-count">
-									{assistantSummary.pendingActions}
-								</span>
-							) : null}
-						</button>
-					) : null}
-					{inspectorOpen ? (
-						<Suspense fallback={null}>
-							<Inspector
-								key={location.pathname}
-								storyId={params.storyId ?? null}
-								onClose={closeInspector}
-							/>
-						</Suspense>
-					) : null}
-					{palette ? (
-						// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
-						<div
-							className="scrim"
-							onClick={(event) => {
-								if (event.target === event.currentTarget) setPalette(false);
-							}}
-						>
-							{/* biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口 */}
-							<div className="pal" role="dialog" aria-label="命令面板">
-								<input
-									// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
-									autoFocus
-									placeholder="搜索页面或动作"
-									autoComplete="off"
-									value={query}
-									onChange={(event) => {
-										setQuery(event.target.value);
+										setPalette(true);
+										setQuery("");
 										setSelected(0);
 									}}
-									onKeyDown={(event) => {
-										if (event.key === "Escape") setPalette(false);
-										if (event.key === "ArrowDown") {
-											event.preventDefault();
-											setSelected((value) =>
-												Math.min(value + 1, commands.length - 1),
-											);
-										}
-										if (event.key === "ArrowUp") {
-											event.preventDefault();
-											setSelected((value) => Math.max(value - 1, 0));
-										}
-										if (event.key === "Enter") {
-											event.preventDefault();
-											run(selected);
-										}
-									}}
-								/>
-								<ul>
-									{commands.map((command, index) => (
-										// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
-										// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
-										<li
-											key={command.label}
-											// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
-											// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
-											role="option"
-											aria-selected={index === selected}
-											style={
-												{ "--n": Math.min(index, 12) } as React.CSSProperties
-											}
-											onClick={() => run(index)}
-										>
-											<span>{command.label}</span>
-											<small>{command.kind}</small>
-										</li>
-									))}
-								</ul>
-								{commands.length === 0 ? (
-									<p className="none">没有结果</p>
-								) : null}
-								<footer>
-									<span>
-										<span className="kbd">↑</span>
-										<span className="kbd">↓</span> 选择
-									</span>
-									<span>
-										<span className="kbd">Enter</span> 执行
-									</span>
-									<span>
-										<span className="kbd">Esc</span> 关闭
-									</span>
-								</footer>
+								>
+									<span className="kbd">Ctrl K</span>
+								</button>
 							</div>
 						</div>
+					</nav>
+					{toolsOpen ? (
+						<div className="toolmenu" role="menu" aria-label="工具">
+							{inStory && base !== null ? (
+								<>
+									<TLink
+										className="toolmenu-item"
+										role="menuitem"
+										to={`${base}/prefs`}
+										onClick={() => setToolsOpen(false)}
+									>
+										设置
+									</TLink>
+									<TLink
+										className="toolmenu-item"
+										role="menuitem"
+										to="/"
+										onClick={() => setToolsOpen(false)}
+									>
+										书架
+									</TLink>
+									<TLink
+										className="toolmenu-item"
+										role="menuitem"
+										to="/worldsmith"
+										onClick={() => setToolsOpen(false)}
+									>
+										创世工坊
+									</TLink>
+									<TLink
+										className="toolmenu-item"
+										role="menuitem"
+										to="/canon"
+										onClick={() => setToolsOpen(false)}
+									>
+										原著
+									</TLink>
+									<TLink
+										className="toolmenu-item"
+										role="menuitem"
+										to="/settings"
+										onClick={() => setToolsOpen(false)}
+									>
+										全局设置
+									</TLink>
+									<hr className="toolmenu-sep" />
+								</>
+							) : null}
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									const value = nextTheme(theme);
+									setThemeState(value);
+									setTheme(value);
+								}}
+							>
+								外观：{THEME_LABEL[theme]}，点一下切换
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								disabled={storyId === null}
+								onClick={() => {
+									setToolsOpen(false);
+									openAssistant();
+								}}
+							>
+								助手
+							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setToolsOpen(false);
+									openInspector();
+								}}
+							>
+								检视器
+							</button>
+						</div>
 					) : null}
-				</ShellActionsContext.Provider>
-			</StorySandboxContextProvider>
-		</ToastProvider>
+					<main className="main">
+						<div className="inner" key={innerKey}>
+							<Suspense
+								fallback={
+									<p className="v4empty route-loading" aria-busy="true">
+										正在加载页面…
+									</p>
+								}
+							>
+								<Outlet />
+							</Suspense>
+						</div>
+					</main>
+				</div>
+				{storyId === null ? null : (
+					<Suspense fallback={null}>
+						<AssistantDrawer
+							key={storyId}
+							storyId={storyId}
+							open={assistantOpen}
+							onClose={closeAssistant}
+							onSummaryChange={setAssistantSummary}
+						/>
+					</Suspense>
+				)}
+				{storyId === null ? null : (
+					<Suspense fallback={null}>
+						<StorySandboxHost key={storyId} storyId={storyId} />
+					</Suspense>
+				)}
+				{storyId !== null &&
+				!assistantOpen &&
+				(assistantSummary.running ||
+					assistantSummary.failed ||
+					assistantSummary.pendingActions > 0) ? (
+					// 助手有状态要报（在跑、出错、有待确认）时才浮出来；平时从导航或快捷键打开。
+					<button
+						type="button"
+						className={
+							assistantSummary.running
+								? "assistant-badge running"
+								: assistantSummary.failed
+									? "assistant-badge failed"
+									: "assistant-badge"
+						}
+						onClick={openAssistant}
+					>
+						<span>
+							{assistantSummary.running
+								? "助手运行中"
+								: assistantSummary.failed
+									? "助手失败"
+									: "助手"}
+						</span>
+						{assistantSummary.pendingActions > 0 ? (
+							<span className="assistant-badge-count">
+								{assistantSummary.pendingActions}
+							</span>
+						) : null}
+					</button>
+				) : null}
+				{inspectorOpen ? (
+					<Suspense fallback={null}>
+						<Inspector
+							key={location.pathname}
+							storyId={params.storyId ?? null}
+							onClose={closeInspector}
+						/>
+					</Suspense>
+				) : null}
+				{palette ? (
+					// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框与全局监听里处理
+					<div
+						className="scrim pal-scrim"
+						onClick={(event) => {
+							if (event.target === event.currentTarget) setPalette(false);
+						}}
+					>
+						<div
+							className="pal"
+							// biome-ignore lint/a11y/useSemanticElements: 面板随状态挂载，不用 dialog 元素的开合接口
+							role="dialog"
+							aria-modal="true"
+							aria-label="命令面板"
+						>
+							<input
+								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
+								autoFocus
+								placeholder="搜索页面、动作或故事"
+								autoComplete="off"
+								value={query}
+								onChange={(event) => {
+									setQuery(event.target.value);
+									setSelected(0);
+								}}
+								onKeyDown={(event) => {
+									if (isImeComposing(event)) return;
+									if (event.key === "Escape") {
+										event.preventDefault();
+										setPalette(false);
+										return;
+									}
+									if (event.key === "ArrowDown") {
+										event.preventDefault();
+										setSelected((value) =>
+											commands.length === 0
+												? 0
+												: Math.min(value + 1, commands.length - 1),
+										);
+									}
+									if (event.key === "ArrowUp") {
+										event.preventDefault();
+										setSelected((value) => Math.max(value - 1, 0));
+									}
+									if (event.key === "Enter") {
+										event.preventDefault();
+										run(selected);
+									}
+								}}
+							/>
+							<ul ref={palListRef} aria-label="命令结果">
+								{commands.map((command, index) => (
+									// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
+									// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
+									<li
+										key={command.id}
+										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
+										// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
+										role="option"
+										aria-selected={index === selected}
+										style={
+											{ "--n": Math.min(index, 12) } as React.CSSProperties
+										}
+										onMouseEnter={() => setSelected(index)}
+										onClick={() => run(index)}
+									>
+										<span>{command.label}</span>
+										<small>{command.kind}</small>
+									</li>
+								))}
+							</ul>
+							{commands.length === 0 ? <p className="none">没有结果</p> : null}
+							<footer>
+								<span>
+									<span className="kbd">↑</span>
+									<span className="kbd">↓</span> 选择
+								</span>
+								<span>
+									<span className="kbd">Enter</span> 执行
+								</span>
+								<span>
+									<span className="kbd">Esc</span> 关闭
+								</span>
+							</footer>
+						</div>
+					</div>
+				) : null}
+			</ShellActionsContext.Provider>
+		</StorySandboxContextProvider>
 	);
 }

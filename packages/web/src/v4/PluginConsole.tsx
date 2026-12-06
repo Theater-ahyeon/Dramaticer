@@ -136,6 +136,12 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 					const details = extractConflictDetails(error);
 					if (details !== null) {
 						setConflict(details);
+						toast("存在互斥能力冲突，请查看顶部的切换建议");
+						requestAnimationFrame(() => {
+							document
+								.querySelector(".plugin-conflict-banner, [role='alert']")
+								?.scrollIntoView({ behavior: "smooth", block: "center" });
+						});
 					} else {
 						setActionError(errorText(error));
 					}

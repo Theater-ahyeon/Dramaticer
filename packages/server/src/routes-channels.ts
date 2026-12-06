@@ -150,6 +150,14 @@ export async function handleChannelProbe(
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
 	assertKnownKeys(body, ["alias", "role", "channel"]);
 	const text = await readChannelsText(filePath);
+	if (text.trim().length === 0) {
+		throw new HttpError(
+			400,
+			"bad_request",
+			"还没有连接模型，请先前往「全局设置」配置模型与渠道",
+			{ path: "role", code: "NO_CHANNEL" },
+		);
+	}
 	const config = parseChannelsText(text, options, filePath);
 	const alias = probeAlias(config, body);
 	const model = config.models.get(alias);
@@ -315,16 +323,17 @@ export function assertChannelsUsable(config: LlmChannelsConfig): void {
 
 export function configError(error: unknown, filePath: string): HttpError {
 	if (error instanceof HttpError) return error;
-	const message = error instanceof Error ? error.message : String(error);
+	const rawMessage = error instanceof Error ? error.message : String(error);
 	const prefix = `${filePath}.`;
-	if (!message.startsWith(prefix)) {
-		return new HttpError(400, "bad_request", message);
+	const safeMessage = rawMessage.replaceAll(filePath, "channels.yaml");
+	if (!rawMessage.startsWith(prefix)) {
+		return new HttpError(400, "bad_request", safeMessage);
 	}
-	const match = /^\S+/.exec(message.slice(prefix.length));
+	const match = /^\S+/.exec(rawMessage.slice(prefix.length));
 	if (match === null) {
-		return new HttpError(400, "bad_request", message);
+		return new HttpError(400, "bad_request", safeMessage);
 	}
-	return fieldError(match[0], message);
+	return fieldError(match[0], safeMessage);
 }
 
 export function buildChannelsView(
@@ -415,6 +424,14 @@ export async function readAssistantChannelsSnapshot(
 	}
 	const filePath = options.channelsPath;
 	const text = await readChannelsText(filePath);
+	if (text.trim().length === 0) {
+		throw new HttpError(
+			400,
+			"bad_request",
+			"还没有连接模型，请先前往「全局设置」配置模型与渠道",
+			{ path: "role", code: "NO_CHANNEL" },
+		);
+	}
 	const config = parseChannelsText(text, options, filePath);
 	const refs = readChannelsKeyRefs(text, filePath);
 	const env = options.channelsEnv;
@@ -713,6 +730,7 @@ export function readEnvName(
 	path: string,
 	env: Readonly<Record<string, string | undefined>>,
 ): string {
+	if (value === null || value === undefined) return "";
 	if (typeof value !== "string") {
 		throw fieldError(path, `${path} 必须是字符串`);
 	}

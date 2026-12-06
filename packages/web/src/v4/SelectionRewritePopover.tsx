@@ -10,6 +10,7 @@ export interface ProseSelectionTarget {
 	readonly replaceDisabledReason?: string;
 	readonly truncateDisabledReason?: string;
 	readonly top: number;
+	readonly bottom?: number;
 	readonly left: number;
 }
 
@@ -237,13 +238,14 @@ export function extractProseSelection(
 		true,
 	);
 	const rect = range.getBoundingClientRect();
-	const top = Math.max(12, Math.round(rect.top - 42));
+	const top = Math.round(rect.top);
+	const bottom = Math.round(rect.bottom);
 	const left = Math.max(12, Math.round(rect.left));
 
 	if (startRaw !== null && endRaw !== null) {
 		const resolved = resolveSelectionFromRawOffsets(raw, startRaw, endRaw);
 		if (resolved === null) return null;
-		return { ...resolved, top, left };
+		return { ...resolved, top, bottom, left };
 	}
 
 	const quote = selection.toString().trim();
@@ -258,7 +260,7 @@ export function extractProseSelection(
 		unique.end,
 	);
 	if (resolved === null) return null;
-	return { ...resolved, top, left };
+	return { ...resolved, top, bottom, left };
 }
 
 export function SelectionRewritePopover({
@@ -278,6 +280,64 @@ export function SelectionRewritePopover({
 		disabled || selection.truncateDisabledReason !== undefined;
 	const disabledHint =
 		selection.replaceDisabledReason ?? selection.truncateDisabledReason;
+	const popHeight = disabledHint === undefined ? 42 : 68;
+	const gap = 10;
+	let safeTop = 58;
+	let safeBottom =
+		typeof window === "undefined" ? 720 : window.innerHeight - 130;
+	if (typeof document !== "undefined" && typeof window !== "undefined") {
+		const headRect = document
+			.querySelector(".sheet-head")
+			?.getBoundingClientRect();
+		if (headRect !== undefined && headRect.bottom > 0) {
+			safeTop = Math.max(12, Math.round(headRect.bottom) + 6);
+		}
+		const cmpRect = document.querySelector(".cmp")?.getBoundingClientRect();
+		if (cmpRect !== undefined && cmpRect.top > 0) {
+			safeBottom = Math.min(
+				window.innerHeight - 12,
+				Math.round(cmpRect.top) - gap,
+			);
+		}
+		const railRect = document
+			.querySelector("nav.rail")
+			?.getBoundingClientRect();
+		if (
+			railRect !== undefined &&
+			window.innerWidth <= 768 &&
+			railRect.top > 0
+		) {
+			safeBottom = Math.min(safeBottom, Math.round(railRect.top) - gap);
+		}
+	}
+	const selectionBottom = selection.bottom ?? selection.top + 24;
+	// 安全阅读带被软键盘等压得不足以容纳浮条，或选区完全滚出阅读区时自动隐藏。
+	if (
+		typeof window !== "undefined" &&
+		(safeBottom - safeTop < popHeight ||
+			selectionBottom < safeTop ||
+			selection.top > safeBottom)
+	) {
+		return null;
+	}
+	const popWidth =
+		typeof window === "undefined" ? 290 : Math.min(290, window.innerWidth - 24);
+	const clampedLeft =
+		typeof window === "undefined"
+			? selection.left
+			: Math.max(
+					12,
+					Math.min(selection.left, window.innerWidth - popWidth - 12),
+				);
+	const aboveTop = selection.top - popHeight - gap;
+	const belowTop = selectionBottom + gap;
+	const canPlaceAbove = aboveTop >= safeTop;
+	const canPlaceBelow = belowTop + popHeight <= safeBottom;
+	const resolvedTop = canPlaceAbove
+		? aboveTop
+		: canPlaceBelow
+			? belowTop
+			: Math.max(safeTop, Math.min(aboveTop, safeBottom - popHeight));
 	return (
 		<div
 			className="sel-rewrite-pop"
@@ -285,18 +345,19 @@ export function SelectionRewritePopover({
 			aria-label="选段重写操作"
 			style={{
 				position: "fixed",
-				top: `${selection.top}px`,
-				left: `${selection.left}px`,
-				zIndex: 50,
+				top: `${resolvedTop}px`,
+				left: `${clampedLeft}px`,
+				zIndex: 62,
 				display: "flex",
-				flexWrap: "wrap",
+				flexWrap: disabledHint === undefined ? "nowrap" : "wrap",
 				alignItems: "center",
 				gap: 6,
 				padding: "4px 6px",
-				borderRadius: 8,
-				background: "var(--surface, #1e1e24)",
-				border: "1px solid var(--border, rgba(255,255,255,0.16))",
-				boxShadow: "0 6px 20px rgba(0,0,0,0.3)",
+				borderRadius: 10,
+				background: "var(--sheet)",
+				border: "1px solid var(--line)",
+				boxShadow: "var(--lift)",
+				maxWidth: "calc(100vw - 24px)",
 			}}
 		>
 			<button
@@ -310,21 +371,22 @@ export function SelectionRewritePopover({
 			</button>
 			<button
 				type="button"
-				className="btn sm"
-				disabled={replaceDisabled}
-				title={selection.replaceDisabledReason}
-				onClick={() => onChoose("replace")}
-			>
-				局部重写
-			</button>
-			<button
-				type="button"
 				className="btn gold sm"
 				disabled={truncateDisabled}
 				title={selection.truncateDisabledReason}
 				onClick={() => onChoose("truncate_continue")}
 			>
 				从此处截断续写
+			</button>
+			<button
+				type="button"
+				className="btn ghost sm"
+				onClick={() => {
+					void navigator.clipboard?.writeText(selection.quote);
+					onDismiss();
+				}}
+			>
+				复制
 			</button>
 			<button
 				type="button"

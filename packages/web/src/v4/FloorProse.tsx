@@ -15,6 +15,150 @@ import {
 } from "./blocks";
 import { isDialogueLine } from "./prose";
 
+/** 导入记录里未被正则消费的元信息/补丁标签：仅在派生显示视图里折叠或清洗，不修改原文。 */
+const FOLDABLE_RAW_BLOCK_RE =
+	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|选择|[\w-]*planning[\w~-]*)[^>]*>([\s\S]*?)<\/\1>|<StatusPlaceHolderImpl\s*\/?>/gi;
+
+const INLINE_MD_RE = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+
+function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
+	INLINE_MD_RE.lastIndex = 0;
+	if (!INLINE_MD_RE.test(trimmed)) return trimmed;
+	INLINE_MD_RE.lastIndex = 0;
+	const parts: ReactNode[] = [];
+	let cursor = 0;
+	let partIndex = 0;
+	for (const match of trimmed.matchAll(INLINE_MD_RE)) {
+		const idx = match.index ?? 0;
+		if (idx > cursor) {
+			const plain = trimmed.slice(cursor, idx);
+			parts.push(
+				<span
+					key={`t-${partIndex}`}
+					data-raw-start={rawStart + cursor}
+					data-raw-end={rawStart + idx}
+				>
+					{plain}
+				</span>,
+			);
+			partIndex += 1;
+		}
+		if (match[1] !== undefined) {
+			const innerStart = rawStart + idx + 2;
+			parts.push(
+				<strong
+					key={`b-${partIndex}`}
+					data-raw-start={innerStart}
+					data-raw-end={innerStart + match[1].length}
+				>
+					{match[1]}
+				</strong>,
+			);
+		} else if (match[2] !== undefined) {
+			const innerStart = rawStart + idx + 1;
+			parts.push(
+				<em
+					key={`i-${partIndex}`}
+					data-raw-start={innerStart}
+					data-raw-end={innerStart + match[2].length}
+				>
+					{match[2]}
+				</em>,
+			);
+		}
+		partIndex += 1;
+		cursor = idx + match[0].length;
+	}
+	if (cursor < trimmed.length) {
+		parts.push(
+			<span
+				key={`t-${partIndex}`}
+				data-raw-start={rawStart + cursor}
+				data-raw-end={rawStart + trimmed.length}
+			>
+				{trimmed.slice(cursor)}
+			</span>,
+		);
+	}
+	return parts;
+}
+
+function foldedTagLabel(tag: string): string {
+	const low = tag.toLowerCase();
+	if (low === "updatevariable" || low === "jsonpatch") return "状态更新记录";
+	if (low === "progress") return "本轮进度摘要";
+	if (
+		low === "analysis" ||
+		low.includes("planning") ||
+		low === "thinking" ||
+		low === "think" ||
+		low === "reasoning" ||
+		low === "thought"
+	) {
+		return "思考与规划";
+	}
+	if (low === "tucao") return "作者附注";
+	if (low === "advice") return "剧情建议";
+	if (low === "bbs_end") return "时间戳记";
+	if (low === "current_event" || low === "status_block") return "当前事件状态";
+	return tag;
+}
+
+interface TextSlice {
+	readonly kind: "plain" | "fold" | "choices" | "skip";
+	readonly text: string;
+	readonly rawStart: number;
+	readonly tag?: string;
+}
+
+function splitUnparsedMetaTags(text: string, baseOffset: number): TextSlice[] {
+	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
+	if (!FOLDABLE_RAW_BLOCK_RE.test(text)) {
+		return [{ kind: "plain", text, rawStart: baseOffset }];
+	}
+	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
+	const out: TextSlice[] = [];
+	let cursor = 0;
+	for (const match of text.matchAll(FOLDABLE_RAW_BLOCK_RE)) {
+		const idx = match.index ?? 0;
+		if (idx > cursor) {
+			out.push({
+				kind: "plain",
+				text: text.slice(cursor, idx),
+				rawStart: baseOffset + cursor,
+			});
+		}
+		const tag = match[1];
+		const inner = match[2] ?? "";
+		if (tag === undefined) {
+			out.push({ kind: "skip", text: "", rawStart: baseOffset + idx });
+		} else if (tag === "选择") {
+			out.push({
+				kind: "choices",
+				text: inner,
+				rawStart: baseOffset + idx,
+				tag,
+			});
+		} else {
+			out.push({
+				kind: "fold",
+				text: inner.trim(),
+				rawStart: baseOffset + idx,
+				tag,
+			});
+		}
+		cursor = idx + match[0].length;
+	}
+	if (cursor < text.length) {
+		out.push({
+			kind: "plain",
+			text: text.slice(cursor),
+			rawStart: baseOffset + cursor,
+		});
+	}
+	return out;
+}
+
 interface ParagraphCursor {
 	count: number;
 	rawOffset: number;
@@ -40,6 +184,7 @@ function buildProseElements(
 		readonly hideStatus: boolean;
 		readonly grouped: ReadonlyMap<number, NodeImage[]>;
 		readonly renderImage: (image: NodeImage) => ReactNode;
+		readonly onChooseOption?: (text: string) => void;
 		readonly tts?: ProseTtsProps;
 	},
 ): ReactNode[] {
@@ -52,82 +197,159 @@ function buildProseElements(
 			const baseOffset = position.rawOffset;
 			position.rawOffset += item.text.length;
 			let lineIndex = 0;
-			const linePattern = /[^\n]+/g;
-			for (const match of item.text.matchAll(linePattern)) {
-				const segment = match[0];
-				const leadingWs = segment.length - segment.trimStart().length;
-				const trimmed = segment.trim();
-				if (trimmed.length === 0) continue;
-				const rawStart = baseOffset + (match.index ?? 0) + leadingWs;
-				const rawEnd = rawStart + trimmed.length;
-				position.count += 1;
-				const paragraphIndex = position.count;
-				const pElement = (
-					<p
-						key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
-						className={isDialogueLine(trimmed) ? "dlg" : undefined}
-						data-raw-start={rawStart}
-						data-raw-end={rawEnd}
-					>
-						{trimmed}
-					</p>
-				);
-				if (ctx.tts === undefined) {
-					out.push(pElement);
-				} else {
-					const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
-					const isActive = ctx.tts.activeParagraph === paragraphIndex;
-					const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
-					const speakerLabel = speaker !== null ? speaker.speakerName : "旁白";
-					const ttsControl = ctx.tts;
+			const slices = splitUnparsedMetaTags(item.text, baseOffset);
+			for (let sliceIdx = 0; sliceIdx < slices.length; sliceIdx += 1) {
+				const slice = slices[sliceIdx];
+				if (slice === undefined || slice.kind === "skip") continue;
+				if (slice.kind === "fold") {
+					if (slice.text.length === 0) continue;
 					out.push(
-						<div
-							className="prose-tts-row"
-							key={`${key}-${lineIndex}`}
-							data-paragraph-index={paragraphIndex}
+						<details
+							className="meta-fold"
+							data-non-prose="true"
+							key={`${key}-f-${sliceIdx}`}
 						>
-							{pElement}
-							<button
-								type="button"
-								className="tts-p-btn"
-								data-tts-state={ttsState}
-								data-speaker={speakerLabel}
-								aria-label={
-									isActive
-										? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-										: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-								}
-								aria-pressed={isActive}
-								onClick={() =>
-									ttsControl.onToggleParagraph(paragraphIndex, trimmed, speaker)
-								}
-							>
-								<svg
-									viewBox="0 0 16 16"
-									width="14"
-									height="14"
-									aria-hidden="true"
-								>
-									{isActive ? (
-										<rect
-											x="4"
-											y="4"
-											width="8"
-											height="8"
-											rx="1"
-											fill="currentColor"
-										/>
-									) : (
-										<path d="M5 3.5v9l8-4.5-8-4.5z" fill="currentColor" />
-									)}
-								</svg>
-							</button>
-						</div>,
+							<summary>{foldedTagLabel(slice.tag ?? "附注")}</summary>
+							<pre>{slice.text}</pre>
+						</details>,
 					);
+					continue;
 				}
-				lineIndex += 1;
-				for (const image of ctx.grouped.get(position.count) ?? []) {
-					out.push(ctx.renderImage(image));
+				if (slice.kind === "choices") {
+					const opts = slice.text
+						.split(/\n+/)
+						.map((line) =>
+							line
+								.trim()
+								.replace(/^\d+[|｜.、)\]]\s*/, "")
+								.replace(/^[^|｜]{1,8}[|｜]\s*/, "")
+								.trim(),
+						)
+						.filter((line) => line.length > 0);
+					if (opts.length > 0) {
+						out.push(
+							<div
+								className="inline-choices"
+								data-non-prose="true"
+								key={`${key}-c-${sliceIdx}`}
+								aria-label="可选行动"
+							>
+								{opts.map((opt, optIdx) =>
+									ctx.onChooseOption !== undefined ? (
+										<button
+											// biome-ignore lint/suspicious/noArrayIndexKey: 静态选项列表
+											key={optIdx}
+											type="button"
+											className="chip"
+											onClick={() => ctx.onChooseOption?.(opt)}
+										>
+											{opt}
+										</button>
+									) : (
+										<span
+											// biome-ignore lint/suspicious/noArrayIndexKey: 静态选项列表
+											key={optIdx}
+											className="chip"
+										>
+											{opt}
+										</span>
+									),
+								)}
+							</div>,
+						);
+					}
+					continue;
+				}
+				const linePattern = /[^\n]+/g;
+				for (const match of slice.text.matchAll(linePattern)) {
+					const segment = match[0];
+					const leadingWs = segment.length - segment.trimStart().length;
+					const trimmed = segment.trim();
+					if (trimmed.length === 0) continue;
+					// 孤立的未闭合元标签行（如截断聊天里残留的 </progress> / </JSONPatch>）隐藏，不污染阅读。
+					if (
+						/^<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|bbs_end|current_event|status_block|StatusPlaceHolderImpl|选择|[\w-]*planning[\w~-]*)\s*\/?>$/i.test(
+							trimmed,
+						)
+					) {
+						continue;
+					}
+					const rawStart = slice.rawStart + (match.index ?? 0) + leadingWs;
+					const rawEnd = rawStart + trimmed.length;
+					position.count += 1;
+					const paragraphIndex = position.count;
+					const pElement = (
+						<p
+							key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+							className={isDialogueLine(trimmed) ? "dlg" : undefined}
+							data-raw-start={rawStart}
+							data-raw-end={rawEnd}
+						>
+							{renderInlineProse(trimmed, rawStart)}
+						</p>
+					);
+					if (ctx.tts === undefined) {
+						out.push(pElement);
+					} else {
+						const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
+						const isActive = ctx.tts.activeParagraph === paragraphIndex;
+						const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
+						const speakerLabel =
+							speaker !== null ? speaker.speakerName : "旁白";
+						const ttsControl = ctx.tts;
+						out.push(
+							<div
+								className="prose-tts-row"
+								key={`${key}-${lineIndex}`}
+								data-paragraph-index={paragraphIndex}
+							>
+								{pElement}
+								<button
+									type="button"
+									className="tts-p-btn"
+									data-tts-state={ttsState}
+									data-speaker={speakerLabel}
+									aria-label={
+										isActive
+											? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+											: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+									}
+									aria-pressed={isActive}
+									onClick={() =>
+										ttsControl.onToggleParagraph(
+											paragraphIndex,
+											trimmed,
+											speaker,
+										)
+									}
+								>
+									<svg
+										viewBox="0 0 16 16"
+										width="14"
+										height="14"
+										aria-hidden="true"
+									>
+										{isActive ? (
+											<rect
+												x="4"
+												y="4"
+												width="8"
+												height="8"
+												rx="1"
+												fill="currentColor"
+											/>
+										) : (
+											<path d="M5 3.5v9l8-4.5-8-4.5z" fill="currentColor" />
+										)}
+									</svg>
+								</button>
+							</div>,
+						);
+					}
+					lineIndex += 1;
+					for (const image of ctx.grouped.get(position.count) ?? []) {
+						out.push(ctx.renderImage(image));
+					}
 				}
 			}
 			continue;
@@ -217,7 +439,7 @@ function buildProseElements(
 				key={key}
 				items={[item]}
 				nodeId={ctx.nodeId}
-				onChooseOption={() => {}}
+				onChooseOption={ctx.onChooseOption ?? (() => {})}
 				rawOffset={blockStart}
 			/>,
 		);
@@ -236,6 +458,7 @@ export function Prose({
 	images = [],
 	workflows = [],
 	onImagesChanged,
+	onChooseOption,
 	cursor,
 	tts,
 }: {
@@ -246,6 +469,7 @@ export function Prose({
 	readonly images?: readonly NodeImage[];
 	readonly workflows?: readonly ImageWorkflowRecord[];
 	readonly onImagesChanged?: () => void;
+	readonly onChooseOption?: (text: string) => void;
 	/** 递归渲染内部块时共享同一份段落计数。 */
 	readonly cursor?: ParagraphCursor;
 	/** 仅在开启逐段朗读时传入，不改变 `<p>` 内文字偏移。 */
@@ -275,6 +499,7 @@ export function Prose({
 		hideStatus,
 		grouped,
 		renderImage,
+		onChooseOption,
 		tts,
 	});
 

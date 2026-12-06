@@ -237,6 +237,7 @@ test.describe("新界面设置页", () => {
 
 		// 全局设置页的外观固定成暗色后刷新仍然生效，改回跟随系统就去掉固定。
 		await page.goto("/settings");
+		await page.getByRole("button", { name: "外观与备份" }).click();
 		const looks = page.getByRole("group", { name: "外观" });
 		await looks.getByRole("button", { name: "暗" }).click();
 		await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

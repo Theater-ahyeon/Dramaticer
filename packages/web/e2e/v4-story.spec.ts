@@ -151,9 +151,11 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(page.locator('[data-view="play"]')).toBeVisible();
 
-		// 写法、批注与本轮开关收在输入台的「⋯」里；批注默认关，这里打开。
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
-		const notesToggle = page.locator(".meta .tog", { hasText: "批注" });
+		// 桌面端写法与批注直接可见；手机端收在「＋」里。批注默认关，这里打开。
+		const notesToggle = page.locator(".cmp .tog", { hasText: "批注" });
+		if (!(await notesToggle.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
 		await notesToggle.click();
 
@@ -281,7 +283,7 @@ test.describe("故事页：正文、批注与输入台", () => {
 			.toBeGreaterThan(before);
 
 		// 批注整体关闭后再打开，正文仍然可读。
-		if ((await page.locator(".meta").count()) === 0) {
+		if (!(await notesToggle.isVisible())) {
 			await page.getByRole("button", { name: "写法与本轮设置" }).click();
 		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "true");
@@ -331,7 +333,7 @@ test.describe("故事页：正文、批注与输入台", () => {
 			.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
 		const perLine = (proseBox?.width ?? 0) / fontSize;
 		expect(perLine).toBeGreaterThanOrEqual(30);
-		expect(perLine).toBeLessThanOrEqual(38);
+		expect(perLine).toBeLessThanOrEqual(46);
 
 		// 手机：批注折叠成楼末的小标记，点开才展开。
 		await page.setViewportSize({ width: 375, height: 667 });

@@ -1,10 +1,12 @@
 .ws-studio {
 	display: flex;
 	flex-direction: column;
-	gap: 16px;
+	gap: 12px;
 	max-width: 1440px;
 	margin: 0 auto;
-	padding: 16px 20px 32px;
+	padding: 14px 20px 16px;
+	height: 100dvh;
+	overflow: hidden;
 	color: var(--ink);
 }
 
@@ -13,12 +15,9 @@
 	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 12px;
-	padding: 12px 16px;
-	background: var(--sheet);
-	border: 1px solid var(--line);
-	border-radius: 10px;
-	box-shadow: var(--shadow);
+	gap: 10px 14px;
+	padding: 4px 0 12px;
+	border-bottom: 1px solid var(--line);
 }
 
 .ws-topbar-left {
@@ -29,17 +28,11 @@
 	min-width: 0;
 }
 
-.ws-title-group {
-	display: flex;
-	flex-direction: column;
-	gap: 2px;
-}
-
-.ws-title-group h1 {
+.ws-title {
 	margin: 0;
-	font-size: 18px;
+	font-size: 20px;
 	font-weight: 600;
-	letter-spacing: 0.01em;
+	letter-spacing: -0.01em;
 }
 
 .ws-subtitle {
@@ -51,17 +44,22 @@
 	display: flex;
 	flex-wrap: wrap;
 	align-items: center;
-	gap: 8px;
+	gap: 6px;
+}
+
+.ws-save-btn:not(.is-dirty) {
+	color: var(--muted);
+	opacity: 0.72;
 }
 
 .ws-session-select {
-	min-width: 190px;
-	max-width: 280px;
-	padding: 6px 10px;
+	min-width: 168px;
+	max-width: 240px;
+	padding: 5px 10px;
 	background: var(--field);
 	color: var(--ink);
 	border: 1px solid var(--line-strong);
-	border-radius: 6px;
+	border-radius: var(--r-md);
 	font-size: 13px;
 }
 
@@ -80,7 +78,7 @@
 .ws-status-badge[data-status="running"] {
 	background: var(--cinnabar-wash);
 	color: var(--cinnabar-ink);
-	border-color: var(--cinnabar);
+	border-color: transparent;
 }
 
 .ws-status-badge[data-status="error"],
@@ -97,27 +95,21 @@
 .ws-grid {
 	display: grid;
 	grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.18fr);
-	gap: 16px;
-	align-items: start;
-}
-
-@media (max-width: 960px) {
-	.ws-studio {
-		padding: 12px;
-	}
-	.ws-grid {
-		grid-template-columns: minmax(0, 1fr);
-	}
+	gap: 14px;
+	align-items: stretch;
+	flex: 1 1 auto;
+	min-height: 0;
 }
 
 .ws-pane {
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
+	height: 100%;
+	min-height: 0;
 	background: var(--sheet);
 	border: 1px solid var(--line);
-	border-radius: 10px;
-	box-shadow: var(--shadow);
+	border-radius: var(--r-lg);
 	overflow: hidden;
 }
 
@@ -128,8 +120,9 @@
 	justify-content: space-between;
 	gap: 8px;
 	padding: 10px 14px;
-	background: var(--bg2);
+	background: var(--bg);
 	border-bottom: 1px solid var(--line);
+	flex: none;
 }
 
 .ws-pane-head h2 {
@@ -143,9 +136,49 @@
 	flex-direction: column;
 	gap: 12px;
 	padding: 14px;
-	min-height: 360px;
-	max-height: 560px;
+	flex: 1 1 auto;
+	min-height: 0;
 	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.ws-skeleton-body {
+	display: grid;
+	gap: 12px;
+	padding: 16px;
+}
+
+.ws-skel-line {
+	display: block;
+	height: 14px;
+	border-radius: var(--r-sm);
+	background: var(--soft);
+}
+
+@media (max-width: 960px) {
+	.ws-studio {
+		padding: 12px 12px calc(76px + env(safe-area-inset-bottom, 0px));
+		height: auto;
+		min-height: auto;
+		overflow: visible;
+	}
+	.ws-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	.ws-pane {
+		height: auto;
+		min-height: 360px;
+	}
+	.ws-grid[data-mobile-tab="chat"] .ws-draft-pane {
+		display: none;
+	}
+	.ws-grid[data-mobile-tab="draft"] .ws-chat-pane {
+		display: none;
+	}
+	.ws-chat-log {
+		min-height: 260px;
+		max-height: 52dvh;
+	}
 }
 
 .ws-empty-chat {
@@ -163,8 +196,16 @@
 
 .ws-prompt-chips {
 	display: flex;
-	flex-wrap: wrap;
+	flex-direction: column;
 	gap: 8px;
+}
+
+.ws-prompt-chips button {
+	white-space: normal;
+	text-align: left;
+	max-width: 100%;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
 }
 
 .ws-msg {
@@ -219,7 +260,8 @@
 }
 
 .ws-tool-chip[data-active="true"] {
-	border-color: var(--cinnabar);
+	border-color: var(--line-strong);
+	background: var(--cinnabar-wash);
 	color: var(--cinnabar-ink);
 }
 
@@ -310,7 +352,7 @@
 .ws-tab-btn[aria-selected="true"] {
 	color: var(--cinnabar-ink);
 	background: var(--cinnabar-wash);
-	border-color: var(--cinnabar);
+	border-color: transparent;
 	font-weight: 600;
 }
 
@@ -319,8 +361,10 @@
 	flex-direction: column;
 	gap: 12px;
 	padding: 14px;
-	max-height: 640px;
+	flex: 1 1 auto;
+	min-height: 0;
 	overflow-y: auto;
+	scrollbar-width: thin;
 }
 
 .ws-section-head {
@@ -412,7 +456,7 @@
 }
 
 .ws-audience-pill[data-audience="both"] {
-	border-color: var(--cinnabar);
+	border-color: transparent;
 	background: var(--cinnabar-wash);
 	color: var(--cinnabar-ink);
 }

@@ -24,6 +24,12 @@ import {
 	workflowNameFromFile,
 } from "./image-form";
 import { settingsErrorsFromFailure } from "./settings-form";
+import { useToast } from "./ui";
+
+function formatUpdatedAt(raw: string): string {
+	const ts = Date.parse(raw);
+	return Number.isNaN(ts) ? raw : new Date(ts).toLocaleString();
+}
 
 function Field({
 	label,
@@ -92,6 +98,7 @@ export function ImageSettings({
 	readonly storyId: string | null;
 }) {
 	const part = storyId === null ? "backends" : "profiles";
+	const toast = useToast();
 	const workflowFileRef = useRef<HTMLInputElement | null>(null);
 	const [providers, setProviders] = useState<readonly ImageProviderView[]>([]);
 	const [workflows, setWorkflows] = useState<readonly ImageWorkflowView[]>([]);
@@ -108,6 +115,7 @@ export function ImageSettings({
 	const [notice, setNotice] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [deletingId, setDeletingId] = useState<string | null>(null);
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
 	const reloadWorkflows = async (): Promise<void> => {
 		const view = await api.getImageWorkflows();
@@ -209,12 +217,19 @@ export function ImageSettings({
 			})
 			.then(async (saved) => {
 				await reloadWorkflows();
-				setNotice(`已保存生图工作流：${saved.name}`);
+				const msg = `已保存生图工作流：${saved.name}`;
+				setNotice(msg);
+				toast(msg);
+				setPendingFile(null);
+				setName("");
+				setWorkflow(null);
 				setDetection(null);
 				setSelections(emptySlotSelections());
 			})
 			.catch((error: unknown) => {
-				setErrors(settingsErrorsFromFailure(error));
+				const list = settingsErrorsFromFailure(error);
+				setErrors(list);
+				if (list[0]) toast(list[0].message);
 			})
 			.finally(() => {
 				setBusy(false);
@@ -223,6 +238,7 @@ export function ImageSettings({
 
 	const deleteWorkflow = (target: ImageWorkflowView): void => {
 		if (deletingId !== null) return;
+		setConfirmDeleteId(null);
 		setDeletingId(target.id);
 		setErrors([]);
 		setNotice(null);
@@ -230,10 +246,14 @@ export function ImageSettings({
 			.deleteImageWorkflow(target.id)
 			.then(async () => {
 				await reloadWorkflows();
-				setNotice(`已删除生图工作流：${target.name}`);
+				const msg = `已删除生图工作流：${target.name}`;
+				setNotice(msg);
+				toast(msg);
 			})
 			.catch((error: unknown) => {
-				setErrors(settingsErrorsFromFailure(error));
+				const list = settingsErrorsFromFailure(error);
+				setErrors(list);
+				if (list[0]) toast(list[0].message);
 			})
 			.finally(() => {
 				setDeletingId(null);
@@ -398,15 +418,41 @@ export function ImageSettings({
 										<p className="ledger-meta">
 											{describeWorkflowSlots(record)}
 										</p>
-										<p className="muted">更新于 {record.updatedAt}</p>
-										<button
-											type="button"
-											className="plan-remove"
-											onClick={() => deleteWorkflow(record)}
-											disabled={deletingId !== null}
-										>
-											{deletingId === record.id ? "正在删除…" : "删除"}
-										</button>
+										<p className="muted">
+											更新于 {formatUpdatedAt(record.updatedAt)}
+										</p>
+										{confirmDeleteId === record.id ? (
+											<div
+												className="plan-toolbar"
+												style={{ marginTop: 8, justifyContent: "flex-end" }}
+											>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													onClick={() => deleteWorkflow(record)}
+													disabled={deletingId !== null}
+												>
+													{deletingId === record.id ? "正在删除…" : "确认删除"}
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDeleteId(null)}
+													disabled={deletingId !== null}
+												>
+													取消
+												</button>
+											</div>
+										) : (
+											<button
+												type="button"
+												className="plan-remove"
+												onClick={() => setConfirmDeleteId(record.id)}
+												disabled={deletingId !== null}
+											>
+												{deletingId === record.id ? "正在删除…" : "删除"}
+											</button>
+										)}
 									</li>
 								))}
 							</ul>

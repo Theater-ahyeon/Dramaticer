@@ -47,7 +47,7 @@ export function WorldsmithDraftPanel({
 	const [tab, setTab] = useState<WorldsmithDraftTab>("story");
 
 	return (
-		<section className="ws-pane" aria-label="世界草案编辑区">
+		<section className="ws-pane ws-draft-pane" aria-label="世界草案编辑区">
 			<div className="ws-pane-head">
 				<h2>活体草案</h2>
 				<span className="ws-subtitle">

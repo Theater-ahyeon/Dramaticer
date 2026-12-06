@@ -19,6 +19,7 @@ import {
 import {
 	TLink,
 	errorText,
+	onStoryMutated,
 	sp,
 	useHorizontalScrollAffordance,
 	useLoad,
@@ -74,6 +75,11 @@ export function Memory() {
 	const subtabsRef = useHorizontalScrollAffordance<HTMLDivElement>(
 		`${data !== null}:${tab}:${canonBinding.data?.bound != null}`,
 	);
+	useEffect(
+		() => onStoryMutated(storyId, memory.reload),
+		[storyId, memory.reload],
+	);
+
 	useEffect(() => {
 		if (data === null) return;
 		if (pageId === null || !data.pages.some((page) => page.id === pageId)) {
@@ -84,14 +90,31 @@ export function Memory() {
 		if (pageParam === null) return;
 		setPageId(pageParam);
 	}, [pageParam]);
-	// 从上下文跳过来时，翻到这一条对应的行或语句。
+	const selectPage = useCallback(
+		(id: string) => {
+			setPageId(id);
+			setSearch(
+				(prev) => {
+					const next = new URLSearchParams(prev);
+					next.set("tab", "wiki");
+					next.set("page", id);
+					return next;
+				},
+				{ replace: true },
+			);
+		},
+		[setSearch],
+	);
+	// 从上下文跳过来时，翻到这一条对应的行、百科页或原著事件。
 	const focusReady = data !== null;
 	useEffect(() => {
-		if (focus === null || !focusReady) return;
+		if (!focusReady) return;
+		const target = focus ?? (tab === "wiki" ? pageParam : null);
+		if (target === null) return;
 		document
-			.querySelector(`[data-focus="${CSS.escape(focus)}"]`)
+			.querySelector(`[data-focus="${CSS.escape(target)}"]`)
 			?.scrollIntoView({ block: "center" });
-	}, [focus, focusReady]);
+	}, [focus, pageParam, tab, focusReady]);
 
 	/** 写一次修改；失败的原因显示在被改的那一处。 */
 	const write: WriteMemoryFn = async (key, path, body, undo) => {
@@ -100,12 +123,22 @@ export function Memory() {
 		} catch (error) {
 			setFieldError({ key, text: errorText(error) });
 			memory.reload();
-			return;
+			return false;
 		}
 		setFieldError(null);
 		memory.reload();
+		const msg =
+			body.locked === false
+				? "已解锁，后台可继续更新"
+				: body.disabled === true
+					? "已停用该偏好"
+					: body.disabled === false
+						? "已恢复该偏好"
+						: body.reset === true
+							? "已恢复默认"
+							: "已保存并锁定，下一轮生效";
 		toast(
-			"已保存并锁定，下一轮生效",
+			msg,
 			undo === undefined
 				? undefined
 				: () => {
@@ -115,6 +148,7 @@ export function Memory() {
 							.catch((error: unknown) => toast(errorText(error)));
 					},
 		);
+		return true;
 	};
 
 	const problem = (key: string) =>
@@ -178,7 +212,7 @@ export function Memory() {
 					page={page}
 					pageId={pageId}
 					pageParam={pageParam}
-					onSelectPage={setPageId}
+					onSelectPage={selectPage}
 					onReload={memory.reload}
 					onWrite={write}
 					problem={problem}

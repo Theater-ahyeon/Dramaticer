@@ -15,8 +15,8 @@ export interface CreateLlmClientOptions {
 		signal: AbortSignal | undefined,
 	) => Promise<void>;
 	readonly now?: () => number;
-	/** Vertex 与 Google 适配器读取项目、区域与凭证路径；缺省用进程环境。 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
+	readonly allowSameJudgeFamily?: boolean;
 }
 
 /** 按单个渠道配置创建适配器，渠道体检与路由共用。 */
@@ -43,7 +43,7 @@ export function createLlmClient(
 	config: LlmChannelsConfig,
 	options: CreateLlmClientOptions = {},
 ): LlmStreamingClient {
-	validateRoleModelFamilies(config);
+	if (!options.allowSameJudgeFamily) validateRoleModelFamilies(config);
 	const defaultModel =
 		options.defaultModel === undefined
 			? undefined

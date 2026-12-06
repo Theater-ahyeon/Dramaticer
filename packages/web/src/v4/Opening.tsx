@@ -10,11 +10,13 @@ export function Opening({
 	storyId,
 	tick,
 	busy,
+	needsModel = false,
 	onChanged,
 }: {
 	readonly storyId: string;
 	readonly tick: number;
 	readonly busy: boolean;
+	readonly needsModel?: boolean;
 	readonly onChanged: () => void;
 }) {
 	const toast = useToast();
@@ -49,14 +51,22 @@ export function Opening({
 		}
 	}, [pendingCount]);
 
-	// 第一次打开还没有候选时，后台可能正在生成，安静地等一会儿。
-	const loaded = openings.data !== null;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在首次载入时判断
+	// 只有在确认已连接模型、处于开场态、且已有楼层/角色卡可能触发后台生成时才静默等待；
+	// 0 渠道时绝不假装「后台正在构思」。
+	const loaded = openings.data !== null && greetings.data !== null;
+	const atOpening = greetings.data?.atOpening === true;
+	const hasCardGreeting = (greetings.data?.greetings.length ?? 0) > 0;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在首次载入且满足条件时判断
 	useEffect(() => {
-		if (loaded && pendingCount === 0 && greetings.data?.atOpening !== false) {
+		if (needsModel) {
+			setWaitingSince(null);
+			setManual(false);
+			return;
+		}
+		if (loaded && atOpening && hasCardGreeting && pendingCount === 0) {
 			setWaitingSince(Date.now());
 		}
-	}, [loaded]);
+	}, [loaded, atOpening, hasCardGreeting, needsModel]);
 
 	const view = greetings.data;
 	if (view === null || !view.atOpening) return null;
@@ -82,14 +92,20 @@ export function Opening({
 		void run(() => api.chooseGreeting(storyId, next));
 	};
 
-	const regenerate = () =>
+	const regenerate = () => {
+		if (needsModel) {
+			toast("请先前往「全局设置」连接模型后再生成开局候选");
+			return;
+		}
 		void run(async () => {
 			await api.generateOpenings(storyId);
 			setManual(true);
 			setWaitingSince(Date.now());
 		});
+	};
 
 	if (total < 2 && pending.length === 0 && !manual) {
+		if (needsModel) return null;
 		return (
 			<div className="opening">
 				<button

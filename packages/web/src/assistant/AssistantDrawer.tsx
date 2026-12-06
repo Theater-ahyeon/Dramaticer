@@ -13,6 +13,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { assistantApi } from "../api/assistant";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { emitStoryMutated, useToast } from "../v4/ui";
 import { AssistantChatPane } from "./AssistantChatPane";
 import { AssistantConversationList } from "./AssistantConversationList";
 import {
@@ -43,6 +44,7 @@ export type { ReviewPanelProps };
 
 const POLL_INTERVAL_MS = 700;
 const ACTION_POLL_INTERVAL_MS = 5_000;
+const ACTION_POLL_IDLE_INTERVAL_MS = 25_000;
 const ACTIVE_KEY_PREFIX = "dramaticer.assistant.active";
 
 export interface AssistantSummary {
@@ -73,11 +75,14 @@ export function AssistantDrawer({
 	onClose,
 	onSummaryChange,
 }: AssistantDrawerProps) {
+	const toast = useToast();
 	const [skills, setSkills] = useState<readonly AssistantSkillView[]>([]);
 	const [models, setModels] = useState<readonly ModelView[]>([]);
 	const [list, setList] = useState<ConversationListState>(
 		createConversationListState,
 	);
+	const activeIdRef = useRef<string | null>(null);
+	activeIdRef.current = list.activeId;
 	const [query, setQuery] = useState("");
 	const [listLoading, setListLoading] = useState(false);
 	const [listError, setListError] = useState<unknown>(null);
@@ -319,28 +324,37 @@ export function AssistantDrawer({
 		refreshPendingActions,
 	]);
 
-	// 待确认动作数量供右下角标记使用；与助手运行无关，按固定间隔重试。
-	useEffect(() => {
-		let cancelled = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const tick = async (): Promise<void> => {
-			await refreshPendingActions();
-			if (!cancelled) {
-				timer = setTimeout(() => void tick(), ACTION_POLL_INTERVAL_MS);
-			}
-		};
-		timer = setTimeout(() => void tick(), ACTION_POLL_INTERVAL_MS);
-		return () => {
-			cancelled = true;
-			clearTimeout(timer);
-		};
-	}, [refreshPendingActions]);
-
 	const running = streaming || status?.status === "running";
 	const failed =
 		status?.status === "failed" ||
 		status?.status === "interrupted" ||
 		(run.error !== null && status?.status !== "cancelled");
+
+	// 待确认动作数量供右下角标记使用；展开或运行中高频刷新，收起时降频，标签页不可见时暂停。
+	useEffect(() => {
+		let cancelled = false;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const interval =
+			open || running ? ACTION_POLL_INTERVAL_MS : ACTION_POLL_IDLE_INTERVAL_MS;
+		const schedule = () => {
+			if (cancelled) return;
+			timer = setTimeout(() => void tick(), interval);
+		};
+		const tick = async (): Promise<void> => {
+			if (typeof document === "undefined" || !document.hidden) {
+				await refreshPendingActions();
+			}
+			schedule();
+		};
+		if (open) {
+			void refreshPendingActions();
+		}
+		schedule();
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [open, running, refreshPendingActions]);
 
 	useEffect(() => {
 		onSummaryChange({
@@ -450,9 +464,10 @@ export function AssistantDrawer({
 	};
 
 	const sendMessage = async (): Promise<void> => {
-		if (active === null || streaming) return;
+		if (active === null || streaming || status?.status === "running") return;
 		const text = input.trim();
 		if (text.length === 0) return;
+		const targetId = active.id;
 		setInput("");
 		setError(null);
 		setStreaming(true);
@@ -460,7 +475,7 @@ export function AssistantDrawer({
 		setStatus((previous) =>
 			previous === null
 				? {
-						conversationId: active.id,
+						conversationId: targetId,
 						status: "running",
 						lastEventSeq: 0,
 						updatedAt: new Date().toISOString(),
@@ -471,7 +486,7 @@ export function AssistantDrawer({
 		setMessages((previous) => [
 			...previous,
 			{
-				conversationId: active.id,
+				conversationId: targetId,
 				ordinal: (previous.at(-1)?.ordinal ?? 0) + 1,
 				role: "user",
 				text,
@@ -481,18 +496,26 @@ export function AssistantDrawer({
 				createdAt: new Date().toISOString(),
 			},
 		]);
+		let receivedEvent = false;
 		try {
-			for await (const event of assistantApi.streamMessage(active.id, text)) {
+			for await (const event of assistantApi.streamMessage(targetId, text)) {
+				receivedEvent = true;
+				if (activeIdRef.current !== targetId) continue;
 				setRun((previous) => applyAssistantSseEvent(previous, event));
 				if (event.event === "assistant.error") {
 					setError(new Error(event.data.message));
 				}
 			}
 		} catch (value) {
-			setError(value);
+			if (activeIdRef.current === targetId) {
+				setError(value);
+				if (!receivedEvent) setInput(text);
+			}
 		} finally {
 			setStreaming(false);
-			await reloadConversation(active.id);
+			if (activeIdRef.current === targetId) {
+				await reloadConversation(targetId);
+			}
 			await loadConversations(queryRef.current);
 			await refreshPendingActions();
 		}
@@ -550,6 +573,8 @@ export function AssistantDrawer({
 		try {
 			await assistantApi.approveAction(id);
 			await refreshPendingActions();
+			emitStoryMutated(storyId);
+			toast("已批准修改，相关页面已自动刷新");
 		} catch (value) {
 			setReviewError({ id, message: errorMessage(value) });
 		} finally {
@@ -567,6 +592,7 @@ export function AssistantDrawer({
 		try {
 			await assistantApi.rejectAction(id, reason);
 			await refreshPendingActions();
+			toast("已驳回该项建议");
 		} catch (value) {
 			setReviewError({ id, message: errorMessage(value) });
 		} finally {
@@ -584,6 +610,12 @@ export function AssistantDrawer({
 		try {
 			await assistantApi.decideProposal(id, action);
 			await refreshPendingActions();
+			if (action === "approve") {
+				emitStoryMutated(storyId);
+				toast("已采纳记忆变更，相关页面已刷新");
+			} else {
+				toast("已忽略该记忆变更");
+			}
 		} catch (value) {
 			setReviewError({ id, message: errorMessage(value) });
 		} finally {
@@ -643,7 +675,7 @@ export function AssistantDrawer({
 					</button>
 				</header>
 				<ErrorNotice error={error} />
-				<div className="assistant-body">
+				<div className="assistant-body" data-view={view}>
 					<AssistantConversationList
 						storyId={storyId}
 						list={list}

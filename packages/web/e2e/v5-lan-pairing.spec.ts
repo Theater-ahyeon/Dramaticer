@@ -8,6 +8,7 @@ test.describe("局域网访问默认关闭与单次配对码登录闭环", () =>
 	}) => {
 		await login(page);
 		await page.goto("/settings");
+		await page.getByRole("button", { name: "局域网配对" }).click();
 
 		const section = page.locator('[data-section="lan-access"]');
 		await expect(section).toBeVisible();

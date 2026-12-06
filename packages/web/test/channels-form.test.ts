@@ -266,7 +266,7 @@ describe("parseChannelsDraft", () => {
 		});
 	});
 
-	it("writer 与 judge 同家族时给出岗位错误", () => {
+	it("writer 与 judge 同家族时给出非阻断提醒而非报错（允许单供应商保存）", () => {
 		const draft = draftFixture();
 		const sameFamily: ChannelsFormDraft = {
 			...draft,
@@ -277,17 +277,14 @@ describe("parseChannelsDraft", () => {
 			),
 			roles: { ...draft.roles, judge: "background" },
 		};
-		const { errors } = parseChannelsDraft(sameFamily);
-		expect(errors).toContainEqual({
-			path: "roles.judge",
-			message:
-				"评测裁判与正文写作必须来自不同的模型家族；background（deepseek-v4-background）与 main（deepseek-v4）都属于 deepseek 家族",
-		});
+		const { errors, warnings } = parseChannelsDraft(sameFamily);
+		expect(errors).toEqual([]);
+		expect(warnings.some((w) => w.includes("deepseek"))).toBe(true);
 	});
 
-	it("没有显式岗位时按缺省回落检查家族", () => {
+	it("没有显式岗位时按缺省回落检查家族提醒", () => {
 		const draft = draftFixture();
-		const broken: ChannelsFormDraft = {
+		const sameFamily: ChannelsFormDraft = {
 			...draft,
 			models: draft.models.map((model) =>
 				model.alias === "background"
@@ -296,8 +293,9 @@ describe("parseChannelsDraft", () => {
 			),
 			roles: { writer: "", settler: "", planner: "", judge: "" },
 		};
-		const { errors } = parseChannelsDraft(broken);
-		expect(errors.map((error) => error.path)).toContain("roles.judge");
+		const { errors, warnings } = parseChannelsDraft(sameFamily);
+		expect(errors).toEqual([]);
+		expect(warnings.some((w) => w.includes("deepseek"))).toBe(true);
 	});
 });
 

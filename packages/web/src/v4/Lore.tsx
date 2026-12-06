@@ -21,6 +21,7 @@ import {
 	Cover,
 	Seg,
 	Sw,
+	TLink,
 	errorText,
 	formatTokens,
 	sp,
@@ -106,10 +107,14 @@ const KIND: Record<string, { label: string; color: string; when: string }> = {
 	conditional: { label: "有条件", color: "--ok", when: "条件满足之后" },
 	event: { label: "事件", color: "--bad", when: "交给导演，成为剧情线" },
 	writing: { label: "文风", color: "--muted", when: "整体开关" },
-	presentation: { label: "素材", color: "--line", when: "显示用，不进正文" },
+	presentation: {
+		label: "素材",
+		color: "--line-strong",
+		when: "显示用，不进正文",
+	},
 	options: { label: "选项", color: "--teal", when: "作者留下的选项" },
-	"plugin-residue": { label: "插件残留", color: "--soft", when: "不使用" },
-	unknown: { label: "未分类", color: "--soft", when: "按关键词命中时" },
+	"plugin-residue": { label: "旧总结", color: "--muted", when: "不使用" },
+	unknown: { label: "未分类", color: "--line-strong", when: "按关键词命中时" },
 };
 
 /** 设定页：这个故事自己的设定副本，改它不影响卡库里的原卡。 */
@@ -130,6 +135,8 @@ export function Lore() {
 	const plugins = useLoad(() => api.getStoryPlugins(storyId), [storyId]);
 	const importAudit = useLoad(() => api.getImportAudit(storyId), [storyId]);
 	const [filter, setFilter] = useState<string>("all");
+	const [query, setQuery] = useState("");
+	const [showAllEntries, setShowAllEntries] = useState(false);
 	const [importing, setImporting] = useState(false);
 	const [open, setOpen] = useState<string | null>(null);
 	const [draft, setDraft] = useState("");
@@ -144,10 +151,28 @@ export function Lore() {
 		id: string;
 		edits: readonly EditRecord[];
 	} | null>(null);
-	const [search] = useSearchParams();
+	const [search, setSearch] = useSearchParams();
 	const [customDomain, setCustomDomain] = useState("");
 	const [customGroup, setCustomGroup] = useState<SandboxDomainGroup>("media");
+	const [activePane, setActivePane] = useState<"entries" | "codex" | "sandbox">(
+		() => {
+			if (search.get("codex") !== null) return "codex";
+			if (search.get("tab") === "sandbox") return "sandbox";
+			return "entries";
+		},
+	);
 	const entryParam = search.get("entry");
+	const codexParam = search.get("codex");
+	const tabParam = search.get("tab");
+	useEffect(() => {
+		if (codexParam !== null) {
+			setActivePane("codex");
+		} else if (tabParam === "sandbox") {
+			setActivePane("sandbox");
+		} else if (entryParam !== null) {
+			setActivePane("entries");
+		}
+	}, [codexParam, entryParam, tabParam]);
 	// 从上下文跳过来时，打开这一条并翻到它。
 	useEffect(() => {
 		if (entryParam === null || lore.data === null) return;
@@ -179,9 +204,62 @@ export function Lore() {
 			(sandboxData.renderers.length > 0 ||
 				sandboxData.detectedDomains.length > 0));
 	const showLoreCopy = worldbookPluginOn || data.entries.length > 0;
-	const shown = data.entries.filter(
-		(entry) => filter === "all" || entry.kind === filter,
-	);
+	const hasCodex = codex.data?.worldCodexEnabled === true;
+	const visibleTabsCount =
+		(showLoreCopy ? 1 : 0) + (hasCodex ? 1 : 0) + (showSandbox ? 1 : 0);
+	const effectivePane: "entries" | "codex" | "sandbox" =
+		activePane === "codex" && hasCodex
+			? "codex"
+			: activePane === "sandbox" && showSandbox
+				? "sandbox"
+				: showLoreCopy
+					? "entries"
+					: hasCodex
+						? "codex"
+						: "sandbox";
+	const showEntriesPane = showLoreCopy && effectivePane === "entries";
+	const showCodexPane = hasCodex && effectivePane === "codex";
+	const showSandboxPane = showSandbox && effectivePane === "sandbox";
+	const showTokenSavings = data.fixedTokens.after < data.fixedTokens.before;
+	const needle = query.trim().toLowerCase();
+	const shown = data.entries.filter((entry) => {
+		if (filter !== "all" && entry.kind !== filter) return false;
+		if (needle.length === 0) return true;
+		return (
+			entry.name.toLowerCase().includes(needle) ||
+			entry.content.toLowerCase().includes(needle) ||
+			entry.keywords.some((kw) => kw.toLowerCase().includes(needle))
+		);
+	});
+	const visibleEntries = showAllEntries ? shown : shown.slice(0, 300);
+	const openEntry =
+		open === null
+			? null
+			: (data.entries.find((item) => item.id === open) ?? null);
+	const toggleEntry = (entry: Entry) => {
+		if (
+			openEntry !== null &&
+			openEntry.id !== entry.id &&
+			draft !== openEntry.content
+		) {
+			if (!window.confirm("上一条设定的修改尚未保存，确定放弃并切换吗？")) {
+				return;
+			}
+		}
+		if (open === entry.id) {
+			if (draft !== entry.content) {
+				if (!window.confirm("当前修改尚未保存，确定收起并放弃吗？")) return;
+			}
+			setOpen(null);
+			setPreview(null);
+			setHistory(null);
+			return;
+		}
+		setOpen(entry.id);
+		setDraft(entry.content);
+		setPreview(null);
+		setHistory(null);
+	};
 	const options = data.entries.filter((entry) => entry.kind === "options");
 	const edited = data.entries.filter(
 		(entry) => entry.edited || entry.disabled,
@@ -315,7 +393,8 @@ export function Lore() {
 										() => api.call("POST", sp(storyId, "/lore-copy/restore")),
 										() => {
 											lore.reload();
-											toast("已恢复成卡的原样");
+											setOpen(null);
+											toast("已恢复成卡的原样（原有修改可在「修改历史」找回）");
 										},
 									)
 								}
@@ -367,12 +446,76 @@ export function Lore() {
 					</ul>
 				</aside>
 			) : null}
-			{codex.data?.worldCodexEnabled &&
-			(!showLoreCopy || search.get("codex") !== null) ? (
+			{visibleTabsCount > 1 ? (
+				<div
+					className="subtabs lore-pane-tabs"
+					role="tablist"
+					aria-label="设定视图"
+				>
+					{showLoreCopy ? (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={effectivePane === "entries"}
+							onClick={() => {
+								setActivePane("entries");
+								if (
+									search.get("codex") !== null ||
+									search.get("tab") !== null
+								) {
+									const next = new URLSearchParams(search);
+									next.delete("codex");
+									next.delete("focus");
+									next.delete("tab");
+									setSearch(next, { replace: true });
+								}
+							}}
+						>
+							设定条目（{data.entries.length}）
+						</button>
+					) : null}
+					{hasCodex ? (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={effectivePane === "codex"}
+							onClick={() => {
+								setActivePane("codex");
+								if (search.get("tab") !== null) {
+									const next = new URLSearchParams(search);
+									next.delete("tab");
+									setSearch(next, { replace: true });
+								}
+							}}
+						>
+							世界图谱
+						</button>
+					) : null}
+					{showSandbox ? (
+						<button
+							type="button"
+							role="tab"
+							aria-selected={effectivePane === "sandbox"}
+							onClick={() => {
+								setActivePane("sandbox");
+								const next = new URLSearchParams(search);
+								next.delete("codex");
+								next.delete("focus");
+								next.set("tab", "sandbox");
+								setSearch(next, { replace: true });
+							}}
+						>
+							脚本与权限
+						</button>
+					) : null}
+				</div>
+			) : null}
+			{showCodexPane && codex.data !== null ? (
 				<CodexConsole
 					storyId={storyId}
 					codex={codex.data}
 					initialSection={search.get("codex")}
+					focusId={search.get("focus")}
 					onReload={codex.reload}
 					onLoreChanged={() => {
 						lore.reload();
@@ -380,7 +523,30 @@ export function Lore() {
 					}}
 				/>
 			) : null}
-			{showLoreCopy ? (
+			{!showLoreCopy && !showSandbox && !hasCodex ? (
+				<div className="welcome-card" style={{ marginTop: 12 }}>
+					<h2>这个故事还没有设定内容</h2>
+					<p className="muted">
+						可以导入角色卡、世界书或预设，或前往故事设置开启「世界图谱」手动搭建人物与法则。
+					</p>
+					<div className="welcome-actions">
+						<button
+							type="button"
+							className="btn gold sm"
+							onClick={() => setImporting(true)}
+						>
+							导入角色卡或世界书
+						</button>
+						<TLink
+							className="btn sm"
+							to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}
+						>
+							前往功能开关
+						</TLink>
+					</div>
+				</div>
+			) : null}
+			{showEntriesPane ? (
 				<div className="audit">
 					<div>
 						<div
@@ -415,17 +581,27 @@ export function Lore() {
 					</div>
 					<div className="cost">
 						<span className="label">每轮固定带入</span>
-						<span className="big was num">
-							{formatTokens(data.fixedTokens.before)}
-						</span>
-						<span className="arrow">→</span>
-						<span className="big num">
-							{formatTokens(data.fixedTokens.after)}
-						</span>
+						{showTokenSavings ? (
+							<>
+								<del className="big was num">
+									{formatTokens(data.fixedTokens.before)}
+								</del>
+								<span className="arrow" aria-hidden="true">
+									→
+								</span>
+								<span className="big num">
+									{formatTokens(data.fixedTokens.after)}
+								</span>
+							</>
+						) : (
+							<span className="big num">
+								{formatTokens(data.fixedTokens.after)}
+							</span>
+						)}
 					</div>
 				</div>
 			) : null}
-			{showSandbox ? (
+			{showSandboxPane ? (
 				<section className="sandbox-perms" aria-label="卡片脚本与联网">
 					<h2>卡片脚本与联网</h2>
 					<p>
@@ -469,7 +645,7 @@ export function Lore() {
 								)}
 							</div>
 							<div className="sandbox-block">
-								<h3>高权限桥接能力（I18 默认关闭）</h3>
+								<h3>高权限桥接能力（默认关闭）</h3>
 								<p className="muted">
 									涉及代发消息、改写状态、改写最新楼层、改写世界书或后台生成的权限默认关闭，需要由你逐项显式授予当前故事。
 								</p>
@@ -487,7 +663,7 @@ export function Lore() {
 								</ul>
 							</div>
 							<div className="sandbox-block">
-								<h3>外部域名与分组权限（三组隔离 CSP）</h3>
+								<h3>外部域名与分组权限</h3>
 								<p className="muted">
 									按资源用途分别放行；本地地址与内网 IP 段（localhost /
 									127.0.0.1 / 10.* / 192.168.* 等）始终禁止。
@@ -564,9 +740,23 @@ export function Lore() {
 					)}
 				</section>
 			) : null}
-			{showLoreCopy ? (
+			{showEntriesPane ? (
 				<>
 					<div className="filters">
+						{data.entries.length > 0 ? (
+							<input
+								className="v4in"
+								type="search"
+								aria-label="筛选设定条目"
+								placeholder="搜索标题、关键词或正文…"
+								style={{ flex: "1 1 200px", maxWidth: 320 }}
+								value={query}
+								onChange={(event) => {
+									setQuery(event.target.value);
+									setShowAllEntries(false);
+								}}
+							/>
+						) : null}
 						<button
 							type="button"
 							className="chip"
@@ -592,20 +782,24 @@ export function Lore() {
 							<p style={{ color: "var(--muted)", padding: "14px 0" }}>
 								{data.entries.length === 0
 									? "这个故事还没有设定。导入一张卡或世界书。"
-									: "这一类里没有条目。"}
+									: needle.length > 0
+										? `没有包含「${query.trim()}」的条目。`
+										: "这一类里没有条目。"}
 							</p>
 						) : null}
-						{shown.slice(0, 300).map((entry) => (
+						{visibleEntries.map((entry) => (
 							<div className="entry" key={entry.id} id={`entry-${entry.id}`}>
-								{/* biome-ignore lint/a11y/useKeyWithClickEvents: 展开入口，里面的控件都能用键盘 */}
+								{/* biome-ignore lint/a11y/useKeyWithClickEvents: 展开入口，旁边的编辑按钮与控件支持完整键盘操作 */}
 								<div
 									className="head"
 									onClick={(event) => {
-										if ((event.target as HTMLElement).closest(".sw")) return;
-										setOpen(open === entry.id ? null : entry.id);
-										setDraft(entry.content);
-										setPreview(null);
-										setHistory(null);
+										if (
+											(event.target as HTMLElement).closest(".sw, button") !==
+											null
+										) {
+											return;
+										}
+										toggleEntry(entry);
 									}}
 								>
 									<div>
@@ -630,6 +824,18 @@ export function Lore() {
 													: (KIND[entry.kind]?.when ?? "命中时")}
 										</div>
 									</div>
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-expanded={open === entry.id}
+										aria-label={open === entry.id ? "收起详情" : "展开编辑"}
+										onClick={(event) => {
+											event.stopPropagation();
+											toggleEntry(entry);
+										}}
+									>
+										{open === entry.id ? "收起" : "编辑"}
+									</button>
 									<Sw
 										checked={!entry.disabled}
 										label={`启用 ${entry.name}`}
@@ -841,6 +1047,29 @@ export function Lore() {
 								) : null}
 							</div>
 						))}
+						{!showAllEntries && shown.length > 300 ? (
+							<div
+								className="stat"
+								style={{
+									padding: "12px 0",
+									display: "flex",
+									alignItems: "center",
+									gap: 10,
+								}}
+							>
+								<span className="muted">
+									当前显示前 300 条（共 {shown.length}{" "}
+									条），可使用上方搜索筛选。
+								</span>
+								<button
+									type="button"
+									className="btn sm"
+									onClick={() => setShowAllEntries(true)}
+								>
+									显示全部
+								</button>
+							</div>
+						) : null}
 					</div>
 					{options.length > 0 ? (
 						<>
@@ -870,22 +1099,6 @@ export function Lore() {
 						</>
 					) : null}
 				</>
-			) : null}
-			{codex.data?.worldCodexEnabled &&
-			showLoreCopy &&
-			search.get("codex") === null ? (
-				<div style={{ marginTop: 24 }}>
-					<CodexConsole
-						storyId={storyId}
-						codex={codex.data}
-						initialSection={search.get("codex")}
-						onReload={codex.reload}
-						onLoreChanged={() => {
-							lore.reload();
-							plugins.reload();
-						}}
-					/>
-				</div>
 			) : null}
 		</section>
 	);

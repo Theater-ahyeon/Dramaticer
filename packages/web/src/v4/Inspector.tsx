@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { RerollStats } from "./RerollStats";
 import { type RunTimelineView, buildRunTimeline } from "./run-timeline";
-import { errorText, formatTokens, sp, useLoad } from "./ui";
+import { TLink, errorText, formatTokens, sp, useLoad, useToast } from "./ui";
 
 // 检视器：研发与排障用的数字都在这里，一级界面不放（v5 §8.1）。
 
@@ -83,7 +83,11 @@ export function Inspector({
 }) {
 	useEffect(() => {
 		const close = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onClose();
+			}
 		};
 		window.addEventListener("keydown", close);
 		return () => window.removeEventListener("keydown", close);
@@ -93,8 +97,13 @@ export function Inspector({
 		<>
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理 */}
 			<div className="inspscrim" aria-hidden="true" onClick={onClose} />
-			{/* biome-ignore lint/a11y/useSemanticElements: 抽屉随状态挂载，不用 dialog 元素的开合接口 */}
-			<aside className="inspector" role="dialog" aria-label="检视器">
+			<aside
+				className="inspector"
+				// biome-ignore lint/a11y/useSemanticElements: 抽屉随状态挂载，不用 dialog 元素的开合接口
+				role="dialog"
+				aria-modal="true"
+				aria-label="检视器"
+			>
 				<header>
 					<h2>检视器</h2>
 					<button
@@ -107,14 +116,15 @@ export function Inspector({
 					</button>
 				</header>
 				{storyId === null ? null : <StoryInspector storyId={storyId} />}
-				<CanonExtractionSection />
-				<ProbeSection />
+				<CanonExtractionSection onNavigate={onClose} />
+				<ProbeSection onNavigate={onClose} />
 			</aside>
 		</>
 	);
 }
 
 function StoryInspector({ storyId }: { readonly storyId: string }) {
+	const toast = useToast();
 	const floors = useLoad<{ floors: readonly FloorCostRow[] }>(
 		() => api.get(sp(storyId, "/floors")),
 		[storyId],
@@ -158,6 +168,9 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 		try {
 			await api.rebuildEmbeddings(storyId);
 			jobs.reload();
+			toast("已排入后台重建记忆向量");
+		} catch (error) {
+			toast(errorText(error));
 		} finally {
 			setRebuildingVectors(false);
 		}
@@ -392,20 +405,38 @@ function RunSection({ nodeId }: { readonly nodeId: string }) {
 }
 
 /** 原著抽取总览：一次性导入，不算进每楼后台调用预算。 */
-function CanonExtractionSection() {
+function CanonExtractionSection({
+	onNavigate,
+}: {
+	readonly onNavigate: () => void;
+}) {
 	const overview = useLoad(() => api.getCanonExtractionOverview(), []);
 	const books = overview.data?.books ?? [];
-	const compiling = books.some(
-		(item) => item.compilation?.status === "running",
+	const running = books.some(
+		(item) =>
+			item.compilation?.status === "running" ||
+			item.extraction?.status === "running",
 	);
 	useEffect(() => {
-		if (!compiling) return;
+		if (!running) return;
 		const timer = setInterval(() => overview.reload(), 1_500);
 		return () => clearInterval(timer);
-	}, [compiling, overview.reload]);
+	}, [running, overview.reload]);
 	return (
 		<section aria-label="原著抽取">
-			<h3>原著抽取与全书汇编</h3>
+			<div
+				style={{
+					display: "flex",
+					justifyContent: "space-between",
+					alignItems: "center",
+					gap: 8,
+				}}
+			>
+				<h3>原著抽取与全书汇编</h3>
+				<TLink className="btn ghost sm" to="/canon" onClick={onNavigate}>
+					管理原著 ›
+				</TLink>
+			</div>
 			<p className="muted">一次性导入，不计入每楼后台预算。</p>
 			{overview.error !== null ? (
 				<p className="v4err">{overview.error}</p>
@@ -446,11 +477,14 @@ function CanonExtractionSection() {
 	);
 }
 
-function ProbeSection() {
+function ProbeSection({ onNavigate }: { readonly onNavigate: () => void }) {
 	const [results, setResults] = useState<
 		Readonly<Record<string, ChannelProbeResult | string>>
 	>({});
 	const [busy, setBusy] = useState<string | null>(null);
+	const channels = useLoad(() => api.getChannels().catch(() => null), []);
+	const needsModel =
+		channels.data !== null && channels.data.roles.writer === null;
 
 	const probe = async (role: (typeof ROLES)[number]["role"]) => {
 		setBusy(role);
@@ -466,7 +500,24 @@ function ProbeSection() {
 
 	return (
 		<section aria-label="渠道体检">
-			<h3>渠道体检</h3>
+			<div
+				style={{
+					display: "flex",
+					justifyContent: "space-between",
+					alignItems: "center",
+					gap: 8,
+				}}
+			>
+				<h3>渠道体检</h3>
+				<TLink className="btn ghost sm" to="/settings" onClick={onNavigate}>
+					模型设置 ›
+				</TLink>
+			</div>
+			{needsModel ? (
+				<p className="muted" style={{ marginBottom: 8 }}>
+					尚未连接模型；请先前往「全局设置」配置模型渠道后再体检。
+				</p>
+			) : null}
 			{ROLES.map(({ role, label }) => {
 				const result = results[role];
 				return (

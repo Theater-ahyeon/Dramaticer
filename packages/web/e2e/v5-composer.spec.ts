@@ -138,6 +138,7 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		expect(turns.at(-1)).toMatchObject({ push: "quick" });
 
 		// 改这句：只改最后一楼里的一段，旧版留在分支里。
+		await floorActs(page, 4).locator(".flr-more-btn").click();
 		await floorActs(page, 4).getByRole("button", { name: "改这句" }).click();
 		const fix = page.getByRole("form", { name: "改这句" });
 		await fix.getByLabel("要改的原文").fill("风从门缝里灌进来，灯影摇了一下。");
@@ -148,6 +149,7 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 
 		// 从第 1 楼分支：回到那里，标题旁出现分支选择，可以切回原来的结尾。
 		const longPath = await pathNodeCount(page, storyId);
+		await floorActs(page, 0).locator(".flr-more-btn").click();
 		await floorActs(page, 0)
 			.getByRole("button", { name: "从这里分支" })
 			.click();
@@ -171,8 +173,10 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		seedDirectorArrangement(storyId, lastNode);
 		await page.reload();
 		await expect(floors(page)).toHaveCount(5);
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
-		const notesToggle = page.locator(".meta .tog", { hasText: "批注" });
+		const notesToggle = page.locator(".cmp .tog", { hasText: "批注" });
+		if (!(await notesToggle.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
 		await notesToggle.click();
 		const lastFloor = page.locator(`#floor-${lastNode}`);

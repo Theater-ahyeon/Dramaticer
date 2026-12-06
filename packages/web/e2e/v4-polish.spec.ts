@@ -103,10 +103,7 @@ test.describe("命令面板与手机全流程", () => {
 		// 手机输入台：写一句自己的行动并发送。
 		const beforeSay = await pathNodeCount(page, storyId);
 		await page.locator(".cmp textarea").fill("我推门进去，问门外的人是谁。");
-		await page
-			.locator(".cmp .say")
-			.getByRole("button", { name: "发送" })
-			.click();
+		await page.locator(".cmp").getByRole("button", { name: "发送" }).click();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(beforeSay);
@@ -180,16 +177,20 @@ test.describe("命令面板与手机全流程", () => {
 		const isMobile = viewport !== null && viewport.width <= 760;
 
 		if (!isMobile) {
-			// P2-1：桌面正文左缘与页头/玩家块统一（32px），无 text-indent: 2em 偏移
+			// 桌面正文居中（最大宽度 700px），无 text-indent: 2em 偏移
 			const prose = page.locator("#script .prose").first();
-			const headTitle = page.locator(".sheet-head").first();
+			const sheet = page.locator("#sheet").first();
 			const proseBox = await prose.boundingBox();
-			const headBox = await headTitle.boundingBox();
+			const sheetBox = await sheet.boundingBox();
 			expect(proseBox).not.toBeNull();
-			expect(headBox).not.toBeNull();
-			expect(
-				Math.abs((proseBox?.x ?? 0) - ((headBox?.x ?? 0) + 32)),
-			).toBeLessThanOrEqual(2);
+			expect(sheetBox).not.toBeNull();
+			expect(proseBox?.width ?? 0).toBeLessThanOrEqual(701);
+			const leftMargin = (proseBox?.x ?? 0) - (sheetBox?.x ?? 0);
+			const rightMargin =
+				(sheetBox?.x ?? 0) +
+				(sheetBox?.width ?? 0) -
+				((proseBox?.x ?? 0) + (proseBox?.width ?? 0));
+			expect(Math.abs(leftMargin - rightMargin)).toBeLessThanOrEqual(4);
 			const indent = await prose
 				.locator("p")
 				.first()

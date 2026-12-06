@@ -30,6 +30,9 @@ export function Library() {
 	const [overviews, setOverviews] = useState<
 		ReadonlyMap<string, StoryOverviewView>
 	>(new Map());
+	const [overviewsReady, setOverviewsReady] = useState(false);
+	const [searchQuery, setSearchQuery] = useState("");
+	const [archivingId, setArchivingId] = useState<string | null>(null);
 
 	const loadArchived = async () => {
 		setArchivedLoading(true);
@@ -64,8 +67,35 @@ export function Library() {
 		}
 	};
 
+	const archiveStory = async (story: StoryView) => {
+		setArchivingId(story.id);
+		try {
+			await api.deleteStory(story.id);
+			toast(`已将《${story.title}》移出书架`, {
+				label: "撤销",
+				onClick: () => {
+					void api.restoreStory(story.id).then(() => {
+						stories.reload();
+						toast(`已将《${story.title}》恢复到书架`);
+					});
+				},
+			});
+			stories.reload();
+			if (showArchived) await loadArchived();
+		} catch (value: unknown) {
+			toast(errorText(value));
+		} finally {
+			setArchivingId(null);
+		}
+	};
+
 	useEffect(() => {
 		if (stories.data === null) return;
+		if (stories.data.length === 0) {
+			setOverviews(new Map());
+			setOverviewsReady(true);
+			return;
+		}
 		let active = true;
 		Promise.all(
 			stories.data.map((story) =>
@@ -76,6 +106,7 @@ export function Library() {
 			const map = new Map<string, StoryOverviewView>();
 			for (const item of list) if (item !== null) map.set(item.storyId, item);
 			setOverviews(map);
+			setOverviewsReady(true);
 		});
 		return () => {
 			active = false;
@@ -83,20 +114,43 @@ export function Library() {
 	}, [stories.data]);
 
 	if (stories.error !== null) {
+		const authLikely = /未登录|登录|401|未授权/.test(stories.error);
 		return (
 			<section data-view="library">
 				<div className="v4err">{stories.error}</div>
-				<p className="v4empty">
-					请先 <Link to="/login">登录</Link>。
-				</p>
+				<div className="welcome-actions">
+					<button
+						type="button"
+						className="btn"
+						onClick={() => stories.reload()}
+					>
+						重试
+					</button>
+					{authLikely ? (
+						<Link className="btn gold" to="/login">
+							前往登录
+						</Link>
+					) : (
+						<Link className="btn ghost" to="/login">
+							登录
+						</Link>
+					)}
+				</div>
 			</section>
 		);
 	}
-	if (stories.data === null) {
+	if (stories.data === null || (stories.data.length > 1 && !overviewsReady)) {
 		return <p className="v4empty">正在读取书架…</p>;
 	}
 
-	const sorted = [...stories.data].sort((left, right) => {
+	const trimmedQuery = searchQuery.trim().toLowerCase();
+	const filteredStories =
+		trimmedQuery === ""
+			? stories.data
+			: stories.data.filter((story) =>
+					story.title.toLowerCase().includes(trimmedQuery),
+				);
+	const sorted = [...filteredStories].sort((left, right) => {
 		const a = overviews.get(left.id)?.updatedAt ?? left.createdAt;
 		const b = overviews.get(right.id)?.updatedAt ?? right.createdAt;
 		return a < b ? 1 : a > b ? -1 : 0;
@@ -110,34 +164,48 @@ export function Library() {
 	return (
 		<section data-view="library">
 			<div className="lib-bar">
-				<TLink className="btn" to="/worldsmith">
-					创世工坊
-				</TLink>
-				<TLink className="btn" to="/canon">
-					原著
-				</TLink>
-				<button
-					type="button"
-					className="btn ghost"
-					aria-expanded={showArchived}
-					onClick={() => void toggleArchived()}
-				>
-					{showArchived ? "收起已移出书架" : "已移出书架"}
-				</button>
-				<button
-					type="button"
-					className="btn ghost"
-					onClick={() => setCreateMode("pack")}
-				>
-					导入故事包
-				</button>
-				<button
-					type="button"
-					className="btn gold"
-					onClick={() => setCreateMode("card")}
-				>
-					＋ 新建故事
-				</button>
+				{stories.data.length > 0 ? (
+					<div className="lib-search">
+						<input
+							type="search"
+							className="v4in"
+							aria-label="搜索故事"
+							placeholder={`搜索 ${stories.data.length} 个故事…`}
+							value={searchQuery}
+							onChange={(event) => setSearchQuery(event.target.value)}
+						/>
+						{searchQuery !== "" ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => setSearchQuery("")}
+							>
+								清除
+							</button>
+						) : null}
+					</div>
+				) : (
+					<div className="lib-title">
+						<h1>书架</h1>
+					</div>
+				)}
+				<div className="lib-actions">
+					<button
+						type="button"
+						className="btn ghost sm"
+						aria-expanded={showArchived}
+						onClick={() => void toggleArchived()}
+					>
+						{showArchived ? "收起已移出书架" : "已移出书架"}
+					</button>
+					<button
+						type="button"
+						className="btn gold"
+						onClick={() => setCreateMode("card")}
+					>
+						＋ 新建故事
+					</button>
+				</div>
 			</div>
 			{createMode !== null ? (
 				<NewStoryDialog
@@ -194,6 +262,67 @@ export function Library() {
 					</TLink>
 				</output>
 			) : null}
+			{stories.data.length === 0 ? (
+				<section className="welcome-card" aria-label="快速开始">
+					<span className="label">欢迎来到 DRAMATICER</span>
+					<h1>把故事当作有结构的世界来运行</h1>
+					<p className="muted">
+						两步即可开演：先连接你的 AI
+						模型，再导入熟悉的角色卡或从零开启一部新故事。
+					</p>
+					<ol className="welcome-steps">
+						<li className={needsModel ? "step-todo" : "step-done"}>
+							<div>
+								<strong>
+									{needsModel ? "① 连接 AI 模型" : "✓ 已连接 AI 模型"}
+								</strong>
+								<span>
+									{needsModel
+										? "支持 DeepSeek、OpenRouter、硅基流动、Gemini、Claude 与本地 Ollama"
+										: "模型渠道已就绪，随时可以开写"}
+								</span>
+							</div>
+							<TLink
+								className={needsModel ? "btn gold sm" : "btn sm"}
+								to="/settings"
+							>
+								{needsModel ? "前往配置" : "管理模型"}
+							</TLink>
+						</li>
+						<li className="step-todo">
+							<div>
+								<strong>② 开启你的第一个故事</strong>
+								<span>
+									可直接导入酒馆 PNG/JSON
+									角色卡与聊天记录，也可空白开局或用创世工坊共创世界
+								</span>
+							</div>
+							<div className="welcome-actions">
+								<button
+									type="button"
+									className="btn gold sm"
+									onClick={() => setCreateMode("card")}
+								>
+									导入角色卡
+								</button>
+								<button
+									type="button"
+									className="btn sm"
+									onClick={() => setCreateMode("blank")}
+								>
+									空白开局
+								</button>
+								<TLink className="btn ghost sm" to="/worldsmith">
+									创世工坊
+								</TLink>
+							</div>
+						</li>
+					</ol>
+				</section>
+			) : null}
+			{stories.data.length > 0 && latest === undefined ? (
+				<p className="v4empty">没有找到匹配「{searchQuery}」的故事。</p>
+			) : null}
 			{latest === undefined ? null : (
 				<div className="hero">
 					<TLink
@@ -205,10 +334,41 @@ export function Library() {
 						<Cover storyId={latest.id} title={latest.title} />
 					</TLink>
 					<div className="hero-body">
-						<span className="label">
-							继续上次 · 第 {latestOverview?.chapter ?? 1} 章
-						</span>
-						<h1>{latest.title}</h1>
+						<div className="hero-meta-row">
+							<span className="label">
+								继续上次 · 第 {latestOverview?.chapter ?? 1} 章
+							</span>
+							<div className="stats">
+								<span>
+									<b>
+										<Num value={latestOverview?.floors ?? 0} />
+									</b>
+									楼
+								</span>
+								<span>
+									<b>
+										<Num value={latestOverview?.lines ?? 0} />
+									</b>
+									剧情线
+								</span>
+								{(latestOverview?.openPromises ?? 0) > 0 ? (
+									<span>
+										<b>
+											<Num value={latestOverview?.openPromises ?? 0} />
+										</b>
+										未收的线
+									</span>
+								) : null}
+								<span>
+									<b className="stat-text">
+										{latestOverview === undefined
+											? "…"
+											: ago(latestOverview.updatedAt)}
+									</b>
+								</span>
+							</div>
+						</div>
+						<h1 title={latest.title}>{latest.title}</h1>
 						<p className="recap">
 							{latestOverview === undefined
 								? "正在读取概要…"
@@ -216,35 +376,9 @@ export function Library() {
 									? "暂无内容"
 									: latestOverview.recap}
 						</p>
-						<div className="stats">
-							<span>
-								<b>
-									<Num value={latestOverview?.floors ?? 0} />
-								</b>
-								楼
-							</span>
-							<span>
-								<b>
-									<Num value={latestOverview?.lines ?? 0} />
-								</b>
-								剧情线
-							</span>
-							<span>
-								<b>
-									<Num value={latestOverview?.openPromises ?? 0} />
-								</b>
-								未收的线
-							</span>
-							<span>
-								<b className="stat-text">
-									{latestOverview === undefined
-										? "…"
-										: ago(latestOverview.updatedAt)}
-								</b>
-								最近更新
-							</span>
-						</div>
-						<TLink className="btn gold lg" to={link(latest)}>
+					</div>
+					<div className="hero-cta">
+						<TLink className="btn gold" to={link(latest)}>
 							接着写 ▸
 						</TLink>
 					</div>
@@ -254,21 +388,33 @@ export function Library() {
 				{rest.map((story, index) => {
 					const overview = overviews.get(story.id);
 					return (
-						<TLink
-							className="book"
-							to={link(story)}
+						<div
+							className="book-wrap"
 							key={story.id}
 							style={{ "--n": Math.min(index, 10) } as React.CSSProperties}
 						>
-							<Cover storyId={story.id} title={story.title} />
-							<div>
-								<span className="label">
-									第 {overview?.chapter ?? 1} 章 · {overview?.floors ?? 0} 楼
-								</span>
-								<h2>{story.title}</h2>
-								<p>{overview?.recap ?? ""}</p>
-							</div>
-						</TLink>
+							<TLink className="book" to={link(story)}>
+								<Cover storyId={story.id} title={story.title} />
+								<div className="book-meta">
+									<h2>{story.title}</h2>
+									<span className="label">
+										第 {overview?.chapter ?? 1} 章 · {overview?.floors ?? 0} 楼
+										· {ago(overview?.updatedAt ?? story.createdAt)}
+									</span>
+									{overview?.recap ? <p>{overview.recap}</p> : null}
+								</div>
+							</TLink>
+							<button
+								type="button"
+								className="btn ghost sm book-archive-btn"
+								aria-label={`移出书架：${story.title}`}
+								title="移出书架（保留全部楼层，可随时恢复）"
+								disabled={archivingId === story.id}
+								onClick={() => void archiveStory(story)}
+							>
+								移出
+							</button>
+						</div>
 					);
 				})}
 				<NewStoryCard onOpen={() => setCreateMode("card")} />

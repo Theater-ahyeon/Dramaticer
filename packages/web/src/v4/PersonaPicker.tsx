@@ -32,6 +32,7 @@ export function PersonaPicker({
 	const [editing, setEditing] = useState<"create" | "edit" | null>(null);
 	const [draftName, setDraftName] = useState("");
 	const [draftDesc, setDraftDesc] = useState("");
+	const [confirmDelete, setConfirmDelete] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
@@ -135,6 +136,7 @@ export function PersonaPicker({
 		try {
 			await api.deletePersona(selected.id);
 			setPersonas((prev) => prev.filter((item) => item.id !== selected.id));
+			setConfirmDelete(false);
 			setMode("none");
 			onChange({ personaId: null, personaText: "" });
 		} catch (err) {
@@ -180,19 +182,43 @@ export function PersonaPicker({
 							<button
 								type="button"
 								className="btn ghost sm"
-								onClick={openEdit}
+								onClick={() => {
+									setConfirmDelete(false);
+									openEdit();
+								}}
 								disabled={lock}
 							>
 								编辑
 							</button>
-							<button
-								type="button"
-								className="btn ghost sm"
-								onClick={() => void removeSelected()}
-								disabled={lock}
-							>
-								删除
-							</button>
+							{confirmDelete ? (
+								<>
+									<button
+										type="button"
+										className="btn sm danger-text"
+										onClick={() => void removeSelected()}
+										disabled={lock}
+									>
+										确认删除
+									</button>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => setConfirmDelete(false)}
+										disabled={lock}
+									>
+										取消
+									</button>
+								</>
+							) : (
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setConfirmDelete(true)}
+									disabled={lock}
+								>
+									删除
+								</button>
+							)}
 						</>
 					) : null}
 				</div>
@@ -205,6 +231,21 @@ export function PersonaPicker({
 						placeholder="人设名称（如：流亡药师）"
 						value={draftName}
 						onChange={(event) => setDraftName(event.target.value)}
+						onKeyDown={(event) => {
+							if (
+								event.key === "Enter" &&
+								!event.nativeEvent.isComposing &&
+								event.keyCode !== 229
+							) {
+								event.preventDefault();
+								event.stopPropagation();
+								void saveDraft();
+							} else if (event.key === "Escape") {
+								event.preventDefault();
+								event.stopPropagation();
+								setEditing(null);
+							}
+						}}
 						disabled={lock}
 					/>
 					<textarea

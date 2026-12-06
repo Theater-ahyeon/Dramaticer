@@ -25,9 +25,11 @@ import type { PlaySession } from "./usePlaySession";
 export function PlayFloorList({
 	storyId,
 	session,
+	onOpenSessionZero,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
+	readonly onOpenSessionZero?: () => void;
 }) {
 	const toast = useToast();
 	const [sandboxDismissed, setSandboxDismissed] = useState(false);
@@ -48,6 +50,13 @@ export function PlayFloorList({
 		() => new Set(),
 	);
 	const [moreActsNodeId, setMoreActsNodeId] = useState<string | null>(null);
+	const [touchedNodeId, setTouchedNodeId] = useState<string | null>(null);
+	const [elapsedSec, setElapsedSec] = useState(0);
+	const capturedSelRef = useRef<{
+		readonly nodeId: string;
+		readonly quote: string;
+		readonly range?: { readonly start: number; readonly end: number };
+	} | null>(null);
 	const [selectedSandboxPerms, setSelectedSandboxPerms] = useState<
 		Readonly<Record<string, Partial<Record<SandboxDomainGroup, boolean>>>>
 	>({});
@@ -69,12 +78,34 @@ export function PlayFloorList({
 		setUndoFor(null);
 		setRevealedHidden(new Set());
 		setMoreActsNodeId(null);
+		setTouchedNodeId(null);
 		setSelectedSandboxPerms({});
 		ttsControllerRef.current?.stop();
 		setTtsPlayback(null);
 		setTtsAttributions(new Map());
 		ttsFetchedRef.current.clear();
 	}, [storyId]);
+
+	useEffect(() => {
+		const startedAt = session.streaming?.startedAt;
+		if (
+			session.streaming === null ||
+			session.streaming.error !== null ||
+			startedAt === undefined
+		) {
+			setElapsedSec(0);
+			return;
+		}
+		const tick = () =>
+			setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+		tick();
+		const id = window.setInterval(tick, 1000);
+		return () => window.clearInterval(id);
+	}, [
+		session.streaming?.startedAt,
+		session.streaming?.error,
+		session.streaming,
+	]);
 
 	useEffect(() => {
 		if (!session.ttsActive) {
@@ -136,7 +167,11 @@ export function PlayFloorList({
 	useEffect(() => {
 		if (selectionPop === null) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setSelectionPop(null);
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setSelectionPop(null);
+			}
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
@@ -148,13 +183,112 @@ export function PlayFloorList({
 			}
 			setSelectionPop(null);
 		};
+		const onScrollOrResize = () => setSelectionPop(null);
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("scroll", onScrollOrResize, {
+			passive: true,
+			capture: true,
+		});
+		window.addEventListener("resize", onScrollOrResize, { passive: true });
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("scroll", onScrollOrResize, true);
+			window.removeEventListener("resize", onScrollOrResize);
+		};
+	}, [selectionPop]);
+
+	useEffect(() => {
+		if (moreActsNodeId === null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setMoreActsNodeId(null);
+			}
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(".flr-acts, .said-acts") !== null
+			) {
+				return;
+			}
+			setMoreActsNodeId(null);
+		};
 		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => {
 			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("pointerdown", onPointerDown);
 		};
-	}, [selectionPop]);
+	}, [moreActsNodeId]);
+
+	useEffect(() => {
+		if (fix === null && !session.whyOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.key !== "Escape") return;
+			event.preventDefault();
+			if (fix !== null && !fixBusy) {
+				setFix(null);
+			} else if (session.whyOpen) {
+				session.setWhyOpen(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [fix, fixBusy, session.whyOpen, session.setWhyOpen]);
+
+	useEffect(() => {
+		if (touchedNodeId === null) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target;
+			if (
+				target instanceof Element &&
+				target.closest(`[data-touched="true"]`) !== null
+			) {
+				return;
+			}
+			setTouchedNodeId(null);
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		return () => window.removeEventListener("pointerdown", onPointerDown);
+	}, [touchedNodeId]);
+
+	const copyFloorText = async (raw: string) => {
+		try {
+			await navigator.clipboard.writeText(raw);
+			toast("已复制本楼正文");
+		} catch {
+			toast("浏览器不允许自动复制，请手动选中文本复制");
+		}
+	};
+
+	const captureSelectionBeforeClick = (nodeId: string, nodeRaw: string) => {
+		const proseEl = document.querySelector(
+			`#floor-${CSS.escape(nodeId)} .prose`,
+		);
+		if (!(proseEl instanceof HTMLElement)) {
+			capturedSelRef.current = null;
+			return;
+		}
+		const extracted = extractProseSelection(
+			proseEl,
+			nodeRaw,
+			window.getSelection(),
+		);
+		if (extracted !== null && !("error" in extracted)) {
+			capturedSelRef.current = {
+				nodeId,
+				quote: extracted.quote,
+				...(extracted.range === undefined ? {} : { range: extracted.range }),
+			};
+		} else {
+			capturedSelRef.current = null;
+		}
+	};
 
 	const startFix = (
 		nodeId: string,
@@ -168,18 +302,24 @@ export function PlayFloorList({
 		let selected = override?.quote ?? "";
 		let range = override?.range;
 		if (override === undefined) {
-			const proseEl = document.querySelector(
-				`#floor-${CSS.escape(nodeId)} .prose`,
-			);
-			if (proseEl instanceof HTMLElement) {
-				const extracted = extractProseSelection(
-					proseEl,
-					nodeRaw,
-					window.getSelection(),
+			if (capturedSelRef.current?.nodeId === nodeId) {
+				selected = capturedSelRef.current.quote;
+				range = capturedSelRef.current.range;
+				capturedSelRef.current = null;
+			} else {
+				const proseEl = document.querySelector(
+					`#floor-${CSS.escape(nodeId)} .prose`,
 				);
-				if (extracted !== null && !("error" in extracted)) {
-					selected = extracted.quote;
-					range = extracted.range;
+				if (proseEl instanceof HTMLElement) {
+					const extracted = extractProseSelection(
+						proseEl,
+						nodeRaw,
+						window.getSelection(),
+					);
+					if (extracted !== null && !("error" in extracted)) {
+						selected = extracted.quote;
+						range = extracted.range;
+					}
 				}
 			}
 		} else if (range === undefined && selected.trim() !== "") {
@@ -207,13 +347,9 @@ export function PlayFloorList({
 			raw,
 			window.getSelection(),
 		);
-		if (extracted === null) {
+		if (extracted === null || "error" in extracted) {
+			// 被动框选用于复制时，不弹出报错打扰玩家。
 			setSelectionPop(null);
-			return;
-		}
-		if ("error" in extracted) {
-			setSelectionPop(null);
-			toast(extracted.error);
 			return;
 		}
 		setSelectionPop({
@@ -318,10 +454,42 @@ export function PlayFloorList({
 						更早的楼层
 					</button>
 				) : null}
-				{nodes.length === 0 && path.data !== null ? (
+				{path.loading && path.data === null ? (
 					<p className="v4empty" style={{ padding: "24px 28px" }}>
-						暂无内容
+						正在读取故事内容…
 					</p>
+				) : null}
+				{nodes.length === 0 && path.data !== null && streaming === null ? (
+					<div className="play-welcome" aria-label="空白故事引导">
+						<h3>故事尚未开篇</h3>
+						<p className="muted">
+							{session.needsModel
+								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入第一句行动或点击「推进」开演。"
+								: "直接在下方输入你的行动或对话，或点击「推进」由模型为你写出开场。"}
+						</p>
+						<div className="welcome-actions">
+							{session.needsModel ? (
+								<TLink className="btn gold sm" to="/settings">
+									去连接模型 →
+								</TLink>
+							) : null}
+							{onOpenSessionZero !== undefined ? (
+								<button
+									type="button"
+									className="btn sm"
+									onClick={onOpenSessionZero}
+								>
+									30 秒开局校准
+								</button>
+							) : null}
+							<TLink
+								className="btn ghost sm"
+								to={`/stories/${encodeURIComponent(storyId)}/lore`}
+							>
+								去设定补全世界观
+							</TLink>
+						</div>
+					</div>
 				) : null}
 				{nodes.map((node) => {
 					const meta = metaById.get(node.id);
@@ -331,57 +499,146 @@ export function PlayFloorList({
 					if (node.role === "user") {
 						const isDirectorCue = node.turnKind === "director_cue";
 						const oocText = node.oocDirective?.trim() ?? "";
+						const menuOpen = moreActsNodeId === node.id;
 						return (
 							<div
 								className={isDirectorCue ? "said director-cue" : "said"}
 								id={`floor-${node.id}`}
 								key={node.id}
+								data-touched={touchedNodeId === node.id ? "true" : undefined}
+								data-menu-open={menuOpen ? "true" : undefined}
+								onPointerDown={(event) => {
+									if (event.pointerType === "touch") setTouchedNodeId(node.id);
+								}}
 							>
-								{isDirectorCue ? (
-									<details className="director-cue-badge">
-										<summary>
-											<span className="pill gold">导演提示</span>
-										</summary>
-										<p>{oocText !== "" ? oocText : node.raw}</p>
-									</details>
-								) : (
-									<>
-										<span className="label">你</span>
-										<p>{node.raw}</p>
-										{oocText !== "" ? (
-											<details className="ooc-note-pill">
-												<summary className="pill">附带批注</summary>
-												<p>{oocText}</p>
-											</details>
-										) : null}
-									</>
-								)}
-								{candidateCount > 1 ? (
-									<div
-										className="flr-acts"
-										data-candidates=""
-										aria-label="这一句的候选"
-									>
-										<FloorSwipeControl
-											nodeId={node.id}
-											storyId={storyId}
-											candidateCount={candidateCount}
-											candidateIndex={candidateIndex}
-											siblingIds={siblingIds}
-											busy={busy}
-											onSelectCandidate={session.switchBranch}
-											onCreateCandidate={session.createSwipeCandidate}
-											onEditCandidate={session.editNodeCandidate}
-										/>
-									</div>
-								) : null}
+								<div className="said-bubble">
+									{isDirectorCue ? (
+										<details className="director-cue-badge">
+											<summary>
+												<span className="pill gold">导演提示</span>
+											</summary>
+											<p>{oocText !== "" ? oocText : node.raw}</p>
+										</details>
+									) : (
+										<>
+											<p>{node.raw}</p>
+											{oocText !== "" ? (
+												<details className="ooc-note-pill">
+													<summary className="pill mute">附带批注</summary>
+													<p>{oocText}</p>
+												</details>
+											) : null}
+										</>
+									)}
+								</div>
+								<div
+									className="said-acts"
+									data-node-id={node.id}
+									data-candidates={candidateCount > 1 ? "" : undefined}
+									aria-label="这一句的操作"
+								>
+									<FloorSwipeControl
+										nodeId={node.id}
+										storyId={storyId}
+										currentRaw={node.raw}
+										candidateCount={candidateCount}
+										candidateIndex={candidateIndex}
+										siblingIds={siblingIds}
+										busy={busy}
+										onSelectCandidate={session.switchBranch}
+										onCreateCandidate={session.createSwipeCandidate}
+										onEditCandidate={session.editNodeCandidate}
+										renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+											<>
+												{swipeNav}
+												<span className="flr-hover-tools">
+													{openEdit === undefined ? null : (
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-label="整楼编辑"
+															disabled={busy}
+															onClick={openEdit}
+														>
+															编辑
+														</button>
+													)}
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() => void copyFloorText(node.raw)}
+													>
+														复制
+													</button>
+													<span className="flr-more-wrap">
+														<button
+															type="button"
+															className="btn ghost sm flr-more-btn"
+															aria-label="更多楼层操作"
+															aria-expanded={menuOpen}
+															onClick={(event) => {
+																event.stopPropagation();
+																setMoreActsNodeId((current) =>
+																	current === node.id ? null : node.id,
+																);
+															}}
+														>
+															⋯
+														</button>
+														{menuOpen ? (
+															<div
+																className="flr-more-menu"
+																aria-label="更多操作"
+															>
+																<button
+																	type="button"
+																	disabled={busy}
+																	onClick={() => {
+																		setMoreActsNodeId(null);
+																		openCreate();
+																	}}
+																>
+																	新增候选
+																</button>
+																{node.parentId !== null ? (
+																	<button
+																		type="button"
+																		disabled={busy}
+																		onClick={() => {
+																			setMoreActsNodeId(null);
+																			void session.branchHere(
+																				node.id,
+																				meta?.no,
+																			);
+																		}}
+																	>
+																		停在此处
+																	</button>
+																) : null}
+															</div>
+														) : null}
+													</span>
+												</span>
+											</>
+										)}
+									/>
+								</div>
 							</div>
 						);
 					}
 					if (node.role !== "assistant") return null;
 					const frame = rendered.get(node.id);
+					const menuOpen = moreActsNodeId === node.id;
 					return (
-						<div key={node.id}>
+						<div
+							key={node.id}
+							className="flr-block"
+							data-touched={touchedNodeId === node.id ? "true" : undefined}
+							data-menu-open={menuOpen ? "true" : undefined}
+							onPointerDown={(event) => {
+								if (event.pointerType === "touch") setTouchedNodeId(node.id);
+							}}
+						>
 							{meta?.slate ? (
 								<div className="slate">
 									<i />
@@ -397,150 +654,319 @@ export function PlayFloorList({
 								id={`floor-${node.id}`}
 								ref={node.id === lastId ? lastRef : undefined}
 							>
-								<div
-									className="prose"
-									onMouseUp={(event) =>
-										inspectProseSelection(
-											node.id,
-											node.raw,
-											event.currentTarget,
-										)
-									}
-									onKeyUp={(event) =>
-										inspectProseSelection(
-											node.id,
-											node.raw,
-											event.currentTarget,
-										)
-									}
-								>
-									{frame === undefined ? (
-										<>
-											<Prose
-												items={parsed.get(node.id) ?? []}
-												nodeId={node.id}
-												hideStatus={!statusOn}
-												images={node.images}
-												workflows={imageWorkflows.data?.workflows ?? []}
-												onImagesChanged={session.reloadPath}
-												tts={
-													session.ttsActive
-														? ({
-																activeParagraph:
-																	ttsPlayback?.nodeId === node.id
-																		? ttsPlayback.paragraphIndex
-																		: null,
-																status:
-																	ttsPlayback?.nodeId === node.id
-																		? ttsPlayback.status
-																		: null,
-																speakers: ttsAttributions.get(node.id),
-																onToggleParagraph: (
-																	paragraphIndex,
-																	text,
-																	speaker,
-																) =>
-																	ttsControllerRef.current?.toggleParagraph(
-																		node.id,
+								<div className="prose-col">
+									<div
+										className="flr-acts flr-head-bar"
+										data-node-id={node.id}
+										data-candidates={candidateCount > 1 ? "" : undefined}
+										aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
+									>
+										<FloorSwipeControl
+											nodeId={node.id}
+											storyId={storyId}
+											currentRaw={node.raw}
+											candidateCount={candidateCount}
+											candidateIndex={candidateIndex}
+											siblingIds={siblingIds}
+											busy={busy}
+											onSelectCandidate={session.switchBranch}
+											onCreateCandidate={session.createSwipeCandidate}
+											onEditCandidate={session.editNodeCandidate}
+											renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+												<>
+													<span className="flr-head-left">
+														{meta !== undefined ? (
+															<span className="flr-no-pill">
+																第 {meta.no} 楼
+															</span>
+														) : null}
+														{swipeNav}
+														{meta?.notes.some(
+															(n) => n.hintAction !== undefined,
+														) ? (
+															<button
+																type="button"
+																className="flr-inline-alert"
+																onClick={() => session.setNotesOn(true)}
+															>
+																⚠ 检出一致性提醒
+															</button>
+														) : null}
+													</span>
+													<span className="flr-hover-tools">
+														{node.id === lastId ? (
+															<button
+																type="button"
+																className="btn ghost sm"
+																disabled={busy}
+																aria-expanded={whyOpen}
+																onClick={() => setWhyOpen((value) => !value)}
+															>
+																重写
+															</button>
+														) : null}
+														{openEdit === undefined ? null : (
+															<button
+																type="button"
+																className="btn ghost sm"
+																disabled={busy}
+																onClick={openEdit}
+															>
+																整楼编辑
+															</button>
+														)}
+														<button
+															type="button"
+															className="btn ghost sm"
+															onClick={() => void copyFloorText(node.raw)}
+														>
+															复制
+														</button>
+														<span className="flr-more-wrap">
+															<button
+																type="button"
+																className="btn ghost sm flr-more-btn"
+																aria-label="更多楼层操作"
+																aria-expanded={menuOpen}
+																onClick={(event) => {
+																	event.stopPropagation();
+																	setMoreActsNodeId((current) =>
+																		current === node.id ? null : node.id,
+																	);
+																}}
+															>
+																⋯
+															</button>
+															{menuOpen ? (
+																<div
+																	className="flr-more-menu"
+																	aria-label="更多楼层操作"
+																>
+																	<button
+																		type="button"
+																		disabled={busy}
+																		onClick={() => {
+																			setMoreActsNodeId(null);
+																			openCreate();
+																		}}
+																	>
+																		新增候选
+																	</button>
+																	<button
+																		type="button"
+																		disabled={busy}
+																		onMouseDown={() =>
+																			captureSelectionBeforeClick(
+																				node.id,
+																				node.raw,
+																			)
+																		}
+																		onClick={() => {
+																			setMoreActsNodeId(null);
+																			startFix(node.id);
+																		}}
+																	>
+																		改这句
+																	</button>
+																	{node.id === lastId ? null : (
+																		<button
+																			type="button"
+																			disabled={busy}
+																			onClick={() => {
+																				setMoreActsNodeId(null);
+																				void session.branchHere(
+																					node.id,
+																					meta?.no,
+																				);
+																			}}
+																		>
+																			从这里分支
+																		</button>
+																	)}
+																	{session.visualStageEnabled ? (
+																		<button
+																			type="button"
+																			disabled={busy || organizing.has(node.id)}
+																			onClick={() => {
+																				setMoreActsNodeId(null);
+																				session.organizeImages(node.id);
+																			}}
+																		>
+																			{organizing.has(node.id)
+																				? "整理中…"
+																				: "画这一幕"}
+																		</button>
+																	) : null}
+																	<button
+																		type="button"
+																		disabled={busy}
+																		onClick={() => {
+																			setMoreActsNodeId(null);
+																			session.openContextFull(node.id);
+																		}}
+																	>
+																		上下文
+																	</button>
+																</div>
+															) : null}
+														</span>
+													</span>
+												</>
+											)}
+										/>
+									</div>
+									<div
+										className="prose"
+										onMouseUp={(event) =>
+											inspectProseSelection(
+												node.id,
+												node.raw,
+												event.currentTarget,
+											)
+										}
+										onKeyUp={(event) =>
+											inspectProseSelection(
+												node.id,
+												node.raw,
+												event.currentTarget,
+											)
+										}
+									>
+										{frame === undefined ? (
+											<>
+												<Prose
+													items={parsed.get(node.id) ?? []}
+													onChooseOption={(choice) =>
+														session.send(choice, null)
+													}
+													nodeId={node.id}
+													hideStatus={!statusOn}
+													images={node.images}
+													workflows={imageWorkflows.data?.workflows ?? []}
+													onImagesChanged={session.reloadPath}
+													tts={
+														session.ttsActive
+															? ({
+																	activeParagraph:
+																		ttsPlayback?.nodeId === node.id
+																			? ttsPlayback.paragraphIndex
+																			: null,
+																	status:
+																		ttsPlayback?.nodeId === node.id
+																			? ttsPlayback.status
+																			: null,
+																	speakers: ttsAttributions.get(node.id),
+																	onToggleParagraph: (
 																		paragraphIndex,
 																		text,
 																		speaker,
-																	),
-															} satisfies ProseTtsProps)
-														: undefined
-												}
-											/>
-											{meta?.no === 1 &&
-											(parsed.get(node.id) ?? []).length === 0 ? (
-												<p className="flr-empty">
-													这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
-												</p>
-											) : null}
-										</>
-									) : frame.isHidden && !revealedHidden.has(node.id) ? (
-										<div className="flr-hidden">
-											<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
-											<button
-												type="button"
-												className="btn ghost sm"
-												onClick={() =>
-													setRevealedHidden((previous) => {
-														const next = new Set(previous);
-														next.add(node.id);
-														return next;
-													})
-												}
-											>
-												显示原文
-											</button>
-										</div>
-									) : (
-										<>
-											{frame.isHidden ? (
-												<div className="flr-hidden">
-													<span>当前为隐藏楼层的展开视图</span>
-													<button
-														type="button"
-														className="btn ghost sm"
-														onClick={() =>
-															setRevealedHidden((previous) => {
-																const next = new Set(previous);
-																next.delete(node.id);
-																return next;
-															})
-														}
-													>
-														收起
-													</button>
-												</div>
-											) : null}
-											<FloorFrame
-												storyId={storyId}
-												render={frame}
-												allowedDomainGroups={sandbox.data?.allowedDomainGroups}
-												allowedDomains={sandbox.data?.allowedDomains ?? []}
-												grantedCapabilities={
-													sandbox.data?.grantedCapabilities ?? []
-												}
-												headNodeId={session.headNodeId}
-												headRevision={session.headRevision ?? undefined}
-												onSendMessage={(message) => session.send(message, null)}
-												onFillInput={session.setText}
-												onFloorsMutated={session.refresh}
-												onRejected={(rejection) => {
-													if (rejection.kind === "network") {
-														try {
-															const targetUrl = new URL(rejection.target);
-															const host = (
-																targetUrl.port
-																	? targetUrl.host
-																	: targetUrl.hostname
-															).toLowerCase();
-															if (host !== "") {
-																session.addBlockedDomain(host);
-															}
-														} catch {
-															// 忽略非 URL 目标。
-														}
+																	) =>
+																		ttsControllerRef.current?.toggleParagraph(
+																			node.id,
+																			paragraphIndex,
+																			text,
+																			speaker,
+																		),
+																} satisfies ProseTtsProps)
+															: undefined
 													}
-													api
-														.recordSandboxRejection(storyId, {
-															nodeId: rejection.nodeId,
-															renderer: rejection.renderer,
-															kind: rejection.kind,
-															target: rejection.target,
-															reason: rejection.reason,
+												/>
+												{meta?.no === 1 &&
+												(parsed.get(node.id) ?? []).length === 0 ? (
+													<p className="flr-empty">
+														这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
+													</p>
+												) : null}
+											</>
+										) : frame.isHidden && !revealedHidden.has(node.id) ? (
+											<div className="flr-hidden">
+												<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() =>
+														setRevealedHidden((previous) => {
+															const next = new Set(previous);
+															next.add(node.id);
+															return next;
 														})
-														.catch(() => {});
-												}}
-											/>
-											<FloorImageList
-												images={node.images}
-												workflows={imageWorkflows.data?.workflows ?? []}
-												onChanged={session.reloadPath}
-											/>
-										</>
-									)}
+													}
+												>
+													显示原文
+												</button>
+											</div>
+										) : (
+											<>
+												{frame.isHidden ? (
+													<div className="flr-hidden">
+														<span>当前为隐藏楼层的展开视图</span>
+														<button
+															type="button"
+															className="btn ghost sm"
+															onClick={() =>
+																setRevealedHidden((previous) => {
+																	const next = new Set(previous);
+																	next.delete(node.id);
+																	return next;
+																})
+															}
+														>
+															收起
+														</button>
+													</div>
+												) : null}
+												<FloorFrame
+													storyId={storyId}
+													render={frame}
+													allowedDomainGroups={
+														sandbox.data?.allowedDomainGroups
+													}
+													allowedDomains={sandbox.data?.allowedDomains ?? []}
+													grantedCapabilities={
+														sandbox.data?.grantedCapabilities ?? []
+													}
+													headNodeId={session.headNodeId}
+													headRevision={session.headRevision ?? undefined}
+													onSendMessage={(message) =>
+														session.send(message, null)
+													}
+													onFillInput={session.setText}
+													onFloorsMutated={session.refresh}
+													onRejected={(rejection) => {
+														if (rejection.kind === "network") {
+															try {
+																const targetUrl = new URL(rejection.target);
+																const host = (
+																	targetUrl.port
+																		? targetUrl.host
+																		: targetUrl.hostname
+																).toLowerCase();
+																if (host !== "") {
+																	session.addBlockedDomain(host);
+																}
+															} catch {
+																// 忽略非 URL 目标。
+															}
+														}
+														api
+															.recordSandboxRejection(storyId, {
+																nodeId: rejection.nodeId,
+																renderer: rejection.renderer,
+																kind: rejection.kind,
+																target: rejection.target,
+																reason: rejection.reason,
+															})
+															.catch(() => {});
+													}}
+												/>
+												<FloorImageList
+													images={node.images}
+													workflows={imageWorkflows.data?.workflows ?? []}
+													onChanged={session.reloadPath}
+												/>
+											</>
+										)}
+									</div>
 								</div>
 								<aside
 									className={openNotes.has(node.id) ? "notes open" : "notes"}
@@ -567,10 +993,11 @@ export function PlayFloorList({
 											{note.undoLineId === undefined ? null : (
 												<>
 													<br />
-													{undoFor === node.id ? (
+													{undoFor === `${node.id}:${index}` ? (
 														<span className="undo-choice">
 															<button
 																type="button"
+																disabled={busy}
 																onClick={() => void undo(node.id, false)}
 															>
 																仅撤回
@@ -578,16 +1005,25 @@ export function PlayFloorList({
 															{node.id === lastId ? (
 																<button
 																	type="button"
+																	disabled={busy}
 																	onClick={() => void undo(node.id, true)}
 																>
 																	撤回并重写
 																</button>
 															) : null}
+															<button
+																type="button"
+																disabled={busy}
+																onClick={() => setUndoFor(null)}
+															>
+																取消
+															</button>
 														</span>
 													) : (
 														<button
 															type="button"
-															onClick={() => setUndoFor(node.id)}
+															disabled={busy}
+															onClick={() => setUndoFor(`${node.id}:${index}`)}
 														>
 															撤回
 														</button>
@@ -628,93 +1064,6 @@ export function PlayFloorList({
 									))}
 								</aside>
 							</article>
-							<div
-								className="flr-acts"
-								data-node-id={node.id}
-								data-candidates={candidateCount > 1 ? "" : undefined}
-								aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
-							>
-								<FloorSwipeControl
-									nodeId={node.id}
-									storyId={storyId}
-									candidateCount={candidateCount}
-									candidateIndex={candidateIndex}
-									siblingIds={siblingIds}
-									busy={busy}
-									onSelectCandidate={session.switchBranch}
-									onCreateCandidate={session.createSwipeCandidate}
-									onEditCandidate={session.editNodeCandidate}
-								/>
-								{node.id === lastId ? (
-									<button
-										type="button"
-										disabled={busy}
-										aria-expanded={whyOpen}
-										onClick={() => setWhyOpen((value) => !value)}
-									>
-										重写
-									</button>
-								) : null}
-								<button
-									type="button"
-									disabled={busy}
-									onClick={() => startFix(node.id)}
-								>
-									改这句
-								</button>
-								{node.id === lastId ? null : (
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => void session.branchHere(node.id, meta?.no)}
-									>
-										从这里分支
-									</button>
-								)}
-								<span
-									className={
-										moreActsNodeId === node.id
-											? "flr-acts-extra open"
-											: "flr-acts-extra"
-									}
-								>
-									{session.visualStageEnabled ? (
-										<button
-											type="button"
-											disabled={busy || organizing.has(node.id)}
-											onClick={() => {
-												setMoreActsNodeId(null);
-												session.organizeImages(node.id);
-											}}
-										>
-											{organizing.has(node.id) ? "整理中…" : "画这一幕"}
-										</button>
-									) : null}
-									<button
-										type="button"
-										disabled={busy}
-										onClick={() => {
-											setMoreActsNodeId(null);
-											session.openContextFull(node.id);
-										}}
-									>
-										上下文
-									</button>
-								</span>
-								<button
-									type="button"
-									className="flr-more-btn"
-									aria-label="更多楼层操作"
-									aria-expanded={moreActsNodeId === node.id}
-									onClick={() =>
-										setMoreActsNodeId((current) =>
-											current === node.id ? null : node.id,
-										)
-									}
-								>
-									⋯
-								</button>
-							</div>
 							{imageHint?.nodeId === node.id ? (
 								<output className="image-hint">
 									{imageHint.text}{" "}
@@ -731,6 +1080,7 @@ export function PlayFloorList({
 									<button
 										type="button"
 										className="chip"
+										disabled={busy}
 										onClick={() => reroll(null, "")}
 									>
 										直接重写
@@ -740,6 +1090,7 @@ export function PlayFloorList({
 											type="button"
 											className="chip"
 											key={item.reason}
+											disabled={busy}
 											onClick={() => reroll(item.reason, item.label)}
 										>
 											{item.label}
@@ -875,6 +1226,7 @@ export function PlayFloorList({
 						storyId={storyId}
 						tick={dockTick}
 						busy={busy}
+						needsModel={session.needsModel}
 						onChanged={session.refresh}
 					/>
 				) : null}
@@ -885,70 +1237,118 @@ export function PlayFloorList({
 						)}
 						{streaming.said === null ? null : (
 							<div className="said">
-								<span className="label">你</span>
-								<p>{streaming.said}</p>
+								<div className="said-bubble">
+									<p>{streaming.said}</p>
+								</div>
 							</div>
 						)}
 						<article className="flr" ref={lastRef}>
-							<div className="prose">
-								{stageNames.length > 0 ? (
-									<div className="stages">
-										{stageNames.map((name, index) => (
-											<span
-												key={name}
-												className={index <= stageReached ? "on" : undefined}
-											>
-												{name}
-											</span>
-										))}
-									</div>
-								) : null}
-								{streaming.checks.length > 0 ? (
-									<div className="checks">
-										{streaming.checks.map((check) => (
-											<span key={check}>{check}</span>
-										))}
-									</div>
-								) : null}
-								{streaming.blocks !== null ? (
-									<Prose
-										items={streaming.blocks}
-										nodeId={null}
-										hideStatus={!statusOn}
-									/>
-								) : (
-									streaming.text
-										.split(/\n+/)
-										.filter((line) => line.trim() !== "")
-										.map((line, index, all) => (
-											<p
-												// biome-ignore lint/suspicious/noArrayIndexKey: 流式段落
-												key={index}
-												className={
-													[
-														isDialogueLine(line) ? "dlg" : "",
-														index === all.length - 1 ? "caret" : "",
-													]
-														.join(" ")
-														.trim() || undefined
-												}
-											>
-												{line}
-											</p>
-										))
-								)}
-								{streaming.error === null ? null : (
-									<div className="v4err">
-										{streaming.error}{" "}
-										<button
-											type="button"
-											className="btn sm"
-											onClick={() => setStreaming(null)}
+							<div className="prose-col">
+								<div className="flr-head-bar">
+									<span className="flr-no-pill">
+										{streaming.error ? "生成中断" : "正在写"}
+									</span>
+								</div>
+								<div className="prose">
+									{stageNames.length > 0 ? (
+										<div className="stages">
+											{stageNames.map((name, index) => (
+												<span
+													key={name}
+													className={index <= stageReached ? "on" : undefined}
+												>
+													{name}
+												</span>
+											))}
+										</div>
+									) : null}
+									{streaming.checks.length > 0 ? (
+										<div className="checks">
+											{streaming.checks.map((check) => (
+												<span key={check}>{check}</span>
+											))}
+										</div>
+									) : null}
+									{streaming.thinking && streaming.thinking.trim() !== "" ? (
+										<details className="stream-thinking" data-non-prose="true">
+											<summary>
+												{streaming.text.trim() === "" &&
+												streaming.blocks === null &&
+												streaming.error === null
+													? `正在构思（已用 ${elapsedSec} 秒 · 已思考 ${streaming.thinking.length} 字）`
+													: `查看本轮思考（${streaming.thinking.length} 字）`}
+											</summary>
+											<p>{streaming.thinking}</p>
+										</details>
+									) : null}
+									{streaming.blocks !== null ? (
+										<Prose
+											items={streaming.blocks}
+											nodeId={null}
+											hideStatus={!statusOn}
+										/>
+									) : streaming.text.trim() === "" &&
+										streaming.error === null ? (
+										<p className="muted caret">
+											{elapsedSec >= 3
+												? `正在构思中（已等待 ${elapsedSec} 秒）…`
+												: "正在构思…"}
+										</p>
+									) : (
+										streaming.text
+											.split(/\n+/)
+											.filter((line) => line.trim() !== "")
+											.map((line, index, all) => (
+												<p
+													// biome-ignore lint/suspicious/noArrayIndexKey: 流式段落
+													key={index}
+													className={
+														[
+															isDialogueLine(line) ? "dlg" : "",
+															index === all.length - 1 ? "caret" : "",
+														]
+															.join(" ")
+															.trim() || undefined
+													}
+												>
+													{line}
+												</p>
+											))
+									)}
+									{streaming.error === null ? null : (
+										<div
+											className="v4err"
+											style={{
+												display: "flex",
+												alignItems: "center",
+												flexWrap: "wrap",
+												gap: 8,
+											}}
 										>
-											知道了
-										</button>
-									</div>
-								)}
+											<span>{streaming.error}</span>
+											{streaming.noChannel ? (
+												<TLink className="btn gold sm" to="/settings">
+													去连接模型 →
+												</TLink>
+											) : streaming.retry !== undefined ? (
+												<button
+													type="button"
+													className="btn gold sm"
+													onClick={streaming.retry}
+												>
+													重试
+												</button>
+											) : null}
+											<button
+												type="button"
+												className="btn sm"
+												onClick={() => setStreaming(null)}
+											>
+												知道了
+											</button>
+										</div>
+									)}
+								</div>
 							</div>
 							<aside className="notes">
 								<span className="fno">正在写</span>
@@ -956,6 +1356,7 @@ export function PlayFloorList({
 						</article>
 					</>
 				)}
+				<div ref={session.bottomRef} aria-hidden="true" />
 			</div>
 			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
 				<output className="sandbox-notice">

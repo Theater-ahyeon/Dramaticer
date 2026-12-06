@@ -1,7 +1,12 @@
 import type { RerollReason } from "@dramaticer/core";
 import type { SseEvent, TurnCompletedPayload } from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
-import { api, isCasConflictApiError } from "../api";
+import {
+	api,
+	isAbortError,
+	isCasConflictApiError,
+	isNoChannelApiError,
+} from "../api";
 import type { OnceOverrides } from "./once";
 import type { Mode, Step, Streaming } from "./play-session-types";
 import { stage } from "./stage";
@@ -40,58 +45,85 @@ export function usePlayTurnStream({
 	const toast = useToast();
 	const [streaming, setStreaming] = useState<Streaming | null>(null);
 	const abort = useRef<AbortController | null>(null);
+	const steeringRef = useRef(false);
+	const mountedRef = useRef(true);
 	const bgTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
+	const sendRef = useRef<
+		(
+			message: string,
+			push: Step | null,
+			extra?: {
+				readonly oocDirective?: string;
+				readonly turnKind?: "normal" | "director_cue";
+				readonly restoreText?: string;
+			},
+		) => void
+	>(() => {});
+	const rerollRef = useRef<
+		(reason: RerollReason | null, label: string) => void
+	>(() => {});
 
-	// 顶上那条细线只在真正写作时出现，空闲时不留下一条像卡住的线。
-	useEffect(() => {
-		const root = document.documentElement;
-		if (streaming === null) delete root.dataset.writing;
-		else root.dataset.writing = "";
-		return () => {
-			delete root.dataset.writing;
-		};
-	}, [streaming]);
-
-	useEffect(
-		() => () => {
-			for (const timer of bgTimers.current) clearTimeout(timer);
-			bgTimers.current = [];
-		},
-		[],
-	);
-
-	// 写作期间背景的潮水涨起来、灯塔转得更快；离开页面时恢复。
+	// 写作期间背景的潮水涨起来、灯塔转得更快、顶上细线亮起；报错或离开页面时恢复。
 	const busy = streaming !== null && streaming.error === null;
 	useEffect(() => {
+		const root = document.documentElement;
+		if (!busy) delete root.dataset.writing;
+		else root.dataset.writing = "";
 		stage.setWriting(busy);
-		return () => stage.setWriting(false);
+		return () => {
+			delete root.dataset.writing;
+			stage.setWriting(false);
+		};
 	}, [busy]);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			abort.current?.abort();
+			abort.current = null;
+			for (const timer of bgTimers.current) clearTimeout(timer);
+			bgTimers.current = [];
+		};
+	}, []);
 
 	const consume = async (
 		events: AsyncGenerator<SseEvent>,
 		initial: Streaming,
+		restoreDraft?: () => void,
+		retry?: () => void,
 	): Promise<boolean> => {
 		setStreaming(initial);
 		onStartTurn();
 		let state = initial;
+		let started = false;
 		const update = (patch: Partial<Streaming>) => {
+			if (!mountedRef.current) return;
 			state = { ...state, ...patch };
 			setStreaming(state);
 		};
-		let casConflict = false;
 		try {
 			for await (const event of events) {
+				if (!mountedRef.current) return false;
 				switch (event.event) {
 					case "turn.started":
+						started = true;
 						update({ runId: event.data.runId });
 						break;
+					case "thinking.delta":
+						started = true;
+						update({ thinking: (state.thinking ?? "") + event.data.delta });
+						break;
 					case "text.delta":
+						started = true;
 						update({ text: state.text + event.data.delta });
 						break;
 					case "blocks.replace":
+						started = true;
 						update({ blocks: event.data.blocks });
 						break;
 					case "draft.replace":
+						started = true;
 						update({ text: event.data.text, blocks: null });
 						break;
 					case "turn.progress":
@@ -119,46 +151,44 @@ export function usePlayTurnStream({
 					case "turn.completed":
 						onTurnCompleted?.(event.data);
 						break;
-					case "turn.error":
-						if (
-							event.data.code === "conflict" &&
-							typeof event.data.details === "object" &&
-							event.data.details !== null &&
-							(event.data.details as { readonly code?: unknown }).code ===
-								"CAS_CONFLICT"
-						) {
-							casConflict = true;
-							break;
-						}
-						update({ error: event.data.message });
-						break;
 					default:
 						break;
 				}
 			}
 		} catch (error) {
-			if (isCasConflictApiError(error)) {
-				abort.current = null;
+			abort.current = null;
+			if (!mountedRef.current) return false;
+			if (isAbortError(error)) {
 				setStreaming(null);
+				if (!started && state.text === "") restoreDraft?.();
+				toast("已停止生成");
+				onRefresh();
+				return false;
+			}
+			if (isCasConflictApiError(error)) {
+				setStreaming(null);
+				if (!started && state.text === "") restoreDraft?.();
 				toast("分支版本已变化，已自动刷新最新分支");
 				onRefresh();
 				return false;
 			}
-			update({ error: errorText(error) });
-		}
-		abort.current = null;
-		if (casConflict) {
-			setStreaming(null);
-			toast("分支版本已变化，已自动刷新最新分支");
+			if (!started && state.text === "") restoreDraft?.();
+			update({
+				error: errorText(error),
+				noChannel: isNoChannelApiError(error),
+				...(retry === undefined ? {} : { retry }),
+			});
 			onRefresh();
 			return false;
 		}
+		abort.current = null;
+		if (!mountedRef.current) return false;
 		if (state.error === null) {
 			setStreaming(null);
 			for (const timer of bgTimers.current) clearTimeout(timer);
 			bgTimers.current = [
-				setTimeout(onSettledRefresh, 4_000),
-				setTimeout(onSettledRefresh, 12_000),
+				setTimeout(onSettledRefresh, 3_000),
+				setTimeout(onSettledRefresh, 9_000),
 			];
 		}
 		onRefresh();
@@ -171,15 +201,29 @@ export function usePlayTurnStream({
 		extra?: {
 			readonly oocDirective?: string;
 			readonly turnKind?: "normal" | "director_cue";
+			readonly restoreText?: string;
 		},
 	) => {
 		if (streaming !== null && streaming.error === null) return;
 		const controller = new AbortController();
 		abort.current = controller;
 		stage.pulse(push === null ? 0.8 : 1.3);
+		const prevOnce = once;
 		setOnce({});
 		const oocDirective = extra?.oocDirective?.trim();
 		const turnKind = extra?.turnKind;
+		const restoreDraft = () => {
+			if (extra?.restoreText !== undefined && extra.restoreText !== "") {
+				setText(extra.restoreText);
+			}
+			if (Object.keys(prevOnce).length > 0) {
+				setOnce(prevOnce);
+			}
+		};
+		const retry = () => {
+			setStreaming(null);
+			sendRef.current(message, push, extra);
+		};
 		void consume(
 			api.streamTurn(
 				storyId,
@@ -191,7 +235,7 @@ export function usePlayTurnStream({
 					...(oocDirective === undefined || oocDirective === ""
 						? {}
 						: { oocDirective }),
-					...(Object.keys(once).length === 0 ? {} : { features: once }),
+					...(Object.keys(prevOnce).length === 0 ? {} : { features: prevOnce }),
 					...casGuard(),
 				},
 				controller.signal,
@@ -209,41 +253,50 @@ export function usePlayTurnStream({
 						? null
 						: `推进 · ${{ advance: "一步", quick: "一场", jump: "跳跃" }[push]}`,
 				text: "",
+				thinking: "",
+				startedAt: Date.now(),
 				blocks: null,
 				stages: [],
 				checks: [],
 				error: null,
 				runId: null,
 			},
+			restoreDraft,
+			retry,
 		);
 	};
 
 	const submit = (extra?: {
 		readonly oocDirective?: string;
 		readonly turnKind?: "normal" | "director_cue";
-	}) => {
+	}): boolean => {
 		const message = text.trim();
 		if (message === "") {
 			toast("输入为空");
-			return;
+			return false;
 		}
 		if (busy) {
 			if (streaming?.runId != null) {
 				void steer();
-			} else {
-				toast("正在生成中，请稍候或完成后再发送");
+				return true;
 			}
-			return;
+			toast("正在生成中，请稍候或完成后再发送");
+			return false;
 		}
 		setText("");
-		send(message, null, extra);
+		send(message, null, { ...extra, restoreText: message });
+		return true;
 	};
 
 	const reroll = (reason: RerollReason | null, label: string) => {
-		if (lastAssistantId === undefined) return;
+		if (busy || lastAssistantId === undefined) return;
 		const controller = new AbortController();
 		abort.current = controller;
 		stage.pulse(1);
+		const retry = () => {
+			setStreaming(null);
+			rerollRef.current(reason, label);
+		};
 		void consume(
 			api.streamRegenerate(
 				lastAssistantId,
@@ -258,27 +311,38 @@ export function usePlayTurnStream({
 				said: null,
 				pushLabel: reason === null ? "重写" : `重写 · ${label}`,
 				text: "",
+				thinking: "",
+				startedAt: Date.now(),
 				blocks: null,
 				stages: [],
 				checks: [],
 				error: null,
 				runId: null,
 			},
+			undefined,
+			retry,
 		).then((ok) => {
 			if (ok) toast("已重写");
 		});
 	};
 
+	sendRef.current = send;
+	rerollRef.current = reroll;
+
 	const steer = async () => {
+		if (steeringRef.current) return;
 		const message = text.trim();
 		const runId = streaming?.runId ?? null;
 		if (message === "" || runId === null) return;
+		steeringRef.current = true;
 		try {
 			await api.steerTurn(storyId, runId, { text: message });
 			setText("");
 			toast("已追加");
 		} catch (error) {
 			toast(errorText(error));
+		} finally {
+			steeringRef.current = false;
 		}
 	};
 

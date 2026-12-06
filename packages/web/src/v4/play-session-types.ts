@@ -110,10 +110,16 @@ export interface Streaming {
 	readonly said: string | null;
 	readonly pushLabel: string | null;
 	readonly text: string;
+	readonly thinking?: string;
+	readonly startedAt?: number;
 	readonly blocks: readonly DisplayedContent[] | null;
 	readonly stages: readonly string[];
 	readonly checks: readonly string[];
 	readonly error: string | null;
+	/** 报错是因为尚未配置写作模型时，显示直达全局设置的引导按钮。 */
+	readonly noChannel?: boolean;
+	/** 失败后可一键重试上次请求。 */
+	readonly retry?: () => void;
 	/** 运行 id；有它才能在运行中追加要求。 */
 	readonly runId: string | null;
 }

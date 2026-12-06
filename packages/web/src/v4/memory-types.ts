@@ -122,8 +122,8 @@ export type Tab = (typeof TABS)[number][0];
 export type WriteMemoryFn = (
 	key: string,
 	path: string,
-	body: unknown,
-	undo?: { path: string; body: unknown },
-) => Promise<void>;
+	body: Record<string, unknown>,
+	undo?: { path: string; body: Record<string, unknown> },
+) => Promise<boolean | undefined>;
 
 export type ProblemRenderer = (key: string) => ReactNode;

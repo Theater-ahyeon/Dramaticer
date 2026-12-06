@@ -5,6 +5,7 @@ import type {
 	WorldsmithRelationDraft,
 } from "@dramaticer/protocol";
 import { useRef } from "react";
+import { TagListInput } from "./ui";
 
 type EntityKindValue = WorldsmithEntityDraft["kind"];
 type RoleValue = WorldsmithEntityDraft["roleInStory"];
@@ -129,14 +130,14 @@ export function WorldsmithCodexTab({
 								onChange={(e) => patchEntity(index, { name: e.target.value })}
 							/>
 						</label>
+						{/* biome-ignore lint/a11y/noLabelWithoutControl: TagListInput 内部渲染 input 控件 */}
 						<label className="ws-field">
-							<span>别名（逗号分隔）</span>
-							<input
-								value={entity.aliases.join(", ")}
+							<span>别名（逗号或顿号分隔）</span>
+							<TagListInput
+								value={entity.aliases}
 								disabled={disabled}
-								onChange={(e) =>
-									patchEntity(index, { aliases: splitList(e.target.value) })
-								}
+								placeholder="例如：小夏, 守夜人"
+								onCommit={(aliases) => patchEntity(index, { aliases })}
 							/>
 						</label>
 						<label className="ws-field">

@@ -67,7 +67,10 @@ export function WorldsmithStudio() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [stream, setStream] = useState<StreamingTurnState>(EMPTY_STREAM);
+	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [mobileTab, setMobileTab] = useState<"chat" | "draft">("chat");
 
+	const sendingRef = useRef(false);
 	const abortRef = useRef<AbortController | null>(null);
 	const chatLogRef = useRef<HTMLDivElement | null>(null);
 	const dirtyRef = useRef(false);
@@ -217,10 +220,11 @@ export function WorldsmithStudio() {
 	};
 
 	const handleSend = async (promptOverride?: string) => {
-		if (!session || stream.active || busy) return;
+		if (!session || stream.active || busy || sendingRef.current) return;
 		const text = (promptOverride ?? input).trim();
 		if (text.length === 0) return;
 
+		sendingRef.current = true;
 		setError(null);
 		if (!promptOverride) setInput("");
 
@@ -229,7 +233,9 @@ export function WorldsmithStudio() {
 			const synced = await persistDraftIfDirty();
 			if (synced) activeSession = synced;
 		} catch (err) {
+			if (!promptOverride) setInput(text);
 			setError(errorText(err));
+			sendingRef.current = false;
 			return;
 		}
 
@@ -249,6 +255,8 @@ export function WorldsmithStudio() {
 		const controller = new AbortController();
 		abortRef.current = controller;
 		let toolCounter = 0;
+		let receivedDone = false;
+		let receivedAnyOutput = false;
 
 		try {
 			for await (const ev of api.streamWorldsmithTurn(
@@ -258,15 +266,18 @@ export function WorldsmithStudio() {
 			)) {
 				switch (ev.event) {
 					case "token":
+						receivedAnyOutput = true;
 						setStream((prev) => ({ ...prev, text: prev.text + ev.data.delta }));
 						break;
 					case "thinking":
+						receivedAnyOutput = true;
 						setStream((prev) => ({
 							...prev,
 							thinking: prev.thinking + ev.data.delta,
 						}));
 						break;
 					case "tool_start":
+						receivedAnyOutput = true;
 						toolCounter += 1;
 						setStream((prev) => ({
 							...prev,
@@ -311,6 +322,7 @@ export function WorldsmithStudio() {
 						);
 						break;
 					case "done":
+						receivedDone = true;
 						if (dirtyRef.current) {
 							setSession(ev.data.session);
 						} else {
@@ -320,14 +332,40 @@ export function WorldsmithStudio() {
 						break;
 					case "error":
 						setError(ev.data.message);
+						setSession((prev) => (prev ? { ...prev, status: "error" } : prev));
+						if (!receivedAnyOutput && !promptOverride) {
+							setInput(text);
+						}
 						break;
 				}
+			}
+			if (!receivedDone && !controller.signal.aborted) {
+				setSession((prev) =>
+					prev && prev.status === "running"
+						? { ...prev, status: "error" }
+						: prev,
+				);
 			}
 		} catch (err) {
 			if (!controller.signal.aborted) {
 				setError(errorText(err));
+				if (!receivedAnyOutput && !promptOverride) {
+					setInput(text);
+				}
+				setSession((prev) =>
+					prev
+						? {
+								...prev,
+								status: "error",
+								messages: receivedAnyOutput
+									? prev.messages
+									: activeSession.messages,
+							}
+						: prev,
+				);
 			}
 		} finally {
+			sendingRef.current = false;
 			abortRef.current = null;
 			setStream(EMPTY_STREAM);
 		}
@@ -402,25 +440,39 @@ export function WorldsmithStudio() {
 	};
 
 	const isRunning = stream.active || session?.status === "running";
+	const needsModel = channels !== null && channels.roles.writer === null;
+
+	const switchSessionSafely = async (id: string) => {
+		if (!id || id === session?.id) return;
+		if (dirty) {
+			try {
+				await persistDraftIfDirty();
+			} catch (err) {
+				setError(errorText(err));
+				return;
+			}
+		}
+		setConfirmDelete(false);
+		navigate(`/worldsmith/${encodeURIComponent(id)}`);
+	};
+
+	const draftCount =
+		draft === null
+			? 0
+			: draft.worldAxioms.length + draft.entities.length + draft.skills.length;
 
 	return (
 		<section className="ws-studio" data-view="worldsmith">
 			<header className="ws-topbar">
 				<div className="ws-topbar-left">
-					<div className="ws-title-group">
-						<h1>创世工坊</h1>
-						<span className="ws-subtitle">
-							对话共创世界观、角色花名册、写作与审计技能，确认后一键生成活体故事
-						</span>
-					</div>
+					<h1 className="ws-title">创世工坊</h1>
 					<select
 						aria-label="切换构思会话"
 						className="ws-session-select"
 						value={session?.id ?? ""}
 						disabled={busy || isRunning || sessions.length === 0}
 						onChange={(e) => {
-							const id = e.target.value;
-							if (id) navigate(`/worldsmith/${encodeURIComponent(id)}`);
+							void switchSessionSafely(e.target.value);
 						}}
 					>
 						{sessions.map((item) => (
@@ -455,23 +507,59 @@ export function WorldsmithStudio() {
 				<div className="ws-topbar-actions">
 					<button
 						type="button"
-						className="btn ghost"
+						className="btn ghost sm"
 						disabled={busy || isRunning}
-						onClick={() => void handleCreateSession()}
+						onClick={async () => {
+							if (dirty) {
+								try {
+									await persistDraftIfDirty();
+								} catch (err) {
+									setError(errorText(err));
+									return;
+								}
+							}
+							setConfirmDelete(false);
+							await handleCreateSession();
+						}}
 					>
 						＋ 新建构思
 					</button>
+					{confirmDelete ? (
+						<>
+							<button
+								type="button"
+								className="btn sm danger-text"
+								disabled={busy || isRunning || !session}
+								onClick={() => {
+									setConfirmDelete(false);
+									void handleDeleteSession();
+								}}
+							>
+								确认删除
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => setConfirmDelete(false)}
+							>
+								取消
+							</button>
+						</>
+					) : (
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy || isRunning || !session}
+							onClick={() => setConfirmDelete(true)}
+						>
+							删除
+						</button>
+					)}
 					<button
 						type="button"
-						className="btn ghost"
-						disabled={busy || isRunning || !session}
-						onClick={() => void handleDeleteSession()}
-					>
-						删除
-					</button>
-					<button
-						type="button"
-						className="btn ghost"
+						className={
+							dirty ? "btn sm ws-save-btn is-dirty" : "btn ghost sm ws-save-btn"
+						}
 						disabled={busy || isRunning || !session || !dirty}
 						onClick={() => void handleSaveDraft()}
 					>
@@ -479,7 +567,7 @@ export function WorldsmithStudio() {
 					</button>
 					<button
 						type="button"
-						className="btn ghost"
+						className="btn ghost sm"
 						disabled={busy || isRunning || !session}
 						onClick={() => void handleExportPack()}
 					>
@@ -487,7 +575,7 @@ export function WorldsmithStudio() {
 					</button>
 					{session?.finalizedStoryId && !session.finalizedStoryArchived ? (
 						<Link
-							className="btn gold"
+							className="btn gold sm"
 							to={`/stories/${encodeURIComponent(session.finalizedStoryId)}/play`}
 						>
 							继续游玩
@@ -495,7 +583,7 @@ export function WorldsmithStudio() {
 					) : (
 						<button
 							type="button"
-							className="btn gold"
+							className="btn gold sm"
 							disabled={busy || isRunning || !session}
 							onClick={() => void handleFinalize()}
 						>
@@ -505,6 +593,21 @@ export function WorldsmithStudio() {
 				</div>
 			</header>
 
+			{needsModel ? (
+				<output className="setup-banner">
+					<span>尚未连接写作模型；连接模型后即可与创世向导对话共创世界。</span>
+					<Link className="btn gold sm" to="/settings">
+						去连接模型 →
+					</Link>
+				</output>
+			) : null}
+
+			{session?.finalizedStoryId && !session.finalizedStoryArchived ? (
+				<p className="ws-note">
+					该构思已定稿生成故事；此处继续修改仅保存在构思草案中，不会改写已生成的故事。
+				</p>
+			) : null}
+
 			{session?.finalizedStoryArchived ? (
 				<p className="ws-note">原定稿已移出书架，可重新生成新故事。</p>
 			) : null}
@@ -512,45 +615,101 @@ export function WorldsmithStudio() {
 			{error ? <p className="v4err">{error}</p> : null}
 
 			{loading || !session || !draft ? (
-				<div className="ws-pane">
-					<div className="ws-chat-log">正在载入创世工坊…</div>
+				<div
+					className="ws-grid ws-skeleton-grid"
+					aria-busy="true"
+					aria-label="正在载入创世工坊"
+				>
+					<div className="ws-pane ws-skeleton-pane">
+						<div className="ws-pane-head">
+							<h2>共创对话</h2>
+						</div>
+						<div className="ws-skeleton-body">
+							<span className="ws-skel-line" style={{ width: "68%" }} />
+							<span className="ws-skel-line" style={{ width: "92%" }} />
+							<span className="ws-skel-line" style={{ width: "78%" }} />
+						</div>
+					</div>
+					<div className="ws-pane ws-skeleton-pane">
+						<div className="ws-pane-head">
+							<h2>活体草案</h2>
+						</div>
+						<div className="ws-skeleton-body">
+							<span className="ws-skel-line" style={{ width: "44%" }} />
+							<span
+								className="ws-skel-line"
+								style={{ width: "100%", height: 34 }}
+							/>
+							<span
+								className="ws-skel-line"
+								style={{ width: "100%", height: 74 }}
+							/>
+						</div>
+					</div>
 				</div>
 			) : (
-				<div className="ws-grid">
-					<WorldsmithChatPane
-						session={session}
-						channels={channels}
-						stream={stream}
-						input={input}
-						modelAlias={modelAlias}
-						thinking={thinking}
-						busy={busy}
-						isRunning={isRunning}
-						chatLogRef={chatLogRef}
-						onInputChange={setInput}
-						onModelChange={(val) => {
-							setModelAlias(val);
-							setDirty(true);
-						}}
-						onThinkingChange={(val) => {
-							setThinking(val);
-							setDirty(true);
-						}}
-						onSend={(override) => void handleSend(override)}
-						onCancel={() => void handleCancel()}
-					/>
-					<WorldsmithDraftPanel
-						draft={draft}
-						disabled={busy || isRunning}
-						onChange={(next) => {
-							setDraft(next);
-							setDirty(true);
-						}}
-						onSkillImported={(skill) => {
-							toast(`已导入技能「${skill.name}」`);
-						}}
-					/>
-				</div>
+				<>
+					<div
+						className="ws-mobile-tabs"
+						role="tablist"
+						aria-label="切换创世面板"
+					>
+						<button
+							type="button"
+							role="tab"
+							className="ws-mob-tab"
+							aria-selected={mobileTab === "chat"}
+							onClick={() => setMobileTab("chat")}
+						>
+							共创对话
+						</button>
+						<button
+							type="button"
+							role="tab"
+							className="ws-mob-tab"
+							aria-selected={mobileTab === "draft"}
+							onClick={() => setMobileTab("draft")}
+						>
+							活体草案{draftCount > 0 ? ` (${draftCount})` : ""}
+						</button>
+					</div>
+					<div className="ws-grid" data-mobile-tab={mobileTab}>
+						<WorldsmithChatPane
+							session={session}
+							channels={channels}
+							stream={stream}
+							input={input}
+							modelAlias={modelAlias}
+							thinking={thinking}
+							busy={busy}
+							isRunning={isRunning}
+							chatLogRef={chatLogRef}
+							onInputChange={setInput}
+							onModelChange={(val) => {
+								setModelAlias(val);
+								setDirty(true);
+							}}
+							onThinkingChange={(val) => {
+								setThinking(val);
+								setDirty(true);
+							}}
+							onSend={(override) => void handleSend(override)}
+							onCancel={() => void handleCancel()}
+						/>
+						<WorldsmithDraftPanel
+							key={session.id}
+							draft={draft}
+							disabled={busy || isRunning}
+							onChange={(next) => {
+								setDraft(next);
+								setDirty(true);
+							}}
+							onSkillImported={(skill) => {
+								toast(`已导入技能「${skill.name}」`);
+							}}
+						/>
+					</div>
+				</>
 			)}
 		</section>
 	);

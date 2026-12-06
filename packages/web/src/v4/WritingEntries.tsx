@@ -1,7 +1,7 @@
 import type { WritingEntry, WritingEntryPlacement } from "@dramaticer/core";
 import { useState } from "react";
 import { api } from "../api";
-import { Seg, Sw, sp, useAct } from "./ui";
+import { Seg, Sw, sp, useAct, useToast } from "./ui";
 
 const PLACEMENTS: readonly { v: WritingEntryPlacement; label: string }[] = [
 	{ v: "before-history", label: "历史前" },
@@ -34,11 +34,16 @@ export function WritingEntries({
 	readonly onSaved: () => void;
 }) {
 	const act = useAct();
+	const toast = useToast();
 	const [open, setOpen] = useState<string | null>(null);
 	const [draft, setDraft] = useState<WritingEntry | null>(null);
+	const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 	const visible = entries.filter((entry) => entry.scope !== "image_organizer");
 
-	const save = (next: readonly WritingEntry[]) =>
+	const save = (
+		next: readonly WritingEntry[],
+		options?: { readonly closeEditor?: boolean; readonly message?: string },
+	) =>
 		act(
 			() =>
 				api.call("PUT", sp(storyId, "/writing/entries"), {
@@ -48,15 +53,20 @@ export function WritingEntries({
 					],
 				}),
 			() => {
-				setOpen(null);
-				setDraft(null);
+				if (options?.closeEditor !== false) {
+					setOpen(null);
+					setDraft(null);
+					setConfirmDeleteId(null);
+				}
 				onSaved();
+				if (options?.message !== undefined) toast(options.message);
 			},
 		);
 
 	const startEdit = (entry: WritingEntry) => {
 		setOpen(entry.id);
 		setDraft(entry);
+		setConfirmDeleteId(null);
 	};
 
 	const add = () => {
@@ -107,7 +117,7 @@ export function WritingEntries({
 											: visible.map((item) =>
 													item.id === draft.id ? draft : item,
 												);
-										void save(next);
+										void save(next, { message: "写作条目已保存" });
 									}}
 								>
 									<label>
@@ -184,19 +194,38 @@ export function WritingEntries({
 											onClick={() => {
 												setOpen(null);
 												setDraft(null);
+												setConfirmDeleteId(null);
 											}}
 										>
 											取消
 										</button>
-										{isNew ? null : (
+										{isNew ? null : confirmDeleteId === entry.id ? (
+											<>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													onClick={() =>
+														void save(
+															visible.filter((item) => item.id !== entry.id),
+															{ message: `已删除「${entry.name}」` },
+														)
+													}
+												>
+													确认删除
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDeleteId(null)}
+												>
+													保留
+												</button>
+											</>
+										) : (
 											<button
 												type="button"
 												className="btn ghost sm danger"
-												onClick={() =>
-													void save(
-														visible.filter((item) => item.id !== entry.id),
-													)
-												}
+												onClick={() => setConfirmDeleteId(entry.id)}
 											>
 												删除
 											</button>
@@ -221,6 +250,10 @@ export function WritingEntries({
 												visible.map((item) =>
 													item.id === entry.id ? { ...item, enabled } : item,
 												),
+												{
+													closeEditor: false,
+													message: enabled ? "已启用" : "已停用",
+												},
 											)
 										}
 									/>

@@ -85,34 +85,26 @@ export function ContextFullModal({
 	const [tab, setTab] = useState<ModalTab>("full");
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [expandedBlocks, setExpandedBlocks] = useState<boolean>(true);
+	const [toggleEpoch, setToggleEpoch] = useState(0);
 	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(
 		open && nodeId !== null,
 	);
-	const detail = useLoad<NodeContextDetailView>(
+	const detail = useLoad<NodeContextDetailView | null>(
 		() =>
 			open && nodeId !== null
 				? api.getNodeContextDetail(nodeId)
-				: Promise.resolve({
-						storyId,
-						nodeId: nodeId ?? "",
-						parentNodeId: null,
-						hasTrace: false,
-						budgetTokens: 0,
-						totalTokens: 0,
-						blocks: [],
-						categories: [],
-						dropped: [],
-						missingSlots: [],
-						conditionFalse: [],
-						queuedReinjects: [],
-					}),
+				: Promise.resolve(null),
 		[open, storyId, nodeId],
 	);
 
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onClose();
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -225,7 +217,7 @@ export function ContextFullModal({
 
 				{detail.error !== null ? (
 					<p className="v4err">{detail.error}</p>
-				) : data === null ? (
+				) : detail.loading || data === null ? (
 					<p className="muted">正在读取上下文明细…</p>
 				) : !data.hasTrace ? (
 					<p className="muted">
@@ -242,10 +234,13 @@ export function ContextFullModal({
 										<button
 											type="button"
 											className="ctxmodal-pill-x"
-											disabled={busyId === item.id}
+											disabled={busyId === item.segmentId || busyId === item.id}
 											aria-label={`取消下轮带入 ${item.label}`}
 											onClick={() =>
-												void handleCancelReinject(item.id, item.id)
+												void handleCancelReinject(
+													item.id,
+													item.segmentId ?? item.id,
+												)
 											}
 										>
 											取消
@@ -266,7 +261,10 @@ export function ContextFullModal({
 										<button
 											type="button"
 											className="btn ghost sm"
-											onClick={() => setExpandedBlocks((v) => !v)}
+											onClick={() => {
+												setExpandedBlocks((v) => !v);
+												setToggleEpoch((e) => e + 1);
+											}}
 										>
 											{expandedBlocks ? "全部收起" : "全部展开"}
 										</button>
@@ -278,7 +276,7 @@ export function ContextFullModal({
 									<div className="ctxmodal-list">
 										{data.blocks.map((block, index) => (
 											<details
-												key={`${block.segmentId}-${index}`}
+												key={`${block.segmentId}-${index}-${toggleEpoch}`}
 												className="ctxmodal-block"
 												open={expandedBlocks}
 											>

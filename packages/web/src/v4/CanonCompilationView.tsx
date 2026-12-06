@@ -6,6 +6,7 @@ import type {
 	CanonStartingPage,
 	CanonWorldIndex,
 } from "@dramaticer/protocol";
+import { useEffect, useState } from "react";
 import { formatTokens } from "./ui";
 
 const COMPILATION_STATUS_LABELS: Readonly<
@@ -152,9 +153,24 @@ export function CanonEntityPages({
 	readonly onPreviewChapter: (value: number) => void;
 	readonly compiled: boolean;
 }) {
+	const [chapterInput, setChapterInput] = useState(String(previewChapter));
+	useEffect(() => {
+		setChapterInput(String(previewChapter));
+	}, [previewChapter]);
 	if (!compiled) {
 		return <p className="v4empty">还没有完成全书汇编。</p>;
 	}
+	const maxChapter = Math.max(chapterCount, 1);
+	const commitPreview = (raw: string) => {
+		const parsed = Math.trunc(Number(raw));
+		if (!Number.isFinite(parsed) || parsed < 1) {
+			setChapterInput(String(previewChapter));
+			return;
+		}
+		const clamped = Math.max(1, Math.min(maxChapter, parsed));
+		setChapterInput(String(clamped));
+		if (clamped !== previewChapter) onPreviewChapter(clamped);
+	};
 	const pageByName = new Map(pages.map((page) => [page.name, page]));
 	return (
 		<div className="canon-entity-view">
@@ -165,9 +181,22 @@ export function CanonEntityPages({
 						type="number"
 						aria-label="截至章节"
 						min={1}
-						max={Math.max(chapterCount, 1)}
-						value={previewChapter}
-						onChange={(event) => onPreviewChapter(Number(event.target.value))}
+						max={maxChapter}
+						value={chapterInput}
+						onChange={(event) => {
+							const raw = event.target.value;
+							setChapterInput(raw);
+							const parsed = Math.trunc(Number(raw));
+							if (
+								raw.trim() !== "" &&
+								Number.isFinite(parsed) &&
+								parsed >= 1 &&
+								parsed <= maxChapter
+							) {
+								onPreviewChapter(parsed);
+							}
+						}}
+						onBlur={() => commitPreview(chapterInput)}
 					/>
 					章
 				</label>

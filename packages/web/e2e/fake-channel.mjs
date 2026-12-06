@@ -743,11 +743,16 @@ export async function startFakeChannel(options = {}) {
 					return;
 				}
 				if (systemText(body).includes("你是 Dramaticer 的应用内助手")) {
+					const cancelSlow = userText.includes("慢速取消");
 					const slow = userText.includes("慢速");
 					const reply = slow
 						? "慢速助手的完整回答：抽屉关闭后运行仍然继续。"
 						: `助手回答：${userText}`;
-					streamText(res, splitForStream(reply), slow ? 500 : 0);
+					streamText(
+						res,
+						splitForStream(reply),
+						cancelSlow ? 1500 : slow ? 500 : 0,
+					);
 					return;
 				}
 				if (

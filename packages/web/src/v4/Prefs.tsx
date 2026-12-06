@@ -72,20 +72,26 @@ export function Prefs() {
 	const [entryPoint, setEntryPoint] = useState("");
 	const [initialTension, setInitialTension] = useState("");
 	const [boundaries, setBoundaries] = useState("");
+	const exemplarDirtyRef = useRef(false);
+	const szDirtyRef = useRef(false);
 	useEffect(() => {
 		const data = calibration.data;
 		if (data === null || data === undefined) return;
-		setExemplarDraft(
-			data.exemplars.length > 0
-				? data.exemplars.map((text) => ({
-						key: exemplarKeyRef.current++,
-						text,
-					}))
-				: [{ key: exemplarKeyRef.current++, text: "" }],
-		);
-		setEntryPoint(data.sessionZero?.entryPoint ?? "");
-		setInitialTension(data.sessionZero?.initialTension ?? "");
-		setBoundaries(data.sessionZero?.boundaries ?? "");
+		if (!exemplarDirtyRef.current) {
+			setExemplarDraft(
+				data.exemplars.length > 0
+					? data.exemplars.map((text) => ({
+							key: exemplarKeyRef.current++,
+							text,
+						}))
+					: [{ key: exemplarKeyRef.current++, text: "" }],
+			);
+		}
+		if (!szDirtyRef.current) {
+			setEntryPoint(data.sessionZero?.entryPoint ?? "");
+			setInitialTension(data.sessionZero?.initialTension ?? "");
+			setBoundaries(data.sessionZero?.boundaries ?? "");
+		}
 	}, [calibration.data]);
 	const presetFile = useRef<HTMLInputElement | null>(null);
 	const cardFile = useRef<HTMLInputElement | null>(null);
@@ -118,11 +124,13 @@ export function Prefs() {
 				() => {
 					features.reload();
 					toast(
-						{
-							lite: "轻量",
-							standard: "标准",
-							immersive: "完整",
-						}[tier],
+						`已切换为「${
+							{
+								lite: "轻量",
+								standard: "标准",
+								immersive: "完整",
+							}[tier]
+						}」档位`,
 					);
 				},
 			),
@@ -154,6 +162,9 @@ export function Prefs() {
 			<div className="vh">
 				<div>
 					<h1>设置</h1>
+					<p>
+						仅作用于当前故事的写作风格、功能能力与高级参数；模型与外观请在导航栏「全局设置」中调整。
+					</p>
 				</div>
 				<div className="tier-pick">
 					<span className="label">每轮后台开销</span>
@@ -300,6 +311,7 @@ export function Prefs() {
 											value={snippet.text}
 											placeholder={`示范片段 ${index + 1}`}
 											onChange={(event) => {
+												exemplarDirtyRef.current = true;
 												const text = event.target.value;
 												setExemplarDraft((prev) =>
 													prev.map((item) =>
@@ -312,11 +324,12 @@ export function Prefs() {
 											<button
 												type="button"
 												className="btn ghost sm"
-												onClick={() =>
+												onClick={() => {
+													exemplarDirtyRef.current = true;
 													setExemplarDraft((prev) =>
 														prev.filter((item) => item.key !== snippet.key),
-													)
-												}
+													);
+												}}
 											>
 												删
 											</button>
@@ -329,12 +342,13 @@ export function Prefs() {
 									<button
 										type="button"
 										className="btn sm"
-										onClick={() =>
+										onClick={() => {
+											exemplarDirtyRef.current = true;
 											setExemplarDraft((prev) => [
 												...prev,
 												{ key: exemplarKeyRef.current++, text: "" },
-											])
-										}
+											]);
+										}}
 									>
 										新增片段
 									</button>
@@ -352,6 +366,7 @@ export function Prefs() {
 														.filter((item) => item.length > 0),
 												),
 											() => {
+												exemplarDirtyRef.current = false;
 												calibration.reload();
 												toast("文风示范已保存");
 											},
@@ -373,21 +388,30 @@ export function Prefs() {
 									aria-label="主角切入点"
 									placeholder="主角切入点（例：以失忆调查员身份赴约）"
 									value={entryPoint}
-									onChange={(event) => setEntryPoint(event.target.value)}
+									onChange={(event) => {
+										szDirtyRef.current = true;
+										setEntryPoint(event.target.value);
+									}}
 								/>
 								<input
 									className="v4in"
 									aria-label="初始关系张力"
 									placeholder="初始关系张力（例：彼此试探但必须合作）"
 									value={initialTension}
-									onChange={(event) => setInitialTension(event.target.value)}
+									onChange={(event) => {
+										szDirtyRef.current = true;
+										setInitialTension(event.target.value);
+									}}
 								/>
 								<input
 									className="v4in"
 									aria-label="创作边界"
 									placeholder="创作边界 / 避雷（可选）"
 									value={boundaries}
-									onChange={(event) => setBoundaries(event.target.value)}
+									onChange={(event) => {
+										szDirtyRef.current = true;
+										setBoundaries(event.target.value);
+									}}
 								/>
 							</div>
 							<div className="stat" style={{ marginTop: 6 }}>
@@ -403,6 +427,7 @@ export function Prefs() {
 													boundaries,
 												}),
 											() => {
+												szDirtyRef.current = false;
 												calibration.reload();
 												toast("开局校准已保存");
 											},
@@ -671,22 +696,9 @@ export function Prefs() {
 													onChange={(value) => setSwitch(item, value)}
 												/>
 											) : (
-												<input
-													className="v4in"
-													style={{ width: 80 }}
-													type="number"
-													min={item.minimum ?? undefined}
-													max={item.maximum ?? undefined}
-													defaultValue={Number(item.value)}
-													onBlur={(event) => {
-														const value = Number(event.target.value);
-														if (
-															Number.isFinite(value) &&
-															value !== item.value
-														) {
-															void setSwitch(item, value);
-														}
-													}}
+												<FeatureNumberInput
+													item={item}
+													onCommit={(value) => setSwitch(item, value)}
 												/>
 											)}
 										</div>
@@ -703,5 +715,40 @@ export function Prefs() {
 
 			{tab === "adv" ? <AdvancedSettings storyId={storyId} /> : null}
 		</section>
+	);
+}
+
+function FeatureNumberInput({
+	item,
+	onCommit,
+}: {
+	readonly item: StoryFeatureSwitchView;
+	readonly onCommit: (value: number) => void;
+}) {
+	const [raw, setRaw] = useState(() => String(item.value));
+	useEffect(() => {
+		setRaw(String(item.value));
+	}, [item.value]);
+	return (
+		<input
+			className="v4in"
+			style={{ width: 80 }}
+			type="number"
+			aria-label={item.label}
+			min={item.minimum ?? undefined}
+			max={item.maximum ?? undefined}
+			value={raw}
+			onChange={(event) => setRaw(event.target.value)}
+			onBlur={() => {
+				const value = Number(raw);
+				if (!Number.isFinite(value)) {
+					setRaw(String(item.value));
+					return;
+				}
+				if (value !== item.value) {
+					onCommit(value);
+				}
+			}}
+		/>
 	);
 }

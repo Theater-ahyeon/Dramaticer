@@ -43,12 +43,19 @@ function splitList(raw: string): string[] {
 function sectionToTab(section: string | null): CodexTab | null {
 	switch (section) {
 		case "axiom":
+		case "axioms":
 			return "axioms";
 		case "profile":
+		case "profiles":
 			return "profiles";
 		case "relation":
+		case "relations":
 			return "relations";
+		case "secret":
+		case "secrets":
+			return "secrets";
 		case "thread":
+		case "threads":
 			return "threads";
 		default:
 			return null;
@@ -59,6 +66,7 @@ export interface CodexConsoleProps {
 	readonly storyId: string;
 	readonly codex: WorldCodexView;
 	readonly initialSection: string | null;
+	readonly focusId?: string | null;
 	readonly onReload: () => void;
 	readonly onLoreChanged?: () => void;
 }
@@ -68,6 +76,7 @@ export function CodexConsole({
 	storyId,
 	codex,
 	initialSection,
+	focusId = null,
 	onReload,
 	onLoreChanged,
 }: CodexConsoleProps) {
@@ -76,11 +85,19 @@ export function CodexConsole({
 	const [tab, setTab] = useState<CodexTab>(
 		() => sectionToTab(initialSection) ?? "axioms",
 	);
+	const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
 	useEffect(() => {
 		const mapped = sectionToTab(initialSection);
 		if (mapped !== null) setTab(mapped);
 	}, [initialSection]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换分页后需等 DOM 挂载再定位焦点条目
+	useEffect(() => {
+		if (!focusId) return;
+		const el = document.getElementById(`codex-${focusId}`);
+		el?.scrollIntoView({ behavior: "smooth", block: "center" });
+	}, [focusId, tab]);
 
 	const [axiomTitle, setAxiomTitle] = useState("");
 	const [axiomContent, setAxiomContent] = useState("");
@@ -232,7 +249,7 @@ export function CodexConsole({
 					</span>
 					<button
 						type="button"
-						className="btn primary sm"
+						className="btn gold sm"
 						onClick={() =>
 							act(
 								() => api.migrateCodexLore(storyId),
@@ -258,10 +275,22 @@ export function CodexConsole({
 							</p>
 						) : (
 							codex.axioms.map((axiom) => (
-								<div key={axiom.id}>
+								<div key={axiom.id} id={`codex-${axiom.id}`}>
 									<div>
 										<strong>{axiom.title}</strong>
-										<p style={{ margin: "4px 0 0" }}>{axiom.content}</p>
+										<p
+											style={{
+												margin: "6px 0 0",
+												whiteSpace: "pre-wrap",
+												lineHeight: 1.65,
+											}}
+										>
+											{axiom.content.startsWith(axiom.title)
+												? axiom.content
+														.slice(axiom.title.length)
+														.replace(/^[\s:：—–-]+/, "") || axiom.content
+												: axiom.content}
+										</p>
 									</div>
 									<div
 										style={{ display: "flex", alignItems: "center", gap: 8 }}
@@ -292,21 +321,41 @@ export function CodexConsole({
 										>
 											编辑
 										</button>
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() =>
-												act(
-													() => api.deleteCodexAxiom(storyId, axiom.id),
-													() => {
-														onReload();
-														toast("已删除世界法则");
-													},
-												)
-											}
-										>
-											删除
-										</button>
+										{confirmDeleteKey === `axiom:${axiom.id}` ? (
+											<>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													onClick={() => {
+														setConfirmDeleteKey(null);
+														void act(
+															() => api.deleteCodexAxiom(storyId, axiom.id),
+															() => {
+																onReload();
+																toast("已删除世界法则");
+															},
+														);
+													}}
+												>
+													确认删除
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDeleteKey(null)}
+												>
+													取消
+												</button>
+											</>
+										) : (
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => setConfirmDeleteKey(`axiom:${axiom.id}`)}
+											>
+												删除
+											</button>
+										)}
 									</div>
 								</div>
 							))
@@ -328,11 +377,7 @@ export function CodexConsole({
 							onChange={(event) => setAxiomContent(event.target.value)}
 						/>
 						<div style={{ display: "flex", gap: 8 }}>
-							<button
-								type="button"
-								className="btn primary sm"
-								onClick={saveAxiom}
-							>
+							<button type="button" className="btn gold sm" onClick={saveAxiom}>
 								{editingAxiomId === null ? "添加法则" : "保存修改"}
 							</button>
 							{editingAxiomId !== null ? (
@@ -367,6 +412,7 @@ export function CodexConsole({
 					profiles={codex.profiles}
 					relations={codex.relations}
 					onReload={onReload}
+					onSwitchToProfiles={() => setTab("profiles")}
 				/>
 			) : null}
 
@@ -375,6 +421,7 @@ export function CodexConsole({
 					storyId={storyId}
 					profiles={codex.profiles}
 					onReload={onReload}
+					onSwitchToProfiles={() => setTab("profiles")}
 				/>
 			) : null}
 
@@ -385,7 +432,7 @@ export function CodexConsole({
 							<p className="muted">还没有登记尚未收束的开放伏笔。</p>
 						) : (
 							codex.threads.map((thread) => (
-								<div key={thread.id}>
+								<div key={thread.id} id={`codex-${thread.id}`}>
 									<div>
 										<strong>{thread.title}</strong>{" "}
 										<span className="pill mute">
@@ -421,21 +468,43 @@ export function CodexConsole({
 												</option>
 											))}
 										</select>
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() =>
-												act(
-													() => api.deleteCodexThread(storyId, thread.id),
-													() => {
-														onReload();
-														toast("已删除伏笔");
-													},
-												)
-											}
-										>
-											删除
-										</button>
+										{confirmDeleteKey === `thread:${thread.id}` ? (
+											<>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													onClick={() => {
+														setConfirmDeleteKey(null);
+														void act(
+															() => api.deleteCodexThread(storyId, thread.id),
+															() => {
+																onReload();
+																toast("已删除伏笔");
+															},
+														);
+													}}
+												>
+													确认删除
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDeleteKey(null)}
+												>
+													取消
+												</button>
+											</>
+										) : (
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() =>
+													setConfirmDeleteKey(`thread:${thread.id}`)
+												}
+											>
+												删除
+											</button>
+										)}
 									</div>
 								</div>
 							))
@@ -488,7 +557,7 @@ export function CodexConsole({
 						<div>
 							<button
 								type="button"
-								className="btn primary sm"
+								className="btn gold sm"
 								onClick={createThread}
 							>
 								添加伏笔

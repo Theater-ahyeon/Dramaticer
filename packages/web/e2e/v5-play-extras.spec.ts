@@ -142,10 +142,10 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		const pop = page.locator(".sel-rewrite-pop");
 		await expect(pop).toBeVisible();
 		await expect(pop.getByRole("button", { name: "改这句" })).toBeEnabled();
-		await expect(pop.getByRole("button", { name: "局部重写" })).toBeEnabled();
 		await expect(
 			pop.getByRole("button", { name: "从此处截断续写" }),
 		).toBeEnabled();
+		await expect(pop.getByRole("button", { name: "复制" })).toBeEnabled();
 
 		await pop.getByRole("button", { name: "改这句" }).click();
 		const fixBox = page.locator("form.fixbox");

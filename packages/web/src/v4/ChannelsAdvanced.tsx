@@ -92,13 +92,22 @@ function ProbeSummary({ probe }: { readonly probe: LlmModelProbe }) {
 	);
 }
 
-export function ChannelsAdvanced() {
-	const [view, setView] = useState<ChannelsView | null>(null);
-	const [draft, setDraft] = useState<ChannelsFormDraft | null>(null);
+export function ChannelsAdvanced({
+	initialView,
+	onSaved,
+}: {
+	readonly initialView?: ChannelsView;
+	readonly onSaved?: (next: ChannelsView) => void;
+} = {}) {
+	const [view, setView] = useState<ChannelsView | null>(initialView ?? null);
+	const [draft, setDraft] = useState<ChannelsFormDraft | null>(
+		initialView === undefined ? null : buildChannelsDraft(initialView),
+	);
 	const [loadError, setLoadError] = useState<unknown>(null);
 	const [errors, setErrors] = useState<
 		readonly { readonly path: string; readonly message: string }[]
 	>([]);
+	const [draftWarnings, setDraftWarnings] = useState<readonly string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [saved, setSaved] = useState(false);
 	const [probing, setProbing] = useState<string | null>(null);
@@ -111,6 +120,7 @@ export function ChannelsAdvanced() {
 	>({});
 
 	useEffect(() => {
+		if (initialView !== undefined) return;
 		let active = true;
 		void api
 			.getChannels()
@@ -125,7 +135,7 @@ export function ChannelsAdvanced() {
 		return () => {
 			active = false;
 		};
-	}, []);
+	}, [initialView]);
 
 	const updateChannel = (
 		index: number,
@@ -310,6 +320,7 @@ export function ChannelsAdvanced() {
 		if (draft === null || busy) return;
 		const parsed = parseChannelsDraft(draft);
 		setErrors(parsed.errors);
+		setDraftWarnings(parsed.warnings);
 		setSaved(false);
 		if (parsed.errors.length > 0) return;
 		setBusy(true);
@@ -320,6 +331,7 @@ export function ChannelsAdvanced() {
 				setDraft(buildChannelsDraft(next));
 				setProbeErrors({});
 				setSaved(true);
+				onSaved?.(next);
 			})
 			.catch((error: unknown) => {
 				setErrors(settingsErrorsFromFailure(error));
@@ -360,9 +372,9 @@ export function ChannelsAdvanced() {
 				</p>
 			</header>
 			<ErrorNotice error={loadError} />
-			{view !== null && view.warnings.length > 0 ? (
+			{draftWarnings.length > 0 ? (
 				<ul className="channel-warnings" aria-label="渠道配置提醒">
-					{view.warnings.map((warning) => (
+					{draftWarnings.map((warning) => (
 						<li key={warning}>{warning}</li>
 					))}
 				</ul>

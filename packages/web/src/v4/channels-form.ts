@@ -189,6 +189,7 @@ export function splitChannelPriority(text: string): string[] {
 export function parseChannelsDraft(draft: ChannelsFormDraft): {
 	readonly update: ChannelsUpdateRequest;
 	readonly errors: readonly FormFieldError[];
+	readonly warnings: readonly string[];
 } {
 	const errors: FormFieldError[] = [];
 	const channels: Record<string, ChannelUpdateInput> = {};
@@ -431,6 +432,7 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 		roles[choice.value] = alias;
 	}
 
+	const warnings: string[] = [];
 	const writer = resolveEffectiveAlias("writer", roles, modelInfo);
 	const judge = resolveEffectiveAlias("judge", roles, modelInfo);
 	const writerId = writer === null ? "" : (modelInfo.get(writer)?.id ?? "");
@@ -442,14 +444,13 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 		const writerFamily = modelFamily(writerId);
 		const judgeFamily = modelFamily(judgeId);
 		if (writerFamily === judgeFamily) {
-			errors.push({
-				path: "roles.judge",
-				message: `评测裁判与正文写作必须来自不同的模型家族；${judge}（${judgeId}）与 ${writer}（${writerId}）都属于 ${judgeFamily} 家族`,
-			});
+			warnings.push(
+				`评测模型（${judgeId}）与正文模型（${writerId}）同属 ${judgeFamily} 家族，只影响自动评测公正性，不影响正常游玩。`,
+			);
 		}
 	}
 
-	return { update: { channels, models, embeddings, roles }, errors };
+	return { update: { channels, models, embeddings, roles }, errors, warnings };
 }
 
 /** 岗位实际生效的模型别名：显式配置优先，否则按 writer→main、其余→background 回落。 */

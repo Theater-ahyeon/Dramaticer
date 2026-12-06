@@ -1,8 +1,4 @@
-import {
-	parseLocalizedLedgerValue,
-	translateLedgerDisplayValue,
-	translateLedgerField,
-} from "@dramaticer/core/ledger-labels";
+import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
 import type {
 	BackgroundHealthView,
 	ChannelsView,
@@ -16,6 +12,7 @@ import { api } from "../api";
 import { DirectionPanel } from "./Direction";
 import { DockHealthBar } from "./DockHealthBar";
 import { StagePanelView } from "./StagePanelView";
+import { localizeDisplayValue, localizeFieldName } from "./memory-localize";
 import {
 	Editable,
 	formatTokens,
@@ -89,6 +86,7 @@ export function Dock({
 	onChanged,
 	onOpenContextFull,
 	backgroundHealth,
+	channels: externalChannels,
 	replayBusy = false,
 	fallbackStartNodeId = null,
 	onJumpToNode,
@@ -102,6 +100,7 @@ export function Dock({
 	readonly onChanged: () => void;
 	readonly onOpenContextFull?: (nodeId: string | null) => void;
 	readonly backgroundHealth?: BackgroundHealthView | null;
+	readonly channels?: ChannelsView | null;
 	readonly replayBusy?: boolean;
 	readonly fallbackStartNodeId?: string | null;
 	readonly onJumpToNode?: (nodeId: string) => void;
@@ -118,22 +117,26 @@ export function Dock({
 		() => api.get(sp(storyId, "/context")),
 		[storyId, tick],
 	);
-	const channels = useLoad<ChannelsView | null>(
-		() => api.getChannels().catch(() => null),
-		[storyId],
+	const fetchedChannels = useLoad<ChannelsView | null>(
+		() =>
+			externalChannels !== undefined
+				? Promise.resolve(externalChannels)
+				: api.getChannels().catch(() => null),
+		[storyId, externalChannels],
 	);
+	const channelsData =
+		externalChannels !== undefined ? externalChannels : fetchedChannels.data;
 	const [category, setCategory] = useState<string | null>(null);
-	const writerAlias = channels.data?.roles.writer ?? null;
+	const writerAlias = channelsData?.roles.writer ?? null;
 	const writerModel =
 		writerAlias === null
 			? null
-			: (channels.data?.models.find((m) => m.alias === writerAlias) ?? null);
+			: (channelsData?.models.find((m) => m.alias === writerAlias) ?? null);
 	const writerChannel =
 		writerModel === null
 			? null
-			: (channels.data?.channels.find(
-					(c) => c.id === writerModel.channels[0],
-				) ?? null);
+			: (channelsData?.channels.find((c) => c.id === writerModel.channels[0]) ??
+				null);
 
 	const categories = context.data?.breakdown?.categories ?? [];
 	const catTotal = categories.reduce((sum, item) => sum + item.tokens, 0);
@@ -156,17 +159,7 @@ export function Dock({
 
 	return (
 		<aside className="dock" id="dock">
-			{backgroundHealth !== undefined ? (
-				<DockHealthBar
-					health={backgroundHealth}
-					replayBusy={replayBusy}
-					fallbackStartNodeId={fallbackStartNodeId}
-					onJumpToNode={onJumpToNode ?? (() => {})}
-					onReplay={onReplay ?? (() => {})}
-					onSwitchBranch={onSwitchBranch}
-				/>
-			) : null}
-			<div className="tabs" role="tablist" ref={tabsRef}>
+			<div className="tabs dock-tabs" role="tablist" ref={tabsRef}>
 				{(
 					[
 						["stage", "舞台"],
@@ -186,245 +179,271 @@ export function Dock({
 					</button>
 				))}
 			</div>
-
-			{tab === "stage" ? (
-				<div className="sec">
-					<StagePanelView storyId={storyId} tick={tick} />
-				</div>
-			) : null}
-
-			{tab === "dir" ? (
-				<div className="sec">
-					<DirectionPanel
-						storyId={storyId}
-						compact
-						tick={tick}
-						onChanged={onChanged}
-					/>
-				</div>
-			) : null}
-
-			{tab === "mem" ? (
-				<div className="sec">
-					<div className="label">
-						<span>在场</span>
-						<Link
-							to={`${base}/memory`}
-							className="btn ghost sm"
-							style={{ textDecoration: "none" }}
-						>
-							打开记忆 ›
-						</Link>
+			<div className="dock-scroll">
+				{tab === "stage" ? (
+					<div className="sec">
+						<StagePanelView storyId={storyId} tick={tick} />
 					</div>
-					{(memory.data?.present ?? []).map((person) => (
-						<div className="card who-card" key={person.name}>
-							<h3>{person.name}</h3>
-							<dl>
-								{person.want === null ? null : (
-									<>
-										<dt>想要</dt>
-										<dd>{person.want}</dd>
-									</>
-								)}
-								{person.hides.length === 0 ? null : (
-									<>
-										<dt>瞒着</dt>
-										<dd>{person.hides.join("；")}</dd>
-									</>
-								)}
-								{person.now.map((item) => (
-									<span key={item.target} style={{ display: "contents" }}>
-										<dt>{translateLedgerField(item.item)}</dt>
-										<Editable
-											as="dd"
-											value={showValue(translateLedgerDisplayValue(item.value))}
-											onCommit={(text) =>
-												act(
-													() =>
-														api.call("POST", sp(storyId, "/memory/state"), {
-															path: item.path,
-															value: parseLocalizedLedgerValue(
-																text,
-																item.path,
-																item.value,
-															),
-														}),
-													"已保存并锁定，下一轮生效",
-												)
-											}
-										/>
-									</span>
-								))}
-							</dl>
+				) : null}
+
+				{tab === "dir" ? (
+					<div className="sec">
+						<DirectionPanel
+							storyId={storyId}
+							compact
+							tick={tick}
+							onChanged={onChanged}
+						/>
+					</div>
+				) : null}
+
+				{tab === "mem" ? (
+					<div className="sec">
+						<div className="label">
+							<span>在场</span>
+							<Link
+								to={`${base}/memory`}
+								className="btn ghost sm"
+								style={{ textDecoration: "none" }}
+							>
+								打开记忆 ›
+							</Link>
 						</div>
-					))}
-					{memory.data !== null && memory.data.present.length === 0 ? (
-						<p className="v4empty" style={{ padding: 0 }}>
-							自动记录还没有记下这一场谁在场。
-						</p>
-					) : null}
-					<div className="label">
-						<span>秘密</span>
-					</div>
-					<div className="rows">
-						{(memory.data?.secrets ?? []).length === 0 &&
-						memory.data !== null ? (
-							<p className="muted" style={{ fontSize: 13 }}>
-								暂无
-							</p>
-						) : (
-							(memory.data?.secrets ?? []).map((secret) => (
-								<div key={secret.id}>
-									<span>{secret.text}</span>
-									<span>
-										{secret.knowers.length > 0
-											? `仅 ${secret.knowers.join("、")} 知情`
-											: "尚无人知晓"}
-									</span>
-								</div>
-							))
-						)}
-					</div>
-					<div className="label">
-						<span>快要相关</span>
-					</div>
-					<div className="rows">
-						{(memory.data?.soon ?? []).length === 0 && memory.data !== null ? (
-							<p className="muted" style={{ fontSize: 13 }}>
-								暂无
-							</p>
-						) : (
-							(memory.data?.soon ?? []).map((person) => (
-								<div key={person.pageId}>
-									<span>{person.name}</span>
-									<span>{person.floorsAgo} 楼没出场</span>
-								</div>
-							))
-						)}
-					</div>
-				</div>
-			) : null}
-
-			{tab === "ctx" ? (
-				<div className="sec">
-					<div className="label">
-						<span>本轮上下文</span>
-						<span className="ctxhead-acts">
-							{(context.data?.droppedCount ?? 0) > 0 ? (
-								<span className="pill mute">
-									未带入 {context.data?.droppedCount}
-								</span>
-							) : null}
-							{breakdown === null ? null : (
-								<span className="num">
-									共 {formatTokens(breakdown.totalTokens)} 字量
-									{budgetPct === null ? "" : ` · 占预算 ${budgetPct}%`}
-								</span>
-							)}
-							{onOpenContextFull === undefined ? null : (
-								<button
-									type="button"
-									className="btn ghost sm"
-									disabled={
-										context.data?.nodeId === null ||
-										context.data?.nodeId === undefined
-									}
-									onClick={() =>
-										onOpenContextFull(context.data?.nodeId ?? null)
-									}
-								>
-									查看上下文全文
-								</button>
-							)}
-						</span>
-					</div>
-					{context.data !== null && context.data.breakdown === null ? (
-						<p className="v4empty" style={{ padding: 0 }}>
-							暂无
-						</p>
-					) : null}
-					<div className="ctx-model-badge">
-						<span className="muted">当前正文模型</span>
-						<Link
-							to="/settings"
-							className="pill"
-							style={{ textDecoration: "none" }}
-						>
-							{writerModel
-								? `${writerModel.id}${writerChannel ? ` · ${writerChannel.id}` : ""}`
-								: "未设置模型"}
-						</Link>
-					</div>
-					<div className="ctxbar">
-						{categories.map((item) => {
-							const pct =
-								catTotal > 0 ? Math.round((item.tokens / catTotal) * 100) : 0;
-							return (
-								<button
-									type="button"
-									key={item.id}
-									style={{
-										flex: Math.max(item.tokens, 1),
-										background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
-									}}
-									title={`${item.label}（${pct}%）`}
-									aria-label={`${item.label} ${pct}%`}
-									aria-pressed={item.id === category}
-									onClick={() => setCategory(item.id)}
-								/>
-							);
-						})}
-					</div>
-					{categories.length === 0 ? null : (
-						<div className="ctxlegend" aria-label="上下文分类图例">
-							{categories.map((item) => {
-								const pct =
-									catTotal > 0 ? Math.round((item.tokens / catTotal) * 100) : 0;
-								return (
-									<span
-										key={item.id}
-										className="legenditem"
-										data-active={item.id === category || undefined}
-									>
-										<i
-											style={{
-												background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
-											}}
-										/>
-										<span>{item.label}</span>
-										<span className="num">
-											{formatTokens(item.tokens)} · {pct}%
+						{(memory.data?.present ?? []).map((person) => (
+							<div className="card who-card" key={person.name}>
+								<h3>{person.name}</h3>
+								<dl>
+									{person.want === null ? null : (
+										<>
+											<dt>想要</dt>
+											<dd>{person.want}</dd>
+										</>
+									)}
+									{person.hides.length === 0 ? null : (
+										<>
+											<dt>瞒着</dt>
+											<dd>{person.hides.join("；")}</dd>
+										</>
+									)}
+									{person.now.map((item) => (
+										<span key={item.target} style={{ display: "contents" }}>
+											<dt>{localizeFieldName(item.item)}</dt>
+											<Editable
+												as="dd"
+												value={showValue(localizeDisplayValue(item.value))}
+												onCommit={(text) =>
+													void act(
+														() =>
+															api.call("POST", sp(storyId, "/memory/state"), {
+																path: item.path,
+																value: parseLocalizedLedgerValue(
+																	text,
+																	item.path,
+																	item.value,
+																),
+															}),
+														() => {
+															memory.reload();
+															onChanged();
+														},
+													)
+												}
+											/>
 										</span>
-									</span>
-								);
-							})}
+									))}
+								</dl>
+							</div>
+						))}
+						{memory.data !== null && memory.data.present.length === 0 ? (
+							<p className="v4empty" style={{ padding: 0 }}>
+								自动记录还没有记下这一场谁在场。
+							</p>
+						) : null}
+						<div className="label">
+							<span>秘密</span>
 						</div>
-					)}
-					<div className="rows ctxitems">
-						{active === null ? null : (
-							<>
-								<div>
-									<span>
-										<b>{active.label}</b>
-									</span>
-								</div>
-								{active.items.map((item, index) => (
-									<div key={`${item.label}-${index}`}>
-										<span>{item.label}</span>
+						<div className="rows">
+							{(memory.data?.secrets ?? []).length === 0 &&
+							memory.data !== null ? (
+								<p className="muted" style={{ fontSize: 13 }}>
+									暂无
+								</p>
+							) : (
+								(memory.data?.secrets ?? []).map((secret) => (
+									<div key={secret.id}>
+										<span>{secret.text}</span>
 										<span>
-											<Link
-												className="btn ghost sm"
-												style={{ textDecoration: "none" }}
-												to={contextHref(base, item)}
-											>
-												去修改 ›
-											</Link>
+											{secret.knowers.length > 0
+												? `仅 ${secret.knowers.join("、")} 知情`
+												: "尚无人知晓"}
 										</span>
 									</div>
-								))}
-							</>
-						)}
+								))
+							)}
+						</div>
+						<div className="label">
+							<span>快要相关</span>
+						</div>
+						<div className="rows">
+							{(memory.data?.soon ?? []).length === 0 &&
+							memory.data !== null ? (
+								<p className="muted" style={{ fontSize: 13 }}>
+									暂无
+								</p>
+							) : (
+								(memory.data?.soon ?? []).map((person) => (
+									<div key={person.pageId}>
+										<span>{person.name}</span>
+										<span>{person.floorsAgo} 楼没出场</span>
+									</div>
+								))
+							)}
+						</div>
 					</div>
+				) : null}
+
+				{tab === "ctx" ? (
+					<div className="sec">
+						<div className="label">
+							<span>本轮上下文</span>
+							<span className="ctxhead-acts">
+								{(context.data?.droppedCount ?? 0) > 0 ? (
+									<span className="pill mute">
+										未带入 {context.data?.droppedCount}
+									</span>
+								) : null}
+								{breakdown === null ? null : (
+									<span className="num">
+										共 {formatTokens(breakdown.totalTokens)} 字量
+										{budgetPct === null ? "" : ` · 占预算 ${budgetPct}%`}
+									</span>
+								)}
+								{onOpenContextFull === undefined ? null : (
+									<button
+										type="button"
+										className="btn ghost sm"
+										disabled={
+											context.data?.nodeId === null ||
+											context.data?.nodeId === undefined
+										}
+										onClick={() =>
+											onOpenContextFull(context.data?.nodeId ?? null)
+										}
+									>
+										查看上下文全文
+									</button>
+								)}
+							</span>
+						</div>
+						{context.data !== null && context.data.breakdown === null ? (
+							<p className="v4empty" style={{ padding: 0 }}>
+								暂无
+							</p>
+						) : null}
+						<div className="ctx-model-badge">
+							<span className="muted">当前正文模型</span>
+							<Link
+								to="/settings"
+								className="pill"
+								style={{ textDecoration: "none" }}
+							>
+								{writerModel
+									? `${writerModel.id}${writerChannel ? ` · ${writerChannel.id}` : ""}`
+									: "未设置模型"}
+							</Link>
+						</div>
+						{categories.length === 0 ? null : (
+							<div className="ctxbar">
+								{categories.map((item) => {
+									const pct =
+										catTotal > 0
+											? Math.round((item.tokens / catTotal) * 100)
+											: 0;
+									return (
+										<button
+											type="button"
+											key={item.id}
+											style={{
+												flex: Math.max(item.tokens, 1),
+												background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+											}}
+											title={`${item.label}（${pct}%）`}
+											aria-label={`${item.label} ${pct}%`}
+											aria-pressed={item.id === category}
+											onClick={() => setCategory(item.id)}
+										/>
+									);
+								})}
+							</div>
+						)}
+						{categories.length === 0 ? null : (
+							<div className="ctxlegend" aria-label="上下文分类图例">
+								{categories.map((item) => {
+									const pct =
+										catTotal > 0
+											? Math.round((item.tokens / catTotal) * 100)
+											: 0;
+									return (
+										// biome-ignore lint/a11y/useKeyWithClickEvents: 上方色带已提供完整键盘按钮
+										<span
+											key={item.id}
+											className="legenditem"
+											data-active={item.id === category || undefined}
+											style={{ cursor: "pointer" }}
+											onClick={() => setCategory(item.id)}
+										>
+											<i
+												style={{
+													background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+												}}
+											/>
+											<span>{item.label}</span>
+											<span className="num">
+												{formatTokens(item.tokens)} · {pct}%
+											</span>
+										</span>
+									);
+								})}
+							</div>
+						)}
+						<div className="rows ctxitems">
+							{active === null ? null : (
+								<>
+									<div>
+										<span>
+											<b>{active.label}</b>
+										</span>
+									</div>
+									{active.items.map((item, index) => (
+										<div key={`${item.label}-${index}`}>
+											<span>{item.label}</span>
+											<span>
+												<Link
+													className="btn ghost sm"
+													style={{ textDecoration: "none" }}
+													to={contextHref(base, item)}
+												>
+													去修改 ›
+												</Link>
+											</span>
+										</div>
+									))}
+								</>
+							)}
+						</div>
+					</div>
+				) : null}
+			</div>
+			{backgroundHealth !== undefined ? (
+				<div className="dock-foot">
+					<DockHealthBar
+						health={backgroundHealth}
+						replayBusy={replayBusy}
+						fallbackStartNodeId={fallbackStartNodeId}
+						onJumpToNode={onJumpToNode ?? (() => {})}
+						onReplay={onReplay ?? (() => {})}
+						onSwitchBranch={onSwitchBranch}
+					/>
 				</div>
 			) : null}
 		</aside>

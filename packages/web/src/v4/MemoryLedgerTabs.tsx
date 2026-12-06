@@ -1,17 +1,20 @@
-import {
-	parseLocalizedLedgerValue,
-	translateLedgerDisplayValue,
-	translateLedgerField,
-	translateLedgerOwner,
-} from "@dramaticer/core/ledger-labels";
+import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
 import { Fragment, useState } from "react";
+import {
+	localizeDisplayValue,
+	localizeFieldName,
+	localizeMemoryParagraph,
+	localizeOwnerPath,
+	localizeSegmentName,
+	localizeStatementLine,
+} from "./memory-localize";
 import type {
 	MemoryView,
 	ProblemRenderer,
 	Secret,
 	WriteMemoryFn,
 } from "./memory-types";
-import { Editable, showValue } from "./ui";
+import { Editable, isImeComposing, showValue, useToast } from "./ui";
 
 export function MemoryStateTab({
 	data,
@@ -44,16 +47,19 @@ export function MemoryStateTab({
 					) : (
 						<ul className="situation-list">
 							{situationLines.map((line, index) => {
-								const sep = line.search(/[：:]/);
+								const localized = localizeStatementLine(line);
+								const sep = localized.search(/[：:]/);
 								return sep > 0 ? (
 									<li key={`${index}-${line.slice(0, 8)}`}>
-										<span className="situation-k">{line.slice(0, sep)}</span>
+										<span className="situation-k">
+											{localized.slice(0, sep)}
+										</span>
 										<span className="situation-v">
-											{line.slice(sep + 1).trim()}
+											{localized.slice(sep + 1).trim()}
 										</span>
 									</li>
 								) : (
-									<li key={`${index}-${line.slice(0, 8)}`}>{line}</li>
+									<li key={`${index}-${line.slice(0, 8)}`}>{localized}</li>
 								);
 							})}
 						</ul>
@@ -77,13 +83,21 @@ export function MemoryStateTab({
 									className={focus === item.target ? "is-focus" : undefined}
 									data-focus={item.target}
 								>
-									<td>{item.ownerLabel ?? translateLedgerOwner(item.path)}</td>
-									<td>{item.itemLabel ?? translateLedgerField(item.item)}</td>
+									<td>
+										{item.ownerLabel !== undefined
+											? item.ownerLabel
+													.split(" · ")
+													.map((part) => localizeSegmentName(part))
+													.join(" · ")
+											: localizeOwnerPath(item.path)}
+									</td>
+									<td>{localizeFieldName(item.itemLabel ?? item.item)}</td>
 									<Editable
 										as="td"
 										value={showValue(
-											item.valueLabel ??
-												translateLedgerDisplayValue(item.value),
+											item.valueLabel !== undefined
+												? localizeDisplayValue(item.valueLabel)
+												: localizeDisplayValue(item.value),
 										)}
 										onCommit={(text) =>
 											void onWrite(
@@ -143,7 +157,7 @@ export function MemoryStateTab({
 														{version.value === null
 															? "（移除）"
 															: showValue(
-																	translateLedgerDisplayValue(version.value),
+																	localizeDisplayValue(version.value),
 																)}{" "}
 														<button
 															type="button"
@@ -185,29 +199,40 @@ export function MemorySecretTab({
 	readonly onWrite: WriteMemoryFn;
 	readonly problem: ProblemRenderer;
 }) {
+	const toast = useToast();
 	const formatBeliefs = (beliefs: Readonly<Record<string, string>>) =>
 		Object.entries(beliefs)
 			.map(([actor, belief]) => `${actor}：${belief}`)
 			.join("；");
 	const parseBeliefs = (
 		raw: string,
-		fallback: Readonly<Record<string, string>>,
-	): Record<string, string> => {
+	):
+		| { readonly ok: true; readonly value: Record<string, string> }
+		| { readonly ok: false; readonly message: string } => {
 		const trimmed = raw.trim();
-		if (trimmed === "") return {};
+		if (trimmed === "") return { ok: true, value: {} };
 		const out: Record<string, string> = {};
 		for (const part of trimmed.split(/[；;]+/)) {
 			const item = part.trim();
 			if (item === "") continue;
 			const sep = item.search(/[：:]/);
-			if (sep <= 0) return { ...fallback };
+			if (sep <= 0) {
+				return {
+					ok: false,
+					message: "请按「角色：误解内容」格式填写（多条用分号隔开）",
+				};
+			}
 			const actor = item.slice(0, sep).trim();
 			const belief = item.slice(sep + 1).trim();
-			if (actor !== "" && belief !== "") {
-				out[actor] = belief;
+			if (actor === "" || belief === "") {
+				return {
+					ok: false,
+					message: "角色名与认知内容都不能为空（例：林雪：以为信已经烧毁）",
+				};
 			}
+			out[actor] = belief;
 		}
-		return out;
+		return { ok: true, value: out };
 	};
 	return (
 		<div className="tblwrap">
@@ -265,15 +290,16 @@ export function MemorySecretTab({
 									<Editable
 										as="td"
 										ariaLabel="局部认知 / 误解"
+										placeholder="例：林雪：以为信已烧毁"
 										value={formatBeliefs(secret.mistakenBeliefs)}
-										onCommit={(text) =>
-											void save({
-												mistakenBeliefs: parseBeliefs(
-													text,
-													secret.mistakenBeliefs,
-												),
-											})
-										}
+										onCommit={(text) => {
+											const parsed = parseBeliefs(text);
+											if (!parsed.ok) {
+												toast(parsed.message);
+												return;
+											}
+											void save({ mistakenBeliefs: parsed.value });
+										}}
 									/>
 									<td className="num" style={{ color: "var(--muted)" }}>
 										{secret.floorNo === null
@@ -380,7 +406,7 @@ export function MemoryTimelineTab({
 						{scene.changes.map((change) => (
 							<li key={change}>
 								<b>◆</b>
-								{change}
+								{localizeMemoryParagraph(change)}
 							</li>
 						))}
 					</ul>
@@ -457,22 +483,43 @@ export function MemoryRulesTab({
 					</Fragment>
 				))}
 			</div>
+			{data.prefs.length === 0 ? (
+				<p className="v4empty" style={{ padding: "8px 0 4px" }}>
+					还没有创作偏好。你可以在下方添一句固定要求（如文风、称呼、节奏或避雷），或在你重写某楼时勾选记住原因。
+				</p>
+			) : null}
 			{problem("new-rule")}
 			<div className="say" style={{ marginTop: 14 }}>
 				<textarea
 					rows={1}
 					value={rule}
-					placeholder="加一条偏好"
+					placeholder="加一条偏好（例：保持克制冷峻，避免直接揭示反派动机）"
 					onChange={(event) => setRule(event.target.value)}
+					onKeyDown={(event) => {
+						if (
+							event.key === "Enter" &&
+							!event.shiftKey &&
+							!isImeComposing(event)
+						) {
+							event.preventDefault();
+							const text = rule.trim();
+							if (text === "") return;
+							void onWrite("new-rule", "/memory/prefs", { text }).then((ok) => {
+								if (ok !== false) setRule("");
+							});
+						}
+					}}
 				/>
 				<button
 					type="button"
 					className="btn"
+					disabled={rule.trim() === ""}
 					onClick={() => {
 						const text = rule.trim();
 						if (text === "") return;
-						setRule("");
-						void onWrite("new-rule", "/memory/prefs", { text });
+						void onWrite("new-rule", "/memory/prefs", { text }).then((ok) => {
+							if (ok !== false) setRule("");
+						});
 					}}
 				>
 					加上

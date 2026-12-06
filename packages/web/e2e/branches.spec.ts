@@ -143,6 +143,7 @@ test("25 个同楼冷候选分页懒加载、展开第 #22/#15/#2 候选用自�
 		page.getByRole("button", { name: "查看全部 25 个候选" }),
 	).toContainText("15 / 25");
 
+	await page.locator(".flr-acts").first().locator(".flr-more-btn").click();
 	await page.getByRole("button", { name: "新增候选" }).first().click();
 	const createDialog = page.getByRole("dialog", { name: "新增候选" });
 	await expect(createDialog).toBeVisible();

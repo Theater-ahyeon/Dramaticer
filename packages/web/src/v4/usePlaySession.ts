@@ -14,7 +14,14 @@ import {
 	type TtsStoryView,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { api, isCasConflictApiError } from "../api";
 import {
@@ -35,7 +42,7 @@ import {
 } from "./play-session-types";
 import { PUSH_TURN_TEXT } from "./push";
 import { switchStoryTurnMode } from "./turn-mode";
-import { errorText, sp, useLoad, useToast } from "./ui";
+import { errorText, onStoryMutated, sp, useLoad, useToast } from "./ui";
 import { usePlayTurnStream } from "./usePlayTurnStream";
 
 export function usePlaySession(storyId: string) {
@@ -54,6 +61,12 @@ export function usePlaySession(storyId: string) {
 		[storyId],
 	);
 	const settings = useLoad(() => api.getSettings(storyId), [storyId]);
+	const channels = useLoad(
+		() => api.getChannels().catch(() => null),
+		[storyId],
+	);
+	const needsModel =
+		channels.data !== null && channels.data.roles.writer === null;
 	const storyPlugins = useLoad(() => api.getStoryPlugins(storyId), [storyId]);
 	const visualStageEnabled =
 		storyPlugins.data?.plugins.some(
@@ -136,25 +149,41 @@ export function usePlaySession(storyId: string) {
 	const [replayBusy, setReplayBusy] = useState(false);
 	const [search, setSearch] = useSearchParams();
 	const focusNode = search.get("node");
+	const prevBgActiveRef = useRef(false);
+	const settledRefreshRef = useRef<() => void>(() => {});
+	const mutatingRef = useRef(false);
+	const bottomRef = useRef<HTMLDivElement | null>(null);
+	const pinnedToBottomRef = useRef(true);
+	const prevScrollHeightRef = useRef<number | null>(null);
+	const [showJumpBottom, setShowJumpBottom] = useState(false);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dockTick 只用来触发重新读取
 	useEffect(() => {
 		let active = true;
+		let timer: number | undefined;
 		const load = () => {
 			void api
 				.getBackgroundHealth(storyId)
 				.then((value) => {
-					if (active) setBackgroundHealth(value);
+					if (!active) return;
+					setBackgroundHealth(value);
+					const bgActive = value.pendingCount > 0 || value.runningCount > 0;
+					if (prevBgActiveRef.current && !bgActive) {
+						settledRefreshRef.current();
+					}
+					prevBgActiveRef.current = bgActive;
+					timer = window.setTimeout(load, bgActive ? 4_000 : 20_000);
 				})
 				.catch(() => {
-					// 读不到后台状态时不覆盖，不打扰正文。
+					if (active) {
+						timer = window.setTimeout(load, 20_000);
+					}
 				});
 		};
 		load();
-		const timer = window.setInterval(load, 20_000);
 		return () => {
 			active = false;
-			window.clearInterval(timer);
+			if (timer !== undefined) window.clearTimeout(timer);
 		};
 	}, [storyId, dockTick]);
 	const lastRef = useRef<HTMLElement | null>(null);
@@ -260,7 +289,7 @@ export function usePlaySession(storyId: string) {
 				);
 			})
 			.catch(() => {
-				if (active) setRendered(new Map());
+				// 瞬时错误时保留已有渲染结果，避免正文闪烁丢失。
 			});
 		return () => {
 			active = false;
@@ -339,6 +368,7 @@ export function usePlaySession(storyId: string) {
 		setDockTick((value) => value + 1);
 		sandboxHost.eventBus.emit("state:changed", { storyId });
 	}, [floors.reload, dock.reload, sandboxHost.eventBus, storyId]);
+	settledRefreshRef.current = settledRefresh;
 
 	// 有插图在画、或刚点了「画这一幕」时轮询路径，直到结果落定或整理出记录。
 	const imagesWorking = nodes.some((node) =>
@@ -466,24 +496,48 @@ export function usePlaySession(storyId: string) {
 	};
 
 	const branchHere = async (nodeId: string, no: number | undefined) => {
+		if (mutatingRef.current) return;
+		mutatingRef.current = true;
+		const previousHead = path.data?.headNodeId ?? tree.data?.headNodeId ?? null;
 		try {
 			await api.setHead(storyId, nodeId, casGuard());
-			toast(`已回到第 ${no ?? "?"} 楼`);
+			toast(
+				`已回到第 ${no ?? "?"} 楼`,
+				previousHead !== null && previousHead !== nodeId
+					? {
+							label: "返回原分支",
+							onClick: () => {
+								void api
+									.setHead(storyId, previousHead)
+									.then(() => {
+										toast("已返回原分支");
+										refresh();
+									})
+									.catch((err: unknown) => toast(errorText(err)));
+							},
+						}
+					: undefined,
+			);
 			sandboxHost.eventBus.emit("branch:switched", { headNodeId: nodeId });
 			refresh();
 		} catch (error) {
 			notifyActionError(error);
+		} finally {
+			mutatingRef.current = false;
 		}
 	};
 
 	const switchBranch = async (leafId: string) => {
-		if (leafId === "") return;
+		if (leafId === "" || mutatingRef.current) return;
+		mutatingRef.current = true;
 		try {
 			await api.setHead(storyId, leafId, casGuard());
 			sandboxHost.eventBus.emit("branch:switched", { headNodeId: leafId });
 			refresh();
 		} catch (error) {
 			notifyActionError(error);
+		} finally {
+			mutatingRef.current = false;
 		}
 	};
 
@@ -619,13 +673,17 @@ export function usePlaySession(storyId: string) {
 				composerHandlerRef.current.send(detail.text, null);
 			}
 		};
+		const onCloseMobileDock = () => setDockOpen(false);
+		const offStoryMutated = onStoryMutated(storyId, refresh);
 		window.addEventListener("dramaticer:sandbox-refresh", onSandboxRefresh);
 		window.addEventListener("dramaticer:floors-mutated", onFloorsMutated);
 		window.addEventListener(
 			"dramaticer:sandbox-composer-action",
 			onComposerAction,
 		);
+		window.addEventListener("dramaticer:close-mobile-dock", onCloseMobileDock);
 		return () => {
+			offStoryMutated();
 			window.removeEventListener(
 				"dramaticer:sandbox-refresh",
 				onSandboxRefresh,
@@ -634,6 +692,10 @@ export function usePlaySession(storyId: string) {
 			window.removeEventListener(
 				"dramaticer:sandbox-composer-action",
 				onComposerAction,
+			);
+			window.removeEventListener(
+				"dramaticer:close-mobile-dock",
+				onCloseMobileDock,
 			);
 		};
 	}, [storyId, sandbox.reload, storyPlugins.reload, refresh]);
@@ -722,13 +784,17 @@ export function usePlaySession(storyId: string) {
 	);
 
 	useEffect(() => {
-		if (!dockOpen) return;
+		if (!dockOpen || contextNodeId !== null) return;
 		const close = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setDockOpen(false);
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setDockOpen(false);
+			}
 		};
 		window.addEventListener("keydown", close);
 		return () => window.removeEventListener("keydown", close);
-	}, [dockOpen]);
+	}, [dockOpen, contextNodeId]);
 
 	// 从抽屉里跳到某一楼时，抽屉让开。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在目标楼层变化时收起
@@ -745,10 +811,12 @@ export function usePlaySession(storyId: string) {
 		});
 
 	usePaletteCommands(
-		// biome-ignore lint/correctness/useExhaustiveDependencies: send 每次渲染都是新的，用它依赖的状态代替
 		useCallback(
 			() => [
-				{ label: "推进一步", run: () => turn.send(PUSH_TURN_TEXT, "advance") },
+				{
+					label: "推进一步",
+					run: () => composerHandlerRef.current.send(PUSH_TURN_TEXT, "advance"),
+				},
 				{ label: "查看上下文", run: () => openContextFull(lastId) },
 				{
 					label: notesOn ? "关掉批注" : "打开批注",
@@ -763,16 +831,7 @@ export function usePlaySession(storyId: string) {
 						]
 					: []),
 			],
-			[
-				openContextFull,
-				lastId,
-				notesOn,
-				visualStageEnabled,
-				stageModeOpen,
-				mode,
-				storyId,
-				turn.streaming,
-			],
+			[openContextFull, lastId, notesOn, visualStageEnabled, stageModeOpen],
 		),
 	);
 
@@ -795,15 +854,54 @@ export function usePlaySession(storyId: string) {
 		}
 	}, [notesOn]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 新楼层出现或开始写时滚到最后
+	// 追踪用户是否在页面底部，向上翻阅旧楼时不再强行拉回底部。
 	useEffect(() => {
-		// 往上加载更早的楼层时留在原处。
+		const onScroll = () => {
+			const doc = document.documentElement;
+			const dist = doc.scrollHeight - (window.scrollY + window.innerHeight);
+			const nearBottom = dist < 110;
+			pinnedToBottomRef.current = nearBottom;
+			setShowJumpBottom(!nearBottom && dist > 260);
+		};
+		window.addEventListener("scroll", onScroll, { passive: true });
+		return () => window.removeEventListener("scroll", onScroll);
+	}, []);
+
+	// 向上加载更早楼层时保持视口位置不跳动。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在楼层数变化后修正滚动偏移
+	useLayoutEffect(() => {
+		const prevHeight = prevScrollHeightRef.current;
+		if (prevHeight === null) return;
+		prevScrollHeightRef.current = null;
+		const delta = document.documentElement.scrollHeight - prevHeight;
+		if (delta > 0) window.scrollBy(0, delta);
+	}, [nodes.length]);
+
+	// 流式输出与新楼层出现时：尊重 ?node= 定位，仅当用户贴近底部时平滑跟随。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 按楼层与流式内容增量跟随底部
+	useEffect(() => {
 		if (olderRef.current) {
 			olderRef.current = false;
 			return;
 		}
-		lastRef.current?.scrollIntoView({ block: "nearest" });
-	}, [nodes.length, turn.streaming === null]);
+		if (focusNode !== null) return;
+		if (!pinnedToBottomRef.current) return;
+		const target = bottomRef.current ?? lastRef.current;
+		target?.scrollIntoView({ block: "end" });
+	}, [
+		nodes.length,
+		turn.streaming?.text,
+		turn.streaming?.blocks,
+		turn.streaming === null,
+		focusNode,
+	]);
+
+	const scrollToBottom = useCallback(() => {
+		pinnedToBottomRef.current = true;
+		setShowJumpBottom(false);
+		const target = bottomRef.current ?? lastRef.current;
+		target?.scrollIntoView({ behavior: "smooth", block: "end" });
+	}, []);
 
 	const title = story.data?.title ?? "";
 	const allowedSet = new Set(sandbox.data?.allowedDomains ?? []);
@@ -814,6 +912,8 @@ export function usePlaySession(storyId: string) {
 	return {
 		story,
 		title,
+		channels: channels.data,
+		needsModel,
 		path,
 		nodes,
 		metaById,
@@ -868,11 +968,15 @@ export function usePlaySession(storyId: string) {
 		imageHint,
 		abort: turn.abort,
 		lastRef,
+		bottomRef,
+		showJumpBottom,
+		scrollToBottom,
 		dockRef,
 		sheetRef,
 		cmpRef,
 		loadOlder: () => {
 			olderRef.current = true;
+			prevScrollHeightRef.current = document.documentElement.scrollHeight;
 			setLimit((value) => value + PAGE);
 		},
 		reloadPath: path.reload,

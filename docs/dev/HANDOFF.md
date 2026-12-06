@@ -3,13 +3,16 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（**独立离线 Android APK 全闭环交付与 Android 15 模拟器实测通过，`ADR-0173`**）：
-  - **SQLite 跨平台驱动与纯 JS 向量回退**：新增 `packages/core/src/store/sqlite-driver.ts`（桌面/服务端默认 `better-sqlite3 + sqlite-vec` 零变更；Android 或 `DRAMATICER_SQLITE_DRIVER=node` 自动切换至 Node 24 内置 `node:sqlite` 并在无 `vec0` 扩展时使用标准 `STRICT` `chunk_vectors` + `memory-vectors.ts` 纯 JS Float32 L2 精确检索）；同步更新 `story-store.ts`、`backup.ts`、`migration-snapshot.ts`、`chunk-index.ts`、`migrations.ts` 与 `migrations-v01-v20.ts`，并补齐 `node-sqlite-driver.test.ts` 与 `android-packaging.test.ts`。
-  - **独立离线 Android 应用 `apps/android/`**（`minSdk=26`、`targetSdk=35`，零第三方 Gradle/Maven 依赖、零新增 npm 依赖 I3）：包含 `EngineManager.java`（防 Zip Slip 解压 `assets/runtime.zip`、托管 `libdramaticer_node.so` + 9 个隔离 `libd_*.so` + `cacert.pem`）、`EngineService.java`（`dataSync` 前台保活）、`DownloadHelper.java`（MediaStore 免存储权限保存至 `下载/Dramaticer/`）与 `MainActivity.java`（纸与墨主题、文件选择、Blob 捕获下载、返回键支持按需切换电脑局域网配对地址）。
-  - **一键打包与 Android 15 实机冒烟**：新增 `scripts/package-android.mjs`（`pnpm run package:android`）与 `scripts/smoke-android.mjs`，产出 `dramaticer-android-v0.1.0-arm64-v8a.apk`（**50.21 MiB**，真机版）与 `dramaticer-android-v0.1.0-x86_64.apk`（**49.19 MiB**）；在 Android 15 模拟器实装启动 **4.57s**（含首次解压）通过 `/api/health` 200（`schemaVersion=97`）、建故事持久化与 WebView 渲染校验；更新 `README.md` 与 `DECISIONS.md`（`ADR-0173`）。
+- 2026-12-06（**v5 现代极简前端重做 + 真实模型与全链路体验深度打磨**）：
+  - **界面视觉与交互重做（Batch 1–4）**：重做外壳与导航（桌面左轨可折叠 / 移动底部导航与弹窗层级防穿透）、书架与新建故事弹窗、故事游玩页（顶栏状态胶囊、正文排版与派生视图行内 Markdown / 卡片元标签折叠、底部渐隐防漏字输入台、紧贴输入台的回到最新按钮、触控友好操作栏、停靠栏健康灯静默策略与本地化显示）、记事百科（实体筛选、编辑态隐显、非人物立绘防 404、无红框聚焦态）、设定与世界图谱（「脚本与权限」独立顶层分页、导入器直导预设、法典换行与标题去重）、原著居中布局、创世工坊满屏双栏与移动端真分页切换、全局/故事设置与模型向导。
+  - **真实模型游玩与核心链路修复**：
+    - `packages/core/src/llm/configure.ts` 新增 `allowSameJudgeFamily`（默认 `false` 保评测严格，服务端运行时传入 `true`），彻底消除单供应商 Day-0 配置 HTTP 500 崩溃；`routes-channels.ts` 兼容 Vertex `apiKeyEnv: null` 往返保存。
+    - `packages/core/src/domain/json-output.ts` 增强容错 JSON 解析（剥离前置思考块、提取围栏 JSON 与平衡括号扫描，新增 `json-output.test.ts`），修复后台开局包与场记解析失败。
+    - `PlayFloorList.tsx` / `usePlayTurnStream.ts` 接入实时 `thinking.delta` 构思状态显示；`routes-next.ts` 与 `routes-chat-transfer.ts` 修复书架「上回说到」摘录清洗与导入聊天默认标题；`TtsSettingsSection.tsx` 修复开关自动保存竞态覆盖本地音色；`PlayComposer.tsx` 改用 `composedPath()` 防止点击推进后卸载按钮触发误收面板。
+  - **全量门禁全绿**：`pnpm check`（`check-invariants`、`typecheck`、`biome` 1,352 文件、`vitest` 363 文件 / 2,940 用例）、`budget.mjs`（首屏 JS 170.1 / 200 KB，CSS 24.6 / 40 KB gzip，0 字体）与双端全量 `pnpm e2e`（167 passed / 3 skipped / 0 failed）全部通过。
 
 ## 下一步
-- Windows 桌面版、Windows 绿色便携版、Android 独立离线版 APK 与 Docker 部署已全部实测就绪；用户可在仓库根目录执行 `git push origin main` 推送全部提交。
+- 重打 Windows 桌面版、Windows 绿色便携版与 Android 双 ABI 离线 APK 并刷新 GitHub Release `v0.1.0`；如需切换 Vertex 写作模型，在本地 `.env` 填入凭证路径、项目与区域后在全局设置开启即可。
 
 ## 眼下要注意
-- `dist-release/` 下已就绪全部可直接分发的安装包与 `SHA256SUMS.txt`（已 gitignore）；根目录未跟踪 `*_AUDIT.md` 仍保持不入库。
+- 根目录未跟踪 `*_AUDIT.md`、`AGENTS.md` 本地修改与 `dist-release/` 均保持不入库。

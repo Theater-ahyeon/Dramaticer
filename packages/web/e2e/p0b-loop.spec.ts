@@ -182,9 +182,18 @@ async function goViaRail(page: Page, label: string): Promise<void> {
 	if ((await input.count()) > 0) {
 		await input.blur();
 	}
-	await page
+	const direct = page
 		.locator("nav.rail")
 		.getByRole("link", { name: new RegExp(label) })
+		.first();
+	if ((await direct.count()) > 0 && (await direct.isVisible())) {
+		await direct.click();
+		return;
+	}
+	await page.locator("nav.rail .toolsbtn").click();
+	await page
+		.locator(".toolmenu")
+		.getByRole("menuitem", { name: new RegExp(label) })
 		.first()
 		.click();
 }
@@ -539,8 +548,10 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await expectNoHorizontalOverflow(page);
 
 		// ── 步骤 5：P0-1 写法切换与持久化 + P0-2 关键事件删除两步确认 + 布局溢出检查 ──
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
-		const modes = page.locator(".meta").getByRole("group", { name: "写法" });
+		const modes = page.locator(".cmp").getByRole("group", { name: "写法" });
+		if (!(await modes.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
 			"深度（实验）",
@@ -559,7 +570,9 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		);
 		expect(enablePlanRes.ok()).toBe(true);
 		await page.reload();
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		if (!(await modes.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
 			"规划（实验）",
@@ -577,38 +590,29 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		).toHaveAttribute("aria-pressed", "true");
 
 		await page.reload();
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		if (!(await modes.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(
-			page
-				.locator(".meta")
-				.getByRole("group", { name: "写法" })
-				.getByRole("button", { name: "规划（实验）" }),
+			modes.getByRole("button", { name: "规划（实验）" }),
 		).toHaveAttribute("aria-pressed", "true");
 
 		const saveDeepPromise = page.waitForResponse(
 			(res) =>
 				res.request().method() === "PUT" && res.url().endsWith("/settings"),
 		);
-		await page
-			.locator(".meta")
-			.getByRole("group", { name: "写法" })
-			.getByRole("button", { name: "深度（实验）" })
-			.click();
+		await modes.getByRole("button", { name: "深度（实验）" }).click();
 		expect((await saveDeepPromise).ok()).toBe(true);
 		await expect(
-			page
-				.locator(".meta")
-				.getByRole("group", { name: "写法" })
-				.getByRole("button", { name: "深度（实验）" }),
+			modes.getByRole("button", { name: "深度（实验）" }),
 		).toHaveAttribute("aria-pressed", "true");
 
 		await page.reload();
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		if (!(await modes.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(
-			page
-				.locator(".meta")
-				.getByRole("group", { name: "写法" })
-				.getByRole("button", { name: "深度（实验）" }),
+			modes.getByRole("button", { name: "深度（实验）" }),
 		).toHaveAttribute("aria-pressed", "true");
 		await expectNoHorizontalOverflow(page);
 

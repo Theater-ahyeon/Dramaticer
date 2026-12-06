@@ -5,10 +5,19 @@ import type {
 } from "@dramaticer/core";
 import type { DirectionView } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
-import { Editable, Tog, useAct, useLoad, useToast } from "./ui";
+import {
+	Editable,
+	TLink,
+	Tog,
+	isImeComposing,
+	onStoryMutated,
+	useAct,
+	useLoad,
+	useToast,
+} from "./ui";
 
 const OPERATIONS: readonly {
 	op: BlueprintSuggestionOperation;
@@ -357,9 +366,18 @@ export function DirectionPanel({
 							<input
 								value={draft}
 								placeholder="写下一件想看到的事"
+								disabled={busy}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
-									if (event.key !== "Enter" || draft.trim() === "") return;
+									if (
+										busy ||
+										isImeComposing(event) ||
+										event.key !== "Enter" ||
+										draft.trim() === ""
+									) {
+										return;
+									}
+									event.preventDefault();
 									run({ op: "add-want", text: draft.trim() });
 									setDraft("");
 								}}
@@ -410,8 +428,22 @@ export function DirectionPanel({
 /** 剧情走向页：两栏加 AI 建议与修改历史。 */
 export function DirectionPage() {
 	const { storyId = "" } = useParams();
+	const [search] = useSearchParams();
+	const focus = search.get("focus");
 	const act = useAct();
 	const toast = useToast();
+	const [directionTick, setDirectionTick] = useState(0);
+	const [askingOp, setAskingOp] = useState<BlueprintSuggestionOperation | null>(
+		null,
+	);
+	const [busyId, setBusyId] = useState<string | null>(null);
+	const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+	const channels = useLoad(
+		() => api.getChannels().catch(() => null),
+		[storyId],
+	);
+	const needsModel =
+		channels.data !== null && channels.data.roles.writer === null;
 	const suggestions = useLoad(
 		() => api.getBlueprintSuggestions(storyId, "pending"),
 		[storyId],
@@ -420,12 +452,48 @@ export function DirectionPage() {
 	const livingWorld = useLoad(() => api.getLivingWorld(storyId), [storyId]);
 	const [idea, setIdea] = useState("");
 
+	useEffect(
+		() => () => {
+			for (const timer of timersRef.current) clearTimeout(timer);
+			timersRef.current = [];
+		},
+		[],
+	);
+
+	useEffect(
+		() =>
+			onStoryMutated(storyId, () => {
+				setDirectionTick((value) => value + 1);
+				suggestions.reload();
+				versions.reload();
+				livingWorld.reload();
+			}),
+		[storyId, suggestions.reload, versions.reload, livingWorld.reload],
+	);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 重载走向数据后需重新定位焦点节点
+	useEffect(() => {
+		if (focus === null) return;
+		const timer = setTimeout(() => {
+			const el = document.querySelector(`[data-id="${CSS.escape(focus)}"]`);
+			if (el !== null) {
+				el.classList.add("is-focus");
+				el.scrollIntoView({ block: "center" });
+			}
+		}, 120);
+		return () => clearTimeout(timer);
+	}, [focus, directionTick]);
+
 	usePaletteCommands(
 		useCallback(
 			() => [
 				{
 					label: "让 AI 补全剧情走向",
 					run: () => {
+						if (needsModel) {
+							toast("请先前往「全局设置」连接模型");
+							return;
+						}
 						void api
 							.requestBlueprintSuggestions(storyId, { operation: "complete" })
 							.then(() => toast("已经交给后台"))
@@ -435,6 +503,10 @@ export function DirectionPage() {
 				{
 					label: "让 AI 找剧情走向的漏洞",
 					run: () => {
+						if (needsModel) {
+							toast("请先前往「全局设置」连接模型");
+							return;
+						}
 						void api
 							.requestBlueprintSuggestions(storyId, {
 								operation: "find-flaws",
@@ -444,34 +516,58 @@ export function DirectionPage() {
 					},
 				},
 			],
-			[storyId, toast],
+			[storyId, toast, needsModel],
 		),
 	);
 
-	const ask = (operation: BlueprintSuggestionOperation) =>
-		act(
-			() =>
-				api.requestBlueprintSuggestions(storyId, {
-					operation,
-					...(idea.trim() === "" ? {} : { note: idea.trim() }),
-				}),
-			() => {
-				toast("已经交给后台");
-				setTimeout(() => suggestions.reload(), 6000);
-				setTimeout(() => suggestions.reload(), 20000);
-			},
-		);
+	const ask = async (operation: BlueprintSuggestionOperation) => {
+		if (askingOp !== null) return;
+		if (needsModel) {
+			toast("请先前往「全局设置」连接模型后再使用 AI 建议");
+			return;
+		}
+		setAskingOp(operation);
+		try {
+			await act(
+				() =>
+					api.requestBlueprintSuggestions(storyId, {
+						operation,
+						...(idea.trim() === "" ? {} : { note: idea.trim() }),
+					}),
+				() => {
+					setIdea("");
+					toast("已提交给后台生成建议，稍后会自动刷新");
+					for (const timer of timersRef.current) clearTimeout(timer);
+					timersRef.current = [
+						setTimeout(() => suggestions.reload(), 5000),
+						setTimeout(() => suggestions.reload(), 15000),
+					];
+				},
+			);
+		} finally {
+			setAskingOp(null);
+		}
+	};
 
 	return (
 		<section data-view="direction">
 			<div className="vh">
 				<h1>剧情走向</h1>
 			</div>
+			{needsModel ? (
+				<output className="setup-banner" style={{ marginBottom: 14 }}>
+					<span>尚未连接模型；AI 补全、找漏洞与走向建议需先连接模型。</span>
+					<TLink className="btn gold sm" to="/settings">
+						去连接模型
+					</TLink>
+				</output>
+			) : null}
 			<div className="dirask-bar">
 				<div className="dirask">
 					<input
 						value={idea}
 						placeholder="补充想法（可选）"
+						disabled={askingOp !== null}
 						onChange={(event) => setIdea(event.target.value)}
 					/>
 					{OPERATIONS.map((item) => (
@@ -479,14 +575,19 @@ export function DirectionPage() {
 							type="button"
 							key={item.op}
 							className="btn sm"
-							onClick={() => ask(item.op)}
+							disabled={askingOp !== null || needsModel}
+							onClick={() => void ask(item.op)}
 						>
-							{item.label}
+							{askingOp === item.op ? "提交中…" : item.label}
 						</button>
 					))}
 				</div>
 			</div>
-			<DirectionPanel storyId={storyId} />
+			<DirectionPanel
+				storyId={storyId}
+				tick={directionTick}
+				onChanged={() => versions.reload()}
+			/>
 
 			<div className="dirside">
 				<div className="label">
@@ -498,79 +599,95 @@ export function DirectionPage() {
 				{(suggestions.data?.suggestions ?? []).length === 0 ? (
 					<p className="v4empty">没有待处理的建议。</p>
 				) : null}
-				{(suggestions.data?.suggestions ?? []).map((suggestion) => (
-					<div className="dirsug" key={suggestion.id}>
-						<span className="pill teal">{suggestion.title}</span>
-						<p>{suggestion.reason}</p>
-						<div className="dirctl">
-							<button
-								type="button"
-								className="btn sm gold"
-								onClick={() =>
-									act(
-										() => api.acceptBlueprintSuggestion(suggestion.id),
-										() => {
-											suggestions.reload();
-											toast("已按建议修改");
-										},
-									)
-								}
-							>
-								接受
-							</button>
-							<button
-								type="button"
-								className="btn sm"
-								onClick={() =>
-									act(
-										() => api.rejectBlueprintSuggestion(suggestion.id),
-										() => {
-											suggestions.reload();
-											toast("已忽略");
-										},
-									)
-								}
-							>
-								不要
-							</button>
+				{(suggestions.data?.suggestions ?? []).map((suggestion) => {
+					const sugKey = String(suggestion.id);
+					return (
+						<div className="dirsug" key={suggestion.id}>
+							<span className="pill teal">{suggestion.title}</span>
+							<p>{suggestion.reason}</p>
+							<div className="dirctl">
+								<button
+									type="button"
+									className="btn sm gold"
+									disabled={busyId === sugKey}
+									onClick={() => {
+										setBusyId(sugKey);
+										void act(
+											() => api.acceptBlueprintSuggestion(suggestion.id),
+											() => {
+												setDirectionTick((value) => value + 1);
+												suggestions.reload();
+												versions.reload();
+												toast("已按建议修改");
+											},
+										).finally(() => setBusyId(null));
+									}}
+								>
+									接受
+								</button>
+								<button
+									type="button"
+									className="btn sm"
+									disabled={busyId === sugKey}
+									onClick={() => {
+										setBusyId(sugKey);
+										void act(
+											() => api.rejectBlueprintSuggestion(suggestion.id),
+											() => {
+												suggestions.reload();
+												toast("已忽略");
+											},
+										).finally(() => setBusyId(null));
+									}}
+								>
+									不要
+								</button>
+							</div>
 						</div>
-					</div>
-				))}
+					);
+				})}
 				{(versions.data?.versions.length ?? 0) > 0 ? (
 					<details>
 						<summary className="label">
 							修改历史 · {versions.data?.versions.length} 版
 						</summary>
 						<div className="rows">
-							{[...(versions.data?.versions ?? [])].reverse().map((version) => (
-								<div key={`${version.nodeId}-${version.seq}`}>
-									<span>
-										{version.source === "ai" ? "AI" : "你"} · {version.changes}{" "}
-										处修改 · {new Date(version.createdAt).toLocaleString()}
-									</span>
-									<span>
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() =>
-												act(
-													() =>
-														api.editStoryBlueprint(storyId, {
-															versionNodeId: version.nodeId,
-															versionSeq: version.seq,
-														}),
-													() => {
-														versions.reload();
-														toast("已回到这一版");
-													},
-												)
-											}
-										>
-											回到这一版
-										</button>
-									</span>
-								</div>
-							))}
+							{[...(versions.data?.versions ?? [])].reverse().map((version) => {
+								const versionKey = `${version.nodeId}-${version.seq}`;
+								return (
+									<div key={versionKey}>
+										<span>
+											{version.source === "ai" ? "AI" : "你"} ·{" "}
+											{version.changes} 处修改 ·{" "}
+											{new Date(version.createdAt).toLocaleString()}
+										</span>
+										<span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												disabled={busyId === versionKey}
+												onClick={() => {
+													setBusyId(versionKey);
+													void act(
+														() =>
+															api.editStoryBlueprint(storyId, {
+																versionNodeId: version.nodeId,
+																versionSeq: version.seq,
+															}),
+														() => {
+															setDirectionTick((value) => value + 1);
+															versions.reload();
+															toast("已回到这一版");
+														},
+													).finally(() => setBusyId(null));
+												}}
+											>
+												回到这一版
+											</button>
+										</span>
+									</div>
+								);
+							})}
 						</div>
 					</details>
 				) : null}

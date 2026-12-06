@@ -86,7 +86,7 @@ test.describe("导入体检（设定页）", () => {
 		await expect(chip(page, "常识")).toHaveText("常识 1");
 		await expect(chip(page, "人物地点")).toHaveText("人物地点 1");
 		await expect(chip(page, "未分类")).toHaveText(/ 1$/);
-		await expect(chip(page, "插件残留")).toHaveText("插件残留 1");
+		await expect(chip(page, "旧总结")).toHaveText("旧总结 1");
 
 		const before = Number(await view.locator(".cost .big.was").innerText());
 		const after = Number(

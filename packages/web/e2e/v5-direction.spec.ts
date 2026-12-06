@@ -241,7 +241,7 @@ test.describe("剧情走向一页", () => {
 		await expect(page.locator(".meta")).toContainText(
 			"本故事固定写法，仅手动切换",
 		);
-		const modes = page.locator(".meta").getByRole("group", { name: "写法" });
+		const modes = page.locator(".cmp").getByRole("group", { name: "写法" });
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
 			"规划（实验）",
@@ -274,10 +274,12 @@ test.describe("剧情走向一页", () => {
 			.toBe("fast");
 
 		await page.reload();
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
 		const reloadedModes = page
-			.locator(".meta")
+			.locator(".cmp")
 			.getByRole("group", { name: "写法" });
+		if (!(await reloadedModes.isVisible())) {
+			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		}
 		await expect(reloadedModes.getByRole("button")).toHaveText([
 			"快速",
 			"规划（实验）",

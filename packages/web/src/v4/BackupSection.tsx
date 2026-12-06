@@ -73,6 +73,11 @@ export function BackupSection() {
 		try {
 			const bytes = new Uint8Array(await selectedFile.arrayBuffer());
 			const res: RestoreResult = await api.restoreBackup(bytes);
+			try {
+				localStorage.removeItem("dramaticer.lastStory");
+			} catch {
+				// 隐私模式下忽略
+			}
 			setSelectedFile(null);
 			setConfirming(false);
 			setMessage(

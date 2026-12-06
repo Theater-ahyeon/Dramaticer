@@ -80,7 +80,16 @@ export function resolveDockReplayTarget(
 export interface DockHealthBarBodyProps extends DockHealthBarProps {
 	readonly health: BackgroundHealthView;
 	readonly expanded: boolean;
+	readonly showDetails?: boolean;
 	readonly onToggleExpanded: () => void;
+}
+
+function healthNeedsAttention(health: BackgroundHealthView): boolean {
+	return (
+		headlineOf(health).light === "red" ||
+		(health.staleBranches?.length ?? 0) > 0 ||
+		health.activeReplay?.status === "staging"
+	);
 }
 
 export function DockHealthBarBody({
@@ -91,11 +100,13 @@ export function DockHealthBarBody({
 	onReplay,
 	onSwitchBranch,
 	expanded,
+	showDetails: showDetailsProp,
 	onToggleExpanded,
 }: DockHealthBarBodyProps) {
 	const headline = headlineOf(health);
 	const staleBranches = health.staleBranches ?? [];
-	const showDetails = expanded || headline.light !== "green";
+	const showDetails =
+		showDetailsProp ?? (expanded || healthNeedsAttention(health));
 	const startTarget = resolveDockReplayTarget(health, fallbackStartNodeId);
 
 	return (
@@ -103,24 +114,6 @@ export function DockHealthBarBody({
 			className={`dock-health is-${headline.light}`}
 			aria-label="后台状态"
 		>
-			<div className="dock-health-head">
-				<span className="dock-health-title">
-					<span
-						className={`health-dot is-${headline.light}`}
-						aria-hidden="true"
-					/>
-					<span>{headline.text}</span>
-				</span>
-				<button
-					type="button"
-					className="btn ghost sm"
-					aria-expanded={showDetails}
-					onClick={onToggleExpanded}
-				>
-					{expanded ? "收起" : "重放管理"}
-				</button>
-			</div>
-
 			{showDetails ? (
 				<div className="dock-health-body">
 					{health.failedNodeId !== null ? (
@@ -208,6 +201,23 @@ export function DockHealthBarBody({
 					</div>
 				</div>
 			) : null}
+			<div className="dock-health-head">
+				<span className="dock-health-title">
+					<span
+						className={`health-dot is-${headline.light}`}
+						aria-hidden="true"
+					/>
+					<span>{headline.text}</span>
+				</span>
+				<button
+					type="button"
+					className="btn ghost sm"
+					aria-expanded={showDetails}
+					onClick={onToggleExpanded}
+				>
+					{showDetails ? "收起" : "重放管理"}
+				</button>
+			</div>
 		</section>
 	);
 }
@@ -221,7 +231,9 @@ export function DockHealthBar({
 	onReplay,
 	onSwitchBranch,
 }: DockHealthBarProps) {
-	const [expanded, setExpanded] = useState(false);
+	const [expandedOverride, setExpandedOverride] = useState<boolean | null>(
+		null,
+	);
 
 	if (health === null) {
 		return (
@@ -236,6 +248,9 @@ export function DockHealthBar({
 		);
 	}
 
+	const defaultOpen = healthNeedsAttention(health);
+	const showDetails = expandedOverride ?? defaultOpen;
+
 	return (
 		<DockHealthBarBody
 			health={health}
@@ -244,8 +259,11 @@ export function DockHealthBar({
 			onJumpToNode={onJumpToNode}
 			onReplay={onReplay}
 			onSwitchBranch={onSwitchBranch}
-			expanded={expanded}
-			onToggleExpanded={() => setExpanded((value) => !value)}
+			expanded={showDetails}
+			showDetails={showDetails}
+			onToggleExpanded={() =>
+				setExpandedOverride((prev) => !(prev ?? defaultOpen))
+			}
 		/>
 	);
 }

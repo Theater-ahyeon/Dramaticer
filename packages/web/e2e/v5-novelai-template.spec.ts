@@ -18,6 +18,7 @@ test.describe("NovelAI 模板扩展参数", () => {
 		page,
 	}) => {
 		await page.goto("/settings");
+		await page.getByRole("button", { name: "视觉与朗读" }).click();
 		await expect(
 			page.getByRole("region", { name: "NovelAI 模板" }),
 		).toHaveCount(0);

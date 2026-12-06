@@ -2,27 +2,36 @@
 
 export type RouteName =
 	| "library"
+	| "worldsmith"
+	| "canon"
 	| "play"
 	| "memory"
 	| "outline"
 	| "lore"
 	| "prefs"
+	| "settings"
 	| "classic"
 	| "login";
 
 /** 导航栏里的先后顺序；转场按它决定往上还是往下滑。 */
 const ORDER: readonly RouteName[] = [
 	"library",
+	"worldsmith",
+	"canon",
 	"play",
 	"memory",
 	"outline",
 	"lore",
 	"prefs",
+	"settings",
 ];
 
 export function routeOf(pathname: string): RouteName {
 	if (pathname === "/") return "library";
 	if (pathname === "/login") return "login";
+	if (pathname.startsWith("/settings")) return "settings";
+	if (pathname.startsWith("/worldsmith")) return "worldsmith";
+	if (pathname.startsWith("/canon")) return "canon";
 	const view = pathname.split("/")[3];
 	return (ORDER as readonly string[]).includes(view ?? "")
 		? (view as RouteName)
@@ -64,6 +73,8 @@ export function reducedMotion(): boolean {
 // ---- 页面转场 ----
 
 let settle: (() => void) | null = null;
+let transitionSeq = 0;
+let themeSeq = 0;
 
 /** 新页面已经提交到 DOM；外壳在 layout effect 里调用。 */
 export function routeCommitted(): void {
@@ -74,7 +85,10 @@ export function routeCommitted(): void {
 function direction(from: RouteName, to: RouteName): string {
 	if (from === "library" && to !== "library") return "in";
 	if (to === "library" && from !== "library") return "out";
-	return ORDER.indexOf(to) >= ORDER.indexOf(from) ? "down" : "up";
+	const fromIdx = ORDER.indexOf(from);
+	const toIdx = ORDER.indexOf(to);
+	if (fromIdx === -1 || toIdx === -1) return "in";
+	return toIdx >= fromIdx ? "down" : "up";
 }
 
 /**
@@ -94,12 +108,14 @@ export function travel(toPath: string, change: () => void): void {
 		change();
 		return;
 	}
+	const seq = ++transitionSeq;
 	const root = document.documentElement;
 	root.dataset.dir = direction(from, to);
 	stage.pulse(0.6);
 	const transition = document.startViewTransition(
 		() =>
 			new Promise<void>((resolve) => {
+				settle?.();
 				settle = resolve;
 				change();
 				// 路由没有变化（例如被拦下）时也要放行。
@@ -107,7 +123,9 @@ export function travel(toPath: string, change: () => void): void {
 			}),
 	);
 	transition.finished.finally(() => {
-		delete root.dataset.dir;
+		if (transitionSeq === seq) {
+			delete root.dataset.dir;
+		}
 	});
 }
 
@@ -154,14 +172,61 @@ export function setTheme(theme: Theme): void {
 		applyTheme(theme);
 		return;
 	}
+	const seq = ++themeSeq;
 	const root = document.documentElement;
 	root.classList.add("theme-swap");
 	const transition = document.startViewTransition(() => applyTheme(theme));
-	transition.finished.finally(() => root.classList.remove("theme-swap"));
+	transition.finished.finally(() => {
+		if (themeSeq === seq) {
+			root.classList.remove("theme-swap");
+		}
+	});
 }
 
 export function nextTheme(theme: Theme): Theme {
 	return THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length] ?? "auto";
 }
 
-if (typeof document !== "undefined") applyTheme(storedTheme());
+// ---- 正文字体（默认现代无衬线，可选书卷衬线，绝不回退 SimSun） ----
+
+export type ProseFont = "sans" | "serif";
+
+const PROSE_FONT_KEY = "dramaticer.proseFont";
+const PROSE_FONT_EVENT = "dramaticer:proseFont";
+
+export function storedProseFont(): ProseFont {
+	try {
+		return localStorage.getItem(PROSE_FONT_KEY) === "serif" ? "serif" : "sans";
+	} catch {
+		return "sans";
+	}
+}
+
+function applyProseFont(font: ProseFont): void {
+	const root = document.documentElement;
+	if (font === "serif") root.dataset.proseFont = "serif";
+	else delete root.dataset.proseFont;
+}
+
+export function onProseFontChange(
+	listener: (font: ProseFont) => void,
+): () => void {
+	const handle = () => listener(storedProseFont());
+	window.addEventListener(PROSE_FONT_EVENT, handle);
+	return () => window.removeEventListener(PROSE_FONT_EVENT, handle);
+}
+
+export function setProseFont(font: ProseFont): void {
+	try {
+		localStorage.setItem(PROSE_FONT_KEY, font);
+	} catch {
+		// 隐私模式下仅当次生效。
+	}
+	applyProseFont(font);
+	window.dispatchEvent(new Event(PROSE_FONT_EVENT));
+}
+
+if (typeof document !== "undefined") {
+	applyTheme(storedTheme());
+	applyProseFont(storedProseFont());
+}

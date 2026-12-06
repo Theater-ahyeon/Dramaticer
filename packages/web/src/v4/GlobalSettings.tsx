@@ -1,11 +1,21 @@
 import type { ChannelsView } from "@dramaticer/protocol";
 import { Suspense, lazy, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { LanAccessSection } from "./LanAccessSection";
-import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
+import {
+	type ProseFont,
+	type Theme,
+	onProseFontChange,
+	onThemeChange,
+	setProseFont,
+	setTheme,
+	storedProseFont,
+	storedTheme,
+} from "./stage";
 import { Seg, errorText } from "./ui";
 
 const LazyImageSettings = lazy(() =>
@@ -19,15 +29,34 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 	judge: "评测",
 };
 
-/** 全局设置：模型与渠道、生图、外观。不属于任何一个故事。 */
+type SettingsSection = "channels" | "visual" | "lan" | "appearance";
+
+const SECTIONS: readonly {
+	readonly id: SettingsSection;
+	readonly label: string;
+}[] = [
+	{ id: "channels", label: "模型与渠道" },
+	{ id: "visual", label: "视觉与朗读" },
+	{ id: "lan", label: "局域网配对" },
+	{ id: "appearance", label: "外观与备份" },
+];
+
+/** 全局设置：左侧固定分组目录 + 右侧单组内容区，首屏直达模型配置与保存测试。 */
 export function GlobalSettings() {
+	const [search, setSearch] = useSearchParams();
+	const rawSection = search.get("section");
+	const section: SettingsSection = SECTIONS.some((s) => s.id === rawSection)
+		? (rawSection as SettingsSection)
+		: "channels";
 	const [view, setView] = useState<ChannelsView | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
+	const [proseFont, setProseFontState] = useState<ProseFont>(storedProseFont);
 	const [advanced, setAdvanced] = useState(0);
 	const [visualExpanded, setVisualExpanded] = useState(false);
 
 	useEffect(() => onThemeChange(setThemeState), []);
+	useEffect(() => onProseFontChange(setProseFontState), []);
 	useEffect(() => {
 		api
 			.getChannels()
@@ -35,115 +64,188 @@ export function GlobalSettings() {
 			.catch((value: unknown) => setError(errorText(value)));
 	}, []);
 
+	const selectSection = (next: SettingsSection) => {
+		setSearch(next === "channels" ? {} : { section: next }, { replace: true });
+	};
+
 	const configured = view !== null && view.roles.writer !== null;
 
 	return (
 		<section data-view="settings" className="global-settings">
-			<div className="vh">
+			<div className="vh gs-head">
 				<div>
-					<h1>设置</h1>
+					<h1>全局设置</h1>
+					<p>
+						管理模型渠道、视觉后端、局域网配对、外观与备份，跨所有故事共用。
+					</p>
 				</div>
 			</div>
 
-			<div className="card-block">
-				<h2>外观</h2>
-				<Seg<Theme>
-					label="外观"
-					value={theme}
-					options={[
-						{ v: "auto", label: "跟随系统" },
-						{ v: "light", label: "亮" },
-						{ v: "dark", label: "暗" },
-					]}
-					onChange={(value) => {
-						setThemeState(value);
-						setTheme(value);
-					}}
-				/>
-			</div>
+			<div className="gs-layout">
+				<nav className="gs-nav" aria-label="全局设置分组">
+					{SECTIONS.map((item) => (
+						<button
+							key={item.id}
+							type="button"
+							className="gs-nav-btn"
+							aria-current={section === item.id ? "page" : undefined}
+							onClick={() => selectSection(item.id)}
+						>
+							{item.label}
+						</button>
+					))}
+				</nav>
 
-			<div className="card-block">
-				<h2>模型与渠道</h2>
-				{error !== null ? <div className="v4err">{error}</div> : null}
-				{view === null && error === null ? (
-					<p className="muted">读取中…</p>
-				) : null}
-				{view !== null ? (
-					<>
-						{configured ? (
-							<ul className="role-summary" aria-label="当前使用的模型">
-								{Object.entries(view.roles).map(([role, alias]) => {
-									const model = view.models.find(
-										(item) => item.alias === alias,
-									);
-									return (
-										<li key={role}>
-											<span>{ROLE_LABELS[role] ?? role}</span>
-											<b>{model?.id ?? alias ?? "未设置"}</b>
-										</li>
-									);
-								})}
-							</ul>
-						) : (
-							<p className="muted">还没有连接模型。</p>
-						)}
-						{view.warnings.length > 0 ? (
-							<ul className="channel-warnings" aria-label="配置提醒">
-								{view.warnings.map((warning) => (
-									<li key={warning}>{warning}</li>
-								))}
-							</ul>
-						) : null}
-						<h3 className="wizard-title">
-							{configured ? "添加或更换模型" : "连接模型"}
-						</h3>
-						<div className="wizard-layout">
-							<ChannelWizard
-								view={view}
-								onSaved={(next) => {
-									setView(next);
-									setAdvanced((value) => value + 1);
-								}}
-							/>
-							<aside className="wizard-guide" aria-label="连接说明">
-								<h4>配置要点</h4>
-								<ul>
-									<li>
-										密钥仅写入本地环境变量文件，不会进入故事导出包或前端日志。
-									</li>
-									<li>获取模型列表后可分别指定正文模型与后台整理模型。</li>
-									<li>如需多渠道保底、限流或嵌入模型，请展开下方折叠面板。</li>
-								</ul>
-							</aside>
+				<div className="gs-pane">
+					{section === "channels" ? (
+						<div className="gs-section">
+							<div className="gs-section-head">
+								<h2>模型与渠道</h2>
+								{configured && view !== null ? (
+									<ul className="role-summary" aria-label="当前使用的模型">
+										{Object.entries(view.roles).map(([role, alias]) => {
+											const model = view.models.find(
+												(item) => item.alias === alias,
+											);
+											return (
+												<li key={role}>
+													<span>{ROLE_LABELS[role] ?? role}</span>
+													<b>{model?.id ?? alias ?? "未设置"}</b>
+												</li>
+											);
+										})}
+									</ul>
+								) : null}
+							</div>
+							{error !== null ? <div className="v4err">{error}</div> : null}
+							{view === null && error === null ? (
+								<p className="muted">读取中…</p>
+							) : null}
+							{view !== null ? (
+								<>
+									{configured ? null : (
+										<p className="muted gs-lead-hint">
+											选一家供应商填入 API
+											Key（或勾选本地服务无需密钥），保存并测试即可开始创作。
+										</p>
+									)}
+									{view.warnings.length > 0 ? (
+										<ul className="channel-warnings" aria-label="配置提醒">
+											{view.warnings.map((warning) => (
+												<li key={warning}>{warning}</li>
+											))}
+										</ul>
+									) : null}
+									<ChannelWizard
+										view={view}
+										onSaved={(next) => {
+											setView(next);
+											setAdvanced((value) => value + 1);
+										}}
+									/>
+									<p className="muted gs-footnote">
+										密钥仅写入本地环境变量文件，不会进入导出包或日志；如需多渠道保底、限流或按岗位分流，可展开下方多渠道管理。
+									</p>
+									<details className="advanced">
+										<summary>高级配置（多渠道、保底、岗位）</summary>
+										<ChannelsAdvanced
+											key={advanced}
+											initialView={view}
+											onSaved={(next) => setView(next)}
+										/>
+									</details>
+								</>
+							) : null}
 						</div>
-						<details className="advanced">
-							<summary>高级配置（多渠道、保底、岗位、嵌入模型）</summary>
-							<ChannelsAdvanced key={advanced} />
-						</details>
-					</>
-				) : null}
+					) : null}
+
+					{section === "visual" ? (
+						<div className="gs-section">
+							<h2>视觉与朗读</h2>
+							<p className="muted">
+								生图后端与工作流模板跨所有故事共用；具体故事的视觉舞台与逐段朗读开关请前往对应故事的「设置
+								· 功能」启用。
+							</p>
+							<div className="wizard-row" style={{ marginTop: 12 }}>
+								<button
+									type="button"
+									className="btn"
+									aria-expanded={visualExpanded}
+									onClick={() => setVisualExpanded((value) => !value)}
+								>
+									{visualExpanded
+										? "收起全局生图配置"
+										: "配置全局生图后端与模板"}
+								</button>
+							</div>
+							{visualExpanded ? (
+								<Suspense
+									fallback={<p className="muted">正在加载视觉控制台…</p>}
+								>
+									<LazyImageSettings storyId={null} />
+								</Suspense>
+							) : null}
+						</div>
+					) : null}
+
+					{section === "lan" ? (
+						<div className="gs-section">
+							<LanAccessSection />
+						</div>
+					) : null}
+
+					{section === "appearance" ? (
+						<div className="gs-section">
+							<h2>外观</h2>
+							<div className="appearance-rows">
+								<div className="appearance-row">
+									<div>
+										<strong>界面主题</strong>
+										<p className="muted">
+											支持素纸亮色与深墨暗色，默认跟随系统。
+										</p>
+									</div>
+									<Seg<Theme>
+										label="外观"
+										value={theme}
+										options={[
+											{ v: "auto", label: "跟随系统" },
+											{ v: "light", label: "亮" },
+											{ v: "dark", label: "暗" },
+										]}
+										onChange={(value) => {
+											setThemeState(value);
+											setTheme(value);
+										}}
+									/>
+								</div>
+								<div className="appearance-row">
+									<div>
+										<strong>正文字体</strong>
+										<p className="muted">
+											默认采用现代无衬线阅读栈，也可切为书卷衬线（思源/霞鹜）。
+										</p>
+									</div>
+									<Seg<ProseFont>
+										label="正文字体"
+										value={proseFont}
+										options={[
+											{ v: "sans", label: "现代无衬线" },
+											{ v: "serif", label: "书卷衬线" },
+										]}
+										onChange={(value) => {
+											setProseFontState(value);
+											setProseFont(value);
+										}}
+									/>
+								</div>
+							</div>
+							<hr className="gs-sep" />
+							<BackupSection />
+						</div>
+					) : null}
+				</div>
 			</div>
-
-			<div className="card-block">
-				<h2>视觉舞台扩展</h2>
-				<p className="muted">
-					生图后端与工作流模板默认收纳；需要时再按需展开，具体故事开关请到故事「设置
-					· 功能」启用。
-				</p>
-				{visualExpanded ? (
-					<Suspense fallback={<p className="muted">正在加载视觉控制台…</p>}>
-						<LazyImageSettings storyId={null} />
-					</Suspense>
-				) : (
-					<button type="button" onClick={() => setVisualExpanded(true)}>
-						配置全局生图后端与模板
-					</button>
-				)}
-			</div>
-
-			<LanAccessSection />
-
-			<BackupSection />
 		</section>
 	);
 }

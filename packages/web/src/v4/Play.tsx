@@ -20,7 +20,17 @@ const StageModeView = lazy(() =>
 	import("./StageModeView").then((m) => ({ default: m.StageModeView })),
 );
 
-/** 故事页：书页式正文、页边批注、玻璃输入台，右侧是停靠栏。 */
+const DOCK_COLLAPSED_KEY = "dramaticer.dockCollapsed";
+
+function storedDockCollapsed(): boolean {
+	try {
+		return localStorage.getItem(DOCK_COLLAPSED_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+/** 故事页：全高极简阅读画布、顶部吸顶工具栏、底置复合输入台，右侧贴边停靠栏可一键收起进入纯阅读。 */
 export function Play() {
 	const { storyId = "" } = useParams();
 	const location = useLocation();
@@ -33,6 +43,27 @@ export function Play() {
 		navState?.sessionZeroPrompt === true,
 	);
 	const [szModalOpen, setSzModalOpen] = useState(false);
+	const [desktopDockCollapsed, setDesktopDockCollapsed] =
+		useState<boolean>(storedDockCollapsed);
+
+	const toggleDesktopDock = () => {
+		setDesktopDockCollapsed((prev) => {
+			const next = !prev;
+			try {
+				localStorage.setItem(DOCK_COLLAPSED_KEY, next ? "1" : "0");
+			} catch {
+				// 隐私模式仅本次生效。
+			}
+			return next;
+		});
+	};
+
+	const writerAlias = session.channels?.roles.writer ?? null;
+	const writerModelLabel =
+		writerAlias === null
+			? null
+			: (session.channels?.models.find((m) => m.alias === writerAlias)?.id ??
+				writerAlias);
 
 	const dismissSzBanner = () => {
 		setSzBanner(false);
@@ -51,8 +82,22 @@ export function Play() {
 
 	if (session.path.error !== null) {
 		return (
-			<div className="v4err">
-				{session.path.error} <TLink to="/">回到书架</TLink>
+			<div
+				className="v4err"
+				style={{
+					display: "flex",
+					alignItems: "center",
+					gap: 10,
+					flexWrap: "wrap",
+				}}
+			>
+				<span>{session.path.error}</span>
+				<button type="button" className="btn sm" onClick={session.refresh}>
+					重试
+				</button>
+				<TLink className="btn ghost sm" to="/">
+					回到书架
+				</TLink>
 			</div>
 		);
 	}
@@ -65,7 +110,7 @@ export function Play() {
 				health={session.backgroundHealth}
 				onJumpToNode={session.jumpToNode}
 			/>
-			<div className="play">
+			<div className={desktopDockCollapsed ? "play dock-collapsed" : "play"}>
 				<div
 					className={session.notesOn ? "sheet" : "sheet nonotes"}
 					id="sheet"
@@ -80,32 +125,23 @@ export function Play() {
 						floorCount={session.nodes.length}
 						busy={session.busy}
 						dockOpen={session.dockOpen}
+						desktopDockCollapsed={desktopDockCollapsed}
+						writerModelLabel={writerModelLabel}
+						mode={session.mode}
 						recap={session.dock.data?.recap}
 						visualStageEnabled={session.visualStageEnabled}
 						stageModeOpen={session.stageModeOpen}
 						onToggleStageMode={() =>
 							session.setStageModeOpen((value) => !value)
 						}
+						onToggleDesktopDock={toggleDesktopDock}
 						onSwitchBranch={session.switchBranch}
 						onOpenTree={() => session.setTreeOpen(true)}
 						onOpenDock={() => session.setDockOpen(true)}
 						onReloadStory={session.story.reload}
 					/>
 					{szBanner ? (
-						<aside
-							className="sz-banner"
-							aria-label="开局校准引导"
-							style={{
-								display: "flex",
-								alignItems: "center",
-								justifyContent: "space-between",
-								gap: 8,
-								padding: "8px 14px",
-								margin: "6px 0",
-								borderRadius: 8,
-								background: "var(--surface-2, rgba(255,255,255,0.04))",
-							}}
-						>
+						<aside className="sz-banner" aria-label="开局校准引导">
 							<span className="muted">
 								可先花 30 秒校准开局切入点与关系张力，也可直接开演。
 							</span>
@@ -137,16 +173,6 @@ export function Play() {
 							className="sz-banner"
 							aria-label="兼容扩展提示"
 							data-testid="compat-turn-banner"
-							style={{
-								display: "flex",
-								alignItems: "center",
-								justifyContent: "space-between",
-								gap: 8,
-								padding: "8px 14px",
-								margin: "6px 0",
-								borderRadius: 8,
-								background: "var(--surface-2, rgba(255,255,255,0.04))",
-							}}
 						>
 							<span className="muted">{session.compatNotice.summary}</span>
 							<div style={{ display: "flex", gap: 6 }}>
@@ -181,7 +207,19 @@ export function Play() {
 							/>
 						</Suspense>
 					) : null}
-					<PlayFloorList storyId={storyId} session={session} />
+					{session.needsModel ? (
+						<output className="setup-banner play-setup-banner">
+							<span>还没有连接写作模型，先配置模型后即可开始对话与推进。</span>
+							<TLink className="btn gold sm" to="/settings">
+								去连接模型
+							</TLink>
+						</output>
+					) : null}
+					<PlayFloorList
+						storyId={storyId}
+						session={session}
+						onOpenSessionZero={() => setSzModalOpen(true)}
+					/>
 					<PlayComposer storyId={storyId} session={session} />
 				</div>
 				{session.dockOpen ? (
@@ -212,6 +250,7 @@ export function Play() {
 						onChanged={session.refresh}
 						onOpenContextFull={session.openContextFull}
 						backgroundHealth={session.backgroundHealth}
+						channels={session.channels}
 						replayBusy={session.replayBusy}
 						fallbackStartNodeId={session.lastId ?? session.nodes[0]?.id ?? null}
 						onJumpToNode={session.jumpToNode}
@@ -243,6 +282,7 @@ export function Play() {
 				</Suspense>
 			) : null}
 			<SessionZeroModal
+				key={storyId}
 				storyId={storyId}
 				open={szModalOpen}
 				onClose={() => setSzModalOpen(false)}

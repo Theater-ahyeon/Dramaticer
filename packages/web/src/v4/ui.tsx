@@ -22,6 +22,23 @@ export function errorText(error: unknown): string {
 	return formatLocalizedLedgerError(raw);
 }
 
+/** 判断当前键盘事件是否处于中文等输入法组合态（兼容 Safari / Windows 拼音 keyCode 229）。 */
+export function isImeComposing(event: {
+	readonly key: string;
+	readonly keyCode?: number;
+	readonly nativeEvent?: {
+		readonly isComposing?: boolean;
+		readonly keyCode?: number;
+	};
+}): boolean {
+	return (
+		event.nativeEvent?.isComposing === true ||
+		event.nativeEvent?.keyCode === 229 ||
+		event.keyCode === 229 ||
+		event.key === "Process"
+	);
+}
+
 /** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据。 */
 export function useLoad<T>(
 	load: () => Promise<T>,
@@ -29,32 +46,38 @@ export function useLoad<T>(
 ): {
 	data: T | null;
 	error: string | null;
+	loading: boolean;
 	reload: () => void;
 } {
 	const [data, setData] = useState<T | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [loading, setLoading] = useState(true);
 	const [tick, setTick] = useState(0);
 	const loader = useRef(load);
 	loader.current = load;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖由调用方给出
 	useEffect(() => {
 		let active = true;
+		setLoading(true);
 		loader
 			.current()
 			.then((value) => {
 				if (!active) return;
 				setData(value);
 				setError(null);
+				setLoading(false);
 			})
 			.catch((value: unknown) => {
-				if (active) setError(errorText(value));
+				if (!active) return;
+				setError(errorText(value));
+				setLoading(false);
 			});
 		return () => {
 			active = false;
 		};
 	}, [...deps, tick]);
 	const reload = useCallback(() => setTick((value) => value + 1), []);
-	return { data, error, reload };
+	return { data, error, loading, reload };
 }
 
 /** 监测横向滚动条两端是否还有溢出内容，给 CSS 边缘渐变遮罩提供信号。 */
@@ -91,16 +114,24 @@ export function useHorizontalScrollAffordance<T extends HTMLElement>(
 	return ref;
 }
 
-interface ToastState {
-	readonly message: string;
-	readonly undo: (() => void) | null;
+export interface ToastAction {
+	readonly label: string;
+	readonly onClick: () => void;
 }
 
-const ToastContext = createContext<
-	(message: string, undo?: () => void) => void
->(() => {});
+interface ToastState {
+	readonly message: string;
+	readonly action: ToastAction | null;
+}
 
-export function useToast(): (message: string, undo?: () => void) => void {
+export type ToastTrigger = (
+	message: string,
+	action?: (() => void) | ToastAction,
+) => void;
+
+const ToastContext = createContext<ToastTrigger>(() => {});
+
+export function useToast(): ToastTrigger {
 	return useContext(ToastContext);
 }
 
@@ -222,11 +253,17 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
 		});
 	}
 	useEffect(() => () => countdownRef.current?.clear(), []);
-	const show = useCallback((message: string, undo?: () => void) => {
+	const show = useCallback<ToastTrigger>((message, action) => {
 		const sameMessage = activeMessageRef.current === message;
 		activeMessageRef.current = message;
-		setToast({ message, undo: undo ?? null });
-		countdownRef.current?.start(toastDurationMs(undo !== undefined), {
+		const resolved: ToastAction | null =
+			action === undefined
+				? null
+				: typeof action === "function"
+					? { label: "撤销", onClick: action }
+					: action;
+		setToast({ message, action: resolved });
+		countdownRef.current?.start(toastDurationMs(resolved !== null), {
 			preservePause: sameMessage,
 		});
 	}, []);
@@ -249,17 +286,17 @@ export function ToastProvider({ children }: { readonly children: ReactNode }) {
 					}}
 				>
 					{toast.message}
-					{toast.undo === null ? null : (
+					{toast.action === null ? null : (
 						<button
 							type="button"
 							onClick={() => {
 								activeMessageRef.current = null;
 								countdownRef.current?.clear();
-								toast.undo?.();
+								toast.action?.onClick();
 								setToast(null);
 							}}
 						>
-							撤销
+							{toast.action.label}
 						</button>
 					)}
 				</div>
@@ -424,8 +461,10 @@ export function Editable({
 				if (text !== value.trim()) onCommit(text);
 			}}
 			onKeyDown={(event) => {
+				if (isImeComposing(event)) return;
 				if (event.key === "Escape") {
 					event.preventDefault();
+					event.stopPropagation();
 					skipCommitRef.current = true;
 					event.currentTarget.textContent = value;
 					setDirty(false);
@@ -571,6 +610,88 @@ export function formatTokens(value: number | null | undefined): string {
 export function showValue(value: unknown): string {
 	if (typeof value === "string") return value;
 	return JSON.stringify(value) ?? "";
+}
+
+/** 逗号/顿号分隔的列表输入：保留输入过程中的分隔符，失焦或按回车时规范化提交。 */
+export function TagListInput({
+	value,
+	onCommit,
+	separator = ", ",
+	placeholder,
+	ariaLabel,
+	disabled,
+	className,
+}: {
+	readonly value: readonly string[];
+	readonly onCommit: (items: string[]) => void;
+	readonly separator?: string;
+	readonly placeholder?: string;
+	readonly ariaLabel?: string;
+	readonly disabled?: boolean;
+	readonly className?: string;
+}) {
+	const serialized = value.join(separator);
+	const [draft, setDraft] = useState(serialized);
+	const [tracked, setTracked] = useState(serialized);
+	if (tracked !== serialized) {
+		setTracked(serialized);
+		setDraft(serialized);
+	}
+	const commit = (raw: string) => {
+		if (raw === tracked) return;
+		const next = raw
+			.split(/[\n,，、]+/)
+			.map((item) => item.trim())
+			.filter((item) => item.length > 0);
+		const joined = next.join(separator);
+		setDraft(joined);
+		setTracked(joined);
+		onCommit(next);
+	};
+	return (
+		<input
+			type="text"
+			className={className}
+			aria-label={ariaLabel}
+			placeholder={placeholder}
+			disabled={disabled}
+			value={draft}
+			onChange={(event) => setDraft(event.target.value)}
+			onBlur={(event) => commit(event.currentTarget.value)}
+			onKeyDown={(event) => {
+				if (isImeComposing(event)) return;
+				if (event.key === "Enter") {
+					event.preventDefault();
+					commit(event.currentTarget.value);
+				}
+			}}
+		/>
+	);
+}
+
+/** 故事级刷新信号：供助手抽屉批准改写/台账变更后通知当前页面即时重读。 */
+export const STORY_MUTATED_EVENT = "dramaticer:story-mutated";
+
+export function emitStoryMutated(storyId: string): void {
+	if (typeof window === "undefined") return;
+	window.dispatchEvent(
+		new CustomEvent(STORY_MUTATED_EVENT, { detail: { storyId } }),
+	);
+}
+
+export function onStoryMutated(
+	storyId: string,
+	listener: () => void,
+): () => void {
+	if (typeof window === "undefined") return () => {};
+	const handler = (event: Event) => {
+		const detail = (event as CustomEvent<{ storyId?: string }>).detail;
+		if (detail?.storyId === undefined || detail.storyId === storyId) {
+			listener();
+		}
+	};
+	window.addEventListener(STORY_MUTATED_EVENT, handler);
+	return () => window.removeEventListener(STORY_MUTATED_EVENT, handler);
 }
 
 /** 就地修改的文本转回状态值：能当 JSON 读就按 JSON，否则是字符串。 */

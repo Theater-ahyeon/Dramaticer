@@ -205,9 +205,14 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 		);
 	expect(await pathNodeCount(page, storyId)).toBe(before);
 
-	// 设定页：显式授予 sendMessage 高权限能力，并在 cdn 分组允许 cdn.example.com。
+	// 设定页：切换到「脚本与权限」后显式授予 sendMessage 高权限能力，并在 cdn 分组允许 cdn.example.com。
 	await page.goto(`/stories/${storyId}/lore`);
+	const sandboxTab = page.getByRole("tab", { name: "脚本与权限" });
 	const perms = page.getByRole("region", { name: "卡片脚本与联网" });
+	await expect(sandboxTab.or(perms)).toBeVisible();
+	if (await sandboxTab.isVisible()) {
+		await sandboxTab.click();
+	}
 	await expect(perms).toBeVisible();
 	await expect(perms).toContainText("测试状态栏");
 	await expect(perms).toContainText("发送消息");
@@ -337,7 +342,12 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 
 	// 设定页逐个关掉渲染插件。
 	await page.goto(`/stories/${storyId}/lore`);
+	const sandboxTab2 = page.getByRole("tab", { name: "脚本与权限" });
 	const perms = page.getByRole("region", { name: "卡片脚本与联网" });
+	await expect(sandboxTab2.or(perms)).toBeVisible();
+	if (await sandboxTab2.isVisible()) {
+		await sandboxTab2.click();
+	}
 	const regexSwitch = perms.getByRole("switch", { name: "启用 酒馆美化正则" });
 	await expect(regexSwitch).toHaveAttribute("aria-checked", "true");
 	await regexSwitch.click();

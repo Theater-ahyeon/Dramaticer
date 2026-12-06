@@ -1,48 +1,40 @@
-/**
- * 解析后台模型输出的 JSON 数组：允许整体包在 Markdown 代码块里，
- * 其余情况一律按原文解析。标签用于拼出带来源的错误信息。
- */
-export function parseJsonOutputArray(text: string, label: string): unknown[] {
-	if (typeof text !== "string") {
-		throw new Error(`${label}必须是字符串`);
-	}
-	const body = stripCodeFence(text.trim());
-	let parsed: unknown;
+const FAIL = Symbol();
+const THINK =
+	/^\s*<(?:thinking|think|reasoning|thought)>[\s\S]*?<\/(?:thinking|think|reasoning|thought)>\s*/gi;
+const FENCE = /```(?:json)?\s*([\s\S]*?)\s*```/gi;
+const tryP = (s: string) => {
 	try {
-		parsed = JSON.parse(body);
-	} catch (error) {
-		throw new Error(`${label}不是合法 JSON`, { cause: error });
+		return JSON.parse(s);
+	} catch {
+		return FAIL;
 	}
-	if (!Array.isArray(parsed)) {
-		throw new Error(`${label}必须是 JSON 数组`);
+};
+function parseValue(raw: string, label: string, open: string, close: string) {
+	if (typeof raw !== "string") throw new Error(`${label}必须是字符串`);
+	const text = raw.trim().replace(THINK, "").trim();
+	const direct = tryP(text);
+	if (direct !== FAIL) return direct;
+	for (const m of text.matchAll(FENCE)) {
+		const hit = tryP((m[1] ?? "").trim());
+		if (hit !== FAIL) return hit;
 	}
+	const start = text.indexOf(open);
+	let end = text.lastIndexOf(close);
+	for (let n = 0; start >= 0 && end > start && n < 8; n += 1) {
+		const hit = tryP(text.slice(start, end + 1));
+		if (hit !== FAIL) return hit;
+		end = text.lastIndexOf(close, end - 1);
+	}
+	throw new Error(`${label}不是合法 JSON`);
+}
+export function parseJsonOutputArray(text: string, label: string): unknown[] {
+	const parsed = parseValue(text, label, "[", "]");
+	if (!Array.isArray(parsed)) throw new Error(`${label}必须是 JSON 数组`);
 	return parsed;
 }
-
-/**
- * 解析后台模型输出的 JSON 对象：允许整体包在 Markdown 代码块里。
- */
-export function parseJsonOutputObject(
-	text: string,
-	label: string,
-): Record<string, unknown> {
-	if (typeof text !== "string") {
-		throw new Error(`${label}必须是字符串`);
-	}
-	const body = stripCodeFence(text.trim());
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(body);
-	} catch (error) {
-		throw new Error(`${label}不是合法 JSON`, { cause: error });
-	}
-	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+export function parseJsonOutputObject(text: string, label: string) {
+	const parsed = parseValue(text, label, "{", "}");
+	if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
 		throw new Error(`${label}必须是 JSON 对象`);
-	}
 	return parsed as Record<string, unknown>;
-}
-
-function stripCodeFence(text: string): string {
-	const match = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-	return match?.[1] ?? text;
 }

@@ -268,7 +268,7 @@ test.describe("新界面外壳与书架", () => {
 			}
 
 			const items = rail.locator("a.nav");
-			await expect(items).toHaveCount(7);
+			await expect(items).toHaveCount(4);
 			for (const item of await items.all()) {
 				const itemBox = await item.boundingBox();
 				expect(itemBox).not.toBeNull();
@@ -288,6 +288,17 @@ test.describe("新界面外壳与书架", () => {
 			const before = await htmlBackground(page);
 			await page.locator(".themebtn").click();
 			await expect.poll(() => htmlBackground(page)).not.toBe(before);
+			await expectNoHorizontalOverflow(page);
+
+			// 桌面侧栏可折叠（216px ↔ 56px）且无横向溢出。
+			const collapseBtn = page.locator(".rail-collapse-btn");
+			const railBoxBefore = await page.locator("nav.rail").boundingBox();
+			await collapseBtn.click();
+			const railBoxAfter = await page.locator("nav.rail").boundingBox();
+			expect(railBoxAfter?.width ?? 999).toBeLessThan(
+				railBoxBefore?.width ?? 0,
+			);
+			await collapseBtn.click();
 			await expectNoHorizontalOverflow(page);
 		}
 	});

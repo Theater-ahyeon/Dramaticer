@@ -364,16 +364,24 @@ function directorLinesView(
 	};
 }
 
-/** 去掉块标签后的正文开头，给书架与「上回说到」用。 */
+/** 非叙事元标签：整块剥离内容，避免思考链、状态补丁或脚本样式污染书架摘要。 */
+const NON_PROSE_BLOCK_TAG =
+	/^(?:style|script|thinking|think|reasoning|thought|analysis|scratchpad|reflection|progress|tucao|advice|status|options|state_update|plot_note|background|updatevariable|jsonpatch|状态栏|选项|选择|变量更新|思考|分析|[\w-]*planning[\w~-]*)$/i;
+
+/** 去掉非叙事块与 HTML/Markdown 标记后的正文开头，给书架与「上回说到」用。 */
 function plainExcerpt(raw: string, max: number): string {
 	let text = raw.replace(/```[\s\S]*?```/g, "");
 	for (let pass = 0; pass < 6; pass += 1) {
-		const next = text.replace(/<([a-zA-Z_][\w-]*)[^>]*>[\s\S]*?<\/\1>/g, "");
+		const next = text.replace(
+			/<([^\s/>]+)[^>]*>[\s\S]*?<\/\1>/g,
+			(whole, tag: string) => (NON_PROSE_BLOCK_TAG.test(tag) ? "" : whole),
+		);
 		if (next === text) break;
 		text = next;
 	}
 	text = text
-		.replace(/<[^>]+>/g, "")
+		.replace(/<[^>]+>/g, " ")
+		.replace(/[*_`#>~]+/g, "")
 		.replace(/\s+/g, " ")
 		.trim();
 	return text.length > max ? `${text.slice(0, max)}…` : text;
@@ -400,7 +408,7 @@ function storyOverview(
 	const assistants = path.filter((node) => node.role === "assistant");
 	const states = store.readDirectorLineStates(head.id);
 	const promises = countOpenPromises(states);
-	const last = assistants.at(-1);
+	const last = assistants.at(-1) ?? path.at(-1);
 	return {
 		storyId,
 		floors: path.length,

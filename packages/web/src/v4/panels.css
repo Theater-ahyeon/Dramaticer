@@ -776,8 +776,9 @@ button.scene-control[aria-pressed="true"] {
 .assistant-scrim {
 	position: fixed;
 	inset: 0;
-	z-index: 39;
+	z-index: 52;
 	background: color-mix(in srgb, var(--ink) 18%, transparent);
+	overscroll-behavior: contain;
 }
 
 .assistant-drawer {
@@ -785,13 +786,14 @@ button.scene-control[aria-pressed="true"] {
 	top: 0;
 	right: 0;
 	bottom: 0;
-	z-index: 40;
+	z-index: 54;
 	display: flex;
 	flex-direction: column;
 	width: min(580px, 100vw);
 	background: var(--bg);
 	border-left: 1px solid var(--border);
 	box-shadow: var(--lift);
+	overscroll-behavior: contain;
 }
 
 .assistant-close {
@@ -927,6 +929,8 @@ button.scene-control[aria-pressed="true"] {
 
 .assistant-danger {
 	background: var(--danger);
+	border-color: var(--danger);
+	color: var(--on-cinnabar);
 }
 
 .assistant-conversation {
@@ -1307,7 +1311,15 @@ button.scene-control[aria-pressed="true"] {
 @media (max-width: 720px) {
 	.assistant-body {
 		grid-template-columns: 1fr;
-		grid-template-rows: minmax(120px, 0.5fr) minmax(0, 1.5fr);
+		grid-template-rows: minmax(96px, 0.34fr) minmax(0, 1.66fr);
+	}
+
+	.assistant-body[data-view="review"] {
+		grid-template-rows: minmax(0, 1fr);
+	}
+
+	.assistant-body[data-view="review"] .assistant-conversations {
+		display: none;
 	}
 
 	.assistant-conversations {

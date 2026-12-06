@@ -26,12 +26,28 @@ export class ApiError extends Error {
 }
 
 export function isCasConflictApiError(error: unknown): boolean {
-	if (!(error instanceof ApiError) || error.status !== 409) return false;
+	if (!(error instanceof ApiError)) return false;
+	if (error.status !== 409 && error.body.code !== "conflict") return false;
 	const details = error.body.details;
 	return (
 		typeof details === "object" &&
 		details !== null &&
 		(details as { readonly code?: unknown }).code === "CAS_CONFLICT"
+	);
+}
+
+export function isNoChannelApiError(error: unknown): boolean {
+	if (!(error instanceof ApiError)) return false;
+	const details = error.body.details;
+	if (
+		typeof details === "object" &&
+		details !== null &&
+		(details as { readonly code?: unknown }).code === "NO_CHANNEL"
+	) {
+		return true;
+	}
+	return /还没有连接.*模型|尚未配置.*模型|不在渠道配置里|已经被停用|没有配置渠道/.test(
+		error.message,
 	);
 }
 
@@ -169,7 +185,8 @@ export function queryText(query: URLSearchParams): string {
 	return text.length === 0 ? "" : `?${text}`;
 }
 
-function isAbortError(error: unknown): boolean {
+export function isAbortError(error: unknown): boolean {
+	if (error instanceof DOMException && error.name === "AbortError") return true;
 	return error instanceof Error && error.name === "AbortError";
 }
 

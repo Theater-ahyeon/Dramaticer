@@ -1,5 +1,5 @@
 import type { FloorCandidate, NodeCandidatesView } from "@dramaticer/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { errorText, useToast } from "../../v4/ui";
 
@@ -55,6 +55,7 @@ export async function fetchCandidateFullContent(
 export interface FloorSwipeControlProps {
 	readonly nodeId: string;
 	readonly storyId: string;
+	readonly currentRaw?: string;
 	readonly candidateCount: number;
 	readonly candidateIndex: number;
 	readonly siblingIds?: readonly string[];
@@ -65,6 +66,11 @@ export interface FloorSwipeControlProps {
 		text: string,
 	) => Promise<boolean>;
 	readonly onEditCandidate?: (nodeId: string, text: string) => Promise<boolean>;
+	readonly renderTriggers?: (controls: {
+		readonly swipeNav: ReactNode;
+		readonly openCreate: () => void;
+		readonly openEdit: (() => void) | undefined;
+	}) => ReactNode;
 }
 
 /**
@@ -75,6 +81,7 @@ export interface FloorSwipeControlProps {
  */
 export function FloorSwipeControl({
 	nodeId,
+	currentRaw,
 	candidateCount,
 	candidateIndex,
 	siblingIds,
@@ -82,6 +89,7 @@ export function FloorSwipeControl({
 	onSelectCandidate,
 	onCreateCandidate,
 	onEditCandidate,
+	renderTriggers,
 }: FloorSwipeControlProps) {
 	const toast = useToast();
 	const [stepping, setStepping] = useState(false);
@@ -134,9 +142,14 @@ export function FloorSwipeControl({
 	useEffect(() => {
 		if (!drawerOpen && composerMode === null) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key !== "Escape") return;
-			if (composerMode !== null && !saving) setComposerMode(null);
-			else if (drawerOpen) setDrawerOpen(false);
+			if (event.defaultPrevented || event.key !== "Escape") return;
+			if (composerMode !== null && !saving) {
+				event.preventDefault();
+				setComposerMode(null);
+			} else if (drawerOpen) {
+				event.preventDefault();
+				setDrawerOpen(false);
+			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
@@ -242,58 +255,69 @@ export function FloorSwipeControl({
 	const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 	const currentPage = Math.floor(pageOffset / PAGE_SIZE) + 1;
 
-	return (
-		<>
-			{candidateCount > 1 ? (
-				<span className="swipe-nav" aria-label="同楼候选切换">
-					<button
-						type="button"
-						aria-label="上一个候选"
-						disabled={busy || stepping || candidateIndex <= 1}
-						onClick={() => void stepTo(candidateIndex - 1)}
-					>
-						‹
-					</button>
-					<button
-						type="button"
-						className="swipe-count"
-						aria-label={`查看全部 ${candidateCount} 个候选`}
-						disabled={busy}
-						onClick={() => setDrawerOpen(true)}
-					>
-						{candidateIndex} / {candidateCount}
-					</button>
-					<button
-						type="button"
-						aria-label="下一个候选"
-						disabled={busy || stepping || candidateIndex >= candidateCount}
-						onClick={() => void stepTo(candidateIndex + 1)}
-					>
-						›
-					</button>
-				</span>
-			) : null}
-			<button
-				type="button"
-				disabled={busy}
-				onClick={() => {
-					setComposerMode((prev) => (prev === "swipe" ? null : "swipe"));
-					setDraft("");
-				}}
-			>
-				新增候选
-			</button>
-			{onEditCandidate === undefined ? null : (
+	const openCreate = () => {
+		setComposerMode((prev) => (prev === "swipe" ? null : "swipe"));
+		setDraft("");
+	};
+
+	const openEdit =
+		onEditCandidate === undefined
+			? undefined
+			: () => {
+					setComposerMode((prev) => {
+						const next = prev === "edit" ? null : "edit";
+						if (next === "edit") setDraft(currentRaw ?? "");
+						return next;
+					});
+				};
+
+	const swipeNav =
+		candidateCount > 1 ? (
+			<span className="swipe-nav" aria-label="同楼候选切换">
 				<button
 					type="button"
-					disabled={busy}
-					onClick={() => {
-						setComposerMode((prev) => (prev === "edit" ? null : "edit"));
-						setDraft("");
-					}}
+					aria-label="上一个候选"
+					disabled={busy || stepping || candidateIndex <= 1}
+					onClick={() => void stepTo(candidateIndex - 1)}
 				>
-					整楼编辑
+					‹
 				</button>
+				<button
+					type="button"
+					className="swipe-count"
+					aria-label={`查看全部 ${candidateCount} 个候选`}
+					disabled={busy}
+					onClick={() => setDrawerOpen(true)}
+				>
+					{candidateIndex} / {candidateCount}
+				</button>
+				<button
+					type="button"
+					aria-label="下一个候选"
+					disabled={busy || stepping || candidateIndex >= candidateCount}
+					onClick={() => void stepTo(candidateIndex + 1)}
+				>
+					›
+				</button>
+			</span>
+		) : null;
+
+	return (
+		<>
+			{renderTriggers !== undefined ? (
+				renderTriggers({ swipeNav, openCreate, openEdit })
+			) : (
+				<>
+					{swipeNav}
+					<button type="button" disabled={busy} onClick={openCreate}>
+						新增候选
+					</button>
+					{openEdit === undefined ? null : (
+						<button type="button" disabled={busy} onClick={openEdit}>
+							整楼编辑
+						</button>
+					)}
+				</>
 			)}
 			{composerMode !== null ? (
 				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
@@ -333,8 +357,10 @@ export function FloorSwipeControl({
 									: "在同一位置写一版新的候选内容，原版本保留在候选列表中。"}
 							</p>
 							<textarea
+								// biome-ignore lint/a11y/noAutofocus: 弹窗打开即聚焦编辑正文
+								autoFocus
 								className="v4in candidate-textarea"
-								rows={6}
+								rows={8}
 								aria-label={
 									composerMode === "edit" ? "编辑后的楼层正文" : "新候选正文"
 								}
@@ -342,6 +368,20 @@ export function FloorSwipeControl({
 								value={draft}
 								disabled={saving}
 								onChange={(event) => setDraft(event.target.value)}
+								onKeyDown={(event) => {
+									if (
+										(event.ctrlKey || event.metaKey) &&
+										event.key === "Enter" &&
+										draft.trim() !== ""
+									) {
+										event.preventDefault();
+										void submitDraft();
+									} else if (event.key === "Escape" && !saving) {
+										event.preventDefault();
+										event.stopPropagation();
+										setComposerMode(null);
+									}
+								}}
 							/>
 							<footer className="candidate-foot">
 								<button

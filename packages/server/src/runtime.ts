@@ -27,6 +27,20 @@ import {
 	resolveSupportsPrefill,
 	resolveToolTransport,
 } from "@dramaticer/core";
+import { HttpError } from "./http.js";
+
+function isMissingChannelsConfigError(error: unknown): boolean {
+	if (!(error instanceof Error)) return false;
+	const code = (error as NodeJS.ErrnoException).code;
+	if (code === "ENOENT") return true;
+	return /的顶层必须是对象|还没有配置|没有可用模型/.test(error.message);
+}
+
+function noChannelHttpError(
+	message = "还没有连接写作模型，请先前往「全局设置」配置模型与渠道",
+): HttpError {
+	return new HttpError(400, "bad_request", message, { code: "NO_CHANNEL" });
+}
 
 /** 按模型别名创建客户端；正文与后台任务各用一份，限速互不影响。 */
 export type RuntimeClientFactory = (
@@ -113,14 +127,18 @@ export class StoryRuntimeManager {
 		this.#createClient =
 			options.createClient ??
 			((config, alias) =>
-				createLlmClient(config, { defaultModel: alias, cacheDir: null }));
+				createLlmClient(config, {
+					defaultModel: alias,
+					cacheDir: null,
+					allowSameJudgeFamily: true,
+				}));
 		this.#createEmbedder =
 			options.createEmbedder ?? ((config) => createEmbeddingClient(config));
 	}
 
 	async get(storyId: string): Promise<StoryRuntime> {
 		if (this.#loadConfig === null) {
-			throw new Error("服务端没有配置渠道");
+			throw noChannelHttpError();
 		}
 		const settings = this.#store.getStorySettings(storyId);
 		const scopeRevision = readPluginsScopeRevision(this.#store, storyId);
@@ -128,7 +146,15 @@ export class StoryRuntimeManager {
 			...readGlobalPluginSettings(this.#store),
 			...this.#globalPluginDefaults,
 		};
-		const config = await this.#loadConfig();
+		let config: LlmChannelsConfig;
+		try {
+			config = await this.#loadConfig();
+		} catch (error) {
+			if (isMissingChannelsConfigError(error)) {
+				throw noChannelHttpError();
+			}
+			throw error;
+		}
 		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const key = `${scopeKey}\u0000${configFingerprint(config)}`;
 		const cached = this.#cache.get(storyId);
@@ -213,7 +239,13 @@ export class StoryRuntimeManager {
 	 */
 	async backgroundClient(_storyId: string): Promise<LlmStreamingClient | null> {
 		if (this.#loadConfig === null) return null;
-		const config = await this.#loadConfig();
+		let config: LlmChannelsConfig;
+		try {
+			config = await this.#loadConfig();
+		} catch (error) {
+			if (isMissingChannelsConfigError(error)) return null;
+			throw error;
+		}
 		const alias = backgroundRoleAlias(config, "settler");
 		return alias === null ? null : this.#backgroundClient(config, alias);
 	}
@@ -224,7 +256,13 @@ export class StoryRuntimeManager {
 	 */
 	async bookBackground(): Promise<BookBackgroundRuntime | null> {
 		if (this.#loadConfig === null) return null;
-		const config = await this.#loadConfig();
+		let config: LlmChannelsConfig;
+		try {
+			config = await this.#loadConfig();
+		} catch (error) {
+			if (isMissingChannelsConfigError(error)) return null;
+			throw error;
+		}
 		const key = configFingerprint(config);
 		if (this.#bookBackground?.key === key) return this.#bookBackground.runtime;
 		const alias = backgroundRoleAlias(config, "settler");
@@ -262,13 +300,22 @@ export class StoryRuntimeManager {
 		settings: StorySettings,
 		config: LlmChannelsConfig,
 	): Promise<StoryRuntime> {
-		const modelAlias = settings.model ?? resolveModelForRole(config, "writer");
+		let modelAlias: string;
+		try {
+			modelAlias = settings.model ?? resolveModelForRole(config, "writer");
+		} catch {
+			throw noChannelHttpError();
+		}
 		const model = config.models.get(modelAlias);
 		if (model === undefined) {
-			throw new Error(`故事设置的模型 ${modelAlias} 不在渠道配置里`);
+			throw noChannelHttpError(
+				`故事设置的模型 ${modelAlias} 不在渠道配置里，请前往「全局设置」检查模型与渠道`,
+			);
 		}
 		if (!model.enabled) {
-			throw new Error(`故事设置的模型 ${modelAlias} 已经被停用`);
+			throw noChannelHttpError(
+				`故事设置的模型 ${modelAlias} 已经被停用，请前往「全局设置」启用或更换模型`,
+			);
 		}
 		const toolTransport = resolveToolTransport(model);
 		const supportsPrefill = resolveSupportsPrefill(model);

@@ -24,7 +24,16 @@ export function CanonLibrary() {
 	const toast = useToast();
 	const [title, setTitle] = useState("");
 	const [dragging, setDragging] = useState(false);
+	const [draggingPkg, setDraggingPkg] = useState(false);
 	const [busy, setBusy] = useState(false);
+
+	const handleDroppedFile = (file: File) => {
+		if (file.name.toLowerCase().endsWith(".json")) {
+			void uploadPackage(file);
+			return;
+		}
+		void upload(file);
+	};
 
 	const upload = async (file: File) => {
 		if (!file.name.toLowerCase().endsWith(".txt")) {
@@ -83,19 +92,15 @@ export function CanonLibrary() {
 		<section data-view="canon">
 			<div className="vh">
 				<div>
-					<span className="label">原著</span>
 					<h1>原著书架</h1>
-					<p>导入小说原文，按章查看。</p>
+					<p>导入小说原文或原著包，按章整理并一键开局。</p>
 				</div>
-				<TLink className="btn ghost sm" to="/">
-					回到书架
-				</TLink>
 			</div>
 			<div className="canon-upload">
 				<input
 					type="text"
 					aria-label="书名"
-					placeholder="书名"
+					placeholder="书名（可选，留空自动使用文件名）"
 					value={title}
 					onChange={(event) => setTitle(event.target.value)}
 				/>
@@ -110,7 +115,7 @@ export function CanonLibrary() {
 						event.preventDefault();
 						setDragging(false);
 						const file = event.dataTransfer.files[0];
-						if (file !== undefined && !busy) void upload(file);
+						if (file !== undefined && !busy) handleDroppedFile(file);
 					}}
 				>
 					<input
@@ -124,10 +129,29 @@ export function CanonLibrary() {
 							if (file !== undefined && !busy) void upload(file);
 						}}
 					/>
-					<strong>{busy ? "正在分章…" : "选择 txt 文件，或拖到这里"}</strong>
+					<strong>
+						{busy ? "正在处理…" : "选择 txt 文件，或把 txt / .json 拖到这里"}
+					</strong>
 					<span>UTF-8、UTF-16、GB18030 自动识别</span>
 				</label>
-				<label className="canon-drop canon-drop-package">
+				<label
+					className={
+						draggingPkg
+							? "canon-drop canon-drop-package on"
+							: "canon-drop canon-drop-package"
+					}
+					onDragOver={(event) => {
+						event.preventDefault();
+						setDraggingPkg(true);
+					}}
+					onDragLeave={() => setDraggingPkg(false)}
+					onDrop={(event) => {
+						event.preventDefault();
+						setDraggingPkg(false);
+						const file = event.dataTransfer.files[0];
+						if (file !== undefined && !busy) handleDroppedFile(file);
+					}}
+				>
 					<input
 						type="file"
 						accept=".json,application/json"
@@ -140,7 +164,7 @@ export function CanonLibrary() {
 						}}
 					/>
 					<strong>导入原著包（.json）</strong>
-					<span>导入后直接能开局</span>
+					<span>点击选择或拖入，导入后直接能开局</span>
 				</label>
 			</div>
 			{books.error !== null ? (

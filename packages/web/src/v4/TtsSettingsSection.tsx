@@ -9,7 +9,7 @@ import {
 	type TtsVoiceAssignment,
 	type TtsVoiceConfig,
 } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { Seg, Sw, errorText, useToast } from "./ui";
@@ -140,6 +140,8 @@ export function TtsSettingsSection({
 	const [saveError, setSaveError] = useState<unknown>(null);
 	const [busy, setBusy] = useState(false);
 	const [saved, setSaved] = useState(false);
+	const revisionRef = useRef(0);
+	const saveSeqRef = useRef(0);
 
 	useEffect(() => {
 		if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
@@ -153,6 +155,8 @@ export function TtsSettingsSection({
 
 	useEffect(() => {
 		let active = true;
+		revisionRef.current = 0;
+		saveSeqRef.current = 0;
 		setLoadError(null);
 		setSaveError(null);
 		setSaved(false);
@@ -172,6 +176,13 @@ export function TtsSettingsSection({
 	}, [storyId]);
 
 	const draft = settings ?? DEFAULT_TTS_STORY_SETTINGS;
+
+	const updateDraft = (next: TtsStorySettings): number => {
+		revisionRef.current += 1;
+		setSettings(next);
+		setSaved(false);
+		return revisionRef.current;
+	};
 
 	const assignmentFor = (
 		character: TtsCharacterCandidateView,
@@ -194,8 +205,7 @@ export function TtsSettingsSection({
 			characterName: character.name,
 			config,
 		};
-		setSettings({ ...draft, characters: [...rest, next] });
-		setSaved(false);
+		updateDraft({ ...draft, characters: [...rest, next] });
 	};
 
 	const previewVoice = (label: string, config: TtsVoiceConfig): void => {
@@ -237,24 +247,38 @@ export function TtsSettingsSection({
 			});
 	};
 
-	const save = (): void => {
-		if (settings === null || busy) return;
+	const save = (
+		overrideSettings?: TtsStorySettings,
+		overrideRevision?: number,
+	): void => {
+		const nextSettings = overrideSettings ?? settings;
+		if (nextSettings === null) return;
+		const seq = saveSeqRef.current + 1;
+		saveSeqRef.current = seq;
+		const targetRev = overrideRevision ?? revisionRef.current;
 		setBusy(true);
 		setSaveError(null);
 		setSaved(false);
 		void api
-			.saveStoryTts(storyId, { settings })
+			.saveStoryTts(storyId, { settings: nextSettings })
 			.then((updated) => {
-				setSettings(updated.settings);
 				setCandidates(updated.characters);
-				setSaved(true);
-				toast("朗读设置已保存");
+				// 只在保存期间没有更新的本地编辑时回写服务端结果，避免自动保存返回覆盖用户刚选好的音色。
+				if (revisionRef.current === targetRev) {
+					setSettings(updated.settings);
+					setSaved(true);
+					toast("朗读设置已保存");
+				}
 			})
 			.catch((error: unknown) => {
-				setSaveError(error);
+				if (saveSeqRef.current === seq) {
+					setSaveError(error);
+				}
 			})
 			.finally(() => {
-				setBusy(false);
+				if (saveSeqRef.current === seq) {
+					setBusy(false);
+				}
 			});
 	};
 
@@ -272,7 +296,9 @@ export function TtsSettingsSection({
 			</header>
 			<ErrorNotice error={loadError} />
 			{settings === null ? (
-				<p className="muted">正在读取朗读设置…</p>
+				loadError === null ? (
+					<p className="muted">正在读取朗读设置…</p>
+				) : null
 			) : (
 				<>
 					<div className="dial">
@@ -285,9 +311,11 @@ export function TtsSettingsSection({
 						<Sw
 							label="逐段点击朗读"
 							checked={draft.enabled}
+							disabled={busy}
 							onChange={(enabled) => {
-								setSettings({ ...draft, enabled });
-								setSaved(false);
+								const next = { ...draft, enabled };
+								const rev = updateDraft(next);
+								save(next, rev);
 							}}
 						/>
 					</div>
@@ -306,8 +334,7 @@ export function TtsSettingsSection({
 								{ v: "endpoint", label: "兼容语音接口" },
 							]}
 							onChange={(mode) => {
-								setSettings({ ...draft, mode });
-								setSaved(false);
+								updateDraft({ ...draft, mode });
 							}}
 						/>
 					</div>
@@ -321,14 +348,13 @@ export function TtsSettingsSection({
 									placeholder="https://api.example.com/v1/audio/speech"
 									value={draft.endpoint.baseUrl}
 									onChange={(event) => {
-										setSettings({
+										updateDraft({
 											...draft,
 											endpoint: {
 												...draft.endpoint,
 												baseUrl: event.target.value,
 											},
 										});
-										setSaved(false);
 									}}
 								/>
 							</label>
@@ -339,14 +365,13 @@ export function TtsSettingsSection({
 									placeholder="tts-1"
 									value={draft.endpoint.model}
 									onChange={(event) => {
-										setSettings({
+										updateDraft({
 											...draft,
 											endpoint: {
 												...draft.endpoint,
 												model: event.target.value,
 											},
 										});
-										setSaved(false);
 									}}
 								/>
 							</label>
@@ -357,14 +382,13 @@ export function TtsSettingsSection({
 									placeholder="${TTS_API_KEY}"
 									value={draft.endpoint.apiKeyRef}
 									onChange={(event) => {
-										setSettings({
+										updateDraft({
 											...draft,
 											endpoint: {
 												...draft.endpoint,
 												apiKeyRef: event.target.value,
 											},
 										});
-										setSaved(false);
 									}}
 								/>
 							</label>
@@ -373,14 +397,13 @@ export function TtsSettingsSection({
 								<select
 									value={draft.endpoint.responseFormat}
 									onChange={(event) => {
-										setSettings({
+										updateDraft({
 											...draft,
 											endpoint: {
 												...draft.endpoint,
 												responseFormat: event.target.value as TtsResponseFormat,
 											},
 										});
-										setSaved(false);
 									}}
 								>
 									{TTS_RESPONSE_FORMATS.map((fmt) => (
@@ -395,14 +418,13 @@ export function TtsSettingsSection({
 									type="checkbox"
 									checked={draft.endpoint.allowLocalhost}
 									onChange={(event) => {
-										setSettings({
+										updateDraft({
 											...draft,
 											endpoint: {
 												...draft.endpoint,
 												allowLocalhost: event.target.checked,
 											},
 										});
-										setSaved(false);
 									}}
 								/>
 								<span>允许本机回环地址（如 127.0.0.1 / localhost）</span>
@@ -417,8 +439,7 @@ export function TtsSettingsSection({
 							voices={voices}
 							mode={draft.mode}
 							onChange={(narrator) => {
-								setSettings({ ...draft, narrator });
-								setSaved(false);
+								updateDraft({ ...draft, narrator });
 							}}
 							onPreview={() => previewVoice("旁白", draft.narrator)}
 						/>
@@ -437,7 +458,7 @@ export function TtsSettingsSection({
 
 					<ErrorNotice error={saveError} />
 					<div className="plan-toolbar">
-						<button type="button" onClick={save} disabled={busy}>
+						<button type="button" onClick={() => save()} disabled={busy}>
 							{busy ? "正在保存…" : "保存朗读设置"}
 						</button>
 						{saved ? <span className="ledger-tag">已保存</span> : null}

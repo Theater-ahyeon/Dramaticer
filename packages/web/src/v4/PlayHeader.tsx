@@ -11,19 +11,28 @@ import {
 } from "./story-export";
 import { Cover, TLink, errorText, useToast } from "./ui";
 
+const MODE_LABELS: Readonly<Record<string, string>> = {
+	fast: "快速",
+	plan: "规划",
+	deep: "深度",
+};
+
 export function PlayHeader({
 	storyId,
 	title,
 	branches,
 	headNodeId,
-	treeNodeCount,
 	floorCount,
 	busy,
 	dockOpen,
+	desktopDockCollapsed = false,
+	writerModelLabel,
+	mode = "fast",
 	recap,
 	visualStageEnabled = false,
 	stageModeOpen = false,
 	onToggleStageMode,
+	onToggleDesktopDock,
 	onSwitchBranch,
 	onOpenTree,
 	onOpenDock,
@@ -37,10 +46,14 @@ export function PlayHeader({
 	readonly floorCount: number;
 	readonly busy: boolean;
 	readonly dockOpen: boolean;
+	readonly desktopDockCollapsed?: boolean;
+	readonly writerModelLabel?: string | null;
+	readonly mode?: string;
 	readonly recap: string | null | undefined;
 	readonly visualStageEnabled?: boolean;
 	readonly stageModeOpen?: boolean;
 	readonly onToggleStageMode?: () => void;
+	readonly onToggleDesktopDock?: () => void;
 	readonly onSwitchBranch: (leafId: string) => Promise<void>;
 	readonly onOpenTree: () => void;
 	readonly onOpenDock: () => void;
@@ -70,7 +83,11 @@ export function PlayHeader({
 	useEffect(() => {
 		if (!headMenu) return;
 		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setHeadMenu(false);
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setHeadMenu(false);
+			}
 		};
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target as HTMLElement | null;
@@ -138,14 +155,23 @@ export function PlayHeader({
 		}
 	};
 
+	const modeLabel = MODE_LABELS[mode] ?? mode;
+
 	return (
 		<>
-			<div className="sheet-head">
+			<header className="sheet-head">
 				<div className="ttl">
 					<Cover storyId={storyId} title={title} />
-					<h1>{title}</h1>
-				</div>
-				<div className="sheet-tools">
+					<h1 title={title}>{title}</h1>
+					<TLink
+						className="head-status-pill"
+						to="/settings"
+						title="当前正文模型与写法（前往全局设置修改模型）"
+					>
+						<span>{writerModelLabel || "未连模型"}</span>
+						<span aria-hidden="true">·</span>
+						<span>{modeLabel}</span>
+					</TLink>
 					{branches.length > 1 ? (
 						<select
 							className="branchsel"
@@ -167,17 +193,91 @@ export function PlayHeader({
 							))}
 						</select>
 					) : null}
-					{treeNodeCount > 0 ? (
+				</div>
+				<div className="sheet-tools">
+					<span className="label head-floor-count">第 {floorCount} 楼</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						aria-label="打开分支树"
+						onClick={onOpenTree}
+					>
+						分支树{branches.length > 1 ? ` · ${branches.length}` : ""}
+					</button>
+					{sandboxHost.enabled ? (
+						sandboxHost.overlays.length > 0 ? (
+							sandboxHost.overlays.map((overlay) => (
+								<button
+									key={overlay.id}
+									type="button"
+									className="btn ghost sm"
+									aria-label={overlay.label}
+									onClick={() => sandboxHost.openHost(overlay.id)}
+								>
+									{overlay.icon ? `${overlay.icon} ` : ""}
+									{overlay.label}
+									{overlay.badge !== undefined ? ` (${overlay.badge})` : ""}
+								</button>
+							))
+						) : (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => sandboxHost.openHost()}
+							>
+								原卡面板
+							</button>
+						)
+					) : null}
+					{visualStageEnabled && onToggleStageMode !== undefined ? (
 						<button
 							type="button"
 							className="btn ghost sm"
-							aria-label="打开分支树"
-							onClick={onOpenTree}
+							aria-pressed={stageModeOpen}
+							onClick={onToggleStageMode}
 						>
-							分支树{branches.length > 1 ? ` · ${branches.length}` : ""}
+							舞台模式
 						</button>
 					) : null}
-					<span className="label">第 {floorCount} 楼</span>
+					<button
+						type="button"
+						className="btn ghost sm head-desktop-tool"
+						aria-label="打开助手"
+						title="助手（Ctrl+Shift+A）"
+						onClick={shell.openAssistant}
+					>
+						助手
+					</button>
+					<button
+						type="button"
+						className="btn ghost sm head-desktop-tool"
+						aria-label="打开检视器"
+						title="检视器（Ctrl+.）"
+						onClick={shell.openInspector}
+					>
+						检视
+					</button>
+					{onToggleDesktopDock !== undefined ? (
+						<button
+							type="button"
+							className="btn ghost sm head-dock-toggle"
+							aria-label={desktopDockCollapsed ? "展开右栏" : "收起右栏"}
+							aria-pressed={!desktopDockCollapsed}
+							title={desktopDockCollapsed ? "展开右栏" : "沉浸纯阅读"}
+							onClick={onToggleDesktopDock}
+						>
+							{desktopDockCollapsed ? "边栏" : "沉浸"}
+						</button>
+					) : null}
+					<button
+						type="button"
+						className="btn sm dockbtn"
+						aria-expanded={dockOpen}
+						aria-controls="dock"
+						onClick={onOpenDock}
+					>
+						边栏
+					</button>
 					<div className="headmenu">
 						<button
 							type="button"
@@ -274,52 +374,8 @@ export function PlayHeader({
 							</div>
 						) : null}
 					</div>
-					{sandboxHost.enabled ? (
-						sandboxHost.overlays.length > 0 ? (
-							sandboxHost.overlays.map((overlay) => (
-								<button
-									key={overlay.id}
-									type="button"
-									className="btn ghost sm"
-									aria-label={overlay.label}
-									onClick={() => sandboxHost.openHost(overlay.id)}
-								>
-									{overlay.icon ? `${overlay.icon} ` : ""}
-									{overlay.label}
-									{overlay.badge !== undefined ? ` (${overlay.badge})` : ""}
-								</button>
-							))
-						) : (
-							<button
-								type="button"
-								className="btn ghost sm"
-								onClick={() => sandboxHost.openHost()}
-							>
-								原卡面板
-							</button>
-						)
-					) : null}
-					{visualStageEnabled && onToggleStageMode !== undefined ? (
-						<button
-							type="button"
-							className="btn ghost sm"
-							aria-pressed={stageModeOpen}
-							onClick={onToggleStageMode}
-						>
-							舞台模式
-						</button>
-					) : null}
-					<button
-						type="button"
-						className="btn sm dockbtn"
-						aria-expanded={dockOpen}
-						aria-controls="dock"
-						onClick={onOpenDock}
-					>
-						舞台 · 导演 · 记忆 · 上下文
-					</button>
 				</div>
-			</div>
+			</header>
 			{renaming ? (
 				<form
 					className="rename-bar"
@@ -329,10 +385,19 @@ export function PlayHeader({
 					}}
 				>
 					<input
+						// biome-ignore lint/a11y/noAutofocus: 展开重命名栏即聚焦输入框
+						autoFocus
 						className="v4in"
 						aria-label="故事新标题"
 						value={renameDraft}
 						onChange={(event) => setRenameDraft(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") {
+								event.preventDefault();
+								event.stopPropagation();
+								setRenaming(false);
+							}
+						}}
 						disabled={renameBusy}
 					/>
 					<button

@@ -11,8 +11,9 @@ import type {
 	UpdateAssistantConversationRequest,
 } from "@dramaticer/protocol";
 import { isAssistantSkillId } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { isImeComposing } from "../v4/ui";
 import {
 	contextLevel,
 	contextPartsLabel,
@@ -118,6 +119,17 @@ export function AssistantChatPane({
 	readonly onSendMessage: () => Promise<void>;
 }) {
 	const [compactInput, setCompactInput] = useState("");
+	const messagesRef = useRef<HTMLDivElement | null>(null);
+	const pinnedRef = useRef(true);
+	const scrollSignal = `${messages.length}:${run.text.length}:${run.thinking.length}:${run.tools.length}`;
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 消息或流式增量到达且贴底时自动滚动
+	useEffect(() => {
+		const el = messagesRef.current;
+		if (el && pinnedRef.current) {
+			el.scrollTop = el.scrollHeight;
+		}
+	}, [scrollSignal]);
 	const activeId = active?.id ?? null;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换会话时清空压缩输入框
@@ -246,7 +258,16 @@ export function AssistantChatPane({
 								: null
 						}
 					/>
-					<div className="assistant-messages" aria-live="polite">
+					<div
+						className="assistant-messages"
+						aria-live="polite"
+						ref={messagesRef}
+						onScroll={(event) => {
+							const el = event.currentTarget;
+							pinnedRef.current =
+								el.scrollHeight - (el.scrollTop + el.clientHeight) < 80;
+						}}
+					>
 						{messages.length === 0 && !running ? (
 							<div className="assistant-starters" aria-label="快捷提问引导">
 								<p className="muted">你可以直接问我，或点击下方引导开始：</p>
@@ -342,26 +363,31 @@ export function AssistantChatPane({
 							</details>
 						)}
 					</div>
-					<form
-						className="assistant-compact"
-						onSubmit={(event) => {
-							event.preventDefault();
-							void onCompactContext(compactInput).then((ok) => {
-								if (ok) setCompactInput("");
-							});
-						}}
-					>
-						<input
-							type="text"
-							aria-label="压缩要求"
-							placeholder="压缩要求（可选）"
-							value={compactInput}
-							onChange={(event) => setCompactInput(event.target.value)}
-						/>
-						<button type="submit" disabled={busy || running || detail === null}>
-							压缩上下文
-						</button>
-					</form>
+					{messages.length > 0 ? (
+						<form
+							className="assistant-compact"
+							onSubmit={(event) => {
+								event.preventDefault();
+								void onCompactContext(compactInput).then((ok) => {
+									if (ok) setCompactInput("");
+								});
+							}}
+						>
+							<input
+								type="text"
+								aria-label="压缩要求"
+								placeholder="压缩要求（可选）"
+								value={compactInput}
+								onChange={(event) => setCompactInput(event.target.value)}
+							/>
+							<button
+								type="submit"
+								disabled={busy || running || detail === null}
+							>
+								压缩上下文
+							</button>
+						</form>
+					) : null}
 					<form
 						className="assistant-composer"
 						onSubmit={(event) => {
@@ -375,15 +401,23 @@ export function AssistantChatPane({
 							value={input}
 							onChange={(event) => onInputChange(event.target.value)}
 							onKeyDown={(event) => {
-								if (event.key !== "Enter" || event.shiftKey) return;
+								if (
+									isImeComposing(event) ||
+									event.key !== "Enter" ||
+									event.shiftKey
+								) {
+									return;
+								}
 								event.preventDefault();
-								void onSendMessage();
+								if (!streaming && !running && input.trim().length > 0) {
+									void onSendMessage();
+								}
 							}}
 						/>
 						<div className="assistant-composer-actions">
 							<button
 								type="submit"
-								disabled={streaming || input.trim().length === 0}
+								disabled={streaming || running || input.trim().length === 0}
 							>
 								发送
 							</button>
