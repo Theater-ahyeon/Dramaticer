@@ -50,7 +50,10 @@ function fakeChannel(
 	id: string,
 	respond: (request: LlmProviderRequest, call: number) => Script,
 	overrides: Partial<
-		Pick<LlmChannel, "maxRetries" | "baseUrl" | "apiKey">
+		Pick<
+			LlmChannel,
+			"maxRetries" | "baseUrl" | "apiKey" | "autoContinueOnTruncation"
+		>
 	> = {},
 ): FakeChannel {
 	const calls: LlmProviderRequest[] = [];
@@ -61,6 +64,9 @@ function fakeChannel(
 		requestsPerMinute: 0,
 		maxRetries: overrides.maxRetries ?? 1,
 		retryBaseDelayMs: 1,
+		...(overrides.autoContinueOnTruncation === undefined
+			? {}
+			: { autoContinueOnTruncation: overrides.autoContinueOnTruncation }),
 		calls,
 		stream(request) {
 			calls.push(request);
@@ -491,5 +497,44 @@ describe("LlmRouter", () => {
 		expect(channel.calls).toHaveLength(4);
 		expect((error as LlmAllChannelsFailedError).failures).toHaveLength(2);
 		expect((error as LlmAllChannelsFailedError).totalAttempts).toBe(4);
+	});
+
+	it("渠道开启 autoContinueOnTruncation 时对句尾异常截断与未闭合标签自动续拼，且尊重 NO_CONTINUATION", async () => {
+		const abruptChannel = fakeChannel(
+			"vertex",
+			(_req, call) => {
+				if (call === 1) {
+					return { text: "林雪推开门，刚要开口", stopReason: "stop" };
+				}
+				return { text: "却被风声打断。", stopReason: "stop" };
+			},
+			{ autoContinueOnTruncation: true },
+		);
+		const continued = await createRouter([abruptChannel]).complete(request());
+		expect(continued.text).toBe("林雪推开门，刚要开口却被风声打断。");
+		expect(continued.rounds).toBe(2);
+		expect(continued.truncation).toBeNull();
+		expect(abruptChannel.calls).toHaveLength(2);
+
+		// 默认关闭时，句尾异常截断不触发自动续写
+		const defaultChannel = fakeChannel("plain", () => ({
+			text: "林雪推开门，刚要开口",
+			stopReason: "stop",
+		}));
+		const single = await createRouter([defaultChannel]).complete(request());
+		expect(single.text).toBe("林雪推开门，刚要开口");
+		expect(single.rounds).toBe(1);
+
+		// 显式关闭续写（NO_CONTINUATION / maxRounds: 0）时，即使渠道开启开关也不续写结构化输出
+		const jsonChannel = fakeChannel(
+			"vertex-json",
+			() => ({ text: '{"half":1', stopReason: "stop" }),
+			{ autoContinueOnTruncation: true },
+		);
+		const noCont = await createRouter([jsonChannel]).complete(request(), {
+			continuation: { maxRounds: 0 },
+		});
+		expect(noCont.text).toBe('{"half":1');
+		expect(noCont.rounds).toBe(1);
 	});
 });

@@ -1,3 +1,4 @@
+import type { LedgerNumericClampEvent } from "../domain/ledger-bounds.js";
 import type { LedgerWritePriority } from "../domain/ledger.js";
 import {
 	type JsonObject,
@@ -42,6 +43,7 @@ export interface PendingLedgerOutcome {
 export interface PendingLedgerCommit {
 	readonly accepted: readonly StateDiff[];
 	readonly rejected: readonly PendingLedgerRejection[];
+	readonly clamped: readonly LedgerNumericClampEvent[];
 }
 
 /**
@@ -160,7 +162,7 @@ export class PendingLedgerView {
 			(options.source === "player" ? "player_edit" : "rule_extension");
 		const gateway =
 			proposals.length === 0
-				? { accepted: [], rejected: [] }
+				? { accepted: [], rejected: [], clamped: [] }
 				: commitGuardedLedgerWrites(this.store, {
 						storyId: options.storyId,
 						nodeId: this.nodeId,
@@ -179,7 +181,7 @@ export class PendingLedgerView {
 		}
 		this.stagedWrites = [];
 		this.base = readLedger(this.store, this.nodeId, this.prefix);
-		return { accepted: gateway.accepted, rejected };
+		return { accepted: gateway.accepted, rejected, clamped: gateway.clamped };
 	}
 
 	private normaliseWrite(

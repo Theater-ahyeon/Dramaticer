@@ -239,4 +239,102 @@ test.describe("新界面设定页", () => {
 		await expect(codex.getByText("禁夜令")).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	});
+
+	test("0-LLM 世界书测试触发与卡片沙箱存储管理面板可用", async ({ page }) => {
+		const stamp = Date.now();
+		const storyId = await createLoreStory(page, `试测与存储 ${stamp}`);
+
+		// 切到原样模式使常驻与关键词直接对应，同时开启卡片沙箱并预置 local/session/IDB 键
+		expect(
+			(
+				await page.request.put(`/api/stories/${storyId}/settings`, {
+					data: { importMode: "raw" },
+				})
+			).ok(),
+		).toBeTruthy();
+		expect(
+			(
+				await page.request.put(`/api/stories/${storyId}/plugins`, {
+					data: { switches: { "compat.st-card-sandbox": true } },
+				})
+			).ok(),
+		).toBeTruthy();
+		for (const item of [
+			{ scope: "local", key: "hud_theme", value: "dark" },
+			{
+				scope: "local",
+				key: "__st_idb_v1__:store:card_db:saves",
+				value: '{"slot":1}',
+			},
+			{ scope: "session", key: "last_tab", value: "inventory" },
+		]) {
+			const res = await page.request.post(
+				`/api/stories/${storyId}/sandbox/storage`,
+				{
+					data: { op: "set", ...item },
+				},
+			);
+			expect(res.ok()).toBeTruthy();
+		}
+
+		await page.goto(`/stories/${storyId}/lore`);
+		const lore = page.locator('[data-view="lore"]');
+		await expect(lore).toBeVisible();
+
+		// 1. 0-LLM 世界书测试触发模拟器
+		const sim = lore.getByTestId("lore-simulate-panel");
+		await expect(sim).toBeVisible();
+		await sim.getByRole("button", { name: "测试触发" }).click();
+		await sim.getByLabel("测试文本").fill("我推开门厅的木门。");
+		await sim.getByRole("button", { name: "运行测试" }).click();
+		await expect(sim.getByText("命中 2 条")).toBeVisible();
+		await expect(sim.getByText("人物 · 门厅")).toBeVisible();
+		await expect(sim.getByText("规则 · 门禁")).toBeVisible();
+		await expect(sim.locator("code.ok", { hasText: "门厅" })).toBeVisible();
+
+		// 点击「定位条目」展开对应条目
+		await sim
+			.locator("li")
+			.filter({ hasText: "人物 · 门厅" })
+			.getByRole("button", { name: "定位条目" })
+			.click();
+		await expect(
+			lore.locator(".entry").filter({ hasText: "门厅" }).locator("textarea"),
+		).toHaveValue(DOOR_CONTENT);
+
+		// 2. 卡片沙箱存储配额与键值管理面板
+		await lore.getByRole("tab", { name: "脚本与权限" }).click();
+		const storage = lore.getByTestId("sandbox-storage-panel");
+		await expect(storage).toBeVisible();
+		await expect(storage.getByText("共 3 项")).toBeVisible();
+		await storage.getByRole("button", { name: "管理存储空间" }).click();
+		await expect(storage.getByText("普通键值（localStorage）")).toBeVisible();
+		await expect(storage.getByText("IndexedDB 数据（代理存储）")).toBeVisible();
+		await expect(storage.getByText("hud_theme")).toBeVisible();
+		await expect(storage.getByText("card_db / saves")).toBeVisible();
+
+		// 单条删除 hud_theme
+		await storage
+			.locator("li")
+			.filter({ hasText: "hud_theme" })
+			.getByRole("button", { name: "删除" })
+			.click();
+		await expect(page.locator(".toast")).toContainText("已删除该存储条目");
+		await expect(storage.getByText("hud_theme")).toHaveCount(0);
+
+		// 切到 session 查看
+		await storage
+			.getByRole("button", { name: /会话存储（session · 1）/ })
+			.click();
+		await expect(storage.getByText("last_tab")).toBeVisible();
+
+		// 二次确认一键清空全部存储
+		await storage.getByRole("button", { name: "一键清空" }).click();
+		await storage.getByRole("button", { name: "确认全部清空" }).click();
+		await expect(page.locator(".toast")).toContainText(
+			"已清空当前故事的全部卡片存储",
+		);
+		await expect(storage.getByText("共 0 项")).toBeVisible();
+		await expectNoHorizontalOverflow(page);
+	});
 });

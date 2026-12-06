@@ -167,6 +167,7 @@ export class ApiClient {
 	readonly fulfillClue: MemoryApi["fulfillClue"];
 	readonly getEntities: MemoryApi["getEntities"];
 	readonly getLore: MemoryApi["getLore"];
+	readonly simulateStoryLore: MemoryApi["simulateStoryLore"];
 	readonly getProposals: MemoryApi["getProposals"];
 	readonly createProposal: MemoryApi["createProposal"];
 	readonly decideProposal: MemoryApi["decideProposal"];
@@ -356,6 +357,7 @@ export class ApiClient {
 		this.fulfillClue = memory.fulfillClue;
 		this.getEntities = memory.getEntities;
 		this.getLore = memory.getLore;
+		this.simulateStoryLore = memory.simulateStoryLore;
 		this.getProposals = memory.getProposals;
 		this.createProposal = memory.createProposal;
 		this.decideProposal = memory.decideProposal;

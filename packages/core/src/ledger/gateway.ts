@@ -4,6 +4,16 @@ import {
 	isPathPrefix,
 } from "../domain/edits.js";
 import {
+	LEDGER_NUMERIC_BOUNDS_KV_KEY,
+	type LedgerNumericBoundsMap,
+	type LedgerNumericClampEvent,
+	assertLedgerNumericBoundsMap,
+	clampLedgerNumericValue,
+	matchLedgerNumericBound,
+	parseLedgerNumericBounds,
+	serializeLedgerNumericBounds,
+} from "../domain/ledger-bounds.js";
+import {
 	bestEffortLedgerPath,
 	readLedgerPathArray,
 	readOptionalStoryTime,
@@ -23,6 +33,7 @@ import type {
 } from "../domain/ports.js";
 import {
 	type JsonObject,
+	type JsonValue,
 	assertJsonValue,
 	assertPlainObject,
 	isJsonObject,
@@ -96,11 +107,48 @@ export interface GuardedLedgerCommitOptions extends LedgerWriteScope {
 	readonly proposals: readonly GuardedLedgerProposal[];
 	readonly recordRejections?: boolean;
 	readonly onRejection?: (rejection: GuardedLedgerRejection) => void;
+	/** 可选显式传入的数值护栏规则；缺省时从当前故事配置自动读取。 */
+	readonly numericBounds?: LedgerNumericBoundsMap;
+	/** 可选预加载的父楼层快照（键为待写入的 nodeId），用于单轮最大变动幅校验。 */
+	readonly previousSnapshots?: ReadonlyMap<string, JsonObject>;
+	readonly onClamp?: (event: LedgerNumericClampEvent) => void;
 }
 
 export interface GuardedLedgerCommitResult {
 	readonly accepted: readonly StateDiff[];
 	readonly rejected: readonly GuardedLedgerRejection[];
+	readonly clamped: readonly LedgerNumericClampEvent[];
+}
+
+export interface LedgerBoundsKvStore {
+	getStoryValue(storyId: string, key: string): JsonValue | null;
+	setStoryValue(storyId: string, key: string, value: JsonValue | null): void;
+}
+
+/** 读取故事级 0-LLM 数值台账护栏规则表；未配置时返回空对象。 */
+export function readStoryLedgerNumericBounds(
+	store: Pick<LedgerBoundsKvStore, "getStoryValue">,
+	storyId: string,
+): LedgerNumericBoundsMap {
+	return parseLedgerNumericBounds(
+		store.getStoryValue(storyId, LEDGER_NUMERIC_BOUNDS_KV_KEY),
+	);
+}
+
+/** 校验并保存故事级 0-LLM 数值台账护栏规则表；空对象表示清除全部约束。 */
+export function writeStoryLedgerNumericBounds(
+	store: Pick<LedgerBoundsKvStore, "setStoryValue">,
+	storyId: string,
+	bounds: LedgerNumericBoundsMap,
+): LedgerNumericBoundsMap {
+	const validated = assertLedgerNumericBoundsMap(bounds);
+	const serialized = serializeLedgerNumericBounds(validated);
+	store.setStoryValue(
+		storyId,
+		LEDGER_NUMERIC_BOUNDS_KV_KEY,
+		Object.keys(serialized).length === 0 ? null : serialized,
+	);
+	return validated;
 }
 
 export interface VolatileFieldProposal {
@@ -157,7 +205,9 @@ export function commitGuardedLedgerWrites(
 	store: LedgerGatewayStore,
 	options: GuardedLedgerCommitOptions,
 ): GuardedLedgerCommitResult {
-	if (options.proposals.length === 0) return { accepted: [], rejected: [] };
+	if (options.proposals.length === 0) {
+		return { accepted: [], rejected: [], clamped: [] };
+	}
 	const lockedByNode = new Map<string, readonly (readonly string[])[]>();
 	const playerPathsByNode = new Map<string, readonly (readonly string[])[]>();
 	const rejected: GuardedLedgerRejection[] = [];
@@ -306,6 +356,99 @@ export function commitGuardedLedgerWrites(
 	}
 
 	const winners = arbitrateBatchPriority(candidates, rejected);
+	const bounds =
+		options.numericBounds ??
+		store.ports.ledgerDiffs.getLedgerNumericBounds?.(options.storyId) ??
+		{};
+	const hasBounds = Object.keys(bounds).length > 0;
+	const prevSnapshotCache = new Map<string, JsonObject>();
+	const getPreviousSnapshot = (nodeId: string): JsonObject => {
+		const cached = prevSnapshotCache.get(nodeId);
+		if (cached !== undefined) return cached;
+		const provided = options.previousSnapshots?.get(nodeId);
+		const resolved =
+			provided ??
+			store.ports.ledgerDiffs.getPreviousStateSnapshot?.(nodeId)?.state ??
+			{};
+		prevSnapshotCache.set(nodeId, resolved);
+		return resolved;
+	};
+	const clamped: LedgerNumericClampEvent[] = [];
+	const diffs: NewStateDiff[] = winners.map((item) => {
+		let value = item.value;
+		let reason = item.reason;
+		if (
+			hasBounds &&
+			item.op === "set" &&
+			typeof value === "number" &&
+			Number.isFinite(value) &&
+			ledgerPriorityRank(item.priority) > PRIORITY_RANK.player_edit
+		) {
+			const matched = matchLedgerNumericBound(item.path, bounds);
+			if (matched !== null) {
+				const prevRaw = readStateValue(
+					getPreviousSnapshot(item.nodeId),
+					item.path,
+				);
+				const prevNumber =
+					typeof prevRaw === "number" && Number.isFinite(prevRaw)
+						? prevRaw
+						: undefined;
+				const outcome = clampLedgerNumericValue({
+					path: item.path,
+					proposedValue: value,
+					previousValue: prevNumber,
+					pattern: matched.pattern,
+					bound: matched.bound,
+				});
+				if (outcome.clamped && outcome.reason !== null) {
+					const clampEvent: LedgerNumericClampEvent = {
+						nodeId: item.nodeId,
+						path: item.path,
+						pattern: matched.pattern,
+						originalValue: value,
+						clampedValue: outcome.value,
+						previousValue: prevNumber ?? null,
+						bound: matched.bound,
+						writer: item.writer,
+						reason: outcome.reason,
+					};
+					value = outcome.value;
+					reason =
+						reason === null || reason.length === 0
+							? outcome.reason
+							: `${reason}；${outcome.reason}`;
+					clamped.push(clampEvent);
+					options.onClamp?.(clampEvent);
+					store.ports.ledgerDiffs.notifyLedgerClamp?.(clampEvent);
+					if (
+						options.recordRejections !== false &&
+						store.recordMemoryRejection !== undefined
+					) {
+						store.recordMemoryRejection({
+							storyId: options.storyId,
+							nodeId: item.nodeId,
+							kind: "state_clamp",
+							text: `${item.path.join(".")} ← ${clampEvent.originalValue} → ${clampEvent.clampedValue}`,
+							reason: outcome.reason,
+						});
+					}
+				}
+			}
+		}
+		const common = {
+			storyId: options.storyId,
+			nodeId: item.nodeId,
+			path: item.path,
+			reason,
+			source: item.source,
+			storyTime: item.storyTime,
+			confidence: item.confidence,
+		};
+		return item.op === "set"
+			? { ...common, op: "set", value }
+			: { ...common, op: "delete" };
+	});
 	for (const rejection of rejected) {
 		options.onRejection?.(rejection);
 		if (
@@ -322,24 +465,99 @@ export function commitGuardedLedgerWrites(
 			});
 		}
 	}
-
-	const diffs: NewStateDiff[] = winners.map((item) => {
-		const common = {
-			storyId: options.storyId,
-			nodeId: item.nodeId,
-			path: item.path,
-			reason: item.reason,
-			source: item.source,
-			storyTime: item.storyTime,
-			confidence: item.confidence,
-		};
-		return item.op === "set"
-			? { ...common, op: "set", value: item.value }
-			: { ...common, op: "delete" };
-	});
 	const accepted =
 		diffs.length === 0 ? [] : store.ports.ledgerDiffs.appendStateDiffs(diffs);
-	return { accepted, rejected };
+	return { accepted, rejected, clamped };
+}
+
+/**
+ * 对单楼模型直接产出的 `NewStateDiff` 列表执行与结算网关一致的 0-LLM 数值护栏钳制，
+ * 供回合提交路径使用并产出结构化 `LedgerNumericClampEvent` 写入 Trace 与审计日志。
+ */
+export function clampStateDiffInputs(
+	ledgerDiffs: Pick<
+		LedgerDiffsPort,
+		"getLedgerNumericBounds" | "getPreviousStateSnapshot"
+	>,
+	input: {
+		readonly storyId: string;
+		readonly nodeId: string;
+		readonly writer: string;
+		readonly diffs: readonly NewStateDiff[];
+		readonly numericBounds?: LedgerNumericBoundsMap;
+		readonly recordMemoryRejection?: (record: MemoryRejectionRecord) => void;
+	},
+): {
+	readonly diffs: NewStateDiff[];
+	readonly clamped: readonly LedgerNumericClampEvent[];
+} {
+	if (input.diffs.length === 0) return { diffs: [], clamped: [] };
+	const bounds =
+		input.numericBounds ??
+		ledgerDiffs.getLedgerNumericBounds?.(input.storyId) ??
+		{};
+	if (Object.keys(bounds).length === 0) {
+		return { diffs: [...input.diffs], clamped: [] };
+	}
+	let previousSnapshot: JsonObject | null = null;
+	const getPrevious = (): JsonObject => {
+		if (previousSnapshot === null) {
+			previousSnapshot =
+				ledgerDiffs.getPreviousStateSnapshot?.(input.nodeId)?.state ?? {};
+		}
+		return previousSnapshot;
+	};
+	const clamped: LedgerNumericClampEvent[] = [];
+	const out: NewStateDiff[] = input.diffs.map((diff) => {
+		if (
+			diff.source === "player" ||
+			diff.op !== "set" ||
+			typeof diff.value !== "number" ||
+			!Number.isFinite(diff.value)
+		) {
+			return diff;
+		}
+		const matched = matchLedgerNumericBound(diff.path, bounds);
+		if (matched === null) return diff;
+		const prevRaw = readStateValue(getPrevious(), diff.path);
+		const prevNumber =
+			typeof prevRaw === "number" && Number.isFinite(prevRaw)
+				? prevRaw
+				: undefined;
+		const outcome = clampLedgerNumericValue({
+			path: diff.path,
+			proposedValue: diff.value,
+			previousValue: prevNumber,
+			pattern: matched.pattern,
+			bound: matched.bound,
+		});
+		if (!outcome.clamped || outcome.reason === null) return diff;
+		const event: LedgerNumericClampEvent = {
+			nodeId: diff.nodeId,
+			path: diff.path,
+			pattern: matched.pattern,
+			originalValue: diff.value,
+			clampedValue: outcome.value,
+			previousValue: prevNumber ?? null,
+			bound: matched.bound,
+			writer: input.writer,
+			reason: outcome.reason,
+		};
+		clamped.push(event);
+		input.recordMemoryRejection?.({
+			storyId: input.storyId,
+			nodeId: diff.nodeId,
+			kind: "state_clamp",
+			text: `${diff.path.join(".")} ← ${event.originalValue} → ${event.clampedValue}`,
+			reason: outcome.reason,
+		});
+		const nextReason =
+			diff.reason === undefined || diff.reason === null || diff.reason === ""
+				? outcome.reason
+				: `${diff.reason}；${outcome.reason}`;
+		return { ...diff, value: outcome.value, reason: nextReason };
+	});
+	return { diffs: out, clamped };
 }
 
 /**

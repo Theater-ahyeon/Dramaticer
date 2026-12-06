@@ -62,6 +62,8 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** 缓存保留档位（Anthropic / Gemini 适配器生效）。 */
 	readonly cacheRetention?: ApplyBreakpointsOptions["cacheRetention"];
+	/** 检测到异常截断或未闭合标签时自动续拼。 */
+	readonly autoContinueOnTruncation?: boolean;
 	/** 可选载荷观察回调（测试或诊断用）。 */
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
 }
@@ -76,6 +78,7 @@ export class PiLlmChannel implements LlmChannel {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly autoContinueOnTruncation: boolean;
 	private readonly env: Readonly<Record<string, string>>;
 	private readonly cacheRetention: ApplyBreakpointsOptions["cacheRetention"];
 	private readonly onPayloadHook:
@@ -91,6 +94,7 @@ export class PiLlmChannel implements LlmChannel {
 		this.maxRetries = options.maxRetries;
 		this.retryBaseDelayMs = options.retryBaseDelayMs;
 		this.timeoutMs = options.timeoutMs;
+		this.autoContinueOnTruncation = options.autoContinueOnTruncation === true;
 		this.env = compactEnv(options.env ?? process.env);
 		this.cacheRetention = options.cacheRetention;
 		this.onPayloadHook = options.onPayload;

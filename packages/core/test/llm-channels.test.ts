@@ -598,4 +598,78 @@ models: {}
 		);
 		expect(noKey.channels.get("local")).toBeNull();
 	});
+
+	it("支持解析与持久化渠道级 autoContinueOnTruncation 开关", () => {
+		const enabledYaml = applyChannelsUpdate(
+			source,
+			{
+				channels: {
+					gateway: {
+						api: "google-vertex",
+						baseUrl: "http://127.0.0.1:9/v1",
+						apiKeyEnv: "KEY",
+						requestsPerMinute: 30,
+						maxRetries: 2,
+						retryBaseDelayMs: 1_000,
+						timeoutMs: 300_000,
+						autoContinueOnTruncation: true,
+					},
+				},
+				models: {
+					main: {
+						id: "gemini-4-argon",
+						contextWindow: 65_536,
+						maxTokens: 2_048,
+						reasoning: true,
+						enabled: true,
+						channels: ["gateway"],
+					},
+				},
+				embeddings: {},
+				roles: {},
+			},
+			"channels.yaml",
+		);
+		expect(enabledYaml).toContain("autoContinueOnTruncation: true");
+		const parsedOn = parseChannelsConfig(enabledYaml, { KEY: "secret" });
+		expect(parsedOn.channels.get("gateway")?.autoContinueOnTruncation).toBe(
+			true,
+		);
+
+		const disabledYaml = applyChannelsUpdate(
+			enabledYaml,
+			{
+				channels: {
+					gateway: {
+						api: "google-vertex",
+						baseUrl: "http://127.0.0.1:9/v1",
+						apiKeyEnv: "KEY",
+						requestsPerMinute: 30,
+						maxRetries: 2,
+						retryBaseDelayMs: 1_000,
+						timeoutMs: 300_000,
+						autoContinueOnTruncation: false,
+					},
+				},
+				models: {
+					main: {
+						id: "gemini-4-argon",
+						contextWindow: 65_536,
+						maxTokens: 2_048,
+						reasoning: true,
+						enabled: true,
+						channels: ["gateway"],
+					},
+				},
+				embeddings: {},
+				roles: {},
+			},
+			"channels.yaml",
+		);
+		expect(disabledYaml).not.toContain("autoContinueOnTruncation");
+		const parsedOff = parseChannelsConfig(disabledYaml, { KEY: "secret" });
+		expect(parsedOff.channels.get("gateway")?.autoContinueOnTruncation).toBe(
+			false,
+		);
+	});
 });

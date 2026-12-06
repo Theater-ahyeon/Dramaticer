@@ -17,6 +17,8 @@ import { api } from "../api";
 import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
 import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
+import { LoreSimulatePanel } from "./LoreSimulatePanel";
+import { SandboxStoragePanel } from "./SandboxStoragePanel";
 import {
 	Cover,
 	Seg,
@@ -845,12 +847,37 @@ export function Lore() {
 									);
 								})}
 							</div>
+							<SandboxStoragePanel storyId={storyId} />
 						</>
 					)}
 				</section>
 			) : null}
 			{showEntriesPane ? (
 				<>
+					<LoreSimulatePanel
+						storyId={storyId}
+						onLocateEntry={(entryId) => {
+							const target = data.entries.find((item) => item.id === entryId);
+							if (target === undefined) return;
+							setFilter("all");
+							setQuery("");
+							setShowAllEntries(true);
+							if (
+								openEntry !== null &&
+								openEntry.id !== target.id &&
+								draft !== openEntry.content
+							) {
+								setPendingSwitchEntry(target);
+							} else {
+								applySwitchEntry(target);
+							}
+							requestAnimationFrame(() => {
+								document
+									.getElementById(`entry-${target.id}`)
+									?.scrollIntoView({ block: "center" });
+							});
+						}}
+					/>
 					<div className="filters">
 						{data.entries.length > 0 ? (
 							<input

@@ -49,6 +49,8 @@ export interface LlmChannelConfig {
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
 	readonly cacheRetention: CacheRetention;
+	/** 检测回复异常截断或未闭合标签时自动续拼；默认关闭。 */
+	readonly autoContinueOnTruncation?: boolean;
 }
 
 /** 工具调用的传输方式：原生函数调用，或正文里的 `<tool>` 文本协议。 */
@@ -158,6 +160,7 @@ export interface ChannelYamlInput {
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
 	readonly cacheRetention?: CacheRetention;
+	readonly autoContinueOnTruncation?: boolean;
 }
 
 /** PUT /api/channels 写入的一个模型；`tools` 与 `probe` 保留原值。 */

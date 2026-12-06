@@ -40,6 +40,7 @@ import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
 import { handleDiagnosticsRoute } from "./routes-diagnostics.js";
 import { handleDirectionRoute } from "./routes-direction.js";
 import { handleStoryExportFile } from "./routes-export.js";
+import { handleLoreSimulate } from "./routes-lore-sim.js";
 import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
 import { handleNextStoryRoute } from "./routes-next.js";
 import {
@@ -463,6 +464,11 @@ export async function handleApiRequest(
 				default:
 					break;
 			}
+		}
+		if (third === "lore" && parts.length === 4 && parts[3] === "simulate") {
+			requireMethod(method, ["POST"]);
+			await handleLoreSimulate(req, res, options, storyId);
+			return;
 		}
 		if (third === "portrait" && parts.length === 4 && parts[3] !== undefined) {
 			requireMethod(method, ["GET"]);

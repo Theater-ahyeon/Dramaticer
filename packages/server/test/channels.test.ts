@@ -322,6 +322,7 @@ describe("GET /api/channels", () => {
 				retryBaseDelayMs: 1_000,
 				timeoutMs: 300_000,
 				cacheRetention: "short",
+				autoContinueOnTruncation: false,
 			},
 		]);
 		expect(view.models.map((model) => model.alias)).toEqual([
@@ -399,6 +400,48 @@ describe("PUT /api/channels", () => {
 		).json()) as ChannelsView;
 		expect(reread.channels).toHaveLength(2);
 		expect(reread.roles.writer).toBe("background");
+	});
+
+	it("持久化并透传渠道的 autoContinueOnTruncation 开关", async () => {
+		const { running, file } = await startChannelsServer();
+		const enabledRes = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({
+				channels: {
+					gateway: { ...CHANNELS.gateway, autoContinueOnTruncation: true },
+				},
+			}),
+		);
+		expect(enabledRes.status).toBe(200);
+		const enabledView = (await enabledRes.json()) as ChannelsView;
+		expect(enabledView.channels[0]?.autoContinueOnTruncation).toBe(true);
+		expect(readFileSync(file, "utf8")).toContain(
+			"autoContinueOnTruncation: true",
+		);
+
+		const rereadOn = (await (
+			await request(running.origin, "/api/channels")
+		).json()) as ChannelsView;
+		expect(rereadOn.channels[0]?.autoContinueOnTruncation).toBe(true);
+
+		const disabledRes = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({
+				channels: {
+					gateway: { ...CHANNELS.gateway, autoContinueOnTruncation: false },
+				},
+			}),
+		);
+		expect(disabledRes.status).toBe(200);
+		const disabledView = (await disabledRes.json()) as ChannelsView;
+		expect(disabledView.channels[0]?.autoContinueOnTruncation).toBe(false);
+		expect(readFileSync(file, "utf8")).not.toContain(
+			"autoContinueOnTruncation",
+		);
 	});
 
 	it("缺失的环境变量返回 400", async () => {

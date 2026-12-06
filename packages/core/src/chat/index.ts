@@ -6,6 +6,7 @@ export * from "./director-undo.js";
 export * from "./draft.js";
 export * from "./executor.js";
 export * from "./guidance.js";
+export * from "./lore-simulate.js";
 export * from "./mode.js";
 export * from "./notes.js";
 export * from "./plan-turn.js";

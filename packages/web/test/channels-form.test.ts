@@ -341,4 +341,25 @@ describe("渠道展示辅助", () => {
 		expect(modelFamily("codex/gpt-6.1-terra")).toBe("gpt");
 		expect(modelFamily("custom-model")).toBe("custom-model");
 	});
+
+	it("透传并回填渠道的截断自动续写开关与中文路径描述", () => {
+		const base = viewFixture();
+		const draft = buildChannelsDraft({
+			...base,
+			channels: base.channels.map((channel, index) =>
+				index === 0 ? { ...channel, autoContinueOnTruncation: true } : channel,
+			),
+		});
+		expect(draft.channels[0]?.autoContinueOnTruncation).toBe(true);
+		expect(draft.channels[1]?.autoContinueOnTruncation).toBe(false);
+		const parsed = parseChannelsDraft(draft);
+		expect(parsed.errors).toEqual([]);
+		expect(parsed.update.channels.gateway?.autoContinueOnTruncation).toBe(true);
+		expect(
+			parsed.update.channels.backup?.autoContinueOnTruncation,
+		).toBeUndefined();
+		expect(
+			describeChannelsPath("channels.gateway.autoContinueOnTruncation"),
+		).toBe("渠道 gateway 的截断自动续写");
+	});
 });

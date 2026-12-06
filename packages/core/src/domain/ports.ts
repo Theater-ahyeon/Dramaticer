@@ -30,6 +30,10 @@ import type {
 import type { NewPlayerEdit, PlayerEdit, PlayerEditKind } from "./edits.js";
 import type { Entity, NewEntityInput } from "./entity.js";
 import type {
+	LedgerNumericBoundsMap,
+	LedgerNumericClampEvent,
+} from "./ledger-bounds.js";
+import type {
 	LedgerChangeCard,
 	LedgerChangeCardStatus,
 	LedgerSettlement,
@@ -230,6 +234,12 @@ export interface LedgerDiffsPort {
 	countStateDiffsAlongPath(nodeId: string): number;
 	getStateSnapshot(nodeId: string): StateSnapshot;
 	getStateSnapshotAtHead(storyId: string): StateSnapshot | null;
+	/** 读取指定楼层父节点的状态快照（用于单轮变动幅校验）；根节点返回 null。 */
+	getPreviousStateSnapshot?(nodeId: string): StateSnapshot | null;
+	/** 读取故事级 0-LLM 数值护栏规则表；未配置时返回空对象。 */
+	getLedgerNumericBounds?(storyId: string): LedgerNumericBoundsMap;
+	/** 可选的同事务数值护栏钳制观察回调（供回合 Trace 汇集扩展写入的钳制记录）。 */
+	notifyLedgerClamp?(event: LedgerNumericClampEvent): void;
 	invalidateStateSnapshots(nodeIds: readonly string[]): void;
 	saveStateSnapshot(
 		nodeId: string,

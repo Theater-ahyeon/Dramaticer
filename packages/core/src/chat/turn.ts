@@ -2,6 +2,8 @@ import { parseBlocks } from "../blocks/parser.js";
 import { DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET } from "../context/compiler.js";
 import { assertTurnHookBudgetMs } from "../domain/extensions.js";
 import type { FloorCommitHookToolTrace } from "../domain/host-extensions.js";
+import type { LedgerNumericClampEvent } from "../domain/ledger-bounds.js";
+import { clampStateDiffInputs } from "../ledger/gateway.js";
 import { assertToolTransport } from "../llm/channels.js";
 import { detectTruncations } from "../llm/truncation.js";
 import { assertRerollReason } from "../preferences/reroll.js";
@@ -360,6 +362,7 @@ export async function generateAssistantTurn(
 		signal: options.signal,
 		continuation: {
 			expectedTags: WRITE_BLOCK_TAGS,
+			terminators: TRUNCATION_OPTIONS.terminators,
 			continueOn: ["length", "unclosed_tag"],
 		},
 		onTextDelta: options.onTextDelta,
@@ -475,11 +478,23 @@ export async function generateAssistantTurn(
 					diffs: notes.pending,
 				});
 			}
-			const savedDiffs = writesLedger
-				? ports.ledgerDiffs.appendStateDiffs(
-						toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates),
-					)
+			const turnClamps: LedgerNumericClampEvent[] = [];
+			const rawTurnDiffs = writesLedger
+				? toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates)
 				: [];
+			const clampedTurn = clampStateDiffInputs(ports.ledgerDiffs, {
+				storyId: options.storyId,
+				nodeId: node.id,
+				writer: "model",
+				diffs: rawTurnDiffs,
+				recordMemoryRejection: (record) =>
+					ports.scenes.recordMemoryRejection(record),
+			});
+			turnClamps.push(...clampedTurn.clamped);
+			const savedDiffs =
+				clampedTurn.diffs.length > 0
+					? ports.ledgerDiffs.appendStateDiffs(clampedTurn.diffs)
+					: [];
 			const plotNotes = writesLedger
 				? ports.directorLines.insertPlotNotes(
 						structured.notes.map((note) => ({
@@ -489,6 +504,18 @@ export async function generateAssistantTurn(
 						})),
 					)
 				: [];
+			const guardPorts =
+				(options.worldGuards?.length ?? 0) === 0
+					? ports
+					: {
+							...ports,
+							ledgerDiffs: {
+								...ports.ledgerDiffs,
+								notifyLedgerClamp: (event: LedgerNumericClampEvent) => {
+									turnClamps.push(event);
+								},
+							},
+						};
 			for (const guard of options.worldGuards ?? []) {
 				const guardStart = performance.now();
 				try {
@@ -497,7 +524,7 @@ export async function generateAssistantTurn(
 						nodeId: node.id,
 						parentNodeId: userNode.id,
 						raw: finalText,
-						ports,
+						ports: guardPorts,
 					});
 					turnHooksAll.push({
 						extension: "world.schemaAndGuard",
@@ -635,6 +662,7 @@ export async function generateAssistantTurn(
 							},
 				run: runTrace,
 				...(turnHooksAll.length === 0 ? {} : { hooks: turnHooksAll }),
+				...(turnClamps.length === 0 ? {} : { ledgerClamps: turnClamps }),
 			};
 			ports.turns.saveTurnTrace(trace);
 			clearQueuedContextReinjects(ports.stories, options.storyId);

@@ -143,6 +143,11 @@ export function applyChannelsUpdate(
 		} else {
 			document.setIn(["channels", id, "cacheRetention"], input.cacheRetention);
 		}
+		if (input.autoContinueOnTruncation === true) {
+			document.setIn(["channels", id, "autoContinueOnTruncation"], true);
+		} else {
+			document.deleteIn(["channels", id, "autoContinueOnTruncation"]);
+		}
 	}
 	for (const alias of yamlSectionKeys(root, "models", label)) {
 		if (!(alias in update.models)) document.deleteIn(["models", alias]);
