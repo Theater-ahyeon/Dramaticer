@@ -187,12 +187,39 @@ export function nextTheme(theme: Theme): Theme {
 	return THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length] ?? "auto";
 }
 
-// ---- 正文字体（默认现代无衬线，可选书卷衬线，绝不回退 SimSun） ----
+// ---- 阅读排版（字号、行距、栏宽与字体；默认现代无衬线，绝不回退 SimSun） ----
 
 export type ProseFont = "sans" | "serif";
+export type ReadingSize = "sm" | "md" | "lg" | "xl";
+export type ReadingLeading = "compact" | "normal" | "relaxed";
+export type ReadingWidth = "narrow" | "standard" | "wide";
+
+export interface ReadingPrefs {
+	readonly font: ProseFont;
+	readonly size: ReadingSize;
+	readonly leading: ReadingLeading;
+	readonly width: ReadingWidth;
+}
+
+export const DEFAULT_READING_PREFS: ReadingPrefs = {
+	font: "sans",
+	size: "md",
+	leading: "normal",
+	width: "standard",
+};
 
 const PROSE_FONT_KEY = "dramaticer.proseFont";
 const PROSE_FONT_EVENT = "dramaticer:proseFont";
+const READING_PREFS_KEY = "dramaticer.readingPrefs";
+const READING_PREFS_EVENT = "dramaticer:readingPrefs";
+
+const READING_SIZES: readonly ReadingSize[] = ["sm", "md", "lg", "xl"];
+const READING_LEADINGS: readonly ReadingLeading[] = [
+	"compact",
+	"normal",
+	"relaxed",
+];
+const READING_WIDTHS: readonly ReadingWidth[] = ["narrow", "standard", "wide"];
 
 export function storedProseFont(): ProseFont {
 	try {
@@ -224,9 +251,78 @@ export function setProseFont(font: ProseFont): void {
 	}
 	applyProseFont(font);
 	window.dispatchEvent(new Event(PROSE_FONT_EVENT));
+	window.dispatchEvent(new Event(READING_PREFS_EVENT));
+}
+
+export function storedReadingPrefs(): ReadingPrefs {
+	const font = storedProseFont();
+	try {
+		const raw = localStorage.getItem(READING_PREFS_KEY);
+		if (!raw) return { ...DEFAULT_READING_PREFS, font };
+		const parsed = JSON.parse(raw) as Partial<ReadingPrefs>;
+		return {
+			font,
+			size: READING_SIZES.includes(parsed.size as ReadingSize)
+				? (parsed.size as ReadingSize)
+				: DEFAULT_READING_PREFS.size,
+			leading: READING_LEADINGS.includes(parsed.leading as ReadingLeading)
+				? (parsed.leading as ReadingLeading)
+				: DEFAULT_READING_PREFS.leading,
+			width: READING_WIDTHS.includes(parsed.width as ReadingWidth)
+				? (parsed.width as ReadingWidth)
+				: DEFAULT_READING_PREFS.width,
+		};
+	} catch {
+		return { ...DEFAULT_READING_PREFS, font };
+	}
+}
+
+function applyReadingPrefs(prefs: ReadingPrefs): void {
+	applyProseFont(prefs.font);
+	const root = document.documentElement;
+	if (prefs.size === DEFAULT_READING_PREFS.size) delete root.dataset.readSize;
+	else root.dataset.readSize = prefs.size;
+	if (prefs.leading === DEFAULT_READING_PREFS.leading)
+		delete root.dataset.readLh;
+	else root.dataset.readLh = prefs.leading;
+	if (prefs.width === DEFAULT_READING_PREFS.width) delete root.dataset.readW;
+	else root.dataset.readW = prefs.width;
+}
+
+export function onReadingPrefsChange(
+	listener: (prefs: ReadingPrefs) => void,
+): () => void {
+	const handle = () => listener(storedReadingPrefs());
+	window.addEventListener(READING_PREFS_EVENT, handle);
+	return () => window.removeEventListener(READING_PREFS_EVENT, handle);
+}
+
+export function setReadingPrefs(patch: Partial<ReadingPrefs>): ReadingPrefs {
+	const next: ReadingPrefs = { ...storedReadingPrefs(), ...patch };
+	try {
+		localStorage.setItem(PROSE_FONT_KEY, next.font);
+		localStorage.setItem(
+			READING_PREFS_KEY,
+			JSON.stringify({
+				size: next.size,
+				leading: next.leading,
+				width: next.width,
+			}),
+		);
+	} catch {
+		// 隐私模式下仅当次生效。
+	}
+	applyReadingPrefs(next);
+	window.dispatchEvent(new Event(PROSE_FONT_EVENT));
+	window.dispatchEvent(new Event(READING_PREFS_EVENT));
+	return next;
+}
+
+export function resetReadingPrefs(): ReadingPrefs {
+	return setReadingPrefs(DEFAULT_READING_PREFS);
 }
 
 if (typeof document !== "undefined") {
 	applyTheme(storedTheme());
-	applyProseFont(storedProseFont());
+	applyReadingPrefs(storedReadingPrefs());
 }

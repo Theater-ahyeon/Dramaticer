@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { ReadingPrefsPopover } from "./ReadingPrefsPopover";
 import type { BranchOption } from "./branch-tree";
 import { useShellActions } from "./shell-actions";
 import {
@@ -31,8 +32,15 @@ export function PlayHeader({
 	recap,
 	visualStageEnabled = false,
 	stageModeOpen = false,
+	searchOpen = false,
+	bookmarkCount = 0,
+	readPrefsOpen = false,
 	onToggleStageMode,
 	onToggleDesktopDock,
+	onToggleSearch,
+	onOpenBookmarks,
+	onToggleReadPrefs,
+	onCloseReadPrefs,
 	onSwitchBranch,
 	onOpenTree,
 	onOpenDock,
@@ -52,8 +60,15 @@ export function PlayHeader({
 	readonly recap: string | null | undefined;
 	readonly visualStageEnabled?: boolean;
 	readonly stageModeOpen?: boolean;
+	readonly searchOpen?: boolean;
+	readonly bookmarkCount?: number;
+	readonly readPrefsOpen?: boolean;
 	readonly onToggleStageMode?: () => void;
 	readonly onToggleDesktopDock?: () => void;
+	readonly onToggleSearch?: () => void;
+	readonly onOpenBookmarks?: () => void;
+	readonly onToggleReadPrefs?: () => void;
+	readonly onCloseReadPrefs?: () => void;
 	readonly onSwitchBranch: (leafId: string) => Promise<void>;
 	readonly onOpenTree: () => void;
 	readonly onOpenDock: () => void;
@@ -196,6 +211,52 @@ export function PlayHeader({
 				</div>
 				<div className="sheet-tools">
 					<span className="label head-floor-count">第 {floorCount} 楼</span>
+					{onToggleSearch !== undefined ? (
+						<button
+							type="button"
+							className="btn ghost sm head-icon-btn"
+							aria-label="查找楼层与书签"
+							aria-pressed={searchOpen}
+							title="查找楼层与书签（Ctrl+Shift+F）"
+							onClick={onToggleSearch}
+						>
+							<svg
+								viewBox="0 0 24 24"
+								width="15"
+								height="15"
+								fill="none"
+								stroke="currentColor"
+								strokeWidth="1.9"
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								aria-hidden="true"
+							>
+								<circle cx="11" cy="11" r="7" />
+								<path d="m20 20-3.5-3.5" />
+							</svg>
+							{bookmarkCount > 0 ? (
+								<span className="head-badge-dot" aria-hidden="true" />
+							) : null}
+						</button>
+					) : null}
+					{onToggleReadPrefs !== undefined ? (
+						<span className="readprefs-wrap">
+							<button
+								type="button"
+								className="btn ghost sm head-icon-btn readprefs-trigger"
+								aria-label="阅读排版"
+								aria-expanded={readPrefsOpen}
+								title="阅读排版（字号 / 行距 / 栏宽 / 字体）"
+								onClick={onToggleReadPrefs}
+							>
+								Aa
+							</button>
+							<ReadingPrefsPopover
+								open={readPrefsOpen}
+								onClose={onCloseReadPrefs ?? (() => {})}
+							/>
+						</span>
+					) : null}
 					<button
 						type="button"
 						className="btn ghost sm"
@@ -291,6 +352,42 @@ export function PlayHeader({
 						</button>
 						{headMenu ? (
 							<div className="pushmenu" role="menu" aria-label="故事菜单">
+								{onToggleSearch !== undefined ? (
+									<button
+										type="button"
+										role="menuitem"
+										onClick={() => {
+											setHeadMenu(false);
+											onToggleSearch();
+										}}
+									>
+										搜索楼层 / 跳楼
+									</button>
+								) : null}
+								{onOpenBookmarks !== undefined ? (
+									<button
+										type="button"
+										role="menuitem"
+										onClick={() => {
+											setHeadMenu(false);
+											onOpenBookmarks();
+										}}
+									>
+										故事书签{bookmarkCount > 0 ? `（${bookmarkCount}）` : ""}
+									</button>
+								) : null}
+								{onToggleReadPrefs !== undefined ? (
+									<button
+										type="button"
+										role="menuitem"
+										onClick={() => {
+											setHeadMenu(false);
+											onToggleReadPrefs();
+										}}
+									>
+										阅读排版
+									</button>
+								) : null}
 								<button
 									type="button"
 									role="menuitem"

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import { BackgroundNotice } from "./BackgroundNotice";
@@ -6,7 +6,9 @@ import { Dock } from "./Dock";
 import { PlayComposer } from "./PlayComposer";
 import { PlayFloorList } from "./PlayFloorList";
 import { PlayHeader } from "./PlayHeader";
+import { PlaySearchBar, type PlaySearchMode } from "./PlaySearchBar";
 import { SessionZeroModal } from "./SessionZeroModal";
+import { usePaletteCommands } from "./Shell";
 import { TLink } from "./ui";
 import { usePlaySession } from "./usePlaySession";
 
@@ -45,8 +47,25 @@ export function Play() {
 	const [szModalOpen, setSzModalOpen] = useState(false);
 	const [desktopDockCollapsed, setDesktopDockCollapsed] =
 		useState<boolean>(storedDockCollapsed);
+	const [searchOpen, setSearchOpen] = useState(false);
+	const [searchMode, setSearchMode] = useState<PlaySearchMode>("search");
+	const [readPrefsOpen, setReadPrefsOpen] = useState(false);
 
-	const toggleDesktopDock = () => {
+	const openSearchPanel = useCallback((mode: PlaySearchMode) => {
+		setReadPrefsOpen(false);
+		setSearchMode(mode);
+		setSearchOpen(true);
+	}, []);
+
+	const toggleSearchPanel = useCallback(() => {
+		setReadPrefsOpen(false);
+		setSearchOpen((prev) => {
+			if (!prev) setSearchMode("search");
+			return !prev;
+		});
+	}, []);
+
+	const toggleDesktopDock = useCallback(() => {
 		setDesktopDockCollapsed((prev) => {
 			const next = !prev;
 			try {
@@ -56,7 +75,73 @@ export function Play() {
 			}
 			return next;
 		});
-	};
+	}, []);
+
+	// 换故事时关闭检索栏与排版浮层。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅切换故事时重置局部浮层
+	useEffect(() => {
+		setSearchOpen(false);
+		setReadPrefsOpen(false);
+	}, [storyId]);
+
+	// 故事页快捷键：Ctrl/Cmd+Shift+F 打开楼层搜索；Alt+B 切换沉浸纯阅读。
+	useEffect(() => {
+		const onKey = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+			if (
+				(event.ctrlKey || event.metaKey) &&
+				event.shiftKey &&
+				event.key.toLowerCase() === "f"
+			) {
+				event.preventDefault();
+				toggleSearchPanel();
+				return;
+			}
+			if (
+				event.altKey &&
+				!event.ctrlKey &&
+				!event.metaKey &&
+				event.key.toLowerCase() === "b"
+			) {
+				event.preventDefault();
+				toggleDesktopDock();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [toggleSearchPanel, toggleDesktopDock]);
+
+	usePaletteCommands(
+		useCallback(
+			() => [
+				{
+					label: "搜索本故事楼层 / 跳楼",
+					run: () => openSearchPanel("search"),
+				},
+				{
+					label:
+						session.bookmarks.length > 0
+							? `查看故事书签（${session.bookmarks.length}）`
+							: "查看故事书签",
+					run: () => openSearchPanel("bookmarks"),
+				},
+				{
+					label: "阅读排版设置（字号 / 行距 / 栏宽 / 字体）",
+					run: () => setReadPrefsOpen((v) => !v),
+				},
+				{
+					label: desktopDockCollapsed ? "展开右侧停靠栏" : "切换沉浸纯阅读",
+					run: toggleDesktopDock,
+				},
+			],
+			[
+				openSearchPanel,
+				session.bookmarks.length,
+				desktopDockCollapsed,
+				toggleDesktopDock,
+			],
+		),
+	);
 
 	const writerAlias = session.channels?.roles.writer ?? null;
 	const writerModelLabel =
@@ -131,14 +216,39 @@ export function Play() {
 						recap={session.dock.data?.recap}
 						visualStageEnabled={session.visualStageEnabled}
 						stageModeOpen={session.stageModeOpen}
+						searchOpen={searchOpen}
+						bookmarkCount={session.bookmarks.length}
+						readPrefsOpen={readPrefsOpen}
 						onToggleStageMode={() =>
 							session.setStageModeOpen((value) => !value)
 						}
 						onToggleDesktopDock={toggleDesktopDock}
+						onToggleSearch={toggleSearchPanel}
+						onOpenBookmarks={() => openSearchPanel("bookmarks")}
+						onToggleReadPrefs={() => {
+							setSearchOpen(false);
+							setReadPrefsOpen((value) => !value);
+						}}
+						onCloseReadPrefs={() => setReadPrefsOpen(false)}
 						onSwitchBranch={session.switchBranch}
 						onOpenTree={() => session.setTreeOpen(true)}
 						onOpenDock={() => session.setDockOpen(true)}
 						onReloadStory={session.story.reload}
+					/>
+					<PlaySearchBar
+						open={searchOpen}
+						mode={searchMode}
+						onModeChange={setSearchMode}
+						onClose={() => setSearchOpen(false)}
+						nodes={session.nodes}
+						metaById={session.metaById}
+						hasMore={session.path.data?.hasMore === true}
+						onLoadOlder={session.loadOlder}
+						bookmarks={session.bookmarks}
+						onJumpNode={session.jumpToNode}
+						onJumpFloorNo={session.jumpToFloorNo}
+						onUpdateBookmarkNote={session.updateFloorBookmarkNote}
+						onRemoveBookmark={session.removeFloorBookmark}
 					/>
 					{szBanner ? (
 						<aside className="sz-banner" aria-label="开局校准引导">
@@ -219,8 +329,15 @@ export function Play() {
 						storyId={storyId}
 						session={session}
 						onOpenSessionZero={() => setSzModalOpen(true)}
+						onOpenBookmarks={() => openSearchPanel("bookmarks")}
 					/>
-					<PlayComposer storyId={storyId} session={session} />
+					<PlayComposer
+						storyId={storyId}
+						session={session}
+						onOpenSearch={openSearchPanel}
+						onOpenReadPrefs={() => setReadPrefsOpen(true)}
+						onToggleZen={toggleDesktopDock}
+					/>
 				</div>
 				{session.dockOpen ? (
 					// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理

@@ -1,6 +1,7 @@
 import type { StoryFeatureSwitchView } from "@dramaticer/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
+import type { PlaySearchMode } from "./PlaySearchBar";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -63,7 +64,7 @@ function OncePanel({
 }
 
 export const ESCAPE_ABORT_OVERLAY_SELECTOR =
-	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop, .flr-more-menu, .fixbox, .why, .rename-bar, .once[open]';
+	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop, .flr-more-menu, .fixbox, .why, .rename-bar, .once[open], .readprefs-pop, .play-searchbar, .slash-menu';
 
 export function shouldAbortOnEscape(options: {
 	readonly key: string;
@@ -97,9 +98,15 @@ export function shouldAbortOnEscape(options: {
 export function PlayComposer({
 	storyId,
 	session,
+	onOpenSearch,
+	onOpenReadPrefs,
+	onToggleZen,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
+	readonly onOpenSearch?: (mode: PlaySearchMode) => void;
+	readonly onOpenReadPrefs?: () => void;
+	readonly onToggleZen?: () => void;
 }) {
 	const shell = useShellActions();
 	const [moreOpen, setMoreOpen] = useState(false);
@@ -107,8 +114,7 @@ export function PlayComposer({
 	const [optsCollapsed, setOptsCollapsed] = useState(false);
 	const [jumpTo, setJumpTo] = useState("");
 	const [fromHere, setFromHere] = useState("");
-	const [sendKind, setSendKind] = useState<"ic" | "ooc" | "note">("ic");
-	const [oocNote, setOocNote] = useState("");
+	const [slashIdx, setSlashIdx] = useState(0);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
 	const {
@@ -116,6 +122,10 @@ export function PlayComposer({
 		busy,
 		text,
 		setText,
+		sendKind,
+		setSendKind,
+		oocNote,
+		setOocNote,
 		lastId,
 		lastAssistant,
 		streaming,
@@ -134,6 +144,154 @@ export function PlayComposer({
 		setOnce,
 		cmpRef,
 	} = session;
+
+	const slashNeedle =
+		!busy && /^\/[a-z]*$/i.test(text) ? text.slice(1).toLowerCase() : null;
+
+	const slashItems = useMemo(() => {
+		if (slashNeedle === null) return [];
+		const all: {
+			readonly cmd: string;
+			readonly label: string;
+			readonly hint: string;
+			readonly run: () => void;
+		}[] = [
+			{
+				cmd: "/ooc",
+				label: "导演提示",
+				hint: "切到导演提示模式（不入剧情历史）",
+				run: () => {
+					setSendKind("ooc");
+					setText("");
+					textareaRef.current?.focus();
+				},
+			},
+			{
+				cmd: "/note",
+				label: "附带批注",
+				hint: "写正文并附带本轮导演批注",
+				run: () => {
+					setSendKind("note");
+					setText("");
+					textareaRef.current?.focus();
+				},
+			},
+			{
+				cmd: "/ic",
+				label: "正文输入",
+				hint: "切回普通正文输入",
+				run: () => {
+					setSendKind("ic");
+					setText("");
+					textareaRef.current?.focus();
+				},
+			},
+			{
+				cmd: "/push",
+				label: "推进一步",
+				hint: "把方向交给系统继续写",
+				run: () => {
+					setText("");
+					session.send(PUSH_TURN_TEXT, step);
+				},
+			},
+			...(lastAssistant !== undefined
+				? [
+						{
+							cmd: "/scene",
+							label: "切场",
+							hint: "切入下一场新场景",
+							run: () => {
+								setText("");
+								void session.sceneControl({ kind: "scene-cut" }, "已切场");
+							},
+						},
+						{
+							cmd: "/end",
+							label: "结束这一场",
+							hint: "收束当前场面并触发场末整理",
+							run: () => {
+								setText("");
+								void session.sceneControl(
+									{ kind: "end-scene" },
+									"这一场已结束",
+								);
+							},
+						},
+					]
+				: []),
+			...(onOpenSearch !== undefined
+				? [
+						{
+							cmd: "/search",
+							label: "搜楼 / 跳楼",
+							hint: "打开楼层搜索与跳楼条",
+							run: () => {
+								setText("");
+								onOpenSearch("search");
+							},
+						},
+						{
+							cmd: "/bookmarks",
+							label: "查看书签",
+							hint: "查看本故事收藏的精彩楼层",
+							run: () => {
+								setText("");
+								onOpenSearch("bookmarks");
+							},
+						},
+					]
+				: []),
+			...(onToggleZen !== undefined
+				? [
+						{
+							cmd: "/zen",
+							label: "沉浸阅读",
+							hint: "收起或展开右侧停靠栏",
+							run: () => {
+								setText("");
+								onToggleZen();
+							},
+						},
+					]
+				: []),
+			...(onOpenReadPrefs !== undefined
+				? [
+						{
+							cmd: "/type",
+							label: "阅读排版",
+							hint: "调整字号、行距、栏宽与字体",
+							run: () => {
+								setText("");
+								onOpenReadPrefs();
+							},
+						},
+					]
+				: []),
+		];
+		return slashNeedle === ""
+			? all
+			: all.filter(
+					(item) =>
+						item.cmd.slice(1).includes(slashNeedle) ||
+						item.label.includes(slashNeedle),
+				);
+	}, [
+		slashNeedle,
+		setSendKind,
+		setText,
+		session,
+		step,
+		lastAssistant,
+		onOpenSearch,
+		onToggleZen,
+		onOpenReadPrefs,
+	]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入变化时重置斜杠菜单高亮项
+	useEffect(() => {
+		setSlashIdx(0);
+	}, [slashNeedle]);
 
 	const sendWithKind = () => {
 		if (busy) {
@@ -182,8 +340,6 @@ export function PlayComposer({
 		setMoreOpen(false);
 		setJumpTo("");
 		setFromHere("");
-		setSendKind("ic");
-		setOocNote("");
 	}, [storyId]);
 
 	useEffect(() => {
@@ -358,6 +514,25 @@ export function PlayComposer({
 					</div>
 				) : null}
 				<div className="cmp-card" data-more={moreOpen ? "true" : undefined}>
+					{slashItems.length > 0 ? (
+						<div className="slash-menu" role="menu" aria-label="斜杠快捷指令">
+							{slashItems.map((item, idx) => (
+								<button
+									key={item.cmd}
+									type="button"
+									role="menuitem"
+									data-active={idx === slashIdx ? "true" : undefined}
+									className="slash-item"
+									onMouseEnter={() => setSlashIdx(idx)}
+									onClick={item.run}
+								>
+									<span className="slash-cmd">{item.cmd}</span>
+									<span className="slash-label">{item.label}</span>
+									<small className="slash-hint">{item.hint}</small>
+								</button>
+							))}
+						</div>
+					) : null}
 					{sendKind === "note" ? (
 						<div className="cmp-note-row">
 							<input
@@ -388,14 +563,40 @@ export function PlayComposer({
 							placeholder={
 								sendKind === "ooc"
 									? "输入纯导演提示（不写入剧情历史）…"
-									: "输入行动或对话…"
+									: "输入行动或对话…（键入 / 使用快捷指令）"
 							}
 							onChange={(event) => setText(event.target.value)}
 							onKeyDown={(event) => {
+								if (isImeComposing(event)) return;
+								if (slashItems.length > 0) {
+									if (event.key === "ArrowDown") {
+										event.preventDefault();
+										setSlashIdx((value) => (value + 1) % slashItems.length);
+										return;
+									}
+									if (event.key === "ArrowUp") {
+										event.preventDefault();
+										setSlashIdx(
+											(value) =>
+												(value - 1 + slashItems.length) % slashItems.length,
+										);
+										return;
+									}
+									if (event.key === "Enter" || event.key === "Tab") {
+										event.preventDefault();
+										slashItems[slashIdx]?.run();
+										return;
+									}
+									if (event.key === "Escape") {
+										event.preventDefault();
+										event.stopPropagation();
+										setText("");
+										return;
+									}
+								}
 								if (
 									event.key === "Enter" &&
 									!event.shiftKey &&
-									!isImeComposing(event) &&
 									!isTouchPrimary()
 								) {
 									event.preventDefault();

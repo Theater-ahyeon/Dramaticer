@@ -67,20 +67,26 @@ function timeline(events: readonly CanonEventRecord[]): CanonEventRecord[] {
 export function NewStoryDialog({
 	onClose,
 	initialMode = "card",
+	initialFile = null,
 }: {
 	readonly onClose: () => void;
 	readonly initialMode?: NewStoryMode;
+	readonly initialFile?: File | null;
 }) {
 	const navigate = useNavigate();
 	const [mode, setMode] = useState<NewStoryMode>(initialMode);
 	const [title, setTitle] = useState("");
-	const [card, setCard] = useState<File | null>(null);
+	const [card, setCard] = useState<File | null>(() =>
+		initialMode === "card" ? initialFile : null,
+	);
 	const [worlds, setWorlds] = useState<readonly File[]>([]);
 	const [persona, setPersona] = useState<PersonaSelection>({
 		personaId: null,
 		personaText: "",
 	});
-	const [packFile, setPackFile] = useState<File | null>(null);
+	const [packFile, setPackFile] = useState<File | null>(() =>
+		initialMode === "pack" ? initialFile : null,
+	);
 	const [packDragging, setPackDragging] = useState(false);
 	const packInput = useRef<HTMLInputElement>(null);
 	const [busy, setBusy] = useState(false);
@@ -108,7 +114,9 @@ export function NewStoryDialog({
 	const [canonCard, setCanonCard] = useState<File | null>(null);
 	const [canonDragging, setCanonDragging] = useState(false);
 	const canonCardInput = useRef<HTMLInputElement>(null);
-	const [chatFile, setChatFile] = useState<File | null>(null);
+	const [chatFile, setChatFile] = useState<File | null>(() =>
+		initialMode === "chat" ? initialFile : null,
+	);
 	const [chatDragging, setChatDragging] = useState(false);
 	const [chatCard, setChatCard] = useState<File | null>(null);
 	const chatInput = useRef<HTMLInputElement>(null);

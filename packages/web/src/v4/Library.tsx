@@ -1,9 +1,53 @@
 import type { StoryOverviewView, StoryView } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { type DragEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { NewStoryDialog, type NewStoryMode } from "./NewStoryDialog";
 import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
+
+type ShelfSort = "recent" | "floors" | "title";
+
+const PINNED_STORIES_KEY = "dramaticer.pinnedStories";
+const SHELF_SORT_KEY = "dramaticer.shelfSort";
+
+function loadPinnedStories(): string[] {
+	try {
+		const raw = localStorage.getItem(PINNED_STORIES_KEY);
+		if (!raw) return [];
+		const list = JSON.parse(raw);
+		return Array.isArray(list)
+			? list.filter((item): item is string => typeof item === "string")
+			: [];
+	} catch {
+		return [];
+	}
+}
+
+function savePinnedStories(ids: readonly string[]): void {
+	try {
+		if (ids.length === 0) localStorage.removeItem(PINNED_STORIES_KEY);
+		else localStorage.setItem(PINNED_STORIES_KEY, JSON.stringify(ids));
+	} catch {
+		// 隐私模式静默忽略。
+	}
+}
+
+function loadShelfSort(): ShelfSort {
+	try {
+		const raw = localStorage.getItem(SHELF_SORT_KEY);
+		return raw === "floors" || raw === "title" ? raw : "recent";
+	} catch {
+		return "recent";
+	}
+}
+
+function detectDroppedMode(file: File): NewStoryMode | null {
+	const low = file.name.toLowerCase();
+	if (low.endsWith(".zip")) return "pack";
+	if (low.endsWith(".jsonl")) return "chat";
+	if (low.endsWith(".png") || low.endsWith(".json")) return "card";
+	return null;
+}
 
 function ago(iso: string | null): string {
 	if (iso === null) return "还没开始";
@@ -20,6 +64,13 @@ export function Library() {
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
 	const [createMode, setCreateMode] = useState<NewStoryMode | null>(null);
+	const [droppedFile, setDroppedFile] = useState<File | null>(null);
+	const [shelfDragging, setShelfDragging] = useState(false);
+	const dragDepthRef = useRef(0);
+	const [pinnedIds, setPinnedIds] = useState<readonly string[]>(() =>
+		loadPinnedStories(),
+	);
+	const [sortBy, setSortBy] = useState<ShelfSort>(() => loadShelfSort());
 	const [showArchived, setShowArchived] = useState(false);
 	const [archivedStories, setArchivedStories] = useState<
 		readonly StoryView[] | null
@@ -33,6 +84,65 @@ export function Library() {
 	const [overviewsReady, setOverviewsReady] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [archivingId, setArchivingId] = useState<string | null>(null);
+
+	const togglePin = (story: StoryView) => {
+		const wasPinned = pinnedIds.includes(story.id);
+		const next = wasPinned
+			? pinnedIds.filter((id) => id !== story.id)
+			: [story.id, ...pinnedIds];
+		setPinnedIds(next);
+		savePinnedStories(next);
+		toast(
+			wasPinned ? `已取消置顶《${story.title}》` : `已置顶《${story.title}》`,
+		);
+	};
+
+	const changeSort = (next: ShelfSort) => {
+		setSortBy(next);
+		try {
+			localStorage.setItem(SHELF_SORT_KEY, next);
+		} catch {
+			// 隐私模式静默忽略。
+		}
+	};
+
+	const onShelfDragEnter = (event: DragEvent<HTMLElement>) => {
+		if (!event.dataTransfer.types.includes("Files")) return;
+		event.preventDefault();
+		dragDepthRef.current += 1;
+		setShelfDragging(true);
+	};
+
+	const onShelfDragOver = (event: DragEvent<HTMLElement>) => {
+		if (!event.dataTransfer.types.includes("Files")) return;
+		event.preventDefault();
+		event.dataTransfer.dropEffect = "copy";
+	};
+
+	const onShelfDragLeave = (event: DragEvent<HTMLElement>) => {
+		if (!event.dataTransfer.types.includes("Files")) return;
+		event.preventDefault();
+		dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+		if (dragDepthRef.current === 0) setShelfDragging(false);
+	};
+
+	const onShelfDrop = (event: DragEvent<HTMLElement>) => {
+		if (!event.dataTransfer.types.includes("Files")) return;
+		event.preventDefault();
+		dragDepthRef.current = 0;
+		setShelfDragging(false);
+		const file = event.dataTransfer.files[0];
+		if (file === undefined) return;
+		const mode = detectDroppedMode(file);
+		if (mode === null) {
+			toast(
+				"暂不支持此文件格式；请拖入角色卡 (.png/.json)、聊天记录 (.jsonl) 或故事包 (.dramaticer.zip)",
+			);
+			return;
+		}
+		setDroppedFile(file);
+		setCreateMode(mode);
+	};
 
 	const loadArchived = async () => {
 		setArchivedLoading(true);
@@ -150,7 +260,19 @@ export function Library() {
 			: stories.data.filter((story) =>
 					story.title.toLowerCase().includes(trimmedQuery),
 				);
+	const pinnedSet = new Set(pinnedIds);
 	const sorted = [...filteredStories].sort((left, right) => {
+		const leftPinned = pinnedSet.has(left.id) ? 1 : 0;
+		const rightPinned = pinnedSet.has(right.id) ? 1 : 0;
+		if (leftPinned !== rightPinned) return rightPinned - leftPinned;
+		if (sortBy === "floors") {
+			const fa = overviews.get(left.id)?.floors ?? 0;
+			const fb = overviews.get(right.id)?.floors ?? 0;
+			if (fa !== fb) return fb - fa;
+		}
+		if (sortBy === "title") {
+			return left.title.localeCompare(right.title, "zh-CN");
+		}
 		const a = overviews.get(left.id)?.updatedAt ?? left.createdAt;
 		const b = overviews.get(right.id)?.updatedAt ?? right.createdAt;
 		return a < b ? 1 : a > b ? -1 : 0;
@@ -162,7 +284,25 @@ export function Library() {
 		latest === undefined ? undefined : overviews.get(latest.id);
 
 	return (
-		<section data-view="library">
+		<section
+			data-view="library"
+			data-dragging={shelfDragging ? "true" : undefined}
+			onDragEnter={onShelfDragEnter}
+			onDragOver={onShelfDragOver}
+			onDragLeave={onShelfDragLeave}
+			onDrop={onShelfDrop}
+		>
+			{shelfDragging ? (
+				<div className="lib-drop-overlay" aria-hidden="true">
+					<div className="lib-drop-card">
+						<strong>松开导入到书架</strong>
+						<span>
+							自动识别角色卡 (.png / .json)、聊天记录 (.jsonl) 与故事包
+							(.dramaticer.zip)
+						</span>
+					</div>
+				</div>
+			) : null}
 			<div className="lib-bar">
 				{stories.data.length > 0 ? (
 					<div className="lib-search">
@@ -183,6 +323,20 @@ export function Library() {
 								清除
 							</button>
 						) : null}
+						{stories.data.length > 1 ? (
+							<select
+								className="v4in lib-sort"
+								aria-label="书架排序方式"
+								value={sortBy}
+								onChange={(event) =>
+									changeSort(event.target.value as ShelfSort)
+								}
+							>
+								<option value="recent">最近更新</option>
+								<option value="floors">楼层最多</option>
+								<option value="title">按标题</option>
+							</select>
+						) : null}
 					</div>
 				) : (
 					<div className="lib-title">
@@ -201,7 +355,10 @@ export function Library() {
 					<button
 						type="button"
 						className="btn gold"
-						onClick={() => setCreateMode("card")}
+						onClick={() => {
+							setDroppedFile(null);
+							setCreateMode("card");
+						}}
 					>
 						＋ 新建故事
 					</button>
@@ -210,7 +367,11 @@ export function Library() {
 			{createMode !== null ? (
 				<NewStoryDialog
 					initialMode={createMode}
-					onClose={() => setCreateMode(null)}
+					initialFile={droppedFile}
+					onClose={() => {
+						setCreateMode(null);
+						setDroppedFile(null);
+					}}
 				/>
 			) : null}
 			{showArchived ? (
@@ -381,22 +542,43 @@ export function Library() {
 						<TLink className="btn gold" to={link(latest)}>
 							接着写 ▸
 						</TLink>
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-pressed={pinnedSet.has(latest.id)}
+							aria-label={
+								pinnedSet.has(latest.id)
+									? `取消置顶：${latest.title}`
+									: `置顶故事：${latest.title}`
+							}
+							onClick={() => togglePin(latest)}
+						>
+							{pinnedSet.has(latest.id) ? "★ 已置顶" : "☆ 置顶"}
+						</button>
 					</div>
 				</div>
 			)}
 			<div className="shelf">
 				{rest.map((story, index) => {
 					const overview = overviews.get(story.id);
+					const isPinned = pinnedSet.has(story.id);
 					return (
 						<div
-							className="book-wrap"
+							className={isPinned ? "book-wrap is-pinned" : "book-wrap"}
 							key={story.id}
 							style={{ "--n": Math.min(index, 10) } as React.CSSProperties}
 						>
 							<TLink className="book" to={link(story)}>
 								<Cover storyId={story.id} title={story.title} />
 								<div className="book-meta">
-									<h2>{story.title}</h2>
+									<h2>
+										{isPinned ? (
+											<span className="book-pin-mark" aria-hidden="true">
+												★{" "}
+											</span>
+										) : null}
+										{story.title}
+									</h2>
 									<span className="label">
 										第 {overview?.chapter ?? 1} 章 · {overview?.floors ?? 0} 楼
 										· {ago(overview?.updatedAt ?? story.createdAt)}
@@ -404,16 +586,32 @@ export function Library() {
 									{overview?.recap ? <p>{overview.recap}</p> : null}
 								</div>
 							</TLink>
-							<button
-								type="button"
-								className="btn ghost sm book-archive-btn"
-								aria-label={`移出书架：${story.title}`}
-								title="移出书架（保留全部楼层，可随时恢复）"
-								disabled={archivingId === story.id}
-								onClick={() => void archiveStory(story)}
-							>
-								移出
-							</button>
+							<div className="book-hover-ops">
+								<button
+									type="button"
+									className="btn ghost sm book-pin-btn"
+									aria-pressed={isPinned}
+									aria-label={
+										isPinned
+											? `取消置顶：${story.title}`
+											: `置顶故事：${story.title}`
+									}
+									title={isPinned ? "取消置顶" : "置顶到书架前排"}
+									onClick={() => togglePin(story)}
+								>
+									{isPinned ? "★" : "☆"}
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm book-archive-btn"
+									aria-label={`移出书架：${story.title}`}
+									title="移出书架（保留全部楼层，可随时恢复）"
+									disabled={archivingId === story.id}
+									onClick={() => void archiveStory(story)}
+								>
+									移出
+								</button>
+							</div>
 						</div>
 					);
 				})}

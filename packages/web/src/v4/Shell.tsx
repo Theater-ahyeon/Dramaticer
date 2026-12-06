@@ -35,6 +35,9 @@ const StorySandboxHost = lazy(() =>
 		default: m.StorySandboxHost,
 	})),
 );
+const ShortcutsModal = lazy(() =>
+	import("./ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })),
+);
 
 const EMPTY_ASSISTANT_SUMMARY: AssistantSummary = {
 	running: false,
@@ -372,6 +375,7 @@ function ShellInner() {
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
+	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const [toolsOpen, setToolsOpen] = useState(false);
 	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
 		EMPTY_ASSISTANT_SUMMARY,
@@ -548,6 +552,12 @@ function ShellInner() {
 					run: openInspector,
 				},
 				{
+					id: "act:shortcuts",
+					label: "键盘快捷键一览",
+					kind: "帮助",
+					run: () => setShortcutsOpen(true),
+				},
+				{
 					id: "go:/settings",
 					label: "全局设置 · 模型与渠道",
 					kind: "前往",
@@ -640,6 +650,35 @@ function ShellInner() {
 				setPalette(false);
 				setInspectorOpen((value) => !value);
 				return;
+			}
+			if ((event.ctrlKey || event.metaKey) && event.key === "/") {
+				event.preventDefault();
+				setToolsOpen(false);
+				setPalette(false);
+				setShortcutsOpen((value) => !value);
+				return;
+			}
+			if (
+				!event.ctrlKey &&
+				!event.metaKey &&
+				!event.altKey &&
+				event.key === "?" &&
+				!isImeComposing(event)
+			) {
+				const active = document.activeElement;
+				const inInput =
+					active instanceof HTMLElement &&
+					(active.tagName === "INPUT" ||
+						active.tagName === "TEXTAREA" ||
+						active.tagName === "SELECT" ||
+						active.isContentEditable);
+				if (!inInput) {
+					event.preventDefault();
+					setToolsOpen(false);
+					setPalette(false);
+					setShortcutsOpen((value) => !value);
+					return;
+				}
 			}
 			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
 				event.preventDefault();
@@ -937,6 +976,16 @@ function ShellInner() {
 							>
 								检视器
 							</button>
+							<button
+								type="button"
+								role="menuitem"
+								onClick={() => {
+									setToolsOpen(false);
+									setShortcutsOpen(true);
+								}}
+							>
+								快捷键一览
+							</button>
 						</div>
 					) : null}
 					<main className="main">
@@ -1006,6 +1055,14 @@ function ShellInner() {
 							key={location.pathname}
 							storyId={params.storyId ?? null}
 							onClose={closeInspector}
+						/>
+					</Suspense>
+				) : null}
+				{shortcutsOpen ? (
+					<Suspense fallback={null}>
+						<ShortcutsModal
+							open={shortcutsOpen}
+							onClose={() => setShortcutsOpen(false)}
 						/>
 					</Suspense>
 				) : null}

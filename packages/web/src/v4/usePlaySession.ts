@@ -34,6 +34,19 @@ import { usePaletteCommands } from "./Shell";
 import { buildBranchOptions } from "./branch-tree";
 import type { OnceOverrides } from "./once";
 import {
+	type FloorBookmark,
+	loadBookmarks,
+	removeBookmark,
+	toggleBookmark,
+	updateBookmarkNote,
+} from "./play-bookmarks";
+import {
+	type ComposerSendKind,
+	clearStoryDraft,
+	loadStoryDraft,
+	saveStoryDraft,
+} from "./play-draft";
+import {
 	type Mode,
 	PAGE,
 	type Step,
@@ -117,7 +130,19 @@ export function usePlaySession(storyId: string) {
 
 	const [mode, setMode] = useState<Mode>("fast");
 	const [step, setStep] = useState<Step>("advance");
-	const [text, setText] = useState("");
+	const initialDraft = loadStoryDraft(storyId);
+	const [text, setText] = useState(() => initialDraft?.text ?? "");
+	const [sendKind, setSendKind] = useState<ComposerSendKind>(
+		() => initialDraft?.sendKind ?? "ic",
+	);
+	const [oocNote, setOocNote] = useState(() => initialDraft?.oocNote ?? "");
+	const draftStoryRef = useRef(storyId);
+	const [bookmarks, setBookmarks] = useState<readonly FloorBookmark[]>(() =>
+		loadBookmarks(storyId),
+	);
+	const [jumpedNodeId, setJumpedNodeId] = useState<string | null>(null);
+	const jumpTimerRef = useRef<number | undefined>(undefined);
+	const pendingFloorNoRef = useRef<number | null>(null);
 	const [whyOpen, setWhyOpen] = useState(false);
 	// 批注默认关：正文是主角，系统记了什么去检视器或记事里看。
 	const [notesOn, setNotesOn] = useState(() => {
@@ -222,15 +247,42 @@ export function usePlaySession(storyId: string) {
 		}
 	}, [settings.data, planModeEnabled]);
 
-	// 换故事时复位临时拦截与写法请求计数。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零
+	// 换故事时复位临时拦截与写法请求计数，并恢复对应故事的未发送草稿与书签。
 	useEffect(() => {
 		modeReqRef.current += 1;
 		confirmedReqIdRef.current = modeReqRef.current;
 		confirmedModeRef.current = "fast";
 		setBlockedDomains([]);
 		setCompatNotice(null);
+		pendingFloorNoRef.current = null;
+		setJumpedNodeId(null);
+		setBookmarks(loadBookmarks(storyId));
+		if (draftStoryRef.current !== storyId) {
+			draftStoryRef.current = storyId;
+			const restored = loadStoryDraft(storyId);
+			setText(restored?.text ?? "");
+			setSendKind(restored?.sendKind ?? "ic");
+			setOocNote(restored?.oocNote ?? "");
+		}
 	}, [storyId]);
+
+	// 按故事实时持久化输入台未发送草稿，避免切换记忆/设定页或刷新丢稿。
+	useEffect(() => {
+		if (draftStoryRef.current !== storyId) return;
+		if (text === "" && oocNote === "" && sendKind === "ic") {
+			clearStoryDraft(storyId);
+			return;
+		}
+		saveStoryDraft(storyId, { text, sendKind, oocNote });
+	}, [storyId, text, sendKind, oocNote]);
+
+	useEffect(() => {
+		return () => {
+			if (jumpTimerRef.current !== undefined) {
+				window.clearTimeout(jumpTimerRef.current);
+			}
+		};
+	}, []);
 
 	const nodes = path.data?.nodes ?? [];
 	const metaById = useMemo(
@@ -541,6 +593,16 @@ export function usePlaySession(storyId: string) {
 		}
 	};
 
+	const flashNode = useCallback((nodeId: string) => {
+		setJumpedNodeId(nodeId);
+		if (jumpTimerRef.current !== undefined) {
+			window.clearTimeout(jumpTimerRef.current);
+		}
+		jumpTimerRef.current = window.setTimeout(() => {
+			setJumpedNodeId((current) => (current === nodeId ? null : current));
+		}, 1500);
+	}, []);
+
 	const jumpToNode = useCallback(
 		(nodeId: string) => {
 			setDockOpen(false);
@@ -555,7 +617,8 @@ export function usePlaySession(storyId: string) {
 			if (nodes.some((item) => item.id === nodeId)) {
 				document
 					.getElementById(`floor-${nodeId}`)
-					?.scrollIntoView({ block: "center" });
+					?.scrollIntoView({ behavior: "smooth", block: "center" });
+				flashNode(nodeId);
 				return;
 			}
 			if (path.data?.hasMore === true) {
@@ -566,7 +629,7 @@ export function usePlaySession(storyId: string) {
 				});
 			}
 		},
-		[setSearch, nodes, path.data?.hasMore],
+		[setSearch, nodes, path.data?.hasMore, flashNode],
 	);
 
 	const replayBackground = async (
@@ -896,6 +959,61 @@ export function usePlaySession(storyId: string) {
 		focusNode,
 	]);
 
+	const jumpToFloorNo = useCallback(
+		(floorNo: number): boolean => {
+			const hit = nodes.find((item) => metaById.get(item.id)?.no === floorNo);
+			if (hit !== undefined) {
+				pendingFloorNoRef.current = null;
+				jumpToNode(hit.id);
+				return true;
+			}
+			if (path.data?.hasMore === true) {
+				pendingFloorNoRef.current = floorNo;
+				olderRef.current = true;
+				setLimit((value) => Math.min(400, value + PAGE));
+				return true;
+			}
+			return false;
+		},
+		[nodes, metaById, path.data?.hasMore, jumpToNode],
+	);
+
+	useEffect(() => {
+		const targetNo = pendingFloorNoRef.current;
+		if (targetNo === null) return;
+		const hit = nodes.find((item) => metaById.get(item.id)?.no === targetNo);
+		if (hit !== undefined) {
+			pendingFloorNoRef.current = null;
+			jumpToNode(hit.id);
+		} else if (path.data?.hasMore !== true) {
+			pendingFloorNoRef.current = null;
+		}
+	}, [nodes, metaById, path.data?.hasMore, jumpToNode]);
+
+	const toggleFloorBookmark = useCallback(
+		(nodeId: string, floorNo: number | null, raw: string) => {
+			const res = toggleBookmark(storyId, { nodeId, floorNo, raw });
+			setBookmarks(res.bookmarks);
+			toast(res.added ? "已收藏至书签" : "已取消书签");
+		},
+		[storyId, toast],
+	);
+
+	const updateFloorBookmarkNote = useCallback(
+		(nodeId: string, note: string) => {
+			setBookmarks(updateBookmarkNote(storyId, nodeId, note));
+		},
+		[storyId],
+	);
+
+	const removeFloorBookmark = useCallback(
+		(nodeId: string) => {
+			setBookmarks(removeBookmark(storyId, nodeId));
+			toast("已移除书签");
+		},
+		[storyId, toast],
+	);
+
 	const scrollToBottom = useCallback(() => {
 		pinnedToBottomRef.current = true;
 		setShowJumpBottom(false);
@@ -940,6 +1058,16 @@ export function usePlaySession(storyId: string) {
 		setStep,
 		text,
 		setText,
+		sendKind,
+		setSendKind,
+		oocNote,
+		setOocNote,
+		bookmarks,
+		jumpedNodeId,
+		jumpToFloorNo,
+		toggleFloorBookmark,
+		updateFloorBookmarkNote,
+		removeFloorBookmark,
 		whyOpen,
 		setWhyOpen,
 		notesOn,

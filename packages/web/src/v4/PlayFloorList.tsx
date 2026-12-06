@@ -16,6 +16,7 @@ import {
 	resolveUniqueSelectionRange,
 } from "./SelectionRewritePopover";
 import { collectSiblingIds } from "./branch-tree";
+import { extractCleanProse } from "./play-bookmarks";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
 import { isDialogueLine } from "./prose";
 import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
@@ -26,10 +27,12 @@ export function PlayFloorList({
 	storyId,
 	session,
 	onOpenSessionZero,
+	onOpenBookmarks,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
 	readonly onOpenSessionZero?: () => void;
+	readonly onOpenBookmarks?: () => void;
 }) {
 	const toast = useToast();
 	const [sandboxDismissed, setSandboxDismissed] = useState(false);
@@ -629,6 +632,11 @@ export function PlayFloorList({
 					if (node.role !== "assistant") return null;
 					const frame = rendered.get(node.id);
 					const menuOpen = moreActsNodeId === node.id;
+					const isBookmarked = session.bookmarks.some(
+						(item) => item.nodeId === node.id,
+					);
+					const cleanProse = extractCleanProse(node.raw);
+					const hasRawDiff = cleanProse !== node.raw.trim();
 					return (
 						<div
 							key={node.id}
@@ -650,7 +658,9 @@ export function PlayFloorList({
 								</div>
 							) : null}
 							<article
-								className="flr"
+								className={
+									session.jumpedNodeId === node.id ? "flr is-jumped" : "flr"
+								}
 								id={`floor-${node.id}`}
 								ref={node.id === lastId ? lastRef : undefined}
 							>
@@ -681,6 +691,16 @@ export function PlayFloorList({
 															</span>
 														) : null}
 														{swipeNav}
+														{isBookmarked ? (
+															<button
+																type="button"
+																className="flr-bookmark-pill"
+																title="查看已收藏书签"
+																onClick={onOpenBookmarks}
+															>
+																★ 书签
+															</button>
+														) : null}
 														{meta?.notes.some(
 															(n) => n.hintAction !== undefined,
 														) ? (
@@ -718,7 +738,7 @@ export function PlayFloorList({
 														<button
 															type="button"
 															className="btn ghost sm"
-															onClick={() => void copyFloorText(node.raw)}
+															onClick={() => void copyFloorText(cleanProse)}
 														>
 															复制
 														</button>
@@ -742,6 +762,30 @@ export function PlayFloorList({
 																	className="flr-more-menu"
 																	aria-label="更多楼层操作"
 																>
+																	<button
+																		type="button"
+																		onClick={() => {
+																			setMoreActsNodeId(null);
+																			session.toggleFloorBookmark(
+																				node.id,
+																				meta?.no ?? null,
+																				node.raw,
+																			);
+																		}}
+																	>
+																		{isBookmarked ? "取消书签" : "收藏书签"}
+																	</button>
+																	{hasRawDiff ? (
+																		<button
+																			type="button"
+																			onClick={() => {
+																				setMoreActsNodeId(null);
+																				void copyFloorText(node.raw);
+																			}}
+																		>
+																			复制原文
+																		</button>
+																	) : null}
 																	<button
 																		type="button"
 																		disabled={busy}
