@@ -7,6 +7,8 @@ export const SERVER_PASSWORD_ENV = "DRAMATICER_SERVER_PASSWORD";
 export interface SessionStore {
 	create(): string;
 	has(token: string): boolean;
+	size(): number;
+	revokeAll(): number;
 }
 
 export function createSessionStore(): SessionStore {
@@ -19,6 +21,14 @@ export function createSessionStore(): SessionStore {
 		},
 		has(token: string): boolean {
 			return tokens.has(token);
+		},
+		size(): number {
+			return tokens.size;
+		},
+		revokeAll(): number {
+			const count = tokens.size;
+			tokens.clear();
+			return count;
 		},
 	};
 }

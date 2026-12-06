@@ -57,6 +57,7 @@ import {
 	storyPath,
 } from "./http";
 import { type ImagesApi, createImagesApi } from "./images";
+import { type LanApi, createLanApi } from "./lan";
 import {
 	type MemoryApi,
 	type NodeEventsOptions,
@@ -260,6 +261,7 @@ export class ApiClient {
 	readonly installStorySkill: WorldsmithApi["installStorySkill"];
 	readonly updateStorySkill: WorldsmithApi["updateStorySkill"];
 	readonly deleteStorySkill: WorldsmithApi["deleteStorySkill"];
+	readonly lan: LanApi;
 
 	constructor(options: ApiClientOptions = {}) {
 		this.http = new HttpTransport(options);
@@ -440,6 +442,7 @@ export class ApiClient {
 		this.installStorySkill = worldsmith.installStorySkill;
 		this.updateStorySkill = worldsmith.updateStorySkill;
 		this.deleteStorySkill = worldsmith.deleteStorySkill;
+		this.lan = createLanApi(this.http);
 	}
 
 	async health(): Promise<HealthView> {

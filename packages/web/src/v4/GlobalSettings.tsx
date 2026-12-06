@@ -4,6 +4,7 @@ import { api } from "../api";
 import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
+import { LanAccessSection } from "./LanAccessSection";
 import { type Theme, onThemeChange, setTheme, storedTheme } from "./stage";
 import { Seg, errorText } from "./ui";
 
@@ -139,6 +140,8 @@ export function GlobalSettings() {
 					</button>
 				)}
 			</div>
+
+			<LanAccessSection />
 
 			<BackupSection />
 		</section>

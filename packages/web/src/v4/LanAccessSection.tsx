@@ -1,0 +1,261 @@
+import type {
+	LanAccessStatus,
+	LanPairingTokenView,
+} from "@dramaticer/protocol";
+import { useCallback, useEffect, useState } from "react";
+import { ApiError, api } from "../api";
+import { errorText } from "./ui";
+
+export function LanAccessSection() {
+	const [status, setStatus] = useState<LanAccessStatus | null>(null);
+	const [tokenView, setTokenView] = useState<LanPairingTokenView | null>(null);
+	const [forbidden, setForbidden] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState<string | null>(null);
+	const [notice, setNotice] = useState<string | null>(null);
+
+	const load = useCallback(async () => {
+		try {
+			const next = await api.lan.getStatus();
+			setStatus(next);
+			setForbidden(false);
+		} catch (value) {
+			if (value instanceof ApiError && value.status === 403) {
+				setForbidden(true);
+				return;
+			}
+			setError(errorText(value));
+		}
+	}, []);
+
+	useEffect(() => {
+		void load();
+	}, [load]);
+
+	async function toggleLan(enable: boolean) {
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		try {
+			const next = enable ? await api.lan.enable() : await api.lan.disable();
+			setStatus(next);
+			if (!enable) {
+				setTokenView(null);
+				setNotice("已关闭局域网访问，所有已配对设备连接均已断开。");
+			} else {
+				setNotice("已开启局域网访问。请生成一次性配对码供手机或平板登录。");
+			}
+		} catch (value) {
+			setError(errorText(value));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function mintToken() {
+		setBusy(true);
+		setError(null);
+		setNotice(null);
+		try {
+			const created = await api.lan.createPairingToken({ ttlSeconds: 300 });
+			setTokenView(created);
+			await load();
+		} catch (value) {
+			setError(errorText(value));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function clearToken() {
+		setBusy(true);
+		setError(null);
+		try {
+			await api.lan.clearPairingToken();
+			setTokenView(null);
+			setNotice("当前未使用的配对码已作废。");
+			await load();
+		} catch (value) {
+			setError(errorText(value));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function revokeSessions() {
+		setBusy(true);
+		setError(null);
+		try {
+			const result = await api.lan.revokeSessions();
+			setNotice(`已断开 ${result.revoked} 台局域网设备的登录会话。`);
+			await load();
+		} catch (value) {
+			setError(errorText(value));
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	async function copyText(text: string, label: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			setNotice(`已复制${label}。`);
+		} catch {
+			setNotice(`请手动选中并复制${label}。`);
+		}
+	}
+
+	if (forbidden) {
+		return (
+			<div className="card-block" data-section="lan-access">
+				<h2>局域网访问</h2>
+				<p className="muted">
+					出于安全考虑，局域网开关与一次性配对码仅限在主机本机界面管理。
+				</p>
+			</div>
+		);
+	}
+
+	return (
+		<div className="card-block" data-section="lan-access">
+			<h2>局域网访问（手机 / 平板配对）</h2>
+			<p className="muted">
+				默认关闭，仅限本机访问。开启后可在同一可信 Wi-Fi
+				下用手机或平板打开，新设备必须使用 5 分钟单次配对码完成验证。
+			</p>
+			{error !== null ? <div className="v4err">{error}</div> : null}
+			{notice !== null ? <p className="lan-notice">{notice}</p> : null}
+			{status === null ? (
+				<p className="muted">读取状态中…</p>
+			) : (
+				<div className="lan-panel">
+					<div className="lan-status-row">
+						<span className={status.enabled ? "lan-badge on" : "lan-badge"}>
+							{status.enabled
+								? `已开启（端口 ${status.port ?? "-"}）`
+								: "已关闭（仅本机 127.0.0.1）"}
+						</span>
+						{status.mode !== "cli_host" ? (
+							<button
+								type="button"
+								className={status.enabled ? "btn" : "btn gold"}
+								disabled={busy}
+								onClick={() => void toggleLan(!status.enabled)}
+							>
+								{status.enabled ? "关闭局域网访问" : "开启局域网访问"}
+							</button>
+						) : (
+							<span className="muted">当前由启动参数 --host 托管监听</span>
+						)}
+					</div>
+
+					{status.enabled ? (
+						<>
+							<div className="lan-urls">
+								<strong>局域网访问地址：</strong>
+								{status.urls.length > 0 ? (
+									<ul>
+										{status.urls.map((url) => (
+											<li key={url}>
+												<code>{url}</code>
+												<button
+													type="button"
+													className="btn sm"
+													onClick={() => void copyText(url, "访问地址")}
+												>
+													复制
+												</button>
+											</li>
+										))}
+									</ul>
+								) : (
+									<p className="muted">
+										未检测到可用局域网 IPv4 地址（端口 {status.port} 已监听）。
+									</p>
+								)}
+							</div>
+
+							<div className="lan-actions">
+								<button
+									type="button"
+									className="btn gold"
+									disabled={busy}
+									onClick={() => void mintToken()}
+								>
+									生成一次性配对码（5 分钟有效）
+								</button>
+								<button
+									type="button"
+									className="btn"
+									disabled={busy || status.activeSessions === 0}
+									onClick={() => void revokeSessions()}
+								>
+									断开全部已配对设备（{status.activeSessions}）
+								</button>
+							</div>
+
+							{tokenView !== null ? (
+								<div className="lan-token-box" data-testid="lan-pairing-token">
+									<div className="lan-token-head">
+										<span>一次性配对码（用后立即失效）</span>
+										<span className="muted">
+											有效期至{" "}
+											{new Date(tokenView.expiresAt).toLocaleTimeString()}
+										</span>
+									</div>
+									<div className="lan-token-code">
+										<code>{tokenView.token}</code>
+										<button
+											type="button"
+											className="btn sm"
+											onClick={() => void copyText(tokenView.token, "配对码")}
+										>
+											复制配对码
+										</button>
+										<button
+											type="button"
+											className="btn sm"
+											disabled={busy}
+											onClick={() => void clearToken()}
+										>
+											作废
+										</button>
+									</div>
+									{tokenView.pairUrl !== null ? (
+										<div className="lan-pair-link">
+											<span className="muted">直连配对链接：</span>
+											<code>{tokenView.pairUrl}</code>
+											<button
+												type="button"
+												className="btn sm"
+												onClick={() =>
+													void copyText(tokenView.pairUrl ?? "", "配对链接")
+												}
+											>
+												复制链接
+											</button>
+										</div>
+									) : null}
+								</div>
+							) : status.activeTokenExpiresAt !== null ? (
+								<p className="muted">
+									当前存在 1 枚生效中的配对码（有效期至{" "}
+									{new Date(status.activeTokenExpiresAt).toLocaleTimeString()}
+									，明文仅生成时展示一次）。
+									<button
+										type="button"
+										className="btn sm"
+										disabled={busy}
+										onClick={() => void clearToken()}
+									>
+										立即作废
+									</button>
+								</p>
+							) : null}
+						</>
+					) : null}
+				</div>
+			)}
+		</div>
+	);
+}

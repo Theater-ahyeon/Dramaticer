@@ -78,6 +78,11 @@ import {
 	sendJson,
 } from "./http.js";
 import {
+	LanAccessController,
+	handleLanRoute,
+	isLocalManagementClient,
+} from "./lan-access.js";
+import {
 	type MaintenanceState,
 	createMaintenanceState,
 } from "./routes-backup.js";
@@ -186,6 +191,8 @@ interface HandlerOptions {
 	readonly webRoot: string;
 	readonly password: string | null;
 	readonly sessions: SessionStore;
+	readonly lanAccess: LanAccessController;
+	readonly viaLanListener: boolean;
 	readonly maxJsonBodyBytes: number;
 	readonly runtime: StoryRuntimeManager | null;
 	readonly scopeManager: StoryRuntimeManager;
@@ -521,46 +528,65 @@ export async function startServer(
 		canonRouteExtension,
 		visualStageRouteExtension,
 	];
+	const sessions = createSessionStore();
+	const baseHandlerOptions = {
+		store,
+		webRoot: options.webRoot,
+		password,
+		sessions,
+		maxJsonBodyBytes,
+		runtime,
+		scopeManager,
+		assistantRuntime,
+		assistantRuns,
+		assistantCompactions,
+		worldsmithRuns,
+		docsIndex,
+		assistantSearch,
+		extensions,
+		turns,
+		runs,
+		scheduler,
+		backgroundWorkers,
+		routeExtensions,
+		channelsPath: channels?.path ?? null,
+		channelsEnv,
+		envFile: channels?.envFile ?? null,
+		...(channels?.fetch === undefined ? {} : { fetch: channels.fetch }),
+		imagesMediaDir,
+		...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
+		listNodeImagesForNodes: (nodeIds: readonly string[]) =>
+			visualStageStore(store.extensionDb)
+				.listNodeImagesForNodes(nodeIds)
+				.map(toNodeImage),
+		onVisualStageStoryReady: (storyId: string) => {
+			enqueueVisualProfileBackgroundJob(store, storyId);
+		},
+		sandboxAssets,
+		maintenanceState,
+		createChannel: channels?.createChannel ?? createLlmChannel,
+		heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
+		now: options.now,
+		log,
+	};
+	const lanAccess: LanAccessController = new LanAccessController({
+		mainHost: options.host,
+		getMainPort: () => activeServerPort.value ?? null,
+		passwordEnabled: password !== null,
+		createLanRequestListener: (): http.RequestListener =>
+			createRequestHandler({
+				...baseHandlerOptions,
+				lanAccess,
+				viaLanListener: true,
+			}),
+		now: options.now,
+		log,
+	});
 	const server = http.createServer(
 		createRequestHandler({
-			store,
-			webRoot: options.webRoot,
-			password,
-			sessions: createSessionStore(),
-			maxJsonBodyBytes,
-			runtime,
-			scopeManager,
-			assistantRuntime,
-			assistantRuns,
-			assistantCompactions,
-			worldsmithRuns,
-			docsIndex,
-			assistantSearch,
-			extensions,
-			turns,
-			runs,
-			scheduler,
-			backgroundWorkers,
-			routeExtensions,
-			channelsPath: channels?.path ?? null,
-			channelsEnv,
-			envFile: channels?.envFile ?? null,
-			...(channels?.fetch === undefined ? {} : { fetch: channels.fetch }),
-			imagesMediaDir,
-			...(options.mediaDir === undefined ? {} : { mediaDir: options.mediaDir }),
-			listNodeImagesForNodes: (nodeIds) =>
-				visualStageStore(store.extensionDb)
-					.listNodeImagesForNodes(nodeIds)
-					.map(toNodeImage),
-			onVisualStageStoryReady: (storyId) => {
-				enqueueVisualProfileBackgroundJob(store, storyId);
-			},
-			sandboxAssets,
-			maintenanceState,
-			createChannel: channels?.createChannel ?? createLlmChannel,
-			heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
-			now: options.now,
-			log,
+			...baseHandlerOptions,
+			lanAccess,
+			viaLanListener: false,
 		}),
 	);
 	try {
@@ -580,6 +606,7 @@ export async function startServer(
 		async close(): Promise<void> {
 			if (closed) return;
 			closed = true;
+			await lanAccess.close();
 			await turns.abortAll();
 			await assistantRuns.abortAll();
 			await worldsmithRuns.abortAll();
@@ -694,9 +721,40 @@ async function handleRequest(
 		sendEmpty(res, 204, { "Set-Cookie": buildSessionCookie(token) });
 		return;
 	}
+	if (
+		url.pathname === "/api/auth/methods" ||
+		url.pathname === "/api/lan/pair"
+	) {
+		await handleLanRoute({
+			req,
+			res,
+			pathname: url.pathname,
+			method,
+			maxJsonBodyBytes: options.maxJsonBodyBytes,
+			viaLanListener: options.viaLanListener,
+			lan: options.lanAccess,
+		});
+		return;
+	}
 	if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
-		if (options.password !== null && !hasSession(req, options.sessions)) {
+		const needsSession = options.password !== null || options.viaLanListener;
+		if (needsSession && !hasSession(req, options.sessions, options.lanAccess)) {
 			throw new HttpError(401, "unauthorized", "需要先登录");
+		}
+		if (url.pathname.startsWith("/api/lan/")) {
+			if (!isLocalManagementClient(req, options.viaLanListener)) {
+				throw new HttpError(403, "forbidden", "局域网管理接口仅限本机访问");
+			}
+			await handleLanRoute({
+				req,
+				res,
+				pathname: url.pathname,
+				method,
+				maxJsonBodyBytes: options.maxJsonBodyBytes,
+				viaLanListener: options.viaLanListener,
+				lan: options.lanAccess,
+			});
+			return;
 		}
 		await handleApiRequest(req, res, url, method, {
 			store: options.store,
@@ -767,9 +825,12 @@ function requireMethod(method: string, allowed: readonly string[]): void {
 function hasSession(
 	req: http.IncomingMessage,
 	sessions: SessionStore,
+	lanAccess: LanAccessController,
 ): boolean {
 	const token = readSessionToken(req.headers.cookie);
-	return token !== null && sessions.has(token);
+	return (
+		token !== null && (sessions.has(token) || lanAccess.hasLanSession(token))
+	);
 }
 
 function listen(

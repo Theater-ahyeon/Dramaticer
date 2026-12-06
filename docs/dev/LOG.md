@@ -581,3 +581,4 @@
 
 - 2026-12-06 完成 p2-stage-studio/06 并收官 M5（P2 01–06 全部完成，止步于 P3 前）：在隔离临时目录完成 node:sqlite 探针与 4 套 P3 方案（Node+托盘 / Electron / Tauri v2+Sidecar / Node SEA）构建与运行实测并彻底清理临时目录，产出 docs/dev/reports/p2-packaging-spike.md（推荐方案 C + 短期单平台裁剪 better-sqlite3，方案 A 便携备选）及 docs/dev/HUMAN.md（HUMAN-27）；check-invariants: ok（0 >1000L、G1=G2=G9=G10=0）、budget.mjs（159.1/200 KB JS、21.2/40 KB CSS、0 字体）、pnpm check（357/357 文件 / 2924/2924 用例、biome 1336 文件）、pnpm e2e（165 passed/3 skipped）及整仓法证审计 CLEAN。
 - 2026-12-06 `p3-dist/01`: 修复 `--port 0`/`--env` 与 `vendor.ts` 扁平解析，补齐 PWA 清单，落地零符号链接离线运行时装配与方案 A 绿色便携包（`50.78 MiB`，真机 Job Object 冒烟 0 孤儿 0 锁库，357 文件/2926 单测全绿）
+- 2026-12-06 `p3-dist/02`: 落地默认关闭且带单次时效 Token 配对与 429 限流的局域网访问（协议 DTO、动态监听与本机独占管理、设置页控制台与 Login 配对、v5-lan-pairing E2E 2/2 与 358 文件/2928 单测全绿）

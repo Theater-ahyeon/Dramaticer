@@ -3,14 +3,14 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（`p3-dist/01` 完成，按 `HUMAN-27` / `ADR-0172` 启动 P3 跨端发行）：
-  - **修复打包前置阻塞**：`packages/server/src/config.ts` & `cli.ts` 支持 `--port 0`（动态空闲回环端口）与 `--env`（支持打包/Docker 密钥随 `data/.env` 持久化）；`packages/st-compat/src/st-renderer/vendor.ts` 修复扁平 `node_modules` 与 ESM 兜底解析 `lodash.min.js`；补齐 PWA `packages/web/public/{manifest.webmanifest,icon.svg}` 与 `<link rel="manifest">`（首屏 JS 仍为 `159.1 / 200 KB`、CSS `21.2 / 40 KB`）。
-  - **共享离线运行时装配与方案 A 绿色便携包**：新建 `scripts/stage-runtime.mjs`（100% 离线 BFS 扁平 `node_modules`、零符号链接、收集全部 6 个运行时包 + `st-compat/vendor/` + `web/dist` + 单平台裁剪 `better-sqlite3` + 内置 `node.exe`、不预置 `data/channels.yaml`）；升级 `scripts/package-release.mjs` 与 `scripts/win32-tray-launcher.cs` 编译内置 Win32 托盘 + Windows Job Object 启动器 `Dramaticer.exe`；新建 `scripts/smoke-package.mjs`。
-  - **真机实测与门禁全绿**：实跑生成 `dist-release/dramaticer-portable-v0.1.0-win32-x64.zip`（`50.78 MiB`），隔离解压无 `.env` 冷启 `/api/health` 200（`schemaVersion=97`），仅强杀主进程（无 `/T`）后 0 孤儿 `node.exe`、SQLite `quick_check: ok`；全量 `invariants` / `typecheck` / `lint`（1,337 文件）/ 单元测试（357 文件 / 2,926 单测）全部通过。
+- 2026-12-06（`p3-dist/02` 完成，默认关闭且带单次时效 Token 配对的局域网安全访问）：
+  - **协议与服务端**：新增 `packages/protocol/src/lan.ts` 与 `too_many_requests` 错误码（严守 `G9 = 0`）；新增 `packages/server/src/lan-access.ts`（`LanAccessController`）并在 `server.ts`/`auth.ts` 接入：默认严格仅监听 `127.0.0.1`，回环本机可一键开/关独立 `0.0.0.0:<port>` 动态监听；局域网业务请求强制 Cookie 鉴权（`401`），管理接口严格仅限回环本机（局域网调用 `403`）；单次消费高熵 16 位配对码（默认 5 分钟过期、SHA-256 + `timingSafeEqual`、单 IP 5 次/5 分钟 `429` 限流），支持一键断开全部局域网会话；`/sandbox-assets/<bootNonce>/` 保持免 Cookie 与严格 CSP/CORS。
+  - **前端设置页与配对登录**：新增 `packages/web/src/api/lan.ts`、`packages/web/src/v4/LanAccessSection.tsx`（接入 `GlobalSettings.tsx`）并升级 `Login.tsx` 支持密码 / 配对码双模登录与 `?pair=` 链接自动预填。
+  - **验证全绿**：`lan-access.test.ts`（2/2）、`auth.test.ts`（5/5）、Playwright `e2e/v5-lan-pairing.spec.ts`（桌面+移动 2/2）、`budget.mjs`（JS `159.5/200 KB`、CSS `21.4/40 KB`）、`invariants`（`G1/G2/G9/G10 = 0`）、`typecheck`、`lint`（1,343 文件）与全量单测（358 文件 / 2,928 单测）全部通过。
 
 ## 下一步
-1. 执行 `p3-dist/02`：实现默认关闭且带单次时效 Token 配对的局域网访问（协议 DTO、服务端动态监听与限流/作废、设置页控制台与 `Login` 配对、安全单测与 E2E）。
-2. 顺次推进 `p3-dist/03`（方案 C Tauri v2 桌面壳与统一发布流水线）、`p3-dist/04`（生产级 Docker/Compose）、`p3-dist/05`（开放规范与社区插件文档 + 全量终验）。
+1. 执行 `p3-dist/03`：构建方案 C 桌面应用壳 `apps/desktop/`（Tauri v2 + Node Sidecar + Windows Job Object + 系统托盘）与统一发布脚本 `package:desktop` / `package:all`，在本机 Windows 真机编译并冒烟验收。
+2. 顺次完成 `p3-dist/04`（多阶段生产 `Dockerfile` + `docker-compose.yml`）与 `p3-dist/05`（开放规范/社区插件文档/`README.md` + 全量 P3 终验）。
 
 ## 眼下要注意
 - **严守不变量与门禁**：`G1=0`、`G2=0`、`G9=0`、`G10=0`、`0 >1000L`；零新增未登记 npm 依赖（I3）；严禁 `allow-same-origin`；不提交根目录未跟踪的 `*_AUDIT.md` 及 `dist-release/`。

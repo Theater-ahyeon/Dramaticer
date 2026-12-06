@@ -1,6 +1,6 @@
 # p3-dist/02：默认关闭且带 Token 配对的局域网访问
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** 01
 
 ## 目标
@@ -22,9 +22,10 @@
    - Playwright E2E（`packages/web/e2e/v5-lan-pairing.spec.ts`）。
 
 ## 验收项
-- [ ] 默认启动仅监听 `127.0.0.1`，不暴露任何局域网端口。
-- [ ] 局域网 Token 配对安全单测全部通过（401/403/429/单次消费/过期/撤销/沙箱资产隔离）。
-- [ ] 设置页可一键开关局域网、生成配对码并完成登录配对（Playwright E2E 通过）。
-- [ ] `pnpm check` 与 `budget.mjs` 全绿，G9 = 0。
+- [x] 默认启动仅监听 `127.0.0.1`，不暴露任何局域网端口。
+- [x] 局域网 Token 配对安全单测全部通过（401/403/429/单次消费/过期/撤销/沙箱资产隔离）。
+- [x] 设置页可一键开关局域网、生成配对码并完成登录配对（Playwright E2E 通过）。
+- [x] `pnpm check` 与 `budget.mjs` 全绿，G9 = 0。
 
 ## Comments
+完成：2026-12-06 落地 @dramaticer/protocol 局域网契约、LanAccessController 动态监听/单次时效高熵配对码/IP 滑动窗口 429 限流/回环独占管理 403、设置页 LanAccessSection 与 Login ?pair= 自动配对；lan-access.test.ts、v5-lan-pairing.spec.ts（2/2）与全量门禁（358 文件/2928 单测、G9=0、JS 159.5/200 KB）全绿。
