@@ -60,6 +60,10 @@ import type {
 import { HttpError, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
+import {
+	applyResolvedStoryPreset,
+	resolveRequestedPreset,
+} from "./routes-presets.js";
 import { withWritingMode } from "./routes-turns.js";
 
 /** 大图角色卡（40–90 MB PNG 经 base64 编码后约 55–120 MB）单独放宽请求体上限。 */
@@ -118,9 +122,22 @@ export async function handleStories(
 		);
 		return;
 	}
-	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["id", "title", "personaId", "persona"]);
+	const body = await readObjectBody(
+		req,
+		Math.max(options.maxJsonBodyBytes, 16 * 1024 * 1024),
+	);
+	assertKnownKeys(body, [
+		"id",
+		"title",
+		"personaId",
+		"persona",
+		"presetJson",
+		"presetName",
+		"presetLibraryId",
+		"applyDefaultPreset",
+	]);
 	const { personaText } = resolveRequestedPersona(options.store, body);
+	const resolvedPreset = resolveRequestedPreset(options, body);
 	if (body.id !== undefined) {
 		if (typeof body.id !== "string" || body.id.trim().length === 0) {
 			throw fieldError("id", "故事 id 必须是非空字符串");
@@ -140,6 +157,7 @@ export async function handleStories(
 		if (personaText !== null) {
 			options.store.updateStorySettings(created.id, { persona: personaText });
 		}
+		applyResolvedStoryPreset(options, created.id, resolvedPreset);
 		return created;
 	});
 	const pluginSwitches = readStoryPluginScopeState(options.store, story.id)
@@ -308,8 +326,19 @@ export async function handleCreateFromCard(
 		req,
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
 	);
-	assertKnownKeys(body, ["title", "card", "worlds", "personaId", "persona"]);
+	assertKnownKeys(body, [
+		"title",
+		"card",
+		"worlds",
+		"personaId",
+		"persona",
+		"presetJson",
+		"presetName",
+		"presetLibraryId",
+		"applyDefaultPreset",
+	]);
 	const { personaText } = resolveRequestedPersona(options.store, body);
+	const resolvedPreset = resolveRequestedPreset(options, body);
 	const customTitle =
 		typeof body.title === "string" && body.title.trim().length > 0
 			? body.title.trim()
@@ -365,19 +394,20 @@ export async function handleCreateFromCard(
 				cardName: parsed.parsedCard.name,
 				prepared: preparedMedia,
 			});
+			afterCardImport(
+				options.store,
+				storyId,
+				parsed.parsedCard,
+				request.card.data,
+				cardCodec,
+			);
+			applyResolvedStoryPreset(options, storyId, resolvedPreset);
 			return result;
 		});
 	} catch (error) {
 		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
-	afterCardImport(
-		options.store,
-		storyId,
-		parsed.parsedCard,
-		request.card.data,
-		cardCodec,
-	);
 	const scopeState = readStoryPluginScopeState(options.store, storyId);
 	const pluginSwitches = scopeState.resolved.switches;
 	if (pluginSwitches["native.living-world"] === true) {

@@ -19,10 +19,6 @@ test.describe("NovelAI 模板扩展参数", () => {
 	}) => {
 		await page.goto("/settings");
 		await page.getByRole("button", { name: "视觉与朗读" }).click();
-		await expect(
-			page.getByRole("region", { name: "NovelAI 模板" }),
-		).toHaveCount(0);
-		await page.getByRole("button", { name: "配置全局生图后端与模板" }).click();
 		const form = page.getByRole("region", { name: "NovelAI 模板" });
 		await expect(form).toBeVisible();
 		const name = `V5 模板 ${randomUUID()}`;

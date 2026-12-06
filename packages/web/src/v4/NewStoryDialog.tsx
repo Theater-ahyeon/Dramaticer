@@ -3,19 +3,15 @@ import type {
 	CanonStartingPage,
 	ImportStoryRequest,
 } from "@dramaticer/protocol";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { PersonaPicker, type PersonaSelection } from "./PersonaPicker";
+import "./PresetLibrary.css";
+import { PresetPicker, type PresetSelection } from "./PresetPicker";
 import { Seg, errorText } from "./ui";
 
-export type NewStoryMode =
-	| "card"
-	| "blank"
-	| "canon"
-	| "chat"
-	| "pack"
-	| "worldsmith";
+export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
 type Identity = "canon" | "custom";
 
 type CardFile = ImportStoryRequest["card"];
@@ -74,12 +70,15 @@ export function NewStoryDialog({
 	readonly initialFile?: File | null;
 }) {
 	const navigate = useNavigate();
+	const autoFrontendId = useId();
 	const [mode, setMode] = useState<NewStoryMode>(initialMode);
 	const [title, setTitle] = useState("");
 	const [card, setCard] = useState<File | null>(() =>
 		initialMode === "card" ? initialFile : null,
 	);
 	const [worlds, setWorlds] = useState<readonly File[]>([]);
+	const [preset, setPreset] = useState<PresetSelection>({ kind: "default" });
+	const [autoEnableCardFrontend, setAutoEnableCardFrontend] = useState(false);
 	const [persona, setPersona] = useState<PersonaSelection>({
 		personaId: null,
 		personaText: "",
@@ -219,32 +218,79 @@ export function NewStoryDialog({
 		event.preventDefault();
 		setDragging(false);
 		const files = [...event.dataTransfer.files];
+		if (files.length === 0) return;
 		const first = files.find((file) => /\.(png|json)$/i.test(file.name));
-		if (first !== undefined) setCard(first);
+		if (first !== undefined) {
+			setCard(first);
+			setError(null);
+		} else {
+			setError("角色卡仅支持 PNG 或 JSON 文件");
+		}
 	};
 
 	const onCanonDrop = (event: DragEvent<HTMLButtonElement>) => {
 		event.preventDefault();
 		setCanonDragging(false);
 		const files = [...event.dataTransfer.files];
+		if (files.length === 0) return;
 		const first = files.find((file) => /\.(png|json)$/i.test(file.name));
-		if (first !== undefined) setCanonCard(first);
+		if (first !== undefined) {
+			setCanonCard(first);
+			setError(null);
+		} else {
+			setError("叠加角色卡仅支持 PNG 或 JSON 文件");
+		}
 	};
 
 	const onChatDrop = (event: DragEvent<HTMLButtonElement>) => {
 		event.preventDefault();
 		setChatDragging(false);
 		const files = [...event.dataTransfer.files];
+		if (files.length === 0) return;
 		const first = files.find((file) => /\.(jsonl|txt)$/i.test(file.name));
-		if (first !== undefined) setChatFile(first);
+		if (first !== undefined) {
+			setChatFile(first);
+			setError(null);
+		} else {
+			setError("聊天记录仅支持 JSONL 或 TXT 文件");
+		}
 	};
 
 	const onPackDrop = (event: DragEvent<HTMLButtonElement>) => {
 		event.preventDefault();
 		setPackDragging(false);
 		const files = [...event.dataTransfer.files];
+		if (files.length === 0) return;
 		const first = files.find((file) => /\.zip$/i.test(file.name));
-		if (first !== undefined) setPackFile(first);
+		if (first !== undefined) {
+			setPackFile(first);
+			setError(null);
+		} else {
+			setError("故事包仅支持 .zip 文件");
+		}
+	};
+
+	const presetFields = async (): Promise<{
+		readonly presetJson?: string;
+		readonly presetName?: string;
+		readonly presetLibraryId?: string;
+		readonly applyDefaultPreset?: boolean;
+	}> => {
+		if (preset.kind === "none") {
+			return { applyDefaultPreset: false };
+		}
+		if (preset.kind === "library") {
+			return { presetLibraryId: preset.presetId };
+		}
+		if (preset.kind === "file") {
+			const presetJson = await preset.file.text();
+			const presetName = preset.file.name.replace(/\.json$/i, "").trim();
+			return {
+				presetJson,
+				...(presetName.length > 0 ? { presetName } : {}),
+			};
+		}
+		return {};
 	};
 
 	const personaFields = (): {
@@ -303,13 +349,19 @@ export function NewStoryDialog({
 		}
 	};
 
+	const canSubmit =
+		!busy &&
+		!(
+			mode === "canon" &&
+			(canonLoading || canonBooks === null || canonBooks.length === 0)
+		) &&
+		!(mode === "card" && card === null) &&
+		!(mode === "chat" && chatFile === null) &&
+		!(mode === "pack" && packFile === null);
+
 	const submit = async () => {
+		if (!canSubmit) return;
 		setError(null);
-		if (mode === "worldsmith") {
-			onClose();
-			navigate("/worldsmith");
-			return;
-		}
 		if (mode === "canon") {
 			await submitCanon();
 			return;
@@ -340,6 +392,7 @@ export function NewStoryDialog({
 				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
 				return;
 			}
+			const extraPreset = await presetFields();
 			if (mode === "chat" && chatFile !== null) {
 				const content = await chatFile.text();
 				const parsedCard =
@@ -349,6 +402,7 @@ export function NewStoryDialog({
 					content,
 					...(parsedCard === undefined ? {} : { card: parsedCard }),
 					...extraPersona,
+					...extraPreset,
 				});
 				onClose();
 				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
@@ -365,7 +419,36 @@ export function NewStoryDialog({
 					card: parsedCard,
 					...(parsedWorlds === undefined ? {} : { worlds: parsedWorlds }),
 					...extraPersona,
+					...extraPreset,
 				});
+				if (
+					autoEnableCardFrontend &&
+					result.cardFrontend?.hasFrontend === true
+				) {
+					try {
+						if (!result.cardFrontend.sandboxEnabled) {
+							await api.updateStoryPlugins(result.story.id, {
+								switches: { "compat.st-card-sandbox": true },
+							});
+						}
+						const safeDomains =
+							result.cardFrontend.detectedDomainSuggestions.filter(
+								(item) =>
+									item.suggestedGroup === "media" ||
+									item.suggestedGroup === "cdn",
+							);
+						for (const item of safeDomains) {
+							await api.updateSandboxDomain(
+								result.story.id,
+								item.domain,
+								true,
+								item.suggestedGroup,
+							);
+						}
+					} catch {
+						// 故事已创建，自动授权失败时不阻断进入故事页，可在设定页手动调整。
+					}
+				}
 				onClose();
 				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
 					state: { sessionZeroPrompt: true },
@@ -375,6 +458,7 @@ export function NewStoryDialog({
 			const story = await api.createStory({
 				title: name.length > 0 ? name : "空白故事",
 				...extraPersona,
+				...extraPreset,
 			});
 			onClose();
 			navigate(`/stories/${encodeURIComponent(story.id)}/play`, {
@@ -428,7 +512,6 @@ export function NewStoryDialog({
 									["canon", "从原著开局"],
 									["chat", "导入聊天记录"],
 									["pack", "导入故事包"],
-									["worldsmith", "创世工坊"],
 								] as const
 							).map(([value, label]) => (
 								<button
@@ -482,9 +565,28 @@ export function NewStoryDialog({
 										onChange={(event) => {
 											const file = event.target.files?.[0];
 											event.target.value = "";
-											if (file !== undefined) setCard(file);
+											if (file !== undefined) {
+												setCard(file);
+												setError(null);
+											}
 										}}
 									/>
+									{card !== null ? (
+										<div className="new-story-file-row">
+											<span className="muted">已选角色卡：{card.name}</span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => {
+													setCard(null);
+													setError(null);
+												}}
+												disabled={busy}
+											>
+												清除
+											</button>
+										</div>
+									) : null}
 									<div className="world-pick">
 										<button
 											type="button"
@@ -533,11 +635,27 @@ export function NewStoryDialog({
 												const added = [...(event.target.files ?? [])];
 												if (added.length > 0) {
 													setWorlds((prev) => [...prev, ...added]);
+													setError(null);
 												}
 												event.target.value = "";
 											}}
 										/>
 									</div>
+									<label className="new-story-optin" htmlFor={autoFrontendId}>
+										<input
+											id={autoFrontendId}
+											type="checkbox"
+											checked={autoEnableCardFrontend}
+											onChange={(event) =>
+												setAutoEnableCardFrontend(event.target.checked)
+											}
+											disabled={busy}
+										/>
+										<span>
+											卡片含前端界面时，导入后自动启用并放行图片与公共
+											CDN（不放行网络请求接口）
+										</span>
+									</label>
 								</>
 							) : null}
 							{mode === "canon" ? (
@@ -723,9 +841,30 @@ export function NewStoryDialog({
 												onChange={(event) => {
 													const file = event.target.files?.[0];
 													event.target.value = "";
-													if (file !== undefined) setCanonCard(file);
+													if (file !== undefined) {
+														setCanonCard(file);
+														setError(null);
+													}
 												}}
 											/>
+											{canonCard !== null ? (
+												<div className="new-story-file-row">
+													<span className="muted">
+														已选叠加角色卡：{canonCard.name}
+													</span>
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() => {
+															setCanonCard(null);
+															setError(null);
+														}}
+														disabled={busy}
+													>
+														清除
+													</button>
+												</div>
+											) : null}
 											<p className="muted">卡只提供文风与规则。</p>
 										</>
 									)}
@@ -767,9 +906,30 @@ export function NewStoryDialog({
 										onChange={(event) => {
 											const file = event.target.files?.[0];
 											event.target.value = "";
-											if (file !== undefined) setChatFile(file);
+											if (file !== undefined) {
+												setChatFile(file);
+												setError(null);
+											}
 										}}
 									/>
+									{chatFile !== null ? (
+										<div className="new-story-file-row">
+											<span className="muted">
+												已选聊天记录：{chatFile.name}
+											</span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => {
+													setChatFile(null);
+													setError(null);
+												}}
+												disabled={busy}
+											>
+												清除
+											</button>
+										</div>
+									) : null}
 									<div className="world-pick">
 										<button
 											type="button"
@@ -845,75 +1005,97 @@ export function NewStoryDialog({
 										onChange={(event) => {
 											const file = event.target.files?.[0];
 											event.target.value = "";
-											if (file !== undefined) setPackFile(file);
+											if (file !== undefined) {
+												setPackFile(file);
+												setError(null);
+											}
 										}}
 									/>
+									{packFile !== null ? (
+										<div className="new-story-file-row">
+											<span className="muted">已选故事包：{packFile.name}</span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => {
+													setPackFile(null);
+													setError(null);
+												}}
+												disabled={busy}
+											>
+												清除
+											</button>
+										</div>
+									) : null}
 								</>
 							) : null}
 							{mode === "card" || mode === "blank" || mode === "chat" ? (
-								<PersonaPicker
-									value={persona}
-									onChange={setPersona}
-									disabled={busy}
-								/>
-							) : null}
-							{mode === "worldsmith" ? (
-								<p className="v4note">
-									进入创世工坊，通过多轮对话共创世界法则、角色花名册、开放伏笔、文风与审计技能，确认后一键生成活体故事。
-								</p>
-							) : (
-								<label className="field">
-									<span>标题</span>
-									<input
-										value={title}
-										placeholder={
-											mode === "card"
-												? "留空则用卡的名字"
-												: mode === "chat"
-													? "留空则用记录里的角色名"
-													: mode === "pack"
-														? "留空则用故事包内标题"
-														: mode === "canon"
-															? book === null
-																? "留空则用书名"
-																: `留空则用《${book.title}》`
-															: "空白故事"
-										}
-										onChange={(event) => setTitle(event.target.value)}
+								<>
+									<PresetPicker
+										value={preset}
+										onChange={setPreset}
 										disabled={busy}
 									/>
-								</label>
+									<PersonaPicker
+										value={persona}
+										onChange={setPersona}
+										disabled={busy}
+									/>
+								</>
+							) : null}
+							<label className="field">
+								<span>标题</span>
+								<input
+									value={title}
+									placeholder={
+										mode === "card"
+											? "留空则用卡的名字"
+											: mode === "chat"
+												? "留空则用记录里的角色名"
+												: mode === "pack"
+													? "留空则用故事包内标题"
+													: mode === "canon"
+														? book === null
+															? "留空则用书名"
+															: `留空则用《${book.title}》`
+														: "空白故事"
+									}
+									onChange={(event) => setTitle(event.target.value)}
+									disabled={busy}
+								/>
+							</label>
+							{error === null ? null : (
+								<p className="v4err" role="alert">
+									{error}
+								</p>
 							)}
-							{error === null ? null : <p className="v4err">{error}</p>}
 						</div>
 					</div>
-					<footer>
+					<footer className="new-story-footer">
 						<button
 							type="button"
-							className="btn"
-							onClick={onClose}
+							className="btn ghost sm new-story-studio-link"
+							onClick={() => {
+								onClose();
+								navigate("/worldsmith");
+							}}
 							disabled={busy}
 						>
-							取消
+							前往创世工坊 →
 						</button>
-						<button
-							type="submit"
-							className="btn gold"
-							disabled={
-								busy ||
-								(mode === "canon" &&
-									(canonBooks === null || canonBooks.length === 0)) ||
-								(mode === "card" && card === null) ||
-								(mode === "chat" && chatFile === null) ||
-								(mode === "pack" && packFile === null)
-							}
-						>
-							{busy
-								? "正在创建…"
-								: mode === "worldsmith"
-									? "进入创世工坊"
-									: "开始"}
-						</button>
+						<div className="new-story-footer-acts">
+							<button
+								type="button"
+								className="btn"
+								onClick={onClose}
+								disabled={busy}
+							>
+								取消
+							</button>
+							<button type="submit" className="btn gold" disabled={!canSubmit}>
+								{busy ? "正在创建…" : "开始"}
+							</button>
+						</div>
 					</footer>
 				</form>
 			</dialog>

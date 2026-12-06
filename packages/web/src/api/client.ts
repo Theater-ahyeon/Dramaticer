@@ -63,6 +63,7 @@ import {
 	type NodeEventsOptions,
 	createMemoryApi,
 } from "./memory";
+import { type PresetsApi, createPresetsApi } from "./presets";
 import { type SettingsApi, createSettingsApi } from "./settings";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
 
@@ -247,6 +248,12 @@ export class ApiClient {
 	readonly createPersona: AssetsApi["createPersona"];
 	readonly updatePersona: AssetsApi["updatePersona"];
 	readonly deletePersona: AssetsApi["deletePersona"];
+	readonly listPresets: PresetsApi["listPresets"];
+	readonly getPreset: PresetsApi["getPreset"];
+	readonly createPreset: PresetsApi["createPreset"];
+	readonly updatePreset: PresetsApi["updatePreset"];
+	readonly setDefaultPreset: PresetsApi["setDefaultPreset"];
+	readonly deletePreset: PresetsApi["deletePreset"];
 	readonly getBackupStatus: AssetsApi["getBackupStatus"];
 	readonly downloadBackup: AssetsApi["downloadBackup"];
 	readonly restoreBackup: AssetsApi["restoreBackup"];
@@ -438,6 +445,14 @@ export class ApiClient {
 		this.restoreBackup = assets.restoreBackup;
 		this.exportStoryPack = assets.exportStoryPack;
 		this.importStoryPack = assets.importStoryPack;
+
+		const presets = createPresetsApi(this.http);
+		this.listPresets = presets.listPresets;
+		this.getPreset = presets.getPreset;
+		this.createPreset = presets.createPreset;
+		this.updatePreset = presets.updatePreset;
+		this.setDefaultPreset = presets.setDefaultPreset;
+		this.deletePreset = presets.deletePreset;
 
 		const worldsmith = createWorldsmithApi(this.http);
 		this.listWorldsmithSessions = worldsmith.listWorldsmithSessions;

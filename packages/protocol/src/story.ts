@@ -80,6 +80,11 @@ export interface CreateStoryRequest {
 	readonly title: string;
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface UpdateStoryRequest {
@@ -111,6 +116,11 @@ export interface CreateStoryFromCardRequest extends ImportStoryRequest {
 	readonly title?: string;
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface ImportStoryCounts {
@@ -160,6 +170,11 @@ export interface ImportChatRequest {
 	readonly worlds?: readonly string[];
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface ImportStoryPackResult {

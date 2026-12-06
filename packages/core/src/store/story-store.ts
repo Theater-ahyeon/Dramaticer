@@ -57,6 +57,7 @@ import {
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
 import { WorldCodexRepo } from "./repos/world-codex.js";
+import { WritingPresetsRepo } from "./repos/writing-presets.js";
 import { bumpAllStoryRevisionsByDb } from "./revisions.js";
 import { openSqliteDatabase, tryLoadSqliteVec } from "./sqlite-driver.js";
 import {
@@ -195,6 +196,7 @@ export class StoryStore {
 			sandbox: new SandboxRepo(...args),
 			worldCodex: new WorldCodexRepo(...args),
 			personas: new PersonasRepo(...args),
+			writingPresets: new WritingPresetsRepo(...args),
 		};
 		this.#portTargets = {
 			...this.#repos,
@@ -206,6 +208,7 @@ export class StoryStore {
 			directorPlan: this.#repos["director-plan"],
 			preferences: this.#repos.nodes,
 			personas: this.#repos.personas,
+			writingPresets: this.#repos.writingPresets,
 			replay: this.#repos.replay,
 			worldCodex: this.#repos.worldCodex,
 		};

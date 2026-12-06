@@ -6,6 +6,7 @@ import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { LanAccessSection } from "./LanAccessSection";
+import { PresetLibrarySection } from "./PresetLibrarySection";
 import {
 	type ProseFont,
 	type Theme,
@@ -29,13 +30,14 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 	judge: "评测",
 };
 
-type SettingsSection = "channels" | "visual" | "lan" | "appearance";
+type SettingsSection = "channels" | "presets" | "visual" | "lan" | "appearance";
 
 const SECTIONS: readonly {
 	readonly id: SettingsSection;
 	readonly label: string;
 }[] = [
 	{ id: "channels", label: "模型与渠道" },
+	{ id: "presets", label: "预设库" },
 	{ id: "visual", label: "视觉与朗读" },
 	{ id: "lan", label: "局域网配对" },
 	{ id: "appearance", label: "外观与备份" },
@@ -53,10 +55,16 @@ export function GlobalSettings() {
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [proseFont, setProseFontState] = useState<ProseFont>(storedProseFont);
 	const [advanced, setAdvanced] = useState(0);
-	const [visualExpanded, setVisualExpanded] = useState(false);
 
 	useEffect(() => onThemeChange(setThemeState), []);
 	useEffect(() => onProseFontChange(setProseFontState), []);
+	const loadChannels = () => {
+		setError(null);
+		api
+			.getChannels()
+			.then(setView)
+			.catch((value: unknown) => setError(errorText(value)));
+	};
 	useEffect(() => {
 		api
 			.getChannels()
@@ -76,7 +84,7 @@ export function GlobalSettings() {
 				<div>
 					<h1>全局设置</h1>
 					<p>
-						管理模型渠道、视觉后端、局域网配对、外观与备份，跨所有故事共用。
+						管理模型渠道、预设库、视觉后端、局域网配对、外观与备份，跨所有故事共用。
 					</p>
 				</div>
 			</div>
@@ -117,7 +125,19 @@ export function GlobalSettings() {
 									</ul>
 								) : null}
 							</div>
-							{error !== null ? <div className="v4err">{error}</div> : null}
+							{error !== null ? (
+								<div className="v4err" role="alert">
+									<span>{error}</span>
+									<button
+										type="button"
+										className="btn ghost sm"
+										style={{ marginInlineStart: 8 }}
+										onClick={loadChannels}
+									>
+										重试
+									</button>
+								</div>
+							) : null}
 							{view === null && error === null ? (
 								<p className="muted">读取中…</p>
 							) : null}
@@ -159,6 +179,12 @@ export function GlobalSettings() {
 						</div>
 					) : null}
 
+					{section === "presets" ? (
+						<div className="gs-section">
+							<PresetLibrarySection />
+						</div>
+					) : null}
+
 					{section === "visual" ? (
 						<div className="gs-section">
 							<h2>视觉与朗读</h2>
@@ -166,25 +192,9 @@ export function GlobalSettings() {
 								生图后端与工作流模板跨所有故事共用；具体故事的视觉舞台与逐段朗读开关请前往对应故事的「设置
 								· 功能」启用。
 							</p>
-							<div className="wizard-row" style={{ marginTop: 12 }}>
-								<button
-									type="button"
-									className="btn"
-									aria-expanded={visualExpanded}
-									onClick={() => setVisualExpanded((value) => !value)}
-								>
-									{visualExpanded
-										? "收起全局生图配置"
-										: "配置全局生图后端与模板"}
-								</button>
-							</div>
-							{visualExpanded ? (
-								<Suspense
-									fallback={<p className="muted">正在加载视觉控制台…</p>}
-								>
-									<LazyImageSettings storyId={null} />
-								</Suspense>
-							) : null}
+							<Suspense fallback={<p className="muted">正在加载视觉控制台…</p>}>
+								<LazyImageSettings storyId={null} />
+							</Suspense>
 						</div>
 					) : null}
 

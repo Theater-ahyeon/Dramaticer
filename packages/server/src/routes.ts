@@ -67,6 +67,7 @@ import {
 } from "./routes-outline.js";
 import { handlePersonasRoute } from "./routes-personas.js";
 import { handleGlobalPluginsRoute } from "./routes-plugins.js";
+import { handlePresetsRoute } from "./routes-presets.js";
 import {
 	handleStoryRender,
 	handleStorySandboxRoute,
@@ -262,6 +263,10 @@ export async function handleApiRequest(
 	}
 	if (first === "personas") {
 		await handlePersonasRoute(req, res, method, options, parts);
+		return;
+	}
+	if (first === "presets") {
+		await handlePresetsRoute(req, res, method, options, parts);
 		return;
 	}
 	if (first === "plugins" && second === "global" && parts.length === 2) {
