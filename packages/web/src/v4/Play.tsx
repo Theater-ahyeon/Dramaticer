@@ -1,3 +1,7 @@
+import type {
+	ForkStoryResponse,
+	StoryCheckpointView,
+} from "@dramaticer/protocol";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
@@ -8,7 +12,7 @@ import { PlayFloorList } from "./PlayFloorList";
 import { PlayHeader } from "./PlayHeader";
 import type { PlaySearchMode } from "./PlaySearchBar";
 import { usePaletteCommands } from "./Shell";
-import { TLink } from "./ui";
+import { TLink, errorText, useToast } from "./ui";
 import { usePlaySession } from "./usePlaySession";
 
 const BranchTreeDrawer = lazy(() =>
@@ -42,7 +46,11 @@ export function Play() {
 	const { storyId = "" } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
+	const toast = useToast();
 	const session = usePlaySession(storyId);
+	const [checkpoints, setCheckpoints] = useState<
+		Readonly<Record<string, StoryCheckpointView>>
+	>({});
 	const navState = location.state as {
 		readonly sessionZeroPrompt?: boolean;
 	} | null;
@@ -82,12 +90,81 @@ export function Play() {
 		});
 	}, []);
 
-	// 换故事时关闭检索栏与排版浮层。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅切换故事时重置局部浮层
+	// 换故事时关闭检索栏与排版浮层，并读取命名存档点。
 	useEffect(() => {
 		setSearchOpen(false);
 		setReadPrefsOpen(false);
+		setCheckpoints({});
+		if (!storyId) return;
+		let active = true;
+		void api
+			.getStoryCheckpoints(storyId)
+			.then((res) => {
+				if (active) setCheckpoints(res.checkpoints);
+			})
+			.catch(() => {
+				if (active) setCheckpoints({});
+			});
+		return () => {
+			active = false;
+		};
 	}, [storyId]);
+
+	const handleUpsertCheckpoint = useCallback(
+		async (nodeId: string, label: string): Promise<boolean> => {
+			try {
+				const res = await api.upsertStoryCheckpoint(storyId, { nodeId, label });
+				setCheckpoints(res.checkpoints);
+				toast(`已保存存档点「${res.checkpoint.label}」`);
+				return true;
+			} catch (error) {
+				toast(errorText(error));
+				return false;
+			}
+		},
+		[storyId, toast],
+	);
+
+	const handleDeleteCheckpoint = useCallback(
+		async (nodeId: string): Promise<boolean> => {
+			try {
+				const res = await api.deleteStoryCheckpoint(storyId, nodeId);
+				setCheckpoints(res.checkpoints);
+				toast("已删除存档点");
+				return true;
+			} catch (error) {
+				toast(errorText(error));
+				return false;
+			}
+		},
+		[storyId, toast],
+	);
+
+	const handleOpenStory = useCallback(
+		(nextStoryId: string) => {
+			void navigate(`/stories/${encodeURIComponent(nextStoryId)}/play`);
+		},
+		[navigate],
+	);
+
+	const handleForkStory = useCallback(
+		async (
+			nodeId: string,
+			title?: string,
+		): Promise<ForkStoryResponse | null> => {
+			const res = await api.forkStoryAtNode(
+				storyId,
+				nodeId,
+				title && title.trim().length > 0 ? { title: title.trim() } : {},
+			);
+			toast(`已分叉为新故事「${res.story.title}」`, {
+				label: "打开新故事",
+				onClick: () => handleOpenStory(res.story.id),
+			});
+			return res;
+		},
+		[storyId, toast, handleOpenStory],
+	);
 
 	// 故事页快捷键：Ctrl/Cmd+Shift+F 打开楼层搜索；Alt+B 切换沉浸纯阅读。
 	useEffect(() => {
@@ -347,6 +424,11 @@ export function Play() {
 						onSkipSessionZero={skipSessionZero}
 						showSessionZeroSkip={szBanner}
 						onOpenBookmarks={() => openSearchPanel("bookmarks")}
+						checkpoints={checkpoints}
+						onUpsertCheckpoint={handleUpsertCheckpoint}
+						onDeleteCheckpoint={handleDeleteCheckpoint}
+						onForkStory={handleForkStory}
+						onOpenStory={handleOpenStory}
 					/>
 					<PlayComposer
 						storyId={storyId}
@@ -398,8 +480,15 @@ export function Play() {
 				<Suspense fallback={null}>
 					<BranchTreeDrawer
 						open={session.treeOpen}
+						storyId={storyId}
+						storyTitle={session.title}
 						tree={session.tree.data}
 						busy={session.busy}
+						checkpoints={checkpoints}
+						onUpsertCheckpoint={handleUpsertCheckpoint}
+						onDeleteCheckpoint={handleDeleteCheckpoint}
+						onForkStory={handleForkStory}
+						onOpenStory={handleOpenStory}
 						onClose={() => session.setTreeOpen(false)}
 						onSelectNode={session.switchBranch}
 					/>

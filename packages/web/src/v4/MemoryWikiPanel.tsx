@@ -11,8 +11,10 @@ import type {
 	NotebookVersionView,
 	Page,
 	ProblemRenderer,
+	Statement,
 	WriteMemoryFn,
 } from "./memory-types";
+import { exportStoryWikiZipFile } from "./story-export";
 import { Editable, TLink, errorText, isImeComposing, sp, useToast } from "./ui";
 
 const NB_SOURCE: Readonly<Record<string, string>> = {
@@ -21,6 +23,54 @@ const NB_SOURCE: Readonly<Record<string, string>> = {
 	player: "你改的",
 	rollback: "回滚",
 };
+
+const STATEMENT_ORIGIN_LABEL: Readonly<Record<string, string>> = {
+	settler: "后台结算",
+	model: "正文记录",
+	events: "事件提取",
+	npc_agenda: "角色暗线",
+	reflection: "章末总结",
+	import: "导入",
+	card: "设定卡",
+	director: "剧情推进",
+};
+
+const STATEMENT_EPISTEMIC_LABEL: Readonly<Record<string, string>> = {
+	public: "公开事实",
+	restricted: "局部知情",
+	direct: "亲历",
+	witnessed: "目击",
+	hearsay: "转述",
+	inferred: "推测",
+};
+
+/** 仅依据条目已有字段生成轻量只读来源/认知标签（零额外 LLM 调用）。 */
+export function buildStatementMetaTags(
+	statement: Pick<Statement, "source" | "origin" | "epistemic" | "confidence">,
+): readonly string[] {
+	const tags: string[] = [];
+	const origin = statement.origin?.trim() ?? "";
+	if (
+		origin.length > 0 &&
+		origin !== "player" &&
+		statement.source !== "player"
+	) {
+		tags.push(STATEMENT_ORIGIN_LABEL[origin] ?? origin);
+	}
+	const epistemic = statement.epistemic?.trim() ?? "";
+	if (epistemic.length > 0) {
+		tags.push(STATEMENT_EPISTEMIC_LABEL[epistemic] ?? epistemic);
+	}
+	if (
+		typeof statement.confidence === "number" &&
+		Number.isFinite(statement.confidence) &&
+		statement.confidence >= 0 &&
+		statement.confidence <= 1
+	) {
+		tags.push(`置信 ${Math.round(statement.confidence * 100)}%`);
+	}
+	return tags;
+}
 
 function anchor(from: number | null, to: number | null): string {
 	if (from === null && to === null) return "";
@@ -407,6 +457,7 @@ export function MemoryWikiPanel({
 	const toast = useToast();
 	const [raw, setRaw] = useState<ReadonlySet<string>>(new Set());
 	const [recomputing, setRecomputing] = useState(false);
+	const [exportingObsidian, setExportingObsidian] = useState(false);
 	const [editMode, setEditMode] = useState(false);
 	const [entityQuery, setEntityQuery] = useState("");
 	const [scopeOverride, setScopeOverride] = useState<"appeared" | "all" | null>(
@@ -459,9 +510,41 @@ export function MemoryWikiPanel({
 	};
 	let lastKind = "";
 
+	const handleExportObsidian = async () => {
+		setExportingObsidian(true);
+		try {
+			await exportStoryWikiZipFile(storyId);
+			toast("已导出 Obsidian 笔记压缩包");
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setExportingObsidian(false);
+		}
+	};
+
 	return (
 		<div className={editMode ? "wiki is-editing" : "wiki"}>
 			<div className="plist-col">
+				<div
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "center",
+						justifyContent: "space-between",
+						gap: 6,
+						marginBottom: 8,
+					}}
+				>
+					<button
+						type="button"
+						className="btn ghost sm"
+						disabled={exportingObsidian}
+						title="将人物、地点、势力、物品、关系、线索与事件导出为带双链的 Obsidian Markdown ZIP"
+						onClick={() => void handleExportObsidian()}
+					>
+						{exportingObsidian ? "导出中…" : "导出 Obsidian 笔记"}
+					</button>
+				</div>
 				{data.pages.length > 0 ? (
 					<>
 						<div className="plist-scope" aria-label="档案范围">
@@ -782,6 +865,11 @@ export function MemoryWikiPanel({
 																自动
 															</span>
 														)}
+														{buildStatementMetaTags(statement).map((tag) => (
+															<span key={tag} className="pill mute">
+																{tag}
+															</span>
+														))}
 														{statement.quote === null ? null : (
 															<button
 																type="button"

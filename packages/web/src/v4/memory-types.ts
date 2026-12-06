@@ -5,6 +5,12 @@ export interface Statement {
 	readonly text: string;
 	readonly floorNo: number | null;
 	readonly source: "auto" | "player";
+	/** 可选底层来源标识（如 settler / model / events / npc_agenda / reflection），只读展示。 */
+	readonly origin?: string | null;
+	/** 可选结算置信度（0..1），只读展示。 */
+	readonly confidence?: number | null;
+	/** 可选认知范围/途径标签（如 public / restricted / 亲历 / 目击 / 转述 / 推测），只读展示。 */
+	readonly epistemic?: string | null;
 	readonly locked: boolean;
 	readonly old: boolean;
 	readonly validUntilFloor: number | null;

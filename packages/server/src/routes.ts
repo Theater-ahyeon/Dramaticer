@@ -39,7 +39,12 @@ import { handleCodexRoute } from "./routes-codex.js";
 import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
 import { handleDiagnosticsRoute } from "./routes-diagnostics.js";
 import { handleDirectionRoute } from "./routes-direction.js";
-import { handleStoryExportFile } from "./routes-export.js";
+import {
+	handleStoryExportFile,
+	handleStoryWikiZipExport,
+} from "./routes-export.js";
+import { handleForkStoryRoute } from "./routes-fork.js";
+import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
 import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
 import { handleNextStoryRoute } from "./routes-next.js";
@@ -464,6 +469,21 @@ export async function handleApiRequest(
 				default:
 					break;
 			}
+		}
+		if (third === "export" && parts.length === 4 && parts[3] === "wiki-zip") {
+			requireMethod(method, ["GET"]);
+			handleStoryWikiZipExport(res, options, storyId, url);
+			return;
+		}
+		if (
+			await handleForkStoryRoute(req, res, method, options, storyId, parts, url)
+		) {
+			return;
+		}
+		if (
+			await handleLedgerBoundsRoute(req, res, method, options, storyId, parts)
+		) {
+			return;
 		}
 		if (third === "lore" && parts.length === 4 && parts[3] === "simulate") {
 			requireMethod(method, ["POST"]);

@@ -6,9 +6,12 @@ import type {
 	BlueprintSuggestionAcceptResult,
 	BlueprintSuggestionRejectResult,
 	BlueprintSuggestionStatus,
+	DeleteStoryCheckpointResponse,
 	DirectionEditRequest,
 	DirectionEditResult,
 	DirectionView,
+	ForkStoryRequest,
+	ForkStoryResponse,
 	FulfillClueRequest,
 	FulfillClueResult,
 	LivingWorldStateView,
@@ -28,10 +31,12 @@ import type {
 	StoryBlueprintVersionsView,
 	StoryBlueprintView,
 	StoryBookExport,
+	StoryCheckpointsView,
 	StoryCluesView,
 	StoryDirectorPlanRequest,
 	StoryDirectorPlanView,
 	StoryEntitiesView,
+	StoryLedgerBoundsView,
 	StoryLoreSimulateRequest,
 	StoryLoreSimulateResponse,
 	StoryLoreView,
@@ -40,7 +45,10 @@ import type {
 	StoryProposalsView,
 	StoryReplayRunsView,
 	StorySerialView,
+	UpdateStoryLedgerBoundsRequest,
 	UpdateWorldBeatRequest,
+	UpsertStoryCheckpointRequest,
+	UpsertStoryCheckpointResponse,
 } from "@dramaticer/protocol";
 import { type HttpTransport, nodePath, queryText, storyPath } from "./http";
 
@@ -347,6 +355,69 @@ export function createMemoryApi(http: HttpTransport) {
 			return http.json<LivingWorldStateView>(
 				"POST",
 				`${storyPath(storyId)}/living-world/beats/${encodeURIComponent(beatId)}`,
+				request,
+			);
+		},
+
+		forkStoryAtNode: async (
+			storyId: string,
+			nodeId: string,
+			request: ForkStoryRequest = {},
+		): Promise<ForkStoryResponse> => {
+			return http.json<ForkStoryResponse>(
+				"POST",
+				`${storyPath(storyId)}/nodes/${encodeURIComponent(nodeId)}/fork-story`,
+				request,
+			);
+		},
+
+		getStoryCheckpoints: async (
+			storyId: string,
+		): Promise<StoryCheckpointsView> => {
+			return http.json<StoryCheckpointsView>(
+				"GET",
+				`${storyPath(storyId)}/checkpoints`,
+			);
+		},
+
+		upsertStoryCheckpoint: async (
+			storyId: string,
+			request: UpsertStoryCheckpointRequest,
+		): Promise<UpsertStoryCheckpointResponse> => {
+			return http.json<UpsertStoryCheckpointResponse>(
+				"PUT",
+				`${storyPath(storyId)}/checkpoints`,
+				request,
+			);
+		},
+
+		deleteStoryCheckpoint: async (
+			storyId: string,
+			nodeId: string,
+		): Promise<DeleteStoryCheckpointResponse> => {
+			const query = new URLSearchParams({ nodeId });
+			return http.json<DeleteStoryCheckpointResponse>(
+				"DELETE",
+				`${storyPath(storyId)}/checkpoints${queryText(query)}`,
+			);
+		},
+
+		getStoryLedgerBounds: async (
+			storyId: string,
+		): Promise<StoryLedgerBoundsView> => {
+			return http.json<StoryLedgerBoundsView>(
+				"GET",
+				`${storyPath(storyId)}/ledger/bounds`,
+			);
+		},
+
+		updateStoryLedgerBounds: async (
+			storyId: string,
+			request: UpdateStoryLedgerBoundsRequest,
+		): Promise<StoryLedgerBoundsView> => {
+			return http.json<StoryLedgerBoundsView>(
+				"PUT",
+				`${storyPath(storyId)}/ledger/bounds`,
 				request,
 			);
 		},

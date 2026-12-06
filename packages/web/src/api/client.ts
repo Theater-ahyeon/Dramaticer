@@ -183,6 +183,12 @@ export class ApiClient {
 	readonly listBackgroundReplayRuns: MemoryApi["listBackgroundReplayRuns"];
 	readonly getLivingWorld: MemoryApi["getLivingWorld"];
 	readonly updateWorldBeat: MemoryApi["updateWorldBeat"];
+	readonly forkStoryAtNode: MemoryApi["forkStoryAtNode"];
+	readonly getStoryCheckpoints: MemoryApi["getStoryCheckpoints"];
+	readonly upsertStoryCheckpoint: MemoryApi["upsertStoryCheckpoint"];
+	readonly deleteStoryCheckpoint: MemoryApi["deleteStoryCheckpoint"];
+	readonly getStoryLedgerBounds: MemoryApi["getStoryLedgerBounds"];
+	readonly updateStoryLedgerBounds: MemoryApi["updateStoryLedgerBounds"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -373,6 +379,12 @@ export class ApiClient {
 		this.listBackgroundReplayRuns = memory.listBackgroundReplayRuns;
 		this.getLivingWorld = memory.getLivingWorld;
 		this.updateWorldBeat = memory.updateWorldBeat;
+		this.forkStoryAtNode = memory.forkStoryAtNode;
+		this.getStoryCheckpoints = memory.getStoryCheckpoints;
+		this.upsertStoryCheckpoint = memory.upsertStoryCheckpoint;
+		this.deleteStoryCheckpoint = memory.deleteStoryCheckpoint;
+		this.getStoryLedgerBounds = memory.getStoryLedgerBounds;
+		this.updateStoryLedgerBounds = memory.updateStoryLedgerBounds;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;

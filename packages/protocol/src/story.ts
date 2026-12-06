@@ -408,3 +408,58 @@ export interface VectorRequeueResult {
 	readonly staleVectorCount: number;
 	readonly driftedEmbeddingModel: string | null;
 }
+
+/** 分叉故事写入 `story_kv["story.fork_origin"]` 的父故事回链视图。 */
+export interface StoryForkOriginView {
+	readonly storyId: string;
+	readonly storyTitle: string;
+	readonly nodeId: string;
+	readonly floor: number;
+	readonly forkedAt: string;
+}
+
+/** `POST /api/stories/:id/nodes/:nodeId/fork-story` 请求体。 */
+export interface ForkStoryRequest {
+	readonly title?: string;
+}
+
+/** `POST /api/stories/:id/nodes/:nodeId/fork-story` 响应体。 */
+export interface ForkStoryResponse {
+	readonly story: StoryView;
+	readonly origin: StoryForkOriginView;
+	readonly nodeCount: number;
+}
+
+/** 单个命名存档点条目。 */
+export interface StoryCheckpointView {
+	readonly label: string;
+	readonly createdAt: string;
+}
+
+/** `GET /api/stories/:id/checkpoints` 响应体。 */
+export interface StoryCheckpointsView {
+	readonly storyId: string;
+	readonly checkpoints: Readonly<Record<string, StoryCheckpointView>>;
+}
+
+/** `PUT /api/stories/:id/checkpoints` 请求体。 */
+export interface UpsertStoryCheckpointRequest {
+	readonly nodeId: string;
+	readonly label: string;
+}
+
+/** `PUT /api/stories/:id/checkpoints` 响应体。 */
+export interface UpsertStoryCheckpointResponse {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly checkpoint: StoryCheckpointView;
+	readonly checkpoints: Readonly<Record<string, StoryCheckpointView>>;
+}
+
+/** `DELETE /api/stories/:id/checkpoints` 响应体。 */
+export interface DeleteStoryCheckpointResponse {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly deleted: boolean;
+	readonly checkpoints: Readonly<Record<string, StoryCheckpointView>>;
+}

@@ -251,6 +251,7 @@ export function Memory() {
 
 			{tab === "state" ? (
 				<MemoryStateTab
+					storyId={storyId}
 					data={data}
 					focus={focus}
 					fieldErrorKey={fieldError?.key ?? null}

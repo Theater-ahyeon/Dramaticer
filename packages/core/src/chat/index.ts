@@ -5,6 +5,7 @@ export * from "./deep-turn.js";
 export * from "./director-undo.js";
 export * from "./draft.js";
 export * from "./executor.js";
+export * from "./fork-story.js";
 export * from "./guidance.js";
 export * from "./lore-simulate.js";
 export * from "./mode.js";
