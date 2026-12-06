@@ -98,6 +98,7 @@ const OWNERSHIP = {
 	context: { layer: "L2", rank: 7 },
 	preferences: { layer: "L2", independent: true },
 	explain: { layer: "L2", independent: true },
+	export: { layer: "L2", independent: true },
 	serial: { layer: "L2", independent: true },
 	// L3: plugins -> tools -> background -> chat -> assistant -> cli
 	plugins: { layer: "L3", rank: 0 },

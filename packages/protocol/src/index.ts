@@ -3,6 +3,7 @@ export * from "./background.js";
 export * from "./backup.js";
 export * from "./canon.js";
 export * from "./channels.js";
+export * from "./diagnostics.js";
 export * from "./direction.js";
 export * from "./errors.js";
 export * from "./images.js";
