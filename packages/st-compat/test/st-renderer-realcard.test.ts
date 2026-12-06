@@ -245,6 +245,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		sandboxWindow.globalThis = sandboxWindow;
 		sandboxWindow.parent = realParent;
 		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
 		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
 
 		const bootstrap = buildStCardUiScript({
@@ -591,6 +592,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		sandboxWindow.globalThis = sandboxWindow;
 		sandboxWindow.parent = realParent;
 		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
 		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
 
 		const bootstrap = buildStCardUiScript({
@@ -642,9 +644,9 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		expect(sandboxWindow.__r2Check).toEqual({
 			initRes: "no-infinite-recursion",
 			inParent: false,
-			ver1: "3.2.0",
-			ver2: "3.2.0",
-			ver3: "3.2.0",
+			ver1: "3.6.0",
+			ver2: "3.6.0",
+			ver3: "3.6.0",
 			btnCount: 1,
 			ctxAutoFix: false,
 			winAutoFix: false,
@@ -679,6 +681,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		sandboxWindow.globalThis = sandboxWindow;
 		sandboxWindow.parent = realParent;
 		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
 		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
 
 		const bootstrap = buildStCardUiScript({
@@ -857,6 +860,7 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		sandboxWindow.globalThis = sandboxWindow;
 		sandboxWindow.parent = realParent;
 		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
 		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
 
 		const bootstrap = buildStCardUiScript({
@@ -894,6 +898,11 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 				"TavernHelper.eventEmit(evtName, { step: 2 });",
 				"const sortEl = document.getElementById('world_info_sort_order');",
 				"const dispatched = Boolean(sortEl && sortEl.dispatchEvent({ type: 'change' }));",
+				"const resolvedUrl = new URL('/assets/test.js', window.parent.location.href);",
+				"const trampolineUrlPath = new window.parent.Function('return new URL(\"/inner\", location.href).pathname')();",
+				"const initialLore = getLorebookSettings();",
+				"const updatedLore = setLorebookSettings({ scan_depth: 6, recursive: false });",
+				"const updatedLoreRead = TavernHelper.getLorebookSettings();",
 				"window.parent.postMessage({ ok: true }, '*');",
 				"window.__r4Check = {",
 				"  hostMgr: window.parent.__dataManager,",
@@ -905,6 +914,13 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 				"  openBlocked: window.parent.open('https://example.com') === null,",
 				"  btnCalls,",
 				"  dispatched,",
+				"  locHost: window.parent.location.hostname,",
+				"  locProto: window.parent.location.protocol,",
+				"  resolvedPath: resolvedUrl.pathname,",
+				"  trampolineUrlPath,",
+				"  initialScanDepth: initialLore.scan_depth,",
+				"  updatedScanDepth: updatedLore.scan_depth,",
+				"  updatedRecursive: updatedLoreRead.recursive,",
 				"};",
 			].join("\n"),
 			"script-r4",
@@ -923,6 +939,13 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			openBlocked: true,
 			btnCalls: [{ step: 1 }],
 			dispatched: true,
+			locHost: "sandbox.local",
+			locProto: "https:",
+			resolvedPath: "/assets/test.js",
+			trampolineUrlPath: "/inner",
+			initialScanDepth: 2,
+			updatedScanDepth: 6,
+			updatedRecursive: false,
 		});
 	});
 });

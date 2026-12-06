@@ -146,6 +146,8 @@ const BARE_PARENT_KNOWN_PROPS = new Set([
 	"getWorldbook",
 	"setWorldbook",
 	"getWorldbookNames",
+	"getLorebookSettings",
+	"setLorebookSettings",
 	"getTavernRegexes",
 	"isCharacterTavernRegexesEnabled",
 	"getTavernHelperVersion",

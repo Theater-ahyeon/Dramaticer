@@ -887,6 +887,33 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			return result;
 		});
 	}
+	var lorebookSettingsCache = {
+		selected_global_lorebooks: [],
+		scan_depth: 2,
+		context_percentage: 25,
+		budget_cap: 0,
+		min_activations: 0,
+		max_depth: 0,
+		max_recursion_steps: 0,
+		include_names: true,
+		recursive: true,
+		case_sensitive: false,
+		match_whole_words: false,
+		use_group_scoring: false,
+		overflow_alert: false,
+		insertion_strategy: "character_first"
+	};
+	function getLorebookSettings() {
+		return clone(lorebookSettingsCache);
+	}
+	function setLorebookSettings(partial) {
+		if (isObject(partial)) {
+			Object.keys(partial).forEach(function (k) {
+				lorebookSettingsCache[k] = clone(partial[k]);
+			});
+		}
+		return clone(lorebookSettingsCache);
+	}
 	function deleteLorebookEntries(nameOrIds, maybeIds) {
 		var rawIds = Array.isArray(nameOrIds)
 			? nameOrIds
@@ -1221,7 +1248,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		return boot.regexEnabled !== false;
 	}
 	function getTavernHelperVersion() {
-		return "3.2.0";
+		return "3.6.0";
 	}
 	function getTavernVersion() {
 		return "1.12.11";
@@ -1630,6 +1657,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		getChatWorldbookName: getChatWorldbookName,
 		createWorldbookEntries: createLorebookEntries,
 		deleteWorldbookEntries: deleteLorebookEntries,
+		getLorebookSettings: getLorebookSettings,
+		setLorebookSettings: setLorebookSettings,
+		getWorldbookSettings: getLorebookSettings,
+		setWorldbookSettings: setLorebookSettings,
 		generate: generate,
 		generateRaw: generateRaw,
 		generateQuiet: generateQuiet,
@@ -1766,6 +1797,33 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			pinnedApiGlobals[key] = window[key];
 		}
 	});
+	var virtualLocation = Object.freeze({
+		href: "https://sandbox.local/",
+		origin: "https://sandbox.local",
+		protocol: "https:",
+		host: "sandbox.local",
+		hostname: "sandbox.local",
+		port: "",
+		pathname: "/",
+		search: "",
+		hash: "",
+		assign: function () {},
+		replace: function () {},
+		reload: function () {},
+		toString: function () { return "https://sandbox.local/"; }
+	});
+	function resolveSafeParentLocation() {
+		var loc = typeof location !== "undefined" ? location : window.location;
+		if (
+			loc &&
+			typeof loc.href === "string" &&
+			/^https?:\/\//i.test(loc.href) &&
+			loc.origin !== "null"
+		) {
+			return loc;
+		}
+		return virtualLocation;
+	}
 	var mirroredToWindow = Object.create(null);
 	var NativeFunction = Function;
 	function VirtualParentFunction() {
@@ -1778,9 +1836,11 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			"parent",
 			"top",
 			"globalThis",
+			"location",
 			"return function (" + paramArgs.join(", ") + ") {\n" + body + "\n};"
 		);
-		var innerFn = factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy);
+		var safeLoc = resolveSafeParentLocation();
+		var innerFn = factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc);
 		return function wrappedParentFn() {
 			if (new.target) {
 				return Reflect.construct(innerFn, arguments, new.target);
@@ -1798,9 +1858,11 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			"parent",
 			"top",
 			"globalThis",
+			"location",
 			"return (function () { return eval(arguments[0]); });"
 		);
-		return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy).call(parentProxy, code);
+		var safeLoc = resolveSafeParentLocation();
+		return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc).call(parentProxy, code);
 	}
 	function safeLocalPostMessage(message, targetOrigin) {
 		try {
@@ -1835,7 +1897,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return typeof document !== "undefined" ? document : window.document;
 				}
 				if (prop === "location") {
-					return typeof location !== "undefined" ? location : window.location;
+					return resolveSafeParentLocation();
 				}
 				if (prop === "navigator") {
 					return typeof navigator !== "undefined" ? navigator : window.navigator;
