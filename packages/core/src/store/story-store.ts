@@ -7,8 +7,7 @@ import {
 	statSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import Database from "better-sqlite3";
-import * as sqliteVec from "sqlite-vec";
+import type Database from "better-sqlite3";
 import type {
 	SqliteExtensionPort,
 	UnitOfWork,
@@ -59,6 +58,7 @@ import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
 import { WorldCodexRepo } from "./repos/world-codex.js";
 import { bumpAllStoryRevisionsByDb } from "./revisions.js";
+import { openSqliteDatabase, tryLoadSqliteVec } from "./sqlite-driver.js";
 import {
 	type StoryPackDbSnapshot,
 	readStoryPackDbSnapshot,
@@ -220,13 +220,16 @@ export class StoryStore {
 		if (!isChunkStrategy(chunkStrategy)) {
 			throw new Error(`分块策略不合法：${String(chunkStrategy)}`);
 		}
-		const db = new Database(path);
+		const db = openSqliteDatabase(path);
 		db.pragma("foreign_keys = ON");
 		const store = new StoryStore(db, path, embeddingDimensions, chunkStrategy);
 		try {
-			sqliteVec.load(db);
+			const vec0Available = tryLoadSqliteVec(db);
 			ensurePreMigrationSnapshot(db, path, LATEST_SCHEMA_VERSION);
-			applyMigrations(db, buildMigrations(embeddingDimensions));
+			applyMigrations(
+				db,
+				buildMigrations(embeddingDimensions, { vec0Available }),
+			);
 			store.#assertEmbeddingDimensions();
 			store.#backfillChunks();
 		} catch (error) {
@@ -266,7 +269,7 @@ export class StoryStore {
 		const tmpPath = `${destinationPath}.${process.pid}.${Date.now()}.tmp`;
 		try {
 			const meta = await this.#db.backup(tmpPath);
-			const staged = new Database(tmpPath);
+			const staged = openSqliteDatabase(tmpPath);
 			try {
 				staged.pragma("journal_mode = DELETE");
 			} finally {
@@ -343,14 +346,14 @@ export class StoryStore {
 				}
 				throw swapError;
 			}
-			const reopened = new Database(this.#dbPath);
+			const reopened = openSqliteDatabase(this.#dbPath);
 			reopened.pragma("foreign_keys = ON");
 			try {
 				reopened.pragma("journal_mode = WAL");
 			} catch {
 				// 若文件系统不支持 WAL，保持默认模式。
 			}
-			sqliteVec.load(reopened);
+			tryLoadSqliteVec(reopened);
 			this.#bindDatabase(reopened);
 			this.#assertEmbeddingDimensions();
 			this.#backfillChunks();

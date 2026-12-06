@@ -3,20 +3,13 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（**`p3-dist/05` 完成，全项目 `P0-a` → `P3` 全部里程碑圆满收官**）：
-  - **开放生态文档与玩家手册**：新增 `docs/specs/story-pack-format.md`（`.dramaticer.zip` v1 开放可读故事包完整格式规范、跨库 ID 重映射与 `StoryPackSectionCodec` 扩展段契约）、`docs/plugins/community-plugin-guide.md`（Cordis v4.0 微内核、5 点核心扩展总线、13 能力包与 4 预设、Tier 1 声明式 `stage-panel` & 受众隔离 `SKILL.md` / Tier 2 Card-UI v2 沙箱 / Tier 3 Worker 代码插件与工作区能力包指南），并重写 `README.md` 覆盖 Windows 桌面版/绿色便携版 1 分钟零命令行上手、局域网 Token 配对、Docker Compose 部署与开发命令。
-  - **最终全量验收 100% 通过**：
-    - `node scripts/check-invariants.mjs`：`check-invariants: ok`（`I1–I18`、`G1=0`、`G2=0`、`G9=0`、`G10=0`、`0 >1000L`）。
-    - `pnpm run typecheck`、`pnpm run lint`（1,346 文件 0 错）、`budget.mjs`（首屏 JS `159.5 / 200 KB`、CSS `21.4 / 40 KB` gzip、0 字体）。
-    - 全量单元测试：`359 passed | 7 skipped`（**2,932 tests passed, 0 failed**）。
-    - 全量 Playwright E2E（桌面 + 移动端）：**167 passed | 3 skipped, 0 failed**。
-    - 统一打包 `pnpm run package:all` + 双包真机冒烟（`scripts/smoke-package.mjs`）：
-      - 方案 C 桌面版 `dist-release/dramaticer-desktop-v0.1.0-win32-x64.zip`（**52.99 MiB**，冷启 3.87s，0 孤儿 `node.exe`，SQLite `quick_check: ok`，已内置新文档）。
-      - 方案 A 绿色便携版 `dist-release/dramaticer-portable-v0.1.0-win32-x64.zip`（**50.79 MiB**，冷启 4.42s，0 孤儿 `node.exe`，SQLite `quick_check: ok`）。
+- 2026-12-06（**独立离线 Android APK 全闭环交付与 Android 15 模拟器实测通过，`ADR-0173`**）：
+  - **SQLite 跨平台驱动与纯 JS 向量回退**：新增 `packages/core/src/store/sqlite-driver.ts`（桌面/服务端默认 `better-sqlite3 + sqlite-vec` 零变更；Android 或 `DRAMATICER_SQLITE_DRIVER=node` 自动切换至 Node 24 内置 `node:sqlite` 并在无 `vec0` 扩展时使用标准 `STRICT` `chunk_vectors` + `memory-vectors.ts` 纯 JS Float32 L2 精确检索）；同步更新 `story-store.ts`、`backup.ts`、`migration-snapshot.ts`、`chunk-index.ts`、`migrations.ts` 与 `migrations-v01-v20.ts`，并补齐 `node-sqlite-driver.test.ts` 与 `android-packaging.test.ts`。
+  - **独立离线 Android 应用 `apps/android/`**（`minSdk=26`、`targetSdk=35`，零第三方 Gradle/Maven 依赖、零新增 npm 依赖 I3）：包含 `EngineManager.java`（防 Zip Slip 解压 `assets/runtime.zip`、托管 `libdramaticer_node.so` + 9 个隔离 `libd_*.so` + `cacert.pem`）、`EngineService.java`（`dataSync` 前台保活）、`DownloadHelper.java`（MediaStore 免存储权限保存至 `下载/Dramaticer/`）与 `MainActivity.java`（纸与墨主题、文件选择、Blob 捕获下载、返回键支持按需切换电脑局域网配对地址）。
+  - **一键打包与 Android 15 实机冒烟**：新增 `scripts/package-android.mjs`（`pnpm run package:android`）与 `scripts/smoke-android.mjs`，产出 `dramaticer-android-v0.1.0-arm64-v8a.apk`（**50.21 MiB**，真机版）与 `dramaticer-android-v0.1.0-x86_64.apk`（**49.19 MiB**）；在 Android 15 模拟器实装启动 **4.57s**（含首次解压）通过 `/api/health` 200（`schemaVersion=97`）、建故事持久化与 WebView 渲染校验；更新 `README.md` 与 `DECISIONS.md`（`ADR-0173`）。
 
 ## 下一步
-- 全演进路线（`P0-a`、`P0-b`、`P1-a`、`P1-b` v4.0 Cordis、`P2`、`P3`）已全部交付验收；后续可按需发版或由人类在 `docs/dev/INBOX.md` 追加下一阶段需求。
+- Windows 桌面版、Windows 绿色便携版、Android 独立离线版 APK 与 Docker 部署已全部实测就绪；用户可在仓库根目录执行 `git push origin main` 推送全部提交。
 
 ## 眼下要注意
-- 本机 `dist-release/` 已生成可直接解压双击使用的桌面版与便携版 `.zip` 及 `SHA256SUMS.txt`（该目录已被 `.gitignore` 忽略）。
-- 根目录未跟踪的 `*_AUDIT.md` 历史审计稿未纳入 Git 提交，继续保持忽略。
+- `dist-release/` 下已就绪全部可直接分发的安装包与 `SHA256SUMS.txt`（已 gitignore）；根目录未跟踪 `*_AUDIT.md` 仍保持不入库。

@@ -1,10 +1,11 @@
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import {
 	buildRetrievalQuery,
 	buildTrigramQuery,
 	extractCjkBigrams,
 	normalizeRetrievalText,
 } from "../domain/retrieval.js";
+import { openSqliteDatabase } from "../store/sqlite-driver.js";
 
 export { buildRetrievalQuery, buildTrigramQuery, normalizeRetrievalText };
 
@@ -45,7 +46,6 @@ const DEFAULTS = {
  */
 export class ChunkIndex {
 	readonly #db: Database.Database;
-
 	private constructor(db: Database.Database) {
 		this.#db = db;
 	}
@@ -54,7 +54,7 @@ export class ChunkIndex {
 		if (typeof path !== "string" || path.length === 0) {
 			throw new Error("索引路径必须是非空字符串");
 		}
-		const db = new Database(path);
+		const db = openSqliteDatabase(path);
 		try {
 			db.exec(`CREATE VIRTUAL TABLE IF NOT EXISTS chunk_text USING fts5(
 				text,

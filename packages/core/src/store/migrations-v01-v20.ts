@@ -316,19 +316,31 @@ export const BASE_MIGRATIONS: readonly Migration[] = [
 
 export function buildMigrationsV11ToV20(
 	embeddingDimensions: number,
+	options: { readonly vec0Available?: boolean } = {},
 ): readonly Migration[] {
+	const useVec0 = options.vec0Available !== false;
 	return [
 		{
 			version: 11,
 			description: "块向量：vec0 表按 chunks.id 保存 embedding，供向量检索",
-			statements: [
-				`CREATE VIRTUAL TABLE chunk_vectors USING vec0(
+			statements: useVec0
+				? [
+						`CREATE VIRTUAL TABLE chunk_vectors USING vec0(
 					chunk_id INTEGER PRIMARY KEY,
 					story_id TEXT,
 					node_id TEXT,
 					embedding float[${embeddingDimensions}]
 				)`,
-			],
+					]
+				: [
+						`CREATE TABLE chunk_vectors (
+					chunk_id INTEGER PRIMARY KEY,
+					story_id TEXT NOT NULL,
+					node_id TEXT NOT NULL,
+					embedding BLOB NOT NULL /* embedding float[${embeddingDimensions}] */
+				) STRICT`,
+						"CREATE INDEX chunk_vectors_story_idx ON chunk_vectors(story_id, node_id)",
+					],
 		},
 		{
 			version: 12,

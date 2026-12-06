@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dramaticer</string>
+    <string name="notif_channel_name">本地叙事引擎</string>
+    <string name="notif_channel_desc">保持本地 Dramaticer 运行时稳定运行，防止切出应用时中断生成或锁库</string>
+    <string name="notif_title">Dramaticer 本地引擎运行中</string>
+    <string name="notif_text">点击返回故事 · 数据完全保存在本机</string>
+    <string name="notif_stop">停止并退出</string>
+</resources>

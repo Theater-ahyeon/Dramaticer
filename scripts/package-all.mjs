@@ -22,12 +22,27 @@ execFileSync(
 	{ cwd: repoRoot, stdio: "inherit" },
 );
 
-console.log("[package:all 3/3] 构建方案 A 绿色便携版 (Win32 Tray + Node)...");
+console.log("[package:all 3/4] 构建方案 A 绿色便携版 (Win32 Tray + Node)...");
 execFileSync(
 	process.execPath,
 	[join(repoRoot, "scripts", "package-release.mjs"), "--skip-build"],
 	{ cwd: repoRoot, stdio: "inherit" },
 );
+
+const androidSdk =
+	process.env.ANDROID_HOME ||
+	process.env.ANDROID_SDK_ROOT ||
+	"E:\\Android\\Sdk";
+if (existsSync(join(androidSdk, "build-tools")) && existsSync(join(androidSdk, "platforms"))) {
+	console.log("[package:all 4/4] 检测到 Android SDK，构建 Android 独立离线 APK (arm64-v8a)...");
+	execFileSync(
+		process.execPath,
+		[join(repoRoot, "scripts", "package-android.mjs"), "--abi", "arm64-v8a", "--skip-build"],
+		{ cwd: repoRoot, stdio: "inherit" },
+	);
+} else {
+	console.log("[package:all 4/4] 未检测到 Android SDK，跳过 Android APK 构建。");
+}
 
 if (existsSync(releaseRoot)) {
 	const lines = [];

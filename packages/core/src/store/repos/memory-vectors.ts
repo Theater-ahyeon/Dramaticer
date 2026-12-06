@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import { buildRetrievalQuery } from "../../domain/retrieval.js";
+import { isVec0VirtualTable } from "../sqlite-driver.js";
 import type { StoreRepoDeps } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -492,6 +493,13 @@ export function searchVectors(
 			);
 		}
 	}
+	if (!isVec0VirtualTable(db)) {
+		return searchVectorsInMemoryFallback(db, query, {
+			storyId: options.storyId,
+			beforeNodeId,
+			limit,
+		});
+	}
 	const rows = db
 		.prepare(
 			`WITH RECURSIVE ancestors(node_id) AS (
@@ -530,6 +538,70 @@ export function searchVectors(
 		parentText: row.parent_text,
 		distance: row.distance,
 	}));
+}
+
+interface RawFallbackVectorRow {
+	readonly chunk_id: number;
+	readonly story_id: string;
+	readonly node_id: string;
+	readonly embedding: Buffer;
+	readonly parent_ordinal: number | null;
+	readonly parent_text: string | null;
+}
+
+function computeFloat32L2Distance(a: Buffer, b: Buffer): number {
+	const len = Math.min(a.byteLength, b.byteLength) >> 2;
+	const av = new DataView(a.buffer, a.byteOffset, a.byteLength);
+	const bv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+	let sum = 0;
+	for (let i = 0; i < len; i += 1) {
+		const diff = av.getFloat32(i * 4, true) - bv.getFloat32(i * 4, true);
+		sum += diff * diff;
+	}
+	return Math.sqrt(sum);
+}
+
+/** 当底层 SQLite 未加载 vec0 扩展（如 Android 内置 node:sqlite）时，执行精确 Float32 L2 距离检索。 */
+function searchVectorsInMemoryFallback(
+	db: Database.Database,
+	query: Buffer,
+	options: {
+		readonly storyId: string;
+		readonly beforeNodeId: string | null;
+		readonly limit: number;
+	},
+): VectorSearchMatch[] {
+	const rows = db
+		.prepare(
+			`WITH RECURSIVE ancestors(node_id) AS (
+				SELECT parent_id FROM nodes WHERE id = @beforeNodeId
+				UNION ALL
+				SELECT nodes.parent_id
+				FROM nodes JOIN ancestors ON nodes.id = ancestors.node_id
+				WHERE nodes.parent_id IS NOT NULL
+			)
+			SELECT v.chunk_id, v.story_id, v.node_id, v.embedding,
+				chunks.parent_ordinal, chunks.parent_text
+			FROM chunk_vectors AS v
+			JOIN chunks ON chunks.id = v.chunk_id
+			WHERE v.story_id = @storyId
+				AND (@beforeNodeId IS NULL
+					OR v.node_id IN (SELECT node_id FROM ancestors))`,
+		)
+		.all({
+			storyId: options.storyId,
+			beforeNodeId: options.beforeNodeId,
+		}) as RawFallbackVectorRow[];
+	const scored = rows.map((row) => ({
+		storyId: row.story_id,
+		nodeId: row.node_id,
+		chunkId: row.chunk_id,
+		parentOrdinal: row.parent_ordinal,
+		parentText: row.parent_text,
+		distance: computeFloat32L2Distance(query, row.embedding),
+	}));
+	scored.sort((a, b) => a.distance - b.distance || a.chunkId - b.chunkId);
+	return scored.slice(0, options.limit);
 }
 
 export function searchChunks(

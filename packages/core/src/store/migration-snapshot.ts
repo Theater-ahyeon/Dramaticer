@@ -1,6 +1,7 @@
 // 跨版本迁移前的原子 SQLite 快照：使用 VACUUM INTO 与原子重命名生成 .sqlite.bak。
 import { existsSync, renameSync, rmSync, statSync } from "node:fs";
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
+import { openSqliteDatabase } from "./sqlite-driver.js";
 
 let snapshotSeq = 0;
 
@@ -48,7 +49,7 @@ export function ensurePreMigrationSnapshot(
 	try {
 		const escapedTmpPath = tmpPath.replaceAll("'", "''");
 		db.exec(`VACUUM INTO '${escapedTmpPath}'`);
-		const snap = new Database(tmpPath, { readonly: true });
+		const snap = openSqliteDatabase(tmpPath, { readonly: true });
 		try {
 			const snapVersion = snap.pragma("user_version", {
 				simple: true,

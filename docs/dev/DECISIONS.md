@@ -2721,3 +2721,10 @@
 - **背景**：`p2-stage-studio/06` 在本机实测了 A1/A2、B、C、D 四套跨端打包方案及 `node:sqlite` 兼容探针（`docs/dev/reports/p2-packaging-spike.md`）；人类于 2026-12-06 确认全按推荐执行（`HUMAN-27`）。
 - **决定**：① 主桌面包采用方案 C（`Tauri v2` + 内置 Node Sidecar + Windows Job Object `KILL_ON_JOB_CLOSE`，加载 `WebviewUrl::External("http://127.0.0.1:<port>")`）；② 共用同一后端运行时装配脚本同步产出方案 A 绿色便携版（内置 `node.exe` + ~20 KB Win32 托盘/Job 启动器 + 浏览器/PWA）；③ P3 初期 Sidecar 保留单平台裁剪 `better-sqlite3`（`+1.90 MiB`，待 `node:sqlite` 稳定后再迁）；④ 暂不配商业证书，预留可选 `DRAMATICER_SIGN_CMD` 钩子并在文档注明 SmartScreen 提示；⑤ 局域网访问默认关闭，显式开启时必须经过时效/单次配对 Token 或服务端访问密码保护。
 - **影响**：零新增仓库根/工作区 npm 运行时依赖（严守 I3）；桌面壳 Rust 工程独立位于 `apps/desktop/`；`.scratch/p3-dist/` 按 5 张垂直切片工单推进。
+
+## ADR-0173：独立离线 Android APK（内置 Node 24 LTS + `node:sqlite` 透明回退驱动）
+- **背景**：玩家要求 Android 版「直接打开 App 就能用」（无需电脑、无需 Termux），同时保持零未登记 npm 依赖（I3）与桌面端 `better-sqlite3 + sqlite-vec` 零回归。
+- **决定**：
+  1. 在 `packages/core/src/store/sqlite-driver.ts` 抽象统一 SQLite 入口：桌面/服务端默认 `better-sqlite3 + sqlite-vec` 保持不变；Android 或 `DRAMATICER_SQLITE_DRIVER=node` 时自动回退至 Node 22.19+/24 内置 `node:sqlite`（`DatabaseSync`），并在无 `vec0` 扩展时改用标准 `chunk_vectors` `STRICT` 表与纯 JS Float32 L2 距离检索。
+  2. 新增零外部构建依赖原生工程 `apps/android/`（`aapt2` / `javac` / `d8` / `zipalign` / `apksigner`，`minSdk=26` / `targetSdk=35`）：内置经 ELF64 原位修补（非冲突 `libd_*.so` + `DT_RUNPATH=$ORIGIN`）的 Android Node 24 LTS 与精简共享库、Mozilla CA 证书、`assets/runtime.zip` 与前台保活 `EngineService`，开箱直跑本地离线引擎并支持在返回菜单按需切换电脑/NAS 局域网配对地址。
+- **影响**：零新增 npm 依赖（I3）、`G1/G2/G9/G10 = 0`；单 ABI 独立 APK 约 50 MiB，已在 Android 15 模拟器实测 4.57s 冷启、97 版建库迁移与故事持久化通过。

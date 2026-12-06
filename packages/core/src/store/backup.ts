@@ -1,13 +1,12 @@
 import { copyFileSync, existsSync, rmSync } from "node:fs";
-import Database from "better-sqlite3";
 import { unzipSync, zipSync } from "fflate";
-import * as sqliteVec from "sqlite-vec";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
 	LATEST_SCHEMA_VERSION,
 	applyMigrations,
 	buildMigrations,
 } from "./migrations.js";
+import { openSqliteDatabase, tryLoadSqliteVec } from "./sqlite-driver.js";
 
 /** 完整备份归档解压上限（512 MiB），防止恶意 ZIP 炸弹耗尽内存。 */
 export const MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES = 512 * 1024 * 1024;
@@ -31,10 +30,10 @@ export function validateSqliteBackupFile(
 	if (!existsSync(dbPath)) {
 		throw new Error(`备份数据库文件不存在：${dbPath}`);
 	}
-	const db = new Database(dbPath, { readonly: true });
+	const db = openSqliteDatabase(dbPath, { readonly: true });
 	try {
 		if (options.expectedEmbeddingDimensions !== undefined) {
-			sqliteVec.load(db);
+			tryLoadSqliteVec(db);
 		}
 		const integrityRows = db.pragma("integrity_check") as {
 			readonly integrity_check: string;
@@ -138,11 +137,14 @@ export function prepareMigratedRestoreFile(
 	}
 	copyFileSync(sourcePath, stagedDestPath);
 	try {
-		const db = new Database(stagedDestPath);
+		const db = openSqliteDatabase(stagedDestPath);
 		try {
 			db.pragma("foreign_keys = ON");
-			sqliteVec.load(db);
-			applyMigrations(db, buildMigrations(embeddingDimensions));
+			const vec0Available = tryLoadSqliteVec(db);
+			applyMigrations(
+				db,
+				buildMigrations(embeddingDimensions, { vec0Available }),
+			);
 			db.pragma("wal_checkpoint(TRUNCATE)");
 			db.pragma("journal_mode = DELETE");
 		} finally {

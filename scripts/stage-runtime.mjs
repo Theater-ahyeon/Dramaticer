@@ -50,9 +50,10 @@ function resolvePackageDirFrom(fromDir, depName) {
 	}
 }
 
-function isOtherPlatformSqliteVec(depName) {
+function isOtherPlatformSqliteVec(depName, targetPlatform = process.platform) {
 	if (!depName.startsWith("sqlite-vec-")) return false;
-	const osName = process.platform === "win32" ? "windows" : process.platform;
+	if (targetPlatform === "android") return true;
+	const osName = targetPlatform === "win32" ? "windows" : targetPlatform;
 	return depName !== `sqlite-vec-${osName}-${process.arch}`;
 }
 
@@ -82,7 +83,12 @@ function removeMatchingFiles(dir, predicate) {
 	}
 }
 
-function copyFilteredPackage(srcDir, dstDir, pkgName) {
+function copyFilteredPackage(
+	srcDir,
+	dstDir,
+	pkgName,
+	targetPlatform = process.platform,
+) {
 	mkdirSync(dirname(dstDir), { recursive: true });
 	cpSync(srcDir, dstDir, {
 		recursive: true,
@@ -121,7 +127,13 @@ function copyFilteredPackage(srcDir, dstDir, pkgName) {
 				if (rel === "src" || rel === "deps" || rel === "binding.gyp") {
 					return false;
 				}
-				const targetPrebuild = `prebuilds/${process.platform}-${process.arch}.node`;
+				if (targetPlatform === "android") {
+					if (rel === "prebuilds" || rel.startsWith("prebuilds/") || rel === "build" || rel.startsWith("build/")) {
+						return false;
+					}
+					return true;
+				}
+				const targetPrebuild = `prebuilds/${targetPlatform}-${process.arch}.node`;
 				if (rel.startsWith("prebuilds/") && rel !== targetPrebuild) {
 					return false;
 				}
@@ -142,7 +154,10 @@ function copyFilteredPackage(srcDir, dstDir, pkgName) {
  * 100% 离线 BFS 收集 6 个工作区包的全部传递生产依赖，平铺到 targetDir/node_modules（零符号链接）。
  * 同名不同版本冲突自动嵌套到父包 node_modules/ 下，严格等价 Node 解析规则。
  */
-function collectFlatProdNodeModules(targetNodeModules) {
+function collectFlatProdNodeModules(
+	targetNodeModules,
+	targetPlatform = process.platform,
+) {
 	mkdirSync(targetNodeModules, { recursive: true });
 	/** @type {Map<string, string>} pkgName -> realSrcDir placed at top-level */
 	const topPlaced = new Map();
@@ -175,7 +190,7 @@ function collectFlatProdNodeModules(targetNodeModules) {
 
 		for (const depName of depNames) {
 			if (depName.startsWith("@dramaticer/")) continue;
-			if (isOtherPlatformSqliteVec(depName)) continue;
+			if (isOtherPlatformSqliteVec(depName, targetPlatform)) continue;
 			const resolved = resolvePackageDirFrom(current.srcDir, depName);
 			if (resolved === null) {
 				// 跳过未安装的可选依赖（如非当前平台的原生包或可选 peer）
@@ -203,7 +218,7 @@ function collectFlatProdNodeModules(targetNodeModules) {
 			}
 
 			if (!existsSync(join(dstDir, "package.json"))) {
-				copyFilteredPackage(resolved, dstDir, depName);
+				copyFilteredPackage(resolved, dstDir, depName, targetPlatform);
 			}
 			if (!installedDirByReal.has(resolved)) {
 				installedDirByReal.set(resolved, dstDir);
@@ -212,24 +227,26 @@ function collectFlatProdNodeModules(targetNodeModules) {
 		}
 	}
 
-	// 校验 better-sqlite3 当前平台原生二进制（prebuilds/<platform>-<arch>.node 或 build/Release/better_sqlite3.node）确实到位
-	const sqlitePrebuild = join(
-		targetNodeModules,
-		"better-sqlite3",
-		"prebuilds",
-		`${process.platform}-${process.arch}.node`,
-	);
-	const sqliteCompiled = join(
-		targetNodeModules,
-		"better-sqlite3",
-		"build",
-		"Release",
-		"better_sqlite3.node",
-	);
-	if (!existsSync(sqlitePrebuild) && !existsSync(sqliteCompiled)) {
-		throw new Error(
-			`装配失败：未找到 better-sqlite3 原生模块（${sqlitePrebuild} 或 ${sqliteCompiled}）`,
+	if (targetPlatform !== "android") {
+		// 校验 better-sqlite3 当前平台原生二进制（prebuilds/<platform>-<arch>.node 或 build/Release/better_sqlite3.node）确实到位
+		const sqlitePrebuild = join(
+			targetNodeModules,
+			"better-sqlite3",
+			"prebuilds",
+			`${targetPlatform}-${process.arch}.node`,
 		);
+		const sqliteCompiled = join(
+			targetNodeModules,
+			"better-sqlite3",
+			"build",
+			"Release",
+			"better_sqlite3.node",
+		);
+		if (!existsSync(sqlitePrebuild) && !existsSync(sqliteCompiled)) {
+			throw new Error(
+				`装配失败：未找到 better-sqlite3 原生模块（${sqlitePrebuild} 或 ${sqliteCompiled}）`,
+			);
+		}
 	}
 	return topPlaced.size;
 }
@@ -304,6 +321,7 @@ export function stageRuntime(options) {
 		skipBuild = false,
 		includeNode = true,
 		copyRootTemplates = true,
+		targetPlatform = process.platform,
 	} = options;
 	const version = readAppVersion();
 
@@ -316,7 +334,10 @@ export function stageRuntime(options) {
 	mkdirSync(targetDir, { recursive: true });
 
 	console.log("[runtime 2/4] 离线收集扁平生产依赖（零符号链接、裁剪 better-sqlite3）...");
-	const pkgCount = collectFlatProdNodeModules(join(targetDir, "node_modules"));
+	const pkgCount = collectFlatProdNodeModules(
+		join(targetDir, "node_modules"),
+		targetPlatform,
+	);
 	console.log(`  已收集 ${pkgCount} 个顶层生产依赖包`);
 
 	console.log("[runtime 3/4] 装配 6 个 @dramaticer/* 运行时包、前端与文档...");

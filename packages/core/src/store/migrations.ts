@@ -20,13 +20,14 @@ export const DEFAULT_EMBEDDING_DIMENSIONS = 1024;
  */
 export function buildMigrations(
 	embeddingDimensions: number = DEFAULT_EMBEDDING_DIMENSIONS,
+	options: { readonly vec0Available?: boolean } = {},
 ): readonly Migration[] {
 	if (!Number.isInteger(embeddingDimensions) || embeddingDimensions < 1) {
 		throw new Error("embedding 维度必须是正整数");
 	}
 	return [
 		...BASE_MIGRATIONS,
-		...buildMigrationsV11ToV20(embeddingDimensions),
+		...buildMigrationsV11ToV20(embeddingDimensions, options),
 		...MIGRATIONS_V21_V36,
 		...MIGRATIONS_V37_V50,
 		...MIGRATIONS_V51_V68,

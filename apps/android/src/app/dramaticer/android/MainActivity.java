@@ -1,0 +1,633 @@
+package app.dramaticer.android;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+/**
+ * Dramaticer 独立 Android 客户端主界面：
+ * - 默认打开即启动内置离线 Node 24 + node:sqlite 本地引擎并全屏载入「纸与墨」界面；
+ * - 也支持按需切换连接电脑桌面版 / NAS / Docker 局域网配对地址；
+ * - 完整支持角色卡/原著/故事包上传、Blob/HTTP 原生导出保存、TTS 音频播放与返回键菜单。
+ */
+public final class MainActivity extends Activity implements EngineManager.Listener {
+    private static final String PREFS_NAME = "dramaticer_android_prefs";
+    private static final String KEY_REMOTE_URL = "remote_server_url";
+    private static final int REQ_FILE_CHOOSER = 2001;
+
+    private FrameLayout rootLayout;
+    private WebView webView;
+    private LinearLayout splashOverlay;
+    private TextView splashStatus;
+    private ProgressBar splashProgress;
+    private LinearLayout splashActions;
+
+    private ValueCallback<Uri[]> filePathCallback;
+    private String activeOrigin = null;
+    private String loadedUrl = null;
+    private String remoteUrl = null;
+
+    private final BroadcastReceiver exitReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            finishAffinity();
+        }
+    };
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        remoteUrl = sanitizeServerUrl(prefs.getString(KEY_REMOTE_URL, null));
+
+        buildLayout();
+        setContentView(rootLayout);
+        applySystemBarTheme();
+        registerExitReceiver();
+
+        handleIncomingIntent(getIntent());
+        EngineManager.getInstance().addListener(this);
+        bootCurrentMode();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (handleIncomingIntent(intent)) {
+            bootCurrentMode();
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        EngineManager.getInstance().removeListener(this);
+        try {
+            unregisterReceiver(exitReceiver);
+        } catch (IllegalArgumentException ignored) {
+            // 未注册时忽略
+        }
+        if (webView != null) {
+            webView.destroy();
+            webView = null;
+        }
+        super.onDestroy();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (webView != null && webView.getVisibility() == View.VISIBLE && webView.canGoBack()) {
+            webView.goBack();
+            return;
+        }
+        showQuickMenuDialog();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_FILE_CHOOSER && filePathCallback != null) {
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                ClipData clip = data.getClipData();
+                if (clip != null && clip.getItemCount() > 0) {
+                    results = new Uri[clip.getItemCount()];
+                    for (int i = 0; i < clip.getItemCount(); i++) {
+                        results[i] = clip.getItemAt(i).getUri();
+                    }
+                } else if (data.getData() != null) {
+                    results = new Uri[]{data.getData()};
+                }
+            }
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        }
+    }
+
+    private boolean isNightMode() {
+        int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mask == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applySystemBarTheme() {
+        boolean night = isNightMode();
+        int bg = night ? Color.parseColor("#151412") : Color.parseColor("#F5F0E6");
+        Window window = getWindow();
+        window.setStatusBarColor(bg);
+        window.setNavigationBarColor(bg);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = window.getInsetsController();
+            if (ctrl != null) {
+                int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                ctrl.setSystemBarsAppearance(night ? 0 : flags, flags);
+            }
+        } else {
+            @SuppressWarnings("deprecation")
+            int vis = night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            //noinspection deprecation
+            window.getDecorView().setSystemUiVisibility(vis);
+        }
+    }
+
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private void buildLayout() {
+        boolean night = isNightMode();
+        int bgColor = night ? Color.parseColor("#151412") : Color.parseColor("#F5F0E6");
+        int inkColor = night ? Color.parseColor("#ECE7DD") : Color.parseColor("#1E1B18");
+        int mutedColor = night ? Color.parseColor("#A59D90") : Color.parseColor("#6B6358");
+        int accentColor = night ? Color.parseColor("#D9634E") : Color.parseColor("#B03A2E");
+
+        rootLayout = new FrameLayout(this);
+        rootLayout.setBackgroundColor(bgColor);
+        rootLayout.setOnApplyWindowInsetsListener((view, insets) -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                android.graphics.Insets sys = insets.getInsets(
+                        WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
+                view.setPadding(sys.left, sys.top, sys.right, sys.bottom);
+            } else {
+                //noinspection deprecation
+                view.setPadding(
+                        insets.getSystemWindowInsetLeft(),
+                        insets.getSystemWindowInsetTop(),
+                        insets.getSystemWindowInsetRight(),
+                        insets.getSystemWindowInsetBottom());
+            }
+            return insets;
+        });
+
+        webView = new WebView(this);
+        webView.setBackgroundColor(bgColor);
+        webView.setVisibility(View.INVISIBLE);
+
+        WebSettings settings = webView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(true);
+        settings.setAllowFileAccessFromFileURLs(false);
+        settings.setAllowUniversalAccessFromFileURLs(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setSupportMultipleWindows(false);
+
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setAcceptCookie(true);
+        cookies.setAcceptThirdPartyCookies(webView, false);
+
+        webView.addJavascriptInterface(new DownloadJsBridge(), "DramaticerDownload");
+
+        webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
+                DownloadHelper.downloadHttpUrl(MainActivity.this, url, contentDisposition, mimetype);
+            } else if (url != null && url.startsWith("data:")) {
+                DownloadHelper.saveBase64(MainActivity.this, "dramaticer-export", mimetype, url);
+            } else if (url != null && url.startsWith("blob:")) {
+                triggerBlobCapture(url, mimetype);
+            }
+        });
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(
+                    WebView view,
+                    ValueCallback<Uri[]> callback,
+                    FileChooserParams params) {
+                if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = callback;
+                Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                String[] acceptTypes = params.getAcceptTypes();
+                if (acceptTypes != null && acceptTypes.length > 0) {
+                    boolean hasValid = false;
+                    for (String t : acceptTypes) {
+                        if (t != null && t.contains("/")) {
+                            hasValid = true;
+                            break;
+                        }
+                    }
+                    if (hasValid) {
+                        intent.putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes);
+                    }
+                }
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try {
+                    startActivityForResult(Intent.createChooser(intent, "选择文件"), REQ_FILE_CHOOSER);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    Toast.makeText(MainActivity.this, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show();
+                    return false;
+                }
+            }
+        });
+
+        webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if (uri == null) return false;
+                String targetOrigin = extractOrigin(uri.toString());
+                if (activeOrigin != null && activeOrigin.equals(targetOrigin)) {
+                    return false;
+                }
+                String scheme = uri.getScheme();
+                if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                        return true;
+                    } catch (Exception ignored) {
+                        return false;
+                    }
+                }
+                return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                CookieManager.getInstance().flush();
+                if (activeOrigin != null && url != null && url.startsWith(activeOrigin)) {
+                    injectBlobDownloadHook(view);
+                    hideSplash();
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request != null && request.isForMainFrame()) {
+                    String desc = error != null && error.getDescription() != null
+                            ? error.getDescription().toString()
+                            : "网络不可达";
+                    showSplashError("无法连接 Dramaticer 服务：" + desc);
+                }
+            }
+        });
+
+        rootLayout.addView(webView, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // 纸与墨风格原生启动与恢复遮罩
+        splashOverlay = new LinearLayout(this);
+        splashOverlay.setOrientation(LinearLayout.VERTICAL);
+        splashOverlay.setGravity(Gravity.CENTER);
+        splashOverlay.setBackgroundColor(bgColor);
+        int pad = dp(32);
+        splashOverlay.setPadding(pad, pad, pad, pad);
+
+        TextView titleView = new TextView(this);
+        titleView.setText("Dramaticer");
+        titleView.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        titleView.setTextColor(inkColor);
+        titleView.setGravity(Gravity.CENTER);
+        splashOverlay.addView(titleView);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("本地优先活体叙事运行时");
+        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        subtitle.setTextColor(accentColor);
+        subtitle.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        subLp.topMargin = dp(6);
+        splashOverlay.addView(subtitle, subLp);
+
+        splashProgress = new ProgressBar(this);
+        LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(dp(36), dp(36));
+        progLp.topMargin = dp(28);
+        splashOverlay.addView(splashProgress, progLp);
+
+        splashStatus = new TextView(this);
+        splashStatus.setText("正在启动本地叙事引擎…");
+        splashStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        splashStatus.setTextColor(mutedColor);
+        splashStatus.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams statusLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusLp.topMargin = dp(16);
+        splashOverlay.addView(splashStatus, statusLp);
+
+        splashActions = new LinearLayout(this);
+        splashActions.setOrientation(LinearLayout.VERTICAL);
+        splashActions.setGravity(Gravity.CENTER);
+        splashActions.setVisibility(View.GONE);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        actLp.topMargin = dp(24);
+
+        Button retryBtn = new Button(this);
+        retryBtn.setText("重新启动 / 重试连接");
+        retryBtn.setOnClickListener(v -> {
+            if (remoteUrl != null) {
+                loadTargetUrl(remoteUrl);
+            } else {
+                EngineManager.getInstance().restart(this);
+            }
+        });
+        splashActions.addView(retryBtn);
+
+        Button switchBtn = new Button(this);
+        switchBtn.setText("切换本地模式 / 电脑局域网配对");
+        switchBtn.setOnClickListener(v -> showServerSwitchDialog());
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        swLp.topMargin = dp(10);
+        splashActions.addView(switchBtn, swLp);
+
+        splashOverlay.addView(splashActions, actLp);
+        rootLayout.addView(splashOverlay, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void bootCurrentMode() {
+        if (remoteUrl != null) {
+            loadTargetUrl(remoteUrl);
+            return;
+        }
+        showSplashLoading("正在启动本地叙事引擎…");
+        Intent serviceIntent = new Intent(this, EngineService.class);
+        serviceIntent.setAction(EngineService.ACTION_START);
+        try {
+            startForegroundService(serviceIntent);
+        } catch (Exception e) {
+            EngineManager.getInstance().ensureStarted(this);
+        }
+    }
+
+    @Override
+    public void onEngineStateChanged(EngineManager.State state, String message, String url) {
+        if (remoteUrl != null) {
+            return;
+        }
+        switch (state) {
+            case EXTRACTING:
+            case STARTING:
+                showSplashLoading(message);
+                break;
+            case RUNNING:
+                if (url != null && !url.equals(loadedUrl)) {
+                    loadTargetUrl(url);
+                }
+                break;
+            case FAILED:
+                showSplashError(message);
+                break;
+            case STOPPED:
+                break;
+        }
+    }
+
+    private void loadTargetUrl(String targetUrl) {
+        activeOrigin = extractOrigin(targetUrl);
+        loadedUrl = targetUrl;
+        showSplashLoading(remoteUrl == null ? "正在打开本地界面…" : "正在连接 " + activeOrigin + " …");
+        if (webView != null) {
+            webView.loadUrl(targetUrl);
+        }
+    }
+
+    private void showSplashLoading(String msg) {
+        splashOverlay.setVisibility(View.VISIBLE);
+        splashProgress.setVisibility(View.VISIBLE);
+        splashActions.setVisibility(View.GONE);
+        splashStatus.setText(msg);
+    }
+
+    private void showSplashError(String msg) {
+        splashOverlay.setVisibility(View.VISIBLE);
+        splashProgress.setVisibility(View.GONE);
+        splashActions.setVisibility(View.VISIBLE);
+        splashStatus.setText(msg);
+    }
+
+    private void hideSplash() {
+        if (webView != null) {
+            webView.setVisibility(View.VISIBLE);
+        }
+        splashOverlay.setVisibility(View.GONE);
+    }
+
+    private void showQuickMenuDialog() {
+        String modeLabel = remoteUrl == null
+                ? "当前：手机本地离线引擎"
+                : "当前：局域网/远程（" + activeOrigin + "）";
+        CharSequence[] items = new CharSequence[]{
+                "切换本地引擎 / 电脑局域网配对",
+                "刷新当前页面",
+                "重启手机本地引擎",
+                "退出 Dramaticer（关闭后台引擎）"
+        };
+        new AlertDialog.Builder(this)
+                .setTitle(modeLabel)
+                .setItems(items, (dialog, which) -> {
+                    if (which == 0) {
+                        showServerSwitchDialog();
+                    } else if (which == 1 && webView != null) {
+                        webView.reload();
+                    } else if (which == 2) {
+                        setRemoteUrl(null);
+                        EngineManager.getInstance().restart(this);
+                    } else if (which == 3) {
+                        Intent stopIntent = new Intent(this, EngineService.class);
+                        stopIntent.setAction(EngineService.ACTION_STOP);
+                        startService(stopIntent);
+                        finishAffinity();
+                    }
+                })
+                .setNegativeButton("继续游玩", null)
+                .show();
+    }
+
+    private void showServerSwitchDialog() {
+        EditText input = new EditText(this);
+        input.setHint("留空使用手机本地离线引擎，或粘贴电脑配对链接");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        if (remoteUrl != null) {
+            input.setText(remoteUrl);
+        }
+        int pad = dp(16);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, dp(4));
+        box.addView(input);
+
+        new AlertDialog.Builder(this)
+                .setTitle("切换运行模式")
+                .setMessage("默认直接在手机本地离线运行；也可粘贴电脑「设置 · 局域网联机」生成的配对链接（例如 http://192.168.1.8:8787/?pair=...）。")
+                .setView(box)
+                .setPositiveButton("连接此地址", (d, w) -> {
+                    String raw = input.getText().toString().trim();
+                    if (raw.isEmpty()) {
+                        setRemoteUrl(null);
+                        loadedUrl = null;
+                        bootCurrentMode();
+                        return;
+                    }
+                    String normalized = sanitizeServerUrl(raw);
+                    if (normalized == null) {
+                        Toast.makeText(this, "地址无效，请以 http:// 或 https:// 开头", Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    setRemoteUrl(normalized);
+                    loadedUrl = null;
+                    bootCurrentMode();
+                })
+                .setNeutralButton("切回手机本地离线", (d, w) -> {
+                    setRemoteUrl(null);
+                    loadedUrl = null;
+                    bootCurrentMode();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void setRemoteUrl(String next) {
+        remoteUrl = next;
+        SharedPreferences.Editor ed = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
+        if (next == null) {
+            ed.remove(KEY_REMOTE_URL);
+        } else {
+            ed.putString(KEY_REMOTE_URL, next);
+        }
+        ed.apply();
+    }
+
+    private boolean handleIncomingIntent(Intent intent) {
+        if (intent == null) return false;
+        Uri data = intent.getData();
+        if (data == null || !"dramaticer".equalsIgnoreCase(data.getScheme())) return false;
+        String baseUrl = sanitizeServerUrl(data.getQueryParameter("url"));
+        String code = data.getQueryParameter("code");
+        if (baseUrl == null) return false;
+        String target = (code != null && !code.trim().isEmpty())
+                ? baseUrl + (baseUrl.contains("?") ? "&" : "?") + "pair=" + Uri.encode(code.trim())
+                : baseUrl;
+        setRemoteUrl(target);
+        loadedUrl = null;
+        return true;
+    }
+
+    private void registerExitReceiver() {
+        IntentFilter filter = new IntentFilter(EngineService.BROADCAST_EXIT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(exitReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(exitReceiver, filter);
+        }
+    }
+
+    private void injectBlobDownloadHook(WebView view) {
+        String js = "(function(){"
+                + "if(window.__dramaticerDlHooked||!window.DramaticerDownload)return;"
+                + "window.__dramaticerDlHooked=true;"
+                + "document.addEventListener('click',function(ev){"
+                + "var a=ev.target&&ev.target.closest?ev.target.closest('a[download]'):null;"
+                + "if(!a||!a.href||!a.href.startsWith('blob:'))return;"
+                + "ev.preventDefault();"
+                + "var fname=a.getAttribute('download')||'dramaticer-export';"
+                + "fetch(a.href).then(function(r){return r.blob();}).then(function(b){"
+                + "var fr=new FileReader();"
+                + "fr.onloadend=function(){window.DramaticerDownload.saveBase64(fname,b.type||'application/octet-stream',String(fr.result||''));};"
+                + "fr.readAsDataURL(b);"
+                + "}).catch(function(){});"
+                + "},true);"
+                + "})();";
+        view.evaluateJavascript(js, null);
+    }
+
+    private void triggerBlobCapture(String blobUrl, String mimeType) {
+        if (webView == null) return;
+        String safeUrl = blobUrl.replace("\\", "\\\\").replace("'", "\\'");
+        String safeMime = (mimeType == null ? "application/octet-stream" : mimeType).replace("'", "");
+        String js = "fetch('" + safeUrl + "').then(function(r){return r.blob();}).then(function(b){"
+                + "var fr=new FileReader();"
+                + "fr.onloadend=function(){window.DramaticerDownload.saveBase64('dramaticer-export',b.type||'" + safeMime + "',String(fr.result||''));};"
+                + "fr.readAsDataURL(b);"
+                + "}).catch(function(){});";
+        webView.evaluateJavascript(js, null);
+    }
+
+    private final class DownloadJsBridge {
+        @JavascriptInterface
+        public void saveBase64(String fileName, String mimeType, String dataUrlOrBase64) {
+            DownloadHelper.saveBase64(MainActivity.this, fileName, mimeType, dataUrlOrBase64);
+        }
+    }
+
+    private static String sanitizeServerUrl(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        Uri parsed = Uri.parse(trimmed);
+        String scheme = parsed.getScheme();
+        String host = parsed.getHost();
+        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                || host == null || host.trim().isEmpty()) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private static String extractOrigin(String urlStr) {
+        if (urlStr == null) return null;
+        Uri parsed = Uri.parse(urlStr);
+        String scheme = parsed.getScheme();
+        String host = parsed.getHost();
+        if (scheme == null || host == null) return null;
+        int port = parsed.getPort();
+        return port > 0 ? (scheme + "://" + host + ":" + port) : (scheme + "://" + host);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+}

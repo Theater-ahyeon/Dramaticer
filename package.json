@@ -25,6 +25,7 @@
 		"dramaticer": "pnpm --filter @dramaticer/st-compat build && node packages/st-compat/dist/cli.js",
 		"package:release": "node scripts/package-release.mjs",
 		"package:desktop": "node scripts/package-desktop.mjs",
+		"package:android": "node scripts/package-android.mjs",
 		"package:all": "node scripts/package-all.mjs",
 		"check": "pnpm run invariants && pnpm run typecheck && pnpm run lint && pnpm run test"
 	},
