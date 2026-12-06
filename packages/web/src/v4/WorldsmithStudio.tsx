@@ -17,7 +17,8 @@ import {
 } from "./WorldsmithChatPane";
 import { WorldsmithDraftPanel } from "./WorldsmithDraftPanel";
 import "./WorldsmithStudio.css";
-import { errorText, useToast } from "./ui";
+import { formatFriendlyModelError } from "./model-errors";
+import { errorText, useHorizontalScrollAffordance, useToast } from "./ui";
 
 const STATUS_LABEL: Readonly<Record<WorldsmithSessionStatus, string>> = {
 	idle: "待命中",
@@ -75,6 +76,19 @@ export function WorldsmithStudio() {
 	const chatLogRef = useRef<HTMLDivElement | null>(null);
 	const dirtyRef = useRef(false);
 	dirtyRef.current = dirty;
+	const actionsBarRef = useHorizontalScrollAffordance<HTMLDivElement>(
+		`${dirty}:${confirmDelete}:${Boolean(session?.finalizedStoryId)}`,
+	);
+
+	useEffect(() => {
+		if (!dirty) return;
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
+	}, [dirty]);
 
 	const applyLoadedSession = useCallback((loaded: WorldsmithSessionView) => {
 		setSession(loaded);
@@ -217,6 +231,13 @@ export function WorldsmithStudio() {
 		} finally {
 			setBusy(false);
 		}
+	};
+
+	const handleRevertDraft = () => {
+		if (!session || !dirty) return;
+		applyLoadedSession(session);
+		setError(null);
+		toast("已撤销未保存修改");
 	};
 
 	const handleSend = async (promptOverride?: string) => {
@@ -418,6 +439,7 @@ export function WorldsmithStudio() {
 
 	const handleFinalize = async () => {
 		if (!session || !draft) return;
+		const hadIncomplete = hasIncompleteDraftItems(draft);
 		setBusy(true);
 		setError(null);
 		try {
@@ -430,7 +452,11 @@ export function WorldsmithStudio() {
 			});
 			applyLoadedSession(result.session);
 			await refreshList();
-			toast(`已生成故事《${result.story.title}》`);
+			toast(
+				hadIncomplete
+					? `已生成故事《${result.story.title}》（已忽略未填完整的空白条目）`
+					: `已生成故事《${result.story.title}》`,
+			);
 			navigate(`/stories/${encodeURIComponent(result.story.id)}/play`);
 		} catch (err) {
 			setError(errorText(err));
@@ -441,6 +467,8 @@ export function WorldsmithStudio() {
 
 	const isRunning = stream.active || session?.status === "running";
 	const needsModel = channels !== null && channels.roles.writer === null;
+	const hasIncomplete = draft !== null && hasIncompleteDraftItems(draft);
+	const friendlyError = error === null ? null : formatFriendlyModelError(error);
 
 	const switchSessionSafely = async (id: string) => {
 		if (!id || id === session?.id) return;
@@ -504,7 +532,11 @@ export function WorldsmithStudio() {
 					) : null}
 				</div>
 
-				<div className="ws-topbar-actions">
+				<div
+					ref={actionsBarRef}
+					className="ws-topbar-actions"
+					aria-label="构思操作"
+				>
 					<button
 						type="button"
 						className="btn ghost sm"
@@ -555,6 +587,16 @@ export function WorldsmithStudio() {
 							删除
 						</button>
 					)}
+					{dirty && session ? (
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy || isRunning}
+							onClick={handleRevertDraft}
+						>
+							撤销改动
+						</button>
+					) : null}
 					<button
 						type="button"
 						className={
@@ -612,7 +654,39 @@ export function WorldsmithStudio() {
 				<p className="ws-note">原定稿已移出书架，可重新生成新故事。</p>
 			) : null}
 
-			{error ? <p className="v4err">{error}</p> : null}
+			{!isRunning && hasIncomplete ? (
+				<p className="ws-warn-hint">
+					草案中存在未填完整的空白条目，保存或生成故事时会自动忽略。
+				</p>
+			) : null}
+
+			{friendlyError !== null ? (
+				<div className="ws-error-banner" role="alert">
+					<div className="ws-error-banner-row">
+						<span>{friendlyError.summary}</span>
+						<div style={{ display: "inline-flex", gap: 6, flexShrink: 0 }}>
+							{friendlyError.needsModelConfig ? (
+								<Link className="btn ghost sm" to="/settings">
+									前往模型设置
+								</Link>
+							) : null}
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => setError(null)}
+							>
+								关闭
+							</button>
+						</div>
+					</div>
+					{friendlyError.detail !== null ? (
+						<details className="ws-error-detail">
+							<summary>查看原始错误</summary>
+							<pre>{friendlyError.detail}</pre>
+						</details>
+					) : null}
+				</div>
+			) : null}
 
 			{loading || !session || !draft ? (
 				<div

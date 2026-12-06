@@ -1,4 +1,5 @@
 import type {
+	CodexSecretDto,
 	WorldsmithDraftView,
 	WorldsmithEntityDraft,
 	WorldsmithOpenThreadDraft,
@@ -33,13 +34,6 @@ const THREAD_STATUS_LABEL: Readonly<Record<ThreadStatusValue, string>> = {
 	resolved: "已兑现",
 	abandoned: "已搁置",
 };
-
-function splitList(raw: string): string[] {
-	return raw
-		.split(/[、,，\n]+/)
-		.map((item) => item.trim())
-		.filter((item) => item.length > 0);
-}
 
 export function WorldsmithCodexTab({
 	draft,
@@ -195,6 +189,133 @@ export function WorldsmithCodexTab({
 							}
 						/>
 					</label>
+					<details className="ws-deep-details">
+						<summary>
+							深层档案、习惯与秘密
+							{(() => {
+								const filled =
+									(entity.deepProfile.trim().length > 0 ? 1 : 0) +
+									(entity.habits.length > 0 ? 1 : 0) +
+									entity.secrets.length;
+								return filled > 0 ? ` · 已填 ${filled} 项` : "（可选）";
+							})()}
+						</summary>
+						<div className="ws-deep-body">
+							<label className="ws-field">
+								<span>深层档案（来历、动机与隐秘性格）</span>
+								<textarea
+									value={entity.deepProfile}
+									disabled={disabled}
+									placeholder="提及或按需查阅时带入"
+									onChange={(e) =>
+										patchEntity(index, { deepProfile: e.target.value })
+									}
+								/>
+							</label>
+							{/* biome-ignore lint/a11y/noLabelWithoutControl: TagListInput 内部渲染 input 控件 */}
+							<label className="ws-field">
+								<span>日常习惯或口癖（逗号或顿号分隔）</span>
+								<TagListInput
+									value={entity.habits}
+									disabled={disabled}
+									placeholder="例如：习惯擦镜片, 紧张时轻敲桌面"
+									onCommit={(habits) => patchEntity(index, { habits })}
+								/>
+							</label>
+							<div className="ws-section-head">
+								<span>秘密（{entity.secrets.length}）</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={disabled}
+									onClick={() => {
+										const nextSecret: CodexSecretDto = {
+											id: makeKey("sec"),
+											fact: "",
+											knownBy: [],
+											mistakenBeliefs: {},
+										};
+										patchEntity(index, {
+											secrets: [...entity.secrets, nextSecret],
+										});
+									}}
+								>
+									＋ 添加秘密
+								</button>
+							</div>
+							{entity.secrets.map((secret, sIdx) => (
+								<div key={secret.id} className="ws-secret-card">
+									<div className="ws-card-row">
+										<span className="muted">秘密 #{sIdx + 1}</span>
+										<button
+											type="button"
+											className="btn ghost sm"
+											disabled={disabled}
+											onClick={() =>
+												patchEntity(index, {
+													secrets: entity.secrets.filter((_, i) => i !== sIdx),
+												})
+											}
+										>
+											删除
+										</button>
+									</div>
+									<label className="ws-field">
+										<span>秘密事实</span>
+										<input
+											value={secret.fact}
+											disabled={disabled}
+											placeholder="真实发生的隐秘事实"
+											onChange={(e) =>
+												patchEntity(index, {
+													secrets: entity.secrets.map((s, i) =>
+														i === sIdx ? { ...s, fact: e.target.value } : s,
+													),
+												})
+											}
+										/>
+									</label>
+									{/* biome-ignore lint/a11y/noLabelWithoutControl: TagListInput 内部渲染 input 控件 */}
+									<label className="ws-field">
+										<span>知情者（逗号或顿号分隔）</span>
+										<TagListInput
+											value={secret.knownBy}
+											disabled={disabled}
+											placeholder="留空表示仅作者掌握"
+											onCommit={(knownBy) =>
+												patchEntity(index, {
+													secrets: entity.secrets.map((s, i) =>
+														i === sIdx ? { ...s, knownBy } : s,
+													),
+												})
+											}
+										/>
+									</label>
+									<label className="ws-field">
+										<span>揭开条件（可选）</span>
+										<input
+											value={secret.unlockWhen ?? ""}
+											disabled={disabled}
+											placeholder="例如：调查钟楼密室后"
+											onChange={(e) => {
+												const val = e.target.value;
+												patchEntity(index, {
+													secrets: entity.secrets.map((s, i) => {
+														if (i !== sIdx) return s;
+														if (val.trim() === "") {
+															const { unlockWhen: _, ...rest } = s;
+															return rest;
+														}
+														return { ...s, unlockWhen: val };
+													}),
+												});
+											}}
+										/>
+									</label>
+								</div>
+							))}
+						</div>
+					</details>
 					{entity.name.trim().length === 0 ? (
 						<p className="ws-warn-hint">
 							角色名称为必填，留空条目将在保存草案时被忽略。
@@ -380,6 +501,10 @@ export function WorldsmithThreadsTab({
 		});
 	};
 
+	const locationEntities = draft.entities.filter(
+		(ent) => ent.kind === "location",
+	);
+
 	return (
 		<>
 			<div className="ws-section-head">
@@ -432,6 +557,64 @@ export function WorldsmithThreadsTab({
 							</select>
 						</label>
 					</div>
+					{draft.entities.length > 0 ? (
+						<div className="ws-deep-body">
+							<label className="ws-field">
+								<span>相关地点（可选）</span>
+								<select
+									value={thread.locationKey ?? ""}
+									disabled={disabled}
+									onChange={(e) =>
+										patchThread(index, {
+											locationKey: e.target.value || null,
+										})
+									}
+								>
+									<option value="">不限定地点</option>
+									{thread.locationKey &&
+									!locationEntities.some(
+										(e) => e.key === thread.locationKey,
+									) ? (
+										<option value={thread.locationKey}>
+											{draft.entities.find((e) => e.key === thread.locationKey)
+												?.name ?? thread.locationKey}
+										</option>
+									) : null}
+									{locationEntities.map((loc) => (
+										<option key={loc.key} value={loc.key}>
+											{loc.name || loc.key}
+										</option>
+									))}
+								</select>
+							</label>
+							<div className="ws-field">
+								<span>关联角色/实体</span>
+								<div className="ws-chip-row">
+									{draft.entities.map((ent) => {
+										const picked = thread.entityKeys.includes(ent.key);
+										return (
+											<button
+												key={ent.key}
+												type="button"
+												className="chip"
+												disabled={disabled}
+												aria-pressed={picked}
+												onClick={() =>
+													patchThread(index, {
+														entityKeys: picked
+															? thread.entityKeys.filter((k) => k !== ent.key)
+															: [...thread.entityKeys, ent.key],
+													})
+												}
+											>
+												{ent.name || ent.key}
+											</button>
+										);
+									})}
+								</div>
+							</div>
+						</div>
+					) : null}
 					<div className="ws-card-row">
 						<span />
 						<button

@@ -4,7 +4,7 @@ import type {
 	StoryStagePanelsResponse,
 } from "@dramaticer/protocol";
 import { api } from "../api";
-import { useLoad } from "./ui";
+import { TLink, useLoad } from "./ui";
 
 export function StagePanelView({
 	storyId,
@@ -19,23 +19,46 @@ export function StagePanelView({
 	);
 
 	if (state.error !== null) {
-		return <div className="sp-empty muted">{state.error}</div>;
+		return (
+			<div className="sp-empty" role="alert">
+				<p className="v4err" style={{ margin: "0 0 8px" }}>
+					{state.error}
+				</p>
+				<button type="button" className="btn ghost sm" onClick={state.reload}>
+					重试
+				</button>
+			</div>
+		);
 	}
 	if (state.data === null) {
-		return <div className="sp-empty muted">正在整理舞台面板…</div>;
+		return <div className="sp-empty muted">正在加载舞台面板…</div>;
 	}
-	return <StagePanelContent response={state.data} />;
+	return <StagePanelContent response={state.data} storyId={storyId} />;
 }
 
 export function StagePanelContent({
 	response,
+	storyId,
 }: {
 	readonly response: StoryStagePanelsResponse;
+	readonly storyId?: string;
 }) {
 	if (!response.enabled) {
 		return (
 			<div className="sp-empty muted" data-testid="stage-panel-disabled">
-				当前故事已关闭舞台面板，可在「高级扩展 / 插件」中重新开启。
+				<p style={{ margin: 0 }}>
+					当前故事已关闭舞台面板，可在「故事设置 → 功能」中重新开启。
+				</p>
+				{storyId ? (
+					<div style={{ marginTop: 8 }}>
+						<TLink
+							className="btn ghost sm"
+							to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}
+						>
+							前往功能设置
+						</TLink>
+					</div>
+				) : null}
 			</div>
 		);
 	}

@@ -159,7 +159,8 @@ test("25 个同楼冷候选分页懒加载、展开第 #22/#15/#2 候选用自�
 
 test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从分支树恢复到分支末端", async ({
 	page,
-}) => {
+}, testInfo) => {
+	const isMobile = testInfo.project.name === "mobile";
 	const storyId = await createImportedStory(page, "分支树中段切换端到端");
 	const r1 = await latestAssistantNodeId(page, storyId);
 
@@ -194,6 +195,12 @@ test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从
 	await expect(drawer.locator(".branchtree-list")).toBeVisible();
 	await expect(drawer.locator(".branchtree-meta")).toContainText("2 条分支");
 
+	// 搜索无匹配时展示明确空态与重置按钮
+	await drawer.getByLabel("筛选分支楼层").fill("绝不存在的分支关键词");
+	await expect(drawer).toContainText("没有匹配的分支节点");
+	await drawer.getByRole("button", { name: "重置筛选" }).click();
+	await expect(drawer.locator(".branchtree-list")).toBeVisible();
+
 	await drawer.getByRole("button", { name: "分叉与端点" }).click();
 	await expect(
 		drawer.getByRole("button", { name: "分叉与端点" }),
@@ -201,27 +208,39 @@ test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从
 	await drawer.getByRole("button", { name: "全部楼层" }).click();
 
 	await drawer.locator(".branchtree-node", { hasText: "中段节点标记" }).click();
+	if (isMobile) {
+		await expect(drawer).toHaveCount(0);
+	}
+	await expect(page.locator("#script")).toContainText("中段节点标记");
+	await expect(page.locator("#script")).not.toContainText("分支一末端标记");
+	await expect(page.getByRole("combobox", { name: "分支" })).toHaveValue("");
+
+	if (isMobile) {
+		await page.getByRole("button", { name: "打开分支树" }).click();
+		await expect(drawer).toBeVisible();
+	}
 	await expect(drawer.locator(".branchtree-meta")).toContainText(
 		"当前停在中段",
 	);
 	await expect(
 		drawer.locator('.branchtree-node[aria-current="location"]'),
 	).toContainText("当前 · 中段");
-	await expect(page.locator("#script")).toContainText("中段节点标记");
-	await expect(page.locator("#script")).not.toContainText("分支一末端标记");
-	await expect(page.getByRole("combobox", { name: "分支" })).toHaveValue("");
 
 	await drawer
 		.locator(".branchtree-node", { hasText: "分支一末端标记" })
 		.click();
-	await expect(drawer.locator(".branchtree-meta")).not.toContainText(
-		"当前停在中段",
-	);
-	await expect(
-		drawer.locator('.branchtree-node[aria-current="location"]'),
-	).toContainText("当前位置");
-	await drawer.getByRole("button", { name: "关闭" }).click();
-	await expect(drawer).toHaveCount(0);
+	if (isMobile) {
+		await expect(drawer).toHaveCount(0);
+	} else {
+		await expect(drawer.locator(".branchtree-meta")).not.toContainText(
+			"当前停在中段",
+		);
+		await expect(
+			drawer.locator('.branchtree-node[aria-current="location"]'),
+		).toContainText("当前位置");
+		await drawer.getByRole("button", { name: "关闭" }).click();
+		await expect(drawer).toHaveCount(0);
+	}
 	await expect(page.locator("#script")).toContainText("分支一末端标记");
 	await expect(page.getByRole("combobox", { name: "分支" })).not.toHaveValue(
 		"",

@@ -17,6 +17,14 @@ const ROLE_LABEL: Readonly<Record<string, string>> = {
 	system: "开场",
 };
 
+function isCompactViewport(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(max-width: 760px)").matches
+	);
+}
+
 /** 分支树导航抽屉：按需懒加载，支持任意分叉点与中段非叶节点切回。 */
 export function BranchTreeDrawer({
 	open,
@@ -156,75 +164,108 @@ export function BranchTreeDrawer({
 							value={query}
 							onChange={(event) => setQuery(event.target.value)}
 						/>
-						<ul
-							ref={listRef}
-							className="branchtree-list"
-							aria-label="分支节点列表"
-						>
-							{visibleRows.map((row) => {
-								const indent = Math.min(row.branchDepth, 6);
-								return (
-									<li
-										key={row.node.id}
-										className={[
-											"branchtree-item",
-											row.isActivePath ? "active" : "",
-											row.isHead ? "head" : "",
-											row.isBranchStart ? "forked" : "",
-										]
-											.filter(Boolean)
-											.join(" ")}
-										style={
-											{
-												"--branch-depth": indent,
-											} as React.CSSProperties
-										}
+						{visibleRows.length === 0 ? (
+							<div
+								className="muted"
+								style={{
+									padding: "12px 2px",
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "space-between",
+									gap: 8,
+								}}
+							>
+								<span>没有匹配的分支节点。</span>
+								{needle !== "" || onlyKeyNodes ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => {
+											setQuery("");
+											setOnlyKeyNodes(false);
+										}}
 									>
-										<button
-											type="button"
-											className="branchtree-node"
-											disabled={busy || switchingId !== null}
-											aria-current={row.isHead ? "location" : undefined}
-											onClick={async () => {
-												setSwitchingId(row.node.id);
-												try {
-													await onSelectNode(row.node.id);
-													toast(`已切换到第 ${row.floorNo} 楼`);
-												} finally {
-													setSwitchingId(null);
-												}
-											}}
+										重置筛选
+									</button>
+								) : null}
+							</div>
+						) : (
+							<ul
+								ref={listRef}
+								className="branchtree-list"
+								aria-label="分支节点列表"
+							>
+								{visibleRows.map((row) => {
+									const indent = Math.min(row.branchDepth, 6);
+									return (
+										<li
+											key={row.node.id}
+											className={[
+												"branchtree-item",
+												row.isActivePath ? "active" : "",
+												row.isHead ? "head" : "",
+												row.isBranchStart ? "forked" : "",
+											]
+												.filter(Boolean)
+												.join(" ")}
+											style={
+												{
+													"--branch-depth": indent,
+												} as React.CSSProperties
+											}
 										>
-											<span className="branchtree-head">
-												<strong>
-													第 {row.floorNo} 楼 ·{" "}
-													{ROLE_LABEL[row.node.role] ?? "楼层"}
-												</strong>
-												{row.siblingCount > 1 ? (
-													<span className="pill mute">
-														候选 {row.siblingIndex}/{row.siblingCount}
-													</span>
-												) : null}
-												{row.isHead ? (
-													<span className="pill gold">
-														{row.isLeaf ? "当前位置" : "当前 · 中段"}
-													</span>
-												) : row.isFork ? (
-													<span className="pill teal">
-														分叉 · {row.node.childIds.length} 支
-													</span>
-												) : row.isLeaf ? (
-													<span className="pill mute">末端</span>
-												) : null}
-											</span>
-											<span className="branchtree-preview">
-												{row.node.preview || "（空）"}
-											</span>
-										</button>
-									</li>
-								);
-							})}
-						</ul>
+											<button
+												type="button"
+												className="branchtree-node"
+												disabled={busy || switchingId !== null}
+												aria-current={row.isHead ? "location" : undefined}
+												onClick={async () => {
+													setSwitchingId(row.node.id);
+													try {
+														await onSelectNode(row.node.id);
+														toast(`已切换到第 ${row.floorNo} 楼`);
+														if (isCompactViewport()) {
+															onClose();
+														}
+													} finally {
+														setSwitchingId(null);
+													}
+												}}
+											>
+												<span className="branchtree-head">
+													<strong>
+														第 {row.floorNo} 楼 ·{" "}
+														{ROLE_LABEL[row.node.role] ?? "楼层"}
+													</strong>
+													{switchingId === row.node.id ? (
+														<span className="pill mute">切换中…</span>
+													) : null}
+													{row.siblingCount > 1 ? (
+														<span className="pill mute">
+															候选 {row.siblingIndex}/{row.siblingCount}
+														</span>
+													) : null}
+													{row.isHead ? (
+														<span className="pill gold">
+															{row.isLeaf ? "当前位置" : "当前 · 中段"}
+														</span>
+													) : row.isFork ? (
+														<span className="pill teal">
+															分叉 · {row.node.childIds.length} 支
+														</span>
+													) : row.isLeaf ? (
+														<span className="pill mute">末端</span>
+													) : null}
+												</span>
+												<span className="branchtree-preview">
+													{row.node.preview || "（空）"}
+												</span>
+											</button>
+										</li>
+									);
+								})}
+							</ul>
+						)}
 					</>
 				)}
 			</aside>

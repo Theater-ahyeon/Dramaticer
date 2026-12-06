@@ -66,11 +66,20 @@ export function ImportInto({
 		event: ChangeEvent<HTMLInputElement>,
 	): Promise<void> => {
 		const files = [...(event.target.files ?? [])];
+		setResult(null);
+		setError(null);
+		if (files.length === 0) {
+			setWorlds([]);
+			setWorldFileNames([]);
+			return;
+		}
 		setWorldFileNames(files.map((file) => file.name));
 		setReading(true);
 		try {
 			setWorlds(await Promise.all(files.map((file) => file.text())));
 		} catch (value) {
+			setWorlds([]);
+			setWorldFileNames([]);
 			setError(value);
 		} finally {
 			setReading(false);
@@ -100,22 +109,56 @@ export function ImportInto({
 		}
 	};
 
+	const hasSelection =
+		cardFile !== null || worlds.length > 0 || presetText !== null;
+
+	const clearCard = () => {
+		setCardFile(null);
+		setCardFileName(null);
+		setError(null);
+		if (cardInputRef.current !== null) cardInputRef.current.value = "";
+	};
+
+	const clearWorlds = () => {
+		setWorlds([]);
+		setWorldFileNames([]);
+		setError(null);
+		if (worldInputRef.current !== null) worldInputRef.current.value = "";
+	};
+
+	const clearPreset = () => {
+		setPresetText(null);
+		setPresetFileName(null);
+		setError(null);
+		if (presetInputRef.current !== null) presetInputRef.current.value = "";
+	};
+
 	const onSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
 		event.preventDefault();
-		if (cardFile === null && presetText === null) {
-			setError(new Error("先选一张角色卡（PNG 或 JSON）或一份预设 JSON"));
+		if (!hasSelection) {
+			setError(
+				new Error(
+					"请先选择角色卡（PNG 或 JSON）、世界书（JSON）或预设（JSON）",
+				),
+			);
 			return;
 		}
 		setBusy(true);
 		setError(null);
 		setPresetDone(null);
 		try {
-			if (cardFile !== null) {
-				const request: ImportStoryRequest = {
-					card: cardFile,
-					...(worlds.length === 0 ? {} : { worlds }),
-				};
-				const imported = await api.importCard(storyId, request);
+			if (cardFile !== null || worlds.length > 0) {
+				const imported =
+					cardFile !== null
+						? await api.importCard(storyId, {
+								card: cardFile,
+								...(worlds.length === 0 ? {} : { worlds }),
+							} satisfies ImportStoryRequest)
+						: await api.call<ImportStoryResult>(
+								"POST",
+								`/api/stories/${encodeURIComponent(storyId)}/import`,
+								{ worlds },
+							);
 				setResult(imported);
 				try {
 					const audit = await api.getImportAudit(storyId);
@@ -167,6 +210,16 @@ export function ImportInto({
 						<span className="file-pick-name muted">
 							{cardFileName ?? "未选择文件"}
 						</span>
+						{cardFileName !== null ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy || reading}
+								onClick={clearCard}
+							>
+								清除
+							</button>
+						) : null}
 					</div>
 				</div>
 				<div className="import-field">
@@ -196,6 +249,16 @@ export function ImportInto({
 									? worldFileNames[0]
 									: `已选 ${worldFileNames.length} 个文件`}
 						</span>
+						{worldFileNames.length > 0 ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy || reading}
+								onClick={clearWorlds}
+							>
+								清除
+							</button>
+						) : null}
 					</div>
 				</div>
 				<div className="import-field">
@@ -220,14 +283,22 @@ export function ImportInto({
 						<span className="file-pick-name muted">
 							{presetFileName ?? "未选择文件"}
 						</span>
+						{presetFileName !== null ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy || reading}
+								onClick={clearPreset}
+							>
+								清除
+							</button>
+						) : null}
 					</div>
 				</div>
 				<button
 					type="submit"
 					className="btn gold sm"
-					disabled={
-						busy || reading || (cardFile === null && presetText === null)
-					}
+					disabled={busy || reading || !hasSelection}
 				>
 					{busy ? "导入中…" : "导入"}
 				</button>

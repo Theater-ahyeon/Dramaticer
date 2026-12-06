@@ -11,9 +11,10 @@ import type {
 	UpdateAssistantConversationRequest,
 } from "@dramaticer/protocol";
 import { isAssistantSkillId } from "@dramaticer/protocol";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { isImeComposing } from "../v4/ui";
+import { formatFriendlyModelError } from "../v4/model-errors";
+import { isImeComposing, useToast } from "../v4/ui";
 import {
 	contextLevel,
 	contextPartsLabel,
@@ -79,6 +80,194 @@ function messageRoleLabel(role: AssistantMessageView["role"]): string {
 	}
 }
 
+const INLINE_MD_RE =
+	/\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/g;
+
+function renderInlineMarkdown(text: string): ReactNode {
+	INLINE_MD_RE.lastIndex = 0;
+	if (!INLINE_MD_RE.test(text)) return text;
+	INLINE_MD_RE.lastIndex = 0;
+	const parts: ReactNode[] = [];
+	let cursor = 0;
+	let key = 0;
+	for (const match of text.matchAll(INLINE_MD_RE)) {
+		const idx = match.index ?? 0;
+		if (idx > cursor) parts.push(text.slice(cursor, idx));
+		if (match[1] !== undefined) {
+			parts.push(
+				<strong key={`bi-${key}`}>
+					<em>{match[1]}</em>
+				</strong>,
+			);
+		} else if (match[2] !== undefined) {
+			parts.push(<strong key={`b-${key}`}>{match[2]}</strong>);
+		} else if (match[3] !== undefined) {
+			parts.push(<em key={`i-${key}`}>{match[3]}</em>);
+		} else if (match[4] !== undefined) {
+			parts.push(<del key={`d-${key}`}>{match[4]}</del>);
+		} else if (match[5] !== undefined) {
+			parts.push(
+				<code key={`c-${key}`} className="prose-inline-code">
+					{match[5]}
+				</code>,
+			);
+		}
+		key += 1;
+		cursor = idx + match[0].length;
+	}
+	if (cursor < text.length) parts.push(text.slice(cursor));
+	return parts;
+}
+
+/** 助手消息轻量 Markdown 渲染：标题、引用、列表、代码块与行内格式。 */
+export function renderAssistantMarkdown(text: string): ReactNode {
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	const blocks: ReactNode[] = [];
+	let i = 0;
+	let blockKey = 0;
+
+	while (i < lines.length) {
+		const line = lines[i] ?? "";
+		const trimmed = line.trim();
+		if (trimmed.length === 0) {
+			i += 1;
+			continue;
+		}
+		if (trimmed.startsWith("```")) {
+			const codeLines: string[] = [];
+			i += 1;
+			while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
+				codeLines.push(lines[i] ?? "");
+				i += 1;
+			}
+			if (i < lines.length) i += 1;
+			blocks.push(
+				<pre key={`code-${blockKey}`} className="prose-code">
+					<code>{codeLines.join("\n")}</code>
+				</pre>,
+			);
+			blockKey += 1;
+			continue;
+		}
+		const heading = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+		if (heading?.[2] !== undefined) {
+			blocks.push(
+				<h4
+					key={`h-${blockKey}`}
+					style={{ margin: "6px 0 4px", fontSize: "0.95em", fontWeight: 600 }}
+				>
+					{renderInlineMarkdown(heading[2])}
+				</h4>,
+			);
+			blockKey += 1;
+			i += 1;
+			continue;
+		}
+		if (/^>\s?/.test(trimmed)) {
+			const quoteLines: string[] = [];
+			while (i < lines.length && /^>\s?/.test((lines[i] ?? "").trim())) {
+				quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""));
+				i += 1;
+			}
+			blocks.push(
+				<blockquote
+					key={`q-${blockKey}`}
+					style={{
+						margin: "4px 0",
+						paddingLeft: 10,
+						borderLeft: "2px solid var(--line-strong)",
+						color: "var(--muted)",
+					}}
+				>
+					{quoteLines.map((qLine, qIdx) => (
+						<p
+							key={`ql-${qIdx}-${qLine.slice(0, 8)}`}
+							style={{ margin: "2px 0" }}
+						>
+							{renderInlineMarkdown(qLine)}
+						</p>
+					))}
+				</blockquote>,
+			);
+			blockKey += 1;
+			continue;
+		}
+		if (/^[-*•]\s+/.test(trimmed)) {
+			const items: string[] = [];
+			while (i < lines.length && /^[-*•]\s+/.test((lines[i] ?? "").trim())) {
+				items.push((lines[i] ?? "").trim().replace(/^[-*•]\s+/, ""));
+				i += 1;
+			}
+			blocks.push(
+				<ul
+					key={`ul-${blockKey}`}
+					style={{ margin: "4px 0", paddingLeft: 18, lineHeight: 1.55 }}
+				>
+					{items.map((item, idx) => (
+						<li key={`li-${idx}-${item.slice(0, 8)}`}>
+							{renderInlineMarkdown(item)}
+						</li>
+					))}
+				</ul>,
+			);
+			blockKey += 1;
+			continue;
+		}
+		if (/^\d+\.\s+/.test(trimmed)) {
+			const items: string[] = [];
+			while (i < lines.length && /^\d+\.\s+/.test((lines[i] ?? "").trim())) {
+				items.push((lines[i] ?? "").trim().replace(/^\d+\.\s+/, ""));
+				i += 1;
+			}
+			blocks.push(
+				<ol
+					key={`ol-${blockKey}`}
+					style={{ margin: "4px 0", paddingLeft: 18, lineHeight: 1.55 }}
+				>
+					{items.map((item, idx) => (
+						<li key={`oli-${idx}-${item.slice(0, 8)}`}>
+							{renderInlineMarkdown(item)}
+						</li>
+					))}
+				</ol>,
+			);
+			blockKey += 1;
+			continue;
+		}
+		const paraLines: string[] = [];
+		while (i < lines.length) {
+			const cur = (lines[i] ?? "").trim();
+			if (
+				cur.length === 0 ||
+				cur.startsWith("```") ||
+				/^(#{1,4})\s+/.test(cur) ||
+				/^>\s?/.test(cur) ||
+				/^[-*•]\s+/.test(cur) ||
+				/^\d+\.\s+/.test(cur)
+			) {
+				break;
+			}
+			paraLines.push(lines[i] ?? "");
+			i += 1;
+		}
+		blocks.push(
+			<p
+				key={`p-${blockKey}`}
+				style={{
+					margin: "4px 0",
+					whiteSpace: "pre-wrap",
+					overflowWrap: "anywhere",
+					lineHeight: 1.6,
+				}}
+			>
+				{renderInlineMarkdown(paraLines.join("\n"))}
+			</p>,
+		);
+		blockKey += 1;
+	}
+	return <div className="assistant-markdown">{blocks}</div>;
+}
+
 export function AssistantChatPane({
 	active,
 	detail,
@@ -91,12 +280,14 @@ export function AssistantChatPane({
 	streaming,
 	busy,
 	input,
+	canRetry = false,
 	onInputChange,
 	onCreateConversation,
 	onUpdateConversation,
 	onCancelRun,
 	onCompactContext,
 	onSendMessage,
+	onRetryLast,
 }: {
 	readonly active: AssistantConversationView | null;
 	readonly detail: AssistantConversationDetailView | null;
@@ -109,6 +300,7 @@ export function AssistantChatPane({
 	readonly streaming: boolean;
 	readonly busy: boolean;
 	readonly input: string;
+	readonly canRetry?: boolean;
 	readonly onInputChange: (value: string) => void;
 	readonly onCreateConversation: () => Promise<void>;
 	readonly onUpdateConversation: (
@@ -117,11 +309,36 @@ export function AssistantChatPane({
 	readonly onCancelRun: () => Promise<void>;
 	readonly onCompactContext: (instructions: string) => Promise<boolean>;
 	readonly onSendMessage: () => Promise<void>;
+	readonly onRetryLast?: () => Promise<void>;
 }) {
+	const toast = useToast();
 	const [compactInput, setCompactInput] = useState("");
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
 	const messagesRef = useRef<HTMLDivElement | null>(null);
+	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const pinnedRef = useRef(true);
 	const scrollSignal = `${messages.length}:${run.text.length}:${run.thinking.length}:${run.tools.length}`;
+
+	const copyMessageText = async (key: string, text: string): Promise<void> => {
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedKey(key);
+			window.setTimeout(() => {
+				setCopiedKey((current) => (current === key ? null : current));
+			}, 1800);
+		} catch {
+			toast("复制失败，请手动选中复制");
+		}
+	};
+
+	const isCoarsePointer =
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(pointer: coarse)").matches;
+	const friendlyRunError =
+		run.error === null ? null : formatFriendlyModelError(run.error);
+	const showStatusFailure =
+		isAssistantFailure(statusValue) && run.error === null;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 消息或流式增量到达且贴底时自动滚动
 	useEffect(() => {
@@ -251,13 +468,27 @@ export function AssistantChatPane({
 							</button>
 						) : null}
 					</div>
-					<ErrorNotice
-						error={
-							isAssistantFailure(statusValue) && run.error === null
-								? new Error(`上次运行${conversationStatusLabel(statusValue)}`)
-								: null
-						}
-					/>
+					{showStatusFailure ? (
+						<div style={{ display: "grid", gap: 6 }}>
+							<ErrorNotice
+								error={
+									new Error(`上次运行${conversationStatusLabel(statusValue)}`)
+								}
+							/>
+							{canRetry && onRetryLast !== undefined && !running ? (
+								<div>
+									<button
+										type="button"
+										className="btn sm"
+										disabled={busy}
+										onClick={() => void onRetryLast()}
+									>
+										重试上一条消息
+									</button>
+								</div>
+							) : null}
+						</div>
+					) : null}
 					<div
 						className="assistant-messages"
 						aria-live="polite"
@@ -270,7 +501,7 @@ export function AssistantChatPane({
 					>
 						{messages.length === 0 && !running ? (
 							<div className="assistant-starters" aria-label="快捷提问引导">
-								<p className="muted">你可以直接问我，或点击下方引导开始：</p>
+								<p className="muted">直接输入问题，或选择下方示例：</p>
 								<div className="assistant-starter-chips">
 									{[
 										"帮我检查当前故事的设定与记忆有没有冲突",
@@ -281,7 +512,12 @@ export function AssistantChatPane({
 											key={promptText}
 											type="button"
 											className="chip"
-											onClick={() => onInputChange(promptText)}
+											onClick={() => {
+												onInputChange(promptText);
+												requestAnimationFrame(() =>
+													textareaRef.current?.focus(),
+												);
+											}}
 										>
 											{promptText}
 										</button>
@@ -302,26 +538,77 @@ export function AssistantChatPane({
 								<pre>{detail.compaction.summary}</pre>
 							</details>
 						)}
-						{messages.map((message, index) => (
-							<article
-								key={`${message.ordinal}-${index}`}
-								className={`assistant-message assistant-message-${message.role}`}
-							>
-								<p className="assistant-message-role">
-									{messageRoleLabel(message.role)}
-								</p>
-								<pre>{message.text}</pre>
-							</article>
-						))}
+						{messages.map((message, index) => {
+							const msgKey = `${message.ordinal}-${index}`;
+							return (
+								<article
+									key={msgKey}
+									className={`assistant-message assistant-message-${message.role}`}
+								>
+									<div
+										className="assistant-message-role"
+										style={{
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: 8,
+										}}
+									>
+										<span>{messageRoleLabel(message.role)}</span>
+										{message.text.trim().length > 0 ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												aria-label={`复制${messageRoleLabel(message.role)}消息`}
+												onClick={() =>
+													void copyMessageText(msgKey, message.text)
+												}
+											>
+												{copiedKey === msgKey ? "已复制" : "复制"}
+											</button>
+										) : null}
+									</div>
+									{message.role === "assistant" || message.role === "system" ? (
+										renderAssistantMarkdown(message.text)
+									) : (
+										<pre>{message.text}</pre>
+									)}
+								</article>
+							);
+						})}
 						{running ? (
 							<article className="assistant-message assistant-message-assistant">
 								<p className="assistant-message-role">
 									助手{run.status === "running" ? "（运行中）" : ""}
 								</p>
-								<pre>{run.text.length === 0 ? "正在思考…" : run.text}</pre>
+								{run.text.length === 0 ? (
+									<pre>正在思考…</pre>
+								) : (
+									renderAssistantMarkdown(run.text)
+								)}
 							</article>
-						) : run.error === null ? null : (
-							<ErrorNotice error={new Error(run.error)} />
+						) : friendlyRunError === null ? null : (
+							<div style={{ display: "grid", gap: 6 }}>
+								<ErrorNotice error={new Error(friendlyRunError.summary)} />
+								{friendlyRunError.detail !== null ? (
+									<details className="assistant-thinking">
+										<summary>查看原始错误</summary>
+										<pre>{friendlyRunError.detail}</pre>
+									</details>
+								) : null}
+								{canRetry && onRetryLast !== undefined ? (
+									<div>
+										<button
+											type="button"
+											className="btn sm"
+											disabled={busy}
+											onClick={() => void onRetryLast()}
+										>
+											重试上一条消息
+										</button>
+									</div>
+								) : null}
+							</div>
 						)}
 						{run.thinking.length === 0 ? null : (
 							<details className="assistant-thinking">
@@ -396,7 +683,13 @@ export function AssistantChatPane({
 						}}
 					>
 						<textarea
+							ref={textareaRef}
 							aria-label="给助手的消息"
+							placeholder={
+								isCoarsePointer
+									? "输入问题或修改指令…"
+									: "输入问题或修改指令…（Enter 发送，Shift+Enter 换行）"
+							}
 							rows={3}
 							value={input}
 							onChange={(event) => onInputChange(event.target.value)}

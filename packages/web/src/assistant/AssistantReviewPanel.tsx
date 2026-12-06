@@ -24,11 +24,16 @@ export interface ReviewPanelProps {
 	readonly filter: string;
 	readonly onFilterChange: (filter: string) => void;
 	readonly busyId: string | null;
+	readonly batchBusy?: boolean;
 	readonly error: { readonly id: string; readonly message: string } | null;
 	readonly onApproveAction: (id: string) => void;
 	readonly onRejectAction: (id: string, reason: string) => void;
 	readonly onApproveCard: (id: string) => void;
 	readonly onRejectCard: (id: string) => void;
+	readonly onApproveAll?: (
+		cardIds: readonly string[],
+		actionIds: readonly string[],
+	) => void;
 }
 
 export function errorMessage(value: unknown): string {
@@ -45,11 +50,13 @@ export function AssistantReviewPanel({
 	filter,
 	onFilterChange,
 	busyId,
+	batchBusy = false,
 	error,
 	onApproveAction,
 	onRejectAction,
 	onApproveCard,
 	onRejectCard,
+	onApproveAll,
 }: ReviewPanelProps) {
 	const options = reviewConversationOptions(actions, cards, conversations);
 	const effectiveFilter = options.some((option) => option.id === filter)
@@ -61,11 +68,16 @@ export function AssistantReviewPanel({
 	const visibleCards = cards.filter((card) =>
 		matchesReviewConversation(card.assistantConversationId, effectiveFilter),
 	);
+	const totalVisible = visibleActions.length + visibleCards.length;
 	const [rejectingId, setRejectingId] = useState<string | null>(null);
 	const [rejectReason, setRejectReason] = useState("");
+	const [confirmApproveAll, setConfirmApproveAll] = useState(false);
+	const isBusy = busyId !== null || batchBusy;
+
 	const startReject = (id: string): void => {
 		setRejectingId(id);
 		setRejectReason("");
+		setConfirmApproveAll(false);
 	};
 	const submitReject = (id: string): void => {
 		const reason = rejectReason.trim();
@@ -81,7 +93,10 @@ export function AssistantReviewPanel({
 					来源
 					<select
 						value={effectiveFilter}
-						onChange={(event) => onFilterChange(event.target.value)}
+						onChange={(event) => {
+							setConfirmApproveAll(false);
+							onFilterChange(event.target.value);
+						}}
 					>
 						<option value={REVIEW_FILTER_ALL}>全部来源</option>
 						{options.map((option) => (
@@ -91,11 +106,48 @@ export function AssistantReviewPanel({
 						))}
 					</select>
 				</label>
-				<span className="muted">
-					待确认 {visibleActions.length + visibleCards.length} 项
-				</span>
+				<div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+					<span className="muted">待确认 {totalVisible} 项</span>
+					{onApproveAll !== undefined && totalVisible > 1 ? (
+						confirmApproveAll ? (
+							<>
+								<button
+									type="button"
+									className="btn gold sm"
+									disabled={isBusy}
+									onClick={() => {
+										setConfirmApproveAll(false);
+										onApproveAll(
+											visibleCards.map((c) => c.id),
+											visibleActions.map((a) => a.id),
+										);
+									}}
+								>
+									{batchBusy ? "处理中…" : `确认批准全部 (${totalVisible})`}
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={isBusy}
+									onClick={() => setConfirmApproveAll(false)}
+								>
+									取消
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								className="btn gold sm"
+								disabled={isBusy}
+								onClick={() => setConfirmApproveAll(true)}
+							>
+								全部批准
+							</button>
+						)
+					) : null}
+				</div>
 			</div>
-			{visibleActions.length === 0 && visibleCards.length === 0 ? (
+			{totalVisible === 0 ? (
 				<p className="muted">没有待确认的修改。</p>
 			) : (
 				<ul className="assistant-review-list">
@@ -105,6 +157,7 @@ export function AssistantReviewPanel({
 							card={card}
 							conversations={conversations}
 							busyId={busyId}
+							batchBusy={batchBusy}
 							error={error}
 							onApprove={onApproveCard}
 							onReject={onRejectCard}
@@ -116,6 +169,7 @@ export function AssistantReviewPanel({
 							action={action}
 							conversations={conversations}
 							busyId={busyId}
+							batchBusy={batchBusy}
 							error={error}
 							rejecting={rejectingId === action.id}
 							rejectReason={rejectReason}
@@ -135,6 +189,7 @@ export function AssistantReviewPanel({
 interface ReviewItemCommonProps {
 	readonly conversations: readonly AssistantConversationView[];
 	readonly busyId: string | null;
+	readonly batchBusy: boolean;
 	readonly error: { readonly id: string; readonly message: string } | null;
 }
 
@@ -156,6 +211,7 @@ function ReviewItemError({
 function ActionReviewItem({
 	action,
 	busyId,
+	batchBusy,
 	error,
 	rejecting,
 	rejectReason,
@@ -176,6 +232,7 @@ function ActionReviewItem({
 	readonly onCancelReject: () => void;
 }) {
 	const fields = describeAssistantActionFields(action);
+	const isBusy = busyId !== null || batchBusy;
 	return (
 		<li
 			className="assistant-review-item"
@@ -208,17 +265,25 @@ function ActionReviewItem({
 						event.preventDefault();
 						onSubmitReject(action.id);
 					}}
+					onKeyDown={(event) => {
+						if (event.key === "Escape") {
+							event.stopPropagation();
+							onCancelReject();
+						}
+					}}
 				>
 					<input
+						// biome-ignore lint/a11y/noAutofocus: 点击拒绝后直接聚焦原因输入框
+						autoFocus
 						type="text"
 						aria-label="拒绝原因"
-						placeholder="拒绝原因"
+						placeholder="填写拒绝原因（必填）"
 						value={rejectReason}
 						onChange={(event) => onRejectReasonChange(event.target.value)}
 					/>
 					<button
 						type="submit"
-						disabled={rejectReason.trim().length === 0 || busyId !== null}
+						disabled={rejectReason.trim().length === 0 || isBusy}
 					>
 						确定拒绝
 					</button>
@@ -230,7 +295,7 @@ function ActionReviewItem({
 				<div className="assistant-review-actions">
 					<button
 						type="button"
-						disabled={busyId !== null}
+						disabled={isBusy}
 						onClick={() => onApprove(action.id)}
 					>
 						{busyId === action.id ? "处理中…" : "批准"}
@@ -238,7 +303,7 @@ function ActionReviewItem({
 					<button
 						type="button"
 						className="assistant-danger"
-						disabled={busyId !== null}
+						disabled={isBusy}
 						onClick={() => onStartReject(action.id)}
 					>
 						拒绝
@@ -253,6 +318,7 @@ function LedgerReviewItem({
 	card,
 	conversations,
 	busyId,
+	batchBusy,
 	error,
 	onApprove,
 	onReject,
@@ -262,6 +328,7 @@ function LedgerReviewItem({
 	readonly onReject: (id: string) => void;
 }) {
 	const rows = describeLedgerRows(card);
+	const isBusy = busyId !== null || batchBusy;
 	const conversation =
 		card.assistantConversationId === null
 			? null
@@ -303,7 +370,7 @@ function LedgerReviewItem({
 			<div className="assistant-review-actions">
 				<button
 					type="button"
-					disabled={busyId !== null}
+					disabled={isBusy}
 					onClick={() => onApprove(card.id)}
 				>
 					{busyId === card.id ? "处理中…" : "批准"}
@@ -311,7 +378,8 @@ function LedgerReviewItem({
 				<button
 					type="button"
 					className="assistant-danger"
-					disabled={busyId !== null}
+					title="拒绝并忽略这条台账变更"
+					disabled={isBusy}
 					onClick={() => onReject(card.id)}
 				>
 					拒绝

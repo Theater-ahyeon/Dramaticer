@@ -51,6 +51,23 @@ export function CodexProfilesTab({
 	const [draftPublic, setDraftPublic] = useState("");
 	const [draftDeep, setDraftDeep] = useState("");
 	const [draftHabits, setDraftHabits] = useState("");
+	const [query, setQuery] = useState("");
+	const [kindFilter, setKindFilter] = useState<EntityKind | "all">("all");
+
+	const availableKinds = (
+		Object.keys(ENTITY_KIND_LABEL) as EntityKind[]
+	).filter((kind) => profiles.some((p) => p.kind === kind));
+	const needle = query.trim().toLowerCase();
+	const filteredProfiles = profiles.filter((profile) => {
+		if (kindFilter !== "all" && profile.kind !== kindFilter) return false;
+		if (needle === "") return true;
+		return (
+			profile.name.toLowerCase().includes(needle) ||
+			profile.aliases.some((alias) => alias.toLowerCase().includes(needle)) ||
+			profile.summary.toLowerCase().includes(needle) ||
+			profile.publicProfile.toLowerCase().includes(needle)
+		);
+	});
 
 	const openEditor = (profile: EntityProfileView) => {
 		if (editingId === profile.entityId) {
@@ -66,7 +83,10 @@ export function CodexProfilesTab({
 	};
 
 	const createEntity = () => {
-		if (newName.trim() === "") return;
+		if (newName.trim() === "") {
+			toast("请填写条目名称");
+			return;
+		}
 		act(
 			() =>
 				api.createCodexEntity(storyId, {
@@ -111,12 +131,78 @@ export function CodexProfilesTab({
 
 	return (
 		<div>
+			{profiles.length > 0 ? (
+				<div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
+					<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+						<input
+							type="search"
+							className="v4in"
+							aria-label="筛选角色花名册"
+							placeholder="搜索名称、别名或简介…"
+							value={query}
+							onChange={(event) => setQuery(event.target.value)}
+						/>
+						<span className="muted" style={{ whiteSpace: "nowrap" }}>
+							{filteredProfiles.length === profiles.length
+								? `共 ${profiles.length} 条`
+								: `${filteredProfiles.length} / ${profiles.length} 条`}
+						</span>
+					</div>
+					{availableKinds.length > 1 ? (
+						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+							<button
+								type="button"
+								className="chip"
+								aria-pressed={kindFilter === "all"}
+								onClick={() => setKindFilter("all")}
+							>
+								全部 ({profiles.length})
+							</button>
+							{availableKinds.map((kind) => {
+								const count = profiles.filter((p) => p.kind === kind).length;
+								return (
+									<button
+										key={kind}
+										type="button"
+										className="chip"
+										aria-pressed={kindFilter === kind}
+										onClick={() => setKindFilter(kind)}
+									>
+										{ENTITY_KIND_LABEL[kind]} ({count})
+									</button>
+								);
+							})}
+						</div>
+					) : null}
+				</div>
+			) : null}
 			<div className="rows" style={{ marginBottom: 14 }}>
 				{profiles.length === 0 ? (
 					<p className="muted">还没有人物或地点档案。</p>
+				) : filteredProfiles.length === 0 ? (
+					<div
+						className="muted"
+						style={{ display: "flex", alignItems: "center", gap: 8 }}
+					>
+						<span>没有匹配的档案条目。</span>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => {
+								setQuery("");
+								setKindFilter("all");
+							}}
+						>
+							清空筛选
+						</button>
+					</div>
 				) : (
-					profiles.map((profile) => (
-						<div key={profile.entityId} style={{ display: "block" }}>
+					filteredProfiles.map((profile) => (
+						<div
+							key={profile.entityId}
+							id={`codex-${profile.entityId}`}
+							style={{ display: "block" }}
+						>
 							<div
 								style={{
 									display: "flex",
@@ -145,13 +231,26 @@ export function CodexProfilesTab({
 								<button
 									type="button"
 									className="btn sm"
+									aria-expanded={editingId === profile.entityId}
 									onClick={() => openEditor(profile)}
 								>
 									{editingId === profile.entityId ? "收起" : "编辑档案"}
 								</button>
 							</div>
 							{editingId === profile.entityId ? (
-								<div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+								<form
+									style={{ display: "grid", gap: 8, marginTop: 10 }}
+									onSubmit={(event) => {
+										event.preventDefault();
+										saveProfile(profile);
+									}}
+									onKeyDown={(event) => {
+										if (event.key === "Escape") {
+											event.stopPropagation();
+											setEditingId(null);
+										}
+									}}
+								>
 									<label>
 										角色定位
 										<select
@@ -172,6 +271,7 @@ export function CodexProfilesTab({
 									</label>
 									<input
 										type="text"
+										className="v4in"
 										aria-label="一句话简介"
 										placeholder="一句话简介（用于全局名录）"
 										value={draftSummary}
@@ -179,6 +279,7 @@ export function CodexProfilesTab({
 									/>
 									<textarea
 										rows={2}
+										className="v4in"
 										aria-label="公开设定"
 										placeholder="公开外观与常识设定（在场时带入）"
 										value={draftPublic}
@@ -186,6 +287,7 @@ export function CodexProfilesTab({
 									/>
 									<textarea
 										rows={2}
+										className="v4in"
 										aria-label="深层档案"
 										placeholder="深层来历与动机（提及或按需查阅时带入）"
 										value={draftDeep}
@@ -193,31 +295,42 @@ export function CodexProfilesTab({
 									/>
 									<input
 										type="text"
+										className="v4in"
 										aria-label="日常习惯"
 										placeholder="日常习惯或口癖，用顿号隔开"
 										value={draftHabits}
 										onChange={(event) => setDraftHabits(event.target.value)}
 									/>
-									<div>
-										<button
-											type="button"
-											className="btn primary sm"
-											onClick={() => saveProfile(profile)}
-										>
+									<div style={{ display: "flex", gap: 8 }}>
+										<button type="submit" className="btn gold sm">
 											保存档案
 										</button>
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => setEditingId(null)}
+										>
+											取消
+										</button>
 									</div>
-								</div>
+								</form>
 							) : null}
 						</div>
 					))
 				)}
 			</div>
-			<div style={{ display: "grid", gap: 8 }}>
+			<form
+				style={{ display: "grid", gap: 8 }}
+				onSubmit={(event) => {
+					event.preventDefault();
+					createEntity();
+				}}
+			>
 				<h3>新增人物或设定条目</h3>
 				<div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
 					<input
 						type="text"
+						className="v4in"
 						aria-label="条目名称"
 						placeholder="名称"
 						value={newName}
@@ -250,6 +363,7 @@ export function CodexProfilesTab({
 				</div>
 				<input
 					type="text"
+					className="v4in"
 					aria-label="别名"
 					placeholder="别名（用顿号或逗号隔开）"
 					value={newAliases}
@@ -257,6 +371,7 @@ export function CodexProfilesTab({
 				/>
 				<input
 					type="text"
+					className="v4in"
 					aria-label="新建一句话简介"
 					placeholder="一句话简介"
 					value={newSummary}
@@ -264,6 +379,7 @@ export function CodexProfilesTab({
 				/>
 				<textarea
 					rows={2}
+					className="v4in"
 					aria-label="新建公开设定"
 					placeholder="公开设定"
 					value={newPublic}
@@ -271,21 +387,18 @@ export function CodexProfilesTab({
 				/>
 				<textarea
 					rows={2}
+					className="v4in"
 					aria-label="新建深层档案"
 					placeholder="深层档案"
 					value={newDeep}
 					onChange={(event) => setNewDeep(event.target.value)}
 				/>
 				<div>
-					<button
-						type="button"
-						className="btn primary sm"
-						onClick={createEntity}
-					>
+					<button type="submit" className="btn gold sm">
 						新建条目
 					</button>
 				</div>
-			</div>
+			</form>
 		</div>
 	);
 }

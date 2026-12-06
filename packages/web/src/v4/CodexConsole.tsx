@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { api } from "../api";
 import { CodexProfilesTab } from "./CodexProfilesTab";
 import { CodexRelationsTab, CodexSecretsTab } from "./CodexRelationsSecretsTab";
-import { Sw, useAct, useToast } from "./ui";
+import { Sw, useAct, useHorizontalScrollAffordance, useToast } from "./ui";
 
 export type CodexTab =
 	| "axioms"
@@ -102,11 +102,40 @@ export function CodexConsole({
 	const [axiomTitle, setAxiomTitle] = useState("");
 	const [axiomContent, setAxiomContent] = useState("");
 	const [editingAxiomId, setEditingAxiomId] = useState<string | null>(null);
+	const [axiomQuery, setAxiomQuery] = useState("");
 
 	const [threadTitle, setThreadTitle] = useState("");
 	const [threadStatus, setThreadStatus] = useState<OpenThreadStatus>("open");
 	const [threadLocationId, setThreadLocationId] = useState("");
 	const [threadEntityIds, setThreadEntityIds] = useState("");
+	const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+	const [threadQuery, setThreadQuery] = useState("");
+
+	const secretsCount = codex.profiles.reduce(
+		(total, profile) => total + profile.secrets.length,
+		0,
+	);
+	const tabCounts: Readonly<Record<CodexTab, number>> = {
+		axioms: codex.axioms.length,
+		profiles: codex.profiles.length,
+		relations: codex.relations.length,
+		secrets: secretsCount,
+		threads: codex.threads.length,
+	};
+	const tabListRef = useHorizontalScrollAffordance<HTMLDivElement>(
+		`${tab}:${codex.axioms.length}:${codex.profiles.length}:${codex.relations.length}:${secretsCount}:${codex.threads.length}`,
+	);
+	const locationProfiles = codex.profiles.filter((p) => p.kind === "location");
+	const missingLocationProfile =
+		threadLocationId !== "" &&
+		!locationProfiles.some((p) => p.entityId === threadLocationId)
+			? (codex.profiles.find((p) => p.entityId === threadLocationId) ?? null)
+			: null;
+
+	const switchTab = (next: CodexTab) => {
+		setTab(next);
+		setConfirmDeleteKey(null);
+	};
 
 	const startAxiomEdit = (axiom: WorldAxiomView) => {
 		setEditingAxiomId(axiom.id);
@@ -114,8 +143,21 @@ export function CodexConsole({
 		setAxiomContent(axiom.content);
 	};
 
+	const cancelAxiomEdit = () => {
+		setEditingAxiomId(null);
+		setAxiomTitle("");
+		setAxiomContent("");
+	};
+
 	const saveAxiom = () => {
-		if (axiomTitle.trim() === "" || axiomContent.trim() === "") return;
+		if (axiomTitle.trim() === "") {
+			toast("请填写法则标题");
+			return;
+		}
+		if (axiomContent.trim() === "") {
+			toast("请填写法则内容");
+			return;
+		}
 		const id = editingAxiomId;
 		act(
 			() =>
@@ -129,39 +171,88 @@ export function CodexConsole({
 							content: axiomContent.trim(),
 						}),
 			() => {
-				setEditingAxiomId(null);
-				setAxiomTitle("");
-				setAxiomContent("");
+				cancelAxiomEdit();
 				onReload();
 				toast(id === null ? "已添加世界法则" : "已更新世界法则");
 			},
 		);
 	};
 
-	const createThread = () => {
-		if (threadTitle.trim() === "") return;
-		const matchedIds = splitList(threadEntityIds)
-			.map(
-				(name) =>
-					codex.profiles.find(
-						(p) => p.name === name || p.aliases.includes(name),
-					)?.entityId,
-			)
-			.filter((id): id is string => id !== undefined);
+	const startThreadEdit = (thread: OpenThreadView) => {
+		setEditingThreadId(thread.id);
+		setThreadTitle(thread.title);
+		setThreadStatus(thread.status);
+		setThreadLocationId(thread.locationEntityId ?? "");
+		setThreadEntityIds(thread.entityNames.join("、"));
+	};
+
+	const cancelThreadEdit = () => {
+		setEditingThreadId(null);
+		setThreadTitle("");
+		setThreadStatus("open");
+		setThreadLocationId("");
+		setThreadEntityIds("");
+	};
+
+	const toggleThreadEntityName = (name: string) => {
+		const current = splitList(threadEntityIds);
+		const next = current.includes(name)
+			? current.filter((item) => item !== name)
+			: [...current, name];
+		setThreadEntityIds(next.join("、"));
+	};
+
+	const saveThread = () => {
+		if (threadTitle.trim() === "") {
+			toast("请填写伏笔标题");
+			return;
+		}
+		const names = splitList(threadEntityIds);
+		const matchedIds: string[] = [];
+		const unmatchedNames: string[] = [];
+		for (const name of names) {
+			const hit = codex.profiles.find(
+				(p) => p.name === name || p.aliases.includes(name),
+			);
+			if (hit !== undefined) {
+				if (!matchedIds.includes(hit.entityId)) matchedIds.push(hit.entityId);
+			} else {
+				unmatchedNames.push(name);
+			}
+		}
+		const editId = editingThreadId;
+		const existing =
+			editId === null
+				? null
+				: (codex.threads.find((t) => t.id === editId) ?? null);
 		act(
 			() =>
-				api.createCodexThread(storyId, {
-					title: threadTitle.trim(),
-					status: threadStatus,
-					entityIds: matchedIds,
-					locationEntityId: threadLocationId === "" ? null : threadLocationId,
-				}),
+				editId === null
+					? api.createCodexThread(storyId, {
+							title: threadTitle.trim(),
+							status: threadStatus,
+							entityIds: matchedIds,
+							locationEntityId:
+								threadLocationId === "" ? null : threadLocationId,
+						})
+					: api.updateCodexThread(storyId, editId, {
+							title: threadTitle.trim(),
+							status: threadStatus,
+							entityIds: matchedIds,
+							locationEntityId:
+								threadLocationId === "" ? null : threadLocationId,
+							sourceNodeId: existing?.sourceNodeId ?? null,
+							resolvedNodeId: existing?.resolvedNodeId ?? null,
+						}),
 			() => {
-				setThreadTitle("");
-				setThreadEntityIds("");
-				setThreadLocationId("");
+				cancelThreadEdit();
 				onReload();
-				toast("已记下开放伏笔");
+				const baseMsg = editId === null ? "已添加开放伏笔" : "已更新开放伏笔";
+				toast(
+					unmatchedNames.length > 0
+						? `${baseMsg}（未在花名册找到：${unmatchedNames.join("、")}）`
+						: baseMsg,
+				);
 			},
 		);
 	};
@@ -187,6 +278,31 @@ export function CodexConsole({
 		);
 	};
 
+	const axiomNeedle = axiomQuery.trim().toLowerCase();
+	const filteredAxioms =
+		axiomNeedle === ""
+			? codex.axioms
+			: codex.axioms.filter(
+					(axiom) =>
+						axiom.title.toLowerCase().includes(axiomNeedle) ||
+						axiom.content.toLowerCase().includes(axiomNeedle),
+				);
+
+	const threadNeedle = threadQuery.trim().toLowerCase();
+	const filteredThreads =
+		threadNeedle === ""
+			? codex.threads
+			: codex.threads.filter(
+					(thread) =>
+						thread.title.toLowerCase().includes(threadNeedle) ||
+						thread.entityNames.some((n) =>
+							n.toLowerCase().includes(threadNeedle),
+						) ||
+						(thread.locationName?.toLowerCase().includes(threadNeedle) ??
+							false) ||
+						THREAD_STATUS_LABEL[thread.status].includes(threadNeedle),
+				);
+
 	return (
 		<section
 			className="codex-console"
@@ -206,27 +322,31 @@ export function CodexConsole({
 				<div>
 					<h2 style={{ margin: 0 }}>世界图谱</h2>
 					<p className="muted" style={{ margin: "4px 0 0" }}>
-						分层喂给模型：世界法则与名录常驻前段，在场人物与关系按场景唤醒。
+						世界法则与角色名录会随剧情自动带入上下文。
 					</p>
 				</div>
 				<div
+					ref={tabListRef}
+					className="subtabs"
 					role="tablist"
 					aria-label="世界图谱分页"
-					style={{ display: "flex", flexWrap: "wrap", gap: 8 }}
+					style={{ marginBottom: 0, maxWidth: "100%" }}
 				>
-					{CODEX_TABS.map((item) => (
-						<button
-							key={item.id}
-							type="button"
-							role="tab"
-							className="chip"
-							aria-selected={tab === item.id}
-							aria-pressed={tab === item.id}
-							onClick={() => setTab(item.id)}
-						>
-							{item.label}
-						</button>
-					))}
+					{CODEX_TABS.map((item) => {
+						const count = tabCounts[item.id];
+						return (
+							<button
+								key={item.id}
+								type="button"
+								role="tab"
+								aria-selected={tab === item.id}
+								onClick={() => switchTab(item.id)}
+							>
+								{item.label}
+								{count > 0 ? ` · ${count}` : ""}
+							</button>
+						);
+					})}
 				</div>
 			</div>
 
@@ -268,13 +388,51 @@ export function CodexConsole({
 
 			{tab === "axioms" ? (
 				<div>
+					{codex.axioms.length > 0 ? (
+						<div
+							style={{
+								display: "flex",
+								alignItems: "center",
+								gap: 8,
+								marginBottom: 10,
+							}}
+						>
+							<input
+								type="search"
+								className="v4in"
+								aria-label="筛选世界法则"
+								placeholder="搜索世界法则标题或内容…"
+								value={axiomQuery}
+								onChange={(event) => setAxiomQuery(event.target.value)}
+							/>
+							{axiomNeedle !== "" ? (
+								<span className="muted" style={{ whiteSpace: "nowrap" }}>
+									{filteredAxioms.length} / {codex.axioms.length}
+								</span>
+							) : null}
+						</div>
+					) : null}
 					<div className="rows" style={{ marginBottom: 14 }}>
 						{codex.axioms.length === 0 ? (
 							<p className="muted">
-								还没有世界法则；把故事绝对成立的前提写在这里。
+								还没有世界法则；可以把故事的基础前提写在这里。
 							</p>
+						) : filteredAxioms.length === 0 ? (
+							<div
+								className="muted"
+								style={{ display: "flex", alignItems: "center", gap: 8 }}
+							>
+								<span>没有匹配的世界法则。</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setAxiomQuery("")}
+								>
+									清空筛选
+								</button>
+							</div>
 						) : (
-							codex.axioms.map((axiom) => (
+							filteredAxioms.map((axiom) => (
 								<div key={axiom.id} id={`codex-${axiom.id}`}>
 									<div>
 										<strong>{axiom.title}</strong>
@@ -361,9 +519,22 @@ export function CodexConsole({
 							))
 						)}
 					</div>
-					<div style={{ display: "grid", gap: 8 }}>
+					<form
+						style={{ display: "grid", gap: 8 }}
+						onSubmit={(event) => {
+							event.preventDefault();
+							saveAxiom();
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && editingAxiomId !== null) {
+								event.stopPropagation();
+								cancelAxiomEdit();
+							}
+						}}
+					>
 						<input
 							type="text"
+							className="v4in"
 							placeholder="法则标题，例如：物理常识"
 							aria-label="法则标题"
 							value={axiomTitle}
@@ -371,30 +542,27 @@ export function CodexConsole({
 						/>
 						<textarea
 							rows={3}
-							placeholder="法则正文：所有人物与地点都必须遵守的底线前提"
+							className="v4in"
+							placeholder="法则正文：所有人物与地点都必须遵守的基础前提"
 							aria-label="法则内容"
 							value={axiomContent}
 							onChange={(event) => setAxiomContent(event.target.value)}
 						/>
 						<div style={{ display: "flex", gap: 8 }}>
-							<button type="button" className="btn gold sm" onClick={saveAxiom}>
+							<button type="submit" className="btn gold sm">
 								{editingAxiomId === null ? "添加法则" : "保存修改"}
 							</button>
 							{editingAxiomId !== null ? (
 								<button
 									type="button"
-									className="btn sm"
-									onClick={() => {
-										setEditingAxiomId(null);
-										setAxiomTitle("");
-										setAxiomContent("");
-									}}
+									className="btn ghost sm"
+									onClick={cancelAxiomEdit}
 								>
 									取消编辑
 								</button>
 							) : null}
 						</div>
-					</div>
+					</form>
 				</div>
 			) : null}
 
@@ -427,11 +595,49 @@ export function CodexConsole({
 
 			{tab === "threads" ? (
 				<div>
+					{codex.threads.length > 0 ? (
+						<div
+							style={{
+								display: "flex",
+								alignItems: "center",
+								gap: 8,
+								marginBottom: 10,
+							}}
+						>
+							<input
+								type="search"
+								className="v4in"
+								aria-label="筛选开放伏笔"
+								placeholder="搜索伏笔标题、关联角色或地点…"
+								value={threadQuery}
+								onChange={(event) => setThreadQuery(event.target.value)}
+							/>
+							{threadNeedle !== "" ? (
+								<span className="muted" style={{ whiteSpace: "nowrap" }}>
+									{filteredThreads.length} / {codex.threads.length}
+								</span>
+							) : null}
+						</div>
+					) : null}
 					<div className="rows" style={{ marginBottom: 14 }}>
 						{codex.threads.length === 0 ? (
 							<p className="muted">还没有登记尚未收束的开放伏笔。</p>
+						) : filteredThreads.length === 0 ? (
+							<div
+								className="muted"
+								style={{ display: "flex", alignItems: "center", gap: 8 }}
+							>
+								<span>没有匹配的开放伏笔。</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setThreadQuery("")}
+								>
+									清空筛选
+								</button>
+							</div>
 						) : (
-							codex.threads.map((thread) => (
+							filteredThreads.map((thread) => (
 								<div key={thread.id} id={`codex-${thread.id}`}>
 									<div>
 										<strong>{thread.title}</strong>{" "}
@@ -448,7 +654,12 @@ export function CodexConsole({
 										</p>
 									</div>
 									<div
-										style={{ display: "flex", alignItems: "center", gap: 8 }}
+										style={{
+											display: "flex",
+											flexWrap: "wrap",
+											alignItems: "center",
+											gap: 8,
+										}}
 									>
 										<select
 											aria-label={`调整 ${thread.title} 状态`}
@@ -468,6 +679,13 @@ export function CodexConsole({
 												</option>
 											))}
 										</select>
+										<button
+											type="button"
+											className="btn sm"
+											onClick={() => startThreadEdit(thread)}
+										>
+											编辑
+										</button>
 										{confirmDeleteKey === `thread:${thread.id}` ? (
 											<>
 												<button
@@ -510,9 +728,22 @@ export function CodexConsole({
 							))
 						)}
 					</div>
-					<div style={{ display: "grid", gap: 8 }}>
+					<form
+						style={{ display: "grid", gap: 8 }}
+						onSubmit={(event) => {
+							event.preventDefault();
+							saveThread();
+						}}
+						onKeyDown={(event) => {
+							if (event.key === "Escape" && editingThreadId !== null) {
+								event.stopPropagation();
+								cancelThreadEdit();
+							}
+						}}
+					>
 						<input
 							type="text"
+							className="v4in"
 							aria-label="伏笔标题"
 							placeholder="伏笔内容，例如：钟楼密室里缺失的那把铜钥匙"
 							value={threadTitle}
@@ -540,30 +771,68 @@ export function CodexConsole({
 								onChange={(event) => setThreadLocationId(event.target.value)}
 							>
 								<option value="">不限定地点</option>
-								{codex.profiles.map((p) => (
-									<option key={p.entityId} value={p.entityId}>
-										{p.name}
+								{missingLocationProfile !== null ? (
+									<option value={missingLocationProfile.entityId}>
+										{missingLocationProfile.name}
 									</option>
-								))}
+								) : null}
+								{locationProfiles.length === 0 ? (
+									<option value="" disabled>
+										暂无地点条目（可在角色花名册新建地点）
+									</option>
+								) : (
+									locationProfiles.map((p) => (
+										<option key={p.entityId} value={p.entityId}>
+											{p.name}
+										</option>
+									))
+								)}
 							</select>
 						</div>
 						<input
 							type="text"
+							className="v4in"
 							aria-label="关联角色名称"
 							placeholder="关联角色名称（用顿号或逗号隔开，可选）"
 							value={threadEntityIds}
 							onChange={(event) => setThreadEntityIds(event.target.value)}
 						/>
-						<div>
-							<button
-								type="button"
-								className="btn gold sm"
-								onClick={createThread}
-							>
-								添加伏笔
+						{codex.profiles.filter((p) => p.kind === "character").length > 0 ? (
+							<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+								{codex.profiles
+									.filter((p) => p.kind === "character")
+									.slice(0, 12)
+									.map((p) => {
+										const picked = splitList(threadEntityIds).includes(p.name);
+										return (
+											<button
+												key={p.entityId}
+												type="button"
+												className="chip"
+												aria-pressed={picked}
+												onClick={() => toggleThreadEntityName(p.name)}
+											>
+												{p.name}
+											</button>
+										);
+									})}
+							</div>
+						) : null}
+						<div style={{ display: "flex", gap: 8 }}>
+							<button type="submit" className="btn gold sm">
+								{editingThreadId === null ? "添加伏笔" : "保存伏笔"}
 							</button>
+							{editingThreadId !== null ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={cancelThreadEdit}
+								>
+									取消编辑
+								</button>
+							) : null}
 						</div>
-					</div>
+					</form>
 				</div>
 			) : null}
 		</section>

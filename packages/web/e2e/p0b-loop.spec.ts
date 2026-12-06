@@ -205,7 +205,8 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 	test("导入 → 重写与 Swipe 对比与分支树恢复 → 全上下文与再注入 → 导出与归档恢复 → P0-1 & P0-2", async ({
 		page,
-	}) => {
+	}, testInfo) => {
+		const isMobile = testInfo.project.name === "mobile";
 		test.setTimeout(180_000);
 		const stamp = Date.now();
 		const cardTitle = `角色卡开局-${stamp}`;
@@ -341,21 +342,33 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		const treeDrawer = page.getByRole("dialog", { name: "分支树" });
 		await expect(treeDrawer).toBeVisible();
 
-		// 切往另一条分支
+		// 切往另一条分支（390px 移动端切换后自动关闭抽屉，桌面端保持打开）
 		await treeDrawer
 			.locator(".branchtree-node", {
 				hasText: "沈青擦着茶盏，没有立刻抬头。",
 			})
 			.click();
+		if (isMobile) {
+			await expect(treeDrawer).toHaveCount(0);
+		}
 		await expect(page.locator("#script")).toContainText(
 			"沈青擦着茶盏，没有立刻抬头。",
 		);
 		await expect(page.locator("#script")).not.toContainText(branchAMidText);
 
 		// 从分支树恢复回非叶中段节点 branchAMidText
+		if (isMobile) {
+			await page.getByRole("button", { name: "打开分支树" }).click();
+			await expect(treeDrawer).toBeVisible();
+		}
 		await treeDrawer
 			.locator(".branchtree-node", { hasText: branchAMidText })
 			.click();
+		if (isMobile) {
+			await expect(treeDrawer).toHaveCount(0);
+			await page.getByRole("button", { name: "打开分支树" }).click();
+			await expect(treeDrawer).toBeVisible();
+		}
 		await expect(treeDrawer.locator(".branchtree-meta")).toContainText(
 			"当前停在中段",
 		);
@@ -371,8 +384,12 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 			.first()
 			.click();
 		await expect(page.locator("#script")).toContainText(branchAChildPrompt);
-		await treeDrawer.getByRole("button", { name: "关闭" }).click();
-		await expect(treeDrawer).toHaveCount(0);
+		if (isMobile) {
+			await expect(treeDrawer).toHaveCount(0);
+		} else {
+			await treeDrawer.getByRole("button", { name: "关闭" }).click();
+			await expect(treeDrawer).toHaveCount(0);
+		}
 		await expectNoHorizontalOverflow(page);
 
 		// ── 步骤 3：启用原样设定书触发并收紧预算制造 dropped → 从楼层与 Dock 打开「本轮上下文全文」→ 校验洁净度与 note_prompt → 一键下轮带入 ──
