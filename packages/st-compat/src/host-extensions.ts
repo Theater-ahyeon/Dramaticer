@@ -27,6 +27,7 @@ import {
 	type StCardUiFloorWindowItem,
 	type StCardUiLoreItem,
 	buildStCardUiScript,
+	wrapStCompatClassicScript,
 } from "./st-renderer/shim.js";
 import {
 	createStCardContentCodec,
@@ -122,15 +123,20 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			permissions: [...ST_RENDERER_PERMISSIONS],
 			allowedStatePrefixes: [...ST_RENDERER_ALLOWED_STATE_PREFIXES],
 			bootstrapScript,
-			scripts: config.scripts.map((s) => ({
-				id: s.id,
-				name: s.name,
-				content: s.content,
-				isModule:
+			scripts: config.scripts.map((s) => {
+				const isModule =
 					/^\s*(?:import(?:\s+[\s\S]*?\s+from\s+|\s*["'])|export\s+)/m.test(
 						s.content,
-					),
-			})),
+					);
+				return {
+					id: s.id,
+					name: s.name,
+					content: isModule
+						? s.content
+						: wrapStCompatClassicScript(s.name, s.content),
+					isModule,
+				};
+			}),
 			events: ST_HELPER_TAVERN_EVENTS,
 		};
 	},

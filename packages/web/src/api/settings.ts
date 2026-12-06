@@ -17,6 +17,7 @@ import type {
 	SandboxBackgroundGenerateResult,
 	SandboxCapabilityUpdateRequest,
 	SandboxDomainUpdateRequest,
+	SandboxDynamicEvalUpdateRequest,
 	SandboxFloorsMutateRequest,
 	SandboxFloorsMutateResult,
 	SandboxFloorsView,
@@ -120,6 +121,18 @@ export function createSettingsApi(http: HttpTransport) {
 			return http.json<StorySandboxView>(
 				"POST",
 				`${storyPath(storyId)}/sandbox/capabilities`,
+				payload,
+			);
+		},
+
+		updateSandboxDynamicEval: async (
+			storyId: string,
+			allowDynamicEval: boolean,
+		): Promise<StorySandboxView> => {
+			const payload: SandboxDynamicEvalUpdateRequest = { allowDynamicEval };
+			return http.json<StorySandboxView>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/dynamic-eval`,
 				payload,
 			);
 		},

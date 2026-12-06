@@ -184,6 +184,7 @@ export class ApiClient {
 	readonly updateSandboxDomain: SettingsApi["updateSandboxDomain"];
 	readonly trustSandboxPublicAssets: SettingsApi["trustSandboxPublicAssets"];
 	readonly updateSandboxCapability: SettingsApi["updateSandboxCapability"];
+	readonly updateSandboxDynamicEval: SettingsApi["updateSandboxDynamicEval"];
 	readonly getStorySandboxHost: SettingsApi["getStorySandboxHost"];
 	readonly getSandboxStorage: SettingsApi["getSandboxStorage"];
 	readonly mutateSandboxStorage: SettingsApi["mutateSandboxStorage"];
@@ -367,6 +368,7 @@ export class ApiClient {
 		this.updateSandboxDomain = settings.updateSandboxDomain;
 		this.trustSandboxPublicAssets = settings.trustSandboxPublicAssets;
 		this.updateSandboxCapability = settings.updateSandboxCapability;
+		this.updateSandboxDynamicEval = settings.updateSandboxDynamicEval;
 		this.getStorySandboxHost = settings.getStorySandboxHost;
 		this.getSandboxStorage = settings.getSandboxStorage;
 		this.mutateSandboxStorage = settings.mutateSandboxStorage;

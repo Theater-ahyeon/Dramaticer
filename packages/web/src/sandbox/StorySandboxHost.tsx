@@ -12,6 +12,7 @@ import type {
 	SandboxPromptInjectRequest,
 	SandboxPromptUninjectRequest,
 	StorySandboxHostBootstrapView,
+	StorySandboxView,
 } from "@dramaticer/protocol";
 import {
 	type ReactNode,
@@ -22,9 +23,13 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";
 import { onThemeChange } from "../v4/stage";
+import { useToast } from "../v4/ui";
+import { partitionPublicAssetSuggestions } from "./CardFrontendBanner";
+import "./StorySandboxHost.css";
 import {
 	FLOOR_SANDBOX_ATTRIBUTES,
 	MAX_FLOOR_BRIDGE_TEXT,
@@ -34,6 +39,13 @@ import {
 	readFloorSandboxTheme,
 } from "./floor-sandbox";
 import {
+	type SandboxDiagnosticItem,
+	appendSandboxDiagnostic,
+	diagnoseSandboxCapabilityDenied,
+	diagnoseSandboxRuntimeError,
+	diagnoseSandboxViolation,
+} from "./sandbox-diagnostics";
+import {
 	MAX_EVENT_LOOP_DEPTH,
 	type StorySandboxEventBus,
 	createFrameTokenBucket,
@@ -41,6 +53,7 @@ import {
 } from "./story-event-bus";
 import {
 	StorySandboxContextProvider,
+	notifyStorySandboxRefresh,
 	useStorySandboxHost,
 } from "./story-sandbox-context";
 
@@ -175,6 +188,31 @@ export function createStorySandboxHeadController(
 	};
 }
 
+function SandboxSettingsLink({
+	storyId,
+	label = "权限设置",
+	onNavigate,
+}: {
+	readonly storyId: string;
+	readonly label?: string;
+	readonly onNavigate: () => void;
+}) {
+	const inRouter = useInRouterContext();
+	const target = `/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`;
+	if (inRouter) {
+		return (
+			<Link to={target} className="btn ghost sm" onClick={onNavigate}>
+				{label}
+			</Link>
+		);
+	}
+	return (
+		<a href={target} className="btn ghost sm" onClick={onNavigate}>
+			{label}
+		</a>
+	);
+}
+
 export function StorySandboxProvider({
 	storyId,
 	children,
@@ -192,33 +230,85 @@ export function StorySandboxProvider({
 
 export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	const {
+		storyId: activeStoryId,
 		openMode,
 		preferMode,
+		hasVisibleUi,
 		eventBus,
 		reloadTick,
 		closeHost,
 		toggleMode,
+		toggleFullscreen,
 		disableSandbox,
 		setOverlays,
 		setHostEnabled,
+		setHasVisibleUi,
+		setDiagnosticCount,
+		reloadHost,
 		onFloorMutated,
 	} = useStorySandboxHost();
+	const toast = useToast();
+	const isActiveStory = activeStoryId === storyId;
+
 	const [bootstrap, setBootstrap] =
 		useState<StorySandboxHostBootstrapView | null>(null);
+	const [sandboxMeta, setSandboxMeta] = useState<StorySandboxView | null>(null);
 	const [theme, setTheme] = useState(readFloorSandboxTheme);
 	const [zoomed, setZoomed] = useState<string | null>(null);
+	const [frameReady, setFrameReady] = useState(false);
+	const [diagnostics, setDiagnostics] = useState<
+		readonly SandboxDiagnosticItem[]
+	>([]);
+	const [confirmDisable, setConfirmDisable] = useState(false);
+	const [confirmDynamicEval, setConfirmDynamicEval] = useState(false);
+	const [actionBusyId, setActionBusyId] = useState<string | null>(null);
+
+	const portalRef = useRef<HTMLDivElement | null>(null);
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 	const pendingOpsRef = useRef<PendingStorageOp[]>([]);
 	const flushTimerRef = useRef<number | null>(null);
 
-	// 换故事时清空挂起存储写入队列。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零
+	const pushDiagnostic = useCallback((item: SandboxDiagnosticItem | null) => {
+		if (item === null) return;
+		setDiagnostics((previous) => appendSandboxDiagnostic(previous, item));
+	}, []);
+
+	useEffect(() => {
+		setDiagnosticCount(diagnostics.length);
+	}, [diagnostics.length, setDiagnosticCount]);
+
+	// 收起面板时为隐藏容器打上 inert，避免隐藏 iframe 抢占键盘 Tab 焦点环。
+	useEffect(() => {
+		const el = portalRef.current;
+		if (el !== null) {
+			el.inert = openMode === "closed";
+		}
+		if (openMode === "closed") {
+			setConfirmDisable(false);
+			setConfirmDynamicEval(false);
+		}
+	}, [openMode]);
+
+	// 换故事、重新加载或离开故事路由时彻底重置状态与报错，绝不向其它页面残留。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换或离开故事时清零所有沙箱宿主状态
 	useEffect(() => {
 		pendingOpsRef.current = [];
-	}, [storyId]);
+		setFrameReady(false);
+		setDiagnostics([]);
+		setZoomed(null);
+		setConfirmDisable(false);
+		setConfirmDynamicEval(false);
+		setActionBusyId(null);
+		setHasVisibleUi(false);
+		if (!isActiveStory) {
+			setBootstrap(null);
+			setSandboxMeta(null);
+		}
+	}, [storyId, isActiveStory, reloadTick, setHasVisibleUi]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick 显式触发重新读取宿主配置
 	useEffect(() => {
+		if (!isActiveStory) return;
 		let active = true;
 		api
 			.getStorySandboxHost(storyId)
@@ -235,7 +325,23 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		return () => {
 			active = false;
 		};
-	}, [storyId, reloadTick, setHostEnabled]);
+	}, [storyId, isActiveStory, reloadTick, setHostEnabled]);
+
+	// 面板打开时懒加载沙箱摘要，用于在空界面状态下给出待允许外部资源一键引导。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 面板打开或重载时刷新一次沙箱域名摘要
+	useEffect(() => {
+		if (!isActiveStory || openMode === "closed") return;
+		let active = true;
+		api
+			.getStorySandbox(storyId)
+			.then((view) => {
+				if (active) setSandboxMeta(view);
+			})
+			.catch(() => {});
+		return () => {
+			active = false;
+		};
+	}, [storyId, isActiveStory, openMode, reloadTick]);
 
 	useEffect(() => {
 		const update = () => {
@@ -281,13 +387,17 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		window.addEventListener("pagehide", onPageHide);
 		return () => {
 			window.removeEventListener("pagehide", onPageHide);
+			if (flushTimerRef.current !== null) {
+				window.clearTimeout(flushTimerRef.current);
+				flushTimerRef.current = null;
+			}
 			flushPendingStorage(true);
 		};
 	}, [flushPendingStorage]);
 
 	// 宿主消息总线与 13 能力桥分发
 	useEffect(() => {
-		if (storyId === null || bootstrap === null || !bootstrap.enabled) return;
+		if (!isActiveStory || bootstrap === null || !bootstrap.enabled) return;
 		const frame = frameRef.current;
 		if (frame === null) return;
 		const hostFrameId = `story-host:${storyId}`;
@@ -365,8 +475,22 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			const msg = parseFloorSandboxMessage(event.data);
 			if (msg === null) return;
+			if (msg.kind === "ready") {
+				setFrameReady(true);
+				return;
+			}
+			if (msg.kind === "ui-mounted") {
+				setHasVisibleUi(msg.mounted);
+				return;
+			}
+			if (msg.kind === "runtime-error") {
+				record("bridge", msg.scriptName || "script", msg.message);
+				pushDiagnostic(diagnoseSandboxRuntimeError(msg));
+				return;
+			}
 			if (msg.kind === "violation") {
 				record(msg.rejection, msg.target, msg.reason);
+				pushDiagnostic(diagnoseSandboxViolation(msg));
 				return;
 			}
 			if (msg.kind === "storage-flush") {
@@ -459,6 +583,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 						: `渲染器没有声明 ${cap} 权限`;
 				reply(id, false, undefined, reason);
 				record("bridge", method, reason);
+				pushDiagnostic(diagnoseSandboxCapabilityDenied(cap));
 				return;
 			}
 
@@ -536,12 +661,13 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 					case "mutateFloors": {
 						const reqBody = args[0] as {
 							readonly operations: readonly {
-								readonly op: "set" | "create";
+								readonly op: "set" | "create" | "delete";
 								readonly message_id?: number;
 								readonly message?: string;
 								readonly is_hidden?: boolean;
 								readonly swipe_id?: number;
 								readonly role?: "user" | "assistant" | "system";
+								readonly mode?: "hide" | "branch";
 							}[];
 						};
 						return await headController.mutateFloors(
@@ -639,20 +765,24 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		};
 	}, [
 		storyId,
+		isActiveStory,
 		bootstrap,
 		eventBus,
 		flushPendingStorage,
 		onFloorMutated,
+		pushDiagnostic,
+		setHasVisibleUi,
 		setOverlays,
 	]);
 
 	const srcDoc = useMemo(() => {
-		if (bootstrap === null || !bootstrap.enabled) return null;
+		if (!isActiveStory || bootstrap === null || !bootstrap.enabled) return null;
 		return buildFloorSandboxDocument({
 			html: '<div id="st-host-root" class="st-card-ui"></div>',
 			script: null,
 			style: null,
 			allowedDomainGroups: bootstrap.allowedDomainGroups,
+			allowDynamicEval: bootstrap.allowDynamicEval === true,
 			theme,
 			permissions: bootstrap.permissions,
 			bootNonce: bootstrap.bootNonce,
@@ -663,13 +793,56 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			inlineScripts: bootstrap.inlineScripts,
 			storageSnapshot: bootstrap.storageSnapshot,
 		});
-	}, [bootstrap, theme]);
+	}, [isActiveStory, bootstrap, theme]);
+
+	const pendingPublicPartition = useMemo(
+		() =>
+			sandboxMeta === null
+				? null
+				: partitionPublicAssetSuggestions(
+						sandboxMeta.detectedDomainSuggestions,
+						sandboxMeta.allowedDomainGroups,
+					),
+		[sandboxMeta],
+	);
+
+	const runDiagnosticAction = async (
+		busyId: string,
+		fn: () => Promise<void>,
+		successMessage: string,
+	) => {
+		if (actionBusyId !== null) return;
+		setActionBusyId(busyId);
+		try {
+			await fn();
+			setConfirmDynamicEval(false);
+			notifyStorySandboxRefresh(storyId);
+			reloadHost();
+			toast(successMessage);
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error));
+		} finally {
+			setActionBusyId(null);
+		}
+	};
+
+	const dismissDiagnostic = (id: string) => {
+		setDiagnostics((prev) => prev.filter((item) => item.id !== id));
+	};
 
 	const portalTarget = typeof document !== "undefined" ? document.body : null;
-	if (portalTarget === null || srcDoc === null) return null;
+	if (!isActiveStory || portalTarget === null || srcDoc === null) return null;
+
+	const titlePrefix = hasVisibleUi ? "原卡界面" : "原卡面板";
+	const panelTitle = bootstrap?.characterName
+		? `${titlePrefix} · ${bootstrap.characterName}`
+		: hasVisibleUi
+			? "原卡界面"
+			: "原卡交互面板";
 
 	return createPortal(
 		<div
+			ref={portalRef}
 			key={storyId}
 			className={
 				openMode === "closed"
@@ -678,30 +851,255 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			data-testid="story-sandbox-host"
 			aria-hidden={openMode === "closed"}
+			onClick={(event) => {
+				if (event.target === event.currentTarget && openMode !== "closed") {
+					closeHost();
+				}
+			}}
+			onKeyDown={(event) => {
+				if (event.key === "Escape" && openMode !== "closed") {
+					event.preventDefault();
+					closeHost();
+				}
+			}}
 		>
-			<section className="story-sandbox-panel" aria-label="原卡交互面板">
+			<section
+				className="story-sandbox-panel"
+				role={openMode === "closed" ? undefined : "dialog"}
+				aria-modal={
+					openMode === "modal" || openMode === "fullscreen" ? true : undefined
+				}
+				aria-label={hasVisibleUi ? "原卡界面" : "原卡交互面板"}
+			>
 				<header className="story-sandbox-bar">
-					<strong>
-						{bootstrap?.characterName
-							? `原卡面板 · ${bootstrap.characterName}`
-							: "原卡交互面板"}
+					<strong className="story-sandbox-title">
+						<span>{panelTitle}</span>
+						{hasVisibleUi ? (
+							<span className="story-sandbox-ui-badge">已挂载</span>
+						) : null}
 					</strong>
 					<div className="story-sandbox-bar-actions">
 						<button type="button" className="btn ghost sm" onClick={toggleMode}>
-							{preferMode === "drawer" ? "弹窗视图" : "抽屉视图"}
+							{preferMode === "modal" ? "抽屉视图" : "弹窗视图"}
 						</button>
 						<button
 							type="button"
-							className="btn ghost sm danger"
-							onClick={() => void disableSandbox()}
+							className="btn ghost sm"
+							onClick={toggleFullscreen}
 						>
-							停用原卡前端
+							{openMode === "fullscreen" ? "退出全屏" : "全屏"}
 						</button>
+						{confirmDisable ? (
+							<span className="story-sandbox-confirm">
+								<button
+									type="button"
+									className="btn sm danger"
+									onClick={() => {
+										setConfirmDisable(false);
+										void disableSandbox();
+									}}
+								>
+									确认停用
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setConfirmDisable(false)}
+								>
+									取消
+								</button>
+							</span>
+						) : (
+							<button
+								type="button"
+								className="btn ghost sm danger"
+								onClick={() => setConfirmDisable(true)}
+							>
+								停用原卡前端
+							</button>
+						)}
 						<button type="button" className="btn sm" onClick={closeHost}>
 							收起
 						</button>
 					</div>
 				</header>
+				{openMode !== "closed" && diagnostics.length > 0 ? (
+					<div
+						className="story-sandbox-diag"
+						data-testid="story-sandbox-diagnostics"
+					>
+						{diagnostics.map((item) => (
+							<div
+								key={item.id}
+								className={
+									item.kind === "csp-eval" || item.kind === "runtime-error"
+										? "story-sandbox-diag-card warn"
+										: "story-sandbox-diag-card"
+								}
+							>
+								<div className="story-sandbox-diag-body">
+									<strong>{item.title}</strong>
+									<p>{item.detail}</p>
+								</div>
+								<div className="story-sandbox-diag-actions">
+									{item.kind === "csp-eval" ? (
+										confirmDynamicEval ? (
+											<span className="story-sandbox-confirm">
+												<button
+													type="button"
+													className="btn sm danger"
+													disabled={actionBusyId !== null}
+													onClick={() =>
+														void runDiagnosticAction(
+															item.id,
+															async () => {
+																await api.updateSandboxDynamicEval(
+																	storyId,
+																	true,
+																);
+															},
+															"已对当前故事允许动态脚本，正在重新加载",
+														)
+													}
+												>
+													确认开启（仅本故事）
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDynamicEval(false)}
+												>
+													取消
+												</button>
+											</span>
+										) : (
+											<button
+												type="button"
+												className="btn sm gold"
+												disabled={actionBusyId !== null}
+												onClick={() => setConfirmDynamicEval(true)}
+											>
+												允许动态脚本（高风险）
+											</button>
+										)
+									) : null}
+									{item.kind === "blocked-domain" &&
+									item.suggestedGroup !== "api" ? (
+										<button
+											type="button"
+											className="btn sm gold"
+											disabled={actionBusyId !== null}
+											onClick={() =>
+												void runDiagnosticAction(
+													item.id,
+													async () => {
+														await api.trustSandboxPublicAssets(storyId, {
+															enableSandbox: true,
+															domains: [item.domain],
+														});
+													},
+													`已允许外部资源 ${item.domain}`,
+												)
+											}
+										>
+											允许外部资源
+										</button>
+									) : null}
+									{item.kind === "missing-capability" ? (
+										<button
+											type="button"
+											className="btn sm gold"
+											disabled={actionBusyId !== null}
+											onClick={() =>
+												void runDiagnosticAction(
+													item.id,
+													async () => {
+														await api.updateSandboxCapability(
+															storyId,
+															item.capability,
+															true,
+														);
+													},
+													`已授予权限：${item.title.replace(/^缺少权限：/, "")}`,
+												)
+											}
+										>
+											授予此项权限
+										</button>
+									) : null}
+									{item.kind === "runtime-error" ||
+									item.kind === "security-parent" ? (
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={reloadHost}
+										>
+											重新加载
+										</button>
+									) : null}
+									<SandboxSettingsLink
+										storyId={storyId}
+										onNavigate={closeHost}
+									/>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => dismissDiagnostic(item.id)}
+									>
+										忽略
+									</button>
+								</div>
+							</div>
+						))}
+					</div>
+				) : null}
+				{openMode !== "closed" &&
+				diagnostics.length === 0 &&
+				frameReady &&
+				!hasVisibleUi ? (
+					<div
+						className="story-sandbox-empty-hint"
+						data-testid="story-sandbox-empty-hint"
+					>
+						<span>
+							{pendingPublicPartition !== null &&
+							pendingPublicPartition.pendingPublicCount > 0
+								? `检测到 ${pendingPublicPartition.pendingPublicCount} 个外部资源尚未允许，可能影响界面显示。`
+								: "原卡后台脚本已运行，当前没有独立主界面。"}
+						</span>
+						<div className="story-sandbox-diag-actions">
+							{pendingPublicPartition !== null &&
+							pendingPublicPartition.pendingPublicCount > 0 ? (
+								<button
+									type="button"
+									className="btn sm gold"
+									disabled={actionBusyId !== null}
+									onClick={() =>
+										void runDiagnosticAction(
+											"trust-public",
+											async () => {
+												await api.trustSandboxPublicAssets(storyId, {
+													enableSandbox: true,
+												});
+											},
+											"已允许检测到的图片与脚本资源",
+										)
+									}
+								>
+									允许外部资源
+								</button>
+							) : null}
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={reloadHost}
+							>
+								重新加载
+							</button>
+							<SandboxSettingsLink storyId={storyId} onNavigate={closeHost} />
+						</div>
+					</div>
+				) : null}
 				<iframe
 					ref={frameRef}
 					title="故事级原卡交互沙箱"

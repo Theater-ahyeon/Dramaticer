@@ -25,6 +25,8 @@ export interface SandboxCspOptions {
 	/** 本地静态资产根来源（仅用于 `/sandbox-assets/<bootNonce>/` 脚本、样式与字体，严禁进入 connect-src）。 */
 	readonly localAssetOrigin?: string | null;
 	readonly bootNonce?: string | null;
+	/** 高风险显式开关（默认关闭，I18）：仅当玩家对当前故事显式开启时才在 script-src 附加 `'unsafe-eval'`。 */
+	readonly allowDynamicEval?: boolean;
 }
 
 export function isSandboxDomainGroup(
@@ -534,6 +536,7 @@ export function buildSandboxContentSecurityPolicy(
 
 	const scriptSources = [
 		"'unsafe-inline'",
+		...(input.allowDynamicEval === true ? ["'unsafe-eval'"] : []),
 		...(assetPrefix === null ? [] : [assetPrefix]),
 		...cdnHttpsOrigins,
 	];

@@ -55,6 +55,7 @@ export interface FloorRenderView {
 	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly failures: readonly FloorRenderFailureView[];
 	readonly isHidden?: boolean;
+	readonly allowDynamicEval?: boolean;
 	readonly bootNonce?: string;
 	readonly vendorAssets?: SandboxVendorAssetUrls;
 	readonly externalAssets?: readonly SandboxAssetLinkView[];
@@ -93,6 +94,8 @@ export interface StorySandboxView {
 	readonly detectedDomains: readonly string[];
 	readonly detectedDomainSuggestions: readonly SandboxDomainSuggestionView[];
 	readonly grantedCapabilities: readonly SandboxBridgeCapability[];
+	/** 高风险显式开关：是否允许该故事沙箱使用动态脚本求值（默认 false，I18）。 */
+	readonly allowDynamicEval?: boolean;
 	readonly renderers: readonly StoryFloorRendererView[];
 }
 
@@ -105,6 +108,11 @@ export interface SandboxDomainUpdateRequest {
 export interface SandboxCapabilityUpdateRequest {
 	readonly capability: SandboxBridgeCapability;
 	readonly granted: boolean;
+}
+
+/** 单故事显式开启或关闭动态脚本求值（CSP `'unsafe-eval'`，默认关闭，I18）。 */
+export interface SandboxDynamicEvalUpdateRequest {
+	readonly allowDynamicEval: boolean;
 }
 
 /** 一键启用原卡前端并放行检测到的公共媒体与前端库域名（严禁自动放行 `api` 或内网 SSRF，I18）。 */
@@ -316,6 +324,7 @@ export interface StorySandboxHostBootstrapView {
 	readonly inlineScripts: readonly StorySandboxHostInlineScript[];
 	readonly allowedDomainGroups: SandboxAllowedDomainGroupsView;
 	readonly grantedCapabilities: readonly SandboxBridgeCapability[];
+	readonly allowDynamicEval?: boolean;
 	readonly permissions: readonly SandboxBridgeCapability[];
 	readonly storageQuotaBytes: number;
 	readonly storageSnapshot: {

@@ -44,6 +44,7 @@ export interface FloorFrameProps {
 	readonly render: FloorRenderView;
 	readonly allowedDomainGroups?: SandboxDomainGroups;
 	readonly allowedDomains?: readonly string[];
+	readonly allowDynamicEval?: boolean;
 	readonly grantedCapabilities?: readonly SandboxBridgeCapability[];
 	readonly headNodeId?: string | null;
 	readonly headRevision?: number;
@@ -62,8 +63,10 @@ export interface FloorFrameProps {
 export function buildFloorFrameKey(
 	nodeId: string,
 	groups: SandboxDomainGroups,
+	allowDynamicEval = false,
 ): string {
-	return `${nodeId}:${groups.media.join(",")}|${groups.cdn.join(",")}|${groups.api.join(",")}`;
+	const base = `${nodeId}:${groups.media.join(",")}|${groups.cdn.join(",")}|${groups.api.join(",")}`;
+	return allowDynamicEval ? `${base}|eval` : base;
 }
 
 export function FloorFrame({
@@ -71,6 +74,7 @@ export function FloorFrame({
 	render,
 	allowedDomainGroups,
 	allowedDomains,
+	allowDynamicEval,
 	grantedCapabilities = [],
 	headNodeId = null,
 	headRevision = 0,
@@ -131,7 +135,13 @@ export function FloorFrame({
 			},
 		[allowedDomainGroups, allowedDomains],
 	);
-	const frameKey = buildFloorFrameKey(render.nodeId, groups);
+	const effectiveAllowDynamicEval =
+		allowDynamicEval ?? render.allowDynamicEval === true;
+	const frameKey = buildFloorFrameKey(
+		render.nodeId,
+		groups,
+		effectiveAllowDynamicEval,
+	);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: frameKey 变化会重建 iframe，必须重新绑定新 contentWindow 并复位高度
 	useEffect(() => {
@@ -325,13 +335,14 @@ export function FloorFrame({
 				script: render.script,
 				style: render.style,
 				allowedDomainGroups: groups,
+				allowDynamicEval: effectiveAllowDynamicEval,
 				theme: initialThemeRef.current,
 				permissions,
 				bootNonce: render.bootNonce ?? null,
 				vendorAssets: render.vendorAssets ?? null,
 				externalAssets: render.externalAssets ?? [],
 			}),
-		[render, groups, permissions],
+		[render, groups, effectiveAllowDynamicEval, permissions],
 	);
 
 	return (

@@ -20,6 +20,7 @@ const ALLOWED_DOMAIN_GROUPS_KEY = "sandbox.allowedDomainGroups";
 const DETECTED_DOMAINS_KEY = "sandbox.detectedDomains";
 const DETECTED_DOMAIN_HINTS_KEY = "sandbox.detectedDomainHints";
 const GRANTED_CAPABILITIES_KEY = "sandbox.grantedCapabilities";
+const ALLOW_DYNAMIC_EVAL_KEY = "sandbox.allowDynamicEval";
 const HIDDEN_NODES_KEY = "sandbox.hiddenNodes";
 const RENDERERS_KEY = "sandbox.renderers";
 
@@ -347,6 +348,27 @@ export function setStorySandboxCapabilityGranted(
 		: current.filter((item) => item !== capability);
 	store.setStoryValue(storyId, GRANTED_CAPABILITIES_KEY, next);
 	return next;
+}
+
+/** 故事级动态脚本求值（CSP `'unsafe-eval'`）显式开关；默认关闭（I18）。 */
+export function readStorySandboxDynamicEval(
+	store: StoryStore,
+	storyId: string,
+): boolean {
+	return store.getStoryValue(storyId, ALLOW_DYNAMIC_EVAL_KEY) === true;
+}
+
+/** 开启或关闭单故事动态脚本求值（仅影响该故事 CSP，仍无同源/Cookie/密钥暴露，I18）。 */
+export function setStorySandboxDynamicEval(
+	store: StoryStore,
+	storyId: string,
+	allowed: boolean,
+): boolean {
+	if (typeof allowed !== "boolean") {
+		throw new Error("allowDynamicEval 必须是布尔值");
+	}
+	store.setStoryValue(storyId, ALLOW_DYNAMIC_EVAL_KEY, allowed);
+	return allowed;
 }
 
 /** 从卡的 `extensions.dramaticer.plugins` 里安装随卡带的渲染器；其它插件类型忽略。 */

@@ -15,6 +15,7 @@ import {
 	readStoryFloorRenderers,
 	readStoryHiddenFloorIds,
 	readStoryPluginScopeState,
+	readStorySandboxDynamicEval,
 	readStorySandboxGrantedCapabilities,
 	resolveSandboxBridgeCapabilities,
 } from "@dramaticer/core";
@@ -72,6 +73,7 @@ export async function renderStoryFloors(
 		store,
 		storyId,
 	);
+	const allowDynamicEval = readStorySandboxDynamicEval(store, storyId);
 	const hiddenSet = new Set(readStoryHiddenFloorIds(store, storyId));
 	const loadFailures: FloorRenderFailureView[] = scope.rendererLoadFailures.map(
 		(failure) => ({ renderer: failure.renderer, error: failure.error }),
@@ -150,6 +152,9 @@ export async function renderStoryFloors(
 				permissions: resolvedPermissions,
 				failures: [...loadFailures, ...outcome.failures.map(toFailureView)],
 				...(isHidden ? { isHidden: true } : {}),
+				...(allowDynamicEval && outcome.floor !== null
+					? { allowDynamicEval: true }
+					: {}),
 				...(options.sandboxAssets !== undefined && outcome.floor !== null
 					? {
 							bootNonce: options.sandboxAssets.bootNonce,

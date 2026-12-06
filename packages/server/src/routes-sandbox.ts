@@ -39,6 +39,7 @@ import {
 	readStoryPluginScopeState,
 	readStorySandboxDetectedDomainHints,
 	readStorySandboxDomains,
+	readStorySandboxDynamicEval,
 	readStorySandboxGrantedCapabilities,
 	readStorySandboxPromptInjections,
 	recordSandboxRejection,
@@ -47,6 +48,7 @@ import {
 	setStoryFloorHidden,
 	setStoryFloorRendererEnabled,
 	setStorySandboxCapabilityGranted,
+	setStorySandboxDynamicEval,
 	storySandboxRendererSummaries,
 	updateStoryPluginScope,
 	upsertStorySandboxPromptInjections,
@@ -137,6 +139,7 @@ export function sandboxView(
 		store,
 		storyId,
 	);
+	const allowDynamicEval = readStorySandboxDynamicEval(store, storyId);
 	const cardSandboxEnabled = isCardSandboxEnabled(store, storyId, scope);
 	const hostSummaries = extensions.floorRenderers.providers.flatMap(
 		(provider) => {
@@ -167,6 +170,7 @@ export function sandboxView(
 		detectedDomains: domains.detected,
 		detectedDomainSuggestions,
 		grantedCapabilities,
+		allowDynamicEval,
 		renderers: [
 			...storySandboxRendererSummaries(store, storyId),
 			...hostSummaries,
@@ -386,6 +390,24 @@ export async function handleStorySandboxRoute(
 			capability as SandboxBridgeCapability,
 			granted,
 		);
+		await options.scopeManager?.disposeStory(storyId);
+		await options.runtime?.disposeStory(storyId);
+		const view: StorySandboxView = sandboxView(
+			options.store,
+			storyId,
+			options.extensions,
+		);
+		sendJson(res, 200, view);
+		return;
+	}
+	if (rest[0] === "dynamic-eval" && rest.length === 1) {
+		requireMethod(method, ["POST"]);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, ["allowDynamicEval"]);
+		if (typeof body.allowDynamicEval !== "boolean") {
+			throw fieldError("allowDynamicEval", "allowDynamicEval 必须是布尔值");
+		}
+		setStorySandboxDynamicEval(options.store, storyId, body.allowDynamicEval);
 		await options.scopeManager?.disposeStory(storyId);
 		await options.runtime?.disposeStory(storyId);
 		const view: StorySandboxView = sandboxView(
@@ -1599,6 +1621,7 @@ async function buildStorySandboxHostView(
 		inlineScripts,
 		allowedDomainGroups: domains.allowedGroups,
 		grantedCapabilities,
+		allowDynamicEval: readStorySandboxDynamicEval(options.store, storyId),
 		permissions,
 		storageQuotaBytes: SANDBOX_STORAGE_STORY_QUOTA_BYTES,
 		storageSnapshot: {

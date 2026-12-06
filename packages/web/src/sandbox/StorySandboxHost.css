@@ -1,0 +1,102 @@
+/* StorySandboxHost 专属样式（随宿主懒加载，不占首屏 CSS 预算；全部引用设计令牌） */
+.story-sandbox-portal.open.fullscreen {
+	padding: 0;
+	justify-content: stretch;
+	align-items: stretch;
+}
+.story-sandbox-portal.open.fullscreen .story-sandbox-panel {
+	width: 100vw;
+	height: 100vh;
+	max-width: 100vw;
+	max-height: 100vh;
+	border: 0;
+	border-radius: 0;
+}
+.story-sandbox-title {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.story-sandbox-ui-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 7px;
+	border-radius: var(--r-pill, 999px);
+	font-size: 12px;
+	font-weight: 500;
+	color: var(--ok);
+	background: var(--ok-wash);
+	flex-shrink: 0;
+}
+.story-sandbox-confirm {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px 6px;
+	border-radius: var(--r-sm, 6px);
+	background: var(--bad-wash);
+	border: 1px solid var(--bad);
+}
+.story-sandbox-diag {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 10px 14px;
+	border-bottom: 1px solid var(--line);
+	background: var(--raise);
+	max-height: 40%;
+	overflow-y: auto;
+}
+.story-sandbox-diag-card {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 8px 10px;
+	border-radius: var(--r-sm, 6px);
+	border: 1px solid var(--line);
+	background: var(--sheet);
+}
+.story-sandbox-diag-card.warn {
+	border-color: var(--bad);
+	background: var(--bad-wash);
+}
+.story-sandbox-diag-body {
+	flex: 1 1 200px;
+	min-width: 0;
+}
+.story-sandbox-diag-body strong {
+	display: block;
+	font-size: 13px;
+	color: var(--ink);
+}
+.story-sandbox-diag-body p {
+	margin: 2px 0 0;
+	font-size: 12px;
+	line-height: 1.5;
+	color: var(--muted);
+	word-break: break-word;
+}
+.story-sandbox-diag-actions {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.story-sandbox-empty-hint {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 8px 14px;
+	border-bottom: 1px solid var(--line);
+	background: var(--raise);
+	font-size: 13px;
+	color: var(--muted);
+}

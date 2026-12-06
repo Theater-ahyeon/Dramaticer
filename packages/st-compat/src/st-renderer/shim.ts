@@ -116,6 +116,30 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function report(error) {
 		console.error("[st-compat]", error);
 	}
+	function postRuntimeError(scriptName, error, code) {
+		var message = error && error.message ? String(error.message) : String(error || "未知脚本错误");
+		var resolvedCode = code || "script";
+		if (resolvedCode === "script" && /unsafe-eval|EvalError|Content Security Policy/i.test(message)) {
+			resolvedCode = "eval";
+		} else if (resolvedCode === "script" && error && error.name === "SecurityError") {
+			resolvedCode = "security";
+		}
+		try {
+			if (typeof parent !== "undefined" && parent && typeof parent.postMessage === "function") {
+				parent.postMessage({
+					type: "floor:runtime-error",
+					scriptName: String(scriptName || "").slice(0, 120),
+					message: message.slice(0, 500),
+					code: resolvedCode
+				}, "*");
+			}
+		} catch (_ignored) {}
+	}
+	function reportRuntimeError(scriptName, error) {
+		var message = error && error.message ? error.message : String(error);
+		report("脚本「" + scriptName + "」运行失败：" + message);
+		postRuntimeError(scriptName, error, "script");
+	}
 	function reportSecurityError(scriptName, error) {
 		var message = error && error.message ? error.message : String(error);
 		report("脚本「" + scriptName + "」触发安全隔离：" + message);
@@ -129,6 +153,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				}, "*");
 			}
 		} catch (_ignored) {}
+		postRuntimeError(scriptName, error, "security");
 	}
 	function splitPath(path) {
 		if (Array.isArray(path)) return path.map(String);
@@ -457,10 +482,123 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function getCurrentMessageId() {
 		return getLastMessageId();
 	}
+	function ensureVirtualStDom() {
+		if (typeof document === "undefined" || !document.body) return null;
+		var chatEl = document.getElementById("chat");
+		if (chatEl) return chatEl;
+		var sheld = document.getElementById("sheld");
+		if (!sheld) {
+			sheld = document.createElement("div");
+			sheld.id = "sheld";
+			sheld.setAttribute("data-st-virtual-dom", "true");
+			sheld.setAttribute("aria-hidden", "true");
+			sheld.style.display = "none";
+			document.body.appendChild(sheld);
+		}
+		chatEl = document.createElement("div");
+		chatEl.id = "chat";
+		sheld.appendChild(chatEl);
+		if (!document.getElementById("send_form")) {
+			var form = document.createElement("form");
+			form.id = "send_form";
+			var textarea = document.createElement("textarea");
+			textarea.id = "send_textarea";
+			var submitBtn = document.createElement("button");
+			submitBtn.id = "send_but";
+			submitBtn.type = "submit";
+			form.appendChild(textarea);
+			form.appendChild(submitBtn);
+			form.addEventListener("submit", function (event) {
+				if (event && typeof event.preventDefault === "function") {
+					event.preventDefault();
+				}
+				var value = String(textarea.value || "").trim();
+				if (value.length === 0) return;
+				callBridge("sendMessage", value).then(function () {
+					textarea.value = "";
+				}).catch(function (err) {
+					report(err);
+				});
+			});
+			sheld.appendChild(form);
+		}
+		return chatEl;
+	}
+	function createVirtualMesNode(item) {
+		var mes = document.createElement("div");
+		mes.className = "mes";
+		var block = document.createElement("div");
+		block.className = "mes_block";
+		var chName = document.createElement("div");
+		chName.className = "ch_name";
+		var nameSpan = document.createElement("span");
+		nameSpan.className = "name_text";
+		chName.appendChild(nameSpan);
+		var mesText = document.createElement("div");
+		mesText.className = "mes_text";
+		block.appendChild(chName);
+		block.appendChild(mesText);
+		mes.appendChild(block);
+		updateVirtualMesNode(mes, item);
+		return mes;
+	}
+	function updateVirtualMesNode(mes, item) {
+		var msgId = String(item.message_id);
+		var isUser = item.role === "user" ? "true" : "false";
+		var isSystem = item.role === "system" ? "true" : "false";
+		var name = String(item.name || "");
+		var nodeId = String(item.nodeId || "");
+		var isHidden = item.is_hidden ? "true" : "false";
+		var text = String(item.message || "");
+		if (mes.getAttribute("mesid") !== msgId) mes.setAttribute("mesid", msgId);
+		if (mes.getAttribute("is_user") !== isUser) mes.setAttribute("is_user", isUser);
+		if (mes.getAttribute("is_system") !== isSystem) mes.setAttribute("is_system", isSystem);
+		if (mes.getAttribute("ch_name") !== name) mes.setAttribute("ch_name", name);
+		if (mes.getAttribute("data-node-id") !== nodeId) mes.setAttribute("data-node-id", nodeId);
+		if (mes.getAttribute("data-hidden") !== isHidden) mes.setAttribute("data-hidden", isHidden);
+		var nameSpan = mes.querySelector(".name_text");
+		if (nameSpan && nameSpan.textContent !== name) {
+			nameSpan.textContent = name;
+		}
+		var mesText = mes.querySelector(".mes_text");
+		if (mesText && mesText.textContent !== text) {
+			mesText.textContent = text;
+		}
+	}
+	function syncVirtualStDom() {
+		var chatEl = ensureVirtualStDom();
+		if (!chatEl) return;
+		var existing = [];
+		var children = chatEl.children || chatEl.childNodes || [];
+		for (var c = 0; c < children.length; c += 1) {
+			var child = children[c];
+			if (!child || child.nodeType !== 1) continue;
+			var cls = String(child.className || "");
+			if (cls === "mes" || cls.indexOf("mes ") === 0 || cls.indexOf(" mes") >= 0) {
+				existing.push(child);
+			}
+		}
+		for (var i = 0; i < floorsCache.length; i += 1) {
+			var item = floorsCache[i];
+			var node = existing[i];
+			if (node) {
+				updateVirtualMesNode(node, item);
+			} else {
+				chatEl.appendChild(createVirtualMesNode(item));
+			}
+		}
+		for (var j = existing.length - 1; j >= floorsCache.length; j -= 1) {
+			if (existing[j] && existing[j].parentNode === chatEl) {
+				chatEl.removeChild(existing[j]);
+			}
+		}
+	}
+
 	function refreshChatMessages(query) {
 		return callBridge("readFloors", query || {}).then(function (result) {
 			if (result && Array.isArray(result.messages)) {
 				floorsCache = clone(result.messages);
+				syncVirtualStDom();
 			}
 			return getChatMessages();
 		});
@@ -486,6 +624,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}).then(function (result) {
 			if (result && Array.isArray(result.messages)) {
 				floorsCache = clone(result.messages);
+				syncVirtualStDom();
 			}
 			return result;
 		});
@@ -507,6 +646,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}).then(function (result) {
 			if (result && Array.isArray(result.messages)) {
 				floorsCache = clone(result.messages);
+				syncVirtualStDom();
 			}
 			return result;
 		});
@@ -540,6 +680,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}).then(function (result) {
 			if (result && Array.isArray(result.messages)) {
 				floorsCache = clone(result.messages);
+				syncVirtualStDom();
 			}
 			return result;
 		});
@@ -1059,12 +1200,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				if (isObject(payload.nativeState)) nativeView = deepFreeze(clone(payload.nativeState));
 			}
 			if (evtName === "floor:added" || evtName === "floor:updated" || evtName === "branch:switched") {
+				var emitFloorSyncEvents = function () {
+					if (evtName === "floor:added") eventEmit(boot.events.MESSAGE_RECEIVED || "message_received", getLastMessageId());
+					if (evtName === "floor:updated") eventEmit(boot.events.MESSAGE_UPDATED || "message_updated", getLastMessageId());
+					if (evtName === "branch:switched") eventEmit(boot.events.CHAT_CHANGED || "chat_changed", boot.storyId || boot.nodeId);
+					eventEmit(evtName, payload);
+				};
 				if (payload && Array.isArray(payload.floorsWindow)) {
 					floorsCache = clone(payload.floorsWindow);
+					syncVirtualStDom();
+					emitFloorSyncEvents();
+					return;
 				}
-				if (evtName === "floor:added") eventEmit(boot.events.MESSAGE_RECEIVED || "message_received", getLastMessageId());
-				if (evtName === "floor:updated") eventEmit(boot.events.MESSAGE_UPDATED || "message_updated", getLastMessageId());
-				if (evtName === "branch:switched") eventEmit(boot.events.CHAT_CHANGED || "chat_changed", boot.storyId || boot.nodeId);
+				if (window.dramaticerBridge && typeof window.dramaticerBridge.readFloors === "function") {
+					refreshChatMessages().then(emitFloorSyncEvents, emitFloorSyncEvents);
+					return;
+				}
+				syncVirtualStDom();
+				emitFloorSyncEvents();
+				return;
 			}
 			eventEmit(evtName, payload);
 		});
@@ -1129,6 +1283,59 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	window.tavern_events = boot.events;
 
 	window.__stReportSecurityError = reportSecurityError;
+	window.__stReportRuntimeError = reportRuntimeError;
+	window.__stSyncVirtualDom = syncVirtualStDom;
+
+	// 在跨源隔离沙箱中构建虚拟酒馆 DOM 镜像（#sheld / #chat / .mes > .mes_text / #send_form / #send_textarea）
+	syncVirtualStDom();
+
+	// 提供安全降级父窗口代理，避免只读挂件脚本因读取 parent.document 崩溃
+	var parentShim = {
+		isVirtualParent: true,
+		window: window,
+		self: window,
+		parent: null,
+		top: null,
+		document: typeof document !== "undefined" ? document : null,
+		location: typeof location !== "undefined" ? location : null,
+		navigator: typeof navigator !== "undefined" ? navigator : null,
+		get localStorage() { return window.localStorage; },
+		get sessionStorage() { return window.sessionStorage; },
+		get indexedDB() { return window.indexedDB; },
+		get $() { return window.$; },
+		get jQuery() { return window.jQuery; },
+		get _() { return window._; },
+		get Vue() { return window.Vue; },
+		get toastr() { return window.toastr; },
+		get SillyTavern() { return window.SillyTavern; },
+		get TavernHelper() { return window.TavernHelper; },
+		get Mvu() { return window.Mvu; },
+		postMessage: function (message, targetOrigin) {
+			try {
+				if (typeof window.postMessage === "function") {
+					window.postMessage(message, targetOrigin || "*");
+				}
+			} catch (_ignored) {}
+		},
+		addEventListener: function () {
+			return typeof window.addEventListener === "function"
+				? window.addEventListener.apply(window, arguments)
+				: undefined;
+		},
+		removeEventListener: function () {
+			return typeof window.removeEventListener === "function"
+				? window.removeEventListener.apply(window, arguments)
+				: undefined;
+		},
+		dispatchEvent: function () {
+			return typeof window.dispatchEvent === "function"
+				? window.dispatchEvent.apply(window, arguments)
+				: false;
+		}
+	};
+	parentShim.parent = parentShim;
+	parentShim.top = parentShim;
+	window.__stParentShim = Object.freeze(parentShim);
 
 	var scripts = ${scriptsJson};
 	scripts.forEach(function (entry) {
@@ -1138,17 +1345,22 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				element.type = "module";
 				element.textContent = entry.content;
 				element.addEventListener("error", function (event) {
+					reportRuntimeError(entry.name, new Error("模块脚本加载失败"));
 					console.error("[st-compat] 模块脚本「" + entry.name + "」加载失败", event);
 				});
 			} else {
 				element.textContent =
-					"try {\n\t(function () {\n\t\treturn (async function () {\n" +
+					"try {\n\t(function (parent, top) {\n\t\treturn (async function () {\n" +
 					entry.content +
-					"\n\t\t})();\n\t})().catch(function (error) {\n\t\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\t\twindow.__stReportSecurityError(" +
+					"\n\t\t})();\n\t})(window.__stParentShim || window, window.__stParentShim || window).catch(function (error) {\n\t\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\t\twindow.__stReportSecurityError(" +
+					JSON.stringify(entry.name) +
+					", error);\n\t\t} else if (typeof window.__stReportRuntimeError === 'function') {\n\t\t\twindow.__stReportRuntimeError(" +
 					JSON.stringify(entry.name) +
 					", error);\n\t\t} else {\n\t\t\tconsole.error(" +
 					JSON.stringify("[st-compat] 脚本「" + entry.name + "」失败：") +
 					" + error);\n\t\t}\n\t});\n} catch (error) {\n\tif (error && error.name === 'SecurityError' && typeof window.__stReportSecurityError === 'function') {\n\t\twindow.__stReportSecurityError(" +
+					JSON.stringify(entry.name) +
+					", error);\n\t} else if (typeof window.__stReportRuntimeError === 'function') {\n\t\twindow.__stReportRuntimeError(" +
 					JSON.stringify(entry.name) +
 					", error);\n\t} else {\n\t\tconsole.error(" +
 					JSON.stringify("[st-compat] 脚本「" + entry.name + "」无法执行：") +
@@ -1159,23 +1371,61 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}
 		if (entry.isModule) return;
 		try {
-			var runner = new Function("return (async function () {\n" + entry.content + "\n})();");
-			Promise.resolve(runner()).catch(function (error) {
+			var runner = new Function("parent", "top", "return (async function () {\n" + entry.content + "\n})();");
+			Promise.resolve(runner(window.__stParentShim || window, window.__stParentShim || window)).catch(function (error) {
 				if (error && error.name === "SecurityError") {
 					reportSecurityError(entry.name, error);
 				} else {
-					console.error("[st-compat] 脚本「" + entry.name + "」失败：" + error);
+					reportRuntimeError(entry.name, error);
 				}
 			});
 		} catch (error) {
 			if (error && error.name === "SecurityError") {
 				reportSecurityError(entry.name, error);
 			} else {
-				console.error("[st-compat] 脚本「" + entry.name + "」无法执行：" + error);
+				reportRuntimeError(entry.name, error);
 			}
 		}
 	});
 })();`;
+}
+
+/**
+ * 包装经典非模块原卡脚本：
+ * - 将词法 `parent` / `top` 绑定至安全降级代理 `window.__stParentShim`（不暴露真实宿主窗口，避免只读挂件因读 `parent.document` 崩溃）；
+ * - 允许脚本内使用顶层 `await`；
+ * - 捕获 `SecurityError` 与运行期异常并回报面板诊断，避免单个脚本拖垮同页其它脚本。
+ */
+export function wrapStCompatClassicScript(
+	scriptName: string,
+	content: string,
+): string {
+	const nameLiteral = JSON.stringify(scriptName);
+	return [
+		"try {",
+		"\t(function (parent, top) {",
+		"\t\treturn (async function () {",
+		content,
+		"\t\t})();",
+		"\t})(window.__stParentShim || window, window.__stParentShim || window).catch(function (error) {",
+		`\t\tif (error && error.name === "SecurityError" && typeof window.__stReportSecurityError === "function") {`,
+		`\t\t\twindow.__stReportSecurityError(${nameLiteral}, error);`,
+		`\t\t} else if (typeof window.__stReportRuntimeError === "function") {`,
+		`\t\t\twindow.__stReportRuntimeError(${nameLiteral}, error);`,
+		"\t\t} else {",
+		`\t\t\tconsole.error("[st-compat] 脚本「" + ${nameLiteral} + "」失败：" + error);`,
+		"\t\t}",
+		"\t});",
+		"} catch (error) {",
+		`\tif (error && error.name === "SecurityError" && typeof window.__stReportSecurityError === "function") {`,
+		`\t\twindow.__stReportSecurityError(${nameLiteral}, error);`,
+		`\t} else if (typeof window.__stReportRuntimeError === "function") {`,
+		`\t\twindow.__stReportRuntimeError(${nameLiteral}, error);`,
+		"\t} else {",
+		`\t\tconsole.error("[st-compat] 脚本「" + ${nameLiteral} + "」无法执行：" + error);`,
+		"\t}",
+		"}",
+	].join("\n");
 }
 
 function isEsModuleScript(content: string): boolean {

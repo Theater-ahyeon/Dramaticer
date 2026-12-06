@@ -157,6 +157,17 @@ export function usePlaySession(storyId: string) {
 	const [blockedDomains, setBlockedDomains] = useState<string[]>([]);
 	const [allowingDomain, setAllowingDomain] = useState<string | null>(null);
 	const [trustingPublicAssets, setTrustingPublicAssets] = useState(false);
+
+	// 切换故事或卸载游玩页时清空沙箱拦截状态，不把上一个故事的拦截提示带到下一个故事。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换故事时重置拦截列表
+	useEffect(() => {
+		setBlockedDomains([]);
+		setAllowingDomain(null);
+		setTrustingPublicAssets(false);
+		return () => {
+			setBlockedDomains([]);
+		};
+	}, [storyId]);
 	const tree = useLoad(() => api.getTree(storyId), [storyId]);
 	const [actions, setActions] = useState<readonly string[]>([]);
 	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
