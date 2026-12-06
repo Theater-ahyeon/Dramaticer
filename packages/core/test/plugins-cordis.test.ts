@@ -31,8 +31,8 @@ import {
 import { openTempStore } from "./temp-store.js";
 
 describe("Cordis L0 插件元数据、互斥矩阵与 4 套预设档案", () => {
-	it("完整登记 13 个正交粗粒度插件与 4 套档案，卸载默认 retain 且 schema 升级至 v97", () => {
-		expect(LATEST_SCHEMA_VERSION).toBe(97);
+	it("完整登记 13 个正交粗粒度插件与 4 套档案，卸载默认 retain 且 schema 升级至 v98", () => {
+		expect(LATEST_SCHEMA_VERSION).toBe(98);
 		expect(CORDIS_PLUGIN_CATALOG).toHaveLength(13);
 		expect(CORDIS_PLUGIN_CATALOG.map((item) => item.id)).toEqual([
 			"native.world-codex",
