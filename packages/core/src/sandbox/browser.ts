@@ -23,6 +23,7 @@ export {
 	classifySandboxDomainHint,
 	isForbiddenSsrfHost,
 	isSandboxDomainGroup,
+	mergeSandboxDomainHint,
 	normalizeSandboxDomains,
 	scanSandboxDomains,
 	scanSandboxDomainsInTexts,

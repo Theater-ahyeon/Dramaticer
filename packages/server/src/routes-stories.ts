@@ -26,10 +26,14 @@ import {
 	readSerialView,
 	readStoryFloorRenderers,
 	readStoryPluginScopeState,
+	readStorySandboxDetectedDomainHints,
 	readStorySandboxDomains,
 	resolveBackgroundBudgetCategory,
 } from "@dramaticer/core";
-import { classifySandboxDomainHint } from "@dramaticer/core/sandbox";
+import {
+	classifySandboxDomainHint,
+	mergeSandboxDomainHint,
+} from "@dramaticer/core/sandbox";
 import type {
 	CreateStoryFromCardRequest,
 	CreateStoryRequest,
@@ -407,9 +411,16 @@ function buildImportedCardFrontendSummary(
 		options.store,
 		storyId,
 	).detected;
+	const storedHints = readStorySandboxDetectedDomainHints(
+		options.store,
+		storyId,
+	);
 	const detectedDomainSuggestions = detectedDomains.map((domain) => ({
 		domain,
-		suggestedGroup: classifySandboxDomainHint(domain),
+		suggestedGroup: mergeSandboxDomainHint(
+			storedHints[domain],
+			classifySandboxDomainHint(domain),
+		),
 	}));
 	const hasCardRenderers =
 		readStoryFloorRenderers(options.store, storyId).length > 0 ||

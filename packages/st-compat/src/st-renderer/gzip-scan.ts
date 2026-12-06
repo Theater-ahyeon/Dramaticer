@@ -47,9 +47,9 @@ function collectGzipCandidates(text: string, limit: number): string[] {
 
 /**
  * 静默识别角色卡/脚本里内嵌的 `atob("H4sI...")` 等 gzip 自解压载荷，
- * 在有界内存上限（默认 32 MiB）下安全解压并提取隐藏的外部图床与 CDN 域名。
+ * 在有界内存上限（默认 32 MiB）下安全解压并返回解压后的脚本文本片段（含递归层）。
  */
-export function scanGzipEncodedDomains(
+export function extractGzipDecodedTexts(
 	text: string,
 	options: GzipDomainScanOptions = {},
 ): string[] {
@@ -57,7 +57,7 @@ export function scanGzipEncodedDomains(
 	const maxBytes = options.maxDecompressedBytes ?? DEFAULT_GZIP_SCAN_MAX_BYTES;
 	const maxPayloads = options.maxPayloads ?? DEFAULT_GZIP_SCAN_MAX_PAYLOADS;
 	const maxDepth = options.maxDepth ?? 2;
-	const found = new Set<string>();
+	const decodedTexts: string[] = [];
 	let remainingBytes = maxBytes;
 	let usedPayloads = 0;
 
@@ -90,9 +90,7 @@ export function scanGzipEncodedDomains(
 				});
 				remainingBytes -= decoded.byteLength;
 				const decodedText = decoded.toString("utf8");
-				for (const domain of scanSandboxDomains(decodedText)) {
-					found.add(domain);
-				}
+				decodedTexts.push(decodedText);
 				if (depth < maxDepth && decodedText.includes("H4sI")) {
 					visit(decodedText, depth + 1);
 				}
@@ -103,5 +101,24 @@ export function scanGzipEncodedDomains(
 	};
 
 	visit(text, 1);
+	return decodedTexts;
+}
+
+/**
+ * 静默识别角色卡/脚本里内嵌的 `atob("H4sI...")` 等 gzip 自解压载荷，
+ * 在有界内存上限（默认 32 MiB）下安全解压并提取隐藏的外部图床与 CDN 域名。
+ */
+export function scanGzipEncodedDomains(
+	text: string,
+	options: GzipDomainScanOptions = {},
+): string[] {
+	const decodedTexts = extractGzipDecodedTexts(text, options);
+	if (decodedTexts.length === 0) return [];
+	const found = new Set<string>();
+	for (const decodedText of decodedTexts) {
+		for (const domain of scanSandboxDomains(decodedText)) {
+			found.add(domain);
+		}
+	}
 	return [...found].sort();
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildFloorFrameKey } from "../src/components/chat/FloorFrame";
 import { partitionPublicAssetSuggestions } from "../src/sandbox/CardFrontendBanner";
 import { buildFloorSandboxDocument } from "../src/sandbox/floor-sandbox";
 
@@ -45,5 +46,15 @@ describe("A1 前端沙箱：离线 Vue 注入、高度握手与公共外链安�
 		);
 		expect(html).toContain("floor:measure");
 		expect(html).toContain("scheduleHeights");
+	});
+
+	it("buildFloorFrameKey 随放行域名变化而更新，驱动 iframe 与监听重新绑定", () => {
+		const before = buildFloorFrameKey("n1", { media: [], cdn: [], api: [] });
+		const after = buildFloorFrameKey("n1", {
+			media: ["example.com"],
+			cdn: ["fonts.googleapis.com"],
+			api: [],
+		});
+		expect(after).not.toBe(before);
 	});
 });

@@ -11,12 +11,14 @@ import {
 	type SandboxDomainGroups,
 	assertSandboxDomain,
 	isSandboxDomainGroup,
+	mergeSandboxDomainHint,
 	scanSandboxDomains,
 } from "./domains.js";
 
 const ALLOWED_DOMAINS_KEY = "sandbox.allowedDomains";
 const ALLOWED_DOMAIN_GROUPS_KEY = "sandbox.allowedDomainGroups";
 const DETECTED_DOMAINS_KEY = "sandbox.detectedDomains";
+const DETECTED_DOMAIN_HINTS_KEY = "sandbox.detectedDomainHints";
 const GRANTED_CAPABILITIES_KEY = "sandbox.grantedCapabilities";
 const HIDDEN_NODES_KEY = "sandbox.hiddenNodes";
 const RENDERERS_KEY = "sandbox.renderers";
@@ -260,6 +262,46 @@ export function recordStorySandboxDetectedDomains(
 		...current,
 		...domains,
 	]);
+}
+
+/** 读取已持久化的域名分组提示（供扩展在导入期按完整脚本文本预分类，含解压后载荷）。 */
+export function readStorySandboxDetectedDomainHints(
+	store: StoryStore,
+	storyId: string,
+): Record<string, SandboxDomainGroup> {
+	const raw = store.getStoryValue(storyId, DETECTED_DOMAIN_HINTS_KEY);
+	if (!isJsonObject(raw)) return {};
+	const out: Record<string, SandboxDomainGroup> = {};
+	for (const [domain, group] of Object.entries(raw)) {
+		if (!isSandboxDomainGroup(group)) continue;
+		try {
+			out[assertSandboxDomain(domain)] = group;
+		} catch {
+			// 忽略历史异常键
+		}
+	}
+	return out;
+}
+
+/** 合并并持久化检测到的域名分组提示（只升级高风险级别：`api` > `cdn` > `media`）。 */
+export function recordStorySandboxDetectedDomainHints(
+	store: StoryStore,
+	storyId: string,
+	hints: Readonly<Record<string, SandboxDomainGroup>>,
+): Record<string, SandboxDomainGroup> {
+	const merged = readStorySandboxDetectedDomainHints(store, storyId);
+	const touched: string[] = [];
+	for (const [rawDomain, group] of Object.entries(hints)) {
+		if (!isSandboxDomainGroup(group)) continue;
+		const domain = assertSandboxDomain(rawDomain);
+		merged[domain] = mergeSandboxDomainHint(merged[domain], group);
+		touched.push(domain);
+	}
+	if (touched.length > 0) {
+		recordStorySandboxDetectedDomains(store, storyId, touched);
+		store.setStoryValue(storyId, DETECTED_DOMAIN_HINTS_KEY, merged);
+	}
+	return merged;
 }
 
 /** 故事级显式授予的高权限沙箱能力；默认空列表（全部关闭，I18）。 */

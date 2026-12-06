@@ -1,8 +1,11 @@
 import {
 	type JsonValue,
 	type SandboxBridgeCapability,
+	type SandboxDomainGroup,
 	type StoryStore,
+	classifySandboxDomainHint,
 	isJsonObject,
+	mergeSandboxDomainHint,
 	scanSandboxDomains,
 } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
@@ -14,7 +17,11 @@ import {
 	scanDisplayRegexDomains,
 	toStDisplayRegexes,
 } from "./display.js";
-import { scanGzipEncodedDomains } from "./gzip-scan.js";
+import {
+	extractGzipDecodedTexts,
+	scanGzipEncodedDomains,
+} from "./gzip-scan.js";
+import { containsDirectStHtml } from "./renderer.js";
 
 /** ST 兼容层在故事上的渲染配置；核心不读这个键，只有 st-compat 认识。 */
 export const ST_CARD_UI_KEY = "st.compat.cardUi";
@@ -66,6 +73,8 @@ export interface StCardUiConfig {
 	readonly characterName: string;
 	readonly regexEnabled: boolean;
 	readonly helperEnabled: boolean;
+	/** 无正则与脚本、但开场白含直出 HTML 的纯 HTML 卡片兜底标记。 */
+	readonly directHtmlEnabled?: boolean;
 	readonly regexes: readonly StDisplayRegex[];
 	readonly scripts: readonly StCardUiScript[];
 }
@@ -81,6 +90,7 @@ export interface StRendererSummary {
 export interface StCardUiImportResult {
 	readonly config: StCardUiConfig | null;
 	readonly domains: readonly string[];
+	readonly domainHints?: Readonly<Record<string, SandboxDomainGroup>>;
 }
 
 export function isStRendererId(value: unknown): value is StRendererId {
@@ -117,11 +127,16 @@ export function readStCardUiConfig(
 	const scripts = value.scripts.map((item, index) =>
 		readScript(item, `scripts[${index}]`),
 	);
+	const directHtmlEnabled =
+		value.directHtmlEnabled === undefined
+			? false
+			: readBoolean(value.directHtmlEnabled, "directHtmlEnabled");
 	return {
 		version: 1,
 		characterName,
 		regexEnabled,
 		helperEnabled,
+		...(directHtmlEnabled ? { directHtmlEnabled: true } : {}),
 		regexes,
 		scripts,
 	};
@@ -158,21 +173,34 @@ export function importStCardUi(
 			name: script.name,
 			content: script.content,
 		}));
-	if (regexes.length === 0 && scripts.length === 0) {
+	const greetings = [
+		card.firstMessage,
+		...card.alternateGreetings,
+		...card.groupOnlyGreetings,
+	].filter((text) => text.length > 0);
+	const hasDirectHtml = greetings.some((text) => containsDirectStHtml(text));
+	if (regexes.length === 0 && scripts.length === 0 && !hasDirectHtml) {
 		store.setStoryValue(storyId, ST_CARD_UI_KEY, null);
-		return { config: null, domains: [] };
+		return { config: null, domains: [], domainHints: {} };
 	}
 	const config: StCardUiConfig = {
 		version: 1,
 		characterName: card.name,
 		regexEnabled: previous?.regexEnabled ?? true,
 		helperEnabled: previous?.helperEnabled ?? true,
+		...(hasDirectHtml ? { directHtmlEnabled: true } : {}),
 		regexes,
 		scripts,
 	};
+	const scanned = scanStCardUiDomainsWithHints(
+		regexes,
+		scripts,
+		hasDirectHtml ? greetings : [],
+	);
 	return {
 		config: saveStCardUiConfig(store, storyId, config),
-		domains: scanStCardUiDomains(regexes, scripts),
+		domains: scanned.domains,
+		domainHints: scanned.domainHints,
 	};
 }
 
@@ -222,7 +250,7 @@ export function setStRendererEnabled(
 		throw new Error("这个故事没有酒馆卡片渲染配置");
 	}
 	if (id === ST_CONTENT_RENDERER_ID) {
-		if (config.regexes.length === 0) {
+		if (config.regexes.length === 0 && config.directHtmlEnabled !== true) {
 			throw new Error("这张卡没有可用的美化正则");
 		}
 		return saveStCardUiConfig(store, storyId, {
@@ -245,7 +273,7 @@ export function stRendererSummaries(
 ): StRendererSummary[] {
 	if (config === null) return [];
 	const summaries: StRendererSummary[] = [];
-	if (config.regexes.length > 0) {
+	if (config.regexes.length > 0 || config.directHtmlEnabled === true) {
 		summaries.push(summary(ST_CONTENT_RENDERER_ID, config.regexEnabled));
 	}
 	if (config.scripts.length > 0) {
@@ -289,23 +317,48 @@ export function stRendererAllowedStatePrefixes(
 		: ST_RENDERER_ALLOWED_STATE_PREFIXES;
 }
 
-function scanStCardUiDomains(
+function scanStCardUiDomainsWithHints(
 	regexes: readonly StDisplayRegex[],
 	scripts: readonly StCardUiScript[],
-): string[] {
+	extraTexts: readonly string[] = [],
+): {
+	readonly domains: string[];
+	readonly domainHints: Record<string, SandboxDomainGroup>;
+} {
 	const found = new Set(scanDisplayRegexDomains(regexes));
+	const contextTexts: string[] = [];
 	for (const entry of regexes) {
-		for (const domain of scanGzipEncodedDomains(entry.replaceString)) {
-			found.add(domain);
+		contextTexts.push(entry.replaceString);
+		for (const decoded of extractGzipDecodedTexts(entry.replaceString)) {
+			contextTexts.push(decoded);
+			for (const domain of scanSandboxDomains(decoded)) found.add(domain);
 		}
 	}
 	for (const script of scripts) {
+		contextTexts.push(script.content);
 		for (const domain of scanSandboxDomains(script.content)) found.add(domain);
-		for (const domain of scanGzipEncodedDomains(script.content)) {
-			found.add(domain);
+		for (const decoded of extractGzipDecodedTexts(script.content)) {
+			contextTexts.push(decoded);
+			for (const domain of scanSandboxDomains(decoded)) found.add(domain);
 		}
 	}
-	return [...found].sort();
+	for (const text of extraTexts) {
+		contextTexts.push(text);
+		for (const domain of scanSandboxDomains(text)) found.add(domain);
+		for (const domain of scanGzipEncodedDomains(text)) found.add(domain);
+		for (const decoded of extractGzipDecodedTexts(text)) {
+			contextTexts.push(decoded);
+		}
+	}
+	const domains = [...found].sort();
+	const domainHints: Record<string, SandboxDomainGroup> = {};
+	for (const domain of domains) {
+		domainHints[domain] = mergeSandboxDomainHint(
+			domainHints[domain],
+			classifySandboxDomainHint(domain, contextTexts),
+		);
+	}
+	return { domains, domainHints };
 }
 
 function readRegex(value: unknown, path: string): StDisplayRegex {

@@ -31,14 +31,18 @@ export function createStCardFloorRenderer(
 ): FloorRendererDefinition | null {
 	if (config === null) return null;
 	const regexActive = config.regexEnabled && config.regexes.length > 0;
+	const directHtmlActive =
+		config.regexEnabled && config.directHtmlEnabled === true;
 	const helperActive = config.helperEnabled && config.scripts.length > 0;
-	if (!regexActive && !helperActive) return null;
+	if (!regexActive && !directHtmlActive && !helperActive) return null;
 	const patterns: RegExp[] = [];
 	if (regexActive) {
 		for (const entry of config.regexes) {
 			const pattern = displayRegexPattern(entry);
 			if (pattern !== null) patterns.push(pattern);
 		}
+	}
+	if (regexActive || directHtmlActive) {
 		// 启用原卡前端时，直出 HTML / 围栏 HTML 开场白与楼层即便未命中正则也要正常渲染。
 		patterns.push(DIRECT_ST_HTML_PATTERN);
 	}
@@ -174,7 +178,7 @@ function containsHtmlMarkup(text: string): boolean {
 	return /<[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?>/.test(text);
 }
 
-function containsDirectStHtml(text: string): boolean {
+export function containsDirectStHtml(text: string): boolean {
 	return DIRECT_ST_HTML_PATTERN.test(text);
 }
 

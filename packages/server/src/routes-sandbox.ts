@@ -25,6 +25,7 @@ import {
 	isSandboxRejectionKind,
 	isSandboxStorageScope,
 	listSandboxRejections,
+	mergeSandboxDomainHint,
 	parseDeclarativePlugin,
 	readLedger,
 	readLoreCopy,
@@ -32,6 +33,7 @@ import {
 	readStoryFloorRenderers,
 	readStoryHiddenFloorIds,
 	readStoryPluginScopeState,
+	readStorySandboxDetectedDomainHints,
 	readStorySandboxDomains,
 	readStorySandboxGrantedCapabilities,
 	recordSandboxRejection,
@@ -131,10 +133,14 @@ export function sandboxView(
 		r.definition.payload.script ?? "",
 		r.definition.payload.style ?? "",
 	]);
+	const storedHints = readStorySandboxDetectedDomainHints(store, storyId);
 	const detectedDomainSuggestions: SandboxDomainSuggestionView[] =
 		domains.detected.map((domain) => ({
 			domain,
-			suggestedGroup: classifySandboxDomainHint(domain, rendererTexts),
+			suggestedGroup: mergeSandboxDomainHint(
+				storedHints[domain],
+				classifySandboxDomainHint(domain, rendererTexts),
+			),
 		}));
 	return {
 		storyId,
@@ -281,6 +287,10 @@ export async function handleStorySandboxRoute(
 			r.definition.payload.script ?? "",
 			r.definition.payload.style ?? "",
 		]);
+		const storedHints = readStorySandboxDetectedDomainHints(
+			options.store,
+			storyId,
+		);
 		const candidates =
 			request.domains ??
 			readStorySandboxDomains(options.store, storyId).detected;
@@ -294,7 +304,10 @@ export async function handleStorySandboxRoute(
 			} catch (error) {
 				throw toBadRequest(error, "domains");
 			}
-			const group = classifySandboxDomainHint(domain, rendererTexts);
+			const group = mergeSandboxDomainHint(
+				storedHints[domain],
+				classifySandboxDomainHint(domain, rendererTexts),
+			);
 			if (group === "api") {
 				// 严守 I18：绝不自动放行 connect-src / api 联网接口。
 				if (!skippedApiDomains.includes(domain)) skippedApiDomains.push(domain);

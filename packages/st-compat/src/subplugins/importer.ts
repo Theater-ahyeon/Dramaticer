@@ -23,14 +23,19 @@ import {
 	type PresetContentCodec,
 	type PresetImportInput,
 	type PresetImportResult,
+	type SandboxDomainGroup,
 	type StoryExtensionPluginFactory,
 	type StoryStore,
+	classifySandboxDomainHint,
 	isGlobalPluginEnabled,
 	isJsonObject,
 	mergeImportAuditWarnings,
+	mergeSandboxDomainHint,
 	migrateLoreEntriesToNative,
+	recordStorySandboxDetectedDomainHints,
 	recordStorySandboxDetectedDomains,
 	saveWritingPreset,
+	scanSandboxDomains,
 	writeStyleExemplars,
 	writeWritingEntries,
 } from "@dramaticer/core";
@@ -80,7 +85,7 @@ import {
 	importStPresetRegexes,
 	readStCardUiConfig,
 } from "../st-renderer/config.js";
-import { scanGzipEncodedDomains } from "../st-renderer/gzip-scan.js";
+import { extractGzipDecodedTexts } from "../st-renderer/gzip-scan.js";
 import {
 	type StWorldInfo,
 	parseWorldInfoJson,
@@ -410,9 +415,26 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			assertGlobalImporterEnabled(store);
 			const card = requireParsedCard(cardHandle);
 			const outcome = importStCardUi(store, storyId, card);
+			const rawText = JSON.stringify(card.raw);
+			const decodedTexts = extractGzipDecodedTexts(rawText);
+			const contextTexts = [rawText, ...decodedTexts];
 			const domains = new Set<string>(outcome.domains);
-			for (const domain of scanGzipEncodedDomains(JSON.stringify(card.raw))) {
-				domains.add(domain);
+			for (const decoded of decodedTexts) {
+				for (const domain of scanSandboxDomains(decoded)) {
+					domains.add(domain);
+				}
+			}
+			const hints: Record<string, SandboxDomainGroup> = {
+				...(outcome.domainHints ?? {}),
+			};
+			for (const domain of domains) {
+				hints[domain] = mergeSandboxDomainHint(
+					hints[domain],
+					classifySandboxDomainHint(domain, contextTexts),
+				);
+			}
+			if (Object.keys(hints).length > 0) {
+				recordStorySandboxDetectedDomainHints(store, storyId, hints);
 			}
 			return { detectedDomains: [...domains].sort() };
 		},

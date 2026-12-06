@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
-import { StoryStore } from "@dramaticer/core";
+import {
+	StoryStore,
+	classifySandboxDomainHint,
+	readStorySandboxDetectedDomainHints,
+} from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
 	createStCardContentCodec,
@@ -14,6 +18,7 @@ import {
 	readStVendorAssets,
 	resolveVueGlobalProdJs,
 	scanGzipEncodedDomains,
+	stRendererSummaries,
 } from "../src/index.js";
 
 function openStore(): StoryStore {
@@ -208,5 +213,51 @@ describe("A1：直出 HTML 渲染、离线 Vue 3 Vendor 与 Gzip 域名扫描", 
 			"cdn.example.invalid",
 			"example.com",
 		]);
+	});
+
+	it("仅开场白含直出 HTML（零正则零脚本）也保留配置并可渲染，且 gzip 内的 fetch 域名被归类为 api", () => {
+		expect(classifySandboxDomainHint("fonts.googleapis.com")).toBe("cdn");
+		expect(classifySandboxDomainHint("ajax.googleapis.com")).toBe("cdn");
+		expect(classifySandboxDomainHint("code.jquery.com")).toBe("cdn");
+
+		const store = openStore();
+		store.createStory({ id: "s-html", title: "纯 HTML 卡" });
+		const hiddenFetch = gzipBase64(
+			'fetch("https://example.org/rpc/save"); const css = "//fonts.googleapis.com/css2?family=Inter";',
+		);
+		const rawCard = JSON.stringify({
+			spec: "chara_card_v2",
+			spec_version: "2.0",
+			data: {
+				name: "纯直出卡",
+				first_mes: `<div class="banner"><img src="https://example.com/hero.png"></div><script>atob("${hiddenFetch}")</script>`,
+			},
+		});
+		const codec = createStCardContentCodec();
+		const parsed = codec.parseCard({ format: "json", data: rawCard });
+		const outcome = codec.afterImport(store, "s-html", parsed);
+		expect(outcome.detectedDomains).toEqual([
+			"example.com",
+			"example.org",
+			"fonts.googleapis.com",
+		]);
+		const hints = readStorySandboxDetectedDomainHints(store, "s-html");
+		expect(hints["fonts.googleapis.com"]).toBe("cdn");
+		expect(hints["example.org"]).toBe("api");
+		expect(hints["example.com"]).toBe("media");
+
+		const config = readStCardUiConfig(store, "s-html");
+		expect(config?.directHtmlEnabled).toBe(true);
+		expect(stRendererSummaries(config)).toHaveLength(1);
+		const renderer = createStCardFloorRenderer(config);
+		expect(renderer).not.toBeNull();
+		const rendered = renderer?.render({
+			nodeId: "n1",
+			raw: '<div class="banner">欢迎</div>',
+			blocks: [],
+			state: undefined,
+		});
+		expect(rendered?.html).toContain('<div class="banner">欢迎</div>');
+		expect(rendered?.html).not.toContain("&lt;div");
 	});
 });

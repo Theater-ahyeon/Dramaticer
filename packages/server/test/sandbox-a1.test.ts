@@ -4,6 +4,7 @@ import { gzipSync } from "node:zlib";
 import type {
 	ImportStoryResult,
 	SandboxTrustPublicAssetsResult,
+	StoryRenderView,
 	StorySandboxHostBootstrapView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -137,6 +138,71 @@ describe("A1 服务端：卡片前端摘要、离线 Vue 资产与一键放行�
 			expect(assetRes.status).toBe(200);
 			const text = await assetRes.text();
 			expect(text).toContain("hasInjectionContext");
+		}
+	});
+
+	it("纯直出 HTML 卡（无正则无脚本）含 fonts.googleapis.com 与非 api. 前缀 fetch 时正确分级并可渲染", async () => {
+		const server = await startTestServer();
+		const cardJson = JSON.stringify({
+			spec: "chara_card_v2",
+			spec_version: "2.0",
+			data: {
+				name: "直出卡",
+				first_mes:
+					'<link rel="stylesheet" href="//fonts.googleapis.com/css2?family=Noto+Serif"><div class="panel"><img src="https://example.com/a.png"></div><script>fetch("https://example.org/save")</script>',
+			},
+		});
+		const importRes = await fetch(`${server.origin}/api/stories/from-card`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ card: { format: "json", data: cardJson } }),
+		});
+		expect(importRes.status).toBe(201);
+		const imported = (await importRes.json()) as ImportStoryResult;
+		expect(imported.cardFrontend?.hasFrontend).toBe(true);
+		expect(imported.cardFrontend?.detectedDomainSuggestions).toEqual([
+			{ domain: "example.com", suggestedGroup: "media" },
+			{ domain: "example.org", suggestedGroup: "api" },
+			{ domain: "fonts.googleapis.com", suggestedGroup: "cdn" },
+		]);
+
+		const storyId = imported.story.id;
+		const trustRes = await fetch(
+			`${server.origin}/api/stories/${encodeURIComponent(storyId)}/sandbox/trust-public-assets`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enableSandbox: true }),
+			},
+		);
+		expect(trustRes.status).toBe(200);
+		const trusted = (await trustRes.json()) as SandboxTrustPublicAssetsResult;
+		expect(trusted.allowedMedia).toEqual(["example.com"]);
+		expect(trusted.allowedCdn).toEqual(["fonts.googleapis.com"]);
+		expect(trusted.skippedApiDomains).toEqual(["example.org"]);
+
+		const pathRes = await fetch(
+			`${server.origin}/api/stories/${encodeURIComponent(storyId)}/path`,
+		);
+		const pathData = (await pathRes.json()) as {
+			readonly nodes: readonly { readonly id: string }[];
+		};
+		const firstNodeId = pathData.nodes[0]?.id;
+		expect(typeof firstNodeId).toBe("string");
+		if (firstNodeId) {
+			const renderRes = await fetch(
+				`${server.origin}/api/stories/${encodeURIComponent(storyId)}/render`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ nodeIds: [firstNodeId] }),
+				},
+			);
+			expect(renderRes.status).toBe(200);
+			const rendered = (await renderRes.json()) as StoryRenderView;
+			expect(rendered.floors[0]?.renderer).toBe("st-content-regex");
+			expect(rendered.floors[0]?.html).toContain('<div class="panel">');
+			expect(rendered.floors[0]?.html).not.toContain("&lt;div");
 		}
 	});
 });

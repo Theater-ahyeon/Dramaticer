@@ -419,6 +419,27 @@ export function normalizeSandboxDomains(
 		.filter((domain, index, all) => all.indexOf(domain) === index);
 }
 
+const CDN_HOST_HINT_PATTERN =
+	/(?:^|\.)(?:cdn|unpkg|jsdelivr|cdnjs|esm\.sh|esm\.run|skypack|bootcdn|bootcss|staticfile|bytecdntp|baomitu|zstatic|elemecdn|fontawesome|bootstrapcdn|tailwindcss|jspm\.io|polyfill\.io|typekit\.net|fonts\.googleapis|fonts\.gstatic|fonts\.loli|fonts\.bunny|fonts\.font|ajax\.googleapis|code\.jquery)\./;
+
+const DOMAIN_GROUP_RISK_RANK: Readonly<Record<SandboxDomainGroup, number>> = {
+	media: 0,
+	cdn: 1,
+	api: 2,
+};
+
+/** 合并两份域名分组提示：遵循安全保守原则（`api` > `cdn` > `media`），防止联网接口降级放行。 */
+export function mergeSandboxDomainHint(
+	first: SandboxDomainGroup | undefined,
+	second: SandboxDomainGroup | undefined,
+): SandboxDomainGroup {
+	if (first === undefined) return second ?? "media";
+	if (second === undefined) return first;
+	return DOMAIN_GROUP_RISK_RANK[first] >= DOMAIN_GROUP_RISK_RANK[second]
+		? first
+		: second;
+}
+
 /** 仅用于界面的默认分组提示；绝不绕过玩家审批。 */
 export function classifySandboxDomainHint(
 	domain: string,
@@ -427,27 +448,28 @@ export function classifySandboxDomainHint(
 	const lower = domain.toLowerCase();
 	if (lower.includes(":")) return "api";
 	if (/(?:^|\.)(?:api|ws|wss|rpc|graphql)\./.test(lower)) return "api";
-	if (
-		/(?:^|\.)(?:cdn|unpkg|jsdelivr|cdnjs|esm\.sh|skypack|bootcdn|staticfile)\./.test(
-			lower,
-		) ||
-		lower.includes("cdn.")
-	) {
-		return "cdn";
-	}
 	const escaped = lower.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const joined = texts.join("\n");
 	if (
+		joined.length > 0 &&
 		new RegExp(
-			`(?:fetch|XMLHttpRequest|WebSocket|EventSource)[^\\n]{0,160}${escaped}`,
+			`(?:\\bfetch|\\bXMLHttpRequest[^;\\n]{0,60}\\.open|\\bWebSocket|\\bEventSource|\\baxios\\.(?:get|post|put|patch|delete|request))\\s*\\([^;)\\n]{0,160}${escaped}`,
 			"i",
 		).test(joined)
 	) {
 		return "api";
 	}
 	if (
+		CDN_HOST_HINT_PATTERN.test(lower) ||
+		lower.includes("cdn.") ||
+		lower.startsWith("fonts.")
+	) {
+		return "cdn";
+	}
+	if (
+		joined.length > 0 &&
 		new RegExp(
-			`(?:<script|<link[^>]+stylesheet|import\\s+[^\\n]*)${escaped}|${escaped}[^\\s"']*\\.(?:m?js|css)\\b`,
+			`(?:<script|<link[^>]+stylesheet|@import\\s+[^\\n]*|import\\s+[^\\n]*)${escaped}|${escaped}[^\\s"']*\\.(?:m?js|css|woff2?|ttf|otf)\\b`,
 			"i",
 		).test(joined)
 	) {

@@ -246,8 +246,11 @@ img { max-width: 100%; height: auto; }
 
 	function postHeight() {
 		var floorEl = document.getElementById("floor-root");
-		var rectHeight = floorEl ? Math.ceil(floorEl.getBoundingClientRect().height) : 0;
-		var floorScroll = floorEl ? floorEl.scrollHeight : 0;
+		var rectHeight =
+			floorEl && typeof floorEl.getBoundingClientRect === "function"
+				? Math.ceil(floorEl.getBoundingClientRect().height)
+				: 0;
+		var floorScroll = floorEl && typeof floorEl.scrollHeight === "number" ? floorEl.scrollHeight : 0;
 		var height = Math.ceil(
 			Math.max(
 				document.documentElement ? document.documentElement.scrollHeight : 0,
@@ -263,8 +266,10 @@ img { max-width: 100%; height: auto; }
 		if (typeof requestAnimationFrame === "function") {
 			requestAnimationFrame(postHeight);
 		}
-		setTimeout(postHeight, 120);
-		setTimeout(postHeight, 450);
+		if (typeof setTimeout === "function") {
+			setTimeout(postHeight, 120);
+			setTimeout(postHeight, 450);
+		}
 	}
 
 	// 隔离沙箱下的同步预水合 Proxy localStorage / sessionStorage

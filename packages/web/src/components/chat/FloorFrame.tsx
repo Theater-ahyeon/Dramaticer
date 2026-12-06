@@ -54,6 +54,13 @@ export interface FloorFrameProps {
  * - 遵循 L0 13 能力模型（高权限默认关闭 I18）与令牌桶限流；
  * - 接入故事级事件总线同步楼层/状态/存储变更。
  */
+export function buildFloorFrameKey(
+	nodeId: string,
+	groups: SandboxDomainGroups,
+): string {
+	return `${nodeId}:${groups.media.join(",")}|${groups.cdn.join(",")}|${groups.api.join(",")}`;
+}
+
 export function FloorFrame({
 	storyId,
 	render,
@@ -71,11 +78,6 @@ export function FloorFrame({
 	const headRef = useRef({ headNodeId, headRevision });
 	headRef.current = { headNodeId, headRevision };
 	const [height, setHeight] = useState(MIN_SANDBOX_HEIGHT);
-	const prevNodeIdRef = useRef(render.nodeId);
-	if (prevNodeIdRef.current !== render.nodeId) {
-		prevNodeIdRef.current = render.nodeId;
-		setHeight(MIN_SANDBOX_HEIGHT);
-	}
 	const initialThemeRef = useRef(readFloorSandboxTheme());
 	const [zoomed, setZoomed] = useState<string | null>(null);
 	const host = useStorySandboxHost();
@@ -115,8 +117,20 @@ export function FloorFrame({
 	const renderer = render.renderer ?? "未命名渲染器";
 	const permissions = render.permissions;
 	const nodeId = render.nodeId;
+	const groups: SandboxDomainGroups = useMemo(
+		() =>
+			allowedDomainGroups ?? {
+				media: allowedDomains ?? [],
+				cdn: [],
+				api: [],
+			},
+		[allowedDomainGroups, allowedDomains],
+	);
+	const frameKey = buildFloorFrameKey(render.nodeId, groups);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: frameKey 变化会重建 iframe，必须重新绑定新 contentWindow 并复位高度
 	useEffect(() => {
+		setHeight(MIN_SANDBOX_HEIGHT);
 		const frame = frameRef.current;
 		if (frame === null) return;
 		const frameId = `floor:${nodeId}`;
@@ -252,21 +266,12 @@ export function FloorFrame({
 	}, [
 		storyId,
 		nodeId,
+		frameKey,
 		renderer,
 		permissions,
 		grantedCapabilities,
 		host.eventBus,
 	]);
-
-	const groups: SandboxDomainGroups = useMemo(
-		() =>
-			allowedDomainGroups ?? {
-				media: allowedDomains ?? [],
-				cdn: [],
-				api: [],
-			},
-		[allowedDomainGroups, allowedDomains],
-	);
 
 	const srcDoc = useMemo(
 		() =>
@@ -287,7 +292,7 @@ export function FloorFrame({
 	return (
 		<div className="floor-sandbox">
 			<iframe
-				key={`${render.nodeId}:${groups.media.join(",")}|${groups.cdn.join(",")}|${groups.api.join(",")}`}
+				key={frameKey}
 				ref={frameRef}
 				title={`楼层渲染：${render.name ?? renderer}`}
 				sandbox={FLOOR_SANDBOX_ATTRIBUTES}
