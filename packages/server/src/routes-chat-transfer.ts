@@ -19,6 +19,10 @@ import {
 } from "./routes-common.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
 import {
+	applyResolvedStoryPreset,
+	resolveRequestedPreset,
+} from "./routes-presets.js";
+import {
 	CARD_IMPORT_MAX_BODY_BYTES,
 	applyImportInTransaction,
 	parseCardAndWorlds,
@@ -62,8 +66,13 @@ export async function handleCreateFromChat(
 		"worlds",
 		"personaId",
 		"persona",
+		"presetJson",
+		"presetName",
+		"presetLibraryId",
+		"applyDefaultPreset",
 	]);
 	const { personaText } = resolveRequestedPersona(options.store, body);
+	const resolvedPreset = resolveRequestedPreset(options, body);
 	if (body.title !== undefined && typeof body.title !== "string") {
 		throw fieldError("title", "title 必须是字符串");
 	}
@@ -142,6 +151,7 @@ export async function handleCreateFromChat(
 	if (personaText !== null) {
 		options.store.updateStorySettings(storyId, { persona: personaText });
 	}
+	applyResolvedStoryPreset(options, storyId, resolvedPreset);
 
 	const result: ImportChatResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),

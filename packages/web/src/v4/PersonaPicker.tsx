@@ -254,6 +254,13 @@ export function PersonaPicker({
 						rows={3}
 						value={draftDesc}
 						onChange={(event) => setDraftDesc(event.target.value)}
+						onKeyDown={(event) => {
+							if (event.key === "Escape") {
+								event.preventDefault();
+								event.stopPropagation();
+								setEditing(null);
+							}
+						}}
 						disabled={lock}
 					/>
 					<div className="persona-row">

@@ -21,6 +21,7 @@ import {
 	type TurnsUowPort,
 	type UnitOfWork,
 	type UnitOfWorkPorts,
+	type WritingPresetsUowPort,
 } from "../domain/ports.js";
 import type { ReplayUowPort } from "../domain/replay.js";
 import type { ChunkStrategy } from "../domain/retrieval.js";
@@ -38,6 +39,7 @@ import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
 import type { WorldCodexRepo } from "./repos/world-codex.js";
+import type { WritingPresetsRepo } from "./repos/writing-presets.js";
 
 function isThenable(value: unknown): value is PromiseLike<unknown> {
 	return (
@@ -142,6 +144,7 @@ export interface UnitOfWorkPortsSource {
 	readonly turns: TurnsRepo;
 	readonly preferences: NodesRepo;
 	readonly personas: PersonasRepo;
+	readonly writingPresets: WritingPresetsRepo;
 	readonly replay: ReplayRepo;
 	readonly worldCodex: WorldCodexRepo;
 }
@@ -306,6 +309,20 @@ export function createUnitOfWorkPorts(
 		updatePersona: (id, patch) => getInput().personas.updatePersona(id, patch),
 		deletePersona: (id) => getInput().personas.deletePersona(id),
 	};
+	const writingPresets: WritingPresetsUowPort = {
+		listWritingPresets: () => getInput().writingPresets.listWritingPresets(),
+		getWritingPreset: (id) => getInput().writingPresets.getWritingPreset(id),
+		getDefaultWritingPreset: () =>
+			getInput().writingPresets.getDefaultWritingPreset(),
+		createWritingPreset: (value) =>
+			getInput().writingPresets.createWritingPreset(value),
+		updateWritingPreset: (id, patch) =>
+			getInput().writingPresets.updateWritingPreset(id, patch),
+		setDefaultWritingPreset: (id) =>
+			getInput().writingPresets.setDefaultWritingPreset(id),
+		deleteWritingPreset: (id) =>
+			getInput().writingPresets.deleteWritingPreset(id),
+	};
 	const replay: ReplayUowPort = {
 		allocateNextGeneration: (storyId) =>
 			getInput().replay.allocateNextGeneration(storyId),
@@ -368,6 +385,7 @@ export function createUnitOfWorkPorts(
 		turns: Object.freeze(turns),
 		preferences: Object.freeze(preferences),
 		personas: Object.freeze(personas),
+		writingPresets: Object.freeze(writingPresets),
 		replay: Object.freeze(replay),
 		worldCodex: Object.freeze(worldCodex),
 	});

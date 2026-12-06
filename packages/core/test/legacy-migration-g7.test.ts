@@ -873,8 +873,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(97);
-			expect(store.getSchemaVersion()).toBe(97);
+			expect(LATEST_SCHEMA_VERSION).toBe(98);
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "background_assets");
 			expect(columns).toEqual([
 				"id",
@@ -954,7 +954,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			const restored = StoryStore.open(restoredPath);
 			try {
 				restored.replaceDatabaseFromFile(backupPath);
-				expect(restored.getSchemaVersion()).toBe(97);
+				expect(restored.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 				const row = restored.extensionDb
 					.prepare(
 						"SELECT scene_key, media_path FROM background_assets WHERE id = ?",
@@ -983,8 +983,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(97);
-			expect(store.getSchemaVersion()).toBe(97);
+			expect(LATEST_SCHEMA_VERSION).toBe(98);
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "worldsmith_sessions");
 			expect(columns).toEqual([
 				"id",
@@ -1034,7 +1034,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			const restored = StoryStore.open(restoredPath);
 			try {
 				restored.replaceDatabaseFromFile(backupPath);
-				expect(restored.getSchemaVersion()).toBe(97);
+				expect(restored.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 				const row = restored.extensionDb
 					.prepare("SELECT title, status FROM worldsmith_sessions WHERE id = ?")
 					.get("ws-v96") as { title: string; status: string } | undefined;

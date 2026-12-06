@@ -9,6 +9,7 @@ import type {
 	TimelineRole,
 } from "@dramaticer/core";
 import type { NodeImage } from "./images.js";
+import type { SandboxDomainSuggestionView } from "./sandbox.js";
 import type { StorySettings, WritingView } from "./settings.js";
 
 export interface HealthView {
@@ -79,6 +80,11 @@ export interface CreateStoryRequest {
 	readonly title: string;
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface UpdateStoryRequest {
@@ -110,6 +116,11 @@ export interface CreateStoryFromCardRequest extends ImportStoryRequest {
 	readonly title?: string;
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface ImportStoryCounts {
@@ -134,11 +145,18 @@ export interface ImportStoryCounts {
 	readonly dependencies: CardDependencyReport;
 }
 
+export interface ImportedCardFrontendSummary {
+	readonly hasFrontend: boolean;
+	readonly sandboxEnabled: boolean;
+	readonly detectedDomainSuggestions: readonly SandboxDomainSuggestionView[];
+}
+
 export interface ImportStoryResult {
 	readonly story: StoryView;
 	readonly cardName: string;
 	readonly settings: StorySettings;
 	readonly imported: ImportStoryCounts;
+	readonly cardFrontend?: ImportedCardFrontendSummary;
 }
 
 export interface ImportChatRequest {
@@ -152,6 +170,11 @@ export interface ImportChatRequest {
 	readonly worlds?: readonly string[];
 	readonly personaId?: string;
 	readonly persona?: string;
+	readonly presetJson?: string;
+	readonly presetName?: string;
+	readonly presetLibraryId?: string;
+	/** 显式设为 `false` 时跳过全局默认写作预设的自动套用。 */
+	readonly applyDefaultPreset?: boolean;
 }
 
 export interface ImportStoryPackResult {

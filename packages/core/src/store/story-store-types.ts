@@ -21,6 +21,7 @@ import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
 import type { WorldCodexRepo } from "./repos/world-codex.js";
+import type { WritingPresetsRepo } from "./repos/writing-presets.js";
 
 export const REPOS = Symbol("StoryStore.repos");
 
@@ -46,6 +47,7 @@ export interface Repos {
 	readonly sandbox: SandboxRepo;
 	readonly worldCodex: WorldCodexRepo;
 	readonly personas: PersonasRepo;
+	readonly writingPresets: WritingPresetsRepo;
 }
 
 export type StoryStoreMethods = Pick<
@@ -350,4 +352,14 @@ export type StoryStoreMethods = Pick<
 		| "createPersona"
 		| "updatePersona"
 		| "deletePersona"
+	> &
+	Pick<
+		WritingPresetsRepo,
+		| "listWritingPresets"
+		| "getWritingPreset"
+		| "getDefaultWritingPreset"
+		| "createWritingPreset"
+		| "updateWritingPreset"
+		| "setDefaultWritingPreset"
+		| "deleteWritingPreset"
 	>;

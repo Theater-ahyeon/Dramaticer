@@ -73,6 +73,11 @@ import type {
 import type { StorySettings, StorySettingsUpdate } from "./story-settings.js";
 import type { TurnTrace } from "./turn-trace.js";
 import type { WorldCodexUowPort } from "./world-codex.js";
+import type {
+	CreateWritingPresetInput,
+	UpdateWritingPresetInput,
+	WritingPresetRecord,
+} from "./writing-presets.js";
 
 /** 追加楼层节点的输入参数；不含任何修改已有 raw 的能力（I4）。 */
 export interface AppendNodeInput {
@@ -349,6 +354,19 @@ export interface PersonasUowPort {
 	deletePersona(id: string): boolean;
 }
 
+export interface WritingPresetsUowPort {
+	listWritingPresets(): WritingPresetRecord[];
+	getWritingPreset(id: string): WritingPresetRecord | null;
+	getDefaultWritingPreset(): WritingPresetRecord | null;
+	createWritingPreset(input: CreateWritingPresetInput): WritingPresetRecord;
+	updateWritingPreset(
+		id: string,
+		patch: UpdateWritingPresetInput,
+	): WritingPresetRecord;
+	setDefaultWritingPreset(id: string | null): WritingPresetRecord | null;
+	deleteWritingPreset(id: string): boolean;
+}
+
 export interface SqliteRunResult {
 	readonly changes: number;
 	readonly lastInsertRowid: number | bigint;
@@ -383,6 +401,7 @@ export interface UnitOfWorkPorts {
 	readonly turns: TurnsUowPort;
 	readonly preferences: PreferencesUowPort;
 	readonly personas: PersonasUowPort;
+	readonly writingPresets: WritingPresetsUowPort;
 	readonly replay: ReplayUowPort;
 	readonly worldCodex: WorldCodexUowPort;
 }

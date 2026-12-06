@@ -329,6 +329,15 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"updatePersona",
 		"deletePersona",
 	],
+	writingPresets: [
+		"listWritingPresets",
+		"getWritingPreset",
+		"getDefaultWritingPreset",
+		"createWritingPreset",
+		"updateWritingPreset",
+		"setDefaultWritingPreset",
+		"deleteWritingPreset",
+	],
 };
 
 export function attachStoryStoreDelegates<

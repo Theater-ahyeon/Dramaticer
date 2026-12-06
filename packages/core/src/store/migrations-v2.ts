@@ -549,4 +549,20 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX IF NOT EXISTS worldsmith_sessions_updated_idx ON worldsmith_sessions(updated_at DESC)",
 		],
 	},
+	{
+		version: 98,
+		description: "全局写作预设库（writing_presets STRICT 表）",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS writing_presets (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+				raw_json TEXT NOT NULL CHECK (length(trim(raw_json)) > 0),
+				is_default INTEGER NOT NULL DEFAULT 0 CHECK (is_default IN (0, 1)),
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			) STRICT`,
+			"CREATE INDEX IF NOT EXISTS idx_writing_presets_default_updated ON writing_presets(is_default DESC, updated_at DESC, name ASC)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS idx_writing_presets_single_default ON writing_presets(is_default) WHERE is_default = 1",
+		],
+	},
 ];
