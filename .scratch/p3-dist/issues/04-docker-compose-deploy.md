@@ -1,6 +1,6 @@
 # p3-dist/04：生产级 Docker 镜像与 Compose 部署
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** 01、02
 
 ## 目标
@@ -15,8 +15,9 @@
 4. **验证测试**：添加自动化结构与契约测试检验 `Dockerfile`/`.dockerignore`/`docker-compose.yml` 完整性；若本机 Docker 引擎在线则实际执行 `docker build` 与容器健康检查冒烟验证。
 
 ## 验收项
-- [ ] `Dockerfile`、`.dockerignore`、`docker-compose.yml` 齐备且零私有数据/敏感信息（I2）。
-- [ ] 结构校验测试通过；若本机 Docker daemon 可用则完成实际 `docker build` + 容器 `/api/health` + 无密码拒绝启动验证。
-- [ ] `pnpm check` 全绿。
+- [x] `Dockerfile`、`.dockerignore`、`docker-compose.yml` 齐备且零私有数据/敏感信息（I2）。
+- [x] 结构校验测试通过；若本机 Docker daemon 可用则完成实际 `docker build` + 容器 `/api/health` + 无密码拒绝启动验证。
+- [x] `pnpm check` 全绿。
 
 ## Comments
+- 完成：2026-12-06 新增 `.dockerignore`、多阶段非 root `Dockerfile`（复用 `scripts/stage-runtime.mjs --no-node`、`USER node`、`VOLUME ["/app/data"]`、`HEALTHCHECK` 与 7 包声明）、`docker-compose.yml` 与 `packages/server/test/docker-packaging.test.ts`（4/4，含按 Dockerfile `CMD` 实测 `0.0.0.0` 无密码硬拒绝、设密码后 `/api/health` 200 与 `/api/stories` 401）；本机 Docker Desktop daemon 未启动故走结构+运行时契约双验，`invariants`/`typecheck`/`lint`（1,346 文件）与全量单测（359 文件 / 2,932 单测）全绿。

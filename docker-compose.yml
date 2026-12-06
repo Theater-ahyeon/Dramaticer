@@ -1,0 +1,22 @@
+# Dramaticer 生产级 Docker Compose 部署模板
+# 用法：
+#   1. 设置强访问密码：export DRAMATICER_SERVER_PASSWORD="your-strong-password"（或写入同目录 .env）
+#   2. 启动服务：docker compose up -d --build
+#   3. 访问 http://<你的服务器IP>:8787，登录后在「设置 · 模型与渠道」填写模型 API Key 即可开始使用。
+#   注意：公网暴露前请在前方部署 HTTPS 反向代理（如 Caddy / Nginx / Cloudflare Tunnel）。
+
+services:
+  dramaticer:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: dramaticer:latest
+    container_name: dramaticer
+    restart: unless-stopped
+    ports:
+      - "${DRAMATICER_PORT:-8787}:8787"
+    environment:
+      DRAMATICER_SERVER_PASSWORD: "${DRAMATICER_SERVER_PASSWORD:?请先在环境或 .env 中设置 DRAMATICER_SERVER_PASSWORD}"
+      TZ: "${TZ:-Asia/Shanghai}"
+    volumes:
+      - ./data:/app/data
