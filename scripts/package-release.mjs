@@ -1,185 +1,89 @@
 #!/usr/bin/env node
-// 生成 Windows 绿色便携整合包（dist-release/dramaticer-v<version>-<platform>-<arch> 及 .zip）。
-// 零新增外部依赖：只使用 Node 内置模块、pnpm 与 .NET ZipFile。
-import { execFileSync, execSync } from "node:child_process";
+// 生成方案 A 零命令行绿色便携整合包（dist-release/dramaticer-portable-v<version>-<platform>-<arch> 及 .zip）。
+// 内置当前平台 node 可执行文件 + 裁剪 better-sqlite3 + Win32 托盘/Job Object 启动器 Dramaticer.exe。
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import {
-	cpSync,
-	existsSync,
-	mkdirSync,
-	readFileSync,
-	readdirSync,
-	rmSync,
-	writeFileSync,
-} from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+	maybeSignExecutable,
+	readAppVersion,
+	repoRoot,
+	stageRuntime,
+	writeSha256File,
+} from "./stage-runtime.mjs";
 
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const serverPkg = JSON.parse(
-	readFileSync(join(repoRoot, "packages", "server", "package.json"), "utf8"),
-);
-const version = serverPkg.version ?? "0.1.0";
-const releaseName = `dramaticer-v${version}-${process.platform}-${process.arch}`;
+const skipBuild = process.argv.includes("--skip-build");
+const version = readAppVersion();
+const releaseName = `dramaticer-portable-v${version}-${process.platform}-${process.arch}`;
 const releaseRoot = join(repoRoot, "dist-release");
 const bundleDir = join(releaseRoot, releaseName);
+const runtimeDir = join(bundleDir, "runtime");
 const zipPath = join(releaseRoot, `${releaseName}.zip`);
 
-console.log("[1/4] 构建全部工作区包与前端 (pnpm build)...");
-execSync("pnpm build", { cwd: repoRoot, stdio: "inherit" });
-
-console.log(`[2/4] 收集生产环境运行时依赖到 ${bundleDir}...`);
 rmSync(bundleDir, { recursive: true, force: true });
 rmSync(zipPath, { force: true });
-execSync(
-	`pnpm --filter @dramaticer/server --prod deploy --legacy "${bundleDir}"`,
-	{ cwd: repoRoot, stdio: "inherit" },
-);
+rmSync(`${zipPath}.sha256`, { force: true });
+mkdirSync(bundleDir, { recursive: true });
 
-console.log("[3/4] 组装工作区构建产物、精简无关文件与生成启动脚本...");
-rmSync(join(bundleDir, "dist"), { recursive: true, force: true });
-rmSync(join(bundleDir, "src"), { recursive: true, force: true });
-rmSync(join(bundleDir, "test"), { recursive: true, force: true });
-rmSync(join(bundleDir, "tsconfig.json"), { force: true });
-rmSync(join(bundleDir, "node_modules", ".pnpm", "node_modules"), {
-	recursive: true,
-	force: true,
+console.log(`[1/4] 装配共享生产运行时到 ${runtimeDir}...`);
+stageRuntime({
+	targetDir: runtimeDir,
+	skipBuild,
+	includeNode: true,
+	copyRootTemplates: true,
 });
-
-// 清理 .pnpm 虚拟存储里工作区包的 src/、test/ 与第三方包的 .d.ts/.map，大幅减小体积
-const pnpmDir = join(bundleDir, "node_modules", ".pnpm");
-if (existsSync(pnpmDir)) {
-	for (const entry of readdirSync(pnpmDir)) {
-		if (!entry.startsWith("@dramaticer+")) continue;
-		const pkgRoot = join(
-			pnpmDir,
-			entry,
-			"node_modules",
-			"@dramaticer",
-			entry.split("+")[1]?.split("@")[0] ?? "",
-		);
-		if (existsSync(pkgRoot)) {
-			rmSync(join(pkgRoot, "src"), { recursive: true, force: true });
-			rmSync(join(pkgRoot, "test"), { recursive: true, force: true });
-			rmSync(join(pkgRoot, "tsconfig.json"), { force: true });
-		}
-	}
-}
-
-const runtimePackages = ["core", "protocol", "st-compat", "server"];
-for (const name of runtimePackages) {
-	const srcPkgDir = join(repoRoot, "packages", name);
-	const dstPkgDir = join(bundleDir, "packages", name);
-	mkdirSync(dstPkgDir, { recursive: true });
-	cpSync(join(srcPkgDir, "dist"), join(dstPkgDir, "dist"), {
-		recursive: true,
-	});
-	const rawPkg = JSON.parse(
-		readFileSync(join(srcPkgDir, "package.json"), "utf8"),
-	);
-	const cleanPkg = {
-		name: rawPkg.name,
-		version: rawPkg.version,
-		type: rawPkg.type,
-		main: rawPkg.main,
-		exports: rawPkg.exports,
-		bin: rawPkg.bin,
-	};
-	writeFileSync(
-		join(dstPkgDir, "package.json"),
-		`${JSON.stringify(cleanPkg, null, "\t")}\n`,
-		"utf8",
-	);
-}
-
-// 复制前端静态构建产物
-const webDistDst = join(bundleDir, "packages", "web", "dist");
-mkdirSync(webDistDst, { recursive: true });
-cpSync(join(repoRoot, "packages", "web", "dist"), webDistDst, {
-	recursive: true,
-});
-
-// 复制内置文档（供应用内助手「使用指南」技能检索，跳过私有报告）
-const docsDst = join(bundleDir, "docs");
-mkdirSync(docsDst, { recursive: true });
-for (const item of ["DESIGN.md", "plugins"]) {
-	const src = join(repoRoot, "docs", item);
-	if (existsSync(src)) {
-		cpSync(src, join(docsDst, item), { recursive: true });
-	}
-}
-
-// 复制配置模板与说明文档（绝不复制用户的 .env 或 data/ 私有数据）
-for (const file of [
-	"README.md",
-	"LICENSE",
-	"GLOSSARY.md",
-	".env.example",
-	"channels.example.yaml",
-	"images.example.yaml",
-]) {
-	if (existsSync(join(repoRoot, file))) {
-		cpSync(join(repoRoot, file), join(bundleDir, file));
-	}
-}
 
 mkdirSync(join(bundleDir, "data"), { recursive: true });
-cpSync(
-	join(repoRoot, "channels.example.yaml"),
-	join(bundleDir, "data", "channels.yaml"),
-);
 
-const rootPkg = {
-	name: "dramaticer-portable",
-	version,
-	private: true,
-	type: "module",
-	engines: { node: ">=22.19" },
-	scripts: {
-		start: "node packages/server/dist/cli.js",
-		dramaticer: "node packages/st-compat/dist/cli.js",
-	},
-};
-writeFileSync(
-	join(bundleDir, "package.json"),
-	`${JSON.stringify(rootPkg, null, "\t")}\n`,
-	"utf8",
-);
+if (process.platform === "win32") {
+	console.log("[2/4] 编译内置 Win32 托盘与 Job Object 启动器 (Dramaticer.exe)...");
+	const cscPath = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe";
+	const launcherCs = join(repoRoot, "scripts", "win32-tray-launcher.cs");
+	const launcherExe = join(bundleDir, "Dramaticer.exe");
+	if (existsSync(cscPath) && existsSync(launcherCs)) {
+		execFileSync(
+			cscPath,
+			[
+				"/nologo",
+				"/optimize+",
+				"/target:winexe",
+				`/out:${launcherExe}`,
+				"/reference:System.dll",
+				"/reference:System.Drawing.dll",
+				"/reference:System.Windows.Forms.dll",
+				launcherCs,
+			],
+			{ stdio: "inherit" },
+		);
+		maybeSignExecutable(launcherExe);
+	} else {
+		console.warn("[警告] 未找到 csc.exe，跳过编译 Dramaticer.exe，仅生成脚本启动器。");
+	}
+}
 
+console.log("[3/4] 生成免安装 Node 的备用脚本启动器与使用说明...");
 const startBat = [
 	"@echo off",
 	"chcp 65001 >nul",
 	"setlocal",
 	'cd /d "%~dp0"',
 	"echo ==================================================",
-	`echo   Dramaticer v${version} 便携版启动器`,
+	`echo   Dramaticer v${version} 绿色便携版（备用命令行启动）`,
 	"echo ==================================================",
-	"where node >nul 2>nul",
-	"if errorlevel 1 (",
-	"  echo [错误] 未检测到 Node.js，请先安装 Node.js 22.19 或更高版本：https://nodejs.org/",
-	"  pause",
-	"  exit /b 1",
-	")",
-	'if not exist ".env" (',
-	'  copy /y ".env.example" ".env" >nul',
-	"  echo [提示] 已自动从 .env.example 生成 .env 文件，请填写你的模型 API Key。",
-	")",
 	'if not exist "data" mkdir "data"',
-	'if not exist "data\\channels.yaml" (',
-	'  copy /y "channels.example.yaml" "data\\channels.yaml" >nul',
-	")",
-	'echo [启动] 正在启动本地服务 (默认 http://127.0.0.1:8787) ...',
+	'echo [启动] 正在使用内置 Node 启动本地服务 (http://127.0.0.1:8787) ...',
 	'start "" "http://127.0.0.1:8787"',
-	"node packages\\server\\dist\\cli.js %*",
+	'"%~dp0runtime\\node.exe" "%~dp0runtime\\packages\\server\\dist\\cli.js" --host 127.0.0.1 --port 8787 --db "%~dp0data\\dramaticer.db" --env "%~dp0data\\.env" --channels "%~dp0data\\channels.yaml" --images "%~dp0data\\images.yaml" --media-dir "%~dp0data\\images" --docs-root "%~dp0runtime\\docs" --web "%~dp0runtime\\packages\\web\\dist" %*',
 	"pause",
 	"",
 ].join("\r\n");
-writeFileSync(join(bundleDir, "start.bat"), startBat, "utf8");
+writeFileSync(join(bundleDir, "start-console.bat"), startBat, "utf8");
 
 const dramaticerBat = [
 	"@echo off",
 	"chcp 65001 >nul",
 	'cd /d "%~dp0"',
-	"node packages\\st-compat\\dist\\cli.js %*",
+	'"%~dp0runtime\\node.exe" "%~dp0runtime\\packages\\st-compat\\dist\\cli.js" %*',
 	"",
 ].join("\r\n");
 writeFileSync(join(bundleDir, "dramaticer.bat"), dramaticerBat, "utf8");
@@ -187,20 +91,28 @@ writeFileSync(join(bundleDir, "dramaticer.bat"), dramaticerBat, "utf8");
 const startPs1 = [
 	"$ErrorActionPreference = 'Stop'",
 	"Set-Location -LiteralPath $PSScriptRoot",
-	`Write-Host "=== Dramaticer v${version} ===" -ForegroundColor Cyan`,
-	"if (-not (Test-Path '.env')) {",
-	"    Copy-Item '.env.example' '.env'",
-	"    Write-Host '[提示] 已自动创建 .env，请填入模型 API 密钥。' -ForegroundColor Yellow",
-	"}",
+	`Write-Host "=== Dramaticer v${version} 绿色便携版 ===" -ForegroundColor Cyan`,
 	"if (-not (Test-Path 'data')) { New-Item -ItemType Directory -Path 'data' | Out-Null }",
-	"if (-not (Test-Path 'data/channels.yaml')) {",
-	"    Copy-Item 'channels.example.yaml' 'data/channels.yaml'",
-	"}",
+	"$dataDir = Join-Path $PSScriptRoot 'data'",
+	"$rt = Join-Path $PSScriptRoot 'runtime'",
 	"Start-Process 'http://127.0.0.1:8787'",
-	"& node 'packages/server/dist/cli.js' @args",
+	"& (Join-Path $rt 'node.exe') (Join-Path $rt 'packages/server/dist/cli.js') --host 127.0.0.1 --port 8787 --db (Join-Path $dataDir 'dramaticer.db') --env (Join-Path $dataDir '.env') --channels (Join-Path $dataDir 'channels.yaml') --images (Join-Path $dataDir 'images.yaml') --media-dir (Join-Path $dataDir 'images') --docs-root (Join-Path $rt 'docs') --web (Join-Path $rt 'packages/web/dist') @args",
 	"",
 ].join("\n");
 writeFileSync(join(bundleDir, "start.ps1"), startPs1, "utf8");
+
+const quickReadme = [
+	`# Dramaticer v${version} 绿色便携版`,
+	"",
+	"## 零命令行开玩",
+	"1. 将本压缩包解压到任意英文或中文目录（请勿直接留在压缩包预览内双击）。",
+	"2. 双击 `Dramaticer.exe`：程序会自动在后台拉起本地服务并在默认浏览器打开界面，同时在右下角托盘驻留。",
+	"3. 首次运行若出现 Windows SmartScreen 蓝色提示（开源未签名构建），点击「更多信息」→「仍要运行」即可。",
+	"4. 首次打开后在网页「设置 · 模型与渠道」填入模型 API Key 即可开玩，所有故事数据与密钥均保存在同级 `data/` 目录中。",
+	"5. 退出请在右下角托盘图标右键点击「退出 Dramaticer」；即使异常强退，Windows Job Object 也会自动终止后台 Node 进程，不会锁坏数据库。",
+	"",
+].join("\r\n");
+writeFileSync(join(bundleDir, "使用说明.txt"), quickReadme, "utf8");
 
 console.log(`[4/4] 压缩生成安装包 ${zipPath}...`);
 if (process.platform === "win32") {
@@ -214,20 +126,22 @@ if (process.platform === "win32") {
 			"-NoProfile",
 			"-NonInteractive",
 			"-Command",
-			`Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${bundleDir}', '${zipPath}', [System.IO.Compression.CompressionLevel]::Fastest, $true)`,
+			`Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${bundleDir}', '${zipPath}', [System.IO.Compression.CompressionLevel]::Optimal, $true)`,
 		],
 		{ stdio: "inherit" },
 	);
+	const { digest } = writeSha256File(zipPath, `${releaseName}.zip`);
+	console.log(`\n方案 A 绿色便携版打包完成！`);
+	console.log(`- 便携目录：${bundleDir}`);
+	console.log(`- 压缩包：  ${zipPath}`);
+	console.log(`- SHA-256： ${digest}`);
 } else {
-	execFileSync(
-		"tar",
-		["-czf", `${bundleDir}.tar.gz`, "-C", releaseRoot, releaseName],
-		{
-			stdio: "inherit",
-		},
-	);
+	const tgzPath = `${bundleDir}.tar.gz`;
+	execFileSync("tar", ["-czf", tgzPath, "-C", releaseRoot, releaseName], {
+		stdio: "inherit",
+	});
+	const { digest } = writeSha256File(tgzPath, `${releaseName}.tar.gz`);
+	console.log(`\n方案 A 便携版打包完成！`);
+	console.log(`- 归档：    ${tgzPath}`);
+	console.log(`- SHA-256： ${digest}`);
 }
-
-console.log("\n打包完成！");
-console.log(`- 绿色便携目录：${bundleDir}`);
-console.log(`- 便携安装包：  ${zipPath}`);

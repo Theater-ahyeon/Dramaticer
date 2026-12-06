@@ -15,20 +15,30 @@ function packageRoot(): string {
 	return resolve(here, "..", "..");
 }
 
-function resolveLodashMinJs(root: string): string {
-	const local = join(root, "node_modules", "lodash", "lodash.min.js");
-	if (existsSync(local)) return local;
-	const hoisted = resolve(
-		root,
-		"..",
-		"..",
-		"node_modules",
-		"lodash",
-		"lodash.min.js",
-	);
-	if (existsSync(hoisted)) return hoisted;
+function resolveLodashMinJs(
+	root: string,
+	esmResolve: (specifier: string) => string = (specifier) =>
+		import.meta.resolve(specifier),
+): string {
+	const candidates = [
+		join(root, "node_modules", "lodash", "lodash.min.js"),
+		resolve(root, "..", "..", "node_modules", "lodash", "lodash.min.js"),
+		// 扁平生产安装：node_modules/@dramaticer/st-compat -> ../.. 即 node_modules/
+		resolve(root, "..", "..", "lodash", "lodash.min.js"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) return candidate;
+	}
+	try {
+		const resolved = fileURLToPath(esmResolve("lodash/lodash.min.js"));
+		if (existsSync(resolved)) return resolved;
+	} catch {
+		// 统一走下方中文报错
+	}
 	throw new Error("未找到 lodash.min.js（I3：必须使用已登记的 lodash 依赖）");
 }
+
+export { resolveLodashMinJs };
 
 let cached: StVendorAssets | null = null;
 

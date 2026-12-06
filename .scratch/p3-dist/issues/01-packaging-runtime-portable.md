@@ -1,6 +1,6 @@
 # p3-dist/01：修复打包阻塞项、统一运行时装配与方案 A 绿色便携包
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** 无
 
 ## 目标
@@ -20,10 +20,11 @@
    - 输出 `dist-release/dramaticer-portable-v<ver>-<platform>-<arch>.zip` 与 SHA-256。
 
 ## 验收项
-- [ ] `packages/server` 支持 `--port 0` 且有单元测试覆盖。
-- [ ] `packages/st-compat/src/st-renderer/vendor.ts` 在扁平 `node_modules` 与工作区下均可稳定定位 `lodash.min.js` 且有单元测试。
-- [ ] `packages/web/dist/manifest.webmanifest` 生成且 `budget.mjs` 通过。
-- [ ] 实跑 `pnpm run package:release` 生成便携 `.zip`，解压到隔离目录启动 `Dramaticer.exe`（无 `.env` 无 `channels.yaml`）验证 `/api/health` 200 且 `taskkill /F /PID`（无 `/T`）后 0 孤儿 `node.exe`、0 SQLite 锁库。
-- [ ] `pnpm check` 全绿，零新增未登记依赖（I3）。
+- [x] `packages/server` 支持 `--port 0` 且有单元测试覆盖。
+- [x] `packages/st-compat/src/st-renderer/vendor.ts` 在扁平 `node_modules` 与工作区下均可稳定定位 `lodash.min.js` 且有单元测试。
+- [x] `packages/web/dist/manifest.webmanifest` 生成且 `budget.mjs` 通过。
+- [x] 实跑 `pnpm run package:release` 生成便携 `.zip`，解压到隔离目录启动 `Dramaticer.exe`（无 `.env` 无 `channels.yaml`）验证 `/api/health` 200 且 `taskkill /F /PID`（无 `/T`）后 0 孤儿 `node.exe`、0 SQLite 锁库。
+- [x] `pnpm check` 全绿，零新增未登记依赖（I3）。
 
 ## Comments
+完成：2026-12-06 落地 --port 0/--env、vendor.ts 扁平解析、PWA 清单、零符号链接离线运行时装配器 scripts/stage-runtime.mjs、方案 A 绿色便携包（50.78 MiB .zip）及真机 Job Object 防孤儿冒烟验证（357 文件/2926 单测全绿）。

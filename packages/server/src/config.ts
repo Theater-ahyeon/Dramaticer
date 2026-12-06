@@ -5,13 +5,14 @@ import { SERVER_PASSWORD_ENV } from "./auth.js";
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_HOST = "127.0.0.1";
 export const SERVER_USAGE =
-	"用法：dramaticer-serve [--db <路径>] [--port <端口>] [--host <地址>] [--channels <路径>] [--images <路径>] [--media-dir <路径>] [--docs-root <目录>] [--assistant-web-search <地址>] [--web <目录>]";
+	"用法：dramaticer-serve [--db <路径>] [--port <端口>] [--host <地址>] [--env <路径>] [--channels <路径>] [--images <路径>] [--media-dir <路径>] [--docs-root <目录>] [--assistant-web-search <地址>] [--web <目录>]";
 
 /** 仓库根目录；默认路径都从这里出发，与启动时的工作目录无关。 */
 export const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
 
 export interface ServerConfig {
 	readonly dbPath: string;
+	readonly envPath: string;
 	readonly channelsPath: string;
 	readonly imagesPath: string;
 	readonly mediaDir: string;
@@ -36,6 +37,7 @@ export function parseServerArgs(
 	const env = options.env ?? process.env;
 	const cwd = options.cwd ?? process.cwd();
 	let dbPath = path.join(repoRoot, "data", "dramaticer.db");
+	let envPath = path.join(repoRoot, ".env");
 	let channelsPath = path.join(repoRoot, "data", "channels.yaml");
 	let imagesPath = path.join(repoRoot, "data", "images.yaml");
 	let mediaDir: string | null = null;
@@ -59,6 +61,9 @@ export function parseServerArgs(
 		switch (flag) {
 			case "--db":
 				dbPath = path.resolve(cwd, readValue());
+				break;
+			case "--env":
+				envPath = path.resolve(cwd, readValue());
 				break;
 			case "--channels":
 				channelsPath = path.resolve(cwd, readValue());
@@ -95,6 +100,7 @@ export function parseServerArgs(
 	const envPassword = env[SERVER_PASSWORD_ENV];
 	return {
 		dbPath,
+		envPath,
 		channelsPath,
 		imagesPath,
 		mediaDir: mediaDir ?? path.join(path.dirname(dbPath), "images"),
@@ -128,8 +134,8 @@ function parsePort(value: string): number {
 		throw new Error(`端口必须是整数：${value}`);
 	}
 	const port = Number(value);
-	if (port < 1 || port > 65535) {
-		throw new Error(`端口必须在 1 到 65535 之间：${value}`);
+	if (port < 0 || port > 65535) {
+		throw new Error(`端口必须在 0 到 65535 之间：${value}`);
 	}
 	return port;
 }

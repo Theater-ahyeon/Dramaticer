@@ -20,6 +20,7 @@ describe("parseServerArgs", () => {
 		expect(config.port).toBe(DEFAULT_PORT);
 		expect(config.host).toBe(DEFAULT_HOST);
 		expect(config.dbPath).toBe(path.join(repoRoot, "data", "dramaticer.db"));
+		expect(config.envPath).toBe(path.join(repoRoot, ".env"));
 		expect(config.channelsPath).toBe(
 			path.join(repoRoot, "data", "channels.yaml"),
 		);
@@ -43,6 +44,8 @@ describe("parseServerArgs", () => {
 			[
 				"--db",
 				"state/story.db",
+				"--env",
+				"state/.env",
 				"--port",
 				"9000",
 				"--host",
@@ -61,6 +64,7 @@ describe("parseServerArgs", () => {
 			{ env: {}, cwd },
 		);
 		expect(config.dbPath).toBe(path.resolve(cwd, "state", "story.db"));
+		expect(config.envPath).toBe(path.resolve(cwd, "state", ".env"));
 		expect(config.port).toBe(9000);
 		expect(config.host).toBe("0.0.0.0");
 		expect(config.channelsPath).toBe(
@@ -72,16 +76,21 @@ describe("parseServerArgs", () => {
 		expect(config.webRoot).toBe(path.resolve(cwd, "site"));
 	});
 
+	it("允许 --port 0 由操作系统分配空闲临时端口", () => {
+		const config = parseServerArgs(["--port", "0"], { env: {}, cwd });
+		expect(config.port).toBe(0);
+	});
+
 	it("非法端口、缺少值与未知参数都直接抛错", () => {
 		expect(() => parseServerArgs(["--port", "abc"], { env: {}, cwd })).toThrow(
 			"端口必须是整数",
 		);
-		expect(() => parseServerArgs(["--port", "0"], { env: {}, cwd })).toThrow(
-			"端口必须在 1 到 65535 之间",
+		expect(() => parseServerArgs(["--port", "-1"], { env: {}, cwd })).toThrow(
+			"端口必须是整数",
 		);
 		expect(() =>
 			parseServerArgs(["--port", "70000"], { env: {}, cwd }),
-		).toThrow("端口必须在 1 到 65535 之间");
+		).toThrow("端口必须在 0 到 65535 之间");
 		expect(() => parseServerArgs(["--db"], { env: {}, cwd })).toThrow(
 			"参数 --db 缺少值",
 		);

@@ -3,15 +3,14 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（`p2-stage-studio/06` 收官，M5 `P2` `01–06` 全部完成）：
-  - **跨平台打包 Spike 实测报告**：在隔离临时目录完成 `node:sqlite` 兼容探针与 4 套候选方案（A1/A2 内置 Node+托盘+浏览器、B Electron、C Tauri v2+Node Sidecar+Job Object、D Node SEA）构建与运行实测，产出 `docs/dev/reports/p2-packaging-spike.md`（推荐主力 **方案 C** + P3 初期单平台裁剪 `better-sqlite3`，**方案 A** 作绿色便携备选），并已彻底清理临时目录（`package.json` 零新增依赖）。
-  - **人类拍板阻塞登记**：已在 `docs/dev/HUMAN.md` 新增 `HUMAN-27` 请求人类拍板 P3 发行形态、SQLite 引擎策略与代码签名方案，**严格止步于 `P3` 之前**（未执行任何 P3 打包）。
-  - **M5（`p2-stage-studio` 01–06）全量收官门禁通过**：覆盖 `packages/canon`、`packages/visual-stage`（`lockedFields`、舞台模式与可选 TTS）、受众隔离 `SKILL.md` 与 `worldsmith`、P2 视觉打磨与 Spike 报告；`node scripts/check-invariants.mjs`（`check-invariants: ok`，`0 >1000L`，`G1=0`/`G2=0`/`G9=0`/`G10=0`）、`budget.mjs`（首屏 JS `159.1 / 200 KB`、CSS `21.2 / 40 KB` gzip、0 字体）、`pnpm check`（`357 passed | 7 skipped (364)` 文件，`2924 passed | 7 skipped (2931)` 用例，`biome check .` 1336 文件）、`pnpm e2e`（`165 passed`，`3 skipped`）与整仓法证审计 `CLEAN`。
+- 2026-12-06（`p3-dist/01` 完成，按 `HUMAN-27` / `ADR-0172` 启动 P3 跨端发行）：
+  - **修复打包前置阻塞**：`packages/server/src/config.ts` & `cli.ts` 支持 `--port 0`（动态空闲回环端口）与 `--env`（支持打包/Docker 密钥随 `data/.env` 持久化）；`packages/st-compat/src/st-renderer/vendor.ts` 修复扁平 `node_modules` 与 ESM 兜底解析 `lodash.min.js`；补齐 PWA `packages/web/public/{manifest.webmanifest,icon.svg}` 与 `<link rel="manifest">`（首屏 JS 仍为 `159.1 / 200 KB`、CSS `21.2 / 40 KB`）。
+  - **共享离线运行时装配与方案 A 绿色便携包**：新建 `scripts/stage-runtime.mjs`（100% 离线 BFS 扁平 `node_modules`、零符号链接、收集全部 6 个运行时包 + `st-compat/vendor/` + `web/dist` + 单平台裁剪 `better-sqlite3` + 内置 `node.exe`、不预置 `data/channels.yaml`）；升级 `scripts/package-release.mjs` 与 `scripts/win32-tray-launcher.cs` 编译内置 Win32 托盘 + Windows Job Object 启动器 `Dramaticer.exe`；新建 `scripts/smoke-package.mjs`。
+  - **真机实测与门禁全绿**：实跑生成 `dist-release/dramaticer-portable-v0.1.0-win32-x64.zip`（`50.78 MiB`），隔离解压无 `.env` 冷启 `/api/health` 200（`schemaVersion=97`），仅强杀主进程（无 `/T`）后 0 孤儿 `node.exe`、SQLite `quick_check: ok`；全量 `invariants` / `typecheck` / `lint`（1,337 文件）/ 单元测试（357 文件 / 2,926 单测）全部通过。
 
 ## 下一步
-1. **等待人类在 `docs/dev/HUMAN.md`（`HUMAN-27`）拍板后，再启动 `P3`（`p3-dist`）建票与正式打包**；M5（`p2-stage-studio`）已全部完成并停止于 `P3` 之前。
+1. 执行 `p3-dist/02`：实现默认关闭且带单次时效 Token 配对的局域网访问（协议 DTO、服务端动态监听与限流/作废、设置页控制台与 `Login` 配对、安全单测与 E2E）。
+2. 顺次推进 `p3-dist/03`（方案 C Tauri v2 桌面壳与统一发布流水线）、`p3-dist/04`（生产级 Docker/Compose）、`p3-dist/05`（开放规范与社区插件文档 + 全量终验）。
 
 ## 眼下要注意
-- **架构与门禁基线**：数据库当前 `v97`（`v76–v81` 原著 DDL 保留在 `core/src/store/migrations*.ts` 维持 `G7` 前向兼容）；全仓 `>1000` 行文件豁免已清零；`G1=0`、`G2=0`、`G9=0`、`G10=0` 持续锁定；Web 首屏 JS `159.1 / 200 KB` gzip、CSS `21.2 / 40 KB` gzip。
-- **严守不变量与红线（I1–I18）**：`packages/core` 零 ST 概念且零工作区跨包依赖、`src/` 零 `canon`/`images` 引用；`packages/canon` 与 `packages/visual-stage` 严禁依赖 `@dramaticer/st-compat` 与 `@dramaticer/server`；严禁修改或删除 `nodes.raw`；严禁沙箱出现 `allow-same-origin`。
-- **仓库卫生**：根目录未跟踪的 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 严禁修改、暂存或提交；禁止 `git add -A`。
+- **严守不变量与门禁**：`G1=0`、`G2=0`、`G9=0`、`G10=0`、`0 >1000L`；零新增未登记 npm 依赖（I3）；严禁 `allow-same-origin`；不提交根目录未跟踪的 `*_AUDIT.md` 及 `dist-release/`。

@@ -1,13 +1,12 @@
 import { existsSync } from "node:fs";
-import path from "node:path";
 import { createHttpAssistantSearchClient, loadDotEnv } from "@dramaticer/core";
-import { parseServerArgs, repoRoot } from "./config.js";
+import { parseServerArgs } from "./config.js";
 import { startServer } from "./server.js";
 
 async function main(args: readonly string[]): Promise<void> {
-	const envPath = path.join(repoRoot, ".env");
-	if (existsSync(envPath)) {
-		loadDotEnv(envPath);
+	const initial = parseServerArgs(args);
+	if (existsSync(initial.envPath)) {
+		loadDotEnv(initial.envPath);
 	}
 	const config = parseServerArgs(args);
 	const running = await startServer({
@@ -24,7 +23,7 @@ async function main(args: readonly string[]): Promise<void> {
 						baseUrl: config.assistantWebSearch,
 					}),
 				}),
-		channels: { path: config.channelsPath, envFile: envPath },
+		channels: { path: config.channelsPath, envFile: config.envPath },
 		images: { path: config.imagesPath, mediaDir: config.mediaDir },
 	});
 	console.log(`服务已启动：${running.origin}`);

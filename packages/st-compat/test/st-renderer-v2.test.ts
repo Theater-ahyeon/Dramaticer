@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import {
 	DEFAULT_STORY_PLUGIN_PROFILE_ID,
 	StoryPluginAssembler,
@@ -22,6 +23,8 @@ import {
 	readStVendorAssets,
 } from "../src/index.js";
 
+import { resolveLodashMinJs } from "../src/st-renderer/vendor.js";
+
 function openStore(): StoryStore {
 	const dir = mkdtempSync(join(tmpdir(), "dramaticer-st-v2-"));
 	const store = StoryStore.open(join(dir, "story.db"));
@@ -41,6 +44,25 @@ describe("Card-UI v2 兼容运行环境（Vendor / Shim / Cordis 子插件）", 
 		expect(assets.toastrCss.byteLength).toBeGreaterThan(200);
 		expect(assets.jqueryJs.toString("utf8")).toContain("jQuery");
 		expect(assets.toastrJs.toString("utf8")).toContain("toastr");
+	});
+
+	it("resolveLodashMinJs 在扁平 node_modules 与 ESM 解析器回退下均可定位", () => {
+		const dir = mkdtempSync(join(tmpdir(), "dramaticer-vendor-flat-"));
+		onTestFinished(() => {
+			rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+		});
+		const flatPkgRoot = join(dir, "node_modules", "@dramaticer", "st-compat");
+		const flatLodash = join(dir, "node_modules", "lodash", "lodash.min.js");
+		mkdirSync(flatPkgRoot, { recursive: true });
+		mkdirSync(join(dir, "node_modules", "lodash"), { recursive: true });
+		writeFileSync(flatLodash, "/* flat lodash */", "utf8");
+		expect(resolveLodashMinJs(flatPkgRoot)).toBe(flatLodash);
+
+		const isolatedRoot = join(dir, "isolated", "pkg");
+		mkdirSync(isolatedRoot, { recursive: true });
+		expect(
+			resolveLodashMinJs(isolatedRoot, () => pathToFileURL(flatLodash).href),
+		).toBe(flatLodash);
 	});
 
 	it("compat.st-card-sandbox 作为第 5 个独立正交 Cordis 子插件，可与全部原生插件自由混搭", async () => {
