@@ -584,3 +584,4 @@
 - 2026-12-06 `p3-dist/02`: 落地默认关闭且带单次时效 Token 配对与 429 限流的局域网访问（协议 DTO、动态监听与本机独占管理、设置页控制台与 Login 配对、v5-lan-pairing E2E 2/2 与 358 文件/2928 单测全绿）
 - 2026-12-06 `p3-dist/03` 完成：新增 `apps/desktop/` Tauri v2 桌面壳（内置 Node Sidecar + Windows Job Object + 系统托盘）与统一发布流水线 `package:desktop`/`package:all`；桌面版 53.00 MiB 与便携版 50.79 MiB 均通过真机冷启/强杀防孤儿冒烟验收，全量门禁与 2,928 单测通过。
 - 2026-12-06 `p3-dist/04` 完成：新增 `.dockerignore`、多阶段非 root 生产级 `Dockerfile`、`docker-compose.yml` 与 `packages/server/test/docker-packaging.test.ts`（4/4，覆盖 `0.0.0.0` 强制密码拒绝与 `/api/health` 200 契约）；全量门禁与 2,932 单测通过。
+- 2026-12-06 `p3-dist/05` 完成（P3 全量收官）：新增 `docs/specs/story-pack-format.md` 与 `docs/plugins/community-plugin-guide.md`，重写 `README.md`；终验全绿（`check-invariants`、`typecheck`、`lint` 1,346 文件、`budget.mjs` 159.5/200 KB JS & 21.4/40 KB CSS、全量单测 2,932 通过、全量 E2E 167 通过、桌面版 52.99 MiB 与便携版 50.79 MiB 双包真机冒烟全过）。

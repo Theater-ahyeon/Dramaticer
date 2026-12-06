@@ -1,6 +1,6 @@
 # p3-dist/05：开放规范文档、社区插件指南、`README.md` 与全量 P3 终验
 
-- **Status:** ready-for-agent
+- **Status:** done
 - **Blocked by:** 01、02、03、04
 
 ## 目标
@@ -15,8 +15,9 @@
    - 更新全部 `p3-dist` 工单状态、`.scratch/README.md`、`docs/dev/HANDOFF.md` 与 `docs/dev/LOG.md`。
 
 ## 验收项
-- [ ] `docs/specs/story-pack-format.md` 与 `docs/plugins/community-plugin-guide.md` 内容与真实源码/Schema 100% 对齐且无私有信息（I2）。
-- [ ] `README.md` 覆盖桌面双击安装、绿色便携版、局域网配对、Docker 部署与开发命令。
-- [ ] `node scripts/check-invariants.mjs`、`pnpm check`、`budget.mjs`、全量 `pnpm e2e` 与桌面/便携双包实测冒烟 100% 通过。
+- [x] `docs/specs/story-pack-format.md` 与 `docs/plugins/community-plugin-guide.md` 内容与真实源码/Schema 100% 对齐且无私有信息（I2）。
+- [x] `README.md` 覆盖桌面双击安装、绿色便携版、局域网配对、Docker 部署与开发命令。
+- [x] `node scripts/check-invariants.mjs`、`pnpm check`、`budget.mjs`、全量 `pnpm e2e` 与桌面/便携双包实测冒烟 100% 通过。
 
 ## Comments
+- 完成：2026-12-06 新增 `docs/specs/story-pack-format.md`（`.dramaticer.zip` v1 开放故事包格式规范）与 `docs/plugins/community-plugin-guide.md`（Cordis v4.0 社区插件开发与安全指南），重写面向玩家 1 分钟零命令行上手的 `README.md`；完成最终全量验收：`check-invariants` 全绿、`typecheck` 0 错、`lint`（1,346 文件）0 错、`budget.mjs`（JS 159.5/200 KB、CSS 21.4/40 KB、0 字体）、全量单元测试（359 文件 / 2,932 单测通过）、全量 Playwright E2E（桌面 + 移动 167 通过 / 3 跳过 / 0 失败）、`package:all` + 双包真机冒烟（桌面版 52.99 MiB 3.87s 冷启、便携版 50.79 MiB 4.42s 冷启，均 0 孤儿 `node.exe`、SQLite `quick_check: ok`）。P3 全部 5 张工单圆满收官。

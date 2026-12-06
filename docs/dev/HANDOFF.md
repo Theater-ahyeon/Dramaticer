@@ -3,13 +3,20 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（`p3-dist/04` 完成，生产级多阶段 Docker 镜像与 Compose 部署）：
-  - 新增 `.dockerignore`（严格排除 `node_modules/`、`dist/`、`dist-release/`、`data/`、`eval-private/`、`.env`、`apps/desktop/`、`*_AUDIT.md`，保留 `!.env.example`）、多阶段非 root `Dockerfile`（`node:22-bookworm-slim` 构建与运行双阶段，覆盖全部 7 个工作区包，复用 `scripts/stage-runtime.mjs --out /app/runtime --skip-build --no-node`，`USER node`、`VOLUME ["/app/data"]`、`EXPOSE 8787`、`HEALTHCHECK` 探测 `/api/health`、`ENTRYPOINT` 启动 `cli.js --host 0.0.0.0`）与 `docker-compose.yml`（强制校验 `DRAMATICER_SERVER_PASSWORD`，挂载 `./data:/app/data`）。
-  - 新增 `packages/server/test/docker-packaging.test.ts`（4/4）：静态契约覆盖 `.dockerignore`/`Dockerfile`/`docker-compose.yml`，并按 `Dockerfile` 的 `CMD` 实测 `0.0.0.0` 无密码硬拒绝启动、设密码后 `/api/health` 返回 200（`schemaVersion >= 97`）且 `/api/stories` 返回 401（本机 Docker Desktop daemon 未启动）。
-  - 全量门禁 `invariants`（`G1/G2/G9/G10=0`）、`typecheck`、`lint`（1,346 文件）与单元测试（359 文件 / 2,932 单测）全绿。
+- 2026-12-06（**`p3-dist/05` 完成，全项目 `P0-a` → `P3` 全部里程碑圆满收官**）：
+  - **开放生态文档与玩家手册**：新增 `docs/specs/story-pack-format.md`（`.dramaticer.zip` v1 开放可读故事包完整格式规范、跨库 ID 重映射与 `StoryPackSectionCodec` 扩展段契约）、`docs/plugins/community-plugin-guide.md`（Cordis v4.0 微内核、5 点核心扩展总线、13 能力包与 4 预设、Tier 1 声明式 `stage-panel` & 受众隔离 `SKILL.md` / Tier 2 Card-UI v2 沙箱 / Tier 3 Worker 代码插件与工作区能力包指南），并重写 `README.md` 覆盖 Windows 桌面版/绿色便携版 1 分钟零命令行上手、局域网 Token 配对、Docker Compose 部署与开发命令。
+  - **最终全量验收 100% 通过**：
+    - `node scripts/check-invariants.mjs`：`check-invariants: ok`（`I1–I18`、`G1=0`、`G2=0`、`G9=0`、`G10=0`、`0 >1000L`）。
+    - `pnpm run typecheck`、`pnpm run lint`（1,346 文件 0 错）、`budget.mjs`（首屏 JS `159.5 / 200 KB`、CSS `21.4 / 40 KB` gzip、0 字体）。
+    - 全量单元测试：`359 passed | 7 skipped`（**2,932 tests passed, 0 failed**）。
+    - 全量 Playwright E2E（桌面 + 移动端）：**167 passed | 3 skipped, 0 failed**。
+    - 统一打包 `pnpm run package:all` + 双包真机冒烟（`scripts/smoke-package.mjs`）：
+      - 方案 C 桌面版 `dist-release/dramaticer-desktop-v0.1.0-win32-x64.zip`（**52.99 MiB**，冷启 3.87s，0 孤儿 `node.exe`，SQLite `quick_check: ok`，已内置新文档）。
+      - 方案 A 绿色便携版 `dist-release/dramaticer-portable-v0.1.0-win32-x64.zip`（**50.79 MiB**，冷启 4.42s，0 孤儿 `node.exe`，SQLite `quick_check: ok`）。
 
 ## 下一步
-1. 执行最终工单 `p3-dist/05`：编写 `docs/specs/story-pack-format.md`（`.dramaticer.zip` v1 开放格式规范）、`docs/plugins/community-plugin-guide.md`（Cordis v4.0 社区插件开发指南）、重写面向玩家零命令行上手的 `README.md`，随后跑通 `package:all` + 双包真机冒烟 + `pnpm check` + `budget.mjs` + 全量 `pnpm e2e` 完成 P3 终验收官。
+- 全演进路线（`P0-a`、`P0-b`、`P1-a`、`P1-b` v4.0 Cordis、`P2`、`P3`）已全部交付验收；后续可按需发版或由人类在 `docs/dev/INBOX.md` 追加下一阶段需求。
 
 ## 眼下要注意
-- **严守不变量与门禁**：`G1=0`、`G2=0`、`G9=0`、`G10=0`、`0 >1000L`；零新增未登记 npm 依赖（I3）；严禁 `allow-same-origin`；不提交根目录未跟踪的 `*_AUDIT.md` 及 `dist-release/`。
+- 本机 `dist-release/` 已生成可直接解压双击使用的桌面版与便携版 `.zip` 及 `SHA256SUMS.txt`（该目录已被 `.gitignore` 忽略）。
+- 根目录未跟踪的 `*_AUDIT.md` 历史审计稿未纳入 Git 提交，继续保持忽略。

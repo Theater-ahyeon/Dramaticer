@@ -2,18 +2,19 @@
 
 # Dramaticer
 
-**新一代 AI 角色扮演与交互式叙事运行时**  
-*Next-Generation Narrative Runtime for Long-Horizon AI Role-Playing*
+**新一代 AI 角色扮演与活体叙事操作系统**  
+*Next-Generation Local-First Narrative Runtime for Long-Horizon AI Role-Playing*
 
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.19-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.8%20Strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-[![SQLite](https://img.shields.io/badge/Storage-SQLite%20%2B%20FTS5%20%2B%20sqlite--vec-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![Tests](https://img.shields.io/badge/Unit%20Tests-2%2C579%20Passed-2d6a43)](#质量门禁与评测体系)
-[![E2E](https://img.shields.io/badge/Playwright%20E2E-135%20Passed-2d6a43)](#质量门禁与评测体系)
-[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-~171%20KB%20gzip-b03a2e)](#44-纸与墨设计系统与无障碍paper--ink-ui)
+[![Desktop](https://img.shields.io/badge/Windows%20Desktop-Tauri%20v2%20(53%20MiB)-24C8DB)](apps/desktop/)
+[![SQLite](https://img.shields.io/badge/Storage-SQLite%20v97%20%2B%20FTS5%20%2B%20sqlite--vec-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Unit Tests](https://img.shields.io/badge/Unit%20Tests-2%2C932%20Passed-2d6a43)](#质量门禁与评测体系)
+[![E2E](https://img.shields.io/badge/Playwright%20E2E-167%20Passed-2d6a43)](#质量门禁与评测体系)
+[![Frontend Budget](https://img.shields.io/badge/First--Screen%20JS-159.5%20KB%20gzip-b03a2e)](#纸与墨设计系统与无障碍)
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg)](LICENSE)
 
-[**设计总案 (DESIGN v1.0)**](docs/DESIGN.md) · [**统一命名表 (GLOSSARY)**](GLOSSARY.md) · [**架构决策记录 (170 ADRs)**](docs/dev/DECISIONS.md) · [**插件开发文档**](docs/plugins/) · [**快速开始**](#-快速开始)
+[**1 分钟零命令行开玩**](#-1-分钟快速开始) · [**设计总案 (DESIGN)**](docs/DESIGN.md) · [**Cordis v4.0 架构总案**](docs/synthesis/02_architecture_v2_spec.md) · [**开放故事包规范**](docs/specs/story-pack-format.md) · [**社区插件指南**](docs/plugins/community-plugin-guide.md) · [**命名表**](GLOSSARY.md)
 
 ---
 
@@ -23,414 +24,191 @@
 
 ---
 
-## 1. 摘要与愿景（Introduction & Vision）
+## 1. Dramaticer 是什么？
 
-大语言模型（LLM）让自由开放的交互式叙事成为可能，但当下的 AI 角色扮演（AIRP）生态仍停留在一个脆弱的范式里：**将角色卡、世界书、预设与聊天记录拼接成一段不断膨胀的字符串，再寄希望于单次推理同时完成「记住所有过往、恪守角色知情边界、推进长线戏剧冲突、维护状态数值与撰写正文」**。
+当 AI 角色扮演延伸到几百上千楼、世界观扩展到数万字时，传统的「角色卡 + 世界书 + 聊天记录硬拼字符串」会迅速遭遇**灾难性遗忘、信息串戏、剧情停滞与半数算力被状态栏/总结吞噬**的瓶颈。
 
-当故事延伸到几百乃至上千楼、世界观扩展到数万字时，这一「全字符串化（Stringified Everything）」范式的物理极限便暴露无遗：
-- **灾难性遗忘与信息串戏**：模型记不住百楼前的伏笔，或者让不在场的角色凭空知晓未公开的秘密。
-- **叙事停滞与空转**：缺乏长线戏剧张力调度，剧情在日常寒暄里原地打转，埋下的线索无人回收。
-- **有效算力被记账吞噬**：实证语料分析表明，模型近一半的输出 token 被迫消耗在状态栏渲染、变量更新与摘要复述上，不仅挤占了正文创作空间，更频繁导致截断与格式崩坏。
-
-**Dramaticer 的使命，是终结「字符串拼贴」时代，为长程 AI 叙事构建一套严谨、可验证、可解释的底层运行时（Narrative Runtime）。**
-
-我们不把 Dramaticer 定义为「又一个聊天前端」或「又一种卡片格式」。正如现代游戏引擎将物理模拟与画面渲染解耦、数据库将事务日志与物化视图分离，Dramaticer 在大模型之上建立了一套**基于不可变事件溯源（Event Sourcing）、确定性状态投影（Deterministic Projection）与零开销间隙调度（Zero-Cost Gap Scheduling）**的叙事计算架构：
-
-1. **记忆管过去（Memory Governs the Past）**：以不可篡改的楼层树为唯一真相源（Single Source of Truth），在回合间隙把散文整理成三速记忆——每楼刷新的此刻局面、场末编译的故事记事、带楼层锚点的归档记录；状态、秘密知情边界与世界索引都由程序投影或拼出。
-2. **导演管未来（Director Governs the Future）**：把剧情线、阻碍、倒计时与伏笔账收进一页**剧情走向**；玩家按「推进」时由程序取出 2–3 个方向交给玩家点选，玩家自己写了行动就什么都不加（I9）。
-3. **兼容只是入口，不是地基（Compatibility as an Entryway, Never the Foundation）**：完整兼容现有社区的角色卡（V1–V3 PNG/JSON）、世界书、预设、MVU 变量、EJS 模板与酒馆助手脚本，但在架构上将所有外部生态语义严格隔离在单向转换层与沙箱插件中，保持核心运行时的绝对纯净。
+**Dramaticer** 是从底层重新设计的**本地优先叙事运行时（Narrative Runtime）**：
+- **记忆管过去**：不可变楼层树（`I4` SQLite 触发器防改防删）+ 三速记忆（此刻局面 / 故事记事 / 归档）+ 五路 RRF 融合检索（中文 FTS5 + `sqlite-vec` 向量 + 实体路由 + 事件 + 新近度）+ 三层 Prompt 缓存主干。
+- **导演管未来**：剧情走向两栏（「想发生的 / 还没收的线」）、推进方向菜单、离场人物动向与活体世界推演，以及严格的**「不干扰玩家」**原则（`I9`）。
+- **Cordis v4.0 可插拔微内核**：原生次世代大脑、原著同人（`@dramaticer/canon`）、视觉舞台与分角色朗读（`@dramaticer/visual-stage`）、传统酒馆兼容（`@dramaticer/st-compat`）全部以**故事级可开关能力包**运行——同一个书架里，A 故事可以跑纯次世代原生模式，B 故事可以混搭「原生大脑 + 原卡前端沙箱」，C 故事可以开「酒馆全原样兼容」，互不干扰。
+- **完全本地、零遥测、开放资产**：故事、密钥与图片全部存在你的本机 `data/` 目录，并支持导出为人类可读的 [`.dramaticer.zip` 开放故事包](docs/specs/story-pack-format.md) 与在线 SQLite 快照备份。
 
 ---
 
-## 2. 实证诊断与架构创新（Empirical Diagnosis & Architectural Innovations）
+## 2. 1 分钟快速开始
 
-Dramaticer 的每一项架构设计均建立在对真实长线角色扮演语料的定量取证之上（详见 [`docs/DESIGN.md` §2](docs/DESIGN.md)）：
+### 方式一：Windows 桌面版（推荐 · 零命令行 · 约 53 MiB）
 
-| 传统生态的实证瓶颈 | 取证统计数据 | Dramaticer 的系统级解法 |
-|---|---|---|
-| **世界书常驻膨胀** | 92.6% 的大型角色卡内嵌世界书；每本中位数 70 条，每轮固定常驻约 **28,000 字符** | **十类运行时行为分型导入**：按条目语义分流为*常识、人物地点、规则、数值、有条件、事件、文风、素材、选项、旧总结*，仅常识常驻，其余按出场、条件或导演按需调度 |
-| **提示词内嵌脚本泛滥** | 世界书中 **24.0%** 为变量与更新规则，**23.6%** 为 EJS 模板（其中 90% 为条件分支） | **原生状态台账与条件段**：数值转为结构化台账由后台更新；条件内容走原生条件语言；复杂遗留脚本隔离至 `st-ejs` / `st-helper-host` 沙箱插件 |
-| **生成算力浪费在记账** | **45%** 的模型回复携带变量更新块，**45%** 携带总结块 | **正文与记账彻底解耦**：主模型在回合内只写故事正文；状态抽取、场记、归档全部移至回合后的**后台间隙（Gap）**，显示层状态栏由程序确定性绘制 |
-| **推进乏力与高频返工** | 玩家 **18%** 的输入为请求推进；重 roll 主因依次为：**不推进 (19.3%)、没听指示 (18.2%)、格式乱 (13.7%)、截断 (13.0%)、遗忘 (5.6%)** | **剧情走向 + 推进方向 + 带原因重写**：推进时给 2–3 个方向供玩家点选，另有一步 / 一场 / 跳跃三档与行动选项；重写原因既作为本轮纠正注入，又自动去重沉淀为长期玩家偏好 |
-| **开局冷启动塌缩** | 故事 **1–10 楼**重 roll 率高达 **24.9%**（10 楼后降至 **7–10%**） | **异步开局包与首楼候选**：导卡后后台自动分析场上冲突并预先生成 2–3 个开场白候选；前 10 楼导演主动提高介入权重 |
+无需安装 Node.js、无需命令行、不写注册表，解压即玩：
 
-### 核心架构突破
+1. 获取发行包 `dramaticer-desktop-v0.1.0-win32-x64.zip`（源码仓内运行 `pnpm run package:desktop` 即可在 `dist-release/` 生成）。
+2. **解压到任意目录**（请勿直接在压缩包预览窗口中双击运行）。
+3. **双击 `Dramaticer.exe`**：
+   - 首次启动若出现 Windows SmartScreen 蓝色提示（开源项目未购买商业代码签名证书），点击**「更多信息」→「仍要运行」**即可。
+   - 程序内置精简 Node 运行时，几秒内自动在原生桌面窗口（WebView2）中打开，并在右下角系统托盘驻留。
+   - 即使异常强退，内置的 **Windows Job Object** 也会自动回收后台进程，绝不残留孤儿进程或锁坏数据库。
+4. 进入网页后，在**「设置 · 模型与渠道」**填入任意 OpenAI 兼容 / Google Gemini / Vertex API Key，即可在书架新建故事、导入角色卡或进入**创世工作室**开玩。
+5. 你的全部故事数据库、配置与图片均保存在同级 `data/` 文件夹内，整文件夹拷贝即可迁移或备份。
 
-```mermaid
-flowchart TB
-    content["外部生态资产（可选导入）：角色卡 (PNG/JSON) · 世界书 · 预设 · 正则 · 历史记录 · 长篇小说"]
-    subgraph runtime["Dramaticer 核心运行时 (packages/core —— 零外部格式耦合)"]
-        tree["不可变楼层树 (Immutable Floor Tree)<br/>原文永不修改 · 分支即路径 · 三视图派生 (显示 / Prompt / 记忆)"]
-        memory["三速记忆 (Three-Speed Memory)<br/>此刻局面 · 世界索引 · 按场版本的记事页 · 归档与带出处记录"]
-        retrieval["五路 RRF 融合检索 (5-Way Hybrid Retrieval)<br/>FTS5 Trigram BM25 + sqlite-vec (bge-m3) + 实体路由 + 事件检索 + 新近度衰减"]
-        direction["剧情走向 (Direction)<br/>两栏：想发生的 / 还没收的线 · 推进方向菜单 · 章 / 场 / 拍三级尺度"]
-        canon["原著同人 (Canon)<br/>导入分章 · 按章抽取 · 全书汇编 · 游标与防剧透窗口"]
-        modes["三档手动写法 (Three Turn Modes)<br/>快速 (按需读工具) · 规划 (固定阶段 + 间隙提前备好 + 后台复查) · 深度 (单 Agent 草稿工作区)"]
-        assemble["高缓存命中率上下文组装 (Volatility-Ordered Context)<br/>默认六节 + 优先级预算裁剪 + 尾部写作契约 + Trace 全链路追踪"]
-    end
-    stcompat["兼容转换与插件层 (packages/st-compat)<br/>十类分型导入 · st-content · st-mvu · st-ejs · st-helper-host"]
-    presentation["呈现层 (packages/web + plugins)<br/>楼层渲染器沙箱 · 分格视觉档案 · 画面整理 · 剧情插图"]
-    llm["多渠道模型路由层 (LLM Router)<br/>四岗位独立路由 (writer / settler / planner / judge) · 跨供应商后台保底 · 在线渠道体检"]
-    server["本地服务端 (packages/server)<br/>HTTP REST + SSE 流式回合 + 间隙任务调度器 + 7 技能应用内助手"]
-    web["「纸与墨」前端 (packages/web)<br/>React 19 · 首屏 JS ~171.5 KB gzip · WCAG AA 对比度 · 桌面与移动端全流程自适应"]
+### 方式二：Windows 绿色便携版（浏览器 / PWA · 约 51 MiB）
 
-    content --> stcompat --> runtime
-    content --> canon
-    runtime --> presentation
-    runtime --> llm
-    runtime --> server --> web
-    presentation --> web
-```
+偏爱在 Chrome / Edge 中游玩或使用浏览器插件的玩家，可选用配套便携包 `dramaticer-portable-v0.1.0-win32-x64.zip`（`pnpm run package:release` 生成）：
+- 同样内置独立 `node.exe` 与带 Job Object 的托盘启动器 `Dramaticer.exe`，双击即在默认浏览器打开（支持安装为桌面 PWA），并附带 `dramaticer.bat` 命令行排障工具。
 
----
+### 方式三：局域网手机 / 平板联机（默认关闭 · 一次性配对码）
 
-## 3. 核心架构支柱详解（Core Architectural Pillars）
+1. Dramaticer 默认**只监听本机回环 `127.0.0.1`**，零局域网暴露。
+2. 想躺在床上用手机或平板继续玩电脑上的故事：在电脑端打开**「设置 · 局域网联机」**→ 打开局域网开关 → 点击**「生成配对码」**（默认 5 分钟过期、单次消费、防暴力破解限流）。
+3. 用手机浏览器打开显示的局域网链接（或输入配对码）即可安全登录。玩完后可随时在电脑端一键关闭开关或断开全部局域网会话。
 
-### 3.1 不可变楼层树与三视图派生（Immutable Floor Tree & Tri-View Derivation）
-- **数据库级不可变保证（不变量 I4）**：每一楼（`nodes` 表）的原始文本 `raw` 一旦写入即由 SQLite `BEFORE UPDATE` 触发器永久锁定，存储层不提供任何修改 `raw` 的接口。玩家的重写（swipe）、就地编辑、改这句（局部重写），以及后台复查生成的修正稿，全部作为指向同一父节点的**兄弟节点**插入，分支切换仅需移动故事的 `head_node_id` 指针。
-- **块协议与三视图派生（不变量 I8）**：流式增量解析器实时识别 `<thinking>`、`<选项>`、`<状态栏>` 等结构块，从同一份不可变原文确定性地派生出三种视图：
-  1. **显示视图（Display View）**：在阅读界面渲染为折叠思考链、交互式选项卡片、页边批注或沙箱状态栏。
-  2. **提示词视图（Prompt View）**：历史楼层中的状态栏、变量更新、分析与选项块自动剥离（仅最近一楼保留完整原文），大幅降低上下文噪声并保护大模型 API 的前缀缓存（Prefix Cache）。
-  3. **记忆视图（Memory View）**：剔除元指令与装饰块后的纯净叙事文本，送入 trigram 全文索引、向量分块与后台事实抽取。
+### 方式四：NAS / 服务器 Docker 一键部署
 
-### 3.2 三速记忆：局面、记事与归档（Three-Speed Memory）
-记忆层不再每楼重写整页总结，而是按更新频率分三层：
-- **此刻局面（每楼）**：一次轻量后台调用（与行动选项合并）产出时间、地点、在场者、关键物品与伤势、当前冲突，以及秘密的知情边界；局面卡由程序从状态、场记与锁定事实渲染，**≤ 500 token**。卡自带完整状态体系时，局面卡只保留卡没覆盖的知情边界、已死之人与在场者，避免两套状态打架。
-- **故事记事（每场末）**：每个人物、地点、势力、物品一页，分**底色**（卡或原著设定，只追加）、**现在**（2–3 句，场末补丁刷新）、**经历**（带楼层锚点的事件，只追加）。版本只追加，玩家改过的节自动锁定，后台编译跳过；旧版本可回看与撤销。**世界索引**每个实体与每条未收的线一行，约 200 字常驻上下文。
-- **归档（场末入库）**：不可变原文、场与章摘要、带实体标签的记录、向量。检索沿用五路 RRF 融合（BM25、bge-m3 向量、实体路由、事件检索、新近度），命中事件时带上它所在场的摘要或前一楼原文。
-- **出处与拒收**：记录与状态写入带楼层锚点；只拦两件事——与玩家锁定的事实冲突、让未知情者知道秘密。其余格式问题由程序修复，不打回整条。变更卡不再是记忆写入的必经审批。
-- **直接编辑**：此刻局面、故事记事、剧情走向都像笔记一样就地修改；每次修改产生新版本，底层记录与旧版本不删不改（I4 的精神延伸到玩家可见的记忆）。
-
-### 3.3 剧情走向与不干扰原则（Direction）
-导演系统的最高准则是：**只填补玩家留下的空白，绝不覆盖玩家的选择（不变量 I9）**。
-- **剧情走向两栏**：「想发生的」放玩家与卡写的方向（可锁定），「还没收的线」每个伏笔一行、越老越靠前，场末更新。大纲、剧情线、伏笔、本场目标与里程碑都在这两栏里读写，界面上不再单独出现「大纲」页。
-- **推进方向菜单**：玩家按推进时，程序从走向页「想发生的」里没达成的关键事件、主线方向、本场目标，以及「还没收的线」里取出 2–3 个方向供玩家点选；模型可以不采纳。没打开菜单时不额外调用模型。
-- **章 · 场 · 拍三级尺度**：章末清点所有剧情线（收束、作废、新开、改写阻碍）并给下一章三个方向；场次边界由局面更新判定，新场开局生成「本场目标」；每拍不再有程序选择的动作。
-- **严格的「不干扰玩家」**：玩家输入分推进、从菜单点了方向、其他自由输入三类。只有玩家点选方向时才带上方向，其他自由输入什么都不加；玩家行动改写剧情线，大纲走偏时默认大纲跟着改。
-- **可见、可撤**：旧楼层批注里的导演安排可「仅撤回」或「撤回并重写」；撤回在单一数据库事务内完成，永久静音对应剧情线，并写入一条 `avoid-line` 长期偏好。
-
-### 3.4 协同大纲与章末清点（Collaborative Blueprint）
-- **总纲 → 卷 → 关键事件（里程碑）**：总纲定义故事的核心问题、基调、候选结局、绝对不要触碰的红线及约束强度（*弱 / 中 / 强*，默认*弱*）；关键事件不死绑具体楼层号，遵循「远粗近细」原则。界面上这些都收进剧情走向的「想发生的」一栏。
-- **铺垫自动转伏笔与防剧透注入**：关键事件声明的前提条件在章末清点时自动生成确定性 ID（`milestone.<sha256>`）的伏笔线。向写作模型注入方向时**严格过滤剧透**——模型只看到「当前卷核心问题、最近一个关键事件方向、本章待埋伏笔」，绝不泄露候选结局与后续卷内容。
-- **偏离检测**：每条关键事件显示*进行中 / 已偏离 / 已达成*。玩家行动导致剧情偏离时，界面呈现三个选择（*顺应剧情调整大纲、让导演拉回剧情、放弃该事件*），系统绝不自作主张改写大纲或强扭玩家行动。
-- **章末清点**：一章结束时清点剧情线（收束、作废、新开、改写阻碍），给下一章三个方向；清点结果仍可在走向页修改与锁定。
-
-### 3.5 玩家可以改一切（Player Agency & Edit-Everything）
-除不可变楼层原文外，运行时内的所有结构化知识对玩家完全透明、可就地编辑、可锁定、可回滚：
-- **作者内容的故事级副本**：设定（世界书条目）、人物设定、规则、写作选项修改的是**当前故事的独立副本**（`player_edits` 表），支持单条或全量「恢复原卡」，支持测试某条设定「在当前场面下会不会带上（`lorePreview`）」，并在角色卡作者发布新版卡时提供可视化差异比对（新增 / 修改 / 移除）与保留玩家锁定项的无损升级。
-- **玩家锁定绝对优先（`guardBackgroundWrite`）**：玩家对记事页语句、状态键值、秘密知情名单、时间线摘要、偏好、剧情线、本场目标或走向的任何就地修改，校验通过后**立即生效**（记忆与走向不再走变更卡审批），并自动标记 `locked: true`。后台任何任务试图覆写玩家锁定项时均被内核直接拦截。
-- **沿分支路径的版本历史**：所有玩家编辑记录均挂载在当前楼层节点上沿分支路径累加，切换故事分支即刻还原对应分支的设定与记忆状态，任意一次修改均可一键回滚。
-
-### 3.6 三种写法与间隙预跑（Turn Modes & Gap Pre-Computation）
-三种写法**只能由玩家在输入台手动切换**，程序绝不自动越权切换（不变量 I6、I13）：
-
-| 写法 | 执行流水线 | 核心特性与防失控预算 |
-|---|---|---|
-| **快速**<br/>(`fast`，默认) | 上下文组装 → 单次流式主模型调用（可按需调用 `memory_search`、`ledger_read`、`lore_lookup`、`state_get` 四个本地读取工具） | 最低首字延迟；读取工具软上限默认 3 轮；不强制模型调用工具 |
-| **规划**<br/>(`plan`) | 固定五阶段流水线（`PLAN_TURN_STEPS`）：<br/>1. **挑记忆**：从记事页与设定目录挑选本轮最相关的 ≤ 6 条材料<br/>2. **角色意图**：在场角色（≤ 4 人）**每人独立一次调用**，输入仅含该角色自身状态、知情事件与被告知的秘密<br/>3. **定计划**：综合玩家输入与角色意图，制定 3–5 行本楼事件先后计划<br/>4. **写正文**：流式生成正文<br/>5. **后台复查（`plan_review`）**：正文落定后在后台检查状态矛盾与知情串戏，发现问题自动改写并存为兄弟楼层供玩家一键切换，**零阻塞正文显示（不变量 I7）** | 开启**「提前备好（`plan_prepare`）」**后，系统趁玩家阅读与思考的间隙，预先对「推进三档」与当前楼层的「候选行动选项（最多 5 条）」跑完前三个准备阶段并缓存；玩家点击推进或选项时，**回合内只剩一次写正文调用，兼得规划的严密性与快速写法的低延迟（不变量 I11）** |
-| **深度**<br/>(`deep`) | 单 Agent 草稿工作区循环（`runDeepTurn`）：<br/>故事数据实时映射为虚拟只读文件树（`故事/状态.md`、`故事/秘密.md`、`故事/节拍.md`、`故事/时间线.md`、`故事/偏好.md`、`故事/伏笔.md`、`故事/大纲.md`、`故事/手记.md`、`故事/历史.md`、`故事/人物/<名字>.md`）；模型通过 `file_read`、`file_search` 调研，在 `草稿.md` 上使用 `file_write`、`file_patch` 起草与修补，对照程序生成的**【交稿前自查】**清单（状态一致性、不知情者防串戏、节拍变化、玩家偏好、待收伏笔）核对无误后调用 `commit_draft` 提交 | 防失控上限：默认最多 40 次工具调用、10 分钟运行时长、48,000 工具上下文 token（超限时自动从最早的一对工具往返开始成对省略，保留最近 4 步）；模型若跳过工具直接输出正文，系统同样接住并落为楼层 |
-
-### 3.7 高缓存命中率上下文组装与写作契约（Context Assembly & Writing Contract）
-- **默认六节（`contextLayout: volatility`）**：卡与写作条目 → 世界索引 → 此刻局面与知情边界 → 相关页面（在场者与重逢者的记事页）→ 方向与原著（推进时的剧情走向方向；有原著时每轮给当前事件）→ 最近原文。槽位仍保留给自定义模板，但默认模板不再摊成 15 段。
-- **按易变性排布**：为最大化复用大模型 API 的前缀缓存（Prompt Caching），从静态到动态排布；玩家消息与 `protocol` 写作契约永远在末尾。
-- **尾部写作契约（Writing Contract）**：向模型申明四条铁律：玩家输入是本轮方向指引而非既成事实；其他角色拥有独立意志，可以拒绝或反驳玩家；每一楼都必须产生实质剧情变化；严格遵守玩家偏好与「不要替玩家角色说话或行动」的边界。
-- **上下文包缓存（`ContextPack`）与全链路 Trace**：同一玩家楼层的检索、预筛与现场分析结果持久化为 `ContextPack`，重写（swipe）时直接复用。每一楼均保存完整的 `TurnTrace`，在检视器中精确展示模型看到的每一段内容、token 占比、缓存命中量及逐条来源对象（点击任意一条即可直接跳转到设定页、记事页或源楼层对应位置进行修改）。
-
-### 3.8 多渠道模型路由、四岗位解耦与跨供应商后台保底（LLM Routing & Cross-Provider Fallback）
-- **四岗位独立路由（Role-Based Routing）**：在 `data/channels.yaml` 中将模型调用解耦为四个专业岗位——`writer`（正文创作）、`settler`（后台台账结算与抽取）、`planner`（章末清点、开局包、走向建议与规划准备）、`judge`（评测裁判，启动时强制校验与 `writer` 必须属于不同模型家族）。
-- **多渠道故障转移 + 跨供应商后台保底（`fallback`，ADR-0165）**：
-  - 同一模型可配置多个渠道按优先级故障转移；内置截断检测（`finish_reason === "length"`、标签未闭合、句子中断）与自动续写。
-  - 后台模型支持配置 `fallback: bg-fallback` 指向**另一家供应商**的渠道。当主后台渠道因额度耗尽（HTTP 402）、账户停用（403）或连续 5xx 不可用时，后台岗位自动无缝切换到保底模型，确保场记、记忆与走向永不掉线；而 **`writer` 正文岗位绝不自动跨模型切换**，避免同一故事中途混入不同模型的文风。
-- **后台健康监控与自愈提示（`readBackgroundHealth`）**：若后台任务连续 3 次因所有渠道均失败而停摆，故事页顶部自动浮现醒目提示条，写明受影响的岗位、模型与脱敏后的错误原因；正文写作仍可继续，待渠道恢复并成功执行任意一条任务后提示条自动消失，落下的楼层由后台队列自动补算。
-- **在线渠道体检（Channel Probe）**：支持在 Web 设置页或 CLI 按渠道、按模型、按岗位一键体检，实测真假流式、原生函数调用支持度（不支持时自动切换到 `<tool name="…">{json}</tool>` 文本协议）、思考参数兼容性与缓存命中透传。
-
-### 3.9 原著同人（Canon）
-把长篇小说原文导入成可玩的同人底座，而不是把整本书塞进提示词：
-- **导入与分章**：txt 编码自动识别（UTF-8 / UTF-16 / GB18030），按章切分，可预览、合并、拆分；导入前显示预估 token 并由玩家确认。原文只留在本机 `data/`。
-- **按章抽取与全书汇编**：后台按约 2 万字分块抽取事件、话术、实体与别名，可暂停续跑、单章重跑；全书汇编合并别名、排主时间线与关键转折、生成每个实体的记事页「底色」与一行简介，导出为原著故事包（默认不含原文）。
-- **从原著开局**：选书、选开局事件、扮演原著人物或自创人物，可叠角色卡；扮演的原著人物进玩家资料，不进 NPC 名册。
-- **窗口与游标**：每轮上下文给原著窗口的「当前」一件；玩家推进时再给「接下来」1–3 件或待推进件数。游标随楼层存，分支与删楼自然回退，并由场记的完成标记前进。
-- **防剧透与缺席**：原著人物页、世界索引与窗口只取锚点不晚于当前游标的内容；已死之人剔除话术，缺席者明确标注。
-- **可就地改**：原著事件按格版本化编辑（标题、概要、缩写、话术、原文），支持撤销与回到旧版本、「从这里开始」；窗口、走向与场记统一读有效版本。
-
-### 3.10 卡片渲染与剧情插图（Card Rendering & Illustration）
-- **楼层渲染器（`card-ui`）**：插件声明认领的块或正则，返回在 `sandbox="allow-scripts"` iframe 里显示的 HTML 与脚本；原文不动（I8）。交互桥只开放五个白名单方法——发送消息、填入输入框、读状态、经结算器写状态、打开图片；没声明的调用直接拒绝并记入检视器（I16、I18）。酒馆的显示层美化正则与启用的助手脚本作为 `st-content-regex` / `st-helper-host` 两个渲染插件接入，可逐个开关，关掉回原文。联网只允许故事设置里逐个放行的域名。
-- **分格视觉档案**：人物外貌按「脸 / 上身 / 全身 × 正 / 背 × 着装 / 裸露」12 格保存，服装独立并归属人物；标签库按正文关键词触发，与写作条目同一套数据结构；兼容插件可导入智绘姬的角色库、服装库与生图预设。
-- **画面整理（后台岗位）**：读本楼正文、在场者记事页、世界索引、命中的标签库与最近几次出图提示词，产出每张图的插入段落、标题、构图与人物提示；人物提示只写谁、视角、可见部位、穿哪套，外貌与服装由程序展开，再做替换、全角标点清洗与去重。默认每场末 1 张或手动「画这一幕」，可设为每楼；整理失败不影响正文。
-- **NovelAI 模型族**：V3、V4.x（多人物 caption、坐标、人物级负面、`characterPrompts`）与 V5（`params_version: 4`、不发旧参考数组与默认噪点表、Medium 档换模型），负面预设 Heavy / Light / Human Focus / Furry Focus / None；同 provider 串行、每分钟上限、429 退避。
-- **插图插段与重绘**：插图按 1-based 段落插在正文之间，插件楼层放下方；可换 seed、改提示词、换模板重绘，也可删除记录与生成文件；删图后序号不撞。
-
----
-
-## 4. 生态兼容与插件架构（Ecosystem Compatibility & Plugin Architecture）
-
-### 4.1 十类分型导入与四个兼容插件
-Dramaticer 支持直接导入社区现有的角色卡（V1 / V2 / V3 PNG 与 JSON）、世界书、预设与历史聊天记录。「导入检查」页面会直观展示分型后的条目分布，以及**优化模式相比原样模式每轮固定带入 token 的前后对比**。
-
-所有酒馆兼容语义均通过四个插件在 `packages/st-compat` 中实现，与 `packages/core` 完全解耦（不变量 I1、I15）：
-1. **`st-content`**：复现世界书激活规则、时间与随机宏（`{{pick}}`、`{{roll}}`、`moment` 时间宏）、酒馆正则三层处理与预设映射（能对应原生写作选项的条目自动转为文风/人称/长度/节奏/尺度/思考旋钮，其余条目聚合为可整体开关的「文风包」）。
-2. **`st-mvu`**：支持 MVU 变量读写语法，将变量单向映射至台账的 `mvu.*` 命名空间，所有写入同样经过结算器校验。
-3. **`st-ejs`**：兼容 ST-Prompt-Template 的 EJS 模板语法与 `lodash` 变量路径读写，在受墙钟时间预算保护的沙箱中同步求值。
-4. **`st-helper-host`**：支持酒馆助手脚本与自定义 HTML 状态栏，在浏览器的沙箱 `iframe` 中隔离渲染，状态栏自动重渲染设防失控上限。
-
-### 4.2 声明式插件与 Worker 代码插件沙箱
-- **统一插件内核**：`core/src/plugins/` 提供了基于 `Context` 与 `ExtensionRegistry` 的微内核，内置的上下文槽位、后台任务、楼层渲染器与工具集均基于同一套插件契约构建，支持 `emit`、`parallel`、`serial`、`bail`、`waterfall` 五种扩展点分发模式。
-- **声明式插件（主力）**：纯 JSON/YAML 数据包（定义自定义状态 Schema、上下文模板、块与楼层渲染器、助手技能、导演配置、事件池），可直接内嵌在角色卡的 `extensions.dramaticer` 字段中随卡分发。
-- **代码插件与权限沙箱（不变量 I16、I17、I18）**：第三方 JS 代码插件运行在独立的 Node `worker_threads` 中，仅通过能力中介（Capability Broker）与内核通信；安装时必须声明并向玩家展示权限清单，未声明的调用直接拒绝并记录；回合内插件钩子受严格的时间预算（默认超时跳过并记入 Trace）约束，且插件永远无法直接修改楼层原文或绕过结算器写状态。
-
-### 4.3 七技能应用内助手与只读排障
-故事页内置与正剧严格隔离的**应用内助手**（独立存储在 `assistant_conversations` 表，绝不写入楼层树或污染正剧上下文），提供七项专职技能：
-- **排障（`troubleshoot`）**：读取指定楼层的 Trace、上下文分段、检索名次、台账与导演决策，每一条结论均附带字段与数值证据，回答「为什么这么写、为什么忘了某件事」（命令行对应零模型调用的 `dramaticer explain --node <id>`）。
-- **使用指南（`guide`）**：全文检索内置文档库（`docs/`），按命中的设计章节准确回答功能用法。
-- **台账修订（`ledger_revision`）**、**参谋（`strategy`）**、**资料员（`research`）**、**卡片工坊（`card_workshop`）**、**设置向导（`setup_wizard`）**：通过自然语言协助玩家查询设定或起草修改方案——**所有涉及状态、设定、剧情走向或渠道配置的修改均只生成待确认提案，必须经玩家本人点击批准后才会生效**。
-
-### 4.4 「纸与墨」设计系统与无障碍（Paper & Ink UI）
-前端（`packages/web`）采用自研的**「纸与墨（Paper & Ink）」**视觉系统（`src/v4/v4.css`）：
-- **克制的东方书籍美学**：亮色为温润的宣纸色（`#f5f0e6`），暗色为沉静的松烟墨（`#151412`），支持「跟随系统 / 亮 / 暗」实时切换；**朱砂（`#b03a2e` / `#d9634e`）**作为全界面唯一的强调色，仅用于主操作、当前位置印章与导演留下的批注痕迹。
-- **严苛的体积预算与性能门禁**：彻底移除三维 WebGL 背景、玻璃模糊（`backdrop-filter`）与打包字体文件，完全使用本机优质衬线与无衬线字体栈。每次 E2E 测试前由 `packages/web/scripts/budget.mjs` 强制校验：**首屏 JS ≤ 200 KB（当前实测 171.5 KB gzip）、CSS ≤ 40 KB（当前实测 15.7 KB gzip）、打包字体文件 = 0 个**。
-- **WCAG AA 无障碍与双端原生体验**：亮暗两套配色的全部文本对比度均由 `design-tokens.test.ts` 自动校验通过 WCAG AA 标准；桌面端是单栏书页加一行输入台，移动端是底部导航与聚焦展开的输入台，两端均通过完整的 Playwright 自动化验收；支持全键盘操作、`Ctrl + K` 全局命令面板与 `prefers-reduced-motion` 零动效模式。
-
----
-
-## 5. 快速开始（Quick Start）
-
-### 环境要求
-- **Node.js ≥ 22.19**（支持 Windows、macOS、Linux）
-- **pnpm 10.32+**（从源码构建时使用，建议通过 `corepack enable` 启用）
-- 一个或多个大模型 API 渠道（支持所有 **OpenAI 兼容接口**、Google Generative AI 与 Google Cloud Vertex AI）
-
----
-
-### 方式一：使用 Windows 绿色便携整合包（开箱即用，推荐）
-
-项目提供打包好的自包含绿色便携发行包（位于 `dist-release/dramaticer-v0.1.0-win32-x64.zip` 或同名目录，已内置全部编译产物与 `better-sqlite3` / `sqlite-vec` 原生运行时依赖，无需安装 pnpm 或编译工具链）：
-
-1. **解压** `dramaticer-v0.1.0-win32-x64.zip` 到任意目录（确保机器已安装 Node.js ≥ 22.19）。
-2. **配置密钥**：打开目录下的 `.env`（若不存在，首次运行会自动从 `.env.example` 生成），填入你的模型接口地址与密钥：
-   ```dotenv
-   # 正文写作主模型
-   DRAMATICER_MAIN_BASE_URL=https://你的网关或官方地址/v1
-   DRAMATICER_MAIN_API_KEY=sk-xxxxxxxxxxxxxxxx
-   DRAMATICER_MAIN_MODEL=你的主模型名称
-
-   # 后台模型（结算、场记、归档、导演规划）
-   DRAMATICER_BG_BASE_URL=https://你的后台模型地址/v1
-   DRAMATICER_BG_API_KEY=sk-xxxxxxxxxxxxxxxx
-   DRAMATICER_BG_MODEL=你的后台模型名称
-
-   # 强烈建议：另一家供应商的后台保底模型（主后台 402/403/5xx 时自动无缝接管）
-   DRAMATICER_BG2_BASE_URL=https://另一家供应商地址/v1
-   DRAMATICER_BG2_API_KEY=sk-xxxxxxxxxxxxxxxx
-   DRAMATICER_BG2_MODEL=你的保底后台模型名称
-   ```
-3. **双击 `start.bat`**（或在 PowerShell 7 中运行 `.\start.ps1`）：
-   - 启动器会自动校验环境、初始化 `data/channels.yaml`、启动本地服务（默认 `http://127.0.0.1:8787`）并自动打开浏览器。
-   - 命令行工具可通过目录内的 `dramaticer.bat <子命令>` 直接调用。
-
----
-
-### 方式二：从源码克隆与构建
+项目内置多阶段、非 root（`node` 用户）、数据卷隔离与健康检查的生产级 [`Dockerfile`](Dockerfile) 与 [`docker-compose.yml`](docker-compose.yml)：
 
 ```bash
-# 1. 克隆仓库并安装依赖
+# 1. 设置强访问密码（监听 0.0.0.0 时未设置密码服务端会硬拒绝启动）
+export DRAMATICER_SERVER_PASSWORD="请替换为你的高强度访问密码"
+
+# 2. 构建并后台启动（所有数据持久化在当前目录 ./data 下）
+docker compose up -d --build
+```
+
+启动后访问 `http://<你的服务器IP>:8787`，输入密码登录并在「设置 · 模型与渠道」填写模型密钥即可使用。若需公网访问，请在前方配置 HTTPS 反向代理（如 Caddy / Nginx / Cloudflare Tunnel）。
+
+### 方式五：开发者从源码构建与一键打包
+
+环境要求：**Node.js ≥ 22.19**、**pnpm 10.32+**（编译桌面壳还需 Rust 工具链与 VS Build Tools）。
+
+```bash
+# 1. 克隆并安装依赖
 git clone https://github.com/Theater-ahyeon/Dramaticer.git
 cd Dramaticer
 corepack enable
 pnpm install
 
-# 2. 初始化环境变量与渠道配置文件
-cp .env.example .env
-mkdir -p data
-cp channels.example.yaml data/channels.yaml
-cp images.example.yaml data/images.yaml   # 可选：连接本地 ComfyUI 生图时复制
-
-# 3. 编辑 .env 填入 API Key 后，构建全仓并启动服务
+# 2. 构建全仓并启动本地服务（http://127.0.0.1:8787）
 pnpm build
 pnpm serve
+
+# 3. 一键产出全部桌面版 + 绿色便携版 + SHA256SUMS.txt（输出到 dist-release/）
+pnpm run package:all
 ```
-
-服务启动后浏览器访问 **<http://127.0.0.1:8787>**：
-1. 在**书架**页点「新建故事」，选择导入角色卡（PNG 或 JSON，可同时附带世界书与预设）、从原著开局（先导入 txt 并分章），或空白开局。
-2. 在**导入检查**中查看十类分型结果与每轮常驻 token 节省比例（可随时在「优化 / 原样」模式间切换）。
-3. 进入**故事**页，从后台生成的开局候选里挑选一个作为开场，或直接输入你的行动、点击「推进 ▾」开始长线故事。
-
-> **生成绿色便携安装包**：在源码根目录执行 `pnpm package:release`（或 `node scripts/package-release.mjs`），即可在 `dist-release/` 下重新生成完整的绿色便携目录与 `.zip` 安装包。
 
 ---
 
-## 6. 配置与运维手册（Configuration Reference）
+## 3. 核心特性与 Cordis v4.0 架构亮点
 
-### 6.1 环境变量（`.env`）
+### 3.1 四套开箱故事模式（每故事独立配置）
 
-| 变量名 | 必填 | 用途说明 |
+在故事设置中可一键切换 4 套预设，或对 13 个正交能力包逐项自由组合（仅「原生世界图谱」与「原样设定书触发」互斥，其余全部正交可叠加）：
+
+| 预设模式 | 标识 | 特点与适用场景 |
 |---|---|---|
-| `DRAMATICER_MAIN_BASE_URL` / `API_KEY` / `MODEL` | 必填 | 承担正文生成的 `main` 渠道与模型 |
-| `DRAMATICER_BG_BASE_URL` / `API_KEY` / `MODEL` | 必填 | 承担结算、场记、归档与导演规划的 `background` 渠道与模型 |
-| `DRAMATICER_BG_REASONING_EFFORT` | 可选 | 后台模型思考强度（`off` / `minimal` / `low` / `medium` / `high` / `xhigh` / `max`） |
-| `DRAMATICER_BG2_BASE_URL` / `API_KEY` / `MODEL` | 推荐 | 跨供应商后台保底（`bg2` 渠道 + `bg-fallback` 模型），防止单家额度耗尽导致记忆与导演停摆 |
-| `SILICONFLOW_API_KEY` | 可选 | 用于 `BAAI/bge-m3` 向量嵌入与 `BAAI/bge-reranker-v2-m3` 重排序 |
-| `DRAMATICER_SERVER_PASSWORD` | 条件必填 | Web 访问密码；监听 `127.0.0.1` 时可选，**`--host` 绑定非回环地址（如 `0.0.0.0`）时强制必填** |
-| `GOOGLE_APPLICATION_CREDENTIALS` / `GOOGLE_CLOUD_PROJECT` / `GOOGLE_CLOUD_LOCATION` | 可选 | 使用 `google-vertex` 渠道时的 GCP 服务账号凭证路径、项目与区域 |
+| **次世代原生**（默认推荐） | `next-gen-native` | 原生世界图谱 + 双速记忆 + 叙事工艺 + 活体世界 + 声明式舞台面板 + 原著窗口，长程一致性与缓存命中率最优 |
+| **原生引擎 + 原卡前端** | `native-brain-card-ui` | 保留原生大脑与低 token 优势，同时开启 Card-UI v2 沙箱呈现经典角色卡的精美前端美化 |
+| **极简纯写** | `minimalist-pure-write` | 关闭后台记账与活体推演，极速低成本直写 |
+| **酒馆全原样兼容** | `full-st-verbatim` | 仅对当前故事启用原样世界书、原样预设、MVU 变量与前端沙箱，不影响书架上的其他故事 |
 
-### 6.2 渠道与四岗位路由（`data/channels.yaml`）
+### 3.2 核心系统能力总览
 
-- **安全红线**：`channels.yaml` 中的 `apiKey` 只允许写 `${环境变量名}` 引用或空字符串，严禁写入明文密钥。
-- **启动自检提醒**：服务启动时会自动审计 `channels.yaml`——若后台模型未配 `fallback`，或 `fallback` 与主后台模型共用了同一个物理渠道，终端日志与 Web 设置页均会给出明确告警。
-- **可视化管理**：除了直接编辑 YAML 文件，你也可以在启动后前往「全局设置 → 模型与渠道」中进行可视化配置与在线体检。
+- **不可变楼层树与三视图派生（I4 / I8）**：`nodes` 表由 SQLite 双触发器防改防删；重写（swipe）、就地编辑、局部改句与分支树均追加新节点；流式解析器自动将同一原文派生为显示、Prompt 与记忆三视图。
+- **三速记忆与双层缓存主干**：此刻局面（每楼轻量硬事实）+ 故事记事（动态主角/相对时间/生活细节/NPC 关系，每场更新）+ 五路 RRF 归档检索；结合 `lore_revision` / `writing_revision` 双水位与高缓存命中率排布，大幅节省重复输入 token。
+- **剧情走向与活体世界（I9）**：「想发生的」与「还没收的线」两栏管理剧情线、伏笔与大纲；离场人物后台推演与可选幕间动态卡片；推进时按需给 2–3 个方向，绝不覆写玩家自由输入。
+- **三种手动写法（I6 / I13）**：**快速**（单次主调用 + 按需只读工具）、**规划（实验）**（固定阶段 + 间隙提前备好 + 非阻塞后台复查）、**深度**（单 Agent 虚拟文件树草稿工作区循环），完全由玩家手动切换。
+- **对话式创世工作室（Worldsmith）与受众隔离 `SKILL.md`**：聊天式从零共创世界观、角色、公理与开场；写作技能按 `audience: writer | auditor | both` 严格隔离，禁词表绝不污染主写手提示词。
+- **原著同人独立包（`@dramaticer/canon`）**：长篇小说导入自动识别编码与分章、按章抽取、全书汇编、随分支回退的动态防剧透游标窗口。
+- **视觉舞台与配音（`@dramaticer/visual-stage`）**：角色视觉 DNA（带锁定字段）、舞台沉浸模式、按段点击式分角色 TTS 朗读、画面整理与 ComfyUI / NovelAI V3–V5 剧情插图。
+- **务实版 Card-UI v2 卡片沙箱与声明式面板**：优先提供零 JS 安全声明式 `stage-panel`（5 种只读组件）；兼容经典卡片脚本时运行在严禁 `allow-same-origin` 的隔离沙箱中，预水合 `sandbox_storage`、强制域名白名单防 SSRF、5 项高权限能力默认关闭须显式授权（I18）。
+- **四岗位模型路由与跨供应商后台保底**：`writer` / `settler` / `planner` / `judge` 独立路由；后台渠道支持跨供应商自动故障转移与顶部健康状态灯提示，正文岗位绝不擅自切换模型改变文风。
+- **数据安全网**：跨版本首启自动 `.sqlite.bak` 备份、在线轻/全 SQLite 备份与恢复、书架软归档恢复、对话记录导入导出、以及开放可读的 [`.dramaticer.zip` 无损故事包](docs/specs/story-pack-format.md)。
 
-### 6.3 功能开关与三档预设
+### 3.3 纸与墨设计系统与无障碍
 
-在「设置 → 功能」分页中，所有运行时能力被组织为**记忆、导演、表现、模型与兼容**四组，并提供三个一键档位：
-
-| 档位 | 代码标识 | 默认开启的能力组合 | 适用场景 |
-|---|---|---|---|
-| **轻量** | `lite` | 此刻局面、故事记事、状态面板、写作指令层、导演（仅推进时）、伏笔上限 3 | 极低后台 token 消耗，适合快速试卡或轻量对话 |
-| **标准**（默认） | `standard` | 在轻量基础上加：场记、档案归档、重逢注入、全文检索、复查、知情标注、行动选项、规则执行、工具查阅、思考低、伏笔上限 5 | 记忆与走向协同，长线游玩的推荐配置 |
-| **完整** | `immersive` | 在标准基础上加：**提前备好（间隙预跑）**、出图（按章提名）、背景音乐、思考高、伏笔上限 8 | 利用阅读间隙预做推进准备，并按剧情配图配乐 |
-
-> 界面上每项开启的功能都会实时展示**每轮后台大约消耗的 token 数**以及在当前故事中**实际起过几次作用**（如「记了 N 楼」「提前备好命中 X / Y 次」）。玩家还可以在故事页输入台的**「本轮」**面板中针对下一轮发送做单轮临时覆盖。
-
-### 6.4 服务端命令行参数（`dramaticer-serve`）
-
-```text
-dramaticer-serve [--db <路径>] [--port <端口>] [--host <地址>] [--channels <路径>]
-                 [--images <路径>] [--media-dir <路径>] [--docs-root <目录>]
-                 [--assistant-web-search <地址>] [--web <目录>]
-```
-
-### 6.5 `dramaticer` 命令行工具集
-
-```bash
-# 在源码仓库中运行：
-pnpm dramaticer <子命令> [参数]
-# 在绿色便携包中运行：
-.\dramaticer.bat <子命令> [参数]
-```
-
-| 子命令 | 说明 |
-|---|---|
-| `probe <channel> [--model <alias>]` | 在线探测渠道的流式、函数调用、思考与缓存透传能力 |
-| `chat --story <id> --user <text> [--card <path>] [--world <path>]` | 终端单轮交互，支持直接带卡与世界书测试 |
-| `work --db <path>` | 手动排空并执行数据库中的待处理后台任务队列 |
-| `explain --node <nodeId> --db <path> [--json]` | **只读零模型调用排障**：打印指定楼层的完整上下文构成、检索排名、导演决策与钩子耗时 |
-| `stats rerolls --db <path> [--story <id>] [--json]` | **北极星指标统计**：按原因、楼层区间（1–10 楼 / 11 楼后）及导演参与度输出每百楼重写率 |
-| `ledger cards <storyId> --db <path>` / `ledger --approve\|--reject\|--rollback <id>` | 查看与裁决台账变更卡 |
-| `open --story <id> --db <path>` | 生成、列出或选定开局包与首楼开场候选 |
-| `director plan --story <id> --db <path> [--set <file> \| --generate]` | 查看、导入替换或后台生成导演长线计划 |
-| `actions --node <nodeId> --db <path>` | 查看指定楼层已生成的候选行动选项 |
-| `images workflow import\|list\|show ...` | 管理 ComfyUI 生图工作流 |
+前端（`packages/web`）采用自研**「纸与墨（Paper & Ink）」**视觉系统：宣纸亮色与松烟墨暗色双主题、朱砂单强调色、全系统本机字体栈零字体下载、WCAG AA 自动对比度门禁、桌面端与移动端自适应，以及 `packages/web/scripts/budget.mjs` 强制体积门禁（首屏 JS ≤ 200 KB gzip、CSS ≤ 40 KB gzip、0 打包字体）。
 
 ---
 
-## 7. 质量门禁与评测体系（Quality Gates & Evaluation Framework）
-
-Dramaticer 采用工业级的工程门禁与预注册评测制度（详见 [`docs/DESIGN.md` §14](docs/DESIGN.md) 与 `docs/dev/R6-PREREG.md`）：
-
-### 7.1 四重自动化工程门禁
-每次代码提交均须通过 `pnpm check` 与 `pnpm e2e`：
-1. **设计不变量机械检查（`pnpm invariants`）**：零依赖脚本 `scripts/check-invariants.mjs` 自动扫描全仓源码，强制执行包边界隔离（`core` 零外部概念与零工作区依赖）、私有数据零跟踪、依赖全登记（`DEPENDENCIES.md`）与单元测试绝对离线。
-2. **严格类型检查（`pnpm typecheck`）**：全仓 TypeScript `strict` + `noUncheckedIndexedAccess` + `exactOptionalPropertyTypes` 编译通过。
-3. **代码规范与格式检查（`pnpm lint`）**：Biome 全仓静态检查零警告。
-4. **离线测试套件（`pnpm test` & `pnpm e2e`）**：门禁与 CI（GitHub Actions）跑产品单元测试；评测、裁判与门槛判定的测试单独用 `pnpm test:eval` 运行。
-   - **2,579 个 Vitest 单元测试**：覆盖 85 版数据库迁移与触发器、块协议流式解析、三速记忆与记事页版本、五路检索、原著抽取与防剧透切片、剧情走向两栏、三种写法、卡片渲染沙箱、剧情插图与 WCAG 对比度。
-   - **135 项 Playwright 端到端用例通过**（另 3 项长程自动试玩与无障碍键盘专项按默认环境变量跳过）：基于离线假模型渠道（`fake-channel.mjs`），在桌面（1440px）与手机（390px）两个视口项目下完整验证书架、导卡、游玩、重写、就地编辑、记事回滚、走向、原著、卡片渲染、插图与设置全流程。
-
-### 7.2 北极星指标与 G0–G6 评测方法论
-- **北极星指标（North-Star Metric）**：**每百楼带原因重写率（Rerolls per 100 Assistant Floors）**。它直接采自玩家在真实游玩中的重写行为与所选原因（*没推进、没听我的、太短、人设不对、格式乱、别推这条线*），无需裁判模型打分，同时将导演参与和未参与时的「没听我的 / 别推这条线」比例并排对照，严密监控导演是否干扰了玩家。
-- **G0 裁判仪器自检**：在运行任何自动化盲测（Pairwise Comparison）或回忆探针前，裁判模型必须先通过 A/A 零偏差检验与真人标注一致性检验；仪器未过检时所有下游评测脚本在发起模型调用前直接报错中止。
-- **三大对照基线**：**B0 朴素模式**（仅角色卡 + 预设 + 最近 N 楼）、**B1 历史回放基线**（在同一历史分支点与酒馆真实历史回复盲测对比，零玩家额度消耗）、**B2 本地酒馆受控实测**（需显式授权且单批严格限额 ≤ 60 次生成，不变量 I14）。
-
----
-
-## 8. 仓库结构与设计不变量（Repository Layout & Invariants）
-
-### 8.1 工作区包结构
+## 4. 仓库结构
 
 ```text
 Dramaticer/
-├── AGENTS.md                        # 自主开发协议、会话流程、18 条设计不变量与安全红线
-├── GLOSSARY.md                      # 统一命名表（界面、文档、工单与代码标识符对照）
-├── channels.example.yaml            # 多渠道、四岗位路由、跨供应商后台保底与嵌入配置模板
-├── images.example.yaml              # ComfyUI 生图后端配置模板
-├── .env.example                     # 环境变量模板
+├── apps/
+│   └── desktop/                     # 方案 C：Tauri v2 桌面壳（Rust + Node Sidecar + Windows Job Object + 托盘）
 ├── packages/
-│   ├── core/                        # 核心叙事运行时（零酒馆概念，不依赖任何其他工作区包）
-│   │   ├── src/store/               # SQLite + FTS5 + sqlite-vec 存储外观、85 版迁移与 19 个领域仓储 (repos/)
-│   │   ├── src/blocks/              # 块协议增量解析与三视图（显示 / prompt / 记忆）派生
-│   │   ├── src/memory/              # 三速记忆：此刻局面、世界索引、记事页版本、记录与出处校验
-│   │   ├── src/retrieval/           # 五路 RRF 融合检索与可选重排序
-│   │   ├── src/ledger/              # 状态差异台账、结算器 (settle)、自动记录 (scene-log)
-│   │   ├── src/direction/           # 剧情走向两栏、推进方向菜单、章末清点
-│   │   ├── src/director/            # 剧情线、本场目标、开局包、旧组织方式只读兼容
-│   │   ├── src/canon/               # 原著导入分章、按章抽取、全书汇编、游标与防剧透窗口
-│   │   ├── src/images/              # 分格视觉档案、画面整理、NovelAI 模型族请求体、插图记录
-│   │   ├── src/blueprint/           # 协同大纲、铺垫转伏笔、防剧透摘要、偏离检测
-│   │   ├── src/edits/               # 「玩家可以改一切」：设定副本、就地修改、自动锁定、分支回滚
-│   │   ├── src/context/             # 六节上下文组装、按易变性排布、预算裁剪与 ContextPack 缓存
-│   │   ├── src/chat/                # 快速 / 规划（含提前备好 & 后台复查）/ 深度三种写法执行器
-│   │   ├── src/tools/               # 读取工具、深度草稿工作区虚拟文件树、d20 规则检定、生图工具
-│   │   ├── src/llm/                 # 渠道适配器、四岗位路由、截断续写、跨供应商后台保底、在线体检
-│   │   ├── src/background/          # 间隙任务队列、调度器与连续失败健康监测
-│   │   ├── src/plugins/             # 插件微内核、声明式插件、楼层渲染器、Worker 代码插件沙箱
-│   │   ├── src/assistant/           # 7 技能应用内助手与零模型只读排障 (explain)
-│   │   ├── src/settings/            # 3 档位 20 项功能开关、原生写作旋钮、卡片推荐配置
-│   │   └── src/preferences/         # 偏好事件、6 种重写原因与北极星重写率计算
-│   ├── protocol/                    # server 与 web 共享的 REST / SSE 协议类型定义
-│   ├── st-compat/                   # 外部生态单向转换、十类分型器、四个兼容插件、智绘姬导入、CLI 与评测套件
-│   ├── server/                      # 本地 HTTP + SSE 服务端（按领域拆分为 routes-*.ts）
-│   └── web/                         # React 19 + Vite 「纸与墨」前端、体积预算门禁与 Playwright E2E
-├── docs/
-│   ├── DESIGN.md                    # 总设计案 v1.0（唯一设计权威）
-│   ├── dev/                         # HANDOFF、NOTES、DECISIONS (170 ADRs)、DEPENDENCIES、HUMAN、INBOX
-│   └── plugins/                     # 声明式插件与代码插件开发指南及示例
-└── scripts/
-    ├── check-invariants.mjs         # 设计不变量机械检查脚本
-    └── package-release.mjs          # Windows 绿色便携整合包一键打包脚本
+│   ├── core/                        # 纯叙事运行微内核（零酒馆概念、零工作区包依赖，严守 I1/I15）
+│   ├── protocol/                    # server 与 web 共用的跨端接口与事件契约唯一权威源（G9）
+│   ├── canon/                       # 原著同人独立扩展包（拆章、抽取、汇编、防剧透窗口）
+│   ├── visual-stage/                # 视觉舞台独立扩展包（视觉 DNA、舞台模式、插图管线与分角色 TTS）
+│   ├── st-compat/                   # 经典生态兼容扩展层（可开关 5 插件群、十类分型导入、CLI 工具集）
+│   ├── server/                      # 本地 HTTP + SSE 服务端、间隙调度器与默认关闭的局域网配对网关
+│   └── web/                         # React 19 + Vite 「纸与墨」前端、PWA、体积门禁与 Playwright E2E
+├── scripts/
+│   ├── check-invariants.mjs         # I1–I18 与 G1–G10 自动化架构门禁（零外部依赖）
+│   ├── stage-runtime.mjs            # 100% 离线零符号链接扁平运行时装配器
+│   ├── package-desktop.mjs          # 方案 C Tauri v2 桌面版打包脚本（含可选 DRAMATICER_SIGN_CMD 签名钩子）
+│   ├── package-release.mjs          # 方案 A 绿色便携版打包脚本（含 Win32 托盘启动器）
+│   ├── package-all.mjs              # 一键构建双发行包并生成 SHA256SUMS.txt
+│   └── smoke-package.mjs            # 跨端安装包真机冷启 + 强杀防孤儿 + SQLite 完整性冒烟脚本
+├── Dockerfile                       # 生产级多阶段非 root Docker 镜像
+├── docker-compose.yml               # 一键 Compose 部署模板
+└── docs/
+    ├── DESIGN.md                    # 产品与系统总设计案
+    ├── synthesis/02_architecture_v2_spec.md  # Cordis v4.0 演进架构总案与 G1–G10 门禁
+    ├── specs/story-pack-format.md   # .dramaticer.zip v1 开放故事包格式规范
+    └── plugins/                     # 社区插件开发指南、声明式插件规范、代码插件 API 与示例
 ```
 
-### 8.2 十八条设计不变量（Design Invariants）
+---
 
-| # | 不变量摘要 | 强制方式 |
-|---|---|---|
-| **I1** 🔒 | `core` 绝不依赖 `st-compat`，绝不出现任何酒馆概念（`setvar`、`prompt_order`、`worldInfo` 等） | `check-invariants.mjs` |
-| **I2** 🔒 | 私有数据（`eval-private/`、`data/`、`.env`）绝不入库；包源码中绝不出现私有数据绝对路径 | `check-invariants.mjs` |
-| **I3** 🔒 | 每一个运行时与开发时依赖均须在 `docs/dev/DEPENDENCIES.md` 中登记理由 | `check-invariants.mjs` |
-| **I4** | 楼层节点原文（`raw`）永不修改；swipe、重写、编辑、复查均新建兄弟节点 | SQLite 触发器 + 测试 |
-| **I5** | 状态按楼层存差异（`state_diffs`），不存每楼快照；快照仅为计算缓存 | 架构审查 + 测试 |
-| **I6** | 快速、规划、深度三种写法**只能由玩家手动切换**，程序绝不自动切换 | 架构审查 + 测试 |
-| **I7** | 不做多 Agent 自由来回讨论；固定阶段有上限并写入 Trace；后台复查绝不阻塞正文显示 | 架构审查 + 测试 |
-| **I8** | 显示、prompt、记忆三视图均从原文派生；正则、渲染与批注绝不修改原文 | 架构审查 + 测试 |
-| **I9** | 推进方向由程序从剧情走向取出供玩家点选，不再有每拍的程序动作选择；玩家自己写了行动就什么都不加；导演只给建议，模型可以不采纳 | 架构审查 + 测试 |
-| **I10** 🔒 | 单元测试绝对离线（不访问外部网络、不使用私有数据） | `check-invariants.mjs` |
-| **I11** | 能在回合间隙完成的工作（场记、归档、预筛、提前备好）绝不放进回合内 | 架构审查 |
-| **I12** | 台账是唯一结构化事实视图，写入须有原文出处，且一切写入必须经过结算器校验与修复 | 架构审查 + 测试 |
-| **I13** | 尊重模型能动性：不强制调用工具或输出固定结构；规划与深度下模型直接输出正文同样接住落楼 | 架构审查 + 测试 |
-| **I14** | 玩家本地酒馆额度属于玩家：评测优先用 B1 历史回放；调用 B2 须申请确认且单次 ≤ 60 次生成 | 评测规程审查 |
-| **I15** 🔒 | **兼容只是入口，不是地基**：`core` 不依赖任何其他工作区包；酒馆语义仅在兼容插件中实现 | `check-invariants.mjs` |
-| **I16** | 插件不能修改楼层原文；插件对台账的所有写入必须经过结算器校验与修复 | 插件内核强制 |
-| **I17** | 回合内插件钩子设严格时间预算，超时即跳过并写入 Trace，可在 `dramaticer explain` 中查看 | 插件钩子测试 |
-| **I18** | 代码插件权限必须在安装时声明并展示；未声明调用直接拒绝并记录，绝不静默放行 | Worker 沙箱测试 |
+## 5. 常用开发与运维命令
+
+```bash
+# 全量门禁（设计不变量 + 类型检查 + Biome Lint + 单元测试）
+pnpm check
+
+# 仅跑架构不变量与依赖/边界/圈复杂度门禁（G1–G10）
+pnpm run invariants
+
+# 运行 Playwright 端到端验收（桌面 + 移动端视口 + 首屏体积门禁）
+pnpm e2e
+
+# 命令行只读排障（零模型调用查看楼层完整上下文、检索排名与插件耗时）
+pnpm dramaticer explain --node <nodeId> --db data/dramaticer.db
+
+# 北极星指标：每百楼带原因重写率统计
+pnpm dramaticer stats rerolls --db data/dramaticer.db
+
+# 打包与真机冒烟验收
+pnpm run package:all
+node scripts/smoke-package.mjs --zip dist-release/dramaticer-desktop-v0.1.0-win32-x64.zip --mode desktop
+node scripts/smoke-package.mjs --zip dist-release/dramaticer-portable-v0.1.0-win32-x64.zip --mode portable
+```
+
+### 常用环境变量
+
+| 变量名 | 说明 |
+|---|---|
+| `DRAMATICER_MAIN_BASE_URL` / `API_KEY` / `MODEL` | 正文写作主渠道（亦可在网页「设置 · 模型与渠道」内可视化配置） |
+| `DRAMATICER_BG_BASE_URL` / `API_KEY` / `MODEL` | 后台记账、结算与导演规划渠道 |
+| `DRAMATICER_BG2_BASE_URL` / `API_KEY` / `MODEL` | 跨供应商后台保底渠道（强烈推荐） |
+| `DRAMATICER_SERVER_PASSWORD` | Web 访问密码；监听 `0.0.0.0`（如 Docker 部署）时**强制必填** |
+| `DRAMATICER_DATA_DIR` | 覆盖桌面壳/便携版默认的同级 `data/` 数据目录 |
+| `DRAMATICER_SIGN_CMD` | 打包可选代码签名钩子（如 `signtool sign ... {file}`） |
 
 ---
 
-## 9. 隐私、安全与本地优先（Privacy & Security）
+## 6. 质量门禁与评测体系
 
-- **100% 本地优先（Local-First），零遥测**：全部故事数据、向量索引与媒体文件均存储在本机（`data/dramaticer.db` 与 `data/images/`）。除你在 `channels.yaml` 与 `images.yaml` 中显式配置的模型与生图接口外，Dramaticer 不会向任何第三方发送一个字节。
-- **密钥全链路隔离**：API Key 仅存在于本机 `.env` 文件中，仅在服务端内存中使用；Web 渠道查询接口、应用内助手工具、日志与后台错误横幅均经过严格的脱敏过滤，永不暴露密钥明文。
-- **网络暴露强制鉴权**：默认仅绑定 `127.0.0.1`；当通过 `--host 0.0.0.0` 开启局域网访问时，未配置 `DRAMATICER_SERVER_PASSWORD` 将直接拒绝启动。
-
----
-
-## 10. 路线图（Roadmap）
-
-- [x] **M1–M4 & W1–W9 基座与 v4 架构合一**：不可变楼层树、块协议、可溯源记忆层（只追加记录、状态/秘密投影、程序汇编百科、五路检索、重逢提醒）、剧情线、伏笔预算、不干扰玩家、一键撤回、开局候选、协同大纲、一切可改、三种写法与提前备好、十类分型导入、四个 ST 兼容插件、插件微内核、7 技能应用内助手。
-- [x] **「纸与墨」轻量界面与架构收口（`ui-lite` & `refactor`）**：移除重型 3D 依赖、首屏体积预算门禁、WCAG AA 无障碍、领域仓储拆分、Server 路由拆分、跨供应商后台保底、北极星重写率统计、Windows 绿色便携整合包打包工具。
-- [x] **v5：骨架、三速记忆、原著同人与呈现（25 张工单）**：新界面拆除「更多」双壳；三速记忆与六节上下文；剧情走向两栏与推进方向菜单，删除每拍动作选择与 `mechanisms`；原著导入分章、按章抽取、全书汇编、从原著开局与防剧透窗口；卡片沙箱渲染插件与交互桥；分格视觉档案、画面整理、NovelAI 模型族与插图插段重绘。
-- [ ] **长线实测与北极星基准发布（MVP 收口第 6 条，进行中）**：使用真实大型角色卡完成 100+ 楼长线试玩，发布首份真实北极星重写率基准报告。
-- [ ] **下一阶段（Post-MVP）**：公开 Alpha 发布 → 公开合成评测基准集（Synthetic Benchmark）→ Tauri 原生桌面与移动端打包 → 生图后端扩展（Grok、OpenAI 兼容图像接口）与真实验收 → 插件市场。
+每次发布与合并均通过全套自动化工程门禁：
+- **架构不变量与降熵门禁（`pnpm run invariants`）**：机械强制 `I1` / `I2` / `I3` / `I10` / `I15` 以及 `G1 = 0`（零包环与子域环）、`G2 = 0`（零存储层反引）、`G3`（零千行巨型文件）、`G6`（`I4` 不可变双触发器与签名校验）、`G9 = 0`（跨端协议单一权威源）、`G10 = 0`（零总线命名空间与动态加载逃逸）。
+- **离线单元测试（`pnpm test`）**：覆盖 97 版数据库迁移与旧库前向兼容、块协议流式解析、三速记忆与双层缓存、五路检索、原著抽取、活体世界、Cordis 双作用域装配、Card-UI v2 沙箱、局域网配对与 Docker 契约。
+- **Playwright 端到端验收（`pnpm e2e`）**：基于离线假模型渠道在桌面与移动端双视口全流程验证书架、创世工作室、游玩、分支树、重写、就地编辑、舞台模式、卡片渲染、原著同人、局域网配对与设置页。
+- **真机安装包冒烟（`scripts/smoke-package.mjs`）**：对桌面版与便携版实测无 `.env` 冷启 `/api/health` 200、默认局域网关闭、强制 `taskkill /F /PID`（不带 `/T`）验证 0 孤儿 `node.exe` 与 SQLite `quick_check: ok`。
 
 ---
 
-## 11. 许可证（License）
+## 7. 隐私、安全与许可证
 
-本项目采用 [**GNU Affero General Public License v3.0 (AGPL-3.0-only)**](LICENSE) 开源许可证发布。`packages/st-compat` 中的生态兼容插件均基于公开文档描述的运行时行为独立实现，未复制任何上游源码（详见 `docs/dev/HUMAN.md` 之 HUMAN-17、HUMAN-18）。
+- **100% 本地优先，零遥测**：除你显式配置的模型与生图渠道外，程序不向任何第三方发送数据。密钥仅保存在本机 `.env` 并仅在服务端内存使用，前端与日志全链路脱敏。
+- **许可证**：本项目采用 [**GNU Affero General Public License v3.0 (AGPL-3.0-only)**](LICENSE) 开源发布。`packages/st-compat` 中的兼容插件均基于公开文档行为独立实现，未复制任何上游源码。
