@@ -3136,6 +3136,12 @@ fieldset.send-kind {
 	border-left: 2px solid var(--line);
 	padding-left: 12px;
 }
+@media (max-width: 720px) {
+	.st {
+		grid-template-columns: minmax(0, 1fr);
+		gap: 6px;
+	}
+}
 .st a,
 .lead a {
 	color: var(--ink);

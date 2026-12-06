@@ -313,12 +313,10 @@ test.describe("新界面设定页", () => {
 		await expect(storage.getByText("hud_theme")).toBeVisible();
 		await expect(storage.getByText("card_db / saves")).toBeVisible();
 
-		// 单条删除 hud_theme
-		await storage
-			.locator("li")
-			.filter({ hasText: "hud_theme" })
-			.getByRole("button", { name: "删除" })
-			.click();
+		// 单条删除 hud_theme（带内联二次确认）
+		const hudThemeRow = storage.locator("li").filter({ hasText: "hud_theme" });
+		await hudThemeRow.getByRole("button", { name: "删除" }).click();
+		await hudThemeRow.getByRole("button", { name: "确认删除" }).click();
 		await expect(page.locator(".toast")).toContainText("已删除该存储条目");
 		await expect(storage.getByText("hud_theme")).toHaveCount(0);
 
