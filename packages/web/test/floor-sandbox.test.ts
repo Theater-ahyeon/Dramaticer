@@ -493,4 +493,120 @@ describe("楼层沙箱消息白名单", () => {
 			})?.kind,
 		).toBe("violation");
 	});
+
+	it("沙箱引导脚本保护 window/document.dispatchEvent 同步重入不爆栈", () => {
+		const docHtml = buildFloorSandboxDocument({
+			html: "<div>test</div>",
+			script: null,
+			style: null,
+			theme: { dataTheme: "light", variables: {} },
+			permissions: [],
+		});
+		const scriptMatch = docHtml.match(/<script>([\s\S]*?)<\/script>/);
+		expect(scriptMatch).not.toBeNull();
+		const scriptCode = scriptMatch?.[1] ?? "";
+
+		const winListeners: Record<string, Array<(e: unknown) => void>> = {};
+		const docListeners: Record<string, Array<(e: unknown) => void>> = {};
+		const fakeBody = {
+			scrollHeight: 120,
+			children: [],
+			appendChild() {},
+		};
+		const fakeHead = { appendChild() {} };
+		const fakeFloorRoot = {
+			innerHTML: "",
+			scrollHeight: 120,
+			querySelectorAll: () => [],
+			getBoundingClientRect: () => ({ height: 120 }),
+		};
+		const fakeDocument: Record<string, unknown> = {
+			readyState: "complete",
+			documentElement: {
+				scrollHeight: 120,
+				setAttribute() {},
+				removeAttribute() {},
+				style: { setProperty() {} },
+			},
+			head: fakeHead,
+			body: fakeBody,
+			getElementById: (id: string) =>
+				id === "floor-root" ? fakeFloorRoot : null,
+			createElement: () => ({
+				setAttribute() {},
+				addEventListener() {},
+				attributes: [],
+				style: {},
+			}),
+			addEventListener(type: string, fn: (e: unknown) => void) {
+				if (!docListeners[type]) docListeners[type] = [];
+				docListeners[type]?.push(fn);
+			},
+			dispatchEvent(event: { type?: string }) {
+				for (const fn of docListeners[event.type ?? ""] ?? []) fn(event);
+				return true;
+			},
+		};
+		const fakeWindow: Record<string, unknown> = {
+			document: fakeDocument,
+			fetch: () => Promise.resolve({}),
+			XMLHttpRequest: class {
+				open() {}
+			},
+			WebSocket: class {},
+			addEventListener(type: string, fn: (e: unknown) => void) {
+				if (!winListeners[type]) winListeners[type] = [];
+				winListeners[type]?.push(fn);
+			},
+			dispatchEvent(event: { type?: string }) {
+				for (const fn of winListeners[event.type ?? ""] ?? []) fn(event);
+				return true;
+			},
+		};
+		fakeWindow.window = fakeWindow;
+		fakeWindow.self = fakeWindow;
+		fakeWindow.globalThis = fakeWindow;
+		fakeWindow.parent = { postMessage() {} };
+		fakeWindow.URL = URL;
+		fakeWindow.console = { error() {}, warn() {}, log() {} };
+
+		const ctx = vm.createContext(fakeWindow);
+		vm.runInContext(scriptCode, ctx);
+
+		let winHits = 0;
+		(
+			fakeWindow.addEventListener as (
+				t: string,
+				fn: (e: unknown) => void,
+			) => void
+		)("loop-win", (evt) => {
+			winHits += 1;
+			(fakeWindow.dispatchEvent as (e: unknown) => boolean)(evt);
+		});
+		expect(() =>
+			(fakeWindow.dispatchEvent as (e: unknown) => boolean)({
+				type: "loop-win",
+			}),
+		).not.toThrow();
+		expect(winHits).toBeGreaterThan(0);
+		expect(winHits).toBeLessThanOrEqual(8);
+
+		let docHits = 0;
+		(
+			fakeDocument.addEventListener as (
+				t: string,
+				fn: (e: unknown) => void,
+			) => void
+		)("loop-doc", (evt) => {
+			docHits += 1;
+			(fakeDocument.dispatchEvent as (e: unknown) => boolean)(evt);
+		});
+		expect(() =>
+			(fakeDocument.dispatchEvent as (e: unknown) => boolean)({
+				type: "loop-doc",
+			}),
+		).not.toThrow();
+		expect(docHits).toBeGreaterThan(0);
+		expect(docHits).toBeLessThanOrEqual(8);
+	});
 });

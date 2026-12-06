@@ -42,6 +42,7 @@
 	}
 
 	const eventRegistry = new WeakMap();
+	const triggerDepthRegistry = new WeakMap();
 
 	function addBoundEvent(el, type, handler) {
 		let map = eventRegistry.get(el);
@@ -398,15 +399,28 @@
 		},
 		trigger(type, detail) {
 			return this.each(function () {
-				const evt =
-					typeof CustomEvent === "function"
-						? new CustomEvent(type, {
-								bubbles: true,
-								cancelable: true,
-								detail,
-							})
-						: new Event(type, { bubbles: true, cancelable: true });
-				this.dispatchEvent(evt);
+				const key = String(type || "*");
+				let depthMap = triggerDepthRegistry.get(this);
+				if (!depthMap) {
+					depthMap = Object.create(null);
+					triggerDepthRegistry.set(this, depthMap);
+				}
+				const depth = depthMap[key] || 0;
+				if (depth >= 8) return;
+				depthMap[key] = depth + 1;
+				try {
+					const evt =
+						typeof CustomEvent === "function"
+							? new CustomEvent(type, {
+									bubbles: true,
+									cancelable: true,
+									detail,
+								})
+							: new Event(type, { bubbles: true, cancelable: true });
+					this.dispatchEvent(evt);
+				} finally {
+					depthMap[key] = depth;
+				}
 			});
 		},
 		ready(fn) {

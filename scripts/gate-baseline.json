@@ -34,7 +34,7 @@
 		"background/replay.ts": 611,
 		"background/scene-archive-job.ts": 478,
 		"background/scene-log-job.ts": 483,
-		"background/scene-log-parse.ts": 450,
+		"background/scene-log-parse.ts": 471,
 		"background/scene-prefilter.ts": 251,
 		"background/types.ts": 23,
 		"blocks/default-types.ts": 96,
@@ -397,7 +397,7 @@
 	},
 	"dirTotals": {
 		"assistant": 4822,
-		"background": 6293,
+		"background": 6314,
 		"blocks": 1219,
 		"chat": 9130,
 		"cli": 155,

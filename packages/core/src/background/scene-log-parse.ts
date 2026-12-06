@@ -150,7 +150,11 @@ export function parseSceneLogResponse(
 	if (!Array.isArray(record.states)) {
 		throw new Error("场记记录.states 必须是数组");
 	}
-	if (!Array.isArray(record.present)) {
+	if (
+		record.present !== undefined &&
+		record.present !== null &&
+		!Array.isArray(record.present)
+	) {
 		throw new Error("场记记录.present 必须是数组");
 	}
 	if (typeof record.sceneEnds !== "boolean") {
@@ -195,9 +199,18 @@ export function parseSceneLogResponse(
 			});
 		}
 	}
-	const present = record.present.map((name, index) =>
-		requireNonEmptyString(name, `场记记录.present[${index}]`),
-	);
+	const present = Array.isArray(record.present)
+		? record.present.map((name, index) =>
+				requireNonEmptyString(name, `场记记录.present[${index}]`),
+			)
+		: (() => {
+				repairs.push({
+					path: ["present"],
+					action: "fill",
+					reason: "场记记录缺少 present，已按空数组处理",
+				});
+				return [];
+			})();
 	const dedupedPresent = dedupe(present);
 	const sceneCard = readSceneCard(
 		record.sceneCard,
@@ -343,6 +356,14 @@ function readSceneCard(
 ): SceneCard | null {
 	if (value === undefined || value === null) {
 		if (sceneStarts) {
+			if (present.length === 0) {
+				repairs.push({
+					path: ["sceneCard"],
+					action: "delete",
+					reason: "开新场缺少 sceneCard 且无在场人物，已置空",
+				});
+				return null;
+			}
 			repairs.push({
 				path: ["sceneCard"],
 				action: "fill",

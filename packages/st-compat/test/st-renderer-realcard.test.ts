@@ -948,4 +948,148 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			updatedRecursive: false,
 		});
 	});
+
+	it("FloorFrame 与 StorySandboxHost 均拦截 parentProxy 自递归、动态事件互发、VirtualParentFunction 递归与 jQuery trigger 重入不爆栈", async () => {
+		const { documentObj } = createFakeDom();
+		const realParent = { postMessage() {} };
+		const winListeners: Record<string, Array<(e: unknown) => void>> = {};
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			Event: class {
+				type: string;
+				constructor(type: string) {
+					this.type = type;
+				}
+			},
+			CustomEvent: class {
+				type: string;
+				detail: unknown;
+				constructor(type: string, init?: { detail?: unknown }) {
+					this.type = type;
+					this.detail = init?.detail;
+				}
+			},
+			addEventListener(type: string, fn: (e: unknown) => void) {
+				if (!winListeners[type]) winListeners[type] = [];
+				winListeners[type]?.push(fn);
+			},
+			removeEventListener() {},
+			dispatchEvent(event: { type?: string }) {
+				for (const fn of winListeners[event.type ?? ""] ?? []) fn(event);
+				return true;
+			},
+			postMessage() {},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
+		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
+
+		const context = vm.createContext(sandboxWindow);
+		const jquerySrc = readFileSync(
+			resolve(import.meta.dirname, "../vendor/jquery-shim.js"),
+			"utf8",
+		);
+		vm.runInContext(jquerySrc, context);
+		const bootstrap = buildStCardUiScript({
+			storyId: "s-floor-recursion-guard",
+			nodeId: "n1",
+			characterName: "星澜",
+			raw: "测试。",
+			mvu: {},
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		vm.runInContext(bootstrap, context);
+
+		// 验证 FloorFrame 内联脚本中的裸 parent.Function / parent.YAML 会一并改写到 __stParentShim
+		const renderer = createStCardFloorRenderer({
+			version: 1,
+			characterName: "星澜",
+			regexEnabled: true,
+			helperEnabled: false,
+			directHtmlEnabled: true,
+			regexes: [],
+			scripts: [],
+		});
+		const floorHtml =
+			renderer?.render({
+				nodeId: "n1",
+				raw: '<div id="card"><script>const fn = new parent.Function("return 1"); const y = parent.YAML;</script></div>',
+				state: {},
+			}).html ?? "";
+		expect(floorHtml).toContain("(window.__stParentShim||window).Function");
+		expect(floorHtml).toContain("(window.__stParentShim||window).YAML");
+
+		const script = wrapStCompatClassicScript(
+			"重入防爆栈护栏验证",
+			[
+				// 1. 自定义宿主函数经 parentProxy 自递归（window !== window.parent）必须在深度上限内截断，不抛出 RangeError
+				"let selfTrampolineHits = 0;",
+				"window.parent.customBridge = function () {",
+				"  selfTrampolineHits += 1;",
+				"  if (window !== window.parent && typeof window.parent.customBridge === 'function') {",
+				"    return window.parent.customBridge();",
+				"  }",
+				"  return 'done';",
+				"};",
+				"window.parent.customBridge();",
+				"const stableRef = window.parent.customBridge === window.parent.customBridge;",
+				// 2. 卡片覆写 window[prop] 后再写 parent[prop]，绝不反向覆写 window[prop] 造成自环
+				"window.parent.hookTarget = () => 'base';",
+				"const prevBase = window.hookTarget;",
+				"let monkeyCalls = 0;",
+				"window.hookTarget = () => { monkeyCalls += 1; return prevBase() + '+patched'; };",
+				"window.parent.hookTarget = () => window.hookTarget();",
+				"const monkeyResult = window.parent.hookTarget();",
+				// 3. 动态事件名链式 eventEmit 必须受全局总深度上限拦截
+				"let dynamicEmitHits = 0;",
+				"function chainEmit(n) {",
+				"  eventOn('dyn:' + n, () => {",
+				"    dynamicEmitHits += 1;",
+				"    chainEmit(n + 1);",
+				"    eventEmit('dyn:' + (n + 1));",
+				"  });",
+				"}",
+				"chainEmit(0);",
+				"eventEmit('dyn:0');",
+				// 4. VirtualParentFunction 递归深度拦截
+				"let evalHits = 0;",
+				"window.parent.__tickEval = () => { evalHits += 1; };",
+				"const recEval = new window.parent.Function('fn', 'window.__tickEval(); return fn(fn);');",
+				"recEval(recEval);",
+				// 5. jQuery trigger 同元素同步重入拦截
+				"const btn = document.createElement('button');",
+				"btn.id = 'loop-btn';",
+				"document.body.appendChild(btn);",
+				"let jqTriggerHits = 0;",
+				"$('#loop-btn').on('customLoop', () => { jqTriggerHits += 1; $('#loop-btn').trigger('customLoop'); });",
+				"$('#loop-btn').trigger('customLoop');",
+				"window.__guardCheck = {",
+				"  selfTrampolineBounded: selfTrampolineHits > 0 && selfTrampolineHits <= 24,",
+				"  stableRef,",
+				"  monkeyResult,",
+				"  monkeyCalls,",
+				"  dynamicEmitBounded: dynamicEmitHits > 0 && dynamicEmitHits <= 24,",
+				"  evalBounded: evalHits > 0 && evalHits <= 24,",
+				"  jqTriggerBounded: jqTriggerHits > 0 && jqTriggerHits <= 8,",
+				"};",
+			].join("\n"),
+		);
+		vm.runInContext(script, context);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(sandboxWindow.__guardCheck).toEqual({
+			selfTrampolineBounded: true,
+			stableRef: true,
+			monkeyResult: "base+patched",
+			monkeyCalls: 1,
+			dynamicEmitBounded: true,
+			evalBounded: true,
+			jqTriggerBounded: true,
+		});
+	});
 });

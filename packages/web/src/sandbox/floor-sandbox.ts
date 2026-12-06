@@ -269,22 +269,29 @@ img { max-width: 100%; height: auto; }
 		}
 	}
 
+	var postingHeight = false;
 	function postHeight() {
-		var floorEl = document.getElementById("floor-root");
-		var rectHeight =
-			floorEl && typeof floorEl.getBoundingClientRect === "function"
-				? Math.ceil(floorEl.getBoundingClientRect().height)
-				: 0;
-		var floorScroll = floorEl && typeof floorEl.scrollHeight === "number" ? floorEl.scrollHeight : 0;
-		var height = Math.ceil(
-			Math.max(
-				document.documentElement ? document.documentElement.scrollHeight : 0,
-				document.body ? document.body.scrollHeight : 0,
-				floorScroll,
-				rectHeight
-			)
-		);
-		post({ type: "floor:height", height: height });
+		if (postingHeight) return;
+		postingHeight = true;
+		try {
+			var floorEl = document.getElementById("floor-root");
+			var rectHeight =
+				floorEl && typeof floorEl.getBoundingClientRect === "function"
+					? Math.ceil(floorEl.getBoundingClientRect().height)
+					: 0;
+			var floorScroll = floorEl && typeof floorEl.scrollHeight === "number" ? floorEl.scrollHeight : 0;
+			var height = Math.ceil(
+				Math.max(
+					document.documentElement ? document.documentElement.scrollHeight : 0,
+					document.body ? document.body.scrollHeight : 0,
+					floorScroll,
+					rectHeight
+				)
+			);
+			post({ type: "floor:height", height: height });
+		} finally {
+			postingHeight = false;
+		}
 	}
 	function scheduleHeights() {
 		postHeight();
@@ -1424,6 +1431,31 @@ img { max-width: 100%; height: auto; }
 		style.textContent = config.style;
 		document.head.appendChild(style);
 	}
+	// 防止卡片脚本在 window/document 事件监听中同步重入 dispatchEvent 引发调用栈溢出
+	function installDispatchReentrancyGuard(target) {
+		if (!target || typeof target.dispatchEvent !== "function") return;
+		var nativeDispatch = target.dispatchEvent.bind(target);
+		var depthByType = Object.create(null);
+		var totalDepth = 0;
+		try {
+			target.dispatchEvent = function (event) {
+				var evtType = event && typeof event.type === "string" ? event.type : "*";
+				var depth = depthByType[evtType] || 0;
+				if (depth >= 8 || totalDepth >= 24) return false;
+				depthByType[evtType] = depth + 1;
+				totalDepth += 1;
+				try {
+					return nativeDispatch(event);
+				} finally {
+					depthByType[evtType] = depth;
+					totalDepth -= 1;
+				}
+			};
+		} catch (_ignored) {}
+	}
+	installDispatchReentrancyGuard(window);
+	installDispatchReentrancyGuard(document);
+
 	var nativeAddEventListener = document.addEventListener.bind(document);
 	var deferredReadyCallbacks = [];
 	var deferDomContentLoaded = true;
@@ -1652,9 +1684,20 @@ img { max-width: 100%; height: auto; }
 		if (initialFloorRoot) ro.observe(initialFloorRoot);
 	}
 	if (typeof MutationObserver === "function") {
-		new MutationObserver(function () {
+		var mutationFlushScheduled = false;
+		var flushMutationMetrics = function () {
+			mutationFlushScheduled = false;
 			postHeight();
 			reportVisibleUi();
+		};
+		new MutationObserver(function () {
+			if (mutationFlushScheduled) return;
+			mutationFlushScheduled = true;
+			if (typeof requestAnimationFrame === "function") {
+				requestAnimationFrame(flushMutationMetrics);
+			} else {
+				Promise.resolve().then(flushMutationMetrics);
+			}
 		}).observe(document.body, {
 			subtree: true,
 			childList: true,

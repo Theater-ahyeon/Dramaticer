@@ -3,16 +3,17 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-06（**v5 现代极简前端重做 + 真实模型与全链路体验深度打磨**）：
-  - **界面视觉与交互重做（Batch 1–4）**：重做外壳与导航（桌面左轨可折叠 / 移动底部导航与弹窗层级防穿透）、书架与新建故事弹窗、故事游玩页（顶栏状态胶囊、正文排版与派生视图行内 Markdown / 卡片元标签折叠、底部渐隐防漏字输入台、紧贴输入台的回到最新按钮、触控友好操作栏、停靠栏健康灯静默策略与本地化显示）、记事百科（实体筛选、编辑态隐显、非人物立绘防 404、无红框聚焦态）、设定与世界图谱（「脚本与权限」独立顶层分页、导入器直导预设、法典换行与标题去重）、原著居中布局、创世工坊满屏双栏与移动端真分页切换、全局/故事设置与模型向导。
-  - **真实模型游玩与核心链路修复**：
-    - `packages/core/src/llm/configure.ts` 新增 `allowSameJudgeFamily`（默认 `false` 保评测严格，服务端运行时传入 `true`），彻底消除单供应商 Day-0 配置 HTTP 500 崩溃；`routes-channels.ts` 兼容 Vertex `apiKeyEnv: null` 往返保存。
-    - `packages/core/src/domain/json-output.ts` 增强容错 JSON 解析（剥离前置思考块、提取围栏 JSON 与平衡括号扫描，新增 `json-output.test.ts`），修复后台开局包与场记解析失败。
-    - `PlayFloorList.tsx` / `usePlayTurnStream.ts` 接入实时 `thinking.delta` 构思状态显示；`routes-next.ts` 与 `routes-chat-transfer.ts` 修复书架「上回说到」摘录清洗与导入聊天默认标题；`TtsSettingsSection.tsx` 修复开关自动保存竞态覆盖本地音色；`PlayComposer.tsx` 改用 `composedPath()` 防止点击推进后卸载按钮触发误收面板。
-  - **全量门禁全绿**：`pnpm check`（`check-invariants`、`typecheck`、`biome` 1,352 文件、`vitest` 363 文件 / 2,940 用例）、`budget.mjs`（首屏 JS 170.1 / 200 KB，CSS 24.6 / 40 KB gzip，0 字体）与双端全量 `pnpm e2e`（167 passed / 3 skipped / 0 failed）全部通过。
+- 2026-12-06（**重度酒馆卡兼容 A1–A3 + Wave 1–5 全链路深度加固**）：
+  - **重度角色卡前端兼容（A1–A3 + 实机深修）**：落地直出 HTML 防转义与首楼高度握手、离线 Vue 3 / Zod / YAML / jQuery / Lodash / Toastr 沙箱资产、gzip 自解压域名扫描与公共 CDN/图床一键放行（严守 I18 跳过 `api`/SSRF）、故事级提示词注入池与 TavernHelper/Slash 管道/后台静默生成（I4/I11/I17/I18）、虚拟酒馆 DOM 镜像与防递归 `__stParentShim`（`parentProxy`/`VirtualParentFunction`/`dispatchEvent`/`eventEmit`/jQuery `trigger` 全链路防爆栈护栏）、无同源 `indexedDB` 跨源代理、单故事默认关闭的 `allowDynamicEval` CSP 开关、抽屉/弹窗/全屏原卡界面与面板内人话诊断及 `sandbox.local` 静默过滤。
+  - **全站功能与交互演进（Wave 1–4）**：补齐预设库持久化与导入/导出（含世界书纯 JSON 导出）、流式重试与零成本微调、命名存档点与分叉独立故事、候选字级 Diff 与 0-LLM 划选改写、记忆来源/认知标签与台账边界规则面板、世界书 0-LLM 模拟触发、Obsidian 百科 ZIP / EPUB / 图文 MD-ZIP 导出、Inspector 分层 Token 占比条与直开完整上下文弹窗、OLED 深色与 5 组强调色、全站无障碍焦点与内联二次确认、移动端 `390×844` 零横向溢出与记忆行单列自适应。
+  - **双端原生壳与长程游玩加固（Wave 5A–5B + 场记宽容归一）**：
+    - Windows Desktop：修复非配置启动失败误隔离健康 YAML、补齐 WebView2 外链拦截、本机回环令牌优雅停服 + SQLite WAL checkpoint + 活跃任务关闭确认、混合 DPI 物理坐标窗口恢复与托盘单实例唤醒。
+    - Android WebView：`.charx`/`.jsonl` 选择器兜底、API ≥ 30 `WindowInsets.CONSUMED`、硬件返回键优先关闭浮层、`DownloadJsBridge.downloadUrl` 原生流式直下防大包 OOM、失败 Toast、`onResume` 引擎探活恢复与状态栏主题联动。
+    - 长程游玩与后台稳定性：长对话 `before` 游标分页突破 200 楼上限、切故事状态完整复位、SSE `id:` 真实序号续接与折帧防双拼、连点双发锁防 409、落定防瞬闪、流式上滑防抢滚动、触屏划词浮条避让原生工具栏；场记 `scene_log` 漏填 `present` 归一为空数组并记入 `repairs`（不编造事实，守 I12）。
+  - **验证全绿**：`pnpm check`（`invariants`、`typecheck`、`biome` 1,440 文件 0 错、全仓 403 测试文件 / 3,124 单测全绿）、`web build` + `budget.mjs`（首屏 JS 107.7 / 200 KB、CSS 30.1 / 40 KB gzip、0 字体）、全量双端 `pnpm e2e`（189 passed / 3 skipped / 0 failed）与隔离临时目录 10 轮真实本地模型长程实测全部通过。
 
 ## 下一步
-- 重打 Windows 桌面版、Windows 绿色便携版与 Android 双 ABI 离线 APK 并刷新 GitHub Release `v0.1.0`；如需切换 Vertex 写作模型，在本地 `.env` 填入凭证路径、项目与区域后在全局设置开启即可。
+- 执行四端封版打包（Windows 桌面版、Windows 便携版、Android 双 ABI 离线 APK、Docker 校验）、三端冒烟、刷新 GitHub Release 与无损增量更新本地运行目录。
 
 ## 眼下要注意
-- 根目录未跟踪 `*_AUDIT.md`、`AGENTS.md` 本地修改与 `dist-release/` 均保持不入库。
+- 根目录未跟踪 `*_AUDIT.md`、`AGENTS.md` 本地修改与 `dist-release/` 均保持不入库；私有目录与个人数据严禁进入仓库、日志或测试夹具（I2）。

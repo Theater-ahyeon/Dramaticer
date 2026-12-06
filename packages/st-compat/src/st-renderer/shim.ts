@@ -147,14 +147,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		if (value === undefined) return undefined;
 		return JSON.parse(JSON.stringify(value));
 	}
-	function deepFreeze(value) {
+	function deepFreeze(value, seen) {
+		if (value === null || typeof value !== "object") return value;
+		if (!seen && typeof WeakSet === "function") seen = new WeakSet();
+		if (seen) {
+			if (seen.has(value)) return value;
+			seen.add(value);
+		}
 		if (Array.isArray(value)) {
-			for (var i = 0; i < value.length; i += 1) deepFreeze(value[i]);
+			for (var i = 0; i < value.length; i += 1) deepFreeze(value[i], seen);
 			return Object.freeze(value);
 		}
 		if (isObject(value)) {
 			Object.keys(value).forEach(function (k) {
-				if (typeof value[k] !== "function") deepFreeze(value[k]);
+				if (typeof value[k] !== "function") deepFreeze(value[k], seen);
 			});
 			return Object.freeze(value);
 		}
@@ -338,10 +344,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		return addListener(type, listener, false, "last");
 	}
 	var emitDepth = Object.create(null);
+	var totalEmitDepth = 0;
 	function eventEmit(type) {
 		var depth = emitDepth[type] || 0;
-		if (depth >= 8) return;
+		if (depth >= 8 || totalEmitDepth >= 24) return;
 		emitDepth[type] = depth + 1;
+		totalEmitDepth += 1;
 		try {
 			var args = Array.prototype.slice.call(arguments, 1);
 			var list = (listeners[type] || []).slice();
@@ -356,6 +364,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			}
 		} finally {
 			emitDepth[type] = depth;
+			totalEmitDepth -= 1;
 		}
 	}
 	function eventRemoveListener(type, listener) {
@@ -637,32 +646,39 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			mesText.textContent = text;
 		}
 	}
+	var syncingVirtualDom = false;
 	function syncVirtualStDom() {
-		var chatEl = ensureVirtualStDom();
-		if (!chatEl) return;
-		var existing = [];
-		var children = chatEl.children || chatEl.childNodes || [];
-		for (var c = 0; c < children.length; c += 1) {
-			var child = children[c];
-			if (!child || child.nodeType !== 1) continue;
-			var cls = String(child.className || "");
-			if (cls === "mes" || cls.indexOf("mes ") === 0 || cls.indexOf(" mes") >= 0) {
-				existing.push(child);
+		if (syncingVirtualDom) return;
+		syncingVirtualDom = true;
+		try {
+			var chatEl = ensureVirtualStDom();
+			if (!chatEl) return;
+			var existing = [];
+			var children = chatEl.children || chatEl.childNodes || [];
+			for (var c = 0; c < children.length; c += 1) {
+				var child = children[c];
+				if (!child || child.nodeType !== 1) continue;
+				var cls = String(child.className || "");
+				if (cls === "mes" || cls.indexOf("mes ") === 0 || cls.indexOf(" mes") >= 0) {
+					existing.push(child);
+				}
 			}
-		}
-		for (var i = 0; i < floorsCache.length; i += 1) {
-			var item = floorsCache[i];
-			var node = existing[i];
-			if (node) {
-				updateVirtualMesNode(node, item);
-			} else {
-				chatEl.appendChild(createVirtualMesNode(item));
+			for (var i = 0; i < floorsCache.length; i += 1) {
+				var item = floorsCache[i];
+				var node = existing[i];
+				if (node) {
+					updateVirtualMesNode(node, item);
+				} else {
+					chatEl.appendChild(createVirtualMesNode(item));
+				}
 			}
-		}
-		for (var j = existing.length - 1; j >= floorsCache.length; j -= 1) {
-			if (existing[j] && existing[j].parentNode === chatEl) {
-				chatEl.removeChild(existing[j]);
+			for (var j = existing.length - 1; j >= floorsCache.length; j -= 1) {
+				if (existing[j] && existing[j].parentNode === chatEl) {
+					chatEl.removeChild(existing[j]);
+				}
 			}
+		} finally {
+			syncingVirtualDom = false;
 		}
 	}
 
@@ -1784,7 +1800,53 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}
 	});
 	var pinnedPostMessage = typeof window.postMessage === "function" ? window.postMessage : null;
-	var dispatchingParentEvent = false;
+	var parentDispatchDepth = Object.create(null);
+	var parentDispatchTotal = 0;
+	function guardedParentDispatch(nativeFn, args) {
+		var evtObj = args && args[0];
+		var evtType = evtObj && typeof evtObj.type === "string" ? evtObj.type : "*";
+		var depth = parentDispatchDepth[evtType] || 0;
+		if (depth >= 1 || parentDispatchTotal >= 16) return false;
+		parentDispatchDepth[evtType] = depth + 1;
+		parentDispatchTotal += 1;
+		try {
+			return nativeFn.apply(window, args);
+		} finally {
+			parentDispatchDepth[evtType] = depth;
+			parentDispatchTotal -= 1;
+		}
+	}
+	var parentFnDepth = Object.create(null);
+	var guardedParentFnCache = typeof WeakMap === "function" ? new WeakMap() : null;
+	function wrapGuardedParentFn(prop, rawFn) {
+		if (typeof rawFn !== "function" || typeof Proxy !== "function") return rawFn;
+		var key = String(prop);
+		if (guardedParentFnCache) {
+			var byProp = guardedParentFnCache.get(rawFn);
+			if (byProp && byProp[key]) return byProp[key];
+		}
+		var wrapped = new Proxy(rawFn, {
+			apply: function (fn, thisArg, argList) {
+				var depth = parentFnDepth[key] || 0;
+				if (depth >= 24) return undefined;
+				parentFnDepth[key] = depth + 1;
+				try {
+					return Reflect.apply(fn, thisArg, argList);
+				} finally {
+					parentFnDepth[key] = depth;
+				}
+			}
+		});
+		if (guardedParentFnCache) {
+			var map = guardedParentFnCache.get(rawFn);
+			if (!map) {
+				map = Object.create(null);
+				guardedParentFnCache.set(rawFn, map);
+			}
+			map[key] = wrapped;
+		}
+		return wrapped;
+	}
 	var pinnedApiGlobals = Object.create(null);
 	[
 		"SillyTavern", "TavernHelper", "Mvu", "tavern_events",
@@ -1825,6 +1887,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		return virtualLocation;
 	}
 	var mirroredToWindow = Object.create(null);
+	var mirroredValues = Object.create(null);
+	var virtualEvalDepth = 0;
 	var NativeFunction = Function;
 	function VirtualParentFunction() {
 		var args = Array.prototype.slice.call(arguments);
@@ -1842,27 +1906,39 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		var safeLoc = resolveSafeParentLocation();
 		var innerFn = factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc);
 		return function wrappedParentFn() {
-			if (new.target) {
-				return Reflect.construct(innerFn, arguments, new.target);
+			if (virtualEvalDepth >= 24) return undefined;
+			virtualEvalDepth += 1;
+			try {
+				if (new.target) {
+					return Reflect.construct(innerFn, arguments, new.target);
+				}
+				var recv = (this === undefined || this === null || this === window) ? parentProxy : this;
+				return innerFn.apply(recv, arguments);
+			} finally {
+				virtualEvalDepth -= 1;
 			}
-			var recv = (this === undefined || this === null || this === window) ? parentProxy : this;
-			return innerFn.apply(recv, arguments);
 		};
 	}
 	VirtualParentFunction.prototype = NativeFunction.prototype;
 	function virtualParentEval(code) {
 		if (typeof code !== "string") return code;
-		var factory = new NativeFunction(
-			"window",
-			"self",
-			"parent",
-			"top",
-			"globalThis",
-			"location",
-			"return (function () { return eval(arguments[0]); });"
-		);
-		var safeLoc = resolveSafeParentLocation();
-		return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc).call(parentProxy, code);
+		if (virtualEvalDepth >= 24) return undefined;
+		virtualEvalDepth += 1;
+		try {
+			var factory = new NativeFunction(
+				"window",
+				"self",
+				"parent",
+				"top",
+				"globalThis",
+				"location",
+				"return (function () { return eval(arguments[0]); });"
+			);
+			var safeLoc = resolveSafeParentLocation();
+			return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc).call(parentProxy, code);
+		} finally {
+			virtualEvalDepth -= 1;
+		}
 	}
 	function safeLocalPostMessage(message, targetOrigin) {
 		try {
@@ -1903,7 +1979,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return typeof navigator !== "undefined" ? navigator : window.navigator;
 				}
 				if (Object.prototype.hasOwnProperty.call(target, prop)) {
-					return target[prop];
+					var stored = target[prop];
+					return typeof stored === "function" ? wrapGuardedParentFn(prop, stored) : stored;
 				}
 				if (typeof prop === "string" && BOUND_WINDOW_METHOD_NAMES[prop]) {
 					if (!boundWindowMethods[prop]) {
@@ -1911,13 +1988,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 						if (nativeFn !== null) {
 							if (prop === "dispatchEvent") {
 								boundWindowMethods[prop] = function () {
-									if (dispatchingParentEvent) return false;
-									dispatchingParentEvent = true;
-									try {
-										return nativeFn.apply(window, arguments);
-									} finally {
-										dispatchingParentEvent = false;
-									}
+									return guardedParentDispatch(nativeFn, arguments);
 								};
 							} else {
 								boundWindowMethods[prop] = (function (fn) {
@@ -1943,18 +2014,19 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return true;
 				}
 				target[prop] = value;
-				// 宿主跳板写 host.<PROP> 时同步镜像至同帧 window（仅限非内置且未占用的自定义键，避免失步与递归）
+				// 宿主跳板写 host.<PROP> 时同步镜像至同帧 window（仅限非内置且未被卡片单独覆写的键，避免失步与自调用递归）
 				if (
 					typeof prop === "string" &&
 					!BOUND_WINDOW_METHOD_NAMES[prop] &&
 					!FORWARDED_WINDOW_GLOBALS[prop] &&
 					prop !== "Function" &&
 					prop !== "eval" &&
-					(mirroredToWindow[prop] || !(prop in window))
+					(!(prop in window) || (mirroredToWindow[prop] && window[prop] === mirroredValues[prop]))
 				) {
 					try {
 						window[prop] = value;
 						mirroredToWindow[prop] = 1;
+						mirroredValues[prop] = value;
 					} catch (_ignored) {}
 				}
 				return true;
@@ -1989,8 +2061,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				delete target[prop];
 				if (typeof prop === "string" && mirroredToWindow[prop]) {
 					delete mirroredToWindow[prop];
+					var prevMirrored = mirroredValues[prop];
+					delete mirroredValues[prop];
 					try {
-						delete window[prop];
+						if (window[prop] === prevMirrored) delete window[prop];
 					} catch (_ignored) {}
 				}
 				return true;
@@ -2029,8 +2103,9 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					: undefined;
 			},
 			dispatchEvent: function () {
-				return typeof window.dispatchEvent === "function"
-					? window.dispatchEvent.apply(window, arguments)
+				var nativeDispatch = pinnedNativeMethods.dispatchEvent || window.dispatchEvent;
+				return typeof nativeDispatch === "function"
+					? guardedParentDispatch(nativeDispatch, arguments)
 					: false;
 			}
 		};

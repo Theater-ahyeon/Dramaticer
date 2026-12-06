@@ -246,4 +246,44 @@ describe("场记任务", () => {
 		expect(store.getLatestSceneLogOnPath("a2")?.nodeId).toBe("a2");
 		expect(store.getLatestSceneLogOnPath("a3")).toBeNull();
 	});
+
+	it("后台模型偶发漏填 present 时归一为空数组并记录修复，非数组类型仍严格拒绝", async () => {
+		const { store } = openTempStore();
+		seedStory(store);
+		const missingPresent = JSON.stringify({
+			beat: "静场过渡",
+			states: [],
+			sceneEnds: false,
+		});
+		const wrongTypePresent = JSON.stringify({
+			beat: "格式错误",
+			states: [],
+			present: "凛",
+			sceneEnds: false,
+		});
+		const { client } = createFakeClient([missingPresent, wrongTypePresent]);
+
+		// a1 为开新场且缺少 present 与 sceneCard：归一为 present: []、sceneCard: null，不编造人物且正常落库。
+		await createSceneLogHandler()({ store, client, job: jobFor("a1") });
+		const log = store.getSceneLog("a1");
+		expect(log).toMatchObject({
+			nodeId: "a1",
+			beat: "静场过渡",
+			present: [],
+			sceneEnds: false,
+			sceneCard: null,
+		});
+		expect(log?.repairs).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({ path: ["present"], action: "fill" }),
+				expect.objectContaining({ path: ["sceneCard"], action: "delete" }),
+			]),
+		);
+
+		// present 为非数组类型时仍严格拒收。
+		await expect(
+			createSceneLogHandler()({ store, client, job: jobFor("a2") }),
+		).rejects.toThrow("场记记录.present 必须是数组");
+		expect(store.getSceneLog("a2")).toBeNull();
+	});
 });
