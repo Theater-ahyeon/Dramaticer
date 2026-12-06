@@ -24,9 +24,12 @@ import {
 	readBackgroundBudgetSnapshot,
 	readLedger,
 	readSerialView,
+	readStoryFloorRenderers,
 	readStoryPluginScopeState,
+	readStorySandboxDomains,
 	resolveBackgroundBudgetCategory,
 } from "@dramaticer/core";
+import { classifySandboxDomainHint } from "@dramaticer/core/sandbox";
 import type {
 	CreateStoryFromCardRequest,
 	CreateStoryRequest,
@@ -371,8 +374,8 @@ export async function handleCreateFromCard(
 		request.card.data,
 		cardCodec,
 	);
-	const pluginSwitches = readStoryPluginScopeState(options.store, storyId)
-		.resolved.switches;
+	const scopeState = readStoryPluginScopeState(options.store, storyId);
+	const pluginSwitches = scopeState.resolved.switches;
 	if (pluginSwitches["native.living-world"] === true) {
 		enqueueOpeningBackgroundJobs(options.store, storyId);
 	}
@@ -380,6 +383,7 @@ export async function handleCreateFromCard(
 		options.onVisualStageStoryReady?.(storyId);
 	}
 	options.scheduler?.schedule(storyId);
+	const cardFrontend = buildImportedCardFrontendSummary(options, storyId);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
@@ -389,8 +393,38 @@ export async function handleCreateFromCard(
 			options.extensions.validateImageConfig,
 		),
 		imported: toImportedCounts(imported),
+		...(cardFrontend === undefined ? {} : { cardFrontend }),
 	};
 	sendJson(res, 201, result);
+}
+
+function buildImportedCardFrontendSummary(
+	options: ApiRouteOptions,
+	storyId: string,
+): ImportStoryResult["cardFrontend"] {
+	const scopeState = readStoryPluginScopeState(options.store, storyId);
+	const detectedDomains = readStorySandboxDomains(
+		options.store,
+		storyId,
+	).detected;
+	const detectedDomainSuggestions = detectedDomains.map((domain) => ({
+		domain,
+		suggestedGroup: classifySandboxDomainHint(domain),
+	}));
+	const hasCardRenderers =
+		readStoryFloorRenderers(options.store, storyId).length > 0 ||
+		options.extensions.floorRenderers.providers.some(
+			(provider) => provider.listSummaries(options.store, storyId).length > 0,
+		) ||
+		detectedDomains.length > 0;
+	if (!hasCardRenderers) return undefined;
+	return {
+		hasFrontend: true,
+		sandboxEnabled:
+			scopeState.resolved.ok &&
+			scopeState.resolved.enabledIds.includes("compat.st-card-sandbox"),
+		detectedDomainSuggestions,
+	};
 }
 
 export async function handleImport(
@@ -423,6 +457,7 @@ export async function handleImport(
 		parsed,
 		cardCodec,
 	);
+	const cardFrontend = buildImportedCardFrontendSummary(options, storyId);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,
@@ -432,6 +467,7 @@ export async function handleImport(
 			options.extensions.validateImageConfig,
 		),
 		imported: toImportedCounts(imported),
+		...(cardFrontend === undefined ? {} : { cardFrontend }),
 	};
 	sendJson(res, 200, result);
 }

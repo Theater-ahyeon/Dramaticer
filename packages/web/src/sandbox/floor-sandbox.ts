@@ -166,6 +166,17 @@ export function buildFloorSandboxDocument(
 				kind: "js",
 				url: toAbsoluteAssetUrl(input.vendorAssets.toastrJs, localAssetOrigin),
 			},
+			...(input.vendorAssets.vueJs
+				? [
+						{
+							kind: "js" as const,
+							url: toAbsoluteAssetUrl(
+								input.vendorAssets.vueJs,
+								localAssetOrigin,
+							),
+						},
+					]
+				: []),
 		);
 	}
 	for (const asset of input.externalAssets ?? []) {
@@ -234,13 +245,26 @@ img { max-width: 100%; height: auto; }
 	}
 
 	function postHeight() {
+		var floorEl = document.getElementById("floor-root");
+		var rectHeight = floorEl ? Math.ceil(floorEl.getBoundingClientRect().height) : 0;
+		var floorScroll = floorEl ? floorEl.scrollHeight : 0;
 		var height = Math.ceil(
 			Math.max(
 				document.documentElement ? document.documentElement.scrollHeight : 0,
-				document.body ? document.body.scrollHeight : 0
+				document.body ? document.body.scrollHeight : 0,
+				floorScroll,
+				rectHeight
 			)
 		);
 		post({ type: "floor:height", height: height });
+	}
+	function scheduleHeights() {
+		postHeight();
+		if (typeof requestAnimationFrame === "function") {
+			requestAnimationFrame(postHeight);
+		}
+		setTimeout(postHeight, 120);
+		setTimeout(postHeight, 450);
 	}
 
 	// 隔离沙箱下的同步预水合 Proxy localStorage / sessionStorage
@@ -460,6 +484,10 @@ img { max-width: 100%; height: auto; }
 		if (event.source !== parent) return;
 		var data = event.data;
 		if (!data || typeof data !== "object") return;
+		if (data.type === "floor:measure") {
+			scheduleHeights();
+			return;
+		}
 		if (data.type === "floor:bridge-result") {
 			var entry = pending.get(data.id);
 			if (entry === undefined) return;
@@ -582,7 +610,7 @@ img { max-width: 100%; height: auto; }
 				console.error("[floor-sandbox] DOMContentLoaded 回调失败", error);
 			}
 		}
-		postHeight();
+		scheduleHeights();
 		post({ type: "floor:ready" });
 	}
 
@@ -593,7 +621,11 @@ img { max-width: 100%; height: auto; }
 	}
 
 	if (typeof ResizeObserver === "function") {
-		new ResizeObserver(postHeight).observe(document.documentElement);
+		var ro = new ResizeObserver(postHeight);
+		ro.observe(document.documentElement);
+		if (document.body) ro.observe(document.body);
+		var initialFloorRoot = document.getElementById("floor-root");
+		if (initialFloorRoot) ro.observe(initialFloorRoot);
 	}
 	if (typeof MutationObserver === "function") {
 		new MutationObserver(postHeight).observe(document.body, {
@@ -603,7 +635,8 @@ img { max-width: 100%; height: auto; }
 			characterData: true
 		});
 	}
-	window.addEventListener("load", postHeight);
+	document.addEventListener("load", postHeight, true);
+	window.addEventListener("load", scheduleHeights);
 	window.addEventListener("resize", postHeight);
 })();
 </script>

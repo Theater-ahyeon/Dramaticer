@@ -80,6 +80,7 @@ import {
 	importStPresetRegexes,
 	readStCardUiConfig,
 } from "../st-renderer/config.js";
+import { scanGzipEncodedDomains } from "../st-renderer/gzip-scan.js";
 import {
 	type StWorldInfo,
 	parseWorldInfoJson,
@@ -409,7 +410,11 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			assertGlobalImporterEnabled(store);
 			const card = requireParsedCard(cardHandle);
 			const outcome = importStCardUi(store, storyId, card);
-			return { detectedDomains: outcome.domains };
+			const domains = new Set<string>(outcome.domains);
+			for (const domain of scanGzipEncodedDomains(JSON.stringify(card.raw))) {
+				domains.add(domain);
+			}
+			return { detectedDomains: [...domains].sort() };
 		},
 	};
 }

@@ -71,6 +71,11 @@ export function FloorFrame({
 	const headRef = useRef({ headNodeId, headRevision });
 	headRef.current = { headNodeId, headRevision };
 	const [height, setHeight] = useState(MIN_SANDBOX_HEIGHT);
+	const prevNodeIdRef = useRef(render.nodeId);
+	if (prevNodeIdRef.current !== render.nodeId) {
+		prevNodeIdRef.current = render.nodeId;
+		setHeight(MIN_SANDBOX_HEIGHT);
+	}
 	const initialThemeRef = useRef(readFloorSandboxTheme());
 	const [zoomed, setZoomed] = useState<string | null>(null);
 	const host = useStorySandboxHost();
@@ -234,7 +239,13 @@ export function FloorFrame({
 			);
 		};
 		window.addEventListener("message", onMessage);
+		// 首屏 srcdoc 若在监听挂上前已就绪，主动请求一次高度测量，消除初始空白直到滚动才重排。
+		frame.contentWindow?.postMessage({ type: "floor:measure" }, "*");
+		const settleTimer = window.setTimeout(() => {
+			frame.contentWindow?.postMessage({ type: "floor:measure" }, "*");
+		}, 180);
 		return () => {
+			window.clearTimeout(settleTimer);
 			unregister();
 			window.removeEventListener("message", onMessage);
 		};
@@ -281,6 +292,12 @@ export function FloorFrame({
 				title={`楼层渲染：${render.name ?? renderer}`}
 				sandbox={FLOOR_SANDBOX_ATTRIBUTES}
 				srcDoc={srcDoc}
+				onLoad={() => {
+					frameRef.current?.contentWindow?.postMessage(
+						{ type: "floor:measure" },
+						"*",
+					);
+				}}
 				style={{ height: `${height}px` }}
 			/>
 			{zoomed === null ? null : (

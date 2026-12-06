@@ -29,6 +29,8 @@ import type {
 	SandboxStorageMutationRequest,
 	SandboxStorageMutationResult,
 	SandboxStorageSnapshotView,
+	SandboxTrustPublicAssetsRequest,
+	SandboxTrustPublicAssetsResult,
 	SessionZeroUpdateInput,
 	SessionZeroView,
 	StoryFeatureView,
@@ -90,6 +92,17 @@ export function createSettingsApi(http: HttpTransport) {
 				"POST",
 				`${storyPath(storyId)}/sandbox/domains`,
 				payload,
+			);
+		},
+
+		trustSandboxPublicAssets: async (
+			storyId: string,
+			request: SandboxTrustPublicAssetsRequest = {},
+		): Promise<SandboxTrustPublicAssetsResult> => {
+			return http.json<SandboxTrustPublicAssetsResult>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/trust-public-assets`,
+				request,
 			);
 		},
 

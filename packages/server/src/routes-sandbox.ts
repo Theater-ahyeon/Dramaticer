@@ -14,6 +14,7 @@ import {
 	allowStorySandboxDomain,
 	assertJsonValue,
 	assertSandboxBridgeCapabilityAllowed,
+	assertSandboxDomain,
 	buildReadOnlyNativeProjection,
 	classifySandboxDomainHint,
 	commitGuardedLedgerWrites,
@@ -39,6 +40,7 @@ import {
 	setStoryFloorRendererEnabled,
 	setStorySandboxCapabilityGranted,
 	storySandboxRendererSummaries,
+	updateStoryPluginScope,
 } from "@dramaticer/core";
 import type {
 	SandboxChatMessageView,
@@ -56,6 +58,8 @@ import type {
 	SandboxStateWriteResult,
 	SandboxStorageMutationResult,
 	SandboxStorageSnapshotView,
+	SandboxTrustPublicAssetsRequest,
+	SandboxTrustPublicAssetsResult,
 	StoryRenderRequest,
 	StoryRenderView,
 	StorySandboxHostAsset,
@@ -241,6 +245,90 @@ export async function handleStorySandboxRoute(
 			options.extensions,
 		);
 		sendJson(res, 200, view);
+		return;
+	}
+	if (rest[0] === "trust-public-assets" && rest.length === 1) {
+		requireMethod(method, ["POST"]);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, ["enableSandbox", "domains"]);
+		const enableSandbox =
+			body.enableSandbox === undefined ? true : body.enableSandbox;
+		if (typeof enableSandbox !== "boolean") {
+			throw fieldError("enableSandbox", "enableSandbox 必须是布尔值");
+		}
+		let requestedDomains: readonly string[] | undefined;
+		if (body.domains !== undefined) {
+			if (!Array.isArray(body.domains)) {
+				throw fieldError("domains", "domains 必须是域名数组");
+			}
+			try {
+				requestedDomains = body.domains.map((item, idx) =>
+					assertSandboxDomain(item, `domains[${idx}]`),
+				);
+			} catch (error) {
+				throw toBadRequest(error, "domains");
+			}
+		}
+		const request: SandboxTrustPublicAssetsRequest = {
+			enableSandbox,
+			...(requestedDomains === undefined ? {} : { domains: requestedDomains }),
+		};
+		const rendererTexts = readStoryFloorRenderers(
+			options.store,
+			storyId,
+		).flatMap((r) => [
+			r.definition.payload.template,
+			r.definition.payload.script ?? "",
+			r.definition.payload.style ?? "",
+		]);
+		const candidates =
+			request.domains ??
+			readStorySandboxDomains(options.store, storyId).detected;
+		const allowedMedia: string[] = [];
+		const allowedCdn: string[] = [];
+		const skippedApiDomains: string[] = [];
+		for (const rawDomain of candidates) {
+			let domain: string;
+			try {
+				domain = assertSandboxDomain(rawDomain, "domain");
+			} catch (error) {
+				throw toBadRequest(error, "domains");
+			}
+			const group = classifySandboxDomainHint(domain, rendererTexts);
+			if (group === "api") {
+				// 严守 I18：绝不自动放行 connect-src / api 联网接口。
+				if (!skippedApiDomains.includes(domain)) skippedApiDomains.push(domain);
+				continue;
+			}
+			allowStorySandboxDomain(options.store, storyId, domain, true, group);
+			if (group === "cdn") {
+				if (!allowedCdn.includes(domain)) allowedCdn.push(domain);
+			} else if (!allowedMedia.includes(domain)) {
+				allowedMedia.push(domain);
+			}
+		}
+		let sandboxEnabled = isCardSandboxEnabled(options.store, storyId);
+		if (request.enableSandbox !== false) {
+			const updated = updateStoryPluginScope(options.store, storyId, {
+				switches: { "compat.st-card-sandbox": true },
+			});
+			if (!updated.ok) {
+				throw new HttpError(409, "conflict", "无法启用原卡前端插件");
+			}
+			sandboxEnabled = updated.state.resolved.enabledIds.includes(
+				"compat.st-card-sandbox",
+			);
+			await options.scopeManager?.disposeStory(storyId);
+			await options.runtime?.disposeStory(storyId);
+		}
+		const result: SandboxTrustPublicAssetsResult = {
+			sandbox: sandboxView(options.store, storyId, options.extensions),
+			sandboxEnabled,
+			allowedMedia,
+			allowedCdn,
+			skippedApiDomains,
+		};
+		sendJson(res, 200, result);
 		return;
 	}
 	if (rest[0] === "capabilities" && rest.length === 1) {

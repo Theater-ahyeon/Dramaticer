@@ -39,6 +39,8 @@ export function createStCardFloorRenderer(
 			const pattern = displayRegexPattern(entry);
 			if (pattern !== null) patterns.push(pattern);
 		}
+		// 启用原卡前端时，直出 HTML / 围栏 HTML 开场白与楼层即便未命中正则也要正常渲染。
+		patterns.push(DIRECT_ST_HTML_PATTERN);
 	}
 	// 有启用的助手脚本时，楼层里没有正则命中也要进来跑一遍脚本。
 	if (helperActive) patterns.push(/(?:)/);
@@ -60,12 +62,21 @@ export function createStCardFloorRenderer(
 					)
 				: { text: visibleRaw, applied: false };
 			const cleaned = stripResidualMvuTags(transformed.text);
-			const unwrapped = transformed.applied
-				? unwrapHtmlFences(cleaned)
-				: cleaned;
-			const htmlMode = transformed.applied && containsHtmlMarkup(unwrapped);
+			const unwrapped = unwrapHtmlFences(cleaned);
+			const hasFencedHtml = unwrapped !== cleaned;
+			const hasDirectHtml = containsDirectStHtml(unwrapped);
+			const htmlMode =
+				(transformed.applied && containsHtmlMarkup(unwrapped)) ||
+				hasFencedHtml ||
+				hasDirectHtml;
+			const bodySource =
+				htmlMode &&
+				(hasDirectHtml ||
+					/<!doctype\b|<\/?(?:html|head|body)\b/i.test(unwrapped))
+					? stripDocumentShell(unwrapped)
+					: unwrapped;
 			const body = htmlMode
-				? formatMixedStHtml(unwrapped)
+				? formatMixedStHtml(bodySource)
 				: escapeFloorHtml(unwrapped.trimEnd());
 			const state = isJsonObject(input.state) ? input.state : null;
 			const mvu = state !== null && isJsonObject(state.mvu) ? state.mvu : {};
@@ -139,21 +150,32 @@ function stripResidualMvuTags(text: string): string {
 		.replace(/\n{3,}/g, "\n\n");
 }
 
+function stripDocumentShell(text: string): string {
+	return text
+		.replace(/<!doctype[^>]*>\s*/gi, "")
+		.replace(/<\/?(?:html|head|body)\b[^>]*>\s*/gi, "");
+}
+
 function unwrapHtmlFences(text: string): string {
 	return text.replace(
 		/```(?:html?|xml)?\s*\n([\s\S]*?)\n?```/gi,
 		(full, inner: string) => {
 			const trimmed = inner.trim();
 			if (!/^(?:<!doctype\b|<[a-zA-Z])/i.test(trimmed)) return full;
-			return trimmed
-				.replace(/<!doctype[^>]*>\s*/gi, "")
-				.replace(/<\/?(?:html|head|body)\b[^>]*>\s*/gi, "");
+			return stripDocumentShell(trimmed);
 		},
 	);
 }
 
+const DIRECT_ST_HTML_PATTERN =
+	/```(?:html?|xml)?\s*\n\s*(?:<!doctype\b|<[a-zA-Z])|<(?:!doctype|html|head|body|style|script|link|div|section|article|main|header|footer|nav|aside|table|thead|tbody|tr|td|th|iframe|svg|canvas|button|details|summary|figure|figcaption|ul|ol|li|img|audio|video|form|input|select|textarea|h[1-6])(?:\s|>|\/)|<(?:p|span)\s+(?:class|style|id|data-)/i;
+
 function containsHtmlMarkup(text: string): boolean {
 	return /<[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?>/.test(text);
+}
+
+function containsDirectStHtml(text: string): boolean {
+	return DIRECT_ST_HTML_PATTERN.test(text);
 }
 
 /**

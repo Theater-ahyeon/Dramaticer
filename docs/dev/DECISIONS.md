@@ -2728,3 +2728,8 @@
   1. 在 `packages/core/src/store/sqlite-driver.ts` 抽象统一 SQLite 入口：桌面/服务端默认 `better-sqlite3 + sqlite-vec` 保持不变；Android 或 `DRAMATICER_SQLITE_DRIVER=node` 时自动回退至 Node 22.19+/24 内置 `node:sqlite`（`DatabaseSync`），并在无 `vec0` 扩展时改用标准 `chunk_vectors` `STRICT` 表与纯 JS Float32 L2 距离检索。
   2. 新增零外部构建依赖原生工程 `apps/android/`（`aapt2` / `javac` / `d8` / `zipalign` / `apksigner`，`minSdk=26` / `targetSdk=35`）：内置经 ELF64 原位修补（非冲突 `libd_*.so` + `DT_RUNPATH=$ORIGIN`）的 Android Node 24 LTS 与精简共享库、Mozilla CA 证书、`assets/runtime.zip` 与前台保活 `EngineService`，开箱直跑本地离线引擎并支持在返回菜单按需切换电脑/NAS 局域网配对地址。
 - **影响**：零新增 npm 依赖（I3）、`G1/G2/G9/G10 = 0`；单 ABI 独立 APK 约 50 MiB，已在 Android 15 模拟器实测 4.57s 冷启、97 版建库迁移与故事持久化通过。
+
+## ADR-0174：沙箱离线内置 Vue 3 Vendor 与单故事显式动态求值授权（2026-12-06）
+- **背景**：对 145 张真实酒馆角色卡的统计表明 30% 依赖 Vue 3 全局运行态、20% 使用 `indexedDB`、10% 使用 `new Function`/`eval`，真机实测因缺 `window.Vue` 直接白屏。
+- **决定**：① 在 `packages/st-compat` 新增运行时依赖 `vue`（MIT），将 `vue.global.prod.js` 经 `/sandbox-assets/<bootNonce>/` 离线按需提供给沙箱 iframe（主应用首屏 0 字节增量，满足 `I1`/`I3`/`I15`）；② 在沙箱权限模型中新增默认关闭的高风险显式开关 `allowDynamicEval`（`I18`），仅对玩家显式开启的单故事沙箱 CSP 开放 `'unsafe-eval'`，仍严格维持无 `allow-same-origin`、无 Cookie 与无宿主 API 密钥暴露。
+- **影响**：重度 Vue 前端卡可在离线/严 CSP 沙箱内稳定渲染，且不削弱默认安全边界与主前端体积预算。

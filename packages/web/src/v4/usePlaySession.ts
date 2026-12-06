@@ -156,6 +156,7 @@ export function usePlaySession(storyId: string) {
 	const [contextNodeId, setContextNodeId] = useState<string | null>(null);
 	const [blockedDomains, setBlockedDomains] = useState<string[]>([]);
 	const [allowingDomain, setAllowingDomain] = useState<string | null>(null);
+	const [trustingPublicAssets, setTrustingPublicAssets] = useState(false);
 	const tree = useLoad(() => api.getTree(storyId), [storyId]);
 	const [actions, setActions] = useState<readonly string[]>([]);
 	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
@@ -801,6 +802,44 @@ export function usePlaySession(storyId: string) {
 		}
 	};
 
+	const trustPublicSandboxAssets = async (domains?: readonly string[]) => {
+		setTrustingPublicAssets(true);
+		try {
+			const result = await api.trustSandboxPublicAssets(storyId, {
+				enableSandbox: true,
+				...(domains === undefined ? {} : { domains }),
+			});
+			sandbox.reload();
+			storyPlugins.reload();
+			notifyStorySandboxRefresh(storyId);
+			const allowedNow = new Set([
+				...result.allowedMedia,
+				...result.allowedCdn,
+			]);
+			if (allowedNow.size > 0) {
+				setBlockedDomains((previous) =>
+					previous.filter((item) => !allowedNow.has(item)),
+				);
+			}
+			const totalAllowed = allowedNow.size;
+			const skippedNote =
+				result.skippedApiDomains.length > 0
+					? `，${result.skippedApiDomains.length} 个网络请求需手动允许`
+					: "";
+			toast(
+				totalAllowed > 0
+					? `已启用原卡前端并允许 ${totalAllowed} 个外部资源${skippedNote}`
+					: `已启用原卡前端${skippedNote}`,
+			);
+			return result;
+		} catch (error) {
+			toast(errorText(error));
+			return null;
+		} finally {
+			setTrustingPublicAssets(false);
+		}
+	};
+
 	const changeMode = async (value: Mode) => {
 		const reqId = ++modeReqRef.current;
 		await switchStoryTurnMode({
@@ -1144,6 +1183,8 @@ export function usePlaySession(storyId: string) {
 		createSwipeCandidate,
 		editNodeCandidate,
 		allowBlockedDomain,
+		trustPublicSandboxAssets,
+		trustingPublicAssets,
 		headNodeId: path.data?.headNodeId ?? tree.data?.headNodeId ?? null,
 		headRevision: path.data?.headRevision ?? tree.data?.headRevision ?? null,
 		changeMode,

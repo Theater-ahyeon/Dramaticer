@@ -7,6 +7,7 @@ export interface StVendorAssets {
 	readonly lodashJs: Buffer;
 	readonly toastrJs: Buffer;
 	readonly toastrCss: Buffer;
+	readonly vueJs: Buffer;
 }
 
 function packageRoot(): string {
@@ -38,13 +39,44 @@ function resolveLodashMinJs(
 	throw new Error("未找到 lodash.min.js（I3：必须使用已登记的 lodash 依赖）");
 }
 
-export { resolveLodashMinJs };
+function resolveVueGlobalProdJs(
+	root: string,
+	esmResolve: (specifier: string) => string = (specifier) =>
+		import.meta.resolve(specifier),
+): string {
+	const candidates = [
+		join(root, "node_modules", "vue", "dist", "vue.global.prod.js"),
+		resolve(
+			root,
+			"..",
+			"..",
+			"node_modules",
+			"vue",
+			"dist",
+			"vue.global.prod.js",
+		),
+		// 扁平生产安装：node_modules/@dramaticer/st-compat -> ../.. 即 node_modules/
+		resolve(root, "..", "..", "vue", "dist", "vue.global.prod.js"),
+	];
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) return candidate;
+	}
+	try {
+		const resolved = fileURLToPath(esmResolve("vue/dist/vue.global.prod.js"));
+		if (existsSync(resolved)) return resolved;
+	} catch {
+		// 统一走下方中文报错
+	}
+	throw new Error("未找到 vue.global.prod.js（I3：必须使用已登记的 vue 依赖）");
+}
+
+export { resolveLodashMinJs, resolveVueGlobalProdJs };
 
 let cached: StVendorAssets | null = null;
 
 /**
- * 读取本地预置的沙箱兼容库（jQuery/toastr 自包含垫片 + 已登记依赖 lodash），
- * 零新增 npm 依赖（I3），供服务端注册到 `/sandbox-assets/<bootNonce>/`。
+ * 读取本地预置的沙箱兼容库（jQuery/toastr 自包含垫片 + 已登记依赖 lodash 与 Vue 3），
+ * 供服务端注册到 `/sandbox-assets/<bootNonce>/`。
  */
 export function readStVendorAssets(): StVendorAssets {
 	if (cached !== null) return cached;
@@ -55,6 +87,7 @@ export function readStVendorAssets(): StVendorAssets {
 		lodashJs: readFileSync(resolveLodashMinJs(root)),
 		toastrJs: readFileSync(join(vendorDir, "toastr-shim.js")),
 		toastrCss: readFileSync(join(vendorDir, "toastr-shim.css")),
+		vueJs: readFileSync(resolveVueGlobalProdJs(root)),
 	};
 	return cached;
 }

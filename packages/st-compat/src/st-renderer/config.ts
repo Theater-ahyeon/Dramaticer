@@ -14,6 +14,7 @@ import {
 	scanDisplayRegexDomains,
 	toStDisplayRegexes,
 } from "./display.js";
+import { scanGzipEncodedDomains } from "./gzip-scan.js";
 
 /** ST 兼容层在故事上的渲染配置；核心不读这个键，只有 st-compat 认识。 */
 export const ST_CARD_UI_KEY = "st.compat.cardUi";
@@ -293,8 +294,16 @@ function scanStCardUiDomains(
 	scripts: readonly StCardUiScript[],
 ): string[] {
 	const found = new Set(scanDisplayRegexDomains(regexes));
+	for (const entry of regexes) {
+		for (const domain of scanGzipEncodedDomains(entry.replaceString)) {
+			found.add(domain);
+		}
+	}
 	for (const script of scripts) {
 		for (const domain of scanSandboxDomains(script.content)) found.add(domain);
+		for (const domain of scanGzipEncodedDomains(script.content)) {
+			found.add(domain);
+		}
 	}
 	return [...found].sort();
 }

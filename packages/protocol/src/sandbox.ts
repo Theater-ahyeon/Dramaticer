@@ -21,6 +21,7 @@ export interface SandboxVendorAssetUrls {
 	readonly lodashJs: string;
 	readonly toastrJs: string;
 	readonly toastrCss: string;
+	readonly vueJs?: string;
 }
 
 export interface SandboxOverlayDescriptor {
@@ -102,6 +103,20 @@ export interface SandboxDomainUpdateRequest {
 export interface SandboxCapabilityUpdateRequest {
 	readonly capability: SandboxBridgeCapability;
 	readonly granted: boolean;
+}
+
+/** 一键启用原卡前端并放行检测到的公共媒体与前端库域名（严禁自动放行 `api` 或内网 SSRF，I18）。 */
+export interface SandboxTrustPublicAssetsRequest {
+	readonly enableSandbox?: boolean;
+	readonly domains?: readonly string[];
+}
+
+export interface SandboxTrustPublicAssetsResult {
+	readonly sandbox: StorySandboxView;
+	readonly sandboxEnabled: boolean;
+	readonly allowedMedia: readonly string[];
+	readonly allowedCdn: readonly string[];
+	readonly skippedApiDomains: readonly string[];
 }
 
 export interface SandboxRejectionView {

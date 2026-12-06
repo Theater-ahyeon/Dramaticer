@@ -9,6 +9,7 @@ import type {
 	TimelineRole,
 } from "@dramaticer/core";
 import type { NodeImage } from "./images.js";
+import type { SandboxDomainSuggestionView } from "./sandbox.js";
 import type { StorySettings, WritingView } from "./settings.js";
 
 export interface HealthView {
@@ -134,11 +135,18 @@ export interface ImportStoryCounts {
 	readonly dependencies: CardDependencyReport;
 }
 
+export interface ImportedCardFrontendSummary {
+	readonly hasFrontend: boolean;
+	readonly sandboxEnabled: boolean;
+	readonly detectedDomainSuggestions: readonly SandboxDomainSuggestionView[];
+}
+
 export interface ImportStoryResult {
 	readonly story: StoryView;
 	readonly cardName: string;
 	readonly settings: StorySettings;
 	readonly imported: ImportStoryCounts;
+	readonly cardFrontend?: ImportedCardFrontendSummary;
 }
 
 export interface ImportChatRequest {
