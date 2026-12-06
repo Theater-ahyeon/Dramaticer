@@ -129,6 +129,7 @@ test.describe("新界面设定页", () => {
 		);
 		expect(doorEntry).toBeDefined();
 		await lore.getByRole("button", { name: "恢复原卡" }).click();
+		await lore.getByRole("button", { name: "确认恢复" }).click();
 		await expect(page.locator(".toast")).toContainText("恢复成卡的原样");
 		await page.reload();
 

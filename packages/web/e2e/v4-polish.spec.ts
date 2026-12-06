@@ -75,7 +75,7 @@ test.describe("命令面板与手机全流程", () => {
 		await palette(page, "打开剧情走向");
 		await expect(page.locator('[data-view="direction"]')).toBeVisible();
 		await expect(page).toHaveURL(new RegExp(`/stories/${storyId}/outline$`));
-		await palette(page, "继续写故事");
+		await palette(page, "当前故事");
 		await expect(page.locator('[data-view="play"]')).toBeVisible();
 		await expect(page.locator(".cmp")).toBeVisible();
 
@@ -165,7 +165,7 @@ test.describe("命令面板与手机全流程", () => {
 
 		await page.goto(`/stories/${storyId}/play`);
 		const before = await pathNodeCount(page, storyId);
-		await page.getByRole("button", { name: /^推进/ }).click();
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(before);
@@ -237,7 +237,7 @@ test.describe("命令面板与手机全流程", () => {
 		}
 
 		// P2-13：生成中按 Escape 中断（无弹窗/抽屉打开时），且「停下」带 Esc 提示
-		await page.getByRole("button", { name: /^推进/ }).click();
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		const stopBtn = page.getByRole("button", { name: "停下" });
 		await expect(stopBtn).toBeVisible();
 		await expect(stopBtn).toHaveAttribute("aria-keyshortcuts", "Escape");

@@ -93,6 +93,7 @@ test("设定页不再混入生图块；开启视觉舞台插件后在设置功�
 	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
 	const prefs = page.locator('[data-view="prefs"]');
 	await expect(prefs).toBeVisible();
+	await prefs.locator(".plugin-advanced > summary").click();
 	const visualSwitch = prefs.getByRole("switch", { name: "视觉舞台" });
 	await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
 	await expect(prefs.getByRole("region", { name: "导入兼容文件" })).toHaveCount(

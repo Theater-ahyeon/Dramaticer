@@ -23,22 +23,36 @@ const LazyVisualStageConsolePanel = lazy(() =>
 	})),
 );
 
-function originLabel(origin: StoryPluginItemView["origin"]): string {
-	switch (origin) {
-		case "native":
-			return "原生能力";
-		case "compat":
-			return "兼容扩展";
-		case "community":
-			return "社区扩展";
-	}
-}
+const PROFILE_DISPLAY: Readonly<
+	Record<
+		StoryPluginProfileId,
+		{ readonly title: string; readonly description: string }
+	>
+> = {
+	"next-gen-native": {
+		title: "原生模式",
+		description: "使用原生世界图谱、自动记忆与剧情走向（推荐）。",
+	},
+	"native-brain-card-ui": {
+		title: "原生 + 原卡界面",
+		description: "保留原生记忆与世界设定，同时启用角色卡自带界面渲染。",
+	},
+	"minimalist-pure-write": {
+		title: "极简模式",
+		description: "仅保留基础设定与写作控制，关闭后台记忆与剧情推演。",
+	},
+	"full-st-verbatim": {
+		title: "酒馆兼容模式",
+		description: "仅对本故事开启原样世界书、预设、变量与前端渲染。",
+	},
+};
 
-function exclusivityLabel(
-	exclusivity: StoryPluginItemView["exclusivity"],
-): string {
-	return exclusivity === "exclusive" ? "同组互斥" : "可叠加";
-}
+const PLUGIN_DESC_OVERRIDE: Readonly<Record<string, string>> = {
+	"native.stage-panel": "安全展示角色状态卡片与自定义信息区块。",
+	"compat.st-importer": "导入角色卡、世界书、预设与聊天记录。",
+	"compat.st-mvu": "兼容角色卡变量更新规则，可与原生记忆同时开启。",
+	"compat.st-card-sandbox": "隔离运行角色卡自带前端美化与楼层渲染。",
+};
 
 function extractConflictDetails(
 	error: unknown,
@@ -262,10 +276,14 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	return (
 		<section className="plugin-console" aria-label="能力组合与扩展">
 			<div className="grp">
-				<h2>预设组合方案</h2>
+				<h2>运行模式</h2>
 				<div className="plugin-profile-grid">
 					{view.profiles.map((profile) => {
 						const active = view.profileId === profile.id;
+						const display = PROFILE_DISPLAY[profile.id] ?? {
+							title: profile.title,
+							description: profile.description,
+						};
 						return (
 							<button
 								key={profile.id}
@@ -274,10 +292,10 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 								data-profile-id={profile.id}
 								aria-pressed={active}
 								disabled={busy}
-								onClick={() => selectProfile(profile.id, profile.title)}
+								onClick={() => selectProfile(profile.id, display.title)}
 							>
 								<span>
-									{profile.title}
+									{display.title}
 									{profile.recommended ? "（推荐）" : ""}
 								</span>
 							</button>
@@ -286,11 +304,17 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 				</div>
 				{view.profiles
 					.filter((profile) => profile.id === view.profileId)
-					.map((profile) => (
-						<p key={profile.id} className="muted">
-							当前方案：{profile.title} — {profile.description}
-						</p>
-					))}
+					.map((profile) => {
+						const display = PROFILE_DISPLAY[profile.id] ?? {
+							title: profile.title,
+							description: profile.description,
+						};
+						return (
+							<p key={profile.id} className="muted">
+								当前模式：{display.title} — {display.description}
+							</p>
+						);
+					})}
 			</div>
 
 			{conflict !== null ? (
@@ -360,64 +384,71 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 				</div>
 			) : null}
 
-			{[...grouped.entries()].map(([groupKey, group]) => (
-				<div className="grp" key={groupKey}>
-					<h2>{group.label}</h2>
-					{group.items.map((item) => (
-						<div className="dial" key={item.id} data-plugin-id={item.id}>
-							<div>
-								<h3>
-									{item.title}
-									<span className="ledger-tag">{originLabel(item.origin)}</span>
-									<span className="ledger-tag">
-										{exclusivityLabel(item.exclusivity)}
-									</span>
-								</h3>
-								<p>{item.description}</p>
-								{item.id === "native.memory-scene" && item.enabled ? (
-									<label className="settings-check">
-										<input
-											type="checkbox"
-											checked={gapPassChecked}
-											disabled={busy}
-											onChange={(event) => toggleGapPass(event.target.checked)}
-										/>
-										<span>用一次合并调用代替几个独立后台任务</span>
-									</label>
-								) : null}
-							</div>
-							<Sw
-								label={item.title}
-								checked={item.enabled}
-								onChange={() => togglePlugin(item)}
-							/>
+			<details className="plugin-advanced">
+				<summary>高级设置（按模块微调）</summary>
+				<div className="plugin-advanced-body">
+					{[...grouped.entries()].map(([groupKey, group]) => (
+						<div className="grp" key={groupKey}>
+							<h2>{group.label}</h2>
+							{group.items.map((item) => (
+								<div className="dial" key={item.id} data-plugin-id={item.id}>
+									<div>
+										<h3>
+											{item.title}
+											{item.origin === "compat" ? (
+												<span className="ledger-tag">兼容</span>
+											) : item.origin === "community" ? (
+												<span className="ledger-tag">扩展</span>
+											) : null}
+										</h3>
+										<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
+										{item.id === "native.memory-scene" && item.enabled ? (
+											<label className="settings-check">
+												<input
+													type="checkbox"
+													checked={gapPassChecked}
+													disabled={busy}
+													onChange={(event) =>
+														toggleGapPass(event.target.checked)
+													}
+												/>
+												<span>合并间隙后台任务为单次调用</span>
+											</label>
+										) : null}
+									</div>
+									<Sw
+										label={item.title}
+										checked={item.enabled}
+										onChange={() => togglePlugin(item)}
+									/>
+								</div>
+							))}
 						</div>
 					))}
-				</div>
-			))}
 
-			{globalPlugins.length > 0 ? (
-				<div className="grp">
-					<h2>全局能力（跨故事共用）</h2>
-					{globalPlugins.map((item) => (
-						<div className="dial" key={item.id} data-plugin-id={item.id}>
-							<div>
-								<h3>
-									{item.title}
-									<span className="ledger-tag">{originLabel(item.origin)}</span>
-									<span className="ledger-tag">全局能力</span>
-								</h3>
-								<p>{item.description}</p>
-							</div>
-							<Sw
-								label={item.title}
-								checked={item.enabled}
-								onChange={() => void toggleGlobalPlugin(item)}
-							/>
+					{globalPlugins.length > 0 ? (
+						<div className="grp">
+							<h2>全局模块（跨故事共用）</h2>
+							{globalPlugins.map((item) => (
+								<div className="dial" key={item.id} data-plugin-id={item.id}>
+									<div>
+										<h3>
+											{item.title}
+											<span className="ledger-tag">全局</span>
+										</h3>
+										<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
+									</div>
+									<Sw
+										label={item.title}
+										checked={item.enabled}
+										onChange={() => void toggleGlobalPlugin(item)}
+									/>
+								</div>
+							))}
 						</div>
-					))}
+					) : null}
 				</div>
-			) : null}
+			</details>
 
 			{visualStageEnabled ? (
 				<div className="grp">

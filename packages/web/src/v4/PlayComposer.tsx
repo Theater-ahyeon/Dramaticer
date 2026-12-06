@@ -10,9 +10,8 @@ import {
 } from "./once";
 import { type Mode, STEP_HINT, STEP_LABEL } from "./play-session-types";
 import { PUSH_TURN_TEXT, pushDirectionText } from "./push";
-import { useShellActions } from "./shell-actions";
-import { PLAY_TURN_MODE_SCOPE_HINT, getPlayTurnModeOptions } from "./turn-mode";
-import { Seg, Tog, isImeComposing } from "./ui";
+import { getPlayTurnModeOptions } from "./turn-mode";
+import { Seg, Tog, isImeComposing, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
 
 function isTouchPrimary(): boolean {
@@ -23,7 +22,7 @@ function isTouchPrimary(): boolean {
 	);
 }
 
-/** 输入台的「本轮」：几个影响这一轮怎么写的开关，只随下一次发送生效。 */
+/** 输入台的本轮临时开关：直接平铺在「本轮选项」内，只随下一次发送生效。 */
 function OncePanel({
 	switches,
 	once,
@@ -42,8 +41,10 @@ function OncePanel({
 	if (items.length === 0) return null;
 	const count = Object.keys(once).length;
 	return (
-		<details className="once">
-			<summary>{count === 0 ? "本轮" : `本轮 · 改了 ${count} 项`}</summary>
+		<div className="once">
+			<span className="label metatitle once-title">
+				{count === 0 ? "本轮开关" : `本轮开关 · 改了 ${count} 项`}
+			</span>
 			<div className="once-list">
 				{items.map(({ id, view, story }) => (
 					<button
@@ -59,7 +60,7 @@ function OncePanel({
 					</button>
 				))}
 			</div>
-		</details>
+		</div>
 	);
 }
 
@@ -108,13 +109,14 @@ export function PlayComposer({
 	readonly onOpenReadPrefs?: () => void;
 	readonly onToggleZen?: () => void;
 }) {
-	const shell = useShellActions();
+	const toast = useToast();
 	const [moreOpen, setMoreOpen] = useState(false);
 	const [pushMenu, setPushMenu] = useState(false);
 	const [optsCollapsed, setOptsCollapsed] = useState(false);
 	const [jumpTo, setJumpTo] = useState("");
 	const [fromHere, setFromHere] = useState("");
 	const [slashIdx, setSlashIdx] = useState(0);
+	const [slashDismissed, setSlashDismissed] = useState(false);
 	const [tallEditor, setTallEditor] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -147,7 +149,9 @@ export function PlayComposer({
 	} = session;
 
 	const slashNeedle =
-		!busy && /^\/[^\s/]*$/.test(text) ? text.slice(1).toLowerCase() : null;
+		!busy && !slashDismissed && /^\/[^\s/]*$/.test(text)
+			? text.slice(1).toLowerCase()
+			: null;
 
 	const slashItems = useMemo(() => {
 		if (slashNeedle === null) return [];
@@ -159,8 +163,8 @@ export function PlayComposer({
 		}[] = [
 			{
 				cmd: "/ooc",
-				label: "导演提示",
-				hint: "切到导演提示模式（不入剧情历史）",
+				label: "OOC",
+				hint: "切到 OOC 模式（不写入剧情历史）",
 				run: () => {
 					setSendKind("ooc");
 					setText("");
@@ -169,8 +173,8 @@ export function PlayComposer({
 			},
 			{
 				cmd: "/note",
-				label: "附带批注",
-				hint: "写正文并附带本轮导演批注",
+				label: "对话 + OOC",
+				hint: "发送对话并附带本轮 OOC 说明",
 				run: () => {
 					setSendKind("note");
 					setText("");
@@ -179,8 +183,8 @@ export function PlayComposer({
 			},
 			{
 				cmd: "/ic",
-				label: "正文输入",
-				hint: "切回普通正文输入",
+				label: "对话",
+				hint: "切回普通对话模式",
 				run: () => {
 					setSendKind("ic");
 					setText("");
@@ -189,8 +193,8 @@ export function PlayComposer({
 			},
 			{
 				cmd: "/push",
-				label: "推进一步",
-				hint: "把方向交给系统继续写",
+				label: "继续生成",
+				hint: "按当前步长生成下一段剧情",
 				run: () => {
 					setText("");
 					session.send(PUSH_TURN_TEXT, step);
@@ -209,22 +213,25 @@ export function PlayComposer({
 						},
 						{
 							cmd: "/scene",
-							label: "切场",
-							hint: "切入下一场新场景",
+							label: "切入新场景",
+							hint: "直接切换至新场景，不触发场末整理",
 							run: () => {
 								setText("");
-								void session.sceneControl({ kind: "scene-cut" }, "已切场");
+								void session.sceneControl(
+									{ kind: "scene-cut" },
+									"已切入新场景",
+								);
 							},
 						},
 						{
 							cmd: "/end",
-							label: "结束这一场",
-							hint: "收束当前场面并触发场末整理",
+							label: "结束当前场",
+							hint: "结束当前场景并触发场末记忆整理",
 							run: () => {
 								setText("");
 								void session.sceneControl(
 									{ kind: "end-scene" },
-									"这一场已结束",
+									"当前场已结束，正在整理记忆",
 								);
 							},
 						},
@@ -582,14 +589,14 @@ export function PlayComposer({
 					) : null}
 					{sendKind === "ooc" ? (
 						<output className="cmp-ooc-badge">
-							<span>导演提示（仅告知导演，不写入剧情历史）</span>
+							<span>OOC 模式（仅向模型补充说明，不写入剧情历史）</span>
 							<button
 								type="button"
 								className="btn ghost sm"
-								aria-label="切回正文输入"
+								aria-label="切回对话模式"
 								onClick={() => setSendKind("ic")}
 							>
-								切回正文 ×
+								切回对话 ×
 							</button>
 						</output>
 					) : null}
@@ -597,10 +604,16 @@ export function PlayComposer({
 						<div className="cmp-note-row">
 							<input
 								className="v4in"
-								aria-label="附带导演批注"
-								placeholder="附带批注：只作用于本轮导演，不记入剧情历史（可选）"
+								aria-label="本轮 OOC 说明"
+								placeholder="本轮 OOC 说明（不写入剧情历史，可选）"
 								value={oocNote}
 								onChange={(event) => setOocNote(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter" && !isImeComposing(event)) {
+										event.preventDefault();
+										textareaRef.current?.focus();
+									}
+								}}
 							/>
 						</div>
 					) : null}
@@ -608,7 +621,8 @@ export function PlayComposer({
 						<button
 							type="button"
 							className="btn ghost cmp-plus-btn"
-							aria-label="写法与本轮设置"
+							aria-label="本轮选项"
+							title="写法、场景与本轮开关"
 							aria-expanded={moreOpen}
 							onClick={() => setMoreOpen((value) => !value)}
 						>
@@ -622,10 +636,13 @@ export function PlayComposer({
 							value={text}
 							placeholder={
 								sendKind === "ooc"
-									? "输入纯导演提示（不写入剧情历史）…"
+									? "输入 OOC 说明或指令（不写入剧情历史）…"
 									: "输入行动或对话…（键入 / 使用快捷指令）"
 							}
-							onChange={(event) => setText(event.target.value)}
+							onChange={(event) => {
+								setSlashDismissed(false);
+								setText(event.target.value);
+							}}
 							onKeyDown={(event) => {
 								if (isImeComposing(event)) return;
 								if (slashItems.length > 0) {
@@ -650,7 +667,7 @@ export function PlayComposer({
 									if (event.key === "Escape") {
 										event.preventDefault();
 										event.stopPropagation();
-										setText("");
+										setSlashDismissed(true);
 										return;
 									}
 								}
@@ -707,14 +724,14 @@ export function PlayComposer({
 						/>
 					</div>
 					<div className="cmp-bar-left">
-						<fieldset className="send-kind" aria-label="输入类型">
+						<fieldset className="send-kind" aria-label="输入模式">
 							{(
 								[
-									["ic", "正文"],
-									["ooc", "导演提示"],
-									["note", "附带批注"],
+									["ic", "对话", "发送角色行动与对话，写入剧情历史"],
+									["ooc", "OOC", "向模型发送场外说明，不写入剧情历史"],
+									["note", "对话 + OOC", "发送对话的同时附带本轮场外说明"],
 								] as const
-							).map(([value, label]) => (
+							).map(([value, label, hint]) => (
 								<button
 									key={value}
 									type="button"
@@ -722,6 +739,7 @@ export function PlayComposer({
 										sendKind === value ? "cmp-pill active" : "cmp-pill"
 									}
 									aria-pressed={sendKind === value}
+									title={hint}
 									onClick={() => setSendKind(value)}
 								>
 									{label}
@@ -735,17 +753,24 @@ export function PlayComposer({
 							onChange={(value) => void session.changeMode(value)}
 							options={getPlayTurnModeOptions(planModeEnabled)}
 						/>
-						<Tog pressed={notesOn} onChange={setNotesOn}>
-							批注
+						<Tog
+							pressed={notesOn}
+							onChange={(next) => {
+								setNotesOn(next);
+								toast(next ? "已显示侧边记录" : "已隐藏侧边记录");
+							}}
+						>
+							侧边记录
 						</Tog>
 						<button
 							type="button"
 							className="btn ghost sm cmp-more-btn"
-							aria-label="写法与本轮设置"
+							aria-label="本轮选项"
+							title="写法、场景与本轮开关"
 							aria-expanded={moreOpen}
 							onClick={() => setMoreOpen((value) => !value)}
 						>
-							本轮 ▾
+							本轮选项 ▾
 						</button>
 					</div>
 					<div className="cmp-cta">
@@ -802,7 +827,11 @@ export function PlayComposer({
 							<button
 								type="button"
 								className="btn gold sm"
-								title="重新为上一条消息生成回复，不会重复插入系统提示"
+								title={
+									streaming?.error != null
+										? "重新为上一条消息生成回复，不会重复插入系统提示"
+										: "为上一条发言生成回复"
+								}
 								onClick={() => {
 									const tail = session.nodes.at(-1);
 									if (tail?.role === "user") {
@@ -815,24 +844,26 @@ export function PlayComposer({
 									}
 								}}
 							>
-								重试上一轮
+								{streaming?.error != null ? "重试上一轮" : "生成回复"}
 							</button>
 						) : (
 							<div className="pushsplit">
 								<button
 									type="button"
 									className="btn gold sm"
+									title={`按「${STEP_LABEL[step]}」继续生成剧情`}
 									onClick={() => {
 										setPushMenu(false);
 										session.send(PUSH_TURN_TEXT, step);
 									}}
 								>
-									推进<span className="steplbl"> · {STEP_LABEL[step]}</span>
+									继续生成<span className="steplbl"> · {STEP_LABEL[step]}</span>
 								</button>
 								<button
 									type="button"
 									className="btn gold caret sm"
-									aria-label="选择推进多少"
+									aria-label="选择生成步长与方向"
+									title="切换生成步长或选择剧情方向"
 									aria-haspopup="menu"
 									aria-expanded={pushMenu}
 									onClick={() => setPushMenu((value) => !value)}
@@ -840,10 +871,16 @@ export function PlayComposer({
 									▾
 								</button>
 								{pushMenu ? (
-									<div className="pushmenu" role="menu" aria-label="推进">
+									<div
+										className="pushmenu"
+										role="menu"
+										aria-label="继续生成选项"
+									>
 										{directions.length === 0 ? null : (
 											<>
-												<small className="menuhead">往哪走</small>
+												<small className="menuhead">
+													剧情方向（点击直接生成）
+												</small>
 												{directions.map((direction) => (
 													<button
 														type="button"
@@ -869,7 +906,7 @@ export function PlayComposer({
 										{canon.data?.bound === null ||
 										canon.data?.bound === undefined ? null : (
 											<>
-												<small className="menuhead">原著</small>
+												<small className="menuhead">原著进度</small>
 												<button
 													type="button"
 													role="menuitem"
@@ -897,17 +934,17 @@ export function PlayComposer({
 												))}
 											</>
 										)}
-										<small className="menuhead">走多远（点选立即推进）</small>
+										<small className="menuhead">生成步长（仅切换档位）</small>
 										{(["advance", "quick", "jump"] as const).map((value) => (
 											<button
 												type="button"
-												role="menuitem"
+												role="menuitemradio"
 												key={value}
-												aria-current={step === value ? "true" : undefined}
+												aria-checked={step === value}
 												onClick={() => {
 													setStep(value);
 													setPushMenu(false);
-													session.send(PUSH_TURN_TEXT, value);
+													toast(`步长已切换为「${STEP_LABEL[value]}」`);
 												}}
 											>
 												<span>
@@ -930,7 +967,6 @@ export function PlayComposer({
 					{moreOpen ? (
 						<div className="meta">
 							<div className="metagroup" aria-label="本轮开关">
-								<span className="metahint">{PLAY_TURN_MODE_SCOPE_HINT}</span>
 								<OncePanel
 									switches={switchView}
 									once={once}
@@ -940,71 +976,78 @@ export function PlayComposer({
 							{lastAssistant !== undefined ||
 							(canon.data?.bound !== null &&
 								canon.data?.bound !== undefined) ? (
-								<div className="metagroup" aria-label="场景跳转">
-									<span className="label metatitle">场景跳转</span>
+								<div className="metagroup" aria-label="场景控制">
+									<span className="label metatitle">场景控制</span>
 									{lastAssistant === undefined ? null : (
-										<div className="scenectl">
-											<button
-												type="button"
-												className="btn sm"
-												disabled={busy}
-												onClick={() =>
-													void session.sceneControl(
-														{ kind: "end-scene" },
-														"这一场已结束",
-													)
-												}
-											>
-												结束这一场
-											</button>
-											<button
-												type="button"
-												className="btn sm"
-												disabled={busy}
-												onClick={() => {
-													const time = jumpTo.trim();
-													if (time !== "") setJumpTo("");
-													void session.sceneControl(
-														{
-															kind: "scene-cut",
-															...(time === "" ? {} : { time }),
-														},
-														"已切场",
-													);
-												}}
-											>
-												切场
-											</button>
-											<form
-												className="jumpto"
-												onSubmit={(event) => {
-													event.preventDefault();
-													const time = jumpTo.trim();
-													if (time === "") return;
-													setJumpTo("");
-													void session.sceneControl(
-														{ kind: "jump-time", time },
-														`已跳到${time}`,
-													);
-												}}
-											>
-												<span className="jumpto-label">跳到</span>
-												<input
-													className="v4in"
-													aria-label="跳到的时间"
-													placeholder="某个时间"
-													value={jumpTo}
-													onChange={(event) => setJumpTo(event.target.value)}
-												/>
+										<>
+											<div className="scenectl">
 												<button
-													type="submit"
+													type="button"
 													className="btn sm"
-													disabled={busy || jumpTo.trim() === ""}
+													disabled={busy}
+													title="直接切换至下一场景，不触发场末记忆整理"
+													onClick={() => {
+														const time = jumpTo.trim();
+														if (time !== "") setJumpTo("");
+														void session.sceneControl(
+															{
+																kind: "scene-cut",
+																...(time === "" ? {} : { time }),
+															},
+															"已切入新场景",
+														);
+													}}
 												>
-													跳转
+													切入新场景
 												</button>
-											</form>
-										</div>
+												<button
+													type="button"
+													className="btn sm"
+													disabled={busy}
+													title="收束当前场景并触发场末记忆整理"
+													onClick={() =>
+														void session.sceneControl(
+															{ kind: "end-scene" },
+															"当前场已结束，正在整理记忆",
+														)
+													}
+												>
+													结束当前场
+												</button>
+												<form
+													className="jumpto"
+													onSubmit={(event) => {
+														event.preventDefault();
+														const time = jumpTo.trim();
+														if (time === "") return;
+														setJumpTo("");
+														void session.sceneControl(
+															{ kind: "jump-time", time },
+															`已跳到${time}`,
+														);
+													}}
+												>
+													<span className="jumpto-label">跳到</span>
+													<input
+														className="v4in"
+														aria-label="跳到的时间"
+														placeholder="某个时间"
+														value={jumpTo}
+														onChange={(event) => setJumpTo(event.target.value)}
+													/>
+													<button
+														type="submit"
+														className="btn sm"
+														disabled={busy || jumpTo.trim() === ""}
+													>
+														跳转
+													</button>
+												</form>
+											</div>
+											<span className="metahint">
+												「切入新场景」仅换场；「结束当前场」会同时触发场末记忆整理。
+											</span>
+										</>
 									)}
 									{canon.data?.bound === null ||
 									canon.data?.bound === undefined ? null : (
@@ -1044,28 +1087,6 @@ export function PlayComposer({
 									)}
 								</div>
 							) : null}
-							<div className="metagroup metatools" aria-label="工具">
-								<button
-									type="button"
-									className="btn sm meta-tool"
-									onClick={() => {
-										setMoreOpen(false);
-										shell.openInspector();
-									}}
-								>
-									检视器
-								</button>
-								<button
-									type="button"
-									className="btn sm meta-tool"
-									onClick={() => {
-										setMoreOpen(false);
-										shell.openAssistant();
-									}}
-								>
-									助手
-								</button>
-							</div>
 						</div>
 					) : null}
 				</div>

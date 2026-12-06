@@ -178,13 +178,13 @@ test.describe("剧情走向一页", () => {
 		const first = view.pushDirections[0];
 		if (first === undefined) throw new Error("走向页没有推进方向");
 
-		await page.getByRole("button", { name: "选择推进多少" }).click();
-		const menu = page.locator('.pushmenu[aria-label="推进"]');
+		await page.getByRole("button", { name: "选择生成步长与方向" }).click();
+		const menu = page.locator('.pushmenu[aria-label="继续生成选项"]');
 		await expect(menu).toBeVisible();
 		const items = menu.locator("[data-direction]");
 		await expect(items).toHaveCount(view.pushDirections.length);
 		await expect(items.first()).toContainText(first.text);
-		await expect(menu).toContainText("走多远");
+		await expect(menu).toContainText("生成步长");
 
 		const before = await pathNodeCount(page, storyId);
 		await items.first().click();
@@ -237,10 +237,7 @@ test.describe("剧情走向一页", () => {
 
 		// P0-1：故事页始终展示全部 3 种写法并标明故事作用域，且可从 fast/plan/deep 直接手动切换。
 		await page.goto(`/stories/${storyId}/play`);
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
-		await expect(page.locator(".meta")).toContainText(
-			"本故事固定写法，仅手动切换",
-		);
+		await page.getByRole("button", { name: "本轮选项" }).click();
 		const modes = page.locator(".cmp").getByRole("group", { name: "写法" });
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
@@ -278,7 +275,7 @@ test.describe("剧情走向一页", () => {
 			.locator(".cmp")
 			.getByRole("group", { name: "写法" });
 		if (!(await reloadedModes.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(reloadedModes.getByRole("button")).toHaveText([
 			"快速",

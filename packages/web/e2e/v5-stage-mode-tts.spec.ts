@@ -134,6 +134,7 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 	}) => {
 		const storyId = await createImportedStory(page, `舞台模式 ${Date.now()}`);
 		await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+		await page.locator(".plugin-advanced > summary").click();
 		const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
 		await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
 		await visualSwitch.click();
@@ -180,6 +181,7 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		const storyId = await createImportedStory(page, `多声线朗读 ${Date.now()}`);
 
 		await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+		await page.locator(".plugin-advanced > summary").click();
 		await page.getByRole("switch", { name: "视觉舞台" }).click();
 
 		const ttsSection = page.getByTestId("tts-settings-section");

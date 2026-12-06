@@ -180,9 +180,10 @@ test.describe("新界面记忆页", () => {
 		await expect(memory).toBeVisible();
 		await expect(memory.locator("h1")).toHaveText("记忆");
 
-		// 百科：两页都在，点简介里的名字能跳到另一页。
+		// 故事记事：默认优先展示已出场（阿蘅），切到「全部」可见初始建档（旧灯塔）；点简介里的名字也能跳到另一页。
 		const pages = memory.locator(".plist");
 		await expect(pages.getByRole("button", { name: /阿蘅/ })).toBeVisible();
+		await memory.getByRole("button", { name: /全部 2/ }).click();
 		await expect(pages.getByRole("button", { name: /旧灯塔/ })).toBeVisible();
 		await pages.getByRole("button", { name: /阿蘅/ }).click();
 		await expect(memory.locator("article.page h2")).toHaveText("阿蘅");
@@ -225,7 +226,7 @@ test.describe("新界面记忆页", () => {
 		// 状态：就地改一项，显示锁定，历史可以回到旧值。
 		await memory
 			.locator(".subtabs")
-			.getByRole("button", { name: "此刻局面" })
+			.getByRole("tab", { name: "此刻局面" })
 			.click();
 		const stateRow = memory
 			.locator(".tbl tbody tr")
@@ -273,10 +274,7 @@ test.describe("新界面记忆页", () => {
 		);
 
 		// 秘密：改正文后显示锁定。
-		await memory
-			.locator(".subtabs")
-			.getByRole("button", { name: "秘密" })
-			.click();
+		await memory.locator(".subtabs").getByRole("tab", { name: "秘密" }).click();
 		const secretRow = memory.locator(".tbl tbody tr").first();
 		await editFloor(
 			page,
@@ -290,7 +288,7 @@ test.describe("新界面记忆页", () => {
 		// 时间线：改摘要后显示锁定。
 		await memory
 			.locator(".subtabs")
-			.getByRole("button", { name: "时间线" })
+			.getByRole("tab", { name: "时间线" })
 			.click();
 		const scene = memory.locator(".spine details").first();
 		await expect(scene).toHaveAttribute("open", "");
@@ -298,12 +296,15 @@ test.describe("新界面记忆页", () => {
 		await expect(scene.locator("summary")).toContainText("已锁定");
 
 		// 偏好：改一句后显示锁定，提示条撤销能恢复原句。
-		await memory
-			.locator(".subtabs")
-			.getByRole("button", { name: "偏好" })
-			.click();
+		await memory.locator(".subtabs").getByRole("tab", { name: "偏好" }).click();
 		const prefRow = memory.locator(".rows > div").first();
+		const prefSaved = page.waitForResponse(
+			(res) =>
+				res.request().method() === "POST" &&
+				res.url().endsWith("/memory/prefs"),
+		);
 		await editFloor(page, prefRow.locator("span").first(), "别替我说话");
+		expect((await prefSaved).ok()).toBe(true);
 		await expect(prefRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
 		await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
 		await expect(prefRow.locator("span").first()).toHaveText("不要替我说话");

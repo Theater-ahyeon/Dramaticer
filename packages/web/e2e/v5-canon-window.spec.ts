@@ -96,7 +96,10 @@ async function openContext(page: Page): Promise<void> {
 		await expect(page.locator(".dockwrap")).toHaveClass(/open/);
 	}
 	await page.getByRole("tab", { name: "上下文" }).click();
-	await page.getByRole("button", { name: "导演与大纲" }).click();
+	await page
+		.locator(".ctxbar")
+		.getByRole("button", { name: /导演与大纲/ })
+		.click();
 }
 
 test.describe("原著窗口", () => {
@@ -131,7 +134,7 @@ test.describe("原著窗口", () => {
 		}
 
 		// 推进两件：窗口在下一轮给当前加接下来两件。
-		await page.getByRole("button", { name: "选择推进多少" }).click();
+		await page.getByRole("button", { name: "选择生成步长与方向" }).click();
 		await page.getByRole("menuitem", { name: "推进 2 件" }).click();
 		await expect(floors).toHaveCount(3, { timeout: 60_000 });
 		await expect(page.getByRole("button", { name: "停下" })).toHaveCount(0, {
@@ -147,7 +150,7 @@ test.describe("原著窗口", () => {
 		}
 
 		// 从这里开始：跳到第三件，下一轮的当前事件跟着换。
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		await page.getByRole("button", { name: "本轮选项" }).click();
 		const canonPanel = page.getByLabel("原著", { exact: true });
 		await expect(canonPanel).toBeVisible();
 		await canonPanel.getByLabel("从这里开始").selectOption({ index: 3 });

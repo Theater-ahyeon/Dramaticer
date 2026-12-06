@@ -361,8 +361,9 @@ function ShellInner() {
 	const navigate = useNavigate();
 	const [validatedStoryId, setValidatedStoryId] = useState<string | null>(null);
 	const [storyTitle, setStoryTitle] = useState<string>("");
-	const inStory = params.storyId !== undefined;
-	const storyId = params.storyId ?? validatedStoryId;
+	const activeStoryId = params.storyId ?? null;
+	const inStory = activeStoryId !== null;
+	const storyId = activeStoryId ?? validatedStoryId;
 	const [railCollapsed, setRailCollapsed] =
 		useState<boolean>(storedRailCollapsed);
 	const [palette, setPalette] = useState(false);
@@ -399,12 +400,14 @@ function ShellInner() {
 		[openAssistant, openInspector],
 	);
 
-	// 换故事时助手跟着换，旧故事的抽屉收起。
+	// 换故事或离开故事页时，抽屉、检视器与快捷键弹窗同步收起。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在故事变化时执行
 	useEffect(() => {
 		setAssistantOpen(false);
+		setInspectorOpen(false);
+		setShortcutsOpen(false);
 		setAssistantSummary(EMPTY_ASSISTANT_SUMMARY);
-	}, [storyId]);
+	}, [activeStoryId]);
 
 	// 路由变化时自动收起工具菜单。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换页时收起浮层菜单
@@ -564,13 +567,15 @@ function ShellInner() {
 					run: () => visit("/settings"),
 				},
 			];
-		if (base !== null) {
+		if (activeStoryId !== null) {
 			list.push({
 				id: "act:assistant",
 				label: "打开助手",
 				kind: "执行",
 				run: openAssistant,
 			});
+		}
+		if (base !== null) {
 			const go = (label: string, path: string) =>
 				list.push({
 					id: `story:${path}`,
@@ -578,7 +583,7 @@ function ShellInner() {
 					kind: "前往",
 					run: () => visit(`${base}/${path}`),
 				});
-			go("继续写故事", "play");
+			go("当前故事", "play");
 			go("打开记忆 · 故事记事", "memory");
 			go("打开记忆 · 此刻局面", "memory?tab=state");
 			go("打开记忆 · 秘密", "memory?tab=secret");
@@ -616,6 +621,7 @@ function ShellInner() {
 		if (text === "") return list;
 		return list.filter((command) => command.label.toLowerCase().includes(text));
 	}, [
+		activeStoryId,
 		base,
 		navigate,
 		query,
@@ -635,7 +641,7 @@ function ShellInner() {
 				event.shiftKey &&
 				event.key.toLowerCase() === "a"
 			) {
-				if (storyId === null) return;
+				if (activeStoryId === null) return;
 				event.preventDefault();
 				setInspectorOpen(false);
 				setToolsOpen(false);
@@ -721,7 +727,7 @@ function ShellInner() {
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [palette, toolsOpen, inspectorOpen, assistantOpen, storyId]);
+	}, [palette, toolsOpen, inspectorOpen, assistantOpen, activeStoryId]);
 
 	const run = (index: number) => {
 		const command = commands[index];
@@ -731,7 +737,7 @@ function ShellInner() {
 	};
 
 	return (
-		<StorySandboxContextProvider storyId={storyId}>
+		<StorySandboxContextProvider storyId={activeStoryId}>
 			<ShellActionsContext.Provider value={actions}>
 				<div
 					className={railCollapsed ? "app rail-collapsed" : "app"}
@@ -841,7 +847,7 @@ function ShellInner() {
 							<span className="nav-label">工具</span>
 						</button>
 						<div className="rail-foot">
-							{storyId === null ? null : (
+							{activeStoryId === null ? null : (
 								<button
 									type="button"
 									className="btn ghost toolbtn"
@@ -861,7 +867,7 @@ function ShellInner() {
 								onClick={openInspector}
 							>
 								<NavIcon kind="inspector" />
-								<span className="nav-label">检视</span>
+								<span className="nav-label">检视器</span>
 							</button>
 							<div className="rail-foot-row">
 								<button
@@ -958,7 +964,7 @@ function ShellInner() {
 							<button
 								type="button"
 								role="menuitem"
-								disabled={storyId === null}
+								disabled={activeStoryId === null}
 								onClick={() => {
 									setToolsOpen(false);
 									openAssistant();
@@ -1002,23 +1008,23 @@ function ShellInner() {
 						</div>
 					</main>
 				</div>
-				{storyId === null ? null : (
+				{activeStoryId === null ? null : (
 					<Suspense fallback={null}>
 						<AssistantDrawer
-							key={storyId}
-							storyId={storyId}
+							key={activeStoryId}
+							storyId={activeStoryId}
 							open={assistantOpen}
 							onClose={closeAssistant}
 							onSummaryChange={setAssistantSummary}
 						/>
 					</Suspense>
 				)}
-				{storyId === null ? null : (
+				{activeStoryId === null ? null : (
 					<Suspense fallback={null}>
-						<StorySandboxHost key={storyId} storyId={storyId} />
+						<StorySandboxHost key={activeStoryId} storyId={activeStoryId} />
 					</Suspense>
 				)}
-				{storyId !== null &&
+				{activeStoryId !== null &&
 				!assistantOpen &&
 				(assistantSummary.running ||
 					assistantSummary.failed ||

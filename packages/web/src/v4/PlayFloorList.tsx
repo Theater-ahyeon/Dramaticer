@@ -72,6 +72,11 @@ export function PlayFloorList({
 	const [moreActsNodeId, setMoreActsNodeId] = useState<string | null>(null);
 	const [touchedNodeId, setTouchedNodeId] = useState<string | null>(null);
 	const [elapsedSec, setElapsedSec] = useState(0);
+	const blockedKey = session.unallowedBlocked.join(",");
+	// 新增未放行域名时自动重新展示拦截提示条，避免「忽略」后永久静默。
+	useEffect(() => {
+		if (blockedKey !== "") setSandboxDismissed(false);
+	}, [blockedKey]);
 	const capturedSelRef = useRef<{
 		readonly nodeId: string;
 		readonly quote: string;
@@ -558,8 +563,8 @@ export function PlayFloorList({
 						<h3>故事尚未开篇</h3>
 						<p className="muted">
 							{session.needsModel
-								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入行动，或点击右下角按钮由模型写出开场。"
-								: "直接在下方输入你的行动或对话，或点击右下角「推进」让模型为你写出开场。"}
+								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入行动，或点击右下角「继续生成」由模型写出开场。"
+								: "直接在下方输入你的行动或对话，或点击右下角「继续生成」由模型写出开场。"}
 						</p>
 						<div className="welcome-actions">
 							{session.needsModel ? (
@@ -573,7 +578,7 @@ export function PlayFloorList({
 									className={session.needsModel ? "btn sm" : "btn gold sm"}
 									onClick={onOpenSessionZero}
 								>
-									30 秒开局校准
+									开局设定
 								</button>
 							) : null}
 							{showSessionZeroSkip && onSkipSessionZero !== undefined ? (
@@ -582,7 +587,7 @@ export function PlayFloorList({
 									className="btn ghost sm"
 									onClick={onSkipSessionZero}
 								>
-									跳过校准
+									跳过
 								</button>
 							) : null}
 							<TLink
@@ -618,7 +623,7 @@ export function PlayFloorList({
 									{isDirectorCue ? (
 										<details className="director-cue-badge">
 											<summary>
-												<span className="pill gold">导演提示</span>
+												<span className="pill gold">OOC</span>
 											</summary>
 											<p>{oocText !== "" ? oocText : node.raw}</p>
 										</details>
@@ -627,7 +632,7 @@ export function PlayFloorList({
 											<p>{node.raw}</p>
 											{oocText !== "" ? (
 												<details className="ooc-note-pill">
-													<summary className="pill mute">附带批注</summary>
+													<summary className="pill mute">附带 OOC</summary>
 													<p>{oocText}</p>
 												</details>
 											) : null}
@@ -659,7 +664,8 @@ export function PlayFloorList({
 												streaming?.error == null ? (
 													<button
 														type="button"
-														className="btn gold sm"
+														className="btn sm"
+														title="为这条发言生成回复"
 														onClick={() => session.retryNode(node.id)}
 													>
 														生成回复
@@ -671,15 +677,18 @@ export function PlayFloorList({
 															type="button"
 															className="btn ghost sm"
 															aria-label="整楼编辑"
+															title="修改整楼内容并保存为新版本"
 															disabled={busy}
 															onClick={openEdit}
 														>
-															编辑
+															整楼编辑
 														</button>
 													)}
 													<button
 														type="button"
 														className="btn ghost sm"
+														aria-label="复制本楼内容"
+														title="复制本楼正文"
 														onClick={() => void copyFloorText(node.raw)}
 													>
 														复制
@@ -689,6 +698,7 @@ export function PlayFloorList({
 															type="button"
 															className="btn ghost sm flr-more-btn"
 															aria-label="更多楼层操作"
+															title="更多楼层操作"
 															aria-expanded={menuOpen}
 															onClick={(event) => {
 																event.stopPropagation();
@@ -707,17 +717,19 @@ export function PlayFloorList({
 																<button
 																	type="button"
 																	disabled={busy}
+																	title="在当前位置新增一个可选版本，保留原版本"
 																	onClick={() => {
 																		setMoreActsNodeId(null);
 																		openCreate();
 																	}}
 																>
-																	新增候选
+																	新增版本
 																</button>
 																{node.parentId !== null ? (
 																	<button
 																		type="button"
 																		disabled={busy}
+																		title="回退到此楼层并从这里继续分支"
 																		onClick={() => {
 																			setMoreActsNodeId(null);
 																			void session.branchHere(
@@ -806,6 +818,7 @@ export function PlayFloorList({
 															<button
 																type="button"
 																className="flr-bookmark-pill"
+																aria-label="查看故事书签"
 																title="查看已收藏书签"
 																onClick={onOpenBookmarks}
 															>
@@ -818,6 +831,7 @@ export function PlayFloorList({
 															<button
 																type="button"
 																className="flr-inline-alert"
+																title="打开侧边记录查看一致性提醒"
 																onClick={() => session.setNotesOn(true)}
 															>
 																⚠ 检出一致性提醒
@@ -829,6 +843,8 @@ export function PlayFloorList({
 															<button
 																type="button"
 																className="btn ghost sm"
+																aria-label="重写"
+																title="重新生成本楼回复"
 																disabled={busy}
 																aria-expanded={whyOpen}
 																onClick={() => setWhyOpen((value) => !value)}
@@ -840,6 +856,8 @@ export function PlayFloorList({
 															<button
 																type="button"
 																className="btn ghost sm"
+																aria-label="整楼编辑"
+																title="修改整楼内容并保存为新版本"
 																disabled={busy}
 																onClick={openEdit}
 															>
@@ -849,6 +867,8 @@ export function PlayFloorList({
 														<button
 															type="button"
 															className="btn ghost sm"
+															aria-label="复制本楼正文"
+															title="复制本楼正文"
 															onClick={() => void copyFloorText(cleanProse)}
 														>
 															复制
@@ -858,6 +878,7 @@ export function PlayFloorList({
 																type="button"
 																className="btn ghost sm flr-more-btn"
 																aria-label="更多楼层操作"
+																title="更多楼层操作"
 																aria-expanded={menuOpen}
 																onClick={(event) => {
 																	event.stopPropagation();
@@ -875,6 +896,11 @@ export function PlayFloorList({
 																>
 																	<button
 																		type="button"
+																		title={
+																			isBookmarked
+																				? "从故事书签移除本楼"
+																				: "将本楼加入故事书签"
+																		}
 																		onClick={() => {
 																			setMoreActsNodeId(null);
 																			session.toggleFloorBookmark(
@@ -889,6 +915,7 @@ export function PlayFloorList({
 																	{hasRawDiff ? (
 																		<button
 																			type="button"
+																			title="复制包含原始标签的完整原文"
 																			onClick={() => {
 																				setMoreActsNodeId(null);
 																				void copyFloorText(node.raw);
@@ -900,16 +927,18 @@ export function PlayFloorList({
 																	<button
 																		type="button"
 																		disabled={busy}
+																		title="在当前楼层新增一个可选版本，保留原版本"
 																		onClick={() => {
 																			setMoreActsNodeId(null);
 																			openCreate();
 																		}}
 																	>
-																		新增候选
+																		新增版本
 																	</button>
 																	<button
 																		type="button"
 																		disabled={busy}
+																		title="先在正文中划选文字，再按要求局部改写"
 																		onMouseDown={() =>
 																			captureSelectionBeforeClick(
 																				node.id,
@@ -921,12 +950,13 @@ export function PlayFloorList({
 																			startFix(node.id);
 																		}}
 																	>
-																		改这句
+																		划选改写
 																	</button>
 																	{node.id === lastId ? null : (
 																		<button
 																			type="button"
 																			disabled={busy}
+																			title="从本楼开启新分支，原后续保留在分支树中"
 																			onClick={() => {
 																				setMoreActsNodeId(null);
 																				void session.branchHere(
@@ -942,6 +972,7 @@ export function PlayFloorList({
 																		<button
 																			type="button"
 																			disabled={busy || organizing.has(node.id)}
+																			title="为当前楼层生成场景插图"
 																			onClick={() => {
 																				setMoreActsNodeId(null);
 																				session.organizeImages(node.id);
@@ -955,6 +986,7 @@ export function PlayFloorList({
 																	<button
 																		type="button"
 																		disabled={busy}
+																		title="查看这一楼发送给模型的完整上下文"
 																		onClick={() => {
 																			setMoreActsNodeId(null);
 																			session.openContextFull(node.id);
@@ -1137,9 +1169,10 @@ export function PlayFloorList({
 											type="button"
 											className="nmark"
 											aria-expanded={openNotes.has(node.id)}
+											title="展开或收起本楼侧边记录"
 											onClick={() => session.toggleNotes(node.id)}
 										>
-											批注 {meta?.notes.length}
+											侧边记录 {meta?.notes.length}
 										</button>
 									) : null}
 									{(meta?.notes ?? []).map((note, index) => (
@@ -1199,7 +1232,7 @@ export function PlayFloorList({
 															disabled={busy}
 															onClick={() => startFix(node.id)}
 														>
-															一键改这句
+															局部改写
 														</button>
 														{node.id === lastId ? (
 															<button
@@ -1264,7 +1297,7 @@ export function PlayFloorList({
 									aria-label={
 										fix.mode === "truncate_continue"
 											? "从此处截断续写"
-											: "改这句"
+											: "划选改写"
 									}
 									onSubmit={(event) => {
 										event.preventDefault();
@@ -1275,12 +1308,12 @@ export function PlayFloorList({
 										<span>
 											{fix.mode === "truncate_continue"
 												? "截断锚点（将保留此处之前并从头续写之后）"
-												: "要改的原文"}
+												: "要改写的原文（可先划选正文自动填入）"}
 										</span>
 										<textarea
 											rows={2}
 											value={fix.quote}
-											placeholder="原句"
+											placeholder="请先在正文中划选文字，或在此粘贴原句"
 											onChange={(event) => {
 												const nextQuote = event.target.value;
 												const nextRange = resolveUniqueSelectionRange(
@@ -1544,18 +1577,18 @@ export function PlayFloorList({
 							[
 								[
 									"media",
-									"图床与静态媒体",
-									"仅允许图片、音视频与字体，禁止脚本与联网请求",
+									"图片与媒体",
+									"仅允许加载图片、音视频与字体，禁止脚本与网络请求",
 								],
 								[
 									"cdn",
-									"公开前端 CDN",
-									"仅允许 HTTPS 加载脚本与样式，禁止请求该域名接口",
+									"脚本与样式",
+									"仅允许 HTTPS 加载外部脚本与样式，禁止向该域名发网络请求",
 								],
 								[
 									"api",
-									"自定义 API",
-									"允许卡片通过 fetch/XHR/WebSocket 通信（禁止内网 IP）",
+									"网络请求（高风险）",
+									"允许卡片向该域名发起网络通信，始终禁止内网地址",
 								],
 							] as const
 						).map(([group, title, desc]) => (
@@ -1647,9 +1680,9 @@ export function PlayFloorList({
 						</button>
 						<TLink
 							className="btn ghost sm"
-							to={`/stories/${encodeURIComponent(storyId)}/lore`}
+							to={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
 						>
-							管理设定
+							管理权限
 						</TLink>
 						<button
 							type="button"

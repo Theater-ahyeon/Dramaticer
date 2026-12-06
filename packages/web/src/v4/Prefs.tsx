@@ -34,6 +34,25 @@ const TABS = [
 	["adv", "高级"],
 ] as const;
 
+const DIAL_TITLE_OVERRIDE: Readonly<Record<string, string>> = {
+	length: "篇幅",
+};
+
+const DIAL_SWITCH_OVERRIDE: Readonly<
+	Record<string, { readonly title: string; readonly hint: string }>
+> = {
+	antiSycophancy: {
+		title: "保持立场",
+		hint: "角色保持独立立场与因果逻辑，不无条件顺从或迎合",
+	},
+	antiGrease: {
+		title: "减少套话",
+		hint: "以动作与细节表达情绪，减少套话与浮夸修辞",
+	},
+};
+
+const SUB_PERSON_DIAL_IDS = new Set(["protagonistPerson", "characterPerson"]);
+
 /** 设置页：写作选项、功能开关与档位、高级设置。 */
 export function Prefs() {
 	const { storyId = "" } = useParams();
@@ -72,6 +91,14 @@ export function Prefs() {
 	const [entryPoint, setEntryPoint] = useState("");
 	const [initialTension, setInitialTension] = useState("");
 	const [boundaries, setBoundaries] = useState("");
+	const [pendingCardUpgrade, setPendingCardUpgrade] = useState<{
+		readonly payload: {
+			readonly format: "png" | "json";
+			readonly data: string;
+		};
+		readonly diff: StoryCardDiffResult;
+	} | null>(null);
+	const [applyingCardUpgrade, setApplyingCardUpgrade] = useState(false);
 	const exemplarDirtyRef = useRef(false);
 	const szDirtyRef = useRef(false);
 	useEffect(() => {
@@ -156,6 +183,19 @@ export function Prefs() {
 			enabled += 1;
 		}
 	}
+	const visibleWritingEntriesCount = (writing.data?.entries ?? []).filter(
+		(entry) => entry.scope !== "image_organizer",
+	).length;
+	const primaryDials = WRITING_DIAL_CATALOG.filter(
+		(dial) => !SUB_PERSON_DIAL_IDS.has(dial.id),
+	);
+	const subPersonDials = WRITING_DIAL_CATALOG.filter((dial) =>
+		SUB_PERSON_DIAL_IDS.has(dial.id),
+	);
+	const hasCustomSubPerson =
+		writing.data !== null &&
+		(writing.data.dials.protagonistPerson !== "inherit" ||
+			writing.data.dials.characterPerson !== "third");
 
 	return (
 		<section data-view="prefs">
@@ -166,24 +206,17 @@ export function Prefs() {
 						仅作用于当前故事的写作风格、功能能力与高级参数；模型与外观请在导航栏「全局设置」中调整。
 					</p>
 				</div>
-				<div className="tier-pick">
-					<span className="label">每轮后台开销</span>
-					<Seg<FeatureTier>
-						label="档位"
-						value={features.data?.tier ?? null}
-						options={[
-							{ v: "lite", label: "轻量" },
-							{ v: "standard", label: "标准" },
-							{ v: "immersive", label: "完整" },
-						]}
-						onChange={setTier}
-					/>
-				</div>
 			</div>
-			<div className="subtabs" ref={subtabsRef}>
+			<div
+				className="subtabs"
+				role="tablist"
+				aria-label="故事设置分页"
+				ref={subtabsRef}
+			>
 				{TABS.map(([id, label]) => (
 					<button
 						type="button"
+						role="tab"
 						key={id}
 						aria-selected={tab === id}
 						onClick={() => setSearch({ tab: id })}
@@ -192,6 +225,21 @@ export function Prefs() {
 					</button>
 				))}
 			</div>
+
+			{tab === "write" && writing.error !== null ? (
+				<div className="v4err">
+					<span>{writing.error}</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={writing.reload}
+					>
+						重试
+					</button>
+				</div>
+			) : tab === "write" && writing.data === null ? (
+				<p className="v4empty">正在读取写作设置…</p>
+			) : null}
 
 			{tab === "write" && writing.data !== null ? (
 				<div id="dials">
@@ -246,29 +294,71 @@ export function Prefs() {
 							</div>
 						</div>
 					)}
-					{WRITING_DIAL_CATALOG.map((dial) => (
-						<div className="dial" key={dial.id}>
-							<div>
-								<h3>
-									{dial.title}{" "}
-									{writing.data?.overrides[dial.id] !== undefined &&
-									writing.data.recommended !== null ? (
-										<span className="pill gold">你调过</span>
-									) : null}
-								</h3>
-								<p>{dial.hint}</p>
+					{primaryDials.map((dial) => {
+						const title = DIAL_TITLE_OVERRIDE[dial.id] ?? dial.title;
+						return (
+							<div className="dial-wrap" key={dial.id}>
+								<div className="dial">
+									<div>
+										<h3>
+											{title}{" "}
+											{writing.data?.overrides[dial.id] !== undefined &&
+											writing.data.recommended !== null ? (
+												<span className="pill gold">你调过</span>
+											) : null}
+										</h3>
+										<p>{dial.hint}</p>
+									</div>
+									<Seg<string>
+										label={title}
+										value={String(writing.data?.dials[dial.id] ?? "")}
+										options={dial.choices.map((choice) => ({
+											v: choice.value,
+											label: choice.label,
+										}))}
+										onChange={(value) => setDial({ [dial.id]: value })}
+									/>
+								</div>
+								{dial.id === "person" ? (
+									<details className="dial-more">
+										<summary>
+											更多称呼设置
+											{hasCustomSubPerson ? (
+												<span className="pill mute" style={{ marginLeft: 6 }}>
+													已自定义
+												</span>
+											) : null}
+										</summary>
+										<div className="dial-more-body">
+											{subPersonDials.map((sub) => (
+												<div className="dial" key={sub.id}>
+													<div>
+														<h3>
+															{sub.title}{" "}
+															{writing.data?.overrides[sub.id] !== undefined &&
+															writing.data.recommended !== null ? (
+																<span className="pill gold">你调过</span>
+															) : null}
+														</h3>
+														<p>{sub.hint}</p>
+													</div>
+													<Seg<string>
+														label={sub.title}
+														value={String(writing.data?.dials[sub.id] ?? "")}
+														options={sub.choices.map((choice) => ({
+															v: choice.value,
+															label: choice.label,
+														}))}
+														onChange={(value) => setDial({ [sub.id]: value })}
+													/>
+												</div>
+											))}
+										</div>
+									</details>
+								) : null}
 							</div>
-							<Seg<string>
-								label={dial.title}
-								value={String(writing.data?.dials[dial.id] ?? "")}
-								options={dial.choices.map((choice) => ({
-									v: choice.value,
-									label: choice.label,
-								}))}
-								onChange={(value) => setDial({ [dial.id]: value })}
-							/>
-						</div>
-					))}
+						);
+					})}
 					<div className="dial">
 						<div>
 							<h3>替我行动</h3>
@@ -280,19 +370,24 @@ export function Prefs() {
 							onChange={(value) => setDial({ actForMe: value })}
 						/>
 					</div>
-					{WRITING_DIAL_SWITCH_META.map((item) => (
-						<div className="dial" key={item.id}>
-							<div>
-								<h3>{item.title}</h3>
-								<p>{item.hint}</p>
+					{WRITING_DIAL_SWITCH_META.map((item) => {
+						const mapped = DIAL_SWITCH_OVERRIDE[item.id];
+						const title = mapped?.title ?? item.title;
+						const hint = mapped?.hint ?? item.hint;
+						return (
+							<div className="dial" key={item.id}>
+								<div>
+									<h3>{title}</h3>
+									<p>{hint}</p>
+								</div>
+								<Sw
+									label={title}
+									checked={writing.data?.dials[item.id] === true}
+									onChange={(value) => setDial({ [item.id]: value })}
+								/>
 							</div>
-							<Sw
-								label={item.title}
-								checked={writing.data?.dials[item.id] === true}
-								onChange={(value) => setDial({ [item.id]: value })}
-							/>
-						</div>
-					))}
+						);
+					})}
 					<div className="dial">
 						<div>
 							<h3>文风示范片段</h3>
@@ -380,8 +475,8 @@ export function Prefs() {
 					</div>
 					<div className="dial">
 						<div>
-							<h3>开局校准（Session Zero）</h3>
-							<p>可选：约定主角切入点、开局张力与创作边界。</p>
+							<h3>开局设定</h3>
+							<p>可选：约定主角切入点、初始关系张力与创作边界。</p>
 							<div className="rows" style={{ marginTop: 8, gap: 6 }}>
 								<input
 									className="v4in"
@@ -429,12 +524,12 @@ export function Prefs() {
 											() => {
 												szDirtyRef.current = false;
 												calibration.reload();
-												toast("开局校准已保存");
+												toast("开局设定已保存");
 											},
 										)
 									}
 								>
-									保存校准
+									保存设定
 								</button>
 							</div>
 						</div>
@@ -536,28 +631,33 @@ export function Prefs() {
 							<Sw
 								label="文风包"
 								checked={writing.data.dials.stylePack === true}
-								disabled={writing.data.preset === null}
+								disabled={
+									writing.data.preset === null &&
+									visibleWritingEntriesCount === 0
+								}
 								onChange={(value) => setDial({ stylePack: value })}
 							/>
-							{writing.data.preset === null ? (
-								<span className="muted">导入预设后可用</span>
+							{writing.data.preset === null &&
+							visibleWritingEntriesCount === 0 ? (
+								<span className="muted">导入预设或新建条目后可用</span>
 							) : null}
 						</div>
 					</div>
 					<WritingEntries
 						storyId={storyId}
 						entries={writing.data.entries ?? []}
+						hasPreset={writing.data.preset !== null}
 						onSaved={writing.reload}
 					/>
 					<div className="dial">
 						<div>
-							<h3>卡的推荐</h3>
+							<h3>角色卡配置</h3>
 							<p>
 								{writing.data.recommended === null
-									? "这张卡没有带推荐的写作选项。"
-									: `这张卡带了推荐配置（你改过 ${Object.keys(writing.data.overrides).length} 项）。`}
+									? "这张卡没有附带推荐写作选项。"
+									: `这张卡带有推荐配置（你调整过 ${Object.keys(writing.data.overrides).length} 项）。`}
 								{card.data?.card
-									? ` 卡版本 ${card.data.card.version.slice(0, 8)}（${new Date(card.data.card.importedAt).toLocaleDateString()} 载入）。`
+									? ` 导入于 ${new Date(card.data.card.importedAt).toLocaleDateString()}。`
 									: ""}
 							</p>
 							<div className="stat">
@@ -588,7 +688,10 @@ export function Prefs() {
 										} else {
 											data = await file.text();
 										}
-										const payload = { format: isPng ? "png" : "json", data };
+										const payload = {
+											format: (isPng ? "png" : "json") as "png" | "json",
+											data,
+										};
 										try {
 											const diff = await api.call<StoryCardDiffResult>(
 												"POST",
@@ -596,29 +699,11 @@ export function Prefs() {
 												{ card: payload },
 											);
 											if (diff.same) {
+												setPendingCardUpgrade(null);
 												toast("这张卡和故事正在用的是同一版");
 												return;
 											}
-											const summary = [
-												`新增 ${diff.added.length} 条${diff.added.length > 0 ? `：${diff.added.slice(0, 5).join("、")}` : ""}`,
-												`改动 ${diff.changed.length} 条${diff.changed.length > 0 ? `：${diff.changed.slice(0, 5).join("、")}` : ""}`,
-												`新版里没有了 ${diff.removed.length} 条`,
-											].join("\n");
-											if (
-												!window.confirm(
-													`新版和现在的差异：\n${summary}\n\n升级这个故事吗？你改过的条目保持不变。`,
-												)
-											) {
-												return;
-											}
-											await api.call("POST", sp(storyId, "/card/diff"), {
-												card: payload,
-												apply: true,
-											});
-											writing.reload();
-											card.reload();
-											features.reload();
-											toast("已升级到新版");
+											setPendingCardUpgrade({ payload, diff });
 										} catch (error) {
 											toast(
 												error instanceof Error ? error.message : String(error),
@@ -627,6 +712,68 @@ export function Prefs() {
 									}}
 								/>
 							</div>
+							{pendingCardUpgrade !== null ? (
+								<section
+									className="inline-warn-bar"
+									aria-label="确认升级角色卡"
+								>
+									<div>
+										<strong>检测到新版角色卡差异：</strong>
+										<p className="muted">
+											新增 {pendingCardUpgrade.diff.added.length} 条
+											{pendingCardUpgrade.diff.added.length > 0
+												? `（${pendingCardUpgrade.diff.added.slice(0, 5).join("、")}）`
+												: ""}
+											；改动 {pendingCardUpgrade.diff.changed.length} 条
+											{pendingCardUpgrade.diff.changed.length > 0
+												? `（${pendingCardUpgrade.diff.changed.slice(0, 5).join("、")}）`
+												: ""}
+											；移除 {pendingCardUpgrade.diff.removed.length}{" "}
+											条。你手动改过的条目会保持不变。
+										</p>
+									</div>
+									<span className="inline-confirm">
+										<button
+											type="button"
+											className="btn ghost sm"
+											disabled={applyingCardUpgrade}
+											onClick={() => setPendingCardUpgrade(null)}
+										>
+											取消
+										</button>
+										<button
+											type="button"
+											className="btn gold sm"
+											disabled={applyingCardUpgrade}
+											onClick={() => {
+												setApplyingCardUpgrade(true);
+												void api
+													.call("POST", sp(storyId, "/card/diff"), {
+														card: pendingCardUpgrade.payload,
+														apply: true,
+													})
+													.then(() => {
+														setPendingCardUpgrade(null);
+														writing.reload();
+														card.reload();
+														features.reload();
+														toast("已升级到新版");
+													})
+													.catch((error: unknown) => {
+														toast(
+															error instanceof Error
+																? error.message
+																: String(error),
+														);
+													})
+													.finally(() => setApplyingCardUpgrade(false));
+											}}
+										>
+											{applyingCardUpgrade ? "升级中…" : "确认升级"}
+										</button>
+									</span>
+								</section>
+							) : null}
 						</div>
 						<button
 							type="button"
@@ -652,61 +799,94 @@ export function Prefs() {
 			{tab === "feat" ? (
 				<div>
 					<PluginConsole storyId={storyId} />
-					<div id="groups">
-						{(features.data?.groups ?? []).map((group) => (
-							<div className="grp" key={group.group}>
-								<h2>{group.label}</h2>
-								{group.switches.map((item) => {
-									return (
-										<div className="dial" key={item.id}>
-											<div>
-												<h3>
-													{item.label}
-													{item.wired ? null : (
-														<span
-															className="pending-tag"
-															title="已保存，运行时尚未读取"
-														>
-															尚未生效
-														</span>
+					<div className="grp feat-tier-bar">
+						<div className="dial">
+							<div>
+								<h3>每轮后台开销</h3>
+								<p>切换档位会重置下方细节开关为对应预设。</p>
+							</div>
+							<Seg<FeatureTier>
+								label="档位"
+								value={features.data?.tier ?? null}
+								options={[
+									{ v: "lite", label: "轻量" },
+									{ v: "standard", label: "标准" },
+									{ v: "immersive", label: "完整" },
+								]}
+								onChange={setTier}
+							/>
+						</div>
+					</div>
+					{features.error !== null ? (
+						<div className="v4err">
+							<span>{features.error}</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={features.reload}
+							>
+								重试
+							</button>
+						</div>
+					) : features.data === null ? (
+						<p className="v4empty">正在读取功能开关…</p>
+					) : (
+						<div id="groups">
+							{features.data.groups.map((group) => (
+								<div className="grp" key={group.group}>
+									<h2>{group.label}</h2>
+									{group.switches.map((item) => {
+										return (
+											<div className="dial" key={item.id}>
+												<div>
+													<h3>
+														{item.label}
+														{item.wired ? null : (
+															<span
+																className="pending-tag"
+																title="已保存，运行时尚未读取"
+															>
+																尚未生效
+															</span>
+														)}
+													</h3>
+													{item.description ? <p>{item.description}</p> : null}
+													{stats.data?.uses[item.id] === undefined ? null : (
+														<div className="stat">
+															<span>{stats.data.uses[item.id]}</span>
+														</div>
 													)}
-												</h3>
-												{item.description ? <p>{item.description}</p> : null}
-												{stats.data?.uses[item.id] === undefined ? null : (
-													<div className="stat">
-														<span>{stats.data.uses[item.id]}</span>
-													</div>
+												</div>
+												{item.kind === "toggle" ? (
+													<Sw
+														label={item.label}
+														checked={item.value === true}
+														onChange={(value) => setSwitch(item, value)}
+													/>
+												) : item.kind === "choice" ? (
+													<Seg<string>
+														small
+														label={item.label}
+														value={String(item.value)}
+														options={item.choices.map((choice) => ({
+															v: String(choice.value),
+															label: choice.label,
+														}))}
+														onChange={(value) => setSwitch(item, value)}
+													/>
+												) : (
+													<FeatureNumberInput
+														item={item}
+														onCommit={(value) => setSwitch(item, value)}
+													/>
 												)}
 											</div>
-											{item.kind === "toggle" ? (
-												<Sw
-													label={item.label}
-													checked={item.value === true}
-													onChange={(value) => setSwitch(item, value)}
-												/>
-											) : item.kind === "choice" ? (
-												<Seg<string>
-													small
-													label={item.label}
-													value={String(item.value)}
-													options={item.choices.map((choice) => ({
-														v: String(choice.value),
-														label: choice.label,
-													}))}
-													onChange={(value) => setSwitch(item, value)}
-												/>
-											) : (
-												<FeatureNumberInput
-													item={item}
-													onCommit={(value) => setSwitch(item, value)}
-												/>
-											)}
-										</div>
-									);
-								})}
-							</div>
-						))}
-					</div>
+										);
+									})}
+								</div>
+							))}
+						</div>
+					)}
 					<div className="total">
 						<span className="num">开了 {enabled} 项</span>
 					</div>

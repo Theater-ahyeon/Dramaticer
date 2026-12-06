@@ -14,7 +14,7 @@ const SHORTCUT_GROUPS: readonly {
 		items: [
 			{ keys: ["Ctrl", "K"], desc: "打开命令面板（跳页 / 切故事 / 执行动作）" },
 			{ keys: ["Ctrl", "."], desc: "开关检视器" },
-			{ keys: ["Ctrl", "Shift", "A"], desc: "开关应用内助手" },
+			{ keys: ["Ctrl", "Shift", "A"], desc: "开关助手" },
 			{ keys: ["?"], desc: "打开或关闭快捷键一览（也可按 Ctrl+/）" },
 		],
 	},

@@ -39,15 +39,15 @@ export type Mode = WritingMode;
 export type Step = "advance" | "quick" | "jump";
 
 export const STEP_LABEL: Record<Step, string> = {
-	advance: "一步",
-	quick: "一场",
-	jump: "跳跃",
+	advance: "单段",
+	quick: "本场",
+	jump: "跳转",
 };
 
 export const STEP_HINT: Record<Step, string> = {
-	advance: "只走一拍",
-	quick: "把这一场走完",
-	jump: "跳到下一件大事",
+	advance: "生成一段剧情",
+	quick: "推进完当前场景",
+	jump: "跳至下一关键事件",
 };
 
 /** 每种写法在写作期间依次点亮的阶段；快速写法只有正文一段。 */

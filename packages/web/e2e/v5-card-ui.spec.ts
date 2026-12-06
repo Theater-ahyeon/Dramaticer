@@ -172,7 +172,7 @@ async function rejectionKinds(page: Page, storyId: string): Promise<string[]> {
 
 test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进检视器；域名可逐个允许", async ({
 	page,
-}) => {
+}, testInfo) => {
 	const storyId = await importCardStory(page);
 	await page.goto(`/stories/${storyId}/play`);
 	const frame = page.frameLocator('iframe[title^="楼层渲染"]').first();
@@ -215,16 +215,16 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 	}
 	await expect(perms).toBeVisible();
 	await expect(perms).toContainText("测试状态栏");
-	await expect(perms).toContainText("发送消息");
+	await expect(perms).toContainText("代发消息");
 	const sendCapSwitch = perms.getByRole("switch", {
-		name: "授予 发送消息（高权限）",
+		name: "授予 代发消息",
 	});
 	await expect(sendCapSwitch).toHaveAttribute("aria-checked", "false");
 	await sendCapSwitch.click();
 	await expect(sendCapSwitch).toHaveAttribute("aria-checked", "true");
 
 	const toggle = perms.getByRole("switch", {
-		name: "在 cdn 允许 cdn.example.com",
+		name: "在「脚本与样式」允许 cdn.example.com",
 	});
 	await expect(toggle).toHaveAttribute("aria-checked", "false");
 	await toggle.click();
@@ -232,7 +232,7 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 	await page.reload();
 	const afterReload = page
 		.getByRole("region", { name: "卡片脚本与联网" })
-		.getByRole("switch", { name: "在 cdn 允许 cdn.example.com" });
+		.getByRole("switch", { name: "在「脚本与样式」允许 cdn.example.com" });
 	await expect(afterReload).toHaveAttribute("aria-checked", "true");
 
 	// 允许后回到游戏页：CSP 带上 cdn.example.com（仅 script/style/font，不进 connect-src），且授权后按钮可以发消息。
@@ -257,12 +257,13 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 		page.locator(".said").filter({ hasText: "我按下按钮" }).first(),
 	).toBeVisible();
 
-	// 检视器里可见桥拒绝与联网拦截记录。
-	await page.getByRole("button", { name: "写法与本轮设置" }).click();
-	await page
-		.locator(".meta")
-		.getByRole("button", { name: "检视器", exact: true })
-		.click();
+	// 检视器里可见桥拒绝与联网拦截记录（从唯一主入口打开，避免焦点仍在沙箱 iframe 内）。
+	if (testInfo.project.name === "desktop") {
+		await page.getByRole("button", { name: "打开检视器" }).click();
+	} else {
+		await page.getByRole("button", { name: "工具", exact: true }).click();
+		await page.getByRole("menuitem", { name: "检视器" }).click();
+	}
 	const inspector = page.getByRole("dialog", { name: "检视器" });
 	await expect(inspector).toBeVisible();
 	const sandboxSection = inspector.getByRole("region", { name: "沙箱拒绝" });
@@ -311,7 +312,7 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 		await route.abort().catch(() => {});
 	});
 	try {
-		await page.getByRole("button", { name: /^推进/ }).click();
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		const stopBtn = page.getByRole("button", { name: "停下" });
 		await expect(stopBtn).toBeVisible();
 		await hostButton.click();

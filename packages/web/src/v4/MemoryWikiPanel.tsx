@@ -375,6 +375,14 @@ function localizeWikiStatementText(text: string): string {
 	return localizeMemoryParagraph(text);
 }
 
+function kindSortRank(kind: string): number {
+	if (kind === "character" || kind === "人物") return 0;
+	if (kind === "location" || kind === "地点") return 1;
+	if (kind === "organization" || kind === "势力" || kind === "组织") return 2;
+	if (kind === "item" || kind === "物品") return 3;
+	return 4;
+}
+
 export function MemoryWikiPanel({
 	storyId,
 	data,
@@ -401,26 +409,90 @@ export function MemoryWikiPanel({
 	const [recomputing, setRecomputing] = useState(false);
 	const [editMode, setEditMode] = useState(false);
 	const [entityQuery, setEntityQuery] = useState("");
+	const [scopeOverride, setScopeOverride] = useState<"appeared" | "all" | null>(
+		null,
+	);
+	const [confirmResetLeadId, setConfirmResetLeadId] = useState<string | null>(
+		null,
+	);
+
+	const notebookNames = new Set(data.notebook.map((item) => item.name));
+	const isAppeared = (item: Page): boolean =>
+		item.uptoFloor > 0 || notebookNames.has(item.name);
+	const appearedCount = data.pages.filter(isAppeared).length;
+	const selectedUnappeared =
+		pageParam !== null &&
+		data.pages.some((item) => item.id === pageParam && !isAppeared(item));
+	const effectiveScope: "appeared" | "all" =
+		scopeOverride ??
+		(appearedCount > 0 && !selectedUnappeared ? "appeared" : "all");
+
 	const needle = entityQuery.trim().toLowerCase();
-	const filteredPages =
+	const scopedPages =
+		effectiveScope === "appeared" && needle.length === 0
+			? data.pages.filter(isAppeared)
+			: data.pages;
+	const matchedPages =
 		needle.length === 0
-			? data.pages
+			? scopedPages
 			: data.pages.filter(
 					(item) =>
 						item.name.toLowerCase().includes(needle) ||
 						localizeSegmentName(item.kind).toLowerCase().includes(needle),
 				);
+	// 按 kind 稳定分组，避免原数组未按 kind 排序时出现重复分组标题。
+	const filteredPages = [...matchedPages].sort((left, right) => {
+		const rankDiff = kindSortRank(left.kind) - kindSortRank(right.kind);
+		if (rankDiff !== 0) return rankDiff;
+		const kindDiff = localizeSegmentName(left.kind).localeCompare(
+			localizeSegmentName(right.kind),
+			"zh-CN",
+		);
+		return kindDiff;
+	});
+	const handleOpenLinkedPage = (targetId: string) => {
+		const target = data.pages.find((item) => item.id === targetId);
+		if (target !== undefined && !isAppeared(target)) {
+			setScopeOverride("all");
+		}
+		onSelectPage(targetId);
+	};
 	let lastKind = "";
 
 	return (
 		<div className={editMode ? "wiki is-editing" : "wiki"}>
 			<div className="plist-col">
+				{data.pages.length > 0 ? (
+					<>
+						<div className="plist-scope" aria-label="档案范围">
+							<button
+								type="button"
+								className="chip"
+								aria-pressed={effectiveScope === "appeared"}
+								onClick={() => setScopeOverride("appeared")}
+							>
+								已出场 {appearedCount}
+							</button>
+							<button
+								type="button"
+								className="chip"
+								aria-pressed={effectiveScope === "all"}
+								onClick={() => setScopeOverride("all")}
+							>
+								全部 {data.pages.length}
+							</button>
+						</div>
+						<p className="muted plist-note">
+							初始档案来自角色卡，随剧情自动更新
+						</p>
+					</>
+				) : null}
 				{data.pages.length > 6 ? (
 					<input
 						type="search"
 						className="v4in plist-search"
 						aria-label="筛选人物或设定"
-						placeholder={`筛选 ${data.pages.length} 条记事…`}
+						placeholder={`筛选 ${data.pages.length} 条档案…`}
 						value={entityQuery}
 						onChange={(event) => setEntityQuery(event.target.value)}
 					/>
@@ -436,21 +508,38 @@ export function MemoryWikiPanel({
 									className="btn sm"
 									to={`/stories/${encodeURIComponent(storyId)}/play`}
 								>
-									回到故事继续推进
+									回到故事
 								</TLink>
 							</div>
 						</div>
 					) : filteredPages.length === 0 ? (
-						<p className="muted" style={{ padding: "8px 10px", fontSize: 13 }}>
-							没有匹配的条目
-						</p>
+						<div className="plist-empty">
+							<p
+								className="muted"
+								style={{ padding: "8px 10px", fontSize: 13 }}
+							>
+								{needle.length > 0
+									? "没有匹配的条目"
+									: "当前故事还没有已出场档案"}
+							</p>
+							{needle.length === 0 && effectiveScope === "appeared" ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => setScopeOverride("all")}
+								>
+									查看全部 {data.pages.length} 条档案
+								</button>
+							) : null}
+						</div>
 					) : null}
 					{filteredPages.map((item) => {
+						const kindLabel = localizeSegmentName(item.kind);
 						const header =
-							item.kind === lastKind ? null : (
-								<span className="label">{localizeSegmentName(item.kind)}</span>
+							kindLabel === lastKind ? null : (
+								<span className="label">{kindLabel}</span>
 							);
-						lastKind = item.kind;
+						lastKind = kindLabel;
 						return (
 							<Fragment key={item.id}>
 								{header}
@@ -535,7 +624,7 @@ export function MemoryWikiPanel({
 						formatText={formatWikiLead}
 						pages={data.pages}
 						self={page.id}
-						open={onSelectPage}
+						open={handleOpenLinkedPage}
 						onCommit={(text) =>
 							void onWrite(
 								`${page.id}|lead`,
@@ -558,30 +647,75 @@ export function MemoryWikiPanel({
 					/>
 					<div className="lead-meta">
 						<span className="num">来自设定</span>
-						<button
-							type="button"
-							className={page.leadLocked ? "lock" : "lock st-edit-ctrl"}
-							aria-pressed={page.leadLocked}
-							onClick={() =>
-								void onWrite(
-									`${page.id}|lead`,
-									"/memory/edit",
-									page.leadLocked
-										? {
-												kind: "wiki",
-												target: `${page.id}|lead`,
-												reset: true,
-											}
-										: {
-												kind: "wiki",
-												target: `${page.id}|lead`,
-												value: { text: page.lead },
-											},
-								)
-							}
-						>
-							{page.leadLocked ? "已锁定" : "锁定"}
-						</button>
+						{page.leadLocked ? (
+							<>
+								<button
+									type="button"
+									className="lock"
+									aria-pressed="true"
+									title="解除锁定（保留当前内容，允许后台继续更新）"
+									onClick={() => {
+										setConfirmResetLeadId(null);
+										void onWrite(`${page.id}|lead`, "/memory/edit", {
+											kind: "wiki",
+											target: `${page.id}|lead`,
+											locked: false,
+										});
+									}}
+								>
+									已锁定
+								</button>
+								{confirmResetLeadId === page.id ? (
+									<span className="inline-confirm">
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => setConfirmResetLeadId(null)}
+										>
+											取消
+										</button>
+										<button
+											type="button"
+											className="btn sm danger-text"
+											onClick={() => {
+												setConfirmResetLeadId(null);
+												void onWrite(`${page.id}|lead`, "/memory/edit", {
+													kind: "wiki",
+													target: `${page.id}|lead`,
+													reset: true,
+												});
+											}}
+										>
+											确认恢复默认
+										</button>
+									</span>
+								) : (
+									<button
+										type="button"
+										className="btn ghost sm"
+										title="清除手动修改并恢复默认简介"
+										onClick={() => setConfirmResetLeadId(page.id)}
+									>
+										恢复默认
+									</button>
+								)}
+							</>
+						) : (
+							<button
+								type="button"
+								className="lock st-edit-ctrl"
+								aria-pressed="false"
+								onClick={() =>
+									void onWrite(`${page.id}|lead`, "/memory/edit", {
+										kind: "wiki",
+										target: `${page.id}|lead`,
+										value: { text: page.lead },
+									})
+								}
+							>
+								锁定
+							</button>
+						)}
 					</div>
 					{problem(`${page.id}|lead`)}
 					{(() => {
@@ -619,7 +753,7 @@ export function MemoryWikiPanel({
 														text={localizeWikiStatementText(statement.text)}
 														pages={data.pages}
 														self={page.id}
-														open={onSelectPage}
+														open={handleOpenLinkedPage}
 														onCommit={(text) =>
 															void onWrite(
 																target,
@@ -652,6 +786,7 @@ export function MemoryWikiPanel({
 															<button
 																type="button"
 																className="btn ghost sm"
+																aria-expanded={raw.has(target)}
 																onClick={() => {
 																	const next = new Set(raw);
 																	if (next.has(target)) next.delete(target);
@@ -659,7 +794,7 @@ export function MemoryWikiPanel({
 																	setRaw(next);
 																}}
 															>
-																原文
+																{raw.has(target) ? "收起原文" : "原文"}
 															</button>
 														)}
 														<span className="st-ops">

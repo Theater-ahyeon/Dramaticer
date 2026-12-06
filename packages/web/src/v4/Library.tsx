@@ -92,7 +92,6 @@ export function Library() {
 	const [overviews, setOverviews] = useState<
 		ReadonlyMap<string, StoryOverviewView>
 	>(new Map());
-	const [overviewsReady, setOverviewsReady] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [archivingId, setArchivingId] = useState<string | null>(null);
 
@@ -214,7 +213,6 @@ export function Library() {
 		if (stories.data === null) return;
 		if (stories.data.length === 0) {
 			setOverviews(new Map());
-			setOverviewsReady(true);
 			return;
 		}
 		let active = true;
@@ -227,7 +225,6 @@ export function Library() {
 			const map = new Map<string, StoryOverviewView>();
 			for (const item of list) if (item !== null) map.set(item.storyId, item);
 			setOverviews(map);
-			setOverviewsReady(true);
 		});
 		return () => {
 			active = false;
@@ -260,7 +257,7 @@ export function Library() {
 			</section>
 		);
 	}
-	if (stories.data === null || (stories.data.length > 1 && !overviewsReady)) {
+	if (stories.data === null) {
 		return <p className="v4empty">正在读取书架…</p>;
 	}
 
@@ -553,7 +550,7 @@ export function Library() {
 					</div>
 					<div className="hero-cta">
 						<TLink className="btn gold" to={link(latest)}>
-							接着写 ▸
+							继续 ▸
 						</TLink>
 						<button
 							type="button"
@@ -567,6 +564,16 @@ export function Library() {
 							onClick={() => togglePin(latest)}
 						>
 							{pinnedSet.has(latest.id) ? "★ 已置顶" : "☆ 置顶"}
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label={`移出书架：${latest.title}`}
+							title="移出书架（保留全部楼层，可随时恢复）"
+							disabled={archivingId === latest.id}
+							onClick={() => void archiveStory(latest)}
+						>
+							移出
 						</button>
 					</div>
 				</div>

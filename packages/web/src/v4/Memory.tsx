@@ -156,7 +156,22 @@ export function Memory() {
 			<div className="v4err">{fieldError.text}</div>
 		) : null;
 
-	if (memory.error !== null) return <div className="v4err">{memory.error}</div>;
+	if (memory.error !== null) {
+		return (
+			<section data-view="memory">
+				<div className="v4err">
+					<span>{memory.error}</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={memory.reload}
+					>
+						重试
+					</button>
+				</div>
+			</section>
+		);
+	}
 	if (data === null) return <p className="v4empty">正在读取记忆…</p>;
 	const page = data.pages.find((item) => item.id === pageId) ?? null;
 
@@ -167,7 +182,12 @@ export function Memory() {
 					<h1>记忆</h1>
 				</div>
 			</div>
-			<div className="subtabs" ref={subtabsRef}>
+			<div
+				className="subtabs"
+				role="tablist"
+				aria-label="记忆分页"
+				ref={subtabsRef}
+			>
 				{TABS.filter(
 					([id]) =>
 						id !== "canon" ||
@@ -176,6 +196,7 @@ export function Memory() {
 				).map(([id, label]) => (
 					<button
 						type="button"
+						role="tab"
 						key={id}
 						aria-selected={tab === id}
 						onClick={() => setSearch({ tab: id })}
@@ -187,7 +208,16 @@ export function Memory() {
 
 			{tab === "canon" ? (
 				canon.error !== null ? (
-					<div className="v4err">{canon.error}</div>
+					<div className="v4err">
+						<span>{canon.error}</span>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={canon.reload}
+						>
+							重试
+						</button>
+					</div>
 				) : canon.data === null ? (
 					<p className="v4empty">正在读取原著…</p>
 				) : canon.data.bound === null ? (

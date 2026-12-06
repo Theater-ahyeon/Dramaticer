@@ -9,7 +9,6 @@ const ReadingPrefsPopover = lazy(() =>
 		default: m.ReadingPrefsPopover,
 	})),
 );
-import { useShellActions } from "./shell-actions";
 import {
 	exportStoryBookFile,
 	exportStoryChatFile,
@@ -81,7 +80,6 @@ export function PlayHeader({
 }) {
 	const navigate = useNavigate();
 	const toast = useToast();
-	const shell = useShellActions();
 	const sandboxHost = useStorySandboxHost();
 	const [headMenu, setHeadMenu] = useState(false);
 	const [renaming, setRenaming] = useState(false);
@@ -183,15 +181,23 @@ export function PlayHeader({
 				<div className="ttl">
 					<Cover storyId={storyId} title={title} />
 					<h1 title={title}>{title}</h1>
-					<TLink
-						className="head-status-pill"
-						to="/settings"
-						title="当前正文模型与写法（前往全局设置修改模型）"
-					>
-						<span>{writerModelLabel || "未连模型"}</span>
+					<span className="head-status-pill">
+						<TLink
+							to="/settings"
+							className="head-status-link"
+							title="当前正文模型（点击前往全局设置修改）"
+						>
+							{writerModelLabel || "未连模型"}
+						</TLink>
 						<span aria-hidden="true">·</span>
-						<span>{modeLabel}</span>
-					</TLink>
+						<TLink
+							to={`/stories/${encodeURIComponent(storyId)}/prefs`}
+							className="head-status-link"
+							title="当前写法（点击前往本故事设置）"
+						>
+							{modeLabel}
+						</TLink>
+					</span>
 					{branches.length > 1 ? (
 						<select
 							className="branchsel"
@@ -270,6 +276,7 @@ export function PlayHeader({
 						type="button"
 						className="btn ghost sm"
 						aria-label="打开分支树"
+						title="查看故事分支与历史版本"
 						onClick={onOpenTree}
 					>
 						分支树{branches.length > 1 ? ` · ${branches.length}` : ""}
@@ -282,6 +289,7 @@ export function PlayHeader({
 									type="button"
 									className="btn ghost sm"
 									aria-label={overlay.label}
+									title={overlay.label}
 									onClick={() => sandboxHost.openHost(overlay.id)}
 								>
 									{overlay.icon ? `${overlay.icon} ` : ""}
@@ -293,6 +301,7 @@ export function PlayHeader({
 							<button
 								type="button"
 								className="btn ghost sm"
+								title="打开角色卡自定义面板"
 								onClick={() => sandboxHost.openHost()}
 							>
 								原卡面板
@@ -304,29 +313,12 @@ export function PlayHeader({
 							type="button"
 							className="btn ghost sm"
 							aria-pressed={stageModeOpen}
+							title="切换视觉舞台模式"
 							onClick={onToggleStageMode}
 						>
 							舞台模式
 						</button>
 					) : null}
-					<button
-						type="button"
-						className="btn ghost sm head-desktop-tool"
-						aria-label="打开助手"
-						title="助手（Ctrl+Shift+A）"
-						onClick={shell.openAssistant}
-					>
-						助手
-					</button>
-					<button
-						type="button"
-						className="btn ghost sm head-desktop-tool"
-						aria-label="打开检视器"
-						title="检视器（Ctrl+.）"
-						onClick={shell.openInspector}
-					>
-						检视
-					</button>
 					{onToggleDesktopDock !== undefined ? (
 						<button
 							type="button"
@@ -344,6 +336,7 @@ export function PlayHeader({
 						className="btn sm dockbtn"
 						aria-expanded={dockOpen}
 						aria-controls="dock"
+						title="打开停靠栏"
 						onClick={onOpenDock}
 					>
 						边栏
@@ -353,6 +346,7 @@ export function PlayHeader({
 							type="button"
 							className="btn ghost sm"
 							aria-label="故事菜单"
+							title="更多故事操作"
 							aria-haspopup="menu"
 							aria-expanded={headMenu}
 							onClick={() => setHeadMenu((value) => !value)}
@@ -435,38 +429,27 @@ export function PlayHeader({
 								>
 									本故事设置
 								</TLink>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => {
-										setHeadMenu(false);
-										shell.openAssistant();
-									}}
-								>
-									助手
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => {
-										setHeadMenu(false);
-										shell.openInspector();
-									}}
-								>
-									检视器
-								</button>
 								{confirmRemove ? (
-									<button
-										type="button"
-										role="menuitem"
-										className="danger"
-										onClick={() => {
-											setHeadMenu(false);
-											void removeStory();
-										}}
-									>
-										确认移出书架
-									</button>
+									<div className="headmenu-confirm" aria-label="确认移出书架">
+										<button
+											type="button"
+											role="menuitem"
+											onClick={() => setConfirmRemove(false)}
+										>
+											取消
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											className="danger"
+											onClick={() => {
+												setHeadMenu(false);
+												void removeStory();
+											}}
+										>
+											确认移出
+										</button>
+									</div>
 								) : (
 									<button
 										type="button"

@@ -212,14 +212,14 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		// 6) P1-9 三分组 checklist：放行 media.example.com 到 media（只进 img/media/font，不进 script-src / connect-src！）
 		const notice = page.locator(".sandbox-notice");
 		await expect(notice).toBeVisible();
-		await expect(notice).toContainText("图床与静态媒体");
-		await expect(notice).toContainText("公开前端 CDN");
-		await expect(notice).toContainText("自定义 API");
+		await expect(notice).toContainText("图片与媒体");
+		await expect(notice).toContainText("脚本与样式");
+		await expect(notice).toContainText("网络请求（高风险）");
 		await expect(notice.getByRole("button", { name: "放行全部" })).toHaveCount(
 			0,
 		);
 		const mediaGroup = notice.locator(".sandbox-notice-group", {
-			hasText: "图床与静态媒体",
+			hasText: "图片与媒体",
 		});
 		await mediaGroup.getByLabel("media.example.com").check();
 		await notice.getByRole("button", { name: "确认放行所选权限" }).click();

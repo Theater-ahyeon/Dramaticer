@@ -151,10 +151,10 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(page.locator('[data-view="play"]')).toBeVisible();
 
-		// 桌面端写法与批注直接可见；手机端收在「＋」里。批注默认关，这里打开。
-		const notesToggle = page.locator(".cmp .tog", { hasText: "批注" });
+		// 桌面端侧边记录直接可见；手机端收在「＋」里。侧边记录默认关，这里打开。
+		const notesToggle = page.locator(".cmp .tog", { hasText: "侧边记录" });
 		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
 		await notesToggle.click();
@@ -173,20 +173,21 @@ test.describe("故事页：正文、批注与输入台", () => {
 		await expectNoHorizontalOverflow(page);
 		await observeStages(page);
 
-		// 推进的档位在推进按钮旁的下拉里，选中即发出。
+		// 继续生成的步长在下拉里单选切换（防误触，不直接发请求），点主按钮才发出。
 		const pushWith = async (label: string) => {
-			await page.getByRole("button", { name: "选择推进多少" }).click();
+			await page.getByRole("button", { name: "选择生成步长与方向" }).click();
 			await page
-				.getByRole("menuitem", { name: new RegExp(`^${label}`) })
+				.getByRole("menuitemradio", { name: new RegExp(`^${label}`) })
 				.click();
+			await page.getByRole("button", { name: /^继续生成/ }).click();
 		};
 		const committed = page
 			.locator(".notes .fno")
 			.filter({ hasText: /^第 \d+ 楼$/ });
 
-		// 快速写法：推进「一场」把档位带进请求，等待期间显示正文进度。
+		// 快速写法：继续生成「本场」把档位带进请求，等待期间显示正文进度。
 		await resetStageLog(page);
-		await pushWith("一场");
+		await pushWith("本场");
 		await expect
 			.poll(() => stageLog(page), { timeout: 30_000 })
 			.toEqual(expect.arrayContaining(["写正文"]));
@@ -224,11 +225,11 @@ test.describe("故事页：正文、批注与输入台", () => {
 		});
 		await page.reload();
 		await expect(
-			page.getByRole("button", { name: "选择推进多少" }),
+			page.getByRole("button", { name: "选择生成步长与方向" }),
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
-		await pushWith("跳跃");
+		await pushWith("跳转");
 		await expect
 			.poll(() => stageLog(page), { timeout: 30_000 })
 			.toEqual(
@@ -246,11 +247,11 @@ test.describe("故事页：正文、批注与输入台", () => {
 		});
 		await page.reload();
 		await expect(
-			page.getByRole("button", { name: "选择推进多少" }),
+			page.getByRole("button", { name: "选择生成步长与方向" }),
 		).toBeVisible();
 		await observeStages(page);
 		await resetStageLog(page);
-		await pushWith("一步");
+		await pushWith("单段");
 		await expect
 			.poll(() => stageLog(page), { timeout: 30_000 })
 			.toEqual(expect.arrayContaining(["起草", "自查"]));
@@ -282,9 +283,9 @@ test.describe("故事页：正文、批注与输入台", () => {
 			.poll(() => totalNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(before);
 
-		// 批注整体关闭后再打开，正文仍然可读。
+		// 侧边记录整体关闭后再打开，正文仍然可读。
 		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "true");
 		await notesToggle.click();
@@ -352,9 +353,9 @@ test.describe("故事页：正文、批注与输入台", () => {
 		expect((cmpBox?.y ?? 0) + (cmpBox?.height ?? 0)).toBeLessThanOrEqual(
 			railBox?.y ?? 0,
 		);
-		// 空着时主按钮是推进，有字时变成发送。
+		// 空着时主按钮是继续生成，有字时变成发送。
 		const pushBox = await page
-			.getByRole("button", { name: /^推进/ })
+			.getByRole("button", { name: /^继续生成/ })
 			.boundingBox();
 		expect(pushBox?.height ?? 0).toBeGreaterThanOrEqual(44);
 		await page.locator(".say textarea").fill("看看门外");
@@ -419,23 +420,24 @@ test.describe("故事页：正文、批注与输入台", () => {
 			}
 		});
 		await page.goto(`/stories/${storyId}/play`);
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		await page.getByRole("button", { name: "本轮选项" }).click();
 		const once = page.locator(".once");
-		await once.locator("summary").click();
 		const tools = once.getByRole("button", { name: "工具查阅" });
 		await expect(tools).toHaveAttribute("aria-pressed", "true");
 		await tools.click();
 		await expect(tools).toHaveAttribute("aria-pressed", "false");
-		await expect(once.locator("summary")).toHaveText("本轮 · 改了 1 项");
+		await expect(once.locator(".once-title")).toHaveText(
+			"本轮开关 · 改了 1 项",
+		);
 
-		const push = page.getByRole("button", { name: /^推进/ });
+		const push = page.getByRole("button", { name: /^继续生成/ });
 		const committed = page
 			.locator(".notes .fno")
 			.filter({ hasText: /^第 \d+ 楼$/ });
 		await push.click();
 		await expect(committed).toHaveCount(2, { timeout: 60_000 });
 		expect(bodies.at(-1)?.features).toEqual({ tools: false });
-		await expect(once.locator("summary")).toHaveText("本轮");
+		await expect(once.locator(".once-title")).toHaveText("本轮开关");
 
 		await push.click();
 		await expect(committed).toHaveCount(3, { timeout: 60_000 });

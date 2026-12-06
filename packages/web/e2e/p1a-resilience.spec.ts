@@ -231,7 +231,7 @@ async function captureMemoryBaseline(
 	const memoryView = page.locator('[data-view="memory"]');
 	await expect(memoryView).toBeVisible();
 
-	await memoryView.getByRole("button", { name: "此刻局面" }).click();
+	await memoryView.getByRole("tab", { name: "此刻局面" }).click();
 	const situation = memoryView.locator(".situation");
 	await expect(situation).toBeVisible();
 	const situationText = await situation.innerText();
@@ -239,7 +239,7 @@ async function captureMemoryBaseline(
 	await assertPrimaryUiClean(memoryView);
 	await expectNoHorizontalOverflow(page);
 
-	await memoryView.getByRole("button", { name: "时间线" }).click();
+	await memoryView.getByRole("tab", { name: "时间线" }).click();
 	const timelineSpine = memoryView.locator(".spine");
 	await expect(timelineSpine).toBeVisible();
 	const timelineCount = await timelineSpine.locator("details").count();
@@ -372,9 +372,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 				res.url().endsWith(`/api/stories/${storyId}/background/replay`) &&
 				res.request().method() === "POST",
 		);
-		await dockHealth
-			.getByRole("button", { name: "确定性重算（不耗模型）" })
-			.click();
+		await dockHealth.getByRole("button", { name: "重新计算" }).click();
 		const replayRes = await replayWait;
 		expect(replayRes.status()).toBe(200);
 		const replayJson = (await replayRes.json()) as {
@@ -466,9 +464,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 				res.url().endsWith(`/api/stories/${storyId}/background/replay`) &&
 				res.request().method() === "POST",
 		);
-		await dockHealth
-			.getByRole("button", { name: "从该楼重放（重跑后台结算）" })
-			.click();
+		await dockHealth.getByRole("button", { name: "重新提取" }).click();
 		const midFailRes = await midFailWait;
 		expect(midFailRes.status()).toBe(200);
 		const midFailJson = (await midFailRes.json()) as {
@@ -501,9 +497,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 				res.url().endsWith(`/api/stories/${storyId}/background/replay`) &&
 				res.request().method() === "POST",
 		);
-		await dockHealth
-			.getByRole("button", { name: "从该楼重放（重跑后台结算）" })
-			.click();
+		await dockHealth.getByRole("button", { name: "重新提取" }).click();
 		const firstRecoverRes = await firstRecoverWait;
 		expect(firstRecoverRes.status()).toBe(200);
 		expect(
@@ -521,9 +515,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 				res.url().endsWith(`/api/stories/${storyId}/background/replay`) &&
 				res.request().method() === "POST",
 		);
-		await dockHealth
-			.getByRole("button", { name: "从该楼重放（重跑后台结算）" })
-			.click();
+		await dockHealth.getByRole("button", { name: "重新提取" }).click();
 		const secondRecoverRes = await secondRecoverWait;
 		expect(secondRecoverRes.status()).toBe(200);
 		expect(
@@ -531,7 +523,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 		).toBe("committed");
 
 		await expect(dockHealth).toHaveClass(/is-yellow/);
-		await expect(dockHealth).toContainText("有待重放分支（1 条）");
+		await expect(dockHealth).toContainText("有待同步分支（1 条）");
 		await expect(dockHealth).toContainText("分叉自第");
 		await assertPrimaryUiClean(page.locator("#dock"));
 		await expectNoHorizontalOverflow(page);
@@ -544,7 +536,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 
 		await openDock(page);
 		await expect(dockHealth).toHaveClass(/is-yellow/);
-		await expect(dockHealth).toContainText("有待重放分支（1 条）");
+		await expect(dockHealth).toContainText("有待同步分支（1 条）");
 		await expect(dockHealth).toContainText("当前分支");
 
 		const siblingRecoverWait = page.waitForResponse(
@@ -552,9 +544,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 				res.url().endsWith(`/api/stories/${storyId}/background/replay`) &&
 				res.request().method() === "POST",
 		);
-		await dockHealth
-			.getByRole("button", { name: "从该楼重放（重跑后台结算）" })
-			.click();
+		await dockHealth.getByRole("button", { name: "重新提取" }).click();
 		const siblingRecoverRes = await siblingRecoverWait;
 		expect(siblingRecoverRes.status()).toBe(200);
 		expect(

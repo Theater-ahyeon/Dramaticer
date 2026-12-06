@@ -52,7 +52,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		});
 		expect(locked.ok()).toBeTruthy();
 		await page.goto(`/stories/${storyId}/play`);
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
+		await page.getByRole("button", { name: "本轮选项" }).click();
 		await expect(
 			page.getByRole("group", { name: "写法" }).getByRole("button", {
 				name: "深度",
@@ -76,7 +76,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 			{ timeout: 30_000 },
 		);
 
-		await page.getByRole("button", { name: "检视器" }).first().click();
+		await page.keyboard.press("Control+.");
 		const run = page.getByRole("region", { name: "运行记录" });
 		await expect(run).toContainText("模型请求");
 		await expect(run).toContainText("工具调用");
@@ -94,8 +94,8 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 			if (!response.url().includes("/scene-control")) return;
 			results.push(await response.json());
 		});
-		await page.getByRole("button", { name: "写法与本轮设置" }).click();
-		await page.getByRole("button", { name: "结束这一场" }).click();
+		await page.getByRole("button", { name: "本轮选项" }).click();
+		await page.getByRole("button", { name: "结束当前场" }).click();
 		await expect.poll(() => results.length).toBe(1);
 		expect(
 			results[0]?.scenes.filter((scene) => scene.endNodeId !== null),
@@ -107,7 +107,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		await expect.poll(() => results.length).toBe(2);
 
 		await jump.fill("次日入夜");
-		await page.getByRole("button", { name: "切场", exact: true }).click();
+		await page.getByRole("button", { name: "切入新场景", exact: true }).click();
 		await expect.poll(() => results.length).toBe(3);
 		await expectNoHorizontalOverflow(page);
 	});

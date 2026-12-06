@@ -43,8 +43,9 @@ test.describe("新界面设置页", () => {
 				.getByRole("button", { name: "我" }),
 		).toHaveAttribute("aria-pressed", "true");
 
-		// Ticket 04 新增写作拨盘：主角人称、角色人称、输入处理（含与替我行动协同）、防媚 User、去油腻。
+		// Ticket 04 新增写作拨盘：主角人称、角色人称（收在「更多称呼设置」）、输入处理、保持立场、减少套话。
 		const reloadedDialsBefore = page.locator("#dials");
+		await reloadedDialsBefore.locator(".dial-more > summary").click();
 		const protagonistPerson = reloadedDialsBefore.getByRole("group", {
 			name: "主角人称",
 			exact: true,
@@ -90,14 +91,14 @@ test.describe("新界面设置页", () => {
 		).toHaveAttribute("aria-checked", "false");
 
 		const antiSycophancy = reloadedDialsBefore.getByRole("switch", {
-			name: "防媚 User",
+			name: "保持立场",
 			exact: true,
 		});
 		await antiSycophancy.click();
 		await expect(antiSycophancy).toHaveAttribute("aria-checked", "true");
 
 		const antiGrease = reloadedDialsBefore.getByRole("switch", {
-			name: "去油腻",
+			name: "减少套话",
 			exact: true,
 		});
 		await antiGrease.click();
@@ -105,6 +106,7 @@ test.describe("新界面设置页", () => {
 
 		await page.reload();
 		const reloadedDials = page.locator("#dials");
+		await reloadedDials.locator(".dial-more > summary").click();
 		await expect(
 			reloadedDials
 				.getByRole("group", { name: "主角人称", exact: true })
@@ -124,10 +126,10 @@ test.describe("新界面设置页", () => {
 			reloadedDials.getByRole("switch", { name: "替我行动", exact: true }),
 		).toHaveAttribute("aria-checked", "false");
 		await expect(
-			reloadedDials.getByRole("switch", { name: "防媚 User", exact: true }),
+			reloadedDials.getByRole("switch", { name: "保持立场", exact: true }),
 		).toHaveAttribute("aria-checked", "true");
 		await expect(
-			reloadedDials.getByRole("switch", { name: "去油腻", exact: true }),
+			reloadedDials.getByRole("switch", { name: "减少套话", exact: true }),
 		).toHaveAttribute("aria-checked", "true");
 
 		// P1-10：全局外观不在单故事 prefs 出现；在全局设置页固定暗色并持久化，改回跟随系统去掉固定。
@@ -135,22 +137,20 @@ test.describe("新界面设置页", () => {
 
 		// 功能页：默认标准档，且不再有「模型」分页，Cordis 插件控制台纯中文无英文 schema 键。
 		await expect(
-			page.locator(".subtabs").getByRole("button", { name: "模型" }),
+			page.locator(".subtabs").getByRole("tab", { name: "模型" }),
 		).toHaveCount(0);
-		await page
-			.locator(".subtabs")
-			.getByRole("button", { name: "功能" })
-			.click();
+		await page.locator(".subtabs").getByRole("tab", { name: "功能" }).click();
 		const pluginConsole = page.getByRole("region", { name: "能力组合与扩展" });
 		await expect(pluginConsole).toBeVisible();
 		await expect(
-			pluginConsole.getByRole("button", { name: /次世代原生/ }),
+			pluginConsole.getByRole("button", { name: /原生模式/ }),
 		).toHaveAttribute("aria-pressed", "true");
 		const consoleText = (await pluginConsole.innerText()).toLowerCase();
 		expect(consoleText).not.toContain("native.");
 		expect(consoleText).not.toContain("compat.");
 		expect(consoleText).not.toContain("capabilitygroup");
-		// 互斥拦截 + 一键切换建议
+		// 展开按模块微调，验证互斥拦截 + 一键切换建议
+		await pluginConsole.locator(".plugin-advanced > summary").click();
 		await pluginConsole.getByRole("switch", { name: "原样设定书触发" }).click();
 		const conflictBanner = page.getByTestId("plugin-conflict-banner");
 		await expect(conflictBanner).toBeVisible();
@@ -162,7 +162,7 @@ test.describe("新界面设置页", () => {
 		await expect(
 			pluginConsole.getByRole("switch", { name: "原样设定书触发" }),
 		).toHaveAttribute("aria-checked", "true");
-		await pluginConsole.getByRole("button", { name: /次世代原生/ }).click();
+		await pluginConsole.getByRole("button", { name: /原生模式/ }).click();
 		await expect(
 			pluginConsole.getByRole("switch", { name: "原生世界图谱" }),
 		).toHaveAttribute("aria-checked", "true");
@@ -179,7 +179,7 @@ test.describe("新界面设置页", () => {
 		await expect(rerolls.locator("tbody tr")).toHaveCount(7);
 		await expect(rerolls).toContainText("未选原因");
 		await page.keyboard.press("Escape");
-		const tier = page.locator(".vh .seg");
+		const tier = page.locator(".feat-tier-bar .seg");
 		await expect(tier.getByRole("button", { name: "标准" })).toHaveAttribute(
 			"aria-pressed",
 			"true",
@@ -216,10 +216,7 @@ test.describe("新界面设置页", () => {
 		await expect(scribe).toHaveAttribute("aria-checked", "false");
 		await expect.poll(() => enabledCount(page)).toBe(beforeToggle - 1);
 		await page.reload();
-		await page
-			.locator(".subtabs")
-			.getByRole("button", { name: "功能" })
-			.click();
+		await page.locator(".subtabs").getByRole("tab", { name: "功能" }).click();
 		await expect(
 			page.getByRole("switch", { name: "自动记录" }),
 		).toHaveAttribute("aria-checked", "false");

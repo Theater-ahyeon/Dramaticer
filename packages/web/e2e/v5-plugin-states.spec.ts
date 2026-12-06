@@ -78,6 +78,7 @@ test.describe("Cordis 三态热切换、互斥冲突横幅、mid-story retain �
 		await expect(
 			consoleRegion.locator('[data-profile-id="next-gen-native"]'),
 		).toHaveAttribute("aria-pressed", "true");
+		await consoleRegion.locator(".plugin-advanced > summary").click();
 		await expect(
 			consoleRegion.getByRole("switch", { name: "原卡前端渲染沙箱" }),
 		).toHaveAttribute("aria-checked", "false");
@@ -170,6 +171,7 @@ test.describe("Cordis 三态热切换、互斥冲突横幅、mid-story retain �
 		await expect(
 			consoleRegion.locator('[data-profile-id="next-gen-native"]'),
 		).toHaveAttribute("aria-pressed", "true");
+		await consoleRegion.locator(".plugin-advanced > summary").click();
 		await expect(
 			consoleRegion.getByRole("switch", { name: "原卡前端渲染沙箱" }),
 		).toHaveAttribute("aria-checked", "false");

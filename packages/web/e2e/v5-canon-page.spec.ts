@@ -98,7 +98,10 @@ async function openContext(page: Page): Promise<void> {
 		await expect(page.locator(".dockwrap")).toHaveClass(/open/);
 	}
 	await page.getByRole("tab", { name: "上下文" }).click();
-	await page.getByRole("button", { name: "导演与大纲" }).click();
+	await page
+		.locator(".ctxbar")
+		.getByRole("button", { name: /导演与大纲/ })
+		.click();
 }
 
 async function closeContext(page: Page): Promise<void> {

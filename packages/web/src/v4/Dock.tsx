@@ -162,13 +162,15 @@ export function Dock({
 				)
 			: null;
 	useEffect(() => {
-		if (category === null && categories[0] !== undefined) {
-			setCategory(categories[0].id);
+		if (categories.length === 0) return;
+		if (category === null || !categories.some((item) => item.id === category)) {
+			setCategory(categories[0]?.id ?? null);
 		}
 	}, [category, categories]);
 
 	const base = `/stories/${encodeURIComponent(storyId)}`;
-	const active = categories.find((item) => item.id === category) ?? null;
+	const active =
+		categories.find((item) => item.id === category) ?? categories[0] ?? null;
 
 	return (
 		<aside className="dock" id="dock">
@@ -216,6 +218,22 @@ export function Dock({
 
 				{tab === "mem" ? (
 					<div className="sec">
+						{memory.error !== null ? (
+							<div className="v4err">
+								<span>{memory.error}</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={memory.reload}
+								>
+									重试
+								</button>
+							</div>
+						) : memory.loading && memory.data === null ? (
+							<p className="muted" style={{ fontSize: 13 }}>
+								正在读取记忆…
+							</p>
+						) : null}
 						<div className="label">
 							<span>在场</span>
 							<Link
@@ -310,7 +328,7 @@ export function Dock({
 							)}
 						</div>
 						<div className="label">
-							<span>快要相关</span>
+							<span>即将涉及</span>
 						</div>
 						<div className="rows">
 							{(memory.data?.soon ?? []).length === 0 &&
@@ -367,7 +385,22 @@ export function Dock({
 								)}
 							</span>
 						</div>
-						{context.data !== null && context.data.breakdown === null ? (
+						{context.error !== null ? (
+							<div className="v4err">
+								<span>{context.error}</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={context.reload}
+								>
+									重试
+								</button>
+							</div>
+						) : context.loading && context.data === null ? (
+							<p className="muted" style={{ fontSize: 13 }}>
+								正在读取上下文…
+							</p>
+						) : context.data !== null && context.data.breakdown === null ? (
 							<p className="v4empty" style={{ padding: 0 }}>
 								暂无
 							</p>
@@ -401,7 +434,7 @@ export function Dock({
 											}}
 											title={`${item.label}（${pct}%）`}
 											aria-label={`${item.label} ${pct}%`}
-											aria-pressed={item.id === category}
+											aria-pressed={item.id === active?.id}
 											onClick={() => setCategory(item.id)}
 										/>
 									);
@@ -416,12 +449,12 @@ export function Dock({
 											? Math.round((item.tokens / catTotal) * 100)
 											: 0;
 									return (
-										// biome-ignore lint/a11y/useKeyWithClickEvents: 上方色带已提供完整键盘按钮
-										<span
+										<button
+											type="button"
 											key={item.id}
 											className="legenditem"
-											data-active={item.id === category || undefined}
-											style={{ cursor: "pointer" }}
+											data-active={item.id === active?.id || undefined}
+											aria-pressed={item.id === active?.id}
 											onClick={() => setCategory(item.id)}
 										>
 											<i
@@ -433,7 +466,7 @@ export function Dock({
 											<span className="num">
 												{formatTokens(item.tokens)} · {pct}%
 											</span>
-										</span>
+										</button>
 									);
 								})}
 							</div>
