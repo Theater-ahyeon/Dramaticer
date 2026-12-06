@@ -66,9 +66,11 @@ export function PlaySearchBar({
 	const [noteDraft, setNoteDraft] = useState("");
 	const [jumpMiss, setJumpMiss] = useState<string | null>(null);
 	const inputRef = useRef<HTMLInputElement | null>(null);
+	const hasJumpedRef = useRef(false);
 
 	useEffect(() => {
 		if (!open) return;
+		hasJumpedRef.current = false;
 		if (mode === "search") {
 			requestAnimationFrame(() => inputRef.current?.focus());
 		}
@@ -104,14 +106,22 @@ export function PlaySearchBar({
 
 	if (!open) return null;
 
-	const currentHit = hits[activeIdx] ?? null;
+	const safeActiveIdx =
+		hits.length === 0 ? 0 : Math.min(activeIdx, hits.length - 1);
+	const currentHit = hits[safeActiveIdx] ?? null;
+
+	const jumpToHitIndex = (index: number) => {
+		const hit = hits[index];
+		if (hit === undefined) return;
+		setActiveIdx(index);
+		hasJumpedRef.current = true;
+		onJumpNode(hit.nodeId);
+	};
 
 	const stepHit = (delta: 1 | -1) => {
 		if (hits.length === 0) return;
-		const nextIdx = (activeIdx + delta + hits.length) % hits.length;
-		setActiveIdx(nextIdx);
-		const hit = hits[nextIdx];
-		if (hit !== undefined) onJumpNode(hit.nodeId);
+		const nextIdx = (safeActiveIdx + delta + hits.length) % hits.length;
+		jumpToHitIndex(nextIdx);
 	};
 
 	const runJump = () => {
@@ -121,7 +131,7 @@ export function PlaySearchBar({
 			return;
 		}
 		if (currentHit !== null) {
-			onJumpNode(currentHit.nodeId);
+			jumpToHitIndex(safeActiveIdx);
 		}
 	};
 
@@ -173,11 +183,12 @@ export function PlaySearchBar({
 							type="search"
 							className="v4in play-search-input"
 							aria-label="搜索剧情关键词或输入楼层号"
-							placeholder="搜关键词，或输入 #12 跳到指定楼层…"
+							placeholder="搜索关键词，或输入 #12 跳到指定楼层"
 							value={query}
 							onChange={(event) => {
 								setQuery(event.target.value);
 								setActiveIdx(0);
+								hasJumpedRef.current = false;
 								setJumpMiss(null);
 							}}
 							onKeyDown={(event) => {
@@ -187,7 +198,11 @@ export function PlaySearchBar({
 									if (jumpTargetNo !== null) {
 										runJump();
 									} else if (hits.length > 0) {
-										stepHit(event.shiftKey ? -1 : 1);
+										if (!hasJumpedRef.current) {
+											jumpToHitIndex(event.shiftKey ? hits.length - 1 : 0);
+										} else {
+											stepHit(event.shiftKey ? -1 : 1);
+										}
 									}
 								}
 							}}
@@ -198,10 +213,10 @@ export function PlaySearchBar({
 							</button>
 						) : query.trim() !== "" ? (
 							<div className="play-search-nav">
-								<span className="num play-search-count">
+								<span className="num play-search-count" aria-live="polite">
 									{hits.length === 0
 										? "0 处"
-										: `${activeIdx + 1} / ${hits.length}`}
+										: `${safeActiveIdx + 1} / ${hits.length}`}
 								</span>
 								<button
 									type="button"
@@ -239,7 +254,7 @@ export function PlaySearchBar({
 						<button
 							type="button"
 							className="play-search-preview"
-							onClick={() => onJumpNode(currentHit.nodeId)}
+							onClick={() => jumpToHitIndex(safeActiveIdx)}
 						>
 							<span className="flr-no-pill">
 								{currentHit.floorNo !== null
@@ -250,6 +265,12 @@ export function PlaySearchBar({
 							</span>
 							<span>{currentHit.snippet}</span>
 						</button>
+					) : query.trim() !== "" && jumpTargetNo === null ? (
+						<p className="muted play-search-hint">
+							{hasMore
+								? "已加载楼层中无匹配结果，可点击「加载更早楼层」继续查找。"
+								: "未找到匹配内容。"}
+						</p>
 					) : null}
 				</div>
 			) : (

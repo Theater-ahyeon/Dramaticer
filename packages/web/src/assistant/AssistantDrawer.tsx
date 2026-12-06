@@ -111,10 +111,12 @@ export function AssistantDrawer({
 	>([]);
 	const [reviewFilter, setReviewFilter] = useState(REVIEW_FILTER_ALL);
 	const [reviewBusyId, setReviewBusyId] = useState<string | null>(null);
+	const [reviewBatchBusy, setReviewBatchBusy] = useState(false);
 	const [reviewError, setReviewError] = useState<{
 		readonly id: string;
 		readonly message: string;
 	} | null>(null);
+	const lastPromptRef = useRef<string | null>(null);
 	const runRef = useRef(run);
 	runRef.current = run;
 	const queryRef = useRef(query);
@@ -190,7 +192,9 @@ export function AssistantDrawer({
 		setReviewCards([]);
 		setReviewConversations([]);
 		setReviewBusyId(null);
+		setReviewBatchBusy(false);
 		setReviewError(null);
+		lastPromptRef.current = null;
 		const stored = readStoredConversation(storyId);
 		if (stored !== null) {
 			setList((previous) => selectConversation(previous, stored));
@@ -463,12 +467,13 @@ export function AssistantDrawer({
 		}
 	};
 
-	const sendMessage = async (): Promise<void> => {
+	const sendMessage = async (overrideText?: string): Promise<void> => {
 		if (active === null || streaming || status?.status === "running") return;
-		const text = input.trim();
+		const text = (overrideText ?? input).trim();
 		if (text.length === 0) return;
 		const targetId = active.id;
-		setInput("");
+		lastPromptRef.current = text;
+		if (overrideText === undefined) setInput("");
 		setError(null);
 		setStreaming(true);
 		setRun(createAssistantRunState(runRef.current.lastSeq));
@@ -509,7 +514,7 @@ export function AssistantDrawer({
 		} catch (value) {
 			if (activeIdRef.current === targetId) {
 				setError(value);
-				if (!receivedEvent) setInput(text);
+				if (!receivedEvent && overrideText === undefined) setInput(text);
 			}
 		} finally {
 			setStreaming(false);
@@ -519,6 +524,21 @@ export function AssistantDrawer({
 			await loadConversations(queryRef.current);
 			await refreshPendingActions();
 		}
+	};
+
+	const lastRetryPrompt = useMemo(() => {
+		for (let i = messages.length - 1; i >= 0; i -= 1) {
+			const msg = messages[i];
+			if (msg?.role === "user" && msg.text.trim().length > 0) {
+				return msg.text.trim();
+			}
+		}
+		return lastPromptRef.current;
+	}, [messages]);
+
+	const retryLastMessage = async (): Promise<void> => {
+		if (lastRetryPrompt === null) return;
+		await sendMessage(lastRetryPrompt);
 	};
 
 	const cancelRun = async (): Promise<void> => {
@@ -567,7 +587,7 @@ export function AssistantDrawer({
 	}, [reviewConversations, list.conversations]);
 
 	const approveReviewAction = async (id: string): Promise<void> => {
-		if (reviewBusyId !== null) return;
+		if (reviewBusyId !== null || reviewBatchBusy) return;
 		setReviewBusyId(id);
 		setReviewError(null);
 		try {
@@ -586,7 +606,7 @@ export function AssistantDrawer({
 		id: string,
 		reason: string,
 	): Promise<void> => {
-		if (reviewBusyId !== null) return;
+		if (reviewBusyId !== null || reviewBatchBusy) return;
 		setReviewBusyId(id);
 		setReviewError(null);
 		try {
@@ -604,7 +624,7 @@ export function AssistantDrawer({
 		id: string,
 		action: "approve" | "reject",
 	): Promise<void> => {
-		if (reviewBusyId !== null) return;
+		if (reviewBusyId !== null || reviewBatchBusy) return;
 		setReviewBusyId(id);
 		setReviewError(null);
 		try {
@@ -623,6 +643,59 @@ export function AssistantDrawer({
 		}
 	};
 
+	const approveAllReviewItems = async (
+		cardIds: readonly string[],
+		actionIds: readonly string[],
+	): Promise<void> => {
+		if (reviewBusyId !== null || reviewBatchBusy) return;
+		if (cardIds.length === 0 && actionIds.length === 0) return;
+		setReviewBatchBusy(true);
+		setReviewError(null);
+		let approvedCount = 0;
+		let failedCount = 0;
+		let firstError: { readonly id: string; readonly message: string } | null =
+			null;
+		try {
+			for (const id of cardIds) {
+				setReviewBusyId(id);
+				try {
+					await assistantApi.decideProposal(id, "approve");
+					approvedCount += 1;
+				} catch (value) {
+					failedCount += 1;
+					if (firstError === null) {
+						firstError = { id, message: errorMessage(value) };
+					}
+				}
+			}
+			for (const id of actionIds) {
+				setReviewBusyId(id);
+				try {
+					await assistantApi.approveAction(id);
+					approvedCount += 1;
+				} catch (value) {
+					failedCount += 1;
+					if (firstError === null) {
+						firstError = { id, message: errorMessage(value) };
+					}
+				}
+			}
+			await refreshPendingActions();
+			if (approvedCount > 0) emitStoryMutated(storyId);
+			if (firstError !== null) setReviewError(firstError);
+			if (failedCount === 0) {
+				toast(`已批准全部 ${approvedCount} 项修改`);
+			} else if (approvedCount > 0) {
+				toast(`已批准 ${approvedCount} 项，${failedCount} 项失败`);
+			} else {
+				toast("批准失败，请查看具体错误原因");
+			}
+		} finally {
+			setReviewBusyId(null);
+			setReviewBatchBusy(false);
+		}
+	};
+
 	const statusValue: AssistantConversationStatus =
 		status?.status ?? active?.status ?? "idle";
 
@@ -634,6 +707,8 @@ export function AssistantDrawer({
 			) : null}
 			<aside
 				className="assistant-drawer"
+				role={open ? "dialog" : undefined}
+				aria-modal={open ? "true" : undefined}
 				aria-label="应用内助手"
 				aria-hidden={!open}
 				hidden={!open}
@@ -707,6 +782,7 @@ export function AssistantDrawer({
 							filter={reviewFilter}
 							onFilterChange={setReviewFilter}
 							busyId={reviewBusyId}
+							batchBusy={reviewBatchBusy}
 							error={reviewError}
 							onApproveAction={(id) => void approveReviewAction(id)}
 							onRejectAction={(id, reason) =>
@@ -714,6 +790,9 @@ export function AssistantDrawer({
 							}
 							onApproveCard={(id) => void decideReviewCard(id, "approve")}
 							onRejectCard={(id) => void decideReviewCard(id, "reject")}
+							onApproveAll={(cardIds, actionIds) =>
+								void approveAllReviewItems(cardIds, actionIds)
+							}
 						/>
 					) : (
 						<AssistantChatPane
@@ -728,12 +807,14 @@ export function AssistantDrawer({
 							streaming={streaming}
 							busy={busy}
 							input={input}
+							canRetry={lastRetryPrompt !== null}
 							onInputChange={setInput}
 							onCreateConversation={createConversation}
 							onUpdateConversation={updateConversation}
 							onCancelRun={cancelRun}
 							onCompactContext={compactContext}
-							onSendMessage={sendMessage}
+							onSendMessage={() => sendMessage()}
+							onRetryLast={retryLastMessage}
 						/>
 					)}
 				</div>

@@ -1,6 +1,6 @@
 import type { LlmModelProbe } from "@dramaticer/core";
 import type { ChannelsView } from "@dramaticer/protocol";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import {
@@ -16,8 +16,31 @@ import {
 	newChannelDraft,
 	newModelDraft,
 	parseChannelsDraft,
+	splitChannelPriority,
 } from "./channels-form";
+import { formatFriendlyModelError } from "./model-errors";
 import { settingsErrorsFromFailure } from "./settings-form";
+import { errorText } from "./ui";
+
+function msToSecondsInput(msText: string): string {
+	const trimmed = msText.trim();
+	if (!/^\d+$/.test(trimmed)) return msText;
+	const value = Number(trimmed);
+	if (!Number.isFinite(value)) return msText;
+	const seconds = value / 1000;
+	return Number.isInteger(seconds)
+		? String(seconds)
+		: String(Number(seconds.toFixed(3)));
+}
+
+function secondsInputToMs(secondsText: string): string {
+	const trimmed = secondsText.trim();
+	if (trimmed === "") return "";
+	if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return trimmed;
+	const seconds = Number(trimmed);
+	if (!Number.isFinite(seconds) || seconds < 0) return trimmed;
+	return String(Math.round(seconds * 1000));
+}
 
 function Field({
 	label,
@@ -110,14 +133,40 @@ export function ChannelsAdvanced({
 	const [draftWarnings, setDraftWarnings] = useState<readonly string[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [saved, setSaved] = useState(false);
+	const [dirty, setDirty] = useState(false);
+	const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+	const [secInputs, setSecInputs] = useState<Readonly<Record<string, string>>>(
+		{},
+	);
 	const [probing, setProbing] = useState<string | null>(null);
 	const [probeErrors, setProbeErrors] = useState<
-		Readonly<Record<string, unknown>>
+		Readonly<
+			Record<
+				string,
+				{ readonly summary: string; readonly detail: string | null }
+			>
+		>
 	>({});
 	// 按岗位体检的结果：岗位 → 一句结论或错误。
 	const [roleProbe, setRoleProbe] = useState<
 		Readonly<Record<string, { readonly ok: boolean; readonly text: string }>>
 	>({});
+
+	const loadChannels = useCallback(() => {
+		setLoadError(null);
+		return api
+			.getChannels()
+			.then((next) => {
+				setView(next);
+				setDraft(buildChannelsDraft(next));
+				setSecInputs({});
+				setDirty(false);
+				setLoadError(null);
+			})
+			.catch((error: unknown) => {
+				setLoadError(error);
+			});
+	}, []);
 
 	useEffect(() => {
 		if (initialView !== undefined) return;
@@ -128,6 +177,8 @@ export function ChannelsAdvanced({
 				if (!active) return;
 				setView(next);
 				setDraft(buildChannelsDraft(next));
+				setSecInputs({});
+				setDirty(false);
 			})
 			.catch((error: unknown) => {
 				if (active) setLoadError(error);
@@ -151,7 +202,21 @@ export function ChannelsAdvanced({
 						),
 					},
 		);
+		setDirty(true);
 		setSaved(false);
+	};
+
+	const updateChannelSeconds = (
+		index: number,
+		channelKey: string,
+		field: "retryBaseDelayMs" | "timeoutMs",
+		rawSeconds: string,
+	): void => {
+		setSecInputs((prev) => ({
+			...prev,
+			[`${channelKey}:${field}`]: rawSeconds,
+		}));
+		updateChannel(index, { [field]: secondsInputToMs(rawSeconds) });
 	};
 
 	const updateModel = (index: number, patch: Partial<ModelFormDraft>): void => {
@@ -165,6 +230,7 @@ export function ChannelsAdvanced({
 						),
 					},
 		);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -177,6 +243,7 @@ export function ChannelsAdvanced({
 				? previous
 				: { ...previous, roles: { ...previous.roles, [role]: alias } },
 		);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -186,6 +253,7 @@ export function ChannelsAdvanced({
 				? previous
 				: { ...previous, channels: [...previous.channels, newChannelDraft()] },
 		);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -200,6 +268,7 @@ export function ChannelsAdvanced({
 						models: [...previous.models, newModelDraft(firstChannel)],
 					},
 		);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -214,6 +283,8 @@ export function ChannelsAdvanced({
 						),
 					},
 		);
+		setConfirmDeleteKey(null);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -228,6 +299,8 @@ export function ChannelsAdvanced({
 						),
 					},
 		);
+		setConfirmDeleteKey(null);
+		setDirty(true);
 		setSaved(false);
 	};
 
@@ -271,11 +344,12 @@ export function ChannelsAdvanced({
 				}));
 			})
 			.catch((error: unknown) => {
+				const friendly = formatFriendlyModelError(errorText(error));
 				setRoleProbe((previous) => ({
 					...previous,
 					[role]: {
 						ok: false,
-						text: error instanceof Error ? error.message : String(error),
+						text: friendly.summary,
 					},
 				}));
 			})
@@ -294,7 +368,16 @@ export function ChannelsAdvanced({
 		void api
 			.probeChannel({ alias })
 			.then((result) => {
-				updateModel(index, { probe: result.probe });
+				setDraft((previous) =>
+					previous === null
+						? previous
+						: {
+								...previous,
+								models: previous.models.map((item, position) =>
+									position === index ? { ...item, probe: result.probe } : item,
+								),
+							},
+				);
 				setView((previous) =>
 					previous === null
 						? previous
@@ -309,7 +392,11 @@ export function ChannelsAdvanced({
 				);
 			})
 			.catch((error: unknown) => {
-				setProbeErrors((previous) => ({ ...previous, [alias]: error }));
+				const friendly = formatFriendlyModelError(errorText(error));
+				setProbeErrors((previous) => ({
+					...previous,
+					[alias]: { summary: friendly.summary, detail: friendly.detail },
+				}));
 			})
 			.finally(() => {
 				setProbing(null);
@@ -329,7 +416,10 @@ export function ChannelsAdvanced({
 			.then((next) => {
 				setView(next);
 				setDraft(buildChannelsDraft(next));
+				setSecInputs({});
 				setProbeErrors({});
+				setConfirmDeleteKey(null);
+				setDirty(false);
 				setSaved(true);
 				onSaved?.(next);
 			})
@@ -344,7 +434,10 @@ export function ChannelsAdvanced({
 	const reset = (): void => {
 		if (view === null) return;
 		setDraft(buildChannelsDraft(view));
+		setSecInputs({});
 		setErrors([]);
+		setConfirmDeleteKey(null);
+		setDirty(false);
 		setSaved(false);
 		setProbeErrors({});
 	};
@@ -380,7 +473,19 @@ export function ChannelsAdvanced({
 				</ul>
 			) : null}
 			{view === null || draft === null ? (
-				<p className="muted">正在读取渠道配置…</p>
+				loadError !== null ? (
+					<div className="plan-toolbar">
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => void loadChannels()}
+						>
+							重试读取
+						</button>
+					</div>
+				) : (
+					<p className="muted">正在读取渠道配置…</p>
+				)
 			) : (
 				<>
 					<section className="director-section" aria-label="模型岗位">
@@ -568,20 +673,72 @@ export function ChannelsAdvanced({
 											<span className="muted">先保存配置再体检。</span>
 										) : null}
 									</div>
-									<ErrorNotice error={probeError} />
+									{probeError === null ? null : (
+										<div>
+											<ErrorNotice error={new Error(probeError.summary)} />
+											{probeError.detail !== null ? (
+												<details style={{ marginTop: 4 }}>
+													<summary className="muted">查看原始错误</summary>
+													<pre
+														className="muted"
+														style={{ whiteSpace: "pre-wrap", margin: "4px 0" }}
+													>
+														{probeError.detail}
+													</pre>
+												</details>
+											) : null}
+										</div>
+									)}
 									{model.probe === null ? (
 										<p className="muted">还没有体检结果。</p>
 									) : (
 										<ProbeSummary probe={model.probe} />
 									)}
 									<div className="plan-toolbar">
-										<button
-											type="button"
-											onClick={() => removeModel(index)}
-											disabled={busy}
-										>
-											删除模型
-										</button>
+										{confirmDeleteKey === `model:${model.key}` ? (
+											<>
+												<span className="muted">
+													{(() => {
+														const alias = model.alias.trim();
+														const usedByRoles =
+															alias.length === 0
+																? []
+																: MODEL_ROLE_CHOICES.filter(
+																		(c) => draft.roles[c.value] === alias,
+																	).map((c) => c.label);
+														return usedByRoles.length > 0
+															? `该模型已分配给「${usedByRoles.join("、")}」，确认删除？`
+															: "确认删除该模型？";
+													})()}
+												</span>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													onClick={() => removeModel(index)}
+													disabled={busy}
+												>
+													确认删除
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setConfirmDeleteKey(null)}
+													disabled={busy}
+												>
+													取消
+												</button>
+											</>
+										) : (
+											<button
+												type="button"
+												onClick={() =>
+													setConfirmDeleteKey(`model:${model.key}`)
+												}
+												disabled={busy}
+											>
+												删除模型
+											</button>
+										)}
 									</div>
 								</div>
 							);
@@ -679,28 +836,40 @@ export function ChannelsAdvanced({
 											disabled={busy}
 										/>
 									</Field>
-									<Field label="重试间隔毫秒">
+									<Field label="重试间隔（秒）">
 										<input
 											type="text"
-											inputMode="numeric"
-											value={channel.retryBaseDelayMs}
+											inputMode="decimal"
+											value={
+												secInputs[`${channel.key}:retryBaseDelayMs`] ??
+												msToSecondsInput(channel.retryBaseDelayMs)
+											}
 											onChange={(event) =>
-												updateChannel(index, {
-													retryBaseDelayMs: event.target.value,
-												})
+												updateChannelSeconds(
+													index,
+													channel.key,
+													"retryBaseDelayMs",
+													event.target.value,
+												)
 											}
 											disabled={busy}
 										/>
 									</Field>
-									<Field label="超时毫秒">
+									<Field label="超时（秒）">
 										<input
 											type="text"
-											inputMode="numeric"
-											value={channel.timeoutMs}
+											inputMode="decimal"
+											value={
+												secInputs[`${channel.key}:timeoutMs`] ??
+												msToSecondsInput(channel.timeoutMs)
+											}
 											onChange={(event) =>
-												updateChannel(index, {
-													timeoutMs: event.target.value,
-												})
+												updateChannelSeconds(
+													index,
+													channel.key,
+													"timeoutMs",
+													event.target.value,
+												)
 											}
 											disabled={busy}
 										/>
@@ -726,13 +895,52 @@ export function ChannelsAdvanced({
 								</div>
 								<KeyState channel={channel} view={view} />
 								<div className="plan-toolbar">
-									<button
-										type="button"
-										onClick={() => removeChannel(index)}
-										disabled={busy}
-									>
-										删除渠道
-									</button>
+									{confirmDeleteKey === `channel:${channel.key}` ? (
+										<>
+											<span className="muted">
+												{(() => {
+													const cid = channel.id.trim();
+													const refCount =
+														cid.length === 0
+															? 0
+															: draft.models.filter((m) =>
+																	splitChannelPriority(m.channels).includes(
+																		cid,
+																	),
+																).length;
+													return refCount > 0
+														? `该渠道正被 ${refCount} 个模型引用，确认删除？`
+														: "确认删除该渠道？";
+												})()}
+											</span>
+											<button
+												type="button"
+												className="btn sm danger-text"
+												onClick={() => removeChannel(index)}
+												disabled={busy}
+											>
+												确认删除
+											</button>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => setConfirmDeleteKey(null)}
+												disabled={busy}
+											>
+												取消
+											</button>
+										</>
+									) : (
+										<button
+											type="button"
+											onClick={() =>
+												setConfirmDeleteKey(`channel:${channel.key}`)
+											}
+											disabled={busy}
+										>
+											删除渠道
+										</button>
+									)}
 								</div>
 							</div>
 						))}
@@ -781,10 +989,13 @@ export function ChannelsAdvanced({
 						<button type="button" onClick={save} disabled={busy}>
 							{busy ? "正在保存…" : "保存渠道配置"}
 						</button>
-						<button type="button" onClick={reset} disabled={busy}>
+						<button type="button" onClick={reset} disabled={busy || !dirty}>
 							重置表单
 						</button>
-						{saved ? <span className="ledger-tag">已保存</span> : null}
+						{dirty && !saved ? (
+							<output className="pill mute">有未保存修改</output>
+						) : null}
+						{saved ? <output className="ledger-tag">已保存</output> : null}
 					</div>
 				</>
 			)}

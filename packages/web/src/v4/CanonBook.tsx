@@ -5,7 +5,7 @@ import type {
 	CanonChapterView,
 	CanonWorldIndex,
 } from "@dramaticer/protocol";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import {
@@ -61,17 +61,24 @@ export function CanonBook() {
 	);
 	const [previewChapter, setPreviewChapter] = useState(1);
 	const [chapterQuery, setChapterQuery] = useState("");
+	const [chapterStatusFilter, setChapterStatusFilter] = useState<
+		"all" | "failed" | "pending"
+	>("all");
 	const [includeText, setIncludeText] = useState(false);
 	const compiled = useLoad(
 		() => api.getCanonCompiled(bookId, Math.max(1, previewChapter)),
 		[bookId, previewChapter],
 	);
 	const [selectedId, setSelectedId] = useState<string | null>(null);
+	const [pendingChapterId, setPendingChapterId] = useState<string | null>(null);
+	const [confirmDeleteBook, setConfirmDeleteBook] = useState(false);
+	const [confirmFullRerun, setConfirmFullRerun] = useState(false);
 	const [titleDraft, setTitleDraft] = useState("");
 	const [kind, setKind] = useState<CanonChapterKind>("chapter");
 	const [splitAt, setSplitAt] = useState(1);
 	const [pane, setPane] = useState<"text" | "results">("text");
 	const [busy, setBusy] = useState(false);
+	const chapterListRef = useRef<HTMLElement | null>(null);
 
 	const chapters = detail.data?.chapters ?? [];
 	const selected =
@@ -113,6 +120,8 @@ export function CanonBook() {
 		setKind(selected.kind);
 		setSplitAt(1);
 		setPane("text");
+		setPendingChapterId(null);
+		setConfirmFullRerun(false);
 	}, [selected?.id, selected?.title, selected?.kind]);
 
 	const extractionStatus = extractionState?.status ?? "idle";
@@ -143,13 +152,28 @@ export function CanonBook() {
 		(titleDraft !== selected.title || kind !== selected.kind);
 	const selectChapter = (nextId: string) => {
 		if (nextId === selectedId) return;
-		if (
-			isChapterDirty &&
-			!window.confirm("当前章节的标题或类型尚未保存，确定放弃修改并切换吗？")
-		) {
+		if (isChapterDirty) {
+			setPendingChapterId(nextId);
 			return;
 		}
+		setPendingChapterId(null);
 		setSelectedId(nextId);
+	};
+
+	const scrollToSelectedChapter = () => {
+		chapterListRef.current
+			?.querySelector<HTMLElement>('[aria-current="true"]')
+			?.scrollIntoView({ behavior: "smooth", block: "center" });
+	};
+
+	const jumpToChapterOrdinal = (ordinal: number) => {
+		const target = chapters.find((ch) => ch.ordinal === ordinal);
+		if (target === undefined) return;
+		setView("chapters");
+		setChapterQuery("");
+		setChapterStatusFilter("all");
+		selectChapter(target.id);
+		requestAnimationFrame(() => scrollToSelectedChapter());
 	};
 
 	const run = async (work: () => Promise<unknown>, done: string) => {
@@ -161,7 +185,7 @@ export function CanonBook() {
 		}
 	};
 
-	const save = () => {
+	const save = (switchAfterId?: string) => {
 		if (selected === null) return;
 		const title = titleDraft.trim();
 		if (title.length === 0) {
@@ -172,6 +196,10 @@ export function CanonBook() {
 			await api.updateCanonChapter(bookId, selected.id, { title, kind });
 			detail.reload();
 			chapter.reload();
+			if (switchAfterId !== undefined) {
+				setPendingChapterId(null);
+				setSelectedId(switchAfterId);
+			}
 		}, "已保存");
 	};
 
@@ -200,10 +228,8 @@ export function CanonBook() {
 		}, "已拆分");
 	};
 
-	const remove = () => {
-		if (!window.confirm("删除这本原著？原文与分章都会删除，无法恢复。")) {
-			return;
-		}
+	const removeConfirmed = () => {
+		setConfirmDeleteBook(false);
 		void run(async () => {
 			await api.deleteCanonBook(bookId);
 			navigate("/canon");
@@ -225,25 +251,53 @@ export function CanonBook() {
 		}, "已暂停");
 	};
 
-	const rerunSelected = () => {
+	const executeRerunSelected = (mode: "full" | "resume") => {
 		if (selected === null) return;
-		const mode = selectedProgress?.status === "done" ? "full" : "resume";
-		if (
-			mode === "full" &&
-			!window.confirm(
-				`确定整章重跑「${selected.title}」？该章已有抽取结果会被覆盖并消耗一次后台调用。`,
-			)
-		) {
-			return;
-		}
+		setConfirmFullRerun(false);
 		void run(
 			async () => {
 				await api.reextractCanonChapter(bookId, selected.id, { mode });
 				extraction.reload();
 				setPane("results");
 			},
-			mode === "full" ? "已清掉旧结果，整章重抽" : "已重跑这一章",
+			mode === "full" ? "已清除旧结果，整章重抽" : "已重跑这一章",
 		);
+	};
+
+	const rerunSelected = () => {
+		if (selected === null) return;
+		const mode = selectedProgress?.status === "done" ? "full" : "resume";
+		if (mode === "full") {
+			setConfirmFullRerun(true);
+			return;
+		}
+		executeRerunSelected("resume");
+	};
+
+	const failedChapters = chapters.filter(
+		(item) => progressByChapter.get(item.id)?.status === "failed",
+	);
+
+	const rerunAllFailed = () => {
+		if (failedChapters.length === 0) return;
+		const targets = [...failedChapters];
+		void run(async () => {
+			let okCount = 0;
+			let failCount = 0;
+			for (const item of targets) {
+				try {
+					await api.reextractCanonChapter(bookId, item.id, { mode: "resume" });
+					okCount += 1;
+				} catch {
+					failCount += 1;
+				}
+			}
+			extraction.reload();
+			detail.reload();
+			if (failCount > 0) {
+				toast(`已重跑 ${okCount} 章，仍有 ${failCount} 章失败`);
+			}
+		}, `已重跑 ${targets.length} 个失败章`);
 	};
 
 	const compile = () => {
@@ -277,7 +331,18 @@ export function CanonBook() {
 						全部原著
 					</TLink>
 				</div>
-				<div className="v4err">{detail.error}</div>
+				<div className="v4err" role="alert">
+					{detail.error}
+				</div>
+				<div style={{ marginTop: 10 }}>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={detail.reload}
+					>
+						重试
+					</button>
+				</div>
 			</section>
 		);
 	}
@@ -322,22 +387,46 @@ export function CanonBook() {
 				</div>
 				<div className="vh-tools">
 					{compilationStatus === "done" ? (
-						<TLink className="btn gold sm" to="/">
+						<TLink
+							className="btn gold sm"
+							to={`/?new=canon&bookId=${encodeURIComponent(book.id)}`}
+						>
 							去书架以此开局
 						</TLink>
 					) : null}
 					<TLink className="btn sm" to="/canon">
 						全部原著
 					</TLink>
-					<button
-						type="button"
-						className="btn sm"
-						disabled={busy}
-						title="原文与分章都会删除，无法恢复"
-						onClick={remove}
-					>
-						删除原著
-					</button>
+					{confirmDeleteBook ? (
+						<>
+							<button
+								type="button"
+								className="btn sm danger-text"
+								disabled={busy}
+								onClick={removeConfirmed}
+							>
+								确认删除
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy}
+								onClick={() => setConfirmDeleteBook(false)}
+							>
+								取消
+							</button>
+						</>
+					) : (
+						<button
+							type="button"
+							className="btn sm"
+							disabled={busy}
+							title="原文与分章都会删除，无法恢复"
+							onClick={() => setConfirmDeleteBook(true)}
+						>
+							删除原著
+						</button>
+					)}
 				</div>
 			</div>
 			<section className="page canon-extract" aria-label="抽取预估与进度">
@@ -435,6 +524,18 @@ export function CanonBook() {
 							>
 								暂停
 							</button>
+							{failedChapters.length > 0 &&
+							extractionStatus !== "running" &&
+							compilationStatus !== "running" ? (
+								<button
+									type="button"
+									className="btn sm"
+									disabled={busy}
+									onClick={rerunAllFailed}
+								>
+									重跑全部失败章（{failedChapters.length}）
+								</button>
+							) : null}
 						</div>
 					) : null}
 				</div>
@@ -499,32 +600,122 @@ export function CanonBook() {
 				<CanonTimeline
 					events={compiledEvents}
 					compiled={compilationStatus === "done"}
+					onJumpToChapter={jumpToChapterOrdinal}
 				/>
 			) : (
 				<div className="canon-grid">
-					<aside className="page canon-chapters" aria-label="章节目录">
-						{chapters.length > 8 ? (
-							<input
-								className="v4in"
-								type="search"
-								aria-label="筛选章节"
-								placeholder="搜索章节标题或序号…"
-								style={{ marginBottom: 6 }}
-								value={chapterQuery}
-								onChange={(event) => setChapterQuery(event.target.value)}
-							/>
+					<aside
+						ref={chapterListRef}
+						className="page canon-chapters"
+						aria-label="章节目录"
+					>
+						{chapters.length > 4 ? (
+							<div
+								style={{
+									display: "grid",
+									gap: 6,
+									marginBottom: 8,
+								}}
+							>
+								<input
+									className="v4in"
+									type="search"
+									aria-label="筛选章节"
+									placeholder="搜索章节标题、卷名或序号…"
+									value={chapterQuery}
+									onChange={(event) => setChapterQuery(event.target.value)}
+								/>
+								<div
+									style={{
+										display: "flex",
+										flexWrap: "wrap",
+										alignItems: "center",
+										gap: 6,
+									}}
+								>
+									{failedChapters.length > 0 ? (
+										<>
+											<button
+												type="button"
+												className="chip"
+												aria-pressed={chapterStatusFilter === "all"}
+												onClick={() => setChapterStatusFilter("all")}
+											>
+												全部 ({chapters.length})
+											</button>
+											<button
+												type="button"
+												className="chip"
+												aria-pressed={chapterStatusFilter === "failed"}
+												onClick={() => setChapterStatusFilter("failed")}
+											>
+												失败 ({failedChapters.length})
+											</button>
+										</>
+									) : null}
+									{selectedId !== null ? (
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={scrollToSelectedChapter}
+										>
+											跳到当前
+										</button>
+									) : null}
+								</div>
+							</div>
 						) : null}
-						{chapters
-							.filter((item) => {
-								const needle = chapterQuery.trim().toLowerCase();
+						{(() => {
+							const needle = chapterQuery.trim().toLowerCase();
+							const filteredChapters = chapters.filter((item) => {
+								const progress = progressByChapter.get(item.id) ?? null;
+								if (
+									chapterStatusFilter === "failed" &&
+									progress?.status !== "failed"
+								) {
+									return false;
+								}
+								if (
+									chapterStatusFilter === "pending" &&
+									progress !== null &&
+									progress.status !== "pending"
+								) {
+									return false;
+								}
 								if (needle.length === 0) return true;
 								return (
 									item.title.toLowerCase().includes(needle) ||
 									String(item.ordinal).includes(needle) ||
 									(item.volumeTitle?.toLowerCase().includes(needle) ?? false)
 								);
-							})
-							.map((item, index, list) => {
+							});
+							if (filteredChapters.length === 0) {
+								return (
+									<div
+										className="muted"
+										style={{
+											padding: "10px 4px",
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: 8,
+										}}
+									>
+										<span>没有匹配的章节。</span>
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => {
+												setChapterQuery("");
+												setChapterStatusFilter("all");
+											}}
+										>
+											清空筛选
+										</button>
+									</div>
+								);
+							}
+							return filteredChapters.map((item, index, list) => {
 								const progress = progressByChapter.get(item.id) ?? null;
 								return (
 									<Fragment key={item.id}>
@@ -536,6 +727,7 @@ export function CanonBook() {
 											className={
 												item.id === selectedId ? "canon-ch on" : "canon-ch"
 											}
+											aria-current={item.id === selectedId ? "true" : undefined}
 											onClick={() => selectChapter(item.id)}
 										>
 											<span className="num">{item.ordinal}</span>
@@ -557,13 +749,59 @@ export function CanonBook() {
 										</button>
 									</Fragment>
 								);
-							})}
+							});
+						})()}
 					</aside>
 					<div className="page canon-chapter">
 						{selected === null ? (
 							<p className="v4empty">这本书还没有章节。</p>
 						) : (
 							<>
+								{pendingChapterId !== null ? (
+									<div
+										className="v4err"
+										role="alert"
+										style={{
+											display: "flex",
+											flexWrap: "wrap",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: 8,
+											marginBottom: 10,
+										}}
+									>
+										<span>当前章节的标题或类型尚未保存，是否切换？</span>
+										<div style={{ display: "inline-flex", gap: 6 }}>
+											<button
+												type="button"
+												className="btn gold sm"
+												disabled={busy}
+												onClick={() => save(pendingChapterId)}
+											>
+												保存并切换
+											</button>
+											<button
+												type="button"
+												className="btn sm"
+												disabled={busy}
+												onClick={() => {
+													const next = pendingChapterId;
+													setPendingChapterId(null);
+													setSelectedId(next);
+												}}
+											>
+												放弃修改
+											</button>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => setPendingChapterId(null)}
+											>
+												取消
+											</button>
+										</div>
+									</div>
+								) : null}
 								<div className="canon-editrow">
 									<input
 										type="text"
@@ -588,25 +826,46 @@ export function CanonBook() {
 										type="button"
 										className="btn gold sm"
 										disabled={busy}
-										onClick={save}
+										onClick={() => save()}
 									>
 										保存
 									</button>
-									<button
-										type="button"
-										className="btn sm"
-										disabled={
-											busy ||
-											!book.hasText ||
-											extractionStatus === "running" ||
-											compilationStatus === "running"
-										}
-										onClick={rerunSelected}
-									>
-										{selectedProgress?.status === "done"
-											? "整章重跑"
-											: "重跑这一章"}
-									</button>
+									{confirmFullRerun ? (
+										<>
+											<button
+												type="button"
+												className="btn gold sm"
+												disabled={busy}
+												onClick={() => executeRerunSelected("full")}
+											>
+												确认整章重跑
+											</button>
+											<button
+												type="button"
+												className="btn ghost sm"
+												disabled={busy}
+												onClick={() => setConfirmFullRerun(false)}
+											>
+												取消
+											</button>
+										</>
+									) : (
+										<button
+											type="button"
+											className="btn sm"
+											disabled={
+												busy ||
+												!book.hasText ||
+												extractionStatus === "running" ||
+												compilationStatus === "running"
+											}
+											onClick={rerunSelected}
+										>
+											{selectedProgress?.status === "done"
+												? "整章重跑"
+												: "重跑这一章"}
+										</button>
+									)}
 								</div>
 								<div className="canon-editrow">
 									<label className="canon-splitlabel">
@@ -692,7 +951,20 @@ export function CanonBook() {
 									</button>
 								</div>
 								{chapter.error !== null ? (
-									<div className="v4err">{chapter.error}</div>
+									<div style={{ display: "grid", gap: 8 }}>
+										<div className="v4err" role="alert">
+											{chapter.error}
+										</div>
+										<div>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={chapter.reload}
+											>
+												重试
+											</button>
+										</div>
+									</div>
 								) : chapter.data === null ? (
 									<p className="v4empty">正在读取这一章…</p>
 								) : pane === "text" ? (

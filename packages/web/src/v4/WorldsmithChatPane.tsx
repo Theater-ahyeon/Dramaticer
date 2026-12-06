@@ -1,6 +1,12 @@
 import type { ChannelsView, WorldsmithSessionView } from "@dramaticer/protocol";
-import { type ReactNode, type RefObject, useEffect, useRef } from "react";
-import { isImeComposing } from "./ui";
+import {
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
+import { isImeComposing, useToast } from "./ui";
 
 const WS_MD_INLINE_RE = /\*\*([^*\n]+)\*\*|`([^`\n]+)`|\*([^*\n]+)\*/g;
 
@@ -105,12 +111,30 @@ export function WorldsmithChatPane({
 	readonly onSend: (promptOverride?: string) => void;
 	readonly onCancel: () => void;
 }) {
+	const toast = useToast();
+	const [copiedId, setCopiedId] = useState<string | null>(null);
 	const enabledModels = (channels?.models ?? []).filter((m) => m.enabled);
 	const needsModel = channels !== null && channels.roles.writer === null;
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const pinnedRef = useRef(true);
 	const messageCount = session.messages.length;
 	const streamLen = stream.text.length + stream.tools.length;
+	const isCoarsePointer =
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(pointer: coarse)").matches;
+
+	const copyMsg = async (id: string, text: string) => {
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopiedId(id);
+			window.setTimeout(() => {
+				setCopiedId((cur) => (cur === id ? null : cur));
+			}, 1800);
+		} catch {
+			toast("复制失败，请手动选中复制");
+		}
+	};
 
 	useEffect(() => {
 		const el = chatLogRef.current;
@@ -164,7 +188,21 @@ export function WorldsmithChatPane({
 					<article key={msg.id} className="ws-msg" data-role={msg.role}>
 						<div className="ws-msg-head">
 							<strong>{msg.role === "user" ? "创作者" : "创世向导"}</strong>
-							<span>{new Date(msg.createdAt).toLocaleTimeString()}</span>
+							<div
+								style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+							>
+								<span>{new Date(msg.createdAt).toLocaleTimeString()}</span>
+								{msg.text.trim().length > 0 ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-label="复制消息"
+										onClick={() => void copyMsg(msg.id, msg.text)}
+									>
+										{copiedId === msg.id ? "已复制" : "复制"}
+									</button>
+								) : null}
+							</div>
 						</div>
 						{msg.toolCalls && msg.toolCalls.length > 0 ? (
 							<div className="ws-tool-list">
@@ -222,15 +260,19 @@ export function WorldsmithChatPane({
 					placeholder={
 						needsModel
 							? "请先前往「全局设置」连接模型后再发送…"
-							: "说说世界规则、主角性格、主要矛盾，或想加入的写作/审计技能…（Ctrl+Enter 发送）"
+							: isCoarsePointer
+								? "描述世界规则、主角性格、主要矛盾或技能…"
+								: "描述世界规则、主角性格、主要矛盾或技能…（Enter 发送，Shift+Enter 换行）"
 					}
 					onChange={(e) => onInputChange(e.target.value)}
 					onKeyDown={(e) => {
-						if (
-							!isImeComposing(e) &&
-							e.key === "Enter" &&
-							(e.ctrlKey || e.metaKey)
-						) {
+						if (isImeComposing(e) || e.key !== "Enter") return;
+						if (e.ctrlKey || e.metaKey) {
+							e.preventDefault();
+							onSend();
+							return;
+						}
+						if (!isCoarsePointer && !e.shiftKey) {
 							e.preventDefault();
 							onSend();
 						}

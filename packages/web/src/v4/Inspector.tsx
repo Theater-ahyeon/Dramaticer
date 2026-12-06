@@ -6,8 +6,17 @@ import type {
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../api";
 import { RerollStats } from "./RerollStats";
+import { formatFriendlyModelError } from "./model-errors";
 import { type RunTimelineView, buildRunTimeline } from "./run-timeline";
-import { TLink, errorText, formatTokens, sp, useLoad, useToast } from "./ui";
+import {
+	TLink,
+	errorText,
+	formatTokens,
+	onStoryMutated,
+	sp,
+	useLoad,
+	useToast,
+} from "./ui";
 
 // 检视器：研发与排障用的数字都在这里，一级界面不放（v5 §8.1）。
 
@@ -74,6 +83,11 @@ function average(count: number, floors: number): string {
 	return floors === 0 ? "—" : (count / floors).toFixed(1);
 }
 
+function formatTokenCount(value: number | null | undefined): string {
+	if (value === null || value === undefined) return "—";
+	return `${formatTokens(value)} token`;
+}
+
 export function Inspector({
 	storyId,
 	onClose,
@@ -81,6 +95,9 @@ export function Inspector({
 	readonly storyId: string | null;
 	readonly onClose: () => void;
 }) {
+	const toast = useToast();
+	const [refreshTick, setRefreshTick] = useState(0);
+
 	useEffect(() => {
 		const close = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
@@ -92,6 +109,11 @@ export function Inspector({
 		window.addEventListener("keydown", close);
 		return () => window.removeEventListener("keydown", close);
 	}, [onClose]);
+
+	const triggerRefresh = () => {
+		setRefreshTick((n) => n + 1);
+		toast("已刷新检视器数据");
+	};
 
 	return (
 		<>
@@ -106,46 +128,100 @@ export function Inspector({
 			>
 				<header>
 					<h2>检视器</h2>
-					<button
-						type="button"
-						className="btn ghost sm"
-						aria-label="关闭检视器"
-						onClick={onClose}
-					>
-						✕
-					</button>
+					<div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label="刷新检视器数据"
+							onClick={triggerRefresh}
+						>
+							刷新
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label="关闭检视器"
+							onClick={onClose}
+						>
+							✕
+						</button>
+					</div>
 				</header>
-				{storyId === null ? null : <StoryInspector storyId={storyId} />}
-				<CanonExtractionSection onNavigate={onClose} />
-				<ProbeSection onNavigate={onClose} />
+				{storyId === null ? null : (
+					<StoryInspector storyId={storyId} refreshTick={refreshTick} />
+				)}
+				<CanonExtractionSection
+					onNavigate={onClose}
+					refreshTick={refreshTick}
+				/>
+				<ProbeSection onNavigate={onClose} refreshTick={refreshTick} />
 			</aside>
 		</>
 	);
 }
 
-function StoryInspector({ storyId }: { readonly storyId: string }) {
+function StoryInspector({
+	storyId,
+	refreshTick,
+}: {
+	readonly storyId: string;
+	readonly refreshTick: number;
+}) {
 	const toast = useToast();
+	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 	const floors = useLoad<{ floors: readonly FloorCostRow[] }>(
 		() => api.get(sp(storyId, "/floors")),
-		[storyId],
+		[storyId, refreshTick],
 	);
 	const context = useLoad<ContextBreakdown>(
 		() => api.get(sp(storyId, "/context")),
-		[storyId],
+		[storyId, refreshTick],
 	);
-	const jobs = useLoad(() => api.getJobs(storyId), [storyId]);
+	const jobs = useLoad(() => api.getJobs(storyId), [storyId, refreshTick]);
 	const memory = useLoad<{ rejections: readonly Rejection[] }>(
 		() => api.get(sp(storyId, "/memory")),
-		[storyId],
+		[storyId, refreshTick],
 	);
 	const sandbox = useLoad<SandboxRejectionsView>(
 		() => api.getSandboxRejections(storyId),
-		[storyId],
+		[storyId, refreshTick],
 	);
-	const last = [...(floors.data?.floors ?? [])]
-		.reverse()
-		.find((floor) => floor.cost !== null);
-	const cost = last?.cost ?? null;
+
+	// 切换故事时重置已选楼层，回到最新楼层。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在切换故事时重置选中楼层
+	useEffect(() => {
+		setSelectedNodeId(null);
+	}, [storyId]);
+
+	// 订阅故事级变更事件（如助手批准改写/台账变更、楼层变更），自动刷新检视器。
+	useEffect(
+		() =>
+			onStoryMutated(storyId, () => {
+				floors.reload();
+				context.reload();
+				jobs.reload();
+				memory.reload();
+				sandbox.reload();
+			}),
+		[
+			storyId,
+			floors.reload,
+			context.reload,
+			jobs.reload,
+			memory.reload,
+			sandbox.reload,
+		],
+	);
+
+	const costFloors = (floors.data?.floors ?? []).filter(
+		(floor) => floor.cost !== null,
+	);
+	const latestFloor = costFloors.at(-1);
+	const activeFloor =
+		(selectedNodeId !== null
+			? costFloors.find((floor) => floor.nodeId === selectedNodeId)
+			: undefined) ?? latestFloor;
+	const cost = activeFloor?.cost ?? null;
 	const prefixStabilityRate = cost?.prefixStabilityRate ?? null;
 	const cachedTokensRate =
 		cost === null
@@ -179,7 +255,35 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 	return (
 		<>
 			<section aria-label="本轮">
-				<h3>本轮{last === undefined ? "" : ` · 第 ${last.no} 楼`}</h3>
+				<div
+					style={{
+						display: "flex",
+						justifyContent: "space-between",
+						alignItems: "center",
+						gap: 8,
+						marginBottom: 8,
+					}}
+				>
+					<h3 style={{ margin: 0 }}>
+						本轮{activeFloor === undefined ? "" : ` · 第 ${activeFloor.no} 楼`}
+					</h3>
+					{costFloors.length > 1 ? (
+						<select
+							className="v4in"
+							aria-label="切换查看楼层"
+							style={{ width: "auto", padding: "3px 8px", fontSize: 12 }}
+							value={activeFloor?.nodeId ?? ""}
+							onChange={(event) => setSelectedNodeId(event.target.value)}
+						>
+							{[...costFloors].reverse().map((floor) => (
+								<option key={floor.nodeId} value={floor.nodeId}>
+									第 {floor.no} 楼
+									{floor.nodeId === latestFloor?.nodeId ? "（最新）" : ""}
+								</option>
+							))}
+						</select>
+					) : null}
+				</div>
 				{cost === null ? (
 					<p className="muted">暂无</p>
 				) : (
@@ -187,9 +291,9 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 						<dt>写法</dt>
 						<dd>{MODE_LABEL[cost.mode] ?? cost.mode}</dd>
 						<dt>输入</dt>
-						<dd className="num">{formatTokens(cost.input)}</dd>
+						<dd className="num">{formatTokenCount(cost.input)}</dd>
 						<dt>输出</dt>
-						<dd className="num">{formatTokens(cost.output)}</dd>
+						<dd className="num">{formatTokenCount(cost.output)}</dd>
 						<dt>前缀稳定率</dt>
 						<dd className="num">
 							{prefixStabilityRate !== null
@@ -211,15 +315,17 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 					</dl>
 				)}
 			</section>
-			{last === undefined || cost === null || cost.mode === "fast" ? null : (
-				<RunSection key={last.nodeId} nodeId={last.nodeId} />
+			{activeFloor === undefined ||
+			cost === null ||
+			cost.mode === "fast" ? null : (
+				<RunSection key={activeFloor.nodeId} nodeId={activeFloor.nodeId} />
 			)}
 			<section aria-label="上下文">
 				<h3>
 					上下文
 					{breakdown === null
 						? ""
-						: ` · ${formatTokens(breakdown.totalTokens)}`}
+						: ` · ${formatTokenCount(breakdown.totalTokens)}`}
 				</h3>
 				{breakdown === null ? (
 					<p className="muted">暂无</p>
@@ -228,7 +334,7 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 						{breakdown.categories.map((item) => (
 							<div key={item.id}>
 								<dt>{item.label}</dt>
-								<dd className="num">{formatTokens(item.tokens)}</dd>
+								<dd className="num">{formatTokenCount(item.tokens)}</dd>
 							</div>
 						))}
 					</dl>
@@ -265,7 +371,7 @@ function StoryInspector({ storyId }: { readonly storyId: string }) {
 							<dd className="num">
 								{calls.floors === 0
 									? "—"
-									: formatTokens(
+									: formatTokenCount(
 											Math.round(calls.perFloorTokens / calls.floors),
 										)}
 							</dd>
@@ -407,10 +513,15 @@ function RunSection({ nodeId }: { readonly nodeId: string }) {
 /** 原著抽取总览：一次性导入，不算进每楼后台调用预算。 */
 function CanonExtractionSection({
 	onNavigate,
+	refreshTick,
 }: {
 	readonly onNavigate: () => void;
+	readonly refreshTick: number;
 }) {
-	const overview = useLoad(() => api.getCanonExtractionOverview(), []);
+	const overview = useLoad(
+		() => api.getCanonExtractionOverview(),
+		[refreshTick],
+	);
 	const books = overview.data?.books ?? [];
 	const running = books.some(
 		(item) =>
@@ -477,12 +588,21 @@ function CanonExtractionSection({
 	);
 }
 
-function ProbeSection({ onNavigate }: { readonly onNavigate: () => void }) {
+function ProbeSection({
+	onNavigate,
+	refreshTick,
+}: {
+	readonly onNavigate: () => void;
+	readonly refreshTick: number;
+}) {
 	const [results, setResults] = useState<
 		Readonly<Record<string, ChannelProbeResult | string>>
 	>({});
 	const [busy, setBusy] = useState<string | null>(null);
-	const channels = useLoad(() => api.getChannels().catch(() => null), []);
+	const channels = useLoad(
+		() => api.getChannels().catch(() => null),
+		[refreshTick],
+	);
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
 
@@ -492,7 +612,8 @@ function ProbeSection({ onNavigate }: { readonly onNavigate: () => void }) {
 			const result = await api.probeChannel({ role });
 			setResults((current) => ({ ...current, [role]: result }));
 		} catch (error) {
-			setResults((current) => ({ ...current, [role]: errorText(error) }));
+			const friendly = formatFriendlyModelError(errorText(error));
+			setResults((current) => ({ ...current, [role]: friendly.summary }));
 		} finally {
 			setBusy(null);
 		}
@@ -520,14 +641,28 @@ function ProbeSection({ onNavigate }: { readonly onNavigate: () => void }) {
 			) : null}
 			{ROLES.map(({ role, label }) => {
 				const result = results[role];
+				const unconfigured =
+					channels.data !== null && channels.data.roles[role] === null;
 				return (
 					<div className="insprobe" key={role}>
 						<div>
-							<span>{label}</span>
+							<span>
+								{label}
+								{unconfigured ? (
+									<span className="muted" style={{ marginLeft: 6 }}>
+										（未配置）
+									</span>
+								) : null}
+							</span>
 							<button
 								type="button"
 								className="btn ghost sm"
-								disabled={busy !== null}
+								disabled={busy !== null || unconfigured}
+								title={
+									unconfigured
+										? "请先在全局设置配置该岗位模型后再体检"
+										: undefined
+								}
 								onClick={() => void probe(role)}
 							>
 								{busy === role ? "体检中…" : "体检"}

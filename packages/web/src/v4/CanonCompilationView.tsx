@@ -98,7 +98,7 @@ export function CanonCompilationSection({
 					}
 					onClick={onCompile}
 				>
-					{compilationStatus === "done"
+					{compilationStatus === "done" || compilationStatus === "failed"
 						? "重新汇编"
 						: compilationStatus === "running"
 							? "汇编中…"
@@ -154,6 +154,8 @@ export function CanonEntityPages({
 	readonly compiled: boolean;
 }) {
 	const [chapterInput, setChapterInput] = useState(String(previewChapter));
+	const [entityQuery, setEntityQuery] = useState("");
+	const [onlyAppeared, setOnlyAppeared] = useState(false);
 	useEffect(() => {
 		setChapterInput(String(previewChapter));
 	}, [previewChapter]);
@@ -172,9 +174,27 @@ export function CanonEntityPages({
 		if (clamped !== previewChapter) onPreviewChapter(clamped);
 	};
 	const pageByName = new Map(pages.map((page) => [page.name, page]));
+	const needle = entityQuery.trim().toLowerCase();
+	const filteredEntities = entities.filter((entity) => {
+		if (onlyAppeared && !pageByName.has(entity.name)) return false;
+		if (needle === "") return true;
+		return (
+			entity.name.toLowerCase().includes(needle) ||
+			entity.aliases.some((alias) => alias.toLowerCase().includes(needle)) ||
+			entity.lead.toLowerCase().includes(needle)
+		);
+	});
 	return (
 		<div className="canon-entity-view">
-			<div className="canon-preview">
+			<div
+				className="canon-preview"
+				style={{
+					display: "flex",
+					flexWrap: "wrap",
+					alignItems: "center",
+					gap: 8,
+				}}
+			>
 				<label>
 					截至第
 					<input
@@ -200,6 +220,26 @@ export function CanonEntityPages({
 					/>
 					章
 				</label>
+				{maxChapter > 1 ? (
+					<div style={{ display: "inline-flex", gap: 4 }}>
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={previewChapter <= 1}
+							onClick={() => onPreviewChapter(1)}
+						>
+							第 1 章
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={previewChapter >= maxChapter}
+							onClick={() => onPreviewChapter(maxChapter)}
+						>
+							末章（{maxChapter}）
+						</button>
+					</div>
+				) : null}
 				<span className="label">只显示这一章之前的内容。</span>
 			</div>
 			<section className="page" aria-label="世界索引">
@@ -210,47 +250,100 @@ export function CanonEntityPages({
 					<pre className="canon-worldindex">{worldIndex.text}</pre>
 				)}
 			</section>
-			<ul className="canon-entities">
-				{entities.map((entity) => {
-					const page = pageByName.get(entity.name) ?? null;
-					const entries = page?.entries ?? [];
-					return (
-						<li key={entity.name} className="page">
-							<div className="canon-event-head">
-								<b>{entity.name}</b>
-								<span className="label">
-									{ENTITY_KIND_LABELS[entity.kind] ?? entity.kind}
-								</span>
-								<span className="label">
-									第 {entity.firstChapterOrdinal}–{entity.lastChapterOrdinal} 章
-								</span>
-								{entity.aliases.length === 0 ? null : (
+			{entities.length > 0 ? (
+				<div
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "center",
+						gap: 8,
+					}}
+				>
+					<input
+						type="search"
+						className="v4in"
+						style={{ flex: "1 1 200px" }}
+						aria-label="筛选人物与世界索引"
+						placeholder="搜索人物、别名或简介…"
+						value={entityQuery}
+						onChange={(event) => setEntityQuery(event.target.value)}
+					/>
+					<button
+						type="button"
+						className="chip"
+						aria-pressed={onlyAppeared}
+						onClick={() => setOnlyAppeared((v) => !v)}
+					>
+						仅看已出场
+					</button>
+					<span className="muted">
+						{filteredEntities.length === entities.length
+							? `共 ${entities.length} 项`
+							: `${filteredEntities.length} / ${entities.length} 项`}
+					</span>
+				</div>
+			) : null}
+			{entities.length > 0 && filteredEntities.length === 0 ? (
+				<div
+					className="muted"
+					style={{ display: "flex", alignItems: "center", gap: 8 }}
+				>
+					<span>没有匹配的人物或世界条目。</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => {
+							setEntityQuery("");
+							setOnlyAppeared(false);
+						}}
+					>
+						清空筛选
+					</button>
+				</div>
+			) : (
+				<ul className="canon-entities">
+					{filteredEntities.map((entity) => {
+						const page = pageByName.get(entity.name) ?? null;
+						const entries = page?.entries ?? [];
+						return (
+							<li key={entity.name} className="page">
+								<div className="canon-event-head">
+									<b>{entity.name}</b>
 									<span className="label">
-										别名：{entity.aliases.join("、")}
+										{ENTITY_KIND_LABELS[entity.kind] ?? entity.kind}
 									</span>
+									<span className="label">
+										第 {entity.firstChapterOrdinal}–{entity.lastChapterOrdinal}{" "}
+										章
+									</span>
+									{entity.aliases.length === 0 ? null : (
+										<span className="label">
+											别名：{entity.aliases.join("、")}
+										</span>
+									)}
+								</div>
+								<p>{entity.lead}</p>
+								{page === null ? (
+									<p className="muted">第 {previewChapter} 章时还没有出场。</p>
+								) : entries.length === 0 ? (
+									<p className="muted">这一章之前还没有底色条目。</p>
+								) : (
+									<ol className="canon-base">
+										{entries.map((entry) => (
+											<li key={`${entry.chapterOrdinal}-${entry.text}`}>
+												<span className="label">
+													第 {entry.chapterOrdinal} 章
+												</span>
+												<p>{entry.text}</p>
+											</li>
+										))}
+									</ol>
 								)}
-							</div>
-							<p>{entity.lead}</p>
-							{page === null ? (
-								<p className="muted">第 {previewChapter} 章时还没有出场。</p>
-							) : entries.length === 0 ? (
-								<p className="muted">这一章之前还没有底色条目。</p>
-							) : (
-								<ol className="canon-base">
-									{entries.map((entry) => (
-										<li key={`${entry.chapterOrdinal}-${entry.text}`}>
-											<span className="label">
-												第 {entry.chapterOrdinal} 章
-											</span>
-											<p>{entry.text}</p>
-										</li>
-									))}
-								</ol>
-							)}
-						</li>
-					);
-				})}
-			</ul>
+							</li>
+						);
+					})}
+				</ul>
+			)}
 		</div>
 	);
 }
@@ -259,43 +352,126 @@ export function CanonEntityPages({
 export function CanonTimeline({
 	events,
 	compiled,
+	onJumpToChapter,
 }: {
 	readonly events: readonly CanonEventRecord[];
 	readonly compiled: boolean;
+	readonly onJumpToChapter?: (ordinal: number) => void;
 }) {
+	const [query, setQuery] = useState("");
+	const [onlyTurningPoints, setOnlyTurningPoints] = useState(false);
+
 	if (!compiled) {
 		return <p className="v4empty">还没有完成全书汇编。</p>;
 	}
+	const needle = query.trim().toLowerCase();
+	const matches = (event: CanonEventRecord) => {
+		if (onlyTurningPoints && !event.isTurningPoint) return false;
+		if (needle === "") return true;
+		return (
+			event.title.toLowerCase().includes(needle) ||
+			event.summary.toLowerCase().includes(needle) ||
+			event.participants.some((p) => p.toLowerCase().includes(needle)) ||
+			(event.location?.toLowerCase().includes(needle) ?? false) ||
+			String(event.chapterOrdinal) === needle
+		);
+	};
 	const main = events
-		.filter((event) => !event.isInterlude && event.timelineOrder !== null)
+		.filter(
+			(event) =>
+				!event.isInterlude && event.timelineOrder !== null && matches(event),
+		)
 		.sort(
 			(left, right) => (left.timelineOrder ?? 0) - (right.timelineOrder ?? 0),
 		);
-	const interludes = events.filter((event) => event.isInterlude);
+	const interludes = events.filter(
+		(event) => event.isInterlude && matches(event),
+	);
 	return (
 		<div className="canon-timeline">
+			{events.length > 0 ? (
+				<div
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "center",
+						gap: 8,
+						marginBottom: 12,
+					}}
+				>
+					<input
+						type="search"
+						className="v4in"
+						style={{ flex: "1 1 200px" }}
+						aria-label="筛选时间线事件"
+						placeholder="搜索事件标题、概要、人物或章号…"
+						value={query}
+						onChange={(event) => setQuery(event.target.value)}
+					/>
+					<button
+						type="button"
+						className="chip"
+						aria-pressed={onlyTurningPoints}
+						onClick={() => setOnlyTurningPoints((v) => !v)}
+					>
+						仅看关键转折
+					</button>
+				</div>
+			) : null}
+			{main.length === 0 && interludes.length === 0 && events.length > 0 ? (
+				<div
+					className="muted"
+					style={{ display: "flex", alignItems: "center", gap: 8 }}
+				>
+					<span>没有匹配的时间线事件。</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => {
+							setQuery("");
+							setOnlyTurningPoints(false);
+						}}
+					>
+						清空筛选
+					</button>
+				</div>
+			) : null}
 			<section aria-label="主时间线">
 				<h3>主时间线</h3>
-				<ol className="canon-events">
-					{main.map((event) => (
-						<li key={event.id}>
-							<div className="canon-event-head">
-								<span className="num">{event.timelineOrder}</span>
-								<b>{event.title}</b>
-								{event.isTurningPoint ? (
-									<span className="canon-badge">关键转折</span>
-								) : null}
-								<span className="label">第 {event.chapterOrdinal} 章</span>
-							</div>
-							<p>{event.summary}</p>
-							<p className="muted">
-								{event.participants.join("、") || "—"}
-								{event.location === null ? "" : ` · ${event.location}`}
-								{event.timeText === null ? "" : ` · ${event.timeText}`}
-							</p>
-						</li>
-					))}
-				</ol>
+				{main.length === 0 ? (
+					<p className="muted">暂无符合条件的主线事件。</p>
+				) : (
+					<ol className="canon-events">
+						{main.map((event) => (
+							<li key={event.id}>
+								<div className="canon-event-head">
+									<span className="num">{event.timelineOrder}</span>
+									<b>{event.title}</b>
+									{event.isTurningPoint ? (
+										<span className="canon-badge">关键转折</span>
+									) : null}
+									{onJumpToChapter !== undefined ? (
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => onJumpToChapter(event.chapterOrdinal)}
+										>
+											第 {event.chapterOrdinal} 章
+										</button>
+									) : (
+										<span className="label">第 {event.chapterOrdinal} 章</span>
+									)}
+								</div>
+								<p>{event.summary}</p>
+								<p className="muted">
+									{event.participants.join("、") || "—"}
+									{event.location === null ? "" : ` · ${event.location}`}
+									{event.timeText === null ? "" : ` · ${event.timeText}`}
+								</p>
+							</li>
+						))}
+					</ol>
+				)}
 			</section>
 			{interludes.length === 0 ? null : (
 				<section aria-label="插叙">
@@ -306,7 +482,17 @@ export function CanonTimeline({
 								<div className="canon-event-head">
 									<b>{event.title}</b>
 									<span className="canon-badge">插叙</span>
-									<span className="label">第 {event.chapterOrdinal} 章</span>
+									{onJumpToChapter !== undefined ? (
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={() => onJumpToChapter(event.chapterOrdinal)}
+										>
+											第 {event.chapterOrdinal} 章
+										</button>
+									) : (
+										<span className="label">第 {event.chapterOrdinal} 章</span>
+									)}
 								</div>
 								<p>{event.summary}</p>
 							</li>
