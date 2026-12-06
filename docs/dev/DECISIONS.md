@@ -2715,3 +2715,9 @@
 - **背景**：`P0-a`、`P0-b`、`P1-a` 已完成微内核去环与 5 点总线底座；为支持「纯血原生」「原生大脑 + 原卡前端混搭」「单故事按需酒馆兼容」且避免全局单例串味，需在 `P1-b` 开工前将架构总案由 v3.6 升级至 v4.0。
 - **决定**：`docs/synthesis/02_architecture_v2_spec.md` 升级为 v4.0：确立 `StoryPluginAssembler` 全局/故事双作用域热重载（`story_kv` `plugins.scope_overrides`/`scope_revision`）、最小互斥矩阵（`world-knowledge` 互斥、`compat.st-card-sandbox`/`st-mvu` 为 `additive`）与 4 套 Profiles；原生采用 `world-codex`（`v90`）+ 内联只追加 `SceneAnchorBlock` 与 `hotSuffix ≤ 800t` + 双速 `Track B-Fast/Deep` + I4 局部重写/IC-OOC 物理分离 + `native.stage-panel` & `.dramaticer.zip`（零新依赖）；Card-UI v2 分一期必做（零 `allow-same-origin`）与二期可选实验；同步扩展 G4/G6/G8/G10 并收敛 `P1-b` 8 张工单与 `P2` 独立垂类包。
 - **影响**：严守 I1–I18 不变，已完成的 `P0-a`–`P1-a` 零返工；后续 `.scratch/p1b-converge/` 与 `.scratch/p2-stage-studio/` 按 v4.0 总案建票实施。
+
+## ADR-0172 P3 发行形态锁定：Tauri v2 主桌面包 + 方案 A 绿色便携版 + 裁剪 `better-sqlite3`（2026-12-06）
+
+- **背景**：`p2-stage-studio/06` 在本机实测了 A1/A2、B、C、D 四套跨端打包方案及 `node:sqlite` 兼容探针（`docs/dev/reports/p2-packaging-spike.md`）；人类于 2026-12-06 确认全按推荐执行（`HUMAN-27`）。
+- **决定**：① 主桌面包采用方案 C（`Tauri v2` + 内置 Node Sidecar + Windows Job Object `KILL_ON_JOB_CLOSE`，加载 `WebviewUrl::External("http://127.0.0.1:<port>")`）；② 共用同一后端运行时装配脚本同步产出方案 A 绿色便携版（内置 `node.exe` + ~20 KB Win32 托盘/Job 启动器 + 浏览器/PWA）；③ P3 初期 Sidecar 保留单平台裁剪 `better-sqlite3`（`+1.90 MiB`，待 `node:sqlite` 稳定后再迁）；④ 暂不配商业证书，预留可选 `DRAMATICER_SIGN_CMD` 钩子并在文档注明 SmartScreen 提示；⑤ 局域网访问默认关闭，显式开启时必须经过时效/单次配对 Token 或服务端访问密码保护。
+- **影响**：零新增仓库根/工作区 npm 运行时依赖（严守 I3）；桌面壳 Rust 工程独立位于 `apps/desktop/`；`.scratch/p3-dist/` 按 5 张垂直切片工单推进。

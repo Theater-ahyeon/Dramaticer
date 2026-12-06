@@ -12,7 +12,8 @@ arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完�
 arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
 arch-3. **P1-a 架构解耦与后台韧性**：`p1a-decouple` 01–07（**已全部完成**）
 arch-4. **P1-b Cordis 收敛、双速记忆与插件生态**：`p1b-converge` 01–08（v4.0，**已全部完成**）
-arch-5. **P2 至 P3**：`p2-stage-studio` `01–06`（**已全部完成**，含跨端打包 Spike 实测与 `HUMAN-27` 拍板入口，止步于 P3 前）→ `p3-dist`（待 Spike 人类拍板后按阶段建票）
+arch-5. **P2 垂类包解耦与打包 Spike**：`p2-stage-studio` `01–06`（**已全部完成**）
+arch-6. **P3 跨端发行、局域网配对与开放生态文档**：`p3-dist` `01–05`（已按 `HUMAN-27` / `ADR-0172` 锁定方案 C + 附带方案 A + 裁剪 `better-sqlite3`）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 
@@ -95,6 +96,16 @@ v5-5. M-E 收尾：`ui-v2` 06（全站文案清洗）
 | `p2-stage-studio/04` | 受众隔离 `SKILL.md`（`audience: writer \| auditor \| both` + `bannedWords` 0 泄露主写手）与应用层对话式创世工坊 `worldsmith`（原生输出 `world-codex`/`.dramaticer.zip`） | 01 |
 | `p2-stage-studio/05` | `UI_UX_AUDIT` P2 全部视觉打磨、`GLOSSARY.md` 全站命名一致、首屏 `<= 200 KB` 预算与 M5 全量 `pnpm check`/`pnpm e2e`/`G1–G10` 验收 | 02、03、04 |
 | `p2-stage-studio/06` | 隔离临时目录实测 4 套 P3 打包方案（`Node+node:sqlite` / `Electron` / `Tauri v2` / `Node SEA`），产出 `docs/dev/reports/p2-packaging-spike.md` 与 `HUMAN.md` 拍板入口（止步于 P3 前） | 05 |
+
+### P3 跨端发行、局域网配对与开放生态文档（`p3-dist`，v4.0 / ADR-0172）
+
+| 工单 | 交付 | 依赖 |
+|---|---|---|
+| `p3-dist/01` | 修复 P3 打包阻塞项（`--port 0`、`vendor.ts` 扁平解析、PWA 清单）、统一生产运行时装配与方案 A 绿色便携包（内置 Node + Win32 托盘/Job Object） | 无 |
+| `p3-dist/02` | 默认关闭且带单次时效 Token 配对的局域网访问（动态监听开关、暴力破解限流、设置页配对控制台与 `Login` 免密配对、安全单测与 E2E） | 01 |
+| `p3-dist/03` | 方案 C 桌面壳 `apps/desktop/`（Tauri v2 + Node Sidecar + Windows Job Object + 系统托盘）与统一发布流水线（`package:desktop` / `package:all` + 实测冒烟验收） | 01、02 |
+| `p3-dist/04` | 生产级多阶段 `Dockerfile`、`.dockerignore` 与 `docker-compose.yml`（非 root、健康检查、持久化卷、强制密码保护）及结构与构建验证 | 01、02 |
+| `p3-dist/05` | `.dramaticer.zip` 开放格式规范、Cordis v4.0 社区插件开发指南、`README.md` 零命令行上手手册与全量 `P3` 最终门禁/E2E/打包冒烟验收 | 01、02、03、04 |
 
 ### 导演不干扰玩家（`director-yield`）
 
