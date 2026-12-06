@@ -12,7 +12,7 @@ arch-1. **P0-a 内核止血与门禁**：`p0a-kernel` 01–07（**已全部完�
 arch-2. **P0-b 底线闭环**：`p0b-loops` 01–06（**已全部完成**）
 arch-3. **P1-a 架构解耦与后台韧性**：`p1a-decouple` 01–07（**已全部完成**）
 arch-4. **P1-b Cordis 收敛、双速记忆与插件生态**：`p1b-converge` 01–08（v4.0，**已全部完成**）
-arch-5. **P2 至 P3**：`p2-stage-studio` `01–06`（**下一步**，含跨端打包 Spike，止步于 P3 前）→ `p3-dist`（待 Spike 人类拍板后按阶段建票）
+arch-5. **P2 至 P3**：`p2-stage-studio` `01–06`（**已全部完成**，含跨端打包 Spike 实测与 `HUMAN-27` 拍板入口，止步于 P3 前）→ `p3-dist`（待 Spike 人类拍板后按阶段建票）
 
 > 2026-11-20 起：按 `docs/proposals/v5.md`（人类已确认）执行。下面 v5 的顺序优先于旧顺序；旧功能已全部完成。
 

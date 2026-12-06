@@ -23,12 +23,12 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 在隔离临时目录完成 `node:sqlite` 兼容探针与 4 套候选打包方案（Node+托盘+PWA / Electron / Tauri v2+Sidecar / Node SEA）的构建与实测，并彻底清理临时目录（`package.json` 零新增依赖 `I3`）
-- [ ] 产出 `docs/dev/reports/p2-packaging-spike.md`，如实记录体积、冷启、`sqlite-vec`/`fts5`/备份、防孤儿锁库、Defender 扫描与执行遥测、局域网密码与沙箱 CSP 实测结果及明确推荐结论
-- [ ] 在 `docs/dev/HUMAN.md` 写入 P3 打包方案人类拍板确认条目；**严格止步于 P3 之前（未执行 P3 正式打包与 Docker 发布）**
-- [ ] M5 全工程终验通过：`pnpm check`（`G1–G10` 全达标，全仓无 `>1000` 行巨型文件豁免）、`budget.mjs` 与 `pnpm e2e` 全绿，`git status` 洁净且根目录 `*_AUDIT.md` 保持未跟踪
+- [x] 在隔离临时目录完成 `node:sqlite` 兼容探针与 4 套候选打包方案（Node+托盘+PWA / Electron / Tauri v2+Sidecar / Node SEA）的构建与实测，并彻底清理临时目录（`package.json` 零新增依赖 `I3`）
+- [x] 产出 `docs/dev/reports/p2-packaging-spike.md`，如实记录体积、冷启、`sqlite-vec`/`fts5`/备份、防孤儿锁库、Defender 扫描与执行遥测、局域网密码与沙箱 CSP 实测结果及明确推荐结论
+- [x] 在 `docs/dev/HUMAN.md` 写入 P3 打包方案人类拍板确认条目；**严格止步于 P3 之前（未执行 P3 正式打包与 Docker 发布）**
+- [x] M5 全工程终验通过：`pnpm check`（`G1–G10` 全达标，全仓无 `>1000` 行巨型文件豁免）、`budget.mjs` 与 `pnpm e2e` 全绿，`git status` 洁净且根目录 `*_AUDIT.md` 保持未跟踪
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -39,3 +39,4 @@
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §4(`P2` ⑤ & `P3`)
 
 ## Comments
+完成：2026-12-06 在隔离临时目录完成 `node:sqlite` 兼容探针与 4 套 P3 候选打包方案实测（含体积/冷启/`sqlite-vec`+FTS5+热备/Job Object 防孤儿锁库/Defender 扫描与签名/局域网密码与沙箱 CSP），产出 `docs/dev/reports/p2-packaging-spike.md`（推荐方案 C `Tauri v2 + Node Sidecar` + 短期单平台裁剪 `better-sqlite3`，方案 A 便携备选）并在 `docs/dev/HUMAN.md` 登记 `HUMAN-27` 阻塞 P3 拍板，已彻底清理临时目录且严格止步于 P3 前；M5 全量门禁与终验全绿（`check-invariants: ok`、`G1=0`/`G2=0`/`G9=0`/`G10=0`、`0 >1000L`、`pnpm check` 357/357 文件 / 2924/2924 passed、`budget.mjs` 首屏 JS 159.1/200 KB & CSS 21.2/40 KB gzip、`pnpm e2e` 165/168 passed，整仓法证审计 CLEAN）。
