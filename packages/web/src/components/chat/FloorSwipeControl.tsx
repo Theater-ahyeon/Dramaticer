@@ -104,6 +104,11 @@ export function FloorSwipeControl({
 		ReadonlyMap<string, string>
 	>(() => new Map());
 	const [loadingContentId, setLoadingContentId] = useState<string | null>(null);
+	const [compareTarget, setCompareTarget] = useState<{
+		readonly id: string;
+		readonly ordinal: number;
+		readonly text: string;
+	} | null>(null);
 	const [composerMode, setComposerMode] = useState<"swipe" | "edit" | null>(
 		null,
 	);
@@ -189,6 +194,43 @@ export function FloorSwipeControl({
 		} finally {
 			setStepping(false);
 		}
+	};
+
+	const openCompare = async (
+		candidate: FloorCandidate,
+		targetOffset: number,
+		ordinal: number,
+	) => {
+		if (compareTarget?.id === candidate.id) {
+			setCompareTarget(null);
+			return;
+		}
+		let full = loadedContents.get(candidate.id) ?? candidate.content ?? null;
+		if (full === null) {
+			setLoadingContentId(candidate.id);
+			try {
+				const detail = await api.getNodeCandidates(nodeId, {
+					offset: targetOffset,
+					limit: 1,
+					includeContent: true,
+				});
+				const matched =
+					detail.candidates.find((item) => item.id === candidate.id) ??
+					detail.candidates[0];
+				full = matched?.content ?? candidate.preview;
+				setLoadedContents((previous) => {
+					const next = new Map(previous);
+					next.set(candidate.id, full ?? "");
+					return next;
+				});
+			} catch (error) {
+				toast(errorText(error));
+				return;
+			} finally {
+				setLoadingContentId(null);
+			}
+		}
+		setCompareTarget({ id: candidate.id, ordinal, text: full });
 	};
 
 	const toggleFullContent = async (
@@ -445,6 +487,58 @@ export function FloorSwipeControl({
 								</button>
 							</div>
 						</header>
+						{compareTarget === null ? null : (
+							<section className="candidate-compare" aria-label="候选并排对比">
+								{(() => {
+									const baseText = currentRaw ?? "";
+									const delta = compareTarget.text.length - baseText.length;
+									return (
+										<>
+											<div className="candidate-compare-head">
+												<strong>
+													对比：当前版本（{baseText.length} 字） vs 候选 #
+													{compareTarget.ordinal}（{compareTarget.text.length}{" "}
+													字，{delta >= 0 ? `+${delta}` : `${delta}`} 字）
+												</strong>
+												<div className="candidate-head-acts">
+													<button
+														type="button"
+														className="btn gold sm"
+														disabled={busy}
+														onClick={() => {
+															setCompareTarget(null);
+															setDrawerOpen(false);
+															void onSelectCandidate(compareTarget.id);
+														}}
+													>
+														切换到候选 #{compareTarget.ordinal}
+													</button>
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() => setCompareTarget(null)}
+													>
+														关闭对比
+													</button>
+												</div>
+											</div>
+											<div className="candidate-compare-cols">
+												<div className="candidate-compare-pane">
+													<span className="label">当前版本</span>
+													<p>{baseText}</p>
+												</div>
+												<div className="candidate-compare-pane">
+													<span className="label">
+														候选 #{compareTarget.ordinal}
+													</span>
+													<p>{compareTarget.text}</p>
+												</div>
+											</div>
+										</>
+									);
+								})()}
+							</section>
+						)}
 						{loadingPage && pageView === null ? (
 							<p className="muted">正在加载候选列表…</p>
 						) : (
@@ -454,18 +548,24 @@ export function FloorSwipeControl({
 									const ordinal = targetOffset + 1;
 									const expanded = expandedIds.has(candidate.id);
 									const body = loadedContents.get(candidate.id);
+									const isCurrent = candidate.isHead || candidate.id === nodeId;
 									return (
 										<li
 											key={candidate.id}
 											className={
-												candidate.isHead
-													? "candidate-item head"
-													: "candidate-item"
+												isCurrent ? "candidate-item head" : "candidate-item"
 											}
 										>
 											<div className="candidate-item-top">
 												<strong>候选 #{ordinal}</strong>
-												{candidate.isHead ? (
+												<span className="pill mute candidate-chars">
+													{
+														(body ?? candidate.content ?? candidate.preview)
+															.length
+													}{" "}
+													字
+												</span>
+												{isCurrent ? (
 													<span className="pill gold">当前</span>
 												) : null}
 												{candidate.hasChildren ? (
@@ -494,18 +594,37 @@ export function FloorSwipeControl({
 															? "收起全文"
 															: "展开全文"}
 												</button>
-												{candidate.isHead ? null : (
-													<button
-														type="button"
-														className="btn sm"
-														disabled={busy}
-														onClick={() => {
-															setDrawerOpen(false);
-															void onSelectCandidate(candidate.id);
-														}}
-													>
-														切换到此候选
-													</button>
+												{isCurrent ? null : (
+													<>
+														<button
+															type="button"
+															className="btn ghost sm"
+															disabled={loadingContentId === candidate.id}
+															onClick={() =>
+																void openCompare(
+																	candidate,
+																	targetOffset,
+																	ordinal,
+																)
+															}
+														>
+															{compareTarget?.id === candidate.id
+																? "收起对比"
+																: "对比当前"}
+														</button>
+														<button
+															type="button"
+															className="btn sm"
+															disabled={busy}
+															onClick={() => {
+																setCompareTarget(null);
+																setDrawerOpen(false);
+																void onSelectCandidate(candidate.id);
+															}}
+														>
+															切换到此候选
+														</button>
+													</>
 												)}
 												{candidate.hasChildren &&
 												candidate.latestLeafId !== candidate.id ? (

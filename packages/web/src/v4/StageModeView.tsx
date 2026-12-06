@@ -1,7 +1,8 @@
 import type { StageModeStateView } from "@dramaticer/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
-import { errorText, useToast } from "./ui";
+import { ImageZoom } from "../components/chat/ImageZoom";
+import { TLink, errorText, useToast } from "./ui";
 
 export function StageModeView({
 	storyId,
@@ -18,6 +19,10 @@ export function StageModeView({
 	const [stage, setStage] = useState<StageModeStateView | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [zoomImage, setZoomImage] = useState<{
+		readonly src: string;
+		readonly alt: string;
+	} | null>(null);
 
 	const loadStage = useCallback(async () => {
 		try {
@@ -116,13 +121,32 @@ export function StageModeView({
 
 			<div className="stage-backdrop">
 				{bg?.mediaUrl ? (
-					<img
-						src={bg.mediaUrl}
-						alt={bg.location || bg.sceneKey || "舞台背景"}
-					/>
+					<button
+						type="button"
+						className="stage-zoom-btn"
+						aria-label="查看大图背景"
+						onClick={() =>
+							setZoomImage({
+								src: bg.mediaUrl ?? "",
+								alt: bg.location || bg.sceneKey || "舞台背景",
+							})
+						}
+					>
+						<img
+							src={bg.mediaUrl}
+							alt={bg.location || bg.sceneKey || "舞台背景"}
+						/>
+					</button>
 				) : (
 					<div className="stage-empty">
-						{generating ? "正在后台绘制舞台背景…" : "暂无舞台背景图"}
+						<span>
+							{generating ? "正在后台绘制舞台背景…" : "暂无舞台背景图"}
+						</span>
+						{!hasWorkflows && !generating ? (
+							<TLink className="btn ghost sm" to="/settings?section=visual">
+								前往配置生图工作流 →
+							</TLink>
+						) : null}
 					</div>
 				)}
 			</div>
@@ -140,11 +164,23 @@ export function StageModeView({
 						<article key={char.name} className="stage-char">
 							<div className="stage-char-top">
 								{char.portraitUrl ? (
-									<img
-										className="stage-portrait"
-										src={char.portraitUrl}
-										alt={`${char.name}的立绘`}
-									/>
+									<button
+										type="button"
+										className="stage-portrait-btn"
+										aria-label={`放大查看${char.name}的立绘`}
+										onClick={() =>
+											setZoomImage({
+												src: char.portraitUrl ?? "",
+												alt: `${char.name}的立绘`,
+											})
+										}
+									>
+										<img
+											className="stage-portrait"
+											src={char.portraitUrl}
+											alt={`${char.name}的立绘`}
+										/>
+									</button>
 								) : (
 									<span className="stage-seal" aria-hidden="true">
 										{char.name.slice(0, 1)}
@@ -181,6 +217,13 @@ export function StageModeView({
 						</article>
 					))}
 				</div>
+			) : null}
+			{zoomImage !== null ? (
+				<ImageZoom
+					src={zoomImage.src}
+					alt={zoomImage.alt}
+					onClose={() => setZoomImage(null)}
+				/>
 			) : null}
 		</section>
 	);

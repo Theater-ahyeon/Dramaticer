@@ -190,4 +190,132 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expect(page.locator(".hero h1")).toHaveText(`甲故事 ${stamp}`);
 		await expectNoHorizontalOverflow(page);
 	});
+
+	test("Wave F 游玩交互：富文本渲染、输入快捷键与上键回填、候选并排对比与分支树搜索、末尾用户楼生成回复按钮", async ({
+		page,
+	}) => {
+		const stamp = Date.now();
+		const storyId = `e2e-wavef-${stamp}`;
+		await createStory(page, storyId, `WaveF 体验 ${stamp}`);
+
+		// 构造带候选分叉 + 富文本 Markdown + 末尾用户楼（测试生成回复 CTA）
+		const db = new DatabaseSync(DB_PATH, { timeout: 5_000 });
+		const n1 = `${storyId}-n1`;
+		const n2 = `${storyId}-n2`;
+		const n3a = `${storyId}-n3a`;
+		const n3b = `${storyId}-n3b`;
+		const n4 = `${storyId}-n4`;
+		try {
+			const base = Date.now();
+			const stmt = db.prepare(
+				"INSERT INTO nodes (id, story_id, parent_id, role, raw, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+			);
+			stmt.run(
+				n1,
+				storyId,
+				null,
+				"assistant",
+				"## 夜雨石堤\n> 不要回头。\n林雪递出 **银钥匙** 与 `A-07`。",
+				new Date(base).toISOString(),
+			);
+			stmt.run(
+				n2,
+				storyId,
+				n1,
+				"user",
+				"我接过银钥匙，推开北塔的铁门。",
+				new Date(base + 1000).toISOString(),
+			);
+			stmt.run(
+				n3a,
+				storyId,
+				n2,
+				"assistant",
+				"门后是一条点着煤油灯的石阶，风从塔顶吹下来。",
+				new Date(base + 2000).toISOString(),
+			);
+			stmt.run(
+				n3b,
+				storyId,
+				n2,
+				"assistant",
+				"铁门刚拉开一条缝，一只灰雀便掠过肩头飞进夜雾，楼梯尽头传来低沉钟声。",
+				new Date(base + 3000).toISOString(),
+			);
+			stmt.run(
+				n4,
+				storyId,
+				n3a,
+				"user",
+				"我举起灯往前走了一步。",
+				new Date(base + 4000).toISOString(),
+			);
+			db.prepare("UPDATE stories SET head_node_id = ? WHERE id = ?").run(
+				n4,
+				storyId,
+			);
+		} finally {
+			db.close();
+		}
+
+		await page.goto(`/stories/${storyId}/play`);
+		const floor1 = page.locator(`#floor-${n1}`);
+		await expect(floor1).toBeVisible();
+		await expect(floor1.locator("h4.prose-h")).toHaveText("夜雨石堤");
+		await expect(floor1.locator("blockquote.prose-quote")).toContainText(
+			"不要回头",
+		);
+		await expect(floor1.locator("strong")).toHaveText("银钥匙");
+		await expect(floor1.locator("code.prose-inline-code")).toHaveText("A-07");
+
+		// 末尾用户楼应露出「生成回复」CTA（修复中断后无法继续）
+		const floor4 = page.locator(`#floor-${n4}`);
+		await expect(
+			floor4.getByRole("button", { name: "生成回复" }),
+		).toBeVisible();
+
+		// 候选抽屉支持字数徽标与双栏并排「对比当前」
+		const floor3 = page.locator(`#floor-${n3a}`);
+		await floor3.locator(".swipe-count").click();
+		const drawer = page.getByRole("dialog", { name: "同楼候选列表" });
+		await expect(drawer).toBeVisible();
+		await expect(drawer.locator(".candidate-chars").first()).toContainText(
+			"字",
+		);
+		await drawer.getByRole("button", { name: "对比当前" }).first().click();
+		const compare = drawer.getByRole("region", { name: "候选并排对比" });
+		await expect(compare).toBeVisible();
+		await expect(compare).toContainText("当前版本");
+		await expect(compare).toContainText("灰雀");
+		await drawer.getByRole("button", { name: "关闭", exact: true }).click();
+
+		// 输入框：空框按 ArrowUp 回填上一条发言，Ctrl+B 包裹粗体，放大编辑器
+		const input = page.getByLabel("输入行动或对话");
+		await input.click();
+		await input.press("ArrowUp");
+		await expect(input).toHaveValue("我举起灯往前走了一步。");
+		await input.fill("钥匙");
+		await input.selectText();
+		await input.press("Control+b");
+		await expect(input).toHaveValue("**钥匙**");
+		await page.getByRole("button", { name: "展开长文编辑框" }).click();
+		await expect(
+			page.getByRole("button", { name: "收起长文编辑框" }),
+		).toHaveAttribute("aria-pressed", "true");
+		await page.getByRole("button", { name: "收起长文编辑框" }).click();
+
+		// 斜杠命令 /tree 打开分支树并支持搜索 + 定位当前
+		await input.fill("/tree");
+		await page
+			.getByRole("menu", { name: "斜杠快捷指令" })
+			.getByRole("menuitem", { name: /\/tree/ })
+			.click();
+		const treeDialog = page.getByRole("dialog", { name: "分支树" });
+		await expect(treeDialog).toBeVisible();
+		await treeDialog.getByLabel("筛选分支楼层").fill("灰雀");
+		await expect(treeDialog.locator(".branchtree-item")).toHaveCount(1);
+		await expect(treeDialog).toContainText("灰雀");
+		await treeDialog.getByRole("button", { name: "关闭" }).click();
+		await expectNoHorizontalOverflow(page);
+	});
 });

@@ -582,10 +582,25 @@ export function usePlaySession(storyId: string) {
 	const switchBranch = async (leafId: string) => {
 		if (leafId === "" || mutatingRef.current) return;
 		mutatingRef.current = true;
+		const previousHead = path.data?.headNodeId ?? tree.data?.headNodeId ?? null;
 		try {
 			await api.setHead(storyId, leafId, casGuard());
 			sandboxHost.eventBus.emit("branch:switched", { headNodeId: leafId });
 			refresh();
+			if (previousHead !== null && previousHead !== leafId) {
+				toast("已切换分支", {
+					label: "返回原分支",
+					onClick: () => {
+						void api
+							.setHead(storyId, previousHead)
+							.then(() => {
+								toast("已返回原分支");
+								refresh();
+							})
+							.catch((err: unknown) => toast(errorText(err)));
+					},
+				});
+			}
 		} catch (error) {
 			notifyActionError(error);
 		} finally {
@@ -1114,6 +1129,7 @@ export function usePlaySession(storyId: string) {
 		send: turn.send,
 		submit: turn.submit,
 		reroll: turn.reroll,
+		retryNode: turn.retryNode,
 		steer: turn.steer,
 		sceneControl,
 		branchHere,

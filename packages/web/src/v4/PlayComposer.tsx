@@ -115,6 +115,7 @@ export function PlayComposer({
 	const [jumpTo, setJumpTo] = useState("");
 	const [fromHere, setFromHere] = useState("");
 	const [slashIdx, setSlashIdx] = useState(0);
+	const [tallEditor, setTallEditor] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
 	const {
@@ -198,6 +199,15 @@ export function PlayComposer({
 			...(lastAssistant !== undefined
 				? [
 						{
+							cmd: "/reroll",
+							label: "重写末楼",
+							hint: "打开重写原因菜单重新生成最后回复",
+							run: () => {
+								setText("");
+								session.setWhyOpen(true);
+							},
+						},
+						{
 							cmd: "/scene",
 							label: "切场",
 							hint: "切入下一场新场景",
@@ -220,6 +230,15 @@ export function PlayComposer({
 						},
 					]
 				: []),
+			{
+				cmd: "/tree",
+				label: "分支树",
+				hint: "打开本故事分支树导航",
+				run: () => {
+					setText("");
+					session.setTreeOpen(true);
+				},
+			},
 			...(onOpenSearch !== undefined
 				? [
 						{
@@ -325,14 +344,16 @@ export function PlayComposer({
 	};
 
 	// 为不支持 CSS field-sizing: content 的浏览器（如 Firefox / 旧 Safari）同步输入框高度。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入文本变化时同步高度
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入文本或展开态变化时同步高度
 	useEffect(() => {
 		const el = textareaRef.current;
 		if (el === null) return;
 		el.style.height = "auto";
-		const maxH = Math.min(200, Math.round(window.innerHeight * 0.32));
+		const maxH = tallEditor
+			? Math.min(460, Math.round(window.innerHeight * 0.56))
+			: Math.min(200, Math.round(window.innerHeight * 0.32));
 		el.style.height = `${Math.min(el.scrollHeight, maxH)}px`;
-	}, [text]);
+	}, [text, tallEditor]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
@@ -456,18 +477,40 @@ export function PlayComposer({
 							<div className="opts" aria-label="建议方向与行动">
 								{text.trim() === ""
 									? directions.slice(0, 3).map((direction) => (
-											<button
+											<span
 												key={`dir:${direction.id}`}
-												type="button"
-												className="chip suggest-pill"
-												title={direction.detail ?? direction.text}
-												onClick={() =>
-													session.send(pushDirectionText(direction.text), step)
-												}
+												className="suggest-item"
 											>
-												<span className="suggest-dot dir" aria-hidden="true" />
-												<span className="suggest-text">{direction.text}</span>
-											</button>
+												<button
+													type="button"
+													className="chip suggest-pill"
+													title={direction.detail ?? direction.text}
+													onClick={() =>
+														session.send(
+															pushDirectionText(direction.text),
+															step,
+														)
+													}
+												>
+													<span
+														className="suggest-dot dir"
+														aria-hidden="true"
+													/>
+													<span className="suggest-text">{direction.text}</span>
+												</button>
+												<button
+													type="button"
+													className="suggest-edit"
+													aria-label={`改一改再发：${direction.text}`}
+													title="填入输入框改一改再发"
+													onClick={() => {
+														setText(direction.text);
+														textareaRef.current?.focus();
+													}}
+												>
+													✎
+												</button>
+											</span>
 										))
 									: null}
 								{actions.slice(0, 4).map((action) => (
@@ -513,7 +556,11 @@ export function PlayComposer({
 						</button>
 					</div>
 				) : null}
-				<div className="cmp-card" data-more={moreOpen ? "true" : undefined}>
+				<div
+					className="cmp-card"
+					data-more={moreOpen ? "true" : undefined}
+					data-tall={tallEditor ? "true" : undefined}
+				>
 					{slashItems.length > 0 ? (
 						<div className="slash-menu" role="menu" aria-label="斜杠快捷指令">
 							{slashItems.map((item, idx) => (
@@ -608,6 +655,47 @@ export function PlayComposer({
 									}
 								}
 								if (
+									(event.ctrlKey || event.metaKey) &&
+									!event.altKey &&
+									(event.key.toLowerCase() === "b" ||
+										event.key.toLowerCase() === "i")
+								) {
+									const el = textareaRef.current;
+									if (el !== null) {
+										event.preventDefault();
+										const wrap = event.key.toLowerCase() === "b" ? "**" : "*";
+										const start = el.selectionStart;
+										const end = el.selectionEnd;
+										const selected = text.slice(start, end);
+										const next = `${text.slice(0, start)}${wrap}${selected}${wrap}${text.slice(end)}`;
+										setText(next);
+										requestAnimationFrame(() => {
+											el.focus();
+											el.setSelectionRange(
+												start + wrap.length,
+												end + wrap.length,
+											);
+										});
+										return;
+									}
+								}
+								if (
+									event.key === "ArrowUp" &&
+									text === "" &&
+									!event.shiftKey &&
+									!event.ctrlKey &&
+									!event.metaKey
+								) {
+									const lastUser = [...session.nodes]
+										.reverse()
+										.find((item) => item.role === "user");
+									if (lastUser !== undefined && lastUser.raw.trim() !== "") {
+										event.preventDefault();
+										setText(lastUser.raw);
+										return;
+									}
+								}
+								if (
 									event.key === "Enter" &&
 									!event.shiftKey &&
 									!isTouchPrimary()
@@ -661,6 +749,23 @@ export function PlayComposer({
 						</button>
 					</div>
 					<div className="cmp-cta">
+						{text.length >= 120 ? (
+							<span className="cmp-char-count num" aria-live="off">
+								{text.length} 字
+							</span>
+						) : null}
+						{text.length > 0 || tallEditor ? (
+							<button
+								type="button"
+								className="btn ghost sm cmp-tall-btn"
+								aria-label={tallEditor ? "收起长文编辑框" : "展开长文编辑框"}
+								aria-pressed={tallEditor}
+								title={tallEditor ? "收起编辑框" : "展开大编辑框"}
+								onClick={() => setTallEditor((v) => !v)}
+							>
+								{tallEditor ? "⤡" : "⤢"}
+							</button>
+						) : null}
 						{busy && text.trim() !== "" && streaming?.runId != null ? (
 							<button
 								type="button"

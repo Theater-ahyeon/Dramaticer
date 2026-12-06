@@ -1,5 +1,5 @@
 import type { StoryTree } from "@dramaticer/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { buildBranchTreeRows } from "./branch-tree";
 import { useToast } from "./ui";
 
@@ -27,7 +27,27 @@ export function BranchTreeDrawer({
 }: BranchTreeDrawerProps) {
 	const toast = useToast();
 	const [onlyKeyNodes, setOnlyKeyNodes] = useState(false);
+	const [query, setQuery] = useState("");
 	const [switchingId, setSwitchingId] = useState<string | null>(null);
+	const listRef = useRef<HTMLUListElement | null>(null);
+
+	const scrollToCurrentHead = () => {
+		const el = listRef.current?.querySelector<HTMLElement>(
+			'[aria-current="location"]',
+		);
+		el?.scrollIntoView({ behavior: "smooth", block: "center" });
+	};
+
+	const headId = tree?.headNodeId ?? null;
+	useEffect(() => {
+		if (!open || !headId) return;
+		const timer = window.setTimeout(() => {
+			listRef.current
+				?.querySelector<HTMLElement>('[aria-current="location"]')
+				?.scrollIntoView({ block: "center" });
+		}, 60);
+		return () => window.clearTimeout(timer);
+	}, [open, headId]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -50,7 +70,8 @@ export function BranchTreeDrawer({
 	if (!open) return null;
 
 	const rows = layout?.rows ?? [];
-	const visibleRows = onlyKeyNodes
+	const needle = query.trim().toLowerCase();
+	const baseRows = onlyKeyNodes
 		? rows.filter(
 				(row) =>
 					row.isHead ||
@@ -60,6 +81,16 @@ export function BranchTreeDrawer({
 					row.siblingCount > 1,
 			)
 		: rows;
+	const visibleRows =
+		needle === ""
+			? baseRows
+			: baseRows.filter(
+					(row) =>
+						`#${row.floorNo}`.includes(needle) ||
+						`第${row.floorNo}楼`.includes(needle) ||
+						String(row.floorNo) === needle ||
+						row.node.preview.toLowerCase().includes(needle),
+				);
 
 	return (
 		<>
@@ -109,8 +140,27 @@ export function BranchTreeDrawer({
 							>
 								分叉与端点
 							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={scrollToCurrentHead}
+							>
+								定位当前
+							</button>
 						</div>
-						<ul className="branchtree-list" aria-label="分支节点列表">
+						<input
+							type="search"
+							className="v4in branchtree-search"
+							aria-label="筛选分支楼层"
+							placeholder="按楼号或片段筛选…"
+							value={query}
+							onChange={(event) => setQuery(event.target.value)}
+						/>
+						<ul
+							ref={listRef}
+							className="branchtree-list"
+							aria-label="分支节点列表"
+						>
 							{visibleRows.map((row) => {
 								const indent = Math.min(row.branchDepth, 6);
 								return (

@@ -112,8 +112,12 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		);
 		const stageOrTtsRequests: string[] = [];
 		page.on("request", (req) => {
-			if (req.url().includes("/stage") || req.url().includes("/tts")) {
-				stageOrTtsRequests.push(req.url());
+			const url = req.url();
+			if (
+				url.includes("/api/") &&
+				(url.includes("/stage") || url.includes("/tts"))
+			) {
+				stageOrTtsRequests.push(url);
 			}
 		});
 

@@ -278,6 +278,13 @@ export function Dock({
 						) : null}
 						<div className="label">
 							<span>秘密</span>
+							<Link
+								to={`${base}/memory?tab=secret`}
+								className="btn ghost sm"
+								style={{ textDecoration: "none" }}
+							>
+								管理 ›
+							</Link>
 						</div>
 						<div className="rows">
 							{(memory.data?.secrets ?? []).length === 0 &&
@@ -287,14 +294,18 @@ export function Dock({
 								</p>
 							) : (
 								(memory.data?.secrets ?? []).map((secret) => (
-									<div key={secret.id}>
+									<Link
+										key={secret.id}
+										to={`${base}/memory?tab=secret`}
+										className="dock-row-link"
+									>
 										<span>{secret.text}</span>
 										<span>
 											{secret.knowers.length > 0
 												? `仅 ${secret.knowers.join("、")} 知情`
 												: "尚无人知晓"}
 										</span>
-									</div>
+									</Link>
 								))
 							)}
 						</div>
@@ -309,10 +320,14 @@ export function Dock({
 								</p>
 							) : (
 								(memory.data?.soon ?? []).map((person) => (
-									<div key={person.pageId}>
+									<Link
+										key={person.pageId}
+										to={`${base}/memory?tab=wiki&page=${encodeURIComponent(person.pageId)}`}
+										className="dock-row-link"
+									>
 										<span>{person.name}</span>
-										<span>{person.floorsAgo} 楼没出场</span>
-									</div>
+										<span>{person.floorsAgo} 楼没出场 ›</span>
+									</Link>
 								))
 							)}
 						</div>

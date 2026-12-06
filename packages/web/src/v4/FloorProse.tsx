@@ -19,7 +19,25 @@ import { isDialogueLine } from "./prose";
 const FOLDABLE_RAW_BLOCK_RE =
 	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|选择|[\w-]*planning[\w~-]*)[^>]*>([\s\S]*?)<\/\1>|<StatusPlaceHolderImpl\s*\/?>/gi;
 
-const INLINE_MD_RE = /\*\*([^*\n]+)\*\*|\*([^*\n]+)\*/g;
+const FOLDABLE_OPEN_TAIL_RE =
+	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|选择|[\w-]*planning[\w~-]*)[^>]*>[\s\S]*$/i;
+
+/** 流式生成中途：隐藏尚未闭合的末尾元信息/思考标签，避免原始 XML 闪屏。 */
+export function stripUnclosedStreamingMeta(text: string): string {
+	// 先移走已闭合的块再检查尾部是否有未闭合开标签。
+	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
+	let cursor = 0;
+	for (const match of text.matchAll(FOLDABLE_RAW_BLOCK_RE)) {
+		cursor = (match.index ?? 0) + match[0].length;
+	}
+	const tail = text.slice(cursor);
+	const unclosed = FOLDABLE_OPEN_TAIL_RE.exec(tail);
+	if (unclosed === null) return text;
+	return text.slice(0, cursor + unclosed.index);
+}
+
+const INLINE_MD_RE =
+	/\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/g;
 
 function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 	INLINE_MD_RE.lastIndex = 0;
@@ -44,26 +62,60 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 			partIndex += 1;
 		}
 		if (match[1] !== undefined) {
+			const innerStart = rawStart + idx + 3;
+			parts.push(
+				<strong
+					key={`bi-${partIndex}`}
+					data-raw-start={innerStart}
+					data-raw-end={innerStart + match[1].length}
+				>
+					<em>{match[1]}</em>
+				</strong>,
+			);
+		} else if (match[2] !== undefined) {
 			const innerStart = rawStart + idx + 2;
 			parts.push(
 				<strong
 					key={`b-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[1].length}
+					data-raw-end={innerStart + match[2].length}
 				>
-					{match[1]}
+					{match[2]}
 				</strong>,
 			);
-		} else if (match[2] !== undefined) {
+		} else if (match[3] !== undefined) {
 			const innerStart = rawStart + idx + 1;
 			parts.push(
 				<em
 					key={`i-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[2].length}
+					data-raw-end={innerStart + match[3].length}
 				>
-					{match[2]}
+					{match[3]}
 				</em>,
+			);
+		} else if (match[4] !== undefined) {
+			const innerStart = rawStart + idx + 2;
+			parts.push(
+				<del
+					key={`d-${partIndex}`}
+					data-raw-start={innerStart}
+					data-raw-end={innerStart + match[4].length}
+				>
+					{match[4]}
+				</del>,
+			);
+		} else if (match[5] !== undefined) {
+			const innerStart = rawStart + idx + 1;
+			parts.push(
+				<code
+					key={`c-${partIndex}`}
+					className="prose-inline-code"
+					data-raw-start={innerStart}
+					data-raw-end={innerStart + match[5].length}
+				>
+					{match[5]}
+				</code>,
 			);
 		}
 		partIndex += 1;
@@ -261,11 +313,41 @@ function buildProseElements(
 					continue;
 				}
 				const linePattern = /[^\n]+/g;
-				for (const match of slice.text.matchAll(linePattern)) {
+				const lineMatches = [...slice.text.matchAll(linePattern)];
+				let inFence = false;
+				let fenceLines: string[] = [];
+				for (let li = 0; li < lineMatches.length; li += 1) {
+					const match = lineMatches[li];
+					if (match === undefined) continue;
 					const segment = match[0];
 					const leadingWs = segment.length - segment.trimStart().length;
 					const trimmed = segment.trim();
 					if (trimmed.length === 0) continue;
+					// 代码围栏块（如科幻/系统日志），标记 data-non-prose 保持划词偏移准确。
+					if (trimmed.startsWith("```")) {
+						if (!inFence) {
+							inFence = true;
+							fenceLines = [];
+						} else {
+							inFence = false;
+							out.push(
+								<pre
+									key={`${key}-code-${lineIndex}`}
+									className="prose-code"
+									data-non-prose="true"
+								>
+									<code>{fenceLines.join("\n")}</code>
+								</pre>,
+							);
+							lineIndex += 1;
+							fenceLines = [];
+						}
+						continue;
+					}
+					if (inFence) {
+						fenceLines.push(segment);
+						continue;
+					}
 					// 孤立的未闭合元标签行（如截断聊天里残留的 </progress> / </JSONPatch>）隐藏，不污染阅读。
 					if (
 						/^<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|bbs_end|current_event|status_block|StatusPlaceHolderImpl|选择|[\w-]*planning[\w~-]*)\s*\/?>$/i.test(
@@ -274,20 +356,78 @@ function buildProseElements(
 					) {
 						continue;
 					}
+					// 场景分隔线（--- / *** / ___）
+					if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+						out.push(
+							<hr
+								key={`${key}-hr-${lineIndex}`}
+								className="prose-hr"
+								data-non-prose="true"
+							/>,
+						);
+						lineIndex += 1;
+						continue;
+					}
 					const rawStart = slice.rawStart + (match.index ?? 0) + leadingWs;
 					const rawEnd = rawStart + trimmed.length;
 					position.count += 1;
 					const paragraphIndex = position.count;
-					const pElement = (
-						<p
-							key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
-							className={isDialogueLine(trimmed) ? "dlg" : undefined}
-							data-raw-start={rawStart}
-							data-raw-end={rawEnd}
-						>
-							{renderInlineProse(trimmed, rawStart)}
-						</p>
-					);
+					const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
+					const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
+					const listMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+					let pElement: ReactNode;
+					let ttsText = trimmed;
+					if (headingMatch !== null && headingMatch[2] !== undefined) {
+						const offset = headingMatch[0].length - headingMatch[2].length;
+						ttsText = headingMatch[2];
+						pElement = (
+							<h4
+								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+								className="prose-h"
+								data-raw-start={rawStart + offset}
+								data-raw-end={rawEnd}
+							>
+								{renderInlineProse(headingMatch[2], rawStart + offset)}
+							</h4>
+						);
+					} else if (quoteMatch !== null && quoteMatch[1] !== undefined) {
+						const offset = quoteMatch[0].length - quoteMatch[1].length;
+						ttsText = quoteMatch[1];
+						pElement = (
+							<blockquote
+								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+								className="prose-quote"
+							>
+								<p data-raw-start={rawStart + offset} data-raw-end={rawEnd}>
+									{renderInlineProse(quoteMatch[1], rawStart + offset)}
+								</p>
+							</blockquote>
+						);
+					} else if (listMatch !== null && listMatch[1] !== undefined) {
+						const offset = listMatch[0].length - listMatch[1].length;
+						ttsText = listMatch[1];
+						pElement = (
+							<p
+								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+								className="prose-li"
+								data-raw-start={rawStart + offset}
+								data-raw-end={rawEnd}
+							>
+								{renderInlineProse(listMatch[1], rawStart + offset)}
+							</p>
+						);
+					} else {
+						pElement = (
+							<p
+								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+								className={isDialogueLine(trimmed) ? "dlg" : undefined}
+								data-raw-start={rawStart}
+								data-raw-end={rawEnd}
+							>
+								{renderInlineProse(trimmed, rawStart)}
+							</p>
+						);
+					}
 					if (ctx.tts === undefined) {
 						out.push(pElement);
 					} else {
@@ -318,7 +458,7 @@ function buildProseElements(
 									onClick={() =>
 										ttsControl.onToggleParagraph(
 											paragraphIndex,
-											trimmed,
+											ttsText,
 											speaker,
 										)
 									}
@@ -350,6 +490,17 @@ function buildProseElements(
 					for (const image of ctx.grouped.get(position.count) ?? []) {
 						out.push(ctx.renderImage(image));
 					}
+				}
+				if (inFence && fenceLines.length > 0) {
+					out.push(
+						<pre
+							key={`${key}-code-tail`}
+							className="prose-code"
+							data-non-prose="true"
+						>
+							<code>{fenceLines.join("\n")}</code>
+						</pre>,
+					);
 				}
 			}
 			continue;

@@ -29,6 +29,9 @@ export function Opening({
 	// 候选在后台生成：刚导卡或点了换一批时，没出来之前隔一会儿再看一次。
 	const [waitingSince, setWaitingSince] = useState<number | null>(null);
 	const [manual, setManual] = useState(false);
+	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const pending = openings.data?.candidates ?? [];
 	const pendingCount = pending.length;
 
@@ -152,20 +155,39 @@ export function Opening({
 			) : null}
 			{pending.length > 0 ? (
 				<ul className="opencards" aria-label="开局候选">
-					{pending.map((candidate) => (
-						<li key={candidate.id}>
-							<button
-								type="button"
-								className="opencard"
-								disabled={disabled}
-								onClick={() =>
-									void run(() => api.pickOpening(storyId, candidate.id))
-								}
-							>
-								{candidate.raw}
-							</button>
-						</li>
-					))}
+					{pending.map((candidate) => {
+						const expanded = expandedIds.has(candidate.id);
+						return (
+							<li key={candidate.id} className="opencard-wrap">
+								<button
+									type="button"
+									className={expanded ? "opencard is-expanded" : "opencard"}
+									disabled={disabled}
+									onClick={() =>
+										void run(() => api.pickOpening(storyId, candidate.id))
+									}
+								>
+									{candidate.raw}
+								</button>
+								{candidate.raw.length > 160 ? (
+									<button
+										type="button"
+										className="btn ghost sm opencard-expand"
+										onClick={() =>
+											setExpandedIds((prev) => {
+												const next = new Set(prev);
+												if (next.has(candidate.id)) next.delete(candidate.id);
+												else next.add(candidate.id);
+												return next;
+											})
+										}
+									>
+										{expanded ? "收起预览" : "展开全文"}
+									</button>
+								) : null}
+							</li>
+						);
+					})}
 				</ul>
 			) : null}
 			<button

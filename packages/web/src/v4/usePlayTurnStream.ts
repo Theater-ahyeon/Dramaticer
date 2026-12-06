@@ -62,6 +62,7 @@ export function usePlayTurnStream({
 	const rerollRef = useRef<
 		(reason: RerollReason | null, label: string) => void
 	>(() => {});
+	const retryNodeRef = useRef<(userNodeId: string) => void>(() => {});
 
 	// 写作期间背景的潮水涨起来、灯塔转得更快、顶上细线亮起；报错或离开页面时恢复。
 	const busy = streaming !== null && streaming.error === null;
@@ -326,8 +327,38 @@ export function usePlayTurnStream({
 		});
 	};
 
+	const retryNode = (userNodeId: string) => {
+		if (busy) return;
+		const controller = new AbortController();
+		abort.current = controller;
+		stage.pulse(1);
+		const retry = () => {
+			setStreaming(null);
+			retryNodeRef.current(userNodeId);
+		};
+		void consume(
+			api.streamRetry(userNodeId, { mode }, controller.signal),
+			{
+				mode,
+				said: null,
+				pushLabel: "生成回复",
+				text: "",
+				thinking: "",
+				startedAt: Date.now(),
+				blocks: null,
+				stages: [],
+				checks: [],
+				error: null,
+				runId: null,
+			},
+			undefined,
+			retry,
+		);
+	};
+
 	sendRef.current = send;
 	rerollRef.current = reroll;
+	retryNodeRef.current = retryNode;
 
 	const steer = async () => {
 		if (steeringRef.current) return;
@@ -354,6 +385,7 @@ export function usePlayTurnStream({
 		send,
 		submit,
 		reroll,
+		retryNode,
 		steer,
 	};
 }

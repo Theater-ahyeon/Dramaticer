@@ -5,7 +5,11 @@ import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import { FloorImageList } from "./FloorImages";
-import { Prose, type ProseTtsProps } from "./FloorProse";
+import {
+	Prose,
+	type ProseTtsProps,
+	stripUnclosedStreamingMeta,
+} from "./FloorProse";
 import { Opening } from "./Opening";
 
 const FloorFrame = lazy(() =>
@@ -450,6 +454,80 @@ export function PlayFloorList({
 		session.reroll(reason, label);
 	};
 
+	// 键盘 ← / → 在末楼多候选间切换；忽略输入框与弹层开启态。
+	useEffect(() => {
+		if (busy || lastId === null) return;
+		const siblingIds = collectSiblingIds(tree.data, lastId);
+		if (siblingIds.length <= 1) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (
+				event.defaultPrevented ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.altKey ||
+				(event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+			) {
+				return;
+			}
+			const active = document.activeElement;
+			if (
+				active instanceof HTMLElement &&
+				(active.tagName === "INPUT" ||
+					active.tagName === "TEXTAREA" ||
+					active.tagName === "SELECT" ||
+					active.isContentEditable)
+			) {
+				return;
+			}
+			if (
+				document.querySelector(
+					'.scrim, [role="dialog"], [role="menu"], dialog[open], .dockwrap.open',
+				) !== null
+			) {
+				return;
+			}
+			const idx = siblingIds.indexOf(lastId);
+			if (idx < 0) return;
+			const nextIdx = event.key === "ArrowLeft" ? idx - 1 : idx + 1;
+			const targetId = siblingIds[nextIdx];
+			if (targetId === undefined) return;
+			event.preventDefault();
+			void session.switchBranch(targetId);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [busy, lastId, tree.data, session.switchBranch]);
+
+	// 移动端触屏拖动手柄选词会触发 selectionchange 而非 mouseup，防抖同步划词浮条。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖 nodes 查找当前选中所属楼层
+	useEffect(() => {
+		let timer: number | undefined;
+		const onSelectionChange = () => {
+			if (timer !== undefined) window.clearTimeout(timer);
+			timer = window.setTimeout(() => {
+				const sel = window.getSelection();
+				if (sel === null || sel.isCollapsed) return;
+				const anchor = sel.anchorNode;
+				const el =
+					anchor instanceof HTMLElement
+						? anchor
+						: (anchor?.parentElement ?? null);
+				const proseEl = el?.closest<HTMLElement>(".prose[data-node-id]");
+				if (proseEl === null || proseEl === undefined) return;
+				const targetNodeId = proseEl.dataset.nodeId;
+				if (!targetNodeId) return;
+				const matched = nodes.find((item) => item.id === targetNodeId);
+				if (matched === undefined) return;
+				inspectProseSelection(matched.id, matched.raw, proseEl);
+			}, 140);
+		};
+		document.addEventListener("selectionchange", onSelectionChange);
+		return () => {
+			document.removeEventListener("selectionchange", onSelectionChange);
+			if (timer !== undefined) window.clearTimeout(timer);
+		};
+	}, [nodes]);
+
 	return (
 		<>
 			<div id="script">
@@ -559,6 +637,15 @@ export function PlayFloorList({
 										renderTriggers={({ swipeNav, openCreate, openEdit }) => (
 											<>
 												{swipeNav}
+												{node.id === nodes.at(-1)?.id && !busy ? (
+													<button
+														type="button"
+														className="btn gold sm"
+														onClick={() => session.retryNode(node.id)}
+													>
+														生成回复
+													</button>
+												) : null}
 												<span className="flr-hover-tools">
 													{openEdit === undefined ? null : (
 														<button
@@ -866,6 +953,7 @@ export function PlayFloorList({
 									</div>
 									<div
 										className="prose"
+										data-node-id={node.id}
 										onMouseUp={(event) =>
 											inspectProseSelection(
 												node.id,
@@ -1348,25 +1436,21 @@ export function PlayFloorList({
 												: "正在构思…"}
 										</p>
 									) : (
-										streaming.text
-											.split(/\n+/)
-											.filter((line) => line.trim() !== "")
-											.map((line, index, all) => (
-												<p
-													// biome-ignore lint/suspicious/noArrayIndexKey: 流式段落
-													key={index}
-													className={
-														[
-															isDialogueLine(line) ? "dlg" : "",
-															index === all.length - 1 ? "caret" : "",
-														]
-															.join(" ")
-															.trim() || undefined
-													}
-												>
-													{line}
-												</p>
-											))
+										<div className="stream-prose-wrap">
+											<Prose
+												items={[
+													{
+														kind: "text",
+														text: stripUnclosedStreamingMeta(streaming.text),
+													},
+												]}
+												nodeId={null}
+												hideStatus={!statusOn}
+											/>
+											{streaming.error === null ? (
+												<span className="caret" aria-hidden="true" />
+											) : null}
+										</div>
 									)}
 									{streaming.error === null ? null : (
 										<div

@@ -62,12 +62,12 @@ import type {
 	StoryBlueprintRecord,
 	Summary,
 	TimelineNode,
-	TurnMode,
 	TurnRunEvent,
 	TurnRunRecord,
 	TurnTrace,
 	WikiPage,
 } from "@dramaticer/core";
+import type { WritingMode } from "./settings.js";
 import type { StoryPath } from "./story.js";
 
 export type {
@@ -158,7 +158,7 @@ export interface NodeChoiceResult {
  * 不写新的用户楼层；`mode` 省略时使用故事设置。
  */
 export interface NodeRetryRequest {
-	readonly mode?: TurnMode;
+	readonly mode?: WritingMode;
 }
 
 /** `POST /api/stories/:id/head` 的请求体。 */

@@ -2,7 +2,7 @@ import { parseBlocks } from "@dramaticer/core/blocks";
 import { type NodeImage, toDisplayedBlocks } from "@dramaticer/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Prose } from "../src/v4/FloorProse";
+import { Prose, stripUnclosedStreamingMeta } from "../src/v4/FloorProse";
 import {
 	SelectionRewritePopover,
 	resolveSelectionFromRawOffsets,
@@ -180,5 +180,49 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		);
 		expect(crossNarration?.replaceDisabledReason).toBeDefined();
 		expect(crossNarration?.truncateDisabledReason).toBeDefined();
+	});
+
+	it("支持富文本 Markdown 渲染并保持原文偏移精确，流式清洗隐藏未闭合元标签", () => {
+		const raw = [
+			"## 第三章",
+			"> 「不要回头。」",
+			"- 检查 *北塔* 与 **银钥匙**",
+			"她低声念出 ***禁忌词***、~~旧名~~ 与 `CODE-42`。",
+			"---",
+			"```",
+			"signal=ok",
+			"```",
+		].join("\n");
+		const items = toDisplayedBlocks(parseBlocks(raw));
+		const html = renderToStaticMarkup(<Prose items={items} nodeId="n-md" />);
+
+		expect(html).toContain('<h4 class="prose-h"');
+		expect(html).toContain("第三章");
+		expect(html).toContain('<blockquote class="prose-quote"');
+		expect(html).toContain('<p class="prose-li"');
+		expect(html).toMatch(/<em[^>]*>北塔<\/em>/);
+		expect(html).toMatch(/<strong[^>]*>银钥匙<\/strong>/);
+		expect(html).toMatch(/<strong[^>]*><em>禁忌词<\/em><\/strong>/);
+		expect(html).toMatch(/<del[^>]*>旧名<\/del>/);
+		expect(html).toContain('<code class="prose-inline-code"');
+		expect(html).toContain('<hr class="prose-hr" data-non-prose="true"/>');
+		expect(html).toContain('<pre class="prose-code"');
+
+		// 校验每个内联元素 data-raw-start/end 与原文子串严格一致
+		for (const m of html.matchAll(
+			/<(strong|em|del|code|span)[^>]*data-raw-start="(\d+)" data-raw-end="(\d+)"[^>]*>(?:<em>)?([^<]*)(?:<\/em>)?<\/\1>/g,
+		)) {
+			const start = Number(m[2]);
+			const end = Number(m[3]);
+			expect(raw.slice(start, end)).toBe(m[4]);
+		}
+
+		// 流式未闭合元标签清洗
+		expect(
+			stripUnclosedStreamingMeta(
+				"<thinking>已闭合</thinking>正文落地<UpdateVariable>未闭合内容",
+			),
+		).toBe("<thinking>已闭合</thinking>正文落地");
+		expect(stripUnclosedStreamingMeta("纯正文没有标签")).toBe("纯正文没有标签");
 	});
 });

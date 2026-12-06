@@ -86,6 +86,7 @@ export function ContextFullModal({
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [expandedBlocks, setExpandedBlocks] = useState<boolean>(true);
 	const [toggleEpoch, setToggleEpoch] = useState(0);
+	const [blockQuery, setBlockQuery] = useState("");
 	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(
 		open && nodeId !== null,
 	);
@@ -253,67 +254,121 @@ export function ContextFullModal({
 						{tab === "full" ? (
 							<>
 								<div className="ctxmodal-toolbar">
-									<span className="muted">
-										按实际投喂顺序展示：冷前缀 → 章节归档 → 对话历史 → 热后缀 →
-										写作要求
-									</span>
+									<input
+										type="search"
+										className="v4in ctxmodal-search"
+										aria-label="搜索上下文分段"
+										placeholder="搜索已注入的设定、记忆或对话片段…"
+										value={blockQuery}
+										onChange={(event) => setBlockQuery(event.target.value)}
+									/>
 									{data.blocks.length > 0 ? (
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() => {
-												setExpandedBlocks((v) => !v);
-												setToggleEpoch((e) => e + 1);
-											}}
-										>
-											{expandedBlocks ? "全部收起" : "全部展开"}
-										</button>
+										<div className="ctxmodal-toolbar-acts">
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => {
+													const fullText = data.blocks
+														.map(
+															(block) =>
+																`=== [${block.zoneLabel}] ${block.label} (${formatTokens(block.tokens)}) ===\n${block.messages
+																	.map(
+																		(m) =>
+																			`[${ROLE_LABEL[m.role] ?? m.role}]\n${m.content}`,
+																	)
+																	.join("\n\n")}`,
+														)
+														.join("\n\n");
+													void navigator.clipboard
+														?.writeText(fullText)
+														.then(() => toast("已复制本轮全部上下文"))
+														.catch(() => toast("复制失败"));
+												}}
+											>
+												复制全文
+											</button>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => {
+													setExpandedBlocks((v) => !v);
+													setToggleEpoch((e) => e + 1);
+												}}
+											>
+												{expandedBlocks ? "全部收起" : "全部展开"}
+											</button>
+										</div>
 									) : null}
 								</div>
-								{data.blocks.length === 0 ? (
-									<p className="muted">这一轮没有记录到编译分段。</p>
-								) : (
-									<div className="ctxmodal-list">
-										{data.blocks.map((block, index) => (
-											<details
-												key={`${block.segmentId}-${index}-${toggleEpoch}`}
-												className="ctxmodal-block"
-												open={expandedBlocks}
-											>
-												<summary>
-													<span className="ctxmodal-block-title">
-														<span className="pill mute">{block.zoneLabel}</span>
-														<strong>{block.label}</strong>
-													</span>
-													<span className="num">
-														{formatTokens(block.tokens)}
-													</span>
-												</summary>
-												<div className="ctxmodal-block-body">
-													{block.messages.length === 0 ? (
-														<p className="muted">
-															历史记录未保存本段正文，可参考来源：{block.source}
-														</p>
-													) : (
-														block.messages.map((message, msgIndex) => (
-															<div
-																key={`${block.segmentId}-${index}-${msgIndex}`}
-																className="ctxmodal-msg"
-															>
-																<span className="ctxmodal-role">
-																	{ROLE_LABEL[message.role] ?? "消息"}
-																</span>
-																<pre className="ctxmodal-pre">
-																	{message.content}
-																</pre>
-															</div>
-														))
-													)}
-												</div>
-											</details>
-										))}
-									</div>
-								)}
+								{(() => {
+									const needle = blockQuery.trim().toLowerCase();
+									const matchedBlocks =
+										needle === ""
+											? data.blocks
+											: data.blocks.filter(
+													(block) =>
+														block.label.toLowerCase().includes(needle) ||
+														block.zoneLabel.toLowerCase().includes(needle) ||
+														block.messages.some((m) =>
+															m.content.toLowerCase().includes(needle),
+														),
+												);
+									if (data.blocks.length === 0) {
+										return <p className="muted">这一轮没有记录到编译分段。</p>;
+									}
+									if (matchedBlocks.length === 0) {
+										return (
+											<p className="muted">
+												没有找到包含「{blockQuery}」的上下文分段。
+											</p>
+										);
+									}
+									return (
+										<div className="ctxmodal-list">
+											{matchedBlocks.map((block, index) => (
+												<details
+													key={`${block.segmentId}-${index}-${toggleEpoch}-${needle}`}
+													className="ctxmodal-block"
+													open={expandedBlocks || needle !== ""}
+												>
+													<summary>
+														<span className="ctxmodal-block-title">
+															<span className="pill mute">
+																{block.zoneLabel}
+															</span>
+															<strong>{block.label}</strong>
+														</span>
+														<span className="num">
+															{formatTokens(block.tokens)}
+														</span>
+													</summary>
+													<div className="ctxmodal-block-body">
+														{block.messages.length === 0 ? (
+															<p className="muted">
+																历史记录未保存本段正文，可参考来源：
+																{block.source}
+															</p>
+														) : (
+															block.messages.map((message, msgIndex) => (
+																<div
+																	key={`${block.segmentId}-${index}-${msgIndex}`}
+																	className="ctxmodal-msg"
+																>
+																	<span className="ctxmodal-role">
+																		{ROLE_LABEL[message.role] ?? "消息"}
+																	</span>
+																	<pre className="ctxmodal-pre">
+																		{message.content}
+																	</pre>
+																</div>
+															))
+														)}
+													</div>
+												</details>
+											))}
+										</div>
+									);
+								})()}
 							</>
 						) : null}
 
