@@ -1200,6 +1200,39 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function isCharacterTavernRegexesEnabled() {
 		return boot.regexEnabled !== false;
 	}
+	function getTavernHelperVersion() {
+		return "3.2.0";
+	}
+	function getTavernVersion() {
+		return "1.12.11";
+	}
+	var scriptButtonsCache = [];
+	function getScriptButtons() {
+		return clone(scriptButtonsCache);
+	}
+	function replaceScriptButtons(buttons) {
+		if (Array.isArray(buttons)) {
+			scriptButtonsCache = clone(buttons);
+		}
+		return clone(scriptButtonsCache);
+	}
+	var defaultPowerUserSettings = {
+		auto_fix_generated_markdown: false,
+		markdown_escape_strings: "",
+		collapse_newlines: false,
+		render_formulas: false,
+		fast_ui_mode: false,
+		waifuMode: false,
+		movingUI: false,
+		noShadows: false,
+		theme: "Default",
+		persona_description: "",
+		persona_description_position: 0,
+		personas: {}
+	};
+	if (!isObject(window.power_user)) {
+		window.power_user = clone(defaultPowerUserSettings);
+	}
 
 	var mvuGlobal = Object.freeze({
 		getMvuData: function () { return { stat_data: getVariables() }; },
@@ -1236,6 +1269,9 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			}],
 			chatMetadata: {},
 			extensionSettings: {},
+			powerUserSettings: clone(
+				isObject(window.power_user) ? window.power_user : defaultPowerUserSettings
+			),
 			maxContext: boot.maxContext || 8192,
 			onlineStatus: "connected",
 			eventSource: {
@@ -1345,6 +1381,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		openImage: openImage,
 		getTavernRegexes: getTavernRegexes,
 		isCharacterTavernRegexesEnabled: isCharacterTavernRegexesEnabled,
+		getTavernHelperVersion: getTavernHelperVersion,
+		getTavernVersion: getTavernVersion,
+		getScriptButtons: getScriptButtons,
+		replaceScriptButtons: replaceScriptButtons,
 		substitudeMacros: substituteParams,
 		substituteMacros: substituteParams,
 		tavern_events: boot.events
@@ -1406,6 +1446,31 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		globalThis: 1,
 		frames: 1
 	};
+	var FORWARDED_WINDOW_GLOBALS = Object.create(null);
+	[
+		"SillyTavern", "TavernHelper", "Mvu", "tavern_events", "power_user",
+		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod",
+		"marked", "DOMPurify", "hljs", "Handlebars", "ejs", "YAML", "jsyaml", "moment", "dayjs",
+		"localStorage", "sessionStorage", "indexedDB", "IDBKeyRange", "caches", "crypto", "performance",
+		"innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio", "screen",
+		"scrollX", "scrollY", "pageXOffset", "pageYOffset", "visualViewport", "history", "CSS", "console",
+		"Event", "CustomEvent", "MessageEvent", "KeyboardEvent", "MouseEvent", "PointerEvent",
+		"MutationObserver", "ResizeObserver", "IntersectionObserver",
+		"Node", "Element", "HTMLElement", "SVGElement", "Document", "DocumentFragment",
+		"Text", "Comment", "NodeList", "HTMLCollection", "DOMParser", "XMLSerializer", "Range", "Selection",
+		"URL", "URLSearchParams", "Blob", "File", "FileReader", "FormData", "Headers", "Request", "Response",
+		"AbortController", "AbortSignal", "TextEncoder", "TextDecoder", "Image", "Audio", "Option",
+		"DecompressionStream", "CompressionStream", "ReadableStream", "WritableStream", "TransformStream",
+		"Object", "Array", "Function", "String", "Number", "Boolean", "Symbol", "BigInt", "Math", "Date",
+		"RegExp", "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError",
+		"Promise", "Map", "Set", "WeakMap", "WeakSet", "Proxy", "Reflect", "JSON", "Intl",
+		"ArrayBuffer", "DataView", "Uint8Array", "Int8Array", "Uint16Array", "Int16Array",
+		"Uint32Array", "Int32Array", "Float32Array", "Float64Array",
+		"isNaN", "isFinite", "parseInt", "parseFloat",
+		"encodeURI", "decodeURI", "encodeURIComponent", "decodeURIComponent"
+	].concat(Object.keys(api)).forEach(function (key) {
+		FORWARDED_WINDOW_GLOBALS[key] = 1;
+	});
 	function safeLocalPostMessage(message, targetOrigin) {
 		try {
 			if (typeof window.postMessage === "function") {
@@ -1459,7 +1524,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					}
 					return boundWindowMethods[prop];
 				}
-				return window[prop];
+				if (typeof prop === "string" && FORWARDED_WINDOW_GLOBALS[prop]) {
+					return window[prop];
+				}
+				return undefined;
 			},
 			set: function (target, prop, value) {
 				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) {
@@ -1469,8 +1537,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				return true;
 			},
 			has: function (target, prop) {
-				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) return true;
-				return prop in target || prop in window;
+				if (
+					typeof prop === "string" &&
+					(PROTECTED_PARENT_KEYS[prop] ||
+						prop === "document" ||
+						prop === "location" ||
+						prop === "navigator" ||
+						prop === "postMessage" ||
+						prop === "open")
+				) {
+					return true;
+				}
+				if (Object.prototype.hasOwnProperty.call(target, prop)) return true;
+				if (
+					typeof prop === "string" &&
+					(BOUND_WINDOW_METHOD_NAMES[prop] || FORWARDED_WINDOW_GLOBALS[prop])
+				) {
+					return prop in window;
+				}
+				return false;
 			},
 			deleteProperty: function (target, prop) {
 				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) {

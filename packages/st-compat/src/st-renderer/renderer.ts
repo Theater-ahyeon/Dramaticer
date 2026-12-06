@@ -19,6 +19,9 @@ import {
 	isRiskyDisplayRegex,
 } from "./display.js";
 import {
+	escapeClosingScriptTagInJs,
+	findCssStyleClose,
+	findJsScriptClose,
 	isExecutableHtmlScriptType,
 	rewriteStCompatParentRefs,
 } from "./parent-rewrite.js";
@@ -173,30 +176,203 @@ function renderVisibleContent(items: readonly ParsedContent[]): string {
 	return output;
 }
 
+interface RawHtmlBlock {
+	readonly tagName: "script" | "style";
+	readonly openTag: string;
+	readonly attrs: string;
+	readonly bodyStart: number;
+	readonly bodyEnd: number;
+	readonly closeTag: string;
+	readonly end: number;
+}
+
+const RAW_HTML_OPEN_TAG_RE = /^<(script|style)((?:"[^"]*"|'[^']*'|[^>"'])*)>/i;
+
+function matchRawHtmlBlockAt(
+	text: string,
+	openPos: number,
+): RawHtmlBlock | null {
+	const openMatch = RAW_HTML_OPEN_TAG_RE.exec(text.slice(openPos));
+	if (openMatch === null) return null;
+	const tagName = (openMatch[1] ?? "").toLowerCase() as "script" | "style";
+	const attrs = openMatch[2] ?? "";
+	const openTag = openMatch[0];
+	const bodyStart = openPos + openTag.length;
+	const closeMatch =
+		tagName === "script"
+			? shouldRewriteInlineScriptTag(attrs)
+				? findJsScriptClose(text, bodyStart)
+				: (() => {
+						const re = /<\/script\s*>/i;
+						const m = re.exec(text.slice(bodyStart));
+						return m === null
+							? null
+							: {
+									bodyEnd: bodyStart + m.index,
+									closeEnd: bodyStart + m.index + m[0].length,
+								};
+					})()
+			: findCssStyleClose(text, bodyStart);
+	const bodyEnd = closeMatch === null ? text.length : closeMatch.bodyEnd;
+	const end = closeMatch === null ? text.length : closeMatch.closeEnd;
+	const closeTag = closeMatch === null ? "" : text.slice(bodyEnd, end);
+	return {
+		tagName,
+		openTag,
+		attrs,
+		bodyStart,
+		bodyEnd,
+		closeTag,
+		end,
+	};
+}
+
+/**
+ * 仅对 `<script>` / `<style>` 区块之外的文本执行变换，严禁误改大体积内联脚本或样式字面量内部。
+ */
+function transformOutsideRawHtmlBlocks(
+	text: string,
+	transform: (chunk: string) => string,
+): string {
+	let out = "";
+	let cursor = 0;
+	let searchFrom = 0;
+	while (searchFrom < text.length) {
+		const open = text.indexOf("<", searchFrom);
+		if (open === -1) break;
+		const block = matchRawHtmlBlockAt(text, open);
+		if (block === null) {
+			searchFrom = open + 1;
+			continue;
+		}
+		if (open > cursor) {
+			out += transform(text.slice(cursor, open));
+		}
+		out += text.slice(open, block.end);
+		cursor = block.end;
+		searchFrom = block.end;
+	}
+	if (cursor < text.length) {
+		out += transform(text.slice(cursor));
+	}
+	return out;
+}
+
 function stripResidualMvuTags(text: string): string {
-	return text
-		.replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
-		.replace(/<JSONPatch>[\s\S]*?<\/JSONPatch>/gi, "")
-		.replace(/<StatusPlaceHolderImpl\s*\/?>/gi, "")
-		.replace(/\r\n/g, "\n")
-		.replace(/\n{3,}/g, "\n\n");
+	return transformOutsideRawHtmlBlocks(text, (chunk) =>
+		chunk
+			.replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
+			.replace(/<JSONPatch>[\s\S]*?<\/JSONPatch>/gi, "")
+			.replace(/<StatusPlaceHolderImpl\s*\/?>/gi, "")
+			.replace(/\r\n/g, "\n")
+			.replace(/\n{3,}/g, "\n\n"),
+	);
 }
 
 function stripDocumentShell(text: string): string {
-	return text
-		.replace(/<!doctype[^>]*>\s*/gi, "")
-		.replace(/<\/?(?:html|head|body)\b[^>]*>\s*/gi, "");
+	return transformOutsideRawHtmlBlocks(text, (chunk) =>
+		chunk
+			.replace(/<!doctype[^>]*>\s*/gi, "")
+			.replace(/<\/?(?:html|head|body)\b[^>]*>\s*/gi, ""),
+	);
 }
 
+/**
+ * 按行首/行尾围栏配对拆开 Markdown HTML 围栏，且扫描闭合围栏时跳过 `<script>` / `<style>` 内部，
+ * 避免脚本模板字符串里的反引号提前截断围栏导致外层残留裸 ` ``` `。
+ */
 function unwrapHtmlFences(text: string): string {
-	return text.replace(
-		/```(?:html?|xml)?\s*\n([\s\S]*?)\n?```/gi,
-		(full, inner: string) => {
-			const trimmed = inner.trim();
-			if (!/^(?:<!doctype\b|<[a-zA-Z])/i.test(trimmed)) return full;
-			return stripDocumentShell(trimmed);
-		},
-	);
+	const len = text.length;
+	let out = "";
+	let pos = 0;
+
+	const findLineEnd = (from: number): number => {
+		const nl = text.indexOf("\n", from);
+		return nl === -1 ? len : nl;
+	};
+
+	const findClosingFence = (
+		contentStart: number,
+		fenceLen: number,
+	): { readonly closeStart: number; readonly afterClose: number } | null => {
+		const closeRe = new RegExp(`^[ \\t]*\`{${fenceLen},}[ \\t]*\\r?$`);
+		const trailingCloseRe = new RegExp(
+			`^(.*>)[ \\t]*\`{${fenceLen},}[ \\t]*\\r?$`,
+		);
+		let scan = contentStart;
+		let atLineStart = true;
+		while (scan < len) {
+			if (atLineStart) {
+				const lineEnd = findLineEnd(scan);
+				const line = text.slice(scan, lineEnd);
+				if (closeRe.test(line)) {
+					return {
+						closeStart: scan,
+						afterClose: lineEnd < len ? lineEnd + 1 : len,
+					};
+				}
+				if (!/<(?:script|style)\b/i.test(line)) {
+					const trailing = trailingCloseRe.exec(line);
+					if (trailing?.[1] !== undefined) {
+						return {
+							closeStart: scan + trailing[1].length,
+							afterClose: lineEnd < len ? lineEnd + 1 : len,
+						};
+					}
+				}
+			}
+			const ch = text[scan];
+			if (ch === "<") {
+				const block = matchRawHtmlBlockAt(text, scan);
+				if (block !== null) {
+					scan = block.end;
+					atLineStart = scan > 0 && text[scan - 1] === "\n";
+					continue;
+				}
+			}
+			atLineStart = ch === "\n";
+			scan += 1;
+		}
+		return null;
+	};
+
+	let atLineStart = true;
+	while (pos < len) {
+		if (atLineStart) {
+			const lineEnd = findLineEnd(pos);
+			const line = text.slice(pos, lineEnd);
+			const openMatch = /^[ \t]*(`{3,})(?:html?|xml)?[ \t]*\r?$/i.exec(line);
+			if (openMatch !== null && lineEnd < len) {
+				const fenceLen = (openMatch[1] ?? "```").length;
+				const contentStart = lineEnd + 1;
+				const closed = findClosingFence(contentStart, fenceLen);
+				if (closed !== null) {
+					const inner = text.slice(contentStart, closed.closeStart).trim();
+					if (/^(?:<!doctype\b|<[a-zA-Z])/i.test(inner)) {
+						out += stripDocumentShell(inner);
+						if (closed.afterClose < len) out += "\n";
+						pos = closed.afterClose;
+						atLineStart = true;
+						continue;
+					}
+				}
+			}
+		}
+		if (text[pos] === "<") {
+			const block = matchRawHtmlBlockAt(text, pos);
+			if (block !== null) {
+				out += text.slice(pos, block.end);
+				pos = block.end;
+				atLineStart = pos > 0 && text[pos - 1] === "\n";
+				continue;
+			}
+		}
+		const ch = text[pos] ?? "";
+		out += ch;
+		atLineStart = ch === "\n";
+		pos += 1;
+	}
+	return out;
 }
 
 const DIRECT_ST_HTML_PATTERN =
@@ -237,9 +413,10 @@ function formatMixedStHtml(text: string): string {
 			index = end;
 			continue;
 		}
-		const match = /^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)([^>]*)>/.exec(
-			text.slice(open),
-		);
+		const match =
+			/^<(\/?)([a-zA-Z][a-zA-Z0-9-]*)((?:"[^"]*"|'[^']*'|[^>"'])*)>/.exec(
+				text.slice(open),
+			);
 		if (match === null) {
 			emitText("<");
 			index = open + 1;
@@ -252,24 +429,25 @@ function formatMixedStHtml(text: string): string {
 			rest.trimEnd().endsWith("/") || VOID_HTML_TAGS.has(tagName);
 		const tagEnd = open + match[0].length;
 		if (!closing && (tagName === "script" || tagName === "style")) {
-			const closeTag = new RegExp(`</${tagName}\\s*>`, "i");
-			const closeMatch = closeTag.exec(text.slice(tagEnd));
-			const bodyEnd =
-				closeMatch === null ? text.length : tagEnd + closeMatch.index;
-			const end =
-				closeMatch === null ? text.length : bodyEnd + closeMatch[0].length;
-			if (tagName === "script" && shouldRewriteInlineScriptTag(rest)) {
-				const rawBody = text.slice(tagEnd, bodyEnd);
-				const safeBody = rewriteStCompatParentRefs(rawBody, {
-					rewriteBareParentKnownProps: true,
-				});
-				result +=
-					match[0] + safeBody + (closeMatch === null ? "" : closeMatch[0]);
-			} else {
-				result += text.slice(open, end);
+			const block = matchRawHtmlBlockAt(text, open);
+			if (block !== null) {
+				if (
+					block.tagName === "script" &&
+					shouldRewriteInlineScriptTag(block.attrs)
+				) {
+					const rawBody = text.slice(block.bodyStart, block.bodyEnd);
+					const safeBody = escapeClosingScriptTagInJs(
+						rewriteStCompatParentRefs(rawBody, {
+							rewriteBareParentKnownProps: true,
+						}),
+					);
+					result += block.openTag + safeBody + block.closeTag;
+				} else {
+					result += text.slice(open, block.end);
+				}
+				index = block.end;
+				continue;
 			}
-			index = end;
-			continue;
 		}
 		result += match[0];
 		if (closing) {

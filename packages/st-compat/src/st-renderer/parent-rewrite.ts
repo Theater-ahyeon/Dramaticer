@@ -146,6 +146,11 @@ const BARE_PARENT_KNOWN_PROPS = new Set([
 	"getWorldbookNames",
 	"getTavernRegexes",
 	"isCharacterTavernRegexesEnabled",
+	"getTavernHelperVersion",
+	"getTavernVersion",
+	"getScriptButtons",
+	"replaceScriptButtons",
+	"power_user",
 	"triggerSlash",
 	"triggerSlashWithResult",
 	"injectPrompts",
@@ -703,5 +708,562 @@ export function rewriteStCompatParentRefs(
 		cursor = item.end;
 	}
 	out += source.slice(cursor);
+	return out;
+}
+
+export interface RawHtmlTagCloseMatch {
+	readonly bodyEnd: number;
+	readonly closeEnd: number;
+}
+
+/**
+ * 在可执行 `<script>` 内跳过 JS 字符串、模板字符串、注释与正则字面量，
+ * 查找真正位于代码层的 `</script>` 闭合标签；若遇未闭合语法则回退到最后一个 `</script>`。
+ */
+export function findJsScriptClose(
+	source: string,
+	bodyStart: number,
+): RawHtmlTagCloseMatch | null {
+	const len = source.length;
+	const templateStack: Array<{ braceDepth: number }> = [];
+	const parenStack: boolean[] = [];
+	let prevToken: JsToken | null = null;
+	let i = bodyStart;
+
+	const scanTemplateSegment = (startPos: number): void => {
+		let pos = startPos;
+		while (pos < len) {
+			const ch = source[pos];
+			if (ch === "\\") {
+				pos += 2;
+				continue;
+			}
+			if (ch === "`") {
+				prevToken = {
+					kind: "template_tail",
+					start: startPos,
+					end: pos + 1,
+					value: "`",
+				};
+				i = pos + 1;
+				return;
+			}
+			if (ch === "$" && source[pos + 1] === "{") {
+				prevToken = {
+					kind: "template_head",
+					start: startPos,
+					end: pos + 2,
+					value: "${",
+				};
+				templateStack.push({ braceDepth: 0 });
+				i = pos + 2;
+				return;
+			}
+			pos += 1;
+		}
+		i = len;
+	};
+
+	while (i < len) {
+		const code = source.charCodeAt(i);
+		if (isWhitespace(code)) {
+			i += 1;
+			continue;
+		}
+		const ch = source[i];
+		const next = source[i + 1];
+
+		if (ch === "<" && next === "/") {
+			const closeMatch = /^<\/script\s*>/i.exec(source.slice(i));
+			if (closeMatch !== null) {
+				return { bodyEnd: i, closeEnd: i + closeMatch[0].length };
+			}
+		}
+		if (ch === "/" && next === "/") {
+			i += 2;
+			while (i < len && source[i] !== "\n" && source[i] !== "\r") i += 1;
+			continue;
+		}
+		if (ch === "/" && next === "*") {
+			i += 2;
+			while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+			if (i < len) i += 2;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const start = i;
+			const quote = ch;
+			i += 1;
+			while (i < len) {
+				const c = source[i];
+				if (c === "\\") {
+					i += 2;
+					continue;
+				}
+				if (c === quote) {
+					i += 1;
+					break;
+				}
+				if (c === "\n" || c === "\r") break;
+				i += 1;
+			}
+			prevToken = { kind: "string", start, end: i, value: "" };
+			continue;
+		}
+		if (ch === "`") {
+			scanTemplateSegment(i + 1);
+			continue;
+		}
+		if (ch === "{" && templateStack.length > 0) {
+			const top = templateStack[templateStack.length - 1];
+			if (top !== undefined) top.braceDepth += 1;
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "{" };
+			i += 1;
+			continue;
+		}
+		if (ch === "}" && templateStack.length > 0) {
+			const top = templateStack[templateStack.length - 1];
+			if (top !== undefined && top.braceDepth === 0) {
+				templateStack.pop();
+				scanTemplateSegment(i + 1);
+				continue;
+			}
+			if (top !== undefined) top.braceDepth -= 1;
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "}" };
+			i += 1;
+			continue;
+		}
+		if (ch === "/" && canPrecedeRegex(prevToken)) {
+			const start = i;
+			i += 1;
+			let inClass = false;
+			while (i < len) {
+				const c = source[i];
+				if (c === "\\") {
+					i += 2;
+					continue;
+				}
+				if (c === "[") {
+					inClass = true;
+					i += 1;
+					continue;
+				}
+				if (c === "]") {
+					inClass = false;
+					i += 1;
+					continue;
+				}
+				if (c === "/" && !inClass) {
+					i += 1;
+					while (i < len && /[a-zA-Z]/.test(source[i] ?? "")) i += 1;
+					break;
+				}
+				if (c === "\n" || c === "\r") break;
+				i += 1;
+			}
+			prevToken = { kind: "regex", start, end: i, value: "" };
+			continue;
+		}
+		if (
+			isDigit(code) ||
+			(ch === "." && i + 1 < len && isDigit(source.charCodeAt(i + 1)))
+		) {
+			const start = i;
+			i += 1;
+			while (i < len) {
+				const c = source[i];
+				if (
+					c !== undefined &&
+					(/[0-9a-fA-FxXoObBnN._]/.test(c) ||
+						((c === "+" || c === "-") &&
+							(source[i - 1] === "e" || source[i - 1] === "E")))
+				) {
+					i += 1;
+					continue;
+				}
+				break;
+			}
+			prevToken = { kind: "number", start, end: i, value: "" };
+			continue;
+		}
+		if (isIdentStart(code)) {
+			const start = i;
+			i += 1;
+			while (i < len && isIdentPart(source.charCodeAt(i))) i += 1;
+			prevToken = {
+				kind: "ident",
+				start,
+				end: i,
+				value: source.slice(start, i),
+			};
+			continue;
+		}
+		let matchedPunct: string | null = null;
+		for (const candidate of MULTI_CHAR_PUNCTS) {
+			if (source.startsWith(candidate, i)) {
+				if (
+					candidate === "?." &&
+					i + 2 < len &&
+					isDigit(source.charCodeAt(i + 2))
+				) {
+					continue;
+				}
+				matchedPunct = candidate;
+				break;
+			}
+		}
+		if (matchedPunct !== null) {
+			prevToken = {
+				kind: "punct",
+				start: i,
+				end: i + matchedPunct.length,
+				value: matchedPunct,
+			};
+			i += matchedPunct.length;
+			continue;
+		}
+		if (ch === "(") {
+			parenStack.push(
+				prevToken !== null &&
+					prevToken.kind === "ident" &&
+					CONTROL_PAREN_KEYWORDS.has(prevToken.value),
+			);
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "(" };
+			i += 1;
+			continue;
+		}
+		if (ch === ")") {
+			const closesControl = parenStack.pop() === true;
+			prevToken = {
+				kind: "punct",
+				start: i,
+				end: i + 1,
+				value: ")",
+				...(closesControl ? { closesControlParen: true } : {}),
+			};
+			i += 1;
+			continue;
+		}
+		prevToken = { kind: "punct", start: i, end: i + 1, value: ch ?? "" };
+		i += 1;
+	}
+
+	// 兜底：若脚本存在未闭合引号等畸形语法，取最后一个 `</script>` 防止吃掉后文
+	const fallbackRe = /<\/script\s*>/gi;
+	fallbackRe.lastIndex = bodyStart;
+	let lastMatch: RegExpExecArray | null = null;
+	for (;;) {
+		const m = fallbackRe.exec(source);
+		if (m === null) break;
+		lastMatch = m;
+	}
+	if (lastMatch === null) return null;
+	return {
+		bodyEnd: lastMatch.index,
+		closeEnd: lastMatch.index + lastMatch[0].length,
+	};
+}
+
+/** 在 `<style>` 内跳过 CSS 字符串与注释查找闭合 `</style>`。 */
+export function findCssStyleClose(
+	source: string,
+	bodyStart: number,
+): RawHtmlTagCloseMatch | null {
+	const len = source.length;
+	let i = bodyStart;
+	while (i < len) {
+		const ch = source[i];
+		const next = source[i + 1];
+		if (ch === "<" && next === "/") {
+			const closeMatch = /^<\/style\s*>/i.exec(source.slice(i));
+			if (closeMatch !== null) {
+				return { bodyEnd: i, closeEnd: i + closeMatch[0].length };
+			}
+		}
+		if (ch === "/" && next === "*") {
+			i += 2;
+			while (i < len && !(source[i] === "*" && source[i + 1] === "/")) i += 1;
+			if (i < len) i += 2;
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const quote = ch;
+			i += 1;
+			while (i < len) {
+				const c = source[i];
+				if (c === "\\") {
+					i += 2;
+					continue;
+				}
+				if (c === quote) {
+					i += 1;
+					break;
+				}
+				if (c === "\n" || c === "\r") break;
+				i += 1;
+			}
+			continue;
+		}
+		i += 1;
+	}
+	const fallbackRe = /<\/style\s*>/gi;
+	fallbackRe.lastIndex = bodyStart;
+	let lastMatch: RegExpExecArray | null = null;
+	for (;;) {
+		const m = fallbackRe.exec(source);
+		if (m === null) break;
+		lastMatch = m;
+	}
+	if (lastMatch === null) return null;
+	return {
+		bodyEnd: lastMatch.index,
+		closeEnd: lastMatch.index + lastMatch[0].length,
+	};
+}
+
+/**
+ * 将 JS 字符串、模板字符串、注释与正则字面量内部裸露的 `</script` 转义为 `<\/script`，
+ * 避免浏览器在 `innerHTML` 解析楼层 HTML 时把大体积内联 `<script>` 提前截断，同时保持 JS 运行期语义完全不变。
+ */
+export function escapeClosingScriptTagInJs(jsBody: string): string {
+	if (!/<\/script\b/i.test(jsBody)) return jsBody;
+	const len = jsBody.length;
+	const templateStack: Array<{ braceDepth: number }> = [];
+	const parenStack: boolean[] = [];
+	let prevToken: JsToken | null = null;
+	let out = "";
+	let i = 0;
+
+	const escapeSpan = (span: string): string =>
+		span.replace(/<\/(script\b)/gi, "<\\/$1");
+
+	const scanTemplateSegment = (startPos: number): void => {
+		let pos = startPos;
+		while (pos < len) {
+			const ch = jsBody[pos];
+			if (ch === "\\") {
+				pos += 2;
+				continue;
+			}
+			if (ch === "`") {
+				out += escapeSpan(jsBody.slice(startPos, pos + 1));
+				prevToken = {
+					kind: "template_tail",
+					start: startPos,
+					end: pos + 1,
+					value: "`",
+				};
+				i = pos + 1;
+				return;
+			}
+			if (ch === "$" && jsBody[pos + 1] === "{") {
+				out += escapeSpan(jsBody.slice(startPos, pos + 2));
+				prevToken = {
+					kind: "template_head",
+					start: startPos,
+					end: pos + 2,
+					value: "${",
+				};
+				templateStack.push({ braceDepth: 0 });
+				i = pos + 2;
+				return;
+			}
+			pos += 1;
+		}
+		out += escapeSpan(jsBody.slice(startPos));
+		i = len;
+	};
+
+	while (i < len) {
+		const code = jsBody.charCodeAt(i);
+		if (isWhitespace(code)) {
+			out += jsBody[i];
+			i += 1;
+			continue;
+		}
+		const ch = jsBody[i];
+		const next = jsBody[i + 1];
+
+		if (ch === "/" && next === "/") {
+			const start = i;
+			i += 2;
+			while (i < len && jsBody[i] !== "\n" && jsBody[i] !== "\r") i += 1;
+			out += escapeSpan(jsBody.slice(start, i));
+			continue;
+		}
+		if (ch === "/" && next === "*") {
+			const start = i;
+			i += 2;
+			while (i < len && !(jsBody[i] === "*" && jsBody[i + 1] === "/")) i += 1;
+			if (i < len) i += 2;
+			out += escapeSpan(jsBody.slice(start, i));
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			const start = i;
+			const quote = ch;
+			i += 1;
+			while (i < len) {
+				const c = jsBody[i];
+				if (c === "\\") {
+					i += 2;
+					continue;
+				}
+				if (c === quote) {
+					i += 1;
+					break;
+				}
+				if (c === "\n" || c === "\r") break;
+				i += 1;
+			}
+			out += escapeSpan(jsBody.slice(start, i));
+			prevToken = { kind: "string", start, end: i, value: "" };
+			continue;
+		}
+		if (ch === "`") {
+			out += "`";
+			scanTemplateSegment(i + 1);
+			continue;
+		}
+		if (ch === "{" && templateStack.length > 0) {
+			const top = templateStack[templateStack.length - 1];
+			if (top !== undefined) top.braceDepth += 1;
+			out += "{";
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "{" };
+			i += 1;
+			continue;
+		}
+		if (ch === "}" && templateStack.length > 0) {
+			const top = templateStack[templateStack.length - 1];
+			if (top !== undefined && top.braceDepth === 0) {
+				templateStack.pop();
+				out += "}";
+				scanTemplateSegment(i + 1);
+				continue;
+			}
+			if (top !== undefined) top.braceDepth -= 1;
+			out += "}";
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "}" };
+			i += 1;
+			continue;
+		}
+		if (ch === "/" && canPrecedeRegex(prevToken)) {
+			const start = i;
+			i += 1;
+			let inClass = false;
+			while (i < len) {
+				const c = jsBody[i];
+				if (c === "\\") {
+					i += 2;
+					continue;
+				}
+				if (c === "[") {
+					inClass = true;
+					i += 1;
+					continue;
+				}
+				if (c === "]") {
+					inClass = false;
+					i += 1;
+					continue;
+				}
+				if (c === "/" && !inClass) {
+					i += 1;
+					while (i < len && /[a-zA-Z]/.test(jsBody[i] ?? "")) i += 1;
+					break;
+				}
+				if (c === "\n" || c === "\r") break;
+				i += 1;
+			}
+			// 只转义正则主体内部（保留首 `/` 不动）
+			out += `/${escapeSpan(jsBody.slice(start + 1, i))}`;
+			prevToken = { kind: "regex", start, end: i, value: "" };
+			continue;
+		}
+		if (
+			isDigit(code) ||
+			(ch === "." && i + 1 < len && isDigit(jsBody.charCodeAt(i + 1)))
+		) {
+			const start = i;
+			i += 1;
+			while (i < len) {
+				const c = jsBody[i];
+				if (
+					c !== undefined &&
+					(/[0-9a-fA-FxXoObBnN._]/.test(c) ||
+						((c === "+" || c === "-") &&
+							(jsBody[i - 1] === "e" || jsBody[i - 1] === "E")))
+				) {
+					i += 1;
+					continue;
+				}
+				break;
+			}
+			out += jsBody.slice(start, i);
+			prevToken = { kind: "number", start, end: i, value: "" };
+			continue;
+		}
+		if (isIdentStart(code)) {
+			const start = i;
+			i += 1;
+			while (i < len && isIdentPart(jsBody.charCodeAt(i))) i += 1;
+			const val = jsBody.slice(start, i);
+			out += val;
+			prevToken = { kind: "ident", start, end: i, value: val };
+			continue;
+		}
+		let matchedPunct: string | null = null;
+		for (const candidate of MULTI_CHAR_PUNCTS) {
+			if (jsBody.startsWith(candidate, i)) {
+				if (
+					candidate === "?." &&
+					i + 2 < len &&
+					isDigit(jsBody.charCodeAt(i + 2))
+				) {
+					continue;
+				}
+				matchedPunct = candidate;
+				break;
+			}
+		}
+		if (matchedPunct !== null) {
+			out += matchedPunct;
+			prevToken = {
+				kind: "punct",
+				start: i,
+				end: i + matchedPunct.length,
+				value: matchedPunct,
+			};
+			i += matchedPunct.length;
+			continue;
+		}
+		if (ch === "(") {
+			parenStack.push(
+				prevToken !== null &&
+					prevToken.kind === "ident" &&
+					CONTROL_PAREN_KEYWORDS.has(prevToken.value),
+			);
+			out += "(";
+			prevToken = { kind: "punct", start: i, end: i + 1, value: "(" };
+			i += 1;
+			continue;
+		}
+		if (ch === ")") {
+			const closesControl = parenStack.pop() === true;
+			out += ")";
+			prevToken = {
+				kind: "punct",
+				start: i,
+				end: i + 1,
+				value: ")",
+				...(closesControl ? { closesControlParen: true } : {}),
+			};
+			i += 1;
+			continue;
+		}
+		out += ch ?? "";
+		prevToken = { kind: "punct", start: i, end: i + 1, value: ch ?? "" };
+		i += 1;
+	}
 	return out;
 }

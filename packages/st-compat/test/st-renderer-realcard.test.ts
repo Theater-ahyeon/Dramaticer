@@ -443,4 +443,211 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		expect(oneClickCalls).toBe(1);
 		expect(clickCalls).toBe(2);
 	});
+
+	it("vendor/zod-shim.js 支持 .loose()、z.z/z.default/z.core 以及全部具名 Zod* 类的 instanceof 与 .unwrap()", () => {
+		const zodSrc = readFileSync(
+			resolve(import.meta.dirname, "../vendor/zod-shim.js"),
+			"utf8",
+		);
+		const win: Record<string, unknown> = {};
+		win.window = win;
+		win.globalThis = win;
+		const ctx = vm.createContext(win);
+		vm.runInContext(zodSrc, ctx);
+
+		// biome-ignore lint/suspicious/noExplicitAny: 验证动态加载的 zod-shim 全局 API 形状
+		const z = win.z as any;
+		expect(z.z).toBe(z);
+		expect(z.default).toBe(z);
+		expect(z.core.ZodObject).toBe(z.ZodObject);
+		expect(z.core.$ZodObject).toBe(z.ZodObject);
+
+		const looseSchema = z
+			.object({ hp: z.number() })
+			.describe("角色数值")
+			.loose();
+		expect(looseSchema instanceof z.ZodType).toBe(true);
+		expect(looseSchema instanceof z.ZodObject).toBe(true);
+		expect(looseSchema instanceof z.core.$ZodObject).toBe(true);
+		expect(looseSchema.parse({ hp: 80, extraField: "keep" })).toEqual({
+			hp: 80,
+			extraField: "keep",
+		});
+
+		expect(z.string() instanceof z.ZodString).toBe(true);
+		expect(z.string() instanceof z.ZodObject).toBe(false);
+		expect(z.number() instanceof z.ZodNumber).toBe(true);
+		expect(z.boolean() instanceof z.ZodBoolean).toBe(true);
+		expect(z.array(z.string()) instanceof z.ZodArray).toBe(true);
+		expect(z.record(z.string(), z.number()) instanceof z.ZodRecord).toBe(true);
+		expect(z.enum(["a", "b"]) instanceof z.ZodEnum).toBe(true);
+		expect(z.union([z.string(), z.number()]) instanceof z.ZodUnion).toBe(true);
+		expect(z.literal("ok") instanceof z.ZodLiteral).toBe(true);
+		expect(z.tuple([z.string()]) instanceof z.ZodTuple).toBe(true);
+
+		const opt = z.string().optional();
+		const def = z.number().default(1);
+		const nul = z.boolean().nullable();
+		const eff = z.string().transform((s: string) => s.trim());
+		expect(opt instanceof z.ZodOptional).toBe(true);
+		expect(def instanceof z.ZodDefault).toBe(true);
+		expect(nul instanceof z.ZodNullable).toBe(true);
+		expect(eff instanceof z.ZodEffects).toBe(true);
+		expect(opt.unwrap() instanceof z.ZodString).toBe(true);
+		expect(def.unwrap() instanceof z.ZodNumber).toBe(true);
+		expect(nul.unwrap() instanceof z.ZodBoolean).toBe(true);
+	});
+
+	it("renderer.ts 完整保护大体积围栏 HTML 内联 <script>（含 MVU 标签/文档壳/反引号/</script> 字面量）", () => {
+		const renderer = createStCardFloorRenderer({
+			version: 1,
+			characterName: "星澜",
+			regexEnabled: true,
+			helperEnabled: false,
+			directHtmlEnabled: true,
+			regexes: [],
+			scripts: [],
+		});
+		expect(renderer).not.toBeNull();
+		const bigRaw = [
+			"<UpdateVariable>外层隐藏变量应被剥离</UpdateVariable>",
+			"```html",
+			"<!DOCTYPE html>",
+			"<html>",
+			"<head><style>body { color: inherit; }</style></head>",
+			"<body>",
+			'<div id="hud">正文</div>',
+			"<script>",
+			'const mvuTag = "<UpdateVariable>保留在脚本内</UpdateVariable><JSONPatch>[]</JSONPatch><StatusPlaceHolderImpl/>";',
+			'const shellStr = "<!DOCTYPE html><html><body>保留在脚本内</body></html>";',
+			'const closeStr = "</script>";',
+			'const rawFence = "```\\n内部反引号围栏\\n```";',
+			"const fencedTpl = `\n\\`\\`\\`\n模板反引号\n\\`\\`\\`\n</script>\n`;",
+			"const re = /<\\/script>/gi;",
+			"const charName = window.parent.SillyTavern.getContext().name2;",
+			"return { mvuTag, shellStr, closeStr, rawFence, fencedTpl, hasRe: re instanceof RegExp, charName };",
+			"</script>",
+			"</body>",
+			"</html>",
+			"```",
+		].join("\n");
+
+		const out = renderer?.render({
+			nodeId: "n-big",
+			raw: bigRaw,
+			state: {},
+		});
+		const html = out?.html ?? "";
+		// 外层 MVU 标签、文档壳与 Markdown 围栏被清理，绝不残留裸 ```
+		expect(html).not.toContain("外层隐藏变量应被剥离");
+		expect(html).not.toContain("```html");
+		expect(html).not.toMatch(/<\/div>\s*```|```<\/div>/);
+		expect(html).toContain('<div id="hud">正文</div>');
+
+		// 模拟浏览器 innerHTML 按首个裸 </script> 切分：应一次切到真正的闭合标签，且内部无 <br>、语法 100% 合法
+		const scriptMatch = /<script>([\s\S]*?)<\/script>/i.exec(html);
+		expect(scriptMatch).not.toBeNull();
+		const scriptBody = scriptMatch?.[1] ?? "";
+		expect(scriptBody).not.toContain("<br>");
+		expect(scriptBody).toContain("保留在脚本内");
+		expect(scriptBody).toContain("(window.__stParentShim||window).SillyTavern");
+
+		const fn = new Function("window", scriptBody);
+		const evalResult = fn({
+			__stParentShim: {
+				SillyTavern: { getContext: () => ({ name2: "星澜" }) },
+			},
+		}) as Record<string, unknown>;
+		expect(evalResult.mvuTag).toBe(
+			"<UpdateVariable>保留在脚本内</UpdateVariable><JSONPatch>[]</JSONPatch><StatusPlaceHolderImpl/>",
+		);
+		expect(evalResult.shellStr).toBe(
+			"<!DOCTYPE html><html><body>保留在脚本内</body></html>",
+		);
+		expect(evalResult.closeStr).toBe("</script>");
+		expect(String(evalResult.fencedTpl)).toContain("```");
+		expect(String(evalResult.fencedTpl)).toContain("</script>");
+		expect(evalResult.hasRe).toBe(true);
+		expect(evalResult.charName).toBe("星澜");
+	});
+
+	it("parentProxy 仅白名单转发运行期全局避免自递归爆栈，并暴露 getTavernHelperVersion / replaceScriptButtons / powerUserSettings", async () => {
+		const { documentObj } = createFakeDom();
+		const realParent = {
+			postMessage() {},
+		};
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			addEventListener() {},
+			removeEventListener() {},
+			dispatchEvent() {
+				return true;
+			},
+			postMessage() {},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
+
+		const bootstrap = buildStCardUiScript({
+			storyId: "s-no-recurse",
+			nodeId: "n0",
+			characterName: "墨影",
+			raw: "测试。",
+			mvu: {},
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		const context = vm.createContext(sandboxWindow);
+		vm.runInContext(bootstrap, context);
+
+		const script = wrapStCompatClassicScript(
+			"防递归与全局补齐验证",
+			[
+				"window.cardInit = function () {",
+				"  if (window.parent !== window && typeof window.parent.cardInit === 'function') {",
+				"    return window.parent.cardInit();",
+				"  }",
+				"  return 'no-infinite-recursion';",
+				"};",
+				"const initRes = window.cardInit();",
+				"const inParent = 'cardInit' in window.parent;",
+				"const ver1 = getTavernHelperVersion();",
+				"const ver2 = TavernHelper.getTavernHelperVersion();",
+				"const ver3 = window.parent.getTavernHelperVersion();",
+				"const btns = replaceScriptButtons([{ name: '状态', visible: true }]);",
+				"const ctxPower = SillyTavern.getContext().powerUserSettings;",
+				"const winPower = window.power_user;",
+				"const parentPower = window.parent.power_user;",
+				"window.__r2Check = {",
+				"  initRes,",
+				"  inParent,",
+				"  ver1,",
+				"  ver2,",
+				"  ver3,",
+				"  btnCount: btns.length,",
+				"  ctxAutoFix: ctxPower.auto_fix_generated_markdown,",
+				"  winAutoFix: winPower.auto_fix_generated_markdown,",
+				"  parentAutoFix: parentPower.auto_fix_generated_markdown,",
+				"};",
+			].join("\n"),
+		);
+		vm.runInContext(script, context);
+		await new Promise((r) => setTimeout(r, 15));
+
+		expect(sandboxWindow.__r2Check).toEqual({
+			initRes: "no-infinite-recursion",
+			inParent: false,
+			ver1: "3.2.0",
+			ver2: "3.2.0",
+			ver3: "3.2.0",
+			btnCount: 1,
+			ctxAutoFix: false,
+			winAutoFix: false,
+			parentAutoFix: false,
+		});
+	});
 });

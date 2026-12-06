@@ -94,9 +94,15 @@
 
 	class ZodType {
 		constructor(typeName, runFn, extra) {
+			const shortType = String(typeName || "custom")
+				.replace(/^Zod/, "")
+				.toLowerCase();
 			this._typeName = typeName;
 			this._run = runFn;
-			this._def = { typeName, ...(extra || {}) };
+			this._def = { typeName, type: shortType, ...(extra || {}) };
+			this.def = this._def;
+			this._zod = { def: this._def };
+			this.type = shortType;
 			this.description = undefined;
 		}
 
@@ -125,20 +131,24 @@
 		}
 
 		optional() {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodOptional",
 				(input, path) =>
 					input === undefined ? ok(undefined) : this._parse(input, path),
 				{ innerType: this },
 			);
+			schema.unwrap = () => this;
+			return schema;
 		}
 
 		nullable() {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodNullable",
 				(input, path) => (input === null ? ok(null) : this._parse(input, path)),
 				{ innerType: this },
 			);
+			schema.unwrap = () => this;
+			return schema;
 		}
 
 		nullish() {
@@ -146,7 +156,7 @@
 		}
 
 		default(defaultValue) {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodDefault",
 				(input, path) => {
 					if (input === undefined) {
@@ -158,12 +168,15 @@
 					}
 					return this._parse(input, path);
 				},
-				{ innerType: this },
+				{ innerType: this, defaultValue },
 			);
+			schema.unwrap = () => this;
+			schema.removeDefault = () => this;
+			return schema;
 		}
 
 		prefault(defaultValue) {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodPrefault",
 				(input, path) => {
 					const target =
@@ -174,12 +187,14 @@
 							: input;
 					return this._parse(target, path);
 				},
-				{ innerType: this },
+				{ innerType: this, defaultValue },
 			);
+			schema.unwrap = () => this;
+			return schema;
 		}
 
 		catch(catchValue) {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodCatch",
 				(input, path) => {
 					const res = this._parse(input, path);
@@ -192,10 +207,13 @@
 				},
 				{ innerType: this },
 			);
+			schema.unwrap = () => this;
+			schema.removeCatch = () => this;
+			return schema;
 		}
 
 		readonly() {
-			return new ZodType(
+			const schema = new ZodType(
 				"ZodReadonly",
 				(input, path) => {
 					const res = this._parse(input, path);
@@ -207,23 +225,37 @@
 				},
 				{ innerType: this },
 			);
+			schema.unwrap = () => this;
+			return schema;
 		}
 
 		describe(text) {
-			const next = new ZodType(this._typeName, this._run, {
-				...this._def,
-				description: text,
-			});
-			next.description = text;
+			const nextDef = { ...this._def, description: text };
+			const next = Object.assign(
+				Object.create(Object.getPrototypeOf(this)),
+				this,
+				{
+					_def: nextDef,
+					def: nextDef,
+					_zod: { def: nextDef },
+					description: text,
+				},
+			);
 			return next;
 		}
 
 		meta(metadata) {
-			const next = new ZodType(this._typeName, this._run, {
-				...this._def,
-				meta: metadata,
-			});
-			next.description = this.description;
+			const nextDef = { ...this._def, meta: metadata };
+			const next = Object.assign(
+				Object.create(Object.getPrototypeOf(this)),
+				this,
+				{
+					_def: nextDef,
+					def: nextDef,
+					_zod: { def: nextDef },
+					description: this.description,
+				},
+			);
 			return next;
 		}
 
@@ -765,6 +797,7 @@
 		schema.shape = shape;
 		schema.extend = (augmentation) =>
 			createObjectSchema({ ...shape, ...augmentation }, options);
+		schema.safeExtend = schema.extend;
 		schema.merge = (other) =>
 			createObjectSchema({ ...shape, ...(other.shape || {}) }, options);
 		schema.pick = (mask) => {
@@ -815,6 +848,7 @@
 		};
 		schema.passthrough = () =>
 			createObjectSchema(shape, { ...options, unknownKeys: "passthrough" });
+		schema.loose = schema.passthrough;
 		schema.strict = () =>
 			createObjectSchema(shape, { ...options, unknownKeys: "strict" });
 		schema.strip = () =>
@@ -951,10 +985,156 @@
 		);
 	}
 
+	function makeZodSubclass(name) {
+		class NamedZodType extends ZodType {
+			static [Symbol.hasInstance](instance) {
+				return instance instanceof ZodType && instance._typeName === name;
+			}
+		}
+		Object.defineProperty(NamedZodType, "name", { value: name });
+		return NamedZodType;
+	}
+
+	const ZodString = makeZodSubclass("ZodString");
+	const ZodNumber = makeZodSubclass("ZodNumber");
+	const ZodBoolean = makeZodSubclass("ZodBoolean");
+	const ZodBigInt = makeZodSubclass("ZodBigInt");
+	const ZodDate = makeZodSubclass("ZodDate");
+	const ZodNull = makeZodSubclass("ZodNull");
+	const ZodUndefined = makeZodSubclass("ZodUndefined");
+	const ZodVoid = makeZodSubclass("ZodVoid");
+	const ZodAny = makeZodSubclass("ZodAny");
+	const ZodUnknown = makeZodSubclass("ZodUnknown");
+	const ZodNever = makeZodSubclass("ZodNever");
+	const ZodNaN = makeZodSubclass("ZodNaN");
+	const ZodLiteral = makeZodSubclass("ZodLiteral");
+	const ZodEnum = makeZodSubclass("ZodEnum");
+	const ZodNativeEnum = makeZodSubclass("ZodNativeEnum");
+	const ZodArray = makeZodSubclass("ZodArray");
+	const ZodObject = makeZodSubclass("ZodObject");
+	const ZodRecord = makeZodSubclass("ZodRecord");
+	const ZodTuple = makeZodSubclass("ZodTuple");
+	const ZodUnion = makeZodSubclass("ZodUnion");
+	const ZodDiscriminatedUnion = makeZodSubclass("ZodDiscriminatedUnion");
+	const ZodIntersection = makeZodSubclass("ZodIntersection");
+	const ZodOptional = makeZodSubclass("ZodOptional");
+	const ZodNullable = makeZodSubclass("ZodNullable");
+	const ZodDefault = makeZodSubclass("ZodDefault");
+	const ZodPrefault = makeZodSubclass("ZodPrefault");
+	const ZodEffects = makeZodSubclass("ZodEffects");
+	const ZodCatch = makeZodSubclass("ZodCatch");
+	const ZodPipeline = makeZodSubclass("ZodPipeline");
+	const ZodReadonly = makeZodSubclass("ZodReadonly");
+	const ZodCustom = makeZodSubclass("ZodCustom");
+	const ZodLazy = makeZodSubclass("ZodLazy");
+
+	const zodCore = {
+		ZodError,
+		ZodType,
+		$ZodType: ZodType,
+		ZodString,
+		$ZodString: ZodString,
+		ZodNumber,
+		$ZodNumber: ZodNumber,
+		ZodBoolean,
+		$ZodBoolean: ZodBoolean,
+		ZodBigInt,
+		$ZodBigInt: ZodBigInt,
+		ZodDate,
+		$ZodDate: ZodDate,
+		ZodNull,
+		$ZodNull: ZodNull,
+		ZodUndefined,
+		$ZodUndefined: ZodUndefined,
+		ZodVoid,
+		$ZodVoid: ZodVoid,
+		ZodAny,
+		$ZodAny: ZodAny,
+		ZodUnknown,
+		$ZodUnknown: ZodUnknown,
+		ZodNever,
+		$ZodNever: ZodNever,
+		ZodNaN,
+		$ZodNaN: ZodNaN,
+		ZodLiteral,
+		$ZodLiteral: ZodLiteral,
+		ZodEnum,
+		$ZodEnum: ZodEnum,
+		ZodNativeEnum,
+		$ZodNativeEnum: ZodNativeEnum,
+		ZodArray,
+		$ZodArray: ZodArray,
+		ZodObject,
+		$ZodObject: ZodObject,
+		ZodRecord,
+		$ZodRecord: ZodRecord,
+		ZodTuple,
+		$ZodTuple: ZodTuple,
+		ZodUnion,
+		$ZodUnion: ZodUnion,
+		ZodDiscriminatedUnion,
+		$ZodDiscriminatedUnion: ZodDiscriminatedUnion,
+		ZodIntersection,
+		$ZodIntersection: ZodIntersection,
+		ZodOptional,
+		$ZodOptional: ZodOptional,
+		ZodNullable,
+		$ZodNullable: ZodNullable,
+		ZodDefault,
+		$ZodDefault: ZodDefault,
+		ZodPrefault,
+		$ZodPrefault: ZodPrefault,
+		ZodEffects,
+		$ZodEffects: ZodEffects,
+		ZodCatch,
+		$ZodCatch: ZodCatch,
+		ZodPipeline,
+		$ZodPipe: ZodPipeline,
+		ZodReadonly,
+		$ZodReadonly: ZodReadonly,
+		ZodCustom,
+		$ZodCustom: ZodCustom,
+		ZodLazy,
+		$ZodLazy: ZodLazy,
+	};
+
 	const z = {
 		__dramaticerShim: true,
 		ZodError,
 		ZodType,
+		ZodString,
+		ZodNumber,
+		ZodBoolean,
+		ZodBigInt,
+		ZodDate,
+		ZodNull,
+		ZodUndefined,
+		ZodVoid,
+		ZodAny,
+		ZodUnknown,
+		ZodNever,
+		ZodNaN,
+		ZodLiteral,
+		ZodEnum,
+		ZodNativeEnum,
+		ZodArray,
+		ZodObject,
+		ZodRecord,
+		ZodTuple,
+		ZodUnion,
+		ZodDiscriminatedUnion,
+		ZodIntersection,
+		ZodOptional,
+		ZodNullable,
+		ZodDefault,
+		ZodPrefault,
+		ZodEffects,
+		ZodCatch,
+		ZodPipeline,
+		ZodReadonly,
+		ZodCustom,
+		ZodLazy,
+		core: zodCore,
 		ZodFirstPartyTypeKind: {
 			ZodString: "ZodString",
 			ZodNumber: "ZodNumber",
@@ -1065,6 +1245,8 @@
 			date: () => zDate(true),
 		},
 	};
+	z.z = z;
+	z.default = z;
 
 	global.z = z;
 	if (typeof global.Zod === "undefined") {
