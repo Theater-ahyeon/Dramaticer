@@ -16,6 +16,7 @@ test("故事设置保存后刷新仍在", async ({ page }) => {
 	await expect(page.getByLabel("上下文预算（字量）")).toBeVisible();
 
 	await page.getByLabel("上下文预算（字量）").fill("9000");
+	await page.locator(".advanced-more > summary").click();
 	const deepCalls = page.getByLabel("深度工具调用上限");
 	await deepCalls.fill("500");
 	await page.getByRole("button", { name: "保存故事设置" }).click();
@@ -28,6 +29,7 @@ test("故事设置保存后刷新仍在", async ({ page }) => {
 	await page.getByText("已保存", { exact: true }).waitFor();
 	await page.reload();
 	await expect(page.getByLabel("上下文预算（字量）")).toHaveValue("9000");
+	await page.locator(".advanced-more > summary").click();
 	await expect(page.getByLabel("深度工具调用上限")).toHaveValue("30");
 	await expectNoHorizontalOverflow(page);
 });

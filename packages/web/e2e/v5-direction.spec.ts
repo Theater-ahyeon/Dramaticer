@@ -9,6 +9,7 @@ import {
 
 /** 手机上停靠栏是底部抽屉，先从故事页打开；桌面上它一直在。 */
 async function openDock(page: Page): Promise<void> {
+	await expect(page.locator(".sheet-head")).toBeVisible();
 	const opener = page.locator(".dockbtn");
 	if (await opener.isVisible()) {
 		await opener.click();
