@@ -5,7 +5,12 @@ import {
 	assertSandboxBridgeCapabilityAllowed,
 	isHighPrivilegeSandboxCapability,
 } from "@dramaticer/core/sandbox";
-import type { FloorRenderView } from "@dramaticer/protocol";
+import type {
+	FloorRenderView,
+	SandboxBackgroundGenerateRequest,
+	SandboxPromptInjectRequest,
+	SandboxPromptUninjectRequest,
+} from "@dramaticer/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import {
@@ -193,6 +198,46 @@ export function FloorFrame({
 				};
 				host.eventBus.emit("storage:updated", op, { sourceFrameId: frameId });
 				void api.mutateSandboxStorage(storyId, op).catch(() => {});
+				return;
+			}
+			if (message.kind === "prompts") {
+				if (!bucket.consume(1)) {
+					const reason = "沙箱提示词注入调用过于频繁，已限流";
+					reply(message.id, false, undefined, reason);
+					record("bridge", "prompts", reason);
+					return;
+				}
+				void (async (): Promise<unknown> => {
+					if (message.op === "list") {
+						return await api.getSandboxPrompts(storyId);
+					}
+					const body =
+						typeof message.payload === "object" && message.payload !== null
+							? (message.payload as Record<string, unknown>)
+							: {};
+					if (message.op === "inject") {
+						const prompts = Array.isArray(body.prompts) ? body.prompts : [];
+						const reqBody: SandboxPromptInjectRequest = {
+							renderer,
+							prompts: prompts as SandboxPromptInjectRequest["prompts"],
+							...(typeof body.once === "boolean" ? { once: body.once } : {}),
+						};
+						return await api.injectSandboxPrompts(storyId, reqBody);
+					}
+					const reqBody: SandboxPromptUninjectRequest = {
+						renderer,
+						...(Array.isArray(body.ids) ? { ids: body.ids.map(String) } : {}),
+					};
+					return await api.uninjectSandboxPrompts(storyId, reqBody);
+				})().then(
+					(value) => reply(message.id, true, value),
+					(error: unknown) => {
+						const reason =
+							error instanceof Error ? error.message : String(error);
+						reply(message.id, false, undefined, reason);
+						record("bridge", "prompts", reason);
+					},
+				);
 				return;
 			}
 			if (message.kind !== "bridge") return;
@@ -455,8 +500,36 @@ async function runBridge(
 				entries: body.entries as never,
 			});
 		}
-		case "backgroundGenerate":
-			throw new Error("backgroundGenerate 属于二期实验能力，一期暂不开放");
+		case "backgroundGenerate": {
+			const reqArg =
+				typeof args[0] === "object" && args[0] !== null
+					? (args[0] as Record<string, unknown>)
+					: typeof args[0] === "string"
+						? { prompt: args[0] }
+						: {};
+			const reqBody: SandboxBackgroundGenerateRequest = {
+				renderer: context.renderer,
+				...(reqArg.mode === "raw" ||
+				reqArg.mode === "quiet" ||
+				reqArg.mode === "generate"
+					? { mode: reqArg.mode }
+					: {}),
+				...(typeof reqArg.prompt === "string" ? { prompt: reqArg.prompt } : {}),
+				...(typeof reqArg.systemPrompt === "string"
+					? { systemPrompt: reqArg.systemPrompt }
+					: {}),
+				...(Array.isArray(reqArg.orderedPrompts)
+					? {
+							orderedPrompts:
+								reqArg.orderedPrompts as SandboxBackgroundGenerateRequest["orderedPrompts"],
+						}
+					: {}),
+				...(typeof reqArg.maxTokens === "number"
+					? { maxTokens: reqArg.maxTokens }
+					: {}),
+			};
+			return await api.generateSandboxBackground(context.storyId, reqBody);
+		}
 	}
 }
 

@@ -13,6 +13,8 @@ import type {
 	PresetCompatReport,
 	PresetCompatReportView,
 	RecordSandboxRejectionRequest,
+	SandboxBackgroundGenerateRequest,
+	SandboxBackgroundGenerateResult,
 	SandboxCapabilityUpdateRequest,
 	SandboxDomainUpdateRequest,
 	SandboxFloorsMutateRequest,
@@ -21,6 +23,9 @@ import type {
 	SandboxLoreMutateRequest,
 	SandboxLoreMutateResult,
 	SandboxLoreView,
+	SandboxPromptInjectRequest,
+	SandboxPromptInjectionsView,
+	SandboxPromptUninjectRequest,
 	SandboxRejectionView,
 	SandboxRejectionsView,
 	SandboxStateQueryView,
@@ -195,6 +200,48 @@ export function createSettingsApi(http: HttpTransport) {
 			return http.json<SandboxLoreMutateResult>(
 				"POST",
 				`${storyPath(storyId)}/sandbox/lore`,
+				request,
+			);
+		},
+
+		getSandboxPrompts: async (
+			storyId: string,
+		): Promise<SandboxPromptInjectionsView> => {
+			return http.json<SandboxPromptInjectionsView>(
+				"GET",
+				`${storyPath(storyId)}/sandbox/prompts`,
+			);
+		},
+
+		injectSandboxPrompts: async (
+			storyId: string,
+			request: SandboxPromptInjectRequest,
+		): Promise<SandboxPromptInjectionsView> => {
+			return http.json<SandboxPromptInjectionsView>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/prompts`,
+				request,
+			);
+		},
+
+		uninjectSandboxPrompts: async (
+			storyId: string,
+			request: SandboxPromptUninjectRequest,
+		): Promise<SandboxPromptInjectionsView> => {
+			return http.json<SandboxPromptInjectionsView>(
+				"DELETE",
+				`${storyPath(storyId)}/sandbox/prompts`,
+				request,
+			);
+		},
+
+		generateSandboxBackground: async (
+			storyId: string,
+			request: SandboxBackgroundGenerateRequest,
+		): Promise<SandboxBackgroundGenerateResult> => {
+			return http.json<SandboxBackgroundGenerateResult>(
+				"POST",
+				`${storyPath(storyId)}/sandbox/generate`,
 				request,
 			);
 		},

@@ -1,6 +1,8 @@
 import type {
 	SandboxBridgeCapability,
 	SandboxDomainGroup,
+	SandboxPromptInjectionPosition,
+	SandboxPromptInjectionRole,
 	SandboxRejectionKind,
 	SandboxStorageScope,
 } from "@dramaticer/core";
@@ -226,6 +228,12 @@ export type SandboxFloorOperation =
 			readonly op: "create";
 			readonly role: "user" | "assistant" | "system";
 			readonly message: string;
+	  }
+	| {
+			readonly op: "delete";
+			readonly message_id: number;
+			/** 严格遵守 I4 原文不可删改：默认隐藏楼层；`branch` 在目标为头楼时切回父楼分支。 */
+			readonly mode?: "hide" | "branch";
 	  };
 
 export interface SandboxFloorsMutateRequest {
@@ -321,4 +329,64 @@ export interface StorySandboxHostBootstrapView {
 	readonly headRevision: number;
 	readonly loreEntries: readonly SandboxLoreEntryView[];
 	readonly events: Readonly<Record<string, string>>;
+}
+
+export interface SandboxPromptInjectionView {
+	readonly id: string;
+	readonly content: string;
+	readonly position: SandboxPromptInjectionPosition;
+	readonly depth: number;
+	readonly role: SandboxPromptInjectionRole;
+	readonly order: number;
+	readonly ephemeral: boolean;
+	readonly shouldScan: boolean;
+	readonly updatedAt: string;
+}
+
+export interface SandboxPromptInjectionInputView {
+	readonly id: string;
+	readonly content: string;
+	readonly position?: SandboxPromptInjectionPosition;
+	readonly depth?: number;
+	readonly role?: SandboxPromptInjectionRole;
+	readonly order?: number;
+	readonly ephemeral?: boolean;
+	readonly shouldScan?: boolean;
+}
+
+export interface SandboxPromptInjectRequest {
+	readonly renderer: string;
+	readonly prompts: readonly SandboxPromptInjectionInputView[];
+	readonly once?: boolean;
+}
+
+export interface SandboxPromptUninjectRequest {
+	readonly renderer: string;
+	readonly ids?: readonly string[];
+}
+
+export interface SandboxPromptInjectionsView {
+	readonly storyId: string;
+	readonly injections: readonly SandboxPromptInjectionView[];
+}
+
+export interface SandboxBackgroundGenerateMessage {
+	readonly role: "system" | "user" | "assistant";
+	readonly content: string;
+}
+
+export interface SandboxBackgroundGenerateRequest {
+	readonly renderer: string;
+	readonly mode?: "generate" | "raw" | "quiet";
+	readonly prompt?: string;
+	readonly systemPrompt?: string;
+	readonly orderedPrompts?: readonly SandboxBackgroundGenerateMessage[];
+	readonly maxTokens?: number;
+}
+
+export interface SandboxBackgroundGenerateResult {
+	readonly storyId: string;
+	readonly text: string;
+	readonly model: string;
+	readonly budgetRemaining: number;
 }

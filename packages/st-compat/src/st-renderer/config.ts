@@ -52,6 +52,7 @@ export const ST_RENDERER_PERMISSIONS: readonly SandboxBridgeCapability[] = [
 	"writeState",
 	"mutateFloors",
 	"writeLore",
+	"backgroundGenerate",
 ];
 
 /** ST 渲染器写域严格锁定在 `mvu.*`，严禁覆写原生 `character.*` / `scene.*`（§2.2、I15）。 */

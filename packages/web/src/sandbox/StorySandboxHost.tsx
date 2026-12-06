@@ -6,8 +6,11 @@ import {
 	resolveSandboxBridgeCapabilities,
 } from "@dramaticer/core/sandbox";
 import type {
+	SandboxBackgroundGenerateRequest,
 	SandboxFloorsMutateRequest,
 	SandboxFloorsMutateResult,
+	SandboxPromptInjectRequest,
+	SandboxPromptUninjectRequest,
 	StorySandboxHostBootstrapView,
 } from "@dramaticer/protocol";
 import {
@@ -20,6 +23,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { api } from "../api";
+import { ImageZoom } from "../components/chat/ImageZoom";
 import { onThemeChange } from "../v4/stage";
 import {
 	FLOOR_SANDBOX_ATTRIBUTES,
@@ -202,6 +206,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	const [bootstrap, setBootstrap] =
 		useState<StorySandboxHostBootstrapView | null>(null);
 	const [theme, setTheme] = useState(readFloorSandboxTheme);
+	const [zoomed, setZoomed] = useState<string | null>(null);
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 	const pendingOpsRef = useRef<PendingStorageOp[]>([]);
 	const flushTimerRef = useRef<number | null>(null);
@@ -386,6 +391,46 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 				}, 120);
 				return;
 			}
+			if (msg.kind === "prompts") {
+				if (!bucket.consume(1)) {
+					const reason = "沙箱提示词注入调用过于频繁，已限流";
+					reply(msg.id, false, undefined, reason);
+					record("bridge", "prompts", reason);
+					return;
+				}
+				void (async (): Promise<unknown> => {
+					if (msg.op === "list") {
+						return await api.getSandboxPrompts(storyId);
+					}
+					const body =
+						typeof msg.payload === "object" && msg.payload !== null
+							? (msg.payload as Record<string, unknown>)
+							: {};
+					if (msg.op === "inject") {
+						const prompts = Array.isArray(body.prompts) ? body.prompts : [];
+						const reqBody: SandboxPromptInjectRequest = {
+							renderer,
+							prompts: prompts as SandboxPromptInjectRequest["prompts"],
+							...(typeof body.once === "boolean" ? { once: body.once } : {}),
+						};
+						return await api.injectSandboxPrompts(storyId, reqBody);
+					}
+					const reqBody: SandboxPromptUninjectRequest = {
+						renderer,
+						...(Array.isArray(body.ids) ? { ids: body.ids.map(String) } : {}),
+					};
+					return await api.uninjectSandboxPrompts(storyId, reqBody);
+				})().then(
+					(value) => reply(msg.id, true, value),
+					(error: unknown) => {
+						const reason =
+							error instanceof Error ? error.message : String(error);
+						reply(msg.id, false, undefined, reason);
+						record("bridge", "prompts", reason);
+					},
+				);
+				return;
+			}
 			if (msg.kind !== "bridge") return;
 			if (!bucket.consume(1)) {
 				const reason = "沙箱桥调用过于频繁，已限流";
@@ -531,9 +576,50 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 						);
 						return null;
 					}
-					case "openImage":
-					case "backgroundGenerate":
-						throw new Error(`沙箱能力 ${cap} 暂不在故事面板提供`);
+					case "openImage": {
+						const src = typeof args[0] === "string" ? args[0].trim() : "";
+						if (
+							src.length === 0 ||
+							src.length > 2_000 ||
+							!/^(https?:\/\/|data:image\/|blob:|\/)/.test(src)
+						) {
+							throw new Error("图片地址只接受 http、data、blob 或站内路径");
+						}
+						setZoomed(src);
+						return null;
+					}
+					case "backgroundGenerate": {
+						const reqArg =
+							typeof args[0] === "object" && args[0] !== null
+								? (args[0] as Record<string, unknown>)
+								: typeof args[0] === "string"
+									? { prompt: args[0] }
+									: {};
+						const reqBody: SandboxBackgroundGenerateRequest = {
+							renderer,
+							...(reqArg.mode === "raw" ||
+							reqArg.mode === "quiet" ||
+							reqArg.mode === "generate"
+								? { mode: reqArg.mode }
+								: {}),
+							...(typeof reqArg.prompt === "string"
+								? { prompt: reqArg.prompt }
+								: {}),
+							...(typeof reqArg.systemPrompt === "string"
+								? { systemPrompt: reqArg.systemPrompt }
+								: {}),
+							...(Array.isArray(reqArg.orderedPrompts)
+								? {
+										orderedPrompts:
+											reqArg.orderedPrompts as SandboxBackgroundGenerateRequest["orderedPrompts"],
+									}
+								: {}),
+							...(typeof reqArg.maxTokens === "number"
+								? { maxTokens: reqArg.maxTokens }
+								: {}),
+						};
+						return await api.generateSandboxBackground(storyId, reqBody);
+					}
 				}
 			})().then(
 				(value) => reply(id, true, value),
@@ -623,6 +709,9 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 					srcDoc={srcDoc}
 				/>
 			</section>
+			{zoomed === null ? null : (
+				<ImageZoom src={zoomed} onClose={() => setZoomed(null)} />
+			)}
 		</div>,
 		portalTarget,
 	);

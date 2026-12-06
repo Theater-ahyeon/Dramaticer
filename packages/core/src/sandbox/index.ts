@@ -10,5 +10,6 @@ export {
 	resolveSandboxBridgeCapabilities,
 } from "../domain/extensions.js";
 export * from "./domains.js";
+export * from "./prompt-injections.js";
 export * from "./rejections.js";
 export * from "./story-sandbox.js";

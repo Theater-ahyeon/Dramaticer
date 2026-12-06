@@ -5,13 +5,16 @@ import {
 	type DeclarativePlugin,
 	type HostExtensions,
 	type JsonValue,
+	type LlmMessage,
 	SANDBOX_STORAGE_STORY_QUOTA_BYTES,
 	type SandboxBridgeCapability,
 	type SandboxDomainGroup,
+	type SandboxPromptInjectionInput,
 	type SandboxRejection,
 	type StoryAssembledScope,
 	type StoryStore,
 	allowStorySandboxDomain,
+	appendBackgroundBudgetEvents,
 	assertJsonValue,
 	assertSandboxBridgeCapabilityAllowed,
 	assertSandboxDomain,
@@ -27,6 +30,7 @@ import {
 	listSandboxRejections,
 	mergeSandboxDomainHint,
 	parseDeclarativePlugin,
+	readBackgroundBudgetSnapshot,
 	readLedger,
 	readLoreCopy,
 	readLoreRevision,
@@ -36,15 +40,21 @@ import {
 	readStorySandboxDetectedDomainHints,
 	readStorySandboxDomains,
 	readStorySandboxGrantedCapabilities,
+	readStorySandboxPromptInjections,
 	recordSandboxRejection,
+	removeStorySandboxPromptInjections,
 	resolveSandboxBridgeCapabilities,
 	setStoryFloorHidden,
 	setStoryFloorRendererEnabled,
 	setStorySandboxCapabilityGranted,
 	storySandboxRendererSummaries,
 	updateStoryPluginScope,
+	upsertStorySandboxPromptInjections,
 } from "@dramaticer/core";
 import type {
+	SandboxBackgroundGenerateMessage,
+	SandboxBackgroundGenerateRequest,
+	SandboxBackgroundGenerateResult,
 	SandboxChatMessageView,
 	SandboxDomainSuggestionView,
 	SandboxFloorOperation,
@@ -54,6 +64,9 @@ import type {
 	SandboxLoreMutateResult,
 	SandboxLoreMutationItem,
 	SandboxLoreView,
+	SandboxPromptInjectRequest,
+	SandboxPromptInjectionsView,
+	SandboxPromptUninjectRequest,
 	SandboxRejectionView,
 	SandboxRejectionsView,
 	SandboxStateQueryView,
@@ -92,6 +105,11 @@ import type { ApiRouteOptions } from "./routes.js";
 import { ensureSandboxAsset } from "./sandbox-assets.js";
 
 export const MAX_RENDER_NODES = 200;
+const MAX_SANDBOX_GENERATE_TOKENS = 2_048;
+const DEFAULT_SANDBOX_GENERATE_TOKENS = 512;
+const MAX_SANDBOX_GENERATE_INPUT_CHARS = 16_000;
+const MAX_SANDBOX_GENERATE_HISTORY_FLOORS = 10;
+const inFlightSandboxGenerates = new Map<string, number>();
 
 function isCardSandboxEnabled(
 	store: StoryStore,
@@ -880,6 +898,26 @@ export async function handleStorySandboxRoute(
 					if (op.is_hidden !== undefined) {
 						hiddenUpdates.push({ nodeId: activeNode.id, hidden: op.is_hidden });
 					}
+				} else if (op.op === "delete") {
+					const path = ports.nodes.getPathToHead(storyId);
+					const target = path[op.message_id];
+					if (target === undefined) {
+						throw fieldError("operations", `楼层下标 ${op.message_id} 不存在`);
+					}
+					// I4：绝不删改 nodes.raw；分支模式仅在头楼存在父节点时切回父节点，并标记隐藏。
+					if (
+						op.mode === "branch" &&
+						activeHead !== null &&
+						target.id === activeHead.id &&
+						target.parentId !== null
+					) {
+						activeHead = ports.nodes.setHead(storyId, target.parentId, cas);
+						cas = {
+							expectedHeadId: activeHead.id,
+							expectedRevision: ports.nodes.getHeadState(storyId).headRevision,
+						};
+					}
+					hiddenUpdates.push({ nodeId: target.id, hidden: true });
 				} else {
 					if (op.message.length === 0) {
 						throw fieldError("operations", "新建楼层正文不能为空");
@@ -1068,6 +1106,260 @@ export async function handleStorySandboxRoute(
 		};
 		sendJson(res, 200, result);
 		return;
+	}
+	if (rest[0] === "prompts" && rest.length === 1) {
+		if (method === "GET") {
+			const view: SandboxPromptInjectionsView = {
+				storyId,
+				injections: readStorySandboxPromptInjections(options.store, storyId),
+			};
+			sendJson(res, 200, view);
+			return;
+		}
+		if (method === "POST") {
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			assertKnownKeys(body, ["renderer", "prompts", "once"]);
+			const renderer = boundedText(body.renderer, "renderer", 200);
+			const declaredPolicy = storyRendererDeclaredPolicy(
+				options.store,
+				storyId,
+				renderer,
+				options.extensions,
+			);
+			if (declaredPolicy === null) {
+				throw new HttpError(
+					403,
+					"forbidden",
+					`未知或已关闭的楼层渲染器：${renderer}`,
+				);
+			}
+			if (!Array.isArray(body.prompts)) {
+				throw fieldError("prompts", "prompts 必须是数组");
+			}
+			if (body.once !== undefined && typeof body.once !== "boolean") {
+				throw fieldError("once", "once 必须是布尔值");
+			}
+			const parsedPrompts = parsePromptInjectionInputs(body.prompts);
+			const reqBody: SandboxPromptInjectRequest = {
+				renderer,
+				prompts: parsedPrompts,
+				...(body.once === undefined ? {} : { once: body.once }),
+			};
+			let injections: SandboxPromptInjectionsView["injections"];
+			try {
+				injections = upsertStorySandboxPromptInjections(
+					options.store,
+					storyId,
+					reqBody.prompts,
+					{ once: reqBody.once === true },
+				);
+			} catch (error) {
+				throw toBadRequest(error, "prompts");
+			}
+			await options.scopeManager?.disposeStory(storyId);
+			await options.runtime?.disposeStory(storyId);
+			const view: SandboxPromptInjectionsView = { storyId, injections };
+			sendJson(res, 200, view);
+			return;
+		}
+		requireMethod(method, ["DELETE"]);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, ["renderer", "ids"]);
+		const renderer = boundedText(body.renderer, "renderer", 200);
+		const declaredPolicy = storyRendererDeclaredPolicy(
+			options.store,
+			storyId,
+			renderer,
+			options.extensions,
+		);
+		if (declaredPolicy === null) {
+			throw new HttpError(
+				403,
+				"forbidden",
+				`未知或已关闭的楼层渲染器：${renderer}`,
+			);
+		}
+		let ids: readonly string[] | undefined;
+		if (body.ids !== undefined) {
+			if (!Array.isArray(body.ids)) {
+				throw fieldError("ids", "ids 必须是字符串数组");
+			}
+			ids = body.ids.map((item, idx) => {
+				if (typeof item !== "string" || item.trim().length === 0) {
+					throw fieldError(`ids[${idx}]`, "ids 的每项必须是非空字符串");
+				}
+				return item.trim();
+			});
+		}
+		const reqBody: SandboxPromptUninjectRequest = {
+			renderer,
+			...(ids === undefined ? {} : { ids }),
+		};
+		const injections = removeStorySandboxPromptInjections(
+			options.store,
+			storyId,
+			reqBody.ids,
+		);
+		await options.scopeManager?.disposeStory(storyId);
+		await options.runtime?.disposeStory(storyId);
+		const view: SandboxPromptInjectionsView = { storyId, injections };
+		sendJson(res, 200, view);
+		return;
+	}
+	if (rest[0] === "generate" && rest.length === 1) {
+		requireMethod(method, ["POST"]);
+		const body = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(body, [
+			"renderer",
+			"mode",
+			"prompt",
+			"systemPrompt",
+			"orderedPrompts",
+			"maxTokens",
+		]);
+		const renderer = boundedText(body.renderer, "renderer", 200);
+		const declaredPolicy = storyRendererDeclaredPolicy(
+			options.store,
+			storyId,
+			renderer,
+			options.extensions,
+		);
+		if (declaredPolicy === null) {
+			throw new HttpError(
+				403,
+				"forbidden",
+				`未知或已关闭的楼层渲染器：${renderer}`,
+			);
+		}
+		const granted = readStorySandboxGrantedCapabilities(options.store, storyId);
+		const capCheck = assertSandboxBridgeCapabilityAllowed(
+			"backgroundGenerate",
+			declaredPolicy.permissions,
+			granted,
+		);
+		if (!capCheck.allowed) {
+			recordSandboxRejection(options.store, {
+				storyId,
+				nodeId: options.store.getHead(storyId)?.id ?? null,
+				renderer,
+				kind: "bridge",
+				target: "backgroundGenerate",
+				reason: capCheck.reason,
+			});
+			throw new HttpError(403, "forbidden", capCheck.reason);
+		}
+		const parsedReq = parseBackgroundGenerateRequest(body, renderer);
+		const budget = readBackgroundBudgetSnapshot(
+			options.store,
+			storyId,
+			options.backgroundRegistry ?? undefined,
+		);
+		const inFlight = inFlightSandboxGenerates.get(storyId) ?? 0;
+		if (budget.remainingRegular - inFlight <= 0) {
+			const reason = `后台模型调用已达 I11 预算上限（已用 ${budget.regularUsed + inFlight} / 上限 ${budget.regularLimit}）`;
+			const headId = options.store.getHead(storyId)?.id ?? null;
+			appendBackgroundBudgetEvents(options.store, storyId, [
+				{
+					kind: "sandbox_generate",
+					nodeId: headId,
+					category: "regular",
+					code: "budget_exhausted",
+					reason,
+					regularUsed: budget.regularUsed + inFlight,
+					regularLimit: budget.regularLimit,
+					at: new Date().toISOString(),
+				},
+			]);
+			recordSandboxRejection(options.store, {
+				storyId,
+				nodeId: headId,
+				renderer,
+				kind: "bridge",
+				target: "backgroundGenerate",
+				reason,
+			});
+			throw new HttpError(429, "too_many_requests", reason);
+		}
+		const messages = buildSandboxGenerateMessages(
+			options.store,
+			storyId,
+			parsedReq,
+		);
+		if (messages.length === 0) {
+			throw fieldError(
+				"prompt",
+				"静默生成至少需要非空 prompt 或 orderedPrompts",
+			);
+		}
+		if (options.runtime === null) {
+			throw new HttpError(
+				400,
+				"bad_request",
+				"还没有连接模型，请先前往「全局设置」配置模型与渠道",
+				{ code: "NO_CHANNEL" },
+			);
+		}
+		let client = await options.runtime.backgroundClient(storyId);
+		if (client === null) {
+			try {
+				client = (await options.runtime.get(storyId)).chatClient;
+			} catch (error) {
+				if (error instanceof HttpError) throw error;
+				throw new HttpError(
+					400,
+					"bad_request",
+					"没有可用的后台模型，请先前往「全局设置」配置渠道",
+					{ code: "NO_CHANNEL" },
+				);
+			}
+		}
+		const maxTokens = Math.max(
+			16,
+			Math.min(
+				MAX_SANDBOX_GENERATE_TOKENS,
+				Math.trunc(parsedReq.maxTokens ?? DEFAULT_SANDBOX_GENERATE_TOKENS),
+			),
+		);
+		inFlightSandboxGenerates.set(storyId, inFlight + 1);
+		let tokensUsed = 0;
+		try {
+			const completion = await client.complete({
+				messages,
+				maxTokens,
+			});
+			tokensUsed =
+				completion.usage.totalTokens ??
+				(completion.usage.promptTokens ?? 0) +
+					(completion.usage.completionTokens ?? 0);
+			recordSandboxGenerateBudgetUsage(options.store, storyId, tokensUsed);
+			const afterBudget = readBackgroundBudgetSnapshot(
+				options.store,
+				storyId,
+				options.backgroundRegistry ?? undefined,
+			);
+			const result: SandboxBackgroundGenerateResult = {
+				storyId,
+				text: completion.text,
+				model: completion.model,
+				budgetRemaining: afterBudget.remainingRegular,
+			};
+			sendJson(res, 200, result);
+			return;
+		} catch (error) {
+			if (tokensUsed === 0) {
+				recordSandboxGenerateBudgetUsage(options.store, storyId, 0);
+			}
+			if (error instanceof HttpError) throw error;
+			throw new HttpError(
+				502,
+				"upstream_error",
+				error instanceof Error ? error.message : String(error),
+			);
+		} finally {
+			const current = inFlightSandboxGenerates.get(storyId) ?? 1;
+			if (current <= 1) inFlightSandboxGenerates.delete(storyId);
+			else inFlightSandboxGenerates.set(storyId, current - 1);
+		}
 	}
 	throw new HttpError(404, "not_found", "没有这个接口");
 }
@@ -1389,8 +1681,231 @@ function parseFloorOperations(
 			}
 			return { op: "create", role, message: item.message };
 		}
-		throw fieldError(`operations[${index}].op`, "op 只能是 set 或 create");
+		if (op === "delete") {
+			if (
+				typeof item.message_id !== "number" ||
+				!Number.isInteger(item.message_id) ||
+				item.message_id < 0
+			) {
+				throw fieldError(
+					`operations[${index}].message_id`,
+					"message_id 必须是非负整数",
+				);
+			}
+			if (
+				item.mode !== undefined &&
+				item.mode !== "hide" &&
+				item.mode !== "branch"
+			) {
+				throw fieldError(
+					`operations[${index}].mode`,
+					"mode 只能是 hide 或 branch",
+				);
+			}
+			return {
+				op: "delete",
+				message_id: item.message_id,
+				...(item.mode !== undefined ? { mode: item.mode } : {}),
+			};
+		}
+		throw fieldError(
+			`operations[${index}].op`,
+			"op 只能是 set、create 或 delete",
+		);
 	});
+}
+
+function parsePromptInjectionInputs(
+	raw: readonly unknown[],
+): SandboxPromptInjectionInput[] {
+	return raw.map((item, index) => {
+		if (!isJsonObject(item)) {
+			throw fieldError(`prompts[${index}]`, "每条注入项必须是对象");
+		}
+		const id = requireText(item.id, `prompts[${index}].id`);
+		if (typeof item.content !== "string") {
+			throw fieldError(`prompts[${index}].content`, "content 必须是字符串");
+		}
+		const position =
+			item.position === undefined
+				? undefined
+				: item.position === "in_chat" ||
+						item.position === "before_prompt" ||
+						item.position === "after_prompt" ||
+						item.position === "none"
+					? item.position
+					: (() => {
+							throw fieldError(
+								`prompts[${index}].position`,
+								"position 只能是 in_chat、before_prompt、after_prompt 或 none",
+							);
+						})();
+		const role =
+			item.role === undefined
+				? undefined
+				: item.role === "system" ||
+						item.role === "user" ||
+						item.role === "assistant"
+					? item.role
+					: (() => {
+							throw fieldError(
+								`prompts[${index}].role`,
+								"role 只能是 system、user 或 assistant",
+							);
+						})();
+		if (item.depth !== undefined && typeof item.depth !== "number") {
+			throw fieldError(`prompts[${index}].depth`, "depth 必须是数字");
+		}
+		if (item.order !== undefined && typeof item.order !== "number") {
+			throw fieldError(`prompts[${index}].order`, "order 必须是数字");
+		}
+		if (item.ephemeral !== undefined && typeof item.ephemeral !== "boolean") {
+			throw fieldError(`prompts[${index}].ephemeral`, "ephemeral 必须是布尔值");
+		}
+		if (item.shouldScan !== undefined && typeof item.shouldScan !== "boolean") {
+			throw fieldError(
+				`prompts[${index}].shouldScan`,
+				"shouldScan 必须是布尔值",
+			);
+		}
+		return {
+			id,
+			content: item.content,
+			...(position === undefined ? {} : { position }),
+			...(item.depth === undefined ? {} : { depth: item.depth }),
+			...(role === undefined ? {} : { role }),
+			...(item.order === undefined ? {} : { order: item.order }),
+			...(item.ephemeral === undefined ? {} : { ephemeral: item.ephemeral }),
+			...(item.shouldScan === undefined ? {} : { shouldScan: item.shouldScan }),
+		};
+	});
+}
+
+function parseBackgroundGenerateRequest(
+	body: Record<string, unknown>,
+	renderer: string,
+): SandboxBackgroundGenerateRequest {
+	const mode =
+		body.mode === undefined
+			? "generate"
+			: body.mode === "generate" || body.mode === "raw" || body.mode === "quiet"
+				? body.mode
+				: (() => {
+						throw fieldError("mode", "mode 只能是 generate、raw 或 quiet");
+					})();
+	if (body.prompt !== undefined && typeof body.prompt !== "string") {
+		throw fieldError("prompt", "prompt 必须是字符串");
+	}
+	if (
+		body.systemPrompt !== undefined &&
+		typeof body.systemPrompt !== "string"
+	) {
+		throw fieldError("systemPrompt", "systemPrompt 必须是字符串");
+	}
+	if (
+		body.maxTokens !== undefined &&
+		(typeof body.maxTokens !== "number" ||
+			!Number.isFinite(body.maxTokens) ||
+			body.maxTokens <= 0)
+	) {
+		throw fieldError("maxTokens", "maxTokens 必须是正数");
+	}
+	let orderedPrompts: SandboxBackgroundGenerateMessage[] | undefined;
+	if (body.orderedPrompts !== undefined) {
+		if (!Array.isArray(body.orderedPrompts)) {
+			throw fieldError("orderedPrompts", "orderedPrompts 必须是数组");
+		}
+		orderedPrompts = body.orderedPrompts.map((item, idx) => {
+			if (!isJsonObject(item)) {
+				throw fieldError(`orderedPrompts[${idx}]`, "消息项必须是对象");
+			}
+			const role = item.role;
+			if (role !== "system" && role !== "user" && role !== "assistant") {
+				throw fieldError(
+					`orderedPrompts[${idx}].role`,
+					"role 只能是 system、user 或 assistant",
+				);
+			}
+			if (typeof item.content !== "string") {
+				throw fieldError(
+					`orderedPrompts[${idx}].content`,
+					"content 必须是字符串",
+				);
+			}
+			return { role, content: item.content };
+		});
+	}
+	return {
+		renderer,
+		mode,
+		...(body.prompt === undefined ? {} : { prompt: body.prompt }),
+		...(body.systemPrompt === undefined
+			? {}
+			: { systemPrompt: body.systemPrompt }),
+		...(orderedPrompts === undefined ? {} : { orderedPrompts }),
+		...(body.maxTokens === undefined ? {} : { maxTokens: body.maxTokens }),
+	};
+}
+
+function buildSandboxGenerateMessages(
+	store: StoryStore,
+	storyId: string,
+	request: SandboxBackgroundGenerateRequest,
+): LlmMessage[] {
+	const out: LlmMessage[] = [];
+	let remaining = MAX_SANDBOX_GENERATE_INPUT_CHARS;
+	const pushBounded = (role: "system" | "user" | "assistant", raw: string) => {
+		const trimmed = raw.trim();
+		if (trimmed.length === 0 || remaining <= 0) return;
+		const content = trimmed.slice(0, remaining);
+		remaining -= content.length;
+		out.push({ role, content });
+	};
+	if (
+		request.orderedPrompts !== undefined &&
+		request.orderedPrompts.length > 0
+	) {
+		for (const msg of request.orderedPrompts) {
+			pushBounded(msg.role, msg.content);
+		}
+		return out;
+	}
+	if (request.systemPrompt !== undefined) {
+		pushBounded("system", request.systemPrompt);
+	}
+	if (request.mode !== "raw") {
+		const hidden = new Set(readStoryHiddenFloorIds(store, storyId));
+		const visible = store
+			.getPathToHead(storyId)
+			.filter((node) => !hidden.has(node.id))
+			.slice(-MAX_SANDBOX_GENERATE_HISTORY_FLOORS);
+		for (const node of visible) {
+			pushBounded(node.role, node.raw);
+		}
+	}
+	if (request.prompt !== undefined) {
+		pushBounded("user", request.prompt);
+	}
+	return out;
+}
+
+function recordSandboxGenerateBudgetUsage(
+	store: StoryStore,
+	storyId: string,
+	tokens: number,
+): void {
+	const [job] = store.enqueueStoryBackgroundJobs({
+		storyId,
+		kinds: ["sandbox_generate"],
+	});
+	if (job === undefined) return;
+	if (job.status === "pending") {
+		store.startBackgroundJob(job.id);
+	}
+	store.addBackgroundJobUsage(job.id, { calls: 1, tokens });
+	if (store.getBackgroundJob(job.id)?.status === "running") {
+		store.finishBackgroundJob(job.id);
+	}
 }
 
 function parseLoreMutations(

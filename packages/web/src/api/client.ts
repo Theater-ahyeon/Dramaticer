@@ -191,6 +191,10 @@ export class ApiClient {
 	readonly mutateSandboxFloors: SettingsApi["mutateSandboxFloors"];
 	readonly getSandboxLore: SettingsApi["getSandboxLore"];
 	readonly mutateSandboxLore: SettingsApi["mutateSandboxLore"];
+	readonly getSandboxPrompts: SettingsApi["getSandboxPrompts"];
+	readonly injectSandboxPrompts: SettingsApi["injectSandboxPrompts"];
+	readonly uninjectSandboxPrompts: SettingsApi["uninjectSandboxPrompts"];
+	readonly generateSandboxBackground: SettingsApi["generateSandboxBackground"];
 	readonly setFloorRendererEnabled: SettingsApi["setFloorRendererEnabled"];
 	readonly installFloorRenderer: SettingsApi["installFloorRenderer"];
 	readonly renderFloors: SettingsApi["renderFloors"];
@@ -370,6 +374,10 @@ export class ApiClient {
 		this.mutateSandboxFloors = settings.mutateSandboxFloors;
 		this.getSandboxLore = settings.getSandboxLore;
 		this.mutateSandboxLore = settings.mutateSandboxLore;
+		this.getSandboxPrompts = settings.getSandboxPrompts;
+		this.injectSandboxPrompts = settings.injectSandboxPrompts;
+		this.uninjectSandboxPrompts = settings.uninjectSandboxPrompts;
+		this.generateSandboxBackground = settings.generateSandboxBackground;
 		this.setFloorRendererEnabled = settings.setFloorRendererEnabled;
 		this.installFloorRenderer = settings.installFloorRenderer;
 		this.renderFloors = settings.renderFloors;

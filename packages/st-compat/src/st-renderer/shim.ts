@@ -26,8 +26,10 @@ export interface StCardUiLoreItem {
 /**
  * 楼层沙箱与故事级常驻沙箱共用的酒馆前端垫片：
  * - 变量落 `mvu.*` 经受守网关校验（I16），`$native` 与 `SillyTavern.getContext()` 严格只读冻结；
- * - 提供 `window.Mvu`、只读 `SillyTavern.getContext()`、`getChatMessages`/`setChatMessages`/`createChatMessages`、
- *   `getLorebookEntries`/`setLorebookEntries` 与 `overlay` 声明式浮层入口；
+ * - 提供 `window.Mvu`、完整只读 `SillyTavern.getContext()`、`injectPrompts`/`uninjectPrompts`、
+ *   `getChatMessages`/`setChatMessages`/`createChatMessages`/`deleteChatMessages`（I4 仅隐藏/分支）、
+ *   `getLorebookEntries`/`setLorebookEntries`/`createLorebookEntries`/`getWorldbook`/`setWorldbook`、
+ *   带 `|` 管道的 `triggerSlash`、`generate`/`generateRaw`/`generateQuiet`（I18 + I11 门控）与 `overlay`；
  * - 每个脚本独立隔离执行，捕获 `SecurityError`（如访问 `parent.document`/`top.document`）不波及同页其它脚本。
  */
 export interface StCardUiScriptInput {
@@ -42,6 +44,7 @@ export interface StCardUiScriptInput {
 	readonly loreEntries?: readonly StCardUiLoreItem[];
 	readonly scripts: readonly Pick<StHelperScript, "id" | "name" | "content">[];
 	readonly events: Readonly<Record<string, string>>;
+	readonly maxContext?: number;
 }
 
 export function buildStCardUiScript(input: StCardUiScriptInput): string {
@@ -70,6 +73,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		floorsWindow: initialFloors,
 		loreEntries: input.loreEntries ?? [],
 		events: input.events,
+		maxContext: input.maxContext ?? 8192,
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
 		input.scripts.map((script) => ({
@@ -86,6 +90,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	var listeners = Object.create(null);
 	var floorsCache = Array.isArray(boot.floorsWindow) ? clone(boot.floorsWindow) : [];
 	var loreCache = Array.isArray(boot.loreEntries) ? clone(boot.loreEntries) : [];
+	var injectedPromptsCache = [];
 
 	function isObject(value) {
 		return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -100,7 +105,9 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			return Object.freeze(value);
 		}
 		if (isObject(value)) {
-			Object.keys(value).forEach(function (k) { deepFreeze(value[k]); });
+			Object.keys(value).forEach(function (k) {
+				if (typeof value[k] !== "function") deepFreeze(value[k]);
+			});
 			return Object.freeze(value);
 		}
 		return value;
@@ -238,10 +245,11 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		var index = list.indexOf(entry);
 		if (index >= 0) list.splice(index, 1);
 	}
-	function addListener(type, listener, once) {
+	function addListener(type, listener, once, position) {
 		var list = listeners[type] || (listeners[type] = []);
-		var entry = { listener: listener, once: once };
-		list.push(entry);
+		var entry = { listener: listener, once: Boolean(once) };
+		if (position === "first") list.unshift(entry);
+		else list.push(entry);
 		return { stop: function () { removeListener(type, entry); } };
 	}
 	function eventOn(type, listener, options) {
@@ -249,6 +257,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	}
 	function eventOnce(type, listener) {
 		return addListener(type, listener, true);
+	}
+	function eventMakeFirst(type, listener) {
+		return addListener(type, listener, false, "first");
+	}
+	function eventMakeLast(type, listener) {
+		return addListener(type, listener, false, "last");
 	}
 	function eventEmit(type) {
 		var args = Array.prototype.slice.call(arguments, 1);
@@ -274,6 +288,96 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	}
 	function eventClearAll() {
 		listeners = Object.create(null);
+	}
+
+	function normalizePromptPosition(raw) {
+		var text = String(raw === undefined || raw === null ? "in_chat" : raw).toLowerCase();
+		if (text === "before" || text === "before_prompt") return "before_prompt";
+		if (text === "after" || text === "after_prompt") return "after_prompt";
+		if (text === "none") return "none";
+		return "in_chat";
+	}
+	function normalizePromptRole(raw) {
+		var text = String(raw === undefined || raw === null ? "system" : raw).toLowerCase();
+		if (text === "user" || text === "assistant" || text === "system") return text;
+		return "system";
+	}
+	function normalizeInjectPromptItem(item, index, once) {
+		if (!isObject(item)) {
+			throw new Error("injectPrompts 的条目必须是对象");
+		}
+		var id = typeof item.id === "string" && item.id.trim().length > 0
+			? item.id.trim()
+			: "prompt-" + index;
+		return {
+			id: id,
+			content: String(item.content === undefined || item.content === null ? "" : item.content),
+			position: normalizePromptPosition(item.position),
+			depth: typeof item.depth === "number" && isFinite(item.depth) ? Math.max(0, Math.floor(item.depth)) : 0,
+			role: normalizePromptRole(item.role),
+			order: typeof item.order === "number" && isFinite(item.order) ? Math.floor(item.order) : 100,
+			ephemeral: Boolean(item.ephemeral || once),
+			shouldScan: Boolean(item.should_scan || item.shouldScan)
+		};
+	}
+	function injectPrompts(prompts, options) {
+		var list = Array.isArray(prompts) ? prompts : (prompts ? [prompts] : []);
+		var once = Boolean(options && options.once);
+		var normalized = list.map(function (item, index) {
+			return normalizeInjectPromptItem(item, index, once);
+		});
+		if (normalized.length === 0) {
+			return Promise.resolve(clone(injectedPromptsCache));
+		}
+		var byId = Object.create(null);
+		for (var i = 0; i < injectedPromptsCache.length; i += 1) {
+			byId[injectedPromptsCache[i].id] = injectedPromptsCache[i];
+		}
+		for (var j = 0; j < normalized.length; j += 1) {
+			byId[normalized[j].id] = normalized[j];
+		}
+		injectedPromptsCache = Object.keys(byId).map(function (k) { return byId[k]; });
+		if (window.dramaticerSandboxPrompts && typeof window.dramaticerSandboxPrompts.inject === "function") {
+			return window.dramaticerSandboxPrompts.inject({
+				renderer: boot.rendererId,
+				prompts: normalized,
+				once: once
+			}).then(function (result) {
+				if (result && Array.isArray(result.injections)) {
+					injectedPromptsCache = clone(result.injections);
+				}
+				return clone(injectedPromptsCache);
+			});
+		}
+		return Promise.resolve(clone(injectedPromptsCache));
+	}
+	function uninjectPrompts(ids) {
+		var idList;
+		if (ids === undefined || ids === null) {
+			idList = undefined;
+			injectedPromptsCache = [];
+		} else {
+			idList = Array.isArray(ids) ? ids.map(String) : [String(ids)];
+			var removeSet = new Set(idList);
+			injectedPromptsCache = injectedPromptsCache.filter(function (entry) {
+				return !removeSet.has(entry.id);
+			});
+		}
+		if (window.dramaticerSandboxPrompts && typeof window.dramaticerSandboxPrompts.uninject === "function") {
+			return window.dramaticerSandboxPrompts.uninject({
+				renderer: boot.rendererId,
+				ids: idList
+			}).then(function (result) {
+				if (result && Array.isArray(result.injections)) {
+					injectedPromptsCache = clone(result.injections);
+				}
+				return clone(injectedPromptsCache);
+			});
+		}
+		return Promise.resolve(clone(injectedPromptsCache));
+	}
+	function getInjectedPrompts() {
+		return clone(injectedPromptsCache);
 	}
 
 	function resolveIndex(index, len) {
@@ -308,6 +412,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}
 		return [0, len - 1];
 	}
+	function toStChatMessage(item) {
+		var isUser = item.role === "user";
+		var isSystem = item.role === "system";
+		return {
+			message_id: item.message_id,
+			nodeId: item.nodeId || "",
+			role: item.role,
+			name: item.name,
+			message: item.message,
+			mes: item.message,
+			is_user: isUser,
+			is_system: isSystem,
+			is_hidden: Boolean(item.is_hidden),
+			swipe_id: item.swipe_id || 0,
+			swipes: Array.isArray(item.swipes) ? clone(item.swipes) : [item.message],
+			send_date: "",
+			extra: {}
+		};
+	}
 	function getChatMessages(range, options) {
 		var bounds = resolveRange(range, floorsCache.length);
 		var out = [];
@@ -318,14 +441,15 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			if (options && options.hide_state && options.hide_state !== "all") {
 				if (item.is_hidden !== (options.hide_state === "hidden")) continue;
 			}
-			out.push(clone(item));
+			out.push(toStChatMessage(item));
 		}
 		return out;
 	}
 	function getChatMessage(messageId) {
-		var target = floorsCache[messageId];
+		var idx = resolveIndex(Number(messageId), floorsCache.length);
+		var target = floorsCache[idx];
 		if (!target) return null;
-		return clone(target);
+		return toStChatMessage(target);
 	}
 	function getLastMessageId() {
 		return floorsCache.length > 0 ? floorsCache.length - 1 : 0;
@@ -346,13 +470,15 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			return Promise.reject(new Error("setChatMessages 的参数必须是数组"));
 		}
 		var operations = updates.map(function (item) {
-			return {
+			var op = {
 				op: "set",
-				message_id: item.message_id,
-				...(item.message !== undefined ? { message: item.message } : {}),
-				...(item.is_hidden !== undefined ? { is_hidden: item.is_hidden } : {}),
-				...(item.swipe_id !== undefined ? { swipe_id: item.swipe_id } : {})
+				message_id: item.message_id
 			};
+			if (item.message !== undefined) op.message = item.message;
+			else if (item.mes !== undefined) op.message = item.mes;
+			if (item.is_hidden !== undefined) op.is_hidden = Boolean(item.is_hidden);
+			if (item.swipe_id !== undefined) op.swipe_id = item.swipe_id;
+			return op;
 		});
 		return callBridge("mutateFloors", {
 			renderer: boot.rendererId,
@@ -371,8 +497,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		var operations = messages.map(function (item) {
 			return {
 				op: "create",
-				role: item.role || "assistant",
-				message: String(item.message || "")
+				role: item.role || (item.is_user ? "user" : (item.is_system ? "system" : "assistant")),
+				message: String(item.message !== undefined ? item.message : (item.mes || ""))
 			};
 		});
 		return callBridge("mutateFloors", {
@@ -385,21 +511,137 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			return result;
 		});
 	}
+	function deleteChatMessages(messageIds, options) {
+		var mode = options && options.branch ? "branch" : "hide";
+		var targets = [];
+		if (typeof messageIds === "number") {
+			targets = [resolveIndex(messageIds, floorsCache.length)];
+		} else if (typeof messageIds === "string") {
+			var bounds = resolveRange(messageIds, floorsCache.length);
+			for (var i = bounds[0]; i <= bounds[1]; i += 1) targets.push(i);
+		} else if (Array.isArray(messageIds)) {
+			for (var j = 0; j < messageIds.length; j += 1) {
+				var rawId = messageIds[j];
+				var idNum = typeof rawId === "object" && rawId !== null ? Number(rawId.message_id) : Number(rawId);
+				if (Number.isInteger(idNum)) targets.push(resolveIndex(idNum, floorsCache.length));
+			}
+		} else {
+			return Promise.reject(new Error("deleteChatMessages 需要楼层下标或下标数组"));
+		}
+		var operations = targets
+			.filter(function (id) { return Number.isInteger(id) && id >= 0; })
+			.map(function (id) {
+				return { op: "delete", message_id: id, mode: mode };
+			});
+		if (operations.length === 0) return Promise.resolve({ messages: getChatMessages() });
+		return callBridge("mutateFloors", {
+			renderer: boot.rendererId,
+			operations: operations
+		}).then(function (result) {
+			if (result && Array.isArray(result.messages)) {
+				floorsCache = clone(result.messages);
+			}
+			return result;
+		});
+	}
+
+	function toWorldbookEntry(entry, index) {
+		var keywords = Array.isArray(entry.keywords) ? clone(entry.keywords) : [];
+		var disabled = Boolean(entry.disabled);
+		var constant = Boolean(entry.constant);
+		return {
+			id: entry.id,
+			uid: entry.id || index,
+			name: entry.name,
+			comment: entry.name,
+			content: entry.content,
+			constant: constant,
+			keywords: keywords,
+			keys: clone(keywords),
+			disabled: disabled,
+			enabled: !disabled,
+			edited: Boolean(entry.edited),
+			locked: Boolean(entry.locked),
+			strategy: {
+				type: constant ? "constant" : "selective",
+				keys: clone(keywords)
+			},
+			position: {
+				type: "before_character_definition",
+				order: 100 + index
+			}
+		};
+	}
+	function toLoreMutationItem(entry, forceCreate) {
+		if (!isObject(entry)) {
+			throw new Error("世界书条目必须是对象");
+		}
+		var item = {};
+		if (!forceCreate) {
+			if (typeof entry.id === "string" && entry.id.length > 0) item.id = entry.id;
+			else if (typeof entry.uid === "string" && entry.uid.length > 0) item.id = entry.uid;
+		}
+		var title = entry.name !== undefined ? entry.name : entry.comment;
+		if (title !== undefined) item.name = String(title);
+		if (entry.content !== undefined) item.content = String(entry.content);
+		if (entry.constant !== undefined) {
+			item.constant = Boolean(entry.constant);
+		} else if (isObject(entry.strategy) && entry.strategy.type !== undefined) {
+			item.constant = entry.strategy.type === "constant";
+		}
+		var rawKeys = Array.isArray(entry.keywords)
+			? entry.keywords
+			: (Array.isArray(entry.keys)
+				? entry.keys
+				: (isObject(entry.strategy) && Array.isArray(entry.strategy.keys) ? entry.strategy.keys : undefined));
+		if (rawKeys !== undefined) {
+			item.keywords = rawKeys.map(String);
+		}
+		if (entry.disabled !== undefined) {
+			item.disabled = Boolean(entry.disabled);
+		} else if (entry.enabled !== undefined) {
+			item.disabled = !entry.enabled;
+		}
+		return item;
+	}
+	function resolveWorldbookArgs(nameOrEntries, maybeEntries) {
+		if (Array.isArray(nameOrEntries)) return nameOrEntries;
+		if (Array.isArray(maybeEntries)) return maybeEntries;
+		if (isObject(nameOrEntries) && maybeEntries === undefined) return [nameOrEntries];
+		if (isObject(maybeEntries)) return [maybeEntries];
+		return null;
+	}
+	function getWorldbookNames() {
+		return [boot.characterName || "story-lore"];
+	}
+	function getCharWorldbookNames() {
+		var primary = boot.characterName || "story-lore";
+		return { primary: primary, additional: [] };
+	}
+	function getChatWorldbookName() {
+		return boot.characterName || "story-lore";
+	}
 	function getLorebookEntries() {
 		return callBridge("readLore", {}).then(function (result) {
 			if (result && Array.isArray(result.entries)) {
 				loreCache = clone(result.entries);
 			}
-			return clone(loreCache);
+			return loreCache.map(toWorldbookEntry);
 		});
+	}
+	function getWorldbook() {
+		return getLorebookEntries();
 	}
 	function setLorebookEntries(entries) {
 		if (!Array.isArray(entries)) {
 			return Promise.reject(new Error("setLorebookEntries 的参数必须是数组"));
 		}
+		var normalized = entries.map(function (entry) {
+			return toLoreMutationItem(entry, false);
+		});
 		return callBridge("writeLore", {
 			renderer: boot.rendererId,
-			entries: entries
+			entries: normalized
 		}).then(function (result) {
 			if (result && Array.isArray(result.entries)) {
 				loreCache = clone(result.entries);
@@ -407,36 +649,341 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			return result;
 		});
 	}
+	function setWorldbook(nameOrEntries, maybeEntries) {
+		var entries = resolveWorldbookArgs(nameOrEntries, maybeEntries);
+		if (entries === null) {
+			return Promise.reject(new Error("setWorldbook 需要世界书条目数组"));
+		}
+		return setLorebookEntries(entries);
+	}
+	function createLorebookEntries(nameOrEntries, maybeEntries) {
+		var entries = resolveWorldbookArgs(nameOrEntries, maybeEntries);
+		if (entries === null) {
+			return Promise.reject(new Error("createLorebookEntries 需要世界书条目数组"));
+		}
+		var normalized = entries.map(function (entry) {
+			return toLoreMutationItem(entry, true);
+		});
+		return callBridge("writeLore", {
+			renderer: boot.rendererId,
+			entries: normalized
+		}).then(function (result) {
+			if (result && Array.isArray(result.entries)) {
+				loreCache = clone(result.entries);
+			}
+			return result;
+		});
+	}
+	function deleteLorebookEntries(nameOrIds, maybeIds) {
+		var rawIds = Array.isArray(nameOrIds)
+			? nameOrIds
+			: (Array.isArray(maybeIds) ? maybeIds : (typeof maybeIds === "string" ? [maybeIds] : (typeof nameOrIds === "string" ? [nameOrIds] : [])));
+		if (rawIds.length === 0) return Promise.resolve({ updated: 0, created: 0, entries: loreCache.map(toWorldbookEntry) });
+		var mutations = rawIds.map(function (id) {
+			return { id: String(id), disabled: true };
+		});
+		return setLorebookEntries(mutations);
+	}
 	function registerOverlay(descriptor) {
 		return callBridge("overlay", descriptor);
 	}
 
-	function triggerSlash(command) {
-		var text = String(command === null || command === undefined ? "" : command).trim();
-		var match = /^\/([A-Za-z0-9_-]+)\s*([\s\S]*)$/.exec(text);
-		if (match === null) {
-			return Promise.reject(new Error("只接受 /send、/setinput 这类指令：" + text));
+	function runBackgroundGenerate(mode, options) {
+		var req = { renderer: boot.rendererId, mode: mode };
+		if (typeof options === "string") {
+			req.prompt = options;
+		} else if (isObject(options)) {
+			var promptText = options.user_input !== undefined
+				? options.user_input
+				: (options.prompt !== undefined ? options.prompt : options.inject_prompt);
+			if (promptText !== undefined && promptText !== null) req.prompt = String(promptText);
+			var sysText = options.system_prompt !== undefined ? options.system_prompt : options.systemPrompt;
+			if (sysText !== undefined && sysText !== null) req.systemPrompt = String(sysText);
+			if (Array.isArray(options.ordered_prompts)) {
+				req.orderedPrompts = options.ordered_prompts
+					.filter(function (item) { return isObject(item) && typeof item.content === "string"; })
+					.map(function (item) {
+						return {
+							role: normalizePromptRole(item.role),
+							content: item.content
+						};
+					});
+			}
+			var maxTok = options.max_tokens !== undefined ? options.max_tokens : options.maxTokens;
+			if (typeof maxTok === "number" && isFinite(maxTok) && maxTok > 0) {
+				req.maxTokens = Math.floor(maxTok);
+			}
 		}
-		var name = match[1].toLowerCase();
-		var argument = match[2] || "";
+		return callBridge("backgroundGenerate", req).then(function (result) {
+			if (typeof result === "string") return result;
+			if (isObject(result) && typeof result.text === "string") return result.text;
+			return "";
+		});
+	}
+	function generate(options) {
+		return runBackgroundGenerate("generate", options);
+	}
+	function generateRaw(options) {
+		return runBackgroundGenerate("raw", options);
+	}
+	function generateQuiet(options) {
+		return runBackgroundGenerate("quiet", options);
+	}
+
+	function formatSlashValue(value) {
+		if (value === undefined || value === null) return "";
+		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+			return String(value);
+		}
+		return JSON.stringify(value);
+	}
+	function parseSlashScalar(text) {
+		if (text === "true") return true;
+		if (text === "false") return false;
+		if (text.length > 0 && !isNaN(Number(text))) return Number(text);
+		return text;
+	}
+	function splitSlashPipeline(script) {
+		var stages = [];
+		var current = "";
+		var quoted = false;
+		var passPipe = true;
+		for (var i = 0; i < script.length; i += 1) {
+			var ch = script[i];
+			if (ch === "\\" && i + 1 < script.length) {
+				current += ch + script[i + 1];
+				i += 1;
+				continue;
+			}
+			if (ch === '"') {
+				quoted = !quoted;
+				current += ch;
+				continue;
+			}
+			if (ch === "|" && !quoted) {
+				var nextIsBar = script[i + 1] === "|";
+				stages.push({ text: current.trim(), receivePipe: passPipe });
+				current = "";
+				passPipe = !nextIsBar;
+				if (nextIsBar) i += 1;
+				continue;
+			}
+			current += ch;
+		}
+		if (quoted) throw new Error("指令引号未闭合");
+		if (current.trim().length > 0) {
+			stages.push({ text: current.trim(), receivePipe: passPipe });
+		}
+		return stages;
+	}
+	function tokenizeSlashStage(text) {
+		var tokens = [];
+		var current = "";
+		var quoted = false;
+		var started = false;
+		for (var i = 0; i < text.length; i += 1) {
+			var ch = text[i];
+			if (ch === "\\" && i + 1 < text.length) {
+				current += text[i + 1];
+				started = true;
+				i += 1;
+				continue;
+			}
+			if (ch === '"') {
+				quoted = !quoted;
+				started = true;
+				continue;
+			}
+			if (!quoted && /\s/.test(ch)) {
+				if (started) {
+					tokens.push(current);
+					current = "";
+					started = false;
+				}
+				continue;
+			}
+			current += ch;
+			started = true;
+		}
+		if (quoted) throw new Error("指令引号未闭合");
+		if (started) tokens.push(current);
+		return tokens;
+	}
+	function parseSlashStage(text, pipeValue) {
+		var expanded = text.replace(/\{\{pipe\}\}/gi, pipeValue);
+		var tokens = tokenizeSlashStage(expanded);
+		var cmdToken = tokens.shift();
+		if (!cmdToken) throw new Error("指令不能为空");
+		var cmdMatch = /^\/([A-Za-z0-9_-]+)$/.exec(cmdToken);
+		if (cmdMatch === null) {
+			throw new Error("只接受 / 开头的指令：" + cmdToken);
+		}
+		var named = Object.create(null);
+		var unnamed = [];
+		for (var i = 0; i < tokens.length; i += 1) {
+			var tok = tokens[i];
+			var namedMatch = /^([A-Za-z_][\w-]*)=([\s\S]*)$/.exec(tok);
+			if (namedMatch !== null) {
+				named[namedMatch[1].toLowerCase()] = namedMatch[2];
+			} else {
+				unnamed.push(tok);
+			}
+		}
+		return {
+			name: cmdMatch[1].toLowerCase(),
+			named: named,
+			unnamed: unnamed
+		};
+	}
+	function executeSlashStage(stageText, pipe) {
+		var stage = parseSlashStage(stageText, pipe);
+		var name = stage.name;
+		var named = stage.named;
+		var rawArg = stage.unnamed.join(" ");
+		var argument = rawArg.length > 0 ? rawArg : pipe;
+
+		if (name === "setvar" || name === "setchatvar" || name === "setglobalvar") {
+			var setKey = named.key;
+			var setVal = argument;
+			if (!setKey && stage.unnamed.length >= 2) {
+				setKey = stage.unnamed[0];
+				setVal = stage.unnamed.slice(1).join(" ");
+			}
+			if (!setKey) return Promise.reject(new Error("/" + name + " 需要参数 key"));
+			insertOrAssignVariable(setKey, setVal);
+			return Promise.resolve(setVal);
+		}
+		if (name === "getvar" || name === "getchatvar" || name === "getglobalvar") {
+			var getKey = named.key || argument;
+			if (!getKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
+			return Promise.resolve(formatSlashValue(getVariable(getKey)));
+		}
+		if (
+			name === "addvar" || name === "addchatvar" || name === "addglobalvar" ||
+			name === "incvar" || name === "incchatvar" || name === "incglobalvar" ||
+			name === "decvar" || name === "decchatvar" || name === "decglobalvar"
+		) {
+			var isInc = name.indexOf("inc") === 0;
+			var isDec = name.indexOf("dec") === 0;
+			var addKey = isInc || isDec ? (named.key || argument) : (named.key || (stage.unnamed.length >= 2 ? stage.unnamed[0] : ""));
+			var deltaStr = isInc ? "1" : (isDec ? "-1" : (named.key ? argument : stage.unnamed.slice(1).join(" ")));
+			if (!addKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
+			var current = getVariable(addKey);
+			var added = parseSlashScalar(deltaStr);
+			var nextVal;
+			if (Array.isArray(current)) {
+				nextVal = current.concat([added]);
+			} else {
+				var baseNum = Number(current === undefined || current === null || current === "" ? 0 : current);
+				var incNum = Number(added);
+				nextVal = isNaN(baseNum) || isNaN(incNum)
+					? formatSlashValue(current) + deltaStr
+					: baseNum + incNum;
+			}
+			insertOrAssignVariable(addKey, nextVal);
+			return Promise.resolve(formatSlashValue(nextVal));
+		}
+		if (name === "flushvar" || name === "flushchatvar" || name === "flushglobalvar") {
+			var flushKey = named.key || argument;
+			if (!flushKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
+			deleteVariable(flushKey);
+			return Promise.resolve("");
+		}
+		if (name === "echo" || name === "pass" || name === "return") {
+			if (name === "echo" && argument && window.toastr && typeof window.toastr.info === "function") {
+				try {
+					var sev = named.severity || "info";
+					var toastFn = typeof window.toastr[sev] === "function" ? window.toastr[sev] : window.toastr.info;
+					toastFn(argument);
+				} catch (_ignored) {}
+			}
+			return Promise.resolve(argument);
+		}
+		if (name === "hide" || name === "unhide") {
+			var range = argument.trim().length === 0 ? "latest" : argument.trim();
+			var targets = getChatMessages(range);
+			if (targets.length === 0) return Promise.resolve("");
+			return setChatMessages(targets.map(function (msg) {
+				return { message_id: msg.message_id, is_hidden: name === "hide" };
+			})).then(function () { return ""; });
+		}
 		if (name === "send") {
 			if (argument.trim().length === 0) {
 				return Promise.reject(new Error("/send 后面要有消息内容"));
 			}
 			return callBridge("sendMessage", argument).then(function () {
-				return "";
+				return argument;
 			});
+		}
+		if (name === "sendas") {
+			if (argument.trim().length === 0) {
+				return Promise.reject(new Error("/sendas 后面要有消息内容"));
+			}
+			return createChatMessages([{
+				role: "assistant",
+				name: named.name || boot.characterName,
+				message: argument
+			}]).then(function () { return argument; });
 		}
 		if (name === "setinput" || name === "input") {
 			return callBridge("fillInput", argument).then(function () {
-				return "";
+				return argument;
 			});
 		}
 		if (name === "trigger") {
 			eventEmit(argument.trim(), "");
 			return Promise.resolve("");
 		}
+		if (name === "gen" || name === "genraw") {
+			if (argument.trim().length === 0) {
+				return Promise.reject(new Error("/" + name + " 需要提示词内容"));
+			}
+			var genOpts = { prompt: argument };
+			if (named.system) genOpts.systemPrompt = named.system;
+			if (named.length && !isNaN(Number(named.length))) {
+				genOpts.maxTokens = Number(named.length);
+			}
+			return runBackgroundGenerate(name === "genraw" ? "raw" : "generate", genOpts);
+		}
+		if (name === "inject") {
+			return injectPrompts([{
+				id: named.id || "slash-inject",
+				content: argument,
+				position: named.position || "in_chat",
+				depth: named.depth !== undefined ? Number(named.depth) : 0,
+				role: named.role || "system",
+				ephemeral: named.ephemeral === "true" || named.once === "true"
+			}]).then(function () { return argument; });
+		}
+		if (name === "uninject") {
+			var targetId = named.id || argument.trim();
+			return uninjectPrompts(targetId ? [targetId] : undefined).then(function () { return ""; });
+		}
 		return Promise.reject(new Error("不支持的指令：/" + name));
+	}
+	function triggerSlash(command) {
+		var text = String(command === null || command === undefined ? "" : command).trim();
+		if (text.length === 0) {
+			return Promise.reject(new Error("指令不能为空"));
+		}
+		var stages;
+		try {
+			stages = splitSlashPipeline(text);
+		} catch (error) {
+			return Promise.reject(error);
+		}
+		if (stages.length === 0) {
+			return Promise.reject(new Error("指令不能为空"));
+		}
+		var chain = Promise.resolve("");
+		for (var i = 0; i < stages.length; i += 1) {
+			(function (entry) {
+				chain = chain.then(function (prevPipe) {
+					return executeSlashStage(entry.text, entry.receivePipe ? prevPipe : "");
+				});
+			})(stages[i]);
+		}
+		return chain;
 	}
 	function openImage(source) {
 		return callBridge("openImage", source);
@@ -454,23 +1001,43 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	});
 	window.Mvu = mvuGlobal;
 
+	function substituteParams(text) {
+		return String(text === null || text === undefined ? "" : text)
+			.replace(/\{\{char\}\}/gi, boot.characterName)
+			.replace(/\{\{user\}\}/gi, "你");
+	}
 	function buildReadOnlyStContext() {
+		var chatSnapshot = floorsCache.map(toStChatMessage);
+		var firstMes = chatSnapshot.length > 0 ? chatSnapshot[0].message : "";
 		return deepFreeze({
-			chat: clone(floorsCache),
+			chat: chatSnapshot,
 			name1: "你",
 			name2: boot.characterName,
 			characterId: 0,
+			groupId: null,
 			chatId: boot.storyId || boot.nodeId,
-			characters: [{ name: boot.characterName }],
+			characters: [{
+				name: boot.characterName,
+				description: "",
+				first_mes: firstMes,
+				data: { name: boot.characterName }
+			}],
 			chatMetadata: {},
 			extensionSettings: {},
+			maxContext: boot.maxContext || 8192,
+			onlineStatus: "connected",
 			eventSource: {
 				on: eventOn,
 				once: eventOnce,
 				emit: eventEmit,
-				removeListener: eventRemoveListener
+				removeListener: eventRemoveListener,
+				makeFirst: eventMakeFirst,
+				makeLast: eventMakeLast
 			},
 			event_types: clone(boot.events),
+			getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
+			substituteParams: substituteParams,
+			executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
 			$native: clone(nativeView),
 			nativeProjection: clone(nativeView)
 		});
@@ -515,10 +1082,15 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		deleteVariable: deleteVariable,
 		eventOn: eventOn,
 		eventOnce: eventOnce,
+		eventMakeFirst: eventMakeFirst,
+		eventMakeLast: eventMakeLast,
 		eventEmit: eventEmit,
 		eventRemoveListener: eventRemoveListener,
 		eventClearEvent: eventClearEvent,
 		eventClearAll: eventClearAll,
+		injectPrompts: injectPrompts,
+		uninjectPrompts: uninjectPrompts,
+		getInjectedPrompts: getInjectedPrompts,
 		getChatMessages: getChatMessages,
 		getChatMessage: getChatMessage,
 		getLastMessageId: getLastMessageId,
@@ -526,11 +1098,28 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		refreshChatMessages: refreshChatMessages,
 		setChatMessages: setChatMessages,
 		createChatMessages: createChatMessages,
+		deleteChatMessages: deleteChatMessages,
 		getLorebookEntries: getLorebookEntries,
 		setLorebookEntries: setLorebookEntries,
+		createLorebookEntries: createLorebookEntries,
+		deleteLorebookEntries: deleteLorebookEntries,
+		getWorldbook: getWorldbook,
+		setWorldbook: setWorldbook,
+		replaceWorldbook: setWorldbook,
+		getWorldbookNames: getWorldbookNames,
+		getCharWorldbookNames: getCharWorldbookNames,
+		getChatWorldbookName: getChatWorldbookName,
+		createWorldbookEntries: createLorebookEntries,
+		deleteWorldbookEntries: deleteLorebookEntries,
+		generate: generate,
+		generateRaw: generateRaw,
+		generateQuiet: generateQuiet,
 		registerOverlay: registerOverlay,
 		triggerSlash: triggerSlash,
+		triggerSlashWithResult: triggerSlash,
 		openImage: openImage,
+		substitudeMacros: substituteParams,
+		substituteMacros: substituteParams,
 		tavern_events: boot.events
 	};
 	Object.keys(api).forEach(function (name) {

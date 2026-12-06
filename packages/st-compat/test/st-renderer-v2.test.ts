@@ -101,8 +101,8 @@ describe("Card-UI v2 兼容运行环境（Vendor / Shim / Cordis 子插件）", 
 		await scope.dispose();
 	});
 
-	it("ST_RENDERER_PERMISSIONS 完整覆盖 L0 12 项能力，Shim 提供 Mvu、只读 Context 与 SecurityError 拦截", () => {
-		expect(ST_RENDERER_PERMISSIONS).toHaveLength(12);
+	it("ST_RENDERER_PERMISSIONS 完整覆盖 L0 13 项能力，Shim 提供 Mvu、只读 Context 与 SecurityError 拦截", () => {
+		expect(ST_RENDERER_PERMISSIONS).toHaveLength(13);
 		expect(ST_RENDERER_PERMISSIONS).toEqual(
 			expect.arrayContaining([
 				"fillInput",
@@ -117,6 +117,7 @@ describe("Card-UI v2 兼容运行环境（Vendor / Shim / Cordis 子插件）", 
 				"mutateFloors",
 				"readLore",
 				"writeLore",
+				"backgroundGenerate",
 			]),
 		);
 

@@ -99,6 +99,7 @@ const EXPECTED_ST_PERMISSIONS = [
 	"writeState",
 	"mutateFloors",
 	"writeLore",
+	"backgroundGenerate",
 ];
 
 describe("酒馆卡片渲染插件", () => {

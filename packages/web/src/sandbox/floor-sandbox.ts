@@ -485,6 +485,19 @@ img { max-width: 100%; height: auto; }
 	Object.freeze(bridge);
 	window.dramaticerBridge = bridge;
 
+	function callPrompts(op, payload) {
+		return new Promise(function (resolve, reject) {
+			var id = nextId++;
+			pending.set(id, { resolve: resolve, reject: reject });
+			post({ type: "floor:prompts", id: id, op: op, payload: payload });
+		});
+	}
+	window.dramaticerSandboxPrompts = Object.freeze({
+		inject: function (payload) { return callPrompts("inject", payload); },
+		uninject: function (payload) { return callPrompts("uninject", payload); },
+		list: function () { return callPrompts("list", {}); }
+	});
+
 	window.addEventListener("message", function (event) {
 		if (event.source !== parent) return;
 		var data = event.data;
@@ -671,7 +684,13 @@ export type FloorSandboxMessage =
 			readonly key?: string;
 			readonly value?: string;
 	  }
-	| { readonly kind: "storage-flush" };
+	| { readonly kind: "storage-flush" }
+	| {
+			readonly kind: "prompts";
+			readonly id: number;
+			readonly op: "inject" | "uninject" | "list";
+			readonly payload: unknown;
+	  };
 
 function jsonByteLength(value: unknown): number {
 	try {
@@ -737,6 +756,7 @@ export function parseFloorSandboxMessage(
 		readonly op?: unknown;
 		readonly key?: unknown;
 		readonly value?: unknown;
+		readonly payload?: unknown;
 	};
 	switch (message.type) {
 		case "floor:ready":
@@ -811,6 +831,28 @@ export function parseFloorSandboxMessage(
 		}
 		case "floor:storage-flush":
 			return { kind: "storage-flush" };
+		case "floor:prompts": {
+			const id = message.id;
+			if (typeof id !== "number" || !Number.isInteger(id) || id < 1) {
+				return null;
+			}
+			if (
+				message.op !== "inject" &&
+				message.op !== "uninject" &&
+				message.op !== "list"
+			) {
+				return null;
+			}
+			if (jsonByteLength(message.payload) > MAX_SANDBOX_BRIDGE_JSON_BYTES) {
+				return null;
+			}
+			return {
+				kind: "prompts",
+				id,
+				op: message.op,
+				payload: message.payload,
+			};
+		}
 		default:
 			return null;
 	}
