@@ -63,12 +63,12 @@ describe("B1 模型报错人话化与首条用户气泡去重", () => {
 				streaming,
 			),
 		).toBe(false);
-		// 导演提示前缀也能正确去重
+		// OOC 前缀也能正确去重
 		expect(
 			shouldRenderOptimisticSaid(
 				[{ role: "user", raw: "下一场转去码头" }],
 				makeStreaming({
-					said: "[导演提示] 下一场转去码头",
+					said: "[OOC] 下一场转去码头",
 					rawSaid: "下一场转去码头",
 				}),
 			),

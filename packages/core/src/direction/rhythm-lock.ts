@@ -1,7 +1,8 @@
-import type {
-	PendingWorldBeat,
-	RhythmLockStatus,
-	StoryRhythmPhase,
+import {
+	type PendingWorldBeat,
+	type RhythmLockStatus,
+	type StoryRhythmPhase,
+	isLivingWorldPaused,
 } from "../domain/living-world.js";
 import { readSceneSegments } from "../ledger/scenes.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -20,6 +21,15 @@ export function evaluateStoryRhythmLock(
 	storyId: string,
 	headNodeId: string | null,
 ): RhythmLockStatus {
+	if (isLivingWorldPaused(store, storyId)) {
+		return {
+			phase: headNodeId === null ? "setup" : "breathe",
+			throttled: true,
+			paused: true,
+			reason: "已手动暂停幕后事件，当前仅保留主动推到台前的动态",
+			sceneEnds: false,
+		};
+	}
 	if (headNodeId === null) {
 		return {
 			phase: "setup",

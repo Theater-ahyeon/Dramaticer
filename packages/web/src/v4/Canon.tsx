@@ -168,7 +168,17 @@ export function CanonLibrary() {
 				</label>
 			</div>
 			{books.error !== null ? (
-				<div className="v4err">{books.error}</div>
+				<div className="v4err" role="alert">
+					<span>{books.error}</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						style={{ marginInlineStart: 8 }}
+						onClick={books.reload}
+					>
+						重试
+					</button>
+				</div>
 			) : books.data === null ? (
 				<p className="v4empty">正在读取原著…</p>
 			) : books.data.length === 0 ? (

@@ -6,7 +6,7 @@ export const PUSH_CHOICES: readonly {
 	readonly label: string;
 	readonly hint: string;
 }[] = [
-	{ value: "advance", label: "推进", hint: "在这一场里往下走一步" },
+	{ value: "advance", label: "推进", hint: "在这一场里继续推进一段" },
 	{ value: "quick", label: "快速", hint: "让这一场收尾并转场" },
 	{ value: "jump", label: "大幅", hint: "跳到下一条线到点的时刻" },
 ];

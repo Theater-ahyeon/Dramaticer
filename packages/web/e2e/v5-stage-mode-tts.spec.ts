@@ -162,9 +162,17 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		// TTS 默认关闭时不显示段落朗读按钮
 		await expect(page.locator(".tts-p-btn")).toHaveCount(0);
 
-		const stageBtn = page.getByRole("button", { name: "舞台模式" });
-		await expect(stageBtn).toBeVisible();
-		await stageBtn.click();
+		const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
+		if (!isCompact) {
+			const stageBtn = page.getByRole("button", { name: "舞台模式" });
+			await expect(stageBtn).toBeVisible();
+			await stageBtn.click();
+		} else {
+			await page.getByRole("button", { name: "故事菜单" }).click();
+			const stageItem = page.getByRole("menuitem", { name: "舞台模式" });
+			await expect(stageItem).toBeVisible();
+			await stageItem.click();
+		}
 
 		const stageView = page.getByTestId("stage-mode-view");
 		await expect(stageView).toBeVisible();

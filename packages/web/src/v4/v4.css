@@ -6648,15 +6648,17 @@ fieldset.new-story-modes {
 }
 .story-sandbox-bar {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
-	gap: 10px;
+	gap: 8px 10px;
 	padding: 10px 14px;
 	border-bottom: 1px solid var(--line);
 	background: var(--raise);
 }
 .story-sandbox-bar-actions {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 }
@@ -7929,7 +7931,8 @@ dialog.shortcuts-dialog::backdrop {
 	}
 }
 @media (max-width: 520px) {
-	.head-icon-btn {
+	.head-icon-btn,
+	.sheet-tools .head-compact-hide {
 		display: none;
 	}
 	.sheet-head {
@@ -8418,6 +8421,35 @@ body,
 .diff-fold-btn:hover {
 	color: var(--ink);
 	background: var(--raise);
+}
+.headmenu-sub {
+	display: grid;
+}
+.pushmenu button.headmenu-sub-trigger,
+.pushmenu button.headmenu-sub-option {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.pushmenu button.headmenu-sub-trigger small {
+	display: block;
+}
+.headmenu-sublist {
+	display: grid;
+	padding-left: 10px;
+	margin: 2px 0 4px 6px;
+	border-left: 1px solid var(--line);
+}
+@media (min-width: 769px) {
+	.pushmenu .headmenu-only-md {
+		display: none;
+	}
+}
+@media (min-width: 521px) {
+	.pushmenu .headmenu-only-sm {
+		display: none;
+	}
 }
 @media (max-width: 768px) {
 	.head-status-wrap {

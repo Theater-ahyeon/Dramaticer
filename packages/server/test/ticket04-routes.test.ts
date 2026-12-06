@@ -419,5 +419,43 @@ describe("Ticket 04 server routes", () => {
 		expect(afterAct.beats.find((b) => b.id === "beat-srv-1")?.status).toBe(
 			"dismissed",
 		);
+		expect(afterAct.paused).toBe(false);
+
+		const pauseOn = await fetch(
+			`${url}/api/stories/s-routes/living-world/pause`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ paused: true }),
+			},
+		);
+		expect(pauseOn.status).toBe(200);
+		const pausedView = (await pauseOn.json()) as LivingWorldStateView;
+		expect(pausedView.paused).toBe(true);
+		expect(pausedView.rhythm.throttled).toBe(true);
+		expect(pausedView.rhythm.paused).toBe(true);
+
+		const badPause = await fetch(
+			`${url}/api/stories/s-routes/living-world/pause`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ paused: "yes" }),
+			},
+		);
+		expect(badPause.status).toBe(400);
+
+		const pauseOff = await fetch(
+			`${url}/api/stories/s-routes/living-world/pause`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ paused: false }),
+			},
+		);
+		expect(pauseOff.status).toBe(200);
+		const resumedView = (await pauseOff.json()) as LivingWorldStateView;
+		expect(resumedView.paused).toBe(false);
+		expect(resumedView.rhythm.paused).toBeFalsy();
 	});
 });

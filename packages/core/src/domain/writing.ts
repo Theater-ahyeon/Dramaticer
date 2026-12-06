@@ -165,12 +165,12 @@ export const MAX_STYLE_EXEMPLAR_CHARS = 600;
 export const WRITING_DIAL_SWITCH_META = [
 	{
 		id: "antiSycophancy",
-		title: "防媚 User",
+		title: "保持立场",
 		hint: "角色保持独立立场与因果逻辑，不无条件顺从或强行讨好玩家",
 	},
 	{
 		id: "antiGrease",
-		title: "去油腻",
+		title: "减少套话",
 		hint: "以动作与细节传情，减少高频套话与浮夸修辞",
 	},
 ] as const;

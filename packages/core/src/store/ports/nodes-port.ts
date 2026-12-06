@@ -52,6 +52,7 @@ interface CandidateRow {
 	readonly role: string;
 	readonly created_at: string;
 	readonly snippet: string;
+	readonly raw_length: number;
 	readonly body?: string;
 	readonly child_count: number;
 }
@@ -437,7 +438,7 @@ export class SqliteNodesPort implements NodesPort {
 		const rows = this.#db
 			.prepare(
 				`SELECT id, parent_id, role, created_at,
-					substr(raw, 1, 160) AS snippet${bodyCol},
+					substr(raw, 1, 160) AS snippet, length(raw) AS raw_length${bodyCol},
 					(SELECT COUNT(*) FROM nodes AS c WHERE c.parent_id = nodes.id) AS child_count
 				FROM nodes
 				WHERE story_id = ? AND ${parentFilter}
@@ -468,6 +469,7 @@ export class SqliteNodesPort implements NodesPort {
 				role: row.role as TimelineRole,
 				createdAt: row.created_at,
 				preview: formatNodePreview(row.snippet),
+				charCount: row.raw_length,
 				...(includeContent && row.body !== undefined
 					? { content: row.body }
 					: {}),

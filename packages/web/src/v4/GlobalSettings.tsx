@@ -8,14 +8,23 @@ import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { LanAccessSection } from "./LanAccessSection";
 import { PresetLibrarySection } from "./PresetLibrarySection";
 import {
+	ACCENT_PRESETS,
+	type AccentPreset,
+	DISPLAY_THEME_OPTIONS,
+	type DisplayTheme,
 	type ProseFont,
-	type Theme,
+	commitAccent,
+	onAccentChange,
+	onDisplayThemeChange,
+	onLowPowerChange,
 	onProseFontChange,
-	onThemeChange,
+	setDisplayTheme,
+	setLowPower,
 	setProseFont,
-	setTheme,
+	storedAccent,
+	storedDisplayTheme,
+	storedLowPower,
 	storedProseFont,
-	storedTheme,
 } from "./stage";
 import { Seg, errorText } from "./ui";
 
@@ -65,11 +74,16 @@ export function GlobalSettings() {
 		: "channels";
 	const [view, setView] = useState<ChannelsView | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [theme, setThemeState] = useState<Theme>(storedTheme);
+	const [displayTheme, setDisplayThemeState] =
+		useState<DisplayTheme>(storedDisplayTheme);
+	const [accent, setAccentState] = useState<AccentPreset>(storedAccent);
+	const [lowPower, setLowPowerState] = useState<boolean>(storedLowPower);
 	const [proseFont, setProseFontState] = useState<ProseFont>(storedProseFont);
 	const [advanced, setAdvanced] = useState(0);
 
-	useEffect(() => onThemeChange(setThemeState), []);
+	useEffect(() => onDisplayThemeChange(setDisplayThemeState), []);
+	useEffect(() => onAccentChange(setAccentState), []);
+	useEffect(() => onLowPowerChange(setLowPowerState), []);
 	useEffect(() => onProseFontChange(setProseFontState), []);
 	const loadChannels = () => {
 		setError(null);
@@ -233,22 +247,71 @@ export function GlobalSettings() {
 									<div>
 										<strong>界面主题</strong>
 										<p className="muted">
-											支持素纸亮色与深墨暗色，默认跟随系统。
+											支持亮色、暗色与 OLED
+											纯黑，默认跟随系统，与阅读排版浮层实时同步。
 										</p>
 									</div>
-									<Seg<Theme>
+									<Seg<DisplayTheme>
 										label="外观"
-										value={theme}
-										options={[
-											{ v: "auto", label: "跟随系统" },
-											{ v: "light", label: "亮" },
-											{ v: "dark", label: "暗" },
-										]}
+										value={displayTheme}
+										options={DISPLAY_THEME_OPTIONS}
 										onChange={(value) => {
-											setThemeState(value);
-											setTheme(value);
+											setDisplayThemeState(value);
+											setDisplayTheme(value);
 										}}
 									/>
+								</div>
+								<div className="appearance-row">
+									<div>
+										<strong>强调色</strong>
+										<p className="muted">
+											5 组高对比度白名单强调色，满足 WCAG AA 对比度要求。
+										</p>
+									</div>
+									<fieldset
+										className="readprefs-opts"
+										aria-label="白名单强调色"
+									>
+										{ACCENT_PRESETS.map((opt) => (
+											<button
+												key={opt.v}
+												type="button"
+												className="btn sm readprefs-swatch"
+												aria-pressed={accent === opt.v}
+												onClick={() => {
+													const saved = commitAccent(opt.v);
+													setAccentState(saved);
+												}}
+											>
+												<span
+													className="readprefs-dot"
+													data-swatch={opt.v}
+													aria-hidden="true"
+												/>
+												<span>{opt.label}</span>
+											</button>
+										))}
+									</fieldset>
+								</div>
+								<div className="appearance-row">
+									<div>
+										<strong>省电定格动效</strong>
+										<p className="muted">
+											关闭页面转场与非必要动画，降低手机与轻薄本耗电。
+										</p>
+									</div>
+									<div className="readprefs-switch-row">
+										<button
+											type="button"
+											className="btn sm"
+											role="switch"
+											aria-checked={lowPower}
+											aria-label="省电定格动效"
+											onClick={() => setLowPowerState(setLowPower(!lowPower))}
+										>
+											定格动效 · {lowPower ? "已开启" : "关闭"}
+										</button>
+									</div>
 								</div>
 								<div className="appearance-row">
 									<div>

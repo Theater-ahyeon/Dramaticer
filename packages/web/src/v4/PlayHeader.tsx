@@ -149,6 +149,8 @@ export function PlayHeader({
 	const toast = useToast();
 	const sandboxHost = useStorySandboxHost();
 	const [headMenu, setHeadMenu] = useState(false);
+	const [exportGroupOpen, setExportGroupOpen] = useState(false);
+	const [mobileModelOpen, setMobileModelOpen] = useState(false);
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [channelsView, setChannelsView] = useState<ChannelsView | null>(null);
 	const [modelsLoading, setModelsLoading] = useState(false);
@@ -163,6 +165,8 @@ export function PlayHeader({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
 		setHeadMenu(false);
+		setExportGroupOpen(false);
+		setMobileModelOpen(false);
 		setModelMenuOpen(false);
 		setLocalModelLabel(null);
 		setRenaming(false);
@@ -218,6 +222,8 @@ export function PlayHeader({
 		if (channelsView === null || switchingAlias !== null) return;
 		if (channelsView.roles.writer === alias) {
 			setModelMenuOpen(false);
+			setMobileModelOpen(false);
+			setHeadMenu(false);
 			return;
 		}
 		const request = buildWriterRoleUpdate(channelsView, alias);
@@ -232,6 +238,8 @@ export function PlayHeader({
 			const chosen = saved.models.find((item) => item.alias === alias);
 			setLocalModelLabel(chosen?.id ?? alias);
 			setModelMenuOpen(false);
+			setMobileModelOpen(false);
+			setHeadMenu(false);
 			toast(`正文模型已切换为 ${chosen?.id ?? alias}`);
 		} catch (error) {
 			toast(errorText(error));
@@ -241,7 +249,11 @@ export function PlayHeader({
 	};
 
 	useEffect(() => {
-		if (!headMenu) setConfirmRemove(false);
+		if (!headMenu) {
+			setConfirmRemove(false);
+			setExportGroupOpen(false);
+			setMobileModelOpen(false);
+		}
 	}, [headMenu]);
 
 	useEffect(() => {
@@ -394,7 +406,7 @@ export function PlayHeader({
 								{modelsLoading && channelsView === null ? (
 									<p className="muted model-quick-empty">正在读取模型列表…</p>
 								) : modelsError !== null ? (
-									<div className="model-quick-err">
+									<div className="model-quick-err" role="alert">
 										<span className="muted">{modelsError}</span>
 										<button
 											type="button"
@@ -530,7 +542,7 @@ export function PlayHeader({
 					) : null}
 					<button
 						type="button"
-						className="btn ghost sm"
+						className="btn ghost sm head-compact-hide"
 						aria-label="打开分支树"
 						title="查看故事分支与历史版本"
 						onClick={onOpenTree}
@@ -573,7 +585,7 @@ export function PlayHeader({
 					{visualStageEnabled && onToggleStageMode !== undefined ? (
 						<button
 							type="button"
-							className="btn ghost sm"
+							className="btn ghost sm head-compact-hide"
 							aria-pressed={stageModeOpen}
 							title="切换视觉舞台模式"
 							onClick={onToggleStageMode}
@@ -617,6 +629,107 @@ export function PlayHeader({
 						</button>
 						{headMenu ? (
 							<div className="pushmenu" role="menu" aria-label="故事菜单">
+								<div className="headmenu-sub headmenu-only-md">
+									<button
+										type="button"
+										role="menuitem"
+										className="headmenu-sub-trigger"
+										aria-expanded={mobileModelOpen}
+										onClick={() => {
+											const next = !mobileModelOpen;
+											setMobileModelOpen(next);
+											if (next) loadChannelsForQuickSwitch();
+										}}
+									>
+										<span>
+											切换正文模型
+											<small>{activeModelLabel || "未连模型"}</small>
+										</span>
+										<span aria-hidden="true">
+											{mobileModelOpen ? "▾" : "▸"}
+										</span>
+									</button>
+									{mobileModelOpen ? (
+										<div className="headmenu-sublist">
+											{modelsLoading && channelsView === null ? (
+												<p className="muted model-quick-empty">
+													正在读取模型列表…
+												</p>
+											) : modelsError !== null ? (
+												<div className="model-quick-err" role="alert">
+													<span className="muted">{modelsError}</span>
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={loadChannelsForQuickSwitch}
+													>
+														重试
+													</button>
+												</div>
+											) : enabledModels.length === 0 ? (
+												<p className="muted model-quick-empty">
+													还没有配置可用模型
+												</p>
+											) : (
+												enabledModels.map((model) => {
+													const isActive =
+														channelsView?.roles.writer === model.alias;
+													return (
+														<button
+															key={model.alias}
+															type="button"
+															role="menuitemradio"
+															aria-checked={isActive}
+															className="headmenu-sub-option"
+															disabled={switchingAlias !== null || busy}
+															onClick={() =>
+																void selectWriterModel(model.alias)
+															}
+														>
+															<span className="model-quick-id">{model.id}</span>
+															{isActive ? (
+																<span aria-hidden="true">✓</span>
+															) : null}
+														</button>
+													);
+												})
+											)}
+											<TLink
+												role="menuitem"
+												to="/settings"
+												onClick={() => setHeadMenu(false)}
+											>
+												前往模型设置
+											</TLink>
+										</div>
+									) : null}
+								</div>
+								<button
+									type="button"
+									role="menuitem"
+									className="headmenu-only-sm"
+									aria-label="打开分支树"
+									onClick={() => {
+										setHeadMenu(false);
+										onOpenTree();
+									}}
+								>
+									分支树{branches.length > 1 ? ` · ${branches.length}` : ""}
+								</button>
+								{visualStageEnabled && onToggleStageMode !== undefined ? (
+									<button
+										type="button"
+										role="menuitem"
+										className="headmenu-only-sm"
+										aria-pressed={stageModeOpen}
+										onClick={() => {
+											setHeadMenu(false);
+											onToggleStageMode();
+										}}
+									>
+										{stageModeOpen ? "退出舞台模式" : "舞台模式"}
+									</button>
+								) : null}
 								{onToggleSearch !== undefined ? (
 									<button
 										type="button"
@@ -664,48 +777,66 @@ export function PlayHeader({
 								>
 									重命名
 								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("book")}
-								>
-									导出正文
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("txt")}
-								>
-									导出 TXT
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("md-zip")}
-								>
-									导出图文 ZIP
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("epub")}
-								>
-									导出 EPUB
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("chat")}
-								>
-									导出聊天记录
-								</button>
-								<button
-									type="button"
-									role="menuitem"
-									onClick={() => void runExport("pack")}
-								>
-									导出故事包
-								</button>
+								<div className="headmenu-sub">
+									<button
+										type="button"
+										role="menuitem"
+										className="headmenu-sub-trigger"
+										aria-expanded={exportGroupOpen}
+										onClick={() => setExportGroupOpen((value) => !value)}
+									>
+										<span>导出故事</span>
+										<span aria-hidden="true">
+											{exportGroupOpen ? "▾" : "▸"}
+										</span>
+									</button>
+									{exportGroupOpen ? (
+										<div className="headmenu-sublist">
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("book")}
+											>
+												导出正文
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("txt")}
+											>
+												导出 TXT
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("md-zip")}
+											>
+												导出图文 ZIP
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("epub")}
+											>
+												导出 EPUB
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("chat")}
+											>
+												导出聊天记录
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("pack")}
+											>
+												导出故事包
+											</button>
+										</div>
+									) : null}
+								</div>
 								<TLink
 									role="menuitem"
 									to={`/stories/${encodeURIComponent(storyId)}/prefs`}

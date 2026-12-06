@@ -128,6 +128,7 @@ export interface NodeCandidateEntry {
 	readonly role: TimelineRole;
 	readonly createdAt: string;
 	readonly preview: string;
+	readonly charCount?: number;
 	readonly content?: string;
 	readonly hasChildren: boolean;
 	readonly childCount: number;

@@ -375,7 +375,7 @@ test.describe("剧情走向一页", () => {
 			.toBe(false);
 	});
 
-	test("活体世界：角色暗线时钟显示角色名，推到台前进入 queued 并在下一轮转成 surfaced", async ({
+	test("活体世界：角色暗线显示角色名，推到台前进入 queued 并在下一轮转成 surfaced", async ({
 		page,
 	}, testInfo) => {
 		const storyId = `e2e-direction-${testInfo.project.name}`;
@@ -408,7 +408,7 @@ test.describe("剧情走向一页", () => {
 		}
 
 		await page.goto(`/stories/${storyId}/outline`);
-		const clockSummary = page.locator("details", { hasText: "角色暗线时钟" });
+		const clockSummary = page.locator("details", { hasText: "角色暗线" });
 		await expect(clockSummary).toBeVisible();
 		await clockSummary.locator("summary").click();
 		await expect(clockSummary).toContainText("沈掌柜");

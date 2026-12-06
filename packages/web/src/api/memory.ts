@@ -45,6 +45,7 @@ import type {
 	StoryProposalsView,
 	StoryReplayRunsView,
 	StorySerialView,
+	UpdateLivingWorldPauseRequest,
 	UpdateStoryLedgerBoundsRequest,
 	UpdateWorldBeatRequest,
 	UpsertStoryCheckpointRequest,
@@ -355,6 +356,17 @@ export function createMemoryApi(http: HttpTransport) {
 			return http.json<LivingWorldStateView>(
 				"POST",
 				`${storyPath(storyId)}/living-world/beats/${encodeURIComponent(beatId)}`,
+				request,
+			);
+		},
+
+		setLivingWorldPaused: async (
+			storyId: string,
+			request: UpdateLivingWorldPauseRequest,
+		): Promise<LivingWorldStateView> => {
+			return http.json<LivingWorldStateView>(
+				"POST",
+				`${storyPath(storyId)}/living-world/pause`,
 				request,
 			);
 		},

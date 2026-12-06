@@ -183,6 +183,7 @@ export class ApiClient {
 	readonly listBackgroundReplayRuns: MemoryApi["listBackgroundReplayRuns"];
 	readonly getLivingWorld: MemoryApi["getLivingWorld"];
 	readonly updateWorldBeat: MemoryApi["updateWorldBeat"];
+	readonly setLivingWorldPaused: MemoryApi["setLivingWorldPaused"];
 	readonly forkStoryAtNode: MemoryApi["forkStoryAtNode"];
 	readonly getStoryCheckpoints: MemoryApi["getStoryCheckpoints"];
 	readonly upsertStoryCheckpoint: MemoryApi["upsertStoryCheckpoint"];
@@ -379,6 +380,7 @@ export class ApiClient {
 		this.listBackgroundReplayRuns = memory.listBackgroundReplayRuns;
 		this.getLivingWorld = memory.getLivingWorld;
 		this.updateWorldBeat = memory.updateWorldBeat;
+		this.setLivingWorldPaused = memory.setLivingWorldPaused;
 		this.forkStoryAtNode = memory.forkStoryAtNode;
 		this.getStoryCheckpoints = memory.getStoryCheckpoints;
 		this.upsertStoryCheckpoint = memory.upsertStoryCheckpoint;

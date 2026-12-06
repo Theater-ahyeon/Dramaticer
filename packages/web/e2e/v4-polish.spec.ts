@@ -90,9 +90,9 @@ test.describe("命令面板与手机全流程", () => {
 			);
 		}
 
-		// 命令面板执行动作：推进一步，正文与状态都落在这个故事上。
+		// 命令面板执行动作：继续生成，正文与状态都落在这个故事上。
 		const beforePush = await pathNodeCount(page, storyId);
-		await palette(page, "推进一步");
+		await palette(page, "继续生成");
 		await expect
 			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
 			.toBeGreaterThan(beforePush);

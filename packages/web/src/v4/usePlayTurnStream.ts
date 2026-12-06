@@ -725,7 +725,7 @@ export function usePlayTurnStream({
 				said:
 					push === null
 						? turnKind === "director_cue"
-							? `[导演提示] ${message}`
+							? `[OOC] ${message}`
 							: message
 						: null,
 				rawSaid: push === null ? message : null,

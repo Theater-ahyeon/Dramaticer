@@ -309,6 +309,8 @@ export interface StoryOpeningsView {
 	readonly storyId: string;
 	readonly status: OpeningCandidateStatus | "all";
 	readonly candidates: readonly OpeningCandidateRecord[];
+	/** 当前是否确有待执行或运行中的开局候选生成任务。 */
+	readonly generating?: boolean;
 }
 
 /** `POST /api/stories/:id/openings/generate` 的结果；任务立即返回，生成在后台执行。 */

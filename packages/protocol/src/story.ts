@@ -275,6 +275,8 @@ export interface FloorCandidate {
 	readonly role: TimelineRole;
 	readonly createdAt: string;
 	readonly preview: string;
+	/** 原文完整字符数（未展开全文时也能显示准确字数）。 */
+	readonly charCount?: number;
 	/** 仅当 `includeContent=1` 时返回完整正文；冷候选默认省略。 */
 	readonly content?: string;
 	readonly hasChildren: boolean;

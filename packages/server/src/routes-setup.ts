@@ -7,6 +7,7 @@ import {
 	IMPORT_KIND_JOB_KIND,
 	OPENING_CANDIDATES_JOB_KIND,
 	OPENING_CANDIDATE_STATUSES,
+	OPENING_JOB_KIND,
 	STORY_SETTINGS_UPDATE_KEYS,
 	type StorySettings,
 	type StorySettingsUpdate,
@@ -76,6 +77,13 @@ export function handleOpenings(
 			`status 只能是 all 或 ${OPENING_CANDIDATE_STATUSES.join("、")}`,
 		);
 	}
+	const activeOpeningJobs = options.store.listBackgroundJobs({
+		storyId,
+		kinds: [OPENING_JOB_KIND, OPENING_CANDIDATES_JOB_KIND],
+	});
+	const generating = activeOpeningJobs.some(
+		(job) => job.status === "pending" || job.status === "running",
+	);
 	const view: StoryOpeningsView = {
 		storyId,
 		status,
@@ -83,6 +91,7 @@ export function handleOpenings(
 			storyId,
 			status === "all" ? {} : { status },
 		),
+		generating,
 	};
 	sendJson(res, 200, view);
 }

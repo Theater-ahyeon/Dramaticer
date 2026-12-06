@@ -4,13 +4,16 @@ import {
 	type DirectionView as CoreDirectionView,
 	applyDirectionEdit,
 	evaluateStoryRhythmLock,
+	isLivingWorldPaused,
 	readDirectionView,
+	setLivingWorldPaused,
 } from "@dramaticer/core";
 import type {
 	CanonDirectionView,
 	DirectionEditResult,
 	DirectionView,
 	LivingWorldStateView,
+	UpdateLivingWorldPauseRequest,
 	UpdateWorldBeatRequest,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
@@ -107,6 +110,7 @@ function buildLivingWorldView(
 		})),
 		beats: options.store.listPendingWorldBeats(storyId, { status: "all" }),
 		rhythm: evaluateStoryRhythmLock(options.store, storyId, head?.id ?? null),
+		paused: isLivingWorldPaused(options.store, storyId),
 	};
 }
 
@@ -127,6 +131,19 @@ export async function handleDirectionRoute(
 		if (fourth === undefined && parts.length === 3) {
 			requireMethod(method, ["GET"]);
 			requireStory(options.store, storyId);
+			sendJson(res, 200, buildLivingWorldView(options, storyId));
+			return true;
+		}
+		if (fourth === "pause" && parts.length === 4) {
+			requireMethod(method, ["POST"]);
+			requireStory(options.store, storyId);
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			assertKnownKeys(body, ["paused"]);
+			if (typeof body.paused !== "boolean") {
+				throw fieldError("paused", "paused 必须是布尔值");
+			}
+			const reqBody: UpdateLivingWorldPauseRequest = { paused: body.paused };
+			setLivingWorldPaused(options.store, storyId, reqBody.paused);
 			sendJson(res, 200, buildLivingWorldView(options, storyId));
 			return true;
 		}

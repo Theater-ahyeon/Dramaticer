@@ -100,96 +100,108 @@ export function AssistantConversationList({
 			</button>
 			{listLoading ? <p className="muted">正在读取会话…</p> : null}
 			<ErrorNotice error={listError} />
-			<ul className="assistant-conversation-list">
-				{list.conversations.map((conversation) => {
-					const match = matchFor(list, conversation.id);
-					const isActive = conversation.id === list.activeId;
-					return (
-						<li key={conversation.id} className="assistant-conversation-item">
-							<button
-								type="button"
-								className={
-									isActive
-										? "assistant-conversation-open active"
-										: "assistant-conversation-open"
-								}
-								aria-current={isActive ? "true" : undefined}
-								onClick={() => onSelect(conversation.id)}
-							>
-								<span className="assistant-conversation-title">
-									{conversation.title}
-								</span>
-								<span className="assistant-conversation-meta">
-									{skillName(skills, conversation.skill)} ·{" "}
-									{conversationStatusLabel(conversation.status)}
-									{match === null ? "" : ` · ${match.snippet}`}
-								</span>
-							</button>
-							<div className="assistant-conversation-actions">
+			{!listLoading &&
+			(listError === null || listError === undefined) &&
+			query.trim().length > 0 &&
+			list.conversations.length === 0 ? (
+				<div className="assistant-empty">
+					<output className="muted">没有匹配的会话</output>
+					<button type="button" className="btn ghost sm" onClick={clearSearch}>
+						清除搜索
+					</button>
+				</div>
+			) : (
+				<ul className="assistant-conversation-list">
+					{list.conversations.map((conversation) => {
+						const match = matchFor(list, conversation.id);
+						const isActive = conversation.id === list.activeId;
+						return (
+							<li key={conversation.id} className="assistant-conversation-item">
 								<button
 									type="button"
-									onClick={() => {
-										setRenamingId(conversation.id);
-										setRenameValue(conversation.title);
-										setConfirmDeleteId(null);
-									}}
+									className={
+										isActive
+											? "assistant-conversation-open active"
+											: "assistant-conversation-open"
+									}
+									aria-current={isActive ? "true" : undefined}
+									onClick={() => onSelect(conversation.id)}
 								>
-									改名
+									<span className="assistant-conversation-title">
+										{conversation.title}
+									</span>
+									<span className="assistant-conversation-meta">
+										{skillName(skills, conversation.skill)} ·{" "}
+										{conversationStatusLabel(conversation.status)}
+										{match === null ? "" : ` · ${match.snippet}`}
+									</span>
 								</button>
-								{confirmDeleteId === conversation.id ? (
-									<>
-										<button
-											type="button"
-											className="assistant-danger"
-											disabled={busy}
-											onClick={() => {
-												void onDelete(conversation.id).then((ok) => {
-													if (ok) setConfirmDeleteId(null);
-												});
-											}}
-										>
-											确定删除
-										</button>
-										<button
-											type="button"
-											onClick={() => setConfirmDeleteId(null)}
-										>
-											取消
-										</button>
-									</>
-								) : (
+								<div className="assistant-conversation-actions">
 									<button
 										type="button"
-										onClick={() => setConfirmDeleteId(conversation.id)}
+										onClick={() => {
+											setRenamingId(conversation.id);
+											setRenameValue(conversation.title);
+											setConfirmDeleteId(null);
+										}}
 									>
-										删除
+										改名
 									</button>
-								)}
-							</div>
-							{renamingId === conversation.id ? (
-								<form
-									className="assistant-rename"
-									onSubmit={(event) => {
-										event.preventDefault();
-										void submitRename(conversation.id);
-									}}
-								>
-									<input
-										type="text"
-										aria-label="会话标题"
-										value={renameValue}
-										onChange={(event) => setRenameValue(event.target.value)}
-									/>
-									<button type="submit">保存</button>
-									<button type="button" onClick={() => setRenamingId(null)}>
-										取消
-									</button>
-								</form>
-							) : null}
-						</li>
-					);
-				})}
-			</ul>
+									{confirmDeleteId === conversation.id ? (
+										<>
+											<button
+												type="button"
+												className="assistant-danger"
+												disabled={busy}
+												onClick={() => {
+													void onDelete(conversation.id).then((ok) => {
+														if (ok) setConfirmDeleteId(null);
+													});
+												}}
+											>
+												确定删除
+											</button>
+											<button
+												type="button"
+												onClick={() => setConfirmDeleteId(null)}
+											>
+												取消
+											</button>
+										</>
+									) : (
+										<button
+											type="button"
+											onClick={() => setConfirmDeleteId(conversation.id)}
+										>
+											删除
+										</button>
+									)}
+								</div>
+								{renamingId === conversation.id ? (
+									<form
+										className="assistant-rename"
+										onSubmit={(event) => {
+											event.preventDefault();
+											void submitRename(conversation.id);
+										}}
+									>
+										<input
+											type="text"
+											aria-label="会话标题"
+											value={renameValue}
+											onChange={(event) => setRenameValue(event.target.value)}
+										/>
+										<button type="submit">保存</button>
+										<button type="button" onClick={() => setRenamingId(null)}>
+											取消
+										</button>
+									</form>
+								) : null}
+							</li>
+						);
+					})}
+				</ul>
+			)}
 		</section>
 	);
 }
