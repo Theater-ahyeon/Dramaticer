@@ -124,6 +124,8 @@ const BARE_PARENT_KNOWN_PROPS = new Set([
 	"eventOn",
 	"eventOnce",
 	"eventEmit",
+	"eventOnButton",
+	"getButtonEvent",
 	"eventRemoveListener",
 	"eventMakeFirst",
 	"eventMakeLast",

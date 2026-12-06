@@ -6,6 +6,7 @@ import { ST_HELPER_TAVERN_EVENTS } from "../src/st-helper-host/events.js";
 import {
 	buildStCardUiScript,
 	createStCardFloorRenderer,
+	readStVendorAssets,
 	rewriteStCompatParentRefs,
 	wrapStCompatClassicScript,
 	wrapStCompatModuleScript,
@@ -759,6 +760,169 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			fetchAfterPatch: "native-fetch",
 			pingBounded: true,
 			domEvtBounded: true,
+		});
+	});
+
+	it("readStVendorAssets().yamlJs 提供离线 window.YAML / window.jsyaml 完整解析、序列化与 parseDocument", () => {
+		const assets = readStVendorAssets();
+		expect(assets.yamlJs.byteLength).toBeGreaterThan(2_000);
+		const win: Record<string, unknown> = {};
+		win.window = win;
+		win.globalThis = win;
+		vm.runInContext(assets.yamlJs.toString("utf8"), vm.createContext(win));
+
+		// biome-ignore lint/suspicious/noExplicitAny: 验证动态加载的 yaml-shim 全局对象
+		const YAML = win.YAML as any;
+		// biome-ignore lint/suspicious/noExplicitAny: 验证动态加载的 jsyaml 全局对象
+		const jsyaml = win.jsyaml as any;
+		expect(typeof YAML.parse).toBe("function");
+		expect(typeof YAML.stringify).toBe("function");
+		expect(typeof YAML.parseDocument).toBe("function");
+		expect(typeof jsyaml.load).toBe("function");
+
+		const sample = [
+			"---",
+			"# MVU 状态快照",
+			"defaults: &base",
+			"  camp: 雾港",
+			"角色:",
+			"  <<: *base",
+			"  好感度: 65",
+			"  体力: 98.5",
+			"  存活: true",
+			"  备注: |",
+			"    第一行说明",
+			"    第二行说明",
+			'  标题: "带冒号: 和 # 号"',
+			"背包:",
+			"  - 名称: 怀表",
+			"    数量: 1",
+			"  - 名称: 钥匙",
+			"    数量: 2",
+			"标签: [调查, 潜行]",
+			"空项: null",
+		].join("\n");
+
+		const parsed = YAML.parse(sample);
+		expect(parsed).toEqual({
+			defaults: { camp: "雾港" },
+			角色: {
+				camp: "雾港",
+				好感度: 65,
+				体力: 98.5,
+				存活: true,
+				备注: "第一行说明\n第二行说明\n",
+				标题: "带冒号: 和 # 号",
+			},
+			背包: [
+				{ 名称: "怀表", 数量: 1 },
+				{ 名称: "钥匙", 数量: 2 },
+			],
+			标签: ["调查", "潜行"],
+			空项: null,
+		});
+
+		const dumped = YAML.stringify(parsed);
+		expect(YAML.parse(dumped)).toEqual(parsed);
+		expect(jsyaml.load(jsyaml.dump({ a: 1, b: ["x", "y"] }))).toEqual({
+			a: 1,
+			b: ["x", "y"],
+		});
+
+		const doc = YAML.parseDocument(sample);
+		expect(doc.errors).toEqual([]);
+		expect(doc.getIn(["角色", "好感度"])).toBe(65);
+		doc.setIn(["角色", "好感度"], 80);
+		expect(doc.toJS().角色.好感度).toBe(80);
+		expect(YAML.parse(doc.toString()).角色.好感度).toBe(80);
+	});
+
+	it("parentProxy.Function / eval 终结 new host.Function 跳板递归并同步自定义宿主属性，且支持 eventOnButton / getButtonEvent", async () => {
+		const { documentObj } = createFakeDom();
+		const realParent = { postMessage() {} };
+		const localMessages: unknown[] = [];
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			addEventListener() {},
+			removeEventListener() {},
+			dispatchEvent() {
+				return true;
+			},
+			postMessage(msg: unknown) {
+				localMessages.push(msg);
+			},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
+
+		const bootstrap = buildStCardUiScript({
+			storyId: "s-trampoline",
+			nodeId: "n0",
+			characterName: "星澜",
+			raw: "测试。",
+			mvu: { hp: 100 },
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		const context = vm.createContext(sandboxWindow);
+		vm.runInContext(bootstrap, context);
+
+		const script = wrapStCompatClassicScript(
+			"重度卡跳板与按钮事件测试",
+			[
+				"let installRuns = 0;",
+				"function installDataManager() {",
+				"  const host = window.parent?.SillyTavern ? window.parent : window;",
+				"  if (host !== window) {",
+				"    new host.Function('return (' + installDataManager.toString() + ')()')();",
+				"    return;",
+				"  }",
+				"  window.__dataManager = { ready: true, name: window.SillyTavern.getContext().name2 };",
+				"}",
+				"installDataManager();",
+				"const shadowed = new window.parent.Function('window', 'return window.v')({ v: 99 });",
+				"const evalSame = window.parent.eval('const h = window.parent; h === window');",
+				"const btnCalls = [];",
+				"const handle = eventOnButton('刷新状态', (payload) => btnCalls.push(payload));",
+				"const evtName = getButtonEvent('刷新状态');",
+				"TavernHelper.eventEmit(evtName, { step: 1 });",
+				"handle.stop();",
+				"TavernHelper.eventEmit(evtName, { step: 2 });",
+				"const sortEl = document.getElementById('world_info_sort_order');",
+				"const dispatched = Boolean(sortEl && sortEl.dispatchEvent({ type: 'change' }));",
+				"window.parent.postMessage({ ok: true }, '*');",
+				"window.__r4Check = {",
+				"  hostMgr: window.parent.__dataManager,",
+				"  winMgr: window.__dataManager,",
+				"  sameRef: window.parent.__dataManager === window.__dataManager,",
+				"  shadowed,",
+				"  evalSame,",
+				"  isVirtual: window.parent.isVirtualParent,",
+				"  openBlocked: window.parent.open('https://example.com') === null,",
+				"  btnCalls,",
+				"  dispatched,",
+				"};",
+			].join("\n"),
+			"script-r4",
+		);
+		vm.runInContext(script, context);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(localMessages).toEqual([{ ok: true }]);
+		expect(sandboxWindow.__r4Check).toEqual({
+			hostMgr: { ready: true, name: "星澜" },
+			winMgr: { ready: true, name: "星澜" },
+			sameRef: true,
+			shadowed: 99,
+			evalSame: true,
+			isVirtual: true,
+			openBlocked: true,
+			btnCalls: [{ step: 1 }],
+			dispatched: true,
 		});
 	});
 });

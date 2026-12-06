@@ -191,6 +191,17 @@ export function buildFloorSandboxDocument(
 						},
 					]
 				: []),
+			...(input.vendorAssets.yamlJs
+				? [
+						{
+							kind: "js" as const,
+							url: toAbsoluteAssetUrl(
+								input.vendorAssets.yamlJs,
+								localAssetOrigin,
+							),
+						},
+					]
+				: []),
 		);
 	}
 	for (const asset of input.externalAssets ?? []) {

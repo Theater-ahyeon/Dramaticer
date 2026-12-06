@@ -582,6 +582,18 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			});
 			sheld.appendChild(form);
 		}
+		if (!document.getElementById("world_info_sort_order")) {
+			var sortSelect = document.createElement("select");
+			sortSelect.id = "world_info_sort_order";
+			sortSelect.setAttribute("data-st-virtual-dom", "true");
+			sortSelect.setAttribute("aria-hidden", "true");
+			sortSelect.style.display = "none";
+			var defaultOpt = document.createElement("option");
+			defaultOpt.value = "0";
+			defaultOpt.textContent = "0";
+			sortSelect.appendChild(defaultOpt);
+			sheld.appendChild(sortSelect);
+		}
 		return chatEl;
 	}
 	function createVirtualMesNode(item) {
@@ -1235,6 +1247,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function getScriptButtons() {
 		return clone(scriptButtonsCache);
 	}
+	function getButtonEvent(buttonName) {
+		return "st_button:" + getScriptId() + ":" + String(buttonName === undefined || buttonName === null ? "" : buttonName);
+	}
+	function eventOnButton(buttonName, listener) {
+		return eventOn(getButtonEvent(buttonName), listener);
+	}
 	function replaceScriptButtons(buttons) {
 		if (Array.isArray(buttons)) {
 			scriptButtonsCache = clone(buttons);
@@ -1583,6 +1601,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		eventMakeFirst: eventMakeFirst,
 		eventMakeLast: eventMakeLast,
 		eventEmit: eventEmit,
+		eventOnButton: eventOnButton,
+		getButtonEvent: getButtonEvent,
 		eventRemoveListener: eventRemoveListener,
 		eventClearEvent: eventClearEvent,
 		eventClearAll: eventClearAll,
@@ -1739,13 +1759,49 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		"SillyTavern", "TavernHelper", "Mvu", "tavern_events",
 		"saveChat", "saveChatConditional", "saveChatDebounced",
 		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
-		"reloadCurrentChat", "updateMessageBlock",
-		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod"
+		"reloadCurrentChat", "updateMessageBlock", "updateChatMetadata",
+		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod", "YAML", "jsyaml"
 	].concat(Object.keys(api)).forEach(function (key) {
 		if (window[key] !== undefined) {
 			pinnedApiGlobals[key] = window[key];
 		}
 	});
+	var mirroredToWindow = Object.create(null);
+	var NativeFunction = Function;
+	function VirtualParentFunction() {
+		var args = Array.prototype.slice.call(arguments);
+		var body = args.length > 0 ? String(args[args.length - 1]) : "";
+		var paramArgs = args.slice(0, -1).map(String);
+		var factory = new NativeFunction(
+			"window",
+			"self",
+			"parent",
+			"top",
+			"globalThis",
+			"return function (" + paramArgs.join(", ") + ") {\n" + body + "\n};"
+		);
+		var innerFn = factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy);
+		return function wrappedParentFn() {
+			if (new.target) {
+				return Reflect.construct(innerFn, arguments, new.target);
+			}
+			var recv = (this === undefined || this === null || this === window) ? parentProxy : this;
+			return innerFn.apply(recv, arguments);
+		};
+	}
+	VirtualParentFunction.prototype = NativeFunction.prototype;
+	function virtualParentEval(code) {
+		if (typeof code !== "string") return code;
+		var factory = new NativeFunction(
+			"window",
+			"self",
+			"parent",
+			"top",
+			"globalThis",
+			"return (function () { return eval(arguments[0]); });"
+		);
+		return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy).call(parentProxy, code);
+	}
 	function safeLocalPostMessage(message, targetOrigin) {
 		try {
 			if (pinnedPostMessage !== null) {
@@ -1773,6 +1829,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				}
 				if (prop === "postMessage") return safeLocalPostMessage;
 				if (prop === "open") return safeBlockedOpen;
+				if (prop === "Function") return VirtualParentFunction;
+				if (prop === "eval") return virtualParentEval;
 				if (prop === "document") {
 					return typeof document !== "undefined" ? document : window.document;
 				}
@@ -1823,6 +1881,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return true;
 				}
 				target[prop] = value;
+				// 宿主跳板写 host.<PROP> 时同步镜像至同帧 window（仅限非内置且未占用的自定义键，避免失步与递归）
+				if (
+					typeof prop === "string" &&
+					!BOUND_WINDOW_METHOD_NAMES[prop] &&
+					!FORWARDED_WINDOW_GLOBALS[prop] &&
+					prop !== "Function" &&
+					prop !== "eval" &&
+					(mirroredToWindow[prop] || !(prop in window))
+				) {
+					try {
+						window[prop] = value;
+						mirroredToWindow[prop] = 1;
+					} catch (_ignored) {}
+				}
 				return true;
 			},
 			has: function (target, prop) {
@@ -1833,7 +1905,9 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 						prop === "location" ||
 						prop === "navigator" ||
 						prop === "postMessage" ||
-						prop === "open")
+						prop === "open" ||
+						prop === "Function" ||
+						prop === "eval")
 				) {
 					return true;
 				}
@@ -1851,6 +1925,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return false;
 				}
 				delete target[prop];
+				if (typeof prop === "string" && mirroredToWindow[prop]) {
+					delete mirroredToWindow[prop];
+					try {
+						delete window[prop];
+					} catch (_ignored) {}
+				}
 				return true;
 			}
 		});

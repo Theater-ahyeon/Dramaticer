@@ -140,6 +140,14 @@ describe("A1 服务端：卡片前端摘要、离线 Vue 资产与一键放行�
 			const text = await assetRes.text();
 			expect(text).toContain("hasInjectionContext");
 		}
+		const yamlUrl = hostView.vendorAssetUrls?.yamlJs;
+		expect(typeof yamlUrl).toBe("string");
+		if (yamlUrl) {
+			const yamlRes = await fetch(`${server.origin}${yamlUrl}`);
+			expect(yamlRes.status).toBe(200);
+			const yamlText = await yamlRes.text();
+			expect(yamlText).toContain("parseDocument");
+		}
 	});
 
 	it("纯直出 HTML 卡（无正则无脚本）含 fonts.googleapis.com 与非 api. 前缀 fetch 时正确分级并可渲染", async () => {

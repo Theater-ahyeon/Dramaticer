@@ -9,6 +9,7 @@ export interface StVendorAssets {
 	readonly toastrCss: Buffer;
 	readonly vueJs: Buffer;
 	readonly zodJs: Buffer;
+	readonly yamlJs: Buffer;
 }
 
 function packageRoot(): string {
@@ -90,6 +91,7 @@ export function readStVendorAssets(): StVendorAssets {
 		toastrCss: readFileSync(join(vendorDir, "toastr-shim.css")),
 		vueJs: readFileSync(resolveVueGlobalProdJs(root)),
 		zodJs: readFileSync(join(vendorDir, "zod-shim.js")),
+		yamlJs: readFileSync(join(vendorDir, "yaml-shim.js")),
 	};
 	return cached;
 }
