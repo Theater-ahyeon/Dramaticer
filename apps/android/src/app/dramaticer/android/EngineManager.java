@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -55,6 +56,7 @@ public final class EngineManager {
     private volatile State state = State.STOPPED;
     private volatile String statusMessage = "准备启动本地引擎…";
     private volatile String runningUrl = null;
+    private final AtomicBoolean resumeProbeInFlight = new AtomicBoolean(false);
     private Process childProcess = null;
     private Thread bootThread = null;
 
@@ -115,6 +117,63 @@ public final class EngineManager {
     public void restart(Context appContext) {
         stop();
         ensureStarted(appContext);
+    }
+
+    /**
+     * 前台切回轻量探活：若本地 Node 子进程或 HTTP 端口在后台被系统回收，自动触发重启恢复。
+     */
+    public void verifyAliveOrRecover(Context appContext, Runnable onRecovering) {
+        final State current = state;
+        if (current == State.EXTRACTING || current == State.STARTING) {
+            return;
+        }
+        final Context ctx = appContext.getApplicationContext();
+        if (current == State.STOPPED || current == State.FAILED) {
+            if (onRecovering != null) {
+                mainHandler.post(onRecovering);
+            }
+            ensureStarted(ctx);
+            return;
+        }
+        final Process proc;
+        final String url;
+        synchronized (lock) {
+            proc = childProcess;
+            url = runningUrl;
+        }
+        if (!isProcessAlive(proc) || url == null) {
+            if (onRecovering != null) {
+                mainHandler.post(onRecovering);
+            }
+            restart(ctx);
+            return;
+        }
+        if (!resumeProbeInFlight.compareAndSet(false, true)) {
+            return;
+        }
+        Thread probe = new Thread(() -> {
+            try {
+                if (probeHealth(url, 800)) {
+                    return;
+                }
+                boolean stillSameInstance;
+                synchronized (lock) {
+                    stillSameInstance = (state == State.RUNNING && url.equals(runningUrl));
+                }
+                if (!stillSameInstance) {
+                    return;
+                }
+                Log.w(TAG, "前台切回探活失败，自动重启本地引擎：" + url);
+                if (onRecovering != null) {
+                    mainHandler.post(onRecovering);
+                }
+                restart(ctx);
+            } finally {
+                resumeProbeInFlight.set(false);
+            }
+        }, "dramaticer-resume-probe");
+        probe.setDaemon(true);
+        probe.start();
     }
 
     public void stop() {
@@ -375,12 +434,16 @@ public final class EngineManager {
     }
 
     private static boolean probeHealth(String baseUrl) {
+        return probeHealth(baseUrl, 1500);
+    }
+
+    private static boolean probeHealth(String baseUrl, int timeoutMs) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(baseUrl + "/api/health");
             conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(1500);
+            conn.setConnectTimeout(timeoutMs);
+            conn.setReadTimeout(timeoutMs);
             conn.setRequestMethod("GET");
             int code = conn.getResponseCode();
             return code == 200;

@@ -87,6 +87,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private FrameLayout rootLayout;
     private WebView webView;
     private LinearLayout splashOverlay;
+    private TextView splashTitle;
+    private TextView splashSubtitle;
     private TextView splashStatus;
     private ProgressBar splashProgress;
     private LinearLayout splashActions;
@@ -94,7 +96,11 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private ValueCallback<Uri[]> filePathCallback;
     private String activeOrigin = null;
     private String loadedUrl = null;
+    private String loadedBaseUrl = null;
     private String remoteUrl = null;
+    private String pendingResumePath = null;
+    private String webThemeOverride = null;
+    private boolean hasCompletedInitialResume = false;
 
     private final BroadcastReceiver exitReceiver = new BroadcastReceiver() {
         @Override
@@ -126,6 +132,24 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (handleIncomingIntent(intent)) {
             bootCurrentMode();
         }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!hasCompletedInitialResume) {
+            hasCompletedInitialResume = true;
+            return;
+        }
+        if (remoteUrl == null) {
+            EngineManager.getInstance().verifyAliveOrRecover(this, this::prepareForEngineRecovery);
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applySystemBarTheme(resolveEffectiveThemeMode(newConfig));
     }
 
     @Override
@@ -187,13 +211,35 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     }
 
     private boolean isNightMode() {
-        int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return isNightMode(getResources().getConfiguration());
+    }
+
+    private static boolean isNightMode(Configuration config) {
+        int mask = config.uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mask == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    private String resolveEffectiveThemeMode(Configuration config) {
+        if ("oled".equals(webThemeOverride) || "dark".equals(webThemeOverride) || "light".equals(webThemeOverride)) {
+            return webThemeOverride;
+        }
+        return isNightMode(config) ? "dark" : "light";
+    }
+
     private void applySystemBarTheme() {
-        boolean night = isNightMode();
-        int bg = night ? Color.parseColor("#151412") : Color.parseColor("#F5F0E6");
+        applySystemBarTheme(resolveEffectiveThemeMode(getResources().getConfiguration()));
+    }
+
+    private void applySystemBarTheme(String themeMode) {
+        boolean isOled = "oled".equals(themeMode);
+        boolean isDark = isOled || "dark".equals(themeMode);
+        int bg = isOled
+                ? Color.parseColor("#000000")
+                : (isDark ? Color.parseColor("#151412") : Color.parseColor("#F5F0E6"));
+        int inkColor = isDark ? Color.parseColor("#ECE7DD") : Color.parseColor("#1E1B18");
+        int mutedColor = isDark ? Color.parseColor("#A59D90") : Color.parseColor("#6B6358");
+        int accentColor = isDark ? Color.parseColor("#D9634E") : Color.parseColor("#B03A2E");
+
         Window window = getWindow();
         window.setStatusBarColor(bg);
         window.setNavigationBarColor(bg);
@@ -202,13 +248,36 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             if (ctrl != null) {
                 int flags = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                ctrl.setSystemBarsAppearance(night ? 0 : flags, flags);
+                ctrl.setSystemBarsAppearance(isDark ? 0 : flags, flags);
             }
         } else {
             @SuppressWarnings("deprecation")
-            int vis = night ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            int vis = isDark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (!isDark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                //noinspection deprecation
+                vis |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+            }
             //noinspection deprecation
             window.getDecorView().setSystemUiVisibility(vis);
+        }
+
+        if (rootLayout != null) {
+            rootLayout.setBackgroundColor(bg);
+        }
+        if (webView != null) {
+            webView.setBackgroundColor(bg);
+        }
+        if (splashOverlay != null) {
+            splashOverlay.setBackgroundColor(bg);
+        }
+        if (splashTitle != null) {
+            splashTitle.setTextColor(inkColor);
+        }
+        if (splashSubtitle != null) {
+            splashSubtitle.setTextColor(accentColor);
+        }
+        if (splashStatus != null) {
+            splashStatus.setTextColor(mutedColor);
         }
     }
 
@@ -265,7 +334,11 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
                 DownloadHelper.downloadHttpUrl(MainActivity.this, url, contentDisposition, mimetype);
             } else if (url != null && url.startsWith("data:")) {
-                DownloadHelper.saveBase64(MainActivity.this, "dramaticer-export", mimetype, url);
+                DownloadHelper.saveBase64(
+                        MainActivity.this,
+                        DownloadHelper.defaultFileNameForMime(mimetype),
+                        mimetype,
+                        url);
             } else if (url != null && url.startsWith("blob:")) {
                 triggerBlobCapture(url, mimetype);
             }
@@ -356,24 +429,24 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         int pad = dp(32);
         splashOverlay.setPadding(pad, pad, pad, pad);
 
-        TextView titleView = new TextView(this);
-        titleView.setText("Dramaticer");
-        titleView.setTypeface(Typeface.SERIF, Typeface.BOLD);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
-        titleView.setTextColor(inkColor);
-        titleView.setGravity(Gravity.CENTER);
-        splashOverlay.addView(titleView);
+        splashTitle = new TextView(this);
+        splashTitle.setText("Dramaticer");
+        splashTitle.setTypeface(Typeface.SERIF, Typeface.BOLD);
+        splashTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 30);
+        splashTitle.setTextColor(inkColor);
+        splashTitle.setGravity(Gravity.CENTER);
+        splashOverlay.addView(splashTitle);
 
-        TextView subtitle = new TextView(this);
-        subtitle.setText("本地优先活体叙事运行时");
-        subtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        subtitle.setTextColor(accentColor);
-        subtitle.setGravity(Gravity.CENTER);
+        splashSubtitle = new TextView(this);
+        splashSubtitle.setText("本地叙事工作台");
+        splashSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        splashSubtitle.setTextColor(accentColor);
+        splashSubtitle.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         subLp.topMargin = dp(6);
-        splashOverlay.addView(subtitle, subLp);
+        splashOverlay.addView(splashSubtitle, subLp);
 
         splashProgress = new ProgressBar(this);
         LinearLayout.LayoutParams progLp = new LinearLayout.LayoutParams(dp(36), dp(36));
@@ -441,6 +514,31 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         }
     }
 
+    private void prepareForEngineRecovery() {
+        if (isFinishing() || isDestroyed() || remoteUrl != null) {
+            return;
+        }
+        if (webView != null && activeOrigin != null) {
+            String currentWebUrl = webView.getUrl();
+            if (currentWebUrl != null && currentWebUrl.startsWith(activeOrigin)) {
+                String suffix = currentWebUrl.substring(activeOrigin.length());
+                if (suffix.startsWith("/")) {
+                    pendingResumePath = suffix;
+                }
+            }
+        }
+        loadedUrl = null;
+        loadedBaseUrl = null;
+        showSplashLoading("后台引擎已回收，正在自动恢复…");
+        Intent serviceIntent = new Intent(this, EngineService.class);
+        serviceIntent.setAction(EngineService.ACTION_START);
+        try {
+            startForegroundService(serviceIntent);
+        } catch (Exception ignored) {
+            // EngineManager.verifyAliveOrRecover 已启动拉起流程，服务通知失败不阻断恢复。
+        }
+    }
+
     @Override
     public void onEngineStateChanged(EngineManager.State state, String message, String url) {
         if (remoteUrl != null) {
@@ -452,8 +550,12 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 showSplashLoading(message);
                 break;
             case RUNNING:
-                if (url != null && !url.equals(loadedUrl)) {
-                    loadTargetUrl(url);
+                if (url != null && (!url.equals(loadedBaseUrl) || pendingResumePath != null)) {
+                    String suffix = pendingResumePath;
+                    pendingResumePath = null;
+                    loadedBaseUrl = url;
+                    String target = (suffix != null && suffix.startsWith("/")) ? (url + suffix) : url;
+                    loadTargetUrl(target);
                 }
                 break;
             case FAILED:
@@ -513,6 +615,9 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                         webView.reload();
                     } else if (which == 2) {
                         setRemoteUrl(null);
+                        loadedUrl = null;
+                        loadedBaseUrl = null;
+                        pendingResumePath = null;
                         EngineManager.getInstance().restart(this);
                     } else if (which == 3) {
                         Intent stopIntent = new Intent(this, EngineService.class);
@@ -547,6 +652,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                     if (raw.isEmpty()) {
                         setRemoteUrl(null);
                         loadedUrl = null;
+                        loadedBaseUrl = null;
+                        pendingResumePath = null;
                         bootCurrentMode();
                         return;
                     }
@@ -557,11 +664,15 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                     }
                     setRemoteUrl(normalized);
                     loadedUrl = null;
+                    loadedBaseUrl = null;
+                    pendingResumePath = null;
                     bootCurrentMode();
                 })
                 .setNeutralButton("切回手机本地离线", (d, w) -> {
                     setRemoteUrl(null);
                     loadedUrl = null;
+                    loadedBaseUrl = null;
+                    pendingResumePath = null;
                     bootCurrentMode();
                 })
                 .setNegativeButton("取消", null)
@@ -591,6 +702,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 : baseUrl;
         setRemoteUrl(target);
         loadedUrl = null;
+        loadedBaseUrl = null;
+        pendingResumePath = null;
         return true;
     }
 
@@ -607,17 +720,46 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         String js = "(function(){"
                 + "if(window.__dramaticerDlHooked||!window.DramaticerDownload)return;"
                 + "window.__dramaticerDlHooked=true;"
+                + "var reportErr=function(msg){"
+                + "try{window.DramaticerDownload.notifyDownloadError(String(msg||'导出文件失败，请重试'));}catch(_e){}"
+                + "};"
                 + "document.addEventListener('click',function(ev){"
                 + "var a=ev.target&&ev.target.closest?ev.target.closest('a[download]'):null;"
-                + "if(!a||!a.href||!a.href.startsWith('blob:'))return;"
+                + "if(!a||!a.href)return;"
+                + "var fname=a.getAttribute('download')||'';"
+                + "if(a.href.startsWith('http://')||a.href.startsWith('https://')){"
+                + "if(typeof window.DramaticerDownload.downloadUrl==='function'){"
                 + "ev.preventDefault();"
-                + "var fname=a.getAttribute('download')||'dramaticer-export';"
-                + "fetch(a.href).then(function(r){return r.blob();}).then(function(b){"
+                + "window.DramaticerDownload.downloadUrl(a.href,fname);"
+                + "}"
+                + "return;"
+                + "}"
+                + "if(!a.href.startsWith('blob:'))return;"
+                + "ev.preventDefault();"
+                + "fetch(a.href).then(function(r){"
+                + "if(!r.ok)throw new Error('读取导出数据失败（HTTP '+r.status+'）');"
+                + "return r.blob();"
+                + "}).then(function(b){"
                 + "var fr=new FileReader();"
-                + "fr.onloadend=function(){window.DramaticerDownload.saveBase64(fname,b.type||'application/octet-stream',String(fr.result||''));};"
+                + "fr.onloadend=function(){"
+                + "if(fr.error||!fr.result){reportErr('读取导出文件失败');return;}"
+                + "window.DramaticerDownload.saveBase64(fname,b.type||'application/octet-stream',String(fr.result));"
+                + "};"
+                + "fr.onerror=function(){reportErr('读取导出文件失败');};"
                 + "fr.readAsDataURL(b);"
-                + "}).catch(function(){});"
+                + "}).catch(function(err){reportErr(err&&err.message?err.message:'导出文件失败，请重试');});"
                 + "},true);"
+                + "var syncTheme=function(){"
+                + "if(typeof window.DramaticerDownload.syncSystemBarTheme!=='function')return;"
+                + "var root=document.documentElement;"
+                + "var mode=root.dataset.oled==='1'?'oled':(root.dataset.theme||'auto');"
+                + "window.DramaticerDownload.syncSystemBarTheme(mode);"
+                + "};"
+                + "try{"
+                + "syncTheme();"
+                + "new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','data-oled']});"
+                + "window.addEventListener('dramaticer:theme',syncTheme);"
+                + "}catch(_e){}"
                 + "})();";
         view.evaluateJavascript(js, null);
     }
@@ -626,19 +768,127 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (webView == null) return;
         String safeUrl = blobUrl.replace("\\", "\\\\").replace("'", "\\'");
         String safeMime = (mimeType == null ? "application/octet-stream" : mimeType).replace("'", "");
-        String js = "fetch('" + safeUrl + "').then(function(r){return r.blob();}).then(function(b){"
+        String fallbackName = DownloadHelper.defaultFileNameForMime(safeMime).replace("'", "");
+        String js = "(function(){"
+                + "var reportErr=function(msg){"
+                + "try{window.DramaticerDownload.notifyDownloadError(String(msg||'导出文件失败，请重试'));}catch(_e){}"
+                + "};"
+                + "fetch('" + safeUrl + "').then(function(r){"
+                + "if(!r.ok)throw new Error('读取导出数据失败（HTTP '+r.status+'）');"
+                + "return r.blob();"
+                + "}).then(function(b){"
                 + "var fr=new FileReader();"
-                + "fr.onloadend=function(){window.DramaticerDownload.saveBase64('dramaticer-export',b.type||'" + safeMime + "',String(fr.result||''));};"
+                + "fr.onloadend=function(){"
+                + "if(fr.error||!fr.result){reportErr('读取导出文件失败');return;}"
+                + "window.DramaticerDownload.saveBase64('" + fallbackName + "',b.type||'" + safeMime + "',String(fr.result));"
+                + "};"
+                + "fr.onerror=function(){reportErr('读取导出文件失败');};"
                 + "fr.readAsDataURL(b);"
-                + "}).catch(function(){});";
+                + "}).catch(function(err){reportErr(err&&err.message?err.message:'导出文件失败，请重试');});"
+                + "})();";
         webView.evaluateJavascript(js, null);
     }
 
     private final class DownloadJsBridge {
         @JavascriptInterface
         public void saveBase64(String fileName, String mimeType, String dataUrlOrBase64) {
-            DownloadHelper.saveBase64(MainActivity.this, fileName, mimeType, dataUrlOrBase64);
+            DownloadHelper.saveBase64(
+                    MainActivity.this,
+                    cleanJsString(fileName),
+                    cleanJsString(mimeType),
+                    cleanJsString(dataUrlOrBase64));
         }
+
+        @JavascriptInterface
+        public void downloadUrl(String url, String suggestedFilename) {
+            String resolved = resolveSafeDownloadUrl(cleanJsString(url), activeOrigin);
+            if (resolved == null) {
+                DownloadHelper.notifyError(MainActivity.this, "已拒绝非当前服务的下载链接");
+                return;
+            }
+            DownloadHelper.downloadHttpUrl(
+                    MainActivity.this,
+                    resolved,
+                    null,
+                    null,
+                    cleanJsString(suggestedFilename));
+        }
+
+        @JavascriptInterface
+        public void notifyDownloadError(String message) {
+            DownloadHelper.notifyError(MainActivity.this, cleanJsString(message));
+        }
+
+        @JavascriptInterface
+        public void syncSystemBarTheme(String themeMode) {
+            final String normalized = normalizeWebThemeMode(cleanJsString(themeMode));
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                webThemeOverride = normalized;
+                applySystemBarTheme();
+            });
+        }
+    }
+
+    private static String cleanJsString(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || "undefined".equals(trimmed) || "null".equals(trimmed)) {
+            return null;
+        }
+        return raw;
+    }
+
+    static String normalizeWebThemeMode(String raw) {
+        if (raw == null) return null;
+        String lower = raw.trim().toLowerCase(Locale.ROOT);
+        if ("oled".equals(lower)) return "oled";
+        if ("dark".equals(lower)) return "dark";
+        if ("light".equals(lower) || "paper".equals(lower)) return "light";
+        return null;
+    }
+
+    static boolean isLoopbackHost(String host) {
+        if (host == null) return false;
+        String lower = host.trim().toLowerCase(Locale.ROOT);
+        return "127.0.0.1".equals(lower)
+                || "localhost".equals(lower)
+                || "::1".equals(lower)
+                || "[::1]".equals(lower);
+    }
+
+    /**
+     * 仅放行同源（activeOrigin）或本机回环的 http/https 下载链接，防止页面脚本借原生桥向任意第三方发请求。
+     */
+    static String resolveSafeDownloadUrl(String rawUrl, String currentActiveOrigin) {
+        if (rawUrl == null) return null;
+        String trimmed = rawUrl.trim();
+        if (trimmed.isEmpty()) return null;
+        if (trimmed.startsWith("//")) return null;
+        if (trimmed.startsWith("/")) {
+            if (currentActiveOrigin == null || currentActiveOrigin.isEmpty()) {
+                return null;
+            }
+            trimmed = currentActiveOrigin + trimmed;
+        }
+        Uri parsed = Uri.parse(trimmed);
+        String scheme = parsed.getScheme();
+        String host = parsed.getHost();
+        if ((!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+                || host == null || host.trim().isEmpty()) {
+            return null;
+        }
+        if (parsed.getUserInfo() != null) {
+            return null;
+        }
+        String targetOrigin = extractOrigin(trimmed);
+        if (currentActiveOrigin != null && currentActiveOrigin.equalsIgnoreCase(targetOrigin)) {
+            return trimmed;
+        }
+        if (isLoopbackHost(host)) {
+            return trimmed;
+        }
+        return null;
     }
 
     /**
