@@ -25,7 +25,7 @@ const SHORTCUT_GROUPS: readonly {
 				keys: ["Ctrl", "Shift", "F"],
 				desc: "打开本故事楼层搜索 / 跳楼 / 书签",
 			},
-			{ keys: ["Alt", "B"], desc: "切换沉浸纯阅读（收起或展开右栏）" },
+			{ keys: ["Alt", "B"], desc: "切换右侧边栏" },
 			{ keys: ["←", "→"], desc: "在同楼多候选间切换（聚焦楼层时）" },
 			{ keys: ["Esc"], desc: "逐层收起当前浮层；无浮层时中止当前生成" },
 		],
@@ -35,6 +35,9 @@ const SHORTCUT_GROUPS: readonly {
 		items: [
 			{ keys: ["Enter"], desc: "发送当前输入（桌面端）" },
 			{ keys: ["Shift", "Enter"], desc: "输入换行" },
+			{ keys: ["↑"], desc: "空框回填上一句" },
+			{ keys: ["Ctrl", "B"], desc: "加粗选中文本（**粗体**）" },
+			{ keys: ["Ctrl", "I"], desc: "斜体选中文本（*斜体*）" },
 			{
 				keys: ["/"],
 				desc: "句首键入斜杠唤出指令（/ooc、/note、/push、/scene、/search、/zen、/type）",

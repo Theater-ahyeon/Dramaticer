@@ -258,7 +258,9 @@ export function Library() {
 		const authLikely = /未登录|登录|401|未授权/.test(stories.error);
 		return (
 			<section data-view="library">
-				<div className="v4err">{stories.error}</div>
+				<div className="v4err" role="alert">
+					{stories.error}
+				</div>
 				<div className="welcome-actions">
 					<button
 						type="button"
@@ -328,7 +330,7 @@ export function Library() {
 					<div className="lib-drop-card">
 						<strong>松开导入到书架</strong>
 						<span>
-							自动识别角色卡 (.png / .json)、聊天记录 (.jsonl) 与故事包
+							自动识别角色卡 (.png / .json / .charx)、聊天记录 (.jsonl) 与故事包
 							(.dramaticer.zip)
 						</span>
 					</div>
@@ -418,7 +420,17 @@ export function Library() {
 						</span>
 					</div>
 					{archivedError !== null ? (
-						<p className="v4err">{archivedError}</p>
+						<div className="v4err" role="alert">
+							<span>{archivedError}</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								style={{ marginInlineStart: 8 }}
+								onClick={() => void loadArchived()}
+							>
+								重试
+							</button>
+						</div>
 					) : archivedLoading && archivedStories === null ? (
 						<p className="muted">正在读取…</p>
 					) : archivedStories === null || archivedStories.length === 0 ? (
@@ -489,7 +501,7 @@ export function Library() {
 							<div>
 								<strong>② 开启你的第一个故事</strong>
 								<span>
-									可直接导入酒馆 PNG/JSON
+									可直接导入酒馆 PNG / JSON / .charx
 									角色卡与聊天记录，也可空白开局或用创世工坊共创世界
 								</span>
 							</div>

@@ -160,7 +160,7 @@ export function LoreSimulatePanel({
 					</form>
 
 					{error !== null ? (
-						<div className="v4err" style={{ marginTop: 10 }}>
+						<div className="v4err" role="alert" style={{ marginTop: 10 }}>
 							<span>{error}</span>
 						</div>
 					) : null}

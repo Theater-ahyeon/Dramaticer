@@ -68,15 +68,27 @@ function OfflineQrCode({
 	);
 }
 
-export function LanAccessSection() {
+export function LanAccessSection({
+	initialStatus,
+	initialError,
+}: {
+	readonly initialStatus?: LanAccessStatus | null;
+	readonly initialError?: string | null;
+} = {}) {
 	const toast = useToast();
-	const [status, setStatus] = useState<LanAccessStatus | null>(null);
+	const [status, setStatus] = useState<LanAccessStatus | null>(
+		initialStatus ?? null,
+	);
 	const [tokenView, setTokenView] = useState<LanPairingTokenView | null>(null);
 	const [nowMs, setNowMs] = useState(() => Date.now());
 	const [forbidden, setForbidden] = useState(false);
+	const [loading, setLoading] = useState(
+		initialStatus === undefined && initialError === undefined,
+	);
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(initialError ?? null);
 	const [notice, setNotice] = useState<string | null>(null);
+	const [confirmRevoke, setConfirmRevoke] = useState(false);
 
 	useEffect(() => {
 		if (tokenView === null) return;
@@ -85,6 +97,8 @@ export function LanAccessSection() {
 	}, [tokenView]);
 
 	const load = useCallback(async () => {
+		setLoading(true);
+		setError(null);
 		try {
 			const next = await api.lan.getStatus();
 			setStatus(next);
@@ -95,15 +109,19 @@ export function LanAccessSection() {
 				return;
 			}
 			setError(errorText(value));
+		} finally {
+			setLoading(false);
 		}
 	}, []);
 
 	useEffect(() => {
+		if (initialStatus !== undefined || initialError !== undefined) return;
 		void load();
-	}, [load]);
+	}, [load, initialStatus, initialError]);
 
 	async function toggleLan(enable: boolean) {
 		setBusy(true);
+		setConfirmRevoke(false);
 		setError(null);
 		setNotice(null);
 		try {
@@ -154,6 +172,7 @@ export function LanAccessSection() {
 
 	async function revokeSessions() {
 		setBusy(true);
+		setConfirmRevoke(false);
 		setError(null);
 		try {
 			const result = await api.lan.revokeSessions();
@@ -193,10 +212,27 @@ export function LanAccessSection() {
 				默认关闭，仅限本机访问。开启后可在同一可信 Wi-Fi
 				下用手机或平板打开，新设备必须使用 5 分钟单次配对码完成验证。
 			</p>
-			{error !== null ? <div className="v4err">{error}</div> : null}
+			{error !== null ? (
+				<div className="v4err" role="alert">
+					<span>{error}</span>
+					{status === null ? (
+						<button
+							type="button"
+							className="btn ghost sm"
+							style={{ marginInlineStart: 8 }}
+							disabled={loading}
+							onClick={() => void load()}
+						>
+							重试
+						</button>
+					) : null}
+				</div>
+			) : null}
 			{notice !== null ? <p className="lan-notice">{notice}</p> : null}
 			{status === null ? (
-				<p className="muted">读取状态中…</p>
+				loading ? (
+					<p className="muted">读取状态中…</p>
+				) : null
 			) : (
 				<div className="lan-panel">
 					<div className="lan-status-row">
@@ -271,14 +307,38 @@ export function LanAccessSection() {
 								>
 									生成一次性配对码（5 分钟有效）
 								</button>
-								<button
-									type="button"
-									className="btn"
-									disabled={busy || status.activeSessions === 0}
-									onClick={() => void revokeSessions()}
-								>
-									断开全部已配对设备（{status.activeSessions}）
-								</button>
+								{confirmRevoke ? (
+									<span
+										className="inline-confirm"
+										aria-label="确认断开全部已配对设备"
+									>
+										<button
+											type="button"
+											className="btn ghost sm"
+											disabled={busy}
+											onClick={() => setConfirmRevoke(false)}
+										>
+											取消
+										</button>
+										<button
+											type="button"
+											className="btn sm danger-text"
+											disabled={busy}
+											onClick={() => void revokeSessions()}
+										>
+											确认断开（{status.activeSessions}）
+										</button>
+									</span>
+								) : (
+									<button
+										type="button"
+										className="btn"
+										disabled={busy || status.activeSessions === 0}
+										onClick={() => setConfirmRevoke(true)}
+									>
+										断开全部已配对设备（{status.activeSessions}）
+									</button>
+								)}
 							</div>
 
 							{tokenView !== null ? (

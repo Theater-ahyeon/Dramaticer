@@ -74,10 +74,16 @@ export function BranchTreeDrawer({
 	const [confirmForkNodeId, setConfirmForkNodeId] = useState<string | null>(
 		null,
 	);
+	const [confirmDeleteCheckpointNodeId, setConfirmDeleteCheckpointNodeId] =
+		useState<string | null>(null);
 	const [forkingNodeId, setForkingNodeId] = useState<string | null>(null);
 	const [forkResult, setForkResult] = useState<ForkStoryResponse | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
 	const listRef = useRef<HTMLUListElement | null>(null);
+	const drawerRef = useRef<HTMLElement | null>(null);
+	const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+	const prevFocusRef = useRef<HTMLElement | null>(null);
+	const wasOpenRef = useRef(false);
 
 	const effectiveStoryId = storyId ?? tree?.storyId ?? "";
 	const effectiveCheckpoints = checkpoints ?? localCheckpoints;
@@ -115,6 +121,48 @@ export function BranchTreeDrawer({
 		return () => window.clearTimeout(timer);
 	}, [open, headId]);
 
+	// 开板移入焦点，关板或卸载时还原焦点并清理内联确认状态。
+	useEffect(() => {
+		if (open) {
+			if (!wasOpenRef.current) {
+				wasOpenRef.current = true;
+				if (
+					typeof document !== "undefined" &&
+					document.activeElement instanceof HTMLElement
+				) {
+					prevFocusRef.current = document.activeElement;
+				}
+				(closeBtnRef.current ?? drawerRef.current)?.focus({
+					preventScroll: true,
+				});
+			}
+			return;
+		}
+		setConfirmDeleteCheckpointNodeId(null);
+		setConfirmForkNodeId(null);
+		if (wasOpenRef.current) {
+			wasOpenRef.current = false;
+			const prev = prevFocusRef.current;
+			prevFocusRef.current = null;
+			if (prev?.isConnected && typeof prev.focus === "function") {
+				prev.focus({ preventScroll: true });
+			}
+		}
+	}, [open]);
+
+	useEffect(
+		() => () => {
+			if (!wasOpenRef.current) return;
+			wasOpenRef.current = false;
+			const prev = prevFocusRef.current;
+			prevFocusRef.current = null;
+			if (prev?.isConnected && typeof prev.focus === "function") {
+				prev.focus({ preventScroll: true });
+			}
+		},
+		[],
+	);
+
 	useEffect(() => {
 		if (!open) return;
 		const onKeyDown = (event: KeyboardEvent) => {
@@ -126,6 +174,10 @@ export function BranchTreeDrawer({
 					setActionError(null);
 					return;
 				}
+				if (confirmDeleteCheckpointNodeId !== null) {
+					setConfirmDeleteCheckpointNodeId(null);
+					return;
+				}
 				if (confirmForkNodeId !== null) {
 					setConfirmForkNodeId(null);
 					return;
@@ -135,7 +187,13 @@ export function BranchTreeDrawer({
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose, editingNodeId, confirmForkNodeId]);
+	}, [
+		open,
+		onClose,
+		editingNodeId,
+		confirmDeleteCheckpointNodeId,
+		confirmForkNodeId,
+	]);
 
 	const layout = useMemo(
 		() => (tree === null ? null : buildBranchTreeRows(tree)),
@@ -210,6 +268,7 @@ export function BranchTreeDrawer({
 	};
 
 	const removeCheckpoint = async (nodeId: string) => {
+		setConfirmDeleteCheckpointNodeId(null);
 		setSavingCheckpointId(nodeId);
 		setActionError(null);
 		try {
@@ -264,6 +323,8 @@ export function BranchTreeDrawer({
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理 */}
 			<div className="inspscrim" aria-hidden="true" onClick={onClose} />
 			<aside
+				ref={drawerRef}
+				tabIndex={-1}
 				className="inspector branchtree branch-drawer"
 				// biome-ignore lint/a11y/useSemanticElements: 侧滑抽屉按状态挂载
 				role="dialog"
@@ -272,7 +333,12 @@ export function BranchTreeDrawer({
 			>
 				<header>
 					<h2>分支树</h2>
-					<button type="button" className="btn ghost sm" onClick={onClose}>
+					<button
+						ref={closeBtnRef}
+						type="button"
+						className="btn ghost sm"
+						onClick={onClose}
+					>
 						关闭
 					</button>
 				</header>
@@ -436,6 +502,8 @@ export function BranchTreeDrawer({
 									const checkpoint = effectiveCheckpoints[row.node.id];
 									const isEditing = editingNodeId === row.node.id;
 									const isConfirmingFork = confirmForkNodeId === row.node.id;
+									const isConfirmingDeleteCheckpoint =
+										confirmDeleteCheckpointNodeId === row.node.id;
 									const rowBusy =
 										busy ||
 										switchingId !== null ||
@@ -612,6 +680,37 @@ export function BranchTreeDrawer({
 																取消
 															</button>
 														</span>
+													) : isConfirmingDeleteCheckpoint ? (
+														<span
+															className="inline-confirm"
+															aria-label={`确认删除第 ${row.floorNo} 楼存档点`}
+														>
+															<span className="muted" style={{ fontSize: 12 }}>
+																删除存档点「{checkpoint?.label ?? ""}」？
+															</span>
+															<button
+																type="button"
+																className="btn ghost sm"
+																disabled={rowBusy}
+																onClick={() =>
+																	setConfirmDeleteCheckpointNodeId(null)
+																}
+															>
+																取消
+															</button>
+															<button
+																type="button"
+																className="btn sm danger-text"
+																disabled={rowBusy}
+																onClick={() =>
+																	void removeCheckpoint(row.node.id)
+																}
+															>
+																{savingCheckpointId === row.node.id
+																	? "删除中…"
+																	: "确认删除"}
+															</button>
+														</span>
 													) : (
 														<>
 															<button
@@ -620,6 +719,7 @@ export function BranchTreeDrawer({
 																disabled={rowBusy}
 																onClick={() => {
 																	setConfirmForkNodeId(null);
+																	setConfirmDeleteCheckpointNodeId(null);
 																	setActionError(null);
 																	setEditingNodeId(row.node.id);
 																	setEditingLabel(
@@ -637,9 +737,14 @@ export function BranchTreeDrawer({
 																	type="button"
 																	className="btn ghost sm danger-text"
 																	disabled={rowBusy}
-																	onClick={() =>
-																		void removeCheckpoint(row.node.id)
-																	}
+																	onClick={() => {
+																		setEditingNodeId(null);
+																		setConfirmForkNodeId(null);
+																		setActionError(null);
+																		setConfirmDeleteCheckpointNodeId(
+																			row.node.id,
+																		);
+																	}}
 																>
 																	删除存档点
 																</button>
@@ -650,6 +755,7 @@ export function BranchTreeDrawer({
 																disabled={rowBusy}
 																onClick={() => {
 																	setEditingNodeId(null);
+																	setConfirmDeleteCheckpointNodeId(null);
 																	setActionError(null);
 																	setConfirmForkNodeId(row.node.id);
 																}}

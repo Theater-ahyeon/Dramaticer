@@ -160,6 +160,20 @@ export function validateBoundsRows(
 	return { ok: true, bounds: out };
 }
 
+/** 序列化规则表单行用于未保存状态（dirty）比对。 */
+export function serializeBoundRows(
+	rows: readonly LedgerBoundDraftRow[],
+): string {
+	return JSON.stringify(
+		rows.map((row) => [
+			row.pattern.trim(),
+			row.min.trim(),
+			row.max.trim(),
+			row.maxDeltaPerTurn.trim(),
+		]),
+	);
+}
+
 /** 数值台账上下限可视化配置面板：读写 `story_kv["ledger.numeric_bounds"]` 0-LLM 护栏。 */
 export function LedgerBoundsPanel({
 	storyId,
@@ -175,18 +189,27 @@ export function LedgerBoundsPanel({
 	const [rows, setRows] = useState<readonly LedgerBoundDraftRow[]>(() =>
 		initialBounds === undefined ? [] : boundsMapToRows(initialBounds),
 	);
+	const [savedSnapshot, setSavedSnapshot] = useState<string>(() =>
+		serializeBoundRows(
+			initialBounds === undefined ? [] : boundsMapToRows(initialBounds),
+		),
+	);
 	const [loading, setLoading] = useState(initialBounds === undefined);
 	const [saving, setSaving] = useState(false);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [formError, setFormError] = useState<string | null>(null);
 	const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
+	const dirty = !loading && serializeBoundRows(rows) !== savedSnapshot;
+
 	const loadBounds = useCallback(() => {
 		setLoading(true);
 		return api
 			.getStoryLedgerBounds(storyId)
 			.then((res) => {
-				setRows(boundsMapToRows(res.bounds));
+				const loaded = boundsMapToRows(res.bounds);
+				setRows(loaded);
+				setSavedSnapshot(serializeBoundRows(loaded));
 				setLoadError(null);
 			})
 			.catch((error: unknown) => {
@@ -277,7 +300,9 @@ export function LedgerBoundsPanel({
 			const res = await api.updateStoryLedgerBounds(storyId, {
 				bounds: checked.bounds,
 			});
-			setRows(boundsMapToRows(res.bounds));
+			const savedRows = boundsMapToRows(res.bounds);
+			setRows(savedRows);
+			setSavedSnapshot(serializeBoundRows(savedRows));
 			const count = Object.keys(res.bounds).length;
 			const msg =
 				count === 0
@@ -316,7 +341,19 @@ export function LedgerBoundsPanel({
 						<code>character.*.hp</code>；不影响你的手动修改）。
 					</p>
 				</div>
-				<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+				<div
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "center",
+						gap: 6,
+					}}
+				>
+					{dirty ? (
+						<span className="pill gold" data-testid="ledger-bounds-dirty">
+							有未保存修改
+						</span>
+					) : null}
 					<button
 						type="button"
 						className="btn ghost sm"
@@ -331,7 +368,7 @@ export function LedgerBoundsPanel({
 						disabled={saving || loading}
 						onClick={() => void handleSave()}
 					>
-						{saving ? "保存中…" : "保存规则"}
+						{saving ? "保存中…" : dirty ? "保存规则 *" : "保存规则"}
 					</button>
 				</div>
 			</div>

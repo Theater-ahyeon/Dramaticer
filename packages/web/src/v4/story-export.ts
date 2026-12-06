@@ -169,3 +169,66 @@ export async function exportStoryWikiZipFile(
 		"application/zip",
 	);
 }
+
+export interface ExportableLoreEntry {
+	readonly id: string;
+	readonly name: string;
+	readonly content: string;
+	readonly constant: boolean;
+	readonly keywords: readonly string[];
+	readonly disabled: boolean;
+}
+
+/** 规范化导出文件名主干，剔除跨平台非法字符并保留中文与常见标识。 */
+export function sanitizeExportFileStem(raw: string, fallback: string): string {
+	const noControl = Array.from(raw.trim(), (ch) =>
+		(ch.codePointAt(0) ?? 0) < 32 ? "_" : ch,
+	).join("");
+	const cleaned = noControl
+		.replace(/[\\/:*?"<>|]+/g, "_")
+		.replace(/^_+|_+$/g, "");
+	return cleaned.length > 0 ? cleaned : fallback;
+}
+
+/**
+ * 将故事设定条目序列化为标准可复用世界书 JSON（纯前端拼装，不侵入 core）。
+ * 与标准世界书条目结构对齐，可直接再导入本应用或兼容工具。
+ */
+export function buildWorldbookJson(
+	entries: readonly ExportableLoreEntry[],
+): string {
+	const record: Record<string, Record<string, unknown>> = {};
+	entries.forEach((entry, index) => {
+		record[String(index)] = {
+			uid: index,
+			key: [...entry.keywords],
+			keysecondary: [],
+			comment: entry.name,
+			content: entry.content,
+			constant: entry.constant,
+			selective: false,
+			selectiveLogic: 0,
+			order: 100,
+			position: 0,
+			disable: entry.disabled,
+			probability: 100,
+			useProbability: true,
+			depth: 4,
+			displayIndex: index,
+		};
+	});
+	return JSON.stringify({ entries: record }, null, 2);
+}
+
+/** 导出当前故事设定条目为标准世界书 JSON 文件。 */
+export function exportStoryLoreFile(
+	title: string,
+	entries: readonly ExportableLoreEntry[],
+): void {
+	const stem = sanitizeExportFileStem(title, "story");
+	downloadTextFile(
+		`${stem}-lore.json`,
+		buildWorldbookJson(entries),
+		"application/json;charset=utf-8",
+	);
+}

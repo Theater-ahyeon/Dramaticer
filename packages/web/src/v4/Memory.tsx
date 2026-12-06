@@ -26,6 +26,20 @@ import {
 	useToast,
 } from "./ui";
 
+/** 根据记忆写入负载生成贴合操作语义的提示文案。 */
+export function formatMemoryWriteToast(body: Record<string, unknown>): string {
+	if (body.locked === false) return "已解锁，后台可继续更新";
+	const isEntry = body.kind === "wiki" || body.kind === "secret";
+	if (body.disabled === true) {
+		return isEntry ? "已删除" : "已停用该偏好";
+	}
+	if (body.disabled === false) {
+		return isEntry ? "已恢复" : "已恢复该偏好";
+	}
+	if (body.reset === true) return "已恢复默认";
+	return "已保存并锁定，下一轮生效";
+}
+
 /** 记忆页：百科、状态、秘密、时间线、偏好，全部可以就地修改。 */
 export function Memory() {
 	const { storyId = "" } = useParams();
@@ -127,16 +141,7 @@ export function Memory() {
 		}
 		setFieldError(null);
 		memory.reload();
-		const msg =
-			body.locked === false
-				? "已解锁，后台可继续更新"
-				: body.disabled === true
-					? "已停用该偏好"
-					: body.disabled === false
-						? "已恢复该偏好"
-						: body.reset === true
-							? "已恢复默认"
-							: "已保存并锁定，下一轮生效";
+		const msg = formatMemoryWriteToast(body);
 		toast(
 			msg,
 			undo === undefined
