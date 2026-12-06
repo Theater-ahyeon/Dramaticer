@@ -38,6 +38,9 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /**
  * Dramaticer 独立 Android 客户端主界面：
@@ -49,6 +52,37 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private static final String PREFS_NAME = "dramaticer_android_prefs";
     private static final String KEY_REMOTE_URL = "remote_server_url";
     private static final int REQ_FILE_CHOOSER = 2001;
+    private static final String JS_TRY_CLOSE_OVERLAY = "(function(){"
+            + "var sels='dialog[open],[role=\"dialog\"]:not([hidden]),[aria-modal=\"true\"]:not([hidden]),"
+            + ".dockwrap.open,.assistant-drawer:not([hidden]),.branch-drawer:not([hidden]),"
+            + ".inspector:not([hidden]),.stage-mode-overlay:not([hidden])';"
+            + "var nodes=document.querySelectorAll(sels);"
+            + "var visible=[];"
+            + "for(var i=0;i<nodes.length;i++){"
+            + "var el=nodes[i];"
+            + "var st=window.getComputedStyle(el);"
+            + "if(st.display==='none'||st.visibility==='hidden')continue;"
+            + "var r=el.getBoundingClientRect();"
+            + "if(r.width<=0&&r.height<=0)continue;"
+            + "visible.push(el);"
+            + "}"
+            + "if(visible.length===0)return false;"
+            + "var target=document.activeElement&&document.activeElement.isConnected"
+            + "?document.activeElement:(document.body||document);"
+            + "var ev=new KeyboardEvent('keydown',{"
+            + "key:'Escape',code:'Escape',keyCode:27,which:27,bubbles:true,cancelable:true"
+            + "});"
+            + "target.dispatchEvent(ev);"
+            + "if(!ev.defaultPrevented){"
+            + "for(var j=visible.length-1;j>=0;j--){"
+            + "var top=visible[j];"
+            + "if(top.tagName==='DIALOG'&&top.open&&typeof top.close==='function'){"
+            + "top.close();break;"
+            + "}"
+            + "}"
+            + "}"
+            + "return true;"
+            + "})();";
 
     private FrameLayout rootLayout;
     private WebView webView;
@@ -112,8 +146,20 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (webView != null && webView.getVisibility() == View.VISIBLE && webView.canGoBack()) {
-            webView.goBack();
+        if (webView != null && webView.getVisibility() == View.VISIBLE) {
+            webView.evaluateJavascript(JS_TRY_CLOSE_OVERLAY, result -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if ("true".equals(result)) {
+                    return;
+                }
+                if (webView != null && webView.getVisibility() == View.VISIBLE && webView.canGoBack()) {
+                    webView.goBack();
+                    return;
+                }
+                showQuickMenuDialog();
+            });
             return;
         }
         showQuickMenuDialog();
@@ -181,15 +227,16 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 android.graphics.Insets sys = insets.getInsets(
                         WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
                 view.setPadding(sys.left, sys.top, sys.right, sys.bottom);
-            } else {
-                //noinspection deprecation
-                view.setPadding(
-                        insets.getSystemWindowInsetLeft(),
-                        insets.getSystemWindowInsetTop(),
-                        insets.getSystemWindowInsetRight(),
-                        insets.getSystemWindowInsetBottom());
+                return WindowInsets.CONSUMED;
             }
-            return insets;
+            //noinspection deprecation
+            view.setPadding(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    insets.getSystemWindowInsetBottom());
+            //noinspection deprecation
+            return insets.consumeSystemWindowInsets();
         });
 
         webView = new WebView(this);
@@ -237,18 +284,9 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
                 intent.setType("*/*");
-                String[] acceptTypes = params.getAcceptTypes();
-                if (acceptTypes != null && acceptTypes.length > 0) {
-                    boolean hasValid = false;
-                    for (String t : acceptTypes) {
-                        if (t != null && t.contains("/")) {
-                            hasValid = true;
-                            break;
-                        }
-                    }
-                    if (hasValid) {
-                        intent.putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes);
-                    }
+                String[] standardMimes = resolveStandardMimeTypes(params.getAcceptTypes());
+                if (standardMimes != null && standardMimes.length > 0) {
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, standardMimes);
                 }
                 if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
                     intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -601,6 +639,38 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         public void saveBase64(String fileName, String mimeType, String dataUrlOrBase64) {
             DownloadHelper.saveBase64(MainActivity.this, fileName, mimeType, dataUrlOrBase64);
         }
+    }
+
+    /**
+     * 仅当全部 acceptTypes 均为标准 MIME（含单个 '/'、非通配符、且不含 .charx/.jsonl/.sqlite/.db/.zip 等自定义扩展名）
+     * 时才返回过滤数组；否则返回 null 以维持全类型匹配，避免安卓文件选择器将自定义格式置灰。
+     */
+    static String[] resolveStandardMimeTypes(String[] acceptTypes) {
+        if (acceptTypes == null || acceptTypes.length == 0) {
+            return null;
+        }
+        List<String> normalized = new ArrayList<>();
+        for (String raw : acceptTypes) {
+            if (raw == null) continue;
+            String item = raw.trim();
+            if (item.isEmpty()) continue;
+            String lower = item.toLowerCase(Locale.ROOT);
+            if (lower.startsWith(".")
+                    || "*/*".equals(lower)
+                    || lower.contains(".charx")
+                    || lower.contains(".jsonl")
+                    || lower.contains(".sqlite")
+                    || lower.contains(".db")
+                    || lower.contains(".zip")) {
+                return null;
+            }
+            int slash = item.indexOf('/');
+            if (slash <= 0 || slash != item.lastIndexOf('/') || slash == item.length() - 1) {
+                return null;
+            }
+            normalized.add(item);
+        }
+        return normalized.isEmpty() ? null : normalized.toArray(new String[0]);
     }
 
     private static String sanitizeServerUrl(String raw) {

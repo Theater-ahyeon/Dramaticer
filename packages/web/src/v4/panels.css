@@ -1415,3 +1415,62 @@ button.scene-control[aria-pressed="true"] {
 	margin: 0;
 	padding-left: 1.2em;
 }
+
+/* 检视器上下文分层占比条与错态重试条 */
+.insp-turn-acts {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+}
+
+.insp-ctx-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	margin-bottom: 6px;
+	color: var(--muted);
+	font-size: var(--t-xs);
+}
+
+.insp-ctx-bar {
+	display: flex;
+	gap: 2px;
+	height: 10px;
+	padding: 2px;
+	margin-bottom: 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--field);
+	overflow: hidden;
+}
+
+.insp-ctx-seg {
+	display: block;
+	min-width: 3px;
+	border-radius: 2px;
+}
+
+.insp-ctx-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+}
+
+.insp-ctx-dot {
+	width: 8px;
+	height: 8px;
+	border-radius: 50%;
+	flex: none;
+}
+
+.insp-err {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	flex-wrap: wrap;
+}

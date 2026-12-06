@@ -124,12 +124,18 @@ function StorageEntryList({
 	title,
 	entries,
 	busy,
-	onDelete,
+	confirmDeleteKey,
+	onRequestDelete,
+	onCancelDelete,
+	onConfirmDelete,
 }: {
 	readonly title: string;
 	readonly entries: readonly ParsedSandboxStorageEntry[];
 	readonly busy: boolean;
-	readonly onDelete: (key: string) => void;
+	readonly confirmDeleteKey: string | null;
+	readonly onRequestDelete: (key: string) => void;
+	readonly onCancelDelete: () => void;
+	readonly onConfirmDelete: (key: string) => void;
 }) {
 	if (entries.length === 0) return null;
 	return (
@@ -183,15 +189,40 @@ function StorageEntryList({
 									</small>
 								)}
 							</div>
-							<button
-								type="button"
-								className="btn ghost sm danger-text"
-								disabled={busy}
-								aria-label={`删除 ${entry.label}`}
-								onClick={() => onDelete(entry.key)}
-							>
-								删除
-							</button>
+							{confirmDeleteKey === entry.key ? (
+								<span
+									className="inline-confirm"
+									aria-label={`确认删除 ${entry.label}`}
+								>
+									<button
+										type="button"
+										className="btn ghost sm"
+										disabled={busy}
+										onClick={onCancelDelete}
+									>
+										取消
+									</button>
+									<button
+										type="button"
+										className="btn sm danger-text"
+										disabled={busy}
+										aria-label={`确认删除 ${entry.label}`}
+										onClick={() => onConfirmDelete(entry.key)}
+									>
+										确认删除
+									</button>
+								</span>
+							) : (
+								<button
+									type="button"
+									className="btn ghost sm danger-text"
+									disabled={busy}
+									aria-label={`删除 ${entry.label}`}
+									onClick={() => onRequestDelete(entry.key)}
+								>
+									删除
+								</button>
+							)}
 						</li>
 					);
 				})}
@@ -224,6 +255,7 @@ export function SandboxStoragePanel({
 	const [confirmAction, setConfirmAction] = useState<"scope" | "purge" | null>(
 		null,
 	);
+	const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 
 	const loadStorage = useCallback(() => {
@@ -244,6 +276,7 @@ export function SandboxStoragePanel({
 
 	useEffect(() => {
 		setConfirmAction(null);
+		setConfirmDeleteKey(null);
 		setFilter("");
 		void loadStorage();
 	}, [loadStorage]);
@@ -284,6 +317,7 @@ export function SandboxStoragePanel({
 	);
 
 	const deleteKey = (key: string) => {
+		setConfirmDeleteKey(null);
 		setBusy(true);
 		void act(
 			() =>
@@ -380,7 +414,7 @@ export function SandboxStoragePanel({
 			</div>
 
 			{loadError !== null ? (
-				<div className="v4err">
+				<div className="v4err" role="alert">
 					<span>{loadError}</span>
 					<button
 						type="button"
@@ -441,6 +475,7 @@ export function SandboxStoragePanel({
 								onClick={() => {
 									setScope("local");
 									setConfirmAction(null);
+									setConfirmDeleteKey(null);
 								}}
 							>
 								本地存储（local · {localCount}）
@@ -452,6 +487,7 @@ export function SandboxStoragePanel({
 								onClick={() => {
 									setScope("session");
 									setConfirmAction(null);
+									setConfirmDeleteKey(null);
 								}}
 							>
 								会话存储（session · {sessionCount}）
@@ -500,7 +536,10 @@ export function SandboxStoragePanel({
 										busy ||
 										(scope === "local" ? localCount === 0 : sessionCount === 0)
 									}
-									onClick={() => setConfirmAction("scope")}
+									onClick={() => {
+										setConfirmDeleteKey(null);
+										setConfirmAction("scope");
+									}}
 								>
 									清空当前分区
 								</button>
@@ -531,7 +570,10 @@ export function SandboxStoragePanel({
 									type="button"
 									className="btn sm danger-text"
 									disabled={busy || totalCount === 0}
-									onClick={() => setConfirmAction("purge")}
+									onClick={() => {
+										setConfirmDeleteKey(null);
+										setConfirmAction("purge");
+									}}
 								>
 									一键清空
 								</button>
@@ -571,13 +613,25 @@ export function SandboxStoragePanel({
 								}
 								entries={grouped.regular}
 								busy={busy}
-								onDelete={deleteKey}
+								confirmDeleteKey={confirmDeleteKey}
+								onRequestDelete={(key) => {
+									setConfirmAction(null);
+									setConfirmDeleteKey(key);
+								}}
+								onCancelDelete={() => setConfirmDeleteKey(null)}
+								onConfirmDelete={deleteKey}
 							/>
 							<StorageEntryList
 								title="IndexedDB 数据（代理存储）"
 								entries={grouped.indexedDB}
 								busy={busy}
-								onDelete={deleteKey}
+								confirmDeleteKey={confirmDeleteKey}
+								onRequestDelete={(key) => {
+									setConfirmAction(null);
+									setConfirmDeleteKey(key);
+								}}
+								onCancelDelete={() => setConfirmDeleteKey(null)}
+								onConfirmDelete={deleteKey}
 							/>
 						</>
 					)}

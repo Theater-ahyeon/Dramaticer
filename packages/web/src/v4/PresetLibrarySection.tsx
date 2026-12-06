@@ -6,6 +6,7 @@ import type {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
 import "./PresetLibrary.css";
+import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { errorText } from "./ui";
 
 function formatBytes(bytes: number): string {
@@ -39,6 +40,12 @@ export function formatPresetSummary(summary: WritingPresetSummary): string {
 
 function stripJsonExtension(filename: string): string {
 	return filename.replace(/\.json$/i, "").trim();
+}
+
+/** 生成单条写作预设的导出文件名（`<name>.json`）。 */
+export function presetExportFileName(name: string): string {
+	const stem = sanitizeExportFileStem(stripJsonExtension(name), "preset");
+	return `${stem}.json`;
 }
 
 function buildPreviewText(rawJson: string): string {
@@ -78,12 +85,16 @@ function buildPreviewText(rawJson: string): string {
 	}
 }
 
-/** 全局设置中的写作预设库管理：导入 .json、重命名、删除、设为新建故事默认预设、查看摘要预览。 */
-export function PresetLibrarySection() {
+/** 全局设置中的写作预设库管理：导入 .json、导出 .json、重命名、删除、设为新建故事默认预设、查看摘要预览。 */
+export function PresetLibrarySection({
+	initialPresets,
+}: {
+	readonly initialPresets?: readonly WritingPresetDto[];
+} = {}) {
 	const fileInputId = useId();
 	const fileInputRef = useRef<HTMLInputElement>(null);
 	const [presets, setPresets] = useState<readonly WritingPresetDto[] | null>(
-		null,
+		initialPresets ?? null,
 	);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -96,6 +107,7 @@ export function PresetLibrarySection() {
 		Readonly<Record<string, WritingPresetDetailDto>>
 	>({});
 	const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+	const [exportingId, setExportingId] = useState<string | null>(null);
 
 	const loadPresets = useCallback(async () => {
 		setError(null);
@@ -108,8 +120,9 @@ export function PresetLibrarySection() {
 	}, []);
 
 	useEffect(() => {
+		if (initialPresets !== undefined) return;
 		void loadPresets();
-	}, [loadPresets]);
+	}, [loadPresets, initialPresets]);
 
 	const handleImportFiles = async (files: readonly File[]) => {
 		if (files.length === 0) return;
@@ -215,6 +228,29 @@ export function PresetLibrarySection() {
 			setError(errorText(err));
 		} finally {
 			setBusy(false);
+		}
+	};
+
+	const exportPreset = async (preset: WritingPresetDto) => {
+		setExportingId(preset.id);
+		setError(null);
+		setStatus(null);
+		try {
+			const cached = previewCache[preset.id];
+			const detail = cached ?? (await api.getPreset(preset.id));
+			if (cached === undefined) {
+				setPreviewCache((prev) => ({ ...prev, [preset.id]: detail }));
+			}
+			downloadTextFile(
+				presetExportFileName(preset.name),
+				detail.rawJson,
+				"application/json;charset=utf-8",
+			);
+			setStatus(`已导出预设「${preset.name}」`);
+		} catch (err) {
+			setError(errorText(err));
+		} finally {
+			setExportingId((current) => (current === preset.id ? null : current));
 		}
 	};
 
@@ -346,6 +382,15 @@ export function PresetLibrarySection() {
 											onClick={() => void togglePreview(preset)}
 										>
 											{isPreviewOpen ? "收起预览" : "预览"}
+										</button>
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-label={`导出：${preset.name}`}
+											disabled={busy || exportingId === preset.id}
+											onClick={() => void exportPreset(preset)}
+										>
+											{exportingId === preset.id ? "导出中…" : "导出"}
 										</button>
 										<button
 											type="button"

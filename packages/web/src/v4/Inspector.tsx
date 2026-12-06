@@ -1,10 +1,12 @@
 import type {
 	ChannelProbeResult,
+	ContextBreakdownResponse,
 	FloorCost,
 	SandboxRejectionsView,
 } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
+import { ContextFullModal } from "./ContextFullModal";
 import { RerollStats } from "./RerollStats";
 import { formatFriendlyModelError } from "./model-errors";
 import { type RunTimelineView, buildRunTimeline } from "./run-timeline";
@@ -26,22 +28,148 @@ interface FloorCostRow {
 	readonly cost: FloorCost | null;
 }
 
-interface ContextBreakdown {
-	readonly breakdown: {
-		readonly totalTokens: number;
-		readonly categories: readonly {
-			readonly id: string;
-			readonly label: string;
-			readonly tokens: number;
-		}[];
-	} | null;
-}
-
 interface Rejection {
 	readonly id: number;
 	readonly kind: string;
 	readonly text: string;
 	readonly reason: string;
+}
+
+const CTX_COLOR: Readonly<Record<string, string>> = {
+	pref: "--ctx-pref",
+	timeline: "--ctx-timeline",
+	raw: "--ctx-raw",
+	state: "--ctx-state",
+	record: "--ctx-record",
+	wiki: "--ctx-wiki",
+	lore: "--ctx-lore",
+	director: "--ctx-director",
+	other: "--ctx-other",
+};
+
+export function InspectorError({
+	message,
+	onRetry,
+}: {
+	readonly message: string;
+	readonly onRetry: () => void;
+}) {
+	return (
+		<div className="v4err insp-err" role="alert">
+			<span>{message}</span>
+			<button type="button" className="btn ghost sm" onClick={onRetry}>
+				重试
+			</button>
+		</div>
+	);
+}
+
+/** 检视器上下文分层占比条与明细，纯 CSS 令牌驱动，便于复用与单测。 */
+export function InspectorContextSection({
+	data,
+	error,
+	onRetry,
+}: {
+	readonly data: ContextBreakdownResponse | null;
+	readonly error: string | null;
+	readonly onRetry: () => void;
+}) {
+	const breakdown = data?.breakdown ?? null;
+	const categories = breakdown?.categories ?? [];
+	const catTotal = categories.reduce((sum, item) => sum + item.tokens, 0);
+	const budgetTokens = breakdown?.budgetTokens ?? 0;
+	const budgetPct =
+		breakdown !== null && budgetTokens > 0
+			? Math.min(100, Math.round((breakdown.totalTokens / budgetTokens) * 100))
+			: null;
+	const droppedCount = data?.droppedCount ?? 0;
+	const nonZeroCategories = categories.filter((item) => item.tokens > 0);
+
+	return (
+		<section aria-label="上下文">
+			<h3>
+				上下文
+				{breakdown === null
+					? ""
+					: ` · ${formatTokenCount(breakdown.totalTokens)}`}
+			</h3>
+			{error !== null ? (
+				<InspectorError message={error} onRetry={onRetry} />
+			) : breakdown === null ? (
+				<p className="muted">暂无</p>
+			) : (
+				<>
+					<div className="insp-ctx-meta">
+						<span>
+							{budgetPct !== null
+								? `总预算使用率 ${budgetPct}%（${formatTokens(breakdown.totalTokens)} / ${formatTokens(budgetTokens)} token）`
+								: `共 ${formatTokenCount(breakdown.totalTokens)}`}
+						</span>
+						<span
+							style={{ display: "inline-flex", alignItems: "center", gap: 6 }}
+						>
+							{budgetPct !== null && budgetPct >= 90 ? (
+								<span className="pill bad">接近上限</span>
+							) : null}
+							{droppedCount > 0 ? (
+								<span className="pill mute">未带入 {droppedCount} 项</span>
+							) : null}
+						</span>
+					</div>
+					{nonZeroCategories.length > 0 && catTotal > 0 ? (
+						<div
+							className="insp-ctx-bar"
+							role="img"
+							aria-label={`上下文各分层 token 占比：${nonZeroCategories
+								.map(
+									(item) =>
+										`${item.label} ${Math.round((item.tokens / catTotal) * 100)}%`,
+								)
+								.join("、")}`}
+						>
+							{nonZeroCategories.map((item) => {
+								const pct = Math.round((item.tokens / catTotal) * 100);
+								return (
+									<span
+										key={item.id}
+										className="insp-ctx-seg"
+										style={{
+											flex: item.tokens,
+											background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+										}}
+										title={`${item.label}：${formatTokenCount(item.tokens)}（${pct}%）`}
+									/>
+								);
+							})}
+						</div>
+					) : null}
+					<dl>
+						{categories.map((item) => {
+							const pct =
+								catTotal > 0 ? Math.round((item.tokens / catTotal) * 100) : 0;
+							return (
+								<div key={item.id}>
+									<dt className="insp-ctx-label">
+										<i
+											className="insp-ctx-dot"
+											style={{
+												background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+											}}
+										/>
+										{item.label}
+									</dt>
+									<dd className="num">
+										{formatTokenCount(item.tokens)}
+										{catTotal > 0 ? ` · ${pct}%` : ""}
+									</dd>
+								</div>
+							);
+						})}
+					</dl>
+				</>
+			)}
+		</section>
+	);
 }
 
 const ROLES = [
@@ -97,18 +225,68 @@ export function Inspector({
 }) {
 	const toast = useToast();
 	const [refreshTick, setRefreshTick] = useState(0);
+	const [contextModalNodeId, setContextModalNodeId] = useState<string | null>(
+		null,
+	);
+	const asideRef = useRef<HTMLElement | null>(null);
+	const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+	const modalReturnFocusRef = useRef<HTMLElement | null>(null);
+
+	// 开板移入焦点，关板还原焦点到触发元素。
+	useEffect(() => {
+		const previous =
+			typeof document !== "undefined" &&
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+		(closeBtnRef.current ?? asideRef.current)?.focus({ preventScroll: true });
+		return () => {
+			if (previous?.isConnected && typeof previous.focus === "function") {
+				previous.focus({ preventScroll: true });
+			}
+		};
+	}, []);
+
+	// 切换故事时收起嵌套的完整上下文弹窗。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在故事变更时重置嵌套弹窗
+	useEffect(() => {
+		setContextModalNodeId(null);
+	}, [storyId]);
 
 	useEffect(() => {
 		const close = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
 			if (event.key === "Escape") {
+				// 嵌套的完整上下文弹窗打开时优先由弹窗自己响应 Esc。
+				if (contextModalNodeId !== null) return;
 				event.preventDefault();
 				onClose();
 			}
 		};
 		window.addEventListener("keydown", close);
 		return () => window.removeEventListener("keydown", close);
-	}, [onClose]);
+	}, [onClose, contextModalNodeId]);
+
+	const openContextFull = useCallback((nodeId: string) => {
+		if (
+			typeof document !== "undefined" &&
+			document.activeElement instanceof HTMLElement
+		) {
+			modalReturnFocusRef.current = document.activeElement;
+		}
+		setContextModalNodeId(nodeId);
+	}, []);
+
+	const closeContextFull = useCallback(() => {
+		setContextModalNodeId(null);
+		const target = modalReturnFocusRef.current;
+		modalReturnFocusRef.current = null;
+		if (target?.isConnected && typeof target.focus === "function") {
+			target.focus({ preventScroll: true });
+		} else {
+			closeBtnRef.current?.focus({ preventScroll: true });
+		}
+	}, []);
 
 	const triggerRefresh = () => {
 		setRefreshTick((n) => n + 1);
@@ -120,6 +298,8 @@ export function Inspector({
 			{/* biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理 */}
 			<div className="inspscrim" aria-hidden="true" onClick={onClose} />
 			<aside
+				ref={asideRef}
+				tabIndex={-1}
 				className="inspector"
 				// biome-ignore lint/a11y/useSemanticElements: 抽屉随状态挂载，不用 dialog 元素的开合接口
 				role="dialog"
@@ -138,6 +318,7 @@ export function Inspector({
 							刷新
 						</button>
 						<button
+							ref={closeBtnRef}
 							type="button"
 							className="btn ghost sm"
 							aria-label="关闭检视器"
@@ -148,7 +329,11 @@ export function Inspector({
 					</div>
 				</header>
 				{storyId === null ? null : (
-					<StoryInspector storyId={storyId} refreshTick={refreshTick} />
+					<StoryInspector
+						storyId={storyId}
+						refreshTick={refreshTick}
+						onOpenContextFull={openContextFull}
+					/>
 				)}
 				<CanonExtractionSection
 					onNavigate={onClose}
@@ -156,6 +341,15 @@ export function Inspector({
 				/>
 				<ProbeSection onNavigate={onClose} refreshTick={refreshTick} />
 			</aside>
+			{storyId !== null && contextModalNodeId !== null ? (
+				<ContextFullModal
+					open
+					storyId={storyId}
+					nodeId={contextModalNodeId}
+					onClose={closeContextFull}
+					onReinjectChanged={() => setRefreshTick((n) => n + 1)}
+				/>
+			) : null}
 		</>
 	);
 }
@@ -163,9 +357,11 @@ export function Inspector({
 function StoryInspector({
 	storyId,
 	refreshTick,
+	onOpenContextFull,
 }: {
 	readonly storyId: string;
 	readonly refreshTick: number;
+	readonly onOpenContextFull: (nodeId: string) => void;
 }) {
 	const toast = useToast();
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -173,9 +369,17 @@ function StoryInspector({
 		() => api.get(sp(storyId, "/floors")),
 		[storyId, refreshTick],
 	);
-	const context = useLoad<ContextBreakdown>(
-		() => api.get(sp(storyId, "/context")),
-		[storyId, refreshTick],
+	const context = useLoad<ContextBreakdownResponse>(
+		() =>
+			api.get(
+				sp(
+					storyId,
+					selectedNodeId === null
+						? "/context"
+						: `/context?nodeId=${encodeURIComponent(selectedNodeId)}`,
+				),
+			),
+		[storyId, selectedNodeId, refreshTick],
 	);
 	const jobs = useLoad(() => api.getJobs(storyId), [storyId, refreshTick]);
 	const memory = useLoad<{ rejections: readonly Rejection[] }>(
@@ -231,7 +435,7 @@ function StoryInspector({
 				: cost.cached !== null && cost.input !== null && cost.input > 0
 					? Math.min(1, cost.cached / cost.input)
 					: null;
-	const breakdown = context.data?.breakdown ?? null;
+	const fullContextNodeId = activeFloor?.nodeId ?? context.data?.nodeId ?? null;
 	const calls = jobs.data?.calls;
 	const counts = jobs.data?.counts;
 	const budget = jobs.data?.budget;
@@ -267,24 +471,37 @@ function StoryInspector({
 					<h3 style={{ margin: 0 }}>
 						本轮{activeFloor === undefined ? "" : ` · 第 ${activeFloor.no} 楼`}
 					</h3>
-					{costFloors.length > 1 ? (
-						<select
-							className="v4in"
-							aria-label="切换查看楼层"
-							style={{ width: "auto", padding: "3px 8px", fontSize: 12 }}
-							value={activeFloor?.nodeId ?? ""}
-							onChange={(event) => setSelectedNodeId(event.target.value)}
-						>
-							{[...costFloors].reverse().map((floor) => (
-								<option key={floor.nodeId} value={floor.nodeId}>
-									第 {floor.no} 楼
-									{floor.nodeId === latestFloor?.nodeId ? "（最新）" : ""}
-								</option>
-							))}
-						</select>
-					) : null}
+					<div className="insp-turn-acts">
+						{costFloors.length > 1 ? (
+							<select
+								className="v4in"
+								aria-label="切换查看楼层"
+								style={{ width: "auto", padding: "3px 8px", fontSize: 12 }}
+								value={activeFloor?.nodeId ?? ""}
+								onChange={(event) => setSelectedNodeId(event.target.value)}
+							>
+								{[...costFloors].reverse().map((floor) => (
+									<option key={floor.nodeId} value={floor.nodeId}>
+										第 {floor.no} 楼
+										{floor.nodeId === latestFloor?.nodeId ? "（最新）" : ""}
+									</option>
+								))}
+							</select>
+						) : null}
+						{fullContextNodeId !== null ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => onOpenContextFull(fullContextNodeId)}
+							>
+								查看完整上下文
+							</button>
+						) : null}
+					</div>
 				</div>
-				{cost === null ? (
+				{floors.error !== null ? (
+					<InspectorError message={floors.error} onRetry={floors.reload} />
+				) : cost === null ? (
 					<p className="muted">暂无</p>
 				) : (
 					<dl>
@@ -320,29 +537,16 @@ function StoryInspector({
 			cost.mode === "fast" ? null : (
 				<RunSection key={activeFloor.nodeId} nodeId={activeFloor.nodeId} />
 			)}
-			<section aria-label="上下文">
-				<h3>
-					上下文
-					{breakdown === null
-						? ""
-						: ` · ${formatTokenCount(breakdown.totalTokens)}`}
-				</h3>
-				{breakdown === null ? (
-					<p className="muted">暂无</p>
-				) : (
-					<dl>
-						{breakdown.categories.map((item) => (
-							<div key={item.id}>
-								<dt>{item.label}</dt>
-								<dd className="num">{formatTokenCount(item.tokens)}</dd>
-							</div>
-						))}
-					</dl>
-				)}
-			</section>
+			<InspectorContextSection
+				data={context.data}
+				error={context.error}
+				onRetry={context.reload}
+			/>
 			<section aria-label="后台任务">
 				<h3>后台任务</h3>
-				{counts === undefined || calls === undefined ? (
+				{jobs.error !== null ? (
+					<InspectorError message={jobs.error} onRetry={jobs.reload} />
+				) : counts === undefined || calls === undefined ? (
 					<p className="muted">暂无</p>
 				) : (
 					<>
@@ -429,7 +633,9 @@ function StoryInspector({
 			</section>
 			<section aria-label="拒收">
 				<h3>拒收</h3>
-				{(memory.data?.rejections ?? []).length === 0 ? (
+				{memory.error !== null ? (
+					<InspectorError message={memory.error} onRetry={memory.reload} />
+				) : (memory.data?.rejections ?? []).length === 0 ? (
 					<p className="muted">无</p>
 				) : (
 					<ul className="insplist">
@@ -443,7 +649,9 @@ function StoryInspector({
 			</section>
 			<section aria-label="沙箱拒绝">
 				<h3>沙箱拒绝</h3>
-				{(sandbox.data?.rejections ?? []).length === 0 ? (
+				{sandbox.error !== null ? (
+					<InspectorError message={sandbox.error} onRetry={sandbox.reload} />
+				) : (sandbox.data?.rejections ?? []).length === 0 ? (
 					<p className="muted">无</p>
 				) : (
 					<ul className="insplist">
@@ -496,7 +704,9 @@ function RunSection({ nodeId }: { readonly nodeId: string }) {
 		<section aria-label="运行记录">
 			<h3>运行记录 · {typeof view === "string" ? "" : view.statusLabel}</h3>
 			{typeof view === "string" ? (
-				<p className="v4err">{view}</p>
+				<p className="v4err" role="alert">
+					{view}
+				</p>
 			) : (
 				<ol className="insplist run-steps">
 					{view.rows.map((row) => (
@@ -550,7 +760,7 @@ function CanonExtractionSection({
 			</div>
 			<p className="muted">一次性导入，不计入每楼后台预算。</p>
 			{overview.error !== null ? (
-				<p className="v4err">{overview.error}</p>
+				<InspectorError message={overview.error} onRetry={overview.reload} />
 			) : books.length === 0 ? (
 				<p className="muted">还没有原著</p>
 			) : (
@@ -669,7 +879,9 @@ function ProbeSection({
 							</button>
 						</div>
 						{result === undefined ? null : typeof result === "string" ? (
-							<p className="v4err">{result}</p>
+							<p className="v4err" role="alert">
+								{result}
+							</p>
 						) : (
 							<dl>
 								<dt>模型</dt>

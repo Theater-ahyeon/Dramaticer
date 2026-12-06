@@ -19,6 +19,7 @@ import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
 import { LoreSimulatePanel } from "./LoreSimulatePanel";
 import { SandboxStoragePanel } from "./SandboxStoragePanel";
+import { exportStoryLoreFile } from "./story-export";
 import {
 	Cover,
 	Seg,
@@ -476,6 +477,20 @@ export function Lore() {
 									恢复原卡
 								</button>
 							)}
+							<button
+								type="button"
+								className="btn"
+								disabled={data.entries.length === 0}
+								onClick={() => {
+									exportStoryLoreFile(
+										data.cardName ?? (title || storyId),
+										data.entries,
+									);
+									toast(`已导出 ${data.entries.length} 条设定为世界书 JSON`);
+								}}
+							>
+								导出设定
+							</button>
 						</>
 					) : null}
 					<button
