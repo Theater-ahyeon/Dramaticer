@@ -5,7 +5,7 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { downloadBinaryFile } from "./story-export";
+import { exportBackupFile } from "./story-export";
 import { errorText } from "./ui";
 
 function formatBytes(bytes: number): string {
@@ -47,16 +47,7 @@ export function BackupSection() {
 		setError(null);
 		setMessage(null);
 		try {
-			const downloaded = await api.downloadBackup(mode);
-			const fallbackName =
-				mode === "full"
-					? "dramaticer-backup-full.zip"
-					: "dramaticer-backup.sqlite";
-			downloadBinaryFile(
-				downloaded.filename ?? fallbackName,
-				downloaded.bytes,
-				mode === "full" ? "application/zip" : "application/octet-stream",
-			);
+			await exportBackupFile(mode);
 			setMessage(
 				mode === "full"
 					? "已开始下载完整备份（含数据库与插图）"

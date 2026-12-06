@@ -2,6 +2,7 @@ import type { SandboxStorageSnapshotView } from "@dramaticer/protocol";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { api } from "../api";
 import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
+import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { errorText, useAct, useToast } from "./ui";
 
 const IDB_STORAGE_PREFIX = "__st_idb_v1__:";
@@ -373,15 +374,11 @@ export function SandboxStoragePanel({
 			null,
 			2,
 		);
-		const blob = new Blob([payload], {
-			type: "application/json;charset=utf-8",
-		});
-		const url = URL.createObjectURL(blob);
-		const anchor = document.createElement("a");
-		anchor.href = url;
-		anchor.download = `sandbox-storage-${storyId}.json`;
-		anchor.click();
-		URL.revokeObjectURL(url);
+		downloadTextFile(
+			`sandbox-storage-${sanitizeExportFileStem(storyId, "story")}.json`,
+			payload,
+			"application/json;charset=utf-8",
+		);
 		toast("已导出存储数据 JSON");
 	};
 

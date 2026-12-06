@@ -51,7 +51,7 @@ import {
 	shouldRenderOptimisticSaid,
 } from "./model-errors";
 import { extractCleanProse } from "./play-bookmarks";
-import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
+import { MODE_STAGES, PAGE, WHY, reachedStage } from "./play-session-types";
 import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
 import { TLink, errorText, isImeComposing, sp, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
@@ -1592,6 +1592,25 @@ export function PlayFloorList({
 		[nodes, visibleWindowCount],
 	);
 
+	// 当 loadOlder（不论由顶部按钮还是检索条触发）向前拼接更早楼层时，同步扩展窗口，避免刚拉回的楼层仍被窗口隐藏。
+	const prevNodeWindowRef = useRef<{
+		readonly storyId: string;
+		readonly firstId: string | null;
+		readonly count: number;
+	}>({ storyId, firstId: nodes[0]?.id ?? null, count: nodes.length });
+	useEffect(() => {
+		const prev = prevNodeWindowRef.current;
+		const firstId = nodes[0]?.id ?? null;
+		prevNodeWindowRef.current = { storyId, firstId, count: nodes.length };
+		if (prev.storyId !== storyId) return;
+		const added = nodes.length - prev.count;
+		if (added > 0 && prev.firstId !== null && firstId !== prev.firstId) {
+			setVisibleWindowCount((count) =>
+				count >= nodes.length ? count : Math.max(count + added, nodes.length),
+			);
+		}
+	}, [storyId, nodes]);
+
 	// 搜楼/书签/外链跳到窗口外更早楼层时自动展开窗口并滚入视口。
 	useEffect(() => {
 		if (hiddenCount <= 0) return;
@@ -2192,29 +2211,27 @@ export function PlayFloorList({
 	return (
 		<>
 			<div id="script">
-				{path.data?.hasMore && hiddenCount === 0 ? (
-					<button
-						type="button"
-						className="btn ghost sm older"
-						onClick={session.loadOlder}
-					>
-						更早的楼层
-					</button>
-				) : null}
-				{hiddenCount > 0 ? (
-					<div className="flr-window-bar" aria-label="展开历史楼层">
+				{hiddenCount > 0 || path.data?.hasMore ? (
+					<div className="flr-window-bar" aria-label="加载更早楼层">
 						<button
 							type="button"
 							className="btn ghost sm older"
 							onClick={() => {
-								expandScrollHeightRef.current =
-									document.documentElement.scrollHeight;
-								setVisibleWindowCount((count) =>
-									Math.min(nodes.length, count + FLOOR_WINDOW_STEP),
+								if (hiddenCount > 0) {
+									expandScrollHeightRef.current =
+										document.documentElement.scrollHeight;
+									setVisibleWindowCount((count) =>
+										Math.min(nodes.length, count + FLOOR_WINDOW_STEP),
+									);
+									return;
+								}
+								setVisibleWindowCount(
+									(count) => Math.max(count, nodes.length) + PAGE,
 								);
+								session.loadOlder();
 							}}
 						>
-							展开更早 {hiddenCount} 楼
+							更早的楼层
 						</button>
 						{hiddenCount > FLOOR_WINDOW_STEP ? (
 							<button

@@ -19,6 +19,7 @@ import {
 	CHAPTER_KIND_LABELS,
 	formatChars,
 } from "./canon-labels";
+import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { TLink, formatTokens, useAct, useLoad, useToast } from "./ui";
 
 const KIND_OPTIONS = Object.entries(CHAPTER_KIND_LABELS) as [
@@ -310,15 +311,15 @@ export function CanonBook() {
 	const exportPackage = () => {
 		void run(async () => {
 			const payload = await api.exportCanonPackage(bookId, includeText);
-			const blob = new Blob([JSON.stringify(payload, null, 2)], {
-				type: "application/json",
-			});
-			const url = URL.createObjectURL(blob);
-			const link = document.createElement("a");
-			link.href = url;
-			link.download = `${detail.data?.book.title ?? "原著"}.canon.json`;
-			link.click();
-			URL.revokeObjectURL(url);
+			const stem = sanitizeExportFileStem(
+				detail.data?.book.title ?? "原著",
+				"原著",
+			);
+			downloadTextFile(
+				`${stem}.canon.json`,
+				JSON.stringify(payload, null, 2),
+				"application/json;charset=utf-8",
+			);
 		}, "已导出原著包");
 	};
 

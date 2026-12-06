@@ -52,14 +52,20 @@ describe("parseSseStream", () => {
 		]);
 	});
 
-	it("忽略注释、id 与 retry 字段", async () => {
+	it("解析并透传数字 id 字段，忽略注释、retry 与非数字 id", async () => {
 		const events = await collect(
 			streamOf([
 				": keep-alive\n\n",
 				'id: 7\nretry: 100\n: 注释\nevent: text.delta\ndata: {"delta":"a"}\n\n',
+				'id: not-a-number\nevent: text.delta\ndata: {"delta":"b"}\n\n',
+				'id: 99\nevent: heartbeat\ndata: {}\n\nevent: text.delta\ndata: {"delta":"c"}\n\n',
 			]),
 		);
-		expect(events).toEqual([{ event: "text.delta", data: { delta: "a" } }]);
+		expect(events).toEqual([
+			{ event: "text.delta", data: { delta: "a" }, id: 7 },
+			{ event: "text.delta", data: { delta: "b" } },
+			{ event: "text.delta", data: { delta: "c" } },
+		]);
 	});
 
 	it("多行 data 用换行连接后解析", async () => {

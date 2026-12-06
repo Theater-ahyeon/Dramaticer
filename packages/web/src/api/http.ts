@@ -3,9 +3,8 @@ import {
 	type ApiErrorBody,
 	type ApiErrorResponse,
 	SSE_EVENT_NAMES,
-	type SseEvent,
 } from "@dramaticer/protocol";
-import { parseSseStream } from "./sse";
+import { type SseEvent, parseSseStream } from "./sse";
 
 export type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
