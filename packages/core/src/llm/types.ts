@@ -98,6 +98,8 @@ export interface LlmChannel extends LlmChannelLimits {
 	readonly id: string;
 	readonly baseUrl: string;
 	readonly apiKey: string;
+	/** 开启后，在允许续写的正文请求中检测到句尾异常中断或未闭合标签时自动续拼。 */
+	readonly autoContinueOnTruncation?: boolean;
 	stream(request: LlmProviderRequest): LlmProviderStream;
 }
 

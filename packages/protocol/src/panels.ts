@@ -675,6 +675,43 @@ export interface StoryLorePreviewView {
 	readonly reason: string;
 }
 
+export type LoreSimulateMatchKind = "constant" | "index" | "keyword" | "entity";
+
+export interface StoryLoreSimulateRequest {
+	readonly text: string;
+	readonly includeRecentFloors?: boolean;
+	readonly tokenLimit?: number;
+}
+
+export interface StoryLoreSimulateHitView {
+	readonly id: string;
+	readonly name: string;
+	readonly kind: ImportEntryKind;
+	readonly constant: boolean;
+	readonly matchKind: LoreSimulateMatchKind;
+	readonly matchedKeywords: readonly string[];
+	readonly matchedAliases: readonly string[];
+	readonly score: number;
+	readonly tokens: number;
+	readonly budgetDropped: boolean;
+	readonly reason: string;
+}
+
+export interface StoryLoreSimulateResponse {
+	readonly storyId: string;
+	readonly importMode: ImportMode;
+	readonly totalEntries: number;
+	readonly activeEntries: number;
+	readonly disabledEntries: number;
+	readonly excludedEntries: number;
+	readonly scannedRecentFloors: number;
+	readonly tokenLimit: number;
+	readonly totalTokens: number;
+	readonly keptTokens: number;
+	readonly droppedCount: number;
+	readonly hits: readonly StoryLoreSimulateHitView[];
+}
+
 export interface LoreEditHistoryView {
 	readonly edits: readonly PlayerEdit[];
 }

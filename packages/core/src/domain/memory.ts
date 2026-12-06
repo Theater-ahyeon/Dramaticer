@@ -236,6 +236,48 @@ export interface NewLoreEntryInput {
 	readonly createdAt?: string;
 }
 
+/** 单条世界书条目命中当前文本的明细（用于 0-LLM 试测与溯源，I1 领域中性）。 */
+export interface LoreEntryMatchDetail {
+	readonly score: number;
+	readonly matchedKeywords: readonly string[];
+	readonly matchedAliases: readonly string[];
+}
+
+/**
+ * 计算一条非恒常条目对当前文本的命中明细与分数：主关键词命中一次算一分，
+ * 关联实体的名称或别名命中算两分。零分表示没有命中。
+ */
+export function explainLoreEntryMatch(
+	entry: LoreEntry,
+	normalizedQuery: string,
+	entityAliases: readonly string[],
+): LoreEntryMatchDetail {
+	let score = 0;
+	const seenKeywords = new Set<string>();
+	const matchedKeywords: string[] = [];
+	for (const keyword of entry.keywords) {
+		const normalized = normalizeEntityName(keyword);
+		if (normalized.length === 0 || seenKeywords.has(normalized)) continue;
+		seenKeywords.add(normalized);
+		if (normalizedQuery.includes(normalized)) {
+			score += 1;
+			matchedKeywords.push(keyword);
+		}
+	}
+	const seenEntities = new Set<string>();
+	const matchedAliases: string[] = [];
+	for (const alias of entityAliases) {
+		const normalized = normalizeEntityName(alias);
+		if (normalized.length === 0 || seenEntities.has(normalized)) continue;
+		seenEntities.add(normalized);
+		if (normalizedQuery.includes(normalized)) {
+			matchedAliases.push(alias);
+		}
+	}
+	if (matchedAliases.length > 0) score += 2;
+	return { score, matchedKeywords, matchedAliases };
+}
+
 /**
  * 计算一条非恒常条目对当前对话的命中分数：主关键词命中一次算一分，
  * 关联实体的名称或别名命中算两分。零分表示没有命中。
@@ -245,25 +287,7 @@ export function loreEntryMatchScore(
 	normalizedQuery: string,
 	entityAliases: readonly string[],
 ): number {
-	let score = 0;
-	const seenKeywords = new Set<string>();
-	for (const keyword of entry.keywords) {
-		const normalized = normalizeEntityName(keyword);
-		if (normalized.length === 0 || seenKeywords.has(normalized)) continue;
-		seenKeywords.add(normalized);
-		if (normalizedQuery.includes(normalized)) score += 1;
-	}
-	const seenEntities = new Set<string>();
-	for (const alias of entityAliases) {
-		const normalized = normalizeEntityName(alias);
-		if (normalized.length === 0 || seenEntities.has(normalized)) continue;
-		seenEntities.add(normalized);
-		if (normalizedQuery.includes(normalized)) {
-			score += 2;
-			break;
-		}
-	}
-	return score;
+	return explainLoreEntryMatch(entry, normalizedQuery, entityAliases).score;
 }
 
 /** 条目去重用的内容键：同一实体或同一规范化正文只保留第一次出现。 */

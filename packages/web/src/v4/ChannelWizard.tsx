@@ -117,6 +117,9 @@ function currentUpdate(view: ChannelsView): {
 			retryBaseDelayMs: channel.retryBaseDelayMs,
 			timeoutMs: channel.timeoutMs,
 			cacheRetention: channel.cacheRetention,
+			...(channel.autoContinueOnTruncation
+				? { autoContinueOnTruncation: true }
+				: {}),
 		};
 	}
 	const models: Record<string, ModelUpdateInput> = {};
@@ -272,6 +275,9 @@ export function ChannelWizard({
 				retryBaseDelayMs: existing?.retryBaseDelayMs ?? 1000,
 				timeoutMs: existing?.timeoutMs ?? 120000,
 				cacheRetention: existing?.cacheRetention ?? "short",
+				...(existing?.autoContinueOnTruncation
+					? { autoContinueOnTruncation: true }
+					: {}),
 			};
 			const aliasFor = (id: string) => `${channelId}-${slug(id)}`;
 			const writerAlias = aliasFor(writerId);

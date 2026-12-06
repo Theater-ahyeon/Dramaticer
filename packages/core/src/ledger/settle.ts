@@ -161,7 +161,7 @@ export function applySettlementProposals(
 			}
 			const gateway =
 				perFloorAllowedDiffs.length === 0
-					? { accepted: [], rejected: [] }
+					? { accepted: [], rejected: [], clamped: [] }
 					: commitGuardedLedgerWrites(store, {
 							storyId: window.storyId,
 							nodeId: plan.nodeId,
@@ -170,11 +170,17 @@ export function applySettlementProposals(
 							allowedPrefixes: options.allowedPrefixes,
 							writer,
 							proposals: perFloorAllowedDiffs,
+							previousSnapshots: new Map([[plan.nodeId, previousSnapshot]]),
 						});
 			const fills: LedgerRepair[] = gateway.accepted.map((diff) => ({
 				path: diff.path,
 				action: "fill",
 				reason: diff.reason ?? "结算器补齐了本楼层没有写入的事实",
+			}));
+			const clampRepairs: LedgerRepair[] = gateway.clamped.map((item) => ({
+				path: item.path,
+				action: "clamp",
+				reason: item.reason,
 			}));
 			const guardRepairs: LedgerRepair[] = gateway.rejected.map((item) => ({
 				path: item.path,
@@ -185,6 +191,7 @@ export function applySettlementProposals(
 				!plan.rejected &&
 				gateway.accepted.length === 0 &&
 				gateway.rejected.length === 0 &&
+				gateway.clamped.length === 0 &&
 				plan.repairs.length === 0 &&
 				forbiddenRelationRepairs.length === 0
 					? "model"
@@ -198,6 +205,7 @@ export function applySettlementProposals(
 					...plan.repairs,
 					...forbiddenRelationRepairs,
 					...fills,
+					...clampRepairs,
 					...guardRepairs,
 				],
 			});

@@ -178,6 +178,13 @@ function parseChannel(
 			value.cacheRetention,
 			`${label}.cacheRetention`,
 		),
+		autoContinueOnTruncation:
+			value.autoContinueOnTruncation === undefined
+				? false
+				: requireBoolean(
+						value.autoContinueOnTruncation,
+						`${label}.autoContinueOnTruncation`,
+					),
 	};
 }
 

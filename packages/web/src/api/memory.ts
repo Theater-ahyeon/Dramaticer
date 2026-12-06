@@ -32,6 +32,8 @@ import type {
 	StoryDirectorPlanRequest,
 	StoryDirectorPlanView,
 	StoryEntitiesView,
+	StoryLoreSimulateRequest,
+	StoryLoreSimulateResponse,
 	StoryLoreView,
 	StoryProposalCreateRequest,
 	StoryProposalCreateResult,
@@ -199,6 +201,17 @@ export function createMemoryApi(http: HttpTransport) {
 
 		getLore: async (storyId: string): Promise<StoryLoreView> => {
 			return http.json<StoryLoreView>("GET", `${storyPath(storyId)}/lore`);
+		},
+
+		simulateStoryLore: async (
+			storyId: string,
+			request: StoryLoreSimulateRequest,
+		): Promise<StoryLoreSimulateResponse> => {
+			return http.json<StoryLoreSimulateResponse>(
+				"POST",
+				`${storyPath(storyId)}/lore/simulate`,
+				request,
+			);
 		},
 
 		getProposals: async (

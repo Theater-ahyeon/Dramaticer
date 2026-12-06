@@ -34,6 +34,7 @@ export function createLlmChannel(
 		retryBaseDelayMs: config.retryBaseDelayMs,
 		timeoutMs: config.timeoutMs,
 		cacheRetention: config.cacheRetention,
+		autoContinueOnTruncation: config.autoContinueOnTruncation === true,
 		env,
 	});
 }

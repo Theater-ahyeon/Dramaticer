@@ -5,6 +5,11 @@ import {
 	collectLockedStatePaths,
 	findLockingPrefix,
 } from "../../domain/edits.js";
+import {
+	LEDGER_NUMERIC_BOUNDS_KV_KEY,
+	type LedgerNumericBoundsMap,
+	parseLedgerNumericBounds,
+} from "../../domain/ledger-bounds.js";
 import { assertLedgerConfidence } from "../../domain/ledger.js";
 import type {
 	LedgerDiffsPort,
@@ -501,6 +506,29 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 	getStateSnapshotAtHead(storyId: string): StateSnapshot | null {
 		const head = this.#nodes.getHead(storyId);
 		return head === null ? null : this.getStateSnapshot(head.id);
+	}
+
+	getPreviousStateSnapshot(nodeId: string): StateSnapshot | null {
+		const node = this.#nodes.getNode(nodeId);
+		if (!node) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		if (node.parentId === null) return null;
+		return this.getStateSnapshot(node.parentId);
+	}
+
+	getLedgerNumericBounds(storyId: string): LedgerNumericBoundsMap {
+		const row = this.#db
+			.prepare("SELECT value FROM story_kv WHERE story_id = ? AND key = ?")
+			.get(storyId, LEDGER_NUMERIC_BOUNDS_KV_KEY) as
+			| { readonly value: string }
+			| undefined;
+		if (row === undefined) return {};
+		try {
+			return parseLedgerNumericBounds(JSON.parse(row.value));
+		} catch {
+			return {};
+		}
 	}
 
 	invalidateStateSnapshots(nodeIds: readonly string[]): void {

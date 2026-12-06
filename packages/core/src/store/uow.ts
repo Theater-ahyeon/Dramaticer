@@ -204,6 +204,10 @@ export function createUnitOfWorkPorts(
 			getInput().ledgerDiffs.getStateSnapshot(nodeId),
 		getStateSnapshotAtHead: (storyId) =>
 			getInput().ledgerDiffs.getStateSnapshotAtHead(storyId),
+		getPreviousStateSnapshot: (nodeId) =>
+			getInput().ledgerDiffs.getPreviousStateSnapshot?.(nodeId) ?? null,
+		getLedgerNumericBounds: (storyId) =>
+			getInput().ledgerDiffs.getLedgerNumericBounds?.(storyId) ?? {},
 		invalidateStateSnapshots: (nodeIds) =>
 			getInput().ledgerDiffs.invalidateStateSnapshots(nodeIds),
 		saveStateSnapshot: (nodeId, storyId, state, computedAt) =>

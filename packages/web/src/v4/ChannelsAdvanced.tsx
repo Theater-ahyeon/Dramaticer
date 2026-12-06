@@ -893,6 +893,24 @@ export function ChannelsAdvanced({
 										</select>
 									</Field>
 								</div>
+								<div className="channel-checkboxes">
+									<label className="settings-check">
+										<input
+											type="checkbox"
+											checked={channel.autoContinueOnTruncation}
+											onChange={(event) =>
+												updateChannel(index, {
+													autoContinueOnTruncation: event.target.checked,
+												})
+											}
+											disabled={busy}
+										/>
+										截断自动续写
+									</label>
+									<span className="muted">
+										检测回复异常截断或未闭合标签时自动续拼
+									</span>
+								</div>
 								<KeyState channel={channel} view={view} />
 								<div className="plan-toolbar">
 									{confirmDeleteKey === `channel:${channel.key}` ? (

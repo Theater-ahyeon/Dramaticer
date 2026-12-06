@@ -19,6 +19,8 @@ export interface ChannelView {
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
 	readonly cacheRetention: CacheRetention;
+	/** 检测回复异常截断或未闭合标签时自动续拼；缺省为 false。 */
+	readonly autoContinueOnTruncation?: boolean;
 }
 
 export interface ModelView {
@@ -73,6 +75,7 @@ export interface ChannelUpdateInput {
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
 	readonly cacheRetention?: CacheRetention;
+	readonly autoContinueOnTruncation?: boolean;
 }
 
 export interface ModelUpdateInput {

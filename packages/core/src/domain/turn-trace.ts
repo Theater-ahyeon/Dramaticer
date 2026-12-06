@@ -8,6 +8,7 @@ import {
 import type { ContextTrace } from "./context-trace.js";
 import type { ContextLayoutKind } from "./context.js";
 import type { TurnHookTraceEntry } from "./extensions.js";
+import type { LedgerNumericClampEvent } from "./ledger-bounds.js";
 import type {
 	LlmModelRole,
 	LlmStopReason,
@@ -295,4 +296,6 @@ export interface TurnTrace {
 	 * 超时跳过的提供者按缺失槽位处理，回合继续。
 	 */
 	readonly hooks?: readonly TurnHookTraceEntry[];
+	/** 本轮被 0-LLM 数值护栏自动钳制的台账写入；未触发时省略。 */
+	readonly ledgerClamps?: readonly LedgerNumericClampEvent[];
 }

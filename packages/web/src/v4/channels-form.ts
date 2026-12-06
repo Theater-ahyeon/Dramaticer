@@ -58,6 +58,7 @@ export interface ChannelFormDraft {
 	readonly retryBaseDelayMs: string;
 	readonly timeoutMs: string;
 	readonly cacheRetention: CacheRetention;
+	readonly autoContinueOnTruncation: boolean;
 }
 
 export interface ModelFormDraft {
@@ -116,6 +117,7 @@ export function buildChannelsDraft(view: ChannelsView): ChannelsFormDraft {
 			retryBaseDelayMs: String(channel.retryBaseDelayMs),
 			timeoutMs: String(channel.timeoutMs),
 			cacheRetention: channel.cacheRetention ?? "short",
+			autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
 		})),
 		models: view.models.map((model) => ({
 			key: nextDraftKey("model"),
@@ -161,6 +163,7 @@ export function newChannelDraft(): ChannelFormDraft {
 		retryBaseDelayMs: "1000",
 		timeoutMs: "300000",
 		cacheRetention: "short",
+		autoContinueOnTruncation: false,
 	};
 }
 
@@ -264,6 +267,9 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 				retryBaseDelayMs: retryBaseDelayMs ?? 0,
 				timeoutMs: timeoutMs ?? 1,
 				cacheRetention: channel.cacheRetention,
+				...(channel.autoContinueOnTruncation
+					? { autoContinueOnTruncation: true }
+					: {}),
 			};
 		}
 	});
@@ -547,6 +553,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
 	retryBaseDelayMs: "重试间隔",
 	timeoutMs: "超时",
 	cacheRetention: "缓存保鲜",
+	autoContinueOnTruncation: "截断自动续写",
 	contextWindow: "上下文窗口",
 	maxTokens: "输出上限",
 	reasoning: "思考",

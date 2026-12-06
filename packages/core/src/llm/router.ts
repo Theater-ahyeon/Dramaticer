@@ -148,7 +148,6 @@ export class LlmRouter implements LlmStreamingClient {
 			options.maxAttempts > 0
 				? options.maxAttempts
 				: undefined;
-		const totalRounds = 1 + continuationOptions.maxRounds;
 		/** 本次调用的输出上限；续写轮次与首轮共用这个上限。 */
 		const outputCap = request.maxTokens ?? route.model.maxTokens;
 		let outputTokens = 0;
@@ -198,10 +197,20 @@ export class LlmRouter implements LlmStreamingClient {
 			usage = addUsage(usage, round.usage);
 			outputTokens += roundOutputTokens(round, priorChars);
 			last = { result: round.result, channel: round.channel };
-			truncation = detectTruncation(
-				{ text: generatedText, stopReason: round.result.stopReason },
-				truncationOptions(continuationOptions),
+			const effectiveContinuation = resolveChannelContinuationOptions(
+				continuationOptions,
+				round.channel.autoContinueOnTruncation === true,
 			);
+			const totalRounds = 1 + effectiveContinuation.maxRounds;
+			const isToolUseStop =
+				round.result.stopReason === "toolUse" ||
+				round.result.toolCalls.length > 0;
+			truncation = isToolUseStop
+				? null
+				: detectTruncation(
+						{ text: generatedText, stopReason: round.result.stopReason },
+						truncationOptions(effectiveContinuation),
+					);
 			const interrupted =
 				round.result.stopReason === "error" &&
 				generatedText.length + generatedReasoning.length > 0;
@@ -210,7 +219,7 @@ export class LlmRouter implements LlmStreamingClient {
 				(maxAttempts === undefined || attempts < maxAttempts) &&
 				outputTokens < outputCap &&
 				((truncation !== null &&
-					continuationOptions.continueOn.includes(truncation)) ||
+					effectiveContinuation.continueOn.includes(truncation)) ||
 					interrupted);
 			if (!shouldContinue) break;
 			const nextSignature =
@@ -502,6 +511,30 @@ export class LlmRouter implements LlmStreamingClient {
 		if (ms <= 0) return;
 		await this.sleep(ms, signal);
 	}
+}
+
+const AUTO_CONTINUE_MAX_ROUNDS = 2;
+const AUTO_CONTINUE_REASONS: readonly LlmTruncationReason[] = [
+	"length",
+	"unclosed_tag",
+	"abrupt_end",
+];
+
+function resolveChannelContinuationOptions(
+	base: ResolvedContinuationOptions,
+	channelAutoContinue: boolean,
+): ResolvedContinuationOptions {
+	if (!channelAutoContinue || base.maxRounds <= 0) return base;
+	const continueOn = [...base.continueOn];
+	for (const reason of AUTO_CONTINUE_REASONS) {
+		if (!continueOn.includes(reason)) continueOn.push(reason);
+	}
+	return {
+		...base,
+		maxRounds: Math.max(base.maxRounds, AUTO_CONTINUE_MAX_ROUNDS),
+		continueOn,
+		detectAbruptEnd: true,
+	};
 }
 
 function truncationOptions(options: ResolvedContinuationOptions) {

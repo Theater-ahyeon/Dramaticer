@@ -360,6 +360,7 @@ export function buildChannelsView(
 				retryBaseDelayMs: channel.retryBaseDelayMs,
 				timeoutMs: channel.timeoutMs,
 				cacheRetention: channel.cacheRetention,
+				autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
 			};
 		}),
 		models: [...config.models.values()].map((model) => ({
@@ -449,6 +450,7 @@ export async function readAssistantChannelsSnapshot(
 				retryBaseDelayMs: channel.retryBaseDelayMs,
 				timeoutMs: channel.timeoutMs,
 				cacheRetention: channel.cacheRetention,
+				autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
 			};
 		}),
 		models: [...config.models.values()].map((model) => ({
@@ -499,6 +501,7 @@ export const CHANNEL_UPDATE_KEYS = [
 	"retryBaseDelayMs",
 	"timeoutMs",
 	"cacheRetention",
+	"autoContinueOnTruncation",
 ] as const;
 
 export const MODEL_UPDATE_KEYS = [
@@ -601,6 +604,16 @@ export function readChannelUpdate(
 		}
 		cacheRetention = raw.cacheRetention;
 	}
+	let autoContinueOnTruncation = false;
+	if (raw.autoContinueOnTruncation !== undefined) {
+		if (typeof raw.autoContinueOnTruncation !== "boolean") {
+			throw fieldError(
+				`${path}.autoContinueOnTruncation`,
+				`${path}.autoContinueOnTruncation 必须是布尔值`,
+			);
+		}
+		autoContinueOnTruncation = raw.autoContinueOnTruncation;
+	}
 	return {
 		api,
 		baseUrl: requireEnvText(raw.baseUrl, `${path}.baseUrl`, env),
@@ -618,6 +631,7 @@ export function readChannelUpdate(
 		),
 		timeoutMs: requireInteger(raw.timeoutMs, `${path}.timeoutMs`, 1),
 		cacheRetention,
+		autoContinueOnTruncation,
 	};
 }
 

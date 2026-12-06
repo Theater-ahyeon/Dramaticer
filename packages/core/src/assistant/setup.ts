@@ -38,6 +38,7 @@ export interface AssistantChannelsSnapshot {
 		readonly retryBaseDelayMs: number;
 		readonly timeoutMs: number;
 		readonly cacheRetention?: CacheRetention;
+		readonly autoContinueOnTruncation?: boolean;
 	}[];
 	readonly models: readonly {
 		readonly alias: string;

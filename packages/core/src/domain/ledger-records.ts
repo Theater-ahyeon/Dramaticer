@@ -11,12 +11,13 @@ import type { StateDiffOp, StoryTime } from "../timeline.js";
 import { mvuLedgerPath, validateLedgerDiff } from "./ledger-schema.js";
 import type { LedgerSource } from "./ledger.js";
 
-/** 结算器允许的修复动作：补值、删除非法条目、改写线索状态、拒绝与原文冲突的事实。 */
+/** 结算器允许的修复动作：补值、删除非法条目、改写线索状态、拒绝与原文冲突的事实、数值护栏钳制。 */
 export const LEDGER_REPAIR_ACTIONS = [
 	"fill",
 	"delete",
 	"rewrite_status",
 	"conflict",
+	"clamp",
 ] as const;
 export type LedgerRepairAction = (typeof LEDGER_REPAIR_ACTIONS)[number];
 
