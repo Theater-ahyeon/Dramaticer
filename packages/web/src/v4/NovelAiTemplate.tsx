@@ -86,7 +86,7 @@ export function NovelAiTemplateForm({
 				provider,
 				parameters: params,
 			});
-			setMessage("已保存。在故事设置的「生图」里选这个模板即可。");
+			setMessage("已保存。在故事设置的「功能 · 视觉舞台」里选这个模板即可。");
 			onSaved();
 		} catch (error) {
 			setMessage(error instanceof Error ? error.message : String(error));
@@ -227,9 +227,9 @@ export function NovelAiTemplateForm({
 						))}
 					</select>
 				</Row>
-				<Row label="固定 seed（留空随机）">
+				<Row label="固定随机种子（留空随机）">
 					<input
-						aria-label="固定 seed"
+						aria-label="固定随机种子"
 						type="number"
 						min={0}
 						step={1}
@@ -247,54 +247,60 @@ export function NovelAiTemplateForm({
 						}}
 					/>
 				</Row>
-				<Row label="Medium 档">
+				<label className="settings-check">
 					<input
 						aria-label="Medium 档"
 						type="checkbox"
 						checked={params.mediumTier}
 						onChange={(event) => set({ mediumTier: event.target.checked })}
 					/>
-				</Row>
-				<Row label="多样性增强">
+					<span>Medium 档</span>
+				</label>
+				<label className="settings-check">
 					<input
 						aria-label="多样性增强"
 						type="checkbox"
 						checked={params.varietyBoost}
 						onChange={(event) => set({ varietyBoost: event.target.checked })}
 					/>
-				</Row>
-				<Row label="按坐标排布人物">
+					<span>多样性增强</span>
+				</label>
+				<label className="settings-check">
 					<input
 						aria-label="按坐标排布人物"
 						type="checkbox"
 						checked={params.useCoords}
 						onChange={(event) => set({ useCoords: event.target.checked })}
 					/>
-				</Row>
-				<Row label="V5 straight_alpha">
+					<span>按坐标排布人物</span>
+				</label>
+				<label className="settings-check">
 					<input
-						aria-label="V5 straight_alpha"
+						aria-label="V5 透明通道修正"
 						type="checkbox"
 						checked={params.straightAlpha}
 						onChange={(event) => set({ straightAlpha: event.target.checked })}
 					/>
-				</Row>
-				<Row label="V5 tag_hint_qt">
+					<span>V5 透明通道修正</span>
+				</label>
+				<label className="settings-check">
 					<input
-						aria-label="V5 tag_hint_qt"
+						aria-label="V5 启用画质标签提示"
 						type="checkbox"
 						checked={params.tagHintQt}
 						onChange={(event) => set({ tagHintQt: event.target.checked })}
 					/>
-				</Row>
-				<Row label="V5 tag_hint_uc_preset">
+					<span>V5 启用画质标签提示</span>
+				</label>
+				<label className="settings-check">
 					<input
-						aria-label="V5 tag_hint_uc_preset"
+						aria-label="V5 启用负面预设提示"
 						type="checkbox"
 						checked={params.tagHintUcPreset}
 						onChange={(event) => set({ tagHintUcPreset: event.target.checked })}
 					/>
-				</Row>
+					<span>V5 启用负面预设提示</span>
+				</label>
 				<Row label="画质标签（加在提示词后）">
 					<input
 						value={params.qualityTags}

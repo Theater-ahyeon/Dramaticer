@@ -157,7 +157,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 
 	const imageSection = page.getByRole("region", { name: "生图" });
 	await expect(imageSection).toBeVisible();
-	await imageSection.getByLabel("workflow").selectOption(workflowId);
+	await imageSection.getByLabel("生图模板").selectOption(workflowId);
 	for (const trigger of ["manual", "scene_end"] as const) {
 		await imageSection.getByLabel("触发频率").selectOption(trigger);
 		await page.getByRole("button", { name: "保存生图设置" }).click();

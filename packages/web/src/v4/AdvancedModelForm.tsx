@@ -65,7 +65,7 @@ export function AdvancedModelForm({
 							placeholder="main"
 						/>
 					</Field>
-					<Field label="上下文预算 token">
+					<Field label="上下文预算（字量）">
 						<input
 							type="text"
 							inputMode="numeric"
@@ -76,7 +76,7 @@ export function AdvancedModelForm({
 							disabled={settingsBusy}
 						/>
 					</Field>
-					<Field label="输出上限 token">
+					<Field label="输出上限（字量）">
 						<input
 							type="text"
 							inputMode="numeric"
@@ -157,9 +157,9 @@ export function AdvancedModelForm({
 					</Field>
 				</div>
 			</section>
-			<section className="director-section" aria-label="深回合">
+			<section className="director-section" aria-label="深度">
 				<header className="director-section-head">
-					<h2>深回合</h2>
+					<h2>深度</h2>
 					<span className="ledger-tag">只用作防失控上限</span>
 				</header>
 				<div className="settings-grid">

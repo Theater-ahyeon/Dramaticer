@@ -160,7 +160,7 @@ export const FEATURE_SWITCHES: readonly FeatureSwitchDefinition[] = [
 	defineSwitch({
 		id: "scribe",
 		group: "memory",
-		label: "场记",
+		label: "自动记录",
 		description: "每楼写完后记下状态变化、在场者和这一楼的节拍",
 		capability: null,
 		kind: "toggle",
@@ -200,7 +200,7 @@ export const FEATURE_SWITCHES: readonly FeatureSwitchDefinition[] = [
 	defineSwitch({
 		id: "reunion",
 		group: "memory",
-		label: "重逢注入",
+		label: "重逢提醒",
 		description: "久未出场的人物再次登场时，自动带上他的档案",
 		capability: "entities",
 		kind: "toggle",

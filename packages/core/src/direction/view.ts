@@ -425,7 +425,7 @@ export function readDirectionView(
 			opens.push({
 				id: `note:${note.id}`,
 				kind: "note",
-				label: "场记",
+				label: "自动记录",
 				text: typeof value === "string" ? value : note.text,
 				detail: null,
 				source: typeof value === "string" ? "player" : "ai",

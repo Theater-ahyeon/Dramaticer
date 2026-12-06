@@ -111,7 +111,10 @@ export function StorySandboxContextProvider({
 	useEffect(() => {
 		if (openMode === "closed") return;
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setOpenMode("closed");
+			if (event.key === "Escape" && !event.defaultPrevented) {
+				event.preventDefault();
+				setOpenMode("closed");
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);

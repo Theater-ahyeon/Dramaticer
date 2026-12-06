@@ -381,7 +381,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 			.locator(".subtabs")
 			.getByRole("button", { name: "高级" })
 			.click();
-		const budgetInput = page.getByLabel("上下文预算 token");
+		const budgetInput = page.getByLabel("上下文预算（字量）");
 		await expect(budgetInput).toBeVisible();
 		await budgetInput.fill("450");
 		await page.getByRole("button", { name: "保存故事设置" }).click();

@@ -146,4 +146,132 @@ test.describe("命令面板与手机全流程", () => {
 		).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	});
+
+	test("P2 打磨：左对齐正文、停靠栏预算占比、结构化局面、空约束收起、悬停暂停撤销与 Esc 中断", async ({
+		page,
+	}) => {
+		test.setTimeout(120_000);
+		const storyId = `e2e-p2-${randomUUID()}`;
+		await createStory(page, storyId);
+
+		// 导入卡并在故事页推一楼以生成上下文构成
+		await page.goto(`/stories/${storyId}/lore`);
+		await page.getByRole("button", { name: "导入", exact: true }).click();
+		const form = page.getByRole("region", { name: "导入" });
+		await form.getByLabel("角色卡文件").setInputFiles({
+			name: "lin-xue.json",
+			mimeType: "application/json",
+			buffer: Buffer.from(JSON.stringify(CARD), "utf8"),
+		});
+		await form.getByRole("button", { name: "导入", exact: true }).click();
+		await expect(form.locator(".import-result h2")).toHaveText("林雪");
+
+		await page.goto(`/stories/${storyId}/play`);
+		const before = await pathNodeCount(page, storyId);
+		await page.getByRole("button", { name: /^推进/ }).click();
+		await expect
+			.poll(() => pathNodeCount(page, storyId), { timeout: 60_000 })
+			.toBeGreaterThan(before);
+		await expect(
+			page.locator(".notes .fno").filter({ hasText: /^第 \d+ 楼$/ }),
+		).toHaveCount(1, { timeout: 60_000 });
+
+		const viewport = page.viewportSize();
+		const isMobile = viewport !== null && viewport.width <= 760;
+
+		if (!isMobile) {
+			// P2-1：桌面正文左缘与页头/玩家块统一（32px），无 text-indent: 2em 偏移
+			const prose = page.locator("#script .prose").first();
+			const headTitle = page.locator(".sheet-head").first();
+			const proseBox = await prose.boundingBox();
+			const headBox = await headTitle.boundingBox();
+			expect(proseBox).not.toBeNull();
+			expect(headBox).not.toBeNull();
+			expect(
+				Math.abs((proseBox?.x ?? 0) - ((headBox?.x ?? 0) + 32)),
+			).toBeLessThanOrEqual(2);
+			const indent = await prose
+				.locator("p")
+				.first()
+				.evaluate((el) => getComputedStyle(el).textIndent);
+			expect(indent).toBe("0px");
+		} else {
+			// P2-9：移动底栏文字 >= 11.5px 且含可见「工具」标签，零横向溢出
+			const navFont = await page
+				.locator(".rail a.nav")
+				.first()
+				.evaluate((el) => Number.parseFloat(getComputedStyle(el).fontSize));
+			expect(navFont).toBeGreaterThanOrEqual(11.5);
+			await expect(page.locator(".rail .toolsbtn")).toContainText("工具");
+			await expectNoHorizontalOverflow(page);
+		}
+
+		// P2-10 & P2-14 & P2-2：停靠栏导演空约束收起 + 上下文预算占比与分类百分比
+		if (isMobile) {
+			await page.locator(".dockbtn").click();
+			await expect(page.locator(".dockclose")).toContainText("收起");
+			await expect(
+				page.getByRole("button", { name: "收起停靠栏" }),
+			).toBeVisible();
+		}
+		const dock = page.locator("#dock");
+		await dock.getByRole("tab", { name: "导演" }).click();
+		const addConstraints = dock.getByRole("button", {
+			name: "＋ 添加剧情约束",
+		});
+		await expect(addConstraints).toBeVisible();
+		await expect(dock.locator('.dirrow[data-id^="premise:"]')).toHaveCount(0);
+		await addConstraints.click();
+		await expect(dock.locator('.dirrow[data-id^="premise:"]')).toHaveCount(3);
+
+		await dock.getByRole("tab", { name: "上下文" }).click();
+		await expect(dock.locator(".ctxhead-acts .num")).toContainText("字量");
+		await expect(dock.locator(".ctxhead-acts .num")).toContainText("%");
+		await expect(dock.locator(".ctxlegend")).toContainText("%");
+		await expect(dock).not.toContainText("token");
+
+		if (isMobile) {
+			await page.getByRole("button", { name: "收起停靠栏" }).click();
+			await expect(dock).toBeHidden();
+		}
+
+		// P2-13：生成中按 Escape 中断（无弹窗/抽屉打开时），且「停下」带 Esc 提示
+		await page.getByRole("button", { name: /^推进/ }).click();
+		const stopBtn = page.getByRole("button", { name: "停下" });
+		await expect(stopBtn).toBeVisible();
+		await expect(stopBtn).toHaveAttribute("aria-keyshortcuts", "Escape");
+		await page.keyboard.press("Escape");
+		await expect(stopBtn).toHaveCount(0, { timeout: 15_000 });
+
+		// P2-3 & P2-5 & P2-11：结构化此刻局面、移动端卡片式台账无横向溢出、悬停暂停撤销 toast 超过 6 秒
+		await page.goto(`/stories/${storyId}/memory?tab=state`);
+		const memory = page.locator('[data-view="memory"]');
+		const situationList = memory.locator(".situation .situation-list");
+		await expect(situationList).toBeVisible();
+		await expect(situationList).not.toContainText(/^- /m);
+		await expectNoHorizontalOverflow(page);
+
+		const stateRow = memory
+			.locator(".tbl tbody tr")
+			.filter({ hasText: "状态" })
+			.first();
+		const cell = stateRow.locator("td").nth(2);
+		await cell.click();
+		await cell.fill("戒备");
+		await memory.locator("h1").click();
+		const toast = page.locator(".toast");
+		await expect(toast).toBeVisible();
+		if (isMobile) {
+			await toast.getByRole("button", { name: "撤销" }).focus();
+			await page.waitForTimeout(6300);
+			await expect(toast).toBeVisible();
+			await memory.locator("h1").click();
+		} else {
+			await toast.hover();
+			await page.waitForTimeout(6300);
+			await expect(toast).toBeVisible();
+			await page.mouse.move(0, 0);
+		}
+		await expect(toast).toHaveCount(0, { timeout: 10_000 });
+	});
 });

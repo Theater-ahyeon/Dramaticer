@@ -23,13 +23,13 @@
 
 **Blocked by:** 02, 03, 04
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `UI_UX_AUDIT.md` 13 项未关 P2（`P2-1`…`P2-10`、`P2-12`…`P2-14`）全部修复，且验证 `P2-11`（`TOAST_UNDO_MS = 6000` + 悬停/聚焦暂停）工作正常
-- [ ] 全站（含 `visual-stage`、舞台模式/TTS、`worldsmith`、`canon`）界面文案符合 `GLOSSARY.md`，一级界面英文 schema 键 = 0
-- [ ] `node packages/web/scripts/budget.mjs --dist packages/web/dist` 通过（首屏 JS `<= 200 KB` gzip、CSS `<= 40 KB` gzip、0 打包字体）
-- [ ] 全量 `pnpm check`（`invariants` `G1=0`/`G2=0`/`G9=0`/`G10=0`、`typecheck`、`lint`、全部 `unit` 单测）与全量 Playwright `pnpm e2e`（含 `v4-a11y.spec.ts`、`v4-polish.spec.ts` 及新增 P2 断言）全部通过
-- [ ] 根目录 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 保持未修改且未跟踪
+- [x] `UI_UX_AUDIT.md` 13 项未关 P2（`P2-1`…`P2-10`、`P2-12`…`P2-14`）全部修复，且验证 `P2-11`（`TOAST_UNDO_MS = 6000` + 悬停/聚焦暂停）工作正常
+- [x] 全站（含 `visual-stage`、舞台模式/TTS、`worldsmith`、`canon`）界面文案符合 `GLOSSARY.md`，一级界面英文 schema 键 = 0
+- [x] `node packages/web/scripts/budget.mjs --dist packages/web/dist` 通过（首屏 JS `<= 200 KB` gzip、CSS `<= 40 KB` gzip、0 打包字体）
+- [x] 全量 `pnpm check`（`invariants` `G1=0`/`G2=0`/`G9=0`/`G10=0`、`typecheck`、`lint`、全部 `unit` 单测）与全量 Playwright `pnpm e2e`（含 `v4-a11y.spec.ts`、`v4-polish.spec.ts` 及新增 P2 断言）全部通过
+- [x] 根目录 `ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 保持未修改且未跟踪
 
 **验证命令（使用 `C:\Program Files\PowerShell\7\pwsh.exe`）：**
 - `pnpm check`
@@ -39,3 +39,4 @@
 规格：`.scratch/p2-stage-studio/spec.md`；总案：`docs/synthesis/02_architecture_v2_spec.md` §3(`G1–G10`)、§4(`P2` ④)；审计基线：`UI_UX_AUDIT.md`（只读）
 
 ## Comments
+完成：2026-12-05 完成 `UI_UX_AUDIT.md` P2-1..P2-14 视觉打磨与回归验证（含 `P2-11` `TOAST_UNDO_MS = 6000` + 悬停/聚焦暂停），完成 `canon`/`visual-stage`/舞台模式/TTS/`worldsmith` 全站 `GLOSSARY.md` 与 G7 一级界面中文化清理；`budget.mjs` 通过（首屏 JS `159.1/200 KB`、CSS `21.2/40 KB` gzip、0 字体），`pnpm check`（357/357 单测文件 / 2924 passed，`G1=0`/`G2=0`/`G9=0`/`G10=0`）与 `pnpm e2e`（165 passed / 3 skipped）全绿，根目录 `*_AUDIT.md` 保持未修改且未跟踪。

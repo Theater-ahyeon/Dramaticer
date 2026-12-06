@@ -4,6 +4,13 @@ import { Link } from "react-router-dom";
 import { api } from "../api";
 import { IMAGE_TRIGGER_CHOICES, type ImageSettingsDraft } from "./image-form";
 
+const NODE_IMAGE_STATUS_LABELS: Readonly<Record<string, string>> = {
+	pending: "排队中",
+	running: "绘制中",
+	done: "已完成",
+	failed: "失败",
+};
+
 function Field({
 	label,
 	children,
@@ -102,7 +109,7 @@ export function AdvancedImageSection({
 			? [
 					{
 						value: image.workflowId,
-						label: `已删除的 workflow（${image.workflowId}）`,
+						label: `已删除的生图模板（${image.workflowId}）`,
 					},
 				]
 			: []),
@@ -148,7 +155,7 @@ export function AdvancedImageSection({
 						))}
 					</select>
 				</Field>
-				<Field label="workflow">
+				<Field label="生图模板">
 					<select
 						value={image.workflowId}
 						onChange={(event) =>
@@ -327,7 +334,9 @@ export function AdvancedImageSection({
 						<li className="image-workflow-card" key={item.id}>
 							<div className="image-workflow-head">
 								<strong>{item.title ?? "未命名插图"}</strong>
-								<span className="ledger-tag">{item.status}</span>
+								<span className="ledger-tag">
+									{NODE_IMAGE_STATUS_LABELS[item.status] ?? item.status}
+								</span>
 							</div>
 							<p className="ledger-meta">
 								{item.insertAfterParagraph === null
@@ -340,7 +349,7 @@ export function AdvancedImageSection({
 				</ul>
 			)}
 			<p className="muted">
-				workflow 在<Link to="/settings">设置</Link>里导入；视觉档案在设定页。
+				生图模板在<Link to="/settings">设置</Link>里导入；视觉档案在本页下方。
 			</p>
 		</section>
 	);

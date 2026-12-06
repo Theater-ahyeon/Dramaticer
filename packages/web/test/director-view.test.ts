@@ -367,11 +367,11 @@ describe("导演计划的编辑操作", () => {
 });
 
 describe("Trace 展示", () => {
-	it("给出模型、渠道、用量、工具轮次与回合模式", () => {
+	it("给出模型、渠道、用量、工具轮次与写法", () => {
 		const view = buildTraceView(traceFixture());
 		expect(view.turnRows).toEqual(
 			expect.arrayContaining([
-				{ label: "回合模式", value: "快回合" },
+				{ label: "写法", value: "快速" },
 				{ label: "模板", value: "dramaticer-default" },
 			]),
 		);

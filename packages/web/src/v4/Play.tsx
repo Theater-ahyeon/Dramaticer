@@ -201,7 +201,9 @@ export function Play() {
 						className="dockclose"
 						aria-label="收起停靠栏"
 						onClick={() => session.setDockOpen(false)}
-					/>
+					>
+						收起 ×
+					</button>
 					<Dock
 						storyId={storyId}
 						tab={session.dockTab}

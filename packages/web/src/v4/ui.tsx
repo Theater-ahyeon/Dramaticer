@@ -57,6 +57,40 @@ export function useLoad<T>(
 	return { data, error, reload };
 }
 
+/** 监测横向滚动条两端是否还有溢出内容，给 CSS 边缘渐变遮罩提供信号。 */
+export function useHorizontalScrollAffordance<T extends HTMLElement>(
+	dep?: unknown,
+): React.RefObject<T | null> {
+	const ref = useRef<T | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖变化时重新测量横向溢出
+	useEffect(() => {
+		const el = ref.current;
+		if (el === null) return;
+		const sync = () => {
+			const overflow = el.scrollWidth - el.clientWidth > 2;
+			const hasStart = overflow && el.scrollLeft > 2;
+			const hasEnd =
+				overflow && el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
+			if (hasStart) el.setAttribute("data-scroll-start", "true");
+			else el.removeAttribute("data-scroll-start");
+			if (hasEnd) el.setAttribute("data-scroll-end", "true");
+			else el.removeAttribute("data-scroll-end");
+		};
+		sync();
+		el.addEventListener("scroll", sync, { passive: true });
+		window.addEventListener("resize", sync, { passive: true });
+		const observer =
+			typeof ResizeObserver !== "undefined" ? new ResizeObserver(sync) : null;
+		observer?.observe(el);
+		return () => {
+			el.removeEventListener("scroll", sync);
+			window.removeEventListener("resize", sync);
+			observer?.disconnect();
+		};
+	}, [dep]);
+	return ref;
+}
+
 interface ToastState {
 	readonly message: string;
 	readonly undo: (() => void) | null;

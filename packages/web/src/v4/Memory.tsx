@@ -16,7 +16,14 @@ import {
 	type Tab,
 	type WriteMemoryFn,
 } from "./memory-types";
-import { TLink, errorText, sp, useLoad, useToast } from "./ui";
+import {
+	TLink,
+	errorText,
+	sp,
+	useHorizontalScrollAffordance,
+	useLoad,
+	useToast,
+} from "./ui";
 
 /** 记忆页：百科、状态、秘密、时间线、偏好，全部可以就地修改。 */
 export function Memory() {
@@ -64,6 +71,9 @@ export function Memory() {
 	);
 
 	const data = memory.data;
+	const subtabsRef = useHorizontalScrollAffordance<HTMLDivElement>(
+		`${data !== null}:${tab}:${canonBinding.data?.bound != null}`,
+	);
 	useEffect(() => {
 		if (data === null) return;
 		if (pageId === null || !data.pages.some((page) => page.id === pageId)) {
@@ -123,7 +133,7 @@ export function Memory() {
 					<h1>记忆</h1>
 				</div>
 			</div>
-			<div className="subtabs">
+			<div className="subtabs" ref={subtabsRef}>
 				{TABS.filter(
 					([id]) =>
 						id !== "canon" ||

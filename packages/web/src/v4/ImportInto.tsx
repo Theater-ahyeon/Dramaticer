@@ -4,7 +4,7 @@ import type {
 	ImportStoryRequest,
 	ImportStoryResult,
 } from "@dramaticer/protocol";
-import { type ChangeEvent, type FormEvent, useState } from "react";
+import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 
@@ -24,7 +24,11 @@ export function ImportInto({
 	readonly onDone: () => void;
 }) {
 	const [cardFile, setCardFile] = useState<CardFile | null>(null);
+	const [cardFileName, setCardFileName] = useState<string | null>(null);
 	const [worlds, setWorlds] = useState<readonly string[]>([]);
+	const [worldFileNames, setWorldFileNames] = useState<readonly string[]>([]);
+	const cardInputRef = useRef<HTMLInputElement | null>(null);
+	const worldInputRef = useRef<HTMLInputElement | null>(null);
 	const [reading, setReading] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [result, setResult] = useState<ImportStoryResult | null>(null);
@@ -39,8 +43,10 @@ export function ImportInto({
 		setError(null);
 		if (file === undefined) {
 			setCardFile(null);
+			setCardFileName(null);
 			return;
 		}
+		setCardFileName(file.name);
 		setReading(true);
 		try {
 			setCardFile(await readCardFile(file));
@@ -56,6 +62,7 @@ export function ImportInto({
 		event: ChangeEvent<HTMLInputElement>,
 	): Promise<void> => {
 		const files = [...(event.target.files ?? [])];
+		setWorldFileNames(files.map((file) => file.name));
 		setReading(true);
 		try {
 			setWorlds(await Promise.all(files.map((file) => file.text())));
@@ -99,23 +106,59 @@ export function ImportInto({
 		<section className="import-into" aria-label="导入">
 			<ErrorNotice error={error} />
 			<form className="import-form" onSubmit={onSubmit}>
-				<label className="import-field">
+				<div className="import-field">
 					<span>角色卡文件</span>
-					<input
-						type="file"
-						accept=".png,.json,image/png,application/json"
-						onChange={onCardChange}
-					/>
-				</label>
-				<label className="import-field">
+					<div className="file-pick">
+						<input
+							ref={cardInputRef}
+							type="file"
+							aria-label="角色卡文件"
+							accept=".png,.json,image/png,application/json"
+							hidden
+							onChange={onCardChange}
+						/>
+						<button
+							type="button"
+							className="btn sm"
+							disabled={busy || reading}
+							onClick={() => cardInputRef.current?.click()}
+						>
+							选择角色卡
+						</button>
+						<span className="file-pick-name muted">
+							{cardFileName ?? "未选择文件"}
+						</span>
+					</div>
+				</div>
+				<div className="import-field">
 					<span>世界书文件（可多选）</span>
-					<input
-						type="file"
-						accept=".json,application/json"
-						multiple
-						onChange={onWorldsChange}
-					/>
-				</label>
+					<div className="file-pick">
+						<input
+							ref={worldInputRef}
+							type="file"
+							aria-label="世界书文件（可多选）"
+							accept=".json,application/json"
+							multiple
+							hidden
+							onChange={onWorldsChange}
+						/>
+						<button
+							type="button"
+							className="btn sm"
+							disabled={busy || reading}
+							onClick={() => worldInputRef.current?.click()}
+						>
+							选择世界书
+						</button>
+						<span className="file-pick-name muted">
+							{worldFileNames.length === 0
+								? "未选择文件"
+								: worldFileNames.length === 1
+									? worldFileNames[0]
+									: `已选 ${worldFileNames.length} 个文件`}
+						</span>
+					</div>
+				</div>
 				<button type="submit" disabled={busy || reading || cardFile === null}>
 					{busy ? "导入中…" : "导入"}
 				</button>

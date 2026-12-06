@@ -23,6 +23,22 @@ export const EMPTY_STREAM: StreamingTurnState = {
 	tools: [],
 };
 
+const TOOL_LABELS: Readonly<Record<string, string>> = {
+	draft_read: "读取草案",
+	draft_set_story_meta: "更新故事信息",
+	draft_upsert_world_axiom: "写入世界法则",
+	draft_remove_world_axiom: "移除世界法则",
+	draft_upsert_entity: "写入角色档案",
+	draft_remove_entity: "移除角色档案",
+	draft_upsert_relation: "写入人物关系",
+	draft_remove_relation: "移除人物关系",
+	draft_upsert_thread: "写入未解伏笔",
+	draft_remove_thread: "移除未解伏笔",
+	draft_set_style: "设置文风与开场",
+	draft_upsert_skill: "写入故事技能",
+	draft_remove_skill: "移除故事技能",
+};
+
 const QUICK_STARTERS: readonly string[] = [
 	"我想共创一个雾港暗黑侦探社世界：两位性格反差的搭档、一条失踪案主线，并加一条防出戏审计禁用词规则。",
 	"我想共创一个东方修真宗门暗战世界：内门试炼将启、各方势力暗流涌动，强调克制留白的古风叙事。",
@@ -113,7 +129,7 @@ export function WorldsmithChatPane({
 										key={`${msg.id}-${call.name}-${idx}`}
 										className="ws-tool-chip"
 									>
-										{call.name}
+										{TOOL_LABELS[call.name] ?? call.name}
 									</span>
 								))}
 							</div>
@@ -135,7 +151,7 @@ export function WorldsmithChatPane({
 										className="ws-tool-chip"
 										data-active={!tool.done}
 									>
-										{tool.name}
+										{TOOL_LABELS[tool.name] ?? tool.name}
 										{tool.done ? (tool.ok ? " ✓" : " ✗") : " …"}
 									</span>
 								))}

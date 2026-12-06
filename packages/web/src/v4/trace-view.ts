@@ -129,10 +129,10 @@ export function buildTraceView(trace: TurnTrace): TraceView {
 	return {
 		turnRows: [
 			{ label: "楼层", value: trace.nodeId },
-			{ label: "回合模式", value: describeTurnMode(trace.turnMode) },
+			{ label: "写法", value: describeTurnMode(trace.turnMode) },
 			{ label: "对话档位", value: describeChatProfile(trace.profile) },
 			{
-				label: "重 roll 原因",
+				label: "重写原因",
 				value: describeRerollReason(trace.rerollReason),
 			},
 			{ label: "模板", value: trace.templateId },
@@ -258,7 +258,7 @@ export function tokenText(value: number | null): string {
 }
 
 export function describeTurnMode(mode: TurnMode): string {
-	return mode === "fast" ? "快回合" : "深回合";
+	return mode === "fast" ? "快速" : "深度";
 }
 
 export function describeChatProfile(profile: ChatProfile): string {

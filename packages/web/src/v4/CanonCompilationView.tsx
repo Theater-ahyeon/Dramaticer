@@ -22,6 +22,15 @@ const VOICE_LABELS = {
 	thought: "想",
 } as const;
 
+const ENTITY_KIND_LABELS: Readonly<Record<string, string>> = {
+	character: "人物",
+	location: "地点",
+	item: "物品",
+	faction: "势力",
+	lore: "常识",
+	unknown: "未分类",
+};
+
 export function CanonCompilationSection({
 	hasText,
 	extractionStatus,
@@ -60,8 +69,8 @@ export function CanonCompilationSection({
 				</span>
 				{compilation === null ? null : (
 					<span className="label">
-						{compilation.llmCalls} 次调用 ·{" "}
-						{formatTokens(compilation.llmTokens)} token ·{" "}
+						{compilation.llmCalls} 次调用 · 模型字量{" "}
+						{formatTokens(compilation.llmTokens)} ·{" "}
 					</span>
 				)}
 				<span className="label">
@@ -180,7 +189,9 @@ export function CanonEntityPages({
 						<li key={entity.name} className="page">
 							<div className="canon-event-head">
 								<b>{entity.name}</b>
-								<span className="label">{entity.kind}</span>
+								<span className="label">
+									{ENTITY_KIND_LABELS[entity.kind] ?? entity.kind}
+								</span>
 								<span className="label">
 									第 {entity.firstChapterOrdinal}–{entity.lastChapterOrdinal} 章
 								</span>
@@ -353,7 +364,9 @@ export function ChapterResults({
 							<li key={fact.id}>
 								<div>
 									<b>{fact.entityName}</b>
-									<span className="label">{fact.entityKind}</span>
+									<span className="label">
+										{ENTITY_KIND_LABELS[fact.entityKind] ?? fact.entityKind}
+									</span>
 									{fact.aliases.length === 0 ? null : (
 										<span className="label">
 											别名：{fact.aliases.join("、")}

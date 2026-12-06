@@ -134,7 +134,7 @@ describe("生图表单", () => {
 
 	it("workflow 文本只做 JSON 语法检查", () => {
 		expect(parseWorkflowText("{").error).toContain("JSON 解析失败");
-		expect(parseWorkflowText("[]").error).toBe("workflow 必须是 JSON 对象");
+		expect(parseWorkflowText("[]").error).toBe("工作流必须是 JSON 对象");
 		const parsed = parseWorkflowText(
 			'{"3":{"class_type":"KSampler","inputs":{}}}',
 		);
@@ -202,7 +202,7 @@ describe("生图表单", () => {
 			"生图配置·每楼最多插图",
 		);
 		expect(describeImageErrorPath("slots.negative")).toBe("负向提示词");
-		expect(describeImageErrorPath("name")).toBe("workflow 名称");
-		expect(describeImageErrorPath("workflow")).toBe("workflow 文件");
+		expect(describeImageErrorPath("name")).toBe("工作流名称");
+		expect(describeImageErrorPath("workflow")).toBe("工作流文件");
 	});
 });

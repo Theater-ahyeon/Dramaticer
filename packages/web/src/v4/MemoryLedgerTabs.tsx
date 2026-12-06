@@ -27,15 +27,41 @@ export function MemoryStateTab({
 	readonly problem: ProblemRenderer;
 }) {
 	const [history, setHistory] = useState<string | null>(null);
+	const situationLines =
+		data.situation === null
+			? []
+			: data.situation.text
+					.replace(/^此刻局面：\r?\n?/, "")
+					.split(/\r?\n+/)
+					.map((line) => line.replace(/^[-•]\s*/, "").trim())
+					.filter((line) => line.length > 0);
 	return (
 		<>
 			{data.situation !== null ? (
-				<pre className="situation" aria-label="此刻局面">
-					{data.situation.text.replace(/^此刻局面：\n/, "")}
-				</pre>
+				<section className="situation" aria-label="此刻局面">
+					{situationLines.length === 0 ? (
+						<p className="muted">暂无局面摘要。</p>
+					) : (
+						<ul className="situation-list">
+							{situationLines.map((line, index) => {
+								const sep = line.search(/[：:]/);
+								return sep > 0 ? (
+									<li key={`${index}-${line.slice(0, 8)}`}>
+										<span className="situation-k">{line.slice(0, sep)}</span>
+										<span className="situation-v">
+											{line.slice(sep + 1).trim()}
+										</span>
+									</li>
+								) : (
+									<li key={`${index}-${line.slice(0, 8)}`}>{line}</li>
+								);
+							})}
+						</ul>
+					)}
+				</section>
 			) : null}
 			<div className="tblwrap">
-				<table className="tbl">
+				<table className="tbl tbl-ledger tbl-state">
 					<thead>
 						<tr>
 							<th>谁 / 什么</th>
@@ -185,7 +211,7 @@ export function MemorySecretTab({
 	};
 	return (
 		<div className="tblwrap">
-			<table className="tbl">
+			<table className="tbl tbl-ledger tbl-secret">
 				<thead>
 					<tr>
 						<th>秘密</th>
@@ -226,16 +252,19 @@ export function MemorySecretTab({
 								<tr>
 									<Editable
 										as="td"
+										ariaLabel="秘密"
 										value={secret.text}
 										onCommit={(text) => void save({ text })}
 									/>
 									<Editable
 										as="td"
+										ariaLabel="仅知情者"
 										value={secret.knowers.join("、")}
 										onCommit={(text) => void save({ knowers: names(text) })}
 									/>
 									<Editable
 										as="td"
+										ariaLabel="局部认知 / 误解"
 										value={formatBeliefs(secret.mistakenBeliefs)}
 										onCommit={(text) =>
 											void save({

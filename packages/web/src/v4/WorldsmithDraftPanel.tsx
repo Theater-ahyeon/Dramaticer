@@ -108,7 +108,7 @@ export function WorldsmithDraftPanel({
 								<option value="">暂未指定</option>
 								{draft.entities.map((entity) => (
 									<option key={entity.key} value={entity.key}>
-										{entity.name}（{entity.key}）
+										{entity.name}
 									</option>
 								))}
 							</select>

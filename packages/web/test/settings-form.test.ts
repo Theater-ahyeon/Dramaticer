@@ -205,7 +205,7 @@ describe("故事设置表单", () => {
 			"directorConfig.pace",
 			"directorConfig.scenePath",
 		]);
-		expect(errors[0]?.message).toContain("上下文预算 token");
+		expect(errors[0]?.message).toContain("上下文预算（字量）");
 		expect(errors[4]?.message).toContain("1 到 200");
 		expect(errors[9]?.message).toContain("0 到 1");
 	});

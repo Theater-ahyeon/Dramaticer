@@ -296,6 +296,31 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 	await hostPortal.getByRole("button", { name: "收起" }).click();
 	await expect(hostPortal).toHaveClass(/hidden/);
 
+	// P2-13：原卡交互面板（.story-sandbox-portal.open）打开时按 Escape 只收起面板，不中断生成；再按 Escape 才中断
+	let releaseStream!: () => void;
+	const streamHeld = new Promise<void>((resolve) => {
+		releaseStream = resolve;
+	});
+	await page.route(`**/api/stories/${storyId}/turns`, async (route) => {
+		await streamHeld;
+		await route.abort().catch(() => {});
+	});
+	try {
+		await page.getByRole("button", { name: /^推进/ }).click();
+		const stopBtn = page.getByRole("button", { name: "停下" });
+		await expect(stopBtn).toBeVisible();
+		await hostButton.click();
+		await expect(hostPortal).toHaveClass(/open drawer/);
+		await page.keyboard.press("Escape");
+		await expect(hostPortal).toHaveClass(/hidden/);
+		await expect(stopBtn).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(stopBtn).toHaveCount(0, { timeout: 15_000 });
+	} finally {
+		releaseStream();
+		await page.unroute(`**/api/stories/${storyId}/turns`);
+	}
+
 	// 按钮经助手脚本 → 事件总线 → 写 mvu.*（结算器校验）→ 发消息。
 	await frame.getByRole("button", { name: "休息" }).click();
 	await expect(frame.locator("#energy")).toHaveText("气力：4");

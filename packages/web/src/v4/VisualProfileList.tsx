@@ -37,6 +37,12 @@ const STATE_LABELS: Readonly<Record<VisualDressState, string>> = {
 	bare: "裸露",
 };
 
+const PROFILE_SOURCE_LABELS: Readonly<Record<string, string>> = {
+	model: "自动生成",
+	player: "手动编辑",
+	import: "导入",
+};
+
 export function VisualProfileList({
 	storyId,
 	profiles,
@@ -169,7 +175,9 @@ export function VisualProfileList({
 						>
 							<div className="image-workflow-head">
 								<strong>{record.character}</strong>
-								<span className="ledger-tag">{record.source}</span>
+								<span className="ledger-tag">
+									{PROFILE_SOURCE_LABELS[record.source] ?? record.source}
+								</span>
 								<Sw
 									checked={record.profile.locked}
 									label={`锁定 ${record.character}`}
@@ -270,9 +278,9 @@ export function VisualProfileList({
 												}
 											/>
 										</VisualField>
-										<VisualField label="固定 seed">
+										<VisualField label="固定随机种子">
 											<input
-												aria-label={`${record.character} seed`}
+												aria-label={`${record.character} 随机种子`}
 												type="number"
 												min={0}
 												value={profileDraft.seed ?? ""}

@@ -822,7 +822,7 @@ export function PlayFloorList({
 												})
 											}
 										/>
-										<span>将这次改写要求设为持久约束（Writer Will）</span>
+										<span>将这次改写要求设为持久偏好</span>
 									</label>
 									<div className="fixbox-acts">
 										<button

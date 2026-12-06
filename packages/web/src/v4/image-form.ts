@@ -44,7 +44,7 @@ export const IMAGE_SLOT_NAMES = [
 export const IMAGE_SLOT_LABELS: Readonly<Record<ComfyUiSlotName, string>> = {
 	positive: "正向提示词",
 	negative: "负向提示词",
-	seed: "seed",
+	seed: "随机种子",
 	width: "宽度",
 	height: "高度",
 };
@@ -53,7 +53,7 @@ const REQUIRED_SLOTS: readonly ComfyUiSlotName[] = ["positive", "seed"];
 
 const IMAGE_FIELD_LABELS: Readonly<Record<string, string>> = {
 	mode: "生图模式",
-	workflowId: "生图 workflow",
+	workflowId: "生图模板",
 	maxPerFloor: "每楼最多插图",
 	minFloorsBetween: "两次插图的最小楼层间隔",
 	trigger: "触发频率",
@@ -128,7 +128,7 @@ export function parseImageSettingsDraft(draft: ImageSettingsDraft): {
 	if (draft.mode !== "off" && workflowId.length === 0) {
 		errors.push({
 			path: "imageConfig.workflowId",
-			message: "生图模式不是关闭时必须选择 workflow",
+			message: "生图模式不是关闭时必须选择生图模板",
 		});
 	}
 	const replacementRules: ImageReplacementRule[] = [];
@@ -187,8 +187,8 @@ export function describeImageErrorPath(path: string): string {
 			(IMAGE_SLOT_LABELS as Readonly<Record<string, string>>)[slot] ?? slot
 		);
 	}
-	if (path === "name") return "workflow 名称";
-	if (path === "workflow") return "workflow 文件";
+	if (path === "name") return "工作流名称";
+	if (path === "workflow") return "工作流文件";
 	return path;
 }
 
@@ -236,7 +236,7 @@ export function parseWorkflowText(text: string): {
 		};
 	}
 	if (value === null || typeof value !== "object" || Array.isArray(value)) {
-		return { workflow: null, error: "workflow 必须是 JSON 对象" };
+		return { workflow: null, error: "工作流必须是 JSON 对象" };
 	}
 	return { workflow: value as ComfyUiWorkflow, error: null };
 }

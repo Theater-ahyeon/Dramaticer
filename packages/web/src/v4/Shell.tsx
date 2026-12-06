@@ -346,7 +346,12 @@ export function Shell() {
 						<nav
 							className="rail"
 							aria-label="主导航"
-							style={{ "--i": activeIndex } as React.CSSProperties}
+							style={
+								{
+									"--i": activeIndex,
+									"--nav-count": NAV.length + 2,
+								} as React.CSSProperties
+							}
 						>
 							<TLink className="logo" to="/" aria-label="Dramaticer">
 								<Mark />
@@ -391,7 +396,8 @@ export function Shell() {
 								aria-expanded={toolsOpen}
 								onClick={() => setToolsOpen((value) => !value)}
 							>
-								⋯
+								<i>⋯</i>
+								<span>工具</span>
 							</button>
 							{storyId === null ? null : (
 								<button

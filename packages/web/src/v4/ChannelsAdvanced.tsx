@@ -482,7 +482,7 @@ export function ChannelsAdvanced() {
 												disabled={busy}
 											/>
 										</Field>
-										<Field label="上下文窗口 token">
+										<Field label="上下文窗口（字量）">
 											<input
 												type="text"
 												inputMode="numeric"
@@ -495,7 +495,7 @@ export function ChannelsAdvanced() {
 												disabled={busy}
 											/>
 										</Field>
-										<Field label="输出上限 token">
+										<Field label="输出上限（字量）">
 											<input
 												type="text"
 												inputMode="numeric"

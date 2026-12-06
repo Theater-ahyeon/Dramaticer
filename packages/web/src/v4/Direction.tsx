@@ -20,6 +20,20 @@ const OPERATIONS: readonly {
 	{ op: "expand-volume", label: "展开这一卷" },
 ];
 
+const RHYTHM_PHASE_LABELS: Readonly<Record<string, string>> = {
+	setup: "铺垫",
+	escalate: "升温",
+	climax: "高潮",
+	breathe: "缓息",
+	intimacy: "亲近",
+};
+
+const BEAT_VISIBILITY_LABELS: Readonly<Record<string, string>> = {
+	offscreen: "幕后",
+	rumor: "风声",
+	approach: "逼近",
+};
+
 function sourcePill(source: "player" | "ai"): [string, string] | null {
 	return source === "ai" ? ["teal", "AI 写的"] : null;
 }
@@ -58,6 +72,8 @@ export function WantRow({
 		if (confirming) cancelRef.current?.focus();
 	}, [confirming]);
 
+	const canLock =
+		onLock !== undefined && (item.text.trim() !== "" || item.locked);
 	return (
 		<div
 			className={`dirrow want kind-${item.kind}${item.done ? " done" : ""}`}
@@ -79,21 +95,15 @@ export function WantRow({
 					onCommit={onEdit}
 				/>
 				{item.detail === null ? null : <p className="sub">{item.detail}</p>}
-				{onLock === undefined && !item.deletable ? null : (
+				{!canLock && !item.deletable ? null : (
 					<div className="dirctl">
-						{onLock === undefined ? null : (
+						{!canLock ? null : (
 							<button
 								type="button"
 								className="lock"
 								aria-pressed={item.locked}
-								disabled={busy || item.text.trim() === ""}
-								title={
-									item.text.trim() === ""
-										? "先写下这一条再锁定"
-										: item.locked
-											? "解锁"
-											: "锁定后后台不再改写"
-								}
+								disabled={busy}
+								title={item.locked ? "解锁" : "锁定后后台不再改写"}
 								onClick={() => onLock(!item.locked)}
 							>
 								{item.locked ? "已锁定" : "锁定"}
@@ -202,22 +212,18 @@ function OpenRow({
 				/>
 				{item.detail === null ? null : <p className="sub">{item.detail}</p>}
 				<div className="dirctl">
-					<button
-						type="button"
-						className="lock"
-						aria-pressed={item.locked}
-						disabled={busy || item.text.trim() === ""}
-						title={
-							item.text.trim() === ""
-								? "先写下这一条再锁定"
-								: item.locked
-									? "解锁"
-									: "锁定后后台不再改写"
-						}
-						onClick={() => onLock(!item.locked)}
-					>
-						{item.locked ? "已锁定" : "锁定"}
-					</button>
+					{item.text.trim() === "" && !item.locked ? null : (
+						<button
+							type="button"
+							className="lock"
+							aria-pressed={item.locked}
+							disabled={busy}
+							title={item.locked ? "解锁" : "锁定后后台不再改写"}
+							onClick={() => onLock(!item.locked)}
+						>
+							{item.locked ? "已锁定" : "锁定"}
+						</button>
+					)}
 					<button
 						type="button"
 						className="btn ghost sm"
@@ -251,6 +257,7 @@ export function DirectionPanel({
 	);
 	const [draft, setDraft] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [constraintsOpen, setConstraintsOpen] = useState(false);
 
 	const run = useCallback(
 		(request: Parameters<typeof api.editDirection>[1]) => {
@@ -272,6 +279,13 @@ export function DirectionPanel({
 	if (view.error !== null) return <div className="v4err">{view.error}</div>;
 	if (view.data === null) return <p className="v4empty">正在读取…</p>;
 	const data = view.data;
+	const premiseItems = data.wants.filter((item) => item.kind === "premise");
+	const otherWants = data.wants.filter((item) => item.kind !== "premise");
+	const allPremisesEmpty =
+		premiseItems.length > 0 &&
+		premiseItems.every((item) => item.text.trim() === "");
+	const showPremises = !allPremisesEmpty || constraintsOpen;
+	const visibleWants = showPremises ? data.wants : otherWants;
 
 	return (
 		<>
@@ -309,8 +323,10 @@ export function DirectionPanel({
 							<p className="v4empty">AI 另有 {data.hidden.total} 条已隐藏。</p>
 						)}
 					</div>
-					{data.wants.length === 0 ? <p className="v4empty">暂无内容</p> : null}
-					{data.wants.map((item) => (
+					{visibleWants.length === 0 && !allPremisesEmpty ? (
+						<p className="v4empty">暂无内容</p>
+					) : null}
+					{visibleWants.map((item) => (
 						<WantRow
 							key={item.id}
 							item={item}
@@ -324,6 +340,18 @@ export function DirectionPanel({
 							onDelete={() => run({ op: "delete-want", id: item.id })}
 						/>
 					))}
+					{allPremisesEmpty ? (
+						<div className="dir-constraints-toggle">
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-expanded={constraintsOpen}
+								onClick={() => setConstraintsOpen((value) => !value)}
+							>
+								{constraintsOpen ? "收起剧情约束" : "＋ 添加剧情约束"}
+							</button>
+						</div>
+					) : null}
 					{data.canAdd ? (
 						<div className="diradd">
 							<input
@@ -556,7 +584,9 @@ export function DirectionPage() {
 					<div className="rows" style={{ gap: 8 }}>
 						<div className="dirsug">
 							<span className="pill">
-								节奏：{livingWorld.data.rhythm.phase}
+								节奏：
+								{RHYTHM_PHASE_LABELS[livingWorld.data.rhythm.phase] ??
+									livingWorld.data.rhythm.phase}
 								{livingWorld.data.rhythm.throttled ? " · 缓行锁定" : ""}
 							</span>
 							<p>{livingWorld.data.rhythm.reason}</p>
@@ -581,7 +611,9 @@ export function DirectionPage() {
 									<div className="dirsug" key={beat.id}>
 										<div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
 											<span className="pill teal">
-												{beat.title} · {beat.visibility}
+												{beat.title} ·{" "}
+												{BEAT_VISIBILITY_LABELS[beat.visibility] ??
+													beat.visibility}
 											</span>
 											{queued ? (
 												<span className="pill gold">已安排下一轮</span>

@@ -223,7 +223,7 @@ async function captureMemoryBaseline(
 	await expect(memoryView).toBeVisible();
 
 	await memoryView.getByRole("button", { name: "此刻局面" }).click();
-	const situation = memoryView.locator("pre.situation");
+	const situation = memoryView.locator(".situation");
 	await expect(situation).toBeVisible();
 	const situationText = await situation.innerText();
 	const stateRowsText = await memoryView.locator("table.tbl").innerText();

@@ -59,6 +59,38 @@ function OncePanel({
 	);
 }
 
+export const ESCAPE_ABORT_OVERLAY_SELECTOR =
+	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop';
+
+export function shouldAbortOnEscape(options: {
+	readonly key: string;
+	readonly defaultPrevented: boolean;
+	readonly pushMenu: boolean;
+	readonly moreOpen: boolean;
+	readonly activeElement: Element | null;
+	readonly querySelector: (selector: string) => Element | null;
+}): boolean {
+	if (options.key !== "Escape" || options.defaultPrevented) return false;
+	if (options.pushMenu || options.moreOpen) return false;
+	const active = options.activeElement;
+	if (
+		typeof HTMLElement !== "undefined" &&
+		active instanceof HTMLElement &&
+		active.isContentEditable
+	) {
+		return false;
+	}
+	if (
+		active !== null &&
+		"isContentEditable" in active &&
+		(active as { readonly isContentEditable?: unknown }).isContentEditable ===
+			true
+	) {
+		return false;
+	}
+	return options.querySelector(ESCAPE_ABORT_OVERLAY_SELECTOR) === null;
+}
+
 export function PlayComposer({
 	storyId,
 	session,
@@ -144,6 +176,28 @@ export function PlayComposer({
 		if (!pushMenu) return;
 		return loadDirections();
 	}, [pushMenu, loadDirections]);
+
+	useEffect(() => {
+		if (!busy) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				!shouldAbortOnEscape({
+					key: event.key,
+					defaultPrevented: event.defaultPrevented,
+					pushMenu,
+					moreOpen,
+					activeElement: document.activeElement,
+					querySelector: (selector) => document.querySelector(selector),
+				})
+			) {
+				return;
+			}
+			event.preventDefault();
+			abort.current?.abort();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [busy, pushMenu, moreOpen, abort]);
 
 	useEffect(() => {
 		if (!pushMenu && !moreOpen) return;
@@ -246,8 +300,8 @@ export function PlayComposer({
 			>
 				{(
 					[
-						["ic", "正文 (IC)"],
-						["ooc", "导演提示 (OOC)"],
+						["ic", "正文"],
+						["ooc", "导演提示"],
 						["note", "附带批注"],
 					] as const
 				).map(([value, label]) => (
@@ -288,7 +342,7 @@ export function PlayComposer({
 					value={text}
 					placeholder={
 						sendKind === "ooc"
-							? "输入纯导演提示（OOC，不会写入剧情历史）"
+							? "输入纯导演提示（不会写入剧情历史）"
 							: "输入行动或对话"
 					}
 					onChange={(event) => setText(event.target.value)}
@@ -316,10 +370,16 @@ export function PlayComposer({
 				{busy ? (
 					<button
 						type="button"
-						className="btn"
+						className="btn stopbtn"
+						aria-label="停下"
+						aria-keyshortcuts="Escape"
+						title="停下（Esc）"
 						onClick={() => abort.current?.abort()}
 					>
 						停下
+						<span className="kbd" aria-hidden="true">
+							Esc
+						</span>
 					</button>
 				) : text.trim() !== "" ? (
 					<button type="button" className="btn gold" onClick={sendWithKind}>

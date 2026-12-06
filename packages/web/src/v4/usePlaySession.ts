@@ -387,7 +387,7 @@ export function usePlaySession(storyId: string) {
 		if (workflowId === "" || !ready) {
 			setImageHint({
 				nodeId,
-				text: "还没有可用的生图模板；先在故事设置的「生图」里选择 workflow。",
+				text: "还没有可用的生图模板；先在故事设置的「功能 · 视觉舞台」里选择生图模板。",
 			});
 			return;
 		}

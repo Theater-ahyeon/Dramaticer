@@ -45,6 +45,23 @@ export function GlobalSettings() {
 			</div>
 
 			<div className="card-block">
+				<h2>外观</h2>
+				<Seg<Theme>
+					label="外观"
+					value={theme}
+					options={[
+						{ v: "auto", label: "跟随系统" },
+						{ v: "light", label: "亮" },
+						{ v: "dark", label: "暗" },
+					]}
+					onChange={(value) => {
+						setThemeState(value);
+						setTheme(value);
+					}}
+				/>
+			</div>
+
+			<div className="card-block">
 				<h2>模型与渠道</h2>
 				{error !== null ? <div className="v4err">{error}</div> : null}
 				{view === null && error === null ? (
@@ -79,13 +96,25 @@ export function GlobalSettings() {
 						<h3 className="wizard-title">
 							{configured ? "添加或更换模型" : "连接模型"}
 						</h3>
-						<ChannelWizard
-							view={view}
-							onSaved={(next) => {
-								setView(next);
-								setAdvanced((value) => value + 1);
-							}}
-						/>
+						<div className="wizard-layout">
+							<ChannelWizard
+								view={view}
+								onSaved={(next) => {
+									setView(next);
+									setAdvanced((value) => value + 1);
+								}}
+							/>
+							<aside className="wizard-guide" aria-label="连接说明">
+								<h4>配置要点</h4>
+								<ul>
+									<li>
+										密钥仅写入本地环境变量文件，不会进入故事导出包或前端日志。
+									</li>
+									<li>获取模型列表后可分别指定正文模型与后台整理模型。</li>
+									<li>如需多渠道保底、限流或嵌入模型，请展开下方折叠面板。</li>
+								</ul>
+							</aside>
+						</div>
 						<details className="advanced">
 							<summary>高级配置（多渠道、保底、岗位、嵌入模型）</summary>
 							<ChannelsAdvanced key={advanced} />
@@ -112,23 +141,6 @@ export function GlobalSettings() {
 			</div>
 
 			<BackupSection />
-
-			<div className="card-block">
-				<h2>外观</h2>
-				<Seg<Theme>
-					label="外观"
-					value={theme}
-					options={[
-						{ v: "auto", label: "跟随系统" },
-						{ v: "light", label: "亮" },
-						{ v: "dark", label: "暗" },
-					]}
-					onChange={(value) => {
-						setThemeState(value);
-						setTheme(value);
-					}}
-				/>
-			</div>
 		</section>
 	);
 }

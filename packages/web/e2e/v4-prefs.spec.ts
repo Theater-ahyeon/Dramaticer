@@ -184,7 +184,7 @@ test.describe("新界面设置页", () => {
 			"aria-pressed",
 			"true",
 		);
-		const scribe = page.getByRole("switch", { name: "场记" });
+		const scribe = page.getByRole("switch", { name: "自动记录" });
 		await expect(scribe).toHaveAttribute("aria-checked", "true");
 		const standardSum = await enabledCount(page);
 		expect(standardSum).toBeGreaterThan(0);
@@ -220,10 +220,9 @@ test.describe("新界面设置页", () => {
 			.locator(".subtabs")
 			.getByRole("button", { name: "功能" })
 			.click();
-		await expect(page.getByRole("switch", { name: "场记" })).toHaveAttribute(
-			"aria-checked",
-			"false",
-		);
+		await expect(
+			page.getByRole("switch", { name: "自动记录" }),
+		).toHaveAttribute("aria-checked", "false");
 		expect(await enabledCount(page)).toBe(beforeToggle - 1);
 
 		// 合计贴在页面底部，窄屏也不横向溢出。

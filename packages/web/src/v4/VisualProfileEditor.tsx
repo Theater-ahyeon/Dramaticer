@@ -1,5 +1,5 @@
 import type { WritingEntry, WritingView } from "@dramaticer/protocol";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api } from "../api";
 import { VisualOutfitList } from "./VisualOutfitList";
 import { VisualProfileList } from "./VisualProfileList";
@@ -27,6 +27,12 @@ export function VisualProfileEditor({
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [charactersFileName, setCharactersFileName] = useState<string | null>(
+		null,
+	);
+	const [presetFileName, setPresetFileName] = useState<string | null>(null);
+	const charactersInputRef = useRef<HTMLInputElement | null>(null);
+	const presetInputRef = useRef<HTMLInputElement | null>(null);
 
 	const reloadAll = (): void => {
 		profilesLoad.reload();
@@ -123,28 +129,66 @@ export function VisualProfileEditor({
 				<p className="muted">支持角色/服装库与生图预设。</p>
 				<div className="settings-grid">
 					<VisualField label="智绘姬角色/服装 JSON">
-						<input
-							type="file"
-							accept="application/json,.json"
-							disabled={busy}
-							onChange={(event) => {
-								const file = event.target.files?.[0];
-								event.target.value = "";
-								if (file !== undefined) void importFile(file, "characters");
-							}}
-						/>
+						<div className="file-pick">
+							<input
+								ref={charactersInputRef}
+								type="file"
+								aria-label="智绘姬角色/服装 JSON"
+								accept="application/json,.json"
+								hidden
+								disabled={busy}
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file !== undefined) {
+										setCharactersFileName(file.name);
+										void importFile(file, "characters");
+									}
+								}}
+							/>
+							<button
+								type="button"
+								className="btn sm"
+								disabled={busy}
+								onClick={() => charactersInputRef.current?.click()}
+							>
+								选择角色/服装 JSON
+							</button>
+							<span className="file-pick-name muted">
+								{charactersFileName ?? "未选择文件"}
+							</span>
+						</div>
 					</VisualField>
 					<VisualField label="智绘姬生图预设 JSON">
-						<input
-							type="file"
-							accept="application/json,.json"
-							disabled={busy}
-							onChange={(event) => {
-								const file = event.target.files?.[0];
-								event.target.value = "";
-								if (file !== undefined) void importFile(file, "preset");
-							}}
-						/>
+						<div className="file-pick">
+							<input
+								ref={presetInputRef}
+								type="file"
+								aria-label="智绘姬生图预设 JSON"
+								accept="application/json,.json"
+								hidden
+								disabled={busy}
+								onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file !== undefined) {
+										setPresetFileName(file.name);
+										void importFile(file, "preset");
+									}
+								}}
+							/>
+							<button
+								type="button"
+								className="btn sm"
+								disabled={busy}
+								onClick={() => presetInputRef.current?.click()}
+							>
+								选择生图预设 JSON
+							</button>
+							<span className="file-pick-name muted">
+								{presetFileName ?? "未选择文件"}
+							</span>
+						</div>
 					</VisualField>
 				</div>
 				{notice === null ? null : <p className="ledger-tag">{notice}</p>}

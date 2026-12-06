@@ -186,7 +186,7 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	});
 
 	await openImageMenu(figure);
-	await figure.getByRole("menuitem", { name: "重绘（换 seed）" }).click();
+	await figure.getByRole("menuitem", { name: "重绘（换随机种子）" }).click();
 	const reseeded = await waitForImage(
 		page,
 		nodeId,
@@ -255,4 +255,30 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	expect(redrawn.status).toBe("done");
 	await expect(paragraphs).toHaveCount(3);
 	expect(await paragraphs.allTextContents()).toEqual(beforeTexts);
+
+	// P2-13：放大插图打开时按 Escape 只关闭大图，不中断生成；再按 Escape 才中断
+	let releaseStream!: () => void;
+	const streamHeld = new Promise<void>((resolve) => {
+		releaseStream = resolve;
+	});
+	await page.route(`**/api/stories/${storyId}/turns`, async (route) => {
+		await streamHeld;
+		await route.abort().catch(() => {});
+	});
+	try {
+		await page.getByRole("button", { name: /^推进/ }).click();
+		const stopBtn = page.getByRole("button", { name: "停下" });
+		await expect(stopBtn).toBeVisible();
+		await floor.locator("button.floor-ill-img").click();
+		const zoomDialog = page.locator("dialog.image-zoom[open]");
+		await expect(zoomDialog).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(zoomDialog).toHaveCount(0);
+		await expect(stopBtn).toBeVisible();
+		await page.keyboard.press("Escape");
+		await expect(stopBtn).toHaveCount(0, { timeout: 15_000 });
+	} finally {
+		releaseStream();
+		await page.unroute(`**/api/stories/${storyId}/turns`);
+	}
 });

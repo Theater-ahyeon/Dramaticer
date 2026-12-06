@@ -211,7 +211,7 @@ export function WorldsmithSkillTab({
 							/>
 						</label>
 						<label className="ws-field">
-							<span>技能正文（Markdown）</span>
+							<span>技能正文</span>
 							<textarea
 								value={skill.content}
 								disabled={disabled}

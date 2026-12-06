@@ -18,7 +18,15 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PluginConsole } from "./PluginConsole";
 import { usePaletteCommands } from "./Shell";
 import { WritingEntries } from "./WritingEntries";
-import { Seg, Sw, sp, useAct, useLoad, useToast } from "./ui";
+import {
+	Seg,
+	Sw,
+	sp,
+	useAct,
+	useHorizontalScrollAffordance,
+	useLoad,
+	useToast,
+} from "./ui";
 
 const TABS = [
 	["write", "写作"],
@@ -81,6 +89,7 @@ export function Prefs() {
 	}, [calibration.data]);
 	const presetFile = useRef<HTMLInputElement | null>(null);
 	const cardFile = useRef<HTMLInputElement | null>(null);
+	const subtabsRef = useHorizontalScrollAffordance<HTMLDivElement>(tab);
 
 	const setDial = (patch: Record<string, string | boolean>) =>
 		act(
@@ -160,7 +169,7 @@ export function Prefs() {
 					/>
 				</div>
 			</div>
-			<div className="subtabs">
+			<div className="subtabs" ref={subtabsRef}>
 				{TABS.map(([id, label]) => (
 					<button
 						type="button"

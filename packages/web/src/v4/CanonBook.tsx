@@ -375,7 +375,7 @@ export function CanonBook() {
 						)}
 						{extractionState === null ? null : (
 							<span className="label">
-								{formatTokens(extractionState.llmTokens)} token ·{" "}
+								模型字量 {formatTokens(extractionState.llmTokens)} ·{" "}
 								{extractionState.llmCalls} 次调用
 							</span>
 						)}

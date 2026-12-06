@@ -6,7 +6,13 @@ import type {
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { errorText, formatTokens, useLoad, useToast } from "./ui";
+import {
+	errorText,
+	formatTokens,
+	useHorizontalScrollAffordance,
+	useLoad,
+	useToast,
+} from "./ui";
 
 export interface ContextFullModalProps {
 	readonly open: boolean;
@@ -79,6 +85,9 @@ export function ContextFullModal({
 	const [tab, setTab] = useState<ModalTab>("full");
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [expandedBlocks, setExpandedBlocks] = useState<boolean>(true);
+	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(
+		open && nodeId !== null,
+	);
 	const detail = useLoad<NodeContextDetailView>(
 		() =>
 			open && nodeId !== null
@@ -182,7 +191,7 @@ export function ContextFullModal({
 					</button>
 				</header>
 
-				<div className="tabs ctxmodal-tabs" role="tablist">
+				<div className="tabs ctxmodal-tabs" role="tablist" ref={tabsRef}>
 					<button
 						type="button"
 						role="tab"

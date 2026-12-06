@@ -76,7 +76,7 @@ export function FloorImage({
 					run(() => api.redrawImage(image.id, { mode: "new_seed" }))
 				}
 			>
-				重绘（换 seed）
+				重绘（换随机种子）
 			</button>
 			<button type="button" role="menuitem" onClick={() => openPanel("edit")}>
 				改提示词后重绘

@@ -5,7 +5,7 @@ import type {
 	ImageWorkflowDetectionView,
 	ImageWorkflowView,
 } from "@dramaticer/protocol";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { NovelAiTemplateForm } from "./NovelAiTemplate";
@@ -49,7 +49,7 @@ function describeWorkflowSlots(workflow: ImageWorkflowView): string {
 	const slots = workflow.slots;
 	const parts = [
 		`正向 ${slotRefLabel(slots.positive.nodeId, slots.positive.input)}`,
-		`seed ${slotRefLabel(slots.seed.nodeId, slots.seed.input)}`,
+		`随机种子 ${slotRefLabel(slots.seed.nodeId, slots.seed.input)}`,
 	];
 	if (slots.negative !== null) {
 		parts.push(
@@ -65,11 +65,18 @@ function describeWorkflowSlots(workflow: ImageWorkflowView): string {
 	return parts.join("，");
 }
 
+const API_LABELS: Readonly<Record<string, string>> = {
+	novelai: "NovelAI",
+	comfyui: "ComfyUI",
+};
+
 function ProviderRow({ provider }: { readonly provider: ImageProviderView }) {
 	return (
 		<li className="image-provider-row" data-provider={provider.id}>
 			<strong>{provider.id}</strong>
-			<span className="ledger-tag">{provider.api}</span>
+			<span className="ledger-tag">
+				{API_LABELS[provider.api] ?? provider.api}
+			</span>
 			<span className="muted">{provider.baseUrl}</span>
 			<span className={provider.configured ? "ledger-tag" : "ledger-warning"}>
 				{provider.configured ? "已配置" : "未配置"}
@@ -78,13 +85,14 @@ function ProviderRow({ provider }: { readonly provider: ImageProviderView }) {
 	);
 }
 
-/** 生图配置。全局设置里显示后端与 workflow，设定页里显示这个故事的视觉档案。 */
+/** 生图配置。全局设置里显示后端与生图工作流，设定页里显示这个故事的视觉档案。 */
 export function ImageSettings({
 	storyId,
 }: {
 	readonly storyId: string | null;
 }) {
 	const part = storyId === null ? "backends" : "profiles";
+	const workflowFileRef = useRef<HTMLInputElement | null>(null);
 	const [providers, setProviders] = useState<readonly ImageProviderView[]>([]);
 	const [workflows, setWorkflows] = useState<readonly ImageWorkflowView[]>([]);
 	const [loadError, setLoadError] = useState<unknown>(null);
@@ -152,7 +160,7 @@ export function ImageSettings({
 				const parsed = parseWorkflowText(await pendingFile.text());
 				if (parsed.error !== null || parsed.workflow === null) {
 					setErrors([
-						{ path: "workflow", message: parsed.error ?? "workflow 为空" },
+						{ path: "workflow", message: parsed.error ?? "工作流为空" },
 					]);
 					return;
 				}
@@ -178,14 +186,14 @@ export function ImageSettings({
 		if (busy) return;
 		if (workflow === null || detection === null) {
 			setErrors([
-				{ path: "workflow", message: "先选择 workflow JSON 文件并识别插槽" },
+				{ path: "workflow", message: "先选择工作流 JSON 文件并识别插槽" },
 			]);
 			return;
 		}
 		const nextErrors: ImageFieldError[] = [];
 		const trimmedName = name.trim();
 		if (trimmedName.length === 0) {
-			nextErrors.push({ path: "name", message: "workflow 名称不能为空" });
+			nextErrors.push({ path: "name", message: "生图工作流名称不能为空" });
 		}
 		const resolved = resolveImportSlots(detection, selections);
 		nextErrors.push(...resolved.errors);
@@ -201,7 +209,7 @@ export function ImageSettings({
 			})
 			.then(async (saved) => {
 				await reloadWorkflows();
-				setNotice(`已保存 workflow：${saved.name}`);
+				setNotice(`已保存生图工作流：${saved.name}`);
 				setDetection(null);
 				setSelections(emptySlotSelections());
 			})
@@ -222,7 +230,7 @@ export function ImageSettings({
 			.deleteImageWorkflow(target.id)
 			.then(async () => {
 				await reloadWorkflows();
-				setNotice(`已删除 workflow：${target.name}`);
+				setNotice(`已删除生图工作流：${target.name}`);
 			})
 			.catch((error: unknown) => {
 				setErrors(settingsErrorsFromFailure(error));
@@ -240,7 +248,7 @@ export function ImageSettings({
 					<section className="director-section" aria-label="生图后端">
 						<header className="director-section-head">
 							<h2>生图后端</h2>
-							<span className="ledger-tag">{providers.length} 个 provider</span>
+							<span className="ledger-tag">{providers.length} 个后端</span>
 						</header>
 						{providers.length === 0 ? (
 							<p className="muted">
@@ -255,24 +263,40 @@ export function ImageSettings({
 							</ul>
 						)}
 					</section>
-					<section className="director-section" aria-label="导入 workflow">
+					<section className="director-section" aria-label="导入生图工作流">
 						<header className="director-section-head">
-							<h2>导入 workflow</h2>
+							<h2>导入生图工作流</h2>
 						</header>
 						<div className="settings-grid">
-							<Field label="workflow JSON 文件">
-								<input
-									type="file"
-									accept="application/json,.json"
-									onChange={(event) => {
-										const file = event.target.files?.[0];
-										event.target.value = "";
-										if (file !== undefined) chooseFile(file);
-									}}
-									disabled={busy}
-								/>
+							<Field label="工作流 JSON 文件">
+								<div className="file-pick">
+									<input
+										ref={workflowFileRef}
+										type="file"
+										aria-label="工作流 JSON 文件"
+										accept="application/json,.json"
+										hidden
+										onChange={(event) => {
+											const file = event.target.files?.[0];
+											event.target.value = "";
+											if (file !== undefined) chooseFile(file);
+										}}
+										disabled={busy}
+									/>
+									<button
+										type="button"
+										className="btn sm"
+										disabled={busy}
+										onClick={() => workflowFileRef.current?.click()}
+									>
+										选择文件
+									</button>
+									<span className="file-pick-name muted">
+										{pendingFile === null ? "未选择文件" : pendingFile.name}
+									</span>
+								</div>
 							</Field>
-							<Field label="workflow 名称">
+							<Field label="工作流名称">
 								<input
 									type="text"
 									value={name}
@@ -292,7 +316,7 @@ export function ImageSettings({
 							</button>
 							<span className="muted">
 								{pendingFile === null
-									? "先选一个 workflow JSON 文件"
+									? "先选一个工作流 JSON 文件"
 									: `已选 ${pendingFile.name}`}
 							</span>
 						</div>
@@ -352,13 +376,13 @@ export function ImageSettings({
 							onSaved={() => void reloadWorkflows()}
 						/>
 					) : null}
-					<section className="director-section" aria-label="workflow 列表">
+					<section className="director-section" aria-label="生图工作流列表">
 						<header className="director-section-head">
-							<h2>已保存的 workflow</h2>
+							<h2>已保存的生图工作流</h2>
 							<span className="ledger-tag">{workflows.length} 个</span>
 						</header>
 						{workflows.length === 0 ? (
-							<p className="muted">还没有保存 workflow。</p>
+							<p className="muted">还没有保存生图工作流。</p>
 						) : (
 							<ul className="image-workflow-list">
 								{workflows.map((record) => (

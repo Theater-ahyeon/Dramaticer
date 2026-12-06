@@ -6,7 +6,9 @@ import {
 import type {
 	BackgroundHealthView,
 	ChannelsView,
+	ContextBreakdownResponse,
 	ReplayMode,
+	StoryDockView,
 } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -16,102 +18,22 @@ import { DockHealthBar } from "./DockHealthBar";
 import { StagePanelView } from "./StagePanelView";
 import {
 	Editable,
-	Seg,
 	formatTokens,
 	showValue,
 	sp,
 	useAct,
+	useHorizontalScrollAffordance,
 	useLoad,
 } from "./ui";
 
 export type DockTab = "stage" | "dir" | "mem" | "ctx";
 
-interface DockView {
-	readonly present: readonly {
-		readonly name: string;
-		readonly pageId: string | null;
-		readonly want: string | null;
-		readonly hides: readonly string[];
-		readonly now: readonly {
-			readonly target: string;
-			readonly path: readonly string[];
-			readonly item: string;
-			readonly value: unknown;
-		}[];
-	}[];
-	readonly secrets: readonly {
-		readonly id: string;
-		readonly text: string;
-		readonly knowers: readonly string[];
-		readonly mistakenBeliefs: Readonly<Record<string, string>>;
-	}[];
-	readonly soon: readonly {
-		readonly pageId: string;
-		readonly name: string;
-		readonly floorsAgo: number;
-	}[];
-}
-
-type ContextSource =
-	| { readonly kind: "lore"; readonly id: string; readonly name: string }
-	| {
-			readonly kind: "record";
-			readonly ids: readonly string[];
-			readonly nodeId: string;
-			readonly floorNo: number;
-	  }
-	| { readonly kind: "wiki"; readonly id: string; readonly name: string }
-	| { readonly kind: "state"; readonly target: string; readonly label: string }
-	| {
-			readonly kind: "floor";
-			readonly nodeId: string;
-			readonly floorNo: number;
-	  }
-	| { readonly kind: "scene"; readonly nodeId: string }
-	| { readonly kind: "summary"; readonly id: string }
-	| { readonly kind: "pref"; readonly id: string }
-	| { readonly kind: "card"; readonly id: "character" | "persona" }
-	| { readonly kind: "outline"; readonly id: string }
-	| { readonly kind: "slot"; readonly slot: string }
-	| { readonly kind: "segment"; readonly segmentId: string }
-	| {
-			readonly kind: "extension";
-			readonly pluginId: string;
-			readonly refType: string;
-			readonly refId: string;
-			readonly meta?: Readonly<Record<string, unknown>>;
-	  }
-	| {
-			readonly kind: "codex";
-			readonly section: "axiom" | "profile" | "relation" | "thread";
-			readonly id: string;
-			readonly name: string;
-	  };
-
-interface ContextItemView {
-	readonly label: string;
-	readonly tokens: number;
-	readonly page: string;
-	readonly tab: string | null;
-	readonly source: ContextSource;
-}
-
-interface ContextView {
-	readonly nodeId?: string | null;
-	readonly droppedCount?: number;
-	readonly breakdown: {
-		readonly totalTokens: number;
-		readonly categories: readonly {
-			readonly id: string;
-			readonly label: string;
-			readonly tokens: number;
-			readonly items: readonly ContextItemView[];
-		}[];
-	} | null;
-}
+type ContextBreakdownItem = NonNullable<
+	ContextBreakdownResponse["breakdown"]
+>["categories"][number]["items"][number];
 
 /** 这一条在哪个页面、哪一处能改；拿不到具体对象时回到它所属的分页。 */
-function contextHref(base: string, item: ContextItemView): string {
+function contextHref(base: string, item: ContextBreakdownItem): string {
 	const source = item.source;
 	switch (source.kind) {
 		case "lore":
@@ -187,11 +109,12 @@ export function Dock({
 	readonly onSwitchBranch?: (branchHeadId: string) => void;
 }) {
 	const act = useAct();
-	const memory = useLoad<DockView>(
+	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(tab);
+	const memory = useLoad<StoryDockView>(
 		() => api.get(sp(storyId, "/dock")),
 		[storyId, tick],
 	);
-	const context = useLoad<ContextView>(
+	const context = useLoad<ContextBreakdownResponse>(
 		() => api.get(sp(storyId, "/context")),
 		[storyId, tick],
 	);
@@ -213,6 +136,15 @@ export function Dock({
 				) ?? null);
 
 	const categories = context.data?.breakdown?.categories ?? [];
+	const catTotal = categories.reduce((sum, item) => sum + item.tokens, 0);
+	const breakdown = context.data?.breakdown ?? null;
+	const budgetPct =
+		breakdown !== null && breakdown.budgetTokens > 0
+			? Math.min(
+					100,
+					Math.round((breakdown.totalTokens / breakdown.budgetTokens) * 100),
+				)
+			: null;
 	useEffect(() => {
 		if (category === null && categories[0] !== undefined) {
 			setCategory(categories[0].id);
@@ -234,7 +166,7 @@ export function Dock({
 					onSwitchBranch={onSwitchBranch}
 				/>
 			) : null}
-			<div className="tabs" role="tablist">
+			<div className="tabs" role="tablist" ref={tabsRef}>
 				{(
 					[
 						["stage", "舞台"],
@@ -383,10 +315,10 @@ export function Dock({
 									未带入 {context.data?.droppedCount}
 								</span>
 							) : null}
-							{context.data?.breakdown === null ||
-							context.data?.breakdown === undefined ? null : (
+							{breakdown === null ? null : (
 								<span className="num">
-									共 {formatTokens(context.data.breakdown.totalTokens)}
+									共 {formatTokens(breakdown.totalTokens)} 字量
+									{budgetPct === null ? "" : ` · 占预算 ${budgetPct}%`}
 								</span>
 							)}
 							{onOpenContextFull === undefined ? null : (
@@ -424,38 +356,48 @@ export function Dock({
 						</Link>
 					</div>
 					<div className="ctxbar">
-						{categories.map((item) => (
-							<button
-								type="button"
-								key={item.id}
-								style={{
-									flex: Math.max(item.tokens, 1),
-									background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
-								}}
-								title={item.label}
-								aria-label={item.label}
-								aria-pressed={item.id === category}
-								onClick={() => setCategory(item.id)}
-							/>
-						))}
+						{categories.map((item) => {
+							const pct =
+								catTotal > 0 ? Math.round((item.tokens / catTotal) * 100) : 0;
+							return (
+								<button
+									type="button"
+									key={item.id}
+									style={{
+										flex: Math.max(item.tokens, 1),
+										background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+									}}
+									title={`${item.label}（${pct}%）`}
+									aria-label={`${item.label} ${pct}%`}
+									aria-pressed={item.id === category}
+									onClick={() => setCategory(item.id)}
+								/>
+							);
+						})}
 					</div>
 					{categories.length === 0 ? null : (
 						<div className="ctxlegend" aria-label="上下文分类图例">
-							{categories.map((item) => (
-								<span
-									key={item.id}
-									className="legenditem"
-									data-active={item.id === category || undefined}
-								>
-									<i
-										style={{
-											background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
-										}}
-									/>
-									<span>{item.label}</span>
-									<span className="num">{formatTokens(item.tokens)}</span>
-								</span>
-							))}
+							{categories.map((item) => {
+								const pct =
+									catTotal > 0 ? Math.round((item.tokens / catTotal) * 100) : 0;
+								return (
+									<span
+										key={item.id}
+										className="legenditem"
+										data-active={item.id === category || undefined}
+									>
+										<i
+											style={{
+												background: `var(${CTX_COLOR[item.id] ?? "--soft"})`,
+											}}
+										/>
+										<span>{item.label}</span>
+										<span className="num">
+											{formatTokens(item.tokens)} · {pct}%
+										</span>
+									</span>
+								);
+							})}
 						</div>
 					)}
 					<div className="rows ctxitems">

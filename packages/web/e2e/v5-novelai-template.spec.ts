@@ -29,13 +29,15 @@ test.describe("NovelAI 模板扩展参数", () => {
 		await form.getByLabel("模型").selectOption("__custom__");
 		await form.getByLabel("自定义模型 id").fill("nai-diffusion-5-full");
 		await form.getByLabel("Medium 档").check();
-		await form.getByLabel("负面预设").selectOption("human_focus");
-		await form.getByLabel("固定 seed").fill("20261127");
+		await form
+			.getByLabel("负面预设", { exact: true })
+			.selectOption("human_focus");
+		await form.getByLabel("固定随机种子").fill("20261127");
 		await form.getByLabel("多样性增强").check();
 		await form.getByLabel("按坐标排布人物").check();
-		await form.getByLabel("V5 straight_alpha").check();
-		await form.getByLabel("V5 tag_hint_qt").check();
-		await form.getByLabel("V5 tag_hint_uc_preset").check();
+		await form.getByLabel("V5 透明通道修正").check();
+		await form.getByLabel("V5 启用画质标签提示").check();
+		await form.getByLabel("V5 启用负面预设提示").check();
 		await form.getByRole("button", { name: "保存模板" }).click();
 		await expect(form.getByText("已保存")).toBeVisible();
 

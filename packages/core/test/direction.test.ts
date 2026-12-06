@@ -191,7 +191,7 @@ describe("剧情走向两栏", () => {
 			"note:note-new",
 		]);
 		expect(view.opens.find((item) => item.id === "note:note-old")?.label).toBe(
-			"场记",
+			"自动记录",
 		);
 	});
 

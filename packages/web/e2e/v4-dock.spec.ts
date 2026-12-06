@@ -361,7 +361,7 @@ test.describe("故事页停靠栏：导演、记忆与上下文", () => {
 		await expect(dock).not.toContainText("token");
 
 		// 设定条目：跳到设定页并展开这一条。
-		await dock.getByRole("button", { name: "设定", exact: true }).click();
+		await dock.getByRole("button", { name: /^设定 \d+%$/ }).click();
 		const loreLink = dock
 			.locator(".ctxitems > div")
 			.filter({ hasText: "门厅" })
@@ -383,7 +383,7 @@ test.describe("故事页停靠栏：导演、记忆与上下文", () => {
 		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
 		await page
 			.locator("#dock")
-			.getByRole("button", { name: "百科", exact: true })
+			.getByRole("button", { name: /^百科 \d+%$/ })
 			.click();
 		const wikiLink = page
 			.locator("#dock .ctxitems > div")
@@ -401,7 +401,7 @@ test.describe("故事页停靠栏：导演、记忆与上下文", () => {
 		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
 		await page
 			.locator("#dock")
-			.getByRole("button", { name: "此刻局面", exact: true })
+			.getByRole("button", { name: /^此刻局面 \d+%$/ })
 			.click();
 		await page
 			.locator("#dock .ctxitems > div")
@@ -417,7 +417,7 @@ test.describe("故事页停靠栏：导演、记忆与上下文", () => {
 		await page.locator("#dock").getByRole("tab", { name: "上下文" }).click();
 		await page
 			.locator("#dock")
-			.getByRole("button", { name: "原文", exact: true })
+			.getByRole("button", { name: /^原文 \d+%$/ })
 			.click();
 		await page
 			.locator("#dock .ctxitems > div")
