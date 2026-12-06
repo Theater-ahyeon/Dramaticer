@@ -1,11 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ParsedChatHandle } from "@dramaticer/core";
-import type {
-	ExportChatResult,
-	ImportChatResult,
-	ImportStoryRequest,
-} from "@dramaticer/protocol";
+import type { ExportChatResult, ImportChatResult } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
@@ -89,7 +85,7 @@ export async function handleCreateFromChat(
 		throw toBadRequest(error, "content");
 	}
 
-	let cardRequest: ImportStoryRequest | undefined;
+	let cardRequest: Parameters<typeof parseCardAndWorlds>[0] | undefined;
 	let parsedCard: ReturnType<typeof parseCardAndWorlds> | undefined;
 	let cardCodec:
 		| NonNullable<ApiRouteOptions["extensions"]["content"]["card"]>

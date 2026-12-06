@@ -148,17 +148,10 @@ export function ImportInto({
 		setPresetDone(null);
 		try {
 			if (cardFile !== null || worlds.length > 0) {
-				const imported =
-					cardFile !== null
-						? await api.importCard(storyId, {
-								card: cardFile,
-								...(worlds.length === 0 ? {} : { worlds }),
-							} satisfies ImportStoryRequest)
-						: await api.call<ImportStoryResult>(
-								"POST",
-								`/api/stories/${encodeURIComponent(storyId)}/import`,
-								{ worlds },
-							);
+				const imported = await api.importCard(storyId, {
+					...(cardFile === null ? {} : { card: cardFile }),
+					...(worlds.length === 0 ? {} : { worlds }),
+				} satisfies ImportStoryRequest);
 				setResult(imported);
 				try {
 					const audit = await api.getImportAudit(storyId);

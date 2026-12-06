@@ -106,12 +106,15 @@ export interface JsonCharacterCard {
 export type ImportCharacterCard = PngCharacterCard | JsonCharacterCard;
 
 export interface ImportStoryRequest {
-	readonly card: ImportCharacterCard;
+	/** 角色卡；当仅向已有故事补充导入外部世界书且 `worlds` 非空时可省略。 */
+	readonly card?: ImportCharacterCard;
 	/** 外部世界书的 JSON 文本，按数组顺序导入。 */
 	readonly worlds?: readonly string[];
 }
 
-export interface CreateStoryFromCardRequest extends ImportStoryRequest {
+export interface CreateStoryFromCardRequest
+	extends Omit<ImportStoryRequest, "card"> {
+	readonly card: ImportCharacterCard;
 	/** 不填或为空时取卡片名称。 */
 	readonly title?: string;
 	readonly personaId?: string;

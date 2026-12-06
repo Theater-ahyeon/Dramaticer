@@ -221,7 +221,10 @@ export function handleRestoreStory(
 }
 
 export function parseCardAndWorlds(
-	request: ImportStoryRequest,
+	request: {
+		readonly card: ImportCharacterCard;
+		readonly worlds?: readonly string[];
+	},
 	cardCodec: CardContentCodec<StoryStore>,
 ): {
 	readonly parsedCard: ParsedCardHandle;
@@ -257,7 +260,10 @@ export function parseCardAndWorlds(
 export async function applyImportInTransaction(
 	options: ApiRouteOptions,
 	storyId: string,
-	request: ImportStoryRequest,
+	request: {
+		readonly card: ImportCharacterCard;
+		readonly worlds?: readonly string[];
+	},
 	parsed: ReturnType<typeof parseCardAndWorlds>,
 	cardCodec: CardContentCodec<StoryStore>,
 ): Promise<CardContentImportResult> {
@@ -487,9 +493,50 @@ export async function handleImport(
 		Math.max(options.maxJsonBodyBytes, CARD_IMPORT_MAX_BODY_BYTES),
 	);
 	assertKnownKeys(body, ["card", "worlds"]);
-	const card = parseCardPayload(body.card);
 	const worlds = parseWorldPayload(body.worlds);
-	const request: ImportStoryRequest = { card, worlds };
+	if (body.card === undefined) {
+		if (worlds.length === 0) {
+			throw fieldError("card", "需要提供角色卡或至少一本世界书");
+		}
+		const parsedWorlds = worlds.map((text, index) => {
+			try {
+				return cardCodec.parseWorld(text);
+			} catch (error) {
+				throw toBadRequest(error, `worlds[${index}]`);
+			}
+		});
+		let importedWorlds: CardContentImportResult;
+		try {
+			importedWorlds = options.store.uow.run(() =>
+				cardCodec.importContent(options.store, storyId, {
+					worlds: parsedWorlds,
+				}),
+			);
+		} catch (error) {
+			throw toBadRequest(error, "worlds");
+		}
+		options.scheduler?.schedule(storyId);
+		const currentSettings = options.store.getStorySettings(storyId);
+		const cardFrontend = buildImportedCardFrontendSummary(options, storyId);
+		const worldResult: ImportStoryResult = {
+			story: toStoryView(requireStory(options.store, storyId), options.store),
+			cardName: currentSettings.cardName || "世界书",
+			settings: withWritingMode(
+				options.store,
+				currentSettings,
+				options.extensions.validateImageConfig,
+			),
+			imported: toImportedCounts(importedWorlds),
+			...(cardFrontend === undefined ? {} : { cardFrontend }),
+		};
+		sendJson(res, 200, worldResult);
+		return;
+	}
+	const card = parseCardPayload(body.card);
+	const request: {
+		readonly card: ImportCharacterCard;
+		readonly worlds?: readonly string[];
+	} = { card, worlds };
 	const parsed = parseCardAndWorlds(request, cardCodec);
 	const imported = await applyImportInTransaction(
 		options,

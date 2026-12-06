@@ -57,7 +57,10 @@ import {
 	importImageCharacterLibrary,
 	importImagePromptPreset,
 } from "../image-import/index.js";
-import { importCharacterBookLore } from "../lore-import.js";
+import {
+	importCharacterBookLore,
+	importWorldInfoLore,
+} from "../lore-import.js";
 import { mapPresetToWritingDials, matchDial } from "../preset-dials.js";
 import {
 	type StPreset,
@@ -166,11 +169,11 @@ export function readArchivedWorldBooks(
 function archiveCardWorldBooks(
 	store: StoryStore,
 	storyId: string,
-	card: StCharacterCard,
+	card: StCharacterCard | null,
 	attachedWorlds: readonly StWorldInfo[],
 ): void {
 	const incoming: StWorldInfo[] = [];
-	if (card.characterBook !== null) {
+	if (card !== null && card.characterBook !== null) {
 		incoming.push(worldInfoFromCharacterBook(card.characterBook, card.name));
 	}
 	for (const world of attachedWorlds) {
@@ -377,8 +380,44 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			input: CardContentImportInput,
 		): CardContentImportResult {
 			assertGlobalImporterEnabled(store);
-			const card = requireParsedCard(input.card);
 			const worlds = (input.worlds ?? []).map(requireParsedWorld);
+			if (input.card === undefined) {
+				if (worlds.length === 0) {
+					throw new Error("需要提供角色卡或至少一本世界书");
+				}
+				let entities = { created: 0, merged: 0, aliases: 0, skipped: 0 };
+				let lore = { inserted: 0, existing: 0, skipped: 0 };
+				for (const worldInfo of worlds) {
+					const importedWorld = importWorldInfoLore(store, storyId, worldInfo, {
+						entitiesMode: "classified",
+					});
+					entities = {
+						created: entities.created + importedWorld.entities.created,
+						merged: entities.merged + importedWorld.entities.merged,
+						aliases: entities.aliases + importedWorld.entities.aliases,
+						skipped: entities.skipped + importedWorld.entities.skipped,
+					};
+					lore = {
+						inserted: lore.inserted + importedWorld.inserted,
+						existing: lore.existing + importedWorld.existing,
+						skipped: lore.skipped + importedWorld.skipped,
+					};
+				}
+				archiveCardWorldBooks(store, storyId, null, worlds);
+				migrateLoreEntriesToNative(store, storyId);
+				return {
+					characterPrompt: "",
+					cardName: "",
+					entities,
+					lore,
+					events: { inserted: 0, updated: 0 },
+					npcAgendas: { inserted: 0, updated: 0 },
+					bits: { replaced: 0 },
+					rules: { replaced: 0 },
+					dependencies: { satisfied: true, issues: [] },
+				};
+			}
+			const card = requireParsedCard(input.card);
 			const result = importCardContent(store, storyId, {
 				card,
 				worlds,

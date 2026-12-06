@@ -57,7 +57,7 @@ export interface CardWorldEntryPreview {
 }
 
 export interface CardContentImportInput {
-	readonly card: ParsedCardHandle;
+	readonly card?: ParsedCardHandle;
 	readonly worlds?: readonly ParsedWorldHandle[];
 	readonly skipCharacterEntity?: boolean;
 }

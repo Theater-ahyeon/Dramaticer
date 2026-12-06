@@ -1,7 +1,7 @@
 import type {
 	CanonEventRecord,
 	CanonStartingPage,
-	ImportStoryRequest,
+	ImportCharacterCard,
 } from "@dramaticer/protocol";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -14,7 +14,7 @@ import { Seg, errorText } from "./ui";
 export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
 type Identity = "canon" | "custom";
 
-type CardFile = ImportStoryRequest["card"];
+type CardFile = ImportCharacterCard;
 
 interface CanonBookOption {
 	readonly id: string;
@@ -426,25 +426,9 @@ export function NewStoryDialog({
 					result.cardFrontend?.hasFrontend === true
 				) {
 					try {
-						if (!result.cardFrontend.sandboxEnabled) {
-							await api.updateStoryPlugins(result.story.id, {
-								switches: { "compat.st-card-sandbox": true },
-							});
-						}
-						const safeDomains =
-							result.cardFrontend.detectedDomainSuggestions.filter(
-								(item) =>
-									item.suggestedGroup === "media" ||
-									item.suggestedGroup === "cdn",
-							);
-						for (const item of safeDomains) {
-							await api.updateSandboxDomain(
-								result.story.id,
-								item.domain,
-								true,
-								item.suggestedGroup,
-							);
-						}
+						await api.trustSandboxPublicAssets(result.story.id, {
+							enableSandbox: true,
+						});
 					} catch {
 						// 故事已创建，自动授权失败时不阻断进入故事页，可在设定页手动调整。
 					}
