@@ -7,7 +7,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { type RunningServer, startServer } from "../src/index.js";
+import {
+	type RunningServer,
+	SHUTDOWN_TOKEN_HEADER,
+	startServer,
+} from "../src/index.js";
 
 function tempDir(): string {
 	const dir = mkdtempSync(join(import.meta.dirname, ".tmp-server-"));
@@ -27,6 +31,8 @@ function writeWeb(root: string): void {
 interface TestServerOptions {
 	readonly password?: string;
 	readonly maxJsonBodyBytes?: number;
+	readonly shutdownToken?: string | null;
+	readonly onShutdown?: () => void;
 	readonly log?: (line: string) => void;
 }
 
@@ -49,6 +55,8 @@ async function startTestServer(
 		port: 0,
 		password: options.password ?? null,
 		maxJsonBodyBytes: options.maxJsonBodyBytes,
+		shutdownToken: options.shutdownToken,
+		onShutdown: options.onShutdown,
 		log: options.log,
 	});
 	onTestFinished(() => running.close());
@@ -214,5 +222,86 @@ describe("静态资源", () => {
 		const response = await fetch(`${running.origin}/link/secret.txt`);
 		expect(response.status).toBe(403);
 		expect(await response.text()).not.toContain("SECRET");
+	});
+});
+
+describe("本机回环优雅停服与宿主探活", () => {
+	const validToken = "desktop-host-shutdown-token-0123456789abcdef";
+
+	it("未注入停服令牌时 /api/system/shutdown 返回 404", async () => {
+		const { running } = await startTestServer();
+		const res = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+		});
+		expect(res.status).toBe(404);
+	});
+
+	it("仅允许本机无浏览器头且携带匹配令牌的 POST 请求触发停服", async () => {
+		let triggered = 0;
+		const { running } = await startTestServer({
+			password: "secret-password",
+			shutdownToken: validToken,
+			onShutdown: () => {
+				triggered += 1;
+			},
+		});
+
+		const wrongMethod = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "GET",
+			headers: { [SHUTDOWN_TOKEN_HEADER]: validToken },
+		});
+		expect(wrongMethod.status).toBe(405);
+
+		const missingToken = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+		});
+		expect(missingToken.status).toBe(403);
+
+		const wrongToken = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+			headers: { [SHUTDOWN_TOKEN_HEADER]: "wrong-token-0123456789" },
+		});
+		expect(wrongToken.status).toBe(403);
+
+		const withOrigin = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+			headers: {
+				[SHUTDOWN_TOKEN_HEADER]: validToken,
+				origin: running.origin,
+			},
+		});
+		expect(withOrigin.status).toBe(403);
+
+		const withFetchSite = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+			headers: {
+				[SHUTDOWN_TOKEN_HEADER]: validToken,
+				"sec-fetch-site": "same-origin",
+			},
+		});
+		expect(withFetchSite.status).toBe(403);
+		expect(triggered).toBe(0);
+
+		// 带有效宿主令牌时，即便启用了服务密码也可查询 /api/backup/status 用于关闭保护
+		const unauthStatus = await fetch(`${running.origin}/api/backup/status`);
+		expect(unauthStatus.status).toBe(401);
+		const hostStatus = await fetch(`${running.origin}/api/backup/status`, {
+			headers: { [SHUTDOWN_TOKEN_HEADER]: validToken },
+		});
+		expect(hostStatus.status).toBe(200);
+		const statusBody = (await hostStatus.json()) as {
+			activeTurnCount: number;
+			activeAssistantCount: number;
+		};
+		expect(statusBody.activeTurnCount).toBe(0);
+		expect(statusBody.activeAssistantCount).toBe(0);
+
+		const ok = await fetch(`${running.origin}/api/system/shutdown`, {
+			method: "POST",
+			headers: { [SHUTDOWN_TOKEN_HEADER]: validToken },
+		});
+		expect(ok.status).toBe(204);
+		await new Promise((resolve) => setTimeout(resolve, 25));
+		expect(triggered).toBe(1);
 	});
 });

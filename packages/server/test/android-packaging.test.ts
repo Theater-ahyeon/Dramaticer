@@ -69,4 +69,49 @@ describe("Android 独立离线版工程与安全契约", () => {
 		expect(setContentIdx).toBeGreaterThan(-1);
 		expect(applyThemeIdx).toBeGreaterThan(setContentIdx);
 	});
+
+	it("MainActivity 与 DownloadHelper 具备安全直连下载、错误提示、后台切回自愈与状态栏主题联动", () => {
+		const androidSrcDir = path.join(
+			repoRoot,
+			"apps",
+			"android",
+			"src",
+			"app",
+			"dramaticer",
+			"android",
+		);
+		const mainJava = readFileSync(
+			path.join(androidSrcDir, "MainActivity.java"),
+			"utf8",
+		);
+		const helperJava = readFileSync(
+			path.join(androidSrcDir, "DownloadHelper.java"),
+			"utf8",
+		);
+		const engineJava = readFileSync(
+			path.join(androidSrcDir, "EngineManager.java"),
+			"utf8",
+		);
+
+		expect(mainJava).toContain(
+			"public void downloadUrl(String url, String suggestedFilename)",
+		);
+		expect(mainJava).toContain(
+			"public void notifyDownloadError(String message)",
+		);
+		expect(mainJava).toContain("resolveSafeDownloadUrl(");
+		expect(mainJava).not.toContain(".catch(function(){})");
+		expect(mainJava).toContain("protected void onResume()");
+		expect(mainJava).toContain("verifyAliveOrRecover(");
+		expect(mainJava).toContain(
+			"public void onConfigurationChanged(Configuration newConfig)",
+		);
+		expect(mainJava).toContain("本地叙事工作台");
+		expect(mainJava).not.toContain("活体叙事运行时");
+
+		expect(helperJava).toContain("extractFilenameFromDisposition(");
+		expect(helperJava).toContain("defaultFileNameForMime(");
+		expect(helperJava).toContain("public static void notifyError(");
+		expect(engineJava).toContain("public void verifyAliveOrRecover(");
+	});
 });

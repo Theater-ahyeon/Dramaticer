@@ -127,6 +127,11 @@ import { TurnCoordinator, TurnRunRegistry } from "./turns.js";
 
 /** 角色卡以 base64 JSON 上传，这个上限要能装下一张卡。 */
 export const MAX_JSON_BODY_BYTES = 25 * 1024 * 1024;
+/** 桌面宿主进程注入的回环优雅停服令牌环境变量名；未设置时不开放停服接口。 */
+export const SERVER_SHUTDOWN_TOKEN_ENV = "DRAMATICER_SHUTDOWN_TOKEN";
+/** 回环优雅停服请求头名。 */
+export const SHUTDOWN_TOKEN_HEADER = "x-dramaticer-shutdown-token";
+const MIN_SHUTDOWN_TOKEN_LENGTH = 16;
 
 /** 渠道配置来源；模型客户端与 embedding 客户端都可以在测试里替换。 */
 export interface ServerChannelsOptions {
@@ -174,6 +179,10 @@ export interface StartServerOptions {
 	readonly extensions?: HostExtensions<StoryStore>;
 	/** 可选独立媒体目录（全量备份/恢复时一并纳入归档）。 */
 	readonly mediaDir?: string;
+	/** 仅由本机宿主进程注入的回环优雅停服令牌（至少 16 字符）；未设置时停服接口不可用。 */
+	readonly shutdownToken?: string | null;
+	/** 收到合法回环停服请求后执行的关闭回调；默认关闭当前服务实例。 */
+	readonly onShutdown?: () => void;
 	readonly heartbeatMs?: number;
 	readonly now?: () => number;
 	readonly log?: (line: string) => void;
@@ -221,6 +230,8 @@ interface HandlerOptions {
 	readonly sandboxAssets: SandboxAssetsContext;
 	readonly maintenanceState: MaintenanceState;
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
+	readonly shutdownToken: string | null;
+	readonly triggerShutdown: () => void;
 	readonly heartbeatMs: number;
 	readonly now?: () => number;
 	readonly log: (line: string) => void;
@@ -557,6 +568,15 @@ export async function startServer(
 		visualStageRouteExtension,
 	];
 	const sessions = createSessionStore();
+	const shutdownToken = normalizeShutdownToken(options.shutdownToken);
+	let closeSelf: () => Promise<void> = async () => {};
+	const triggerShutdown = (): void => {
+		if (options.onShutdown !== undefined) {
+			options.onShutdown();
+			return;
+		}
+		void closeSelf();
+	};
 	const baseHandlerOptions = {
 		store,
 		webRoot: options.webRoot,
@@ -593,6 +613,8 @@ export async function startServer(
 		sandboxAssets,
 		maintenanceState,
 		createChannel: channels?.createChannel ?? createLlmChannel,
+		shutdownToken,
+		triggerShutdown,
 		heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
 		now: options.now,
 		log,
@@ -627,28 +649,37 @@ export async function startServer(
 	activeServerPort.value = address.port;
 	const origin = `http://${formatHost(address.address)}:${address.port}`;
 	let closed = false;
+	const close = async (): Promise<void> => {
+		if (closed) return;
+		closed = true;
+		await lanAccess.close();
+		await turns.abortAll();
+		await assistantRuns.abortAll();
+		await worldsmithRuns.abortAll();
+		await canonWorker?.close();
+		await scheduler?.close();
+		await scopeManager.close();
+		const finished = Promise.withResolvers<void>();
+		server.close((error) =>
+			error ? finished.reject(error) : finished.resolve(),
+		);
+		server.closeAllConnections();
+		await finished.promise;
+		if (store.isFileBacked()) {
+			try {
+				store.extensionDb.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+			} catch {
+				// 非 WAL 模式或只读环境忽略，继续正常关闭。
+			}
+		}
+		store.close();
+	};
+	closeSelf = close;
 	return {
 		origin,
 		bootNonce,
 		store,
-		async close(): Promise<void> {
-			if (closed) return;
-			closed = true;
-			await lanAccess.close();
-			await turns.abortAll();
-			await assistantRuns.abortAll();
-			await worldsmithRuns.abortAll();
-			await canonWorker?.close();
-			await scheduler?.close();
-			await scopeManager.close();
-			const finished = Promise.withResolvers<void>();
-			server.close((error) =>
-				error ? finished.reject(error) : finished.resolve(),
-			);
-			server.closeAllConnections();
-			await finished.promise;
-			store.close();
-		},
+		close,
 	};
 }
 
@@ -727,6 +758,25 @@ async function handleRequest(
 		sendJson(res, 200, health);
 		return;
 	}
+	if (url.pathname === "/api/system/shutdown") {
+		if (options.shutdownToken === null) {
+			throw new HttpError(404, "not_found", "没有这个接口");
+		}
+		requireMethod(method, ["POST"]);
+		if (!hasLocalShutdownAuth(req, options)) {
+			throw new HttpError(403, "forbidden", "优雅停服接口仅限本机宿主调用");
+		}
+		let scheduled = false;
+		const scheduleShutdown = (): void => {
+			if (scheduled) return;
+			scheduled = true;
+			setImmediate(options.triggerShutdown);
+		};
+		res.once("finish", scheduleShutdown);
+		res.once("close", scheduleShutdown);
+		sendEmpty(res, 204);
+		return;
+	}
 	if (url.pathname === "/api/login") {
 		requireMethod(method, ["POST"]);
 		if (options.password === null) {
@@ -766,7 +816,15 @@ async function handleRequest(
 	}
 	if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
 		const needsSession = options.password !== null || options.viaLanListener;
-		if (needsSession && !hasSession(req, options.sessions, options.lanAccess)) {
+		const allowedLocalStatusProbe =
+			url.pathname === "/api/backup/status" &&
+			method === "GET" &&
+			hasLocalShutdownAuth(req, options);
+		if (
+			needsSession &&
+			!allowedLocalStatusProbe &&
+			!hasSession(req, options.sessions, options.lanAccess)
+		) {
 			throw new HttpError(401, "unauthorized", "需要先登录");
 		}
 		if (url.pathname.startsWith("/api/lan/")) {
@@ -859,6 +917,30 @@ function hasSession(
 	return (
 		token !== null && (sessions.has(token) || lanAccess.hasLanSession(token))
 	);
+}
+
+function normalizeShutdownToken(raw: string | null | undefined): string | null {
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	return trimmed.length >= MIN_SHUTDOWN_TOKEN_LENGTH ? trimmed : null;
+}
+
+function hasLocalShutdownAuth(
+	req: http.IncomingMessage,
+	options: Pick<HandlerOptions, "shutdownToken" | "viaLanListener">,
+): boolean {
+	if (options.shutdownToken === null) return false;
+	if (!isLocalManagementClient(req, options.viaLanListener)) return false;
+	if (
+		req.headers.origin !== undefined ||
+		req.headers["sec-fetch-site"] !== undefined
+	) {
+		return false;
+	}
+	const raw = req.headers[SHUTDOWN_TOKEN_HEADER];
+	const provided = Array.isArray(raw) ? raw[0] : raw;
+	if (typeof provided !== "string" || provided.length === 0) return false;
+	return verifyPassword(provided, options.shutdownToken);
 }
 
 function listen(
