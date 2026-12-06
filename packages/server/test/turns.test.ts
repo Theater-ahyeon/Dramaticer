@@ -1,4 +1,6 @@
+import { EventEmitter } from "node:events";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { ServerResponse } from "node:http";
 import { join } from "node:path";
 import {
 	type BackgroundJobRegistry,
@@ -15,11 +17,14 @@ import {
 	mergePlannedArcs,
 } from "@dramaticer/core";
 import type {
+	ActiveTurnStatusView,
 	NodeCorrectResult,
 	SseEventMap,
 	SseEventName,
+	TurnAbortResultView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ActiveTurnHub } from "../src/active-turns.js";
 import { type RunningServer, startServer } from "../src/index.js";
 
 const USAGE = {
@@ -101,6 +106,13 @@ interface FakeReply {
 	readonly hangAfterText?: boolean;
 	/** 发出第一个事件前等待的闸门。 */
 	readonly wait?: Promise<void>;
+	/** 发出 thinking 后、吐出首个正文字符前等待的闸门。 */
+	readonly waitAfterThinking?: Promise<void>;
+	/** 发出若干正文字符后暂停等待的闸门。 */
+	readonly pauseAfterChars?: {
+		readonly count: number;
+		readonly gate: Promise<void>;
+	};
 }
 
 class ScriptedClient implements LlmStreamingClient {
@@ -158,6 +170,33 @@ class ScriptedClient implements LlmStreamingClient {
 		const result = this.#resultOf(reply);
 		let index = 0;
 		let waited = false;
+		let waitedThinking = false;
+		let pausedChars = false;
+		let emittedTextChars = 0;
+		const awaitWithAbort = async (
+			gate: Promise<void>,
+			signal: AbortSignal | undefined,
+		): Promise<void> => {
+			if (signal === undefined) {
+				await gate;
+				return;
+			}
+			if (signal.aborted) throw signal.reason;
+			const race = Promise.withResolvers<void>();
+			const onAbort = () => race.reject(signal.reason);
+			signal.addEventListener("abort", onAbort, { once: true });
+			void gate.then(
+				() => {
+					signal.removeEventListener("abort", onAbort);
+					race.resolve();
+				},
+				(err) => {
+					signal.removeEventListener("abort", onAbort);
+					race.reject(err);
+				},
+			);
+			await race.promise;
+		};
 		return {
 			[Symbol.asyncIterator]() {
 				return this;
@@ -167,11 +206,31 @@ class ScriptedClient implements LlmStreamingClient {
 				if (signal?.aborted) throw signal.reason;
 				if (!waited) {
 					waited = true;
-					if (reply.wait !== undefined) await reply.wait;
+					if (reply.wait !== undefined) {
+						await awaitWithAbort(reply.wait, signal);
+					}
+				}
+				if (
+					!waitedThinking &&
+					reply.waitAfterThinking !== undefined &&
+					index < events.length &&
+					events[index]?.type === "text_delta"
+				) {
+					waitedThinking = true;
+					await awaitWithAbort(reply.waitAfterThinking, signal);
+				}
+				if (
+					!pausedChars &&
+					reply.pauseAfterChars !== undefined &&
+					emittedTextChars >= reply.pauseAfterChars.count
+				) {
+					pausedChars = true;
+					await awaitWithAbort(reply.pauseAfterChars.gate, signal);
 				}
 				if (index < events.length) {
 					const event = events[index] as LlmStreamEvent;
 					index += 1;
+					if (event.type === "text_delta") emittedTextChars += 1;
 					return { done: false, value: event };
 				}
 				if (reply.hangAfterText === true) {
@@ -196,6 +255,7 @@ class ScriptedClient implements LlmStreamingClient {
 }
 
 interface Frame {
+	readonly id?: number;
 	readonly event?: string;
 	readonly data?: unknown;
 	readonly comment?: string;
@@ -203,13 +263,19 @@ interface Frame {
 
 function parseFrame(raw: string): Frame {
 	if (raw.startsWith(":")) return { comment: raw.slice(1).trim() };
+	let id: number | undefined;
 	let event = "message";
 	const dataLines: string[] = [];
 	for (const line of raw.split("\n")) {
+		if (line.startsWith("id: ")) {
+			const parsed = Number(line.slice("id: ".length).trim());
+			if (Number.isInteger(parsed)) id = parsed;
+		}
 		if (line.startsWith("event: ")) event = line.slice("event: ".length);
 		if (line.startsWith("data: ")) dataLines.push(line.slice("data: ".length));
 	}
 	return {
+		...(id === undefined ? {} : { id }),
 		event,
 		data: dataLines.length > 0 ? JSON.parse(dataLines.join("\n")) : undefined,
 	};
@@ -276,6 +342,7 @@ async function startTurnServer(
 	onStream?: () => void,
 	backgroundRegistry?: BackgroundJobRegistry,
 	initialConfig?: LlmChannelsConfig,
+	extra?: { readonly now?: () => number; readonly heartbeatMs?: number },
 ): Promise<TurnServer> {
 	const dir = tempDir();
 	const webRoot = join(dir, "web");
@@ -298,7 +365,8 @@ async function startTurnServer(
 		log: (line) => {
 			logs.push(line);
 		},
-		heartbeatMs: 20,
+		heartbeatMs: extra?.heartbeatMs ?? 20,
+		...(extra?.now === undefined ? {} : { now: extra.now }),
 		channels: {
 			load: async () => config,
 			createClient: () => {
@@ -454,32 +522,292 @@ describe("POST /api/stories/:id/turns", () => {
 		await stream.readAll();
 	});
 
-	it("客户端断开时中止上游并保留部分正文", async () => {
-		const started = Promise.withResolvers<void>();
-		const { running } = await startTurnServer(
-			[{ text: "半句", hangAfterText: true }],
-			() => started.resolve(),
-		);
+	it("客户端断开不中止后台生成，后台继续写完并落库", async () => {
+		const gate = Promise.withResolvers<void>();
+		const { running } = await startTurnServer([
+			{
+				text: "前半句后半句",
+				pauseAfterChars: { count: 3, gate: gate.promise },
+			},
+		]);
 		const controller = new AbortController();
 		const response = await postTurn(running.origin, "开始。", {
 			signal: controller.signal,
 		});
 		const stream = new FrameStream(response);
-		const frames = await stream.readUntil(
-			(frame) => frame.event === "text.delta",
-		);
-		expect(eventNames(frames)).toContain("turn.started");
+		let seenDeltas = 0;
+		const initialFrames = await stream.readUntil((frame) => {
+			if (frame.event === "text.delta") seenDeltas += 1;
+			return seenDeltas === 3;
+		});
+		expect(eventNames(initialFrames)).toContain("turn.started");
+		expect(
+			frameDatas(initialFrames, "text.delta")
+				.map((d) => d.delta)
+				.join(""),
+		).toBe("前半句");
+
+		// 模拟玩家切页、刷新或断网：仅关闭本地 HTTP 连接，不调用 /abort。
 		controller.abort();
 
+		const activeRes = await fetch(
+			`${running.origin}/api/stories/s1/turns/active`,
+		);
+		expect(activeRes.status).toBe(200);
+		const activeView = (await activeRes.json()) as ActiveTurnStatusView;
+		expect(activeView.active).toBe(true);
+		expect(activeView.status).toBe("running");
+		expect(activeView.runId).toBeTruthy();
+		expect(activeView.lastSeq).toBeGreaterThanOrEqual(4);
+
+		gate.resolve();
 		await vi.waitFor(() => {
 			const head = running.store.getHead("s1");
 			expect(head?.role).toBe("assistant");
+			expect(head?.raw).toBe("前半句后半句");
 		});
 		const head = running.store.getHead("s1");
+		expect(running.store.getTurnTrace(head?.id ?? "")?.llm.stopReason).toBe(
+			"stop",
+		);
+		const afterRes = await fetch(
+			`${running.origin}/api/stories/s1/turns/active`,
+		);
+		const afterView = (await afterRes.json()) as ActiveTurnStatusView;
+		expect(afterView.active).toBe(false);
+		expect(afterView.status).toBe("completed");
+	});
+
+	it("显式 POST /api/stories/:id/turns/:runId/abort 中止上游并保留部分正文", async () => {
+		const started = Promise.withResolvers<void>();
+		const { running } = await startTurnServer(
+			[{ text: "半句", hangAfterText: true }],
+			() => started.resolve(),
+		);
+		running.store.createStory({ id: "s2", title: "其他故事" });
+		const response = await postTurn(running.origin, "开始。");
+		const stream = new FrameStream(response);
+		let seenDeltas = 0;
+		const frames = await stream.readUntil((frame) => {
+			if (frame.event === "text.delta") seenDeltas += 1;
+			return seenDeltas === 2;
+		});
+		const turnStarted = frameData(frames, "turn.started");
+		expect(turnStarted.runId).toBeNull();
+		const streamId = turnStarted.streamId;
+		expect(typeof streamId).toBe("string");
+
+		const missing = await fetch(
+			`${running.origin}/api/stories/s1/turns/missing-run/abort`,
+			{ method: "POST" },
+		);
+		expect(missing.status).toBe(404);
+		const wrongStory = await fetch(
+			`${running.origin}/api/stories/s2/turns/${encodeURIComponent(streamId as string)}/abort`,
+			{ method: "POST" },
+		);
+		expect(wrongStory.status).toBe(404);
+
+		const abortRes = await fetch(
+			`${running.origin}/api/stories/s1/turns/${encodeURIComponent(streamId as string)}/abort`,
+			{ method: "POST" },
+		);
+		expect(abortRes.status).toBe(200);
+		const abortBody = (await abortRes.json()) as TurnAbortResultView;
+		expect(abortBody).toEqual({
+			storyId: "s1",
+			runId: streamId,
+			aborted: true,
+			status: "aborted",
+		});
+
+		const remaining = await stream.readAll();
+		expect(eventNames(remaining)).toContain("turn.error");
+		expect(frameData(remaining, "turn.error").message).toContain(
+			"已经生成的内容已保存",
+		);
+		const head = running.store.getHead("s1");
+		expect(head?.role).toBe("assistant");
 		expect(head?.raw).toBe("半句");
 		expect(running.store.getTurnTrace(head?.id ?? "")?.llm.stopReason).toBe(
 			"aborted",
 		);
+
+		// 短窗口内重复中止同一 runId 幂等返回 aborted: false。
+		const repeatAbort = await fetch(
+			`${running.origin}/api/stories/s1/turns/${encodeURIComponent(streamId as string)}/abort`,
+			{ method: "POST" },
+		);
+		expect(repeatAbort.status).toBe(200);
+		expect(await repeatAbort.json()).toEqual({
+			storyId: "s1",
+			runId: streamId,
+			aborted: false,
+			status: "aborted",
+		});
+	});
+
+	it("断线重连 GET /turns/active?from=<seq> 完整续接至落库，完成后短窗口仍可回放且不阻塞新一轮", async () => {
+		const gate = Promise.withResolvers<void>();
+		const { running } = await startTurnServer([
+			{
+				thinking: "先构思",
+				text: "一二三四五六",
+				pauseAfterChars: { count: 2, gate: gate.promise },
+			},
+			{ text: "下一轮正文" },
+		]);
+		running.store.createStory({ id: "s2", title: "空闲故事" });
+
+		const badFrom = await fetch(
+			`${running.origin}/api/stories/s1/turns/active?from=bad`,
+		);
+		expect(badFrom.status).toBe(400);
+		const idleStream = await fetch(
+			`${running.origin}/api/stories/s2/turns/active?from=0`,
+		);
+		expect(idleStream.status).toBe(404);
+
+		const controller = new AbortController();
+		const initialRes = await postTurn(running.origin, "第一轮。", {
+			signal: controller.signal,
+		});
+		const initialStream = new FrameStream(initialRes);
+		let seenText = 0;
+		const beforeDisconnect = await initialStream.readUntil((frame) => {
+			if (frame.event === "text.delta") seenText += 1;
+			return seenText === 2;
+		});
+		const seqs = beforeDisconnect
+			.map((f) => f.id)
+			.filter((id): id is number => id !== undefined);
+		expect(seqs.length).toBeGreaterThanOrEqual(4);
+		for (let i = 1; i < seqs.length; i += 1) {
+			expect(seqs[i]).toBe((seqs[i - 1] as number) + 1);
+		}
+		const lastSeq = seqs.at(-1) as number;
+		const firstPart = frameDatas(beforeDisconnect, "text.delta")
+			.map((d) => d.delta)
+			.join("");
+		expect(firstPart).toBe("一二");
+
+		// 断开原订阅连接，再并发挂接两个续接订阅（分别从 lastSeq 与 0 开始）。
+		controller.abort();
+		const resumeFromSeqPromise = fetch(
+			`${running.origin}/api/stories/s1/turns/active?from=${lastSeq}`,
+		);
+		const resumeFromZeroPromise = fetch(
+			`${running.origin}/api/stories/s1/turns/active?from=0`,
+		);
+		const [resumeFromSeqRes, resumeFromZeroRes] = await Promise.all([
+			resumeFromSeqPromise,
+			resumeFromZeroPromise,
+		]);
+		expect(resumeFromSeqRes.status).toBe(200);
+		expect(resumeFromZeroRes.status).toBe(200);
+		const resumeStream = new FrameStream(resumeFromSeqRes);
+		const fullReplayStream = new FrameStream(resumeFromZeroRes);
+
+		gate.resolve();
+		const [resumedFrames, fullFrames] = await Promise.all([
+			resumeStream.readAll(),
+			fullReplayStream.readAll(),
+		]);
+
+		const resumedSeqs = resumedFrames
+			.map((f) => f.id)
+			.filter((id): id is number => id !== undefined);
+		expect(resumedSeqs[0]).toBe(lastSeq + 1);
+		const secondPart = frameDatas(resumedFrames, "text.delta")
+			.map((d) => d.delta)
+			.join("");
+		expect(firstPart + secondPart).toBe("一二三四五六");
+		expect(eventNames(resumedFrames).at(-1)).toBe("turn.completed");
+		expect(frameData(resumedFrames, "turn.completed").node.raw).toBe(
+			"一二三四五六",
+		);
+
+		// 多播从 from=0 回放的客户端收到完整思考流与全文。
+		expect(
+			frameDatas(fullFrames, "thinking.delta")
+				.map((d) => d.delta)
+				.join(""),
+		).toBe("先构思");
+		expect(
+			frameDatas(fullFrames, "text.delta")
+				.map((d) => d.delta)
+				.join(""),
+		).toBe("一二三四五六");
+		expect(eventNames(fullFrames).at(-1)).toBe("turn.completed");
+
+		// 完成后短窗口内重连依然能拉到终态回放（防竞态）。
+		const postFinishRes = await fetch(
+			`${running.origin}/api/stories/s1/turns/active?from=${lastSeq}`,
+		);
+		expect(postFinishRes.status).toBe(200);
+		const postFinishFrames = await new FrameStream(postFinishRes).readAll();
+		expect(eventNames(postFinishFrames).at(-1)).toBe("turn.completed");
+
+		// 短窗口回放不阻塞同一故事立即发起下一轮。
+		const nextTurnRes = await postTurn(running.origin, "第二轮。");
+		expect(nextTurnRes.status).toBe(200);
+		const nextFrames = await new FrameStream(nextTurnRes).readAll();
+		expect(frameData(nextFrames, "turn.completed").node.raw).toBe("下一轮正文");
+	});
+
+	it("慢思考期间持续保活心跳并上报等待进度，首字到达后记录 firstTokenMs", async () => {
+		let nowMs = 1_000_000;
+		const gate = Promise.withResolvers<void>();
+		const { running } = await startTurnServer(
+			[
+				{
+					thinking: "深度推理中",
+					text: "结论在此",
+					waitAfterThinking: gate.promise,
+				},
+			],
+			undefined,
+			undefined,
+			undefined,
+			{ now: () => nowMs, heartbeatMs: 15 },
+		);
+
+		const response = await postTurn(running.origin, "请仔细推演。");
+		const stream = new FrameStream(response);
+		await stream.readUntil((frame) => frame.event === "thinking.delta");
+
+		// 推进虚拟时钟超过 15 秒慢思考阈值，触发心跳保活与 turn.progress 提示。
+		nowMs += 16_000;
+		let sawPing = false;
+		let sawSlowProgress = false;
+		const waitFrames = await stream.readUntil((frame) => {
+			if (frame.comment === "ping") sawPing = true;
+			if (frame.event === "turn.progress") sawSlowProgress = true;
+			return sawPing && sawSlowProgress;
+		});
+		expect(sawPing).toBe(true);
+		const progress = frameData(waitFrames, "turn.progress");
+		expect(progress.phase).toBe("模型思考中");
+		expect(progress.detail).toContain("16 秒");
+
+		const statusBeforeFirstToken = (await (
+			await fetch(`${running.origin}/api/stories/s1/turns/active`)
+		).json()) as ActiveTurnStatusView;
+		expect(statusBeforeFirstToken.active).toBe(true);
+		expect(statusBeforeFirstToken.firstTokenMs).toBeNull();
+
+		nowMs += 4_000;
+		gate.resolve();
+		const tailFrames = await stream.readAll();
+		const completed = frameData(tailFrames, "turn.completed");
+		expect(completed.node.raw).toBe("结论在此");
+		expect(completed.firstTokenMs).toBe(20_000);
+
+		const statusAfter = (await (
+			await fetch(`${running.origin}/api/stories/s1/turns/active`)
+		).json()) as ActiveTurnStatusView;
+		expect(statusAfter.active).toBe(false);
+		expect(statusAfter.firstTokenMs).toBe(20_000);
 	});
 
 	it("服务端关闭时中止回合并保存已生成的正文", async () => {
@@ -1282,5 +1610,94 @@ describe("POST /api/stories/:id/turns", () => {
 		expect(running.store.getHeadState("s1").headNodeId).toBe(first.node.id);
 		expect(running.store.listStoryNodes("s1")).toHaveLength(countAfterUser);
 		expect(running.store.getTurnRun(runId as string)?.status).toBe("failed");
+	});
+});
+
+describe("ActiveTurnHub", () => {
+	function createMockSseResponse(): {
+		readonly res: ServerResponse;
+		readonly chunks: string[];
+		readonly isEnded: () => boolean;
+	} {
+		const emitter = new EventEmitter();
+		const chunks: string[] = [];
+		let ended = false;
+		const res = Object.assign(emitter, {
+			writableEnded: false,
+			destroyed: false,
+			setTimeout: () => res,
+			writeHead: () => res,
+			flushHeaders: () => {},
+			write(chunk: string) {
+				chunks.push(chunk);
+				return true;
+			},
+			end() {
+				ended = true;
+				res.writableEnded = true;
+				emitter.emit("close");
+				return res;
+			},
+		}) as unknown as ServerResponse;
+		return { res, chunks, isEnded: () => ended };
+	}
+
+	it("环形缓冲溢出时折叠前缀快照，from=0 回放无损且 60 秒后过期清理", async () => {
+		let nowMs = 500_000;
+		const hub = new ActiveTurnHub({
+			maxEvents: 4,
+			retentionMs: 60_000,
+			now: () => nowMs,
+		});
+		const session = hub.begin("s1", { mode: "fast", heartbeatMs: 60_000 });
+		expect(session).not.toBeNull();
+		if (session === null) return;
+
+		session.setUserNodeId("u1");
+		session.emit("turn.started", {
+			storyId: "s1",
+			userNodeId: "u1",
+			runId: null,
+			streamId: session.streamId,
+		});
+		session.emit("thinking.delta", { delta: "推理A" });
+		for (const ch of ["甲", "乙", "丙", "丁", "戊", "己"]) {
+			nowMs += 10;
+			session.emit("text.delta", { delta: ch });
+		}
+		expect(session.firstSeq).toBe(5);
+		expect(session.lastSeq).toBe(8);
+		session.finish("completed");
+
+		const mock = createMockSseResponse();
+		const attached = hub.attachStream("s1", mock.res, { fromSeq: 0 });
+		expect(attached).not.toBeNull();
+		await attached;
+		expect(mock.isEnded()).toBe(true);
+
+		const frames = mock.chunks
+			.join("")
+			.split("\n\n")
+			.filter((raw) => raw.trim().length > 0)
+			.map(parseFrame);
+		expect(eventNames(frames)).toContain("turn.started");
+		expect(
+			frameDatas(frames, "thinking.delta")
+				.map((d) => d.delta)
+				.join(""),
+		).toBe("推理A");
+		expect(
+			frameDatas(frames, "text.delta")
+				.map((d) => d.delta)
+				.join(""),
+		).toBe("甲乙丙丁戊己");
+
+		// 60 秒窗口过期后自动失效，不再返回回放。
+		nowMs += 60_001;
+		expect(hub.getStatus("s1").status).toBe("idle");
+		expect(
+			hub.attachStream("s1", createMockSseResponse().res, { fromSeq: 0 }),
+		).toBeNull();
+		await hub.abortAll();
 	});
 });

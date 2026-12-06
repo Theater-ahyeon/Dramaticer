@@ -110,10 +110,12 @@ import {
 	handleTree,
 } from "./routes-stories.js";
 import {
+	handleActiveTurn,
 	handleNodeCorrect,
 	handleRegenerate,
 	handleRetry,
 	handleSceneControl,
+	handleTurnAbort,
 	handleTurnSteering,
 	handleTurns,
 } from "./routes-turns.js";
@@ -305,6 +307,11 @@ export async function handleApiRequest(
 			await handleStory(req, res, method, options, storyId);
 			return;
 		}
+		if (third === "turns" && parts.length === 4 && parts[3] === "active") {
+			requireMethod(method, ["GET"]);
+			await handleActiveTurn(req, res, url, options, storyId);
+			return;
+		}
 		if (third === "turns" && parts.length === 5 && parts[4] === "steering") {
 			const runId = parts[3];
 			if (runId === undefined) {
@@ -312,6 +319,15 @@ export async function handleApiRequest(
 			}
 			requireMethod(method, ["POST"]);
 			await handleTurnSteering(req, res, options, storyId, runId);
+			return;
+		}
+		if (third === "turns" && parts.length === 5 && parts[4] === "abort") {
+			const runId = parts[3];
+			if (runId === undefined) {
+				throw new HttpError(404, "not_found", "没有这个接口");
+			}
+			requireMethod(method, ["POST"]);
+			await handleTurnAbort(res, options, storyId, runId);
 			return;
 		}
 		if (third === "media" && parts.length === 4 && parts[3] === "cover") {

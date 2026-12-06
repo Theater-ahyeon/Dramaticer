@@ -1,46 +1,49 @@
-import type {
-	ContextReinjectQueueView,
-	ContextReinjectRequest,
-	CreateStoryFromCardRequest,
-	CreateStoryRequest,
-	ExportChatResult,
-	HealthView,
-	ImportAuditEntryKindUpdateRequest,
-	ImportAuditEntryKindUpdateResult,
-	ImportAuditEntryMemoryUpdateRequest,
-	ImportAuditEntryMemoryUpdateResult,
-	ImportAuditMemoryConvertResult,
-	ImportAuditReportView,
-	ImportChatRequest,
-	ImportChatResult,
-	ImportStoryRequest,
-	ImportStoryResult,
-	NodeActionResult,
-	NodeCandidatesView,
-	NodeChoiceRequest,
-	NodeChoiceResult,
-	NodeContextDetailView,
-	NodeCorrectRequest,
-	NodeCorrectResult,
-	NodeRegenerateRequest,
-	NodeRetryRequest,
-	NodeRunView,
-	NodeTextRequest,
-	SceneControlRequest,
-	SceneControlResult,
-	SetHeadRequest,
-	SseEvent,
-	StoryArchivedView,
-	StoryJobsView,
-	StoryPath,
-	StoryTree,
-	StoryView,
-	TurnCompletedPayload,
-	TurnRequest,
-	TurnSteeringAcceptedView,
-	TurnSteeringRequest,
-	UpdateStoryRequest,
-	VectorRequeueResult,
+import {
+	type ActiveTurnStatusView,
+	type ContextReinjectQueueView,
+	type ContextReinjectRequest,
+	type CreateStoryFromCardRequest,
+	type CreateStoryRequest,
+	type ExportChatResult,
+	type HealthView,
+	type ImportAuditEntryKindUpdateRequest,
+	type ImportAuditEntryKindUpdateResult,
+	type ImportAuditEntryMemoryUpdateRequest,
+	type ImportAuditEntryMemoryUpdateResult,
+	type ImportAuditMemoryConvertResult,
+	type ImportAuditReportView,
+	type ImportChatRequest,
+	type ImportChatResult,
+	type ImportStoryRequest,
+	type ImportStoryResult,
+	type NodeActionResult,
+	type NodeCandidatesView,
+	type NodeChoiceRequest,
+	type NodeChoiceResult,
+	type NodeContextDetailView,
+	type NodeCorrectRequest,
+	type NodeCorrectResult,
+	type NodeRegenerateRequest,
+	type NodeRetryRequest,
+	type NodeRunView,
+	type NodeTextRequest,
+	SSE_EVENT_NAMES,
+	type SceneControlRequest,
+	type SceneControlResult,
+	type SetHeadRequest,
+	type SseEvent,
+	type StoryArchivedView,
+	type StoryJobsView,
+	type StoryPath,
+	type StoryTree,
+	type StoryView,
+	type TurnAbortResultView,
+	type TurnCompletedPayload,
+	type TurnRequest,
+	type TurnSteeringAcceptedView,
+	type TurnSteeringRequest,
+	type UpdateStoryRequest,
+	type VectorRequeueResult,
 } from "@dramaticer/protocol";
 import { type AssetsApi, createAssetsApi } from "./assets";
 import { type CanonApi, createCanonApi } from "./canon";
@@ -65,6 +68,7 @@ import {
 } from "./memory";
 import { type PresetsApi, createPresetsApi } from "./presets";
 import { type SettingsApi, createSettingsApi } from "./settings";
+import { parseSseStream } from "./sse";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
 
 export {
@@ -790,6 +794,53 @@ export class ApiClient {
 		signal?: AbortSignal,
 	): AsyncGenerator<SseEvent> {
 		yield* this.http.stream(`${storyPath(storyId)}/turns`, request, signal);
+	}
+
+	/** 查询故事当前是否存在进行中（或短窗口可回放）的生成流。 */
+	async getActiveTurn(storyId: string): Promise<ActiveTurnStatusView> {
+		return this.http.json<ActiveTurnStatusView>(
+			"GET",
+			`${storyPath(storyId)}/turns/active`,
+		);
+	}
+
+	/** 从指定序号 `fromSeq` 之后续接故事当前生成流的 SSE 事件。 */
+	async *streamActiveTurn(
+		storyId: string,
+		fromSeq = 0,
+		signal?: AbortSignal,
+	): AsyncGenerator<SseEvent> {
+		const query = new URLSearchParams();
+		query.set("from", String(Math.max(0, Math.floor(fromSeq))));
+		const response = await this.http.send(
+			"GET",
+			`${storyPath(storyId)}/turns/active${queryText(query)}`,
+			undefined,
+			signal,
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const event of parseSseStream(response.body)) {
+			if (event.event === SSE_EVENT_NAMES.turnError) {
+				throw new ApiError(0, event.data);
+			}
+			yield event;
+		}
+	}
+
+	/** 显式中止指定故事正在运行的生成流（点击「停下」或按 Esc 时调用）。 */
+	async abortTurn(
+		storyId: string,
+		runId: string,
+	): Promise<TurnAbortResultView> {
+		return this.http.json<TurnAbortResultView>(
+			"POST",
+			`${storyPath(storyId)}/turns/${encodeURIComponent(runId)}/abort`,
+		);
 	}
 
 	async *streamRegenerate(
