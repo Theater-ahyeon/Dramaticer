@@ -30,6 +30,7 @@ export interface StVendorBuffers {
 	readonly toastrJs: Buffer;
 	readonly toastrCss: Buffer;
 	readonly vueJs?: Buffer;
+	readonly zodJs?: Buffer;
 }
 
 export interface SandboxAssetsContext {
@@ -94,21 +95,27 @@ export async function ensureVendorSandboxAssets(
 	bootNonce: string,
 	buffers: StVendorBuffers,
 ): Promise<SandboxVendorAssetUrls> {
-	const [jquery, lodash, toastrJs, toastrCss, vueJs] = await Promise.all([
-		ensureSandboxAsset(mediaDir, bootNonce, buffers.jqueryJs, "js"),
-		ensureSandboxAsset(mediaDir, bootNonce, buffers.lodashJs, "js"),
-		ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrJs, "js"),
-		ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrCss, "css"),
-		buffers.vueJs !== undefined
-			? ensureSandboxAsset(mediaDir, bootNonce, buffers.vueJs, "js")
-			: Promise.resolve(null),
-	]);
+	const [jquery, lodash, toastrJs, toastrCss, vueJs, zodJs] = await Promise.all(
+		[
+			ensureSandboxAsset(mediaDir, bootNonce, buffers.jqueryJs, "js"),
+			ensureSandboxAsset(mediaDir, bootNonce, buffers.lodashJs, "js"),
+			ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrJs, "js"),
+			ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrCss, "css"),
+			buffers.vueJs !== undefined
+				? ensureSandboxAsset(mediaDir, bootNonce, buffers.vueJs, "js")
+				: Promise.resolve(null),
+			buffers.zodJs !== undefined
+				? ensureSandboxAsset(mediaDir, bootNonce, buffers.zodJs, "js")
+				: Promise.resolve(null),
+		],
+	);
 	return {
 		jqueryJs: jquery.urlPath,
 		lodashJs: lodash.urlPath,
 		toastrJs: toastrJs.urlPath,
 		toastrCss: toastrCss.urlPath,
 		...(vueJs === null ? {} : { vueJs: vueJs.urlPath }),
+		...(zodJs === null ? {} : { zodJs: zodJs.urlPath }),
 	};
 }
 

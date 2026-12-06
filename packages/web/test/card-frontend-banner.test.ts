@@ -39,10 +39,14 @@ describe("A1 前端沙箱：离线 Vue 注入、高度握手与公共外链安�
 				toastrJs: "/sandbox-assets/0123456789abcdef0123456789abcdef/to.js",
 				toastrCss: "/sandbox-assets/0123456789abcdef0123456789abcdef/to.css",
 				vueJs: "/sandbox-assets/0123456789abcdef0123456789abcdef/vue.js",
+				zodJs: "/sandbox-assets/0123456789abcdef0123456789abcdef/zod.js",
 			},
 		});
 		expect(html).toContain(
 			"http://127.0.0.1:4173/sandbox-assets/0123456789abcdef0123456789abcdef/vue.js",
+		);
+		expect(html).toContain(
+			"http://127.0.0.1:4173/sandbox-assets/0123456789abcdef0123456789abcdef/zod.js",
 		);
 		expect(html).toContain("floor:measure");
 		expect(html).toContain("scheduleHeights");

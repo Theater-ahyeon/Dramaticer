@@ -132,11 +132,17 @@ function parseCard(
 	if (!isJsonObject(payload) || typeof payload.data !== "string") {
 		throw fieldError("card", "必须提供卡片内容");
 	}
+	const format =
+		payload.format === "png"
+			? "png"
+			: payload.format === "charx"
+				? "charx"
+				: "json";
 	try {
 		const card = cardCodec.parseCard({
-			format: payload.format === "png" ? "png" : "json",
+			format,
 			data:
-				payload.format === "png"
+				format === "png" || format === "charx"
 					? Buffer.from(payload.data, "base64")
 					: payload.data,
 		});

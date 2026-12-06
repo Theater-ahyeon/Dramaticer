@@ -225,4 +225,77 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		).toBe("<thinking>已闭合</thinking>正文落地");
 		expect(stripUnclosedStreamingMeta("纯正文没有标签")).toBe("纯正文没有标签");
 	});
+
+	it("白名单 <ruby><rt><rp> 注音安全渲染并保持 data-raw-start/end 偏移精确，拦截属性注入与 XSS", () => {
+		const raw = [
+			"她念出<ruby>白银<rp>(</rp><rt>しろがね</rt><rp>)</rp></ruby>与<ruby>漢字<rt>かんじ</rt></ruby>之名。",
+			"连写**<ruby>魔法<rt>Magic</rt></ruby>**与`<ruby>字面<rt>literal</rt></ruby>`。",
+			'恶意1：<ruby onclick="alert(1)">基字<rt>读音</rt></ruby>',
+			'恶意2：<ruby>基字<rt onmouseover="alert(1)">读音</rt></ruby>',
+			"恶意3：<ruby><img src=x onerror=alert(1)><rt>读音</rt></ruby>",
+			"恶意4：<ruby>基字<rt><script>alert(1)</script></rt></ruby>",
+			"无注音：<ruby>仅基字</ruby>与未闭合<ruby>残缺<rt>读音",
+		].join("\n");
+		const rawSnapshot = raw;
+		const items = toDisplayedBlocks(parseBlocks(raw));
+		const html = renderToStaticMarkup(<Prose items={items} nodeId="n-ruby" />);
+
+		// I4 / I8：原文只读不改
+		expect(raw).toBe(rawSnapshot);
+
+		// 合法白名单 <ruby><rp><rt> 正确渲染为语义标签
+		expect(html).toContain("<ruby ");
+		expect(html).toMatch(
+			/<ruby data-raw-start="\d+" data-raw-end="\d+"><span data-raw-start="\d+" data-raw-end="\d+">白银<\/span><rp data-raw-start="\d+" data-raw-end="\d+">\(<\/rp><rt data-raw-start="\d+" data-raw-end="\d+">しろがね<\/rt><rp data-raw-start="\d+" data-raw-end="\d+">\)<\/rp><\/ruby>/,
+		);
+		expect(html).toMatch(
+			/<ruby data-raw-start="\d+" data-raw-end="\d+"><span data-raw-start="\d+" data-raw-end="\d+">漢字<\/span><rt data-raw-start="\d+" data-raw-end="\d+">かんじ<\/rt><\/ruby>/,
+		);
+		expect(html).toMatch(
+			/<strong data-raw-start="\d+" data-raw-end="\d+"><ruby data-raw-start="\d+" data-raw-end="\d+"><span data-raw-start="\d+" data-raw-end="\d+">魔法<\/span><rt data-raw-start="\d+" data-raw-end="\d+">Magic<\/rt><\/ruby><\/strong>/,
+		);
+		// 行内代码中的 <ruby> 保持转义字面量，不转为标签
+		expect(html).toContain(
+			"&lt;ruby&gt;字面&lt;rt&gt;literal&lt;/rt&gt;&lt;/ruby&gt;",
+		);
+
+		// 校验每个带偏移的叶子内联节点与原文精确对齐
+		for (const m of html.matchAll(
+			/<(span|rt|rp)[^>]*data-raw-start="(\d+)" data-raw-end="(\d+)"[^>]*>([^<]*)<\/\1>/g,
+		)) {
+			const start = Number(m[2]);
+			const end = Number(m[3]);
+			const decoded = (m[4] ?? "")
+				.replaceAll("&lt;", "<")
+				.replaceAll("&gt;", ">")
+				.replaceAll("&quot;", '"')
+				.replaceAll("&amp;", "&");
+			expect(raw.slice(start, end)).toBe(decoded);
+		}
+		// 校验每个 <ruby> 外层节点的 data-raw-start/end 精确覆盖完整原文 <ruby>...</ruby>
+		for (const m of html.matchAll(
+			/<ruby data-raw-start="(\d+)" data-raw-end="(\d+)">/g,
+		)) {
+			const start = Number(m[1]);
+			const end = Number(m[2]);
+			const slice = raw.slice(start, end);
+			expect(slice.startsWith("<ruby>")).toBe(true);
+			expect(slice.endsWith("</ruby>")).toBe(true);
+		}
+		// 首段前后选区偏移精确无漂移
+		const afterRuby = raw.indexOf("之名。");
+		expect(
+			resolveSelectionFromRawOffsets(raw, afterRuby, afterRuby + 3)?.quote,
+		).toBe("之名。");
+
+		// 严禁属性注入、脚本与非法标签穿透（只应有 3 个合法 <ruby>）
+		expect(html.match(/<ruby\b/g)).toHaveLength(3);
+		expect(html).not.toContain("<script");
+		expect(html).not.toContain("<img");
+		expect(html).not.toMatch(/<ruby[^>]*onclick/i);
+		expect(html).not.toMatch(/<rt[^>]*onmouseover/i);
+		expect(html).toContain("&lt;ruby onclick=");
+		expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
+		expect(html).toContain("&lt;ruby&gt;仅基字&lt;/ruby&gt;");
+	});
 });

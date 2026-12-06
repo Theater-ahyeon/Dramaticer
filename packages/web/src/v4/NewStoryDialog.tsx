@@ -38,9 +38,15 @@ async function readCard(file: File): Promise<CardFile> {
 			data: toBase64(new Uint8Array(await file.arrayBuffer())),
 		};
 	}
+	if (name.endsWith(".charx")) {
+		return {
+			format: "charx",
+			data: toBase64(new Uint8Array(await file.arrayBuffer())),
+		};
+	}
 	if (name.endsWith(".json"))
 		return { format: "json", data: await file.text() };
-	throw new Error("角色卡要是 PNG 或 JSON 文件");
+	throw new Error("角色卡仅支持 PNG、JSON 或 CharX 文件");
 }
 
 function timeline(events: readonly CanonEventRecord[]): CanonEventRecord[] {
@@ -229,12 +235,12 @@ export function NewStoryDialog({
 		setDragging(false);
 		const files = [...event.dataTransfer.files];
 		if (files.length === 0) return;
-		const first = files.find((file) => /\.(png|json)$/i.test(file.name));
+		const first = files.find((file) => /\.(png|json|charx)$/i.test(file.name));
 		if (first !== undefined) {
 			setCard(first);
 			setError(null);
 		} else {
-			setError("角色卡仅支持 PNG 或 JSON 文件");
+			setError("角色卡仅支持 PNG、JSON 或 CharX 文件");
 		}
 	};
 
@@ -243,12 +249,12 @@ export function NewStoryDialog({
 		setCanonDragging(false);
 		const files = [...event.dataTransfer.files];
 		if (files.length === 0) return;
-		const first = files.find((file) => /\.(png|json)$/i.test(file.name));
+		const first = files.find((file) => /\.(png|json|charx)$/i.test(file.name));
 		if (first !== undefined) {
 			setCanonCard(first);
 			setError(null);
 		} else {
-			setError("叠加角色卡仅支持 PNG 或 JSON 文件");
+			setError("叠加角色卡仅支持 PNG、JSON 或 CharX 文件");
 		}
 	};
 
@@ -541,7 +547,7 @@ export function NewStoryDialog({
 										{card === null ? (
 											<>
 												<b>选择角色卡</b>
-												<span>PNG 或 JSON，也可以拖到这里</span>
+												<span>PNG、JSON 或 CharX，也可以拖到这里</span>
 											</>
 										) : (
 											<>
@@ -553,7 +559,7 @@ export function NewStoryDialog({
 									<input
 										ref={cardInput}
 										type="file"
-										accept=".png,.json,image/png,application/json"
+										accept=".png,.json,.charx,image/png,application/json,application/zip"
 										hidden
 										aria-label="角色卡文件"
 										onChange={(event) => {
@@ -817,7 +823,7 @@ export function NewStoryDialog({
 												{canonCard === null ? (
 													<>
 														<b>叠加角色卡（可选，提供文风与规则）</b>
-														<span>PNG 或 JSON，也可以拖到这里</span>
+														<span>PNG、JSON 或 CharX，也可以拖到这里</span>
 													</>
 												) : (
 													<>
@@ -829,7 +835,7 @@ export function NewStoryDialog({
 											<input
 												ref={canonCardInput}
 												type="file"
-												accept=".png,.json,image/png,application/json"
+												accept=".png,.json,.charx,image/png,application/json,application/zip"
 												hidden
 												aria-label="叠加角色卡文件"
 												onChange={(event) => {
@@ -951,7 +957,7 @@ export function NewStoryDialog({
 										<input
 											ref={chatCardInput}
 											type="file"
-											accept=".png,.json,image/png,application/json"
+											accept=".png,.json,.charx,image/png,application/json,application/zip"
 											hidden
 											aria-label="聊天叠加角色卡文件"
 											onChange={(event) => {
