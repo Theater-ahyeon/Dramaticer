@@ -2241,15 +2241,28 @@ export function PlayFloorList({
 				</output>
 			) : !sandboxDismissed &&
 				sandbox.data !== null &&
-				sandbox.data.renderers.length > 0 &&
-				partitionPublicAssetSuggestions(
-					sandbox.data.detectedDomainSuggestions,
-					sandbox.data.allowedDomainGroups,
-				).pendingPublicCount > 0 ? (
+				(() => {
+					const sandboxEnabled =
+						sandbox.data.sandboxEnabled ?? sandbox.data.renderers.length > 0;
+					const hasCardFrontend =
+						sandbox.data.hasCardFrontend ??
+						(sandbox.data.renderers.length > 0 ||
+							sandbox.data.detectedDomains.length > 0);
+					if (!hasCardFrontend) return false;
+					if (!sandboxEnabled) return true;
+					return (
+						partitionPublicAssetSuggestions(
+							sandbox.data.detectedDomainSuggestions,
+							sandbox.data.allowedDomainGroups,
+						).pendingPublicCount > 0
+					);
+				})() ? (
 				<CardFrontendBanner
 					compact
 					storyId={storyId}
-					sandboxEnabled
+					sandboxEnabled={
+						sandbox.data.sandboxEnabled ?? sandbox.data.renderers.length > 0
+					}
 					detectedDomainSuggestions={sandbox.data.detectedDomainSuggestions}
 					allowedDomainGroups={sandbox.data.allowedDomainGroups}
 					onApplied={() => {

@@ -1417,13 +1417,24 @@ img { max-width: 100%; height: auto; }
 	var deferredReadyCallbacks = [];
 	var deferDomContentLoaded = true;
 	document.addEventListener = function (type, listener, options) {
-		if (
-			deferDomContentLoaded &&
-			type === "DOMContentLoaded" &&
-			typeof listener === "function"
-		) {
-			deferredReadyCallbacks.push(listener);
-			return;
+		if (type === "DOMContentLoaded" && typeof listener === "function") {
+			if (deferDomContentLoaded) {
+				deferredReadyCallbacks.push(listener);
+				return;
+			}
+			if (
+				document.readyState === "interactive" ||
+				document.readyState === "complete"
+			) {
+				Promise.resolve().then(function () {
+					try {
+						listener.call(document, new Event("DOMContentLoaded"));
+					} catch (error) {
+						console.error("[floor-sandbox] DOMContentLoaded 回调失败", error);
+					}
+				});
+				return;
+			}
 		}
 		return nativeAddEventListener(type, listener, options);
 	};
@@ -1481,7 +1492,19 @@ img { max-width: 100%; height: auto; }
 			var child = bodyKids[j];
 			if (!child || ignoredTags[child.tagName]) continue;
 			if (child.id === "floor-root") continue;
-			if (child.getAttribute && child.getAttribute("data-st-virtual-dom") === "true") continue;
+			if (child.getAttribute && child.getAttribute("data-st-virtual-dom") === "true") {
+				if (child.id === "sheld") {
+					var sheldKids = child.children || [];
+					for (var k = 0; k < sheldKids.length; k += 1) {
+						var sk = sheldKids[k];
+						if (!sk || ignoredTags[sk.tagName]) continue;
+						if (sk.getAttribute && sk.getAttribute("data-st-virtual-dom") === "true") continue;
+						if (sk.style && sk.style.display === "none") continue;
+						return true;
+					}
+				}
+				continue;
+			}
 			if (child.style && child.style.display === "none") continue;
 			return true;
 		}
@@ -1495,30 +1518,78 @@ img { max-width: 100%; height: auto; }
 		}
 	}
 
+	var EXECUTABLE_SCRIPT_TYPES = {
+		"": 1,
+		"text/javascript": 1,
+		"application/javascript": 1,
+		"application/ecmascript": 1,
+		"text/ecmascript": 1,
+		"text/jscript": 1,
+		"text/livescript": 1,
+		"application/x-javascript": 1,
+		"text/javascript1.0": 1,
+		"text/javascript1.1": 1,
+		"text/javascript1.2": 1,
+		"text/javascript1.3": 1,
+		"text/javascript1.4": 1,
+		"text/javascript1.5": 1,
+		"module": 1
+	};
+	function isExecutableScriptType(rawType) {
+		var normalized = String(rawType || "").split(";")[0].trim().toLowerCase();
+		return Boolean(EXECUTABLE_SCRIPT_TYPES[normalized]);
+	}
+	function reportInlineScriptError(scriptName, error) {
+		var msg = error && error.message ? String(error.message) : String(error || "内联脚本执行失败");
+		console.error("[floor-sandbox] 内联脚本执行失败：" + scriptName, error);
+		post({
+			type: "floor:runtime-error",
+			scriptName: String(scriptName || "inline-script").slice(0, 120),
+			message: msg.slice(0, 500),
+			code: /unsafe-eval|EvalError|Content Security Policy/i.test(msg)
+				? "eval"
+				: (error && error.name === "SecurityError" ? "security" : "script")
+		});
+	}
+
 	function runInlineAndReady() {
 		if (config.script) {
-			var script = document.createElement("script");
-			script.textContent = config.script;
-			document.body.appendChild(script);
+			try {
+				var script = document.createElement("script");
+				script.textContent = config.script;
+				document.body.appendChild(script);
+			} catch (error) {
+				reportInlineScriptError("bootstrap-script", error);
+			}
 		}
 		if (config.html) {
 			var floorRoot = document.getElementById("floor-root");
 			var inlineScripts = floorRoot ? floorRoot.querySelectorAll("script") : [];
 			for (var scriptIndex = 0; scriptIndex < inlineScripts.length; scriptIndex += 1) {
 				var oldScript = inlineScripts[scriptIndex];
-				var nextScript = document.createElement("script");
-				for (var attrIndex = 0; attrIndex < oldScript.attributes.length; attrIndex += 1) {
-					var attr = oldScript.attributes[attrIndex];
-					nextScript.setAttribute(attr.name, attr.value);
+				if (!oldScript || !isExecutableScriptType(oldScript.getAttribute("type"))) {
+					continue;
 				}
-				if (oldScript.src) {
-					nextScript.async = false;
-					nextScript.crossOrigin = "anonymous";
-				} else {
-					nextScript.textContent = oldScript.textContent || "";
-				}
-				if (oldScript.parentNode) {
-					oldScript.parentNode.replaceChild(nextScript, oldScript);
+				try {
+					var nextScript = document.createElement("script");
+					for (var attrIndex = 0; attrIndex < oldScript.attributes.length; attrIndex += 1) {
+						var attr = oldScript.attributes[attrIndex];
+						nextScript.setAttribute(attr.name, attr.value);
+					}
+					if (oldScript.src) {
+						nextScript.async = false;
+						nextScript.crossOrigin = "anonymous";
+					} else {
+						nextScript.textContent = oldScript.textContent || "";
+					}
+					if (oldScript.parentNode) {
+						oldScript.parentNode.replaceChild(nextScript, oldScript);
+					}
+				} catch (error) {
+					reportInlineScriptError(
+						oldScript.id || ("floor-inline#" + (scriptIndex + 1)),
+						error
+					);
 				}
 			}
 		}
@@ -1526,10 +1597,17 @@ img { max-width: 100%; height: auto; }
 			for (var inlineIdx = 0; inlineIdx < config.inlineScripts.length; inlineIdx += 1) {
 				var inlineEntry = config.inlineScripts[inlineIdx];
 				if (!inlineEntry || typeof inlineEntry.content !== "string") continue;
-				var inlineEl = document.createElement("script");
-				if (inlineEntry.isModule) inlineEl.type = "module";
-				inlineEl.textContent = inlineEntry.content;
-				document.body.appendChild(inlineEl);
+				try {
+					var inlineEl = document.createElement("script");
+					if (inlineEntry.isModule) inlineEl.type = "module";
+					inlineEl.textContent = inlineEntry.content;
+					document.body.appendChild(inlineEl);
+				} catch (error) {
+					reportInlineScriptError(
+						inlineEntry.name || inlineEntry.id || ("inline#" + (inlineIdx + 1)),
+						error
+					);
+				}
 			}
 		}
 		deferDomContentLoaded = false;

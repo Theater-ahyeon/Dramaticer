@@ -271,9 +271,9 @@ export function Play() {
 						</Suspense>
 					) : null}
 					{szBanner && !isEmptyStoryWelcome ? (
-						<aside className="sz-banner" aria-label="开局校准引导">
+						<aside className="sz-banner" aria-label="开局设定引导">
 							<span className="muted">
-								可先花 30 秒校准开局切入点与关系张力，也可直接开演。
+								开局前可先设定切入点与关系张力，也可直接开始。
 							</span>
 							<div style={{ display: "flex", gap: 6 }}>
 								<button
@@ -281,7 +281,7 @@ export function Play() {
 									className="btn gold sm"
 									onClick={() => setSzModalOpen(true)}
 								>
-									30 秒开局校准
+									开局设定
 								</button>
 								<button
 									type="button"

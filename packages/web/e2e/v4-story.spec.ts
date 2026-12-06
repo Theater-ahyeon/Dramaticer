@@ -473,8 +473,8 @@ test.describe("故事页：正文、批注与输入台", () => {
 
 		const banner = page.locator(".sz-banner");
 		await expect(banner).toBeVisible();
-		await banner.getByRole("button", { name: "30 秒开局校准" }).click();
-		const szDialog = page.getByRole("dialog", { name: "30 秒开局校准" });
+		await banner.getByRole("button", { name: "开局设定" }).click();
+		const szDialog = page.getByRole("dialog", { name: "开局设定" });
 		await expect(szDialog).toBeVisible();
 		await szDialog.getByRole("button", { name: "跳过直接开演" }).click();
 

@@ -322,7 +322,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expectNoHorizontalOverflow(page);
 	});
 
-	test("B1 空白故事去重：同屏只保留一个 30 秒开局校准入口，且不重复弹横幅", async ({
+	test("B1 空白故事去重：同屏只保留一个开局设定入口，且不重复弹横幅", async ({
 		page,
 	}) => {
 		await page.goto("/");

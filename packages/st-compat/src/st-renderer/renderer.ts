@@ -18,6 +18,10 @@ import {
 	displayRegexPattern,
 	isRiskyDisplayRegex,
 } from "./display.js";
+import {
+	isExecutableHtmlScriptType,
+	rewriteStCompatParentRefs,
+} from "./parent-rewrite.js";
 import { buildStCardUiScript } from "./shim.js";
 
 export const ST_CARD_UI_STYLE = `.st-card-ui { color: inherit; font: inherit; line-height: inherit; }
@@ -111,6 +115,16 @@ export function createStCardFloorRenderer(
 					nativeState,
 					scripts: helperActive ? config.scripts : [],
 					events: ST_HELPER_TAVERN_EVENTS,
+					regexEnabled: config.regexEnabled,
+					tavernRegexes: config.regexes.map((entry) => ({
+						id: entry.id,
+						name: entry.name,
+						findRegex: entry.findRegex,
+						replaceString: entry.replaceString,
+						trimStrings: entry.trimStrings,
+						enabled: config.regexEnabled,
+						scope: "character" as const,
+					})),
 					...(transformed.diagnostics.length > 0
 						? { regexDiagnostics: transformed.diagnostics }
 						: {}),
@@ -240,11 +254,20 @@ function formatMixedStHtml(text: string): string {
 		if (!closing && (tagName === "script" || tagName === "style")) {
 			const closeTag = new RegExp(`</${tagName}\\s*>`, "i");
 			const closeMatch = closeTag.exec(text.slice(tagEnd));
+			const bodyEnd =
+				closeMatch === null ? text.length : tagEnd + closeMatch.index;
 			const end =
-				closeMatch === null
-					? text.length
-					: tagEnd + closeMatch.index + closeMatch[0].length;
-			result += text.slice(open, end);
+				closeMatch === null ? text.length : bodyEnd + closeMatch[0].length;
+			if (tagName === "script" && shouldRewriteInlineScriptTag(rest)) {
+				const rawBody = text.slice(tagEnd, bodyEnd);
+				const safeBody = rewriteStCompatParentRefs(rawBody, {
+					rewriteBareParentKnownProps: true,
+				});
+				result +=
+					match[0] + safeBody + (closeMatch === null ? "" : closeMatch[0]);
+			} else {
+				result += text.slice(open, end);
+			}
 			index = end;
 			continue;
 		}
@@ -257,4 +280,14 @@ function formatMixedStHtml(text: string): string {
 		index = tagEnd;
 	}
 	return result.trim();
+}
+
+function shouldRewriteInlineScriptTag(attrs: string): boolean {
+	if (/\bsrc\s*=/i.test(attrs)) return false;
+	const typeMatch = /\btype\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(
+		attrs,
+	);
+	if (typeMatch === null) return true;
+	const rawType = typeMatch[1] ?? typeMatch[2] ?? typeMatch[3] ?? "";
+	return isExecutableHtmlScriptType(rawType);
 }

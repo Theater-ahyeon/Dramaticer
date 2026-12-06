@@ -158,7 +158,7 @@ export function SessionZeroModal({
 			<form
 				role="dialog"
 				aria-modal="true"
-				aria-label="30 秒开局校准"
+				aria-label="开局设定"
 				className="dialog"
 				onSubmit={(event) => {
 					event.preventDefault();
@@ -166,7 +166,7 @@ export function SessionZeroModal({
 				}}
 			>
 				<header>
-					<h2>30 秒开局校准（可选）</h2>
+					<h2>开局设定（可选）</h2>
 					<button
 						type="button"
 						className="btn ghost sm"

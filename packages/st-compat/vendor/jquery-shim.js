@@ -415,7 +415,70 @@
 			}
 			return this;
 		},
+		load(fn) {
+			if (typeof fn !== "function") return this;
+			return this.each(function () {
+				addBoundEvent(this, "load", fn);
+				if (
+					(this === global || this === global.document) &&
+					global.document &&
+					global.document.readyState === "complete"
+				) {
+					Promise.resolve().then(() => {
+						try {
+							fn.call(this, new Event("load"));
+						} catch (error) {
+							console.error("[jquery-shim] load 回调失败", error);
+						}
+					});
+				} else if (
+					this.tagName === "IMG" &&
+					this.complete &&
+					this.naturalWidth > 0
+				) {
+					Promise.resolve().then(() => {
+						try {
+							fn.call(this, new Event("load"));
+						} catch (error) {
+							console.error("[jquery-shim] load 回调失败", error);
+						}
+					});
+				}
+			});
+		},
+		one(events, selectorOrFn, maybeFn) {
+			const delegated = typeof selectorOrFn === "string";
+			const handler = delegated ? maybeFn : selectorOrFn;
+			if (typeof handler !== "function") return this;
+			let fired = false;
+			const onceWrapper = function (event) {
+				if (fired) return;
+				fired = true;
+				return handler.call(this, event);
+			};
+			return delegated
+				? this.on(events, selectorOrFn, onceWrapper)
+				: this.on(events, onceWrapper);
+		},
 	};
+
+	for (const evt of [
+		"click",
+		"dblclick",
+		"change",
+		"input",
+		"submit",
+		"focus",
+		"blur",
+		"resize",
+		"scroll",
+		"keydown",
+		"keyup",
+	]) {
+		proto[evt] = function (fn) {
+			return typeof fn === "function" ? this.on(evt, fn) : this.trigger(evt);
+		};
+	}
 
 	JQueryCollection.prototype = proto;
 

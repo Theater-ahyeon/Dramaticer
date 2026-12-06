@@ -1,6 +1,19 @@
 import type { JsonValue } from "@dramaticer/core";
 import type { StHelperScript } from "../st-helper-host/scripts.js";
 import type { StDisplayRegexDiagnostic } from "./display.js";
+import { rewriteStCompatParentRefs } from "./parent-rewrite.js";
+
+export { rewriteStCompatParentRefs } from "./parent-rewrite.js";
+
+export interface StCardUiRegexSummary {
+	readonly id: string;
+	readonly name: string;
+	readonly findRegex: string;
+	readonly replaceString: string;
+	readonly trimStrings?: readonly string[];
+	readonly enabled: boolean;
+	readonly scope?: "character" | "global" | "preset";
+}
 
 export interface StCardUiFloorWindowItem {
 	readonly message_id: number;
@@ -46,6 +59,8 @@ export interface StCardUiScriptInput {
 	readonly scripts: readonly Pick<StHelperScript, "id" | "name" | "content">[];
 	readonly events: Readonly<Record<string, string>>;
 	readonly maxContext?: number;
+	readonly regexEnabled?: boolean;
+	readonly tavernRegexes?: readonly StCardUiRegexSummary[];
 	readonly regexDiagnostics?: readonly StDisplayRegexDiagnostic[];
 }
 
@@ -76,15 +91,45 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		loreEntries: input.loreEntries ?? [],
 		events: input.events,
 		maxContext: input.maxContext ?? 8192,
+		regexEnabled: input.regexEnabled !== false,
+		tavernRegexes: (input.tavernRegexes ?? []).map((entry) => ({
+			id: entry.id,
+			script_name: entry.name,
+			name: entry.name,
+			enabled: entry.enabled,
+			run_on_edit: false,
+			scope: entry.scope ?? "character",
+			find_regex: entry.findRegex,
+			replace_string: entry.replaceString,
+			trim_strings: entry.trimStrings ? [...entry.trimStrings] : [],
+			source: {
+				user_input: false,
+				ai_output: true,
+				slash_command: false,
+				world_info: false,
+				reasoning: false,
+			},
+			destination: {
+				display: true,
+				prompt: false,
+			},
+			min_depth: null,
+			max_depth: null,
+		})),
 		regexDiagnostics: input.regexDiagnostics ?? [],
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
-		input.scripts.map((script) => ({
-			id: script.id,
-			name: script.name,
-			content: script.content,
-			isModule: isEsModuleScript(script.content),
-		})),
+		input.scripts.map((script) => {
+			const isModule = isEsModuleScript(script.content);
+			return {
+				id: script.id,
+				name: script.name,
+				content: rewriteStCompatParentRefs(script.content, {
+					rewriteBareParentKnownProps: isModule,
+				}),
+				isModule,
+			};
+		}),
 	).replaceAll("<", "\\u003c");
 	return String.raw`(function () {
 	"use strict";
@@ -494,16 +539,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			sheld = document.createElement("div");
 			sheld.id = "sheld";
 			sheld.setAttribute("data-st-virtual-dom", "true");
-			sheld.setAttribute("aria-hidden", "true");
-			sheld.style.display = "none";
 			document.body.appendChild(sheld);
 		}
 		chatEl = document.createElement("div");
 		chatEl.id = "chat";
+		chatEl.setAttribute("data-st-virtual-dom", "true");
+		chatEl.setAttribute("aria-hidden", "true");
+		chatEl.style.display = "none";
 		sheld.appendChild(chatEl);
 		if (!document.getElementById("send_form")) {
 			var form = document.createElement("form");
 			form.id = "send_form";
+			form.setAttribute("data-st-virtual-dom", "true");
+			form.setAttribute("aria-hidden", "true");
+			form.style.display = "none";
 			var textarea = document.createElement("textarea");
 			textarea.id = "send_textarea";
 			var submitBtn = document.createElement("button");
@@ -1132,6 +1181,25 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function openImage(source) {
 		return callBridge("openImage", source);
 	}
+	function getTavernRegexes(option) {
+		var list = Array.isArray(boot.tavernRegexes) ? boot.tavernRegexes : [];
+		var opt = isObject(option) ? option : {};
+		var scope = typeof opt.scope === "string" ? opt.scope : "all";
+		var enableState = typeof opt.enable_state === "string" ? opt.enable_state : "all";
+		var out = [];
+		for (var i = 0; i < list.length; i += 1) {
+			var item = list[i];
+			if (!item) continue;
+			if (scope !== "all" && item.scope !== scope) continue;
+			if (enableState === "enabled" && !item.enabled) continue;
+			if (enableState === "disabled" && item.enabled) continue;
+			out.push(clone(item));
+		}
+		return out;
+	}
+	function isCharacterTavernRegexesEnabled() {
+		return boot.regexEnabled !== false;
+	}
 
 	var mvuGlobal = Object.freeze({
 		getMvuData: function () { return { stat_data: getVariables() }; },
@@ -1275,6 +1343,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		triggerSlash: triggerSlash,
 		triggerSlashWithResult: triggerSlash,
 		openImage: openImage,
+		getTavernRegexes: getTavernRegexes,
+		isCharacterTavernRegexesEnabled: isCharacterTavernRegexesEnabled,
 		substitudeMacros: substituteParams,
 		substituteMacros: substituteParams,
 		tavern_events: boot.events
@@ -1298,55 +1368,162 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	// 在跨源隔离沙箱中构建虚拟酒馆 DOM 镜像（#sheld / #chat / .mes > .mes_text / #send_form / #send_textarea）
 	syncVirtualStDom();
 
-	// 提供安全降级父窗口代理，避免只读挂件脚本因读取 parent.document 崩溃
-	var parentShim = {
-		isVirtualParent: true,
-		window: window,
-		self: window,
-		parent: null,
-		top: null,
-		document: typeof document !== "undefined" ? document : null,
-		location: typeof location !== "undefined" ? location : null,
-		navigator: typeof navigator !== "undefined" ? navigator : null,
-		get localStorage() { return window.localStorage; },
-		get sessionStorage() { return window.sessionStorage; },
-		get indexedDB() { return window.indexedDB; },
-		get $() { return window.$; },
-		get jQuery() { return window.jQuery; },
-		get _() { return window._; },
-		get Vue() { return window.Vue; },
-		get z() { return window.z; },
-		get Zod() { return window.Zod; },
-		get toastr() { return window.toastr; },
-		get SillyTavern() { return window.SillyTavern; },
-		get TavernHelper() { return window.TavernHelper; },
-		get Mvu() { return window.Mvu; },
-		postMessage: function (message, targetOrigin) {
-			try {
-				if (typeof window.postMessage === "function") {
-					window.postMessage(message, targetOrigin || "*");
-				}
-			} catch (_ignored) {}
-		},
-		addEventListener: function () {
-			return typeof window.addEventListener === "function"
-				? window.addEventListener.apply(window, arguments)
-				: undefined;
-		},
-		removeEventListener: function () {
-			return typeof window.removeEventListener === "function"
-				? window.removeEventListener.apply(window, arguments)
-				: undefined;
-		},
-		dispatchEvent: function () {
-			return typeof window.dispatchEvent === "function"
-				? window.dispatchEvent.apply(window, arguments)
-				: false;
-		}
+	// 提供沙箱内安全可读可写父窗口代理（绝不触碰真实跨域父窗口，同时支持读写自定义标记与转发沙箱全局 API）
+	var parentStore = Object.create(null);
+	var boundWindowMethods = Object.create(null);
+	var BOUND_WINDOW_METHOD_NAMES = {
+		addEventListener: 1,
+		removeEventListener: 1,
+		dispatchEvent: 1,
+		getComputedStyle: 1,
+		matchMedia: 1,
+		requestAnimationFrame: 1,
+		cancelAnimationFrame: 1,
+		requestIdleCallback: 1,
+		cancelIdleCallback: 1,
+		setTimeout: 1,
+		clearTimeout: 1,
+		setInterval: 1,
+		clearInterval: 1,
+		queueMicrotask: 1,
+		scrollTo: 1,
+		scrollBy: 1,
+		scroll: 1,
+		focus: 1,
+		blur: 1,
+		atob: 1,
+		btoa: 1,
+		fetch: 1,
+		structuredClone: 1,
+		getSelection: 1
 	};
-	parentShim.parent = parentShim;
-	parentShim.top = parentShim;
-	window.__stParentShim = Object.freeze(parentShim);
+	var PROTECTED_PARENT_KEYS = {
+		isVirtualParent: 1,
+		parent: 1,
+		top: 1,
+		window: 1,
+		self: 1,
+		globalThis: 1,
+		frames: 1
+	};
+	function safeLocalPostMessage(message, targetOrigin) {
+		try {
+			if (typeof window.postMessage === "function") {
+				window.postMessage(message, targetOrigin || "*");
+			}
+		} catch (_ignored) {}
+	}
+	function safeBlockedOpen() {
+		return null;
+	}
+	var parentProxy;
+	if (typeof Proxy === "function") {
+		parentProxy = new Proxy(parentStore, {
+			get: function (target, prop) {
+				if (prop === "isVirtualParent") return true;
+				if (
+					prop === "parent" ||
+					prop === "top" ||
+					prop === "window" ||
+					prop === "self" ||
+					prop === "globalThis" ||
+					prop === "frames"
+				) {
+					return parentProxy;
+				}
+				if (prop === "postMessage") return safeLocalPostMessage;
+				if (prop === "open") return safeBlockedOpen;
+				if (prop === "document") {
+					return typeof document !== "undefined" ? document : window.document;
+				}
+				if (prop === "location") {
+					return typeof location !== "undefined" ? location : window.location;
+				}
+				if (prop === "navigator") {
+					return typeof navigator !== "undefined" ? navigator : window.navigator;
+				}
+				if (Object.prototype.hasOwnProperty.call(target, prop)) {
+					return target[prop];
+				}
+				if (
+					typeof prop === "string" &&
+					BOUND_WINDOW_METHOD_NAMES[prop] &&
+					typeof window[prop] === "function"
+				) {
+					if (!boundWindowMethods[prop]) {
+						boundWindowMethods[prop] = (function (methodName) {
+							return function () {
+								return window[methodName].apply(window, arguments);
+							};
+						})(prop);
+					}
+					return boundWindowMethods[prop];
+				}
+				return window[prop];
+			},
+			set: function (target, prop, value) {
+				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) {
+					return true;
+				}
+				target[prop] = value;
+				return true;
+			},
+			has: function (target, prop) {
+				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) return true;
+				return prop in target || prop in window;
+			},
+			deleteProperty: function (target, prop) {
+				if (typeof prop === "string" && PROTECTED_PARENT_KEYS[prop]) {
+					return false;
+				}
+				delete target[prop];
+				return true;
+			}
+		});
+	} else {
+		parentProxy = {
+			isVirtualParent: true,
+			document: typeof document !== "undefined" ? document : null,
+			location: typeof location !== "undefined" ? location : null,
+			navigator: typeof navigator !== "undefined" ? navigator : null,
+			get localStorage() { return window.localStorage; },
+			get sessionStorage() { return window.sessionStorage; },
+			get indexedDB() { return window.indexedDB; },
+			get $() { return window.$; },
+			get jQuery() { return window.jQuery; },
+			get _() { return window._; },
+			get Vue() { return window.Vue; },
+			get z() { return window.z; },
+			get Zod() { return window.Zod; },
+			get toastr() { return window.toastr; },
+			get SillyTavern() { return window.SillyTavern; },
+			get TavernHelper() { return window.TavernHelper; },
+			get Mvu() { return window.Mvu; },
+			get getTavernRegexes() { return window.getTavernRegexes; },
+			postMessage: safeLocalPostMessage,
+			open: safeBlockedOpen,
+			addEventListener: function () {
+				return typeof window.addEventListener === "function"
+					? window.addEventListener.apply(window, arguments)
+					: undefined;
+			},
+			removeEventListener: function () {
+				return typeof window.removeEventListener === "function"
+					? window.removeEventListener.apply(window, arguments)
+					: undefined;
+			},
+			dispatchEvent: function () {
+				return typeof window.dispatchEvent === "function"
+					? window.dispatchEvent.apply(window, arguments)
+					: false;
+			}
+		};
+		parentProxy.window = parentProxy;
+		parentProxy.self = parentProxy;
+		parentProxy.parent = parentProxy;
+		parentProxy.top = parentProxy;
+	}
+	window.__stParentShim = parentProxy;
 
 	var scripts = ${scriptsJson};
 	scripts.forEach(function (entry) {
@@ -1412,11 +1589,12 @@ export function wrapStCompatClassicScript(
 	content: string,
 ): string {
 	const nameLiteral = JSON.stringify(scriptName);
+	const rewritten = rewriteStCompatParentRefs(content);
 	return [
 		"try {",
 		"\t(function (parent, top) {",
 		"\t\treturn (async function () {",
-		content,
+		rewritten,
 		"\t\t})();",
 		"\t})(window.__stParentShim || window, window.__stParentShim || window).catch(function (error) {",
 		`\t\tif (error && error.name === "SecurityError" && typeof window.__stReportSecurityError === "function") {`,
@@ -1437,6 +1615,12 @@ export function wrapStCompatClassicScript(
 		"\t}",
 		"}",
 	].join("\n");
+}
+
+export function wrapStCompatModuleScript(content: string): string {
+	return rewriteStCompatParentRefs(content, {
+		rewriteBareParentKnownProps: true,
+	});
 }
 
 function isEsModuleScript(content: string): boolean {

@@ -141,15 +141,24 @@ export function sandboxView(
 	);
 	const allowDynamicEval = readStorySandboxDynamicEval(store, storyId);
 	const cardSandboxEnabled = isCardSandboxEnabled(store, storyId, scope);
-	const hostSummaries = extensions.floorRenderers.providers.flatMap(
-		(provider) => {
-			if (provider.id === "st-card-ui" && !cardSandboxEnabled) {
-				return [];
-			}
-			return provider.listSummaries(store, storyId);
-		},
+	const installedRenderers = readStoryFloorRenderers(store, storyId);
+	const providerEntries = extensions.floorRenderers.providers.map(
+		(provider) => ({
+			providerId: provider.id,
+			summaries: provider.listSummaries(store, storyId),
+		}),
 	);
-	const rendererTexts = readStoryFloorRenderers(store, storyId).flatMap((r) => [
+	const hostSummaries = providerEntries.flatMap((entry) => {
+		if (entry.providerId === "st-card-ui" && !cardSandboxEnabled) {
+			return [];
+		}
+		return entry.summaries;
+	});
+	const hasCardFrontend =
+		installedRenderers.length > 0 ||
+		providerEntries.some((entry) => entry.summaries.length > 0) ||
+		domains.detected.length > 0;
+	const rendererTexts = installedRenderers.flatMap((r) => [
 		r.definition.payload.template,
 		r.definition.payload.script ?? "",
 		r.definition.payload.style ?? "",
@@ -171,6 +180,8 @@ export function sandboxView(
 		detectedDomainSuggestions,
 		grantedCapabilities,
 		allowDynamicEval,
+		sandboxEnabled: cardSandboxEnabled,
+		hasCardFrontend,
 		renderers: [
 			...storySandboxRendererSummaries(store, storyId),
 			...hostSummaries,

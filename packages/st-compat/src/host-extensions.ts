@@ -28,6 +28,7 @@ import {
 	type StCardUiLoreItem,
 	buildStCardUiScript,
 	wrapStCompatClassicScript,
+	wrapStCompatModuleScript,
 } from "./st-renderer/shim.js";
 import {
 	createStCardContentCodec,
@@ -116,6 +117,16 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			loreEntries: input.loreEntries as unknown as readonly StCardUiLoreItem[],
 			scripts: [],
 			events: ST_HELPER_TAVERN_EVENTS,
+			regexEnabled: config.regexEnabled,
+			tavernRegexes: config.regexes.map((entry) => ({
+				id: entry.id,
+				name: entry.name,
+				findRegex: entry.findRegex,
+				replaceString: entry.replaceString,
+				trimStrings: entry.trimStrings,
+				enabled: config.regexEnabled,
+				scope: "character" as const,
+			})),
 		});
 		return {
 			renderer: ST_HELPER_RENDERER_ID,
@@ -132,7 +143,7 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 					id: s.id,
 					name: s.name,
 					content: isModule
-						? s.content
+						? wrapStCompatModuleScript(s.content)
 						: wrapStCompatClassicScript(s.name, s.content),
 					isModule,
 				};

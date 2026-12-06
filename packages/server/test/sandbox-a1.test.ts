@@ -6,6 +6,7 @@ import type {
 	SandboxTrustPublicAssetsResult,
 	StoryRenderView,
 	StorySandboxHostBootstrapView,
+	StorySandboxView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
@@ -204,5 +205,97 @@ describe("A1 服务端：卡片前端摘要、离线 Vue 资产与一键放行�
 			expect(rendered.floors[0]?.html).toContain('<div class="panel">');
 			expect(rendered.floors[0]?.html).not.toContain("&lt;div");
 		}
+	});
+
+	it("未启用 compat.st-card-sandbox 时 GET /sandbox 仍返回 hasCardFrontend=true 与 sandboxEnabled=false，常规卡返回 false", async () => {
+		const server = await startTestServer();
+		const heavyCard = JSON.stringify({
+			spec: "chara_card_v3",
+			spec_version: "3.0",
+			data: {
+				name: "未启用前端卡",
+				first_mes:
+					'<div class="hud"><img src="https://example.com/a.png"></div>',
+				extensions: {
+					tavern_helper: {
+						scripts: [
+							{
+								id: "s1",
+								name: "面板脚本",
+								enabled: true,
+								type: "script",
+								info: "",
+								button: {},
+								data: {},
+								content: 'console.log("hi");',
+							},
+						],
+					},
+				},
+			},
+		});
+		const importHeavy = await fetch(`${server.origin}/api/stories/from-card`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ card: { format: "json", data: heavyCard } }),
+		});
+		expect(importHeavy.status).toBe(201);
+		const heavyStoryId = ((await importHeavy.json()) as ImportStoryResult).story
+			.id;
+
+		const beforeEnable = (await (
+			await fetch(
+				`${server.origin}/api/stories/${encodeURIComponent(heavyStoryId)}/sandbox`,
+			)
+		).json()) as StorySandboxView;
+		expect(beforeEnable.sandboxEnabled).toBe(false);
+		expect(beforeEnable.hasCardFrontend).toBe(true);
+		expect(beforeEnable.renderers).toEqual([]);
+		expect(beforeEnable.detectedDomainSuggestions).toEqual([
+			{ domain: "example.com", suggestedGroup: "media" },
+		]);
+
+		const enabledRes = await fetch(
+			`${server.origin}/api/stories/${encodeURIComponent(heavyStoryId)}/sandbox/trust-public-assets`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ enableSandbox: true }),
+			},
+		);
+		expect(enabledRes.status).toBe(200);
+		const afterEnable = (await (
+			await fetch(
+				`${server.origin}/api/stories/${encodeURIComponent(heavyStoryId)}/sandbox`,
+			)
+		).json()) as StorySandboxView;
+		expect(afterEnable.sandboxEnabled).toBe(true);
+		expect(afterEnable.hasCardFrontend).toBe(true);
+		expect(afterEnable.renderers.length).toBeGreaterThan(0);
+
+		const plainCard = JSON.stringify({
+			spec: "chara_card_v3",
+			spec_version: "3.0",
+			data: {
+				name: "常规纯文本卡",
+				first_mes: "雾气漫过港口的木栈道。",
+			},
+		});
+		const importPlain = await fetch(`${server.origin}/api/stories/from-card`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ card: { format: "json", data: plainCard } }),
+		});
+		expect(importPlain.status).toBe(201);
+		const plainStoryId = ((await importPlain.json()) as ImportStoryResult).story
+			.id;
+		const plainSandbox = (await (
+			await fetch(
+				`${server.origin}/api/stories/${encodeURIComponent(plainStoryId)}/sandbox`,
+			)
+		).json()) as StorySandboxView;
+		expect(plainSandbox.sandboxEnabled).toBe(false);
+		expect(plainSandbox.hasCardFrontend).toBe(false);
+		expect(plainSandbox.renderers).toEqual([]);
 	});
 });

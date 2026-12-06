@@ -325,7 +325,18 @@ export function usePlaySession(storyId: string) {
 		() => api.getStorySandbox(storyId),
 		[storyId],
 	);
-	const grantedKey = (sandbox.data?.grantedCapabilities ?? []).join(",");
+	useEffect(() => {
+		if (sandboxHost.reloadTick === 0) return;
+		sandbox.reload();
+	}, [sandboxHost.reloadTick, sandbox.reload]);
+	const sandboxRenderKey = [
+		sandbox.data?.sandboxEnabled === true ? "1" : "0",
+		sandbox.data?.allowDynamicEval === true ? "1" : "0",
+		(sandbox.data?.renderers ?? [])
+			.map((r) => `${r.id}:${r.enabled ? "1" : "0"}`)
+			.join(","),
+		(sandbox.data?.grantedCapabilities ?? []).join(","),
+	].join("|");
 	const assistantIds = useMemo(
 		() =>
 			nodes.filter((node) => node.role === "assistant").map((node) => node.id),
@@ -335,7 +346,7 @@ export function usePlaySession(storyId: string) {
 	const [rendered, setRendered] = useState<
 		ReadonlyMap<string, FloorRenderView>
 	>(() => new Map());
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 授权能力集合变化时重新获取楼层渲染许可
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 沙箱启用态、动态求值、渲染器开关与授权能力变化时重新获取楼层渲染许可
 	useEffect(() => {
 		if (assistantIds.length === 0) {
 			setRendered(new Map());
@@ -360,7 +371,7 @@ export function usePlaySession(storyId: string) {
 		return () => {
 			active = false;
 		};
-	}, [storyId, assistantIds, grantedKey]);
+	}, [storyId, assistantIds, sandboxRenderKey]);
 
 	// 从上下文或后台失败定位跳过来时，直接翻到这一条对应的楼层；更早楼层尚未加载时自动扩页。
 	useEffect(() => {

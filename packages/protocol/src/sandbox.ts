@@ -97,6 +97,10 @@ export interface StorySandboxView {
 	readonly grantedCapabilities: readonly SandboxBridgeCapability[];
 	/** 高风险显式开关：是否允许该故事沙箱使用动态脚本求值（默认 false，I18）。 */
 	readonly allowDynamicEval?: boolean;
+	/** 当前故事的 `compat.st-card-sandbox` 兼容沙箱插件是否已启用。 */
+	readonly sandboxEnabled?: boolean;
+	/** 当前故事是否检测到原卡前端内容（渲染配置、脚本或外部域名），即便尚未启用沙箱。 */
+	readonly hasCardFrontend?: boolean;
 	readonly renderers: readonly StoryFloorRendererView[];
 }
 

@@ -281,7 +281,7 @@ describe("沙箱联网允许名单", () => {
 
 	it("默认不联网；三分组 CSP 只放行对应指令且禁止任意联网", () => {
 		expect(buildSandboxContentSecurityPolicy({})).toBe(
-			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; media-src data: blob:; connect-src 'none'",
+			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'",
 		);
 		const csp = buildSandboxContentSecurityPolicy({
 			media: ["example.org"],
@@ -291,11 +291,16 @@ describe("沙箱联网允许名单", () => {
 		expect(csp).toContain(
 			"img-src data: blob: http://example.org https://example.org",
 		);
+		expect(csp).toContain(
+			"font-src data: http://example.org https://example.org https://example.com",
+		);
 		expect(csp).toContain("script-src 'unsafe-inline' https://example.com");
+		expect(csp).not.toContain("script-src 'unsafe-inline' data:");
 		expect(csp).not.toContain("connect-src 'none'");
 		expect(csp).toContain(
 			"connect-src http://example.invalid:8443 https://example.invalid:8443 ws://example.invalid:8443 wss://example.invalid:8443",
 		);
+		expect(csp).not.toContain("connect-src data:");
 		expect(() => buildSandboxContentSecurityPolicy({ api: ["a;b"] })).toThrow();
 	});
 

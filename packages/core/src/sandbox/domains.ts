@@ -548,6 +548,7 @@ export function buildSandboxContentSecurityPolicy(
 	const imgSources = ["data:", "blob:", ...mediaOrigins];
 	const mediaSources = ["data:", "blob:", ...mediaOrigins];
 	const fontSources = [
+		"data:",
 		...(assetPrefix === null ? [] : [assetPrefix]),
 		...mediaOrigins,
 		...cdnHttpsOrigins,
@@ -559,7 +560,7 @@ export function buildSandboxContentSecurityPolicy(
 		`script-src ${scriptSources.join(" ")}`,
 		`style-src ${styleSources.join(" ")}`,
 		`img-src ${imgSources.join(" ")}`,
-		`font-src ${fontSources.length === 0 ? "'none'" : fontSources.join(" ")}`,
+		`font-src ${fontSources.join(" ")}`,
 		`media-src ${mediaSources.join(" ")}`,
 		`connect-src ${connectSources.length === 0 ? "'none'" : connectSources.join(" ")}`,
 	].join("; ");
