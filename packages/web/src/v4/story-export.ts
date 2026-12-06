@@ -1,5 +1,21 @@
+import type { BackupMode } from "@dramaticer/protocol";
 import { api } from "../api";
 import { HttpTransport, queryText, storyPath } from "../api/http";
+
+export interface NativeDownloadBridge {
+	readonly saveBase64?: (
+		fileName: string,
+		mimeType: string,
+		dataUrlOrBase64: string,
+	) => void;
+	readonly downloadUrl?: (url: string, filename: string) => void;
+}
+
+declare global {
+	interface Window {
+		DramaticerDownload?: NativeDownloadBridge;
+	}
+}
 
 export type StoryExportFileFormat = "txt" | "md-zip" | "epub";
 
@@ -14,6 +30,53 @@ export interface StoryExportFileOptions {
 }
 
 const exportTransport = new HttpTransport();
+
+/**
+ * 检测到 Android 原生桥 `window.DramaticerDownload?.downloadUrl` 时，
+ * 直接交由原生流式落盘（保留 Cookie，避免大文件经 Base64 跨 JNI 引发 OOM）。
+ */
+export function tryNativeDownloadUrl(
+	pathOrUrl: string,
+	filename: string,
+	baseUrl = "",
+): boolean {
+	if (typeof window === "undefined") return false;
+	const bridge = window.DramaticerDownload;
+	if (typeof bridge?.downloadUrl !== "function") return false;
+	const rawUrl = `${baseUrl}${pathOrUrl}`;
+	let resolved = rawUrl;
+	const href = window.location?.href;
+	if (typeof href === "string" && href.length > 0) {
+		try {
+			resolved = new URL(rawUrl, href).href;
+		} catch {
+			resolved = rawUrl;
+		}
+	}
+	bridge.downloadUrl(resolved, filename);
+	return true;
+}
+
+export async function exportBackupFile(mode: BackupMode): Promise<void> {
+	const fallbackName =
+		mode === "full" ? "dramaticer-backup-full.zip" : "dramaticer-backup.sqlite";
+	const query = new URLSearchParams({ mode });
+	if (
+		tryNativeDownloadUrl(
+			`/api/backup${queryText(query)}`,
+			fallbackName,
+			exportTransport.baseUrl,
+		)
+	) {
+		return;
+	}
+	const downloaded = await api.downloadBackup(mode);
+	downloadBinaryFile(
+		downloaded.filename ?? fallbackName,
+		downloaded.bytes,
+		mode === "full" ? "application/zip" : "application/octet-stream",
+	);
+}
 
 export function downloadTextFile(
 	fileName: string,
@@ -67,8 +130,17 @@ export async function exportStoryPackFile(
 	storyId: string,
 	fallbackTitle?: string,
 ): Promise<void> {
-	const downloaded = await api.exportStoryPack(storyId);
 	const safeFallback = `${(fallbackTitle ?? storyId).replace(/[^\w\u4e00-\u9fff.-]+/g, "_")}.dramaticer.zip`;
+	if (
+		tryNativeDownloadUrl(
+			`${storyPath(storyId)}/export-pack`,
+			safeFallback,
+			exportTransport.baseUrl,
+		)
+	) {
+		return;
+	}
+	const downloaded = await api.exportStoryPack(storyId);
 	downloadBinaryFile(
 		downloaded.filename ?? safeFallback,
 		downloaded.bytes,
@@ -104,15 +176,22 @@ export async function exportStoryFile(
 	if (options.includeUser === false) {
 		query.set("includeUser", "false");
 	}
-	const downloaded = await transport.downloadBinary(
-		`${storyPath(storyId)}/export-file${queryText(query)}`,
-		options.signal,
-	);
 	const meta = formatMeta(format);
 	const safeStem = (options.fallbackTitle ?? storyId).replace(
 		/[^\w\u4e00-\u9fff.-]+/g,
 		"_",
 	);
+	const exportPath = `${storyPath(storyId)}/export-file${queryText(query)}`;
+	if (
+		tryNativeDownloadUrl(
+			exportPath,
+			`${safeStem}${meta.ext}`,
+			transport.baseUrl,
+		)
+	) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(exportPath, options.signal);
 	downloadBinaryFile(
 		downloaded.filename ?? `${safeStem}${meta.ext}`,
 		downloaded.bytes,
@@ -155,14 +234,21 @@ export async function exportStoryWikiZipFile(
 	if (options.nodeId !== undefined && options.nodeId.trim().length > 0) {
 		query.set("nodeId", options.nodeId.trim());
 	}
-	const downloaded = await transport.downloadBinary(
-		`${storyPath(storyId)}/export/wiki-zip${queryText(query)}`,
-		options.signal,
-	);
 	const safeStem = (options.fallbackTitle ?? storyId).replace(
 		/[^\w\u4e00-\u9fff.-]+/g,
 		"_",
 	);
+	const wikiPath = `${storyPath(storyId)}/export/wiki-zip${queryText(query)}`;
+	if (
+		tryNativeDownloadUrl(
+			wikiPath,
+			`${safeStem}-wiki-obsidian.zip`,
+			transport.baseUrl,
+		)
+	) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(wikiPath, options.signal);
 	downloadBinaryFile(
 		downloaded.filename ?? `${safeStem}-wiki-obsidian.zip`,
 		downloaded.bytes,

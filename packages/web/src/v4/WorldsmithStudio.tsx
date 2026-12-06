@@ -18,6 +18,11 @@ import {
 import { WorldsmithDraftPanel } from "./WorldsmithDraftPanel";
 import "./WorldsmithStudio.css";
 import { formatFriendlyModelError } from "./model-errors";
+import {
+	downloadBinaryFile,
+	sanitizeExportFileStem,
+	tryNativeDownloadUrl,
+} from "./story-export";
 import { errorText, useHorizontalScrollAffordance, useToast } from "./ui";
 
 const STATUS_LABEL: Readonly<Record<WorldsmithSessionStatus, string>> = {
@@ -416,19 +421,12 @@ export function WorldsmithStudio() {
 		try {
 			const synced = await persistDraftIfDirty();
 			const target = synced ?? session;
-			const { bytes, filename } = await api.exportWorldsmithPack(target.id);
-			const blob = new Blob([new Uint8Array(bytes)], {
-				type: "application/zip",
-			});
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement("a");
-			anchor.href = url;
-			anchor.download =
-				filename ?? `${target.draft.title || "worldsmith"}.dramaticer.zip`;
-			document.body.appendChild(anchor);
-			anchor.click();
-			anchor.remove();
-			URL.revokeObjectURL(url);
+			const fallbackName = `${sanitizeExportFileStem(target.draft.title || "worldsmith", "worldsmith")}.dramaticer.zip`;
+			const packUrl = `/api/worldsmith/sessions/${encodeURIComponent(target.id)}/export-pack`;
+			if (!tryNativeDownloadUrl(packUrl, fallbackName)) {
+				const { bytes, filename } = await api.exportWorldsmithPack(target.id);
+				downloadBinaryFile(filename ?? fallbackName, bytes, "application/zip");
+			}
 			toast("已导出故事包 (.dramaticer.zip)");
 		} catch (err) {
 			setError(errorText(err));

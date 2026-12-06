@@ -8,7 +8,6 @@ import {
 	type ReplayMode,
 	type SceneControlRequest,
 	type StoryFloorsView,
-	type StoryPath,
 	type StorySandboxView,
 	type StoryView,
 	type TtsStoryView,
@@ -47,8 +46,14 @@ import {
 	saveStoryDraft,
 } from "./play-draft";
 import {
+	type AutoScrollTracker,
+	PATH_MAX_LIMIT,
+	type PlayPathState,
+	createAutoScrollTracker,
+	createPlayPathPaginator,
+} from "./play-path-paging";
+import {
 	type Mode,
-	PAGE,
 	type Step,
 	findCompatTimeoutHook,
 	narrowScreen,
@@ -58,16 +63,99 @@ import { switchStoryTurnMode } from "./turn-mode";
 import { errorText, onStoryMutated, sp, useLoad, useToast } from "./ui";
 import { usePlayTurnStream } from "./usePlayTurnStream";
 
+function readViewportHeight(): number {
+	if (typeof window === "undefined") return 0;
+	return window.visualViewport?.height ?? window.innerHeight;
+}
+
 export function usePlaySession(storyId: string) {
 	const toast = useToast();
+	const toastRef = useRef(toast);
+	toastRef.current = toast;
 	const sandboxHost = useStorySandboxHost();
 	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
-	// 先读最近 60 楼；往上翻时一次多读 60 楼。
-	const [limit, setLimit] = useState(PAGE);
+	// 首屏读最近 PAGE 楼；更早楼层改由 before 游标分段拉取并去重前插，避免触发服务端 PATH_MAX_LIMIT (200) 400。
+	const [pathState, setPathState] = useState<PlayPathState>(() => ({
+		storyId,
+		data: null,
+		error: null,
+		loading: true,
+		loadingOlder: false,
+	}));
 	const olderRef = useRef(false);
-	const path = useLoad<StoryPath>(
-		() => api.getPath(storyId, { limit }),
-		[storyId, limit],
+	const failedFocusNodeRef = useRef<string | null>(null);
+	const pendingFloorNoRef = useRef<number | null>(null);
+	const prevScrollHeightRef = useRef<number | null>(null);
+	const paginatorRef = useRef<ReturnType<
+		typeof createPlayPathPaginator
+	> | null>(null);
+	if (paginatorRef.current === null) {
+		paginatorRef.current = createPlayPathPaginator({
+			getPath: (targetStoryId, options) => api.getPath(targetStoryId, options),
+			formatError: errorText,
+			onStateChange: setPathState,
+			onOlderError: (error) => {
+				olderRef.current = false;
+				prevScrollHeightRef.current = null;
+				pendingFloorNoRef.current = null;
+				toastRef.current(errorText(error));
+			},
+		});
+	}
+	const paginator = paginatorRef.current;
+
+	useEffect(() => {
+		paginator.mount();
+		return () => paginator.unmount();
+	}, [paginator]);
+
+	useEffect(() => {
+		olderRef.current = false;
+		prevScrollHeightRef.current = null;
+		failedFocusNodeRef.current = null;
+		void paginator.resetForStory(storyId);
+	}, [paginator, storyId]);
+
+	const reloadPath = useCallback(() => paginator.reload(), [paginator]);
+	const loadOlderPage = useCallback(
+		async (options?: {
+			readonly limit?: number;
+			readonly preserveScroll?: boolean;
+		}): Promise<boolean> => {
+			const current = paginator.state;
+			if (current.storyId !== storyId || current.data?.hasMore !== true) {
+				return false;
+			}
+			olderRef.current = true;
+			if (options?.preserveScroll !== false) {
+				prevScrollHeightRef.current = document.documentElement.scrollHeight;
+			}
+			const loaded = await paginator.loadOlder(
+				options?.limit === undefined ? {} : { limit: options.limit },
+			);
+			if (!loaded) {
+				olderRef.current = false;
+				prevScrollHeightRef.current = null;
+			}
+			return loaded;
+		},
+		[paginator, storyId],
+	);
+	const loadOlder = useCallback(() => {
+		void loadOlderPage();
+	}, [loadOlderPage]);
+
+	const pathData = pathState.storyId === storyId ? pathState.data : null;
+	const pathError = pathState.storyId === storyId ? pathState.error : null;
+	const pathLoading = pathState.storyId === storyId ? pathState.loading : true;
+	const path = useMemo(
+		() => ({
+			data: pathData,
+			error: pathError,
+			loading: pathLoading,
+			reload: reloadPath,
+		}),
+		[pathData, pathError, pathLoading, reloadPath],
 	);
 	const floors = useLoad<StoryFloorsView>(
 		() => api.get<StoryFloorsView>(sp(storyId, "/floors")),
@@ -142,7 +230,6 @@ export function usePlaySession(storyId: string) {
 	);
 	const [jumpedNodeId, setJumpedNodeId] = useState<string | null>(null);
 	const jumpTimerRef = useRef<number | undefined>(undefined);
-	const pendingFloorNoRef = useRef<number | null>(null);
 	const [whyOpen, setWhyOpen] = useState(false);
 	// 批注默认关：正文是主角，系统记了什么去检视器或记事里看。
 	const [notesOn, setNotesOn] = useState(() => {
@@ -191,7 +278,30 @@ export function usePlaySession(storyId: string) {
 	const mutatingRef = useRef(false);
 	const bottomRef = useRef<HTMLDivElement | null>(null);
 	const pinnedToBottomRef = useRef(true);
-	const prevScrollHeightRef = useRef<number | null>(null);
+	const scrollTrackerRef = useRef<AutoScrollTracker | null>(null);
+	if (scrollTrackerRef.current === null) {
+		scrollTrackerRef.current = createAutoScrollTracker(
+			typeof window === "undefined" ? 0 : window.scrollY,
+			readViewportHeight(),
+		);
+	}
+	const scrollRafRef = useRef<number | null>(null);
+	const cancelPendingAutoScroll = useCallback(() => {
+		if (scrollRafRef.current !== null) {
+			window.cancelAnimationFrame(scrollRafRef.current);
+			scrollRafRef.current = null;
+		}
+	}, []);
+	const scheduleAutoScroll = useCallback(() => {
+		if (!pinnedToBottomRef.current) return;
+		if (scrollRafRef.current !== null) return;
+		scrollRafRef.current = window.requestAnimationFrame(() => {
+			scrollRafRef.current = null;
+			if (!pinnedToBottomRef.current) return;
+			const target = bottomRef.current ?? lastRef.current;
+			target?.scrollIntoView({ block: "end" });
+		});
+	}, []);
 	const [showJumpBottom, setShowJumpBottom] = useState(false);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dockTick 只用来触发重新读取
@@ -259,7 +369,7 @@ export function usePlaySession(storyId: string) {
 		}
 	}, [settings.data, planModeEnabled]);
 
-	// 换故事时复位临时拦截与写法请求计数，并恢复对应故事的未发送草稿与书签。
+	// 换故事时彻底复位分页、临时选项、建议、批注展开、贴底锁与写法请求计数，并恢复对应故事草稿与书签。
 	useEffect(() => {
 		modeReqRef.current += 1;
 		confirmedReqIdRef.current = modeReqRef.current;
@@ -267,7 +377,26 @@ export function usePlaySession(storyId: string) {
 		setBlockedDomains([]);
 		setCompatNotice(null);
 		pendingFloorNoRef.current = null;
+		failedFocusNodeRef.current = null;
 		setJumpedNodeId(null);
+		setOnce({});
+		setActions([]);
+		setDirections([]);
+		setOpenNotes(new Set());
+		setOrganizing(new Set());
+		setImageHint(null);
+		setWhyOpen(false);
+		setTreeOpen(false);
+		setContextNodeId(null);
+		setBackgroundHealth(null);
+		prevBgActiveRef.current = false;
+		pinnedToBottomRef.current = true;
+		cancelPendingAutoScroll();
+		scrollTrackerRef.current?.reset(
+			typeof window === "undefined" ? 0 : window.scrollY,
+			readViewportHeight(),
+		);
+		setShowJumpBottom(false);
 		setBookmarks(loadBookmarks(storyId));
 		if (draftStoryRef.current !== storyId) {
 			draftStoryRef.current = storyId;
@@ -276,7 +405,7 @@ export function usePlaySession(storyId: string) {
 			setSendKind(restored?.sendKind ?? "ic");
 			setOocNote(restored?.oocNote ?? "");
 		}
-	}, [storyId]);
+	}, [storyId, cancelPendingAutoScroll]);
 
 	// 按故事实时持久化输入台未发送草稿，避免切换记忆/设定页或刷新丢稿。
 	useEffect(() => {
@@ -373,24 +502,32 @@ export function usePlaySession(storyId: string) {
 		};
 	}, [storyId, assistantIds, sandboxRenderKey]);
 
-	// 从上下文或后台失败定位跳过来时，直接翻到这一条对应的楼层；更早楼层尚未加载时自动扩页。
+	// 从上下文或后台失败定位跳过来时，直接翻到这一条对应的楼层；更早楼层尚未加载时沿 before 游标继续加载。
 	useEffect(() => {
-		if (focusNode === null) return;
+		if (focusNode === null) {
+			failedFocusNodeRef.current = null;
+			return;
+		}
 		const node = nodes.find((item) => item.id === focusNode);
 		if (node !== undefined) {
+			failedFocusNodeRef.current = null;
 			document
 				.getElementById(`floor-${node.id}`)
 				?.scrollIntoView({ block: "center" });
 			return;
 		}
-		if (path.data?.hasMore === true) {
-			setLimit((value) => {
-				if (value >= 200) return value;
-				olderRef.current = true;
-				return Math.min(200, value + PAGE);
+		if (
+			path.data?.hasMore === true &&
+			failedFocusNodeRef.current !== focusNode
+		) {
+			void loadOlderPage({
+				limit: PATH_MAX_LIMIT,
+				preserveScroll: false,
+			}).then((loaded) => {
+				if (!loaded) failedFocusNodeRef.current = focusNode;
 			});
 		}
-	}, [focusNode, nodes, path.data?.hasMore]);
+	}, [focusNode, nodes, path.data?.hasMore, loadOlderPage]);
 
 	const lastId = lastAssistant?.id ?? null;
 	useEffect(() => {
@@ -430,14 +567,15 @@ export function usePlaySession(storyId: string) {
 		};
 	}, [storyId]);
 
-	const refresh = useCallback(() => {
+	const refresh = useCallback((): Promise<void> => {
 		canon.reload();
-		path.reload();
+		const pathDone = reloadPath();
 		floors.reload();
 		dock.reload();
 		tree.reload();
 		setDockTick((value) => value + 1);
-	}, [canon.reload, path.reload, floors.reload, dock.reload, tree.reload]);
+		return pathDone;
+	}, [canon.reload, reloadPath, floors.reload, dock.reload, tree.reload]);
 
 	const settledRefresh = useCallback(() => {
 		floors.reload();
@@ -663,14 +801,14 @@ export function usePlaySession(storyId: string) {
 				return;
 			}
 			if (path.data?.hasMore === true) {
-				setLimit((value) => {
-					if (value >= 200) return value;
-					olderRef.current = true;
-					return Math.min(200, value + PAGE);
+				failedFocusNodeRef.current = null;
+				void loadOlderPage({
+					limit: PATH_MAX_LIMIT,
+					preserveScroll: false,
 				});
 			}
 		},
-		[setSearch, nodes, path.data?.hasMore, flashNode],
+		[setSearch, nodes, path.data?.hasMore, flashNode, loadOlderPage],
 	);
 
 	const replayBackground = async (
@@ -996,18 +1134,81 @@ export function usePlaySession(storyId: string) {
 		}
 	}, [notesOn]);
 
-	// 追踪用户是否在页面底部，向上翻阅旧楼时不再强行拉回底部。
+	// 追踪用户是否在页面底部：监听向上滚轮/触控立即解除贴底锁，并结合 visualViewport 避免移动软键盘弹起误判。
 	useEffect(() => {
+		const tracker = scrollTrackerRef.current;
+		if (tracker === null) return;
+		const isNestedScrollTarget = (target: EventTarget | null): boolean =>
+			target instanceof Element &&
+			target.closest(
+				'.dockwrap, [role="dialog"], .assistant-drawer, textarea',
+			) !== null;
+
+		const onWheel = (event: WheelEvent) => {
+			if (isNestedScrollTarget(event.target)) return;
+			const res = tracker.onWheel(event.deltaY);
+			if (res.unpinnedNow) {
+				pinnedToBottomRef.current = false;
+				cancelPendingAutoScroll();
+			}
+		};
+		const onTouchStart = (event: TouchEvent) => {
+			if (isNestedScrollTarget(event.target)) return;
+			const y = event.touches[0]?.clientY;
+			if (y !== undefined) tracker.onTouchStart(y);
+		};
+		const onTouchMove = (event: TouchEvent) => {
+			if (isNestedScrollTarget(event.target)) return;
+			const y = event.touches[0]?.clientY;
+			if (y === undefined) return;
+			const res = tracker.onTouchMove(y);
+			if (res.unpinnedNow) {
+				pinnedToBottomRef.current = false;
+				cancelPendingAutoScroll();
+			}
+		};
+		const onTouchEnd = () => {
+			tracker.onTouchEnd();
+		};
+		const onViewportResize = () => {
+			const res = tracker.onViewportResize(readViewportHeight());
+			if (res.keepPinned) {
+				pinnedToBottomRef.current = true;
+				scheduleAutoScroll();
+			}
+		};
 		const onScroll = () => {
 			const doc = document.documentElement;
-			const dist = doc.scrollHeight - (window.scrollY + window.innerHeight);
-			const nearBottom = dist < 110;
-			pinnedToBottomRef.current = nearBottom;
-			setShowJumpBottom(!nearBottom && dist > 260);
+			const res = tracker.onScroll({
+				scrollHeight: doc.scrollHeight,
+				scrollY: window.scrollY,
+				viewportHeight: readViewportHeight(),
+			});
+			pinnedToBottomRef.current = res.pinned;
+			if (!res.pinned) cancelPendingAutoScroll();
+			setShowJumpBottom(res.showJumpBottom);
 		};
+
+		window.addEventListener("wheel", onWheel, { passive: true });
+		window.addEventListener("touchstart", onTouchStart, { passive: true });
+		window.addEventListener("touchmove", onTouchMove, { passive: true });
+		window.addEventListener("touchend", onTouchEnd, { passive: true });
+		window.addEventListener("touchcancel", onTouchEnd, { passive: true });
 		window.addEventListener("scroll", onScroll, { passive: true });
-		return () => window.removeEventListener("scroll", onScroll);
-	}, []);
+		window.visualViewport?.addEventListener("resize", onViewportResize, {
+			passive: true,
+		});
+		return () => {
+			cancelPendingAutoScroll();
+			window.removeEventListener("wheel", onWheel);
+			window.removeEventListener("touchstart", onTouchStart);
+			window.removeEventListener("touchmove", onTouchMove);
+			window.removeEventListener("touchend", onTouchEnd);
+			window.removeEventListener("touchcancel", onTouchEnd);
+			window.removeEventListener("scroll", onScroll);
+			window.visualViewport?.removeEventListener("resize", onViewportResize);
+		};
+	}, [cancelPendingAutoScroll, scheduleAutoScroll]);
 
 	// 向上加载更早楼层时保持视口位置不跳动。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在楼层数变化后修正滚动偏移
@@ -1019,7 +1220,7 @@ export function usePlaySession(storyId: string) {
 		if (delta > 0) window.scrollBy(0, delta);
 	}, [nodes.length]);
 
-	// 流式输出与新楼层出现时：尊重 ?node= 定位，仅当用户贴近底部时平滑跟随。
+	// 流式输出与新楼层出现时：尊重 ?node= 定位，仅当用户贴近底部时按 rAF 合帧跟随。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 按楼层与流式内容增量跟随底部
 	useEffect(() => {
 		if (olderRef.current) {
@@ -1028,14 +1229,14 @@ export function usePlaySession(storyId: string) {
 		}
 		if (focusNode !== null) return;
 		if (!pinnedToBottomRef.current) return;
-		const target = bottomRef.current ?? lastRef.current;
-		target?.scrollIntoView({ block: "end" });
+		scheduleAutoScroll();
 	}, [
 		nodes.length,
 		turn.streaming?.text,
 		turn.streaming?.blocks,
 		turn.streaming === null,
 		focusNode,
+		scheduleAutoScroll,
 	]);
 
 	const jumpToFloorNo = useCallback(
@@ -1046,15 +1247,24 @@ export function usePlaySession(storyId: string) {
 				jumpToNode(hit.id);
 				return true;
 			}
+			const earliestNo =
+				nodes.length > 0 ? metaById.get(nodes[0]?.id ?? "")?.no : undefined;
+			if (earliestNo !== undefined && floorNo >= earliestNo) {
+				return false;
+			}
 			if (path.data?.hasMore === true) {
 				pendingFloorNoRef.current = floorNo;
-				olderRef.current = true;
-				setLimit((value) => Math.min(400, value + PAGE));
+				void loadOlderPage({
+					limit: PATH_MAX_LIMIT,
+					preserveScroll: false,
+				}).then((loaded) => {
+					if (!loaded) pendingFloorNoRef.current = null;
+				});
 				return true;
 			}
 			return false;
 		},
-		[nodes, metaById, path.data?.hasMore, jumpToNode],
+		[nodes, metaById, path.data?.hasMore, jumpToNode, loadOlderPage],
 	);
 
 	useEffect(() => {
@@ -1064,10 +1274,24 @@ export function usePlaySession(storyId: string) {
 		if (hit !== undefined) {
 			pendingFloorNoRef.current = null;
 			jumpToNode(hit.id);
-		} else if (path.data?.hasMore !== true) {
-			pendingFloorNoRef.current = null;
+			return;
 		}
-	}, [nodes, metaById, path.data?.hasMore, jumpToNode]);
+		const earliestNo =
+			nodes.length > 0 ? metaById.get(nodes[0]?.id ?? "")?.no : undefined;
+		if (
+			(earliestNo !== undefined && targetNo >= earliestNo) ||
+			path.data?.hasMore !== true
+		) {
+			pendingFloorNoRef.current = null;
+			return;
+		}
+		void loadOlderPage({
+			limit: PATH_MAX_LIMIT,
+			preserveScroll: false,
+		}).then((loaded) => {
+			if (!loaded) pendingFloorNoRef.current = null;
+		});
+	}, [nodes, metaById, path.data?.hasMore, jumpToNode, loadOlderPage]);
 
 	const toggleFloorBookmark = useCallback(
 		(nodeId: string, floorNo: number | null, raw: string) => {
@@ -1094,6 +1318,7 @@ export function usePlaySession(storyId: string) {
 	);
 
 	const scrollToBottom = useCallback(() => {
+		scrollTrackerRef.current?.pinToBottom();
 		pinnedToBottomRef.current = true;
 		setShowJumpBottom(false);
 		const target = bottomRef.current ?? lastRef.current;
@@ -1181,12 +1406,8 @@ export function usePlaySession(storyId: string) {
 		dockRef,
 		sheetRef,
 		cmpRef,
-		loadOlder: () => {
-			olderRef.current = true;
-			prevScrollHeightRef.current = document.documentElement.scrollHeight;
-			setLimit((value) => value + PAGE);
-		},
-		reloadPath: path.reload,
+		loadOlder,
+		reloadPath,
 		refresh,
 		casGuard,
 		organizeImages,

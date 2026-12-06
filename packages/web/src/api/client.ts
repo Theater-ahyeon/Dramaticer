@@ -31,7 +31,6 @@ import {
 	type SceneControlRequest,
 	type SceneControlResult,
 	type SetHeadRequest,
-	type SseEvent,
 	type StoryArchivedView,
 	type StoryJobsView,
 	type StoryPath,
@@ -68,7 +67,7 @@ import {
 } from "./memory";
 import { type PresetsApi, createPresetsApi } from "./presets";
 import { type SettingsApi, createSettingsApi } from "./settings";
-import { parseSseStream } from "./sse";
+import { type SseEvent, parseSseStream } from "./sse";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
 
 export {

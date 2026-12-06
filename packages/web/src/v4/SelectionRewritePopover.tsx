@@ -6,6 +6,53 @@ import { isImeComposing } from "./ui";
 const useIsomorphicLayoutEffect =
 	typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
+export const FINE_POINTER_GAP = 10;
+export const COARSE_POINTER_BELOW_GAP = 28;
+
+/** 检测是否为粗指针触屏设备（Android / iOS 手机与平板）。 */
+export function isCoarsePointerDevice(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		window.matchMedia?.("(pointer: coarse)")?.matches === true
+	);
+}
+
+/**
+ * 计算划词浮条纵向位置：
+ * - 桌面精指针设备默认优先置于选区上方（留 10px 间距）；
+ * - 触屏设备优先置于选区下方并预留 28px 水滴手柄间距，避免与系统「复制/分享」悬浮工具栏重叠。
+ */
+export function resolveSelectionPopoverTop(input: {
+	readonly selectionTop: number;
+	readonly selectionBottom: number;
+	readonly popHeight: number;
+	readonly safeTop: number;
+	readonly safeBottom: number;
+	readonly coarsePointer: boolean;
+}): number {
+	const aboveTop = input.selectionTop - input.popHeight - FINE_POINTER_GAP;
+	const belowGap = input.coarsePointer
+		? COARSE_POINTER_BELOW_GAP
+		: FINE_POINTER_GAP;
+	const belowTop = input.selectionBottom + belowGap;
+	const canPlaceAbove = aboveTop >= input.safeTop;
+	const canPlaceBelow = belowTop + input.popHeight <= input.safeBottom;
+	if (input.coarsePointer) {
+		if (canPlaceBelow) return belowTop;
+		if (canPlaceAbove) return aboveTop;
+		return Math.max(
+			input.safeTop,
+			Math.min(belowTop, input.safeBottom - input.popHeight),
+		);
+	}
+	if (canPlaceAbove) return aboveTop;
+	if (canPlaceBelow) return belowTop;
+	return Math.max(
+		input.safeTop,
+		Math.min(aboveTop, input.safeBottom - input.popHeight),
+	);
+}
+
 export type NodeCorrectMode = NonNullable<NodeCorrectRequest["mode"]>;
 
 export interface ProseSelectionTarget {
@@ -391,7 +438,8 @@ export function SelectionRewritePopover({
 		measuredSize !== null && measuredSize.height > 0
 			? measuredSize.height
 			: fallbackHeight;
-	const gap = 10;
+	const gap = FINE_POINTER_GAP;
+	const coarsePointer = isCoarsePointerDevice();
 	let safeTop = 58;
 	let safeBottom =
 		typeof window === "undefined" ? 720 : window.innerHeight - 130;
@@ -446,15 +494,14 @@ export function SelectionRewritePopover({
 					12,
 					Math.min(selection.left, window.innerWidth - popWidth - 12),
 				);
-	const aboveTop = selection.top - popHeight - gap;
-	const belowTop = selectionBottom + gap;
-	const canPlaceAbove = aboveTop >= safeTop;
-	const canPlaceBelow = belowTop + popHeight <= safeBottom;
-	const resolvedTop = canPlaceAbove
-		? aboveTop
-		: canPlaceBelow
-			? belowTop
-			: Math.max(safeTop, Math.min(aboveTop, safeBottom - popHeight));
+	const resolvedTop = resolveSelectionPopoverTop({
+		selectionTop: selection.top,
+		selectionBottom,
+		popHeight,
+		safeTop,
+		safeBottom,
+		coarsePointer,
+	});
 
 	const runDirectDelete = async () => {
 		if (onDirectDelete === undefined || directDisabled) return;

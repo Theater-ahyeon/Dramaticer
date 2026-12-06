@@ -1,6 +1,11 @@
-import { SSE_EVENT_NAMES, type SseEvent } from "@dramaticer/protocol";
+import {
+	type SseEvent as ProtocolSseEvent,
+	SSE_EVENT_NAMES,
+} from "@dramaticer/protocol";
 
-export type { SseEvent };
+export type SseEvent = ProtocolSseEvent extends infer Event
+	? Event & { readonly id?: number }
+	: never;
 
 const KNOWN_EVENTS: ReadonlySet<string> = new Set(
 	Object.values(SSE_EVENT_NAMES),
@@ -14,10 +19,13 @@ export class SseParseError extends Error {
 }
 
 /** 未按事件名收窄的 SSE 事件；调用方自己按白名单解释载荷。 */
-export interface RawSseEvent {
+export interface NamedSseEvent {
 	readonly event: string;
 	readonly data: unknown;
+	readonly id?: number;
 }
+
+export type RawSseEvent = NamedSseEvent;
 
 /**
  * 把 fetch 的响应体按 SSE 规范切成事件。分块边界可以在任意位置，
@@ -35,17 +43,20 @@ export async function* parseSseStream(
 export async function* parseNamedSseStream(
 	stream: ReadableStream<Uint8Array>,
 	knownEvents: ReadonlySet<string>,
-): AsyncGenerator<RawSseEvent> {
+): AsyncGenerator<NamedSseEvent> {
 	const reader = stream.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
 	let eventName: string | null = null;
+	let eventId: number | undefined;
 	let dataLines: string[] = [];
 
-	const dispatch = (): RawSseEvent | null => {
+	const dispatch = (): NamedSseEvent | null => {
 		const name = eventName;
 		const data = dataLines.join("\n");
+		const id = eventId;
 		eventName = null;
+		eventId = undefined;
 		dataLines = [];
 		if (name === null || data.length === 0) return null;
 		if (!knownEvents.has(name)) return null;
@@ -58,10 +69,12 @@ export async function* parseNamedSseStream(
 				`SSE 事件 ${name} 的数据不是合法 JSON：${reason}`,
 			);
 		}
-		return { event: name, data: parsed };
+		return id === undefined
+			? { event: name, data: parsed }
+			: { event: name, data: parsed, id };
 	};
 
-	const handleLine = (line: string): RawSseEvent | null => {
+	const handleLine = (line: string): NamedSseEvent | null => {
 		if (line.length === 0) return dispatch();
 		if (line.startsWith(":")) return null;
 		const separator = line.indexOf(":");
@@ -72,12 +85,20 @@ export async function* parseNamedSseStream(
 			eventName = value;
 		} else if (field === "data") {
 			dataLines.push(value);
+		} else if (field === "id") {
+			const trimmed = value.trim();
+			if (/^\d+$/.test(trimmed)) {
+				const numeric = Number(trimmed);
+				eventId = Number.isSafeInteger(numeric) ? numeric : undefined;
+			} else {
+				eventId = undefined;
+			}
 		}
 		return null;
 	};
 
-	const drainLines = (final: boolean): RawSseEvent[] => {
-		const events: RawSseEvent[] = [];
+	const drainLines = (final: boolean): NamedSseEvent[] => {
+		const events: NamedSseEvent[] = [];
 		while (true) {
 			let end = -1;
 			for (let index = 0; index < buffer.length; index += 1) {
