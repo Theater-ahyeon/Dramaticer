@@ -374,6 +374,16 @@ export function Lore() {
 			},
 		);
 
+	const toggleDynamicEval = (allowed: boolean) =>
+		act(
+			() => api.updateSandboxDynamicEval(storyId, allowed),
+			() => {
+				sandbox.reload();
+				notifyStorySandboxRefresh(storyId);
+				toast(allowed ? "已为当前故事允许动态脚本" : "已关闭当前故事动态脚本");
+			},
+		);
+
 	const addCustomDomain = () => {
 		const trimmed = customDomain.trim();
 		if (trimmed === "") return;
@@ -735,6 +745,20 @@ export function Lore() {
 											/>
 										</li>
 									))}
+									<li className="sandbox-cap-row">
+										<div className="sandbox-cap-info">
+											<span>允许动态脚本（高风险）</span>
+											<small className="muted">
+												仅对当前故事沙箱开放动态求值（new Function /
+												eval），仍保持跨源隔离、不暴露 Cookie 与密钥。
+											</small>
+										</div>
+										<Sw
+											checked={sandboxData.allowDynamicEval === true}
+											label="允许动态脚本（高风险）"
+											onChange={(value) => toggleDynamicEval(value)}
+										/>
+									</li>
 								</ul>
 							</div>
 							<div className="sandbox-block">

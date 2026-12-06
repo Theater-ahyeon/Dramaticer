@@ -15,7 +15,12 @@ import {
 	isNoChannelApiError,
 } from "../api";
 import type { OnceOverrides } from "./once";
-import type { Mode, Step, Streaming } from "./play-session-types";
+import {
+	type Mode,
+	STEP_LABEL,
+	type Step,
+	type Streaming,
+} from "./play-session-types";
 import { stage } from "./stage";
 import { errorText, useToast } from "./ui";
 
@@ -724,10 +729,7 @@ export function usePlayTurnStream({
 							: message
 						: null,
 				rawSaid: push === null ? message : null,
-				pushLabel:
-					push === null
-						? null
-						: `推进 · ${{ advance: "一步", quick: "一场", jump: "跳跃" }[push]}`,
+				pushLabel: push === null ? null : `继续生成 · ${STEP_LABEL[push]}`,
 				text: "",
 				thinking: "",
 				startedAt: latestRef.current.now(),

@@ -4,6 +4,7 @@ import type {
 	SandboxTrustPublicAssetsResult,
 } from "@dramaticer/protocol";
 import { useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import { notifyStorySandboxRefresh } from "./story-sandbox-context";
 
@@ -75,6 +76,7 @@ export function CardFrontendBanner({
 	onDismiss,
 	compact = false,
 }: CardFrontendBannerProps) {
+	const inRouter = useInRouterContext();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const partition = partitionPublicAssetSuggestions(
@@ -149,6 +151,21 @@ export function CardFrontendBanner({
 							{actionLabel}
 						</button>
 					) : null}
+					{inRouter ? (
+						<Link
+							to={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
+							className="btn ghost sm"
+						>
+							管理权限
+						</Link>
+					) : (
+						<a
+							href={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
+							className="btn ghost sm"
+						>
+							管理权限
+						</a>
+					)}
 					{onDismiss !== undefined ? (
 						<button
 							type="button"

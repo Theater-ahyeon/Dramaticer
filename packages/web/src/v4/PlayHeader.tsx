@@ -12,7 +12,10 @@ const ReadingPrefsPopover = lazy(() =>
 import {
 	exportStoryBookFile,
 	exportStoryChatFile,
+	exportStoryEpubFile,
+	exportStoryMdZipFile,
 	exportStoryPackFile,
+	exportStoryTxtFile,
 } from "./story-export";
 import { Cover, TLink, errorText, useToast } from "./ui";
 
@@ -121,18 +124,32 @@ export function PlayHeader({
 		};
 	}, [headMenu]);
 
-	const runExport = async (kind: "book" | "chat" | "pack") => {
+	const runExport = async (
+		kind: "book" | "txt" | "md-zip" | "epub" | "chat" | "pack",
+	) => {
 		setHeadMenu(false);
 		try {
 			if (kind === "book") await exportStoryBookFile(storyId);
+			else if (kind === "txt")
+				await exportStoryTxtFile(storyId, { fallbackTitle: title });
+			else if (kind === "md-zip")
+				await exportStoryMdZipFile(storyId, { fallbackTitle: title });
+			else if (kind === "epub")
+				await exportStoryEpubFile(storyId, { fallbackTitle: title });
 			else if (kind === "chat") await exportStoryChatFile(storyId);
 			else await exportStoryPackFile(storyId, title);
 			toast(
 				kind === "book"
 					? "已导出正文"
-					: kind === "chat"
-						? "已导出聊天记录"
-						: "已导出开放故事包",
+					: kind === "txt"
+						? "已导出 TXT"
+						: kind === "md-zip"
+							? "已导出图文 ZIP"
+							: kind === "epub"
+								? "已导出 EPUB"
+								: kind === "chat"
+									? "已导出聊天记录"
+									: "已导出故事包",
 			);
 		} catch (error) {
 			toast(errorText(error));
@@ -300,11 +317,17 @@ export function PlayHeader({
 						) : (
 							<button
 								type="button"
-								className="btn ghost sm"
-								title="打开角色卡自定义面板"
+								className={
+									sandboxHost.hasVisibleUi ? "btn gold sm" : "btn ghost sm"
+								}
+								title={
+									sandboxHost.hasVisibleUi
+										? "打开角色卡主界面"
+										: "打开角色卡自定义面板"
+								}
 								onClick={() => sandboxHost.openHost()}
 							>
-								原卡面板
+								{sandboxHost.hasVisibleUi ? "原卡界面" : "原卡面板"}
 							</button>
 						)
 					) : null}
@@ -408,6 +431,27 @@ export function PlayHeader({
 									onClick={() => void runExport("book")}
 								>
 									导出正文
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => void runExport("txt")}
+								>
+									导出 TXT
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => void runExport("md-zip")}
+								>
+									导出图文 ZIP
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									onClick={() => void runExport("epub")}
+								>
+									导出 EPUB
 								</button>
 								<button
 									type="button"

@@ -64,10 +64,12 @@ export function NewStoryDialog({
 	onClose,
 	initialMode = "card",
 	initialFile = null,
+	initialCanonBookId = null,
 }: {
 	readonly onClose: () => void;
 	readonly initialMode?: NewStoryMode;
 	readonly initialFile?: File | null;
+	readonly initialCanonBookId?: string | null;
 }) {
 	const navigate = useNavigate();
 	const autoFrontendId = useId();
@@ -146,7 +148,15 @@ export function NewStoryDialog({
 					.filter((item) => item.compilation?.status === "done")
 					.map((item) => ({ id: item.book.id, title: item.book.title }));
 				setCanonBooks(options);
-				setCanonBookId((current) => current || (options[0]?.id ?? ""));
+				setCanonBookId((current) => {
+					if (
+						initialCanonBookId !== null &&
+						options.some((item) => item.id === initialCanonBookId)
+					) {
+						return initialCanonBookId;
+					}
+					return current || (options[0]?.id ?? "");
+				});
 			})
 			.catch((value: unknown) => {
 				if (alive) setError(errorText(value));
@@ -157,7 +167,7 @@ export function NewStoryDialog({
 		return () => {
 			alive = false;
 		};
-	}, [mode, canonBooks]);
+	}, [mode, canonBooks, initialCanonBookId]);
 
 	useEffect(() => {
 		if (canonBookId === "") return;

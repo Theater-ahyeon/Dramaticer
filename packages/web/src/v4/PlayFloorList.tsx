@@ -4,6 +4,10 @@ import type { TtsAttributedParagraph } from "@dramaticer/protocol";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
+import {
+	CardFrontendBanner,
+	partitionPublicAssetSuggestions,
+} from "../sandbox/CardFrontendBanner";
 import { FloorImageList } from "./FloorImages";
 import {
 	Prose,
@@ -1111,6 +1115,9 @@ export function PlayFloorList({
 															sandbox.data?.allowedDomainGroups
 														}
 														allowedDomains={sandbox.data?.allowedDomains ?? []}
+														allowDynamicEval={
+															sandbox.data?.allowDynamicEval === true
+														}
 														grantedCapabilities={
 															sandbox.data?.grantedCapabilities ?? []
 														}
@@ -1678,6 +1685,20 @@ export function PlayFloorList({
 								? "放行中…"
 								: "确认放行所选权限"}
 						</button>
+						<button
+							type="button"
+							className="btn sm"
+							disabled={
+								session.trustingPublicAssets ||
+								applyingSandboxPerms ||
+								allowingDomain !== null
+							}
+							onClick={() =>
+								void session.trustPublicSandboxAssets(unallowedBlocked)
+							}
+						>
+							{session.trustingPublicAssets ? "处理中…" : "允许图片与脚本资源"}
+						</button>
 						<TLink
 							className="btn ghost sm"
 							to={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
@@ -1693,6 +1714,24 @@ export function PlayFloorList({
 						</button>
 					</div>
 				</output>
+			) : !sandboxDismissed &&
+				sandbox.data !== null &&
+				sandbox.data.renderers.length > 0 &&
+				partitionPublicAssetSuggestions(
+					sandbox.data.detectedDomainSuggestions,
+					sandbox.data.allowedDomainGroups,
+				).pendingPublicCount > 0 ? (
+				<CardFrontendBanner
+					compact
+					storyId={storyId}
+					sandboxEnabled
+					detectedDomainSuggestions={sandbox.data.detectedDomainSuggestions}
+					allowedDomainGroups={sandbox.data.allowedDomainGroups}
+					onApplied={() => {
+						sandbox.reload();
+					}}
+					onDismiss={() => setSandboxDismissed(true)}
+				/>
 			) : null}
 		</>
 	);

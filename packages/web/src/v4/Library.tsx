@@ -7,7 +7,7 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import type { NewStoryMode } from "./NewStoryDialog";
 import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
@@ -74,8 +74,29 @@ export function Library() {
 	const toast = useToast();
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
+	const [searchParams, setSearchParams] = useSearchParams();
 	const [createMode, setCreateMode] = useState<NewStoryMode | null>(null);
+	const [initialCanonBookId, setInitialCanonBookId] = useState<string | null>(
+		null,
+	);
 	const [droppedFile, setDroppedFile] = useState<File | null>(null);
+
+	useEffect(() => {
+		const requested = searchParams.get("new");
+		if (requested !== "canon") return;
+		const requestedBookId = searchParams.get("bookId");
+		setInitialCanonBookId(
+			requestedBookId !== null && requestedBookId.trim().length > 0
+				? requestedBookId.trim()
+				: null,
+		);
+		setDroppedFile(null);
+		setCreateMode("canon");
+		const next = new URLSearchParams(searchParams);
+		next.delete("new");
+		next.delete("bookId");
+		setSearchParams(next, { replace: true });
+	}, [searchParams, setSearchParams]);
 	const [shelfDragging, setShelfDragging] = useState(false);
 	const dragDepthRef = useRef(0);
 	const [pinnedIds, setPinnedIds] = useState<readonly string[]>(() =>
@@ -377,9 +398,11 @@ export function Library() {
 					<NewStoryDialog
 						initialMode={createMode}
 						initialFile={droppedFile}
+						initialCanonBookId={initialCanonBookId}
 						onClose={() => {
 							setCreateMode(null);
 							setDroppedFile(null);
+							setInitialCanonBookId(null);
 						}}
 					/>
 				</Suspense>
