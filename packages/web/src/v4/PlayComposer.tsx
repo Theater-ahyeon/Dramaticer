@@ -1,5 +1,5 @@
 import type { StoryFeatureSwitchView } from "@dramaticer/core";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { PlaySearchMode } from "./PlaySearchBar";
 import {
@@ -64,17 +64,112 @@ function OncePanel({
 	);
 }
 
+export interface QuickCommand {
+	readonly id: string;
+	readonly label: string;
+	readonly text: string;
+	readonly mode: "ic" | "ooc";
+	readonly autoSend: boolean;
+}
+
+export const QUICK_COMMANDS_KEY = "dramaticer.quickCommands.v1";
+export const QUICK_COMMANDS_OPEN_KEY = "dramaticer.quickCommandsOpen";
+
+export const DEFAULT_QUICK_COMMANDS: readonly QuickCommand[] = [
+	{
+		id: "qc-slow",
+		label: "放慢节奏",
+		text: "放慢当前节奏，多写心理活动与环境细节。",
+		mode: "ooc",
+		autoSend: false,
+	},
+	{
+		id: "qc-morning",
+		label: "次日清晨",
+		text: "自然过渡到次日清晨。",
+		mode: "ooc",
+		autoSend: false,
+	},
+	{
+		id: "qc-stance",
+		label: "保持立场",
+		text: "请保持角色既有立场与性格，不要刻意迎合。",
+		mode: "ooc",
+		autoSend: false,
+	},
+];
+
+export function loadQuickCommands(): QuickCommand[] {
+	try {
+		const raw = localStorage.getItem(QUICK_COMMANDS_KEY);
+		if (raw === null) return [...DEFAULT_QUICK_COMMANDS];
+		const parsed = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [...DEFAULT_QUICK_COMMANDS];
+		const valid: QuickCommand[] = [];
+		for (const item of parsed) {
+			if (
+				typeof item === "object" &&
+				item !== null &&
+				typeof item.id === "string" &&
+				item.id.trim() !== "" &&
+				typeof item.label === "string" &&
+				item.label.trim() !== "" &&
+				typeof item.text === "string" &&
+				item.text.trim() !== "" &&
+				(item.mode === "ic" || item.mode === "ooc")
+			) {
+				valid.push({
+					id: item.id.trim(),
+					label: item.label.trim(),
+					text: item.text.trim(),
+					mode: item.mode,
+					autoSend: item.autoSend === true,
+				});
+			}
+		}
+		return valid;
+	} catch {
+		return [...DEFAULT_QUICK_COMMANDS];
+	}
+}
+
+export function saveQuickCommands(items: readonly QuickCommand[]): void {
+	try {
+		localStorage.setItem(QUICK_COMMANDS_KEY, JSON.stringify(items));
+	} catch {
+		// 隐私模式下仅当次生效。
+	}
+}
+
+function loadQuickCommandsOpen(): boolean {
+	try {
+		return localStorage.getItem(QUICK_COMMANDS_OPEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function saveQuickCommandsOpen(open: boolean): void {
+	try {
+		localStorage.setItem(QUICK_COMMANDS_OPEN_KEY, open ? "1" : "0");
+	} catch {
+		// 隐私模式下仅当次生效。
+	}
+}
+
 export const ESCAPE_ABORT_OVERLAY_SELECTOR =
-	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop, .flr-more-menu, .fixbox, .why, .rename-bar, .once[open], .readprefs-pop, .play-searchbar, .slash-menu';
+	'.scrim, [role="dialog"], [role="menu"], dialog[open], .image-zoom, .story-sandbox-portal.open, .dockwrap.open, .inspector, .assistant-drawer:not([hidden]), .sel-rewrite-pop, .flr-more-menu, .fixbox, .why, .rename-bar, .once[open], .readprefs-pop, .model-quick-pop, .play-searchbar, .slash-menu';
 
 export function shouldAbortOnEscape(options: {
 	readonly key: string;
 	readonly defaultPrevented: boolean;
+	readonly isComposing?: boolean;
 	readonly pushMenu: boolean;
 	readonly moreOpen: boolean;
 	readonly activeElement: Element | null;
 	readonly querySelector: (selector: string) => Element | null;
 }): boolean {
+	if (options.isComposing === true) return false;
 	if (options.key !== "Escape" || options.defaultPrevented) return false;
 	if (options.pushMenu || options.moreOpen) return false;
 	const active = options.activeElement;
@@ -118,7 +213,75 @@ export function PlayComposer({
 	const [slashIdx, setSlashIdx] = useState(0);
 	const [slashDismissed, setSlashDismissed] = useState(false);
 	const [tallEditor, setTallEditor] = useState(false);
+	const [quickOpen, setQuickOpen] = useState<boolean>(loadQuickCommandsOpen);
+	const [quickCommands, setQuickCommands] =
+		useState<readonly QuickCommand[]>(loadQuickCommands);
+	const [quickManage, setQuickManage] = useState(false);
+	const [qcLabel, setQcLabel] = useState("");
+	const [qcText, setQcText] = useState("");
+	const [qcMode, setQcMode] = useState<"ic" | "ooc">("ooc");
+	const [qcAutoSend, setQcAutoSend] = useState(false);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const composingRef = useRef(false);
+	const compositionEndAtRef = useRef(0);
+
+	const isGuardComposing = (
+		event: Parameters<typeof isImeComposing>[0],
+	): boolean =>
+		isImeComposing(event) ||
+		composingRef.current ||
+		(event.key === "Enter" && Date.now() - compositionEndAtRef.current < 40);
+
+	const toggleQuickOpen = useCallback((forced?: boolean) => {
+		setQuickOpen((prev) => {
+			const next = forced ?? !prev;
+			saveQuickCommandsOpen(next);
+			if (!next) setQuickManage(false);
+			return next;
+		});
+	}, []);
+
+	const updateQuickCommands = (next: readonly QuickCommand[]) => {
+		setQuickCommands(next);
+		saveQuickCommands(next);
+	};
+
+	const runQuickCommand = (cmd: QuickCommand) => {
+		if (cmd.autoSend && !busy) {
+			if (cmd.mode === "ooc") {
+				session.send(cmd.text, null, {
+					turnKind: "director_cue",
+					oocDirective: cmd.text,
+				});
+			} else {
+				session.send(cmd.text, null);
+			}
+			return;
+		}
+		setSendKind(cmd.mode);
+		setText((prev) =>
+			prev.trim() === "" ? cmd.text : `${prev.trimEnd()}\n${cmd.text}`,
+		);
+		textareaRef.current?.focus();
+	};
+
+	const addQuickCommand = () => {
+		const label = qcLabel.trim();
+		const body = qcText.trim();
+		if (label === "" || body === "") return;
+		const next: QuickCommand = {
+			id: `qc-${Date.now().toString(36)}`,
+			label,
+			text: body,
+			mode: qcMode,
+			autoSend: qcAutoSend,
+		};
+		updateQuickCommands([...quickCommands, next]);
+		setQcLabel("");
+		setQcText("");
+		setQcAutoSend(false);
+		toast(`已添加快捷指令「${label}」`);
+	};
 
 	const {
 		actions,
@@ -238,6 +401,15 @@ export function PlayComposer({
 					]
 				: []),
 			{
+				cmd: "/quick",
+				label: "快捷指令",
+				hint: "展开或收起常用快捷指令栏",
+				run: () => {
+					setText("");
+					toggleQuickOpen();
+				},
+			},
+			{
 				cmd: "/tree",
 				label: "分支树",
 				hint: "打开本故事分支树导航",
@@ -312,6 +484,7 @@ export function PlayComposer({
 		onOpenSearch,
 		onToggleZen,
 		onOpenReadPrefs,
+		toggleQuickOpen,
 	]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入变化时重置斜杠菜单高亮项
@@ -391,6 +564,7 @@ export function PlayComposer({
 				!shouldAbortOnEscape({
 					key: event.key,
 					defaultPrevented: event.defaultPrevented,
+					isComposing: isImeComposing(event) || composingRef.current,
 					pushMenu,
 					moreOpen,
 					activeElement: document.activeElement,
@@ -409,6 +583,7 @@ export function PlayComposer({
 	useEffect(() => {
 		if (!pushMenu && !moreOpen) return;
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event) || composingRef.current) return;
 			if (event.defaultPrevented || event.key !== "Escape") return;
 			event.preventDefault();
 			setPushMenu(false);
@@ -563,6 +738,131 @@ export function PlayComposer({
 						</button>
 					</div>
 				) : null}
+				{quickOpen ? (
+					<div
+						id="quick-cmd-bar"
+						className="quick-cmd-bar"
+						aria-label="快捷指令栏"
+					>
+						<div className="quick-cmd-list">
+							{quickCommands.length === 0 ? (
+								<span className="muted">
+									暂无快捷指令，点击「管理」添加常用短语
+								</span>
+							) : (
+								quickCommands.map((cmd) => (
+									<span key={cmd.id} className="quick-cmd-item">
+										<button
+											type="button"
+											className="chip quick-cmd-chip"
+											title={`${cmd.mode === "ooc" ? "[OOC] " : ""}${cmd.text}${cmd.autoSend ? "（直接发送）" : "（填入输入框）"}`}
+											onClick={() => runQuickCommand(cmd)}
+										>
+											{cmd.mode === "ooc" ? (
+												<span className="quick-cmd-tag">OOC</span>
+											) : null}
+											<span>{cmd.label}</span>
+										</button>
+										{quickManage ? (
+											<button
+												type="button"
+												className="quick-cmd-del"
+												aria-label={`删除快捷指令：${cmd.label}`}
+												onClick={() =>
+													updateQuickCommands(
+														quickCommands.filter((c) => c.id !== cmd.id),
+													)
+												}
+											>
+												×
+											</button>
+										) : null}
+									</span>
+								))
+							)}
+							<button
+								type="button"
+								className="btn ghost sm quick-cmd-manage"
+								aria-pressed={quickManage}
+								onClick={() => setQuickManage((v) => !v)}
+							>
+								{quickManage ? "完成" : "管理"}
+							</button>
+						</div>
+						{quickManage ? (
+							<form
+								className="quick-cmd-form"
+								onSubmit={(event) => {
+									event.preventDefault();
+									addQuickCommand();
+								}}
+							>
+								<input
+									type="text"
+									className="v4in quick-cmd-name"
+									aria-label="快捷指令名称"
+									placeholder="按钮名"
+									value={qcLabel}
+									onChange={(event) => setQcLabel(event.target.value)}
+									onKeyDown={(event) => {
+										if (event.key === "Enter" && isImeComposing(event)) {
+											event.preventDefault();
+										}
+									}}
+								/>
+								<input
+									type="text"
+									className="v4in quick-cmd-text"
+									aria-label="快捷指令内容"
+									placeholder="点击后填入或发送的指令内容…"
+									value={qcText}
+									onChange={(event) => setQcText(event.target.value)}
+									onKeyDown={(event) => {
+										if (event.key === "Enter" && isImeComposing(event)) {
+											event.preventDefault();
+										}
+									}}
+								/>
+								<select
+									className="v4in quick-cmd-mode"
+									aria-label="快捷指令模式"
+									value={qcMode}
+									onChange={(event) =>
+										setQcMode(event.target.value === "ic" ? "ic" : "ooc")
+									}
+								>
+									<option value="ooc">OOC</option>
+									<option value="ic">对话</option>
+								</select>
+								<label className="quick-cmd-auto">
+									<input
+										type="checkbox"
+										checked={qcAutoSend}
+										onChange={(event) => setQcAutoSend(event.target.checked)}
+									/>
+									<span>直接发送</span>
+								</label>
+								<button
+									type="submit"
+									className="btn gold sm"
+									disabled={qcLabel.trim() === "" || qcText.trim() === ""}
+								>
+									添加
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={() => {
+										updateQuickCommands([...DEFAULT_QUICK_COMMANDS]);
+										toast("已恢复默认快捷指令");
+									}}
+								>
+									恢复默认
+								</button>
+							</form>
+						) : null}
+					</div>
+				) : null}
 				<div
 					className="cmp-card"
 					data-more={moreOpen ? "true" : undefined}
@@ -608,8 +908,15 @@ export function PlayComposer({
 								placeholder="本轮 OOC 说明（不写入剧情历史，可选）"
 								value={oocNote}
 								onChange={(event) => setOocNote(event.target.value)}
+								onCompositionStart={() => {
+									composingRef.current = true;
+								}}
+								onCompositionEnd={() => {
+									composingRef.current = false;
+									compositionEndAtRef.current = Date.now();
+								}}
 								onKeyDown={(event) => {
-									if (event.key === "Enter" && !isImeComposing(event)) {
+									if (event.key === "Enter" && !isGuardComposing(event)) {
 										event.preventDefault();
 										textareaRef.current?.focus();
 									}
@@ -639,12 +946,19 @@ export function PlayComposer({
 									? "输入 OOC 说明或指令（不写入剧情历史）…"
 									: "输入行动或对话…（键入 / 使用快捷指令）"
 							}
+							onCompositionStart={() => {
+								composingRef.current = true;
+							}}
+							onCompositionEnd={() => {
+								composingRef.current = false;
+								compositionEndAtRef.current = Date.now();
+							}}
 							onChange={(event) => {
 								setSlashDismissed(false);
 								setText(event.target.value);
 							}}
 							onKeyDown={(event) => {
-								if (isImeComposing(event)) return;
+								if (isGuardComposing(event)) return;
 								if (slashItems.length > 0) {
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
@@ -762,6 +1076,16 @@ export function PlayComposer({
 						>
 							侧边记录
 						</Tog>
+						<button
+							type="button"
+							className={quickOpen ? "cmp-pill active" : "cmp-pill"}
+							aria-expanded={quickOpen}
+							aria-controls="quick-cmd-bar"
+							title="展开或收起自定义常用快捷指令"
+							onClick={() => toggleQuickOpen()}
+						>
+							快捷指令
+						</button>
 						<button
 							type="button"
 							className="btn ghost sm cmp-more-btn"
@@ -1034,6 +1358,14 @@ export function PlayComposer({
 														placeholder="某个时间"
 														value={jumpTo}
 														onChange={(event) => setJumpTo(event.target.value)}
+														onKeyDown={(event) => {
+															if (
+																event.key === "Enter" &&
+																isImeComposing(event)
+															) {
+																event.preventDefault();
+															}
+														}}
 													/>
 													<button
 														type="submit"

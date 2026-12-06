@@ -3,10 +3,12 @@ import type {
 	AssistantActionView,
 	AssistantConversationView,
 } from "@dramaticer/protocol";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { LedgerValue } from "../components/ledger/LedgerValue";
 import { formatFloorTime } from "../v4/format";
 import { formatLedgerSource } from "../v4/ledger-view";
+import { computeTextDiff } from "../v4/text-diff";
+import { isImeComposing } from "../v4/ui";
 import {
 	ASSISTANT_ACTION_KIND_LABELS,
 	REVIEW_FILTER_ALL,
@@ -193,6 +195,275 @@ interface ReviewItemCommonProps {
 	readonly error: { readonly id: string; readonly message: string } | null;
 }
 
+function formatDiffValue(value: unknown): string {
+	if (typeof value === "string") return value;
+	if (value === null || value === undefined) return "";
+	if (typeof value === "number" || typeof value === "boolean") {
+		return String(value);
+	}
+	try {
+		return JSON.stringify(value, null, 2);
+	} catch {
+		return String(value);
+	}
+}
+
+function asRecord(value: unknown): Readonly<Record<string, unknown>> | null {
+	return typeof value === "object" && value !== null && !Array.isArray(value)
+		? (value as Readonly<Record<string, unknown>>)
+		: null;
+}
+
+/** 从动作载荷中读取可选的原值快照（兼容 before / previous 字段）。 */
+function extractActionBeforeValue(
+	action: AssistantActionView,
+	fieldIndex: number,
+	fieldLabel: string,
+): { readonly existed: boolean; readonly value: unknown } {
+	const payload = asRecord(action.payload);
+	if (payload === null) return { existed: false, value: undefined };
+	if (action.kind === "lore" && Array.isArray(payload.entries)) {
+		const entry = asRecord(payload.entries[fieldIndex]);
+		if (entry !== null) {
+			for (const key of ["beforeContent", "previousContent", "before"]) {
+				if (typeof entry[key] === "string") {
+					return { existed: true, value: entry[key] };
+				}
+			}
+		}
+	}
+	const beforeObj = asRecord(payload.before) ?? asRecord(payload.previous);
+	if (beforeObj !== null && fieldLabel in beforeObj) {
+		return { existed: true, value: beforeObj[fieldLabel] };
+	}
+	return { existed: false, value: undefined };
+}
+
+/** 待审阅项的行级/词级 Diff 高亮组件（复用 text-diff.ts，使用语义设计令牌）。 */
+export function ReviewDiffView({
+	before,
+	after,
+	beforeExisted,
+	op = "set",
+}: {
+	readonly before: unknown;
+	readonly after: unknown;
+	readonly beforeExisted: boolean;
+	readonly op?: "set" | "delete";
+}) {
+	const [collapseUnchanged, setCollapseUnchanged] = useState(true);
+	const beforeText = useMemo(
+		() => (beforeExisted ? formatDiffValue(before) : ""),
+		[beforeExisted, before],
+	);
+	const afterText = useMemo(
+		() => (op === "delete" ? "" : formatDiffValue(after)),
+		[op, after],
+	);
+	const diff = useMemo(
+		() =>
+			computeTextDiff(beforeText, afterText, {
+				collapseUnchanged,
+				contextLines: 1,
+			}),
+		[beforeText, afterText, collapseUnchanged],
+	);
+
+	if (op === "delete") {
+		return (
+			<div className="review-diff-box" aria-label="删除差异">
+				{beforeExisted ? (
+					<div className="diff-line diff-line-del">
+						<span className="diff-sign" aria-hidden="true">
+							-
+						</span>
+						<del className="diff-del">{beforeText || "（空）"}</del>
+					</div>
+				) : null}
+				<span className="muted">删除</span>
+			</div>
+		);
+	}
+
+	if (!beforeExisted) {
+		const lines = afterText.replace(/\r\n?/g, "\n").split("\n");
+		return (
+			<div className="review-diff-box" aria-label="新增差异">
+				{lines.map((line, index) => (
+					<div
+						// biome-ignore lint/suspicious/noArrayIndexKey: 新增文本按行序渲染
+						key={index}
+						className="diff-line diff-line-ins"
+					>
+						<span className="diff-sign" aria-hidden="true">
+							+
+						</span>
+						<ins className="diff-ins">{line || "\u00A0"}</ins>
+					</div>
+				))}
+			</div>
+		);
+	}
+
+	const isCompactInline =
+		!beforeText.includes("\n") &&
+		!afterText.includes("\n") &&
+		beforeText.length + afterText.length <= 80;
+
+	if (isCompactInline && diff.blocks.length === 1) {
+		const only = diff.blocks[0];
+		if (only?.kind === "change") {
+			return (
+				<span className="review-diff-inline" aria-label="字段改动对比">
+					{only.tokens.map((tok, index) =>
+						tok.op === "del" ? (
+							<del
+								// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+								key={index}
+								className="diff-del"
+							>
+								{tok.text}
+							</del>
+						) : tok.op === "ins" ? (
+							<ins
+								// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+								key={index}
+								className="diff-ins"
+							>
+								{tok.text}
+							</ins>
+						) : (
+							<span
+								// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+								key={index}
+							>
+								{tok.text}
+							</span>
+						),
+					)}
+				</span>
+			);
+		}
+	}
+
+	return (
+		<div className="review-diff-box" aria-label="行级差异对比">
+			{diff.collapsedLineCount > 0 || !collapseUnchanged ? (
+				<div className="review-diff-head">
+					<span className="muted">
+						+{diff.stats.addedChars} / -{diff.stats.removedChars} 字
+					</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => setCollapseUnchanged((v) => !v)}
+					>
+						{collapseUnchanged
+							? `展开 ${diff.collapsedLineCount} 行未改`
+							: "折叠未改行"}
+					</button>
+				</div>
+			) : null}
+			{diff.blocks.map((block, index) => {
+				if (block.kind === "collapsed") {
+					return (
+						<button
+							// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+							key={`fold-${index}`}
+							type="button"
+							className="diff-fold-btn"
+							onClick={() => setCollapseUnchanged(false)}
+						>
+							已折叠 {block.count} 行未改内容 · 展开
+						</button>
+					);
+				}
+				if (block.kind === "equal") {
+					return (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+							key={`eq-${index}`}
+							className="diff-line diff-eq"
+						>
+							<span className="diff-sign" aria-hidden="true">
+								{" "}
+							</span>
+							<span>{block.text || "\u00A0"}</span>
+						</div>
+					);
+				}
+				if (block.kind === "del") {
+					return (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+							key={`del-${index}`}
+							className="diff-line diff-line-del"
+						>
+							<span className="diff-sign" aria-hidden="true">
+								-
+							</span>
+							<del className="diff-del">{block.text || "\u00A0"}</del>
+						</div>
+					);
+				}
+				if (block.kind === "ins") {
+					return (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+							key={`ins-${index}`}
+							className="diff-line diff-line-ins"
+						>
+							<span className="diff-sign" aria-hidden="true">
+								+
+							</span>
+							<ins className="diff-ins">{block.text || "\u00A0"}</ins>
+						</div>
+					);
+				}
+				return (
+					<div
+						// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+						key={`chg-${index}`}
+						className="diff-line diff-line-change"
+					>
+						<span className="diff-sign" aria-hidden="true">
+							~
+						</span>
+						<span>
+							{block.tokens.map((tok, tokIdx) =>
+								tok.op === "del" ? (
+									<del
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+										className="diff-del"
+									>
+										{tok.text}
+									</del>
+								) : tok.op === "ins" ? (
+									<ins
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+										className="diff-ins"
+									>
+										{tok.text}
+									</ins>
+								) : (
+									<span
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+									>
+										{tok.text}
+									</span>
+								),
+							)}
+						</span>
+					</div>
+				);
+			})}
+		</div>
+	);
+}
+
 function ReviewItemError({
 	id,
 	error,
@@ -250,12 +521,32 @@ function ActionReviewItem({
 			</div>
 			<p className="assistant-review-summary">{action.summary}</p>
 			<ul className="assistant-review-fields">
-				{fields.map((field, index) => (
-					<li key={`${index}-${field.label}`}>
-						<span className="ledger-path">{field.label}</span>
-						<LedgerValue value={field.value} />
-					</li>
-				))}
+				{fields.map((field, index) => {
+					const beforeInfo = extractActionBeforeValue(
+						action,
+						index,
+						field.label,
+					);
+					const showTextDiff =
+						beforeInfo.existed ||
+						(typeof field.value === "string" &&
+							(field.value.includes("\n") || field.value.length > 48));
+					return (
+						<li key={`${index}-${field.label}`}>
+							<span className="ledger-path">{field.label}</span>
+							{showTextDiff ? (
+								<ReviewDiffView
+									before={beforeInfo.value}
+									after={field.value}
+									beforeExisted={beforeInfo.existed}
+									op="set"
+								/>
+							) : (
+								<LedgerValue value={field.value} />
+							)}
+						</li>
+					);
+				})}
 			</ul>
 			<ReviewItemError id={action.id} error={error} />
 			{rejecting ? (
@@ -266,6 +557,7 @@ function ActionReviewItem({
 						onSubmitReject(action.id);
 					}}
 					onKeyDown={(event) => {
+						if (isImeComposing(event)) return;
 						if (event.key === "Escape") {
 							event.stopPropagation();
 							onCancelReject();
@@ -347,22 +639,12 @@ function LedgerReviewItem({
 				{rows.map((row) => (
 					<li key={`${card.id}:${row.path}`}>
 						<span className="ledger-path">{row.path}</span>
-						<span className="assistant-review-diff">
-							原值{" "}
-							{row.beforeExisted ? (
-								<LedgerValue value={row.before} />
-							) : (
-								<span className="muted">（未记录）</span>
-							)}
-						</span>
-						<span className="assistant-review-diff">
-							新值{" "}
-							{row.op === "delete" ? (
-								<span className="muted">删除</span>
-							) : (
-								<LedgerValue value={row.after} />
-							)}
-						</span>
+						<ReviewDiffView
+							before={row.before}
+							after={row.after}
+							beforeExisted={row.beforeExisted}
+							op={row.op}
+						/>
 					</li>
 				))}
 			</ul>

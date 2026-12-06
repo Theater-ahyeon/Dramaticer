@@ -1284,6 +1284,53 @@ button.scene-control[aria-pressed="true"] {
 	align-items: baseline;
 }
 
+.review-diff-inline {
+	display: inline;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	font-size: 0.84rem;
+}
+
+.review-diff-box {
+	flex: 1 1 100%;
+	min-width: 0;
+	margin-top: 2px;
+	padding: 6px 8px;
+	border: 1px solid var(--border);
+	border-radius: var(--r-sm);
+	background: var(--bg);
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+	max-height: 220px;
+	overflow-y: auto;
+	font-size: 0.8rem;
+}
+
+.review-diff-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	padding-bottom: 4px;
+	border-bottom: 1px solid var(--border);
+	font-size: 0.74rem;
+}
+
+.review-diff-box .diff-line {
+	display: flex;
+	gap: 6px;
+	align-items: baseline;
+}
+
+.diff-sign {
+	flex: none;
+	width: 1ch;
+	color: var(--muted);
+	font-family: var(--f-data);
+	user-select: none;
+}
+
 .assistant-review-actions,
 .assistant-review-reject {
 	display: flex;
