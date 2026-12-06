@@ -190,7 +190,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 		await firstMore.click();
 	}
 	await expect(
-		page.getByRole("button", { name: "画这一幕" }).first(),
+		page.getByRole("menuitem", { name: "画这一幕" }).first(),
 	).toBeVisible();
 	await sendTurn(page, storyId, "我推门走进门厅。");
 	const nodeId = await latestAssistantNodeId(page, storyId);

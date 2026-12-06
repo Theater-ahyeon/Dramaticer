@@ -129,7 +129,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await floor3.locator(".flr-more-btn").click();
 		await floor3
 			.locator(".flr-more-menu")
-			.getByRole("button", { name: "收藏书签" })
+			.getByRole("menuitem", { name: "收藏书签" })
 			.click();
 		await expect(floor3.locator(".flr-bookmark-pill")).toBeVisible();
 

@@ -382,7 +382,7 @@ test.describe("故事页：正文、批注与输入台", () => {
 			await moreBtn.click();
 		}
 		await page
-			.getByRole("button", { name: "上下文", exact: true })
+			.getByRole("menuitem", { name: "上下文", exact: true })
 			.first()
 			.click();
 		const contextModal = page.getByRole("dialog", { name: "本轮上下文全文" });

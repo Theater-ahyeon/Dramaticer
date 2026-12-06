@@ -144,7 +144,9 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 
 		// 划选改写：只改最后一楼里的一段，旧版留在分支里。
 		await floorActs(page, 4).locator(".flr-more-btn").click();
-		await floorActs(page, 4).getByRole("button", { name: "划选改写" }).click();
+		await floorActs(page, 4)
+			.getByRole("menuitem", { name: "划选改写" })
+			.click();
 		const fix = page.getByRole("form", { name: "划选改写" });
 		await fix
 			.getByLabel("要改写的原文（可先划选正文自动填入）")
@@ -158,7 +160,7 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		const longPath = await pathNodeCount(page, storyId);
 		await floorActs(page, 0).locator(".flr-more-btn").click();
 		await floorActs(page, 0)
-			.getByRole("button", { name: "从这里分支" })
+			.getByRole("menuitem", { name: "从这里分支" })
 			.click();
 		await expect(floors(page)).toHaveCount(1);
 		const branch = page.getByRole("combobox", { name: "分支" });

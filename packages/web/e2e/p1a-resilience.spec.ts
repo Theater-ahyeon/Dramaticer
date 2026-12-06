@@ -428,7 +428,7 @@ test.describe("P1-a 后台健康灯、连续失败横幅与共享祖先安全重
 			`.flr-acts[data-node-id="${ancestorId}"]`,
 		);
 		await ancestorActs.locator(".flr-more-btn").click();
-		await ancestorActs.getByRole("button", { name: "从这里分支" }).click();
+		await ancestorActs.getByRole("menuitem", { name: "从这里分支" }).click();
 		await expect(page.locator("#script")).not.toContainText("旁支探索");
 
 		await sendTurnViaUi(page, "主线推进：我走近柜台检查锁孔。");

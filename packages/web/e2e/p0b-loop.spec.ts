@@ -433,7 +433,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 			await lastMoreBtn.click();
 		}
 		await lastFloorActs
-			.getByRole("button", { name: "上下文", exact: true })
+			.getByRole("menuitem", { name: "上下文", exact: true })
 			.click();
 		const ctxModal = page.getByRole("dialog", { name: "本轮上下文全文" });
 		await expect(ctxModal).toBeVisible();

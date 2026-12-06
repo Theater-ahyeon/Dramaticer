@@ -164,7 +164,7 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	if (await moreBtn.isVisible()) {
 		await moreBtn.click();
 	}
-	await actions.getByRole("button", { name: "画这一幕" }).click();
+	await actions.getByRole("menuitem", { name: "画这一幕" }).click();
 	const figure = floor.locator("figure.floor-ill");
 	await expect(figure).toBeVisible({ timeout: 60_000 });
 	const first = await waitForImage(page, nodeId, () => true);
@@ -248,7 +248,7 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	if (await moreBtn.isVisible()) {
 		await moreBtn.click();
 	}
-	await actions.getByRole("button", { name: "画这一幕" }).click();
+	await actions.getByRole("menuitem", { name: "画这一幕" }).click();
 	await expect(floor.locator("figure.floor-ill")).toBeVisible({
 		timeout: 60_000,
 	});
