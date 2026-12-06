@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import type { ChannelsUpdateRequest, ChannelsView } from "@dramaticer/protocol";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
@@ -17,13 +18,76 @@ import {
 	exportStoryPackFile,
 	exportStoryTxtFile,
 } from "./story-export";
-import { Cover, TLink, errorText, useToast } from "./ui";
+import { Cover, TLink, errorText, isImeComposing, useToast } from "./ui";
 
 const MODE_LABELS: Readonly<Record<string, string>> = {
 	fast: "快速",
 	plan: "规划",
 	deep: "深度",
 };
+
+/** 基于现有渠道视图生成仅替换正文写作模型（writer 岗位）的保存请求，不改动其他岗位与渠道配置。 */
+export function buildWriterRoleUpdate(
+	view: ChannelsView,
+	nextWriterAlias: string,
+): ChannelsUpdateRequest | null {
+	const target = view.models.find(
+		(model) => model.alias === nextWriterAlias && model.enabled,
+	);
+	if (target === undefined) return null;
+	const channels: Record<string, ChannelsUpdateRequest["channels"][string]> =
+		{};
+	for (const channel of view.channels) {
+		channels[channel.id] = {
+			api: channel.api,
+			baseUrl: channel.baseUrl,
+			apiKeyEnv: channel.apiKeyEnv ?? "",
+			requestsPerMinute: channel.requestsPerMinute,
+			maxRetries: channel.maxRetries,
+			retryBaseDelayMs: channel.retryBaseDelayMs,
+			timeoutMs: channel.timeoutMs,
+			cacheRetention: channel.cacheRetention ?? "short",
+		};
+	}
+	const models: Record<string, ChannelsUpdateRequest["models"][string]> = {};
+	for (const model of view.models) {
+		models[model.alias] = {
+			id: model.id,
+			contextWindow: model.contextWindow,
+			maxTokens: model.maxTokens,
+			reasoning: model.reasoning,
+			enabled: model.enabled,
+			channels: [...model.channels],
+		};
+	}
+	const embeddings: Record<
+		string,
+		ChannelsUpdateRequest["embeddings"][string]
+	> = {};
+	for (const embedding of view.embeddings) {
+		embeddings[embedding.id] = {
+			api: embedding.api,
+			baseUrl: embedding.baseUrl,
+			apiKeyEnv: embedding.apiKeyEnv ?? "",
+			model: embedding.model,
+			dimensions: embedding.dimensions,
+			batchSize: embedding.batchSize,
+			requestsPerMinute: embedding.requestsPerMinute,
+			maxRetries: embedding.maxRetries,
+			retryBaseDelayMs: embedding.retryBaseDelayMs,
+			timeoutMs: embedding.timeoutMs,
+		};
+	}
+	return {
+		channels,
+		models,
+		embeddings,
+		roles: {
+			...view.configuredRoles,
+			writer: nextWriterAlias,
+		},
+	};
+}
 
 export function PlayHeader({
 	storyId,
@@ -85,6 +149,12 @@ export function PlayHeader({
 	const toast = useToast();
 	const sandboxHost = useStorySandboxHost();
 	const [headMenu, setHeadMenu] = useState(false);
+	const [modelMenuOpen, setModelMenuOpen] = useState(false);
+	const [channelsView, setChannelsView] = useState<ChannelsView | null>(null);
+	const [modelsLoading, setModelsLoading] = useState(false);
+	const [modelsError, setModelsError] = useState<string | null>(null);
+	const [switchingAlias, setSwitchingAlias] = useState<string | null>(null);
+	const [localModelLabel, setLocalModelLabel] = useState<string | null>(null);
 	const [renaming, setRenaming] = useState(false);
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
@@ -93,9 +163,82 @@ export function PlayHeader({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
 		setHeadMenu(false);
+		setModelMenuOpen(false);
+		setLocalModelLabel(null);
 		setRenaming(false);
 		setConfirmRemove(false);
 	}, [storyId]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 父级刷新后同步最新正文模型展示
+	useEffect(() => {
+		setLocalModelLabel(null);
+	}, [writerModelLabel]);
+
+	const loadChannelsForQuickSwitch = useCallback(() => {
+		setModelsLoading(true);
+		setModelsError(null);
+		void api
+			.getChannels()
+			.then((view) => {
+				setChannelsView(view);
+			})
+			.catch((error: unknown) => {
+				setModelsError(errorText(error));
+			})
+			.finally(() => {
+				setModelsLoading(false);
+			});
+	}, []);
+
+	useEffect(() => {
+		if (!modelMenuOpen) return;
+		loadChannelsForQuickSwitch();
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event) || event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setModelMenuOpen(false);
+			}
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as HTMLElement | null;
+			if (target !== null && target.closest(".head-status-wrap") === null) {
+				setModelMenuOpen(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("pointerdown", onPointerDown);
+		};
+	}, [modelMenuOpen, loadChannelsForQuickSwitch]);
+
+	const selectWriterModel = async (alias: string) => {
+		if (channelsView === null || switchingAlias !== null) return;
+		if (channelsView.roles.writer === alias) {
+			setModelMenuOpen(false);
+			return;
+		}
+		const request = buildWriterRoleUpdate(channelsView, alias);
+		if (request === null) {
+			toast("该模型当前不可用");
+			return;
+		}
+		setSwitchingAlias(alias);
+		try {
+			const saved = await api.updateChannels(request);
+			setChannelsView(saved);
+			const chosen = saved.models.find((item) => item.alias === alias);
+			setLocalModelLabel(chosen?.id ?? alias);
+			setModelMenuOpen(false);
+			toast(`正文模型已切换为 ${chosen?.id ?? alias}`);
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setSwitchingAlias(null);
+		}
+	};
 
 	useEffect(() => {
 		if (!headMenu) setConfirmRemove(false);
@@ -191,6 +334,10 @@ export function PlayHeader({
 	};
 
 	const modeLabel = MODE_LABELS[mode] ?? mode;
+	const activeModelLabel = localModelLabel ?? writerModelLabel;
+	const enabledModels = (channelsView?.models ?? []).filter(
+		(model) => model.enabled,
+	);
 
 	return (
 		<>
@@ -198,22 +345,114 @@ export function PlayHeader({
 				<div className="ttl">
 					<Cover storyId={storyId} title={title} />
 					<h1 title={title}>{title}</h1>
-					<span className="head-status-pill">
-						<TLink
-							to="/settings"
-							className="head-status-link"
-							title="当前正文模型（点击前往全局设置修改）"
-						>
-							{writerModelLabel || "未连模型"}
-						</TLink>
-						<span aria-hidden="true">·</span>
-						<TLink
-							to={`/stories/${encodeURIComponent(storyId)}/prefs`}
-							className="head-status-link"
-							title="当前写法（点击前往本故事设置）"
-						>
-							{modeLabel}
-						</TLink>
+					<span className="head-status-wrap">
+						<span className="head-status-pill">
+							<TLink
+								to="/settings"
+								className="head-status-link head-model-trigger"
+								aria-haspopup="menu"
+								aria-expanded={modelMenuOpen}
+								title="当前正文模型（点击切换写作模型）"
+								onClick={(event) => {
+									if (
+										event.metaKey ||
+										event.ctrlKey ||
+										event.shiftKey ||
+										event.altKey ||
+										event.button !== 0
+									) {
+										return;
+									}
+									event.preventDefault();
+									setHeadMenu(false);
+									setModelMenuOpen((value) => !value);
+								}}
+							>
+								{activeModelLabel || "未连模型"}
+							</TLink>
+							<span aria-hidden="true">·</span>
+							<TLink
+								to={`/stories/${encodeURIComponent(storyId)}/prefs`}
+								className="head-status-link"
+								title="当前写法（点击前往本故事设置）"
+							>
+								{modeLabel}
+							</TLink>
+						</span>
+						{modelMenuOpen ? (
+							<div
+								className="model-quick-pop"
+								role="menu"
+								aria-label="切换正文写作模型"
+							>
+								<div className="model-quick-head">
+									<strong>正文写作模型</strong>
+									{switchingAlias !== null ? (
+										<span className="muted">切换中…</span>
+									) : null}
+								</div>
+								{modelsLoading && channelsView === null ? (
+									<p className="muted model-quick-empty">正在读取模型列表…</p>
+								) : modelsError !== null ? (
+									<div className="model-quick-err">
+										<span className="muted">{modelsError}</span>
+										<button
+											type="button"
+											className="btn ghost sm"
+											onClick={loadChannelsForQuickSwitch}
+										>
+											重试
+										</button>
+									</div>
+								) : enabledModels.length === 0 ? (
+									<p className="muted model-quick-empty">
+										还没有配置可用模型，请先前往模型设置。
+									</p>
+								) : (
+									<div className="model-quick-list">
+										{enabledModels.map((model) => {
+											const isActive =
+												channelsView?.roles.writer === model.alias;
+											return (
+												<button
+													key={model.alias}
+													type="button"
+													role="menuitemradio"
+													aria-checked={isActive}
+													className={
+														isActive
+															? "model-quick-item active"
+															: "model-quick-item"
+													}
+													disabled={switchingAlias !== null || busy}
+													onClick={() => void selectWriterModel(model.alias)}
+												>
+													<span className="model-quick-id">{model.id}</span>
+													<span className="model-quick-meta">
+														{model.alias !== model.id ? (
+															<span>{model.alias}</span>
+														) : null}
+														{isActive ? (
+															<span aria-hidden="true">✓</span>
+														) : null}
+													</span>
+												</button>
+											);
+										})}
+									</div>
+								)}
+								<div className="model-quick-foot">
+									<TLink
+										role="menuitem"
+										to="/settings"
+										className="btn ghost sm"
+										onClick={() => setModelMenuOpen(false)}
+									>
+										前往模型设置
+									</TLink>
+								</div>
+							</div>
+						) : null}
 					</span>
 					{branches.length > 1 ? (
 						<select
@@ -525,6 +764,7 @@ export function PlayHeader({
 						value={renameDraft}
 						onChange={(event) => setRenameDraft(event.target.value)}
 						onKeyDown={(event) => {
+							if (isImeComposing(event)) return;
 							if (event.key === "Escape") {
 								event.preventDefault();
 								event.stopPropagation();

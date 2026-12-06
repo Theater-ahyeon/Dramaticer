@@ -64,8 +64,13 @@ export const stage = {
 };
 
 export function reducedMotion(): boolean {
+	if (typeof document !== "undefined") {
+		if (document.documentElement.dataset.lowPower === "1") return true;
+	}
+	if (storedLowPower()) return true;
 	return (
 		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
 		window.matchMedia("(prefers-reduced-motion: reduce)").matches
 	);
 }
@@ -129,11 +134,13 @@ export function travel(toPath: string, change: () => void): void {
 	});
 }
 
-// ---- 主题 ----
+// ---- 主题（含 OLED 纯黑，同时保持 Theme 三态类型兼容外壳与全局设置） ----
 
 export type Theme = "auto" | "light" | "dark";
+export type DisplayTheme = Theme | "oled";
 
 const THEME_KEY = "dramaticer.theme";
+const OLED_KEY = "dramaticer.oled";
 const THEMES: readonly Theme[] = ["auto", "dark", "light"];
 
 export function storedTheme(): Theme {
@@ -145,8 +152,26 @@ export function storedTheme(): Theme {
 	}
 }
 
-function applyTheme(theme: Theme): void {
+export function storedOled(): boolean {
+	try {
+		return localStorage.getItem(OLED_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function storedDisplayTheme(): DisplayTheme {
+	return storedOled() ? "oled" : storedTheme();
+}
+
+function applyTheme(theme: Theme, oled = false): void {
 	const root = document.documentElement;
+	if (oled) {
+		root.dataset.theme = "dark";
+		root.dataset.oled = "1";
+		return;
+	}
+	delete root.dataset.oled;
 	if (theme === "auto") delete root.dataset.theme;
 	else root.dataset.theme = theme;
 }
@@ -160,22 +185,30 @@ export function onThemeChange(listener: (theme: Theme) => void): () => void {
 	return () => window.removeEventListener(THEME_EVENT, handle);
 }
 
-/** 换主题：整页淡入新主题；系统要求减少动效时直接切换。 */
-export function setTheme(theme: Theme): void {
-	try {
-		localStorage.setItem(THEME_KEY, theme);
-	} catch {
-		// 存不了就只在这一次生效。
+/** 订阅完整视觉主题（包含 OLED 纯黑）。 */
+export function onDisplayThemeChange(
+	listener: (theme: DisplayTheme) => void,
+): () => void {
+	const handle = () => listener(storedDisplayTheme());
+	window.addEventListener(THEME_EVENT, handle);
+	return () => window.removeEventListener(THEME_EVENT, handle);
+}
+
+function commitVisualTheme(theme: Theme, oled: boolean): void {
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new Event(THEME_EVENT));
 	}
-	window.dispatchEvent(new Event(THEME_EVENT));
+	if (typeof document === "undefined") return;
 	if (reducedMotion() || typeof document.startViewTransition !== "function") {
-		applyTheme(theme);
+		applyTheme(theme, oled);
 		return;
 	}
 	const seq = ++themeSeq;
 	const root = document.documentElement;
 	root.classList.add("theme-swap");
-	const transition = document.startViewTransition(() => applyTheme(theme));
+	const transition = document.startViewTransition(() =>
+		applyTheme(theme, oled),
+	);
 	transition.finished.finally(() => {
 		if (themeSeq === seq) {
 			root.classList.remove("theme-swap");
@@ -183,8 +216,159 @@ export function setTheme(theme: Theme): void {
 	});
 }
 
+/** 换主题：整页淡入新主题；系统要求减少动效或省电模式时直接切换。 */
+export function setTheme(theme: Theme): void {
+	try {
+		localStorage.setItem(THEME_KEY, theme);
+		localStorage.removeItem(OLED_KEY);
+	} catch {
+		// 存不了就只在这一次生效。
+	}
+	commitVisualTheme(theme, false);
+}
+
+/** 切换包含 OLED 纯黑的视觉外观。 */
+export function setDisplayTheme(theme: DisplayTheme): void {
+	if (theme === "oled") {
+		try {
+			localStorage.setItem(THEME_KEY, "dark");
+			localStorage.setItem(OLED_KEY, "1");
+		} catch {
+			// 隐私模式仅当次生效。
+		}
+		commitVisualTheme("dark", true);
+		return;
+	}
+	setTheme(theme);
+}
+
 export function nextTheme(theme: Theme): Theme {
 	return THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length] ?? "auto";
+}
+
+// ---- 省电定格动效 ----
+
+const LOW_POWER_KEY = "dramaticer.lowPower";
+const LOW_POWER_EVENT = "dramaticer:lowPower";
+
+export function storedLowPower(): boolean {
+	try {
+		return localStorage.getItem(LOW_POWER_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function applyLowPower(enabled: boolean): void {
+	if (typeof document === "undefined") return;
+	const root = document.documentElement;
+	if (enabled) root.dataset.lowPower = "1";
+	else delete root.dataset.lowPower;
+}
+
+export function setLowPower(enabled: boolean): boolean {
+	try {
+		if (enabled) localStorage.setItem(LOW_POWER_KEY, "1");
+		else localStorage.removeItem(LOW_POWER_KEY);
+	} catch {
+		// 隐私模式仅当次生效。
+	}
+	applyLowPower(enabled);
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new Event(LOW_POWER_EVENT));
+	}
+	return enabled;
+}
+
+export function onLowPowerChange(
+	listener: (enabled: boolean) => void,
+): () => void {
+	const handle = () => listener(storedLowPower());
+	window.addEventListener(LOW_POWER_EVENT, handle);
+	return () => window.removeEventListener(LOW_POWER_EVENT, handle);
+}
+
+// ---- 白名单强调色与即时试穿（不落盘预览，退出无损还原） ----
+
+export type AccentPreset = "cinnabar" | "indigo" | "jade" | "amber" | "plum";
+
+export const ACCENT_PRESETS: readonly {
+	readonly v: AccentPreset;
+	readonly label: string;
+}[] = [
+	{ v: "cinnabar", label: "朱砂" },
+	{ v: "indigo", label: "青黛" },
+	{ v: "jade", label: "松石" },
+	{ v: "amber", label: "琥珀" },
+	{ v: "plum", label: "紫棠" },
+];
+
+const ACCENT_KEY = "dramaticer.accent";
+const ACCENT_EVENT = "dramaticer:accent";
+const ACCENT_WHITELIST: readonly AccentPreset[] = ACCENT_PRESETS.map(
+	(item) => item.v,
+);
+
+export function isAccentPreset(value: unknown): value is AccentPreset {
+	return (
+		typeof value === "string" &&
+		ACCENT_WHITELIST.includes(value as AccentPreset)
+	);
+}
+
+export function storedAccent(): AccentPreset {
+	try {
+		const value = localStorage.getItem(ACCENT_KEY);
+		return isAccentPreset(value) ? value : "cinnabar";
+	} catch {
+		return "cinnabar";
+	}
+}
+
+function applyAccent(accent: AccentPreset): void {
+	if (typeof document === "undefined") return;
+	const root = document.documentElement;
+	if (accent === "cinnabar") delete root.dataset.accent;
+	else root.dataset.accent = accent;
+}
+
+/** 即时试穿白名单强调色：仅写入根元素 data-accent，不写 localStorage。 */
+export function previewAccent(accent: AccentPreset): AccentPreset {
+	const safe: AccentPreset = isAccentPreset(accent) ? accent : "cinnabar";
+	applyAccent(safe);
+	return safe;
+}
+
+/** 应用并持久化白名单强调色，同时通知主题订阅者同步沙箱令牌。 */
+export function commitAccent(accent: AccentPreset): AccentPreset {
+	const safe: AccentPreset = isAccentPreset(accent) ? accent : "cinnabar";
+	try {
+		if (safe === "cinnabar") localStorage.removeItem(ACCENT_KEY);
+		else localStorage.setItem(ACCENT_KEY, safe);
+	} catch {
+		// 隐私模式仅当次生效。
+	}
+	applyAccent(safe);
+	if (typeof window !== "undefined") {
+		window.dispatchEvent(new Event(ACCENT_EVENT));
+		window.dispatchEvent(new Event(THEME_EVENT));
+	}
+	return safe;
+}
+
+/** 退出试穿：无损还原为已保存的强调色。 */
+export function cancelAccentPreview(): AccentPreset {
+	const saved = storedAccent();
+	applyAccent(saved);
+	return saved;
+}
+
+export function onAccentChange(
+	listener: (accent: AccentPreset) => void,
+): () => void {
+	const handle = () => listener(storedAccent());
+	window.addEventListener(ACCENT_EVENT, handle);
+	return () => window.removeEventListener(ACCENT_EVENT, handle);
 }
 
 // ---- 阅读排版（字号、行距、栏宽与字体；默认现代无衬线，绝不回退 SimSun） ----
@@ -323,6 +507,8 @@ export function resetReadingPrefs(): ReadingPrefs {
 }
 
 if (typeof document !== "undefined") {
-	applyTheme(storedTheme());
+	applyTheme(storedTheme(), storedOled());
+	applyLowPower(storedLowPower());
+	applyAccent(storedAccent());
 	applyReadingPrefs(storedReadingPrefs());
 }

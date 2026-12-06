@@ -1,7 +1,15 @@
 import type { FloorCandidate, NodeCandidatesView } from "@dramaticer/protocol";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import { api } from "../../api";
-import { errorText, useToast } from "../../v4/ui";
+import { extractCleanProse } from "../../v4/play-bookmarks";
+import { computeTextDiff } from "../../v4/text-diff";
+import { errorText, isImeComposing, useToast } from "../../v4/ui";
 
 const PAGE_SIZE = 10;
 
@@ -73,6 +81,174 @@ export interface FloorSwipeControlProps {
 	}) => ReactNode;
 }
 
+/** 同楼候选逐字差异对照视图（纯派生显示 I8，支持折叠未改动段落）。 */
+export function CandidateDiffView({
+	baseRaw,
+	targetRaw,
+	collapseUnchanged = true,
+	onToggleCollapse,
+}: {
+	readonly baseRaw: string;
+	readonly targetRaw: string;
+	readonly collapseUnchanged?: boolean;
+	readonly onToggleCollapse?: (next: boolean) => void;
+}) {
+	const [expandedBlocks, setExpandedBlocks] = useState<ReadonlySet<number>>(
+		() => new Set(),
+	);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 对比内容或折叠开关变更时重置局部展开状态
+	useEffect(() => {
+		setExpandedBlocks(new Set());
+	}, [baseRaw, targetRaw, collapseUnchanged]);
+
+	const { diff, onlyTagDiff } = useMemo(() => {
+		const cleanBase = extractCleanProse(baseRaw);
+		const cleanTarget = extractCleanProse(targetRaw);
+		const compareClean = cleanBase !== cleanTarget || baseRaw === targetRaw;
+		const left = compareClean ? cleanBase : baseRaw;
+		const right = compareClean ? cleanTarget : targetRaw;
+		return {
+			diff: computeTextDiff(left, right, {
+				collapseUnchanged,
+				contextLines: 1,
+			}),
+			onlyTagDiff: !compareClean,
+		};
+	}, [baseRaw, targetRaw, collapseUnchanged]);
+
+	return (
+		<div className="candidate-diff-wrap" aria-label="逐字差异视图">
+			<div className="candidate-diff-bar">
+				<span className="candidate-diff-stats">
+					{diff.hasChanges ? (
+						<>
+							<span className="diff-stat-add">+{diff.stats.addedChars} 字</span>
+							<span className="diff-stat-del">
+								-{diff.stats.removedChars} 字
+							</span>
+							{onlyTagDiff ? (
+								<span className="muted">（仅原始标签有差异）</span>
+							) : null}
+						</>
+					) : (
+						<span className="muted">两版正文内容完全一致</span>
+					)}
+				</span>
+				{onToggleCollapse !== undefined &&
+				diff.hasChanges &&
+				(diff.collapsedLineCount > 0 || !collapseUnchanged) ? (
+					<button
+						type="button"
+						className="btn ghost sm"
+						aria-pressed={collapseUnchanged}
+						onClick={() => onToggleCollapse(!collapseUnchanged)}
+					>
+						{collapseUnchanged ? "展开全部未改段" : "折叠未改段落"}
+					</button>
+				) : null}
+			</div>
+			<div className="candidate-diff-body">
+				{diff.blocks.map((block, index) => {
+					if (block.kind === "collapsed") {
+						if (expandedBlocks.has(index)) {
+							return block.lines.map((line, lineIdx) => (
+								<p
+									// biome-ignore lint/suspicious/noArrayIndexKey: 折叠段内行序稳定
+									key={`${index}-exp-${lineIdx}`}
+									className="diff-line diff-eq"
+								>
+									{line || "\u00A0"}
+								</p>
+							));
+						}
+						return (
+							<button
+								// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+								key={`fold-${index}`}
+								type="button"
+								className="diff-fold-btn"
+								onClick={() =>
+									setExpandedBlocks((prev) => new Set(prev).add(index))
+								}
+							>
+								已折叠 {block.count} 段未改内容 · 展开
+							</button>
+						);
+					}
+					if (block.kind === "equal") {
+						return (
+							<p
+								// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+								key={`eq-${index}`}
+								className="diff-line diff-eq"
+							>
+								{block.text || "\u00A0"}
+							</p>
+						);
+					}
+					if (block.kind === "del") {
+						return (
+							<p
+								// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+								key={`del-${index}`}
+								className="diff-line diff-line-del"
+							>
+								<del className="diff-del">{block.text || "\u00A0"}</del>
+							</p>
+						);
+					}
+					if (block.kind === "ins") {
+						return (
+							<p
+								// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+								key={`ins-${index}`}
+								className="diff-line diff-line-ins"
+							>
+								<ins className="diff-ins">{block.text || "\u00A0"}</ins>
+							</p>
+						);
+					}
+					return (
+						<p
+							// biome-ignore lint/suspicious/noArrayIndexKey: 差异块按顺序生成
+							key={`chg-${index}`}
+							className="diff-line diff-line-change"
+						>
+							{block.tokens.map((tok, tokIdx) =>
+								tok.op === "del" ? (
+									<del
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+										className="diff-del"
+									>
+										{tok.text}
+									</del>
+								) : tok.op === "ins" ? (
+									<ins
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+										className="diff-ins"
+									>
+										{tok.text}
+									</ins>
+								) : (
+									<span
+										// biome-ignore lint/suspicious/noArrayIndexKey: token 顺序稳定
+										key={tokIdx}
+									>
+										{tok.text}
+									</span>
+								),
+							)}
+						</p>
+					);
+				})}
+			</div>
+		</div>
+	);
+}
+
 /**
  * 同楼候选切换与冷候选分页对比控件：
  * - 多候选楼层显示 `‹ k / N ›` 快速切换
@@ -109,6 +285,8 @@ export function FloorSwipeControl({
 		readonly ordinal: number;
 		readonly text: string;
 	} | null>(null);
+	const [compareMode, setCompareMode] = useState<"side" | "diff">("side");
+	const [collapseUnchanged, setCollapseUnchanged] = useState(true);
 	const [composerMode, setComposerMode] = useState<"swipe" | "edit" | null>(
 		null,
 	);
@@ -411,6 +589,7 @@ export function FloorSwipeControl({
 								disabled={saving}
 								onChange={(event) => setDraft(event.target.value)}
 								onKeyDown={(event) => {
+									if (isImeComposing(event)) return;
 									if (
 										(event.ctrlKey || event.metaKey) &&
 										event.key === "Enter" &&
@@ -501,6 +680,27 @@ export function FloorSwipeControl({
 													字，{delta >= 0 ? `+${delta}` : `${delta}`} 字）
 												</strong>
 												<div className="candidate-head-acts">
+													<fieldset
+														className="candidate-compare-mode"
+														aria-label="对比显示方式"
+													>
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-pressed={compareMode === "side"}
+															onClick={() => setCompareMode("side")}
+														>
+															并排对照
+														</button>
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-pressed={compareMode === "diff"}
+															onClick={() => setCompareMode("diff")}
+														>
+															逐字差异
+														</button>
+													</fieldset>
 													<button
 														type="button"
 														className="btn gold sm"
@@ -522,18 +722,27 @@ export function FloorSwipeControl({
 													</button>
 												</div>
 											</div>
-											<div className="candidate-compare-cols">
-												<div className="candidate-compare-pane">
-													<span className="label">当前版本</span>
-													<p>{baseText}</p>
+											{compareMode === "diff" ? (
+												<CandidateDiffView
+													baseRaw={baseText}
+													targetRaw={compareTarget.text}
+													collapseUnchanged={collapseUnchanged}
+													onToggleCollapse={setCollapseUnchanged}
+												/>
+											) : (
+												<div className="candidate-compare-cols">
+													<div className="candidate-compare-pane">
+														<span className="label">当前版本</span>
+														<p>{baseText}</p>
+													</div>
+													<div className="candidate-compare-pane">
+														<span className="label">
+															候选 #{compareTarget.ordinal}
+														</span>
+														<p>{compareTarget.text}</p>
+													</div>
 												</div>
-												<div className="candidate-compare-pane">
-													<span className="label">
-														候选 #{compareTarget.ordinal}
-													</span>
-													<p>{compareTarget.text}</p>
-												</div>
-											</div>
+											)}
 										</>
 									);
 								})()}

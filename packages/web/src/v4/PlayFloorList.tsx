@@ -1,8 +1,27 @@
 import type { RerollReason } from "@dramaticer/core";
 import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
-import type { TtsAttributedParagraph } from "@dramaticer/protocol";
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import type {
+	DisplayedContent,
+	FloorRenderView,
+	ImageWorkflowsView,
+	StoryFloorsView,
+	StoryPath,
+	StorySandboxView,
+	TtsAttributedParagraph,
+} from "@dramaticer/protocol";
+import {
+	type RefObject,
+	Suspense,
+	lazy,
+	memo,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { api, isCasConflictApiError } from "../api";
+import type { FloorFrameRejection } from "../components/chat/FloorFrame";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import {
 	CardFrontendBanner,
@@ -15,16 +34,11 @@ import {
 	stripUnclosedStreamingMeta,
 } from "./FloorProse";
 import { Opening } from "./Opening";
-
-const FloorFrame = lazy(() =>
-	import("../components/chat/FloorFrame").then((m) => ({
-		default: m.FloorFrame,
-	})),
-);
 import {
 	type NodeCorrectMode,
 	type ProseSelectionTarget,
 	SelectionRewritePopover,
+	applyRawRangeEdit,
 	extractProseSelection,
 	resolveUniqueSelectionRange,
 } from "./SelectionRewritePopover";
@@ -35,10 +49,1129 @@ import {
 } from "./model-errors";
 import { extractCleanProse } from "./play-bookmarks";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
-import { isDialogueLine } from "./prose";
 import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
 import { TLink, errorText, sp, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
+
+const FloorFrame = lazy(() =>
+	import("../components/chat/FloorFrame").then((m) => ({
+		default: m.FloorFrame,
+	})),
+);
+
+/** 超过该楼层数时默认窗口化，仅挂载末尾最近楼层，顶部按需展开。 */
+export const FLOOR_WINDOW_THRESHOLD = 35;
+export const FLOOR_WINDOW_DEFAULT = 30;
+export const FLOOR_WINDOW_STEP = 30;
+/** 末尾视口内楼层不加 content-visibility: auto，避免首屏延迟评估。 */
+const TAIL_EAGER_COUNT = 4;
+
+const EMPTY_BLOCKS: readonly DisplayedContent[] = [];
+const EMPTY_WORKFLOWS: ImageWorkflowsView["workflows"] = [];
+const EMPTY_DOMAINS: readonly string[] = [];
+
+type PathNode = StoryPath["nodes"][number];
+type FloorMeta = StoryFloorsView["floors"][number];
+
+export interface FixDraftState {
+	readonly nodeId: string;
+	readonly quote: string;
+	readonly mode: NodeCorrectMode;
+	readonly range?: { readonly start: number; readonly end: number };
+	readonly persistWill: boolean;
+}
+
+/** 计算当前窗口化应挂载的楼层切片。 */
+export function computeVisibleFloorWindow<T>(
+	nodes: readonly T[],
+	visibleCount: number,
+): { readonly hiddenCount: number; readonly visibleNodes: readonly T[] } {
+	if (nodes.length <= FLOOR_WINDOW_THRESHOLD || visibleCount >= nodes.length) {
+		return { hiddenCount: 0, visibleNodes: nodes };
+	}
+	const keep = Math.max(FLOOR_WINDOW_DEFAULT, visibleCount);
+	if (keep >= nodes.length) {
+		return { hiddenCount: 0, visibleNodes: nodes };
+	}
+	const hiddenCount = nodes.length - keep;
+	return { hiddenCount, visibleNodes: nodes.slice(hiddenCount) };
+}
+
+interface FloorRowActions {
+	readonly switchBranch: (targetNodeId: string) => Promise<void>;
+	readonly createSwipeCandidate: (
+		nodeId: string,
+		text: string,
+	) => Promise<boolean>;
+	readonly editNodeCandidate: (
+		nodeId: string,
+		text: string,
+	) => Promise<boolean>;
+	readonly retryNode: (nodeId: string) => void;
+	readonly copyFloorText: (raw: string) => Promise<void>;
+	readonly toggleMoreMenu: (nodeId: string) => void;
+	readonly closeMoreMenu: () => void;
+	readonly touchNode: (nodeId: string) => void;
+	readonly branchHere: (nodeId: string, no: number | undefined) => void;
+	readonly openBookmarks?: () => void;
+	readonly setNotesOn: (on: boolean) => void;
+	readonly setWhyOpen: (updater: (value: boolean) => boolean) => void;
+	readonly toggleFloorBookmark: (
+		nodeId: string,
+		floorNo: number | null,
+		raw: string,
+	) => void;
+	readonly captureSelectionBeforeClick: (
+		nodeId: string,
+		nodeRaw: string,
+	) => void;
+	readonly startFix: (nodeId: string) => void;
+	readonly organizeImages: (nodeId: string) => void;
+	readonly openContextFull: (nodeId: string) => void;
+	readonly inspectProseSelection: (
+		nodeId: string,
+		raw: string,
+		proseEl: HTMLElement,
+	) => void;
+	readonly sendChoice: (choice: string) => void;
+	readonly reloadPath: () => void;
+	readonly toggleTtsParagraph: (
+		nodeId: string,
+		paragraphIndex: number,
+		text: string,
+		speaker: TtsAttributedParagraph | null,
+	) => void;
+	readonly revealHidden: (nodeId: string) => void;
+	readonly hideRevealed: (nodeId: string) => void;
+	readonly toggleRawView: (nodeId: string) => void;
+	readonly setText: (text: string) => void;
+	readonly refresh: () => void;
+	readonly onSandboxRejected: (rejection: FloorFrameRejection) => void;
+	readonly toggleNotes: (nodeId: string) => void;
+	readonly setUndoFor: (key: string | null) => void;
+	readonly undo: (nodeId: string, rewrite: boolean) => void;
+	readonly reroll: (reason: RerollReason | null, label: string) => void;
+	readonly setFix: (next: FixDraftState | null) => void;
+	readonly setFixText: (value: string) => void;
+	readonly submitFix: () => void;
+}
+
+export interface UserFloorRowProps {
+	readonly storyId: string;
+	readonly node: PathNode;
+	readonly meta: FloorMeta | undefined;
+	readonly siblingIds: readonly string[];
+	readonly busy: boolean;
+	readonly showGenerateReply: boolean;
+	readonly menuOpen: boolean;
+	readonly touched: boolean;
+	readonly deferred: boolean;
+	readonly actions: FloorRowActions;
+}
+
+/** 独立 memo 化的用户楼层：流式输出每 token 期间绝不触发历史用户楼重绘。 */
+export const MemoUserFloorRow = memo(function UserFloorRow({
+	storyId,
+	node,
+	meta,
+	siblingIds,
+	busy,
+	showGenerateReply,
+	menuOpen,
+	touched,
+	deferred,
+	actions,
+}: UserFloorRowProps) {
+	const candidateCount = node.candidateCount ?? 1;
+	const candidateIndex = node.candidateIndex ?? 1;
+	const isDirectorCue = node.turnKind === "director_cue";
+	const oocText = node.oocDirective?.trim() ?? "";
+	const baseClass = isDirectorCue ? "said director-cue" : "said";
+	const className = deferred ? `${baseClass} flr-deferred` : baseClass;
+
+	return (
+		<div
+			className={className}
+			id={`floor-${node.id}`}
+			data-touched={touched ? "true" : undefined}
+			data-menu-open={menuOpen ? "true" : undefined}
+			onPointerDown={(event) => {
+				if (event.pointerType === "touch") actions.touchNode(node.id);
+			}}
+		>
+			<div className="said-bubble">
+				{isDirectorCue ? (
+					<details className="director-cue-badge">
+						<summary>
+							<span className="pill gold">OOC</span>
+						</summary>
+						<p>{oocText !== "" ? oocText : node.raw}</p>
+					</details>
+				) : (
+					<>
+						<p>{node.raw}</p>
+						{oocText !== "" ? (
+							<details className="ooc-note-pill">
+								<summary className="pill mute">附带 OOC</summary>
+								<p>{oocText}</p>
+							</details>
+						) : null}
+					</>
+				)}
+			</div>
+			<div
+				className="said-acts"
+				data-node-id={node.id}
+				data-candidates={candidateCount > 1 ? "" : undefined}
+				aria-label="这一句的操作"
+			>
+				<FloorSwipeControl
+					nodeId={node.id}
+					storyId={storyId}
+					currentRaw={node.raw}
+					candidateCount={candidateCount}
+					candidateIndex={candidateIndex}
+					siblingIds={siblingIds}
+					busy={busy}
+					onSelectCandidate={actions.switchBranch}
+					onCreateCandidate={actions.createSwipeCandidate}
+					onEditCandidate={actions.editNodeCandidate}
+					renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+						<>
+							{swipeNav}
+							{showGenerateReply ? (
+								<button
+									type="button"
+									className="btn sm"
+									title="为这条发言生成回复"
+									onClick={() => actions.retryNode(node.id)}
+								>
+									生成回复
+								</button>
+							) : null}
+							<span className="flr-hover-tools">
+								{openEdit === undefined ? null : (
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-label="整楼编辑"
+										title="修改整楼内容并保存为新版本"
+										disabled={busy}
+										onClick={openEdit}
+									>
+										整楼编辑
+									</button>
+								)}
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="复制本楼内容"
+									title="复制本楼正文"
+									onClick={() => void actions.copyFloorText(node.raw)}
+								>
+									复制
+								</button>
+								<span className="flr-more-wrap">
+									<button
+										type="button"
+										className="btn ghost sm flr-more-btn"
+										aria-label="更多楼层操作"
+										title="更多楼层操作"
+										aria-expanded={menuOpen}
+										onClick={(event) => {
+											event.stopPropagation();
+											actions.toggleMoreMenu(node.id);
+										}}
+									>
+										⋯
+									</button>
+									{menuOpen ? (
+										<div className="flr-more-menu" aria-label="更多操作">
+											<button
+												type="button"
+												disabled={busy}
+												title="在当前位置新增一个可选版本，保留原版本"
+												onClick={() => {
+													actions.closeMoreMenu();
+													openCreate();
+												}}
+											>
+												新增版本
+											</button>
+											{node.parentId !== null ? (
+												<button
+													type="button"
+													disabled={busy}
+													title="回退到此楼层并从这里继续分支"
+													onClick={() => {
+														actions.closeMoreMenu();
+														actions.branchHere(node.id, meta?.no);
+													}}
+												>
+													停在此处
+												</button>
+											) : null}
+										</div>
+									) : null}
+								</span>
+							</span>
+						</>
+					)}
+				/>
+			</div>
+		</div>
+	);
+});
+
+export interface AssistantFloorRowProps {
+	readonly storyId: string;
+	readonly node: PathNode;
+	readonly meta: FloorMeta | undefined;
+	readonly parsedItems: readonly DisplayedContent[];
+	readonly frame: FloorRenderView | undefined;
+	readonly siblingIds: readonly string[];
+	readonly busy: boolean;
+	readonly isLastAssistant: boolean;
+	readonly lastRef: RefObject<HTMLElement | null> | undefined;
+	readonly statusOn: boolean;
+	readonly visualStageEnabled: boolean;
+	readonly workflows: ImageWorkflowsView["workflows"];
+	readonly sandboxData: StorySandboxView | null;
+	readonly headNodeId: string | null;
+	readonly headRevision: number | undefined;
+	readonly menuOpen: boolean;
+	readonly touched: boolean;
+	readonly isBookmarked: boolean;
+	readonly isJumped: boolean;
+	readonly isNotesOpen: boolean;
+	readonly isHiddenRevealed: boolean;
+	readonly isRawView: boolean;
+	readonly isOrganizing: boolean;
+	readonly imageHintText: string | null;
+	readonly whyOpen: boolean;
+	readonly activeUndoKey: string | null;
+	readonly activeFix: FixDraftState | null;
+	readonly fixText: string;
+	readonly fixBusy: boolean;
+	readonly ttsActive: boolean;
+	readonly ttsActiveParagraph: number | null;
+	readonly ttsStatus: TtsPlaybackState["status"] | null;
+	readonly ttsSpeakers: ReadonlyMap<number, TtsAttributedParagraph> | undefined;
+	readonly deferred: boolean;
+	readonly actions: FloorRowActions;
+}
+
+/** 独立 memo 化的助手楼层：严格按单楼切片 props 比较，流式每 token 0 次触发历史楼层重绘。 */
+export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
+	storyId,
+	node,
+	meta,
+	parsedItems,
+	frame,
+	siblingIds,
+	busy,
+	isLastAssistant,
+	lastRef,
+	statusOn,
+	visualStageEnabled,
+	workflows,
+	sandboxData,
+	headNodeId,
+	headRevision,
+	menuOpen,
+	touched,
+	isBookmarked,
+	isJumped,
+	isNotesOpen,
+	isHiddenRevealed,
+	isRawView,
+	isOrganizing,
+	imageHintText,
+	whyOpen,
+	activeUndoKey,
+	activeFix,
+	fixText,
+	fixBusy,
+	ttsActive,
+	ttsActiveParagraph,
+	ttsStatus,
+	ttsSpeakers,
+	deferred,
+	actions,
+}: AssistantFloorRowProps) {
+	const candidateCount = node.candidateCount ?? 1;
+	const candidateIndex = node.candidateIndex ?? 1;
+	const cleanProse = useMemo(() => extractCleanProse(node.raw), [node.raw]);
+	const hasRawDiff = cleanProse !== node.raw.trim();
+
+	const ttsProps = useMemo<ProseTtsProps | undefined>(() => {
+		if (!ttsActive) return undefined;
+		return {
+			activeParagraph: ttsActiveParagraph,
+			status: ttsStatus,
+			speakers: ttsSpeakers,
+			onToggleParagraph: (paragraphIndex, text, speaker) =>
+				actions.toggleTtsParagraph(node.id, paragraphIndex, text, speaker),
+		};
+	}, [ttsActive, ttsActiveParagraph, ttsStatus, ttsSpeakers, actions, node.id]);
+
+	return (
+		<div
+			className={deferred ? "flr-block flr-deferred" : "flr-block"}
+			data-touched={touched ? "true" : undefined}
+			data-menu-open={menuOpen ? "true" : undefined}
+			onPointerDown={(event) => {
+				if (event.pointerType === "touch") actions.touchNode(node.id);
+			}}
+		>
+			{meta?.slate ? (
+				<div className="slate">
+					<i />
+					<span>第 {meta.slate.scene} 场</span>
+					{meta.slate.change ? <span>{meta.slate.change}</span> : null}
+					<span className="who">
+						在场：{meta.slate.present.join("、") || "—"}
+					</span>
+				</div>
+			) : null}
+			<article
+				className={isJumped ? "flr is-jumped" : "flr"}
+				id={`floor-${node.id}`}
+				ref={isLastAssistant ? lastRef : undefined}
+			>
+				<div className="prose-col">
+					<div
+						className="flr-acts flr-head-bar"
+						data-node-id={node.id}
+						data-candidates={candidateCount > 1 ? "" : undefined}
+						aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
+					>
+						<FloorSwipeControl
+							nodeId={node.id}
+							storyId={storyId}
+							currentRaw={node.raw}
+							candidateCount={candidateCount}
+							candidateIndex={candidateIndex}
+							siblingIds={siblingIds}
+							busy={busy}
+							onSelectCandidate={actions.switchBranch}
+							onCreateCandidate={actions.createSwipeCandidate}
+							onEditCandidate={actions.editNodeCandidate}
+							renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+								<>
+									<span className="flr-head-left">
+										{meta !== undefined ? (
+											<span className="flr-no-pill">第 {meta.no} 楼</span>
+										) : null}
+										{swipeNav}
+										{isBookmarked ? (
+											<button
+												type="button"
+												className="flr-bookmark-pill"
+												aria-label="查看故事书签"
+												title="查看已收藏书签"
+												onClick={actions.openBookmarks}
+											>
+												★ 书签
+											</button>
+										) : null}
+										{meta?.notes.some((n) => n.hintAction !== undefined) ? (
+											<button
+												type="button"
+												className="flr-inline-alert"
+												title="打开侧边记录查看一致性提醒"
+												onClick={() => actions.setNotesOn(true)}
+											>
+												⚠ 检出一致性提醒
+											</button>
+										) : null}
+									</span>
+									<span className="flr-hover-tools">
+										{isLastAssistant ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												aria-label="重写"
+												title="重新生成本楼回复"
+												disabled={busy}
+												aria-expanded={whyOpen}
+												onClick={() => actions.setWhyOpen((value) => !value)}
+											>
+												重写
+											</button>
+										) : null}
+										{openEdit === undefined ? null : (
+											<button
+												type="button"
+												className="btn ghost sm"
+												aria-label="整楼编辑"
+												title="修改整楼内容并保存为新版本"
+												disabled={busy}
+												onClick={openEdit}
+											>
+												整楼编辑
+											</button>
+										)}
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-label="复制本楼正文"
+											title="复制本楼正文"
+											onClick={() => void actions.copyFloorText(cleanProse)}
+										>
+											复制
+										</button>
+										<span className="flr-more-wrap">
+											<button
+												type="button"
+												className="btn ghost sm flr-more-btn"
+												aria-label="更多楼层操作"
+												title="更多楼层操作"
+												aria-expanded={menuOpen}
+												onClick={(event) => {
+													event.stopPropagation();
+													actions.toggleMoreMenu(node.id);
+												}}
+											>
+												⋯
+											</button>
+											{menuOpen ? (
+												<div
+													className="flr-more-menu"
+													aria-label="更多楼层操作"
+												>
+													<button
+														type="button"
+														title={
+															isBookmarked
+																? "从故事书签移除本楼"
+																: "将本楼加入故事书签"
+														}
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.toggleFloorBookmark(
+																node.id,
+																meta?.no ?? null,
+																node.raw,
+															);
+														}}
+													>
+														{isBookmarked ? "取消书签" : "收藏书签"}
+													</button>
+													<button
+														type="button"
+														title="在只读视图中查看本楼原始文本"
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.toggleRawView(node.id);
+														}}
+													>
+														{isRawView ? "返回正文" : "查看原文"}
+													</button>
+													{hasRawDiff ? (
+														<button
+															type="button"
+															title="复制包含原始标签的完整原文"
+															onClick={() => {
+																actions.closeMoreMenu();
+																void actions.copyFloorText(node.raw);
+															}}
+														>
+															复制原文
+														</button>
+													) : null}
+													<button
+														type="button"
+														disabled={busy}
+														title="在当前楼层新增一个可选版本，保留原版本"
+														onClick={() => {
+															actions.closeMoreMenu();
+															openCreate();
+														}}
+													>
+														新增版本
+													</button>
+													<button
+														type="button"
+														disabled={busy}
+														title="先在正文中划选文字，再按要求局部改写"
+														onMouseDown={() =>
+															actions.captureSelectionBeforeClick(
+																node.id,
+																node.raw,
+															)
+														}
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.startFix(node.id);
+														}}
+													>
+														划选改写
+													</button>
+													{isLastAssistant ? null : (
+														<button
+															type="button"
+															disabled={busy}
+															title="从本楼开启新分支，原后续保留在分支树中"
+															onClick={() => {
+																actions.closeMoreMenu();
+																actions.branchHere(node.id, meta?.no);
+															}}
+														>
+															从这里分支
+														</button>
+													)}
+													{visualStageEnabled ? (
+														<button
+															type="button"
+															disabled={busy || isOrganizing}
+															title="为当前楼层生成场景插图"
+															onClick={() => {
+																actions.closeMoreMenu();
+																actions.organizeImages(node.id);
+															}}
+														>
+															{isOrganizing ? "整理中…" : "画这一幕"}
+														</button>
+													) : null}
+													<button
+														type="button"
+														disabled={busy}
+														title="查看这一楼发送给模型的完整上下文"
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.openContextFull(node.id);
+														}}
+													>
+														上下文
+													</button>
+												</div>
+											) : null}
+										</span>
+									</span>
+								</>
+							)}
+						/>
+					</div>
+					{isRawView ? (
+						<div className="flr-raw-view" aria-label="楼层原文只读视图">
+							<div className="flr-raw-head">
+								<span className="muted">原文视图（只读，不修改原文）</span>
+								<div className="flr-raw-acts">
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => void actions.copyFloorText(node.raw)}
+									>
+										复制原文
+									</button>
+									<button
+										type="button"
+										className="btn sm"
+										onClick={() => actions.toggleRawView(node.id)}
+									>
+										返回正文
+									</button>
+								</div>
+							</div>
+							<pre className="flr-raw-pre">{node.raw}</pre>
+						</div>
+					) : (
+						<div
+							className="prose"
+							data-node-id={node.id}
+							onMouseUp={(event) =>
+								actions.inspectProseSelection(
+									node.id,
+									node.raw,
+									event.currentTarget,
+								)
+							}
+							onKeyUp={(event) =>
+								actions.inspectProseSelection(
+									node.id,
+									node.raw,
+									event.currentTarget,
+								)
+							}
+						>
+							{frame === undefined ? (
+								<>
+									<Prose
+										items={parsedItems}
+										onChooseOption={actions.sendChoice}
+										nodeId={node.id}
+										hideStatus={!statusOn}
+										images={node.images}
+										workflows={workflows}
+										onImagesChanged={actions.reloadPath}
+										tts={ttsProps}
+									/>
+									{meta?.no === 1 && parsedItems.length === 0 ? (
+										<p className="flr-empty">
+											这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
+										</p>
+									) : null}
+								</>
+							) : frame.isHidden && !isHiddenRevealed ? (
+								<div className="flr-hidden">
+									<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => actions.revealHidden(node.id)}
+									>
+										显示原文
+									</button>
+								</div>
+							) : (
+								<>
+									{frame.isHidden ? (
+										<div className="flr-hidden">
+											<span>当前为隐藏楼层的展开视图</span>
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => actions.hideRevealed(node.id)}
+											>
+												收起
+											</button>
+										</div>
+									) : null}
+									<Suspense fallback={null}>
+										<FloorFrame
+											storyId={storyId}
+											render={frame}
+											allowedDomainGroups={sandboxData?.allowedDomainGroups}
+											allowedDomains={
+												sandboxData?.allowedDomains ?? EMPTY_DOMAINS
+											}
+											allowDynamicEval={sandboxData?.allowDynamicEval === true}
+											grantedCapabilities={sandboxData?.grantedCapabilities}
+											headNodeId={headNodeId}
+											headRevision={headRevision}
+											onSendMessage={actions.sendChoice}
+											onFillInput={actions.setText}
+											onFloorsMutated={actions.refresh}
+											onRejected={actions.onSandboxRejected}
+										/>
+									</Suspense>
+									{node.images.length > 0 ? (
+										<FloorImageList
+											images={node.images}
+											workflows={workflows}
+											onChanged={actions.reloadPath}
+										/>
+									) : null}
+								</>
+							)}
+						</div>
+					)}
+				</div>
+				<aside className={isNotesOpen ? "notes open" : "notes"}>
+					<span className="fno">第 {meta?.no ?? "?"} 楼</span>
+					{(meta?.notes ?? []).length > 0 ? (
+						<button
+							type="button"
+							className="nmark"
+							aria-expanded={isNotesOpen}
+							title="展开或收起本楼侧边记录"
+							onClick={() => actions.toggleNotes(node.id)}
+						>
+							侧边记录 {meta?.notes.length}
+						</button>
+					) : null}
+					{(meta?.notes ?? []).map((note, index) => (
+						<div
+							// biome-ignore lint/suspicious/noArrayIndexKey: 批注没有稳定的 id
+							key={index}
+							className={note.tone === "gold" ? "note gold" : "note"}
+						>
+							<b>{note.title}</b>
+							{note.text}
+							{note.undoLineId === undefined ? null : (
+								<>
+									<br />
+									{activeUndoKey === `${node.id}:${index}` ? (
+										<span className="undo-choice">
+											<button
+												type="button"
+												disabled={busy}
+												onClick={() => actions.undo(node.id, false)}
+											>
+												仅撤回
+											</button>
+											{isLastAssistant ? (
+												<button
+													type="button"
+													disabled={busy}
+													onClick={() => actions.undo(node.id, true)}
+												>
+													撤回并重写
+												</button>
+											) : null}
+											<button
+												type="button"
+												disabled={busy}
+												onClick={() => actions.setUndoFor(null)}
+											>
+												取消
+											</button>
+										</span>
+									) : (
+										<button
+											type="button"
+											disabled={busy}
+											onClick={() => actions.setUndoFor(`${node.id}:${index}`)}
+										>
+											撤回
+										</button>
+									)}
+								</>
+							)}
+							{note.hintAction === undefined ? null : (
+								<>
+									<br />
+									<span className="undo-choice">
+										<button
+											type="button"
+											disabled={busy}
+											onClick={() => actions.startFix(node.id)}
+										>
+											局部改写
+										</button>
+										{isLastAssistant ? (
+											<button
+												type="button"
+												disabled={busy}
+												onClick={() =>
+													actions.reroll(
+														note.hintAction?.kind === "suspectedOoc"
+															? "off-character"
+															: "ignored-instruction",
+														note.hintAction?.reason ?? "修改本楼问题",
+													)
+												}
+											>
+												按此原因重写
+											</button>
+										) : null}
+									</span>
+								</>
+							)}
+						</div>
+					))}
+				</aside>
+			</article>
+			{imageHintText !== null ? (
+				<output className="image-hint">
+					{imageHintText}{" "}
+					<TLink to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}>
+						去故事设置
+					</TLink>
+				</output>
+			) : null}
+			{isLastAssistant && whyOpen ? (
+				<div className="why">
+					<span>重写原因（可选）</span>
+					<button
+						type="button"
+						className="chip"
+						disabled={busy}
+						onClick={() => actions.reroll(null, "")}
+					>
+						直接重写
+					</button>
+					{WHY.map((item) => (
+						<button
+							type="button"
+							className="chip"
+							key={item.reason}
+							disabled={busy}
+							onClick={() => actions.reroll(item.reason, item.label)}
+						>
+							{item.label}
+						</button>
+					))}
+				</div>
+			) : null}
+			{activeFix !== null ? (
+				<form
+					className="fixbox"
+					aria-label={
+						activeFix.mode === "truncate_continue"
+							? "从此处截断续写"
+							: "划选改写"
+					}
+					onSubmit={(event) => {
+						event.preventDefault();
+						actions.submitFix();
+					}}
+				>
+					<label>
+						<span>
+							{activeFix.mode === "truncate_continue"
+								? "截断锚点（将保留此处之前并从头续写之后）"
+								: "要改写的原文（可先划选正文自动填入）"}
+						</span>
+						<textarea
+							rows={2}
+							value={activeFix.quote}
+							placeholder="请先在正文中划选文字，或在此粘贴原句"
+							onChange={(event) => {
+								const nextQuote = event.target.value;
+								const nextRange = resolveUniqueSelectionRange(
+									node.raw,
+									nextQuote,
+								);
+								const { range: _prevRange, ...rest } = activeFix;
+								actions.setFix({
+									...rest,
+									quote: nextQuote,
+									...(nextRange === undefined ? {} : { range: nextRange }),
+								});
+							}}
+						/>
+					</label>
+					<label>
+						<span>
+							{activeFix.mode === "truncate_continue"
+								? "续写要求（可选）"
+								: "改成什么样"}
+						</span>
+						<textarea
+							rows={2}
+							value={fixText}
+							placeholder={
+								activeFix.mode === "truncate_continue"
+									? "从此处往后怎么展开（留空则按当前剧情自然续写）"
+									: "改成…"
+							}
+							onChange={(event) => actions.setFixText(event.target.value)}
+						/>
+					</label>
+					<label
+						style={{
+							display: "flex",
+							alignItems: "center",
+							gap: 6,
+							fontSize: "0.85rem",
+						}}
+					>
+						<input
+							type="checkbox"
+							checked={activeFix.persistWill}
+							onChange={(event) =>
+								actions.setFix({
+									...activeFix,
+									persistWill: event.target.checked,
+								})
+							}
+						/>
+						<span>将这次改写要求设为持久偏好</span>
+					</label>
+					<div className="fixbox-acts">
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => actions.setFix(null)}
+							disabled={fixBusy}
+						>
+							取消
+						</button>
+						<button
+							type="submit"
+							className="btn gold sm"
+							disabled={
+								fixBusy ||
+								activeFix.quote.trim() === "" ||
+								(activeFix.mode === "replace" && fixText.trim() === "")
+							}
+						>
+							{fixBusy
+								? "改写中…"
+								: activeFix.mode === "truncate_continue"
+									? "截断并续写"
+									: "只改这一段"}
+						</button>
+					</div>
+				</form>
+			) : null}
+		</div>
+	);
+});
+
+/** 独立流式楼层兄弟组件：把秒表计数与逐 token 渲染局限在末尾，不触发任何历史楼层重绘。 */
+function StreamingFloorSection({
+	nodes,
+	streaming,
+	statusOn,
+	lastRef,
+	onDismiss,
+}: {
+	readonly nodes: readonly PathNode[];
+	readonly streaming: NonNullable<PlaySession["streaming"]>;
+	readonly statusOn: boolean;
+	readonly lastRef: RefObject<HTMLElement | null>;
+	readonly onDismiss: () => void;
+}) {
+	const [elapsedSec, setElapsedSec] = useState(0);
+	const startedAt = streaming.startedAt;
+	const hasError = streaming.error !== null;
+
+	useEffect(() => {
+		if (hasError || startedAt === undefined) {
+			setElapsedSec(0);
+			return;
+		}
+		const tick = () =>
+			setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+		tick();
+		const id = window.setInterval(tick, 1000);
+		return () => window.clearInterval(id);
+	}, [startedAt, hasError]);
+
+	const stageNames = MODE_STAGES[streaming.mode];
+	const stageReached = reachedStage(
+		streaming.mode,
+		streaming.stages,
+		streaming.text !== "" || streaming.blocks !== null,
+	);
+
+	return (
+		<>
+			{streaming.pushLabel === null ? null : (
+				<div className="pushmark">▸ {streaming.pushLabel}</div>
+			)}
+			{shouldRenderOptimisticSaid(nodes, streaming) ? (
+				<div className="said">
+					<div className="said-bubble">
+						<p>{streaming.said}</p>
+					</div>
+				</div>
+			) : null}
+			<article className="flr" ref={lastRef}>
+				<div className="prose-col">
+					<div className="flr-head-bar">
+						<span className="flr-no-pill">
+							{streaming.error ? "生成中断" : "正在写"}
+						</span>
+					</div>
+					<div className="prose">
+						{stageNames.length > 0 ? (
+							<div className="stages">
+								{stageNames.map((name, index) => (
+									<span
+										key={name}
+										className={index <= stageReached ? "on" : undefined}
+									>
+										{name}
+									</span>
+								))}
+							</div>
+						) : null}
+						{streaming.checks.length > 0 ? (
+							<div className="checks">
+								{streaming.checks.map((check) => (
+									<span key={check}>{check}</span>
+								))}
+							</div>
+						) : null}
+						{streaming.thinking && streaming.thinking.trim() !== "" ? (
+							<details className="stream-thinking" data-non-prose="true">
+								<summary>
+									{streaming.text.trim() === "" &&
+									streaming.blocks === null &&
+									streaming.error === null
+										? `正在构思（已用 ${elapsedSec} 秒 · 已思考 ${streaming.thinking.length} 字）`
+										: `查看本轮思考（${streaming.thinking.length} 字）`}
+								</summary>
+								<p>{streaming.thinking}</p>
+							</details>
+						) : null}
+						{streaming.blocks !== null ? (
+							<Prose
+								items={streaming.blocks}
+								nodeId={null}
+								hideStatus={!statusOn}
+							/>
+						) : streaming.text.trim() === "" && streaming.error === null ? (
+							<p className="muted caret">
+								{elapsedSec >= 3
+									? `正在构思中（已等待 ${elapsedSec} 秒）…`
+									: "正在构思…"}
+							</p>
+						) : (
+							<div className="stream-prose-wrap">
+								<Prose
+									items={[
+										{
+											kind: "text",
+											text: stripUnclosedStreamingMeta(streaming.text),
+										},
+									]}
+									nodeId={null}
+									hideStatus={!statusOn}
+								/>
+								{streaming.error === null ? (
+									<span className="caret" aria-hidden="true" />
+								) : null}
+							</div>
+						)}
+						{streaming.error === null
+							? null
+							: (() => {
+									const friendly = formatFriendlyModelError(streaming.error);
+									const showConfigLink =
+										streaming.noChannel === true || friendly.needsModelConfig;
+									return (
+										<div className="v4err err-card" role="alert">
+											<div className="err-card-head">
+												<span>{friendly.summary}</span>
+												<div className="err-card-acts">
+													{showConfigLink ? (
+														<TLink className="btn gold sm" to="/settings">
+															前往配置模型 →
+														</TLink>
+													) : null}
+													{streaming.retry !== undefined ? (
+														<button
+															type="button"
+															className={
+																showConfigLink ? "btn sm" : "btn gold sm"
+															}
+															onClick={streaming.retry}
+														>
+															重试上一轮
+														</button>
+													) : null}
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={onDismiss}
+													>
+														知道了
+													</button>
+												</div>
+											</div>
+											{friendly.detail !== null ? (
+												<details className="err-detail">
+													<summary>查看原始错误</summary>
+													<code>{friendly.detail}</code>
+												</details>
+											) : null}
+										</div>
+									);
+								})()}
+					</div>
+				</div>
+				<aside className="notes">
+					<span className="fno">正在写</span>
+				</aside>
+			</article>
+		</>
+	);
+}
 
 export function PlayFloorList({
 	storyId,
@@ -57,13 +1190,7 @@ export function PlayFloorList({
 }) {
 	const toast = useToast();
 	const [sandboxDismissed, setSandboxDismissed] = useState(false);
-	const [fix, setFix] = useState<{
-		readonly nodeId: string;
-		readonly quote: string;
-		readonly mode: NodeCorrectMode;
-		readonly range?: { readonly start: number; readonly end: number };
-		readonly persistWill: boolean;
-	} | null>(null);
+	const [fix, setFix] = useState<FixDraftState | null>(null);
 	const [selectionPop, setSelectionPop] = useState<ProseSelectionTarget | null>(
 		null,
 	);
@@ -73,9 +1200,15 @@ export function PlayFloorList({
 	const [revealedHidden, setRevealedHidden] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
+	const [rawViewNodeIds, setRawViewNodeIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const [moreActsNodeId, setMoreActsNodeId] = useState<string | null>(null);
 	const [touchedNodeId, setTouchedNodeId] = useState<string | null>(null);
-	const [elapsedSec, setElapsedSec] = useState(0);
+	const [visibleWindowCount, setVisibleWindowCount] =
+		useState(FLOOR_WINDOW_DEFAULT);
+	const expandScrollHeightRef = useRef<number | null>(null);
+	const pendingRevealNodeIdRef = useRef<string | null>(null);
 	const blockedKey = session.unallowedBlocked.join(",");
 	// 新增未放行域名时自动重新展示拦截提示条，避免「忽略」后永久静默。
 	useEffect(() => {
@@ -99,42 +1232,23 @@ export function PlayFloorList({
 	ttsSettingsRef.current = session.ttsSettings;
 	const ttsFetchedRef = useRef<Set<string>>(new Set());
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱与朗读状态
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱、窗口与朗读状态
 	useEffect(() => {
 		setSandboxDismissed(false);
 		setFix(null);
 		setSelectionPop(null);
 		setUndoFor(null);
 		setRevealedHidden(new Set());
+		setRawViewNodeIds(new Set());
 		setMoreActsNodeId(null);
 		setTouchedNodeId(null);
+		setVisibleWindowCount(FLOOR_WINDOW_DEFAULT);
 		setSelectedSandboxPerms({});
 		ttsControllerRef.current?.stop();
 		setTtsPlayback(null);
 		setTtsAttributions(new Map());
 		ttsFetchedRef.current.clear();
 	}, [storyId]);
-
-	useEffect(() => {
-		const startedAt = session.streaming?.startedAt;
-		if (
-			session.streaming === null ||
-			session.streaming.error !== null ||
-			startedAt === undefined
-		) {
-			setElapsedSec(0);
-			return;
-		}
-		const tick = () =>
-			setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-		tick();
-		const id = window.setInterval(tick, 1000);
-		return () => window.clearInterval(id);
-	}, [
-		session.streaming?.startedAt,
-		session.streaming?.error,
-		session.streaming,
-	]);
 
 	useEffect(() => {
 		if (!session.ttsActive) {
@@ -212,19 +1326,28 @@ export function PlayFloorList({
 			}
 			setSelectionPop(null);
 		};
-		const onScrollOrResize = () => setSelectionPop(null);
+		const onScroll = (event: Event) => {
+			if (
+				event.target instanceof Element &&
+				event.target.closest(".sel-rewrite-pop") !== null
+			) {
+				return;
+			}
+			setSelectionPop(null);
+		};
+		const onResize = () => setSelectionPop(null);
 		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("pointerdown", onPointerDown);
-		window.addEventListener("scroll", onScrollOrResize, {
+		window.addEventListener("scroll", onScroll, {
 			passive: true,
 			capture: true,
 		});
-		window.addEventListener("resize", onScrollOrResize, { passive: true });
+		window.addEventListener("resize", onResize, { passive: true });
 		return () => {
 			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("pointerdown", onPointerDown);
-			window.removeEventListener("scroll", onScrollOrResize, true);
-			window.removeEventListener("resize", onScrollOrResize);
+			window.removeEventListener("scroll", onScroll, true);
+			window.removeEventListener("resize", onResize);
 		};
 	}, [selectionPop]);
 
@@ -285,6 +1408,89 @@ export function PlayFloorList({
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => window.removeEventListener("pointerdown", onPointerDown);
 	}, [touchedNodeId]);
+
+	const {
+		path,
+		nodes,
+		metaById,
+		lastId,
+		parsed,
+		sandbox,
+		rendered,
+		imageWorkflows,
+		statusOn,
+		tree,
+		streaming,
+		setStreaming,
+		busy,
+		dockTick,
+		openNotes,
+		organizing,
+		imageHint,
+		lastRef,
+		whyOpen,
+		unallowedBlocked,
+		allowingDomain,
+	} = session;
+
+	const { hiddenCount, visibleNodes } = useMemo(
+		() => computeVisibleFloorWindow(nodes, visibleWindowCount),
+		[nodes, visibleWindowCount],
+	);
+
+	// 搜楼/书签/外链跳到窗口外更早楼层时自动展开窗口并滚入视口。
+	useEffect(() => {
+		if (hiddenCount <= 0) return;
+		const urlNodeId =
+			typeof window === "undefined"
+				? null
+				: new URLSearchParams(window.location.search).get("node");
+		const targetId = session.jumpedNodeId ?? urlNodeId;
+		if (targetId === null || targetId === "") return;
+		const idx = nodes.findIndex((item) => item.id === targetId);
+		if (idx >= 0 && idx < hiddenCount) {
+			pendingRevealNodeIdRef.current = targetId;
+			setVisibleWindowCount(nodes.length - idx + 2);
+		}
+	}, [hiddenCount, nodes, session.jumpedNodeId]);
+
+	// 展开窗口后保持滚动锚点，若由跳转触发则滚到目标楼层。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在窗口展开后校正滚动位置
+	useLayoutEffect(() => {
+		const targetId = pendingRevealNodeIdRef.current;
+		if (targetId !== null) {
+			pendingRevealNodeIdRef.current = null;
+			document
+				.getElementById(`floor-${targetId}`)
+				?.scrollIntoView({ block: "center" });
+			return;
+		}
+		const prevHeight = expandScrollHeightRef.current;
+		if (prevHeight === null) return;
+		expandScrollHeightRef.current = null;
+		const delta = document.documentElement.scrollHeight - prevHeight;
+		if (delta > 0) window.scrollBy(0, delta);
+	}, [visibleWindowCount]);
+
+	const siblingIdsByParent = useMemo(() => {
+		const map = new Map<string | null, readonly string[]>();
+		for (const node of nodes) {
+			if (!map.has(node.parentId)) {
+				map.set(node.parentId, collectSiblingIds(tree.data, node.parentId));
+			}
+		}
+		return map;
+	}, [nodes, tree.data]);
+
+	const bookmarkIdSet = useMemo(
+		() => new Set(session.bookmarks.map((item) => item.nodeId)),
+		[session.bookmarks],
+	);
+
+	const workflows = useMemo(
+		() => imageWorkflows.data?.workflows ?? EMPTY_WORKFLOWS,
+		[imageWorkflows.data],
+	);
 
 	const copyFloorText = async (raw: string) => {
 		try {
@@ -387,6 +1593,30 @@ export function PlayFloorList({
 		});
 	};
 
+	/** 0-LLM 即时微编辑（删除选中 / 就地修改）：走 editNodeCandidate 新建 I4 兄弟节点，绝不修改原楼原文。 */
+	const applySelectionDirectEdit = async (
+		target: ProseSelectionTarget,
+		replacement: string,
+	): Promise<boolean> => {
+		if (target.range === undefined) {
+			toast("请精确在单段正文内划选后再编辑");
+			return false;
+		}
+		const node = session.nodes.find((item) => item.id === target.nodeId);
+		if (node === undefined) return false;
+		const result = applyRawRangeEdit(node.raw, target.range, replacement);
+		if ("error" in result) {
+			toast(result.error);
+			return false;
+		}
+		const ok = await session.editNodeCandidate(node.id, result.nextRaw);
+		if (ok) {
+			setSelectionPop(null);
+			window.getSelection()?.removeAllRanges();
+		}
+		return ok;
+	};
+
 	const submitFix = async () => {
 		if (fix === null) return;
 		setFixBusy(true);
@@ -432,44 +1662,135 @@ export function PlayFloorList({
 		}
 	};
 
-	const {
-		path,
-		nodes,
-		metaById,
-		lastId,
-		parsed,
-		sandbox,
-		rendered,
-		imageWorkflows,
-		statusOn,
-		tree,
-		streaming,
-		setStreaming,
-		busy,
-		dockTick,
-		openNotes,
-		organizing,
-		imageHint,
-		lastRef,
-		whyOpen,
-		setWhyOpen,
-		unallowedBlocked,
-		allowingDomain,
-	} = session;
-
-	const stageNames = streaming === null ? [] : MODE_STAGES[streaming.mode];
-	const stageReached =
-		streaming === null
-			? -1
-			: reachedStage(
-					streaming.mode,
-					streaming.stages,
-					streaming.text !== "" || streaming.blocks !== null,
-				);
-
 	const reroll = (reason: RerollReason | null, label: string) => {
 		session.reroll(reason, label);
 	};
+
+	const toggleRawView = (nodeId: string) => {
+		setRawViewNodeIds((previous) => {
+			const next = new Set(previous);
+			if (next.has(nodeId)) next.delete(nodeId);
+			else next.add(nodeId);
+			return next;
+		});
+	};
+
+	// 通过稳定 ref 分发回调，确保 React.memo 历史楼层行不因回调引用变化而被迫重绘。
+	const handlersRef = useRef({
+		storyId,
+		session,
+		onOpenBookmarks,
+		copyFloorText,
+		captureSelectionBeforeClick,
+		startFix,
+		inspectProseSelection,
+		undo,
+		reroll,
+		submitFix,
+		toggleRawView,
+	});
+	handlersRef.current = {
+		storyId,
+		session,
+		onOpenBookmarks,
+		copyFloorText,
+		captureSelectionBeforeClick,
+		startFix,
+		inspectProseSelection,
+		undo,
+		reroll,
+		submitFix,
+		toggleRawView,
+	};
+
+	const rowActions = useMemo<FloorRowActions>(
+		() => ({
+			switchBranch: (targetNodeId) =>
+				handlersRef.current.session.switchBranch(targetNodeId),
+			createSwipeCandidate: (nodeId, text) =>
+				handlersRef.current.session.createSwipeCandidate(nodeId, text),
+			editNodeCandidate: (nodeId, text) =>
+				handlersRef.current.session.editNodeCandidate(nodeId, text),
+			retryNode: (nodeId) => handlersRef.current.session.retryNode(nodeId),
+			copyFloorText: (raw) => handlersRef.current.copyFloorText(raw),
+			toggleMoreMenu: (nodeId) =>
+				setMoreActsNodeId((current) => (current === nodeId ? null : nodeId)),
+			closeMoreMenu: () => setMoreActsNodeId(null),
+			touchNode: (nodeId) => setTouchedNodeId(nodeId),
+			branchHere: (nodeId, no) =>
+				void handlersRef.current.session.branchHere(nodeId, no),
+			openBookmarks: () => handlersRef.current.onOpenBookmarks?.(),
+			setNotesOn: (on) => handlersRef.current.session.setNotesOn(on),
+			setWhyOpen: (updater) => handlersRef.current.session.setWhyOpen(updater),
+			toggleFloorBookmark: (nodeId, floorNo, raw) =>
+				handlersRef.current.session.toggleFloorBookmark(nodeId, floorNo, raw),
+			captureSelectionBeforeClick: (nodeId, nodeRaw) =>
+				handlersRef.current.captureSelectionBeforeClick(nodeId, nodeRaw),
+			startFix: (nodeId) => handlersRef.current.startFix(nodeId),
+			organizeImages: (nodeId) =>
+				handlersRef.current.session.organizeImages(nodeId),
+			openContextFull: (nodeId) =>
+				handlersRef.current.session.openContextFull(nodeId),
+			inspectProseSelection: (nodeId, raw, proseEl) =>
+				handlersRef.current.inspectProseSelection(nodeId, raw, proseEl),
+			sendChoice: (choice) => handlersRef.current.session.send(choice, null),
+			reloadPath: () => handlersRef.current.session.reloadPath(),
+			toggleTtsParagraph: (nodeId, paragraphIndex, text, speaker) =>
+				ttsControllerRef.current?.toggleParagraph(
+					nodeId,
+					paragraphIndex,
+					text,
+					speaker,
+				),
+			revealHidden: (nodeId) =>
+				setRevealedHidden((previous) => {
+					const next = new Set(previous);
+					next.add(nodeId);
+					return next;
+				}),
+			hideRevealed: (nodeId) =>
+				setRevealedHidden((previous) => {
+					const next = new Set(previous);
+					next.delete(nodeId);
+					return next;
+				}),
+			toggleRawView: (nodeId) => handlersRef.current.toggleRawView(nodeId),
+			setText: (text) => handlersRef.current.session.setText(text),
+			refresh: () => handlersRef.current.session.refresh(),
+			onSandboxRejected: (rejection) => {
+				if (rejection.kind === "network") {
+					try {
+						const targetUrl = new URL(rejection.target);
+						const host = (
+							targetUrl.port ? targetUrl.host : targetUrl.hostname
+						).toLowerCase();
+						if (host !== "") {
+							handlersRef.current.session.addBlockedDomain(host);
+						}
+					} catch {
+						// 忽略非 URL 目标。
+					}
+				}
+				api
+					.recordSandboxRejection(handlersRef.current.storyId, {
+						nodeId: rejection.nodeId,
+						renderer: rejection.renderer,
+						kind: rejection.kind,
+						target: rejection.target,
+						reason: rejection.reason,
+					})
+					.catch(() => {});
+			},
+			toggleNotes: (nodeId) => handlersRef.current.session.toggleNotes(nodeId),
+			setUndoFor: (key) => setUndoFor(key),
+			undo: (nodeId, rewrite) => void handlersRef.current.undo(nodeId, rewrite),
+			reroll: (reason, label) => handlersRef.current.reroll(reason, label),
+			setFix: (next) => setFix(next),
+			setFixText: (value) => setFixText(value),
+			submitFix: () => void handlersRef.current.submitFix(),
+		}),
+		[],
+	);
 
 	// 键盘 ← / → 在末楼多候选间切换；忽略输入框与弹层开启态。
 	useEffect(() => {
@@ -545,10 +1866,13 @@ export function PlayFloorList({
 		};
 	}, [nodes]);
 
+	const tailNodeId = nodes.at(-1)?.id ?? null;
+	const hasStreamError = streaming?.error != null;
+
 	return (
 		<>
 			<div id="script">
-				{path.data?.hasMore ? (
+				{path.data?.hasMore && hiddenCount === 0 ? (
 					<button
 						type="button"
 						className="btn ghost sm older"
@@ -556,6 +1880,36 @@ export function PlayFloorList({
 					>
 						更早的楼层
 					</button>
+				) : null}
+				{hiddenCount > 0 ? (
+					<div className="flr-window-bar" aria-label="展开历史楼层">
+						<button
+							type="button"
+							className="btn ghost sm older"
+							onClick={() => {
+								expandScrollHeightRef.current =
+									document.documentElement.scrollHeight;
+								setVisibleWindowCount((count) =>
+									Math.min(nodes.length, count + FLOOR_WINDOW_STEP),
+								);
+							}}
+						>
+							展开更早 {hiddenCount} 楼
+						</button>
+						{hiddenCount > FLOOR_WINDOW_STEP ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => {
+									expandScrollHeightRef.current =
+										document.documentElement.scrollHeight;
+									setVisibleWindowCount(nodes.length);
+								}}
+							>
+								显示全部
+							</button>
+						) : null}
+					</div>
 				) : null}
 				{path.loading && path.data === null ? (
 					<p className="v4empty" style={{ padding: "24px 28px" }}>
@@ -603,806 +1957,97 @@ export function PlayFloorList({
 						</div>
 					</div>
 				) : null}
-				{nodes.map((node) => {
+				{visibleNodes.map((node, index) => {
 					const meta = metaById.get(node.id);
-					const candidateCount = node.candidateCount ?? 1;
-					const candidateIndex = node.candidateIndex ?? 1;
-					const siblingIds = collectSiblingIds(tree.data, node.parentId);
+					const siblingIds =
+						siblingIdsByParent.get(node.parentId) ?? EMPTY_DOMAINS;
+					const menuOpen = moreActsNodeId === node.id;
+					const touched = touchedNodeId === node.id;
+					const isTailRegion = index >= visibleNodes.length - TAIL_EAGER_COUNT;
 					if (node.role === "user") {
-						const isDirectorCue = node.turnKind === "director_cue";
-						const oocText = node.oocDirective?.trim() ?? "";
-						const menuOpen = moreActsNodeId === node.id;
+						const isTailUser = node.id === tailNodeId;
+						const showGenerateReply = isTailUser && !busy && !hasStreamError;
 						return (
-							<div
-								className={isDirectorCue ? "said director-cue" : "said"}
-								id={`floor-${node.id}`}
+							<MemoUserFloorRow
 								key={node.id}
-								data-touched={touchedNodeId === node.id ? "true" : undefined}
-								data-menu-open={menuOpen ? "true" : undefined}
-								onPointerDown={(event) => {
-									if (event.pointerType === "touch") setTouchedNodeId(node.id);
-								}}
-							>
-								<div className="said-bubble">
-									{isDirectorCue ? (
-										<details className="director-cue-badge">
-											<summary>
-												<span className="pill gold">OOC</span>
-											</summary>
-											<p>{oocText !== "" ? oocText : node.raw}</p>
-										</details>
-									) : (
-										<>
-											<p>{node.raw}</p>
-											{oocText !== "" ? (
-												<details className="ooc-note-pill">
-													<summary className="pill mute">附带 OOC</summary>
-													<p>{oocText}</p>
-												</details>
-											) : null}
-										</>
-									)}
-								</div>
-								<div
-									className="said-acts"
-									data-node-id={node.id}
-									data-candidates={candidateCount > 1 ? "" : undefined}
-									aria-label="这一句的操作"
-								>
-									<FloorSwipeControl
-										nodeId={node.id}
-										storyId={storyId}
-										currentRaw={node.raw}
-										candidateCount={candidateCount}
-										candidateIndex={candidateIndex}
-										siblingIds={siblingIds}
-										busy={busy}
-										onSelectCandidate={session.switchBranch}
-										onCreateCandidate={session.createSwipeCandidate}
-										onEditCandidate={session.editNodeCandidate}
-										renderTriggers={({ swipeNav, openCreate, openEdit }) => (
-											<>
-												{swipeNav}
-												{node.id === nodes.at(-1)?.id &&
-												!busy &&
-												streaming?.error == null ? (
-													<button
-														type="button"
-														className="btn sm"
-														title="为这条发言生成回复"
-														onClick={() => session.retryNode(node.id)}
-													>
-														生成回复
-													</button>
-												) : null}
-												<span className="flr-hover-tools">
-													{openEdit === undefined ? null : (
-														<button
-															type="button"
-															className="btn ghost sm"
-															aria-label="整楼编辑"
-															title="修改整楼内容并保存为新版本"
-															disabled={busy}
-															onClick={openEdit}
-														>
-															整楼编辑
-														</button>
-													)}
-													<button
-														type="button"
-														className="btn ghost sm"
-														aria-label="复制本楼内容"
-														title="复制本楼正文"
-														onClick={() => void copyFloorText(node.raw)}
-													>
-														复制
-													</button>
-													<span className="flr-more-wrap">
-														<button
-															type="button"
-															className="btn ghost sm flr-more-btn"
-															aria-label="更多楼层操作"
-															title="更多楼层操作"
-															aria-expanded={menuOpen}
-															onClick={(event) => {
-																event.stopPropagation();
-																setMoreActsNodeId((current) =>
-																	current === node.id ? null : node.id,
-																);
-															}}
-														>
-															⋯
-														</button>
-														{menuOpen ? (
-															<div
-																className="flr-more-menu"
-																aria-label="更多操作"
-															>
-																<button
-																	type="button"
-																	disabled={busy}
-																	title="在当前位置新增一个可选版本，保留原版本"
-																	onClick={() => {
-																		setMoreActsNodeId(null);
-																		openCreate();
-																	}}
-																>
-																	新增版本
-																</button>
-																{node.parentId !== null ? (
-																	<button
-																		type="button"
-																		disabled={busy}
-																		title="回退到此楼层并从这里继续分支"
-																		onClick={() => {
-																			setMoreActsNodeId(null);
-																			void session.branchHere(
-																				node.id,
-																				meta?.no,
-																			);
-																		}}
-																	>
-																		停在此处
-																	</button>
-																) : null}
-															</div>
-														) : null}
-													</span>
-												</span>
-											</>
-										)}
-									/>
-								</div>
-							</div>
+								storyId={storyId}
+								node={node}
+								meta={meta}
+								siblingIds={siblingIds}
+								busy={busy}
+								showGenerateReply={showGenerateReply}
+								menuOpen={menuOpen}
+								touched={touched}
+								deferred={!isTailRegion && !menuOpen}
+								actions={rowActions}
+							/>
 						);
 					}
 					if (node.role !== "assistant") return null;
+					const isLastAssistant = node.id === lastId;
+					const isJumped = session.jumpedNodeId === node.id;
+					const activeFix = fix?.nodeId === node.id ? fix : null;
+					const activeUndoKey = undoFor?.startsWith(`${node.id}:`)
+						? undoFor
+						: null;
 					const frame = rendered.get(node.id);
-					const menuOpen = moreActsNodeId === node.id;
-					const isBookmarked = session.bookmarks.some(
-						(item) => item.nodeId === node.id,
-					);
-					const cleanProse = extractCleanProse(node.raw);
-					const hasRawDiff = cleanProse !== node.raw.trim();
+					const deferred =
+						!isTailRegion && !isJumped && !menuOpen && activeFix === null;
 					return (
-						<div
+						<MemoAssistantFloorRow
 							key={node.id}
-							className="flr-block"
-							data-touched={touchedNodeId === node.id ? "true" : undefined}
-							data-menu-open={menuOpen ? "true" : undefined}
-							onPointerDown={(event) => {
-								if (event.pointerType === "touch") setTouchedNodeId(node.id);
-							}}
-						>
-							{meta?.slate ? (
-								<div className="slate">
-									<i />
-									<span>第 {meta.slate.scene} 场</span>
-									{meta.slate.change ? <span>{meta.slate.change}</span> : null}
-									<span className="who">
-										在场：{meta.slate.present.join("、") || "—"}
-									</span>
-								</div>
-							) : null}
-							<article
-								className={
-									session.jumpedNodeId === node.id ? "flr is-jumped" : "flr"
-								}
-								id={`floor-${node.id}`}
-								ref={node.id === lastId ? lastRef : undefined}
-							>
-								<div className="prose-col">
-									<div
-										className="flr-acts flr-head-bar"
-										data-node-id={node.id}
-										data-candidates={candidateCount > 1 ? "" : undefined}
-										aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
-									>
-										<FloorSwipeControl
-											nodeId={node.id}
-											storyId={storyId}
-											currentRaw={node.raw}
-											candidateCount={candidateCount}
-											candidateIndex={candidateIndex}
-											siblingIds={siblingIds}
-											busy={busy}
-											onSelectCandidate={session.switchBranch}
-											onCreateCandidate={session.createSwipeCandidate}
-											onEditCandidate={session.editNodeCandidate}
-											renderTriggers={({ swipeNav, openCreate, openEdit }) => (
-												<>
-													<span className="flr-head-left">
-														{meta !== undefined ? (
-															<span className="flr-no-pill">
-																第 {meta.no} 楼
-															</span>
-														) : null}
-														{swipeNav}
-														{isBookmarked ? (
-															<button
-																type="button"
-																className="flr-bookmark-pill"
-																aria-label="查看故事书签"
-																title="查看已收藏书签"
-																onClick={onOpenBookmarks}
-															>
-																★ 书签
-															</button>
-														) : null}
-														{meta?.notes.some(
-															(n) => n.hintAction !== undefined,
-														) ? (
-															<button
-																type="button"
-																className="flr-inline-alert"
-																title="打开侧边记录查看一致性提醒"
-																onClick={() => session.setNotesOn(true)}
-															>
-																⚠ 检出一致性提醒
-															</button>
-														) : null}
-													</span>
-													<span className="flr-hover-tools">
-														{node.id === lastId ? (
-															<button
-																type="button"
-																className="btn ghost sm"
-																aria-label="重写"
-																title="重新生成本楼回复"
-																disabled={busy}
-																aria-expanded={whyOpen}
-																onClick={() => setWhyOpen((value) => !value)}
-															>
-																重写
-															</button>
-														) : null}
-														{openEdit === undefined ? null : (
-															<button
-																type="button"
-																className="btn ghost sm"
-																aria-label="整楼编辑"
-																title="修改整楼内容并保存为新版本"
-																disabled={busy}
-																onClick={openEdit}
-															>
-																整楼编辑
-															</button>
-														)}
-														<button
-															type="button"
-															className="btn ghost sm"
-															aria-label="复制本楼正文"
-															title="复制本楼正文"
-															onClick={() => void copyFloorText(cleanProse)}
-														>
-															复制
-														</button>
-														<span className="flr-more-wrap">
-															<button
-																type="button"
-																className="btn ghost sm flr-more-btn"
-																aria-label="更多楼层操作"
-																title="更多楼层操作"
-																aria-expanded={menuOpen}
-																onClick={(event) => {
-																	event.stopPropagation();
-																	setMoreActsNodeId((current) =>
-																		current === node.id ? null : node.id,
-																	);
-																}}
-															>
-																⋯
-															</button>
-															{menuOpen ? (
-																<div
-																	className="flr-more-menu"
-																	aria-label="更多楼层操作"
-																>
-																	<button
-																		type="button"
-																		title={
-																			isBookmarked
-																				? "从故事书签移除本楼"
-																				: "将本楼加入故事书签"
-																		}
-																		onClick={() => {
-																			setMoreActsNodeId(null);
-																			session.toggleFloorBookmark(
-																				node.id,
-																				meta?.no ?? null,
-																				node.raw,
-																			);
-																		}}
-																	>
-																		{isBookmarked ? "取消书签" : "收藏书签"}
-																	</button>
-																	{hasRawDiff ? (
-																		<button
-																			type="button"
-																			title="复制包含原始标签的完整原文"
-																			onClick={() => {
-																				setMoreActsNodeId(null);
-																				void copyFloorText(node.raw);
-																			}}
-																		>
-																			复制原文
-																		</button>
-																	) : null}
-																	<button
-																		type="button"
-																		disabled={busy}
-																		title="在当前楼层新增一个可选版本，保留原版本"
-																		onClick={() => {
-																			setMoreActsNodeId(null);
-																			openCreate();
-																		}}
-																	>
-																		新增版本
-																	</button>
-																	<button
-																		type="button"
-																		disabled={busy}
-																		title="先在正文中划选文字，再按要求局部改写"
-																		onMouseDown={() =>
-																			captureSelectionBeforeClick(
-																				node.id,
-																				node.raw,
-																			)
-																		}
-																		onClick={() => {
-																			setMoreActsNodeId(null);
-																			startFix(node.id);
-																		}}
-																	>
-																		划选改写
-																	</button>
-																	{node.id === lastId ? null : (
-																		<button
-																			type="button"
-																			disabled={busy}
-																			title="从本楼开启新分支，原后续保留在分支树中"
-																			onClick={() => {
-																				setMoreActsNodeId(null);
-																				void session.branchHere(
-																					node.id,
-																					meta?.no,
-																				);
-																			}}
-																		>
-																			从这里分支
-																		</button>
-																	)}
-																	{session.visualStageEnabled ? (
-																		<button
-																			type="button"
-																			disabled={busy || organizing.has(node.id)}
-																			title="为当前楼层生成场景插图"
-																			onClick={() => {
-																				setMoreActsNodeId(null);
-																				session.organizeImages(node.id);
-																			}}
-																		>
-																			{organizing.has(node.id)
-																				? "整理中…"
-																				: "画这一幕"}
-																		</button>
-																	) : null}
-																	<button
-																		type="button"
-																		disabled={busy}
-																		title="查看这一楼发送给模型的完整上下文"
-																		onClick={() => {
-																			setMoreActsNodeId(null);
-																			session.openContextFull(node.id);
-																		}}
-																	>
-																		上下文
-																	</button>
-																</div>
-															) : null}
-														</span>
-													</span>
-												</>
-											)}
-										/>
-									</div>
-									<div
-										className="prose"
-										data-node-id={node.id}
-										onMouseUp={(event) =>
-											inspectProseSelection(
-												node.id,
-												node.raw,
-												event.currentTarget,
-											)
-										}
-										onKeyUp={(event) =>
-											inspectProseSelection(
-												node.id,
-												node.raw,
-												event.currentTarget,
-											)
-										}
-									>
-										{frame === undefined ? (
-											<>
-												<Prose
-													items={parsed.get(node.id) ?? []}
-													onChooseOption={(choice) =>
-														session.send(choice, null)
-													}
-													nodeId={node.id}
-													hideStatus={!statusOn}
-													images={node.images}
-													workflows={imageWorkflows.data?.workflows ?? []}
-													onImagesChanged={session.reloadPath}
-													tts={
-														session.ttsActive
-															? ({
-																	activeParagraph:
-																		ttsPlayback?.nodeId === node.id
-																			? ttsPlayback.paragraphIndex
-																			: null,
-																	status:
-																		ttsPlayback?.nodeId === node.id
-																			? ttsPlayback.status
-																			: null,
-																	speakers: ttsAttributions.get(node.id),
-																	onToggleParagraph: (
-																		paragraphIndex,
-																		text,
-																		speaker,
-																	) =>
-																		ttsControllerRef.current?.toggleParagraph(
-																			node.id,
-																			paragraphIndex,
-																			text,
-																			speaker,
-																		),
-																} satisfies ProseTtsProps)
-															: undefined
-													}
-												/>
-												{meta?.no === 1 &&
-												(parsed.get(node.id) ?? []).length === 0 ? (
-													<p className="flr-empty">
-														这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
-													</p>
-												) : null}
-											</>
-										) : frame.isHidden && !revealedHidden.has(node.id) ? (
-											<div className="flr-hidden">
-												<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
-												<button
-													type="button"
-													className="btn ghost sm"
-													onClick={() =>
-														setRevealedHidden((previous) => {
-															const next = new Set(previous);
-															next.add(node.id);
-															return next;
-														})
-													}
-												>
-													显示原文
-												</button>
-											</div>
-										) : (
-											<>
-												{frame.isHidden ? (
-													<div className="flr-hidden">
-														<span>当前为隐藏楼层的展开视图</span>
-														<button
-															type="button"
-															className="btn ghost sm"
-															onClick={() =>
-																setRevealedHidden((previous) => {
-																	const next = new Set(previous);
-																	next.delete(node.id);
-																	return next;
-																})
-															}
-														>
-															收起
-														</button>
-													</div>
-												) : null}
-												<Suspense fallback={null}>
-													<FloorFrame
-														storyId={storyId}
-														render={frame}
-														allowedDomainGroups={
-															sandbox.data?.allowedDomainGroups
-														}
-														allowedDomains={sandbox.data?.allowedDomains ?? []}
-														allowDynamicEval={
-															sandbox.data?.allowDynamicEval === true
-														}
-														grantedCapabilities={
-															sandbox.data?.grantedCapabilities ?? []
-														}
-														headNodeId={session.headNodeId}
-														headRevision={session.headRevision ?? undefined}
-														onSendMessage={(message) =>
-															session.send(message, null)
-														}
-														onFillInput={session.setText}
-														onFloorsMutated={session.refresh}
-														onRejected={(rejection) => {
-															if (rejection.kind === "network") {
-																try {
-																	const targetUrl = new URL(rejection.target);
-																	const host = (
-																		targetUrl.port
-																			? targetUrl.host
-																			: targetUrl.hostname
-																	).toLowerCase();
-																	if (host !== "") {
-																		session.addBlockedDomain(host);
-																	}
-																} catch {
-																	// 忽略非 URL 目标。
-																}
-															}
-															api
-																.recordSandboxRejection(storyId, {
-																	nodeId: rejection.nodeId,
-																	renderer: rejection.renderer,
-																	kind: rejection.kind,
-																	target: rejection.target,
-																	reason: rejection.reason,
-																})
-																.catch(() => {});
-														}}
-													/>
-												</Suspense>
-												{node.images.length > 0 ? (
-													<FloorImageList
-														images={node.images}
-														workflows={imageWorkflows.data?.workflows ?? []}
-														onChanged={session.reloadPath}
-													/>
-												) : null}
-											</>
-										)}
-									</div>
-								</div>
-								<aside
-									className={openNotes.has(node.id) ? "notes open" : "notes"}
-								>
-									<span className="fno">第 {meta?.no ?? "?"} 楼</span>
-									{(meta?.notes ?? []).length > 0 ? (
-										<button
-											type="button"
-											className="nmark"
-											aria-expanded={openNotes.has(node.id)}
-											title="展开或收起本楼侧边记录"
-											onClick={() => session.toggleNotes(node.id)}
-										>
-											侧边记录 {meta?.notes.length}
-										</button>
-									) : null}
-									{(meta?.notes ?? []).map((note, index) => (
-										<div
-											// biome-ignore lint/suspicious/noArrayIndexKey: 批注没有稳定的 id
-											key={index}
-											className={note.tone === "gold" ? "note gold" : "note"}
-										>
-											<b>{note.title}</b>
-											{note.text}
-											{note.undoLineId === undefined ? null : (
-												<>
-													<br />
-													{undoFor === `${node.id}:${index}` ? (
-														<span className="undo-choice">
-															<button
-																type="button"
-																disabled={busy}
-																onClick={() => void undo(node.id, false)}
-															>
-																仅撤回
-															</button>
-															{node.id === lastId ? (
-																<button
-																	type="button"
-																	disabled={busy}
-																	onClick={() => void undo(node.id, true)}
-																>
-																	撤回并重写
-																</button>
-															) : null}
-															<button
-																type="button"
-																disabled={busy}
-																onClick={() => setUndoFor(null)}
-															>
-																取消
-															</button>
-														</span>
-													) : (
-														<button
-															type="button"
-															disabled={busy}
-															onClick={() => setUndoFor(`${node.id}:${index}`)}
-														>
-															撤回
-														</button>
-													)}
-												</>
-											)}
-											{note.hintAction === undefined ? null : (
-												<>
-													<br />
-													<span className="undo-choice">
-														<button
-															type="button"
-															disabled={busy}
-															onClick={() => startFix(node.id)}
-														>
-															局部改写
-														</button>
-														{node.id === lastId ? (
-															<button
-																type="button"
-																disabled={busy}
-																onClick={() =>
-																	reroll(
-																		note.hintAction?.kind === "suspectedOoc"
-																			? "off-character"
-																			: "ignored-instruction",
-																		note.hintAction?.reason ?? "修改本楼问题",
-																	)
-																}
-															>
-																按此原因重写
-															</button>
-														) : null}
-													</span>
-												</>
-											)}
-										</div>
-									))}
-								</aside>
-							</article>
-							{imageHint?.nodeId === node.id ? (
-								<output className="image-hint">
-									{imageHint.text}{" "}
-									<TLink
-										to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}
-									>
-										去故事设置
-									</TLink>
-								</output>
-							) : null}
-							{node.id === lastId && whyOpen ? (
-								<div className="why">
-									<span>重写原因（可选）</span>
-									<button
-										type="button"
-										className="chip"
-										disabled={busy}
-										onClick={() => reroll(null, "")}
-									>
-										直接重写
-									</button>
-									{WHY.map((item) => (
-										<button
-											type="button"
-											className="chip"
-											key={item.reason}
-											disabled={busy}
-											onClick={() => reroll(item.reason, item.label)}
-										>
-											{item.label}
-										</button>
-									))}
-								</div>
-							) : null}
-							{fix?.nodeId === node.id ? (
-								<form
-									className="fixbox"
-									aria-label={
-										fix.mode === "truncate_continue"
-											? "从此处截断续写"
-											: "划选改写"
-									}
-									onSubmit={(event) => {
-										event.preventDefault();
-										void submitFix();
-									}}
-								>
-									<label>
-										<span>
-											{fix.mode === "truncate_continue"
-												? "截断锚点（将保留此处之前并从头续写之后）"
-												: "要改写的原文（可先划选正文自动填入）"}
-										</span>
-										<textarea
-											rows={2}
-											value={fix.quote}
-											placeholder="请先在正文中划选文字，或在此粘贴原句"
-											onChange={(event) => {
-												const nextQuote = event.target.value;
-												const nextRange = resolveUniqueSelectionRange(
-													node.raw,
-													nextQuote,
-												);
-												const { range: _prevRange, ...rest } = fix;
-												setFix({
-													...rest,
-													quote: nextQuote,
-													...(nextRange === undefined
-														? {}
-														: { range: nextRange }),
-												});
-											}}
-										/>
-									</label>
-									<label>
-										<span>
-											{fix.mode === "truncate_continue"
-												? "续写要求（可选）"
-												: "改成什么样"}
-										</span>
-										<textarea
-											rows={2}
-											value={fixText}
-											placeholder={
-												fix.mode === "truncate_continue"
-													? "从此处往后怎么展开（留空则按当前剧情自然续写）"
-													: "改成…"
-											}
-											onChange={(event) => setFixText(event.target.value)}
-										/>
-									</label>
-									<label
-										style={{
-											display: "flex",
-											alignItems: "center",
-											gap: 6,
-											fontSize: "0.85rem",
-										}}
-									>
-										<input
-											type="checkbox"
-											checked={fix.persistWill}
-											onChange={(event) =>
-												setFix({
-													...fix,
-													persistWill: event.target.checked,
-												})
-											}
-										/>
-										<span>将这次改写要求设为持久偏好</span>
-									</label>
-									<div className="fixbox-acts">
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() => setFix(null)}
-											disabled={fixBusy}
-										>
-											取消
-										</button>
-										<button
-											type="submit"
-											className="btn gold sm"
-											disabled={
-												fixBusy ||
-												fix.quote.trim() === "" ||
-												(fix.mode === "replace" && fixText.trim() === "")
-											}
-										>
-											{fixBusy
-												? "改写中…"
-												: fix.mode === "truncate_continue"
-													? "截断并续写"
-													: "只改这一段"}
-										</button>
-									</div>
-								</form>
-							) : null}
-						</div>
+							storyId={storyId}
+							node={node}
+							meta={meta}
+							parsedItems={parsed.get(node.id) ?? EMPTY_BLOCKS}
+							frame={frame}
+							siblingIds={siblingIds}
+							busy={busy}
+							isLastAssistant={isLastAssistant}
+							lastRef={isLastAssistant ? lastRef : undefined}
+							statusOn={statusOn}
+							visualStageEnabled={session.visualStageEnabled}
+							workflows={workflows}
+							sandboxData={frame !== undefined ? sandbox.data : null}
+							headNodeId={frame !== undefined ? session.headNodeId : null}
+							headRevision={
+								frame !== undefined
+									? (session.headRevision ?? undefined)
+									: undefined
+							}
+							menuOpen={menuOpen}
+							touched={touched}
+							isBookmarked={bookmarkIdSet.has(node.id)}
+							isJumped={isJumped}
+							isNotesOpen={openNotes.has(node.id)}
+							isHiddenRevealed={revealedHidden.has(node.id)}
+							isRawView={rawViewNodeIds.has(node.id)}
+							isOrganizing={organizing.has(node.id)}
+							imageHintText={
+								imageHint?.nodeId === node.id ? imageHint.text : null
+							}
+							whyOpen={isLastAssistant && whyOpen}
+							activeUndoKey={activeUndoKey}
+							activeFix={activeFix}
+							fixText={activeFix !== null ? fixText : ""}
+							fixBusy={activeFix !== null ? fixBusy : false}
+							ttsActive={session.ttsActive}
+							ttsActiveParagraph={
+								session.ttsActive && ttsPlayback?.nodeId === node.id
+									? ttsPlayback.paragraphIndex
+									: null
+							}
+							ttsStatus={
+								session.ttsActive && ttsPlayback?.nodeId === node.id
+									? ttsPlayback.status
+									: null
+							}
+							ttsSpeakers={
+								session.ttsActive ? ttsAttributions.get(node.id) : undefined
+							}
+							deferred={deferred}
+							actions={rowActions}
+						/>
 					);
 				})}
 				{selectionPop !== null && !busy ? (
@@ -1418,6 +2063,15 @@ export function PlayFloorList({
 									: { range: selectionPop.range }),
 							});
 						}}
+						onDirectEdit={(replacement) =>
+							applySelectionDirectEdit(selectionPop, replacement)
+						}
+						onDirectDelete={() => applySelectionDirectEdit(selectionPop, "")}
+						onViewRaw={() => {
+							toggleRawView(selectionPop.nodeId);
+							setSelectionPop(null);
+							window.getSelection()?.removeAllRanges();
+						}}
 						onDismiss={() => setSelectionPop(null)}
 					/>
 				) : null}
@@ -1429,143 +2083,14 @@ export function PlayFloorList({
 						needsModel={session.needsModel}
 						onChanged={session.refresh}
 					/>
-				) : null}
-				{streaming === null ? null : (
-					<>
-						{streaming.pushLabel === null ? null : (
-							<div className="pushmark">▸ {streaming.pushLabel}</div>
-						)}
-						{shouldRenderOptimisticSaid(nodes, streaming) ? (
-							<div className="said">
-								<div className="said-bubble">
-									<p>{streaming.said}</p>
-								</div>
-							</div>
-						) : null}
-						<article className="flr" ref={lastRef}>
-							<div className="prose-col">
-								<div className="flr-head-bar">
-									<span className="flr-no-pill">
-										{streaming.error ? "生成中断" : "正在写"}
-									</span>
-								</div>
-								<div className="prose">
-									{stageNames.length > 0 ? (
-										<div className="stages">
-											{stageNames.map((name, index) => (
-												<span
-													key={name}
-													className={index <= stageReached ? "on" : undefined}
-												>
-													{name}
-												</span>
-											))}
-										</div>
-									) : null}
-									{streaming.checks.length > 0 ? (
-										<div className="checks">
-											{streaming.checks.map((check) => (
-												<span key={check}>{check}</span>
-											))}
-										</div>
-									) : null}
-									{streaming.thinking && streaming.thinking.trim() !== "" ? (
-										<details className="stream-thinking" data-non-prose="true">
-											<summary>
-												{streaming.text.trim() === "" &&
-												streaming.blocks === null &&
-												streaming.error === null
-													? `正在构思（已用 ${elapsedSec} 秒 · 已思考 ${streaming.thinking.length} 字）`
-													: `查看本轮思考（${streaming.thinking.length} 字）`}
-											</summary>
-											<p>{streaming.thinking}</p>
-										</details>
-									) : null}
-									{streaming.blocks !== null ? (
-										<Prose
-											items={streaming.blocks}
-											nodeId={null}
-											hideStatus={!statusOn}
-										/>
-									) : streaming.text.trim() === "" &&
-										streaming.error === null ? (
-										<p className="muted caret">
-											{elapsedSec >= 3
-												? `正在构思中（已等待 ${elapsedSec} 秒）…`
-												: "正在构思…"}
-										</p>
-									) : (
-										<div className="stream-prose-wrap">
-											<Prose
-												items={[
-													{
-														kind: "text",
-														text: stripUnclosedStreamingMeta(streaming.text),
-													},
-												]}
-												nodeId={null}
-												hideStatus={!statusOn}
-											/>
-											{streaming.error === null ? (
-												<span className="caret" aria-hidden="true" />
-											) : null}
-										</div>
-									)}
-									{streaming.error === null
-										? null
-										: (() => {
-												const friendly = formatFriendlyModelError(
-													streaming.error,
-												);
-												const showConfigLink =
-													streaming.noChannel === true ||
-													friendly.needsModelConfig;
-												return (
-													<div className="v4err err-card" role="alert">
-														<div className="err-card-head">
-															<span>{friendly.summary}</span>
-															<div className="err-card-acts">
-																{showConfigLink ? (
-																	<TLink className="btn gold sm" to="/settings">
-																		前往配置模型 →
-																	</TLink>
-																) : null}
-																{streaming.retry !== undefined ? (
-																	<button
-																		type="button"
-																		className={
-																			showConfigLink ? "btn sm" : "btn gold sm"
-																		}
-																		onClick={streaming.retry}
-																	>
-																		重试上一轮
-																	</button>
-																) : null}
-																<button
-																	type="button"
-																	className="btn ghost sm"
-																	onClick={() => setStreaming(null)}
-																>
-																	知道了
-																</button>
-															</div>
-														</div>
-														{friendly.detail !== null ? (
-															<details className="err-detail">
-																<summary>查看原始错误</summary>
-																<code>{friendly.detail}</code>
-															</details>
-														) : null}
-													</div>
-												);
-											})()}
-								</div>
-							</div>
-							<aside className="notes">
-								<span className="fno">正在写</span>
-							</aside>
-						</article>
-					</>
+				) : (
+					<StreamingFloorSection
+						nodes={nodes}
+						streaming={streaming}
+						statusOn={statusOn}
+						lastRef={lastRef}
+						onDismiss={() => setStreaming(null)}
+					/>
 				)}
 				<div ref={session.bottomRef} aria-hidden="true" />
 			</div>

@@ -1,5 +1,7 @@
 import { validateBlockSpanBoundary } from "@dramaticer/core/blocks";
 import type { NodeCorrectRequest } from "@dramaticer/protocol";
+import { useEffect, useState } from "react";
+import { isImeComposing } from "./ui";
 
 export type NodeCorrectMode = NonNullable<NodeCorrectRequest["mode"]>;
 
@@ -263,24 +265,74 @@ export function extractProseSelection(
 	return { ...resolved, top, bottom, left };
 }
 
+/** 基于精确 `[start, end]` 生成 0-LLM 微编辑后的新楼层原文（严守 I4，仅返回新字符串，不修改原文）。 */
+export function applyRawRangeEdit(
+	raw: string,
+	range: { readonly start: number; readonly end: number },
+	replacement: string,
+): { readonly nextRaw: string } | { readonly error: string } {
+	if (
+		!Number.isInteger(range.start) ||
+		!Number.isInteger(range.end) ||
+		range.start < 0 ||
+		range.end > raw.length ||
+		range.start >= range.end
+	) {
+		return { error: "选区范围无效，请重新划选" };
+	}
+	try {
+		validateBlockSpanBoundary(raw, range.start, range.end, "replace");
+	} catch (error) {
+		return {
+			error: error instanceof Error ? error.message : String(error),
+		};
+	}
+	const nextRaw =
+		raw.slice(0, range.start) + replacement + raw.slice(range.end);
+	if (nextRaw.trim() === "") {
+		return { error: "不能把整楼正文删空" };
+	}
+	return { nextRaw };
+}
+
 export function SelectionRewritePopover({
 	selection,
 	disabled,
 	onChoose,
+	onDirectEdit,
+	onDirectDelete,
+	onViewRaw,
 	onDismiss,
 }: {
 	readonly selection: ProseSelectionTarget;
 	readonly disabled: boolean;
 	readonly onChoose: (mode: NodeCorrectMode) => void;
+	readonly onDirectEdit?: (
+		replacement: string,
+	) => Promise<boolean> | boolean | undefined;
+	readonly onDirectDelete?: () => Promise<boolean> | boolean | undefined;
+	readonly onViewRaw?: () => void;
 	readonly onDismiss: () => void;
 }) {
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState(selection.quote);
+	const [saving, setSaving] = useState(false);
+	const selKey = `${selection.nodeId}:${selection.range?.start ?? -1}:${selection.range?.end ?? -1}:${selection.quote}`;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 选区变化时重置就地修改草稿
+	useEffect(() => {
+		setEditing(false);
+		setDraft(selection.quote);
+		setSaving(false);
+	}, [selKey, selection.quote]);
+
 	const replaceDisabled =
-		disabled || selection.replaceDisabledReason !== undefined;
+		disabled || saving || selection.replaceDisabledReason !== undefined;
+	const directDisabled = replaceDisabled || selection.range === undefined;
 	const truncateDisabled =
-		disabled || selection.truncateDisabledReason !== undefined;
+		disabled || saving || selection.truncateDisabledReason !== undefined;
 	const disabledHint =
 		selection.replaceDisabledReason ?? selection.truncateDisabledReason;
-	const popHeight = disabledHint === undefined ? 42 : 68;
+	const popHeight = editing ? 148 : disabledHint === undefined ? 48 : 74;
 	const gap = 10;
 	let safeTop = 58;
 	let safeBottom =
@@ -320,8 +372,11 @@ export function SelectionRewritePopover({
 	) {
 		return null;
 	}
+	const targetWidth = editing ? 360 : 460;
 	const popWidth =
-		typeof window === "undefined" ? 290 : Math.min(290, window.innerWidth - 24);
+		typeof window === "undefined"
+			? targetWidth
+			: Math.min(targetWidth, window.innerWidth - 24);
 	const clampedLeft =
 		typeof window === "undefined"
 			? selection.left
@@ -338,9 +393,37 @@ export function SelectionRewritePopover({
 		: canPlaceBelow
 			? belowTop
 			: Math.max(safeTop, Math.min(aboveTop, safeBottom - popHeight));
+
+	const runDirectDelete = async () => {
+		if (onDirectDelete === undefined || directDisabled) return;
+		setSaving(true);
+		try {
+			await onDirectDelete();
+		} finally {
+			setSaving(false);
+		}
+	};
+
+	const submitDirectEdit = async () => {
+		if (onDirectEdit === undefined || directDisabled) return;
+		if (draft === selection.quote) {
+			setEditing(false);
+			return;
+		}
+		setSaving(true);
+		try {
+			const ok = await onDirectEdit(draft);
+			if (ok !== false) {
+				setEditing(false);
+			}
+		} finally {
+			setSaving(false);
+		}
+	};
+
 	return (
 		<div
-			className="sel-rewrite-pop"
+			className={editing ? "sel-rewrite-pop is-editing" : "sel-rewrite-pop"}
 			role="toolbar"
 			aria-label="选段重写操作"
 			style={{
@@ -348,58 +431,149 @@ export function SelectionRewritePopover({
 				top: `${resolvedTop}px`,
 				left: `${clampedLeft}px`,
 				zIndex: 62,
-				display: "flex",
-				flexWrap: disabledHint === undefined ? "nowrap" : "wrap",
-				alignItems: "center",
-				gap: 6,
-				padding: "4px 6px",
-				borderRadius: 10,
-				background: "var(--sheet)",
-				border: "1px solid var(--line)",
-				boxShadow: "var(--lift)",
+				width: editing ? `${popWidth}px` : undefined,
 				maxWidth: "calc(100vw - 24px)",
 			}}
 		>
-			<button
-				type="button"
-				className="btn sm"
-				disabled={replaceDisabled}
-				title={selection.replaceDisabledReason}
-				onClick={() => onChoose("replace")}
-			>
-				改这句
-			</button>
-			<button
-				type="button"
-				className="btn gold sm"
-				disabled={truncateDisabled}
-				title={selection.truncateDisabledReason}
-				onClick={() => onChoose("truncate_continue")}
-			>
-				从此处截断续写
-			</button>
-			<button
-				type="button"
-				className="btn ghost sm"
-				onClick={() => {
-					void navigator.clipboard?.writeText(selection.quote);
-					onDismiss();
-				}}
-			>
-				复制
-			</button>
-			<button
-				type="button"
-				className="btn ghost sm"
-				aria-label="关闭选段操作"
-				onClick={onDismiss}
-			>
-				×
-			</button>
-			{disabledHint === undefined ? null : (
-				<span className="muted" style={{ fontSize: "0.75rem" }}>
-					{disabledHint}
-				</span>
+			{editing ? (
+				<form
+					className="sel-direct-form"
+					onSubmit={(event) => {
+						event.preventDefault();
+						void submitDirectEdit();
+					}}
+				>
+					<div className="sel-direct-head">
+						<span className="muted">就地修改（不调用模型，保存为新版本）</span>
+					</div>
+					<textarea
+						// biome-ignore lint/a11y/noAutofocus: 点击就地修改后直接聚焦输入框
+						autoFocus
+						className="v4in sel-direct-input"
+						rows={3}
+						aria-label="就地修改选中文字"
+						value={draft}
+						disabled={saving}
+						onChange={(event) => setDraft(event.target.value)}
+						onKeyDown={(event) => {
+							if (isImeComposing(event)) return;
+							if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+								event.preventDefault();
+								void submitDirectEdit();
+							} else if (event.key === "Escape" && !saving) {
+								event.preventDefault();
+								event.stopPropagation();
+								setEditing(false);
+							}
+						}}
+					/>
+					<div className="sel-direct-acts">
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={saving}
+							onClick={() => setEditing(false)}
+						>
+							取消
+						</button>
+						<button
+							type="submit"
+							className="btn gold sm"
+							disabled={saving || draft === selection.quote}
+						>
+							{saving ? "保存中…" : "保存修改"}
+						</button>
+					</div>
+				</form>
+			) : (
+				<>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={replaceDisabled}
+						title={selection.replaceDisabledReason}
+						onClick={() => onChoose("replace")}
+					>
+						改这句
+					</button>
+					<button
+						type="button"
+						className="btn gold sm"
+						disabled={truncateDisabled}
+						title={selection.truncateDisabledReason}
+						onClick={() => onChoose("truncate_continue")}
+					>
+						从此处截断续写
+					</button>
+					{onDirectEdit === undefined ? null : (
+						<button
+							type="button"
+							className="btn sm"
+							disabled={directDisabled}
+							title={
+								selection.replaceDisabledReason ??
+								(selection.range === undefined
+									? "请精确在单段正文内划选"
+									: "不调用模型，直接修改选中文字并保存为新版本")
+							}
+							onClick={() => {
+								setDraft(selection.quote);
+								setEditing(true);
+							}}
+						>
+							就地修改
+						</button>
+					)}
+					{onDirectDelete === undefined ? null : (
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={directDisabled}
+							title={
+								selection.replaceDisabledReason ??
+								(selection.range === undefined
+									? "请精确在单段正文内划选"
+									: "不调用模型，删除选中文字并保存为新版本")
+							}
+							onClick={() => void runDirectDelete()}
+						>
+							删除选中
+						</button>
+					)}
+					{onViewRaw === undefined ? null : (
+						<button
+							type="button"
+							className="btn ghost sm"
+							title="查看本楼只读原文（不会修改原文）"
+							onClick={onViewRaw}
+						>
+							查看原文
+						</button>
+					)}
+					<button
+						type="button"
+						className="btn ghost sm"
+						onClick={() => {
+							void navigator.clipboard?.writeText(selection.quote);
+							onDismiss();
+						}}
+					>
+						复制
+					</button>
+					<button
+						type="button"
+						className="btn ghost sm"
+						aria-label="关闭选段操作"
+						onClick={onDismiss}
+					>
+						×
+					</button>
+					{disabledHint === undefined ? null : (
+						<span className="muted" style={{ fontSize: "0.75rem" }}>
+							{disabledHint}
+						</span>
+					)}
+				</>
 			)}
 		</div>
 	);
