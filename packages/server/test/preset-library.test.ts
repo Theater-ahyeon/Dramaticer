@@ -382,5 +382,28 @@ describe("全局预设库 API 与新建故事随卡/自动套用预设", () => {
 				})
 			).status,
 		).toBe(404);
+
+		// 8. 随卡传入合法 JSON 对象但预设结构非法 -> 事务原子回滚，零孤儿故事且错误字段保留 presetJson
+		const storiesBeforeBad = store.listStories({ archived: "all" }).length;
+		const badPresetCardRes = await reqJson(
+			origin,
+			"POST",
+			"/api/stories/from-card",
+			{
+				card: { format: "json", data: sampleCardJson("不应落库的孤儿卡") },
+				presetJson: JSON.stringify({ prompts: "bad" }),
+			},
+		);
+		expect(badPresetCardRes.status).toBe(400);
+		const badPresetBody = (await badPresetCardRes.json()) as {
+			readonly error: {
+				readonly code: string;
+				readonly details?: { readonly path?: string };
+			};
+		};
+		expect(badPresetBody.error.details?.path).toBe("presetJson");
+		expect(store.listStories({ archived: "all" }).length).toBe(
+			storiesBeforeBad,
+		);
 	});
 });

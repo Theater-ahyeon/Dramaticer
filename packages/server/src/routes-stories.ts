@@ -390,20 +390,20 @@ export async function handleCreateFromCard(
 				cardName: parsed.parsedCard.name,
 				prepared: preparedMedia,
 			});
+			afterCardImport(
+				options.store,
+				storyId,
+				parsed.parsedCard,
+				request.card.data,
+				cardCodec,
+			);
+			applyResolvedStoryPreset(options, storyId, resolvedPreset);
 			return result;
 		});
 	} catch (error) {
 		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
-	afterCardImport(
-		options.store,
-		storyId,
-		parsed.parsedCard,
-		request.card.data,
-		cardCodec,
-	);
-	applyResolvedStoryPreset(options, storyId, resolvedPreset);
 	const scopeState = readStoryPluginScopeState(options.store, storyId);
 	const pluginSwitches = scopeState.resolved.switches;
 	if (pluginSwitches["native.living-world"] === true) {

@@ -55,7 +55,6 @@ export function GlobalSettings() {
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [proseFont, setProseFontState] = useState<ProseFont>(storedProseFont);
 	const [advanced, setAdvanced] = useState(0);
-	const [visualExpanded, setVisualExpanded] = useState(false);
 
 	useEffect(() => onThemeChange(setThemeState), []);
 	useEffect(() => onProseFontChange(setProseFontState), []);
@@ -193,25 +192,9 @@ export function GlobalSettings() {
 								生图后端与工作流模板跨所有故事共用；具体故事的视觉舞台与逐段朗读开关请前往对应故事的「设置
 								· 功能」启用。
 							</p>
-							<div className="wizard-row" style={{ marginTop: 12 }}>
-								<button
-									type="button"
-									className="btn"
-									aria-expanded={visualExpanded}
-									onClick={() => setVisualExpanded((value) => !value)}
-								>
-									{visualExpanded
-										? "收起全局生图配置"
-										: "配置全局生图后端与模板"}
-								</button>
-							</div>
-							{visualExpanded ? (
-								<Suspense
-									fallback={<p className="muted">正在加载视觉控制台…</p>}
-								>
-									<LazyImageSettings storyId={null} />
-								</Suspense>
-							) : null}
+							<Suspense fallback={<p className="muted">正在加载视觉控制台…</p>}>
+								<LazyImageSettings storyId={null} />
+							</Suspense>
 						</div>
 					) : null}
 
