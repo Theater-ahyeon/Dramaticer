@@ -98,6 +98,8 @@ export function extractBlockedDomainHost(rawTarget: string): string | null {
 		if (
 			host.length === 0 ||
 			host === "localhost" ||
+			host === "sandbox.local" ||
+			host.endsWith(".sandbox.local") ||
 			host.startsWith("127.") ||
 			host === "[::1]"
 		) {

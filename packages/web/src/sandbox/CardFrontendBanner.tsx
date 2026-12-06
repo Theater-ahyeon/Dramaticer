@@ -15,6 +15,14 @@ export interface PublicAssetPartition {
 	readonly pendingPublicCount: number;
 }
 
+/** 沙箱内部虚拟占位域名（用于避免 about:srcdoc 构造 URL 失败），绝不提示玩家放行。 */
+export function isVirtualSandboxDomain(domain: string): boolean {
+	const normalized = domain.trim().toLowerCase().replace(/\.$/, "");
+	return (
+		normalized === "sandbox.local" || normalized.endsWith(".sandbox.local")
+	);
+}
+
 /**
  * 将检测到的沙箱域名按安全分组拆分为待放行的公共媒体/前端库，以及必须手动审批的联网接口（I18）。
  */
@@ -29,6 +37,9 @@ export function partitionPublicAssetSuggestions(
 	const pendingCdn: string[] = [];
 	const skippedApi: string[] = [];
 	for (const item of suggestions) {
+		if (isVirtualSandboxDomain(item.domain)) {
+			continue;
+		}
 		if (item.suggestedGroup === "api") {
 			if (!allowedApi.has(item.domain) && !skippedApi.includes(item.domain)) {
 				skippedApi.push(item.domain);

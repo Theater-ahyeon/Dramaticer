@@ -14,6 +14,8 @@ describe("A1 前端沙箱：离线 Vue 注入、高度握手与公共外链安�
 				{ domain: "example.org", suggestedGroup: "media" },
 				{ domain: "cdn.example.invalid", suggestedGroup: "cdn" },
 				{ domain: "api.example.invalid", suggestedGroup: "api" },
+				{ domain: "sandbox.local", suggestedGroup: "cdn" },
+				{ domain: "sub.sandbox.local", suggestedGroup: "api" },
 			],
 			{
 				media: ["example.org"],

@@ -27,6 +27,7 @@ import type { FloorFrameRejection } from "../components/chat/FloorFrame";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import {
 	CardFrontendBanner,
+	isVirtualSandboxDomain,
 	partitionPublicAssetSuggestions,
 } from "../sandbox/CardFrontendBanner";
 import { FloorImageList } from "./FloorImages";
@@ -2079,7 +2080,7 @@ export function PlayFloorList({
 						const host = (
 							targetUrl.port ? targetUrl.host : targetUrl.hostname
 						).toLowerCase();
-						if (host !== "") {
+						if (host !== "" && !isVirtualSandboxDomain(host)) {
 							handlersRef.current.session.addBlockedDomain(host);
 						}
 					} catch {

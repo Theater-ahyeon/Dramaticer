@@ -364,6 +364,22 @@ describe("A3 沙箱 indexedDB 代理、allowDynamicEval CSP、诊断与路由清
 			suggestedGroup: "api",
 		});
 
+		// 虚拟占位域名 sandbox.local 不产生诊断卡片或外部资源放行提示
+		expect(
+			diagnoseSandboxViolation({
+				rejection: "network",
+				target: "//sandbox.local/script.js",
+				reason: "script-src",
+			}),
+		).toBeNull();
+		expect(
+			diagnoseSandboxViolation({
+				rejection: "network",
+				target: "sandbox.local",
+				reason: "connect-src",
+			}),
+		).toBeNull();
+
 		expect(diagnoseSandboxCapabilityDenied("writeState")).toMatchObject({
 			kind: "missing-capability",
 			capability: "writeState",
