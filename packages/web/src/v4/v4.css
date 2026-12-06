@@ -2885,7 +2885,6 @@ fieldset.send-kind {
 		max-width: 78vw;
 	}
 	.prose p {
-		font-size: 15.5px;
 		text-align: left;
 	}
 }
@@ -7541,6 +7540,40 @@ dialog.shortcuts-dialog::backdrop {
 	align-items: center;
 	gap: 4px;
 	flex: none;
+}
+.cmp-ooc-badge {
+	grid-area: note;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 5px 10px;
+	border-radius: var(--r-sm);
+	background: var(--gold-wash);
+	color: var(--gold-ink);
+	font-size: 12.5px;
+}
+.sz-field {
+	display: grid;
+	gap: 6px;
+}
+.sz-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.sz-chips .chip {
+	font-size: 12px;
+	padding: 3px 9px;
+}
+@media (pointer: coarse) {
+	.flr-head-bar {
+		flex-wrap: wrap;
+		row-gap: 4px;
+	}
+	.flr-head-bar .btn.sm {
+		min-height: 36px;
+	}
 }
 @media (max-width: 768px) {
 	.readprefs-pop {

@@ -401,8 +401,13 @@ export function AssistantChatPane({
 							value={input}
 							onChange={(event) => onInputChange(event.target.value)}
 							onKeyDown={(event) => {
+								const isTouch =
+									typeof window !== "undefined" &&
+									typeof window.matchMedia === "function" &&
+									window.matchMedia("(pointer: coarse)").matches;
 								if (
 									isImeComposing(event) ||
+									isTouch ||
 									event.key !== "Enter" ||
 									event.shiftKey
 								) {

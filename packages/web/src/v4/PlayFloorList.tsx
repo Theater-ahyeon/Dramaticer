@@ -1,13 +1,18 @@
 import type { RerollReason } from "@dramaticer/core";
 import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import type { TtsAttributedParagraph } from "@dramaticer/protocol";
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
-import { FloorFrame } from "../components/chat/FloorFrame";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import { FloorImageList } from "./FloorImages";
 import { Prose, type ProseTtsProps } from "./FloorProse";
 import { Opening } from "./Opening";
+
+const FloorFrame = lazy(() =>
+	import("../components/chat/FloorFrame").then((m) => ({
+		default: m.FloorFrame,
+	})),
+);
 import {
 	type NodeCorrectMode,
 	type ProseSelectionTarget,
@@ -959,55 +964,59 @@ export function PlayFloorList({
 														</button>
 													</div>
 												) : null}
-												<FloorFrame
-													storyId={storyId}
-													render={frame}
-													allowedDomainGroups={
-														sandbox.data?.allowedDomainGroups
-													}
-													allowedDomains={sandbox.data?.allowedDomains ?? []}
-													grantedCapabilities={
-														sandbox.data?.grantedCapabilities ?? []
-													}
-													headNodeId={session.headNodeId}
-													headRevision={session.headRevision ?? undefined}
-													onSendMessage={(message) =>
-														session.send(message, null)
-													}
-													onFillInput={session.setText}
-													onFloorsMutated={session.refresh}
-													onRejected={(rejection) => {
-														if (rejection.kind === "network") {
-															try {
-																const targetUrl = new URL(rejection.target);
-																const host = (
-																	targetUrl.port
-																		? targetUrl.host
-																		: targetUrl.hostname
-																).toLowerCase();
-																if (host !== "") {
-																	session.addBlockedDomain(host);
-																}
-															} catch {
-																// 忽略非 URL 目标。
-															}
+												<Suspense fallback={null}>
+													<FloorFrame
+														storyId={storyId}
+														render={frame}
+														allowedDomainGroups={
+															sandbox.data?.allowedDomainGroups
 														}
-														api
-															.recordSandboxRejection(storyId, {
-																nodeId: rejection.nodeId,
-																renderer: rejection.renderer,
-																kind: rejection.kind,
-																target: rejection.target,
-																reason: rejection.reason,
-															})
-															.catch(() => {});
-													}}
-												/>
-												<FloorImageList
-													images={node.images}
-													workflows={imageWorkflows.data?.workflows ?? []}
-													onChanged={session.reloadPath}
-												/>
+														allowedDomains={sandbox.data?.allowedDomains ?? []}
+														grantedCapabilities={
+															sandbox.data?.grantedCapabilities ?? []
+														}
+														headNodeId={session.headNodeId}
+														headRevision={session.headRevision ?? undefined}
+														onSendMessage={(message) =>
+															session.send(message, null)
+														}
+														onFillInput={session.setText}
+														onFloorsMutated={session.refresh}
+														onRejected={(rejection) => {
+															if (rejection.kind === "network") {
+																try {
+																	const targetUrl = new URL(rejection.target);
+																	const host = (
+																		targetUrl.port
+																			? targetUrl.host
+																			: targetUrl.hostname
+																	).toLowerCase();
+																	if (host !== "") {
+																		session.addBlockedDomain(host);
+																	}
+																} catch {
+																	// 忽略非 URL 目标。
+																}
+															}
+															api
+																.recordSandboxRejection(storyId, {
+																	nodeId: rejection.nodeId,
+																	renderer: rejection.renderer,
+																	kind: rejection.kind,
+																	target: rejection.target,
+																	reason: rejection.reason,
+																})
+																.catch(() => {});
+														}}
+													/>
+												</Suspense>
+												{node.images.length > 0 ? (
+													<FloorImageList
+														images={node.images}
+														workflows={imageWorkflows.data?.workflows ?? []}
+														onChanged={session.reloadPath}
+													/>
+												) : null}
 											</>
 										)}
 									</div>

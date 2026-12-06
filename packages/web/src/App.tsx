@@ -1,10 +1,13 @@
 import { Suspense, lazy } from "react";
 import { Link, Navigate, Route, Routes } from "react-router-dom";
 import { Backdrop } from "./v4/Backdrop";
-import { Library } from "./v4/Library";
 import { Login } from "./v4/Login";
-import { Play } from "./v4/Play";
 import { Shell } from "./v4/Shell";
+
+const Library = lazy(() =>
+	import("./v4/Library").then((m) => ({ default: m.Library })),
+);
+const Play = lazy(() => import("./v4/Play").then((m) => ({ default: m.Play })));
 
 const CanonLibrary = lazy(() =>
 	import("./v4/Canon").then((m) => ({ default: m.CanonLibrary })),

@@ -439,7 +439,7 @@ function buildProseElements(
 				key={key}
 				items={[item]}
 				nodeId={ctx.nodeId}
-				onChooseOption={ctx.onChooseOption ?? (() => {})}
+				onChooseOption={(_nodeId, choice) => ctx.onChooseOption?.(choice)}
 				rawOffset={blockStart}
 			/>,
 		);

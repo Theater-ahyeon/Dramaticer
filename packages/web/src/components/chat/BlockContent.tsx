@@ -1,4 +1,5 @@
 import type { DisplayedBlock, DisplayedContent } from "@dramaticer/protocol";
+import { Suspense, lazy } from "react";
 import {
 	blockViewKind,
 	contentRawLength,
@@ -6,7 +7,10 @@ import {
 	optionLinesOf,
 	plainTextOf,
 } from "../../v4/blocks";
-import { SandboxBlock } from "./SandboxBlock";
+
+const SandboxBlock = lazy(() =>
+	import("./SandboxBlock").then((m) => ({ default: m.SandboxBlock })),
+);
 
 export interface BlockContentProps {
 	readonly items: readonly DisplayedContent[];
@@ -191,14 +195,16 @@ function BlockView({
 				return <RawBlock block={block} />;
 			}
 			return (
-				<SandboxBlock
-					blockName={block.name}
-					template={block.display.template}
-					content={block.raw}
-					imageSource={imageSource}
-					nodeId={nodeId}
-					onChooseOption={onChooseOption}
-				/>
+				<Suspense fallback={null}>
+					<SandboxBlock
+						blockName={block.name}
+						template={block.display.template}
+						content={block.raw}
+						imageSource={imageSource}
+						nodeId={nodeId}
+						onChooseOption={onChooseOption}
+					/>
+				</Suspense>
 			);
 		}
 		case "raw":

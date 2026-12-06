@@ -17,8 +17,19 @@ async function newConversation(page: Page): Promise<void> {
 }
 
 async function sendAssistantMessage(page: Page, text: string): Promise<void> {
-	await page.getByLabel("给助手的消息").fill(text);
-	await page.getByLabel("给助手的消息").press("Enter");
+	const box = page.getByLabel("给助手的消息");
+	await box.fill(text);
+	const coarse = await page.evaluate(
+		() => window.matchMedia("(pointer: coarse)").matches,
+	);
+	if (coarse) {
+		await page
+			.locator(".assistant-composer")
+			.getByRole("button", { name: "发送" })
+			.click();
+	} else {
+		await box.press("Enter");
+	}
 }
 
 async function pathHead(page: Page, storyId: string): Promise<string | null> {

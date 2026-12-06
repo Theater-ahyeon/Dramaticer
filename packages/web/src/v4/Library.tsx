@@ -1,9 +1,20 @@
 import type { StoryOverviewView, StoryView } from "@dramaticer/protocol";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import {
+	type DragEvent,
+	Suspense,
+	lazy,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { NewStoryDialog, type NewStoryMode } from "./NewStoryDialog";
+import type { NewStoryMode } from "./NewStoryDialog";
 import { Cover, Num, TLink, errorText, sp, useLoad, useToast } from "./ui";
+
+const NewStoryDialog = lazy(() =>
+	import("./NewStoryDialog").then((m) => ({ default: m.NewStoryDialog })),
+);
 
 type ShelfSort = "recent" | "floors" | "title";
 
@@ -365,14 +376,16 @@ export function Library() {
 				</div>
 			</div>
 			{createMode !== null ? (
-				<NewStoryDialog
-					initialMode={createMode}
-					initialFile={droppedFile}
-					onClose={() => {
-						setCreateMode(null);
-						setDroppedFile(null);
-					}}
-				/>
+				<Suspense fallback={null}>
+					<NewStoryDialog
+						initialMode={createMode}
+						initialFile={droppedFile}
+						onClose={() => {
+							setCreateMode(null);
+							setDroppedFile(null);
+						}}
+					/>
+				</Suspense>
 			) : null}
 			{showArchived ? (
 				<section className="archived-shelf" aria-label="已移出书架">

@@ -146,7 +146,7 @@ export function PlayComposer({
 	} = session;
 
 	const slashNeedle =
-		!busy && /^\/[a-z]*$/i.test(text) ? text.slice(1).toLowerCase() : null;
+		!busy && /^\/[^\s/]*$/.test(text) ? text.slice(1).toLowerCase() : null;
 
 	const slashItems = useMemo(() => {
 		if (slashNeedle === null) return [];
@@ -532,6 +532,19 @@ export function PlayComposer({
 								</button>
 							))}
 						</div>
+					) : null}
+					{sendKind === "ooc" ? (
+						<output className="cmp-ooc-badge">
+							<span>导演提示（仅告知导演，不写入剧情历史）</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label="切回正文输入"
+								onClick={() => setSendKind("ic")}
+							>
+								切回正文 ×
+							</button>
+						</output>
 					) : null}
 					{sendKind === "note" ? (
 						<div className="cmp-note-row">

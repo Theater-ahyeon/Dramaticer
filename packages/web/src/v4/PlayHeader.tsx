@@ -1,9 +1,14 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
-import { ReadingPrefsPopover } from "./ReadingPrefsPopover";
 import type { BranchOption } from "./branch-tree";
+
+const ReadingPrefsPopover = lazy(() =>
+	import("./ReadingPrefsPopover").then((m) => ({
+		default: m.ReadingPrefsPopover,
+	})),
+);
 import { useShellActions } from "./shell-actions";
 import {
 	exportStoryBookFile,
@@ -251,10 +256,14 @@ export function PlayHeader({
 							>
 								Aa
 							</button>
-							<ReadingPrefsPopover
-								open={readPrefsOpen}
-								onClose={onCloseReadPrefs ?? (() => {})}
-							/>
+							{readPrefsOpen ? (
+								<Suspense fallback={null}>
+									<ReadingPrefsPopover
+										open={readPrefsOpen}
+										onClose={onCloseReadPrefs ?? (() => {})}
+									/>
+								</Suspense>
+							) : null}
 						</span>
 					) : null}
 					<button

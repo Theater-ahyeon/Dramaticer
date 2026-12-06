@@ -6,12 +6,10 @@ import type {
 	ReplayMode,
 	StoryDockView,
 } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { DirectionPanel } from "./Direction";
 import { DockHealthBar } from "./DockHealthBar";
-import { StagePanelView } from "./StagePanelView";
 import { localizeDisplayValue, localizeFieldName } from "./memory-localize";
 import {
 	Editable,
@@ -22,6 +20,13 @@ import {
 	useHorizontalScrollAffordance,
 	useLoad,
 } from "./ui";
+
+const DirectionPanel = lazy(() =>
+	import("./Direction").then((m) => ({ default: m.DirectionPanel })),
+);
+const StagePanelView = lazy(() =>
+	import("./StagePanelView").then((m) => ({ default: m.StagePanelView })),
+);
 
 export type DockTab = "stage" | "dir" | "mem" | "ctx";
 
@@ -83,6 +88,7 @@ export function Dock({
 	tab,
 	onTab,
 	tick,
+	visible = true,
 	onChanged,
 	onOpenContextFull,
 	backgroundHealth,
@@ -97,6 +103,7 @@ export function Dock({
 	readonly tab: DockTab;
 	readonly onTab: (tab: DockTab) => void;
 	readonly tick: number;
+	readonly visible?: boolean;
 	readonly onChanged: () => void;
 	readonly onOpenContextFull?: (nodeId: string | null) => void;
 	readonly backgroundHealth?: BackgroundHealthView | null;
@@ -109,13 +116,19 @@ export function Dock({
 }) {
 	const act = useAct();
 	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(tab);
-	const memory = useLoad<StoryDockView>(
-		() => api.get(sp(storyId, "/dock")),
-		[storyId, tick],
+	const memory = useLoad<StoryDockView | null>(
+		() =>
+			visible
+				? api.get<StoryDockView>(sp(storyId, "/dock"))
+				: Promise.resolve(null),
+		[storyId, tick, visible],
 	);
-	const context = useLoad<ContextBreakdownResponse>(
-		() => api.get(sp(storyId, "/context")),
-		[storyId, tick],
+	const context = useLoad<ContextBreakdownResponse | null>(
+		() =>
+			visible
+				? api.get<ContextBreakdownResponse>(sp(storyId, "/context"))
+				: Promise.resolve(null),
+		[storyId, tick, visible],
 	);
 	const fetchedChannels = useLoad<ChannelsView | null>(
 		() =>
@@ -182,18 +195,22 @@ export function Dock({
 			<div className="dock-scroll">
 				{tab === "stage" ? (
 					<div className="sec">
-						<StagePanelView storyId={storyId} tick={tick} />
+						<Suspense fallback={<p className="muted">正在读取舞台…</p>}>
+							<StagePanelView storyId={storyId} tick={tick} />
+						</Suspense>
 					</div>
 				) : null}
 
 				{tab === "dir" ? (
 					<div className="sec">
-						<DirectionPanel
-							storyId={storyId}
-							compact
-							tick={tick}
-							onChanged={onChanged}
-						/>
+						<Suspense fallback={<p className="muted">正在读取导演面板…</p>}>
+							<DirectionPanel
+								storyId={storyId}
+								compact
+								tick={tick}
+								onChanged={onChanged}
+							/>
+						</Suspense>
 					</div>
 				) : null}
 

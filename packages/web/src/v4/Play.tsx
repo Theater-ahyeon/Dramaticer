@@ -6,8 +6,7 @@ import { Dock } from "./Dock";
 import { PlayComposer } from "./PlayComposer";
 import { PlayFloorList } from "./PlayFloorList";
 import { PlayHeader } from "./PlayHeader";
-import { PlaySearchBar, type PlaySearchMode } from "./PlaySearchBar";
-import { SessionZeroModal } from "./SessionZeroModal";
+import type { PlaySearchMode } from "./PlaySearchBar";
 import { usePaletteCommands } from "./Shell";
 import { TLink } from "./ui";
 import { usePlaySession } from "./usePlaySession";
@@ -17,6 +16,12 @@ const BranchTreeDrawer = lazy(() =>
 );
 const ContextFullModal = lazy(() =>
 	import("./ContextFullModal").then((m) => ({ default: m.ContextFullModal })),
+);
+const PlaySearchBar = lazy(() =>
+	import("./PlaySearchBar").then((m) => ({ default: m.PlaySearchBar })),
+);
+const SessionZeroModal = lazy(() =>
+	import("./SessionZeroModal").then((m) => ({ default: m.SessionZeroModal })),
 );
 const StageModeView = lazy(() =>
 	import("./StageModeView").then((m) => ({ default: m.StageModeView })),
@@ -235,21 +240,25 @@ export function Play() {
 						onOpenDock={() => session.setDockOpen(true)}
 						onReloadStory={session.story.reload}
 					/>
-					<PlaySearchBar
-						open={searchOpen}
-						mode={searchMode}
-						onModeChange={setSearchMode}
-						onClose={() => setSearchOpen(false)}
-						nodes={session.nodes}
-						metaById={session.metaById}
-						hasMore={session.path.data?.hasMore === true}
-						onLoadOlder={session.loadOlder}
-						bookmarks={session.bookmarks}
-						onJumpNode={session.jumpToNode}
-						onJumpFloorNo={session.jumpToFloorNo}
-						onUpdateBookmarkNote={session.updateFloorBookmarkNote}
-						onRemoveBookmark={session.removeFloorBookmark}
-					/>
+					{searchOpen ? (
+						<Suspense fallback={null}>
+							<PlaySearchBar
+								open={searchOpen}
+								mode={searchMode}
+								onModeChange={setSearchMode}
+								onClose={() => setSearchOpen(false)}
+								nodes={session.nodes}
+								metaById={session.metaById}
+								hasMore={session.path.data?.hasMore === true}
+								onLoadOlder={session.loadOlder}
+								bookmarks={session.bookmarks}
+								onJumpNode={session.jumpToNode}
+								onJumpFloorNo={session.jumpToFloorNo}
+								onUpdateBookmarkNote={session.updateFloorBookmarkNote}
+								onRemoveBookmark={session.removeFloorBookmark}
+							/>
+						</Suspense>
+					) : null}
 					{szBanner ? (
 						<aside className="sz-banner" aria-label="开局校准引导">
 							<span className="muted">
@@ -364,6 +373,7 @@ export function Play() {
 						tab={session.dockTab}
 						onTab={session.setDockTab}
 						tick={session.dockTick}
+						visible={!desktopDockCollapsed || session.dockOpen}
 						onChanged={session.refresh}
 						onOpenContextFull={session.openContextFull}
 						backgroundHealth={session.backgroundHealth}
@@ -398,19 +408,23 @@ export function Play() {
 					/>
 				</Suspense>
 			) : null}
-			<SessionZeroModal
-				key={storyId}
-				storyId={storyId}
-				open={szModalOpen}
-				onClose={() => setSzModalOpen(false)}
-				onSaved={() => {
-					dismissSzBanner();
-					session.refresh();
-				}}
-				onSkipped={() => {
-					dismissSzBanner();
-				}}
-			/>
+			{szModalOpen ? (
+				<Suspense fallback={null}>
+					<SessionZeroModal
+						key={storyId}
+						storyId={storyId}
+						open={szModalOpen}
+						onClose={() => setSzModalOpen(false)}
+						onSaved={() => {
+							dismissSzBanner();
+							session.refresh();
+						}}
+						onSkipped={() => {
+							dismissSzBanner();
+						}}
+					/>
+				</Suspense>
+			) : null}
 		</section>
 	);
 }
