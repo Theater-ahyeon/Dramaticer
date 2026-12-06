@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test } from "@playwright/test";
 import {
 	DB_PATH,
 	createImportedStory,
@@ -9,6 +9,16 @@ import {
 	login,
 	totalNodeCount,
 } from "./helpers";
+
+async function openBranchTree(page: Page): Promise<void> {
+	const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
+	if (!isCompact) {
+		await page.getByRole("button", { name: "打开分支树" }).click();
+		return;
+	}
+	await page.getByRole("button", { name: "故事菜单" }).click();
+	await page.getByRole("menuitem", { name: "打开分支树" }).click();
+}
 
 test.beforeEach(async ({ page }) => {
 	await login(page);
@@ -189,7 +199,7 @@ test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从
 	}
 
 	await page.goto(`/stories/${storyId}/play`);
-	await page.getByRole("button", { name: "打开分支树" }).click();
+	await openBranchTree(page);
 	const drawer = page.getByRole("dialog", { name: "分支树" });
 	await expect(drawer).toBeVisible();
 	await expect(drawer.locator(".branchtree-list")).toBeVisible();
@@ -216,7 +226,7 @@ test("BranchTreeDrawer 懒加载打开、筛选、切到中段非叶节点并从
 	await expect(page.getByRole("combobox", { name: "分支" })).toHaveValue("");
 
 	if (isMobile) {
-		await page.getByRole("button", { name: "打开分支树" }).click();
+		await openBranchTree(page);
 		await expect(drawer).toBeVisible();
 	}
 	await expect(drawer.locator(".branchtree-meta")).toContainText(

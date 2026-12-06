@@ -264,7 +264,10 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
 	const portalRef = useRef<HTMLDivElement | null>(null);
+	const panelRef = useRef<HTMLElement | null>(null);
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
+	const wasOpenRef = useRef(false);
+	const prevFocusRef = useRef<HTMLElement | null>(null);
 	const pendingOpsRef = useRef<PendingStorageOp[]>([]);
 	const flushTimerRef = useRef<number | null>(null);
 
@@ -277,8 +280,11 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		setDiagnosticCount(diagnostics.length);
 	}, [diagnostics.length, setDiagnosticCount]);
 
-	// 收起面板时为隐藏容器打上 inert，避免隐藏 iframe 抢占键盘 Tab 焦点环。
+	const hostReady = isActiveStory && bootstrap?.enabled === true;
+
+	// 收起面板时为隐藏容器打上 inert，避免隐藏 iframe 抢占键盘 Tab 焦点环；开板时将焦点移入面板，关板时归还焦点。
 	useEffect(() => {
+		if (!hostReady) return;
 		const el = portalRef.current;
 		if (el !== null) {
 			el.inert = openMode === "closed";
@@ -286,8 +292,37 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		if (openMode === "closed") {
 			setConfirmDisable(false);
 			setConfirmDynamicEval(false);
+			if (wasOpenRef.current) {
+				wasOpenRef.current = false;
+				const prev = prevFocusRef.current;
+				prevFocusRef.current = null;
+				if (prev?.isConnected && typeof prev.focus === "function") {
+					prev.focus({ preventScroll: true });
+				}
+			}
+			return;
 		}
-	}, [openMode]);
+		if (!wasOpenRef.current && panelRef.current !== null) {
+			wasOpenRef.current = true;
+			if (typeof document !== "undefined") {
+				const active = document.activeElement;
+				prevFocusRef.current = active instanceof HTMLElement ? active : null;
+			}
+			panelRef.current.focus({ preventScroll: true });
+		}
+	}, [openMode, hostReady]);
+
+	// window 级监听 Esc 关闭弹窗/抽屉/全屏，避免焦点落在顶栏或其他区域时 Esc 失效。
+	useEffect(() => {
+		if (!isActiveStory || openMode === "closed" || zoomed !== null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.key !== "Escape") return;
+			event.preventDefault();
+			closeHost();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [isActiveStory, openMode, zoomed, closeHost]);
 
 	// 换故事、重新加载或离开故事路由时彻底重置状态与报错，绝不向其它页面残留。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换或离开故事时清零所有沙箱宿主状态
@@ -841,6 +876,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			: "原卡交互面板";
 
 	return createPortal(
+		// biome-ignore lint/a11y/useKeyWithClickEvents: 遮罩点击关闭，键盘关闭已由 window 级 Escape 监听统一接管
 		<div
 			ref={portalRef}
 			key={storyId}
@@ -856,14 +892,10 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 					closeHost();
 				}
 			}}
-			onKeyDown={(event) => {
-				if (event.key === "Escape" && openMode !== "closed") {
-					event.preventDefault();
-					closeHost();
-				}
-			}}
 		>
 			<section
+				ref={panelRef}
+				tabIndex={-1}
 				className="story-sandbox-panel"
 				role={openMode === "closed" ? undefined : "dialog"}
 				aria-modal={

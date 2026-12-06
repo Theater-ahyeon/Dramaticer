@@ -139,6 +139,16 @@ export function travel(toPath: string, change: () => void): void {
 export type Theme = "auto" | "light" | "dark";
 export type DisplayTheme = Theme | "oled";
 
+export const DISPLAY_THEME_OPTIONS: readonly {
+	readonly v: DisplayTheme;
+	readonly label: string;
+}[] = [
+	{ v: "auto", label: "跟随系统" },
+	{ v: "light", label: "亮色" },
+	{ v: "dark", label: "暗色" },
+	{ v: "oled", label: "OLED 纯黑" },
+];
+
 const THEME_KEY = "dramaticer.theme";
 const OLED_KEY = "dramaticer.oled";
 const THEMES: readonly Theme[] = ["auto", "dark", "light"];

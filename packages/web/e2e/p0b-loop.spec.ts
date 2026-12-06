@@ -2,6 +2,16 @@ import { readFileSync } from "node:fs";
 import { type Locator, type Page, expect, test } from "@playwright/test";
 import { expectNoHorizontalOverflow, login } from "./helpers";
 
+async function openBranchTree(page: Page): Promise<void> {
+	const isCompact = (page.viewportSize()?.width ?? 1440) <= 520;
+	if (!isCompact) {
+		await page.getByRole("button", { name: "打开分支树" }).click();
+		return;
+	}
+	await page.getByRole("button", { name: "故事菜单" }).click();
+	await page.getByRole("menuitem", { name: "打开分支树" }).click();
+}
+
 const AUTHOR_NOTE = "作者注释：保持雨夜茶馆的微凉节奏。";
 const DROPPED_LORE_LEAD =
 	"关于旧茶馆门外守夜人巡夜规矩的补充记载与交接细则详情如下，请勿外传于不相干的过路人。";
@@ -338,7 +348,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await sendTurnViaUi(page, branchAChildPrompt);
 		await expect(page.locator("#script")).toContainText(branchAChildPrompt);
 
-		await page.getByRole("button", { name: "打开分支树" }).click();
+		await openBranchTree(page);
 		const treeDrawer = page.getByRole("dialog", { name: "分支树" });
 		await expect(treeDrawer).toBeVisible();
 
@@ -358,7 +368,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 		// 从分支树恢复回非叶中段节点 branchAMidText
 		if (isMobile) {
-			await page.getByRole("button", { name: "打开分支树" }).click();
+			await openBranchTree(page);
 			await expect(treeDrawer).toBeVisible();
 		}
 		await treeDrawer
@@ -366,7 +376,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 			.click();
 		if (isMobile) {
 			await expect(treeDrawer).toHaveCount(0);
-			await page.getByRole("button", { name: "打开分支树" }).click();
+			await openBranchTree(page);
 			await expect(treeDrawer).toBeVisible();
 		}
 		await expect(treeDrawer.locator(".branchtree-meta")).toContainText(
@@ -474,6 +484,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 		// ── 步骤 4：故事菜单导出 JSONL → 移出书架 → 展开已移出书架 → 恢复并核对楼层与分支完好 ──
 		await page.getByRole("button", { name: "故事菜单" }).click();
+		await page.getByRole("menuitem", { name: "导出故事" }).click();
 		const [download] = await Promise.all([
 			page.waitForEvent("download"),
 			page.getByRole("menuitem", { name: "导出聊天记录" }).click(),
@@ -549,7 +560,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await expect(page.locator("#script")).toContainText(
 			"请说明青铜徽记上的刻字含义。",
 		);
-		await page.getByRole("button", { name: "打开分支树" }).click();
+		await openBranchTree(page);
 		await expect(page.getByRole("dialog", { name: "分支树" })).toContainText(
 			branchAMidText,
 		);

@@ -10,6 +10,7 @@ import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
 import {
 	Editable,
+	Sw,
 	TLink,
 	Tog,
 	isImeComposing,
@@ -436,8 +437,12 @@ export function DirectionPage() {
 	const [askingOp, setAskingOp] = useState<BlueprintSuggestionOperation | null>(
 		null,
 	);
+	const [pendingSuggestionSince, setPendingSuggestionSince] = useState<
+		number | null
+	>(null);
 	const [busyId, setBusyId] = useState<string | null>(null);
-	const timersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+	const [pauseBusy, setPauseBusy] = useState(false);
+	const pendingBaselineRef = useRef(0);
 	const channels = useLoad(
 		() => api.getChannels().catch(() => null),
 		[storyId],
@@ -451,14 +456,38 @@ export function DirectionPage() {
 	const versions = useLoad(() => api.getBlueprintVersions(storyId), [storyId]);
 	const livingWorld = useLoad(() => api.getLivingWorld(storyId), [storyId]);
 	const [idea, setIdea] = useState("");
+	const suggestionCount = suggestions.data?.suggestions.length ?? 0;
 
-	useEffect(
-		() => () => {
-			for (const timer of timersRef.current) clearTimeout(timer);
-			timersRef.current = [];
-		},
-		[],
-	);
+	const startSuggestionPolling = useCallback(() => {
+		pendingBaselineRef.current = suggestionCount;
+		setPendingSuggestionSince(Date.now());
+	}, [suggestionCount]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时重置建议生成等待态
+	useEffect(() => {
+		setPendingSuggestionSince(null);
+	}, [storyId]);
+
+	useEffect(() => {
+		if (pendingSuggestionSince === null) return;
+		const timer = window.setInterval(() => {
+			if (Date.now() - pendingSuggestionSince > 30_000) {
+				setPendingSuggestionSince(null);
+			} else {
+				suggestions.reload();
+			}
+		}, 3000);
+		return () => window.clearInterval(timer);
+	}, [pendingSuggestionSince, suggestions.reload]);
+
+	useEffect(() => {
+		if (
+			pendingSuggestionSince !== null &&
+			suggestionCount > pendingBaselineRef.current
+		) {
+			setPendingSuggestionSince(null);
+		}
+	}, [pendingSuggestionSince, suggestionCount]);
 
 	useEffect(
 		() =>
@@ -488,7 +517,7 @@ export function DirectionPage() {
 		useCallback(
 			() => [
 				{
-					label: "让 AI 补全剧情走向",
+					label: "补全剧情走向",
 					run: () => {
 						if (needsModel) {
 							toast("请先前往「全局设置」连接模型");
@@ -496,12 +525,15 @@ export function DirectionPage() {
 						}
 						void api
 							.requestBlueprintSuggestions(storyId, { operation: "complete" })
-							.then(() => toast("已经交给后台"))
+							.then(() => {
+								startSuggestionPolling();
+								toast("正在后台生成建议");
+							})
 							.catch(() => toast("没能交给后台"));
 					},
 				},
 				{
-					label: "让 AI 找剧情走向的漏洞",
+					label: "检查剧情走向漏洞",
 					run: () => {
 						if (needsModel) {
 							toast("请先前往「全局设置」连接模型");
@@ -511,12 +543,15 @@ export function DirectionPage() {
 							.requestBlueprintSuggestions(storyId, {
 								operation: "find-flaws",
 							})
-							.then(() => toast("已经交给后台"))
+							.then(() => {
+								startSuggestionPolling();
+								toast("正在后台生成建议");
+							})
 							.catch(() => toast("没能交给后台"));
 					},
 				},
 			],
-			[storyId, toast, needsModel],
+			[storyId, toast, needsModel, startSuggestionPolling],
 		),
 	);
 
@@ -536,12 +571,8 @@ export function DirectionPage() {
 					}),
 				() => {
 					setIdea("");
+					startSuggestionPolling();
 					toast("已提交给后台生成建议，稍后会自动刷新");
-					for (const timer of timersRef.current) clearTimeout(timer);
-					timersRef.current = [
-						setTimeout(() => suggestions.reload(), 5000),
-						setTimeout(() => suggestions.reload(), 15000),
-					];
 				},
 			);
 		} finally {
@@ -596,7 +627,11 @@ export function DirectionPage() {
 						刷新
 					</button>
 				</div>
-				{(suggestions.data?.suggestions ?? []).length === 0 ? (
+				{pendingSuggestionSince !== null ? (
+					<output className="muted" style={{ display: "block" }}>
+						正在生成建议…
+					</output>
+				) : (suggestions.data?.suggestions ?? []).length === 0 ? (
 					<p className="v4empty">没有待处理的建议。</p>
 				) : null}
 				{(suggestions.data?.suggestions ?? []).map((suggestion) => {
@@ -692,7 +727,7 @@ export function DirectionPage() {
 					</details>
 				) : null}
 				<div className="label" style={{ marginTop: 12 }}>
-					<span>活体世界与幕后提案</span>
+					<span>幕后动态</span>
 					<button type="button" className="btn sm" onClick={livingWorld.reload}>
 						刷新
 					</button>
@@ -700,12 +735,56 @@ export function DirectionPage() {
 				{livingWorld.data === null ? null : (
 					<div className="rows" style={{ gap: 8 }}>
 						<div className="dirsug">
-							<span className="pill">
-								节奏：
-								{RHYTHM_PHASE_LABELS[livingWorld.data.rhythm.phase] ??
-									livingWorld.data.rhythm.phase}
-								{livingWorld.data.rhythm.throttled ? " · 缓行锁定" : ""}
-							</span>
+							<div
+								style={{
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "space-between",
+									gap: 8,
+									flexWrap: "wrap",
+								}}
+							>
+								<span className="pill">
+									节奏：
+									{RHYTHM_PHASE_LABELS[livingWorld.data.rhythm.phase] ??
+										livingWorld.data.rhythm.phase}
+									{livingWorld.data.rhythm.throttled ? " · 已暂停推进" : ""}
+								</span>
+								<div
+									style={{
+										display: "inline-flex",
+										alignItems: "center",
+										gap: 6,
+									}}
+								>
+									<span className="muted" style={{ fontSize: 12 }}>
+										暂停幕后事件
+									</span>
+									<Sw
+										label="暂停幕后事件"
+										checked={
+											livingWorld.data.paused === true ||
+											livingWorld.data.rhythm.paused === true
+										}
+										disabled={pauseBusy}
+										onChange={(nextPaused) => {
+											setPauseBusy(true);
+											void act(
+												() =>
+													api.setLivingWorldPaused(storyId, {
+														paused: nextPaused,
+													}),
+												() => {
+													livingWorld.reload();
+													toast(
+														nextPaused ? "已暂停幕后事件" : "已恢复幕后事件",
+													);
+												},
+											).finally(() => setPauseBusy(false));
+										}}
+									/>
+								</div>
+							</div>
 							<p>{livingWorld.data.rhythm.reason}</p>
 						</div>
 						{(() => {
@@ -783,7 +862,7 @@ export function DirectionPage() {
 						{livingWorld.data.agendas.length > 0 ? (
 							<details>
 								<summary className="label">
-									角色暗线时钟 · {livingWorld.data.agendas.length} 条
+									角色暗线 · {livingWorld.data.agendas.length} 条
 								</summary>
 								<div className="rows">
 									{livingWorld.data.agendas.map((agenda) => (

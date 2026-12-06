@@ -249,6 +249,21 @@ export function CandidateDiffView({
 	);
 }
 
+/** 解析候选完整字数：仅使用完整正文或服务端精确字数，绝不误用截断摘要长度。 */
+export function resolveCandidateCharCount(
+	candidate: Pick<FloorCandidate, "content" | "charCount">,
+	loadedBody?: string,
+	currentRaw?: string,
+): number | null {
+	if (loadedBody !== undefined) return loadedBody.length;
+	if (candidate.content !== undefined) return candidate.content.length;
+	if (currentRaw !== undefined) return currentRaw.length;
+	if (typeof candidate.charCount === "number" && candidate.charCount >= 0) {
+		return candidate.charCount;
+	}
+	return null;
+}
+
 /**
  * 同楼候选切换与冷候选分页对比控件：
  * - 多候选楼层显示 `‹ k / N ›` 快速切换
@@ -314,7 +329,10 @@ export function FloorSwipeControl({
 	);
 
 	useEffect(() => {
-		if (!drawerOpen) return;
+		if (!drawerOpen) {
+			setCompareTarget(null);
+			return;
+		}
 		const initialOffset =
 			candidateIndex > PAGE_SIZE
 				? Math.floor((candidateIndex - 1) / PAGE_SIZE) * PAGE_SIZE
@@ -329,14 +347,17 @@ export function FloorSwipeControl({
 			if (composerMode !== null && !saving) {
 				event.preventDefault();
 				setComposerMode(null);
+			} else if (compareTarget !== null) {
+				event.preventDefault();
+				setCompareTarget(null);
 			} else if (drawerOpen) {
 				event.preventDefault();
 				setDrawerOpen(false);
 			}
 		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [drawerOpen, composerMode, saving]);
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, [drawerOpen, composerMode, compareTarget, saving]);
 
 	const stepTo = async (targetOneBased: number) => {
 		if (
@@ -758,6 +779,11 @@ export function FloorSwipeControl({
 									const expanded = expandedIds.has(candidate.id);
 									const body = loadedContents.get(candidate.id);
 									const isCurrent = candidate.isHead || candidate.id === nodeId;
+									const charCount = resolveCandidateCharCount(
+										candidate,
+										body,
+										isCurrent ? currentRaw : undefined,
+									);
 									return (
 										<li
 											key={candidate.id}
@@ -767,13 +793,11 @@ export function FloorSwipeControl({
 										>
 											<div className="candidate-item-top">
 												<strong>候选 #{ordinal}</strong>
-												<span className="pill mute candidate-chars">
-													{
-														(body ?? candidate.content ?? candidate.preview)
-															.length
-													}{" "}
-													字
-												</span>
+												{charCount !== null ? (
+													<span className="pill mute candidate-chars">
+														{charCount} 字
+													</span>
+												) : null}
 												{isCurrent ? (
 													<span className="pill gold">当前</span>
 												) : null}

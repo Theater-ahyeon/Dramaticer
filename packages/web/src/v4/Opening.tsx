@@ -26,7 +26,7 @@ export function Opening({
 		[storyId, tick],
 	);
 	const [working, setWorking] = useState(false);
-	// 候选在后台生成：刚导卡或点了换一批时，没出来之前隔一会儿再看一次。
+	// 仅在服务端明确报告存在运行中/待执行开局生成任务，或玩家手动触发生成时才轮询。
 	const [waitingSince, setWaitingSince] = useState<number | null>(null);
 	const [manual, setManual] = useState(false);
 	const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(
@@ -34,9 +34,24 @@ export function Opening({
 	);
 	const pending = openings.data?.candidates ?? [];
 	const pendingCount = pending.length;
+	const serverGenerating = openings.data?.generating === true;
+	const isGenerating = !needsModel && (manual || serverGenerating);
 
 	useEffect(() => {
-		if (waitingSince === null) return;
+		if (needsModel) {
+			setWaitingSince(null);
+			setManual(false);
+			return;
+		}
+		if (serverGenerating && waitingSince === null) {
+			setWaitingSince(Date.now());
+		} else if (!serverGenerating && !manual && waitingSince !== null) {
+			setWaitingSince(null);
+		}
+	}, [needsModel, serverGenerating, manual, waitingSince]);
+
+	useEffect(() => {
+		if (!isGenerating || waitingSince === null) return;
 		const timer = window.setInterval(() => {
 			if (Date.now() - waitingSince > 60_000) {
 				setWaitingSince(null);
@@ -44,32 +59,26 @@ export function Opening({
 			} else openings.reload();
 		}, 1500);
 		return () => window.clearInterval(timer);
-	}, [waitingSince, openings.reload]);
+	}, [isGenerating, waitingSince, openings.reload]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在候选数量变化时判断是否等到了
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 候选就绪或服务端任务结束时立即停止轮询
 	useEffect(() => {
-		if (waitingSince !== null && pendingCount > 0) {
-			setWaitingSince(null);
-			setManual(false);
-		}
-	}, [pendingCount]);
-
-	// 只有在确认已连接模型、处于开场态、且已有楼层/角色卡可能触发后台生成时才静默等待；
-	// 0 渠道时绝不假装「后台正在构思」。
-	const loaded = openings.data !== null && greetings.data !== null;
-	const atOpening = greetings.data?.atOpening === true;
-	const hasCardGreeting = (greetings.data?.greetings.length ?? 0) > 0;
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在首次载入且满足条件时判断
-	useEffect(() => {
-		if (needsModel) {
+		if (waitingSince === null) return;
+		if (pendingCount > 0) {
 			setWaitingSince(null);
 			setManual(false);
 			return;
 		}
-		if (loaded && atOpening && hasCardGreeting && pendingCount === 0) {
-			setWaitingSince(Date.now());
+		if (
+			manual &&
+			openings.data !== null &&
+			openings.data.generating === false &&
+			Date.now() - waitingSince > 2500
+		) {
+			setWaitingSince(null);
+			setManual(false);
 		}
-	}, [loaded, atOpening, hasCardGreeting, needsModel]);
+	}, [pendingCount, openings.data, manual]);
 
 	const view = greetings.data;
 	if (view === null || !view.atOpening) return null;
@@ -114,15 +123,15 @@ export function Opening({
 				<button
 					type="button"
 					className="btn sm"
-					disabled={disabled}
+					disabled={disabled || serverGenerating}
 					onClick={regenerate}
 				>
-					生成开局候选
+					{serverGenerating ? "生成中…" : "生成开局候选"}
 				</button>
-				{waitingSince !== null ? (
-					<span className="muted" style={{ fontSize: 12.5 }}>
-						后台正在构思开局候选…
-					</span>
+				{serverGenerating ? (
+					<output className="muted" style={{ fontSize: 12.5 }}>
+						正在生成开局候选…
+					</output>
 				) : null}
 			</div>
 		);
@@ -193,10 +202,10 @@ export function Opening({
 			<button
 				type="button"
 				className="btn sm"
-				disabled={disabled || manual}
+				disabled={disabled || isGenerating}
 				onClick={regenerate}
 			>
-				{manual ? "生成中…" : "换一批开局"}
+				{isGenerating ? "生成中…" : "换一批开局"}
 			</button>
 		</section>
 	);

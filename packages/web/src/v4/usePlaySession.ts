@@ -694,7 +694,7 @@ export function usePlaySession(storyId: string) {
 			if (result.status === "committed") {
 				toast(
 					replayMode === "deterministic"
-						? `已完成确定性重算（${result.recomputedNodes} 楼）`
+						? `已完成重新计算（${result.recomputedNodes} 楼）`
 						: `已完成后台重放（${result.recomputedNodes} 楼）`,
 				);
 			} else {
@@ -956,7 +956,7 @@ export function usePlaySession(storyId: string) {
 		useCallback(
 			() => [
 				{
-					label: "推进一步",
+					label: "继续生成",
 					run: () => composerHandlerRef.current.send(PUSH_TURN_TEXT, "advance"),
 				},
 				{ label: "查看上下文", run: () => openContextFull(lastId) },

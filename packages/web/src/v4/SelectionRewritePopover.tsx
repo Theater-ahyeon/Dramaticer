@@ -1,7 +1,10 @@
 import { validateBlockSpanBoundary } from "@dramaticer/core/blocks";
 import type { NodeCorrectRequest } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isImeComposing } from "./ui";
+
+const useIsomorphicLayoutEffect =
+	typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export type NodeCorrectMode = NonNullable<NodeCorrectRequest["mode"]>;
 
@@ -317,7 +320,15 @@ export function SelectionRewritePopover({
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(selection.quote);
 	const [saving, setSaving] = useState(false);
+	const popRef = useRef<HTMLDivElement | null>(null);
+	const [measuredSize, setMeasuredSize] = useState<{
+		readonly width: number;
+		readonly height: number;
+	} | null>(null);
 	const selKey = `${selection.nodeId}:${selection.range?.start ?? -1}:${selection.range?.end ?? -1}:${selection.quote}`;
+	const disabledHint =
+		selection.replaceDisabledReason ?? selection.truncateDisabledReason;
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 选区变化时重置就地修改草稿
 	useEffect(() => {
 		setEditing(false);
@@ -325,14 +336,61 @@ export function SelectionRewritePopover({
 		setSaving(false);
 	}, [selKey, selection.quote]);
 
+	// 非编辑态按 Esc 关闭浮条；编辑态按 Esc 先退出编辑态。
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event) || event.defaultPrevented) return;
+			if (event.key !== "Escape") return;
+			if (editing) {
+				if (!saving) {
+					event.preventDefault();
+					setEditing(false);
+				}
+				return;
+			}
+			event.preventDefault();
+			window.getSelection()?.removeAllRanges();
+			onDismiss();
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [editing, saving, onDismiss]);
+
+	// 实测浮条真实宽高（兼容 390px 折行两行），替代硬编码高度避免遮挡被选正文。
+	useIsomorphicLayoutEffect(() => {
+		const el = popRef.current;
+		if (el === null) return;
+		const measure = () => {
+			const rect = el.getBoundingClientRect();
+			const nextW = Math.ceil(rect.width);
+			const nextH = Math.ceil(rect.height);
+			if (nextH <= 0) return;
+			setMeasuredSize((prev) =>
+				prev !== null && prev.width === nextW && prev.height === nextH
+					? prev
+					: { width: nextW, height: nextH },
+			);
+		};
+		measure();
+		if (typeof ResizeObserver === "function") {
+			const observer = new ResizeObserver(measure);
+			observer.observe(el);
+			return () => observer.disconnect();
+		}
+		window.addEventListener("resize", measure);
+		return () => window.removeEventListener("resize", measure);
+	}, [editing, disabledHint, selKey]);
+
 	const replaceDisabled =
 		disabled || saving || selection.replaceDisabledReason !== undefined;
 	const directDisabled = replaceDisabled || selection.range === undefined;
 	const truncateDisabled =
 		disabled || saving || selection.truncateDisabledReason !== undefined;
-	const disabledHint =
-		selection.replaceDisabledReason ?? selection.truncateDisabledReason;
-	const popHeight = editing ? 148 : disabledHint === undefined ? 48 : 74;
+	const fallbackHeight = editing ? 148 : disabledHint === undefined ? 48 : 74;
+	const popHeight =
+		measuredSize !== null && measuredSize.height > 0
+			? measuredSize.height
+			: fallbackHeight;
 	const gap = 10;
 	let safeTop = 58;
 	let safeBottom =
@@ -373,10 +431,14 @@ export function SelectionRewritePopover({
 		return null;
 	}
 	const targetWidth = editing ? 360 : 460;
-	const popWidth =
+	const maxPopWidth =
 		typeof window === "undefined"
 			? targetWidth
 			: Math.min(targetWidth, window.innerWidth - 24);
+	const popWidth =
+		!editing && measuredSize !== null && measuredSize.width > 0
+			? Math.min(measuredSize.width, maxPopWidth)
+			: maxPopWidth;
 	const clampedLeft =
 		typeof window === "undefined"
 			? selection.left
@@ -423,6 +485,7 @@ export function SelectionRewritePopover({
 
 	return (
 		<div
+			ref={popRef}
 			className={editing ? "sel-rewrite-pop is-editing" : "sel-rewrite-pop"}
 			role="toolbar"
 			aria-label="选段重写操作"
@@ -564,7 +627,10 @@ export function SelectionRewritePopover({
 						type="button"
 						className="btn ghost sm"
 						aria-label="关闭选段操作"
-						onClick={onDismiss}
+						onClick={() => {
+							window.getSelection()?.removeAllRanges();
+							onDismiss();
+						}}
 					>
 						×
 					</button>

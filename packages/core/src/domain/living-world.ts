@@ -1,4 +1,35 @@
+import type { JsonValue } from "../json.js";
 import type { NpcAgenda } from "./director.js";
+
+/** 玩家手动暂停幕后随机事件推进在 `story_kv` 中的键名（零 DDL 迁移）。 */
+export const LIVING_WORLD_PAUSED_KV_KEY = "living_world.paused";
+
+export interface LivingWorldPauseKvStore {
+	getStoryValue(storyId: string, key: string): JsonValue | null;
+	setStoryValue(storyId: string, key: string, value: JsonValue | null): void;
+}
+
+/** 读取玩家是否已手动暂停本故事的幕后随机事件推进。 */
+export function isLivingWorldPaused(
+	store: Pick<LivingWorldPauseKvStore, "getStoryValue">,
+	storyId: string,
+): boolean {
+	return store.getStoryValue(storyId, LIVING_WORLD_PAUSED_KV_KEY) === true;
+}
+
+/** 设置玩家手动暂停/恢复本故事的幕后随机事件推进。 */
+export function setLivingWorldPaused(
+	store: Pick<LivingWorldPauseKvStore, "setStoryValue">,
+	storyId: string,
+	paused: boolean,
+): boolean {
+	store.setStoryValue(
+		storyId,
+		LIVING_WORLD_PAUSED_KV_KEY,
+		paused ? true : null,
+	);
+	return paused;
+}
 
 /** 第一层 0-LLM 确定性时钟命中的原因。 */
 export type AgendaTriggerReason =
@@ -72,6 +103,8 @@ export interface RhythmLockStatus {
 	readonly throttled: boolean;
 	readonly reason: string;
 	readonly sceneEnds: boolean;
+	/** 是否由玩家手动暂停幕后事件推进。 */
+	readonly paused?: boolean;
 }
 
 export interface OffscreenTickResult {

@@ -176,7 +176,20 @@ export function UsageDiagnosticsCard({
 				</div>
 			</div>
 
-			{error !== null ? <div className="v4err">{error}</div> : null}
+			{error !== null ? (
+				<div className="v4err" role="alert">
+					<span>{error}</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						style={{ marginInlineStart: 8 }}
+						disabled={loading}
+						onClick={() => void loadStats(range)}
+					>
+						重试
+					</button>
+				</div>
+			) : null}
 
 			{loading && stats === null ? (
 				<p className="muted">读取统计数据中…</p>

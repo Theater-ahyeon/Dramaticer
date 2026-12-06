@@ -18,11 +18,14 @@ import {
 	createStaticSlotProvider,
 	drainBackgroundJobs,
 	evaluateStoryRhythmLock,
+	isLivingWorldPaused,
+	offscreenTickNeedsRun,
 	parseBlocks,
 	resolveBackgroundJobPriority,
 	runChatTurn,
 	runOffscreenTickJob,
 	selectReleasableWorldBeats,
+	setLivingWorldPaused,
 	tickOffscreenAgendaClock,
 	writeWritingEntries,
 } from "../src/index.js";
@@ -658,5 +661,89 @@ describe("Ticket 04 Part B: native.living-world 活体世界三层与节奏锁",
 		expect(allAfterOk.find((b) => b.id === "beat-queued")?.surfacedNodeId).toBe(
 			okTurn.node.id,
 		);
+	});
+
+	it("手动暂停幕后事件（story_kv）会锁定节奏、拦截自动 pending 提案并让 offscreen_tick 消耗 0 次模型调用", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-pause", title: "暂停幕后测试" });
+		const a0 = store.appendNode({
+			id: "a0",
+			storyId: "s-pause",
+			parentId: null,
+			role: "assistant",
+			raw: "前夜无事。",
+		});
+		const a1 = store.appendNode({
+			id: "a1",
+			storyId: "s-pause",
+			parentId: a0.id,
+			role: "assistant",
+			raw: "街巷安静。",
+		});
+		const npc = store.upsertEntity({
+			storyId: "s-pause",
+			kind: "character",
+			name: "沈掌柜",
+			description: "掌柜",
+			source: "manual",
+		});
+		store.upsertNpcAgendas([
+			{
+				storyId: "s-pause",
+				entityId: npc.id,
+				goal: "核对账本",
+				triggerEventTag: "街巷",
+			},
+		]);
+		store.insertPendingWorldBeats([
+			{
+				id: "beat-pending",
+				storyId: "s-pause",
+				sourceNodeId: a0.id,
+				entityId: npc.id,
+				title: "茶寮动静",
+				summary: "门外有脚步声。",
+				visibility: "rumor",
+			},
+			{
+				id: "beat-queued",
+				storyId: "s-pause",
+				sourceNodeId: a0.id,
+				entityId: npc.id,
+				title: "玩家指定推进",
+				summary: "沈掌柜敲了门。",
+				visibility: "approach",
+			},
+		]);
+		store.updatePendingWorldBeatStatus("s-pause", "beat-queued", "queued");
+
+		expect(isLivingWorldPaused(store, "s-pause")).toBe(false);
+		expect(offscreenTickNeedsRun(store, "s-pause")).toBe(true);
+
+		setLivingWorldPaused(store, "s-pause", true);
+		expect(isLivingWorldPaused(store, "s-pause")).toBe(true);
+		const pausedLock = evaluateStoryRhythmLock(store, "s-pause", a1.id);
+		expect(pausedLock.throttled).toBe(true);
+		expect(pausedLock.paused).toBe(true);
+
+		const releasable = selectReleasableWorldBeats(store, "s-pause", a1.id, 4);
+		expect(releasable.beats.map((b) => b.id)).toEqual(["beat-queued"]);
+		expect(offscreenTickNeedsRun(store, "s-pause")).toBe(false);
+
+		const { client, requests } = makeClient([]);
+		const tickRes = await runOffscreenTickJob({
+			store,
+			client,
+			storyId: "s-pause",
+			nodeId: a1.id,
+		});
+		expect(tickRes.llmCalls).toBe(0);
+		expect(tickRes.hitCount).toBe(0);
+		expect(requests).toHaveLength(0);
+
+		setLivingWorldPaused(store, "s-pause", false);
+		expect(isLivingWorldPaused(store, "s-pause")).toBe(false);
+		expect(evaluateStoryRhythmLock(store, "s-pause", a1.id).paused).toBeFalsy();
+		expect(offscreenTickNeedsRun(store, "s-pause")).toBe(true);
 	});
 });

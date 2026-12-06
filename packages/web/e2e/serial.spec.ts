@@ -64,6 +64,7 @@ test("连载的四块派生数据读同一份响应，导出不含私有路径",
 
 	await page.goto(`/stories/${STORY_ID}/play`);
 	await page.getByRole("button", { name: "故事菜单" }).click();
+	await page.getByRole("menuitem", { name: "导出故事" }).click();
 	const [download] = await Promise.all([
 		page.waitForEvent("download"),
 		page.getByRole("menuitem", { name: "导出正文" }).click(),

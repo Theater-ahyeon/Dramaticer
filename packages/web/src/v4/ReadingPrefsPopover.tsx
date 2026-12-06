@@ -3,6 +3,7 @@ import {
 	ACCENT_PRESETS,
 	type AccentPreset,
 	DEFAULT_READING_PREFS,
+	DISPLAY_THEME_OPTIONS,
 	type DisplayTheme,
 	type ProseFont,
 	type ReadingLeading,
@@ -25,16 +26,6 @@ import {
 	storedLowPower,
 	storedReadingPrefs,
 } from "./stage";
-
-const THEME_OPTIONS: readonly {
-	readonly v: DisplayTheme;
-	readonly label: string;
-}[] = [
-	{ v: "auto", label: "跟随系统" },
-	{ v: "light", label: "亮色" },
-	{ v: "dark", label: "暗色" },
-	{ v: "oled", label: "OLED 纯黑" },
-];
 
 const FONT_OPTIONS: readonly {
 	readonly v: ProseFont;
@@ -185,7 +176,7 @@ export function ReadingPrefsPopover({
 			<div className="readprefs-row">
 				<span className="readprefs-lbl">外观</span>
 				<fieldset className="readprefs-opts" aria-label="界面外观">
-					{THEME_OPTIONS.map((opt) => (
+					{DISPLAY_THEME_OPTIONS.map((opt) => (
 						<button
 							key={opt.v}
 							type="button"

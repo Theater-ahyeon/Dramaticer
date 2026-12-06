@@ -219,7 +219,19 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	};
 
 	if (loadError !== null && view === null) {
-		return <div className="v4err">{loadError}</div>;
+		return (
+			<div className="v4err" role="alert">
+				<span>{loadError}</span>
+				<button
+					type="button"
+					className="btn ghost sm"
+					style={{ marginInlineStart: 8 }}
+					onClick={() => void load()}
+				>
+					重试
+				</button>
+			</div>
+		);
 	}
 	if (view === null) {
 		return <p className="muted">正在读取能力组合…</p>;
@@ -362,7 +374,22 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 				</div>
 			) : null}
 
-			{actionError !== null ? <div className="v4err">{actionError}</div> : null}
+			{actionError !== null ? (
+				<div className="v4err" role="alert">
+					<span>{actionError}</span>
+					<button
+						type="button"
+						className="btn ghost sm"
+						style={{ marginInlineStart: 8 }}
+						onClick={() => {
+							setActionError(null);
+							void load();
+						}}
+					>
+						重试
+					</button>
+				</div>
+			) : null}
 
 			{view.loreMigration.pendingCount > 0 ? (
 				<div className="card-block" data-testid="lore-migration-banner">

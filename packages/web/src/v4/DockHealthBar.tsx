@@ -183,7 +183,7 @@ export function DockHealthBarBody({
 						<button
 							type="button"
 							className="btn ghost sm"
-							title="仅根据现有记录重算状态，不消耗模型"
+							title="仅根据现有记录重新计算，不消耗模型"
 							disabled={replayBusy || startTarget === null}
 							onClick={() =>
 								onReplay("deterministic", startTarget ?? undefined)

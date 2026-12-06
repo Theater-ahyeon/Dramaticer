@@ -8,6 +8,7 @@ import type {
 } from "@dramaticer/protocol";
 import { useMemo, useState } from "react";
 import { api } from "../api";
+import { formatFriendlyModelError } from "./model-errors";
 import { TLink, errorText } from "./ui";
 
 interface Provider {
@@ -154,7 +155,11 @@ function currentUpdate(view: ChannelsView): {
 type Status =
 	| { readonly kind: "idle" }
 	| { readonly kind: "busy"; readonly text: string }
-	| { readonly kind: "error"; readonly text: string }
+	| {
+			readonly kind: "error";
+			readonly text: string;
+			readonly detail?: string | null;
+	  }
 	| { readonly kind: "done"; readonly text: string };
 
 /**
@@ -247,7 +252,12 @@ export function ChannelWizard({
 				setStatus({ kind: "done", text: `连接成功，共 ${list.length} 个模型` });
 			}
 		} catch (error) {
-			setStatus({ kind: "error", text: errorText(error) });
+			const friendly = formatFriendlyModelError(errorText(error));
+			setStatus({
+				kind: "error",
+				text: friendly.summary,
+				detail: friendly.detail,
+			});
 		}
 	};
 
@@ -312,15 +322,22 @@ export function ChannelWizard({
 				setSavedSuccess(true);
 				setStatus({ kind: "done", text: "已保存，测试通过，可以开始写了" });
 			} catch (error) {
+				const friendly = formatFriendlyModelError(errorText(error));
 				setStatus({
 					kind: "error",
-					text: `已保存，但测试没通过：${errorText(error)}`,
+					text: `已保存，但测试没通过：${friendly.summary}`,
+					detail: friendly.detail,
 				});
 			}
 			setKey("");
 			onSaved(saved);
 		} catch (error) {
-			setStatus({ kind: "error", text: errorText(error) });
+			const friendly = formatFriendlyModelError(errorText(error));
+			setStatus({
+				kind: "error",
+				text: friendly.summary,
+				detail: friendly.detail,
+			});
 		}
 	};
 
@@ -489,7 +506,19 @@ export function ChannelWizard({
 						去书架开始故事 →
 					</TLink>
 				) : null}
-				{status.kind === "idle" ? null : (
+				{status.kind === "idle" ? null : status.kind === "error" ? (
+					<div className="wizard-status" data-kind="error" role="alert">
+						<span>{status.text}</span>
+						{status.detail ? (
+							<details style={{ marginTop: 4 }}>
+								<summary className="muted">查看原始错误</summary>
+								<code style={{ fontSize: 12, wordBreak: "break-all" }}>
+									{status.detail}
+								</code>
+							</details>
+						) : null}
+					</div>
+				) : (
 					<output className="wizard-status" data-kind={status.kind}>
 						{status.text}
 					</output>

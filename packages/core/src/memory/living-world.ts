@@ -1,11 +1,12 @@
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import type { NpcAgenda } from "../domain/director.js";
-import type {
-	AgendaTriggerHit,
-	AgendaTriggerReason,
-	NewPendingWorldBeatInput,
-	OffscreenTickResult,
-	PendingWorldBeatVisibility,
+import {
+	type AgendaTriggerHit,
+	type AgendaTriggerReason,
+	type NewPendingWorldBeatInput,
+	type OffscreenTickResult,
+	type PendingWorldBeatVisibility,
+	isLivingWorldPaused,
 } from "../domain/living-world.js";
 import { normalizeEntityName } from "../entity.js";
 import { isJsonObject } from "../json.js";
@@ -223,6 +224,7 @@ export function offscreenTickNeedsRun(
 	store: StoryStore,
 	storyId: string,
 ): boolean {
+	if (isLivingWorldPaused(store, storyId)) return false;
 	const head = store.getHead(storyId);
 	if (head === null || head.role !== "assistant") return false;
 	const evaluation = evaluateOffscreenAgendaClock(store, storyId, head.id);
@@ -336,6 +338,15 @@ export async function runOffscreenTickJob(input: {
 	readonly signal?: AbortSignal;
 }): Promise<OffscreenTickResult> {
 	const { store, client, storyId, nodeId } = input;
+	if (isLivingWorldPaused(store, storyId)) {
+		return {
+			tickedCount: 0,
+			hitCount: 0,
+			llmCalls: 0,
+			advancedEntityIds: [],
+			createdBeatIds: [],
+		};
+	}
 	const ticked = tickOffscreenAgendaClock(store, storyId, nodeId);
 	if (ticked.hits.length === 0) {
 		return {

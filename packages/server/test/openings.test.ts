@@ -365,7 +365,7 @@ describe("开局任务入队", () => {
 	});
 
 	it("故事不存在时生成接口 404，候选列表仍然可读", async () => {
-		const { running } = await startTestServer();
+		const { running, gate } = await startTestServer();
 		const missing = await post(
 			running.origin,
 			"/api/stories/missing/openings/generate",
@@ -376,6 +376,19 @@ describe("开局任务入队", () => {
 		await post(running.origin, "/api/stories", { id: "s2", title: "空故事" });
 		const list = await fetch(`${running.origin}/api/stories/s2/openings`);
 		expect(list.status).toBe(200);
-		expect(((await list.json()) as StoryOpeningsView).candidates).toEqual([]);
+		const idleView = (await list.json()) as StoryOpeningsView;
+		expect(idleView.candidates).toEqual([]);
+		expect(idleView.generating).toBe(false);
+
+		// 导入角色卡后后台开局任务处于 pending/running 时，generating 准确反映为 true。
+		const imported = await post(running.origin, "/api/stories/s2/import", {
+			card: { format: "json", data: JSON.stringify(cardData) },
+		});
+		expect(imported.status).toBe(200);
+		const activeList = await fetch(`${running.origin}/api/stories/s2/openings`);
+		expect(activeList.status).toBe(200);
+		const activeView = (await activeList.json()) as StoryOpeningsView;
+		expect(activeView.generating).toBe(true);
+		gate();
 	});
 });

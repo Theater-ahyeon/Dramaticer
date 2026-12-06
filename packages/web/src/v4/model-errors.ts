@@ -95,8 +95,8 @@ export function shouldRenderOptimisticSaid(
 	const lastOoc = last.oocDirective?.trim() ?? "";
 	if (lastRaw === expected || lastOoc === expected) return false;
 	if (
-		streaming.said.startsWith("[导演提示] ") &&
-		lastRaw === streaming.said.slice("[导演提示] ".length).trim()
+		streaming.said.startsWith("[OOC] ") &&
+		lastRaw === streaming.said.slice("[OOC] ".length).trim()
 	) {
 		return false;
 	}

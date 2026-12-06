@@ -468,6 +468,7 @@ describe("G6 只读候选分页、兄弟计数与轻量树摘要", () => {
 		expect(page1.candidates).toHaveLength(10);
 		expect(page1.candidates.every((c) => c.content === undefined)).toBe(true);
 		expect(page1.candidates[0]?.preview.length).toBeLessThanOrEqual(80);
+		expect(page1.candidates[0]?.charCount).toBeGreaterThan(80);
 		expect(page1.candidates[1]?.hasChildren).toBe(true);
 		expect(page1.candidates[1]?.childCount).toBe(1);
 		expect(page1.candidates[1]?.latestLeafId).toBe(c2Leaf.id);

@@ -183,6 +183,7 @@ export class ApiClient {
 	readonly listBackgroundReplayRuns: MemoryApi["listBackgroundReplayRuns"];
 	readonly getLivingWorld: MemoryApi["getLivingWorld"];
 	readonly updateWorldBeat: MemoryApi["updateWorldBeat"];
+	readonly setLivingWorldPaused: MemoryApi["setLivingWorldPaused"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -373,6 +374,7 @@ export class ApiClient {
 		this.listBackgroundReplayRuns = memory.listBackgroundReplayRuns;
 		this.getLivingWorld = memory.getLivingWorld;
 		this.updateWorldBeat = memory.updateWorldBeat;
+		this.setLivingWorldPaused = memory.setLivingWorldPaused;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;

@@ -359,7 +359,7 @@ export function AssistantChatPane({
 			{active === null ? (
 				<div className="assistant-empty">
 					<p className="muted">
-						还没有会话。建一个之后，助手会在这里回答，也能帮你改记忆、设定与设置。
+						还没有会话。建一个之后，助手会在这里回答，也可以协助修改记忆、设定与配置。
 					</p>
 					<button
 						type="button"
