@@ -103,7 +103,16 @@ export interface JsonCharacterCard {
 	readonly data: string;
 }
 
-export type ImportCharacterCard = PngCharacterCard | JsonCharacterCard;
+/** CharX V3 ZIP 角色卡：`data` 是不带 data URI 前缀的 base64。 */
+export interface CharxCharacterCard {
+	readonly format: "charx";
+	readonly data: string;
+}
+
+export type ImportCharacterCard =
+	| PngCharacterCard
+	| JsonCharacterCard
+	| CharxCharacterCard;
 
 export interface ImportStoryRequest {
 	/** 角色卡；当仅向已有故事补充导入外部世界书且 `worlds` 非空时可省略。 */

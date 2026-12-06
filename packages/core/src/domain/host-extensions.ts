@@ -28,6 +28,15 @@ import type {
 } from "./tools.js";
 import type { WritingView } from "./writing.js";
 
+/** 角色卡归档中提取出的内嵌二进制媒体或静态资源（如封面图与资产文件）。 */
+export interface ParsedCardMediaAsset {
+	readonly path: string;
+	readonly type: string;
+	readonly name: string;
+	readonly mediaType: string;
+	readonly bytes: Uint8Array;
+}
+
 /** 解析后的角色卡句柄；原始生态结构由编解码扩展包在内部维护（I15）。 */
 export interface ParsedCardHandle {
 	readonly name: string;
@@ -35,6 +44,11 @@ export interface ParsedCardHandle {
 	readonly nativeExtension: unknown;
 	readonly greetings: readonly string[];
 	readonly hasEmbeddedWorld: boolean;
+	readonly coverMedia?: {
+		readonly bytes: Uint8Array;
+		readonly mediaType: string;
+	} | null;
+	readonly embeddedAssets?: readonly ParsedCardMediaAsset[];
 }
 
 /** 解析后的外部设定集句柄；原始结构由编解码扩展包内部维护（I15）。 */
@@ -43,7 +57,7 @@ export interface ParsedWorldHandle {
 }
 
 export interface CardParseInput {
-	readonly format: "json" | "png";
+	readonly format: "json" | "png" | "charx";
 	readonly data: string | Uint8Array;
 }
 

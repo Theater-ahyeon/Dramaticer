@@ -405,15 +405,42 @@ export async function startServer(
 				store,
 			);
 			let parsedCard: ParsedCardHandle | null = null;
-			let cardBytes: Uint8Array | null = null;
+			let coverMedia: {
+				readonly bytes: Uint8Array;
+				readonly mediaType: string;
+			} | null = null;
+			let extraPortraits: {
+				readonly name: string;
+				readonly bytes: Uint8Array;
+				readonly mediaType: string;
+			}[] = [];
 			if (request.card !== null) {
 				try {
 					if (request.card.format === "png") {
-						cardBytes = decodePngBase64(request.card.data);
+						const cardBytes = decodePngBase64(request.card.data);
 						parsedCard = cardCodec.parseCard({
 							format: "png",
 							data: cardBytes,
 						});
+						coverMedia = { bytes: cardBytes, mediaType: "image/png" };
+					} else if (request.card.format === "charx") {
+						const charxBytes = decodePngBase64(request.card.data);
+						parsedCard = cardCodec.parseCard({
+							format: "charx",
+							data: charxBytes,
+						});
+						coverMedia = parsedCard.coverMedia ?? null;
+						extraPortraits = (parsedCard.embeddedAssets ?? [])
+							.filter((asset) =>
+								/^image\/(?:png|jpeg|jpg|webp|gif|avif)$/i.test(
+									asset.mediaType,
+								),
+							)
+							.map((asset) => ({
+								name: asset.name,
+								bytes: asset.bytes,
+								mediaType: asset.mediaType,
+							}));
 					} else {
 						parsedCard = cardCodec.parseCard({
 							format: "json",
@@ -438,7 +465,8 @@ export async function startServer(
 					? await prepareImportedCardMediaFile({
 							storyId,
 							mediaDir: imagesMediaDir,
-							pngBytes: cardBytes,
+							coverMedia,
+							extraPortraits,
 						})
 					: null;
 			return {

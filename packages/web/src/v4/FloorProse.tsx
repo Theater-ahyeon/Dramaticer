@@ -36,18 +36,188 @@ export function stripUnclosedStreamingMeta(text: string): string {
 	return text.slice(0, cursor + unclosed.index);
 }
 
-const INLINE_MD_RE =
-	/\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/g;
+const INLINE_TOKEN_RE =
+	/<ruby>((?:[^<>\n]|<rp>[^<>\n]*<\/rp>|<rt>[^<>\n]+<\/rt>)+)<\/ruby>|\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/gi;
 
-function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
-	INLINE_MD_RE.lastIndex = 0;
-	if (!INLINE_MD_RE.test(trimmed)) return trimmed;
-	INLINE_MD_RE.lastIndex = 0;
+const RUBY_CHILD_RE = /<rp>([^<>\n]*)<\/rp>|<rt>([^<>\n]+)<\/rt>|([^<>\n]+)/gi;
+
+const WHITELISTED_RUBY_RE =
+	/<ruby>((?:[^<>\n]|<rp>[^<>\n]*<\/rp>|<rt>[^<>\n]+<\/rt>)+)<\/ruby>/gi;
+
+function parseWhitelistedRubyNodes(
+	inner: string,
+	innerRawStart: number,
+	keyPrefix: string,
+): ReactNode[] | null {
+	RUBY_CHILD_RE.lastIndex = 0;
+	const children: ReactNode[] = [];
+	let cursor = 0;
+	let childIdx = 0;
+	let hasRt = false;
+	for (const childMatch of inner.matchAll(RUBY_CHILD_RE)) {
+		const idx = childMatch.index ?? 0;
+		if (idx !== cursor) return null;
+		const full = childMatch[0];
+		if (childMatch[1] !== undefined) {
+			const textStart = innerRawStart + idx + 4;
+			children.push(
+				<rp
+					key={`${keyPrefix}-rp-${childIdx}`}
+					data-raw-start={textStart}
+					data-raw-end={textStart + childMatch[1].length}
+				>
+					{childMatch[1]}
+				</rp>,
+			);
+		} else if (childMatch[2] !== undefined) {
+			hasRt = true;
+			const textStart = innerRawStart + idx + 4;
+			children.push(
+				<rt
+					key={`${keyPrefix}-rt-${childIdx}`}
+					data-raw-start={textStart}
+					data-raw-end={textStart + childMatch[2].length}
+				>
+					{childMatch[2]}
+				</rt>,
+			);
+		} else if (childMatch[3] !== undefined) {
+			const textStart = innerRawStart + idx;
+			children.push(
+				<span
+					key={`${keyPrefix}-rb-${childIdx}`}
+					data-raw-start={textStart}
+					data-raw-end={textStart + childMatch[3].length}
+				>
+					{childMatch[3]}
+				</span>,
+			);
+		}
+		cursor = idx + full.length;
+		childIdx += 1;
+	}
+	if (cursor !== inner.length || !hasRt) return null;
+	return children;
+}
+
+/** 朗读文本派生活化：去掉合法白名单 `<ruby>` 的注音标记，只保留基字（不修改原文 I4/I8）。 */
+function stripRubyForSpeech(text: string): string {
+	WHITELISTED_RUBY_RE.lastIndex = 0;
+	if (!WHITELISTED_RUBY_RE.test(text)) return text;
+	WHITELISTED_RUBY_RE.lastIndex = 0;
+	return text.replace(WHITELISTED_RUBY_RE, (full, inner: string) => {
+		if (!/<rt>[^<>\n]+<\/rt>/i.test(inner)) return full;
+		return inner
+			.replace(/<rp>[^<>\n]*<\/rp>/gi, "")
+			.replace(/<rt>[^<>\n]+<\/rt>/gi, "");
+	});
+}
+
+function renderRubyOnly(
+	text: string,
+	rawStart: number,
+	keyPrefix: string,
+): ReactNode {
+	WHITELISTED_RUBY_RE.lastIndex = 0;
+	if (!WHITELISTED_RUBY_RE.test(text)) return text;
+	WHITELISTED_RUBY_RE.lastIndex = 0;
 	const parts: ReactNode[] = [];
 	let cursor = 0;
 	let partIndex = 0;
-	for (const match of trimmed.matchAll(INLINE_MD_RE)) {
+	for (const match of text.matchAll(WHITELISTED_RUBY_RE)) {
 		const idx = match.index ?? 0;
+		const full = match[0];
+		const inner = match[1];
+		const rubyNodes =
+			inner === undefined
+				? null
+				: parseWhitelistedRubyNodes(
+						inner,
+						rawStart + idx + 6,
+						`${keyPrefix}-r-${partIndex}`,
+					);
+		if (rubyNodes === null) continue;
+		if (idx > cursor) {
+			parts.push(
+				<span
+					key={`${keyPrefix}-t-${partIndex}`}
+					data-raw-start={rawStart + cursor}
+					data-raw-end={rawStart + idx}
+				>
+					{text.slice(cursor, idx)}
+				</span>,
+			);
+			partIndex += 1;
+		}
+		parts.push(
+			<ruby
+				key={`${keyPrefix}-ruby-${partIndex}`}
+				data-raw-start={rawStart + idx}
+				data-raw-end={rawStart + idx + full.length}
+			>
+				{rubyNodes}
+			</ruby>,
+		);
+		partIndex += 1;
+		cursor = idx + full.length;
+	}
+	if (parts.length === 0) return text;
+	if (cursor < text.length) {
+		parts.push(
+			<span
+				key={`${keyPrefix}-t-${partIndex}`}
+				data-raw-start={rawStart + cursor}
+				data-raw-end={rawStart + text.length}
+			>
+				{text.slice(cursor)}
+			</span>,
+		);
+	}
+	return parts;
+}
+
+function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
+	INLINE_TOKEN_RE.lastIndex = 0;
+	if (!INLINE_TOKEN_RE.test(trimmed)) return trimmed;
+	INLINE_TOKEN_RE.lastIndex = 0;
+	const parts: ReactNode[] = [];
+	let cursor = 0;
+	let partIndex = 0;
+	for (const match of trimmed.matchAll(INLINE_TOKEN_RE)) {
+		const idx = match.index ?? 0;
+		const full = match[0];
+		if (match[1] !== undefined) {
+			const rubyNodes = parseWhitelistedRubyNodes(
+				match[1],
+				rawStart + idx + 6,
+				`rb-${partIndex}`,
+			);
+			if (rubyNodes === null) continue;
+			if (idx > cursor) {
+				parts.push(
+					<span
+						key={`t-${partIndex}`}
+						data-raw-start={rawStart + cursor}
+						data-raw-end={rawStart + idx}
+					>
+						{trimmed.slice(cursor, idx)}
+					</span>,
+				);
+				partIndex += 1;
+			}
+			parts.push(
+				<ruby
+					key={`ruby-${partIndex}`}
+					data-raw-start={rawStart + idx}
+					data-raw-end={rawStart + idx + full.length}
+				>
+					{rubyNodes}
+				</ruby>,
+			);
+			partIndex += 1;
+			cursor = idx + full.length;
+			continue;
+		}
 		if (idx > cursor) {
 			const plain = trimmed.slice(cursor, idx);
 			parts.push(
@@ -61,66 +231,67 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 			);
 			partIndex += 1;
 		}
-		if (match[1] !== undefined) {
+		if (match[2] !== undefined) {
 			const innerStart = rawStart + idx + 3;
 			parts.push(
 				<strong
 					key={`bi-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[1].length}
+					data-raw-end={innerStart + match[2].length}
 				>
-					<em>{match[1]}</em>
+					<em>{renderRubyOnly(match[2], innerStart, `bi-${partIndex}`)}</em>
 				</strong>,
 			);
-		} else if (match[2] !== undefined) {
+		} else if (match[3] !== undefined) {
 			const innerStart = rawStart + idx + 2;
 			parts.push(
 				<strong
 					key={`b-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[2].length}
+					data-raw-end={innerStart + match[3].length}
 				>
-					{match[2]}
+					{renderRubyOnly(match[3], innerStart, `b-${partIndex}`)}
 				</strong>,
 			);
-		} else if (match[3] !== undefined) {
+		} else if (match[4] !== undefined) {
 			const innerStart = rawStart + idx + 1;
 			parts.push(
 				<em
 					key={`i-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[3].length}
+					data-raw-end={innerStart + match[4].length}
 				>
-					{match[3]}
+					{renderRubyOnly(match[4], innerStart, `i-${partIndex}`)}
 				</em>,
 			);
-		} else if (match[4] !== undefined) {
+		} else if (match[5] !== undefined) {
 			const innerStart = rawStart + idx + 2;
 			parts.push(
 				<del
 					key={`d-${partIndex}`}
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[4].length}
+					data-raw-end={innerStart + match[5].length}
 				>
-					{match[4]}
+					{renderRubyOnly(match[5], innerStart, `d-${partIndex}`)}
 				</del>,
 			);
-		} else if (match[5] !== undefined) {
+		} else if (match[6] !== undefined) {
 			const innerStart = rawStart + idx + 1;
 			parts.push(
 				<code
 					key={`c-${partIndex}`}
 					className="prose-inline-code"
 					data-raw-start={innerStart}
-					data-raw-end={innerStart + match[5].length}
+					data-raw-end={innerStart + match[6].length}
 				>
-					{match[5]}
+					{match[6]}
 				</code>,
 			);
 		}
 		partIndex += 1;
-		cursor = idx + match[0].length;
+		cursor = idx + full.length;
 	}
+	if (parts.length === 0) return trimmed;
 	if (cursor < trimmed.length) {
 		parts.push(
 			<span
@@ -458,7 +629,7 @@ function buildProseElements(
 									onClick={() =>
 										ttsControl.onToggleParagraph(
 											paragraphIndex,
-											ttsText,
+											stripRubyForSpeech(ttsText),
 											speaker,
 										)
 									}

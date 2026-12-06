@@ -41,6 +41,7 @@ import {
 } from "@dramaticer/core";
 import {
 	type StCharacterCard,
+	parseCharacterCardCharx,
 	parseCharacterCardJson,
 	parseCharacterCardPng,
 } from "../character-card.js";
@@ -308,12 +309,35 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 	return {
 		parseCard(input: CardParseInput): ParsedCardHandle {
 			let card: StCharacterCard;
+			let coverMedia: ParsedCardHandle["coverMedia"];
+			let embeddedAssets: ParsedCardHandle["embeddedAssets"];
 			if (input.format === "png") {
 				const bytes =
 					typeof input.data === "string"
 						? Buffer.from(input.data, "base64")
 						: input.data;
 				card = parseCharacterCardPng(bytes);
+			} else if (input.format === "charx") {
+				const bytes =
+					typeof input.data === "string"
+						? Buffer.from(input.data, "base64")
+						: input.data;
+				const parsed = parseCharacterCardCharx(bytes);
+				card = parsed.card;
+				coverMedia =
+					parsed.cover === null
+						? null
+						: {
+								bytes: parsed.cover.bytes,
+								mediaType: parsed.cover.mediaType,
+							};
+				embeddedAssets = parsed.assets.map((asset) => ({
+					path: asset.path,
+					type: asset.type,
+					name: asset.name,
+					mediaType: asset.mediaType,
+					bytes: asset.bytes,
+				}));
 			} else {
 				if (typeof input.data !== "string") {
 					throw new Error("JSON 角色卡内容必须是字符串");
@@ -328,6 +352,8 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 					(greeting) => greeting.text,
 				),
 				hasEmbeddedWorld: card.characterBook !== null,
+				...(coverMedia === undefined ? {} : { coverMedia }),
+				...(embeddedAssets === undefined ? {} : { embeddedAssets }),
 			};
 			cardHandles.set(handle, card);
 			return handle;

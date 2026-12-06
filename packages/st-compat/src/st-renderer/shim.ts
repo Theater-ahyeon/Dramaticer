@@ -1,5 +1,6 @@
 import type { JsonValue } from "@dramaticer/core";
 import type { StHelperScript } from "../st-helper-host/scripts.js";
+import type { StDisplayRegexDiagnostic } from "./display.js";
 
 export interface StCardUiFloorWindowItem {
 	readonly message_id: number;
@@ -45,6 +46,7 @@ export interface StCardUiScriptInput {
 	readonly scripts: readonly Pick<StHelperScript, "id" | "name" | "content">[];
 	readonly events: Readonly<Record<string, string>>;
 	readonly maxContext?: number;
+	readonly regexDiagnostics?: readonly StDisplayRegexDiagnostic[];
 }
 
 export function buildStCardUiScript(input: StCardUiScriptInput): string {
@@ -74,6 +76,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		loreEntries: input.loreEntries ?? [],
 		events: input.events,
 		maxContext: input.maxContext ?? 8192,
+		regexDiagnostics: input.regexDiagnostics ?? [],
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
 		input.scripts.map((script) => ({
@@ -1285,6 +1288,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	window.__stReportSecurityError = reportSecurityError;
 	window.__stReportRuntimeError = reportRuntimeError;
 	window.__stSyncVirtualDom = syncVirtualStDom;
+	window.__stRegexDiagnostics = deepFreeze(Array.isArray(boot.regexDiagnostics) ? clone(boot.regexDiagnostics) : []);
+	if (window.__stRegexDiagnostics.length > 0) {
+		try {
+			console.warn("[st-compat] 已隔离跳过异常显示正则：", window.__stRegexDiagnostics);
+		} catch (_ignored) {}
+	}
 
 	// 在跨源隔离沙箱中构建虚拟酒馆 DOM 镜像（#sheld / #chat / .mes > .mes_text / #send_form / #send_textarea）
 	syncVirtualStDom();
@@ -1306,6 +1315,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		get jQuery() { return window.jQuery; },
 		get _() { return window._; },
 		get Vue() { return window.Vue; },
+		get z() { return window.z; },
+		get Zod() { return window.Zod; },
 		get toastr() { return window.toastr; },
 		get SillyTavern() { return window.SillyTavern; },
 		get TavernHelper() { return window.TavernHelper; },

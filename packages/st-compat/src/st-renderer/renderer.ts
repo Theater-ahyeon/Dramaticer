@@ -13,7 +13,11 @@ import {
 	ST_RENDERER_PERMISSIONS,
 	type StCardUiConfig,
 } from "./config.js";
-import { applyStDisplayRegexes, displayRegexPattern } from "./display.js";
+import {
+	applyStDisplayRegexes,
+	displayRegexPattern,
+	isRiskyDisplayRegex,
+} from "./display.js";
 import { buildStCardUiScript } from "./shim.js";
 
 export const ST_CARD_UI_STYLE = `.st-card-ui { color: inherit; font: inherit; line-height: inherit; }
@@ -37,10 +41,17 @@ export function createStCardFloorRenderer(
 	if (!regexActive && !directHtmlActive && !helperActive) return null;
 	const patterns: RegExp[] = [];
 	if (regexActive) {
+		let hasRiskyRegex = false;
 		for (const entry of config.regexes) {
+			if (isRiskyDisplayRegex(entry)) {
+				// 畸形或高回溯风险正则不直接暴露给未受超时保护的匹配数组，交由 render() 内部隔离执行。
+				hasRiskyRegex = true;
+				continue;
+			}
 			const pattern = displayRegexPattern(entry);
 			if (pattern !== null) patterns.push(pattern);
 		}
+		if (hasRiskyRegex) patterns.push(/(?:)/);
 	}
 	if (regexActive || directHtmlActive) {
 		// 启用原卡前端时，直出 HTML / 围栏 HTML 开场白与楼层即便未命中正则也要正常渲染。
@@ -64,7 +75,7 @@ export function createStCardFloorRenderer(
 						config.regexes,
 						config.characterName,
 					)
-				: { text: visibleRaw, applied: false };
+				: { text: visibleRaw, applied: false, diagnostics: [] };
 			const cleaned = stripResidualMvuTags(transformed.text);
 			const unwrapped = unwrapHtmlFences(cleaned);
 			const hasFencedHtml = unwrapped !== cleaned;
@@ -100,6 +111,9 @@ export function createStCardFloorRenderer(
 					nativeState,
 					scripts: helperActive ? config.scripts : [],
 					events: ST_HELPER_TAVERN_EVENTS,
+					...(transformed.diagnostics.length > 0
+						? { regexDiagnostics: transformed.diagnostics }
+						: {}),
 				}),
 			};
 		},

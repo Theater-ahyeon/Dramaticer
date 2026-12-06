@@ -8,6 +8,7 @@ export interface StVendorAssets {
 	readonly toastrJs: Buffer;
 	readonly toastrCss: Buffer;
 	readonly vueJs: Buffer;
+	readonly zodJs: Buffer;
 }
 
 function packageRoot(): string {
@@ -75,7 +76,7 @@ export { resolveLodashMinJs, resolveVueGlobalProdJs };
 let cached: StVendorAssets | null = null;
 
 /**
- * 读取本地预置的沙箱兼容库（jQuery/toastr 自包含垫片 + 已登记依赖 lodash 与 Vue 3），
+ * 读取本地预置的沙箱兼容库（jQuery/toastr/zod 自包含垫片 + 已登记依赖 lodash 与 Vue 3），
  * 供服务端注册到 `/sandbox-assets/<bootNonce>/`。
  */
 export function readStVendorAssets(): StVendorAssets {
@@ -88,6 +89,7 @@ export function readStVendorAssets(): StVendorAssets {
 		toastrJs: readFileSync(join(vendorDir, "toastr-shim.js")),
 		toastrCss: readFileSync(join(vendorDir, "toastr-shim.css")),
 		vueJs: readFileSync(resolveVueGlobalProdJs(root)),
+		zodJs: readFileSync(join(vendorDir, "zod-shim.js")),
 	};
 	return cached;
 }

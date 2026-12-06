@@ -180,6 +180,17 @@ export function buildFloorSandboxDocument(
 						},
 					]
 				: []),
+			...(input.vendorAssets.zodJs
+				? [
+						{
+							kind: "js" as const,
+							url: toAbsoluteAssetUrl(
+								input.vendorAssets.zodJs,
+								localAssetOrigin,
+							),
+						},
+					]
+				: []),
 		);
 	}
 	for (const asset of input.externalAssets ?? []) {

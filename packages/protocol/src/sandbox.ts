@@ -24,6 +24,7 @@ export interface SandboxVendorAssetUrls {
 	readonly toastrJs: string;
 	readonly toastrCss: string;
 	readonly vueJs?: string;
+	readonly zodJs?: string;
 }
 
 export interface SandboxOverlayDescriptor {

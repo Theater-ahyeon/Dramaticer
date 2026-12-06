@@ -5,12 +5,24 @@ import type { DecodedText } from "png-chunk-text";
 import extractChunks from "png-chunks-extract";
 import type { PngChunk } from "png-chunks-extract";
 import {
+	type CharxExtractedAsset,
+	type ParseCharxOptions,
+	extractCharxArchive,
+	isZipData,
+} from "./charx.js";
+import {
 	optionalObject,
 	optionalString,
 	readObject,
 	readString,
 	readStringList,
 } from "./field-readers.js";
+
+export interface ParsedCharxCard {
+	readonly card: StCharacterCard;
+	readonly cover: CharxExtractedAsset | null;
+	readonly assets: readonly CharxExtractedAsset[];
+}
 
 export type StCardSpec = "chara_card_v1" | "chara_card_v2" | "chara_card_v3";
 
@@ -104,14 +116,36 @@ export function parseCharacterCardPng(data: Uint8Array): StCharacterCard {
 	}
 }
 
+/**
+ * 解析 `.charx`（CCv3 ZIP）角色卡：提取 `card.json`、封面图与 `assets/` 静态资源，
+ * 并对非 UTF-8（GB18030 / Shift_JIS / Big5）归档文件名做容错解码。
+ */
+export function parseCharacterCardCharx(
+	data: Uint8Array,
+	options: ParseCharxOptions = {},
+): ParsedCharxCard {
+	const archive = extractCharxArchive(data, options);
+	let card: StCharacterCard;
+	try {
+		card = parseCharacterCardJson(archive.cardJsonText);
+	} catch (error) {
+		throw new Error("CharX 里的 card.json 解析失败", { cause: error });
+	}
+	return {
+		card,
+		cover: archive.cover,
+		assets: archive.assets,
+	};
+}
+
 export async function parseCharacterCardFile(
 	path: string,
 ): Promise<StCharacterCard> {
 	const data = await readFile(path);
 	try {
-		return isPngData(data)
-			? parseCharacterCardPng(data)
-			: parseCharacterCardJson(data.toString("utf8"));
+		if (isPngData(data)) return parseCharacterCardPng(data);
+		if (isZipData(data)) return parseCharacterCardCharx(data).card;
+		return parseCharacterCardJson(data.toString("utf8"));
 	} catch (error) {
 		throw new Error(`解析角色卡失败：${path}`, { cause: error });
 	}

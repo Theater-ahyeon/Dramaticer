@@ -84,6 +84,8 @@ import {
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
+	type CardCoverMediaInput,
+	type CardExtraPortraitInput,
 	cleanupPreparedCardMediaFile,
 	commitImportedCardMediaRecords,
 	prepareImportedCardMediaFile,
@@ -229,14 +231,31 @@ export function parseCardAndWorlds(
 ): {
 	readonly parsedCard: ParsedCardHandle;
 	readonly cardBytes: Uint8Array | null;
+	readonly coverMedia: CardCoverMediaInput | null;
+	readonly extraPortraits: readonly CardExtraPortraitInput[];
 	readonly parsedWorlds: ParsedWorldHandle[];
 } {
 	let parsedCard: ParsedCardHandle;
-	let cardBytes: Uint8Array | null = null;
+	let coverMedia: CardCoverMediaInput | null = null;
+	let extraPortraits: CardExtraPortraitInput[] = [];
 	try {
 		if (request.card.format === "png") {
-			cardBytes = decodePngBase64(request.card.data);
-			parsedCard = cardCodec.parseCard({ format: "png", data: cardBytes });
+			const pngBytes = decodePngBase64(request.card.data);
+			parsedCard = cardCodec.parseCard({ format: "png", data: pngBytes });
+			coverMedia = { bytes: pngBytes, mediaType: "image/png" };
+		} else if (request.card.format === "charx") {
+			const charxBytes = decodePngBase64(request.card.data);
+			parsedCard = cardCodec.parseCard({ format: "charx", data: charxBytes });
+			coverMedia = parsedCard.coverMedia ?? null;
+			extraPortraits = (parsedCard.embeddedAssets ?? [])
+				.filter((asset) =>
+					/^image\/(?:png|jpeg|jpg|webp|gif|avif)$/i.test(asset.mediaType),
+				)
+				.map((asset) => ({
+					name: asset.name,
+					bytes: asset.bytes,
+					mediaType: asset.mediaType,
+				}));
 		} else {
 			parsedCard = cardCodec.parseCard({
 				format: "json",
@@ -254,7 +273,13 @@ export function parseCardAndWorlds(
 				throw toBadRequest(error, `worlds[${index}]`);
 			}
 		}) ?? [];
-	return { parsedCard, cardBytes, parsedWorlds };
+	return {
+		parsedCard,
+		cardBytes: coverMedia?.bytes ?? null,
+		coverMedia,
+		extraPortraits,
+		parsedWorlds,
+	};
 }
 
 export async function applyImportInTransaction(
@@ -274,7 +299,8 @@ export async function applyImportInTransaction(
 		preparedMedia = await prepareImportedCardMediaFile({
 			storyId,
 			mediaDir: options.imagesMediaDir,
-			pngBytes: parsed.cardBytes,
+			coverMedia: parsed.coverMedia,
+			extraPortraits: parsed.extraPortraits,
 		});
 		imported = options.store.uow.run(() => {
 			const result = cardCodec.importContent(options.store, storyId, {
@@ -373,7 +399,8 @@ export async function handleCreateFromCard(
 		preparedMedia = await prepareImportedCardMediaFile({
 			storyId,
 			mediaDir: options.imagesMediaDir,
-			pngBytes: parsed.cardBytes,
+			coverMedia: parsed.coverMedia,
+			extraPortraits: parsed.extraPortraits,
 		});
 		imported = options.store.uow.run(() => {
 			options.store.createStory({ id: storyId, title: initialTitle });
@@ -994,13 +1021,20 @@ export function toPathNodes(
 export function parseCardPayload(value: unknown): ImportCharacterCard {
 	const body = requireObject(value, "card");
 	assertKnownKeys(body, ["format", "data"], "card");
-	if (body.format !== "png" && body.format !== "json") {
-		throw fieldError("card.format", 'card.format 必须是 "png" 或 "json"');
+	if (
+		body.format !== "png" &&
+		body.format !== "json" &&
+		body.format !== "charx"
+	) {
+		throw fieldError(
+			"card.format",
+			'card.format 必须是 "png"、"json" 或 "charx"',
+		);
 	}
 	const data = requireText(body.data, "card.data");
-	return body.format === "png"
-		? { format: "png", data }
-		: { format: "json", data };
+	if (body.format === "png") return { format: "png", data };
+	if (body.format === "charx") return { format: "charx", data };
+	return { format: "json", data };
 }
 
 export function parseWorldPayload(value: unknown): readonly string[] {

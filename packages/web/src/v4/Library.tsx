@@ -56,7 +56,9 @@ function detectDroppedMode(file: File): NewStoryMode | null {
 	const low = file.name.toLowerCase();
 	if (low.endsWith(".zip")) return "pack";
 	if (low.endsWith(".jsonl")) return "chat";
-	if (low.endsWith(".png") || low.endsWith(".json")) return "card";
+	if (low.endsWith(".png") || low.endsWith(".json") || low.endsWith(".charx")) {
+		return "card";
+	}
 	return null;
 }
 
@@ -167,7 +169,7 @@ export function Library() {
 		const mode = detectDroppedMode(file);
 		if (mode === null) {
 			toast(
-				"暂不支持此文件格式；请拖入角色卡 (.png/.json)、聊天记录 (.jsonl) 或故事包 (.dramaticer.zip)",
+				"暂不支持此文件格式；请拖入角色卡 (.png/.json/.charx)、聊天记录 (.jsonl) 或故事包 (.dramaticer.zip)",
 			);
 			return;
 		}

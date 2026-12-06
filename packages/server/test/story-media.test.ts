@@ -337,4 +337,190 @@ describe("故事封面与人物立绘", () => {
 		}
 		expect(running.store.uow.run(() => "clean")).toBe("clean");
 	});
+
+	it("CharX V3 ZIP 卡导入后提取封面与 assets/ 附带立绘，并支持 /card/diff 升级与离线 zodJs 沙箱资产", async () => {
+		const { running } = await startTestServer();
+		const buildStoredZip = (
+			files: Readonly<Record<string, Uint8Array>>,
+		): Buffer => {
+			const locals: Buffer[] = [];
+			const centrals: Buffer[] = [];
+			let offset = 0;
+			const names = Object.keys(files);
+			for (const name of names) {
+				const body = Buffer.from(files[name] ?? new Uint8Array(0));
+				const nameBuf = Buffer.from(name, "utf8");
+				const sum = crc32(body) >>> 0;
+				const local = Buffer.alloc(30);
+				local.writeUInt32LE(0x04034b50, 0);
+				local.writeUInt16LE(20, 4);
+				local.writeUInt16LE(0x0800, 6);
+				local.writeUInt32LE(sum, 14);
+				local.writeUInt32LE(body.length, 18);
+				local.writeUInt32LE(body.length, 22);
+				local.writeUInt16LE(nameBuf.length, 26);
+				locals.push(local, nameBuf, body);
+
+				const central = Buffer.alloc(46);
+				central.writeUInt32LE(0x02014b50, 0);
+				central.writeUInt16LE(20, 4);
+				central.writeUInt16LE(20, 6);
+				central.writeUInt16LE(0x0800, 8);
+				central.writeUInt32LE(sum, 16);
+				central.writeUInt32LE(body.length, 20);
+				central.writeUInt32LE(body.length, 24);
+				central.writeUInt16LE(nameBuf.length, 28);
+				central.writeUInt32LE(offset, 42);
+				centrals.push(central, nameBuf);
+				offset += local.length + nameBuf.length + body.length;
+			}
+			const centralBuf = Buffer.concat(centrals);
+			const eocd = Buffer.alloc(22);
+			eocd.writeUInt32LE(0x06054b50, 0);
+			eocd.writeUInt16LE(names.length, 8);
+			eocd.writeUInt16LE(names.length, 10);
+			eocd.writeUInt32LE(centralBuf.length, 12);
+			eocd.writeUInt32LE(offset, 16);
+			return Buffer.concat([...locals, centralBuf, eocd]);
+		};
+		const miniWebp = Uint8Array.from([
+			0x52, 0x49, 0x46, 0x46, 0x10, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+			0x56, 0x50, 0x38, 0x20,
+		]);
+		const miniPng = buildPngCard(pngCard);
+		const charxCardV1 = {
+			spec: "chara_card_v3",
+			spec_version: "3.0",
+			data: {
+				name: "星澜",
+				description: "归档卡角色",
+				first_mes: "欢迎来到观星台。",
+				character_book: {
+					entries: [
+						{
+							id: 1,
+							keys: ["观星台"],
+							content: "山顶的古老天文台。",
+							enabled: true,
+							constant: false,
+						},
+					],
+				},
+				assets: [
+					{
+						type: "icon",
+						uri: "embeded://assets/icon/main.webp",
+						name: "main",
+						ext: "webp",
+					},
+					{
+						type: "emotion",
+						uri: "embeded://assets/emotion/smile.png",
+						name: "微笑",
+						ext: "png",
+					},
+				],
+			},
+		};
+		const charxBytes = buildStoredZip({
+			"card.json": Buffer.from(JSON.stringify(charxCardV1), "utf8"),
+			"assets/icon/main.webp": miniWebp,
+			"assets/emotion/smile.png": miniPng,
+		});
+
+		const created = await fetch(`${running.origin}/api/stories/from-card`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				card: {
+					format: "charx",
+					data: charxBytes.toString("base64"),
+				},
+			}),
+		});
+		expect(created.status).toBe(201);
+		const createdBody = (await created.json()) as {
+			story: { id: string; title: string };
+			cardName: string;
+		};
+		expect(createdBody.cardName).toBe("星澜");
+		expect(createdBody.story.title).toBe("星澜");
+
+		const cover = await fetch(
+			`${running.origin}/api/stories/${createdBody.story.id}/media/cover`,
+		);
+		expect(cover.status).toBe(200);
+		expect(cover.headers.get("content-type")).toBe("image/webp");
+		expect(new Uint8Array(await cover.arrayBuffer())).toEqual(miniWebp);
+
+		const mainPortrait = await fetch(
+			`${running.origin}/api/stories/${createdBody.story.id}/media/portrait/${encodeURIComponent("星澜")}`,
+		);
+		expect(mainPortrait.status).toBe(200);
+		expect(mainPortrait.headers.get("content-type")).toBe("image/webp");
+
+		const extraPortrait = await fetch(
+			`${running.origin}/api/stories/${createdBody.story.id}/media/portrait/${encodeURIComponent("微笑")}`,
+		);
+		expect(extraPortrait.status).toBe(200);
+		expect(extraPortrait.headers.get("content-type")).toBe("image/png");
+		expect(Buffer.from(await extraPortrait.arrayBuffer())).toEqual(miniPng);
+
+		// /card/diff 也支持 charx 格式
+		const charxCardV2 = {
+			...charxCardV1,
+			data: {
+				...charxCardV1.data,
+				character_book: {
+					entries: [
+						{
+							id: 1,
+							keys: ["观星台"],
+							content: "山顶翻新后的天文台。",
+							enabled: true,
+							constant: false,
+						},
+					],
+				},
+			},
+		};
+		const charxBytesV2 = buildStoredZip({
+			"card.json": Buffer.from(JSON.stringify(charxCardV2), "utf8"),
+			"assets/icon/main.webp": miniWebp,
+		});
+		const diffRes = await fetch(
+			`${running.origin}/api/stories/${createdBody.story.id}/card/diff`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					card: {
+						format: "charx",
+						data: charxBytesV2.toString("base64"),
+					},
+				}),
+			},
+		);
+		expect(diffRes.status).toBe(200);
+		const diffBody = (await diffRes.json()) as {
+			same: boolean;
+			changed: string[];
+		};
+		expect(diffBody.same).toBe(false);
+		expect(diffBody.changed.length).toBeGreaterThan(0);
+
+		// /sandbox/host 返回离线 zodJs 资产且可通过 /sandbox-assets/ 正常拉取
+		const hostRes = await fetch(
+			`${running.origin}/api/stories/${createdBody.story.id}/sandbox/host`,
+		);
+		expect(hostRes.status).toBe(200);
+		const hostBody = (await hostRes.json()) as {
+			vendorAssetUrls?: { zodJs?: string } | null;
+		};
+		const zodUrl = hostBody.vendorAssetUrls?.zodJs;
+		expect(zodUrl).toMatch(/^\/sandbox-assets\/[a-f0-9]+\/[a-f0-9]{64}\.js$/);
+		const zodAsset = await fetch(`${running.origin}${zodUrl}`);
+		expect(zodAsset.status).toBe(200);
+		expect(await zodAsset.text()).toContain("ZodError");
+	});
 });
