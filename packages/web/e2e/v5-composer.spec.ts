@@ -98,9 +98,9 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(floors(page)).toHaveCount(1);
 
-		// 空着时主按钮是推进；手机上输入台只占一行，正文区至少七成高。
+		// 空着时主按钮是继续生成；手机上输入台只占一行，正文区至少七成高。
 		const say = page.locator(".say textarea");
-		await expect(page.getByRole("button", { name: /^推进/ })).toBeVisible();
+		await expect(page.getByRole("button", { name: /^继续生成/ })).toBeVisible();
 		await expect(page.getByRole("button", { name: "发送" })).toHaveCount(0);
 		if (testInfo.project.name === "mobile") {
 			const viewport = page.viewportSize();
@@ -113,7 +113,9 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 
 		// 有字时主按钮变成发送。
 		await say.fill("我走到门边听了听");
-		await expect(page.getByRole("button", { name: /^推进/ })).toHaveCount(0);
+		await expect(page.getByRole("button", { name: /^继续生成/ })).toHaveCount(
+			0,
+		);
 		await page.getByRole("button", { name: "发送" }).click();
 		await expect(floors(page)).toHaveCount(2, { timeout: 60_000 });
 		expect(turns.at(-1)).toMatchObject({ text: "我走到门边听了听" });
@@ -128,20 +130,25 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		await expect(floors(page)).toHaveCount(3, { timeout: 60_000 });
 		expect(turns.at(-1)).toMatchObject({ text: "推门进去" });
 
-		// 推进：主按钮用当前档位，下拉里换档即发。
-		await page.getByRole("button", { name: /^推进/ }).click();
+		// 继续生成：主按钮用当前档位；下拉里切换步长只改档位不立刻发请求（防误触），点主按钮才发送。
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		await expect(floors(page)).toHaveCount(4, { timeout: 60_000 });
 		expect(turns.at(-1)?.push).toBeDefined();
-		await page.getByRole("button", { name: "选择推进多少" }).click();
-		await page.getByRole("menuitem", { name: /^一场/ }).click();
+		const turnsBeforeStepChange = turns.length;
+		await page.getByRole("button", { name: "选择生成步长与方向" }).click();
+		await page.getByRole("menuitemradio", { name: /^本场/ }).click();
+		expect(turns).toHaveLength(turnsBeforeStepChange);
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		await expect(floors(page)).toHaveCount(5, { timeout: 60_000 });
 		expect(turns.at(-1)).toMatchObject({ push: "quick" });
 
-		// 改这句：只改最后一楼里的一段，旧版留在分支里。
+		// 划选改写：只改最后一楼里的一段，旧版留在分支里。
 		await floorActs(page, 4).locator(".flr-more-btn").click();
-		await floorActs(page, 4).getByRole("button", { name: "改这句" }).click();
-		const fix = page.getByRole("form", { name: "改这句" });
-		await fix.getByLabel("要改的原文").fill("风从门缝里灌进来，灯影摇了一下。");
+		await floorActs(page, 4).getByRole("button", { name: "划选改写" }).click();
+		const fix = page.getByRole("form", { name: "划选改写" });
+		await fix
+			.getByLabel("要改写的原文（可先划选正文自动填入）")
+			.fill("风从门缝里灌进来，灯影摇了一下。");
 		await fix.getByLabel("改成什么样").fill("让风更冷一点");
 		await fix.getByRole("button", { name: "只改这一段" }).click();
 		await expect(fix).toHaveCount(0, { timeout: 60_000 });
@@ -173,9 +180,9 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		seedDirectorArrangement(storyId, lastNode);
 		await page.reload();
 		await expect(floors(page)).toHaveCount(5);
-		const notesToggle = page.locator(".cmp .tog", { hasText: "批注" });
+		const notesToggle = page.locator(".cmp .tog", { hasText: "侧边记录" });
 		if (!(await notesToggle.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(notesToggle).toHaveAttribute("aria-pressed", "false");
 		await notesToggle.click();

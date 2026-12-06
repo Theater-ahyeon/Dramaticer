@@ -126,6 +126,7 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 	expect(settings.ok()).toBeTruthy();
 
 	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+	await page.locator(".plugin-advanced > summary").click();
 	const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
 	if ((await visualSwitch.getAttribute("aria-checked")) !== "true") {
 		await visualSwitch.click();
@@ -266,7 +267,7 @@ test("插图按段落插入，三种重绘、删除与手动画这一幕", async
 		await route.abort().catch(() => {});
 	});
 	try {
-		await page.getByRole("button", { name: /^推进/ }).click();
+		await page.getByRole("button", { name: /^继续生成/ }).click();
 		const stopBtn = page.getByRole("button", { name: "停下" });
 		await expect(stopBtn).toBeVisible();
 		await floor.locator("button.floor-ill-img").click();

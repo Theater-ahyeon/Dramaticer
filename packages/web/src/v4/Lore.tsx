@@ -64,18 +64,28 @@ const EDIT_SOURCE: Record<EditRecord["source"], string> = {
 
 const BRIDGE_LABEL: Readonly<Record<string, string>> = {
 	fillInput: "填入输入框",
-	sendMessage: "发送消息（高权限）",
-	openImage: "看图片",
-	overlay: "原卡交互浮层",
-	events: "楼层事件总线",
-	storage: "卡片持久化存储",
-	readState: "读状态",
-	writeState: "写状态（高权限）",
-	readFloors: "读多楼层窗口",
-	mutateFloors: "修改最新楼层（高权限）",
-	readLore: "读故事世界书",
-	writeLore: "修改故事世界书（高权限）",
-	backgroundGenerate: "后台静默生成（高权限）",
+	sendMessage: "代发消息",
+	openImage: "查看图片",
+	overlay: "原卡界面浮层",
+	events: "楼层事件通知",
+	storage: "本地数据存储",
+	readState: "读取状态",
+	writeState: "修改状态与数值",
+	readFloors: "读取历史楼层",
+	mutateFloors: "修改最新楼层",
+	readLore: "读取世界书",
+	writeLore: "修改世界书",
+	backgroundGenerate: "后台生成内容",
+};
+
+const BRIDGE_IMPACT: Readonly<Record<string, string>> = {
+	sendMessage: "允许卡片按钮替你向模型发送消息；未开启时点击按钮只填入或无效。",
+	writeState:
+		"允许卡片更新角色数值与状态栏；未开启时状态面板数值无法自动变动。",
+	mutateFloors: "允许卡片改写最新一楼显示文本（原版本仍保留在候选列表中）。",
+	writeLore: "允许卡片向本故事世界书写入或更新动态设定条目。",
+	backgroundGenerate:
+		"允许卡片在后台向模型发起额外文本生成请求（消耗后台额度）。",
 };
 
 const DOMAIN_GROUP_INFO: Readonly<
@@ -85,17 +95,17 @@ const DOMAIN_GROUP_INFO: Readonly<
 	>
 > = {
 	media: {
-		title: "图床与静态媒体（img / media / font）",
-		desc: "仅用于图片、音视频与字体加载，禁止脚本执行与任意联网请求。",
+		title: "图片与媒体",
+		desc: "仅允许加载图片、音视频与字体，禁止脚本与网络请求。",
 	},
 	cdn: {
-		title: "公开前端 CDN（HTTPS script / style / font）",
-		desc: "仅允许 HTTPS 加载脚本与样式库，禁止发往该域名的 fetch / WebSocket 请求。",
+		title: "脚本与样式",
+		desc: "仅允许通过 HTTPS 加载界面脚本与样式库，禁止向该域名发网络请求。",
 	},
 	api: {
-		title: "自定义后端与 WebSocket API（connect-src）",
-		desc: "允许卡片脚本通过 fetch / XHR / WebSocket 访问（支持 host:port）。",
-		warn: "安全提示：开启后卡片脚本可向该地址发送网络请求；禁止放行 localhost 或内网 IP。",
+		title: "网络请求",
+		desc: "允许卡片与该地址进行网络通信（支持 域名:端口）。",
+		warn: "高风险：开启后卡片可向该外部地址发送数据；始终禁止本机与内网地址。",
 	},
 };
 
@@ -154,6 +164,10 @@ export function Lore() {
 	const [search, setSearch] = useSearchParams();
 	const [customDomain, setCustomDomain] = useState("");
 	const [customGroup, setCustomGroup] = useState<SandboxDomainGroup>("media");
+	const [confirmRestore, setConfirmRestore] = useState(false);
+	const [pendingSwitchEntry, setPendingSwitchEntry] = useState<
+		Entry | "close" | null
+	>(null);
 	const [activePane, setActivePane] = useState<"entries" | "codex" | "sandbox">(
 		() => {
 			if (search.get("codex") !== null) return "codex";
@@ -164,6 +178,11 @@ export function Lore() {
 	const entryParam = search.get("entry");
 	const codexParam = search.get("codex");
 	const tabParam = search.get("tab");
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零确认态
+	useEffect(() => {
+		setConfirmRestore(false);
+		setPendingSwitchEntry(null);
+	}, [storyId]);
 	useEffect(() => {
 		if (codexParam !== null) {
 			setActivePane("codex");
@@ -185,7 +204,18 @@ export function Lore() {
 			?.scrollIntoView({ block: "center" });
 	}, [entryParam, lore.data]);
 
-	if (lore.error !== null) return <div className="v4err">{lore.error}</div>;
+	if (lore.error !== null) {
+		return (
+			<section data-view="lore">
+				<div className="v4err">
+					<span>{lore.error}</span>
+					<button type="button" className="btn ghost sm" onClick={lore.reload}>
+						重试
+					</button>
+				</div>
+			</section>
+		);
+	}
 	if (lore.data === null) return <p className="v4empty">正在读取设定…</p>;
 	const data = lore.data;
 	const sandboxData = sandbox.data;
@@ -236,29 +266,37 @@ export function Lore() {
 		open === null
 			? null
 			: (data.entries.find((item) => item.id === open) ?? null);
+	const applySwitchEntry = (target: Entry | "close") => {
+		setPendingSwitchEntry(null);
+		if (target === "close") {
+			setOpen(null);
+			setPreview(null);
+			setHistory(null);
+			return;
+		}
+		setOpen(target.id);
+		setDraft(target.content);
+		setPreview(null);
+		setHistory(null);
+	};
 	const toggleEntry = (entry: Entry) => {
 		if (
 			openEntry !== null &&
 			openEntry.id !== entry.id &&
 			draft !== openEntry.content
 		) {
-			if (!window.confirm("上一条设定的修改尚未保存，确定放弃并切换吗？")) {
-				return;
-			}
+			setPendingSwitchEntry(entry);
+			return;
 		}
 		if (open === entry.id) {
 			if (draft !== entry.content) {
-				if (!window.confirm("当前修改尚未保存，确定收起并放弃吗？")) return;
+				setPendingSwitchEntry("close");
+				return;
 			}
-			setOpen(null);
-			setPreview(null);
-			setHistory(null);
+			applySwitchEntry("close");
 			return;
 		}
-		setOpen(entry.id);
-		setDraft(entry.content);
-		setPreview(null);
-		setHistory(null);
+		applySwitchEntry(entry);
 	};
 	const options = data.entries.filter((entry) => entry.kind === "options");
 	const edited = data.entries.filter(
@@ -313,10 +351,11 @@ export function Lore() {
 			() => {
 				sandbox.reload();
 				notifyStorySandboxRefresh(storyId);
+				const groupLabel = DOMAIN_GROUP_INFO[group].title;
 				toast(
 					allowed
-						? `已在 ${group} 组允许 ${domain}`
-						: `已在 ${group} 组取消允许 ${domain}`,
+						? `已在「${groupLabel}」允许 ${domain}`
+						: `已在「${groupLabel}」取消允许 ${domain}`,
 				);
 			},
 		);
@@ -385,22 +424,46 @@ export function Lore() {
 									)
 								}
 							/>
-							<button
-								type="button"
-								className="btn"
-								onClick={() =>
-									act(
-										() => api.call("POST", sp(storyId, "/lore-copy/restore")),
-										() => {
-											lore.reload();
-											setOpen(null);
-											toast("已恢复成卡的原样（原有修改可在「修改历史」找回）");
-										},
-									)
-								}
-							>
-								恢复原卡
-							</button>
+							{confirmRestore ? (
+								<span className="inline-confirm" aria-label="确认恢复原卡">
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => setConfirmRestore(false)}
+									>
+										取消
+									</button>
+									<button
+										type="button"
+										className="btn sm danger-text"
+										onClick={() => {
+											setConfirmRestore(false);
+											void act(
+												() =>
+													api.call("POST", sp(storyId, "/lore-copy/restore")),
+												() => {
+													lore.reload();
+													setOpen(null);
+													setPendingSwitchEntry(null);
+													toast(
+														"已恢复成卡的原样（原有修改可在「修改历史」找回）",
+													);
+												},
+											);
+										}}
+									>
+										确认恢复
+									</button>
+								</span>
+							) : (
+								<button
+									type="button"
+									className="btn"
+									onClick={() => setConfirmRestore(true)}
+								>
+									恢复原卡
+								</button>
+							)}
 						</>
 					) : null}
 					<button
@@ -592,6 +655,13 @@ export function Lore() {
 								<span className="big num">
 									{formatTokens(data.fixedTokens.after)}
 								</span>
+								<small className="muted cost-saved">
+									节省{" "}
+									{formatTokens(
+										data.fixedTokens.before - data.fixedTokens.after,
+									)}{" "}
+									字
+								</small>
 							</>
 						) : (
 							<span className="big num">
@@ -645,14 +715,19 @@ export function Lore() {
 								)}
 							</div>
 							<div className="sandbox-block">
-								<h3>高权限桥接能力（默认关闭）</h3>
+								<h3>高权限能力（默认关闭）</h3>
 								<p className="muted">
-									涉及代发消息、改写状态、改写最新楼层、改写世界书或后台生成的权限默认关闭，需要由你逐项显式授予当前故事。
+									涉及代发消息、修改状态、改写最新楼层、修改世界书或后台生成的权限默认关闭，需要由你逐项授予当前故事。
 								</p>
 								<ul className="domainlist">
 									{HIGH_PRIVILEGE_SANDBOX_CAPABILITIES.map((cap) => (
-										<li key={cap}>
-											<span>{BRIDGE_LABEL[cap] ?? cap}</span>
+										<li key={cap} className="sandbox-cap-row">
+											<div className="sandbox-cap-info">
+												<span>{BRIDGE_LABEL[cap] ?? cap}</span>
+												{BRIDGE_IMPACT[cap] ? (
+													<small className="muted">{BRIDGE_IMPACT[cap]}</small>
+												) : null}
+											</div>
 											<Sw
 												checked={sandboxData.grantedCapabilities.includes(cap)}
 												label={`授予 ${BRIDGE_LABEL[cap] ?? cap}`}
@@ -663,15 +738,21 @@ export function Lore() {
 								</ul>
 							</div>
 							<div className="sandbox-block">
-								<h3>外部域名与分组权限</h3>
+								<h3>外部域名权限</h3>
 								<p className="muted">
-									按资源用途分别放行；本地地址与内网 IP 段（localhost /
-									127.0.0.1 / 10.* / 192.168.* 等）始终禁止。
+									按资源类型分别放行；本机地址与内网 IP 始终禁止。
 								</p>
-								<div className="sandbox-domain-add">
+								<form
+									className="sandbox-domain-add"
+									onSubmit={(event) => {
+										event.preventDefault();
+										addCustomDomain();
+									}}
+								>
 									<input
 										type="text"
-										placeholder="输入域名或 host:port（如 example.com:8443）"
+										aria-label="外部域名"
+										placeholder="输入域名或 域名:端口（如 example.com）"
 										value={customDomain}
 										onChange={(event) => setCustomDomain(event.target.value)}
 									/>
@@ -682,19 +763,18 @@ export function Lore() {
 											setCustomGroup(event.target.value as SandboxDomainGroup)
 										}
 									>
-										<option value="media">图床与媒体 (media)</option>
-										<option value="cdn">前端 CDN (cdn)</option>
-										<option value="api">自定义 API (api)</option>
+										<option value="media">图片与媒体</option>
+										<option value="cdn">脚本与样式</option>
+										<option value="api">网络请求</option>
 									</select>
 									<button
-										type="button"
+										type="submit"
 										className="btn sm"
 										disabled={customDomain.trim() === ""}
-										onClick={addCustomDomain}
 									>
 										添加放行
 									</button>
-								</div>
+								</form>
 								{(["media", "cdn", "api"] as const).map((group) => {
 									const info = DOMAIN_GROUP_INFO[group];
 									const allowedForGroup =
@@ -709,7 +789,12 @@ export function Lore() {
 									);
 									return (
 										<div key={group} className="sandbox-group">
-											<h4>{info.title}</h4>
+											<h4>
+												{info.title}
+												{group === "api" ? (
+													<span className="pill mute">高风险</span>
+												) : null}
+											</h4>
 											<p className="muted">{info.desc}</p>
 											{info.warn ? (
 												<p className="sandbox-warn">{info.warn}</p>
@@ -723,7 +808,7 @@ export function Lore() {
 															<span>{domain}</span>
 															<Sw
 																checked={allowedForGroup.includes(domain)}
-																label={`在 ${group} 允许 ${domain}`}
+																label={`在「${info.title}」允许 ${domain}`}
 																onChange={(value) =>
 																	toggleDomain(domain, value, group)
 																}
@@ -850,6 +935,27 @@ export function Lore() {
 								</div>
 								{open === entry.id ? (
 									<div className="edit">
+										{pendingSwitchEntry !== null ? (
+											<div className="inline-warn-bar" role="alert">
+												<span>当前条目的修改尚未保存，确定放弃吗？</span>
+												<span className="inline-confirm">
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() => setPendingSwitchEntry(null)}
+													>
+														继续编辑
+													</button>
+													<button
+														type="button"
+														className="btn sm danger-text"
+														onClick={() => applySwitchEntry(pendingSwitchEntry)}
+													>
+														放弃修改
+													</button>
+												</span>
+											</div>
+										) : null}
 										<textarea
 											value={draft}
 											onChange={(event) => setDraft(event.target.value)}

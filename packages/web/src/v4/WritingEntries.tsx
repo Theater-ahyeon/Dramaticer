@@ -23,14 +23,23 @@ function where(entry: WritingEntry): string {
 		: `${place} · ${role}`;
 }
 
-/** 写作条目：导入预设里没对应上选项的条目，按原来的位置与角色放进上下文。 */
+function entryOriginLabel(entry: WritingEntry): string | null {
+	if (entry.id.startsWith("migrated-lore-")) return "来自角色卡";
+	if (entry.id === "st-author-note") return "作者注释";
+	if (entry.id.startsWith("custom-")) return "自建";
+	return null;
+}
+
+/** 写作条目：导入预设、角色卡迁入或玩家自建的写作指令，按位置与角色放进上下文。 */
 export function WritingEntries({
 	storyId,
 	entries,
+	hasPreset = true,
 	onSaved,
 }: {
 	readonly storyId: string;
 	readonly entries: readonly WritingEntry[];
+	readonly hasPreset?: boolean;
 	readonly onSaved: () => void;
 }) {
 	const act = useAct();
@@ -95,8 +104,10 @@ export function WritingEntries({
 					<h3>写作条目</h3>
 					<p>
 						{visible.length === 0
-							? "导入预设后，未匹配的条目在这里；也可以自己加。"
-							: `共 ${visible.length} 条，启用 ${visible.filter((entry) => entry.enabled).length} 条。受上面「文风包」开关控制。`}
+							? "暂无写作条目。导入预设后会出现在这里，也可以手动新建。"
+							: hasPreset
+								? `共 ${visible.length} 条，启用 ${visible.filter((entry) => entry.enabled).length} 条。受上方「文风包」开关控制。`
+								: `共 ${visible.length} 条（来自角色卡或手动新建，未导入预设），启用 ${visible.filter((entry) => entry.enabled).length} 条。`}
 					</p>
 				</div>
 				<button type="button" className="btn sm" onClick={add}>
@@ -239,7 +250,14 @@ export function WritingEntries({
 										className="entry-name"
 										onClick={() => startEdit(entry)}
 									>
-										<strong>{entry.name}</strong>
+										<strong>
+											{entry.name}
+											{entryOriginLabel(entry) !== null ? (
+												<span className="pill mute" style={{ marginLeft: 6 }}>
+													{entryOriginLabel(entry)}
+												</span>
+											) : null}
+										</strong>
 										<span>{where(entry)}</span>
 									</button>
 									<Sw

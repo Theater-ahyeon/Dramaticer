@@ -144,7 +144,7 @@ test("25 个同楼冷候选分页懒加载、展开第 #22/#15/#2 候选用自�
 	).toContainText("15 / 25");
 
 	await page.locator(".flr-acts").first().locator(".flr-more-btn").click();
-	await page.getByRole("button", { name: "新增候选" }).first().click();
+	await page.getByRole("button", { name: "新增版本" }).first().click();
 	const createDialog = page.getByRole("dialog", { name: "新增候选" });
 	await expect(createDialog).toBeVisible();
 	await createDialog.getByLabel("新候选正文").fill("界面新增的第26个候选");

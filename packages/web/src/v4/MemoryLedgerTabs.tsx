@@ -122,6 +122,11 @@ export function MemoryStateTab({
 										第 {item.floorNo} 楼{" "}
 										<span
 											className={`pill ${item.source === "player" ? "gold" : "mute"}`}
+											title={
+												item.locked
+													? "已手动锁定；可展开历史恢复先前取值"
+													: undefined
+											}
 										>
 											{item.locked
 												? "已锁定"
@@ -132,6 +137,8 @@ export function MemoryStateTab({
 										<button
 											type="button"
 											className="btn ghost sm"
+											disabled={item.history.length === 0}
+											aria-expanded={history === item.target}
 											onClick={() =>
 												setHistory(history === item.target ? null : item.target)
 											}

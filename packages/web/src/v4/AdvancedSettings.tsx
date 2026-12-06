@@ -141,7 +141,15 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 				<p className="ledger-meta">保存后下一轮生效。</p>
 			</header>
 			<ErrorNotice error={loadError} />
-			{settings === null || draft === null ? (
+			{loadError !== null && settings === null ? (
+				<button
+					type="button"
+					className="btn ghost sm"
+					onClick={() => void reload().catch((error) => setLoadError(error))}
+				>
+					重试
+				</button>
+			) : settings === null || draft === null ? (
 				<p className="muted">正在读取故事设置…</p>
 			) : (
 				<>
@@ -183,7 +191,7 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 							</Field>
 						</div>
 						<p className="muted">
-							默认快速，仅影响本故事且只在手动切换时生效；也可在故事页输入台「⋯」里随时切换。
+							默认快速，仅影响本故事且只在手动切换时生效；也可在故事页输入台底栏随时切换。
 						</p>
 					</section>
 					{settingsErrors.length > 0 ? (

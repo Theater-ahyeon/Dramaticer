@@ -11,7 +11,7 @@ export interface DockHealthBarProps {
 }
 
 function replayModeLabel(mode: ReplayMode): string {
-	return mode === "deterministic" ? "确定性重算" : "模型重放";
+	return mode === "deterministic" ? "重新计算" : "重新提取";
 }
 
 function replayStatusLabel(status: "staging" | "committed" | "failed"): string {
@@ -39,16 +39,16 @@ function headlineOf(health: BackgroundHealthView): {
 			};
 		}
 		if (health.failedNodeId !== null) {
-			return { light, text: "后台重放失败" };
+			return { light, text: "后台同步失败" };
 		}
 		return { light, text: "后台记录异常" };
 	}
 	if (light === "yellow") {
 		if (health.activeReplay?.status === "staging") {
-			return { light, text: "后台整理中（正在重放）" };
+			return { light, text: "后台整理中（正在同步）" };
 		}
 		if (staleCount > 0) {
-			return { light, text: `有待重放分支（${staleCount} 条）` };
+			return { light, text: `有待同步分支（${staleCount} 条）` };
 		}
 		if (health.runningCount > 0 || health.pendingCount > 0) {
 			return {
@@ -144,7 +144,7 @@ export function DockHealthBarBody({
 
 					{health.activeReplay !== null ? (
 						<p className="dock-health-meta">
-							最近重放：{replayModeLabel(health.activeReplay.mode)} ·{" "}
+							最近同步：{replayModeLabel(health.activeReplay.mode)} ·{" "}
 							{replayStatusLabel(health.activeReplay.status)}（第{" "}
 							{health.activeReplay.replayGeneration} 轮）
 						</p>
@@ -153,7 +153,7 @@ export function DockHealthBarBody({
 					{staleBranches.length > 0 ? (
 						<div className="dock-health-stale">
 							<span className="dock-health-meta">
-								待重放分支（{staleBranches.length} 条）
+								待同步分支（{staleBranches.length} 条）
 							</span>
 							{staleBranches.map((branch) => (
 								<div className="dock-health-row" key={branch.branchHeadId}>
@@ -183,20 +183,22 @@ export function DockHealthBarBody({
 						<button
 							type="button"
 							className="btn ghost sm"
+							title="仅根据现有记录重算状态，不消耗模型"
 							disabled={replayBusy || startTarget === null}
 							onClick={() =>
 								onReplay("deterministic", startTarget ?? undefined)
 							}
 						>
-							确定性重算（不耗模型）
+							重新计算
 						</button>
 						<button
 							type="button"
 							className="btn ghost sm"
+							title="从指定楼层重新运行后台提取，消耗后台模型"
 							disabled={replayBusy || startTarget === null}
 							onClick={() => onReplay("llm", startTarget ?? undefined)}
 						>
-							从该楼重放（重跑后台结算）
+							重新提取
 						</button>
 					</div>
 				</div>
@@ -215,7 +217,7 @@ export function DockHealthBarBody({
 					aria-expanded={showDetails}
 					onClick={onToggleExpanded}
 				>
-					{showDetails ? "收起" : "重放管理"}
+					{showDetails ? "收起" : "状态维护"}
 				</button>
 			</div>
 		</section>

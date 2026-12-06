@@ -1521,17 +1521,24 @@ img.cover {
 	overflow: hidden;
 	transition: background var(--dur), color var(--dur);
 }
-.head-status-pill > span:first-child {
+.head-status-pill > .head-status-link:first-child {
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.head-status-pill > span:not(:first-child) {
+.head-status-link {
+	color: inherit;
+	text-decoration: none;
 	flex: none;
+}
+.head-status-link:hover,
+.head-status-link:focus-visible {
+	color: var(--ink);
+	text-decoration: underline;
+	text-underline-offset: 2px;
 }
 .head-status-pill:hover {
 	background: var(--bg2);
-	color: var(--ink);
 }
 .head-dock-toggle[aria-pressed="true"] {
 	color: var(--ink);
@@ -2298,48 +2305,23 @@ fieldset.send-kind {
 	color: var(--ink);
 	background: var(--soft);
 }
-/* 本轮临时开关：只随下一次发送生效，改过的项标成朱砂。 */
+/* 本轮临时开关：平面展开在抽屉内，改过的项标成朱砂。 */
 .once {
-	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	width: 100%;
 }
-.once > summary {
-	display: inline-flex;
-	align-items: center;
-	list-style: none;
-	cursor: pointer;
-	border: 1px solid var(--line);
-	border-radius: var(--r-pill);
-	padding: 2px 11px;
-	font-size: 12px;
-	color: var(--muted);
+.once-title {
+	margin: 0;
 }
-.once > summary::-webkit-details-marker {
-	display: none;
-}
-.once[open] > summary,
-.once:has([data-changed]) > summary {
-	border-color: var(--ink);
-	color: var(--ink);
-}
-.once:has([data-changed]) > summary {
-	border-color: var(--cinnabar-ink);
+.once:has([data-changed]) > .once-title {
 	color: var(--cinnabar-ink);
 }
 .once-list {
-	position: absolute;
-	bottom: calc(100% + 8px);
-	left: 0;
-	z-index: 6;
 	display: flex;
 	flex-wrap: wrap;
 	gap: 6px;
-	width: max-content;
-	max-width: min(320px, 80vw);
-	padding: 10px;
-	border: 1px solid var(--line);
-	border-radius: var(--r-md);
-	background: var(--sheet);
-	box-shadow: var(--lift);
 }
 .once-list .tog[data-changed] {
 	border-color: var(--cinnabar-ink);
@@ -2594,10 +2576,14 @@ fieldset.send-kind {
 	padding: 2px 7px;
 	background: none;
 	color: var(--muted);
+	font: inherit;
 	font-size: 12px;
+	cursor: pointer;
 }
 .legendchip:hover,
 .legendchip[aria-pressed="true"],
+.legenditem:hover,
+.legenditem[aria-pressed="true"],
 .legenditem[data-active="true"] {
 	border-color: var(--line);
 	background: var(--raise);
@@ -3792,6 +3778,11 @@ fieldset.send-kind {
 	padding: 24px 0;
 }
 .v4err {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
 	color: var(--bad);
 	background: var(--bad-wash);
 	border: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
@@ -4505,8 +4496,23 @@ fieldset.new-story-modes {
 .pushmenu button:focus-visible {
 	background: var(--soft);
 }
+.pushmenu button[aria-checked="true"] {
+	background: var(--gold-wash);
+	color: var(--gold-ink);
+}
 .pushmenu button.danger {
 	color: var(--bad);
+}
+.headmenu-confirm {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 4px;
+	padding-top: 4px;
+	border-top: 1px solid var(--line);
+}
+.headmenu-confirm button {
+	text-align: center;
+	padding: 6px 8px;
 }
 .pushmenu small {
 	color: var(--muted);
@@ -7758,6 +7764,107 @@ dialog.shortcuts-dialog::backdrop {
 	.head-icon-btn {
 		display: none;
 	}
+	.sheet-head {
+		flex-wrap: wrap;
+		row-gap: 4px;
+	}
+	.sheet-head .ttl {
+		flex: 1 1 100%;
+	}
+	.sheet-head .sheet-tools {
+		width: 100%;
+		justify-content: flex-end;
+		margin-left: 0;
+	}
+}
+.inline-confirm {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.inline-warn-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px 12px;
+	padding: 10px 12px;
+	margin-top: 8px;
+	border: 1px solid color-mix(in srgb, var(--cinnabar) 35%, var(--line));
+	border-radius: var(--r-md);
+	background: var(--cinnabar-wash);
+	font-size: var(--t-sm);
+}
+.cost-saved {
+	display: block;
+	font-size: var(--t-xs);
+}
+.sandbox-cap-row {
+	align-items: flex-start;
+}
+.sandbox-cap-info {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	min-width: 0;
+}
+.plist-scope {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.plist-note {
+	font-size: var(--t-xs);
+	margin: 0;
+}
+.plist-empty {
+	display: grid;
+	gap: 6px;
+	padding: 6px 4px;
+}
+.dial-wrap {
+	border-bottom: 1px solid var(--soft);
+}
+.dial-wrap > .dial {
+	border-bottom: 0;
+}
+.dial-more,
+.plugin-advanced,
+.advanced-more {
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+	margin-top: 10px;
+}
+.dial-more {
+	margin: 0 0 10px;
+}
+.dial-more > summary,
+.plugin-advanced > summary,
+.advanced-more > summary {
+	cursor: pointer;
+	padding: 9px 12px;
+	font-size: var(--t-sm);
+	font-weight: 500;
+	color: var(--muted);
+	user-select: none;
+}
+.dial-more[open] > summary,
+.plugin-advanced[open] > summary,
+.advanced-more[open] > summary {
+	color: var(--ink);
+	border-bottom: 1px solid var(--line);
+}
+.dial-more-body,
+.plugin-advanced-body,
+.advanced-more-body {
+	padding: 8px 12px 12px;
+	display: grid;
+	gap: 10px;
+}
+.feat-tier-bar {
+	margin-bottom: 12px;
 }
 @media (prefers-reduced-motion: reduce) {
 	.flr.is-jumped {

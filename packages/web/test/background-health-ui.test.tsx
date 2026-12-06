@@ -77,7 +77,7 @@ describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）
 		);
 		expect(html).toContain("is-green");
 		expect(html).toContain("后台正常");
-		expect(html).toContain("重放管理");
+		expect(html).toContain("状态维护");
 		assertPrimaryUiClean(html);
 	});
 
@@ -123,8 +123,8 @@ describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）
 		expect(html).toContain("is-yellow");
 		expect(html).toContain("分叉自第 2 楼");
 		expect(html).toContain("切换查看");
-		expect(html).toContain("确定性重算（不耗模型）");
-		expect(html).toContain("从该楼重放（重跑后台结算）");
+		expect(html).toContain("重新计算");
+		expect(html).toContain("重新提取");
 		assertPrimaryUiClean(html);
 	});
 
@@ -241,7 +241,7 @@ describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）
 			?.props.onClick?.();
 		expect(switchBranch).toHaveBeenCalledWith("b1");
 		mainButtons
-			.find((btn) => String(btn.props.children).includes("从该楼重放"))
+			.find((btn) => String(btn.props.children) === "重新提取")
 			?.props.onClick?.();
 		expect(mainReplay).toHaveBeenCalledWith("llm", "n3");
 		expect(mainReplay).not.toHaveBeenCalledWith("llm", "n1");
@@ -278,10 +278,10 @@ describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）
 		});
 		const staleButtons = findButtons(staleTree);
 		staleButtons
-			.find((btn) => String(btn.props.children).includes("确定性重算"))
+			.find((btn) => String(btn.props.children) === "重新计算")
 			?.props.onClick?.();
 		staleButtons
-			.find((btn) => String(btn.props.children).includes("从该楼重放"))
+			.find((btn) => String(btn.props.children) === "重新提取")
 			?.props.onClick?.();
 		expect(staleReplay).toHaveBeenNthCalledWith(1, "deterministic", "b1");
 		expect(staleReplay).toHaveBeenNthCalledWith(2, "llm", "b1");

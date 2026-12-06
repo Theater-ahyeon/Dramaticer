@@ -274,7 +274,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		// 验证导入的 MVU 状态已落入记忆「此刻局面」
 		await goViaRail(page, "记忆");
 		await expect(page.locator('[data-view="memory"]')).toBeVisible();
-		await page.getByRole("button", { name: "此刻局面" }).click();
+		await page.getByRole("tab", { name: "此刻局面" }).click();
 		await expect(page.locator(".tbl")).toContainText("旧钥匙");
 		await goViaRail(page, "故事");
 		await expect(page.locator('[data-view="play"]')).toBeVisible();
@@ -394,19 +394,14 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 		// ── 步骤 3：启用原样设定书触发并收紧预算制造 dropped → 从楼层与 Dock 打开「本轮上下文全文」→ 校验洁净度与 note_prompt → 一键下轮带入 ──
 		await goViaRail(page, "设置");
-		await page
-			.locator(".subtabs")
-			.getByRole("button", { name: "功能" })
-			.click();
+		await page.locator(".subtabs").getByRole("tab", { name: "功能" }).click();
+		await page.locator(".plugin-advanced > summary").click();
 		await page.getByRole("switch", { name: "原生世界图谱" }).click();
 		await page.getByRole("switch", { name: "原样设定书触发" }).click();
 		await expect(
 			page.getByRole("switch", { name: "原样设定书触发" }),
 		).toHaveAttribute("aria-checked", "true");
-		await page
-			.locator(".subtabs")
-			.getByRole("button", { name: "高级" })
-			.click();
+		await page.locator(".subtabs").getByRole("tab", { name: "高级" }).click();
 		const budgetInput = page.getByLabel("上下文预算（字量）");
 		await expect(budgetInput).toBeVisible();
 		await budgetInput.fill("450");
@@ -513,7 +508,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		// 移出书架（软归档）
 		await page.getByRole("button", { name: "故事菜单" }).click();
 		await page.getByRole("menuitem", { name: "移出书架" }).click();
-		await page.getByRole("menuitem", { name: "确认移出书架" }).click();
+		await page.getByRole("menuitem", { name: "确认移出" }).click();
 		await expect(page).toHaveURL(/\/$/);
 		await expect(libraryView).toBeVisible();
 		await assertPrimaryUiClean(libraryView);
@@ -540,7 +535,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 			(await hero.count()) > 0 &&
 			(await hero.locator("h1").innerText()).includes(chatTitle);
 		if (inHero) {
-			await hero.getByRole("link", { name: /接着写/ }).click();
+			await hero.getByRole("link", { name: /继续/ }).click();
 		} else {
 			await libraryView
 				.locator(".shelf .book")
@@ -567,7 +562,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		// ── 步骤 5：P0-1 写法切换与持久化 + P0-2 关键事件删除两步确认 + 布局溢出检查 ──
 		const modes = page.locator(".cmp").getByRole("group", { name: "写法" });
 		if (!(await modes.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
@@ -588,7 +583,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		expect(enablePlanRes.ok()).toBe(true);
 		await page.reload();
 		if (!(await modes.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(modes.getByRole("button")).toHaveText([
 			"快速",
@@ -608,7 +603,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 		await page.reload();
 		if (!(await modes.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(
 			modes.getByRole("button", { name: "规划（实验）" }),
@@ -626,7 +621,7 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 
 		await page.reload();
 		if (!(await modes.isVisible())) {
-			await page.getByRole("button", { name: "写法与本轮设置" }).click();
+			await page.getByRole("button", { name: "本轮选项" }).click();
 		}
 		await expect(
 			modes.getByRole("button", { name: "深度（实验）" }),

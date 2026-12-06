@@ -78,7 +78,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 			"这是一段还没发出去的长草稿",
 		);
 
-		// 2. 斜杠指令：键入 /ooc 切换到导演提示模式
+		// 2. 斜杠指令：键入 /ooc 切换到 OOC 模式
 		await page.getByLabel("输入行动或对话").fill("/ooc");
 		const slashMenu = page.getByRole("menu", { name: "斜杠快捷指令" });
 		await expect(slashMenu).toBeVisible();
@@ -86,7 +86,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expect(page.getByLabel("输入行动或对话")).toHaveValue("");
 		await expect(page.getByLabel("输入行动或对话")).toHaveAttribute(
 			"placeholder",
-			/导演提示/,
+			/OOC/,
 		);
 		// 切回正文模式
 		await page.getByLabel("输入行动或对话").fill("/ic");
@@ -268,13 +268,13 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expect(floor1.locator("strong")).toHaveText("银钥匙");
 		await expect(floor1.locator("code.prose-inline-code")).toHaveText("A-07");
 
-		// 末尾用户楼应露出「生成回复」CTA，且空输入框底部按钮切换为「重试上一轮」避免塞入垃圾气泡
+		// 末尾用户楼应露出「生成回复」CTA，且空输入框底部按钮统一为「生成回复」避免重复塞入用户气泡
 		const floor4 = page.locator(`#floor-${n4}`);
 		await expect(
 			floor4.getByRole("button", { name: "生成回复" }),
 		).toBeVisible();
 		await expect(
-			page.locator(".cmp").getByRole("button", { name: "重试上一轮" }),
+			page.locator(".cmp").getByRole("button", { name: "生成回复" }),
 		).toBeVisible();
 
 		// 候选抽屉支持字数徽标与双栏并排「对比当前」
@@ -336,9 +336,7 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 
 		await expect(page.locator(".play-welcome")).toBeVisible();
 		await expect(page.locator(".sz-banner")).toHaveCount(0);
-		await expect(
-			page.getByRole("button", { name: "30 秒开局校准" }),
-		).toHaveCount(1);
+		await expect(page.getByRole("button", { name: "开局设定" })).toHaveCount(1);
 		await expectNoHorizontalOverflow(page);
 	});
 });

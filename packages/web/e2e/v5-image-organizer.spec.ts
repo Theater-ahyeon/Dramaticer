@@ -149,6 +149,7 @@ test("画面整理：触发频率与替换规则落定，整理结果带段落�
 	await expect(page.getByRole("region", { name: "生图" })).toHaveCount(0);
 
 	await page.goto(`/stories/${storyId}/prefs?tab=feat`);
+	await page.locator(".plugin-advanced > summary").click();
 	const visualSwitch = page.getByRole("switch", { name: "视觉舞台" });
 	await expect(visualSwitch).toHaveAttribute("aria-checked", "false");
 	await visualSwitch.click();
@@ -271,6 +272,6 @@ test("画面整理失败时故事页正文照常显示", async ({ page }) => {
 	expect(imageView.images).toHaveLength(0);
 	await page.reload();
 	await expect(
-		page.getByText("整理失败", { exact: false }).first(),
+		page.locator("#script").getByText("整理失败", { exact: false }).first(),
 	).toBeVisible();
 });
