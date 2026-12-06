@@ -1,5 +1,9 @@
 import type { RerollReason } from "@dramaticer/core";
-import type { SseEvent, TurnCompletedPayload } from "@dramaticer/protocol";
+import type {
+	SseEvent,
+	StoryPath,
+	TurnCompletedPayload,
+} from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
 import {
 	api,
@@ -20,6 +24,7 @@ export function usePlayTurnStream({
 	text,
 	setText,
 	lastAssistantId,
+	getLastNode,
 	casGuard,
 	onStartTurn,
 	onRefresh,
@@ -33,6 +38,7 @@ export function usePlayTurnStream({
 	readonly text: string;
 	readonly setText: (next: string) => void;
 	readonly lastAssistantId: string | undefined;
+	readonly getLastNode?: () => StoryPath["nodes"][number] | undefined;
 	readonly casGuard: () => {
 		readonly expectedHeadId?: string | null;
 		readonly expectedRevision?: number;
@@ -223,6 +229,17 @@ export function usePlayTurnStream({
 		};
 		const retry = () => {
 			setStreaming(null);
+			const tail = getLastNode?.();
+			const expected = message.trim();
+			if (
+				tail !== undefined &&
+				tail.role === "user" &&
+				(tail.raw.trim() === expected ||
+					(tail.oocDirective?.trim() ?? "") === expected)
+			) {
+				retryNodeRef.current(tail.id);
+				return;
+			}
 			sendRef.current(message, push, extra);
 		};
 		void consume(
@@ -249,6 +266,7 @@ export function usePlayTurnStream({
 							? `[导演提示] ${message}`
 							: message
 						: null,
+				rawSaid: push === null ? message : null,
 				pushLabel:
 					push === null
 						? null

@@ -162,6 +162,17 @@ export function Play() {
 		}
 	};
 
+	const skipSessionZero = () => {
+		dismissSzBanner();
+		void api.updateSessionZero(storyId, { skipped: true }).catch(() => {});
+	};
+
+	// 空白故事首屏由中央欢迎卡片承载唯一校准与模型配置入口，避免同屏出现两套重复横幅。
+	const isEmptyStoryWelcome =
+		session.nodes.length === 0 &&
+		session.path.data !== null &&
+		session.streaming === null;
+
 	useEffect(() => {
 		const nextState = location.state as {
 			readonly sessionZeroPrompt?: boolean;
@@ -259,7 +270,7 @@ export function Play() {
 							/>
 						</Suspense>
 					) : null}
-					{szBanner ? (
+					{szBanner && !isEmptyStoryWelcome ? (
 						<aside className="sz-banner" aria-label="开局校准引导">
 							<span className="muted">
 								可先花 30 秒校准开局切入点与关系张力，也可直接开演。
@@ -275,12 +286,7 @@ export function Play() {
 								<button
 									type="button"
 									className="btn ghost sm"
-									onClick={() => {
-										dismissSzBanner();
-										void api
-											.updateSessionZero(storyId, { skipped: true })
-											.catch(() => {});
-									}}
+									onClick={skipSessionZero}
 								>
 									跳过
 								</button>
@@ -326,11 +332,11 @@ export function Play() {
 							/>
 						</Suspense>
 					) : null}
-					{session.needsModel ? (
+					{session.needsModel && !isEmptyStoryWelcome ? (
 						<output className="setup-banner play-setup-banner">
 							<span>还没有连接写作模型，先配置模型后即可开始对话与推进。</span>
 							<TLink className="btn gold sm" to="/settings">
-								去连接模型
+								前往配置模型
 							</TLink>
 						</output>
 					) : null}
@@ -338,6 +344,8 @@ export function Play() {
 						storyId={storyId}
 						session={session}
 						onOpenSessionZero={() => setSzModalOpen(true)}
+						onSkipSessionZero={skipSessionZero}
+						showSessionZeroSkip={szBanner}
 						onOpenBookmarks={() => openSearchPanel("bookmarks")}
 					/>
 					<PlayComposer

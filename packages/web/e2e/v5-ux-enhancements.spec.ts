@@ -268,10 +268,13 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expect(floor1.locator("strong")).toHaveText("银钥匙");
 		await expect(floor1.locator("code.prose-inline-code")).toHaveText("A-07");
 
-		// 末尾用户楼应露出「生成回复」CTA（修复中断后无法继续）
+		// 末尾用户楼应露出「生成回复」CTA，且空输入框底部按钮切换为「重试上一轮」避免塞入垃圾气泡
 		const floor4 = page.locator(`#floor-${n4}`);
 		await expect(
 			floor4.getByRole("button", { name: "生成回复" }),
+		).toBeVisible();
+		await expect(
+			page.locator(".cmp").getByRole("button", { name: "重试上一轮" }),
 		).toBeVisible();
 
 		// 候选抽屉支持字数徽标与双栏并排「对比当前」
@@ -316,6 +319,26 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		await expect(treeDialog.locator(".branchtree-item")).toHaveCount(1);
 		await expect(treeDialog).toContainText("灰雀");
 		await treeDialog.getByRole("button", { name: "关闭" }).click();
+		await expectNoHorizontalOverflow(page);
+	});
+
+	test("B1 空白故事去重：同屏只保留一个 30 秒开局校准入口，且不重复弹横幅", async ({
+		page,
+	}) => {
+		await page.goto("/");
+		await page.getByRole("button", { name: "＋ 新建故事" }).click();
+		const dialog = page.getByRole("dialog", { name: "新建故事" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "空白开局" }).click();
+		await dialog.getByLabel("标题").fill(`空白去重-${Date.now()}`);
+		await dialog.getByRole("button", { name: "开始" }).click();
+		await expect(page).toHaveURL(/\/stories\/[^/]+\/play/);
+
+		await expect(page.locator(".play-welcome")).toBeVisible();
+		await expect(page.locator(".sz-banner")).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "30 秒开局校准" }),
+		).toHaveCount(1);
 		await expectNoHorizontalOverflow(page);
 	});
 });

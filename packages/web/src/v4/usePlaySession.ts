@@ -295,6 +295,8 @@ export function usePlaySession(storyId: string) {
 	const lastAssistant = [...nodes]
 		.reverse()
 		.find((node) => node.role === "assistant");
+	const nodesRef = useRef(nodes);
+	nodesRef.current = nodes;
 	const parsed = useMemo(
 		() =>
 			new Map(
@@ -516,6 +518,7 @@ export function usePlaySession(storyId: string) {
 		text,
 		setText,
 		lastAssistantId: lastAssistant?.id,
+		getLastNode: () => nodesRef.current.at(-1),
 		casGuard,
 		onStartTurn: () => {
 			setWhyOpen(false);

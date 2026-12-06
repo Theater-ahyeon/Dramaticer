@@ -108,6 +108,8 @@ export const WHY: readonly { reason: RerollReason; label: string }[] = [
 export interface Streaming {
 	readonly mode: Mode;
 	readonly said: string | null;
+	/** 原始发送文本，用于与落库后的 path 末尾用户楼层去重，避免出现双用户气泡。 */
+	readonly rawSaid?: string | null;
 	readonly pushLabel: string | null;
 	readonly text: string;
 	readonly thinking?: string;

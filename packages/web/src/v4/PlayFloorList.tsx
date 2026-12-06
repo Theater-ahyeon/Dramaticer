@@ -25,6 +25,10 @@ import {
 	resolveUniqueSelectionRange,
 } from "./SelectionRewritePopover";
 import { collectSiblingIds } from "./branch-tree";
+import {
+	formatFriendlyModelError,
+	shouldRenderOptimisticSaid,
+} from "./model-errors";
 import { extractCleanProse } from "./play-bookmarks";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
 import { isDialogueLine } from "./prose";
@@ -36,11 +40,15 @@ export function PlayFloorList({
 	storyId,
 	session,
 	onOpenSessionZero,
+	onSkipSessionZero,
+	showSessionZeroSkip = false,
 	onOpenBookmarks,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
 	readonly onOpenSessionZero?: () => void;
+	readonly onSkipSessionZero?: () => void;
+	readonly showSessionZeroSkip?: boolean;
 	readonly onOpenBookmarks?: () => void;
 }) {
 	const toast = useToast();
@@ -550,29 +558,38 @@ export function PlayFloorList({
 						<h3>故事尚未开篇</h3>
 						<p className="muted">
 							{session.needsModel
-								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入第一句行动或点击「推进」开演。"
-								: "直接在下方输入你的行动或对话，或点击「推进」由模型为你写出开场。"}
+								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入行动，或点击右下角按钮由模型写出开场。"
+								: "直接在下方输入你的行动或对话，或点击右下角「推进」让模型为你写出开场。"}
 						</p>
 						<div className="welcome-actions">
 							{session.needsModel ? (
 								<TLink className="btn gold sm" to="/settings">
-									去连接模型 →
+									前往配置模型 →
 								</TLink>
 							) : null}
 							{onOpenSessionZero !== undefined ? (
 								<button
 									type="button"
-									className="btn sm"
+									className={session.needsModel ? "btn sm" : "btn gold sm"}
 									onClick={onOpenSessionZero}
 								>
 									30 秒开局校准
+								</button>
+							) : null}
+							{showSessionZeroSkip && onSkipSessionZero !== undefined ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={onSkipSessionZero}
+								>
+									跳过校准
 								</button>
 							) : null}
 							<TLink
 								className="btn ghost sm"
 								to={`/stories/${encodeURIComponent(storyId)}/lore`}
 							>
-								去设定补全世界观
+								补充世界设定
 							</TLink>
 						</div>
 					</div>
@@ -637,7 +654,9 @@ export function PlayFloorList({
 										renderTriggers={({ swipeNav, openCreate, openEdit }) => (
 											<>
 												{swipeNav}
-												{node.id === nodes.at(-1)?.id && !busy ? (
+												{node.id === nodes.at(-1)?.id &&
+												!busy &&
+												streaming?.error == null ? (
 													<button
 														type="button"
 														className="btn gold sm"
@@ -1376,13 +1395,13 @@ export function PlayFloorList({
 						{streaming.pushLabel === null ? null : (
 							<div className="pushmark">▸ {streaming.pushLabel}</div>
 						)}
-						{streaming.said === null ? null : (
+						{shouldRenderOptimisticSaid(nodes, streaming) ? (
 							<div className="said">
 								<div className="said-bubble">
 									<p>{streaming.said}</p>
 								</div>
 							</div>
-						)}
+						) : null}
 						<article className="flr" ref={lastRef}>
 							<div className="prose-col">
 								<div className="flr-head-bar">
@@ -1452,39 +1471,54 @@ export function PlayFloorList({
 											) : null}
 										</div>
 									)}
-									{streaming.error === null ? null : (
-										<div
-											className="v4err"
-											style={{
-												display: "flex",
-												alignItems: "center",
-												flexWrap: "wrap",
-												gap: 8,
-											}}
-										>
-											<span>{streaming.error}</span>
-											{streaming.noChannel ? (
-												<TLink className="btn gold sm" to="/settings">
-													去连接模型 →
-												</TLink>
-											) : streaming.retry !== undefined ? (
-												<button
-													type="button"
-													className="btn gold sm"
-													onClick={streaming.retry}
-												>
-													重试
-												</button>
-											) : null}
-											<button
-												type="button"
-												className="btn sm"
-												onClick={() => setStreaming(null)}
-											>
-												知道了
-											</button>
-										</div>
-									)}
+									{streaming.error === null
+										? null
+										: (() => {
+												const friendly = formatFriendlyModelError(
+													streaming.error,
+												);
+												const showConfigLink =
+													streaming.noChannel === true ||
+													friendly.needsModelConfig;
+												return (
+													<div className="v4err err-card" role="alert">
+														<div className="err-card-head">
+															<span>{friendly.summary}</span>
+															<div className="err-card-acts">
+																{showConfigLink ? (
+																	<TLink className="btn gold sm" to="/settings">
+																		前往配置模型 →
+																	</TLink>
+																) : null}
+																{streaming.retry !== undefined ? (
+																	<button
+																		type="button"
+																		className={
+																			showConfigLink ? "btn sm" : "btn gold sm"
+																		}
+																		onClick={streaming.retry}
+																	>
+																		重试上一轮
+																	</button>
+																) : null}
+																<button
+																	type="button"
+																	className="btn ghost sm"
+																	onClick={() => setStreaming(null)}
+																>
+																	知道了
+																</button>
+															</div>
+														</div>
+														{friendly.detail !== null ? (
+															<details className="err-detail">
+																<summary>查看原始错误</summary>
+																<code>{friendly.detail}</code>
+															</details>
+														) : null}
+													</div>
+												);
+											})()}
 								</div>
 							</div>
 							<aside className="notes">

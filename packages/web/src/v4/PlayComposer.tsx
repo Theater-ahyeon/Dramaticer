@@ -797,6 +797,26 @@ export function PlayComposer({
 							>
 								发送
 							</button>
+						) : streaming?.error != null ||
+							session.nodes.at(-1)?.role === "user" ? (
+							<button
+								type="button"
+								className="btn gold sm"
+								title="重新为上一条消息生成回复，不会重复插入系统提示"
+								onClick={() => {
+									const tail = session.nodes.at(-1);
+									if (tail?.role === "user") {
+										session.setStreaming(null);
+										session.retryNode(tail.id);
+									} else if (streaming?.retry !== undefined) {
+										streaming.retry();
+									} else {
+										session.setStreaming(null);
+									}
+								}}
+							>
+								重试上一轮
+							</button>
 						) : (
 							<div className="pushsplit">
 								<button

@@ -7764,6 +7764,43 @@ dialog.shortcuts-dialog::backdrop {
 		animation: none;
 	}
 }
+.err-card {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+.err-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 8px;
+}
+.err-card-acts {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.err-detail {
+	font-size: 12px;
+	color: var(--muted);
+}
+.err-detail summary {
+	cursor: pointer;
+	user-select: none;
+}
+.err-detail code {
+	display: block;
+	margin-top: 4px;
+	padding: 6px 8px;
+	border-radius: var(--r-sm);
+	background: var(--soft);
+	font-family: var(--mono);
+	font-size: 11.5px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
 html,
 body,
 .stage,
