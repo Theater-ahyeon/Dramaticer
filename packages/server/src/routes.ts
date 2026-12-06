@@ -37,7 +37,9 @@ import {
 } from "./routes-chat-transfer.js";
 import { handleCodexRoute } from "./routes-codex.js";
 import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
+import { handleDiagnosticsRoute } from "./routes-diagnostics.js";
 import { handleDirectionRoute } from "./routes-direction.js";
+import { handleStoryExportFile } from "./routes-export.js";
 import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
 import { handleNextStoryRoute } from "./routes-next.js";
 import {
@@ -268,6 +270,9 @@ export async function handleApiRequest(
 		await handleGlobalPluginsRoute(req, res, method, options);
 		return;
 	}
+	if (await handleDiagnosticsRoute(res, url, method, options, parts)) {
+		return;
+	}
 	for (const extension of options.routeExtensions ?? []) {
 		if (await extension.handle({ req, res, url, method, parts })) {
 			return;
@@ -345,6 +350,10 @@ export async function handleApiRequest(
 				case "export-chat":
 					requireMethod(method, ["GET"]);
 					handleExportChat(res, options, storyId);
+					return;
+				case "export-file":
+					requireMethod(method, ["GET"]);
+					await handleStoryExportFile(res, options, storyId, url);
 					return;
 				case "restore":
 					requireMethod(method, ["POST"]);

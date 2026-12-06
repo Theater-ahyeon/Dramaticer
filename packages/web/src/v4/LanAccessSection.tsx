@@ -2,9 +2,71 @@ import type {
 	LanAccessStatus,
 	LanPairingTokenView,
 } from "@dramaticer/protocol";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError, api } from "../api";
+import { encodeQrMatrix, qrMatrixToSvgPath } from "./qr-svg";
 import { errorText, useToast } from "./ui";
+
+const QR_QUIET_ZONE = 4;
+
+function OfflineQrCode({
+	value,
+	label,
+	size = 152,
+}: {
+	readonly value: string;
+	readonly label: string;
+	readonly size?: number;
+}) {
+	const encoded = useMemo(() => {
+		try {
+			const matrix = encodeQrMatrix(value, "M");
+			const viewSize = matrix.size + QR_QUIET_ZONE * 2;
+			return {
+				viewSize,
+				pathD: qrMatrixToSvgPath(matrix, QR_QUIET_ZONE),
+			};
+		} catch {
+			return null;
+		}
+	}, [value]);
+
+	if (encoded === null) return null;
+
+	return (
+		<div
+			data-testid="lan-qr-code"
+			style={{
+				display: "inline-flex",
+				flexDirection: "column",
+				alignItems: "center",
+				gap: "6px",
+				padding: "10px",
+				borderRadius: "var(--radius, 8px)",
+				border: "1px solid var(--line)",
+				background: "#ffffff",
+				flexShrink: 0,
+			}}
+		>
+			<svg
+				viewBox={`0 0 ${encoded.viewSize} ${encoded.viewSize}`}
+				width={size}
+				height={size}
+				role="img"
+				aria-label={label}
+				shapeRendering="crispEdges"
+			>
+				<rect
+					width={encoded.viewSize}
+					height={encoded.viewSize}
+					fill="#ffffff"
+				/>
+				<path d={encoded.pathD} fill="#111111" />
+			</svg>
+			<span style={{ fontSize: "12px", color: "#444444" }}>{label}</span>
+		</div>
+	);
+}
 
 export function LanAccessSection() {
 	const toast = useToast();
@@ -162,20 +224,37 @@ export function LanAccessSection() {
 							<div className="lan-urls">
 								<strong>局域网访问地址：</strong>
 								{status.urls.length > 0 ? (
-									<ul>
-										{status.urls.map((url) => (
-											<li key={url}>
-												<code>{url}</code>
-												<button
-													type="button"
-													className="btn sm"
-													onClick={() => void copyText(url, "访问地址")}
-												>
-													复制
-												</button>
-											</li>
-										))}
-									</ul>
+									<div
+										style={{
+											display: "flex",
+											flexWrap: "wrap",
+											alignItems: "flex-start",
+											gap: "16px",
+											marginTop: "6px",
+										}}
+									>
+										<ul style={{ flex: "1 1 240px", margin: 0 }}>
+											{status.urls.map((url) => (
+												<li key={url}>
+													<code>{url}</code>
+													<button
+														type="button"
+														className="btn sm"
+														onClick={() => void copyText(url, "访问地址")}
+													>
+														复制
+													</button>
+												</li>
+											))}
+										</ul>
+										{tokenView === null && status.urls[0] !== undefined ? (
+											<OfflineQrCode
+												value={status.urls[0]}
+												label="手机扫码打开"
+												size={132}
+											/>
+										) : null}
+									</div>
 								) : (
 									<p className="muted">
 										未检测到可用局域网 IPv4 地址（端口 {status.port} 已监听）。
@@ -247,18 +326,51 @@ export function LanAccessSection() {
 												</button>
 											</div>
 											{tokenView.pairUrl !== null ? (
-												<div className="lan-pair-link">
-													<span className="muted">直连配对链接：</span>
-													<code>{tokenView.pairUrl}</code>
-													<button
-														type="button"
-														className="btn sm"
-														onClick={() =>
-															void copyText(tokenView.pairUrl ?? "", "配对链接")
-														}
+												<div
+													className="lan-pair-link"
+													style={{
+														display: "flex",
+														flexWrap: "wrap",
+														alignItems: "center",
+														gap: "14px",
+														marginTop: "10px",
+													}}
+												>
+													{!expired ? (
+														<OfflineQrCode
+															value={tokenView.pairUrl}
+															label="手机扫码直连配对"
+															size={156}
+														/>
+													) : null}
+													<div
+														style={{
+															display: "flex",
+															flexDirection: "column",
+															gap: "6px",
+															flex: "1 1 220px",
+															minWidth: 0,
+														}}
 													>
-														复制链接
-													</button>
+														<span className="muted">直连配对链接：</span>
+														<code style={{ wordBreak: "break-all" }}>
+															{tokenView.pairUrl}
+														</code>
+														<div>
+															<button
+																type="button"
+																className="btn sm"
+																onClick={() =>
+																	void copyText(
+																		tokenView.pairUrl ?? "",
+																		"配对链接",
+																	)
+																}
+															>
+																复制链接
+															</button>
+														</div>
+													</div>
 												</div>
 											) : null}
 										</div>

@@ -1,4 +1,19 @@
 import { api } from "../api";
+import { HttpTransport, queryText, storyPath } from "../api/http";
+
+export type StoryExportFileFormat = "txt" | "md-zip" | "epub";
+
+export interface StoryExportFileOptions {
+	/** 可选指定导出至某分支楼层；省略时导出当前主线 head。 */
+	readonly nodeId?: string;
+	/** 是否包含玩家楼层（默认 true）。 */
+	readonly includeUser?: boolean;
+	/** 服务端未返回文件名时的回退主干名称。 */
+	readonly fallbackTitle?: string;
+	readonly signal?: AbortSignal;
+}
+
+const exportTransport = new HttpTransport();
 
 export function downloadTextFile(
 	fileName: string,
@@ -59,4 +74,69 @@ export async function exportStoryPackFile(
 		downloaded.bytes,
 		"application/zip",
 	);
+}
+
+function formatMeta(format: StoryExportFileFormat): {
+	readonly ext: string;
+	readonly mimeType: string;
+} {
+	switch (format) {
+		case "txt":
+			return { ext: ".txt", mimeType: "text/plain;charset=utf-8" };
+		case "md-zip":
+			return { ext: ".md.zip", mimeType: "application/zip" };
+		case "epub":
+			return { ext: ".epub", mimeType: "application/epub+zip" };
+	}
+}
+
+/** 从服务端按指定阅读格式导出并触发浏览器下载（支持 TXT / 图文 Markdown ZIP / EPUB 3.0）。 */
+export async function exportStoryFile(
+	storyId: string,
+	format: StoryExportFileFormat,
+	options: StoryExportFileOptions = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const query = new URLSearchParams({ format });
+	if (options.nodeId !== undefined && options.nodeId.trim().length > 0) {
+		query.set("nodeId", options.nodeId.trim());
+	}
+	if (options.includeUser === false) {
+		query.set("includeUser", "false");
+	}
+	const downloaded = await transport.downloadBinary(
+		`${storyPath(storyId)}/export-file${queryText(query)}`,
+		options.signal,
+	);
+	const meta = formatMeta(format);
+	const safeStem = (options.fallbackTitle ?? storyId).replace(
+		/[^\w\u4e00-\u9fff.-]+/g,
+		"_",
+	);
+	downloadBinaryFile(
+		downloaded.filename ?? `${safeStem}${meta.ext}`,
+		downloaded.bytes,
+		meta.mimeType,
+	);
+}
+
+export async function exportStoryTxtFile(
+	storyId: string,
+	options?: StoryExportFileOptions,
+): Promise<void> {
+	await exportStoryFile(storyId, "txt", options);
+}
+
+export async function exportStoryMdZipFile(
+	storyId: string,
+	options?: StoryExportFileOptions,
+): Promise<void> {
+	await exportStoryFile(storyId, "md-zip", options);
+}
+
+export async function exportStoryEpubFile(
+	storyId: string,
+	options?: StoryExportFileOptions,
+): Promise<void> {
+	await exportStoryFile(storyId, "epub", options);
 }
