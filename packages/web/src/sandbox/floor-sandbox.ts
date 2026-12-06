@@ -1599,6 +1599,7 @@ img { max-width: 100%; height: auto; }
 		if (config.script) {
 			try {
 				var script = document.createElement("script");
+				script.__stInternalScript = true;
 				script.textContent = config.script;
 				document.body.appendChild(script);
 			} catch (error) {
@@ -1615,6 +1616,7 @@ img { max-width: 100%; height: auto; }
 				}
 				try {
 					var nextScript = document.createElement("script");
+					nextScript.__stInternalScript = true;
 					for (var attrIndex = 0; attrIndex < oldScript.attributes.length; attrIndex += 1) {
 						var attr = oldScript.attributes[attrIndex];
 						nextScript.setAttribute(attr.name, attr.value);
@@ -1642,6 +1644,7 @@ img { max-width: 100%; height: auto; }
 				if (!inlineEntry || typeof inlineEntry.content !== "string") continue;
 				try {
 					var inlineEl = document.createElement("script");
+					inlineEl.__stInternalScript = true;
 					if (inlineEntry.isModule) inlineEl.type = "module";
 					inlineEl.textContent = inlineEntry.content;
 					document.body.appendChild(inlineEl);

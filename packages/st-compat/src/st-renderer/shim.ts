@@ -1756,6 +1756,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	};
 	var PROTECTED_PARENT_KEYS = {
 		isVirtualParent: 1,
+		__stParentShim: 1,
 		parent: 1,
 		top: 1,
 		window: 1,
@@ -1956,6 +1957,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			get: function (target, prop) {
 				if (prop === "isVirtualParent") return true;
 				if (
+					prop === "__stParentShim" ||
 					prop === "parent" ||
 					prop === "top" ||
 					prop === "window" ||
@@ -2113,13 +2115,133 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		parentProxy.self = parentProxy;
 		parentProxy.parent = parentProxy;
 		parentProxy.top = parentProxy;
+		parentProxy.__stParentShim = parentProxy;
 	}
 	window.__stParentShim = parentProxy;
+
+	// 拦截通过 host.document.createElement("script") + head/body.appendChild 注入的跨帧跳板脚本：
+	// 将其包装进与 VirtualParentFunction 一致的虚拟父域（使 host === window 一次完成安装），并加同步注入深度上限防爆栈。
+	var CLASSIC_SCRIPT_TYPES = {
+		"": 1,
+		"text/javascript": 1,
+		"application/javascript": 1,
+		"application/ecmascript": 1,
+		"text/ecmascript": 1,
+		"text/jscript": 1,
+		"text/livescript": 1,
+		"application/x-javascript": 1
+	};
+	var VIRTUAL_PARENT_SCRIPT_RE = /__stParentShim|\b(?:window|self|globalThis)\s*\.\s*(?:parent|top)\b|\b(?:parent|top)\s*\.\s*(?:document|SillyTavern|TavernHelper|Mvu|window|Function|eval)\b/;
+	var dynamicScriptInjectDepth = 0;
+	function prepareDynamicInlineScript(node) {
+		if (!node || typeof node !== "object") return false;
+		if (node.nodeType === 11 && node.childNodes) {
+			var anyScript = false;
+			for (var f = 0; f < node.childNodes.length; f += 1) {
+				if (prepareDynamicInlineScript(node.childNodes[f])) anyScript = true;
+			}
+			return anyScript;
+		}
+		if (node.nodeType !== 1 || String(node.tagName || "").toUpperCase() !== "SCRIPT") return false;
+		if (node.__stInternalScript) return false;
+		if (node.src || (typeof node.getAttribute === "function" && node.getAttribute("src"))) return false;
+		var rawType = typeof node.getAttribute === "function" ? node.getAttribute("type") : node.type;
+		var normType = String(rawType || "").split(";")[0].trim().toLowerCase();
+		if (!CLASSIC_SCRIPT_TYPES[normType]) return false;
+		if (dynamicScriptInjectDepth >= 8) {
+			try {
+				node.type = "application/x-st-blocked-recursion";
+				if (typeof node.setAttribute === "function") {
+					node.setAttribute("type", "application/x-st-blocked-recursion");
+				}
+			} catch (_ignored) {}
+			return false;
+		}
+		if (!node.__stWrappedVirtualParent) {
+			var code = typeof node.textContent === "string"
+				? node.textContent
+				: (typeof node.text === "string" ? node.text : "");
+			if (code.length > 0 && VIRTUAL_PARENT_SCRIPT_RE.test(code)) {
+				node.__stWrappedVirtualParent = true;
+				node.textContent =
+					"(function (window, self, parent, top, globalThis, location) {\n" +
+					code +
+					"\n}).call(window.__stParentShim, window.__stParentShim, window.__stParentShim, window.__stParentShim, window.__stParentShim, window.__stParentShim, window.__stParentShim.location);";
+			}
+		}
+		return true;
+	}
+	function wrapDomScriptInsert(hostObj, methodName, multiArg) {
+		if (!hostObj || typeof hostObj[methodName] !== "function") return;
+		var original = hostObj[methodName];
+		if (original.__stScriptInsertWrapped) return;
+		var wrapped = function () {
+			var hasDynamicScript = false;
+			if (multiArg) {
+				for (var idx = 0; idx < arguments.length; idx += 1) {
+					if (prepareDynamicInlineScript(arguments[idx])) hasDynamicScript = true;
+				}
+			} else if (arguments.length > 0) {
+				hasDynamicScript = prepareDynamicInlineScript(arguments[0]);
+			}
+			if (!hasDynamicScript) {
+				return original.apply(this, arguments);
+			}
+			if (dynamicScriptInjectDepth >= 8) {
+				return multiArg ? undefined : arguments[0];
+			}
+			dynamicScriptInjectDepth += 1;
+			try {
+				return original.apply(this, arguments);
+			} finally {
+				dynamicScriptInjectDepth -= 1;
+			}
+		};
+		wrapped.__stScriptInsertWrapped = true;
+		try {
+			hostObj[methodName] = wrapped;
+		} catch (_ignored) {}
+	}
+	if (!window.__stScriptInjectGuardInstalled) {
+		window.__stScriptInjectGuardInstalled = true;
+		var nodeProto = typeof Node === "function" && Node.prototype ? Node.prototype : null;
+		var elementProto = typeof Element === "function" && Element.prototype ? Element.prototype : null;
+		if (nodeProto) {
+			wrapDomScriptInsert(nodeProto, "appendChild", false);
+			wrapDomScriptInsert(nodeProto, "insertBefore", false);
+			wrapDomScriptInsert(nodeProto, "replaceChild", false);
+		} else if (typeof document !== "undefined") {
+			if (document.head) {
+				wrapDomScriptInsert(document.head, "appendChild", false);
+				wrapDomScriptInsert(document.head, "insertBefore", false);
+				wrapDomScriptInsert(document.head, "replaceChild", false);
+			}
+			if (document.body) {
+				wrapDomScriptInsert(document.body, "appendChild", false);
+				wrapDomScriptInsert(document.body, "insertBefore", false);
+				wrapDomScriptInsert(document.body, "replaceChild", false);
+			}
+		}
+		if (elementProto) {
+			wrapDomScriptInsert(elementProto, "append", true);
+			wrapDomScriptInsert(elementProto, "prepend", true);
+		} else if (typeof document !== "undefined") {
+			if (document.head) {
+				wrapDomScriptInsert(document.head, "append", true);
+				wrapDomScriptInsert(document.head, "prepend", true);
+			}
+			if (document.body) {
+				wrapDomScriptInsert(document.body, "append", true);
+				wrapDomScriptInsert(document.body, "prepend", true);
+			}
+		}
+	}
 
 	var scripts = ${scriptsJson};
 	scripts.forEach(function (entry) {
 		if (typeof document !== "undefined" && document.body) {
 			var element = document.createElement("script");
+			element.__stInternalScript = true;
 			if (entry.isModule) {
 				element.type = "module";
 				element.textContent = entry.content;

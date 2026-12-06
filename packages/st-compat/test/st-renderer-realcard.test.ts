@@ -28,6 +28,7 @@ interface FakeEl {
 	getAttribute(name: string): string | null;
 	appendChild(child: FakeEl): FakeEl;
 	removeChild(child: FakeEl): FakeEl;
+	remove(): void;
 	querySelector(selector: string): FakeEl | null;
 	querySelectorAll(selector: string): FakeEl[];
 	addEventListener(type: string, fn: (event: unknown) => void): void;
@@ -72,6 +73,9 @@ function createFakeDom() {
 				if (cidx >= 0) this.childNodes.splice(cidx, 1);
 				child.parentNode = null;
 				return child;
+			},
+			remove() {
+				if (this.parentNode) this.parentNode.removeChild(this);
 			},
 			querySelector(selector) {
 				return this.querySelectorAll(selector)[0] ?? null;
@@ -1090,6 +1094,105 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			dynamicEmitBounded: true,
 			evalBounded: true,
 			jqTriggerBounded: true,
+		});
+	});
+
+	it("动态 <script> 注入型跨帧跳板（host.document.head.appendChild）自动切入虚拟父域一次安装完成且具备同步注入深度兜底", async () => {
+		const { documentObj } = createFakeDom();
+		const realParent = { postMessage() {} };
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			addEventListener() {},
+			removeEventListener() {},
+			dispatchEvent() {
+				return true;
+			},
+			postMessage() {},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+		sandboxWindow.URL = URL;
+		sandboxWindow.console = { error: () => {}, log: () => {}, warn: () => {} };
+
+		const context = vm.createContext(sandboxWindow);
+		// 模拟真实 Chromium：head.appendChild(<script>) 同步执行非阻断类型内联脚本
+		const head = documentObj.createElement("head");
+		const origHeadAppend = head.appendChild.bind(head);
+		head.appendChild = (child) => {
+			const res = origHeadAppend(child);
+			const tag = String(child.tagName || "").toUpperCase();
+			const rawType = child.getAttribute("type") ?? "";
+			const isBlocked = rawType === "application/x-st-blocked-recursion";
+			if (
+				tag === "SCRIPT" &&
+				!isBlocked &&
+				child.textContent.trim().length > 0
+			) {
+				vm.runInContext(child.textContent, context);
+			}
+			return res;
+		};
+		(documentObj as unknown as Record<string, unknown>).head = head;
+
+		const bootstrap = buildStCardUiScript({
+			storyId: "s-script-trampoline",
+			nodeId: "n0",
+			characterName: "星澜",
+			raw: "测试。",
+			mvu: { score: 42 },
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		vm.runInContext(bootstrap, context);
+
+		const script = wrapStCompatClassicScript(
+			"script 注入型跳板测试",
+			[
+				"window.__installCalls = 0;",
+				"function installChatPersistence() {",
+				"  const host = window.parent && window.parent.SillyTavern ? window.parent : window;",
+				"  if (host !== window) {",
+				"    const s = host.document.createElement('script');",
+				"    s.textContent = '(' + installChatPersistence.toString() + ')();';",
+				"    host.document.head.appendChild(s);",
+				"    s.remove();",
+				"    return;",
+				"  }",
+				"  window.__installCalls = (window.__installCalls || 0) + 1;",
+				"  window.__chatPersistence = { installed: true, char: window.SillyTavern.getContext().name2 };",
+				"}",
+				"installChatPersistence();",
+				// 极端病理脚本：无条件同步自注入，必须被深度上限（8）安全截断而不爆栈
+				"window.__pathologicalRuns = 0;",
+				"window.selfInjectForever = function selfInjectForever() {",
+				"  window.__pathologicalRuns += 1;",
+				"  const s = document.createElement('script');",
+				"  s.textContent = 'window.selfInjectForever();';",
+				"  document.head.appendChild(s);",
+				"};",
+				"window.selfInjectForever();",
+				"window.__scriptTrampolineCheck = {",
+				"  installCalls: window.parent.__installCalls,",
+				"  installedInHost: window.parent.__chatPersistence,",
+				"  installedInWin: window.__chatPersistence,",
+				"  sameObj: window.parent.__chatPersistence === window.__chatPersistence,",
+				"  pathologicalBounded: window.__pathologicalRuns > 0 && window.__pathologicalRuns <= 9,",
+				"};",
+			].join("\n"),
+			"script-trampoline-01",
+		);
+		vm.runInContext(script, context);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(sandboxWindow.__scriptTrampolineCheck).toEqual({
+			installCalls: 1,
+			installedInHost: { installed: true, char: "星澜" },
+			installedInWin: { installed: true, char: "星澜" },
+			sameObj: true,
+			pathologicalBounded: true,
 		});
 	});
 });
