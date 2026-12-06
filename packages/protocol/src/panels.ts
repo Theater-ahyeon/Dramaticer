@@ -33,6 +33,7 @@ import type {
 	LedgerChangeCardDiff,
 	LedgerClue,
 	LedgerFact,
+	LedgerNumericBound,
 	LoreEntry,
 	MemoryEvent,
 	MemoryPref,
@@ -74,6 +75,7 @@ export type {
 	BlueprintSuggestionStatus,
 	ImportEntryKind,
 	ImportMode,
+	LedgerNumericBound,
 	NotebookVersion,
 	PlayerEdit,
 };
@@ -719,4 +721,15 @@ export interface LoreEditHistoryView {
 export interface SceneGoalUpdateResult {
 	readonly ok: true;
 	readonly sceneGoal: StoryDockSceneGoalView | null;
+}
+
+/** `GET / PUT /api/stories/:id/ledger/bounds` 响应体。 */
+export interface StoryLedgerBoundsView {
+	readonly storyId: string;
+	readonly bounds: Readonly<Record<string, LedgerNumericBound>>;
+}
+
+/** `PUT /api/stories/:id/ledger/bounds` 请求体。 */
+export interface UpdateStoryLedgerBoundsRequest {
+	readonly bounds: Readonly<Record<string, LedgerNumericBound>>;
 }

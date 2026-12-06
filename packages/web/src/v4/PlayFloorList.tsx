@@ -3,7 +3,9 @@ import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import type {
 	DisplayedContent,
 	FloorRenderView,
+	ForkStoryResponse,
 	ImageWorkflowsView,
+	StoryCheckpointView,
 	StoryFloorsView,
 	StoryPath,
 	StorySandboxView,
@@ -50,7 +52,7 @@ import {
 import { extractCleanProse } from "./play-bookmarks";
 import { MODE_STAGES, WHY, reachedStage } from "./play-session-types";
 import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
-import { TLink, errorText, sp, useToast } from "./ui";
+import { TLink, errorText, isImeComposing, sp, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
 
 const FloorFrame = lazy(() =>
@@ -154,6 +156,14 @@ interface FloorRowActions {
 	readonly setFix: (next: FixDraftState | null) => void;
 	readonly setFixText: (value: string) => void;
 	readonly submitFix: () => void;
+	readonly openCheckpointDialog: (
+		nodeId: string,
+		floorNo: number | undefined,
+	) => void;
+	readonly openForkDialog: (
+		nodeId: string,
+		floorNo: number | undefined,
+	) => void;
 }
 
 export interface UserFloorRowProps {
@@ -165,6 +175,7 @@ export interface UserFloorRowProps {
 	readonly showGenerateReply: boolean;
 	readonly menuOpen: boolean;
 	readonly touched: boolean;
+	readonly checkpoint?: StoryCheckpointView;
 	readonly deferred: boolean;
 	readonly actions: FloorRowActions;
 }
@@ -179,6 +190,7 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 	showGenerateReply,
 	menuOpen,
 	touched,
+	checkpoint,
 	deferred,
 	actions,
 }: UserFloorRowProps) {
@@ -239,6 +251,18 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 					renderTriggers={({ swipeNav, openCreate, openEdit }) => (
 						<>
 							{swipeNav}
+							{checkpoint !== undefined ? (
+								<button
+									type="button"
+									className="pill teal"
+									title={`命名存档点：${checkpoint.label}`}
+									onClick={() =>
+										actions.openCheckpointDialog(node.id, meta?.no)
+									}
+								>
+									存档点 · {checkpoint.label}
+								</button>
+							) : null}
 							{showGenerateReply ? (
 								<button
 									type="button"
@@ -277,6 +301,7 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 										className="btn ghost sm flr-more-btn"
 										aria-label="更多楼层操作"
 										title="更多楼层操作"
+										aria-haspopup="menu"
 										aria-expanded={menuOpen}
 										onClick={(event) => {
 											event.stopPropagation();
@@ -286,9 +311,42 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 										⋯
 									</button>
 									{menuOpen ? (
-										<div className="flr-more-menu" aria-label="更多操作">
+										<div
+											className="flr-more-menu"
+											role="menu"
+											aria-label="更多操作"
+										>
 											<button
 												type="button"
+												role="menuitem"
+												disabled={busy}
+												title={
+													checkpoint !== undefined
+														? "重命名或移除当前楼层的存档点"
+														: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+												}
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.openCheckpointDialog(node.id, meta?.no);
+												}}
+											>
+												{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												disabled={busy}
+												title="从本楼复制主线历史与状态，创建独立的新故事"
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.openForkDialog(node.id, meta?.no);
+												}}
+											>
+												从这里分叉为新故事
+											</button>
+											<button
+												type="button"
+												role="menuitem"
 												disabled={busy}
 												title="在当前位置新增一个可选版本，保留原版本"
 												onClick={() => {
@@ -301,6 +359,7 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 											{node.parentId !== null ? (
 												<button
 													type="button"
+													role="menuitem"
 													disabled={busy}
 													title="回退到此楼层并从这里继续分支"
 													onClick={() => {
@@ -342,6 +401,7 @@ export interface AssistantFloorRowProps {
 	readonly menuOpen: boolean;
 	readonly touched: boolean;
 	readonly isBookmarked: boolean;
+	readonly checkpoint?: StoryCheckpointView;
 	readonly isJumped: boolean;
 	readonly isNotesOpen: boolean;
 	readonly isHiddenRevealed: boolean;
@@ -381,6 +441,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 	menuOpen,
 	touched,
 	isBookmarked,
+	checkpoint,
 	isJumped,
 	isNotesOpen,
 	isHiddenRevealed,
@@ -475,6 +536,19 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 												★ 书签
 											</button>
 										) : null}
+										{checkpoint !== undefined ? (
+											<button
+												type="button"
+												className="pill teal"
+												aria-label={`管理存档点 ${checkpoint.label}`}
+												title={`命名存档点：${checkpoint.label}`}
+												onClick={() =>
+													actions.openCheckpointDialog(node.id, meta?.no)
+												}
+											>
+												存档点 · {checkpoint.label}
+											</button>
+										) : null}
 										{meta?.notes.some((n) => n.hintAction !== undefined) ? (
 											<button
 												type="button"
@@ -527,6 +601,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 												className="btn ghost sm flr-more-btn"
 												aria-label="更多楼层操作"
 												title="更多楼层操作"
+												aria-haspopup="menu"
 												aria-expanded={menuOpen}
 												onClick={(event) => {
 													event.stopPropagation();
@@ -538,10 +613,42 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 											{menuOpen ? (
 												<div
 													className="flr-more-menu"
+													role="menu"
 													aria-label="更多楼层操作"
 												>
 													<button
 														type="button"
+														role="menuitem"
+														disabled={busy}
+														title={
+															checkpoint !== undefined
+																? "重命名或取消当前楼层的存档点"
+																: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+														}
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.openCheckpointDialog(node.id, meta?.no);
+														}}
+													>
+														{checkpoint !== undefined
+															? "管理存档点"
+															: "设为存档点"}
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														disabled={busy}
+														title="从本楼复制主线历史与状态，创建独立的新故事"
+														onClick={() => {
+															actions.closeMoreMenu();
+															actions.openForkDialog(node.id, meta?.no);
+														}}
+													>
+														从这里分叉为新故事
+													</button>
+													<button
+														type="button"
+														role="menuitem"
 														title={
 															isBookmarked
 																? "从故事书签移除本楼"
@@ -560,6 +667,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													</button>
 													<button
 														type="button"
+														role="menuitem"
 														title="在只读视图中查看本楼原始文本"
 														onClick={() => {
 															actions.closeMoreMenu();
@@ -571,6 +679,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													{hasRawDiff ? (
 														<button
 															type="button"
+															role="menuitem"
 															title="复制包含原始标签的完整原文"
 															onClick={() => {
 																actions.closeMoreMenu();
@@ -582,6 +691,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													) : null}
 													<button
 														type="button"
+														role="menuitem"
 														disabled={busy}
 														title="在当前楼层新增一个可选版本，保留原版本"
 														onClick={() => {
@@ -593,6 +703,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													</button>
 													<button
 														type="button"
+														role="menuitem"
 														disabled={busy}
 														title="先在正文中划选文字，再按要求局部改写"
 														onMouseDown={() =>
@@ -611,6 +722,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													{isLastAssistant ? null : (
 														<button
 															type="button"
+															role="menuitem"
 															disabled={busy}
 															title="从本楼开启新分支，原后续保留在分支树中"
 															onClick={() => {
@@ -624,6 +736,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													{visualStageEnabled ? (
 														<button
 															type="button"
+															role="menuitem"
 															disabled={busy || isOrganizing}
 															title="为当前楼层生成场景插图"
 															onClick={() => {
@@ -636,6 +749,7 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 													) : null}
 													<button
 														type="button"
+														role="menuitem"
 														disabled={busy}
 														title="查看这一楼发送给模型的完整上下文"
 														onClick={() => {
@@ -1180,6 +1294,11 @@ export function PlayFloorList({
 	onSkipSessionZero,
 	showSessionZeroSkip = false,
 	onOpenBookmarks,
+	checkpoints,
+	onUpsertCheckpoint,
+	onDeleteCheckpoint,
+	onForkStory,
+	onOpenStory,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
@@ -1187,9 +1306,40 @@ export function PlayFloorList({
 	readonly onSkipSessionZero?: () => void;
 	readonly showSessionZeroSkip?: boolean;
 	readonly onOpenBookmarks?: () => void;
+	readonly checkpoints?: Readonly<Record<string, StoryCheckpointView>>;
+	readonly onUpsertCheckpoint?: (
+		nodeId: string,
+		label: string,
+	) => Promise<boolean>;
+	readonly onDeleteCheckpoint?: (nodeId: string) => Promise<boolean>;
+	readonly onForkStory?: (
+		nodeId: string,
+		title?: string,
+	) => Promise<ForkStoryResponse | null>;
+	readonly onOpenStory?: (storyId: string) => void;
 }) {
 	const toast = useToast();
 	const [sandboxDismissed, setSandboxDismissed] = useState(false);
+	const [localCheckpoints, setLocalCheckpoints] = useState<
+		Readonly<Record<string, StoryCheckpointView>>
+	>({});
+	const effectiveCheckpoints = checkpoints ?? localCheckpoints;
+	const [checkpointDraft, setCheckpointDraft] = useState<{
+		readonly nodeId: string;
+		readonly floorNo: number | undefined;
+		readonly label: string;
+		readonly existing: boolean;
+		readonly busy: boolean;
+		readonly error: string | null;
+	} | null>(null);
+	const [forkDraft, setForkDraft] = useState<{
+		readonly nodeId: string;
+		readonly floorNo: number | undefined;
+		readonly title: string;
+		readonly busy: boolean;
+		readonly error: string | null;
+		readonly result: ForkStoryResponse | null;
+	} | null>(null);
 	const [fix, setFix] = useState<FixDraftState | null>(null);
 	const [selectionPop, setSelectionPop] = useState<ProseSelectionTarget | null>(
 		null,
@@ -1242,6 +1392,9 @@ export function PlayFloorList({
 		setRawViewNodeIds(new Set());
 		setMoreActsNodeId(null);
 		setTouchedNodeId(null);
+		setCheckpointDraft(null);
+		setForkDraft(null);
+		setLocalCheckpoints({});
 		setVisibleWindowCount(FLOOR_WINDOW_DEFAULT);
 		setSelectedSandboxPerms({});
 		ttsControllerRef.current?.stop();
@@ -1675,6 +1828,164 @@ export function PlayFloorList({
 		});
 	};
 
+	useEffect(() => {
+		if (checkpointDraft === null && forkDraft === null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented || event.key !== "Escape") return;
+			event.preventDefault();
+			if (checkpointDraft !== null && !checkpointDraft.busy) {
+				setCheckpointDraft(null);
+			} else if (forkDraft !== null && !forkDraft.busy) {
+				setForkDraft(null);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [checkpointDraft, forkDraft]);
+
+	const openCheckpointDialog = (
+		nodeId: string,
+		floorNo: number | undefined,
+	) => {
+		const existing = effectiveCheckpoints[nodeId];
+		setCheckpointDraft({
+			nodeId,
+			floorNo,
+			label:
+				existing?.label ??
+				(floorNo !== undefined ? `第 ${floorNo} 楼存档` : "重要节点"),
+			existing: existing !== undefined,
+			busy: false,
+			error: null,
+		});
+	};
+
+	const openForkDialog = (nodeId: string, floorNo: number | undefined) => {
+		const baseTitle = session.title.trim() || "当前故事";
+		const defaultTitle =
+			floorNo !== undefined
+				? `${baseTitle}（第 ${floorNo} 楼分支）`
+				: `${baseTitle}（分支）`;
+		setForkDraft({
+			nodeId,
+			floorNo,
+			title: defaultTitle,
+			busy: false,
+			error: null,
+			result: null,
+		});
+	};
+
+	const submitCheckpoint = async () => {
+		if (checkpointDraft === null) return;
+		const trimmed = checkpointDraft.label.trim();
+		if (trimmed.length === 0) {
+			setCheckpointDraft((prev) =>
+				prev === null ? null : { ...prev, error: "存档点名称不能为空" },
+			);
+			return;
+		}
+		setCheckpointDraft((prev) =>
+			prev === null ? null : { ...prev, busy: true, error: null },
+		);
+		try {
+			if (onUpsertCheckpoint !== undefined) {
+				const ok = await onUpsertCheckpoint(checkpointDraft.nodeId, trimmed);
+				if (ok) setCheckpointDraft(null);
+				else {
+					setCheckpointDraft((prev) =>
+						prev === null ? null : { ...prev, busy: false },
+					);
+				}
+				return;
+			}
+			const res = await api.upsertStoryCheckpoint(storyId, {
+				nodeId: checkpointDraft.nodeId,
+				label: trimmed,
+			});
+			setLocalCheckpoints(res.checkpoints);
+			toast(`已保存存档点「${res.checkpoint.label}」`);
+			setCheckpointDraft(null);
+		} catch (error) {
+			setCheckpointDraft((prev) =>
+				prev === null
+					? null
+					: { ...prev, busy: false, error: errorText(error) },
+			);
+		}
+	};
+
+	const removeCheckpoint = async () => {
+		if (checkpointDraft === null) return;
+		setCheckpointDraft((prev) =>
+			prev === null ? null : { ...prev, busy: true, error: null },
+		);
+		try {
+			if (onDeleteCheckpoint !== undefined) {
+				const ok = await onDeleteCheckpoint(checkpointDraft.nodeId);
+				if (ok) setCheckpointDraft(null);
+				else {
+					setCheckpointDraft((prev) =>
+						prev === null ? null : { ...prev, busy: false },
+					);
+				}
+				return;
+			}
+			const res = await api.deleteStoryCheckpoint(
+				storyId,
+				checkpointDraft.nodeId,
+			);
+			setLocalCheckpoints(res.checkpoints);
+			toast("已删除存档点");
+			setCheckpointDraft(null);
+		} catch (error) {
+			setCheckpointDraft((prev) =>
+				prev === null
+					? null
+					: { ...prev, busy: false, error: errorText(error) },
+			);
+		}
+	};
+
+	const confirmForkStory = async () => {
+		if (forkDraft === null) return;
+		setForkDraft((prev) =>
+			prev === null ? null : { ...prev, busy: true, error: null },
+		);
+		try {
+			const trimmedTitle = forkDraft.title.trim();
+			const result =
+				onForkStory !== undefined
+					? await onForkStory(
+							forkDraft.nodeId,
+							trimmedTitle.length > 0 ? trimmedTitle : undefined,
+						)
+					: await api.forkStoryAtNode(
+							storyId,
+							forkDraft.nodeId,
+							trimmedTitle.length > 0 ? { title: trimmedTitle } : {},
+						);
+			if (result === null) {
+				setForkDraft((prev) =>
+					prev === null ? null : { ...prev, busy: false },
+				);
+				return;
+			}
+			if (onForkStory === undefined) {
+				toast(`已分叉为新故事「${result.story.title}」`);
+			}
+			setForkDraft((prev) =>
+				prev === null ? null : { ...prev, busy: false, result },
+			);
+		} catch (error) {
+			setForkDraft((prev) =>
+				prev === null
+					? null
+					: { ...prev, busy: false, error: errorText(error) },
+			);
+		}
+	};
+
 	// 通过稳定 ref 分发回调，确保 React.memo 历史楼层行不因回调引用变化而被迫重绘。
 	const handlersRef = useRef({
 		storyId,
@@ -1688,6 +1999,8 @@ export function PlayFloorList({
 		reroll,
 		submitFix,
 		toggleRawView,
+		openCheckpointDialog,
+		openForkDialog,
 	});
 	handlersRef.current = {
 		storyId,
@@ -1701,6 +2014,8 @@ export function PlayFloorList({
 		reroll,
 		submitFix,
 		toggleRawView,
+		openCheckpointDialog,
+		openForkDialog,
 	};
 
 	const rowActions = useMemo<FloorRowActions>(
@@ -1788,6 +2103,10 @@ export function PlayFloorList({
 			setFix: (next) => setFix(next),
 			setFixText: (value) => setFixText(value),
 			submitFix: () => void handlersRef.current.submitFix(),
+			openCheckpointDialog: (nodeId, floorNo) =>
+				handlersRef.current.openCheckpointDialog(nodeId, floorNo),
+			openForkDialog: (nodeId, floorNo) =>
+				handlersRef.current.openForkDialog(nodeId, floorNo),
 		}),
 		[],
 	);
@@ -1963,6 +2282,7 @@ export function PlayFloorList({
 						siblingIdsByParent.get(node.parentId) ?? EMPTY_DOMAINS;
 					const menuOpen = moreActsNodeId === node.id;
 					const touched = touchedNodeId === node.id;
+					const checkpoint = effectiveCheckpoints[node.id];
 					const isTailRegion = index >= visibleNodes.length - TAIL_EAGER_COUNT;
 					if (node.role === "user") {
 						const isTailUser = node.id === tailNodeId;
@@ -1978,6 +2298,7 @@ export function PlayFloorList({
 								showGenerateReply={showGenerateReply}
 								menuOpen={menuOpen}
 								touched={touched}
+								checkpoint={checkpoint}
 								deferred={!isTailRegion && !menuOpen}
 								actions={rowActions}
 							/>
@@ -2018,6 +2339,7 @@ export function PlayFloorList({
 							menuOpen={menuOpen}
 							touched={touched}
 							isBookmarked={bookmarkIdSet.has(node.id)}
+							checkpoint={checkpoint}
 							isJumped={isJumped}
 							isNotesOpen={openNotes.has(node.id)}
 							isHiddenRevealed={revealedHidden.has(node.id)}
@@ -2094,6 +2416,306 @@ export function PlayFloorList({
 				)}
 				<div ref={session.bottomRef} aria-hidden="true" />
 			</div>
+			{checkpointDraft !== null ? (
+				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
+				<div
+					className="scrim"
+					onClick={(event) => {
+						if (event.target === event.currentTarget && !checkpointDraft.busy) {
+							setCheckpointDraft(null);
+						}
+					}}
+				>
+					<div
+						className="card"
+						// biome-ignore lint/a11y/useSemanticElements: 受控弹窗按状态挂载
+						role="dialog"
+						aria-modal="true"
+						aria-label={
+							checkpointDraft.existing ? "管理命名存档点" : "设为命名存档点"
+						}
+						style={{
+							width: "min(440px, 100%)",
+							padding: 18,
+							background: "var(--sheet)",
+							boxShadow: "var(--lift)",
+							display: "grid",
+							gap: 12,
+						}}
+					>
+						<form
+							style={{ display: "grid", gap: 12 }}
+							onSubmit={(event) => {
+								event.preventDefault();
+								void submitCheckpoint();
+							}}
+						>
+							<div
+								style={{
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "space-between",
+									gap: 8,
+								}}
+							>
+								<h3 style={{ margin: 0 }}>
+									{checkpointDraft.existing ? "管理存档点" : "设为存档点"}
+									{checkpointDraft.floorNo !== undefined
+										? ` · 第 ${checkpointDraft.floorNo} 楼`
+										: ""}
+								</h3>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={checkpointDraft.busy}
+									onClick={() => setCheckpointDraft(null)}
+								>
+									关闭
+								</button>
+							</div>
+							<p className="muted" style={{ margin: 0, fontSize: 13 }}>
+								为该楼层标记易识别的名称，方便在分支树中筛选、回跳或分叉。
+							</p>
+							<label style={{ display: "grid", gap: 6 }}>
+								<span className="muted" style={{ fontSize: 13 }}>
+									存档点名称
+								</span>
+								<input
+									type="text"
+									className="v4in"
+									maxLength={80}
+									placeholder="例：城门决裂前 / 进入藏书室"
+									value={checkpointDraft.label}
+									disabled={checkpointDraft.busy}
+									onChange={(event) =>
+										setCheckpointDraft((prev) =>
+											prev === null
+												? null
+												: { ...prev, label: event.target.value, error: null },
+										)
+									}
+									onKeyDown={(event) => {
+										if (event.key === "Enter" && isImeComposing(event)) {
+											event.preventDefault();
+										}
+									}}
+								/>
+							</label>
+							{checkpointDraft.error !== null ? (
+								<div className="v4err" role="alert">
+									{checkpointDraft.error}
+								</div>
+							) : null}
+							<div
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									justifyContent: "space-between",
+									gap: 8,
+								}}
+							>
+								{checkpointDraft.existing ? (
+									<button
+										type="button"
+										className="btn ghost sm danger-text"
+										disabled={checkpointDraft.busy}
+										onClick={() => void removeCheckpoint()}
+									>
+										取消存档点
+									</button>
+								) : (
+									<span />
+								)}
+								<div style={{ display: "flex", gap: 8 }}>
+									<button
+										type="button"
+										className="btn ghost sm"
+										disabled={checkpointDraft.busy}
+										onClick={() => setCheckpointDraft(null)}
+									>
+										取消
+									</button>
+									<button
+										type="submit"
+										className="btn gold sm"
+										disabled={
+											checkpointDraft.busy ||
+											checkpointDraft.label.trim().length === 0
+										}
+									>
+										{checkpointDraft.busy ? "保存中…" : "保存存档点"}
+									</button>
+								</div>
+							</div>
+						</form>
+					</div>
+				</div>
+			) : null}
+			{forkDraft !== null ? (
+				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
+				<div
+					className="scrim"
+					onClick={(event) => {
+						if (event.target === event.currentTarget && !forkDraft.busy) {
+							setForkDraft(null);
+						}
+					}}
+				>
+					<div
+						className="card"
+						// biome-ignore lint/a11y/useSemanticElements: 受控弹窗按状态挂载
+						role="dialog"
+						aria-modal="true"
+						aria-label="从这里分叉为新故事"
+						style={{
+							width: "min(460px, 100%)",
+							padding: 18,
+							background: "var(--sheet)",
+							boxShadow: "var(--lift)",
+							display: "grid",
+							gap: 12,
+						}}
+					>
+						<div
+							style={{
+								display: "flex",
+								alignItems: "center",
+								justifyContent: "space-between",
+								gap: 8,
+							}}
+						>
+							<h3 style={{ margin: 0 }}>
+								{forkDraft.result !== null
+									? "分叉故事已创建"
+									: "从这里分叉为新故事"}
+							</h3>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={forkDraft.busy}
+								onClick={() => setForkDraft(null)}
+							>
+								关闭
+							</button>
+						</div>
+						{forkDraft.result !== null ? (
+							<>
+								<p style={{ margin: 0 }}>
+									已创建独立故事「{forkDraft.result.story.title}
+									」（包含从开局至第 {forkDraft.result.origin.floor} 楼，共{" "}
+									{forkDraft.result.nodeCount} 楼，并保留原故事回链）。
+								</p>
+								<div
+									style={{
+										display: "flex",
+										flexWrap: "wrap",
+										justifyContent: "flex-end",
+										gap: 8,
+									}}
+								>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => setForkDraft(null)}
+									>
+										留在当前故事
+									</button>
+									{onOpenStory !== undefined ? (
+										<button
+											type="button"
+											className="btn gold sm"
+											onClick={() => {
+												const targetId = forkDraft.result?.story.id;
+												setForkDraft(null);
+												if (targetId !== undefined) onOpenStory(targetId);
+											}}
+										>
+											打开新故事
+										</button>
+									) : (
+										<TLink
+											className="btn gold sm"
+											to={`/stories/${encodeURIComponent(forkDraft.result.story.id)}/play`}
+											onClick={() => setForkDraft(null)}
+										>
+											打开新故事
+										</TLink>
+									)}
+								</div>
+							</>
+						) : (
+							<form
+								style={{ display: "grid", gap: 12 }}
+								onSubmit={(event) => {
+									event.preventDefault();
+									void confirmForkStory();
+								}}
+							>
+								<p className="muted" style={{ margin: 0, fontSize: 13 }}>
+									将从
+									{forkDraft.floorNo !== undefined
+										? `第 ${forkDraft.floorNo} 楼`
+										: "当前楼层"}
+									复制开局至此处的有效主线楼层、角色、世界设定与当前状态为独立新故事。原故事与后续分支保持不变。
+								</p>
+								<label style={{ display: "grid", gap: 6 }}>
+									<span className="muted" style={{ fontSize: 13 }}>
+										新故事标题
+									</span>
+									<input
+										type="text"
+										className="v4in"
+										maxLength={200}
+										value={forkDraft.title}
+										disabled={forkDraft.busy}
+										onChange={(event) =>
+											setForkDraft((prev) =>
+												prev === null
+													? null
+													: { ...prev, title: event.target.value, error: null },
+											)
+										}
+										onKeyDown={(event) => {
+											if (event.key === "Enter" && isImeComposing(event)) {
+												event.preventDefault();
+											}
+										}}
+									/>
+								</label>
+								{forkDraft.error !== null ? (
+									<div className="v4err" role="alert">
+										{forkDraft.error}
+									</div>
+								) : null}
+								<div
+									style={{
+										display: "flex",
+										flexWrap: "wrap",
+										justifyContent: "flex-end",
+										gap: 8,
+									}}
+								>
+									<button
+										type="button"
+										className="btn ghost sm"
+										disabled={forkDraft.busy}
+										onClick={() => setForkDraft(null)}
+									>
+										取消
+									</button>
+									<button
+										type="submit"
+										className="btn gold sm"
+										disabled={forkDraft.busy}
+									>
+										{forkDraft.busy ? "分叉中…" : "确认分叉"}
+									</button>
+								</div>
+							</form>
+						)}
+					</div>
+				</div>
+			) : null}
 			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
 				<output className="sandbox-notice">
 					<div className="sandbox-notice-head">

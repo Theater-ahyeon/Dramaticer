@@ -10,6 +10,7 @@ import {
 	type StoryStore,
 	type TimelineNode,
 	exportBookFormat,
+	exportStoryWikiObsidianZip,
 	isBookExportFormat,
 	readSerialView,
 } from "@dramaticer/core";
@@ -249,6 +250,39 @@ export async function handleStoryExportFile(
 		"Content-Type": output.mediaType,
 		"Content-Length": output.bytes.byteLength,
 		"Content-Disposition": `attachment; filename="${asciiFallbackName(rawFormat)}"; filename*=UTF-8''${encodedName}`,
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control": "private, no-store",
+	});
+	res.end(output.bytes);
+}
+
+/** `GET /api/stories/:id/export/wiki-zip`：导出 Obsidian 友好 Markdown 百科 ZIP。 */
+export function handleStoryWikiZipExport(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+	url: URL,
+): void {
+	requireStory(options.store, storyId);
+	const rawNodeId = url.searchParams.get("nodeId");
+	const nodeId =
+		rawNodeId !== null && rawNodeId.trim().length > 0
+			? rawNodeId.trim()
+			: undefined;
+	if (nodeId !== undefined) {
+		requireStoryNode(options.store, storyId, nodeId);
+	}
+	const output = exportStoryWikiObsidianZip(options.store, storyId, {
+		...(nodeId === undefined ? {} : { nodeId }),
+		...(options.now === undefined
+			? {}
+			: { exportedAt: new Date(options.now()).toISOString() }),
+	});
+	const encodedName = encodeURIComponent(output.fileName);
+	res.writeHead(200, {
+		"Content-Type": output.mediaType,
+		"Content-Length": output.bytes.byteLength,
+		"Content-Disposition": `attachment; filename="wiki-obsidian.zip"; filename*=UTF-8''${encodedName}`,
 		"X-Content-Type-Options": "nosniff",
 		"Cache-Control": "private, no-store",
 	});

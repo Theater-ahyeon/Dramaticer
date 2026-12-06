@@ -140,3 +140,32 @@ export async function exportStoryEpubFile(
 ): Promise<void> {
 	await exportStoryFile(storyId, "epub", options);
 }
+
+/** 导出故事记忆百科为 Obsidian 友好 Markdown 目录 ZIP 并触发浏览器下载。 */
+export async function exportStoryWikiZipFile(
+	storyId: string,
+	options: {
+		readonly nodeId?: string;
+		readonly fallbackTitle?: string;
+		readonly signal?: AbortSignal;
+	} = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const query = new URLSearchParams();
+	if (options.nodeId !== undefined && options.nodeId.trim().length > 0) {
+		query.set("nodeId", options.nodeId.trim());
+	}
+	const downloaded = await transport.downloadBinary(
+		`${storyPath(storyId)}/export/wiki-zip${queryText(query)}`,
+		options.signal,
+	);
+	const safeStem = (options.fallbackTitle ?? storyId).replace(
+		/[^\w\u4e00-\u9fff.-]+/g,
+		"_",
+	);
+	downloadBinaryFile(
+		downloaded.filename ?? `${safeStem}-wiki-obsidian.zip`,
+		downloaded.bytes,
+		"application/zip",
+	);
+}

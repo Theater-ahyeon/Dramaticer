@@ -32,6 +32,12 @@ export interface WikiStatement {
 	/** 这条语句来自哪条记录；与 readMemoryRecords 里的 id 一致。 */
 	readonly recordId: string | null;
 	readonly source: "auto" | "player";
+	/** 底层记录来源标识（如 settler / model / events / npc_agenda / reflection / player），只读展示用。 */
+	readonly origin?: string | null;
+	/** 结算置信度（0..1）；仅在底层台账 diff 已有该字段时透传。 */
+	readonly confidence?: number | null;
+	/** 认知可见范围（由既有 knowers 字段确定性派生，零 LLM 调用）。 */
+	readonly epistemic?: "public" | "restricted" | null;
 	readonly locked: boolean;
 	/** 旧说法：不删，只标出它从哪一楼到哪一楼有效。 */
 	readonly old: boolean;
@@ -135,6 +141,9 @@ function buildWikiPages(
 					floorNo,
 					recordId: `fact:${diff.id}`,
 					source: diff.source === "player" ? "player" : "auto",
+					origin: diff.source,
+					confidence: diff.confidence,
+					epistemic: null,
 					locked: false,
 					old: next !== undefined,
 					validFromFloor: floorNo,
@@ -157,6 +166,12 @@ function buildWikiPages(
 				) || mentions(event.text);
 			if (!involved) continue;
 			const floorNo = index.floorOf.get(event.sourceNodeId) ?? null;
+			const epistemic: "public" | "restricted" | null =
+				event.knowers.length === 0
+					? null
+					: event.knowers.includes("*")
+						? "public"
+						: "restricted";
 			const statement: WikiStatement = {
 				id: `event:${event.id}`,
 				text: event.text,
@@ -164,6 +179,9 @@ function buildWikiPages(
 				floorNo,
 				recordId: event.id,
 				source: "auto",
+				origin: event.source,
+				confidence: null,
+				epistemic,
 				locked: false,
 				old: false,
 				validFromFloor: floorNo,

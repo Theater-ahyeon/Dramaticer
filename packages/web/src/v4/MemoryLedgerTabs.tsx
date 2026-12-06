@@ -1,5 +1,6 @@
 import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
+import { LedgerBoundsPanel } from "./LedgerBoundsPanel";
 import {
 	localizeDisplayValue,
 	localizeFieldName,
@@ -17,12 +18,14 @@ import type {
 import { Editable, isImeComposing, showValue, useToast } from "./ui";
 
 export function MemoryStateTab({
+	storyId,
 	data,
 	focus,
 	fieldErrorKey,
 	onWrite,
 	problem,
 }: {
+	readonly storyId?: string;
 	readonly data: MemoryView;
 	readonly focus: string | null;
 	readonly fieldErrorKey: string | null;
@@ -30,6 +33,29 @@ export function MemoryStateTab({
 	readonly problem: ProblemRenderer;
 }) {
 	const [history, setHistory] = useState<string | null>(null);
+	const suggestedNumericPaths = useMemo(() => {
+		const seen = new Set<string>();
+		const out: string[] = [];
+		for (const item of data.state) {
+			if (typeof item.value !== "number" || !Number.isFinite(item.value)) {
+				continue;
+			}
+			const full = item.path.join(".");
+			if (full.length > 0 && !seen.has(full)) {
+				seen.add(full);
+				out.push(full);
+			}
+			if (item.path.length >= 2) {
+				const last = item.path[item.path.length - 1] ?? "";
+				const wildcard = `${item.path.slice(0, -2).concat("*", last).join(".")}`;
+				if (wildcard.length > 0 && !seen.has(wildcard)) {
+					seen.add(wildcard);
+					out.push(wildcard);
+				}
+			}
+		}
+		return out;
+	}, [data.state]);
 	const situationLines =
 		data.situation === null
 			? []
@@ -191,6 +217,12 @@ export function MemoryStateTab({
 					<p className="v4empty">还没有记下状态。</p>
 				) : null}
 			</div>
+			{storyId !== undefined && storyId.length > 0 ? (
+				<LedgerBoundsPanel
+					storyId={storyId}
+					suggestedPaths={suggestedNumericPaths}
+				/>
+			) : null}
 		</>
 	);
 }
