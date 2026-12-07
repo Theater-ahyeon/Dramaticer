@@ -68,6 +68,11 @@ import {
 	createMemoryApi,
 } from "./memory";
 import { type PresetsApi, createPresetsApi } from "./presets";
+import {
+	type GlobalSearchOptions,
+	type SearchApi,
+	createSearchApi,
+} from "./search";
 import { type SettingsApi, createSettingsApi } from "./settings";
 import { type SseEvent, parseSseStream } from "./sse";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
@@ -78,6 +83,7 @@ export {
 	readApiError,
 	type ApiClientOptions,
 	type FetchLike,
+	type GlobalSearchOptions,
 	type HealthView,
 	type NodeEventsOptions,
 };
@@ -288,6 +294,8 @@ export class ApiClient {
 	readonly installStorySkill: WorldsmithApi["installStorySkill"];
 	readonly updateStorySkill: WorldsmithApi["updateStorySkill"];
 	readonly deleteStorySkill: WorldsmithApi["deleteStorySkill"];
+	readonly globalSearch: SearchApi["globalSearch"];
+	readonly cloneStoryWorld: SearchApi["cloneStoryWorld"];
 	readonly lan: LanApi;
 
 	constructor(options: ApiClientOptions = {}) {
@@ -492,6 +500,10 @@ export class ApiClient {
 		this.installStorySkill = worldsmith.installStorySkill;
 		this.updateStorySkill = worldsmith.updateStorySkill;
 		this.deleteStorySkill = worldsmith.deleteStorySkill;
+
+		const search = createSearchApi(this.http);
+		this.globalSearch = search.globalSearch;
+		this.cloneStoryWorld = search.cloneStoryWorld;
 		this.lan = createLanApi(this.http);
 	}
 

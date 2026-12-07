@@ -81,6 +81,7 @@ import {
 	handleStoryRender,
 	handleStorySandboxRoute,
 } from "./routes-sandbox.js";
+import { handleGlobalSearchRoute } from "./routes-search.js";
 import {
 	handleGreetingUse,
 	handleGreetings,
@@ -286,6 +287,9 @@ export async function handleApiRequest(
 		return;
 	}
 	if (await handleDiagnosticsRoute(res, url, method, options, parts)) {
+		return;
+	}
+	if (handleGlobalSearchRoute(res, url, method, options, parts)) {
 		return;
 	}
 	for (const extension of options.routeExtensions ?? []) {
