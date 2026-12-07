@@ -26,7 +26,7 @@ import {
 	storedLowPower,
 	storedProseFont,
 } from "./stage";
-import { Seg, errorText } from "./ui";
+import { Seg, errorText, useHorizontalScrollAffordance } from "./ui";
 
 const LazyImageSettings = lazy(() =>
 	import("./ImageSettings").then((mod) => ({ default: mod.ImageSettings })),
@@ -80,6 +80,14 @@ export function GlobalSettings() {
 	const [lowPower, setLowPowerState] = useState<boolean>(storedLowPower);
 	const [proseFont, setProseFontState] = useState<ProseFont>(storedProseFont);
 	const [advanced, setAdvanced] = useState(0);
+	const navRef = useHorizontalScrollAffordance<HTMLElement>(section);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换分组时将当前激活胶囊滚入视口
+	useEffect(() => {
+		navRef.current
+			?.querySelector<HTMLElement>('[aria-current="page"]')
+			?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}, [section, navRef]);
 
 	useEffect(() => onDisplayThemeChange(setDisplayThemeState), []);
 	useEffect(() => onAccentChange(setAccentState), []);
@@ -117,7 +125,7 @@ export function GlobalSettings() {
 			</div>
 
 			<div className="gs-layout">
-				<nav className="gs-nav" aria-label="全局设置分组">
+				<nav ref={navRef} className="gs-nav" aria-label="全局设置分组">
 					{SECTIONS.map((item) => (
 						<button
 							key={item.id}

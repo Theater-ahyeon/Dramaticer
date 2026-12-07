@@ -1152,6 +1152,7 @@ function StreamingFloorSection({
 		streaming.stages,
 		streaming.text !== "" || streaming.blocks !== null,
 	);
+	const currentStageStep = streaming.stages.at(-1) ?? null;
 
 	return (
 		<>
@@ -1183,6 +1184,21 @@ function StreamingFloorSection({
 										{name}
 									</span>
 								))}
+								{!hasError &&
+								(currentStageStep !== null || startedAt !== undefined) ? (
+									<span
+										className="stages-meta num"
+										data-testid="streaming-stage-meta"
+									>
+										{currentStageStep !== null
+											? `当前：${currentStageStep}`
+											: null}
+										{currentStageStep !== null && startedAt !== undefined
+											? " · "
+											: null}
+										{startedAt !== undefined ? `已用 ${elapsedSec} 秒` : null}
+									</span>
+								) : null}
 							</div>
 						) : null}
 						{streaming.checks.length > 0 ? (

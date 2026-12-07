@@ -387,12 +387,14 @@ export type ProseFont = "sans" | "serif";
 export type ReadingSize = "sm" | "md" | "lg" | "xl";
 export type ReadingLeading = "compact" | "normal" | "relaxed";
 export type ReadingWidth = "narrow" | "standard" | "wide";
+export type ReadingIndent = "none" | "indent";
 
 export interface ReadingPrefs {
 	readonly font: ProseFont;
 	readonly size: ReadingSize;
 	readonly leading: ReadingLeading;
 	readonly width: ReadingWidth;
+	readonly indent: ReadingIndent;
 }
 
 export const DEFAULT_READING_PREFS: ReadingPrefs = {
@@ -400,6 +402,7 @@ export const DEFAULT_READING_PREFS: ReadingPrefs = {
 	size: "md",
 	leading: "normal",
 	width: "standard",
+	indent: "none",
 };
 
 const PROSE_FONT_KEY = "dramaticer.proseFont";
@@ -414,6 +417,7 @@ const READING_LEADINGS: readonly ReadingLeading[] = [
 	"relaxed",
 ];
 const READING_WIDTHS: readonly ReadingWidth[] = ["narrow", "standard", "wide"];
+const READING_INDENTS: readonly ReadingIndent[] = ["none", "indent"];
 
 export function storedProseFont(): ProseFont {
 	try {
@@ -465,6 +469,9 @@ export function storedReadingPrefs(): ReadingPrefs {
 			width: READING_WIDTHS.includes(parsed.width as ReadingWidth)
 				? (parsed.width as ReadingWidth)
 				: DEFAULT_READING_PREFS.width,
+			indent: READING_INDENTS.includes(parsed.indent as ReadingIndent)
+				? (parsed.indent as ReadingIndent)
+				: DEFAULT_READING_PREFS.indent,
 		};
 	} catch {
 		return { ...DEFAULT_READING_PREFS, font };
@@ -481,6 +488,9 @@ function applyReadingPrefs(prefs: ReadingPrefs): void {
 	else root.dataset.readLh = prefs.leading;
 	if (prefs.width === DEFAULT_READING_PREFS.width) delete root.dataset.readW;
 	else root.dataset.readW = prefs.width;
+	if (prefs.indent === DEFAULT_READING_PREFS.indent)
+		delete root.dataset.readIndent;
+	else root.dataset.readIndent = prefs.indent;
 }
 
 export function onReadingPrefsChange(
@@ -501,6 +511,7 @@ export function setReadingPrefs(patch: Partial<ReadingPrefs>): ReadingPrefs {
 				size: next.size,
 				leading: next.leading,
 				width: next.width,
+				indent: next.indent,
 			}),
 		);
 	} catch {

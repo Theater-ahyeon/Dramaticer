@@ -18,6 +18,7 @@ import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
 import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
 import { LoreSimulatePanel } from "./LoreSimulatePanel";
+import { RegexTestPanel } from "./RegexTestPanel";
 import { SandboxStoragePanel } from "./SandboxStoragePanel";
 import { exportStoryLoreFile } from "./story-export";
 import {
@@ -130,6 +131,36 @@ const KIND: Record<string, { label: string; color: string; when: string }> = {
 	unknown: { label: "未分类", color: "--line-strong", when: "按关键词命中时" },
 };
 
+/** 判断设定页是否应展示「脚本与权限」分页（兼容纯正则角色卡、预设正则与沙箱脚本）。 */
+export function shouldShowLoreSandboxTab(input: {
+	readonly plugins:
+		| readonly { readonly id: string; readonly enabled: boolean }[]
+		| null
+		| undefined;
+	readonly sandbox: Pick<
+		StorySandboxView,
+		"renderers" | "detectedDomains" | "hasCardFrontend" | "regexRuleCount"
+	> | null;
+}): boolean {
+	const sandboxPluginOn =
+		input.plugins?.some(
+			(plugin) => plugin.id === "compat.st-card-sandbox" && plugin.enabled,
+		) ?? false;
+	const presetPluginOn =
+		input.plugins?.some(
+			(plugin) => plugin.id === "compat.st-preset" && plugin.enabled,
+		) ?? false;
+	return (
+		sandboxPluginOn ||
+		presetPluginOn ||
+		(input.sandbox !== null &&
+			(input.sandbox.renderers.length > 0 ||
+				input.sandbox.detectedDomains.length > 0 ||
+				input.sandbox.hasCardFrontend === true ||
+				(input.sandbox.regexRuleCount ?? 0) > 0))
+	);
+}
+
 /** 设定页：这个故事自己的设定副本，改它不影响卡库里的原卡。 */
 export function Lore() {
 	const { storyId = "" } = useParams();
@@ -223,19 +254,15 @@ export function Lore() {
 	const data = lore.data;
 	const sandboxData = sandbox.data;
 	const title = story.data?.title ?? "";
-	const sandboxPluginOn =
-		plugins.data?.plugins.some(
-			(plugin) => plugin.id === "compat.st-card-sandbox" && plugin.enabled,
-		) ?? false;
 	const worldbookPluginOn =
 		plugins.data?.plugins.some(
 			(plugin) => plugin.id === "compat.st-worldbook" && plugin.enabled,
 		) ?? false;
-	const showSandbox =
-		sandboxPluginOn ||
-		(sandboxData !== null &&
-			(sandboxData.renderers.length > 0 ||
-				sandboxData.detectedDomains.length > 0));
+	const regexRuleCount = sandboxData?.regexRuleCount ?? 0;
+	const showSandbox = shouldShowLoreSandboxTab({
+		plugins: plugins.data?.plugins,
+		sandbox: sandboxData,
+	});
 	const showLoreCopy = worldbookPluginOn || data.entries.length > 0;
 	const hasCodex = codex.data?.worldCodexEnabled === true;
 	const visibleTabsCount =
@@ -510,6 +537,8 @@ export function Lore() {
 						lore.reload();
 						codex.reload();
 						story.reload();
+						sandbox.reload();
+						plugins.reload();
 						importAudit.reload();
 					}}
 				/>
@@ -741,6 +770,7 @@ export function Lore() {
 									</ul>
 								)}
 							</div>
+							<RegexTestPanel storyId={storyId} ruleCount={regexRuleCount} />
 							<div className="sandbox-block">
 								<h3>高权限能力（默认关闭）</h3>
 								<p className="muted">

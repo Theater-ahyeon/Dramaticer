@@ -1,8 +1,9 @@
 import type { EntityKind } from "@dramaticer/core";
 import type { CodexRoleInStory, EntityProfileView } from "@dramaticer/protocol";
 import { useState } from "react";
+import { useInRouterContext } from "react-router-dom";
 import { api } from "../api";
-import { useAct, useToast } from "./ui";
+import { TLink, useAct, useToast } from "./ui";
 
 const ROLE_LABEL: Readonly<Record<CodexRoleInStory, string>> = {
 	protagonist: "主角",
@@ -38,6 +39,7 @@ export function CodexProfilesTab({
 }) {
 	const act = useAct();
 	const toast = useToast();
+	const inRouter = useInRouterContext();
 	const [newName, setNewName] = useState("");
 	const [newKind, setNewKind] = useState<EntityKind>("character");
 	const [newRole, setNewRole] = useState<CodexRoleInStory>("supporting");
@@ -228,14 +230,40 @@ export function CodexProfilesTab({
 											"暂无一句话简介"}
 									</p>
 								</div>
-								<button
-									type="button"
-									className="btn sm"
-									aria-expanded={editingId === profile.entityId}
-									onClick={() => openEditor(profile)}
+								<div
+									style={{
+										display: "flex",
+										flexWrap: "wrap",
+										alignItems: "center",
+										gap: 6,
+									}}
 								>
-									{editingId === profile.entityId ? "收起" : "编辑档案"}
-								</button>
+									{inRouter ? (
+										<TLink
+											className="btn ghost sm"
+											to={`/stories/${encodeURIComponent(storyId)}/memory?tab=wiki&page=${encodeURIComponent(profile.entityId)}`}
+											aria-label={`查看 ${profile.name} 的记忆`}
+										>
+											查看记忆
+										</TLink>
+									) : (
+										<a
+											className="btn ghost sm"
+											href={`/stories/${encodeURIComponent(storyId)}/memory?tab=wiki&page=${encodeURIComponent(profile.entityId)}`}
+											aria-label={`查看 ${profile.name} 的记忆`}
+										>
+											查看记忆
+										</a>
+									)}
+									<button
+										type="button"
+										className="btn sm"
+										aria-expanded={editingId === profile.entityId}
+										onClick={() => openEditor(profile)}
+									>
+										{editingId === profile.entityId ? "收起" : "编辑档案"}
+									</button>
+								</div>
 							</div>
 							{editingId === profile.entityId ? (
 								<form

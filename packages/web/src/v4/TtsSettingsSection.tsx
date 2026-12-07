@@ -52,73 +52,77 @@ function VoiceRow({
 		config.voice === "" || voices.some((item) => item.value === config.voice);
 	return (
 		<div className="tts-voice-row">
-			<span className="tts-voice-name">{title}</span>
-			{mode === "browser" && voices.length > 0 ? (
-				<select
-					aria-label={`${title}音色`}
-					value={config.voice}
-					onChange={(event) =>
-						onChange({ ...config, voice: event.target.value })
-					}
-				>
-					<option value="">系统默认</option>
-					{!hasMatchingVoice ? (
-						<option value={config.voice}>{config.voice}</option>
-					) : null}
-					{voices.map((voice) => (
-						<option key={voice.value} value={voice.value}>
-							{voice.label}
-						</option>
-					))}
-				</select>
-			) : (
-				<input
-					type="text"
-					aria-label={`${title}音色`}
-					placeholder={mode === "browser" ? "默认音色或音色名" : "音色编号"}
-					value={config.voice}
-					onChange={(event) =>
-						onChange({ ...config, voice: event.target.value })
-					}
-				/>
-			)}
-			<label className="tts-num-field">
-				<span>语速</span>
-				<input
-					type="number"
-					min={0.5}
-					max={2.0}
-					step={0.1}
-					aria-label={`${title}语速`}
-					value={config.rate}
-					onChange={(event) =>
-						onChange({
-							...config,
-							rate: Number(event.target.value) || 1,
-						})
-					}
-				/>
-			</label>
-			<label className="tts-num-field">
-				<span>音调</span>
-				<input
-					type="number"
-					min={0.5}
-					max={2.0}
-					step={0.1}
-					aria-label={`${title}音调`}
-					value={config.pitch}
-					onChange={(event) =>
-						onChange({
-							...config,
-							pitch: Number(event.target.value) || 1,
-						})
-					}
-				/>
-			</label>
-			<button type="button" className="btn ghost sm" onClick={onPreview}>
-				试听
-			</button>
+			<div className="tts-voice-main">
+				<span className="tts-voice-name">{title}</span>
+				{mode === "browser" && voices.length > 0 ? (
+					<select
+						aria-label={`${title}音色`}
+						value={config.voice}
+						onChange={(event) =>
+							onChange({ ...config, voice: event.target.value })
+						}
+					>
+						<option value="">系统默认</option>
+						{!hasMatchingVoice ? (
+							<option value={config.voice}>{config.voice}</option>
+						) : null}
+						{voices.map((voice) => (
+							<option key={voice.value} value={voice.value}>
+								{voice.label}
+							</option>
+						))}
+					</select>
+				) : (
+					<input
+						type="text"
+						aria-label={`${title}音色`}
+						placeholder={mode === "browser" ? "默认音色或音色名" : "音色编号"}
+						value={config.voice}
+						onChange={(event) =>
+							onChange({ ...config, voice: event.target.value })
+						}
+					/>
+				)}
+			</div>
+			<div className="tts-voice-ctrl">
+				<label className="tts-num-field">
+					<span>语速</span>
+					<input
+						type="number"
+						min={0.5}
+						max={2.0}
+						step={0.1}
+						aria-label={`${title}语速`}
+						value={config.rate}
+						onChange={(event) =>
+							onChange({
+								...config,
+								rate: Number(event.target.value) || 1,
+							})
+						}
+					/>
+				</label>
+				<label className="tts-num-field">
+					<span>音调</span>
+					<input
+						type="number"
+						min={0.5}
+						max={2.0}
+						step={0.1}
+						aria-label={`${title}音调`}
+						value={config.pitch}
+						onChange={(event) =>
+							onChange({
+								...config,
+								pitch: Number(event.target.value) || 1,
+							})
+						}
+					/>
+				</label>
+				<button type="button" className="btn ghost sm" onClick={onPreview}>
+					试听
+				</button>
+			</div>
 		</div>
 	);
 }

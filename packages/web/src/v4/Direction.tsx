@@ -440,6 +440,7 @@ export function DirectionPage() {
 	const [pendingSuggestionSince, setPendingSuggestionSince] = useState<
 		number | null
 	>(null);
+	const [pendingElapsedSec, setPendingElapsedSec] = useState(0);
 	const [busyId, setBusyId] = useState<string | null>(null);
 	const [pauseBusy, setPauseBusy] = useState(false);
 	const pendingBaselineRef = useRef(0);
@@ -460,24 +461,34 @@ export function DirectionPage() {
 
 	const startSuggestionPolling = useCallback(() => {
 		pendingBaselineRef.current = suggestionCount;
+		setPendingElapsedSec(0);
 		setPendingSuggestionSince(Date.now());
 	}, [suggestionCount]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时重置建议生成等待态
 	useEffect(() => {
 		setPendingSuggestionSince(null);
+		setPendingElapsedSec(0);
 	}, [storyId]);
 
 	useEffect(() => {
-		if (pendingSuggestionSince === null) return;
-		const timer = window.setInterval(() => {
-			if (Date.now() - pendingSuggestionSince > 30_000) {
-				setPendingSuggestionSince(null);
-			} else {
-				suggestions.reload();
-			}
-		}, 3000);
-		return () => window.clearInterval(timer);
+		if (pendingSuggestionSince === null) {
+			setPendingElapsedSec(0);
+			return;
+		}
+		const tick = () =>
+			setPendingElapsedSec(
+				Math.max(0, Math.floor((Date.now() - pendingSuggestionSince) / 1000)),
+			);
+		tick();
+		const secTimer = window.setInterval(tick, 1000);
+		const pollTimer = window.setInterval(() => {
+			suggestions.reload();
+		}, 4000);
+		return () => {
+			window.clearInterval(secTimer);
+			window.clearInterval(pollTimer);
+		};
 	}, [pendingSuggestionSince, suggestions.reload]);
 
 	useEffect(() => {
@@ -628,8 +639,30 @@ export function DirectionPage() {
 					</button>
 				</div>
 				{pendingSuggestionSince !== null ? (
-					<output className="muted" style={{ display: "block" }}>
-						正在生成建议…
+					<output
+						className="dir-pending"
+						data-testid="direction-suggestion-pending"
+					>
+						<span>
+							正在生成建议（已用 {pendingElapsedSec} 秒）
+							{pendingElapsedSec >= 30 ? " · 耗时较长，可点击手动刷新" : "…"}
+						</span>
+						<span className="dir-pending-acts">
+							<button
+								type="button"
+								className="btn sm"
+								onClick={suggestions.reload}
+							>
+								手动刷新
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => setPendingSuggestionSince(null)}
+							>
+								取消等待
+							</button>
+						</span>
 					</output>
 				) : (suggestions.data?.suggestions ?? []).length === 0 ? (
 					<p className="v4empty">没有待处理的建议。</p>

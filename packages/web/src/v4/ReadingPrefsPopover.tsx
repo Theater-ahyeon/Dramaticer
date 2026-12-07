@@ -6,6 +6,7 @@ import {
 	DISPLAY_THEME_OPTIONS,
 	type DisplayTheme,
 	type ProseFont,
+	type ReadingIndent,
 	type ReadingLeading,
 	type ReadingPrefs,
 	type ReadingSize,
@@ -61,6 +62,14 @@ const WIDTH_OPTIONS: readonly {
 	{ v: "narrow", label: "窄" },
 	{ v: "standard", label: "标准" },
 	{ v: "wide", label: "宽" },
+];
+
+const INDENT_OPTIONS: readonly {
+	readonly v: ReadingIndent;
+	readonly label: string;
+}[] = [
+	{ v: "none", label: "顶格" },
+	{ v: "indent", label: "缩进两字" },
 ];
 
 /** 阅读排版与外观浮层：字号/行距/栏宽/字体、OLED 纯黑、省电定格动效与白名单强调色即时试穿（零新增字体）。 */
@@ -144,6 +153,7 @@ export function ReadingPrefsPopover({
 		prefs.size === DEFAULT_READING_PREFS.size &&
 		prefs.leading === DEFAULT_READING_PREFS.leading &&
 		prefs.width === DEFAULT_READING_PREFS.width &&
+		prefs.indent === DEFAULT_READING_PREFS.indent &&
 		!lowPower &&
 		committedAccent === "cinnabar" &&
 		!isPreviewingAccent &&
@@ -299,6 +309,22 @@ export function ReadingPrefsPopover({
 							className="btn sm"
 							aria-pressed={prefs.width === opt.v}
 							onClick={() => setPrefs(setReadingPrefs({ width: opt.v }))}
+						>
+							{opt.label}
+						</button>
+					))}
+				</fieldset>
+			</div>
+			<div className="readprefs-row">
+				<span className="readprefs-lbl">首行缩进</span>
+				<fieldset className="readprefs-opts" aria-label="首行缩进">
+					{INDENT_OPTIONS.map((opt) => (
+						<button
+							key={opt.v}
+							type="button"
+							className="btn sm"
+							aria-pressed={prefs.indent === opt.v}
+							onClick={() => setPrefs(setReadingPrefs({ indent: opt.v }))}
 						>
 							{opt.label}
 						</button>

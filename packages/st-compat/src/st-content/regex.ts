@@ -1,6 +1,12 @@
+import { performance } from "node:perf_hooks";
 import { isJsonObject } from "@dramaticer/core";
 import type { StRegexScript } from "../preset.js";
 import { type StMacroSubstitute, createStMacroEngine } from "./macros.js";
+import {
+	DEFAULT_REGEX_GUARD_MAX_TOTAL_MS,
+	type GuardedRegexOptions,
+	executeGuardedRegexScript,
+} from "./regex-guard.js";
 
 /** 正则脚本在酒馆里的作用位置。 */
 export const ST_REGEX_PLACEMENT = {
@@ -289,4 +295,228 @@ export function applyStRegexScripts(
 		});
 	}
 	return finalString;
+}
+
+export type StRegexTestScope = "display" | "prompt" | "thinking";
+
+export interface StRegexTestRuleInput {
+	readonly script: StRegexScript;
+	readonly source: "card" | "preset" | "global";
+}
+
+export interface StRegexTestStep {
+	readonly id: string;
+	readonly name: string;
+	readonly pattern: string;
+	readonly source: "card" | "preset" | "global";
+	readonly applicable: boolean;
+	readonly skipReason: string | null;
+	readonly matched: boolean;
+	readonly changed: boolean;
+	readonly durationMs: number;
+	readonly error: string | null;
+	readonly outputPreview: string;
+}
+
+export interface StRegexTestReport {
+	readonly scope: StRegexTestScope;
+	readonly inputText: string;
+	readonly finalText: string;
+	readonly totalRules: number;
+	readonly executedRules: number;
+	readonly matchedRules: number;
+	readonly errorRules: number;
+	readonly totalDurationMs: number;
+	readonly steps: readonly StRegexTestStep[];
+}
+
+export interface StRegexTestOptions extends GuardedRegexOptions {
+	readonly characterName?: string;
+	readonly substitute?: StMacroSubstitute;
+	readonly maxPreviewChars?: number;
+}
+
+const DEFAULT_STEP_PREVIEW_CHARS = 400;
+
+function formatStepPreview(text: string, maxChars: number): string {
+	if (text.length <= maxChars) return text;
+	return `${text.slice(0, maxChars)}…`;
+}
+
+function checkScriptScope(
+	script: StRegexScript,
+	scope: StRegexTestScope,
+): { readonly applicable: boolean; readonly skipReason: string | null } {
+	if (script.disabled) {
+		return { applicable: false, skipReason: "规则已停用" };
+	}
+	if (scope === "display") {
+		if (script.promptOnly) {
+			return { applicable: false, skipReason: "仅用于发送上下文" };
+		}
+		if (
+			script.markdownOnly ||
+			script.placement.length === 0 ||
+			script.placement.includes(ST_REGEX_PLACEMENT.markdownDisplay) ||
+			script.placement.includes(ST_REGEX_PLACEMENT.aiOutput)
+		) {
+			return { applicable: true, skipReason: null };
+		}
+		return { applicable: false, skipReason: "作用位置不含显示层" };
+	}
+	if (scope === "prompt") {
+		if (script.markdownOnly && !script.promptOnly) {
+			return { applicable: false, skipReason: "仅用于显示层" };
+		}
+		if (
+			script.promptOnly ||
+			script.placement.includes(ST_REGEX_PLACEMENT.aiOutput) ||
+			script.placement.includes(ST_REGEX_PLACEMENT.userInput) ||
+			script.placement.includes(ST_REGEX_PLACEMENT.worldInfo)
+		) {
+			return { applicable: true, skipReason: null };
+		}
+		return { applicable: false, skipReason: "作用位置不含发送上下文" };
+	}
+	if (script.placement.includes(ST_REGEX_PLACEMENT.reasoning)) {
+		return { applicable: true, skipReason: null };
+	}
+	return { applicable: false, skipReason: "作用位置不含思考内容" };
+}
+
+/**
+ * 0-LLM 只读正则脚本实时测试器：
+ * 逐条按作用范围执行，复用 ReDoS 超时与长度护栏，单条异常隔离不中断后续规则；
+ * 纯内存干跑，绝不修改任何楼层原文（守 I4/I8）。
+ */
+export function testStRegexScripts(
+	rawText: string,
+	scope: StRegexTestScope,
+	rules: readonly StRegexTestRuleInput[],
+	options: StRegexTestOptions = {},
+): StRegexTestReport {
+	const substitute = options.substitute ?? createStMacroEngine().substitute;
+	const maxTotalMs = options.maxTotalMs ?? DEFAULT_REGEX_GUARD_MAX_TOTAL_MS;
+	const maxPreviewChars = options.maxPreviewChars ?? DEFAULT_STEP_PREVIEW_CHARS;
+
+	let currentText = rawText;
+	let executedRules = 0;
+	let matchedRules = 0;
+	let errorRules = 0;
+	const steps: StRegexTestStep[] = [];
+	const batchStartedAt = performance.now();
+
+	for (let index = 0; index < rules.length; index += 1) {
+		const rule = rules[index];
+		if (rule === undefined) continue;
+		const { script, source } = rule;
+		const id = script.id.length > 0 ? script.id : `regex-${index + 1}`;
+		const name =
+			script.scriptName.length > 0 ? script.scriptName : `正则 ${index + 1}`;
+		const pattern =
+			script.findRegex.length > 240
+				? `${script.findRegex.slice(0, 240)}…`
+				: script.findRegex;
+
+		const scopeCheck = checkScriptScope(script, scope);
+		if (!scopeCheck.applicable) {
+			steps.push({
+				id,
+				name,
+				pattern,
+				source,
+				applicable: false,
+				skipReason: scopeCheck.skipReason,
+				matched: false,
+				changed: false,
+				durationMs: 0,
+				error: null,
+				outputPreview: formatStepPreview(currentText, maxPreviewChars),
+			});
+			continue;
+		}
+
+		const elapsedTotal = performance.now() - batchStartedAt;
+		if (elapsedTotal > maxTotalMs) {
+			errorRules += 1;
+			steps.push({
+				id,
+				name,
+				pattern,
+				source,
+				applicable: true,
+				skipReason: null,
+				matched: false,
+				changed: false,
+				durationMs: 0,
+				error: `累计耗时已超过 ${maxTotalMs}ms 预算，跳过后续规则`,
+				outputPreview: formatStepPreview(currentText, maxPreviewChars),
+			});
+			continue;
+		}
+
+		executedRules += 1;
+		const run = executeGuardedRegexScript(script, currentText, {
+			compile: () => stRegexForScript(script, substitute),
+			runFast: (input) =>
+				runStRegexScript(script, input, {
+					characterName: options.characterName,
+					substitute,
+				}),
+			characterName: options.characterName,
+			substitute,
+			guard: options,
+		});
+
+		if (run.error !== null) {
+			errorRules += 1;
+			steps.push({
+				id,
+				name,
+				pattern,
+				source,
+				applicable: true,
+				skipReason: null,
+				matched: false,
+				changed: false,
+				durationMs: run.durationMs,
+				error: run.error.message,
+				outputPreview: formatStepPreview(currentText, maxPreviewChars),
+			});
+			continue;
+		}
+
+		if (run.matched) {
+			matchedRules += 1;
+		}
+		currentText = run.text;
+		steps.push({
+			id,
+			name,
+			pattern,
+			source,
+			applicable: true,
+			skipReason: null,
+			matched: run.matched,
+			changed: run.changed,
+			durationMs: run.durationMs,
+			error: null,
+			outputPreview: formatStepPreview(currentText, maxPreviewChars),
+		});
+	}
+
+	const totalDurationMs =
+		Math.round((performance.now() - batchStartedAt) * 100) / 100;
+
+	return {
+		scope,
+		inputText: rawText,
+		finalText: currentText,
+		totalRules: rules.length,
+		executedRules,
+		matchedRules,
+		errorRules,
+		totalDurationMs,
+		steps,
+	};
 }

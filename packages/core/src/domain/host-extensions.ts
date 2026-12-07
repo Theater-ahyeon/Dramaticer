@@ -738,6 +738,51 @@ export interface StoryExtensionPluginFactory<TStore = unknown> {
 	apply(context: StoryExtensionPluginContext<TStore>): void | PromiseLike<void>;
 }
 
+/** 故事级文本替换规则只读测试作用范围（领域中性，I1/I15）。 */
+export type TextTransformTestScope = "display" | "prompt" | "thinking";
+export interface TextTransformTestInput {
+	readonly scope: TextTransformTestScope;
+	readonly text: string;
+}
+
+export interface TextTransformTestStep {
+	readonly id: string;
+	readonly name: string;
+	readonly pattern: string;
+	readonly source: "card" | "preset" | "global";
+	readonly applicable: boolean;
+	readonly skipReason: string | null;
+	readonly matched: boolean;
+	readonly changed: boolean;
+	readonly durationMs: number;
+	readonly error: string | null;
+	readonly outputPreview: string;
+}
+
+export interface TextTransformTestResult {
+	readonly storyId: string;
+	readonly scope: TextTransformTestScope;
+	readonly regexEnabled: boolean;
+	readonly inputText: string;
+	readonly finalText: string;
+	readonly totalRules: number;
+	readonly executedRules: number;
+	readonly matchedRules: number;
+	readonly errorRules: number;
+	readonly totalDurationMs: number;
+	readonly steps: readonly TextTransformTestStep[];
+}
+
+/** 只读文本替换规则诊断端口（0-LLM，绝不修改楼层原文，守 I1/I4/I8/I15）。 */
+export interface TextTransformTester<TStore = unknown> {
+	countStoryRules?(store: TStore, storyId: string): number;
+	testStoryRules(
+		store: TStore,
+		storyId: string,
+		input: TextTransformTestInput,
+	): TextTransformTestResult;
+}
+
 /** 宿主运行期注入的领域扩展组合；默认空扩展不依赖任何外部生态包。 */
 export interface HostExtensions<TStore = unknown> {
 	readonly content: ContentCodecRegistry<TStore>;
@@ -745,6 +790,7 @@ export interface HostExtensions<TStore = unknown> {
 	readonly storyPlugins?: readonly StoryExtensionPluginFactory<TStore>[];
 	readonly storyPackSections?: readonly StoryPackSectionCodec[];
 	readonly validateImageConfig?: (value: unknown, label?: string) => JsonObject;
+	readonly textTransformTester?: TextTransformTester<TStore> | null;
 }
 
 export function emptyHostExtensions<
