@@ -4,9 +4,16 @@ import { createImportedStory, login } from "./helpers";
 // memory-v5/05：故事记事就地编辑、自动锁定、可撤销（回到旧版本）。
 
 async function edit(page: Page, locator: Locator, text: string): Promise<void> {
+	const saved = page.waitForResponse(
+		(res) =>
+			res.url().endsWith("/memory/notebook") &&
+			res.request().method() === "POST" &&
+			res.ok(),
+	);
 	await locator.click();
 	await locator.fill(text);
 	await page.locator("h1").click();
+	await saved;
 }
 
 async function openNotebook(page: Page, storyId: string): Promise<Locator> {
@@ -62,7 +69,14 @@ test.describe("故事记事", () => {
 		await block.getByRole("button", { name: "版本" }).click();
 		const versions = block.locator(".nbversions li");
 		await expect(versions).toHaveCount(2);
+		const rolledBack = page.waitForResponse(
+			(res) =>
+				res.url().endsWith("/memory/notebook/rollback") &&
+				res.request().method() === "POST" &&
+				res.ok(),
+		);
 		await versions.nth(1).getByRole("button", { name: "回到这一版" }).click();
+		await rolledBack;
 		await expect(nowOf(block)).toHaveText(before);
 		await block.getByRole("button", { name: "版本" }).click();
 		await expect(block.locator(".nbversions li")).toHaveCount(3);

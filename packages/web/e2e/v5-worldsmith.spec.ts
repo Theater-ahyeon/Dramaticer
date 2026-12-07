@@ -109,9 +109,15 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 	await saveBtn.click();
 	await expect(page.getByRole("button", { name: "已保存" })).toBeVisible();
 
-	// 定稿前导出故事包 (.dramaticer.zip)
+	// 定稿前导出故事包 (.dramaticer.zip)；窄屏（≤960px）收拢在「更多构思操作」溢出菜单内
 	const downloadPromise = page.waitForEvent("download");
-	await page.getByRole("button", { name: "导出故事包" }).click();
+	const exportBtn = page.getByRole("button", { name: "导出故事包" });
+	if (await exportBtn.isVisible()) {
+		await exportBtn.click();
+	} else {
+		await page.getByRole("button", { name: "更多构思操作" }).click();
+		await page.getByRole("menuitem", { name: "导出故事包" }).click();
+	}
 	const download = await downloadPromise;
 	expect(download.suggestedFilename()).toMatch(/\.dramaticer\.zip$/);
 	const downloadedPath = await download.path();

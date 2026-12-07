@@ -281,11 +281,15 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		);
 		await expectNoHorizontalOverflow(page);
 
-		// 验证导入的 MVU 状态已落入记忆「此刻局面」
+		// 验证导入的 MVU 状态已落入记忆「此刻局面」的 MVU 变量树面板
 		await goViaRail(page, "记忆");
 		await expect(page.locator('[data-view="memory"]')).toBeVisible();
 		await page.getByRole("tab", { name: "此刻局面" }).click();
-		await expect(page.locator(".tbl")).toContainText("旧钥匙");
+		const mvuPanel = page.getByTestId("mvu-tree-panel");
+		await expect(mvuPanel).toBeVisible();
+		await expect(mvuPanel.getByLabel("编辑 mvu.旅途.线索")).toHaveValue(
+			"旧钥匙",
+		);
 		await goViaRail(page, "故事");
 		await expect(page.locator('[data-view="play"]')).toBeVisible();
 		await expect(page.locator("#script")).toContainText(
