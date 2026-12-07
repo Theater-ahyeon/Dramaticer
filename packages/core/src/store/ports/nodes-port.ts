@@ -4,15 +4,10 @@ import {
 	CasConflictError,
 	type HeadCasGuard,
 	type NodeReasoningMetadata,
-	type NodeRewriteRange,
-	type NodeTurnKind,
 	type SaveNodeMetadataInput,
 	type StoryHeadState,
 } from "../../domain/cas.js";
-import {
-	type LlmAssistantNative,
-	extractReasoningSignature,
-} from "../../domain/llm.js";
+import { extractReasoningSignature } from "../../domain/llm.js";
 import type {
 	AppendNodeInput,
 	ListNodeCandidatesOptions,
@@ -24,9 +19,35 @@ import type {
 	StoryNodeSummary,
 } from "../../domain/ports.js";
 import { assertPreferencePayload } from "../../domain/preferences.js";
-import { isJsonObject } from "../../json.js";
 import type { TimelineNode, TimelineRole } from "../../timeline.js";
 import { assertNonEmptyString } from "../repos/shared.js";
+import {
+	getNodeMetadataRecord,
+	listNodeMetadataRecordsForNodes,
+	saveNodeMetadataRecord,
+} from "./node-metadata-codec.js";
+
+/** 路径节点轻元数据（不含正文，用于分页定界、书架汇总与楼层元数据计算）。 */
+export interface PathNodeMeta {
+	readonly id: string;
+	readonly storyId: string;
+	readonly parentId: string | null;
+	readonly role: TimelineRole;
+	readonly createdAt: string;
+}
+
+export interface GetPathPageOptions {
+	readonly nodeId?: string | null;
+	readonly before?: string | null;
+	readonly limit?: number;
+}
+
+export interface StoryPathPage {
+	readonly nodes: TimelineNode[];
+	readonly hasMore: boolean;
+	readonly totalFloors: number;
+	readonly startFloorNo: number;
+}
 
 interface NodeRow {
 	readonly id: string;
@@ -61,21 +82,17 @@ function formatNodePreview(snippet: string): string {
 	return snippet.replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
+interface PathNodeMetaRow {
+	readonly id: string;
+	readonly story_id: string;
+	readonly parent_id: string | null;
+	readonly role: string;
+	readonly created_at: string;
+}
+
 interface StoryHeadRow {
 	readonly head_node_id: string | null;
 	readonly head_revision: number;
-}
-
-interface NodeMetadataRow {
-	readonly node_id: string;
-	readonly story_id: string;
-	readonly reasoning_signature: string | null;
-	readonly native_content: string | null;
-	readonly ooc_directive: string | null;
-	readonly turn_kind: string;
-	readonly rewrite_source_node_id: string | null;
-	readonly rewrite_range_json: string | null;
-	readonly created_at: string;
 }
 
 function isTimelineRole(value: unknown): value is TimelineRole {
@@ -100,62 +117,12 @@ function rowToNode(row: NodeRow): TimelineNode {
 	};
 }
 
-function parseNativeContent(
-	raw: string | null,
-	nodeId: string,
-): LlmAssistantNative | null {
-	if (raw === null) return null;
-	const parsed: unknown = JSON.parse(raw);
-	if (
-		!isJsonObject(parsed) ||
-		!Array.isArray(parsed.content) ||
-		!parsed.content.every((part) => isJsonObject(part))
-	) {
-		throw new Error(`楼层 ${nodeId} 的原生推理元数据格式非法`);
-	}
-	return { content: parsed.content };
-}
-
-function parseTurnKind(value: unknown): NodeTurnKind {
-	return value === "director_cue" ? "director_cue" : "normal";
-}
-
-function parseRewriteRange(
-	raw: string | null,
-	nodeId: string,
-): NodeRewriteRange | null {
-	if (raw === null) return null;
-	const parsed: unknown = JSON.parse(raw);
-	if (
-		!isJsonObject(parsed) ||
-		typeof parsed.start !== "number" ||
-		typeof parsed.end !== "number" ||
-		(parsed.mode !== "replace" && parsed.mode !== "truncate_continue")
-	) {
-		throw new Error(`楼层 ${nodeId} 的局部重写范围元数据格式非法`);
-	}
+function rowToPathNodeMeta(row: PathNodeMetaRow): PathNodeMeta {
 	return {
-		start: parsed.start,
-		end: parsed.end,
-		mode: parsed.mode,
-	};
-}
-
-function rowToNodeMetadata(row: NodeMetadataRow): NodeReasoningMetadata {
-	const native = parseNativeContent(row.native_content, row.node_id);
-	const rewriteRange = parseRewriteRange(row.rewrite_range_json, row.node_id);
-	const turnKind = parseTurnKind(row.turn_kind);
-	return {
-		nodeId: row.node_id,
+		id: row.id,
 		storyId: row.story_id,
-		reasoningSignature: row.reasoning_signature,
-		...(native === null ? {} : { native }),
-		...(row.ooc_directive === null ? {} : { oocDirective: row.ooc_directive }),
-		...(turnKind === "normal" ? {} : { turnKind }),
-		...(row.rewrite_source_node_id === null
-			? {}
-			: { rewriteSourceNodeId: row.rewrite_source_node_id }),
-		...(rewriteRange === null ? {} : { rewriteRange }),
+		parentId: row.parent_id,
+		role: row.role as TimelineRole,
 		createdAt: row.created_at,
 	};
 }
@@ -517,6 +484,130 @@ export class SqliteNodesPort implements NodesPort {
 		return rows.map(rowToNode);
 	}
 
+	/** 轻量路径元查询：仅返回 (id, storyId, parentId, role, createdAt)，不读入整条路径的正文。 */
+	getPathMetaToNode(nodeId: string): PathNodeMeta[] {
+		const rows = this.#db
+			.prepare(
+				`WITH RECURSIVE chain(id, story_id, parent_id, role, created_at, depth) AS (
+					SELECT id, story_id, parent_id, role, created_at, 0
+					FROM nodes
+					WHERE id = ?
+					UNION ALL
+					SELECT n.id, n.story_id, n.parent_id, n.role, n.created_at, chain.depth + 1
+					FROM nodes n
+					JOIN chain ON n.id = chain.parent_id
+				)
+				SELECT id, story_id, parent_id, role, created_at
+				FROM chain
+				ORDER BY depth DESC`,
+			)
+			.all(nodeId) as PathNodeMetaRow[];
+		if (rows.length === 0) {
+			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		const root = rows[0] as PathNodeMetaRow;
+		if (root.parent_id !== null) {
+			throw new Error(`楼层树断裂：${root.id} 的父节点缺失`);
+		}
+		return rows.map(rowToPathNodeMeta);
+	}
+
+	/**
+	 * 窄分页路径查询：先以轻 CTE 定位本页楼层 ID 范围，再仅按 ID 读取本页（≤200 行）完整节点。
+	 */
+	getPathPage(
+		storyId: string,
+		options: GetPathPageOptions = {},
+	): StoryPathPage {
+		assertNonEmptyString(storyId, "故事 id");
+		if (!storyExists(this.#db, storyId)) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		const limit =
+			typeof options.limit === "number" && Number.isFinite(options.limit)
+				? Math.max(1, Math.min(200, Math.floor(options.limit)))
+				: 60;
+		const headState = this.getHeadState(storyId);
+		const anchorId =
+			options.nodeId !== undefined && options.nodeId !== null
+				? options.nodeId
+				: headState.headNodeId;
+		if (anchorId === null) {
+			if (options.before !== undefined && options.before !== null) {
+				throw new Error(`楼层节点不在锚点路径上：${options.before}`);
+			}
+			return { nodes: [], hasMore: false, totalFloors: 0, startFloorNo: 1 };
+		}
+		const meta = this.getPathMetaToNode(anchorId);
+		const anchorMeta = meta[meta.length - 1];
+		if (anchorMeta !== undefined && anchorMeta.storyId !== storyId) {
+			throw new Error(
+				`楼层节点 ${anchorId} 属于另一个故事 ${anchorMeta.storyId}`,
+			);
+		}
+		let pageEnd = meta.length;
+		if (options.before !== undefined && options.before !== null) {
+			const idx = meta.findIndex((item) => item.id === options.before);
+			if (idx < 0) {
+				throw new Error(`楼层节点不在锚点路径上：${options.before}`);
+			}
+			pageEnd = idx;
+		}
+		const pageStart = Math.max(0, pageEnd - limit);
+		const pageIds = meta.slice(pageStart, pageEnd).map((item) => item.id);
+		if (pageIds.length === 0) {
+			return {
+				nodes: [],
+				hasMore: pageStart > 0,
+				totalFloors: meta.length,
+				startFloorNo: pageStart + 1,
+			};
+		}
+		const byId = new Map<string, TimelineNode>();
+		for (let i = 0; i < pageIds.length; i += 400) {
+			const chunk = pageIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const rows = this.#db
+				.prepare(
+					`SELECT id, story_id, parent_id, role, raw, created_at
+					FROM nodes
+					WHERE id IN (${placeholders})`,
+				)
+				.all(...chunk) as NodeRow[];
+			for (const row of rows) {
+				byId.set(row.id, rowToNode(row));
+			}
+		}
+		const nodes: TimelineNode[] = [];
+		for (const id of pageIds) {
+			const node = byId.get(id);
+			if (node !== undefined) nodes.push(node);
+		}
+		return {
+			nodes,
+			hasMore: pageStart > 0,
+			totalFloors: meta.length,
+			startFloorNo: pageStart + 1,
+		};
+	}
+
+	/** 按角色统计故事楼层数（走 idx_nodes_story_role 覆盖索引，不扫描正文）。 */
+	countStoryNodesByRole(storyId: string, role: TimelineRole): number {
+		assertNonEmptyString(storyId, "故事 id");
+		if (!isTimelineRole(role)) {
+			throw new Error(`楼层角色不合法：${String(role)}`);
+		}
+		if (!storyExists(this.#db, storyId)) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		const row = this.#db
+			.prepare(
+				"SELECT COUNT(*) AS count FROM nodes WHERE story_id = ? AND role = ?",
+			)
+			.get(storyId, role) as { readonly count: number };
+		return row.count;
+	}
+
 	getHeadState(storyId: string): StoryHeadState {
 		assertNonEmptyString(storyId, "故事 id");
 		const row = this.#db
@@ -690,128 +781,17 @@ export class SqliteNodesPort implements NodesPort {
 
 	/** 写入楼层独立推理签名及创作元数据（落 node_metadata 表，绝不改写 nodes 表）。 */
 	saveNodeMetadata(input: SaveNodeMetadataInput): NodeReasoningMetadata {
-		assertNonEmptyString(input.nodeId, "楼层节点 id");
-		assertNonEmptyString(input.storyId, "故事 id");
-		const node = this.getNode(input.nodeId);
-		if (!node) {
-			throw new Error(`楼层节点不存在：${input.nodeId}`);
-		}
-		if (node.storyId !== input.storyId) {
-			throw new Error(
-				`楼层元数据 storyId ${input.storyId} 与楼层所属故事 ${node.storyId} 不一致`,
-			);
-		}
-		const existing = this.getNodeMetadata(input.nodeId);
-		const reasoningSignature =
-			input.reasoningSignature === undefined
-				? (existing?.reasoningSignature ?? null)
-				: input.reasoningSignature === null ||
-						input.reasoningSignature.length === 0
-					? null
-					: input.reasoningSignature;
-		const native =
-			input.native === undefined ? (existing?.native ?? null) : input.native;
-		const oocDirective =
-			input.oocDirective === undefined
-				? (existing?.oocDirective ?? null)
-				: input.oocDirective === null || input.oocDirective.trim().length === 0
-					? null
-					: input.oocDirective.trim();
-		const turnKind: NodeTurnKind =
-			input.turnKind === undefined
-				? (existing?.turnKind ?? "normal")
-				: parseTurnKind(input.turnKind);
-		const rewriteSourceNodeId =
-			input.rewriteSourceNodeId === undefined
-				? (existing?.rewriteSourceNodeId ?? null)
-				: input.rewriteSourceNodeId;
-		const rewriteRange =
-			input.rewriteRange === undefined
-				? (existing?.rewriteRange ?? null)
-				: input.rewriteRange;
-		const createdAt =
-			existing?.createdAt ?? input.createdAt ?? new Date().toISOString();
-		this.#db
-			.prepare(
-				`INSERT INTO node_metadata (
-					node_id,
-					story_id,
-					reasoning_signature,
-					native_content,
-					ooc_directive,
-					turn_kind,
-					rewrite_source_node_id,
-					rewrite_range_json,
-					created_at
-				)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-				ON CONFLICT(node_id) DO UPDATE SET
-					reasoning_signature = excluded.reasoning_signature,
-					native_content = excluded.native_content,
-					ooc_directive = excluded.ooc_directive,
-					turn_kind = excluded.turn_kind,
-					rewrite_source_node_id = excluded.rewrite_source_node_id,
-					rewrite_range_json = excluded.rewrite_range_json`,
-			)
-			.run(
-				input.nodeId,
-				input.storyId,
-				reasoningSignature,
-				native === null ? null : JSON.stringify(native),
-				oocDirective,
-				turnKind,
-				rewriteSourceNodeId,
-				rewriteRange === null ? null : JSON.stringify(rewriteRange),
-				createdAt,
-			);
-		return {
-			nodeId: input.nodeId,
-			storyId: input.storyId,
-			reasoningSignature,
-			...(native === null ? {} : { native }),
-			...(oocDirective === null ? {} : { oocDirective }),
-			...(turnKind === "normal" ? {} : { turnKind }),
-			...(rewriteSourceNodeId === null ? {} : { rewriteSourceNodeId }),
-			...(rewriteRange === null ? {} : { rewriteRange }),
-			createdAt,
-		};
+		return saveNodeMetadataRecord(this.#db, (id) => this.getNode(id), input);
 	}
 
 	getNodeMetadata(nodeId: string): NodeReasoningMetadata | null {
-		assertNonEmptyString(nodeId, "楼层节点 id");
-		const row = this.#db
-			.prepare(
-				`SELECT node_id, story_id, reasoning_signature, native_content,
-					ooc_directive, turn_kind, rewrite_source_node_id,
-					rewrite_range_json, created_at
-				FROM node_metadata WHERE node_id = ?`,
-			)
-			.get(nodeId) as NodeMetadataRow | undefined;
-		return row === undefined ? null : rowToNodeMetadata(row);
+		return getNodeMetadataRecord(this.#db, nodeId);
 	}
 
 	listNodeMetadataForNodes(
 		nodeIds: readonly string[],
 	): ReadonlyMap<string, NodeReasoningMetadata> {
-		const uniqueIds = [...new Set(nodeIds)];
-		const result = new Map<string, NodeReasoningMetadata>();
-		if (uniqueIds.length === 0) return result;
-		for (let i = 0; i < uniqueIds.length; i += 400) {
-			const chunk = uniqueIds.slice(i, i + 400);
-			const placeholders = chunk.map(() => "?").join(", ");
-			const rows = this.#db
-				.prepare(
-					`SELECT node_id, story_id, reasoning_signature, native_content,
-						ooc_directive, turn_kind, rewrite_source_node_id,
-						rewrite_range_json, created_at
-					FROM node_metadata WHERE node_id IN (${placeholders})`,
-				)
-				.all(...chunk) as NodeMetadataRow[];
-			for (const row of rows) {
-				result.set(row.node_id, rowToNodeMetadata(row));
-			}
-		}
-		return result;
+		return listNodeMetadataRecordsForNodes(this.#db, nodeIds);
 	}
 
 	#assertCas(storyId: string, cas?: HeadCasGuard): StoryHeadState {

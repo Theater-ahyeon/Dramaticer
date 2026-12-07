@@ -57,6 +57,7 @@ export function buildStoreRepoDeps(input: {
 	readonly playerEdits: PlayerEditsPort;
 	readonly embeddingDimensions: number;
 	readonly chunkStrategy: ChunkStrategy;
+	readonly onBeforeDestructiveOp?: (reason: string) => void;
 	readonly getRepos: () => {
 		readonly stories: StoriesRepo;
 		readonly entities: EntitiesRepo;
@@ -107,6 +108,9 @@ export function buildStoreRepoDeps(input: {
 		embeddingDimensions: input.embeddingDimensions,
 		chunkStrategy: input.chunkStrategy,
 		cross: Object.freeze(cross),
+		...(input.onBeforeDestructiveOp === undefined
+			? {}
+			: { onBeforeDestructiveOp: input.onBeforeDestructiveOp }),
 	});
 }
 

@@ -53,6 +53,12 @@ export interface CountBackgroundJobsOptions {
 	readonly kinds?: readonly string[];
 }
 
+export interface BackgroundJobKindUsage {
+	readonly kind: string;
+	readonly llmCalls: number;
+	readonly llmTokens: number;
+}
+
 export interface FailBackgroundJobInput {
 	readonly error: string;
 	readonly maxAttempts: number;
@@ -491,6 +497,47 @@ export class BackgroundRepo extends StoreRepo {
 				LIMIT @limit`,
 			)
 			.all(params) as BackgroundJobRow[];
+		return rows.map(rowToBackgroundJob);
+	}
+
+	/** 按任务类型在 SQL 端聚合累计调用次数与 token（避免拉取整表历史任务行）。 */
+	summarizeBackgroundJobUsageByKind(storyId: string): BackgroundJobKindUsage[] {
+		assertNonEmptyString(storyId, "故事 id");
+		const rows = this.db
+			.prepare(
+				`SELECT kind,
+					COALESCE(SUM(llm_calls), 0) AS llm_calls,
+					COALESCE(SUM(llm_tokens), 0) AS llm_tokens
+				FROM background_jobs
+				WHERE story_id = ?
+				GROUP BY kind`,
+			)
+			.all(storyId) as {
+			readonly kind: string;
+			readonly llm_calls: number;
+			readonly llm_tokens: number;
+		}[];
+		return rows.map((row) => ({
+			kind: row.kind,
+			llmCalls: Number(row.llm_calls ?? 0),
+			llmTokens: Number(row.llm_tokens ?? 0),
+		}));
+	}
+
+	/** 按最新记录时间倒序读取最近 N 条带错误信息的后台任务（SQL LIMIT）。 */
+	listRecentBackgroundJobErrors(storyId: string, limit = 5): BackgroundJob[] {
+		assertNonEmptyString(storyId, "故事 id");
+		if (!Number.isInteger(limit) || limit < 1 || limit > 200) {
+			throw new Error("最近错误条数必须是 1 到 200 之间的整数");
+		}
+		const rows = this.db
+			.prepare(
+				`SELECT * FROM background_jobs
+				WHERE story_id = ? AND last_error IS NOT NULL
+				ORDER BY COALESCE(finished_at, started_at, created_at) DESC, id DESC
+				LIMIT ?`,
+			)
+			.all(storyId, limit) as BackgroundJobRow[];
 		return rows.map(rowToBackgroundJob);
 	}
 

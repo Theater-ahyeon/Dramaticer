@@ -37,6 +37,7 @@ export interface StoreRepoDeps {
 	readonly embeddingDimensions: number;
 	readonly chunkStrategy: ChunkStrategy;
 	readonly cross: StoreCrossRepoPorts;
+	readonly onBeforeDestructiveOp?: (reason: string) => void;
 }
 
 /** 领域仓储共用的连接与窄依赖；严禁反向依赖外观 `StoryStore`。 */

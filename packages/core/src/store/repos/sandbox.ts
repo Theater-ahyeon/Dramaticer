@@ -249,10 +249,26 @@ export class SandboxRepo extends StoreRepo {
 		assertNonEmptyString(storyId, "storyId");
 		if (scope !== undefined) {
 			assertStorageScope(scope);
+			const existing = this.db
+				.prepare(
+					"SELECT 1 AS present FROM sandbox_storage WHERE story_id = ? AND scope = ? LIMIT 1",
+				)
+				.get(storyId, scope);
+			if (existing !== undefined) {
+				this.deps.onBeforeDestructiveOp?.("sandbox_clear");
+			}
 			this.db
 				.prepare("DELETE FROM sandbox_storage WHERE story_id = ? AND scope = ?")
 				.run(storyId, scope);
 			return;
+		}
+		const existing = this.db
+			.prepare(
+				"SELECT 1 AS present FROM sandbox_storage WHERE story_id = ? LIMIT 1",
+			)
+			.get(storyId);
+		if (existing !== undefined) {
+			this.deps.onBeforeDestructiveOp?.("sandbox_clear");
 		}
 		this.db
 			.prepare("DELETE FROM sandbox_storage WHERE story_id = ?")
@@ -261,6 +277,14 @@ export class SandboxRepo extends StoreRepo {
 
 	purgeStorySandboxStorage(storyId: string): number {
 		assertNonEmptyString(storyId, "storyId");
+		const existing = this.db
+			.prepare(
+				"SELECT 1 AS present FROM sandbox_storage WHERE story_id = ? LIMIT 1",
+			)
+			.get(storyId);
+		if (existing !== undefined) {
+			this.deps.onBeforeDestructiveOp?.("sandbox_clear");
+		}
 		const result = this.db
 			.prepare("DELETE FROM sandbox_storage WHERE story_id = ?")
 			.run(storyId);

@@ -192,6 +192,13 @@ export async function handleStory(
 		return;
 	}
 	if (method === "DELETE") {
+		options.store.tryCreateSafetySnapshot("archive", {
+			coalesceWindowMs: 10_000,
+			onError: (err) =>
+				options.log(
+					`[safety-snapshot] archive 失败: ${err instanceof Error ? err.message : String(err)}`,
+				),
+		});
 		options.store.archiveStory(story.id);
 		const result: StoryArchivedView = { archived: true };
 		sendJson(res, 200, result);
@@ -652,7 +659,7 @@ export async function handleJobs(
 	requireStory(options.store, storyId);
 	const registry = await resolveJobsRegistry(options, storyId);
 	const counts = options.store.countBackgroundJobs({ storyId });
-	const jobs = options.store.listBackgroundJobs({ storyId });
+	const usageByKind = options.store.summarizeBackgroundJobUsageByKind(storyId);
 	const calls = {
 		perFloor: 0,
 		oneTime: 0,
@@ -661,33 +668,24 @@ export async function handleJobs(
 		perFloorTokens: 0,
 		oneTimeTokens: 0,
 	};
-	for (const job of jobs) {
-		const count = job.llmCalls ?? 0;
-		const tokens = job.llmTokens ?? 0;
+	for (const row of usageByKind) {
 		const category = resolveBackgroundBudgetCategory(
-			job.kind,
-			registry.get(job.kind),
+			row.kind,
+			registry.get(row.kind),
 		);
 		if (category === "exempt_illustration") {
-			calls.images += count;
+			calls.images += row.llmCalls;
 		} else if (category === "exempt_import") {
-			calls.oneTime += count;
-			calls.oneTimeTokens += tokens;
+			calls.oneTime += row.llmCalls;
+			calls.oneTimeTokens += row.llmTokens;
 		} else if (category === "regular") {
-			calls.perFloor += count;
-			calls.perFloorTokens += tokens;
+			calls.perFloor += row.llmCalls;
+			calls.perFloorTokens += row.llmTokens;
 		}
 	}
-	calls.floors = options.store
-		.listStoryNodes(storyId)
-		.filter((node) => node.role === "assistant").length;
-	const recentErrors: StoryJobErrorView[] = jobs
-		.filter((job) => job.lastError !== null)
-		.sort((left, right) => {
-			const byTime = errorTime(right).localeCompare(errorTime(left));
-			return byTime === 0 ? right.id - left.id : byTime;
-		})
-		.slice(0, 5)
+	calls.floors = options.store.countStoryNodesByRole(storyId, "assistant");
+	const recentErrors: StoryJobErrorView[] = options.store
+		.listRecentBackgroundJobErrors(storyId, 5)
 		.map((job) => ({
 			jobId: job.id,
 			nodeId: job.nodeId,
@@ -697,7 +695,40 @@ export async function handleJobs(
 			error: job.lastError ?? "",
 			recordedAt: errorTime(job),
 		}));
-	const budget = readBackgroundBudgetSnapshot(options.store, storyId, registry);
+	const headNodeId = options.store.getHeadState(storyId).headNodeId;
+	const lightPath: TimelineNode[] =
+		headNodeId === null
+			? []
+			: options.store
+					.getPathMetaToNode(headNodeId)
+					.map((item) => ({ ...item, raw: "" }));
+	const budget = readBackgroundBudgetSnapshot(
+		{
+			getPathToHead: () => lightPath,
+			listBackgroundJobs: () =>
+				usageByKind.map((row, idx) => ({
+					id: idx + 1,
+					storyId,
+					nodeId: null,
+					kind: row.kind,
+					status: "done",
+					attempts: 0,
+					lastError: null,
+					createdAt: "",
+					startedAt: null,
+					finishedAt: null,
+					llmCalls: row.llmCalls,
+					llmTokens: row.llmTokens,
+					anchorNodeId: null,
+					storyRevision: null,
+				})),
+			getStoryValue: (id, key) => options.store.getStoryValue(id, key),
+			setStoryValue: (id, key, value) =>
+				options.store.setStoryValue(id, key, value),
+		},
+		storyId,
+		registry,
+	);
 	const vectorStats = options.store.getStaleVectorStats(storyId);
 	const view: StoryJobsView = {
 		storyId,
@@ -780,27 +811,36 @@ export function handlePath(
 	const limit =
 		queryInteger(url, "limit", 1, PATH_MAX_LIMIT) ?? PATH_DEFAULT_LIMIT;
 	const nodeId = url.searchParams.get("nodeId");
-	const anchor =
+	const validatedNodeId =
 		nodeId === null
-			? options.store.getPathToHead(storyId)
-			: options.store.getPathToNode(
-					requireStoryNode(options.store, storyId, nodeId).id,
-				);
+			? null
+			: requireStoryNode(options.store, storyId, nodeId).id;
 	const before = url.searchParams.get("before");
-	let pageEnd = anchor.length;
-	if (before !== null) {
-		const beforeNode = requireStoryNode(options.store, storyId, before);
-		const index = anchor.findIndex((node) => node.id === beforeNode.id);
-		if (index < 0) {
+	const validatedBefore =
+		before === null
+			? null
+			: requireStoryNode(options.store, storyId, before).id;
+	let page: ReturnType<StoryStore["getPathPage"]>;
+	try {
+		page = options.store.getPathPage(storyId, {
+			nodeId: validatedNodeId,
+			before: validatedBefore,
+			limit,
+		});
+	} catch (error) {
+		if (
+			before !== null &&
+			error instanceof Error &&
+			error.message.includes("不在锚点路径上")
+		) {
 			throw new HttpError(
 				404,
 				"not_found",
 				`楼层节点不在锚点路径上：${before}`,
 			);
 		}
-		pageEnd = index;
+		throw error;
 	}
-	const pageStart = Math.max(0, pageEnd - limit);
 	const headState = options.store.getHeadState(storyId);
 	const view: StoryPath = {
 		storyId,
@@ -808,10 +848,10 @@ export function handlePath(
 		headRevision: headState.headRevision,
 		nodes: toPathNodes(
 			options.store,
-			anchor.slice(pageStart, pageEnd),
+			page.nodes,
 			options.listNodeImagesForNodes,
 		),
-		hasMore: pageStart > 0,
+		hasMore: page.hasMore,
 	};
 	sendJson(res, 200, view);
 }

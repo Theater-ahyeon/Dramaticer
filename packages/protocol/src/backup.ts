@@ -29,3 +29,25 @@ export interface RestoreResult {
 	readonly restoredMediaFiles: number;
 	readonly preRestoreSafetyPath: string | null;
 }
+
+/** 自动本地安全点摘要（严守 I2：仅暴露文件名，不暴露任何绝对磁盘路径）。 */
+export interface SafetySnapshotView {
+	readonly name: string;
+	readonly reason: string;
+	readonly createdAt: string;
+	readonly sizeBytes: number;
+	readonly schemaVersion: number | null;
+}
+
+export interface SafetySnapshotsListView {
+	readonly fileBacked: boolean;
+	readonly maxKeep: number;
+	readonly snapshots: readonly SafetySnapshotView[];
+}
+
+export interface RestoreSafetySnapshotResult {
+	readonly ok: true;
+	readonly name: string;
+	readonly schemaVersion: number;
+	readonly restoredStoriesCount: number;
+}

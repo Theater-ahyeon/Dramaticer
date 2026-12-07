@@ -26,7 +26,11 @@ import type {
 	StoryTime,
 } from "../../timeline.js";
 import { serializeJsonValue } from "../json-value.js";
-import { assertNonEmptyString, normaliseStoryTime } from "../repos/shared.js";
+import {
+	assertNonEmptyString,
+	hasCommittedReplayForStory,
+	normaliseStoryTime,
+} from "../repos/shared.js";
 
 interface StateDiffRow {
 	readonly id: number;
@@ -176,6 +180,7 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 			(diffs: readonly NormalisedStateDiff[]): StateDiff[] => {
 				const ordinals = new Map<string, number>();
 				const effectiveGens = new Map<string, number>();
+				const storyHasReplay = new Map<string, boolean>();
 				const invalidateNodes = new Set<string>();
 				const stored: StateDiff[] = [];
 				for (const diff of diffs) {
@@ -190,10 +195,19 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 					if (generation === undefined) {
 						generation = effectiveGens.get(diff.nodeId);
 						if (generation === undefined) {
-							const row = readEffectiveGen.get({ nodeId: diff.nodeId }) as {
-								readonly gen: number;
-							};
-							generation = row.gen;
+							let hasReplay = storyHasReplay.get(diff.storyId);
+							if (hasReplay === undefined) {
+								hasReplay = this.hasCommittedReplay(diff.storyId);
+								storyHasReplay.set(diff.storyId, hasReplay);
+							}
+							if (!hasReplay) {
+								generation = 0;
+							} else {
+								const row = readEffectiveGen.get({ nodeId: diff.nodeId }) as {
+									readonly gen: number;
+								};
+								generation = row.gen;
+							}
 							effectiveGens.set(diff.nodeId, generation);
 						}
 						invalidateNodes.add(diff.nodeId);
@@ -241,9 +255,26 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		return run(normalised);
 	}
 
+	/** O(1) 检查故事是否曾提交过重放；为 false 时全部查询直走 replay_generation = 0。 */
+	hasCommittedReplay(storyId: string): boolean {
+		assertNonEmptyString(storyId, "故事 id");
+		return hasCommittedReplayForStory(this.#db, storyId);
+	}
+
 	getStateDiffs(nodeId: string): StateDiff[] {
-		if (!this.#nodes.getNode(nodeId)) {
+		const node = this.#nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
+		}
+		if (!this.hasCommittedReplay(node.storyId)) {
+			const rows = this.#db
+				.prepare(
+					`SELECT * FROM state_diffs
+					WHERE node_id = ? AND replay_generation = 0
+					ORDER BY ordinal ASC`,
+				)
+				.all(nodeId) as StateDiffRow[];
+			return rows.map(rowToStateDiff);
 		}
 		const rows = this.#db
 			.prepare(
@@ -254,6 +285,41 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 			)
 			.all(nodeId) as StateDiffRow[];
 		return rows.map(rowToStateDiff);
+	}
+
+	/** 按节点集合批量读取生效状态 diff（单次 IN 查询 + 无重放故事 O(1) 短路）。 */
+	listStateDiffsForNodes(
+		storyId: string,
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, StateDiff[]> {
+		assertNonEmptyString(storyId, "故事 id");
+		const uniqueIds = [...new Set(nodeIds)];
+		const result = new Map<string, StateDiff[]>();
+		if (uniqueIds.length === 0) return result;
+		const hasReplay = this.hasCommittedReplay(storyId);
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const sql = hasReplay
+				? `SELECT * FROM state_diffs
+					WHERE story_id = ? AND node_id IN (${placeholders})
+						AND replay_generation = ${effectiveDiffGenSql("state_diffs.node_id")}
+					ORDER BY node_id ASC, ordinal ASC`
+				: `SELECT * FROM state_diffs
+					WHERE story_id = ? AND node_id IN (${placeholders})
+						AND replay_generation = 0
+					ORDER BY node_id ASC, ordinal ASC`;
+			const rows = this.#db
+				.prepare(sql)
+				.all(storyId, ...chunk) as StateDiffRow[];
+			for (const row of rows) {
+				const diff = rowToStateDiff(row);
+				const list = result.get(diff.nodeId);
+				if (list === undefined) result.set(diff.nodeId, [diff]);
+				else list.push(diff);
+			}
+		}
+		return result;
 	}
 
 	getStateDiffsAtGeneration(
@@ -315,12 +381,12 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 	}
 
 	getStateDiffsAlongPath(nodeId: string): StateDiff[] {
-		if (!this.#nodes.getNode(nodeId)) {
+		const node = this.#nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
-		const rows = this.#db
-			.prepare(
-				`WITH RECURSIVE chain(node_id, depth) AS (
+		const sql = this.hasCommittedReplay(node.storyId)
+			? `WITH RECURSIVE chain(node_id, depth) AS (
 					SELECT id, 0 FROM nodes WHERE id = ?
 					UNION ALL
 					SELECT nodes.parent_id, chain.depth + 1
@@ -336,19 +402,30 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 				JOIN chain ON state_diffs.node_id = chain.node_id
 				JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
 					AND effective_gen.gen = state_diffs.replay_generation
-				ORDER BY chain.depth DESC, state_diffs.ordinal ASC`,
-			)
-			.all(nodeId) as StateDiffRow[];
+				ORDER BY chain.depth DESC, state_diffs.ordinal ASC`
+			: `WITH RECURSIVE chain(node_id, depth) AS (
+					SELECT id, 0 FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT nodes.parent_id, chain.depth + 1
+					FROM nodes JOIN chain ON nodes.id = chain.node_id
+					WHERE nodes.parent_id IS NOT NULL
+				)
+				SELECT state_diffs.*
+				FROM state_diffs
+				JOIN chain ON state_diffs.node_id = chain.node_id
+				WHERE state_diffs.replay_generation = 0
+				ORDER BY chain.depth DESC, state_diffs.ordinal ASC`;
+		const rows = this.#db.prepare(sql).all(nodeId) as StateDiffRow[];
 		return rows.map(rowToStateDiff);
 	}
 
 	countStateDiffsAlongPath(nodeId: string): number {
-		if (!this.#nodes.getNode(nodeId)) {
+		const node = this.#nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
-		const row = this.#db
-			.prepare(
-				`WITH RECURSIVE chain(node_id) AS (
+		const sql = this.hasCommittedReplay(node.storyId)
+			? `WITH RECURSIVE chain(node_id) AS (
 					SELECT id FROM nodes WHERE id = ?
 					UNION ALL
 					SELECT nodes.parent_id
@@ -363,9 +440,19 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 				FROM state_diffs
 				JOIN chain ON state_diffs.node_id = chain.node_id
 				JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
-					AND effective_gen.gen = state_diffs.replay_generation`,
-			)
-			.get(nodeId) as { readonly count: number };
+					AND effective_gen.gen = state_diffs.replay_generation`
+			: `WITH RECURSIVE chain(node_id) AS (
+					SELECT id FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT nodes.parent_id
+					FROM nodes JOIN chain ON nodes.id = chain.node_id
+					WHERE nodes.parent_id IS NOT NULL
+				)
+				SELECT COUNT(*) AS count
+				FROM state_diffs
+				JOIN chain ON state_diffs.node_id = chain.node_id
+				WHERE state_diffs.replay_generation = 0`;
+		const row = this.#db.prepare(sql).get(nodeId) as { readonly count: number };
 		return row.count;
 	}
 
@@ -445,9 +532,8 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		const diffsByNode = new Map<string, StateDiff[]>();
 		if (uncached.length > 0) {
 			const maxUncachedDepth = uncached[0]?.depth ?? 0;
-			const diffRows = this.#db
-				.prepare(
-					`WITH RECURSIVE suffix(node_id, parent_id, depth) AS (
+			const diffSql = this.hasCommittedReplay(node.storyId)
+				? `WITH RECURSIVE suffix(node_id, parent_id, depth) AS (
 						SELECT id, parent_id, 0 FROM nodes WHERE id = ?
 						UNION ALL
 						SELECT n.id, n.parent_id, suffix.depth + 1
@@ -464,8 +550,22 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 					JOIN suffix ON state_diffs.node_id = suffix.node_id
 					JOIN effective_gen ON effective_gen.node_id = state_diffs.node_id
 						AND effective_gen.gen = state_diffs.replay_generation
-					ORDER BY suffix.depth DESC, state_diffs.ordinal ASC`,
-				)
+					ORDER BY suffix.depth DESC, state_diffs.ordinal ASC`
+				: `WITH RECURSIVE suffix(node_id, parent_id, depth) AS (
+						SELECT id, parent_id, 0 FROM nodes WHERE id = ?
+						UNION ALL
+						SELECT n.id, n.parent_id, suffix.depth + 1
+						FROM nodes n
+						JOIN suffix ON n.id = suffix.parent_id
+						WHERE suffix.depth < ?
+					)
+					SELECT state_diffs.*
+					FROM state_diffs
+					JOIN suffix ON state_diffs.node_id = suffix.node_id
+					WHERE state_diffs.replay_generation = 0
+					ORDER BY suffix.depth DESC, state_diffs.ordinal ASC`;
+			const diffRows = this.#db
+				.prepare(diffSql)
 				.all(nodeId, maxUncachedDepth) as StateDiffRow[];
 			for (const row of diffRows) {
 				const diff = rowToStateDiff(row);
@@ -611,9 +711,17 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 			const cacheKey = `${input.storyId}\0${input.nodeId}`;
 			let lockedPaths = lockedByNode.get(cacheKey);
 			if (lockedPaths === undefined) {
-				const pathIds = new Set(
-					this.#nodes.getPathToNode(input.nodeId).map((node) => node.id),
-				);
+				const pathRows = this.#db
+					.prepare(
+						`WITH RECURSIVE chain(id, parent_id) AS (
+							SELECT id, parent_id FROM nodes WHERE id = ?
+							UNION ALL
+							SELECT n.id, n.parent_id FROM nodes n JOIN chain ON n.id = chain.parent_id
+						)
+						SELECT id FROM chain`,
+					)
+					.all(input.nodeId) as { readonly id: string }[];
+				const pathIds = new Set(pathRows.map((row) => row.id));
 				lockedPaths = collectLockedStatePaths(storyEdits, pathIds);
 				lockedByNode.set(cacheKey, lockedPaths);
 			}

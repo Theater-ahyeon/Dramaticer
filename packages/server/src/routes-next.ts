@@ -116,8 +116,12 @@ export async function handleNextStoryRoute(
 		if (cas !== undefined) {
 			assertHeadCas(options.store, storyId, cas);
 		}
-		const headPath = options.store.getPathToHead(storyId);
-		if (!headPath.some((node) => node.id === startNodeId)) {
+		const headState = options.store.getHeadState(storyId);
+		const headMeta =
+			headState.headNodeId === null
+				? []
+				: options.store.getPathMetaToNode(headState.headNodeId);
+		if (!headMeta.some((node) => node.id === startNodeId)) {
 			throw fieldError("startNodeId", "起始楼层不在当前分支路径上");
 		}
 		if (options.store.getActiveStagingReplay(storyId) !== null) {
@@ -131,6 +135,12 @@ export async function handleNextStoryRoute(
 			);
 		}
 		if (body.mode === "deterministic") {
+			options.store.tryCreateSafetySnapshot("replay", {
+				onError: (err) =>
+					options.log(
+						`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
+					),
+			});
 			const result: BackgroundReplayResult = recomputeBackgroundFromNode({
 				store: options.store,
 				storyId,
@@ -155,6 +165,12 @@ export async function handleNextStoryRoute(
 			options.scopeManager !== undefined && options.scopeManager !== null
 				? await options.scopeManager.getScope(storyId)
 				: null;
+		options.store.tryCreateSafetySnapshot("replay", {
+			onError: (err) =>
+				options.log(
+					`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
+				),
+		});
 		try {
 			const result: BackgroundReplayResult = await replayBackgroundFromNode({
 				store: options.store,
@@ -446,18 +462,44 @@ function storyFloors(
 	storyId: string,
 ): StoryFloorsView {
 	const store = options.store;
-	const head = store.getHead(storyId);
-	if (head === null) return { storyId, headNodeId: null, floors: [] };
-	const fullPath = store.getPathToNode(head.id);
+	const headNodeId = store.getHeadState(storyId).headNodeId;
+	if (headNodeId === null) return { storyId, headNodeId: null, floors: [] };
+	const fullPath = store.getPathMetaToNode(headNodeId);
 	const path = fullPath.slice(-80);
 	const firstFloorNo = fullPath.length - path.length + 1;
 	const muted = new Set(
 		store.listMutedDirectorLines(storyId).map((item) => item.lineId),
 	);
+	const lightNodes = fullPath.map((item) => ({ ...item, raw: "" }));
+	const headStub = lightNodes[lightNodes.length - 1] ?? null;
 	const sceneStarts = new Map<string, number>();
-	readSceneSegments(store, head.id).forEach((segment, index) => {
+	readSceneSegments(
+		{
+			getNode: (id) => (id === headNodeId ? headStub : null),
+			getPathToNode: () => lightNodes,
+			getSceneLog: (id) => store.getSceneLog(id),
+			listSceneControlKindsOnPath: (id, kind) =>
+				store.listSceneControlKindsOnPath(id, kind),
+			listSceneEndNodeIdsOnPath: (id) => store.listSceneEndNodeIdsOnPath(id),
+		},
+		headNodeId,
+	).forEach((segment, index) => {
 		sceneStarts.set(segment.startNodeId, index + 1);
 	});
+	const assistantIds: string[] = [];
+	const decisionLookupIds: string[] = [];
+	for (const node of path) {
+		if (node.role === "assistant") {
+			assistantIds.push(node.id);
+			decisionLookupIds.push(node.id);
+			if (node.parentId !== null) decisionLookupIds.push(node.parentId);
+		}
+	}
+	const sceneLogsByNode = store.listSceneLogsForNodes(assistantIds);
+	const decisionsByNode =
+		store.listDirectorDecisionsForNodes(decisionLookupIds);
+	const diffsByNode = store.listStateDiffsForNodes(storyId, assistantIds);
+	const tracesByNode = store.listTurnTracesForNodes(assistantIds);
 	const floors = path.map((node, index) => {
 		const notes: FloorNoteView[] = [];
 		let slate: {
@@ -467,7 +509,7 @@ function storyFloors(
 		} | null = null;
 		let cost: FloorCost | null = null;
 		if (node.role === "assistant") {
-			const scene = store.getSceneLog(node.id);
+			const scene = sceneLogsByNode.get(node.id) ?? null;
 			const sceneNo = sceneStarts.get(node.id);
 			if (sceneNo !== undefined) {
 				slate = {
@@ -477,10 +519,10 @@ function storyFloors(
 				};
 			}
 			const decision =
-				store.getDirectorDecision(node.id) ??
+				decisionsByNode.get(node.id) ??
 				(node.parentId === null
 					? null
-					: store.getDirectorDecision(node.parentId));
+					: (decisionsByNode.get(node.parentId) ?? null));
 			if (decision !== null) {
 				const lineId = decision.signals.lineId;
 				const reason =
@@ -520,10 +562,10 @@ function storyFloors(
 					},
 				});
 			}
-			for (const diff of store.getStateDiffs(node.id).slice(0, 6)) {
+			for (const diff of (diffsByNode.get(node.id) ?? []).slice(0, 6)) {
 				notes.push(stateNote(diff.path, diff.op === "delete", diff.value));
 			}
-			const trace = store.getTurnTrace(node.id);
+			const trace = tracesByNode.get(node.id) ?? null;
 			if (trace !== null) {
 				const cache = trace.cache;
 				const cachedTokensRate =
@@ -597,7 +639,7 @@ function storyFloors(
 			cost,
 		};
 	});
-	return { storyId, headNodeId: head.id, floors };
+	return { storyId, headNodeId, floors };
 }
 
 function summarize(value: unknown): string {

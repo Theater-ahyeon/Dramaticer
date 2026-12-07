@@ -224,9 +224,35 @@ export class TurnsRepo extends StoreRepo {
 			.prepare("SELECT node_id, story_id, trace FROM traces WHERE node_id = ?")
 			.get(nodeId) as TraceRow | undefined;
 		if (row === undefined) return null;
+		return this.#parseTurnTraceRow(row);
+	}
+
+	/** 按节点集合批量读取回合 Trace（消除逐楼 N+1 查询）。 */
+	listTurnTracesForNodes(
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, TurnTrace> {
+		const uniqueIds = [...new Set(nodeIds)];
+		const result = new Map<string, TurnTrace>();
+		if (uniqueIds.length === 0) return result;
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const rows = this.db
+				.prepare(
+					`SELECT node_id, story_id, trace FROM traces WHERE node_id IN (${placeholders})`,
+				)
+				.all(...chunk) as TraceRow[];
+			for (const row of rows) {
+				result.set(row.node_id, this.#parseTurnTraceRow(row));
+			}
+		}
+		return result;
+	}
+
+	#parseTurnTraceRow(row: TraceRow): TurnTrace {
 		const parsed = parseJsonUnknown(row.trace);
 		if (!isStoredTurnTrace(parsed, row.node_id, row.story_id)) {
-			throw new Error(`楼层 ${nodeId} 的 Trace 记录与楼层不一致`);
+			throw new Error(`楼层 ${row.node_id} 的 Trace 记录与楼层不一致`);
 		}
 		// v40 之前的 Trace 没有 run 段，读回时补成 null；规划写法早期没有 schedule。
 		return {

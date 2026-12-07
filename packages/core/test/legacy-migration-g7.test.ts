@@ -873,7 +873,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(99);
+			expect(LATEST_SCHEMA_VERSION).toBe(100);
 			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "background_assets");
 			expect(columns).toEqual([
@@ -983,7 +983,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(99);
+			expect(LATEST_SCHEMA_VERSION).toBe(100);
 			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "worldsmith_sessions");
 			expect(columns).toEqual([
@@ -1047,6 +1047,41 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			}
 		} finally {
 			store.close();
+		}
+	});
+
+	it("从 v99 升级至 v100：补齐 3 条复合索引并保留既有行与 nodes 双 Trigger", () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 99);
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(LATEST_SCHEMA_VERSION).toBe(100);
+			expect(store.getSchemaVersion()).toBe(100);
+			expect(store.countStoryNodesByRole("story-v99", "assistant")).toBe(1);
+			const triggers = readNodeTriggers(dbPath);
+			expect(triggers).toContain("nodes_immutable");
+			expect(triggers).toContain("nodes_no_delete");
+		} finally {
+			store.close();
+		}
+
+		const raw = new Database(dbPath, { readonly: true });
+		try {
+			const idxNames = (
+				raw
+					.prepare(
+						"SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_nodes_story_parent_created', 'idx_nodes_story_role', 'idx_traces_created_at') ORDER BY name",
+					)
+					.all() as { readonly name: string }[]
+			).map((r) => r.name);
+			expect(idxNames).toEqual([
+				"idx_nodes_story_parent_created",
+				"idx_nodes_story_role",
+				"idx_traces_created_at",
+			]);
+		} finally {
+			raw.close();
 		}
 	});
 });

@@ -2,6 +2,9 @@ import type {
 	BackupMode,
 	BackupStatusView,
 	RestoreResult,
+	RestoreSafetySnapshotResult,
+	SafetySnapshotView,
+	SafetySnapshotsListView,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
@@ -9,8 +12,30 @@ import { formatBytes } from "./format-bytes";
 import { exportBackupFile } from "./story-export";
 import { errorText } from "./ui";
 
+const SAFETY_REASON_LABELS: Readonly<Record<string, string>> = {
+	replay: "记忆重放前",
+	sandbox_clear: "清空沙箱存储前",
+	archive: "归档故事前",
+	batch_archive: "批量归档前",
+	manual: "手动创建",
+};
+
+function formatSafetyReason(reason: string): string {
+	return SAFETY_REASON_LABELS[reason] ?? reason;
+}
+
+function formatSafetyTime(iso: string): string {
+	const ms = Date.parse(iso);
+	if (!Number.isFinite(ms)) return iso;
+	return new Date(ms).toLocaleString("zh-CN", { hour12: false });
+}
+
 export function BackupSection() {
 	const [status, setStatus] = useState<BackupStatusView | null>(null);
+	const [snapshots, setSnapshots] = useState<readonly SafetySnapshotView[]>([]);
+	const [confirmRollbackName, setConfirmRollbackName] = useState<string | null>(
+		null,
+	);
 	const [error, setError] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [refreshing, setRefreshing] = useState(false);
@@ -26,6 +51,14 @@ export function BackupSection() {
 			const next = await api.getBackupStatus();
 			setStatus(next);
 			setError(null);
+			try {
+				const list = await api.get<SafetySnapshotsListView>(
+					"/api/backup/safety-snapshots",
+				);
+				setSnapshots(list.snapshots);
+			} catch {
+				// 安全点列表拉取失败不阻塞主备份面板展示
+			}
 		} catch (err) {
 			setError(errorText(err));
 		} finally {
@@ -74,6 +107,32 @@ export function BackupSection() {
 			setConfirmOverwrite(false);
 			setMessage(
 				`恢复完成（${res.kind === "full" ? "完整备份" : "轻量备份"}）：共 ${res.restoredStoriesCount} 个故事，${res.restoredMediaFiles} 个媒体文件，结构版本 v${res.schemaVersion}。`,
+			);
+			await refresh();
+		} catch (err) {
+			setError(errorText(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleRollbackSnapshot = async (snap: SafetySnapshotView) => {
+		setBusy(true);
+		setError(null);
+		setMessage(null);
+		try {
+			const res = await api.call<RestoreSafetySnapshotResult>(
+				"POST",
+				`/api/backup/safety-snapshots/${encodeURIComponent(snap.name)}/restore`,
+			);
+			try {
+				localStorage.removeItem("dramaticer.lastStory");
+			} catch {
+				// 隐私模式下忽略
+			}
+			setConfirmRollbackName(null);
+			setMessage(
+				`已回滚到安全点（${formatSafetyReason(snap.reason)}）：共 ${res.restoredStoriesCount} 个故事，结构版本 v${res.schemaVersion}。`,
 			);
 			await refresh();
 		} catch (err) {
@@ -250,6 +309,111 @@ export function BackupSection() {
 					</div>
 				</div>
 			) : null}
+
+			<div
+				style={{
+					marginTop: 14,
+					paddingTop: 12,
+					borderTop: "1px solid var(--line-strong)",
+				}}
+				data-testid="safety-snapshots-panel"
+			>
+				<h3 style={{ margin: "0 0 4px", fontSize: 15 }}>自动安全点</h3>
+				<p className="muted" style={{ margin: "0 0 10px" }}>
+					执行记忆重放、清空沙箱存储或归档故事前会自动保存本地数据库备份，滚动保留最近
+					3 份。
+				</p>
+				{snapshots.length === 0 ? (
+					<p className="muted" style={{ margin: 0 }}>
+						暂无自动安全点
+					</p>
+				) : (
+					<div style={{ display: "grid", gap: 8 }}>
+						{snapshots.map((snap) => {
+							const confirmingThis = confirmRollbackName === snap.name;
+							return (
+								<div
+									key={snap.name}
+									style={{
+										display: "grid",
+										gap: 6,
+										padding: "8px 10px",
+										border: "1px solid var(--line-strong)",
+										borderRadius: "var(--r-sm)",
+									}}
+								>
+									<div
+										style={{
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: 8,
+											flexWrap: "wrap",
+										}}
+									>
+										<div style={{ display: "grid", gap: 2 }}>
+											<strong style={{ fontSize: 13 }}>
+												{formatSafetyReason(snap.reason)}
+											</strong>
+											<span className="muted" style={{ fontSize: 12 }}>
+												{formatSafetyTime(snap.createdAt)} ·{" "}
+												{formatBytes(snap.sizeBytes)}
+												{snap.schemaVersion !== null
+													? ` · v${snap.schemaVersion}`
+													: ""}
+											</span>
+										</div>
+										{!confirmingThis ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												disabled={
+													busy ||
+													hasActive ||
+													(status !== null && !status.fileBacked)
+												}
+												onClick={() => {
+													setConfirmRollbackName(snap.name);
+													setError(null);
+													setMessage(null);
+												}}
+											>
+												回滚到此备份
+											</button>
+										) : null}
+									</div>
+									{confirmingThis ? (
+										<div style={{ display: "grid", gap: 6 }}>
+											<span className="muted" style={{ fontSize: 12 }}>
+												确认使用「{formatSafetyReason(snap.reason)}
+												」安全点覆盖当前数据库？此操作将替换当前全部故事数据。
+											</span>
+											<div className="backup-acts">
+												<button
+													type="button"
+													className="btn gold sm"
+													disabled={busy || hasActive}
+													onClick={() => void handleRollbackSnapshot(snap)}
+												>
+													{busy ? "正在回滚…" : "确认回滚"}
+												</button>
+												<button
+													type="button"
+													className="btn ghost sm"
+													disabled={busy}
+													onClick={() => setConfirmRollbackName(null)}
+												>
+													取消
+												</button>
+											</div>
+										</div>
+									) : null}
+								</div>
+							);
+						})}
+					</div>
+				)}
+			</div>
 
 			{message !== null ? (
 				<output

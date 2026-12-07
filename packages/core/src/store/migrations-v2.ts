@@ -594,4 +594,14 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE INDEX IF NOT EXISTS llm_usage_events_bg_job_idx ON llm_usage_events(background_job_id) WHERE background_job_id IS NOT NULL",
 		],
 	},
+	{
+		version: 100,
+		description:
+			"千楼读路径与用量统计复合索引（nodes 同父排序、角色统计、traces 时间窗口）",
+		statements: [
+			"CREATE INDEX IF NOT EXISTS idx_nodes_story_parent_created ON nodes(story_id, parent_id, created_at, row_id)",
+			"CREATE INDEX IF NOT EXISTS idx_nodes_story_role ON nodes(story_id, role)",
+			"CREATE INDEX IF NOT EXISTS idx_traces_created_at ON traces(created_at)",
+		],
+	},
 ];
