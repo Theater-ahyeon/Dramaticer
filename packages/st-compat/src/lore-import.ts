@@ -27,7 +27,7 @@ export interface LoreImportResult {
 	readonly inserted: number;
 	/** 同一来源已经存在、被跳过的条数 */
 	readonly existing: number;
-	/** 停用、没有名称或正文为空的条数 */
+	/** 没有名称或正文为空的条数 */
 	readonly skipped: number;
 	readonly entities: EntityImportResult;
 }
@@ -67,12 +67,9 @@ export function importWorldInfoLore(
 		source: sourcePrefix,
 	});
 	const inputs: NewLoreEntryInput[] = [];
+	const disabledSources = new Set<string>();
 	let skipped = 0;
 	for (const entry of worldInfo.entries) {
-		if (entry.disabled) {
-			skipped += 1;
-			continue;
-		}
 		const name = worldEntryName(entry);
 		const content = entry.content.trim();
 		if (name === null || content.length === 0) {
@@ -80,10 +77,14 @@ export function importWorldInfoLore(
 			continue;
 		}
 		const entity = store.findEntityByName(storyId, name);
-		if (entitiesMode !== "classified" && entity === null) {
+		if (entitiesMode !== "classified" && !entry.disabled && entity === null) {
 			throw new Error(
 				`世界书条目 "${entry.sourceKey}" 的实体没有导入成功：${name}`,
 			);
+		}
+		const source = `${sourcePrefix}:${worldName}:${entry.sourceKey}`;
+		if (entry.disabled) {
+			disabledSources.add(source);
 		}
 		inputs.push({
 			storyId,
@@ -92,10 +93,23 @@ export function importWorldInfoLore(
 			content,
 			constant: entry.constant,
 			keywords: usableAliases(entry.keys),
-			source: `${sourcePrefix}:${worldName}:${entry.sourceKey}`,
+			source,
 		});
 	}
 	const inserted = store.insertLoreEntries(inputs);
+	for (const created of inserted) {
+		if (!disabledSources.has(created.source)) continue;
+		store.savePlayerEdit({
+			storyId,
+			nodeId: null,
+			kind: "lore",
+			target: created.id,
+			value: null,
+			disabled: true,
+			source: "ai",
+			note: "导入时默认停用",
+		});
+	}
 	// 审计覆盖全部条目（含停用与空内容），来源与 lore 条目一致；lore 写入失败时不留半截记录。
 	store.saveImportAuditEntries(
 		storyId,

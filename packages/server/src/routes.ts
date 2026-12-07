@@ -111,6 +111,7 @@ import {
 	handleStories,
 	handleStory,
 	handleStoryClues,
+	handleStoryMeta,
 	handleStorySerial,
 	handleStorySerialExport,
 	handleTree,
@@ -376,11 +377,15 @@ export async function handleApiRequest(
 					return;
 				case "export-chat":
 					requireMethod(method, ["GET"]);
-					handleExportChat(res, options, storyId);
+					handleExportChat(res, options, storyId, url);
 					return;
 				case "export-file":
 					requireMethod(method, ["GET"]);
 					await handleStoryExportFile(res, options, storyId, url);
+					return;
+				case "meta":
+					requireMethod(method, ["PATCH"]);
+					await handleStoryMeta(req, res, options, storyId);
 					return;
 				case "restore":
 					requireMethod(method, ["POST"]);

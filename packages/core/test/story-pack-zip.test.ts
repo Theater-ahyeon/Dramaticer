@@ -653,4 +653,484 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		expect(rawLegacyRows.map((r) => r.payload)).toContain("{not-valid-json");
 		expect(rawLegacyRows.map((r) => r.payload)).toContain("null");
 	});
+
+	it("导入重建 traces 时深度重映射 JSON 内部 nodeId/storyId/parentNodeId 及上下文引用，消除导回后读取 Trace 报错", () => {
+		const { store: sourceStore } = openTempStore();
+		const { store: targetStore } = openTempStore();
+		const srcMediaDir = makeTempDir(".tmp-pack-trace-src-");
+		const dstMediaDir = makeTempDir(".tmp-pack-trace-dst-");
+
+		sourceStore.createStory({ id: "s-trace", title: "沈砚" });
+		const nUser = sourceStore.appendNode({
+			id: "n-u1",
+			storyId: "s-trace",
+			parentId: null,
+			role: "user",
+			raw: "推开客栈木门。",
+		});
+		const nAssistant = sourceStore.appendNode({
+			id: "n-a1",
+			storyId: "s-trace",
+			parentId: nUser.id,
+			role: "assistant",
+			raw: "沈砚抬眼看来。",
+		});
+		const entity = sourceStore.upsertEntity({
+			id: "ent-shen",
+			storyId: "s-trace",
+			kind: "character",
+			name: "沈砚",
+			description: "掌柜",
+			source: "manual",
+		});
+		const [lore] = sourceStore.insertLoreEntries([
+			{
+				storyId: "s-trace",
+				entityId: entity.id,
+				name: "客栈规矩",
+				content: "夜半不接客。",
+				constant: true,
+				keywords: ["规矩"],
+				source: "manual:rule-1",
+			},
+		]);
+		expect(lore).toBeDefined();
+
+		sourceStore.saveTurnTrace({
+			storyId: "s-trace",
+			nodeId: nAssistant.id,
+			parentNodeId: nUser.id,
+			templateId: "default",
+			turnMode: "fast",
+			profile: "native",
+			createdAt: "2026-12-06T00:00:00.000Z",
+			context: {
+				budgetTokens: 4000,
+				totalTokens: 200,
+				entries: [
+					{
+						segmentId: "history",
+						kind: "slot",
+						slot: "history",
+						source: "历史",
+						priority: 1,
+						tokens: 100,
+						status: "included",
+						items: [
+							{
+								label: "F1",
+								tokens: 30,
+								source: { kind: "floor", nodeId: nUser.id, floorNo: 1 },
+							},
+							{
+								label: "客栈规矩",
+								tokens: 20,
+								source: {
+									kind: "lore",
+									id: lore?.id ?? "lore-1",
+									name: "客栈规矩",
+								},
+							},
+							{
+								label: "沈砚",
+								tokens: 20,
+								source: { kind: "wiki", id: entity.id, name: "沈砚" },
+							},
+						],
+						retrieval: {
+							routes: [],
+							hits: [],
+							injectedNodeIds: [nUser.id],
+							injected: [
+								{
+									nodeId: nUser.id,
+									kind: "floor",
+									scope: "floor",
+									parentOrdinal: null,
+								},
+							],
+						},
+					},
+				],
+			},
+			llm: {
+				role: "writer",
+				model: "mock-model",
+				channel: "mock",
+				stopReason: "stop",
+				finishReason: "stop",
+				truncations: [],
+				usage: {
+					promptTokens: 200,
+					completionTokens: 50,
+					totalTokens: 250,
+					cachedTokens: 0,
+				},
+				attempts: 1,
+				rounds: 1,
+				cached: false,
+			},
+			tools: {
+				transport: "native",
+				rounds: 0,
+				maxRounds: 3,
+				capped: false,
+				calls: [],
+				rejected: [],
+			},
+			structured: {
+				mode: "text-tags",
+				acceptedStateUpdates: 0,
+				acceptedNotes: 0,
+				issues: [],
+			},
+			timing: { firstTokenMs: 120, durationMs: 300 },
+			deep: null,
+			run: null,
+		});
+
+		const exported = exportStoryPack(sourceStore, "s-trace", {
+			imagesMediaDir: srcMediaDir,
+		});
+		const imported = importStoryPack(targetStore, exported.zipBytes, {
+			imagesMediaDir: dstMediaDir,
+		});
+
+		expect(imported.headNodeId).not.toBeNull();
+		const newAssistantId = imported.headNodeId as string;
+		const newAssistantNode = targetStore.getNode(newAssistantId);
+		expect(newAssistantNode?.parentId).not.toBeNull();
+		const newUserId = newAssistantNode?.parentId as string;
+
+		// 关键验证：getTurnTrace 不再抛「Trace 记录与楼层不一致」
+		const remappedTrace = targetStore.getTurnTrace(newAssistantId);
+		expect(remappedTrace).not.toBeNull();
+		expect(remappedTrace?.storyId).toBe(imported.storyId);
+		expect(remappedTrace?.nodeId).toBe(newAssistantId);
+		expect(remappedTrace?.parentNodeId).toBe(newUserId);
+
+		const entry = remappedTrace?.context.entries[0];
+		expect(entry?.items?.[0]?.source).toEqual({
+			kind: "floor",
+			nodeId: newUserId,
+			floorNo: 1,
+		});
+		const targetLore = targetStore.listLoreEntries(imported.storyId)[0];
+		const targetEntity = targetStore.listEntities(imported.storyId)[0];
+		expect(entry?.items?.[1]?.source).toEqual({
+			kind: "lore",
+			id: targetLore?.id,
+			name: "客栈规矩",
+		});
+		expect(entry?.items?.[2]?.source).toEqual({
+			kind: "wiki",
+			id: targetEntity?.id,
+			name: "沈砚",
+		});
+		expect(entry?.retrieval?.injectedNodeIds).toEqual([newUserId]);
+		expect(entry?.retrieval?.injected?.[0]?.nodeId).toBe(newUserId);
+	});
+
+	it("故事包完整往返导演规划树、章末清点、插件安装记录、绑定预设与兼容旧版缺省文件包", () => {
+		const { store: sourceStore } = openTempStore();
+		const { store: targetStore } = openTempStore();
+		const srcMediaDir = makeTempDir(".tmp-pack-ext-src-");
+		const dstMediaDir = makeTempDir(".tmp-pack-ext-dst-");
+
+		// 目标库已有独立默认预设，验证导入故事包不会撞默认唯一索引也不会劫持目标库默认预设
+		const targetDefaultPreset = targetStore.createWritingPreset({
+			id: "preset-target-default",
+			name: "目标库默认预设",
+			rawJson: JSON.stringify({ prompts: [] }),
+			isDefault: true,
+		});
+
+		const boundPreset = sourceStore.createWritingPreset({
+			id: "preset-bound-1",
+			name: "江湖长篇预设",
+			rawJson: JSON.stringify({
+				temperature: 0.7,
+				prompts: [{ identifier: "main", name: "主提示", content: "古风文笔" }],
+			}),
+			isDefault: true,
+		});
+
+		sourceStore.createStory({ id: "s-full", title: "完整快照测试" });
+		sourceStore.setStoryValue(
+			"s-full",
+			"writing.preset_library_id",
+			boundPreset.id,
+		);
+		const n1 = sourceStore.appendNode({
+			id: "n-1",
+			storyId: "s-full",
+			parentId: null,
+			role: "user",
+			raw: "起程。",
+		});
+		const n2 = sourceStore.appendNode({
+			id: "n-2",
+			storyId: "s-full",
+			parentId: n1.id,
+			role: "assistant",
+			raw: "第一章落幕。",
+		});
+		sourceStore.replaceDirectorPlan(
+			"s-full",
+			{
+				arcs: [
+					{
+						id: "arc-1",
+						title: "雾港迷案",
+						throughLine: "查明走私账本下落",
+						difficulty: 0.6,
+						redLines: ["不提前揭晓真凶"],
+						sequences: [
+							{
+								id: "seq-1",
+								title: "雨夜码头",
+								beats: [
+									{
+										id: "beat-1",
+										goal: "拿到半截账单",
+										entrySigns: ["船铃响起"],
+										fitPoints: ["账房伙计露出破绽"],
+									},
+								],
+							},
+						],
+					},
+				],
+			},
+			"player",
+		);
+		sourceStore.saveDirectorBeatState({
+			storyId: "s-full",
+			nodeId: n2.id,
+			beatId: "beat-1",
+			completed: true,
+		});
+		sourceStore.saveDirectorLines({
+			storyId: "s-full",
+			nodeId: n2.id,
+			diffs: [
+				{
+					action: "set",
+					line: {
+						id: "line-ledger",
+						kind: "main",
+						who: "林雪",
+						want: "查出走私账本下落",
+						obstacle: "码头已被封锁",
+						countdown: 5,
+						preparations: [],
+						mustInterrupt: false,
+					},
+				},
+				{
+					action: "set",
+					line: {
+						id: "line-ally",
+						kind: "relationship",
+						who: "苏晚",
+						want: "保住客栈不被查封",
+						obstacle: "巡检司步步紧逼",
+						countdown: 4,
+						preparations: [],
+						mustInterrupt: false,
+					},
+				},
+			],
+		});
+		sourceStore.saveDirectorChapterReview({
+			storyId: "s-full",
+			nodeId: n2.id,
+			payload: {
+				promises: [],
+				focus: ["line-ledger", "line-ally"],
+			},
+		});
+		const pluginPermissions = [
+			{ kind: "ledger-write" as const, namespaces: ["clue" as const] },
+		];
+		sourceStore.saveCodePluginInstallation({
+			name: "custom-plugin-demo",
+			version: "1.0.0",
+			manifest: {
+				format: "dramaticer.code-plugin",
+				formatVersion: 1,
+				name: "custom-plugin-demo",
+				version: "1.0.0",
+				tier: "code",
+				engine: ">=0.1.0",
+				entry: "index.js",
+				inject: [],
+				provide: [],
+				permissions: pluginPermissions,
+			},
+			grantedPermissions: pluginPermissions,
+			source: { kind: "zip", spec: "custom-plugin-demo.zip" },
+			installedAt: "2026-12-06T00:00:00.000Z",
+		});
+
+		// 验证遗留 3 表（story_director_bits / story_director_bit_judgments / world_wiki_revisions）在表存在时也能完整往返与重映射
+		const legacyTablesSql = `
+			CREATE TABLE IF NOT EXISTS story_director_bits (
+				story_id TEXT NOT NULL,
+				bit_id TEXT NOT NULL,
+				payload TEXT NOT NULL,
+				source TEXT NOT NULL,
+				created_at TEXT NOT NULL,
+				PRIMARY KEY (story_id, bit_id)
+			) STRICT;
+			CREATE TABLE IF NOT EXISTS story_director_bit_judgments (
+				node_id TEXT PRIMARY KEY,
+				story_id TEXT NOT NULL,
+				fingerprint TEXT NOT NULL,
+				judgments TEXT NOT NULL,
+				created_at TEXT NOT NULL
+			) STRICT;
+			CREATE TABLE IF NOT EXISTS world_wiki_revisions (
+				id INTEGER PRIMARY KEY,
+				story_id TEXT NOT NULL,
+				entity_id TEXT NOT NULL,
+				node_id TEXT NOT NULL,
+				text TEXT NOT NULL,
+				story_time_start TEXT,
+				story_time_end TEXT,
+				source TEXT NOT NULL,
+				created_at TEXT NOT NULL
+			) STRICT;
+		`;
+		sourceStore.extensionDb.exec(legacyTablesSql);
+		targetStore.extensionDb.exec(legacyTablesSql);
+		const entLegacy = sourceStore.upsertEntity({
+			id: "ent-wiki-1",
+			storyId: "s-full",
+			kind: "character",
+			name: "陈掌柜",
+			description: "码头账房",
+			source: "manual",
+		});
+		sourceStore.extensionDb
+			.prepare(
+				"INSERT INTO story_director_bits (story_id, bit_id, payload, source, created_at) VALUES (?, ?, ?, ?, ?)",
+			)
+			.run(
+				"s-full",
+				"bit-1",
+				'{"title":"夜探"}',
+				"import",
+				"2026-12-06T00:00:00.000Z",
+			);
+		sourceStore.extensionDb
+			.prepare(
+				"INSERT INTO story_director_bit_judgments (node_id, story_id, fingerprint, judgments, created_at) VALUES (?, ?, ?, ?, ?)",
+			)
+			.run(
+				n2.id,
+				"s-full",
+				"fp-1",
+				'{"bit-1":true}',
+				"2026-12-06T00:00:00.000Z",
+			);
+		sourceStore.extensionDb
+			.prepare(
+				"INSERT INTO world_wiki_revisions (story_id, entity_id, node_id, text, story_time_start, story_time_end, source, created_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?)",
+			)
+			.run(
+				"s-full",
+				entLegacy.id,
+				n2.id,
+				"陈掌柜在雨夜藏匿了半本账册。",
+				"model",
+				"2026-12-06T00:00:00.000Z",
+			);
+
+		const exported = exportStoryPack(sourceStore, "s-full", {
+			imagesMediaDir: srcMediaDir,
+		});
+		const entries = readBackupArchive(exported.zipBytes);
+		expect(entries["direction-plan.yaml"]).toBeDefined();
+
+		const imported = importStoryPack(targetStore, exported.zipBytes, {
+			imagesMediaDir: dstMediaDir,
+		});
+		const newHeadId = imported.headNodeId as string;
+
+		// 导演规划树 + beat 状态 + 章末清点 + 3 张遗留表完整还原与 ID 重映射
+		const plan = targetStore.listDirectorPlanEntries(imported.storyId);
+		expect(plan.arcs).toHaveLength(1);
+		expect(plan.arcs[0]?.title).toBe("雾港迷案");
+		expect(plan.sequences).toHaveLength(1);
+		expect(plan.beats[0]?.id).toBe("beat-1");
+		const beatState = targetStore.getDirectorBeatState(newHeadId);
+		expect(beatState?.beatId).toBe("beat-1");
+		expect(beatState?.completed).toBe(true);
+		const reviews = targetStore.listDirectorChapterReviewsAlongPath(newHeadId);
+		expect(reviews).toHaveLength(1);
+		expect(reviews[0]?.payload.focus).toEqual(["line-ledger", "line-ally"]);
+
+		const importedBits = targetStore.extensionDb
+			.prepare("SELECT bit_id FROM story_director_bits WHERE story_id = ?")
+			.all(imported.storyId) as { readonly bit_id: string }[];
+		expect(importedBits.map((r) => r.bit_id)).toEqual(["bit-1"]);
+		const importedJudgments = targetStore.extensionDb
+			.prepare(
+				"SELECT node_id, fingerprint FROM story_director_bit_judgments WHERE story_id = ?",
+			)
+			.all(imported.storyId) as {
+			readonly node_id: string;
+			readonly fingerprint: string;
+		}[];
+		expect(importedJudgments).toEqual([
+			{ node_id: newHeadId, fingerprint: "fp-1" },
+		]);
+		const importedEnt = targetStore
+			.listEntities(imported.storyId)
+			.find((e) => e.name === "陈掌柜");
+		const importedWikiRevs = targetStore.extensionDb
+			.prepare(
+				"SELECT entity_id, node_id, text FROM world_wiki_revisions WHERE story_id = ?",
+			)
+			.all(imported.storyId) as {
+			readonly entity_id: string;
+			readonly node_id: string;
+			readonly text: string;
+		}[];
+		expect(importedWikiRevs).toEqual([
+			{
+				entity_id: importedEnt?.id,
+				node_id: newHeadId,
+				text: "陈掌柜在雨夜藏匿了半本账册。",
+			},
+		]);
+
+		// 代码插件安装记录 + 绑定预设自包含还原且不劫持目标库默认预设
+		expect(
+			targetStore.getCodePluginInstallation("custom-plugin-demo")?.version,
+		).toBe("1.0.0");
+		const restoredPreset = targetStore.getWritingPreset(boundPreset.id);
+		expect(restoredPreset?.name).toBe("江湖长篇预设");
+		expect(restoredPreset?.isDefault).toBe(false);
+		expect(targetStore.getDefaultWritingPreset()?.id).toBe(
+			targetDefaultPreset.id,
+		);
+
+		// 旧版 .dramaticer.zip（不含 direction-plan.yaml 等新文件）100% 向后兼容
+		const legacyEntries: Record<string, Uint8Array> = {};
+		for (const [k, v] of Object.entries(entries)) {
+			if (k === "direction-plan.yaml") continue;
+			legacyEntries[k] = v;
+		}
+		const legacyZip = zipSync(legacyEntries);
+		const legacyImported = importStoryPack(targetStore, legacyZip, {
+			imagesMediaDir: dstMediaDir,
+			titleOverride: "旧包兼容验证",
+		});
+		expect(legacyImported.title).toBe("旧包兼容验证");
+		expect(
+			targetStore.listDirectorPlanEntries(legacyImported.storyId).arcs,
+		).toEqual([]);
+	});
 });

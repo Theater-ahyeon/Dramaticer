@@ -114,6 +114,7 @@ import {
 } from "./routes-common.js";
 import { CARD_IMPORT_MAX_BODY_BYTES } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { seedStoryTagsFromCard } from "./story-library-meta.js";
 
 /** 每个功能开关每轮在后台大约多花的 token；只用于设置页的合计。 */
 const FEATURE_COSTS: Readonly<Record<string, number>> = {
@@ -224,6 +225,7 @@ export function afterCardImport(
 		version: storyCardVersion(data),
 		recommendedMode: recommendation.mode,
 	});
+	seedStoryTagsFromCard(store, storyId, card.raw);
 	applyCardRecommendedConfig(store, storyId, config, {
 		applySettings: firstLoad,
 	});
@@ -301,7 +303,7 @@ export async function handleCardRoute(
 		>();
 		if (card.hasEmbeddedWorld) {
 			for (const entry of cardCodec.listEmbeddedWorldEntries(card)) {
-				if (entry.disabled || entry.content.trim() === "") continue;
+				if (entry.content.trim() === "") continue;
 				incoming.set(`character-book:${card.name}:${entry.sourceKey}`, {
 					name: entry.name,
 					content: entry.content.trim(),

@@ -1,5 +1,6 @@
 import type {
 	ImportAuditWarning,
+	ImportCharacterCard,
 	ImportStoryCounts,
 	ImportStoryRequest,
 	ImportStoryResult,
@@ -7,13 +8,7 @@ import type {
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
-
-type CardFile =
-	| { readonly format: "png"; readonly data: string }
-	| {
-			readonly format: "json";
-			readonly data: string;
-	  };
+import { CARD_FILE_ACCEPT, readCardFile } from "./card-file";
 
 /** 往已有故事里再导入一张卡或世界书；设定页里展开使用。 */
 export function ImportInto({
@@ -23,7 +18,7 @@ export function ImportInto({
 	readonly storyId: string;
 	readonly onDone: () => void;
 }) {
-	const [cardFile, setCardFile] = useState<CardFile | null>(null);
+	const [cardFile, setCardFile] = useState<ImportCharacterCard | null>(null);
 	const [cardFileName, setCardFileName] = useState<string | null>(null);
 	const [worlds, setWorlds] = useState<readonly string[]>([]);
 	const [worldFileNames, setWorldFileNames] = useState<readonly string[]>([]);
@@ -138,7 +133,7 @@ export function ImportInto({
 		if (!hasSelection) {
 			setError(
 				new Error(
-					"请先选择角色卡（PNG 或 JSON）、世界书（JSON）或预设（JSON）",
+					"请先选择角色卡（PNG、JSON 或 CharX）、世界书（JSON）或预设（JSON）",
 				),
 			);
 			return;
@@ -188,7 +183,7 @@ export function ImportInto({
 							ref={cardInputRef}
 							type="file"
 							aria-label="角色卡文件"
-							accept=".png,.json,image/png,application/json"
+							accept={CARD_FILE_ACCEPT}
 							hidden
 							onChange={onCardChange}
 						/>
@@ -372,27 +367,4 @@ function ImportCounts({ counts }: { readonly counts: ImportStoryCounts }) {
 			)}
 		</>
 	);
-}
-
-async function readCardFile(file: File): Promise<CardFile> {
-	const name = file.name.toLowerCase();
-	if (name.endsWith(".png")) {
-		return {
-			format: "png",
-			data: toBase64(new Uint8Array(await file.arrayBuffer())),
-		};
-	}
-	if (name.endsWith(".json")) {
-		return { format: "json", data: await file.text() };
-	}
-	throw new Error("角色卡必须是 PNG 或 JSON 文件");
-}
-
-function toBase64(bytes: Uint8Array): string {
-	const chunkSize = 0x8000;
-	let binary = "";
-	for (let index = 0; index < bytes.length; index += chunkSize) {
-		binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-	}
-	return btoa(binary);
 }

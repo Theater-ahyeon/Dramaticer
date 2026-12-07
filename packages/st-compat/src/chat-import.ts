@@ -1,10 +1,12 @@
 import {
 	type JsonObject,
 	type NewStateDiff,
+	type NodeTurnKind,
 	type Story,
 	type StoryStore,
 	type TimelineRole,
 	type WritingEntry,
+	isJsonObject,
 	mvuLedgerPath,
 	readWritingEntries,
 	writeWritingEntries,
@@ -26,6 +28,9 @@ export const ST_CHAT_HEADER_KV_KEY = "compat.st.chat_header";
 
 /** 导入聊天记录的 `note_prompt` 映射成通用写作条目时使用的固定 id。 */
 export const ST_AUTHOR_NOTE_ENTRY_ID = "st:author-note";
+
+/** 在 ST 消息 `extra` 字段中记录可逆 Dramaticer OOC 元信息的键名。 */
+export const ST_DRAMATICER_EXTRA_KEY = "dramaticer";
 
 export interface ImportChatOptions {
 	readonly storyId: string;
@@ -135,7 +140,9 @@ export async function importChatToStore(
 			}
 			const message = entry.message;
 			sourceMessages.push(message);
-			const role = roleOf(message);
+			const oocMeta = readDramaticerOocMeta(message.raw);
+			const role =
+				oocMeta?.turnKind === "director_cue" ? "user" : roleOf(message);
 			const createdAt = createdAtFromSendDate(message.sendDate);
 			const mainNodeId = messageNodeId(idPrefix, message);
 			const currentSwipe = currentSwipeIndex(message);
@@ -148,6 +155,17 @@ export async function importChatToStore(
 				raw: message.text,
 				createdAt,
 			});
+			if (oocMeta !== null) {
+				nodes.saveNodeMetadata({
+					nodeId: mainNodeId,
+					storyId,
+					turnKind: oocMeta.turnKind,
+					...(oocMeta.oocDirective === null
+						? {}
+						: { oocDirective: oocMeta.oocDirective }),
+					...(createdAt === undefined ? {} : { createdAt }),
+				});
+			}
 			nodeCount += 1;
 
 			const diffs: NewStateDiff[] = [];
@@ -238,6 +256,25 @@ function roleOf(message: StChatMessage): TimelineRole {
 	if (message.isSystem) return "system";
 	if (message.isUser) return "user";
 	return "assistant";
+}
+
+function readDramaticerOocMeta(raw: JsonObject): {
+	readonly turnKind: NodeTurnKind;
+	readonly oocDirective: string | null;
+} | null {
+	const extra = raw.extra;
+	if (!isJsonObject(extra)) return null;
+	const marker = extra[ST_DRAMATICER_EXTRA_KEY];
+	if (!isJsonObject(marker)) return null;
+	const turnKind: NodeTurnKind =
+		marker.turnKind === "director_cue" ? "director_cue" : "normal";
+	const rawDirective = marker.oocDirective;
+	const oocDirective =
+		typeof rawDirective === "string" && rawDirective.trim().length > 0
+			? rawDirective
+			: null;
+	if (turnKind === "normal" && oocDirective === null) return null;
+	return { turnKind, oocDirective };
 }
 
 function createdAtFromSendDate(
