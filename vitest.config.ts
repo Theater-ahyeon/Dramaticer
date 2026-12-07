@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
 
 // 评测、裁判、试玩与门槛判定的测试（st-compat 的 evalset）占了整仓测试时间的大头，
@@ -55,6 +56,7 @@ export default defineConfig({
 		// 每个 worker 都在临时目录里建 SQLite 库，24 核全开会让磁盘与杀毒扫描互相排队，
 		// 单文件耗时涨到单独运行的几十倍并触发超时；限制 worker 数量让总耗时与失败率都更稳定
 		maxWorkers: 8,
+		setupFiles: [resolve(import.meta.dirname, "vitest.setup.ts")],
 		projects: [
 			{ extends: true, test: { name: "unit", exclude: evalTests } },
 			{ extends: true, test: { name: "eval", include: evalTests } },

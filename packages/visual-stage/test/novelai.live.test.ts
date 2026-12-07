@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadDotEnv } from "@dramaticer/core";
@@ -9,12 +10,19 @@ import {
 } from "../src/index.js";
 
 const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
-loadDotEnv(path.join(repoRoot, ".env"));
+const envPath = path.join(repoRoot, ".env");
+const liveRequested =
+	process.env.DRAMATICER_LIVE === "1" ||
+	process.env.DRAMATICER_NOVELAI_LIVE === "1";
+if (liveRequested && existsSync(envPath)) {
+	loadDotEnv(envPath);
+}
 const apiKey = (process.env.NOVELAI_API_KEY ?? "").trim();
+const enabled = liveRequested && apiKey.length > 0;
 
-/** 真实 NovelAI 只在这个文件里访问；没有令牌时整组跳过。 */
-describe.skipIf(apiKey.length === 0)("NovelAI 生图（真实渠道）", () => {
-	it.skipIf(apiKey.length === 0)(
+/** 真实 NovelAI 只在这个文件里访问；默认跳过，显式开启且有令牌时才执行。 */
+describe.skipIf(!enabled)("NovelAI 生图（真实渠道）", () => {
+	it.skipIf(!enabled)(
 		"用令牌生成一张 PNG",
 		async () => {
 			const client = createNovelAiClient(

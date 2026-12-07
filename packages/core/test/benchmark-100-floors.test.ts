@@ -741,6 +741,10 @@ describe("p1a-decouple/07：离线确定性 100 楼合成基线与缓存断点/T
 					expect(run.status).toBe("done");
 				}
 
+				if (floor % 10 === 0) {
+					await new Promise<void>((resolve) => setImmediate(resolve));
+				}
+
 				clockMs += gapMs;
 			}
 

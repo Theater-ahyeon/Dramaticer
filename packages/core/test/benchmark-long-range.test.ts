@@ -39,6 +39,11 @@ import {
 const FIVE_MIN_TTL_MS = 300_000;
 const ONE_HOUR_TTL_MS = 3_600_000;
 
+/** 释放事件循环，避免纯内存 SQLite + 同步假客户端长循环阻塞 Vitest worker RPC。 */
+function yieldEventLoop(): Promise<void> {
+	return new Promise<void>((resolve) => setImmediate(resolve));
+}
+
 const HUMAN_READ_GAPS_MS: readonly number[] = [
 	180_000, 240_000, 330_000, 210_000, 420_000, 270_000, 480_000, 195_000,
 	360_000, 300_000,
@@ -764,8 +769,8 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					limit: 20,
 					now,
 				});
-				if (floor % 25 === 0) {
-					await new Promise<void>((resolve) => setImmediate(resolve));
+				if (floor % 10 === 0) {
+					await yieldEventLoop();
 				}
 				const sceneLogAfter =
 					prevAssistantNodeId === null
@@ -974,6 +979,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 		});
 
 		expect(rawArchiveNoiseChars).toBeGreaterThan(4_000);
+		await yieldEventLoop();
 		// 将 1..949 已入库的场记历史行标为 done，使 951..1000 实时排空仅处理新产生的楼层
 		store.uow.run(() => {
 			const seededJobs = store.enqueueMissingBackgroundJobs({
@@ -986,6 +992,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 				store.finishBackgroundJob(job.id);
 			}
 		});
+		await yieldEventLoop();
 		// 在 950 轮深度上推进并切换滚动章节归档，使近端窗口稳定保持在 hMaxTokens 以内
 		const bgDummyClient: LlmClient = {
 			async complete() {
@@ -1025,6 +1032,7 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 			const swapped = reconcileRollingArchiveForNode(store, storyId, "a950", {
 				estimateNodeTokens: nodeTokenEstimator,
 			});
+			await yieldEventLoop();
 			if (swapped.action !== "swapped") break;
 		}
 
@@ -1261,6 +1269,9 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 					limit: 20,
 					now,
 				});
+				if (floor % 5 === 0) {
+					await yieldEventLoop();
+				}
 				prevSceneEnded =
 					prevAssistantNodeId !== null &&
 					store.getSceneLog(prevAssistantNodeId)?.sceneEnds === true;

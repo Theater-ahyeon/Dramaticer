@@ -1899,6 +1899,76 @@ if (!ts) {
 			fail("G10", "sandbox/domains.ts buildSandboxContentSecurityPolicy must exclude /sandbox-assets/ from connect-src");
 		}
 	}
+
+	// I10 (live tests): live tests must gate behind an explicit DRAMATICER_*LIVE env flag
+	// and never call loadDotEnv() unconditionally at module top level (CI has no .env file).
+	const liveTestFiles = walk(
+		join(root, "packages"),
+		(p) => /(?:\.|-)live\.test\.[cm]?[jt]sx?$/.test(p),
+	);
+	for (const f of liveTestFiles) {
+		const r = rel(f);
+		const text = readFileSync(f, "utf8");
+		const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		let hasLiveEnvGate = false;
+		const visitLive = (node) => {
+			if (
+				ts.isPropertyAccessExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				ts.isIdentifier(node.expression.expression) &&
+				node.expression.expression.text === "process" &&
+				node.expression.name.text === "env" &&
+				/^DRAMATICER_.*LIVE$/.test(node.name.text)
+			) {
+				hasLiveEnvGate = true;
+			} else if (
+				ts.isElementAccessExpression(node) &&
+				ts.isPropertyAccessExpression(node.expression) &&
+				ts.isIdentifier(node.expression.expression) &&
+				node.expression.expression.text === "process" &&
+				node.expression.name.text === "env" &&
+				node.argumentExpression &&
+				ts.isStringLiteralLike(node.argumentExpression) &&
+				/^DRAMATICER_.*LIVE$/.test(node.argumentExpression.text)
+			) {
+				hasLiveEnvGate = true;
+			}
+			if (
+				ts.isCallExpression(node) &&
+				ts.isIdentifier(node.expression) &&
+				node.expression.text === "loadDotEnv"
+			) {
+				let guarded = false;
+				let cur = node.parent;
+				while (cur) {
+					if (
+						ts.isFunctionLike(cur) ||
+						ts.isIfStatement(cur) ||
+						ts.isConditionalExpression(cur) ||
+						ts.isTryStatement(cur)
+					) {
+						guarded = true;
+						break;
+					}
+					cur = cur.parent;
+				}
+				if (!guarded) {
+					fail(
+						"I10",
+						`${r} calls loadDotEnv() unconditionally at module top level (breaks CI when .env is absent)`,
+					);
+				}
+			}
+			ts.forEachChild(node, visitLive);
+		};
+		visitLive(sf);
+		if (!hasLiveEnvGate) {
+			fail(
+				"I10",
+				`${r} must gate execution behind an explicit process.env.DRAMATICER_*LIVE flag`,
+			);
+		}
+	}
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);
