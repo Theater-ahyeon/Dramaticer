@@ -1,7 +1,19 @@
-import type { ChannelsUpdateRequest, ChannelsView } from "@dramaticer/protocol";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import type {
+	ChannelsUpdateRequest,
+	ChannelsView,
+	PersonaDto,
+} from "@dramaticer/protocol";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { personasApi } from "../api/personas-api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import type { BranchOption } from "./branch-tree";
 
@@ -90,6 +102,51 @@ export function buildWriterRoleUpdate(
 	};
 }
 
+export interface ActiveStoryPersonaInfo {
+	readonly label: string;
+	readonly activePersonaId: string | null;
+	readonly isCustom: boolean;
+}
+
+/** 根据当前故事 `settings.persona` 与全局人设库解析展示名称与高亮状态。 */
+export function resolveActiveStoryPersona(
+	storyPersona: string | null | undefined,
+	personas: readonly PersonaDto[],
+	preferredId?: string | null,
+): ActiveStoryPersonaInfo {
+	const trimmed = storyPersona?.trim() ?? "";
+	if (trimmed.length === 0) {
+		return { label: "未指定人设", activePersonaId: null, isCustom: false };
+	}
+	if (preferredId !== null && preferredId !== undefined) {
+		const preferred = personas.find(
+			(item) => item.id === preferredId && item.description.trim() === trimmed,
+		);
+		if (preferred !== undefined) {
+			return {
+				label: preferred.name,
+				activePersonaId: preferred.id,
+				isCustom: false,
+			};
+		}
+	}
+	const matched = personas.find((item) => item.description.trim() === trimmed);
+	if (matched !== undefined) {
+		return {
+			label: matched.name,
+			activePersonaId: matched.id,
+			isCustom: false,
+		};
+	}
+	const normalized = trimmed.replace(/\s+/g, " ");
+	const snippet = normalized.slice(0, 14);
+	return {
+		label: `自定义：${snippet}${normalized.length > 14 ? "…" : ""}`,
+		activePersonaId: null,
+		isCustom: true,
+	};
+}
+
 export function PlayHeader({
 	storyId,
 	title,
@@ -152,6 +209,21 @@ export function PlayHeader({
 	const [headMenu, setHeadMenu] = useState(false);
 	const [exportGroupOpen, setExportGroupOpen] = useState(false);
 	const [mobileModelOpen, setMobileModelOpen] = useState(false);
+	const [personaMenuOpen, setPersonaMenuOpen] = useState(false);
+	const [personas, setPersonas] = useState<readonly PersonaDto[] | null>(null);
+	const [defaultPersonaId, setDefaultPersonaId] = useState<string | null>(null);
+	const [storyPersona, setStoryPersona] = useState<string | null | undefined>(
+		undefined,
+	);
+	const [preferredPersonaId, setPreferredPersonaId] = useState<string | null>(
+		null,
+	);
+	const [personaLoading, setPersonaLoading] = useState(false);
+	const [personaError, setPersonaError] = useState<string | null>(null);
+	const [switchingPersonaId, setSwitchingPersonaId] = useState<string | null>(
+		null,
+	);
+	const personaLoadSeqRef = useRef(0);
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [channelsView, setChannelsView] = useState<ChannelsView | null>(null);
 	const [modelsLoading, setModelsLoading] = useState(false);
@@ -165,9 +237,14 @@ export function PlayHeader({
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
 	useEffect(() => {
+		personaLoadSeqRef.current += 1;
 		setHeadMenu(false);
 		setExportGroupOpen(false);
 		setMobileModelOpen(false);
+		setPersonaMenuOpen(false);
+		setStoryPersona(undefined);
+		setPreferredPersonaId(null);
+		setPersonaError(null);
 		setModelMenuOpen(false);
 		setLocalModelLabel(null);
 		setRenaming(false);
@@ -249,13 +326,77 @@ export function PlayHeader({
 		}
 	};
 
+	const loadPersonasForQuickSwitch = useCallback(() => {
+		const seq = ++personaLoadSeqRef.current;
+		setPersonaLoading(true);
+		setPersonaError(null);
+		void Promise.all([personasApi.listPersonas(), api.getSettings(storyId)])
+			.then(([listRes, settings]) => {
+				if (personaLoadSeqRef.current !== seq) return;
+				setPersonas(listRes.personas);
+				setDefaultPersonaId(listRes.defaultPersonaId ?? null);
+				setStoryPersona(settings.persona);
+			})
+			.catch((error: unknown) => {
+				if (personaLoadSeqRef.current !== seq) return;
+				setPersonaError(errorText(error));
+			})
+			.finally(() => {
+				if (personaLoadSeqRef.current !== seq) return;
+				setPersonaLoading(false);
+			});
+	}, [storyId]);
+
+	const selectStoryPersona = async (persona: PersonaDto | null) => {
+		if (switchingPersonaId !== null) return;
+		const nextPersonaText = persona === null ? null : persona.description;
+		const currentTrimmed = storyPersona?.trim() ?? "";
+		if (persona === null && currentTrimmed.length === 0) {
+			setPersonaMenuOpen(false);
+			setHeadMenu(false);
+			return;
+		}
+		if (
+			persona !== null &&
+			currentTrimmed === persona.description.trim() &&
+			(preferredPersonaId === null || preferredPersonaId === persona.id)
+		) {
+			setPersonaMenuOpen(false);
+			setHeadMenu(false);
+			return;
+		}
+		setSwitchingPersonaId(persona === null ? "__none__" : persona.id);
+		try {
+			const saved = await api.updateSettings(storyId, {
+				persona: nextPersonaText,
+			});
+			setStoryPersona(saved.persona);
+			setPreferredPersonaId(persona === null ? null : persona.id);
+			setPersonaMenuOpen(false);
+			setHeadMenu(false);
+			onReloadStory();
+			toast(
+				persona === null
+					? "已清空当前故事主角人设（下一楼生效）"
+					: `主角人设已切换为「${persona.name}」（下一楼生效）`,
+			);
+		} catch (error) {
+			toast(errorText(error));
+		} finally {
+			setSwitchingPersonaId(null);
+		}
+	};
+
 	useEffect(() => {
 		if (!headMenu) {
 			setConfirmRemove(false);
 			setExportGroupOpen(false);
 			setMobileModelOpen(false);
+			setPersonaMenuOpen(false);
+		} else {
+			loadPersonasForQuickSwitch();
 		}
-	}, [headMenu]);
+	}, [headMenu, loadPersonasForQuickSwitch]);
 
 	useEffect(() => {
 		if (!headMenu) return;
@@ -369,6 +510,11 @@ export function PlayHeader({
 	);
 	const selectedBranch = branches.find((branch) => branch.id === headNodeId);
 	const branchShowsFloor = branches.length > 1 && selectedBranch !== undefined;
+	const activePersonaInfo = resolveActiveStoryPersona(
+		storyPersona,
+		personas ?? [],
+		preferredPersonaId,
+	);
 
 	return (
 		<>
@@ -784,6 +930,117 @@ export function PlayHeader({
 										阅读排版
 									</button>
 								) : null}
+								<div
+									className="headmenu-sub"
+									data-testid="play-persona-switcher"
+								>
+									<button
+										type="button"
+										role="menuitem"
+										className="headmenu-sub-trigger"
+										aria-expanded={personaMenuOpen}
+										onClick={() => {
+											const next = !personaMenuOpen;
+											setPersonaMenuOpen(next);
+											if (next && personas === null && !personaLoading) {
+												loadPersonasForQuickSwitch();
+											}
+										}}
+									>
+										<span>
+											切换主角人设
+											<small>
+												{storyPersona === undefined && personaLoading
+													? "读取中…"
+													: activePersonaInfo.label}
+											</small>
+										</span>
+										<span aria-hidden="true">
+											{personaMenuOpen ? "▾" : "▸"}
+										</span>
+									</button>
+									{personaMenuOpen ? (
+										<div className="headmenu-sublist">
+											{personaLoading && personas === null ? (
+												<p className="muted model-quick-empty">
+													正在读取人设库…
+												</p>
+											) : personaError !== null ? (
+												<div className="model-quick-err" role="alert">
+													<span className="muted">{personaError}</span>
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={loadPersonasForQuickSwitch}
+													>
+														重试
+													</button>
+												</div>
+											) : (
+												<>
+													<button
+														type="button"
+														role="menuitemradio"
+														aria-checked={
+															!activePersonaInfo.isCustom &&
+															activePersonaInfo.activePersonaId === null
+														}
+														className="headmenu-sub-option"
+														disabled={switchingPersonaId !== null || busy}
+														onClick={() => void selectStoryPersona(null)}
+													>
+														<span className="model-quick-id">不指定人设</span>
+														{!activePersonaInfo.isCustom &&
+														activePersonaInfo.activePersonaId === null ? (
+															<span aria-hidden="true">✓</span>
+														) : null}
+													</button>
+													{(personas ?? []).length === 0 ? (
+														<p className="muted model-quick-empty">
+															人设库为空，可前往全局设置新建或导入。
+														</p>
+													) : (
+														(personas ?? []).map((persona) => {
+															const isActive =
+																activePersonaInfo.activePersonaId ===
+																persona.id;
+															return (
+																<button
+																	key={persona.id}
+																	type="button"
+																	role="menuitemradio"
+																	aria-checked={isActive}
+																	className="headmenu-sub-option"
+																	disabled={switchingPersonaId !== null || busy}
+																	onClick={() =>
+																		void selectStoryPersona(persona)
+																	}
+																>
+																	<span className="model-quick-id">
+																		{persona.name}
+																		{defaultPersonaId === persona.id
+																			? "（默认）"
+																			: ""}
+																	</span>
+																	{isActive ? (
+																		<span aria-hidden="true">✓</span>
+																	) : null}
+																</button>
+															);
+														})
+													)}
+													<TLink
+														role="menuitem"
+														to="/settings?section=personas"
+														onClick={() => setHeadMenu(false)}
+													>
+														管理人设库
+													</TLink>
+												</>
+											)}
+										</div>
+									) : null}
+								</div>
 								<button
 									type="button"
 									role="menuitem"

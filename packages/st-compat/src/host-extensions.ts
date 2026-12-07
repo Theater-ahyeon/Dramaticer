@@ -10,6 +10,7 @@ import {
 	createFloorRendererProviderRegistry,
 	isJsonObject,
 } from "@dramaticer/core";
+import { createStPersonaContentCodec } from "./st-content/persona.js";
 import { ST_HELPER_TAVERN_EVENTS } from "./st-helper-host/events.js";
 import {
 	ST_HELPER_RENDERER_ID,
@@ -165,6 +166,7 @@ export function createStCompatHostExtensions(): HostExtensions<StoryStore> {
 			preset: createStPresetContentCodec(),
 			chat: createStChatContentCodec(),
 			imageImport: createStImageImportCodec(),
+			persona: createStPersonaContentCodec(),
 		},
 		floorRenderers: createFloorRendererProviderRegistry([
 			stFloorRendererProvider,

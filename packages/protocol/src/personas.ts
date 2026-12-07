@@ -4,6 +4,7 @@ export type PersonaDto = PersonaRecord;
 
 export interface PersonaListResponse {
 	readonly personas: readonly PersonaDto[];
+	readonly defaultPersonaId?: string | null;
 }
 
 export interface CreatePersonaRequest {
