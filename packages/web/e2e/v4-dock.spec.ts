@@ -25,9 +25,17 @@ const CARD = {
 	},
 } as const;
 
-/** 手机上停靠栏是底部抽屉，先从书页顶上的按钮打开；桌面上它一直在。 */
+/** 手机上停靠栏是底部抽屉，先等播放页挂载并从书页顶上的按钮打开；桌面上它一直在。 */
 async function openDock(page: Page): Promise<void> {
+	await page.locator('[data-view="play"]').waitFor();
+	const isMobile = (page.viewportSize()?.width ?? 1440) <= 900;
 	const opener = page.locator(".dockbtn");
+	if (isMobile) {
+		await expect(opener).toBeVisible();
+		await opener.click();
+		await expect(page.locator(".dockwrap")).toHaveClass(/open/);
+		return;
+	}
 	if (await opener.isVisible()) {
 		await opener.click();
 		await expect(page.locator(".dockwrap")).toHaveClass(/open/);

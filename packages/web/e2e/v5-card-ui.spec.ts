@@ -292,8 +292,8 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 	await expect(frame.locator("#energy")).toHaveText("气力：3");
 	await expect(frame.getByRole("button", { name: "休息" })).toBeVisible();
 
-	// 顶栏原卡面板按钮可以打开 Portal 常驻宿主抽屉并切换关闭，且不重挂载。
-	const hostButton = page.getByRole("button", { name: "原卡面板" });
+	// 顶栏原卡界面/原卡面板按钮可以打开 Portal 常驻宿主抽屉并切换关闭，且不重挂载。
+	const hostButton = page.getByRole("button", { name: /^原卡(界面|面板)$/ });
 	await expect(hostButton).toBeVisible();
 	const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 	await expect(hostPortal).toHaveClass(/hidden/);

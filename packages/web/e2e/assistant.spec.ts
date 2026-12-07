@@ -11,9 +11,65 @@ async function openDrawer(page: Page): Promise<void> {
 	await expect(page.locator(".assistant-drawer")).toBeVisible();
 }
 
+async function isMobileConvBarVisible(page: Page): Promise<boolean> {
+	return page.locator(".assistant-mobile-conv-bar").isVisible();
+}
+
 async function newConversation(page: Page): Promise<void> {
-	await page.getByRole("button", { name: "新建会话" }).click();
+	if (await isMobileConvBarVisible(page)) {
+		await page
+			.locator(".assistant-mobile-conv-bar")
+			.getByRole("button", { name: /新建/ })
+			.click();
+	} else {
+		await page.getByRole("button", { name: "新建会话" }).click();
+	}
 	await expect(page.getByLabel("给助手的消息")).toBeVisible();
+}
+
+async function selectAssistantConversation(
+	page: Page,
+	title: string,
+): Promise<void> {
+	if (await isMobileConvBarVisible(page)) {
+		const select = page.locator(".assistant-mobile-conv-bar select");
+		await expect
+			.poll(async () =>
+				select.evaluate((el, needle) => {
+					const opt = Array.from((el as HTMLSelectElement).options).find((o) =>
+						(o.textContent ?? "").includes(needle),
+					);
+					return opt?.value ?? null;
+				}, title),
+			)
+			.not.toBeNull();
+		const value = await select.evaluate((el, needle) => {
+			const opt = Array.from((el as HTMLSelectElement).options).find((o) =>
+				(o.textContent ?? "").includes(needle),
+			);
+			return opt?.value ?? null;
+		}, title);
+		if (value !== null) await select.selectOption(value);
+		return;
+	}
+	await page
+		.locator(".assistant-conversation-open", { hasText: title })
+		.click();
+}
+
+async function expectConversationListed(
+	page: Page,
+	title: string,
+	present = true,
+): Promise<void> {
+	const locator = (await isMobileConvBarVisible(page))
+		? page.locator(".assistant-mobile-conv-bar select")
+		: page.locator(".assistant-conversation-list");
+	if (present) {
+		await expect(locator).toContainText(title);
+	} else {
+		await expect(locator).not.toContainText(title);
+	}
 }
 
 async function sendAssistantMessage(page: Page, text: string): Promise<void> {
@@ -76,9 +132,7 @@ test("打开、关闭后继续运行、路由切换与刷新后恢复会话", as
 	await page.reload();
 	await page.keyboard.press("Control+Shift+A");
 	await expect(page.locator(".assistant-drawer")).toBeVisible();
-	await expect(page.locator(".assistant-conversation-list")).toContainText(
-		"新会话",
-	);
+	await expectConversationListed(page, "新会话");
 	await expect(page.locator(".assistant-messages")).toContainText(
 		"慢速助手的完整回答",
 	);
@@ -116,9 +170,7 @@ test("用量环与手动压缩显示摘要与省略来源", async ({ page }) => 
 	await page.goto(`/stories/${storyId}/play`);
 	await page.locator('[data-view="play"]').waitFor();
 	await openDrawer(page);
-	await page
-		.locator(".assistant-conversation-open", { hasText: "上下文压缩测试" })
-		.click();
+	await selectAssistantConversation(page, "上下文压缩测试");
 	await expect(page.locator(".assistant-context")).toBeVisible();
 
 	const before = await page.request.get(
@@ -162,21 +214,30 @@ test("改名、搜索、删除与取消运行", async ({ page }) => {
 	await openDrawer(page);
 
 	await newConversation(page);
-	await page
-		.locator(".assistant-conversation-actions")
-		.getByRole("button", { name: "改名" })
-		.click();
-	await page.getByLabel("会话标题").fill("我的排障会话");
-	await page.getByRole("button", { name: "保存" }).click();
-	await expect(page.locator(".assistant-conversation-list")).toContainText(
-		"我的排障会话",
-	);
+	const mobile = await isMobileConvBarVisible(page);
+	if (mobile) {
+		await page.getByRole("button", { name: "当前会话操作" }).click();
+		await page.getByRole("menuitem", { name: "重命名会话" }).click();
+		await page.getByLabel("重命名当前会话").fill("我的排障会话");
+		await page
+			.locator(".assistant-mobile-conv-bar .assistant-rename")
+			.getByRole("button", { name: "保存" })
+			.click();
+	} else {
+		await page
+			.locator(".assistant-conversation-actions")
+			.getByRole("button", { name: "改名" })
+			.click();
+		await page.getByLabel("会话标题").fill("我的排障会话");
+		await page.getByRole("button", { name: "保存" }).click();
+	}
+	await expectConversationListed(page, "我的排障会话");
 
-	await page.getByLabel("搜索会话").fill("我的排障");
-	await page.getByRole("button", { name: "搜索" }).click();
-	await expect(page.locator(".assistant-conversation-list")).toContainText(
-		"我的排障会话",
-	);
+	if (!mobile) {
+		await page.getByLabel("搜索会话").fill("我的排障");
+		await page.getByRole("button", { name: "搜索" }).click();
+		await expectConversationListed(page, "我的排障会话");
+	}
 
 	await sendAssistantMessage(page, "慢速取消运行");
 	await expect(page.locator(".assistant-controls")).toContainText("运行中");
@@ -185,14 +246,18 @@ test("改名、搜索、删除与取消运行", async ({ page }) => {
 		timeout: 20_000,
 	});
 
-	await page
-		.locator(".assistant-conversation-actions")
-		.getByRole("button", { name: "删除" })
-		.click();
-	await page.getByRole("button", { name: "确定删除" }).click();
-	await expect(page.locator(".assistant-conversation-list")).not.toContainText(
-		"我的排障会话",
-	);
+	if (mobile) {
+		await page.getByRole("button", { name: "当前会话操作" }).click();
+		await page.getByRole("menuitem", { name: "删除会话" }).click();
+		await page.getByRole("menuitem", { name: "确认删除" }).click();
+	} else {
+		await page
+			.locator(".assistant-conversation-actions")
+			.getByRole("button", { name: "删除" })
+			.click();
+		await page.getByRole("button", { name: "确定删除" }).click();
+	}
+	await expectConversationListed(page, "我的排障会话", false);
 });
 
 test("待确认面板审阅动作与台账卡并同步数量", async ({ page }) => {

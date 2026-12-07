@@ -176,6 +176,11 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 
 		const stageView = page.getByTestId("stage-mode-view");
 		await expect(stageView).toBeVisible();
+		await expect(stageView).toHaveAttribute("aria-label", "舞台模式");
+		if (isCompact) {
+			await expect(page.getByTestId("stage-compact-bar")).toBeVisible();
+			await stageView.getByRole("button", { name: "展开" }).click();
+		}
 		await expect(stageView).toContainText("舞台模式");
 		await expect(stageView).toContainText("暂无舞台背景图");
 		await expectNoHorizontalOverflow(page);

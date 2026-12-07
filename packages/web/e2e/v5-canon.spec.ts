@@ -16,6 +16,52 @@ function fixture(name: string): Buffer {
 	return readFileSync(join(FIXTURES, name));
 }
 
+async function selectCanonChapter(page: Page, pattern: RegExp): Promise<void> {
+	const mobileSelect = page.getByLabel("切换当前章节");
+	if (await mobileSelect.isVisible()) {
+		const value = await mobileSelect.evaluate(
+			(el, raw) => {
+				const re = new RegExp(raw.source, raw.flags);
+				const select = el as HTMLSelectElement;
+				const hit = Array.from(select.options).find((opt) =>
+					re.test(opt.textContent ?? ""),
+				);
+				return hit?.value ?? null;
+			},
+			{ source: pattern.source, flags: pattern.flags },
+		);
+		expect(value).not.toBeNull();
+		if (value !== null) await mobileSelect.selectOption(value);
+		return;
+	}
+	await page.getByRole("button", { name: pattern }).click();
+}
+
+async function expectCanonChapterListed(
+	page: Page,
+	pattern: RegExp,
+): Promise<void> {
+	const mobileSelect = page.getByLabel("切换当前章节");
+	if (await mobileSelect.isVisible()) {
+		await expect
+			.poll(async () =>
+				mobileSelect.evaluate(
+					(el, raw) => {
+						const re = new RegExp(raw.source, raw.flags);
+						const select = el as HTMLSelectElement;
+						return Array.from(select.options).some((opt) =>
+							re.test(opt.textContent ?? ""),
+						);
+					},
+					{ source: pattern.source, flags: pattern.flags },
+				),
+			)
+			.toBe(true);
+		return;
+	}
+	await expect(page.getByRole("button", { name: pattern })).toBeVisible();
+}
+
 async function upload(
 	page: Page,
 	title: string,
@@ -53,7 +99,7 @@ test.describe("原著导入与分章", () => {
 		await expectNoHorizontalOverflow(page);
 
 		// 第二篇文章带段落序号；正文里的「第三天」没有被切成一章。
-		await page.getByRole("button", { name: /第一章 山门的清晨/ }).click();
+		await selectCanonChapter(page, /第一章 山门的清晨/);
 		await expect(page.locator(".canon-paras li")).toHaveCount(3);
 		await expect(page.locator(".canon-paras li").nth(1)).toContainText(
 			"第三天，雨停了。",
@@ -63,14 +109,12 @@ test.describe("原著导入与分章", () => {
 		await page.getByLabel("章节标题").fill("第一章 e2e 改名");
 		await page.getByLabel("章节类型").selectOption("extra");
 		await page.getByRole("button", { name: "保存" }).click();
-		await expect(
-			page.getByRole("button", { name: /第一章 e2e 改名/ }),
-		).toBeVisible();
+		await expectCanonChapterListed(page, /第一章 e2e 改名/);
 		await page.reload();
 		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		const renamed = page.getByRole("button", { name: /第一章 e2e 改名/ });
-		await expect(renamed).toContainText("番外");
-		await renamed.click();
+		await selectCanonChapter(page, /第一章 e2e 改名/);
+		await expect(page.getByLabel("章节标题")).toHaveValue("第一章 e2e 改名");
+		await expect(page.getByLabel("章节类型")).toHaveValue("extra");
 		await expect(page.locator(".canon-paras li")).toHaveCount(3);
 
 		// 与下一章合并：章数减一，段落并入。
@@ -81,13 +125,11 @@ test.describe("原著导入与分章", () => {
 		await expect(pageView.locator(".canon-ch")).toHaveCount(7);
 
 		// 在第 1 段后拆分：章数加一，出现「（续）」。
-		await page.getByRole("button", { name: /第一章 e2e 改名/ }).click();
+		await selectCanonChapter(page, /第一章 e2e 改名/);
 		await page.getByLabel("拆分位置").fill("1");
 		await page.getByRole("button", { name: "拆分", exact: true }).click();
 		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		await expect(
-			page.getByRole("button", { name: /第一章 e2e 改名（续）/ }),
-		).toBeVisible();
+		await expectCanonChapterListed(page, /第一章 e2e 改名（续）/);
 		await page.reload();
 		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
 		await expectNoHorizontalOverflow(page);
@@ -105,8 +147,8 @@ test.describe("原著导入与分章", () => {
 		await expect(pageView.locator("h1")).toHaveText(title);
 		await expect(pageView.locator(".vh .label")).toContainText("gb18030");
 		await expect(pageView.locator(".canon-ch")).toHaveCount(8);
-		await expect(page.getByRole("button", { name: /序章 雨夜/ })).toBeVisible();
-		await page.getByRole("button", { name: /序章 雨夜/ }).click();
+		await expectCanonChapterListed(page, /序章 雨夜/);
+		await selectCanonChapter(page, /序章 雨夜/);
 		await expect(page.locator(".canon-paras li")).toHaveCount(1);
 		await expect(page.locator(".canon-paras li").first()).toContainText(
 			"山门外的雨下了整夜",
@@ -132,15 +174,17 @@ test.describe("原著导入与分章", () => {
 		await expect(state).toContainText("失败 1 章");
 
 		// 失败章显示校验错误，重跑后补齐。
-		await page.getByRole("button", { name: /第二章 旧信/ }).click();
+		await selectCanonChapter(page, /第二章 旧信/);
 		await expect(page.locator(".canon-chapter .v4err")).toContainText(
 			"没有在本块原文出现",
 		);
 		await page.getByRole("button", { name: "重跑这一章" }).click();
-		await expect(state.locator(".canon-status")).toHaveText("已完成", {
+		const step2 = pageView.locator(".canon-stepper .canon-step").nth(1);
+		await expect(step2).toHaveAttribute("data-state", "done", {
 			timeout: 30_000,
 		});
-		await expect(state).toContainText("8/8 章");
+		await expect(step2).toContainText("已完成");
+		await expect(step2).toContainText("8/8 章");
 
 		// 结果视图：事件、话术与章节锚点。
 		await page.getByRole("tab", { name: "抽取结果" }).click();
@@ -149,7 +193,7 @@ test.describe("原著导入与分章", () => {
 		await expect(page.locator(".canon-voices")).toContainText("想");
 
 		// 番外标为插叙。
-		await page.getByRole("button", { name: /番外 师父的茶/ }).click();
+		await selectCanonChapter(page, /番外 师父的茶/);
 		await page.getByRole("tab", { name: "抽取结果" }).click();
 		await expect(page.locator(".canon-events .canon-badge")).toHaveText("插叙");
 		await expectNoHorizontalOverflow(page);
@@ -168,11 +212,13 @@ test.describe("原著导入与分章", () => {
 		await expect(state.locator(".canon-status")).toHaveText("有失败章", {
 			timeout: 30_000,
 		});
-		await page.getByRole("button", { name: /第二章 旧信/ }).click();
+		await selectCanonChapter(page, /第二章 旧信/);
 		await page.getByRole("button", { name: "重跑这一章" }).click();
-		await expect(state.locator(".canon-status")).toHaveText("已完成", {
+		const step2 = pageView.locator(".canon-stepper .canon-step").nth(1);
+		await expect(step2).toHaveAttribute("data-state", "done", {
 			timeout: 30_000,
 		});
+		await expect(step2).toContainText("已完成");
 
 		// 全书汇编：合并别名、排时间线、生成实体页。
 		await page.getByRole("button", { name: "全书汇编" }).click();
@@ -224,6 +270,9 @@ test.describe("原著导入与分章", () => {
 		await expect(pageView.locator(".canon-compile .canon-status")).toHaveText(
 			"已汇编",
 		);
+		const importedStep2 = pageView.locator(".canon-stepper .canon-step").nth(1);
+		await expect(importedStep2).toContainText("已完成");
+		await importedStep2.locator("button").click();
 		await expect(pageView).toContainText("这本原著包不含原文");
 		await expect(state.locator(".canon-status")).toHaveText("已完成");
 		await expect(state).toContainText("0 次调用");

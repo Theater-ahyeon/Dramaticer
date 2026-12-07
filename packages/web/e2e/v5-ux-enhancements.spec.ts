@@ -178,16 +178,18 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		const sortSel = page.getByLabel("书架排序方式");
 		await expect(sortSel).toBeVisible();
 		await sortSel.selectOption("floors");
-		await expect(page.locator(".hero h1")).toHaveText(`乙故事 ${stamp}`);
+		// 搜索或非最近排序时主动收起顶部 Hero，所有匹配故事按排序排入 .shelf
+		const firstShelfTitle = page.locator(".shelf .book h2").first();
+		await expect(firstShelfTitle).toContainText(`乙故事 ${stamp}`);
 
-		// 置顶甲故事，它立刻跃升到顶部 Hero 卡，且刷新后仍在
+		// 置顶甲故事，它立刻跃升到书架首位，且刷新后仍在
 		await page
 			.getByRole("button", { name: `置顶故事：甲故事 ${stamp}` })
 			.click();
-		await expect(page.locator(".hero h1")).toHaveText(`甲故事 ${stamp}`);
+		await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
 		await page.reload();
 		await page.getByLabel("搜索故事").fill(String(stamp));
-		await expect(page.locator(".hero h1")).toHaveText(`甲故事 ${stamp}`);
+		await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
 		await expectNoHorizontalOverflow(page);
 	});
 

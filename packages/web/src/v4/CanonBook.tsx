@@ -1053,7 +1053,11 @@ export function CanonBook() {
 						<span>抽取</span>
 						<small className="muted">
 							{extractionState !== null
-								? `${extractionState.doneChapters}/${extractionState.totalChapters}`
+								? step2Done
+									? extractionState.totalChapters > 0
+										? `已完成 · ${extractionState.doneChapters}/${extractionState.totalChapters} 章`
+										: "已完成"
+									: `${extractionState.doneChapters}/${extractionState.totalChapters}`
 								: (EXTRACTION_STATUS_LABELS[extractionStatus] ??
 									extractionStatus)}
 						</small>

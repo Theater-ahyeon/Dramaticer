@@ -35,6 +35,27 @@ const CARD = {
 	},
 };
 
+async function selectCanonChapter(page: Page, pattern: RegExp): Promise<void> {
+	const mobileSelect = page.getByLabel("切换当前章节");
+	if (await mobileSelect.isVisible()) {
+		const value = await mobileSelect.evaluate(
+			(el, raw) => {
+				const re = new RegExp(raw.source, raw.flags);
+				const select = el as HTMLSelectElement;
+				const hit = Array.from(select.options).find((opt) =>
+					re.test(opt.textContent ?? ""),
+				);
+				return hit?.value ?? null;
+			},
+			{ source: pattern.source, flags: pattern.flags },
+		);
+		expect(value).not.toBeNull();
+		if (value !== null) await mobileSelect.selectOption(value);
+		return;
+	}
+	await page.getByRole("button", { name: pattern }).click();
+}
+
 async function prepareCompiledBook(page: Page, title: string): Promise<void> {
 	await page.goto("/canon");
 	await expect(page.locator('[data-view="canon"]')).toBeVisible();
@@ -51,11 +72,13 @@ async function prepareCompiledBook(page: Page, title: string): Promise<void> {
 	await expect(state.locator(".canon-status")).toHaveText("有失败章", {
 		timeout: 30_000,
 	});
-	await page.getByRole("button", { name: /第二章 旧信/ }).click();
+	await selectCanonChapter(page, /第二章 旧信/);
 	await page.getByRole("button", { name: "重跑这一章" }).click();
-	await expect(state.locator(".canon-status")).toHaveText("已完成", {
+	const step2 = page.locator(".canon-stepper .canon-step").nth(1);
+	await expect(step2).toHaveAttribute("data-state", "done", {
 		timeout: 30_000,
 	});
+	await expect(step2).toContainText("已完成");
 	await page.getByRole("button", { name: "全书汇编" }).click();
 	await expect(page.locator(".canon-compile .canon-status")).toHaveText(
 		"已汇编",

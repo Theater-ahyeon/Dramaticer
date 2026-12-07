@@ -489,8 +489,7 @@ export function Library() {
 		try {
 			await api.restoreStory(story.id);
 			toast(`已将《${story.title}》恢复到书架`);
-			stories.reload();
-			await loadArchived();
+			await Promise.all([stories.reload(), loadArchived()]);
 		} catch (value: unknown) {
 			toast(errorText(value));
 		} finally {
@@ -511,8 +510,11 @@ export function Library() {
 					});
 				},
 			});
-			stories.reload();
-			if (showArchived) await loadArchived();
+			if (showArchived) {
+				await Promise.all([stories.reload(), loadArchived()]);
+			} else {
+				await stories.reload();
+			}
 		} catch (value: unknown) {
 			toast(errorText(value));
 		} finally {

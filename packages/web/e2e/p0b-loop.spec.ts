@@ -540,18 +540,17 @@ test.describe("G7 零命令行全闭环端到端验收", () => {
 		await archivedItem.getByRole("button", { name: "恢复到书架" }).click();
 		await expect(archivedItem).toHaveCount(0);
 
-		// 重新进入恢复的故事，确认楼层与分支树完好
-		const hero = libraryView.locator(".hero");
-		const inHero =
-			(await hero.count()) > 0 &&
-			(await hero.locator("h1").innerText()).includes(chatTitle);
-		if (inHero) {
-			await hero.getByRole("link", { name: /继续/ }).click();
+		// 重新进入恢复的故事，确认楼层与分支树完好（等待恢复项在 Hero 或书架列表中出现）
+		const restoredEntry = libraryView
+			.locator(".hero, .shelf .book")
+			.filter({ hasText: chatTitle })
+			.first();
+		await expect(restoredEntry).toBeVisible({ timeout: 15_000 });
+		const continueLink = restoredEntry.getByRole("link", { name: /继续/ });
+		if ((await continueLink.count()) > 0) {
+			await continueLink.click();
 		} else {
-			await libraryView
-				.locator(".shelf .book")
-				.filter({ hasText: chatTitle })
-				.click();
+			await restoredEntry.click();
 		}
 		await expect(page).toHaveURL(/\/stories\/[^/]+\/play/);
 		await expect(page.locator("#script")).toContainText(

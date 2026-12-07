@@ -47,7 +47,7 @@ export function useLoad<T>(
 	data: T | null;
 	error: string | null;
 	loading: boolean;
-	reload: () => void;
+	reload: () => Promise<void>;
 } {
 	const [data, setData] = useState<T | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -55,6 +55,7 @@ export function useLoad<T>(
 	const [tick, setTick] = useState(0);
 	const loader = useRef(load);
 	loader.current = load;
+	const waiters = useRef<(() => void)[]>([]);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖由调用方给出
 	useEffect(() => {
 		let active = true;
@@ -71,12 +72,24 @@ export function useLoad<T>(
 				if (!active) return;
 				setError(errorText(value));
 				setLoading(false);
+			})
+			.finally(() => {
+				if (!active) return;
+				const pending = waiters.current.splice(0);
+				for (const done of pending) done();
 			});
 		return () => {
 			active = false;
 		};
 	}, [...deps, tick]);
-	const reload = useCallback(() => setTick((value) => value + 1), []);
+	const reload = useCallback(
+		() =>
+			new Promise<void>((resolve) => {
+				waiters.current.push(resolve);
+				setTick((value) => value + 1);
+			}),
+		[],
+	);
 	return { data, error, loading, reload };
 }
 

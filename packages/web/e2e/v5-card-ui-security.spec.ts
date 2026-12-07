@@ -159,7 +159,7 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		// 4) 宿主浮层打开/视图切换/收起常驻按钮，零重挂载 + DOMContentLoaded 触发
 		const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 		await expect(hostPortal).toHaveClass(/hidden/);
-		await page.getByRole("button", { name: "原卡面板" }).click();
+		await page.getByRole("button", { name: /^原卡(界面|面板)$/ }).click();
 		await expect(hostPortal).toHaveClass(/open/);
 		await expect(
 			hostPortal.getByRole("button", { name: "收起" }),
