@@ -1,6 +1,7 @@
 export * from "./assistant.js";
 export * from "./background.js";
 export * from "./backup.js";
+export * from "./branch-compare.js";
 export * from "./canon.js";
 export * from "./channels.js";
 export * from "./diagnostics.js";
