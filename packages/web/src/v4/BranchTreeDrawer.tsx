@@ -19,12 +19,12 @@ import {
 	buildComparePromptText,
 	buildElbowPath,
 	buildRailLines,
+	computeBranchHeadScrollTop,
 	computeBranchTreeWindow,
 	filterBranchTreeRows,
 	isCompactBranchViewport,
 	railLaneX,
 	resolveBranchFocusIndex,
-	scrollCurrentBranchHead,
 } from "./branch-tree-layout";
 import { TLink, errorText, isImeComposing, useToast } from "./ui";
 
@@ -164,17 +164,25 @@ export function BranchTreeDrawer({
 		};
 	}, [open, checkpoints, effectiveStoryId]);
 
+	const scrollHeadInList = (behavior: ScrollBehavior = "auto") => {
+		const list = listRef.current;
+		const top = computeBranchHeadScrollTop(list);
+		if (list && top !== null) list.scrollTo({ top, behavior });
+		else
+			list
+				?.querySelector<HTMLElement>('[aria-current="location"]')
+				?.scrollIntoView({ behavior, block: "nearest" });
+	};
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 筛选或当前楼层变化时重置窗口偏移
 	useEffect(() => {
 		setWinState({ extraAbove: 0, extraBelow: 0, showAll: false });
 	}, [query, filterMode, headId]);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 开屉或当前楼层变化时定位列表
 	useEffect(() => {
 		if (!open || !headId) return;
-		const timer = window.setTimeout(
-			() => scrollCurrentBranchHead(listRef.current, "auto"),
-			60,
-		);
+		const timer = window.setTimeout(() => scrollHeadInList("auto"), 60);
 		return () => window.clearTimeout(timer);
 	}, [open, headId]);
 
@@ -446,6 +454,8 @@ export function BranchTreeDrawer({
 		cp: StoryCheckpointView | undefined,
 		rowBusy: boolean,
 	) => {
+		const confirmDeleteCheckpointNodeId =
+			rowEditor?.mode === "del" ? rowEditor.nodeId : null;
 		const activeMode =
 			rowEditor?.nodeId === row.node.id ? rowEditor.mode : null;
 		if (activeMode === "cp") {
@@ -502,7 +512,7 @@ export function BranchTreeDrawer({
 				() => void runFork(row.node.id, row.floorNo),
 			);
 		}
-		if (activeMode === "del") {
+		if (confirmDeleteCheckpointNodeId === row.node.id) {
 			return renderConfirm(
 				`确认删除第 ${row.floorNo} 楼存档点`,
 				`删除存档点「${cp?.label ?? ""}」？`,
@@ -674,10 +684,7 @@ export function BranchTreeDrawer({
 								className="btn ghost sm"
 								onClick={() => {
 									setWinState({ extraAbove: 0, extraBelow: 0, showAll: false });
-									window.setTimeout(
-										() => scrollCurrentBranchHead(listRef.current, "smooth"),
-										30,
-									);
+									window.setTimeout(() => scrollHeadInList("smooth"), 30);
 								}}
 							>
 								定位当前

@@ -450,25 +450,25 @@ export function advanceComparePicks(
 	return { picks: [nodeId], pair: null };
 }
 
-/** 仅滚动节点列表容器本身定位当前楼层，不带动固定顶栏移出视口。 */
-export function scrollCurrentBranchHead(
+/** 计算定位当前楼层所需的列表容器内部 scrollTop（不可滚动时返回 null）。 */
+export function computeBranchHeadScrollTop(
 	list: HTMLUListElement | null,
-	behavior: ScrollBehavior = "auto",
-): void {
+): number | null {
 	const el = list?.querySelector<HTMLElement>('[aria-current="location"]');
-	if (!list || !el) return;
 	if (
-		typeof list.scrollTo === "function" &&
-		list.scrollHeight > list.clientHeight
+		!list ||
+		!el ||
+		typeof list.scrollTo !== "function" ||
+		list.scrollHeight <= list.clientHeight
 	) {
-		const lr = list.getBoundingClientRect();
-		const er = el.getBoundingClientRect();
-		const top =
-			list.scrollTop + (er.top - lr.top) - (list.clientHeight - er.height) / 2;
-		list.scrollTo({ top: Math.max(0, top), behavior });
-		return;
+		return null;
 	}
-	el.scrollIntoView({ behavior, block: "nearest" });
+	const lr = list.getBoundingClientRect();
+	const er = el.getBoundingClientRect();
+	return Math.max(
+		0,
+		list.scrollTop + (er.top - lr.top) - (list.clientHeight - er.height) / 2,
+	);
 }
 
 /** 推导分支树单个节点的状态徽章（当前/分叉/末端）。 */
