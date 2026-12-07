@@ -379,6 +379,14 @@ export async function handlePresetsRoute(
 			body.rawJson === undefined
 				? undefined
 				: requireRawText(body.rawJson, "rawJson");
+		let validatedRawJson: string | undefined;
+		if (rawJson !== undefined) {
+			try {
+				validatedRawJson = assertWritingPresetJson(rawJson, "rawJson");
+			} catch (error) {
+				throw toBadRequest(error, "rawJson");
+			}
+		}
 		if (body.isDefault !== undefined && typeof body.isDefault !== "boolean") {
 			throw fieldError("isDefault", "isDefault 必须是布尔值");
 		}
@@ -386,7 +394,9 @@ export async function handlePresetsRoute(
 		try {
 			const saved = options.store.updateWritingPreset(presetId, {
 				...(name === undefined ? {} : { name }),
-				...(rawJson === undefined ? {} : { rawJson }),
+				...(validatedRawJson === undefined
+					? {}
+					: { rawJson: validatedRawJson }),
 				...(body.isDefault === undefined ? {} : { isDefault: body.isDefault }),
 			});
 			updated = toWritingPresetDto(saved);

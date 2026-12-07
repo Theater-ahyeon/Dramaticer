@@ -389,13 +389,75 @@ interface ParagraphCursor {
 
 export interface ProseTtsProps {
 	readonly activeParagraph: number | null;
-	readonly status: "loading" | "playing" | null;
+	readonly status: "loading" | "playing" | "paused" | null;
 	readonly speakers?: ReadonlyMap<number, TtsAttributedParagraph>;
 	readonly onToggleParagraph: (
 		paragraphIndex: number,
 		text: string,
 		speaker: TtsAttributedParagraph | null,
 	) => void;
+}
+
+export interface SpeakableParagraph {
+	readonly paragraphIndex: number;
+	readonly text: string;
+}
+
+const LONE_META_TAG_RE =
+	/^<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|bbs_end|current_event|status_block|StatusPlaceHolderImpl|选择|[\w-]*planning[\w~-]*)\s*\/?>$/i;
+const PROSE_HR_RE = /^(?:---+|\*\*\*+|___+)$/;
+
+function extractLineSpeechText(trimmed: string): string {
+	const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
+	if (headingMatch?.[2] !== undefined)
+		return stripRubyForSpeech(headingMatch[2]);
+	const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
+	if (quoteMatch?.[1] !== undefined) return stripRubyForSpeech(quoteMatch[1]);
+	const listMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
+	if (listMatch?.[1] !== undefined) return stripRubyForSpeech(listMatch[1]);
+	return stripRubyForSpeech(trimmed);
+}
+
+/** 按与正文渲染完全一致的段落序号提取当前楼层可朗读段落（纯派生，不修改原文 I8）。 */
+export function extractSpeakableParagraphs(
+	items: readonly DisplayedContent[],
+): SpeakableParagraph[] {
+	const out: SpeakableParagraph[] = [];
+	let count = 0;
+	const walk = (list: readonly DisplayedContent[]) => {
+		for (const item of list) {
+			if (item.kind === "text") {
+				for (const slice of splitUnparsedMetaTags(item.text, 0)) {
+					if (slice.kind !== "plain") continue;
+					let inFence = false;
+					for (const match of slice.text.matchAll(/[^\n]+/g)) {
+						const trimmed = match[0].trim();
+						if (trimmed.length === 0) continue;
+						if (trimmed.startsWith("```")) {
+							inFence = !inFence;
+							continue;
+						}
+						if (inFence) continue;
+						if (LONE_META_TAG_RE.test(trimmed) || PROSE_HR_RE.test(trimmed)) {
+							continue;
+						}
+						count += 1;
+						out.push({
+							paragraphIndex: count,
+							text: extractLineSpeechText(trimmed),
+						});
+					}
+				}
+				continue;
+			}
+			const kind = blockViewKind(item);
+			if (kind === "narration" || kind === "raw") {
+				walk(item.content);
+			}
+		}
+	};
+	walk(items);
+	return out;
 }
 
 function buildProseElements(
@@ -520,15 +582,11 @@ function buildProseElements(
 						continue;
 					}
 					// 孤立的未闭合元标签行（如截断聊天里残留的 </progress> / </JSONPatch>）隐藏，不污染阅读。
-					if (
-						/^<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|bbs_end|current_event|status_block|StatusPlaceHolderImpl|选择|[\w-]*planning[\w~-]*)\s*\/?>$/i.test(
-							trimmed,
-						)
-					) {
+					if (LONE_META_TAG_RE.test(trimmed)) {
 						continue;
 					}
 					// 场景分隔线（--- / *** / ___）
-					if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+					if (PROSE_HR_RE.test(trimmed)) {
 						out.push(
 							<hr
 								key={`${key}-hr-${lineIndex}`}
@@ -604,6 +662,7 @@ function buildProseElements(
 					} else {
 						const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
 						const isActive = ctx.tts.activeParagraph === paragraphIndex;
+						const isPaused = isActive && ctx.tts.status === "paused";
 						const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
 						const speakerLabel =
 							speaker !== null ? speaker.speakerName : "旁白";
@@ -613,6 +672,8 @@ function buildProseElements(
 								className="prose-tts-row"
 								key={`${key}-${lineIndex}`}
 								data-paragraph-index={paragraphIndex}
+								data-tts-active={isActive ? "true" : undefined}
+								data-tts-state={ttsState}
 							>
 								{pElement}
 								<button
@@ -621,11 +682,13 @@ function buildProseElements(
 									data-tts-state={ttsState}
 									data-speaker={speakerLabel}
 									aria-label={
-										isActive
-											? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-											: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+										isPaused
+											? `继续朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+											: isActive
+												? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+												: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
 									}
-									aria-pressed={isActive}
+									aria-pressed={isActive && !isPaused}
 									onClick={() =>
 										ttsControl.onToggleParagraph(
 											paragraphIndex,
@@ -640,7 +703,7 @@ function buildProseElements(
 										height="14"
 										aria-hidden="true"
 									>
-										{isActive ? (
+										{isActive && !isPaused ? (
 											<rect
 												x="4"
 												y="4"
