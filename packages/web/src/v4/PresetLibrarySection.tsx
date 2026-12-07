@@ -6,14 +6,9 @@ import type {
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
 import "./PresetLibrary.css";
+import { formatBytes } from "./format-bytes";
 import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { errorText } from "./ui";
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 /** 将预设摘要格式化为单行简明元数据，供设置页与新建故事弹窗共用。 */
 export function formatPresetSummary(summary: WritingPresetSummary): string {
