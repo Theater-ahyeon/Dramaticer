@@ -1,5 +1,8 @@
 // 用量统计纯聚合器：把归一化后的模型调用样本汇总为全局/按日/按模型/按写法/按角色视图。
 import {
+	type CoreStoryCacheBreakReason,
+	type CoreStoryCacheHistoryPoint,
+	type CoreStoryCacheHistoryView,
 	type CoreUsageStatsDayEntry,
 	type CoreUsageStatsModeEntry,
 	type CoreUsageStatsModelEntry,
@@ -328,6 +331,7 @@ export function aggregateUsageSamples(
 				promptTokens: acc.promptTokens,
 				completionTokens: acc.completionTokens,
 				cachedTokens: acc.cachedTokens,
+				measuredPromptTokens: acc.cacheMeasuredPromptTokens,
 				cacheHitRate: metrics.cacheHitRate,
 				avgFirstTokenMs: metrics.avgFirstTokenMs,
 				avgTokensPerSec: metrics.avgTokensPerSec,
@@ -409,5 +413,223 @@ export function aggregateUsageSamples(
 		byModel,
 		byMode,
 		byRole,
+	};
+}
+
+export interface NormalizedStoryCacheSample {
+	readonly id: string;
+	readonly nodeId: string | null;
+	readonly floorNo: number | null;
+	readonly createdAt: string;
+	readonly createdAtMs: number;
+	readonly role: LlmUsageRole;
+	readonly promptTokens: number;
+	readonly cachedTokens: number | null;
+	readonly cacheHitRate: number | null;
+	readonly prefixStabilityRate: number | null;
+	readonly rebuildReason: string | null;
+	readonly degradationReason: string | null;
+	readonly degraded: boolean;
+}
+
+const DEFAULT_CACHE_HISTORY_LIMIT = 20;
+const MAX_CACHE_HISTORY_LIMIT = 50;
+
+function classifyBreakReason(
+	sample: NormalizedStoryCacheSample,
+	isFirstForRole: boolean,
+	hadPrevHitForRole: boolean,
+): { readonly code: string; readonly label: string } | null {
+	if (sample.degraded || sample.rebuildReason === "degraded_layout") {
+		const raw = (sample.degradationReason ?? "").toLowerCase();
+		if (/世界书|原样|深度|worldbook|lore/.test(raw)) {
+			return {
+				code: "worldbook_depth_degraded",
+				label: "世界书深度注入降级",
+			};
+		}
+		if (/历史中插|写作条目|in-history/.test(raw)) {
+			return {
+				code: "in_history_entry_degraded",
+				label: "历史中插条目降级",
+			};
+		}
+		return { code: "degraded_layout", label: "缓存布局降级" };
+	}
+	switch (sample.rebuildReason) {
+		case "initial":
+			return { code: "initial", label: "首次冷启动" };
+		case "cold_prefix_changed":
+			return { code: "cold_prefix_changed", label: "冷前缀变更" };
+		case "chapter_archive_roll":
+			return { code: "chapter_archive_roll", label: "章摘要滚动切换" };
+		case "chapter_archive_changed":
+			return { code: "chapter_archive_changed", label: "章摘要变更" };
+		case "history_evicted":
+			return { code: "history_evicted", label: "历史窗口截断" };
+		case "history_mutated":
+			return { code: "history_mutated", label: "历史楼层变更" };
+		default:
+			break;
+	}
+	if (sample.rebuildReason !== null && sample.rebuildReason.trim().length > 0) {
+		return {
+			code: sample.rebuildReason.trim(),
+			label: sample.rebuildReason.trim(),
+		};
+	}
+	if (sample.cachedTokens === 0 && sample.promptTokens > 0) {
+		if (isFirstForRole) {
+			return { code: "initial", label: "首次冷启动" };
+		}
+		if (hadPrevHitForRole) {
+			return { code: "cache_miss_drop", label: "缓存过期或渠道未命中" };
+		}
+	}
+	if (
+		sample.prefixStabilityRate !== null &&
+		sample.prefixStabilityRate < 0.85
+	) {
+		return { code: "prefix_drift", label: "前缀稳定率下降" };
+	}
+	return null;
+}
+
+/** 将单故事的缓存观测样本聚合为近期轨迹、累计节省输入 Token 与断缓存原因 Top 3。 */
+export function aggregateStoryCacheHistory(
+	storyId: string,
+	samples: readonly NormalizedStoryCacheSample[],
+	rawLimit?: number,
+): CoreStoryCacheHistoryView {
+	const limit = Math.max(
+		1,
+		Math.min(
+			MAX_CACHE_HISTORY_LIMIT,
+			Math.trunc(rawLimit ?? DEFAULT_CACHE_HISTORY_LIMIT),
+		),
+	);
+	const ordered = samples
+		.map((sample, index) => ({ sample, index }))
+		.sort(
+			(left, right) =>
+				left.sample.createdAtMs - right.sample.createdAtMs ||
+				left.index - right.index,
+		)
+		.map(({ sample }) => sample);
+
+	let totalMeasuredCalls = 0;
+	let totalPromptTokens = 0;
+	let measuredPromptTokens = 0;
+	let totalCachedTokens = 0;
+	let stabilitySum = 0;
+	let stabilityCount = 0;
+
+	const seenRole = new Set<LlmUsageRole>();
+	const prevHitByRole = new Map<LlmUsageRole, boolean>();
+	const reasonCounts = new Map<
+		string,
+		{ readonly code: string; readonly label: string; count: number }
+	>();
+	const points: CoreStoryCacheHistoryPoint[] = [];
+
+	for (const sample of ordered) {
+		const promptTokens = Math.max(0, Math.round(sample.promptTokens));
+		const cachedTokens =
+			sample.cachedTokens === null
+				? null
+				: Math.max(
+						0,
+						promptTokens > 0
+							? Math.min(Math.round(sample.cachedTokens), promptTokens)
+							: Math.round(sample.cachedTokens),
+					);
+		const computedRate =
+			sample.cacheHitRate !== null
+				? round4(Math.min(1, Math.max(0, sample.cacheHitRate)))
+				: cachedTokens !== null && promptTokens > 0
+					? round4(Math.min(1, Math.max(0, cachedTokens / promptTokens)))
+					: null;
+		const stabilityRate =
+			sample.prefixStabilityRate !== null
+				? round4(Math.min(1, Math.max(0, sample.prefixStabilityRate)))
+				: null;
+
+		totalPromptTokens += promptTokens;
+		if (cachedTokens !== null) {
+			totalCachedTokens += cachedTokens;
+			if (promptTokens > 0) {
+				totalMeasuredCalls += 1;
+				measuredPromptTokens += promptTokens;
+			}
+		}
+		if (stabilityRate !== null) {
+			stabilitySum += stabilityRate;
+			stabilityCount += 1;
+		}
+
+		const isFirstForRole = !seenRole.has(sample.role);
+		seenRole.add(sample.role);
+		const hadPrevHit = prevHitByRole.get(sample.role) === true;
+		const reason = classifyBreakReason(sample, isFirstForRole, hadPrevHit);
+		if (reason !== null) {
+			const existing = reasonCounts.get(reason.code);
+			if (existing === undefined) {
+				reasonCounts.set(reason.code, {
+					code: reason.code,
+					label: reason.label,
+					count: 1,
+				});
+			} else {
+				existing.count += 1;
+			}
+		}
+		if (cachedTokens !== null) {
+			prevHitByRole.set(sample.role, cachedTokens > 0);
+		}
+
+		points.push({
+			id: sample.id,
+			nodeId: sample.nodeId,
+			floorNo: sample.floorNo,
+			createdAt: sample.createdAt,
+			role: sample.role,
+			promptTokens,
+			cachedTokens,
+			cacheHitRate: computedRate,
+			prefixStabilityRate: stabilityRate,
+			rebuildReason: sample.rebuildReason,
+			degradationReason: sample.degradationReason,
+			degraded: sample.degraded,
+		});
+	}
+
+	const topBreakReasons: CoreStoryCacheBreakReason[] = [
+		...reasonCounts.values(),
+	]
+		.sort((left, right) => {
+			const diff = right.count - left.count;
+			if (diff !== 0) return diff;
+			return left.code.localeCompare(right.code);
+		})
+		.slice(0, 3)
+		.map(({ code, label, count }) => ({ code, label, count }));
+
+	return {
+		storyId,
+		limit,
+		totalMeasuredCalls,
+		totalPromptTokens,
+		totalCachedTokens,
+		savedInputTokens: totalCachedTokens,
+		avgCacheHitRate:
+			measuredPromptTokens > 0
+				? round4(
+						Math.min(1, Math.max(0, totalCachedTokens / measuredPromptTokens)),
+					)
+				: null,
+		avgPrefixStabilityRate:
+			stabilityCount > 0 ? round4(stabilitySum / stabilityCount) : null,
+		points: points.slice(-limit),
+		topBreakReasons,
 	};
 }

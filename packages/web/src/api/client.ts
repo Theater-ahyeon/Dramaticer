@@ -2,6 +2,7 @@ import {
 	type ActiveTurnStatusView,
 	type ContextReinjectQueueView,
 	type ContextReinjectRequest,
+	type CreateDemoStoryResponse,
 	type CreateStoryFromCardRequest,
 	type CreateStoryRequest,
 	type ExportChatResult,
@@ -32,6 +33,7 @@ import {
 	type SceneControlResult,
 	type SetHeadRequest,
 	type StoryArchivedView,
+	type StoryCacheHistoryView,
 	type StoryJobsView,
 	type StoryMetaView,
 	type StoryPath,
@@ -98,6 +100,14 @@ export interface NodeCandidatesOptions {
 	readonly offset?: number;
 	readonly limit?: number;
 	readonly includeContent?: boolean;
+}
+
+export interface CreateDemoStoryOptions {
+	readonly title?: string;
+}
+
+export interface StoryCacheHistoryOptions {
+	readonly limit?: number;
 }
 
 export class ApiClient {
@@ -530,6 +540,30 @@ export class ApiClient {
 
 	async createStory(request: CreateStoryRequest): Promise<StoryView> {
 		return this.http.json<StoryView>("POST", "/api/stories", request);
+	}
+
+	async createDemoStory(
+		request?: CreateDemoStoryOptions,
+	): Promise<CreateDemoStoryResponse> {
+		return this.http.json<CreateDemoStoryResponse>(
+			"POST",
+			"/api/stories/demo",
+			request,
+		);
+	}
+
+	async getStoryCacheHistory(
+		storyId: string,
+		options?: StoryCacheHistoryOptions,
+	): Promise<StoryCacheHistoryView> {
+		const query = new URLSearchParams();
+		if (options?.limit !== undefined) {
+			query.set("limit", String(options.limit));
+		}
+		return this.http.json<StoryCacheHistoryView>(
+			"GET",
+			`${storyPath(storyId)}/cache-history${queryText(query)}`,
+		);
 	}
 
 	async createStoryFromCard(

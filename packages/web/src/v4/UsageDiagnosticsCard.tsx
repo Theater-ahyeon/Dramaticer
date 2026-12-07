@@ -6,6 +6,7 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useState } from "react";
 import { HttpTransport } from "../api/http";
+import { CacheSparkline, type CacheSparklinePoint } from "./CacheSparkline";
 import { downloadTextFile } from "./story-export";
 import { Seg, type SegOption, errorText, formatTokens, useToast } from "./ui";
 
@@ -153,6 +154,18 @@ export function UsageDiagnosticsCard({
 				d.assistantTokens,
 		) ?? [1]),
 	);
+	const cacheTrendPoints: readonly CacheSparklinePoint[] = (
+		stats?.byDay.slice(-14) ?? []
+	).map((day) => ({
+		id: day.date,
+		label: day.date.slice(5),
+		value: day.cacheHitRate,
+		detail: `命中 ${formatTokens(day.cachedTokens)} / 实测输入 ${formatTokens(day.measuredPromptTokens)}`,
+		highlightBreak:
+			day.cacheHitRate !== null &&
+			day.cacheHitRate < 0.3 &&
+			day.measuredPromptTokens > 0,
+	}));
 
 	return (
 		<div className="card-block" data-section="usage-diagnostics">
@@ -277,6 +290,28 @@ export function UsageDiagnosticsCard({
 							<div className="muted" style={{ fontSize: "12px" }}>
 								稳态 {formatPercent(stats.totals.steadyCacheHitRate)} · 命中{" "}
 								{formatTokens(stats.totals.cachedTokens)}
+							</div>
+						</div>
+
+						<div
+							data-testid="usage-saved-tokens-card"
+							style={{
+								padding: "10px 12px",
+								borderRadius: "var(--radius, 8px)",
+								border: "1px solid var(--line)",
+								background: "var(--sheet)",
+							}}
+						>
+							<div className="muted" style={{ fontSize: "12px" }}>
+								累计缓存节省输入 Token
+							</div>
+							<div style={{ fontSize: "20px", fontWeight: 600 }}>
+								{formatTokens(stats.totals.cachedTokens)}
+							</div>
+							<div className="muted" style={{ fontSize: "12px" }}>
+								{stats.totals.cacheMeasuredPromptTokens > 0
+									? `免重复输入 · 实测输入 ${formatTokens(stats.totals.cacheMeasuredPromptTokens)}`
+									: "等待渠道上报缓存字段"}
 							</div>
 						</div>
 
@@ -445,6 +480,45 @@ export function UsageDiagnosticsCard({
 					) : null}
 
 					{stats.byDay.length > 0 ? (
+						<div
+							data-testid="usage-cache-trend"
+							style={{
+								padding: "10px 12px",
+								borderRadius: "var(--radius, 8px)",
+								border: "1px solid var(--line)",
+								background: "var(--sheet)",
+								display: "flex",
+								flexDirection: "column",
+								gap: "8px",
+							}}
+						>
+							<div
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									alignItems: "center",
+									justifyContent: "space-between",
+									gap: "8px",
+								}}
+							>
+								<h3 style={{ fontSize: "14px", margin: 0 }}>
+									按日缓存命中率趋势
+								</h3>
+								<span className="muted" style={{ fontSize: "12px" }}>
+									近 {cacheTrendPoints.length} 日 · 累计节省{" "}
+									{formatTokens(stats.totals.cachedTokens)} 输入 Token
+								</span>
+							</div>
+							<CacheSparkline
+								points={cacheTrendPoints}
+								ariaLabel="按日提示词缓存命中率趋势图"
+								emptyText="所选周期内渠道尚未上报缓存命中数据。"
+								testId="usage-cache-sparkline"
+							/>
+						</div>
+					) : null}
+
+					{stats.byDay.length > 0 ? (
 						<div>
 							<h3 style={{ fontSize: "14px", margin: "0 0 8px" }}>按日消耗</h3>
 							<div
@@ -492,6 +566,9 @@ export function UsageDiagnosticsCard({
 											</div>
 											<span className="muted">
 												{dayCalls} 次 · {formatTokens(total)}
+												{day.cacheHitRate !== null
+													? ` · 缓存 ${formatPercent(day.cacheHitRate)}`
+													: ""}
 											</span>
 										</div>
 									);

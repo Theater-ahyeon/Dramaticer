@@ -105,6 +105,7 @@ export interface CoreUsageStatsDayEntry {
 	readonly promptTokens: number;
 	readonly completionTokens: number;
 	readonly cachedTokens: number;
+	readonly measuredPromptTokens: number;
 	readonly cacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
@@ -164,6 +165,44 @@ export interface CoreUsageStatsView {
 	readonly byModel: readonly CoreUsageStatsModelEntry[];
 	readonly byMode: readonly CoreUsageStatsModeEntry[];
 	readonly byRole: readonly CoreUsageStatsRoleEntry[];
+}
+
+export interface CoreStoryCacheHistoryPoint {
+	readonly id: string;
+	readonly nodeId: string | null;
+	readonly floorNo: number | null;
+	readonly createdAt: string;
+	readonly role: LlmUsageRole;
+	readonly promptTokens: number;
+	readonly cachedTokens: number | null;
+	readonly cacheHitRate: number | null;
+	readonly prefixStabilityRate: number | null;
+	readonly rebuildReason: string | null;
+	readonly degradationReason: string | null;
+	readonly degraded: boolean;
+}
+
+export interface CoreStoryCacheBreakReason {
+	readonly code: string;
+	readonly label: string;
+	readonly count: number;
+}
+
+export interface CoreStoryCacheHistoryView {
+	readonly storyId: string;
+	readonly limit: number;
+	readonly totalMeasuredCalls: number;
+	readonly totalPromptTokens: number;
+	readonly totalCachedTokens: number;
+	readonly savedInputTokens: number;
+	readonly avgCacheHitRate: number | null;
+	readonly avgPrefixStabilityRate: number | null;
+	readonly points: readonly CoreStoryCacheHistoryPoint[];
+	readonly topBreakReasons: readonly CoreStoryCacheBreakReason[];
+}
+
+export interface QueryStoryCacheHistoryOptions {
+	readonly limit?: number;
 }
 
 export interface ResolvedUsageTokens {

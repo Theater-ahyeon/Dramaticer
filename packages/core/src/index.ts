@@ -76,6 +76,7 @@ export {
 	validateSqliteBackupFile,
 } from "./store/backup.js";
 export { serializeJsonValue } from "./store/json-value.js";
+export { readStoryCacheHistory } from "./store/repos/usage.js";
 export { StoryStore } from "./store/story-store.js";
 export { SqliteUnitOfWork } from "./store/uow.js";
 export * from "./structured/index.js";

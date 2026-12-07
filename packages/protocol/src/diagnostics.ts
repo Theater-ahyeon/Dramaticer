@@ -50,6 +50,8 @@ export interface UsageStatsDayEntry {
 	readonly promptTokens: number;
 	readonly completionTokens: number;
 	readonly cachedTokens: number;
+	/** 当日带缓存上报字段的输入 token 分母，用于精确核对按日命中率与节省量。 */
+	readonly measuredPromptTokens: number;
 	readonly cacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
@@ -117,6 +119,44 @@ export interface UsageStatsView {
 	readonly byModel: readonly UsageStatsModelEntry[];
 	readonly byMode: readonly UsageStatsModeEntry[];
 	readonly byRole: readonly UsageStatsRoleEntry[];
+}
+
+/** 单个故事单次主写手或后台调用的缓存观测采样点。 */
+export interface StoryCacheHistoryPoint {
+	readonly id: string;
+	readonly nodeId: string | null;
+	readonly floorNo: number | null;
+	readonly createdAt: string;
+	readonly role: UsageStatsRole;
+	readonly promptTokens: number;
+	readonly cachedTokens: number | null;
+	readonly cacheHitRate: number | null;
+	readonly prefixStabilityRate: number | null;
+	readonly rebuildReason: string | null;
+	readonly degradationReason: string | null;
+	readonly degraded: boolean;
+}
+
+/** 从 Trace 与缓存元数据中提炼的断缓存原因聚合项。 */
+export interface StoryCacheBreakReason {
+	readonly code: string;
+	readonly label: string;
+	readonly count: number;
+}
+
+/** `GET /api/stories/:id/cache-history` 的只读响应视图。 */
+export interface StoryCacheHistoryView {
+	readonly storyId: string;
+	readonly limit: number;
+	readonly totalMeasuredCalls: number;
+	readonly totalPromptTokens: number;
+	readonly totalCachedTokens: number;
+	/** 累计缓存命中免重复输入的 Token 数。 */
+	readonly savedInputTokens: number;
+	readonly avgCacheHitRate: number | null;
+	readonly avgPrefixStabilityRate: number | null;
+	readonly points: readonly StoryCacheHistoryPoint[];
+	readonly topBreakReasons: readonly StoryCacheBreakReason[];
 }
 
 /** 脱敏渠道拓扑摘要（严禁包含密钥、环境变量值或完整含参 URL）。 */

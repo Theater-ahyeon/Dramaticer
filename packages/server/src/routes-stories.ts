@@ -16,6 +16,7 @@ import {
 	type StoryStore,
 	type TimelineNode,
 	createDefaultBackgroundJobRegistry,
+	createDemoStory,
 	enqueueOpeningBackgroundJobs,
 	exportSerialBook,
 	fulfillLedgerClue,
@@ -35,6 +36,7 @@ import {
 	mergeSandboxDomainHint,
 } from "@dramaticer/core/sandbox";
 import type {
+	CreateDemoStoryResponse,
 	CreateStoryFromCardRequest,
 	CreateStoryRequest,
 	FulfillClueResult,
@@ -58,7 +60,7 @@ import type {
 	StoryTreeNode,
 	StoryView,
 } from "@dramaticer/protocol";
-import { HttpError, sendJson } from "./http.js";
+import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import { afterCardImport } from "./routes-card.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
 import {
@@ -1230,6 +1232,43 @@ export async function handleCreateFromPack(
 			options.store,
 		),
 		counts: imported.counts,
+	};
+	sendJson(res, 201, result);
+}
+
+/** `POST /api/stories/demo`：零私有数据、0-LLM 创建独立示例故事副本。 */
+export async function handleCreateDemoStory(
+	req: IncomingMessage,
+	res: ServerResponse,
+	method: string,
+	options: ApiRouteOptions,
+): Promise<void> {
+	requireMethod(method, ["POST"]);
+	const rawBody = await readOptionalJsonBody(req, options.maxJsonBodyBytes);
+	let customTitle: string | undefined;
+	if (rawBody !== null) {
+		if (!isJsonObject(rawBody)) {
+			throw fieldError("body", "请求体必须是 JSON 对象");
+		}
+		assertKnownKeys(rawBody, ["title"]);
+		if (rawBody.title !== undefined) {
+			if (typeof rawBody.title !== "string") {
+				throw fieldError("title", "title 必须是字符串");
+			}
+			const trimmed = rawBody.title.trim();
+			if (trimmed.length > 200) {
+				throw fieldError("title", "故事标题不能超过 200 个字符");
+			}
+			if (trimmed.length > 0) customTitle = trimmed;
+		}
+	}
+	const created = createDemoStory(options.store, {
+		...(customTitle === undefined ? {} : { title: customTitle }),
+		...(options.now === undefined ? {} : { now: options.now }),
+	});
+	const result: CreateDemoStoryResponse = {
+		story: toStoryView(created.story, options.store),
+		counts: created.counts,
 	};
 	sendJson(res, 201, result);
 }
