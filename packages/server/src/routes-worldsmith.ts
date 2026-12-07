@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-	type StoryStore,
+	StoryStore,
 	type WorldsmithDraftPatch,
 	type WorldsmithSession,
 	assertAssistantThinking,
@@ -32,11 +32,17 @@ import {
 	fieldError,
 	pathSegments,
 	readObjectBody,
+	requireExtensionCodec,
 	requireMethod,
 	requireRawText,
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
+import {
+	handleStoryExportCard,
+	parseCardExportFormat,
+	sendCardExportResponse,
+} from "./routes-export.js";
 import { toStoryView } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { createSseStream } from "./sse.js";
@@ -476,6 +482,65 @@ export async function handleWorldsmithRequest(
 		});
 		res.end(zipBytes);
 		return;
+	}
+
+	if (parts.length === 4 && fourth === "export-card") {
+		requireMethod(method, ["GET"]);
+		const session = requireSession(options.store, sessionId);
+		const format = parseCardExportFormat(url.searchParams.get("format"));
+		if (
+			session.finalizedStoryId !== null &&
+			!session.finalizedStoryArchived &&
+			options.store.getStory(session.finalizedStoryId) !== null
+		) {
+			await handleStoryExportCard(res, options, session.finalizedStoryId, url);
+			return;
+		}
+		const cardCodec = requireExtensionCodec(
+			options.extensions.content.card,
+			"角色卡导出",
+		);
+		if (typeof cardCodec.exportCard !== "function") {
+			throw new HttpError(501, "internal", "当前宿主未启用角色卡导出能力");
+		}
+		const memStore = StoryStore.open(":memory:");
+		try {
+			const persona =
+				session.draft.personaId !== null
+					? options.store.getPersona(session.draft.personaId)
+					: null;
+			const draftForExport =
+				persona !== null
+					? {
+							...session.draft,
+							personaId: null,
+							personaText: persona.description,
+						}
+					: session.draft;
+			memStore.extensionDb
+				.prepare(
+					`INSERT INTO worldsmith_sessions
+						(id, title, status, model_alias, thinking, draft_json, messages_json, finalized_story_id, created_at, updated_at)
+					VALUES (?, ?, 'idle', ?, ?, ?, '[]', NULL, ?, ?)`,
+				)
+				.run(
+					session.id,
+					session.title,
+					session.modelAlias,
+					session.thinking,
+					JSON.stringify(draftForExport),
+					session.createdAt,
+					session.updatedAt,
+				);
+			const materialized = materializeWorldsmithDraft(memStore, session.id);
+			const output = cardCodec.exportCard(memStore, materialized.story.id, {
+				format,
+			});
+			sendCardExportResponse(res, output);
+			return;
+		} finally {
+			memStore.close();
+		}
 	}
 
 	throw new HttpError(404, "not_found", "没有这个接口");

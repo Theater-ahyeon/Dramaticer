@@ -8,7 +8,13 @@ import type {
 	ImportStoryResult,
 	MemoryRecomputeWikiResult,
 } from "@dramaticer/protocol";
-import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
+import {
+	type ChangeEvent,
+	type FormEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { CARD_FILE_ACCEPT, readCardFile } from "./card-file";
@@ -234,9 +240,25 @@ export function ImportInto({
 		readonly estimate: ChatBackfillEstimate;
 	} | null>(null);
 	const [backfillBusy, setBackfillBusy] = useState(false);
+	const [backfillElapsedSec, setBackfillElapsedSec] = useState(0);
 	const [backfillResult, setBackfillResult] =
 		useState<ChatBackfillRunResult | null>(null);
 	const [backfillError, setBackfillError] = useState<unknown>(null);
+
+	useEffect(() => {
+		if (!backfillBusy) {
+			setBackfillElapsedSec(0);
+			return;
+		}
+		const startedAt = Date.now();
+		setBackfillElapsedSec(0);
+		const timer = window.setInterval(() => {
+			setBackfillElapsedSec(Math.floor((Date.now() - startedAt) / 1000));
+		}, 1000);
+		return () => {
+			window.clearInterval(timer);
+		};
+	}, [backfillBusy]);
 
 	const cardInputRef = useRef<HTMLInputElement | null>(null);
 	const worldInputRef = useRef<HTMLInputElement | null>(null);
@@ -767,7 +789,8 @@ export function ImportInto({
 							style={{ marginTop: 6 }}
 						>
 							正在补建记忆与百科：逐楼提取事件、状态并整理百科条目（预计约{" "}
-							{chatResult.estimate.estimatedCalls} 次调用）…
+							{chatResult.estimate.estimatedCalls} 次调用，已用{" "}
+							{backfillElapsedSec} 秒）… 可先打开新故事记忆页查看进度。
 						</p>
 					) : null}
 					{backfillResult?.status === "committed" ? (

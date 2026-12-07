@@ -82,11 +82,22 @@ export function buildContextBreakpointMap(
 /** 上下文弹窗顶部的 Prompt 缓存状态与五区概览条。 */
 export function ContextCacheBanner({
 	cache,
+	storyId = null,
+	onJumpToFloor,
 }: {
 	readonly cache: NodeContextCacheSummary;
+	readonly storyId?: string | null;
+	readonly onJumpToFloor?: () => void;
 }) {
 	const rebuildLabel = describePrefixRebuildReason(cache.prefixRebuildReason);
 	const z = cache.zoneTokens;
+	const breakFloorHref =
+		storyId !== null &&
+		storyId.length > 0 &&
+		cache.breakFloor !== null &&
+		cache.breakFloor > 0
+			? `/stories/${encodeURIComponent(storyId)}/play?floor=${cache.breakFloor}`
+			: null;
 	return (
 		<div
 			className="ctxmodal-cache-banner"
@@ -115,6 +126,18 @@ export function ContextCacheBanner({
 						? `击穿楼层：第 ${cache.breakFloor} 楼 · `
 						: ""}
 					原因：{cache.degradationReason ?? rebuildLabel}
+					{breakFloorHref !== null ? (
+						<>
+							{" · "}
+							<Link
+								className="mem-floor-link"
+								to={breakFloorHref}
+								onClick={onJumpToFloor}
+							>
+								直跳第 {cache.breakFloor} 楼
+							</Link>
+						</>
+					) : null}
 				</p>
 			) : null}
 			{z !== null ? (
@@ -369,7 +392,11 @@ export function ContextFullModal({
 						{tab === "full" ? (
 							<>
 								{data.cache !== null ? (
-									<ContextCacheBanner cache={data.cache} />
+									<ContextCacheBanner
+										cache={data.cache}
+										storyId={storyId}
+										onJumpToFloor={onClose}
+									/>
 								) : null}
 								<div className="ctxmodal-toolbar">
 									<input

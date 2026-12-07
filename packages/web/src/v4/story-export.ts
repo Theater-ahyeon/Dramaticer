@@ -18,6 +18,7 @@ declare global {
 }
 
 export type StoryExportFileFormat = "txt" | "md-zip" | "epub";
+export type StoryExportCardFormat = "png" | "charx";
 
 export interface StoryExportFileOptions {
 	/** 可选指定导出至某分支楼层；省略时导出当前主线 head。 */
@@ -218,6 +219,75 @@ export async function exportStoryEpubFile(
 	options?: StoryExportFileOptions,
 ): Promise<void> {
 	await exportStoryFile(storyId, "epub", options);
+}
+
+function cardFormatMeta(format: StoryExportCardFormat): {
+	readonly ext: string;
+	readonly mimeType: string;
+} {
+	return format === "charx"
+		? { ext: ".charx", mimeType: "application/zip" }
+		: { ext: ".png", mimeType: "image/png" };
+}
+
+/** 从服务端导出故事为标准角色卡（`.png` 或 `.charx`），兼容 Android 原生下载桥。 */
+export async function exportStoryCardFile(
+	storyId: string,
+	format: StoryExportCardFormat,
+	options: {
+		readonly fallbackTitle?: string;
+		readonly signal?: AbortSignal;
+	} = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const query = new URLSearchParams({ format });
+	const meta = cardFormatMeta(format);
+	const stem = sanitizeExportFileStem(
+		options.fallbackTitle ?? storyId,
+		"character",
+	);
+	const exportPath = `${storyPath(storyId)}/export-card${queryText(query)}`;
+	if (
+		tryNativeDownloadUrl(exportPath, `${stem}${meta.ext}`, transport.baseUrl)
+	) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(exportPath, options.signal);
+	downloadBinaryFile(
+		downloaded.filename ?? `${stem}${meta.ext}`,
+		downloaded.bytes,
+		meta.mimeType,
+	);
+}
+
+/** 从创世工坊会话导出标准角色卡（`.png` 或 `.charx`），兼容 Android 原生下载桥。 */
+export async function exportWorldsmithCardFile(
+	sessionId: string,
+	format: StoryExportCardFormat,
+	options: {
+		readonly fallbackTitle?: string;
+		readonly signal?: AbortSignal;
+	} = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const query = new URLSearchParams({ format });
+	const meta = cardFormatMeta(format);
+	const stem = sanitizeExportFileStem(
+		options.fallbackTitle ?? "worldsmith",
+		"worldsmith",
+	);
+	const exportPath = `/api/worldsmith/sessions/${encodeURIComponent(sessionId)}/export-card${queryText(query)}`;
+	if (
+		tryNativeDownloadUrl(exportPath, `${stem}${meta.ext}`, transport.baseUrl)
+	) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(exportPath, options.signal);
+	downloadBinaryFile(
+		downloaded.filename ?? `${stem}${meta.ext}`,
+		downloaded.bytes,
+		meta.mimeType,
+	);
 }
 
 /** 导出故事记忆百科为 Obsidian 友好 Markdown 目录 ZIP 并触发浏览器下载。 */

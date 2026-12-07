@@ -2,16 +2,6 @@
    由 v4.css 开头 @import，排在 v4.css 的规则之前：同名规则以 v4.css 为准。
    颜色、圆角、字体都用 v4.css 的设计变量，不写死颜色（ui-lite/05）。 */
 
-html,
-body {
-	margin: 0;
-	padding: 0;
-}
-
-body {
-	min-height: 100dvh;
-}
-
 /* 面板通用：分组框不要浏览器默认的凹边；标题用界面字体，不用默认的粗黑体。 */
 fieldset {
 	min-width: 0;
@@ -43,47 +33,7 @@ h1 {
 	font-size: 0.9rem;
 }
 
-.panel {
-	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: var(--r-md);
-	padding: 16px;
-	min-width: 0;
-}
-
-input,
-button {
-	font: inherit;
-	min-width: 0;
-}
-
-input {
-	width: 100%;
-	padding: 10px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--r-sm);
-	background: var(--surface);
-	color: var(--text);
-}
-
-.error-notice {
-	margin-top: 12px;
-	padding: 10px 12px;
-	border: 1px solid var(--danger);
-	border-radius: var(--r-sm);
-	background: var(--bad-wash);
-	color: var(--danger);
-	overflow-wrap: anywhere;
-}
-
 /* 聊天面板：移动端给底部导航与安全区留出高度，桌面跟随视口。 */
-
-.floor {
-	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: var(--r-md);
-	padding: 10px 12px;
-}
 
 .text-segment {
 	white-space: pre-wrap;
@@ -135,13 +85,6 @@ span.option-line {
 	font-size: 1.05rem;
 }
 
-.block-whisper {
-	padding-left: 10px;
-	border-left: 3px solid var(--line-strong);
-	color: var(--muted);
-	font-style: italic;
-}
-
 .block-narration {
 	color: var(--muted);
 }
@@ -156,6 +99,7 @@ span.option-line {
 
 .block-status {
 	padding: 8px 10px;
+	border: 1px solid var(--line);
 	border-radius: var(--r-sm);
 	background: var(--field);
 	color: var(--ink);
@@ -226,32 +170,6 @@ span.option-line {
 	}
 }
 
-/* 开场候选与候选行动都只把文本填进输入框，或者成为首个楼层。 */
-
-/* 推进：三档是互斥的按钮，主按钮只发一轮不带具体行动的回合。 */
-
-/* 重 roll 的原因：选中即开始重写，取消不产生记录。 */
-
-/* 场面控制：三个按钮展开一个输入框，操作落在最后一个助手楼层上。 */
-
-button.scene-control {
-	padding: 3px 9px;
-	border-radius: var(--r-lg);
-	font-size: 0.8rem;
-	background: var(--surface);
-}
-
-button.scene-control[aria-pressed="true"] {
-	border-color: var(--accent);
-	color: var(--accent);
-}
-
-/* 就地纠正：显示选中的片段与意见输入，提交后只重写这一段。 */
-
-/* 分支页：左侧楼层树，右侧选中楼层的原文与操作。 */
-
-/* 连载页：标签切换四块派生数据与可编辑记忆，导出按钮固定在页头。 */
-
 /* 台账页：左侧楼层选择，右侧只读面板。 */
 
 .ledger-floor-head h1 {
@@ -270,9 +188,6 @@ button.scene-control[aria-pressed="true"] {
 	padding: 0 6px;
 	border-radius: var(--r-lg);
 	font-size: 0.72rem;
-}
-
-.ledger-tag {
 	background: var(--bg);
 	border: 1px solid var(--border);
 	color: var(--muted);
@@ -398,10 +313,6 @@ button.scene-control[aria-pressed="true"] {
 
 .plan-field-row > .plan-field {
 	flex: 0 1 160px;
-}
-
-.plan-field-row > .plan-field-grow {
-	flex: 1 1 240px;
 }
 
 .plan-add {
@@ -534,14 +445,6 @@ button.scene-control[aria-pressed="true"] {
 	margin-top: 8px;
 }
 
-.image-profile-fields {
-	display: grid;
-	grid-template-columns: 1fr;
-	gap: 4px 12px;
-	margin: 8px 0 0;
-	font-size: 0.82rem;
-}
-
 .visual-slot-grid {
 	display: grid;
 	gap: 10px;
@@ -584,92 +487,6 @@ button.scene-control[aria-pressed="true"] {
 	.image-profile-editor .settings-grid {
 		grid-template-columns: minmax(0, 1fr);
 	}
-}
-
-.image-profile-fields > div {
-	display: flex;
-	gap: 6px;
-}
-
-.image-profile-fields dt {
-	color: var(--muted);
-	white-space: nowrap;
-}
-
-.image-profile-fields dd {
-	margin: 0;
-	overflow-wrap: anywhere;
-}
-
-@media (min-width: 720px) {
-	.image-profile-fields {
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-	}
-}
-
-.template-editor {
-	margin-top: 12px;
-	padding-top: 10px;
-	border-top: 1px solid var(--border);
-}
-
-.template-segments {
-	display: flex;
-	flex-direction: column;
-	gap: 10px;
-	margin: 10px 0 0;
-	padding: 0;
-	list-style: none;
-}
-
-.template-segment {
-	padding: 10px;
-	background: var(--bg);
-	border: 1px solid var(--border);
-	border-radius: var(--r-md);
-}
-
-.template-segment-head {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: baseline;
-	gap: 6px;
-}
-
-.template-segment-head strong {
-	font-size: 0.86rem;
-}
-
-.condition-editor {
-	margin-top: 8px;
-	padding: 8px 10px;
-	background: var(--surface);
-	border: 1px solid var(--border);
-	border-radius: var(--r-sm);
-}
-
-.condition-children {
-	display: flex;
-	flex-direction: column;
-	gap: 8px;
-	margin-top: 8px;
-}
-
-.condition-child {
-	padding-left: 8px;
-	border-left: 2px solid var(--border);
-}
-
-.template-preview {
-	margin: 6px 0 0;
-	padding-left: 20px;
-	font-size: 0.8rem;
-	color: var(--muted);
-}
-
-.template-preview li {
-	margin-top: 3px;
-	overflow-wrap: anywhere;
 }
 
 /* 渠道管理面板。 */
@@ -790,8 +607,8 @@ button.scene-control[aria-pressed="true"] {
 	display: flex;
 	flex-direction: column;
 	width: min(580px, 100vw);
-	background: var(--bg);
-	border-left: 1px solid var(--border);
+	background: var(--sheet);
+	border-left: 1px solid var(--line);
 	box-shadow: var(--lift);
 	overscroll-behavior: contain;
 }
@@ -1152,11 +969,11 @@ button.scene-control[aria-pressed="true"] {
 	align-items: center;
 	gap: 6px;
 	padding: 8px 12px;
-	border: 1px solid var(--border);
-	border-radius: var(--r-lg);
-	background: var(--surface);
-	color: var(--text);
-	box-shadow: var(--lift);
+	border: 1px solid var(--cinnabar);
+	border-radius: var(--r-pill);
+	background: var(--cinnabar);
+	color: var(--on-cinnabar);
+	box-shadow: var(--shadow);
 	font: inherit;
 	font-size: 0.8rem;
 }
@@ -1277,13 +1094,6 @@ button.scene-control[aria-pressed="true"] {
 	align-items: baseline;
 }
 
-.assistant-review-diff {
-	display: inline-flex;
-	flex-wrap: wrap;
-	gap: 4px;
-	align-items: baseline;
-}
-
 .review-diff-inline {
 	display: inline;
 	white-space: pre-wrap;
@@ -1357,11 +1167,16 @@ button.scene-control[aria-pressed="true"] {
 
 .assistant-mobile-conv-bar {
 	display: none;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: 6px;
 	padding: 8px 10px;
 	border-bottom: 1px solid var(--border);
 	background: var(--surface);
+}
+
+.assistant-mobile-conv-bar .assistant-rename {
+	flex: 1 0 100%;
 }
 
 .assistant-mobile-conv-bar select {

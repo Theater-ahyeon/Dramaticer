@@ -1,6 +1,8 @@
 import {
 	type CardAfterImportOutcome,
 	type CardContentCodec,
+	type CardContentExportOptions,
+	type CardContentExportResult,
 	type CardContentImportInput,
 	type CardContentImportResult,
 	type CardParseInput,
@@ -42,6 +44,7 @@ import {
 	writeStyleExemplars,
 	writeWritingEntries,
 } from "@dramaticer/core";
+import { exportStoryCharacterCard } from "../card-export.js";
 import {
 	type StCharacterCard,
 	parseCharacterCardCharx,
@@ -512,6 +515,14 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 				recordStorySandboxDetectedDomainHints(store, storyId, hints);
 			}
 			return { detectedDomains: [...domains].sort() };
+		},
+
+		exportCard(
+			store: StoryStore,
+			storyId: string,
+			options: CardContentExportOptions,
+		): CardContentExportResult {
+			return exportStoryCharacterCard(store, storyId, options);
 		},
 	};
 }

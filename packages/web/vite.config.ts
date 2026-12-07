@@ -3,6 +3,9 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
 	plugins: [react()],
+	build: {
+		cssCodeSplit: false,
+	},
 	server: {
 		port: 5173,
 		proxy: {

@@ -2,13 +2,13 @@ import type {
 	EntityProfileView,
 	EntityRelationView,
 } from "@dramaticer/protocol";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
 	localizeMemoryParagraph,
 	localizeSegmentName,
 } from "./memory-localize";
 import { type MemoryView, type Page, playFloorPath } from "./memory-types";
-import { TLink } from "./ui";
+import { TLink, isImeComposing } from "./ui";
 
 export type GraphEntityKind =
 	| "character"
@@ -926,6 +926,21 @@ export function MemoryRelationGraph({
 			? null
 			: (nodeById.get(effectiveSelectedId) ?? null);
 
+	useEffect(() => {
+		if (effectiveSelectedId === null) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event) || event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setSelectedId(null);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [effectiveSelectedId]);
+
 	const selectedEdges = useMemo(() => {
 		if (effectiveSelectedId === null) return [];
 		return layout.edges.filter(
@@ -1099,6 +1114,7 @@ export function MemoryRelationGraph({
 			) : (
 				<div className="mem-graph-body">
 					<div className="mem-graph-stage">
+						{/* biome-ignore lint/a11y/useKeyWithClickEvents: 已由 window 级 Escape 监听与详情头收起按钮提供键盘关闭 */}
 						<svg
 							className="mem-graph-svg"
 							role="img"
@@ -1107,11 +1123,6 @@ export function MemoryRelationGraph({
 							style={{ width: `${zoomPct}%` }}
 							onClick={(event) => {
 								if (event.target === event.currentTarget) {
-									setSelectedId(null);
-								}
-							}}
-							onKeyDown={(event) => {
-								if (event.key === "Escape") {
 									setSelectedId(null);
 								}
 							}}
@@ -1299,6 +1310,14 @@ export function MemoryRelationGraph({
 												第 {selectedNode.uptoFloor} 楼
 											</TLink>
 										) : null}
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-label="收起节点详情"
+											onClick={() => setSelectedId(null)}
+										>
+											收起
+										</button>
 									</div>
 								</div>
 								{selectedNode.summary !== "" ? (

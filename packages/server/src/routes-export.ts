@@ -6,6 +6,8 @@ import {
 	type BookExportCover,
 	type BookExportFloor,
 	type BookExportImage,
+	type CardExportFormat,
+	type CardExportMediaAsset,
 	type SerialChapter,
 	type StoryStore,
 	type TimelineNode,
@@ -14,7 +16,14 @@ import {
 	isBookExportFormat,
 	readSerialView,
 } from "@dramaticer/core";
-import { fieldError, requireStory, requireStoryNode } from "./routes-common.js";
+import { HttpError } from "./http.js";
+import {
+	fieldError,
+	requireExtensionCodec,
+	requireMethod,
+	requireStory,
+	requireStoryNode,
+} from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { readStoryMediaFile, resolveMediaFile } from "./story-media.js";
 
@@ -287,4 +296,108 @@ export function handleStoryWikiZipExport(
 		"Cache-Control": "private, no-store",
 	});
 	res.end(output.bytes);
+}
+
+export function parseCardExportFormat(raw: string | null): CardExportFormat {
+	if (raw === "png" || raw === "charx") return raw;
+	throw fieldError("format", 'format 必须是 "png" 或 "charx"');
+}
+
+export function sendCardExportResponse(
+	res: ServerResponse,
+	output: {
+		readonly format: CardExportFormat;
+		readonly fileName: string;
+		readonly mediaType: string;
+		readonly bytes: Uint8Array;
+	},
+): void {
+	const fallback =
+		output.format === "charx" ? "character.charx" : "character.png";
+	const encodedName = encodeURIComponent(output.fileName);
+	res.writeHead(200, {
+		"Content-Type": output.mediaType,
+		"Content-Length": output.bytes.byteLength,
+		"Content-Disposition": `attachment; filename="${fallback}"; filename*=UTF-8''${encodedName}`,
+		"X-Content-Type-Options": "nosniff",
+		"Cache-Control": "private, no-store",
+	});
+	res.end(output.bytes);
+}
+
+/** `GET /api/stories/:id/export-card?format=png|charx`：导出标准角色卡（.png / .charx）。 */
+export async function handleStoryExportCard(
+	res: ServerResponse,
+	options: Pick<ApiRouteOptions, "store" | "imagesMediaDir" | "extensions">,
+	storyId: string,
+	url: URL,
+): Promise<void> {
+	requireStory(options.store, storyId);
+	const format = parseCardExportFormat(url.searchParams.get("format"));
+	const cardCodec = requireExtensionCodec(
+		options.extensions.content.card,
+		"角色卡导出",
+	);
+	if (typeof cardCodec.exportCard !== "function") {
+		throw new HttpError(501, "internal", "当前宿主未启用角色卡导出能力");
+	}
+
+	const coverRecord = options.store.getStoryMedia(storyId, "cover", "cover");
+	let cover: { readonly mediaType: string; readonly bytes: Uint8Array } | null =
+		null;
+	if (coverRecord !== null) {
+		const media = await readStoryMediaFile(options.imagesMediaDir, coverRecord);
+		if (media !== null && media.bytes.byteLength > 0) {
+			cover = {
+				mediaType: media.mediaType,
+				bytes: new Uint8Array(media.bytes),
+			};
+		}
+	}
+
+	const portraits: CardExportMediaAsset[] = [];
+	if (format === "charx") {
+		const mediaRecords = options.store.listStoryMedia(storyId);
+		for (const record of mediaRecords) {
+			if (record.slot !== "portrait") continue;
+			if (coverRecord !== null && record.fileName === coverRecord.fileName) {
+				continue;
+			}
+			const media = await readStoryMediaFile(options.imagesMediaDir, record);
+			if (media === null || media.bytes.byteLength === 0) continue;
+			portraits.push({
+				name: record.name,
+				mediaType: media.mediaType,
+				bytes: new Uint8Array(media.bytes),
+			});
+		}
+	}
+
+	const output = cardCodec.exportCard(options.store, storyId, {
+		format,
+		cover,
+		portraits,
+	});
+	sendCardExportResponse(res, output);
+}
+
+/** 独立路由扩展：处理 `GET /api/stories/:id/export-card`，由组合根 `server.ts` 注册。 */
+export async function dispatchStoryCardExportRoute(
+	res: ServerResponse,
+	url: URL,
+	method: string,
+	parts: readonly string[],
+	options: Pick<ApiRouteOptions, "store" | "imagesMediaDir" | "extensions">,
+): Promise<boolean> {
+	if (
+		parts.length !== 3 ||
+		parts[0] !== "stories" ||
+		parts[1] === undefined ||
+		parts[2] !== "export-card"
+	) {
+		return false;
+	}
+	requireMethod(method, ["GET"]);
+	await handleStoryExportCard(res, options, parts[1], url);
+	return true;
 }
