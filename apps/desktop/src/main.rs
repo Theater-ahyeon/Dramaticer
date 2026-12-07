@@ -630,6 +630,139 @@ fn parse_json_bool(text: &str, key: &str) -> Option<bool> {
     }
 }
 
+fn parse_json_string<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    let raw = find_json_field_value(text, key)?;
+    let inner = raw.strip_prefix('"')?.strip_suffix('"')?;
+    if inner.contains('"') || inner.contains('\\') {
+        return None;
+    }
+    Some(inner)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseAction {
+    Quit,
+    Tray,
+}
+
+impl Default for CloseAction {
+    fn default() -> Self {
+        Self::Quit
+    }
+}
+
+impl CloseAction {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Quit => "quit",
+            Self::Tray => "tray",
+        }
+    }
+
+    fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "quit" => Some(Self::Quit),
+            "tray" => Some(Self::Tray),
+            _ => None,
+        }
+    }
+
+    fn toggled(self) -> Self {
+        match self {
+            Self::Quit => Self::Tray,
+            Self::Tray => Self::Quit,
+        }
+    }
+
+    fn menu_label(self) -> &'static str {
+        match self {
+            Self::Tray => "关闭窗口时：最小化到托盘",
+            Self::Quit => "关闭窗口时：直接退出",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct DesktopPrefs {
+    close_action: CloseAction,
+}
+
+impl DesktopPrefs {
+    fn to_json(self) -> String {
+        format!(
+            "{{\n  \"close_action\": \"{}\"\n}}\n",
+            self.close_action.as_str()
+        )
+    }
+
+    fn parse_json(text: &str) -> Option<Self> {
+        let trimmed = text.trim();
+        if !trimmed.starts_with('{') || !trimmed.ends_with('}') {
+            return None;
+        }
+        let raw_action = parse_json_string(trimmed, "close_action")?;
+        let close_action = CloseAction::parse(raw_action)?;
+        Some(Self { close_action })
+    }
+}
+
+fn desktop_prefs_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("desktop-prefs.json")
+}
+
+fn load_desktop_prefs(data_dir: &Path) -> DesktopPrefs {
+    let path = desktop_prefs_path(data_dir);
+    match fs::read_to_string(path) {
+        Ok(content) => DesktopPrefs::parse_json(&content).unwrap_or_default(),
+        Err(_) => DesktopPrefs::default(),
+    }
+}
+
+fn save_desktop_prefs(data_dir: &Path, prefs: &DesktopPrefs) {
+    let path = desktop_prefs_path(data_dir);
+    let tmp = data_dir.join("desktop-prefs.json.tmp");
+    let encoded = prefs.to_json();
+    if fs::write(&tmp, &encoded).is_ok() && fs::rename(&tmp, &path).is_err() {
+        let _ = fs::write(&path, &encoded);
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseWindowDecision {
+    AllowClose,
+    HideToTray,
+    IgnorePendingConfirm,
+    ConfirmActiveTasks,
+}
+
+fn resolve_close_window_decision(
+    close_action: CloseAction,
+    headless_smoke: bool,
+    force_close: bool,
+    close_confirming: bool,
+    probe_active: impl FnOnce() -> ActiveTasksSummary,
+) -> (CloseWindowDecision, ActiveTasksSummary) {
+    if headless_smoke || force_close {
+        return (CloseWindowDecision::AllowClose, ActiveTasksSummary::default());
+    }
+    if close_action == CloseAction::Tray {
+        return (CloseWindowDecision::HideToTray, ActiveTasksSummary::default());
+    }
+    if close_confirming {
+        return (
+            CloseWindowDecision::IgnorePendingConfirm,
+            ActiveTasksSummary::default(),
+        );
+    }
+    let active = probe_active();
+    if active.total() > 0 {
+        (CloseWindowDecision::ConfirmActiveTasks, active)
+    } else {
+        (CloseWindowDecision::AllowClose, active)
+    }
+}
+
 fn window_state_path(data_dir: &Path) -> PathBuf {
     data_dir.join("window-state.json")
 }
@@ -1590,6 +1723,9 @@ fn main() {
     let manager_for_exit = Arc::clone(&manager);
 
     let initial_window_state = load_window_state(&paths.data_dir);
+    let initial_desktop_prefs = load_desktop_prefs(&paths.data_dir);
+    let desktop_prefs = Arc::new(Mutex::new(initial_desktop_prefs));
+    let desktop_prefs_for_setup = Arc::clone(&desktop_prefs);
     let tracker = Arc::new(Mutex::new(WindowStateTracker {
         state: initial_window_state.clone(),
         last_saved: Instant::now(),
@@ -1695,6 +1831,7 @@ fn main() {
             let tracker_for_events = Arc::clone(&tracker_for_setup);
             let data_dir_for_events = manager_for_setup.data_dir().to_path_buf();
             let manager_for_close = Arc::clone(&manager_for_setup);
+            let prefs_for_close = Arc::clone(&desktop_prefs_for_setup);
             let force_close = Arc::new(AtomicBool::new(false));
             let close_confirming = Arc::new(AtomicBool::new(false));
             let close_confirming_for_tray = Arc::clone(&close_confirming);
@@ -1766,32 +1903,47 @@ fn main() {
                         guard.last_saved = Instant::now();
                     }
 
-                    if headless_smoke || force_close.load(Ordering::SeqCst) {
-                        return;
-                    }
-                    if close_confirming.load(Ordering::SeqCst) {
-                        api.prevent_close();
-                        return;
-                    }
-                    let active = manager_for_close.probe_active_tasks();
-                    if active.total() > 0 {
-                        api.prevent_close();
-                        if !close_confirming.swap(true, Ordering::SeqCst) {
-                            let win_to_close = win_for_events.clone();
-                            let allow_flag = Arc::clone(&force_close);
-                            let confirming_flag = Arc::clone(&close_confirming);
-                            let msg = format_active_tasks_confirm_message(active, "退出");
-                            thread::spawn(move || {
-                                let confirmed = win_platform::confirm_warning_dialog(
-                                    "确认退出 Dramaticer",
-                                    &msg,
-                                );
-                                confirming_flag.store(false, Ordering::SeqCst);
-                                if confirmed {
-                                    allow_flag.store(true, Ordering::SeqCst);
-                                    let _ = win_to_close.close();
-                                }
-                            });
+                    let close_action = prefs_for_close
+                        .lock()
+                        .map(|g| g.close_action)
+                        .unwrap_or_default();
+                    let (decision, active) = resolve_close_window_decision(
+                        close_action,
+                        headless_smoke,
+                        force_close.load(Ordering::SeqCst),
+                        close_confirming.load(Ordering::SeqCst),
+                        || manager_for_close.probe_active_tasks(),
+                    );
+                    match decision {
+                        CloseWindowDecision::AllowClose => return,
+                        CloseWindowDecision::HideToTray => {
+                            api.prevent_close();
+                            let _ = win_for_events.hide();
+                            return;
+                        }
+                        CloseWindowDecision::IgnorePendingConfirm => {
+                            api.prevent_close();
+                            return;
+                        }
+                        CloseWindowDecision::ConfirmActiveTasks => {
+                            api.prevent_close();
+                            if !close_confirming.swap(true, Ordering::SeqCst) {
+                                let win_to_close = win_for_events.clone();
+                                let allow_flag = Arc::clone(&force_close);
+                                let confirming_flag = Arc::clone(&close_confirming);
+                                let msg = format_active_tasks_confirm_message(active, "退出");
+                                thread::spawn(move || {
+                                    let confirmed = win_platform::confirm_warning_dialog(
+                                        "确认退出 Dramaticer",
+                                        &msg,
+                                    );
+                                    confirming_flag.store(false, Ordering::SeqCst);
+                                    if confirmed {
+                                        allow_flag.store(true, Ordering::SeqCst);
+                                        let _ = win_to_close.close();
+                                    }
+                                });
+                            }
                         }
                     }
                 }
@@ -1817,6 +1969,17 @@ fn main() {
                 MenuItem::with_id(app, "restart", "重启后端服务", true, None::<&str>)?;
             let data_item =
                 MenuItem::with_id(app, "data_dir", "打开数据目录", true, None::<&str>)?;
+            let initial_close_action = desktop_prefs_for_setup
+                .lock()
+                .map(|g| g.close_action)
+                .unwrap_or_default();
+            let toggle_close_item = MenuItem::with_id(
+                app,
+                "toggle_close_action",
+                initial_close_action.menu_label(),
+                true,
+                None::<&str>,
+            )?;
             let sep = PredefinedMenuItem::separator(app)?;
             let quit_item =
                 MenuItem::with_id(app, "quit", "退出 Dramaticer", true, None::<&str>)?;
@@ -1828,12 +1991,15 @@ fn main() {
                     &copy_url_item,
                     &restart_item,
                     &data_item,
+                    &toggle_close_item,
                     &sep,
                     &quit_item,
                 ],
             )?;
 
             let manager_for_menu = Arc::clone(&manager_for_setup);
+            let prefs_for_menu = Arc::clone(&desktop_prefs_for_setup);
+            let toggle_close_item_for_menu = toggle_close_item.clone();
             let tooltip_text = if manager_for_setup.current_recovery_notice().is_some() {
                 format!("Dramaticer（已降级启动 · {current_url}）")
             } else {
@@ -1893,6 +2059,17 @@ fn main() {
                         });
                     }
                     "data_dir" => open_folder(manager_for_menu.data_dir()),
+                    "toggle_close_action" => {
+                        let next_prefs = if let Ok(mut guard) = prefs_for_menu.lock() {
+                            guard.close_action = guard.close_action.toggled();
+                            *guard
+                        } else {
+                            return;
+                        };
+                        save_desktop_prefs(manager_for_menu.data_dir(), &next_prefs);
+                        let _ =
+                            toggle_close_item_for_menu.set_text(next_prefs.close_action.menu_label());
+                    }
                     "quit" => {
                         if headless_smoke {
                             manager_for_menu.shutdown();
@@ -2348,5 +2525,149 @@ mod tests {
         let eb = event_name_for_data_dir(Path::new("c:\\dramaticer\\data"));
         assert_eq!(ea, eb);
         assert!(ea.starts_with("Local\\DramaticerDesktopWakeEvent_"));
+    }
+
+    #[test]
+    fn desktop_prefs_round_trip_corrupted_fallback_and_persistence() {
+        assert_eq!(DesktopPrefs::default().close_action, CloseAction::Quit);
+        assert_eq!(
+            CloseAction::Tray.menu_label(),
+            "关闭窗口时：最小化到托盘"
+        );
+        assert_eq!(CloseAction::Quit.menu_label(), "关闭窗口时：直接退出");
+        assert_eq!(CloseAction::Quit.toggled(), CloseAction::Tray);
+        assert_eq!(CloseAction::Tray.toggled(), CloseAction::Quit);
+
+        for action in [CloseAction::Quit, CloseAction::Tray] {
+            let prefs = DesktopPrefs {
+                close_action: action,
+            };
+            let encoded = prefs.to_json();
+            assert_eq!(DesktopPrefs::parse_json(&encoded), Some(prefs));
+        }
+
+        // 宽松空白与格式变化应正常解析，损坏/非法值必须安全返回 None。
+        assert_eq!(
+            DesktopPrefs::parse_json(r#"{"close_action":"tray"}"#),
+            Some(DesktopPrefs {
+                close_action: CloseAction::Tray
+            })
+        );
+        for bad in [
+            "",
+            "{ broken",
+            "{}",
+            r#"{"close_action": "minimize"}"#,
+            r#"{"close_action": 123}"#,
+            r#"{"close_action": true}"#,
+            r#"{"close_action": "tray\"}"#,
+        ] {
+            assert_eq!(
+                DesktopPrefs::parse_json(bad),
+                None,
+                "expected None for invalid desktop-prefs json: {bad}"
+            );
+        }
+
+        // 落盘读写与损坏文件安全回退默认值。
+        let dir = make_temp_test_dir("desktop-prefs");
+        assert_eq!(load_desktop_prefs(&dir), DesktopPrefs::default());
+
+        let tray_prefs = DesktopPrefs {
+            close_action: CloseAction::Tray,
+        };
+        save_desktop_prefs(&dir, &tray_prefs);
+        assert!(desktop_prefs_path(&dir).exists());
+        assert!(!dir.join("desktop-prefs.json.tmp").exists());
+        assert_eq!(load_desktop_prefs(&dir), tray_prefs);
+
+        let quit_prefs = DesktopPrefs {
+            close_action: CloseAction::Quit,
+        };
+        save_desktop_prefs(&dir, &quit_prefs);
+        assert_eq!(load_desktop_prefs(&dir), quit_prefs);
+
+        fs::write(desktop_prefs_path(&dir), "{ corrupted json").unwrap();
+        assert_eq!(
+            load_desktop_prefs(&dir),
+            DesktopPrefs::default(),
+            "corrupted desktop-prefs.json must safely fall back to default"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_window_decision_respects_tray_vs_quit_and_active_tasks() {
+        let mut probed = false;
+        let (decision, _) = resolve_close_window_decision(
+            CloseAction::Tray,
+            false,
+            false,
+            false,
+            || {
+                probed = true;
+                ActiveTasksSummary {
+                    active_turns: 2,
+                    active_assistants: 0,
+                }
+            },
+        );
+        assert_eq!(decision, CloseWindowDecision::HideToTray);
+        assert!(
+            !probed,
+            "hide-to-tray must not block or interrupt active tasks with a close probe"
+        );
+
+        let (headless_decision, _) = resolve_close_window_decision(
+            CloseAction::Tray,
+            true,
+            false,
+            false,
+            ActiveTasksSummary::default,
+        );
+        assert_eq!(headless_decision, CloseWindowDecision::AllowClose);
+
+        let (force_decision, _) = resolve_close_window_decision(
+            CloseAction::Tray,
+            false,
+            true,
+            false,
+            ActiveTasksSummary::default,
+        );
+        assert_eq!(force_decision, CloseWindowDecision::AllowClose);
+
+        let (quit_idle, _) = resolve_close_window_decision(
+            CloseAction::Quit,
+            false,
+            false,
+            false,
+            ActiveTasksSummary::default,
+        );
+        assert_eq!(quit_idle, CloseWindowDecision::AllowClose);
+
+        let (quit_busy, summary) = resolve_close_window_decision(
+            CloseAction::Quit,
+            false,
+            false,
+            false,
+            || ActiveTasksSummary {
+                active_turns: 1,
+                active_assistants: 1,
+            },
+        );
+        assert_eq!(quit_busy, CloseWindowDecision::ConfirmActiveTasks);
+        assert_eq!(summary.total(), 2);
+
+        let (quit_confirming, _) = resolve_close_window_decision(
+            CloseAction::Quit,
+            false,
+            false,
+            true,
+            || ActiveTasksSummary {
+                active_turns: 1,
+                active_assistants: 0,
+            },
+        );
+        assert_eq!(quit_confirming, CloseWindowDecision::IgnorePendingConfirm);
     }
 }
