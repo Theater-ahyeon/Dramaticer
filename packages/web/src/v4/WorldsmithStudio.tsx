@@ -32,6 +32,38 @@ const STATUS_LABEL: Readonly<Record<WorldsmithSessionStatus, string>> = {
 	error: "异常",
 };
 
+export interface WorldsmithReadinessItem {
+	readonly id: "title" | "world" | "characters" | "opening";
+	readonly label: string;
+	readonly done: boolean;
+}
+
+export function computeWorldsmithReadiness(
+	draft: WorldsmithDraftView | null,
+): readonly WorldsmithReadinessItem[] {
+	const hasTitle =
+		draft !== null &&
+		draft.title.trim().length > 0 &&
+		draft.title.trim() !== "未命名故事";
+	const hasWorld =
+		draft !== null &&
+		(draft.summary.trim().length > 0 ||
+			draft.worldAxioms.some(
+				(item) =>
+					item.title.trim().length > 0 && item.content.trim().length > 0,
+			));
+	const hasCharacters = Boolean(
+		draft?.entities.some((item) => item.name.trim().length > 0),
+	);
+	const hasOpening = draft !== null && draft.openingGreeting.trim().length > 0;
+	return [
+		{ id: "title", label: "标题", done: hasTitle },
+		{ id: "world", label: "世界观", done: hasWorld },
+		{ id: "characters", label: "角色", done: hasCharacters },
+		{ id: "opening", label: "开场白", done: hasOpening },
+	];
+}
+
 function hasIncompleteDraftItems(value: WorldsmithDraftView): boolean {
 	return (
 		value.worldAxioms.some(
@@ -435,7 +467,7 @@ export function WorldsmithStudio() {
 		}
 	};
 
-	const handleFinalize = async () => {
+	const handleFinalize = async (forceNew = false) => {
 		if (!session || !draft) return;
 		const hadIncomplete = hasIncompleteDraftItems(draft);
 		setBusy(true);
@@ -447,6 +479,7 @@ export function WorldsmithStudio() {
 				title: draft.title,
 				personaId: draft.personaId,
 				personaText: draft.personaText,
+				...(forceNew ? { forceNew: true } : {}),
 			});
 			applyLoadedSession(result.session);
 			await refreshList();
@@ -486,6 +519,9 @@ export function WorldsmithStudio() {
 		draft === null
 			? 0
 			: draft.worldAxioms.length + draft.entities.length + draft.skills.length;
+	const readiness = computeWorldsmithReadiness(draft);
+	const readinessDoneCount = readiness.filter((item) => item.done).length;
+	const canFinalizeDraft = readinessDoneCount > 0;
 
 	return (
 		<section className="ws-studio" data-view="worldsmith">
@@ -527,6 +563,23 @@ export function WorldsmithStudio() {
 									? "原定稿已移出书架"
 									: STATUS_LABEL[session.status]}
 						</span>
+					) : null}
+					{draft !== null ? (
+						<div
+							className="ws-readiness"
+							aria-label={`世界草案完成度：${readinessDoneCount}/${readiness.length}`}
+						>
+							{readiness.map((item) => (
+								<span
+									key={item.id}
+									className="ws-readiness-item"
+									data-done={item.done}
+								>
+									{item.done ? "✓ " : ""}
+									{item.label}
+								</span>
+							))}
+						</div>
 					) : null}
 				</div>
 
@@ -614,18 +667,38 @@ export function WorldsmithStudio() {
 						导出故事包
 					</button>
 					{session?.finalizedStoryId && !session.finalizedStoryArchived ? (
-						<Link
-							className="btn gold sm"
-							to={`/stories/${encodeURIComponent(session.finalizedStoryId)}/play`}
-						>
-							继续游玩
-						</Link>
+						<>
+							<Link
+								className="btn gold sm"
+								to={`/stories/${encodeURIComponent(session.finalizedStoryId)}/play`}
+							>
+								继续游玩
+							</Link>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy || isRunning || !session || !canFinalizeDraft}
+								title={
+									canFinalizeDraft
+										? "保留原故事，按当前世界草案再生成一个新故事"
+										: "请先补充标题、世界观、角色或开场白"
+								}
+								onClick={() => void handleFinalize(true)}
+							>
+								按当前草案新建故事
+							</button>
+						</>
 					) : (
 						<button
 							type="button"
 							className="btn gold sm"
-							disabled={busy || isRunning || !session}
-							onClick={() => void handleFinalize()}
+							disabled={busy || isRunning || !session || !canFinalizeDraft}
+							title={
+								canFinalizeDraft
+									? undefined
+									: "请先在对话或草案中补充标题、世界观、角色或开场白"
+							}
+							onClick={() => void handleFinalize(false)}
 						>
 							生成故事并开始游玩
 						</button>
@@ -644,7 +717,7 @@ export function WorldsmithStudio() {
 
 			{session?.finalizedStoryId && !session.finalizedStoryArchived ? (
 				<p className="ws-note">
-					该构思已定稿生成故事；此处继续修改仅保存在构思草案中，不会改写已生成的故事。
+					该构思已定稿生成故事；此处继续修改仅保存在当前草案中，不会改写已生成的故事，可点击「按当前草案新建故事」另建一局。
 				</p>
 			) : null}
 
@@ -704,7 +777,7 @@ export function WorldsmithStudio() {
 					</div>
 					<div className="ws-pane ws-skeleton-pane">
 						<div className="ws-pane-head">
-							<h2>活体草案</h2>
+							<h2>世界草案</h2>
 						</div>
 						<div className="ws-skeleton-body">
 							<span className="ws-skel-line" style={{ width: "44%" }} />
@@ -742,7 +815,7 @@ export function WorldsmithStudio() {
 							aria-selected={mobileTab === "draft"}
 							onClick={() => setMobileTab("draft")}
 						>
-							活体草案{draftCount > 0 ? ` (${draftCount})` : ""}
+							世界草案{draftCount > 0 ? ` (${draftCount})` : ""}
 						</button>
 					</div>
 					<div className="ws-grid" data-mobile-tab={mobileTab}>

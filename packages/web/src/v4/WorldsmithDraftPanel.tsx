@@ -49,7 +49,7 @@ export function WorldsmithDraftPanel({
 	return (
 		<section className="ws-pane ws-draft-pane" aria-label="世界草案编辑区">
 			<div className="ws-pane-head">
-				<h2>活体草案</h2>
+				<h2>世界草案</h2>
 				<span className="ws-subtitle">
 					法则 {draft.worldAxioms.length} · 角色 {draft.entities.length} · 技能{" "}
 					{draft.skills.length}

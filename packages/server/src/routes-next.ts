@@ -538,12 +538,21 @@ function storyFloors(
 								)
 							: null;
 				const prefixStabilityRate = cache?.prefixStabilityRate ?? null;
+				const effectiveMode =
+					trace.plan !== undefined ? "plan" : trace.turnMode;
+				const totalMs = trace.deep?.durationMs ?? trace.timing.durationMs;
+				const firstTokenMs = trace.timing.firstTokenMs;
+				const waitMs =
+					effectiveMode === "plan" ? totalMs : (firstTokenMs ?? totalMs);
 				cost = {
 					input: trace.llm.usage.promptTokens,
 					output: trace.llm.usage.completionTokens,
 					cached: trace.llm.usage.cachedTokens,
-					waitMs: trace.timing.firstTokenMs,
-					mode: trace.turnMode,
+					waitMs,
+					firstTokenMs,
+					totalMs,
+					mode: effectiveMode,
+					...(trace.plan === undefined ? {} : { plan: trace.plan }),
 					prefixStabilityRate,
 					...(cache?.stablePrefixBytes === undefined
 						? {}
@@ -570,7 +579,10 @@ function storyFloors(
 								prefixRebuildReason: cache.prefixRebuildReason ?? null,
 								cachedTokensRate,
 								degraded: cache.degraded,
+								degradationReason: cache.degradationReason ?? null,
 								breakFloor: cache.breakFloor ?? null,
+								coldPrefixHash: cache.coldPrefixHash ?? null,
+								zoneTokens: cache.zoneTokens ?? null,
 							}
 						: null,
 				};

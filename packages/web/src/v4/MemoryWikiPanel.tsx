@@ -648,7 +648,8 @@ export function MemoryWikiPanel({
 					data-selected-param={page.id === pageParam ? "true" : undefined}
 				>
 					<div className="page-head">
-						{page.kind === "character" || page.kind === "人物" ? (
+						{(page.kind === "character" || page.kind === "人物") &&
+						(data.portraitNames ?? []).includes(page.name) ? (
 							<img
 								key={page.id}
 								className="portrait"
@@ -656,7 +657,7 @@ export function MemoryWikiPanel({
 								alt={`${page.name}的立绘`}
 								width={48}
 								height={64}
-								// 只有卡里带立绘的人物才有图，其余页面不占位。
+								// 若磁盘媒体缺失则隐藏占位，常规无立绘角色不发请求。
 								onError={(event) => {
 									event.currentTarget.hidden = true;
 								}}

@@ -29,8 +29,8 @@ test("从书架进入创世工坊共创、导入 SKILL.md、导出故事包并�
 		timeout: 25_000,
 	});
 
-	// 右侧活体草案同步更新（移动端先切到活体草案分页）
-	const mobDraftTab = page.getByRole("tab", { name: /^活体草案/ });
+	// 右侧世界草案同步更新（移动端先切到世界草案分页）
+	const mobDraftTab = page.getByRole("tab", { name: /^世界草案/ });
 	if (await mobDraftTab.isVisible().catch(() => false)) {
 		await mobDraftTab.click();
 	}

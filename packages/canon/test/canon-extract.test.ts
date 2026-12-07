@@ -612,4 +612,50 @@ describe("原著按章抽取", () => {
 		expect(roster.every((item) => item.name !== "师父")).toBe(true);
 		expect(roster.length).toBeGreaterThan(0);
 	});
+
+	it("抽取请求显式禁用思考并在 finishReason=length 时自动提升上限重试；重试仍截断时给出明确中文提示", async () => {
+		const store = openStore();
+		const book = makeBook(store, [
+			{ title: "第一章", paragraphs: ["林言推开山门。"] },
+			{ title: "第二章", paragraphs: ["林言走入殿内。"] },
+		]);
+		const seenRequests: LlmRequest[] = [];
+		let ch1Attempts = 0;
+		const client: LlmClient = {
+			async complete(request) {
+				seenRequests.push(request);
+				const user = userText(request);
+				if (user.includes('序号="1"')) {
+					ch1Attempts += 1;
+					if (ch1Attempts === 1) {
+						return {
+							...result('{"events": [{"title": "被截断'),
+							finishReason: "length",
+							stopReason: "length",
+						};
+					}
+					return result(genericResponse(user));
+				}
+				return {
+					...result('{"events": ['),
+					finishReason: "length",
+					stopReason: "length",
+				};
+			},
+		};
+		const extraction = await runCanonBookExtraction({
+			store,
+			client,
+			model: "background",
+			bookId: book.id,
+		});
+		expect(seenRequests.every((req) => req.reasoning === "off")).toBe(true);
+		expect(seenRequests[0]?.maxTokens).toBe(4_096);
+		expect(seenRequests[1]?.maxTokens).toBe(8_192);
+		expect(extraction.status).toBe("failed");
+		expect(extraction.doneChapters).toBe(1);
+		expect(extraction.failedChapters).toBe(1);
+		expect(extraction.lastError).toContain("达到输出上限被截断");
+		expect(extraction.lastError).not.toContain("没有 JSON 对象");
+	});
 });

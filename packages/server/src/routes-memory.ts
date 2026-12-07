@@ -120,6 +120,9 @@ export async function handleMemoryRoute(
 				timeline: readMemoryTimeline(store, storyId),
 				prefs: readMemoryPrefs(store, storyId),
 				rejections: store.listMemoryRejections(storyId, 30),
+				portraitNames: store
+					.listStoryMedia(storyId, "portrait")
+					.map((item) => item.name),
 			};
 			sendJson(res, 200, view);
 			return true;

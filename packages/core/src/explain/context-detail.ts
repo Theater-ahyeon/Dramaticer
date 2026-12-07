@@ -12,6 +12,11 @@ import {
 	type ContextMessage,
 	WRITING_CONTRACT_SEGMENT_ID,
 } from "../context/template.js";
+import type {
+	CompiledZoneTokens,
+	PrefixRebuildReason,
+} from "../domain/trace.js";
+import type { TurnTrace } from "../domain/turn-trace.js";
 import type { StoryStore } from "../store/story-store.js";
 
 export type ContextBlockZone =
@@ -78,6 +83,23 @@ export interface ContextDetailSkippedItem {
 	readonly itemSource: ContextItemSource;
 }
 
+export interface NodeContextCacheSummary {
+	readonly hitTokens: number | null;
+	readonly promptTokens: number | null;
+	readonly source: "channel" | "none";
+	readonly prefixStabilityRate: number | null;
+	readonly prefixRebuildReason: PrefixRebuildReason | null;
+	readonly cachedTokensRate: number | null;
+	readonly degraded: boolean;
+	readonly degradationReason: string | null;
+	readonly breakFloor: number | null;
+	readonly coldPrefixHash: string | null;
+	readonly prefixBytes: number | null;
+	readonly previousPrefixBytes: number | null;
+	readonly stablePrefixBytes: number | null;
+	readonly zoneTokens: CompiledZoneTokens | null;
+}
+
 export interface NodeContextDetail {
 	readonly storyId: string;
 	readonly nodeId: string;
@@ -91,6 +113,7 @@ export interface NodeContextDetail {
 	readonly missingSlots: readonly ContextDetailSkippedItem[];
 	readonly conditionFalse: readonly ContextDetailSkippedItem[];
 	readonly queuedReinjects: readonly ContextReinjectEntry[];
+	readonly cache: NodeContextCacheSummary | null;
 }
 
 const ZONE_LABELS: Readonly<Record<ContextBlockZone, string>> = {
@@ -346,6 +369,37 @@ function buildEntryItems(
 	}));
 }
 
+function buildNodeContextCacheSummary(
+	trace: TurnTrace,
+): NodeContextCacheSummary | null {
+	const cache = trace.cache;
+	if (cache === undefined) return null;
+	const hitTokens = cache.hitTokens ?? trace.llm.usage.cachedTokens;
+	const promptTokens = cache.promptTokens ?? trace.llm.usage.promptTokens;
+	const cachedTokensRate =
+		cache.cachedTokensRate !== undefined
+			? cache.cachedTokensRate
+			: hitTokens !== null && promptTokens !== null && promptTokens > 0
+				? Math.min(1, hitTokens / promptTokens)
+				: null;
+	return {
+		hitTokens,
+		promptTokens,
+		source: cache.source,
+		prefixStabilityRate: cache.prefixStabilityRate ?? null,
+		prefixRebuildReason: cache.prefixRebuildReason ?? null,
+		cachedTokensRate,
+		degraded: cache.degraded === true,
+		degradationReason: cache.degradationReason ?? null,
+		breakFloor: cache.breakFloor ?? null,
+		coldPrefixHash: cache.coldPrefixHash ?? null,
+		prefixBytes: cache.prefixBytes ?? null,
+		previousPrefixBytes: cache.previousPrefixBytes ?? null,
+		stablePrefixBytes: cache.stablePrefixBytes ?? null,
+		zoneTokens: cache.zoneTokens ?? null,
+	};
+}
+
 /** 合并楼层 Trace、上下文包原文与丢弃/未触发分段，返回统一的上下文详情视图。 */
 export function readNodeContextDetail(
 	store: StoryStore,
@@ -369,6 +423,7 @@ export function readNodeContextDetail(
 			missingSlots: [],
 			conditionFalse: [],
 			queuedReinjects,
+			cache: null,
 		};
 	}
 
@@ -538,5 +593,6 @@ export function readNodeContextDetail(
 		missingSlots,
 		conditionFalse,
 		queuedReinjects,
+		cache: buildNodeContextCacheSummary(trace),
 	};
 }

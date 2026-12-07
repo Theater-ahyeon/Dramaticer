@@ -64,6 +64,7 @@ export interface WorldsmithFinalizeRequest {
 	readonly title?: string;
 	readonly personaId?: string | null;
 	readonly personaText?: string;
+	readonly forceNew?: boolean;
 }
 
 export interface WorldsmithFinalizeResult {

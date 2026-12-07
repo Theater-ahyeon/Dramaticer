@@ -163,7 +163,7 @@ export function WorldsmithChatPane({
 				{session.messages.length === 0 && !stream.active ? (
 					<div className="ws-empty-chat">
 						<div>
-							直接描述你想构建的题材、角色、文风或规则，向导会自动把设定同步到右侧活体草案里。点击下方示例可直接填入输入框修改：
+							直接描述你想构建的题材、角色、文风或规则，向导会自动把设定同步到右侧世界草案里。点击下方示例可直接填入输入框修改：
 						</div>
 						<div className="ws-prompt-chips">
 							{QUICK_STARTERS.map((starter, idx) => (
@@ -240,7 +240,10 @@ export function WorldsmithChatPane({
 							</div>
 						) : null}
 						{stream.thinking ? (
-							<div className="ws-thinking-box">{stream.thinking}</div>
+							<details className="ws-thinking-details">
+								<summary>思考过程（{stream.thinking.length} 字）</summary>
+								<div className="ws-thinking-box">{stream.thinking}</div>
+							</details>
 						) : null}
 						<p className="ws-msg-body">
 							{stream.text

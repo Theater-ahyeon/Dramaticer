@@ -1,5 +1,6 @@
 import {
 	type LlmClient,
+	type LlmResult,
 	NO_CONTINUATION,
 	isJsonObject,
 } from "@dramaticer/core";
@@ -22,6 +23,7 @@ import type {
 } from "./types.js";
 
 export const CANON_COMPILE_MAX_TOKENS = 4_096;
+export const CANON_COMPILE_RETRY_MAX_TOKENS = 8_192;
 
 /** 一次合并调用最多带多少个实体名。 */
 export const CANON_MERGE_ENTITIES_PER_CALL = 24;
@@ -63,30 +65,67 @@ export function ensureNotAborted(signal: AbortSignal | undefined): void {
 	if (signal?.aborted) throw new Error("服务关闭，汇编中断");
 }
 
+function isCompileLengthTruncated(
+	result: Pick<LlmResult, "stopReason" | "finishReason">,
+): boolean {
+	return result.stopReason === "length" || result.finishReason === "length";
+}
+
 export async function callCompileModel(
 	options: CanonCompileCallOptions,
 	prompt: CanonPrompt,
 ): Promise<unknown> {
 	const db = canonStore(options.store);
-	const result = await options.client.complete(
+	const messages = [
+		{ role: "system" as const, content: prompt.system },
+		{ role: "user" as const, content: prompt.user },
+	];
+	const recordUsage = (res: LlmResult): void => {
+		const calls = res.cached ? 0 : Math.max(1, res.attempts);
+		const tokens =
+			res.usage.totalTokens ??
+			(res.usage.promptTokens ?? 0) + (res.usage.completionTokens ?? 0);
+		db.addCanonCompilationUsage(options.bookId, calls, tokens);
+	};
+	let activeMaxTokens = CANON_COMPILE_MAX_TOKENS;
+	let result = await options.client.complete(
 		{
-			messages: [
-				{ role: "system", content: prompt.system },
-				{ role: "user", content: prompt.user },
-			],
+			messages,
 			model: options.model,
 			temperature: 0,
-			maxTokens: CANON_COMPILE_MAX_TOKENS,
+			maxTokens: activeMaxTokens,
+			reasoning: "off",
 			...(options.signal === undefined ? {} : { signal: options.signal }),
 		},
 		NO_CONTINUATION,
 	);
-	const calls = result.cached ? 0 : Math.max(1, result.attempts);
-	const tokens =
-		result.usage.totalTokens ??
-		(result.usage.promptTokens ?? 0) + (result.usage.completionTokens ?? 0);
-	db.addCanonCompilationUsage(options.bookId, calls, tokens);
-	return parseCanonCompileResponse(result.text);
+	recordUsage(result);
+	if (isCompileLengthTruncated(result) && !options.signal?.aborted) {
+		activeMaxTokens = CANON_COMPILE_RETRY_MAX_TOKENS;
+		result = await options.client.complete(
+			{
+				messages,
+				model: options.model,
+				temperature: 0,
+				maxTokens: activeMaxTokens,
+				reasoning: "off",
+				...(options.signal === undefined ? {} : { signal: options.signal }),
+			},
+			NO_CONTINUATION,
+		);
+		recordUsage(result);
+	}
+	try {
+		return parseCanonCompileResponse(result.text);
+	} catch (error) {
+		if (isCompileLengthTruncated(result)) {
+			throw new Error(
+				`原著汇编回复达到输出上限被截断（maxTokens=${activeMaxTokens}），未能输出完整 JSON；请关闭模型思考或调高渠道输出上限后重试`,
+				{ cause: error },
+			);
+		}
+		throw error;
+	}
 }
 
 export function readCompileText(value: unknown, label: string): string {
@@ -278,7 +317,7 @@ export async function mergeCanonEntities(
 			candidates: batch.candidates,
 		});
 		const value = await callCompileModel(options, prompt);
-		merges.push(...readMergeGroups(value, new Set(batch.names)));
+		merges.push(...readMergeGroups(value, batchEntities));
 	}
 	db.applyCanonEntityMerges(options.bookId, merges);
 	options.onProgress?.(requireCompilation(db, options.bookId));
@@ -359,47 +398,133 @@ export async function markCanonTurningPoints(
 	return [...turningPoints];
 }
 
-function readMergeGroups(
+/**
+ * 校验并归一模型返回的合并组：
+ * 1. 先建立「已有别名 → 实体主名」映射，模型把别名填入 `names` 或 `canonicalName` 时自动归一并保留别名；
+ * 2. 对确实不在当前批次的孤立名字降级记录告警并跳过，避免单条幻觉名字令整本汇编硬崩溃。
+ */
+export function readMergeGroups(
 	value: unknown,
-	allowed: ReadonlySet<string>,
+	batchEntities: readonly Pick<CanonEntityRecord, "name" | "aliases">[],
 ): readonly CanonEntityMerge[] {
 	if (!isJsonObject(value)) throw new Error("合并回复不是 JSON 对象");
 	const raw = value.merges;
 	if (raw === undefined) return [];
 	if (!Array.isArray(raw)) throw new Error("合并回复里的 merges 必须是数组");
+	const byName = new Map(
+		batchEntities.map((entity) => [entity.name, entity] as const),
+	);
+	const aliasToMain = new Map<string, string>();
+	for (const entity of batchEntities) {
+		for (const alias of entity.aliases) {
+			if (!byName.has(alias) && !aliasToMain.has(alias)) {
+				aliasToMain.set(alias, entity.name);
+			}
+		}
+	}
+	const resolveEntityName = (
+		rawName: string,
+	):
+		| { readonly kind: "main"; readonly mainName: string }
+		| {
+				readonly kind: "alias";
+				readonly mainName: string;
+				readonly alias: string;
+		  }
+		| { readonly kind: "unknown"; readonly rawName: string } => {
+		if (byName.has(rawName)) {
+			return { kind: "main", mainName: rawName };
+		}
+		const mapped = aliasToMain.get(rawName);
+		if (mapped !== undefined) {
+			return { kind: "alias", mainName: mapped, alias: rawName };
+		}
+		return { kind: "unknown", rawName };
+	};
 	const claimed = new Set<string>();
 	const groups: CanonEntityMerge[] = [];
 	for (const item of raw) {
 		if (!isJsonObject(item)) throw new Error("合并组必须是对象");
-		const canonicalName = readCompileText(item.canonicalName, "合并组的标准名");
-		if (!allowed.has(canonicalName)) {
-			throw new Error(`合并组的标准名「${canonicalName}」不在这一批实体里`);
+		const rawCanonical = readCompileText(item.canonicalName, "合并组的标准名");
+		const rawNames = readCompileStringList(item.names, "合并组的名字");
+		if (rawNames.length === 0) {
+			throw new Error(`合并组「${rawCanonical}」没有给出名字`);
 		}
-		const names = readCompileStringList(item.names, "合并组的名字");
-		if (names.length === 0) {
-			throw new Error(`合并组「${canonicalName}」没有给出名字`);
+		const extraAliases = new Set<string>();
+		const resolvedCanonical = resolveEntityName(rawCanonical);
+		let canonicalName: string | null = null;
+		if (resolvedCanonical.kind === "main") {
+			canonicalName = resolvedCanonical.mainName;
+		} else if (resolvedCanonical.kind === "alias") {
+			canonicalName = resolvedCanonical.mainName;
+			extraAliases.add(resolvedCanonical.alias);
+		} else {
+			console.warn(
+				`[canon] 全书汇编合并组标准名「${rawCanonical}」不在当前批次，尝试按组内成员归一`,
+			);
 		}
-		if (!names.includes(canonicalName)) {
-			throw new Error(`合并组「${canonicalName}」的 names 必须包含它自己`);
-		}
-		for (const name of names) {
-			if (!allowed.has(name)) {
-				throw new Error(`合并组里的名字「${name}」不在这一批实体里`);
+		const normalizedNames: string[] = [];
+		const addNormalized = (mainName: string): void => {
+			if (!normalizedNames.includes(mainName)) normalizedNames.push(mainName);
+		};
+		for (const rawName of rawNames) {
+			const resolved = resolveEntityName(rawName);
+			if (resolved.kind === "main") {
+				addNormalized(resolved.mainName);
+			} else if (resolved.kind === "alias") {
+				addNormalized(resolved.mainName);
+				extraAliases.add(resolved.alias);
+			} else {
+				console.warn(
+					`[canon] 全书汇编忽略合并组「${rawCanonical}」中不在当前批次的孤立名字「${rawName}」`,
+				);
 			}
+		}
+		if (canonicalName === null) {
+			const fallbackCanonical = normalizedNames[0];
+			if (fallbackCanonical === undefined) {
+				console.warn(
+					`[canon] 全书汇编跳过无有效实体的合并组「${rawCanonical}」`,
+				);
+				continue;
+			}
+			canonicalName = fallbackCanonical;
+			extraAliases.add(rawCanonical);
+		} else if (!normalizedNames.includes(canonicalName)) {
+			normalizedNames.unshift(canonicalName);
+		}
+		const effectiveNames: string[] = [];
+		for (const name of normalizedNames) {
 			if (claimed.has(name)) {
-				throw new Error(`实体「${name}」出现在多个合并组里`);
+				console.warn(`[canon] 全书汇编跳过已在前序合并组归并的实体「${name}」`);
+				continue;
 			}
 			claimed.add(name);
+			effectiveNames.push(name);
 		}
-		const aliases = readCompileStringList(item.aliases, "合并组的别名").filter(
-			(alias) => !names.includes(alias),
-		);
+		const firstEffective = effectiveNames[0];
+		if (firstEffective === undefined) continue;
+		const finalCanonical = effectiveNames.includes(canonicalName)
+			? canonicalName
+			: firstEffective;
+		const aliases = [
+			...new Set([
+				...readCompileStringList(item.aliases, "合并组的别名"),
+				...extraAliases,
+			]),
+		].filter((alias) => !effectiveNames.includes(alias));
+		const existingAliases = new Set(byName.get(finalCanonical)?.aliases ?? []);
+		const hasNewAlias = aliases.some((alias) => !existingAliases.has(alias));
+		if (effectiveNames.length === 1 && !hasNewAlias) {
+			claimed.delete(finalCanonical);
+			continue;
+		}
 		groups.push({
-			canonicalName,
-			aliases: [...new Set(aliases)],
+			canonicalName: finalCanonical,
+			aliases,
 			mergedFrom: [
-				canonicalName,
-				...names.filter((name) => name !== canonicalName),
+				finalCanonical,
+				...effectiveNames.filter((name) => name !== finalCanonical),
 			],
 		});
 	}

@@ -112,6 +112,7 @@ export interface MemoryView {
 		readonly text: string;
 		readonly reason: string;
 	}[];
+	readonly portraitNames?: readonly string[];
 }
 
 export const TABS = [

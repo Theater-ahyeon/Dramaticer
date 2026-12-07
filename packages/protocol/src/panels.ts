@@ -42,6 +42,7 @@ import type {
 	MemoryStateItem,
 	MemoryTimelineScene,
 	MilestoneDeviation,
+	NodeContextCacheSummary,
 	NodeContextDetail,
 	NodeRewriteMode,
 	NodeRewriteRange,
@@ -479,6 +480,7 @@ export type {
 	ContextDetailCategoryItem,
 	ContextDetailDroppedItem,
 	ContextDetailSkippedItem,
+	NodeContextCacheSummary,
 };
 
 /** 一次性上下文再注入队列条目。 */
@@ -555,6 +557,8 @@ export interface StoryMemoryView {
 	readonly timeline: readonly MemoryTimelineScene[];
 	readonly prefs: readonly MemoryPref[];
 	readonly rejections: readonly StoryMemoryRejectionView[];
+	/** 已有立绘的角色名列表；用于避免前端对无立绘角色发出 404 请求。 */
+	readonly portraitNames?: readonly string[];
 }
 
 export interface NotebookHistoryView {

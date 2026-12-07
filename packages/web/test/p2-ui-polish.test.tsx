@@ -16,7 +16,7 @@ import {
 import { VisualProfileList } from "../src/v4/VisualProfileList";
 import { WorldsmithChatPane } from "../src/v4/WorldsmithChatPane";
 import { WorldsmithSkillTab } from "../src/v4/WorldsmithSkillTab";
-import { describeTurnMode } from "../src/v4/trace-view";
+import { describeTurnMode } from "../src/v4/director-view";
 import { TOAST_UNDO_MS, ToastProvider } from "../src/v4/ui";
 
 function emptyWantFixture(
@@ -103,6 +103,7 @@ describe("P2 视觉打磨与 GLOSSARY（G7）回归测试", () => {
 
 	it("G7：原著、视觉档案、创世工坊与追踪视图不泄露英文枚举或旧术语", () => {
 		expect(describeTurnMode("fast")).toBe("快速");
+		expect(describeTurnMode("plan")).toBe("规划");
 		expect(describeTurnMode("deep")).toBe("深度");
 
 		const canonHtml = renderToStaticMarkup(

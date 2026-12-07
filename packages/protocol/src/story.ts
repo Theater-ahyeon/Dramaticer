@@ -3,6 +3,7 @@ import type {
 	BackgroundJobCounts,
 	BackgroundJobStatus,
 	CardDependencyReport,
+	CompiledZoneTokens,
 	NodeRewriteRange,
 	NodeTurnKind,
 	TimelineNode,
@@ -340,7 +341,25 @@ export interface FloorCostCacheSummary {
 	readonly prefixRebuildReason?: string | null;
 	readonly cachedTokensRate?: number | null;
 	readonly degraded?: boolean;
+	readonly degradationReason?: string | null;
 	readonly breakFloor?: number | null;
+	readonly coldPrefixHash?: string | null;
+	readonly zoneTokens?: CompiledZoneTokens | null;
+}
+
+/** 规划写法单个固定阶段的耗时与用量。 */
+export interface FloorCostPlanPhase {
+	readonly name: string;
+	readonly durationMs: number;
+	readonly promptTokens: number | null;
+	readonly completionTokens: number | null;
+}
+
+/** 规划写法阶段摘要。 */
+export interface FloorCostPlanSummary {
+	readonly prepared: boolean;
+	readonly schedule: readonly string[];
+	readonly phases: readonly FloorCostPlanPhase[];
 }
 
 /** `/api/stories/:id/floors` 返回的单楼耗时与双口径缓存开销。 */
@@ -349,7 +368,10 @@ export interface FloorCost {
 	readonly output: number | null;
 	readonly cached: number | null;
 	readonly waitMs: number | null;
+	readonly firstTokenMs?: number | null;
+	readonly totalMs?: number | null;
 	readonly mode: string;
+	readonly plan?: FloorCostPlanSummary | null;
 	readonly prefixStabilityRate?: number | null;
 	readonly stablePrefixBytes?: number;
 	readonly prefixBytes?: number;
