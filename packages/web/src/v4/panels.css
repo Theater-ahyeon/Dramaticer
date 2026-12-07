@@ -1355,23 +1355,32 @@ button.scene-control[aria-pressed="true"] {
 	font-size: 0.8rem;
 }
 
+.assistant-mobile-conv-bar {
+	display: none;
+	align-items: center;
+	gap: 6px;
+	padding: 8px 10px;
+	border-bottom: 1px solid var(--border);
+	background: var(--surface);
+}
+
+.assistant-mobile-conv-bar select {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
 @media (max-width: 720px) {
-	.assistant-body {
-		grid-template-columns: 1fr;
-		grid-template-rows: minmax(96px, 0.34fr) minmax(0, 1.66fr);
+	.assistant-mobile-conv-bar {
+		display: flex;
 	}
 
-	.assistant-body[data-view="review"] {
+	.assistant-body {
+		grid-template-columns: 1fr;
 		grid-template-rows: minmax(0, 1fr);
 	}
 
-	.assistant-body[data-view="review"] .assistant-conversations {
-		display: none;
-	}
-
 	.assistant-conversations {
-		border-right: 0;
-		border-bottom: 1px solid var(--border);
+		display: none;
 	}
 }
 
@@ -1473,4 +1482,195 @@ button.scene-control[aria-pressed="true"] {
 	justify-content: space-between;
 	gap: 8px;
 	flex-wrap: wrap;
+}
+
+/* 创世工坊完成度指示与可折叠思考 */
+.ws-readiness {
+	display: inline-flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px;
+}
+
+.ws-readiness-item {
+	padding: 2px 7px;
+	border-radius: 999px;
+	font-size: 11.5px;
+	border: 1px solid var(--line);
+	background: var(--soft);
+	color: var(--muted);
+}
+
+.ws-readiness-item[data-done="true"] {
+	border-color: transparent;
+	background: var(--ok-wash);
+	color: var(--ok);
+}
+
+.ws-thinking-details {
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--field);
+	padding: 4px 8px;
+	font-size: 12px;
+}
+
+.ws-thinking-details > summary {
+	cursor: pointer;
+	color: var(--muted);
+	user-select: none;
+}
+
+.ws-thinking-details > .ws-thinking-box {
+	margin-top: 6px;
+}
+
+/* 助手顶部技能切换条与移动端会话下拉 */
+.assistant-skill-wrap {
+	display: grid;
+	gap: 4px;
+}
+
+.assistant-skill-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 5px;
+}
+
+.assistant-skill-pill {
+	padding: 3px 9px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--surface);
+	color: var(--muted);
+	font: inherit;
+	font-size: 0.76rem;
+	cursor: pointer;
+}
+
+.assistant-skill-pill.active {
+	border-color: var(--accent);
+	background: var(--accent-soft);
+	color: var(--text);
+	font-weight: 600;
+}
+
+.assistant-skill-desc {
+	margin: 0;
+	font-size: 0.74rem;
+	line-height: 1.4;
+}
+
+/* 检视器缓存五区健康与完整上下文 BP1/BP2/BP3 断点线 */
+.insp-cache-box {
+	display: grid;
+	gap: 6px;
+	padding: 8px 10px;
+	margin-bottom: 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+}
+
+.insp-cache-box[data-degraded="true"] {
+	border-color: var(--bad);
+	background: var(--bad-wash);
+}
+
+.insp-cache-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px;
+	font-size: var(--t-xs);
+}
+
+.insp-cache-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px 10px;
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+.insp-cache-diag,
+.insp-cache-degrade {
+	margin: 0;
+	font-size: var(--t-xs);
+}
+
+.ctxmodal-cache-banner {
+	display: grid;
+	gap: 4px;
+	padding: 8px 10px;
+	margin-bottom: 10px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	font-size: var(--t-xs);
+}
+
+.ctxmodal-cache-banner[data-degraded="true"] {
+	border-color: var(--bad);
+	background: var(--bad-wash);
+}
+
+.ctxmodal-cache-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 10px;
+}
+
+.ctxmodal-cache-warn {
+	margin: 0;
+	color: var(--bad);
+	font-weight: 500;
+}
+
+.ctxmodal-cache-zones {
+	margin: 0;
+}
+
+.ctxmodal-bp-line {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	padding: 5px 10px;
+	margin: 4px 0;
+	border-top: 1px dashed var(--line-strong);
+	border-bottom: 1px dashed var(--line-strong);
+	background: var(--soft);
+	color: var(--slate);
+	font-size: var(--t-xs);
+}
+
+.ctxmodal-bp-line[data-broken="true"] {
+	border-color: var(--bad);
+	background: var(--bad-wash);
+	color: var(--bad);
+}
+
+.ctxmodal-bp-tag {
+	padding: 1px 6px;
+	border-radius: var(--r-sm);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+	font-family: var(--f-data);
+	font-weight: 600;
+}
+
+.ctxmodal-bp-line[data-broken="true"] .ctxmodal-bp-tag {
+	background: var(--bad);
+	color: var(--on-cinnabar);
+}
+
+.ctxmodal-bp-detail {
+	color: var(--muted);
+}
+
+.ctxmodal-bp-line[data-broken="true"] .ctxmodal-bp-detail {
+	color: var(--bad);
 }

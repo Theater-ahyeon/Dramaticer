@@ -1,4 +1,5 @@
 import { parseDirectorPlan } from "../direction/plan.js";
+import { LEDGER_NAMESPACES } from "../domain/ledger-schema.js";
 import { type JsonObject, rejectUnknownKeys } from "../json.js";
 import {
 	type LedgerChangeCardDiff,
@@ -15,6 +16,22 @@ export const PROPOSE_LEDGER_CHANGE_TOOL_NAME = "propose_ledger_change";
 /** 参谋技能的提案工具：只生成待确认的导演计划动作。 */
 export const PROPOSE_DIRECTOR_PLAN_TOOL_NAME = "propose_director_plan";
 
+const LEDGER_NAMESPACE_LIST = LEDGER_NAMESPACES.join("、");
+
+const LEDGER_PATH_GUIDE = [
+	`path[0] 必须是以下 10 个合法命名空间之一：${LEDGER_NAMESPACE_LIST}。`,
+	"常用合法路径与值示例：",
+	'1) character：["character", "<角色名>", "identity"|"appearance"|"outfit"|"status"|"location"|"posture"|"mood"]（非空字符串）、["character", "<角色名>", "tier"]（"lead"|"minor"）、["character", "<角色名>", "injuries"]（字符串数组）或 ["character", "<角色名>", "injuries", "<伤势键>"]（非空字符串）；delete 可删 ["character", "<角色名>"]。',
+	'2) relation：["relation", "<主语>", "<对象>", "type"|"stage"|"turningPoint"]（非空字符串）、"affectionInner"|"affectionOuter"（五档之一："敌对"|"冷淡"|"平常"|"亲近"|"倾心"）、"inertia"（0..1 数字）。',
+	'3) item：["item", "<物品名>", "holder"|"location"|"origin"]（非空字符串）或 ["item", "<物品名>", "log", "<条目id>"]（{text,nodeId,at}）。',
+	'4) scene：["scene", "current", "place"|"posture"|"atmosphere"]（非空字符串）|"participants"（字符串数组），或 ["scene", "places", "<地点id>", "name"|"description"|"parent"]。',
+	'5) time：["time", "current"]（非空字符串）。',
+	'6) clue：["clue", "<线索id>", "text"|"openedAt"|"updatedAt"] 或 ["clue", "<线索id>", "status"]（"open"|"progress"|"fulfilled"）。',
+	'7) knowledge：["knowledge", "<知情者>", "<条目id>"]（{factId,text}）。',
+	'8) userWill：["userWill", "<id>"]（{kind:"preference"|"boundary"|"correction",text,sourceNodeId,createdAt}）。',
+	'9) mvu：["mvu", "<变量名>", ...]（任意自定义数值或 JSON 值）。',
+	'10) rule：["rule", "<规则id>", "result"]（{roll:1..20,difficulty:1..20,success:boolean}）。',
+].join("\n");
 const LEDGER_CHANGE_ARGUMENTS = ["diffs", "explanation"] as const;
 const DIRECTOR_PLAN_ARGUMENTS = ["plan", "summary"] as const;
 
@@ -36,14 +53,15 @@ export function createAssistantProposalTools(
 	return [
 		{
 			name: PROPOSE_LEDGER_CHANGE_TOOL_NAME,
-			description:
-				"提议修改台账。逐条给出路径与操作（set 带 value，delete 不带 value），用当前 head 快照校验后生成待批准的变更卡，玩家批准后才写入。先读台账再提议。",
+			description: `提议修改台账。逐条给出路径与操作（set 带 value，delete 不带 value），用当前 head 快照校验后生成待批准的变更卡，玩家批准后才写入。先读台账再提议。\n${LEDGER_PATH_GUIDE}`,
 			parameters: {
 				type: "object",
 				properties: {
 					diffs: {
 						type: "array",
 						minItems: 1,
+						description:
+							"逐条台账变更列表，每项必须使用合法命名空间与字段路径。",
 						items: {
 							type: "object",
 							properties: {
@@ -51,15 +69,28 @@ export function createAssistantProposalTools(
 									type: "array",
 									items: { type: "string", minLength: 1 },
 									minItems: 1,
+									description: `台账路径段数组；首段 path[0] 必须是 ${LEDGER_NAMESPACE_LIST} 之一（例如 ["character","陈默","status"]、["relation","林雪","陈默","affectionInner"]、["scene","current","place"]、["time","current"]、["clue","c1","status"]、["mvu","hp"]）。`,
 								},
-								op: { type: "string", enum: ["set", "delete"] },
-								value: {},
+								op: {
+									type: "string",
+									enum: ["set", "delete"],
+									description:
+										"操作类型：set 写入字段值，delete 删除已有路径。",
+								},
+								value: {
+									description:
+										"op 为 set 时的目标值（须符合对应路径的类型或枚举约束）；op 为 delete 时省略。",
+								},
 							},
 							required: ["path", "op"],
 							additionalProperties: false,
 						},
 					},
-					explanation: { type: "string", minLength: 1 },
+					explanation: {
+						type: "string",
+						minLength: 1,
+						description: "修改原因与影响说明（展示在变更卡给玩家确认）。",
+					},
 				},
 				required: ["diffs", "explanation"],
 				additionalProperties: false,

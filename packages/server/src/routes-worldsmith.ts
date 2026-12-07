@@ -399,7 +399,7 @@ export async function handleWorldsmithRequest(
 		requireMethod(method, ["POST"]);
 		requireSession(options.store, sessionId);
 		const body = await readObjectBody(req, options.maxJsonBodyBytes);
-		assertKnownKeys(body, ["title", "personaId", "personaText"]);
+		assertKnownKeys(body, ["title", "personaId", "personaText", "forceNew"]);
 		if (body.title !== undefined && typeof body.title !== "string") {
 			throw fieldError("title", "title 必须是字符串");
 		}
@@ -416,6 +416,9 @@ export async function handleWorldsmithRequest(
 		) {
 			throw fieldError("personaText", "personaText 必须是字符串");
 		}
+		if (body.forceNew !== undefined && typeof body.forceNew !== "boolean") {
+			throw fieldError("forceNew", "forceNew 必须是布尔值");
+		}
 		try {
 			const materialized = materializeWorldsmithDraft(
 				options.store,
@@ -428,6 +431,7 @@ export async function handleWorldsmithRequest(
 					...(typeof body.personaText === "string"
 						? { personaText: body.personaText }
 						: {}),
+					...(body.forceNew === true ? { forceNew: true } : {}),
 				},
 			);
 			const pluginSwitches = readStoryPluginScopeState(

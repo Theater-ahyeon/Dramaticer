@@ -5,6 +5,7 @@ import type {
 	AssistantConversationView,
 	AssistantMessageView,
 	AssistantPermission,
+	AssistantSkillId,
 	AssistantSkillView,
 	AssistantThinking,
 	ModelView,
@@ -27,8 +28,46 @@ import {
 	canCancel,
 	conversationStatusLabel,
 	isAssistantFailure,
+	permissionLabel,
 } from "./permissions";
 import type { AssistantRunState } from "./stream";
+
+export interface AssistantQuickTask {
+	readonly id: string;
+	readonly label: string;
+	readonly prompt: string;
+	readonly skill: AssistantSkillId;
+}
+
+export const ASSISTANT_QUICK_TASKS: readonly AssistantQuickTask[] = [
+	{
+		id: "check-ooc",
+		label: "检查近 5 楼 OOC 与冲突",
+		prompt: "帮我检查最近 5 楼正文和当前记忆、设定之间有没有 OOC 或事实冲突。",
+		skill: "troubleshoot",
+	},
+	{
+		id: "review-clues",
+		label: "梳理未收伏笔",
+		prompt:
+			"帮我梳理当前故事尚未回收的伏笔与剧情线，并给出下一阶段的推进建议。",
+		skill: "strategy",
+	},
+	{
+		id: "add-lore",
+		label: "新增一条世界设定",
+		prompt:
+			"帮我为当前故事补充一条新的世界设定条目：先查看现有设定避免重复，再生成待确认提案。",
+		skill: "card_workshop",
+	},
+	{
+		id: "revise-character",
+		label: "修订角色状态",
+		prompt:
+			"帮我查看当前台账里的角色状态，并准备一条角色状态修订的待批准变更卡。",
+		skill: "ledger_revision",
+	},
+];
 
 function ContextRing({ usage }: { usage: AssistantContextUsage }) {
 	const circumference = 2 * Math.PI * 18;
@@ -354,12 +393,17 @@ export function AssistantChatPane({
 		setCompactInput("");
 	}, [activeId]);
 
+	const activeSkill =
+		active === null
+			? null
+			: (skills.find((item) => item.id === active.skill) ?? null);
+
 	return (
 		<section className="assistant-conversation" aria-label="当前会话">
 			{active === null ? (
 				<div className="assistant-empty">
 					<p className="muted">
-						还没有会话。建一个之后，助手会在这里回答，也可以协助修改记忆、设定与配置。
+						还没有会话。建一个之后，可以在顶部切换技能，让助手排查问题或协助修订记忆、设定与配置。
 					</p>
 					<button
 						type="button"
@@ -374,28 +418,46 @@ export function AssistantChatPane({
 				</div>
 			) : (
 				<>
+					{skills.length > 0 ? (
+						<div className="assistant-skill-wrap">
+							<section className="assistant-skill-bar" aria-label="助手技能">
+								{skills.map((skill) => {
+									const selected = active.skill === skill.id;
+									return (
+										<button
+											key={skill.id}
+											type="button"
+											className={
+												selected
+													? "assistant-skill-pill active"
+													: "assistant-skill-pill"
+											}
+											aria-pressed={selected}
+											disabled={busy || running}
+											title={skill.description}
+											onClick={() => {
+												if (selected || !isAssistantSkillId(skill.id)) return;
+												void onUpdateConversation({ skill: skill.id });
+											}}
+										>
+											{skill.name}
+										</button>
+									);
+								})}
+							</section>
+							{activeSkill !== null ? (
+								<p className="assistant-skill-desc muted">
+									{activeSkill.description}
+								</p>
+							) : null}
+						</div>
+					) : null}
 					<div className="assistant-controls">
 						<details className="assistant-settings-toggle">
-							<summary>会话设置</summary>
+							<summary>
+								会话设置（{permissionLabel(active.permission)}）
+							</summary>
 							<div className="assistant-settings-grid">
-								<label>
-									技能
-									<select
-										value={active.skill}
-										disabled={busy}
-										onChange={(event) => {
-											const skill = event.target.value;
-											if (!isAssistantSkillId(skill)) return;
-											void onUpdateConversation({ skill });
-										}}
-									>
-										{skills.map((skill) => (
-											<option key={skill.id} value={skill.id}>
-												{skill.name}
-											</option>
-										))}
-									</select>
-								</label>
 								<label>
 									权限
 									<select
@@ -500,28 +562,42 @@ export function AssistantChatPane({
 						}}
 					>
 						{messages.length === 0 && !running ? (
-							<div className="assistant-starters" aria-label="快捷提问引导">
-								<p className="muted">直接输入问题，或选择下方示例：</p>
+							<div className="assistant-starters" aria-label="快捷任务引导">
+								<p className="muted">
+									直接输入问题，或点选下方快捷任务（会自动切到对应技能）：
+								</p>
 								<div className="assistant-starter-chips">
-									{[
-										"帮我检查当前故事的设定与记忆有没有冲突",
-										"总结最近几楼的剧情走向与人物动机",
-										"帮我调整当前故事的文风与写作偏好",
-									].map((promptText) => (
-										<button
-											key={promptText}
-											type="button"
-											className="chip"
-											onClick={() => {
-												onInputChange(promptText);
-												requestAnimationFrame(() =>
-													textareaRef.current?.focus(),
-												);
-											}}
-										>
-											{promptText}
-										</button>
-									))}
+									{ASSISTANT_QUICK_TASKS.map((task) => {
+										const targetSkillName =
+											skills.find((s) => s.id === task.skill)?.name ?? null;
+										return (
+											<button
+												key={task.id}
+												type="button"
+												className="chip"
+												disabled={busy}
+												title={
+													targetSkillName === null
+														? task.prompt
+														: `${targetSkillName}：${task.prompt}`
+												}
+												onClick={() => {
+													if (
+														active.skill !== task.skill &&
+														skills.some((s) => s.id === task.skill)
+													) {
+														void onUpdateConversation({ skill: task.skill });
+													}
+													onInputChange(task.prompt);
+													requestAnimationFrame(() =>
+														textareaRef.current?.focus(),
+													);
+												}}
+											>
+												{task.label}
+											</button>
+										);
+									})}
 								</div>
 							</div>
 						) : null}

@@ -89,6 +89,8 @@ export class PiLlmChannel implements LlmChannel {
 	private readonly onPayloadHook:
 		| ((payload: unknown, api: LlmChannelApi) => void)
 		| undefined;
+	/** 渠道若拒收 OpenAI 兼容的 `enable_thinking` 参数则记下，后续不再附带。 */
+	private rejectsEnableThinking = false;
 
 	constructor(options: PiLlmChannelOptions) {
 		this.id = options.id;
@@ -113,7 +115,22 @@ export class PiLlmChannel implements LlmChannel {
 		request: LlmProviderRequest,
 		emit: (event: LlmProviderStreamEvent) => void,
 	): Promise<LlmProviderResult> {
+		const wantsDisableThinking =
+			this.api === "openai-completions" &&
+			(request.model.reasoning === false || request.reasoning === "off") &&
+			!this.rejectsEnableThinking &&
+			!isOfficialOpenAiBaseUrl(this.baseUrl);
+		return this.runAttempt(request, emit, wantsDisableThinking);
+	}
+
+	private async runAttempt(
+		request: LlmProviderRequest,
+		emit: (event: LlmProviderStreamEvent) => void,
+		injectDisableThinking: boolean,
+	): Promise<LlmProviderResult> {
 		let status: number | null = null;
+		let sentEnableThinking = false;
+		let emittedDelta = false;
 		let piModel: Model<LlmChannelApi>;
 		try {
 			piModel = this.buildModel(request.model);
@@ -134,7 +151,9 @@ export class PiLlmChannel implements LlmChannel {
 			),
 		);
 		const useOnPayload =
-			prepared.plan !== null || this.onPayloadHook !== undefined;
+			prepared.plan !== null ||
+			injectDisableThinking ||
+			this.onPayloadHook !== undefined;
 		const observedUsage = createObservedStreamUsage();
 		const options: SimpleStreamOptions = {
 			apiKey: resolveProviderApiKey(this.api, this.apiKey),
@@ -162,8 +181,16 @@ export class PiLlmChannel implements LlmChannel {
 								prepared.plan,
 								{ cacheRetention: this.cacheRetention },
 							);
-							this.onPayloadHook?.(mapped ?? payload, this.api);
-							return mapped;
+							let next: unknown = mapped ?? payload;
+							if (injectDisableThinking) {
+								const patched = applyDisableThinkingToOpenAiPayload(next);
+								if (patched !== undefined) {
+									sentEnableThinking = true;
+									next = patched;
+								}
+							}
+							this.onPayloadHook?.(next, this.api);
+							return next === payload ? undefined : next;
 						},
 					}
 				: {}),
@@ -201,20 +228,48 @@ export class PiLlmChannel implements LlmChannel {
 								);
 			for await (const event of stream) {
 				if (event.type === "text_delta") {
+					emittedDelta = true;
 					emit({ type: "text_delta", delta: event.delta });
 				} else if (event.type === "thinking_delta") {
+					emittedDelta = true;
 					emit({ type: "thinking_delta", delta: event.delta });
 				}
 			}
 			const message = await stream.result();
-			return providerResultFromMessage(
+			const result = providerResultFromMessage(
 				message,
 				status,
 				request.signal,
 				observedUsage,
 			);
+			if (
+				result.stopReason === "error" &&
+				injectDisableThinking &&
+				sentEnableThinking &&
+				!emittedDelta &&
+				!request.signal?.aborted &&
+				isEnableThinkingRejectedError(result.status, result.errorMessage)
+			) {
+				this.rejectsEnableThinking = true;
+				return this.runAttempt(request, emit, false);
+			}
+			return result;
 		} catch (error) {
-			throw toProviderError(error, status, request.signal);
+			const providerError = toProviderError(error, status, request.signal);
+			if (
+				injectDisableThinking &&
+				sentEnableThinking &&
+				!emittedDelta &&
+				!request.signal?.aborted &&
+				isEnableThinkingRejectedError(
+					providerError.status,
+					providerError.message,
+				)
+			) {
+				this.rejectsEnableThinking = true;
+				return this.runAttempt(request, emit, false);
+			}
+			throw providerError;
 		}
 	}
 
@@ -663,6 +718,57 @@ function toProviderError(
 		retryable: isRetryable(status, message),
 		cause: error,
 	});
+}
+
+const OPENAI_THINKING_KEYS = [
+	"enable_thinking",
+	"thinking",
+	"reasoning",
+	"chat_template_kwargs",
+	"chat_template_args",
+	"reasoning_effort",
+] as const;
+
+/** 官方 OpenAI / Azure OpenAI 端点严格校验未知字段，跳过 `enable_thinking` 透传。 */
+export function isOfficialOpenAiBaseUrl(baseUrl: string): boolean {
+	try {
+		const host = new URL(baseUrl).hostname.toLowerCase();
+		return host === "api.openai.com" || host.endsWith(".openai.azure.com");
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * 为未自带思考控制字段的 OpenAI 兼容请求注入 `enable_thinking: false`，
+ * 关闭混合思考模型（如 DeepSeek-V4.1-Flash / Qwen3）默认开启的长思考。
+ */
+export function applyDisableThinkingToOpenAiPayload(
+	payload: unknown,
+): Record<string, unknown> | undefined {
+	if (!isJsonObject(payload)) return undefined;
+	for (const key of OPENAI_THINKING_KEYS) {
+		if (payload[key] !== undefined) return undefined;
+	}
+	return { ...payload, enable_thinking: false };
+}
+
+/** 判断 400/422 错误是否因厂商拒收未知参数 `enable_thinking` 引起。 */
+export function isEnableThinkingRejectedError(
+	status: number | null,
+	message: string | null | undefined,
+): boolean {
+	if (status !== null && status !== 400 && status !== 422) return false;
+	if (typeof message !== "string" || message.length === 0) return false;
+	if (/enable_thinking/i.test(message)) return true;
+	const isClientStatus =
+		status === 400 || status === 422 || /\b(400|422)\b/.test(message);
+	return (
+		isClientStatus &&
+		/unknown\s+(parameter|field|argument|property)|unrecognized\s+request\s+argument|extra\s+inputs\s+are\s+not\s+permitted|unexpected\s+(field|parameter|argument|keyword)|additional\s+properties\s+are\s+not\s+allowed/i.test(
+			message,
+		)
+	);
 }
 
 function isRetryable(

@@ -612,4 +612,134 @@ describe("原著按章抽取", () => {
 		expect(roster.every((item) => item.name !== "师父")).toBe(true);
 		expect(roster.length).toBeGreaterThan(0);
 	});
+
+	it("抽取请求显式禁用思考并在 finishReason=length 时自动提升上限重试；重试仍截断时给出明确中文提示", async () => {
+		const store = openStore();
+		const book = makeBook(store, [
+			{ title: "第一章", paragraphs: ["林言推开山门。"] },
+			{ title: "第二章", paragraphs: ["林言走入殿内。"] },
+		]);
+		const seenRequests: LlmRequest[] = [];
+		let ch1Attempts = 0;
+		const client: LlmClient = {
+			async complete(request) {
+				seenRequests.push(request);
+				const user = userText(request);
+				if (user.includes('序号="1"')) {
+					ch1Attempts += 1;
+					if (ch1Attempts === 1) {
+						return {
+							...result('{"events": [{"title": "被截断'),
+							finishReason: "length",
+							stopReason: "length",
+						};
+					}
+					return result(genericResponse(user));
+				}
+				return {
+					...result('{"events": ['),
+					finishReason: "length",
+					stopReason: "length",
+				};
+			},
+		};
+		const extraction = await runCanonBookExtraction({
+			store,
+			client,
+			model: "background",
+			bookId: book.id,
+		});
+		expect(seenRequests.every((req) => req.reasoning === "off")).toBe(true);
+		expect(seenRequests[0]?.maxTokens).toBe(4_096);
+		expect(seenRequests[1]?.maxTokens).toBe(8_192);
+		expect(extraction.status).toBe("failed");
+		expect(extraction.doneChapters).toBe(1);
+		expect(extraction.failedChapters).toBe(1);
+		expect(extraction.lastError).toContain("达到输出上限被截断");
+		expect(extraction.lastError).not.toContain("没有 JSON 对象");
+	});
+
+	it("块级校验合并本块 facts 新别名，并对已有在场人物的事件裁剪多余未命中人物、仅全未命中时拒收", async () => {
+		const store = openStore();
+		const book = makeBook(store, [
+			{
+				title: "第三章 撤离雾港",
+				paragraphs: [
+					"沈砚与苏青禾在码头会合，老陆已把蒸汽小艇备好。",
+					"远海传来巡察使专船的汽笛声，三人趁浓雾离岸。",
+				],
+			},
+			{
+				title: "第四章 全幻觉测试",
+				paragraphs: ["海面归于平静，只有浪涛拍打栈桥。"],
+			},
+		]);
+		const client = scriptedClient((request) => {
+			const user = userText(request);
+			if (user.includes('序号="1"')) {
+				return JSON.stringify({
+					events: [
+						{
+							title: "撤离雾港",
+							summary: "沈砚、苏青禾与老陆乘艇离岸。",
+							digest: "三人会合。巡察使专船逼近。趁雾撤离。",
+							participants: ["沈砚", "苏青禾", "陆怀安", "省城巡察使"],
+							location: "雾港码头",
+							time: "子夜",
+							paragraphStart: 1,
+							paragraphEnd: 2,
+							isInterlude: false,
+						},
+					],
+					voices: [],
+					facts: [
+						{
+							name: "陆怀安",
+							kind: "人物",
+							aliases: ["老陆"],
+							fact: "码头老船工，暗中接应撤离。",
+						},
+					],
+				});
+			}
+			return JSON.stringify({
+				events: [
+					{
+						title: "幻觉会面",
+						summary: "不存在的人在场。",
+						digest: "第一句。第二句。第三句。",
+						participants: ["完全不存在的路人"],
+						location: null,
+						time: null,
+						paragraphStart: 1,
+						paragraphEnd: 1,
+						isInterlude: false,
+					},
+				],
+				voices: [],
+				facts: [],
+			});
+		});
+
+		const extraction = await runCanonBookExtraction({
+			store,
+			client,
+			model: "background",
+			bookId: book.id,
+		});
+		expect(extraction.doneChapters).toBe(1);
+		expect(extraction.failedChapters).toBe(1);
+		expect(extraction.lastError).toContain("完全不存在的路人");
+
+		const events = canonStore(store).listCanonEvents(book.id);
+		expect(events).toHaveLength(1);
+		expect(events[0]?.title).toBe("撤离雾港");
+		expect(events[0]?.participants).toEqual(["沈砚", "苏青禾", "陆怀安"]);
+
+		const entityNames = canonStore(store)
+			.listCanonEntities(book.id)
+			.map((entity) => entity.name);
+		expect(entityNames).toContain("陆怀安");
+		expect(entityNames).not.toContain("省城巡察使");
+	});
 });

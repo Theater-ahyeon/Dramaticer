@@ -286,13 +286,19 @@ export function materializeWorldsmithDraft(
 		readonly title?: string;
 		readonly personaId?: string | null;
 		readonly personaText?: string;
+		/** 为 true 时即使当前会话已定稿，也按当前草案另建一个新故事。 */
+		readonly forceNew?: boolean;
 	} = {},
 ): WorldsmithFinalizeResult {
 	const existing = getWorldsmithSession(store, sessionId);
 	if (existing === null) {
 		throw new Error(`创世工坊会话不存在：${sessionId}`);
 	}
-	if (existing.finalizedStoryId !== null && !existing.finalizedStoryArchived) {
+	if (
+		overrides.forceNew !== true &&
+		existing.finalizedStoryId !== null &&
+		!existing.finalizedStoryArchived
+	) {
 		const alreadyStory = store.getStory(existing.finalizedStoryId);
 		if (alreadyStory !== null) {
 			return { session: existing, story: alreadyStory };

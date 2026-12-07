@@ -1,11 +1,14 @@
 import type { ContextItemSource } from "@dramaticer/core";
 import type {
+	ContextDetailBlock,
 	ContextDetailDroppedItem,
+	NodeContextCacheSummary,
 	NodeContextDetailView,
 } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
+import { describePrefixRebuildReason } from "./director-view";
 import {
 	errorText,
 	formatTokens,
@@ -13,6 +16,118 @@ import {
 	useLoad,
 	useToast,
 } from "./ui";
+
+export interface ContextBreakpointMarker {
+	readonly id: "BP1" | "BP2" | "BP3";
+	readonly label: string;
+	readonly broken: boolean;
+	readonly detail: string;
+}
+
+/** 计算冷前缀 / 章节归档 / 对话历史交界处的显式 BP1 / BP2 / BP3 断点位置。 */
+export function buildContextBreakpointMap(
+	blocks: readonly ContextDetailBlock[],
+	cache: NodeContextCacheSummary | null,
+): ReadonlyMap<number, ContextBreakpointMarker> {
+	const map = new Map<number, ContextBreakpointMarker>();
+	if (blocks.length < 2) return map;
+	let lastCold = -1;
+	let lastArchive = -1;
+	let lastHistory = -1;
+	blocks.forEach((block, index) => {
+		if (block.zone === "coldPrefix") lastCold = index;
+		else if (block.zone === "chapterArchive") lastArchive = index;
+		else if (block.zone === "history") lastHistory = index;
+	});
+	const degraded = cache?.degraded === true;
+	const breakFloor = cache?.breakFloor ?? null;
+	const coldBroken = degraded && (breakFloor === null || breakFloor <= 1);
+	const degradeDetail =
+		cache?.degradationReason ??
+		describePrefixRebuildReason(cache?.prefixRebuildReason);
+
+	if (lastCold >= 0 && lastCold < blocks.length - 1) {
+		map.set(lastCold, {
+			id: "BP1",
+			label: "冷前缀缓存断点",
+			broken: coldBroken,
+			detail: coldBroken
+				? `已降级（${degradeDetail}）`
+				: "冷前缀稳定边界（以下进入章归档 / 历史）",
+		});
+	}
+	if (lastArchive >= 0 && lastArchive < blocks.length - 1) {
+		map.set(lastArchive, {
+			id: "BP2",
+			label: "章节归档缓存断点",
+			broken: coldBroken,
+			detail: coldBroken
+				? `已降级（${degradeDetail}）`
+				: "章归档只追加边界（以下进入对话历史）",
+		});
+	}
+	if (lastHistory >= 0 && lastHistory < blocks.length - 1) {
+		map.set(lastHistory, {
+			id: "BP3",
+			label: "对话历史缓存断点",
+			broken: degraded,
+			detail: degraded
+				? `${breakFloor !== null ? `第 ${breakFloor} 楼击穿 · ` : ""}${degradeDetail}`
+				: "前缀缓存终点（以下为每轮变动热后缀）",
+		});
+	}
+	return map;
+}
+
+/** 上下文弹窗顶部的 Prompt 缓存状态与五区概览条。 */
+export function ContextCacheBanner({
+	cache,
+}: {
+	readonly cache: NodeContextCacheSummary;
+}) {
+	const rebuildLabel = describePrefixRebuildReason(cache.prefixRebuildReason);
+	const z = cache.zoneTokens;
+	return (
+		<div
+			className="ctxmodal-cache-banner"
+			data-degraded={cache.degraded}
+			aria-label="缓存断点诊断"
+		>
+			<div className="ctxmodal-cache-row">
+				<span className={cache.degraded ? "pill bad" : "pill teal"}>
+					{cache.degraded ? "缓存布局已降级" : "冷热分离正常"}
+				</span>
+				<span>重建原因：{rebuildLabel}</span>
+				{cache.prefixStabilityRate !== null ? (
+					<span className="num">
+						前缀稳定 {Math.round(cache.prefixStabilityRate * 100)}%
+					</span>
+				) : null}
+				{cache.cachedTokensRate !== null ? (
+					<span className="num">
+						实测命中 {Math.round(cache.cachedTokensRate * 100)}%
+					</span>
+				) : null}
+			</div>
+			{cache.degraded ? (
+				<p className="ctxmodal-cache-warn">
+					{cache.breakFloor !== null
+						? `击穿楼层：第 ${cache.breakFloor} 楼 · `
+						: ""}
+					原因：{cache.degradationReason ?? rebuildLabel}
+				</p>
+			) : null}
+			{z !== null ? (
+				<p className="muted ctxmodal-cache-zones">
+					五区分布：冷前缀 {formatTokens(z.coldPrefix)} · 章归档{" "}
+					{formatTokens(z.chapterArchives)} · 历史{" "}
+					{formatTokens(z.historyBlocks)} · 热后缀 {formatTokens(z.hotSuffix)} ·
+					契约 {formatTokens(z.contract)}
+				</p>
+			) : null}
+		</div>
+	);
+}
 
 export interface ContextFullModalProps {
 	readonly open: boolean;
@@ -253,6 +368,9 @@ export function ContextFullModal({
 
 						{tab === "full" ? (
 							<>
+								{data.cache !== null ? (
+									<ContextCacheBanner cache={data.cache} />
+								) : null}
 								<div className="ctxmodal-toolbar">
 									<input
 										type="search"
@@ -323,49 +441,81 @@ export function ContextFullModal({
 											</p>
 										);
 									}
+									const bpMap =
+										needle === ""
+											? buildContextBreakpointMap(matchedBlocks, data.cache)
+											: new Map<number, ContextBreakpointMarker>();
 									return (
 										<div className="ctxmodal-list">
-											{matchedBlocks.map((block, index) => (
-												<details
-													key={`${block.segmentId}-${index}-${toggleEpoch}-${needle}`}
-													className="ctxmodal-block"
-													open={expandedBlocks || needle !== ""}
-												>
-													<summary>
-														<span className="ctxmodal-block-title">
-															<span className="pill mute">
-																{block.zoneLabel}
-															</span>
-															<strong>{block.label}</strong>
-														</span>
-														<span className="num">
-															{formatTokens(block.tokens)}
-														</span>
-													</summary>
-													<div className="ctxmodal-block-body">
-														{block.messages.length === 0 ? (
-															<p className="muted">
-																历史记录未保存本段正文，可参考来源：
-																{block.source}
-															</p>
-														) : (
-															block.messages.map((message, msgIndex) => (
-																<div
-																	key={`${block.segmentId}-${index}-${msgIndex}`}
-																	className="ctxmodal-msg"
-																>
-																	<span className="ctxmodal-role">
-																		{ROLE_LABEL[message.role] ?? "消息"}
+											{matchedBlocks.map((block, index) => {
+												const bp = bpMap.get(index);
+												const showBreakBadge =
+													block.zone === "history" &&
+													data.cache?.degraded === true &&
+													data.cache.breakFloor !== null;
+												return (
+													<Fragment key={`${block.segmentId}-${index}`}>
+														<details
+															key={`${block.segmentId}-${index}-${toggleEpoch}-${needle}`}
+															className="ctxmodal-block"
+															open={expandedBlocks || needle !== ""}
+														>
+															<summary>
+																<span className="ctxmodal-block-title">
+																	<span className="pill mute">
+																		{block.zoneLabel}
 																	</span>
-																	<pre className="ctxmodal-pre">
-																		{message.content}
-																	</pre>
-																</div>
-															))
-														)}
-													</div>
-												</details>
-											))}
+																	<strong>{block.label}</strong>
+																	{showBreakBadge ? (
+																		<span className="pill bad">
+																			第 {data.cache?.breakFloor} 楼击穿
+																		</span>
+																	) : null}
+																</span>
+																<span className="num">
+																	{formatTokens(block.tokens)}
+																</span>
+															</summary>
+															<div className="ctxmodal-block-body">
+																{block.messages.length === 0 ? (
+																	<p className="muted">
+																		历史记录未保存本段正文，可参考来源：
+																		{block.source}
+																	</p>
+																) : (
+																	block.messages.map((message, msgIndex) => (
+																		<div
+																			key={`${block.segmentId}-${index}-${msgIndex}`}
+																			className="ctxmodal-msg"
+																		>
+																			<span className="ctxmodal-role">
+																				{ROLE_LABEL[message.role] ?? "消息"}
+																			</span>
+																			<pre className="ctxmodal-pre">
+																				{message.content}
+																			</pre>
+																		</div>
+																	))
+																)}
+															</div>
+														</details>
+														{bp !== undefined ? (
+															<div
+																className="ctxmodal-bp-line"
+																data-bp={bp.id}
+																data-broken={bp.broken}
+																title={`${bp.id} ${bp.label}：${bp.detail}`}
+															>
+																<span className="ctxmodal-bp-tag">{bp.id}</span>
+																<span>{bp.label}</span>
+																<span className="ctxmodal-bp-detail">
+																	{bp.detail}
+																</span>
+															</div>
+														) : null}
+													</Fragment>
+												);
+											})}
 										</div>
 									);
 								})()}

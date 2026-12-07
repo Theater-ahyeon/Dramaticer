@@ -1,4 +1,8 @@
-import { type LlmClient, NO_CONTINUATION } from "@dramaticer/core";
+import {
+	type LlmClient,
+	type LlmResult,
+	NO_CONTINUATION,
+} from "@dramaticer/core";
 import {
 	type CanonDbSource,
 	type CanonStore,
@@ -28,6 +32,8 @@ export {
 } from "./extract-parse.js";
 
 export const CANON_EXTRACT_MAX_TOKENS = 4_096;
+/** 触发 `finishReason === "length"` 截断时自动重试的输出上限。 */
+export const CANON_EXTRACT_RETRY_MAX_TOKENS = 8_192;
 
 export interface CanonExtractionRunOptions {
 	readonly store: CanonDbSource;
@@ -210,34 +216,68 @@ export async function extractCanonChapter(
 			roster,
 		});
 		try {
-			const result = await options.client.complete(
+			const messages = [
+				{ role: "system" as const, content: prompt.system },
+				{ role: "user" as const, content: prompt.user },
+			];
+			const recordUsage = (res: LlmResult): number => {
+				const tok =
+					res.usage.totalTokens ??
+					(res.usage.promptTokens ?? 0) + (res.usage.completionTokens ?? 0);
+				const callCount = res.cached ? 0 : Math.max(1, res.attempts);
+				calls += callCount;
+				tokens += tok;
+				db.addCanonExtractionUsage(bookId, callCount, tok);
+				return tok;
+			};
+			let usedTokens = 0;
+			let activeMaxTokens = CANON_EXTRACT_MAX_TOKENS;
+			let result = await options.client.complete(
 				{
-					messages: [
-						{ role: "system", content: prompt.system },
-						{ role: "user", content: prompt.user },
-					],
+					messages,
 					model: options.model,
 					temperature: 0,
-					maxTokens: CANON_EXTRACT_MAX_TOKENS,
+					maxTokens: activeMaxTokens,
+					reasoning: "off",
 					...(options.signal === undefined ? {} : { signal: options.signal }),
 				},
 				NO_CONTINUATION,
 			);
-			const usedTokens =
-				result.usage.totalTokens ??
-				(result.usage.promptTokens ?? 0) + (result.usage.completionTokens ?? 0);
-			const usedCalls = result.cached ? 0 : Math.max(1, result.attempts);
-			calls += usedCalls;
-			tokens += usedTokens;
-			db.addCanonExtractionUsage(bookId, usedCalls, usedTokens);
-			const extracted = parseCanonExtractionResponse(result.text);
-			validateCanonChunkExtraction(extracted, {
+			usedTokens += recordUsage(result);
+			if (isLengthTruncated(result) && !options.signal?.aborted) {
+				activeMaxTokens = CANON_EXTRACT_RETRY_MAX_TOKENS;
+				result = await options.client.complete(
+					{
+						messages,
+						model: options.model,
+						temperature: 0,
+						maxTokens: activeMaxTokens,
+						reasoning: "off",
+						...(options.signal === undefined ? {} : { signal: options.signal }),
+					},
+					NO_CONTINUATION,
+				);
+				usedTokens += recordUsage(result);
+			}
+			let extracted: ReturnType<typeof parseCanonExtractionResponse>;
+			try {
+				extracted = parseCanonExtractionResponse(result.text);
+			} catch (parseError) {
+				if (isLengthTruncated(result)) {
+					throw new Error(
+						`本章抽取回复达到输出上限被截断（maxTokens=${activeMaxTokens}），未能输出完整 JSON；请确认渠道已关闭思考或调高模型输出上限后重跑本章`,
+						{ cause: parseError },
+					);
+				}
+				throw parseError;
+			}
+			const validated = validateCanonChunkExtraction(extracted, {
 				chunk,
 				paragraphs: chapter.paragraphs,
 				roster,
 			});
 			const canonical = canonicalizeExtraction(
-				extracted,
+				validated,
 				roster,
 				chapter.ordinal,
 			);
@@ -378,6 +418,12 @@ export function rebuildCanonEntityRoster(
 	}
 	db.replaceCanonEntities(bookId, accumulated);
 	return db.listCanonEntities(bookId);
+}
+
+function isLengthTruncated(
+	result: Pick<LlmResult, "stopReason" | "finishReason">,
+): boolean {
+	return result.stopReason === "length" || result.finishReason === "length";
 }
 
 function chunkStatus(

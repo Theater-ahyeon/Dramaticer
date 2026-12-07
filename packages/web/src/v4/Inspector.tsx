@@ -2,12 +2,16 @@ import type {
 	ChannelProbeResult,
 	ContextBreakdownResponse,
 	FloorCost,
+	FloorCostCacheSummary,
+	FloorCostPlanSummary,
+	NodeContextCacheSummary,
 	SandboxRejectionsView,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
 import { ContextFullModal } from "./ContextFullModal";
 import { RerollStats } from "./RerollStats";
+import { describePrefixRebuildReason, describeTurnMode } from "./director-view";
 import { formatFriendlyModelError } from "./model-errors";
 import { type RunTimelineView, buildRunTimeline } from "./run-timeline";
 import {
@@ -64,13 +68,168 @@ export function InspectorError({
 	);
 }
 
+const CACHE_ZONES = [
+	{ key: "coldPrefix", label: "冷前缀", color: "--ctx-lore" },
+	{ key: "chapterArchives", label: "章归档", color: "--ctx-timeline" },
+	{ key: "historyBlocks", label: "历史", color: "--ctx-raw" },
+	{ key: "hotSuffix", label: "热后缀", color: "--ctx-state" },
+	{ key: "contract", label: "契约", color: "--ctx-other" },
+] as const;
+
+/** 检视器五区缓存健康条与重建原因诊断。 */
+export function InspectorCacheHealthBar({
+	cache,
+}: {
+	readonly cache: FloorCostCacheSummary | NodeContextCacheSummary;
+}) {
+	const zones = cache.zoneTokens ?? null;
+	const zoneItems =
+		zones === null
+			? []
+			: CACHE_ZONES.map((item) => ({
+					...item,
+					tokens: zones[item.key],
+				}));
+	const zoneTotal = zoneItems.reduce((sum, item) => sum + item.tokens, 0);
+	const nonZeroZones = zoneItems.filter((item) => item.tokens > 0);
+	const rebuildLabel = describePrefixRebuildReason(cache.prefixRebuildReason);
+	const degraded = cache.degraded === true;
+
+	return (
+		<div
+			className="insp-cache-box"
+			data-degraded={degraded}
+			aria-label="Prompt 缓存五区健康"
+		>
+			<div className="insp-cache-head">
+				<strong>Prompt 缓存五区</strong>
+				{degraded ? (
+					<span className="pill bad">
+						布局降级
+						{cache.breakFloor != null ? ` · 第 ${cache.breakFloor} 楼击穿` : ""}
+					</span>
+				) : cache.prefixRebuildReason &&
+					cache.prefixRebuildReason !== "initial" ? (
+					<span className="pill mute">{rebuildLabel}</span>
+				) : (
+					<span className="pill teal">
+						{cache.prefixRebuildReason === "initial"
+							? "首轮基准"
+							: "冷热分离正常"}
+					</span>
+				)}
+			</div>
+			{nonZeroZones.length > 0 && zoneTotal > 0 ? (
+				<>
+					<div
+						className="insp-ctx-bar"
+						role="img"
+						aria-label={`缓存五区分布：${nonZeroZones
+							.map(
+								(item) =>
+									`${item.label} ${Math.round((item.tokens / zoneTotal) * 100)}%`,
+							)
+							.join("、")}`}
+					>
+						{nonZeroZones.map((item) => {
+							const pct = Math.round((item.tokens / zoneTotal) * 100);
+							return (
+								<span
+									key={item.key}
+									className="insp-ctx-seg"
+									style={{
+										flex: item.tokens,
+										background: `var(${item.color})`,
+									}}
+									title={`${item.label}：${formatTokenCount(item.tokens)}（${pct}%）`}
+								/>
+							);
+						})}
+					</div>
+					<div className="insp-cache-legend">
+						{zoneItems.map((item) => (
+							<span key={item.key} className="insp-ctx-label">
+								<i
+									className="insp-ctx-dot"
+									style={{ background: `var(${item.color})` }}
+								/>
+								{item.label} {formatTokens(item.tokens)}
+							</span>
+						))}
+					</div>
+				</>
+			) : null}
+			<p className="insp-cache-diag muted">
+				重建原因：{rebuildLabel}
+				{cache.prefixStabilityRate != null
+					? ` · 前缀稳定 ${Math.round(cache.prefixStabilityRate * 100)}%`
+					: ""}
+				{cache.cachedTokensRate != null
+					? ` · 实测命中 ${Math.round(cache.cachedTokensRate * 100)}%`
+					: ""}
+			</p>
+			{degraded && cache.degradationReason ? (
+				<p className="v4err insp-cache-degrade">
+					{cache.degradationReason}
+					{cache.breakFloor != null ? `（第 ${cache.breakFloor} 楼击穿）` : ""}
+				</p>
+			) : null}
+		</div>
+	);
+}
+
+/** 规划写法固定阶段明细。 */
+export function InspectorPlanPhasesSection({
+	plan,
+	totalMs,
+}: {
+	readonly plan: FloorCostPlanSummary;
+	readonly totalMs: number | null;
+}) {
+	return (
+		<section aria-label="规划阶段">
+			<div className="insp-cache-head">
+				<h3 style={{ margin: 0 }}>规划阶段</h3>
+				<span className="pill mute">
+					{plan.prepared ? "提前备好" : "回合内规划"}
+				</span>
+			</div>
+			{plan.phases.length === 0 ? (
+				<p className="muted">本轮未记录准备阶段调用。</p>
+			) : (
+				<ol className="insplist run-steps">
+					{plan.phases.map((phase) => {
+						const tokenNote =
+							phase.promptTokens !== null || phase.completionTokens !== null
+								? ` · 输入 ${formatTokens(phase.promptTokens ?? 0)} / 输出 ${formatTokens(phase.completionTokens ?? 0)}`
+								: "";
+						return (
+							<li key={phase.name}>
+								<b>{phase.name}</b> {(phase.durationMs / 1000).toFixed(1)} 秒
+								{tokenNote}
+							</li>
+						);
+					})}
+				</ol>
+			)}
+			{totalMs !== null ? (
+				<p className="muted" style={{ margin: "6px 0 0", fontSize: 12 }}>
+					本轮总耗时（含规划与正文）：{(totalMs / 1000).toFixed(1)} 秒
+				</p>
+			) : null}
+		</section>
+	);
+}
+
 /** 检视器上下文分层占比条与明细，纯 CSS 令牌驱动，便于复用与单测。 */
 export function InspectorContextSection({
 	data,
+	cache = null,
 	error,
 	onRetry,
 }: {
 	readonly data: ContextBreakdownResponse | null;
+	readonly cache?: FloorCostCacheSummary | NodeContextCacheSummary | null;
 	readonly error: string | null;
 	readonly onRetry: () => void;
 }) {
@@ -96,9 +255,13 @@ export function InspectorContextSection({
 			{error !== null ? (
 				<InspectorError message={error} onRetry={onRetry} />
 			) : breakdown === null ? (
-				<p className="muted">暂无</p>
+				<>
+					{cache !== null ? <InspectorCacheHealthBar cache={cache} /> : null}
+					<p className="muted">暂无</p>
+				</>
 			) : (
 				<>
+					{cache !== null ? <InspectorCacheHealthBar cache={cache} /> : null}
 					<div className="insp-ctx-meta">
 						<span>
 							{budgetPct !== null
@@ -177,12 +340,6 @@ const ROLES = [
 	{ role: "settler", label: "记忆整理" },
 	{ role: "planner", label: "规划" },
 ] as const;
-
-const MODE_LABEL: Readonly<Record<string, string>> = {
-	fast: "快速",
-	plan: "规划",
-	deep: "深度",
-};
 
 const EXTRACTION_LABELS: Readonly<Record<string, string>> = {
 	idle: "未开始",
@@ -506,7 +663,7 @@ function StoryInspector({
 				) : (
 					<dl>
 						<dt>写法</dt>
-						<dd>{MODE_LABEL[cost.mode] ?? cost.mode}</dd>
+						<dd>{describeTurnMode(cost.mode)}</dd>
 						<dt>输入</dt>
 						<dd className="num">{formatTokenCount(cost.input)}</dd>
 						<dt>输出</dt>
@@ -525,20 +682,39 @@ function StoryInspector({
 						</dd>
 						<dt>耗时</dt>
 						<dd className="num">
-							{cost.waitMs === null
-								? "—"
-								: `${(cost.waitMs / 1000).toFixed(1)} 秒`}
+							{(() => {
+								const elapsedMs =
+									cost.mode === "plan"
+										? (cost.totalMs ?? cost.waitMs)
+										: (cost.waitMs ?? cost.totalMs ?? null);
+								if (elapsedMs === null) return "—";
+								if (
+									cost.mode === "plan" &&
+									cost.firstTokenMs != null &&
+									cost.firstTokenMs !== elapsedMs
+								) {
+									return `${(elapsedMs / 1000).toFixed(1)} 秒（正文首字 ${(cost.firstTokenMs / 1000).toFixed(1)} 秒）`;
+								}
+								return `${(elapsedMs / 1000).toFixed(1)} 秒`;
+							})()}
 						</dd>
 					</dl>
 				)}
 			</section>
+			{cost?.plan != null ? (
+				<InspectorPlanPhasesSection
+					plan={cost.plan}
+					totalMs={cost.totalMs ?? cost.waitMs}
+				/>
+			) : null}
 			{activeFloor === undefined ||
 			cost === null ||
-			cost.mode === "fast" ? null : (
+			cost.mode !== "deep" ? null : (
 				<RunSection key={activeFloor.nodeId} nodeId={activeFloor.nodeId} />
 			)}
 			<InspectorContextSection
 				data={context.data}
+				cache={cost?.cache ?? null}
 				error={context.error}
 				onRetry={context.reload}
 			/>

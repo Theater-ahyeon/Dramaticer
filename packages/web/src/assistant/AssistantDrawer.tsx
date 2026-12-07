@@ -750,6 +750,45 @@ export function AssistantDrawer({
 					</button>
 				</header>
 				<ErrorNotice error={error} />
+				{view === "chat" ? (
+					<div className="assistant-mobile-conv-bar" aria-label="切换助手会话">
+						<select
+							aria-label="切换助手会话"
+							value={list.activeId ?? ""}
+							disabled={busy || list.conversations.length === 0}
+							onChange={(event) => {
+								const nextId = event.target.value;
+								if (nextId.length === 0) return;
+								setList((previous) => selectConversation(previous, nextId));
+							}}
+						>
+							{list.conversations.length === 0 ? (
+								<option value="">暂无会话</option>
+							) : (
+								list.conversations.map((conversation) => {
+									const sName =
+										skills.find((item) => item.id === conversation.skill)
+											?.name ?? conversation.skill;
+									return (
+										<option key={conversation.id} value={conversation.id}>
+											{conversation.title}（{sName}）
+										</option>
+									);
+								})
+							)}
+						</select>
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy}
+							onClick={() => {
+								void createConversation();
+							}}
+						>
+							＋ 新建
+						</button>
+					</div>
+				) : null}
 				<div className="assistant-body" data-view={view}>
 					<AssistantConversationList
 						storyId={storyId}

@@ -226,7 +226,44 @@ export function createWorldsmithTools(
 					publicProfile: { type: "string" },
 					deepProfile: { type: "string" },
 					habits: { type: "array", items: { type: "string" } },
-					secrets: { type: "array", items: { type: "object" } },
+					secrets: {
+						type: "array",
+						description:
+							"角色隐藏的秘密列表；每项仅允许 id、fact、knownBy、mistakenBeliefs、unlockWhen 五个字段，严禁出现其他未知键。",
+						items: {
+							type: "object",
+							properties: {
+								id: {
+									type: "string",
+									minLength: 1,
+									description:
+										"秘密唯一标识（非空字符串，同角色内不可重复，例如 sec-past）。",
+								},
+								fact: {
+									type: "string",
+									minLength: 1,
+									description: "秘密的真实事实内容（非空字符串）。",
+								},
+								knownBy: {
+									type: "array",
+									items: { type: "string", minLength: 1 },
+									description: "知情角色名列表（可选，默认空数组）。",
+								},
+								mistakenBeliefs: {
+									type: "object",
+									additionalProperties: { type: "string", minLength: 1 },
+									description:
+										"不知情者的误判字典，键为角色名、值为其误信内容（可选，默认空对象）。",
+								},
+								unlockWhen: {
+									type: "string",
+									description: "秘密揭晓条件或触发时机（可选字符串）。",
+								},
+							},
+							required: ["id", "fact"],
+							additionalProperties: false,
+						},
+					},
 				},
 				required: ["name"],
 				additionalProperties: false,

@@ -434,4 +434,115 @@ describe("全书汇编", () => {
 		).toThrow("不支持的原著包版本");
 		expect(book.hasText).toBe(true);
 	});
+
+	it("全书汇编自动归一合并组中的已有别名并跳过孤立幻觉名，不硬崩溃", async () => {
+		const store = openStore();
+		const book = canonStore(store).createCanonBook({
+			title: "雾港原著",
+			encoding: "utf-8",
+			chapters: [
+				{
+					volumeTitle: null,
+					title: "第一章",
+					kind: "chapter",
+					paragraphs: ["沈砚作为港务署副署长巡视码头。"],
+				},
+				{
+					volumeTitle: null,
+					title: "第二章",
+					kind: "chapter",
+					paragraphs: ["沈副署长查验旧账册。"],
+				},
+			],
+		}).book;
+		const extractMock: LlmClient = {
+			async complete(request) {
+				const ordinal = /<本章 序号="(\d+)"/.exec(userText(request))?.[1];
+				if (ordinal === "1") {
+					return result(
+						JSON.stringify({
+							events: [
+								event({
+									title: "巡视码头",
+									summary: "沈砚巡视码头。",
+									participants: ["沈砚"],
+								}),
+							],
+							voices: [],
+							facts: [
+								{
+									name: "沈砚",
+									aliases: ["港务署副署长"],
+									kind: "人物",
+									fact: "港务署副署长。",
+								},
+							],
+						}),
+					);
+				}
+				return result(
+					JSON.stringify({
+						events: [
+							event({
+								title: "查验账册",
+								summary: "沈副署长查验旧账册。",
+								participants: ["沈副署长"],
+							}),
+						],
+						voices: [],
+						facts: [
+							{
+								name: "沈副署长",
+								aliases: [],
+								kind: "人物",
+								fact: "夜间查验旧账册。",
+							},
+						],
+					}),
+				);
+			},
+		};
+		await runCanonBookExtraction({
+			store,
+			client: extractMock,
+			model: "background",
+			bookId: book.id,
+		});
+
+		const compileRequests: LlmRequest[] = [];
+		const compileMock: LlmClient = {
+			async complete(request) {
+				compileRequests.push(request);
+				const system = systemText(request);
+				if (system.includes("人物与别名合并器")) {
+					return result(
+						JSON.stringify({
+							merges: [
+								{
+									canonicalName: "沈砚",
+									// 模型既填了已有别名「港务署副署长」，又混入了不存在的孤立名字
+									names: ["沈砚", "港务署副署长", "沈副署长", "不存在的路人"],
+									aliases: ["港务署副署长"],
+								},
+							],
+						}),
+					);
+				}
+				return result(compileResponse(userText(request), system));
+			},
+		};
+		const compiled = await runCanonCompilation({
+			store,
+			client: compileMock,
+			model: "background",
+			bookId: book.id,
+		});
+		expect(compiled.status).toBe("done");
+		expect(compileRequests.every((req) => req.reasoning === "off")).toBe(true);
+		const entities = canonStore(store).listCanonEntities(book.id);
+		expect(entities.map((e) => e.name)).toEqual(["沈砚"]);
+		expect(entities[0]?.aliases).toEqual(
+			expect.arrayContaining(["港务署副署长", "沈副署长"]),
+		);
+	});
 });

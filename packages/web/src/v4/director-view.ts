@@ -13,7 +13,41 @@ import type {
 	NodeDirectorView,
 } from "@dramaticer/protocol";
 
-export * from "./trace-view";
+export function describeTurnMode(mode: string): string {
+	switch (mode) {
+		case "fast":
+			return "快速";
+		case "plan":
+			return "规划";
+		case "deep":
+			return "深度";
+		default:
+			return mode;
+	}
+}
+
+export function describePrefixRebuildReason(
+	reason: string | null | undefined,
+): string {
+	switch (reason) {
+		case "initial":
+			return "首轮建立";
+		case "cold_prefix_changed":
+			return "冷前缀变更";
+		case "chapter_archive_roll":
+			return "章摘要滚动切换";
+		case "chapter_archive_changed":
+			return "章摘要变更";
+		case "history_evicted":
+			return "历史窗口截断";
+		case "history_mutated":
+			return "历史楼层变更";
+		case "degraded_layout":
+			return "缓存布局降级";
+		default:
+			return "无重建";
+	}
+}
 
 export const DIRECTOR_MODE_CHOICES: readonly {
 	readonly value: DirectorMode;

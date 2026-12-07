@@ -1,4 +1,4 @@
-import type { DirectorPlan, TurnTrace } from "@dramaticer/core";
+import type { DirectorPlan } from "@dramaticer/core";
 import type {
 	DirectorDecisionView,
 	NodeDirectorView,
@@ -8,8 +8,9 @@ import {
 	addDirectorArc,
 	addDirectorBeat,
 	addDirectorSequence,
-	buildTraceView,
 	countPlanBeats,
+	describePrefixRebuildReason,
+	describeTurnMode,
 	emptyDirectorPlan,
 	findDirectorBeat,
 	flattenSignalRows,
@@ -81,124 +82,6 @@ function decisionFixture(
 		},
 		createdAt: CREATED_AT,
 		...overrides,
-	};
-}
-
-function traceFixture(): TurnTrace {
-	return {
-		storyId: "story-1",
-		nodeId: "node-1",
-		parentNodeId: "node-0",
-		templateId: "dramaticer-default",
-		turnMode: "fast",
-		profile: "native",
-		createdAt: CREATED_AT,
-		context: {
-			budgetTokens: 12000,
-			totalTokens: 3210,
-			entries: [
-				{
-					segmentId: "character",
-					kind: "slot",
-					slot: "character",
-					source: "card:主角",
-					priority: 100,
-					tokens: 210,
-					status: "included",
-				},
-				{
-					segmentId: "history",
-					kind: "slot",
-					slot: "history",
-					source: "path",
-					priority: 40,
-					tokens: 2000,
-					status: "included",
-					history: {
-						policy: "default",
-						recentRawFloors: 1,
-						omitted: [
-							{ blockType: "选项", characters: 120, tokens: 30 },
-							{ blockType: "图片", characters: 40, tokens: 10 },
-						],
-					},
-				},
-				{
-					segmentId: "director",
-					kind: "slot",
-					slot: "director",
-					source: "director",
-					priority: 60,
-					tokens: 20,
-					status: "included",
-					appendedTo: "last-user",
-				},
-				{
-					segmentId: "memory",
-					kind: "slot",
-					slot: "memory",
-					source: "retrieval",
-					priority: 50,
-					tokens: 0,
-					status: "missing-slot",
-				},
-				{
-					segmentId: "lore",
-					kind: "slot",
-					slot: "lore",
-					source: "worldbook",
-					priority: 70,
-					tokens: 900,
-					status: "budget-dropped",
-				},
-				{
-					segmentId: "optional",
-					kind: "static",
-					slot: null,
-					source: "template",
-					priority: 1,
-					tokens: 0,
-					status: "condition-false",
-				},
-			],
-		},
-		llm: {
-			role: "writer",
-			model: "auto/deepseek-v4.1-flash",
-			channel: "main-fallback",
-			stopReason: "stop",
-			finishReason: "stop",
-			truncations: [],
-			usage: {
-				promptTokens: 3000,
-				completionTokens: 210,
-				totalTokens: 3210,
-				reasoningTokens: 90,
-				cachedTokens: 0,
-			},
-			attempts: 1,
-			rounds: 2,
-			cached: false,
-		},
-		tools: {
-			transport: "text",
-			rounds: 1,
-			maxRounds: 3,
-			capped: false,
-			calls: [
-				{ name: "search_lore", ok: true, error: null, permission: "read" },
-			],
-			rejected: [{ name: "write_state", reason: "写入工具不执行" }],
-		},
-		structured: {
-			mode: "text-tags",
-			acceptedStateUpdates: 2,
-			acceptedNotes: 1,
-			issues: [],
-		},
-		timing: { firstTokenMs: 1448, durationMs: 2666 },
-		deep: null,
-		run: null,
 	};
 }
 
@@ -366,87 +249,25 @@ describe("导演计划的编辑操作", () => {
 	});
 });
 
-describe("Trace 展示", () => {
-	it("给出模型、渠道、用量、工具轮次与写法", () => {
-		const view = buildTraceView(traceFixture());
-		expect(view.turnRows).toEqual(
-			expect.arrayContaining([
-				{ label: "写法", value: "快速" },
-				{ label: "模板", value: "dramaticer-default" },
-			]),
+describe("缓存重建原因与写法中文说明", () => {
+	it("准确映射写法与全部前缀重建原因", () => {
+		expect(describeTurnMode("fast")).toBe("快速");
+		expect(describeTurnMode("plan")).toBe("规划");
+		expect(describeTurnMode("deep")).toBe("深度");
+		expect(describePrefixRebuildReason("initial")).toBe("首轮建立");
+		expect(describePrefixRebuildReason("cold_prefix_changed")).toBe(
+			"冷前缀变更",
 		);
-		expect(view.llmRows).toEqual(
-			expect.arrayContaining([
-				{ label: "模型", value: "auto/deepseek-v4.1-flash" },
-				{ label: "渠道", value: "main-fallback" },
-				{ label: "角色", value: "正文" },
-				{ label: "输入 token", value: "3000 token" },
-				{ label: "结束原因", value: "正常结束" },
-			]),
+		expect(describePrefixRebuildReason("chapter_archive_roll")).toBe(
+			"章摘要滚动切换",
 		);
-		expect(view.toolsRows).toEqual(
-			expect.arrayContaining([
-				{ label: "传输", value: "文本协议" },
-				{ label: "读取轮次", value: "1 / 软上限 3" },
-				{ label: "达到软上限", value: "否" },
-				{ label: "调用", value: "search_lore 成功" },
-				{ label: "被拒绝", value: "write_state（写入工具不执行）" },
-			]),
+		expect(describePrefixRebuildReason("chapter_archive_changed")).toBe(
+			"章摘要变更",
 		);
-		expect(view.timingRows).toEqual([
-			{ label: "首字", value: "1448 毫秒" },
-			{ label: "总耗时", value: "2666 毫秒" },
-		]);
-	});
-
-	it("上下文分段带状态、拼接口与按块类型的省略量", () => {
-		const view = buildTraceView(traceFixture());
-		const history = view.context.entries.find(
-			(entry) => entry.segmentId === "history",
-		);
-		expect(history?.tokens).toBe(2000);
-		expect(history?.statusLabel).toBe("已注入");
-		expect(history?.history?.policy).toBe("默认（省略显示类块）");
-		expect(history?.history?.omitted).toEqual([
-			{ blockType: "选项", characters: 120, tokens: 30 },
-			{ blockType: "图片", characters: 40, tokens: 10 },
-		]);
-		const director = view.context.entries.find(
-			(entry) => entry.segmentId === "director",
-		);
-		expect(director?.appendedTo).toBe("最后一条 user 消息");
-		expect(view.context.dropped).toEqual(["lore"]);
-		expect(view.context.missingSlots).toEqual(["memory"]);
-		expect(view.context.conditionFalse).toEqual(["optional"]);
-		expect(view.context.totalTokens).toBe(3210);
-		expect(view.context.budgetTokens).toBe(12000);
-	});
-
-	it("拆分展示前缀字节稳定率与实测 cached_tokens 命中率两项独立缓存口径", () => {
-		const view = buildTraceView({
-			...traceFixture(),
-			cache: {
-				hitTokens: 2400,
-				promptTokens: 3000,
-				source: "channel",
-				prefixBytes: 8500,
-				previousPrefixBytes: 8000,
-				stablePrefixBytes: 7600,
-				prefixStabilityRate: 0.95,
-				prefixRebuildReason: "chapter_archive_roll",
-				cachedTokensRate: 0.8,
-				degraded: false,
-				breakFloor: null,
-			},
-		});
-		expect(view.cacheRows).toEqual([
-			{ label: "前缀字节稳定率", value: "95.0%（7600 / 8000 B）" },
-			{ label: "前缀重建原因", value: "章摘要滚动切换" },
-			{
-				label: "实测 cached_tokens 命中率",
-				value: "80.0%（2400 / 3000 token）",
-			},
-			{ label: "缓存布局", value: "冷热分离正常" },
-		]);
+		expect(describePrefixRebuildReason("history_evicted")).toBe("历史窗口截断");
+		expect(describePrefixRebuildReason("history_mutated")).toBe("历史楼层变更");
+		expect(describePrefixRebuildReason("degraded_layout")).toBe("缓存布局降级");
+		expect(describePrefixRebuildReason(null)).toBe("无重建");
+		expect(describePrefixRebuildReason(undefined)).toBe("无重建");
 	});
 });
