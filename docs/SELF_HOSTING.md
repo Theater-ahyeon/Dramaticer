@@ -185,7 +185,9 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Host $http_host;
         proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        # 直面公网的单层 Nginx 建议用 $remote_addr 覆盖，防客户端伪造 X-Forwarded-For 首跳绕过限流；
+        # 若前方还有可信 CDN 并配置了 real_ip_header，再改为 $proxy_add_x_forwarded_for。
+        proxy_set_header X-Forwarded-For $remote_addr;
 
         # 关键：关闭缓冲与缓存，确保 SSE 逐字流式输出不卡顿
         proxy_buffering off;

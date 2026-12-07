@@ -1,7 +1,8 @@
-import type { ChannelsView } from "@dramaticer/protocol";
+import type { AuthMethodsView, ChannelsView } from "@dramaticer/protocol";
 import { Suspense, lazy, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { ApiError, api } from "../api";
+import { logoutSession } from "../api/auth-api";
 import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
@@ -26,8 +27,9 @@ import {
 	storedDisplayTheme,
 	storedLowPower,
 	storedProseFont,
+	travel,
 } from "./stage";
-import { Seg, errorText, useHorizontalScrollAffordance } from "./ui";
+import { Seg, errorText, useHorizontalScrollAffordance, useToast } from "./ui";
 
 const LazyImageSettings = lazy(() =>
 	import("./ImageSettings").then((mod) => ({ default: mod.ImageSettings })),
@@ -68,8 +70,25 @@ const SECTIONS: readonly {
 	{ id: "appearance", label: "外观与备份" },
 ];
 
+/** 判断当前服务是否开启了密码或局域网会话鉴权（本地免密模式为 false）。 */
+export function isSessionAuthEnabled(
+	methods: AuthMethodsView | null | undefined,
+): boolean {
+	return Boolean(
+		methods !== null &&
+			methods !== undefined &&
+			(methods.password || methods.pairing),
+	);
+}
+
 /** 全局设置：左侧固定分组目录 + 右侧单组内容区，首屏直达模型配置与保存测试。 */
-export function GlobalSettings() {
+export function GlobalSettings({
+	initialAuthMethods,
+}: {
+	readonly initialAuthMethods?: AuthMethodsView | null;
+} = {}) {
+	const navigate = useNavigate();
+	const toast = useToast();
 	const [search, setSearch] = useSearchParams();
 	const rawSection = search.get("section");
 	const section: SettingsSection = SECTIONS.some((s) => s.id === rawSection)
@@ -77,6 +96,13 @@ export function GlobalSettings() {
 		: "channels";
 	const [view, setView] = useState<ChannelsView | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const [authMethods, setAuthMethods] = useState<AuthMethodsView | null>(
+		initialAuthMethods ?? null,
+	);
+	const [sessionVerified, setSessionVerified] = useState<boolean>(
+		initialAuthMethods !== undefined,
+	);
+	const [logoutBusy, setLogoutBusy] = useState(false);
 	const [displayTheme, setDisplayThemeState] =
 		useState<DisplayTheme>(storedDisplayTheme);
 	const [accent, setAccentState] = useState<AccentPreset>(storedAccent);
@@ -100,21 +126,74 @@ export function GlobalSettings() {
 		setError(null);
 		api
 			.getChannels()
-			.then(setView)
-			.catch((value: unknown) => setError(errorText(value)));
+			.then((next) => {
+				setSessionVerified(true);
+				setView(next);
+			})
+			.catch((value: unknown) => {
+				setSessionVerified(
+					!(value instanceof ApiError && value.status === 401),
+				);
+				setError(errorText(value));
+			});
 	};
 	useEffect(() => {
+		let active = true;
 		api
 			.getChannels()
-			.then(setView)
-			.catch((value: unknown) => setError(errorText(value)));
+			.then((next) => {
+				if (!active) return;
+				setSessionVerified(true);
+				setView(next);
+			})
+			.catch((value: unknown) => {
+				if (!active) return;
+				setSessionVerified(
+					!(value instanceof ApiError && value.status === 401),
+				);
+				setError(errorText(value));
+			});
+		return () => {
+			active = false;
+		};
 	}, []);
+
+	useEffect(() => {
+		if (initialAuthMethods !== undefined) return;
+		let active = true;
+		api.lan
+			.getAuthMethods()
+			.then((next) => {
+				if (active) setAuthMethods(next);
+			})
+			.catch(() => {
+				if (active) setAuthMethods(null);
+			});
+		return () => {
+			active = false;
+		};
+	}, [initialAuthMethods]);
+
+	const handleLogout = async () => {
+		if (logoutBusy) return;
+		setLogoutBusy(true);
+		try {
+			await logoutSession();
+			toast("已退出登录");
+			travel("/login", () => navigate("/login", { replace: true }));
+		} catch (value: unknown) {
+			toast(errorText(value));
+		} finally {
+			setLogoutBusy(false);
+		}
+	};
 
 	const selectSection = (next: SettingsSection) => {
 		setSearch(next === "channels" ? {} : { section: next }, { replace: true });
 	};
 
 	const configured = view !== null && view.roles.writer !== null;
+	const showLogout = isSessionAuthEnabled(authMethods) && sessionVerified;
 
 	return (
 		<section data-view="settings" className="global-settings">
@@ -125,6 +204,19 @@ export function GlobalSettings() {
 						管理模型渠道、预设库、主角人设库、视觉后端、局域网配对、用量与诊断及外观备份，跨所有故事共用。
 					</p>
 				</div>
+				{showLogout ? (
+					<div className="vh-tools">
+						<button
+							type="button"
+							className="btn ghost sm"
+							data-testid="settings-logout-btn"
+							disabled={logoutBusy}
+							onClick={() => void handleLogout()}
+						>
+							{logoutBusy ? "正在退出…" : "退出登录"}
+						</button>
+					</div>
+				) : null}
 			</div>
 
 			<div className="gs-layout">

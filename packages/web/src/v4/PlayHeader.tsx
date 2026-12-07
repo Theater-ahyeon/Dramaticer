@@ -22,6 +22,8 @@ const ReadingPrefsPopover = lazy(() =>
 		default: m.ReadingPrefsPopover,
 	})),
 );
+import { ShortcutsDialog, isShortcutInputTarget } from "./ShortcutsDialog";
+import { StoryStatsDialog } from "./StoryStatsDialog";
 import {
 	exportStoryBookFile,
 	exportStoryCardFile,
@@ -234,8 +236,11 @@ export function PlayHeader({
 	const [renameDraft, setRenameDraft] = useState("");
 	const [renameBusy, setRenameBusy] = useState(false);
 	const [confirmRemove, setConfirmRemove] = useState(false);
+	const [zenMode, setZenMode] = useState(false);
+	const [statsOpen, setStatsOpen] = useState(false);
+	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单态
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单与沉浸态
 	useEffect(() => {
 		personaLoadSeqRef.current += 1;
 		setHeadMenu(false);
@@ -249,7 +254,79 @@ export function PlayHeader({
 		setLocalModelLabel(null);
 		setRenaming(false);
 		setConfirmRemove(false);
+		setZenMode(false);
+		setStatsOpen(false);
+		setShortcutsOpen(false);
 	}, [storyId]);
+
+	// 沉浸阅读仅作用于当前游玩页会话，离开页面或退出时自动还原，不持久化以免误锁界面。
+	useEffect(() => {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement;
+		if (zenMode) root.setAttribute("data-zen", "1");
+		else root.removeAttribute("data-zen");
+		return () => {
+			root.removeAttribute("data-zen");
+		};
+	}, [zenMode]);
+
+	// 沉浸模式下按 Escape 退出沉浸（若有更上层弹窗/抽屉打开，先交由其处理）。
+	useEffect(() => {
+		if (!zenMode) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				isImeComposing(event) ||
+				event.defaultPrevented ||
+				event.key !== "Escape"
+			) {
+				return;
+			}
+			if (shortcutsOpen || statsOpen) return;
+			if (
+				typeof document !== "undefined" &&
+				document.querySelector(
+					"dialog[open], .scrim, .branch-drawer, .image-zoom, .sel-rewrite-pop, .inspscrim, .inspector, .dockwrap.open",
+				) !== null
+			) {
+				return;
+			}
+			event.preventDefault();
+			setZenMode(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [zenMode, shortcutsOpen, statsOpen]);
+
+	// 游玩页全局 ? 键唤起快捷键速查（捕获阶段拦截避免与外壳重复弹窗；输入焦点内不误触）。
+	useEffect(() => {
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (
+				event.defaultPrevented ||
+				isImeComposing(event) ||
+				event.ctrlKey ||
+				event.metaKey ||
+				event.altKey ||
+				event.key !== "?"
+			) {
+				return;
+			}
+			if (
+				isShortcutInputTarget(event.target) ||
+				isShortcutInputTarget(
+					typeof document !== "undefined" ? document.activeElement : null,
+				)
+			) {
+				return;
+			}
+			event.preventDefault();
+			setHeadMenu(false);
+			setModelMenuOpen(false);
+			setStatsOpen(false);
+			setShortcutsOpen((value) => !value);
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, []);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 父级刷新后同步最新正文模型展示
 	useEffect(() => {
@@ -930,6 +1007,39 @@ export function PlayHeader({
 										阅读排版
 									</button>
 								) : null}
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="play-menu-zen"
+									onClick={() => {
+										setHeadMenu(false);
+										setZenMode((value) => !value);
+									}}
+								>
+									{zenMode ? "退出沉浸阅读" : "沉浸阅读"}
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="play-menu-stats"
+									onClick={() => {
+										setHeadMenu(false);
+										setStatsOpen(true);
+									}}
+								>
+									故事统计
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									data-testid="play-menu-shortcuts"
+									onClick={() => {
+										setHeadMenu(false);
+										setShortcutsOpen(true);
+									}}
+								>
+									快捷键速查
+								</button>
 								<div
 									className="headmenu-sub"
 									data-testid="play-persona-switcher"
@@ -1168,6 +1278,18 @@ export function PlayHeader({
 					</div>
 				</div>
 			</header>
+			{zenMode ? (
+				<button
+					type="button"
+					className="btn ghost sm zen-exit-btn"
+					data-testid="zen-exit-btn"
+					aria-label="退出沉浸阅读"
+					title="退出沉浸阅读（Esc）"
+					onClick={() => setZenMode(false)}
+				>
+					退出沉浸
+				</button>
+			) : null}
 			{renaming ? (
 				<form
 					className="rename-bar"
@@ -1216,6 +1338,18 @@ export function PlayHeader({
 					<p>{recap}</p>
 				</details>
 			) : null}
+			<ShortcutsDialog
+				open={shortcutsOpen}
+				onClose={() => setShortcutsOpen(false)}
+			/>
+			<StoryStatsDialog
+				open={statsOpen}
+				storyId={storyId}
+				storyTitle={title}
+				fallbackFloorCount={floorCount}
+				fallbackBranchCount={branches.length}
+				onClose={() => setStatsOpen(false)}
+			/>
 		</>
 	);
 }
