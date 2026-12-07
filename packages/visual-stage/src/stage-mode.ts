@@ -12,6 +12,10 @@ import type {
 } from "@dramaticer/protocol";
 import { resolveEffectiveLockedFields } from "./domain-profiles.js";
 import {
+	buildStoryExpressionIndex,
+	resolveStageCharacterPortraitUrl,
+} from "./expression-store.js";
+import {
 	collectLiveVisualContext,
 	findLiveCharacterState,
 } from "./live-state.js";
@@ -158,6 +162,9 @@ export function buildStageModeStateView(
 		}
 	}
 
+	const expressionIndex = buildStoryExpressionIndex(store, storyId, {
+		characterEntities,
+	});
 	const seenActors = new Set<string>();
 	const characters: StageCharacterLayerView[] = [];
 	for (const rawName of rawPresent) {
@@ -179,14 +186,12 @@ export function buildStageModeStateView(
 
 		const liveChar = findLiveCharacterState(live ?? undefined, displayName);
 		const vpRecord = vsStore.getCharacterVisualProfile(storyId, displayName);
-		const portrait =
-			charEntity !== null
-				? store.getStoryMedia(storyId, "portrait", charEntity.name)
-				: store.getStoryMedia(storyId, "portrait", displayName);
-		const portraitUrl =
-			portrait !== null
-				? `/api/stories/${encodeURIComponent(storyId)}/media/portrait/${encodeURIComponent(portrait.name)}`
-				: null;
+		const portraitUrl = resolveStageCharacterPortraitUrl(expressionIndex, {
+			storyId,
+			characterName: displayName,
+			aliases: charEntity?.aliases ?? [],
+			mood: liveChar?.mood ?? null,
+		});
 
 		let surfaceAttitude =
 			attitudeMap.get(normalizeEntityName(displayName)) ?? null;

@@ -1,17 +1,31 @@
-import type { WritingEntry, WritingView } from "@dramaticer/protocol";
+import type {
+	StageExpressionsView,
+	WritingEntry,
+	WritingView,
+} from "@dramaticer/protocol";
 import { useRef, useState } from "react";
 import { api } from "../api";
+import { stageExpressionsApi } from "../api/stage-expressions-api";
+import { StageExpressionPackSection } from "./StageExpressionPackSection";
 import { VisualOutfitList } from "./VisualOutfitList";
 import { VisualProfileList } from "./VisualProfileList";
 import { VisualTagLibrary } from "./VisualTagLibrary";
 import { Sw, errorText, sp, useLoad } from "./ui";
 import { VisualField } from "./visual-profile-helpers";
 
-/** 设定页的视觉档案、服装、标签库、画面整理条目与导入。 */
+export {
+	buildExpressionImportRequest,
+	encodeExpressionBytesToBase64,
+	expressionEmotionLabel,
+} from "./StageExpressionPackSection";
+
+/** 设定页的视觉档案、服装、标签库、角色表情立绘、画面整理条目与导入。 */
 export function VisualProfileEditor({
 	storyId,
+	initialExpressions = null,
 }: {
 	readonly storyId: string;
+	readonly initialExpressions?: StageExpressionsView | null;
 }) {
 	const profilesLoad = useLoad(() => api.getVisualProfiles(storyId), [storyId]);
 	const outfitsLoad = useLoad(
@@ -21,6 +35,10 @@ export function VisualProfileEditor({
 	const tagsLoad = useLoad(() => api.getStoryTagLibrary(storyId), [storyId]);
 	const writingLoad = useLoad(
 		() => api.get<WritingView>(sp(storyId, "/writing")),
+		[storyId],
+	);
+	const expressionsLoad = useLoad(
+		() => stageExpressionsApi.listStageExpressions(storyId),
 		[storyId],
 	);
 	const [entryDraft, setEntryDraft] = useState<WritingEntry | null>(null);
@@ -39,6 +57,7 @@ export function VisualProfileEditor({
 		outfitsLoad.reload();
 		tagsLoad.reload();
 		writingLoad.reload();
+		expressionsLoad.reload();
 	};
 
 	const run = async (
@@ -70,6 +89,7 @@ export function VisualProfileEditor({
 	const organizerEntries = allEntries.filter(
 		(entry) => entry.scope === "image_organizer",
 	);
+	const expressionsView = expressionsLoad.data ?? initialExpressions;
 
 	const newOrganizerEntry = (): void => {
 		setEntryDraft({
@@ -122,6 +142,14 @@ export function VisualProfileEditor({
 
 	return (
 		<div className="visual-profile-editor">
+			<StageExpressionPackSection
+				storyId={storyId}
+				expressionsView={expressionsView}
+				profileCharacters={profiles.map((item) => item.character)}
+				busy={busy}
+				onImported={reloadAll}
+			/>
+
 			<section className="director-section" aria-label="导入兼容文件">
 				<header className="director-section-head">
 					<h2>导入智绘姬</h2>

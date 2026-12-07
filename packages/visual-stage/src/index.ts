@@ -10,6 +10,8 @@ export * from "./domain-organizer.js";
 export * from "./domain-profiles.js";
 export * from "./domain-workflows.js";
 export * from "./expand.js";
+export * from "./expression-pack.js";
+export * from "./expression-store.js";
 export * from "./live-state.js";
 export * from "./media.js";
 export * from "./novelai.js";

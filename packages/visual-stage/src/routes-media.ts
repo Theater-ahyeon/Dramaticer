@@ -13,6 +13,8 @@ import type {
 	NodeImageRecord,
 	NodeImageRedrawOptions,
 	NodeImagesView,
+	StageExpressionImportResult,
+	StageExpressionsView,
 	StoryImageImportResult,
 	StoryImageOrganizeResult,
 	StoryImageOrganizerEntriesView,
@@ -22,6 +24,12 @@ import {
 	assertImageConfig,
 	validateImagePromptRequest,
 } from "./domain-config.js";
+import { EXPRESSION_PACK_MAX_BODY_BYTES } from "./expression-pack.js";
+import {
+	importStoryStageExpressions,
+	listStoryStageExpressions,
+	parseStageExpressionImportBody,
+} from "./expression-store.js";
 import { requestImageOrganization } from "./organizer.js";
 import { enqueueIllustrateBackgroundJob } from "./queue.js";
 import {
@@ -519,4 +527,43 @@ export async function handleImageFile(
 		"Cache-Control": "private, max-age=31536000, immutable",
 	});
 	res.end(bytes);
+}
+
+export function handleStoryStageExpressionsList(
+	res: ServerResponse,
+	ctx: VisualStageRouteContext,
+	storyId: string,
+): void {
+	requireStory(ctx.store, storyId);
+	const view: StageExpressionsView = listStoryStageExpressions(
+		ctx.store,
+		storyId,
+	);
+	sendJson(res, 200, view);
+}
+
+export async function handleStoryStageExpressionsImport(
+	req: IncomingMessage,
+	res: ServerResponse,
+	ctx: VisualStageRouteContext,
+	storyId: string,
+): Promise<void> {
+	requireStory(ctx.store, storyId);
+	const body = await readObjectBody(
+		req,
+		Math.max(ctx.maxJsonBodyBytes, EXPRESSION_PACK_MAX_BODY_BYTES),
+	);
+	const request = parseStageExpressionImportBody(body);
+	let result: StageExpressionImportResult;
+	try {
+		result = await importStoryStageExpressions({
+			store: ctx.store,
+			mediaDir: ctx.imagesMediaDir,
+			storyId,
+			request,
+		});
+	} catch (error) {
+		throw toBadRequest(error, "expressions");
+	}
+	sendJson(res, 200, result);
 }

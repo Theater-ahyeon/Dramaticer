@@ -18,6 +18,8 @@ import {
 	handleStoryImageOrganizerEntries,
 	handleStoryImageOrganizerRules,
 	handleStoryImageOrganizerRulesSave,
+	handleStoryStageExpressionsImport,
+	handleStoryStageExpressionsList,
 } from "./routes-media.js";
 import {
 	handleStoryImageTags,
@@ -241,6 +243,21 @@ export async function dispatchVisualStageApiRoute(input: {
 			requireVisualStageEnabled(ctx.store, storyId);
 			await handleStoryImageImport(req, res, ctx, storyId);
 			return true;
+		}
+		if (third === "visual-stage" && parts[3] === "expressions") {
+			if (parts.length === 4) {
+				requireMethod(method, ["GET"]);
+				requireVisualStageEnabled(ctx.store, storyId);
+				handleStoryStageExpressionsList(res, ctx, storyId);
+				return true;
+			}
+			if (parts.length === 5 && parts[4] === "import") {
+				requireMethod(method, ["POST"]);
+				requireVisualStageEnabled(ctx.store, storyId);
+				await handleStoryStageExpressionsImport(req, res, ctx, storyId);
+				return true;
+			}
+			return false;
 		}
 		if (
 			third === "image-organizer" &&

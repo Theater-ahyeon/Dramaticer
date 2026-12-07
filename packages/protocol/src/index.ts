@@ -22,6 +22,7 @@ export * from "./sandbox.js";
 export * from "./search.js";
 export * from "./settings.js";
 export * from "./skills.js";
+export * from "./stage-expressions.js";
 export * from "./stage-panel.js";
 export * from "./story.js";
 export * from "./turn.js";
