@@ -271,13 +271,13 @@ export async function extractCanonChapter(
 				}
 				throw parseError;
 			}
-			validateCanonChunkExtraction(extracted, {
+			const validated = validateCanonChunkExtraction(extracted, {
 				chunk,
 				paragraphs: chapter.paragraphs,
 				roster,
 			});
 			const canonical = canonicalizeExtraction(
-				extracted,
+				validated,
 				roster,
 				chapter.ordinal,
 			);

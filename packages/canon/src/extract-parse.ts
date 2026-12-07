@@ -47,32 +47,44 @@ export function parseCanonExtractionResponse(
 	};
 }
 
-/** 块级程序校验：参与人物出现在本块原文，段落范围不越界。 */
+/**
+ * 块级程序校验与温和规范化：
+ * - 段落范围必须严格落在当前块内；
+ * - 参与人物校验合并既有 `roster` 与本块新抽出的 `facts` 别名（含传递闭包）；
+ * - 若事件已有至少 1 个在原文核验通过的参与人物，对个别未逐字命中的多余/组合称呼人物裁剪并告警；
+ * - 若事件填写了参与人物但无一在原文命中，仍拒收该块。
+ */
 export function validateCanonChunkExtraction(
 	extraction: CanonChunkExtraction,
 	context: CanonChunkValidationContext,
-): void {
+): CanonChunkExtraction {
 	const chunkText = context.paragraphs
 		.slice(context.chunk.startParagraph - 1, context.chunk.endParagraph)
 		.join("\n");
+	const aliasGroups: readonly (readonly string[])[] = [
+		...context.roster.map((entity) => [entity.name, ...entity.aliases]),
+		...extraction.facts.map((fact) => [fact.name, ...fact.aliases]),
+	];
 	const aliasesFor = (name: string): readonly string[] => {
 		const candidates = new Set<string>([name]);
-		for (const entity of context.roster) {
-			if (entity.name === name || entity.aliases.includes(name)) {
-				candidates.add(entity.name);
-				for (const alias of entity.aliases) candidates.add(alias);
+		let grew = true;
+		while (grew) {
+			grew = false;
+			for (const group of aliasGroups) {
+				if (!group.some((item) => candidates.has(item))) continue;
+				for (const item of group) {
+					if (!candidates.has(item)) {
+						candidates.add(item);
+						grew = true;
+					}
+				}
 			}
 		}
 		return [...candidates];
 	};
+	const normalizedEvents: CanonExtractedEvent[] = [];
+	let trimmedAny = false;
 	for (const event of extraction.events) {
-		for (const participant of event.participants) {
-			if (!aliasesFor(participant).some((name) => chunkText.includes(name))) {
-				throw new Error(
-					`事件「${event.title}」的参与人物「${participant}」没有在本块原文出现`,
-				);
-			}
-		}
 		if (
 			!Number.isInteger(event.paragraphStart) ||
 			!Number.isInteger(event.paragraphEnd) ||
@@ -84,7 +96,35 @@ export function validateCanonChunkExtraction(
 				`事件「${event.title}」的段落范围 ${event.paragraphStart}-${event.paragraphEnd} 超出本块 ${context.chunk.startParagraph}-${context.chunk.endParagraph}`,
 			);
 		}
+		if (event.participants.length === 0) {
+			normalizedEvents.push(event);
+			continue;
+		}
+		const grounded: string[] = [];
+		const ungrounded: string[] = [];
+		for (const participant of event.participants) {
+			if (aliasesFor(participant).some((name) => chunkText.includes(name))) {
+				grounded.push(participant);
+			} else {
+				ungrounded.push(participant);
+			}
+		}
+		if (grounded.length === 0) {
+			throw new Error(
+				`事件「${event.title}」的参与人物「${ungrounded[0]}」没有在本块原文出现`,
+			);
+		}
+		if (ungrounded.length > 0) {
+			trimmedAny = true;
+			console.warn(
+				`[canon] 本块事件「${event.title}」裁剪未在原文逐字命中的参与人物：${ungrounded.join("、")}`,
+			);
+			normalizedEvents.push({ ...event, participants: grounded });
+		} else {
+			normalizedEvents.push(event);
+		}
 	}
+	return trimmedAny ? { ...extraction, events: normalizedEvents } : extraction;
 }
 
 export function chunkPlanMatches(
