@@ -156,4 +156,32 @@ describe("沙箱域名全量扫描与 SSRF 校验", () => {
 		expect(classifySandboxDomainHint("cdn.example.com")).toBe("cdn");
 		expect(classifySandboxDomainHint("api.example.invalid:8443")).toBe("api");
 	});
+
+	it("已审批 cdn 域名进入 img-src/media-src 但严守 connect-src 隔离（G10/I18），压缩单行包不误判远距离图床", () => {
+		const csp = buildSandboxContentSecurityPolicy({
+			media: ["example.org"],
+			cdn: ["example.com"],
+			api: [],
+		});
+		const directives = Object.fromEntries(
+			csp.split(";").map((part) => {
+				const trimmed = part.trim();
+				const idx = trimmed.indexOf(" ");
+				return [trimmed.slice(0, idx), trimmed.slice(idx + 1)];
+			}),
+		);
+		expect(directives["img-src"]).toContain("https://example.com");
+		expect(directives["media-src"]).toContain("https://example.com");
+		expect(directives["connect-src"]).toBe("'none'");
+		expect(directives["worker-src"]).toBe("blob:");
+
+		// 压缩单行脚本中距离 import 很远的图床域名不得被误判为 cdn；fetch 仍归入 api
+		const minifiedBundle = `import x from "pkg";${"a".repeat(400)}const img="https://example.org/pic.png";fetch("https://example.com/v1");`;
+		expect(classifySandboxDomainHint("example.org", [minifiedBundle])).toBe(
+			"media",
+		);
+		expect(classifySandboxDomainHint("example.com", [minifiedBundle])).toBe(
+			"api",
+		);
+	});
 });

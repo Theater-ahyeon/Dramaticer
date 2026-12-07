@@ -139,9 +139,11 @@ export function diagnoseSandboxViolation(input: {
 	if (input.rejection === "network") {
 		const host = extractBlockedDomainHost(input.target);
 		if (host !== null) {
-			const suggestedGroup = reasonLower.includes("connect-src")
-				? "api"
-				: classifySandboxDomainHint(host);
+			const suggestedGroup: SandboxDomainGroup =
+				reasonLower.includes("connect-src") ||
+				reasonLower.includes("仅允许自定义 api")
+					? "api"
+					: classifySandboxDomainHint(host);
 			return {
 				id: `domain:${host}`,
 				kind: "blocked-domain",

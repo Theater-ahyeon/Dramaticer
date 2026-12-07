@@ -133,6 +133,12 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	).replaceAll("<", "\\u003c");
 	return String.raw`(function () {
 	"use strict";
+	var realParent = (function () {
+		try { return window.parent; } catch (_e) { return null; }
+	})();
+	var realTop = (function () {
+		try { return window.top; } catch (_e) { return null; }
+	})();
 	var boot = ${bootstrap};
 	var local = isObject(boot.mvu) ? clone(boot.mvu) : {};
 	var listeners = Object.create(null);
@@ -502,11 +508,22 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}
 		return [0, len - 1];
 	}
+	var messageExtrasCache = Object.create(null);
+	var messageVarsCache = Object.create(null);
+	function ensureMessageExtras(messageId) {
+		var key = String(messageId);
+		if (!isObject(messageExtrasCache[key])) {
+			messageExtrasCache[key] = {};
+		}
+		return messageExtrasCache[key];
+	}
 	function toStChatMessage(item) {
 		var isUser = item.role === "user";
 		var isSystem = item.role === "system";
-		return {
-			message_id: item.message_id,
+		var msgId = item.message_id;
+		var key = String(msgId);
+		var msgObj = {
+			message_id: msgId,
 			nodeId: item.nodeId || "",
 			role: item.role,
 			name: item.name,
@@ -517,9 +534,30 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			is_hidden: Boolean(item.is_hidden),
 			swipe_id: item.swipe_id || 0,
 			swipes: Array.isArray(item.swipes) ? clone(item.swipes) : [item.message],
-			send_date: "",
-			extra: {}
+			send_date: ""
 		};
+		Object.defineProperty(msgObj, "extra", {
+			enumerable: true,
+			configurable: true,
+			get: function () { return ensureMessageExtras(msgId); },
+			set: function (val) {
+				messageExtrasCache[key] = isObject(val) ? val : {};
+			}
+		});
+		Object.defineProperty(msgObj, "variables", {
+			enumerable: true,
+			configurable: true,
+			get: function () {
+				if (!Array.isArray(messageVarsCache[key])) {
+					messageVarsCache[key] = [clone(local)];
+				}
+				return messageVarsCache[key];
+			},
+			set: function (val) {
+				if (Array.isArray(val)) messageVarsCache[key] = val;
+			}
+		});
+		return msgObj;
 	}
 	function getChatMessages(range, options) {
 		var bounds = resolveRange(range, floorsCache.length);
@@ -564,6 +602,13 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		chatEl.setAttribute("aria-hidden", "true");
 		chatEl.style.display = "none";
 		sheld.appendChild(chatEl);
+		if (!document.getElementById("form_sheld")) {
+			var formSheld = document.createElement("div");
+			formSheld.id = "form_sheld";
+			formSheld.setAttribute("data-st-virtual-dom", "true");
+			sheld.appendChild(formSheld);
+		}
+		var formContainer = document.getElementById("form_sheld") || sheld;
 		if (!document.getElementById("send_form")) {
 			var form = document.createElement("form");
 			form.id = "send_form";
@@ -589,7 +634,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					report(err);
 				});
 			});
-			sheld.appendChild(form);
+			formContainer.appendChild(form);
 		}
 		if (!document.getElementById("world_info_sort_order")) {
 			var sortSelect = document.createElement("select");
@@ -608,20 +653,128 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function createVirtualMesNode(item) {
 		var mes = document.createElement("div");
 		mes.className = "mes";
+		mes.setAttribute("data-st-virtual-dom", "true");
 		var block = document.createElement("div");
 		block.className = "mes_block";
+		block.setAttribute("data-st-virtual-dom", "true");
 		var chName = document.createElement("div");
 		chName.className = "ch_name";
+		chName.setAttribute("data-st-virtual-dom", "true");
+		chName.style.display = "none";
 		var nameSpan = document.createElement("span");
 		nameSpan.className = "name_text";
+		nameSpan.setAttribute("data-st-virtual-dom", "true");
 		chName.appendChild(nameSpan);
 		var mesText = document.createElement("div");
 		mesText.className = "mes_text";
+		mesText.setAttribute("data-st-virtual-dom", "true");
 		block.appendChild(chName);
 		block.appendChild(mesText);
 		mes.appendChild(block);
 		updateVirtualMesNode(mes, item);
 		return mes;
+	}
+	function isNonVirtualElement(node) {
+		if (!node || node.nodeType !== 1) return false;
+		var tag = String(node.tagName || "").toUpperCase();
+		if (tag === "SCRIPT" || tag === "STYLE" || tag === "LINK" || tag === "META" || tag === "TEMPLATE") {
+			return false;
+		}
+		if (typeof node.getAttribute === "function" && node.getAttribute("data-st-virtual-dom") === "true") {
+			return false;
+		}
+		return true;
+	}
+	function hasCardMountedChildren(container) {
+		var kids = container && (container.children || container.childNodes) ? (container.children || container.childNodes) : [];
+		for (var i = 0; i < kids.length; i += 1) {
+			if (isNonVirtualElement(kids[i])) return true;
+		}
+		return false;
+	}
+	var revealingChatUi = false;
+	function revealCardMountedChatUi() {
+		if (revealingChatUi || typeof document === "undefined") return;
+		var chatEl = document.getElementById("chat");
+		if (!chatEl) return;
+		revealingChatUi = true;
+		try {
+			var anyMounted = false;
+			var chatKids = chatEl.children || chatEl.childNodes || [];
+			for (var i = 0; i < chatKids.length; i += 1) {
+				var child = chatKids[i];
+				if (!child || child.nodeType !== 1) continue;
+				if (isNonVirtualElement(child)) {
+					anyMounted = true;
+					continue;
+				}
+				var mesText = typeof child.querySelector === "function" ? child.querySelector(".mes_text") : null;
+				var hasUi = Boolean(mesText && hasCardMountedChildren(mesText));
+				if (hasUi) {
+					anyMounted = true;
+					if (child.style && child.style.display === "none") child.style.display = "";
+					// 若卡片把 UI 追加到含有虚拟文本节点的 .mes_text，把裸文本节点包进隐藏镜像，避免原文重复外露
+					if (mesText && mesText.childNodes) {
+						var nodes = Array.prototype.slice.call(mesText.childNodes);
+						for (var n = 0; n < nodes.length; n += 1) {
+							var tn = nodes[n];
+							if (tn && tn.nodeType === 3 && String(tn.nodeValue || "").trim().length > 0) {
+								var wrap = document.createElement("span");
+								wrap.className = "st-virtual-raw-mirror";
+								wrap.setAttribute("data-st-virtual-dom", "true");
+								wrap.setAttribute("aria-hidden", "true");
+								wrap.style.display = "none";
+								wrap.textContent = tn.nodeValue;
+								mesText.insertBefore(wrap, tn);
+								mesText.removeChild(tn);
+							}
+						}
+					}
+				} else if (child.style && child.style.display !== "none") {
+					child.style.display = "none";
+				}
+			}
+			if (anyMounted) {
+				if (chatEl.style.display === "none") chatEl.style.display = "";
+				if (
+					typeof chatEl.removeAttribute === "function" &&
+					(typeof chatEl.getAttribute !== "function" || chatEl.getAttribute("aria-hidden") !== null)
+				) {
+					chatEl.removeAttribute("aria-hidden");
+				}
+			} else {
+				if (chatEl.style.display !== "none") chatEl.style.display = "none";
+				if (
+					typeof chatEl.setAttribute === "function" &&
+					(typeof chatEl.getAttribute !== "function" || chatEl.getAttribute("aria-hidden") !== "true")
+				) {
+					chatEl.setAttribute("aria-hidden", "true");
+				}
+			}
+		} finally {
+			revealingChatUi = false;
+		}
+	}
+	var chatUiObserverInstalled = false;
+	function ensureChatUiObserver() {
+		if (chatUiObserverInstalled || typeof MutationObserver !== "function" || typeof document === "undefined") {
+			return;
+		}
+		var chatEl = document.getElementById("chat");
+		if (!chatEl) return;
+		chatUiObserverInstalled = true;
+		var scheduled = false;
+		var flush = function () {
+			scheduled = false;
+			revealCardMountedChatUi();
+		};
+		try {
+			new MutationObserver(function () {
+				if (revealingChatUi || scheduled) return;
+				scheduled = true;
+				Promise.resolve().then(flush);
+			}).observe(chatEl, { childList: true, subtree: true });
+		} catch (_ignored) {}
 	}
 	function updateVirtualMesNode(mes, item) {
 		var msgId = String(item.message_id);
@@ -631,6 +784,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		var nodeId = String(item.nodeId || "");
 		var isHidden = item.is_hidden ? "true" : "false";
 		var text = String(item.message || "");
+		var textChanged = mes.__stLastRawText !== text;
 		if (mes.getAttribute("mesid") !== msgId) mes.setAttribute("mesid", msgId);
 		if (mes.getAttribute("is_user") !== isUser) mes.setAttribute("is_user", isUser);
 		if (mes.getAttribute("is_system") !== isSystem) mes.setAttribute("is_system", isSystem);
@@ -642,9 +796,17 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			nameSpan.textContent = name;
 		}
 		var mesText = mes.querySelector(".mes_text");
-		if (mesText && mesText.textContent !== text) {
-			mesText.textContent = text;
+		if (mesText && textChanged) {
+			if (hasCardMountedChildren(mesText)) {
+				var rawMirror = typeof mesText.querySelector === "function" ? mesText.querySelector(".st-virtual-raw-mirror") : null;
+				if (rawMirror && rawMirror.textContent !== text) {
+					rawMirror.textContent = text;
+				}
+			} else if (mesText.textContent !== text) {
+				mesText.textContent = text;
+			}
 		}
+		mes.__stLastRawText = text;
 	}
 	var syncingVirtualDom = false;
 	function syncVirtualStDom() {
@@ -677,6 +839,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					chatEl.removeChild(existing[j]);
 				}
 			}
+			ensureChatUiObserver();
+			revealCardMountedChatUi();
 		} finally {
 			syncingVirtualDom = false;
 		}
@@ -860,6 +1024,38 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	}
 	function getWorldbook() {
 		return getLorebookEntries();
+	}
+	function loadWorldInfo(name) {
+		return getLorebookEntries().then(function (list) {
+			var entries = Object.create(null);
+			for (var i = 0; i < list.length; i += 1) {
+				var item = list[i];
+				entries[String(i)] = {
+					uid: i,
+					key: Array.isArray(item.keywords) ? clone(item.keywords) : [],
+					keysecondary: [],
+					comment: String(item.name || ""),
+					content: String(item.content || ""),
+					constant: Boolean(item.constant),
+					selective: !item.constant,
+					selectiveLogic: 0,
+					addMemo: true,
+					order: item.position && typeof item.position.order === "number" ? item.position.order : 100 + i,
+					position: 0,
+					disable: Boolean(item.disabled),
+					probability: 100,
+					useProbability: true,
+					depth: 4
+				};
+			}
+			return {
+				name: typeof name === "string" && name.length > 0 ? name : getChatWorldbookName(),
+				entries: entries
+			};
+		});
+	}
+	function saveWorldInfo() {
+		return Promise.resolve();
 	}
 	function setLorebookEntries(entries) {
 		if (!Array.isArray(entries)) {
@@ -1269,7 +1465,8 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function getTavernVersion() {
 		return "1.12.11";
 	}
-	var scriptButtonsCache = [];
+	var scriptButtonsById = Object.create(null);
+	var scriptButtonsOrder = [];
 	var scriptInfoCache = "";
 	function getScriptId() {
 		return String(window.__stCurrentScriptId || boot.rendererId || boot.storyId || "st-helper-host");
@@ -1287,37 +1484,113 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function getIframeName() {
 		return String(window.__stCurrentScriptId || boot.nodeId || boot.storyId || "st-frame");
 	}
-	function getScriptButtons() {
-		return clone(scriptButtonsCache);
+	function resolveScriptButtonsArgs(scriptIdOrButtons, maybeButtons) {
+		if (Array.isArray(scriptIdOrButtons)) {
+			return { scriptId: getScriptId(), buttons: scriptIdOrButtons };
+		}
+		if (typeof scriptIdOrButtons === "string" && Array.isArray(maybeButtons)) {
+			return { scriptId: scriptIdOrButtons || getScriptId(), buttons: maybeButtons };
+		}
+		return { scriptId: getScriptId(), buttons: null };
 	}
-	function getButtonEvent(buttonName) {
-		return "st_button:" + getScriptId() + ":" + String(buttonName === undefined || buttonName === null ? "" : buttonName);
+	function renderHostScriptButtonsBar() {
+		if (typeof document === "undefined") return;
+		var hostRoot = document.getElementById("st-host-root");
+		if (!hostRoot) return;
+		var entries = [];
+		for (var s = 0; s < scriptButtonsOrder.length; s += 1) {
+			var sid = scriptButtonsOrder[s];
+			var list = scriptButtonsById[sid] || [];
+			for (var i = 0; i < list.length; i += 1) {
+				var btn = list[i];
+				if (!btn || typeof btn.name !== "string" || btn.name.trim().length === 0) continue;
+				if (btn.visible === false) continue;
+				entries.push({ scriptId: sid, name: btn.name });
+			}
+		}
+		var existing = document.getElementById("st-script-buttons-bar");
+		if (entries.length === 0) {
+			if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+			return;
+		}
+		if (!existing) {
+			existing = document.createElement("div");
+			existing.id = "st-script-buttons-bar";
+			existing.className = "st-script-buttons-bar";
+			existing.style.display = "flex";
+			existing.style.flexWrap = "wrap";
+			existing.style.gap = "8px";
+			existing.style.padding = "10px 12px";
+			existing.style.borderBottom = "1px solid var(--line, rgba(128,128,128,0.22))";
+			hostRoot.appendChild(existing);
+		}
+		while (existing.firstChild) {
+			existing.removeChild(existing.firstChild);
+		}
+		for (var idx = 0; idx < entries.length; idx += 1) {
+			(function (entry) {
+				var buttonEl = document.createElement("button");
+				buttonEl.type = "button";
+				buttonEl.className = "st-script-button";
+				buttonEl.textContent = entry.name;
+				buttonEl.setAttribute("data-script-id", entry.scriptId);
+				buttonEl.style.padding = "6px 12px";
+				buttonEl.style.borderRadius = "6px";
+				buttonEl.style.border = "1px solid var(--line-strong, rgba(128,128,128,0.35))";
+				buttonEl.style.background = "var(--raise, rgba(128,128,128,0.1))";
+				buttonEl.style.color = "var(--ink, inherit)";
+				buttonEl.style.font = "13px/1.4 var(--f-ui, sans-serif)";
+				buttonEl.style.cursor = "pointer";
+				buttonEl.addEventListener("click", function () {
+					eventEmit("st_button:" + entry.scriptId + ":" + entry.name);
+				});
+				existing.appendChild(buttonEl);
+			})(entries[idx]);
+		}
+	}
+	function getScriptButtons(scriptId) {
+		var sid = typeof scriptId === "string" && scriptId.length > 0 ? scriptId : getScriptId();
+		return clone(scriptButtonsById[sid] || []);
+	}
+	function getButtonEvent(buttonName, scriptId) {
+		var sid = typeof scriptId === "string" && scriptId.length > 0 ? scriptId : getScriptId();
+		return "st_button:" + sid + ":" + String(buttonName === undefined || buttonName === null ? "" : buttonName);
 	}
 	function eventOnButton(buttonName, listener) {
 		return eventOn(getButtonEvent(buttonName), listener);
 	}
-	function replaceScriptButtons(buttons) {
-		if (Array.isArray(buttons)) {
-			scriptButtonsCache = clone(buttons);
+	function replaceScriptButtons(scriptIdOrButtons, maybeButtons) {
+		var resolved = resolveScriptButtonsArgs(scriptIdOrButtons, maybeButtons);
+		if (resolved.buttons !== null) {
+			if (scriptButtonsOrder.indexOf(resolved.scriptId) === -1) {
+				scriptButtonsOrder.push(resolved.scriptId);
+			}
+			scriptButtonsById[resolved.scriptId] = clone(resolved.buttons);
+			renderHostScriptButtonsBar();
 		}
-		return clone(scriptButtonsCache);
+		return clone(scriptButtonsById[resolved.scriptId] || []);
 	}
-	function appendInexistentScriptButtons(buttons) {
-		if (!Array.isArray(buttons)) return clone(scriptButtonsCache);
+	function appendInexistentScriptButtons(scriptIdOrButtons, maybeButtons) {
+		var resolved = resolveScriptButtonsArgs(scriptIdOrButtons, maybeButtons);
+		var sid = resolved.scriptId;
+		var current = scriptButtonsById[sid] || (scriptButtonsById[sid] = []);
+		if (scriptButtonsOrder.indexOf(sid) === -1) scriptButtonsOrder.push(sid);
+		if (resolved.buttons === null) return clone(current);
 		var existing = Object.create(null);
-		for (var i = 0; i < scriptButtonsCache.length; i += 1) {
-			var item = scriptButtonsCache[i];
+		for (var i = 0; i < current.length; i += 1) {
+			var item = current[i];
 			if (item && typeof item.name === "string") existing[item.name] = 1;
 		}
-		for (var j = 0; j < buttons.length; j += 1) {
-			var candidate = buttons[j];
+		for (var j = 0; j < resolved.buttons.length; j += 1) {
+			var candidate = resolved.buttons[j];
 			if (!candidate || typeof candidate !== "object") continue;
 			var name = typeof candidate.name === "string" ? candidate.name : "";
 			if (name && existing[name]) continue;
 			if (name) existing[name] = 1;
-			scriptButtonsCache.push(clone(candidate));
+			current.push(clone(candidate));
 		}
-		return clone(scriptButtonsCache);
+		renderHostScriptButtonsBar();
+		return clone(current);
 	}
 	function saveChat() {
 		return Promise.resolve();
@@ -1346,7 +1619,13 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function updateMessageBlock() {
 		syncVirtualStDom();
 	}
-	function updateChatMetadata() {
+	function updateChatMetadata(patch) {
+		if (!isObject(window.chat_metadata)) window.chat_metadata = {};
+		if (isObject(patch)) {
+			Object.keys(patch).forEach(function (k) {
+				window.chat_metadata[k] = clone(patch[k]);
+			});
+		}
 		return Promise.resolve();
 	}
 	function printMessages() {
@@ -1371,6 +1650,20 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function callPopup() {
 		return Promise.resolve(true);
 	}
+	var POPUP_TYPE = Object.freeze({
+		TEXT: 1,
+		CONFIRM: 2,
+		INPUT: 3,
+		DISPLAY: 4,
+		CROP: 5
+	});
+	var POPUP_RESULT = Object.freeze({
+		AFFIRMATIVE: 1,
+		NEGATIVE: 0,
+		CANCELLED: null
+	});
+	window.POPUP_TYPE = POPUP_TYPE;
+	window.POPUP_RESULT = POPUP_RESULT;
 	function reloadIframe() {}
 	function refreshOneMessage() {
 		return refreshChatMessages();
@@ -1437,16 +1730,47 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	window.updateMessageBlock = updateMessageBlock;
 	window.updateChatMetadata = updateChatMetadata;
 
-	var mvuGlobal = Object.freeze({
-		getMvuData: function () { return { stat_data: getVariables() }; },
+	var mvuEvents = {
+		VARIABLE_INITIALIZED: "mag_variable_initialized",
+		VARIABLE_UPDATE_STARTED: "mag_variable_update_started",
+		SINGLE_VARIABLE_UPDATED: "mag_single_variable_updated",
+		VARIABLE_UPDATE_ENDED: "mag_variable_update_ended",
+		BEFORE_MESSAGE_UPDATE: "mag_before_message_update",
+		COMMAND_PARSED: "mag_command_parsed",
+		UPDATE_VARIABLE: "mag_update_variable"
+	};
+	var mvuGlobal = {
+		events: mvuEvents,
+		getMvuData: function () { return { stat_data: getVariables(), initialized_lorebooks: {} }; },
+		replaceMvuData: function (data) {
+			if (isObject(data) && isObject(data.stat_data)) replaceVariables(data.stat_data);
+			else if (isObject(data)) replaceVariables(data);
+			return Promise.resolve();
+		},
+		getMvuVariable: function (mvuData, path, options) {
+			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : local;
+			var val = readPath(root, splitPath(path));
+			return val === undefined && isObject(options) ? options.default_value : clone(val);
+		},
+		setMvuVariable: function (mvuData, path, newValue) {
+			var segments = splitPath(path);
+			if (segments.length === 0) return Promise.resolve(false);
+			if (isObject(mvuData) && isObject(mvuData.stat_data)) {
+				writePath(mvuData.stat_data, segments, clone(newValue));
+			}
+			insertOrAssignVariable(segments, newValue);
+			return Promise.resolve(true);
+		},
 		getVariable: getVariable,
 		setVariable: insertOrAssignVariable,
 		insertOrAssignVariable: insertOrAssignVariable,
 		insertOrAssignVariables: insertOrAssignVariables,
 		replaceVariables: replaceVariables,
 		updateVariablesWith: updateVariablesWith,
-		deleteVariable: deleteVariable
-	});
+		deleteVariable: deleteVariable,
+		parseMessage: function () { return Promise.resolve(undefined); },
+		isDuringExtraAnalysis: function () { return false; }
+	};
 	window.Mvu = mvuGlobal;
 
 	function substituteParams(text) {
@@ -1465,10 +1789,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	function buildReadOnlyStContext() {
 		var chatSnapshot = floorsCache.map(toStChatMessage);
 		var firstMes = chatSnapshot.length > 0 ? chatSnapshot[0].message : "";
-		var powerSettings = clone(
-			isObject(window.power_user) ? window.power_user : defaultPowerUserSettings
-		);
-		return deepFreeze({
+		if (!isObject(window.chat_metadata)) window.chat_metadata = {};
+		if (!isObject(window.extension_settings)) window.extension_settings = {};
+		if (!isObject(window.power_user)) window.power_user = clone(defaultPowerUserSettings);
+		return Object.freeze({
 			chat: chatSnapshot,
 			name1: "你",
 			name2: boot.characterName,
@@ -1481,23 +1805,16 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 				first_mes: firstMes,
 				data: { name: boot.characterName }
 			}],
-			chatMetadata: clone(isObject(window.chat_metadata) ? window.chat_metadata : {}),
-			extensionSettings: clone(isObject(window.extension_settings) ? window.extension_settings : {}),
-			powerUserSettings: powerSettings,
-			power_user: clone(powerSettings),
+			chatMetadata: window.chat_metadata,
+			extensionSettings: window.extension_settings,
+			powerUserSettings: window.power_user,
+			power_user: window.power_user,
 			chatCompletionSettings: {},
 			mainApi: "openai",
 			maxContext: boot.maxContext || 8192,
 			onlineStatus: "connected",
-			eventSource: {
-				on: eventOn,
-				once: eventOnce,
-				emit: eventEmit,
-				removeListener: eventRemoveListener,
-				makeFirst: eventMakeFirst,
-				makeLast: eventMakeLast
-			},
-			event_types: clone(boot.events),
+			eventSource: stEventSource,
+			event_types: deepFreeze(clone(boot.events)),
 			getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
 			getCharacterCardFields: function () {
 				return { name: boot.characterName, description: "", first_mes: firstMes };
@@ -1528,15 +1845,21 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			unregisterMacro: unregisterMacro,
 			callPopup: callPopup,
 			callGenericPopup: callPopup,
-			Popup: {
+			POPUP_TYPE: POPUP_TYPE,
+			POPUP_RESULT: POPUP_RESULT,
+			loadWorldInfo: loadWorldInfo,
+			saveWorldInfo: saveWorldInfo,
+			world_names: getWorldbookNames(),
+			selected_group: null,
+			Popup: deepFreeze({
 				show: {
 					confirm: callPopup,
 					input: function () { return Promise.resolve(""); },
 					text: callPopup
 				}
-			},
-			$native: clone(nativeView),
-			nativeProjection: clone(nativeView)
+			}),
+			$native: deepFreeze(clone(nativeView)),
+			nativeProjection: deepFreeze(clone(nativeView))
 		});
 	}
 	var frozenSillyTavern = Object.freeze({
@@ -1588,7 +1911,13 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		registerMacro: registerMacro,
 		unregisterMacro: unregisterMacro,
 		callPopup: callPopup,
-		callGenericPopup: callPopup
+		callGenericPopup: callPopup,
+		POPUP_TYPE: POPUP_TYPE,
+		POPUP_RESULT: POPUP_RESULT,
+		loadWorldInfo: loadWorldInfo,
+		saveWorldInfo: saveWorldInfo,
+		get world_names() { return getWorldbookNames(); },
+		get selected_group() { return null; }
 	});
 	window.SillyTavern = frozenSillyTavern;
 
@@ -1766,7 +2095,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 	};
 	var FORWARDED_WINDOW_GLOBALS = Object.create(null);
 	[
-		"SillyTavern", "TavernHelper", "Mvu", "tavern_events",
+		"SillyTavern", "TavernHelper", "Mvu", "tavern_events", "POPUP_TYPE", "POPUP_RESULT",
 		"power_user", "powerUserSettings", "extension_settings", "chat_metadata",
 		"saveChat", "saveChatConditional", "saveChatDebounced",
 		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
@@ -2016,6 +2345,19 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 					return true;
 				}
 				target[prop] = value;
+				if (prop === "Mvu" && isObject(value)) {
+					if (!isObject(value.events)) {
+						try { value.events = mvuEvents; } catch (_ignored) {}
+					}
+					var prevPinnedMvu = pinnedApiGlobals.Mvu;
+					pinnedApiGlobals.Mvu = value;
+					if (window.Mvu === prevPinnedMvu || window.Mvu === undefined) {
+						try {
+							window.Mvu = value;
+						} catch (_ignored) {}
+					}
+					return true;
+				}
 				// 宿主跳板写 host.<PROP> 时同步镜像至同帧 window（仅限非内置且未被卡片单独覆写的键，避免失步与自调用递归）
 				if (
 					typeof prop === "string" &&
@@ -2118,6 +2460,44 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		parentProxy.__stParentShim = parentProxy;
 	}
 	window.__stParentShim = parentProxy;
+	window.__stSafeWin = function (value) {
+		return (value === realParent || value === realTop) ? parentProxy : value;
+	};
+	// 外部 CDN 脚本（如 MagVarUpdate）未被静态改写，调用 _.update(window.parent, ...) 会直触真实跨域父窗口抛 SecurityError；
+	// 在本地 lodash 入口按指针身份将真实 parent/top 安全重定向到 parentProxy。
+	(function installLodashParentGuard() {
+		var lodash = window._;
+		if (!lodash || (typeof lodash !== "function" && typeof lodash !== "object") || lodash.__stParentGuardInstalled) {
+			return;
+		}
+		lodash.__stParentGuardInstalled = true;
+		var guardedMethods = [
+			"update", "updateWith", "set", "setWith", "get", "has", "hasIn", "unset",
+			"assign", "assignIn", "merge", "mergeWith", "defaults", "defaultsDeep",
+			"extend", "extendWith", "result", "invoke", "at", "pick", "omit"
+		];
+		for (var m = 0; m < guardedMethods.length; m += 1) {
+			var methodName = guardedMethods[m];
+			var orig = lodash[methodName];
+			if (typeof orig !== "function") continue;
+			lodash[methodName] = (function (fn) {
+				return function () {
+					var changed = false;
+					var nextArgs = new Array(arguments.length);
+					for (var a = 0; a < arguments.length; a += 1) {
+						var arg = arguments[a];
+						if (arg === realParent || arg === realTop) {
+							nextArgs[a] = parentProxy;
+							changed = true;
+						} else {
+							nextArgs[a] = arg;
+						}
+					}
+					return fn.apply(this, changed ? nextArgs : arguments);
+				};
+			})(orig);
+		}
+	})();
 
 	// 拦截通过 host.document.createElement("script") + head/body.appendChild 注入的跨帧跳板脚本：
 	// 将其包装进与 VirtualParentFunction 一致的虚拟父域（使 host === window 一次完成安装），并加同步注入深度上限防爆栈。

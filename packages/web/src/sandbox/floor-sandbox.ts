@@ -1272,33 +1272,57 @@ img { max-width: 100%; height: auto; }
 		}
 	}
 
-	function sandboxRefusal(target, label) {
+	function sandboxRefusalError(target, label) {
 		post({
 			type: "floor:violation",
 			kind: "network",
 			target: String(target).slice(0, 500),
 			reason: "沙箱仅允许自定义 API 分组联网：" + (label || target)
 		});
-		throw new Error("沙箱拒绝联网请求：" + target);
+		return new Error("沙箱拒绝联网请求：" + target);
+	}
+
+	function checkAllowedError(url) {
+		var info = extractTarget(url);
+		if (info.kind === "ignore") return null;
+		if (info.kind === "forbidden-local") {
+			return sandboxRefusalError(url, info.hostPort);
+		}
+		if (info.kind === "external") {
+			if (allowedApi.has(info.hostPort) || allowedApi.has(info.host)) return null;
+		}
+		return sandboxRefusalError(url, info.hostPort || info.host);
 	}
 
 	function assertAllowed(url) {
-		var info = extractTarget(url);
-		if (info.kind === "ignore") return;
-		if (info.kind === "forbidden-local") {
-			sandboxRefusal(url, info.hostPort);
-		}
-		if (info.kind === "external") {
-			if (allowedApi.has(info.hostPort) || allowedApi.has(info.host)) return;
-		}
-		sandboxRefusal(url, info.hostPort || info.host);
+		var err = checkAllowedError(url);
+		if (err !== null) throw err;
 	}
 
 	var nativeFetch = window.fetch;
 	window.fetch = function (input) {
-		assertAllowed(
-			typeof input === "string" ? input : (input && input.url) || String(input)
-		);
+		var targetUrl = typeof input === "string" ? input : (input && input.url) || String(input);
+		// 拦截常见只读版本探针 /version 返回本地模拟 JSON，避免 about:srcdoc 回落到宿主源触发无意义 CSP 报错
+		if (/^\\/version(?:[?#]|$)/.test(String(targetUrl || "").trim())) {
+			var versionBody = JSON.stringify({ pkgVersion: "1.12.11", gitBranch: "release" });
+			if (typeof Response === "function") {
+				return Promise.resolve(new Response(versionBody, {
+					status: 200,
+					headers: { "Content-Type": "application/json" }
+				}));
+			}
+			return Promise.resolve({
+				ok: true,
+				status: 200,
+				json: function () { return Promise.resolve(JSON.parse(versionBody)); },
+				text: function () { return Promise.resolve(versionBody); }
+			});
+		}
+		// 按 Fetch 标准返回 rejected Promise（而非同步 throw），确保调用方 .catch() 可正常处理拒绝且不产生未捕获同步异常
+		var err = checkAllowedError(targetUrl);
+		if (err !== null) {
+			return Promise.reject(err);
+		}
 		return nativeFetch.apply(this, arguments);
 	};
 	var nativeOpen = XMLHttpRequest.prototype.open;
@@ -1316,7 +1340,15 @@ img { max-width: 100%; height: auto; }
 	window.WebSocket.prototype = NativeWebSocket.prototype;
 	document.addEventListener("securitypolicyviolation", function (event) {
 		var blocked = String(event.blockedURI || "");
-		if (blocked === "" || blocked === "about" || blocked === "inline") return;
+		if (
+			blocked === "" ||
+			blocked === "about" ||
+			blocked === "inline" ||
+			blocked.indexOf("https://sandbox.local/") === 0 ||
+			blocked.indexOf("http://sandbox.local/") === 0
+		) {
+			return;
+		}
 		post({
 			type: "floor:violation",
 			kind: "network",
@@ -1541,6 +1573,26 @@ img { max-width: 100%; height: auto; }
 					for (var k = 0; k < sheldKids.length; k += 1) {
 						var sk = sheldKids[k];
 						if (!sk || ignoredTags[sk.tagName]) continue;
+						if (sk.id === "chat" && sk.style && sk.style.display !== "none") {
+							var chatSub = sk.querySelectorAll ? sk.querySelectorAll(":not([data-st-virtual-dom='true'])") : [];
+							for (var c = 0; c < chatSub.length; c += 1) {
+								var cs = chatSub[c];
+								if (!cs || ignoredTags[cs.tagName]) continue;
+								if (cs.style && cs.style.display === "none") continue;
+								return true;
+							}
+							continue;
+						}
+						if (sk.id === "form_sheld") {
+							var formSub = sk.querySelectorAll ? sk.querySelectorAll(":not([data-st-virtual-dom='true'])") : [];
+							for (var f = 0; f < formSub.length; f += 1) {
+								var fs = formSub[f];
+								if (!fs || ignoredTags[fs.tagName]) continue;
+								if (fs.style && fs.style.display === "none") continue;
+								return true;
+							}
+							continue;
+						}
 						if (sk.getAttribute && sk.getAttribute("data-st-virtual-dom") === "true") continue;
 						if (sk.style && sk.style.display === "none") continue;
 						return true;
@@ -1550,6 +1602,15 @@ img { max-width: 100%; height: auto; }
 			}
 			if (child.style && child.style.display === "none") continue;
 			return true;
+		}
+		var htmlKids = document.documentElement ? document.documentElement.children || [] : [];
+		for (var h = 0; h < htmlKids.length; h += 1) {
+			var hk = htmlKids[h];
+			if (!hk || hk.tagName === "HEAD" || hk.tagName === "BODY" || ignoredTags[hk.tagName]) continue;
+			if (hk.style && hk.style.display === "none") continue;
+			if ((hk.children && hk.children.length > 0) || (typeof hk.textContent === "string" && hk.textContent.trim().length > 0)) {
+				return true;
+			}
 		}
 		return false;
 	}

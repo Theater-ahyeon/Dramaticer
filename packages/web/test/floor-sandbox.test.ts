@@ -8,6 +8,7 @@ import {
 	buildFloorSandboxDocument,
 	parseFloorSandboxMessage,
 } from "../src/sandbox/floor-sandbox";
+import { diagnoseSandboxViolation } from "../src/sandbox/sandbox-diagnostics";
 import {
 	MAX_EVENT_LOOP_DEPTH,
 	StorySandboxEventBus,
@@ -256,14 +257,16 @@ describe("楼层沙箱文档", () => {
 			() => new (fakeWindow.WebSocket as new (u: string) => unknown)(apiWsUrl),
 		).not.toThrow();
 
-		// 非 api 组域名与本地 API 仍被拒绝
-		expect(() => runFetch("https://example.org/pic.png")).toThrow(
+		// 非 api 组域名与本地 API 仍被拒绝（按 Fetch 标准返回 rejected Promise）
+		await expect(runFetch("https://example.org/pic.png")).rejects.toThrow(
 			/沙箱拒绝联网请求/,
 		);
-		expect(() => runFetch("https://example.com/lib.js")).toThrow(
+		await expect(runFetch("https://example.com/lib.js")).rejects.toThrow(
 			/沙箱拒绝联网请求/,
 		);
-		expect(() => runFetch("/api/stories/s1")).toThrow(/沙箱拒绝联网请求/);
+		await expect(runFetch("/api/stories/s1")).rejects.toThrow(
+			/沙箱拒绝联网请求/,
+		);
 		expect(fetchedUrls).toEqual([
 			`FETCH:${apiHttpUrl}`,
 			`FETCH:${apiPortUrl}`,
@@ -608,5 +611,135 @@ describe("楼层沙箱消息白名单", () => {
 		).not.toThrow();
 		expect(docHits).toBeGreaterThan(0);
 		expect(docHits).toBeLessThanOrEqual(8);
+	});
+
+	it("fetch 拒绝返回 rejected Promise 供调用方 .catch 处理，本地模拟 /version，忽略 sandbox.local CSP 违例且联网拒绝严格路由至 api（I18）", async () => {
+		const htmlDoc = build({
+			allowedDomainGroups: {
+				media: [],
+				cdn: ["example.com"],
+				api: [],
+			},
+		});
+		const scriptMatch = /<script>\n([\s\S]*?)\n<\/script>\n<\/body>/.exec(
+			htmlDoc,
+		);
+		expect(scriptMatch).not.toBeNull();
+		const inlineJs = scriptMatch?.[1] ?? "";
+
+		const posted: Array<Record<string, unknown>> = [];
+		const fetchedUrls: string[] = [];
+		const docListeners = new Map<string, Array<(e: unknown) => void>>();
+		const fakeDocument = {
+			documentElement: {
+				scrollHeight: 100,
+				children: [],
+				setAttribute: () => {},
+				removeAttribute: () => {},
+				style: { setProperty: () => {} },
+			},
+			body: {
+				scrollHeight: 100,
+				children: [],
+				appendChild: () => {},
+			},
+			head: { appendChild: () => {} },
+			readyState: "complete",
+			getElementById: () => ({
+				innerHTML: "",
+				children: [],
+				textContent: "",
+				querySelectorAll: () => [],
+				getBoundingClientRect: () => ({ height: 100 }),
+				scrollHeight: 100,
+			}),
+			createElement: () => ({
+				tagName: "DIV",
+				textContent: "",
+				style: {},
+				setAttribute: () => {},
+				addEventListener: () => {},
+			}),
+			addEventListener: (type: string, fn: (e: unknown) => void) => {
+				const arr = docListeners.get(type) ?? [];
+				arr.push(fn);
+				docListeners.set(type, arr);
+			},
+		};
+		class FakeXhr {
+			open(_method: string, _url: string) {}
+			send(_body?: unknown) {}
+		}
+		class FakeWs {
+			constructor(public readonly url: string) {}
+		}
+		const fakeWindow: Record<string, unknown> = {
+			document: fakeDocument,
+			fetch: async (url: string) => {
+				fetchedUrls.push(String(url));
+				return { ok: true, status: 200 };
+			},
+			XMLHttpRequest: FakeXhr,
+			WebSocket: FakeWs,
+			addEventListener: () => {},
+			dispatchEvent: () => true,
+		};
+		fakeWindow.window = fakeWindow;
+		fakeWindow.self = fakeWindow;
+		fakeWindow.globalThis = fakeWindow;
+		fakeWindow.parent = {
+			postMessage: (msg: Record<string, unknown>) => posted.push(msg),
+		};
+		fakeWindow.URL = URL;
+		fakeWindow.console = { error() {}, warn() {}, log() {} };
+
+		const ctx = vm.createContext(fakeWindow);
+		vm.runInContext(inlineJs, ctx);
+
+		const winFetch = fakeWindow.fetch as (
+			input: string,
+		) => Promise<{ ok: boolean; json?: () => Promise<Record<string, string>> }>;
+
+		// 1) 未审批 api 的 fetch 不再同步抛错，而是返回 rejected Promise（调用方可 .catch 处理）
+		let caughtMsg = "";
+		await winFetch("https://example.com/readme.md").catch((e: Error) => {
+			caughtMsg = e.message;
+		});
+		expect(caughtMsg).toContain("沙箱拒绝联网请求");
+		await expect(winFetch("/api/users/me")).rejects.toThrow(/拒绝联网/);
+		expect(fetchedUrls).toEqual([]);
+
+		// 2) 相对 /version 本地模拟响应，不触网
+		const verRes = await winFetch("/version");
+		expect(verRes.ok).toBe(true);
+		expect(await verRes.json?.()).toMatchObject({ pkgVersion: "1.12.11" });
+		expect(fetchedUrls).toEqual([]);
+
+		// 3) securitypolicyviolation 忽略虚拟占位 sandbox.local
+		const beforeViolations = posted.filter(
+			(m) => m.type === "floor:violation",
+		).length;
+		for (const fn of docListeners.get("securitypolicyviolation") ?? []) {
+			fn({
+				blockedURI: ["https:", "", "sandbox.local", "script.js"].join("/"),
+				violatedDirective: "script-src",
+			});
+		}
+		expect(posted.filter((m) => m.type === "floor:violation").length).toBe(
+			beforeViolations,
+		);
+
+		// 4) 诊断路由：联网请求拒绝严格归入 api（绝不降级至 cdn，严守 I18）
+		expect(
+			diagnoseSandboxViolation({
+				rejection: "network",
+				target: "https://example.com/v1/chat",
+				reason: "沙箱仅允许自定义 API 分组联网：example.com",
+			}),
+		).toMatchObject({
+			kind: "blocked-domain",
+			domain: "example.com",
+			suggestedGroup: "api",
+		});
 	});
 });

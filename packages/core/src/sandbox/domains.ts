@@ -471,7 +471,7 @@ export function classifySandboxDomainHint(
 	if (
 		joined.length > 0 &&
 		new RegExp(
-			`(?:<script|<link[^>]+stylesheet|@import\\s+[^\\n]*|import\\s+[^\\n]*)${escaped}|${escaped}[^\\s"']*\\.(?:m?js|css|woff2?|ttf|otf)\\b`,
+			`(?:<script[^>]{0,160}|<link[^>]{0,160}stylesheet[^>]{0,160}|@import\\s+[^\\n]{0,160}|import\\s+[^\\n]{0,160})${escaped}|${escaped}[^\\s"']*\\.(?:m?js|css|woff2?|ttf|otf)\\b`,
 			"i",
 		).test(joined)
 	) {
@@ -507,7 +507,7 @@ function validateLocalAssetPrefix(
 /**
  * 三分组分指令收紧的沙箱文档 CSP：
  * 1. `media`（图床与静态媒体）：仅进 `img-src` / `media-src` / `font-src`，严禁 `script-src` / `connect-src`；
- * 2. `cdn`（公开前端 CDN）：仅 `https://` 进 `script-src` / `style-src` / `font-src`，严禁 `connect-src`；
+ * 2. `cdn`（公开前端 CDN）：仅 `https://` 进 `script-src` / `style-src` / `img-src` / `media-src` / `font-src`，严禁 `connect-src`；
  * 3. `api`（自定义 API）：仅进 `connect-src`（`http`/`https`/`ws`/`wss`，支持 `:port`）；
  * 4. `/sandbox-assets/<bootNonce>/` 仅进 `script-src` / `style-src` / `font-src`，严禁进入 `connect-src`。
  */
@@ -545,8 +545,8 @@ export function buildSandboxContentSecurityPolicy(
 		...(assetPrefix === null ? [] : [assetPrefix]),
 		...cdnHttpsOrigins,
 	];
-	const imgSources = ["data:", "blob:", ...mediaOrigins];
-	const mediaSources = ["data:", "blob:", ...mediaOrigins];
+	const imgSources = ["data:", "blob:", ...mediaOrigins, ...cdnHttpsOrigins];
+	const mediaSources = ["data:", "blob:", ...mediaOrigins, ...cdnHttpsOrigins];
 	const fontSources = [
 		"data:",
 		...(assetPrefix === null ? [] : [assetPrefix]),
@@ -563,6 +563,7 @@ export function buildSandboxContentSecurityPolicy(
 		`font-src ${fontSources.join(" ")}`,
 		`media-src ${mediaSources.join(" ")}`,
 		`connect-src ${connectSources.length === 0 ? "'none'" : connectSources.join(" ")}`,
+		"worker-src blob:",
 	].join("; ");
 }
 

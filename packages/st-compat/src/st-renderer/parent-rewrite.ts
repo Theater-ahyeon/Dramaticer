@@ -38,6 +38,63 @@ const DECLARATION_KEYWORDS = new Set([
 	"function",
 	"class",
 ]);
+const NON_RECEIVER_KEYWORDS = new Set([
+	"return",
+	"throw",
+	"typeof",
+	"void",
+	"delete",
+	"new",
+	"in",
+	"of",
+	"await",
+	"yield",
+	"case",
+	"else",
+	"do",
+	"var",
+	"let",
+	"const",
+	"function",
+	"class",
+	"import",
+	"export",
+	"default",
+	"if",
+	"for",
+	"while",
+	"with",
+	"switch",
+	"try",
+	"catch",
+	"finally",
+	"break",
+	"continue",
+	"super",
+	"extends",
+	"instanceof",
+]);
+const SKIP_AFTER_INDIRECT_PARENT = new Set([
+	"=",
+	"+=",
+	"-=",
+	"*=",
+	"/=",
+	"%=",
+	"**=",
+	"<<=",
+	">>=",
+	">>>=",
+	"&=",
+	"^=",
+	"|=",
+	"&&=",
+	"||=",
+	"??=",
+	"++",
+	"--",
+	"(",
+]);
 const CONTROL_PAREN_KEYWORDS = new Set(["if", "while", "for", "with"]);
 const REGEX_PRECEDING_KEYWORDS = new Set([
 	"return",
@@ -751,6 +808,59 @@ export function rewriteStCompatParentRefs(
 						end: tok.end,
 						replacement: SHIM_EXPR,
 					});
+					continue;
+				}
+			}
+		}
+
+		// 规则 3：间接窗口引用 `<ident>.top` / `<ident>.parent`（如 `win.top`、`host.top.XSD2`）
+		// 经运行期指针身份检查 `__stSafeWin` 仅在值等于真实跨域 parent/top 时替换为代理，绝不误伤普通对象 `{ top, parent }`。
+		if (!NON_RECEIVER_KEYWORDS.has(tok.value)) {
+			const t1 = tokens[idx + 1];
+			const t2 = tokens[idx + 2];
+			const t3 = tokens[idx + 3];
+			if (
+				t1 !== undefined &&
+				t1.kind === "punct" &&
+				(t1.value === "." || t1.value === "?.") &&
+				t2 !== undefined &&
+				t2.kind === "ident" &&
+				PARENT_KEYS.has(t2.value)
+			) {
+				const prevIsUpdate =
+					prev?.kind === "punct" &&
+					(prev.value === "++" || prev.value === "--");
+				const prevIsDelete = prev?.kind === "ident" && prev.value === "delete";
+				const nextIsMember =
+					t3?.kind === "punct" &&
+					(t3.value === "." || t3.value === "?." || t3.value === "[");
+				const skipAfter =
+					(t3?.kind === "punct" && SKIP_AFTER_INDIRECT_PARENT.has(t3.value)) ||
+					t3?.kind === "template_head" ||
+					t3?.kind === "template_tail";
+				if (!prevIsUpdate && !skipAfter && (!prevIsDelete || nextIsMember)) {
+					const rawExpr = source.slice(tok.start, t2.end);
+					const wrapped = `(window.__stSafeWin?window.__stSafeWin(${rawExpr}):${rawExpr})`;
+					if (
+						t1.value === "?." &&
+						t3 !== undefined &&
+						t3.kind === "punct" &&
+						(t3.value === "." || t3.value === "[")
+					) {
+						replacements.push({
+							start: tok.start,
+							end: t3.end,
+							replacement: t3.value === "." ? `${wrapped}?.` : `${wrapped}?.[`,
+						});
+						idx += 3;
+					} else {
+						replacements.push({
+							start: tok.start,
+							end: t2.end,
+							replacement: wrapped,
+						});
+						idx += 2;
+					}
 				}
 			}
 		}

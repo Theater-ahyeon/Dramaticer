@@ -281,7 +281,7 @@ describe("沙箱联网允许名单", () => {
 
 	it("默认不联网；三分组 CSP 只放行对应指令且禁止任意联网", () => {
 		expect(buildSandboxContentSecurityPolicy({})).toBe(
-			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'",
+			"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src blob:",
 		);
 		const csp = buildSandboxContentSecurityPolicy({
 			media: ["example.org"],

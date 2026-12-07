@@ -1195,4 +1195,372 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 			pathologicalBounded: true,
 		});
 	});
+
+	it("支持间接 win.top/host.top 安全改写、外部 Lodash _.update(realParent) 重定向、可变 chatMetadata/msg.extra、loadWorldInfo、POPUP_TYPE 与双参 replaceScriptButtons 渲染", async () => {
+		const { body, documentObj } = createFakeDom();
+		const hostRoot = documentObj.createElement("div");
+		hostRoot.setAttribute("id", "st-host-root");
+		body.appendChild(hostRoot);
+
+		let realParentTouched = 0;
+		const makeSecErr = () => {
+			const err = new Error('Blocked a frame with origin "null"');
+			err.name = "SecurityError";
+			return err;
+		};
+		const realParent = new Proxy(
+			{},
+			{
+				get(_t, prop) {
+					if (prop === "postMessage") return () => {};
+					realParentTouched += 1;
+					throw makeSecErr();
+				},
+				set() {
+					realParentTouched += 1;
+					throw makeSecErr();
+				},
+			},
+		);
+
+		const lodashStub = {
+			update(
+				obj: Record<string, unknown>,
+				key: string,
+				updater: (cur: unknown) => unknown,
+			) {
+				obj[key] = updater(obj[key]);
+				return obj;
+			},
+		};
+		const sandboxWindow: Record<string, unknown> = {
+			document: documentObj,
+			_: lodashStub,
+			innerWidth: 900,
+			innerHeight: 700,
+			dramaticerBridge: {
+				readLore: async () => ({
+					entries: [
+						{
+							id: "l1",
+							name: "世界设定",
+							content: "城邦规则",
+							constant: true,
+							keywords: ["城邦"],
+							disabled: false,
+						},
+					],
+				}),
+			},
+			addEventListener() {},
+			removeEventListener() {},
+			dispatchEvent: () => true,
+			postMessage() {},
+		};
+		sandboxWindow.window = sandboxWindow;
+		sandboxWindow.self = sandboxWindow;
+		sandboxWindow.globalThis = sandboxWindow;
+		sandboxWindow.parent = realParent;
+		sandboxWindow.top = realParent;
+
+		const context = vm.createContext(sandboxWindow);
+		const bootstrap = buildStCardUiScript({
+			storyId: "story-heavy-compat",
+			nodeId: "n0",
+			characterName: "汐音",
+			raw: "初始楼层",
+			mvu: { hp: 80 },
+			scripts: [],
+			events: ST_HELPER_TAVERN_EVENTS,
+		});
+		vm.runInContext(bootstrap, context);
+
+		// 1) 外部 CDN 脚本（未静态改写）调用 _.update(realParent, "Mvu", ...) 不触碰真实父窗口
+		(
+			sandboxWindow._ as {
+				update: (
+					o: unknown,
+					k: string,
+					u: (c: Record<string, unknown>) => Record<string, unknown>,
+				) => void;
+			}
+		).update(realParent, "Mvu", (cur) => ({ ...cur, externalLoaded: true }));
+
+		// 2) 间接 win.top / host.top、chatMetadata、chat[0].extra、loadWorldInfo、POPUP_TYPE、双参 replaceScriptButtons
+		const cardScript = wrapStCompatClassicScript(
+			"重度兼容综合测试",
+			[
+				"function boot(win) {",
+				"  const topWin = (win && win.top) || (win && win.parent) || win;",
+				"  topWin.CARD_RUNTIME = { ok: true };",
+				"  const host = { top: win.top };",
+				"  const readBack = host.top.CARD_RUNTIME?.ok === true;",
+				"  delete host.top.CARD_RUNTIME;",
+				"  const plainRect = { top: 42, parent: 'keep' };",
+				"  const rectTop = plainRect.top;",
+				"  const plainParent = plainRect.parent;",
+				"  plainRect.top = 99;",
+				"  return { readBack, deleted: topWin.CARD_RUNTIME === undefined, rectTop, plainParent, mutatedTop: plainRect.top };",
+				"}",
+				"const indirect = boot(window);",
+				"const ctx = SillyTavern.getContext();",
+				"ctx.chatMetadata.phone = { groups: ['A'] };",
+				"ctx.chat[0].extra = { seen: true };",
+				"const ctx2 = SillyTavern.getContext();",
+				"const worldInfo = await SillyTavern.loadWorldInfo('主世界书');",
+				"let btnClicked = 0;",
+				"eventOnButton('切换模式', () => { btnClicked += 1; });",
+				"replaceScriptButtons(getScriptId(), [{ name: '切换模式', visible: true }, { name: '隐藏项', visible: false }]);",
+				"const bar = document.getElementById('st-script-buttons-bar');",
+				"const renderedBtn = bar?.querySelector('button');",
+				"renderedBtn?.dispatchEvent({ type: 'click' });",
+				"window.__heavyCompatCheck = {",
+				"  indirect,",
+				"  ctxFrozen: Object.isFrozen(ctx),",
+				"  hasMvuEvents: Boolean(window.Mvu?.events?.VARIABLE_UPDATE_ENDED),",
+				"  externalMvuSynced: window.Mvu?.externalLoaded === true,",
+				"  metaPersisted: ctx2.chatMetadata.phone?.groups?.[0] === 'A',",
+				"  extraPersisted: ctx2.chat[0]?.extra?.seen === true,",
+				"  worldEntryName: worldInfo.entries['0']?.comment,",
+				"  popupConfirm: SillyTavern.POPUP_TYPE.CONFIRM === 2 && ctx.POPUP_TYPE.CONFIRM === 2,",
+				"  btnCount: bar?.children.length ?? 0,",
+				"  btnClicked,",
+				"  hasFormSheld: Boolean(document.getElementById('form_sheld')),",
+				"};",
+			].join("\n"),
+			"heavy-compat-01",
+		);
+		vm.runInContext(cardScript, context);
+		await new Promise((r) => setTimeout(r, 20));
+
+		expect(realParentTouched).toBe(0);
+		expect(sandboxWindow.__heavyCompatCheck).toEqual({
+			indirect: {
+				readBack: true,
+				deleted: true,
+				rectTop: 42,
+				plainParent: "keep",
+				mutatedTop: 99,
+			},
+			ctxFrozen: true,
+			hasMvuEvents: true,
+			externalMvuSynced: true,
+			metaPersisted: true,
+			extraPersisted: true,
+			worldEntryName: "世界设定",
+			popupConfirm: true,
+			btnCount: 1,
+			btnClicked: 1,
+			hasFormSheld: true,
+		});
+	});
+
+	it("vendor/jquery-shim.js 支持 $(tag, props)、$(window.parent).width()、.toArray()、.appendTo() 与事件命名空间 .off('.ns')", () => {
+		const jqueryCode = readStVendorAssets().jqueryJs.toString("utf8");
+		interface MiniEl {
+			nodeType: number;
+			tagName: string;
+			id: string;
+			className: string;
+			innerHTML: string;
+			textContent: string;
+			parentNode: MiniEl | null;
+			children: MiniEl[];
+			childNodes: MiniEl[];
+			attrs: Record<string, string>;
+			style: Record<string, unknown> & {
+				setProperty: (k: string, v: string) => void;
+				removeProperty: (k: string) => void;
+				getPropertyValue: (k: string) => string;
+			};
+			listeners: Record<string, Array<(e: unknown) => void>>;
+			setAttribute: (k: string, v: string) => void;
+			getAttribute: (k: string) => string | null;
+			removeAttribute: (k: string) => void;
+			appendChild: (c: MiniEl) => MiniEl;
+			removeChild: (c: MiniEl) => MiniEl;
+			querySelectorAll: (sel: string) => MiniEl[];
+			addEventListener: (t: string, fn: (e: unknown) => void) => void;
+			removeEventListener: (t: string, fn: (e: unknown) => void) => void;
+			dispatchEvent: (e: { type: string }) => boolean;
+		}
+		const makeEl = (tag: string): MiniEl => {
+			const cssProps: Record<string, string> = {};
+			const style = Object.assign(cssProps, {
+				setProperty(k: string, v: string) {
+					cssProps[k] = v;
+				},
+				removeProperty(k: string) {
+					delete cssProps[k];
+				},
+				getPropertyValue(k: string) {
+					return cssProps[k] ?? "";
+				},
+			});
+			const el: MiniEl = {
+				nodeType: 1,
+				tagName: tag.toUpperCase(),
+				id: "",
+				className: "",
+				innerHTML: "",
+				textContent: "",
+				parentNode: null,
+				children: [],
+				childNodes: [],
+				attrs: {},
+				style,
+				listeners: {},
+				setAttribute(k, v) {
+					this.attrs[k] = v;
+					if (k === "id") this.id = v;
+					if (k === "class") this.className = v;
+				},
+				getAttribute(k) {
+					return Object.prototype.hasOwnProperty.call(this.attrs, k)
+						? (this.attrs[k] ?? null)
+						: null;
+				},
+				removeAttribute(k) {
+					delete this.attrs[k];
+				},
+				appendChild(c) {
+					c.parentNode = this;
+					this.children.push(c);
+					this.childNodes.push(c);
+					return c;
+				},
+				removeChild(c) {
+					const idx = this.children.indexOf(c);
+					if (idx >= 0) this.children.splice(idx, 1);
+					const cidx = this.childNodes.indexOf(c);
+					if (cidx >= 0) this.childNodes.splice(cidx, 1);
+					c.parentNode = null;
+					return c;
+				},
+				querySelectorAll(sel) {
+					const out: MiniEl[] = [];
+					const walk = (n: MiniEl) => {
+						for (const child of n.children) {
+							if (sel.startsWith("#") && child.id === sel.slice(1)) {
+								out.push(child);
+							} else if (sel.toLowerCase() === child.tagName.toLowerCase()) {
+								out.push(child);
+							}
+							walk(child);
+						}
+					};
+					walk(this);
+					return out;
+				},
+				addEventListener(t, fn) {
+					if (!this.listeners[t]) this.listeners[t] = [];
+					this.listeners[t]?.push(fn);
+				},
+				removeEventListener(t, fn) {
+					this.listeners[t] = (this.listeners[t] ?? []).filter((x) => x !== fn);
+				},
+				dispatchEvent(e) {
+					for (const fn of [...(this.listeners[e.type] ?? [])]) fn(e);
+					return true;
+				},
+			};
+			return el;
+		};
+		const body = makeEl("body");
+		const doc = {
+			body,
+			documentElement: { scrollWidth: 800, scrollHeight: 600 },
+			createElement(tag: string) {
+				if (tag.toLowerCase() === "template") {
+					const holder = makeEl("div");
+					return {
+						content: holder,
+						set innerHTML(html: string) {
+							const m = /^<([a-zA-Z0-9-]+)/.exec(html.trim());
+							holder.children = [];
+							holder.childNodes = [];
+							if (m?.[1]) holder.appendChild(makeEl(m[1]));
+						},
+					};
+				}
+				return makeEl(tag);
+			},
+			createTextNode(text: string) {
+				const n = makeEl("#text");
+				n.nodeType = 3;
+				n.textContent = text;
+				return n;
+			},
+			querySelectorAll: (sel: string) =>
+				sel === "body" ? [body] : body.querySelectorAll(sel),
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		const realParent = {};
+		const win: Record<string, unknown> = {
+			document: doc,
+			innerWidth: 1024,
+			innerHeight: 768,
+			parent: realParent,
+			top: realParent,
+			__stParentShim: { isVirtualParent: true },
+			Event: class {
+				type: string;
+				constructor(t: string) {
+					this.type = t;
+				}
+			},
+		};
+		win.window = win;
+		const ctx = vm.createContext(win);
+		vm.runInContext(jqueryCode, ctx);
+
+		const result = vm.runInContext(
+			`(() => {
+				const $btn = $("<div>", {
+					id: "mobile-trigger-btn",
+					class: "fab",
+					html: "<span>开</span>",
+					css: { "--accent": "teal", display: "flex" }
+				});
+				$btn.appendTo("body");
+				let hits = 0;
+				$("#mobile-trigger-btn").on("click.phoneDoc", () => { hits += 1; });
+				$("#mobile-trigger-btn").trigger("click");
+				$("#mobile-trigger-btn").off(".phoneDoc");
+				$("#mobile-trigger-btn").trigger("click");
+				let fadeComplete = 0;
+				let animComplete = 0;
+				$("#mobile-trigger-btn").fadeOut({
+					duration: 300,
+					easing: "swing",
+					complete() { fadeComplete += 1; },
+				});
+				$("#mobile-trigger-btn").animate({ opacity: "0.5" }, 200, "swing", () => {
+					animComplete += 1;
+				});
+				return {
+					foundId: $("#mobile-trigger-btn")[0]?.id,
+					foundHtml: $("#mobile-trigger-btn").html(),
+					accentVar: $("#mobile-trigger-btn")[0]?.style["--accent"],
+					toArrayLen: $("body").find("div").toArray().length,
+					parentWidth: $(window.parent).width(),
+					hits,
+					fadeComplete,
+					animComplete,
+				};
+			})()`,
+			ctx,
+		);
+		expect(result).toEqual({
+			foundId: "mobile-trigger-btn",
+			foundHtml: "<span>开</span>",
+			accentVar: "teal",
+			toArrayLen: 1,
+			parentWidth: 1024,
+			hits: 1,
+			fadeComplete: 1,
+			animComplete: 1,
+		});
+	});
 });
