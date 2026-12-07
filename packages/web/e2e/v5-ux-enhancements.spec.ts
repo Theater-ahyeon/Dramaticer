@@ -169,28 +169,37 @@ test.describe("v5 阅读排版、搜楼书签、草稿防丢、斜杠指令、�
 		const idB = `e2e-pin-b-${stamp}`;
 		await createStory(page, idA, `甲故事 ${stamp}`);
 		await createStory(page, idB, `乙故事 ${stamp}`);
-		seedFloors(idA, ["第一楼内容"]);
-		seedFloors(idB, ["第一楼", "我回应", "第三楼"]);
+		try {
+			seedFloors(idA, ["第一楼内容"]);
+			seedFloors(idB, ["第一楼", "我回应", "第三楼"]);
 
-		await page.goto("/");
-		const searchBox = page.getByLabel("搜索故事");
-		await searchBox.fill(String(stamp));
-		const sortSel = page.getByLabel("书架排序方式");
-		await expect(sortSel).toBeVisible();
-		await sortSel.selectOption("floors");
-		// 搜索或非最近排序时主动收起顶部 Hero，所有匹配故事按排序排入 .shelf
-		const firstShelfTitle = page.locator(".shelf .book h2").first();
-		await expect(firstShelfTitle).toContainText(`乙故事 ${stamp}`);
+			await page.goto("/");
+			const searchBox = page.getByLabel("搜索故事");
+			await searchBox.fill(String(stamp));
+			const sortSel = page.getByLabel("书架排序方式");
+			await expect(sortSel).toBeVisible();
+			await sortSel.selectOption("floors");
+			// 搜索或非最近排序时主动收起顶部 Hero，所有匹配故事按排序排入 .shelf
+			const firstShelfTitle = page.locator(".shelf .book h2").first();
+			await expect(firstShelfTitle).toContainText(`乙故事 ${stamp}`);
 
-		// 置顶甲故事，它立刻跃升到书架首位，且刷新后仍在
-		await page
-			.getByRole("button", { name: `置顶故事：甲故事 ${stamp}` })
-			.click();
-		await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
-		await page.reload();
-		await page.getByLabel("搜索故事").fill(String(stamp));
-		await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
-		await expectNoHorizontalOverflow(page);
+			// 置顶甲故事，它立刻跃升到书架首位，且刷新后仍在
+			await page
+				.getByRole("button", { name: `置顶故事：甲故事 ${stamp}` })
+				.click();
+			await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
+			await page.reload();
+			await page.getByLabel("搜索故事").fill(String(stamp));
+			await expect(firstShelfTitle).toContainText(`甲故事 ${stamp}`);
+			await expectNoHorizontalOverflow(page);
+		} finally {
+			// 清理置顶与临时故事，避免污染共享 E2E 数据库中后续用例的顶部 Hero 归属
+			await page.request
+				.patch(`/api/stories/${idA}/meta`, { data: { pinned: false } })
+				.catch(() => {});
+			await page.request.delete(`/api/stories/${idA}`).catch(() => {});
+			await page.request.delete(`/api/stories/${idB}`).catch(() => {});
+		}
 	});
 
 	test("Wave F 游玩交互：富文本渲染、输入快捷键与上键回填、候选并排对比与分支树搜索、末尾用户楼生成回复按钮", async ({
