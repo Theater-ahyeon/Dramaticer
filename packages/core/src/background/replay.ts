@@ -7,6 +7,12 @@ import {
 	type BackgroundReplayResult,
 	ReplayConflictError,
 } from "../domain/replay.js";
+import {
+	type LlmUsageEventInput,
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import type { JsonObject } from "../json.js";
 import {
 	buildSettlementMessages,
@@ -14,10 +20,16 @@ import {
 	prepareSettlementForNodes,
 } from "../ledger/settle-prompt.js";
 import { applySettlementProposals } from "../ledger/settle.js";
+import { createEventStream } from "../llm/event-stream.js";
 import {
 	LlmAllChannelsFailedError,
+	type LlmCallOptions,
 	type LlmClient,
+	type LlmRequest,
 	type LlmResult,
+	type LlmStream,
+	type LlmStreamEvent,
+	type LlmStreamingClient,
 	NO_CONTINUATION,
 } from "../llm/types.js";
 import {
@@ -305,7 +317,14 @@ export async function replayBackgroundFromNode(
 		mutations,
 	});
 	const usage = { calls: 0, tokens: 0 };
-	const countingClient = createReplayCountingClient(options.client, usage);
+	const usageEvents: LlmUsageEventInput[] = [];
+	const countingClient = createReplayCountingClient(
+		options.client,
+		usage,
+		usageEvents,
+		runningJobId,
+		replayJobKind,
+	);
 	const sceneLogHandler = switches.sceneLogEnabled
 		? createSceneLogHandler({
 				parts: readSituationParts,
@@ -521,6 +540,9 @@ export async function replayBackgroundFromNode(
 				ports.ledgerDiffs.saveStateSnapshot(nodeId, storyId, state, now);
 			}
 			store.addBackgroundJobUsage(runningJobId, usage);
+			for (const event of usageEvents) {
+				ports.usage.recordLlmUsage(event);
+			}
 			store.finishBackgroundJob(runningJobId, now);
 			return siblingHeads;
 		});
@@ -538,6 +560,9 @@ export async function replayBackgroundFromNode(
 		const summary = summarizeBackgroundError(rawMessage) || "后台重放失败";
 		store.uow.run((ports) => {
 			store.addBackgroundJobUsage(runningJobId, usage);
+			for (const event of usageEvents) {
+				ports.usage.recordLlmUsage(event);
+			}
 			ports.replay.failReplayRun({
 				runId,
 				failedNodeId: currentNodeId,
@@ -579,21 +604,68 @@ export async function runBackgroundReplay(
 	});
 }
 
+function isReplayStreamingClient(
+	client: LlmClient,
+): client is LlmStreamingClient {
+	return "stream" in client && typeof client.stream === "function";
+}
+
 /** 包装 `exempt_replay` 重放的模型客户端：累计实际调用次数与 token，不占用常规 2N 预算。 */
 function createReplayCountingClient(
 	client: LlmClient,
 	usage: { calls: number; tokens: number },
+	usageEvents: LlmUsageEventInput[],
+	jobId: number,
+	jobKind: string,
 ): LlmClient {
+	const recordResult = (
+		request: LlmRequest,
+		result: LlmResult,
+		startedAt: number,
+		firstTokenMs: number | null,
+	): void => {
+		const billed =
+			result.cached === true ? 0 : Math.max(1, result.attempts ?? 1);
+		usage.calls += billed;
+		if (result.cached === true) {
+			usage.tokens += result.usage?.totalTokens ?? 0;
+			return;
+		}
+		const resolved = resolveLlmUsageTokens(result.usage, {
+			promptTokens: estimateLlmMessagesTokens(request.messages),
+			completionTokens: estimateLlmOutputTokens(result.text, result.reasoning),
+		});
+		usage.tokens += resolved.totalTokens;
+		if (billed > 0 || resolved.totalTokens > 0) {
+			usageEvents.push({
+				createdAt: Date.now(),
+				role: "settler",
+				source: jobKind,
+				mode: null,
+				model: result.model || request.model || "unknown",
+				channel: result.channel,
+				calls: billed,
+				promptTokens: resolved.promptTokens,
+				completionTokens: resolved.completionTokens,
+				totalTokens: resolved.totalTokens,
+				cachedTokens: resolved.cachedTokens,
+				firstTokenMs,
+				durationMs: Math.max(0, Date.now() - startedAt),
+				estimated: resolved.estimated,
+				backgroundJobId: jobId,
+			});
+		}
+	};
+
 	return new Proxy(client, {
 		get(target, property, receiver) {
 			if (property === "complete") {
 				return async (...args: Parameters<LlmClient["complete"]>) => {
+					const [request] = args;
+					const startedAt = Date.now();
 					try {
 						const result: LlmResult = await target.complete(...args);
-						if (result.cached !== true) {
-							usage.calls += Math.max(1, result.attempts ?? 1);
-						}
-						usage.tokens += result.usage?.totalTokens ?? 0;
+						recordResult(request, result, startedAt, null);
 						return result;
 					} catch (error) {
 						usage.calls +=
@@ -602,6 +674,35 @@ function createReplayCountingClient(
 								: 1;
 						throw error;
 					}
+				};
+			}
+			if (property === "stream" && isReplayStreamingClient(target)) {
+				return (
+					request: LlmRequest,
+					callOptions?: LlmCallOptions,
+				): LlmStream => {
+					const startedAt = Date.now();
+					return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
+						let firstTokenMs: number | null = null;
+						try {
+							const inner = target.stream(request, callOptions);
+							for await (const event of inner) {
+								if (event.type === "text_delta" && firstTokenMs === null) {
+									firstTokenMs = Math.max(0, Date.now() - startedAt);
+								}
+								emit(event);
+							}
+							const result = await inner.result();
+							recordResult(request, result, startedAt, firstTokenMs);
+							return result;
+						} catch (error) {
+							usage.calls +=
+								error instanceof LlmAllChannelsFailedError
+									? Math.max(1, error.totalAttempts ?? error.failures.length)
+									: 1;
+							throw error;
+						}
+					});
 				};
 			}
 			const value = Reflect.get(target, property, receiver);

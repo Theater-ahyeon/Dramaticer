@@ -1,5 +1,6 @@
 import type {
 	DiagnosticsBundleView,
+	UsageStatsRole,
 	UsageStatsView,
 	WritingMode,
 } from "@dramaticer/protocol";
@@ -22,6 +23,14 @@ const WRITING_MODE_LABELS: Readonly<Record<WritingMode, string>> = {
 	fast: "快速",
 	plan: "规划",
 	deep: "深度",
+};
+
+const USAGE_ROLE_LABELS: Readonly<Record<UsageStatsRole, string>> = {
+	writer: "正文",
+	settler: "记忆整理",
+	planner: "规划",
+	assistant: "助手",
+	other: "其他",
 };
 
 function formatPercent(rate: number | null): string {
@@ -135,7 +144,11 @@ export function UsageDiagnosticsCard({
 	const maxDayTokens = Math.max(
 		1,
 		...(stats?.byDay.map(
-			(d) => d.promptTokens + d.completionTokens + d.backgroundTokens,
+			(d) =>
+				d.promptTokens +
+				d.completionTokens +
+				d.backgroundTokens +
+				d.assistantTokens,
 		) ?? [1]),
 	);
 
@@ -215,10 +228,13 @@ export function UsageDiagnosticsCard({
 								调用次数
 							</div>
 							<div style={{ fontSize: "20px", fontWeight: 600 }}>
-								{stats.totals.calls}
+								{stats.totalCalls}
 							</div>
 							<div className="muted" style={{ fontSize: "12px" }}>
-								后台 {stats.totals.backgroundCalls} 次
+								正文 {stats.totals.calls} · 后台 {stats.totals.backgroundCalls}
+								{stats.totals.assistantCalls > 0
+									? ` · 助手 ${stats.totals.assistantCalls}`
+									: ""}
 							</div>
 						</div>
 
@@ -231,14 +247,14 @@ export function UsageDiagnosticsCard({
 							}}
 						>
 							<div className="muted" style={{ fontSize: "12px" }}>
-								正文 Token 总计
+								Token 总计
 							</div>
 							<div style={{ fontSize: "20px", fontWeight: 600 }}>
-								{formatTokens(stats.totals.totalTokens)}
+								{formatTokens(stats.totalTokens)}
 							</div>
 							<div className="muted" style={{ fontSize: "12px" }}>
-								输入 {formatTokens(stats.totals.promptTokens)} / 输出{" "}
-								{formatTokens(stats.totals.completionTokens)}
+								输入 {formatTokens(stats.totalInputTokens)} / 输出{" "}
+								{formatTokens(stats.totalOutputTokens)}
 							</div>
 						</div>
 
@@ -280,6 +296,41 @@ export function UsageDiagnosticsCard({
 							</div>
 						</div>
 					</div>
+
+					{stats.byRole.length > 0 ? (
+						<div>
+							<h3 style={{ fontSize: "14px", margin: "0 0 8px" }}>
+								按角色分布
+							</h3>
+							<div
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									gap: "8px",
+								}}
+							>
+								{stats.byRole.map((entry) => (
+									<div
+										key={entry.role}
+										style={{
+											padding: "8px 12px",
+											borderRadius: "var(--radius, 8px)",
+											border: "1px solid var(--line)",
+											fontSize: "13px",
+										}}
+									>
+										<strong>{USAGE_ROLE_LABELS[entry.role]}</strong>{" "}
+										<span className="muted">
+											{entry.calls} 次 · {formatTokens(entry.totalTokens)}
+											{entry.cacheHitRate !== null
+												? ` · 缓存 ${formatPercent(entry.cacheHitRate)}`
+												: ""}
+										</span>
+									</div>
+								))}
+							</div>
+						</div>
+					) : null}
 
 					{stats.byModel.length > 0 ? (
 						<div>
@@ -345,11 +396,11 @@ export function UsageDiagnosticsCard({
 								})}
 							</div>
 						</div>
-					) : (
+					) : stats.totalCalls === 0 ? (
 						<p className="muted" style={{ margin: 0 }}>
 							所选时间范围内暂无模型调用记录。
 						</p>
-					)}
+					) : null}
 
 					{stats.byMode.length > 0 ? (
 						<div>
@@ -394,10 +445,13 @@ export function UsageDiagnosticsCard({
 								style={{ display: "flex", flexDirection: "column", gap: "6px" }}
 							>
 								{stats.byDay.slice(-14).map((day) => {
+									const dayCalls =
+										day.calls + day.backgroundCalls + day.assistantCalls;
 									const total =
 										day.promptTokens +
 										day.completionTokens +
-										day.backgroundTokens;
+										day.backgroundTokens +
+										day.assistantTokens;
 									const widthPct = Math.max(
 										2,
 										Math.round((total / maxDayTokens) * 100),
@@ -431,7 +485,7 @@ export function UsageDiagnosticsCard({
 												/>
 											</div>
 											<span className="muted">
-												{day.calls} 次 · {formatTokens(total)}
+												{dayCalls} 次 · {formatTokens(total)}
 											</span>
 										</div>
 									);

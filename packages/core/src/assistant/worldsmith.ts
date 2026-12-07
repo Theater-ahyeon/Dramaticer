@@ -5,6 +5,11 @@ import type {
 	StoryPackExportOutput,
 	StoryPackSectionCodec,
 } from "../domain/host-extensions.js";
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type {
 	LlmMessage,
@@ -157,6 +162,7 @@ export async function runWorldsmithTurn(
 		},
 	);
 
+	const startedAt = Date.now();
 	try {
 		const deep = await runDeepTurn({
 			client: options.client,
@@ -203,6 +209,31 @@ export async function runWorldsmithTurn(
 			},
 		});
 		const replyText = deep.turn.result.text.trim();
+		const resolvedUsage = resolveLlmUsageTokens(deep.turn.usage, {
+			promptTokens: estimateLlmMessagesTokens(messages),
+			completionTokens: estimateLlmOutputTokens(
+				deep.turn.result.text,
+				deep.turn.result.reasoning,
+			),
+		});
+		const wsCalls = deep.turn.cached
+			? 0
+			: Math.max(1, deep.turn.modelRounds, deep.turn.attempts);
+		options.store.recordLlmUsage({
+			role: "assistant",
+			source: "worldsmith",
+			mode: null,
+			model: deep.turn.result.model || options.model || "unknown",
+			channel: deep.turn.result.channel,
+			calls: wsCalls,
+			promptTokens: resolvedUsage.promptTokens,
+			completionTokens: resolvedUsage.completionTokens,
+			totalTokens: resolvedUsage.totalTokens,
+			cachedTokens: resolvedUsage.cachedTokens,
+			firstTokenMs: deep.turn.firstTokenMs,
+			durationMs: Math.max(0, Date.now() - startedAt),
+			estimated: resolvedUsage.estimated,
+		});
 		let assistantMsg: WorldsmithMessage | null = null;
 		if (replyText.length > 0 || toolCallsTrace.length > 0) {
 			assistantMsg = {

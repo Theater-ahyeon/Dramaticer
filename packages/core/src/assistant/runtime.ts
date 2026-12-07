@@ -1,4 +1,9 @@
 import { runDeepTurn } from "../chat/deep-turn.js";
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import type { JsonObject, JsonValue } from "../json.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
@@ -212,6 +217,37 @@ export async function runAssistantTurn(
 						text,
 						usage: usagePayload(deep.turn.usage),
 					});
+		const resolvedUsage = resolveLlmUsageTokens(deep.turn.usage, {
+			promptTokens: estimateLlmMessagesTokens(messages),
+			completionTokens: estimateLlmOutputTokens(
+				text,
+				deep.turn.result.reasoning,
+			),
+		});
+		const assistantCalls = deep.turn.cached
+			? 0
+			: Math.max(1, deep.turn.modelRounds, deep.turn.attempts);
+		options.store.recordLlmUsage({
+			createdAt: now(),
+			role: "assistant",
+			source: "assistant",
+			mode: null,
+			model: deep.turn.result.model || options.model || "unknown",
+			channel: deep.turn.result.channel,
+			calls: assistantCalls,
+			promptTokens: resolvedUsage.promptTokens,
+			completionTokens: resolvedUsage.completionTokens,
+			totalTokens: resolvedUsage.totalTokens,
+			cachedTokens: resolvedUsage.cachedTokens,
+			firstTokenMs: deep.turn.firstTokenMs,
+			durationMs: Math.max(0, now() - startedAt),
+			estimated: resolvedUsage.estimated,
+			...(assistantMessage !== null
+				? {
+						sourceRef: `assistant_msg:${options.conversationId}:${assistantMessage.ordinal}`,
+					}
+				: {}),
+		});
 		writeEvent("usage", { usage: usagePayload(deep.turn.usage) });
 		const completed = options.store.finishAssistantConversationRun(
 			options.conversationId,
@@ -250,6 +286,31 @@ export async function runAssistantTurn(
 						role: "assistant",
 						text: partial,
 					});
+		if (partial.trim().length > 0) {
+			const estimatedPrompt = estimateLlmMessagesTokens(messages);
+			const estimatedCompletion = estimateLlmOutputTokens(partial);
+			options.store.recordLlmUsage({
+				createdAt: now(),
+				role: "assistant",
+				source: "assistant_aborted",
+				mode: null,
+				model: options.model || "unknown",
+				channel: null,
+				calls: 1,
+				promptTokens: estimatedPrompt,
+				completionTokens: estimatedCompletion,
+				totalTokens: estimatedPrompt + estimatedCompletion,
+				cachedTokens: null,
+				firstTokenMs: null,
+				durationMs: Math.max(0, now() - startedAt),
+				estimated: true,
+				...(assistantMessage !== null
+					? {
+							sourceRef: `assistant_msg:${options.conversationId}:${assistantMessage.ordinal}`,
+						}
+					: {}),
+			});
+		}
 		const status: AssistantTurnStatus = cancelled ? "cancelled" : "failed";
 		const finalEvent = options.store.finishAssistantConversationRun(
 			options.conversationId,

@@ -1,4 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TurnTrace, readBackupArchive } from "@dramaticer/core";
@@ -382,9 +384,228 @@ describe("用量统计与 I2 脱敏诊断包路由", () => {
 			"claude-sonnet",
 		]);
 		expect(view.byMode.map((m) => m.mode)).toEqual(["fast", "plan", "deep"]);
+		expect(view.totalCalls).toBe(5);
+		expect(view.totalInputTokens).toBe(3500);
+		expect(view.totalOutputTokens).toBe(600);
+		expect(view.totalTokens).toBe(5350);
+		expect(view.byRole.map((r) => r.role)).toEqual(["writer", "settler"]);
 
 		const badDays = await fetch(`${running.origin}/api/stats/usage?days=0`);
 		expect(badDays.status).toBe(400);
+	});
+
+	it("真实流式回合 + 后台排空 + 应用内助手执行后，GET /api/stats/usage?days=30 返回准确非零总计与角色/模型分项", async () => {
+		const dir = tempDir();
+		let writerCallCount = 0;
+		const mockServer = createServer((req, res) => {
+			const chunks: Buffer[] = [];
+			req.on("data", (chunk: Buffer) => chunks.push(chunk));
+			req.on("end", () => {
+				let payload: { model?: string; messages?: { content?: string }[] } = {};
+				try {
+					payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+						model?: string;
+						messages?: { content?: string }[];
+					};
+				} catch {
+					payload = {};
+				}
+				const model = payload.model ?? "mock-writer-model";
+				res.writeHead(200, {
+					"Content-Type": "text/event-stream; charset=utf-8",
+					"Cache-Control": "no-cache",
+				});
+				if (model === "mock-settler-model") {
+					res.write(
+						`data: ${JSON.stringify({ id: "bg1", choices: [{ index: 0, delta: { role: "assistant", content: '{"location":"港务码头","present":["林雾"],"events":[]}' }, finish_reason: "stop" }] })}\n\n`,
+					);
+					res.write(
+						`data: ${JSON.stringify({ id: "bg1", choices: [], usage: { prompt_tokens: 420, completion_tokens: 65, total_tokens: 485 } })}\n\n`,
+					);
+				} else {
+					writerCallCount += 1;
+					if (writerCallCount === 1) {
+						// 第一轮正文：显式上报 prompt/completion/cached_tokens
+						res.write(
+							`data: ${JSON.stringify({ id: "w1", choices: [{ index: 0, delta: { role: "assistant", content: "雨点打在石板路上，灯塔亮起了微弱的信号。" }, finish_reason: "stop" }] })}\n\n`,
+						);
+						res.write(
+							`data: ${JSON.stringify({ id: "w1", choices: [], usage: { prompt_tokens: 900, completion_tokens: 180, total_tokens: 1080, prompt_tokens_details: { cached_tokens: 450 } } })}\n\n`,
+						);
+					} else {
+						// 第二轮正文或助手：模拟代理不返回 usage，验证估算兜底仍准确记入非零用量
+						res.write(
+							`data: ${JSON.stringify({ id: `w${writerCallCount}`, choices: [{ index: 0, delta: { role: "assistant", content: "潮声渐近，渡船靠岸并放下跳板。" }, finish_reason: "stop" }] })}\n\n`,
+						);
+					}
+				}
+				res.write("data: [DONE]\n\n");
+				res.end();
+			});
+		});
+		await new Promise<void>((resolve, reject) => {
+			mockServer.on("error", reject);
+			mockServer.listen(0, "127.0.0.1", () => resolve());
+		});
+		onTestFinished(
+			() =>
+				new Promise<void>((done) => {
+					mockServer.close(() => done());
+				}),
+		);
+		const mockAddress = mockServer.address() as AddressInfo;
+		const channelsPath = join(dir, "channels.yaml");
+		writeFileSync(
+			channelsPath,
+			[
+				"channels:",
+				"  local_mock:",
+				"    api: openai-completions",
+				`    baseUrl: http://127.0.0.1:${mockAddress.port}/v1`,
+				"    apiKey: ${DRAMATICER_MOCK_USAGE_KEY}",
+				"    timeoutMs: 15000",
+				"    maxRetries: 0",
+				"models:",
+				"  writer_main:",
+				"    id: mock-writer-model",
+				"    contextWindow: 32768",
+				"    maxTokens: 1024",
+				"    reasoning: false",
+				"    channels: [local_mock]",
+				"  bg_settler:",
+				"    id: mock-settler-model",
+				"    contextWindow: 32768",
+				"    maxTokens: 1024",
+				"    reasoning: false",
+				"    channels: [local_mock]",
+				"roles:",
+				"  writer: writer_main",
+				"  settler: bg_settler",
+				"  planner: bg_settler",
+				"  judge: bg_settler",
+				"",
+			].join("\n"),
+		);
+
+		const running = await startServer({
+			dbPath: join(dir, "story.db"),
+			webRoot: join(dir, "web"),
+			host: "127.0.0.1",
+			port: 0,
+			password: null,
+			channels: {
+				path: channelsPath,
+				env: { DRAMATICER_MOCK_USAGE_KEY: "sk-mock-usage-key" },
+			},
+			log: () => {},
+		});
+		onTestFinished(() => running.close());
+
+		const createRes = await fetch(`${running.origin}/api/stories`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title: "SECRET_USAGE_E2E_TITLE" }),
+		});
+		expect(createRes.status).toBe(201);
+		const story = (await createRes.json()) as { id: string };
+
+		// 连续跑 2 轮真实 HTTP 流式正文回合（第 1 轮带 usage+cache，第 2 轮无 usage 兜底估算）
+		for (const text of ["我走下码头台阶。", "我登上渡船甲板。"]) {
+			const turnRes = await fetch(
+				`${running.origin}/api/stories/${story.id}/turns`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ text }),
+				},
+			);
+			expect(turnRes.status).toBe(200);
+			const sseText = await turnRes.text();
+			expect(sseText).toContain("event: turn.completed");
+		}
+
+		// 触发一轮真实 HTTP 后台重放（经服务端 runtime.backgroundClient -> mock-settler-model）
+		const headNode = running.store.getHead(story.id);
+		expect(headNode).not.toBeNull();
+		const replayRes = await fetch(
+			`${running.origin}/api/stories/${story.id}/background/replay`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					startNodeId: headNode?.id,
+					mode: "llm",
+				}),
+			},
+		);
+		expect(replayRes.status).toBe(200);
+
+		// 跑一轮应用内助手对话
+		const convRes = await fetch(
+			`${running.origin}/api/assistant/conversations`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ storyId: story.id, skill: "troubleshoot" }),
+			},
+		);
+		expect(convRes.status).toBe(201);
+		const conv = (await convRes.json()) as { id: string };
+		const msgRes = await fetch(
+			`${running.origin}/api/assistant/conversations/${conv.id}/messages`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ text: "简述当前故事状态" }),
+			},
+		);
+		expect(msgRes.status).toBe(200);
+		await msgRes.text();
+
+		// 查询 30 / 7 / 90 天用量统计，均必须返回准确非零总计与角色/模型分项
+		for (const days of [7, 30, 90]) {
+			const statsRes = await fetch(
+				`${running.origin}/api/stats/usage?days=${days}`,
+			);
+			expect(statsRes.status).toBe(200);
+			const view = (await statsRes.json()) as UsageStatsView;
+			expect(view.days).toBe(days);
+			expect(view.totalCalls).toBeGreaterThanOrEqual(4);
+			expect(view.totalInputTokens).toBeGreaterThan(900 + 420);
+			expect(view.totalOutputTokens).toBeGreaterThan(180 + 65);
+			expect(view.totalTokens).toBe(
+				view.totalInputTokens + view.totalOutputTokens,
+			);
+			expect(view.totals.calls).toBe(2);
+			expect(view.totals.backgroundCalls).toBeGreaterThanOrEqual(1);
+			expect(view.totals.assistantCalls).toBeGreaterThanOrEqual(1);
+			expect(view.totals.cachedTokens).toBe(450);
+			expect(view.totals.cacheHitRate).toBe(0.5);
+			expect(view.byModel.some((m) => m.model === "mock-writer-model")).toBe(
+				true,
+			);
+			expect(view.byModel.some((m) => m.model === "mock-settler-model")).toBe(
+				true,
+			);
+			expect(
+				view.byRole.some((r) => r.role === "writer" && r.calls === 2),
+			).toBe(true);
+			expect(
+				view.byRole.some((r) => r.role === "settler" && r.calls >= 1),
+			).toBe(true);
+			expect(
+				view.byRole.some((r) => r.role === "assistant" && r.calls >= 1),
+			).toBe(true);
+			expect(view.byMode.some((m) => m.mode === "fast" && m.calls === 2)).toBe(
+				true,
+			);
+			expect(view.byDay.length).toBeGreaterThanOrEqual(1);
+			// I2 脱敏校验：绝不泄露故事标题、正文或渠道密钥
+			const serialized = JSON.stringify(view);
+			expect(serialized).not.toContain("SECRET_USAGE_E2E_TITLE");
+			expect(serialized).not.toContain("sk-mock-usage-key");
+			expect(serialized).not.toContain("灯塔亮起了微弱的信号");
+		}
 	});
 
 	it("GET /api/diagnostics/bundle 严格遵守 I2 脱敏：不泄露故事名、卡名、楼层正文、台账、密钥或绝对路径", async () => {

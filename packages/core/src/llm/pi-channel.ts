@@ -24,6 +24,12 @@ import {
 import type { LlmChannelApi } from "./channels.js";
 import { createEventStream } from "./event-stream.js";
 import {
+	type ObservedStreamUsage,
+	createObservedStreamUsage,
+	recordObservedStreamUsage,
+	resolveObservedProviderUsage,
+} from "./pi-usage.js";
+import {
 	type LlmAssistantNative,
 	type LlmChannel,
 	type LlmChannelLimits,
@@ -38,7 +44,6 @@ import {
 	type LlmStopReason,
 	type LlmToolCall,
 	type LlmToolDefinition,
-	type LlmUsage,
 } from "./types.js";
 
 const CONTINUE_INSTRUCTION =
@@ -130,6 +135,7 @@ export class PiLlmChannel implements LlmChannel {
 		);
 		const useOnPayload =
 			prepared.plan !== null || this.onPayloadHook !== undefined;
+		const observedUsage = createObservedStreamUsage();
 		const options: SimpleStreamOptions = {
 			apiKey: resolveProviderApiKey(this.api, this.apiKey),
 			signal: request.signal,
@@ -161,6 +167,9 @@ export class PiLlmChannel implements LlmChannel {
 						},
 					}
 				: {}),
+			onProviderStreamEvent: (rawEvent) => {
+				recordObservedStreamUsage(observedUsage, this.api, rawEvent);
+			},
 			onResponse: (response) => {
 				status = response.status;
 			},
@@ -198,7 +207,12 @@ export class PiLlmChannel implements LlmChannel {
 				}
 			}
 			const message = await stream.result();
-			return providerResultFromMessage(message, status, request.signal);
+			return providerResultFromMessage(
+				message,
+				status,
+				request.signal,
+				observedUsage,
+			);
 		} catch (error) {
 			throw toProviderError(error, status, request.signal);
 		}
@@ -499,11 +513,14 @@ function zeroUsage(): PiUsage {
 	};
 }
 
+export type { ObservedStreamUsage } from "./pi-usage.js";
+
 /** 把 pi-ai 的回复转换成 core 结果，并保留渠道原生签名。 */
 export function providerResultFromMessage(
 	message: AssistantMessage,
 	status: number | null,
 	signal: AbortSignal | undefined,
+	observed?: ObservedStreamUsage,
 ): LlmProviderResult {
 	let text = "";
 	let reasoning = "";
@@ -524,14 +541,7 @@ export function providerResultFromMessage(
 	const native = nativeAssistantContent(message);
 	const stopReason = mapStopReason(message.stopReason);
 	const failed = stopReason === "error";
-	const usage: LlmUsage = {
-		promptTokens:
-			message.usage.input + message.usage.cacheRead + message.usage.cacheWrite,
-		completionTokens: message.usage.output,
-		totalTokens: message.usage.totalTokens,
-		reasoningTokens: message.usage.reasoning ?? null,
-		cachedTokens: message.usage.cacheRead,
-	};
+	const usage = resolveObservedProviderUsage(message.usage, observed);
 	const reasoningSignature = extractReasoningSignature(native) ?? undefined;
 	return {
 		text,

@@ -565,4 +565,33 @@ export const ARCHITECTURE_MIGRATIONS: readonly Migration[] = [
 			"CREATE UNIQUE INDEX IF NOT EXISTS idx_writing_presets_single_default ON writing_presets(is_default) WHERE is_default = 1",
 		],
 	},
+	{
+		version: 99,
+		description:
+			"统一模型用量事件台账（llm_usage_events STRICT 表，跨故事脱敏聚合唯一权威源）",
+		statements: [
+			`CREATE TABLE IF NOT EXISTS llm_usage_events (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				created_at TEXT NOT NULL,
+				role TEXT NOT NULL CHECK (role IN ('writer', 'settler', 'planner', 'assistant', 'other')),
+				source TEXT NOT NULL CHECK (length(trim(source)) > 0),
+				mode TEXT CHECK (mode IS NULL OR mode IN ('fast', 'plan', 'deep')),
+				model TEXT NOT NULL CHECK (length(trim(model)) > 0),
+				channel TEXT,
+				calls INTEGER NOT NULL DEFAULT 1 CHECK (calls >= 0),
+				prompt_tokens INTEGER NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+				completion_tokens INTEGER NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+				total_tokens INTEGER NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+				cached_tokens INTEGER CHECK (cached_tokens IS NULL OR cached_tokens >= 0),
+				first_token_ms INTEGER CHECK (first_token_ms IS NULL OR first_token_ms >= 0),
+				duration_ms INTEGER CHECK (duration_ms IS NULL OR duration_ms >= 0),
+				estimated INTEGER NOT NULL DEFAULT 0 CHECK (estimated IN (0, 1)),
+				source_ref TEXT,
+				background_job_id INTEGER
+			) STRICT`,
+			"CREATE INDEX IF NOT EXISTS llm_usage_events_created_at_idx ON llm_usage_events(created_at)",
+			"CREATE UNIQUE INDEX IF NOT EXISTS llm_usage_events_source_ref_idx ON llm_usage_events(source_ref) WHERE source_ref IS NOT NULL",
+			"CREATE INDEX IF NOT EXISTS llm_usage_events_bg_job_idx ON llm_usage_events(background_job_id) WHERE background_job_id IS NOT NULL",
+		],
+	},
 ];

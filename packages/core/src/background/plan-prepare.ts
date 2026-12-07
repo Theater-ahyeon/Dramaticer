@@ -10,6 +10,11 @@ import {
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../domain/llm.js";
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import { readEffectiveLore } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import { type JsonObject, type JsonValue, isJsonObject } from "../json.js";
@@ -52,6 +57,10 @@ export interface PlanPhaseTrace {
 	readonly durationMs: number;
 	readonly promptTokens: number | null;
 	readonly completionTokens: number | null;
+	readonly calls?: number;
+	readonly model?: string;
+	readonly channel?: string | null;
+	readonly cachedTokens?: number | null;
 }
 
 /** 写进 Trace 的规划记录：固定的阶段顺序、实际走过的阶段，是不是用了提前备好的结果。 */
@@ -143,6 +152,14 @@ function parsePhaseTraceList(value: unknown): PlanPhaseTrace[] {
 				typeof item.completionTokens === "number"
 					? item.completionTokens
 					: null,
+			...(typeof item.calls === "number" ? { calls: item.calls } : {}),
+			...(typeof item.model === "string" ? { model: item.model } : {}),
+			...(typeof item.channel === "string" || item.channel === null
+				? { channel: item.channel }
+				: {}),
+			...(typeof item.cachedTokens === "number" || item.cachedTokens === null
+				? { cachedTokens: item.cachedTokens }
+				: {}),
 		});
 	}
 	return phases;
@@ -189,22 +206,48 @@ function addPhaseTrace(
 	usage: {
 		readonly promptTokens: number | null;
 		readonly completionTokens: number | null;
+		readonly cachedTokens?: number | null;
 	} | null,
+	meta?: {
+		readonly calls?: number;
+		readonly model?: string;
+		readonly channel?: string | null;
+	},
 ): void {
 	const index = phases.findIndex((phase) => phase.name === name);
 	const promptTokens = usage?.promptTokens ?? null;
 	const completionTokens = usage?.completionTokens ?? null;
+	const cachedTokens = usage?.cachedTokens ?? null;
+	const calls = meta?.calls ?? 1;
 	if (index < 0) {
-		phases.push({ name, durationMs, promptTokens, completionTokens });
+		phases.push({
+			name,
+			durationMs,
+			promptTokens,
+			completionTokens,
+			calls,
+			...(meta?.model ? { model: meta.model } : {}),
+			...(meta?.channel !== undefined ? { channel: meta.channel } : {}),
+			...(cachedTokens !== null ? { cachedTokens } : {}),
+		});
 		return;
 	}
 	const previous = phases[index];
 	if (previous === undefined) return;
+	const nextCached = addTokens(previous.cachedTokens ?? null, cachedTokens);
 	phases[index] = {
 		name,
 		durationMs: previous.durationMs + durationMs,
 		promptTokens: addTokens(previous.promptTokens, promptTokens),
 		completionTokens: addTokens(previous.completionTokens, completionTokens),
+		calls: (previous.calls ?? 1) + calls,
+		...(meta?.model || previous.model
+			? { model: meta?.model ?? previous.model }
+			: {}),
+		...(meta?.channel !== undefined || previous.channel !== undefined
+			? { channel: meta?.channel ?? previous.channel ?? null }
+			: {}),
+		...(nextCached !== null ? { cachedTokens: nextCached } : {}),
 	};
 }
 
@@ -224,7 +267,25 @@ async function ask(
 		{ messages, temperature: 0.3, signal: input.signal },
 		NO_CONTINUATION,
 	);
-	addPhaseTrace(phases, name, Date.now() - started, result.usage);
+	const resolved = resolveLlmUsageTokens(result.usage, {
+		promptTokens: estimateLlmMessagesTokens(messages),
+		completionTokens: estimateLlmOutputTokens(result.text, result.reasoning),
+	});
+	addPhaseTrace(
+		phases,
+		name,
+		Date.now() - started,
+		{
+			promptTokens: resolved.promptTokens,
+			completionTokens: resolved.completionTokens,
+			cachedTokens: resolved.cachedTokens,
+		},
+		{
+			calls: result.cached === true ? 0 : Math.max(1, result.attempts ?? 1),
+			model: result.model,
+			channel: result.channel,
+		},
+	);
 	return result.text.trim();
 }
 

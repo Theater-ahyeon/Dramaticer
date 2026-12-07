@@ -56,6 +56,7 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { TurnsRepo } from "./repos/turns.js";
+import { UsageRepo } from "./repos/usage.js";
 import { WorldCodexRepo } from "./repos/world-codex.js";
 import { WritingPresetsRepo } from "./repos/writing-presets.js";
 import { bumpAllStoryRevisionsByDb } from "./revisions.js";
@@ -197,6 +198,7 @@ export class StoryStore {
 			worldCodex: new WorldCodexRepo(...args),
 			personas: new PersonasRepo(...args),
 			writingPresets: new WritingPresetsRepo(...args),
+			usage: new UsageRepo(...args),
 		};
 		this.#portTargets = {
 			...this.#repos,
@@ -211,6 +213,7 @@ export class StoryStore {
 			writingPresets: this.#repos.writingPresets,
 			replay: this.#repos.replay,
 			worldCodex: this.#repos.worldCodex,
+			usage: this.#repos.usage,
 		};
 		this.#uow = new SqliteUnitOfWork(db, this.#ports);
 	}

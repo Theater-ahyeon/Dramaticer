@@ -22,6 +22,8 @@ import {
 	classifySandboxDomainHint,
 	commitGuardedLedgerWrites,
 	emptyHostExtensions,
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
 	installStoryFloorRenderer,
 	isHighPrivilegeSandboxCapability,
 	isJsonObject,
@@ -44,6 +46,7 @@ import {
 	readStorySandboxPromptInjections,
 	recordSandboxRejection,
 	removeStorySandboxPromptInjections,
+	resolveLlmUsageTokens,
 	resolveSandboxBridgeCapabilities,
 	setStoryFloorHidden,
 	setStoryFloorRendererEnabled,
@@ -1355,16 +1358,38 @@ export async function handleStorySandboxRoute(
 		);
 		inFlightSandboxGenerates.set(storyId, inFlight + 1);
 		let tokensUsed = 0;
+		const startedAt = Date.now();
 		try {
 			const completion = await client.complete({
 				messages,
 				maxTokens,
 			});
-			tokensUsed =
-				completion.usage.totalTokens ??
-				(completion.usage.promptTokens ?? 0) +
-					(completion.usage.completionTokens ?? 0);
+			const resolvedUsage = resolveLlmUsageTokens(completion.usage, {
+				promptTokens: estimateLlmMessagesTokens(messages),
+				completionTokens: estimateLlmOutputTokens(
+					completion.text,
+					completion.reasoning,
+				),
+			});
+			tokensUsed = resolvedUsage.totalTokens;
 			recordSandboxGenerateBudgetUsage(options.store, storyId, tokensUsed);
+			const sandboxCalls =
+				completion.cached === true ? 0 : Math.max(1, completion.attempts ?? 1);
+			options.store.recordLlmUsage({
+				role: "settler",
+				source: "sandbox_generate",
+				mode: null,
+				model: completion.model || "unknown",
+				channel: completion.channel,
+				calls: sandboxCalls,
+				promptTokens: resolvedUsage.promptTokens,
+				completionTokens: resolvedUsage.completionTokens,
+				totalTokens: resolvedUsage.totalTokens,
+				cachedTokens: resolvedUsage.cachedTokens,
+				firstTokenMs: null,
+				durationMs: Math.max(0, Date.now() - startedAt),
+				estimated: resolvedUsage.estimated,
+			});
 			const afterBudget = readBackgroundBudgetSnapshot(
 				options.store,
 				storyId,

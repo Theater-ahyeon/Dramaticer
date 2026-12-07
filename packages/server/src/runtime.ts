@@ -19,6 +19,7 @@ import {
 	createFallbackClient,
 	createLlmClient,
 	createRerankClient,
+	createUsageRecordingClient,
 	emptyHostExtensions,
 	readGlobalPluginSettings,
 	readPluginsScopeRevision,
@@ -269,7 +270,19 @@ export class StoryRuntimeManager {
 		const runtime =
 			alias === null
 				? null
-				: { client: this.#backgroundClient(config, alias), model: alias };
+				: {
+						client: createUsageRecordingClient(
+							this.#backgroundClient(config, alias),
+							{
+								role: "settler",
+								source: "book_extract",
+								onRecord: (event) => {
+									this.#store.recordLlmUsage(event);
+								},
+							},
+						),
+						model: alias,
+					};
 		this.#bookBackground = { key, runtime };
 		return runtime;
 	}

@@ -21,6 +21,7 @@ import {
 	type TurnsUowPort,
 	type UnitOfWork,
 	type UnitOfWorkPorts,
+	type UsageUowPort,
 	type WritingPresetsUowPort,
 } from "../domain/ports.js";
 import type { ReplayUowPort } from "../domain/replay.js";
@@ -38,6 +39,7 @@ import type { ReplayRepo } from "./repos/replay.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
+import type { UsageRepo } from "./repos/usage.js";
 import type { WorldCodexRepo } from "./repos/world-codex.js";
 import type { WritingPresetsRepo } from "./repos/writing-presets.js";
 
@@ -147,6 +149,7 @@ export interface UnitOfWorkPortsSource {
 	readonly writingPresets: WritingPresetsRepo;
 	readonly replay: ReplayRepo;
 	readonly worldCodex: WorldCodexRepo;
+	readonly usage: UsageRepo;
 }
 
 /** 构造发放给同步 UnitOfWork.run 与 StoryStore.ports 的动态委托端口集合（§1.2）。 */
@@ -369,6 +372,9 @@ export function createUnitOfWorkPorts(
 		deleteOpenThread: (storyId, id) =>
 			getInput().worldCodex.deleteOpenThread(storyId, id),
 	};
+	const usage: UsageUowPort = {
+		recordLlmUsage: (value) => getInput().usage.recordLlmUsage(value),
+	};
 	const sqlite: SqliteExtensionPort = {
 		prepare: (sql) => getInput().sqlite.prepare(sql),
 		exec: (sql) => getInput().sqlite.exec(sql),
@@ -392,6 +398,7 @@ export function createUnitOfWorkPorts(
 		writingPresets: Object.freeze(writingPresets),
 		replay: Object.freeze(replay),
 		worldCodex: Object.freeze(worldCodex),
+		usage: Object.freeze(usage),
 	});
 }
 

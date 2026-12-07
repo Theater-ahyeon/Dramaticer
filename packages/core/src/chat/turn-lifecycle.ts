@@ -4,6 +4,7 @@ import type { ContextTemplate } from "../context/template.js";
 import type { CompiledCacheMeta } from "../domain/compiled-turn.js";
 import type { TurnHookTraceEntry } from "../domain/extensions.js";
 import type { DeepToolDefinition, ToolPhase } from "../domain/tools.js";
+import { estimateLlmOutputTokens } from "../domain/usage-stats.js";
 import type { JsonObject } from "../json.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { TurnRunEventInput, TurnRunFinalStatus } from "../run-log.js";
@@ -466,6 +467,28 @@ export async function persistAbortedTurn(input: {
 			...(input.hooks.length === 0 ? {} : { hooks: input.hooks }),
 		};
 		ports.turns.saveTurnTrace(trace);
+		const estimatedPrompt = Math.max(0, Math.round(contextTrace.totalTokens));
+		const estimatedCompletion = estimateLlmOutputTokens(
+			error.partialText,
+			error.partialReasoning,
+		);
+		ports.usage.recordLlmUsage({
+			createdAt: node.createdAt,
+			role: "writer",
+			source: "turn_aborted",
+			mode: input.mode.mode,
+			model: options.model ?? "unknown",
+			channel: null,
+			calls: 1,
+			promptTokens: estimatedPrompt,
+			completionTokens: estimatedCompletion,
+			totalTokens: estimatedPrompt + estimatedCompletion,
+			cachedTokens: null,
+			firstTokenMs: error.firstTokenMs,
+			durationMs: Math.max(0, durationMs),
+			estimated: true,
+			sourceRef: `trace:${node.id}`,
+		});
 		return {
 			userNode,
 			node,

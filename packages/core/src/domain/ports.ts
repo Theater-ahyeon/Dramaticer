@@ -76,6 +76,7 @@ import type {
 } from "./scene-log.js";
 import type { StorySettings, StorySettingsUpdate } from "./story-settings.js";
 import type { TurnTrace } from "./turn-trace.js";
+import type { LlmUsageEventInput, LlmUsageEventRecord } from "./usage-stats.js";
 import type { WorldCodexUowPort } from "./world-codex.js";
 import type {
 	CreateWritingPresetInput,
@@ -378,6 +379,10 @@ export interface WritingPresetsUowPort {
 	deleteWritingPreset(id: string): boolean;
 }
 
+export interface UsageUowPort {
+	recordLlmUsage(input: LlmUsageEventInput): LlmUsageEventRecord | null;
+}
+
 export interface SqliteRunResult {
 	readonly changes: number;
 	readonly lastInsertRowid: number | bigint;
@@ -415,6 +420,7 @@ export interface UnitOfWorkPorts {
 	readonly writingPresets: WritingPresetsUowPort;
 	readonly replay: ReplayUowPort;
 	readonly worldCodex: WorldCodexUowPort;
+	readonly usage: UsageUowPort;
 }
 
 /**

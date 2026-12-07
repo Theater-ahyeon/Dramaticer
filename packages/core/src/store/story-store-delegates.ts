@@ -338,6 +338,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"setDefaultWritingPreset",
 		"deleteWritingPreset",
 	],
+	usage: ["recordLlmUsage", "queryUsageStats"],
 };
 
 export function attachStoryStoreDelegates<

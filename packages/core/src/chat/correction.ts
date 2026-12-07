@@ -4,6 +4,11 @@ import type {
 	NodeRewriteMode,
 	NodeRewriteRange,
 } from "../domain/cas.js";
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import { validateLedgerDiff } from "../ledger/schema.js";
 import { userWillStableId } from "../ledger/user-will.js";
 import type { LlmMessage, LlmStreamingClient } from "../llm/types.js";
@@ -231,12 +236,35 @@ export async function rewriteFloorSegment(
 		},
 		{ role: "user", content: buildUserContent(node, span, instruction, mode) },
 	];
+	const startedAt = Date.now();
 	const result = await input.client.complete({
 		messages,
 		...(input.model === undefined ? {} : { model: input.model }),
 		...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
 		temperature: input.temperature ?? 0.8,
 		signal: input.signal,
+	});
+	const durationMs = Math.max(0, Date.now() - startedAt);
+	const resolvedUsage = resolveLlmUsageTokens(result.usage, {
+		promptTokens: estimateLlmMessagesTokens(messages),
+		completionTokens: estimateLlmOutputTokens(result.text, result.reasoning),
+	});
+	const rewriteCalls =
+		result.cached === true ? 0 : Math.max(1, result.attempts ?? 1);
+	input.store.recordLlmUsage({
+		role: "writer",
+		source: "rewrite",
+		mode: null,
+		model: result.model || input.model || "unknown",
+		channel: result.channel,
+		calls: rewriteCalls,
+		promptTokens: resolvedUsage.promptTokens,
+		completionTokens: resolvedUsage.completionTokens,
+		totalTokens: resolvedUsage.totalTokens,
+		cachedTokens: resolvedUsage.cachedTokens,
+		firstTokenMs: null,
+		durationMs,
+		estimated: resolvedUsage.estimated,
 	});
 	const replacement = result.text.trim();
 	const raw = applyCorrectionSpan(node.raw, span, replacement, mode);

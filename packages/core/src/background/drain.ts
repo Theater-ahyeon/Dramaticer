@@ -1,9 +1,21 @@
 import { isCasConflictError } from "../domain/cas.js";
 import {
+	type LlmUsageEventInput,
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveBackgroundJobRole,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
+import { createEventStream } from "../llm/event-stream.js";
+import {
 	LlmAllChannelsFailedError,
 	type LlmCallOptions,
 	type LlmClient,
+	type LlmRequest,
 	type LlmResult,
+	type LlmStream,
+	type LlmStreamEvent,
+	type LlmStreamingClient,
 } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
@@ -271,6 +283,7 @@ export async function drainBackgroundJobs(
 		};
 		const checkStale = (): boolean => isBackgroundJobStale(store, running);
 		const usage = { calls: 0, tokens: 0 };
+		const usageEvents: LlmUsageEventInput[] = [];
 		try {
 			await type.handler({
 				store,
@@ -278,6 +291,12 @@ export async function drainBackgroundJobs(
 					type.client ?? options.client,
 					usage,
 					isRegular ? liveBudget : null,
+					{
+						usageEvents,
+						jobId: job.id,
+						jobKind: job.kind,
+						now,
+					},
 				),
 				job: running,
 				isStale: checkStale,
@@ -285,6 +304,9 @@ export async function drainBackgroundJobs(
 			});
 		} catch (error) {
 			store.addBackgroundJobUsage(job.id, usage);
+			for (const event of usageEvents) {
+				store.recordLlmUsage(event);
+			}
 			if (error instanceof BackgroundBudgetExceededError) {
 				const executedCalls = usage.calls > 0;
 				if (executedCalls) {
@@ -400,6 +422,9 @@ export async function drainBackgroundJobs(
 			continue;
 		}
 		store.addBackgroundJobUsage(job.id, usage);
+		for (const event of usageEvents) {
+			store.recordLlmUsage(event);
+		}
 		if (checkStale()) {
 			const stale = store.markBackgroundJobStale(
 				job.id,
@@ -439,109 +464,240 @@ export async function drainBackgroundJobs(
 	return { enqueued: enqueued.length, discarded, runs, budget };
 }
 
+interface CountingRecordContext {
+	readonly usageEvents: LlmUsageEventInput[];
+	readonly jobId: number;
+	readonly jobKind: string;
+	readonly now: () => number;
+}
+
+function isStreamingClient(client: LlmClient): client is LlmStreamingClient {
+	return "stream" in client && typeof client.stream === "function";
+}
+
+function pushBackgroundUsageEvent(
+	context: CountingRecordContext,
+	request: LlmRequest,
+	result: LlmResult,
+	calls: number,
+	startedAt: number,
+	firstTokenMs: number | null,
+): number {
+	const resolved = resolveLlmUsageTokens(result.usage, {
+		promptTokens: estimateLlmMessagesTokens(request.messages),
+		completionTokens: estimateLlmOutputTokens(result.text, result.reasoning),
+	});
+	if (calls > 0 || resolved.totalTokens > 0) {
+		context.usageEvents.push({
+			createdAt: context.now(),
+			role: resolveBackgroundJobRole(context.jobKind),
+			source: context.jobKind,
+			mode: null,
+			model: result.model || request.model || "unknown",
+			channel: result.channel,
+			calls,
+			promptTokens: resolved.promptTokens,
+			completionTokens: resolved.completionTokens,
+			totalTokens: resolved.totalTokens,
+			cachedTokens: resolved.cachedTokens,
+			firstTokenMs,
+			durationMs: Math.max(0, context.now() - startedAt),
+			estimated: resolved.estimated,
+			backgroundJobId: context.jobId,
+		});
+	}
+	return resolved.totalTokens;
+}
+
 /**
  * 给处理器的客户端套一层计数与 I11 预算准入：
  * 1. 常规任务发起实际调用前检查 `regularUsed < regularLimit`，超限立即抛受控延后错误；
- * 2. 上游失败（如 429/500）同样计入 `calls` 与常规 2N 配额；缓存命中不计费。
+ * 2. 上游失败（如 429/500）同样计入 `calls` 与常规 2N 配额；缓存命中不计费；
+ * 3. 同时覆盖 `complete` 与 `stream`，并在渠道缺报 token 时用估算兜底写入全局用量事件。
  */
 function countingClient(
 	client: LlmClient,
 	usage: { calls: number; tokens: number },
 	regularBudget: { regularUsed: number; readonly regularLimit: number } | null,
+	recordContext: CountingRecordContext,
 ): LlmClient {
+	const accountSuccess = (
+		request: LlmRequest,
+		result: LlmResult,
+		startedAt: number,
+		firstTokenMs: number | null,
+		remaining: number | null,
+	): void => {
+		if (regularBudget === null || remaining === null) {
+			const billed =
+				result.cached === true ? 0 : Math.max(1, result.attempts ?? 1);
+			usage.calls += billed;
+			if (result.cached === true) {
+				usage.tokens += result.usage?.totalTokens ?? 0;
+			} else {
+				usage.tokens += pushBackgroundUsageEvent(
+					recordContext,
+					request,
+					result,
+					billed,
+					startedAt,
+					firstTokenMs,
+				);
+			}
+			return;
+		}
+		if (result.cached === true) {
+			regularBudget.regularUsed = Math.max(0, regularBudget.regularUsed - 1);
+			usage.tokens += result.usage?.totalTokens ?? 0;
+			return;
+		}
+		const billed = Math.max(1, result.attempts ?? 1);
+		if (billed > remaining) {
+			usage.calls += remaining;
+			regularBudget.regularUsed = regularBudget.regularLimit;
+			usage.tokens += pushBackgroundUsageEvent(
+				recordContext,
+				request,
+				result,
+				remaining,
+				startedAt,
+				firstTokenMs,
+			);
+			throw new BackgroundBudgetExceededError(
+				regularBudget.regularLimit,
+				regularBudget.regularLimit,
+			);
+		}
+		usage.calls += billed;
+		if (billed > 1) {
+			regularBudget.regularUsed += billed - 1;
+		}
+		usage.tokens += pushBackgroundUsageEvent(
+			recordContext,
+			request,
+			result,
+			billed,
+			startedAt,
+			firstTokenMs,
+		);
+	};
+
+	const accountFailure = (error: unknown, remaining: number | null): void => {
+		if (error instanceof BackgroundBudgetExceededError) return;
+		if (regularBudget === null || remaining === null) {
+			usage.calls +=
+				error instanceof LlmAllChannelsFailedError
+					? Math.max(1, error.totalAttempts ?? error.failures.length)
+					: 1;
+			return;
+		}
+		const failedCalls =
+			error instanceof LlmAllChannelsFailedError
+				? Math.min(
+						remaining,
+						Math.max(1, error.totalAttempts ?? error.failures.length),
+					)
+				: 1;
+		usage.calls += failedCalls;
+		if (failedCalls > 1) {
+			regularBudget.regularUsed += failedCalls - 1;
+		}
+	};
+
+	const prepareBudgetOptions = (
+		callOptions: LlmCallOptions | undefined,
+	): {
+		readonly remaining: number | null;
+		readonly effectiveOptions: LlmCallOptions | undefined;
+	} => {
+		if (regularBudget === null) {
+			return { remaining: null, effectiveOptions: callOptions };
+		}
+		const remaining = regularBudget.regularLimit - regularBudget.regularUsed;
+		if (remaining <= 0) {
+			throw new BackgroundBudgetExceededError(
+				regularBudget.regularUsed,
+				regularBudget.regularLimit,
+			);
+		}
+		regularBudget.regularUsed += 1;
+		const requestedMaxAttempts =
+			callOptions?.maxAttempts !== undefined &&
+			Number.isInteger(callOptions.maxAttempts) &&
+			callOptions.maxAttempts > 0
+				? callOptions.maxAttempts
+				: remaining;
+		const cappedMaxRounds = Math.min(
+			callOptions?.continuation?.maxRounds ?? 1,
+			Math.max(0, remaining - 1),
+		);
+		return {
+			remaining,
+			effectiveOptions: {
+				...callOptions,
+				maxAttempts: Math.min(requestedMaxAttempts, remaining),
+				continuation: {
+					...callOptions?.continuation,
+					maxRounds: cappedMaxRounds,
+				},
+			},
+		};
+	};
+
 	return new Proxy(client, {
 		get(target, property, receiver) {
 			if (property === "complete") {
 				return async (...args: Parameters<LlmClient["complete"]>) => {
-					if (regularBudget === null) {
-						try {
-							const result: LlmResult = await target.complete(...args);
-							if (result.cached !== true) {
-								usage.calls += Math.max(1, result.attempts ?? 1);
-							}
-							usage.tokens += result.usage?.totalTokens ?? 0;
-							return result;
-						} catch (error) {
-							usage.calls +=
-								error instanceof LlmAllChannelsFailedError
-									? Math.max(1, error.totalAttempts ?? error.failures.length)
-									: 1;
-							throw error;
-						}
-					}
-					const remaining =
-						regularBudget.regularLimit - regularBudget.regularUsed;
-					if (remaining <= 0) {
-						throw new BackgroundBudgetExceededError(
-							regularBudget.regularUsed,
-							regularBudget.regularLimit,
-						);
-					}
-					regularBudget.regularUsed += 1;
 					const [request, callOptions, ...rest] = args;
-					const requestedMaxAttempts =
-						callOptions?.maxAttempts !== undefined &&
-						Number.isInteger(callOptions.maxAttempts) &&
-						callOptions.maxAttempts > 0
-							? callOptions.maxAttempts
-							: remaining;
-					const cappedMaxRounds = Math.min(
-						callOptions?.continuation?.maxRounds ?? 1,
-						Math.max(0, remaining - 1),
-					);
-					const effectiveOptions: LlmCallOptions = {
-						...callOptions,
-						maxAttempts: Math.min(requestedMaxAttempts, remaining),
-						continuation: {
-							...callOptions?.continuation,
-							maxRounds: cappedMaxRounds,
-						},
-					};
+					const { remaining, effectiveOptions } =
+						prepareBudgetOptions(callOptions);
+					const startedAt = recordContext.now();
 					try {
 						const result: LlmResult = await target.complete(
 							request,
 							effectiveOptions,
 							...rest,
 						);
-						if (result.cached === true) {
-							regularBudget.regularUsed = Math.max(
-								0,
-								regularBudget.regularUsed - 1,
-							);
-						} else {
-							const billed = Math.max(1, result.attempts ?? 1);
-							if (billed > remaining) {
-								usage.calls += remaining;
-								regularBudget.regularUsed = regularBudget.regularLimit;
-								throw new BackgroundBudgetExceededError(
-									regularBudget.regularLimit,
-									regularBudget.regularLimit,
-								);
-							}
-							usage.calls += billed;
-							if (billed > 1) {
-								regularBudget.regularUsed += billed - 1;
-							}
-						}
-						usage.tokens += result.usage?.totalTokens ?? 0;
+						accountSuccess(request, result, startedAt, null, remaining);
 						return result;
 					} catch (error) {
-						if (error instanceof BackgroundBudgetExceededError) {
-							throw error;
-						}
-						const failedCalls =
-							error instanceof LlmAllChannelsFailedError
-								? Math.min(
-										remaining,
-										Math.max(1, error.totalAttempts ?? error.failures.length),
-									)
-								: 1;
-						usage.calls += failedCalls;
-						if (failedCalls > 1) {
-							regularBudget.regularUsed += failedCalls - 1;
-						}
+						accountFailure(error, remaining);
 						throw error;
 					}
+				};
+			}
+			if (property === "stream" && isStreamingClient(target)) {
+				return (
+					request: LlmRequest,
+					callOptions?: LlmCallOptions,
+				): LlmStream => {
+					const { remaining, effectiveOptions } =
+						prepareBudgetOptions(callOptions);
+					const startedAt = recordContext.now();
+					return createEventStream<LlmStreamEvent, LlmResult>(async (emit) => {
+						let firstTokenMs: number | null = null;
+						try {
+							const inner = target.stream(request, effectiveOptions);
+							for await (const event of inner) {
+								if (event.type === "text_delta" && firstTokenMs === null) {
+									firstTokenMs = Math.max(0, recordContext.now() - startedAt);
+								}
+								emit(event);
+							}
+							const result = await inner.result();
+							accountSuccess(
+								request,
+								result,
+								startedAt,
+								firstTokenMs,
+								remaining,
+							);
+							return result;
+						} catch (error) {
+							accountFailure(error, remaining);
+							throw error;
+						}
+					});
 				};
 			}
 			const value = Reflect.get(target, property, receiver);
