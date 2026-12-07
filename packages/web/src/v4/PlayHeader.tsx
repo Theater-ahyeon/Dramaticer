@@ -367,6 +367,8 @@ export function PlayHeader({
 	const enabledModels = (channelsView?.models ?? []).filter(
 		(model) => model.enabled,
 	);
+	const selectedBranch = branches.find((branch) => branch.id === headNodeId);
+	const branchShowsFloor = branches.length > 1 && selectedBranch !== undefined;
 
 	return (
 		<>
@@ -487,14 +489,11 @@ export function PlayHeader({
 						<select
 							className="branchsel"
 							aria-label="分支"
-							value={
-								branches.find((branch) => branch.id === headNodeId)?.id ?? ""
-							}
+							value={selectedBranch?.id ?? ""}
 							onChange={(event) => void onSwitchBranch(event.target.value)}
 							disabled={busy}
 						>
-							{branches.find((branch) => branch.id === headNodeId) ===
-							undefined ? (
+							{selectedBranch === undefined ? (
 								<option value="">当前位置（中途）</option>
 							) : null}
 							{branches.map((branch) => (
@@ -506,7 +505,9 @@ export function PlayHeader({
 					) : null}
 				</div>
 				<div className="sheet-tools">
-					<span className="label head-floor-count">第 {floorCount} 楼</span>
+					{branchShowsFloor ? null : (
+						<span className="label head-floor-count">第 {floorCount} 楼</span>
+					)}
 					{onToggleSearch !== undefined ? (
 						<button
 							type="button"
@@ -602,7 +603,7 @@ export function PlayHeader({
 					{visualStageEnabled && onToggleStageMode !== undefined ? (
 						<button
 							type="button"
-							className="btn ghost sm head-compact-hide"
+							className="btn ghost sm head-compact-hide head-stage-btn"
 							aria-pressed={stageModeOpen}
 							title="切换视觉舞台模式"
 							onClick={onToggleStageMode}

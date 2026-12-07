@@ -23,7 +23,7 @@ export function isCoarsePointerDevice(): boolean {
 
 /**
  * 计算划词浮条纵向位置：
- * - 桌面精指针设备默认优先置于选区上方（留 10px 间距）；
+ * - 桌面精指针设备默认优先置于选区上方（留 10px 间距），若距楼层顶栏过近则自动翻转至选区下方避免遮挡操作栏；
  * - 触屏设备优先置于选区下方并预留 28px 水滴手柄间距，避免与系统「复制/分享」悬浮工具栏重叠。
  */
 export function resolveSelectionPopoverTop(input: {
@@ -33,17 +33,24 @@ export function resolveSelectionPopoverTop(input: {
 	readonly safeTop: number;
 	readonly safeBottom: number;
 	readonly coarsePointer: boolean;
+	readonly minAboveTop?: number;
 }): number {
 	const aboveTop = input.selectionTop - input.popHeight - FINE_POINTER_GAP;
 	const belowGap = input.coarsePointer
 		? COARSE_POINTER_BELOW_GAP
 		: FINE_POINTER_GAP;
 	const belowTop = input.selectionBottom + belowGap;
-	const canPlaceAbove = aboveTop >= input.safeTop;
+	const effectiveAboveMin =
+		input.minAboveTop === undefined
+			? input.safeTop
+			: Math.max(input.safeTop, input.minAboveTop);
+	const canPlaceAbove = aboveTop >= effectiveAboveMin;
+	const canPlaceAboveRelaxed = aboveTop >= input.safeTop;
 	const canPlaceBelow = belowTop + input.popHeight <= input.safeBottom;
 	if (input.coarsePointer) {
 		if (canPlaceBelow) return belowTop;
 		if (canPlaceAbove) return aboveTop;
+		if (canPlaceAboveRelaxed) return aboveTop;
 		return Math.max(
 			input.safeTop,
 			Math.min(belowTop, input.safeBottom - input.popHeight),
@@ -51,6 +58,7 @@ export function resolveSelectionPopoverTop(input: {
 	}
 	if (canPlaceAbove) return aboveTop;
 	if (canPlaceBelow) return belowTop;
+	if (canPlaceAboveRelaxed) return aboveTop;
 	return Math.max(
 		input.safeTop,
 		Math.min(aboveTop, input.safeBottom - input.popHeight),
@@ -554,6 +562,7 @@ export function SelectionRewritePopover({
 	const gap = FINE_POINTER_GAP;
 	const coarsePointer = isCoarsePointerDevice();
 	let safeTop = 58;
+	let minAboveTop: number | undefined;
 	let safeBottom =
 		typeof window === "undefined" ? 720 : window.innerHeight - 130;
 	if (typeof document !== "undefined" && typeof window !== "undefined") {
@@ -562,6 +571,19 @@ export function SelectionRewritePopover({
 			?.getBoundingClientRect();
 		if (headRect !== undefined && headRect.bottom > 0) {
 			safeTop = Math.max(12, Math.round(headRect.bottom) + 6);
+		}
+		if (selection.nodeId.length > 0) {
+			const floorBarRect = document
+				.getElementById(`floor-${selection.nodeId}`)
+				?.querySelector(".flr-head-bar")
+				?.getBoundingClientRect();
+			if (
+				floorBarRect !== undefined &&
+				floorBarRect.bottom > 0 &&
+				floorBarRect.bottom <= selection.top + 4
+			) {
+				minAboveTop = Math.round(floorBarRect.bottom) + 6;
+			}
 		}
 		const cmpRect = document.querySelector(".cmp")?.getBoundingClientRect();
 		if (cmpRect !== undefined && cmpRect.top > 0) {
@@ -614,6 +636,7 @@ export function SelectionRewritePopover({
 		safeTop,
 		safeBottom,
 		coarsePointer,
+		...(minAboveTop === undefined ? {} : { minAboveTop }),
 	});
 
 	const runDirectDelete = async () => {

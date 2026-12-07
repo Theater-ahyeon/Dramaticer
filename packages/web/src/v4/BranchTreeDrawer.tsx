@@ -103,20 +103,38 @@ export function BranchTreeDrawer({
 		};
 	}, [open, checkpoints, effectiveStoryId]);
 
+	const scrollCurrentHeadInList = (behavior: ScrollBehavior = "auto") => {
+		const list = listRef.current;
+		if (!list) return;
+		const el = list.querySelector<HTMLElement>('[aria-current="location"]');
+		if (!el) return;
+		// 仅滚动节点列表容器本身，绝不带动抽屉顶栏与「关闭」按钮移出视口。
+		if (
+			typeof list.scrollTo === "function" &&
+			list.scrollHeight > list.clientHeight
+		) {
+			const listRect = list.getBoundingClientRect();
+			const elRect = el.getBoundingClientRect();
+			const nextTop =
+				list.scrollTop +
+				(elRect.top - listRect.top) -
+				(list.clientHeight - elRect.height) / 2;
+			list.scrollTo({ top: Math.max(0, nextTop), behavior });
+			return;
+		}
+		el.scrollIntoView({ behavior, block: "nearest" });
+	};
+
 	const scrollToCurrentHead = () => {
-		const el = listRef.current?.querySelector<HTMLElement>(
-			'[aria-current="location"]',
-		);
-		el?.scrollIntoView({ behavior: "smooth", block: "center" });
+		scrollCurrentHeadInList("smooth");
 	};
 
 	const headId = tree?.headNodeId ?? null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在开屉或当前楼层变化时定位列表
 	useEffect(() => {
 		if (!open || !headId) return;
 		const timer = window.setTimeout(() => {
-			listRef.current
-				?.querySelector<HTMLElement>('[aria-current="location"]')
-				?.scrollIntoView({ block: "center" });
+			scrollCurrentHeadInList("auto");
 		}, 60);
 		return () => window.clearTimeout(timer);
 	}, [open, headId]);

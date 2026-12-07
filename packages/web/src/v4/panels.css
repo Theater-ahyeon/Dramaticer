@@ -1664,27 +1664,54 @@ span.option-line {
 .mem-graph-edge-pill {
 	fill: var(--sheet);
 	stroke: var(--line);
+	stroke-width: 1;
 }
-.mem-graph-edge[data-tension="3"] .mem-graph-edge-pill {
-	fill: var(--cinnabar-wash);
+.mem-graph-edge[data-tension="3"] .mem-graph-edge-pill,
+.mem-graph-edge-label[data-tension="3"] .mem-graph-edge-pill {
+	fill: color-mix(in srgb, var(--cinnabar) 14%, var(--sheet));
 	stroke: var(--cinnabar);
 }
 .mem-graph-edge-text {
 	fill: var(--muted);
-	font-size: 10.5px;
+	font-size: 11px;
 	pointer-events: none;
 }
-.mem-graph-edge[data-tension="3"] .mem-graph-edge-text {
+.mem-graph-edge[data-tension="3"] .mem-graph-edge-text,
+.mem-graph-edge-label[data-tension="3"] .mem-graph-edge-text {
 	fill: var(--cinnabar-ink);
 	font-weight: 600;
 }
-.mem-graph-node {
-	cursor: pointer;
+.mem-graph-edge-label {
 	transition: opacity var(--dur);
 }
+.mem-graph-node {
+	cursor: pointer;
+	outline: none;
+	transition: opacity var(--dur);
+}
+.mem-graph-node:focus,
 .mem-graph-node:focus-visible {
-	outline: 2px solid var(--cinnabar);
-	outline-offset: 2px;
+	outline: none;
+}
+.mem-graph-node-focus {
+	fill: none;
+	stroke: var(--cinnabar);
+	stroke-width: 2.5;
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity var(--dur);
+}
+.mem-graph-node:focus-visible .mem-graph-node-focus {
+	opacity: 1;
+}
+.mem-graph-node:focus-visible .mem-graph-node-dot {
+	stroke-width: 3;
+}
+@media (forced-colors: active) {
+	.mem-graph-node:focus-visible .mem-graph-node-focus {
+		stroke: Highlight;
+		opacity: 1;
+	}
 }
 .mem-graph-node-ring {
 	fill: none;
@@ -1715,7 +1742,7 @@ span.option-line {
 .mem-graph-node-badge,
 .mem-graph-node-name {
 	fill: var(--ink);
-	font-size: 11px;
+	font-size: 11.5px;
 	pointer-events: none;
 }
 .mem-graph-node-badge {
@@ -1731,6 +1758,7 @@ span.option-line {
 	fill: var(--warn);
 }
 .mem-graph-edge[data-dimmed="true"],
+.mem-graph-edge-label[data-dimmed="true"],
 .mem-graph-node[data-dimmed="true"] {
 	opacity: 0.28;
 }

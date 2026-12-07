@@ -127,6 +127,7 @@ const RELATION_KEYWORDS: readonly [RegExp, string][] = [
 
 const GRAPH_VIEW_W = 760;
 const GRAPH_VIEW_H = 440;
+export const GRAPH_MIN_READABLE_W = 600;
 
 export function normalizeGraphKind(raw: string): GraphEntityKind {
 	const value = raw.trim().toLowerCase();
@@ -985,6 +986,44 @@ export function MemoryRelationGraph({
 		return offsets;
 	}, [layout.edges]);
 
+	const edgeVisuals = useMemo(() => {
+		return layout.edges.flatMap((edge) => {
+			const src = nodeById.get(edge.sourceId);
+			const tgt = nodeById.get(edge.targetId);
+			if (src === undefined || tgt === undefined) return [];
+			const vx = tgt.x - src.x;
+			const vy = tgt.y - src.y;
+			const dist = Math.hypot(vx, vy) || 1;
+			const bend = parallelIndexByEdgeId.get(edge.id) ?? 0;
+			const nx = -vy / dist;
+			const ny = vx / dist;
+			const qx = round1((src.x + tgt.x) / 2 + nx * bend);
+			const qy = round1((src.y + tgt.y) / 2 + ny * bend);
+			const mx = round1(0.25 * src.x + 0.5 * qx + 0.25 * tgt.x);
+			const my = round1(0.25 * src.y + 0.5 * qy + 0.25 * tgt.y);
+			const dimmed =
+				effectiveSelectedId !== null &&
+				edge.sourceId !== effectiveSelectedId &&
+				edge.targetId !== effectiveSelectedId;
+			const shortLabel = truncateLabel(edge.label, 8);
+			const pillW = Math.max(40, shortLabel.length * 12 + 14);
+			return [
+				{
+					edge,
+					src,
+					tgt,
+					qx,
+					qy,
+					mx,
+					my,
+					dimmed,
+					shortLabel,
+					pillW,
+				},
+			];
+		});
+	}, [layout.edges, nodeById, parallelIndexByEdgeId, effectiveSelectedId]);
+
 	if (fullGraph.nodes.length === 0) {
 		return (
 			<div className="mem-col">
@@ -1113,14 +1152,22 @@ export function MemoryRelationGraph({
 				</div>
 			) : (
 				<div className="mem-graph-body">
-					<div className="mem-graph-stage">
+					<section
+						className="mem-graph-stage"
+						// biome-ignore lint/a11y/noNoninteractiveTabindex: 可横滑图表容器需支持键盘聚焦滚动（WCAG 1.4.10）
+						tabIndex={0}
+						aria-label="关系图谱画布"
+					>
 						{/* biome-ignore lint/a11y/useKeyWithClickEvents: 已由 window 级 Escape 监听与详情头收起按钮提供键盘关闭 */}
 						<svg
 							className="mem-graph-svg"
 							role="img"
 							aria-label={`关系图谱：共 ${layout.nodes.length} 个实体与 ${layout.edges.length} 条关系`}
 							viewBox={`0 0 ${layout.width} ${layout.height}`}
-							style={{ width: `${zoomPct}%` }}
+							style={{
+								width: `${zoomPct}%`,
+								minWidth: `${Math.round(Math.min(layout.width, GRAPH_MIN_READABLE_W) * zoom)}px`,
+							}}
 							onClick={(event) => {
 								if (event.target === event.currentTarget) {
 									setSelectedId(null);
@@ -1129,47 +1176,39 @@ export function MemoryRelationGraph({
 						>
 							<title>故事实体关系图谱</title>
 							<g className="mem-graph-edges">
-								{layout.edges.map((edge) => {
-									const src = nodeById.get(edge.sourceId);
-									const tgt = nodeById.get(edge.targetId);
-									if (src === undefined || tgt === undefined) return null;
-									const vx = tgt.x - src.x;
-									const vy = tgt.y - src.y;
-									const dist = Math.hypot(vx, vy) || 1;
-									const bend = parallelIndexByEdgeId.get(edge.id) ?? 0;
-									const nx = -vy / dist;
-									const ny = vx / dist;
-									const qx = round1((src.x + tgt.x) / 2 + nx * bend);
-									const qy = round1((src.y + tgt.y) / 2 + ny * bend);
-									const mx = round1(0.25 * src.x + 0.5 * qx + 0.25 * tgt.x);
-									const my = round1(0.25 * src.y + 0.5 * qy + 0.25 * tgt.y);
-									const dimmed =
-										effectiveSelectedId !== null &&
-										edge.sourceId !== effectiveSelectedId &&
-										edge.targetId !== effectiveSelectedId;
-									const shortLabel = truncateLabel(edge.label, 8);
-									const pillW = Math.max(36, shortLabel.length * 11 + 12);
-									return (
+								{edgeVisuals.map(({ edge, src, tgt, qx, qy, dimmed }) => (
+									<g
+										key={edge.id}
+										className="mem-graph-edge"
+										data-tension={edge.tension}
+										data-dimmed={dimmed ? "true" : undefined}
+									>
+										<path
+											d={`M ${src.x} ${src.y} Q ${qx} ${qy} ${tgt.x} ${tgt.y}`}
+											fill="none"
+										/>
+										<title>
+											{`${src.name} — ${edge.label} — ${tgt.name}（${TENSION_LABEL[edge.tension]}）${edge.note ? `：${edge.note}` : ""}`}
+										</title>
+									</g>
+								))}
+							</g>
+							<g className="mem-graph-edge-labels">
+								{edgeVisuals.map(
+									({ edge, mx, my, dimmed, shortLabel, pillW }) => (
 										<g
-											key={edge.id}
-											className="mem-graph-edge"
+											key={`lbl:${edge.id}`}
+											className="mem-graph-edge-label"
 											data-tension={edge.tension}
 											data-dimmed={dimmed ? "true" : undefined}
 										>
-											<path
-												d={`M ${src.x} ${src.y} Q ${qx} ${qy} ${tgt.x} ${tgt.y}`}
-												fill="none"
-											/>
-											<title>
-												{`${src.name} — ${edge.label} — ${tgt.name}（${TENSION_LABEL[edge.tension]}）${edge.note ? `：${edge.note}` : ""}`}
-											</title>
 											<rect
 												className="mem-graph-edge-pill"
 												x={round1(mx - pillW / 2)}
-												y={round1(my - 9)}
+												y={round1(my - 10)}
 												width={pillW}
-												height={18}
-												rx={9}
+												height={20}
+												rx={10}
 											/>
 											<text
 												className="mem-graph-edge-text"
@@ -1180,8 +1219,8 @@ export function MemoryRelationGraph({
 												{shortLabel}
 											</text>
 										</g>
-									);
-								})}
+									),
+								)}
 							</g>
 							<g className="mem-graph-nodes">
 								{layout.nodes.map((node) => {
@@ -1229,6 +1268,10 @@ export function MemoryRelationGraph({
 											<title>
 												{`${node.name} · ${node.kindLabel}${node.uptoFloor > 0 ? ` · 第 ${node.uptoFloor} 楼` : ""}`}
 											</title>
+											<circle
+												className="mem-graph-node-focus"
+												r={round1(node.radius + 5)}
+											/>
 											{isSelected ? (
 												<circle
 													className="mem-graph-node-ring"
@@ -1260,7 +1303,7 @@ export function MemoryRelationGraph({
 								暂未提取到实体间的连线关系；继续推进剧情或补充设定后，连线会自动出现。
 							</p>
 						) : null}
-					</div>
+					</section>
 
 					<aside className="mem-box" aria-label="节点详情">
 						{selectedNode === null ? (

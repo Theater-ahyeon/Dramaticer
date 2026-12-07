@@ -10,6 +10,7 @@ import type {
 	PlayerEdit,
 	StoryLorePreviewView,
 	StorySandboxView,
+	WorldCodexView,
 } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
@@ -130,6 +131,53 @@ const KIND: Record<string, { label: string; color: string; when: string }> = {
 	"plugin-residue": { label: "旧总结", color: "--muted", when: "不使用" },
 	unknown: { label: "未分类", color: "--line-strong", when: "按关键词命中时" },
 };
+
+/** 统计世界图谱实际条目总数（世界法则、角色花名册、关系、私密与误解、开放伏笔）。 */
+export function countWorldCodexItems(
+	codex:
+		| Pick<WorldCodexView, "axioms" | "profiles" | "relations" | "threads">
+		| null
+		| undefined,
+): number {
+	if (codex === null || codex === undefined) return 0;
+	const secretsCount = codex.profiles.reduce(
+		(total, profile) => total + profile.secrets.length,
+		0,
+	);
+	return (
+		codex.axioms.length +
+		codex.profiles.length +
+		codex.relations.length +
+		secretsCount +
+		codex.threads.length
+	);
+}
+
+/** 生成设定页副标题：旧世界书副本按条目数展示；无旧条目但启用世界图谱时统计世界图谱实际条数。 */
+export function formatLoreSubtitle(input: {
+	readonly entryCount: number;
+	readonly editedCount: number;
+	readonly showLoreCopy: boolean;
+	readonly hasCodex: boolean;
+	readonly codexCount: number;
+	readonly codexLoading: boolean;
+}): string {
+	if (input.entryCount > 0) {
+		const editedPart =
+			input.editedCount > 0 ? `你改过 ${input.editedCount} 条。` : "";
+		return `共 ${input.entryCount} 条，改的是这个故事自己的副本。${editedPart}`;
+	}
+	if (input.hasCodex) {
+		return `世界图谱共 ${input.codexCount} 条，改的是这个故事自己的设定。`;
+	}
+	if (input.codexLoading && !input.showLoreCopy) {
+		return "正在读取世界图谱…";
+	}
+	if (input.showLoreCopy) {
+		return "共 0 条，改的是这个故事自己的副本。";
+	}
+	return "当前还没有设定条目，可导入角色卡或前往设置开启世界图谱。";
+}
 
 /** 判断设定页是否应展示「脚本与权限」分页（兼容纯正则角色卡、预设正则与沙箱脚本）。 */
 export function shouldShowLoreSandboxTab(input: {
@@ -265,6 +313,8 @@ export function Lore() {
 	});
 	const showLoreCopy = worldbookPluginOn || data.entries.length > 0;
 	const hasCodex = codex.data?.worldCodexEnabled === true;
+	const codexCount = countWorldCodexItems(codex.data);
+	const codexLoading = codex.data === null && codex.error === null;
 	const visibleTabsCount =
 		(showLoreCopy ? 1 : 0) + (hasCodex ? 1 : 0) + (showSandbox ? 1 : 0);
 	const effectivePane: "entries" | "codex" | "sandbox" =
@@ -439,8 +489,14 @@ export function Lore() {
 					<div>
 						<h1>设定 · {data.cardName ?? title}</h1>
 						<p>
-							共 {data.entries.length} 条，改的是这个故事自己的副本。
-							{edited > 0 ? `你改过 ${edited} 条。` : ""}
+							{formatLoreSubtitle({
+								entryCount: data.entries.length,
+								editedCount: edited,
+								showLoreCopy,
+								hasCodex,
+								codexCount,
+								codexLoading,
+							})}
 						</p>
 					</div>
 				</div>

@@ -108,16 +108,44 @@ export function WorldsmithStudio() {
 	const [error, setError] = useState<string | null>(null);
 	const [stream, setStream] = useState<StreamingTurnState>(EMPTY_STREAM);
 	const [confirmDelete, setConfirmDelete] = useState(false);
+	const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 	const [mobileTab, setMobileTab] = useState<"chat" | "draft">("chat");
 
 	const sendingRef = useRef(false);
 	const abortRef = useRef<AbortController | null>(null);
 	const chatLogRef = useRef<HTMLDivElement | null>(null);
+	const moreMenuRef = useRef<HTMLDivElement | null>(null);
 	const dirtyRef = useRef(false);
 	dirtyRef.current = dirty;
 	const actionsBarRef = useHorizontalScrollAffordance<HTMLDivElement>(
 		`${dirty}:${confirmDelete}:${Boolean(session?.finalizedStoryId)}`,
 	);
+
+	useEffect(() => {
+		if (!moreMenuOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setMoreMenuOpen(false);
+				setConfirmDelete(false);
+			}
+		};
+		const onPointerDown = (event: MouseEvent) => {
+			if (
+				moreMenuRef.current !== null &&
+				!moreMenuRef.current.contains(event.target as Node)
+			) {
+				setMoreMenuOpen(false);
+				setConfirmDelete(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("mousedown", onPointerDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("mousedown", onPointerDown);
+		};
+	}, [moreMenuOpen]);
 
 	useEffect(() => {
 		if (!dirty) return;
@@ -534,6 +562,7 @@ export function WorldsmithStudio() {
 			}
 		}
 		setConfirmDelete(false);
+		setMoreMenuOpen(false);
 		navigate(`/worldsmith/${encodeURIComponent(id)}`);
 	};
 
@@ -633,7 +662,7 @@ export function WorldsmithStudio() {
 						<>
 							<button
 								type="button"
-								className="btn sm danger-text"
+								className="btn sm danger-text ws-desktop-only"
 								disabled={busy || isRunning || !session}
 								onClick={() => {
 									setConfirmDelete(false);
@@ -644,7 +673,7 @@ export function WorldsmithStudio() {
 							</button>
 							<button
 								type="button"
-								className="btn ghost sm"
+								className="btn ghost sm ws-desktop-only"
 								onClick={() => setConfirmDelete(false)}
 							>
 								取消
@@ -653,7 +682,7 @@ export function WorldsmithStudio() {
 					) : (
 						<button
 							type="button"
-							className="btn ghost sm"
+							className="btn ghost sm ws-desktop-only"
 							disabled={busy || isRunning || !session}
 							onClick={() => setConfirmDelete(true)}
 						>
@@ -682,7 +711,7 @@ export function WorldsmithStudio() {
 					</button>
 					<button
 						type="button"
-						className="btn ghost sm"
+						className="btn ghost sm ws-desktop-only"
 						disabled={busy || isRunning || !session}
 						onClick={() => void handleExportPack()}
 					>
@@ -690,7 +719,7 @@ export function WorldsmithStudio() {
 					</button>
 					<button
 						type="button"
-						className="btn ghost sm"
+						className="btn ghost sm ws-desktop-only"
 						disabled={busy || isRunning || !session}
 						onClick={() => void handleExportCard("png")}
 					>
@@ -698,7 +727,7 @@ export function WorldsmithStudio() {
 					</button>
 					<button
 						type="button"
-						className="btn ghost sm"
+						className="btn ghost sm ws-desktop-only"
 						disabled={busy || isRunning || !session}
 						onClick={() => void handleExportCard("charx")}
 					>
@@ -714,7 +743,7 @@ export function WorldsmithStudio() {
 							</Link>
 							<button
 								type="button"
-								className="btn ghost sm"
+								className="btn ghost sm ws-desktop-only"
 								disabled={busy || isRunning || !session || !canFinalizeDraft}
 								title={
 									canFinalizeDraft
@@ -741,6 +770,107 @@ export function WorldsmithStudio() {
 							生成故事并开始游玩
 						</button>
 					)}
+					<div ref={moreMenuRef} className="headmenu ws-mobile-more">
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label="更多构思操作"
+							title="导出与更多构思操作"
+							aria-haspopup="menu"
+							aria-expanded={moreMenuOpen}
+							disabled={busy || isRunning || !session}
+							onClick={() => setMoreMenuOpen((value) => !value)}
+						>
+							⋯
+						</button>
+						{moreMenuOpen ? (
+							<div className="pushmenu" role="menu" aria-label="更多构思操作">
+								<button
+									type="button"
+									role="menuitem"
+									disabled={busy || isRunning || !session}
+									onClick={() => {
+										setMoreMenuOpen(false);
+										void handleExportPack();
+									}}
+								>
+									导出故事包
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									disabled={busy || isRunning || !session}
+									onClick={() => {
+										setMoreMenuOpen(false);
+										void handleExportCard("png");
+									}}
+								>
+									导出角色卡 PNG
+								</button>
+								<button
+									type="button"
+									role="menuitem"
+									disabled={busy || isRunning || !session}
+									onClick={() => {
+										setMoreMenuOpen(false);
+										void handleExportCard("charx");
+									}}
+								>
+									导出角色卡 .charx
+								</button>
+								{session?.finalizedStoryId &&
+								!session.finalizedStoryArchived ? (
+									<button
+										type="button"
+										role="menuitem"
+										disabled={
+											busy || isRunning || !session || !canFinalizeDraft
+										}
+										onClick={() => {
+											setMoreMenuOpen(false);
+											void handleFinalize(true);
+										}}
+									>
+										按当前草案新建故事
+									</button>
+								) : null}
+								{confirmDelete ? (
+									<div className="headmenu-confirm" aria-label="确认删除构思">
+										<button
+											type="button"
+											role="menuitem"
+											onClick={() => setConfirmDelete(false)}
+										>
+											取消
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											className="danger"
+											disabled={busy || isRunning || !session}
+											onClick={() => {
+												setConfirmDelete(false);
+												setMoreMenuOpen(false);
+												void handleDeleteSession();
+											}}
+										>
+											确认删除
+										</button>
+									</div>
+								) : (
+									<button
+										type="button"
+										role="menuitem"
+										className="danger"
+										disabled={busy || isRunning || !session}
+										onClick={() => setConfirmDelete(true)}
+									>
+										删除构思
+									</button>
+								)}
+							</div>
+						) : null}
+					</div>
 				</div>
 			</header>
 
