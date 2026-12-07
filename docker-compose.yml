@@ -3,7 +3,8 @@
 #   1. 设置强访问密码：export DRAMATICER_SERVER_PASSWORD="your-strong-password"（或写入同目录 .env）
 #   2. 启动服务：docker compose up -d --build
 #   3. 访问 http://<你的服务器IP>:8787，登录后在「设置 · 模型与渠道」填写模型 API Key 即可开始使用。
-#   注意：公网暴露前请在前方部署 HTTPS 反向代理（如 Caddy / Nginx / Cloudflare Tunnel）。
+#   注意：公网暴露前请在前方部署 HTTPS 反向代理（如 Caddy / Nginx / Cloudflare Tunnel），
+#         并启用 DRAMATICER_TRUST_PROXY=true；完整部署与反代模板见 docs/SELF_HOSTING.md。
 
 services:
   dramaticer:
@@ -14,9 +15,16 @@ services:
     container_name: dramaticer
     restart: unless-stopped
     ports:
+      # 部署在本机反向代理（Nginx / Caddy / cloudflared）之后时，建议改为：
+      # - "127.0.0.1:${DRAMATICER_PORT:-8787}:8787"
+      # 以防外部流量绕过反代直连容器端口并伪造 X-Forwarded-* 请求头
       - "${DRAMATICER_PORT:-8787}:8787"
     environment:
       DRAMATICER_SERVER_PASSWORD: "${DRAMATICER_SERVER_PASSWORD:?请先在环境或 .env 中设置 DRAMATICER_SERVER_PASSWORD}"
+      # 位于 HTTPS 反向代理之后时设为 true（或 1）；直连部署保持默认 false 以防伪造转发头：
+      # 开启后自动识别 X-Forwarded-Proto 下发 Secure Cookie、以 X-Forwarded-Host 校验同源、
+      # 并按 X-Forwarded-For 首跳 IP 执行登录限流
+      DRAMATICER_TRUST_PROXY: "${DRAMATICER_TRUST_PROXY:-false}"
       TZ: "${TZ:-Asia/Shanghai}"
     volumes:
       - ./data:/app/data

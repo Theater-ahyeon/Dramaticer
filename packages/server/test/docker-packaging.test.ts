@@ -88,16 +88,32 @@ describe("Docker 与跨端打包配置契约（p3-dist/04）", () => {
 		expect(content).not.toContain("channels.example.yaml /app/data");
 	});
 
-	it("docker-compose.yml 强制要求 DRAMATICER_SERVER_PASSWORD 并挂载数据卷", () => {
+	it("docker-compose.yml 强制要求 DRAMATICER_SERVER_PASSWORD、暴露可选反代开关并挂载数据卷", () => {
 		const content = readFileSync(
 			path.join(repoRoot, "docker-compose.yml"),
 			"utf8",
 		);
 		expect(content).toContain("DRAMATICER_SERVER_PASSWORD");
 		expect(content).toContain(":?");
+		expect(content).toContain("DRAMATICER_TRUST_PROXY");
+		expect(content).toContain("docs/SELF_HOSTING.md");
 		expect(content).toContain("./data:/app/data");
 		expect(content).toContain(":8787");
 		expect(content).toContain("restart: unless-stopped");
+	});
+
+	it("docs/SELF_HOSTING.md 覆盖 Docker、Nginx/Caddy/Cloudflare 反代 SSE 配置与安全备份", () => {
+		const doc = readFileSync(
+			path.join(repoRoot, "docs", "SELF_HOSTING.md"),
+			"utf8",
+		);
+		expect(doc).toContain("DRAMATICER_TRUST_PROXY");
+		expect(doc).toContain("--trust-proxy");
+		expect(doc).toContain("proxy_buffering off;");
+		expect(doc).toContain("flush_interval -1");
+		expect(doc).toContain("Cloudflare Tunnel");
+		expect(doc).toContain("/api/logout");
+		expect(doc).toContain("sessions.json");
 	});
 
 	it("按 Dockerfile CMD 语义启动：监听 0.0.0.0 无密码时硬拒绝；设密码后 /api/health 200 且业务接口要求鉴权", async () => {
