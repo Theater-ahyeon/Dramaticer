@@ -2,6 +2,12 @@ import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { LedgerBoundsPanel } from "./LedgerBoundsPanel";
 import {
+	type TimelineChapterGroup,
+	type TimelineSceneEntry,
+	formatFloorSpanLabel,
+	groupTimelineChapters,
+} from "./chapter-toc";
+import {
 	localizeDisplayValue,
 	localizeFieldName,
 	localizeMemoryParagraph,
@@ -32,7 +38,11 @@ const ACQUISITION_OPTIONS: readonly {
 	{ value: "inferred", label: SECRET_ACQUISITION_LABELS.inferred },
 ];
 
-const DEFAULT_CHAPTER_FLOOR_SPAN = 20;
+export {
+	groupTimelineChapters,
+	type TimelineChapterGroup,
+	type TimelineSceneEntry,
+};
 
 /** 按关键词过滤状态表条目（适配百楼长跑）。 */
 export function filterMemoryStateItems(
@@ -69,130 +79,6 @@ export function filterMemoryStateItems(
 			.toLowerCase();
 		return hay.includes(needle);
 	});
-}
-
-export interface TimelineSceneEntry {
-	readonly scene: MemoryView["timeline"][number];
-	readonly startFloorNo: number | null;
-	readonly endFloorNo: number | null;
-}
-
-export interface TimelineChapterGroup {
-	readonly chapterNo: number;
-	readonly startFloorNo: number | null;
-	readonly endFloorNo: number | null;
-	readonly totalFloors: number;
-	readonly scenes: readonly TimelineSceneEntry[];
-}
-
-/** 将时间线场次按章节分组，并为每场补齐起止楼层号。 */
-export function groupTimelineChapters(
-	timeline: MemoryView["timeline"],
-): readonly TimelineChapterGroup[] {
-	if (timeline.length === 0) return [];
-	let cursorFloor = 0;
-	const entries: TimelineSceneEntry[] = timeline.map((scene) => {
-		const hasExplicitStart =
-			typeof scene.startFloorNo === "number" && scene.startFloorNo > 0;
-		const hasExplicitEnd =
-			typeof scene.endFloorNo === "number" && scene.endFloorNo > 0;
-		const span = Math.max(1, scene.floors);
-		const startFloorNo = hasExplicitStart
-			? (scene.startFloorNo as number)
-			: cursorFloor + 1;
-		const endFloorNo = hasExplicitEnd
-			? (scene.endFloorNo as number)
-			: startFloorNo + span - 1;
-		cursorFloor = Math.max(cursorFloor, endFloorNo);
-		return { scene, startFloorNo, endFloorNo };
-	});
-
-	const distinctExplicitChapters = new Set(
-		timeline
-			.map((scene) => scene.chapterNo)
-			.filter((n): n is number => typeof n === "number" && n >= 1),
-	);
-	const useExplicitChapters = distinctExplicitChapters.size > 1;
-
-	const groups: {
-		chapterNo: number;
-		totalFloors: number;
-		scenes: TimelineSceneEntry[];
-	}[] = [];
-
-	if (useExplicitChapters) {
-		for (const entry of entries) {
-			const chapterNo =
-				typeof entry.scene.chapterNo === "number" && entry.scene.chapterNo >= 1
-					? entry.scene.chapterNo
-					: (groups.at(-1)?.chapterNo ?? 1);
-			const last = groups.at(-1);
-			if (last !== undefined && last.chapterNo === chapterNo) {
-				last.scenes.push(entry);
-				last.totalFloors += entry.scene.floors;
-			} else {
-				groups.push({
-					chapterNo,
-					totalFloors: entry.scene.floors,
-					scenes: [entry],
-				});
-			}
-		}
-	} else {
-		let chapterNo = 1;
-		let current: {
-			chapterNo: number;
-			totalFloors: number;
-			scenes: TimelineSceneEntry[];
-		} | null = null;
-		for (const entry of entries) {
-			if (current === null) {
-				current = {
-					chapterNo,
-					totalFloors: entry.scene.floors,
-					scenes: [entry],
-				};
-				groups.push(current);
-				continue;
-			}
-			if (current.totalFloors >= DEFAULT_CHAPTER_FLOOR_SPAN) {
-				chapterNo += 1;
-				current = {
-					chapterNo,
-					totalFloors: entry.scene.floors,
-					scenes: [entry],
-				};
-				groups.push(current);
-			} else {
-				current.scenes.push(entry);
-				current.totalFloors += entry.scene.floors;
-			}
-		}
-	}
-
-	return groups.map((group) => {
-		const first = group.scenes[0];
-		const last = group.scenes.at(-1);
-		return {
-			chapterNo: group.chapterNo,
-			startFloorNo: first?.startFloorNo ?? null,
-			endFloorNo: last?.endFloorNo ?? null,
-			totalFloors: group.totalFloors,
-			scenes: group.scenes,
-		};
-	});
-}
-
-function formatFloorSpanLabel(
-	startFloorNo: number | null,
-	endFloorNo: number | null,
-): string {
-	if (startFloorNo === null && endFloorNo === null) return "";
-	if (startFloorNo === endFloorNo || endFloorNo === null) {
-		return `第 ${startFloorNo} 楼`;
-	}
-	if (startFloorNo === null) return `第 ${endFloorNo} 楼`;
-	return `第 ${startFloorNo}–${endFloorNo} 楼`;
 }
 
 /** 格式化单章回顾文本，供玩家一键复制到剪贴板。 */
