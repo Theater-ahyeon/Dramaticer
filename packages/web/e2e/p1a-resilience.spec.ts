@@ -192,10 +192,10 @@ async function pollHealth(
 	await expect
 		.poll(
 			async () => {
-				const res = await page.request.get(
-					`/api/stories/${storyId}/background/health`,
-				);
-				if (!res.ok()) return false;
+				const res = await page.request
+					.get(`/api/stories/${storyId}/background/health`)
+					.catch(() => null);
+				if (res === null || !res.ok()) return false;
 				latest = (await res.json()) as BackgroundHealthPayload;
 				return predicate(latest);
 			},

@@ -140,13 +140,26 @@ function lastUserText(body) {
 	return fallback === undefined ? "" : textOf(fallback.content);
 }
 
+function allUserText(body) {
+	return body.messages
+		.filter((message) => message.role === "user")
+		.map((message) => textOf(message.content))
+		.join("\n");
+}
+
 function targetFloorRaw(userText) {
+	const targetMatch = /本楼待提取目标：楼层 id="([^"]+)"/.exec(userText);
 	const matches = [
 		...userText.matchAll(
-			/<楼层 id="[^"]+" 角色="assistant">\n([\s\S]*?)\n<\/楼层>/g,
+			/<楼层 id="([^"]+)" 角色="assistant">\n([\s\S]*?)\n<\/楼层>/g,
 		),
 	];
-	return matches.length === 0 ? null : matches[matches.length - 1][1];
+	if (matches.length === 0) return null;
+	if (targetMatch !== null) {
+		const exact = matches.find((match) => match[1] === targetMatch[1]);
+		if (exact !== undefined) return exact[2];
+	}
+	return matches[matches.length - 1][2];
 }
 
 function hasToolResult(body) {
@@ -364,14 +377,23 @@ function eventBatch(userContent) {
 	);
 }
 
-/** 每楼的局面更新（场记）：按提示词里要的部分作答。 */
-function sceneLog(system) {
+/** 每楼的局面更新（场记）：按提示词或末尾「本轮要求」里要的部分作答。 */
+function sceneLog(system, userText = "") {
+	const reqMatch = /- 输出字段：([^\r\n]+)/.exec(userText);
+	const reqFields =
+		reqMatch === null
+			? null
+			: new Set(
+					reqMatch[1].split(/[、,\s]+/).filter((item) => item.length > 0),
+				);
+	const wants = (field) =>
+		reqFields !== null ? reqFields.has(field) : system.includes(`- ${field}：`);
 	return JSON.stringify({
 		beat: "试探",
 		states: [],
 		present: ["林雪"],
 		sceneEnds: false,
-		...(system.includes("- sceneCard：")
+		...(wants("sceneCard")
 			? {
 					sceneCard: {
 						present: [{ who: "林雪", want: "确认门外是谁" }],
@@ -379,12 +401,12 @@ function sceneLog(system) {
 					},
 				}
 			: {}),
-		...(system.includes("- options：")
+		...(wants("options")
 			? {
 					options: [`候选行动一（${Date.now()}）`, "候选行动二", "候选行动三"],
 				}
 			: {}),
-		...(system.includes("- events：")
+		...(wants("events")
 			? {
 					events: [
 						{
@@ -398,7 +420,7 @@ function sceneLog(system) {
 					],
 				}
 			: {}),
-		...(system.includes("- will：") ? { will: [] } : {}),
+		...(wants("will") ? { will: [] } : {}),
 	});
 }
 
@@ -554,7 +576,9 @@ function backgroundResponse(body) {
 	if (system.includes("你是原著的人物与别名合并器")) return canonCompile(body);
 	if (system.includes("你是原著的时间线编者")) return canonCompile(body);
 	if (system.includes("你是原著的人物页编者")) return canonCompile(body);
-	if (system.includes("你是故事的场记")) return sceneLog(system);
+	if (system.includes("你是故事的场记")) {
+		return sceneLog(system, allUserText(body));
+	}
 	if (system.includes("你是故事台账的结算器")) return "[]";
 	if (system.includes("你是故事记忆抽取器")) {
 		return eventBatch(
@@ -778,7 +802,7 @@ export async function startFakeChannel(options = {}) {
 				return;
 			}
 			if (req.url === BACKGROUND_PATH) {
-				const floorRaw = targetFloorRaw(lastUserText(body));
+				const floorRaw = targetFloorRaw(allUserText(body));
 				const shouldFail =
 					backgroundRule.mode === "fail-all" ||
 					(backgroundRule.mode === "fail-match" &&
