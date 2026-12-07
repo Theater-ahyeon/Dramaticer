@@ -1795,3 +1795,319 @@ span.option-line {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+
+/* 分支树 SVG 轨线、大树窗口化与双分支差异对比弹窗 */
+.branchtree-banner,
+.branchtree-fork-card,
+.branchtree-compare-bar,
+.branchtree-window-bar {
+	flex: none;
+	margin-bottom: 8px;
+}
+.branchtree-fork-card,
+.branchtree-compare-bar,
+.branchtree-window-bar,
+.branchtree-empty,
+.brcmp-head,
+.brcmp-col-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 6px 8px;
+}
+.branchtree-fork-card,
+.branchtree-compare-bar,
+.branchtree-window-bar,
+.branchtree-empty,
+.branchtree-confirm-txt,
+.brcmp-sub,
+.brcmp-floor,
+.brcmp-only-diff,
+.brcmp-table {
+	font-size: var(--t-xs);
+}
+.branchtree-fork-card,
+.branchtree-compare-bar,
+.branchtree-window-bar,
+.brcmp-floor,
+.brcmp-table-wrap {
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+}
+.branchtree-fork-card,
+.branchtree-compare-bar,
+.branchtree-window-bar {
+	padding: 7px 10px;
+	background: var(--field);
+}
+.branchtree-compare-bar,
+.branchtree-list .branchtree-item.picked .branchtree-node {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+.branchtree-inline-acts,
+.branchtree-acts,
+.branchtree-cp-form,
+.brcmp-row,
+.brcmp-col-title,
+.brcmp-floor-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px 8px;
+}
+.branchtree-acts {
+	margin-top: 4px;
+}
+.branchtree-cp-form {
+	width: 100%;
+}
+.branchtree-cp-input {
+	flex: 1 1 140px;
+	min-width: 0;
+	padding: 4px 8px;
+	font-size: 12.5px;
+}
+.branchtree-empty {
+	padding: 12px 2px;
+}
+.branchtree-list .branchtree-item.branchtree-row {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr);
+	gap: 4px;
+	align-items: stretch;
+	padding-left: 0;
+}
+.branchtree-list .branchtree-item.branchtree-row.forked::before {
+	display: none;
+}
+.branchtree-rail {
+	display: flex;
+	flex: none;
+}
+.branchtree-rail-svg {
+	display: block;
+	height: 100%;
+	min-height: 44px;
+	overflow: visible;
+}
+.rail-line {
+	fill: none;
+	stroke: var(--line-strong);
+	stroke-width: 1.5;
+	stroke-linecap: round;
+}
+.rail-line.active {
+	stroke: var(--cinnabar);
+	stroke-width: 2;
+}
+.rail-dot {
+	fill: var(--sheet);
+	stroke: var(--line-strong);
+	stroke-width: 1.8;
+}
+.rail-dot.mark {
+	fill: var(--ok-wash);
+	stroke: var(--ok);
+}
+.rail-dot.active,
+.rail-dot.head {
+	fill: var(--cinnabar);
+	stroke: var(--sheet);
+	stroke-width: 1.5;
+}
+.rail-halo {
+	fill: var(--cinnabar-wash);
+	stroke: var(--cinnabar);
+	stroke-width: 1.2;
+}
+.branchtree-card,
+.brcmp-card,
+.brcmp-col {
+	min-width: 0;
+}
+dialog.brcmp-dialog {
+	width: min(920px, calc(100vw - 24px));
+	max-height: min(88dvh, 840px);
+	margin: auto;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: var(--r-lg);
+	background: var(--sheet);
+	color: var(--ink);
+	box-shadow: var(--lift);
+}
+dialog.brcmp-dialog[open] {
+	display: flex;
+	flex-direction: column;
+}
+dialog.brcmp-dialog:modal,
+dialog.brcmp-dialog::backdrop {
+	overscroll-behavior: contain;
+}
+dialog.brcmp-dialog::backdrop {
+	background: color-mix(in srgb, var(--ink) 38%, transparent);
+	overflow: hidden;
+}
+.brcmp-head {
+	flex: none;
+	padding: 14px 18px;
+	border-bottom: 1px solid var(--line);
+}
+.brcmp-title,
+.brcmp-h2 {
+	margin: 0;
+	font: 600 var(--t-md) var(--f-ui);
+}
+.brcmp-title {
+	font-size: var(--t-lg);
+}
+.brcmp-sub {
+	margin: 4px 0 0;
+}
+.brcmp-body,
+.brcmp-floors {
+	display: flex;
+	flex-direction: column;
+}
+.brcmp-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+	gap: 12px;
+	padding: 14px 18px 18px;
+}
+.brcmp-card,
+.brcmp-col {
+	padding: 10px 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+}
+.brcmp-excerpt {
+	margin: 6px 0 0;
+	font: 13px / 1.55 var(--f-prose);
+	color: var(--muted);
+	overflow-wrap: anywhere;
+}
+.brcmp-grid {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+.brcmp-floors {
+	list-style: none;
+	margin: 8px 0 0;
+	padding: 0;
+	gap: 6px;
+}
+.brcmp-floor,
+.brcmp-table-wrap,
+.brcmp-table tbody th {
+	background: var(--sheet);
+}
+.brcmp-floor {
+	padding: 8px 10px;
+}
+.brcmp-only-diff {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	cursor: pointer;
+}
+.brcmp-only-diff input {
+	width: auto;
+	margin: 0;
+	accent-color: var(--cinnabar);
+}
+.brcmp-table-wrap {
+	margin-top: 8px;
+	overflow: auto;
+	max-inline-size: 100%;
+	max-block-size: min(360px, 46dvh);
+	container-type: inline-size;
+}
+.brcmp-caption {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+}
+.brcmp-table {
+	width: 100%;
+	border-collapse: separate;
+	border-spacing: 0;
+	--col-kind: "变化";
+	--col-left: "左分支";
+	--col-right: "右分支";
+}
+.brcmp-table thead {
+	position: sticky;
+	inset-block-start: 0;
+	z-index: 1;
+	background: var(--field);
+}
+.brcmp-table th,
+.brcmp-table td {
+	padding: 7px 10px;
+	border-bottom: 1px solid var(--line);
+	text-align: left;
+	vertical-align: top;
+	overflow-wrap: anywhere;
+}
+.brcmp-val {
+	font-family: var(--f-data);
+}
+@container (width < 560px) {
+	.brcmp-table,
+	.brcmp-table tbody,
+	.brcmp-table tr,
+	.brcmp-table th,
+	.brcmp-table td {
+		display: block;
+	}
+	.brcmp-table thead {
+		display: none;
+	}
+	.brcmp-table tr {
+		border-bottom: 1px solid var(--line-strong);
+		padding: 6px 0;
+	}
+	.brcmp-table tbody th {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 1;
+		background: var(--field);
+	}
+	.brcmp-table td {
+		border-bottom: 0;
+		padding: 4px 10px;
+	}
+	.brcmp-table td::before {
+		color: var(--muted);
+	}
+	.brcmp-table td:nth-child(2)::before {
+		content: var(--col-kind) "：";
+	}
+	.brcmp-table td:nth-child(3)::before {
+		content: var(--col-left) "：";
+	}
+	.brcmp-table td:nth-child(4)::before {
+		content: var(--col-right) "：";
+	}
+}
+@media (max-width: 680px) {
+	dialog.brcmp-dialog {
+		width: calc(100vw - 16px);
+		max-height: 92dvh;
+	}
+	.brcmp-head,
+	.brcmp-body {
+		padding-inline: 12px;
+	}
+	.brcmp-grid {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}

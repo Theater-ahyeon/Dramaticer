@@ -23,6 +23,7 @@ import {
 import type { BackgroundScheduler } from "./background.js";
 import { HttpError, sendJson } from "./http.js";
 import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
+import { handleBranchesRoute } from "./routes-branches.js";
 import {
 	applyChannelsActionPayload,
 	handleChannelKey,
@@ -488,6 +489,9 @@ export async function handleApiRequest(
 		if (third === "export" && parts.length === 4 && parts[3] === "wiki-zip") {
 			requireMethod(method, ["GET"]);
 			handleStoryWikiZipExport(res, options, storyId, url);
+			return;
+		}
+		if (handleBranchesRoute(res, method, options, storyId, parts, url)) {
 			return;
 		}
 		if (
