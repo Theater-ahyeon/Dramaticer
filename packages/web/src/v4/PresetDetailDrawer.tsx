@@ -36,6 +36,30 @@ export interface PresetDetailDrawerProps {
 	readonly onClose: () => void;
 }
 
+export interface PresetSaveFeedbackState {
+	readonly saveNotice: string | null;
+	readonly saveError: string | null;
+	readonly confirmDiscard: boolean;
+}
+
+export const INITIAL_PRESET_SAVE_FEEDBACK: PresetSaveFeedbackState = {
+	saveNotice: null,
+	saveError: null,
+	confirmDiscard: false,
+};
+
+/** 仅在切换预设或开关抽屉时清空保存反馈，避免保存刷新 detailCache 冲掉「已保存修改」提示。 */
+export function resolvePresetFeedbackReset(
+	prev: { readonly open: boolean; readonly activePresetId: string | null },
+	next: { readonly open: boolean; readonly activePresetId: string | null },
+	current: PresetSaveFeedbackState,
+): PresetSaveFeedbackState {
+	if (prev.open === next.open && prev.activePresetId === next.activePresetId) {
+		return current;
+	}
+	return INITIAL_PRESET_SAVE_FEEDBACK;
+}
+
 /** 预设详情抽屉：负责焦点还原、Esc 保护、编辑保存与双预设对比视图切换。 */
 export function PresetDetailDrawer({
 	open,
@@ -80,16 +104,26 @@ export function PresetDetailDrawer({
 	const setDraft = (next: PresetEditorDraft | null) =>
 		setDraftState({ source: initialDraft, value: next });
 	const [saving, setSaving] = useState(false);
-	const [saveNotice, setSaveNotice] = useState<string | null>(null);
-	const [saveError, setSaveError] = useState<string | null>(null);
-	const [confirmDiscard, setConfirmDiscard] = useState(false);
+	const [feedback, setFeedback] = useState<PresetSaveFeedbackState>(
+		INITIAL_PRESET_SAVE_FEEDBACK,
+	);
+	const scopeRef = useRef({ open, activePresetId });
+	const { saveNotice, saveError, confirmDiscard } = feedback;
+	const setSaveNotice = (next: string | null) =>
+		setFeedback((prev) => ({ ...prev, saveNotice: next }));
+	const setSaveError = (next: string | null) =>
+		setFeedback((prev) => ({ ...prev, saveError: next }));
+	const setConfirmDiscard = (next: boolean) =>
+		setFeedback((prev) => ({ ...prev, confirmDiscard: next }));
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换预设或保存后清空提示与确认状态
 	useEffect(() => {
-		setSaveError(null);
-		setSaveNotice(null);
-		setConfirmDiscard(false);
-	}, [initialDraft]);
+		const nextScope = { open, activePresetId };
+		const prevScope = scopeRef.current;
+		scopeRef.current = nextScope;
+		setFeedback((prev) =>
+			resolvePresetFeedbackReset(prevScope, nextScope, prev),
+		);
+	}, [activePresetId, open]);
 
 	useEffect(() => {
 		if (!open) return;
@@ -110,10 +144,7 @@ export function PresetDetailDrawer({
 
 	// 开板移入焦点，关板或卸载时还原焦点。
 	useEffect(() => {
-		if (!open) {
-			setConfirmDiscard(false);
-			return;
-		}
+		if (!open) return;
 		if (
 			typeof document !== "undefined" &&
 			document.activeElement instanceof HTMLElement
@@ -162,10 +193,10 @@ export function PresetDetailDrawer({
 			event.preventDefault();
 			if (saving) return;
 			if (dirty && !confirmDiscard) {
-				setConfirmDiscard(true);
+				setFeedback((prev) => ({ ...prev, confirmDiscard: true }));
 				return;
 			}
-			setConfirmDiscard(false);
+			setFeedback((prev) => ({ ...prev, confirmDiscard: false }));
 			onClose();
 		};
 		window.addEventListener("keydown", onKeyDown);
@@ -202,9 +233,16 @@ export function PresetDetailDrawer({
 				name: draft.name.trim(),
 				rawJson: nextRawJson,
 			});
-			if (saved !== null) {
-				setSaveNotice("已保存修改");
-				setConfirmDiscard(false);
+			if (
+				saved !== null &&
+				scopeRef.current.open &&
+				scopeRef.current.activePresetId === activeDetail.id
+			) {
+				setFeedback({
+					saveNotice: "已保存修改",
+					saveError: null,
+					confirmDiscard: false,
+				});
 			}
 		} catch (error) {
 			setSaveError(errorText(error));

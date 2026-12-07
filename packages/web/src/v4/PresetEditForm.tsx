@@ -70,9 +70,6 @@ export function PresetEditForm({
 					{saveError}
 				</div>
 			) : null}
-			{saveNotice !== null ? (
-				<output className="preset-status">{saveNotice}</output>
-			) : null}
 
 			<section>
 				<h3>基础与采样参数</h3>
@@ -219,7 +216,15 @@ export function PresetEditForm({
 			</section>
 
 			<footer className="preset-drawer-foot">
-				<span className="muted">{dirty ? "有未保存修改" : "无未保存修改"}</span>
+				{saveNotice !== null ? (
+					<output className="preset-status" data-testid="preset-save-notice">
+						{saveNotice}
+					</output>
+				) : (
+					<span className="muted">
+						{dirty ? "有未保存修改" : "无未保存修改"}
+					</span>
+				)}
 				<div className="preset-drawer-head-ops">
 					<button
 						type="button"

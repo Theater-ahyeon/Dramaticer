@@ -11,7 +11,12 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Prose, extractSpeakableParagraphs } from "../src/v4/FloorProse";
 import * as PlayFloorListModule from "../src/v4/PlayFloorList";
-import { PresetDetailDrawer } from "../src/v4/PresetDetailDrawer";
+import {
+	INITIAL_PRESET_SAVE_FEEDBACK,
+	PresetDetailDrawer,
+	resolvePresetFeedbackReset,
+} from "../src/v4/PresetDetailDrawer";
+import { PresetEditForm } from "../src/v4/PresetEditForm";
 import { PresetLibrarySection } from "../src/v4/PresetLibrarySection";
 import { StreamingFloorSection } from "../src/v4/StreamingFloorSection";
 import {
@@ -896,5 +901,72 @@ describe("Wave 11-3：预设可视化参数编辑、无损回写、双预设 dif
 		);
 		expect(presetCss).not.toMatch(/backdrop-filter/);
 		expect(presetCss.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
+	});
+
+	it("回归（#251）：保存预设刷新 detailCache 后抽屉内「已保存修改」保持可见，仅切预设或开关抽屉才重置", () => {
+		const savedFeedback = {
+			saveNotice: "已保存修改",
+			saveError: null,
+			confirmDiscard: false,
+		};
+
+		// 保存成功后同一预设 detailCache 更新（open 与 activePresetId 不变）：必须保留「已保存修改」
+		expect(
+			resolvePresetFeedbackReset(
+				{ open: true, activePresetId: "p1" },
+				{ open: true, activePresetId: "p1" },
+				savedFeedback,
+			),
+		).toBe(savedFeedback);
+
+		// 切换到另一套预设：复位反馈状态
+		expect(
+			resolvePresetFeedbackReset(
+				{ open: true, activePresetId: "p1" },
+				{ open: true, activePresetId: "p2" },
+				savedFeedback,
+			),
+		).toEqual(INITIAL_PRESET_SAVE_FEEDBACK);
+
+		// 关闭或重新打开抽屉：复位反馈状态
+		expect(
+			resolvePresetFeedbackReset(
+				{ open: true, activePresetId: "p1" },
+				{ open: false, activePresetId: "p1" },
+				savedFeedback,
+			),
+		).toEqual(INITIAL_PRESET_SAVE_FEEDBACK);
+
+		// 抽屉底部粘性栏渲染「已保存修改」确保 390px 移动端及长列表滚动后同样清晰可见
+		const parsed = parsePresetForEditor(rawA);
+		expect(parsed.ok).toBe(true);
+		if (!parsed.ok) return;
+		const draft = createPresetEditorDraft("沉静电影感", parsed.model);
+		const formHtml = renderToStaticMarkup(
+			<PresetEditForm
+				model={parsed.model}
+				draft={draft}
+				validation={validatePresetEditorDraft(draft)}
+				dirty={false}
+				saving={false}
+				saveError={null}
+				saveNotice="已保存修改"
+				onChange={vi.fn()}
+				onReset={vi.fn()}
+				onSave={vi.fn()}
+			/>,
+		);
+		expect(formHtml).toContain('data-testid="preset-save-notice"');
+		expect(formHtml).toContain(">已保存修改<");
+
+		// 防止再次引入 [initialDraft] 副作用误清空保存提示
+		const drawerSrc = readFileSync(
+			new URL("../src/v4/PresetDetailDrawer.tsx", import.meta.url),
+			"utf8",
+		);
+		expect(drawerSrc).toContain("[activePresetId, open]");
+		expect(drawerSrc).not.toMatch(
+			/setSaveNotice\(null\)[\s\S]{0,120}\[initialDraft\]/,
+		);
 	});
 });
