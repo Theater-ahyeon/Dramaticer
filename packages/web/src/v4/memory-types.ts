@@ -1,4 +1,21 @@
+import type { SecretAcquisition } from "@dramaticer/protocol";
 import type { ReactNode } from "react";
+
+export type { SecretAcquisition };
+
+export const SECRET_ACQUISITION_LABELS: Readonly<
+	Record<SecretAcquisition, string>
+> = {
+	direct: "亲历",
+	witnessed: "目击",
+	hearsay: "转述",
+	inferred: "推测",
+};
+
+/** 构造跳转到故事正文指定楼层的路由地址。 */
+export function playFloorPath(storyId: string, floorNo: number): string {
+	return `/stories/${encodeURIComponent(storyId)}/play?floor=${floorNo}`;
+}
 
 export interface Statement {
 	readonly id: string;
@@ -56,6 +73,7 @@ export interface Secret {
 	readonly knowers: readonly string[];
 	readonly mistakenBeliefs: Readonly<Record<string, string>>;
 	readonly unlockWhen: string | null;
+	readonly acquisition?: SecretAcquisition;
 	readonly floorNo: number | null;
 	readonly locked: boolean;
 	readonly edited: boolean;
@@ -94,6 +112,9 @@ export interface MemoryView {
 		readonly id: string;
 		readonly title: string;
 		readonly floors: number;
+		readonly startFloorNo?: number | null;
+		readonly endFloorNo?: number | null;
+		readonly chapterNo?: number;
 		readonly summary: string;
 		readonly present: readonly string[];
 		readonly changes: readonly string[];
@@ -117,6 +138,7 @@ export interface MemoryView {
 
 export const TABS = [
 	["wiki", "故事记事"],
+	["graph", "关系图谱"],
 	["canon", "原著"],
 	["state", "此刻局面"],
 	["secret", "秘密"],

@@ -1674,3 +1674,281 @@ button.scene-control[aria-pressed="true"] {
 .ctxmodal-bp-line[data-broken="true"] .ctxmodal-bp-detail {
 	color: var(--bad);
 }
+
+/* 记忆页：楼层直跳、筛选、章节时间线、添加秘密与 SVG 关系图谱 */
+.mem-floor-link {
+	color: var(--muted);
+	text-decoration: underline;
+	text-decoration-color: var(--line-strong);
+	text-underline-offset: 2px;
+}
+.mem-floor-link:hover {
+	color: var(--cinnabar-ink);
+	text-decoration-color: var(--cinnabar);
+}
+.pill.mem-floor-link {
+	text-decoration: none;
+	border: 1px solid transparent;
+}
+.pill.mem-floor-link:hover {
+	border-color: var(--line-strong);
+	color: var(--ink);
+}
+.mem-between,
+.mem-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.mem-between {
+	justify-content: space-between;
+	gap: 8px;
+}
+.mem-mb {
+	margin-bottom: 10px;
+}
+.mem-grow {
+	flex: 1 1 180px;
+	min-width: 0;
+}
+.mem-xs,
+.mem-field label {
+	font-size: var(--t-xs);
+}
+.mem-nowrap {
+	white-space: nowrap;
+}
+.mem-col,
+.mem-field {
+	display: grid;
+	gap: 8px;
+	min-width: 0;
+}
+.mem-field {
+	gap: 4px;
+}
+.mem-field label,
+.mem-acq-group legend,
+.mem-zoom,
+.mem-leg {
+	color: var(--muted);
+}
+.mem-box {
+	padding: 12px 14px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+	min-width: 0;
+}
+.mem-secret-form {
+	display: grid;
+	gap: 10px;
+	margin-bottom: 12px;
+}
+.mem-field-row {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: 10px;
+}
+.mem-acq-opt {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 4px 9px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-pill);
+	background: var(--field);
+	cursor: pointer;
+}
+.mem-acq-opt input {
+	width: auto;
+	margin: 0;
+	padding: 0;
+	accent-color: var(--cinnabar);
+}
+.mem-acq-opt:has(input:checked) {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+}
+.mem-chapter-group {
+	margin-bottom: 16px;
+}
+.mem-chapter-head {
+	padding-bottom: 6px;
+	margin-bottom: 6px;
+	border-bottom: 1px solid var(--line);
+}
+.mem-h3 h3 {
+	margin: 0;
+	font-size: var(--t-md);
+	font-weight: 600;
+}
+.mem-zoom {
+	min-width: 3.2em;
+	text-align: center;
+}
+.mem-leg {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+}
+.mem-leg::before {
+	content: "";
+	width: 16px;
+	border-top: 2px solid var(--line-strong);
+}
+.mem-leg[data-tension="2"]::before {
+	border-top-color: var(--slate);
+}
+.mem-leg[data-tension="3"]::before {
+	border-top: 2.5px dashed var(--cinnabar);
+}
+.mem-graph-body {
+	display: grid;
+	grid-template-columns: minmax(0, 1.55fr) minmax(240px, 0.9fr);
+	gap: 12px;
+	align-items: start;
+	min-width: 0;
+}
+.mem-graph-stage {
+	min-width: 0;
+	max-width: 100%;
+	overflow: auto;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--field);
+	touch-action: pan-x pan-y;
+}
+.mem-graph-svg {
+	display: block;
+	height: auto;
+	min-width: 100%;
+	user-select: none;
+}
+.mem-graph-hint {
+	margin: 0;
+	padding: 8px 12px;
+	border-top: 1px solid var(--line);
+}
+.mem-graph-edge path {
+	stroke: var(--line-strong);
+	stroke-width: 1.4;
+	transition: opacity var(--dur);
+}
+.mem-graph-edge[data-tension="2"] path {
+	stroke: var(--slate);
+	stroke-width: 2.1;
+}
+.mem-graph-edge[data-tension="3"] path {
+	stroke: var(--cinnabar);
+	stroke-width: 2.6;
+	stroke-dasharray: 6 3;
+}
+.mem-graph-edge-pill {
+	fill: var(--sheet);
+	stroke: var(--line);
+}
+.mem-graph-edge[data-tension="3"] .mem-graph-edge-pill {
+	fill: var(--cinnabar-wash);
+	stroke: var(--cinnabar);
+}
+.mem-graph-edge-text {
+	fill: var(--muted);
+	font-size: 10.5px;
+	pointer-events: none;
+}
+.mem-graph-edge[data-tension="3"] .mem-graph-edge-text {
+	fill: var(--cinnabar-ink);
+	font-weight: 600;
+}
+.mem-graph-node {
+	cursor: pointer;
+	transition: opacity var(--dur);
+}
+.mem-graph-node:focus-visible {
+	outline: 2px solid var(--cinnabar);
+	outline-offset: 2px;
+}
+.mem-graph-node-ring {
+	fill: none;
+	stroke: var(--cinnabar);
+	stroke-width: 2;
+	stroke-dasharray: 4 3;
+}
+.mem-graph-node-dot {
+	fill: var(--soft);
+	stroke: var(--line-strong);
+	stroke-width: 2;
+}
+.mem-graph-node[data-kind="character"] .mem-graph-node-dot {
+	fill: var(--cinnabar-wash);
+	stroke: var(--cinnabar);
+}
+.mem-graph-node[data-kind="location"] .mem-graph-node-dot {
+	fill: var(--ok-wash);
+	stroke: var(--ctx-wiki);
+}
+.mem-graph-node[data-kind="faction"] .mem-graph-node-dot {
+	stroke: var(--ctx-state);
+}
+.mem-graph-node[data-kind="item"] .mem-graph-node-dot {
+	fill: var(--warn-wash);
+	stroke: var(--ctx-lore);
+}
+.mem-graph-node-badge,
+.mem-graph-node-name {
+	fill: var(--ink);
+	font-size: 11px;
+	pointer-events: none;
+}
+.mem-graph-node-badge {
+	font-weight: 600;
+}
+.mem-graph-node[data-kind="character"] .mem-graph-node-badge {
+	fill: var(--cinnabar-ink);
+}
+.mem-graph-node[data-kind="location"] .mem-graph-node-badge {
+	fill: var(--ok);
+}
+.mem-graph-node[data-kind="item"] .mem-graph-node-badge {
+	fill: var(--warn);
+}
+.mem-graph-edge[data-dimmed="true"],
+.mem-graph-node[data-dimmed="true"] {
+	opacity: 0.28;
+}
+.mem-graph-note {
+	margin: 0;
+	font-size: var(--t-sm);
+	line-height: 1.55;
+	overflow-wrap: anywhere;
+}
+.mem-graph-rel-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 8px;
+}
+.mem-graph-rel-list li {
+	padding-top: 8px;
+	border-top: 1px solid var(--soft);
+	display: grid;
+	gap: 4px;
+}
+.mem-graph-rel-peer {
+	border: 0;
+	padding: 0;
+	background: none;
+	color: var(--ink);
+	font-weight: 600;
+	cursor: pointer;
+}
+@media (max-width: 880px) {
+	.mem-graph-body,
+	.mem-field-row {
+		grid-template-columns: minmax(0, 1fr);
+	}
+}
