@@ -26,6 +26,7 @@ export * from "./llm/rerank.js";
 export * from "./llm/router.js";
 export * from "./llm/truncation.js";
 export * from "./llm/types.js";
+export * from "./llm/usage-client.js";
 export * from "./memory/index.js";
 export * from "./plugins/index.js";
 export * from "./preferences/events.js";

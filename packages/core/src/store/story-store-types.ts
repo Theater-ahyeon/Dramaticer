@@ -20,6 +20,7 @@ import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { TurnsRepo } from "./repos/turns.js";
+import type { UsageRepo } from "./repos/usage.js";
 import type { WorldCodexRepo } from "./repos/world-codex.js";
 import type { WritingPresetsRepo } from "./repos/writing-presets.js";
 
@@ -48,6 +49,7 @@ export interface Repos {
 	readonly worldCodex: WorldCodexRepo;
 	readonly personas: PersonasRepo;
 	readonly writingPresets: WritingPresetsRepo;
+	readonly usage: UsageRepo;
 }
 
 export type StoryStoreMethods = Pick<
@@ -362,4 +364,5 @@ export type StoryStoreMethods = Pick<
 		| "updateWritingPreset"
 		| "setDefaultWritingPreset"
 		| "deleteWritingPreset"
-	>;
+	> &
+	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;

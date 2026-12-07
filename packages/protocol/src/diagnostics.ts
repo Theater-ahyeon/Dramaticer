@@ -1,10 +1,22 @@
 import type { WritingMode } from "./settings.js";
 
+/** 全局用量统计按模型调用角色分项。 */
+export type UsageStatsRole =
+	| "writer"
+	| "settler"
+	| "planner"
+	| "assistant"
+	| "other";
+
 /** 用量统计汇总口径（跨故事全局只读聚合，不含任何故事正文或敏感信息）。 */
 export interface UsageStatsSummary {
+	/** 正文写作调用次数（兼容旧口径）。 */
 	readonly calls: number;
+	/** 正文写作输入 token（兼容旧口径）。 */
 	readonly promptTokens: number;
+	/** 正文写作输出 token（兼容旧口径）。 */
 	readonly completionTokens: number;
+	/** 正文写作总 token（兼容旧口径）。 */
 	readonly totalTokens: number;
 	readonly cachedTokens: number;
 	/** 渠道报告了缓存字段时的输入 token 分母，用于精确计算命中率。 */
@@ -17,6 +29,16 @@ export interface UsageStatsSummary {
 	readonly avgTokensPerSec: number | null;
 	readonly backgroundCalls: number;
 	readonly backgroundTokens: number;
+	readonly assistantCalls: number;
+	readonly assistantTokens: number;
+	/** 全部角色（正文 + 后台 + 规划 + 助手 + 其他）总调用次数。 */
+	readonly allCalls: number;
+	/** 全部角色总输入 token。 */
+	readonly allPromptTokens: number;
+	/** 全部角色总输出 token。 */
+	readonly allCompletionTokens: number;
+	/** 全部角色总 token。 */
+	readonly allTokens: number;
 }
 
 /** 按自然日（UTC `YYYY-MM-DD`）聚合的用量条目。 */
@@ -31,6 +53,8 @@ export interface UsageStatsDayEntry {
 	readonly avgTokensPerSec: number | null;
 	readonly backgroundCalls: number;
 	readonly backgroundTokens: number;
+	readonly assistantCalls: number;
+	readonly assistantTokens: number;
 }
 
 /** 按模型与渠道聚合的用量条目。 */
@@ -58,15 +82,37 @@ export interface UsageStatsModeEntry {
 	readonly avgTokensPerSec: number | null;
 }
 
+/** 按模型调用角色（正文 / 记忆整理 / 规划 / 助手 / 其他）聚合的用量条目。 */
+export interface UsageStatsRoleEntry {
+	readonly role: UsageStatsRole;
+	readonly calls: number;
+	readonly promptTokens: number;
+	readonly completionTokens: number;
+	readonly totalTokens: number;
+	readonly cachedTokens: number;
+	readonly cacheHitRate: number | null;
+	readonly avgFirstTokenMs: number | null;
+	readonly avgTokensPerSec: number | null;
+}
+
 /** `GET /api/stats/usage?days=30` 的响应视图。 */
 export interface UsageStatsView {
 	readonly days: number;
 	readonly since: string;
 	readonly generatedAt: string;
+	/** 全部角色总调用次数。 */
+	readonly totalCalls: number;
+	/** 全部角色总输入 token。 */
+	readonly totalInputTokens: number;
+	/** 全部角色总输出 token。 */
+	readonly totalOutputTokens: number;
+	/** 全部角色总 token。 */
+	readonly totalTokens: number;
 	readonly totals: UsageStatsSummary;
 	readonly byDay: readonly UsageStatsDayEntry[];
 	readonly byModel: readonly UsageStatsModelEntry[];
 	readonly byMode: readonly UsageStatsModeEntry[];
+	readonly byRole: readonly UsageStatsRoleEntry[];
 }
 
 /** 脱敏渠道拓扑摘要（严禁包含密钥、环境变量值或完整含参 URL）。 */

@@ -421,6 +421,7 @@ export class LlmRouter implements LlmStreamingClient {
 					partial = { result, channel };
 					roundText += attemptText;
 					roundReasoning += attemptReasoning;
+					roundUsage = addUsage(roundUsage, result.usage);
 					break;
 				}
 

@@ -1,3 +1,8 @@
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import type { JsonValue } from "../json.js";
 import {
 	type LlmClient,
@@ -286,12 +291,14 @@ async function requestCompactionSummary(
 	if (instructions.length > 0) {
 		lines.push("", `附加要求：${instructions}`);
 	}
+	const requestMessages: LlmMessage[] = [
+		{ role: "system", content: COMPACTION_SYSTEM_PROMPT },
+		{ role: "user", content: lines.join("\n") },
+	];
+	const startedAt = Date.now();
 	const result = await options.client.complete(
 		{
-			messages: [
-				{ role: "system", content: COMPACTION_SYSTEM_PROMPT },
-				{ role: "user", content: lines.join("\n") },
-			],
+			messages: requestMessages,
 			model: options.model,
 			temperature: 0,
 			maxTokens: options.maxTokens,
@@ -299,6 +306,27 @@ async function requestCompactionSummary(
 		},
 		NO_CONTINUATION,
 	);
+	const resolvedUsage = resolveLlmUsageTokens(result.usage, {
+		promptTokens: estimateLlmMessagesTokens(requestMessages),
+		completionTokens: estimateLlmOutputTokens(result.text, result.reasoning),
+	});
+	const compactCalls =
+		result.cached === true ? 0 : Math.max(1, result.attempts ?? 1);
+	options.store.recordLlmUsage({
+		role: "assistant",
+		source: "assistant_compact",
+		mode: null,
+		model: result.model || options.model || "unknown",
+		channel: result.channel,
+		calls: compactCalls,
+		promptTokens: resolvedUsage.promptTokens,
+		completionTokens: resolvedUsage.completionTokens,
+		totalTokens: resolvedUsage.totalTokens,
+		cachedTokens: resolvedUsage.cachedTokens,
+		firstTokenMs: null,
+		durationMs: Math.max(0, Date.now() - startedAt),
+		estimated: resolvedUsage.estimated,
+	});
 	const summary = result.text.trim();
 	if (summary.length === 0) {
 		throw new Error("上下文压缩返回了空摘要");

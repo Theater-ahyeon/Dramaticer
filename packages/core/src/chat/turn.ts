@@ -3,6 +3,11 @@ import { DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET } from "../context/compiler.js";
 import { assertTurnHookBudgetMs } from "../domain/extensions.js";
 import type { FloorCommitHookToolTrace } from "../domain/host-extensions.js";
 import type { LedgerNumericClampEvent } from "../domain/ledger-bounds.js";
+import {
+	estimateLlmMessagesTokens,
+	estimateLlmOutputTokens,
+	resolveLlmUsageTokens,
+} from "../domain/usage-stats.js";
 import { clampStateDiffInputs } from "../ledger/gateway.js";
 import { assertToolTransport } from "../llm/channels.js";
 import { detectTruncations } from "../llm/truncation.js";
@@ -665,6 +670,62 @@ export async function generateAssistantTurn(
 				...(turnClamps.length === 0 ? {} : { ledgerClamps: turnClamps }),
 			};
 			ports.turns.saveTurnTrace(trace);
+			const resolvedUsage = resolveLlmUsageTokens(turn.usage, {
+				promptTokens: Math.max(
+					contextTrace.totalTokens,
+					estimateLlmMessagesTokens(messages),
+				),
+				completionTokens: estimateLlmOutputTokens(finalText, result.reasoning),
+			});
+			const writerCalls = turn.cached
+				? 0
+				: Math.max(1, turn.modelRounds, turn.attempts);
+			ports.usage.recordLlmUsage({
+				createdAt: node.createdAt,
+				role: "writer",
+				source: "turn",
+				mode: planTrace !== null ? "plan" : resolved.mode,
+				model: result.model || options.model || "unknown",
+				channel: result.channel,
+				calls: writerCalls,
+				promptTokens: resolvedUsage.promptTokens,
+				completionTokens: resolvedUsage.completionTokens,
+				totalTokens: resolvedUsage.totalTokens,
+				cachedTokens: resolvedUsage.cachedTokens,
+				firstTokenMs: turn.firstTokenMs,
+				durationMs: Math.max(0, completedAt - startedAt),
+				estimated: resolvedUsage.estimated,
+				sourceRef: `trace:${node.id}`,
+			});
+			if (planTrace !== null && !planTrace.prepared) {
+				for (let i = 0; i < planTrace.phases.length; i += 1) {
+					const phase = planTrace.phases[i];
+					if (phase === undefined) continue;
+					const phasePrompt = phase.promptTokens ?? 0;
+					const phaseCompletion = phase.completionTokens ?? 0;
+					const phaseCalls = phase.calls ?? 1;
+					if (phaseCalls === 0 && phasePrompt === 0 && phaseCompletion === 0) {
+						continue;
+					}
+					ports.usage.recordLlmUsage({
+						createdAt: node.createdAt,
+						role: "planner",
+						source: "plan_phase",
+						mode: null,
+						model: phase.model ?? (result.model || options.model || "unknown"),
+						channel: phase.channel ?? result.channel,
+						calls: phaseCalls,
+						promptTokens: phasePrompt,
+						completionTokens: phaseCompletion,
+						totalTokens: phasePrompt + phaseCompletion,
+						cachedTokens: phase.cachedTokens ?? null,
+						firstTokenMs: null,
+						durationMs: Math.max(0, Math.round(phase.durationMs)),
+						estimated: false,
+						sourceRef: `plan_phase:${node.id}:${i}`,
+					});
+				}
+			}
 			clearQueuedContextReinjects(ports.stories, options.storyId);
 			return {
 				userNode,

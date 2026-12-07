@@ -311,6 +311,7 @@ export function createReplayStagingStore(
 		writingPresets: store.ports.writingPresets,
 		replay: store.ports.replay,
 		worldCodex: store.ports.worldCodex,
+		usage: store.ports.usage,
 	};
 
 	const stagingUow: UnitOfWork = {
