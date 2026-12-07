@@ -42,6 +42,43 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dramaticer" android:host="pair" />
             </intent-filter>
+            <!-- 接收系统分享菜单发送的角色卡 / 世界书 / 故事包 / 聊天记录（零额外存储权限，仅经 ContentResolver 读取） -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/png" />
+                <data android:mimeType="application/json" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/x-ndjson" />
+                <data android:mimeType="application/jsonl" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- 接收文件管理器 / 聊天软件「打开方式」传入的标准 MIME 文件（仅限 content://） -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:mimeType="image/png" />
+                <data android:scheme="content" android:mimeType="application/json" />
+                <data android:scheme="content" android:mimeType="application/zip" />
+                <data android:scheme="content" android:mimeType="application/x-zip-compressed" />
+                <data android:scheme="content" android:mimeType="application/x-ndjson" />
+                <data android:scheme="content" android:mimeType="application/jsonl" />
+            </intent-filter>
+            <!-- 接收自定义后缀（.charx / .dramaticer.zip / .jsonl）经 content:// 打开 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\.charx" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\..*\.charx" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\.dramaticer\.zip" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\..*\.dramaticer\.zip" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\.jsonl" />
+                <data android:scheme="content" android:host="*" android:mimeType="*/*" android:pathPattern=".*\..*\.jsonl" />
+            </intent-filter>
         </activity>
 
         <service

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ParsedChatHandle } from "@dramaticer/core";
+import { type ParsedChatHandle, normalizeEntityName } from "@dramaticer/core";
 import type { ExportChatResult, ImportChatResult } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import {
@@ -30,6 +30,13 @@ import {
 import type { ApiRouteOptions } from "./routes.js";
 
 const FILE_NAME_ILLEGAL = /[\\/:*?"<>|]/g;
+const CHAT_HEADER_PLACEHOLDER_NAMES = new Set([
+	"unused",
+	"assistant",
+	"system",
+	"null",
+	"character",
+]);
 
 function buildChatFileName(title: string, storyId: string): string {
 	const fromTitle = title.replace(FILE_NAME_ILLEGAL, "_").trim();
@@ -76,7 +83,8 @@ export async function handleCreateFromChat(
 		typeof body.title === "string" && body.title.trim().length > 0
 			? body.title.trim()
 			: null;
-	const content = requireRawText(body.content, "content");
+	const rawContent = requireRawText(body.content, "content");
+	const content = rawContent.replace(/(?:\r?\n[ \t]*)+$/, "");
 
 	let doc: ParsedChatHandle;
 	try {
@@ -110,7 +118,8 @@ export async function handleCreateFromChat(
 			? doc.characterName.trim()
 			: null;
 	const headerTitle =
-		rawHeaderTitle !== null && rawHeaderTitle.toLowerCase() !== "unused"
+		rawHeaderTitle !== null &&
+		!CHAT_HEADER_PLACEHOLDER_NAMES.has(rawHeaderTitle.toLowerCase())
 			? rawHeaderTitle
 			: null;
 	const cardTitle =
@@ -143,6 +152,20 @@ export async function handleCreateFromChat(
 			cardCodec,
 		);
 		importedCardCounts = toImportedCounts(importedCard);
+	}
+	// 无附带角色卡的纯 .jsonl 导入时，若头部包含有效角色名则预置人物实体，确保玩家点击「补建记忆与百科」后可汇编出百科页。
+	if (
+		headerTitle !== null &&
+		normalizeEntityName(headerTitle).length > 0 &&
+		options.store.findEntityByName(storyId, headerTitle) === null
+	) {
+		options.store.upsertEntity({
+			storyId,
+			kind: "character",
+			name: headerTitle,
+			description: "",
+			source: "import",
+		});
 	}
 	if (personaText !== null) {
 		options.store.updateStorySettings(storyId, { persona: personaText });

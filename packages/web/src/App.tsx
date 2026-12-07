@@ -1,8 +1,20 @@
-import { Suspense, lazy } from "react";
-import { Link, Navigate, Route, Routes } from "react-router-dom";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import {
+	Link,
+	Navigate,
+	Route,
+	Routes,
+	useLocation,
+	useNavigate,
+} from "react-router-dom";
 import { Backdrop } from "./v4/Backdrop";
 import { Login } from "./v4/Login";
 import { Shell } from "./v4/Shell";
+import {
+	type SharedImportTargetMode,
+	sharedImportToastText,
+	subscribeSharedImport,
+} from "./v4/shared-import-bridge";
 
 const Library = lazy(() =>
 	import("./v4/Library").then((m) => ({ default: m.Library })),
@@ -33,12 +45,105 @@ const WorldsmithStudio = lazy(() =>
 		default: m.WorldsmithStudio,
 	})),
 );
+const NewStoryDialog = lazy(() =>
+	import("./v4/NewStoryDialog").then((m) => ({ default: m.NewStoryDialog })),
+);
 
 export function App() {
 	return (
 		<>
 			<Backdrop />
 			<AppRoutes />
+			<SharedImportBridgeHost />
+		</>
+	);
+}
+
+interface PendingSharedImportDialog {
+	readonly seq: number;
+	readonly mode: SharedImportTargetMode;
+	readonly file: File;
+}
+
+/** 挂载系统分享薄桥：冷/热启动收到分享文件后自动跳至导入弹窗并预填文件。 */
+function SharedImportBridgeHost() {
+	const navigate = useNavigate();
+	const location = useLocation();
+	const pathnameRef = useRef(location.pathname);
+	pathnameRef.current = location.pathname;
+	const seqRef = useRef(0);
+	const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [pending, setPending] = useState<PendingSharedImportDialog | null>(
+		null,
+	);
+	const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+	useEffect(() => {
+		const showToast = (message: string) => {
+			setToastMessage(message);
+			if (toastTimerRef.current !== null) {
+				clearTimeout(toastTimerRef.current);
+			}
+			toastTimerRef.current = setTimeout(() => {
+				toastTimerRef.current = null;
+				setToastMessage(null);
+			}, 4800);
+		};
+
+		const off = subscribeSharedImport((outcome) => {
+			if (outcome.kind === "error") {
+				showToast(sharedImportToastText(outcome));
+				return;
+			}
+			if (pathnameRef.current === "/login") {
+				showToast(
+					`已接收分享文件「${outcome.file.name}」，请先登录后重新分享导入`,
+				);
+				return;
+			}
+			seqRef.current += 1;
+			if (pathnameRef.current !== "/") {
+				navigate("/");
+			}
+			setPending({
+				seq: seqRef.current,
+				mode: outcome.mode,
+				file: outcome.file,
+			});
+			showToast(sharedImportToastText(outcome));
+		});
+
+		return () => {
+			off();
+			if (toastTimerRef.current !== null) {
+				clearTimeout(toastTimerRef.current);
+				toastTimerRef.current = null;
+			}
+		};
+	}, [navigate]);
+
+	return (
+		<>
+			{pending === null ? null : (
+				<Suspense fallback={null}>
+					<NewStoryDialog
+						key={pending.seq}
+						initialMode={pending.mode}
+						initialFile={pending.file}
+						onClose={() => setPending(null)}
+					/>
+				</Suspense>
+			)}
+			{toastMessage === null ? null : (
+				<div
+					// biome-ignore lint/a11y/useSemanticElements: 与系统 Toast 保持一致的 role="status"
+					role="status"
+					className="toast"
+					data-testid="shared-import-toast"
+				>
+					{toastMessage}
+				</div>
+			)}
 		</>
 	);
 }

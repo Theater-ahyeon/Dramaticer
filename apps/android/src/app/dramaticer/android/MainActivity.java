@@ -101,6 +101,10 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private String pendingResumePath = null;
     private String webThemeOverride = null;
     private boolean hasCompletedInitialResume = false;
+    private final Object shareLock = new Object();
+    private SharedImportHelper.StagedImport pendingSharedImport = null;
+    private volatile boolean pageOnTrustedOrigin = false;
+    private volatile long shareGeneration = 0L;
 
     private final BroadcastReceiver exitReceiver = new BroadcastReceiver() {
         @Override
@@ -163,6 +167,10 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (webView != null) {
             webView.destroy();
             webView = null;
+        }
+        synchronized (shareLock) {
+            SharedImportHelper.deleteSilently(pendingSharedImport);
+            pendingSharedImport = null;
         }
         super.onDestroy();
     }
@@ -329,6 +337,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         cookies.setAcceptThirdPartyCookies(webView, false);
 
         webView.addJavascriptInterface(new DownloadJsBridge(), "DramaticerDownload");
+        webView.addJavascriptInterface(new ShareJsBridge(), "DramaticerShare");
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
@@ -401,8 +410,12 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 super.onPageFinished(view, url);
                 CookieManager.getInstance().flush();
                 if (activeOrigin != null && url != null && url.startsWith(activeOrigin)) {
+                    pageOnTrustedOrigin = true;
                     injectBlobDownloadHook(view);
                     hideSplash();
+                    dispatchPendingSharedImportIfReady();
+                } else {
+                    pageOnTrustedOrigin = false;
                 }
             }
 
@@ -567,6 +580,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     }
 
     private void loadTargetUrl(String targetUrl) {
+        pageOnTrustedOrigin = false;
         activeOrigin = extractOrigin(targetUrl);
         loadedUrl = targetUrl;
         showSplashLoading(remoteUrl == null ? "正在打开本地界面…" : "正在连接 " + activeOrigin + " …");
@@ -693,18 +707,68 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private boolean handleIncomingIntent(Intent intent) {
         if (intent == null) return false;
         Uri data = intent.getData();
-        if (data == null || !"dramaticer".equalsIgnoreCase(data.getScheme())) return false;
-        String baseUrl = sanitizeServerUrl(data.getQueryParameter("url"));
-        String code = data.getQueryParameter("code");
-        if (baseUrl == null) return false;
-        String target = (code != null && !code.trim().isEmpty())
-                ? baseUrl + (baseUrl.contains("?") ? "&" : "?") + "pair=" + Uri.encode(code.trim())
-                : baseUrl;
-        setRemoteUrl(target);
-        loadedUrl = null;
-        loadedBaseUrl = null;
-        pendingResumePath = null;
-        return true;
+        if (data != null && "dramaticer".equalsIgnoreCase(data.getScheme())) {
+            String baseUrl = sanitizeServerUrl(data.getQueryParameter("url"));
+            String code = data.getQueryParameter("code");
+            if (baseUrl == null) return false;
+            String target = (code != null && !code.trim().isEmpty())
+                    ? baseUrl + (baseUrl.contains("?") ? "&" : "?") + "pair=" + Uri.encode(code.trim())
+                    : baseUrl;
+            setRemoteUrl(target);
+            loadedUrl = null;
+            loadedBaseUrl = null;
+            pendingResumePath = null;
+            return true;
+        }
+        Uri sharedUri = SharedImportHelper.extractSharedUri(intent);
+        if (sharedUri != null) {
+            stageSharedImportAsync(sharedUri, intent.getType());
+        }
+        return false;
+    }
+
+    private void stageSharedImportAsync(final Uri uri, final String intentMime) {
+        final Context appCtx = getApplicationContext();
+        final long gen = ++shareGeneration;
+        Thread worker = new Thread(() -> {
+            SharedImportHelper.StagedImport staged =
+                    SharedImportHelper.stageFromUri(appCtx, uri, intentMime);
+            synchronized (shareLock) {
+                if (gen != shareGeneration) {
+                    SharedImportHelper.deleteSilently(staged);
+                    return;
+                }
+                SharedImportHelper.deleteSilently(pendingSharedImport);
+                pendingSharedImport = staged;
+            }
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (pageOnTrustedOrigin && webView != null) {
+                    dispatchPendingSharedImportIfReady();
+                } else if (staged.error != null) {
+                    Toast.makeText(MainActivity.this, staged.error, Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "dramaticer-share-stage");
+        worker.setDaemon(true);
+        worker.start();
+    }
+
+    private void dispatchPendingSharedImportIfReady() {
+        if (!pageOnTrustedOrigin || webView == null) {
+            return;
+        }
+        boolean hasPending;
+        synchronized (shareLock) {
+            hasPending = pendingSharedImport != null;
+        }
+        if (hasPending) {
+            webView.evaluateJavascript(
+                    "(function(){window.dispatchEvent(new CustomEvent('dramaticer:shared-import'));})();",
+                    null);
+        }
     }
 
     private void registerExitReceiver() {
@@ -827,6 +891,21 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 webThemeOverride = normalized;
                 applySystemBarTheme();
             });
+        }
+    }
+
+    private final class ShareJsBridge {
+        @JavascriptInterface
+        public String consumePendingImport() {
+            if (!pageOnTrustedOrigin) {
+                return null;
+            }
+            SharedImportHelper.StagedImport staged;
+            synchronized (shareLock) {
+                staged = pendingSharedImport;
+                pendingSharedImport = null;
+            }
+            return SharedImportHelper.consumeToJsonAndCleanup(staged);
         }
     }
 
