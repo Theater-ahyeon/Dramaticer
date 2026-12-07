@@ -8511,3 +8511,27 @@ body,
 	border-radius: var(--r-md);
 	background: var(--raise);
 }
+html[data-zen="1"] .app,
+html[data-zen="1"] .play {
+	--rail-w: 0px;
+	grid-template-columns: minmax(0, 1fr);
+}
+html[data-zen="1"] .app :is(.rail, .sheet-head, .play > .dockwrap, .dockscrim) {
+	display: none;
+}
+html[data-zen="1"] .cmp {
+	bottom: 0;
+}
+.zen-exit-btn {
+	background: var(--sheet);
+	border: 1px solid var(--line-strong);
+	box-shadow: var(--shadow);
+	opacity: 0.82;
+	position: fixed;
+	right: calc(16px + env(safe-area-inset-right, 0px));
+	top: calc(14px + env(safe-area-inset-top, 0px));
+	z-index: 40;
+}
+.zen-exit-btn:is(:hover, :focus-visible) {
+	opacity: 1;
+}
