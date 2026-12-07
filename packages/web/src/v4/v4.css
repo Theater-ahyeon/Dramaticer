@@ -206,6 +206,20 @@ html:root[data-oled="1"] {
 	--soft: rgba(255, 255, 255, 0.06);
 	color-scheme: dark;
 }
+/* 护眼暖纸底色：柔和暖米纸表面与暖褐墨字，全项通过 WCAG AA。 */
+html:root[data-warm-paper="1"] {
+	--bg: #ede5d4;
+	--bg2: #e5dbc7;
+	--sheet: #f5efe0;
+	--raise: #ebe2ce;
+	--field: #faf5e8;
+	--ink: #2b241b;
+	--muted: #524839;
+	--line: rgba(43, 36, 27, 0.11);
+	--line-strong: #746856;
+	--soft: rgba(43, 36, 27, 0.055);
+	color-scheme: light;
+}
 /* R11 白名单强调色令牌（全部通过亮/暗/OLED WCAG AA 校验；零外链、零硬编码到组件）。 */
 html:root {
 	--swatch-cinnabar: #b83b2e;
@@ -1267,6 +1281,10 @@ html.theme-swap img.cover {
 	justify-content: space-between;
 	gap: 10px 16px;
 }
+.appearance-row .seg {
+	flex-wrap: wrap;
+	max-width: 100%;
+}
 .appearance-row strong {
 	display: block;
 	font: 500 14px var(--f-ui);
@@ -1730,6 +1748,7 @@ img.cover {
 	background: var(--soft);
 }
 .head-stage-btn[aria-pressed="true"],
+.btn.ghost.head-stage-btn[aria-pressed="true"]:hover:not(:disabled),
 .pushmenu button[aria-pressed="true"] {
 	color: var(--cinnabar-ink);
 	background: var(--cinnabar-wash);
@@ -7928,10 +7947,17 @@ fieldset.new-story-modes {
 .play-searchbar-tabs {
 	display: inline-flex;
 	gap: 4px;
+	min-width: 0;
+	overflow-x: auto;
+	scrollbar-width: none;
+}
+.play-searchbar-tabs button {
+	flex: none;
 }
 .play-searchbar-tabs [aria-selected="true"] {
 	background: var(--sheet);
 	color: var(--ink);
+	border-color: var(--line-strong);
 	box-shadow: var(--shadow);
 }
 .play-searchbar-body {
@@ -8035,6 +8061,50 @@ fieldset.new-story-modes {
 	width: 130px;
 	padding: 3px 8px;
 	font-size: 12.5px;
+}
+.toc-chap {
+	display: grid;
+	gap: 4px;
+	min-width: 0;
+}
+.toc-chap-head {
+	display: flex;
+	align-items: baseline;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 2px 4px;
+	font-size: 12px;
+	color: var(--muted);
+}
+.toc-btn {
+	width: 100%;
+	min-width: 0;
+	display: grid;
+	gap: 3px;
+	padding: 7px 9px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	text-align: left;
+	font-size: 13px;
+}
+.toc-btn:hover {
+	border-color: var(--line-strong);
+}
+.toc-btn-top {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	min-width: 0;
+}
+.toc-summary {
+	font-size: 12px;
+	color: var(--muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .flr-bookmark-pill {
 	display: inline-flex;

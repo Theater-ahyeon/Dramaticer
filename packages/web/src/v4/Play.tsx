@@ -218,6 +218,10 @@ export function Play() {
 					run: () => openSearchPanel("bookmarks"),
 				},
 				{
+					label: "查看章节与场次目录",
+					run: () => openSearchPanel("toc"),
+				},
+				{
 					label: "阅读排版设置（字号 / 行距 / 栏宽 / 字体）",
 					run: () => setReadPrefsOpen((v) => !v),
 				},
@@ -345,6 +349,8 @@ export function Play() {
 								mode={searchMode}
 								onModeChange={setSearchMode}
 								onClose={() => setSearchOpen(false)}
+								storyId={storyId}
+								timelineTick={session.dockTick}
 								nodes={session.nodes}
 								metaById={session.metaById}
 								hasMore={session.path.data?.hasMore === true}

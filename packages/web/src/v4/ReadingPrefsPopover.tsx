@@ -72,7 +72,7 @@ const INDENT_OPTIONS: readonly {
 	{ v: "indent", label: "缩进两字" },
 ];
 
-/** 阅读排版与外观浮层：字号/行距/栏宽/字体、OLED 纯黑、省电定格动效与白名单强调色即时试穿（零新增字体）。 */
+/** 阅读排版与外观浮层：字号/行距/栏宽/字体、护眼暖纸、OLED 纯黑、省电定格动效与白名单强调色即时试穿（零新增字体）。 */
 export function ReadingPrefsPopover({
 	open,
 	onClose,
@@ -157,7 +157,8 @@ export function ReadingPrefsPopover({
 		!lowPower &&
 		committedAccent === "cinnabar" &&
 		!isPreviewingAccent &&
-		displayTheme !== "oled";
+		displayTheme !== "oled" &&
+		displayTheme !== "warm-paper";
 
 	return (
 		<section ref={boxRef} className="readprefs-pop" aria-label="阅读排版设置">
@@ -173,7 +174,7 @@ export function ReadingPrefsPopover({
 							const baseAccent = commitAccent("cinnabar");
 							setCommittedAccent(baseAccent);
 							setActiveAccent(baseAccent);
-							if (displayTheme === "oled") {
+							if (displayTheme === "oled" || displayTheme === "warm-paper") {
 								setDisplayTheme("auto");
 								setDisplayThemeState("auto");
 							}

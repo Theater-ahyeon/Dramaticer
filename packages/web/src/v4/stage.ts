@@ -134,10 +134,10 @@ export function travel(toPath: string, change: () => void): void {
 	});
 }
 
-// ---- 主题（含 OLED 纯黑，同时保持 Theme 三态类型兼容外壳与全局设置） ----
+// ---- 主题（含护眼暖纸与 OLED 纯黑，同时保持 Theme 三态类型兼容外壳与全局设置） ----
 
 export type Theme = "auto" | "light" | "dark";
-export type DisplayTheme = Theme | "oled";
+export type DisplayTheme = Theme | "warm-paper" | "oled";
 
 export const DISPLAY_THEME_OPTIONS: readonly {
 	readonly v: DisplayTheme;
@@ -145,12 +145,14 @@ export const DISPLAY_THEME_OPTIONS: readonly {
 }[] = [
 	{ v: "auto", label: "跟随系统" },
 	{ v: "light", label: "亮色" },
+	{ v: "warm-paper", label: "暖纸" },
 	{ v: "dark", label: "暗色" },
 	{ v: "oled", label: "OLED 纯黑" },
 ];
 
 const THEME_KEY = "dramaticer.theme";
 const OLED_KEY = "dramaticer.oled";
+const WARM_PAPER_KEY = "dramaticer.warmPaper";
 const THEMES: readonly Theme[] = ["auto", "dark", "light"];
 
 export function storedTheme(): Theme {
@@ -170,18 +172,35 @@ export function storedOled(): boolean {
 	}
 }
 
-export function storedDisplayTheme(): DisplayTheme {
-	return storedOled() ? "oled" : storedTheme();
+export function storedWarmPaper(): boolean {
+	try {
+		return localStorage.getItem(WARM_PAPER_KEY) === "1";
+	} catch {
+		return false;
+	}
 }
 
-function applyTheme(theme: Theme, oled = false): void {
+export function storedDisplayTheme(): DisplayTheme {
+	if (storedOled()) return "oled";
+	if (storedWarmPaper()) return "warm-paper";
+	return storedTheme();
+}
+
+function applyTheme(theme: Theme, oled = false, warmPaper = false): void {
 	const root = document.documentElement;
 	if (oled) {
 		root.dataset.theme = "dark";
 		root.dataset.oled = "1";
+		delete root.dataset.warmPaper;
 		return;
 	}
 	delete root.dataset.oled;
+	if (warmPaper) {
+		root.dataset.theme = "light";
+		root.dataset.warmPaper = "1";
+		return;
+	}
+	delete root.dataset.warmPaper;
 	if (theme === "auto") delete root.dataset.theme;
 	else root.dataset.theme = theme;
 }
@@ -195,7 +214,7 @@ export function onThemeChange(listener: (theme: Theme) => void): () => void {
 	return () => window.removeEventListener(THEME_EVENT, handle);
 }
 
-/** 订阅完整视觉主题（包含 OLED 纯黑）。 */
+/** 订阅完整视觉主题（包含护眼暖纸与 OLED 纯黑）。 */
 export function onDisplayThemeChange(
 	listener: (theme: DisplayTheme) => void,
 ): () => void {
@@ -204,20 +223,24 @@ export function onDisplayThemeChange(
 	return () => window.removeEventListener(THEME_EVENT, handle);
 }
 
-function commitVisualTheme(theme: Theme, oled: boolean): void {
+function commitVisualTheme(
+	theme: Theme,
+	oled: boolean,
+	warmPaper: boolean,
+): void {
 	if (typeof window !== "undefined") {
 		window.dispatchEvent(new Event(THEME_EVENT));
 	}
 	if (typeof document === "undefined") return;
 	if (reducedMotion() || typeof document.startViewTransition !== "function") {
-		applyTheme(theme, oled);
+		applyTheme(theme, oled, warmPaper);
 		return;
 	}
 	const seq = ++themeSeq;
 	const root = document.documentElement;
 	root.classList.add("theme-swap");
 	const transition = document.startViewTransition(() =>
-		applyTheme(theme, oled),
+		applyTheme(theme, oled, warmPaper),
 	);
 	transition.finished.finally(() => {
 		if (themeSeq === seq) {
@@ -231,22 +254,35 @@ export function setTheme(theme: Theme): void {
 	try {
 		localStorage.setItem(THEME_KEY, theme);
 		localStorage.removeItem(OLED_KEY);
+		localStorage.removeItem(WARM_PAPER_KEY);
 	} catch {
 		// 存不了就只在这一次生效。
 	}
-	commitVisualTheme(theme, false);
+	commitVisualTheme(theme, false, false);
 }
 
-/** 切换包含 OLED 纯黑的视觉外观。 */
+/** 切换包含护眼暖纸与 OLED 纯黑的视觉外观。 */
 export function setDisplayTheme(theme: DisplayTheme): void {
 	if (theme === "oled") {
 		try {
 			localStorage.setItem(THEME_KEY, "dark");
 			localStorage.setItem(OLED_KEY, "1");
+			localStorage.removeItem(WARM_PAPER_KEY);
 		} catch {
 			// 隐私模式仅当次生效。
 		}
-		commitVisualTheme("dark", true);
+		commitVisualTheme("dark", true, false);
+		return;
+	}
+	if (theme === "warm-paper") {
+		try {
+			localStorage.setItem(THEME_KEY, "light");
+			localStorage.setItem(WARM_PAPER_KEY, "1");
+			localStorage.removeItem(OLED_KEY);
+		} catch {
+			// 隐私模式仅当次生效。
+		}
+		commitVisualTheme("light", false, true);
 		return;
 	}
 	setTheme(theme);
@@ -528,7 +564,7 @@ export function resetReadingPrefs(): ReadingPrefs {
 }
 
 if (typeof document !== "undefined") {
-	applyTheme(storedTheme(), storedOled());
+	applyTheme(storedTheme(), storedOled(), storedWarmPaper());
 	applyLowPower(storedLowPower());
 	applyAccent(storedAccent());
 	applyReadingPrefs(storedReadingPrefs());
