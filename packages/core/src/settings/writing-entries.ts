@@ -5,7 +5,7 @@ import {
 	type WritingEntryPlacement,
 	type WritingEntryScope,
 } from "../domain/writing.js";
-import { type JsonValue, isJsonObject } from "../json.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import type { LlmMessage, LlmRole } from "../llm/types.js";
 import {
 	type StoryKvRevisionStore,
@@ -151,7 +151,21 @@ export function writeWritingEntries(
 	store.setStoryValue(
 		storyId,
 		KV_ENTRIES,
-		clean.length === 0 ? null : (clean as unknown as JsonValue),
+		clean.length === 0
+			? null
+			: clean.map(
+					(entry): JsonObject => ({
+						id: entry.id,
+						name: entry.name,
+						content: entry.content,
+						role: entry.role,
+						placement: entry.placement,
+						depth: entry.depth,
+						order: entry.order,
+						enabled: entry.enabled,
+						scope: entry.scope,
+					}),
+				),
 	);
 	bumpWritingRevision(store, storyId);
 	return clean;

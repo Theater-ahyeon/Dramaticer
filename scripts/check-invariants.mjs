@@ -128,6 +128,19 @@ const BUS_EVENT_METHODS = new Set(["emit", "parallel", "serial", "bail", "waterf
 const BUS_SERVICE_METHODS = new Set(["service"]);
 const BUS_RECEIVER_NAMES = new Set(["bus", "kernel", "ctx", "context", "surface", "liteKernel"]);
 const SERVER_COMPOSITION_ROOTS = new Set(["packages/server/src/server.ts"]);
+const PKG_NEW_FILE_MAX_LINES = 600;
+const PKG_NEW_FILE_GUARDED_PREFIXES = [
+	"packages/server/src/",
+	"packages/web/src/",
+	"packages/st-compat/src/",
+];
+// G3: packages/web/src/v4/ 的文件下载/导出必须经 story-export.ts（内置 Android 原生桥与延迟 revoke）；
+// 仅 story-export.ts 本身与纯音频播放（new Audio，随 onended/stop 回收）允许直接调用 createObjectURL。
+const WEB_V4_CREATE_OBJECT_URL_ALLOWED = new Set([
+	"packages/web/src/v4/story-export.ts",
+	"packages/web/src/v4/tts-player.ts",
+	"packages/web/src/v4/TtsSettingsSection.tsx",
+]);
 const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
 const isTestRel = (r) =>
 	/(^|\/)(test|tests|fixtures|__tests__)\//.test(r) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(r);
@@ -672,6 +685,117 @@ function sortedCounts(obj) {
 	return out;
 }
 
+function isGuardedPackageFile(relPath) {
+	return PKG_NEW_FILE_GUARDED_PREFIXES.some((prefix) => relPath.startsWith(prefix));
+}
+
+function isPureDataCall(node, ts) {
+	if (ts.isCallExpression(node)) {
+		const callee = node.expression;
+		return (
+			ts.isPropertyAccessExpression(callee) &&
+			ts.isIdentifier(callee.expression) &&
+			((callee.expression.text === "Object" && callee.name.text === "freeze") ||
+				(callee.expression.text === "String" && callee.name.text === "raw"))
+		);
+	}
+	if (ts.isNewExpression(node)) {
+		const callee = node.expression;
+		return (
+			ts.isIdentifier(callee) &&
+			(callee.text === "Set" || callee.text === "Map" || callee.text === "RegExp")
+		);
+	}
+	return false;
+}
+
+function containsExecutableLogic(node, ts) {
+	let found = false;
+	const visit = (n) => {
+		if (found) return;
+		if (
+			ts.isFunctionLike(n) ||
+			ts.isClassLike(n) ||
+			ts.isJsxElement(n) ||
+			ts.isJsxSelfClosingElement(n) ||
+			ts.isJsxFragment(n)
+		) {
+			found = true;
+			return;
+		}
+		if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && !isPureDataCall(n, ts)) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(n, visit);
+	};
+	visit(node);
+	return found;
+}
+
+// Pure static data tables / constant catalogs / type-only files contain no executable
+// functions, classes, JSX, or imperative calls and are exempt from the 600-line cap.
+function isPureDataOrConstantsModule(sf, ts) {
+	if (sf.statements.length === 0) return false;
+	for (const stmt of sf.statements) {
+		if (
+			ts.isImportDeclaration(stmt) ||
+			ts.isExportDeclaration(stmt) ||
+			ts.isInterfaceDeclaration(stmt) ||
+			ts.isTypeAliasDeclaration(stmt) ||
+			ts.isEnumDeclaration(stmt) ||
+			ts.isEmptyStatement(stmt)
+		) {
+			continue;
+		}
+		if (
+			ts.isVariableStatement(stmt) &&
+			(stmt.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
+			!containsExecutableLogic(stmt, ts)
+		) {
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
+function scanPackageLargeFiles(ts, pkgAsts) {
+	const out = {};
+	for (const { r, text, sf } of pkgAsts) {
+		if (isTestRel(r) || !isGuardedPackageFile(r)) continue;
+		const n = lineCount(text);
+		if (n > PKG_NEW_FILE_MAX_LINES && !isPureDataOrConstantsModule(sf, ts)) {
+			out[r] = n;
+		}
+	}
+	return sortedCounts(out);
+}
+
+function isCreateObjectUrlAccess(node, ts) {
+	if (ts.isPropertyAccessExpression(node) && node.name.text === "createObjectURL") {
+		return true;
+	}
+	if (
+		ts.isElementAccessExpression(node) &&
+		node.argumentExpression &&
+		ts.isStringLiteralLike(node.argumentExpression) &&
+		node.argumentExpression.text === "createObjectURL"
+	) {
+		return true;
+	}
+	if (
+		ts.isBindingElement(node) &&
+		((node.propertyName &&
+			(ts.isIdentifier(node.propertyName) || ts.isStringLiteralLike(node.propertyName)) &&
+			node.propertyName.text === "createObjectURL") ||
+			(!node.propertyName && ts.isIdentifier(node.name) && node.name.text === "createObjectURL"))
+	) {
+		return true;
+	}
+	return false;
+}
+
 function scanG9Metrics(ts, pkgAsts) {
 	const protoImportsByFile = new Map();
 	const serverProtoHelpers = new Set();
@@ -1065,7 +1189,7 @@ function checkG9ProtocolHardInvariants(ts, pkgAsts, reportFail) {
 	}
 }
 
-function snapshotOf(m, g9) {
+function snapshotOf(m, g9, packageLargeFiles) {
 	return {
 		version: 1,
 		files: m.files,
@@ -1078,6 +1202,7 @@ function snapshotOf(m, g9) {
 		dynImport: m.dynImport,
 		createRequire: m.createRequire,
 		bus: m.bus,
+		...(packageLargeFiles ? { packageLargeFiles } : {}),
 		...(g9 ? { g9 } : {}),
 	};
 }
@@ -1090,7 +1215,9 @@ if (writeBaselinePath) {
 		process.exit(1);
 	}
 	const m = scanTree(readCurrentCore(), ts);
-	const g9 = scanG9Metrics(ts, collectPkgSrcAsts(ts));
+	const pkgAsts = collectPkgSrcAsts(ts);
+	const packageLargeFiles = scanPackageLargeFiles(ts, pkgAsts);
+	const g9 = scanG9Metrics(ts, pkgAsts);
 	const dest = resolve(root, writeBaselinePath);
 	if (existsSync(dest)) {
 		try {
@@ -1111,7 +1238,10 @@ if (writeBaselinePath) {
 			// unreadable previous file will be overwritten cleanly
 		}
 	}
-	writeFileSync(dest, `${JSON.stringify(snapshotOf(m, g9), null, "\t")}\n`);
+	writeFileSync(
+		dest,
+		`${JSON.stringify(snapshotOf(m, g9, packageLargeFiles), null, "\t")}\n`,
+	);
 	console.log(`gate baseline written: ${relative(root, dest).split(sep).join("/")}`);
 	process.exit(0);
 }
@@ -1353,6 +1483,18 @@ if (!ts) {
 			));
 	const canonDomainRefRe = /\bcanon\b|canon_|_canon|Canon(?!ical)/;
 	const pkgAsts = collectPkgSrcAsts(ts);
+	if (g3Base?.packageLargeFiles && typeof g3Base.packageLargeFiles === "object") {
+		const basePkgLarge = g3Base.packageLargeFiles;
+		const curPkgLarge = scanPackageLargeFiles(ts, pkgAsts);
+		for (const [r, n] of Object.entries(curPkgLarge)) {
+			if (!(r in basePkgLarge)) {
+				fail(
+					"G3",
+					`new oversized source file: ${r} (${n} lines > ${PKG_NEW_FILE_MAX_LINES})`,
+				);
+			}
+		}
+	}
 	for (const { f, r, text, sf } of pkgAsts) {
 		if (r.startsWith("packages/canon/src/") && !isTestRel(r)) {
 			if (FRAGMENT_RE.test(r)) {
@@ -1390,6 +1532,10 @@ if (!ts) {
 		}
 		const checkAllowSameOrigin =
 			/^packages\/[^/]+\/src\//.test(r) && !isTestRel(r);
+		const checkNoBareCreateObjectUrl =
+			r.startsWith("packages/web/src/v4/") &&
+			!isTestRel(r) &&
+			!WEB_V4_CREATE_OBJECT_URL_ALLOWED.has(r);
 		const checkServerBoundary =
 			r.startsWith("packages/server/src/") && !SERVER_COMPOSITION_ROOTS.has(r);
 		const checkNoCanonImport =
@@ -1412,6 +1558,12 @@ if (!ts) {
 			}
 		};
 		const visitPkgSrc = (node) => {
+			if (checkNoBareCreateObjectUrl && isCreateObjectUrlAccess(node, ts)) {
+				fail(
+					"G3",
+					`${r} must not call URL.createObjectURL directly in web/v4; route downloads through story-export.ts`,
+				);
+			}
 			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
 				checkSqlText(node.text);
 				if (checkAllowSameOrigin && node.text.includes("allow-same-origin")) {

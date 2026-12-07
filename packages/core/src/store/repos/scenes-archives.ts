@@ -17,6 +17,7 @@ import {
 	isSceneBoundary,
 } from "../../domain/scene-records.js";
 import { isJsonObject } from "../../json.js";
+import { parseJsonUnknown } from "../json-value.js";
 import type { StoreRepoDeps } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -48,7 +49,7 @@ export function readStringArray(
 	value: string,
 	label: string,
 ): readonly string[] {
-	const parsed = JSON.parse(value) as unknown;
+	const parsed = parseJsonUnknown(value);
 	if (!Array.isArray(parsed)) {
 		throw new Error(`${label} 必须是数组`);
 	}
@@ -74,15 +75,15 @@ function rowToSceneArchive(row: SceneArchiveRow): SceneArchive {
 		summary: row.summary,
 		present: readStringArray(row.present, `${label}.present`),
 		profiles: assertSceneProfileUpdates(
-			JSON.parse(row.profiles) as unknown,
+			parseJsonUnknown(row.profiles),
 			`${label}.profiles`,
 		),
 		informed: assertSceneInformedList(
-			JSON.parse(row.informed) as unknown,
+			parseJsonUnknown(row.informed),
 			`${label}.informed`,
 		),
 		stateChanges: assertSceneStateChanges(
-			JSON.parse(row.state_changes) as unknown,
+			parseJsonUnknown(row.state_changes),
 			`${label}.stateChanges`,
 		),
 		cluesOpened: readStringArray(row.clues_opened, `${label}.cluesOpened`),
@@ -127,7 +128,7 @@ function rowToSceneControl(row: SceneControlRow): SceneControl {
 		kind,
 		payload: assertSceneControlPayload(
 			kind,
-			JSON.parse(row.payload) as unknown,
+			parseJsonUnknown(row.payload),
 			`楼层 ${row.node_id} 的场面控制载荷`,
 		),
 		createdAt: row.created_at,

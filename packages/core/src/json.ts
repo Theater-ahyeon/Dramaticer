@@ -78,7 +78,7 @@ export function assertPlainObject(
 
 /** 外部数据一律拒绝未知字段，避免拼错的字段名被静默忽略。 */
 export function rejectUnknownKeys(
-	object: Record<string, unknown>,
+	object: object,
 	allowed: readonly string[],
 	path: string,
 ): void {

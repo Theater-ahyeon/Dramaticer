@@ -15,6 +15,7 @@ import {
 	type PlotNote,
 	isPlotNoteStatus,
 } from "../../domain/memory.js";
+import { parseJsonUnknown } from "../json-value.js";
 import type { StoreRepoDeps } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -58,7 +59,7 @@ function rowToDirectorNote(row: DirectorNoteRow): DirectorNoteRecord {
 		nodeId: row.node_id,
 		storyId: row.story_id,
 		diffs: assertDirectorNoteDiffs(
-			JSON.parse(row.diffs) as unknown,
+			parseJsonUnknown(row.diffs),
 			`楼层 ${row.node_id} 的导演手记`,
 		),
 		createdAt: row.created_at,

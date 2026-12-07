@@ -33,7 +33,7 @@ import {
 	assertPlainObject,
 	rejectUnknownKeys,
 } from "../../json.js";
-import { serializeJsonValue } from "../json-value.js";
+import { parseJsonUnknown, serializeJsonValue } from "../json-value.js";
 import { readBooleanColumn } from "./shared.js";
 
 export interface StorySettingsRow {
@@ -76,7 +76,7 @@ export interface StorySettingsRow {
 
 function readStoredImageConfig(value: string | null): JsonObject | null {
 	if (value === null || value.trim().length === 0) return null;
-	const parsed = JSON.parse(value) as unknown;
+	const parsed = parseJsonUnknown(value);
 	if (parsed === null) return null;
 	return assertPlainObject(parsed, "故事设置的 imageConfig") as JsonObject;
 }
@@ -100,10 +100,6 @@ function readStoredDirectorConfig(value: unknown): DirectorConfig {
 	return config;
 }
 
-function parseJsonValueRaw(text: string): unknown {
-	return JSON.parse(text);
-}
-
 export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 	if (!isStructuredOutputMode(row.structured_output)) {
 		throw new Error(
@@ -123,9 +119,9 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 	// 旧版本保存的配置没有后来新增的字段，读取时用默认值补齐；
 	// 更早的版本用 enabled 布尔值表示开关，读取时换成 mode 并丢掉 enabled。
 	const parsedDirectorConfig = readStoredDirectorConfig(
-		JSON.parse(row.director_config) as unknown,
+		parseJsonUnknown(row.director_config),
 	);
-	const parsedHistoryBlockPolicy: unknown = JSON.parse(
+	const parsedHistoryBlockPolicy: unknown = parseJsonUnknown(
 		row.history_block_policy,
 	);
 	assertHistoryBlockPolicy(parsedHistoryBlockPolicy);
@@ -169,7 +165,7 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 		gapPlanSeconds: row.gap_plan_seconds,
 		imageConfig: readStoredImageConfig(row.image_config),
 		pluginOverrides: parseStoryPluginOverrides(
-			JSON.parse(row.plugin_overrides) as unknown,
+			parseJsonUnknown(row.plugin_overrides),
 		),
 		worldModel: assertWorldModelKind(
 			row.world_model,
@@ -188,14 +184,14 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 			`故事 ${row.story_id} 的 featureTier`,
 		),
 		featureSwitches: assertFeatureSwitchOverrides(
-			JSON.parse(row.feature_switches) as unknown,
+			parseJsonUnknown(row.feature_switches),
 			`故事 ${row.story_id} 的 featureSwitches`,
 		),
 		excludedLorePatterns:
 			row.excluded_lore_patterns === undefined
 				? DEFAULT_EXCLUDED_LORE_PATTERNS
 				: assertExcludedLorePatterns(
-						parseJsonValueRaw(row.excluded_lore_patterns),
+						parseJsonUnknown(row.excluded_lore_patterns),
 						`故事 ${row.story_id} 的 excludedLorePatterns`,
 					),
 		batchMaxFloors:
@@ -210,11 +206,7 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 }
 
 export function serializeDirectorConfig(config: DirectorConfig): string {
-	rejectUnknownKeys(
-		config as unknown as Record<string, unknown>,
-		DIRECTOR_CONFIG_KEYS,
-		"故事设置的 directorConfig",
-	);
+	rejectUnknownKeys(config, DIRECTOR_CONFIG_KEYS, "故事设置的 directorConfig");
 	const defined: Record<string, unknown> = {};
 	for (const [key, value] of Object.entries(config)) {
 		if (value !== undefined) defined[key] = value;

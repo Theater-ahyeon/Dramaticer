@@ -316,9 +316,9 @@ export function renderSituationCard(
 
 	// 卡自带的变量（MVU 等）原样带上：它们只从这里进上下文，卡的提示词按自己的
 	// 写法读它们；不计入 500 token 的裁剪，体积由卡自己决定。
-	const snapshot = store.getStateSnapshot(nodeId).state as unknown;
+	const snapshot = store.getStateSnapshot(nodeId).state;
 	const cardVariables =
-		cardStateful && isJsonObject(snapshot) && snapshot.mvu !== undefined
+		cardStateful && snapshot.mvu !== undefined
 			? {
 					text: `卡的变量：${JSON.stringify({ mvu: snapshot.mvu })}`,
 					source: {
@@ -408,9 +408,8 @@ export function renderWorldIndex(
 			source: { kind: "wiki", id: page.id, name: page.name },
 		});
 	}
-	const state = store.getStateSnapshot(nodeId).state as unknown;
-	const clues =
-		isJsonObject(state) && isJsonObject(state.clue) ? state.clue : {};
+	const state = store.getStateSnapshot(nodeId).state;
+	const clues = isJsonObject(state.clue) ? state.clue : {};
 	for (const [id, value] of Object.entries(clues)) {
 		if (!isJsonObject(value)) continue;
 		if (value.status === "fulfilled") continue;

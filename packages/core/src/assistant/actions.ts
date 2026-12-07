@@ -1,7 +1,4 @@
-import {
-	type ContextTemplate,
-	assertContextTemplate,
-} from "../context/template.js";
+import { assertContextTemplate } from "../context/template.js";
 import { parseDirectorPlan, replaceDirectorPlan } from "../direction/plan.js";
 import {
 	ASSISTANT_ACTION_KINDS,
@@ -203,7 +200,7 @@ function requireStoryAction(action: AssistantAction): void {
 function applyTemplateAction(store: StoryStore, action: AssistantAction): void {
 	if (action.storyId === null) return;
 	const payload = action.payload;
-	const template = payload.template as unknown as ContextTemplate;
+	const template: unknown = payload.template;
 	assertContextTemplate(template);
 	const name =
 		typeof payload.name === "string" ? payload.name.trim() : undefined;

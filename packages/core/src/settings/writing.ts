@@ -15,7 +15,7 @@ import {
 	type WritingPresetMapping,
 	type WritingView,
 } from "../domain/writing.js";
-import { type JsonValue, isJsonObject } from "../json.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import { bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import { readWritingEntries } from "./writing-entries.js";
@@ -331,10 +331,10 @@ export function writeWritingOverrides(
 	}
 	const prev = sanitizeWritingDials(store.getStoryValue(storyId, KV_OVERRIDES));
 	const sanitizedPatch = sanitizeWritingDials(patch);
-	const next: Record<string, unknown> = {
+	const next = writingDialsToJson({
 		...prev,
 		...sanitizedPatch,
-	};
+	});
 	if (sanitizedPatch.inputHandling !== undefined) {
 		next.actForMe = sanitizedPatch.inputHandling === "followthrough";
 	} else if (sanitizedPatch.actForMe !== undefined) {
@@ -344,9 +344,19 @@ export function writeWritingOverrides(
 				? "polish"
 				: "strict";
 	}
-	store.setStoryValue(storyId, KV_OVERRIDES, next as unknown as JsonValue);
+	store.setStoryValue(storyId, KV_OVERRIDES, next);
 	bumpWritingRevision(store, storyId);
 	return readWritingView(store, storyId);
+}
+
+function writingDialsToJson(dials: Partial<WritingDials>): JsonObject {
+	const serialized: JsonObject = {};
+	for (const [key, value] of Object.entries(dials)) {
+		if (typeof value === "string" || typeof value === "boolean") {
+			serialized[key] = value;
+		}
+	}
+	return serialized;
 }
 
 /** 卡的推荐写作选项；载入卡时写一次，升级卡时更新。 */
@@ -359,7 +369,7 @@ export function saveRecommendedWriting(
 	store.setStoryValue(
 		storyId,
 		KV_RECOMMENDED,
-		Object.keys(clean).length === 0 ? null : (clean as unknown as JsonValue),
+		Object.keys(clean).length === 0 ? null : writingDialsToJson(clean),
 	);
 	bumpWritingRevision(store, storyId);
 }
@@ -371,7 +381,13 @@ export function saveWritingPreset(
 	mapping: WritingPresetMapping,
 	dials: Partial<WritingDials>,
 ): WritingView {
-	store.setStoryValue(storyId, KV_PRESET, mapping as unknown as JsonValue);
+	store.setStoryValue(storyId, KV_PRESET, {
+		name: mapping.name,
+		total: mapping.total,
+		mapped: mapping.mapped,
+		packCount: mapping.packCount,
+		packText: mapping.packText,
+	});
 	return writeWritingOverrides(store, storyId, dials);
 }
 

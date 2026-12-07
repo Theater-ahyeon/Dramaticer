@@ -299,9 +299,19 @@ export function createOpeningHandler(
 			NO_CONTINUATION,
 		);
 		const payload = parseOpeningPackResponse(result.text, input.knownNames);
+		const serializedPayload: JsonObject = {
+			place: payload.place,
+			time: payload.time,
+			participants: payload.participants.map((participant) => ({
+				name: participant.name,
+				wants: participant.wants,
+			})),
+			conflict: payload.conflict,
+			directions: [...payload.directions],
+		};
 		store.saveOpeningPack({
 			storyId: job.storyId,
-			payload: payload as unknown as JsonObject,
+			payload: serializedPayload,
 			inputHash: input.hash,
 			sourceNodeId: input.openingNode?.id ?? null,
 		});

@@ -273,10 +273,8 @@ const str = (v: unknown, fallback = ""): string =>
 	typeof v === "string" ? v : fallback;
 
 const readWillTable = (store: StoryStore, anchor: string) => {
-	const state = store.getStateSnapshot(anchor).state as unknown;
-	return isJsonObject(state) && isJsonObject(state.userWill)
-		? state.userWill
-		: null;
+	const state = store.getStateSnapshot(anchor).state;
+	return isJsonObject(state.userWill) ? state.userWill : null;
 };
 
 /** 偏好：台账里的用户意志；停用的条目从台账移除，但留在修改表里可以恢复。 */

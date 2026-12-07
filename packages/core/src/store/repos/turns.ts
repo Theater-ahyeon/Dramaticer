@@ -19,6 +19,7 @@ import {
 } from "../../domain/run-log.js";
 import type { TurnTrace } from "../../domain/turn-trace.js";
 import { isJsonObject } from "../../json.js";
+import { parseJsonUnknown } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -52,6 +53,22 @@ interface ContextPackRow {
 	readonly story_id: string;
 	readonly payload: string;
 	readonly created_at: string;
+}
+
+function isStoredTurnTrace(
+	value: unknown,
+	nodeId: string,
+	storyId: string,
+): value is TurnTrace {
+	return (
+		isJsonObject(value) &&
+		value.nodeId === nodeId &&
+		value.storyId === storyId &&
+		typeof value.createdAt === "string" &&
+		(value.parentNodeId === null || typeof value.parentNodeId === "string") &&
+		isJsonObject(value.context) &&
+		isJsonObject(value.llm)
+	);
 }
 
 function toTurnRunRecord(row: TurnRunRow): TurnRunRecord {
@@ -207,22 +224,17 @@ export class TurnsRepo extends StoreRepo {
 			.prepare("SELECT node_id, story_id, trace FROM traces WHERE node_id = ?")
 			.get(nodeId) as TraceRow | undefined;
 		if (row === undefined) return null;
-		const parsed: unknown = JSON.parse(row.trace);
-		if (
-			!isJsonObject(parsed) ||
-			parsed.nodeId !== row.node_id ||
-			parsed.storyId !== row.story_id
-		) {
+		const parsed = parseJsonUnknown(row.trace);
+		if (!isStoredTurnTrace(parsed, row.node_id, row.story_id)) {
 			throw new Error(`楼层 ${nodeId} 的 Trace 记录与楼层不一致`);
 		}
-		const trace = parsed as unknown as TurnTrace;
 		// v40 之前的 Trace 没有 run 段，读回时补成 null；规划写法早期没有 schedule。
 		return {
-			...trace,
-			run: trace.run ?? null,
-			...(trace.plan === undefined
+			...parsed,
+			run: parsed.run ?? null,
+			...(parsed.plan === undefined
 				? {}
-				: { plan: { ...trace.plan, schedule: trace.plan.schedule ?? [] } }),
+				: { plan: { ...parsed.plan, schedule: parsed.plan.schedule ?? [] } }),
 		};
 	}
 

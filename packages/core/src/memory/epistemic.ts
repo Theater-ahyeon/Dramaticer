@@ -91,8 +91,8 @@ function readKnowledgeFactsByFactId(
 	anchor: string,
 ): Map<string, Set<string>> {
 	const told = new Map<string, Set<string>>();
-	const knowledge = store.getStateSnapshot(anchor).state as unknown;
-	const table = isJsonObject(knowledge) ? knowledge.knowledge : undefined;
+	const knowledge = store.getStateSnapshot(anchor).state;
+	const table = knowledge.knowledge;
 	if (!isJsonObject(table)) return told;
 	for (const [knower, entries] of Object.entries(table)) {
 		if (!isJsonObject(entries)) continue;

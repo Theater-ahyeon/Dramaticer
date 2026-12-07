@@ -99,11 +99,7 @@ export function updateContextTemplate(
 	if (!current) {
 		throw new Error(`上下文模板不存在：${id}`);
 	}
-	rejectUnknownKeys(
-		update as unknown as Record<string, unknown>,
-		CONTEXT_TEMPLATE_UPDATE_KEYS,
-		"上下文模板更新",
-	);
+	rejectUnknownKeys(update, CONTEXT_TEMPLATE_UPDATE_KEYS, "上下文模板更新");
 	if (update.name === undefined && update.template === undefined) {
 		throw new Error("上下文模板更新至少要包含 name 或 template");
 	}

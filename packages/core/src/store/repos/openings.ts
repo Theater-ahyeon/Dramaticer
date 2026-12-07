@@ -11,6 +11,7 @@ import {
 	isOpeningCandidateStatus,
 } from "../../domain/story-settings.js";
 import { isJsonObject } from "../../json.js";
+import { parseJsonUnknown } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -32,7 +33,7 @@ interface OpeningCandidateRow {
 }
 
 function rowToOpeningPack(row: OpeningPackRow): OpeningPackRecord {
-	const payload = JSON.parse(row.payload) as unknown;
+	const payload = parseJsonUnknown(row.payload);
 	if (!isJsonObject(payload)) {
 		throw new Error(`故事 ${row.story_id} 的开局包内容必须是 JSON 对象`);
 	}

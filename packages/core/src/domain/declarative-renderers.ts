@@ -149,7 +149,10 @@ export function parseBlockRendererPayload(
 	};
 }
 
-function parseBlockDisplay(value: unknown, path: string): BlockDisplayStrategy {
+export function parseBlockDisplay(
+	value: unknown,
+	path: string,
+): BlockDisplayStrategy {
 	const object = assertPlainObject(value, path);
 	const kind = object.kind;
 	if (kind === "html") {
@@ -179,7 +182,10 @@ function parseBlockDisplay(value: unknown, path: string): BlockDisplayStrategy {
 	throw new Error(`${path}.kind 必须是 html、native 或 hidden`);
 }
 
-function parseBlockContext(value: unknown, path: string): BlockContextStrategy {
+export function parseBlockContext(
+	value: unknown,
+	path: string,
+): BlockContextStrategy {
 	const object = assertPlainObject(value, path);
 	const kind = object.kind;
 	if (kind === "keep-depth") {

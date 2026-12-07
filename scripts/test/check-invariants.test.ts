@@ -630,3 +630,69 @@ describe("G9: protocol SSOT and static DTO ratchets", () => {
 		expect(r.out).toContain("inline API generic in web/v4: packages/web/src/v4/BadView.tsx");
 	});
 });
+
+function logicLines(n: number): string {
+	return `export function work(x: number): number {\n${Array.from({ length: Math.max(1, n - 2) }, (_, i) => `\tconst v${i} = x + ${i};`).join("\n")}\n\treturn x;\n}\n`;
+}
+
+describe("G3: server/web/st-compat 600-line ratchet & web/v4 createObjectURL guard", () => {
+	it("rejects new >600-line logic files in server/web/st-compat while exempting baseline legacy files, pure data tables, and tests", () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/server/src/legacy-big.ts", logicLines(650));
+		lockBaseline(dir);
+		expect(gated(dir).status).toBe(0);
+
+		// Pure static constant/data table >600 lines stays green.
+		putPkg(dir, "packages/st-compat/src/pure-table.ts", lines(650));
+		// Unit tests >600 lines stay green.
+		putPkg(dir, "packages/web/src/v4/big.test.ts", logicLines(650));
+		expect(gated(dir).status).toBe(0);
+
+		// New >600-line logic files in server, web, and st-compat turn red.
+		putPkg(dir, "packages/server/src/new-monolith.ts", logicLines(620));
+		putPkg(dir, "packages/web/src/v4/NewPanel.tsx", logicLines(620));
+		putPkg(dir, "packages/st-compat/src/new-shim.ts", logicLines(620));
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G3] new oversized source file: packages/server/src/new-monolith.ts");
+		expect(r.out).toContain("[G3] new oversized source file: packages/web/src/v4/NewPanel.tsx");
+		expect(r.out).toContain("[G3] new oversized source file: packages/st-compat/src/new-shim.ts");
+	});
+
+	it("forbids bare URL.createObjectURL in packages/web/src/v4 outside story-export.ts and TTS audio players", () => {
+		const dir = makeFixture(BEFORE);
+		lockBaseline(dir);
+		putPkg(
+			dir,
+			"packages/web/src/v4/story-export.ts",
+			"export function dl(b: Blob) { return URL.createObjectURL(b); }\n",
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/tts-player.ts",
+			"export function play(b: Blob) { return URL.createObjectURL(b); }\n",
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/TtsSettingsSection.tsx",
+			"export function preview(b: Blob) { return URL.createObjectURL(b); }\n",
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/OkComment.tsx",
+			"// never call URL.createObjectURL directly here\nexport const OK = true;\n",
+		);
+		expect(gated(dir).status).toBe(0);
+
+		putPkg(
+			dir,
+			"packages/web/src/v4/BadDownload.tsx",
+			'export function leak(b: Blob) { const { createObjectURL } = URL; return [URL.createObjectURL(b), URL["createObjectURL"](b), createObjectURL(b)]; }\n',
+		);
+		const r = gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G3]");
+		expect(r.out).toContain("packages/web/src/v4/BadDownload.tsx");
+		expect(r.out).toContain("story-export.ts");
+	});
+});

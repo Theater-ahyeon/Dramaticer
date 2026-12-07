@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { type JsonValue, isJsonObject } from "../json.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type FeatureSwitchOverrides,
@@ -68,15 +68,19 @@ export function saveCardRecommendedConfig(
 		config.mode !== null ||
 		config.featureTier !== null ||
 		Object.keys(config.featureSwitches).length > 0;
+	const featureSwitches: JsonObject = {};
+	for (const [key, flag] of Object.entries(config.featureSwitches)) {
+		if (flag !== undefined) featureSwitches[key] = flag;
+	}
 	store.setStoryValue(
 		storyId,
 		CARD_RECOMMENDED_KEY,
 		hasSettings
-			? ({
+			? {
 					mode: config.mode,
 					featureTier: config.featureTier,
-					featureSwitches: config.featureSwitches,
-				} as unknown as JsonValue)
+					featureSwitches,
+				}
 			: null,
 	);
 	return config;
@@ -189,11 +193,12 @@ export function saveStoryCardSnapshot(
 		importedAt: new Date().toISOString(),
 		recommendedMode: input.recommendedMode,
 	};
-	store.setStoryValue(
-		storyId,
-		STORY_CARD_KEY,
-		snapshot as unknown as JsonValue,
-	);
+	store.setStoryValue(storyId, STORY_CARD_KEY, {
+		name: snapshot.name,
+		version: snapshot.version,
+		importedAt: snapshot.importedAt,
+		recommendedMode: snapshot.recommendedMode,
+	});
 	return snapshot;
 }
 

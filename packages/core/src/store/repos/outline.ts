@@ -31,6 +31,7 @@ import {
 	assertBlueprintWriteAllowed,
 	planBlueprintRollback,
 } from "../../domain/blueprint.js";
+import { parseJsonUnknown } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
 
@@ -94,7 +95,7 @@ function rowToStoryBlueprint(row: StoryBlueprintRow): StoryBlueprintRecord {
 		storyId: row.story_id,
 		source: assertBlueprintSource(row.source, `楼层 ${row.node_id} 的蓝图来源`),
 		diffs: assertBlueprintDiffs(
-			JSON.parse(row.diffs) as unknown,
+			parseJsonUnknown(row.diffs),
 			`楼层 ${row.node_id} 的蓝图修改`,
 		),
 		createdAt: row.created_at,
@@ -140,7 +141,7 @@ function rowToBlueprintSuggestion(
 		title: row.title,
 		reason: row.reason,
 		diffs: assertBlueprintDiffs(
-			JSON.parse(row.diffs) as unknown,
+			parseJsonUnknown(row.diffs),
 			`蓝图建议 ${row.id} 的修改`,
 		),
 		status: assertBlueprintSuggestionStatus(
@@ -268,7 +269,7 @@ export class OutlineRepo extends StoreRepo {
 			.get(storyId) as StoryBlueprintBaselineRow | undefined;
 		if (row === undefined) return [];
 		return assertBlueprintEntries(
-			JSON.parse(row.entries) as unknown,
+			parseJsonUnknown(row.entries),
 			`故事 ${storyId} 的默认蓝图`,
 		);
 	}

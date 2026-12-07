@@ -268,11 +268,7 @@ export class StoriesRepo extends StoreRepo {
 		if (!this.getStory(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
-		rejectUnknownKeys(
-			update as unknown as Record<string, unknown>,
-			STORY_SETTINGS_UPDATE_KEYS,
-			"故事设置",
-		);
+		rejectUnknownKeys(update, STORY_SETTINGS_UPDATE_KEYS, "故事设置");
 		assertStorySettingsUpdate(update);
 		if (
 			update.templateId !== undefined &&

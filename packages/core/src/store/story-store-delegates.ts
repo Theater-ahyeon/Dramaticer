@@ -353,15 +353,12 @@ export function attachStoryStoreDelegates<
 				configurable: true,
 				writable: true,
 				value(this: T, ...args: unknown[]): unknown {
-					const target = this[REPOS][repo] as unknown as Record<
-						string,
-						(...values: unknown[]) => unknown
-					>;
-					const method = target[name];
-					if (method === undefined) {
+					const target = this[REPOS][repo];
+					const method: unknown = Reflect.get(target, name);
+					if (typeof method !== "function") {
 						throw new Error(`StoryStore 没有方法 ${name}`);
 					}
-					return method.apply(target, args);
+					return Reflect.apply(method, target, args);
 				},
 			});
 		}

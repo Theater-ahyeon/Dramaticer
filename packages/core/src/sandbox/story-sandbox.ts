@@ -405,7 +405,7 @@ export function installStoryFloorRenderer(
 	store.setStoryValue(
 		storyId,
 		RENDERERS_KEY,
-		next.map((entry) => serializeRenderer(entry)) as unknown as JsonValue,
+		next.map((entry) => serializeRenderer(entry)),
 	);
 	recordStorySandboxDetectedDomains(
 		store,
@@ -465,7 +465,7 @@ export function setStoryFloorRendererEnabled(
 	store.setStoryValue(
 		storyId,
 		RENDERERS_KEY,
-		renderers.map((entry) => serializeRenderer(entry)) as unknown as JsonValue,
+		renderers.map((entry) => serializeRenderer(entry)),
 	);
 	return updated;
 }
@@ -485,6 +485,34 @@ export function scanFloorRendererDomains(
 	return [...found].sort();
 }
 
+function serializeFloorRendererPlugin(plugin: FloorRendererPlugin): JsonObject {
+	const { payload } = plugin;
+	return {
+		format: plugin.format,
+		formatVersion: plugin.formatVersion,
+		name: plugin.name,
+		version: plugin.version,
+		...(plugin.title === undefined ? {} : { title: plugin.title }),
+		...(plugin.description === undefined
+			? {}
+			: { description: plugin.description }),
+		kind: plugin.kind,
+		payload: {
+			id: payload.id,
+			name: payload.name,
+			blockTypes: [...payload.blockTypes],
+			patterns: [...payload.patterns],
+			permissions: [...payload.permissions],
+			...(payload.allowedStatePrefixes === undefined
+				? {}
+				: { allowedStatePrefixes: [...payload.allowedStatePrefixes] }),
+			template: payload.template,
+			...(payload.script === undefined ? {} : { script: payload.script }),
+			...(payload.style === undefined ? {} : { style: payload.style }),
+		},
+	};
+}
+
 function serializeRenderer(entry: StoredFloorRenderer): JsonObject {
 	return {
 		id: entry.id,
@@ -493,7 +521,7 @@ function serializeRenderer(entry: StoredFloorRenderer): JsonObject {
 		source: entry.source,
 		installedAt: entry.installedAt,
 		enabled: entry.enabled,
-		definition: entry.definition as unknown as JsonObject,
+		definition: serializeFloorRendererPlugin(entry.definition),
 	};
 }
 
