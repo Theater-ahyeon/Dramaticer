@@ -29,6 +29,7 @@ describe("parseServerArgs", () => {
 		expect(config.assistantWebSearch).toBeNull();
 		expect(config.webRoot).toBe(path.join(repoRoot, "packages", "web", "dist"));
 		expect(config.password).toBe("secret");
+		expect(config.trustProxy).toBe(false);
 	});
 
 	it("空密码与缺失的密码都视为没有设置", () => {
@@ -79,6 +80,35 @@ describe("parseServerArgs", () => {
 	it("允许 --port 0 由操作系统分配空闲临时端口", () => {
 		const config = parseServerArgs(["--port", "0"], { env: {}, cwd });
 		expect(config.port).toBe(0);
+	});
+
+	it("支持 --trust-proxy 与 DRAMATICER_TRUST_PROXY 环境变量，默认关闭", () => {
+		expect(parseServerArgs([], { env: {}, cwd }).trustProxy).toBe(false);
+		expect(
+			parseServerArgs([], { env: { DRAMATICER_TRUST_PROXY: "0" }, cwd })
+				.trustProxy,
+		).toBe(false);
+		expect(
+			parseServerArgs([], { env: { DRAMATICER_TRUST_PROXY: "false" }, cwd })
+				.trustProxy,
+		).toBe(false);
+		expect(
+			parseServerArgs([], { env: { DRAMATICER_TRUST_PROXY: "1" }, cwd })
+				.trustProxy,
+		).toBe(true);
+		expect(
+			parseServerArgs([], { env: { DRAMATICER_TRUST_PROXY: "TRUE" }, cwd })
+				.trustProxy,
+		).toBe(true);
+		expect(
+			parseServerArgs(["--trust-proxy"], { env: {}, cwd }).trustProxy,
+		).toBe(true);
+		expect(
+			parseServerArgs(["--no-trust-proxy"], {
+				env: { DRAMATICER_TRUST_PROXY: "true" },
+				cwd,
+			}).trustProxy,
+		).toBe(false);
 	});
 
 	it("非法端口、缺少值与未知参数都直接抛错", () => {

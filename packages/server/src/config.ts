@@ -1,11 +1,11 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SERVER_PASSWORD_ENV } from "./auth.js";
+import { SERVER_PASSWORD_ENV, TRUST_PROXY_ENV } from "./auth.js";
 
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_HOST = "127.0.0.1";
 export const SERVER_USAGE =
-	"用法：dramaticer-serve [--db <路径>] [--port <端口>] [--host <地址>] [--env <路径>] [--channels <路径>] [--images <路径>] [--media-dir <路径>] [--docs-root <目录>] [--assistant-web-search <地址>] [--web <目录>]";
+	"用法：dramaticer-serve [--db <路径>] [--port <端口>] [--host <地址>] [--trust-proxy] [--env <路径>] [--channels <路径>] [--images <路径>] [--media-dir <路径>] [--docs-root <目录>] [--assistant-web-search <地址>] [--web <目录>]";
 
 /** 仓库根目录；默认路径都从这里出发，与启动时的工作目录无关。 */
 export const repoRoot = fileURLToPath(new URL("../../../", import.meta.url));
@@ -23,6 +23,8 @@ export interface ServerConfig {
 	readonly host: string;
 	readonly port: number;
 	readonly password: string | null;
+	/** 是否信任反向代理透传的 X-Forwarded-* 头；默认 false。 */
+	readonly trustProxy: boolean;
 }
 
 export interface ParseServerArgsOptions {
@@ -46,6 +48,7 @@ export function parseServerArgs(
 	let webRoot = path.join(repoRoot, "packages", "web", "dist");
 	let host = DEFAULT_HOST;
 	let port = DEFAULT_PORT;
+	let trustProxy = parseTrustProxyEnv(env[TRUST_PROXY_ENV]);
 
 	for (let index = 0; index < args.length; index += 1) {
 		const flag = args[index];
@@ -92,6 +95,12 @@ export function parseServerArgs(
 			case "--port":
 				port = parsePort(readValue());
 				break;
+			case "--trust-proxy":
+				trustProxy = true;
+				break;
+			case "--no-trust-proxy":
+				trustProxy = false;
+				break;
 			default:
 				throw new Error(`未知参数 ${flag}\n${SERVER_USAGE}`);
 		}
@@ -113,7 +122,14 @@ export function parseServerArgs(
 			envPassword === undefined || envPassword.length === 0
 				? null
 				: envPassword,
+		trustProxy,
 	};
+}
+
+function parseTrustProxyEnv(raw: string | undefined): boolean {
+	if (raw === undefined) return false;
+	const normalized = raw.trim().toLowerCase();
+	return normalized === "1" || normalized === "true";
 }
 
 function parseHttpUrl(value: string, flag: string): string {

@@ -33,6 +33,7 @@ async function main(args: readonly string[]): Promise<void> {
 		host: config.host,
 		port: config.port,
 		password: config.password,
+		trustProxy: config.trustProxy,
 		docsRoot: config.docsRoot,
 		...(config.assistantWebSearch === null
 			? {}

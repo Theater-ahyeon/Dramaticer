@@ -32,6 +32,7 @@ import {
 } from "@dramaticer/core";
 import type {
 	ApiErrorCode,
+	ApiErrorResponse,
 	HealthView,
 	NodeImage,
 	SandboxVendorAssetUrls,
@@ -56,13 +57,20 @@ import {
 	AssistantRunCoordinator,
 } from "./assistant.js";
 import {
+	DEFAULT_SESSION_TTL_MS,
+	type LoginRateLimiter,
 	type SessionStore,
 	assertBindAllowed,
+	buildClearSessionCookie,
 	buildSessionCookie,
+	createLoginRateLimiter,
 	createSessionStore,
 	isAllowedOrigin,
+	isSecureRequest,
 	isUnsafeMethod,
 	readSessionToken,
+	resolveClientIp,
+	resolveSessionsFilePath,
 	verifyPassword,
 } from "./auth.js";
 import {
@@ -81,6 +89,7 @@ import {
 	LanAccessController,
 	handleLanRoute,
 	isLocalManagementClient,
+	isLoopbackSocketAddress,
 } from "./lan-access.js";
 import {
 	type MaintenanceState,
@@ -167,6 +176,10 @@ export interface StartServerOptions {
 	readonly host: string;
 	readonly port: number;
 	readonly password: string | null;
+	/** 是否信任反向代理透传的 X-Forwarded-* 头；默认 false（直连安全默认）。 */
+	readonly trustProxy?: boolean;
+	/** 登录会话有效期（毫秒）；默认 30 天。 */
+	readonly sessionTtlMs?: number;
 	readonly maxJsonBodyBytes?: number;
 	/** 不设置时不提供对话接口。 */
 	readonly channels?: ServerChannelsOptions;
@@ -200,7 +213,10 @@ interface HandlerOptions {
 	readonly store: StoryStore;
 	readonly webRoot: string;
 	readonly password: string | null;
+	readonly trustProxy: boolean;
+	readonly sessionTtlMs: number;
 	readonly sessions: SessionStore;
+	readonly loginRateLimiter: LoginRateLimiter;
 	readonly lanAccess: LanAccessController;
 	readonly viaLanListener: boolean;
 	readonly maxJsonBodyBytes: number;
@@ -246,7 +262,14 @@ export async function startServer(
 			? null
 			: options.password;
 	assertBindAllowed(options.host, password);
+	const trustProxy = options.trustProxy ?? false;
+	const sessionTtlMs = options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
 	const log = options.log ?? ((line: string) => console.log(line));
+	if (trustProxy && password === null) {
+		log(
+			"提示：已开启反向代理信任（--trust-proxy）但未设置访问密码（DRAMATICER_SERVER_PASSWORD）；若面向公网暴露，请设置密码或由反代层鉴权",
+		);
+	}
 	const docsIndex = await AssistantDocsIndex.load(
 		options.docsRoot ?? path.join(repoRoot, "docs"),
 	);
@@ -262,7 +285,9 @@ export async function startServer(
 			? emptyImagesConfig()
 			: await loadImagesConfig(images.path, imagesEnv);
 	const imagesMediaDir =
-		images?.mediaDir ?? path.join(path.dirname(options.dbPath), "images");
+		images?.mediaDir ??
+		options.mediaDir ??
+		path.join(path.dirname(options.dbPath), "images");
 	const baseExtensions = withCanonHostExtensions(
 		options.extensions ?? createStCompatHostExtensions(),
 	);
@@ -578,7 +603,18 @@ export async function startServer(
 		visualStageRouteExtension,
 		cardExportRouteExtension,
 	];
-	const sessions = createSessionStore();
+	const sessionsFilePath = store.isFileBacked()
+		? resolveSessionsFilePath(options.dbPath)
+		: null;
+	const sessions = createSessionStore({
+		filePath: sessionsFilePath,
+		ttlMs: sessionTtlMs,
+		now: options.now,
+		log,
+	});
+	const loginRateLimiter = createLoginRateLimiter({
+		now: options.now,
+	});
 	const shutdownToken = normalizeShutdownToken(options.shutdownToken);
 	let closeSelf: () => Promise<void> = async () => {};
 	const triggerShutdown = (): void => {
@@ -592,7 +628,10 @@ export async function startServer(
 		store,
 		webRoot: options.webRoot,
 		password,
+		trustProxy,
+		sessionTtlMs,
 		sessions,
+		loginRateLimiter,
 		maxJsonBodyBytes,
 		runtime,
 		scopeManager,
@@ -663,6 +702,7 @@ export async function startServer(
 	const close = async (): Promise<void> => {
 		if (closed) return;
 		closed = true;
+		loginRateLimiter.clear();
 		await lanAccess.close();
 		await turns.abortAll();
 		await assistantRuns.abortAll();
@@ -743,7 +783,11 @@ async function handleRequest(
 	const method = req.method ?? "GET";
 	if (
 		isUnsafeMethod(method) &&
-		!isAllowedOrigin(req.headers.origin, req.headers.host)
+		!isAllowedOrigin(req.headers.origin, req.headers.host, {
+			trustProxy: options.trustProxy,
+			forwardedHost: req.headers["x-forwarded-host"],
+			forwardedProto: req.headers["x-forwarded-proto"],
+		})
 	) {
 		throw new HttpError(403, "forbidden", "请求来源不被允许");
 	}
@@ -793,6 +837,21 @@ async function handleRequest(
 		if (options.password === null) {
 			throw new HttpError(400, "bad_request", "服务没有设置访问密码");
 		}
+		const clientIp = resolveClientIp(req, options.trustProxy);
+		const limit = options.loginRateLimiter.check(clientIp);
+		if (!limit.allowed) {
+			const errorBody: ApiErrorResponse = {
+				error: {
+					code: "too_many_requests",
+					message: `登录失败次数过多，请在 ${limit.retryAfterSeconds} 秒后再试`,
+					details: { retryAfterSeconds: limit.retryAfterSeconds },
+				},
+			};
+			sendJson(res, 429, errorBody, {
+				"Retry-After": String(limit.retryAfterSeconds),
+			});
+			return;
+		}
 		const body = await readJsonBody(req, options.maxJsonBodyBytes);
 		if (
 			!isJsonObject(body) ||
@@ -804,10 +863,30 @@ async function handleRequest(
 			});
 		}
 		if (!verifyPassword(body.password, options.password)) {
+			options.loginRateLimiter.recordFailure(clientIp);
 			throw new HttpError(401, "unauthorized", "密码错误");
 		}
+		options.loginRateLimiter.reset(clientIp);
 		const token = options.sessions.create();
-		sendEmpty(res, 204, { "Set-Cookie": buildSessionCookie(token) });
+		sendEmpty(res, 204, {
+			"Set-Cookie": buildSessionCookie(token, {
+				secure: isSecureRequest(req, options.trustProxy),
+				maxAgeSeconds: Math.floor(options.sessionTtlMs / 1000),
+			}),
+		});
+		return;
+	}
+	if (url.pathname === "/api/logout") {
+		requireMethod(method, ["POST"]);
+		const token = readSessionToken(req.headers.cookie);
+		if (token !== null) {
+			options.sessions.revoke(token);
+		}
+		sendEmpty(res, 204, {
+			"Set-Cookie": buildClearSessionCookie({
+				secure: isSecureRequest(req, options.trustProxy),
+			}),
+		});
 		return;
 	}
 	if (
@@ -839,7 +918,11 @@ async function handleRequest(
 			throw new HttpError(401, "unauthorized", "需要先登录");
 		}
 		if (url.pathname.startsWith("/api/lan/")) {
-			if (!isLocalManagementClient(req, options.viaLanListener)) {
+			if (
+				!isLocalManagementClient(req, options.viaLanListener) ||
+				(options.trustProxy &&
+					!isLoopbackSocketAddress(resolveClientIp(req, true)))
+			) {
 				throw new HttpError(403, "forbidden", "局域网管理接口仅限本机访问");
 			}
 			await handleLanRoute({
@@ -938,10 +1021,16 @@ function normalizeShutdownToken(raw: string | null | undefined): string | null {
 
 function hasLocalShutdownAuth(
 	req: http.IncomingMessage,
-	options: Pick<HandlerOptions, "shutdownToken" | "viaLanListener">,
+	options: Pick<
+		HandlerOptions,
+		"shutdownToken" | "viaLanListener" | "trustProxy"
+	>,
 ): boolean {
 	if (options.shutdownToken === null) return false;
 	if (!isLocalManagementClient(req, options.viaLanListener)) return false;
+	if (options.trustProxy && req.headers["x-forwarded-for"] !== undefined) {
+		return false;
+	}
 	if (
 		req.headers.origin !== undefined ||
 		req.headers["sec-fetch-site"] !== undefined
