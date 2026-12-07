@@ -5,14 +5,15 @@ import {
 	localizeMemoryParagraph,
 	localizeSegmentName,
 } from "./memory-localize";
-import type {
-	MemoryView,
-	NotebookPage,
-	NotebookVersionView,
-	Page,
-	ProblemRenderer,
-	Statement,
-	WriteMemoryFn,
+import {
+	type MemoryView,
+	type NotebookPage,
+	type NotebookVersionView,
+	type Page,
+	type ProblemRenderer,
+	type Statement,
+	type WriteMemoryFn,
+	playFloorPath,
 } from "./memory-types";
 import { exportStoryWikiZipFile } from "./story-export";
 import { Editable, TLink, errorText, isImeComposing, sp, useToast } from "./ui";
@@ -357,25 +358,42 @@ function NotebookBlock({
 						<p className="muted">暂无</p>
 					) : (
 						<ul className="nbpast">
-							{page.past.map((entry, index) => (
-								<li key={`${entry.nodeId ?? ""}-${index}`}>
-									<span className="num">
-										{anchor(entry.fromFloor, entry.toFloor)}
-									</span>{" "}
-									<Editable
-										as="span"
-										value={localizeMemoryParagraph(entry.text)}
-										onCommit={(text) =>
-											void save({
-												section: "past",
-												past: page.past.map((item, at) =>
-													at === index ? { ...item, text } : item,
-												),
-											})
-										}
-									/>
-								</li>
-							))}
+							{page.past.map((entry, index) => {
+								const floorLabel = anchor(entry.fromFloor, entry.toFloor);
+								const targetFloor = entry.fromFloor ?? entry.toFloor;
+								return (
+									<li key={`${entry.nodeId ?? ""}-${index}`}>
+										{floorLabel === "" ? null : targetFloor !== null &&
+											targetFloor > 0 ? (
+											<>
+												<TLink
+													className="num mem-floor-link"
+													to={playFloorPath(storyId, targetFloor)}
+													title={`跳转到正文第 ${targetFloor} 楼`}
+												>
+													{floorLabel}
+												</TLink>{" "}
+											</>
+										) : (
+											<>
+												<span className="num">{floorLabel}</span>{" "}
+											</>
+										)}
+										<Editable
+											as="span"
+											value={localizeMemoryParagraph(entry.text)}
+											onCommit={(text) =>
+												void save({
+													section: "past",
+													past: page.past.map((item, at) =>
+														at === index ? { ...item, text } : item,
+													),
+												})
+											}
+										/>
+									</li>
+								);
+							})}
 						</ul>
 					)}
 				</div>
@@ -666,7 +684,13 @@ export function MemoryWikiPanel({
 						<h2>{page.name}</h2>
 						<span className="pill teal">{localizeSegmentName(page.kind)}</span>
 						{page.uptoFloor > 0 ? (
-							<span className="pill mute">写到第 {page.uptoFloor} 楼</span>
+							<TLink
+								className="pill mute mem-floor-link"
+								to={playFloorPath(storyId, page.uptoFloor)}
+								title={`跳转到正文第 ${page.uptoFloor} 楼`}
+							>
+								写到第 {page.uptoFloor} 楼
+							</TLink>
 						) : null}
 						<div className="page-head-acts">
 							<button
@@ -851,14 +875,33 @@ export function MemoryWikiPanel({
 														}
 													/>
 													<div className="m">
-														<span className="num">
-															{statement.old &&
-															statement.validUntilFloor !== null
-																? `至第 ${statement.validUntilFloor} 楼`
-																: statement.floorNo === null
-																	? ""
-																	: `第 ${statement.floorNo} 楼`}
-														</span>
+														{(() => {
+															const targetFloor =
+																statement.old &&
+																statement.validUntilFloor !== null
+																	? statement.validUntilFloor
+																	: statement.floorNo;
+															const floorText =
+																statement.old &&
+																statement.validUntilFloor !== null
+																	? `至第 ${statement.validUntilFloor} 楼`
+																	: statement.floorNo === null
+																		? ""
+																		: `第 ${statement.floorNo} 楼`;
+															if (floorText === "") return null;
+															if (targetFloor !== null && targetFloor > 0) {
+																return (
+																	<TLink
+																		className="num mem-floor-link"
+																		to={playFloorPath(storyId, targetFloor)}
+																		title={`跳转到正文第 ${targetFloor} 楼`}
+																	>
+																		{floorText}
+																	</TLink>
+																);
+															}
+															return <span className="num">{floorText}</span>;
+														})()}
 														{statement.source === "player" ? (
 															<span className="pill gold src">你改的</span>
 														) : (

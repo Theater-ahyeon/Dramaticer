@@ -8,6 +8,7 @@ import {
 	MemoryStateTab,
 	MemoryTimelineTab,
 } from "./MemoryLedgerTabs";
+import { MemoryRelationGraph } from "./MemoryRelationGraph";
 import { MemoryWikiPanel } from "./MemoryWikiPanel";
 import { usePaletteCommands } from "./Shell";
 import {
@@ -59,6 +60,13 @@ export function Memory() {
 			tab === "canon" ? api.getStoryCanonPage(storyId) : Promise.resolve(null),
 		[storyId, tab],
 	);
+	const codex = useLoad(
+		() =>
+			tab === "graph"
+				? api.getCodex(storyId).catch(() => null)
+				: Promise.resolve(null),
+		[storyId, tab],
+	);
 	const pageParam = search.get("page");
 	const focus = search.get("focus");
 	const eventParam = search.get("event");
@@ -75,6 +83,7 @@ export function Memory() {
 		useCallback(
 			() => [
 				{ label: "记忆 · 故事记事", run: () => goTab("wiki") },
+				{ label: "记忆 · 关系图谱", run: () => goTab("graph") },
 				{ label: "记忆 · 原著", run: () => goTab("canon") },
 				{ label: "记忆 · 此刻局面", run: () => goTab("state") },
 				{ label: "记忆 · 秘密", run: () => goTab("secret") },
@@ -254,6 +263,16 @@ export function Memory() {
 				/>
 			) : null}
 
+			{tab === "graph" ? (
+				<MemoryRelationGraph
+					storyId={storyId}
+					data={data}
+					codexProfiles={codex.data?.profiles}
+					codexRelations={codex.data?.relations}
+					onOpenPage={selectPage}
+				/>
+			) : null}
+
 			{tab === "state" ? (
 				<MemoryStateTab
 					storyId={storyId}
@@ -267,6 +286,7 @@ export function Memory() {
 
 			{tab === "secret" ? (
 				<MemorySecretTab
+					storyId={storyId}
 					data={data}
 					fieldErrorKey={fieldError?.key ?? null}
 					onWrite={write}
@@ -276,6 +296,7 @@ export function Memory() {
 
 			{tab === "line" ? (
 				<MemoryTimelineTab
+					storyId={storyId}
 					data={data}
 					focus={focus}
 					onWrite={write}

@@ -22,26 +22,10 @@ import {
 	show,
 } from "./view-shared.js";
 
+export * from "./epistemic.js";
+export * from "./view-context.js";
 export { REFLECTION_EVENT_SOURCE } from "./view-shared.js";
-export {
-	type ContextBreakdownCategory,
-	type ContextBreakdownItem,
-	readContextBreakdown,
-} from "./view-context.js";
-export {
-	type MemorySecret,
-	collectPositiveBeliefLines,
-	formatKnowerOnlySecretLine,
-	readMemorySecrets,
-} from "./epistemic.js";
-export {
-	type WikiPage,
-	type WikiStatement,
-	type WikiStatementEdit,
-	compileWikiPage,
-	compileWikiPages,
-	editWikiStatement,
-} from "./view-wiki.js";
+export * from "./view-wiki.js";
 
 /**
  * 记忆页与停靠栏读的视图。记录只追加；状态、秘密、百科页面都是从记录与
@@ -90,6 +74,9 @@ export interface MemoryTimelineScene {
 	readonly id: string;
 	readonly title: string;
 	readonly floors: number;
+	readonly startFloorNo?: number | null;
+	readonly endFloorNo?: number | null;
+	readonly chapterNo?: number;
 	readonly summary: string;
 	readonly present: readonly string[];
 	readonly changes: readonly string[];
@@ -105,6 +92,12 @@ export interface MemoryPref {
 	readonly locked: boolean;
 }
 
+const formatPathPrefix = (path: readonly string[]): string => {
+	const owner = translateLedgerOwner(path);
+	const field = translateLedgerField(path.at(-1) ?? "");
+	return path.length > 1 ? `${owner} · ${field}` : owner;
+};
+
 /** 当前路径上的全部记录：自动记录的事件、结算写下的事实、章末反思。 */
 export function readMemoryRecords(
 	store: StoryStore,
@@ -114,38 +107,34 @@ export function readMemoryRecords(
 ): MemoryRecord[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	if (anchor === null) return [];
-	const index = indexPath(store, anchor);
+	const { floorOf } = indexPath(store, anchor);
 	const quotes = store.getMemoryEventQuotes(storyId);
-	const records: MemoryRecord[] = [];
-	for (const event of store.getEventsForPath(anchor, { limit: 1000 })) {
-		records.push({
-			id: event.id,
-			kind: event.source === REFLECTION_EVENT_SOURCE ? "reflection" : "event",
-			nodeId: event.sourceNodeId,
-			floorNo: index.floorOf.get(event.sourceNodeId) ?? 0,
-			text: event.text,
-			entities: event.participants,
-			storyTime: event.storyTime,
-			importance: event.importance,
-			quote: quotes.get(event.id) ?? null,
-			source: event.source,
-		});
-	}
+	const records: MemoryRecord[] = store
+		.getEventsForPath(anchor, { limit: 1000 })
+		.map((e) => ({
+			id: e.id,
+			kind: e.source === REFLECTION_EVENT_SOURCE ? "reflection" : "event",
+			nodeId: e.sourceNodeId,
+			floorNo: floorOf.get(e.sourceNodeId) ?? 0,
+			text: e.text,
+			entities: e.participants,
+			storyTime: e.storyTime,
+			importance: e.importance,
+			quote: quotes.get(e.id) ?? null,
+			source: e.source,
+		}));
 	for (const diff of store.getStateDiffsAlongPath(anchor)) {
 		if (NON_STATE_NAMESPACES.has(diff.path[0] ?? "")) continue;
-		const owner = translateLedgerOwner(diff.path);
-		const field = translateLedgerField(diff.path[diff.path.length - 1] ?? "");
-		const prefix = diff.path.length > 1 ? `${owner} · ${field}` : owner;
-		const displayValue = translateLedgerDisplayValue(diff.value);
+		const prefix = formatPathPrefix(diff.path);
 		records.push({
 			id: `fact:${diff.id}`,
 			kind: "fact",
 			nodeId: diff.nodeId,
-			floorNo: index.floorOf.get(diff.nodeId) ?? 0,
+			floorNo: floorOf.get(diff.nodeId) ?? 0,
 			text:
 				diff.op === "delete"
 					? `${prefix}：不再成立`
-					: `${prefix}：${show(displayValue)}`,
+					: `${prefix}：${show(translateLedgerDisplayValue(diff.value))}`,
 			entities: diff.path.slice(1, 2),
 			storyTime: diff.storyTime?.start ?? null,
 			importance: null,
@@ -153,7 +142,7 @@ export function readMemoryRecords(
 			source: diff.source,
 		});
 	}
-	records.sort((left, right) => left.floorNo - right.floorNo);
+	records.sort((a, b) => a.floorNo - b.floorNo);
 	return records.slice(-limit);
 }
 
@@ -189,7 +178,7 @@ export function readMemoryState(
 ): MemoryStateItem[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	if (anchor === null) return [];
-	const index = indexPath(store, anchor);
+	const { floorOf } = indexPath(store, anchor);
 	const edits = readEffectiveEdits(store, storyId, anchor, "state");
 	const byKey = new Map<string, StateDiff[]>();
 	for (const diff of store.getStateDiffsAlongPath(anchor)) {
@@ -201,36 +190,36 @@ export function readMemoryState(
 	}
 	const items: MemoryStateItem[] = [];
 	for (const [target, diffs] of byKey) {
-		const latest = diffs[diffs.length - 1];
+		const latest = diffs.at(-1);
 		if (latest === undefined || latest.op === "delete") continue;
-		const path = latest.path;
+		const { path } = latest;
+		const field = path.at(-1) ?? "";
 		items.push({
 			target,
 			path,
 			owner: path.slice(0, -1).join(" · ") || (path[0] ?? ""),
-			item: path[path.length - 1] ?? "",
+			item: field,
 			ownerLabel: translateLedgerOwner(path),
-			itemLabel: translateLedgerField(path[path.length - 1] ?? ""),
+			itemLabel: translateLedgerField(field),
 			valueLabel: translateLedgerDisplayValue(latest.value) as JsonValue,
 			value: latest.value as JsonValue,
 			nodeId: latest.nodeId,
-			floorNo: index.floorOf.get(latest.nodeId) ?? 0,
+			floorNo: floorOf.get(latest.nodeId) ?? 0,
 			source: latest.source,
 			locked: edits.get(target)?.locked === true,
-			history: diffs.map((diff) => ({
-				value: diff.op === "delete" ? null : (diff.value as JsonValue),
-				nodeId: diff.nodeId,
-				floorNo: index.floorOf.get(diff.nodeId) ?? 0,
-				source: diff.source,
+			history: diffs.map((d) => ({
+				value: d.op === "delete" ? null : (d.value as JsonValue),
+				nodeId: d.nodeId,
+				floorNo: floorOf.get(d.nodeId) ?? 0,
+				source: d.source,
 			})),
 		});
 	}
-	items.sort((left, right) =>
-		left.owner === right.owner
-			? left.item.localeCompare(right.item)
-			: left.owner.localeCompare(right.owner),
+	return items.sort((a, b) =>
+		a.owner === b.owner
+			? a.item.localeCompare(b.item)
+			: a.owner.localeCompare(b.owner),
 	);
-	return items;
 }
 
 /** 时间线：当前路径上每一场的摘要；玩家改过的摘要以修改为准。 */
@@ -241,28 +230,34 @@ export function readMemoryTimeline(
 ): MemoryTimelineScene[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	if (anchor === null) return [];
+	const { floorOf } = indexPath(store, anchor);
 	const edits = readEffectiveEdits(store, storyId, anchor, "summary");
-	return store.listSceneArchivesAlongPath(anchor).map((archive, position) => {
+	const reviewFloors = store
+		.listDirectorChapterReviewsAlongPath(anchor)
+		.flatMap((r) => {
+			const no = floorOf.get(r.nodeId);
+			return no === undefined ? [] : [no];
+		});
+	return store.listSceneArchivesAlongPath(anchor).map((archive, pos) => {
 		const edit = edits.get(archive.endNodeId);
-		const override =
-			isJsonObject(edit?.value) && typeof edit.value.text === "string"
-				? edit.value.text
-				: null;
+		const startFloorNo = floorOf.get(archive.startNodeId) ?? null;
+		const endFloorNo = floorOf.get(archive.endNodeId) ?? null;
+		const ref = startFloorNo ?? endFloorNo ?? 0;
 		return {
 			id: archive.endNodeId,
-			title: `第 ${position + 1} 场`,
+			title: `第 ${pos + 1} 场`,
 			floors: archive.floorCount,
-			summary: override ?? archive.summary,
+			startFloorNo,
+			endFloorNo,
+			chapterNo: 1 + reviewFloors.filter((f) => f < ref).length,
+			summary: isJsonObject(edit?.value)
+				? str(edit.value.text, archive.summary)
+				: archive.summary,
 			present: archive.present,
-			changes: archive.stateChanges.map((change) => {
-				const owner = translateLedgerOwner(change.path);
-				const field = translateLedgerField(
-					change.path[change.path.length - 1] ?? "",
-				);
-				const prefix = change.path.length > 1 ? `${owner} · ${field}` : owner;
-				const changeText = String(translateLedgerDisplayValue(change.change));
-				return `${prefix}：${changeText}`;
-			}),
+			changes: archive.stateChanges.map(
+				(c) =>
+					`${formatPathPrefix(c.path)}：${String(translateLedgerDisplayValue(c.change))}`,
+			),
 			locked: edit?.locked === true,
 		};
 	});
@@ -274,6 +269,16 @@ const USER_WILL_KIND_LABELS: Readonly<Record<string, string>> = {
 	correction: "你纠正过",
 };
 
+const str = (v: unknown, fallback = ""): string =>
+	typeof v === "string" ? v : fallback;
+
+const readWillTable = (store: StoryStore, anchor: string) => {
+	const state = store.getStateSnapshot(anchor).state as unknown;
+	return isJsonObject(state) && isJsonObject(state.userWill)
+		? state.userWill
+		: null;
+};
+
 /** 偏好：台账里的用户意志；停用的条目从台账移除，但留在修改表里可以恢复。 */
 export function readMemoryPrefs(
 	store: StoryStore,
@@ -282,40 +287,42 @@ export function readMemoryPrefs(
 ): MemoryPref[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	if (anchor === null) return [];
-	const index = indexPath(store, anchor);
+	const { floorOf } = indexPath(store, anchor);
 	const prefs: MemoryPref[] = [];
 	const active = new Set<string>();
 	const edits = readEffectiveEdits(store, storyId, anchor, "pref");
-	const state = store.getStateSnapshot(anchor).state as unknown;
-	const wills = isJsonObject(state) ? state.userWill : undefined;
-	if (isJsonObject(wills)) {
-		for (const [id, entry] of Object.entries(wills)) {
-			if (!isJsonObject(entry) || typeof entry.text !== "string") continue;
-			active.add(id);
-			const floor =
-				typeof entry.sourceNodeId === "string"
-					? index.floorOf.get(entry.sourceNodeId)
-					: undefined;
-			const kind = typeof entry.kind === "string" ? entry.kind : "correction";
-			prefs.push({
-				id,
-				text: entry.text,
-				kind,
-				origin: `${USER_WILL_KIND_LABELS[kind] ?? "偏好"}${floor === undefined ? "" : ` · 第 ${floor} 楼`}`,
-				disabled: false,
-				locked: edits.get(id)?.locked === true,
-			});
-		}
+	for (const [id, entry] of Object.entries(
+		readWillTable(store, anchor) ?? {},
+	)) {
+		if (!isJsonObject(entry) || typeof entry.text !== "string") continue;
+		active.add(id);
+		const floor =
+			typeof entry.sourceNodeId === "string"
+				? floorOf.get(entry.sourceNodeId)
+				: undefined;
+		const kind = str(entry.kind, "correction");
+		prefs.push({
+			id,
+			text: entry.text,
+			kind,
+			origin: `${USER_WILL_KIND_LABELS[kind] ?? "偏好"}${floor === undefined ? "" : ` · 第 ${floor} 楼`}`,
+			disabled: false,
+			locked: edits.get(id)?.locked === true,
+		});
 	}
 	for (const [target, edit] of edits) {
-		if (active.has(target) || !edit.disabled || !isJsonObject(edit.value))
+		if (
+			active.has(target) ||
+			!edit.disabled ||
+			!isJsonObject(edit.value) ||
+			typeof edit.value.text !== "string"
+		) {
 			continue;
-		if (typeof edit.value.text !== "string") continue;
+		}
 		prefs.push({
 			id: target,
 			text: edit.value.text,
-			kind:
-				typeof edit.value.kind === "string" ? edit.value.kind : "correction",
+			kind: str(edit.value.kind, "correction"),
 			origin: "已停用",
 			disabled: true,
 			locked: edit.locked,
@@ -332,26 +339,19 @@ export function writeMemoryPref(
 ): void {
 	const anchor = store.getHead(storyId)?.id ?? null;
 	if (anchor === null) throw new Error("故事还没有楼层，无法记录偏好");
-	const state = store.getStateSnapshot(anchor).state as unknown;
-	const wills =
-		isJsonObject(state) && isJsonObject(state.userWill) ? state.userWill : {};
-	const previous = readEffectiveEdits(store, storyId, anchor, "pref");
+	const wills = readWillTable(store, anchor) ?? {};
 	const id = input.id ?? userWillStableId(input.text ?? "");
-	const stored = isJsonObject(wills[id])
-		? wills[id]
-		: (previous.get(id)?.value ?? null);
+	const stored =
+		wills[id] ??
+		readEffectiveEdits(store, storyId, anchor, "pref").get(id)?.value;
 	const base = isJsonObject(stored) ? stored : null;
-	const text = input.text ?? (typeof base?.text === "string" ? base.text : "");
-	if (text.trim().length === 0) throw new Error("偏好不能为空");
+	const text = (input.text ?? str(base?.text)).trim();
+	if (text.length === 0) throw new Error("偏好不能为空");
 	const value = {
-		kind: typeof base?.kind === "string" ? base.kind : "correction",
-		text: text.trim(),
-		sourceNodeId:
-			typeof base?.sourceNodeId === "string" ? base.sourceNodeId : anchor,
-		createdAt:
-			typeof base?.createdAt === "string"
-				? base.createdAt
-				: new Date().toISOString(),
+		kind: str(base?.kind, "correction"),
+		text,
+		sourceNodeId: str(base?.sourceNodeId, anchor),
+		createdAt: str(base?.createdAt, new Date().toISOString()),
 	};
 	const disabled = input.disabled === true;
 	editState(store, storyId, anchor, ["userWill", id], disabled ? null : value);

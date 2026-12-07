@@ -3,10 +3,16 @@ import { runPlanPhases } from "../src/background/plan-prepare.js";
 import { buildSelfCheckList } from "../src/background/plan-review.js";
 import {
 	CODEX_LOOKUP_TOOL_NAME,
+	SECRET_ACQUISITIONS,
+	SECRET_ACQUISITION_LABELS,
 	createProfileSlotProvider,
 	executeReadTool,
 	executeWorkspaceReadTool,
+	formatKnowerOnlySecretLine,
+	isSecretAcquisition,
+	parseSecretAcquisition,
 	readMemorySecrets,
+	readMemoryTimeline,
 	renderCodexSceneL1,
 	renderSituationCard,
 } from "../src/index.js";
@@ -275,5 +281,174 @@ describe("正向认知建模：零粉红大象与知情解锁", () => {
 		const combined = capturedPrompts.join("\n");
 		expect(combined.length).toBeGreaterThan(0);
 		assertZeroNegativeEpistemic(combined);
+	});
+
+	it("秘密获知途径（direct/witnessed/hearsay/inferred）零 LLM 透传并兼容无字段旧数据", () => {
+		expect(SECRET_ACQUISITIONS).toEqual([
+			"direct",
+			"witnessed",
+			"hearsay",
+			"inferred",
+		]);
+		expect(SECRET_ACQUISITION_LABELS).toEqual({
+			direct: "亲历",
+			witnessed: "目击",
+			hearsay: "转述",
+			inferred: "推测",
+		});
+		expect(isSecretAcquisition("witnessed")).toBe(true);
+		expect(isSecretAcquisition("guessed")).toBe(false);
+		expect(parseSecretAcquisition(" hearsay ")).toBe("hearsay");
+		expect(parseSecretAcquisition("unknown")).toBeUndefined();
+
+		const { store } = openTempStore();
+		store.createStory({ id: "s-acq", title: "获知途径测试" });
+		const n1 = store.appendNode({
+			id: "n1",
+			storyId: "s-acq",
+			parentId: null,
+			role: "user",
+			raw: "推开阁楼木门。",
+		});
+		const a1 = store.appendNode({
+			id: "a1",
+			storyId: "s-acq",
+			parentId: n1.id,
+			role: "assistant",
+			raw: "林雪听见门后传来低语。",
+		});
+
+		// 手动写入带 acquisition 的秘密、无 acquisition 的旧格式秘密、非法值秘密
+		store.savePlayerEdit({
+			storyId: "s-acq",
+			nodeId: a1.id,
+			kind: "secret",
+			target: "manual-1",
+			value: {
+				text: "阁楼暗格藏着旧账本",
+				knowers: ["林雪"],
+				mistakenBeliefs: { 陈默: "以为账本早已烧毁" },
+				acquisition: "witnessed",
+			},
+			locked: true,
+		});
+		store.savePlayerEdit({
+			storyId: "s-acq",
+			nodeId: a1.id,
+			kind: "secret",
+			target: "manual-legacy",
+			value: {
+				text: "门锁曾被撬动过",
+				knowers: ["陈默"],
+				mistakenBeliefs: {},
+			},
+			locked: true,
+		});
+		store.savePlayerEdit({
+			storyId: "s-acq",
+			nodeId: a1.id,
+			kind: "secret",
+			target: "manual-invalid",
+			value: {
+				text: "非法途径值应静默忽略",
+				knowers: ["林雪"],
+				acquisition: "telepathy",
+			},
+			locked: true,
+		});
+
+		const secrets = readMemorySecrets(store, "s-acq", a1.id);
+		const s1 = secrets.find((item) => item.id === "manual-1");
+		const sLegacy = secrets.find((item) => item.id === "manual-legacy");
+		const sInvalid = secrets.find((item) => item.id === "manual-invalid");
+
+		expect(s1?.acquisition).toBe("witnessed");
+		expect(sLegacy?.acquisition).toBeUndefined();
+		expect(sInvalid?.acquisition).toBeUndefined();
+
+		const lineWithAcq = formatKnowerOnlySecretLine({
+			text: "阁楼暗格藏着旧账本",
+			knowers: ["林雪"],
+			acquisition: "witnessed",
+		});
+		expect(lineWithAcq).toBe(
+			"私密事实（仅知情者：林雪 · 途径：目击）：「阁楼暗格藏着旧账本」",
+		);
+		assertZeroNegativeEpistemic(lineWithAcq);
+
+		const lineLegacy = formatKnowerOnlySecretLine({
+			text: "门锁曾被撬动过",
+			knowers: ["陈默"],
+		});
+		expect(lineLegacy).toBe("私密事实（仅知情者：陈默）：「门锁曾被撬动过」");
+	});
+
+	it("readMemoryTimeline 透传每场的起止楼层号与章节号", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-tl", title: "时间线楼层" });
+		const f1 = store.appendNode({
+			id: "f1",
+			storyId: "s-tl",
+			parentId: null,
+			role: "user",
+			raw: "一",
+		});
+		const f2 = store.appendNode({
+			id: "f2",
+			storyId: "s-tl",
+			parentId: f1.id,
+			role: "assistant",
+			raw: "二",
+		});
+		const f3 = store.appendNode({
+			id: "f3",
+			storyId: "s-tl",
+			parentId: f2.id,
+			role: "user",
+			raw: "三",
+		});
+		const f4 = store.appendNode({
+			id: "f4",
+			storyId: "s-tl",
+			parentId: f3.id,
+			role: "assistant",
+			raw: "四",
+		});
+		store.saveSceneArchive({
+			endNodeId: f2.id,
+			storyId: "s-tl",
+			startNodeId: f2.id,
+			floorCount: 1,
+			boundary: "scene-ends",
+			present: ["林雪"],
+			summary: "第一场结束",
+			profiles: [],
+			informed: [],
+			stateChanges: [],
+			cluesOpened: [],
+			cluesClosed: [],
+		});
+		store.saveSceneArchive({
+			endNodeId: f4.id,
+			storyId: "s-tl",
+			startNodeId: f4.id,
+			floorCount: 1,
+			boundary: "scene-ends",
+			present: ["林雪", "陈默"],
+			summary: "第二场结束",
+			profiles: [],
+			informed: [],
+			stateChanges: [],
+			cluesOpened: [],
+			cluesClosed: [],
+		});
+
+		const timeline = readMemoryTimeline(store, "s-tl", f4.id);
+		expect(timeline).toHaveLength(2);
+		expect(timeline[0]?.startFloorNo).toBe(2);
+		expect(timeline[0]?.endFloorNo).toBe(2);
+		expect(timeline[0]?.chapterNo).toBe(1);
+		expect(timeline[1]?.startFloorNo).toBe(4);
+		expect(timeline[1]?.endFloorNo).toBe(4);
 	});
 });

@@ -58,6 +58,7 @@ import type {
 	SceneControl,
 	ScenePace,
 	SceneSegment,
+	SecretAcquisition,
 	SerialBookExport,
 	SerialView,
 	StateDiff,
@@ -77,8 +78,10 @@ export type {
 	ImportEntryKind,
 	ImportMode,
 	LedgerNumericBound,
+	MemorySecret,
 	NotebookVersion,
 	PlayerEdit,
+	SecretAcquisition,
 };
 
 /** 对某个楼层操作后返回新楼层与操作后的当前路径。 */

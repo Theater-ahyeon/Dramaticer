@@ -68,6 +68,63 @@ function readViewportHeight(): number {
 	return window.visualViewport?.height ?? window.innerHeight;
 }
 
+/** 解析路由查询参数 `?floor=<n>`：仅接受正整数，其余返回 null。 */
+export function parseFloorSearchParam(raw: string | null): number | null {
+	if (raw === null) return null;
+	const trimmed = raw.trim();
+	if (!/^[1-9]\d*$/.test(trimmed)) return null;
+	const parsed = Number(trimmed);
+	return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : null;
+}
+
+/**
+ * 在当前已加载路径里按 1-based 楼层号定位节点。
+ * 服务端 `/floors` 仅返回末尾 80 楼元数据；对更早楼层依据末尾节点偏移确定性推算精确楼层号，
+ * 确保跨 >200 楼分页拉取后仍能精确命中目标楼层。
+ */
+export function resolveFloorNodeByNo(
+	nodes: readonly { readonly id: string }[],
+	metaById: ReadonlyMap<string, { readonly no: number }>,
+	hasMore: boolean,
+	floorNo: number,
+):
+	| { readonly status: "found"; readonly nodeId: string }
+	| { readonly status: "load-older" }
+	| { readonly status: "not-found" } {
+	if (!Number.isInteger(floorNo) || floorNo < 1) {
+		return { status: "not-found" };
+	}
+	for (const node of nodes) {
+		if (metaById.get(node.id)?.no === floorNo) {
+			return { status: "found", nodeId: node.id };
+		}
+	}
+	let baseFloorNo: number | null = null;
+	for (let idx = nodes.length - 1; idx >= 0; idx -= 1) {
+		const node = nodes[idx];
+		const no = node === undefined ? undefined : metaById.get(node.id)?.no;
+		if (no !== undefined) {
+			baseFloorNo = no - idx;
+			break;
+		}
+	}
+	if (baseFloorNo === null && !hasMore && nodes.length > 0) {
+		baseFloorNo = 1;
+	}
+	if (baseFloorNo !== null) {
+		const targetIdx = floorNo - baseFloorNo;
+		const hit = targetIdx >= 0 ? nodes[targetIdx] : undefined;
+		if (hit !== undefined) {
+			return { status: "found", nodeId: hit.id };
+		}
+		if (floorNo < baseFloorNo && hasMore) {
+			return { status: "load-older" };
+		}
+		return { status: "not-found" };
+	}
+	return hasMore ? { status: "load-older" } : { status: "not-found" };
+}
+
 export function usePlaySession(storyId: string) {
 	const toast = useToast();
 	const toastRef = useRef(toast);
@@ -85,6 +142,7 @@ export function usePlaySession(storyId: string) {
 	const olderRef = useRef(false);
 	const failedFocusNodeRef = useRef<string | null>(null);
 	const pendingFloorNoRef = useRef<number | null>(null);
+	const handledFloorParamRef = useRef<string | null>(null);
 	const prevScrollHeightRef = useRef<number | null>(null);
 	const paginatorRef = useRef<ReturnType<
 		typeof createPlayPathPaginator
@@ -273,6 +331,8 @@ export function usePlaySession(storyId: string) {
 	const [replayBusy, setReplayBusy] = useState(false);
 	const [search, setSearch] = useSearchParams();
 	const focusNode = search.get("node");
+	const rawFloorParam = search.get("floor");
+	const focusFloor = parseFloorSearchParam(rawFloorParam);
 	const prevBgActiveRef = useRef(false);
 	const settledRefreshRef = useRef<() => void>(() => {});
 	const mutatingRef = useRef(false);
@@ -377,6 +437,7 @@ export function usePlaySession(storyId: string) {
 		setBlockedDomains([]);
 		setCompatNotice(null);
 		pendingFloorNoRef.current = null;
+		handledFloorParamRef.current = null;
 		failedFocusNodeRef.current = null;
 		setJumpedNodeId(null);
 		setOnce({});
@@ -785,10 +846,13 @@ export function usePlaySession(storyId: string) {
 	const jumpToNode = useCallback(
 		(nodeId: string) => {
 			setDockOpen(false);
+			pinnedToBottomRef.current = false;
+			cancelPendingAutoScroll();
 			setSearch(
 				(previous) => {
 					const next = new URLSearchParams(previous);
 					next.set("node", nodeId);
+					next.delete("floor");
 					return next;
 				},
 				{ replace: true },
@@ -808,7 +872,14 @@ export function usePlaySession(storyId: string) {
 				});
 			}
 		},
-		[setSearch, nodes, path.data?.hasMore, flashNode, loadOlderPage],
+		[
+			setSearch,
+			nodes,
+			path.data?.hasMore,
+			flashNode,
+			loadOlderPage,
+			cancelPendingAutoScroll,
+		],
 	);
 
 	const replayBackground = async (
@@ -1220,14 +1291,19 @@ export function usePlaySession(storyId: string) {
 		if (delta > 0) window.scrollBy(0, delta);
 	}, [nodes.length]);
 
-	// 流式输出与新楼层出现时：尊重 ?node= 定位，仅当用户贴近底部时按 rAF 合帧跟随。
+	// 流式输出与新楼层出现时：尊重 ?node= / ?floor= 定位，仅当用户贴近底部时按 rAF 合帧跟随。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 按楼层与流式内容增量跟随底部
 	useEffect(() => {
 		if (olderRef.current) {
 			olderRef.current = false;
 			return;
 		}
-		if (focusNode !== null) return;
+		if (
+			focusNode !== null ||
+			focusFloor !== null ||
+			pendingFloorNoRef.current !== null
+		)
+			return;
 		if (!pinnedToBottomRef.current) return;
 		scheduleAutoScroll();
 	}, [
@@ -1236,62 +1312,131 @@ export function usePlaySession(storyId: string) {
 		turn.streaming?.blocks,
 		turn.streaming === null,
 		focusNode,
+		focusFloor,
 		scheduleAutoScroll,
 	]);
 
+	const clearFloorParam = useCallback(() => {
+		setSearch(
+			(previous) => {
+				if (!previous.has("floor")) return previous;
+				const next = new URLSearchParams(previous);
+				next.delete("floor");
+				return next;
+			},
+			{ replace: true },
+		);
+	}, [setSearch]);
+
 	const jumpToFloorNo = useCallback(
 		(floorNo: number): boolean => {
-			const hit = nodes.find((item) => metaById.get(item.id)?.no === floorNo);
-			if (hit !== undefined) {
+			const resolved = resolveFloorNodeByNo(
+				nodes,
+				metaById,
+				path.data?.hasMore === true,
+				floorNo,
+			);
+			if (resolved.status === "found") {
 				pendingFloorNoRef.current = null;
-				jumpToNode(hit.id);
+				jumpToNode(resolved.nodeId);
 				return true;
 			}
-			const earliestNo =
-				nodes.length > 0 ? metaById.get(nodes[0]?.id ?? "")?.no : undefined;
-			if (earliestNo !== undefined && floorNo >= earliestNo) {
-				return false;
-			}
-			if (path.data?.hasMore === true) {
+			if (resolved.status === "load-older") {
 				pendingFloorNoRef.current = floorNo;
 				void loadOlderPage({
 					limit: PATH_MAX_LIMIT,
 					preserveScroll: false,
 				}).then((loaded) => {
-					if (!loaded) pendingFloorNoRef.current = null;
+					if (!loaded) {
+						pendingFloorNoRef.current = null;
+						clearFloorParam();
+					}
 				});
 				return true;
 			}
+			pendingFloorNoRef.current = null;
 			return false;
 		},
-		[nodes, metaById, path.data?.hasMore, jumpToNode, loadOlderPage],
+		[
+			nodes,
+			metaById,
+			path.data?.hasMore,
+			jumpToNode,
+			loadOlderPage,
+			clearFloorParam,
+		],
 	);
+
+	// 响应记忆出处直跳 `?floor=<n>`：等待路径与楼层编号加载就绪后自动定位并高亮，并清理查询参数避免重复跳转。
+	useEffect(() => {
+		if (rawFloorParam === null) {
+			handledFloorParamRef.current = null;
+			return;
+		}
+		if (focusFloor === null) {
+			clearFloorParam();
+			return;
+		}
+		if (path.loading || (floors.loading && floors.error === null)) return;
+		const token = `${storyId}:${focusFloor}`;
+		if (handledFloorParamRef.current === token) return;
+		handledFloorParamRef.current = token;
+		pinnedToBottomRef.current = false;
+		cancelPendingAutoScroll();
+		const started = jumpToFloorNo(focusFloor);
+		if (!started) {
+			clearFloorParam();
+			toastRef.current(`未找到第 ${focusFloor} 楼`);
+		}
+	}, [
+		storyId,
+		rawFloorParam,
+		focusFloor,
+		path.loading,
+		floors.loading,
+		floors.error,
+		jumpToFloorNo,
+		clearFloorParam,
+		cancelPendingAutoScroll,
+	]);
 
 	useEffect(() => {
 		const targetNo = pendingFloorNoRef.current;
 		if (targetNo === null) return;
-		const hit = nodes.find((item) => metaById.get(item.id)?.no === targetNo);
-		if (hit !== undefined) {
+		const resolved = resolveFloorNodeByNo(
+			nodes,
+			metaById,
+			path.data?.hasMore === true,
+			targetNo,
+		);
+		if (resolved.status === "found") {
 			pendingFloorNoRef.current = null;
-			jumpToNode(hit.id);
+			jumpToNode(resolved.nodeId);
 			return;
 		}
-		const earliestNo =
-			nodes.length > 0 ? metaById.get(nodes[0]?.id ?? "")?.no : undefined;
-		if (
-			(earliestNo !== undefined && targetNo >= earliestNo) ||
-			path.data?.hasMore !== true
-		) {
+		if (resolved.status === "not-found") {
 			pendingFloorNoRef.current = null;
+			clearFloorParam();
+			toastRef.current(`未找到第 ${targetNo} 楼`);
 			return;
 		}
 		void loadOlderPage({
 			limit: PATH_MAX_LIMIT,
 			preserveScroll: false,
 		}).then((loaded) => {
-			if (!loaded) pendingFloorNoRef.current = null;
+			if (!loaded) {
+				pendingFloorNoRef.current = null;
+				clearFloorParam();
+			}
 		});
-	}, [nodes, metaById, path.data?.hasMore, jumpToNode, loadOlderPage]);
+	}, [
+		nodes,
+		metaById,
+		path.data?.hasMore,
+		jumpToNode,
+		loadOlderPage,
+		clearFloorParam,
+	]);
 
 	const toggleFloorBookmark = useCallback(
 		(nodeId: string, floorNo: number | null, raw: string) => {
