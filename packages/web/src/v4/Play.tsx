@@ -408,16 +408,18 @@ export function Play() {
 						</aside>
 					) : null}
 					{session.stageModeOpen ? (
-						<Suspense fallback={null}>
-							<StageModeView
-								storyId={storyId}
-								dockTick={session.dockTick}
-								hasWorkflows={
-									(session.imageWorkflows.data?.workflows.length ?? 0) > 0
-								}
-								onClose={() => session.setStageModeOpen(false)}
-							/>
-						</Suspense>
+						<div className="stage-sticky-host">
+							<Suspense fallback={null}>
+								<StageModeView
+									storyId={storyId}
+									dockTick={session.dockTick}
+									hasWorkflows={
+										(session.imageWorkflows.data?.workflows.length ?? 0) > 0
+									}
+									onClose={() => session.setStageModeOpen(false)}
+								/>
+							</Suspense>
+						</div>
 					) : null}
 					{session.needsModel && !isEmptyStoryWelcome ? (
 						<output className="setup-banner play-setup-banner">

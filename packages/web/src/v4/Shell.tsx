@@ -1,4 +1,8 @@
-import type { GlobalSearchResponse, StoryView } from "@dramaticer/protocol";
+import type {
+	GlobalSearchHitView,
+	GlobalSearchResponse,
+	StoryView,
+} from "@dramaticer/protocol";
 import {
 	type ReactNode,
 	Suspense,
@@ -95,6 +99,24 @@ function lastStory(): string | null {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * 判断命令面板搜索命中行是否需要单独渲染 `hit.title`：
+ * 正文命中行已有「第 N 楼」胶囊与右侧「正文」标签，隐藏默认拼接的「第 N 楼 · 正文」避免三重重复。
+ */
+export function shouldShowPaletteHitTitle(
+	hit: Pick<GlobalSearchHitView, "kind" | "floorNo" | "title">,
+): boolean {
+	const trimmed = hit.title.trim();
+	if (trimmed === "") return false;
+	if (hit.kind === "prose" && hit.floorNo !== null) {
+		const redundant = new RegExp(
+			`^第\\s*${hit.floorNo}\\s*楼(?:\\s*[·•\\-—:：]?\\s*正文)?$`,
+		);
+		if (redundant.test(trimmed)) return false;
+	}
+	return true;
 }
 
 function forgetStory(): void {
@@ -1168,41 +1190,52 @@ function ShellInner() {
 							aria-modal="true"
 							aria-label="命令面板"
 						>
-							<input
-								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
-								autoFocus
-								placeholder="搜索页面、动作、故事正文、记忆与设定"
-								autoComplete="off"
-								value={query}
-								onChange={(event) => {
-									setQuery(event.target.value);
-									setSelected(0);
-								}}
-								onKeyDown={(event) => {
-									if (isImeComposing(event)) return;
-									if (event.key === "Escape") {
-										event.preventDefault();
-										setPalette(false);
-										return;
-									}
-									if (event.key === "ArrowDown") {
-										event.preventDefault();
-										setSelected((value) =>
-											paletteActions.length === 0
-												? 0
-												: Math.min(value + 1, paletteActions.length - 1),
-										);
-									}
-									if (event.key === "ArrowUp") {
-										event.preventDefault();
-										setSelected((value) => Math.max(value - 1, 0));
-									}
-									if (event.key === "Enter") {
-										event.preventDefault();
-										run(selected);
-									}
-								}}
-							/>
+							<div className="pal-head">
+								<input
+									// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
+									autoFocus
+									aria-label="搜索页面、动作、故事正文、记忆与设定"
+									placeholder="搜索页面、动作、故事正文、记忆与设定"
+									autoComplete="off"
+									value={query}
+									onChange={(event) => {
+										setQuery(event.target.value);
+										setSelected(0);
+									}}
+									onKeyDown={(event) => {
+										if (isImeComposing(event)) return;
+										if (event.key === "Escape") {
+											event.preventDefault();
+											setPalette(false);
+											return;
+										}
+										if (event.key === "ArrowDown") {
+											event.preventDefault();
+											setSelected((value) =>
+												paletteActions.length === 0
+													? 0
+													: Math.min(value + 1, paletteActions.length - 1),
+											);
+										}
+										if (event.key === "ArrowUp") {
+											event.preventDefault();
+											setSelected((value) => Math.max(value - 1, 0));
+										}
+										if (event.key === "Enter") {
+											event.preventDefault();
+											run(selected);
+										}
+									}}
+								/>
+								<button
+									type="button"
+									className="btn ghost sm pal-close"
+									aria-label="关闭命令面板"
+									onClick={() => setPalette(false)}
+								>
+									关闭
+								</button>
+							</div>
 							<ul ref={palListRef} aria-label="命令与跨故事检索结果">
 								{query.trim().length > 0 &&
 								commands.length > 0 &&
@@ -1320,12 +1353,14 @@ function ShellInner() {
 																	第 {hit.floorNo} 楼
 																</span>
 															) : null}
-															<span>
-																{renderSearchHighlight(
-																	hit.title,
-																	paletteSearch.query,
-																)}
-															</span>
+															{shouldShowPaletteHitTitle(hit) ? (
+																<span>
+																	{renderSearchHighlight(
+																		hit.title,
+																		paletteSearch.query,
+																	)}
+																</span>
+															) : null}
 														</div>
 														{hit.snippet.length > 0 ? (
 															<span
