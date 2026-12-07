@@ -5,14 +5,9 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { formatBytes } from "./format-bytes";
 import { exportBackupFile } from "./story-export";
 import { errorText } from "./ui";
-
-function formatBytes(bytes: number): string {
-	if (bytes < 1024) return `${bytes} B`;
-	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-	return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
 
 export function BackupSection() {
 	const [status, setStatus] = useState<BackupStatusView | null>(null);
