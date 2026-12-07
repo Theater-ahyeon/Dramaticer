@@ -2111,3 +2111,31 @@ dialog.brcmp-dialog::backdrop {
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
+/* MVU 变量树（按需懒加载，仅用语义令牌与 390px 换行） */
+.mvu-tree {
+	list-style: none;
+	margin: 4px 0 0;
+	padding: 0;
+}
+.mvu-nested {
+	padding-inline-start: 12px;
+	border-inline-start: 1px dashed var(--line-strong);
+}
+.mvu-node {
+	padding-inline-start: calc(min(var(--mvu-d, 0), 4) * 12px);
+	min-width: 0;
+}
+.mvu-row {
+	padding: 6px 8px;
+}
+.mvu-row.is-branch {
+	background: var(--raise);
+}
+.mvu-row.is-updated {
+	border-inline-start: 3px solid var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+.mvu-key {
+	font: 600 var(--t-sm) var(--f-data);
+	overflow-wrap: anywhere;
+}
