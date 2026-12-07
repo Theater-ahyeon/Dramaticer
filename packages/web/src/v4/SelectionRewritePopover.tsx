@@ -1,5 +1,9 @@
 import { validateBlockSpanBoundary } from "@dramaticer/core/blocks";
-import type { NodeCorrectRequest } from "@dramaticer/protocol";
+import {
+	MAX_IMAGE_PROMPT_CHARACTERS,
+	MAX_IMAGE_SCENE_CHARS,
+	type NodeCorrectRequest,
+} from "@dramaticer/protocol";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isImeComposing } from "./ui";
 
@@ -345,12 +349,112 @@ export function applyRawRangeEdit(
 	return { nextRaw };
 }
 
+export interface SelectionImageSceneContext {
+	readonly scene: string;
+	readonly paragraphIndex: number | null;
+}
+
+const META_BLOCK_TAG_RE =
+	/<(thinking|thought|status|状态栏|meta|system|ooc)[^>]*>[\s\S]*?<\/\1>/gi;
+const INLINE_TAG_RE = /<[^>]+>/g;
+
+function sanitizeSceneText(text: string): string {
+	return text
+		.replace(META_BLOCK_TAG_RE, " ")
+		.replace(INLINE_TAG_RE, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+function clipSceneText(text: string, maxChars: number): string {
+	if (text.length <= maxChars) return text;
+	if (maxChars <= 1) return text.slice(0, maxChars);
+	return `${text.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+/**
+ * 从当前选区提取配图场景文本：
+ * - 命中精确原文范围时，优先取完整自然段以保留人物与环境上下文；
+ * - 超出单图场景长度上限时保留选中核心片段并安全截断至 `MAX_IMAGE_SCENE_CHARS`。
+ */
+export function extractSelectionImageScene(
+	raw: string,
+	selection: Pick<ProseSelectionTarget, "quote" | "range">,
+): SelectionImageSceneContext {
+	const cleanedQuote = sanitizeSceneText(selection.quote);
+	const normalizedRaw = raw.replace(/\r\n?/g, "\n");
+	const range = selection.range;
+	if (
+		range !== undefined &&
+		Number.isInteger(range.start) &&
+		Number.isInteger(range.end) &&
+		range.start >= 0 &&
+		range.end <= raw.length &&
+		range.start < range.end
+	) {
+		const prefixLen = raw.slice(0, range.start).replace(/\r\n?/g, "\n").length;
+		const endLen = raw.slice(0, range.end).replace(/\r\n?/g, "\n").length;
+		const before = normalizedRaw.slice(0, prefixLen);
+		const prevBreak = before.lastIndexOf("\n\n");
+		const paraStart = prevBreak < 0 ? 0 : prevBreak + 2;
+		const nextBreak = normalizedRaw.indexOf("\n\n", endLen);
+		const paraEnd = nextBreak < 0 ? normalizedRaw.length : nextBreak;
+		const priorParagraphs = normalizedRaw
+			.slice(0, paraStart)
+			.split(/\n{2,}/)
+			.filter((part) => sanitizeSceneText(part).length > 0);
+		const paragraphIndex = priorParagraphs.length + 1;
+		const cleanedPara = sanitizeSceneText(
+			normalizedRaw.slice(paraStart, paraEnd),
+		);
+		if (cleanedPara.length > 0) {
+			if (cleanedPara.length <= MAX_IMAGE_SCENE_CHARS) {
+				return { scene: cleanedPara, paragraphIndex };
+			}
+			if (cleanedQuote.length > 0) {
+				return {
+					scene: clipSceneText(cleanedQuote, MAX_IMAGE_SCENE_CHARS),
+					paragraphIndex,
+				};
+			}
+			return {
+				scene: clipSceneText(cleanedPara, MAX_IMAGE_SCENE_CHARS),
+				paragraphIndex,
+			};
+		}
+	}
+	return {
+		scene: clipSceneText(cleanedQuote, MAX_IMAGE_SCENE_CHARS),
+		paragraphIndex: null,
+	};
+}
+
+/** 从当前楼层在场角色中筛选选段提及的人物（受 `MAX_IMAGE_PROMPT_CHARACTERS` 上限约束）。 */
+export function pickSelectionImageCharacters(
+	scene: string,
+	present: readonly string[],
+): readonly string[] {
+	const picked: string[] = [];
+	const seen = new Set<string>();
+	for (const rawName of present) {
+		const name = rawName.trim();
+		if (name === "" || seen.has(name)) continue;
+		if (!scene.includes(name)) continue;
+		seen.add(name);
+		picked.push(name);
+		if (picked.length >= MAX_IMAGE_PROMPT_CHARACTERS) break;
+	}
+	return picked;
+}
+
 export function SelectionRewritePopover({
 	selection,
 	disabled,
 	onChoose,
 	onDirectEdit,
 	onDirectDelete,
+	onIllustrate,
+	illustrating = false,
 	onViewRaw,
 	onDismiss,
 }: {
@@ -361,12 +465,18 @@ export function SelectionRewritePopover({
 		replacement: string,
 	) => Promise<boolean> | boolean | undefined;
 	readonly onDirectDelete?: () => Promise<boolean> | boolean | undefined;
+	readonly onIllustrate?: () =>
+		| Promise<boolean | undefined>
+		| boolean
+		| undefined;
+	readonly illustrating?: boolean;
 	readonly onViewRaw?: () => void;
 	readonly onDismiss: () => void;
 }) {
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState(selection.quote);
 	const [saving, setSaving] = useState(false);
+	const [illustratingLocal, setIllustratingLocal] = useState(false);
 	const popRef = useRef<HTMLDivElement | null>(null);
 	const [measuredSize, setMeasuredSize] = useState<{
 		readonly width: number;
@@ -375,12 +485,15 @@ export function SelectionRewritePopover({
 	const selKey = `${selection.nodeId}:${selection.range?.start ?? -1}:${selection.range?.end ?? -1}:${selection.quote}`;
 	const disabledHint =
 		selection.replaceDisabledReason ?? selection.truncateDisabledReason;
+	const hasIllustrate = onIllustrate !== undefined;
+	const busyIllustrate = illustrating || illustratingLocal;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 选区变化时重置就地修改草稿
 	useEffect(() => {
 		setEditing(false);
 		setDraft(selection.quote);
 		setSaving(false);
+		setIllustratingLocal(false);
 	}, [selKey, selection.quote]);
 
 	// 非编辑态按 Esc 关闭浮条；编辑态按 Esc 先退出编辑态。
@@ -426,7 +539,7 @@ export function SelectionRewritePopover({
 		}
 		window.addEventListener("resize", measure);
 		return () => window.removeEventListener("resize", measure);
-	}, [editing, disabledHint, selKey]);
+	}, [editing, disabledHint, selKey, hasIllustrate]);
 
 	const replaceDisabled =
 		disabled || saving || selection.replaceDisabledReason !== undefined;
@@ -478,7 +591,7 @@ export function SelectionRewritePopover({
 	) {
 		return null;
 	}
-	const targetWidth = editing ? 360 : 460;
+	const targetWidth = editing ? 360 : hasIllustrate ? 580 : 460;
 	const maxPopWidth =
 		typeof window === "undefined"
 			? targetWidth
@@ -510,6 +623,18 @@ export function SelectionRewritePopover({
 			await onDirectDelete();
 		} finally {
 			setSaving(false);
+		}
+	};
+
+	const runIllustrate = async () => {
+		if (onIllustrate === undefined || disabled || saving || busyIllustrate) {
+			return;
+		}
+		setIllustratingLocal(true);
+		try {
+			await onIllustrate();
+		} finally {
+			setIllustratingLocal(false);
 		}
 	};
 
@@ -648,6 +773,17 @@ export function SelectionRewritePopover({
 							onClick={() => void runDirectDelete()}
 						>
 							删除选中
+						</button>
+					)}
+					{onIllustrate === undefined ? null : (
+						<button
+							type="button"
+							className="btn sm"
+							disabled={disabled || saving || busyIllustrate}
+							title="按当前选中段落直接排入插图生成"
+							onClick={() => void runIllustrate()}
+						>
+							{busyIllustrate ? "配图中…" : "为选中段落配图"}
 						</button>
 					)}
 					{onViewRaw === undefined ? null : (

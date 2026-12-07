@@ -10,6 +10,7 @@ export * from "./package.js";
 export * from "./start.js";
 export * from "./cursor.js";
 export * from "./edits.js";
+export * from "./search.js";
 export * from "./window.js";
 export * from "./repo-mappers.js";
 export * from "./canon-store.js";

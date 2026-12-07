@@ -14,6 +14,7 @@ import {
 import { canonStore } from "./canon-store.js";
 import { buildCanonWorldIndex, sliceCanonEntityPage } from "./compile.js";
 import { resolveCanonCursor } from "./cursor.js";
+import { normalizeCanonLookupKey } from "./search.js";
 import { buildCanonWindow, renderCanonPlayerPersona } from "./window.js";
 
 export const CANON_PLUGIN_ID = "native.canon";
@@ -113,30 +114,59 @@ export function provideCanonPagesSlot(
 			names.push(participant);
 		}
 	}
-	if (features.reunion === true) {
-		const path = store.getPathToNode(nodeId);
-		const lastUser = [...path].reverse().find((node) => node.role === "user");
-		if (lastUser !== undefined) {
-			for (const mention of selectReunionMentions({
-				store,
-				storyId,
-				nodeId,
-				triggerText: lastUser.raw,
-			})) {
-				names.push(mention.candidate.name);
+	const canonEntities = db.listCanonCompiledEntities(binding.bookId);
+	const canonByKey = new Map<string, (typeof canonEntities)[number]>();
+	for (const entity of canonEntities) {
+		const key = normalizeCanonLookupKey(entity.name);
+		if (key.length > 0) canonByKey.set(key, entity);
+		for (const alias of entity.aliases) {
+			const aliasKey = normalizeCanonLookupKey(alias);
+			if (aliasKey.length > 0 && !canonByKey.has(aliasKey)) {
+				canonByKey.set(aliasKey, entity);
+			}
+		}
+	}
+	const path = store.getPathToNode(nodeId);
+	const lastUser = [...path].reverse().find((node) => node.role === "user");
+	if (features.reunion === true && lastUser !== undefined) {
+		for (const mention of selectReunionMentions({
+			store,
+			storyId,
+			nodeId,
+			triggerText: lastUser.raw,
+		})) {
+			names.push(mention.candidate.name);
+		}
+	}
+	// 玩家输入命中汇编实体的标准名或别名时，自动召回该实体（严格遵守防剧透章节上限）。
+	if (lastUser !== undefined) {
+		const triggerNorm = normalizeCanonLookupKey(lastUser.raw);
+		if (triggerNorm.length > 0) {
+			for (const entity of canonEntities) {
+				if (
+					!binding.allowFullBookSpoilers &&
+					canon !== null &&
+					entity.firstChapterOrdinal > canon.chapterOrdinal
+				) {
+					continue;
+				}
+				const hit = [entity.name, ...entity.aliases].some((term) => {
+					const norm = normalizeCanonLookupKey(term);
+					return norm.length >= 2 && triggerNorm.includes(norm);
+				});
+				if (hit) names.push(entity.name);
 			}
 		}
 	}
 	if (pages.length === 0 && canon === null) return null;
 	const estimator = createTokenEstimator();
-	const wanted = new Set(names);
-	const notebookByName = new Map(pages.map((page) => [page.name, page]));
-	const canonEntities = db.listCanonCompiledEntities(binding.bookId);
-	const canonByName = new Map<string, (typeof canonEntities)[number]>();
-	for (const entity of canonEntities) {
-		canonByName.set(entity.name, entity);
-		for (const alias of entity.aliases) canonByName.set(alias, entity);
+	const wanted = new Set<string>();
+	for (const rawName of names) {
+		wanted.add(rawName);
+		const resolved = canonByKey.get(normalizeCanonLookupKey(rawName));
+		if (resolved !== undefined) wanted.add(resolved.name);
 	}
+	const notebookByName = new Map(pages.map((page) => [page.name, page]));
 	const blocks: string[] = [];
 	const items: ContextTraceItem[] = [];
 	const renderPage = (
@@ -168,7 +198,7 @@ export function provideCanonPagesSlot(
 				(entry) =>
 					`${entry.fromFloor === null ? "" : `[F${entry.fromFloor}${entry.toFloor !== null && entry.toFloor !== entry.fromFloor ? `–F${entry.toFloor}` : ""}] `}${entry.text}`,
 			);
-		const compiled = canonByName.get(page.name);
+		const compiled = canonByKey.get(normalizeCanonLookupKey(page.name));
 		if (compiled === undefined) {
 			renderPage(page.name, page.base, page.now, past, {
 				kind: "wiki",
@@ -202,14 +232,21 @@ export function provideCanonPagesSlot(
 			),
 		);
 	}
+	const renderedCanonNames = new Set<string>();
 	for (const name of wanted) {
 		if (canon === null) break;
 		if (name === binding.playerEntityName) continue;
-		const compiled = canonByName.get(name);
+		const compiled = canonByKey.get(normalizeCanonLookupKey(name));
 		if (compiled === undefined || compiled.name === binding.playerEntityName) {
 			continue;
 		}
-		if (notebookByName.has(compiled.name)) continue;
+		if (
+			notebookByName.has(compiled.name) ||
+			renderedCanonNames.has(compiled.name)
+		) {
+			continue;
+		}
+		renderedCanonNames.add(compiled.name);
 		const slice = binding.allowFullBookSpoilers
 			? compiled
 			: sliceCanonEntityPage(compiled, canon.chapterOrdinal);

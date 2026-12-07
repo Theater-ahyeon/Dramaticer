@@ -1,0 +1,481 @@
+import type { StoryCheckpointView } from "@dramaticer/protocol";
+import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
+import type { FloorMeta, FloorRowActions, PathNode } from "./FloorRow";
+
+/** 用户楼层操作栏（候选切换、存档点徽章、生成回复、编辑/复制与更多菜单）。 */
+export function UserFloorToolbar({
+	storyId,
+	node,
+	meta,
+	siblingIds,
+	busy,
+	showGenerateReply,
+	menuOpen,
+	checkpoint,
+	actions,
+}: {
+	readonly storyId: string;
+	readonly node: PathNode;
+	readonly meta: FloorMeta | undefined;
+	readonly siblingIds: readonly string[];
+	readonly busy: boolean;
+	readonly showGenerateReply: boolean;
+	readonly menuOpen: boolean;
+	readonly checkpoint?: StoryCheckpointView;
+	readonly actions: FloorRowActions;
+}) {
+	const candidateCount = node.candidateCount ?? 1;
+	const candidateIndex = node.candidateIndex ?? 1;
+
+	return (
+		<div
+			className="said-acts"
+			data-node-id={node.id}
+			data-candidates={candidateCount > 1 ? "" : undefined}
+			aria-label="这一句的操作"
+		>
+			<FloorSwipeControl
+				nodeId={node.id}
+				storyId={storyId}
+				currentRaw={node.raw}
+				candidateCount={candidateCount}
+				candidateIndex={candidateIndex}
+				siblingIds={siblingIds}
+				busy={busy}
+				onSelectCandidate={actions.switchBranch}
+				onCreateCandidate={actions.createSwipeCandidate}
+				onEditCandidate={actions.editNodeCandidate}
+				renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+					<>
+						{swipeNav}
+						{checkpoint !== undefined ? (
+							<button
+								type="button"
+								className="pill teal"
+								title={`命名存档点：${checkpoint.label}`}
+								onClick={() => actions.openCheckpointDialog(node.id, meta?.no)}
+							>
+								存档点 · {checkpoint.label}
+							</button>
+						) : null}
+						{showGenerateReply ? (
+							<button
+								type="button"
+								className="btn sm"
+								title="为这条发言生成回复"
+								onClick={() => actions.retryNode(node.id)}
+							>
+								生成回复
+							</button>
+						) : null}
+						<span className="flr-hover-tools">
+							{openEdit === undefined ? null : (
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="整楼编辑"
+									title="修改整楼内容并保存为新版本"
+									disabled={busy}
+									onClick={openEdit}
+								>
+									整楼编辑
+								</button>
+							)}
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label="复制本楼内容"
+								title="复制本楼正文"
+								onClick={() => void actions.copyFloorText(node.raw)}
+							>
+								复制
+							</button>
+							<span className="flr-more-wrap">
+								<button
+									type="button"
+									className="btn ghost sm flr-more-btn"
+									aria-label="更多楼层操作"
+									title="更多楼层操作"
+									aria-haspopup="menu"
+									aria-expanded={menuOpen}
+									onClick={(event) => {
+										event.stopPropagation();
+										actions.toggleMoreMenu(node.id);
+									}}
+								>
+									⋯
+								</button>
+								{menuOpen ? (
+									<div
+										className="flr-more-menu"
+										role="menu"
+										aria-label="更多操作"
+									>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title={
+												checkpoint !== undefined
+													? "重命名或移除当前楼层的存档点"
+													: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+											}
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.openCheckpointDialog(node.id, meta?.no);
+											}}
+										>
+											{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="从本楼复制主线历史与状态，创建独立的新故事"
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.openForkDialog(node.id, meta?.no);
+											}}
+										>
+											从这里分叉为新故事
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="在当前位置新增一个可选版本，保留原版本"
+											onClick={() => {
+												actions.closeMoreMenu();
+												openCreate();
+											}}
+										>
+											新增版本
+										</button>
+										{node.parentId !== null ? (
+											<button
+												type="button"
+												role="menuitem"
+												disabled={busy}
+												title="回退到此楼层并从这里继续分支"
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.branchHere(node.id, meta?.no);
+												}}
+											>
+												停在此处
+											</button>
+										) : null}
+									</div>
+								) : null}
+							</span>
+						</span>
+					</>
+				)}
+			/>
+		</div>
+	);
+}
+
+/** 助手楼层头部工具条与「更多楼层操作」下拉菜单。 */
+export function AssistantFloorToolbar({
+	storyId,
+	node,
+	meta,
+	cleanProse,
+	hasRawDiff,
+	siblingIds,
+	busy,
+	isLastAssistant,
+	visualStageEnabled,
+	menuOpen,
+	isBookmarked,
+	checkpoint,
+	isRawView,
+	isOrganizing,
+	whyOpen,
+	actions,
+}: {
+	readonly storyId: string;
+	readonly node: PathNode;
+	readonly meta: FloorMeta | undefined;
+	readonly cleanProse: string;
+	readonly hasRawDiff: boolean;
+	readonly siblingIds: readonly string[];
+	readonly busy: boolean;
+	readonly isLastAssistant: boolean;
+	readonly visualStageEnabled: boolean;
+	readonly menuOpen: boolean;
+	readonly isBookmarked: boolean;
+	readonly checkpoint?: StoryCheckpointView;
+	readonly isRawView: boolean;
+	readonly isOrganizing: boolean;
+	readonly whyOpen: boolean;
+	readonly actions: FloorRowActions;
+}) {
+	const candidateCount = node.candidateCount ?? 1;
+	const candidateIndex = node.candidateIndex ?? 1;
+
+	return (
+		<div
+			className="flr-acts flr-head-bar"
+			data-node-id={node.id}
+			data-candidates={candidateCount > 1 ? "" : undefined}
+			aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
+		>
+			<FloorSwipeControl
+				nodeId={node.id}
+				storyId={storyId}
+				currentRaw={node.raw}
+				candidateCount={candidateCount}
+				candidateIndex={candidateIndex}
+				siblingIds={siblingIds}
+				busy={busy}
+				onSelectCandidate={actions.switchBranch}
+				onCreateCandidate={actions.createSwipeCandidate}
+				onEditCandidate={actions.editNodeCandidate}
+				renderTriggers={({ swipeNav, openCreate, openEdit }) => (
+					<>
+						<span className="flr-head-left">
+							{meta !== undefined ? (
+								<span className="flr-no-pill">第 {meta.no} 楼</span>
+							) : null}
+							{swipeNav}
+							{isBookmarked ? (
+								<button
+									type="button"
+									className="flr-bookmark-pill"
+									aria-label="查看故事书签"
+									title="查看已收藏书签"
+									onClick={actions.openBookmarks}
+								>
+									★ 书签
+								</button>
+							) : null}
+							{checkpoint !== undefined ? (
+								<button
+									type="button"
+									className="pill teal"
+									aria-label={`管理存档点 ${checkpoint.label}`}
+									title={`命名存档点：${checkpoint.label}`}
+									onClick={() =>
+										actions.openCheckpointDialog(node.id, meta?.no)
+									}
+								>
+									存档点 · {checkpoint.label}
+								</button>
+							) : null}
+							{meta?.notes.some((n) => n.hintAction !== undefined) ? (
+								<button
+									type="button"
+									className="flr-inline-alert"
+									title="打开侧边记录查看一致性提醒"
+									onClick={() => actions.setNotesOn(true)}
+								>
+									⚠ 检出一致性提醒
+								</button>
+							) : null}
+						</span>
+						<span className="flr-hover-tools">
+							{isLastAssistant ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="重写"
+									title="重新生成本楼回复"
+									disabled={busy}
+									aria-expanded={whyOpen}
+									onClick={() => actions.setWhyOpen((value) => !value)}
+								>
+									重写
+								</button>
+							) : null}
+							{openEdit === undefined ? null : (
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="整楼编辑"
+									title="修改整楼内容并保存为新版本"
+									disabled={busy}
+									onClick={openEdit}
+								>
+									整楼编辑
+								</button>
+							)}
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label="复制本楼正文"
+								title="复制本楼正文"
+								onClick={() => void actions.copyFloorText(cleanProse)}
+							>
+								复制
+							</button>
+							<span className="flr-more-wrap">
+								<button
+									type="button"
+									className="btn ghost sm flr-more-btn"
+									aria-label="更多楼层操作"
+									title="更多楼层操作"
+									aria-haspopup="menu"
+									aria-expanded={menuOpen}
+									onClick={(event) => {
+										event.stopPropagation();
+										actions.toggleMoreMenu(node.id);
+									}}
+								>
+									⋯
+								</button>
+								{menuOpen ? (
+									<div
+										className="flr-more-menu"
+										role="menu"
+										aria-label="更多楼层操作"
+									>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title={
+												checkpoint !== undefined
+													? "重命名或取消当前楼层的存档点"
+													: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+											}
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.openCheckpointDialog(node.id, meta?.no);
+											}}
+										>
+											{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="从本楼复制主线历史与状态，创建独立的新故事"
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.openForkDialog(node.id, meta?.no);
+											}}
+										>
+											从这里分叉为新故事
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											title={
+												isBookmarked
+													? "从故事书签移除本楼"
+													: "将本楼加入故事书签"
+											}
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.toggleFloorBookmark(
+													node.id,
+													meta?.no ?? null,
+													node.raw,
+												);
+											}}
+										>
+											{isBookmarked ? "取消书签" : "收藏书签"}
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											title="在只读视图中查看本楼原始文本"
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.toggleRawView(node.id);
+											}}
+										>
+											{isRawView ? "返回正文" : "查看原文"}
+										</button>
+										{hasRawDiff ? (
+											<button
+												type="button"
+												role="menuitem"
+												title="复制包含原始标签的完整原文"
+												onClick={() => {
+													actions.closeMoreMenu();
+													void actions.copyFloorText(node.raw);
+												}}
+											>
+												复制原文
+											</button>
+										) : null}
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="在当前楼层新增一个可选版本，保留原版本"
+											onClick={() => {
+												actions.closeMoreMenu();
+												openCreate();
+											}}
+										>
+											新增版本
+										</button>
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="先在正文中划选文字，再按要求局部改写"
+											onMouseDown={() =>
+												actions.captureSelectionBeforeClick(node.id, node.raw)
+											}
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.startFix(node.id);
+											}}
+										>
+											划选改写
+										</button>
+										{isLastAssistant ? null : (
+											<button
+												type="button"
+												role="menuitem"
+												disabled={busy}
+												title="从本楼开启新分支，原后续保留在分支树中"
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.branchHere(node.id, meta?.no);
+												}}
+											>
+												从这里分支
+											</button>
+										)}
+										{visualStageEnabled ? (
+											<button
+												type="button"
+												role="menuitem"
+												disabled={busy || isOrganizing}
+												title="为当前楼层生成场景插图"
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.organizeImages(node.id);
+												}}
+											>
+												{isOrganizing ? "整理中…" : "画这一幕"}
+											</button>
+										) : null}
+										<button
+											type="button"
+											role="menuitem"
+											disabled={busy}
+											title="查看这一楼发送给模型的完整上下文"
+											onClick={() => {
+												actions.closeMoreMenu();
+												actions.openContextFull(node.id);
+											}}
+										>
+											上下文
+										</button>
+									</div>
+								) : null}
+							</span>
+						</span>
+					</>
+				)}
+			/>
+		</div>
+	);
+}

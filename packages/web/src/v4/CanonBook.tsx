@@ -4,8 +4,9 @@ import type {
 	CanonChapterRecord,
 	CanonChapterView,
 	CanonWorldIndex,
+	StoryView,
 } from "@dramaticer/protocol";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
 import {
@@ -48,6 +49,306 @@ function formatCost(value: number): string {
 	return `¥${value.toFixed(4)}`;
 }
 
+export const MAX_CANON_STYLE_EXEMPLARS = 3;
+export const MAX_CANON_STYLE_EXEMPLAR_CHARS = 1_200;
+
+export interface CanonExemplarItem {
+	readonly key: string;
+	readonly chapterOrdinal: number;
+	readonly chapterTitle: string;
+	readonly paragraphIndex: number;
+	readonly text: string;
+}
+
+export interface CanonAliasEntityRef {
+	readonly name: string;
+	readonly aliases: readonly string[];
+}
+
+export interface CanonBookSearchMatch {
+	readonly chapterId: string;
+	readonly chapterOrdinal: number;
+	readonly chapterTitle: string;
+	readonly paragraphIndex: number;
+	/** 完整不截断的自然段原文。 */
+	readonly paragraph: string;
+	readonly citation: string;
+	readonly matchedTerms: readonly string[];
+	readonly matchedEntities: readonly CanonAliasEntityRef[];
+}
+
+const CANON_SEARCH_SPLIT_RE =
+	/[\s,，。、；;：:!?！？"'“”‘’「」『』（）()【】[\]—\-·]+/;
+
+function normalizeCanonTerm(value: string): string {
+	return value.normalize("NFKC").trim().replace(/\s+/g, "").toLocaleLowerCase();
+}
+
+/** 根据汇编/抽取实体名册展开查询别名：命中标准名或任一别名时双向召回。 */
+export function expandCanonAliasesForBook(
+	query: string,
+	entities: readonly CanonAliasEntityRef[],
+): {
+	readonly terms: readonly string[];
+	readonly matchedEntities: readonly CanonAliasEntityRef[];
+} {
+	const trimmed = query.trim();
+	const queryNorm = normalizeCanonTerm(trimmed);
+	if (queryNorm.length === 0) {
+		return { terms: [], matchedEntities: [] };
+	}
+	const rawTokens = trimmed
+		.split(CANON_SEARCH_SPLIT_RE)
+		.map((part) => part.trim())
+		.filter((part) => part.length > 0);
+	const tokens = rawTokens.length > 0 ? rawTokens : [trimmed];
+	const tokenNorms = tokens
+		.map((token) => normalizeCanonTerm(token))
+		.filter((token) => token.length > 0);
+
+	const terms: string[] = [];
+	const seenTerms = new Set<string>();
+	const addTerm = (term: string): void => {
+		const clean = term.trim();
+		const norm = normalizeCanonTerm(clean);
+		if (norm.length === 0 || seenTerms.has(norm)) return;
+		seenTerms.add(norm);
+		terms.push(clean);
+	};
+	addTerm(trimmed);
+	for (const token of tokens) addTerm(token);
+
+	const matchedEntities: CanonAliasEntityRef[] = [];
+	const seenEntities = new Set<string>();
+	for (const entity of entities) {
+		const nameNorm = normalizeCanonTerm(entity.name);
+		if (nameNorm.length === 0 || seenEntities.has(nameNorm)) continue;
+		const aliases = entity.aliases
+			.map((alias) => alias.trim())
+			.filter((alias) => alias.length > 0);
+		const candidates = [entity.name, ...aliases];
+		const hit = candidates.some((candidate) => {
+			const norm = normalizeCanonTerm(candidate);
+			if (norm.length === 0) return false;
+			if (norm === queryNorm) return true;
+			if (norm.length >= 2 && queryNorm.includes(norm)) return true;
+			return tokenNorms.some(
+				(token) =>
+					token === norm ||
+					(token.length >= 2 && norm.includes(token)) ||
+					(norm.length >= 2 && token.includes(norm)),
+			);
+		});
+		if (!hit) continue;
+		seenEntities.add(nameNorm);
+		matchedEntities.push({ name: entity.name, aliases });
+		addTerm(entity.name);
+		for (const alias of aliases) addTerm(alias);
+	}
+	return { terms, matchedEntities };
+}
+
+/** 在已加载的原著章节中执行别名感知整段检索，返回完整不截断自然段与章节/段落出处。 */
+export function searchCanonChapterParagraphs(input: {
+	readonly query: string;
+	readonly chapters: readonly {
+		readonly id: string;
+		readonly ordinal: number;
+		readonly title: string;
+		readonly paragraphs: readonly string[];
+	}[];
+	readonly entities: readonly CanonAliasEntityRef[];
+	readonly limit?: number;
+}): {
+	readonly matchedEntities: readonly CanonAliasEntityRef[];
+	readonly hits: readonly CanonBookSearchMatch[];
+} {
+	const trimmed = input.query.trim();
+	if (trimmed.length === 0) return { matchedEntities: [], hits: [] };
+	const { terms, matchedEntities } = expandCanonAliasesForBook(
+		trimmed,
+		input.entities,
+	);
+	const termEntries = terms
+		.map((term) => ({ term, norm: normalizeCanonTerm(term) }))
+		.filter((entry) => entry.norm.length > 0);
+	const entityTerms = matchedEntities.map((entity) => ({
+		entity,
+		norms: new Set(
+			[entity.name, ...entity.aliases]
+				.map((item) => normalizeCanonTerm(item))
+				.filter((item) => item.length > 0),
+		),
+	}));
+	const limit = input.limit ?? 30;
+	const hits: CanonBookSearchMatch[] = [];
+	const sortedChapters = [...input.chapters].sort(
+		(left, right) => left.ordinal - right.ordinal,
+	);
+	for (const chapter of sortedChapters) {
+		for (let idx = 0; idx < chapter.paragraphs.length; idx += 1) {
+			const paragraph = chapter.paragraphs[idx];
+			if (paragraph === undefined || paragraph.trim().length === 0) continue;
+			const paraNorm = normalizeCanonTerm(paragraph);
+			const matchedTerms: string[] = [];
+			const hitNorms = new Set<string>();
+			for (const entry of termEntries) {
+				if (!paraNorm.includes(entry.norm)) continue;
+				if (!hitNorms.has(entry.norm)) {
+					hitNorms.add(entry.norm);
+					matchedTerms.push(entry.term);
+				}
+			}
+			if (matchedTerms.length === 0) continue;
+			const hitEntities = entityTerms
+				.filter((item) => [...hitNorms].some((norm) => item.norms.has(norm)))
+				.map((item) => item.entity);
+			const paragraphIndex = idx + 1;
+			hits.push({
+				chapterId: chapter.id,
+				chapterOrdinal: chapter.ordinal,
+				chapterTitle: chapter.title,
+				paragraphIndex,
+				paragraph,
+				citation: `第 ${chapter.ordinal} 章《${chapter.title}》第 ${paragraphIndex} 段`,
+				matchedTerms,
+				matchedEntities: hitEntities,
+			});
+			if (hits.length >= limit) {
+				return { matchedEntities, hits };
+			}
+		}
+	}
+	return { matchedEntities, hits };
+}
+
+/** 从指定章节挑选 1–3 段代表性自然段（优先长度适中、自动去重）。 */
+export function pickRepresentativeCanonParagraphs(
+	chapter: {
+		readonly ordinal: number;
+		readonly title: string;
+		readonly paragraphs: readonly string[];
+	},
+	maxCount = MAX_CANON_STYLE_EXEMPLARS,
+): readonly CanonExemplarItem[] {
+	const indexed = chapter.paragraphs
+		.map((raw, idx) => ({
+			paragraphIndex: idx + 1,
+			text: raw.trim().slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS),
+		}))
+		.filter((item) => item.text.length > 0);
+	const ideal = indexed.filter(
+		(item) => item.text.length >= 60 && item.text.length <= 600,
+	);
+	const pool = ideal.length > 0 ? ideal : indexed;
+	const picked: CanonExemplarItem[] = [];
+	const seenText = new Set<string>();
+	for (const item of pool) {
+		if (seenText.has(item.text)) continue;
+		seenText.add(item.text);
+		picked.push({
+			key: `${chapter.ordinal}:${item.paragraphIndex}`,
+			chapterOrdinal: chapter.ordinal,
+			chapterTitle: chapter.title,
+			paragraphIndex: item.paragraphIndex,
+			text: item.text,
+		});
+		if (picked.length >= maxCount) break;
+	}
+	return picked;
+}
+
+/** 合并并去重文风示范列表（最多保留 3 段，自动裁剪超长段落）。 */
+export function mergeStyleExemplars(
+	existing: readonly string[],
+	incoming: readonly string[],
+	maxCount = MAX_CANON_STYLE_EXEMPLARS,
+): {
+	readonly next: readonly string[];
+	readonly addedCount: number;
+	readonly duplicateCount: number;
+	readonly trimmedCount: number;
+} {
+	const existingClean: string[] = [];
+	const seen = new Set<string>();
+	for (const raw of existing) {
+		const clean = raw.trim().slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS);
+		if (clean.length === 0 || seen.has(clean)) continue;
+		seen.add(clean);
+		existingClean.push(clean);
+	}
+	const newUnique: string[] = [];
+	let duplicateCount = 0;
+	for (const raw of incoming) {
+		const clean = raw.trim().slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS);
+		if (clean.length === 0) continue;
+		if (seen.has(clean)) {
+			duplicateCount += 1;
+			continue;
+		}
+		seen.add(clean);
+		newUnique.push(clean);
+	}
+	const combined = [...existingClean, ...newUnique];
+	const trimmedCount = Math.max(0, combined.length - maxCount);
+	const next = trimmedCount > 0 ? combined.slice(-maxCount) : combined;
+	return {
+		next,
+		addedCount: newUnique.length,
+		duplicateCount,
+		trimmedCount,
+	};
+}
+
+function canonExemplarDraftStorageKey(bookId: string): string {
+	return `dramaticer.canonExemplars:${bookId}`;
+}
+
+function loadCanonExemplarDraft(bookId: string): readonly CanonExemplarItem[] {
+	if (typeof localStorage === "undefined" || bookId.trim() === "") return [];
+	try {
+		const raw = localStorage.getItem(canonExemplarDraftStorageKey(bookId));
+		if (raw === null) return [];
+		const parsed = JSON.parse(raw) as unknown;
+		if (!Array.isArray(parsed)) return [];
+		return parsed
+			.filter(
+				(item): item is CanonExemplarItem =>
+					typeof item === "object" &&
+					item !== null &&
+					typeof (item as Record<string, unknown>).key === "string" &&
+					typeof (item as Record<string, unknown>).chapterOrdinal ===
+						"number" &&
+					typeof (item as Record<string, unknown>).chapterTitle === "string" &&
+					typeof (item as Record<string, unknown>).paragraphIndex ===
+						"number" &&
+					typeof (item as Record<string, unknown>).text === "string",
+			)
+			.slice(0, MAX_CANON_STYLE_EXEMPLARS);
+	} catch {
+		return [];
+	}
+}
+
+function saveCanonExemplarDraft(
+	bookId: string,
+	items: readonly CanonExemplarItem[],
+): void {
+	if (typeof localStorage === "undefined" || bookId.trim() === "") return;
+	try {
+		if (items.length === 0) {
+			localStorage.removeItem(canonExemplarDraftStorageKey(bookId));
+		} else {
+			localStorage.setItem(
+				canonExemplarDraftStorageKey(bookId),
+				JSON.stringify(items.slice(0, MAX_CANON_STYLE_EXEMPLARS)),
+			);
+		}
+	} catch {
+		// 隐私模式下忽略本地草稿持久化
+	}
+}
+
 /** 原著分章预览、预估与后台抽取：计时、暂停、续跑与单章重跑都在这一页。 */
 export function CanonBook() {
 	const { bookId = "" } = useParams();
@@ -84,6 +385,26 @@ export function CanonBook() {
 	>({});
 	const [mobileTocOpen, setMobileTocOpen] = useState(false);
 	const chapterListRef = useRef<HTMLElement | null>(null);
+	const stories = useLoad<readonly StoryView[]>(
+		() => api.listStories({ archived: "active" }).catch(() => []),
+		[bookId],
+	);
+	const [targetStoryId, setTargetStoryId] = useState("");
+	const [pickedExemplars, setPickedExemplars] = useState<
+		readonly CanonExemplarItem[]
+	>(() => loadCanonExemplarDraft(bookId));
+	const [writingExemplars, setWritingExemplars] = useState(false);
+	const [lastWriteUndo, setLastWriteUndo] = useState<{
+		readonly storyId: string;
+		readonly storyTitle: string;
+		readonly previousExemplars: readonly string[];
+	} | null>(null);
+	const [proseQuery, setProseQuery] = useState("");
+	const [searchScope, setSearchScope] = useState<"chapter" | "book">("chapter");
+	const [bookSearchLoading, setBookSearchLoading] = useState(false);
+	const [cachedChapters, setCachedChapters] = useState<
+		Readonly<Record<string, CanonChapterRecord>>
+	>({});
 
 	const chapters = detail.data?.chapters ?? [];
 	const selected =
@@ -95,6 +416,39 @@ export function CanonBook() {
 				: api.getCanonChapter(bookId, selectedId),
 		[bookId, selectedId],
 	);
+
+	// 换书时恢复对应原著的文风示范摘录草稿，清空上本书的全书检索缓存与撤回快照。
+	useEffect(() => {
+		setPickedExemplars(loadCanonExemplarDraft(bookId));
+		setLastWriteUndo(null);
+		setProseQuery("");
+		setSearchScope("chapter");
+		setCachedChapters({});
+	}, [bookId]);
+
+	useEffect(() => {
+		saveCanonExemplarDraft(bookId, pickedExemplars);
+	}, [bookId, pickedExemplars]);
+
+	useEffect(() => {
+		const list = stories.data ?? [];
+		if (list.length === 0) return;
+		if (
+			targetStoryId !== "" &&
+			list.some((item) => item.id === targetStoryId)
+		) {
+			return;
+		}
+		setTargetStoryId(list[0]?.id ?? "");
+	}, [stories.data, targetStoryId]);
+
+	useEffect(() => {
+		const loaded = chapter.data;
+		if (loaded === null) return;
+		setCachedChapters((prev) =>
+			prev[loaded.id] === loaded ? prev : { ...prev, [loaded.id]: loaded },
+		);
+	}, [chapter.data]);
 	const progressByChapter = new Map(
 		(extraction.data?.chapters ?? []).map((item) => [
 			item.chapter.id,
@@ -327,6 +681,202 @@ export function CanonBook() {
 			);
 		}, "已导出原著包");
 	};
+
+	const aliasEntities = useMemo<readonly CanonAliasEntityRef[]>(() => {
+		const compiledList = compiled.data?.entities ?? [];
+		if (compiledList.length > 0) {
+			return compiledList.map((item) => ({
+				name: item.name,
+				aliases: item.aliases,
+			}));
+		}
+		return (extraction.data?.entities ?? []).map((item) => ({
+			name: item.name,
+			aliases: item.aliases,
+		}));
+	}, [compiled.data?.entities, extraction.data?.entities]);
+
+	const toggleExemplarParagraph = (item: CanonExemplarItem) => {
+		const normalizedText = item.text
+			.trim()
+			.slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS);
+		if (normalizedText.length === 0) return;
+		const exists = pickedExemplars.some(
+			(existing) =>
+				existing.key === item.key || existing.text === normalizedText,
+		);
+		if (exists) {
+			setPickedExemplars((prev) =>
+				prev.filter(
+					(existing) =>
+						existing.key !== item.key && existing.text !== normalizedText,
+				),
+			);
+			return;
+		}
+		if (pickedExemplars.length >= MAX_CANON_STYLE_EXEMPLARS) {
+			toast(
+				`最多同时挑选 ${MAX_CANON_STYLE_EXEMPLARS} 段文风示范，请先移除已有片段`,
+			);
+			return;
+		}
+		setPickedExemplars((prev) => [...prev, { ...item, text: normalizedText }]);
+	};
+
+	const autoPickExemplars = () => {
+		const activeChapter = chapter.data;
+		if (activeChapter === null || activeChapter.paragraphs.length === 0) {
+			toast("请先打开包含正文段落的章节");
+			return;
+		}
+		const remaining = MAX_CANON_STYLE_EXEMPLARS - pickedExemplars.length;
+		const candidates = pickRepresentativeCanonParagraphs(
+			activeChapter,
+			MAX_CANON_STYLE_EXEMPLARS,
+		);
+		if (candidates.length === 0) {
+			toast("当前章节没有可摘录的正文段落");
+			return;
+		}
+		if (remaining <= 0) {
+			setPickedExemplars(candidates);
+			toast(
+				`已从第 ${activeChapter.ordinal} 章重新挑选 ${candidates.length} 段代表文段`,
+			);
+			return;
+		}
+		const existingText = new Set(pickedExemplars.map((item) => item.text));
+		const additions = candidates
+			.filter((item) => !existingText.has(item.text))
+			.slice(0, remaining);
+		if (additions.length === 0) {
+			toast("本章节代表文段已在摘录列表中（已去重）");
+			return;
+		}
+		setPickedExemplars((prev) => [...prev, ...additions]);
+		toast(
+			`已从第 ${activeChapter.ordinal} 章自动挑选 ${additions.length} 段代表文段`,
+		);
+	};
+
+	const undoLastExemplarWrite = async (snapshot?: {
+		readonly storyId: string;
+		readonly storyTitle: string;
+		readonly previousExemplars: readonly string[];
+	}) => {
+		const target = snapshot ?? lastWriteUndo;
+		if (target === null) return;
+		setWritingExemplars(true);
+		try {
+			await api.updateWritingExemplars(
+				target.storyId,
+				target.previousExemplars,
+			);
+			setLastWriteUndo(null);
+			toast(`已撤回对「${target.storyTitle}」的文风示范写入`);
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error));
+		} finally {
+			setWritingExemplars(false);
+		}
+	};
+
+	const applyExemplarsToStory = async () => {
+		if (pickedExemplars.length === 0 || targetStoryId === "") return;
+		const storyTitle =
+			(stories.data ?? []).find((item) => item.id === targetStoryId)?.title ??
+			"目标故事";
+		setWritingExemplars(true);
+		try {
+			const current = await api.getSessionZero(targetStoryId);
+			const merged = mergeStyleExemplars(
+				current.exemplars,
+				pickedExemplars.map((item) => item.text),
+			);
+			if (merged.addedCount === 0) {
+				toast(`所选文段已存在于「${storyTitle}」的文风示范中（已自动去重）`);
+				return;
+			}
+			await api.updateWritingExemplars(targetStoryId, merged.next);
+			const undoSnapshot = {
+				storyId: targetStoryId,
+				storyTitle,
+				previousExemplars: current.exemplars,
+			};
+			setLastWriteUndo(undoSnapshot);
+			const extraParts: string[] = [];
+			if (merged.duplicateCount > 0) {
+				extraParts.push(`跳过 ${merged.duplicateCount} 段重复`);
+			}
+			if (merged.trimmedCount > 0) {
+				extraParts.push(`仅保留最新 ${MAX_CANON_STYLE_EXEMPLARS} 段`);
+			}
+			const suffix =
+				extraParts.length > 0 ? `（${extraParts.join("，")}）` : "";
+			toast(
+				`已写入 ${merged.addedCount} 段文风示范到「${storyTitle}」${suffix}`,
+				{
+					label: "撤回",
+					onClick: () => {
+						void undoLastExemplarWrite(undoSnapshot);
+					},
+				},
+			);
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error));
+		} finally {
+			setWritingExemplars(false);
+		}
+	};
+
+	const copyPickedExemplars = async () => {
+		if (pickedExemplars.length === 0) return;
+		const text = pickedExemplars.map((item) => item.text).join("\n\n");
+		try {
+			await navigator.clipboard.writeText(text);
+			toast(`已复制 ${pickedExemplars.length} 段文风示范到剪贴板`);
+		} catch {
+			toast("浏览器不允许自动复制，请手动复制上方摘录内容");
+		}
+	};
+
+	const loadAllChaptersForSearch = async () => {
+		setSearchScope("book");
+		const missing = chapters.filter(
+			(item) => cachedChapters[item.id] === undefined,
+		);
+		if (missing.length === 0) return;
+		setBookSearchLoading(true);
+		try {
+			const loadedEntries: Record<string, CanonChapterRecord> = {};
+			for (const item of missing) {
+				const record = await api.getCanonChapter(bookId, item.id);
+				loadedEntries[record.id] = record;
+			}
+			setCachedChapters((prev) => ({ ...prev, ...loadedEntries }));
+		} catch (error) {
+			toast(error instanceof Error ? error.message : String(error));
+		} finally {
+			setBookSearchLoading(false);
+		}
+	};
+
+	const proseSearchResult = useMemo(() => {
+		const trimmed = proseQuery.trim();
+		if (trimmed.length === 0) return null;
+		const targetChapters =
+			searchScope === "book"
+				? Object.values(cachedChapters)
+				: chapter.data === null
+					? []
+					: [chapter.data];
+		return searchCanonChapterParagraphs({
+			query: trimmed,
+			chapters: targetChapters,
+			entities: aliasEntities,
+			limit: 40,
+		});
+	}, [proseQuery, searchScope, cachedChapters, chapter.data, aliasEntities]);
 
 	if (detail.error !== null) {
 		return (
@@ -698,6 +1248,169 @@ export function CanonBook() {
 					时间线
 				</button>
 			</div>
+			{book.hasText ? (
+				<section
+					className="page"
+					aria-label="摘录为文风示范"
+					data-testid="canon-style-exemplars"
+					style={{ display: "grid", gap: 8, marginBottom: 12 }}
+				>
+					<div
+						style={{
+							display: "flex",
+							flexWrap: "wrap",
+							alignItems: "center",
+							justifyContent: "space-between",
+							gap: 8,
+						}}
+					>
+						<div
+							style={{
+								display: "flex",
+								flexWrap: "wrap",
+								alignItems: "center",
+								gap: 8,
+							}}
+						>
+							<strong>摘录为文风示范</strong>
+							<span className="pill mute num">
+								已选 {pickedExemplars.length} / {MAX_CANON_STYLE_EXEMPLARS} 段
+							</span>
+							{pickedExemplars.length === 0 ? (
+								<span className="muted">
+									在下方原文中挑选 1–3 段代表性段落，一键写入故事写作设定。
+								</span>
+							) : null}
+						</div>
+						<div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+							<button
+								type="button"
+								className="btn sm"
+								disabled={busy || writingExemplars || chapter.data === null}
+								onClick={autoPickExemplars}
+							>
+								自动挑选代表文段
+							</button>
+							{lastWriteUndo !== null ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={writingExemplars}
+									onClick={() => void undoLastExemplarWrite()}
+								>
+									撤回上次写入
+								</button>
+							) : null}
+							{pickedExemplars.length > 0 ? (
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={writingExemplars}
+									onClick={() => setPickedExemplars([])}
+								>
+									清空
+								</button>
+							) : null}
+						</div>
+					</div>
+					{pickedExemplars.length > 0 ? (
+						<>
+							<ol
+								style={{
+									margin: 0,
+									padding: 0,
+									listStyle: "none",
+									display: "grid",
+									gap: 6,
+								}}
+							>
+								{pickedExemplars.map((item) => (
+									<li
+										key={item.key}
+										style={{
+											display: "flex",
+											alignItems: "flex-start",
+											justifyContent: "space-between",
+											gap: 8,
+											padding: "6px 8px",
+											border: "1px solid var(--line)",
+											borderRadius: "var(--r-sm)",
+											background: "var(--raise)",
+										}}
+									>
+										<div style={{ minWidth: 0, flex: 1 }}>
+											<span className="label">
+												第 {item.chapterOrdinal} 章《{item.chapterTitle}》第{" "}
+												{item.paragraphIndex} 段
+											</span>
+											<p style={{ margin: "2px 0 0" }}>{item.text}</p>
+										</div>
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-label={`移除第 ${item.chapterOrdinal} 章第 ${item.paragraphIndex} 段文风示范`}
+											disabled={writingExemplars}
+											onClick={() =>
+												setPickedExemplars((prev) =>
+													prev.filter((existing) => existing.key !== item.key),
+												)
+											}
+										>
+											移除
+										</button>
+									</li>
+								))}
+							</ol>
+							<div
+								style={{
+									display: "flex",
+									flexWrap: "wrap",
+									alignItems: "center",
+									gap: 8,
+								}}
+							>
+								{(stories.data ?? []).length > 0 ? (
+									<>
+										<select
+											className="v4in"
+											aria-label="写入目标故事"
+											value={targetStoryId}
+											disabled={writingExemplars}
+											onChange={(event) => setTargetStoryId(event.target.value)}
+										>
+											{(stories.data ?? []).map((item) => (
+												<option key={item.id} value={item.id}>
+													{item.title}
+												</option>
+											))}
+										</select>
+										<button
+											type="button"
+											className="btn gold sm"
+											disabled={writingExemplars || targetStoryId === ""}
+											onClick={() => void applyExemplarsToStory()}
+										>
+											{writingExemplars ? "写入中…" : "写入故事文风示范"}
+										</button>
+									</>
+								) : (
+									<span className="muted">
+										暂无可用故事，可先复制示范文本或前往书架创建故事。
+									</span>
+								)}
+								<button
+									type="button"
+									className="btn sm"
+									disabled={writingExemplars}
+									onClick={() => void copyPickedExemplars()}
+								>
+									复制到剪贴板
+								</button>
+							</div>
+						</>
+					) : null}
+				</section>
+			) : null}
 			{view === "entities" ? (
 				<CanonEntityPages
 					entities={compiledEntities}
@@ -1116,14 +1829,221 @@ export function CanonBook() {
 								) : chapter.data === null ? (
 									<p className="v4empty">正在读取这一章…</p>
 								) : pane === "text" ? (
-									<ol className="canon-paras">
-										{chapter.data.paragraphs.map((paragraph, index) => (
-											<li key={`${index}-${paragraph.slice(0, 8)}`}>
-												<span className="num">{index + 1}</span>
-												<p>{paragraph}</p>
-											</li>
-										))}
-									</ol>
+									<>
+										<div
+											style={{
+												display: "flex",
+												flexWrap: "wrap",
+												alignItems: "center",
+												gap: 6,
+												marginTop: 10,
+											}}
+										>
+											<input
+												type="search"
+												className="v4in"
+												style={{ flex: "1 1 200px" }}
+												aria-label="检索原著原文段落"
+												placeholder="搜索原文关键词或人物/地点别名（返回完整自然段）…"
+												value={proseQuery}
+												onChange={(event) => setProseQuery(event.target.value)}
+											/>
+											<button
+												type="button"
+												className="chip"
+												aria-pressed={searchScope === "chapter"}
+												onClick={() => setSearchScope("chapter")}
+											>
+												本章
+											</button>
+											<button
+												type="button"
+												className="chip"
+												aria-pressed={searchScope === "book"}
+												disabled={bookSearchLoading}
+												onClick={() => void loadAllChaptersForSearch()}
+											>
+												{bookSearchLoading ? "加载全书中…" : "全书检索"}
+											</button>
+											{proseQuery.trim().length > 0 ? (
+												<button
+													type="button"
+													className="btn ghost sm"
+													onClick={() => setProseQuery("")}
+												>
+													清空
+												</button>
+											) : null}
+										</div>
+										{proseSearchResult !== null ? (
+											<div
+												data-testid="canon-prose-search-results"
+												style={{ display: "grid", gap: 8, marginTop: 10 }}
+											>
+												<div
+													style={{
+														display: "flex",
+														flexWrap: "wrap",
+														alignItems: "center",
+														gap: 8,
+													}}
+												>
+													<span className="muted">
+														命中 {proseSearchResult.hits.length}{" "}
+														段（完整自然段）
+													</span>
+													{proseSearchResult.matchedEntities.length > 0 ? (
+														<span className="label">
+															已关联别名：
+															{proseSearchResult.matchedEntities
+																.map((entity) =>
+																	entity.aliases.length > 0
+																		? `${entity.name}（${entity.aliases.join("、")}）`
+																		: entity.name,
+																)
+																.join("；")}
+														</span>
+													) : null}
+												</div>
+												{proseSearchResult.hits.length === 0 ? (
+													<p className="muted">
+														没有找到匹配的原文段落
+														{searchScope === "chapter"
+															? "，可尝试点击「全书检索」。"
+															: "。"}
+													</p>
+												) : (
+													<ol className="canon-paras">
+														{proseSearchResult.hits.map((hit) => {
+															const itemKey = `${hit.chapterOrdinal}:${hit.paragraphIndex}`;
+															const clipped = hit.paragraph
+																.trim()
+																.slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS);
+															const isPicked = pickedExemplars.some(
+																(existing) =>
+																	existing.key === itemKey ||
+																	existing.text === clipped,
+															);
+															return (
+																<li
+																	key={`${hit.chapterId}-${hit.paragraphIndex}`}
+																>
+																	<span className="num">
+																		{hit.paragraphIndex}
+																	</span>
+																	<div style={{ display: "grid", gap: 4 }}>
+																		<div
+																			style={{
+																				display: "flex",
+																				flexWrap: "wrap",
+																				alignItems: "center",
+																				justifyContent: "space-between",
+																				gap: 6,
+																			}}
+																		>
+																			<span className="label">
+																				{hit.citation}
+																			</span>
+																			<div
+																				style={{
+																					display: "inline-flex",
+																					gap: 6,
+																				}}
+																			>
+																				{hit.chapterId !== selected.id ? (
+																					<button
+																						type="button"
+																						className="btn ghost sm"
+																						onClick={() =>
+																							jumpToChapterOrdinal(
+																								hit.chapterOrdinal,
+																							)
+																						}
+																					>
+																						跳转该章
+																					</button>
+																				) : null}
+																				<button
+																					type="button"
+																					className="chip"
+																					aria-pressed={isPicked}
+																					aria-label={`摘录${hit.citation}为文风示范`}
+																					onClick={() =>
+																						toggleExemplarParagraph({
+																							key: itemKey,
+																							chapterOrdinal:
+																								hit.chapterOrdinal,
+																							chapterTitle: hit.chapterTitle,
+																							paragraphIndex:
+																								hit.paragraphIndex,
+																							text: hit.paragraph,
+																						})
+																					}
+																				>
+																					{isPicked ? "已摘录" : "摘录示范"}
+																				</button>
+																			</div>
+																		</div>
+																		<p>{hit.paragraph}</p>
+																	</div>
+																</li>
+															);
+														})}
+													</ol>
+												)}
+											</div>
+										) : (
+											<ol className="canon-paras">
+												{chapter.data.paragraphs.map((paragraph, index) => {
+													const paragraphIndex = index + 1;
+													const itemKey = `${selected.ordinal}:${paragraphIndex}`;
+													const clipped = paragraph
+														.trim()
+														.slice(0, MAX_CANON_STYLE_EXEMPLAR_CHARS);
+													const isPicked = pickedExemplars.some(
+														(existing) =>
+															existing.key === itemKey ||
+															existing.text === clipped,
+													);
+													return (
+														<li key={`${index}-${paragraph.slice(0, 8)}`}>
+															<span className="num">{paragraphIndex}</span>
+															<div
+																style={{
+																	display: "flex",
+																	alignItems: "flex-start",
+																	justifyContent: "space-between",
+																	gap: 8,
+																}}
+															>
+																<p style={{ flex: 1, minWidth: 0 }}>
+																	{paragraph}
+																</p>
+																<button
+																	type="button"
+																	className="chip"
+																	style={{ flexShrink: 0 }}
+																	aria-pressed={isPicked}
+																	aria-label={`摘录第 ${selected.ordinal} 章第 ${paragraphIndex} 段为文风示范`}
+																	onClick={() =>
+																		toggleExemplarParagraph({
+																			key: itemKey,
+																			chapterOrdinal: selected.ordinal,
+																			chapterTitle: selected.title,
+																			paragraphIndex,
+																			text: paragraph,
+																		})
+																	}
+																>
+																	{isPicked ? "已摘录" : "摘录示范"}
+																</button>
+															</div>
+														</li>
+													);
+												})}
+											</ol>
+										)}
+									</>
 								) : (
 									<ChapterResults
 										events={chapterEvents}
