@@ -1,4 +1,4 @@
-import { StoryStore } from "@dramaticer/core";
+import { StoryStore, readEffectiveLore, readLoreCopy } from "@dramaticer/core";
 import { describe, expect, it } from "vitest";
 import {
 	importCharacterBookLore,
@@ -55,12 +55,12 @@ describe("世界书条目导入", () => {
 			{ worldName: "青云世界" },
 		);
 
-		expect(result.inserted).toBe(2);
+		expect(result.inserted).toBe(3);
 		expect(result.existing).toBe(0);
-		expect(result.skipped).toBe(2);
+		expect(result.skipped).toBe(1);
 		expect(result.entities.created).toBe(4);
 		const entries = store.listLoreEntries("s1");
-		expect(entries).toHaveLength(2);
+		expect(entries).toHaveLength(3);
 		expect(entries[0]).toMatchObject({
 			name: "青云宗",
 			constant: true,
@@ -73,22 +73,59 @@ describe("世界书条目导入", () => {
 			constant: false,
 			keywords: ["剑冢"],
 		});
+		expect(entries[2]).toMatchObject({
+			name: "停用条目",
+			constant: false,
+			keywords: ["停用"],
+			source: "world-info:青云世界:2",
+		});
 		expect(store.getEntity(entries[0]?.entityId as string)).toMatchObject({
 			kind: "lore",
 			name: "青云宗",
 		});
+		// 停用条目完整保留在副本中且默认停用，不进入有效上下文
+		const copy = readLoreCopy(store, "s1");
+		expect(copy.find((c) => c.entry.name === "停用条目")?.disabled).toBe(true);
+		expect(copy.find((c) => c.entry.name === "青云宗")?.disabled).toBe(false);
+		expect(readEffectiveLore(store, "s1").map((e) => e.name)).toEqual([
+			"青云宗",
+			"剑冢",
+		]);
 	});
 
-	it("重复导入同一世界书不产生重复行", () => {
+	it("重复导入同一世界书不产生重复行，且不覆盖玩家重新启用的停用条目", () => {
 		const store = openStore();
 		const world = parseWorldInfoJson(worldJson);
 		importWorldInfoLore(store, "s1", world, { worldName: "青云世界" });
+		const disabledEntry = store
+			.listLoreEntries("s1")
+			.find((e) => e.name === "停用条目");
+		expect(disabledEntry).toBeDefined();
+		// 玩家手动启用原本停用的条目
+		if (disabledEntry !== undefined) {
+			store.savePlayerEdit({
+				storyId: "s1",
+				nodeId: null,
+				kind: "lore",
+				target: disabledEntry.id,
+				value: null,
+				disabled: false,
+				source: "player",
+			});
+		}
+		expect(readEffectiveLore(store, "s1").map((e) => e.name)).toContain(
+			"停用条目",
+		);
 		const again = importWorldInfoLore(store, "s1", world, {
 			worldName: "青云世界",
 		});
 		expect(again.inserted).toBe(0);
-		expect(again.existing).toBe(2);
-		expect(store.listLoreEntries("s1")).toHaveLength(2);
+		expect(again.existing).toBe(3);
+		expect(store.listLoreEntries("s1")).toHaveLength(3);
+		expect(
+			readLoreCopy(store, "s1").find((c) => c.entry.name === "停用条目")
+				?.disabled,
+		).toBe(false);
 	});
 });
 
@@ -133,17 +170,29 @@ describe("角色卡内嵌世界书", () => {
 		});
 
 		const store = openStore();
-		const result = importCharacterBookLore(store, "s1", book, "山神");
-		expect(result.inserted).toBe(1);
-		expect(result.skipped).toBe(1);
+		const result = importCharacterBookLore(store, "s1", book, "山神", {
+			entitiesMode: "classified",
+		});
+		expect(result.inserted).toBe(2);
+		expect(result.skipped).toBe(0);
 		const entries = store.listLoreEntries("s1");
-		expect(entries).toHaveLength(1);
+		expect(entries).toHaveLength(2);
 		expect(entries[0]).toMatchObject({
 			name: "山门",
 			constant: true,
 			keywords: ["山门", "石门"],
 			source: "character-book:山神:7",
 		});
+		expect(entries[1]).toMatchObject({
+			name: "井底",
+			constant: false,
+			keywords: ["井底"],
+			source: "character-book:山神:8",
+		});
+		const copy = readLoreCopy(store, "s1");
+		expect(copy.find((c) => c.entry.name === "山门")?.disabled).toBe(false);
+		expect(copy.find((c) => c.entry.name === "井底")?.disabled).toBe(true);
+		expect(readEffectiveLore(store, "s1").map((e) => e.name)).toEqual(["山门"]);
 	});
 
 	it("跳过只有标点分隔符的名称和空正文条目，同时保留完整导入审计", () => {

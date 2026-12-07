@@ -3,6 +3,11 @@ import type Database from "better-sqlite3";
 import type { TimelineNode, TimelineRole } from "../timeline.js";
 import { ALL_STORY_REVISION_KEYS, bumpStoryRevisionByDb } from "./revisions.js";
 import {
+	remapStoryCheckpointsKvValue,
+	remapTraceJsonPayload,
+	writeStoryPackExtendedTables,
+} from "./story-pack-remap.js";
+import {
 	type RawSqlRow,
 	type StoryPackDbSnapshot,
 	readStoryPackDbSnapshot,
@@ -168,7 +173,11 @@ export function writeStoryPackDbSnapshot(
 		});
 	}
 	for (const kv of snapshot.storyKv) {
-		insertRow(db, "story_kv", { ...kv, story_id: newStoryId });
+		const value =
+			kv.key === "story.checkpoints"
+				? remapStoryCheckpointsKvValue(kv.value, options.nodeIdMap)
+				: kv.value;
+		insertRow(db, "story_kv", { ...kv, story_id: newStoryId, value });
 	}
 
 	// 4. 实体、世界公理、档案、关系（先建实体再建楼层或无节点引用的表）。
@@ -413,6 +422,13 @@ export function writeStoryPackDbSnapshot(
 			...trace,
 			node_id: nodeId,
 			story_id: newStoryId,
+			trace: remapTraceJsonPayload(trace.trace, {
+				newStoryId,
+				newNodeId: nodeId,
+				nodeIdMap: options.nodeIdMap,
+				loreIdMap,
+				entityIdMap: options.entityIdMap,
+			}),
 		});
 	}
 	for (const dec of snapshot.directorDecisions) {
@@ -565,6 +581,13 @@ export function writeStoryPackDbSnapshot(
 			node_id: remapVal(options.nodeIdMap, nb.node_id),
 		});
 	}
+
+	// 7.5 导演规划树、百科修订、章末清点、代码插件安装记录及绑定预设快照。
+	writeStoryPackExtendedTables(db, snapshot, {
+		newStoryId,
+		nodeIdMap: options.nodeIdMap,
+		entityIdMap: options.entityIdMap,
+	});
 
 	// 8. 玩家编辑、拒绝记录与开场。
 	for (const edit of snapshot.playerEdits) {

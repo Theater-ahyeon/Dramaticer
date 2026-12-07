@@ -338,6 +338,10 @@ function buildFilteredForkSnapshot(
 		pathNodeIds.has(String(row.source_node_id ?? "")),
 	);
 	const keptEventIds = new Set(keptMemoryEvents.map((row) => String(row.id)));
+	const onNodePath = <T extends Record<string, unknown>>(
+		rows?: readonly T[],
+	): T[] =>
+		(rows ?? []).filter((row) => pathNodeIds.has(String(row.node_id ?? "")));
 
 	return {
 		...snapshot,
@@ -370,27 +374,15 @@ function buildFilteredForkSnapshot(
 						}
 					: row,
 			),
-		stateDiffs: snapshot.stateDiffs.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
-		ledgerSettlements: snapshot.ledgerSettlements.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
+		stateDiffs: onNodePath(snapshot.stateDiffs),
+		ledgerSettlements: onNodePath(snapshot.ledgerSettlements),
 		ledgerChangeCards: snapshot.ledgerChangeCards.filter((row) =>
 			pathNodeIds.has(String(row.source_node_id ?? row.node_id ?? "")),
 		),
-		traces: snapshot.traces.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
-		directorDecisions: snapshot.directorDecisions.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
-		directorLines: snapshot.directorLines.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
-		directorNotes: snapshot.directorNotes.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
+		traces: onNodePath(snapshot.traces),
+		directorDecisions: onNodePath(snapshot.directorDecisions),
+		directorLines: onNodePath(snapshot.directorLines),
+		directorNotes: onNodePath(snapshot.directorNotes),
 		plotNotes: snapshot.plotNotes.filter((row) =>
 			pathNodeIds.has(String(row.source_node_id ?? "")),
 		),
@@ -414,20 +406,14 @@ function buildFilteredForkSnapshot(
 				pathNodeIds.has(String(row.start_node_id ?? "")) &&
 				pathNodeIds.has(String(row.end_node_id ?? "")),
 		),
-		sceneLogs: snapshot.sceneLogs.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
+		sceneLogs: onNodePath(snapshot.sceneLogs),
 		sceneArchives: snapshot.sceneArchives.filter(
 			(row) =>
 				pathNodeIds.has(String(row.start_node_id ?? "")) &&
 				pathNodeIds.has(String(row.end_node_id ?? "")),
 		),
-		sceneControls: snapshot.sceneControls.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
-		preferenceEvents: snapshot.preferenceEvents.filter((row) =>
-			pathNodeIds.has(String(row.node_id ?? "")),
-		),
+		sceneControls: onNodePath(snapshot.sceneControls),
+		preferenceEvents: onNodePath(snapshot.preferenceEvents),
 		entityRelations: snapshot.entityRelations.filter((row) =>
 			isOnPathOrNull(row.anchor_node_id, pathNodeIds),
 		),
@@ -484,6 +470,10 @@ function buildFilteredForkSnapshot(
 		notebookVersions: snapshot.notebookVersions.filter((row) =>
 			isOnPathOrNull(row.node_id, pathNodeIds),
 		),
+		directorBeatStates: onNodePath(snapshot.directorBeatStates),
+		storyDirectorBitJudgments: onNodePath(snapshot.storyDirectorBitJudgments),
+		worldWikiRevisions: onNodePath(snapshot.worldWikiRevisions),
+		directorChapterReviews: onNodePath(snapshot.directorChapterReviews),
 		playerEdits: snapshot.playerEdits
 			.filter((row) => isOnPathOrNull(row.node_id, pathNodeIds))
 			.map((row) => remapPlayerEditRow(row, nodeIdMap, entityIdMap)),

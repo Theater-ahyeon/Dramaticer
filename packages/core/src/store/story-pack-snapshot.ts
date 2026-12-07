@@ -55,6 +55,16 @@ export interface StoryPackDbSnapshot {
 	readonly preferenceEvents: readonly RawSqlRow[];
 	readonly notebookVersions: readonly RawSqlRow[];
 	readonly sandboxStorage: readonly StoryPackSandboxStorageEntry[];
+	readonly storyArcs?: readonly RawSqlRow[];
+	readonly storySequences?: readonly RawSqlRow[];
+	readonly storyBeats?: readonly RawSqlRow[];
+	readonly directorBeatStates?: readonly RawSqlRow[];
+	readonly storyDirectorBits?: readonly RawSqlRow[];
+	readonly storyDirectorBitJudgments?: readonly RawSqlRow[];
+	readonly worldWikiRevisions?: readonly RawSqlRow[];
+	readonly directorChapterReviews?: readonly RawSqlRow[];
+	readonly pluginInstallations?: readonly RawSqlRow[];
+	readonly boundWritingPreset?: RawSqlRow | null;
 }
 
 export function tableExists(db: Database.Database, tableName: string): boolean {
@@ -76,6 +86,64 @@ function selectByStory(
 	return db
 		.prepare(`SELECT * FROM ${table} WHERE story_id = ?${suffix}`)
 		.all(storyId) as RawSqlRow[];
+}
+
+function selectByStoryIfExists(
+	db: Database.Database,
+	table: string,
+	storyId: string,
+	orderBy?: string,
+): RawSqlRow[] {
+	if (!tableExists(db, table)) return [];
+	return selectByStory(db, table, storyId, orderBy);
+}
+
+function readBoundWritingPreset(
+	db: Database.Database,
+	storyKv: readonly RawSqlRow[],
+): RawSqlRow | null {
+	if (!tableExists(db, "writing_presets")) return null;
+	const libraryIdRow = storyKv.find(
+		(row) => row.key === "writing.preset_library_id",
+	);
+	if (typeof libraryIdRow?.value === "string") {
+		try {
+			const parsed: unknown = JSON.parse(libraryIdRow.value);
+			if (typeof parsed === "string" && parsed.trim().length > 0) {
+				const found = db
+					.prepare("SELECT * FROM writing_presets WHERE id = ?")
+					.get(parsed.trim()) as RawSqlRow | undefined;
+				if (found !== undefined) return found;
+			}
+		} catch {
+			// 忽略损坏 JSON，继续按名称回退匹配。
+		}
+	}
+	const presetRow = storyKv.find((row) => row.key === "writing.preset");
+	if (typeof presetRow?.value === "string") {
+		try {
+			const parsed: unknown = JSON.parse(presetRow.value);
+			if (
+				typeof parsed === "object" &&
+				parsed !== null &&
+				!Array.isArray(parsed) &&
+				typeof (parsed as { readonly name?: unknown }).name === "string"
+			) {
+				const name = (parsed as { readonly name: string }).name.trim();
+				if (name.length > 0) {
+					const found = db
+						.prepare(
+							"SELECT * FROM writing_presets WHERE name = ? ORDER BY updated_at DESC LIMIT 1",
+						)
+						.get(name) as RawSqlRow | undefined;
+					if (found !== undefined) return found;
+				}
+			}
+		} catch {
+			// 忽略损坏 JSON。
+		}
+	}
+	return null;
 }
 
 /** 按拓扑顺序（父节点永远先于子节点）排列故事节点。 */
@@ -202,6 +270,14 @@ export function readStoryPackDbSnapshot(
 			}))
 		: [];
 
+	const storyKv = selectByStory(db, "story_kv", storyId, "key ASC");
+	const pluginInstallations = tableExists(db, "plugin_installations")
+		? (db
+				.prepare("SELECT * FROM plugin_installations ORDER BY name ASC")
+				.all() as RawSqlRow[])
+		: [];
+	const boundWritingPreset = readBoundWritingPreset(db, storyKv);
+
 	return {
 		schemaVersion,
 		story: {
@@ -214,7 +290,7 @@ export function readStoryPackDbSnapshot(
 		},
 		storySettings,
 		contextTemplate,
-		storyKv: selectByStory(db, "story_kv", storyId, "key ASC"),
+		storyKv,
 		worldAxioms: selectByStory(
 			db,
 			"world_axioms",
@@ -351,5 +427,55 @@ export function readStoryPackDbSnapshot(
 		preferenceEvents: selectByStory(db, "preference_events", storyId, "id ASC"),
 		notebookVersions: selectByStory(db, "notebook_versions", storyId, "id ASC"),
 		sandboxStorage,
+		storyArcs: selectByStoryIfExists(
+			db,
+			"story_arcs",
+			storyId,
+			"ordinal ASC, arc_id ASC",
+		),
+		storySequences: selectByStoryIfExists(
+			db,
+			"story_sequences",
+			storyId,
+			"ordinal ASC, sequence_id ASC",
+		),
+		storyBeats: selectByStoryIfExists(
+			db,
+			"story_beats",
+			storyId,
+			"ordinal ASC, beat_id ASC",
+		),
+		directorBeatStates: selectByStoryIfExists(
+			db,
+			"director_beat_states",
+			storyId,
+			"created_at ASC, node_id ASC",
+		),
+		storyDirectorBits: selectByStoryIfExists(
+			db,
+			"story_director_bits",
+			storyId,
+			"created_at ASC, bit_id ASC",
+		),
+		storyDirectorBitJudgments: selectByStoryIfExists(
+			db,
+			"story_director_bit_judgments",
+			storyId,
+			"created_at ASC, node_id ASC",
+		),
+		worldWikiRevisions: selectByStoryIfExists(
+			db,
+			"world_wiki_revisions",
+			storyId,
+			"id ASC",
+		),
+		directorChapterReviews: selectByStoryIfExists(
+			db,
+			"director_chapter_reviews",
+			storyId,
+			"created_at ASC, node_id ASC",
+		),
+		pluginInstallations,
+		boundWritingPreset,
 	};
 }

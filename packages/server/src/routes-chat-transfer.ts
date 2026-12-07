@@ -167,15 +167,24 @@ export function handleExportChat(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	storyId: string,
+	url?: URL,
 ): void {
 	const story = requireStory(options.store, storyId);
 	const chatCodec = requireExtensionCodec(
 		options.extensions.content.chat,
 		"聊天记录",
 	);
+	const rawExclude =
+		url?.searchParams.get("excludeOoc") ??
+		url?.searchParams.get("excludeDirectorCues");
+	const excludeDirectorCues = rawExclude === "1" || rawExclude === "true";
 	let exported: ReturnType<typeof chatCodec.exportChat>;
 	try {
-		exported = chatCodec.exportChat(options.store, story.id);
+		exported = chatCodec.exportChat(
+			options.store,
+			story.id,
+			excludeDirectorCues ? { excludeDirectorCues: true } : undefined,
+		);
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
 		if (message.includes("还没有楼层")) {

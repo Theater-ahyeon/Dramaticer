@@ -33,6 +33,7 @@ import {
 	type SetHeadRequest,
 	type StoryArchivedView,
 	type StoryJobsView,
+	type StoryMetaView,
 	type StoryPath,
 	type StoryTree,
 	type StoryView,
@@ -41,6 +42,7 @@ import {
 	type TurnRequest,
 	type TurnSteeringAcceptedView,
 	type TurnSteeringRequest,
+	type UpdateStoryMetaRequest,
 	type UpdateStoryRequest,
 	type VectorRequeueResult,
 } from "@dramaticer/protocol";
@@ -564,6 +566,17 @@ export class ApiClient {
 		request: UpdateStoryRequest,
 	): Promise<StoryView> {
 		return this.http.json<StoryView>("PATCH", storyPath(storyId), request);
+	}
+
+	async updateStoryMeta(
+		storyId: string,
+		request: UpdateStoryMetaRequest,
+	): Promise<StoryMetaView> {
+		return this.http.json<StoryMetaView>(
+			"PATCH",
+			`${storyPath(storyId)}/meta`,
+			request,
+		);
 	}
 
 	async deleteStory(storyId: string): Promise<StoryArchivedView> {

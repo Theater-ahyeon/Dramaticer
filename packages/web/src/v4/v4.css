@@ -1457,6 +1457,11 @@ img.cover {
 }
 .hero-cta {
 	flex: none;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
 }
 /* 书架：卡面图排成封面网格，书名、进度与最后时间在封面下面。 */
 .shelf {
@@ -7123,9 +7128,12 @@ fieldset.new-story-modes {
 .book-hover-ops {
 	position: absolute;
 	top: 8px;
+	left: 8px;
 	right: 8px;
-	display: inline-flex;
+	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
+	justify-content: flex-end;
 	gap: 4px;
 	opacity: 0;
 	transition: opacity var(--dur);
@@ -7182,6 +7190,202 @@ fieldset.new-story-modes {
 .lib-drop-card span {
 	font-size: 13px;
 	color: var(--muted);
+}
+.lib-view-seg {
+	display: inline-flex;
+	margin: 0;
+	padding: 0;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	overflow: hidden;
+}
+.lib-view-seg .btn[aria-pressed="true"] {
+	background: var(--soft);
+	color: var(--ink);
+	font-weight: 600;
+}
+.lib-filters {
+	display: grid;
+	gap: 8px;
+	margin: 0 0 16px;
+}
+.lib-chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+.lib-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	padding: 3px 10px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--sheet);
+	color: var(--muted);
+	font: 500 12px / 1.4 var(--f-ui);
+	cursor: pointer;
+}
+.lib-chip[aria-pressed="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+}
+.lib-chip-n {
+	font-variant-numeric: tabular-nums;
+	opacity: 0.75;
+}
+.lib-batch-bar,
+.lib-import-queue {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 10px;
+	padding: 10px 14px;
+	margin-bottom: 16px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--raise);
+	font-size: 13px;
+}
+.lib-import-queue {
+	display: grid;
+	justify-content: stretch;
+}
+.lib-import-head,
+.lib-batch-ops {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+}
+.lib-import-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 4px;
+	max-height: 180px;
+	overflow: auto;
+}
+.lib-import-list li {
+	display: flex;
+	justify-content: space-between;
+	gap: 10px;
+	font-size: 12.5px;
+}
+.lib-import-list li[data-status="error"] .lib-import-state {
+	color: var(--bad);
+}
+.lib-import-list li[data-status="done"] .lib-import-state a {
+	color: var(--ok);
+	text-decoration: none;
+}
+.book-badges,
+.book-tags {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px;
+	margin-top: 2px;
+}
+.lib-badge,
+.lib-tag-pill {
+	padding: 1px 6px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--soft);
+	color: var(--muted);
+	font: 500 11px / 1.4 var(--f-ui);
+}
+.lib-tag-pill {
+	cursor: pointer;
+}
+.book-wrap.is-selected .cover,
+.shelf-row.is-selected {
+	border-color: var(--cinnabar);
+}
+.book-select-card {
+	background: none;
+	border: 0;
+	padding: 0;
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+.shelf-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: grid;
+	gap: 8px;
+}
+.shelf-row {
+	display: flex;
+	align-items: center;
+	gap: 10px 12px;
+	padding: 8px 12px;
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+}
+.shelf-row-cover {
+	width: 38px;
+	flex: none;
+	display: block;
+}
+.shelf-row-main {
+	flex: 1;
+	min-width: 0;
+	display: grid;
+	gap: 4px;
+}
+.shelf-row-title {
+	font: 600 14px / 1.3 var(--f-ui);
+	color: var(--ink);
+	text-decoration: none;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.shelf-row-sub,
+.shelf-row-ops {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 6px;
+}
+.shelf-row-ops {
+	flex: none;
+}
+.lib-manage-dialog {
+	max-width: 460px;
+}
+.lib-manage-body {
+	display: grid;
+	gap: 14px;
+	padding: 14px 18px;
+}
+.lib-tag-input-row {
+	display: flex;
+	gap: 8px;
+}
+.lib-tag-input-row input {
+	flex: 1;
+	min-width: 0;
+}
+@media (max-width: 640px) {
+	.shelf-row {
+		flex-wrap: wrap;
+	}
+	.shelf-row-ops {
+		width: 100%;
+	}
 }
 .wizard-check {
 	display: inline-flex !important;

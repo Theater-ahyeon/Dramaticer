@@ -121,6 +121,8 @@ export function exportStoryPack(
 		contextTemplate: snap.contextTemplate,
 		openingPacks: snap.openingPacks,
 		openingCandidates: snap.openingCandidates,
+		pluginInstallations: snap.pluginInstallations ?? [],
+		boundWritingPreset: snap.boundWritingPreset ?? null,
 	};
 	const extraMediaManifest: StoryPackManifest["media"][number][] = [];
 	const entityFrontmatterByCharacter: Record<
@@ -307,6 +309,18 @@ export function exportStoryPack(
 		}),
 	);
 
+	entries["direction-plan.yaml"] = utf8Encode(
+		stringifyYaml({
+			storyArcs: snap.storyArcs ?? [],
+			storySequences: snap.storySequences ?? [],
+			storyBeats: snap.storyBeats ?? [],
+			directorBeatStates: snap.directorBeatStates ?? [],
+			storyDirectorBits: snap.storyDirectorBits ?? [],
+			storyDirectorBitJudgments: snap.storyDirectorBitJudgments ?? [],
+			directorChapterReviews: snap.directorChapterReviews ?? [],
+		}),
+	);
+
 	const metaByNode = oneByKey(snap.nodeMetadata, "node_id");
 	const diffsByNode = groupByKey(snap.stateDiffs, "node_id");
 	const settleByNode = oneByKey(snap.ledgerSettlements, "node_id");
@@ -327,6 +341,7 @@ export function exportStoryPack(
 	const ctlByNode = oneByKey(snap.sceneControls, "node_id");
 	const prefByNode = groupByKey(snap.preferenceEvents, "node_id");
 	const nbByNode = groupByKey(snap.notebookVersions, "node_id");
+	const wikiRevByNode = groupByKey(snap.worldWikiRevisions ?? [], "node_id");
 
 	const timelineLines = snap.nodes.map((node) => {
 		const nid = String(node.id);
@@ -335,6 +350,7 @@ export function exportStoryPack(
 			.map((ev) => quoteByEvent.get(String(ev.id)))
 			.filter((q): q is RawSqlRow => q !== undefined);
 		const sectionExtras = timelineExtrasByNodeId[nid] ?? {};
+		const wikiRevs = wikiRevByNode.get(nid) ?? [];
 		return JSON.stringify({
 			node,
 			metadata: metaByNode.get(nid) ?? null,
@@ -357,6 +373,7 @@ export function exportStoryPack(
 			sceneControl: ctlByNode.get(nid) ?? null,
 			preferenceEvents: prefByNode.get(nid) ?? [],
 			notebookVersions: nbByNode.get(nid) ?? [],
+			...(wikiRevs.length > 0 ? { worldWikiRevisions: wikiRevs } : {}),
 			...sectionExtras,
 		});
 	});
@@ -415,6 +432,7 @@ export function importStoryPack(
 	const styleRaw = entries["style.md"];
 	const timelineRaw = entries["timeline.jsonl"];
 	const editsRaw = entries["player-edits.yaml"];
+	const directionPlanRaw = entries["direction-plan.yaml"];
 	if (worldRaw === undefined || timelineRaw === undefined) {
 		throw new Error("故事包缺少核心文件（world.yaml 或 timeline.jsonl）");
 	}
@@ -434,6 +452,9 @@ export function importStoryPack(
 		string,
 		unknown
 	>;
+	const directionPlan = (
+		directionPlanRaw ? parseYaml(utf8Decode(directionPlanRaw)) : {}
+	) as Record<string, unknown>;
 	const styleData = styleRaw ? splitFrontmatter(utf8Decode(styleRaw)).data : {};
 	const writingKv = asArray(styleData.writingKv);
 
@@ -519,6 +540,9 @@ export function importStoryPack(
 	const sceneControls: RawSqlRow[] = [];
 	const preferenceEvents: RawSqlRow[] = [];
 	const notebookVersions: RawSqlRow[] = [];
+	const worldWikiRevisions: RawSqlRow[] = [
+		...asArray(world.worldWikiRevisions),
+	];
 	const timelineRecords: Record<string, unknown>[] = [];
 
 	const timelineText = utf8Decode(timelineRaw).trim();
@@ -568,6 +592,7 @@ export function importStoryPack(
 			}
 			preferenceEvents.push(...asArray(rec.preferenceEvents));
 			notebookVersions.push(...asArray(rec.notebookVersions));
+			worldWikiRevisions.push(...asArray(rec.worldWikiRevisions));
 		}
 	}
 
@@ -673,6 +698,23 @@ export function importStoryPack(
 			preferenceEvents,
 			notebookVersions,
 			sandboxStorage: manifest.sandboxStorage?.entries ?? [],
+			storyArcs: asArray(directionPlan.storyArcs),
+			storySequences: asArray(directionPlan.storySequences),
+			storyBeats: asArray(directionPlan.storyBeats),
+			directorBeatStates: asArray(directionPlan.directorBeatStates),
+			storyDirectorBits: asArray(directionPlan.storyDirectorBits),
+			storyDirectorBitJudgments: asArray(
+				directionPlan.storyDirectorBitJudgments,
+			),
+			worldWikiRevisions,
+			directorChapterReviews: asArray(directionPlan.directorChapterReviews),
+			pluginInstallations: asArray(world.pluginInstallations),
+			boundWritingPreset:
+				world.boundWritingPreset !== null &&
+				typeof world.boundWritingPreset === "object" &&
+				!Array.isArray(world.boundWritingPreset)
+					? (world.boundWritingPreset as RawSqlRow)
+					: null,
 		};
 
 		const sections = options.sections ?? [];

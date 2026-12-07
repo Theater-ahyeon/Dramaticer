@@ -167,6 +167,10 @@ export interface ChatContentImportResult {
 	readonly authorNoteImported: boolean;
 }
 
+export interface ChatContentExportOptions {
+	readonly excludeDirectorCues?: boolean;
+}
+
 export interface ChatContentExportResult {
 	readonly format: string;
 	readonly content: string;
@@ -181,7 +185,11 @@ export interface ChatContentCodec<TStore = unknown> {
 		chat: ParsedChatHandle,
 		options: ChatContentImportOptions,
 	): Promise<ChatContentImportResult>;
-	exportChat(store: TStore, storyId: string): ChatContentExportResult;
+	exportChat(
+		store: TStore,
+		storyId: string,
+		options?: ChatContentExportOptions,
+	): ChatContentExportResult;
 }
 
 export interface ImageCharacterLibraryImportOutcome {

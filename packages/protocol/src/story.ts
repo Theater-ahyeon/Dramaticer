@@ -22,6 +22,9 @@ export interface HealthView {
 	readonly schemaVersion: number;
 }
 
+/** 故事来源类型（供书架来源筛选与轻标示）。 */
+export type StorySourceKind = "card" | "canon" | "worldsmith" | "blank";
+
 /** 故事列表与详情共用的视图；head 为空表示还没有楼层。 */
 export interface StoryView {
 	readonly id: string;
@@ -32,6 +35,31 @@ export interface StoryView {
 	readonly headRevision?: number;
 	/** 移出书架的时间；未归档时为 null 或省略。 */
 	readonly archivedAt?: string | null;
+	/** 聚合书架摘要字段（`GET /api/stories` 单次返回，消除 N+1 概览请求风暴）。 */
+	readonly floors?: number;
+	readonly chapter?: number;
+	readonly lines?: number;
+	readonly openPromises?: number;
+	readonly recap?: string;
+	readonly updatedAt?: string | null;
+	readonly tags?: readonly string[];
+	readonly pinned?: boolean;
+	readonly sourceKind?: StorySourceKind;
+	readonly hasCardFrontend?: boolean;
+	readonly forkedFromTitle?: string | null;
+}
+
+/** `PATCH /api/stories/:id/meta` 请求体：持久化书架置顶与自定义标签。 */
+export interface UpdateStoryMetaRequest {
+	readonly pinned?: boolean;
+	readonly tags?: readonly string[];
+}
+
+/** `PATCH /api/stories/:id/meta` 响应体。 */
+export interface StoryMetaView {
+	readonly storyId: string;
+	readonly pinned: boolean;
+	readonly tags: readonly string[];
 }
 
 /** 后台任务最近一次失败；重试中的任务也会出现在这里。 */

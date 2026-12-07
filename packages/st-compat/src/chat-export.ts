@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
 	type JsonObject,
 	type JsonValue,
+	type NodeReasoningMetadata,
 	type StoryStore,
 	type TimelineNode,
 	type WritingEntry,
@@ -11,6 +12,7 @@ import {
 import {
 	ST_AUTHOR_NOTE_ENTRY_ID,
 	ST_CHAT_HEADER_KV_KEY,
+	ST_DRAMATICER_EXTRA_KEY,
 } from "./chat-import.js";
 import {
 	type StChatDocument,
@@ -36,6 +38,8 @@ export interface ExportChatOptions {
 	readonly source?: StChatDocument;
 	/** 没有 source 时覆盖头部字段；source 里已有的字段优先保留。 */
 	readonly header?: ExportChatHeader;
+	/** 为 true 时跳过纯 OOC 导演提示楼层（`turnKind === "director_cue"`）；默认 false，在 `extra.dramaticer` 中保留可逆标记。 */
+	readonly excludeDirectorCues?: boolean;
 }
 
 /**
@@ -98,14 +102,27 @@ export function exportChatDocument(
 	}
 
 	const siblingsByParent = groupByParent(store.listStoryNodes(options.storyId));
-	const messages = path.map((node, index) =>
-		buildMessage(store, {
-			node,
-			siblings: sortSiblings(siblingsByParent.get(node.parentId) ?? [node]),
-			header: { userName, characterName },
-			source: source?.messages[index],
-		}),
+	const metadataByNode = store.listNodeMetadataForNodes(
+		path.map((node) => node.id),
 	);
+	const excludeDirectorCues = options.excludeDirectorCues === true;
+	const messages: JsonObject[] = [];
+	for (let index = 0; index < path.length; index += 1) {
+		const node = path[index] as TimelineNode;
+		const metadata = metadataByNode.get(node.id) ?? null;
+		if (excludeDirectorCues && metadata?.turnKind === "director_cue") {
+			continue;
+		}
+		messages.push(
+			buildMessage(store, {
+				node,
+				metadata,
+				siblings: sortSiblings(siblingsByParent.get(node.parentId) ?? [node]),
+				header: { userName, characterName },
+				source: source?.messages[index],
+			}),
+		);
+	}
 	return createChatDocument(headerRaw, messages);
 }
 
@@ -126,6 +143,7 @@ export async function exportChatFile(
 
 interface BuildMessageInput {
 	readonly node: TimelineNode;
+	readonly metadata: NodeReasoningMetadata | null;
 	readonly siblings: readonly TimelineNode[];
 	readonly header: {
 		readonly userName: string;
@@ -135,29 +153,52 @@ interface BuildMessageInput {
 }
 
 function buildMessage(store: StoryStore, input: BuildMessageInput): JsonObject {
-	const { node, siblings, source } = input;
+	const { node, metadata, siblings, source } = input;
 	const swipeId = siblings.findIndex((sibling) => sibling.id === node.id);
 	if (swipeId < 0) {
 		throw new Error(`楼层 ${node.id} 不在同一父楼层的兄弟列表中`);
 	}
+	const isDirectorCue = metadata?.turnKind === "director_cue";
+	const oocDirective =
+		typeof metadata?.oocDirective === "string" &&
+		metadata.oocDirective.trim().length > 0
+			? metadata.oocDirective
+			: null;
 	const raw: JsonObject = { ...(source?.raw ?? {}) };
 	if (!Object.hasOwn(raw, "name")) {
-		raw.name = defaultName(
-			node.role,
-			input.header.userName,
-			input.header.characterName,
-		);
+		raw.name = isDirectorCue
+			? "OOC"
+			: defaultName(
+					node.role,
+					input.header.userName,
+					input.header.characterName,
+				);
 	}
-	if (node.role === "user" || Object.hasOwn(raw, "is_user")) {
-		raw.is_user = node.role === "user";
-	}
-	if (node.role === "system" || Object.hasOwn(raw, "is_system")) {
-		raw.is_system = node.role === "system";
+	if (isDirectorCue) {
+		raw.is_user = false;
+		raw.is_system = true;
+	} else {
+		if (node.role === "user" || Object.hasOwn(raw, "is_user")) {
+			raw.is_user = node.role === "user";
+		}
+		if (node.role === "system" || Object.hasOwn(raw, "is_system")) {
+			raw.is_system = node.role === "system";
+		}
 	}
 	if (!Object.hasOwn(raw, "send_date") && source === undefined) {
 		raw.send_date = node.createdAt;
 	}
 	raw.mes = node.raw;
+	if (isDirectorCue || oocDirective !== null) {
+		const existingExtra = isJsonObject(raw.extra) ? raw.extra : {};
+		raw.extra = {
+			...existingExtra,
+			[ST_DRAMATICER_EXTRA_KEY]: {
+				turnKind: isDirectorCue ? "director_cue" : "normal",
+				...(oocDirective === null ? {} : { oocDirective }),
+			},
+		};
+	}
 
 	const parentState = readMvuSnapshotAt(store, node.parentId);
 	const states = siblings.map((sibling) =>

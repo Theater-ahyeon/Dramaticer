@@ -681,8 +681,17 @@ export function createStChatContentCodec(): ChatContentCodec<StoryStore> {
 			};
 		},
 
-		exportChat(store: StoryStore, storyId: string): ChatContentExportResult {
-			const doc = exportChatDocument(store, { storyId });
+		exportChat(
+			store: StoryStore,
+			storyId: string,
+			options?: { readonly excludeDirectorCues?: boolean },
+		): ChatContentExportResult {
+			const doc = exportChatDocument(store, {
+				storyId,
+				...(options?.excludeDirectorCues === undefined
+					? {}
+					: { excludeDirectorCues: options.excludeDirectorCues }),
+			});
 			return {
 				format: "jsonl",
 				content: serializeChatJsonl(doc),

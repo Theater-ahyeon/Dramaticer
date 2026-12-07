@@ -51,6 +51,7 @@ import type {
 	StoryJobErrorView,
 	StoryJobsView,
 	StoryLoreView,
+	StoryMetaView,
 	StoryPath,
 	StorySerialView,
 	StoryTree,
@@ -84,6 +85,11 @@ import {
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
+	buildStoryListViews,
+	validateStoryTagsInput,
+	writeStoryLibraryMeta,
+} from "./story-library-meta.js";
+import {
 	type CardCoverMediaInput,
 	type CardExtraPortraitInput,
 	cleanupPreparedCardMediaFile,
@@ -115,13 +121,11 @@ export async function handleStories(
 			}
 			archived = rawArchived;
 		}
-		sendJson(
-			res,
-			200,
-			options.store
-				.listStories({ archived })
-				.map((story) => toStoryView(story, options.store)),
+		const stories: readonly StoryView[] = buildStoryListViews(
+			options,
+			options.store.listStories({ archived }),
 		);
+		sendJson(res, 200, stories);
 		return;
 	}
 	const body = await readObjectBody(
@@ -201,6 +205,31 @@ export async function handleStory(
 	const title = requireText(body.title, "title");
 	const saved = options.store.updateStoryTitle(story.id, title);
 	sendJson(res, 200, toStoryView(saved, options.store));
+}
+
+/** `PATCH /api/stories/:id/meta`：持久化书架置顶与自定义标签（存入 `story_kv`）。 */
+export async function handleStoryMeta(
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+): Promise<void> {
+	const story = requireStory(options.store, storyId);
+	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	assertKnownKeys(body, ["pinned", "tags"]);
+	if (body.pinned === undefined && body.tags === undefined) {
+		throw fieldError("body", "更新书架元信息至少要提供 pinned 或 tags");
+	}
+	if (body.pinned !== undefined && typeof body.pinned !== "boolean") {
+		throw fieldError("pinned", "pinned 必须是布尔值");
+	}
+	const tags =
+		body.tags === undefined ? undefined : validateStoryTagsInput(body.tags);
+	const saved: StoryMetaView = writeStoryLibraryMeta(options.store, story.id, {
+		...(body.pinned === undefined ? {} : { pinned: body.pinned }),
+		...(tags === undefined ? {} : { tags }),
+	});
+	sendJson(res, 200, saved);
 }
 
 export function handleRestoreStory(

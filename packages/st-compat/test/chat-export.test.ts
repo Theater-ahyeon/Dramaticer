@@ -313,4 +313,100 @@ describe("exportChatDocument", () => {
 		expect(exported.header.userName).toBe("User");
 		expect(exported.messages.map((m) => m.text)).toEqual(["开场白。"]);
 	});
+
+	it("OOC 保真：纯 director_cue 不冒充普通 is_user，可逆标记并在导回时还原 director_cue 与 ooc_directive", async () => {
+		const store = openStore();
+		store.createStory({ id: "ooc-story", title: "OOC 保真" });
+		const n0 = store.appendNode({
+			storyId: "ooc-story",
+			parentId: null,
+			role: "assistant",
+			raw: "风雪敲窗。",
+		});
+		const n1 = store.appendNode({
+			storyId: "ooc-story",
+			parentId: n0.id,
+			role: "user",
+			raw: "请加快这一场的节奏。",
+		});
+		store.saveNodeMetadata({
+			storyId: "ooc-story",
+			nodeId: n1.id,
+			turnKind: "director_cue",
+			oocDirective: "请加快这一场的节奏。",
+		});
+		const n2 = store.appendNode({
+			storyId: "ooc-story",
+			parentId: n1.id,
+			role: "assistant",
+			raw: "门外忽传急促马蹄声。",
+		});
+		const n3 = store.appendNode({
+			storyId: "ooc-story",
+			parentId: n2.id,
+			role: "user",
+			raw: "我起身握住剑柄。",
+		});
+		store.saveNodeMetadata({
+			storyId: "ooc-story",
+			nodeId: n3.id,
+			turnKind: "normal",
+			oocDirective: "保持克制冷峻口吻",
+		});
+
+		// 默认导出保留可逆 OOC 标记，且纯 director_cue 标为 is_user: false, is_system: true
+		const exported = exportChatDocument(store, { storyId: "ooc-story" });
+		expect(exported.messages).toHaveLength(4);
+		expect(exported.messages[1]?.isUser).toBe(false);
+		expect(exported.messages[1]?.isSystem).toBe(true);
+		expect(exported.messages[1]?.raw.extra).toEqual({
+			dramaticer: {
+				turnKind: "director_cue",
+				oocDirective: "请加快这一场的节奏。",
+			},
+		});
+		expect(exported.messages[3]?.isUser).toBe(true);
+		expect(exported.messages[3]?.isSystem).toBe(false);
+		expect(exported.messages[3]?.raw.extra).toEqual({
+			dramaticer: {
+				turnKind: "normal",
+				oocDirective: "保持克制冷峻口吻",
+			},
+		});
+
+		// 可选排除纯 OOC 导演提示楼层
+		const withoutCues = exportChatDocument(store, {
+			storyId: "ooc-story",
+			excludeDirectorCues: true,
+		});
+		expect(withoutCues.messages.map((m) => m.text)).toEqual([
+			"风雪敲窗。",
+			"门外忽传急促马蹄声。",
+			"我起身握住剑柄。",
+		]);
+
+		// 重新导入后准确还原 director_cue 角色与 oocDirective
+		const restoredStore = openStore();
+		const jsonl = serializeChatJsonl(exported);
+		const imported = await importChatToStore(
+			restoredStore,
+			parseChatJsonl([jsonl]),
+			{ storyId: "ooc-restored" },
+		);
+		expect(imported.mainPathNodeIds).toHaveLength(4);
+		const restoredCueId = imported.mainPathNodeIds[1] as string;
+		const restoredNoteId = imported.mainPathNodeIds[3] as string;
+		expect(restoredStore.getNode(restoredCueId)?.role).toBe("user");
+		expect(restoredStore.getNodeMetadata(restoredCueId)).toMatchObject({
+			turnKind: "director_cue",
+			oocDirective: "请加快这一场的节奏。",
+		});
+		expect(restoredStore.getNode(restoredNoteId)?.role).toBe("user");
+		expect(restoredStore.getNodeMetadata(restoredNoteId)).toMatchObject({
+			oocDirective: "保持克制冷峻口吻",
+		});
+		expect(
+			restoredStore.getNodeMetadata(restoredNoteId)?.turnKind,
+		).toBeUndefined();
+	});
 });

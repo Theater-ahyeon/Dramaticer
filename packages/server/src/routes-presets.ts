@@ -167,6 +167,7 @@ export interface ResolvedStoryPreset {
 	readonly rawJson: string;
 	readonly name: string;
 	readonly explicit: boolean;
+	readonly libraryId?: string;
 }
 
 /**
@@ -235,6 +236,7 @@ export function resolveRequestedPreset(
 			rawJson: record.rawJson,
 			name: customName ?? record.name,
 			explicit: true,
+			libraryId: record.id,
 		};
 	}
 
@@ -256,6 +258,7 @@ export function resolveRequestedPreset(
 		rawJson: defaultPreset.rawJson,
 		name: customName ?? defaultPreset.name,
 		explicit: false,
+		libraryId: defaultPreset.id,
 	};
 }
 
@@ -278,6 +281,13 @@ export function applyResolvedStoryPreset(
 			preset: resolved.rawJson,
 			name: resolved.name,
 		});
+		if (resolved.libraryId !== undefined) {
+			options.store.setStoryValue(
+				storyId,
+				"writing.preset_library_id",
+				resolved.libraryId,
+			);
+		}
 	} catch (error) {
 		if (resolved.explicit) {
 			throw fieldError(

@@ -1,12 +1,9 @@
-import type {
-	CanonEventRecord,
-	CanonStartingPage,
-	ImportCharacterCard,
-} from "@dramaticer/protocol";
+import type { CanonEventRecord, CanonStartingPage } from "@dramaticer/protocol";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { PersonaPicker, type PersonaSelection } from "./PersonaPicker";
+import { CARD_FILE_ACCEPT, isCardFileName, readCardFile } from "./card-file";
 import "./PresetLibrary.css";
 import { PresetPicker, type PresetSelection } from "./PresetPicker";
 import { Seg, errorText } from "./ui";
@@ -14,39 +11,9 @@ import { Seg, errorText } from "./ui";
 export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
 type Identity = "canon" | "custom";
 
-type CardFile = ImportCharacterCard;
-
 interface CanonBookOption {
 	readonly id: string;
 	readonly title: string;
-}
-
-function toBase64(bytes: Uint8Array): string {
-	const chunkSize = 0x8000;
-	let binary = "";
-	for (let index = 0; index < bytes.length; index += chunkSize) {
-		binary += String.fromCharCode(...bytes.subarray(index, index + chunkSize));
-	}
-	return btoa(binary);
-}
-
-async function readCard(file: File): Promise<CardFile> {
-	const name = file.name.toLowerCase();
-	if (name.endsWith(".png")) {
-		return {
-			format: "png",
-			data: toBase64(new Uint8Array(await file.arrayBuffer())),
-		};
-	}
-	if (name.endsWith(".charx")) {
-		return {
-			format: "charx",
-			data: toBase64(new Uint8Array(await file.arrayBuffer())),
-		};
-	}
-	if (name.endsWith(".json"))
-		return { format: "json", data: await file.text() };
-	throw new Error("角色卡仅支持 PNG、JSON 或 CharX 文件");
 }
 
 function timeline(events: readonly CanonEventRecord[]): CanonEventRecord[] {
@@ -235,7 +202,7 @@ export function NewStoryDialog({
 		setDragging(false);
 		const files = [...event.dataTransfer.files];
 		if (files.length === 0) return;
-		const first = files.find((file) => /\.(png|json|charx)$/i.test(file.name));
+		const first = files.find((file) => isCardFileName(file.name));
 		if (first !== undefined) {
 			setCard(first);
 			setError(null);
@@ -249,7 +216,7 @@ export function NewStoryDialog({
 		setCanonDragging(false);
 		const files = [...event.dataTransfer.files];
 		if (files.length === 0) return;
-		const first = files.find((file) => /\.(png|json|charx)$/i.test(file.name));
+		const first = files.find((file) => isCardFileName(file.name));
 		if (first !== undefined) {
 			setCanonCard(first);
 			setError(null);
@@ -353,7 +320,7 @@ export function NewStoryDialog({
 							? { persona: customPersona }
 							: {}
 					: {}),
-				...(canonCard === null ? {} : { card: await readCard(canonCard) }),
+				...(canonCard === null ? {} : { card: await readCardFile(canonCard) }),
 			});
 			onClose();
 			navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
@@ -412,7 +379,7 @@ export function NewStoryDialog({
 			if (mode === "chat" && chatFile !== null) {
 				const content = await chatFile.text();
 				const parsedCard =
-					chatCard === null ? undefined : await readCard(chatCard);
+					chatCard === null ? undefined : await readCardFile(chatCard);
 				const result = await api.importChat({
 					...(name.length > 0 ? { title: name } : {}),
 					content,
@@ -425,7 +392,7 @@ export function NewStoryDialog({
 				return;
 			}
 			if (mode === "card" && card !== null) {
-				const parsedCard = await readCard(card);
+				const parsedCard = await readCardFile(card);
 				const parsedWorlds =
 					worlds.length === 0
 						? undefined
@@ -559,7 +526,7 @@ export function NewStoryDialog({
 									<input
 										ref={cardInput}
 										type="file"
-										accept=".png,.json,.charx,image/png,application/json,application/zip"
+										accept={CARD_FILE_ACCEPT}
 										hidden
 										aria-label="角色卡文件"
 										onChange={(event) => {
@@ -835,7 +802,7 @@ export function NewStoryDialog({
 											<input
 												ref={canonCardInput}
 												type="file"
-												accept=".png,.json,.charx,image/png,application/json,application/zip"
+												accept={CARD_FILE_ACCEPT}
 												hidden
 												aria-label="叠加角色卡文件"
 												onChange={(event) => {
@@ -957,7 +924,7 @@ export function NewStoryDialog({
 										<input
 											ref={chatCardInput}
 											type="file"
-											accept=".png,.json,.charx,image/png,application/json,application/zip"
+											accept={CARD_FILE_ACCEPT}
 											hidden
 											aria-label="聊天叠加角色卡文件"
 											onChange={(event) => {
