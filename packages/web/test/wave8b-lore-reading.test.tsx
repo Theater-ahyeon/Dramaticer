@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ApiClient } from "../src/api/client";
 import { CodexConsole } from "../src/v4/CodexConsole";
 import { GlobalSettings } from "../src/v4/GlobalSettings";
+import { shouldShowLoreSandboxTab } from "../src/v4/Lore";
 import { TURN_MODE_GUIDE, composerPlaceholder } from "../src/v4/PlayComposer";
 import { ReadingPrefsPopover } from "../src/v4/ReadingPrefsPopover";
 import { RegexTestPanel } from "../src/v4/RegexTestPanel";
@@ -351,5 +352,57 @@ describe("Wave 8B 正则测试、阅读质感、写法引导与二级工作区",
 			"utf8",
 		);
 		expect(loreSrc).toContain("<RegexTestPanel");
+		expect(loreSrc).toContain("shouldShowLoreSandboxTab");
+		expect(loreSrc).toContain("sandbox.reload()");
+	});
+
+	it("纯正则角色卡（sandboxRenderers=[] 且 compat.st-card-sandbox 关闭）仍露出设定页脚本与正则测试入口", () => {
+		const pureRegexShow = shouldShowLoreSandboxTab({
+			plugins: [
+				{ id: "compat.st-card-sandbox", enabled: false },
+				{ id: "compat.st-preset", enabled: false },
+			],
+			sandbox: {
+				renderers: [],
+				detectedDomains: [],
+				hasCardFrontend: false,
+				regexRuleCount: 2,
+			},
+		});
+		expect(pureRegexShow).toBe(true);
+
+		const presetOnlyShow = shouldShowLoreSandboxTab({
+			plugins: [
+				{ id: "compat.st-card-sandbox", enabled: false },
+				{ id: "compat.st-preset", enabled: true },
+			],
+			sandbox: {
+				renderers: [],
+				detectedDomains: [],
+				hasCardFrontend: false,
+				regexRuleCount: 0,
+			},
+		});
+		expect(presetOnlyShow).toBe(true);
+
+		const emptyNativeShow = shouldShowLoreSandboxTab({
+			plugins: [
+				{ id: "compat.st-card-sandbox", enabled: false },
+				{ id: "compat.st-preset", enabled: false },
+			],
+			sandbox: {
+				renderers: [],
+				detectedDomains: [],
+				hasCardFrontend: false,
+				regexRuleCount: 0,
+			},
+		});
+		expect(emptyNativeShow).toBe(false);
+
+		const panelWithCount = renderToStaticMarkup(
+			<RegexTestPanel storyId="s1" ruleCount={2} />,
+		);
+		expect(panelWithCount).toContain("正则测试");
+		expect(panelWithCount).toContain("2 条规则");
 	});
 });

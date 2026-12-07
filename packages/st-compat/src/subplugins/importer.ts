@@ -811,6 +811,9 @@ function collectStoryRegexRules(
 /** 暴露给宿主的 0-LLM 只读正则测试端口（I1/I15）。 */
 export function createStTextTransformTester(): TextTransformTester<StoryStore> {
 	return {
+		countStoryRules(store: StoryStore, storyId: string): number {
+			return collectStoryRegexRules(store, storyId).rules.length;
+		},
 		testStoryRules(
 			store: StoryStore,
 			storyId: string,

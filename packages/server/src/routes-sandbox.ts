@@ -161,6 +161,8 @@ export function sandboxView(
 		installedRenderers.length > 0 ||
 		providerEntries.some((entry) => entry.summaries.length > 0) ||
 		domains.detected.length > 0;
+	const regexRuleCount =
+		extensions.textTransformTester?.countStoryRules?.(store, storyId) ?? 0;
 	const rendererTexts = installedRenderers.flatMap((r) => [
 		r.definition.payload.template,
 		r.definition.payload.script ?? "",
@@ -185,6 +187,7 @@ export function sandboxView(
 		allowDynamicEval,
 		sandboxEnabled: cardSandboxEnabled,
 		hasCardFrontend,
+		regexRuleCount,
 		renderers: [
 			...storySandboxRendererSummaries(store, storyId),
 			...hostSummaries,

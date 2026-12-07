@@ -102,6 +102,8 @@ export interface StorySandboxView {
 	readonly sandboxEnabled?: boolean;
 	/** 当前故事是否检测到原卡前端内容（渲染配置、脚本或外部域名），即便尚未启用沙箱。 */
 	readonly hasCardFrontend?: boolean;
+	/** 当前故事已加载的文本变换（正则）规则条数（含角色卡与预设来源）。 */
+	readonly regexRuleCount?: number;
 	readonly renderers: readonly StoryFloorRendererView[];
 }
 

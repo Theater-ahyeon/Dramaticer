@@ -740,7 +740,6 @@ export interface StoryExtensionPluginFactory<TStore = unknown> {
 
 /** 故事级文本替换规则只读测试作用范围（领域中性，I1/I15）。 */
 export type TextTransformTestScope = "display" | "prompt" | "thinking";
-
 export interface TextTransformTestInput {
 	readonly scope: TextTransformTestScope;
 	readonly text: string;
@@ -776,6 +775,7 @@ export interface TextTransformTestResult {
 
 /** 只读文本替换规则诊断端口（0-LLM，绝不修改楼层原文，守 I1/I4/I8/I15）。 */
 export interface TextTransformTester<TStore = unknown> {
+	countStoryRules?(store: TStore, storyId: string): number;
 	testStoryRules(
 		store: TStore,
 		storyId: string,

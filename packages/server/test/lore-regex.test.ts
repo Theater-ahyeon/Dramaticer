@@ -1,7 +1,10 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { emptyHostExtensions } from "@dramaticer/core";
-import type { StoryRegexTestResponse } from "@dramaticer/protocol";
+import type {
+	StoryRegexTestResponse,
+	StorySandboxView,
+} from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
 
@@ -106,6 +109,17 @@ describe("POST /api/stories/:id/regex/test", () => {
 		);
 		expect(imported.status).toBe(200);
 
+		// 纯正则角色卡（无沙箱渲染器且 compat.st-card-sandbox 关闭）也应上报 regexRuleCount 供设定页露出入口
+		const sandboxRes = await fetch(
+			`${running.origin}/api/stories/regex-story/sandbox`,
+		);
+		expect(sandboxRes.status).toBe(200);
+		const sandbox = (await sandboxRes.json()) as StorySandboxView;
+		expect(sandbox.sandboxEnabled).toBe(false);
+		expect(sandbox.renderers).toEqual([]);
+		expect(sandbox.detectedDomains).toEqual([]);
+		expect(sandbox.regexRuleCount).toBe(4);
+
 		const displayRes = await post(
 			running.origin,
 			"/api/stories/regex-story/regex/test",
@@ -192,5 +206,12 @@ describe("POST /api/stories/:id/regex/test", () => {
 		expect(body.totalRules).toBe(0);
 		expect(body.finalText).toBe("保持原文不变");
 		expect(body.steps).toEqual([]);
+
+		const sandboxRes = await fetch(
+			`${running.origin}/api/stories/plain-story/sandbox`,
+		);
+		expect(sandboxRes.status).toBe(200);
+		const sandbox = (await sandboxRes.json()) as StorySandboxView;
+		expect(sandbox.regexRuleCount).toBe(0);
 	});
 });

@@ -39,10 +39,12 @@ function stepStatusBadge(step: StoryRegexTestStepView): {
 /** 设定页「脚本与权限」0-LLM 正则实时测试器：默认折叠，逐条展示命中、耗时、故障隔离报错与最终结果对比。 */
 export function RegexTestPanel({
 	storyId,
+	ruleCount,
 	initialOpen = false,
 	initialResult = null,
 }: {
 	readonly storyId: string;
+	readonly ruleCount?: number;
 	readonly initialOpen?: boolean;
 	readonly initialResult?: StoryRegexTestResponse | null;
 }) {
@@ -100,6 +102,9 @@ export function RegexTestPanel({
 				>
 					{open ? "收起正则测试" : "正则测试"}
 				</button>
+				{ruleCount !== undefined && ruleCount > 0 ? (
+					<span className="pill mute num">{ruleCount} 条规则</span>
+				) : null}
 				<span className="muted" style={{ fontSize: 13 }}>
 					输入样例文本，逐条查看正则命中、耗时、报错与最终结果对比（不调用模型，不改原文）
 				</span>
