@@ -15,6 +15,7 @@ export * from "./personas.js";
 export * from "./plugins.js";
 export * from "./preset-compat.js";
 export * from "./preset-library.js";
+export * from "./regex-test.js";
 export * from "./sandbox.js";
 export * from "./settings.js";
 export * from "./skills.js";

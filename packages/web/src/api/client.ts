@@ -169,6 +169,7 @@ export class ApiClient {
 	readonly getEntities: MemoryApi["getEntities"];
 	readonly getLore: MemoryApi["getLore"];
 	readonly simulateStoryLore: MemoryApi["simulateStoryLore"];
+	readonly testStoryRegex: MemoryApi["testStoryRegex"];
 	readonly getProposals: MemoryApi["getProposals"];
 	readonly createProposal: MemoryApi["createProposal"];
 	readonly decideProposal: MemoryApi["decideProposal"];
@@ -366,6 +367,7 @@ export class ApiClient {
 		this.getEntities = memory.getEntities;
 		this.getLore = memory.getLore;
 		this.simulateStoryLore = memory.simulateStoryLore;
+		this.testStoryRegex = memory.testStoryRegex;
 		this.getProposals = memory.getProposals;
 		this.createProposal = memory.createProposal;
 		this.decideProposal = memory.decideProposal;

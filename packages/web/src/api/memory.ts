@@ -43,6 +43,8 @@ import type {
 	StoryProposalCreateRequest,
 	StoryProposalCreateResult,
 	StoryProposalsView,
+	StoryRegexTestRequest,
+	StoryRegexTestResponse,
 	StoryReplayRunsView,
 	StorySerialView,
 	UpdateLivingWorldPauseRequest,
@@ -219,6 +221,17 @@ export function createMemoryApi(http: HttpTransport) {
 			return http.json<StoryLoreSimulateResponse>(
 				"POST",
 				`${storyPath(storyId)}/lore/simulate`,
+				request,
+			);
+		},
+
+		testStoryRegex: async (
+			storyId: string,
+			request: StoryRegexTestRequest,
+		): Promise<StoryRegexTestResponse> => {
+			return http.json<StoryRegexTestResponse>(
+				"POST",
+				`${storyPath(storyId)}/regex/test`,
 				request,
 			);
 		},

@@ -151,29 +151,33 @@ describe("play-bookmarks 书签与纯净正文提取", () => {
 });
 
 describe("stage 阅读排版设置", () => {
-	it("支持读写字号、行距、栏宽与字体并同步 HTML data 属性", () => {
+	it("支持读写字号、行距、栏宽、首行缩进与字体并同步 HTML data 属性", () => {
 		expect(storedReadingPrefs()).toEqual(DEFAULT_READING_PREFS);
 		const updated = setReadingPrefs({
 			font: "serif",
 			size: "lg",
 			leading: "relaxed",
 			width: "wide",
+			indent: "indent",
 		});
 		expect(updated).toEqual({
 			font: "serif",
 			size: "lg",
 			leading: "relaxed",
 			width: "wide",
+			indent: "indent",
 		});
 		expect(dataset.proseFont).toBe("serif");
 		expect(dataset.readSize).toBe("lg");
 		expect(dataset.readLh).toBe("relaxed");
 		expect(dataset.readW).toBe("wide");
+		expect(dataset.readIndent).toBe("indent");
 
 		resetReadingPrefs();
 		expect(dataset.proseFont).toBeUndefined();
 		expect(dataset.readSize).toBeUndefined();
 		expect(dataset.readLh).toBeUndefined();
 		expect(dataset.readW).toBeUndefined();
+		expect(dataset.readIndent).toBeUndefined();
 	});
 });

@@ -18,6 +18,7 @@ import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
 import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
 import { LoreSimulatePanel } from "./LoreSimulatePanel";
+import { RegexTestPanel } from "./RegexTestPanel";
 import { SandboxStoragePanel } from "./SandboxStoragePanel";
 import { exportStoryLoreFile } from "./story-export";
 import {
@@ -741,6 +742,7 @@ export function Lore() {
 									</ul>
 								)}
 							</div>
+							<RegexTestPanel storyId={storyId} />
 							<div className="sandbox-block">
 								<h3>高权限能力（默认关闭）</h3>
 								<p className="muted">

@@ -79,6 +79,10 @@ export function CanonBook() {
 	const [splitAt, setSplitAt] = useState(1);
 	const [pane, setPane] = useState<"text" | "results">("text");
 	const [busy, setBusy] = useState(false);
+	const [stepOpenOverride, setStepOpenOverride] = useState<
+		Partial<Record<1 | 2 | 3, boolean>>
+	>({});
+	const [mobileTocOpen, setMobileTocOpen] = useState(false);
 	const chapterListRef = useRef<HTMLElement | null>(null);
 
 	const chapters = detail.data?.chapters ?? [];
@@ -159,6 +163,7 @@ export function CanonBook() {
 		}
 		setPendingChapterId(null);
 		setSelectedId(nextId);
+		setMobileTocOpen(false);
 	};
 
 	const scrollToSelectedChapter = () => {
@@ -372,6 +377,28 @@ export function CanonBook() {
 	const chapterFacts = (extraction.data?.facts ?? []).filter(
 		(fact) => fact.chapterId === selected?.id,
 	);
+	const step1Done =
+		!book.hasText ||
+		extractionStatus !== "idle" ||
+		compilationStatus === "done";
+	const step2Done =
+		extractionStatus === "done" ||
+		(!book.hasText && compilationStatus === "done");
+	const step3Done = compilationStatus === "done";
+	const step1Open = stepOpenOverride[1] ?? false;
+	const step2Open =
+		stepOpenOverride[2] ??
+		(!step2Done ||
+			failedChapters.length > 0 ||
+			extractionState?.lastError != null);
+	const step3Open =
+		stepOpenOverride[3] ??
+		(step2Done ||
+			compilationStatus === "running" ||
+			compilationStatus === "failed");
+	const toggleStep = (stepNo: 1 | 2 | 3, currentOpen: boolean) => {
+		setStepOpenOverride((prev) => ({ ...prev, [stepNo]: !currentOpen }));
+	};
 
 	return (
 		<section data-view="canonbook">
@@ -430,134 +457,218 @@ export function CanonBook() {
 					)}
 				</div>
 			</div>
-			<section className="page canon-extract" aria-label="抽取预估与进度">
-				{book.hasText ? (
-					<div className="canon-extract-stats">
-						<dl>
-							<div>
-								<dt>章数</dt>
-								<dd className="num">{estimateView?.chapterCount ?? "—"}</dd>
-							</div>
-							<div>
-								<dt>字数</dt>
-								<dd className="num">
-									{estimateView === null
-										? "—"
-										: formatChars(estimateView.charCount)}
-								</dd>
-							</div>
-							<div>
-								<dt>块数</dt>
-								<dd className="num">{estimateView?.chunkCount ?? "—"}</dd>
-							</div>
-							<div>
-								<dt>预计输入</dt>
-								<dd className="num">
-									{formatTokens(estimateView?.inputTokens ?? null)}
-								</dd>
-							</div>
-							<div>
-								<dt>预计输出</dt>
-								<dd className="num">
-									{formatTokens(estimateView?.outputTokens ?? null)}
-								</dd>
-							</div>
-							<div>
-								<dt>预计费用</dt>
-								<dd className="num">
-									{estimateView === null
-										? "—"
-										: formatCost(estimateView.estimatedCost)}
-								</dd>
-							</div>
-						</dl>
-						{estimateView === null ? null : (
-							<p className="muted">{estimateView.note}</p>
-						)}
-					</div>
-				) : (
-					<p className="muted">这本原著包不含原文。</p>
-				)}
-				<div className="canon-extract-controls">
-					<div className="canon-extract-state">
-						<span
-							className="canon-status"
-							data-status={extractionStatus}
-							aria-live="polite"
-						>
-							{EXTRACTION_STATUS_LABELS[extractionStatus] ?? extractionStatus}
+			<ol className="canon-stepper" aria-label="原著处理步骤">
+				<li className="canon-step" data-state={step1Done ? "done" : "active"}>
+					<button
+						type="button"
+						className="canon-step-btn"
+						aria-expanded={step1Open}
+						onClick={() => toggleStep(1, step1Open)}
+					>
+						<span className="canon-step-no" aria-hidden="true">
+							{step1Done ? "✓" : "1"}
 						</span>
-						{extractionState === null ? null : (
-							<span className="num">
-								{extractionState.doneChapters}/{extractionState.totalChapters}{" "}
-								章
-								{extractionState.failedChapters === 0
-									? ""
-									: ` · 失败 ${extractionState.failedChapters} 章`}
-							</span>
-						)}
-						{extractionState === null ? null : (
-							<span className="label">
-								模型字量 {formatTokens(extractionState.llmTokens)} ·{" "}
-								{extractionState.llmCalls} 次调用
-							</span>
-						)}
-					</div>
+						<span>校对分章</span>
+						<small className="muted num">{book.chapterCount} 章</small>
+					</button>
+				</li>
+				<li
+					className="canon-step"
+					data-state={step2Done ? "done" : step1Done ? "active" : "pending"}
+				>
+					<button
+						type="button"
+						className="canon-step-btn"
+						aria-expanded={step2Open}
+						onClick={() => toggleStep(2, step2Open)}
+					>
+						<span className="canon-step-no" aria-hidden="true">
+							{step2Done ? "✓" : "2"}
+						</span>
+						<span>抽取</span>
+						<small className="muted">
+							{extractionState !== null
+								? `${extractionState.doneChapters}/${extractionState.totalChapters}`
+								: (EXTRACTION_STATUS_LABELS[extractionStatus] ??
+									extractionStatus)}
+						</small>
+					</button>
+				</li>
+				<li
+					className="canon-step"
+					data-state={step3Done ? "done" : step2Done ? "active" : "pending"}
+				>
+					<button
+						type="button"
+						className="canon-step-btn"
+						aria-expanded={step3Open}
+						onClick={() => toggleStep(3, step3Open)}
+					>
+						<span className="canon-step-no" aria-hidden="true">
+							{step3Done ? "✓" : "3"}
+						</span>
+						<span>汇编开局</span>
+						<small className="muted">
+							{step3Done
+								? `${compiledEntities.length} 实体`
+								: compilationStatus === "running"
+									? "汇编中"
+									: step2Done
+										? "待汇编"
+										: "等待抽取"}
+						</small>
+					</button>
+				</li>
+			</ol>
+			{step1Open ? (
+				<section className="page canon-step-note" aria-label="校对分章说明">
+					<p className="muted" style={{ margin: 0 }}>
+						在下方「分章」页核对章节标题、类型与拆合位置，确认无误后进入第 2
+						步抽取。
+					</p>
+					{view !== "chapters" ? (
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => setView("chapters")}
+						>
+							切到分章校对
+						</button>
+					) : null}
+				</section>
+			) : null}
+			{step2Open ? (
+				<section className="page canon-extract" aria-label="抽取预估与进度">
 					{book.hasText ? (
-						<div className="canon-extract-buttons">
-							<button
-								type="button"
-								className="btn gold sm"
-								disabled={busy || !canStart}
-								onClick={start}
+						<div className="canon-extract-stats">
+							<dl>
+								<div>
+									<dt>章数</dt>
+									<dd className="num">{estimateView?.chapterCount ?? "—"}</dd>
+								</div>
+								<div>
+									<dt>字数</dt>
+									<dd className="num">
+										{estimateView === null
+											? "—"
+											: formatChars(estimateView.charCount)}
+									</dd>
+								</div>
+								<div>
+									<dt>块数</dt>
+									<dd className="num">{estimateView?.chunkCount ?? "—"}</dd>
+								</div>
+								<div>
+									<dt>预计输入</dt>
+									<dd className="num">
+										{formatTokens(estimateView?.inputTokens ?? null)}
+									</dd>
+								</div>
+								<div>
+									<dt>预计输出</dt>
+									<dd className="num">
+										{formatTokens(estimateView?.outputTokens ?? null)}
+									</dd>
+								</div>
+								<div>
+									<dt>预计费用</dt>
+									<dd className="num">
+										{estimateView === null
+											? "—"
+											: formatCost(estimateView.estimatedCost)}
+									</dd>
+								</div>
+							</dl>
+							{estimateView === null ? null : (
+								<p className="muted">{estimateView.note}</p>
+							)}
+						</div>
+					) : (
+						<p className="muted">这本原著包不含原文。</p>
+					)}
+					<div className="canon-extract-controls">
+						<div className="canon-extract-state">
+							<span
+								className="canon-status"
+								data-status={extractionStatus}
+								aria-live="polite"
 							>
-								{extractionStatus === "idle"
-									? "开始抽取"
-									: extractionStatus === "done"
-										? "已完成"
-										: "继续抽取"}
-							</button>
-							<button
-								type="button"
-								className="btn sm"
-								disabled={busy || extractionStatus !== "running"}
-								onClick={pause}
-							>
-								暂停
-							</button>
-							{failedChapters.length > 0 &&
-							extractionStatus !== "running" &&
-							compilationStatus !== "running" ? (
+								{EXTRACTION_STATUS_LABELS[extractionStatus] ?? extractionStatus}
+							</span>
+							{extractionState === null ? null : (
+								<span className="num">
+									{extractionState.doneChapters}/{extractionState.totalChapters}{" "}
+									章
+									{extractionState.failedChapters === 0
+										? ""
+										: ` · 失败 ${extractionState.failedChapters} 章`}
+								</span>
+							)}
+							{extractionState === null ? null : (
+								<span className="label">
+									模型字量 {formatTokens(extractionState.llmTokens)} ·{" "}
+									{extractionState.llmCalls} 次调用
+								</span>
+							)}
+						</div>
+						{book.hasText ? (
+							<div className="canon-extract-buttons">
+								<button
+									type="button"
+									className="btn gold sm"
+									disabled={busy || !canStart}
+									onClick={start}
+								>
+									{extractionStatus === "idle"
+										? "开始抽取"
+										: extractionStatus === "done"
+											? "已完成"
+											: "继续抽取"}
+								</button>
 								<button
 									type="button"
 									className="btn sm"
-									disabled={busy}
-									onClick={rerunAllFailed}
+									disabled={busy || extractionStatus !== "running"}
+									onClick={pause}
 								>
-									重跑全部失败章（{failedChapters.length}）
+									暂停
 								</button>
-							) : null}
-						</div>
-					) : null}
-				</div>
-				{extractionState?.lastError === null ||
-				extractionState?.lastError === undefined ? null : (
-					<div className="v4err">{extractionState.lastError}</div>
-				)}
-			</section>
-			<CanonCompilationSection
-				hasText={book.hasText}
-				extractionStatus={extractionStatus}
-				compilation={compilation}
-				compilationStatus={compilationStatus}
-				compiledEntitiesCount={compiledEntities.length}
-				mainEventsCount={mainEvents.length}
-				busy={busy}
-				includeText={includeText}
-				onIncludeTextChange={setIncludeText}
-				onCompile={compile}
-				onExportPackage={exportPackage}
-			/>
+								{failedChapters.length > 0 &&
+								extractionStatus !== "running" &&
+								compilationStatus !== "running" ? (
+									<button
+										type="button"
+										className="btn sm"
+										disabled={busy}
+										onClick={rerunAllFailed}
+									>
+										重跑全部失败章（{failedChapters.length}）
+									</button>
+								) : null}
+							</div>
+						) : null}
+					</div>
+					{extractionState?.lastError === null ||
+					extractionState?.lastError === undefined ? null : (
+						<div className="v4err">{extractionState.lastError}</div>
+					)}
+				</section>
+			) : null}
+			{step3Open ? (
+				<CanonCompilationSection
+					hasText={book.hasText}
+					extractionStatus={extractionStatus}
+					compilation={compilation}
+					compilationStatus={compilationStatus}
+					compiledEntitiesCount={compiledEntities.length}
+					mainEventsCount={mainEvents.length}
+					busy={busy}
+					includeText={includeText}
+					onIncludeTextChange={setIncludeText}
+					onCompile={compile}
+					onExportPackage={exportPackage}
+				/>
+			) : null}
 			<div className="canon-tabs" role="tablist" aria-label="原著视图">
 				<button
 					type="button"
@@ -605,9 +716,45 @@ export function CanonBook() {
 				/>
 			) : (
 				<div className="canon-grid">
+					{chapters.length > 0 ? (
+						<div className="canon-mobile-bar" data-testid="canon-mobile-toc">
+							<select
+								className="v4in canon-mobile-select"
+								aria-label="切换当前章节"
+								value={selectedId ?? ""}
+								onChange={(event) => {
+									if (event.target.value !== "") {
+										selectChapter(event.target.value);
+									}
+								}}
+							>
+								{chapters.map((item) => {
+									const progress = progressByChapter.get(item.id) ?? null;
+									const statusLabel =
+										progress === null
+											? "未抽取"
+											: CHAPTER_STATUS_LABELS[progress.status];
+									return (
+										<option key={item.id} value={item.id}>
+											{item.ordinal}. {item.title}（{statusLabel}）
+										</option>
+									);
+								})}
+							</select>
+							<button
+								type="button"
+								className="btn sm"
+								aria-expanded={mobileTocOpen}
+								onClick={() => setMobileTocOpen((value) => !value)}
+							>
+								{mobileTocOpen ? "收起目录" : "目录筛选"}
+							</button>
+						</div>
+					) : null}
 					<aside
 						ref={chapterListRef}
 						className="page canon-chapters"
+						data-mobile-open={mobileTocOpen ? "true" : undefined}
 						aria-label="章节目录"
 					>
 						{chapters.length > 4 ? (

@@ -45,6 +45,7 @@ import {
 } from "./routes-export.js";
 import { handleForkStoryRoute } from "./routes-fork.js";
 import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
+import { handleStoryRegexTest } from "./routes-lore-regex.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
 import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
 import { handleNextStoryRoute } from "./routes-next.js";
@@ -493,6 +494,11 @@ export async function handleApiRequest(
 		if (third === "lore" && parts.length === 4 && parts[3] === "simulate") {
 			requireMethod(method, ["POST"]);
 			await handleLoreSimulate(req, res, options, storyId);
+			return;
+		}
+		if (third === "regex" && parts.length === 4 && parts[3] === "test") {
+			requireMethod(method, ["POST"]);
+			await handleStoryRegexTest(req, res, options, storyId);
 			return;
 		}
 		if (third === "portrait" && parts.length === 4 && parts[3] !== undefined) {

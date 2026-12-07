@@ -39,6 +39,7 @@ import {
 	createStMvuPluginFactory,
 	createStPresetContentCodec,
 	createStPresetPluginFactory,
+	createStTextTransformTester,
 	createStWorldbookPluginFactory,
 } from "./subplugins/index.js";
 
@@ -175,5 +176,6 @@ export function createStCompatHostExtensions(): HostExtensions<StoryStore> {
 			createStMvuPluginFactory(),
 			createStCardSandboxPluginFactory(),
 		],
+		textTransformTester: createStTextTransformTester(),
 	};
 }

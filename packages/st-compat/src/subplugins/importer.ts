@@ -26,6 +26,9 @@ import {
 	type SandboxDomainGroup,
 	type StoryExtensionPluginFactory,
 	type StoryStore,
+	type TextTransformTestInput,
+	type TextTransformTestResult,
+	type TextTransformTester,
 	classifySandboxDomainHint,
 	isGlobalPluginEnabled,
 	isJsonObject,
@@ -65,6 +68,7 @@ import {
 import { mapPresetToWritingDials, matchDial } from "../preset-dials.js";
 import {
 	type StPreset,
+	type StRegexScript,
 	parsePresetJson,
 	selectStPromptOrderGroup,
 } from "../preset.js";
@@ -74,6 +78,11 @@ import {
 	type StPresetMappingIssue,
 	mapSampling,
 } from "../st-content/preset-mapping.js";
+import {
+	type StRegexTestRuleInput,
+	parseStRegexScript,
+	testStRegexScripts,
+} from "../st-content/regex.js";
 import {
 	type StPresetCompatReport,
 	buildPresetCompatReport,
@@ -89,6 +98,7 @@ import {
 	importStPresetRegexes,
 	readStCardUiConfig,
 } from "../st-renderer/config.js";
+import { toDisplayRegexScript } from "../st-renderer/display.js";
 import { extractGzipDecodedTexts } from "../st-renderer/gzip-scan.js";
 import {
 	type StWorldInfo,
@@ -727,6 +737,102 @@ export function createStImporterPluginFactory(): StoryExtensionPluginFactory<Sto
 		pluginId: ST_IMPORTER_PLUGIN_ID,
 		apply() {
 			// 全局编解码入口通过 ContentCodecRegistry + isGlobalPluginEnabled(store, "compat.st-importer") 门控。
+		},
+	};
+}
+
+/** 收集故事下全部已归档的卡片、预设与显示正则脚本（纯只读，绝不改库守 I4/I8）。 */
+function collectStoryRegexRules(
+	store: StoryStore,
+	storyId: string,
+): {
+	readonly rules: readonly StRegexTestRuleInput[];
+	readonly regexEnabled: boolean;
+	readonly characterName: string;
+} {
+	const settings = store.getStorySettings(storyId);
+	let cardUi = null;
+	try {
+		cardUi = readStCardUiConfig(store, storyId);
+	} catch {
+		cardUi = null;
+	}
+	const characterName = cardUi?.characterName ?? settings?.cardName ?? "角色";
+	const regexEnabled = cardUi?.regexEnabled ?? true;
+
+	const rules: StRegexTestRuleInput[] = [];
+	const seenKeys = new Set<string>();
+	const pushScript = (
+		script: StRegexScript | null,
+		source: "card" | "preset" | "global",
+	) => {
+		if (script === null) return;
+		const key =
+			script.id.length > 0
+				? `id:${script.id}`
+				: `sig:${script.scriptName}\0${script.findRegex}\0${script.replaceString}`;
+		if (seenKeys.has(key)) return;
+		seenKeys.add(key);
+		rules.push({ script, source });
+	};
+
+	const cardAssets = store.getStoryValue(storyId, ST_CARD_ASSETS_KV_KEY);
+	if (isJsonObject(cardAssets) && Array.isArray(cardAssets.regexScripts)) {
+		for (const item of cardAssets.regexScripts) {
+			pushScript(parseStRegexScript(item), "card");
+		}
+	}
+
+	const rawPreset = store.getStoryValue(storyId, ST_PRESET_RAW_KV_KEY);
+	if (isJsonObject(rawPreset)) {
+		try {
+			const preset = parsePresetJson(JSON.stringify(rawPreset));
+			for (const script of preset.regexScripts) {
+				pushScript(script, "preset");
+			}
+			const spreset = parseSPresetConfig(preset);
+			for (const script of spreset.regexBindings) {
+				pushScript(script, "preset");
+			}
+		} catch {
+			// 旧版或损坏预设快照不阻断已有卡片规则测试。
+		}
+	}
+
+	if (cardUi !== null) {
+		for (const entry of cardUi.regexes) {
+			pushScript(toDisplayRegexScript(entry), "card");
+		}
+	}
+
+	return { rules, regexEnabled, characterName };
+}
+
+/** 暴露给宿主的 0-LLM 只读正则测试端口（I1/I15）。 */
+export function createStTextTransformTester(): TextTransformTester<StoryStore> {
+	return {
+		testStoryRules(
+			store: StoryStore,
+			storyId: string,
+			input: TextTransformTestInput,
+		): TextTransformTestResult {
+			const { rules, regexEnabled, characterName } = collectStoryRegexRules(
+				store,
+				storyId,
+			);
+			const macroEngine = createStMacroEngine({
+				char: characterName,
+				user: "玩家",
+			});
+			const report = testStRegexScripts(input.text, input.scope, rules, {
+				characterName,
+				substitute: macroEngine.substitute,
+			});
+			return {
+				storyId,
+				regexEnabled,
+				...report,
+			};
 		},
 	};
 }

@@ -74,6 +74,44 @@ export interface QuickCommand {
 
 export const QUICK_COMMANDS_KEY = "dramaticer.quickCommands.v1";
 export const QUICK_COMMANDS_OPEN_KEY = "dramaticer.quickCommandsOpen";
+export const TURN_MODE_GUIDE_HIDDEN_KEY = "dramaticer.turnModeGuideHidden";
+
+export const TURN_MODE_GUIDE: Readonly<Partial<Record<Mode, string>>> = {
+	plan: "规划写法：先按固定阶段梳理记忆、角色意图与本轮计划再写正文，耗时高于快速写法（仅手动切换）。",
+	deep: "深度写法：在草稿区自主查证记忆、自检并修改后提交正文，耗时较长，生成中可随时输入补充要求（仅手动切换）。",
+};
+
+export function composerPlaceholder(options: {
+	readonly busy: boolean;
+	readonly streamingMode?: Mode | null;
+	readonly hasRunId: boolean;
+	readonly sendKind: "ic" | "ooc" | "note";
+}): string {
+	if (options.busy && (options.streamingMode === "deep" || options.hasRunId)) {
+		return "生成中可输入补充要求，发送即追加指引…";
+	}
+	if (options.sendKind === "ooc") {
+		return "输入 OOC 说明或指令（不写入剧情历史）…";
+	}
+	return "输入行动或对话…（键入 / 使用快捷指令）";
+}
+
+function loadTurnModeGuideHidden(): boolean {
+	try {
+		return localStorage.getItem(TURN_MODE_GUIDE_HIDDEN_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+function saveTurnModeGuideHidden(hidden: boolean): void {
+	try {
+		if (hidden) localStorage.setItem(TURN_MODE_GUIDE_HIDDEN_KEY, "1");
+		else localStorage.removeItem(TURN_MODE_GUIDE_HIDDEN_KEY);
+	} catch {
+		// 隐私模式下仅当次生效。
+	}
+}
 
 export const DEFAULT_QUICK_COMMANDS: readonly QuickCommand[] = [
 	{
@@ -217,10 +255,14 @@ export function PlayComposer({
 	const [quickCommands, setQuickCommands] =
 		useState<readonly QuickCommand[]>(loadQuickCommands);
 	const [quickManage, setQuickManage] = useState(false);
+	const [editingQcId, setEditingQcId] = useState<string | null>(null);
 	const [qcLabel, setQcLabel] = useState("");
 	const [qcText, setQcText] = useState("");
 	const [qcMode, setQcMode] = useState<"ic" | "ooc">("ooc");
 	const [qcAutoSend, setQcAutoSend] = useState(false);
+	const [modeGuideHidden, setModeGuideHidden] = useState<boolean>(
+		loadTurnModeGuideHidden,
+	);
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const composingRef = useRef(false);
 	const compositionEndAtRef = useRef(0);
@@ -232,11 +274,19 @@ export function PlayComposer({
 		composingRef.current ||
 		(event.key === "Enter" && Date.now() - compositionEndAtRef.current < 40);
 
+	const toggleModeGuide = useCallback((hidden: boolean) => {
+		setModeGuideHidden(hidden);
+		saveTurnModeGuideHidden(hidden);
+	}, []);
+
 	const toggleQuickOpen = useCallback((forced?: boolean) => {
 		setQuickOpen((prev) => {
 			const next = forced ?? !prev;
 			saveQuickCommandsOpen(next);
-			if (!next) setQuickManage(false);
+			if (!next) {
+				setQuickManage(false);
+				setEditingQcId(null);
+			}
 			return next;
 		});
 	}, []);
@@ -246,41 +296,20 @@ export function PlayComposer({
 		saveQuickCommands(next);
 	};
 
-	const runQuickCommand = (cmd: QuickCommand) => {
-		if (cmd.autoSend && !busy) {
-			if (cmd.mode === "ooc") {
-				session.send(cmd.text, null, {
-					turnKind: "director_cue",
-					oocDirective: cmd.text,
-				});
-			} else {
-				session.send(cmd.text, null);
-			}
-			return;
-		}
-		setSendKind(cmd.mode);
-		setText((prev) =>
-			prev.trim() === "" ? cmd.text : `${prev.trimEnd()}\n${cmd.text}`,
-		);
-		textareaRef.current?.focus();
-	};
-
-	const addQuickCommand = () => {
-		const label = qcLabel.trim();
-		const body = qcText.trim();
-		if (label === "" || body === "") return;
-		const next: QuickCommand = {
-			id: `qc-${Date.now().toString(36)}`,
-			label,
-			text: body,
-			mode: qcMode,
-			autoSend: qcAutoSend,
-		};
-		updateQuickCommands([...quickCommands, next]);
+	const resetQuickDraft = () => {
+		setEditingQcId(null);
 		setQcLabel("");
 		setQcText("");
+		setQcMode("ooc");
 		setQcAutoSend(false);
-		toast(`已添加快捷指令「${label}」`);
+	};
+
+	const startEditQuickCommand = (cmd: QuickCommand) => {
+		setEditingQcId(cmd.id);
+		setQcLabel(cmd.label);
+		setQcText(cmd.text);
+		setQcMode(cmd.mode);
+		setQcAutoSend(cmd.autoSend);
 	};
 
 	const {
@@ -311,6 +340,65 @@ export function PlayComposer({
 		cmpRef,
 	} = session;
 
+	const runQuickCommand = useCallback(
+		(cmd: QuickCommand, opts?: { readonly replaceText?: boolean }) => {
+			if (cmd.autoSend && !busy) {
+				if (opts?.replaceText === true) setText("");
+				if (cmd.mode === "ooc") {
+					session.send(cmd.text, null, {
+						turnKind: "director_cue",
+						oocDirective: cmd.text,
+					});
+				} else {
+					session.send(cmd.text, null);
+				}
+				return;
+			}
+			setSendKind(cmd.mode);
+			setText((prev) =>
+				opts?.replaceText === true || prev.trim() === ""
+					? cmd.text
+					: `${prev.trimEnd()}\n${cmd.text}`,
+			);
+			textareaRef.current?.focus();
+		},
+		[busy, session, setSendKind, setText],
+	);
+
+	const saveQuickCommand = () => {
+		const label = qcLabel.trim();
+		const body = qcText.trim();
+		if (label === "" || body === "") return;
+		if (editingQcId !== null) {
+			updateQuickCommands(
+				quickCommands.map((item) =>
+					item.id === editingQcId
+						? {
+								...item,
+								label,
+								text: body,
+								mode: qcMode,
+								autoSend: qcAutoSend,
+							}
+						: item,
+				),
+			);
+			resetQuickDraft();
+			toast(`已更新快捷指令「${label}」`);
+			return;
+		}
+		const next: QuickCommand = {
+			id: `qc-${Date.now().toString(36)}`,
+			label,
+			text: body,
+			mode: qcMode,
+			autoSend: qcAutoSend,
+		};
+		updateQuickCommands([...quickCommands, next]);
+		resetQuickDraft();
+		toast(`已添加快捷指令「${label}」`);
+	};
+
 	const slashNeedle =
 		!busy && !slashDismissed && /^\/[^\s/]*$/.test(text)
 			? text.slice(1).toLowerCase()
@@ -319,12 +407,15 @@ export function PlayComposer({
 	const slashItems = useMemo(() => {
 		if (slashNeedle === null) return [];
 		const all: {
+			readonly key: string;
 			readonly cmd: string;
 			readonly label: string;
 			readonly hint: string;
+			readonly searchText?: string;
 			readonly run: () => void;
 		}[] = [
 			{
+				key: "builtin:ooc",
 				cmd: "/ooc",
 				label: "OOC",
 				hint: "切到 OOC 模式（不写入剧情历史）",
@@ -335,6 +426,7 @@ export function PlayComposer({
 				},
 			},
 			{
+				key: "builtin:note",
 				cmd: "/note",
 				label: "对话 + OOC",
 				hint: "发送对话并附带本轮 OOC 说明",
@@ -345,6 +437,7 @@ export function PlayComposer({
 				},
 			},
 			{
+				key: "builtin:ic",
 				cmd: "/ic",
 				label: "对话",
 				hint: "切回普通对话模式",
@@ -355,6 +448,7 @@ export function PlayComposer({
 				},
 			},
 			{
+				key: "builtin:push",
 				cmd: "/push",
 				label: "继续生成",
 				hint: "按当前步长生成下一段剧情",
@@ -366,6 +460,7 @@ export function PlayComposer({
 			...(lastAssistant !== undefined
 				? [
 						{
+							key: "builtin:reroll",
 							cmd: "/reroll",
 							label: "重写末楼",
 							hint: "打开重写原因菜单重新生成最后回复",
@@ -375,6 +470,7 @@ export function PlayComposer({
 							},
 						},
 						{
+							key: "builtin:scene",
 							cmd: "/scene",
 							label: "切入新场景",
 							hint: "直接切换至新场景，不触发场末整理",
@@ -387,6 +483,7 @@ export function PlayComposer({
 							},
 						},
 						{
+							key: "builtin:end",
 							cmd: "/end",
 							label: "结束当前场",
 							hint: "结束当前场景并触发场末记忆整理",
@@ -401,6 +498,7 @@ export function PlayComposer({
 					]
 				: []),
 			{
+				key: "builtin:quick",
 				cmd: "/quick",
 				label: "快捷指令",
 				hint: "展开或收起常用快捷指令栏",
@@ -410,6 +508,7 @@ export function PlayComposer({
 				},
 			},
 			{
+				key: "builtin:tree",
 				cmd: "/tree",
 				label: "分支树",
 				hint: "打开本故事分支树导航",
@@ -421,6 +520,7 @@ export function PlayComposer({
 			...(onOpenSearch !== undefined
 				? [
 						{
+							key: "builtin:search",
 							cmd: "/search",
 							label: "搜楼 / 跳楼",
 							hint: "打开楼层搜索与跳楼条",
@@ -430,6 +530,7 @@ export function PlayComposer({
 							},
 						},
 						{
+							key: "builtin:bookmarks",
 							cmd: "/bookmarks",
 							label: "查看书签",
 							hint: "查看本故事收藏的精彩楼层",
@@ -443,6 +544,7 @@ export function PlayComposer({
 			...(onToggleZen !== undefined
 				? [
 						{
+							key: "builtin:zen",
 							cmd: "/zen",
 							label: "沉浸阅读",
 							hint: "收起或展开右侧停靠栏",
@@ -456,6 +558,7 @@ export function PlayComposer({
 			...(onOpenReadPrefs !== undefined
 				? [
 						{
+							key: "builtin:type",
 							cmd: "/type",
 							label: "阅读排版",
 							hint: "调整字号、行距、栏宽与字体",
@@ -466,13 +569,22 @@ export function PlayComposer({
 						},
 					]
 				: []),
+			...quickCommands.map((cmd) => ({
+				key: `quick:${cmd.id}`,
+				cmd: `/${cmd.label}`,
+				label: cmd.mode === "ooc" ? "快捷 · OOC" : "快捷 · 对话",
+				hint: cmd.text.length > 36 ? `${cmd.text.slice(0, 36)}…` : cmd.text,
+				searchText: `${cmd.label} ${cmd.text}`.toLowerCase(),
+				run: () => runQuickCommand(cmd, { replaceText: true }),
+			})),
 		];
 		return slashNeedle === ""
 			? all
 			: all.filter(
 					(item) =>
-						item.cmd.slice(1).includes(slashNeedle) ||
-						item.label.includes(slashNeedle),
+						item.cmd.slice(1).toLowerCase().includes(slashNeedle) ||
+						item.label.toLowerCase().includes(slashNeedle) ||
+						(item.searchText?.includes(slashNeedle) ?? false),
 				);
 	}, [
 		slashNeedle,
@@ -485,6 +597,8 @@ export function PlayComposer({
 		onToggleZen,
 		onOpenReadPrefs,
 		toggleQuickOpen,
+		quickCommands,
+		runQuickCommand,
 	]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 输入变化时重置斜杠菜单高亮项
@@ -764,18 +878,31 @@ export function PlayComposer({
 											<span>{cmd.label}</span>
 										</button>
 										{quickManage ? (
-											<button
-												type="button"
-												className="quick-cmd-del"
-												aria-label={`删除快捷指令：${cmd.label}`}
-												onClick={() =>
-													updateQuickCommands(
-														quickCommands.filter((c) => c.id !== cmd.id),
-													)
-												}
-											>
-												×
-											</button>
+											<>
+												<button
+													type="button"
+													className="quick-cmd-del"
+													aria-label={`编辑快捷指令：${cmd.label}`}
+													aria-pressed={editingQcId === cmd.id}
+													title="编辑"
+													onClick={() => startEditQuickCommand(cmd)}
+												>
+													✎
+												</button>
+												<button
+													type="button"
+													className="quick-cmd-del"
+													aria-label={`删除快捷指令：${cmd.label}`}
+													onClick={() => {
+														if (editingQcId === cmd.id) resetQuickDraft();
+														updateQuickCommands(
+															quickCommands.filter((c) => c.id !== cmd.id),
+														);
+													}}
+												>
+													×
+												</button>
+											</>
 										) : null}
 									</span>
 								))
@@ -784,7 +911,12 @@ export function PlayComposer({
 								type="button"
 								className="btn ghost sm quick-cmd-manage"
 								aria-pressed={quickManage}
-								onClick={() => setQuickManage((v) => !v)}
+								onClick={() =>
+									setQuickManage((v) => {
+										if (v) resetQuickDraft();
+										return !v;
+									})
+								}
 							>
 								{quickManage ? "完成" : "管理"}
 							</button>
@@ -794,7 +926,7 @@ export function PlayComposer({
 								className="quick-cmd-form"
 								onSubmit={(event) => {
 									event.preventDefault();
-									addQuickCommand();
+									saveQuickCommand();
 								}}
 							>
 								<input
@@ -847,12 +979,22 @@ export function PlayComposer({
 									className="btn gold sm"
 									disabled={qcLabel.trim() === "" || qcText.trim() === ""}
 								>
-									添加
+									{editingQcId === null ? "添加" : "保存"}
 								</button>
+								{editingQcId !== null ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={resetQuickDraft}
+									>
+										取消
+									</button>
+								) : null}
 								<button
 									type="button"
 									className="btn ghost sm"
 									onClick={() => {
+										resetQuickDraft();
 										updateQuickCommands([...DEFAULT_QUICK_COMMANDS]);
 										toast("已恢复默认快捷指令");
 									}}
@@ -872,7 +1014,7 @@ export function PlayComposer({
 						<div className="slash-menu" role="menu" aria-label="斜杠快捷指令">
 							{slashItems.map((item, idx) => (
 								<button
-									key={item.cmd}
+									key={item.key}
 									type="button"
 									role="menuitem"
 									data-active={idx === slashIdx ? "true" : undefined}
@@ -885,6 +1027,19 @@ export function PlayComposer({
 									<small className="slash-hint">{item.hint}</small>
 								</button>
 							))}
+						</div>
+					) : null}
+					{TURN_MODE_GUIDE[mode] !== undefined && !modeGuideHidden ? (
+						<div className="cmp-mode-hint" data-testid="turn-mode-hint">
+							<span>{TURN_MODE_GUIDE[mode]}</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label="收起写法说明"
+								onClick={() => toggleModeGuide(true)}
+							>
+								收起
+							</button>
 						</div>
 					) : null}
 					{sendKind === "ooc" ? (
@@ -941,11 +1096,12 @@ export function PlayComposer({
 							aria-label="输入行动或对话"
 							title="Enter 发送，Shift+Enter 换行"
 							value={text}
-							placeholder={
-								sendKind === "ooc"
-									? "输入 OOC 说明或指令（不写入剧情历史）…"
-									: "输入行动或对话…（键入 / 使用快捷指令）"
-							}
+							placeholder={composerPlaceholder({
+								busy,
+								streamingMode: streaming?.mode ?? null,
+								hasRunId: streaming?.runId != null,
+								sendKind,
+							})}
 							onCompositionStart={() => {
 								composingRef.current = true;
 							}}
@@ -1067,6 +1223,17 @@ export function PlayComposer({
 							onChange={(value) => void session.changeMode(value)}
 							options={getPlayTurnModeOptions(planModeEnabled)}
 						/>
+						{TURN_MODE_GUIDE[mode] !== undefined && modeGuideHidden ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-label="展开写法说明"
+								title="查看当前写法说明"
+								onClick={() => toggleModeGuide(false)}
+							>
+								说明
+							</button>
+						) : null}
 						<Tog
 							pressed={notesOn}
 							onChange={(next) => {

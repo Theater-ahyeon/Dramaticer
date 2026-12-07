@@ -3,6 +3,6 @@ const DIALOGUE_OPENERS = ["「", "『", "“", '"', "‘", "——", "—"];
 
 /** 这一段是不是以引号或破折号开头的对话。 */
 export function isDialogueLine(line: string): boolean {
-	const text = line.trimStart();
+	const text = line.trimStart().replace(/^[*~]+/, "");
 	return DIALOGUE_OPENERS.some((opener) => text.startsWith(opener));
 }
