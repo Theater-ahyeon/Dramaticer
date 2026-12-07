@@ -239,15 +239,12 @@ export function readStoryPackDbSnapshot(
 					)
 					.all(...entityIds) as RawSqlRow[]);
 	const openingPacks = selectByStory(db, "opening_packs", storyId);
-	const packIds = openingPacks.map((row) => String(row.id));
-	const openingCandidates =
-		packIds.length === 0
-			? []
-			: (db
-					.prepare(
-						`SELECT * FROM opening_candidates WHERE pack_id IN (${packIds.map(() => "?").join(", ")}) ORDER BY ordinal ASC`,
-					)
-					.all(...packIds) as RawSqlRow[]);
+	const openingCandidates = selectByStory(
+		db,
+		"opening_candidates",
+		storyId,
+		"ordinal ASC",
+	);
 	const rawNodes = selectByStory(db, "nodes", storyId, "row_id ASC");
 	const nodes = sortNodesTopologically(rawNodes);
 	const sandboxStorage = tableExists(db, "sandbox_storage")

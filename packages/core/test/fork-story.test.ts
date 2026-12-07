@@ -278,4 +278,76 @@ describe("R10 核心分叉事务（forkStoryAtNode）与命名存档点（checkp
 			forkStoryAtNode(store, { storyId: "s2", nodeId: n1.id }),
 		).toThrow(/不属于/);
 	});
+
+	it("含 opening_packs 与 opening_candidates 的故事分叉零报错，正确重映射或清空 source_node_id 并完整保留开场候选", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-open", title: "开局包回归" });
+		const n1 = store.appendNode({
+			storyId: "s-open",
+			parentId: null,
+			role: "assistant",
+			raw: "雾港钟声响起。",
+		});
+		const n2 = store.appendNode({
+			storyId: "s-open",
+			parentId: n1.id,
+			role: "user",
+			raw: "推开铁门。",
+		});
+		const n3 = store.appendNode({
+			storyId: "s-open",
+			parentId: n2.id,
+			role: "assistant",
+			raw: "门后是一盏未熄的煤油灯。",
+		});
+		store.setHead("s-open", n3.id);
+
+		store.saveOpeningPack({
+			storyId: "s-open",
+			payload: { scene: "灯塔前厅", hooks: ["铁门", "煤油灯"] },
+			inputHash: "hash-open-fork-1",
+			sourceNodeId: n2.id,
+			createdAt: "2026-12-06T12:00:00.000Z",
+		});
+		const srcCands = store.appendOpeningCandidates({
+			storyId: "s-open",
+			raws: ["候选开场甲：浓雾笼罩码头。", "候选开场乙：钟楼传来脚步声。"],
+			createdAt: "2026-12-06T12:01:00.000Z",
+		});
+
+		// 1. 分叉在 n3（sourceNodeId=n2 在路径内）：opening_packs.sourceNodeId 重映射到新节点
+		const forkedOnPath = forkStoryAtNode(store, {
+			storyId: "s-open",
+			nodeId: n3.id,
+		});
+		const packOnPath = store.getOpeningPack(forkedOnPath.story.id);
+		expect(packOnPath).not.toBeNull();
+		expect(packOnPath?.payload).toEqual({
+			scene: "灯塔前厅",
+			hooks: ["铁门", "煤油灯"],
+		});
+		expect(packOnPath?.inputHash).toBe("hash-open-fork-1");
+		expect(packOnPath?.sourceNodeId).toBe(forkedOnPath.remappedNodeIds[n2.id]);
+		expect(packOnPath?.sourceNodeId).not.toBe(n2.id);
+
+		const candsOnPath = store.listOpeningCandidates(forkedOnPath.story.id);
+		expect(candsOnPath.map((c) => [c.ordinal, c.raw, c.status])).toEqual([
+			[0, "候选开场甲：浓雾笼罩码头。", "pending"],
+			[1, "候选开场乙：钟楼传来脚步声。", "pending"],
+		]);
+		expect(candsOnPath[0]?.id).not.toBe(srcCands[0]?.id);
+		expect(candsOnPath[0]?.storyId).toBe(forkedOnPath.story.id);
+
+		// 2. 分叉在 n1（sourceNodeId=n2 不在路径内）：sourceNodeId 安全置空，不触犯外键/触发器约束
+		const forkedEarlier = forkStoryAtNode(store, {
+			storyId: "s-open",
+			nodeId: n1.id,
+		});
+		const packEarlier = store.getOpeningPack(forkedEarlier.story.id);
+		expect(packEarlier).not.toBeNull();
+		expect(packEarlier?.sourceNodeId).toBeNull();
+		expect(
+			store.listOpeningCandidates(forkedEarlier.story.id).map((c) => c.raw),
+		).toEqual(["候选开场甲：浓雾笼罩码头。", "候选开场乙：钟楼传来脚步声。"]);
+	});
 });

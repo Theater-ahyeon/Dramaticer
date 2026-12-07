@@ -1133,4 +1133,117 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			targetStore.listDirectorPlanEntries(legacyImported.storyId).arcs,
 		).toEqual([]);
 	});
+
+	it("含真实 opening_packs 与 opening_candidates 的故事 .dramaticer.zip 往返零报错且兼容旧快照缺 story_id 条目", () => {
+		const { store: sourceStore } = openTempStore();
+		const { store: targetStore } = openTempStore();
+		const srcMediaDir = makeTempDir("tmp-open-zip-src-");
+		const dstMediaDir = makeTempDir("tmp-open-zip-dst-");
+
+		sourceStore.createStory({ id: "s-open-zip", title: "开场候选往返" });
+		const n1 = sourceStore.appendNode({
+			storyId: "s-open-zip",
+			parentId: null,
+			role: "assistant",
+			raw: "雨夜钟楼。",
+		});
+		const n2 = sourceStore.appendNode({
+			storyId: "s-open-zip",
+			parentId: n1.id,
+			role: "user",
+			raw: "走上石阶。",
+		});
+		sourceStore.setHead("s-open-zip", n2.id);
+
+		sourceStore.saveOpeningPack({
+			storyId: "s-open-zip",
+			payload: { summary: "开局提要", tone: "悬疑" },
+			inputHash: "hash-open-zip-1",
+			sourceNodeId: n1.id,
+			createdAt: "2026-12-06T12:10:00.000Z",
+		});
+		const srcCandidates = sourceStore.appendOpeningCandidates({
+			storyId: "s-open-zip",
+			raws: ["开场一：石阶湿滑。", "开场二：提灯摇曳。"],
+			createdAt: "2026-12-06T12:11:00.000Z",
+		});
+
+		const exported = exportStoryPack(sourceStore, "s-open-zip", {
+			imagesMediaDir: srcMediaDir,
+		});
+		const imported = importStoryPack(targetStore, exported.zipBytes, {
+			imagesMediaDir: dstMediaDir,
+		});
+
+		const importedPath = targetStore.getPathToHead(imported.storyId);
+		expect(importedPath).toHaveLength(2);
+		const newN1Id = importedPath[0]?.id;
+		expect(newN1Id).toBeDefined();
+		expect(newN1Id).not.toBe(n1.id);
+
+		const restoredPack = targetStore.getOpeningPack(imported.storyId);
+		expect(restoredPack).not.toBeNull();
+		expect(restoredPack?.payload).toEqual({
+			summary: "开局提要",
+			tone: "悬疑",
+		});
+		expect(restoredPack?.inputHash).toBe("hash-open-zip-1");
+		expect(restoredPack?.sourceNodeId).toBe(newN1Id);
+
+		const restoredCands = targetStore.listOpeningCandidates(imported.storyId);
+		expect(restoredCands.map((c) => [c.ordinal, c.raw, c.status])).toEqual([
+			[0, "开场一：石阶湿滑。", "pending"],
+			[1, "开场二：提灯摇曳。", "pending"],
+		]);
+		expect(restoredCands[0]?.id).not.toBe(srcCandidates[0]?.id);
+		expect(restoredCands[0]?.storyId).toBe(imported.storyId);
+
+		// 向下兼容：旧导出里 opening_packs 含多余 id、opening_candidates 缺 story_id 仅含旧 pack_id
+		const rawSnap = sourceStore.readStoryPackSnapshot("s-open-zip");
+		const compatNodeIdMap = new Map<string, string>(
+			rawSnap.nodes.map((node) => [
+				String(node.id),
+				`compat-${String(node.id)}`,
+			]),
+		);
+		const compatEntityIdMap = new Map<string, string>();
+		const compatImported = targetStore.importStoryPackSnapshot(
+			{
+				...rawSnap,
+				openingPacks: [
+					{
+						id: "legacy-pack-id",
+						story_id: "s-open-zip",
+						payload: JSON.stringify({ summary: "旧格式开局包" }),
+						input_hash: "legacy-hash",
+						source_node_id: null,
+						created_at: "2026-12-01T00:00:00.000Z",
+					},
+				],
+				openingCandidates: [
+					{
+						id: "legacy-cand-id",
+						pack_id: "legacy-pack-id",
+						ordinal: 0,
+						raw: "旧导出缺 story_id 候选开场。",
+						status: "chosen",
+						created_at: "2026-12-01T00:00:01.000Z",
+					},
+				],
+			},
+			{
+				titleOverride: "旧导出开场兼容",
+				nodeIdMap: compatNodeIdMap,
+				entityIdMap: compatEntityIdMap,
+			},
+		);
+		expect(targetStore.getOpeningPack(compatImported.storyId)?.payload).toEqual(
+			{ summary: "旧格式开局包" },
+		);
+		expect(
+			targetStore
+				.listOpeningCandidates(compatImported.storyId)
+				.map((c) => [c.ordinal, c.raw, c.status]),
+		).toEqual([[0, "旧导出缺 story_id 候选开场。", "chosen"]]);
+	});
 });

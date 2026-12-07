@@ -144,10 +144,6 @@ export function writeStoryPackDbSnapshot(
 	for (const row of snapshot.memoryEvents) {
 		eventIdMap.set(String(row.id), randomUUID());
 	}
-	const packIdMap = new Map<string, string>();
-	for (const row of snapshot.openingPacks) {
-		packIdMap.set(String(row.id), randomUUID());
-	}
 
 	// 1. 先创建故事记录（head_node_id 暂置 NULL，插入节点后再更新，满足 FK 与 stories_head_same_story）。
 	db.prepare(
@@ -610,21 +606,57 @@ export function writeStoryPackDbSnapshot(
 			node_id: remapVal(options.nodeIdMap, rej.node_id),
 		});
 	}
+	// opening_packs 主键为 story_id（无 id 列），source_node_id 须重映射或置空以过触发器；opening_candidates 归属 story_id（无 pack_id 列）。
 	for (const pack of snapshot.openingPacks) {
-		insertRow(db, "opening_packs", {
-			...pack,
-			id: packIdMap.get(String(pack.id)) ?? randomUUID(),
-			story_id: newStoryId,
-		});
+		if (typeof pack.payload !== "string" || typeof pack.input_hash !== "string")
+			continue;
+		const sourceNodeId =
+			typeof pack.source_node_id === "string"
+				? (options.nodeIdMap.get(pack.source_node_id) ?? null)
+				: null;
+		insertRow(
+			db,
+			"opening_packs",
+			{
+				story_id: newStoryId,
+				payload: pack.payload,
+				input_hash: pack.input_hash,
+				source_node_id: sourceNodeId,
+				created_at:
+					typeof pack.created_at === "string" && pack.created_at.length > 0
+						? pack.created_at
+						: createdAt,
+			},
+			true,
+		);
 	}
 	for (const cand of snapshot.openingCandidates) {
-		const packId = packIdMap.get(String(cand.pack_id));
-		if (packId === undefined) continue;
-		insertRow(db, "opening_candidates", {
-			...cand,
-			id: randomUUID(),
-			pack_id: packId,
-		});
+		if (
+			typeof cand.raw !== "string" ||
+			cand.raw.length === 0 ||
+			typeof cand.ordinal !== "number"
+		)
+			continue;
+		const status =
+			cand.status === "chosen" || cand.status === "discarded"
+				? cand.status
+				: "pending";
+		insertRow(
+			db,
+			"opening_candidates",
+			{
+				id: randomUUID(),
+				story_id: newStoryId,
+				ordinal: cand.ordinal,
+				raw: cand.raw,
+				status,
+				created_at:
+					typeof cand.created_at === "string" && cand.created_at.length > 0
+						? cand.created_at
+						: createdAt,
+			},
+			true,
+		);
 	}
 	if (
 		snapshot.sandboxStorage.length > 0 &&
