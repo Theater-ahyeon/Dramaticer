@@ -564,4 +564,76 @@ describe("记忆的玩家修改接口", () => {
 			)?.disabled,
 		).toBe(true);
 	});
+
+	it("POST /memory/state 支持 locked: false 解锁并保留当前值，且带值写入仍严格走校验网关", async () => {
+		const { running } = await startTestServer();
+		const seeded = seedStory(running);
+		const mvuPath = ["mvu", "角色", "林雪", "好感度"];
+
+		// 1. 玩家锁定 MVU 变量，后台写入应被挡下
+		const locked = await post(running.origin, "/api/stories/s1/memory/state", {
+			path: mvuPath,
+			value: 60,
+			locked: true,
+		});
+		expect(locked.status).toBe(200);
+		expect(
+			(await memory(running.origin)).state.find(
+				(item) => item.target === JSON.stringify(mvuPath),
+			),
+		).toMatchObject({ value: 60, locked: true });
+		expect(
+			running.store.appendStateDiffs([
+				{
+					storyId: "s1",
+					nodeId: seeded.leftId,
+					path: mvuPath,
+					op: "set",
+					value: 75,
+					source: "settler",
+				},
+			]),
+		).toEqual([]);
+
+		// 2. 纯解锁（不传 value）：移除锁并保留原值 60，此后后台写入可正常落账
+		const unlocked = await post(
+			running.origin,
+			"/api/stories/s1/memory/state",
+			{ path: mvuPath, locked: false },
+		);
+		expect(unlocked.status).toBe(200);
+		expect(
+			(await memory(running.origin)).state.find(
+				(item) => item.target === JSON.stringify(mvuPath),
+			),
+		).toMatchObject({ value: 60, locked: false });
+		const accepted = running.store.appendStateDiffs([
+			{
+				storyId: "s1",
+				nodeId: seeded.leftId,
+				path: mvuPath,
+				op: "set",
+				value: 75,
+				source: "settler",
+			},
+		]);
+		expect(accepted).toHaveLength(1);
+		expect(
+			(await memory(running.origin)).state.find(
+				(item) => item.target === JSON.stringify(mvuPath),
+			),
+		).toMatchObject({ value: 75, locked: false });
+
+		// 3. 带非法值的 locked: false 仍必须被结算校验网关拒绝（不绕过 I12/I16）
+		const badUnlock = await post(
+			running.origin,
+			"/api/stories/s1/memory/state",
+			{
+				path: ["relation", "凛", "卫宫", "affectionInner"],
+				value: "火热",
+				locked: false,
+			},
+		);
+		expect(badUnlock.status).toBe(400);
+	});
 });

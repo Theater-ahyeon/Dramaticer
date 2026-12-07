@@ -72,6 +72,7 @@ import type {
 	WritingView,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
+import { applyMemoryStateWrite } from "./memory-state-write.js";
 import {
 	assertKnownKeys,
 	fieldError,
@@ -228,23 +229,9 @@ export async function handleMemoryRoute(
 			const body = await readObjectBody(req, options.maxJsonBodyBytes);
 			try {
 				switch (fourth) {
-					case "state": {
-						const path = body.path;
-						if (
-							!Array.isArray(path) ||
-							path.some((item) => typeof item !== "string")
-						) {
-							throw fieldError("path", "path 必须是字符串数组");
-						}
-						editState(
-							store,
-							storyId,
-							null,
-							path as string[],
-							body.value === undefined ? null : (body.value as JsonValue),
-						);
+					case "state":
+						applyMemoryStateWrite(store, storyId, head(), body);
 						break;
-					}
 					case "edit":
 						saveEdit(options, storyId, body);
 						break;

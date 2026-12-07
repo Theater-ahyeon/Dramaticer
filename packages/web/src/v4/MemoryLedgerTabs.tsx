@@ -1,5 +1,14 @@
 import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	Fragment,
+	Suspense,
+	lazy,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { LedgerBoundsPanel } from "./LedgerBoundsPanel";
 import {
 	type TimelineChapterGroup,
@@ -26,6 +35,11 @@ import {
 	playFloorPath,
 } from "./memory-types";
 import { Editable, TLink, isImeComposing, showValue, useToast } from "./ui";
+
+const LazyMvuTreePanel = lazy(() => import("./MvuTreePanel"));
+
+const isMvuEntry = (item: StateItem): boolean =>
+	item.path[0] === "mvu" && item.path.length >= 2;
 
 const ACQUISITION_OPTIONS: readonly {
 	readonly value: "" | SecretAcquisition;
@@ -192,10 +206,34 @@ export function MemoryStateTab({
 }) {
 	const [history, setHistory] = useState<string | null>(null);
 	const [query, setQuery] = useState("");
+	const { nativeState, mvuState } = useMemo(() => {
+		const nativeItems: StateItem[] = [];
+		const mvuItems: StateItem[] = [];
+		for (const item of data.state) {
+			if (isMvuEntry(item)) mvuItems.push(item);
+			else nativeItems.push(item);
+		}
+		return { nativeState: nativeItems, mvuState: mvuItems };
+	}, [data.state]);
 	const filteredState = useMemo(
-		() => filterMemoryStateItems(data.state, query),
-		[data.state, query],
+		() => filterMemoryStateItems(nativeState, query),
+		[nativeState, query],
 	);
+	const headNodeId =
+		"headNodeId" in data && typeof data.headNodeId === "string"
+			? data.headNodeId
+			: null;
+	const currentFloorNo = useMemo(() => {
+		let max = 0;
+		for (const item of data.state) if (item.floorNo > max) max = item.floorNo;
+		for (const p of data.pages) if (p.uptoFloor > max) max = p.uptoFloor;
+		for (const s of data.timeline) {
+			if (typeof s.endFloorNo === "number" && s.endFloorNo > max) {
+				max = s.endFloorNo;
+			}
+		}
+		return max > 0 ? max : null;
+	}, [data.state, data.pages, data.timeline]);
 	const suggestedNumericPaths = useMemo(() => {
 		const seen = new Set<string>();
 		const out: string[] = [];
@@ -255,13 +293,13 @@ export function MemoryStateTab({
 					)}
 				</section>
 			) : null}
-			{data.state.length > 0 ? (
+			{nativeState.length > 0 ? (
 				<search className="mem-between mem-mb" aria-label="筛选状态">
 					<input
 						type="search"
 						className="v4in mem-grow"
 						aria-label="筛选状态"
-						placeholder={`搜索 ${data.state.length} 条状态（人物、项目或当前值）…`}
+						placeholder={`搜索 ${nativeState.length} 条状态（人物、项目或当前值）…`}
 						autoCorrect="off"
 						autoCapitalize="none"
 						spellCheck={false}
@@ -269,9 +307,9 @@ export function MemoryStateTab({
 						onChange={(event) => setQuery(event.target.value)}
 					/>
 					<span className="muted num mem-xs mem-nowrap">
-						{filteredState.length === data.state.length
-							? `共 ${data.state.length} 项`
-							: `${filteredState.length} / ${data.state.length} 项`}
+						{filteredState.length === nativeState.length
+							? `共 ${nativeState.length} 项`
+							: `${filteredState.length} / ${nativeState.length} 项`}
 					</span>
 					{query.trim() !== "" ? (
 						<button
@@ -284,150 +322,174 @@ export function MemoryStateTab({
 					) : null}
 				</search>
 			) : null}
-			<div className="tblwrap">
-				<table className="tbl tbl-ledger tbl-state">
-					<thead>
-						<tr>
-							<th scope="col">谁 / 什么</th>
-							<th scope="col">项目</th>
-							<th scope="col">现在</th>
-							<th scope="col">最后变化</th>
-						</tr>
-					</thead>
-					<tbody>
-						{filteredState.map((item) => (
-							<Fragment key={item.target}>
-								<tr
-									className={focus === item.target ? "is-focus" : undefined}
-									data-focus={item.target}
-								>
-									<td>
-										{item.ownerLabel !== undefined
-											? item.ownerLabel
-													.split(" · ")
-													.map((part) => localizeSegmentName(part))
-													.join(" · ")
-											: localizeOwnerPath(item.path)}
-									</td>
-									<td>{localizeFieldName(item.itemLabel ?? item.item)}</td>
-									<Editable
-										as="td"
-										value={showValue(
-											item.valueLabel !== undefined
-												? localizeDisplayValue(item.valueLabel)
-												: localizeDisplayValue(item.value),
-										)}
-										onCommit={(text) =>
-											void onWrite(
-												item.target,
-												"/memory/state",
-												{
-													path: item.path,
-													value: parseLocalizedLedgerValue(
-														text,
-														item.path,
-														item.value,
-													),
-												},
-												{
-													path: "/memory/rollback",
-													body: { target: item.target, value: item.value },
-												},
-											)
-										}
-									/>
-									<td className="num" style={{ color: "var(--muted)" }}>
-										<FloorLink
-											storyId={storyId}
-											floorNo={item.floorNo}
-											label={`第 ${item.floorNo} 楼`}
-										/>{" "}
-										<span
-											className={`pill ${item.source === "player" ? "gold" : "mute"}`}
-											title={
-												item.locked
-													? "已手动锁定；可展开历史恢复先前取值"
-													: undefined
+			{nativeState.length > 0 || mvuState.length === 0 ? (
+				<div className="tblwrap">
+					<table className="tbl tbl-ledger tbl-state">
+						<thead>
+							<tr>
+								<th scope="col">谁 / 什么</th>
+								<th scope="col">项目</th>
+								<th scope="col">现在</th>
+								<th scope="col">最后变化</th>
+							</tr>
+						</thead>
+						<tbody>
+							{filteredState.map((item) => (
+								<Fragment key={item.target}>
+									<tr
+										className={focus === item.target ? "is-focus" : undefined}
+										data-focus={item.target}
+									>
+										<td>
+											{item.ownerLabel !== undefined
+												? item.ownerLabel
+														.split(" · ")
+														.map((part) => localizeSegmentName(part))
+														.join(" · ")
+												: localizeOwnerPath(item.path)}
+										</td>
+										<td>{localizeFieldName(item.itemLabel ?? item.item)}</td>
+										<Editable
+											as="td"
+											value={showValue(
+												item.valueLabel !== undefined
+													? localizeDisplayValue(item.valueLabel)
+													: localizeDisplayValue(item.value),
+											)}
+											onCommit={(text) =>
+												void onWrite(
+													item.target,
+													"/memory/state",
+													{
+														path: item.path,
+														value: parseLocalizedLedgerValue(
+															text,
+															item.path,
+															item.value,
+														),
+													},
+													{
+														path: "/memory/rollback",
+														body: { target: item.target, value: item.value },
+													},
+												)
 											}
-										>
-											{item.locked
-												? "已锁定"
-												: item.source === "player"
-													? "你改的"
-													: "自动"}
-										</span>{" "}
-										<button
-											type="button"
-											className="btn ghost sm"
-											disabled={item.history.length === 0}
-											aria-expanded={history === item.target}
-											onClick={() =>
-												setHistory(history === item.target ? null : item.target)
-											}
-										>
-											历史 {item.history.length}
-										</button>
-									</td>
-								</tr>
-								{fieldErrorKey === item.target ? (
-									<tr>
-										<td colSpan={4}>{problem(item.target)}</td>
-									</tr>
-								) : null}
-								{history === item.target ? (
-									<tr>
-										<td colSpan={4}>
-											<div className="hist">
-												{item.history.map((version, index) => (
-													// biome-ignore lint/suspicious/noArrayIndexKey: 历史按顺序排列
-													<span key={index}>
-														<FloorLink
-															storyId={storyId}
-															floorNo={version.floorNo}
-															label={`第 ${version.floorNo} 楼`}
-														/>{" "}
-														· {version.source === "player" ? "你" : "自动"} ·{" "}
-														{version.value === null
-															? "（移除）"
-															: showValue(
-																	localizeDisplayValue(version.value),
-																)}{" "}
-														<button
-															type="button"
-															onClick={() =>
-																void onWrite(item.target, "/memory/rollback", {
-																	target: item.target,
-																	value: version.value,
-																})
-															}
-														>
-															回到这一版
-														</button>
-													</span>
-												))}
-											</div>
+										/>
+										<td className="num" style={{ color: "var(--muted)" }}>
+											<FloorLink
+												storyId={storyId}
+												floorNo={item.floorNo}
+												label={`第 ${item.floorNo} 楼`}
+											/>{" "}
+											<span
+												className={`pill ${item.source === "player" ? "gold" : "mute"}`}
+												title={
+													item.locked
+														? "已手动锁定；可展开历史恢复先前取值"
+														: undefined
+												}
+											>
+												{item.locked
+													? "已锁定"
+													: item.source === "player"
+														? "你改的"
+														: "自动"}
+											</span>{" "}
+											<button
+												type="button"
+												className="btn ghost sm"
+												disabled={item.history.length === 0}
+												aria-expanded={history === item.target}
+												onClick={() =>
+													setHistory(
+														history === item.target ? null : item.target,
+													)
+												}
+											>
+												历史 {item.history.length}
+											</button>
 										</td>
 									</tr>
-								) : null}
-							</Fragment>
-						))}
-					</tbody>
-				</table>
-				{data.state.length === 0 ? (
-					<p className="v4empty">还没有记下状态。</p>
-				) : filteredState.length === 0 ? (
-					<div className="mem-between mem-mb">
-						<span className="muted">没有匹配的状态条目。</span>
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={() => setQuery("")}
-						>
-							清空筛选
-						</button>
-					</div>
-				) : null}
-			</div>
+									{fieldErrorKey === item.target ? (
+										<tr>
+											<td colSpan={4}>{problem(item.target)}</td>
+										</tr>
+									) : null}
+									{history === item.target ? (
+										<tr>
+											<td colSpan={4}>
+												<div className="hist">
+													{item.history.map((version, index) => (
+														// biome-ignore lint/suspicious/noArrayIndexKey: 历史按顺序排列
+														<span key={index}>
+															<FloorLink
+																storyId={storyId}
+																floorNo={version.floorNo}
+																label={`第 ${version.floorNo} 楼`}
+															/>{" "}
+															· {version.source === "player" ? "你" : "自动"} ·{" "}
+															{version.value === null
+																? "（移除）"
+																: showValue(
+																		localizeDisplayValue(version.value),
+																	)}{" "}
+															<button
+																type="button"
+																onClick={() =>
+																	void onWrite(
+																		item.target,
+																		"/memory/rollback",
+																		{
+																			target: item.target,
+																			value: version.value,
+																		},
+																	)
+																}
+															>
+																回到这一版
+															</button>
+														</span>
+													))}
+												</div>
+											</td>
+										</tr>
+									) : null}
+								</Fragment>
+							))}
+						</tbody>
+					</table>
+					{nativeState.length === 0 ? (
+						<p className="v4empty">还没有记下状态。</p>
+					) : filteredState.length === 0 ? (
+						<div className="mem-between mem-mb">
+							<span className="muted">没有匹配的状态条目。</span>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => setQuery("")}
+							>
+								清空筛选
+							</button>
+						</div>
+					) : null}
+				</div>
+			) : null}
+			{mvuState.length > 0 ? (
+				<Suspense
+					fallback={<p className="muted mem-xs">正在加载 MVU 变量树…</p>}
+				>
+					<LazyMvuTreePanel
+						storyId={storyId}
+						items={mvuState}
+						headNodeId={headNodeId}
+						currentFloorNo={currentFloorNo}
+						focus={focus}
+						fieldErrorKey={fieldErrorKey}
+						onWrite={onWrite}
+						problem={problem}
+					/>
+				</Suspense>
+			) : null}
 			{storyId !== undefined && storyId.length > 0 ? (
 				<LedgerBoundsPanel
 					storyId={storyId}
