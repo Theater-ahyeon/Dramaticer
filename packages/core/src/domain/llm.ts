@@ -219,7 +219,20 @@ export interface LlmRequest {
 	readonly continuation?: LlmContinuation;
 	/** 前缀缓存三级断点索引；仅支持显式断点的适配器读取，不进入响应缓存键。 */
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
+	/** 可选提示词缓存路由键（如按 storyId + 角色构造）；仅支持该字段的渠道透传，不进入响应缓存键。 */
+	readonly promptCacheKey?: string | null;
 	readonly signal?: AbortSignal;
+}
+
+/** 构造确定性提示词缓存路由键（供 OpenAI 兼容渠道按故事/角色保持缓存亲和）。 */
+export function buildPromptCacheKey(
+	scopeId: string,
+	role: string,
+): string | undefined {
+	const trimmedScope = scopeId.trim();
+	const trimmedRole = role.trim();
+	if (trimmedScope.length === 0 || trimmedRole.length === 0) return undefined;
+	return `dramaticer:${trimmedRole}:${trimmedScope}`;
 }
 
 export interface LlmResult {

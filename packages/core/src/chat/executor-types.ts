@@ -64,6 +64,8 @@ export interface ModelTurnOptions {
 	readonly messages: readonly LlmMessage[];
 	/** 来自 CompiledTurnIR 的三级前缀缓存断点，由渠道适配器映射。 */
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
+	/** 可选提示词缓存路由键（如按 storyId + 角色构造）。 */
+	readonly promptCacheKey?: string | null;
 	/** 结构化输出工具；只在函数调用模式下提供。 */
 	readonly structuredTools?: readonly LlmToolDefinition[];
 	/** 本模式启用的工具；读取、待提交写入与会登记的侧效应工具都走这里。 */

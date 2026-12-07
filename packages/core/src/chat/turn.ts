@@ -3,6 +3,7 @@ import { DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET } from "../context/compiler.js";
 import { assertTurnHookBudgetMs } from "../domain/extensions.js";
 import type { FloorCommitHookToolTrace } from "../domain/host-extensions.js";
 import type { LedgerNumericClampEvent } from "../domain/ledger-bounds.js";
+import { buildPromptCacheKey } from "../domain/llm.js";
 import {
 	estimateLlmMessagesTokens,
 	estimateLlmOutputTokens,
@@ -345,6 +346,7 @@ export async function generateAssistantTurn(
 		client: options.client,
 		messages,
 		cacheBreakpoints: compiled.cache.breakpoints ?? null,
+		promptCacheKey: buildPromptCacheKey(options.storyId, "writer"),
 		structuredTools: functionCall ? STRUCTURED_OUTPUT_TOOLS : undefined,
 		tools,
 		disabledTools,

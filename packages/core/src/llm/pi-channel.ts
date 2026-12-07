@@ -14,6 +14,7 @@ import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
+import { hashDeterministicHex } from "../domain/compiled-turn.js";
 import { extractReasoningSignature } from "../domain/llm.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import {
@@ -91,6 +92,8 @@ export class PiLlmChannel implements LlmChannel {
 		| undefined;
 	/** 渠道若拒收 OpenAI 兼容的 `enable_thinking` 参数则记下，后续不再附带。 */
 	private rejectsEnableThinking = false;
+	/** 渠道若拒收 OpenAI 兼容的 `prompt_cache_key` 参数则记下，后续不再附带。 */
+	private rejectsPromptCacheKey = false;
 
 	constructor(options: PiLlmChannelOptions) {
 		this.id = options.id;
@@ -120,16 +123,31 @@ export class PiLlmChannel implements LlmChannel {
 			(request.model.reasoning === false || request.reasoning === "off") &&
 			!this.rejectsEnableThinking &&
 			!isOfficialOpenAiBaseUrl(this.baseUrl);
-		return this.runAttempt(request, emit, wantsDisableThinking);
+		const promptCacheKey = normalizePromptCacheKey(request.promptCacheKey);
+		const wantsPromptCacheKey =
+			this.api === "openai-completions" &&
+			this.cacheRetention !== "none" &&
+			promptCacheKey !== undefined &&
+			!this.rejectsPromptCacheKey;
+		return this.runAttempt(
+			request,
+			emit,
+			wantsDisableThinking,
+			wantsPromptCacheKey,
+			promptCacheKey,
+		);
 	}
 
 	private async runAttempt(
 		request: LlmProviderRequest,
 		emit: (event: LlmProviderStreamEvent) => void,
 		injectDisableThinking: boolean,
+		injectPromptCacheKey: boolean,
+		promptCacheKey: string | undefined,
 	): Promise<LlmProviderResult> {
 		let status: number | null = null;
 		let sentEnableThinking = false;
+		let sentPromptCacheKey = false;
 		let emittedDelta = false;
 		let piModel: Model<LlmChannelApi>;
 		try {
@@ -153,6 +171,7 @@ export class PiLlmChannel implements LlmChannel {
 		const useOnPayload =
 			prepared.plan !== null ||
 			injectDisableThinking ||
+			injectPromptCacheKey ||
 			this.onPayloadHook !== undefined;
 		const observedUsage = createObservedStreamUsage();
 		const options: SimpleStreamOptions = {
@@ -182,6 +201,16 @@ export class PiLlmChannel implements LlmChannel {
 								{ cacheRetention: this.cacheRetention },
 							);
 							let next: unknown = mapped ?? payload;
+							if (injectPromptCacheKey && promptCacheKey !== undefined) {
+								const patchedKey = applyPromptCacheKeyToOpenAiPayload(
+									next,
+									promptCacheKey,
+								);
+								if (patchedKey !== undefined) {
+									sentPromptCacheKey = true;
+									next = patchedKey;
+								}
+							}
 							if (injectDisableThinking) {
 								const patched = applyDisableThinkingToOpenAiPayload(next);
 								if (patched !== undefined) {
@@ -244,33 +273,93 @@ export class PiLlmChannel implements LlmChannel {
 			);
 			if (
 				result.stopReason === "error" &&
-				injectDisableThinking &&
-				sentEnableThinking &&
 				!emittedDelta &&
-				!request.signal?.aborted &&
-				isEnableThinkingRejectedError(result.status, result.errorMessage)
+				!request.signal?.aborted
 			) {
-				this.rejectsEnableThinking = true;
-				return this.runAttempt(request, emit, false);
+				const fallback = this.resolveOpenAiParamFallback(
+					result.status,
+					result.errorMessage,
+					injectDisableThinking,
+					sentEnableThinking,
+					injectPromptCacheKey,
+					sentPromptCacheKey,
+				);
+				if (fallback !== null) {
+					return this.runAttempt(
+						request,
+						emit,
+						fallback.nextDisableThinking,
+						fallback.nextPromptCacheKey,
+						promptCacheKey,
+					);
+				}
 			}
 			return result;
 		} catch (error) {
 			const providerError = toProviderError(error, status, request.signal);
-			if (
-				injectDisableThinking &&
-				sentEnableThinking &&
-				!emittedDelta &&
-				!request.signal?.aborted &&
-				isEnableThinkingRejectedError(
+			if (!emittedDelta && !request.signal?.aborted) {
+				const fallback = this.resolveOpenAiParamFallback(
 					providerError.status,
 					providerError.message,
-				)
-			) {
-				this.rejectsEnableThinking = true;
-				return this.runAttempt(request, emit, false);
+					injectDisableThinking,
+					sentEnableThinking,
+					injectPromptCacheKey,
+					sentPromptCacheKey,
+				);
+				if (fallback !== null) {
+					return this.runAttempt(
+						request,
+						emit,
+						fallback.nextDisableThinking,
+						fallback.nextPromptCacheKey,
+						promptCacheKey,
+					);
+				}
 			}
 			throw providerError;
 		}
+	}
+
+	private resolveOpenAiParamFallback(
+		status: number | null,
+		message: string | null | undefined,
+		injectDisableThinking: boolean,
+		sentEnableThinking: boolean,
+		injectPromptCacheKey: boolean,
+		sentPromptCacheKey: boolean,
+	): {
+		readonly nextDisableThinking: boolean;
+		readonly nextPromptCacheKey: boolean;
+	} | null {
+		const mentionsPromptCacheKey =
+			typeof message === "string" && /prompt_cache_key/i.test(message);
+		const mentionsEnableThinking =
+			typeof message === "string" && /enable_thinking/i.test(message);
+		if (
+			injectPromptCacheKey &&
+			sentPromptCacheKey &&
+			(mentionsPromptCacheKey ||
+				(!mentionsEnableThinking &&
+					isPromptCacheKeyRejectedError(status, message)))
+		) {
+			this.rejectsPromptCacheKey = true;
+			return {
+				nextDisableThinking: injectDisableThinking,
+				nextPromptCacheKey: false,
+			};
+		}
+		if (
+			injectDisableThinking &&
+			sentEnableThinking &&
+			isEnableThinkingRejectedError(status, message)
+		) {
+			this.rejectsEnableThinking = true;
+			return {
+				nextDisableThinking: false,
+				nextPromptCacheKey: injectPromptCacheKey,
+			};
+		}
+		return null;
 	}
 
 	private buildModel(info: LlmModelInfo): Model<LlmChannelApi> {
@@ -753,6 +842,46 @@ export function applyDisableThinkingToOpenAiPayload(
 	return { ...payload, enable_thinking: false };
 }
 
+const STRICT_UNKNOWN_PARAM_RE =
+	/unknown\s+(parameter|field|argument|property)|unrecognized\s+request\s+argument|extra\s+inputs\s+are\s+not\s+permitted|unexpected\s+(field|parameter|argument|keyword)|additional\s+properties\s+are\s+not\s+allowed/i;
+
+const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64;
+
+/** 规范化提示词缓存路由键：去除首尾空白并确定性限长至 <= 64 字符（OpenAI 规范上限）。 */
+export function normalizePromptCacheKey(
+	raw: string | null | undefined,
+): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return undefined;
+	if (trimmed.length <= OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH) return trimmed;
+	const suffix = hashDeterministicHex(trimmed, 16);
+	return `${trimmed.slice(0, OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH - suffix.length - 1)}-${suffix}`;
+}
+
+/** 为未自带 `prompt_cache_key` 的 OpenAI 兼容请求注入缓存路由键。 */
+export function applyPromptCacheKeyToOpenAiPayload(
+	payload: unknown,
+	promptCacheKey: string,
+): Record<string, unknown> | undefined {
+	if (!isJsonObject(payload)) return undefined;
+	if (payload.prompt_cache_key !== undefined) return undefined;
+	return { ...payload, prompt_cache_key: promptCacheKey };
+}
+
+/** 判断 400/422 错误是否因厂商拒收未知参数 `prompt_cache_key` 引起。 */
+export function isPromptCacheKeyRejectedError(
+	status: number | null,
+	message: string | null | undefined,
+): boolean {
+	if (status !== null && status !== 400 && status !== 422) return false;
+	if (typeof message !== "string" || message.length === 0) return false;
+	if (/prompt_cache_key/i.test(message)) return true;
+	const isClientStatus =
+		status === 400 || status === 422 || /\b(400|422)\b/.test(message);
+	return isClientStatus && STRICT_UNKNOWN_PARAM_RE.test(message);
+}
+
 /** 判断 400/422 错误是否因厂商拒收未知参数 `enable_thinking` 引起。 */
 export function isEnableThinkingRejectedError(
 	status: number | null,
@@ -763,12 +892,7 @@ export function isEnableThinkingRejectedError(
 	if (/enable_thinking/i.test(message)) return true;
 	const isClientStatus =
 		status === 400 || status === 422 || /\b(400|422)\b/.test(message);
-	return (
-		isClientStatus &&
-		/unknown\s+(parameter|field|argument|property)|unrecognized\s+request\s+argument|extra\s+inputs\s+are\s+not\s+permitted|unexpected\s+(field|parameter|argument|keyword)|additional\s+properties\s+are\s+not\s+allowed/i.test(
-			message,
-		)
-	);
+	return isClientStatus && STRICT_UNKNOWN_PARAM_RE.test(message);
 }
 
 function isRetryable(

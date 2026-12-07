@@ -41,6 +41,7 @@ export {
 	type LlmToolDefinition,
 	type LlmTruncationReason,
 	type LlmUsage,
+	buildPromptCacheKey,
 	isLlmReasoningLevel,
 } from "../domain/llm.js";
 
@@ -68,6 +69,7 @@ export interface LlmProviderRequest {
 	readonly reasoning?: LlmReasoningLevel;
 	readonly continuation?: LlmContinuation;
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
+	readonly promptCacheKey?: string | null;
 	readonly signal?: AbortSignal;
 }
 

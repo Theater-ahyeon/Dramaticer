@@ -167,7 +167,23 @@ describe("p0a-kernel/07：三级缓存断点（BP1/BP2/BP3）、promptTokens 修
 			hotSuffix: [{ role: "user", content: "本轮输入" }],
 			cache: { degraded: true, degradationReason: "历史中插", breakFloor: 2 },
 		});
+		// breakFloor = 2 时，安全历史区含前 1 楼（index 2），保留 BP1/BP2/BP3 直到击穿楼层之前
 		expect(degradedInHistory.cache.breakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: 1,
+			bp3MessageIndex: 2,
+		});
+
+		const degradedNoHistory = createCompiledTurnIR({
+			coldPrefix: [{ role: "system", content: "角色卡" }],
+			chapterArchives: [
+				{ id: "a1", startNodeId: "n1", endNodeId: "n4", content: "第一章摘要" },
+			],
+			historyBlocks: [],
+			hotSuffix: [{ role: "user", content: "本轮输入" }],
+			cache: { degraded: true, degradationReason: "历史中插", breakFloor: 3 },
+		});
+		expect(degradedNoHistory.cache.breakpoints).toEqual({
 			bp1MessageIndex: 0,
 			bp2MessageIndex: 1,
 			bp3MessageIndex: null,
@@ -184,6 +200,22 @@ describe("p0a-kernel/07：三级缓存断点（BP1/BP2/BP3）、promptTokens 修
 			},
 		});
 		expect(degradedCold.cache.breakpoints).toEqual({
+			bp1MessageIndex: null,
+			bp2MessageIndex: null,
+			bp3MessageIndex: null,
+		});
+
+		const degradedUnknownBreak = createCompiledTurnIR({
+			coldPrefix: [{ role: "system", content: "角色卡" }],
+			historyBlocks: [{ nodeId: "n5", role: "user", content: "玩家1" }],
+			hotSuffix: [{ role: "user", content: "本轮输入" }],
+			cache: {
+				degraded: true,
+				degradationReason: "未知击穿",
+				breakFloor: null,
+			},
+		});
+		expect(degradedUnknownBreak.cache.breakpoints).toEqual({
 			bp1MessageIndex: null,
 			bp2MessageIndex: null,
 			bp3MessageIndex: null,
@@ -620,5 +652,135 @@ models:
 			},
 		);
 		expect(geminiPayload.config.cachedContent).toBeUndefined();
+	});
+
+	it("degraded + breakFloor > 1 时 BP3 精准落在 breakFloor - 1 且后续 atDepth system 消息转为 user 不上提", async () => {
+		const captured: Record<string, unknown>[] = [];
+		const baseUrl = await startMockHttp((_url, body) => {
+			captured.push(body);
+			return {
+				status: 200,
+				contentType: "text/event-stream",
+				body: anthropicSseResponse(),
+			};
+		});
+
+		const ir = createCompiledTurnIR({
+			coldPrefix: [{ role: "system", content: "COLD_CARD" }],
+			chapterArchives: [
+				{ id: "a1", startNodeId: "n1", endNodeId: "n2", content: "ARC_1" },
+			],
+			historyBlocks: [
+				{ nodeId: "f1", role: "user", content: "HIST_F1" },
+				{ nodeId: "f2", role: "assistant", content: "HIST_F2" },
+				{ nodeId: "f3", role: "user", content: "HIST_F3" },
+				{ nodeId: "f4", role: "assistant", content: "HIST_F4" },
+			],
+			hotSuffix: [{ role: "user", content: "CURRENT_TURN_INPUT" }],
+			cache: {
+				degraded: true,
+				degradationReason: "历史中插位于第 3 楼之前",
+				breakFloor: 3,
+			},
+		});
+		// coldPrefix(1) + archive(1) + safeHistory(breakFloor - 1 = 2) -> bp3 = 1 + 1 + 2 - 1 = 3
+		expect(ir.cache.breakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: 1,
+			bp3MessageIndex: 3,
+		});
+
+		// 模拟 TransportRewriter 在第 3 楼之前（index 4）中插了一条 atDepth system 消息
+		const rewrittenMessages = [
+			{ role: "system" as const, content: "COLD_CARD" },
+			{ role: "system" as const, content: "ARC_1" },
+			{ role: "user" as const, content: "HIST_F1" },
+			{ role: "assistant" as const, content: "HIST_F2" },
+			{ role: "system" as const, content: "AT_DEPTH_INJECTED_SYS" },
+			{ role: "user" as const, content: "HIST_F3" },
+			{ role: "assistant" as const, content: "HIST_F4" },
+			{ role: "user" as const, content: "CURRENT_TURN_INPUT" },
+		];
+
+		// 1. OpenAI 兼容渠道：index 4 的 atDepth system 必须转为 user，绝不留在 system
+		const prepOpenAi = prepareBreakpointMessages(
+			rewrittenMessages,
+			ir.cache.breakpoints,
+			"openai-completions",
+		);
+		expect(prepOpenAi.messages[0]?.role).toBe("system");
+		expect(prepOpenAi.messages[1]?.role).toBe("system");
+		expect(prepOpenAi.messages[4]).toEqual({
+			role: "user",
+			content: "AT_DEPTH_INJECTED_SYS",
+		});
+
+		// 2. Gemini：atDepth system 转为 user，不污染 coldSystemTexts / archiveSystemTexts
+		const prepGemini = prepareBreakpointMessages(
+			rewrittenMessages,
+			ir.cache.breakpoints,
+			"google-generative-ai",
+		);
+		expect(prepGemini.plan?.coldSystemTexts).toEqual(["COLD_CARD"]);
+		expect(prepGemini.plan?.archiveSystemTexts).toEqual(["ARC_1"]);
+		expect(prepGemini.plan?.historyNonSysCount).toBe(2);
+		expect(prepGemini.messages[4]).toEqual({
+			role: "user",
+			content: "AT_DEPTH_INJECTED_SYS",
+		});
+
+		// 3. Anthropic 真实发包验证：wire.system 不含 AT_DEPTH_INJECTED_SYS，BP3 精准落在 HIST_F2
+		const channel = new PiLlmChannel({
+			id: "claude-degraded",
+			api: "anthropic-messages",
+			baseUrl: `${baseUrl}/v1`,
+			apiKey: "sk-ant-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 100,
+			timeoutMs: 10_000,
+		});
+		const stream = channel.stream({
+			model: {
+				id: "claude-sonnet-4-5",
+				contextWindow: 200_000,
+				maxTokens: 4_096,
+				reasoning: false,
+			},
+			messages: rewrittenMessages,
+			cacheBreakpoints: ir.cache.breakpoints,
+		});
+		for await (const _ of stream) {
+			// drain
+		}
+		await stream.result();
+
+		const wire = captured[0] ?? {};
+		const wireSystem = wire.system as Array<{
+			text: string;
+			cache_control?: unknown;
+		}>;
+		expect(wireSystem.map((b) => b.text)).toEqual(["COLD_CARD", "ARC_1"]);
+		expect(
+			wireSystem.every((b) => !b.text.includes("AT_DEPTH_INJECTED_SYS")),
+		).toBe(true);
+		const wireMsgs = wire.messages as Array<{
+			role: string;
+			content:
+				| string
+				| Array<{ type: string; text?: string; cache_control?: unknown }>;
+		}>;
+		// wireMsgs[1] 是 HIST_F2（第 2 楼 = breakFloor - 1），挂 BP3
+		const bp3Blocks = wireMsgs[1]?.content as Array<{
+			text?: string;
+			cache_control?: unknown;
+		}>;
+		expect(bp3Blocks[0]?.text).toBe("HIST_F2");
+		expect(bp3Blocks[0]?.cache_control).toEqual({ type: "ephemeral" });
+		// wireMsgs[2] 是被转为 user 的 atDepth 中插消息，无 cache_control
+		expect(wireMsgs[2]?.role).toBe("user");
+		expect(JSON.stringify(wireMsgs[2]?.content)).toContain(
+			"AT_DEPTH_INJECTED_SYS",
+		);
 	});
 });

@@ -4,9 +4,11 @@ import {
 	type LlmClient,
 	type LlmRequest,
 	type LlmResult,
+	SCENE_LOG_WINDOW_STRIDE,
 	type StoryStore,
 	createSceneLogHandler,
 	readLedger,
+	selectStridedFloorWindow,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
 
@@ -285,5 +287,135 @@ describe("场记任务", () => {
 			createSceneLogHandler()({ store, client, job: jobFor("a2") }),
 		).rejects.toThrow("场记记录.present 必须是数组");
 		expect(store.getSceneLog("a2")).toBeNull();
+	});
+
+	it("连续多轮下 system 字节 100% 恒定、步进窗口内前序楼层前缀恒定、snapshot 后置且正确传入 cacheBreakpoints 与 promptCacheKey", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "缓存稳定测试" });
+		const assistantIds: string[] = [];
+		let parent: string | null = null;
+		// 连续构造 12 轮（共 24 楼），覆盖窗口未滚动与跨越 SCENE_LOG_WINDOW_STRIDE(16) 滚动两种阶段。
+		for (let turn = 1; turn <= 12; turn += 1) {
+			const uId = `u${turn}`;
+			const aId = `a${turn}`;
+			store.appendNode({
+				id: uId,
+				storyId: "s1",
+				parentId: parent,
+				role: "user",
+				raw: `第 ${turn} 轮玩家行动：走向走廊第 ${turn} 扇门。`,
+			});
+			store.appendNode({
+				id: aId,
+				storyId: "s1",
+				parentId: uId,
+				role: "assistant",
+				raw: `第 ${turn} 轮正文：凛推开第 ${turn} 扇门，灯火映亮石砖，拿起了桌上的铜钥匙。`,
+			});
+			assistantIds.push(aId);
+			parent = aId;
+		}
+
+		// 交替开启/关闭 parts 与新场首楼，验证 system 字节 100% 不变。
+		let toggle = false;
+		const replies = assistantIds.map((_id, idx) =>
+			JSON.stringify({
+				beat: `节拍${idx + 1}`,
+				states: [
+					{
+						path: ["scene", "current", "place"],
+						op: "set",
+						value: `房间${idx + 1}`,
+						confidence: 0.9,
+						sourceQuote: `第 ${idx + 1} 扇门`,
+					},
+				],
+				present: ["凛"],
+				sceneEnds: idx === 2,
+				...(idx === 0 || idx === 3
+					? {
+							sceneCard: {
+								present: [{ who: "凛", want: "找钥匙" }],
+								change: "进入下一个房间",
+							},
+						}
+					: {}),
+				...(idx % 2 === 0 ? { options: ["继续向前", "回头观察"] } : {}),
+				events: [],
+				will: [],
+			}),
+		);
+		const { client, requests } = createFakeClient(replies);
+		const handler = createSceneLogHandler({
+			parts: () => {
+				toggle = !toggle;
+				return { options: toggle, events: true, will: toggle };
+			},
+		});
+
+		for (const aId of assistantIds) {
+			await handler({ store, client, job: jobFor(aId) });
+		}
+
+		expect(requests).toHaveLength(12);
+		const firstSystem = requests[0]?.messages[0]?.content;
+		expect(typeof firstSystem).toBe("string");
+		expect(firstSystem).toContain("sceneCard");
+		expect(firstSystem).toContain("options");
+		expect(firstSystem).toContain("events");
+		expect(firstSystem).toContain("will");
+
+		for (let i = 0; i < requests.length; i += 1) {
+			const req = requests[i] as LlmRequest;
+			// 1. 连续 12 轮（跨开新场 / 切场 / parts 开关切换）system 提示词 100% 字节恒定
+			expect(req.messages[0]?.role).toBe("system");
+			expect(req.messages[0]?.content).toBe(firstSystem);
+			// 2. 显式 cacheBreakpoints 与 promptCacheKey
+			expect(req.promptCacheKey).toBe("dramaticer:settler:s1");
+			expect(req.cacheBreakpoints?.bp1MessageIndex).toBe(0);
+			expect(req.cacheBreakpoints?.bp2MessageIndex).toBeNull();
+			const bp3 = req.cacheBreakpoints?.bp3MessageIndex ?? -1;
+			expect(bp3).toBe(req.messages.length - 2);
+			// 3. snapshot 与「本轮要求」严格位于最后一条动态 user 消息，不污染前序楼层前缀
+			for (let m = 1; m <= bp3; m += 1) {
+				expect(req.messages[m]?.content).not.toContain("当前台账快照");
+				expect(req.messages[m]?.content).not.toContain("本轮要求：");
+			}
+			const tail = req.messages.at(-1)?.content ?? "";
+			expect(tail).toContain("当前台账快照（截至这一楼）：");
+			expect(tail).toContain("本轮要求：");
+			expect(tail.indexOf("当前台账快照")).toBeLessThan(
+				tail.indexOf("本轮要求："),
+			);
+		}
+
+		// 4. 步进窗口内前 10 轮（楼层数 2..20 < 6 + 16）前序楼层前缀严格单调只追加、100% 字节复现
+		for (let i = 1; i < 10; i += 1) {
+			const prev = requests[i - 1] as LlmRequest;
+			const curr = requests[i] as LlmRequest;
+			const prevBp3 = prev.cacheBreakpoints?.bp3MessageIndex as number;
+			expect(curr.messages.slice(0, prevBp3 + 1)).toEqual(
+				prev.messages.slice(0, prevBp3 + 1),
+			);
+		}
+
+		// 5. 第 11 轮（len=22 >= 6 + 16）按确定性公式前滚裁掉前 16 楼，第 12 轮与第 11 轮共享新锚点前缀
+		const r11 = requests[10] as LlmRequest;
+		const r12 = requests[11] as LlmRequest;
+		const r11Bp3 = r11.cacheBreakpoints?.bp3MessageIndex as number;
+		expect(r11Bp3).toBe(6);
+		expect(r12.messages.slice(0, r11Bp3 + 1)).toEqual(
+			r11.messages.slice(0, r11Bp3 + 1),
+		);
+
+		// 6. selectStridedFloorWindow 边界核验
+		const seq = Array.from({ length: 24 }, (_, idx) => idx);
+		expect(
+			selectStridedFloorWindow(seq.slice(0, 6), 6, SCENE_LOG_WINDOW_STRIDE),
+		).toEqual([0, 1, 2, 3, 4, 5]);
+		expect(selectStridedFloorWindow(seq.slice(0, 21), 6, 16)).toHaveLength(21);
+		expect(selectStridedFloorWindow(seq.slice(0, 22), 6, 16)).toEqual([
+			16, 17, 18, 19, 20, 21,
+		]);
 	});
 });

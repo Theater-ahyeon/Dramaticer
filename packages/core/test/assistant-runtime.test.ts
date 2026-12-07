@@ -402,4 +402,73 @@ describe("助手运行时", () => {
 			"completed",
 		);
 	});
+
+	it("多轮助手对话显式传入 cacheBreakpoints（BP1 落 system、BP2 落压缩摘要、BP3 落历史末尾）与 promptCacheKey", async () => {
+		const store = openTempStore();
+		seedStory(store);
+		const conversation = store.createAssistantConversation({
+			storyId: "story-1",
+			skill: "troubleshoot",
+		});
+		const client = new ScriptedClient([
+			{ text: "第一轮回复。" },
+			{ text: "第二轮回复。" },
+			{ text: "压缩后的第三轮回复。" },
+		]);
+
+		// 第 1 轮：仅 [system, user1] -> bp1=0, bp2=null, bp3=null
+		await runAssistantTurn({
+			store,
+			client,
+			conversationId: conversation.id,
+			userText: "第一问",
+			systemPrompt: "你是排障助手。",
+		});
+		expect(client.requests[0]?.cacheBreakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: null,
+			bp3MessageIndex: null,
+		});
+		expect(client.requests[0]?.promptCacheKey).toBe(
+			"dramaticer:assistant:story-1",
+		);
+
+		// 第 2 轮：[system, user1, assistant1, user2] -> bp1=0, bp2=null, bp3=2（落 assistant1）
+		await runAssistantTurn({
+			store,
+			client,
+			conversationId: conversation.id,
+			userText: "第二问",
+			systemPrompt: "你是排障助手。",
+		});
+		expect(client.requests[1]?.messages).toHaveLength(4);
+		expect(client.requests[1]?.cacheBreakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: null,
+			bp3MessageIndex: 2,
+		});
+
+		// 压缩前两轮中的较早消息（保留最近 2 条）后跑第 3 轮：[system, summary, user2, assistant2, user3] -> bp1=0, bp2=1, bp3=3
+		const existingMsgs = store.getAssistantMessages(conversation.id);
+		store.createAssistantCompaction({
+			conversationId: conversation.id,
+			summary: "第一轮已确认无冲突。",
+			omittedMessageIds: existingMsgs.slice(0, 2).map((m) => m.ordinal),
+			beforeTokens: 200,
+			afterTokens: 80,
+		});
+		await runAssistantTurn({
+			store,
+			client,
+			conversationId: conversation.id,
+			userText: "第三问",
+			systemPrompt: "你是排障助手。",
+		});
+		expect(client.requests[2]?.messages).toHaveLength(5);
+		expect(client.requests[2]?.cacheBreakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: 1,
+			bp3MessageIndex: 3,
+		});
+	});
 });

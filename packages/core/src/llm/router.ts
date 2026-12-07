@@ -338,6 +338,9 @@ export class LlmRouter implements LlmStreamingClient {
 					...(input.request.cacheBreakpoints === undefined
 						? {}
 						: { cacheBreakpoints: input.request.cacheBreakpoints }),
+					...(input.request.promptCacheKey === undefined
+						? {}
+						: { promptCacheKey: input.request.promptCacheKey }),
 					signal: input.request.signal,
 				};
 				let attemptText = "";

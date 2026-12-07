@@ -50,6 +50,7 @@ function formatSpeed(tokPerSec: number | null): string {
 
 export interface UsageDiagnosticsCardProps {
 	readonly transport?: HttpTransport;
+	readonly initialStats?: UsageStatsView | null;
 }
 
 /**
@@ -58,11 +59,12 @@ export interface UsageDiagnosticsCardProps {
  */
 export function UsageDiagnosticsCard({
 	transport = diagnosticsTransport,
+	initialStats = null,
 }: UsageDiagnosticsCardProps = {}) {
 	const toast = useToast();
 	const [range, setRange] = useState<UsageRangeKey>("30");
-	const [stats, setStats] = useState<UsageStatsView | null>(null);
-	const [loading, setLoading] = useState(true);
+	const [stats, setStats] = useState<UsageStatsView | null>(initialStats);
+	const [loading, setLoading] = useState(initialStats === null);
 	const [error, setError] = useState<string | null>(null);
 	const [exporting, setExporting] = useState(false);
 	const [previewOpen, setPreviewOpen] = useState(false);
@@ -273,7 +275,8 @@ export function UsageDiagnosticsCard({
 								{formatPercent(stats.totals.cacheHitRate)}
 							</div>
 							<div className="muted" style={{ fontSize: "12px" }}>
-								命中 {formatTokens(stats.totals.cachedTokens)}
+								稳态 {formatPercent(stats.totals.steadyCacheHitRate)} · 命中{" "}
+								{formatTokens(stats.totals.cachedTokens)}
 							</div>
 						</div>
 
@@ -324,6 +327,9 @@ export function UsageDiagnosticsCard({
 											{entry.calls} 次 · {formatTokens(entry.totalTokens)}
 											{entry.cacheHitRate !== null
 												? ` · 缓存 ${formatPercent(entry.cacheHitRate)}`
+												: ""}
+											{entry.steadyCacheHitRate !== null
+												? `（稳态 ${formatPercent(entry.steadyCacheHitRate)}）`
 												: ""}
 										</span>
 									</div>

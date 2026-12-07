@@ -8,10 +8,12 @@ import type { JsonObject, JsonValue } from "../json.js";
 import type { LlmToolTransport } from "../llm/channels.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
-import type {
-	LlmReasoningLevel,
-	LlmStreamingClient,
-	LlmUsage,
+import {
+	type LlmCacheBreakpoints,
+	type LlmReasoningLevel,
+	type LlmStreamingClient,
+	type LlmUsage,
+	buildPromptCacheKey,
 } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { DeepToolDefinition } from "../tools/registry.js";
@@ -171,15 +173,35 @@ export async function runAssistantTurn(
 			writeEvent("permission.denied", { name, permission, reason });
 		},
 	}).filter((tool) => toolNames === null || toolNames.includes(tool.name));
+	const compaction = options.store.getAssistantCompaction(
+		options.conversationId,
+	);
 	const messages = buildAssistantRequestMessages({
 		systemPrompt: options.systemPrompt,
 		messages: options.store.getAssistantMessages(options.conversationId),
-		compaction: options.store.getAssistantCompaction(options.conversationId),
+		compaction,
 	});
+	// 助手链路显式缓存断点：BP1 落静态系统提示，BP2 落压缩摘要（存在时），BP3 落本轮新消息前的历史末尾。
+	const bp2MessageIndex =
+		compaction !== null && messages.length >= 2 ? 1 : null;
+	const historyStartIndex = bp2MessageIndex !== null ? 2 : 1;
+	const historyEndIndex = messages.length - 2;
+	const cacheBreakpoints: LlmCacheBreakpoints = {
+		bp1MessageIndex: 0,
+		bp2MessageIndex,
+		bp3MessageIndex:
+			historyEndIndex >= historyStartIndex ? historyEndIndex : null,
+	};
+	const promptCacheKey = buildPromptCacheKey(
+		conversation.storyId ?? conversation.id,
+		"assistant",
+	);
 	try {
 		const deep = await runDeepTurn({
 			client: options.client,
 			messages,
+			cacheBreakpoints,
+			promptCacheKey,
 			tools,
 			toolContext: {
 				store: options.store,

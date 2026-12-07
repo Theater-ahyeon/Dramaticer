@@ -9,6 +9,7 @@ import {
 	type LlmClient,
 	type LlmMessage,
 	NO_CONTINUATION,
+	buildPromptCacheKey,
 } from "../domain/llm.js";
 import {
 	estimateLlmMessagesTokens,
@@ -264,7 +265,17 @@ async function ask(
 		{ role: "user", content: user },
 	];
 	const result = await input.client.complete(
-		{ messages, temperature: 0.3, signal: input.signal },
+		{
+			messages,
+			temperature: 0.3,
+			cacheBreakpoints: {
+				bp1MessageIndex: 0,
+				bp2MessageIndex: null,
+				bp3MessageIndex: null,
+			},
+			promptCacheKey: buildPromptCacheKey(input.storyId, "planner"),
+			signal: input.signal,
+		},
 		NO_CONTINUATION,
 	);
 	const resolved = resolveLlmUsageTokens(result.usage, {

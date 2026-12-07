@@ -372,6 +372,10 @@ describe("用量统计与 I2 脱敏诊断包路由", () => {
 		expect(view.totals.cachedTokens).toBe(2400);
 		expect(view.totals.cacheMeasuredPromptTokens).toBe(3000);
 		expect(view.totals.cacheHitRate).toBe(0.8);
+		expect(view.totals.steadyCacheHitRate).toBe(0.8);
+		expect(
+			view.byRole.find((r) => r.role === "writer")?.steadyCacheHitRate,
+		).toBe(0.8);
 		expect(view.totals.avgFirstTokenMs).toBe(1000);
 		// 总输出 600 tokens / 总生成时长 (2 + 3 + 2 = 7s) ≈ 85.7 tok/s
 		expect(view.totals.avgTokensPerSec).toBe(85.7);
@@ -581,6 +585,7 @@ describe("用量统计与 I2 脱敏诊断包路由", () => {
 			expect(view.totals.assistantCalls).toBeGreaterThanOrEqual(1);
 			expect(view.totals.cachedTokens).toBe(450);
 			expect(view.totals.cacheHitRate).toBe(0.5);
+			expect(view.totals.steadyCacheHitRate).toBe(0.5);
 			expect(view.byModel.some((m) => m.model === "mock-writer-model")).toBe(
 				true,
 			);
@@ -600,9 +605,10 @@ describe("用量统计与 I2 脱敏诊断包路由", () => {
 				true,
 			);
 			expect(view.byDay.length).toBeGreaterThanOrEqual(1);
-			// I2 脱敏校验：绝不泄露故事标题、正文或渠道密钥
+			// I2 脱敏校验：绝不泄露故事标题、故事 ID、正文或渠道密钥
 			const serialized = JSON.stringify(view);
 			expect(serialized).not.toContain("SECRET_USAGE_E2E_TITLE");
+			expect(serialized).not.toContain(story.id);
 			expect(serialized).not.toContain("sk-mock-usage-key");
 			expect(serialized).not.toContain("灯塔亮起了微弱的信号");
 		}

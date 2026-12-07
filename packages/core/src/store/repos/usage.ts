@@ -1,4 +1,5 @@
 // StoryStore 的领域仓储：统一模型用量事件写入与跨故事聚合查询（SSOT，严守 I2）。
+import { randomUUID } from "node:crypto";
 import {
 	type CoreUsageStatsView,
 	type LlmUsageEventInput,
@@ -43,6 +44,7 @@ interface UsageEventRow {
 	readonly estimated: number;
 	readonly source_ref: string | null;
 	readonly background_job_id: number | null;
+	readonly resolved_story_id?: string | null;
 }
 
 interface LegacyTraceRow {
@@ -50,10 +52,12 @@ interface LegacyTraceRow {
 	readonly created_at: string;
 	readonly trace: string;
 	readonly node_raw: string | null;
+	readonly story_id: string | null;
 }
 
 interface LegacyBackgroundRow {
 	readonly id: number;
+	readonly story_id: string | null;
 	readonly kind: string;
 	readonly ts: string;
 	readonly llm_calls: number;
@@ -66,6 +70,20 @@ interface LegacyAssistantMsgRow {
 	readonly usage: string;
 	readonly created_at: string;
 	readonly model_alias: string | null;
+	readonly story_id: string | null;
+}
+
+function extractStoryIdFromSourceRef(sourceRef: string | null): string | null {
+	if (sourceRef === null || !sourceRef.startsWith("story:")) return null;
+	const hashIdx = sourceRef.lastIndexOf("#");
+	const encoded =
+		hashIdx > 6 ? sourceRef.slice(6, hashIdx) : sourceRef.slice(6);
+	if (encoded.length === 0) return null;
+	try {
+		return decodeURIComponent(encoded);
+	} catch {
+		return encoded;
+	}
 }
 
 function nonNegNumber(value: unknown): number | null {
@@ -160,10 +178,19 @@ export class UsageRepo extends StoreRepo {
 				? null
 				: nonNegInt(input.durationMs);
 		const estimated = input.estimated === true ? 1 : 0;
-		const sourceRef =
+		const explicitSourceRef =
 			typeof input.sourceRef === "string" && input.sourceRef.trim().length > 0
 				? input.sourceRef.trim()
 				: null;
+		const normalizedStoryId =
+			typeof input.storyId === "string" && input.storyId.trim().length > 0
+				? input.storyId.trim()
+				: null;
+		const sourceRef =
+			explicitSourceRef ??
+			(normalizedStoryId !== null
+				? `story:${encodeURIComponent(normalizedStoryId)}#${randomUUID()}`
+				: null);
 		const backgroundJobId =
 			typeof input.backgroundJobId === "number" &&
 			Number.isInteger(input.backgroundJobId) &&
@@ -233,15 +260,32 @@ export class UsageRepo extends StoreRepo {
 		const recordedSourceRefs = new Set<string>();
 		const recordedBgJobIds = new Set<number>();
 
-		// 1. 主账本：llm_usage_events（下推 created_at >= ? 走时间索引，同时登记去重键）
+		// 1. 主账本：llm_usage_events（下推 created_at >= ? 走时间索引，同时关联内部 storyId 供稳态命中率排除首轮冷启动）
 		const eventRows = this.db
 			.prepare(
-				`SELECT id, created_at, role, source, mode, model, channel, calls,
-					prompt_tokens, completion_tokens, total_tokens, cached_tokens,
-					first_token_ms, duration_ms, estimated, source_ref, background_job_id
-				FROM llm_usage_events
-				WHERE created_at >= ?
-				ORDER BY created_at ASC, id ASC`,
+				`SELECT e.id, e.created_at, e.role, e.source, e.mode, e.model, e.channel, e.calls,
+					e.prompt_tokens, e.completion_tokens, e.total_tokens, e.cached_tokens,
+					e.first_token_ms, e.duration_ms, e.estimated, e.source_ref, e.background_job_id,
+					COALESCE(
+						bj.story_id,
+						n_trace.story_id,
+						n_plan.story_id,
+						ac.story_id,
+						CASE WHEN ac.id IS NOT NULL THEN 'assistant:' || ac.id ELSE NULL END
+					) AS resolved_story_id
+				FROM llm_usage_events e
+				LEFT JOIN background_jobs bj ON bj.id = e.background_job_id
+				LEFT JOIN nodes n_trace
+					ON e.source_ref LIKE 'trace:%'
+					AND n_trace.id = substr(e.source_ref, 7)
+				LEFT JOIN nodes n_plan
+					ON e.source_ref LIKE 'plan_phase:%:%'
+					AND n_plan.id = substr(e.source_ref, 12, instr(substr(e.source_ref, 12), ':') - 1)
+				LEFT JOIN assistant_conversations ac
+					ON e.source_ref LIKE 'assistant_msg:%:%'
+					AND ac.id = substr(e.source_ref, 15, instr(substr(e.source_ref, 15), ':') - 1)
+				WHERE e.created_at >= ?
+				ORDER BY e.created_at ASC, e.id ASC`,
 			)
 			.all(sinceLowerBound) as UsageEventRow[];
 
@@ -257,6 +301,8 @@ export class UsageRepo extends StoreRepo {
 			const mode: UsageWritingMode | null = isUsageWritingMode(row.mode)
 				? row.mode
 				: null;
+			const storyId =
+				row.resolved_story_id ?? extractStoryIdFromSourceRef(row.source_ref);
 			samples.push({
 				dayKey,
 				role,
@@ -276,13 +322,16 @@ export class UsageRepo extends StoreRepo {
 				cachedTokens: row.cached_tokens,
 				firstTokenMs: row.first_token_ms,
 				durationMs: row.duration_ms,
+				storyId,
+				createdAtMs: tsMs,
 			});
 		}
 
 		// 2. 兼容存量/直写 traces（下推时间窗口并通过 NOT EXISTS 跳过已入主账本记录，不扫全库 JSON 与 nodes.raw）
 		const traceRows = this.db
 			.prepare(
-				`SELECT traces.node_id, traces.created_at, traces.trace, nodes.raw AS node_raw
+				`SELECT traces.node_id, traces.created_at, traces.trace, nodes.raw AS node_raw,
+					nodes.story_id AS story_id
 				FROM traces
 				LEFT JOIN nodes ON nodes.id = traces.node_id
 				WHERE traces.created_at >= ?
@@ -371,6 +420,10 @@ export class UsageRepo extends StoreRepo {
 						cachedFromCache ?? cachedFromUsage ?? resolved.cachedTokens,
 					firstTokenMs: nonNegInt(timing?.firstTokenMs),
 					durationMs: nonNegInt(timing?.durationMs),
+					storyId:
+						row.story_id ??
+						(typeof parsed.storyId === "string" ? parsed.storyId : null),
+					createdAtMs: tsMs,
 				});
 			}
 
@@ -410,6 +463,10 @@ export class UsageRepo extends StoreRepo {
 						cachedTokens: nonNegInt(phase.cachedTokens),
 						firstTokenMs: null,
 						durationMs: nonNegInt(phase.durationMs),
+						storyId:
+							row.story_id ??
+							(typeof parsed.storyId === "string" ? parsed.storyId : null),
+						createdAtMs: tsMs,
 					});
 				}
 			}
@@ -418,7 +475,7 @@ export class UsageRepo extends StoreRepo {
 		// 3. 兼容存量/直写 background_jobs（下推时间窗口并通过 NOT EXISTS 跳过已入主账本的任务行）
 		const bgRows = this.db
 			.prepare(
-				`SELECT id, kind, COALESCE(finished_at, started_at, created_at) AS ts,
+				`SELECT id, story_id, kind, COALESCE(finished_at, started_at, created_at) AS ts,
 					llm_calls, llm_tokens
 				FROM background_jobs
 				WHERE (llm_calls > 0 OR llm_tokens > 0)
@@ -451,6 +508,8 @@ export class UsageRepo extends StoreRepo {
 				cachedTokens: null,
 				firstTokenMs: null,
 				durationMs: null,
+				storyId: row.story_id,
+				createdAtMs: tsMs,
 			});
 		}
 
@@ -458,7 +517,7 @@ export class UsageRepo extends StoreRepo {
 		const assistantRows = this.db
 			.prepare(
 				`SELECT m.conversation_id, m.ordinal, m.usage, m.created_at,
-					c.model_alias
+					c.model_alias, c.story_id
 				FROM assistant_messages m
 				LEFT JOIN assistant_conversations c ON c.id = m.conversation_id
 				WHERE m.role = 'assistant'
@@ -512,6 +571,8 @@ export class UsageRepo extends StoreRepo {
 				cachedTokens: resolved.cachedTokens,
 				firstTokenMs: null,
 				durationMs: null,
+				storyId: row.story_id ?? `assistant:${row.conversation_id}`,
+				createdAtMs: tsMs,
 			});
 		}
 

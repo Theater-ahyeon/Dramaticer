@@ -586,4 +586,142 @@ describe("全局用量统计写入与聚合回归（SSOT）", () => {
 		expect(w90.totalInputTokens).toBe(1400);
 		expect(w90.totalOutputTokens).toBe(400);
 	});
+
+	it("区分全局 cacheHitRate 与稳态 steadyCacheHitRate：按 (storyId, role) 排除首次且 cachedTokens === 0 的冷启动调用", () => {
+		const fixedNow = Date.parse("2026-12-06T12:00:00.000Z");
+		const { store } = openTempStore();
+
+		// 故事 s1 - writer：首轮冷启动 cached=0（排除），第 2/3 轮稳态命中
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T09:00:00.000Z",
+			storyId: "s1",
+			role: "writer",
+			source: "turn",
+			mode: "fast",
+			model: "m-writer",
+			promptTokens: 1000,
+			completionTokens: 200,
+			cachedTokens: 0,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T09:01:00.000Z",
+			storyId: "s1",
+			role: "writer",
+			source: "turn",
+			mode: "fast",
+			model: "m-writer",
+			promptTokens: 1200,
+			completionTokens: 200,
+			cachedTokens: 960,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T09:02:00.000Z",
+			storyId: "s1",
+			role: "writer",
+			source: "turn",
+			mode: "fast",
+			model: "m-writer",
+			promptTokens: 1400,
+			completionTokens: 200,
+			cachedTokens: 1260,
+		});
+
+		// 故事 s1 - settler：首轮冷启动 cached=0（排除），第 2 轮稳态 80%
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T09:00:30.000Z",
+			storyId: "s1",
+			role: "settler",
+			source: "scene_log",
+			model: "m-settler",
+			promptTokens: 2000,
+			completionTokens: 150,
+			cachedTokens: 0,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T09:01:30.000Z",
+			storyId: "s1",
+			role: "settler",
+			source: "scene_log",
+			model: "m-settler",
+			promptTokens: 2500,
+			completionTokens: 150,
+			cachedTokens: 2000,
+		});
+
+		// 故事 s2 - writer：独立故事首轮冷启动 cached=0（同样排除），第 2 轮稳态 90%
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:00:00.000Z",
+			storyId: "s2",
+			role: "writer",
+			source: "turn",
+			mode: "fast",
+			model: "m-writer",
+			promptTokens: 1000,
+			completionTokens: 100,
+			cachedTokens: 0,
+		});
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:01:00.000Z",
+			storyId: "s2",
+			role: "writer",
+			source: "turn",
+			mode: "fast",
+			model: "m-writer",
+			promptTokens: 1000,
+			completionTokens: 100,
+			cachedTokens: 900,
+		});
+
+		// 故事 s3 - planner：首轮即命中 800/1000（cachedTokens > 0），不视为冷启动排除
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T10:30:00.000Z",
+			storyId: "s3",
+			role: "planner",
+			source: "plan_prepare",
+			model: "m-planner",
+			promptTokens: 1000,
+			completionTokens: 100,
+			cachedTokens: 800,
+		});
+
+		// 故事 s4 - assistant：仅冷启动首轮（cached=0），稳态分母为 0 -> steadyCacheHitRate 为 null
+		store.recordLlmUsage({
+			createdAt: "2026-12-06T11:00:00.000Z",
+			storyId: "s4",
+			role: "assistant",
+			source: "assistant",
+			model: "m-assistant",
+			promptTokens: 500,
+			completionTokens: 80,
+			cachedTokens: 0,
+		});
+
+		const stats = store.queryUsageStats({ days: 7, nowMs: fixedNow });
+		const roleMap = new Map(stats.byRole.map((entry) => [entry.role, entry]));
+
+		// 全局：总 cached = 960+1260+2000+900+800 = 5920
+		// 总 prompt = 1000+1200+1400 + 2000+2500 + 1000+1000 + 1000 + 500 = 11600
+		// 稳态 prompt（排除 1000 + 2000 + 1000 + 500 = 4500）= 7100
+		expect(stats.totals.cacheHitRate).toBeCloseTo(5920 / 11600, 4);
+		expect(stats.totals.steadyCacheHitRate).toBeCloseTo(5920 / 7100, 4);
+
+		// writer：总 (960+1260+900)/(1000+1200+1400+1000+1000)=3120/5600；稳态 3120/3600
+		expect(roleMap.get("writer")?.cacheHitRate).toBeCloseTo(3120 / 5600, 4);
+		expect(roleMap.get("writer")?.steadyCacheHitRate).toBeCloseTo(
+			3120 / 3600,
+			4,
+		);
+
+		// settler：总 2000/4500；稳态 2000/2500 = 0.8
+		expect(roleMap.get("settler")?.cacheHitRate).toBeCloseTo(2000 / 4500, 4);
+		expect(roleMap.get("settler")?.steadyCacheHitRate).toBe(0.8);
+
+		// planner：首轮已命中，全局与稳态同为 0.8
+		expect(roleMap.get("planner")?.cacheHitRate).toBe(0.8);
+		expect(roleMap.get("planner")?.steadyCacheHitRate).toBe(0.8);
+
+		// assistant：仅冷启动 1 轮，cacheHitRate 为 0，steadyCacheHitRate 为 null
+		expect(roleMap.get("assistant")?.cacheHitRate).toBe(0);
+		expect(roleMap.get("assistant")?.steadyCacheHitRate).toBeNull();
+	});
 });

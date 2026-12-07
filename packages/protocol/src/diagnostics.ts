@@ -23,6 +23,8 @@ export interface UsageStatsSummary {
 	readonly cacheMeasuredPromptTokens: number;
 	/** 实测前缀缓存命中率（0..1）；无渠道缓存上报时为 null。 */
 	readonly cacheHitRate: number | null;
+	/** 稳态前缀缓存命中率（0..1，排除每个 storyId + role 首次且 cachedTokens === 0 的冷启动调用）；无稳态样本时为 null。 */
+	readonly steadyCacheHitRate: number | null;
 	/** 平均首字延迟（毫秒）；无有效样本时为 null。 */
 	readonly avgFirstTokenMs: number | null;
 	/** 平均生成速度（tok/s）；无有效样本时为 null。 */
@@ -91,6 +93,8 @@ export interface UsageStatsRoleEntry {
 	readonly totalTokens: number;
 	readonly cachedTokens: number;
 	readonly cacheHitRate: number | null;
+	/** 排除冷启动首轮（每个 storyId + role 首次且 cachedTokens === 0 的调用）后的稳态缓存命中率。 */
+	readonly steadyCacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
 }

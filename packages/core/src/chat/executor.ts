@@ -157,6 +157,9 @@ export async function runModelTurns(
 				...(activeBreakpoints === null
 					? {}
 					: { cacheBreakpoints: activeBreakpoints }),
+				...(options.promptCacheKey === undefined
+					? {}
+					: { promptCacheKey: options.promptCacheKey }),
 				tools: transport === "native" && tools.length > 0 ? tools : undefined,
 				model: options.model,
 				maxTokens: options.maxTokens,

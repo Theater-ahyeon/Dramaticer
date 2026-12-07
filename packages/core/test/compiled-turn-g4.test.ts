@@ -479,7 +479,7 @@ describe("G4：节点级 prompt 视图缓存（含 customStripTags）与 pack.ts
 				scope: "turn",
 			},
 		]);
-		const { client } = createRecordingClient();
+		const { client, requests } = createRecordingClient();
 		const turn = await runChatTurn({
 			store,
 			client,
@@ -499,6 +499,17 @@ describe("G4：节点级 prompt 视图缓存（含 customStripTags）与 pack.ts
 		});
 		expect(turn.trace.cache.degraded).toBe(true);
 		expect(turn.trace.cache.breakFloor).toBe(2);
+		// P1-A：writing:写作选项位于 coldPrefix；P1-B：degraded + breakFloor=2 保留第 1 楼前的 BP3
+		expect(
+			turn.trace.context.entries.find(
+				(entry) => entry.segmentId === "writing:写作选项",
+			)?.zone,
+		).toBe("coldPrefix");
+		expect(requests[0]?.cacheBreakpoints).toEqual({
+			bp1MessageIndex: 1,
+			bp2MessageIndex: null,
+			bp3MessageIndex: 2,
+		});
 
 		// 极窄预算下，回合补充项也受统一预算管理并在 trace.entries 记为 budget-dropped
 		const assembled = await assembleContext({

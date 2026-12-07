@@ -1,3 +1,4 @@
+import type { UsageStatsView } from "@dramaticer/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +81,77 @@ describe("用量统计与诊断卡片 / 局域网配对区块渲染", () => {
 		expect(html).toContain("近 90 天");
 		expect(html).toContain("脱敏诊断包");
 		expect(html).toContain("导出诊断包 (.json)");
+	});
+
+	it("UsageDiagnosticsCard 同时清晰展示全局与按角色的稳态缓存命中率", () => {
+		const sampleStats: UsageStatsView = {
+			days: 30,
+			since: "2026-11-08T00:00:00.000Z",
+			generatedAt: "2026-12-07T00:00:00.000Z",
+			totalCalls: 12,
+			totalInputTokens: 20000,
+			totalOutputTokens: 3000,
+			totalTokens: 23000,
+			totals: {
+				calls: 6,
+				promptTokens: 12000,
+				completionTokens: 2000,
+				totalTokens: 14000,
+				cachedTokens: 15000,
+				cacheMeasuredPromptTokens: 20000,
+				cacheHitRate: 0.75,
+				steadyCacheHitRate: 0.85,
+				avgFirstTokenMs: 420,
+				avgTokensPerSec: 68.5,
+				backgroundCalls: 6,
+				backgroundTokens: 9000,
+				assistantCalls: 0,
+				assistantTokens: 0,
+				allCalls: 12,
+				allPromptTokens: 20000,
+				allCompletionTokens: 3000,
+				allTokens: 23000,
+			},
+			byRole: [
+				{
+					role: "writer",
+					calls: 6,
+					promptTokens: 12000,
+					completionTokens: 2000,
+					totalTokens: 14000,
+					cachedTokens: 9600,
+					cacheHitRate: 0.8,
+					steadyCacheHitRate: 0.88,
+					avgFirstTokenMs: 420,
+					avgTokensPerSec: 68.5,
+				},
+				{
+					role: "settler",
+					calls: 6,
+					promptTokens: 8000,
+					completionTokens: 1000,
+					totalTokens: 9000,
+					cachedTokens: 5400,
+					cacheHitRate: 0.675,
+					steadyCacheHitRate: 0.81,
+					avgFirstTokenMs: null,
+					avgTokensPerSec: null,
+				},
+			],
+			byModel: [],
+			byMode: [],
+			byDay: [],
+		};
+		const html = renderToStaticMarkup(
+			<UsageDiagnosticsCard initialStats={sampleStats} />,
+		);
+		expect(html).toContain("缓存命中率");
+		expect(html).toContain("75%");
+		expect(html).toContain("稳态 85%");
+		expect(html).toContain("缓存 80%");
+		expect(html).toContain("（稳态 88%）");
+		expect(html).toContain("缓存 67.5%");
+		expect(html).toContain("（稳态 81%）");
 	});
 
 	it("LanAccessSection 可无报错服务端渲染", () => {

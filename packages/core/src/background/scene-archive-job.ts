@@ -1,5 +1,9 @@
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
-import { type LlmMessage, NO_CONTINUATION } from "../domain/llm.js";
+import {
+	type LlmMessage,
+	NO_CONTINUATION,
+	buildPromptCacheKey,
+} from "../domain/llm.js";
 import {
 	DEFAULT_MAX_SCENE_FLOORS,
 	SCENE_ARCHIVE_JOB_KIND,
@@ -443,6 +447,12 @@ export function createSceneArchiveHandler(
 				messages,
 				model: options.model,
 				temperature: 0,
+				cacheBreakpoints: {
+					bp1MessageIndex: 0,
+					bp2MessageIndex: null,
+					bp3MessageIndex: null,
+				},
+				promptCacheKey: buildPromptCacheKey(job.storyId, "planner"),
 				signal,
 			},
 			NO_CONTINUATION,

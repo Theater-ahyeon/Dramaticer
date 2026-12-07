@@ -461,10 +461,19 @@ export function resolveCacheBreakpoints(input: {
 		chapterArchiveCount > 0 && !coldBroken
 			? coldPrefixCount + chapterArchiveCount - 1
 			: null;
-	const bp3MessageIndex =
-		historyBlockCount > 0 && !degraded
-			? coldPrefixCount + chapterArchiveCount + historyBlockCount - 1
-			: null;
+	let bp3MessageIndex: number | null = null;
+	if (historyBlockCount > 0) {
+		if (!degraded) {
+			bp3MessageIndex =
+				coldPrefixCount + chapterArchiveCount + historyBlockCount - 1;
+		} else if (breakFloor !== null && breakFloor > 1) {
+			const safeHistoryCount = Math.min(historyBlockCount, breakFloor - 1);
+			if (safeHistoryCount > 0) {
+				bp3MessageIndex =
+					coldPrefixCount + chapterArchiveCount + safeHistoryCount - 1;
+			}
+		}
+	}
 	return Object.freeze({
 		bp1MessageIndex,
 		bp2MessageIndex,
