@@ -334,7 +334,7 @@ describe("Wave 8B 正则测试、阅读质感、写法引导与二级工作区",
 		expect(composerSrc).toContain("turn-mode-hint");
 
 		const floorListSrc = readFileSync(
-			new URL("../src/v4/PlayFloorList.tsx", import.meta.url),
+			new URL("../src/v4/StreamingFloorSection.tsx", import.meta.url),
 			"utf8",
 		);
 		expect(floorListSrc).toContain("streaming-stage-meta");

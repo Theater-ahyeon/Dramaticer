@@ -192,6 +192,69 @@ describe("全局预设库 API 与新建故事随卡/自动套用预设", () => {
 		expect(patchRes.status).toBe(200);
 		expect(((await patchRes.json()) as WritingPresetDto).name).toBe("海风长文");
 
+		// PUT 更新 rawJson（采样参数与条目启停），摘要同步刷新且未知字段完整落库
+		const editedJson = JSON.stringify({
+			...JSON.parse(
+				samplePresetJson({
+					name: "海风长文",
+					temperature: 0.91,
+					maxTokens: 3100,
+				}),
+			),
+			custom_extra: { keep: 1 },
+			prompts: [
+				{
+					identifier: "main",
+					name: "写作准则",
+					role: "system",
+					content: "更新后的写作指令。",
+					enabled: true,
+				},
+				{
+					identifier: "disabled_note",
+					name: "停用备注",
+					role: "system",
+					content: "这条现在启用",
+					enabled: true,
+				},
+			],
+			prompt_order: [
+				{
+					character_id: 100001,
+					order: [
+						{ identifier: "main", enabled: true },
+						{ identifier: "disabled_note", enabled: true },
+					],
+				},
+			],
+		});
+		const putRes = await reqJson(origin, "PUT", `/api/presets/${p1.id}`, {
+			name: "海风长文 v2",
+			rawJson: editedJson,
+		});
+		expect(putRes.status).toBe(200);
+		const p1Updated = (await putRes.json()) as WritingPresetDto;
+		expect(p1Updated.name).toBe("海风长文 v2");
+		expect(p1Updated.summary.temperature).toBe(0.91);
+		expect(p1Updated.summary.maxTokens).toBe(3100);
+		expect(p1Updated.summary.enabledPromptCount).toBe(2);
+
+		const p1DetailAfterPut = (await (
+			await reqJson(origin, "GET", `/api/presets/${p1.id}`)
+		).json()) as WritingPresetDetailDto;
+		expect(p1DetailAfterPut.rawJson).toContain('"custom_extra"');
+		expect(p1DetailAfterPut.rawJson).toContain("更新后的写作指令");
+
+		// PUT 传入非法 rawJson 返回 400 且错误字段指向 rawJson
+		const badPutRes = await reqJson(origin, "PUT", `/api/presets/${p1.id}`, {
+			rawJson: "[1, 2, 3]",
+		});
+		expect(badPutRes.status).toBe(400);
+		const badPutBody = (await badPutRes.json()) as {
+			readonly error: { readonly details?: { readonly path?: string } };
+		};
+		expect(badPutBody.error.details?.path).toBe("rawJson");
+
 		// POST /:id/default 切换默认项，原默认自动解除
 		const setDefaultRes = await reqJson(
 			origin,

@@ -13,6 +13,7 @@ import { PlayHeader } from "./PlayHeader";
 import type { PlaySearchMode } from "./PlaySearchBar";
 import { usePaletteCommands } from "./Shell";
 import { TLink, errorText, useToast } from "./ui";
+import { useFloorTts } from "./useFloorTts";
 import { usePlaySession } from "./usePlaySession";
 
 const BranchTreeDrawer = lazy(() =>
@@ -48,6 +49,15 @@ export function Play() {
 	const navigate = useNavigate();
 	const toast = useToast();
 	const session = usePlaySession(storyId);
+	const floorTts = useFloorTts({
+		storyId,
+		ttsActive: session.ttsActive,
+		ttsSettings: session.ttsSettings,
+		nodes: session.nodes,
+		parsed: session.parsed,
+		metaById: session.metaById,
+		onError: toast,
+	});
 	const [checkpoints, setCheckpoints] = useState<
 		Readonly<Record<string, StoryCheckpointView>>
 	>({});
@@ -420,6 +430,7 @@ export function Play() {
 					<PlayFloorList
 						storyId={storyId}
 						session={session}
+						floorTts={floorTts}
 						onOpenSessionZero={() => setSzModalOpen(true)}
 						onSkipSessionZero={skipSessionZero}
 						showSessionZeroSkip={szBanner}
@@ -433,6 +444,7 @@ export function Play() {
 					<PlayComposer
 						storyId={storyId}
 						session={session}
+						ttsStore={floorTts}
 						onOpenSearch={openSearchPanel}
 						onOpenReadPrefs={() => setReadPrefsOpen(true)}
 						onToggleZen={toggleDesktopDock}

@@ -5,8 +5,16 @@ import type {
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { api } from "../api";
+import {
+	PresetDetailDrawer,
+	type PresetDrawerMode,
+} from "./PresetDetailDrawer";
 import "./PresetLibrary.css";
 import { formatBytes } from "./format-bytes";
+import {
+	buildPresetPreviewText,
+	pickComparePresetPair,
+} from "./preset-editor-model";
 import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { errorText } from "./ui";
 
@@ -43,44 +51,7 @@ export function presetExportFileName(name: string): string {
 	return `${stem}.json`;
 }
 
-function buildPreviewText(rawJson: string): string {
-	try {
-		const parsed = JSON.parse(rawJson) as Record<string, unknown>;
-		const lines: string[] = [];
-		if (Array.isArray(parsed.prompts)) {
-			const prompts = parsed.prompts.filter(
-				(item): item is Record<string, unknown> =>
-					typeof item === "object" &&
-					item !== null &&
-					!Array.isArray(item) &&
-					item.marker !== true,
-			);
-			const shown = prompts.slice(0, 8);
-			for (const entry of shown) {
-				const name =
-					typeof entry.name === "string" && entry.name.trim().length > 0
-						? entry.name.trim()
-						: typeof entry.identifier === "string"
-							? entry.identifier
-							: "未命名条目";
-				const snippet =
-					typeof entry.content === "string"
-						? entry.content.replace(/\s+/g, " ").trim().slice(0, 80)
-						: "";
-				lines.push(snippet.length > 0 ? `• ${name}：${snippet}` : `• ${name}`);
-			}
-			if (prompts.length > shown.length) {
-				lines.push(`… 其余 ${prompts.length - shown.length} 条提示词`);
-			}
-		}
-		if (lines.length > 0) return lines.join("\n");
-		return JSON.stringify(parsed, null, 2).slice(0, 1200);
-	} catch {
-		return rawJson.slice(0, 1200);
-	}
-}
-
-/** 全局设置中的写作预设库管理：导入 .json、导出 .json、重命名、删除、设为新建故事默认预设、查看摘要预览。 */
+/** 全局设置中的写作预设库管理：导入 .json、导出 .json、可视化编辑、双预设对比、重命名、删除、默认预设。 */
 export function PresetLibrarySection({
 	initialPresets,
 }: {
@@ -101,8 +72,16 @@ export function PresetLibrarySection({
 	const [previewCache, setPreviewCache] = useState<
 		Readonly<Record<string, WritingPresetDetailDto>>
 	>({});
-	const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+	const [loadingDetailIds, setLoadingDetailIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const loadingDetailRef = useRef<Set<string>>(new Set());
 	const [exportingId, setExportingId] = useState<string | null>(null);
+	const [drawerOpen, setDrawerOpen] = useState(false);
+	const [drawerMode, setDrawerMode] = useState<PresetDrawerMode>("edit");
+	const [drawerPresetId, setDrawerPresetId] = useState<string | null>(null);
+	const [compareLeftId, setCompareLeftId] = useState<string | null>(null);
+	const [compareRightId, setCompareRightId] = useState<string | null>(null);
 
 	const loadPresets = useCallback(async () => {
 		setError(null);
@@ -206,6 +185,74 @@ export function PresetLibrarySection({
 		}
 	};
 
+	const requestPresetDetail = useCallback((presetId: string) => {
+		if (loadingDetailRef.current.has(presetId)) return;
+		loadingDetailRef.current.add(presetId);
+		setLoadingDetailIds(new Set(loadingDetailRef.current));
+		void api
+			.getPreset(presetId)
+			.then((detail) => {
+				setPreviewCache((prev) => ({ ...prev, [presetId]: detail }));
+			})
+			.catch((err: unknown) => {
+				setError(errorText(err));
+			})
+			.finally(() => {
+				loadingDetailRef.current.delete(presetId);
+				setLoadingDetailIds(new Set(loadingDetailRef.current));
+			});
+	}, []);
+
+	const openEditDrawer = (preset: WritingPresetDto) => {
+		setError(null);
+		setDrawerPresetId(preset.id);
+		const other = (presets ?? []).find((item) => item.id !== preset.id);
+		setCompareLeftId(preset.id);
+		setCompareRightId(other?.id ?? null);
+		setDrawerMode("edit");
+		setDrawerOpen(true);
+		if (previewCache[preset.id] === undefined) requestPresetDetail(preset.id);
+	};
+
+	const openCompareDrawer = () => {
+		const list = presets ?? [];
+		if (list.length < 2) return;
+		const [left, right] = pickComparePresetPair(
+			list,
+			compareLeftId,
+			compareRightId,
+		);
+		setError(null);
+		setDrawerPresetId((prev) => prev ?? left);
+		setCompareLeftId(left);
+		setCompareRightId(right);
+		setDrawerMode("compare");
+		setDrawerOpen(true);
+		for (const id of [left, right]) {
+			if (id !== null && previewCache[id] === undefined)
+				requestPresetDetail(id);
+		}
+	};
+
+	const savePresetFromDrawer = async (
+		presetId: string,
+		patch: { readonly name: string; readonly rawJson: string },
+	): Promise<WritingPresetDetailDto | null> => {
+		const updated = await api.updatePreset(presetId, patch);
+		const detail: WritingPresetDetailDto = {
+			...updated,
+			rawJson: patch.rawJson,
+		};
+		setPresets((prev) =>
+			prev === null
+				? prev
+				: prev.map((item) => (item.id === updated.id ? updated : item)),
+		);
+		setPreviewCache((prev) => ({ ...prev, [presetId]: detail }));
+		setStatus(`已保存预设「${updated.name}」`);
+		return detail;
+	};
+
 	const confirmDelete = async (preset: WritingPresetDto) => {
 		setBusy(true);
 		setError(null);
@@ -218,6 +265,12 @@ export function PresetLibrarySection({
 			setConfirmDeleteId(null);
 			if (previewId === preset.id) setPreviewId(null);
 			if (renamingId === preset.id) setRenamingId(null);
+			if (drawerPresetId === preset.id) {
+				setDrawerPresetId(null);
+				if (drawerMode === "edit") setDrawerOpen(false);
+			}
+			if (compareLeftId === preset.id) setCompareLeftId(null);
+			if (compareRightId === preset.id) setCompareRightId(null);
 			setStatus(`已删除预设「${preset.name}」`);
 		} catch (err) {
 			setError(errorText(err));
@@ -249,24 +302,13 @@ export function PresetLibrarySection({
 		}
 	};
 
-	const togglePreview = async (preset: WritingPresetDto) => {
+	const togglePreview = (preset: WritingPresetDto) => {
 		if (previewId === preset.id) {
 			setPreviewId(null);
 			return;
 		}
 		setPreviewId(preset.id);
-		if (previewCache[preset.id] !== undefined) return;
-		setPreviewLoadingId(preset.id);
-		try {
-			const detail = await api.getPreset(preset.id);
-			setPreviewCache((prev) => ({ ...prev, [preset.id]: detail }));
-		} catch (err) {
-			setError(errorText(err));
-		} finally {
-			setPreviewLoadingId((current) =>
-				current === preset.id ? null : current,
-			);
-		}
+		if (previewCache[preset.id] === undefined) requestPresetDetail(preset.id);
 	};
 
 	return (
@@ -274,6 +316,19 @@ export function PresetLibrarySection({
 			<div className="preset-lib-head">
 				<h2>预设库</h2>
 				<div className="preset-lib-actions">
+					<button
+						type="button"
+						className="btn ghost sm"
+						disabled={busy || (presets?.length ?? 0) < 2}
+						title={
+							(presets?.length ?? 0) < 2
+								? "至少需要 2 套预设才能对比差异"
+								: "对比两套预设的参数与提示词差异"
+						}
+						onClick={openCompareDrawer}
+					>
+						对比预设
+					</button>
 					<button
 						type="button"
 						className="btn gold sm"
@@ -357,6 +412,15 @@ export function PresetLibrarySection({
 									<div className="preset-card-ops">
 										<button
 											type="button"
+											className="btn sm"
+											aria-label={`查看或编辑：${preset.name}`}
+											disabled={busy}
+											onClick={() => openEditDrawer(preset)}
+										>
+											查看 / 编辑
+										</button>
+										<button
+											type="button"
 											className={preset.isDefault ? "btn sm" : "btn ghost sm"}
 											aria-label={
 												preset.isDefault
@@ -374,7 +438,7 @@ export function PresetLibrarySection({
 											aria-expanded={isPreviewOpen}
 											aria-label={`摘要预览：${preset.name}`}
 											disabled={busy}
-											onClick={() => void togglePreview(preset)}
+											onClick={() => togglePreview(preset)}
 										>
 											{isPreviewOpen ? "收起预览" : "预览"}
 										</button>
@@ -483,11 +547,11 @@ export function PresetLibrarySection({
 								) : null}
 
 								{isPreviewOpen ? (
-									previewLoadingId === preset.id && detail === undefined ? (
+									loadingDetailIds.has(preset.id) && detail === undefined ? (
 										<p className="muted">正在读取预设详情…</p>
 									) : detail !== undefined ? (
 										<pre className="preset-preview">
-											{buildPreviewText(detail.rawJson)}
+											{buildPresetPreviewText(detail.rawJson)}
 										</pre>
 									) : null
 								) : null}
@@ -496,6 +560,36 @@ export function PresetLibrarySection({
 					})}
 				</ul>
 			) : null}
+
+			<PresetDetailDrawer
+				open={drawerOpen}
+				mode={drawerMode}
+				presets={presets ?? []}
+				activePresetId={drawerPresetId}
+				compareLeftId={compareLeftId}
+				compareRightId={compareRightId}
+				detailCache={previewCache}
+				loadingIds={loadingDetailIds}
+				onRequestDetail={requestPresetDetail}
+				onModeChange={(nextMode) => {
+					setDrawerMode(nextMode);
+					if (nextMode === "compare") {
+						const [left, right] = pickComparePresetPair(
+							presets ?? [],
+							compareLeftId ?? drawerPresetId,
+							compareRightId,
+						);
+						setCompareLeftId(left);
+						setCompareRightId(right);
+					}
+				}}
+				onCompareChange={(leftId, rightId) => {
+					setCompareLeftId(leftId || null);
+					setCompareRightId(rightId || null);
+				}}
+				onSave={savePresetFromDrawer}
+				onClose={() => setDrawerOpen(false)}
+			/>
 		</div>
 	);
 }

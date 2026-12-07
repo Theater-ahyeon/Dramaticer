@@ -2,6 +2,7 @@ import type { StoryFeatureSwitchView } from "@dramaticer/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import type { PlaySearchMode } from "./PlaySearchBar";
+import { TtsMiniBar } from "./TtsMiniBar";
 import {
 	ONCE_SWITCH_IDS,
 	type OnceOverrides,
@@ -12,6 +13,7 @@ import { type Mode, STEP_HINT, STEP_LABEL } from "./play-session-types";
 import { PUSH_TURN_TEXT, pushDirectionText } from "./push";
 import { getPlayTurnModeOptions } from "./turn-mode";
 import { Seg, Tog, isImeComposing, useToast } from "./ui";
+import type { FloorTtsStore } from "./useFloorTts";
 import type { PlaySession } from "./usePlaySession";
 
 function isTouchPrimary(): boolean {
@@ -237,12 +239,14 @@ export function shouldAbortOnEscape(options: {
 export function PlayComposer({
 	storyId,
 	session,
+	ttsStore,
 	onOpenSearch,
 	onOpenReadPrefs,
 	onToggleZen,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
+	readonly ttsStore?: FloorTtsStore;
 	readonly onOpenSearch?: (mode: PlaySearchMode) => void;
 	readonly onOpenReadPrefs?: () => void;
 	readonly onToggleZen?: () => void;
@@ -773,6 +777,7 @@ export function PlayComposer({
 				</button>
 			) : null}
 			<div className="cmp-inner">
+				{ttsStore !== undefined ? <TtsMiniBar store={ttsStore} /> : null}
 				{!busy &&
 				(actions.length > 0 ||
 					(text.trim() === "" && directions.length > 0)) ? (

@@ -19,6 +19,7 @@ import { extractCleanProse } from "./play-bookmarks";
 import { WHY } from "./play-session-types";
 import type { TtsPlaybackState } from "./tts-player";
 import { TLink } from "./ui";
+import { type FloorTtsStore, useFloorTtsNodeState } from "./useFloorTts";
 
 const FloorFrame = lazy(() =>
 	import("../components/chat/FloorFrame").then((m) => ({
@@ -212,6 +213,7 @@ export interface AssistantFloorRowProps {
 	readonly ttsActiveParagraph: number | null;
 	readonly ttsStatus: TtsPlaybackState["status"] | null;
 	readonly ttsSpeakers: ReadonlyMap<number, TtsAttributedParagraph> | undefined;
+	readonly ttsStore?: FloorTtsStore;
 	readonly deferred: boolean;
 	readonly actions: FloorRowActions;
 }
@@ -252,22 +254,40 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 	ttsActiveParagraph,
 	ttsStatus,
 	ttsSpeakers,
+	ttsStore,
 	deferred,
 	actions,
 }: AssistantFloorRowProps) {
 	const cleanProse = useMemo(() => extractCleanProse(node.raw), [node.raw]);
 	const hasRawDiff = cleanProse !== node.raw.trim();
+	const storeTts = useFloorTtsNodeState(
+		ttsActive ? ttsStore : undefined,
+		node.id,
+	);
+	const resolvedTtsParagraph =
+		ttsStore !== undefined ? storeTts.activeParagraph : ttsActiveParagraph;
+	const resolvedTtsStatus =
+		ttsStore !== undefined ? storeTts.status : ttsStatus;
+	const resolvedTtsSpeakers =
+		ttsStore !== undefined ? storeTts.speakers : ttsSpeakers;
 
 	const ttsProps = useMemo<ProseTtsProps | undefined>(() => {
 		if (!ttsActive) return undefined;
 		return {
-			activeParagraph: ttsActiveParagraph,
-			status: ttsStatus,
-			speakers: ttsSpeakers,
+			activeParagraph: resolvedTtsParagraph,
+			status: resolvedTtsStatus,
+			speakers: resolvedTtsSpeakers,
 			onToggleParagraph: (paragraphIndex, text, speaker) =>
 				actions.toggleTtsParagraph(node.id, paragraphIndex, text, speaker),
 		};
-	}, [ttsActive, ttsActiveParagraph, ttsStatus, ttsSpeakers, actions, node.id]);
+	}, [
+		ttsActive,
+		resolvedTtsParagraph,
+		resolvedTtsStatus,
+		resolvedTtsSpeakers,
+		actions,
+		node.id,
+	]);
 
 	return (
 		<div
