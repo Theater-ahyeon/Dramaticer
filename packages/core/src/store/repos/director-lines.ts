@@ -33,6 +33,7 @@ import { StoreRepo } from "./base.js";
 import {
 	getDirectorDecision,
 	getDirectorDecisionsAlongPath,
+	listDirectorDecisionsForNodes,
 	saveDirectorDecision,
 } from "./director-decisions.js";
 import {
@@ -213,9 +214,20 @@ export class DirectorLinesRepo extends StoreRepo {
 		if (!this.deps.nodes.getNode(nodeId)) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
+		const pathRows = this.db
+			.prepare(
+				`WITH RECURSIVE chain(id, parent_id, role, depth) AS (
+					SELECT id, parent_id, role, 0 FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT n.id, n.parent_id, n.role, chain.depth + 1
+					FROM nodes n JOIN chain ON n.id = chain.parent_id
+				)
+				SELECT id, role FROM chain ORDER BY depth DESC`,
+			)
+			.all(nodeId) as { readonly id: string; readonly role: string }[];
 		const depths = new Map<string, number>();
 		let depth = 0;
-		for (const item of this.deps.nodes.getPathToNode(nodeId)) {
+		for (const item of pathRows) {
 			if (item.role === "assistant") depth += 1;
 			depths.set(item.id, depth);
 		}
@@ -287,9 +299,17 @@ export class DirectorLinesRepo extends StoreRepo {
 			kind: "line",
 		});
 		if (edits.length === 0) return latest;
-		const ids = new Set(
-			this.deps.nodes.getPathToNode(nodeId).map((item) => item.id),
-		);
+		const idRows = this.db
+			.prepare(
+				`WITH RECURSIVE chain(id, parent_id) AS (
+					SELECT id, parent_id FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT n.id, n.parent_id FROM nodes n JOIN chain ON n.id = chain.parent_id
+				)
+				SELECT id FROM chain`,
+			)
+			.all(nodeId) as { readonly id: string }[];
+		const ids = new Set(idRows.map((item) => item.id));
 		for (const edit of edits) {
 			if (edit.source === "rejected") continue;
 			if (edit.nodeId !== null && !ids.has(edit.nodeId)) continue;
@@ -496,6 +516,13 @@ export class DirectorLinesRepo extends StoreRepo {
 	/** 读取某个楼层的导演决策；没有评估过时返回 null。 */
 	getDirectorDecision(nodeId: string): DirectorDecision | null {
 		return getDirectorDecision(this.db, this.deps, nodeId);
+	}
+
+	/** 按节点集合批量读取导演决策（消除逐楼 N+1 查询）。 */
+	listDirectorDecisionsForNodes(
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, DirectorDecision> {
+		return listDirectorDecisionsForNodes(this.db, nodeIds);
 	}
 
 	/** 按根到给定楼层的路径顺序返回决策记录，其他分支的记录不参与。 */

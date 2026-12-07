@@ -44,6 +44,7 @@ import {
 } from "./memory-vectors.js";
 import {
 	assertNonEmptyString,
+	hasCommittedReplayForStory,
 	optionalTrimmedString,
 	parseStoredNameArray,
 } from "./shared.js";
@@ -200,16 +201,24 @@ export class MemoryRepo extends StoreRepo {
 		this.db.transaction(() => {
 			const nextOrdinals = new Map<string, number>();
 			const effectiveGens = new Map<string, number>();
+			const storyHasReplay = new Map<string, boolean>();
 			for (const event of normalised) {
 				let generation = event.explicitGeneration;
 				if (generation === undefined) {
 					generation = effectiveGens.get(event.sourceNodeId);
 					if (generation === undefined) {
-						generation = (
-							effectiveGenStmt.get({ nodeId: event.sourceNodeId }) as {
-								readonly gen: number;
-							}
-						).gen;
+						let hasReplay = storyHasReplay.get(event.storyId);
+						if (hasReplay === undefined) {
+							hasReplay = hasCommittedReplayForStory(this.db, event.storyId);
+							storyHasReplay.set(event.storyId, hasReplay);
+						}
+						generation = !hasReplay
+							? 0
+							: (
+									effectiveGenStmt.get({ nodeId: event.sourceNodeId }) as {
+										readonly gen: number;
+									}
+								).gen;
 						effectiveGens.set(event.sourceNodeId, generation);
 					}
 				}
@@ -270,9 +279,9 @@ export class MemoryRepo extends StoreRepo {
 		if (!this.storyExists(storyId)) {
 			throw new Error(`故事不存在：${storyId}`);
 		}
-		const rows = this.db
-			.prepare(
-				`SELECT source_node_id AS id FROM memory_events
+		const hasReplay = hasCommittedReplayForStory(this.db, storyId);
+		const sql = hasReplay
+			? `SELECT source_node_id AS id FROM memory_events
 				WHERE story_id = ? AND source = ?
 					AND (
 						replay_generation = 0
@@ -284,8 +293,13 @@ export class MemoryRepo extends StoreRepo {
 						)
 					)
 				UNION
-				SELECT node_id AS id FROM event_extractions WHERE story_id = ?`,
-			)
+				SELECT node_id AS id FROM event_extractions WHERE story_id = ?`
+			: `SELECT source_node_id AS id FROM memory_events
+				WHERE story_id = ? AND source = ? AND replay_generation = 0
+				UNION
+				SELECT node_id AS id FROM event_extractions WHERE story_id = ?`;
+		const rows = this.db
+			.prepare(sql)
 			.all(storyId, DEFAULT_MEMORY_EVENT_SOURCE, storyId) as {
 			readonly id: string;
 		}[];
@@ -410,7 +424,8 @@ export class MemoryRepo extends StoreRepo {
 		options: GetEventsForPathOptions = {},
 	): MemoryEvent[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.deps.nodes.getNode(nodeId)) {
+		const node = this.deps.nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const limit = options.limit ?? DEFAULT_MEMORY_EVENT_LIMIT;
@@ -427,9 +442,8 @@ export class MemoryRepo extends StoreRepo {
 		if (!Number.isInteger(offset) || offset < 0) {
 			throw new Error("事件分页偏移量必须是不小于 0 的整数");
 		}
-		const rows = this.db
-			.prepare(
-				`WITH RECURSIVE path(node_id, depth) AS (
+		const sql = hasCommittedReplayForStory(this.db, node.storyId)
+			? `WITH RECURSIVE path(node_id, depth) AS (
 					SELECT id, 0 FROM nodes WHERE id = ?
 					UNION ALL
 					SELECT nodes.parent_id, path.depth + 1
@@ -446,8 +460,22 @@ export class MemoryRepo extends StoreRepo {
 				JOIN effective_gen ON effective_gen.node_id = events.source_node_id
 					AND effective_gen.gen = events.replay_generation
 				ORDER BY path.depth DESC, events.ordinal ASC
-				LIMIT ? OFFSET ?`,
-			)
+				LIMIT ? OFFSET ?`
+			: `WITH RECURSIVE path(node_id, depth) AS (
+					SELECT id, 0 FROM nodes WHERE id = ?
+					UNION ALL
+					SELECT nodes.parent_id, path.depth + 1
+					FROM path JOIN nodes ON nodes.id = path.node_id
+					WHERE nodes.parent_id IS NOT NULL
+				)
+				SELECT events.*
+				FROM memory_events AS events
+				JOIN path ON events.source_node_id = path.node_id
+				WHERE events.replay_generation = 0
+				ORDER BY path.depth DESC, events.ordinal ASC
+				LIMIT ? OFFSET ?`;
+		const rows = this.db
+			.prepare(sql)
 			.all(nodeId, limit, offset) as MemoryEventRow[];
 		return rows.map(rowToMemoryEvent);
 	}
@@ -455,14 +483,18 @@ export class MemoryRepo extends StoreRepo {
 	/** 读取某个楼层产生的全部事件，按 ordinal 排列。 */
 	getEventsForNode(nodeId: string): MemoryEvent[] {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.deps.nodes.getNode(nodeId)) {
+		const node = this.deps.nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
+		const genClause = hasCommittedReplayForStory(this.db, node.storyId)
+			? `replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}`
+			: "replay_generation = 0";
 		const rows = this.db
 			.prepare(
 				`SELECT * FROM memory_events
 				WHERE source_node_id = ?
-					AND replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}
+					AND ${genClause}
 				ORDER BY ordinal ASC`,
 			)
 			.all(nodeId) as MemoryEventRow[];
@@ -472,13 +504,16 @@ export class MemoryRepo extends StoreRepo {
 	/** 统计某个楼层已经写入的事件数；可按来源过滤，重复执行前用它判断是否已经处理过。 */
 	countEventsForNode(nodeId: string, source?: string): number {
 		assertNonEmptyString(nodeId, "楼层节点 id");
-		if (!this.deps.nodes.getNode(nodeId)) {
+		const node = this.deps.nodes.getNode(nodeId);
+		if (!node) {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		if (source !== undefined) {
 			assertNonEmptyString(source, "事件来源");
 		}
-		const genClause = `replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}`;
+		const genClause = hasCommittedReplayForStory(this.db, node.storyId)
+			? `replay_generation = ${effectiveEventsGenSql("memory_events.source_node_id")}`
+			: "replay_generation = 0";
 		const statement =
 			source === undefined
 				? `SELECT COUNT(*) AS count FROM memory_events WHERE source_node_id = ? AND ${genClause}`

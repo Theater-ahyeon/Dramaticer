@@ -17,6 +17,8 @@ import type {
 	BackupMode,
 	BackupStatusView,
 	RestoreResult,
+	RestoreSafetySnapshotResult,
+	SafetySnapshotsListView,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
 import { fieldError, requireMethod, toBadRequest } from "./routes-common.js";
@@ -229,8 +231,80 @@ export async function handleBackupRoute(
 	options: ApiRouteOptions,
 	parts: readonly string[],
 ): Promise<boolean> {
-	const [first, second] = parts;
+	const [first, second, third, fourth] = parts;
 	if (first === "backup") {
+		if (second === "safety-snapshots" && parts.length === 2) {
+			requireMethod(method, ["GET"]);
+			const view: SafetySnapshotsListView = {
+				fileBacked: options.store.isFileBacked(),
+				maxKeep: 3,
+				snapshots: options.store.listSafetySnapshots(),
+			};
+			sendJson(res, 200, view);
+			return true;
+		}
+		if (
+			second === "safety-snapshots" &&
+			third !== undefined &&
+			fourth === "restore" &&
+			parts.length === 4
+		) {
+			requireMethod(method, ["POST"]);
+			if (!options.store.isFileBacked()) {
+				throw new HttpError(
+					400,
+					"bad_request",
+					"当前使用内存数据库，不支持安全点回滚",
+				);
+			}
+			if (
+				options.turns.hasAnyActive() ||
+				options.assistantRuns.hasAnyActive()
+			) {
+				throw new HttpError(
+					409,
+					"conflict",
+					"当前仍有正在进行的写作回合或助手运行，请等待完成后再回滚",
+				);
+			}
+			if (options.maintenanceState?.restoring) {
+				throw new HttpError(
+					409,
+					"conflict",
+					"系统正在执行恢复操作，请勿重复提交",
+				);
+			}
+			if (options.maintenanceState) options.maintenanceState.restoring = true;
+			try {
+				await options.scheduler?.pause({ abortInFlight: true });
+				for (const worker of options.backgroundWorkers ?? []) {
+					await worker.pause({ abortInFlight: true });
+				}
+				await options.scopeManager?.close();
+				await options.runtime?.close();
+				let result: RestoreSafetySnapshotResult;
+				try {
+					result = options.store.restoreSafetySnapshot(third);
+				} catch (error) {
+					if (
+						error instanceof Error &&
+						error.message.startsWith("安全点不存在")
+					) {
+						throw new HttpError(404, "not_found", error.message);
+					}
+					throw toBadRequest(error, "name");
+				}
+				sendJson(res, 200, result);
+				return true;
+			} finally {
+				if (options.maintenanceState)
+					options.maintenanceState.restoring = false;
+				options.scheduler?.resume();
+				for (const worker of options.backgroundWorkers ?? []) {
+					worker.resume();
+				}
+			}
+		}
 		if (second === "status" && parts.length === 2) {
 			requireMethod(method, ["GET"]);
 			const dbPath = options.store.getDatabasePath();

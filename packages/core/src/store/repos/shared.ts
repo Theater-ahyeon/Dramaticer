@@ -11,6 +11,21 @@ export function storyExists(db: Database.Database, storyId: string): boolean {
 	return row !== undefined;
 }
 
+/** O(1) 检查故事是否存在已提交的重放代次（走 replay_runs_story_status_idx 覆盖索引）。 */
+export function hasCommittedReplayForStory(
+	db: Database.Database,
+	storyId: string,
+): boolean {
+	const row = db
+		.prepare(
+			`SELECT 1 AS present FROM replay_runs
+			WHERE story_id = ? AND status = 'committed' AND replay_generation > 0
+			LIMIT 1`,
+		)
+		.get(storyId) as { readonly present: number } | undefined;
+	return row !== undefined;
+}
+
 export interface StoryStoreOpenOptions {
 	/** 向量维度；必须与数据库中已有的 chunk_vectors 表一致。 */
 	readonly embeddingDimensions?: number;

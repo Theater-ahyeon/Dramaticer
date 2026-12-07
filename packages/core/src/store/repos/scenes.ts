@@ -407,6 +407,26 @@ export class ScenesRepo extends StoreRepo {
 		return row === undefined ? null : rowToSceneLog(row);
 	}
 
+	/** 按节点集合批量读取场记记录（消除逐楼 N+1 查询）。 */
+	listSceneLogsForNodes(
+		nodeIds: readonly string[],
+	): ReadonlyMap<string, SceneLog> {
+		const uniqueIds = [...new Set(nodeIds)];
+		const result = new Map<string, SceneLog>();
+		if (uniqueIds.length === 0) return result;
+		for (let i = 0; i < uniqueIds.length; i += 400) {
+			const chunk = uniqueIds.slice(i, i + 400);
+			const placeholders = chunk.map(() => "?").join(", ");
+			const rows = this.db
+				.prepare(`SELECT * FROM scene_logs WHERE node_id IN (${placeholders})`)
+				.all(...chunk) as SceneLogRow[];
+			for (const row of rows) {
+				result.set(row.node_id, rowToSceneLog(row));
+			}
+		}
+		return result;
+	}
+
 	/** 沿节点所在的路径取最近一层的场记记录；没有时返回 null。 */
 	getLatestSceneLogOnPath(nodeId: string): SceneLog | null {
 		if (!this.deps.nodes.getNode(nodeId)) {

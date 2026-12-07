@@ -231,23 +231,24 @@ export function buildStoryListViews(
 		let recap = "";
 		let updatedAt: string | null = null;
 		if (headNodeId !== null) {
-			const path = store.getPathToNode(headNodeId);
-			floors = path.length;
+			const pathMeta = store.getPathMetaToNode(headNodeId);
+			floors = pathMeta.length;
 			chapter =
 				store.listDirectorChapterReviewsAlongPath(headNodeId).length + 1;
 			const states = store.readDirectorLineStates(headNodeId);
 			openPromises = countOpenPromises(states);
 			lines = states.length - openPromises;
-			let lastAssistant = undefined;
-			for (let i = path.length - 1; i >= 0; i -= 1) {
-				if (path[i]?.role === "assistant") {
-					lastAssistant = path[i];
+			let lastAssistantId: string | null = null;
+			for (let i = pathMeta.length - 1; i >= 0; i -= 1) {
+				if (pathMeta[i]?.role === "assistant") {
+					lastAssistantId = pathMeta[i]?.id ?? null;
 					break;
 				}
 			}
-			const last = lastAssistant ?? path.at(-1);
-			recap = last === undefined ? "" : plainExcerpt(last.raw, 160);
-			updatedAt = path.at(-1)?.createdAt ?? null;
+			const recapNodeId = lastAssistantId ?? pathMeta.at(-1)?.id ?? null;
+			const lastNode = recapNodeId === null ? null : store.getNode(recapNodeId);
+			recap = lastNode === null ? "" : plainExcerpt(lastNode.raw, 160);
+			updatedAt = pathMeta.at(-1)?.createdAt ?? null;
 		}
 		const meta = readStoryLibraryMeta(store, story.id);
 		const hasCardFrontend =

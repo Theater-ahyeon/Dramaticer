@@ -19,7 +19,14 @@ import {
 	isChunkStrategy,
 } from "../domain/retrieval.js";
 import {
+	MAX_SAFETY_SNAPSHOTS,
+	type RestoreSafetySnapshotOutcome,
+	type SafetySnapshotRecord,
+	createSafetySnapshot as createSafetySnapshotFile,
+	listSafetySnapshots as listSafetySnapshotFiles,
+	normalizeSafetySnapshotReason,
 	prepareMigratedRestoreFile,
+	restoreSafetySnapshot as restoreSafetySnapshotFile,
 	validateSqliteBackupFile,
 } from "./backup.js";
 import {
@@ -172,6 +179,9 @@ export class StoryStore {
 			playerEdits: playerEditsPort,
 			embeddingDimensions: this.#embeddingDimensions,
 			chunkStrategy: this.#chunkStrategy,
+			onBeforeDestructiveOp: (reason) => {
+				this.tryCreateSafetySnapshot(reason);
+			},
 			getRepos: () => this.#repos,
 		});
 		const args = [db, repoDeps] as const;
@@ -259,6 +269,76 @@ export class StoryStore {
 
 	getSchemaVersion(): number {
 		return this.#db.pragma("user_version", { simple: true }) as number;
+	}
+
+	/** 创建一份自动本地安全点（内存库或在事务中时返回 null）。 */
+	createSafetySnapshot(
+		reason: string,
+		options: { readonly maxKeep?: number; readonly now?: Date } = {},
+	): SafetySnapshotRecord | null {
+		if (!this.isFileBacked() || this.#db.inTransaction) return null;
+		return createSafetySnapshotFile(dirname(this.#dbPath), reason, {
+			db: this.#db,
+			dbPath: this.#dbPath,
+			expectedEmbeddingDimensions: this.#embeddingDimensions,
+			maxKeep: options.maxKeep ?? MAX_SAFETY_SNAPSHOTS,
+			...(options.now === undefined ? {} : { now: options.now }),
+		});
+	}
+
+	/**
+	 * 尽力在高风险操作前创建自动安全点：失败仅记录日志、绝不阻塞主操作；
+	 * 支持 `coalesceWindowMs` 在批量连续操作（如批量归档）时复用首个安全点避免挤出旧快照。
+	 */
+	tryCreateSafetySnapshot(
+		reason: string,
+		options: {
+			readonly coalesceWindowMs?: number;
+			readonly onError?: (error: unknown) => void;
+		} = {},
+	): SafetySnapshotRecord | null {
+		if (!this.isFileBacked() || this.#db.inTransaction) return null;
+		try {
+			const coalesceMs = options.coalesceWindowMs ?? 0;
+			if (coalesceMs > 0) {
+				const normalizedReason = normalizeSafetySnapshotReason(reason);
+				const latest = this.listSafetySnapshots()[0];
+				if (latest !== undefined && latest.reason === normalizedReason) {
+					const ageMs = Date.now() - Date.parse(latest.createdAt);
+					if (Number.isFinite(ageMs) && ageMs >= 0 && ageMs < coalesceMs) {
+						return latest;
+					}
+				}
+			}
+			return this.createSafetySnapshot(reason);
+		} catch (error) {
+			if (options.onError !== undefined) {
+				options.onError(error);
+			} else {
+				console.warn(
+					`[safety-snapshot] 创建安全点失败（${reason}）：${error instanceof Error ? error.message : String(error)}`,
+				);
+			}
+			return null;
+		}
+	}
+
+	/** 列出当前数据目录下的自动安全点（按最新优先，仅返回文件名与脱敏元信息）。 */
+	listSafetySnapshots(): SafetySnapshotRecord[] {
+		if (!this.isFileBacked()) return [];
+		return listSafetySnapshotFiles(dirname(this.#dbPath));
+	}
+
+	/** 从指定自动安全点原子回滚当前数据库并重绑全部仓储连接。 */
+	restoreSafetySnapshot(name: string): RestoreSafetySnapshotOutcome {
+		if (!this.isFileBacked()) {
+			throw new Error("内存数据库不支持安全点回滚");
+		}
+		return restoreSafetySnapshotFile(dirname(this.#dbPath), name, {
+			embeddingDimensions: this.#embeddingDimensions,
+			replaceDatabase: (snapshotPath) =>
+				this.replaceDatabaseFromFile(snapshotPath),
+		});
 	}
 
 	/**

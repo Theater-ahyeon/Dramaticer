@@ -224,21 +224,26 @@ export class UsageRepo extends StoreRepo {
 		const generatedAt = new Date(nowMs).toISOString();
 		const sinceMs = nowMs - days * DAY_MS;
 		const since = new Date(sinceMs).toISOString();
+		// 保守下界提前 1 天并截为日期前缀，兼顾 SQLite 空格时间与 ±14h 时区偏移，同时保持索引范围扫描。
+		const sinceLowerBound = new Date(sinceMs - DAY_MS)
+			.toISOString()
+			.slice(0, 10);
 
 		const samples: NormalizedUsageSample[] = [];
 		const recordedSourceRefs = new Set<string>();
 		const recordedBgJobIds = new Set<number>();
 
-		// 1. 主账本：llm_usage_events（同时登记全部 source_ref 与 background_job_id 供去重）
+		// 1. 主账本：llm_usage_events（下推 created_at >= ? 走时间索引，同时登记去重键）
 		const eventRows = this.db
 			.prepare(
 				`SELECT id, created_at, role, source, mode, model, channel, calls,
 					prompt_tokens, completion_tokens, total_tokens, cached_tokens,
 					first_token_ms, duration_ms, estimated, source_ref, background_job_id
 				FROM llm_usage_events
+				WHERE created_at >= ?
 				ORDER BY created_at ASC, id ASC`,
 			)
-			.all() as UsageEventRow[];
+			.all(sinceLowerBound) as UsageEventRow[];
 
 		for (const row of eventRows) {
 			if (row.source_ref !== null) recordedSourceRefs.add(row.source_ref);
@@ -274,15 +279,20 @@ export class UsageRepo extends StoreRepo {
 			});
 		}
 
-		// 2. 兼容存量/直写 traces（仅补录未进入 llm_usage_events 的记录）
+		// 2. 兼容存量/直写 traces（下推时间窗口并通过 NOT EXISTS 跳过已入主账本记录，不扫全库 JSON 与 nodes.raw）
 		const traceRows = this.db
 			.prepare(
 				`SELECT traces.node_id, traces.created_at, traces.trace, nodes.raw AS node_raw
 				FROM traces
 				LEFT JOIN nodes ON nodes.id = traces.node_id
+				WHERE traces.created_at >= ?
+					AND NOT EXISTS (
+						SELECT 1 FROM llm_usage_events e
+						WHERE e.source_ref = 'trace:' || traces.node_id
+					)
 				ORDER BY traces.created_at ASC`,
 			)
-			.all() as LegacyTraceRow[];
+			.all(sinceLowerBound) as LegacyTraceRow[];
 
 		for (const row of traceRows) {
 			const tsMs = normalizeUsageTimestampMs(row.created_at);
@@ -405,15 +415,20 @@ export class UsageRepo extends StoreRepo {
 			}
 		}
 
-		// 3. 兼容存量/直写 background_jobs（仅补录未按 background_job_id 记入主账本的任务行）
+		// 3. 兼容存量/直写 background_jobs（下推时间窗口并通过 NOT EXISTS 跳过已入主账本的任务行）
 		const bgRows = this.db
 			.prepare(
 				`SELECT id, kind, COALESCE(finished_at, started_at, created_at) AS ts,
 					llm_calls, llm_tokens
 				FROM background_jobs
-				WHERE llm_calls > 0 OR llm_tokens > 0`,
+				WHERE (llm_calls > 0 OR llm_tokens > 0)
+					AND COALESCE(finished_at, started_at, created_at) >= ?
+					AND NOT EXISTS (
+						SELECT 1 FROM llm_usage_events e
+						WHERE e.background_job_id = background_jobs.id
+					)`,
 			)
-			.all() as LegacyBackgroundRow[];
+			.all(sinceLowerBound) as LegacyBackgroundRow[];
 
 		for (const row of bgRows) {
 			if (recordedBgJobIds.has(row.id)) continue;
@@ -439,16 +454,22 @@ export class UsageRepo extends StoreRepo {
 			});
 		}
 
-		// 4. 兼容存量助手消息用量（仅补录未按 source_ref 记入主账本的记录）
+		// 4. 兼容存量助手消息用量（下推时间窗口并通过 NOT EXISTS 跳过已入主账本记录）
 		const assistantRows = this.db
 			.prepare(
 				`SELECT m.conversation_id, m.ordinal, m.usage, m.created_at,
 					c.model_alias
 				FROM assistant_messages m
 				LEFT JOIN assistant_conversations c ON c.id = m.conversation_id
-				WHERE m.role = 'assistant' AND m.usage IS NOT NULL`,
+				WHERE m.role = 'assistant'
+					AND m.usage IS NOT NULL
+					AND m.created_at >= ?
+					AND NOT EXISTS (
+						SELECT 1 FROM llm_usage_events e
+						WHERE e.source_ref = 'assistant_msg:' || m.conversation_id || ':' || m.ordinal
+					)`,
 			)
-			.all() as LegacyAssistantMsgRow[];
+			.all(sinceLowerBound) as LegacyAssistantMsgRow[];
 
 		for (const row of assistantRows) {
 			if (

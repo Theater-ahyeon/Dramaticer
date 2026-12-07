@@ -198,6 +198,28 @@ export function getDirectorDecision(
 	return rowToDirectorDecision(row);
 }
 
+export function listDirectorDecisionsForNodes(
+	db: Database.Database,
+	nodeIds: readonly string[],
+): ReadonlyMap<string, DirectorDecision> {
+	const uniqueIds = [...new Set(nodeIds)];
+	const result = new Map<string, DirectorDecision>();
+	if (uniqueIds.length === 0) return result;
+	for (let i = 0; i < uniqueIds.length; i += 400) {
+		const chunk = uniqueIds.slice(i, i + 400);
+		const placeholders = chunk.map(() => "?").join(", ");
+		const rows = db
+			.prepare(
+				`SELECT * FROM director_decisions WHERE node_id IN (${placeholders})`,
+			)
+			.all(...chunk) as DirectorDecisionRow[];
+		for (const row of rows) {
+			result.set(row.node_id, rowToDirectorDecision(row));
+		}
+	}
+	return result;
+}
+
 export function getDirectorDecisionsAlongPath(
 	db: Database.Database,
 	deps: StoreRepoDeps,

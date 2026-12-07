@@ -3,6 +3,8 @@ import type {
 	NodesPort,
 	PlayerEditsPort,
 } from "../domain/ports.js";
+import type { SqliteLedgerDiffsPort } from "./ports/ledger-diffs-port.js";
+import type { SqliteNodesPort } from "./ports/nodes-port.js";
 import type { AssistantRepo } from "./repos/assistant.js";
 import type { BackgroundRepo } from "./repos/background.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
@@ -29,9 +31,9 @@ export const REPOS = Symbol("StoryStore.repos");
 export interface Repos {
 	readonly stories: StoriesRepo;
 	readonly entities: EntitiesRepo;
-	readonly nodesPort: NodesPort;
+	readonly nodesPort: SqliteNodesPort;
 	readonly nodes: NodesRepo;
-	readonly ledgerDiffsPort: LedgerDiffsPort;
+	readonly ledgerDiffsPort: SqliteLedgerDiffsPort;
 	readonly playerEditsPort: PlayerEditsPort;
 	readonly ledger: LedgerRepo;
 	readonly scenes: ScenesRepo;
@@ -90,8 +92,13 @@ export type StoryStoreMethods = Pick<
 		| "addEntityAlias"
 	> &
 	NodesPort &
+	Pick<
+		SqliteNodesPort,
+		"getPathMetaToNode" | "getPathPage" | "countStoryNodesByRole"
+	> &
 	Pick<NodesRepo, "recordPreference" | "listPreferenceEvents"> &
 	LedgerDiffsPort &
+	Pick<SqliteLedgerDiffsPort, "hasCommittedReplay" | "listStateDiffsForNodes"> &
 	Pick<PlayerEditsPort, "savePlayerEdit" | "listPlayerEdits"> &
 	Pick<
 		LedgerRepo,
@@ -119,6 +126,7 @@ export type StoryStoreMethods = Pick<
 		| "getGapPassRun"
 		| "saveSceneLog"
 		| "getSceneLog"
+		| "listSceneLogsForNodes"
 		| "getLatestSceneLogOnPath"
 		| "listSceneEndNodeIdsOnPath"
 		| "saveSceneArchive"
@@ -158,6 +166,7 @@ export type StoryStoreMethods = Pick<
 		| "listDirectorCandidateActions"
 		| "saveDirectorDecision"
 		| "getDirectorDecision"
+		| "listDirectorDecisionsForNodes"
 		| "getDirectorDecisionsAlongPath"
 	> &
 	Pick<
@@ -252,6 +261,7 @@ export type StoryStoreMethods = Pick<
 		| "clearContextPacks"
 		| "saveTurnTrace"
 		| "getTurnTrace"
+		| "listTurnTracesForNodes"
 		| "startTurnRun"
 		| "getTurnRun"
 		| "getTurnRunForNode"
@@ -295,6 +305,8 @@ export type StoryStoreMethods = Pick<
 		| "countBackgroundJobs"
 		| "getBackgroundJob"
 		| "listBackgroundJobs"
+		| "summarizeBackgroundJobUsageByKind"
+		| "listRecentBackgroundJobErrors"
 		| "requeueRunningBackgroundJobs"
 		| "startBackgroundJob"
 		| "addBackgroundJobUsage"
