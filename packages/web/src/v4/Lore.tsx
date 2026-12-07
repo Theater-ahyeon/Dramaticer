@@ -6,6 +6,7 @@ import {
 	classifySandboxDomainHint,
 } from "@dramaticer/core/sandbox";
 import type {
+	LoreBatchAction,
 	LoreEditHistoryView,
 	PlayerEdit,
 	StoryLorePreviewView,
@@ -15,13 +16,20 @@ import type {
 import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
+import { loreBatchApi } from "../api/lore-batch-api";
 import { notifyStorySandboxRefresh } from "../sandbox/story-sandbox-context";
 import { CodexConsole } from "./CodexConsole";
 import { ImportInto } from "./ImportInto";
 import { LoreSimulatePanel } from "./LoreSimulatePanel";
 import { RegexTestPanel } from "./RegexTestPanel";
 import { SandboxStoragePanel } from "./SandboxStoragePanel";
-import { exportStoryLoreFile } from "./story-export";
+import {
+	type ExportableLoreEntry,
+	buildWorldbookJson,
+	downloadTextFile,
+	exportStoryLoreFile,
+	sanitizeExportFileStem,
+} from "./story-export";
 import {
 	Cover,
 	Seg,
@@ -209,6 +217,180 @@ export function shouldShowLoreSandboxTab(input: {
 	);
 }
 
+/** 切换单条世界书条目的选中态。 */
+export function toggleLoreSelection(
+	selected: ReadonlySet<string>,
+	entryId: string,
+): Set<string> {
+	const next = new Set(selected);
+	if (next.has(entryId)) next.delete(entryId);
+	else next.add(entryId);
+	return next;
+}
+
+/** 对当前筛选结果执行「全选当前筛选 / 取消全选」（保留其他筛选下的已选项）。 */
+export function toggleSelectFilteredLore(
+	selected: ReadonlySet<string>,
+	filteredIds: readonly string[],
+): Set<string> {
+	const next = new Set(selected);
+	if (filteredIds.length === 0) return next;
+	const allSelected = filteredIds.every((id) => next.has(id));
+	if (allSelected) {
+		for (const id of filteredIds) next.delete(id);
+	} else {
+		for (const id of filteredIds) next.add(id);
+	}
+	return next;
+}
+
+/** 将已选中的世界书条目导出为标准兼容世界书 JSON（复用 story-export.ts 的 downloadTextFile）。 */
+export function exportSelectedLoreEntries(
+	title: string,
+	entries: readonly ExportableLoreEntry[],
+): string {
+	const stem = sanitizeExportFileStem(title, "story");
+	const fileName = `${stem}-lore-selected.json`;
+	downloadTextFile(
+		fileName,
+		buildWorldbookJson(entries),
+		"application/json;charset=utf-8",
+	);
+	return fileName;
+}
+
+/** 世界书紧凑批量操作条：未选时提供全选入口，选中 ≥ 1 条时浮现全部批量操作。 */
+export function LoreBatchBar({
+	shownCount,
+	selectedCount,
+	allShownSelected,
+	busy,
+	confirmDelete,
+	onToggleSelectAllShown,
+	onClearSelection,
+	onRunAction,
+	onExportSelected,
+	onRequestDelete,
+	onCancelDelete,
+}: {
+	readonly shownCount: number;
+	readonly selectedCount: number;
+	readonly allShownSelected: boolean;
+	readonly busy: boolean;
+	readonly confirmDelete: boolean;
+	readonly onToggleSelectAllShown: () => void;
+	readonly onClearSelection: () => void;
+	readonly onRunAction: (action: LoreBatchAction) => void;
+	readonly onExportSelected: () => void;
+	readonly onRequestDelete: () => void;
+	readonly onCancelDelete: () => void;
+}) {
+	if (shownCount === 0 && selectedCount === 0) return null;
+	return (
+		<section
+			className="lore-batch-bar"
+			data-testid="lore-batch-bar"
+			aria-label="世界书批量操作"
+			style={selectedCount > 0 ? { borderColor: "var(--cinnabar)" } : undefined}
+		>
+			<button
+				type="button"
+				className="btn ghost sm"
+				disabled={busy || shownCount === 0}
+				onClick={onToggleSelectAllShown}
+			>
+				{allShownSelected ? "取消全选" : "全选当前筛选"}
+			</button>
+			{selectedCount === 0 ? (
+				<span className="muted" style={{ fontSize: 12.5 }}>
+					当前筛选 {shownCount} 条，勾选条目后可批量管理
+				</span>
+			) : (
+				<>
+					<strong style={{ fontSize: 13 }}>已选 {selectedCount} 条</strong>
+					<button
+						type="button"
+						className="btn ghost sm"
+						disabled={busy}
+						onClick={onClearSelection}
+					>
+						清空选择
+					</button>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={busy}
+						onClick={() => onRunAction("enable")}
+					>
+						批量启用
+					</button>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={busy}
+						onClick={() => onRunAction("disable")}
+					>
+						批量停用
+					</button>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={busy}
+						onClick={() => onRunAction("set_constant")}
+					>
+						设为常驻
+					</button>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={busy}
+						onClick={() => onRunAction("unset_constant")}
+					>
+						取消常驻
+					</button>
+					<button
+						type="button"
+						className="btn sm"
+						disabled={busy}
+						onClick={onExportSelected}
+					>
+						导出所选
+					</button>
+					{confirmDelete ? (
+						<span className="inline-confirm" aria-label="确认批量删除">
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy}
+								onClick={onCancelDelete}
+							>
+								取消
+							</button>
+							<button
+								type="button"
+								className="btn sm danger-text"
+								disabled={busy}
+								onClick={() => onRunAction("delete")}
+							>
+								确认删除（{selectedCount}）
+							</button>
+						</span>
+					) : (
+						<button
+							type="button"
+							className="btn sm danger-text"
+							disabled={busy}
+							onClick={onRequestDelete}
+						>
+							批量删除
+						</button>
+					)}
+				</>
+			)}
+		</section>
+	);
+}
+
 /** 设定页：这个故事自己的设定副本，改它不影响卡库里的原卡。 */
 export function Lore() {
 	const { storyId = "" } = useParams();
@@ -247,6 +429,11 @@ export function Lore() {
 	const [customDomain, setCustomDomain] = useState("");
 	const [customGroup, setCustomGroup] = useState<SandboxDomainGroup>("media");
 	const [confirmRestore, setConfirmRestore] = useState(false);
+	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
+	const [batchBusy, setBatchBusy] = useState(false);
+	const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
 	const [pendingSwitchEntry, setPendingSwitchEntry] = useState<
 		Entry | "close" | null
 	>(null);
@@ -260,10 +447,13 @@ export function Lore() {
 	const entryParam = search.get("entry");
 	const codexParam = search.get("codex");
 	const tabParam = search.get("tab");
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零确认态
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零确认态与多选状态
 	useEffect(() => {
 		setConfirmRestore(false);
 		setPendingSwitchEntry(null);
+		setSelectedIds(new Set());
+		setConfirmBatchDelete(false);
+		setBatchBusy(false);
 	}, [storyId]);
 	useEffect(() => {
 		if (codexParam !== null) {
@@ -331,9 +521,15 @@ export function Lore() {
 	const showCodexPane = hasCodex && effectivePane === "codex";
 	const showSandboxPane = showSandbox && effectivePane === "sandbox";
 	const showTokenSavings = data.fixedTokens.after < data.fixedTokens.before;
+	const effectiveFilter =
+		filter === "all" || data.kinds.some((item) => item.kind === filter)
+			? filter
+			: "all";
 	const needle = query.trim().toLowerCase();
 	const shown = data.entries.filter((entry) => {
-		if (filter !== "all" && entry.kind !== filter) return false;
+		if (effectiveFilter !== "all" && entry.kind !== effectiveFilter) {
+			return false;
+		}
 		if (needle.length === 0) return true;
 		return (
 			entry.name.toLowerCase().includes(needle) ||
@@ -342,6 +538,13 @@ export function Lore() {
 		);
 	});
 	const visibleEntries = showAllEntries ? shown : shown.slice(0, 300);
+	const selectedEntries = data.entries.filter((entry) =>
+		selectedIds.has(entry.id),
+	);
+	const selectedIdsList = selectedEntries.map((entry) => entry.id);
+	const shownIds = shown.map((entry) => entry.id);
+	const allShownSelected =
+		shownIds.length > 0 && shownIds.every((id) => selectedIds.has(id));
 	const openEntry =
 		open === null
 			? null
@@ -382,6 +585,43 @@ export function Lore() {
 	const edited = data.entries.filter(
 		(entry) => entry.edited || entry.disabled,
 	).length;
+
+	const runBatchAction = (action: LoreBatchAction) => {
+		if (batchBusy || selectedIdsList.length === 0) return;
+		const targetIds = [...selectedIdsList];
+		setBatchBusy(true);
+		setConfirmBatchDelete(false);
+		void loreBatchApi
+			.batchEntries(storyId, { action, entryIds: targetIds })
+			.then((result) => {
+				if (action === "delete") {
+					if (open !== null && targetIds.includes(open)) {
+						applySwitchEntry("close");
+					}
+					setSelectedIds(new Set());
+					void importAudit.reload();
+				}
+				void lore.reload();
+				if (result.updatedCount === 0) {
+					toast("所选条目已是目标状态，无需变更");
+					return;
+				}
+				const labels: Record<LoreBatchAction, string> = {
+					enable: `已启用 ${result.updatedCount} 条设定`,
+					disable: `已停用 ${result.updatedCount} 条设定`,
+					set_constant: `已将 ${result.updatedCount} 条设定设为常驻`,
+					unset_constant: `已取消 ${result.updatedCount} 条设定的常驻状态`,
+					delete: `已删除 ${result.updatedCount} 条设定`,
+				};
+				toast(labels[action]);
+			})
+			.catch((error: unknown) => {
+				toast(errorText(error));
+			})
+			.finally(() => {
+				setBatchBusy(false);
+			});
+	};
 
 	const save = (entry: Entry, body: Record<string, unknown>, message: string) =>
 		act(
@@ -997,7 +1237,7 @@ export function Lore() {
 						<button
 							type="button"
 							className="chip"
-							aria-pressed={filter === "all"}
+							aria-pressed={effectiveFilter === "all"}
 							onClick={() => setFilter("all")}
 						>
 							全部
@@ -1007,13 +1247,41 @@ export function Lore() {
 								type="button"
 								className="chip"
 								key={item.kind}
-								aria-pressed={filter === item.kind}
+								aria-pressed={effectiveFilter === item.kind}
 								onClick={() => setFilter(item.kind)}
 							>
 								{KIND[item.kind]?.label ?? item.kind} {item.count}
 							</button>
 						))}
 					</div>
+					<LoreBatchBar
+						shownCount={shown.length}
+						selectedCount={selectedEntries.length}
+						allShownSelected={allShownSelected}
+						busy={batchBusy}
+						confirmDelete={confirmBatchDelete}
+						onToggleSelectAllShown={() => {
+							setConfirmBatchDelete(false);
+							setSelectedIds((prev) =>
+								toggleSelectFilteredLore(prev, shownIds),
+							);
+						}}
+						onClearSelection={() => {
+							setConfirmBatchDelete(false);
+							setSelectedIds(new Set());
+						}}
+						onRunAction={runBatchAction}
+						onExportSelected={() => {
+							if (selectedEntries.length === 0) return;
+							exportSelectedLoreEntries(
+								data.cardName ?? (title || storyId),
+								selectedEntries,
+							);
+							toast(`已导出所选 ${selectedEntries.length} 条设定为世界书 JSON`);
+						}}
+						onRequestDelete={() => setConfirmBatchDelete(true)}
+						onCancelDelete={() => setConfirmBatchDelete(false)}
+					/>
 					<div id="entries">
 						{shown.length === 0 ? (
 							<p style={{ color: "var(--muted)", padding: "14px 0" }}>
@@ -1025,40 +1293,67 @@ export function Lore() {
 							</p>
 						) : null}
 						{visibleEntries.map((entry) => (
-							<div className="entry" key={entry.id} id={`entry-${entry.id}`}>
+							<div
+								className="entry"
+								key={entry.id}
+								id={`entry-${entry.id}`}
+								data-selected={selectedIds.has(entry.id) ? "true" : undefined}
+							>
 								{/* biome-ignore lint/a11y/useKeyWithClickEvents: 展开入口，旁边的编辑按钮与控件支持完整键盘操作 */}
 								<div
 									className="head"
 									onClick={(event) => {
 										if (
-											(event.target as HTMLElement).closest(".sw, button") !==
-											null
+											(event.target as HTMLElement).closest(
+												".sw, button, input, label",
+											) !== null
 										) {
 											return;
 										}
 										toggleEntry(entry);
 									}}
 								>
-									<div>
-										<h3>
-											{entry.name}{" "}
-											<span className="pill mute">
-												{KIND[entry.kind]?.label ?? entry.kind}
-											</span>{" "}
-											{entry.edited ? (
-												<span className="pill gold">你改的</span>
-											) : null}
-											{entry.memory ? (
-												<span className="pill mute">初始记忆</span>
-											) : null}
-										</h3>
-										<div className="when">
-											什么时候带上：
-											{entry.constant
-												? "每一轮都带"
-												: entry.keywords.length > 0
-													? `提到「${entry.keywords.slice(0, 4).join("、")}」时`
-													: (KIND[entry.kind]?.when ?? "命中时")}
+									<div className="lore-entry-main">
+										<input
+											type="checkbox"
+											aria-label={`选择 ${entry.name}`}
+											checked={selectedIds.has(entry.id)}
+											style={{
+												flex: "none",
+												width: 16,
+												height: 16,
+												accentColor: "var(--cinnabar)",
+												cursor: "pointer",
+											}}
+											onClick={(event) => event.stopPropagation()}
+											onChange={() => {
+												setConfirmBatchDelete(false);
+												setSelectedIds((prev) =>
+													toggleLoreSelection(prev, entry.id),
+												);
+											}}
+										/>
+										<div style={{ minWidth: 0 }}>
+											<h3>
+												{entry.name}{" "}
+												<span className="pill mute">
+													{KIND[entry.kind]?.label ?? entry.kind}
+												</span>{" "}
+												{entry.edited ? (
+													<span className="pill gold">你改的</span>
+												) : null}
+												{entry.memory ? (
+													<span className="pill mute">初始记忆</span>
+												) : null}
+											</h3>
+											<div className="when">
+												什么时候带上：
+												{entry.constant
+													? "每一轮都带"
+													: entry.keywords.length > 0
+														? `提到「${entry.keywords.slice(0, 4).join("、")}」时`
+														: (KIND[entry.kind]?.when ?? "命中时")}
+											</div>
 										</div>
 									</div>
 									<button
