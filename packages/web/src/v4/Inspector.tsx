@@ -6,9 +6,12 @@ import type {
 	FloorCostPlanSummary,
 	NodeContextCacheSummary,
 	SandboxRejectionsView,
+	StoryCacheHistoryView,
+	UsageStatsRole,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../api";
+import { CacheSparkline, type CacheSparklinePoint } from "./CacheSparkline";
 import { ContextFullModal } from "./ContextFullModal";
 import { RerollStats } from "./RerollStats";
 import { describePrefixRebuildReason, describeTurnMode } from "./director-view";
@@ -244,10 +247,139 @@ export function InspectorPlanPhasesSection({
 	);
 }
 
+const CACHE_HISTORY_ROLE_LABELS: Readonly<Record<UsageStatsRole, string>> = {
+	writer: "正文",
+	settler: "记忆整理",
+	planner: "规划",
+	assistant: "助手",
+	other: "后台",
+};
+
+/** 检视器上下文顶部的单故事近 15 轮缓存稳定率折线与断缓存归因提示。 */
+export function InspectorStoryCacheTrend({
+	history,
+}: {
+	readonly history: StoryCacheHistoryView;
+}) {
+	const recent = history.points.slice(-15);
+	const sparkPoints: readonly CacheSparklinePoint[] = recent.map((point) => {
+		const roleLabel = CACHE_HISTORY_ROLE_LABELS[point.role] ?? point.role;
+		const floorLabel =
+			point.floorNo !== null ? `第 ${point.floorNo} 楼` : roleLabel;
+		const rate = point.cacheHitRate ?? point.prefixStabilityRate;
+		const detailParts = [
+			roleLabel,
+			point.cachedTokens !== null
+				? `命中 ${formatTokens(point.cachedTokens)} / ${formatTokens(point.promptTokens)}`
+				: `输入 ${formatTokens(point.promptTokens)}`,
+			point.prefixStabilityRate !== null
+				? `前缀稳定 ${Math.round(point.prefixStabilityRate * 100)}%`
+				: null,
+			point.degraded
+				? (point.degradationReason ?? "缓存布局降级")
+				: point.rebuildReason !== null
+					? describePrefixRebuildReason(point.rebuildReason)
+					: null,
+		].filter((part): part is string => part !== null);
+		return {
+			id: point.id,
+			label: floorLabel,
+			value: rate,
+			detail: detailParts.join(" · "),
+			highlightBreak:
+				point.degraded ||
+				(point.rebuildReason !== null && point.rebuildReason !== "initial") ||
+				(point.cacheHitRate === 0 && point.promptTokens > 0),
+		};
+	});
+
+	if (recent.length === 0 && history.topBreakReasons.length === 0) {
+		return null;
+	}
+
+	return (
+		<div
+			className="insp-cache-box"
+			data-testid="inspector-cache-history"
+			aria-label="本故事缓存趋势"
+			style={{
+				display: "flex",
+				flexDirection: "column",
+				gap: "6px",
+				marginBottom: "10px",
+			}}
+		>
+			<div className="insp-cache-head">
+				<strong>本故事近 {recent.length} 轮缓存趋势</strong>
+				<span className="pill teal">
+					累计省 {formatTokens(history.savedInputTokens)} token
+				</span>
+			</div>
+			<CacheSparkline
+				points={sparkPoints}
+				ariaLabel={`本故事近 ${recent.length} 轮缓存稳定率与命中率折线图`}
+				emptyText="尚无缓存稳定率或命中率采样。"
+				height={68}
+				testId="inspector-cache-sparkline"
+			/>
+			<div
+				className="muted"
+				style={{
+					display: "flex",
+					flexWrap: "wrap",
+					gap: "8px",
+					fontSize: "12px",
+				}}
+			>
+				<span>
+					均命中{" "}
+					{history.avgCacheHitRate !== null
+						? `${Math.round(history.avgCacheHitRate * 100)}%`
+						: "—"}
+				</span>
+				<span>
+					均稳定{" "}
+					{history.avgPrefixStabilityRate !== null
+						? `${Math.round(history.avgPrefixStabilityRate * 100)}%`
+						: "—"}
+				</span>
+				<span>实测 {history.totalMeasuredCalls} 次</span>
+			</div>
+			{history.topBreakReasons.length > 0 ? (
+				<div
+					data-testid="inspector-cache-break-reasons"
+					style={{
+						display: "flex",
+						flexWrap: "wrap",
+						alignItems: "center",
+						gap: "6px",
+						fontSize: "12px",
+					}}
+				>
+					<span className="muted">断缓存归因：</span>
+					{history.topBreakReasons.map((reason) => (
+						<span
+							key={reason.code}
+							className={reason.code === "initial" ? "pill mute" : "pill bad"}
+						>
+							{reason.label} ×{reason.count}
+						</span>
+					))}
+				</div>
+			) : history.totalMeasuredCalls > 0 ? (
+				<p className="muted" style={{ margin: 0, fontSize: "12px" }}>
+					近期前缀保持连续稳定，未发现断缓存击穿。
+				</p>
+			) : null}
+		</div>
+	);
+}
+
 /** 检视器上下文分层占比条与明细，纯 CSS 令牌驱动，便于复用与单测。 */
 export function InspectorContextSection({
 	data,
 	cache = null,
+	cacheHistory = null,
 	storyId = null,
 	onJumpToFloor,
 	error,
@@ -255,6 +387,7 @@ export function InspectorContextSection({
 }: {
 	readonly data: ContextBreakdownResponse | null;
 	readonly cache?: FloorCostCacheSummary | NodeContextCacheSummary | null;
+	readonly cacheHistory?: StoryCacheHistoryView | null;
 	readonly storyId?: string | null;
 	readonly onJumpToFloor?: () => void;
 	readonly error: string | null;
@@ -283,6 +416,9 @@ export function InspectorContextSection({
 				<InspectorError message={error} onRetry={onRetry} />
 			) : breakdown === null ? (
 				<>
+					{cacheHistory !== null ? (
+						<InspectorStoryCacheTrend history={cacheHistory} />
+					) : null}
 					{cache !== null ? (
 						<InspectorCacheHealthBar
 							cache={cache}
@@ -294,6 +430,9 @@ export function InspectorContextSection({
 				</>
 			) : (
 				<>
+					{cacheHistory !== null ? (
+						<InspectorStoryCacheTrend history={cacheHistory} />
+					) : null}
 					{cache !== null ? (
 						<InspectorCacheHealthBar
 							cache={cache}
@@ -589,6 +728,10 @@ function StoryInspector({
 		() => api.getSandboxRejections(storyId),
 		[storyId, refreshTick],
 	);
+	const cacheHistory = useLoad<StoryCacheHistoryView>(
+		() => api.getStoryCacheHistory(storyId, { limit: 20 }),
+		[storyId, refreshTick],
+	);
 
 	// 切换故事时重置已选楼层，回到最新楼层。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在切换故事时重置选中楼层
@@ -605,6 +748,7 @@ function StoryInspector({
 				jobs.reload();
 				memory.reload();
 				sandbox.reload();
+				cacheHistory.reload();
 			}),
 		[
 			storyId,
@@ -613,6 +757,7 @@ function StoryInspector({
 			jobs.reload,
 			memory.reload,
 			sandbox.reload,
+			cacheHistory.reload,
 		],
 	);
 
@@ -757,6 +902,7 @@ function StoryInspector({
 			<InspectorContextSection
 				data={context.data}
 				cache={cost?.cache ?? null}
+				cacheHistory={cacheHistory.data}
 				storyId={storyId}
 				onJumpToFloor={onClose}
 				error={context.error}

@@ -2,6 +2,7 @@ export * from "./builtin-plugins.js";
 export * from "./context-window.js";
 export * from "./correction.js";
 export * from "./deep-turn.js";
+export * from "./demo-story.js";
 export * from "./director-undo.js";
 export * from "./draft.js";
 export * from "./executor.js";

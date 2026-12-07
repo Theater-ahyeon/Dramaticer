@@ -223,6 +223,21 @@ export function Library() {
 	const [archivedError, setArchivedError] = useState<string | null>(null);
 	const [restoringId, setRestoringId] = useState<string | null>(null);
 	const [archivingId, setArchivingId] = useState<string | null>(null);
+	const [creatingDemo, setCreatingDemo] = useState(false);
+
+	const startDemoStory = async () => {
+		if (creatingDemo) return;
+		setCreatingDemo(true);
+		try {
+			const { story } = await api.createDemoStory();
+			toast(`已创建示例故事《${story.title}》`);
+			navigate(`/stories/${encodeURIComponent(story.id)}/play`);
+		} catch (value: unknown) {
+			toast(errorText(value));
+		} finally {
+			setCreatingDemo(false);
+		}
+	};
 
 	// 一次性无缝迁移用户旧版 localStorage 置顶记录到服务端 story_kv，不丢失已有置顶。
 	useEffect(() => {
@@ -681,7 +696,7 @@ export function Library() {
 							type="search"
 							className="v4in"
 							aria-label="搜索故事与跨故事内容"
-							placeholder={`搜索 ${mergedStories.length} 个故事、正文、记忆或设定…`}
+							placeholder="搜索故事、正文或设定…"
 							value={searchQuery}
 							onChange={(event) => setSearchQuery(event.target.value)}
 							onKeyDown={(event) => {
@@ -772,6 +787,17 @@ export function Library() {
 							}}
 						>
 							{batchMode ? "退出管理" : "批量管理"}
+						</button>
+					) : null}
+					{mergedStories.length > 0 ? (
+						<button
+							type="button"
+							className="btn ghost sm"
+							data-testid="try-demo-story-action"
+							disabled={creatingDemo}
+							onClick={() => void startDemoStory()}
+						>
+							{creatingDemo ? "准备示例中…" : "体验示例故事"}
 						</button>
 					) : null}
 					<button
@@ -1174,9 +1200,26 @@ export function Library() {
 					<span className="label">欢迎来到 DRAMATICER</span>
 					<h1>把故事当作有结构的世界来运行</h1>
 					<p className="muted">
-						两步即可开演：先连接你的 AI
-						模型，再导入熟悉的角色卡或从零开启一部新故事。
+						不想先配置模型或找角色卡？点下方按钮可即刻试玩内置 6
+						楼舞台短剧，也可连接 AI 模型导入角色卡开启新故事。
 					</p>
+					<div
+						className="welcome-actions"
+						style={{ marginBottom: "14px", alignItems: "center" }}
+					>
+						<button
+							type="button"
+							className="btn gold"
+							data-testid="try-demo-story-primary"
+							disabled={creatingDemo}
+							onClick={() => void startDemoStory()}
+						>
+							{creatingDemo ? "正在准备示例故事…" : "体验示例故事"}
+						</button>
+						<span className="muted" style={{ fontSize: "12px" }}>
+							开箱体验记忆图谱、状态锁、版本对比与舞台面板
+						</span>
+					</div>
 					<ol className="welcome-steps">
 						<li className={needsModel ? "step-todo" : "step-done"}>
 							<div>

@@ -13,8 +13,10 @@ import {
 	readPinnedLineIds,
 	readRerollRates,
 	readSceneSegments,
+	readStoryCacheHistory,
 	readStoryPluginScopeState,
 	readStoryPromiseLimit,
+	readStoryStagePanelDefinitions,
 	recomputeBackgroundFromNode,
 	replayBackgroundFromNode,
 	resolveModelForRole,
@@ -33,6 +35,7 @@ import type {
 	FloorCost,
 	FloorNoteView,
 	RerollRatesView,
+	StoryCacheHistoryView,
 	StoryFloorsView,
 	StoryOverviewView,
 	StoryReplayRunsView,
@@ -216,6 +219,18 @@ export async function handleNextStoryRoute(
 		sendJson(res, 200, storyFloors(options, storyId));
 		return true;
 	}
+	if (third === "cache-history" && parts.length === 3) {
+		requireMethod(method, ["GET"]);
+		requireStory(options.store, storyId);
+		const limit = queryInteger(url, "limit", 1, 50) ?? 20;
+		const view: StoryCacheHistoryView = readStoryCacheHistory(
+			options.store,
+			storyId,
+			{ limit },
+		);
+		sendJson(res, 200, view);
+		return true;
+	}
 	if (third === "stage-panel" && parts.length === 3) {
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
@@ -233,11 +248,22 @@ export async function handleNextStoryRoute(
 			options.store,
 			storyId,
 		).resolved.enabledIds.includes("native.stage-panel");
+		const customPanels = enabled
+			? readStoryStagePanelDefinitions(options.store, storyId)
+			: null;
 		const view: StoryStagePanelsResponse = enabled
 			? {
 					enabled: true,
 					nodeId,
-					panels: resolveStoryStagePanels(options.store, storyId, nodeId),
+					panels:
+						customPanels === null
+							? resolveStoryStagePanels(options.store, storyId, nodeId)
+							: resolveStoryStagePanels(
+									options.store,
+									storyId,
+									nodeId,
+									customPanels,
+								),
 				}
 			: {
 					enabled: false,

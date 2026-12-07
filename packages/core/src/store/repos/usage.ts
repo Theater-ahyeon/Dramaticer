@@ -1,10 +1,13 @@
 // StoryStore 的领域仓储：统一模型用量事件写入与跨故事聚合查询（SSOT，严守 I2）。
 import { randomUUID } from "node:crypto";
+import type { SqliteExtensionPort } from "../../domain/ports.js";
 import {
+	type CoreStoryCacheHistoryView,
 	type CoreUsageStatsView,
 	type LlmUsageEventInput,
 	type LlmUsageEventRecord,
 	type LlmUsageRole,
+	type QueryStoryCacheHistoryOptions,
 	type QueryUsageStatsOptions,
 	type UsageWritingMode,
 	estimateLlmOutputTokens,
@@ -18,7 +21,9 @@ import {
 import { isJsonObject } from "../../json.js";
 import { StoreRepo } from "./base.js";
 import {
+	type NormalizedStoryCacheSample,
 	type NormalizedUsageSample,
+	aggregateStoryCacheHistory,
 	aggregateUsageSamples,
 } from "./usage-aggregate.js";
 
@@ -367,6 +372,7 @@ export class UsageRepo extends StoreRepo {
 				llm && typeof llm.channel === "string" && llm.channel.trim().length > 0
 					? llm.channel.trim()
 					: null;
+			if (channel === "demo-showcase") continue;
 			const mode = resolveTraceMode(parsed);
 
 			if (!recordedSourceRefs.has(`trace:${row.node_id}`)) {
@@ -578,4 +584,220 @@ export class UsageRepo extends StoreRepo {
 
 		return aggregateUsageSamples(samples, { days, since, generatedAt });
 	}
+}
+
+interface StoryNodeParentRow {
+	readonly id: string;
+	readonly parent_id: string | null;
+}
+
+interface StoryTraceCacheRow {
+	readonly node_id: string;
+	readonly created_at: string;
+	readonly trace: string;
+}
+
+interface StoryUsageCacheEventRow {
+	readonly id: number;
+	readonly created_at: string;
+	readonly role: string;
+	readonly prompt_tokens: number;
+	readonly cached_tokens: number | null;
+	readonly source_ref: string | null;
+	readonly bj_story_id: string | null;
+	readonly bj_node_id: string | null;
+	readonly trace_node_id: string | null;
+	readonly plan_node_id: string | null;
+}
+
+function buildStoryFloorLookup(
+	db: SqliteExtensionPort,
+	storyId: string,
+): (nodeId: string | null) => number | null {
+	const rows = db
+		.prepare("SELECT id, parent_id FROM nodes WHERE story_id = ?")
+		.all(storyId) as StoryNodeParentRow[];
+	const parentById = new Map<string, string | null>();
+	for (const row of rows) parentById.set(row.id, row.parent_id);
+	const floorById = new Map<string, number>();
+
+	return (nodeId: string | null): number | null => {
+		if (nodeId === null) return null;
+		const cached = floorById.get(nodeId);
+		if (cached !== undefined) return cached;
+		if (!parentById.has(nodeId)) return null;
+		const chain: string[] = [];
+		const seen = new Set<string>();
+		let cur: string | null = nodeId;
+		while (cur !== null && !seen.has(cur) && !floorById.has(cur)) {
+			seen.add(cur);
+			chain.push(cur);
+			cur = parentById.get(cur) ?? null;
+		}
+		let depth = cur !== null ? (floorById.get(cur) ?? 0) : 0;
+		for (let i = chain.length - 1; i >= 0; i -= 1) {
+			const id = chain[i];
+			if (id === undefined) continue;
+			depth += 1;
+			floorById.set(id, depth);
+		}
+		return floorById.get(nodeId) ?? null;
+	};
+}
+
+/**
+ * 查询单个故事的提示词缓存观测轨迹（零 Schema 迁移，融合 `traces` 与 `llm_usage_events`）：
+ * 返回近 N 轮主写手与后台调用的缓存命中/前缀稳定轨迹、累计节省输入 Token 与断缓存原因 Top 3。
+ */
+export function readStoryCacheHistory(
+	store: { readonly extensionDb: SqliteExtensionPort },
+	storyId: string,
+	options: QueryStoryCacheHistoryOptions = {},
+): CoreStoryCacheHistoryView {
+	const db = store.extensionDb;
+	const resolveFloor = buildStoryFloorLookup(db, storyId);
+	const traceSamplesByNodeId = new Map<string, NormalizedStoryCacheSample>();
+
+	const traceRows = db
+		.prepare(
+			`SELECT node_id, created_at, trace
+			FROM traces
+			WHERE story_id = ?
+			ORDER BY created_at ASC`,
+		)
+		.all(storyId) as StoryTraceCacheRow[];
+
+	for (const row of traceRows) {
+		const tsMs = normalizeUsageTimestampMs(row.created_at);
+		if (tsMs === null) continue;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(row.trace);
+		} catch {
+			continue;
+		}
+		if (!isJsonObject(parsed)) continue;
+		const llm = isJsonObject(parsed.llm) ? parsed.llm : null;
+		const usage = llm && isJsonObject(llm.usage) ? llm.usage : null;
+		const cache = isJsonObject(parsed.cache) ? parsed.cache : null;
+		const context = isJsonObject(parsed.context) ? parsed.context : null;
+		const promptTokens =
+			nonNegInt(cache?.promptTokens) ??
+			nonNegInt(usage?.promptTokens) ??
+			nonNegInt(context?.totalTokens) ??
+			nonNegInt(context?.used) ??
+			0;
+		const cachedTokens =
+			nonNegInt(cache?.hitTokens) ?? nonNegInt(usage?.cachedTokens);
+		const cacheHitRate = nonNegNumber(cache?.cachedTokensRate);
+		const prefixStabilityRate = nonNegNumber(cache?.prefixStabilityRate);
+		const rebuildReason =
+			typeof cache?.prefixRebuildReason === "string" &&
+			cache.prefixRebuildReason.trim().length > 0
+				? cache.prefixRebuildReason.trim()
+				: null;
+		const degradationReason =
+			typeof cache?.degradationReason === "string" &&
+			cache.degradationReason.trim().length > 0
+				? cache.degradationReason.trim()
+				: null;
+		const degraded = cache?.degraded === true;
+
+		traceSamplesByNodeId.set(row.node_id, {
+			id: `trace:${row.node_id}`,
+			nodeId: row.node_id,
+			floorNo: resolveFloor(row.node_id),
+			createdAt: formatUsageIsoTimestamp(row.created_at),
+			createdAtMs: tsMs,
+			role: "writer",
+			promptTokens,
+			cachedTokens,
+			cacheHitRate,
+			prefixStabilityRate,
+			rebuildReason,
+			degradationReason,
+			degraded,
+		});
+	}
+
+	const storyPrefix = `story:${encodeURIComponent(storyId)}%`;
+	const eventRows = db
+		.prepare(
+			`SELECT e.id, e.created_at, e.role, e.prompt_tokens, e.cached_tokens, e.source_ref,
+				bj.story_id AS bj_story_id,
+				bj.node_id AS bj_node_id,
+				n_trace.id AS trace_node_id,
+				n_plan.id AS plan_node_id
+			FROM llm_usage_events e
+			LEFT JOIN background_jobs bj ON bj.id = e.background_job_id
+			LEFT JOIN nodes n_trace
+				ON e.source_ref LIKE 'trace:%'
+				AND n_trace.id = substr(e.source_ref, 7)
+			LEFT JOIN nodes n_plan
+				ON e.source_ref LIKE 'plan_phase:%:%'
+				AND n_plan.id = substr(e.source_ref, 12, instr(substr(e.source_ref, 12), ':') - 1)
+			WHERE bj.story_id = ?
+				OR n_trace.story_id = ?
+				OR n_plan.story_id = ?
+				OR e.source_ref LIKE ?
+			ORDER BY e.created_at ASC, e.id ASC`,
+		)
+		.all(storyId, storyId, storyId, storyPrefix) as StoryUsageCacheEventRow[];
+
+	const extraSamples: NormalizedStoryCacheSample[] = [];
+	for (const row of eventRows) {
+		if (
+			row.bj_story_id !== storyId &&
+			row.trace_node_id === null &&
+			row.plan_node_id === null &&
+			extractStoryIdFromSourceRef(row.source_ref) !== storyId
+		) {
+			continue;
+		}
+		if (row.trace_node_id !== null) {
+			const existing = traceSamplesByNodeId.get(row.trace_node_id);
+			if (existing !== undefined) {
+				if (
+					(existing.cachedTokens === null && row.cached_tokens !== null) ||
+					(existing.promptTokens === 0 && row.prompt_tokens > 0)
+				) {
+					traceSamplesByNodeId.set(row.trace_node_id, {
+						...existing,
+						promptTokens:
+							existing.promptTokens > 0
+								? existing.promptTokens
+								: Math.max(0, row.prompt_tokens),
+						cachedTokens: existing.cachedTokens ?? row.cached_tokens,
+					});
+				}
+				continue;
+			}
+		}
+		const tsMs = normalizeUsageTimestampMs(row.created_at);
+		if (tsMs === null) continue;
+		const role: LlmUsageRole = isLlmUsageRole(row.role) ? row.role : "other";
+		const nodeId =
+			row.trace_node_id ?? row.plan_node_id ?? row.bj_node_id ?? null;
+		extraSamples.push({
+			id: `usage:${row.id}`,
+			nodeId,
+			floorNo: resolveFloor(nodeId),
+			createdAt: formatUsageIsoTimestamp(row.created_at),
+			createdAtMs: tsMs,
+			role,
+			promptTokens: Math.max(0, row.prompt_tokens),
+			cachedTokens: row.cached_tokens,
+			cacheHitRate: null,
+			prefixStabilityRate: null,
+			rebuildReason: null,
+			degradationReason: null,
+			degraded: false,
+		});
+	}
+
+	return aggregateStoryCacheHistory(
+		storyId,
+		[...traceSamplesByNodeId.values(), ...extraSamples],
+		options.limit,
+	);
 }

@@ -515,3 +515,18 @@ export interface DeleteStoryCheckpointResponse {
 	readonly deleted: boolean;
 	readonly checkpoints: Readonly<Record<string, StoryCheckpointView>>;
 }
+
+/** `POST /api/stories/demo` 响应体（0-LLM 一键体验示例故事）。 */
+export interface CreateDemoStoryResponse {
+	readonly story: StoryView;
+	readonly counts: {
+		readonly floors: number;
+		readonly candidates: number;
+		readonly entities: number;
+		readonly relations: number;
+		readonly axioms: number;
+		readonly openThreads: number;
+		readonly directorLines: number;
+		readonly traces: number;
+	};
+}

@@ -100,6 +100,7 @@ import {
 } from "./routes-setup.js";
 import {
 	handleClueFulfill,
+	handleCreateDemoStory,
 	handleCreateFromCard,
 	handleCreateFromPack,
 	handleEntities,
@@ -312,6 +313,10 @@ export async function handleApiRequest(
 		}
 		if (second === "from-pack" && third === undefined) {
 			await handleCreateFromPack(req, res, method, options, url);
+			return;
+		}
+		if (second === "demo" && third === undefined) {
+			await handleCreateDemoStory(req, res, method, options);
 			return;
 		}
 		const storyId = second;
