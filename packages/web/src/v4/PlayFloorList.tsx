@@ -2,20 +2,14 @@ import type { RerollReason } from "@dramaticer/core";
 import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import type {
 	DisplayedContent,
-	FloorRenderView,
 	ForkStoryResponse,
 	ImageWorkflowsView,
+	NodeImageRecord,
 	StoryCheckpointView,
-	StoryFloorsView,
-	StoryPath,
-	StorySandboxView,
 	TtsAttributedParagraph,
 } from "@dramaticer/protocol";
 import {
 	type RefObject,
-	Suspense,
-	lazy,
-	memo,
 	useEffect,
 	useLayoutEffect,
 	useMemo,
@@ -23,19 +17,27 @@ import {
 	useState,
 } from "react";
 import { api, isCasConflictApiError } from "../api";
-import type { FloorFrameRejection } from "../components/chat/FloorFrame";
-import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import {
 	CardFrontendBanner,
 	isVirtualSandboxDomain,
 	partitionPublicAssetSuggestions,
 } from "../sandbox/CardFrontendBanner";
-import { FloorImageList } from "./FloorImages";
 import {
-	Prose,
-	type ProseTtsProps,
-	stripUnclosedStreamingMeta,
-} from "./FloorProse";
+	type CheckpointDraftState,
+	type FixDraftState,
+	FloorActionDialogs,
+	type ForkDraftState,
+} from "./FloorActionDialogs";
+import { Prose, stripUnclosedStreamingMeta } from "./FloorProse";
+import {
+	type AssistantFloorRowProps,
+	type FloorMeta,
+	type FloorRowActions,
+	MemoAssistantFloorRow,
+	MemoUserFloorRow,
+	type PathNode,
+	type UserFloorRowProps,
+} from "./FloorRow";
 import { Opening } from "./Opening";
 import {
 	type NodeCorrectMode,
@@ -43,6 +45,8 @@ import {
 	SelectionRewritePopover,
 	applyRawRangeEdit,
 	extractProseSelection,
+	extractSelectionImageScene,
+	pickSelectionImageCharacters,
 	resolveUniqueSelectionRange,
 } from "./SelectionRewritePopover";
 import { collectSiblingIds } from "./branch-tree";
@@ -50,17 +54,21 @@ import {
 	formatFriendlyModelError,
 	shouldRenderOptimisticSaid,
 } from "./model-errors";
-import { extractCleanProse } from "./play-bookmarks";
-import { MODE_STAGES, PAGE, WHY, reachedStage } from "./play-session-types";
+import { MODE_STAGES, PAGE, reachedStage } from "./play-session-types";
 import type { TtsPlaybackController, TtsPlaybackState } from "./tts-player";
-import { TLink, errorText, isImeComposing, sp, useToast } from "./ui";
+import { TLink, errorText, sp, useToast } from "./ui";
 import type { PlaySession } from "./usePlaySession";
 
-const FloorFrame = lazy(() =>
-	import("../components/chat/FloorFrame").then((m) => ({
-		default: m.FloorFrame,
-	})),
-);
+export {
+	MemoAssistantFloorRow,
+	MemoUserFloorRow,
+	type AssistantFloorRowProps,
+	type FixDraftState,
+	type FloorMeta,
+	type FloorRowActions,
+	type PathNode,
+	type UserFloorRowProps,
+};
 
 /** 超过该楼层数时默认窗口化，仅挂载末尾最近楼层，顶部按需展开。 */
 export const FLOOR_WINDOW_THRESHOLD = 35;
@@ -72,17 +80,6 @@ const TAIL_EAGER_COUNT = 4;
 const EMPTY_BLOCKS: readonly DisplayedContent[] = [];
 const EMPTY_WORKFLOWS: ImageWorkflowsView["workflows"] = [];
 const EMPTY_DOMAINS: readonly string[] = [];
-
-type PathNode = StoryPath["nodes"][number];
-type FloorMeta = StoryFloorsView["floors"][number];
-
-export interface FixDraftState {
-	readonly nodeId: string;
-	readonly quote: string;
-	readonly mode: NodeCorrectMode;
-	readonly range?: { readonly start: number; readonly end: number };
-	readonly persistWill: boolean;
-}
 
 /** 计算当前窗口化应挂载的楼层切片。 */
 export function computeVisibleFloorWindow<T>(
@@ -99,1022 +96,6 @@ export function computeVisibleFloorWindow<T>(
 	const hiddenCount = nodes.length - keep;
 	return { hiddenCount, visibleNodes: nodes.slice(hiddenCount) };
 }
-
-interface FloorRowActions {
-	readonly switchBranch: (targetNodeId: string) => Promise<void>;
-	readonly createSwipeCandidate: (
-		nodeId: string,
-		text: string,
-	) => Promise<boolean>;
-	readonly editNodeCandidate: (
-		nodeId: string,
-		text: string,
-	) => Promise<boolean>;
-	readonly retryNode: (nodeId: string) => void;
-	readonly copyFloorText: (raw: string) => Promise<void>;
-	readonly toggleMoreMenu: (nodeId: string) => void;
-	readonly closeMoreMenu: () => void;
-	readonly touchNode: (nodeId: string) => void;
-	readonly branchHere: (nodeId: string, no: number | undefined) => void;
-	readonly openBookmarks?: () => void;
-	readonly setNotesOn: (on: boolean) => void;
-	readonly setWhyOpen: (updater: (value: boolean) => boolean) => void;
-	readonly toggleFloorBookmark: (
-		nodeId: string,
-		floorNo: number | null,
-		raw: string,
-	) => void;
-	readonly captureSelectionBeforeClick: (
-		nodeId: string,
-		nodeRaw: string,
-	) => void;
-	readonly startFix: (nodeId: string) => void;
-	readonly organizeImages: (nodeId: string) => void;
-	readonly openContextFull: (nodeId: string) => void;
-	readonly inspectProseSelection: (
-		nodeId: string,
-		raw: string,
-		proseEl: HTMLElement,
-	) => void;
-	readonly sendChoice: (choice: string) => void;
-	readonly reloadPath: () => void;
-	readonly toggleTtsParagraph: (
-		nodeId: string,
-		paragraphIndex: number,
-		text: string,
-		speaker: TtsAttributedParagraph | null,
-	) => void;
-	readonly revealHidden: (nodeId: string) => void;
-	readonly hideRevealed: (nodeId: string) => void;
-	readonly toggleRawView: (nodeId: string) => void;
-	readonly setText: (text: string) => void;
-	readonly refresh: () => void;
-	readonly onSandboxRejected: (rejection: FloorFrameRejection) => void;
-	readonly toggleNotes: (nodeId: string) => void;
-	readonly setUndoFor: (key: string | null) => void;
-	readonly undo: (nodeId: string, rewrite: boolean) => void;
-	readonly reroll: (reason: RerollReason | null, label: string) => void;
-	readonly setFix: (next: FixDraftState | null) => void;
-	readonly setFixText: (value: string) => void;
-	readonly submitFix: () => void;
-	readonly openCheckpointDialog: (
-		nodeId: string,
-		floorNo: number | undefined,
-	) => void;
-	readonly openForkDialog: (
-		nodeId: string,
-		floorNo: number | undefined,
-	) => void;
-}
-
-export interface UserFloorRowProps {
-	readonly storyId: string;
-	readonly node: PathNode;
-	readonly meta: FloorMeta | undefined;
-	readonly siblingIds: readonly string[];
-	readonly busy: boolean;
-	readonly showGenerateReply: boolean;
-	readonly menuOpen: boolean;
-	readonly touched: boolean;
-	readonly checkpoint?: StoryCheckpointView;
-	readonly deferred: boolean;
-	readonly actions: FloorRowActions;
-}
-
-/** 独立 memo 化的用户楼层：流式输出每 token 期间绝不触发历史用户楼重绘。 */
-export const MemoUserFloorRow = memo(function UserFloorRow({
-	storyId,
-	node,
-	meta,
-	siblingIds,
-	busy,
-	showGenerateReply,
-	menuOpen,
-	touched,
-	checkpoint,
-	deferred,
-	actions,
-}: UserFloorRowProps) {
-	const candidateCount = node.candidateCount ?? 1;
-	const candidateIndex = node.candidateIndex ?? 1;
-	const isDirectorCue = node.turnKind === "director_cue";
-	const oocText = node.oocDirective?.trim() ?? "";
-	const baseClass = isDirectorCue ? "said director-cue" : "said";
-	const className = deferred ? `${baseClass} flr-deferred` : baseClass;
-
-	return (
-		<div
-			className={className}
-			id={`floor-${node.id}`}
-			data-touched={touched ? "true" : undefined}
-			data-menu-open={menuOpen ? "true" : undefined}
-			onPointerDown={(event) => {
-				if (event.pointerType === "touch") actions.touchNode(node.id);
-			}}
-		>
-			<div className="said-bubble">
-				{isDirectorCue ? (
-					<details className="director-cue-badge">
-						<summary>
-							<span className="pill gold">OOC</span>
-						</summary>
-						<p>{oocText !== "" ? oocText : node.raw}</p>
-					</details>
-				) : (
-					<>
-						<p>{node.raw}</p>
-						{oocText !== "" ? (
-							<details className="ooc-note-pill">
-								<summary className="pill mute">附带 OOC</summary>
-								<p>{oocText}</p>
-							</details>
-						) : null}
-					</>
-				)}
-			</div>
-			<div
-				className="said-acts"
-				data-node-id={node.id}
-				data-candidates={candidateCount > 1 ? "" : undefined}
-				aria-label="这一句的操作"
-			>
-				<FloorSwipeControl
-					nodeId={node.id}
-					storyId={storyId}
-					currentRaw={node.raw}
-					candidateCount={candidateCount}
-					candidateIndex={candidateIndex}
-					siblingIds={siblingIds}
-					busy={busy}
-					onSelectCandidate={actions.switchBranch}
-					onCreateCandidate={actions.createSwipeCandidate}
-					onEditCandidate={actions.editNodeCandidate}
-					renderTriggers={({ swipeNav, openCreate, openEdit }) => (
-						<>
-							{swipeNav}
-							{checkpoint !== undefined ? (
-								<button
-									type="button"
-									className="pill teal"
-									title={`命名存档点：${checkpoint.label}`}
-									onClick={() =>
-										actions.openCheckpointDialog(node.id, meta?.no)
-									}
-								>
-									存档点 · {checkpoint.label}
-								</button>
-							) : null}
-							{showGenerateReply ? (
-								<button
-									type="button"
-									className="btn sm"
-									title="为这条发言生成回复"
-									onClick={() => actions.retryNode(node.id)}
-								>
-									生成回复
-								</button>
-							) : null}
-							<span className="flr-hover-tools">
-								{openEdit === undefined ? null : (
-									<button
-										type="button"
-										className="btn ghost sm"
-										aria-label="整楼编辑"
-										title="修改整楼内容并保存为新版本"
-										disabled={busy}
-										onClick={openEdit}
-									>
-										整楼编辑
-									</button>
-								)}
-								<button
-									type="button"
-									className="btn ghost sm"
-									aria-label="复制本楼内容"
-									title="复制本楼正文"
-									onClick={() => void actions.copyFloorText(node.raw)}
-								>
-									复制
-								</button>
-								<span className="flr-more-wrap">
-									<button
-										type="button"
-										className="btn ghost sm flr-more-btn"
-										aria-label="更多楼层操作"
-										title="更多楼层操作"
-										aria-haspopup="menu"
-										aria-expanded={menuOpen}
-										onClick={(event) => {
-											event.stopPropagation();
-											actions.toggleMoreMenu(node.id);
-										}}
-									>
-										⋯
-									</button>
-									{menuOpen ? (
-										<div
-											className="flr-more-menu"
-											role="menu"
-											aria-label="更多操作"
-										>
-											<button
-												type="button"
-												role="menuitem"
-												disabled={busy}
-												title={
-													checkpoint !== undefined
-														? "重命名或移除当前楼层的存档点"
-														: "将当前楼层设为命名存档点，便于在分支树中快速定位"
-												}
-												onClick={() => {
-													actions.closeMoreMenu();
-													actions.openCheckpointDialog(node.id, meta?.no);
-												}}
-											>
-												{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
-											</button>
-											<button
-												type="button"
-												role="menuitem"
-												disabled={busy}
-												title="从本楼复制主线历史与状态，创建独立的新故事"
-												onClick={() => {
-													actions.closeMoreMenu();
-													actions.openForkDialog(node.id, meta?.no);
-												}}
-											>
-												从这里分叉为新故事
-											</button>
-											<button
-												type="button"
-												role="menuitem"
-												disabled={busy}
-												title="在当前位置新增一个可选版本，保留原版本"
-												onClick={() => {
-													actions.closeMoreMenu();
-													openCreate();
-												}}
-											>
-												新增版本
-											</button>
-											{node.parentId !== null ? (
-												<button
-													type="button"
-													role="menuitem"
-													disabled={busy}
-													title="回退到此楼层并从这里继续分支"
-													onClick={() => {
-														actions.closeMoreMenu();
-														actions.branchHere(node.id, meta?.no);
-													}}
-												>
-													停在此处
-												</button>
-											) : null}
-										</div>
-									) : null}
-								</span>
-							</span>
-						</>
-					)}
-				/>
-			</div>
-		</div>
-	);
-});
-
-export interface AssistantFloorRowProps {
-	readonly storyId: string;
-	readonly node: PathNode;
-	readonly meta: FloorMeta | undefined;
-	readonly parsedItems: readonly DisplayedContent[];
-	readonly frame: FloorRenderView | undefined;
-	readonly siblingIds: readonly string[];
-	readonly busy: boolean;
-	readonly isLastAssistant: boolean;
-	readonly lastRef: RefObject<HTMLElement | null> | undefined;
-	readonly statusOn: boolean;
-	readonly visualStageEnabled: boolean;
-	readonly workflows: ImageWorkflowsView["workflows"];
-	readonly sandboxData: StorySandboxView | null;
-	readonly headNodeId: string | null;
-	readonly headRevision: number | undefined;
-	readonly menuOpen: boolean;
-	readonly touched: boolean;
-	readonly isBookmarked: boolean;
-	readonly checkpoint?: StoryCheckpointView;
-	readonly isJumped: boolean;
-	readonly isNotesOpen: boolean;
-	readonly isHiddenRevealed: boolean;
-	readonly isRawView: boolean;
-	readonly isOrganizing: boolean;
-	readonly imageHintText: string | null;
-	readonly whyOpen: boolean;
-	readonly activeUndoKey: string | null;
-	readonly activeFix: FixDraftState | null;
-	readonly fixText: string;
-	readonly fixBusy: boolean;
-	readonly ttsActive: boolean;
-	readonly ttsActiveParagraph: number | null;
-	readonly ttsStatus: TtsPlaybackState["status"] | null;
-	readonly ttsSpeakers: ReadonlyMap<number, TtsAttributedParagraph> | undefined;
-	readonly deferred: boolean;
-	readonly actions: FloorRowActions;
-}
-
-/** 独立 memo 化的助手楼层：严格按单楼切片 props 比较，流式每 token 0 次触发历史楼层重绘。 */
-export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
-	storyId,
-	node,
-	meta,
-	parsedItems,
-	frame,
-	siblingIds,
-	busy,
-	isLastAssistant,
-	lastRef,
-	statusOn,
-	visualStageEnabled,
-	workflows,
-	sandboxData,
-	headNodeId,
-	headRevision,
-	menuOpen,
-	touched,
-	isBookmarked,
-	checkpoint,
-	isJumped,
-	isNotesOpen,
-	isHiddenRevealed,
-	isRawView,
-	isOrganizing,
-	imageHintText,
-	whyOpen,
-	activeUndoKey,
-	activeFix,
-	fixText,
-	fixBusy,
-	ttsActive,
-	ttsActiveParagraph,
-	ttsStatus,
-	ttsSpeakers,
-	deferred,
-	actions,
-}: AssistantFloorRowProps) {
-	const candidateCount = node.candidateCount ?? 1;
-	const candidateIndex = node.candidateIndex ?? 1;
-	const cleanProse = useMemo(() => extractCleanProse(node.raw), [node.raw]);
-	const hasRawDiff = cleanProse !== node.raw.trim();
-
-	const ttsProps = useMemo<ProseTtsProps | undefined>(() => {
-		if (!ttsActive) return undefined;
-		return {
-			activeParagraph: ttsActiveParagraph,
-			status: ttsStatus,
-			speakers: ttsSpeakers,
-			onToggleParagraph: (paragraphIndex, text, speaker) =>
-				actions.toggleTtsParagraph(node.id, paragraphIndex, text, speaker),
-		};
-	}, [ttsActive, ttsActiveParagraph, ttsStatus, ttsSpeakers, actions, node.id]);
-
-	return (
-		<div
-			className={deferred ? "flr-block flr-deferred" : "flr-block"}
-			data-touched={touched ? "true" : undefined}
-			data-menu-open={menuOpen ? "true" : undefined}
-			onPointerDown={(event) => {
-				if (event.pointerType === "touch") actions.touchNode(node.id);
-			}}
-		>
-			{meta?.slate ? (
-				<div className="slate">
-					<i />
-					<span>第 {meta.slate.scene} 场</span>
-					{meta.slate.change ? <span>{meta.slate.change}</span> : null}
-					<span className="who">
-						在场：{meta.slate.present.join("、") || "—"}
-					</span>
-				</div>
-			) : null}
-			<article
-				className={isJumped ? "flr is-jumped" : "flr"}
-				id={`floor-${node.id}`}
-				ref={isLastAssistant ? lastRef : undefined}
-			>
-				<div className="prose-col">
-					<div
-						className="flr-acts flr-head-bar"
-						data-node-id={node.id}
-						data-candidates={candidateCount > 1 ? "" : undefined}
-						aria-label={`第 ${meta?.no ?? "?"} 楼的操作`}
-					>
-						<FloorSwipeControl
-							nodeId={node.id}
-							storyId={storyId}
-							currentRaw={node.raw}
-							candidateCount={candidateCount}
-							candidateIndex={candidateIndex}
-							siblingIds={siblingIds}
-							busy={busy}
-							onSelectCandidate={actions.switchBranch}
-							onCreateCandidate={actions.createSwipeCandidate}
-							onEditCandidate={actions.editNodeCandidate}
-							renderTriggers={({ swipeNav, openCreate, openEdit }) => (
-								<>
-									<span className="flr-head-left">
-										{meta !== undefined ? (
-											<span className="flr-no-pill">第 {meta.no} 楼</span>
-										) : null}
-										{swipeNav}
-										{isBookmarked ? (
-											<button
-												type="button"
-												className="flr-bookmark-pill"
-												aria-label="查看故事书签"
-												title="查看已收藏书签"
-												onClick={actions.openBookmarks}
-											>
-												★ 书签
-											</button>
-										) : null}
-										{checkpoint !== undefined ? (
-											<button
-												type="button"
-												className="pill teal"
-												aria-label={`管理存档点 ${checkpoint.label}`}
-												title={`命名存档点：${checkpoint.label}`}
-												onClick={() =>
-													actions.openCheckpointDialog(node.id, meta?.no)
-												}
-											>
-												存档点 · {checkpoint.label}
-											</button>
-										) : null}
-										{meta?.notes.some((n) => n.hintAction !== undefined) ? (
-											<button
-												type="button"
-												className="flr-inline-alert"
-												title="打开侧边记录查看一致性提醒"
-												onClick={() => actions.setNotesOn(true)}
-											>
-												⚠ 检出一致性提醒
-											</button>
-										) : null}
-									</span>
-									<span className="flr-hover-tools">
-										{isLastAssistant ? (
-											<button
-												type="button"
-												className="btn ghost sm"
-												aria-label="重写"
-												title="重新生成本楼回复"
-												disabled={busy}
-												aria-expanded={whyOpen}
-												onClick={() => actions.setWhyOpen((value) => !value)}
-											>
-												重写
-											</button>
-										) : null}
-										{openEdit === undefined ? null : (
-											<button
-												type="button"
-												className="btn ghost sm"
-												aria-label="整楼编辑"
-												title="修改整楼内容并保存为新版本"
-												disabled={busy}
-												onClick={openEdit}
-											>
-												整楼编辑
-											</button>
-										)}
-										<button
-											type="button"
-											className="btn ghost sm"
-											aria-label="复制本楼正文"
-											title="复制本楼正文"
-											onClick={() => void actions.copyFloorText(cleanProse)}
-										>
-											复制
-										</button>
-										<span className="flr-more-wrap">
-											<button
-												type="button"
-												className="btn ghost sm flr-more-btn"
-												aria-label="更多楼层操作"
-												title="更多楼层操作"
-												aria-haspopup="menu"
-												aria-expanded={menuOpen}
-												onClick={(event) => {
-													event.stopPropagation();
-													actions.toggleMoreMenu(node.id);
-												}}
-											>
-												⋯
-											</button>
-											{menuOpen ? (
-												<div
-													className="flr-more-menu"
-													role="menu"
-													aria-label="更多楼层操作"
-												>
-													<button
-														type="button"
-														role="menuitem"
-														disabled={busy}
-														title={
-															checkpoint !== undefined
-																? "重命名或取消当前楼层的存档点"
-																: "将当前楼层设为命名存档点，便于在分支树中快速定位"
-														}
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.openCheckpointDialog(node.id, meta?.no);
-														}}
-													>
-														{checkpoint !== undefined
-															? "管理存档点"
-															: "设为存档点"}
-													</button>
-													<button
-														type="button"
-														role="menuitem"
-														disabled={busy}
-														title="从本楼复制主线历史与状态，创建独立的新故事"
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.openForkDialog(node.id, meta?.no);
-														}}
-													>
-														从这里分叉为新故事
-													</button>
-													<button
-														type="button"
-														role="menuitem"
-														title={
-															isBookmarked
-																? "从故事书签移除本楼"
-																: "将本楼加入故事书签"
-														}
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.toggleFloorBookmark(
-																node.id,
-																meta?.no ?? null,
-																node.raw,
-															);
-														}}
-													>
-														{isBookmarked ? "取消书签" : "收藏书签"}
-													</button>
-													<button
-														type="button"
-														role="menuitem"
-														title="在只读视图中查看本楼原始文本"
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.toggleRawView(node.id);
-														}}
-													>
-														{isRawView ? "返回正文" : "查看原文"}
-													</button>
-													{hasRawDiff ? (
-														<button
-															type="button"
-															role="menuitem"
-															title="复制包含原始标签的完整原文"
-															onClick={() => {
-																actions.closeMoreMenu();
-																void actions.copyFloorText(node.raw);
-															}}
-														>
-															复制原文
-														</button>
-													) : null}
-													<button
-														type="button"
-														role="menuitem"
-														disabled={busy}
-														title="在当前楼层新增一个可选版本，保留原版本"
-														onClick={() => {
-															actions.closeMoreMenu();
-															openCreate();
-														}}
-													>
-														新增版本
-													</button>
-													<button
-														type="button"
-														role="menuitem"
-														disabled={busy}
-														title="先在正文中划选文字，再按要求局部改写"
-														onMouseDown={() =>
-															actions.captureSelectionBeforeClick(
-																node.id,
-																node.raw,
-															)
-														}
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.startFix(node.id);
-														}}
-													>
-														划选改写
-													</button>
-													{isLastAssistant ? null : (
-														<button
-															type="button"
-															role="menuitem"
-															disabled={busy}
-															title="从本楼开启新分支，原后续保留在分支树中"
-															onClick={() => {
-																actions.closeMoreMenu();
-																actions.branchHere(node.id, meta?.no);
-															}}
-														>
-															从这里分支
-														</button>
-													)}
-													{visualStageEnabled ? (
-														<button
-															type="button"
-															role="menuitem"
-															disabled={busy || isOrganizing}
-															title="为当前楼层生成场景插图"
-															onClick={() => {
-																actions.closeMoreMenu();
-																actions.organizeImages(node.id);
-															}}
-														>
-															{isOrganizing ? "整理中…" : "画这一幕"}
-														</button>
-													) : null}
-													<button
-														type="button"
-														role="menuitem"
-														disabled={busy}
-														title="查看这一楼发送给模型的完整上下文"
-														onClick={() => {
-															actions.closeMoreMenu();
-															actions.openContextFull(node.id);
-														}}
-													>
-														上下文
-													</button>
-												</div>
-											) : null}
-										</span>
-									</span>
-								</>
-							)}
-						/>
-					</div>
-					{isRawView ? (
-						<div className="flr-raw-view" aria-label="楼层原文只读视图">
-							<div className="flr-raw-head">
-								<span className="muted">原文视图（只读，不修改原文）</span>
-								<div className="flr-raw-acts">
-									<button
-										type="button"
-										className="btn ghost sm"
-										onClick={() => void actions.copyFloorText(node.raw)}
-									>
-										复制原文
-									</button>
-									<button
-										type="button"
-										className="btn sm"
-										onClick={() => actions.toggleRawView(node.id)}
-									>
-										返回正文
-									</button>
-								</div>
-							</div>
-							<pre className="flr-raw-pre">{node.raw}</pre>
-						</div>
-					) : (
-						<div
-							className="prose"
-							data-node-id={node.id}
-							onMouseUp={(event) =>
-								actions.inspectProseSelection(
-									node.id,
-									node.raw,
-									event.currentTarget,
-								)
-							}
-							onKeyUp={(event) =>
-								actions.inspectProseSelection(
-									node.id,
-									node.raw,
-									event.currentTarget,
-								)
-							}
-						>
-							{frame === undefined ? (
-								<>
-									<Prose
-										items={parsedItems}
-										onChooseOption={actions.sendChoice}
-										nodeId={node.id}
-										hideStatus={!statusOn}
-										images={node.images}
-										workflows={workflows}
-										onImagesChanged={actions.reloadPath}
-										tts={ttsProps}
-									/>
-									{meta?.no === 1 && parsedItems.length === 0 ? (
-										<p className="flr-empty">
-											这一楼没有可显示的正文：开场白是空白或只含卡片脚本。直接输入行动就能开始。
-										</p>
-									) : null}
-								</>
-							) : frame.isHidden && !isHiddenRevealed ? (
-								<div className="flr-hidden">
-									<span>该楼层已被卡片脚本设为隐藏（原文未修改）</span>
-									<button
-										type="button"
-										className="btn ghost sm"
-										onClick={() => actions.revealHidden(node.id)}
-									>
-										显示原文
-									</button>
-								</div>
-							) : (
-								<>
-									{frame.isHidden ? (
-										<div className="flr-hidden">
-											<span>当前为隐藏楼层的展开视图</span>
-											<button
-												type="button"
-												className="btn ghost sm"
-												onClick={() => actions.hideRevealed(node.id)}
-											>
-												收起
-											</button>
-										</div>
-									) : null}
-									<Suspense fallback={null}>
-										<FloorFrame
-											storyId={storyId}
-											render={frame}
-											allowedDomainGroups={sandboxData?.allowedDomainGroups}
-											allowedDomains={
-												sandboxData?.allowedDomains ?? EMPTY_DOMAINS
-											}
-											allowDynamicEval={sandboxData?.allowDynamicEval === true}
-											grantedCapabilities={sandboxData?.grantedCapabilities}
-											headNodeId={headNodeId}
-											headRevision={headRevision}
-											onSendMessage={actions.sendChoice}
-											onFillInput={actions.setText}
-											onFloorsMutated={actions.refresh}
-											onRejected={actions.onSandboxRejected}
-										/>
-									</Suspense>
-									{node.images.length > 0 ? (
-										<FloorImageList
-											images={node.images}
-											workflows={workflows}
-											onChanged={actions.reloadPath}
-										/>
-									) : null}
-								</>
-							)}
-						</div>
-					)}
-				</div>
-				<aside className={isNotesOpen ? "notes open" : "notes"}>
-					<span className="fno">第 {meta?.no ?? "?"} 楼</span>
-					{(meta?.notes ?? []).length > 0 ? (
-						<button
-							type="button"
-							className="nmark"
-							aria-expanded={isNotesOpen}
-							title="展开或收起本楼侧边记录"
-							onClick={() => actions.toggleNotes(node.id)}
-						>
-							侧边记录 {meta?.notes.length}
-						</button>
-					) : null}
-					{(meta?.notes ?? []).map((note, index) => (
-						<div
-							// biome-ignore lint/suspicious/noArrayIndexKey: 批注没有稳定的 id
-							key={index}
-							className={note.tone === "gold" ? "note gold" : "note"}
-						>
-							<b>{note.title}</b>
-							{note.text}
-							{note.undoLineId === undefined ? null : (
-								<>
-									<br />
-									{activeUndoKey === `${node.id}:${index}` ? (
-										<span className="undo-choice">
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() => actions.undo(node.id, false)}
-											>
-												仅撤回
-											</button>
-											{isLastAssistant ? (
-												<button
-													type="button"
-													disabled={busy}
-													onClick={() => actions.undo(node.id, true)}
-												>
-													撤回并重写
-												</button>
-											) : null}
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() => actions.setUndoFor(null)}
-											>
-												取消
-											</button>
-										</span>
-									) : (
-										<button
-											type="button"
-											disabled={busy}
-											onClick={() => actions.setUndoFor(`${node.id}:${index}`)}
-										>
-											撤回
-										</button>
-									)}
-								</>
-							)}
-							{note.hintAction === undefined ? null : (
-								<>
-									<br />
-									<span className="undo-choice">
-										<button
-											type="button"
-											disabled={busy}
-											onClick={() => actions.startFix(node.id)}
-										>
-											局部改写
-										</button>
-										{isLastAssistant ? (
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() =>
-													actions.reroll(
-														note.hintAction?.kind === "suspectedOoc"
-															? "off-character"
-															: "ignored-instruction",
-														note.hintAction?.reason ?? "修改本楼问题",
-													)
-												}
-											>
-												按此原因重写
-											</button>
-										) : null}
-									</span>
-								</>
-							)}
-						</div>
-					))}
-				</aside>
-			</article>
-			{imageHintText !== null ? (
-				<output className="image-hint">
-					{imageHintText}{" "}
-					<TLink to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}>
-						去故事设置
-					</TLink>
-				</output>
-			) : null}
-			{isLastAssistant && whyOpen ? (
-				<div className="why">
-					<span>重写原因（可选）</span>
-					<button
-						type="button"
-						className="chip"
-						disabled={busy}
-						onClick={() => actions.reroll(null, "")}
-					>
-						直接重写
-					</button>
-					{WHY.map((item) => (
-						<button
-							type="button"
-							className="chip"
-							key={item.reason}
-							disabled={busy}
-							onClick={() => actions.reroll(item.reason, item.label)}
-						>
-							{item.label}
-						</button>
-					))}
-				</div>
-			) : null}
-			{activeFix !== null ? (
-				<form
-					className="fixbox"
-					aria-label={
-						activeFix.mode === "truncate_continue"
-							? "从此处截断续写"
-							: "划选改写"
-					}
-					onSubmit={(event) => {
-						event.preventDefault();
-						actions.submitFix();
-					}}
-				>
-					<label>
-						<span>
-							{activeFix.mode === "truncate_continue"
-								? "截断锚点（将保留此处之前并从头续写之后）"
-								: "要改写的原文（可先划选正文自动填入）"}
-						</span>
-						<textarea
-							rows={2}
-							value={activeFix.quote}
-							placeholder="请先在正文中划选文字，或在此粘贴原句"
-							onChange={(event) => {
-								const nextQuote = event.target.value;
-								const nextRange = resolveUniqueSelectionRange(
-									node.raw,
-									nextQuote,
-								);
-								const { range: _prevRange, ...rest } = activeFix;
-								actions.setFix({
-									...rest,
-									quote: nextQuote,
-									...(nextRange === undefined ? {} : { range: nextRange }),
-								});
-							}}
-						/>
-					</label>
-					<label>
-						<span>
-							{activeFix.mode === "truncate_continue"
-								? "续写要求（可选）"
-								: "改成什么样"}
-						</span>
-						<textarea
-							rows={2}
-							value={fixText}
-							placeholder={
-								activeFix.mode === "truncate_continue"
-									? "从此处往后怎么展开（留空则按当前剧情自然续写）"
-									: "改成…"
-							}
-							onChange={(event) => actions.setFixText(event.target.value)}
-						/>
-					</label>
-					<label
-						style={{
-							display: "flex",
-							alignItems: "center",
-							gap: 6,
-							fontSize: "0.85rem",
-						}}
-					>
-						<input
-							type="checkbox"
-							checked={activeFix.persistWill}
-							onChange={(event) =>
-								actions.setFix({
-									...activeFix,
-									persistWill: event.target.checked,
-								})
-							}
-						/>
-						<span>将这次改写要求设为持久偏好</span>
-					</label>
-					<div className="fixbox-acts">
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={() => actions.setFix(null)}
-							disabled={fixBusy}
-						>
-							取消
-						</button>
-						<button
-							type="submit"
-							className="btn gold sm"
-							disabled={
-								fixBusy ||
-								activeFix.quote.trim() === "" ||
-								(activeFix.mode === "replace" && fixText.trim() === "")
-							}
-						>
-							{fixBusy
-								? "改写中…"
-								: activeFix.mode === "truncate_continue"
-									? "截断并续写"
-									: "只改这一段"}
-						</button>
-					</div>
-				</form>
-			) : null}
-		</div>
-	);
-});
 
 /** 独立流式楼层兄弟组件：把秒表计数与逐 token 渲染局限在末尾，不触发任何历史楼层重绘。 */
 function StreamingFloorSection({
@@ -1341,26 +322,14 @@ export function PlayFloorList({
 		Readonly<Record<string, StoryCheckpointView>>
 	>({});
 	const effectiveCheckpoints = checkpoints ?? localCheckpoints;
-	const [checkpointDraft, setCheckpointDraft] = useState<{
-		readonly nodeId: string;
-		readonly floorNo: number | undefined;
-		readonly label: string;
-		readonly existing: boolean;
-		readonly busy: boolean;
-		readonly error: string | null;
-	} | null>(null);
-	const [forkDraft, setForkDraft] = useState<{
-		readonly nodeId: string;
-		readonly floorNo: number | undefined;
-		readonly title: string;
-		readonly busy: boolean;
-		readonly error: string | null;
-		readonly result: ForkStoryResponse | null;
-	} | null>(null);
+	const [checkpointDraft, setCheckpointDraft] =
+		useState<CheckpointDraftState | null>(null);
+	const [forkDraft, setForkDraft] = useState<ForkDraftState | null>(null);
 	const [fix, setFix] = useState<FixDraftState | null>(null);
 	const [selectionPop, setSelectionPop] = useState<ProseSelectionTarget | null>(
 		null,
 	);
+	const [illustratingSelection, setIllustratingSelection] = useState(false);
 	const [fixText, setFixText] = useState("");
 	const [fixBusy, setFixBusy] = useState(false);
 	const [undoFor, setUndoFor] = useState<string | null>(null);
@@ -1404,6 +373,7 @@ export function PlayFloorList({
 		setSandboxDismissed(false);
 		setFix(null);
 		setSelectionPop(null);
+		setIllustratingSelection(false);
 		setUndoFor(null);
 		setRevealedHidden(new Set());
 		setRawViewNodeIds(new Set());
@@ -1806,6 +776,53 @@ export function PlayFloorList({
 		return ok;
 	};
 
+	/** 启用视觉舞台时，直接按选中段落上下文向现有插图队列登记一张配图。 */
+	const illustrateSelection = async (
+		target: ProseSelectionTarget,
+	): Promise<boolean> => {
+		if (!session.visualStageEnabled || illustratingSelection) return false;
+		const node = session.nodes.find((item) => item.id === target.nodeId);
+		if (node === undefined) return false;
+		const { scene, paragraphIndex } = extractSelectionImageScene(
+			node.raw,
+			target,
+		);
+		if (scene === "") {
+			toast("选中内容没有可用于配图的正文");
+			return false;
+		}
+		const meta = metaById.get(node.id);
+		const characters = pickSelectionImageCharacters(
+			scene,
+			meta?.slate?.present ?? [],
+		);
+		setIllustratingSelection(true);
+		try {
+			await api.call<NodeImageRecord>(
+				"POST",
+				`/api/nodes/${encodeURIComponent(node.id)}/images`,
+				{
+					scene,
+					...(characters.length > 0 ? { characters } : {}),
+				},
+			);
+			setSelectionPop(null);
+			window.getSelection()?.removeAllRanges();
+			session.reloadPath();
+			toast(
+				paragraphIndex !== null
+					? `已为第 ${paragraphIndex} 段排入配图生成`
+					: "已为选中段落排入配图生成",
+			);
+			return true;
+		} catch (error) {
+			toast(errorText(error));
+			return false;
+		} finally {
+			setIllustratingSelection(false);
+		}
+	};
+
 	const submitFix = async () => {
 		if (fix === null) return;
 		setFixBusy(true);
@@ -1863,21 +880,6 @@ export function PlayFloorList({
 			return next;
 		});
 	};
-
-	useEffect(() => {
-		if (checkpointDraft === null && forkDraft === null) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.key !== "Escape") return;
-			event.preventDefault();
-			if (checkpointDraft !== null && !checkpointDraft.busy) {
-				setCheckpointDraft(null);
-			} else if (forkDraft !== null && !forkDraft.busy) {
-				setForkDraft(null);
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [checkpointDraft, forkDraft]);
 
 	const openCheckpointDialog = (
 		nodeId: string,
@@ -2423,6 +1425,12 @@ export function PlayFloorList({
 							applySelectionDirectEdit(selectionPop, replacement)
 						}
 						onDirectDelete={() => applySelectionDirectEdit(selectionPop, "")}
+						onIllustrate={
+							session.visualStageEnabled
+								? () => illustrateSelection(selectionPop)
+								: undefined
+						}
+						illustrating={illustratingSelection}
 						onViewRaw={() => {
 							toggleRawView(selectionPop.nodeId);
 							setSelectionPop(null);
@@ -2450,306 +1458,26 @@ export function PlayFloorList({
 				)}
 				<div ref={session.bottomRef} aria-hidden="true" />
 			</div>
-			{checkpointDraft !== null ? (
-				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
-				<div
-					className="scrim"
-					onClick={(event) => {
-						if (event.target === event.currentTarget && !checkpointDraft.busy) {
-							setCheckpointDraft(null);
-						}
-					}}
-				>
-					<div
-						className="card"
-						// biome-ignore lint/a11y/useSemanticElements: 受控弹窗按状态挂载
-						role="dialog"
-						aria-modal="true"
-						aria-label={
-							checkpointDraft.existing ? "管理命名存档点" : "设为命名存档点"
-						}
-						style={{
-							width: "min(440px, 100%)",
-							padding: 18,
-							background: "var(--sheet)",
-							boxShadow: "var(--lift)",
-							display: "grid",
-							gap: 12,
-						}}
-					>
-						<form
-							style={{ display: "grid", gap: 12 }}
-							onSubmit={(event) => {
-								event.preventDefault();
-								void submitCheckpoint();
-							}}
-						>
-							<div
-								style={{
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "space-between",
-									gap: 8,
-								}}
-							>
-								<h3 style={{ margin: 0 }}>
-									{checkpointDraft.existing ? "管理存档点" : "设为存档点"}
-									{checkpointDraft.floorNo !== undefined
-										? ` · 第 ${checkpointDraft.floorNo} 楼`
-										: ""}
-								</h3>
-								<button
-									type="button"
-									className="btn ghost sm"
-									disabled={checkpointDraft.busy}
-									onClick={() => setCheckpointDraft(null)}
-								>
-									关闭
-								</button>
-							</div>
-							<p className="muted" style={{ margin: 0, fontSize: 13 }}>
-								为该楼层标记易识别的名称，方便在分支树中筛选、回跳或分叉。
-							</p>
-							<label style={{ display: "grid", gap: 6 }}>
-								<span className="muted" style={{ fontSize: 13 }}>
-									存档点名称
-								</span>
-								<input
-									type="text"
-									className="v4in"
-									maxLength={80}
-									placeholder="例：城门决裂前 / 进入藏书室"
-									value={checkpointDraft.label}
-									disabled={checkpointDraft.busy}
-									onChange={(event) =>
-										setCheckpointDraft((prev) =>
-											prev === null
-												? null
-												: { ...prev, label: event.target.value, error: null },
-										)
-									}
-									onKeyDown={(event) => {
-										if (event.key === "Enter" && isImeComposing(event)) {
-											event.preventDefault();
-										}
-									}}
-								/>
-							</label>
-							{checkpointDraft.error !== null ? (
-								<div className="v4err" role="alert">
-									{checkpointDraft.error}
-								</div>
-							) : null}
-							<div
-								style={{
-									display: "flex",
-									flexWrap: "wrap",
-									justifyContent: "space-between",
-									gap: 8,
-								}}
-							>
-								{checkpointDraft.existing ? (
-									<button
-										type="button"
-										className="btn ghost sm danger-text"
-										disabled={checkpointDraft.busy}
-										onClick={() => void removeCheckpoint()}
-									>
-										取消存档点
-									</button>
-								) : (
-									<span />
-								)}
-								<div style={{ display: "flex", gap: 8 }}>
-									<button
-										type="button"
-										className="btn ghost sm"
-										disabled={checkpointDraft.busy}
-										onClick={() => setCheckpointDraft(null)}
-									>
-										取消
-									</button>
-									<button
-										type="submit"
-										className="btn gold sm"
-										disabled={
-											checkpointDraft.busy ||
-											checkpointDraft.label.trim().length === 0
-										}
-									>
-										{checkpointDraft.busy ? "保存中…" : "保存存档点"}
-									</button>
-								</div>
-							</div>
-						</form>
-					</div>
-				</div>
-			) : null}
-			{forkDraft !== null ? (
-				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
-				<div
-					className="scrim"
-					onClick={(event) => {
-						if (event.target === event.currentTarget && !forkDraft.busy) {
-							setForkDraft(null);
-						}
-					}}
-				>
-					<div
-						className="card"
-						// biome-ignore lint/a11y/useSemanticElements: 受控弹窗按状态挂载
-						role="dialog"
-						aria-modal="true"
-						aria-label="从这里分叉为新故事"
-						style={{
-							width: "min(460px, 100%)",
-							padding: 18,
-							background: "var(--sheet)",
-							boxShadow: "var(--lift)",
-							display: "grid",
-							gap: 12,
-						}}
-					>
-						<div
-							style={{
-								display: "flex",
-								alignItems: "center",
-								justifyContent: "space-between",
-								gap: 8,
-							}}
-						>
-							<h3 style={{ margin: 0 }}>
-								{forkDraft.result !== null
-									? "分叉故事已创建"
-									: "从这里分叉为新故事"}
-							</h3>
-							<button
-								type="button"
-								className="btn ghost sm"
-								disabled={forkDraft.busy}
-								onClick={() => setForkDraft(null)}
-							>
-								关闭
-							</button>
-						</div>
-						{forkDraft.result !== null ? (
-							<>
-								<p style={{ margin: 0 }}>
-									已创建独立故事「{forkDraft.result.story.title}
-									」（包含从开局至第 {forkDraft.result.origin.floor} 楼，共{" "}
-									{forkDraft.result.nodeCount} 楼，并保留原故事回链）。
-								</p>
-								<div
-									style={{
-										display: "flex",
-										flexWrap: "wrap",
-										justifyContent: "flex-end",
-										gap: 8,
-									}}
-								>
-									<button
-										type="button"
-										className="btn ghost sm"
-										onClick={() => setForkDraft(null)}
-									>
-										留在当前故事
-									</button>
-									{onOpenStory !== undefined ? (
-										<button
-											type="button"
-											className="btn gold sm"
-											onClick={() => {
-												const targetId = forkDraft.result?.story.id;
-												setForkDraft(null);
-												if (targetId !== undefined) onOpenStory(targetId);
-											}}
-										>
-											打开新故事
-										</button>
-									) : (
-										<TLink
-											className="btn gold sm"
-											to={`/stories/${encodeURIComponent(forkDraft.result.story.id)}/play`}
-											onClick={() => setForkDraft(null)}
-										>
-											打开新故事
-										</TLink>
-									)}
-								</div>
-							</>
-						) : (
-							<form
-								style={{ display: "grid", gap: 12 }}
-								onSubmit={(event) => {
-									event.preventDefault();
-									void confirmForkStory();
-								}}
-							>
-								<p className="muted" style={{ margin: 0, fontSize: 13 }}>
-									将从
-									{forkDraft.floorNo !== undefined
-										? `第 ${forkDraft.floorNo} 楼`
-										: "当前楼层"}
-									复制开局至此处的有效主线楼层、角色、世界设定与当前状态为独立新故事。原故事与后续分支保持不变。
-								</p>
-								<label style={{ display: "grid", gap: 6 }}>
-									<span className="muted" style={{ fontSize: 13 }}>
-										新故事标题
-									</span>
-									<input
-										type="text"
-										className="v4in"
-										maxLength={200}
-										value={forkDraft.title}
-										disabled={forkDraft.busy}
-										onChange={(event) =>
-											setForkDraft((prev) =>
-												prev === null
-													? null
-													: { ...prev, title: event.target.value, error: null },
-											)
-										}
-										onKeyDown={(event) => {
-											if (event.key === "Enter" && isImeComposing(event)) {
-												event.preventDefault();
-											}
-										}}
-									/>
-								</label>
-								{forkDraft.error !== null ? (
-									<div className="v4err" role="alert">
-										{forkDraft.error}
-									</div>
-								) : null}
-								<div
-									style={{
-										display: "flex",
-										flexWrap: "wrap",
-										justifyContent: "flex-end",
-										gap: 8,
-									}}
-								>
-									<button
-										type="button"
-										className="btn ghost sm"
-										disabled={forkDraft.busy}
-										onClick={() => setForkDraft(null)}
-									>
-										取消
-									</button>
-									<button
-										type="submit"
-										className="btn gold sm"
-										disabled={forkDraft.busy}
-									>
-										{forkDraft.busy ? "分叉中…" : "确认分叉"}
-									</button>
-								</div>
-							</form>
-						)}
-					</div>
-				</div>
-			) : null}
+			<FloorActionDialogs
+				checkpointDraft={checkpointDraft}
+				onChangeCheckpointLabel={(label) =>
+					setCheckpointDraft((prev) =>
+						prev === null ? null : { ...prev, label, error: null },
+					)
+				}
+				onCloseCheckpoint={() => setCheckpointDraft(null)}
+				onSubmitCheckpoint={() => void submitCheckpoint()}
+				onRemoveCheckpoint={() => void removeCheckpoint()}
+				forkDraft={forkDraft}
+				onChangeForkTitle={(title) =>
+					setForkDraft((prev) =>
+						prev === null ? null : { ...prev, title, error: null },
+					)
+				}
+				onCloseFork={() => setForkDraft(null)}
+				onConfirmFork={() => void confirmForkStory()}
+				onOpenStory={onOpenStory}
+			/>
 			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
 				<output className="sandbox-notice">
 					<div className="sandbox-notice-head">

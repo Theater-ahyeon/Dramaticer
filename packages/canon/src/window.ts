@@ -142,12 +142,28 @@ function voiceLines(
 	return lines;
 }
 
-/** 原文与玩家改过的段落同样按单件上限截断。 */
-function truncateParagraphs(paragraphs: readonly string[]): string[] {
-	const joined = paragraphs.join("\n");
-	if (joined.length === 0) return [];
-	if (joined.length <= CANON_EVENT_TEXT_MAX_CHARS) return [joined];
-	return [`${joined.slice(0, CANON_EVENT_TEXT_MAX_CHARS)}…`];
+/**
+ * 按单件预算保留完整自然段，绝不在段落中途截断句子；
+ * 至少完整保留首段，其余自然段按预算整段纳入。
+ */
+export function selectWholeParagraphs(
+	paragraphs: readonly string[],
+	maxChars = CANON_EVENT_TEXT_MAX_CHARS,
+): string[] {
+	const cleaned = paragraphs
+		.map((paragraph) => paragraph.trim())
+		.filter((paragraph) => paragraph.length > 0);
+	if (cleaned.length === 0) return [];
+	const selected: string[] = [];
+	let used = 0;
+	for (const paragraph of cleaned) {
+		const nextUsed =
+			selected.length === 0 ? paragraph.length : used + 1 + paragraph.length;
+		if (selected.length > 0 && nextUsed > maxChars) break;
+		selected.push(paragraph);
+		used = nextUsed;
+	}
+	return selected;
 }
 
 function renderEventBlock(input: {
@@ -181,7 +197,11 @@ function renderEventBlock(input: {
 		if (rendered.length > 0) lines.push("话术：", ...rendered);
 	}
 	if (mode === "full_text" && paragraphs.length > 0) {
-		lines.push("原文：", ...paragraphs);
+		const paraRef =
+			event.paragraphStart === event.paragraphEnd
+				? `第 ${event.chapterOrdinal} 章 · 第 ${event.paragraphStart} 段`
+				: `第 ${event.chapterOrdinal} 章 · 第 ${event.paragraphStart}–${event.paragraphEnd} 段`;
+		lines.push(`原文（${paraRef}）：`, ...paragraphs);
 	}
 	return {
 		event,
@@ -230,7 +250,7 @@ export function buildCanonWindow(
 			voices: effective.voices,
 			paragraphs:
 				resolved.binding.windowMode === "full_text"
-					? truncateParagraphs(effective.passage)
+					? selectWholeParagraphs(effective.passage)
 					: [],
 			mode: resolved.binding.windowMode,
 			includeVoices: true,
