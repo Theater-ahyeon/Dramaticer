@@ -8,6 +8,7 @@ import {
 	type LlmClient,
 	type LlmMessage,
 	NO_CONTINUATION,
+	buildPromptCacheKey,
 } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
@@ -215,7 +216,12 @@ export async function compactAssistantConversation(
 	if (boundary <= 0) return null;
 	const omitted = effective.slice(0, boundary);
 	const remaining = effective.slice(boundary);
-	const summary = await requestCompactionSummary(options, latest, omitted);
+	const summary = await requestCompactionSummary(
+		options,
+		conversation.storyId ?? `assistant:${options.conversationId}`,
+		latest,
+		omitted,
+	);
 	const after = estimateAssistantContext({
 		systemPrompt: options.systemPrompt,
 		messages: remaining,
@@ -275,6 +281,7 @@ function selectCompactionBoundary(
 
 async function requestCompactionSummary(
 	options: CompactAssistantConversationOptions,
+	cacheScopeId: string,
 	latest: AssistantCompaction | null,
 	omitted: readonly AssistantMessage[],
 ): Promise<string> {
@@ -302,6 +309,12 @@ async function requestCompactionSummary(
 			model: options.model,
 			temperature: 0,
 			maxTokens: options.maxTokens,
+			cacheBreakpoints: {
+				bp1MessageIndex: 0,
+				bp2MessageIndex: null,
+				bp3MessageIndex: null,
+			},
+			promptCacheKey: buildPromptCacheKey(cacheScopeId, "assistant"),
 			signal: options.signal,
 		},
 		NO_CONTINUATION,
@@ -326,6 +339,7 @@ async function requestCompactionSummary(
 		firstTokenMs: null,
 		durationMs: Math.max(0, Date.now() - startedAt),
 		estimated: resolvedUsage.estimated,
+		storyId: cacheScopeId,
 	});
 	const summary = result.text.trim();
 	if (summary.length === 0) {

@@ -260,6 +260,11 @@ describe("写作要求记进上下文构成", () => {
 			model: "fake",
 		});
 
+		const writingTraceEntry = result.trace.context.entries.find(
+			(entry) => entry.segmentId === "writing:写作选项",
+		);
+		expect(writingTraceEntry?.zone).toBe("coldPrefix");
+
 		const breakdown = readContextBreakdown(store, result.node.id);
 		if (breakdown === null) throw new Error("缺少上下文构成");
 		const other = breakdown.categories.find((item) => item.id === "other");

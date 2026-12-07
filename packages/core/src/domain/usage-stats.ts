@@ -50,6 +50,8 @@ export interface LlmUsageEventInput {
 	readonly sourceRef?: string | null;
 	/** 关联的后台任务行 id（用于与旧 `background_jobs` 汇总列去重）。 */
 	readonly backgroundJobId?: number | null;
+	/** 可选内部故事/会话归属标识（仅用于稳态缓存命中率排除首轮冷启动，绝不对外暴露，严守 I2）。 */
+	readonly storyId?: string | null;
 }
 
 export interface LlmUsageEventRecord {
@@ -83,6 +85,8 @@ export interface CoreUsageStatsSummary {
 	readonly cachedTokens: number;
 	readonly cacheMeasuredPromptTokens: number;
 	readonly cacheHitRate: number | null;
+	/** 排除冷启动首轮（每个 storyId + role 首次且 cachedTokens === 0 的调用）后的稳态缓存命中率。 */
+	readonly steadyCacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
 	readonly backgroundCalls: number;
@@ -141,6 +145,8 @@ export interface CoreUsageStatsRoleEntry {
 	readonly totalTokens: number;
 	readonly cachedTokens: number;
 	readonly cacheHitRate: number | null;
+	/** 排除冷启动首轮（每个 storyId + role 首次且 cachedTokens === 0 的调用）后的稳态缓存命中率。 */
+	readonly steadyCacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
 }

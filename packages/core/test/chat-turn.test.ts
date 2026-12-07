@@ -150,17 +150,18 @@ describe("runChatTurn", () => {
 		expect(request.model).toBe("fake");
 		expect(request.messages.map((message) => message.role)).toEqual([
 			"system",
+			"system",
 			"assistant",
 			"user",
 			"system",
-			"system",
 		]);
 		expect(request.messages[0]?.content).toBe("你扮演山神。");
-		expect(request.messages[1]?.content).toBe("你好，旅人。");
-		expect(request.messages[2]?.content).toBe("我推开山门。");
-		expect(request.messages[3]?.content).toContain("【写作要求】");
+		expect(request.messages[1]?.content).toContain("【写作要求】");
+		expect(request.messages[2]?.content).toBe("你好，旅人。");
+		expect(request.messages[3]?.content).toBe("我推开山门。");
 		expect(request.messages[4]?.content).toContain("写作契约");
 		expect(request.messages[4]?.content).not.toContain("<state_update>");
+		expect(request.promptCacheKey).toBe("dramaticer:writer:s1");
 		expect(options[0]?.continuation?.expectedTags).toEqual([
 			"state_update",
 			"plot_note",
@@ -264,6 +265,10 @@ describe("runChatTurn", () => {
 			status: "included",
 		});
 		expect(protocolEntry?.tokens).toBeGreaterThan(0);
+		const writingEntry = trace?.context.entries.find(
+			(entry) => entry.segmentId === "writing:写作选项",
+		);
+		expect(writingEntry?.zone).toBe("coldPrefix");
 	});
 
 	it("Trace 记录 length、未闭合标签与突然中断", async () => {
@@ -406,9 +411,12 @@ describe("runChatTurn", () => {
 			message.content.includes("写作契约"),
 		);
 		expect(protocol?.role).toBe("system");
-		const historyRoles = messages.slice(1, 5).map((message) => message.role);
+		// messages[0] 为角色设定，messages[1] 为冷前缀里的 writing:写作选项，history 从 index 2 开始
+		expect(messages[1]?.role).toBe("system");
+		expect(messages[1]?.content).toContain("【写作要求】");
+		const historyRoles = messages.slice(2, 6).map((message) => message.role);
 		expect(historyRoles).toEqual(["assistant", "user", "assistant", "user"]);
-		expect(messages[5]?.content).toContain("当前状态");
+		expect(messages[6]?.content).toContain("当前状态");
 		const previousReply = messages.find(
 			(message) =>
 				message.role === "assistant" &&

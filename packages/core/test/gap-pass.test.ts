@@ -192,7 +192,14 @@ describe("间隙合并调用任务", () => {
 		const request = requests[0];
 		expect(request?.temperature).toBe(0);
 		expect(request?.messages[0]?.content).toContain("settlement");
-		expect(request?.messages[1]?.content).toContain("最近的玩家消息");
+		expect(request?.messages[1]?.content).toContain("现场分析用的最近楼层");
+		expect(request?.messages.at(-1)?.content).toContain("最近的玩家消息");
+		expect(request?.cacheBreakpoints).toEqual({
+			bp1MessageIndex: 0,
+			bp2MessageIndex: null,
+			bp3MessageIndex: 3,
+		});
+		expect(request?.promptCacheKey).toBe("dramaticer:settler:s1");
 
 		expect(store.getLedgerSettlement("a2")).not.toBeNull();
 		expect(readLedger(store, "a2", ["scene", "current"])).toEqual({
@@ -341,7 +348,11 @@ describe("间隙合并调用任务", () => {
 		await createGapPassHandler()({ store, client, job: jobFor("a2") });
 
 		const system = requests[0]?.messages[0]?.content ?? "";
-		expect(system).not.toContain("settlement");
+		const tail = requests[0]?.messages.at(-1)?.content ?? "";
+		// system 保持纯静态全量规则（锁定 BP1），本轮是否需要 settlement 在末尾「本轮要求」声明
+		expect(system).toContain("settlement");
+		expect(tail).toContain("本轮不要输出：settlement");
+		expect(tail).toContain("没有待结算的楼层，本轮不要输出 settlement 段。");
 		const run = store.getGapPassRun("a2");
 		expect(run?.rejectedSegments).toEqual([]);
 		expect(run?.droppedEntries).toEqual([]);
@@ -438,9 +449,10 @@ describe("间隙合并调用任务", () => {
 		await createGapPassHandler()({ store, client, job: jobFor("a2") });
 
 		const system = requests[0]?.messages[0]?.content ?? "";
-		const user = requests[0]?.messages[1]?.content ?? "";
+		const user = requests[0]?.messages.at(-1)?.content ?? "";
 		expect(system).toContain("beatCompleted");
 		expect(user).toContain("当前拍：beat-1（目标：确认来意）");
+		expect(user.indexOf("结算窗口")).toBeLessThan(user.indexOf("当前台账快照"));
 		expect(store.getDirectorBeatState("a2")).toMatchObject({
 			beatId: "beat-1",
 			completed: true,

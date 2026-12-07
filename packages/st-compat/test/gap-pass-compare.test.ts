@@ -86,8 +86,17 @@ function floorIdsInWindow(content: string): string[] {
 	if (header === null) return [];
 	const start = header.index + (header[0].startsWith("\n") ? 1 : 0);
 	const tail = content.slice(start);
-	const boundary = tail.indexOf("现场分析用的最近楼层");
-	const section = boundary < 0 ? tail : tail.slice(0, boundary);
+	const boundaryMarkers = [
+		"现场分析用的最近楼层",
+		"已有的用户意志",
+		"事件抽取窗口",
+		"当前台账快照",
+	];
+	const boundary = boundaryMarkers
+		.map((marker) => tail.indexOf(marker))
+		.filter((index) => index >= 0)
+		.sort((a, b) => a - b)[0];
+	const section = boundary === undefined ? tail : tail.slice(0, boundary);
 	return [...section.matchAll(/<楼层 id="([^"]+)"/g)].map(
 		(match) => match[1] as string,
 	);
@@ -120,7 +129,9 @@ function fakeClient(mode: SettlementMode): LlmStreamingClient {
 	const client: LlmStreamingClient = {
 		async complete(request: LlmRequest, _options?: LlmCallOptions) {
 			const system = request.messages.find((item) => item.role === "system");
-			const user = request.messages.find((item) => item.role === "user");
+			const user = request.messages
+				.filter((item) => item.role === "user")
+				.at(-1);
 			const systemText =
 				typeof system?.content === "string" ? system.content : "";
 			const userText = typeof user?.content === "string" ? user.content : "";

@@ -187,9 +187,9 @@ describe("局面更新（合并后的每楼后台调用）", () => {
 			client,
 			job: job("a2"),
 		});
-		expect(String(requests[0]?.messages[0]?.content)).not.toContain(
-			"- options：",
-		);
+		const tail = String(requests[0]?.messages.at(-1)?.content);
+		expect(tail).toContain("本轮不要输出：");
+		expect(tail).toContain("options");
 		expect(store.listDirectorCandidateActions("a2")).toEqual([]);
 	});
 

@@ -11,10 +11,11 @@ import {
 	resolveLlmUsageTokens,
 } from "../domain/usage-stats.js";
 import type { LlmToolTransport } from "../llm/channels.js";
-import type {
-	LlmMessage,
-	LlmReasoningLevel,
-	LlmStreamingClient,
+import {
+	type LlmMessage,
+	type LlmReasoningLevel,
+	type LlmStreamingClient,
+	buildPromptCacheKey,
 } from "../llm/types.js";
 import { exportStoryPack } from "../plugins/story-pack-codec.js";
 import { buildStoredStorySkill, writeStorySkills } from "../settings/skills.js";
@@ -163,10 +164,17 @@ export async function runWorldsmithTurn(
 	);
 
 	const startedAt = Date.now();
+	const historyEndIndex = messages.length - 2;
 	try {
 		const deep = await runDeepTurn({
 			client: options.client,
 			messages,
+			cacheBreakpoints: {
+				bp1MessageIndex: 0,
+				bp2MessageIndex: null,
+				bp3MessageIndex: historyEndIndex >= 1 ? historyEndIndex : null,
+			},
+			promptCacheKey: buildPromptCacheKey(options.sessionId, "worldsmith"),
 			tools,
 			toolContext: {
 				store: options.store,
@@ -233,6 +241,7 @@ export async function runWorldsmithTurn(
 			firstTokenMs: deep.turn.firstTokenMs,
 			durationMs: Math.max(0, Date.now() - startedAt),
 			estimated: resolvedUsage.estimated,
+			storyId: `worldsmith:${options.sessionId}`,
 		});
 		let assistantMsg: WorldsmithMessage | null = null;
 		if (replyText.length > 0 || toolCallsTrace.length > 0) {

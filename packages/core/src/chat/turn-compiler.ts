@@ -221,7 +221,7 @@ export function compileChatTurn(
 				supplements.push({
 					id: "writing:写作选项",
 					source: "writing:写作选项",
-					zone: "hotSuffix",
+					zone: "coldPrefix",
 					priority: 92,
 					messages: [{ role: "system", content: writing }],
 				});
@@ -234,7 +234,7 @@ export function compileChatTurn(
 					supplements.push({
 						id: "craft:style-exemplars",
 						source: "craft:style-exemplars",
-						zone: "hotSuffix",
+						zone: "coldPrefix",
 						priority: 87,
 						messages: [{ role: "system", content: exemplars }],
 					});
@@ -245,7 +245,7 @@ export function compileChatTurn(
 				supplements.push({
 					id: "craft:session-zero",
 					source: "craft:session-zero",
-					zone: "hotSuffix",
+					zone: "coldPrefix",
 					priority: 86,
 					messages: [{ role: "system", content: sessionZero }],
 				});

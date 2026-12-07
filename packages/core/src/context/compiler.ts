@@ -404,6 +404,23 @@ export function compileTurnContext(
 		0,
 		input.budgetTokens - input.assembled.trace.totalTokens,
 	);
+	// G4：由 assembler 一次性强制带入的热后缀分段（如 reinject memory）不得挤压基准冷前缀补充项的预算判定，
+	// 否则重注入一轮会让 writing:写作选项 等冷前缀补充项被挤出并击穿整条 coldHash。
+	const forcedAssembledTokens =
+		forceIncludeSet.size === 0
+			? 0
+			: assembledEntries.reduce(
+					(sum, entry) =>
+						entry.status === "included" && forceIncludeSet.has(entry.segmentId)
+							? sum + entry.tokens
+							: sum,
+					0,
+				);
+	const baselineBudget = Math.max(
+		0,
+		input.budgetTokens -
+			Math.max(0, input.assembled.trace.totalTokens - forcedAssembledTokens),
+	);
 	const byPriority = [...candidates].sort(
 		(left, right) =>
 			right.item.priority - left.item.priority ||
@@ -411,7 +428,7 @@ export function compileTurnContext(
 	);
 	const baselineOrders = new Set<number>();
 	{
-		let baselineRemaining = initialBudget;
+		let baselineRemaining = baselineBudget;
 		for (const candidate of byPriority) {
 			if (candidate.tokens <= baselineRemaining) {
 				baselineOrders.add(candidate.orderIndex);

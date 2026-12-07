@@ -265,6 +265,7 @@ export async function rewriteFloorSegment(
 		firstTokenMs: null,
 		durationMs,
 		estimated: resolvedUsage.estimated,
+		storyId: input.storyId,
 	});
 	const replacement = result.text.trim();
 	const raw = applyCorrectionSpan(node.raw, span, replacement, mode);

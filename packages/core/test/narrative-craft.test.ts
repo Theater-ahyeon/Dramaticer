@@ -552,6 +552,16 @@ describe("Ticket 04 Part A: native.narrative-craft 叙事创作底座", () => {
 		expect(segIds).toEqual(
 			expect.arrayContaining(["craft:style-exemplars", "craft:session-zero"]),
 		);
+		expect(
+			turnRes.trace.context.entries.find(
+				(s) => s.segmentId === "craft:style-exemplars",
+			)?.zone,
+		).toBe("coldPrefix");
+		expect(
+			turnRes.trace.context.entries.find(
+				(s) => s.segmentId === "craft:session-zero",
+			)?.zone,
+		).toBe("coldPrefix");
 		expect(turnRes.trace.cache.zoneTokens?.hotSuffix ?? 0).toBeLessThanOrEqual(
 			800,
 		);

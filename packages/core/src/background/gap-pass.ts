@@ -4,7 +4,11 @@ import {
 	requireJobNodeId,
 } from "../domain/background.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
-import { type LlmMessage, NO_CONTINUATION } from "../domain/llm.js";
+import {
+	type LlmMessage,
+	NO_CONTINUATION,
+	buildPromptCacheKey,
+} from "../domain/llm.js";
 import {
 	GAP_PASS_DROPPED_SEGMENTS,
 	GAP_PASS_JOB_KIND,
@@ -57,6 +61,7 @@ import {
 import { SCENE_WINDOW_FLOORS, saveSceneAnalysisText } from "../memory/scene.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TimelineNode } from "../timeline.js";
+import { selectStridedFloorWindow } from "./scene-log-job.js";
 
 export {
 	assertGapPassDroppedEntries,
@@ -143,12 +148,12 @@ export function createGapPassHandler(
 			job.storyId,
 			eventWindowFloors,
 		);
+		const nonEmptyPath = path.filter((node) => node.raw.trim().length > 0);
+		const sceneFloors = selectStridedFloorWindow(nonEmptyPath, sceneWindow);
 		const inputs: GapPassInputs = {
 			window,
 			snapshot: store.getStateSnapshot(nodeId).state,
-			sceneFloors: path
-				.slice(-sceneWindow)
-				.filter((node) => node.raw.trim().length > 0),
+			sceneFloors,
 			existingWills: readExistingWills(store, nodeId).texts,
 			existingCards: store
 				.listLedgerChangeCards(job.storyId)
@@ -159,25 +164,49 @@ export function createGapPassHandler(
 			players,
 			eventWindow,
 		};
+		const requested: GapPassRequestedSegments = {
+			settlement: window !== null,
+			settlementBeats: window?.beats != null,
+			userWill: players.length > 0,
+			revision: players.length > 0,
+			events: eventWindow !== null,
+		};
+		// 消息按「冷 → 热」排布：纯静态 system (BP1) → 步进窗口内的稳定楼层前缀 (BP3) → 尾部动态任务与台账快照。
 		const messages: LlmMessage[] = [
 			{
 				role: "system",
-				content: buildSystemPrompt({
-					settlement: window !== null,
-					settlementBeats: window?.beats != null,
-					userWill: players.length > 0,
-					revision: players.length > 0,
-					events: eventWindow !== null,
-					stateDefinitions: window?.stateDefinitions ?? [],
-				}),
+				content: buildSystemPrompt(window?.stateDefinitions ?? []),
 			},
-			{ role: "user", content: buildUserContent(inputs) },
 		];
+		for (let i = 0; i < inputs.sceneFloors.length; i += 1) {
+			const floor = inputs.sceneFloors[i];
+			if (floor === undefined) continue;
+			const block = `<楼层 角色="${floor.role}">\n${floor.raw}\n</楼层>`;
+			messages.push({
+				role: "user",
+				content:
+					i === 0
+						? `现场分析用的最近楼层（只作上下文，不能写进结算段与事件段）：\n${block}`
+						: block,
+			});
+		}
+		const bp3MessageIndex =
+			inputs.sceneFloors.length > 0 ? inputs.sceneFloors.length : null;
+		messages.push({
+			role: "user",
+			content: buildUserContent(inputs, requested),
+		});
 		const result = await client.complete(
 			{
 				messages,
 				model: options.model,
 				temperature: 0,
+				cacheBreakpoints: {
+					bp1MessageIndex: 0,
+					bp2MessageIndex: null,
+					bp3MessageIndex,
+				},
+				promptCacheKey: buildPromptCacheKey(job.storyId, "settler"),
 				signal,
 			},
 			NO_CONTINUATION,
@@ -296,80 +325,48 @@ function applySegment(
 	}
 }
 
+const STATIC_GAP_PASS_SYSTEM_PROMPT = [
+	"你在替故事引擎完成一次后台记录。阅读输入，只输出一个 JSON 对象；没有内容可写的段落直接省略。",
+	'{"settlement":[…],"scene":"…","userWill":[…],"revision":[…],"events":[…]}',
+	"- 只输出这个 JSON 对象，不要解释、前缀后缀或代码块标记。",
+	"- 严格按末尾「本轮要求」列出的段落输出；未列出的段落一概不要输出。",
+	"- 每个段落都会被单独校验；某一段不合格只丢弃这一段，其余段落照常采用。",
+	"settlement（仅「本轮要求」列出时输出）：结算结果数组，每项形如：",
+	'{"nodeId":"结算窗口里的楼层 id","diffs":[{"path":["clue","c1","status"],"op":"set","value":"open","confidence":0.8,"reason":"一句话依据"}],"conflicts":[{"path":["character","凛","location"],"reason":"最近一楼明确写她还在教室"}]}',
+	"- nodeId 必须是结算窗口里的楼层，每个楼层最多出现一次；op 只能是 set 或 delete；confidence 是 0 到 1 的数字；楼层里已经写入的路径不要重复输出。",
+	"- 与冲突检查窗口的原文明确矛盾的事实不要写进 diffs，写进同一楼层的 conflicts。",
+	SETTLEMENT_BEAT_PROMPT,
+	"scene：一段纯文本现场分析，写明在场人物各自此刻想要什么、各自知道什么、彼此之间的张力在哪里，控制在两百字以内。",
+	'userWill（仅「本轮要求」列出时输出）：用户意志数组，每项形如 {"kind":"preference","text":"剧情保持轻松","sourceQuote":"原文里的原句"}；kind 取 preference、boundary、correction；sourceQuote 必须逐字摘自玩家消息；已有的条目不要重复记录。',
+	'revision（仅「本轮要求」列出时输出）：变更卡草案数组，每项形如 {"text":"把凛的所在地改成屋顶","sourceQuote":"原文里的原句","diffs":[{"path":["character","凛","location"],"op":"set","value":"屋顶"}]}；只处理玩家明确要求修改事实的句子，sourceQuote 必须逐字摘自玩家消息；已有的变更卡不要重复生成。',
+	'events（仅「本轮要求」列出时输出）：事件抽取数组，每项形如 {"nodeId":"事件窗口里的助手楼层 id","events":[{"text":"一句话描述","participants":["凛"],"knowers":["凛"],"importance":0.5,"storyTime":"故事内时间","location":"地点"}]}；只为事件窗口里有 id 的助手楼层输出，其余楼层不要输出记录。',
+	"命名空间与路径：",
+	...LEDGER_PATH_GUIDE,
+].join("\n");
+
 /**
- * 只把本楼层有的段落写进提示词：没有结算窗口就不提 settlement，没有事件
- * 窗口就不提 events，没有玩家消息就不提 userWill 与 revision。
+ * 彻底静态化的合并调用系统提示词：全量段落规则恒定不变，锁定 BP1 字节前缀；
+ * 仅在故事带有卡定义状态表时把状态定义拼在尾部。
  */
 function buildSystemPrompt(
-	requested: GapPassRequestedSegments & {
-		readonly stateDefinitions: readonly SettlementStateDefinition[];
-	},
+	stateDefinitions: readonly SettlementStateDefinition[],
 ): string {
-	const stateLines = formatStateDefinitions(requested.stateDefinitions);
-	const shape = [
-		...(requested.settlement ? ['"settlement":[…]'] : []),
-		'"scene":"…"',
-		...(requested.userWill ? ['"userWill":[…]'] : []),
-		...(requested.revision ? ['"revision":[…]'] : []),
-		...(requested.events ? ['"events":[…]'] : []),
-	];
+	const stateLines = formatStateDefinitions(stateDefinitions);
+	if (stateLines.length === 0) return STATIC_GAP_PASS_SYSTEM_PROMPT;
 	return [
-		"你在替故事引擎完成一次后台记录。阅读输入，只输出一个 JSON 对象；没有内容可写的段落直接省略。",
-		`{${shape.join(",")}}`,
-		"- 只输出这个 JSON 对象，不要解释、前缀后缀或代码块标记。",
-		"- 只输出下面说明的段落；没有说明的段落一概不要输出。",
-		"- 每个段落都会被单独校验；某一段不合格只丢弃这一段，其余段落照常采用。",
-		...(requested.settlement
-			? [
-					"settlement：结算结果数组，每项形如：",
-					'{"nodeId":"结算窗口里的楼层 id","diffs":[{"path":["clue","c1","status"],"op":"set","value":"open","confidence":0.8,"reason":"一句话依据"}],"conflicts":[{"path":["character","凛","location"],"reason":"最近一楼明确写她还在教室"}]}',
-					"- nodeId 必须是结算窗口里的楼层，每个楼层最多出现一次；op 只能是 set 或 delete；confidence 是 0 到 1 的数字；楼层里已经写入的路径不要重复输出。",
-					"- 与冲突检查窗口的原文明确矛盾的事实不要写进 diffs，写进同一楼层的 conflicts。",
-					...(requested.settlementBeats ? [SETTLEMENT_BEAT_PROMPT] : []),
-				]
-			: []),
-		"scene：一段纯文本现场分析，写明在场人物各自此刻想要什么、各自知道什么、彼此之间的张力在哪里，控制在两百字以内。",
-		...(requested.userWill
-			? [
-					'userWill：用户意志数组，每项形如 {"kind":"preference","text":"剧情保持轻松","sourceQuote":"原文里的原句"}；kind 取 preference、boundary、correction；sourceQuote 必须逐字摘自玩家消息；已有的条目不要重复记录。',
-				]
-			: []),
-		...(requested.revision
-			? [
-					'revision：变更卡草案数组，每项形如 {"text":"把凛的所在地改成屋顶","sourceQuote":"原文里的原句","diffs":[{"path":["character","凛","location"],"op":"set","value":"屋顶"}]}；只处理玩家明确要求修改事实的句子，sourceQuote 必须逐字摘自玩家消息；已有的变更卡不要重复生成。',
-				]
-			: []),
-		...(requested.events
-			? [
-					'events：事件抽取数组，每项形如 {"nodeId":"事件窗口里的助手楼层 id","events":[{"text":"一句话描述","participants":["凛"],"knowers":["凛"],"importance":0.5,"storyTime":"故事内时间","location":"地点"}]}；只为事件窗口里有 id 的助手楼层输出，其余楼层不要输出记录。',
-				]
-			: []),
-		"命名空间与路径：",
-		...LEDGER_PATH_GUIDE,
-		...(stateLines.length === 0
-			? []
-			: [
-					"卡定义的状态定义（变量与更新规则；变量写入走 mvu.<变量路径>）：",
-					...stateLines,
-				]),
+		STATIC_GAP_PASS_SYSTEM_PROMPT,
+		"卡定义的状态定义（变量与更新规则；变量写入走 mvu.<变量路径>）：",
+		...stateLines,
 	].join("\n");
 }
 
-function buildUserContent(inputs: GapPassInputs): string {
+function buildUserContent(
+	inputs: GapPassInputs,
+	requested: GapPassRequestedSegments,
+): string {
 	const lines: string[] = [];
-	const jobSnapshot = JSON.stringify(inputs.snapshot);
-	if (inputs.window === null) {
+	if (inputs.window !== null) {
 		lines.push(
-			"当前台账快照（截至本楼层）：",
-			jobSnapshot,
-			"",
-			"没有待结算的楼层，本轮不要输出 settlement 段。",
-		);
-	} else {
-		lines.push(
-			"当前台账快照（截至结算窗口最后一楼）：",
-			JSON.stringify(inputs.window.snapshot),
-			"",
 			"冲突检查窗口（最近楼层的原文，只用来核对冲突，不是可写入的楼层）：",
 		);
 		for (const node of inputs.window.conflictWindow) {
@@ -399,20 +396,9 @@ function buildUserContent(inputs: GapPassInputs): string {
 			}
 			lines.push("</楼层>");
 		}
-		if (JSON.stringify(inputs.window.snapshot) !== jobSnapshot) {
-			lines.push("", "本楼层的台账快照（截至要分析的楼层）：", jobSnapshot);
-		}
 	}
-	lines.push(
-		"",
-		"现场分析用的最近楼层（只作上下文，不能写进结算段与事件段）：",
-	);
-	for (const node of inputs.sceneFloors) {
-		lines.push(`<楼层 角色="${node.role}">`);
-		lines.push(node.raw);
-		lines.push("</楼层>");
-	}
-	lines.push("", "已有的用户意志（不要重复记录）：");
+	if (lines.length > 0) lines.push("");
+	lines.push("已有的用户意志（不要重复记录）：");
 	if (inputs.existingWills.length === 0) lines.push("无。");
 	for (const text of inputs.existingWills) lines.push(`- ${text}`);
 	lines.push("", "已有的变更卡（不要重复生成）：");
@@ -431,6 +417,42 @@ function buildUserContent(inputs: GapPassInputs): string {
 	if (inputs.eventWindow !== null) {
 		lines.push("", "事件抽取窗口：", formatEventWindow(inputs.eventWindow));
 	}
+	// 动态易变的台账快照与本轮段落开关全部后置到热尾部。
+	const jobSnapshot = JSON.stringify(inputs.snapshot);
+	if (inputs.window === null) {
+		lines.push("", "当前台账快照（截至本楼层）：", jobSnapshot);
+	} else {
+		const windowSnapshot = JSON.stringify(inputs.window.snapshot);
+		lines.push("", "当前台账快照（截至结算窗口最后一楼）：", windowSnapshot);
+		if (windowSnapshot !== jobSnapshot) {
+			lines.push("", "本楼层的台账快照（截至要分析的楼层）：", jobSnapshot);
+		}
+	}
+	const enabledSegments: string[] = [];
+	const omittedSegments: string[] = [];
+	if (requested.settlement) enabledSegments.push("settlement");
+	else omittedSegments.push("settlement");
+	enabledSegments.push("scene");
+	if (requested.userWill) enabledSegments.push("userWill");
+	else omittedSegments.push("userWill");
+	if (requested.revision) enabledSegments.push("revision");
+	else omittedSegments.push("revision");
+	if (requested.events) enabledSegments.push("events");
+	else omittedSegments.push("events");
+	lines.push(
+		"",
+		"本轮要求：",
+		`- 输出段落：${enabledSegments.join("、")}`,
+		...(omittedSegments.length > 0
+			? [`- 本轮不要输出：${omittedSegments.join("、")}`]
+			: []),
+		...(!requested.settlement
+			? ["- 没有待结算的楼层，本轮不要输出 settlement 段。"]
+			: []),
+		...(requested.settlement && !requested.settlementBeats
+			? ["- 本轮没有当前拍，settlement 条目不要输出 beatCompleted。"]
+			: []),
+	);
 	return lines.join("\n");
 }
 

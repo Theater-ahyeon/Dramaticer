@@ -24,6 +24,10 @@ export interface NormalizedUsageSample {
 	readonly cachedTokens: number | null;
 	readonly firstTokenMs: number | null;
 	readonly durationMs: number | null;
+	/** 内部故事/会话归属标识，仅用于稳态命中率按 (storyId, role) 排除冷启动首轮，绝不输出。 */
+	readonly storyId?: string | null;
+	/** 可选 UTC 毫秒时间戳，存在时用于跨数据源按时间序准确识别冷启动首轮。 */
+	readonly createdAtMs?: number;
 }
 
 interface MetricsAccumulator {
@@ -33,6 +37,8 @@ interface MetricsAccumulator {
 	totalTokens: number;
 	cachedTokens: number;
 	cacheMeasuredPromptTokens: number;
+	steadyCachedTokens: number;
+	steadyCacheMeasuredPromptTokens: number;
 	firstTokenSumMs: number;
 	firstTokenSamples: number;
 	speedTokensSum: number;
@@ -51,6 +57,8 @@ function createAccumulator(): MetricsAccumulator {
 		totalTokens: 0,
 		cachedTokens: 0,
 		cacheMeasuredPromptTokens: 0,
+		steadyCachedTokens: 0,
+		steadyCacheMeasuredPromptTokens: 0,
 		firstTokenSumMs: 0,
 		firstTokenSamples: 0,
 		speedTokensSum: 0,
@@ -72,6 +80,7 @@ function round4(value: number): number {
 
 function finalizeMetrics(acc: MetricsAccumulator): {
 	readonly cacheHitRate: number | null;
+	readonly steadyCacheHitRate: number | null;
 	readonly avgFirstTokenMs: number | null;
 	readonly avgTokensPerSec: number | null;
 } {
@@ -84,6 +93,18 @@ function finalizeMetrics(acc: MetricsAccumulator): {
 					),
 				)
 			: null;
+	const steadyCacheHitRate =
+		acc.steadyCacheMeasuredPromptTokens > 0
+			? round4(
+					Math.min(
+						1,
+						Math.max(
+							0,
+							acc.steadyCachedTokens / acc.steadyCacheMeasuredPromptTokens,
+						),
+					),
+				)
+			: null;
 	const avgFirstTokenMs =
 		acc.firstTokenSamples > 0
 			? Math.round(acc.firstTokenSumMs / acc.firstTokenSamples)
@@ -92,7 +113,7 @@ function finalizeMetrics(acc: MetricsAccumulator): {
 		acc.speedSecondsSum > 0 && acc.speedTokensSum > 0
 			? round1(acc.speedTokensSum / acc.speedSecondsSum)
 			: null;
-	return { cacheHitRate, avgFirstTokenMs, avgTokensPerSec };
+	return { cacheHitRate, steadyCacheHitRate, avgFirstTokenMs, avgTokensPerSec };
 }
 
 function addCacheAndTiming(
@@ -105,10 +126,15 @@ function addCacheAndTiming(
 		| "firstTokenMs"
 		| "durationMs"
 	>,
+	isColdStart: boolean,
 ): void {
 	if (sample.cachedTokens !== null) {
 		acc.cachedTokens += sample.cachedTokens;
 		acc.cacheMeasuredPromptTokens += sample.promptTokens;
+		if (!isColdStart) {
+			acc.steadyCachedTokens += sample.cachedTokens;
+			acc.steadyCacheMeasuredPromptTokens += sample.promptTokens;
+		}
 	}
 	if (sample.firstTokenMs !== null) {
 		acc.firstTokenSumMs += sample.firstTokenMs;
@@ -142,12 +168,13 @@ function addSampleToBucket(
 		| "firstTokenMs"
 		| "durationMs"
 	>,
+	isColdStart: boolean,
 ): void {
 	acc.calls += sample.calls;
 	acc.promptTokens += sample.promptTokens;
 	acc.completionTokens += sample.completionTokens;
 	acc.totalTokens += sample.totalTokens;
-	addCacheAndTiming(acc, sample);
+	addCacheAndTiming(acc, sample, isColdStart);
 }
 
 /** 将归一化样本列表聚合成完整 `CoreUsageStatsView`（兼容旧 `totals.*` 并输出全角色总计与 `byRole`）。 */
@@ -198,31 +225,60 @@ export function aggregateUsageSamples(
 		return acc;
 	};
 
-	for (const sample of samples) {
-		addSampleToBucket(allTotals, sample);
-		addSampleToBucket(getRoleAcc(sample.role), sample);
+	const orderedSamples = samples.some(
+		(sample) => sample.createdAtMs !== undefined,
+	)
+		? samples
+				.map((sample, index) => ({ sample, index }))
+				.sort(
+					(left, right) =>
+						(left.sample.createdAtMs ?? Number.MAX_SAFE_INTEGER) -
+							(right.sample.createdAtMs ?? Number.MAX_SAFE_INTEGER) ||
+						left.index - right.index,
+				)
+				.map(({ sample }) => sample)
+		: samples;
+	const seenStoryRole = new Set<string>();
+
+	for (const sample of orderedSamples) {
+		const storyKey =
+			typeof sample.storyId === "string" && sample.storyId.trim().length > 0
+				? sample.storyId.trim()
+				: "__default__";
+		const storyRoleKey = `${storyKey}\u0000${sample.role}`;
+		let isColdStart = false;
+		if (sample.calls > 0 || sample.promptTokens > 0) {
+			if (!seenStoryRole.has(storyRoleKey)) {
+				seenStoryRole.add(storyRoleKey);
+				if (sample.cachedTokens === 0) {
+					isColdStart = true;
+				}
+			}
+		}
+		addSampleToBucket(allTotals, sample, isColdStart);
+		addSampleToBucket(getRoleAcc(sample.role), sample, isColdStart);
 		const dayAcc = getDayAcc(sample.dayKey);
 
 		if (sample.role === "writer") {
-			addSampleToBucket(fgTotals, sample);
-			addSampleToBucket(dayAcc, sample);
+			addSampleToBucket(fgTotals, sample, isColdStart);
+			addSampleToBucket(dayAcc, sample, isColdStart);
 			if (sample.mode !== null) {
-				addSampleToBucket(getModeAcc(sample.mode), sample);
+				addSampleToBucket(getModeAcc(sample.mode), sample, isColdStart);
 			}
 		} else if (sample.role === "assistant") {
 			fgTotals.assistantCalls += sample.calls;
 			fgTotals.assistantTokens += sample.totalTokens;
-			addCacheAndTiming(fgTotals, sample);
+			addCacheAndTiming(fgTotals, sample, isColdStart);
 			dayAcc.assistantCalls += sample.calls;
 			dayAcc.assistantTokens += sample.totalTokens;
-			addCacheAndTiming(dayAcc, sample);
+			addCacheAndTiming(dayAcc, sample, isColdStart);
 		} else {
 			fgTotals.backgroundCalls += sample.calls;
 			fgTotals.backgroundTokens += sample.totalTokens;
-			addCacheAndTiming(fgTotals, sample);
+			addCacheAndTiming(fgTotals, sample, isColdStart);
 			dayAcc.backgroundCalls += sample.calls;
 			dayAcc.backgroundTokens += sample.totalTokens;
-			addCacheAndTiming(dayAcc, sample);
+			addCacheAndTiming(dayAcc, sample, isColdStart);
 		}
 
 		if (sample.model !== null) {
@@ -236,7 +292,7 @@ export function aggregateUsageSamples(
 				};
 				modelMap.set(modelKey, bucket);
 			}
-			addSampleToBucket(bucket.acc, sample);
+			addSampleToBucket(bucket.acc, sample, isColdStart);
 		}
 	}
 
@@ -249,6 +305,7 @@ export function aggregateUsageSamples(
 		cachedTokens: fgTotals.cachedTokens,
 		cacheMeasuredPromptTokens: fgTotals.cacheMeasuredPromptTokens,
 		cacheHitRate: fgMetrics.cacheHitRate,
+		steadyCacheHitRate: fgMetrics.steadyCacheHitRate,
 		avgFirstTokenMs: fgMetrics.avgFirstTokenMs,
 		avgTokensPerSec: fgMetrics.avgTokensPerSec,
 		backgroundCalls: fgTotals.backgroundCalls,
@@ -333,6 +390,7 @@ export function aggregateUsageSamples(
 			totalTokens: acc.totalTokens,
 			cachedTokens: acc.cachedTokens,
 			cacheHitRate: metrics.cacheHitRate,
+			steadyCacheHitRate: metrics.steadyCacheHitRate,
 			avgFirstTokenMs: metrics.avgFirstTokenMs,
 			avgTokensPerSec: metrics.avgTokensPerSec,
 		};
