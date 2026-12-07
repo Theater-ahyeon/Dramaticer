@@ -112,6 +112,7 @@ import {
 	requireMethod,
 	requireStory,
 } from "./routes-common.js";
+import { handleLoreBatch } from "./routes-lore-batch.js";
 import { CARD_IMPORT_MAX_BODY_BYTES } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { seedStoryTagsFromCard } from "./story-library-meta.js";
@@ -429,6 +430,11 @@ export async function handleCardRoute(
 		const report = parsePresetCompatReport(raw);
 		const view: PresetCompatReportView = { report };
 		sendJson(res, 200, view);
+		return true;
+	}
+
+	if (third === "lore" && fourth === "batch" && parts.length === 4) {
+		await handleLoreBatch(req, res, method, options, storyId);
 		return true;
 	}
 
