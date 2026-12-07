@@ -30,6 +30,7 @@ import type {
 	NewSceneArchive,
 	SceneArchive,
 } from "../../domain/scene-records.js";
+import { parseJsonUnknown } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import {
 	getMemoryEventQuotes,
@@ -97,10 +98,6 @@ function rowToSceneAnalysis(row: SceneAnalysisRow): SceneAnalysis {
 	};
 }
 
-function parseJsonValueRaw(text: string): unknown {
-	return JSON.parse(text);
-}
-
 function rowToSceneLog(row: SceneLogRow): SceneLog {
 	const label = `楼层 ${row.node_id} 的场记记录`;
 	return {
@@ -113,16 +110,16 @@ function rowToSceneLog(row: SceneLogRow): SceneLog {
 			row.scene_card === null
 				? null
 				: assertSceneCard(
-						JSON.parse(row.scene_card) as unknown,
+						parseJsonUnknown(row.scene_card),
 						`${label}.scene_card`,
 					),
 		bits: readStringArray(row.bits, `${label}.bits`),
 		conditions: assertSceneLogConditions(
-			JSON.parse(row.conditions) as unknown,
+			parseJsonUnknown(row.conditions),
 			`${label}.conditions`,
 		),
 		states: assertSceneLogStates(
-			JSON.parse(row.states) as unknown,
+			parseJsonUnknown(row.states),
 			`${label}.states`,
 		),
 		quotes: assertSceneLogQuotes(
@@ -133,7 +130,7 @@ function rowToSceneLog(row: SceneLogRow): SceneLog {
 			`${label}.quotes`,
 		),
 		repairs: assertLedgerRepairs(
-			JSON.parse(row.repairs) as unknown,
+			parseJsonUnknown(row.repairs),
 			`${label}.repairs`,
 		),
 		...((): { hints?: ReturnType<typeof assertSceneLogHints> } => {
@@ -141,7 +138,7 @@ function rowToSceneLog(row: SceneLogRow): SceneLog {
 				row.hints_json === undefined
 					? []
 					: assertSceneLogHints(
-							parseJsonValueRaw(row.hints_json),
+							parseJsonUnknown(row.hints_json),
 							`${label}.hints`,
 						);
 			return hints.length > 0 ? { hints } : {};
@@ -155,11 +152,11 @@ function rowToGapPassRun(row: GapPassRunRow): GapPassRun {
 		nodeId: row.node_id,
 		storyId: row.story_id,
 		rejectedSegments: assertGapPassRejections(
-			JSON.parse(row.rejected_segments) as unknown,
+			parseJsonUnknown(row.rejected_segments),
 			`楼层 ${row.node_id} 的合并调用记录`,
 		),
 		droppedEntries: assertGapPassDroppedEntries(
-			JSON.parse(row.dropped_entries) as unknown,
+			parseJsonUnknown(row.dropped_entries),
 			`楼层 ${row.node_id} 的合并调用记录`,
 		),
 		createdAt: row.created_at,

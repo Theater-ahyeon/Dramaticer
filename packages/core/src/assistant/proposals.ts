@@ -1,4 +1,5 @@
 import { parseDirectorPlan } from "../direction/plan.js";
+import type { DirectorPlan } from "../domain/director-plan.js";
 import { LEDGER_NAMESPACES } from "../domain/ledger-schema.js";
 import { type JsonObject, rejectUnknownKeys } from "../json.js";
 import {
@@ -256,7 +257,7 @@ function proposeDirectorPlan(
 		conversationId: options.conversationId,
 		kind: "director_plan",
 		summary,
-		payload: { plan: plan as unknown as JsonObject },
+		payload: { plan: serializeDirectorPlan(plan) },
 		...(options.now === undefined ? {} : { createdAt: options.now() }),
 	});
 	return [
@@ -264,6 +265,28 @@ function proposeDirectorPlan(
 		summary,
 		"玩家批准后替换当前导演计划；拒绝不改计划。",
 	].join("\n");
+}
+
+function serializeDirectorPlan(plan: DirectorPlan): JsonObject {
+	return {
+		arcs: plan.arcs.map((arc) => ({
+			id: arc.id,
+			title: arc.title,
+			throughLine: arc.throughLine,
+			difficulty: arc.difficulty,
+			redLines: [...arc.redLines],
+			sequences: arc.sequences.map((sequence) => ({
+				id: sequence.id,
+				title: sequence.title,
+				beats: sequence.beats.map((beat) => ({
+					id: beat.id,
+					goal: beat.goal,
+					entrySigns: [...beat.entrySigns],
+					fitPoints: [...beat.fitPoints],
+				})),
+			})),
+		})),
+	};
 }
 
 function renderCard(

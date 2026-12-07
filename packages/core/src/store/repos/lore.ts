@@ -20,7 +20,7 @@ import {
 	assertImportEntryKindSource,
 	assertImportEntryMatches,
 } from "../../domain/memory.js";
-import { serializeJsonValue } from "../json-value.js";
+import { parseJsonUnknown, serializeJsonValue } from "../json-value.js";
 import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 import { StoreRepo } from "./base.js";
 import {
@@ -121,7 +121,7 @@ function rowToImportAuditEntry(row: ImportAuditEntryRow): ImportAuditEntry {
 		title: row.title,
 		content: row.content,
 		matches: assertImportEntryMatches(
-			JSON.parse(row.matches) as unknown,
+			parseJsonUnknown(row.matches),
 			`${label} 的命中类型`,
 		),
 		rulePrimary: assertImportEntryKind(row.rule_primary, `${label} 的规则判定`),
@@ -219,7 +219,7 @@ export class LoreRepo extends StoreRepo {
 		return parseDramaticerRuleDeclarations(
 			rows.map((row) => {
 				try {
-					return JSON.parse(row.payload) as unknown;
+					return parseJsonUnknown(row.payload);
 				} catch {
 					throw new Error(`规则声明 ${row.rule_id} 的 payload 不是合法 JSON`);
 				}

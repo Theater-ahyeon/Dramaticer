@@ -7,6 +7,7 @@ import {
 	parseCodePluginPermissions,
 } from "../../domain/code-plugins.js";
 import type { JsonValue } from "../../json.js";
+import { parseJsonUnknown } from "../json-value.js";
 import {
 	type NewStoryMediaInput,
 	type StoryMediaRecord,
@@ -55,7 +56,7 @@ function rowToPluginInstallation(
 	row: PluginInstallationRow,
 ): CodePluginInstallationRecord {
 	const manifest = parseCodePluginManifest(
-		JSON.parse(row.manifest) as unknown,
+		parseJsonUnknown(row.manifest),
 		`插件 ${row.name} 的安装记录`,
 	);
 	if (manifest.name !== row.name || manifest.version !== row.version) {
@@ -66,7 +67,7 @@ function rowToPluginInstallation(
 		version: row.version,
 		manifest,
 		grantedPermissions: parseCodePluginPermissions(
-			JSON.parse(row.granted_permissions) as unknown,
+			parseJsonUnknown(row.granted_permissions),
 			`插件 ${row.name} 的已授予权限`,
 		),
 		source: assertCodePluginInstallSource(

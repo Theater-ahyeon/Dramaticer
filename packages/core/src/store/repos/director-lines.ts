@@ -28,6 +28,7 @@ import type {
 } from "../../domain/director.js";
 import type { PlayerEdit } from "../../domain/edits.js";
 import type { NewPlotNoteInput, PlotNote } from "../../domain/memory.js";
+import { parseJsonUnknown } from "../json-value.js";
 import { StoreRepo } from "./base.js";
 import {
 	getDirectorDecision,
@@ -66,7 +67,7 @@ function rowToDirectorLine(row: DirectorLineRow): DirectorLineRecord {
 		nodeId: row.node_id,
 		storyId: row.story_id,
 		diffs: assertDirectorLineDiffs(
-			JSON.parse(row.diffs) as unknown,
+			parseJsonUnknown(row.diffs),
 			`楼层 ${row.node_id} 的线修改`,
 		),
 		createdAt: row.created_at,
@@ -80,7 +81,7 @@ function rowToDirectorChapterReview(
 		nodeId: row.node_id,
 		storyId: row.story_id,
 		payload: assertDirectorChapterReviewPayload(
-			JSON.parse(row.payload) as unknown,
+			parseJsonUnknown(row.payload),
 			`楼层 ${row.node_id} 的章末清点`,
 		),
 		createdAt: row.created_at,

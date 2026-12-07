@@ -3,6 +3,10 @@ import { dirname, resolve } from "node:path";
 import type { BlockTypeDefinition } from "../blocks/types.js";
 import type { ContextSlotContent } from "../domain/context-trace.js";
 import type { ContextMessage } from "../domain/context.js";
+import {
+	parseBlockContext,
+	parseBlockDisplay,
+} from "../domain/declarative-renderers.js";
 import { LLM_MODEL_ROLE_NAMES, type LlmModelRole } from "../domain/llm.js";
 import {
 	type DeepToolDefinition,
@@ -525,8 +529,8 @@ export function parseBlockTypeDefinition(value: unknown): BlockTypeDefinition {
 	}
 	return {
 		name,
-		display: display as unknown as BlockTypeDefinition["display"],
-		context: context as unknown as BlockTypeDefinition["context"],
+		display: parseBlockDisplay(display, "blockType.definition.display"),
+		context: parseBlockContext(context, "blockType.definition.context"),
 		semantics: { kind: "none" },
 	};
 }
