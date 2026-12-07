@@ -1,0 +1,340 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+	type AssistantConversation,
+	buildAssistantSystemPrompt,
+	compactAssistantConversation,
+	createAssistantProposalTools,
+	createAssistantSetupTools,
+	createDocsSearchTool,
+	estimateAssistantContext,
+	getAssistantSkill,
+	runAssistantTurn,
+} from "@dramaticer/core";
+import {
+	ASSISTANT_SSE_EVENT_NAMES,
+	type AssistantCancelView,
+	type AssistantCompactView,
+	type AssistantCompactionPayload,
+	type AssistantContextUsageView,
+	type AssistantSseEventMap,
+	type CompactAssistantConversationRequest,
+} from "@dramaticer/protocol";
+import {
+	type AssistantRouteOptions,
+	errorMessage,
+	requireConversation,
+	requireConversationSkill,
+} from "./assistant-common.js";
+import {
+	appendCompactionEvent,
+	sendAssistantEvent,
+	toAssistantSseEvent,
+} from "./assistant-events.js";
+import type { AssistantRuntime } from "./assistant-runtime.js";
+import { HttpError, sendJson } from "./http.js";
+import {
+	assertKnownKeys,
+	fieldError,
+	readObjectBody,
+	requireText,
+} from "./routes-common.js";
+import { createSseStream } from "./sse.js";
+
+/**
+ * `POST /api/assistant/conversations/:id/messages` 的 SSE 实现：运行一次
+ * 助手回合，事件按 `assistant.*` 名字推送。客户端断开不中止运行，
+ * 事件仍然写入数据库，重连后用 `events?after=` 续读。
+ */
+export async function handleConversationMessage(
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: AssistantRouteOptions,
+	id: string,
+): Promise<void> {
+	const conversation = requireConversation(options.store, id);
+	const skill = getAssistantSkill(conversation.skill);
+	if (skill === null) {
+		throw new HttpError(
+			500,
+			"internal",
+			`助手会话 ${id} 的技能未注册：${conversation.skill}`,
+		);
+	}
+	if (conversation.status === "running") {
+		throw new HttpError(409, "conflict", `助手会话正在运行：${id}`);
+	}
+	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	assertKnownKeys(body, ["text"]);
+	const text = requireText(body.text, "text");
+	if (options.runtime === null) {
+		throw new HttpError(500, "internal", "服务端没有配置渠道");
+	}
+	let runtime: AssistantRuntime;
+	try {
+		runtime = await options.runtime.get(conversation);
+	} catch (error) {
+		throw fieldError("modelAlias", errorMessage(error));
+	}
+	const systemPrompt = buildAssistantSystemPrompt({
+		skill: skill.id,
+		instructions: skill.instructions,
+	});
+	const ticket = options.runs.begin(id);
+	if (ticket === null) {
+		throw new HttpError(409, "conflict", `助手会话正在运行：${id}`);
+	}
+	let clientGone = false;
+	const sse = createSseStream<AssistantSseEventMap>(res);
+	const heartbeat = setInterval(
+		() => sse.comment("ping"),
+		Math.max(1, options.heartbeatMs),
+	);
+	heartbeat.unref();
+	const onClose = (): void => {
+		clientGone = true;
+	};
+	res.once("close", onClose);
+	try {
+		await compactBeforeAssistantRun({
+			options,
+			conversation,
+			runtime,
+			systemPrompt,
+			userText: text,
+			signal: ticket.signal,
+			onEvent: (payload) => {
+				if (!clientGone) {
+					sse.send(ASSISTANT_SSE_EVENT_NAMES.compaction, payload);
+				}
+			},
+		});
+		await runAssistantTurn({
+			store: options.store,
+			client: runtime.client,
+			conversationId: id,
+			userText: text,
+			systemPrompt,
+			toolNames: skill.toolNames,
+			extraTools: [
+				createDocsSearchTool(options.docsIndex),
+				...createAssistantProposalTools({
+					store: options.store,
+					storyId: conversation.storyId,
+					conversationId: conversation.id,
+					permission: conversation.permission,
+				}),
+				...createAssistantSetupTools({
+					store: options.store,
+					storyId: conversation.storyId,
+					conversationId: conversation.id,
+					permission: conversation.permission,
+					searchClient: options.searchClient,
+					readChannels: options.readChannelsView,
+				}),
+			],
+			model: runtime.modelAlias,
+			maxTokens: runtime.maxTokens,
+			toolTransport: runtime.toolTransport,
+			reasoning: conversation.thinking,
+			contextBudget: conversation.contextBudget,
+			embedder: runtime.embedder,
+			reranker: runtime.reranker,
+			signal: ticket.signal,
+			onEvent: (event) => {
+				if (clientGone) return;
+				sendAssistantEvent(sse, toAssistantSseEvent(event));
+			},
+			now: options.now,
+		});
+	} catch (error) {
+		if (!clientGone) {
+			sse.send(ASSISTANT_SSE_EVENT_NAMES.error, {
+				message: errorMessage(error),
+			});
+		}
+		options.log(
+			`助手运行失败：${error instanceof Error ? error.name : "未知错误"}`,
+		);
+	} finally {
+		clearInterval(heartbeat);
+		res.off("close", onClose);
+		ticket.release();
+		sse.close();
+	}
+}
+
+/**
+ * 每次模型请求前的自动压缩：占用达到会话阈值时先压缩再运行。
+ * 压缩失败保留原消息，只写失败事件；并发压缩拿不到锁时跳过。
+ */
+async function compactBeforeAssistantRun(input: {
+	readonly options: AssistantRouteOptions;
+	readonly conversation: AssistantConversation;
+	readonly runtime: AssistantRuntime;
+	readonly systemPrompt: string;
+	readonly userText: string;
+	readonly signal: AbortSignal;
+	readonly onEvent: (payload: AssistantCompactionPayload) => void;
+}): Promise<void> {
+	const { options, conversation, runtime } = input;
+	const usage = estimateAssistantContext({
+		systemPrompt: input.systemPrompt,
+		messages: options.store.getAssistantMessages(conversation.id),
+		compaction: options.store.getAssistantCompaction(conversation.id),
+		contextBudget: conversation.contextBudget,
+		pendingUserText: input.userText,
+	});
+	if (usage.percent < conversation.compactionThreshold) return;
+	const release = options.compactions.begin(conversation.id);
+	if (release === null) return;
+	try {
+		const outcome = await compactAssistantConversation({
+			store: options.store,
+			client: runtime.client,
+			conversationId: conversation.id,
+			systemPrompt: input.systemPrompt,
+			model: runtime.modelAlias,
+			maxTokens: runtime.maxTokens,
+			signal: input.signal,
+		});
+		if (outcome === null) return;
+		const payload: AssistantCompactionPayload = {
+			status: "completed",
+			compactionId: outcome.compaction.id,
+			omittedCount: outcome.compaction.omittedMessageIds.length,
+			beforeTokens: outcome.compaction.beforeTokens,
+			afterTokens: outcome.compaction.afterTokens,
+			error: null,
+		};
+		appendCompactionEvent(options.store, conversation.id, payload);
+		input.onEvent(payload);
+	} catch (error) {
+		const payload: AssistantCompactionPayload = {
+			status: "failed",
+			compactionId: null,
+			omittedCount: 0,
+			beforeTokens: null,
+			afterTokens: null,
+			error: errorMessage(error),
+		};
+		appendCompactionEvent(options.store, conversation.id, payload);
+		input.onEvent(payload);
+		if (input.signal.aborted) throw error;
+		options.log(`助手上下文压缩失败：${errorMessage(error)}`);
+	} finally {
+		release();
+	}
+}
+
+/** 手动压缩：空闲时按给定要求生成摘要；运行中或已有压缩时返回 409。 */
+export async function handleConversationCompact(
+	req: IncomingMessage,
+	res: ServerResponse,
+	options: AssistantRouteOptions,
+	id: string,
+): Promise<void> {
+	const conversation = requireConversation(options.store, id);
+	if (conversation.status === "running" || options.runs.get(id) !== null) {
+		throw new HttpError(409, "conflict", `助手会话正在运行：${id}`);
+	}
+	const body = await readObjectBody(req, options.maxJsonBodyBytes);
+	assertKnownKeys(body, ["instructions"]);
+	const request: CompactAssistantConversationRequest = {
+		...(body.instructions === undefined
+			? {}
+			: { instructions: requireText(body.instructions, "instructions") }),
+	};
+	if (options.runtime === null) {
+		throw new HttpError(500, "internal", "服务端没有配置渠道");
+	}
+	let runtime: AssistantRuntime;
+	try {
+		runtime = await options.runtime.get(conversation);
+	} catch (error) {
+		throw fieldError("modelAlias", errorMessage(error));
+	}
+	const skill = requireConversationSkill(conversation);
+	const systemPrompt = buildAssistantSystemPrompt({
+		skill: skill.id,
+		instructions: skill.instructions,
+	});
+	const release = options.compactions.begin(id);
+	if (release === null) {
+		throw new HttpError(409, "conflict", `助手会话正在压缩：${id}`);
+	}
+	try {
+		const outcome = await compactAssistantConversation({
+			store: options.store,
+			client: runtime.client,
+			conversationId: id,
+			systemPrompt,
+			model: runtime.modelAlias,
+			maxTokens: runtime.maxTokens,
+			instructions: request.instructions ?? null,
+		});
+		if (outcome === null) {
+			throw new HttpError(409, "conflict", "没有可以压缩的消息");
+		}
+		const payload: AssistantCompactionPayload = {
+			status: "completed",
+			compactionId: outcome.compaction.id,
+			omittedCount: outcome.compaction.omittedMessageIds.length,
+			beforeTokens: outcome.compaction.beforeTokens,
+			afterTokens: outcome.compaction.afterTokens,
+			error: null,
+		};
+		appendCompactionEvent(options.store, id, payload);
+		const context: AssistantContextUsageView = estimateAssistantContext({
+			systemPrompt,
+			messages: options.store.getAssistantMessages(id),
+			compaction: outcome.compaction,
+			contextBudget: conversation.contextBudget,
+		});
+		const view: AssistantCompactView = {
+			compaction: outcome.compaction,
+			context,
+		};
+		sendJson(res, 200, view);
+	} catch (error) {
+		if (error instanceof HttpError) throw error;
+		appendCompactionEvent(options.store, id, {
+			status: "failed",
+			compactionId: null,
+			omittedCount: 0,
+			beforeTokens: null,
+			afterTokens: null,
+			error: errorMessage(error),
+		});
+		throw new HttpError(
+			500,
+			"internal",
+			`上下文压缩失败：${errorMessage(error)}`,
+		);
+	} finally {
+		release();
+	}
+}
+
+/**
+ * `POST /api/assistant/conversations/:id/cancel`：中止正在运行的助手回合，
+ * 等它把状态写成 cancelled 之后再返回实际状态。
+ */
+export async function handleConversationCancel(
+	res: ServerResponse,
+	options: AssistantRouteOptions,
+	id: string,
+): Promise<void> {
+	requireConversation(options.store, id);
+	const ticket = options.runs.get(id);
+	if (ticket === null) {
+		throw new HttpError(409, "conflict", `助手会话没有正在运行的任务：${id}`);
+	}
+	ticket.abort(new Error("玩家取消"));
+	await ticket.done;
+	const updated = requireConversation(options.store, id);
+	const body: AssistantCancelView = {
+		conversationId: id,
+		status: updated.status,
+	};
+	sendJson(res, 200, body);
+}
