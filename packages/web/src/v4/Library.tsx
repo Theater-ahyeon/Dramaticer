@@ -1,6 +1,12 @@
-import type { StorySourceKind, StoryView } from "@dramaticer/protocol";
+import type {
+	GlobalSearchHitView,
+	GlobalSearchResponse,
+	StorySourceKind,
+	StoryView,
+} from "@dramaticer/protocol";
 import {
 	type DragEvent,
+	type ReactNode,
 	Suspense,
 	lazy,
 	useEffect,
@@ -8,8 +14,12 @@ import {
 	useRef,
 	useState,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
-import { api } from "../api";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { api, isAbortError } from "../api";
+import {
+	resolveGlobalSearchHitPath,
+	splitSearchHighlight,
+} from "../api/search";
 import { LibraryManageDialog } from "./LibraryManageDialog";
 import type { NewStoryMode } from "./NewStoryDialog";
 import {
@@ -25,7 +35,15 @@ import {
 	shouldShowHeroBanner,
 } from "./library-batch-import";
 import { exportStoryPackFile } from "./story-export";
-import { Cover, Num, TLink, errorText, useLoad, useToast } from "./ui";
+import {
+	Cover,
+	Num,
+	TLink,
+	errorText,
+	isImeComposing,
+	useLoad,
+	useToast,
+} from "./ui";
 
 const NewStoryDialog = lazy(() =>
 	import("./NewStoryDialog").then((m) => ({ default: m.NewStoryDialog })),
@@ -100,6 +118,27 @@ function ago(iso: string | null | undefined): string {
 	return `${days} 天前`;
 }
 
+function renderLibraryHighlight(text: string, query: string): ReactNode {
+	const parts = splitSearchHighlight(text, query);
+	return parts.map(([segment, matched], idx) =>
+		matched ? (
+			<mark
+				key={`${idx}-${segment}`}
+				style={{
+					background: "var(--cinnabar-wash)",
+					color: "var(--cinnabar-ink)",
+					borderRadius: 3,
+					padding: "0 2px",
+				}}
+			>
+				{segment}
+			</mark>
+		) : (
+			<span key={`${idx}-${segment}`}>{segment}</span>
+		),
+	);
+}
+
 interface StoryMetaOverride {
 	readonly title?: string;
 	readonly pinned?: boolean;
@@ -110,12 +149,16 @@ interface StoryMetaOverride {
 export function Library() {
 	const stories = useLoad(() => api.listStories(), []);
 	const channels = useLoad(() => api.getChannels(), []);
+	const navigate = useNavigate();
 	const toast = useToast();
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
 	const [searchParams, setSearchParams] = useSearchParams();
 	const [createMode, setCreateMode] = useState<NewStoryMode | null>(null);
 	const [initialCanonBookId, setInitialCanonBookId] = useState<string | null>(
+		null,
+	);
+	const [initialWorldStoryId, setInitialWorldStoryId] = useState<string | null>(
 		null,
 	);
 	const [droppedFile, setDroppedFile] = useState<File | null>(null);
@@ -156,6 +199,7 @@ export function Library() {
 	const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(
 		() => new Set(),
 	);
+	const [confirmBatchArchive, setConfirmBatchArchive] = useState(false);
 	const [batchArchiving, setBatchArchiving] = useState(false);
 	const [batchImport, setBatchImport] = useState<BatchImportProgress | null>(
 		null,
@@ -164,7 +208,12 @@ export function Library() {
 		readonly story: StoryView;
 		readonly focus: "rename" | "tags";
 	} | null>(null);
+	const [openCardMenuId, setOpenCardMenuId] = useState<string | null>(null);
 	const [exportingId, setExportingId] = useState<string | null>(null);
+	const [globalSearchResult, setGlobalSearchResult] =
+		useState<GlobalSearchResponse | null>(null);
+	const [globalSearchLoading, setGlobalSearchLoading] = useState(false);
+	const [globalSearchIdx, setGlobalSearchIdx] = useState(0);
 
 	const [showArchived, setShowArchived] = useState(false);
 	const [archivedStories, setArchivedStories] = useState<
@@ -210,6 +259,75 @@ export function Library() {
 	useEffect(() => {
 		if (stories.data !== null) setOverrides({});
 	}, [stories.data]);
+
+	// 卡片「⋯」操作菜单：点击外部或按 Esc 自动收起。
+	useEffect(() => {
+		if (openCardMenuId === null) return;
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as HTMLElement | null;
+			if (target?.closest(".flr-more-wrap") === null) {
+				setOpenCardMenuId(null);
+			}
+		};
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event)) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setOpenCardMenuId(null);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [openCardMenuId]);
+
+	// 书架搜索框接入 200ms 防抖跨故事全文检索（故事正文 / 记忆百科 / 世界设定）。
+	useEffect(() => {
+		const trimmed = searchQuery.trim();
+		if (trimmed.length === 0) {
+			setGlobalSearchResult(null);
+			setGlobalSearchLoading(false);
+			setGlobalSearchIdx(0);
+			return;
+		}
+		setGlobalSearchLoading(true);
+		const controller = new AbortController();
+		const timer = window.setTimeout(() => {
+			api
+				.globalSearch(trimmed, { limit: 30, signal: controller.signal })
+				.then((result) => {
+					if (controller.signal.aborted) return;
+					setGlobalSearchResult(result);
+					setGlobalSearchLoading(false);
+					setGlobalSearchIdx(0);
+				})
+				.catch((error: unknown) => {
+					if (controller.signal.aborted || isAbortError(error)) return;
+					setGlobalSearchResult(null);
+					setGlobalSearchLoading(false);
+				});
+		}, 200);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [searchQuery]);
+
+	const globalSearchFlatHits = useMemo<readonly GlobalSearchHitView[]>(() => {
+		if (globalSearchResult === null) return [];
+		return globalSearchResult.groups.flatMap((group) => group.hits);
+	}, [globalSearchResult]);
+
+	const openCloneWorldDialog = (story: StoryView) => {
+		setOpenCardMenuId(null);
+		setDroppedFile(null);
+		setInitialCanonBookId(null);
+		setInitialWorldStoryId(story.id);
+		setCreateMode("world");
+	};
 
 	const mergedStories = useMemo(() => {
 		if (stories.data === null) return [];
@@ -415,6 +533,7 @@ export function Library() {
 	};
 
 	const toggleSelect = (id: string) => {
+		setConfirmBatchArchive(false);
 		setSelectedIds((prev) => {
 			const next = new Set(prev);
 			if (next.has(id)) next.delete(id);
@@ -427,12 +546,13 @@ export function Library() {
 		const ids = [...selectedIds];
 		if (ids.length === 0 || batchArchiving) return;
 		setBatchArchiving(true);
-		let ok = 0;
+		setConfirmBatchArchive(false);
+		const archivedIds: string[] = [];
 		let failed = 0;
 		for (const id of ids) {
 			try {
 				await api.deleteStory(id);
-				ok += 1;
+				archivedIds.push(id);
 			} catch {
 				failed += 1;
 			}
@@ -444,8 +564,25 @@ export function Library() {
 		if (showArchived) await loadArchived();
 		toast(
 			failed === 0
-				? `已将 ${ok} 个故事移出书架`
-				: `已移出 ${ok} 个故事，${failed} 个失败`,
+				? `已将 ${archivedIds.length} 个故事移出书架`
+				: `已移出 ${archivedIds.length} 个故事，${failed} 个失败`,
+			archivedIds.length > 0
+				? {
+						label: "撤销",
+						onClick: () => {
+							void Promise.allSettled(
+								archivedIds.map((id) => api.restoreStory(id)),
+							).then((results) => {
+								const restored = results.filter(
+									(item) => item.status === "fulfilled",
+								).length;
+								stories.reload();
+								if (showArchived) void loadArchived();
+								toast(`已将 ${restored} 个故事恢复到书架`);
+							});
+						},
+					}
+				: undefined,
 		);
 	};
 
@@ -541,10 +678,34 @@ export function Library() {
 						<input
 							type="search"
 							className="v4in"
-							aria-label="搜索故事"
-							placeholder={`搜索 ${mergedStories.length} 个故事或标签…`}
+							aria-label="搜索故事与跨故事内容"
+							placeholder={`搜索 ${mergedStories.length} 个故事、正文、记忆或设定…`}
 							value={searchQuery}
 							onChange={(event) => setSearchQuery(event.target.value)}
+							onKeyDown={(event) => {
+								if (isImeComposing(event)) return;
+								if (event.key === "Escape" && searchQuery !== "") {
+									event.preventDefault();
+									setSearchQuery("");
+									return;
+								}
+								if (globalSearchFlatHits.length === 0) return;
+								if (event.key === "ArrowDown") {
+									event.preventDefault();
+									setGlobalSearchIdx((prev) =>
+										Math.min(prev + 1, globalSearchFlatHits.length - 1),
+									);
+								} else if (event.key === "ArrowUp") {
+									event.preventDefault();
+									setGlobalSearchIdx((prev) => Math.max(prev - 1, 0));
+								} else if (event.key === "Enter") {
+									const hit = globalSearchFlatHits[globalSearchIdx];
+									if (hit !== undefined) {
+										event.preventDefault();
+										navigate(resolveGlobalSearchHitPath(hit));
+									}
+								}
+							}}
 						/>
 						{searchQuery !== "" ? (
 							<button
@@ -605,6 +766,7 @@ export function Library() {
 							onClick={() => {
 								setBatchMode((prev) => !prev);
 								setSelectedIds(new Set());
+								setConfirmBatchArchive(false);
 							}}
 						>
 							{batchMode ? "退出管理" : "批量管理"}
@@ -699,7 +861,10 @@ export function Library() {
 						<button
 							type="button"
 							className="btn ghost sm"
-							onClick={() => setSelectedIds(new Set(sorted.map((s) => s.id)))}
+							onClick={() => {
+								setConfirmBatchArchive(false);
+								setSelectedIds(new Set(sorted.map((s) => s.id)));
+							}}
 						>
 							全选当前
 						</button>
@@ -707,19 +872,157 @@ export function Library() {
 							type="button"
 							className="btn ghost sm"
 							disabled={selectedIds.size === 0}
-							onClick={() => setSelectedIds(new Set())}
+							onClick={() => {
+								setConfirmBatchArchive(false);
+								setSelectedIds(new Set());
+							}}
 						>
 							取消全选
 						</button>
-						<button
-							type="button"
-							className="btn sm"
-							disabled={selectedIds.size === 0 || batchArchiving}
-							onClick={() => void archiveSelected()}
-						>
-							{batchArchiving ? "移出中…" : "批量移出书架"}
-						</button>
+						{confirmBatchArchive && selectedIds.size > 0 ? (
+							<>
+								<span className="muted">
+									确认移出这 {selectedIds.size} 个故事？
+								</span>
+								<button
+									type="button"
+									className="btn gold sm"
+									disabled={batchArchiving}
+									onClick={() => void archiveSelected()}
+								>
+									{batchArchiving ? "移出中…" : "确认移出"}
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={batchArchiving}
+									onClick={() => setConfirmBatchArchive(false)}
+								>
+									取消
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								className="btn sm"
+								disabled={selectedIds.size === 0 || batchArchiving}
+								onClick={() => setConfirmBatchArchive(true)}
+							>
+								{batchArchiving ? "移出中…" : "批量移出书架"}
+							</button>
+						)}
 					</div>
+				</section>
+			) : null}
+
+			{searchQuery.trim().length > 0 &&
+			(globalSearchLoading ||
+				(globalSearchResult !== null && globalSearchResult.total > 0)) ? (
+				<section
+					className="archived-shelf"
+					aria-label="跨故事全文检索结果"
+					aria-live="polite"
+				>
+					<div className="archived-head">
+						<h2>跨故事全文检索</h2>
+						<span className="muted">
+							{globalSearchLoading
+								? "正在检索正文、记忆百科与世界设定…"
+								: `共找到 ${globalSearchResult?.total ?? 0} 条命中（方向键选择，回车直跳）`}
+						</span>
+					</div>
+					{globalSearchResult !== null && globalSearchResult.groups.length > 0
+						? (() => {
+								let flatIdx = 0;
+								return globalSearchResult.groups.map((group) => (
+									<div key={group.key} style={{ display: "grid", gap: 6 }}>
+										<div
+											style={{
+												display: "flex",
+												alignItems: "center",
+												justifyContent: "space-between",
+												fontSize: "var(--t-xs)",
+												color: "var(--muted)",
+												fontWeight: 600,
+											}}
+										>
+											<span>{group.label}</span>
+											<span>{group.hits.length} 条</span>
+										</div>
+										<ul className="archived-list">
+											{group.hits.map((hit) => {
+												const itemIndex = flatIdx;
+												flatIdx += 1;
+												const active = itemIndex === globalSearchIdx;
+												return (
+													<li key={hit.id}>
+														<TLink
+															className="archived-item"
+															to={resolveGlobalSearchHitPath(hit)}
+															aria-selected={active}
+															style={{
+																textDecoration: "none",
+																color: "inherit",
+																...(active
+																	? {
+																			background: "var(--cinnabar-wash)",
+																			borderColor: "var(--cinnabar)",
+																		}
+																	: {}),
+															}}
+															onMouseEnter={() => setGlobalSearchIdx(itemIndex)}
+														>
+															<div
+																className="archived-meta"
+																style={{
+																	flex: 1,
+																	minWidth: 0,
+																	display: "grid",
+																	gap: 4,
+																}}
+															>
+																<div
+																	style={{
+																		display: "flex",
+																		alignItems: "center",
+																		gap: 6,
+																		flexWrap: "wrap",
+																	}}
+																>
+																	<span className="lib-badge">
+																		{hit.storyTitle}
+																	</span>
+																	{hit.floorNo !== null ? (
+																		<span className="pill">
+																			第 {hit.floorNo} 楼
+																		</span>
+																	) : null}
+																	<strong>
+																		{renderLibraryHighlight(
+																			hit.title,
+																			globalSearchResult.query,
+																		)}
+																	</strong>
+																</div>
+																{hit.snippet.length > 0 ? (
+																	<span className="muted">
+																		{renderLibraryHighlight(
+																			hit.snippet,
+																			globalSearchResult.query,
+																		)}
+																	</span>
+																) : null}
+															</div>
+															<span className="muted">前往 →</span>
+														</TLink>
+													</li>
+												);
+											})}
+										</ul>
+									</div>
+								));
+							})()
+						: null}
 				</section>
 			) : null}
 
@@ -776,10 +1079,12 @@ export function Library() {
 						initialMode={createMode}
 						initialFile={droppedFile}
 						initialCanonBookId={initialCanonBookId}
+						initialWorldStoryId={initialWorldStoryId}
 						onClose={() => {
 							setCreateMode(null);
 							setDroppedFile(null);
 							setInitialCanonBookId(null);
+							setInitialWorldStoryId(null);
 						}}
 					/>
 				</Suspense>
@@ -921,7 +1226,10 @@ export function Library() {
 				</section>
 			) : null}
 
-			{mergedStories.length > 0 && sorted.length === 0 ? (
+			{mergedStories.length > 0 &&
+			sorted.length === 0 &&
+			!globalSearchLoading &&
+			(globalSearchResult?.total ?? 0) === 0 ? (
 				<p className="v4empty">
 					没有找到符合条件的故事。
 					{sourceFilter !== "all" ||
@@ -1013,6 +1321,13 @@ export function Library() {
 						<button
 							type="button"
 							className="btn ghost sm"
+							onClick={() => openCloneWorldDialog(latest)}
+						>
+							同世界开新局
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
 							onClick={() =>
 								setManageTarget({ story: latest, focus: "rename" })
 							}
@@ -1051,6 +1366,11 @@ export function Library() {
 							<li
 								key={story.id}
 								className={`shelf-row${isPinned ? " is-pinned" : ""}${isSelected ? " is-selected" : ""}`}
+								style={
+									openCardMenuId === story.id
+										? { position: "relative", zIndex: 25 }
+										: undefined
+								}
 							>
 								{batchMode ? (
 									<input
@@ -1122,39 +1442,82 @@ export function Library() {
 										>
 											{isPinned ? "★" : "☆"}
 										</button>
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() =>
-												setManageTarget({ story, focus: "rename" })
-											}
-										>
-											重命名
-										</button>
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={() => setManageTarget({ story, focus: "tags" })}
-										>
-											标签
-										</button>
-										<button
-											type="button"
-											className="btn ghost sm"
-											disabled={exportingId === story.id}
-											onClick={() => void exportPack(story)}
-										>
-											{exportingId === story.id ? "导出中…" : "导出故事包"}
-										</button>
-										<button
-											type="button"
-											className="btn ghost sm"
-											aria-label={`移出书架：${story.title}`}
-											disabled={archivingId === story.id}
-											onClick={() => void archiveStory(story)}
-										>
-											移出
-										</button>
+										<span className="flr-more-wrap">
+											<button
+												type="button"
+												className="btn ghost sm"
+												aria-label={`更多操作：${story.title}`}
+												aria-haspopup="menu"
+												aria-expanded={openCardMenuId === story.id}
+												onClick={(event) => {
+													event.stopPropagation();
+													setOpenCardMenuId((prev) =>
+														prev === story.id ? null : story.id,
+													);
+												}}
+											>
+												⋯
+											</button>
+											{openCardMenuId === story.id ? (
+												<div
+													className="flr-more-menu"
+													role="menu"
+													aria-label={`更多操作：${story.title}`}
+												>
+													<button
+														type="button"
+														role="menuitem"
+														onClick={() => {
+															setOpenCardMenuId(null);
+															setManageTarget({ story, focus: "rename" });
+														}}
+													>
+														重命名
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														onClick={() => {
+															setOpenCardMenuId(null);
+															setManageTarget({ story, focus: "tags" });
+														}}
+													>
+														管理标签
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														onClick={() => openCloneWorldDialog(story)}
+													>
+														同世界开新局
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														disabled={exportingId === story.id}
+														onClick={() => {
+															setOpenCardMenuId(null);
+															void exportPack(story);
+														}}
+													>
+														{exportingId === story.id
+															? "导出中…"
+															: "导出故事包"}
+													</button>
+													<button
+														type="button"
+														role="menuitem"
+														disabled={archivingId === story.id}
+														onClick={() => {
+															setOpenCardMenuId(null);
+															void archiveStory(story);
+														}}
+													>
+														移出书架
+													</button>
+												</div>
+											) : null}
+										</span>
 									</div>
 								) : null}
 							</li>
@@ -1167,11 +1530,17 @@ export function Library() {
 						const isPinned = story.pinned === true;
 						const isSelected = selectedIds.has(story.id);
 						const sourceKind = story.sourceKind ?? "blank";
+						const menuOpen = openCardMenuId === story.id;
 						return (
 							<div
 								className={`book-wrap${isPinned ? " is-pinned" : ""}${isSelected ? " is-selected" : ""}`}
 								key={story.id}
-								style={{ "--n": Math.min(index, 10) } as React.CSSProperties}
+								style={
+									{
+										"--n": Math.min(index, 10),
+										...(menuOpen ? { zIndex: 25 } : {}),
+									} as React.CSSProperties
+								}
 							>
 								{batchMode ? (
 									<button
@@ -1236,7 +1605,10 @@ export function Library() {
 												{story.recap ? <p>{story.recap}</p> : null}
 											</div>
 										</TLink>
-										<div className="book-hover-ops">
+										<div
+											className="book-hover-ops"
+											style={menuOpen ? { opacity: 1, zIndex: 25 } : undefined}
+										>
 											<button
 												type="button"
 												className="btn ghost sm book-pin-btn"
@@ -1251,37 +1623,83 @@ export function Library() {
 											>
 												{isPinned ? "★" : "☆"}
 											</button>
-											<button
-												type="button"
-												className="btn ghost sm book-archive-btn"
-												aria-label={`重命名：${story.title}`}
-												title="重命名或管理标签"
-												onClick={() =>
-													setManageTarget({ story, focus: "rename" })
-												}
-											>
-												重命名
-											</button>
-											<button
-												type="button"
-												className="btn ghost sm book-archive-btn"
-												aria-label={`导出故事包：${story.title}`}
-												title="导出开放故事包 (.dramaticer.zip)"
-												disabled={exportingId === story.id}
-												onClick={() => void exportPack(story)}
-											>
-												导出
-											</button>
-											<button
-												type="button"
-												className="btn ghost sm book-archive-btn"
-												aria-label={`移出书架：${story.title}`}
-												title="移出书架（保留全部楼层，可随时恢复）"
-												disabled={archivingId === story.id}
-												onClick={() => void archiveStory(story)}
-											>
-												移出
-											</button>
+											<span className="flr-more-wrap">
+												<button
+													type="button"
+													className="btn ghost sm book-archive-btn"
+													aria-label={`更多操作：${story.title}`}
+													title="更多操作"
+													aria-haspopup="menu"
+													aria-expanded={menuOpen}
+													onClick={(event) => {
+														event.stopPropagation();
+														setOpenCardMenuId((prev) =>
+															prev === story.id ? null : story.id,
+														);
+													}}
+												>
+													⋯
+												</button>
+												{menuOpen ? (
+													<div
+														className="flr-more-menu"
+														role="menu"
+														aria-label={`更多操作：${story.title}`}
+													>
+														<button
+															type="button"
+															role="menuitem"
+															onClick={() => {
+																setOpenCardMenuId(null);
+																setManageTarget({ story, focus: "rename" });
+															}}
+														>
+															重命名
+														</button>
+														<button
+															type="button"
+															role="menuitem"
+															onClick={() => {
+																setOpenCardMenuId(null);
+																setManageTarget({ story, focus: "tags" });
+															}}
+														>
+															管理标签
+														</button>
+														<button
+															type="button"
+															role="menuitem"
+															onClick={() => openCloneWorldDialog(story)}
+														>
+															同世界开新局
+														</button>
+														<button
+															type="button"
+															role="menuitem"
+															disabled={exportingId === story.id}
+															onClick={() => {
+																setOpenCardMenuId(null);
+																void exportPack(story);
+															}}
+														>
+															{exportingId === story.id
+																? "导出中…"
+																: "导出故事包"}
+														</button>
+														<button
+															type="button"
+															role="menuitem"
+															disabled={archivingId === story.id}
+															onClick={() => {
+																setOpenCardMenuId(null);
+																void archiveStory(story);
+															}}
+														>
+															移出书架
+														</button>
+													</div>
+												) : null}
+											</span>
 										</div>
 									</>
 								)}

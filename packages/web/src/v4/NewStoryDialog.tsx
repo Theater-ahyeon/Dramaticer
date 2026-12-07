@@ -1,4 +1,8 @@
-import type { CanonEventRecord, CanonStartingPage } from "@dramaticer/protocol";
+import type {
+	CanonEventRecord,
+	CanonStartingPage,
+	StoryView,
+} from "@dramaticer/protocol";
 import { type DragEvent, useEffect, useId, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
@@ -8,7 +12,13 @@ import "./PresetLibrary.css";
 import { PresetPicker, type PresetSelection } from "./PresetPicker";
 import { Seg, errorText } from "./ui";
 
-export type NewStoryMode = "card" | "blank" | "canon" | "chat" | "pack";
+export type NewStoryMode =
+	| "card"
+	| "blank"
+	| "canon"
+	| "chat"
+	| "pack"
+	| "world";
 type Identity = "canon" | "custom";
 
 interface CanonBookOption {
@@ -32,20 +42,23 @@ function timeline(events: readonly CanonEventRecord[]): CanonEventRecord[] {
 		});
 }
 
-/** 新建故事：导入角色卡、空白开局、原著开局、聊天记录或开放故事包。 */
+/** 新建故事：导入角色卡、空白开局、原著开局、聊天记录、开放故事包或同世界开新局。 */
 export function NewStoryDialog({
 	onClose,
 	initialMode = "card",
 	initialFile = null,
 	initialCanonBookId = null,
+	initialWorldStoryId = null,
 }: {
 	readonly onClose: () => void;
 	readonly initialMode?: NewStoryMode;
 	readonly initialFile?: File | null;
 	readonly initialCanonBookId?: string | null;
+	readonly initialWorldStoryId?: string | null;
 }) {
 	const navigate = useNavigate();
 	const autoFrontendId = useId();
+	const includeLoreId = useId();
 	const [mode, setMode] = useState<NewStoryMode>(initialMode);
 	const [title, setTitle] = useState("");
 	const [card, setCard] = useState<File | null>(() =>
@@ -96,6 +109,13 @@ export function NewStoryDialog({
 	const chatInput = useRef<HTMLInputElement>(null);
 	const chatCardInput = useRef<HTMLInputElement>(null);
 
+	const [worldStories, setWorldStories] = useState<readonly StoryView[] | null>(
+		null,
+	);
+	const [worldLoading, setWorldLoading] = useState(false);
+	const [worldStoryId, setWorldStoryId] = useState(initialWorldStoryId ?? "");
+	const [includeWorldLore, setIncludeWorldLore] = useState(true);
+
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
@@ -141,6 +161,40 @@ export function NewStoryDialog({
 			alive = false;
 		};
 	}, [mode, canonBooks, initialCanonBookId]);
+
+	// 同世界开新局：按需加载书架故事列表供选择来源世界。
+	useEffect(() => {
+		if (mode !== "world" || worldStories !== null) return;
+		let alive = true;
+		setWorldLoading(true);
+		void api
+			.listStories()
+			.then((list) => {
+				if (!alive) return;
+				setWorldStories(list);
+				setWorldStoryId((current) => {
+					if (
+						initialWorldStoryId !== null &&
+						list.some((item) => item.id === initialWorldStoryId)
+					) {
+						return initialWorldStoryId;
+					}
+					if (current.length > 0 && list.some((item) => item.id === current)) {
+						return current;
+					}
+					return list[0]?.id ?? "";
+				});
+			})
+			.catch((value: unknown) => {
+				if (alive) setError(errorText(value));
+			})
+			.finally(() => {
+				if (alive) setWorldLoading(false);
+			});
+		return () => {
+			alive = false;
+		};
+	}, [mode, worldStories, initialWorldStoryId]);
 
 	useEffect(() => {
 		if (canonBookId === "") return;
@@ -338,6 +392,13 @@ export function NewStoryDialog({
 			mode === "canon" &&
 			(canonLoading || canonBooks === null || canonBooks.length === 0)
 		) &&
+		!(
+			mode === "world" &&
+			(worldLoading ||
+				worldStories === null ||
+				worldStories.length === 0 ||
+				worldStoryId === "")
+		) &&
 		!(mode === "card" && card === null) &&
 		!(mode === "chat" && chatFile === null) &&
 		!(mode === "pack" && packFile === null);
@@ -361,9 +422,24 @@ export function NewStoryDialog({
 			setError("先选一个故事包文件（.dramaticer.zip）");
 			return;
 		}
+		if (mode === "world" && worldStoryId === "") {
+			setError("先选一个来源故事世界");
+			return;
+		}
 		setBusy(true);
 		try {
 			const name = title.trim();
+			if (mode === "world") {
+				const result = await api.cloneStoryWorld(worldStoryId, {
+					...(name.length > 0 ? { title: name } : {}),
+					includeLore: includeWorldLore,
+				});
+				onClose();
+				navigate(`/stories/${encodeURIComponent(result.story.id)}/play`, {
+					state: { sessionZeroPrompt: true },
+				});
+				return;
+			}
 			const extraPersona = personaFields();
 			if (mode === "pack" && packFile !== null) {
 				const bytes = new Uint8Array(await packFile.arrayBuffer());
@@ -440,6 +516,8 @@ export function NewStoryDialog({
 	const selectedPage = canonPages.find((page) => page.name === characterName);
 	const book = canonBooks?.find((item) => item.id === canonBookId) ?? null;
 	const event = canonEvents.find((item) => item.id === canonEventId) ?? null;
+	const sourceWorldStory =
+		worldStories?.find((item) => item.id === worldStoryId) ?? null;
 
 	return (
 		// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在 window 上处理
@@ -477,6 +555,7 @@ export function NewStoryDialog({
 									["card", "导入角色卡"],
 									["blank", "空白开局"],
 									["canon", "从原著开局"],
+									["world", "同世界开新局"],
 									["chat", "导入聊天记录"],
 									["pack", "导入故事包"],
 								] as const
@@ -996,6 +1075,60 @@ export function NewStoryDialog({
 									) : null}
 								</>
 							) : null}
+							{mode === "world" ? (
+								<div className="canon-start">
+									{worldStories === null ? (
+										<p className="muted">
+											{worldLoading ? "正在读取故事列表…" : "正在准备来源世界…"}
+										</p>
+									) : worldStories.length === 0 ? (
+										<p className="muted">
+											书架还没有可复用的故事，请先创建或导入一个故事。
+										</p>
+									) : (
+										<>
+											<label className="field">
+												<span>来源故事世界</span>
+												<select
+													aria-label="来源故事世界"
+													value={worldStoryId}
+													onChange={(event) =>
+														setWorldStoryId(event.target.value)
+													}
+													disabled={busy}
+												>
+													{worldStories.map((item) => (
+														<option key={item.id} value={item.id}>
+															{item.title}
+															{(item.floors ?? 0) > 0
+																? `（${item.floors} 楼）`
+																: ""}
+														</option>
+													))}
+												</select>
+											</label>
+											<label
+												className="new-story-optin"
+												htmlFor={includeLoreId}
+											>
+												<input
+													id={includeLoreId}
+													type="checkbox"
+													checked={includeWorldLore}
+													onChange={(event) =>
+														setIncludeWorldLore(event.target.checked)
+													}
+													disabled={busy}
+												/>
+												<span>带入世界设定（保留原故事的世界书条目）</span>
+											</label>
+											<p className="muted">
+												将完整复制该故事的世界公理、人物档案、关系图谱、封面立绘与开场包，并清空全部历史楼层与进度，开启同一世界的新故事。
+											</p>
+										</>
+									)}
+								</div>
+							) : null}
 							{mode === "card" || mode === "blank" || mode === "chat" ? (
 								<>
 									<PresetPicker
@@ -1021,11 +1154,15 @@ export function NewStoryDialog({
 												? "留空则用记录里的角色名"
 												: mode === "pack"
 													? "留空则用故事包内标题"
-													: mode === "canon"
-														? book === null
-															? "留空则用书名"
-															: `留空则用《${book.title}》`
-														: "空白故事"
+													: mode === "world"
+														? sourceWorldStory === null
+															? "留空则自动命名"
+															: `留空则用《${sourceWorldStory.title}（新局）》`
+														: mode === "canon"
+															? book === null
+																? "留空则用书名"
+																: `留空则用《${book.title}》`
+															: "空白故事"
 									}
 									onChange={(event) => setTitle(event.target.value)}
 									disabled={busy}

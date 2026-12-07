@@ -1,7 +1,7 @@
 import type { StoryView } from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { errorText } from "./ui";
+import { errorText, isImeComposing } from "./ui";
 
 const MAX_TAGS = 20;
 const MAX_TAG_LEN = 32;
@@ -41,6 +41,7 @@ export function LibraryManageDialog({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
+			if (isImeComposing(event)) return;
 			if (event.key === "Escape" && !busy) {
 				event.preventDefault();
 				onClose();
@@ -164,6 +165,7 @@ export function LibraryManageDialog({
 									placeholder="输入标签后按回车或点击添加（逗号分隔）"
 									onChange={(event) => setTagDraft(event.target.value)}
 									onKeyDown={(event) => {
+										if (isImeComposing(event)) return;
 										if (event.key === "Enter" && tagDraft.trim().length > 0) {
 											event.preventDefault();
 											addTagsFromDraft(tagDraft);

@@ -1,5 +1,6 @@
-import type { StoryView } from "@dramaticer/protocol";
+import type { GlobalSearchResponse, StoryView } from "@dramaticer/protocol";
 import {
+	type ReactNode,
 	Suspense,
 	lazy,
 	useCallback,
@@ -16,7 +17,11 @@ import {
 	useNavigationType,
 	useParams,
 } from "react-router-dom";
-import { api } from "../api";
+import { api, isAbortError } from "../api";
+import {
+	resolveGlobalSearchHitPath,
+	splitSearchHighlight,
+} from "../api/search";
 import type { AssistantSummary } from "../assistant/AssistantDrawer";
 import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
 import { Mark } from "./Backdrop";
@@ -325,6 +330,27 @@ function ThemeIcon({ theme }: { readonly theme: Theme }) {
 	);
 }
 
+function renderSearchHighlight(text: string, query: string): ReactNode {
+	const parts = splitSearchHighlight(text, query);
+	return parts.map(([segment, matched], idx) =>
+		matched ? (
+			<mark
+				key={`${idx}-${segment}`}
+				style={{
+					background: "var(--cinnabar-wash)",
+					color: "var(--cinnabar-ink)",
+					borderRadius: 3,
+					padding: "0 2px",
+				}}
+			>
+				{segment}
+			</mark>
+		) : (
+			<span key={`${idx}-${segment}`}>{segment}</span>
+		),
+	);
+}
+
 /** 命令面板里除了跳转之外的动作，由当前页面登记。 */
 export interface PaletteCommand {
 	readonly label: string;
@@ -372,6 +398,9 @@ function ShellInner() {
 	const [paletteStories, setPaletteStories] = useState<readonly StoryView[]>(
 		[],
 	);
+	const [paletteSearch, setPaletteSearch] =
+		useState<GlobalSearchResponse | null>(null);
+	const [paletteSearching, setPaletteSearching] = useState(false);
 	const palListRef = useRef<HTMLUListElement | null>(null);
 	const [theme, setThemeState] = useState<Theme>(storedTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
@@ -443,12 +472,42 @@ function ShellInner() {
 		};
 	}, [palette]);
 
+	// 命令面板输入关键词时，200ms 防抖发起跨故事全局全文检索（故事正文 / 记忆百科 / 世界设定）。
+	useEffect(() => {
+		const trimmed = query.trim();
+		if (!palette || trimmed.length === 0) {
+			setPaletteSearch(null);
+			setPaletteSearching(false);
+			return;
+		}
+		setPaletteSearching(true);
+		const controller = new AbortController();
+		const timer = window.setTimeout(() => {
+			api
+				.globalSearch(trimmed, { limit: 30, signal: controller.signal })
+				.then((result) => {
+					if (controller.signal.aborted) return;
+					setPaletteSearch(result);
+					setPaletteSearching(false);
+				})
+				.catch((error: unknown) => {
+					if (controller.signal.aborted || isAbortError(error)) return;
+					setPaletteSearch(null);
+					setPaletteSearching(false);
+				});
+		}, 200);
+		return () => {
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [palette, query]);
+
 	// 方向键切换命令面板选项时自动滚入视口。
 	useEffect(() => {
 		if (!palette) return;
-		const item = palListRef.current?.children[selected] as
-			| HTMLElement
-			| undefined;
+		const item = palListRef.current?.querySelector<HTMLElement>(
+			`[data-pal-idx="${selected}"]`,
+		);
 		item?.scrollIntoView({ block: "nearest" });
 	}, [palette, selected]);
 
@@ -729,11 +788,33 @@ function ShellInner() {
 		return () => window.removeEventListener("keydown", onKey);
 	}, [palette, toolsOpen, inspectorOpen, assistantOpen, activeStoryId]);
 
+	const paletteActions = useMemo(() => {
+		const visit = (path: string) => travel(path, () => navigate(path));
+		const actionsList: (() => void)[] = commands.map((command) => command.run);
+		if (paletteSearch !== null) {
+			for (const group of paletteSearch.groups) {
+				for (const hit of group.hits) {
+					const targetPath = resolveGlobalSearchHitPath(hit);
+					actionsList.push(() => visit(targetPath));
+				}
+			}
+		}
+		return actionsList;
+	}, [commands, paletteSearch, navigate]);
+
+	useEffect(() => {
+		setSelected((value) =>
+			paletteActions.length === 0
+				? 0
+				: Math.min(value, paletteActions.length - 1),
+		);
+	}, [paletteActions.length]);
+
 	const run = (index: number) => {
-		const command = commands[index];
-		if (command === undefined) return;
+		const action = paletteActions[index];
+		if (action === undefined) return;
 		setPalette(false);
-		command.run();
+		action();
 	};
 
 	return (
@@ -1090,7 +1171,7 @@ function ShellInner() {
 							<input
 								// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
 								autoFocus
-								placeholder="搜索页面、动作或故事"
+								placeholder="搜索页面、动作、故事正文、记忆与设定"
 								autoComplete="off"
 								value={query}
 								onChange={(event) => {
@@ -1107,9 +1188,9 @@ function ShellInner() {
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
 										setSelected((value) =>
-											commands.length === 0
+											paletteActions.length === 0
 												? 0
-												: Math.min(value + 1, commands.length - 1),
+												: Math.min(value + 1, paletteActions.length - 1),
 										);
 									}
 									if (event.key === "ArrowUp") {
@@ -1122,12 +1203,33 @@ function ShellInner() {
 									}
 								}}
 							/>
-							<ul ref={palListRef} aria-label="命令结果">
+							<ul ref={palListRef} aria-label="命令与跨故事检索结果">
+								{query.trim().length > 0 &&
+								commands.length > 0 &&
+								(paletteSearch?.groups.length ?? 0) > 0 ? (
+									<li
+										key="hdr:commands"
+										role="presentation"
+										style={{
+											minHeight: 28,
+											padding: "6px 14px 4px",
+											cursor: "default",
+											pointerEvents: "none",
+											fontSize: "var(--t-xs)",
+											color: "var(--muted)",
+											fontWeight: 600,
+										}}
+									>
+										<span>导航与操作</span>
+										<small>{commands.length}</small>
+									</li>
+								) : null}
 								{commands.map((command, index) => (
 									// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
 									// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
 									<li
 										key={command.id}
+										data-pal-idx={index}
 										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
 										// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
 										role="option"
@@ -1142,15 +1244,127 @@ function ShellInner() {
 										<small>{command.kind}</small>
 									</li>
 								))}
+								{(() => {
+									if (
+										paletteSearch === null ||
+										paletteSearch.groups.length === 0
+									) {
+										return null;
+									}
+									const nodes: ReactNode[] = [];
+									let flatIdx = commands.length;
+									for (const group of paletteSearch.groups) {
+										nodes.push(
+											<li
+												key={`hdr:${group.key}`}
+												role="presentation"
+												style={{
+													minHeight: 28,
+													padding: "8px 14px 4px",
+													cursor: "default",
+													pointerEvents: "none",
+													fontSize: "var(--t-xs)",
+													color: "var(--muted)",
+													fontWeight: 600,
+												}}
+											>
+												<span>{group.label}</span>
+												<small>{group.hits.length}</small>
+											</li>,
+										);
+										for (const hit of group.hits) {
+											const itemIndex = flatIdx;
+											flatIdx += 1;
+											const kindTag =
+												hit.kind === "prose"
+													? "正文"
+													: hit.kind === "entity"
+														? "百科"
+														: hit.kind === "world_axiom"
+															? "公理"
+															: "设定";
+											nodes.push(
+												// biome-ignore lint/a11y/useKeyWithClickEvents: 键盘操作在输入框里处理
+												// biome-ignore lint/a11y/useFocusableInteractive: 焦点留在输入框，用方向键选
+												<li
+													key={hit.id}
+													data-pal-idx={itemIndex}
+													// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
+													// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
+													role="option"
+													aria-selected={itemIndex === selected}
+													onMouseEnter={() => setSelected(itemIndex)}
+													onClick={() => run(itemIndex)}
+												>
+													<div
+														style={{
+															flex: 1,
+															minWidth: 0,
+															display: "grid",
+															gap: 3,
+														}}
+													>
+														<div
+															style={{
+																display: "flex",
+																alignItems: "center",
+																gap: 6,
+																flexWrap: "wrap",
+															}}
+														>
+															<span className="lib-badge">
+																{hit.storyTitle}
+															</span>
+															{hit.floorNo !== null ? (
+																<span className="pill">
+																	第 {hit.floorNo} 楼
+																</span>
+															) : null}
+															<span>
+																{renderSearchHighlight(
+																	hit.title,
+																	paletteSearch.query,
+																)}
+															</span>
+														</div>
+														{hit.snippet.length > 0 ? (
+															<span
+																style={{
+																	fontSize: "var(--t-xs)",
+																	color: "var(--muted)",
+																	overflow: "hidden",
+																	textOverflow: "ellipsis",
+																	whiteSpace: "nowrap",
+																}}
+															>
+																{renderSearchHighlight(
+																	hit.snippet,
+																	paletteSearch.query,
+																)}
+															</span>
+														) : null}
+													</div>
+													<small>{kindTag}</small>
+												</li>,
+											);
+										}
+									}
+									return nodes;
+								})()}
 							</ul>
-							{commands.length === 0 ? <p className="none">没有结果</p> : null}
+							{paletteActions.length === 0 ? (
+								<p className="none">
+									{paletteSearching ? "正在跨故事检索…" : "没有结果"}
+								</p>
+							) : null}
 							<footer>
 								<span>
 									<span className="kbd">↑</span>
 									<span className="kbd">↓</span> 选择
 								</span>
 								<span>
-									<span className="kbd">Enter</span> 执行
+									<span className="kbd">Enter</span>{" "}
+									{paletteSearching ? "检索中…" : "跳转 / 执行"}
 								</span>
 								<span>
 									<span className="kbd">Esc</span> 关闭

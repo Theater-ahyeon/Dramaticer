@@ -1,6 +1,7 @@
 // server 路由：R10 任意楼层分叉为独立故事与命名存档点管理。
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
+	cloneStoryWorldTemplate,
 	deleteStoryCheckpoint,
 	forkStoryAtNode,
 	isJsonObject,
@@ -8,6 +9,7 @@ import {
 	upsertStoryCheckpoint,
 } from "@dramaticer/core";
 import type {
+	CloneStoryWorldResponse,
 	DeleteStoryCheckpointResponse,
 	ForkStoryResponse,
 	StoryCheckpointsView,
@@ -29,7 +31,8 @@ import type { ApiRouteOptions } from "./routes.js";
 const MAX_FORK_TITLE_LENGTH = 200;
 
 /**
- * 处理故事分叉与命名存档点路由：
+ * 处理故事分叉、同世界开新局与命名存档点路由：
+ * - `POST /api/stories/:id/clone-world`
  * - `POST /api/stories/:id/nodes/:nodeId/fork-story`
  * - `GET / PUT / DELETE /api/stories/:id/checkpoints`（以及 `/:nodeId` 便捷形态）
  */
@@ -43,6 +46,55 @@ export async function handleForkStoryRoute(
 	url: URL,
 ): Promise<boolean> {
 	const [, , third, fourth, fifth] = parts;
+
+	if (third === "clone-world" && parts.length === 3) {
+		requireMethod(method, ["POST"]);
+		requireStory(options.store, storyId);
+		const rawBody = await readOptionalJsonBody(req, options.maxJsonBodyBytes);
+		let title: string | undefined;
+		let includeLore: boolean | undefined;
+		if (rawBody !== null) {
+			if (!isJsonObject(rawBody)) {
+				throw fieldError("body", "请求体必须是 JSON 对象");
+			}
+			const record = rawBody as Record<string, unknown>;
+			assertKnownKeys(record, ["title", "includeLore"]);
+			if (record.title !== undefined) {
+				if (typeof record.title !== "string") {
+					throw fieldError("title", "故事标题必须是字符串");
+				}
+				const trimmed = record.title.trim();
+				if (trimmed.length > MAX_FORK_TITLE_LENGTH) {
+					throw fieldError(
+						"title",
+						`故事标题不能超过 ${MAX_FORK_TITLE_LENGTH} 个字符`,
+					);
+				}
+				if (trimmed.length > 0) title = trimmed;
+			}
+			if (record.includeLore !== undefined) {
+				if (typeof record.includeLore !== "boolean") {
+					throw fieldError("includeLore", "includeLore 必须是布尔值");
+				}
+				includeLore = record.includeLore;
+			}
+		}
+		const cloned = cloneStoryWorldTemplate(options.store, {
+			sourceStoryId: storyId,
+			...(title === undefined ? {} : { title }),
+			...(includeLore === undefined ? {} : { includeLore }),
+			...(options.now === undefined
+				? {}
+				: { clonedAt: new Date(options.now()).toISOString() }),
+		});
+		const response: CloneStoryWorldResponse = {
+			story: cloned.story,
+			origin: cloned.origin,
+			summary: cloned.summary,
+		};
+		sendJson(res, 201, response);
+		return true;
+	}
 
 	if (
 		third === "nodes" &&
