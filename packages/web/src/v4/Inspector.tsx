@@ -79,8 +79,12 @@ const CACHE_ZONES = [
 /** 检视器五区缓存健康条与重建原因诊断。 */
 export function InspectorCacheHealthBar({
 	cache,
+	storyId = null,
+	onJumpToFloor,
 }: {
 	readonly cache: FloorCostCacheSummary | NodeContextCacheSummary;
+	readonly storyId?: string | null;
+	readonly onJumpToFloor?: () => void;
 }) {
 	const zones = cache.zoneTokens ?? null;
 	const zoneItems =
@@ -94,6 +98,13 @@ export function InspectorCacheHealthBar({
 	const nonZeroZones = zoneItems.filter((item) => item.tokens > 0);
 	const rebuildLabel = describePrefixRebuildReason(cache.prefixRebuildReason);
 	const degraded = cache.degraded === true;
+	const breakFloorHref =
+		storyId !== null &&
+		storyId.length > 0 &&
+		cache.breakFloor != null &&
+		cache.breakFloor > 0
+			? `/stories/${encodeURIComponent(storyId)}/play?floor=${cache.breakFloor}`
+			: null;
 
 	return (
 		<div
@@ -168,10 +179,22 @@ export function InspectorCacheHealthBar({
 					? ` · 实测命中 ${Math.round(cache.cachedTokensRate * 100)}%`
 					: ""}
 			</p>
-			{degraded && cache.degradationReason ? (
+			{degraded && (cache.degradationReason || cache.breakFloor != null) ? (
 				<p className="v4err insp-cache-degrade">
-					{cache.degradationReason}
+					{cache.degradationReason ?? rebuildLabel}
 					{cache.breakFloor != null ? `（第 ${cache.breakFloor} 楼击穿）` : ""}
+					{breakFloorHref !== null ? (
+						<>
+							{" · "}
+							<TLink
+								className="mem-floor-link"
+								to={breakFloorHref}
+								onClick={onJumpToFloor}
+							>
+								直跳第 {cache.breakFloor} 楼
+							</TLink>
+						</>
+					) : null}
 				</p>
 			) : null}
 		</div>
@@ -225,11 +248,15 @@ export function InspectorPlanPhasesSection({
 export function InspectorContextSection({
 	data,
 	cache = null,
+	storyId = null,
+	onJumpToFloor,
 	error,
 	onRetry,
 }: {
 	readonly data: ContextBreakdownResponse | null;
 	readonly cache?: FloorCostCacheSummary | NodeContextCacheSummary | null;
+	readonly storyId?: string | null;
+	readonly onJumpToFloor?: () => void;
 	readonly error: string | null;
 	readonly onRetry: () => void;
 }) {
@@ -256,12 +283,24 @@ export function InspectorContextSection({
 				<InspectorError message={error} onRetry={onRetry} />
 			) : breakdown === null ? (
 				<>
-					{cache !== null ? <InspectorCacheHealthBar cache={cache} /> : null}
+					{cache !== null ? (
+						<InspectorCacheHealthBar
+							cache={cache}
+							storyId={storyId}
+							onJumpToFloor={onJumpToFloor}
+						/>
+					) : null}
 					<p className="muted">暂无</p>
 				</>
 			) : (
 				<>
-					{cache !== null ? <InspectorCacheHealthBar cache={cache} /> : null}
+					{cache !== null ? (
+						<InspectorCacheHealthBar
+							cache={cache}
+							storyId={storyId}
+							onJumpToFloor={onJumpToFloor}
+						/>
+					) : null}
 					<div className="insp-ctx-meta">
 						<span>
 							{budgetPct !== null
@@ -490,6 +529,7 @@ export function Inspector({
 						storyId={storyId}
 						refreshTick={refreshTick}
 						onOpenContextFull={openContextFull}
+						onClose={onClose}
 					/>
 				)}
 				<CanonExtractionSection
@@ -515,10 +555,12 @@ function StoryInspector({
 	storyId,
 	refreshTick,
 	onOpenContextFull,
+	onClose,
 }: {
 	readonly storyId: string;
 	readonly refreshTick: number;
 	readonly onOpenContextFull: (nodeId: string) => void;
+	readonly onClose: () => void;
 }) {
 	const toast = useToast();
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -715,6 +757,8 @@ function StoryInspector({
 			<InspectorContextSection
 				data={context.data}
 				cache={cost?.cache ?? null}
+				storyId={storyId}
+				onJumpToFloor={onClose}
 				error={context.error}
 				onRetry={context.reload}
 			/>

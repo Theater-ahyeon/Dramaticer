@@ -101,6 +101,30 @@ export interface CardAfterImportOutcome {
 	readonly detectedDomains: readonly string[];
 }
 
+export type CardExportFormat = "png" | "charx";
+
+export interface CardExportMediaAsset {
+	readonly name: string;
+	readonly mediaType: string;
+	readonly bytes: Uint8Array;
+}
+
+export interface CardContentExportOptions {
+	readonly format: CardExportFormat;
+	readonly cover?: {
+		readonly mediaType: string;
+		readonly bytes: Uint8Array;
+	} | null;
+	readonly portraits?: readonly CardExportMediaAsset[];
+}
+
+export interface CardContentExportResult {
+	readonly format: CardExportFormat;
+	readonly fileName: string;
+	readonly mediaType: string;
+	readonly bytes: Uint8Array;
+}
+
 /** `content.codec` 角色卡与世界设定编解码端口（I1/I15）。 */
 export interface CardContentCodec<TStore = unknown> {
 	parseCard(input: CardParseInput): ParsedCardHandle;
@@ -123,6 +147,11 @@ export interface CardContentCodec<TStore = unknown> {
 		storyId: string,
 		card: ParsedCardHandle,
 	): CardAfterImportOutcome;
+	exportCard?(
+		store: TStore,
+		storyId: string,
+		options: CardContentExportOptions,
+	): CardContentExportResult;
 }
 
 export interface PresetImportInput {

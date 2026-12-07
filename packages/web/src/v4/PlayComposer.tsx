@@ -96,18 +96,23 @@ export function composerPlaceholder(options: {
 	return "输入行动或对话…（键入 / 使用快捷指令）";
 }
 
-function loadTurnModeGuideHidden(): boolean {
+export function turnModeGuideHiddenKey(mode: Mode): string {
+	return `${TURN_MODE_GUIDE_HIDDEN_KEY}.${mode}`;
+}
+
+export function loadTurnModeGuideHidden(mode: Mode): boolean {
 	try {
-		return localStorage.getItem(TURN_MODE_GUIDE_HIDDEN_KEY) === "1";
+		return localStorage.getItem(turnModeGuideHiddenKey(mode)) === "1";
 	} catch {
 		return false;
 	}
 }
 
-function saveTurnModeGuideHidden(hidden: boolean): void {
+export function saveTurnModeGuideHidden(mode: Mode, hidden: boolean): void {
 	try {
-		if (hidden) localStorage.setItem(TURN_MODE_GUIDE_HIDDEN_KEY, "1");
-		else localStorage.removeItem(TURN_MODE_GUIDE_HIDDEN_KEY);
+		const key = turnModeGuideHiddenKey(mode);
+		if (hidden) localStorage.setItem(key, "1");
+		else localStorage.removeItem(key);
 	} catch {
 		// 隐私模式下仅当次生效。
 	}
@@ -260,9 +265,12 @@ export function PlayComposer({
 	const [qcText, setQcText] = useState("");
 	const [qcMode, setQcMode] = useState<"ic" | "ooc">("ooc");
 	const [qcAutoSend, setQcAutoSend] = useState(false);
-	const [modeGuideHidden, setModeGuideHidden] = useState<boolean>(
-		loadTurnModeGuideHidden,
-	);
+	const [modeGuideHiddenByMode, setModeGuideHiddenByMode] = useState<
+		Partial<Record<Mode, boolean>>
+	>(() => ({
+		plan: loadTurnModeGuideHidden("plan"),
+		deep: loadTurnModeGuideHidden("deep"),
+	}));
 	const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const composingRef = useRef(false);
 	const compositionEndAtRef = useRef(0);
@@ -274,9 +282,9 @@ export function PlayComposer({
 		composingRef.current ||
 		(event.key === "Enter" && Date.now() - compositionEndAtRef.current < 40);
 
-	const toggleModeGuide = useCallback((hidden: boolean) => {
-		setModeGuideHidden(hidden);
-		saveTurnModeGuideHidden(hidden);
+	const toggleModeGuide = useCallback((targetMode: Mode, hidden: boolean) => {
+		setModeGuideHiddenByMode((prev) => ({ ...prev, [targetMode]: hidden }));
+		saveTurnModeGuideHidden(targetMode, hidden);
 	}, []);
 
 	const toggleQuickOpen = useCallback((forced?: boolean) => {
@@ -928,6 +936,19 @@ export function PlayComposer({
 									event.preventDefault();
 									saveQuickCommand();
 								}}
+								onKeyDown={(event) => {
+									if (isImeComposing(event)) return;
+									if (event.key === "Escape") {
+										event.preventDefault();
+										event.stopPropagation();
+										if (editingQcId !== null) {
+											resetQuickDraft();
+										} else {
+											resetQuickDraft();
+											setQuickManage(false);
+										}
+									}
+								}}
 							>
 								<input
 									type="text"
@@ -1029,14 +1050,15 @@ export function PlayComposer({
 							))}
 						</div>
 					) : null}
-					{TURN_MODE_GUIDE[mode] !== undefined && !modeGuideHidden ? (
+					{TURN_MODE_GUIDE[mode] !== undefined &&
+					modeGuideHiddenByMode[mode] !== true ? (
 						<div className="cmp-mode-hint" data-testid="turn-mode-hint">
 							<span>{TURN_MODE_GUIDE[mode]}</span>
 							<button
 								type="button"
 								className="btn ghost sm"
 								aria-label="收起写法说明"
-								onClick={() => toggleModeGuide(true)}
+								onClick={() => toggleModeGuide(mode, true)}
 							>
 								收起
 							</button>
@@ -1223,13 +1245,14 @@ export function PlayComposer({
 							onChange={(value) => void session.changeMode(value)}
 							options={getPlayTurnModeOptions(planModeEnabled)}
 						/>
-						{TURN_MODE_GUIDE[mode] !== undefined && modeGuideHidden ? (
+						{TURN_MODE_GUIDE[mode] !== undefined &&
+						modeGuideHiddenByMode[mode] === true ? (
 							<button
 								type="button"
 								className="btn ghost sm"
 								aria-label="展开写法说明"
 								title="查看当前写法说明"
-								onClick={() => toggleModeGuide(false)}
+								onClick={() => toggleModeGuide(mode, false)}
 							>
 								说明
 							</button>

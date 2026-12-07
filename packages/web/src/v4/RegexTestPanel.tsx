@@ -5,7 +5,7 @@ import type {
 } from "@dramaticer/protocol";
 import { type FormEvent, useEffect, useId, useState } from "react";
 import { api } from "../api";
-import { Seg, errorText } from "./ui";
+import { Seg, errorText, isImeComposing } from "./ui";
 
 const SCOPE_OPTIONS: readonly {
 	readonly v: StoryRegexTestScope;
@@ -54,6 +54,7 @@ export function RegexTestPanel({
 	const [scope, setScope] = useState<StoryRegexTestScope>("display");
 	const [text, setText] = useState("");
 	const [busy, setBusy] = useState(false);
+	const [sampling, setSampling] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [result, setResult] = useState<StoryRegexTestResponse | null>(
 		initialResult,
@@ -65,9 +66,11 @@ export function RegexTestPanel({
 		setError(null);
 	}, [storyId]);
 
+	const hasText = text.trim().length > 0;
+
 	const runTest = (event?: FormEvent) => {
 		event?.preventDefault();
-		if (busy) return;
+		if (busy || !hasText) return;
 		setBusy(true);
 		setError(null);
 		void api
@@ -75,6 +78,42 @@ export function RegexTestPanel({
 			.then((next) => setResult(next))
 			.catch((caught: unknown) => setError(errorText(caught)))
 			.finally(() => setBusy(false));
+	};
+
+	const fillFromLatestFloor = () => {
+		if (busy || sampling) return;
+		setSampling(true);
+		setError(null);
+		void api
+			.getPath(storyId, { limit: 12 })
+			.then((path) => {
+				const nodes = path.nodes;
+				let picked = "";
+				for (let i = nodes.length - 1; i >= 0; i -= 1) {
+					const node = nodes[i];
+					if (node?.role === "assistant" && node.raw.trim().length > 0) {
+						picked = node.raw;
+						break;
+					}
+				}
+				if (picked.length === 0) {
+					for (let i = nodes.length - 1; i >= 0; i -= 1) {
+						const node = nodes[i];
+						if (node !== undefined && node.raw.trim().length > 0) {
+							picked = node.raw;
+							break;
+						}
+					}
+				}
+				if (picked.length === 0) {
+					setError("当前故事还没有可用楼层正文");
+					return;
+				}
+				setText(picked);
+				setResult(null);
+			})
+			.catch((caught: unknown) => setError(errorText(caught)))
+			.finally(() => setSampling(false));
 	};
 
 	const changed = result !== null && result.finalText !== result.inputText;
@@ -139,36 +178,71 @@ export function RegexTestPanel({
 							className="v4in"
 							rows={3}
 							style={{ width: "100%", resize: "vertical" }}
-							placeholder="粘贴一段正文、发送文本或思考片段进行测试…"
+							placeholder="粘贴一段正文、发送文本或思考片段进行测试…（Ctrl/Cmd+Enter 快速运行）"
 							value={text}
 							onChange={(event) => setText(event.target.value)}
+							onKeyDown={(event) => {
+								if (isImeComposing(event)) return;
+								if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+									event.preventDefault();
+									runTest();
+								}
+							}}
 							disabled={busy}
 						/>
 						<div
 							style={{
 								display: "flex",
-								justifyContent: "flex-end",
+								flexWrap: "wrap",
+								alignItems: "center",
+								justifyContent: "space-between",
 								gap: 8,
 								marginTop: 8,
 							}}
 						>
-							{text.length > 0 || result !== null ? (
+							<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
 								<button
 									type="button"
 									className="btn ghost sm"
-									disabled={busy}
-									onClick={() => {
-										setText("");
-										setResult(null);
-										setError(null);
-									}}
+									disabled={busy || sampling}
+									onClick={fillFromLatestFloor}
 								>
-									清空
+									{sampling ? "读取中…" : "取末楼正文"}
 								</button>
-							) : null}
-							<button type="submit" className="btn sm gold" disabled={busy}>
-								{busy ? "测试中…" : "运行测试"}
-							</button>
+								{!hasText ? (
+									<span className="muted" style={{ fontSize: 12 }}>
+										请输入样例文本或取末楼正文后运行
+									</span>
+								) : null}
+							</div>
+							<div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+								{text.length > 0 || result !== null ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										disabled={busy}
+										onClick={() => {
+											setText("");
+											setResult(null);
+											setError(null);
+										}}
+									>
+										清空
+									</button>
+								) : null}
+								<button
+									type="submit"
+									className="btn sm gold"
+									disabled={busy || !hasText}
+									title={
+										hasText
+											? "运行正则测试（Ctrl/Cmd+Enter）"
+											: "请先输入样例文本"
+									}
+								>
+									{busy ? "测试中…" : "运行测试"}
+								</button>
+							</div>
 						</div>
 					</form>
 

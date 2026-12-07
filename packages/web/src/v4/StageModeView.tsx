@@ -404,7 +404,7 @@ export function StageModeView({
 											<dt>衣着</dt>
 											<dd>
 												<select
-													className="v4in"
+													className="v4in stage-outfit-select"
 													aria-label={`切换${char.name}的服装`}
 													data-testid={`stage-outfit-select-${char.name}`}
 													value={outfitSelection.value}
@@ -416,12 +416,6 @@ export function StageModeView({
 															? "该角色在视觉档案中已锁定服装"
 															: `切换${char.name}的当前场景服装`
 													}
-													style={{
-														padding: "3px 8px",
-														fontSize: "0.85rem",
-														minHeight: 28,
-														width: "100%",
-													}}
 													onChange={(event) => {
 														const nextOutfit = event.target.value;
 														if (nextOutfit === outfitSelection.value) return;

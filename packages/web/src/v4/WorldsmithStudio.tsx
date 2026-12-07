@@ -19,7 +19,9 @@ import { WorldsmithDraftPanel } from "./WorldsmithDraftPanel";
 import "./WorldsmithStudio.css";
 import { formatFriendlyModelError } from "./model-errors";
 import {
+	type StoryExportCardFormat,
 	downloadBinaryFile,
+	exportWorldsmithCardFile,
 	sanitizeExportFileStem,
 	tryNativeDownloadUrl,
 } from "./story-export";
@@ -467,6 +469,26 @@ export function WorldsmithStudio() {
 		}
 	};
 
+	const handleExportCard = async (format: StoryExportCardFormat) => {
+		if (!session) return;
+		setBusy(true);
+		setError(null);
+		try {
+			const synced = await persistDraftIfDirty();
+			const target = synced ?? session;
+			await exportWorldsmithCardFile(target.id, format, {
+				fallbackTitle: target.draft.title || "worldsmith",
+			});
+			toast(
+				format === "charx" ? "已导出角色卡 (.charx)" : "已导出角色卡 (.png)",
+			);
+		} catch (err) {
+			setError(errorText(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleFinalize = async (forceNew = false) => {
 		if (!session || !draft) return;
 		const hadIncomplete = hasIncompleteDraftItems(draft);
@@ -665,6 +687,22 @@ export function WorldsmithStudio() {
 						onClick={() => void handleExportPack()}
 					>
 						导出故事包
+					</button>
+					<button
+						type="button"
+						className="btn ghost sm"
+						disabled={busy || isRunning || !session}
+						onClick={() => void handleExportCard("png")}
+					>
+						导出角色卡 PNG
+					</button>
+					<button
+						type="button"
+						className="btn ghost sm"
+						disabled={busy || isRunning || !session}
+						onClick={() => void handleExportCard("charx")}
+					>
+						导出角色卡 .charx
 					</button>
 					{session?.finalizedStoryId && !session.finalizedStoryArchived ? (
 						<>

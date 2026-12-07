@@ -13,7 +13,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { assistantApi } from "../api/assistant";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { emitStoryMutated, useToast } from "../v4/ui";
+import { emitStoryMutated, isImeComposing, useToast } from "../v4/ui";
 import { AssistantChatPane } from "./AssistantChatPane";
 import { AssistantConversationList } from "./AssistantConversationList";
 import {
@@ -98,6 +98,10 @@ export function AssistantDrawer({
 	const [streaming, setStreaming] = useState(false);
 	const [error, setError] = useState<unknown>(null);
 	const [busy, setBusy] = useState(false);
+	const [mobileConvMenuOpen, setMobileConvMenuOpen] = useState(false);
+	const [mobileRenaming, setMobileRenaming] = useState(false);
+	const [mobileRenameValue, setMobileRenameValue] = useState("");
+	const [mobileConfirmDelete, setMobileConfirmDelete] = useState(false);
 	const [pendingActions, setPendingActions] = useState(0);
 	const [view, setView] = useState<"chat" | "review">("chat");
 	const [reviewActions, setReviewActions] = useState<
@@ -128,6 +132,42 @@ export function AssistantDrawer({
 	}, [open]);
 
 	const active = detail?.conversation ?? null;
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事或会话时收起移动端菜单与重命名状态
+	useEffect(() => {
+		setMobileConvMenuOpen(false);
+		setMobileRenaming(false);
+		setMobileConfirmDelete(false);
+	}, [storyId, active?.id]);
+
+	useEffect(() => {
+		if (!mobileConvMenuOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (isImeComposing(event) || event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+				setMobileConvMenuOpen(false);
+				setMobileConfirmDelete(false);
+			}
+		};
+		const onPointerDown = (event: PointerEvent) => {
+			const target = event.target as HTMLElement | null;
+			if (
+				target !== null &&
+				target.closest(".assistant-mobile-conv-menu") === null
+			) {
+				setMobileConvMenuOpen(false);
+				setMobileConfirmDelete(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("pointerdown", onPointerDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			window.removeEventListener("pointerdown", onPointerDown);
+		};
+	}, [mobileConvMenuOpen]);
 
 	const loadConversations = useCallback(
 		async (search: string): Promise<void> => {
@@ -787,6 +827,118 @@ export function AssistantDrawer({
 						>
 							＋ 新建
 						</button>
+						{active !== null ? (
+							<div className="headmenu assistant-mobile-conv-menu">
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-label="当前会话操作"
+									aria-haspopup="menu"
+									aria-expanded={mobileConvMenuOpen}
+									disabled={busy}
+									onClick={() => {
+										setMobileConvMenuOpen((value) => {
+											if (value) setMobileConfirmDelete(false);
+											return !value;
+										});
+									}}
+								>
+									⋯
+								</button>
+								{mobileConvMenuOpen ? (
+									<div
+										className="pushmenu"
+										role="menu"
+										aria-label="当前会话操作"
+									>
+										<button
+											type="button"
+											role="menuitem"
+											onClick={() => {
+												setMobileConvMenuOpen(false);
+												setMobileConfirmDelete(false);
+												setMobileRenameValue(active.title);
+												setMobileRenaming(true);
+											}}
+										>
+											重命名会话
+										</button>
+										{mobileConfirmDelete ? (
+											<div
+												className="headmenu-confirm"
+												aria-label="确认删除当前会话"
+											>
+												<button
+													type="button"
+													role="menuitem"
+													onClick={() => setMobileConfirmDelete(false)}
+												>
+													取消
+												</button>
+												<button
+													type="button"
+													role="menuitem"
+													className="danger"
+													disabled={busy}
+													onClick={() => {
+														setMobileConvMenuOpen(false);
+														setMobileConfirmDelete(false);
+														void deleteConversation(active.id);
+													}}
+												>
+													确认删除
+												</button>
+											</div>
+										) : (
+											<button
+												type="button"
+												role="menuitem"
+												className="danger"
+												onClick={() => setMobileConfirmDelete(true)}
+											>
+												删除会话
+											</button>
+										)}
+									</div>
+								) : null}
+							</div>
+						) : null}
+						{active !== null && mobileRenaming ? (
+							<form
+								className="assistant-rename"
+								onSubmit={(event) => {
+									event.preventDefault();
+									const trimmed = mobileRenameValue.trim();
+									if (trimmed.length === 0) return;
+									setMobileRenaming(false);
+									void renameConversation(active.id, trimmed);
+								}}
+							>
+								<input
+									type="text"
+									aria-label="重命名当前会话"
+									value={mobileRenameValue}
+									onChange={(event) => setMobileRenameValue(event.target.value)}
+									onKeyDown={(event) => {
+										if (isImeComposing(event)) return;
+										if (event.key === "Escape") {
+											event.preventDefault();
+											event.stopPropagation();
+											setMobileRenaming(false);
+										}
+									}}
+								/>
+								<button
+									type="submit"
+									disabled={busy || mobileRenameValue.trim().length === 0}
+								>
+									保存
+								</button>
+								<button type="button" onClick={() => setMobileRenaming(false)}>
+									取消
+								</button>
+							</form>
+						) : null}
 					</div>
 				) : null}
 				<div className="assistant-body" data-view={view}>

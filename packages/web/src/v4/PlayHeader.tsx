@@ -12,6 +12,7 @@ const ReadingPrefsPopover = lazy(() =>
 );
 import {
 	exportStoryBookFile,
+	exportStoryCardFile,
 	exportStoryChatFile,
 	exportStoryEpubFile,
 	exportStoryMdZipFile,
@@ -280,7 +281,15 @@ export function PlayHeader({
 	}, [headMenu]);
 
 	const runExport = async (
-		kind: "book" | "txt" | "md-zip" | "epub" | "chat" | "pack",
+		kind:
+			| "book"
+			| "txt"
+			| "md-zip"
+			| "epub"
+			| "chat"
+			| "pack"
+			| "card-png"
+			| "card-charx",
 	) => {
 		setHeadMenu(false);
 		try {
@@ -292,6 +301,10 @@ export function PlayHeader({
 			else if (kind === "epub")
 				await exportStoryEpubFile(storyId, { fallbackTitle: title });
 			else if (kind === "chat") await exportStoryChatFile(storyId);
+			else if (kind === "card-png")
+				await exportStoryCardFile(storyId, "png", { fallbackTitle: title });
+			else if (kind === "card-charx")
+				await exportStoryCardFile(storyId, "charx", { fallbackTitle: title });
 			else await exportStoryPackFile(storyId, title);
 			toast(
 				kind === "book"
@@ -304,7 +317,11 @@ export function PlayHeader({
 								? "已导出 EPUB"
 								: kind === "chat"
 									? "已导出聊天记录"
-									: "已导出故事包",
+									: kind === "card-png"
+										? "已导出角色卡 PNG"
+										: kind === "card-charx"
+											? "已导出角色卡 .charx"
+											: "已导出故事包",
 			);
 		} catch (error) {
 			toast(errorText(error));
@@ -833,6 +850,20 @@ export function PlayHeader({
 												onClick={() => void runExport("pack")}
 											>
 												导出故事包
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("card-png")}
+											>
+												导出角色卡 PNG
+											</button>
+											<button
+												type="button"
+												role="menuitem"
+												onClick={() => void runExport("card-charx")}
+											>
+												导出角色卡 .charx
 											</button>
 										</div>
 									) : null}

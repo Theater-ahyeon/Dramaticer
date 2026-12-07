@@ -417,6 +417,21 @@ export function CanonBook() {
 		[bookId, selectedId],
 	);
 
+	useEffect(() => {
+		if (!mobileTocOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				setMobileTocOpen(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [mobileTocOpen]);
+
 	// 换书时恢复对应原著的文风示范摘录草稿，清空上本书的全书检索缓存与撤回快照。
 	useEffect(() => {
 		setPickedExemplars(loadCanonExemplarDraft(bookId));
@@ -1248,7 +1263,7 @@ export function CanonBook() {
 					时间线
 				</button>
 			</div>
-			{book.hasText ? (
+			{book.hasText && view === "chapters" ? (
 				<section
 					className="page"
 					aria-label="摘录为文风示范"

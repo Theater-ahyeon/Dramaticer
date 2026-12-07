@@ -92,6 +92,7 @@ import {
 	requireStory,
 	toBadRequest,
 } from "./routes-common.js";
+import { dispatchStoryCardExportRoute } from "./routes-export.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
 import {
 	CARD_IMPORT_MAX_BODY_BYTES,
@@ -561,11 +562,21 @@ export async function startServer(
 				},
 			}),
 	};
+	const cardExportRouteExtension: ServerRouteExtension = {
+		id: "compat.card-export",
+		handle: ({ res, url, method, parts }) =>
+			dispatchStoryCardExportRoute(res, url, method, parts, {
+				store,
+				imagesMediaDir,
+				extensions,
+			}),
+	};
 	const backgroundWorkers: readonly BackgroundWorkerControl[] =
 		canonWorker === null ? [] : [canonWorker];
 	const routeExtensions: readonly ServerRouteExtension[] = [
 		canonRouteExtension,
 		visualStageRouteExtension,
+		cardExportRouteExtension,
 	];
 	const sessions = createSessionStore();
 	const shutdownToken = normalizeShutdownToken(options.shutdownToken);
