@@ -339,9 +339,9 @@ describe("Wave 13 Track C：双视口 UX / 视觉 / 响应式收口回归测试"
 			}),
 		).toBe(true);
 
-		const shellSrc = readV4File("Shell.tsx");
-		expect(shellSrc).toContain('className="pal-head"');
-		expect(shellSrc).toContain('aria-label="关闭命令面板"');
+		const paletteSrc = readV4File("CommandPalette.tsx");
+		expect(paletteSrc).toContain('className="pal-head"');
+		expect(paletteSrc).toContain('aria-label="关闭命令面板"');
 
 		const v4Css = readV4File("v4.css");
 		expect(v4Css).toMatch(

@@ -165,11 +165,13 @@ describe("Wave 10B 前端：跨故事全局检索、同世界开新局与书架 
 
 	it("Shell 命令面板与 Library 书架接入 200ms 防抖分组检索、卡片收拢为 ★+⋯ 菜单及批量移出确认撤销", () => {
 		const shellSrc = readSrc("../src/v4/Shell.tsx");
-		expect(shellSrc).toContain("api");
-		expect(shellSrc).toContain("globalSearch");
-		expect(shellSrc).toContain("200");
-		expect(shellSrc).toContain("resolveGlobalSearchHitPath");
-		expect(shellSrc).toContain("data-pal-idx");
+		const paletteSrc = readSrc("../src/v4/CommandPalette.tsx");
+		expect(shellSrc).toContain("CommandPalette");
+		expect(paletteSrc).toContain("api");
+		expect(paletteSrc).toContain("globalSearch");
+		expect(paletteSrc).toContain("200");
+		expect(paletteSrc).toContain("resolveGlobalSearchHitPath");
+		expect(paletteSrc).toContain("data-pal-idx");
 
 		const libSrc = readSrc("../src/v4/Library.tsx");
 		expect(libSrc).toContain("globalSearch");
