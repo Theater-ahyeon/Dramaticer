@@ -6,6 +6,7 @@ import { BackupSection } from "./BackupSection";
 import { ChannelWizard } from "./ChannelWizard";
 import { ChannelsAdvanced } from "./ChannelsAdvanced";
 import { LanAccessSection } from "./LanAccessSection";
+import { PersonaLibrarySection } from "./PersonaLibrarySection";
 import { PresetLibrarySection } from "./PresetLibrarySection";
 import {
 	ACCENT_PRESETS,
@@ -48,6 +49,7 @@ const ROLE_LABELS: Readonly<Record<string, string>> = {
 type SettingsSection =
 	| "channels"
 	| "presets"
+	| "personas"
 	| "visual"
 	| "lan"
 	| "diagnostics"
@@ -59,6 +61,7 @@ const SECTIONS: readonly {
 }[] = [
 	{ id: "channels", label: "模型与渠道" },
 	{ id: "presets", label: "预设库" },
+	{ id: "personas", label: "主角人设库" },
 	{ id: "visual", label: "视觉与朗读" },
 	{ id: "lan", label: "局域网配对" },
 	{ id: "diagnostics", label: "用量与诊断" },
@@ -119,7 +122,7 @@ export function GlobalSettings() {
 				<div>
 					<h1>全局设置</h1>
 					<p>
-						管理模型渠道、预设库、视觉后端、局域网配对、用量与诊断及外观备份，跨所有故事共用。
+						管理模型渠道、预设库、主角人设库、视觉后端、局域网配对、用量与诊断及外观备份，跨所有故事共用。
 					</p>
 				</div>
 			</div>
@@ -217,6 +220,12 @@ export function GlobalSettings() {
 					{section === "presets" ? (
 						<div className="gs-section">
 							<PresetLibrarySection />
+						</div>
+					) : null}
+
+					{section === "personas" ? (
+						<div className="gs-section">
+							<PersonaLibrarySection />
 						</div>
 					) : null}
 

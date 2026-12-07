@@ -270,3 +270,5 @@ function readNullableText(
 	if (value === null || value.trim().length === 0) return null;
 	return value;
 }
+
+export * from "./persona-bundle.js";

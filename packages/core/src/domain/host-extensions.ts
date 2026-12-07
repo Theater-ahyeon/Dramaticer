@@ -36,7 +36,6 @@ export interface ParsedCardMediaAsset {
 	readonly mediaType: string;
 	readonly bytes: Uint8Array;
 }
-
 /** 解析后的角色卡句柄；原始生态结构由编解码扩展包在内部维护（I15）。 */
 export interface ParsedCardHandle {
 	readonly name: string;
@@ -50,17 +49,14 @@ export interface ParsedCardHandle {
 	} | null;
 	readonly embeddedAssets?: readonly ParsedCardMediaAsset[];
 }
-
 /** 解析后的外部设定集句柄；原始结构由编解码扩展包内部维护（I15）。 */
 export interface ParsedWorldHandle {
 	readonly name: string | null;
 }
-
 export interface CardParseInput {
 	readonly format: "json" | "png" | "charx";
 	readonly data: string | Uint8Array;
 }
-
 export interface CardWorldEntryPreview {
 	readonly sourceKey: string;
 	readonly name: string;
@@ -69,13 +65,11 @@ export interface CardWorldEntryPreview {
 	readonly keywords: readonly string[];
 	readonly disabled: boolean;
 }
-
 export interface CardContentImportInput {
 	readonly card?: ParsedCardHandle;
 	readonly worlds?: readonly ParsedWorldHandle[];
 	readonly skipCharacterEntity?: boolean;
 }
-
 export interface CardContentImportResult {
 	readonly characterPrompt: string;
 	readonly cardName: string;
@@ -96,19 +90,15 @@ export interface CardContentImportResult {
 	readonly rules: { readonly replaced: number };
 	readonly dependencies: CardDependencyReport;
 }
-
 export interface CardAfterImportOutcome {
 	readonly detectedDomains: readonly string[];
 }
-
 export type CardExportFormat = "png" | "charx";
-
 export interface CardExportMediaAsset {
 	readonly name: string;
 	readonly mediaType: string;
 	readonly bytes: Uint8Array;
 }
-
 export interface CardContentExportOptions {
 	readonly format: CardExportFormat;
 	readonly cover?: {
@@ -117,7 +107,6 @@ export interface CardContentExportOptions {
 	} | null;
 	readonly portraits?: readonly CardExportMediaAsset[];
 }
-
 export interface CardContentExportResult {
 	readonly format: CardExportFormat;
 	readonly fileName: string;
@@ -158,18 +147,15 @@ export interface PresetImportInput {
 	readonly preset: string;
 	readonly name?: string;
 }
-
 export interface PresetImportReport {
 	readonly inHistory: number;
 	readonly unresolvedMacros: number;
 	readonly dropped: number;
 }
-
 export interface PresetImportResult {
 	readonly view: WritingView;
 	readonly report: PresetImportReport;
 }
-
 /** `content.codec` 写作预设编解码端口。 */
 export interface PresetContentCodec<TStore = unknown> {
 	importPreset(
@@ -178,34 +164,28 @@ export interface PresetContentCodec<TStore = unknown> {
 		input: PresetImportInput,
 	): PresetImportResult;
 }
-
 /** 解析后的对话记录句柄；原始生态结构由编解码扩展包内部维护（I15）。 */
 export interface ParsedChatHandle {
 	readonly characterName: string | null;
 }
-
 export interface ChatContentImportOptions {
 	readonly storyId: string;
 	readonly title?: string;
 }
-
 export interface ChatContentImportResult {
 	readonly mainPathNodeIds: readonly string[];
 	readonly nodeCount: number;
 	readonly stateDiffCount: number;
 	readonly authorNoteImported: boolean;
 }
-
 export interface ChatContentExportOptions {
 	readonly excludeDirectorCues?: boolean;
 }
-
 export interface ChatContentExportResult {
 	readonly format: string;
 	readonly content: string;
 	readonly messageCount: number;
 }
-
 /** `content.codec` 对话记录导入与导出编解码端口。 */
 export interface ChatContentCodec<TStore = unknown> {
 	parseChat(content: string): Promise<ParsedChatHandle>;
@@ -220,17 +200,14 @@ export interface ChatContentCodec<TStore = unknown> {
 		options?: ChatContentExportOptions,
 	): ChatContentExportResult;
 }
-
 export interface ImageCharacterLibraryImportOutcome {
 	readonly profiles: number;
 	readonly outfits: number;
 }
-
 export interface ImagePromptPresetImportOutcome {
 	readonly tagEntries: number;
 	readonly writingEntries: number;
 }
-
 /** `content.codec` 画面资料库与生图提示词预设编解码端口。 */
 export interface ImageImportContentCodec<TStore = unknown> {
 	importCharacters(
@@ -243,6 +220,28 @@ export interface ImageImportContentCodec<TStore = unknown> {
 		storyId: string,
 		data: unknown,
 	): ImagePromptPresetImportOutcome;
+}
+export interface ParsedPersonaBundleEntry {
+	readonly name: string;
+	readonly description: string;
+	readonly isDefault?: boolean;
+	readonly defaultRoleSlot?: string | null;
+}
+export interface ParsedPersonaBundle {
+	readonly entries: readonly ParsedPersonaBundleEntry[];
+	readonly skipped: number;
+}
+export interface PersonaExportItem {
+	readonly id: string;
+	readonly name: string;
+	readonly description: string;
+	readonly isDefault?: boolean;
+	readonly defaultRoleSlot?: string | null;
+}
+/** `content.codec` 外部人设集编解码端口（I1/I15）。 */
+export interface PersonaContentCodec {
+	parsePersonaBundle(rawJson: string): ParsedPersonaBundle;
+	exportPersonaBundle(entries: readonly PersonaExportItem[]): string;
 }
 
 export interface StoryPackSandboxStorageEntry {
@@ -350,6 +349,7 @@ export interface ContentCodecRegistry<TStore = unknown> {
 	readonly preset?: PresetContentCodec<TStore> | null;
 	readonly chat?: ChatContentCodec<TStore> | null;
 	readonly imageImport?: ImageImportContentCodec<TStore> | null;
+	readonly persona?: PersonaContentCodec | null;
 	readonly storyPack?: StoryPackContentCodec<TStore> | null;
 }
 
