@@ -118,7 +118,10 @@ describe("老存档 .jsonl 导入与一键补建记忆与百科（守 I11 豁免
 		const completeCalls: LlmRequest[] = [];
 		const client = makeStubClient((req) => {
 			completeCalls.push(req);
-			const userText = req.messages.at(-1)?.content ?? "";
+			const userText = req.messages
+				.filter((m) => m.role === "user")
+				.map((m) => m.content)
+				.join("\n");
 			const isSecondFloor = userText.includes("玉佩");
 			return {
 				text: JSON.stringify({
