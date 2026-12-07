@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { StoryStore } from "@dramaticer/core";
+import { StoryStore, readEffectiveLore, readLoreCopy } from "@dramaticer/core";
 import { describe, expect, it } from "vitest";
 import {
 	importCharacterBookLore,
@@ -28,7 +28,8 @@ describe("导入审计", () => {
 			{ worldName: "青云世界" },
 		);
 
-		expect(result.skipped).toBe(1);
+		expect(result.skipped).toBe(0);
+		expect(result.inserted).toBe(5);
 		const audit = store.listImportAuditEntries("s1");
 		expect(audit.map((entry) => entry.source)).toEqual([
 			"world-info:青云世界:0",
@@ -59,7 +60,14 @@ describe("导入审计", () => {
 		const loreSources = store
 			.listLoreEntries("s1")
 			.map((entry) => entry.source);
-		expect(loreSources).toEqual(
+		expect(loreSources).toEqual(audit.map((entry) => entry.source));
+		// 停用条目完整保留在 lore 表并初始化为停用态，不进入有效上下文
+		const copy = readLoreCopy(store, "s1");
+		expect(
+			copy.find((item) => item.entry.source === "world-info:青云世界:2")
+				?.disabled,
+		).toBe(true);
+		expect(readEffectiveLore(store, "s1").map((entry) => entry.source)).toEqual(
 			audit
 				.map((entry) => entry.source)
 				.filter((source) => source !== "world-info:青云世界:2"),
@@ -129,6 +137,15 @@ describe("导入审计", () => {
 		});
 		expect(store.listLoreEntries("s1").map((entry) => entry.source)).toEqual([
 			"character-book:山神:7",
+			"character-book:山神:8",
 		]);
+		expect(
+			readLoreCopy(store, "s1").find(
+				(item) => item.entry.source === "character-book:山神:8",
+			)?.disabled,
+		).toBe(true);
+		expect(readEffectiveLore(store, "s1").map((entry) => entry.source)).toEqual(
+			["character-book:山神:7"],
+		);
 	});
 });

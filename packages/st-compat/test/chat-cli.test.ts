@@ -9,6 +9,8 @@ import {
 	StoryStore,
 	createEventStream,
 	mergePlannedArcs,
+	readEffectiveLore,
+	readLoreCopy,
 } from "@dramaticer/core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { parseCharacterCardFile } from "../src/character-card.js";
@@ -502,12 +504,25 @@ describe("dramaticer chat", () => {
 		const store = StoryStore.open(dbPath);
 		try {
 			const entries = store.listLoreEntries("s1");
-			expect(entries).toHaveLength(1);
+			expect(entries).toHaveLength(2);
 			expect(entries[0]).toMatchObject({
 				name: "龙",
 				constant: true,
 				source: "world-info:health-world:0",
 			});
+			expect(entries[1]).toMatchObject({
+				name: "剑",
+				constant: false,
+				source: "world-info:health-world:1",
+			});
+			const copy = readLoreCopy(store, "s1");
+			expect(
+				copy.find((item) => item.entry.source === "world-info:health-world:1")
+					?.disabled,
+			).toBe(true);
+			expect(readEffectiveLore(store, "s1").map((item) => item.name)).toEqual([
+				"龙",
+			]);
 			const trace = store.getTurnTrace(result.node.id);
 			const loreEntry = trace?.context.entries.find(
 				(entry) => entry.segmentId === "lore_constant",
