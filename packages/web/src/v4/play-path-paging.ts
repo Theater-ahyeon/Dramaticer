@@ -357,6 +357,51 @@ export function createPlayPathPaginator(deps: PlayPathPaginatorDeps) {
 			return loadLatest(activeStoryId, false);
 		},
 
+		/** 围绕目标深楼层居中取一页，实现搜索/书签/目录单次直达任意历史楼层。 */
+		async loadAround(
+			targetNodeId: string,
+			options: LoadOlderPathOptions = {},
+		): Promise<boolean> {
+			const targetStoryId = activeStoryId;
+			if (targetStoryId === "") return false;
+			const targetEpoch = ++epoch;
+			olderInFlight = null;
+			const limit = clampPathPageLimit(options.limit ?? PAGE);
+			emit({ ...state, loading: true });
+			try {
+				const centered = await deps.getPath(targetStoryId, {
+					around: targetNodeId,
+					limit,
+				});
+				if (
+					!mounted ||
+					epoch !== targetEpoch ||
+					activeStoryId !== targetStoryId
+				) {
+					return false;
+				}
+				emit({
+					storyId: targetStoryId,
+					data: centered,
+					error: null,
+					loading: false,
+					loadingOlder: false,
+				});
+				return centered.nodes.some((node) => node.id === targetNodeId);
+			} catch (error) {
+				if (
+					!mounted ||
+					epoch !== targetEpoch ||
+					activeStoryId !== targetStoryId
+				) {
+					return false;
+				}
+				emit({ ...state, loading: false });
+				deps.onOlderError?.(error);
+				return false;
+			}
+		},
+
 		/** 按 `before` 游标加载更早一页并去重前插；并发调用自动合并为单次请求。 */
 		loadOlder(options: LoadOlderPathOptions = {}): Promise<boolean> {
 			if (olderInFlight !== null) return olderInFlight;

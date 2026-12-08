@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState, useSyncExternalStore } from "react";
 import { Prose, stripUnclosedStreamingMeta } from "./FloorProse";
 import type { PathNode } from "./FloorRow";
 import {
@@ -7,31 +7,61 @@ import {
 	shouldRenderOptimisticSaid,
 } from "./model-errors";
 import { MODE_STAGES, reachedStage } from "./play-session-types";
+import type { StreamingStore } from "./streamingStore";
 import { TLink } from "./ui";
-import type { PlaySession } from "./usePlaySession";
+import type { PlayTurnStreaming } from "./usePlayTurnStream";
+
+const NOOP_SUBSCRIBE = () => () => {};
+
+/** 已闭合段落冻结层：流式吐字只增量解析最后一个未闭合段落，历史段落零重复解析。 */
+const MemoSettledStreamingProse = memo(function SettledStreamingProse({
+	text,
+	hideStatus,
+}: {
+	readonly text: string;
+	readonly hideStatus: boolean;
+}) {
+	if (text.length === 0) return null;
+	return (
+		<Prose
+			items={[{ kind: "text", text }]}
+			nodeId={null}
+			hideStatus={hideStatus}
+		/>
+	);
+});
 
 export interface StreamingFloorSectionProps {
 	readonly nodes: readonly PathNode[];
-	readonly streaming: NonNullable<PlaySession["streaming"]>;
+	readonly streaming?: PlayTurnStreaming | null;
+	readonly streamingStore?: StreamingStore;
 	readonly statusOn: boolean;
 	readonly lastRef: RefObject<HTMLElement | null>;
 	readonly onDismiss: () => void;
 }
 
-/** 独立流式楼层兄弟组件：把秒表计数与逐 token 渲染局限在末尾，不触发任何历史楼层重绘。 */
+/** 独立流式楼层兄弟组件：经 RAF 合帧存储订阅逐 token 更新，与历史楼层和壳层彻底隔离。 */
 export function StreamingFloorSection({
 	nodes,
-	streaming,
+	streaming: propStreaming,
+	streamingStore,
 	statusOn,
 	lastRef,
 	onDismiss,
 }: StreamingFloorSectionProps) {
+	const storeStreaming = useSyncExternalStore(
+		streamingStore ? streamingStore.subscribeFine : NOOP_SUBSCRIBE,
+		streamingStore ? streamingStore.getSnapshot : () => null,
+		streamingStore ? streamingStore.getSnapshot : () => null,
+	);
+	const streaming = streamingStore ? storeStreaming : (propStreaming ?? null);
 	const [elapsedSec, setElapsedSec] = useState(0);
-	const startedAt = streaming.startedAt;
-	const hasError = streaming.error !== null;
+	const isNull = streaming === null;
+	const startedAt = streaming?.startedAt;
+	const hasError = streaming !== null && streaming.error !== null;
 
 	useEffect(() => {
-		if (hasError || startedAt === undefined) {
+		if (isNull || hasError || startedAt === undefined) {
 			setElapsedSec(0);
 			return;
 		}
@@ -40,7 +70,9 @@ export function StreamingFloorSection({
 		tick();
 		const id = window.setInterval(tick, 1000);
 		return () => window.clearInterval(id);
-	}, [startedAt, hasError]);
+	}, [isNull, startedAt, hasError]);
+
+	if (streaming === null) return null;
 
 	const stageNames = MODE_STAGES[streaming.mode];
 	const stageReached = reachedStage(
@@ -129,21 +161,32 @@ export function StreamingFloorSection({
 									: "正在构思…"}
 							</p>
 						) : (
-							<div className="stream-prose-wrap">
-								<Prose
-									items={[
-										{
-											kind: "text",
-											text: stripUnclosedStreamingMeta(streaming.text),
-										},
-									]}
-									nodeId={null}
-									hideStatus={!statusOn}
-								/>
-								{streaming.error === null ? (
-									<span className="caret" aria-hidden="true" />
-								) : null}
-							</div>
+							(() => {
+								const clean = stripUnclosedStreamingMeta(streaming.text);
+								const splitIdx = clean.lastIndexOf("\n\n");
+								const settledText =
+									splitIdx >= 0 ? clean.slice(0, splitIdx) : "";
+								const tailText =
+									splitIdx >= 0 ? clean.slice(splitIdx + 2) : clean;
+								return (
+									<div className="stream-prose-wrap">
+										<MemoSettledStreamingProse
+											text={settledText}
+											hideStatus={!statusOn}
+										/>
+										{tailText.length > 0 ? (
+											<Prose
+												items={[{ kind: "text", text: tailText }]}
+												nodeId={null}
+												hideStatus={!statusOn}
+											/>
+										) : null}
+										{streaming.error === null ? (
+											<span className="caret" aria-hidden="true" />
+										) : null}
+									</div>
+								);
+							})()
 						)}
 						{streaming.error === null
 							? null

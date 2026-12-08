@@ -5,6 +5,7 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import {
@@ -38,6 +39,7 @@ export {
 	usePaletteCommands,
 } from "./CommandPalette";
 
+const Play = lazy(() => import("./Play").then((m) => ({ default: m.Play })));
 const AssistantDrawer = lazy(() =>
 	import("../assistant/AssistantDrawer").then((m) => ({
 		default: m.AssistantDrawer,
@@ -232,11 +234,50 @@ function ShellInner() {
 		};
 	}, [params.storyId]);
 
-	// 新页面一提交就回到顶部（浏览器后退和故事页由各自控制滚动），并告诉转场可以拍新画面了。
+	const isPlayRoute =
+		activeStoryId !== null &&
+		/^\/stories\/[^/]+\/play$/.test(location.pathname);
+	const [cachedPlayStoryId, setCachedPlayStoryId] = useState<string | null>(
+		() => (isPlayRoute ? activeStoryId : null),
+	);
+	useEffect(() => {
+		if (activeStoryId === null) {
+			setCachedPlayStoryId(null);
+			return;
+		}
+		if (isPlayRoute) {
+			setCachedPlayStoryId(activeStoryId);
+		} else if (
+			cachedPlayStoryId !== null &&
+			cachedPlayStoryId !== activeStoryId
+		) {
+			setCachedPlayStoryId(null);
+		}
+	}, [activeStoryId, isPlayRoute, cachedPlayStoryId]);
+
+	const playScrollRef = useRef<{ storyId: string | null; y: number }>({
+		storyId: null,
+		y: 0,
+	});
+	const wasPlayRouteRef = useRef(isPlayRoute);
+
+	// 新页面一提交就回到顶部；同故事内离开/返回游玩页时保活挂载并恢复精确滚动位置。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在换页时执行
 	useLayoutEffect(() => {
-		const isPlayRoute = /^\/stories\/[^/]+\/play$/.test(location.pathname);
-		if (navigationType !== "POP" && !isPlayRoute) {
+		const leavingPlay = wasPlayRouteRef.current && !isPlayRoute;
+		const returningPlay = !wasPlayRouteRef.current && isPlayRoute;
+		if (leavingPlay && activeStoryId !== null) {
+			playScrollRef.current = { storyId: activeStoryId, y: window.scrollY };
+		}
+		wasPlayRouteRef.current = isPlayRoute;
+		if (
+			returningPlay &&
+			activeStoryId !== null &&
+			playScrollRef.current.storyId === activeStoryId &&
+			location.search === ""
+		) {
+			window.scrollTo(0, playScrollRef.current.y);
+		} else if (navigationType !== "POP" && !isPlayRoute) {
 			window.scrollTo(0, 0);
 		}
 		routeCommitted();
@@ -393,17 +434,37 @@ function ShellInner() {
 						onOpenPalette={() => setPalette(true)}
 					/>
 					<main className="main">
-						<div className="inner" key={innerKey}>
-							<Suspense
-								fallback={
-									<p className="v4empty route-loading" aria-busy="true">
-										正在加载页面…
-									</p>
-								}
+						{cachedPlayStoryId !== null &&
+						cachedPlayStoryId === activeStoryId ? (
+							<div
+								className="inner"
+								hidden={!isPlayRoute}
+								style={isPlayRoute ? undefined : { display: "none" }}
 							>
-								<Outlet />
-							</Suspense>
-						</div>
+								<Suspense
+									fallback={
+										<p className="v4empty route-loading" aria-busy="true">
+											正在加载页面…
+										</p>
+									}
+								>
+									<Play key={cachedPlayStoryId} active={isPlayRoute} />
+								</Suspense>
+							</div>
+						) : null}
+						{isPlayRoute ? null : (
+							<div className="inner" key={innerKey}>
+								<Suspense
+									fallback={
+										<p className="v4empty route-loading" aria-busy="true">
+											正在加载页面…
+										</p>
+									}
+								>
+									<Outlet />
+								</Suspense>
+							</div>
+						)}
 					</main>
 				</div>
 				{activeStoryId === null ? null : (

@@ -19,6 +19,7 @@ import { useServerEvents } from "./useServerEvents";
 /** 协调游玩页后台健康轮询、输入台高度同步、全局窗口事件、抽屉键盘关闭、命令面板与本地偏好持久化。 */
 export function usePlaySessionSync(input: {
 	readonly storyId: string;
+	readonly active?: boolean;
 	readonly dockTick: number;
 	readonly dockOpen: boolean;
 	readonly setDockOpen: Dispatch<SetStateAction<boolean>>;
@@ -44,6 +45,7 @@ export function usePlaySessionSync(input: {
 }) {
 	const {
 		storyId,
+		active = true,
 		dockTick,
 		dockOpen,
 		setDockOpen,
@@ -216,7 +218,7 @@ export function usePlaySessionSync(input: {
 	]);
 
 	useEffect(() => {
-		if (!dockOpen || contextNodeId !== null) return;
+		if (!active || !dockOpen || contextNodeId !== null) return;
 		const close = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
 			if (event.key === "Escape") {
@@ -226,7 +228,7 @@ export function usePlaySessionSync(input: {
 		};
 		window.addEventListener("keydown", close);
 		return () => window.removeEventListener("keydown", close);
-	}, [dockOpen, contextNodeId, setDockOpen]);
+	}, [active, dockOpen, contextNodeId, setDockOpen]);
 
 	// 从抽屉里跳到某一楼时，抽屉让开。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在目标楼层变化时收起
@@ -236,26 +238,31 @@ export function usePlaySessionSync(input: {
 
 	usePaletteCommands(
 		useCallback(
-			() => [
-				{
-					label: "继续生成",
-					run: () => composerHandlerRef.current.send(PUSH_TURN_TEXT, "advance"),
-				},
-				{ label: "查看上下文", run: () => openContextFull(lastId) },
-				{
-					label: notesOn ? "关掉批注" : "打开批注",
-					run: () => setNotesOn((v) => !v),
-				},
-				...(visualStageEnabled
+			() =>
+				active
 					? [
 							{
-								label: stageModeOpen ? "关闭舞台模式" : "打开舞台模式",
-								run: () => setStageModeOpen((v) => !v),
+								label: "继续生成",
+								run: () =>
+									composerHandlerRef.current.send(PUSH_TURN_TEXT, "advance"),
 							},
+							{ label: "查看上下文", run: () => openContextFull(lastId) },
+							{
+								label: notesOn ? "关掉批注" : "打开批注",
+								run: () => setNotesOn((v) => !v),
+							},
+							...(visualStageEnabled
+								? [
+										{
+											label: stageModeOpen ? "关闭舞台模式" : "打开舞台模式",
+											run: () => setStageModeOpen((v) => !v),
+										},
+									]
+								: []),
 						]
-					: []),
-			],
+					: [],
 			[
+				active,
 				openContextFull,
 				lastId,
 				notesOn,

@@ -340,6 +340,10 @@ export interface StoryPath {
 	readonly nodes: readonly StoryPathNode[];
 	/** 当前页之外还有更早的楼层可以继续向上加载。 */
 	readonly hasMore: boolean;
+	/** 居中跳转旧楼层时，当前页之后还有更新的楼层可回到最新。 */
+	readonly hasMoreAfter?: boolean;
+	/** 当前页首楼在整条路径上的 1-based 楼层号。 */
+	readonly startFloorNo?: number;
 }
 
 /** 楼层树里的一个节点；原文只在路径接口里返回。 */

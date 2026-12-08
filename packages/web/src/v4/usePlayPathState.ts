@@ -103,6 +103,10 @@ export function usePlayPathState(input: {
 	const loadOlder = useCallback(() => {
 		void loadOlderPage();
 	}, [loadOlderPage]);
+	const loadAroundNode = useCallback(
+		(nodeId: string) => paginator.loadAround(nodeId),
+		[paginator],
+	);
 
 	const pathData = pathState.storyId === storyId ? pathState.data : null;
 	const pathError = pathState.storyId === storyId ? pathState.error : null;
@@ -123,6 +127,7 @@ export function usePlayPathState(input: {
 		reloadPath,
 		loadOlder,
 		loadOlderPage,
+		loadAroundNode,
 		olderRef,
 		prevScrollHeightRef,
 		clearPendingFloorRef,

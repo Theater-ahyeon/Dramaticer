@@ -43,12 +43,12 @@ function storedDockCollapsed(): boolean {
 }
 
 /** 故事页：全高极简阅读画布、顶部吸顶工具栏、底置复合输入台，右侧贴边停靠栏可一键收起进入纯阅读。 */
-export function Play() {
+export function Play({ active = true }: { readonly active?: boolean } = {}) {
 	const { storyId = "" } = useParams();
 	const location = useLocation();
 	const navigate = useNavigate();
 	const toast = useToast();
-	const session = usePlaySession(storyId);
+	const session = usePlaySession(storyId, { active });
 	const floorTts = useFloorTts({
 		storyId,
 		ttsActive: session.ttsActive,
@@ -184,6 +184,7 @@ export function Play() {
 
 	// 故事页快捷键：Ctrl/Cmd+Shift+F 打开楼层搜索；Alt+B 切换沉浸纯阅读。
 	useEffect(() => {
+		if (!active) return;
 		const onKey = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
 			if (
@@ -207,36 +208,42 @@ export function Play() {
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [toggleSearchPanel, toggleDesktopDock]);
+	}, [active, toggleSearchPanel, toggleDesktopDock]);
 
 	usePaletteCommands(
 		useCallback(
-			() => [
-				{
-					label: "搜索本故事楼层 / 跳楼",
-					run: () => openSearchPanel("search"),
-				},
-				{
-					label:
-						session.bookmarks.length > 0
-							? `查看故事书签（${session.bookmarks.length}）`
-							: "查看故事书签",
-					run: () => openSearchPanel("bookmarks"),
-				},
-				{
-					label: "查看章节与场次目录",
-					run: () => openSearchPanel("toc"),
-				},
-				{
-					label: "阅读排版设置（字号 / 行距 / 栏宽 / 字体）",
-					run: () => setReadPrefsOpen((v) => !v),
-				},
-				{
-					label: desktopDockCollapsed ? "展开右侧停靠栏" : "切换沉浸纯阅读",
-					run: toggleDesktopDock,
-				},
-			],
+			() =>
+				active
+					? [
+							{
+								label: "搜索本故事楼层 / 跳楼",
+								run: () => openSearchPanel("search"),
+							},
+							{
+								label:
+									session.bookmarks.length > 0
+										? `查看故事书签（${session.bookmarks.length}）`
+										: "查看故事书签",
+								run: () => openSearchPanel("bookmarks"),
+							},
+							{
+								label: "查看章节与场次目录",
+								run: () => openSearchPanel("toc"),
+							},
+							{
+								label: "阅读排版设置（字号 / 行距 / 栏宽 / 字体）",
+								run: () => setReadPrefsOpen((v) => !v),
+							},
+							{
+								label: desktopDockCollapsed
+									? "展开右侧停靠栏"
+									: "切换沉浸纯阅读",
+								run: toggleDesktopDock,
+							},
+						]
+					: [],
 			[
+				active,
 				openSearchPanel,
 				session.bookmarks.length,
 				desktopDockCollapsed,

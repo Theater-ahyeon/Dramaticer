@@ -19,7 +19,6 @@ import {
 const Library = lazy(() =>
 	import("./v4/Library").then((m) => ({ default: m.Library })),
 );
-const Play = lazy(() => import("./v4/Play").then((m) => ({ default: m.Play })));
 
 const CanonLibrary = lazy(() =>
 	import("./v4/Canon").then((m) => ({ default: m.CanonLibrary })),
@@ -160,7 +159,8 @@ function AppRoutes() {
 					<Route path="/canon" element={<CanonLibrary />} />
 					<Route path="/canon/:bookId" element={<CanonBook />} />
 					<Route path="/settings" element={<GlobalSettings />} />
-					<Route path="/stories/:storyId/play" element={<Play />} />
+					{/* Play 由 Shell 在同故事路由切换间保活承载，避免切到记忆/走向再返回时卸载重载。 */}
+					<Route path="/stories/:storyId/play" element={null} />
 					<Route path="/stories/:storyId/memory" element={<Memory />} />
 					<Route path="/stories/:storyId/outline" element={<DirectionPage />} />
 					<Route path="/stories/:storyId/lore" element={<Lore />} />

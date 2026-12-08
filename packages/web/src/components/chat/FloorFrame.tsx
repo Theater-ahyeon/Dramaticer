@@ -30,6 +30,7 @@ import {
 import { useStorySandboxHost } from "../../sandbox/story-sandbox-context";
 import { onThemeChange } from "../../v4/stage";
 import { ImageZoom } from "./ImageZoom";
+import { useNearViewport } from "./useNearViewport";
 
 export interface FloorFrameRejection {
 	readonly renderer: string;
@@ -83,6 +84,8 @@ export function FloorFrame({
 	onRejected,
 	onFloorsMutated,
 }: FloorFrameProps) {
+	const containerRef = useRef<HTMLDivElement | null>(null);
+	const nearViewport = useNearViewport(containerRef);
 	const frameRef = useRef<HTMLIFrameElement | null>(null);
 	const headRef = useRef({ headNodeId, headRevision });
 	headRef.current = { headNodeId, headRevision };
@@ -346,21 +349,29 @@ export function FloorFrame({
 	);
 
 	return (
-		<div className="floor-sandbox">
-			<iframe
-				key={frameKey}
-				ref={frameRef}
-				title={`楼层渲染：${render.name ?? renderer}`}
-				sandbox={FLOOR_SANDBOX_ATTRIBUTES}
-				srcDoc={srcDoc}
-				onLoad={() => {
-					frameRef.current?.contentWindow?.postMessage(
-						{ type: "floor:measure" },
-						"*",
-					);
-				}}
-				style={{ height: `${height}px` }}
-			/>
+		<div ref={containerRef} className="floor-sandbox">
+			{nearViewport ? (
+				<iframe
+					key={frameKey}
+					ref={frameRef}
+					title={`楼层渲染：${render.name ?? renderer}`}
+					sandbox={FLOOR_SANDBOX_ATTRIBUTES}
+					srcDoc={srcDoc}
+					onLoad={() => {
+						frameRef.current?.contentWindow?.postMessage(
+							{ type: "floor:measure" },
+							"*",
+						);
+					}}
+					style={{ height: `${height}px` }}
+				/>
+			) : (
+				<div
+					className="floor-sandbox-placeholder"
+					style={{ height: `${height}px` }}
+					aria-hidden="true"
+				/>
+			)}
 			{zoomed === null ? null : (
 				<ImageZoom src={zoomed} onClose={() => setZoomed(null)} />
 			)}

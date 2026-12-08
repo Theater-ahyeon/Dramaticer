@@ -20,6 +20,7 @@ import {
 	parseFloorJumpQuery,
 } from "./play-bookmarks";
 import { isImeComposing, sp } from "./ui";
+import { useStoryFloorSearch } from "./useStoryFloorSearch";
 
 type StoryNode = StoryPath["nodes"][number];
 type StoryFloorMeta = StoryFloorsView["floors"][number];
@@ -218,15 +219,23 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		[timelineItems],
 	);
 	const jumpTargetNo = useMemo(() => parseFloorJumpQuery(query), [query]);
+	const remoteSearch = useStoryFloorSearch({
+		enabled:
+			open && mode === "search" && props.hasMore && jumpTargetNo === null,
+		storyId,
+		query,
+	});
 
 	const hits = useMemo<readonly SearchHit[]>(() => {
 		const trimmed = query.trim();
 		if (trimmed === "" || jumpTargetNo !== null) return [];
 		const needle = trimmed.toLowerCase();
 		const out: SearchHit[] = [];
+		const seen = new Set<string>();
 		for (const node of nodes) {
 			const clean = extractCleanProse(node.raw);
 			if (clean.toLowerCase().includes(needle)) {
+				seen.add(node.id);
 				out.push({
 					nodeId: node.id,
 					floorNo: metaById.get(node.id)?.no ?? null,
@@ -235,8 +244,13 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 				});
 			}
 		}
+		for (const hit of remoteSearch.hits) {
+			if (seen.has(hit.nodeId)) continue;
+			seen.add(hit.nodeId);
+			out.push(hit);
+		}
 		return out;
-	}, [nodes, metaById, query, jumpTargetNo]);
+	}, [nodes, metaById, query, jumpTargetNo, remoteSearch.hits]);
 
 	if (!open) return null;
 

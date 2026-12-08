@@ -1177,17 +1177,29 @@ export function PlayFloorList({
 					/>
 				) : null}
 				{streaming === null ? (
-					<Opening
-						storyId={storyId}
-						tick={dockTick}
-						busy={busy}
-						needsModel={session.needsModel}
-						onChanged={session.refresh}
-					/>
+					session.hasMoreAfter ? (
+						<div className="older">
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => void session.returnToLatest()}
+							>
+								正在查看历史楼层 · 回到最新
+							</button>
+						</div>
+					) : (
+						<Opening
+							storyId={storyId}
+							tick={dockTick}
+							busy={busy}
+							needsModel={session.needsModel}
+							onChanged={session.refresh}
+						/>
+					)
 				) : (
 					<StreamingFloorSection
 						nodes={nodes}
-						streaming={streaming}
+						streamingStore={session.streamingStore}
 						statusOn={statusOn}
 						lastRef={lastRef}
 						onDismiss={() => setStreaming(null)}

@@ -1,6 +1,7 @@
 import type { PushDirection } from "@dramaticer/core";
 import { parseBlocks } from "@dramaticer/core/blocks";
 import {
+	type DisplayedContent,
 	type ImageWorkflowsView,
 	type StoryDockView,
 	type StoryFloorsView,
@@ -46,7 +47,33 @@ export { parseFloorSearchParam, resolveFloorNodeByNo };
 /** 加载期复用同一空数组，避免每次渲染产生新引用触发自激渲染循环。 */
 const EMPTY_NODES: readonly StoryPathNode[] = [];
 
-export function usePlaySession(storyId: string) {
+/**
+ * 按不可变楼层原文（I4）缓存解析结果，新增一楼或加载旧页时 O(1) 增量解析而非重扫全路径。
+ */
+const PARSED_BLOCKS_CACHE_MAX = 1_000;
+const parsedBlocksCache = new Map<string, readonly DisplayedContent[]>();
+
+function getCachedParsedBlocks(
+	nodeId: string,
+	raw: string,
+): readonly DisplayedContent[] {
+	const key = `${nodeId}\u0000${raw.length}`;
+	const hit = parsedBlocksCache.get(key);
+	if (hit !== undefined) return hit;
+	const parsed = toDisplayedBlocks(parseBlocks(raw));
+	if (parsedBlocksCache.size >= PARSED_BLOCKS_CACHE_MAX) {
+		const oldest = parsedBlocksCache.keys().next().value;
+		if (oldest !== undefined) parsedBlocksCache.delete(oldest);
+	}
+	parsedBlocksCache.set(key, parsed);
+	return parsed;
+}
+
+export function usePlaySession(
+	storyId: string,
+	options?: { readonly active?: boolean },
+) {
+	const pageActive = options?.active ?? true;
 	const toast = useToast();
 	const toastRef = useRef(toast);
 	toastRef.current = toast;
@@ -65,6 +92,7 @@ export function usePlaySession(storyId: string) {
 		reloadPath,
 		loadOlder,
 		loadOlderPage,
+		loadAroundNode,
 		olderRef,
 		prevScrollHeightRef,
 		clearPendingFloorRef,
@@ -239,7 +267,7 @@ export function usePlaySession(storyId: string) {
 					.filter((node) => node.role === "assistant")
 					.map(
 						(node) =>
-							[node.id, toDisplayedBlocks(parseBlocks(node.raw))] as const,
+							[node.id, getCachedParsedBlocks(node.id, node.raw)] as const,
 					),
 			),
 		[nodes],
@@ -369,13 +397,13 @@ export function usePlaySession(storyId: string) {
 		pathLoading: path.loading,
 		floorsLoading: floors.loading,
 		floorsError: floors.error,
-		streamingText: turn.streaming?.text,
-		streamingBlocks: turn.streaming?.blocks,
-		streamingNull: turn.streaming === null,
+		streamingStore: turn.streamingStore,
+		active: pageActive,
 		olderRef,
 		prevScrollHeightRef,
 		clearPendingFloorRef,
 		loadOlderPage,
+		loadAroundNode,
 		onCloseDock: closeDock,
 		toast,
 		toastRef,
@@ -401,6 +429,7 @@ export function usePlaySession(storyId: string) {
 
 	const { backgroundHealth } = usePlaySessionSync({
 		storyId,
+		active: pageActive,
 		dockTick,
 		dockOpen,
 		setDockOpen,
@@ -509,7 +538,10 @@ export function usePlaySession(storyId: string) {
 		unallowedBlocked: sandboxState.unallowedBlocked,
 		allowingDomain: sandboxState.allowingDomain,
 		streaming: turn.streaming,
+		streamingStore: turn.streamingStore,
 		setStreaming: turn.setStreaming,
+		hasMoreAfter: path.data?.hasMoreAfter === true,
+		returnToLatest: reloadPath,
 		busy: turn.busy,
 		actions,
 		directions,

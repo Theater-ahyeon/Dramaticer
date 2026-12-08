@@ -39,12 +39,15 @@ export interface PathNodeMeta {
 export interface GetPathPageOptions {
 	readonly nodeId?: string | null;
 	readonly before?: string | null;
+	/** 围绕该节点居中取一页（单次跳转深楼层，无需链式 before 翻页）。 */
+	readonly around?: string | null;
 	readonly limit?: number;
 }
 
 export interface StoryPathPage {
 	readonly nodes: TimelineNode[];
 	readonly hasMore: boolean;
+	readonly hasMoreAfter?: boolean;
 	readonly totalFloors: number;
 	readonly startFloorNo: number;
 }
@@ -536,7 +539,16 @@ export class SqliteNodesPort implements NodesPort {
 			if (options.before !== undefined && options.before !== null) {
 				throw new Error(`楼层节点不在锚点路径上：${options.before}`);
 			}
-			return { nodes: [], hasMore: false, totalFloors: 0, startFloorNo: 1 };
+			if (options.around !== undefined && options.around !== null) {
+				throw new Error(`楼层节点不在锚点路径上：${options.around}`);
+			}
+			return {
+				nodes: [],
+				hasMore: false,
+				hasMoreAfter: false,
+				totalFloors: 0,
+				startFloorNo: 1,
+			};
 		}
 		const meta = this.getPathMetaToNode(anchorId);
 		const anchorMeta = meta[meta.length - 1];
@@ -545,20 +557,35 @@ export class SqliteNodesPort implements NodesPort {
 				`楼层节点 ${anchorId} 属于另一个故事 ${anchorMeta.storyId}`,
 			);
 		}
-		let pageEnd = meta.length;
-		if (options.before !== undefined && options.before !== null) {
-			const idx = meta.findIndex((item) => item.id === options.before);
+		let pageStart: number;
+		let pageEnd: number;
+		if (options.around !== undefined && options.around !== null) {
+			const idx = meta.findIndex((item) => item.id === options.around);
 			if (idx < 0) {
-				throw new Error(`楼层节点不在锚点路径上：${options.before}`);
+				throw new Error(`楼层节点不在锚点路径上：${options.around}`);
 			}
-			pageEnd = idx;
+			const half = Math.floor(limit / 2);
+			pageStart = Math.max(0, idx - half);
+			pageEnd = Math.min(meta.length, pageStart + limit);
+			pageStart = Math.max(0, pageEnd - limit);
+		} else {
+			pageEnd = meta.length;
+			if (options.before !== undefined && options.before !== null) {
+				const idx = meta.findIndex((item) => item.id === options.before);
+				if (idx < 0) {
+					throw new Error(`楼层节点不在锚点路径上：${options.before}`);
+				}
+				pageEnd = idx;
+			}
+			pageStart = Math.max(0, pageEnd - limit);
 		}
-		const pageStart = Math.max(0, pageEnd - limit);
+		const hasMoreAfter = pageEnd < meta.length;
 		const pageIds = meta.slice(pageStart, pageEnd).map((item) => item.id);
 		if (pageIds.length === 0) {
 			return {
 				nodes: [],
 				hasMore: pageStart > 0,
+				hasMoreAfter,
 				totalFloors: meta.length,
 				startFloorNo: pageStart + 1,
 			};
@@ -586,6 +613,7 @@ export class SqliteNodesPort implements NodesPort {
 		return {
 			nodes,
 			hasMore: pageStart > 0,
+			hasMoreAfter,
 			totalFloors: meta.length,
 			startFloorNo: pageStart + 1,
 		};

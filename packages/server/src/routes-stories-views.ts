@@ -241,23 +241,30 @@ export function handlePath(
 		before === null
 			? null
 			: requireStoryNode(options.store, storyId, before).id;
+	const around = url.searchParams.get("around");
+	const validatedAround =
+		around === null
+			? null
+			: requireStoryNode(options.store, storyId, around).id;
 	let page: ReturnType<StoryStore["getPathPage"]>;
 	try {
 		page = options.store.getPathPage(storyId, {
 			nodeId: validatedNodeId,
 			before: validatedBefore,
+			around: validatedAround,
 			limit,
 		});
 	} catch (error) {
+		const cursorId = around ?? before;
 		if (
-			before !== null &&
+			cursorId !== null &&
 			error instanceof Error &&
 			error.message.includes("不在锚点路径上")
 		) {
 			throw new HttpError(
 				404,
 				"not_found",
-				`楼层节点不在锚点路径上：${before}`,
+				`楼层节点不在锚点路径上：${cursorId}`,
 			);
 		}
 		throw error;
@@ -273,6 +280,8 @@ export function handlePath(
 			options.listNodeImagesForNodes,
 		),
 		hasMore: page.hasMore,
+		...(page.hasMoreAfter ? { hasMoreAfter: true } : {}),
+		...(validatedAround !== null ? { startFloorNo: page.startFloorNo } : {}),
 	};
 	sendJson(res, 200, view);
 }

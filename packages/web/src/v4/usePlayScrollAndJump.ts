@@ -19,6 +19,7 @@ import {
 	PATH_MAX_LIMIT,
 	createAutoScrollTracker,
 } from "./play-path-paging";
+import type { StreamingStore } from "./streamingStore";
 
 function readViewportHeight(): number {
 	if (typeof window === "undefined") return 0;
@@ -91,9 +92,8 @@ export function usePlayScrollAndJump(input: {
 	readonly pathLoading: boolean;
 	readonly floorsLoading: boolean;
 	readonly floorsError: string | null;
-	readonly streamingText: string | undefined;
-	readonly streamingBlocks: unknown;
-	readonly streamingNull: boolean;
+	readonly streamingStore?: StreamingStore;
+	readonly active?: boolean;
 	readonly olderRef: MutableRefObject<boolean>;
 	readonly prevScrollHeightRef: MutableRefObject<number | null>;
 	readonly clearPendingFloorRef: MutableRefObject<() => void>;
@@ -101,6 +101,7 @@ export function usePlayScrollAndJump(input: {
 		readonly limit?: number;
 		readonly preserveScroll?: boolean;
 	}) => Promise<boolean>;
+	readonly loadAroundNode?: (nodeId: string) => Promise<boolean>;
 	readonly onCloseDock: () => void;
 	readonly toast: (message: string) => void;
 	readonly toastRef: MutableRefObject<(message: string) => void>;
@@ -113,13 +114,13 @@ export function usePlayScrollAndJump(input: {
 		pathLoading,
 		floorsLoading,
 		floorsError,
-		streamingText,
-		streamingBlocks,
-		streamingNull,
+		streamingStore,
+		active = true,
 		olderRef,
 		prevScrollHeightRef,
 		clearPendingFloorRef,
 		loadOlderPage,
+		loadAroundNode,
 		onCloseDock,
 		toast,
 		toastRef,
@@ -211,14 +212,20 @@ export function usePlayScrollAndJump(input: {
 			return;
 		}
 		if (hasMore && failedFocusNodeRef.current !== focusNode) {
-			void loadOlderPage({
-				limit: PATH_MAX_LIMIT,
-				preserveScroll: false,
-			}).then((loaded) => {
-				if (!loaded) failedFocusNodeRef.current = focusNode;
-			});
+			if (loadAroundNode !== undefined) {
+				void loadAroundNode(focusNode).then((loaded) => {
+					if (!loaded) failedFocusNodeRef.current = focusNode;
+				});
+			} else {
+				void loadOlderPage({
+					limit: PATH_MAX_LIMIT,
+					preserveScroll: false,
+				}).then((loaded) => {
+					if (!loaded) failedFocusNodeRef.current = focusNode;
+				});
+			}
 		}
-	}, [focusNode, nodes, hasMore, loadOlderPage]);
+	}, [focusNode, nodes, hasMore, loadOlderPage, loadAroundNode]);
 
 	const flashNode = useCallback((nodeId: string) => {
 		setJumpedNodeId(nodeId);
@@ -253,10 +260,14 @@ export function usePlayScrollAndJump(input: {
 			}
 			if (hasMore) {
 				failedFocusNodeRef.current = null;
-				void loadOlderPage({
-					limit: PATH_MAX_LIMIT,
-					preserveScroll: false,
-				});
+				if (loadAroundNode !== undefined) {
+					void loadAroundNode(nodeId);
+				} else {
+					void loadOlderPage({
+						limit: PATH_MAX_LIMIT,
+						preserveScroll: false,
+					});
+				}
 			}
 		},
 		[
@@ -266,6 +277,7 @@ export function usePlayScrollAndJump(input: {
 			hasMore,
 			flashNode,
 			loadOlderPage,
+			loadAroundNode,
 			cancelPendingAutoScroll,
 		],
 	);
@@ -356,9 +368,10 @@ export function usePlayScrollAndJump(input: {
 		if (delta > 0) window.scrollBy(0, delta);
 	}, [nodes.length]);
 
-	// 流式输出与新楼层出现时：尊重 ?node= / ?floor= 定位，仅当用户贴近底部时按 rAF 合帧跟随。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 按楼层与流式内容增量跟随底部
+	// 新楼层出现时：尊重 ?node= / ?floor= 定位，仅当页面可见且用户贴近底部时按 rAF 合帧跟随。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 按楼层增量跟随底部
 	useEffect(() => {
+		if (!active) return;
 		if (olderRef.current) {
 			olderRef.current = false;
 			return;
@@ -371,15 +384,24 @@ export function usePlayScrollAndJump(input: {
 			return;
 		if (!pinnedToBottomRef.current) return;
 		scheduleAutoScroll();
-	}, [
-		nodes.length,
-		streamingText,
-		streamingBlocks,
-		streamingNull,
-		focusNode,
-		focusFloor,
-		scheduleAutoScroll,
-	]);
+	}, [nodes.length, active, focusNode, focusFloor, scheduleAutoScroll]);
+
+	// 细粒度订阅流式吐字存储触发贴底跟随，避免每帧触发 Play 顶层 React 重绘。
+	useEffect(() => {
+		if (!active || streamingStore === undefined) return;
+		return streamingStore.subscribeFine(() => {
+			if (
+				focusNode !== null ||
+				focusFloor !== null ||
+				pendingFloorNoRef.current !== null
+			) {
+				return;
+			}
+			if (!pinnedToBottomRef.current) return;
+			if (streamingStore.getSnapshot() === null) return;
+			scheduleAutoScroll();
+		});
+	}, [active, streamingStore, focusNode, focusFloor, scheduleAutoScroll]);
 
 	const clearFloorParam = useCallback(() => {
 		setSearch(

@@ -95,6 +95,7 @@ export interface StoryPathOptions {
 	readonly nodeId?: string;
 	readonly limit?: number;
 	readonly before?: string;
+	readonly around?: string;
 }
 
 export interface NodeCandidatesOptions {
@@ -728,6 +729,7 @@ export class ApiClient {
 		if (options.nodeId !== undefined) query.set("nodeId", options.nodeId);
 		if (options.limit !== undefined) query.set("limit", String(options.limit));
 		if (options.before !== undefined) query.set("before", options.before);
+		if (options.around !== undefined) query.set("around", options.around);
 		return this.http.json<StoryPath>(
 			"GET",
 			`${storyPath(storyId)}/path${queryText(query)}`,

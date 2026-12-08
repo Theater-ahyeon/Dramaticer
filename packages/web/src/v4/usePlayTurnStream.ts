@@ -5,7 +5,14 @@ import type {
 	TurnAbortResultView,
 	TurnCompletedPayload,
 } from "@dramaticer/protocol";
-import { type MutableRefObject, useEffect, useRef, useState } from "react";
+import {
+	type MutableRefObject,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import {
 	ApiError,
 	type SseEvent,
@@ -22,6 +29,7 @@ import {
 	type Streaming,
 } from "./play-session-types";
 import { stage } from "./stage";
+import { type StreamingStore, createStreamingStore } from "./streamingStore";
 import { errorText, useToast } from "./ui";
 
 const MAX_RECONNECT_ATTEMPTS = 3;
@@ -710,7 +718,22 @@ export function usePlayTurnStream({
 	readonly now?: () => number;
 }) {
 	const toast = useToast();
-	const [streaming, setStreaming] = useState<PlayTurnStreaming | null>(null);
+	const streamingStoreRef = useRef<StreamingStore | null>(null);
+	if (streamingStoreRef.current === null) {
+		streamingStoreRef.current = createStreamingStore();
+	}
+	const streamingStore = streamingStoreRef.current;
+	const streaming = useSyncExternalStore(
+		streamingStore.subscribeCoarse,
+		streamingStore.getCoarseSnapshot,
+		streamingStore.getCoarseSnapshot,
+	);
+	const setStreaming = useCallback(
+		(next: PlayTurnStreaming | null) => {
+			streamingStore.set(next);
+		},
+		[streamingStore],
+	);
 	const [firstTokenMs, setFirstTokenMs] = useState<number | null>(null);
 	const abort = useRef<AbortController | null>(null);
 	const steeringRef = useRef(false);
@@ -792,8 +815,9 @@ export function usePlayTurnStream({
 		controller.mount();
 		return () => {
 			controller.unmount();
+			streamingStore.dispose();
 		};
-	}, [controller]);
+	}, [controller, streamingStore]);
 
 	// 进入或切换故事页时自动检查后台活跃生成流并无缝续播；切走仅断开本地 SSE。
 	useEffect(() => {
@@ -1040,6 +1064,7 @@ export function usePlayTurnStream({
 
 	return {
 		streaming,
+		streamingStore,
 		setStreaming,
 		firstTokenMs,
 		busy,
