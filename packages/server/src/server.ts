@@ -142,6 +142,7 @@ export async function startServer(
 				bootNonce,
 				readStVendorAssets(),
 			),
+			AssistantDocsIndex.validateRoot(docsRoot),
 		]);
 	const baseExtensions = withCanonHostExtensions(
 		options.extensions ?? createStCompatHostExtensions(),

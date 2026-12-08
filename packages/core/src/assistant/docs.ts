@@ -64,23 +64,30 @@ export class AssistantDocsIndex {
 		this.#blocks = blocks;
 	}
 
-	static async load(docsRoot: string): Promise<AssistantDocsIndex> {
-		if (typeof docsRoot !== "string" || docsRoot.trim().length === 0) {
-			throw new Error("文档目录必须是非空路径");
-		}
-		const root = path.resolve(docsRoot);
-		let info: Stats;
-		try {
-			info = await stat(root);
-		} catch (error) {
-			if (errorCode(error) === "ENOENT") {
-				throw new Error(`文档目录不存在：${root}`);
+	/**
+	 * 仅校验文档目录存在且至少含一份可读文档，不提前读取正文或构建 trigram 索引。
+	 * 用于服务端快速冷启动校验，把重索引开销推迟到首次助手对话。
+	 */
+	static async validateRoot(docsRoot: string): Promise<void> {
+		const root = await assertValidDocsRoot(docsRoot);
+		for (const relativePath of REQUIRED_DOC_FILES) {
+			if (await hasDocFile(path.join(root, ...relativePath.split("/")))) {
+				return;
 			}
-			throw new Error(`无法访问文档目录：${root}（${errorMessage(error)}）`);
 		}
-		if (!info.isDirectory()) {
-			throw new Error(`文档路径不是目录：${root}`);
+		const reportNames = await listReportFiles(
+			path.join(root, ...REPORT_DIR.split("/")),
+		);
+		for (const name of reportNames) {
+			if (await hasDocFile(path.join(root, ...REPORT_DIR.split("/"), name))) {
+				return;
+			}
 		}
+		throw new Error(`文档目录下没有可读文档：${root}`);
+	}
+
+	static async load(docsRoot: string): Promise<AssistantDocsIndex> {
+		const root = await assertValidDocsRoot(docsRoot);
 		const files: DocsFile[] = [];
 		for (const relativePath of REQUIRED_DOC_FILES) {
 			const text = await readDocFile(
@@ -234,6 +241,36 @@ export function createDocsSearchTool(
 			return lines.join("\n");
 		},
 	};
+}
+
+async function assertValidDocsRoot(docsRoot: string): Promise<string> {
+	if (typeof docsRoot !== "string" || docsRoot.trim().length === 0) {
+		throw new Error("文档目录必须是非空路径");
+	}
+	const root = path.resolve(docsRoot);
+	let info: Stats;
+	try {
+		info = await stat(root);
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") {
+			throw new Error(`文档目录不存在：${root}`);
+		}
+		throw new Error(`无法访问文档目录：${root}（${errorMessage(error)}）`);
+	}
+	if (!info.isDirectory()) {
+		throw new Error(`文档路径不是目录：${root}`);
+	}
+	return root;
+}
+
+async function hasDocFile(filePath: string): Promise<boolean> {
+	try {
+		const info = await stat(filePath);
+		return info.isFile();
+	} catch (error) {
+		if (errorCode(error) === "ENOENT") return false;
+		throw new Error(`读取文档失败：${filePath}（${errorMessage(error)}）`);
+	}
 }
 
 async function readDocFile(filePath: string): Promise<string | null> {

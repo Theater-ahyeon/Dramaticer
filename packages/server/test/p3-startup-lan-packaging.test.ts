@@ -1,9 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import type os from "node:os";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { AssistantDocsIndex } from "@dramaticer/core";
 import type { LanPairingTokenView } from "@dramaticer/protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { repoRoot } from "../src/config.js";
 import { startServer } from "../src/index.js";
 import {
@@ -21,13 +28,19 @@ afterEach(async () => {
 });
 
 describe("Phase 3：服务端冷启动懒加载、局域网物理网卡优先、Cookie 加固与 PWA 静态缓存", () => {
-	it("startServer 懒加载 AssistantDocsIndex，启动期不阻塞扫描 docs 目录", async () => {
+	it("startServer 仅轻量校验 docs 目录而不提前解析/构建 trigram 索引", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-p3-lazy-"));
 		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
-		const t0 = performance.now();
+		const docsDir = path.join(dir, "docs");
+		mkdirSync(docsDir, { recursive: true });
+		writeFileSync(path.join(docsDir, "DESIGN.md"), "# 设计\n\n测试文档。\n");
+
+		const loadSpy = vi.spyOn(AssistantDocsIndex, "load");
+		cleanups.push(() => loadSpy.mockRestore());
+
 		const running = await startServer({
 			dbPath: path.join(dir, "story.db"),
-			docsRoot: path.join(dir, "missing-docs-should-not-block"),
+			docsRoot: docsDir,
 			webRoot: dir,
 			host: "127.0.0.1",
 			port: 0,
@@ -35,12 +48,11 @@ describe("Phase 3：服务端冷启动懒加载、局域网物理网卡优先、
 			heartbeatMs: 60_000,
 			log: () => {},
 		});
-		const elapsedMs = performance.now() - t0;
 		cleanups.push(() => running.close());
 
+		expect(loadSpy).not.toHaveBeenCalled();
 		const health = await fetch(`${running.origin}/api/health`);
 		expect(health.status).toBe(200);
-		expect(elapsedMs).toBeLessThan(5_000);
 	});
 
 	it("rankLanIpv4Interfaces 严格将物理局域网网卡排在 WSL/Docker/Hyper-V/VPN 虚拟网卡之前", () => {

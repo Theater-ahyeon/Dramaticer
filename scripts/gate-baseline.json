@@ -3,7 +3,7 @@
 	"files": {
 		"assistant/actions.ts": 254,
 		"assistant/context.ts": 370,
-		"assistant/docs.ts": 368,
+		"assistant/docs.ts": 405,
 		"assistant/index.ts": 15,
 		"assistant/permissions.ts": 119,
 		"assistant/prompts.ts": 29,
@@ -413,7 +413,7 @@
 		"trace.ts": 2
 	},
 	"dirTotals": {
-		"assistant": 5085,
+		"assistant": 5122,
 		"background": 6699,
 		"blocks": 1219,
 		"chat": 10667,
