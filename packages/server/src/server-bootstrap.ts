@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import type http from "node:http";
 import {
 	type AssistantSearchClient,
@@ -315,5 +315,30 @@ function resolveChannelsLoader(
 	if (channelsPath === undefined) {
 		throw new Error("channels 需要 path 或 load");
 	}
-	return () => loadChannelsConfig(channelsPath, env);
+	let cached: {
+		readonly mtimeMs: number;
+		readonly size: number;
+		readonly config: LlmChannelsConfig;
+	} | null = null;
+	return async () => {
+		try {
+			const st = statSync(channelsPath);
+			if (
+				cached !== null &&
+				cached.mtimeMs === st.mtimeMs &&
+				cached.size === st.size
+			) {
+				return cached.config;
+			}
+			const config = await loadChannelsConfig(channelsPath, env);
+			cached = { mtimeMs: st.mtimeMs, size: st.size, config };
+			return config;
+		} catch (error) {
+			cached = null;
+			if ((error as NodeJS.ErrnoException)?.code === "ENOENT") {
+				return loadChannelsConfig(channelsPath, env);
+			}
+			throw error;
+		}
+	};
 }

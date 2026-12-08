@@ -379,54 +379,58 @@ export async function runPlanPhases(
 			);
 		}
 
-		// 阶段二：在场角色各凭自己知道的事提出意图。每个角色单独一次调用，
-		// 调用里只有他自己知道的事（含他被告知的秘密），别人的材料根本不出现。
+		// 阶段二：在场角色各凭自己知道的事提出意图。每个角色相互隔离、彼此独立，并行执行缩短延迟。
 		if (present.length > 0) {
 			input.onProgress?.("角色意图", `${present.join("、")}各自想做什么`);
 			const events = store.getEventsForPath(anchorNodeId, { limit: 1000 });
-			const intents: string[] = [];
-			for (const name of present) {
-				const key = normalizeEntityName(name);
-				const known = events
-					.filter((event) => eventKnownTo(event, key))
-					.slice(-10)
-					.map((event) => `- ${event.text}`);
-				const told = secrets
-					.filter((secret) =>
-						secret.knowers.some((who) => normalizeEntityName(who) === key),
-					)
-					.slice(0, 6)
-					.map((secret) => `- ${secret.text}`);
-				const own = state
-					.filter((item) =>
-						item.path
-							.slice(0, -1)
-							.some((segment) => normalizeEntityName(segment) === key),
-					)
-					.slice(0, 8)
-					.map((item) => `- ${item.item}：${showPlanValue(item.value)}`);
-				const want =
-					sceneGoal?.present.find((actor) => actor.who === name)?.want ?? null;
-				const material = [
-					`【${name}】`,
-					want === null ? "" : `这一场想要：${want}`,
-					own.length > 0 ? `自己的状态：\n${own.join("\n")}` : "",
-					known.length > 0
-						? `知道的事：\n${known.join("\n")}`
-						: "知道的事：没有记录",
-					told.length > 0 ? `自己知道、别人未必知道：\n${told.join("\n")}` : "",
-				]
-					.filter((line) => line !== "")
-					.join("\n");
-				const intent = await ask(
-					input,
-					"角色意图",
-					`你只写「${name}」一个人此刻想做什么、会怎么做。下面只有「${name}」自己知道的事；不要提到这一段之外的人、事或秘密。只输出一行，格式「${name}：意图」，不要解释。`,
-					`${playerLine}\n\n${material}`,
-					phases,
-				);
-				if (intent !== "") intents.push(intent);
-			}
+			const intentResults = await Promise.all(
+				present.map(async (name) => {
+					const key = normalizeEntityName(name);
+					const known = events
+						.filter((event) => eventKnownTo(event, key))
+						.slice(-10)
+						.map((event) => `- ${event.text}`);
+					const told = secrets
+						.filter((secret) =>
+							secret.knowers.some((who) => normalizeEntityName(who) === key),
+						)
+						.slice(0, 6)
+						.map((secret) => `- ${secret.text}`);
+					const own = state
+						.filter((item) =>
+							item.path
+								.slice(0, -1)
+								.some((segment) => normalizeEntityName(segment) === key),
+						)
+						.slice(0, 8)
+						.map((item) => `- ${item.item}：${showPlanValue(item.value)}`);
+					const want =
+						sceneGoal?.present.find((actor) => actor.who === name)?.want ??
+						null;
+					const material = [
+						`【${name}】`,
+						want === null ? "" : `这一场想要：${want}`,
+						own.length > 0 ? `自己的状态：\n${own.join("\n")}` : "",
+						known.length > 0
+							? `知道的事：\n${known.join("\n")}`
+							: "知道的事：没有记录",
+						told.length > 0
+							? `自己知道、别人未必知道：\n${told.join("\n")}`
+							: "",
+					]
+						.filter((line) => line !== "")
+						.join("\n");
+					const intent = await ask(
+						input,
+						"角色意图",
+						`你只写「${name}」一个人此刻想做什么、会怎么做。下面只有「${name}」自己知道的事；不要提到这一段之外的人、事或秘密。只输出一行，格式「${name}：意图」，不要解释。`,
+						`${playerLine}\n\n${material}`,
+						phases,
+					);
+					return intent;
+				}),
+			);
+			const intents = intentResults.filter((intent) => intent !== "");
 			if (intents.length > 0) {
 				sections.push(`在场角色的意图：\n${intents.join("\n")}`);
 			}

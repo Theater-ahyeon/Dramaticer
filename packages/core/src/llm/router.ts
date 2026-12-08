@@ -62,7 +62,10 @@ export class LlmRouter implements LlmStreamingClient {
 	) => Promise<void>;
 	private readonly now: () => number;
 	private readonly queues = new Map<string, Promise<void>>();
-	private readonly nextAllowedAt = new Map<string, number>();
+	private readonly buckets = new Map<
+		string,
+		{ tokens: number; updatedAt: number }
+	>();
 
 	constructor(options: LlmRouterOptions) {
 		this.channels = options.channels;
@@ -392,7 +395,14 @@ export class LlmRouter implements LlmStreamingClient {
 					if (attemptText.length + attemptReasoning.length === 0) {
 						if (isRetryable(error) && retries < channel.maxRetries) {
 							retries += 1;
-							await this.backoff(channel, retries, input.request.signal);
+							const retryAfter =
+								error instanceof LlmProviderError ? error.retryAfterMs : null;
+							await this.backoff(
+								channel,
+								retries,
+								input.request.signal,
+								retryAfter,
+							);
 							continue;
 						}
 						break;
@@ -429,7 +439,12 @@ export class LlmRouter implements LlmStreamingClient {
 					if (attemptText.length + attemptReasoning.length === 0) {
 						if (result.retryable && retries < channel.maxRetries) {
 							retries += 1;
-							await this.backoff(channel, retries, input.request.signal);
+							await this.backoff(
+								channel,
+								retries,
+								input.request.signal,
+								result.retryAfterMs ?? null,
+							);
 							continue;
 						}
 						break;
@@ -496,14 +511,39 @@ export class LlmRouter implements LlmStreamingClient {
 			return;
 		}
 		const interval = 60_000 / channel.requestsPerMinute;
+		// 高限额渠道（>=10 RPM）允许小突发（最多 3 路并行，如规划模式并行角色意图），低限额渠道保持精确匀速间距。
+		const capacity =
+			channel.requestsPerMinute >= 10
+				? Math.min(3, Math.floor(channel.requestsPerMinute / 10))
+				: 1;
 		const previous = this.queues.get(channel.id) ?? Promise.resolve();
 		const run = previous.then(async () => {
 			throwIfAborted(signal);
-			const wait =
-				(this.nextAllowedAt.get(channel.id) ?? Number.NEGATIVE_INFINITY) -
-				this.now();
-			await this.wait(wait, signal);
-			this.nextAllowedAt.set(channel.id, this.now() + interval);
+			const now = this.now();
+			const bucket = this.buckets.get(channel.id) ?? {
+				tokens: capacity,
+				updatedAt: now,
+			};
+			const elapsed = Math.max(0, now - bucket.updatedAt);
+			let tokens = Math.min(capacity, bucket.tokens + elapsed / interval);
+			if (tokens < 1) {
+				const waitMs = Math.ceil((1 - tokens) * interval);
+				await this.wait(waitMs, signal);
+				const after = this.now();
+				tokens = Math.min(
+					capacity,
+					tokens + Math.max(0, after - now) / interval,
+				);
+				this.buckets.set(channel.id, {
+					tokens: Math.max(0, tokens - 1),
+					updatedAt: after,
+				});
+			} else {
+				this.buckets.set(channel.id, {
+					tokens: tokens - 1,
+					updatedAt: now,
+				});
+			}
 		});
 		this.queues.set(
 			channel.id,
@@ -516,8 +556,14 @@ export class LlmRouter implements LlmStreamingClient {
 		channel: LlmChannel,
 		retries: number,
 		signal: AbortSignal | undefined,
+		retryAfterMs: number | null = null,
 	): Promise<void> {
-		await this.wait(channel.retryBaseDelayMs * 2 ** (retries - 1), signal);
+		const expDelay = channel.retryBaseDelayMs * 2 ** (retries - 1);
+		const delayMs =
+			retryAfterMs !== null && retryAfterMs > 0
+				? Math.max(expDelay, Math.min(60_000, retryAfterMs))
+				: expDelay;
+		await this.wait(delayMs, signal);
 	}
 
 	private async wait(

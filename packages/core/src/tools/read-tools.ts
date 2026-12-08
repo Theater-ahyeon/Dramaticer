@@ -405,6 +405,7 @@ async function runMemorySearch(
 		beforeNodeId: context.beforeNodeId,
 		viewpoint: context.viewpoint ?? null,
 		limit,
+		externalTimeoutMs: 400,
 	});
 	if (result.hits.length === 0) {
 		return `记忆检索没有命中（查询：${query}）。`;

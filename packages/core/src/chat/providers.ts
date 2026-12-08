@@ -284,6 +284,7 @@ export function createMemorySlotProvider(
 				beforeNodeId: request.nodeId,
 				limit,
 				entityNames: presentNames,
+				externalTimeoutMs: 400,
 			});
 
 			const positions = new Map(

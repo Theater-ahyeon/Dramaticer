@@ -105,6 +105,9 @@ interface CachedScope {
 	readonly scope: StoryAssembledScope;
 }
 
+const MAX_CACHED_RUNTIMES = 16;
+const MAX_CACHED_SCOPES = 32;
+
 /** 设置更新时间、插件作用域版本或渠道配置变化后重建并回收旧故事运行时，其余时候复用缓存。 */
 export class StoryRuntimeManager {
 	readonly #store: StoryStore;
@@ -116,6 +119,14 @@ export class StoryRuntimeManager {
 	readonly #createEmbedder: RuntimeEmbedderFactory;
 	readonly #cache = new Map<string, CachedRuntime>();
 	readonly #scopeCache = new Map<string, CachedScope>();
+	readonly #inFlightRuntime = new Map<
+		string,
+		{ readonly key: string; readonly promise: Promise<StoryRuntime> }
+	>();
+	readonly #inFlightScope = new Map<
+		string,
+		{ readonly key: string; readonly promise: Promise<StoryAssembledScope> }
+	>();
 	#bookBackground: {
 		readonly key: string;
 		readonly runtime: BookBackgroundRuntime | null;
@@ -160,18 +171,38 @@ export class StoryRuntimeManager {
 		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const key = `${scopeKey}\u0000${configFingerprint(config)}`;
 		const cached = this.#cache.get(storyId);
-		if (cached?.key === key) return cached.runtime;
-		const runtime = await this.#build(storyId, settings, config);
-		if (cached !== undefined) {
-			await cached.runtime.storyScope.dispose();
+		if (cached?.key === key) {
+			// LRU touch：移至 Map 尾部
+			this.#cache.delete(storyId);
+			this.#cache.set(storyId, cached);
+			return cached.runtime;
 		}
-		const oldScope = this.#scopeCache.get(storyId);
-		if (oldScope !== undefined) {
-			this.#scopeCache.delete(storyId);
-			await oldScope.scope.dispose();
+		const pending = this.#inFlightRuntime.get(storyId);
+		if (pending?.key === key) return pending.promise;
+		const promise = (async () => {
+			const runtime = await this.#build(storyId, settings, config);
+			const prev = this.#cache.get(storyId);
+			this.#cache.delete(storyId);
+			this.#cache.set(storyId, { key, scopeKey, runtime });
+			if (prev !== undefined) {
+				await prev.runtime.storyScope.dispose();
+			}
+			const oldScope = this.#scopeCache.get(storyId);
+			if (oldScope !== undefined) {
+				this.#scopeCache.delete(storyId);
+				await oldScope.scope.dispose();
+			}
+			await this.#evictRuntimeOverflow();
+			return runtime;
+		})();
+		this.#inFlightRuntime.set(storyId, { key, promise });
+		try {
+			return await promise;
+		} finally {
+			if (this.#inFlightRuntime.get(storyId)?.promise === promise) {
+				this.#inFlightRuntime.delete(storyId);
+			}
 		}
-		this.#cache.set(storyId, { key, scopeKey, runtime });
-		return runtime;
 	}
 
 	/** 取得故事作用域装配结果（供楼层渲染与沙箱策略复用，不要求已配置模型渠道）。 */
@@ -185,27 +216,70 @@ export class StoryRuntimeManager {
 		const scopeKey = `${settings.updatedAt}\u0000${scopeRevision}\u0000${JSON.stringify(mergedGlobals)}`;
 		const cachedRuntime = this.#cache.get(storyId);
 		if (cachedRuntime?.scopeKey === scopeKey) {
+			this.#cache.delete(storyId);
+			this.#cache.set(storyId, cachedRuntime);
 			return cachedRuntime.runtime.storyScope;
 		}
 		const cachedScope = this.#scopeCache.get(storyId);
 		if (cachedScope?.key === scopeKey) {
+			this.#scopeCache.delete(storyId);
+			this.#scopeCache.set(storyId, cachedScope);
 			return cachedScope.scope;
 		}
-		const scope = await this.#assembler.assemble({
-			store: this.#store,
-			storyId,
-			characterPrompt: settings.characterPrompt,
-			persona: settings.persona,
-			historyBlockPolicy: settings.historyBlockPolicy,
-			worldModel: settings.worldModel,
-			extensions: this.#extensions,
-			globalDefaults: mergedGlobals,
-		});
-		if (cachedScope !== undefined) {
-			await cachedScope.scope.dispose();
+		const pending = this.#inFlightScope.get(storyId);
+		if (pending?.key === scopeKey) return pending.promise;
+		const promise = (async () => {
+			const scope = await this.#assembler.assemble({
+				store: this.#store,
+				storyId,
+				characterPrompt: settings.characterPrompt,
+				persona: settings.persona,
+				historyBlockPolicy: settings.historyBlockPolicy,
+				worldModel: settings.worldModel,
+				extensions: this.#extensions,
+				globalDefaults: mergedGlobals,
+			});
+			const prev = this.#scopeCache.get(storyId);
+			this.#scopeCache.delete(storyId);
+			this.#scopeCache.set(storyId, { key: scopeKey, scope });
+			if (prev !== undefined) {
+				await prev.scope.dispose();
+			}
+			await this.#evictScopeOverflow();
+			return scope;
+		})();
+		this.#inFlightScope.set(storyId, { key: scopeKey, promise });
+		try {
+			return await promise;
+		} finally {
+			if (this.#inFlightScope.get(storyId)?.promise === promise) {
+				this.#inFlightScope.delete(storyId);
+			}
 		}
-		this.#scopeCache.set(storyId, { key: scopeKey, scope });
-		return scope;
+	}
+
+	async #evictRuntimeOverflow(): Promise<void> {
+		while (this.#cache.size > MAX_CACHED_RUNTIMES) {
+			const oldestKey = this.#cache.keys().next().value;
+			if (oldestKey === undefined) break;
+			const evicted = this.#cache.get(oldestKey);
+			this.#cache.delete(oldestKey);
+			if (evicted !== undefined) {
+				await evicted.runtime.storyScope.dispose();
+			}
+		}
+	}
+
+	async #evictScopeOverflow(): Promise<void> {
+		while (this.#scopeCache.size > MAX_CACHED_SCOPES) {
+			const oldestKey = this.#scopeCache.keys().next().value;
+			if (oldestKey === undefined) break;
+			const evicted = this.#scopeCache.get(oldestKey);
+			this.#scopeCache.delete(oldestKey);
+			if (evicted !== undefined) {
+				await evicted.scope.dispose();
+			}
+		}
 	}
 
 	/** 原子热重载或配置变更时释放并移除单个故事运行时实例。 */

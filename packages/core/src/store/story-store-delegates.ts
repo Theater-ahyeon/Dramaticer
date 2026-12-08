@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import {
 	REPOS,
 	type Repos,
@@ -9,6 +10,81 @@ export {
 	type Repos,
 	type StoryStoreMethods,
 } from "./story-store-types.js";
+
+interface ReadScopeEntry {
+	readonly store: object;
+	readonly cache: Map<string, unknown>;
+}
+
+const READ_SCOPE_STORAGE = new AsyncLocalStorage<ReadScopeEntry>();
+
+const CACHED_READ_METHODS: ReadonlySet<string> = new Set([
+	"getPathToNode",
+	"getPathToHead",
+	"getStorySettings",
+	"getStory",
+	"listEntities",
+	"listEntityProfiles",
+	"listWorldAxioms",
+	"listOpenThreads",
+	"listLoreEntries",
+	"getLatestSceneLogOnPath",
+	"listSceneArchivesAlongPath",
+	"getEventsForPath",
+	"getStateDiffsAlongPath",
+	"getStateSnapshot",
+	"getStoryValue",
+]);
+
+const MUTATING_METHOD_RE =
+	/^(?:set|append|save|upsert|update|delete|create|insert|clear|replace|record|edit|swipe|archive|restore|invalidate|mark|enqueue|start|finish|fail|defer|commit|bump)/;
+
+function buildReadCacheKey(
+	name: string,
+	args: readonly unknown[],
+): string | null {
+	if (args.length === 0) return name;
+	if (args.length === 1) {
+		const a0 = args[0];
+		if (typeof a0 === "string") return `${name}\u0000${a0}`;
+		return null;
+	}
+	if (args.length === 2) {
+		const [a0, a1] = args;
+		if (typeof a0 !== "string") return null;
+		if (a1 === undefined) return `${name}\u0000${a0}`;
+		if (
+			typeof a1 === "string" ||
+			typeof a1 === "number" ||
+			typeof a1 === "boolean"
+		) {
+			return `${name}\u0000${a0}\u0000${String(a1)}`;
+		}
+		if (a1 !== null && typeof a1 === "object" && !Array.isArray(a1)) {
+			const keys = Object.keys(a1 as Record<string, unknown>).sort();
+			const parts = keys.map(
+				(k) => `${k}=${String((a1 as Record<string, unknown>)[k])}`,
+			);
+			return `${name}\u0000${a0}\u0000{${parts.join(",")}}`;
+		}
+	}
+	return null;
+}
+
+export function runWithStoreReadScope<T>(store: object, fn: () => T): T {
+	const active = READ_SCOPE_STORAGE.getStore();
+	if (active !== undefined && active.store === store) {
+		return fn();
+	}
+	return READ_SCOPE_STORAGE.run({ store, cache: new Map() }, fn);
+}
+
+export function invalidateActiveStoreReadScope(store: object): void {
+	const active = READ_SCOPE_STORAGE.getStore();
+	if (active !== undefined && active.store === store) {
+		active.cache.clear();
+	}
+}
 
 const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 	stories: [
@@ -367,6 +443,30 @@ export function attachStoryStoreDelegates<
 					const method: unknown = Reflect.get(target, name);
 					if (typeof method !== "function") {
 						throw new Error(`StoryStore 没有方法 ${name}`);
+					}
+					const scope = READ_SCOPE_STORAGE.getStore();
+					if (
+						scope !== undefined &&
+						scope.store === (this as unknown as object)
+					) {
+						if (CACHED_READ_METHODS.has(name)) {
+							const cacheKey = buildReadCacheKey(name, args);
+							if (cacheKey !== null && scope.cache.has(cacheKey)) {
+								const hit = scope.cache.get(cacheKey);
+								return Array.isArray(hit) ? [...hit] : hit;
+							}
+							const value = Reflect.apply(method, target, args);
+							if (cacheKey !== null) {
+								scope.cache.set(
+									cacheKey,
+									Array.isArray(value) ? [...value] : value,
+								);
+							}
+							return value;
+						}
+						if (MUTATING_METHOD_RE.test(name)) {
+							scope.cache.clear();
+						}
 					}
 					return Reflect.apply(method, target, args);
 				},

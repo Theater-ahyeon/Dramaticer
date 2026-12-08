@@ -75,6 +75,47 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
 }
 
+/** 进程级端点参数兼容性记忆（跨故事运行时重建复用，避免每次重载重踩 400 探测）。 */
+const ENDPOINT_PARAM_CAPS = new Map<
+	string,
+	{ rejectsEnableThinking: boolean; rejectsPromptCacheKey: boolean }
+>();
+
+function endpointCapKey(api: LlmChannelApi, baseUrl: string): string {
+	return `${api}\u0000${baseUrl.replace(/\/+$/, "").toLowerCase()}`;
+}
+
+function parseRetryAfterMs(
+	headers:
+		| Headers
+		| Readonly<Record<string, string | string[] | undefined>>
+		| undefined,
+): number | null {
+	if (!headers) return null;
+	let raw: string | undefined;
+	if (typeof (headers as Headers).get === "function") {
+		raw = (headers as Headers).get("retry-after")?.trim();
+	} else {
+		for (const [k, v] of Object.entries(headers)) {
+			if (k.toLowerCase() === "retry-after") {
+				raw = Array.isArray(v) ? v[0]?.trim() : v?.trim();
+				break;
+			}
+		}
+	}
+	if (!raw) return null;
+	const secs = Number(raw);
+	if (Number.isFinite(secs) && secs > 0) {
+		return Math.min(60_000, Math.round(secs * 1_000));
+	}
+	const dateMs = Date.parse(raw);
+	if (Number.isFinite(dateMs)) {
+		const delta = dateMs - Date.now();
+		if (delta > 0) return Math.min(60_000, delta);
+	}
+	return null;
+}
+
 /** 把 pi-ai 包装成 core/llm 的渠道适配器。 */
 export class PiLlmChannel implements LlmChannel {
 	readonly id: string;
@@ -109,6 +150,13 @@ export class PiLlmChannel implements LlmChannel {
 		this.env = compactEnv(options.env ?? process.env);
 		this.cacheRetention = options.cacheRetention;
 		this.onPayloadHook = options.onPayload;
+		const remembered = ENDPOINT_PARAM_CAPS.get(
+			endpointCapKey(this.api, this.baseUrl),
+		);
+		if (remembered !== undefined) {
+			this.rejectsEnableThinking = remembered.rejectsEnableThinking;
+			this.rejectsPromptCacheKey = remembered.rejectsPromptCacheKey;
+		}
 	}
 
 	stream(request: LlmProviderRequest): LlmProviderStream {
@@ -147,9 +195,28 @@ export class PiLlmChannel implements LlmChannel {
 		promptCacheKey: string | undefined,
 	): Promise<LlmProviderResult> {
 		let status: number | null = null;
+		let retryAfterMs: number | null = null;
 		let sentEnableThinking = false;
 		let sentPromptCacheKey = false;
 		let emittedDelta = false;
+		const idleController = new AbortController();
+		let idleTimedOut = false;
+		const idleTimeoutMs =
+			this.timeoutMs > 0 ? Math.min(this.timeoutMs, 90_000) : 0;
+		let idleTimer: ReturnType<typeof setTimeout> | undefined;
+		const resetIdleTimer = (): void => {
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			if (idleTimeoutMs <= 0) return;
+			idleTimer = setTimeout(() => {
+				idleTimedOut = true;
+				idleController.abort(
+					new Error(`上游流式响应空闲超时（${idleTimeoutMs}ms）`),
+				);
+			}, idleTimeoutMs);
+		};
+		const effectiveSignal = request.signal
+			? AbortSignal.any([request.signal, idleController.signal])
+			: idleController.signal;
 		let piModel: Model<LlmChannelApi>;
 		try {
 			piModel = this.buildModel(request.model);
@@ -181,7 +248,7 @@ export class PiLlmChannel implements LlmChannel {
 		const observedUsage = createObservedStreamUsage();
 		const options: SimpleStreamOptions = {
 			apiKey: resolveProviderApiKey(this.api, this.apiKey),
-			signal: request.signal,
+			signal: effectiveSignal,
 			temperature: request.temperature,
 			maxTokens: request.maxTokens ?? request.model.maxTokens,
 			...(request.seed === undefined
@@ -233,8 +300,10 @@ export class PiLlmChannel implements LlmChannel {
 			},
 			onResponse: (response) => {
 				status = response.status;
+				retryAfterMs = parseRetryAfterMs(response.headers);
 			},
 		};
+		resetIdleTimer();
 		try {
 			const stream =
 				this.api === "openai-completions"
@@ -261,6 +330,7 @@ export class PiLlmChannel implements LlmChannel {
 									options,
 								);
 			for await (const event of stream) {
+				resetIdleTimer();
 				if (event.type === "text_delta") {
 					emittedDelta = true;
 					emit({ type: "text_delta", delta: event.delta });
@@ -270,12 +340,21 @@ export class PiLlmChannel implements LlmChannel {
 				}
 			}
 			const message = await stream.result();
-			const result = providerResultFromMessage(
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			const baseResult = providerResultFromMessage(
 				message,
 				status,
 				request.signal,
 				observedUsage,
 			);
+			const result: LlmProviderResult =
+				retryAfterMs === null ? baseResult : { ...baseResult, retryAfterMs };
+			if (idleTimedOut && !request.signal?.aborted) {
+				throw new LlmProviderError(
+					`上游流式响应空闲超时（${idleTimeoutMs}ms）`,
+					{ status: status ?? 504, retryable: true, retryAfterMs },
+				);
+			}
 			if (
 				result.stopReason === "error" &&
 				!emittedDelta &&
@@ -301,7 +380,28 @@ export class PiLlmChannel implements LlmChannel {
 			}
 			return result;
 		} catch (error) {
-			const providerError = toProviderError(error, status, request.signal);
+			if (idleTimer !== undefined) clearTimeout(idleTimer);
+			if (idleTimedOut && !request.signal?.aborted) {
+				throw new LlmProviderError(
+					`上游流式响应空闲超时（${idleTimeoutMs}ms）`,
+					{
+						status: status ?? 504,
+						retryable: true,
+						retryAfterMs,
+						cause: error,
+					},
+				);
+			}
+			const rawErr = toProviderError(error, status, request.signal);
+			const providerError =
+				retryAfterMs !== null && rawErr.retryAfterMs === null
+					? new LlmProviderError(rawErr.message, {
+							status: rawErr.status,
+							retryable: rawErr.retryable,
+							retryAfterMs,
+							cause: rawErr.cause,
+						})
+					: rawErr;
 			if (!emittedDelta && !request.signal?.aborted) {
 				const fallback = this.resolveOpenAiParamFallback(
 					providerError.status,
@@ -348,6 +448,7 @@ export class PiLlmChannel implements LlmChannel {
 					isPromptCacheKeyRejectedError(status, message)))
 		) {
 			this.rejectsPromptCacheKey = true;
+			this.persistEndpointParamCaps();
 			return {
 				nextDisableThinking: injectDisableThinking,
 				nextPromptCacheKey: false,
@@ -359,12 +460,20 @@ export class PiLlmChannel implements LlmChannel {
 			isEnableThinkingRejectedError(status, message)
 		) {
 			this.rejectsEnableThinking = true;
+			this.persistEndpointParamCaps();
 			return {
 				nextDisableThinking: false,
 				nextPromptCacheKey: injectPromptCacheKey,
 			};
 		}
 		return null;
+	}
+
+	private persistEndpointParamCaps(): void {
+		ENDPOINT_PARAM_CAPS.set(endpointCapKey(this.api, this.baseUrl), {
+			rejectsEnableThinking: this.rejectsEnableThinking,
+			rejectsPromptCacheKey: this.rejectsPromptCacheKey,
+		});
 	}
 
 	private buildModel(info: LlmModelInfo): Model<LlmChannelApi> {

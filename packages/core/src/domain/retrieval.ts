@@ -140,9 +140,25 @@ export function normalizeRetrievalText(text: string): string {
 	return text.normalize("NFKC").replace(/[\p{P}\p{S}\s]/gu, "");
 }
 
+const MAX_FTS_QUERY_TERMS = 16;
+
+function sampleQueryTerms(
+	terms: readonly string[],
+	maxTerms = MAX_FTS_QUERY_TERMS,
+): string[] {
+	if (terms.length <= maxTerms) return [...terms];
+	const sampled: string[] = [];
+	const step = (terms.length - 1) / (maxTerms - 1);
+	for (let i = 0; i < maxTerms; i += 1) {
+		const term = terms[Math.round(i * step)];
+		if (term !== undefined) sampled.push(term);
+	}
+	return sampled;
+}
+
 /**
- * 把检索文本转成 FTS5 trigram 查询：规范化后取全部连续三字窗口，用 OR 连接。
- * 少于三个字符时返回 null。
+ * 把检索文本转成 FTS5 trigram 查询：规范化后取最多 16 个均匀采样的三字窗口，用 OR 连接，
+ * 避免长输入生成百项 OR 子句拖慢 FTS5。少于三个字符时返回 null。
  */
 export function buildTrigramQuery(text: string): string | null {
 	const chars = [...normalizeRetrievalText(text)];
@@ -157,7 +173,7 @@ export function buildTrigramQuery(text: string): string | null {
 			chars.slice(start, start + CHUNK_DEFAULTS.minTrigramChars).join(""),
 		);
 	}
-	return [...grams]
+	return sampleQueryTerms([...grams])
 		.map((gram) => `"${gram.replaceAll('"', '""')}"`)
 		.join(" OR ");
 }
@@ -195,7 +211,7 @@ export function buildRetrievalQuery(text: string): RetrievalQueryPlan | null {
 	const chars = [...normalized];
 	if (chars.length < CHUNK_DEFAULTS.minQueryChars) return null;
 	const trigramQuery = buildTrigramQuery(normalized);
-	const bigrams = extractCjkBigrams(normalized);
+	const bigrams = sampleQueryTerms(extractCjkBigrams(normalized));
 	const bigramQuery =
 		bigrams.length > 0
 			? bigrams.map((gram) => `"${gram.replaceAll('"', '""')}"`).join(" OR ")

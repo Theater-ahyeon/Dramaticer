@@ -57,6 +57,8 @@ export interface RetrieveMemoryOptions {
 	readonly reranker?: RerankClient | null;
 	/** 交给重排序的候选条数，默认 20。 */
 	readonly rerankCandidates?: number;
+	/** 热路径对外部 `/embeddings` 与 `/rerank` 调用的软超时上限（毫秒）；超时或瞬时故障时优雅降级到 BM25/RRF。 */
+	readonly externalTimeoutMs?: number;
 }
 
 export interface MemoryRouteRankings {
@@ -110,6 +112,28 @@ export async function retrieveMemory(
 	if (reranker === null || normalizeRetrievalText(query).length === 0) {
 		return { hits: fused.slice(0, limit), filter, routes };
 	}
+	if (
+		options.externalTimeoutMs !== undefined &&
+		options.externalTimeoutMs > 0
+	) {
+		try {
+			const hits = await runWithExternalTimeout(
+				options.externalTimeoutMs,
+				(signal) =>
+					rerankRetrievalHits({
+						store: options.store,
+						query,
+						hits: fused,
+						reranker,
+						rerankCandidates,
+						signal,
+					}),
+			);
+			return { hits: hits.slice(0, limit), filter, routes };
+		} catch {
+			return { hits: fused.slice(0, limit), filter, routes };
+		}
+	}
 	const hits = await rerankRetrievalHits({
 		store: options.store,
 		query,
@@ -120,6 +144,27 @@ export async function retrieveMemory(
 	return { hits: hits.slice(0, limit), filter, routes };
 }
 
+async function runWithExternalTimeout<T>(
+	timeoutMs: number,
+	task: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+	const controller = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		return await Promise.race([
+			task(controller.signal),
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => {
+					controller.abort(new Error(`外部检索调用超时（${timeoutMs}ms）`));
+					reject(new Error(`外部检索调用超时（${timeoutMs}ms）`));
+				}, timeoutMs);
+			}),
+		]);
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
 export interface RerankRetrievalHitsOptions {
 	readonly store: StoryStore;
 	readonly query: string;
@@ -127,6 +172,7 @@ export interface RerankRetrievalHitsOptions {
 	readonly reranker: RerankClient;
 	/** 交给重排序的候选条数，默认 20。 */
 	readonly rerankCandidates?: number;
+	readonly signal?: AbortSignal;
 }
 
 /** 只重排前 `rerankCandidates` 条候选，其余保持融合顺序；空查询原样返回。 */
@@ -142,7 +188,11 @@ export async function rerankRetrievalHits(
 	}
 	const candidates = options.hits.slice(0, rerankCandidates);
 	const documents = candidates.map((hit) => rerankDocument(options.store, hit));
-	const scores = await options.reranker.rerank(options.query, documents);
+	const scores = await options.reranker.rerank(
+		options.query,
+		documents,
+		options.signal ? { signal: options.signal } : undefined,
+	);
 	const scoreByIndex = new Map<number, number>();
 	for (const score of scores) {
 		if (
@@ -316,32 +366,51 @@ export async function rankMemoryRoutes(
 
 			if (options.embedder) {
 				const embedder = options.embedder;
-				const [vector] = await embedder.embed([query]);
-				if (!vector) {
-					throw new Error("embedding 客户端没有返回查询向量");
+				let vector: readonly number[] | undefined;
+				if (
+					options.externalTimeoutMs !== undefined &&
+					options.externalTimeoutMs > 0
+				) {
+					try {
+						const [v] = await runWithExternalTimeout(
+							options.externalTimeoutMs,
+							(signal) => embedder.embed([query], { signal }),
+						);
+						vector = v;
+					} catch {
+						vector = undefined;
+					}
+				} else {
+					const [v] = await embedder.embed([query]);
+					if (!v) {
+						throw new Error("embedding 客户端没有返回查询向量");
+					}
+					vector = v;
 				}
-				const matches = store.searchVectors(vector, {
-					storyId,
-					...branchOptions,
-					limit: Math.min(limit * VECTOR_CANDIDATE_FACTOR, 1_000),
-				});
-				routes.push({
-					route: "vector",
-					items: dedupeChunkItems(
-						matches
-							.filter(
-								(match) =>
-									!matchesExcludedLore(excludedMatchers, [match.parentText]),
-							)
-							.map((match) => ({
-								kind: "chunk" as const,
-								nodeId: match.nodeId,
-								parentOrdinal: match.parentOrdinal,
-								parentText: match.parentText,
-							})),
-						limit,
-					),
-				});
+				if (vector) {
+					const matches = store.searchVectors(vector, {
+						storyId,
+						...branchOptions,
+						limit: Math.min(limit * VECTOR_CANDIDATE_FACTOR, 1_000),
+					});
+					routes.push({
+						route: "vector",
+						items: dedupeChunkItems(
+							matches
+								.filter(
+									(match) =>
+										!matchesExcludedLore(excludedMatchers, [match.parentText]),
+								)
+								.map((match) => ({
+									kind: "chunk" as const,
+									nodeId: match.nodeId,
+									parentOrdinal: match.parentOrdinal,
+									parentText: match.parentText,
+								})),
+							limit,
+						),
+					});
+				}
 			}
 		}
 

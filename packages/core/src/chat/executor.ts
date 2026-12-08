@@ -139,7 +139,12 @@ export async function runModelTurns(
 						durationMs: now() - startedAt,
 					},
 				});
-				finalText = lastBody;
+				finalText =
+					lastBody.trim().length > 0
+						? lastBody
+						: (options.draft?.text.trim().length ?? 0) > 0
+							? (options.draft?.text ?? "")
+							: lastBody;
 				blocks = parseBlocks(finalText);
 				break;
 			}
@@ -546,7 +551,12 @@ export async function runModelTurns(
 						maxToolCalls: options.maxToolCalls ?? null,
 					},
 				});
-				finalText = body.length > 0 ? body : lastBody;
+				finalText =
+					body.length > 0
+						? body
+						: lastBody.length > 0
+							? lastBody
+							: (options.draft?.text ?? "");
 				blocks = parseBlocks(finalText);
 				break;
 			}

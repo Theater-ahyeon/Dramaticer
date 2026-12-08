@@ -87,6 +87,7 @@ export interface LlmProviderResult {
 	readonly retryable: boolean;
 	readonly status: number | null;
 	readonly errorMessage: string | null;
+	readonly retryAfterMs?: number | null;
 	readonly continuation: LlmContinuation | null;
 }
 
@@ -113,12 +114,14 @@ export interface LlmProviderStream
 export class LlmProviderError extends Error {
 	readonly status: number | null;
 	readonly retryable: boolean;
+	readonly retryAfterMs: number | null;
 
 	constructor(
 		message: string,
 		options: {
 			readonly status?: number | null;
 			readonly retryable?: boolean;
+			readonly retryAfterMs?: number | null;
 			readonly cause?: unknown;
 		} = {},
 	) {
@@ -126,6 +129,7 @@ export class LlmProviderError extends Error {
 		this.name = "LlmProviderError";
 		this.status = options.status ?? null;
 		this.retryable = options.retryable ?? false;
+		this.retryAfterMs = options.retryAfterMs ?? null;
 	}
 }
 

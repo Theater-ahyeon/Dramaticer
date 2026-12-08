@@ -178,6 +178,7 @@ export async function handleStory(
 				),
 		});
 		options.store.archiveStory(story.id);
+		await (options.scopeManager ?? options.runtime)?.disposeStory(story.id);
 		const result: StoryArchivedView = { archived: true };
 		sendJson(res, 200, result);
 		return;

@@ -78,6 +78,8 @@ import {
 	type Repos,
 	type StoryStoreMethods,
 	attachStoryStoreDelegates,
+	invalidateActiveStoreReadScope,
+	runWithStoreReadScope,
 } from "./story-store-delegates.js";
 import {
 	SqliteUnitOfWork,
@@ -135,8 +137,23 @@ export class StoryStore {
 	readonly #chunkStrategy: ChunkStrategy;
 
 	readonly uow: UnitOfWork = {
-		run: <T>(fn: (ports: UnitOfWorkPorts) => T): T => this.#uow.run(fn),
+		run: <T>(fn: (ports: UnitOfWorkPorts) => T): T => {
+			invalidateActiveStoreReadScope(this);
+			try {
+				return this.#uow.run(fn);
+			} finally {
+				invalidateActiveStoreReadScope(this);
+			}
+		},
 	};
+
+	/**
+	 * 开启单次组装/回合作用域只读缓存：将同一轮次内重复的 `getPathToNode`、`getStorySettings`、
+	 * `listEntities` 等只读查询合并为单次 SQLite 读取；任意写入或 `uow.run` 会立即失效。
+	 */
+	withReadScope<T>(fn: () => T): T {
+		return runWithStoreReadScope(this, fn);
+	}
 
 	get [REPOS](): Repos {
 		return this.#repos;
