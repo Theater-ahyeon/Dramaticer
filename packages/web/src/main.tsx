@@ -13,3 +13,17 @@ createRoot(container).render(
 		</BrowserRouter>
 	</StrictMode>,
 );
+
+if (
+	import.meta.env.PROD &&
+	typeof navigator !== "undefined" &&
+	"serviceWorker" in navigator
+) {
+	window.addEventListener(
+		"load",
+		() => {
+			void navigator.serviceWorker.register("/sw.js").catch(() => {});
+		},
+		{ once: true },
+	);
+}

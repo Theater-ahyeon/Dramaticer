@@ -169,7 +169,7 @@ export interface ApiRouteOptions {
 	readonly assistantRuns: AssistantRunCoordinator;
 	readonly assistantCompactions: AssistantCompactionCoordinator;
 	readonly worldsmithRuns?: WorldsmithRunCoordinator;
-	readonly docsIndex: AssistantDocsIndex;
+	readonly loadDocsIndex: () => Promise<AssistantDocsIndex>;
 	readonly assistantSearch: AssistantSearchClient | null;
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
@@ -240,7 +240,7 @@ export async function handleApiRequest(
 			runtime: options.assistantRuntime,
 			runs: options.assistantRuns,
 			compactions: options.assistantCompactions,
-			docsIndex: options.docsIndex,
+			loadDocsIndex: options.loadDocsIndex,
 			searchClient: options.assistantSearch,
 			readChannelsView:
 				options.channelsPath === null

@@ -108,6 +108,7 @@ export async function handleConversationMessage(
 				}
 			},
 		});
+		const docsIndex = await options.loadDocsIndex();
 		await runAssistantTurn({
 			store: options.store,
 			client: runtime.client,
@@ -116,7 +117,7 @@ export async function handleConversationMessage(
 			systemPrompt,
 			toolNames: skill.toolNames,
 			extraTools: [
-				createDocsSearchTool(options.docsIndex),
+				createDocsSearchTool(docsIndex),
 				...createAssistantProposalTools({
 					store: options.store,
 					storyId: conversation.storyId,

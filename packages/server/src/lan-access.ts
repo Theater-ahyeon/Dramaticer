@@ -12,10 +12,12 @@ import type {
 	LanRevokeSessionsResult,
 } from "@dramaticer/protocol";
 import {
+	DEFAULT_SESSION_TTL_MS,
 	type SessionStore,
 	buildSessionCookie,
 	createSessionStore,
 	isLoopbackHost,
+	isSecureRequest,
 } from "./auth.js";
 import { HttpError, readJsonBody, sendEmpty, sendJson } from "./http.js";
 
@@ -35,6 +37,7 @@ export interface LanAccessOptions {
 	readonly mainHost: string;
 	readonly getMainPort: () => number | null;
 	readonly passwordEnabled: boolean;
+	readonly sessionTtlMs?: number;
 	readonly createLanRequestListener: () => http.RequestListener;
 	readonly now?: () => number;
 	readonly listLanAddresses?: () => readonly string[];
@@ -49,7 +52,7 @@ export class LanAccessController {
 	readonly #now: () => number;
 	readonly #listLanAddresses: () => readonly string[];
 	readonly #log: (line: string) => void;
-	readonly #lanSessions: SessionStore = createSessionStore();
+	readonly #lanSessions: SessionStore;
 	readonly #failuresByIp = new Map<string, number[]>();
 	#lanServer: http.Server | null = null;
 	#lanPort: number | null = null;
@@ -63,6 +66,10 @@ export class LanAccessController {
 		this.#now = options.now ?? (() => Date.now());
 		this.#listLanAddresses = options.listLanAddresses ?? discoverLanIpv4s;
 		this.#log = options.log;
+		this.#lanSessions = createSessionStore({
+			ttlMs: options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS,
+			now: this.#now,
+		});
 	}
 
 	get mode(): LanAccessMode {
@@ -309,9 +316,20 @@ export async function handleLanRoute(params: {
 	readonly maxJsonBodyBytes: number;
 	readonly viaLanListener: boolean;
 	readonly lan: LanAccessController;
+	readonly sessionTtlMs?: number;
+	readonly trustProxy?: boolean;
 }): Promise<boolean> {
-	const { req, res, pathname, method, maxJsonBodyBytes, viaLanListener, lan } =
-		params;
+	const {
+		req,
+		res,
+		pathname,
+		method,
+		maxJsonBodyBytes,
+		viaLanListener,
+		lan,
+		sessionTtlMs = DEFAULT_SESSION_TTL_MS,
+		trustProxy = false,
+	} = params;
 
 	if (pathname === "/api/auth/methods") {
 		if (method !== "GET") {
@@ -338,7 +356,12 @@ export async function handleLanRoute(params: {
 		}
 		const clientIp = req.socket.remoteAddress ?? "unknown";
 		const sessionToken = lan.pair(body.token, clientIp);
-		sendEmpty(res, 204, { "Set-Cookie": buildSessionCookie(sessionToken) });
+		sendEmpty(res, 204, {
+			"Set-Cookie": buildSessionCookie(sessionToken, {
+				secure: isSecureRequest(req, trustProxy),
+				maxAgeSeconds: Math.floor(sessionTtlMs / 1000),
+			}),
+		});
 		return true;
 	}
 
@@ -444,22 +467,44 @@ function sha256(value: string): Buffer {
 	return createHash("sha256").update(value, "utf8").digest();
 }
 
-export function discoverLanIpv4s(): readonly string[] {
-	const interfaces = os.networkInterfaces();
-	const privateIps: string[] = [];
+const VIRTUAL_NIC_PATTERN =
+	/(?:^|[\s_-])(vethernet|wsl|hyper-v|docker|br-|virbr|vmnet|vboxnet|virtualbox|vmware|utun|tun\d*|tap\d*|tailscale|zerotier|zt[a-z0-9]*|wg\d*|hamachi|loopback|npcap)/i;
+
+/** 判断网卡名是否属于常见虚拟/隧道/容器适配器（配对二维码应优先选物理 Wi-Fi / 有线局域网地址）。 */
+export function isVirtualNetworkInterface(name: string): boolean {
+	return VIRTUAL_NIC_PATTERN.test(name);
+}
+
+/** 按「物理局域网私有地址 → 虚拟局域网私有地址 → 其他非回环 IPv4」排序并去重。 */
+export function rankLanIpv4Interfaces(
+	interfaces: Readonly<
+		Record<string, readonly os.NetworkInterfaceInfo[] | undefined>
+	>,
+): readonly string[] {
+	const physicalPrivate: string[] = [];
+	const virtualPrivate: string[] = [];
 	const otherIps: string[] = [];
-	for (const entries of Object.values(interfaces)) {
+	const seen = new Set<string>();
+	for (const [name, entries] of Object.entries(interfaces)) {
 		if (entries === undefined) continue;
+		const isVirtual = isVirtualNetworkInterface(name);
 		for (const item of entries) {
 			if (item.family !== "IPv4" || item.internal) continue;
+			if (seen.has(item.address)) continue;
+			seen.add(item.address);
 			if (isPrivateIpv4(item.address)) {
-				if (!privateIps.includes(item.address)) privateIps.push(item.address);
-			} else if (!otherIps.includes(item.address)) {
+				if (isVirtual) virtualPrivate.push(item.address);
+				else physicalPrivate.push(item.address);
+			} else {
 				otherIps.push(item.address);
 			}
 		}
 	}
-	return [...privateIps, ...otherIps];
+	return [...physicalPrivate, ...virtualPrivate, ...otherIps];
+}
+
+export function discoverLanIpv4s(): readonly string[] {
+	return rankLanIpv4Interfaces(os.networkInterfaces());
 }
 
 function isPrivateIpv4(ip: string): boolean {

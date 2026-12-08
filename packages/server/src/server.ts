@@ -107,9 +107,17 @@ export async function startServer(
 			"提示：已开启反向代理信任（--trust-proxy）但未设置访问密码（DRAMATICER_SERVER_PASSWORD）；若面向公网暴露，请设置密码或由反代层鉴权",
 		);
 	}
-	const docsIndex = await AssistantDocsIndex.load(
-		options.docsRoot ?? path.join(repoRoot, "docs"),
-	);
+	const docsRoot = options.docsRoot ?? path.join(repoRoot, "docs");
+	let docsIndexPromise: Promise<AssistantDocsIndex> | null = null;
+	const loadDocsIndex = (): Promise<AssistantDocsIndex> => {
+		if (docsIndexPromise === null) {
+			docsIndexPromise = AssistantDocsIndex.load(docsRoot).catch((error) => {
+				docsIndexPromise = null;
+				throw error;
+			});
+		}
+		return docsIndexPromise;
+	};
 	const assistantSearch = options.assistantSearch ?? null;
 	const channels = options.channels ?? null;
 	const images = options.images ?? null;
@@ -117,14 +125,24 @@ export async function startServer(
 	const channelsEnv: Record<string, string | undefined> =
 		channels?.env === undefined ? process.env : { ...channels.env };
 	const imagesEnv = images?.env ?? channelsEnv;
-	const imagesConfig =
-		images === null
-			? emptyImagesConfig()
-			: await loadImagesConfig(images.path, imagesEnv);
 	const imagesMediaDir =
 		images?.mediaDir ??
 		options.mediaDir ??
 		path.join(path.dirname(options.dbPath), "images");
+	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
+	const bootNonce = randomBytes(16).toString("hex");
+	const [imagesConfig, { loadConfig, initialConfig }, vendorUrls] =
+		await Promise.all([
+			images === null
+				? Promise.resolve(emptyImagesConfig())
+				: loadImagesConfig(images.path, imagesEnv),
+			loadInitialChannelsState(channels, channelsEnv, log),
+			ensureVendorSandboxAssets(
+				sandboxAssetsDir,
+				bootNonce,
+				readStVendorAssets(),
+			),
+		]);
 	const baseExtensions = withCanonHostExtensions(
 		options.extensions ?? createStCompatHostExtensions(),
 	);
@@ -132,18 +150,6 @@ export async function startServer(
 		imagesConfig,
 		mediaDir: imagesMediaDir,
 	});
-	const { loadConfig, initialConfig } = await loadInitialChannelsState(
-		channels,
-		channelsEnv,
-		log,
-	);
-	const sandboxAssetsDir = options.mediaDir ?? imagesMediaDir;
-	const bootNonce = randomBytes(16).toString("hex");
-	const vendorUrls: SandboxVendorAssetUrls = await ensureVendorSandboxAssets(
-		sandboxAssetsDir,
-		bootNonce,
-		readStVendorAssets(),
-	);
 	const sandboxAssets: SandboxAssetsContext = {
 		dir: sandboxAssetsDir,
 		bootNonce,
@@ -340,7 +346,7 @@ export async function startServer(
 		assistantRuns,
 		assistantCompactions,
 		worldsmithRuns,
-		docsIndex,
+		loadDocsIndex,
 		assistantSearch,
 		extensions,
 		turns,
@@ -375,6 +381,7 @@ export async function startServer(
 		mainHost: options.host,
 		getMainPort: () => activeServerPort.value ?? null,
 		passwordEnabled: password !== null,
+		sessionTtlMs,
 		createLanRequestListener: (): http.RequestListener =>
 			createRequestHandler({
 				...baseHandlerOptions,

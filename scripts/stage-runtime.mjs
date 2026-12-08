@@ -340,20 +340,24 @@ export function stageRuntime(options) {
 	);
 	console.log(`  已收集 ${pkgCount} 个顶层生产依赖包`);
 
-	console.log("[runtime 3/4] 装配 6 个 @dramaticer/* 运行时包、前端与文档...");
+	console.log("[runtime 3/4] 装配 6 个 @dramaticer/* 运行时包（零重复复制）、前端与文档...");
+	// 仅将被 import 的库包放入 node_modules/@dramaticer/*；server 作为入口直接放 packages/server/ 避免重复打包。
 	for (const name of RUNTIME_PACKAGES) {
+		if (name === "server") continue;
 		copyWorkspacePackageClean(
 			name,
 			join(targetDir, "node_modules", "@dramaticer", name),
 		);
 	}
-	// 同步放置 packages/{server,st-compat} 入口，使 config.ts 的 repoRoot 仍指向 runtime/
-	for (const entryPkg of ["server", "st-compat"]) {
-		copyWorkspacePackageClean(
-			entryPkg,
-			join(targetDir, "packages", entryPkg),
-		);
-	}
+	copyWorkspacePackageClean("server", join(targetDir, "packages", "server"));
+	// 兼容旧 CLI 路径 `node packages/st-compat/dist/cli.js`，直接转发到单份 node_modules/@dramaticer/st-compat，不再整包复制第二份。
+	const stCompatStubDir = join(targetDir, "packages", "st-compat", "dist");
+	mkdirSync(stCompatStubDir, { recursive: true });
+	writeFileSync(
+		join(stCompatStubDir, "cli.js"),
+		'import "../../../node_modules/@dramaticer/st-compat/dist/cli.js";\n',
+		"utf8",
+	);
 
 	const webDistDst = join(targetDir, "packages", "web", "dist");
 	mkdirSync(webDistDst, { recursive: true });

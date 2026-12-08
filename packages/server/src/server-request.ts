@@ -88,7 +88,7 @@ export interface HandlerOptions {
 	readonly assistantRuns: AssistantRunCoordinator;
 	readonly assistantCompactions: AssistantCompactionCoordinator;
 	readonly worldsmithRuns: WorldsmithRunCoordinator;
-	readonly docsIndex: AssistantDocsIndex;
+	readonly loadDocsIndex: () => Promise<AssistantDocsIndex>;
 	readonly assistantSearch: AssistantSearchClient | null;
 	readonly extensions: HostExtensions<StoryStore>;
 	readonly turns: TurnCoordinator;
@@ -230,6 +230,8 @@ async function handleRequest(
 			maxJsonBodyBytes: options.maxJsonBodyBytes,
 			viaLanListener: options.viaLanListener,
 			lan: options.lanAccess,
+			sessionTtlMs: options.sessionTtlMs,
+			trustProxy: options.trustProxy,
 		});
 		return;
 	}
@@ -373,6 +375,8 @@ async function handleAuthenticatedApiRequest(
 			maxJsonBodyBytes: options.maxJsonBodyBytes,
 			viaLanListener: options.viaLanListener,
 			lan: options.lanAccess,
+			sessionTtlMs: options.sessionTtlMs,
+			trustProxy: options.trustProxy,
 		});
 		return;
 	}
@@ -385,7 +389,7 @@ async function handleAuthenticatedApiRequest(
 		assistantRuns: options.assistantRuns,
 		assistantCompactions: options.assistantCompactions,
 		worldsmithRuns: options.worldsmithRuns,
-		docsIndex: options.docsIndex,
+		loadDocsIndex: options.loadDocsIndex,
 		assistantSearch: options.assistantSearch,
 		turns: options.turns,
 		runs: options.runs,

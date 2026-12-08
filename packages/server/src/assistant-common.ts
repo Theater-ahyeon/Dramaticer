@@ -28,7 +28,7 @@ export interface AssistantRouteOptions {
 	readonly runtime: AssistantRuntimeManager | null;
 	readonly runs: AssistantRunCoordinator;
 	readonly compactions: AssistantCompactionCoordinator;
-	readonly docsIndex: AssistantDocsIndex;
+	readonly loadDocsIndex: () => Promise<AssistantDocsIndex>;
 	/** 显式开启联网搜索时才提供；没有时资料员工具里不注册 web_search。 */
 	readonly searchClient?: AssistantSearchClient | null;
 	/** 没有渠道文件时不提供，设置向导的渠道读取会失败。 */
