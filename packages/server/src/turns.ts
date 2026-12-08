@@ -37,6 +37,7 @@ import {
 	type BeginActiveTurnOptions,
 } from "./active-turns.js";
 import type { BackgroundScheduler } from "./background.js";
+import type { ServerEventHub } from "./event-hub.js";
 import { HttpError } from "./http.js";
 import { assertHeadCas } from "./routes-common.js";
 import type { StoryRuntime, StoryRuntimeManager } from "./runtime.js";
@@ -148,6 +149,7 @@ export interface TurnRouteOptions {
 	readonly runs: TurnRunRegistry;
 	readonly log: (line: string) => void;
 	readonly heartbeatMs: number;
+	readonly eventHub?: ServerEventHub | null;
 	readonly scheduler?: BackgroundScheduler | null;
 	readonly now?: () => number;
 }
@@ -521,6 +523,10 @@ async function runDetachedTurn(input: {
 			runId,
 			streamId: session.streamId,
 		});
+		options.eventHub?.publish("turn.state", {
+			storyId,
+			detail: { state: "started", userNodeId, runId },
+		});
 	};
 	const unregisterRuns = (): void => {
 		for (const runId of activeRuns) options.runs.unregister(runId);
@@ -602,6 +608,10 @@ async function runDetachedTurn(input: {
 			options.log("回合被中止：已保留部分正文");
 			unregisterRuns();
 			session.finish("aborted");
+			options.eventHub?.publish("turn.state", {
+				storyId,
+				detail: { state: "aborted" },
+			});
 			return;
 		}
 		session.emit("turn.completed", {
@@ -617,6 +627,10 @@ async function runDetachedTurn(input: {
 		});
 		unregisterRuns();
 		session.finish("completed");
+		options.eventHub?.publish("turn.state", {
+			storyId,
+			detail: { state: "completed", nodeId: result.node.id },
+		});
 		shouldScheduleBackground = true;
 	} catch (error) {
 		sendStarted(null);
@@ -628,6 +642,10 @@ async function runDetachedTurn(input: {
 			options.log("回合已中止");
 			unregisterRuns();
 			session.finish("aborted");
+			options.eventHub?.publish("turn.state", {
+				storyId,
+				detail: { state: "aborted" },
+			});
 		} else {
 			session.emit("turn.error", toTurnError(error));
 			options.log(
@@ -635,6 +653,10 @@ async function runDetachedTurn(input: {
 			);
 			unregisterRuns();
 			session.finish("error");
+			options.eventHub?.publish("turn.state", {
+				storyId,
+				detail: { state: "error" },
+			});
 		}
 	} finally {
 		unregisterRuns();

@@ -48,7 +48,7 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
-import { buildPath } from "./routes-stories.js";
+import { buildPathPage } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
 
 export async function handleNodeText(
@@ -69,13 +69,17 @@ export async function handleNodeText(
 			: options.store.editNode(node.id, text, cas);
 	const view: NodeActionResult = {
 		node: created,
-		path: buildPath(
+		path: buildPathPage(
 			options.store,
 			created.storyId,
-			options.store.getPathToNode(created.id),
+			created.id,
 			options.listNodeImagesForNodes,
 		),
 	};
+	options.eventHub?.publish("story.updated", {
+		storyId: created.storyId,
+		detail: { reason: action, nodeId: created.id },
+	});
 	sendJson(res, 201, view);
 }
 

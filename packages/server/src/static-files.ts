@@ -1,8 +1,13 @@
 import type { Stats } from "node:fs";
 import { readFile, realpath, stat } from "node:fs/promises";
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, isAbsolute, relative, resolve, sep } from "node:path";
-import { HttpError } from "./http.js";
+import {
+	HttpError,
+	type SupportedEncoding,
+	compressBuffer,
+	selectContentEncoding,
+} from "./http.js";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
 	".html": "text/html; charset=utf-8",
@@ -29,9 +34,26 @@ const CONTENT_TYPES: Readonly<Record<string, string>> = {
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
 const DEFAULT_CONTENT_TYPE = "application/octet-stream";
 
+const COMPRESSIBLE_EXTS: ReadonlySet<string> = new Set([
+	".html",
+	".js",
+	".mjs",
+	".css",
+	".json",
+	".map",
+	".svg",
+	".txt",
+	".webmanifest",
+	".wasm",
+]);
+const STATIC_COMPRESS_MIN_BYTES = 1_024;
+const STATIC_CACHE_MAX_ENTRIES = 64;
+const compressedStaticCache = new Map<string, Buffer>();
+
 export interface StaticFile {
 	readonly path: string;
 	readonly contentType: string;
+	readonly immutable?: boolean;
 }
 
 /**
@@ -56,31 +78,83 @@ export async function resolveStaticFile(
 	}
 	const file = await resolveFile(root, target);
 	if (file !== null) {
+		const isHashedAsset = segments[0] === "assets" && segments.length >= 2;
 		return {
 			path: file,
 			contentType:
 				CONTENT_TYPES[extname(file).toLowerCase()] ?? DEFAULT_CONTENT_TYPE,
+			immutable: isHashedAsset,
 		};
 	}
 	const fallback = await resolveFile(root, resolve(root, "index.html"));
 	return fallback === null
 		? null
-		: { path: fallback, contentType: HTML_CONTENT_TYPE };
+		: { path: fallback, contentType: HTML_CONTENT_TYPE, immutable: false };
 }
 
 export async function serveStaticFile(
 	res: ServerResponse,
 	file: StaticFile,
 	headOnly: boolean,
+	req?: IncomingMessage,
 ): Promise<void> {
-	const content = await readFile(file.path);
-	res.writeHead(200, {
+	const info = await stat(file.path);
+	const etag = `W/"${info.size}-${Math.trunc(info.mtimeMs)}"`;
+	const cacheControl = file.immutable
+		? "public, max-age=31536000, immutable"
+		: "no-cache";
+	const ifNoneMatch = req?.headers?.["if-none-match"];
+	if (
+		typeof ifNoneMatch === "string" &&
+		ifNoneMatch
+			.split(",")
+			.some((token) => token.trim() === etag || token.trim() === "*")
+	) {
+		res.writeHead(304, {
+			ETag: etag,
+			"Cache-Control": cacheControl,
+			"X-Content-Type-Options": "nosniff",
+			Vary: "Accept-Encoding",
+		});
+		res.end();
+		return;
+	}
+	const ext = extname(file.path).toLowerCase();
+	const encoding: SupportedEncoding =
+		COMPRESSIBLE_EXTS.has(ext) && info.size >= STATIC_COMPRESS_MIN_BYTES
+			? selectContentEncoding(req?.headers?.["accept-encoding"])
+			: null;
+	let payload: Buffer;
+	if (encoding !== null) {
+		const cacheKey = `${file.path}\u0000${info.size}\u0000${Math.trunc(info.mtimeMs)}\u0000${encoding}`;
+		const cached = compressedStaticCache.get(cacheKey);
+		if (cached !== undefined) {
+			payload = cached;
+		} else {
+			const raw = await readFile(file.path);
+			payload = compressBuffer(raw, encoding);
+			if (compressedStaticCache.size >= STATIC_CACHE_MAX_ENTRIES) {
+				const oldest = compressedStaticCache.keys().next().value;
+				if (oldest !== undefined) compressedStaticCache.delete(oldest);
+			}
+			compressedStaticCache.set(cacheKey, payload);
+		}
+	} else {
+		payload = await readFile(file.path);
+	}
+	const headers: Record<string, string | number> = {
 		"Content-Type": file.contentType,
-		"Content-Length": content.length,
-		"Cache-Control": "no-cache",
+		"Content-Length": payload.length,
+		ETag: etag,
+		"Cache-Control": cacheControl,
 		"X-Content-Type-Options": "nosniff",
-	});
-	res.end(headOnly ? undefined : content);
+		Vary: "Accept-Encoding",
+	};
+	if (encoding !== null) {
+		headers["Content-Encoding"] = encoding;
+	}
+	res.writeHead(200, headers);
+	res.end(headOnly ? undefined : payload);
 }
 
 function decodePath(pathname: string): string {

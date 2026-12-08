@@ -44,7 +44,6 @@ export type { ReviewPanelProps };
 
 const POLL_INTERVAL_MS = 700;
 const ACTION_POLL_INTERVAL_MS = 5_000;
-const ACTION_POLL_IDLE_INTERVAL_MS = 25_000;
 const ACTIVE_KEY_PREFIX = "dramaticer.assistant.active";
 
 export interface AssistantSummary {
@@ -216,8 +215,16 @@ export function AssistantDrawer({
 		}
 	}, [storyId]);
 
+	const [hydratedStoryId, setHydratedStoryId] = useState<string | null>(() =>
+		open ? storyId : null,
+	);
 	useEffect(() => {
-		let cancelled = false;
+		if (open) setHydratedStoryId(storyId);
+	}, [open, storyId]);
+	const isHydrated = open || hydratedStoryId === storyId;
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时复位局部对话与审查状态
+	useEffect(() => {
 		setList(createConversationListState());
 		setDetail(null);
 		setStatus(null);
@@ -234,7 +241,13 @@ export function AssistantDrawer({
 		setReviewBusyId(null);
 		setReviewBatchBusy(false);
 		setReviewError(null);
+		setPendingActions(0);
 		lastPromptRef.current = null;
+	}, [storyId]);
+
+	useEffect(() => {
+		if (!isHydrated) return;
+		let cancelled = false;
 		const stored = readStoredConversation(storyId);
 		if (stored !== null) {
 			setList((previous) => selectConversation(previous, stored));
@@ -268,7 +281,7 @@ export function AssistantDrawer({
 		return () => {
 			cancelled = true;
 		};
-	}, [storyId, loadConversations, refreshPendingActions]);
+	}, [storyId, isHydrated, loadConversations, refreshPendingActions]);
 
 	useEffect(() => {
 		if (list.activeId === null) {
@@ -374,15 +387,14 @@ export function AssistantDrawer({
 		status?.status === "interrupted" ||
 		(run.error !== null && status?.status !== "cancelled");
 
-	// 待确认动作数量供右下角标记使用；展开或运行中高频刷新，收起时降频，标签页不可见时暂停。
+	// 待确认动作数量供右下角标记使用；仅在抽屉打开或助手运行中轮询，收起且空闲时不空转。
 	useEffect(() => {
+		if (!open && !running) return;
 		let cancelled = false;
 		let timer: ReturnType<typeof setTimeout> | undefined;
-		const interval =
-			open || running ? ACTION_POLL_INTERVAL_MS : ACTION_POLL_IDLE_INTERVAL_MS;
 		const schedule = () => {
 			if (cancelled) return;
-			timer = setTimeout(() => void tick(), interval);
+			timer = setTimeout(() => void tick(), ACTION_POLL_INTERVAL_MS);
 		};
 		const tick = async (): Promise<void> => {
 			if (typeof document === "undefined" || !document.hidden) {

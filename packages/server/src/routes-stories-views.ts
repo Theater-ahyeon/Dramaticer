@@ -293,13 +293,17 @@ export async function handleHead(
 		requireText(body.nodeId, "nodeId"),
 	);
 	options.store.setHead(storyId, node.id, cas);
+	options.eventHub?.publish("story.updated", {
+		storyId,
+		detail: { reason: "head", nodeId: node.id },
+	});
 	sendJson(
 		res,
 		200,
-		buildPath(
+		buildPathPage(
 			options.store,
 			storyId,
-			options.store.getPathToNode(node.id),
+			node.id,
 			options.listNodeImagesForNodes,
 		),
 	);
@@ -459,6 +463,25 @@ export function buildPath(
 		headRevision: headState.headRevision,
 		nodes: toPathNodes(store, nodes, listNodeImagesForNodes),
 		hasMore: false,
+	};
+}
+
+/** 分页返回指定锚点路径（默认最近 60 层），供换头/swipe/编辑/首屏 bootstrap 复用。 */
+export function buildPathPage(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string | null,
+	listNodeImagesForNodes?: (nodeIds: readonly string[]) => readonly NodeImage[],
+	limit = PATH_DEFAULT_LIMIT,
+): StoryPath {
+	const page = store.getPathPage(storyId, { nodeId, limit });
+	const headState = store.getHeadState(storyId);
+	return {
+		storyId,
+		headNodeId: headState.headNodeId,
+		headRevision: headState.headRevision,
+		nodes: toPathNodes(store, page.nodes, listNodeImagesForNodes),
+		hasMore: page.hasMore,
 	};
 }
 

@@ -8,6 +8,7 @@ import {
 	createDemoStory,
 	enqueueOpeningBackgroundJobs,
 	isJsonObject,
+	readStoryFeatureView,
 	readStoryPluginScopeState,
 } from "@dramaticer/core";
 import type {
@@ -15,6 +16,7 @@ import type {
 	CreateStoryRequest,
 	ImportStoryPackResult,
 	StoryArchivedView,
+	StoryBootstrapView,
 	StoryMetaView,
 	StoryView,
 } from "@dramaticer/protocol";
@@ -22,19 +24,30 @@ import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
 	fieldError,
+	queryInteger,
 	readObjectBody,
 	requireMethod,
 	requireStory,
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
+import { dockView } from "./routes-memory.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
 import {
 	applyResolvedStoryPreset,
 	resolveRequestedPreset,
 } from "./routes-presets.js";
+import {
+	buildStoryGreetingsView,
+	buildStorySettingsView,
+} from "./routes-setup.js";
 import { CARD_IMPORT_MAX_BODY_BYTES } from "./routes-stories-import.js";
-import { toStoryView } from "./routes-stories-views.js";
+import {
+	PATH_DEFAULT_LIMIT,
+	PATH_MAX_LIMIT,
+	buildPathPage,
+	toStoryView,
+} from "./routes-stories-views.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
 	buildStoryListViews,
@@ -57,6 +70,7 @@ export {
 	PATH_DEFAULT_LIMIT,
 	PATH_MAX_LIMIT,
 	buildPath,
+	buildPathPage,
 	errorTime,
 	handleClueFulfill,
 	handleEntities,
@@ -72,6 +86,36 @@ export {
 	toStoryView,
 	treePreview,
 } from "./routes-stories-views.js";
+
+/** `GET /api/stories/:id/bootstrap`：在单次只读事务作用域内聚合首屏所需全部视图。 */
+export function handleStoryBootstrap(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	url: URL,
+	storyId: string,
+): void {
+	const limit =
+		queryInteger(url, "limit", 1, PATH_MAX_LIMIT) ?? PATH_DEFAULT_LIMIT;
+	const view: StoryBootstrapView = options.store.withReadScope(() => {
+		const story = requireStory(options.store, storyId);
+		return {
+			story: toStoryView(story, options.store),
+			path: buildPathPage(
+				options.store,
+				storyId,
+				null,
+				options.listNodeImagesForNodes,
+				limit,
+			),
+			activeTurn: options.turns.getActiveStatus(storyId),
+			settings: buildStorySettingsView(options, storyId),
+			features: readStoryFeatureView(options.store, storyId),
+			dock: dockView(options, storyId),
+			greetings: buildStoryGreetingsView(options, storyId),
+		};
+	});
+	sendJson(res, 200, view);
+}
 
 export async function handleStories(
 	req: IncomingMessage,

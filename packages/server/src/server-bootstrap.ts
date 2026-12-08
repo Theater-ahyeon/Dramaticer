@@ -18,6 +18,7 @@ import type {
 	BackgroundRegistryFactory,
 	BackgroundScheduler,
 } from "./background.js";
+import type { ServerEventHub } from "./event-hub.js";
 import type { LanAccessController } from "./lan-access.js";
 import { afterCardImport } from "./routes-card.js";
 import { requireExtensionCodec } from "./routes-common.js";
@@ -276,6 +277,7 @@ export async function closeServerResources(input: {
 	readonly worldsmithRuns: WorldsmithRunCoordinator;
 	readonly backgroundWorkers: readonly BackgroundWorkerControl[];
 	readonly scheduler: BackgroundScheduler | null;
+	readonly eventHub?: ServerEventHub | null;
 	readonly scopeManager: StoryRuntimeManager;
 	readonly server: http.Server;
 	readonly store: StoryStore;
@@ -288,6 +290,7 @@ export async function closeServerResources(input: {
 	for (const worker of input.backgroundWorkers) {
 		await worker.close();
 	}
+	input.eventHub?.close();
 	await input.scheduler?.close();
 	await input.scopeManager.close();
 	const finished = Promise.withResolvers<void>();

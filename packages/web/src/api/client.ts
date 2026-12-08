@@ -33,6 +33,7 @@ import {
 	type SceneControlResult,
 	type SetHeadRequest,
 	type StoryArchivedView,
+	type StoryBootstrapView,
 	type StoryCacheHistoryView,
 	type StoryJobsView,
 	type StoryMetaView,
@@ -597,6 +598,28 @@ export class ApiClient {
 
 	async getStory(storyId: string): Promise<StoryView> {
 		return this.http.json<StoryView>("GET", storyPath(storyId));
+	}
+
+	async getStoryBootstrap(
+		storyId: string,
+		options?: { readonly limit?: number },
+	): Promise<StoryBootstrapView> {
+		const query = new URLSearchParams();
+		if (options?.limit !== undefined) {
+			query.set("limit", String(options.limit));
+		}
+		return this.http.json<StoryBootstrapView>(
+			"GET",
+			`${storyPath(storyId)}/bootstrap${queryText(query)}`,
+		);
+	}
+
+	eventsUrl(storyId?: string | null): string {
+		const query = new URLSearchParams();
+		if (storyId !== undefined && storyId !== null && storyId.length > 0) {
+			query.set("storyId", storyId);
+		}
+		return `${this.http.baseUrl}/api/events${queryText(query)}`;
 	}
 
 	/** 封面图地址；没有卡面图时服务端返回按标题生成的占位图。 */

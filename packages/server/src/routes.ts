@@ -21,6 +21,7 @@ import {
 	handleAssistantRequest,
 } from "./assistant.js";
 import type { BackgroundScheduler } from "./background.js";
+import type { ServerEventHub } from "./event-hub.js";
 import { HttpError, sendJson } from "./http.js";
 import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
 import { handleBranchesRoute } from "./routes-branches.js";
@@ -114,6 +115,7 @@ import {
 	handleRestoreStory,
 	handleStories,
 	handleStory,
+	handleStoryBootstrap,
 	handleStoryClues,
 	handleStoryMeta,
 	handleStorySerial,
@@ -170,6 +172,7 @@ export interface ApiRouteOptions {
 	readonly assistantSearch: AssistantSearchClient | null;
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
+	readonly eventHub?: ServerEventHub | null;
 	readonly scheduler?: BackgroundScheduler | null;
 	/** 后台任务注册表；未传时从 scheduler 或默认注册表解析，供只读预算统计使用。 */
 	readonly backgroundRegistry?: BackgroundJobRegistry | null;
@@ -294,6 +297,19 @@ export async function handleApiRequest(
 	if (handleGlobalSearchRoute(res, url, method, options, parts)) {
 		return;
 	}
+	if (first === "events" && parts.length === 1) {
+		requireMethod(method, ["GET"]);
+		if (options.eventHub === undefined || options.eventHub === null) {
+			throw new HttpError(503, "internal", "服务端事件通道不可用");
+		}
+		const storyId = url.searchParams.get("storyId");
+		options.eventHub.attach(
+			req,
+			res,
+			storyId !== null && storyId.length > 0 ? storyId : null,
+		);
+		return;
+	}
 	for (const extension of options.routeExtensions ?? []) {
 		if (await extension.handle({ req, res, url, method, parts })) {
 			return;
@@ -382,6 +398,10 @@ export async function handleApiRequest(
 		}
 		if (parts.length === 3) {
 			switch (third) {
+				case "bootstrap":
+					requireMethod(method, ["GET"]);
+					handleStoryBootstrap(res, options, url, storyId);
+					return;
 				case "export-pack":
 					requireMethod(method, ["GET"]);
 					handleExportStoryPack(res, options, storyId);

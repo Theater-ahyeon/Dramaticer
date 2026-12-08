@@ -61,6 +61,8 @@ export function Play() {
 	const [checkpoints, setCheckpoints] = useState<
 		Readonly<Record<string, StoryCheckpointView>>
 	>({});
+	const [checkpointsError, setCheckpointsError] = useState<string | null>(null);
+	const [checkpointsTick, setCheckpointsTick] = useState(0);
 	const navState = location.state as {
 		readonly sessionZeroPrompt?: boolean;
 	} | null;
@@ -101,10 +103,12 @@ export function Play() {
 	}, []);
 
 	// 换故事时关闭检索栏与排版浮层，并读取命名存档点。
+	// biome-ignore lint/correctness/useExhaustiveDependencies: checkpointsTick 用于失败后手动触发重新读取
 	useEffect(() => {
 		setSearchOpen(false);
 		setReadPrefsOpen(false);
 		setCheckpoints({});
+		setCheckpointsError(null);
 		if (!storyId) return;
 		let active = true;
 		void api
@@ -113,12 +117,14 @@ export function Play() {
 				if (active) setCheckpoints(res.checkpoints);
 			})
 			.catch(() => {
-				if (active) setCheckpoints({});
+				if (active) {
+					setCheckpointsError("存档点读取失败，分支树里的存档点可能不全。");
+				}
 			});
 		return () => {
 			active = false;
 		};
-	}, [storyId]);
+	}, [storyId, checkpointsTick]);
 
 	const handleUpsertCheckpoint = useCallback(
 		async (nodeId: string, label: string): Promise<boolean> => {
@@ -427,6 +433,30 @@ export function Play() {
 							</Suspense>
 						</div>
 					) : null}
+					{session.channelsError !== null ? (
+						<output className="setup-banner play-setup-banner" role="alert">
+							<span>模型渠道读取失败，暂时无法确认是否已配置写作模型。</span>
+							<button
+								type="button"
+								className="btn gold sm"
+								onClick={() => void session.reloadChannels()}
+							>
+								重试
+							</button>
+						</output>
+					) : null}
+					{checkpointsError !== null ? (
+						<output className="setup-banner play-setup-banner" role="alert">
+							<span>{checkpointsError}</span>
+							<button
+								type="button"
+								className="btn gold sm"
+								onClick={() => setCheckpointsTick((tick) => tick + 1)}
+							>
+								重试
+							</button>
+						</output>
+					) : null}
 					{session.needsModel && !isEmptyStoryWelcome ? (
 						<output className="setup-banner play-setup-banner">
 							<span>还没有连接写作模型，先配置模型后即可开始对话与推进。</span>
@@ -483,6 +513,7 @@ export function Play() {
 						tab={session.dockTab}
 						onTab={session.setDockTab}
 						tick={session.dockTick}
+						externalDock={session.dock.data}
 						visible={!desktopDockCollapsed || session.dockOpen}
 						onChanged={session.refresh}
 						onOpenContextFull={session.openContextFull}

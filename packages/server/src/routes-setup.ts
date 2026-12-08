@@ -41,6 +41,7 @@ import {
 	type StoryOpeningPickResult,
 	type StoryOpeningsView,
 	type StoryTemplateView,
+	type WritingModeSettingsView,
 	isImportAuditPlayerSource,
 } from "@dramaticer/protocol";
 import { HttpError, sendEmpty, sendJson } from "./http.js";
@@ -55,7 +56,7 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
-import { buildPath } from "./routes-stories.js";
+import { buildPath } from "./routes-stories-views.js";
 import {
 	assertPlanModeAllowed,
 	rememberWritingMode,
@@ -309,6 +310,17 @@ export function handleOpeningPick(
 	sendJson(res, 200, view);
 }
 
+export function buildStorySettingsView(
+	options: ApiRouteOptions,
+	storyId: string,
+): WritingModeSettingsView {
+	return withWritingMode(
+		options.store,
+		options.store.getStorySettings(storyId),
+		options.extensions.validateImageConfig,
+	);
+}
+
 export async function handleSettings(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -319,15 +331,7 @@ export async function handleSettings(
 	requireMethod(method, ["GET", "PUT"]);
 	requireStory(options.store, storyId);
 	if (method === "GET") {
-		sendJson(
-			res,
-			200,
-			withWritingMode(
-				options.store,
-				options.store.getStorySettings(storyId),
-				options.extensions.validateImageConfig,
-			),
-		);
+		sendJson(res, 200, buildStorySettingsView(options, storyId));
 		return;
 	}
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
@@ -369,6 +373,10 @@ export async function handleSettings(
 	if (requestedTurnMode !== undefined) {
 		rememberWritingMode(options.store, storyId, requestedTurnMode);
 	}
+	options.eventHub?.publish("story.updated", {
+		storyId,
+		detail: { reason: "settings" },
+	});
 	sendJson(
 		res,
 		200,
@@ -522,19 +530,25 @@ export async function handleTemplate(
 	sendJson(res, 200, saved);
 }
 
+export function buildStoryGreetingsView(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryGreetingsView {
+	return {
+		storyId,
+		greetings: readStoryGreetings(options.store, storyId),
+		current: currentGreetingIndex(options.store, storyId),
+		atOpening: storyAtOpening(options.store, storyId),
+	};
+}
+
 export function handleGreetings(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	storyId: string,
 ): void {
 	requireStory(options.store, storyId);
-	const view: StoryGreetingsView = {
-		storyId,
-		greetings: readStoryGreetings(options.store, storyId),
-		current: currentGreetingIndex(options.store, storyId),
-		atOpening: storyAtOpening(options.store, storyId),
-	};
-	sendJson(res, 200, view);
+	sendJson(res, 200, buildStoryGreetingsView(options, storyId));
 }
 
 export function handleGreetingUse(

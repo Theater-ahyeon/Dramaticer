@@ -10,6 +10,7 @@ import {
 	readStoryBackgroundSwitches,
 	resolveStoryBackgroundKinds,
 } from "@dramaticer/core";
+import type { ServerEventHub } from "./event-hub.js";
 
 /** 调度只用运行时里的后台客户端、embedding 客户端与故事级任务注册表；测试可以给别的实现。 */
 export interface BackgroundRuntime {
@@ -40,6 +41,8 @@ export interface BackgroundSchedulerOptions {
 	readonly followUpJobKinds?: readonly string[];
 	/** 判断指定故事当前是否正有前台回合生成中；活跃回合期间避让后台任务减少锁与额度争用。 */
 	readonly isStoryBusy?: (storyId: string) => boolean;
+	/** 可选事件总线：后台任务批次落盘后主动推送 `jobs.updated`。 */
+	readonly eventHub?: ServerEventHub | null;
 }
 
 /**
@@ -56,6 +59,7 @@ export class BackgroundScheduler {
 	readonly #extraPlugins: readonly BackgroundJobPlugin[];
 	readonly #followUpJobKinds: readonly string[];
 	readonly #isStoryBusy: ((storyId: string) => boolean) | null;
+	readonly #eventHub: ServerEventHub | null;
 	readonly #queue: string[] = [];
 	readonly #priorities = new Map<string, number>();
 	#nextPriority = 0;
@@ -76,6 +80,7 @@ export class BackgroundScheduler {
 		this.#extraPlugins = options.extraPlugins ?? [];
 		this.#followUpJobKinds = options.followUpJobKinds ?? [];
 		this.#isStoryBusy = options.isStoryBusy ?? null;
+		this.#eventHub = options.eventHub ?? null;
 	}
 
 	/** 是否注入了自定义的后台任务注册表工厂。 */
@@ -264,6 +269,17 @@ export class BackgroundScheduler {
 		// 本轮跑满批上限且未遇到失败退回 pending、且仍有剩余积压时换手重排，避免 >20 条积压滞留。
 		const stalled = runs.some((run) => run.status === "pending");
 		const pending = this.#store.countBackgroundJobs({ storyId }).pending;
+		if (result.enqueued > 0 || runs.length > 0 || result.discarded > 0) {
+			this.#eventHub?.publish("jobs.updated", {
+				storyId,
+				detail: {
+					enqueued: result.enqueued,
+					ran: runs.length,
+					failed,
+					pending,
+				},
+			});
+		}
 		return !stalled && runs.length >= effectiveLimit && pending > 0;
 	}
 }

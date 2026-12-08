@@ -7572,7 +7572,7 @@ fieldset.new-story-modes {
 }
 .slash-cmd {
 	color: var(--cinnabar-ink);
-	font-family: var(--f-mono);
+	font-family: var(--f-data);
 	font-weight: 600;
 	min-width: 74px;
 }
@@ -7691,7 +7691,7 @@ dialog.shortcuts-dialog::backdrop {
 .prose-inline-code {
 	background: var(--soft);
 	border-radius: var(--r-sm);
-	font: 400 0.88em var(--f-mono);
+	font: 400 0.88em var(--f-data);
 	padding: 1px 5px;
 }
 .prose-code {
@@ -7699,7 +7699,7 @@ dialog.shortcuts-dialog::backdrop {
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);
 	color: var(--ink);
-	font: 400 13px / 1.6 var(--f-mono);
+	font: 400 13px / 1.6 var(--f-data);
 	margin: 10px 0;
 	overflow-x: auto;
 	padding: 10px 14px;
@@ -8001,7 +8001,7 @@ dialog.shortcuts-dialog::backdrop {
 	background: var(--soft);
 	border-radius: var(--r-sm);
 	display: block;
-	font-family: var(--mono);
+	font-family: var(--f-data);
 	font-size: 11.5px;
 	margin-top: 4px;
 	overflow-wrap: anywhere;
@@ -8378,7 +8378,7 @@ body,
 	background: var(--bg2);
 	border: 1px solid var(--line);
 	border-radius: var(--r-sm);
-	font: 12.5px / 1.55 var(--f-mono);
+	font: 12.5px / 1.55 var(--f-data);
 	margin: 4px 0 0;
 	max-height: 180px;
 	overflow: auto;
@@ -8393,7 +8393,7 @@ body,
 }
 .regex-pattern {
 	color: var(--muted);
-	font: 12px / 1.4 var(--f-mono);
+	font: 12px / 1.4 var(--f-data);
 	overflow-wrap: anywhere;
 }
 .cmp-mode-hint,

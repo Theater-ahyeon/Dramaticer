@@ -234,7 +234,7 @@ export function UsageDiagnosticsCard({
 						<div
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 							}}
@@ -256,7 +256,7 @@ export function UsageDiagnosticsCard({
 						<div
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 							}}
@@ -276,7 +276,7 @@ export function UsageDiagnosticsCard({
 						<div
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 							}}
@@ -297,7 +297,7 @@ export function UsageDiagnosticsCard({
 							data-testid="usage-saved-tokens-card"
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 							}}
@@ -318,7 +318,7 @@ export function UsageDiagnosticsCard({
 						<div
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 							}}
@@ -352,7 +352,7 @@ export function UsageDiagnosticsCard({
 										key={entry.role}
 										style={{
 											padding: "8px 12px",
-											borderRadius: "var(--radius, 8px)",
+											borderRadius: "var(--r-md)",
 											border: "1px solid var(--line)",
 											fontSize: "13px",
 										}}
@@ -460,7 +460,7 @@ export function UsageDiagnosticsCard({
 										key={entry.mode}
 										style={{
 											padding: "8px 12px",
-											borderRadius: "var(--radius, 8px)",
+											borderRadius: "var(--r-md)",
 											border: "1px solid var(--line)",
 											fontSize: "13px",
 										}}
@@ -484,7 +484,7 @@ export function UsageDiagnosticsCard({
 							data-testid="usage-cache-trend"
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 								display: "flex",
@@ -636,7 +636,7 @@ export function UsageDiagnosticsCard({
 							data-testid="diagnostics-summary"
 							style={{
 								padding: "10px 12px",
-								borderRadius: "var(--radius, 8px)",
+								borderRadius: "var(--r-md)",
 								border: "1px solid var(--line)",
 								background: "var(--sheet)",
 								fontSize: "12px",

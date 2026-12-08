@@ -14,6 +14,7 @@ import { usePaletteCommands } from "./Shell";
 import type { Step } from "./play-session-types";
 import { PUSH_TURN_TEXT } from "./push";
 import { onStoryMutated } from "./ui";
+import { useServerEvents } from "./useServerEvents";
 
 /** 协调游玩页后台健康轮询、输入台高度同步、全局窗口事件、抽屉键盘关闭、命令面板与本地偏好持久化。 */
 export function usePlaySessionSync(input: {
@@ -76,11 +77,36 @@ export function usePlaySessionSync(input: {
 		prevBgActiveRef.current = false;
 	}, [storyId]);
 
+	const loadHealthRef = useRef<() => void>(() => {});
+	const sseActive = useServerEvents(
+		storyId || null,
+		useCallback(
+			(event) => {
+				if (event.storyId !== undefined && event.storyId !== storyId) return;
+				if (event.kind === "jobs.updated") {
+					loadHealthRef.current();
+					settledRefreshRef.current();
+				}
+			},
+			[storyId],
+		),
+		storyId.length > 0,
+	);
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: dockTick 只用来触发重新读取
 	useEffect(() => {
 		let active = true;
 		let timer: number | undefined;
+		const schedule = (delay: number) => {
+			if (!active) return;
+			if (timer !== undefined) window.clearTimeout(timer);
+			timer = window.setTimeout(load, delay);
+		};
 		const load = () => {
+			if (typeof document !== "undefined" && document.hidden) {
+				schedule(sseActive ? 60_000 : 20_000);
+				return;
+			}
 			void api
 				.getBackgroundHealth(storyId)
 				.then((value) => {
@@ -91,20 +117,23 @@ export function usePlaySessionSync(input: {
 						settledRefreshRef.current();
 					}
 					prevBgActiveRef.current = bgActive;
-					timer = window.setTimeout(load, bgActive ? 4_000 : 20_000);
+					schedule(
+						sseActive ? (bgActive ? 8_000 : 60_000) : bgActive ? 4_000 : 20_000,
+					);
 				})
 				.catch(() => {
 					if (active) {
-						timer = window.setTimeout(load, 20_000);
+						schedule(sseActive ? 60_000 : 20_000);
 					}
 				});
 		};
+		loadHealthRef.current = load;
 		load();
 		return () => {
 			active = false;
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
-	}, [storyId, dockTick]);
+	}, [storyId, dockTick, sseActive]);
 
 	// 输入台会随选项和「⋯」展开变高。把实际高度写进 CSS 变量，正文留白与滚动定位跟着变，
 	// 滚到底时最后几行不会被浮层盖住。

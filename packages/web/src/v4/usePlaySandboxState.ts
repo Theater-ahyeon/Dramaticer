@@ -1,6 +1,6 @@
 import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import type { FloorRenderView, StorySandboxView } from "@dramaticer/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import {
 	notifyStorySandboxRefresh,
@@ -56,32 +56,41 @@ export function usePlaySandboxState(input: {
 		[nodes],
 	);
 
-	// 渲染片断由服务端的插件内核派生；没有渲染器认领时这里只有空结果。
+	// 渲染片断由服务端的插件内核派生；仅增量请求未请求过的楼层，避免每轮全量重打。
 	const [rendered, setRendered] = useState<
 		ReadonlyMap<string, FloorRenderView>
 	>(() => new Map());
+	const renderRequestedRef = useRef<Set<string>>(new Set());
+	const renderScopeRef = useRef("");
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 沙箱启用态、动态求值、渲染器开关与授权能力变化时重新获取楼层渲染许可
 	useEffect(() => {
-		if (assistantIds.length === 0) {
-			setRendered(new Map());
-			return;
+		const scope = `${storyId}|${sandboxRenderKey}`;
+		if (renderScopeRef.current !== scope) {
+			renderScopeRef.current = scope;
+			renderRequestedRef.current = new Set();
+			setRendered((prev) => (prev.size === 0 ? prev : new Map()));
 		}
+		const missing = assistantIds.filter(
+			(id) => !renderRequestedRef.current.has(id),
+		);
+		if (missing.length === 0) return;
+		for (const id of missing) renderRequestedRef.current.add(id);
 		let active = true;
 		api
-			.renderFloors(storyId, assistantIds)
+			.renderFloors(storyId, missing)
 			.then((view) => {
 				if (!active) return;
-				setRendered(
-					new Map(
-						view.floors
-							.filter((floor) => floor.renderer !== null)
-							.map((floor) => [floor.nodeId, floor] as const),
-					),
-				);
+				setRendered((prev) => {
+					const next = new Map(prev);
+					for (const floor of view.floors) {
+						if (floor.renderer !== null) next.set(floor.nodeId, floor);
+					}
+					return next;
+				});
 			})
 			.catch(() => {
-				// 瞬时错误时保留已有渲染结果，避免正文闪烁丢失。
+				// 瞬时错误时释放标记以便重试，并保留已有渲染结果避免正文闪烁。
+				for (const id of missing) renderRequestedRef.current.delete(id);
 			});
 		return () => {
 			active = false;

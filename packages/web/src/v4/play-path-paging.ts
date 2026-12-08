@@ -1,4 +1,5 @@
-import type { StoryPath } from "@dramaticer/protocol";
+import type { TimelineNode } from "@dramaticer/core";
+import type { StoryPath, StoryPathNode } from "@dramaticer/protocol";
 import type { StoryPathOptions } from "../api";
 import { PAGE } from "./play-session-types";
 
@@ -227,6 +228,130 @@ export function createPlayPathPaginator(deps: PlayPathPaginatorDeps) {
 			return loadLatest(storyId, true);
 		},
 
+		/** 使用单次 bootstrap 返回的首屏路径直接灌入缓存，避免重复请求 `GET /path`。 */
+		seed(storyId: string, initial: StoryPath): void {
+			epoch += 1;
+			activeStoryId = storyId;
+			olderInFlight = null;
+			emit({
+				storyId,
+				data: initial,
+				error: null,
+				loading: false,
+				loadingOlder: false,
+			});
+		},
+
+		/**
+		 * 乐观摄入 `turn.completed` 事件里的新楼层，避免每轮结束后再整页重拉 `GET /path`。
+		 * 无法确认与当前尾节点衔接时返回 `false`，交由调用方回退到 `reload()`。
+		 */
+		appendCompletedTurn(
+			storyId: string,
+			userNode: TimelineNode,
+			assistantNode: TimelineNode,
+		): boolean {
+			if (
+				!mounted ||
+				activeStoryId !== storyId ||
+				state.storyId !== storyId ||
+				state.data === null
+			) {
+				return false;
+			}
+			const prev = state.data;
+			if (prev.nodes.some((node) => node.id === assistantNode.id)) {
+				return true;
+			}
+			const toPathNode = (
+				node: TimelineNode,
+				candidateCount = 1,
+				candidateIndex = 0,
+			): StoryPathNode => ({
+				...node,
+				images: [],
+				candidateCount,
+				candidateIndex,
+			});
+			const last = prev.nodes.at(-1);
+			// 常规回合：userNode 紧接在当前尾节点后，assistantNode 紧接在 userNode 后。
+			if (
+				assistantNode.parentId === userNode.id &&
+				((last === undefined && userNode.parentId === null) ||
+					(last !== undefined && userNode.parentId === last.id))
+			) {
+				const nextNodes = [
+					...prev.nodes,
+					toPathNode(userNode),
+					toPathNode(assistantNode),
+				];
+				emit({
+					...state,
+					data: {
+						...prev,
+						headNodeId: assistantNode.id,
+						...(prev.headRevision === undefined
+							? {}
+							: { headRevision: prev.headRevision + 2 }),
+						nodes: nextNodes,
+					},
+					error: null,
+					loading: false,
+				});
+				return true;
+			}
+			// 重 roll：替换当前尾部的兄弟助手楼层（同一 userNode 父节点）。
+			if (
+				last !== undefined &&
+				last.role === "assistant" &&
+				last.parentId === userNode.id &&
+				assistantNode.parentId === userNode.id
+			) {
+				const nextCount = (last.candidateCount ?? 1) + 1;
+				const nextNodes = [
+					...prev.nodes.slice(0, -1),
+					toPathNode(assistantNode, nextCount, nextCount - 1),
+				];
+				emit({
+					...state,
+					data: {
+						...prev,
+						headNodeId: assistantNode.id,
+						...(prev.headRevision === undefined
+							? {}
+							: { headRevision: prev.headRevision + 1 }),
+						nodes: nextNodes,
+					},
+					error: null,
+					loading: false,
+				});
+				return true;
+			}
+			// 重试：尾节点本身就是 userNode，追加新的 assistantNode。
+			if (
+				last !== undefined &&
+				last.id === userNode.id &&
+				assistantNode.parentId === userNode.id
+			) {
+				const nextNodes = [...prev.nodes, toPathNode(assistantNode)];
+				emit({
+					...state,
+					data: {
+						...prev,
+						headNodeId: assistantNode.id,
+						...(prev.headRevision === undefined
+							? {}
+							: { headRevision: prev.headRevision + 1 }),
+						nodes: nextNodes,
+					},
+					error: null,
+					loading: false,
+				});
+				return true;
+			}
+			return false;
+		},
+
 		/** 重新拉取当前故事最新一页并无损并入已有更早楼层缓存；返回可等待的 Promise。 */
 		reload(): Promise<void> {
 			return loadLatest(activeStoryId, false);
@@ -328,190 +453,8 @@ export function createPlayPathPaginator(deps: PlayPathPaginatorDeps) {
 	};
 }
 
-export interface AutoScrollMetrics {
-	readonly scrollHeight: number;
-	readonly scrollY: number;
-	readonly viewportHeight: number;
-	readonly nowMs?: number;
-}
-
-export interface AutoScrollTracker {
-	readonly pinned: boolean;
-	readonly userUnpinned: boolean;
-	onWheel(deltaY: number): { readonly unpinnedNow: boolean };
-	onTouchStart(clientY: number): void;
-	onTouchMove(clientY: number): { readonly unpinnedNow: boolean };
-	onTouchEnd(): void;
-	onViewportResize(
-		nextHeight: number,
-		nowMs?: number,
-	): { readonly keepPinned: boolean };
-	onScroll(metrics: AutoScrollMetrics): {
-		readonly pinned: boolean;
-		readonly showJumpBottom: boolean;
-	};
-	pinToBottom(): void;
-	reset(scrollY?: number, viewportHeight?: number): void;
-}
-
-const NEAR_BOTTOM_PX = 110;
-const REPIN_SCROLL_DOWN_PX = 80;
-const REPIN_ABSOLUTE_BOTTOM_PX = 16;
-const JUMP_BOTTOM_THRESHOLD_PX = 260;
-const TOUCH_DIRECTION_THRESHOLD_PX = 6;
-const VIEWPORT_SHRINK_THRESHOLD_PX = 40;
-const KEYBOARD_RESIZE_GRACE_MS = 400;
-
-/**
- * 流式贴底滚动状态机：
- * - 监听向上滚轮（`deltaY < 0`）与触屏下拉翻阅旧内容（`clientY` 增大）立即解除贴底锁，防止高速吐字抢滚；
- * - 结合 `visualViewport` 高度骤减保护窗口，防止移动软键盘弹起被误判为用户上滑；
- * - 内容块撑高而 `scrollY` 未上移时维持贴底锁，不误断跟。
- */
-export function createAutoScrollTracker(
-	initialScrollY = 0,
-	initialViewportHeight = 0,
-): AutoScrollTracker {
-	let pinned = true;
-	let userUnpinned = false;
-	let lastScrollY = initialScrollY;
-	let lastViewportHeight = initialViewportHeight;
-	let touchLastY: number | null = null;
-	let keyboardGraceUntil = 0;
-
-	return {
-		get pinned(): boolean {
-			return pinned;
-		},
-
-		get userUnpinned(): boolean {
-			return userUnpinned;
-		},
-
-		onWheel(deltaY: number): { readonly unpinnedNow: boolean } {
-			if (deltaY < 0) {
-				pinned = false;
-				userUnpinned = true;
-				return { unpinnedNow: true };
-			}
-			if (deltaY > 0) {
-				userUnpinned = false;
-			}
-			return { unpinnedNow: false };
-		},
-
-		onTouchStart(clientY: number): void {
-			touchLastY = clientY;
-		},
-
-		onTouchMove(clientY: number): { readonly unpinnedNow: boolean } {
-			if (touchLastY === null) {
-				touchLastY = clientY;
-				return { unpinnedNow: false };
-			}
-			const dy = clientY - touchLastY;
-			// 触屏上向下拖动手指（clientY 增大）表示向上翻阅更早楼层。
-			if (dy > TOUCH_DIRECTION_THRESHOLD_PX) {
-				touchLastY = clientY;
-				pinned = false;
-				userUnpinned = true;
-				return { unpinnedNow: true };
-			}
-			if (dy < -TOUCH_DIRECTION_THRESHOLD_PX) {
-				touchLastY = clientY;
-				userUnpinned = false;
-			}
-			return { unpinnedNow: false };
-		},
-
-		onTouchEnd(): void {
-			touchLastY = null;
-		},
-
-		onViewportResize(
-			nextHeight: number,
-			nowMs: number = Date.now(),
-		): { readonly keepPinned: boolean } {
-			const shrunk =
-				lastViewportHeight > 0 &&
-				nextHeight > 0 &&
-				nextHeight < lastViewportHeight - VIEWPORT_SHRINK_THRESHOLD_PX;
-			if (nextHeight > 0) {
-				lastViewportHeight = nextHeight;
-			}
-			if (shrunk && pinned && !userUnpinned) {
-				keyboardGraceUntil = nowMs + KEYBOARD_RESIZE_GRACE_MS;
-				return { keepPinned: true };
-			}
-			return { keepPinned: false };
-		},
-
-		onScroll(metrics: AutoScrollMetrics): {
-			readonly pinned: boolean;
-			readonly showJumpBottom: boolean;
-		} {
-			const nowMs = metrics.nowMs ?? Date.now();
-			const viewportShrank =
-				lastViewportHeight > 0 &&
-				metrics.viewportHeight > 0 &&
-				metrics.viewportHeight <
-					lastViewportHeight - VIEWPORT_SHRINK_THRESHOLD_PX;
-			if (viewportShrank && pinned && !userUnpinned) {
-				keyboardGraceUntil = Math.max(
-					keyboardGraceUntil,
-					nowMs + KEYBOARD_RESIZE_GRACE_MS,
-				);
-			}
-			const dist = Math.max(
-				0,
-				metrics.scrollHeight - (metrics.scrollY + metrics.viewportHeight),
-			);
-			const movedUp = metrics.scrollY < lastScrollY - 2;
-			const movedDown = metrics.scrollY > lastScrollY + 2;
-			lastScrollY = metrics.scrollY;
-			if (metrics.viewportHeight > 0) {
-				lastViewportHeight = metrics.viewportHeight;
-			}
-
-			if (movedUp) {
-				pinned = false;
-				userUnpinned = true;
-			} else if (nowMs <= keyboardGraceUntil && pinned && !userUnpinned) {
-				pinned = true;
-			} else if (userUnpinned) {
-				if (
-					(movedDown && dist < REPIN_SCROLL_DOWN_PX) ||
-					dist <= REPIN_ABSOLUTE_BOTTOM_PX
-				) {
-					pinned = true;
-					userUnpinned = false;
-				}
-			} else if (dist < NEAR_BOTTOM_PX) {
-				pinned = true;
-			} else if (movedDown) {
-				pinned = false;
-			}
-
-			return {
-				pinned,
-				showJumpBottom: !pinned && dist > JUMP_BOTTOM_THRESHOLD_PX,
-			};
-		},
-
-		pinToBottom(): void {
-			pinned = true;
-			userUnpinned = false;
-		},
-
-		reset(scrollY = 0, viewportHeight = 0): void {
-			pinned = true;
-			userUnpinned = false;
-			lastScrollY = scrollY;
-			if (viewportHeight > 0) {
-				lastViewportHeight = viewportHeight;
-			}
-			touchLastY = null;
-			keyboardGraceUntil = 0;
-		},
-	};
-}
+export {
+	type AutoScrollMetrics,
+	type AutoScrollTracker,
+	createAutoScrollTracker,
+} from "./play-auto-scroll";

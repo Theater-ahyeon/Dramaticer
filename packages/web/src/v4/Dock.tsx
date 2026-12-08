@@ -93,6 +93,7 @@ export function Dock({
 	onOpenContextFull,
 	backgroundHealth,
 	channels: externalChannels,
+	externalDock,
 	replayBusy = false,
 	fallbackStartNodeId = null,
 	onJumpToNode,
@@ -108,6 +109,7 @@ export function Dock({
 	readonly onOpenContextFull?: (nodeId: string | null) => void;
 	readonly backgroundHealth?: BackgroundHealthView | null;
 	readonly channels?: ChannelsView | null;
+	readonly externalDock?: StoryDockView | null;
 	readonly replayBusy?: boolean;
 	readonly fallbackStartNodeId?: string | null;
 	readonly onJumpToNode?: (nodeId: string) => void;
@@ -118,17 +120,19 @@ export function Dock({
 	const tabsRef = useHorizontalScrollAffordance<HTMLDivElement>(tab);
 	const memory = useLoad<StoryDockView | null>(
 		() =>
-			visible
-				? api.get<StoryDockView>(sp(storyId, "/dock"))
-				: Promise.resolve(null),
-		[storyId, tick, visible],
+			externalDock !== undefined
+				? Promise.resolve(externalDock)
+				: visible && tab === "mem"
+					? api.get<StoryDockView>(sp(storyId, "/dock"))
+					: Promise.resolve(null),
+		[storyId, tick, visible, tab, externalDock],
 	);
 	const context = useLoad<ContextBreakdownResponse | null>(
 		() =>
-			visible
+			visible && tab === "ctx"
 				? api.get<ContextBreakdownResponse>(sp(storyId, "/context"))
 				: Promise.resolve(null),
-		[storyId, tick, visible],
+		[storyId, tick, visible, tab],
 	);
 	const fetchedChannels = useLoad<ChannelsView | null>(
 		() =>

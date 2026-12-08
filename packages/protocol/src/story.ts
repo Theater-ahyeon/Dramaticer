@@ -10,8 +10,14 @@ import type {
 	TimelineRole,
 } from "@dramaticer/core";
 import type { NodeImage } from "./images.js";
+import type { StoryDockView, StoryGreetingsView } from "./panels.js";
 import type { SandboxDomainSuggestionView } from "./sandbox.js";
-import type { StorySettings, WritingView } from "./settings.js";
+import type {
+	StoryFeatureView,
+	StorySettings,
+	WritingView,
+} from "./settings.js";
+import type { ActiveTurnStatusView } from "./turn.js";
 
 export interface HealthView {
 	readonly status: string;
@@ -529,4 +535,34 @@ export interface CreateDemoStoryResponse {
 		readonly directorLines: number;
 		readonly traces: number;
 	};
+}
+
+/** 服务端实时失效推送事件类型（`GET /api/events` SSE 通道，取代盲目定时轮询）。 */
+export type ServerEventKind =
+	| "connected"
+	| "turn.state"
+	| "jobs.updated"
+	| "story.updated"
+	| "channels.updated"
+	| "assistant.updated"
+	| "worldsmith.updated"
+	| "canon.updated";
+
+/** `GET /api/events` SSE 事件载荷。 */
+export interface ServerEventPayload {
+	readonly kind: ServerEventKind;
+	readonly storyId?: string | null;
+	readonly at: string;
+	readonly detail?: Readonly<Record<string, unknown>>;
+}
+
+/** `GET /api/stories/:id/bootstrap` 单次聚合首屏启动视图（取代 8+ 次并发初始化请求）。 */
+export interface StoryBootstrapView {
+	readonly story: StoryView;
+	readonly path: StoryPath;
+	readonly activeTurn: ActiveTurnStatusView;
+	readonly settings: StorySettings;
+	readonly features: StoryFeatureView;
+	readonly dock: StoryDockView;
+	readonly greetings: StoryGreetingsView;
 }

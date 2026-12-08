@@ -39,10 +39,11 @@ export function isImeComposing(event: {
 	);
 }
 
-/** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据。 */
+/** 读一份数据；`reload` 重新读取，读取失败时保留上一次的数据；`resetKey` 变化时立即清掉旧数据防跨故事闪现。 */
 export function useLoad<T>(
 	load: () => Promise<T>,
 	deps: readonly unknown[],
+	options?: { readonly resetKey?: unknown },
 ): {
 	data: T | null;
 	error: string | null;
@@ -56,9 +57,16 @@ export function useLoad<T>(
 	const loader = useRef(load);
 	loader.current = load;
 	const waiters = useRef<(() => void)[]>([]);
+	const hasResetKey = options !== undefined && "resetKey" in options;
+	const prevResetKeyRef = useRef<unknown>(options?.resetKey);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖由调用方给出
 	useEffect(() => {
 		let active = true;
+		if (hasResetKey && !Object.is(prevResetKeyRef.current, options?.resetKey)) {
+			prevResetKeyRef.current = options?.resetKey;
+			setData(null);
+			setError(null);
+		}
 		setLoading(true);
 		loader
 			.current()

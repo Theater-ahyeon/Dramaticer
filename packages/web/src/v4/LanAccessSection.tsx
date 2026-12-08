@@ -42,9 +42,9 @@ function OfflineQrCode({
 				alignItems: "center",
 				gap: "6px",
 				padding: "10px",
-				borderRadius: "var(--radius, 8px)",
+				borderRadius: "var(--r-md)",
 				border: "1px solid var(--line)",
-				background: "#ffffff",
+				background: "var(--sheet)",
 				flexShrink: 0,
 			}}
 		>
@@ -56,6 +56,7 @@ function OfflineQrCode({
 				aria-label={label}
 				shapeRendering="crispEdges"
 			>
+				{/* 二维码本体必须保持白底黑块，跟随主题反色会扫不出来。 */}
 				<rect
 					width={encoded.viewSize}
 					height={encoded.viewSize}
@@ -63,7 +64,9 @@ function OfflineQrCode({
 				/>
 				<path d={encoded.pathD} fill="#111111" />
 			</svg>
-			<span style={{ fontSize: "12px", color: "#444444" }}>{label}</span>
+			<span style={{ fontSize: "var(--t-xs)", color: "var(--muted)" }}>
+				{label}
+			</span>
 		</div>
 	);
 }

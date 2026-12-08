@@ -286,7 +286,15 @@ export function DirectionPanel({
 		[act, onChanged, storyId, view],
 	);
 
-	if (view.error !== null) return <div className="v4err">{view.error}</div>;
+	if (view.error !== null)
+		return (
+			<div className="v4err" role="alert">
+				<span>{view.error}</span>
+				<button type="button" className="btn ghost sm" onClick={view.reload}>
+					重试
+				</button>
+			</div>
+		);
 	if (view.data === null) return <p className="v4empty">正在读取…</p>;
 	const data = view.data;
 	const premiseItems = data.wants.filter((item) => item.kind === "premise");

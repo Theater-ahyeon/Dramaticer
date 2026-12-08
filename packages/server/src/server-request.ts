@@ -35,6 +35,7 @@ import {
 	verifyPassword,
 } from "./auth.js";
 import type { BackgroundScheduler } from "./background.js";
+import type { ServerEventHub } from "./event-hub.js";
 import {
 	HttpError,
 	readJsonBody,
@@ -92,6 +93,7 @@ export interface HandlerOptions {
 	readonly extensions: HostExtensions<StoryStore>;
 	readonly turns: TurnCoordinator;
 	readonly runs: TurnRunRegistry;
+	readonly eventHub?: ServerEventHub | null;
 	readonly scheduler: BackgroundScheduler | null;
 	readonly backgroundWorkers: readonly BackgroundWorkerControl[];
 	readonly routeExtensions: readonly ServerRouteExtension[];
@@ -242,7 +244,7 @@ async function handleRequest(
 	if (file === null) {
 		throw new HttpError(404, "not_found", "没有找到文件");
 	}
-	await serveStaticFile(res, file, method === "HEAD");
+	await serveStaticFile(res, file, method === "HEAD", req);
 }
 
 function handleShutdownRequest(
@@ -387,6 +389,7 @@ async function handleAuthenticatedApiRequest(
 		assistantSearch: options.assistantSearch,
 		turns: options.turns,
 		runs: options.runs,
+		...(options.eventHub === undefined ? {} : { eventHub: options.eventHub }),
 		scheduler: options.scheduler,
 		backgroundWorkers: options.backgroundWorkers,
 		routeExtensions: options.routeExtensions,

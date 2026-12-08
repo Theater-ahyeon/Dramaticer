@@ -58,6 +58,7 @@ export interface FloorTtsStoreOptions {
 }
 
 const NOOP_UNSUB = () => {};
+const MAX_ATTR_CONCURRENT = 3;
 
 /** 独立朗读与整楼自动连播状态机：按 nodeId 定向订阅，不触发无关历史楼层重绘。 */
 export function createFloorTtsStore(
@@ -74,6 +75,8 @@ export function createFloorTtsStore(
 
 	const attrs = new Map<string, ReadonlyMap<number, TtsAttributedParagraph>>();
 	const fetched = new Set<string>();
+	const attrQueue: string[] = [];
+	let attrInFlight = 0;
 	const nodeSnaps = new Map<string, FloorNodeTtsSnapshot>();
 	const nodeSubs = new Map<string, Set<() => void>>();
 	const barSubs = new Set<() => void>();
@@ -191,12 +194,37 @@ export function createFloorTtsStore(
 		setPlayback(null);
 	};
 
+	const pumpAttr = (sid: string) => {
+		while (attrInFlight < MAX_ATTR_CONCURRENT && attrQueue.length > 0) {
+			const nodeId = attrQueue.shift();
+			if (nodeId === undefined) break;
+			attrInFlight += 1;
+			void fetchAttr(sid, nodeId)
+				.then((list) => {
+					if (disposed || inputs.storyId !== sid) return;
+					attrs.set(nodeId, new Map(list.map((p) => [p.paragraphIndex, p])));
+					refreshNode(nodeId);
+					if (playback?.nodeId === nodeId) refreshBar();
+				})
+				.catch(() => {
+					if (inputs.storyId === sid) fetched.delete(nodeId);
+				})
+				.finally(() => {
+					attrInFlight = Math.max(0, attrInFlight - 1);
+					if (!disposed && inputs.ttsActive && inputs.storyId === sid) {
+						pumpAttr(sid);
+					}
+				});
+		}
+	};
+
 	const syncInputs = (next: FloorTtsInputs) => {
 		const storyChanged = inputs.storyId !== next.storyId;
 		const disabled = inputs.ttsActive && !next.ttsActive;
 		inputs = next;
 		if (storyChanged || disabled) {
 			reset();
+			attrQueue.length = 0;
 			const touched = new Set([...attrs.keys(), ...nodeSnaps.keys()]);
 			if (storyChanged) {
 				attrs.clear();
@@ -212,17 +240,9 @@ export function createFloorTtsStore(
 			for (const node of next.nodes) {
 				if (node.role !== "assistant" || fetched.has(node.id)) continue;
 				fetched.add(node.id);
-				void fetchAttr(sid, node.id)
-					.then((list) => {
-						if (disposed || inputs.storyId !== sid) return;
-						attrs.set(node.id, new Map(list.map((p) => [p.paragraphIndex, p])));
-						refreshNode(node.id);
-						if (playback?.nodeId === node.id) refreshBar();
-					})
-					.catch(() => {
-						if (inputs.storyId === sid) fetched.delete(node.id);
-					});
+				attrQueue.push(node.id);
 			}
+			pumpAttr(sid);
 		}
 		refreshBar();
 	};
@@ -278,6 +298,7 @@ export function createFloorTtsStore(
 		syncInputs,
 		dispose: () => {
 			disposed = true;
+			attrQueue.length = 0;
 			reset();
 			barSubs.clear();
 			nodeSubs.clear();

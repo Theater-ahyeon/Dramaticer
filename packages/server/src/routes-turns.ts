@@ -55,7 +55,7 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
-import { buildPath } from "./routes-stories.js";
+import { buildPathPage } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
 import {
 	handleRegenerateStream,
@@ -434,10 +434,10 @@ export async function handleNodeCorrect(
 	}
 	const view: NodeCorrectResult = {
 		node: result.node,
-		path: buildPath(
+		path: buildPathPage(
 			options.store,
 			node.storyId,
-			options.store.getPathToNode(result.node.id),
+			result.node.id,
 			options.listNodeImagesForNodes,
 		),
 		beforeNodeId: result.beforeNodeId,
@@ -446,6 +446,10 @@ export async function handleNodeCorrect(
 		replacement: result.replacement,
 		willId: result.willId,
 	};
+	options.eventHub?.publish("story.updated", {
+		storyId: node.storyId,
+		detail: { reason: "correct", nodeId: result.node.id },
+	});
 	sendJson(res, 201, view);
 }
 

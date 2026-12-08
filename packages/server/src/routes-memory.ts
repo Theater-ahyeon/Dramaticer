@@ -415,7 +415,10 @@ function sceneGoalView(
 }
 
 /** 故事页停靠栏的「记忆」一页：在场的人、秘密、快要相关的人。 */
-function dockView(options: ApiRouteOptions, storyId: string): StoryDockView {
+export function dockView(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryDockView {
 	const store = options.store;
 	const head = store.getHead(storyId);
 	if (head === null) {

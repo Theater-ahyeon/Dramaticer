@@ -102,7 +102,7 @@ export function CacheSparkline({
 	if (currentSegment.length > 0) segments.push(currentSegment);
 
 	const baselineY = padTop + plotH;
-	const strokeColor = `var(${colorVar}, #1e7a6d)`;
+	const strokeColor = `var(${colorVar}, var(--ok))`;
 	const firstLabel = points[0]?.label ?? "";
 	const lastLabel = points.at(-1)?.label ?? "";
 
@@ -128,7 +128,7 @@ export function CacheSparkline({
 								y1={y}
 								x2={width - padRight}
 								y2={y}
-								stroke="var(--line, #d8d3ca)"
+								stroke="var(--line)"
 								strokeWidth="1"
 								strokeDasharray={tick === 0 ? undefined : "2 3"}
 							/>
@@ -138,7 +138,7 @@ export function CacheSparkline({
 									y={y + 3}
 									textAnchor="end"
 									fontSize="9"
-									fill="var(--muted, #767067)"
+									fill="var(--muted)"
 								>
 									{Math.round(tick * 100)}%
 								</text>
@@ -185,8 +185,8 @@ export function CacheSparkline({
 							cx={pt.x}
 							cy={pt.y}
 							r={isBreak ? 3.5 : 2.6}
-							fill={isBreak ? "var(--sheet, #fff)" : strokeColor}
-							stroke={isBreak ? "var(--bad, #b42318)" : "var(--sheet, #fff)"}
+							fill={isBreak ? "var(--sheet)" : strokeColor}
+							stroke={isBreak ? "var(--bad)" : "var(--sheet)"}
 							strokeWidth={isBreak ? 1.8 : 1}
 						>
 							<title>{tip}</title>

@@ -85,6 +85,7 @@ export async function handleChannels(
 	const config = parseChannelsText(candidate, options, filePath);
 	assertChannelsUsable(config);
 	await writeChannelsText(filePath, candidate);
+	options.eventHub?.publish("channels.updated");
 	const defaultEmbedModel = config.embeddings.get("default")?.model;
 	if (
 		defaultEmbedModel !== undefined &&
@@ -132,6 +133,7 @@ export async function applyChannelsActionPayload(
 	const config = parseChannelsText(candidate, options, filePath);
 	assertChannelsUsable(config);
 	await writeChannelsText(filePath, candidate);
+	options.eventHub?.publish("channels.updated");
 }
 
 export async function handleChannelProbe(
@@ -208,6 +210,7 @@ export async function handleChannelProbe(
 			throw configError(error, filePath);
 		}
 		await writeChannelsText(filePath, candidate);
+		options.eventHub?.publish("channels.updated");
 	}
 	const result: ChannelProbeResult = { alias, channel: channelId, probe };
 	sendJson(res, 200, result);

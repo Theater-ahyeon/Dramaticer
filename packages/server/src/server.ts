@@ -43,6 +43,7 @@ import {
 } from "./auth.js";
 import { BackgroundScheduler } from "./background.js";
 import { repoRoot } from "./config.js";
+import { ServerEventHub } from "./event-hub.js";
 import { LanAccessController } from "./lan-access.js";
 import { createMaintenanceState } from "./routes-backup.js";
 import { requireStory } from "./routes-common.js";
@@ -188,6 +189,10 @@ export async function startServer(
 	const worldsmithRuns = new WorldsmithRunCoordinator();
 	const turns = new TurnCoordinator();
 	const runs = new TurnRunRegistry();
+	const eventHub = new ServerEventHub({
+		heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
+		...(options.now === undefined ? {} : { now: options.now }),
+	});
 	const scheduler =
 		runtime === null
 			? null
@@ -203,6 +208,7 @@ export async function startServer(
 					}),
 					followUpJobKinds: ["illustrate"],
 					isStoryBusy: (storyId) => turns.isActive(storyId),
+					eventHub,
 					log,
 					...(options.now === undefined ? {} : { now: options.now }),
 				});
@@ -339,6 +345,7 @@ export async function startServer(
 		extensions,
 		turns,
 		runs,
+		eventHub,
 		scheduler,
 		backgroundWorkers,
 		routeExtensions,
@@ -405,6 +412,7 @@ export async function startServer(
 			worldsmithRuns,
 			backgroundWorkers,
 			scheduler,
+			eventHub,
 			scopeManager,
 			server,
 			store,

@@ -28,6 +28,8 @@ import {
 	storedTheme,
 } from "./stage";
 import { ToastProvider, isImeComposing, onStoryMutated } from "./ui";
+import { useModalFocusTrap } from "./useModalFocusTrap";
+import { useTabListKeyboard } from "./useTabListKeyboard";
 import "./v4.css";
 
 export {
@@ -113,6 +115,8 @@ export function Shell() {
 }
 
 function ShellInner() {
+	useModalFocusTrap();
+	useTabListKeyboard();
 	const params = useParams();
 	const location = useLocation();
 	const navigationType = useNavigationType();

@@ -1,5 +1,46 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import {
+	brotliCompressSync,
+	gzipSync,
+	constants as zlibConstants,
+} from "node:zlib";
 import type { ApiErrorCode, ApiErrorResponse } from "@dramaticer/protocol";
+
+export type SupportedEncoding = "br" | "gzip" | null;
+
+const JSON_COMPRESS_MIN_BYTES = 2_048;
+
+/** 按客户端 `Accept-Encoding` 选择压缩算法（优先 `br`，其次 `gzip`）。 */
+export function selectContentEncoding(
+	acceptEncoding: string | string[] | undefined,
+): SupportedEncoding {
+	if (acceptEncoding === undefined) return null;
+	const raw = Array.isArray(acceptEncoding)
+		? acceptEncoding.join(",")
+		: acceptEncoding;
+	const lower = raw.toLowerCase();
+	if (/\bbr\b/.test(lower) && !/\bbr\s*;\s*q=0(?:\.0+)?\b/.test(lower)) {
+		return "br";
+	}
+	if (/\bgzip\b/.test(lower) && !/\bgzip\s*;\s*q=0(?:\.0+)?\b/.test(lower)) {
+		return "gzip";
+	}
+	return null;
+}
+
+export function compressBuffer(
+	buffer: Buffer,
+	encoding: Exclude<SupportedEncoding, null>,
+): Buffer {
+	if (encoding === "br") {
+		return brotliCompressSync(buffer, {
+			params: {
+				[zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+			},
+		});
+	}
+	return gzipSync(buffer, { level: 6 });
+}
 
 /** 路由里抛出的错误；统一转换成 `{error:{code,message,details?}}`。 */
 export class HttpError extends Error {
@@ -27,13 +68,23 @@ export function sendJson(
 	body: unknown,
 	headers: Readonly<Record<string, string>> = {},
 ): void {
-	const payload = JSON.stringify(body);
-	res.writeHead(status, {
+	const raw = Buffer.from(JSON.stringify(body), "utf8");
+	const encoding =
+		raw.length >= JSON_COMPRESS_MIN_BYTES && !("Content-Encoding" in headers)
+			? selectContentEncoding(res.req?.headers?.["accept-encoding"])
+			: null;
+	const payload = encoding !== null ? compressBuffer(raw, encoding) : raw;
+	const outHeaders: Record<string, string | number> = {
 		"Content-Type": "application/json; charset=utf-8",
-		"Content-Length": Buffer.byteLength(payload),
+		"Content-Length": payload.length,
 		"X-Content-Type-Options": "nosniff",
 		...headers,
-	});
+	};
+	if (encoding !== null) {
+		outHeaders["Content-Encoding"] = encoding;
+		outHeaders.Vary = "Accept-Encoding";
+	}
+	res.writeHead(status, outHeaders);
 	res.end(payload);
 }
 

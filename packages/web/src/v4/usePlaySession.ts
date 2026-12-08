@@ -2,7 +2,9 @@ import type { PushDirection } from "@dramaticer/core";
 import { parseBlocks } from "@dramaticer/core/blocks";
 import {
 	type ImageWorkflowsView,
+	type StoryDockView,
 	type StoryFloorsView,
+	type StoryPathNode,
 	type StoryView,
 	type TtsStoryView,
 	toDisplayedBlocks,
@@ -21,17 +23,14 @@ import {
 	saveStoryDraft,
 } from "./play-draft";
 import {
-	type PlayPathState,
-	createPlayPathPaginator,
-} from "./play-path-paging";
-import {
 	type Mode,
 	type Step,
 	findCompatTimeoutHook,
 	narrowScreen,
 } from "./play-session-types";
-import { errorText, sp, useLoad, useToast } from "./ui";
+import { sp, useLoad, useToast } from "./ui";
 import { usePlayFloorActions } from "./usePlayFloorActions";
+import { usePlayPathState } from "./usePlayPathState";
 import { usePlaySandboxState } from "./usePlaySandboxState";
 import {
 	parseFloorSearchParam,
@@ -40,110 +39,58 @@ import {
 } from "./usePlayScrollAndJump";
 import { usePlaySessionSync } from "./usePlaySessionSync";
 import { usePlayTurnStream } from "./usePlayTurnStream";
+import { useStoryBootstrap } from "./useStoryBootstrap";
 
 export { parseFloorSearchParam, resolveFloorNodeByNo };
+
+/** 加载期复用同一空数组，避免每次渲染产生新引用触发自激渲染循环。 */
+const EMPTY_NODES: readonly StoryPathNode[] = [];
 
 export function usePlaySession(storyId: string) {
 	const toast = useToast();
 	const toastRef = useRef(toast);
 	toastRef.current = toast;
 	const sandboxHost = useStorySandboxHost();
-	const story = useLoad<StoryView>(() => api.getStory(storyId), [storyId]);
+	const bootstrap = useStoryBootstrap(storyId);
 
-	// 首屏读最近 PAGE 楼；更早楼层改由 before 游标分段拉取并去重前插，避免触发服务端 PATH_MAX_LIMIT (200) 400。
-	const [pathState, setPathState] = useState<PlayPathState>(() => ({
+	const story = useLoad<StoryView>(
+		() => bootstrap.consume(storyId, "story", () => api.getStory(storyId)),
+		[storyId],
+		{ resetKey: storyId },
+	);
+
+	const {
+		paginator,
+		path,
+		reloadPath,
+		loadOlder,
+		loadOlderPage,
+		olderRef,
+		prevScrollHeightRef,
+		clearPendingFloorRef,
+	} = usePlayPathState({
 		storyId,
-		data: null,
-		error: null,
-		loading: true,
-		loadingOlder: false,
-	}));
-	const olderRef = useRef(false);
-	const prevScrollHeightRef = useRef<number | null>(null);
-	const clearPendingFloorRef = useRef<() => void>(() => {});
-	const paginatorRef = useRef<ReturnType<
-		typeof createPlayPathPaginator
-	> | null>(null);
-	if (paginatorRef.current === null) {
-		paginatorRef.current = createPlayPathPaginator({
-			getPath: (targetStoryId, options) => api.getPath(targetStoryId, options),
-			formatError: errorText,
-			onStateChange: setPathState,
-			onOlderError: (error) => {
-				olderRef.current = false;
-				prevScrollHeightRef.current = null;
-				clearPendingFloorRef.current();
-				toastRef.current(errorText(error));
-			},
-		});
-	}
-	const paginator = paginatorRef.current;
-
-	useEffect(() => {
-		paginator.mount();
-		return () => paginator.unmount();
-	}, [paginator]);
-
-	useEffect(() => {
-		olderRef.current = false;
-		prevScrollHeightRef.current = null;
-		void paginator.resetForStory(storyId);
-	}, [paginator, storyId]);
-
-	const reloadPath = useCallback(() => paginator.reload(), [paginator]);
-	const loadOlderPage = useCallback(
-		async (options?: {
-			readonly limit?: number;
-			readonly preserveScroll?: boolean;
-		}): Promise<boolean> => {
-			const current = paginator.state;
-			if (current.storyId !== storyId || current.data?.hasMore !== true) {
-				return false;
-			}
-			olderRef.current = true;
-			if (options?.preserveScroll !== false) {
-				prevScrollHeightRef.current = document.documentElement.scrollHeight;
-			}
-			const loaded = await paginator.loadOlder(
-				options?.limit === undefined ? {} : { limit: options.limit },
-			);
-			if (!loaded) {
-				olderRef.current = false;
-				prevScrollHeightRef.current = null;
-			}
-			return loaded;
-		},
-		[paginator, storyId],
-	);
-	const loadOlder = useCallback(() => {
-		void loadOlderPage();
-	}, [loadOlderPage]);
-
-	const pathData = pathState.storyId === storyId ? pathState.data : null;
-	const pathError = pathState.storyId === storyId ? pathState.error : null;
-	const pathLoading = pathState.storyId === storyId ? pathState.loading : true;
-	const path = useMemo(
-		() => ({
-			data: pathData,
-			error: pathError,
-			loading: pathLoading,
-			reload: reloadPath,
-		}),
-		[pathData, pathError, pathLoading, reloadPath],
-	);
+		consumeInitialPath: bootstrap.consumePath,
+		toastRef,
+	});
 
 	const floors = useLoad<StoryFloorsView>(
 		() => api.get<StoryFloorsView>(sp(storyId, "/floors")),
 		[storyId],
+		{ resetKey: storyId },
 	);
-	const settings = useLoad(() => api.getSettings(storyId), [storyId]);
-	const channels = useLoad(
-		() => api.getChannels().catch(() => null),
+	const settings = useLoad(
+		() =>
+			bootstrap.consume(storyId, "settings", () => api.getSettings(storyId)),
 		[storyId],
+		{ resetKey: storyId },
 	);
+	const channels = useLoad(() => api.getChannels(), [storyId]);
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
-	const storyPlugins = useLoad(() => api.getStoryPlugins(storyId), [storyId]);
+	const storyPlugins = useLoad(() => api.getStoryPlugins(storyId), [storyId], {
+		resetKey: storyId,
+	});
 	const visualStageEnabled =
 		storyPlugins.data?.plugins.some(
 			(item) => item.id === "native.visual-stage" && item.enabled,
@@ -163,6 +110,7 @@ export function usePlaySession(storyId: string) {
 		() =>
 			visualStageEnabled ? api.getStoryTts(storyId) : Promise.resolve(null),
 		[storyId, visualStageEnabled],
+		{ resetKey: storyId },
 	);
 	const ttsActive =
 		visualStageEnabled && ttsView.data?.settings.enabled === true;
@@ -173,8 +121,17 @@ export function usePlaySession(storyId: string) {
 			return false;
 		}
 	});
-	const features = useLoad(() => api.getStoryFeatures(storyId), [storyId]);
-	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId]);
+	const features = useLoad(
+		() =>
+			bootstrap.consume(storyId, "features", () =>
+				api.getStoryFeatures(storyId),
+			),
+		[storyId],
+		{ resetKey: storyId },
+	);
+	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId], {
+		resetKey: storyId,
+	});
 	const switchView = useMemo(
 		() =>
 			new Map(
@@ -186,10 +143,6 @@ export function usePlaySession(storyId: string) {
 	);
 	const statusOn = switchView.get("status")?.value !== false;
 	const [once, setOnce] = useState<OnceOverrides>({});
-	const dock = useLoad<{ recap: string | null }>(
-		() => api.get(sp(storyId, "/dock")),
-		[storyId],
-	);
 
 	const [mode, setMode] = useState<Mode>("fast");
 	const [step, setStep] = useState<Step>("advance");
@@ -211,11 +164,21 @@ export function usePlaySession(storyId: string) {
 	});
 	const [treeOpen, setTreeOpen] = useState(false);
 	const [contextNodeId, setContextNodeId] = useState<string | null>(null);
-	const tree = useLoad(() => api.getTree(storyId), [storyId]);
+	const tree = useLoad(() => api.getTree(storyId), [storyId], {
+		resetKey: storyId,
+	});
 	const [actions, setActions] = useState<readonly string[]>([]);
 	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
 	const [dockTab, setDockTab] = useState<DockTab>("dir");
 	const [dockTick, setDockTick] = useState(0);
+	const dock = useLoad<StoryDockView>(
+		() =>
+			bootstrap.consume(storyId, "dock", () =>
+				api.get<StoryDockView>(sp(storyId, "/dock")),
+			),
+		[storyId, dockTick],
+		{ resetKey: storyId },
+	);
 	// 手机上停靠栏是底部抽屉，批注折叠成每楼末尾的小标记。
 	const [dockOpen, setDockOpen] = useState(false);
 	const [openNotes, setOpenNotes] = useState<ReadonlySet<string>>(new Set());
@@ -256,7 +219,7 @@ export function usePlaySession(storyId: string) {
 		saveStoryDraft(storyId, { text, sendKind, oocNote });
 	}, [storyId, text, sendKind, oocNote]);
 
-	const nodes = path.data?.nodes ?? [];
+	const nodes = path.data?.nodes ?? EMPTY_NODES;
 	const metaById = useMemo(
 		() =>
 			new Map(
@@ -327,22 +290,23 @@ export function usePlaySession(storyId: string) {
 		};
 	}, [storyId]);
 
+	const skipNextPathReloadRef = useRef(false);
 	const refresh = useCallback((): Promise<void> => {
 		canon.reload();
-		const pathDone = reloadPath();
+		const skipPath = skipNextPathReloadRef.current;
+		skipNextPathReloadRef.current = false;
+		const pathDone = skipPath ? Promise.resolve() : reloadPath();
 		floors.reload();
-		dock.reload();
 		tree.reload();
 		setDockTick((value) => value + 1);
 		return pathDone;
-	}, [canon.reload, reloadPath, floors.reload, dock.reload, tree.reload]);
+	}, [canon.reload, reloadPath, floors.reload, tree.reload]);
 
 	const settledRefresh = useCallback(() => {
 		floors.reload();
-		dock.reload();
 		setDockTick((value) => value + 1);
 		sandboxHost.eventBus.emit("state:changed", { storyId });
-	}, [floors.reload, dock.reload, sandboxHost.eventBus, storyId]);
+	}, [floors.reload, sandboxHost.eventBus, storyId]);
 
 	const branches = useMemo(() => buildBranchOptions(tree.data), [tree.data]);
 	const headNodeId = path.data?.headNodeId ?? tree.data?.headNodeId ?? null;
@@ -364,6 +328,7 @@ export function usePlaySession(storyId: string) {
 		lastAssistantId: lastAssistant?.id,
 		getLastNode: () => nodesRef.current.at(-1),
 		casGuard,
+		turnApi: bootstrap.turnApi,
 		onStartTurn: () => {
 			setWhyOpen(false);
 			setCompatNotice(null);
@@ -371,6 +336,12 @@ export function usePlaySession(storyId: string) {
 		onRefresh: refresh,
 		onSettledRefresh: settledRefresh,
 		onTurnCompleted: (payload) => {
+			const appended = paginator.appendCompletedTurn(
+				storyId,
+				payload.userNode,
+				payload.node,
+			);
+			skipNextPathReloadRef.current = appended;
 			sandboxHost.eventBus.emit("floor:added", { nodeId: payload.node.id });
 			const timeoutHook = findCompatTimeoutHook(payload.trace.hooks);
 			if (timeoutHook !== undefined) {
@@ -486,6 +457,8 @@ export function usePlaySession(storyId: string) {
 		story,
 		title,
 		channels: channels.data,
+		channelsError: channels.error,
+		reloadChannels: channels.reload,
 		needsModel,
 		path,
 		nodes,

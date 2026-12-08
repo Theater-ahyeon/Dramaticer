@@ -40,7 +40,7 @@ describe("提示词缓存观测台前端组件：CacheSparkline / UsageDiagnosti
 		expect(html).toContain("<circle");
 		expect(html).toContain("12-05：0% · 首次冷启动");
 		expect(html).toContain("12-07：91% · 稳态命中");
-		expect(html).toContain("var(--bad, #b42318)");
+		expect(html).toContain("var(--bad)");
 		expect(html).not.toContain("NaN");
 
 		// 单点与全空态不产生 NaN
