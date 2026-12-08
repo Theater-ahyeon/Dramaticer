@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { MemoryCanonBoard } from "./MemoryCanonBoard";
@@ -9,6 +9,7 @@ import {
 	MemoryTimelineTab,
 } from "./MemoryLedgerTabs";
 import { MemoryRelationGraph } from "./MemoryRelationGraph";
+import { MemorySubSwitch } from "./MemorySubViews";
 import { MemoryWikiPanel } from "./MemoryWikiPanel";
 import { usePaletteCommands } from "./Shell";
 import {
@@ -26,6 +27,23 @@ import {
 	useLoad,
 	useToast,
 } from "./ui";
+
+const LazyKnowledgePanel = lazy(() => import("./KnowledgePanel"));
+const LazyEvidencePanel = lazy(() => import("./EvidencePanel"));
+const LazyRelationPanel = lazy(() => import("./RelationPanel"));
+
+function resolveMemoryTab(rawTab: string | null): {
+	readonly tab: Tab;
+	readonly impliedSub: string | null;
+} {
+	if (rawTab === "evidence") return { tab: "state", impliedSub: "evidence" };
+	if (rawTab === "knowledge") return { tab: "secret", impliedSub: "knowledge" };
+	if (rawTab === "relations") return { tab: "graph", impliedSub: "history" };
+	if (rawTab !== null && TABS.some(([id]) => id === rawTab)) {
+		return { tab: rawTab as Tab, impliedSub: null };
+	}
+	return { tab: "wiki", impliedSub: null };
+}
 
 /** 根据记忆写入负载生成贴合操作语义的提示文案。 */
 export function formatMemoryWriteToast(body: Record<string, unknown>): string {
@@ -50,9 +68,18 @@ export function Memory() {
 		() => api.get(sp(storyId, "/memory")),
 		[storyId],
 	);
-	const tab = (
-		TABS.some(([id]) => id === search.get("tab")) ? search.get("tab") : "wiki"
-	) as Tab;
+	const { tab, impliedSub } = resolveMemoryTab(search.get("tab"));
+	const rawSub = search.get("sub") ?? impliedSub;
+	const stateSub: "table" | "evidence" =
+		rawSub === "evidence" ? "evidence" : "table";
+	const secretSub: "list" | "knowledge" =
+		rawSub === "knowledge" ? "knowledge" : "list";
+	const graphSub: "graph" | "history" =
+		rawSub === "history" ? "history" : "graph";
+	const evidenceTarget = search.get("target") ?? undefined;
+	const knowledgeWho = search.get("who") ?? undefined;
+	const relationFrom = search.get("from") ?? undefined;
+	const relationTo = search.get("to") ?? undefined;
 	// 原著分页只在需要时拉完整内容；其他分页只查绑定，决定要不要显示「原著」。
 	const canonBinding = useLoad(() => api.getStoryCanon(storyId), [storyId]);
 	const canon = useLoad(
@@ -62,10 +89,34 @@ export function Memory() {
 	);
 	const codex = useLoad(
 		() =>
-			tab === "graph"
+			tab === "graph" && graphSub === "graph"
 				? api.getCodex(storyId).catch(() => null)
 				: Promise.resolve(null),
-		[storyId, tab],
+		[storyId, tab, graphSub],
+	);
+	const evidence = useLoad(
+		() =>
+			tab === "state" && stateSub === "evidence"
+				? api.getEvidence(storyId, { target: evidenceTarget })
+				: Promise.resolve(null),
+		[storyId, tab, stateSub, evidenceTarget],
+	);
+	const knowledge = useLoad(
+		() =>
+			tab === "secret" && secretSub === "knowledge"
+				? api.getKnowledge(storyId, { who: knowledgeWho })
+				: Promise.resolve(null),
+		[storyId, tab, secretSub, knowledgeWho],
+	);
+	const relationHistory = useLoad(
+		() =>
+			tab === "graph" && graphSub === "history"
+				? api.getRelationHistory(storyId, {
+						from: relationFrom,
+						to: relationTo,
+					})
+				: Promise.resolve(null),
+		[storyId, tab, graphSub, relationFrom, relationTo],
 	);
 	const pageParam = search.get("page");
 	const focus = search.get("focus");
@@ -78,15 +129,35 @@ export function Memory() {
 		text: string;
 	} | null>(null);
 
-	const goTab = useCallback((id: Tab) => setSearch({ tab: id }), [setSearch]);
+	const goTab = useCallback(
+		(id: Tab, extra?: Readonly<Record<string, string>>) =>
+			setSearch(extra === undefined ? { tab: id } : { tab: id, ...extra }),
+		[setSearch],
+	);
+	const openEvidenceFor = useCallback(
+		(target: string) => setSearch({ tab: "state", sub: "evidence", target }),
+		[setSearch],
+	);
 	usePaletteCommands(
 		useCallback(
 			() => [
 				{ label: "记忆 · 故事记事", run: () => goTab("wiki") },
 				{ label: "记忆 · 关系图谱", run: () => goTab("graph") },
+				{
+					label: "记忆 · 关系演变时间线",
+					run: () => goTab("graph", { sub: "history" }),
+				},
 				{ label: "记忆 · 原著", run: () => goTab("canon") },
 				{ label: "记忆 · 此刻局面", run: () => goTab("state") },
+				{
+					label: "记忆 · 状态事证核对",
+					run: () => goTab("state", { sub: "evidence" }),
+				},
 				{ label: "记忆 · 秘密", run: () => goTab("secret") },
+				{
+					label: "记忆 · 人物知情范围",
+					run: () => goTab("secret", { sub: "knowledge" }),
+				},
 				{ label: "记忆 · 时间线", run: () => goTab("line") },
 				{ label: "记忆 · 偏好", run: () => goTab("rule") },
 			],
@@ -264,34 +335,140 @@ export function Memory() {
 			) : null}
 
 			{tab === "graph" ? (
-				<MemoryRelationGraph
-					storyId={storyId}
-					data={data}
-					codexProfiles={codex.data?.profiles}
-					codexRelations={codex.data?.relations}
-					onOpenPage={selectPage}
-				/>
+				<>
+					<MemorySubSwitch
+						label="关系视图"
+						value={graphSub}
+						options={[
+							["graph", "关系图谱"],
+							["history", "演变时间线"],
+						]}
+						onChange={(next) =>
+							setSearch(
+								next === "history"
+									? { tab: "graph", sub: "history" }
+									: { tab: "graph" },
+							)
+						}
+					/>
+					{graphSub === "history" ? (
+						<Suspense fallback={<p className="v4empty">正在加载关系演变…</p>}>
+							<LazyRelationPanel
+								storyId={storyId}
+								data={relationHistory.data}
+								error={relationHistory.error}
+								loading={relationHistory.loading}
+								onReload={relationHistory.reload}
+								onSelect={(pair) =>
+									setSearch({
+										tab: "graph",
+										sub: "history",
+										from: pair.from,
+										to: pair.to,
+									})
+								}
+							/>
+						</Suspense>
+					) : (
+						<MemoryRelationGraph
+							storyId={storyId}
+							data={data}
+							codexProfiles={codex.data?.profiles}
+							codexRelations={codex.data?.relations}
+							onOpenPage={selectPage}
+						/>
+					)}
+				</>
 			) : null}
 
 			{tab === "state" ? (
-				<MemoryStateTab
-					storyId={storyId}
-					data={data}
-					focus={focus}
-					fieldErrorKey={fieldError?.key ?? null}
-					onWrite={write}
-					problem={problem}
-				/>
+				<>
+					<MemorySubSwitch
+						label="局面视图"
+						value={stateSub}
+						options={[
+							["table", "局面表格"],
+							["evidence", "事证核对"],
+						]}
+						onChange={(next) =>
+							setSearch(
+								next === "evidence"
+									? { tab: "state", sub: "evidence" }
+									: { tab: "state" },
+							)
+						}
+					/>
+					{stateSub === "evidence" ? (
+						<Suspense fallback={<p className="v4empty">正在加载事证面板…</p>}>
+							<LazyEvidencePanel
+								storyId={storyId}
+								data={evidence.data}
+								error={evidence.error}
+								loading={evidence.loading}
+								onReload={evidence.reload}
+								onSelect={(target) =>
+									setSearch({ tab: "state", sub: "evidence", target })
+								}
+							/>
+						</Suspense>
+					) : (
+						<MemoryStateTab
+							storyId={storyId}
+							data={data}
+							focus={focus}
+							fieldErrorKey={fieldError?.key ?? null}
+							onInspectEvidence={openEvidenceFor}
+							onWrite={write}
+							problem={problem}
+						/>
+					)}
+				</>
 			) : null}
 
 			{tab === "secret" ? (
-				<MemorySecretTab
-					storyId={storyId}
-					data={data}
-					fieldErrorKey={fieldError?.key ?? null}
-					onWrite={write}
-					problem={problem}
-				/>
+				<>
+					<MemorySubSwitch
+						label="秘密视图"
+						value={secretSub}
+						options={[
+							["list", "秘密清单"],
+							["knowledge", "人物知情范围"],
+						]}
+						onChange={(next) =>
+							setSearch(
+								next === "knowledge"
+									? { tab: "secret", sub: "knowledge" }
+									: { tab: "secret" },
+							)
+						}
+					/>
+					{secretSub === "knowledge" ? (
+						<Suspense fallback={<p className="v4empty">正在加载知情范围…</p>}>
+							<LazyKnowledgePanel
+								storyId={storyId}
+								data={knowledge.data}
+								error={knowledge.error}
+								loading={knowledge.loading}
+								onReload={knowledge.reload}
+								onSelect={(who) =>
+									setSearch(
+										who === null
+											? { tab: "secret", sub: "knowledge" }
+											: { tab: "secret", sub: "knowledge", who },
+									)
+								}
+							/>
+						</Suspense>
+					) : (
+						<MemorySecretTab
+							storyId={storyId}
+							data={data}
+							fieldErrorKey={fieldError?.key ?? null}
+							onWrite={write}
+							problem={problem}
+						/>
+					)}
+				</>
 			) : null}
 
 			{tab === "line" ? (

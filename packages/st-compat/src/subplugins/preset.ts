@@ -10,6 +10,7 @@ import {
 	parseSPresetConfig,
 } from "../st-content/spreset.js";
 import { ST_PRESET_RAW_KV_KEY } from "./importer.js";
+import { resolveStoryUserName } from "./persona-name.js";
 
 export const ST_PRESET_PLUGIN_ID = "compat.st-preset";
 
@@ -39,7 +40,7 @@ export function createStPresetPluginFactory(): StoryExtensionPluginFactory<Story
 					const settings = store.getStorySettings(storyId);
 					const macroEngine = createStMacroEngine({
 						char: settings.cardName ?? "角色",
-						user: "玩家",
+						user: resolveStoryUserName(store, storyId, "玩家"),
 						messages: baseIR.historyBlocks.map((block) => ({
 							text: block.content,
 							isUser: block.role === "user",

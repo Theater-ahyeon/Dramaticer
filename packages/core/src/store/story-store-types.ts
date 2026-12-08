@@ -81,6 +81,8 @@ export type StoryStoreMethods = Pick<
 	| "findStoryUsingContextTemplate"
 	| "getStoryValue"
 	| "setStoryValue"
+	| "getAppValue"
+	| "setAppValue"
 > &
 	Pick<
 		EntitiesRepo,

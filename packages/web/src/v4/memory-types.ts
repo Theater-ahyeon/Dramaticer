@@ -1,4 +1,8 @@
-import type { SecretAcquisition } from "@dramaticer/protocol";
+import type {
+	SceneBoundary,
+	SceneInformedVia,
+	SecretAcquisition,
+} from "@dramaticer/protocol";
 import type { ReactNode } from "react";
 
 export type { SecretAcquisition };
@@ -110,6 +114,7 @@ export interface MemoryView {
 	readonly secrets: readonly Secret[];
 	readonly timeline: readonly {
 		readonly id: string;
+		readonly startNodeId?: string | null;
 		readonly title: string;
 		readonly floors: number;
 		readonly startFloorNo?: number | null;
@@ -118,6 +123,14 @@ export interface MemoryView {
 		readonly summary: string;
 		readonly present: readonly string[];
 		readonly changes: readonly string[];
+		readonly boundary?: SceneBoundary | null;
+		readonly cluesOpened?: readonly string[];
+		readonly cluesClosed?: readonly string[];
+		readonly informed?: readonly {
+			readonly who: string;
+			readonly fact: string;
+			readonly via: SceneInformedVia;
+		}[];
 		readonly locked: boolean;
 	}[];
 	readonly prefs: readonly {

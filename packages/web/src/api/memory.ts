@@ -10,10 +10,12 @@ import type {
 	DirectionEditRequest,
 	DirectionEditResult,
 	DirectionView,
+	EvidenceView,
 	ForkStoryRequest,
 	ForkStoryResponse,
 	FulfillClueRequest,
 	FulfillClueResult,
+	KnowledgeView,
 	LivingWorldStateView,
 	NodeActionsView,
 	NodeCompressionsView,
@@ -22,6 +24,7 @@ import type {
 	NodeLedgerView,
 	ProposalDecisionAction,
 	ProposalDecisionResult,
+	RelationHistoryView,
 	StoryBlueprintDeviationView,
 	StoryBlueprintEditRequest,
 	StoryBlueprintEditResult,
@@ -47,6 +50,7 @@ import type {
 	StoryRegexTestResponse,
 	StoryReplayRunsView,
 	StorySerialView,
+	StructuralCompareView,
 	UpdateLivingWorldPauseRequest,
 	UpdateStoryLedgerBoundsRequest,
 	UpdateWorldBeatRequest,
@@ -444,6 +448,76 @@ export function createMemoryApi(http: HttpTransport) {
 				"PUT",
 				`${storyPath(storyId)}/ledger/bounds`,
 				request,
+			);
+		},
+
+		getKnowledge: async (
+			storyId: string,
+			options: { readonly who?: string; readonly nodeId?: string } = {},
+		): Promise<KnowledgeView> => {
+			const query = new URLSearchParams();
+			if (options.who !== undefined && options.who !== "") {
+				query.set("who", options.who);
+			}
+			if (options.nodeId !== undefined && options.nodeId !== "") {
+				query.set("nodeId", options.nodeId);
+			}
+			return http.json<KnowledgeView>(
+				"GET",
+				`${storyPath(storyId)}/knowledge${queryText(query)}`,
+			);
+		},
+
+		getEvidence: async (
+			storyId: string,
+			options: { readonly target?: string; readonly nodeId?: string } = {},
+		): Promise<EvidenceView> => {
+			const query = new URLSearchParams();
+			if (options.target !== undefined && options.target !== "") {
+				query.set("target", options.target);
+			}
+			if (options.nodeId !== undefined && options.nodeId !== "") {
+				query.set("nodeId", options.nodeId);
+			}
+			return http.json<EvidenceView>(
+				"GET",
+				`${storyPath(storyId)}/evidence${queryText(query)}`,
+			);
+		},
+
+		getRelationHistory: async (
+			storyId: string,
+			options: {
+				readonly from?: string;
+				readonly to?: string;
+				readonly nodeId?: string;
+			} = {},
+		): Promise<RelationHistoryView> => {
+			const query = new URLSearchParams();
+			if (options.from !== undefined && options.from !== "") {
+				query.set("from", options.from);
+			}
+			if (options.to !== undefined && options.to !== "") {
+				query.set("to", options.to);
+			}
+			if (options.nodeId !== undefined && options.nodeId !== "") {
+				query.set("nodeId", options.nodeId);
+			}
+			return http.json<RelationHistoryView>(
+				"GET",
+				`${storyPath(storyId)}/relations${queryText(query)}`,
+			);
+		},
+
+		getStructuralCompare: async (
+			storyId: string,
+			aNodeId: string,
+			bNodeId: string,
+		): Promise<StructuralCompareView> => {
+			const query = new URLSearchParams({ a: aNodeId, b: bNodeId });
+			return http.json<StructuralCompareView>(
+				"GET",
+				`${storyPath(storyId)}/compare${queryText(query)}`,
 			);
 		},
 	};

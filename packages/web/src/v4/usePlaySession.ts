@@ -135,13 +135,12 @@ export function usePlaySession(
 		[visualStageEnabled],
 	);
 	const ttsView = useLoad<TtsStoryView | null>(
-		() =>
-			visualStageEnabled ? api.getStoryTts(storyId) : Promise.resolve(null),
-		[storyId, visualStageEnabled],
+		() => api.getStoryTts(storyId).catch(() => null),
+		[storyId],
 		{ resetKey: storyId },
 	);
-	const ttsActive =
-		visualStageEnabled && ttsView.data?.settings.enabled === true;
+	// 浏览器语音朗读不消耗 LLM 或生图额度，不与「视觉舞台」插图插件强绑定。
+	const ttsActive = ttsView.data?.settings.enabled === true;
 	const [stageModeOpen, setStageModeOpen] = useState(() => {
 		try {
 			return localStorage.getItem("dramaticer.stageMode") === "on";

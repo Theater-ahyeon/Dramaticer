@@ -135,6 +135,9 @@ function ShellInner() {
 	const [inspectorOpen, setInspectorOpen] = useState(false);
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const [toolsOpen, setToolsOpen] = useState(false);
+	const [offline, setOffline] = useState<boolean>(
+		() => typeof navigator !== "undefined" && navigator.onLine === false,
+	);
 	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
 		EMPTY_ASSISTANT_SUMMARY,
 	);
@@ -189,6 +192,17 @@ function ShellInner() {
 	}, [toolsOpen]);
 
 	useEffect(() => onThemeChange(setThemeState), []);
+
+	useEffect(() => {
+		const onOnline = () => setOffline(false);
+		const onOffline = () => setOffline(true);
+		window.addEventListener("online", onOnline);
+		window.addEventListener("offline", onOffline);
+		return () => {
+			window.removeEventListener("online", onOnline);
+			window.removeEventListener("offline", onOffline);
+		};
+	}, []);
 
 	useEffect(() => {
 		if (params.storyId !== undefined) {
@@ -434,6 +448,11 @@ function ShellInner() {
 						onOpenPalette={() => setPalette(true)}
 					/>
 					<main className="main">
+						{offline ? (
+							<output className="offline-banner" aria-live="polite">
+								网络连接已断开，待恢复后继续
+							</output>
+						) : null}
 						{cachedPlayStoryId !== null &&
 						cachedPlayStoryId === activeStoryId ? (
 							<div

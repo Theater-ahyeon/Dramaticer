@@ -138,6 +138,14 @@ export const CHARACTER_PROFILE_TEXT_LIMIT = 500;
 export const SCENE_INFORMED_VIA = ["told", "relayed"] as const;
 export type SceneInformedVia = (typeof SCENE_INFORMED_VIA)[number];
 
+/** 知情途径的中文说法；归档展示与注入共用一套措辞。 */
+export const SCENE_INFORMED_VIA_LABELS: Readonly<
+	Record<SceneInformedVia, string>
+> = {
+	told: "当面告知",
+	relayed: "转述",
+};
+
 /** 一场归档里对某个人物档案的更新；没有变化的字段为 null。 */
 export interface SceneProfileUpdate {
 	readonly who: string;

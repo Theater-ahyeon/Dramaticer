@@ -109,6 +109,7 @@ import {
 	parseWorldInfoJson,
 	worldInfoFromCharacterBook,
 } from "../world-info.js";
+import { resolveStoryUserName } from "./persona-name.js";
 
 export const ST_IMPORTER_PLUGIN_ID = "compat.st-importer";
 export const ST_WORLDBOOKS_ARCHIVE_KV_KEY = "compat.st.worldbooks";
@@ -119,6 +120,10 @@ export const ST_PRESET_COMPAT_REPORT_KV_KEY = "st.preset.compatReport.v1";
 const cardHandles = new WeakMap<ParsedCardHandle, StCharacterCard>();
 const worldHandles = new WeakMap<ParsedWorldHandle, StWorldInfo>();
 const chatHandles = new WeakMap<ParsedChatHandle, StChatDocument>();
+const archivedWorldBooksCache = new WeakMap<
+	object,
+	Map<string, { readonly rawJson: string; readonly worlds: StWorldInfo[] }>
+>();
 
 function assertGlobalImporterEnabled(store: StoryStore): void {
 	if (!isGlobalPluginEnabled(store, ST_IMPORTER_PLUGIN_ID)) {
@@ -165,6 +170,16 @@ export function readArchivedWorldBooks(
 ): StWorldInfo[] {
 	const raw = store.getStoryValue(storyId, ST_WORLDBOOKS_ARCHIVE_KV_KEY);
 	if (!Array.isArray(raw)) return [];
+	const rawJson = JSON.stringify(raw);
+	let byStory = archivedWorldBooksCache.get(store);
+	if (byStory === undefined) {
+		byStory = new Map();
+		archivedWorldBooksCache.set(store, byStory);
+	}
+	const cached = byStory.get(storyId);
+	if (cached !== undefined && cached.rawJson === rawJson) {
+		return cached.worlds;
+	}
 	const worlds: StWorldInfo[] = [];
 	for (const item of raw) {
 		if (!isJsonObject(item) || !isJsonObject(item.raw)) continue;
@@ -178,6 +193,11 @@ export function readArchivedWorldBooks(
 			name,
 		});
 	}
+	if (byStory.size >= 64) {
+		const oldest = byStory.keys().next().value;
+		if (oldest !== undefined) byStory.delete(oldest);
+	}
+	byStory.set(storyId, { rawJson, worlds });
 	return worlds;
 }
 
@@ -623,7 +643,7 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 
 			const macroEngine = createStMacroEngine({
 				char: cardName ?? "角色",
-				user: "玩家",
+				user: resolveStoryUserName(store, storyId, "玩家"),
 			});
 			const unresolvedSet = new Set<string>();
 			for (const prompt of preset.prompts) {
@@ -838,7 +858,7 @@ export function createStTextTransformTester(): TextTransformTester<StoryStore> {
 			);
 			const macroEngine = createStMacroEngine({
 				char: characterName,
-				user: "玩家",
+				user: resolveStoryUserName(store, storyId, "玩家"),
 			});
 			const report = testStRegexScripts(input.text, input.scope, rules, {
 				characterName,

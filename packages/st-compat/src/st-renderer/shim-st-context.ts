@@ -47,7 +47,7 @@ export function buildShimStContextRuntime(): string {
 	function substituteParams(text) {
 		return String(text === null || text === undefined ? "" : text)
 			.replace(/\{\{char\}\}/gi, boot.characterName)
-			.replace(/\{\{user\}\}/gi, "你");
+			.replace(/\{\{user\}\}/gi, boot.userName || "你");
 	}
 	var stEventSource = Object.freeze({
 		on: eventOn,
@@ -65,7 +65,7 @@ export function buildShimStContextRuntime(): string {
 		if (!isObject(window.power_user)) window.power_user = clone(defaultPowerUserSettings);
 		return Object.freeze({
 			chat: chatSnapshot,
-			name1: "你",
+			name1: boot.userName || "你",
 			name2: boot.characterName,
 			characterId: 0,
 			groupId: null,
@@ -136,7 +136,7 @@ export function buildShimStContextRuntime(): string {
 	var frozenSillyTavern = Object.freeze({
 		getContext: buildReadOnlyStContext,
 		get chat() { return floorsCache.map(toStChatMessage); },
-		get name1() { return "你"; },
+		get name1() { return boot.userName || "你"; },
 		get name2() { return boot.characterName; },
 		get characterId() { return 0; },
 		get groupId() { return null; },

@@ -50,6 +50,7 @@ import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
 import { handleStoryRegexTest } from "./routes-lore-regex.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
 import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
+import { handleMemoryViewsRoute } from "./routes-memory-views.js";
 import { handleNextStoryRoute } from "./routes-next.js";
 import {
 	handleCreateProposal,
@@ -599,6 +600,9 @@ export async function handleApiRequest(
 			return;
 		}
 		if (await handleCodexRoute(req, res, method, options, storyId, parts)) {
+			return;
+		}
+		if (handleMemoryViewsRoute(res, url, method, options, storyId, parts)) {
 			return;
 		}
 		if (

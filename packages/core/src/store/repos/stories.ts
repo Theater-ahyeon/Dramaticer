@@ -34,6 +34,7 @@ import { assertNonEmptyString } from "./shared.js";
 import {
 	clearStoryMedia,
 	deleteCodePluginInstallation,
+	getAppValue,
 	getCodePluginInstallation,
 	getStoryMedia,
 	getStoryValue,
@@ -41,6 +42,7 @@ import {
 	listCodePluginInstallations,
 	listStoryMedia,
 	saveCodePluginInstallation,
+	setAppValue,
 	setStoryValue,
 } from "./stories-media.js";
 import {
@@ -545,5 +547,14 @@ export class StoriesRepo extends StoreRepo {
 
 	setStoryValue(storyId: string, key: string, value: JsonValue | null): void {
 		setStoryValue(this.db, storyId, key, value);
+	}
+
+	/** 宿主级全局键值（如全局插件默认开关），统一随 SQLite 主库持久化与备份。 */
+	getAppValue(key: string): JsonValue | null {
+		return getAppValue(this.db, key);
+	}
+
+	setAppValue(key: string, value: JsonValue | null): void {
+		setAppValue(this.db, key, value);
 	}
 }

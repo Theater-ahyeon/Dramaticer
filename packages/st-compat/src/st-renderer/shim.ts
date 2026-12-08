@@ -73,6 +73,7 @@ export interface StCardUiScriptInput {
 	readonly rendererId?: string;
 	readonly nodeId: string;
 	readonly characterName: string;
+	readonly userName?: string;
 	readonly raw: string;
 	readonly mvu: JsonValue;
 	readonly nativeState?: JsonValue;
@@ -106,6 +107,7 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		rendererId: input.rendererId ?? "st-helper-host",
 		nodeId: input.nodeId,
 		characterName: input.characterName,
+		userName: input.userName ?? "你",
 		raw: input.raw,
 		mvu: input.mvu,
 		nativeState: input.nativeState ?? {},

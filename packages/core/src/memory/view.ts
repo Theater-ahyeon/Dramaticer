@@ -1,14 +1,20 @@
 import { randomUUID } from "node:crypto";
 import type { MemoryEventsUowPort } from "../domain/ports.js";
+import type {
+	SceneBoundary,
+	SceneInformedVia,
+} from "../domain/scene-records.js";
 import {
 	editState,
 	readEffectiveEdits,
 	stateTargetOf,
 } from "../edits/index.js";
+import { normalizeEntityName } from "../entity.js";
 import { type JsonValue, isJsonObject } from "../json.js";
 import { userWillStableId } from "../ledger/user-will.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { StateDiff } from "../timeline.js";
+import { readAllPathEvents } from "./epistemic.js";
 import {
 	translateLedgerDisplayValue,
 	translateLedgerField,
@@ -72,6 +78,8 @@ export interface MemoryStateItem {
 
 export interface MemoryTimelineScene {
 	readonly id: string;
+	readonly startNodeId: string;
+	readonly boundary: SceneBoundary;
 	readonly title: string;
 	readonly floors: number;
 	readonly startFloorNo?: number | null;
@@ -80,6 +88,23 @@ export interface MemoryTimelineScene {
 	readonly summary: string;
 	readonly present: readonly string[];
 	readonly changes: readonly string[];
+	readonly cluesOpened: readonly {
+		readonly id: string;
+		readonly text: string;
+		readonly sourceNodeId: string | null;
+	}[];
+	readonly cluesClosed: readonly {
+		readonly id: string;
+		readonly text: string;
+		readonly sourceNodeId: string | null;
+	}[];
+	readonly informed: readonly {
+		readonly who: string;
+		readonly factId: string;
+		readonly factText: string;
+		readonly via: SceneInformedVia;
+		readonly sourceNodeId: string | null;
+	}[];
 	readonly locked: boolean;
 }
 
@@ -223,6 +248,7 @@ export function readMemoryState(
 }
 
 /** 时间线：当前路径上每一场的摘要；玩家改过的摘要以修改为准。 */
+/** 时间线：当前路径上每一场的可导航场次脊柱；玩家改过的摘要以修改为准。 */
 export function readMemoryTimeline(
 	store: StoryStore,
 	storyId: string,
@@ -230,6 +256,8 @@ export function readMemoryTimeline(
 ): MemoryTimelineScene[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	if (anchor === null) return [];
+	const archives = store.listSceneArchivesAlongPath(anchor);
+	if (archives.length === 0) return [];
 	const { floorOf } = indexPath(store, anchor);
 	const edits = readEffectiveEdits(store, storyId, anchor, "summary");
 	const reviewFloors = store
@@ -238,26 +266,156 @@ export function readMemoryTimeline(
 			const no = floorOf.get(r.nodeId);
 			return no === undefined ? [] : [no];
 		});
-	return store.listSceneArchivesAlongPath(anchor).map((archive, pos) => {
+	const hasClues = archives.some(
+		(a) => a.cluesOpened.length > 0 || a.cluesClosed.length > 0,
+	);
+	const hasInformed = archives.some((a) => a.informed.length > 0);
+	const summaryOf = (archive: (typeof archives)[number]): string => {
+		const edit = edits.get(archive.endNodeId);
+		return isJsonObject(edit?.value)
+			? str(edit.value.text, archive.summary)
+			: archive.summary;
+	};
+	const summaries = new Map(
+		archives.map((a) => [a.endNodeId, summaryOf(a)] as const),
+	);
+	const pathNodes =
+		hasClues || hasInformed ? store.getPathToNode(anchor).map((n) => n.id) : [];
+	const pathNodeIds = new Set(pathNodes);
+	const positionOf = new Map(pathNodes.map((id, index) => [id, index]));
+	const snapshotState =
+		hasClues || hasInformed ? store.getStateSnapshot(anchor).state : null;
+	const clues =
+		isJsonObject(snapshotState) && isJsonObject(snapshotState.clue)
+			? snapshotState.clue
+			: null;
+	const knowledgeTexts = new Map<string, Map<string, string>>();
+	if (isJsonObject(snapshotState) && isJsonObject(snapshotState.knowledge)) {
+		for (const [who, known] of Object.entries(snapshotState.knowledge)) {
+			if (!isJsonObject(known)) continue;
+			const byFact = new Map<string, string>();
+			for (const fact of Object.values(known)) {
+				if (
+					isJsonObject(fact) &&
+					typeof fact.factId === "string" &&
+					typeof fact.text === "string"
+				) {
+					byFact.set(fact.factId, fact.text);
+				}
+			}
+			knowledgeTexts.set(normalizeEntityName(who), byFact);
+		}
+	}
+	const eventFacts = hasInformed
+		? new Map(
+				readAllPathEvents(store, anchor).map(
+					(event) =>
+						[
+							event.id,
+							{ text: event.text, sourceNodeId: event.sourceNodeId },
+						] as const,
+				),
+			)
+		: new Map<string, { text: string; sourceNodeId: string }>();
+	const clueWriteNode = new Map<string, string>();
+	if (hasClues) {
+		for (const diff of store.getStateDiffsAlongPath(anchor)) {
+			if (
+				diff.op !== "set" ||
+				diff.path[0] !== "clue" ||
+				diff.path.length !== 3
+			) {
+				continue;
+			}
+			const id = diff.path[1];
+			const field = diff.path[2];
+			if (typeof id !== "string" || typeof field !== "string") continue;
+			if (field === "openedAt") clueWriteNode.set(`${id}:opened`, diff.nodeId);
+			else if (field === "status" && diff.value === "fulfilled") {
+				clueWriteNode.set(`${id}:closed`, diff.nodeId);
+			}
+		}
+	}
+	const readClue = (
+		id: string,
+		kind: "opened" | "closed",
+		archive: (typeof archives)[number],
+	) => {
+		if (clues === null) return null;
+		const entry = clues[id];
+		const from = positionOf.get(archive.startNodeId);
+		const to = positionOf.get(archive.endNodeId);
+		const written = clueWriteNode.get(`${id}:${kind}`);
+		const legacy = isJsonObject(entry)
+			? kind === "opened"
+				? entry.openedAt
+				: entry.updatedAt
+			: null;
+		const candidate =
+			written ??
+			(typeof legacy === "string" && pathNodeIds.has(legacy) ? legacy : null);
+		const at = candidate === null ? undefined : positionOf.get(candidate);
+		return {
+			id,
+			text:
+				isJsonObject(entry) && typeof entry.text === "string" ? entry.text : id,
+			sourceNodeId:
+				at !== undefined &&
+				from !== undefined &&
+				to !== undefined &&
+				at >= from &&
+				at <= to
+					? candidate
+					: null,
+		};
+	};
+	return archives.map((archive, pos) => {
 		const edit = edits.get(archive.endNodeId);
 		const startFloorNo = floorOf.get(archive.startNodeId) ?? null;
 		const endFloorNo = floorOf.get(archive.endNodeId) ?? null;
 		const ref = startFloorNo ?? endFloorNo ?? 0;
 		return {
 			id: archive.endNodeId,
+			startNodeId: archive.startNodeId,
+			boundary: archive.boundary,
 			title: `第 ${pos + 1} 场`,
 			floors: archive.floorCount,
 			startFloorNo,
 			endFloorNo,
 			chapterNo: 1 + reviewFloors.filter((f) => f < ref).length,
-			summary: isJsonObject(edit?.value)
-				? str(edit.value.text, archive.summary)
-				: archive.summary,
+			summary: summaryOf(archive),
 			present: archive.present,
 			changes: archive.stateChanges.map(
 				(c) =>
 					`${formatPathPrefix(c.path)}：${String(translateLedgerDisplayValue(c.change))}`,
 			),
+			cluesOpened: archive.cluesOpened
+				.map((id) => readClue(id, "opened", archive))
+				.filter((clue) => clue !== null),
+			cluesClosed: archive.cluesClosed
+				.map((id) => readClue(id, "closed", archive))
+				.filter((clue) => clue !== null),
+			informed: archive.informed.map((entry) => {
+				const eventFact = eventFacts.get(entry.factId);
+				const sourceNodeId = pathNodeIds.has(entry.factId)
+					? entry.factId
+					: eventFact !== undefined && pathNodeIds.has(eventFact.sourceNodeId)
+						? eventFact.sourceNodeId
+						: null;
+				return {
+					who: entry.who,
+					factId: entry.factId,
+					factText:
+						knowledgeTexts
+							.get(normalizeEntityName(entry.who))
+							?.get(entry.factId) ??
+						summaries.get(entry.factId) ??
+						eventFact?.text ??
+						entry.factId,
+					via: entry.via,
+					sourceNodeId,
+				};
+			}),
 			locked: edit?.locked === true,
 		};
 	});

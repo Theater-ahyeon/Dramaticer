@@ -106,8 +106,19 @@ export interface SceneKnowledge {
 	readonly facts: readonly SceneKnowledgeFact[];
 }
 
+const KNOWLEDGE_KEY_SEP = "\u0000";
+
 function knowledgeKey(who: string, factId: string): string {
-	return `${who}\u0000${factId}`;
+	return `${who}${KNOWLEDGE_KEY_SEP}${factId}`;
+}
+
+/** 拆开 knowledgeKey；投影按归一化名匹配时需要键里的原始名。 */
+export function splitKnowledgeKey(key: string): {
+	readonly who: string;
+	readonly factId: string;
+} {
+	const at = key.indexOf(KNOWLEDGE_KEY_SEP);
+	return { who: key.slice(0, at), factId: key.slice(at + 1) };
 }
 
 /**
@@ -182,7 +193,7 @@ export function readSceneKnowledge(
  * 旧的 `knowledge` 事实按楼层顺序叠加：条目 id 到 `factId` 的对应关系记在
  * 这里，删除时一并撤掉，位置用于判断得知发生在这一场之后。
  */
-function readKnowledgePositions(
+export function readKnowledgePositions(
 	store: StoryStore,
 	nodeId: string,
 	position: ReadonlyMap<string, number>,

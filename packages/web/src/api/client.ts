@@ -210,6 +210,10 @@ export class ApiClient {
 	readonly deleteStoryCheckpoint: MemoryApi["deleteStoryCheckpoint"];
 	readonly getStoryLedgerBounds: MemoryApi["getStoryLedgerBounds"];
 	readonly updateStoryLedgerBounds: MemoryApi["updateStoryLedgerBounds"];
+	readonly getKnowledge: MemoryApi["getKnowledge"];
+	readonly getEvidence: MemoryApi["getEvidence"];
+	readonly getRelationHistory: MemoryApi["getRelationHistory"];
+	readonly getStructuralCompare: MemoryApi["getStructuralCompare"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -410,6 +414,10 @@ export class ApiClient {
 		this.deleteStoryCheckpoint = memory.deleteStoryCheckpoint;
 		this.getStoryLedgerBounds = memory.getStoryLedgerBounds;
 		this.updateStoryLedgerBounds = memory.updateStoryLedgerBounds;
+		this.getKnowledge = memory.getKnowledge;
+		this.getEvidence = memory.getEvidence;
+		this.getRelationHistory = memory.getRelationHistory;
+		this.getStructuralCompare = memory.getStructuralCompare;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;

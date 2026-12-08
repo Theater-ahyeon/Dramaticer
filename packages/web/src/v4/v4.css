@@ -3721,6 +3721,19 @@ fieldset.send-kind {
 .pal footer .kbd {
 	margin-right: 3px;
 }
+.toast-stack {
+	align-items: center;
+	bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	left: 50%;
+	max-width: calc(100% - 32px);
+	pointer-events: none;
+	position: fixed;
+	translate: -50% 0;
+	z-index: 85;
+}
 .toast {
 	animation: toast-in 0.2s var(--ease);
 	background: var(--ink);
@@ -3728,14 +3741,20 @@ fieldset.send-kind {
 	box-shadow: var(--lift);
 	color: var(--bg);
 	font-size: var(--t-sm);
-	left: 50%;
-	bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-	max-width: calc(100% - 32px);
+	max-width: 100%;
 	padding: 10px 18px;
-	position: fixed;
+	pointer-events: auto;
 	text-align: center;
-	translate: -50% 0;
-	z-index: 85;
+}
+.offline-banner {
+	background: var(--bad-wash);
+	border-bottom: 1px solid color-mix(in srgb, var(--bad) 30%, transparent);
+	color: var(--bad);
+	display: block;
+	font-size: var(--t-sm);
+	font-weight: 500;
+	padding: 8px 16px;
+	text-align: center;
 }
 @keyframes toast-in {
 	from {
@@ -5091,6 +5110,12 @@ fieldset.new-story-modes {
 	font-size: var(--t-xs);
 	line-height: 1.7;
 	margin: 2px 0 0;
+}
+.dirage {
+	color: var(--muted);
+	font-size: var(--t-xs);
+	line-height: 1.5;
+	margin: 3px 0 0;
 }
 .dirctl {
 	align-items: center;
@@ -7260,6 +7285,10 @@ fieldset.new-story-modes {
 @media (hover: none) {
 	.book-hover-ops {
 		opacity: 0.92;
+	}
+	.flr-hover-tools {
+		opacity: 0.92;
+		pointer-events: auto;
 	}
 	.book-pin-btn,
 	.book-archive-btn {

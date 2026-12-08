@@ -1,0 +1,296 @@
+import type {
+	EvidenceDetail,
+	EvidenceEdit,
+	EvidenceRelated,
+	EvidenceVersion,
+	EvidenceView,
+} from "@dramaticer/protocol";
+import { useEffect, useId } from "react";
+import { localizeDisplayValue } from "./memory-localize";
+import { TLink, useHorizontalScrollAffordance } from "./ui";
+import "./EvidencePanel.css";
+
+function formatValue(value: unknown): string {
+	if (value === null) return "无";
+	if (typeof value === "string") return String(localizeDisplayValue(value));
+	return JSON.stringify(value) ?? String(value);
+}
+
+function FloorLink({
+	storyId,
+	nodeId,
+	floorNo,
+	context,
+}: {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly floorNo: number | null;
+	readonly context: string;
+}) {
+	if (floorNo === null) return <span>楼层未记录</span>;
+	return (
+		<TLink
+			className="evidence-source"
+			aria-label={`${context}：第 ${floorNo} 楼`}
+			to={`/stories/${encodeURIComponent(storyId)}/play?node=${encodeURIComponent(nodeId)}`}
+		>
+			第 {floorNo} 楼
+		</TLink>
+	);
+}
+
+function HistoryRow({
+	storyId,
+	version,
+}: {
+	readonly storyId: string;
+	readonly version: EvidenceVersion;
+}) {
+	return (
+		<li className="evidence-row" data-floor={version.floorNo ?? ""}>
+			<div className="evidence-row-head">
+				<FloorLink
+					storyId={storyId}
+					nodeId={version.nodeId}
+					floorNo={version.floorNo}
+					context="查看变化历史来源"
+				/>
+				<span data-op={version.op}>{version.op}</span>
+			</div>
+			<p className="evidence-value">{formatValue(version.value)}</p>
+			{version.reason === null ? null : (
+				<p className="evidence-meta">原因：{version.reason}</p>
+			)}
+			<p className="evidence-meta">来源：{version.source}</p>
+		</li>
+	);
+}
+
+function RelatedRow({
+	storyId,
+	related,
+}: {
+	readonly storyId: string;
+	readonly related: EvidenceRelated;
+}) {
+	return (
+		<li className="evidence-row">
+			<p>{related.text}</p>
+			<FloorLink
+				storyId={storyId}
+				nodeId={related.nodeId}
+				floorNo={related.floorNo}
+				context="查看关联事件来源"
+			/>
+		</li>
+	);
+}
+
+function EditRow({ edit }: { readonly edit: EvidenceEdit }) {
+	return (
+		<li className="evidence-row">
+			<p>{edit.text}</p>
+			<p className="evidence-meta">
+				{edit.floorNo === null ? "楼层未记录" : `第 ${edit.floorNo} 楼`}
+				{edit.locked ? " · 已锁定" : ""}
+			</p>
+		</li>
+	);
+}
+
+function DetailView({
+	storyId,
+	selected,
+}: {
+	readonly storyId: string;
+	readonly selected: EvidenceDetail;
+}) {
+	const baseId = useId();
+	return (
+		<>
+			<section
+				className="evidence-section"
+				aria-labelledby={`${baseId}-quote-title`}
+			>
+				<h3 id={`${baseId}-quote-title`}>逐字出处</h3>
+				{selected.quote === null ? (
+					<p className="evidence-empty">没有逐字出处记录</p>
+				) : (
+					<figure className="evidence-quote">
+						<blockquote>{selected.quote.text}</blockquote>
+						<figcaption>
+							<FloorLink
+								storyId={storyId}
+								nodeId={selected.quote.nodeId}
+								floorNo={selected.quote.floorNo}
+								context="查看逐字出处"
+							/>
+						</figcaption>
+					</figure>
+				)}
+			</section>
+
+			<section
+				className="evidence-section"
+				aria-labelledby={`${baseId}-history-title`}
+			>
+				<h3 id={`${baseId}-history-title`}>变化历史</h3>
+				{selected.history.length === 0 ? (
+					<p className="evidence-empty">没有变化记录。</p>
+				) : (
+					<ol className="evidence-list" aria-label="状态变化历史">
+						{selected.history.map((version, index) => (
+							<HistoryRow
+								key={`${version.nodeId}:${version.floorNo}:${index}`}
+								storyId={storyId}
+								version={version}
+							/>
+						))}
+					</ol>
+				)}
+			</section>
+
+			<section
+				className="evidence-section"
+				aria-labelledby={`${baseId}-related-title`}
+			>
+				<h3 id={`${baseId}-related-title`}>同场关联</h3>
+				<p className="evidence-scope">
+					关联，非因果。仅列出同一场次中已有文本记录的事件。
+				</p>
+				{selected.related.length === 0 ? (
+					<p className="evidence-empty">没有同场关联记录。</p>
+				) : (
+					<ul className="evidence-list" aria-label="同场关联事件">
+						{selected.related.map((related) => (
+							<RelatedRow
+								key={related.id}
+								storyId={storyId}
+								related={related}
+							/>
+						))}
+					</ul>
+				)}
+			</section>
+
+			{selected.edits.length === 0 ? null : (
+				<section
+					className="evidence-section"
+					aria-labelledby={`${baseId}-edits-title`}
+				>
+					<h3 id={`${baseId}-edits-title`}>玩家修改</h3>
+					<ul className="evidence-list" aria-label="玩家修改记录">
+						{selected.edits.map((edit, index) => (
+							<EditRow
+								key={`${edit.nodeId}:${edit.floorNo}:${index}`}
+								edit={edit}
+							/>
+						))}
+					</ul>
+				</section>
+			)}
+		</>
+	);
+}
+
+/** 一条状态事实的出处与变化；全部内容从已有记录派生（零 LLM）。 */
+export function EvidencePanel({
+	storyId,
+	data,
+	error,
+	loading,
+	onReload,
+	onSelect,
+}: {
+	readonly storyId: string;
+	readonly data: EvidenceView | null;
+	readonly error: string | null;
+	readonly loading: boolean;
+	readonly onReload: () => void;
+	readonly onSelect: (target: string) => void;
+}) {
+	const panelId = useId();
+	const listRef = useHorizontalScrollAffordance<HTMLDivElement>(
+		`${data?.nodeId ?? ""}:${data?.items.length ?? 0}`,
+	);
+	const selectedTarget = data?.selected?.path.join("/") ?? null;
+	useEffect(() => {
+		if (selectedTarget === null) return;
+		listRef.current
+			?.querySelector('[aria-selected="true"]')
+			?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [selectedTarget, listRef]);
+
+	if (error !== null) {
+		return (
+			<div className="evidence-panel evidence-error" role="alert">
+				<span>{error}</span>
+				<button type="button" className="btn ghost sm" onClick={onReload}>
+					重试
+				</button>
+			</div>
+		);
+	}
+	if (data === null) return <p className="v4empty">正在读取事证…</p>;
+	const items = data.items;
+	const selected = data.selected;
+	return (
+		<div className="evidence-panel">
+			<p className="evidence-scope">只核对来源与变化，不推断发生原因。</p>
+			{items.length === 0 ? (
+				<p className="evidence-empty">还没有可核对的状态事实。</p>
+			) : (
+				<>
+					<div
+						className="evidence-items"
+						role="tablist"
+						aria-label="选择状态事实"
+						ref={listRef}
+					>
+						{items.map((item, index) => (
+							<button
+								type="button"
+								role="tab"
+								key={item.target}
+								id={`${panelId}-item-${index}`}
+								aria-selected={item.target === selectedTarget}
+								tabIndex={
+									item.target === selectedTarget ||
+									(selectedTarget === null && index === 0)
+										? 0
+										: -1
+								}
+								onClick={() => onSelect(item.target)}
+							>
+								<span className="evidence-item-label">{item.label}</span>
+								<span className="evidence-item-value">
+									{formatValue(item.value)}
+								</span>
+								<span className="evidence-item-floor">
+									第 {item.floorNo} 楼
+								</span>
+							</button>
+						))}
+					</div>
+					{selected === null ? (
+						<p className="evidence-empty">
+							选择一项状态事实，核对它的出处与变化。
+						</p>
+					) : (
+						<div
+							className="evidence-detail"
+							role="tabpanel"
+							id={`${panelId}-detail`}
+							aria-labelledby={`${panelId}-item-${items.findIndex((item) => item.target === selectedTarget)}`}
+						>
+							<DetailView storyId={storyId} selected={selected} />
+						</div>
+					)}
+				</>
+			)}
+			{loading ? <span className="evidence-loading">正在更新…</span> : null}
+		</div>
+	);
+}
+
+export default EvidencePanel;

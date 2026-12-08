@@ -283,3 +283,30 @@ export function setStoryValue(
 		ON CONFLICT (story_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
 	).run(storyId, key, JSON.stringify(value), new Date().toISOString());
 }
+
+/** 读取宿主级全局键值（单 SQLite 文件持久化，随数据库备份一致迁移）。 */
+export function getAppValue(
+	db: Database.Database,
+	key: string,
+): JsonValue | null {
+	const row = db.prepare("SELECT value FROM app_kv WHERE key = ?").get(key) as
+		| { value: string }
+		| undefined;
+	return row === undefined ? null : (JSON.parse(row.value) as JsonValue);
+}
+
+/** 写入或删除宿主级全局键值。 */
+export function setAppValue(
+	db: Database.Database,
+	key: string,
+	value: JsonValue | null,
+): void {
+	if (value === null) {
+		db.prepare("DELETE FROM app_kv WHERE key = ?").run(key);
+		return;
+	}
+	db.prepare(
+		`INSERT INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+	).run(key, JSON.stringify(value), new Date().toISOString());
+}

@@ -43,6 +43,7 @@ import {
 	createStTextTransformTester,
 	createStWorldbookPluginFactory,
 } from "./subplugins/index.js";
+import { resolveStoryUserName } from "./subplugins/persona-name.js";
 
 const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 	id: "st-card-ui",
@@ -69,6 +70,7 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 	): RegisteredFloorRenderer | null {
 		const definition = createStCardFloorRenderer(
 			readStCardUiConfig(store, storyId),
+			{ userName: resolveStoryUserName(store, storyId, "你") },
 		);
 		return definition === null ? null : { plugin: "st-card-ui", definition };
 	},
@@ -111,6 +113,7 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			rendererId: ST_HELPER_RENDERER_ID,
 			nodeId: input.headNodeId ?? storyId,
 			characterName: config.characterName,
+			userName: resolveStoryUserName(store, storyId, "你"),
 			raw: "",
 			mvu,
 			nativeState: input.nativeProjection,

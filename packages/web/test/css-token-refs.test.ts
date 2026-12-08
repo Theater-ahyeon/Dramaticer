@@ -10,6 +10,11 @@ const CSS_FILES = [
 	"panels.css",
 	"WorldsmithStudio.css",
 	"PresetLibrary.css",
+	"KnowledgePanel.css",
+	"EvidencePanel.css",
+	"RelationPanel.css",
+	"BranchCompare.css",
+	"MemoryTimeline.css",
 ] as const;
 
 function walk(dir: URL, ext: string): URL[] {

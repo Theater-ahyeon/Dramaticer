@@ -36,10 +36,29 @@ export interface StagedWorldAxiom {
 
 export const WORLD_CODEX_STAGED_AXIOMS_KV_KEY = "world_codex.staged_axioms";
 
+export const GLOBAL_PLUGIN_SETTINGS_KV_KEY = "global.plugins";
+
 const GLOBAL_PLUGIN_SETTINGS_CACHE = new WeakMap<
 	object,
 	Record<string, boolean>
 >();
+
+interface AppKvCapableStore {
+	getAppValue(key: string): JsonValue | null;
+	setAppValue(key: string, value: JsonValue | null): void;
+}
+
+function asAppKvStore(store: object): AppKvCapableStore | null {
+	if (
+		"getAppValue" in store &&
+		typeof store.getAppValue === "function" &&
+		"setAppValue" in store &&
+		typeof store.setAppValue === "function"
+	) {
+		return store as AppKvCapableStore;
+	}
+	return null;
+}
 
 function resolveGlobalPluginFilePath(store: object): string | null {
 	if (
@@ -68,12 +87,26 @@ function sanitizeGlobalPluginRecord(raw: unknown): Record<string, boolean> {
 	return clean;
 }
 
-/** 读取宿主级全局插件默认开关（优先读内存缓存，文件库持久化至 `<dbPath>.plugins.json`）。 */
+/**
+ * 读取宿主级全局插件默认开关：
+ * - 优先走内存缓存与 SQLite `app_kv` 单库持久化（随数据库备份/恢复一致迁移）；
+ * - 首次从旧版 `<dbPath>.plugins.json` 升级时自动读入并迁入 SQLite。
+ */
 export function readGlobalPluginSettings(
 	store: object,
 ): Record<string, boolean> {
 	const cached = GLOBAL_PLUGIN_SETTINGS_CACHE.get(store);
 	if (cached !== undefined) return { ...cached };
+
+	const kvStore = asAppKvStore(store);
+	if (kvStore !== null) {
+		const raw = kvStore.getAppValue(GLOBAL_PLUGIN_SETTINGS_KV_KEY);
+		if (raw !== null) {
+			const loaded = sanitizeGlobalPluginRecord(raw);
+			GLOBAL_PLUGIN_SETTINGS_CACHE.set(store, loaded);
+			return { ...loaded };
+		}
+	}
 
 	const filePath = resolveGlobalPluginFilePath(store);
 	let loaded: Record<string, boolean> = {};
@@ -84,12 +117,19 @@ export function readGlobalPluginSettings(
 		} catch {
 			loaded = {};
 		}
+		if (kvStore !== null && Object.keys(loaded).length > 0) {
+			try {
+				kvStore.setAppValue(GLOBAL_PLUGIN_SETTINGS_KV_KEY, loaded);
+			} catch {
+				// 只读打开或并发升级失败时仍保留读取结果。
+			}
+		}
 	}
 	GLOBAL_PLUGIN_SETTINGS_CACHE.set(store, loaded);
 	return { ...loaded };
 }
 
-/** 写入或合并宿主级全局插件开关；返回最新完整映射。 */
+/** 写入或合并宿主级全局插件开关；持久化到 SQLite `app_kv` 并返回最新完整映射。 */
 export function updateGlobalPluginSettings(
 	store: object,
 	patch: Readonly<Record<string, boolean>>,
@@ -100,6 +140,11 @@ export function updateGlobalPluginSettings(
 		...sanitizeGlobalPluginRecord(patch),
 	};
 	GLOBAL_PLUGIN_SETTINGS_CACHE.set(store, next);
+	const kvStore = asAppKvStore(store);
+	if (kvStore !== null) {
+		kvStore.setAppValue(GLOBAL_PLUGIN_SETTINGS_KV_KEY, next);
+		return { ...next };
+	}
 	const filePath = resolveGlobalPluginFilePath(store);
 	if (filePath !== null) {
 		writeFileSync(filePath, JSON.stringify(next, null, 2), "utf8");

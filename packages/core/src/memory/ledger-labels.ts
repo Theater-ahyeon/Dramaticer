@@ -69,6 +69,46 @@ export const LEDGER_FIELD_LABELS: Readonly<Record<string, string>> = {
 	openedAt: "开启时间",
 	updatedAt: "更新时间",
 	log: "流转记录",
+	role: "角色定位",
+	roleinstory: "故事角色定位",
+	category: "分类",
+	kind: "类型",
+	importance: "重要度",
+	priority: "优先级",
+	faction: "阵营",
+	occupation: "职业",
+	personality: "性格",
+	goal: "目标",
+	goals: "目标",
+	secret: "秘密",
+	secrets: "秘密",
+	inventory: "随身物品",
+	items: "随身物品",
+	equipment: "装备",
+	weapon: "武器",
+	money: "金钱",
+	gold: "金币",
+	energy: "精力",
+	stamina: "体力",
+	sanity: "理智",
+	emotion: "情绪",
+	mp: "魔力",
+	state: "状态",
+	affectioninner: "内在好感",
+	affectionouter: "外在好感",
+	relation: "关系",
+	relationship: "关系",
+	turningpoint: "转折点",
+	present: "在场",
+	active: "活跃状态",
+	summary: "摘要",
+	notes: "备注",
+	level: "等级",
+	score: "评分",
+	favorability: "好感度",
+	loyalty: "忠诚度",
+	suspicion: "怀疑度",
+	fear: "恐惧度",
 };
 
 export const LEDGER_VALUE_LABELS: Readonly<Record<string, string>> = {
@@ -77,6 +117,7 @@ export const LEDGER_VALUE_LABELS: Readonly<Record<string, string>> = {
 	open: "未解",
 	progress: "推进中",
 	advancing: "推进中",
+	in_progress: "推进中",
 	fulfilled: "已兑现",
 	resolved: "已解决",
 	abandoned: "已放弃",
@@ -87,6 +128,54 @@ export const LEDGER_VALUE_LABELS: Readonly<Record<string, string>> = {
 	preference: "你的偏好",
 	boundary: "你的底线",
 	correction: "你纠正过",
+	major: "重要",
+	npc: "配角",
+	ally: "盟友",
+	enemy: "敌对",
+	rival: "对手",
+	villain: "反派",
+	neutral: "中立",
+	friendly: "友善",
+	hostile: "敌意",
+	wary: "戒备",
+	suspicious: "起疑",
+	calm: "平静",
+	anxious: "焦躁",
+	angry: "愤怒",
+	sad: "低落",
+	happy: "愉悦",
+	character: "人物",
+	location: "地点",
+	item: "物件",
+	faction: "势力",
+	lore: "常识",
+	event: "事件",
+	unknown: "未分类",
+	other: "其他",
+	closed: "已关闭",
+	done: "已完成",
+	completed: "已完成",
+	pending: "待定",
+	active: "活跃",
+	inactive: "停用",
+	disabled: "已停用",
+	enabled: "已启用",
+	alive: "存活",
+	dead: "身亡",
+	injured: "受伤",
+	healthy: "健康",
+	normal: "正常",
+	present: "在场",
+	absent: "不在场",
+	true: "是",
+	false: "否",
+	yes: "是",
+	no: "否",
+	none: "无",
+	null: "无",
+	low: "低",
+	medium: "中",
+	high: "高",
 };
 
 export function translateLedgerSegment(segment: string): string {
@@ -96,7 +185,12 @@ export function translateLedgerSegment(segment: string): string {
 }
 
 export function translateLedgerField(field: string): string {
-	return LEDGER_FIELD_LABELS[field] ?? LEDGER_NAMESPACE_LABELS[field] ?? field;
+	return (
+		LEDGER_FIELD_LABELS[field] ??
+		LEDGER_FIELD_LABELS[field.toLowerCase()] ??
+		LEDGER_NAMESPACE_LABELS[field] ??
+		field
+	);
 }
 
 export function translateLedgerOwner(path: readonly string[]): string {
@@ -110,7 +204,11 @@ export function translateLedgerDisplayValue(value: unknown): unknown {
 		return value ? "是" : "否";
 	}
 	if (typeof value === "string") {
-		return LEDGER_VALUE_LABELS[value] ?? value;
+		return (
+			LEDGER_VALUE_LABELS[value] ??
+			LEDGER_VALUE_LABELS[value.toLowerCase()] ??
+			value
+		);
 	}
 	return value;
 }

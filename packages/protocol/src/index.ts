@@ -12,6 +12,7 @@ export * from "./import-audit.js";
 export * from "./lan.js";
 export * from "./living-world.js";
 export * from "./lore-batch.js";
+export * from "./memory-views.js";
 export * from "./panels.js";
 export * from "./persona-interop.js";
 export * from "./personas.js";

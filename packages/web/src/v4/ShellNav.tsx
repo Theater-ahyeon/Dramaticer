@@ -495,6 +495,16 @@ export function ShellNav({
 						role="menuitem"
 						onClick={() => {
 							onCloseTools();
+							onOpenPalette();
+						}}
+					>
+						命令面板
+					</button>
+					<button
+						type="button"
+						role="menuitem"
+						onClick={() => {
+							onCloseTools();
 							onOpenShortcuts();
 						}}
 					>

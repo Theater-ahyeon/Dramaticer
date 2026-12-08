@@ -1,6 +1,8 @@
 import type { FloorCandidate, NodeCandidatesView } from "@dramaticer/protocol";
 import {
 	type ReactNode,
+	Suspense,
+	lazy,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -10,6 +12,10 @@ import { api } from "../../api";
 import { extractCleanProse } from "../../v4/play-bookmarks";
 import { computeTextDiff } from "../../v4/text-diff";
 import { errorText, isImeComposing, useToast } from "../../v4/ui";
+
+const LazyStructuralComparePanel = lazy(
+	() => import("../../v4/StructuralComparePanel"),
+);
 
 const PAGE_SIZE = 10;
 
@@ -272,6 +278,7 @@ export function resolveCandidateCharCount(
  */
 export function FloorSwipeControl({
 	nodeId,
+	storyId,
 	currentRaw,
 	candidateCount,
 	candidateIndex,
@@ -300,7 +307,9 @@ export function FloorSwipeControl({
 		readonly ordinal: number;
 		readonly text: string;
 	} | null>(null);
-	const [compareMode, setCompareMode] = useState<"side" | "diff">("side");
+	const [compareMode, setCompareMode] = useState<"side" | "diff" | "struct">(
+		"side",
+	);
 	const [collapseUnchanged, setCollapseUnchanged] = useState(true);
 	const [composerMode, setComposerMode] = useState<"swipe" | "edit" | null>(
 		null,
@@ -721,6 +730,14 @@ export function FloorSwipeControl({
 														>
 															逐字差异
 														</button>
+														<button
+															type="button"
+															className="btn ghost sm"
+															aria-pressed={compareMode === "struct"}
+															onClick={() => setCompareMode("struct")}
+														>
+															结构后果
+														</button>
 													</fieldset>
 													<button
 														type="button"
@@ -743,7 +760,19 @@ export function FloorSwipeControl({
 													</button>
 												</div>
 											</div>
-											{compareMode === "diff" ? (
+											{compareMode === "struct" ? (
+												<Suspense
+													fallback={
+														<p className="v4empty">正在对照结构化后果…</p>
+													}
+												>
+													<LazyStructuralComparePanel
+														storyId={storyId}
+														aNodeId={nodeId}
+														bNodeId={compareTarget.id}
+													/>
+												</Suspense>
+											) : compareMode === "diff" ? (
 												<CandidateDiffView
 													baseRaw={baseText}
 													targetRaw={compareTarget.text}

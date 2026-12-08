@@ -29,6 +29,7 @@ import {
 } from "../st-ejs/index.js";
 import type { StWorldInfo, StWorldInfoEntry } from "../world-info.js";
 import { readArchivedWorldBooks } from "./importer.js";
+import { resolveStoryUserName } from "./persona-name.js";
 
 export const ST_WORLDBOOK_PLUGIN_ID = "compat.st-worldbook";
 export const ST_WORLDBOOK_TIMED_EFFECTS_KV_KEY =
@@ -182,11 +183,16 @@ async function renderOptionalEjsContent(
 	}
 }
 
+interface EjsTurnMessage {
+	readonly role: "system" | "user" | "assistant";
+	readonly content: string;
+}
+
 function buildEjsRuntimeForTurn(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null,
-	messages: readonly string[],
+	messages: readonly EjsTurnMessage[],
 ): StEjsRuntime | null {
 	const snapshot = nodeId === null ? {} : store.getStateSnapshot(nodeId).state;
 	const mvuRaw =
@@ -200,10 +206,10 @@ function buildEjsRuntimeForTurn(
 				$native: nativeProj,
 			},
 		},
-		messages: messages.map((content, idx) => ({
+		messages: messages.map((msg, idx) => ({
 			id: idx,
-			role: idx % 2 === 0 ? "user" : "assistant",
-			content,
+			role: msg.role,
+			content: msg.content,
 		})),
 	});
 }
@@ -346,7 +352,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				readonly activation: StWorldInfoActivation | null;
 				readonly constantKeys: ReadonlySet<string>;
 				readonly entryNameByKey: ReadonlyMap<string, string>;
-				readonly messages: readonly string[];
+				readonly ejsMessages: readonly EjsTurnMessage[];
 			} => {
 				const archived = readArchivedWorldBooks(store, storyId);
 				const worlds =
@@ -358,7 +364,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						activation: null,
 						constantKeys: new Set(),
 						entryNameByKey: new Map(),
-						messages: [],
+						ejsMessages: [],
 					};
 				}
 
@@ -374,11 +380,20 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				}
 
 				const path = nodeId === null ? [] : store.getPathToNode(nodeId);
-				const messages = [...path].reverse().map((node) => node.raw);
+				const scanMessages = [...path].reverse().map((node) => node.raw);
+				const ejsMessages: EjsTurnMessage[] = path.map((node) => ({
+					role:
+						node.role === "system" ||
+						node.role === "user" ||
+						node.role === "assistant"
+							? node.role
+							: "assistant",
+					content: node.raw,
+				}));
 				const settings = store.getStorySettings(storyId);
 				const macroEngine = createStMacroEngine({
 					char: settings.cardName ?? "角色",
-					user: "玩家",
+					user: resolveStoryUserName(store, storyId, "玩家"),
 					maxMacroRecursionDepth: 8,
 					maxMacroExpansions: 200,
 				});
@@ -386,7 +401,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				const timedEffects = readTimedEffectsByBranch(store, storyId, nodeId);
 				const activation = activateStWorldInfo({
 					worlds,
-					messages,
+					messages: scanMessages,
 					chatLength: path.length,
 					settings: {
 						recursive: true,
@@ -401,7 +416,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					substitute: macroEngine.substitute,
 				});
 
-				return { activation, constantKeys, entryNameByKey, messages };
+				return { activation, constantKeys, entryNameByKey, ejsMessages };
 			};
 
 			const prepareSyncFallbackForNode = (
@@ -471,7 +486,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						? Date.now() + Math.max(1, remainingBudget - 5)
 						: undefined;
 
-				const { activation, constantKeys, entryNameByKey, messages } =
+				const { activation, constantKeys, entryNameByKey, ejsMessages } =
 					runSyncActivation(request.nodeId, request.budgetTokens, deadline);
 
 				if (activation === null) {
@@ -507,7 +522,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 							store,
 							storyId,
 							request.nodeId,
-							messages,
+							ejsMessages,
 						);
 						if (ejsRuntime !== null && request.budget !== undefined) {
 							ejsSandbox = createStEjsSandbox({ runtime: ejsRuntime });

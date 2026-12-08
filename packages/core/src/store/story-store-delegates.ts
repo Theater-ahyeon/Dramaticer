@@ -113,6 +113,8 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"findStoryUsingContextTemplate",
 		"getStoryValue",
 		"setStoryValue",
+		"getAppValue",
+		"setAppValue",
 	],
 	entities: [
 		"upsertEntity",

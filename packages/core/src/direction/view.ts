@@ -20,7 +20,7 @@ import {
 	readMilestoneDeviation,
 } from "./deviations.js";
 import type { DirectorLineKind, DirectorLineState } from "./lines.js";
-import { DIRECTOR_LINE_KIND_LABELS } from "./lines.js";
+import { DIRECTOR_LINE_KIND_LABELS, directorLineRemaining } from "./lines.js";
 
 /** 「想发生的」一栏里的条目种类。 */
 export const DIRECTION_WANT_KINDS = [
@@ -72,6 +72,10 @@ export interface DirectionOpenItem {
 	readonly muted: boolean;
 	/** 引入时的助手楼层深度；越老越小。 */
 	readonly introducedDepth: number;
+	/** 距最近一次触及已过去的助手楼层数。 */
+	readonly stagnantFloors: number;
+	/** 距倒计时到点还剩多少拍；没有倒计时时为 null，负数表示已到点。 */
+	readonly remaining: number | null;
 }
 
 /** 推进菜单里的一个方向：从走向页的两栏或扩展贡献里取，越老越靠前。 */
@@ -322,6 +326,7 @@ export function readDirectionView(
 				);
 	const depths =
 		head === null ? new Map<string, number>() : pathDepths(store, head);
+	const headDepth = head === null ? 0 : (depths.get(head) ?? 0);
 	const noteEdits =
 		head === null
 			? new Map()
@@ -410,6 +415,8 @@ export function readDirectionView(
 			locked: edit?.locked === true,
 			muted: muted.has(state.line.id),
 			introducedDepth: state.openedDepth,
+			stagnantFloors: Math.max(0, headDepth - state.lastTouchedDepth),
+			remaining: directorLineRemaining(state, headDepth),
 		});
 	}
 	if (head !== null) {
@@ -432,6 +439,8 @@ export function readDirectionView(
 				locked: edit?.locked === true,
 				muted: false,
 				introducedDepth: noteDepth,
+				stagnantFloors: Math.max(0, headDepth - noteDepth),
+				remaining: null,
 			});
 		}
 	}

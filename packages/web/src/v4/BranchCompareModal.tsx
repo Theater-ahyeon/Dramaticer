@@ -2,7 +2,15 @@ import type {
 	BranchCompareSide,
 	BranchCompareView,
 } from "@dramaticer/protocol";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { branchCompareApi } from "../api/branch-compare-api";
 import { isAbortError } from "../api/http";
 import {
@@ -15,6 +23,10 @@ import {
 	formatBranchStateValue,
 } from "./branch-tree-layout";
 import { errorText } from "./ui";
+
+const LazyStructuralComparePanel = lazy(
+	() => import("./StructuralComparePanel"),
+);
 
 export interface BranchCompareModalProps {
 	readonly open: boolean;
@@ -68,6 +80,7 @@ export function BranchCompareModal({
 	const [onlyChanges, setOnlyChanges] = useState(true);
 	const [kindFilter, setKindFilter] = useState<BranchDiffFilterKind>("all");
 	const [switchingId, setSwitchingId] = useState<string | null>(null);
+	const [showStructural, setShowStructural] = useState(false);
 
 	useEffect(() => {
 		if (reloadTick < 0) return;
@@ -399,6 +412,32 @@ export function BranchCompareModal({
 								</section>
 							)}
 						</section>
+						{storyId ? (
+							<section className="brcmp-card" aria-label="剧情线与知情差异">
+								<div className="brcmp-row">
+									<h2 className="brcmp-h2">剧情线与知情差异</h2>
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-expanded={showStructural}
+										onClick={() => setShowStructural((prev) => !prev)}
+									>
+										{showStructural ? "收起" : "展开对照"}
+									</button>
+								</div>
+								{showStructural ? (
+									<Suspense
+										fallback={<p className="muted">正在加载结构化对照…</p>}
+									>
+										<LazyStructuralComparePanel
+											storyId={storyId}
+											aNodeId={leftNodeId}
+											bNodeId={rightNodeId}
+										/>
+									</Suspense>
+								) : null}
+							</section>
+						) : null}
 					</>
 				) : null}
 			</div>

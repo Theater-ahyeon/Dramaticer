@@ -10,6 +10,7 @@ import {
 	useState,
 } from "react";
 import { LedgerBoundsPanel } from "./LedgerBoundsPanel";
+import { TimelineSceneExtras } from "./MemorySubViews";
 import {
 	type TimelineChapterGroup,
 	type TimelineSceneEntry,
@@ -194,6 +195,7 @@ export function MemoryStateTab({
 	data,
 	focus,
 	fieldErrorKey,
+	onInspectEvidence,
 	onWrite,
 	problem,
 }: {
@@ -201,6 +203,7 @@ export function MemoryStateTab({
 	readonly data: MemoryView;
 	readonly focus: string | null;
 	readonly fieldErrorKey: string | null;
+	readonly onInspectEvidence?: (target: string) => void;
 	readonly onWrite: WriteMemoryFn;
 	readonly problem: ProblemRenderer;
 }) {
@@ -408,6 +411,18 @@ export function MemoryStateTab({
 											>
 												历史 {item.history.length}
 											</button>
+											{onInspectEvidence === undefined ? null : (
+												<>
+													{" "}
+													<button
+														type="button"
+														className="btn ghost sm"
+														onClick={() => onInspectEvidence(item.target)}
+													>
+														事证
+													</button>
+												</>
+											)}
 										</td>
 									</tr>
 									{fieldErrorKey === item.target ? (
@@ -1158,6 +1173,15 @@ export function MemoryTimelineTab({
 												</li>
 											))}
 										</ul>
+										<TimelineSceneExtras
+											storyId={storyId}
+											sceneId={scene.id}
+											startNodeId={scene.startNodeId}
+											boundary={scene.boundary}
+											cluesOpened={scene.cluesOpened}
+											cluesClosed={scene.cluesClosed}
+											informed={scene.informed}
+										/>
 									</details>
 								);
 							})}

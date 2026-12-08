@@ -39,6 +39,7 @@ export const ST_CARD_UI_STYLE = `.st-card-ui { color: inherit; font: inherit; li
  */
 export function createStCardFloorRenderer(
 	config: StCardUiConfig | null,
+	options?: { readonly userName?: string },
 ): FloorRendererDefinition | null {
 	if (config === null) return null;
 	const regexActive = config.regexEnabled && config.regexes.length > 0;
@@ -113,6 +114,7 @@ export function createStCardFloorRenderer(
 					rendererId: id,
 					nodeId: input.nodeId,
 					characterName: config.characterName,
+					...(options?.userName ? { userName: options.userName } : {}),
 					raw: input.raw,
 					mvu,
 					nativeState,

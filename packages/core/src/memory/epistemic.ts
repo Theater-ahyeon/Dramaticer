@@ -1,3 +1,4 @@
+import { MAX_MEMORY_EVENT_LIMIT, type MemoryEvent } from "../domain/memory.js";
 import type { CodexSecret } from "../domain/world-codex.js";
 import { readEffectiveEdits } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
@@ -157,11 +158,33 @@ function projectCodexSecret(
 	};
 }
 
+export interface MemorySecretsOptions {
+	/** 玩家查看的完整视图读全路径事件；上下文组装保留默认窗口防失控。 */
+	readonly allEvents?: boolean;
+}
+
+/** 事件按根到锚点排序分页；完整视图必须读全路径，不能停在第一页。 */
+export function readAllPathEvents(
+	store: StoryStore,
+	anchor: string,
+): MemoryEvent[] {
+	const events: MemoryEvent[] = [];
+	for (;;) {
+		const page = store.getEventsForPath(anchor, {
+			limit: MAX_MEMORY_EVENT_LIMIT,
+			offset: events.length,
+		});
+		events.push(...page);
+		if (page.length < MAX_MEMORY_EVENT_LIMIT) return events;
+	}
+}
+
 /** 读取当前路径上的秘密投影：自动记录受限事件、图谱秘密与玩家修改表条目。 */
 export function readMemorySecrets(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null = null,
+	options: MemorySecretsOptions = {},
 ): MemorySecret[] {
 	const anchor = requireAnchor(store, storyId, nodeId);
 	const edits = readEffectiveEdits(store, storyId, anchor, "secret");
@@ -174,7 +197,10 @@ export function readMemorySecrets(
 		anchor === null ? new Map() : readKnowledgeFactsByFactId(store, anchor);
 
 	if (anchor !== null) {
-		const events = store.getEventsForPath(anchor, { limit: 1000 });
+		const events =
+			options.allEvents === true
+				? readAllPathEvents(store, anchor)
+				: store.getEventsForPath(anchor, { limit: 1000 });
 		const cast = new Set(
 			events.flatMap((e) => [
 				...e.participants,

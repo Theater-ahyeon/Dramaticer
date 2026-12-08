@@ -186,6 +186,20 @@ export function WantRow({
 	);
 }
 
+function formatOpenAge(item: DirectionOpenItem): string | null {
+	const parts: string[] = [];
+	if (item.introducedDepth > 0) {
+		parts.push(`引入于第 ${item.introducedDepth} 轮`);
+	}
+	if (item.stagnantFloors > 0) {
+		parts.push(`已 ${item.stagnantFloors} 轮未触及`);
+	}
+	if (item.remaining !== null) {
+		parts.push(item.remaining <= 0 ? "已到点" : `还剩 ${item.remaining} 拍`);
+	}
+	return parts.length > 0 ? parts.join(" · ") : null;
+}
+
 function OpenRow({
 	item,
 	busy,
@@ -200,6 +214,7 @@ function OpenRow({
 	readonly onClose: () => void;
 }) {
 	const pill = sourcePill(item.source);
+	const age = formatOpenAge(item);
 	return (
 		<div
 			className={`dirrow open kind-${item.kind}${item.muted ? " off" : ""}`}
@@ -221,6 +236,7 @@ function OpenRow({
 					onCommit={onEdit}
 				/>
 				{item.detail === null ? null : <p className="sub">{item.detail}</p>}
+				{age === null ? null : <p className="dirage num">{age}</p>}
 				<div className="dirctl">
 					{item.text.trim() === "" && !item.locked ? null : (
 						<button
