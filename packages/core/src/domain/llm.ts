@@ -278,6 +278,8 @@ export interface LlmContinuationOptions {
 	readonly terminators?: string;
 	/** 是否把没有以结束字符收尾的内容判为突然中断，默认 false。 */
 	readonly detectAbruptEnd?: boolean;
+	/** 命中长度/未闭合标签截断需要续写时，每轮额外授予的输出 token 上限；默认 0 表示严格共享首轮 maxTokens。 */
+	readonly extraOutputTokensPerRound?: number;
 }
 
 export interface LlmCallOptions {

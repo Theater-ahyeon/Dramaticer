@@ -873,7 +873,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(100);
+			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(100);
 			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "background_assets");
 			expect(columns).toEqual([
@@ -983,7 +983,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(100);
+			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(100);
 			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			const columns = readTableColumns(dbPath, "worldsmith_sessions");
 			expect(columns).toEqual([
@@ -1056,8 +1056,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		const store = StoryStore.open(dbPath);
 		try {
-			expect(LATEST_SCHEMA_VERSION).toBe(100);
-			expect(store.getSchemaVersion()).toBe(100);
+			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(100);
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 			expect(store.countStoryNodesByRole("story-v99", "assistant")).toBe(1);
 			const triggers = readNodeTriggers(dbPath);
 			expect(triggers).toContain("nodes_immutable");

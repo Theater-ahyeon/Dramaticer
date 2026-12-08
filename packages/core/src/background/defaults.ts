@@ -10,6 +10,7 @@ import { USER_WILL_JOB_KIND } from "../ledger/user-will.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
 import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
+import { readRollingArchiveConfig } from "../memory/rolling-archive-state.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import {
 	type StoryFeatureStore,
@@ -74,6 +75,10 @@ export const MERGED_INTO_SITUATION: readonly string[] = [
 export interface StoryBackgroundKindsOptions {
 	/** 每楼一次场记调用；关闭时这一类型既不建任务也不执行。 */
 	readonly sceneLogEnabled: boolean;
+	/** 省档或停用记忆插件时一并抑制被场记替代的旧分散每楼任务，避免省档反而放大调用数。 */
+	readonly suppressLegacyMerged?: boolean;
+	/** 滚动章归档启用时，抑制已被其取代的旧 `summary` / `compression` 平行摘要任务。 */
+	readonly rollingArchiveEnabled?: boolean;
 	/** 场次归档；依赖场记。不设置时跟随 `sceneLogEnabled`。 */
 	readonly archiveEnabled?: boolean;
 	/** 候选行动（功能页「行动选项」）；不设置时照常运行。 */
@@ -82,6 +87,11 @@ export interface StoryBackgroundKindsOptions {
 	/** 只跑指定类型；不设置时使用注册表里的全部类型。 */
 	readonly requested?: string | null;
 }
+
+const SUPERSEDED_BY_ROLLING_ARCHIVE: readonly string[] = [
+	"summary",
+	"compression",
+];
 
 /**
  * 合并调用与场记的开关按故事读取：关闭时这一类型既不建任务也不执行，其余
@@ -98,13 +108,21 @@ export function resolveStoryBackgroundKinds(
 	const archiveEnabled =
 		options.sceneLogEnabled &&
 		(options.archiveEnabled ?? options.sceneLogEnabled);
+	const suppressMerged =
+		options.sceneLogEnabled || options.suppressLegacyMerged === true;
+	const isUnfiltered = (options.requested ?? null) === null;
 	return kinds.filter(
 		(kind) =>
 			// 指名要跑的类型（CLI 的 --kind）照跑，不被合并规则挡掉。
 			!(
-				options.sceneLogEnabled &&
-				(options.requested ?? null) === null &&
+				suppressMerged &&
+				isUnfiltered &&
 				MERGED_INTO_SITUATION.includes(kind)
+			) &&
+			!(
+				options.rollingArchiveEnabled === true &&
+				isUnfiltered &&
+				SUPERSEDED_BY_ROLLING_ARCHIVE.includes(kind)
 			) &&
 			(options.sceneLogEnabled || kind !== SCENE_LOG_JOB_KIND) &&
 			(archiveEnabled || kind !== SCENE_ARCHIVE_JOB_KIND) &&
@@ -124,17 +142,21 @@ export function readStoryBackgroundSwitches(
 	storyId: string,
 ): Pick<
 	StoryBackgroundKindsOptions,
-	"sceneLogEnabled" | "archiveEnabled" | "choicesEnabled" | "gapPassEnabled"
+	| "sceneLogEnabled"
+	| "suppressLegacyMerged"
+	| "rollingArchiveEnabled"
+	| "archiveEnabled"
+	| "choicesEnabled"
+	| "gapPassEnabled"
 > {
 	const settings = store.getStorySettings(storyId);
 	const features = readStoryFeatureState(store, storyId).values;
 	let memorySceneOn = true;
 	let gapPassOverride: boolean | undefined;
+	let rollingArchiveEnabled = false;
 	if (typeof store.getStoryValue === "function") {
-		const scope = readStoryPluginScopeState(
-			{ getStoryValue: store.getStoryValue.bind(store) },
-			storyId,
-		);
+		const kvStore = { getStoryValue: store.getStoryValue.bind(store) };
+		const scope = readStoryPluginScopeState(kvStore, storyId);
 		if (scope.resolved.ok) {
 			memorySceneOn = scope.resolved.enabledIds.includes("native.memory-scene");
 		}
@@ -143,10 +165,15 @@ export function readStoryBackgroundSwitches(
 			"native.memory-scene",
 			"gapPassEnabled",
 		);
+		rollingArchiveEnabled = readRollingArchiveConfig(kvStore, storyId).enabled;
 	}
+	const sceneLogEnabled =
+		memorySceneOn && (settings.sceneLogEnabled || features.scribe === true);
 	return {
-		sceneLogEnabled:
-			memorySceneOn && (settings.sceneLogEnabled || features.scribe === true),
+		sceneLogEnabled,
+		suppressLegacyMerged:
+			!memorySceneOn || (settings.featureTier === "lite" && !sceneLogEnabled),
+		rollingArchiveEnabled,
 		archiveEnabled:
 			memorySceneOn && (settings.sceneLogEnabled || features.archive === true),
 		choicesEnabled: features.choices === true,

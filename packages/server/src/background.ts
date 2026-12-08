@@ -1,6 +1,7 @@
 import {
 	type BackgroundJobPlugin,
 	type BackgroundJobRegistry,
+	DEFAULT_BACKGROUND_JOB_LIMIT,
 	type EmbeddingClient,
 	type LlmClient,
 	type StoryStore,
@@ -37,6 +38,8 @@ export interface BackgroundSchedulerOptions {
 	readonly extraPlugins?: readonly BackgroundJobPlugin[];
 	/** 一轮 drain 后若仍存在这些种类的 pending 任务则补跑一轮。 */
 	readonly followUpJobKinds?: readonly string[];
+	/** 判断指定故事当前是否正有前台回合生成中；活跃回合期间避让后台任务减少锁与额度争用。 */
+	readonly isStoryBusy?: (storyId: string) => boolean;
 }
 
 /**
@@ -52,6 +55,7 @@ export class BackgroundScheduler {
 	readonly #now: (() => number) | undefined;
 	readonly #extraPlugins: readonly BackgroundJobPlugin[];
 	readonly #followUpJobKinds: readonly string[];
+	readonly #isStoryBusy: ((storyId: string) => boolean) | null;
 	readonly #queue: string[] = [];
 	readonly #priorities = new Map<string, number>();
 	#nextPriority = 0;
@@ -71,6 +75,7 @@ export class BackgroundScheduler {
 		this.#now = options.now;
 		this.#extraPlugins = options.extraPlugins ?? [];
 		this.#followUpJobKinds = options.followUpJobKinds ?? [];
+		this.#isStoryBusy = options.isStoryBusy ?? null;
 	}
 
 	/** 是否注入了自定义的后台任务注册表工厂。 */
@@ -154,6 +159,11 @@ export class BackgroundScheduler {
 			while (!this.#closed && !this.#paused) {
 				const storyId = this.#queue.shift();
 				if (storyId === undefined) break;
+				if (this.#isStoryBusy?.(storyId) === true) {
+					// 前台回合生成结束后会再次 schedule(storyId)，此处让出避免争抢 SQLite 与上游额度。
+					this.#priorities.delete(storyId);
+					continue;
+				}
 				let more = false;
 				try {
 					more = await this.#runStory(storyId);
@@ -209,7 +219,8 @@ export class BackgroundScheduler {
 			this.#controller.signal,
 			this.#runController.signal,
 		]);
-		const limitOpt = this.#limit === undefined ? {} : { limit: this.#limit };
+		const effectiveLimit = this.#limit ?? DEFAULT_BACKGROUND_JOB_LIMIT;
+		const limitOpt = { limit: effectiveLimit };
 		const result = await drainBackgroundJobs({
 			store: this.#store,
 			registry,
@@ -250,14 +261,9 @@ export class BackgroundScheduler {
 		this.#log(
 			`后台任务 ${storyId}：新增 ${result.enqueued} 条，执行 ${runs.length} 条（失败 ${failed}，丢弃 ${result.discarded}）`,
 		);
-		// 仅在显式配置单轮上限、且本轮跑满上限、未遇到失败退回 pending 时换手给其他故事。
+		// 本轮跑满批上限且未遇到失败退回 pending、且仍有剩余积压时换手重排，避免 >20 条积压滞留。
 		const stalled = runs.some((run) => run.status === "pending");
 		const pending = this.#store.countBackgroundJobs({ storyId }).pending;
-		return (
-			this.#limit !== undefined &&
-			!stalled &&
-			runs.length >= this.#limit &&
-			pending > 0
-		);
+		return !stalled && runs.length >= effectiveLimit && pending > 0;
 	}
 }

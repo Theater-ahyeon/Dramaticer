@@ -18,6 +18,7 @@ import {
 	generateAssistantTurn,
 	isCasConflictError,
 	isPlanWritingMode,
+	readAssistantPrefill,
 	regenerateAssistantTurn,
 	resolveTurnMode,
 } from "@dramaticer/core";
@@ -424,6 +425,7 @@ function turnOptions(
 		: runtime.storyScope.isPluginEnabled("compat.st-preset")
 			? "compat.st-preset"
 			: undefined;
+	const assistantPrefill = readAssistantPrefill(options.store, storyId);
 	return {
 		store: options.store,
 		client: runtime.chatClient,
@@ -439,6 +441,9 @@ function turnOptions(
 		pluginTools: runtime.storyScope.toolsByPhase,
 		disabledPluginTools: runtime.storyScope.disabledToolsByPhase,
 		turnCommitHooks: runtime.storyScope.turnCommitHooks,
+		...(assistantPrefill === null
+			? {}
+			: { assistantPrefill, prefillFallback: "nudge" as const }),
 		supportsPrefill: runtime.supportsPrefill,
 		budgetTokens: runtime.settings.budgetTokens,
 		structuredOutput: runtime.settings.structuredOutput,

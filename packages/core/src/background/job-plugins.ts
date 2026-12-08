@@ -216,6 +216,7 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 	backgroundJobPlugin(ROLLING_ARCHIVE_JOB_PLUGIN, ROLLING_ARCHIVE_JOB_KIND, {
 		handler: async (ctx) =>
 			createRollingArchiveHandler({
+				budgetTokens: ctx.store.getStorySettings(ctx.job.storyId).budgetTokens,
 				estimateNodeTokens: createPromptViewNodeTokenEstimator(
 					ctx.store,
 					ctx.job.storyId,
@@ -225,6 +226,7 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 		tier: "gap",
 		needsRun: (store, storyId) =>
 			rollingArchiveNeedsRun(store, storyId, {
+				budgetTokens: store.getStorySettings(storyId).budgetTokens,
 				estimateNodeTokens: createPromptViewNodeTokenEstimator(store, storyId),
 			}),
 	}),
@@ -234,6 +236,7 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 		},
 		enqueue: "story",
 		tier: "gap",
+		usesLlm: false,
 		needsRun: notebookInitNeedsRun,
 	}),
 	backgroundJobPlugin(OPENING_JOB_PLUGIN, OPENING_JOB_KIND, {
@@ -355,6 +358,7 @@ export function createBackgroundJobPlugins(
 		plugins.push(
 			backgroundJobPlugin(EMBEDDINGS_JOB_PLUGIN, EMBEDDINGS_JOB_KIND, {
 				handler: createEmbeddingsHandler({ embedder }),
+				usesLlm: false,
 			}),
 		);
 	}

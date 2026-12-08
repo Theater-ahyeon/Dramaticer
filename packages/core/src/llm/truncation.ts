@@ -28,8 +28,7 @@ export function detectTruncations(
 	);
 	if (
 		unclosedTag ||
-		(options.expectedTags !== undefined &&
-			text.lastIndexOf("<") > text.lastIndexOf(">"))
+		(options.expectedTags !== undefined && hasIncompleteAngleTag(text))
 	) {
 		reasons.push("unclosed_tag");
 	}
@@ -53,6 +52,7 @@ export interface ResolvedContinuationOptions {
 	readonly expectedTags: readonly string[] | undefined;
 	readonly terminators: string;
 	readonly detectAbruptEnd: boolean;
+	readonly extraOutputTokensPerRound: number;
 }
 
 export function resolveContinuationOptions(
@@ -68,12 +68,20 @@ export function resolveContinuationOptions(
 			throw new Error(`未知的截断原因：${String(reason)}`);
 		}
 	}
+	const extraOutputTokensPerRound = options?.extraOutputTokensPerRound ?? 0;
+	if (
+		!Number.isInteger(extraOutputTokensPerRound) ||
+		extraOutputTokensPerRound < 0
+	) {
+		throw new Error("continuation.extraOutputTokensPerRound 必须是非负整数");
+	}
 	return {
 		maxRounds,
 		continueOn,
 		expectedTags: options?.expectedTags,
 		terminators: options?.terminators ?? DEFAULT_TRUNCATION_TERMINATORS,
 		detectAbruptEnd: options?.detectAbruptEnd ?? false,
+		extraOutputTokensPerRound,
 	};
 }
 
@@ -90,9 +98,9 @@ function hasUnclosedTag(text: string, tag: string): boolean {
 	return (opens?.length ?? 0) > (closes?.length ?? 0);
 }
 
-/** 生成被切断在标签中间时，最后一个 `<` 没有对应的 `>`。 */
+/** 生成被切断在标签中间时，末尾存在未闭合的标签起始片段（排除 `<3`、`a < b` 等正文小于号）。 */
 function hasIncompleteAngleTag(text: string): boolean {
-	return text.lastIndexOf("<") > text.lastIndexOf(">");
+	return /<[a-zA-Z_/][^>]*$/.test(text);
 }
 
 function isAbruptEnd(text: string, options: DetectTruncationOptions): boolean {

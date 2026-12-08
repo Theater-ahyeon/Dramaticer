@@ -189,7 +189,7 @@ export function resolveActiveRollingWindow(
 	nodeId: string,
 	options: RollingWindowOptions = {},
 ): ActiveRollingWindow {
-	const config = readRollingArchiveConfig(store, storyId);
+	const config = readRollingArchiveConfig(store, storyId, options);
 	const path = store.getPathToNode(nodeId);
 	return buildActiveWindowFromPath(store, storyId, path, config, options);
 }
@@ -266,7 +266,7 @@ export function rollingArchiveNeedsRun(
 	storyId: string,
 	options: RollingWindowOptions = {},
 ): boolean {
-	const config = readRollingArchiveConfig(store, storyId);
+	const config = readRollingArchiveConfig(store, storyId, options);
 	if (!config.enabled) return false;
 	const path = store.getPathToHead(storyId);
 	if (path.length < 3) return false;
@@ -328,7 +328,7 @@ export async function prewarmRollingArchive(
 	input: PrewarmRollingArchiveInput,
 ): Promise<PrewarmRollingArchiveResult> {
 	const { store, client, storyId } = input;
-	const config = readRollingArchiveConfig(store, storyId);
+	const config = readRollingArchiveConfig(store, storyId, input.windowOptions);
 	if (!config.enabled) {
 		return { status: "skipped", reason: "rolling_disabled" };
 	}
@@ -497,7 +497,7 @@ export function reconcileRollingArchiveForNode(
 	options: RollingWindowOptions & { readonly now?: () => number } = {},
 ): ReconcileRollingArchiveResult {
 	return store.uow.run(() => {
-		const config = readRollingArchiveConfig(store, storyId);
+		const config = readRollingArchiveConfig(store, storyId, options);
 		const path = store.getPathToNode(nodeId);
 		const active = buildActiveWindowFromPath(
 			store,

@@ -590,11 +590,13 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 				stateJson: JSON.stringify(currentState),
 			});
 		}
-		this.#db.transaction(() => {
-			for (const row of toPersist) {
-				insertSnap.run(row.id, row.storyId, row.stateJson, computedAt);
-			}
-		})();
+		if (toPersist.length > 0 && !this.#db.readonly) {
+			this.#db.transaction(() => {
+				for (const row of toPersist) {
+					insertSnap.run(row.id, row.storyId, row.stateJson, computedAt);
+				}
+			})();
+		}
 		return {
 			nodeId,
 			storyId: node.storyId,

@@ -146,7 +146,12 @@ describe("runChatTurn", () => {
 
 		expect(requests).toHaveLength(1);
 		const request = requests[0] as LlmRequest;
-		expect(request.tools).toBeUndefined();
+		expect(request.tools?.map((tool) => tool.name)).toEqual([
+			"memory_search",
+			"codex_lookup",
+			"state_get",
+			"ledger_read",
+		]);
 		expect(request.model).toBe("fake");
 		expect(request.messages.map((message) => message.role)).toEqual([
 			"system",

@@ -202,6 +202,7 @@ export async function startServer(
 						mediaDir: imagesMediaDir,
 					}),
 					followUpJobKinds: ["illustrate"],
+					isStoryBusy: (storyId) => turns.isActive(storyId),
 					log,
 					...(options.now === undefined ? {} : { now: options.now }),
 				});

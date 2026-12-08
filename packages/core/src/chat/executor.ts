@@ -120,6 +120,8 @@ export async function runModelTurns(
 	let contextOmitted: DeepContextOmission | null = null;
 	/** 最近一轮的非空正文；上限收束时没有新正文就沿用它。 */
 	let lastBody = "";
+	/** 达到读取工具软上限且尚未产出正文时，禁用工具再做一次收束生成，避免直接抛错。 */
+	let forcedNoTools = false;
 
 	try {
 		for (;;) {
@@ -160,7 +162,10 @@ export async function runModelTurns(
 				...(options.promptCacheKey === undefined
 					? {}
 					: { promptCacheKey: options.promptCacheKey }),
-				tools: transport === "native" && tools.length > 0 ? tools : undefined,
+				tools:
+					!forcedNoTools && transport === "native" && tools.length > 0
+						? tools
+						: undefined,
 				model: options.model,
 				maxTokens: options.maxTokens,
 				temperature: options.temperature,
@@ -300,17 +305,58 @@ export async function runModelTurns(
 				options.maxToolCalls === undefined &&
 				rounds >= maxReadRounds
 			) {
-				if (body.trim().length === 0) {
-					throw new Error("模型在工具轮数用完后仍只请求读取工具，没有生成正文");
-				}
 				capped = true;
 				options.onRunEvent?.({
 					kind: "limit",
 					payload: { reason: "max_read_rounds", maxReadRounds },
 				});
-				finalText = body;
-				blocks = transport === "text" ? parseBlocks(body) : parser.finish();
-				break;
+				if (body.trim().length > 0) {
+					finalText = body;
+					blocks = transport === "text" ? parseBlocks(body) : parser.finish();
+					break;
+				}
+				if (forcedNoTools) {
+					if (lastBody.trim().length > 0) {
+						finalText = lastBody;
+						blocks = parseBlocks(lastBody);
+						break;
+					}
+					throw new Error("模型在工具轮数用完后仍只请求读取工具，没有生成正文");
+				}
+				forcedNoTools = true;
+				if (transport === "native" && respondableCalls.length > 0) {
+					messages.push({
+						role: "assistant",
+						content: result.text,
+						toolCalls: respondableCalls.map((call) => ({
+							id: call.id,
+							name: call.name,
+							arguments: call.arguments as JsonObject,
+							...(call.native === undefined ? {} : { native: call.native }),
+						})),
+						...(result.native === undefined ? {} : { native: result.native }),
+					});
+					for (const call of respondableCalls) {
+						messages.push({
+							role: "tool",
+							toolCallId: call.id,
+							toolName: call.name,
+							content:
+								"读取工具轮数已达上限，请直接基于已获取信息撰写本楼正文，不再调用工具。",
+							isError: true,
+						});
+					}
+				} else {
+					if (result.text.trim().length > 0) {
+						messages.push({ role: "assistant", content: result.text });
+					}
+					messages.push({
+						role: "user",
+						content:
+							"读取工具轮数已达上限，请直接基于已获取信息输出本楼正文，不要再调用工具。",
+					});
+				}
+				continue;
 			}
 
 			if (followUp) rounds += 1;

@@ -94,6 +94,7 @@ const KV_RECOMMENDED = "writing.recommended";
 const KV_PRESET = "writing.preset";
 export const KV_EXEMPLARS = "writing.exemplars";
 export const KV_SESSION_ZERO = "craft.session_zero";
+export const KV_ASSISTANT_PREFILL = "writing.assistant_prefill";
 
 /** 只留下合法的选项值；来历不明的字段直接丢掉。 */
 export function sanitizeWritingDials(value: unknown): Partial<WritingDials> {
@@ -490,4 +491,24 @@ export function formatSessionZero(
 	if (sz.boundaries.length > 0) lines.push(`创作边界：${sz.boundaries}`);
 	if (lines.length === 0) return null;
 	return `【开局校准】\n${lines.join("\n")}`;
+}
+
+export function readAssistantPrefill(
+	store: Pick<StoryStore, "getStoryValue">,
+	storyId: string,
+): string | null {
+	const raw = store.getStoryValue(storyId, KV_ASSISTANT_PREFILL);
+	if (typeof raw !== "string") return null;
+	const trimmed = raw.trim();
+	return trimmed.length > 0 ? raw : null;
+}
+
+export function writeAssistantPrefill(
+	store: Pick<StoryStore, "setStoryValue">,
+	storyId: string,
+	prefill: string | null,
+): void {
+	const value =
+		typeof prefill === "string" && prefill.trim().length > 0 ? prefill : null;
+	store.setStoryValue(storyId, KV_ASSISTANT_PREFILL, value);
 }

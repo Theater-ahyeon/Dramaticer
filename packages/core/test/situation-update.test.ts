@@ -210,7 +210,7 @@ describe("局面更新（合并后的每楼后台调用）", () => {
 				storyId: "s1",
 				parentId: `u${index}`,
 				role: "assistant",
-				raw: `凛回应了第${index}件事。`,
+				raw: `凛走进走廊回应了第${index}件事，并把纸条递给你。`,
 			});
 			parent = `a${index}`;
 		}

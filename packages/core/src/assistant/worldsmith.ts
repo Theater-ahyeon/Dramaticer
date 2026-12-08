@@ -105,13 +105,17 @@ function buildWorldsmithMessages(
 	const messages: LlmMessage[] = [
 		{
 			role: "system",
-			content: `${WORLDSMITH_SYSTEM_PROMPT}\n\n当前草案快照：\n${JSON.stringify(session.draft)}`,
+			content: WORLDSMITH_SYSTEM_PROMPT,
 		},
 	];
 	for (const msg of session.messages) {
 		messages.push({ role: msg.role, content: msg.text });
 	}
-	messages.push({ role: "user", content: userText });
+	// 动态草案放在尾条用户消息而非 messages[0] 系统提示词，保证 BP1 前缀缓存跨轮命中。
+	messages.push({
+		role: "user",
+		content: `当前草案快照：\n${JSON.stringify(session.draft)}\n\n${userText}`,
+	});
 	return messages;
 }
 

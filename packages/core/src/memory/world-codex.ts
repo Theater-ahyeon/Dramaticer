@@ -21,6 +21,10 @@ import {
 	formatKnowerOnlySecretLine,
 	readMemorySecrets,
 } from "./epistemic.js";
+import {
+	translateLedgerDisplayValue,
+	translateLedgerField,
+} from "./ledger-labels.js";
 import { readMigratedLoreEntries } from "./lore-migrate.js";
 import { readNotebookPages } from "./notebook.js";
 import { formatRelativeStoryTime } from "./time-format.js";
@@ -35,6 +39,8 @@ export interface ResolvedCodexEntity {
 	readonly entity: Entity;
 	readonly roleInStory: CodexRoleInStory;
 	readonly summary: string;
+	/** 仅由静态设定派生的稳定简述（绝不含 `dynamicNow`），供 BP1 冷前缀使用防缓存击穿。 */
+	readonly staticSummary: string;
 	readonly publicProfile: string;
 	readonly deepProfile: string;
 	readonly secrets: readonly CodexSecret[];
@@ -123,6 +129,10 @@ export function resolveCodexEntities(
 		const notebook = notebooks.get(entity.id);
 		const dynamicNow = notebook?.now.trim() ?? "";
 		if (profile !== undefined) {
+			const staticFallback = firstSentence(
+				profile.publicProfile || entity.description,
+			);
+			const staticSummary = profile.summary.trim() || staticFallback;
 			const fallbackSummary = firstSentence(
 				dynamicNow || profile.publicProfile || entity.description,
 			);
@@ -130,6 +140,7 @@ export function resolveCodexEntities(
 				entity,
 				roleInStory: profile.roleInStory,
 				summary: profile.summary.trim() || fallbackSummary,
+				staticSummary,
 				publicProfile: profile.publicProfile,
 				deepProfile: profile.deepProfile,
 				secrets: profile.secrets,
@@ -146,11 +157,13 @@ export function resolveCodexEntities(
 		const roleInStory: CodexRoleInStory = isCardMain ? "main" : "supporting";
 		const publicProfile = entity.description.trim();
 		const deepProfile = notebook?.base.trim() ?? "";
+		const staticSummary = firstSentence(deepProfile || publicProfile);
 		const summary = firstSentence(dynamicNow || deepProfile || publicProfile);
 		resolved.push({
 			entity,
 			roleInStory,
 			summary,
+			staticSummary,
 			publicProfile,
 			deepProfile,
 			secrets: [],
@@ -213,7 +226,8 @@ export function renderCodexCharacterL0(
 			const parts: string[] = [
 				`【${CODEX_ROLE_LABELS[item.roleInStory]}】${item.entity.name}`,
 			];
-			if (item.summary.length > 0) parts.push(`简述：${item.summary}`);
+			if (item.staticSummary.length > 0)
+				parts.push(`简述：${item.staticSummary}`);
 			if (item.publicProfile.length > 0) {
 				parts.push(`公开设定：${item.publicProfile}`);
 			}
@@ -257,20 +271,29 @@ export function renderCodexCharacterL0(
 	return null;
 }
 
-/** L0 冷前缀骨架：启用中的世界公理 + 全世界实体一句话目录（200–600字）+ 未收伏笔索引。 */
+export interface RenderCodexConstantOptions {
+	/** 是否把动态开放伏笔拼进 L0；BP1 冷前缀槽位应传 `false`，改由 L1 热尾缀承载防缓存击穿。 */
+	readonly includeThreads?: boolean;
+}
+
+/** L0 冷前缀骨架：启用中的世界公理 + 全世界实体一句话静态目录（200–600字）。 */
 export function renderCodexConstantL0(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null,
 	estimator: TokenEstimator = createTokenEstimator(),
+	options?: RenderCodexConstantOptions,
 ): CodexSlotRenderResult | null {
+	const includeThreads = options?.includeThreads ?? true;
 	const axioms = store.listWorldAxioms(storyId, { enabledOnly: true });
 	const entities = resolveCodexEntities(store, storyId, nodeId);
-	const threads = store
-		.listOpenThreads(storyId)
-		.filter(
-			(thread) => thread.status === "open" || thread.status === "advancing",
-		);
+	const threads = includeThreads
+		? store
+				.listOpenThreads(storyId)
+				.filter(
+					(thread) => thread.status === "open" || thread.status === "advancing",
+				)
+		: [];
 	if (axioms.length === 0 && entities.length === 0 && threads.length === 0) {
 		return null;
 	}
@@ -308,8 +331,8 @@ export function renderCodexConstantL0(
 		for (const item of sorted) {
 			const roleTag = CODEX_ROLE_LABELS[item.roleInStory];
 			const line =
-				item.summary.length > 0
-					? `- [${roleTag}] ${item.entity.name}：${item.summary}`
+				item.staticSummary.length > 0
+					? `- [${roleTag}] ${item.entity.name}：${item.staticSummary}`
 					: `- [${roleTag}] ${item.entity.name}`;
 			if (
 				dirLines.length > 0 &&
@@ -538,19 +561,20 @@ export function renderCodexSceneL1(
 					.some((segment) => normalizeEntityName(segment) === actorNorm),
 			)
 			.slice(0, 4)
-			.map(
-				(stateItem) => `${stateItem.item}=${JSON.stringify(stateItem.value)}`,
-			);
+			.map((stateItem) => {
+				const fieldLabel = translateLedgerField(stateItem.item);
+				const translated = translateLedgerDisplayValue(stateItem.value);
+				const renderedVal =
+					typeof translated === "string"
+						? clipText(translated, 40)
+						: JSON.stringify(translated);
+				return `${fieldLabel}：${renderedVal}`;
+			});
 		if (actorState.length > 0) {
-			lines.push(`状态：${actorState.join("，")}`);
+			lines.push(`状态：${actorState.join("；")}`);
 		}
 		if (!isL0Main && active.habits.length > 0) {
 			lines.push(`习惯：${active.habits.join("；")}`);
-		}
-		const actorFilter = new Set([active.entity.name, actorNorm]);
-		const beliefs = collectPositiveBeliefLines(secrets, actorFilter);
-		if (beliefs.length > 0) {
-			lines.push(`局部认知：${beliefs.map((b) => b.belief).join("；")}`);
 		}
 		if (lines.length === 0) continue;
 		const block = `【在场/相关·${active.entity.name}】\n${lines.join("\n")}`;
@@ -647,6 +671,31 @@ export function renderCodexSceneL1(
 				section: "profile",
 				id: [...activeMap.keys()][0] ?? "scene",
 				name: "场景认知边界",
+			},
+		});
+	}
+
+	const activeThreads = store
+		.listOpenThreads(storyId)
+		.filter(
+			(thread) => thread.status === "open" || thread.status === "advancing",
+		)
+		.slice(0, 6);
+	if (activeThreads.length > 0) {
+		const threadLines = activeThreads.map(
+			(thread) =>
+				`- [${OPEN_THREAD_STATUS_LABELS[thread.status]}] ${clipText(thread.title, 36)}`,
+		);
+		const threadBlock = `【开放伏笔】\n${threadLines.join("\n")}`;
+		blocks.push(threadBlock);
+		items.push({
+			label: "开放伏笔",
+			tokens: estimator(threadBlock),
+			source: {
+				kind: "codex",
+				section: "thread",
+				id: activeThreads[0]?.id ?? "threads",
+				name: "开放伏笔",
 			},
 		});
 	}

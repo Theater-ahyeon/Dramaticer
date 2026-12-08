@@ -276,6 +276,8 @@ export function readBackgroundBudgetSnapshot(
 	storyId: string,
 	registry?: BackgroundJobRegistry,
 ): BackgroundBudgetSnapshot {
+	const path = store.getPathToHead(storyId);
+	const activeNodeIds = new Set(path.map((node) => node.id));
 	const { confirmedFloors, budgetFloors } = countBudgetFloors(store, storyId);
 	const regularLimit = budgetFloors * BACKGROUND_BUDGET_PER_FLOOR;
 	const jobs = store.listBackgroundJobs({ storyId });
@@ -292,6 +294,15 @@ export function readBackgroundBudgetSnapshot(
 		);
 		const calls = job.llmCalls ?? 0;
 		if (category === "regular") {
+			// 已离开当前活动分支的废弃/划过楼层不挤占当前分支的 2N 常规预算。
+			if (job.nodeId !== null && !activeNodeIds.has(job.nodeId)) continue;
+			if (
+				job.anchorNodeId !== undefined &&
+				job.anchorNodeId !== null &&
+				!activeNodeIds.has(job.anchorNodeId)
+			) {
+				continue;
+			}
 			regularUsed += calls;
 		} else if (category === "exempt_import") {
 			exemptImport += calls;

@@ -198,8 +198,7 @@ export function resolveTurnTools(input: {
 	const exposeReadTools =
 		input.resolved.mode === "deep"
 			? input.writesLedger
-			: (input.functionCall || input.transport === "text") &&
-				featureValues?.tools === true;
+			: input.writesLedger && featureValues?.tools === true;
 	const declaredRuleCount =
 		featureValues?.rules === true
 			? input.store.listStoryRules(input.storyId).length

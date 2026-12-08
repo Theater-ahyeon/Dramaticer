@@ -416,7 +416,7 @@ export function createSceneArchiveHandler(
 		options.maxSceneFloors ?? DEFAULT_MAX_SCENE_FLOORS,
 		"场次归档的楼层数上限",
 	);
-	return async ({ store, client, job, signal }) => {
+	return async ({ store, client, job, isStale, signal }) => {
 		const pending = findSceneNeedingArchive(store, job.storyId, maxSceneFloors);
 		if (pending === null) return;
 		const scene = pending.segment;
@@ -461,28 +461,32 @@ export function createSceneArchiveHandler(
 			result.text,
 			readLedger(store, scene.endNodeId, ["clue"]),
 		);
-		store.saveSceneArchive({
-			endNodeId: scene.endNodeId,
-			storyId: job.storyId,
-			startNodeId: scene.startNodeId,
-			floorCount: scene.floorIds.length,
-			boundary: scene.boundary,
-			summary: parsed.summary,
-			present: parsed.present,
-			profiles: parsed.profiles,
-			informed: parsed.informed,
-			stateChanges: parsed.stateChanges,
-			cluesOpened: parsed.cluesOpened,
-			cluesClosed: parsed.cluesClosed,
+		if (isStale?.() === true) return;
+		store.uow.run(() => {
+			if (isStale?.() === true) return;
+			store.saveSceneArchive({
+				endNodeId: scene.endNodeId,
+				storyId: job.storyId,
+				startNodeId: scene.startNodeId,
+				floorCount: scene.floorIds.length,
+				boundary: scene.boundary,
+				summary: parsed.summary,
+				present: parsed.present,
+				profiles: parsed.profiles,
+				informed: parsed.informed,
+				stateChanges: parsed.stateChanges,
+				cluesOpened: parsed.cluesOpened,
+				cluesClosed: parsed.cluesClosed,
+			});
+			// 同一次调用顺带的记事页补丁：刷新现在、追加经历，锁定的节跳过。
+			applyNotebookPatches(
+				store,
+				job.storyId,
+				{ endNodeId: scene.endNodeId, startNodeId: scene.startNodeId },
+				parsed.notebook,
+			);
+			applyDeepSceneReviewOutputs(store, job.storyId, scene.endNodeId, parsed);
+			rebuildEntitySummaryCache(store, job.storyId, scene.endNodeId);
 		});
-		// 同一次调用顺带的记事页补丁：刷新现在、追加经历，锁定的节跳过。
-		applyNotebookPatches(
-			store,
-			job.storyId,
-			{ endNodeId: scene.endNodeId, startNodeId: scene.startNodeId },
-			parsed.notebook,
-		);
-		applyDeepSceneReviewOutputs(store, job.storyId, scene.endNodeId, parsed);
-		rebuildEntitySummaryCache(store, job.storyId, scene.endNodeId);
 	};
 }

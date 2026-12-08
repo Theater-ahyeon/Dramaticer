@@ -237,7 +237,7 @@ export class StoryStore {
 			throw new Error(`分块策略不合法：${String(chunkStrategy)}`);
 		}
 		const db = openSqliteDatabase(path);
-		db.pragma("foreign_keys = ON");
+		configureSqliteConnection(db, isFileBackedDatabasePath(path));
 		const store = new StoryStore(db, path, embeddingDimensions, chunkStrategy);
 		try {
 			const vec0Available = tryLoadSqliteVec(db);
@@ -433,12 +433,7 @@ export class StoryStore {
 				throw swapError;
 			}
 			const reopened = openSqliteDatabase(this.#dbPath);
-			reopened.pragma("foreign_keys = ON");
-			try {
-				reopened.pragma("journal_mode = WAL");
-			} catch {
-				// 若文件系统不支持 WAL，保持默认模式。
-			}
+			configureSqliteConnection(reopened, true);
 			tryLoadSqliteVec(reopened);
 			this.#bindDatabase(reopened);
 			this.#assertEmbeddingDimensions();
@@ -540,3 +535,21 @@ export class StoryStore {
 }
 
 attachStoryStoreDelegates(StoryStore.prototype);
+
+/** 为 SQLite 连接应用外键、WAL 与读写性能 pragma（内存库仅应用安全子集）。 */
+function configureSqliteConnection(
+	db: Database.Database,
+	fileBacked: boolean,
+): void {
+	db.pragma("foreign_keys = ON");
+	db.pragma("busy_timeout = 5000");
+	db.pragma("temp_store = MEMORY");
+	if (!fileBacked) return;
+	try {
+		db.pragma("journal_mode = WAL");
+		db.pragma("synchronous = NORMAL");
+		db.pragma("cache_size = -32000");
+	} catch {
+		// 若文件系统不支持 WAL（如部分网络卷），保持默认日志模式。
+	}
+}

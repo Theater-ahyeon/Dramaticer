@@ -170,7 +170,12 @@ describe("dramaticer chat", () => {
 		);
 
 		expect(fake.requests).toHaveLength(1);
-		expect(fake.requests[0]?.tools).toBeUndefined();
+		expect(fake.requests[0]?.tools?.map((t) => t.name)).toEqual([
+			"memory_search",
+			"codex_lookup",
+			"state_get",
+			"ledger_read",
+		]);
 		expect(output.join("")).toBe(`${REPLY}\n`);
 		expect(logs).toContain("已创建故事 s1");
 		expect(logs.some((line) => line.includes("状态变更 1 条"))).toBe(true);

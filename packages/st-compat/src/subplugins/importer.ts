@@ -41,6 +41,7 @@ import {
 	recordStorySandboxDetectedDomains,
 	saveWritingPreset,
 	scanSandboxDomains,
+	writeAssistantPrefill,
 	writeStyleExemplars,
 	writeWritingEntries,
 } from "@dramaticer/core";
@@ -644,6 +645,7 @@ export function createStPresetContentCodec(): PresetContentCodec<StoryStore> {
 			});
 
 			store.setStoryValue(storyId, ST_PRESET_RAW_KV_KEY, preset.raw);
+			writeAssistantPrefill(store, storyId, preset.assistantPrefill);
 			store.setStoryValue(
 				storyId,
 				ST_PRESET_COMPAT_REPORT_KV_KEY,

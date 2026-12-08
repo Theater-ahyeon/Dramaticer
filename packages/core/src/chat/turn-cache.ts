@@ -74,6 +74,7 @@ export function prepareTurnContextReuse(
 	input: TurnContextReuseInput,
 ): TurnContextReuseResult {
 	reconcileRollingArchiveForNode(input.store, input.storyId, input.userNodeId, {
+		budgetTokens: input.budgetTokens,
 		estimateNodeTokens: createPromptViewNodeTokenEstimator(
 			input.store,
 			input.storyId,

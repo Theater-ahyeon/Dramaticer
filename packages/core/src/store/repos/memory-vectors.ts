@@ -500,6 +500,7 @@ export function searchVectors(
 			limit,
 		});
 	}
+	const fetchLimit = Math.min(limit * 2, DEFAULTS.maxSearchLimit);
 	const rows = db
 		.prepare(
 			`WITH RECURSIVE ancestors(node_id) AS (
@@ -512,7 +513,7 @@ export function searchVectors(
 			candidates AS (
 				SELECT chunk_id, story_id, node_id, distance
 				FROM chunk_vectors
-				WHERE embedding MATCH @vector AND k = @limit
+				WHERE embedding MATCH @vector AND k = @fetchLimit
 					AND story_id = @storyId
 					AND (@beforeNodeId IS NULL
 						OR node_id IN (SELECT node_id FROM ancestors))
@@ -522,10 +523,14 @@ export function searchVectors(
 				candidates.distance, chunks.parent_ordinal, chunks.parent_text
 			FROM candidates
 			JOIN chunks ON chunks.id = candidates.chunk_id
-			ORDER BY candidates.distance ASC`,
+			LEFT JOIN chunk_vector_meta AS m ON m.chunk_id = candidates.chunk_id
+			WHERE COALESCE(m.stale, 0) = 0
+			ORDER BY candidates.distance ASC
+			LIMIT @limit`,
 		)
 		.all({
 			vector: query,
+			fetchLimit,
 			limit,
 			storyId: options.storyId,
 			beforeNodeId,
@@ -584,7 +589,9 @@ function searchVectorsInMemoryFallback(
 				chunks.parent_ordinal, chunks.parent_text
 			FROM chunk_vectors AS v
 			JOIN chunks ON chunks.id = v.chunk_id
+			LEFT JOIN chunk_vector_meta AS m ON m.chunk_id = v.chunk_id
 			WHERE v.story_id = @storyId
+				AND COALESCE(m.stale, 0) = 0
 				AND (@beforeNodeId IS NULL
 					OR v.node_id IN (SELECT node_id FROM ancestors))`,
 		)

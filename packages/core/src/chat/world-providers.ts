@@ -352,6 +352,7 @@ export function createCodexConstantSlotProvider(
 				request.storyId,
 				request.nodeId,
 				estimator,
+				{ includeThreads: false },
 			);
 			if (rendered === null) return null;
 			return {

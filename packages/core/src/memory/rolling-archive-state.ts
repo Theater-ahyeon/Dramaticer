@@ -72,6 +72,8 @@ export interface RollingArchiveStore {
 
 export interface RollingWindowOptions {
 	readonly estimator?: TokenEstimator;
+	/** 当前故事上下文总预算；未显式配置 `hMaxTokens` 时据此自动缩放到 65%，避免历史槽位整块超预算被丢弃。 */
+	readonly budgetTokens?: number;
 	/** 可选节点级 token 计量器（如调用方注入基于 prompt 视图缓存的计量）。 */
 	readonly estimateNodeTokens?: (
 		node: TimelineNode,
@@ -80,10 +82,24 @@ export interface RollingWindowOptions {
 	) => number;
 }
 
-export function defaultRollingArchiveConfig(): RollingArchiveConfig {
+export function defaultRollingArchiveConfig(
+	budgetTokens?: number,
+): RollingArchiveConfig {
+	const hMaxTokens =
+		typeof budgetTokens === "number" &&
+		Number.isFinite(budgetTokens) &&
+		budgetTokens > 0
+			? Math.max(
+					100,
+					Math.min(
+						DEFAULT_ROLLING_H_MAX_TOKENS,
+						Math.floor(budgetTokens * 0.65),
+					),
+				)
+			: DEFAULT_ROLLING_H_MAX_TOKENS;
 	return {
 		enabled: true,
-		hMaxTokens: DEFAULT_ROLLING_H_MAX_TOKENS,
+		hMaxTokens,
 		prewarmRatio: DEFAULT_ROLLING_PREWARM_RATIO,
 		swapRatio: DEFAULT_ROLLING_SWAP_RATIO,
 		hardCapRatio: DEFAULT_ROLLING_HARD_CAP_RATIO,
@@ -94,9 +110,10 @@ export function defaultRollingArchiveConfig(): RollingArchiveConfig {
 export function readRollingArchiveConfig(
 	store: Pick<RollingArchiveStore, "getStoryValue">,
 	storyId: string,
+	options?: { readonly budgetTokens?: number },
 ): RollingArchiveConfig {
 	const raw = store.getStoryValue(storyId, ROLLING_ARCHIVE_CONFIG_KV_KEY);
-	const base = defaultRollingArchiveConfig();
+	const base = defaultRollingArchiveConfig(options?.budgetTokens);
 	if (!isJsonObject(raw)) return base;
 	const enabled = typeof raw.enabled === "boolean" ? raw.enabled : base.enabled;
 	const hMaxTokens =

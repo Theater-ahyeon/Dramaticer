@@ -122,7 +122,7 @@ export class TextToolStreamFilter {
 				}
 				return emitted;
 			}
-			this.#buffer = this.#buffer.slice(match.length);
+			this.#buffer = this.#buffer.slice(match[0].length);
 		}
 	}
 }

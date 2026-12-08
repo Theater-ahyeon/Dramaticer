@@ -20,6 +20,7 @@ import { type JsonObject, isJsonObject } from "../json.js";
 import {
 	type ApplyBreakpointsOptions,
 	applyCacheBreakpointsToPayload,
+	isOpenRouterAnthropic,
 	prepareBreakpointMessages,
 } from "./breakpoints.js";
 import type { LlmChannelApi } from "./channels.js";
@@ -155,10 +156,14 @@ export class PiLlmChannel implements LlmChannel {
 		} catch (error) {
 			throw toProviderError(error, status, request.signal);
 		}
+		const openRouterAnthropic =
+			this.api === "openai-completions" &&
+			isOpenRouterAnthropic(this.baseUrl, request.model.id);
 		const prepared = prepareBreakpointMessages(
 			request.messages,
 			request.cacheBreakpoints,
 			this.api,
+			{ openRouterAnthropic },
 		);
 		const context = normalizeContext(
 			buildPiContext(
@@ -198,7 +203,7 @@ export class PiLlmChannel implements LlmChannel {
 								payload,
 								this.api,
 								prepared.plan,
-								{ cacheRetention: this.cacheRetention },
+								{ cacheRetention: this.cacheRetention, openRouterAnthropic },
 							);
 							let next: unknown = mapped ?? payload;
 							if (injectPromptCacheKey && promptCacheKey !== undefined) {

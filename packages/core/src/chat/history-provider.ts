@@ -83,6 +83,7 @@ export function createHistorySlotProvider(
 				request.storyId,
 				request.nodeId,
 				{
+					budgetTokens: request.budgetTokens,
 					estimator,
 					estimateNodeTokens: createPromptViewNodeTokenEstimator(
 						store,
@@ -160,6 +161,34 @@ export function createHistorySlotProvider(
 				});
 			});
 			if (renderedNodes.length === 0) return null;
+			// 安全阀：避免超长单楼或显式大 hMaxTokens 导致整个 history 槽位在组装阶段被整体 budget-dropped（至少保留最新一楼）
+			if (
+				request.budgetTokens !== undefined &&
+				request.budgetTokens > 0 &&
+				renderedNodes.length > 1
+			) {
+				const maxHistoryTokens = Math.max(
+					1,
+					Math.floor(request.budgetTokens * 0.72),
+				);
+				let totalTokens = 0;
+				const nodeTokenList = renderedNodes.map((entry) => {
+					const t = estimator(entry.text);
+					totalTokens += t;
+					return t;
+				});
+				let dropCount = 0;
+				while (
+					totalTokens > maxHistoryTokens &&
+					dropCount < renderedNodes.length - 1
+				) {
+					totalTokens -= nodeTokenList[dropCount] ?? 0;
+					dropCount += 1;
+				}
+				if (dropCount > 0) {
+					renderedNodes.splice(0, dropCount);
+				}
+			}
 
 			const pathIndexById = new Map(
 				path.map((node, index) => [node.id, index] as const),

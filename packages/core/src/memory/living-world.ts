@@ -95,9 +95,20 @@ export function isStoryTimeDue(current: string, due: string): boolean {
 function readCurrentLocation(store: StoryStore, nodeId: string): string | null {
 	const snap = store.getStateSnapshot(nodeId).state;
 	const scene = isJsonObject(snap.scene) ? snap.scene : null;
-	if (scene !== null && typeof scene.location === "string") {
-		const trimmed = scene.location.trim();
-		if (trimmed.length > 0) return trimmed;
+	if (scene !== null) {
+		const sceneCurrent = isJsonObject(scene.current) ? scene.current : null;
+		if (sceneCurrent !== null && typeof sceneCurrent.place === "string") {
+			const trimmed = sceneCurrent.place.trim();
+			if (trimmed.length > 0) return trimmed;
+		}
+		if (typeof scene.place === "string") {
+			const trimmed = scene.place.trim();
+			if (trimmed.length > 0) return trimmed;
+		}
+		if (typeof scene.location === "string") {
+			const trimmed = scene.location.trim();
+			if (trimmed.length > 0) return trimmed;
+		}
 	}
 	const locObj = isJsonObject(snap.location) ? snap.location : null;
 	if (locObj !== null && typeof locObj.current === "string") {

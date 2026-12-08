@@ -243,8 +243,11 @@ export async function drainBackgroundJobs(
 				});
 				continue;
 			}
-			// 常规 2N 预算已耗尽时（含 regularLimit === 0），按优先级延后低优常规任务（保留 pending 并记 Trace）。
-			if (liveBudget.regularUsed >= liveBudget.regularLimit) {
+			// 常规 2N 预算已耗尽时（含 regularLimit === 0），按优先级延后需要 LLM 的低优常规任务；0-LLM 记账任务放行。
+			if (
+				type.usesLlm !== false &&
+				liveBudget.regularUsed >= liveBudget.regularLimit
+			) {
 				const reason = `I11 后台预算已达上限（已用 ${liveBudget.regularUsed} / 上限 ${liveBudget.regularLimit}），已延后 ${job.kind}`;
 				budgetEvents.push({
 					kind: job.kind,

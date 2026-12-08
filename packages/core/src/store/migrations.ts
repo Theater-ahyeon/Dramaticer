@@ -62,6 +62,18 @@ export function applyMigrations(
 			`数据库 schema 版本 ${current} 高于当前代码支持的版本 ${latestVersion}`,
 		);
 	}
+	if (current === 0 && migrations.length > 0) {
+		// 全新库首次建表合并为单事务提交，消除 100+ 次独立 fsync 冷启动开销。
+		db.transaction(() => {
+			for (const migration of migrations) {
+				for (const statement of migration.statements) {
+					db.exec(statement);
+				}
+			}
+			db.pragma(`user_version = ${latestVersion}`);
+		})();
+		return;
+	}
 	for (const migration of migrations) {
 		if (migration.version <= current) continue;
 		db.transaction(() => {

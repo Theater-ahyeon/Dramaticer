@@ -313,7 +313,9 @@ export async function generateAssistantTurn(
 		!isCompatActive &&
 		(options.transportRewriter === undefined ||
 			options.transportRewriter === null)
-			? DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET
+			? resolved.mode === "deep"
+				? DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET * 2
+				: DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET
 			: undefined;
 	const compiled = compileChatTurn({
 		store: options.store,
@@ -371,6 +373,7 @@ export async function generateAssistantTurn(
 			expectedTags: WRITE_BLOCK_TAGS,
 			terminators: TRUNCATION_OPTIONS.terminators,
 			continueOn: ["length", "unclosed_tag"],
+			extraOutputTokensPerRound: Math.min(2_048, options.maxTokens ?? 4_096),
 		},
 		onTextDelta: options.onTextDelta,
 		onThinkingDelta: options.onThinkingDelta,

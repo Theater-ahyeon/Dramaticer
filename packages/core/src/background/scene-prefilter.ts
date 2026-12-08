@@ -51,10 +51,10 @@ export interface ScenePrefilterResult {
 	readonly carriedPresent: readonly string[];
 }
 
-const SHORT_TURN_MAX_CHARS = 160;
+const SHORT_TURN_MAX_CHARS = 140;
 
 const HARD_FACT_VERBS_OR_NOUNS =
-	/[「“"『]|走进|走入|离开|来到|回到|前往|抵达|进入|站在|檐下|房间|教室|走廊|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
+	/走进|走入|离开|来到|回到|前往|抵达|进入|站在|檐下|房间|教室|走廊|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
 
 const USER_WILL_SIGNAL_RE =
 	/不要|别|以后|记住|禁止|保持|不喜欢|偏好|希望|千万|务必|少写|多写/;
@@ -227,6 +227,7 @@ export function runScenePrefilter(
 		USER_WILL_SIGNAL_RE.test(input.lastPlayerRaw);
 	const hasHardSignal =
 		trimmed.length > SHORT_TURN_MAX_CHARS ||
+		trimmed.includes("\n") ||
 		HARD_FACT_VERBS_OR_NOUNS.test(trimmed) ||
 		hasNewCastSignal(trimmed, entities, priorPresent);
 
@@ -235,7 +236,6 @@ export function runScenePrefilter(
 		priorLog !== null &&
 		!input.sceneStarts &&
 		input.suppressZeroLlmSkip !== true &&
-		!input.parts.options &&
 		!hasWillCue &&
 		!hasHardSignal &&
 		hints.length === 0;

@@ -24,13 +24,34 @@ export function isLlmChannelApi(value: unknown): value is LlmChannelApi {
 	return typeof value === "string" && CHANNEL_API_SET.has(value);
 }
 
-export type ChannelCacheMode = "anthropic" | "gemini" | "none";
+export type ChannelCacheMode =
+	| "anthropic"
+	| "gemini"
+	| "openrouter-anthropic"
+	| "none";
 
-/** 判断渠道适配器是否启用显式断点 / 冷热系统提示词隔离；OpenAI 兼容渠道保持零侵入。 */
-export function resolveChannelCacheMode(api: LlmChannelApi): ChannelCacheMode {
+export function isOpenRouterAnthropic(
+	baseUrl: string | undefined,
+	modelId: string | undefined,
+): boolean {
+	if (!baseUrl || !modelId) return false;
+	return (
+		baseUrl.toLowerCase().includes("openrouter.ai") &&
+		/^(?:anthropic\/|claude-)/i.test(modelId.trim())
+	);
+}
+
+/** 判断渠道适配器是否启用显式断点 / 冷热系统提示词隔离；OpenAI 兼容渠道保持零侵入（OpenRouter Anthropic 除外）。 */
+export function resolveChannelCacheMode(
+	api: LlmChannelApi,
+	options?: { readonly openRouterAnthropic?: boolean },
+): ChannelCacheMode {
 	if (api === "anthropic-messages") return "anthropic";
 	if (api === "google-generative-ai" || api === "google-vertex") {
 		return "gemini";
+	}
+	if (api === "openai-completions" && options?.openRouterAnthropic === true) {
+		return "openrouter-anthropic";
 	}
 	return "none";
 }
@@ -39,6 +60,9 @@ export interface BreakpointPartitionPlan {
 	readonly hasBp1: boolean;
 	readonly hasBp2: boolean;
 	readonly hasBp3: boolean;
+	readonly bp1Index?: number;
+	readonly bp2Index?: number;
+	readonly bp3Index?: number;
 	readonly coldSystemTexts: readonly string[];
 	readonly archiveSystemTexts: readonly string[];
 	readonly coldNonSysCount: number;
@@ -59,6 +83,7 @@ export interface GeminiExplicitCacheRef {
 export interface ApplyBreakpointsOptions {
 	readonly cacheRetention?: CacheRetention;
 	readonly geminiCachedContent?: GeminiExplicitCacheRef | null;
+	readonly openRouterAnthropic?: boolean;
 }
 
 function isNonEmptyMessage(msg: LlmMessage): boolean {
@@ -81,8 +106,9 @@ export function prepareBreakpointMessages(
 	messages: readonly LlmMessage[],
 	breakpoints: LlmCacheBreakpoints | null | undefined,
 	api: LlmChannelApi,
+	options?: { readonly openRouterAnthropic?: boolean },
 ): PreparedBreakpointMessages {
-	const mode = resolveChannelCacheMode(api);
+	const mode = resolveChannelCacheMode(api, options);
 	if (breakpoints === undefined || breakpoints === null) {
 		return { messages, plan: null };
 	}
@@ -107,8 +133,34 @@ export function prepareBreakpointMessages(
 			? breakpoints.bp3MessageIndex
 			: archiveEnd;
 
-	if (mode === "none") {
+	const pushHotSuffix = (
+		target: LlmMessage[],
+		msg: LlmMessage,
+		prevConverted: boolean,
+	): boolean => {
+		if (msg.role === "system") {
+			const text = msg.content;
+			if (text.trim().length === 0) return prevConverted;
+			if (prevConverted && target.length > 0) {
+				const prev = target[target.length - 1];
+				if (prev !== undefined && prev.role === "user") {
+					target[target.length - 1] = {
+						role: "user",
+						content: `${prev.content}\n\n${text}`,
+					};
+					return true;
+				}
+			}
+			target.push({ role: "user", content: text });
+			return true;
+		}
+		target.push(msg);
+		return false;
+	};
+
+	if (mode === "none" || mode === "openrouter-anthropic") {
 		const rewrittenNone: LlmMessage[] = [];
+		let prevHotConverted = false;
 		for (let i = 0; i < len; i += 1) {
 			const msg = messages[i];
 			if (msg === undefined) continue;
@@ -122,15 +174,27 @@ export function prepareBreakpointMessages(
 				);
 				continue;
 			}
-			if (msg.role === "system") {
-				if (msg.content.trim().length > 0) {
-					rewrittenNone.push({ role: "user", content: msg.content });
-				}
-			} else {
-				rewrittenNone.push(msg);
-			}
+			prevHotConverted = pushHotSuffix(rewrittenNone, msg, prevHotConverted);
 		}
-		return { messages: rewrittenNone, plan: null };
+		if (mode === "none") {
+			return { messages: rewrittenNone, plan: null };
+		}
+		return {
+			messages: rewrittenNone,
+			plan: {
+				hasBp1: breakpoints.bp1MessageIndex !== null && coldEnd >= 0,
+				hasBp2: breakpoints.bp2MessageIndex !== null && archiveEnd > coldEnd,
+				hasBp3: breakpoints.bp3MessageIndex !== null && historyEnd > archiveEnd,
+				bp1Index: coldEnd >= 0 ? coldEnd : undefined,
+				bp2Index: archiveEnd > coldEnd ? archiveEnd : undefined,
+				bp3Index: historyEnd > archiveEnd ? historyEnd : undefined,
+				coldSystemTexts: [],
+				archiveSystemTexts: [],
+				coldNonSysCount: 0,
+				archiveNonSysCount: 0,
+				historyNonSysCount: 0,
+			},
+		};
 	}
 
 	const coldSystemTexts: string[] = [];
@@ -140,6 +204,7 @@ export function prepareBreakpointMessages(
 	let historyNonSysCount = 0;
 
 	const rewritten: LlmMessage[] = [];
+	let prevHotConverted = false;
 	for (let i = 0; i < len; i += 1) {
 		const msg = messages[i];
 		if (msg === undefined) continue;
@@ -176,14 +241,8 @@ export function prepareBreakpointMessages(
 			}
 			continue;
 		}
-		// hotSuffix（> prefixEnd）：全部 system 转为 user，防止 pi-ai collapseSystemMessages 污染冷前缀
-		if (msg.role === "system") {
-			if (msg.content.trim().length > 0) {
-				rewritten.push({ role: "user", content: msg.content });
-			}
-		} else {
-			rewritten.push(msg);
-		}
+		// hotSuffix（> prefixEnd）：连续 system 合并为单条 user，防止多条碎 user 违背严格轮替模板并保护冷前缀
+		prevHotConverted = pushHotSuffix(rewritten, msg, prevHotConverted);
 	}
 
 	return {
@@ -294,11 +353,34 @@ export function applyCacheBreakpointsToPayload(
 	plan: BreakpointPartitionPlan | null,
 	options: ApplyBreakpointsOptions = {},
 ): unknown {
-	const mode = resolveChannelCacheMode(api);
+	const mode = resolveChannelCacheMode(api, options);
 	if (mode === "none" || plan === null || !isJsonObject(payload)) {
 		return undefined;
 	}
 	const retention = options.cacheRetention ?? DEFAULT_CACHE_RETENTION;
+	if (mode === "openrouter-anthropic") {
+		if (retention === "none") return undefined;
+		const params = payload as Record<string, unknown>;
+		if (!Array.isArray(params.messages)) return undefined;
+		const cacheControl: CacheControlMarker =
+			retention === "long"
+				? { type: "ephemeral", ttl: "1h" }
+				: { type: "ephemeral" };
+		const targets = new Set<number>();
+		if (plan.hasBp1 && plan.bp1Index !== undefined) targets.add(plan.bp1Index);
+		if (plan.hasBp2 && plan.bp2Index !== undefined) targets.add(plan.bp2Index);
+		if (plan.hasBp3 && plan.bp3Index !== undefined) targets.add(plan.bp3Index);
+		let patched = false;
+		for (const idx of targets) {
+			const msg = params.messages[idx];
+			if (isJsonObject(msg)) {
+				if (attachAnthropicMessageCacheControl(msg, cacheControl)) {
+					patched = true;
+				}
+			}
+		}
+		return patched ? params : undefined;
+	}
 	if (mode === "gemini") {
 		const params = payload as Record<string, unknown>;
 		if (isJsonObject(params.config)) {

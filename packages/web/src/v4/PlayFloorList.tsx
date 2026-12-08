@@ -578,7 +578,7 @@ export function PlayFloorList({
 					(fix.mode === "truncate_continue" ? "从此处继续重写后续发展" : ""),
 				mode: fix.mode,
 				...(fix.range === undefined ? {} : { range: fix.range }),
-				...(fix.persistWill ? { persistWill: true } : {}),
+				persistWill: fix.persistWill,
 				...session.casGuard(),
 			});
 			setFix(null);

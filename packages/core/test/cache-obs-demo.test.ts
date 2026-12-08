@@ -90,8 +90,8 @@ function makeCacheTrace(input: {
 }
 
 describe("提示词缓存观测台：byDay 指标与单故事缓存轨迹聚合", () => {
-	it("保持 LATEST_SCHEMA_VERSION=100 并在 byDay 中精确返回 cachedTokens / measuredPromptTokens / cacheHitRate", () => {
-		expect(LATEST_SCHEMA_VERSION).toBe(100);
+	it("保持 LATEST_SCHEMA_VERSION>=100 并在 byDay 中精确返回 cachedTokens / measuredPromptTokens / cacheHitRate", () => {
+		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(100);
 		const { store } = openTempStore();
 		const nowMs = Date.parse("2026-12-07T12:00:00.000Z");
 

@@ -148,8 +148,9 @@ export class LlmRouter implements LlmStreamingClient {
 			options.maxAttempts > 0
 				? options.maxAttempts
 				: undefined;
-		/** 本次调用的输出上限；续写轮次与首轮共用这个上限。 */
-		const outputCap = request.maxTokens ?? route.model.maxTokens;
+		/** 本次调用的输出上限；未配置续写额外额度时续写轮次与首轮共用此上限。 */
+		const baseOutputCap = request.maxTokens ?? route.model.maxTokens;
+		let outputCap = baseOutputCap;
 		let outputTokens = 0;
 		let rounds = 0;
 		let attempts = 0;
@@ -176,7 +177,10 @@ export class LlmRouter implements LlmStreamingClient {
 					priorText: generatedText,
 					priorReasoning: generatedReasoning,
 					continuation,
-					maxTokens: Math.max(1, outputCap - outputTokens),
+					maxTokens: Math.min(
+						route.model.maxTokens,
+						Math.max(1, outputCap - outputTokens),
+					),
 					maxAttempts: remainingAttempts,
 					emit,
 				});
@@ -214,14 +218,23 @@ export class LlmRouter implements LlmStreamingClient {
 			const interrupted =
 				round.result.stopReason === "error" &&
 				generatedText.length + generatedReasoning.length > 0;
+			const extraPerRound = effectiveContinuation.extraOutputTokensPerRound;
+			const maxTotalOutputCap =
+				extraPerRound > 0
+					? baseOutputCap + extraPerRound * effectiveContinuation.maxRounds
+					: baseOutputCap;
 			const shouldContinue =
 				rounds < totalRounds &&
 				(maxAttempts === undefined || attempts < maxAttempts) &&
-				outputTokens < outputCap &&
+				(outputTokens < outputCap ||
+					(extraPerRound > 0 && outputTokens < maxTotalOutputCap)) &&
 				((truncation !== null &&
 					effectiveContinuation.continueOn.includes(truncation)) ||
 					interrupted);
 			if (!shouldContinue) break;
+			if (extraPerRound > 0 && outputTokens >= outputCap) {
+				outputCap = Math.min(maxTotalOutputCap, outputTokens + extraPerRound);
+			}
 			const nextSignature =
 				extractReasoningSignature(round.result.native) ??
 				continuation?.reasoningSignature;

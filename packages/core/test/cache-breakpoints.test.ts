@@ -596,7 +596,9 @@ models:
 		expect(prepNone.messages[2]?.role).toBe("user");
 		expect(prepNone.messages[2]?.content).toBe("SCENE_ANCHOR_2");
 		expect(prepNone.messages[4]?.role).toBe("user");
-		expect(prepNone.messages[5]?.role).toBe("user");
+		expect(prepNone.messages[4]?.content).toContain("HOT_SUFFIX_SYS");
+		expect(prepNone.messages[4]?.content).toContain(WRITING_CONTRACT);
+		expect(prepNone.messages).toHaveLength(5);
 
 		// Anthropic 1h cacheRetention 同步 tools[*].cache_control TTL
 		const anthropicMessages = [

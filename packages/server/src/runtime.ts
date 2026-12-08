@@ -3,6 +3,7 @@ import {
 	type ContextSlotProviders,
 	type ContextTemplate,
 	DEFAULT_CONTEXT_TEMPLATE_ID,
+	DEFAULT_STORY_SETTINGS_VALUES,
 	type EmbeddingClient,
 	type HostExtensions,
 	type LlmChannelsConfig,
@@ -344,9 +345,17 @@ export class StoryRuntimeManager {
 			? this.#createEmbedder(config)
 			: null;
 		const reranker = createRerankClient(config);
-		const maxTokens = this.#store.hasStorySettings(storyId)
-			? settings.maxTokens
-			: resolveDefaultMaxTokens(config, modelAlias, settings.reasoning);
+		const adaptiveMaxTokens = resolveDefaultMaxTokens(
+			config,
+			modelAlias,
+			settings.reasoning,
+		);
+		const maxTokens = !this.#store.hasStorySettings(storyId)
+			? adaptiveMaxTokens
+			: settings.reasoning !== "off" &&
+					settings.maxTokens === DEFAULT_STORY_SETTINGS_VALUES.maxTokens
+				? Math.max(settings.maxTokens, adaptiveMaxTokens)
+				: settings.maxTokens;
 		const chatClient = this.#createClient(config, modelAlias);
 		const backgroundClient =
 			settlerAlias === null

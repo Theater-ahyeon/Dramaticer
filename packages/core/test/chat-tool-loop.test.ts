@@ -401,14 +401,15 @@ describe("单轮执行器的读取工具循环", () => {
 		]);
 	});
 
-	it("文本标签模式不提供工具定义，也没有工具轮次", async () => {
+	it("文本标签模式下仅暴露只读工具（不含写入工具），关闭 tools 开关时不提供工具定义", async () => {
 		const { store } = openTempStore();
 		seedStory(store);
 		const { client, requests } = createScriptedClient([
 			{ text: "风从井口吹下来。" },
+			{ text: "井口静悄悄的。" },
 		]);
 
-		const result = await runChatTurn({
+		const withTools = await runChatTurn({
 			store,
 			client,
 			storyId: "s1",
@@ -419,8 +420,27 @@ describe("单轮执行器的读取工具循环", () => {
 			structuredOutput: "text-tags",
 		});
 
-		expect(requests[0]?.tools).toBeUndefined();
-		expect(result.trace.tools).toEqual({
+		const exposedNames = requests[0]?.tools?.map((tool) => tool.name) ?? [];
+		expect(exposedNames).toContain("memory_search");
+		expect(exposedNames).toContain("codex_lookup");
+		expect(exposedNames).not.toContain("emit_state_update");
+		expect(exposedNames).not.toContain("emit_plot_note");
+		expect(withTools.trace.tools.rounds).toBe(0);
+
+		const withoutTools = await runChatTurn({
+			store,
+			client,
+			storyId: "s1",
+			userText: "我再看一眼。",
+			template: createDefaultContextTemplate({ structuredOutput: "text-tags" }),
+			providers: providers(store),
+			budgetTokens: 4_000,
+			structuredOutput: "text-tags",
+			featureOverrides: { tools: false },
+		});
+
+		expect(requests[1]?.tools).toBeUndefined();
+		expect(withoutTools.trace.tools).toEqual({
 			transport: "native",
 			rounds: 0,
 			maxRounds: 3,

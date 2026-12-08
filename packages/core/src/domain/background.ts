@@ -237,6 +237,8 @@ export interface GenericBackgroundJobType<
 	readonly budgetCategory?: BackgroundBudgetCategory;
 	/** 预算紧张时的调度优先级（数值越大越优先）；缺省按内置优先级表。 */
 	readonly priority?: number;
+	/** 是否可能调用 LLM（false 表示纯本地/非对话 LLM 任务，不受常规 2N LLM 配额阻挡）。 */
+	readonly usesLlm?: boolean;
 	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
 	readonly client?: TClient;
 	/**
@@ -262,6 +264,7 @@ export interface GenericBackgroundJobDefinition<
 	readonly tier?: BackgroundJobTier;
 	readonly budgetCategory?: BackgroundBudgetCategory;
 	readonly priority?: number;
+	readonly usesLlm?: boolean;
 	/** 可选任务专用客户端；提供时由 drain 包装预算计数代理后传给处理器。 */
 	readonly client?: TClient;
 	/** 入队条件为 story 时必须提供；判断当前故事是否需要这个任务。 */
@@ -364,6 +367,7 @@ function normaliseGenericEntry<
 			? {}
 			: { budgetCategory: entry.budgetCategory }),
 		...(entry.priority === undefined ? {} : { priority: entry.priority }),
+		...(entry.usesLlm === undefined ? {} : { usesLlm: entry.usesLlm }),
 		...(entry.client === undefined ? {} : { client: entry.client }),
 		...(needsRun === undefined ? {} : { needsRun }),
 	};

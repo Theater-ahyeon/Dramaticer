@@ -170,6 +170,7 @@ export function createSummarySlotProvider(
 				request.storyId,
 				headNodeId,
 				{
+					budgetTokens: request.budgetTokens,
 					estimator,
 					estimateNodeTokens: createPromptViewNodeTokenEstimator(
 						store,

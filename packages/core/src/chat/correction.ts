@@ -131,15 +131,46 @@ const TRUNCATE_CONTINUE_SYSTEM_PROMPT = [
 	"- 只输出截断之后的续写正文，不要引号、解释、标题或任何前后缀。",
 ].join("\n");
 
+function clipBrief(text: string | null | undefined, maxLen: number): string {
+	if (typeof text !== "string") return "";
+	const trimmed = text.trim();
+	return trimmed.length > maxLen ? `${trimmed.slice(0, maxLen)}…` : trimmed;
+}
+
+function buildCorrectionContext(
+	store: StoryStore,
+	node: TimelineNode,
+): string[] {
+	const lines: string[] = [];
+	const settings = store.getStorySettings(node.storyId);
+	const charBrief = clipBrief(settings.characterPrompt, 360);
+	if (charBrief.length > 0) {
+		lines.push(`角色与背景简述：${charBrief}`);
+	}
+	if (node.parentId !== null) {
+		const parent = store.getNode(node.parentId);
+		const parentBrief = clipBrief(parent?.raw, 360);
+		if (parent !== null && parentBrief.length > 0) {
+			lines.push(
+				`${parent.role === "user" ? "上一楼玩家输入" : "上一楼前文"}：${parentBrief}`,
+			);
+		}
+	}
+	return lines;
+}
+
 function buildUserContent(
 	node: TimelineNode,
 	span: CorrectionSpan,
 	instruction: string,
 	mode: NodeRewriteMode,
+	contextLines: readonly string[] = [],
 ): string {
+	const contextHeader = contextLines.length > 0 ? [...contextLines, ""] : [];
 	if (mode === "truncate_continue") {
 		const prefix = node.raw.slice(0, span.end);
 		return [
+			...contextHeader,
 			"保留的前文：",
 			prefix,
 			"",
@@ -151,6 +182,7 @@ function buildUserContent(
 		].join("\n");
 	}
 	return [
+		...contextHeader,
 		"整个楼层：",
 		node.raw,
 		"",
@@ -226,6 +258,7 @@ export async function rewriteFloorSegment(
 		range: input.range,
 		mode,
 	});
+	const contextLines = buildCorrectionContext(input.store, node);
 	const messages: LlmMessage[] = [
 		{
 			role: "system",
@@ -234,7 +267,10 @@ export async function rewriteFloorSegment(
 					? TRUNCATE_CONTINUE_SYSTEM_PROMPT
 					: REPLACE_SYSTEM_PROMPT,
 		},
-		{ role: "user", content: buildUserContent(node, span, instruction, mode) },
+		{
+			role: "user",
+			content: buildUserContent(node, span, instruction, mode, contextLines),
+		},
 	];
 	const startedAt = Date.now();
 	const result = await input.client.complete({

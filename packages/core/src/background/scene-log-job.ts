@@ -123,7 +123,8 @@ export type SceneLogStore = ScenePathSource &
 		| "listBackgroundJobs"
 		| "getStoryValue"
 		| "setStoryValue"
-	>;
+	> &
+	Partial<Pick<StoryStore, "uow">>;
 
 export interface SceneLogHandlerOptions {
 	/** 场记读取的最近楼层数；默认 6。 */
@@ -257,7 +258,9 @@ export function createSceneLogHandler(
 		options.windowFloors ?? SCENE_LOG_WINDOW_FLOORS,
 		"场记的最近楼层窗口",
 	);
-	return async ({ store, client, job, signal }) => {
+	return async ({ store, client, job, isStale, signal }) => {
+		const runAtomic = <T>(fn: () => T): T =>
+			store.uow !== undefined ? store.uow.run(() => fn()) : fn();
 		const nodeId = requireJobNodeId(job);
 		const node = store.getNode(nodeId);
 		if (!node) {
@@ -319,35 +322,38 @@ export function createSceneLogHandler(
 			parts: effective,
 		});
 		if (prefilter.shouldSkipLlm) {
-			store.saveSceneLog({
-				nodeId,
-				storyId: job.storyId,
-				beat: "过渡",
-				present: prefilter.carriedPresent,
-				sceneEnds: false,
-				sceneCard: null,
-				bits: [],
-				conditions: [],
-				states: [],
-				quotes: { submitted: 0, verified: 0 },
-				repairs: [],
-				hints: prefilter.hints,
-			});
-			const snapshot = readBackgroundBudgetSnapshot(store, job.storyId);
-			appendBackgroundBudgetEvents(store, job.storyId, [
-				{
-					kind: job.kind,
+			runAtomic(() => {
+				if (isStale?.() === true) return;
+				store.saveSceneLog({
 					nodeId,
-					category: "regular",
-					code: "prefilter_skipped",
-					reason:
-						prefilter.skipReason ??
-						"0-LLM 预筛跳过低信号短回合（沿用上楼在场与状态）",
-					regularUsed: snapshot.regularUsed,
-					regularLimit: snapshot.regularLimit,
-					at: new Date().toISOString(),
-				},
-			]);
+					storyId: job.storyId,
+					beat: "过渡",
+					present: prefilter.carriedPresent,
+					sceneEnds: false,
+					sceneCard: null,
+					bits: [],
+					conditions: [],
+					states: [],
+					quotes: { submitted: 0, verified: 0 },
+					repairs: [],
+					hints: prefilter.hints,
+				});
+				const snapshot = readBackgroundBudgetSnapshot(store, job.storyId);
+				appendBackgroundBudgetEvents(store, job.storyId, [
+					{
+						kind: job.kind,
+						nodeId,
+						category: "regular",
+						code: "prefilter_skipped",
+						reason:
+							prefilter.skipReason ??
+							"0-LLM 预筛跳过低信号短回合（沿用上楼在场与状态）",
+						regularUsed: snapshot.regularUsed,
+						regularLimit: snapshot.regularLimit,
+						at: new Date().toISOString(),
+					},
+				]);
+			});
 			return;
 		}
 		// 消息按「冷 → 热」排布：纯静态 system (BP1) → 确定性步进窗口内的不可变楼层前缀 (BP3) → 尾部动态快照与本轮要求。
@@ -434,88 +440,98 @@ export function createSceneLogHandler(
 			beatCompleted: null,
 			beatCompletedError: null,
 		};
-		// 重跑同一个楼层时结算记录已经存在，状态也已经写过；只更新场记行。
-		const existingSettlement = store.getLedgerSettlement(nodeId);
-		if (existingSettlement === null) {
-			applySettlementProposals(store, window, new Map([[nodeId, proposals]]), {
-				writer: "scene_log",
-				priority: "background_settler",
-			});
-		}
-		const settlement = existingSettlement ?? store.getLedgerSettlement(nodeId);
-		const settlementRepairs = settlement?.repairs.filter(
-			(repair) => repair.action !== "fill",
-		);
-		// 玩家锁定的本场目标，场记只能把这次写下的内容留作建议。
-		const sceneCard =
-			parsed.sceneCard === null ||
-			guardBackgroundWrite(
-				store,
-				job.storyId,
-				nodeId,
-				"scene",
-				segment?.startNodeId ?? nodeId,
-				JSON.parse(JSON.stringify(parsed.sceneCard)),
-				"场记",
-			)
-				? parsed.sceneCard
-				: null;
-		store.saveSceneLog({
-			nodeId,
-			storyId: job.storyId,
-			beat: parsed.beat,
-			present: parsed.present,
-			sceneEnds: parsed.sceneEnds,
-			sceneCard,
-			bits: parsed.bits,
-			conditions: parsed.conditions,
-			states: parsed.states,
-			quotes: parsed.quotes,
-			repairs: [...parsed.repairs, ...(settlementRepairs ?? [])],
-			hints: prefilter.hints,
-		});
-		for (const contribution of contributions) {
-			contribution.onCommit({
-				store,
-				storyId: job.storyId,
-				nodeId,
-				parsedExtra: parsed.extraFields,
-				staging: options.staging,
-			});
-		}
-		// 被拦下的泄密写入进检视器的拒收列表。
-		for (const repair of parsed.repairs) {
-			if (!repair.reason.startsWith(SECRET_LEAK_REASON)) continue;
-			store.recordMemoryRejection({
-				storyId: job.storyId,
-				nodeId,
-				kind: "state",
-				text: repair.path.join("."),
-				reason: SECRET_LEAK_REASON,
-			});
-		}
-		// 顺带的部分都挂在这一楼上：楼层被重写后它们随旧楼一起离开当前路径。
-		if (effective.options && parsed.options.length > 0) {
-			store.replaceDirectorCandidateActions({
-				storyId: job.storyId,
-				nodeId,
-				actions: parsed.options.map((text) => ({
-					kind: "action" as const,
-					text,
-				})),
-			});
-		}
-		if (effective.events) {
-			recordExtractedEvents(
-				store,
-				job.storyId,
-				{ floors: [node], span: [node], before: null, after: null },
-				[{ nodeId, events: parsed.events }],
+		if (isStale?.() === true) return;
+		runAtomic(() => {
+			if (isStale?.() === true) return;
+			// 重跑同一个楼层时结算记录已经存在，状态也已经写过；只更新场记行。
+			const existingSettlement = store.getLedgerSettlement(nodeId);
+			if (existingSettlement === null) {
+				applySettlementProposals(
+					store,
+					window,
+					new Map([[nodeId, proposals]]),
+					{
+						writer: "scene_log",
+						priority: "background_settler",
+					},
+				);
+			}
+			const settlement =
+				existingSettlement ?? store.getLedgerSettlement(nodeId);
+			const settlementRepairs = settlement?.repairs.filter(
+				(repair) => repair.action !== "fill",
 			);
-		}
-		if (effective.will && parsed.will.length > 0) {
-			applyCapturedUserWills(store, job.storyId, nodeId, parsed.will);
-		}
+			// 玩家锁定的本场目标，场记只能把这次写下的内容留作建议。
+			const sceneCard =
+				parsed.sceneCard === null ||
+				guardBackgroundWrite(
+					store,
+					job.storyId,
+					nodeId,
+					"scene",
+					segment?.startNodeId ?? nodeId,
+					JSON.parse(JSON.stringify(parsed.sceneCard)),
+					"场记",
+				)
+					? parsed.sceneCard
+					: null;
+			store.saveSceneLog({
+				nodeId,
+				storyId: job.storyId,
+				beat: parsed.beat,
+				present: parsed.present,
+				sceneEnds: parsed.sceneEnds,
+				sceneCard,
+				bits: parsed.bits,
+				conditions: parsed.conditions,
+				states: parsed.states,
+				quotes: parsed.quotes,
+				repairs: [...parsed.repairs, ...(settlementRepairs ?? [])],
+				hints: prefilter.hints,
+			});
+			for (const contribution of contributions) {
+				contribution.onCommit({
+					store,
+					storyId: job.storyId,
+					nodeId,
+					parsedExtra: parsed.extraFields,
+					staging: options.staging,
+				});
+			}
+			// 被拦下的泄密写入进检视器的拒收列表。
+			for (const repair of parsed.repairs) {
+				if (!repair.reason.startsWith(SECRET_LEAK_REASON)) continue;
+				store.recordMemoryRejection({
+					storyId: job.storyId,
+					nodeId,
+					kind: "state",
+					text: repair.path.join("."),
+					reason: SECRET_LEAK_REASON,
+				});
+			}
+			// 顺带的部分都挂在这一楼上：楼层被重写后它们随旧楼一起离开当前路径。
+			if (effective.options && parsed.options.length > 0) {
+				store.replaceDirectorCandidateActions({
+					storyId: job.storyId,
+					nodeId,
+					actions: parsed.options.map((text) => ({
+						kind: "action" as const,
+						text,
+					})),
+				});
+			}
+			if (effective.events) {
+				recordExtractedEvents(
+					store,
+					job.storyId,
+					{ floors: [node], span: [node], before: null, after: null },
+					[{ nodeId, events: parsed.events }],
+				);
+			}
+			if (effective.will && parsed.will.length > 0) {
+				applyCapturedUserWills(store, job.storyId, nodeId, parsed.will);
+			}
+		});
 	};
 }
 
