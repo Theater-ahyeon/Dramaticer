@@ -3,18 +3,18 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-11（**统一主纲领 `W1-S` 安全止血片完成并验证，待人类审批后合入 `main`**，未自动 commit）：
-  - **权威基线与治理登记**：追加 **ADR-0178**（采纳 `dramaticer_unified_master_blueprint.md` 覆盖旧方案冲突条款与 ADR-0177 ≤40 API 上限）；在 `docs/dev/HUMAN.md` 登记 §八 3 项待拍板决策（`HUMAN-29` `mvu.*→ext.*`、`HUMAN-30` `RuntimeComputeProfile` 放宽档、`HUMAN-31` 私有重卡语料维护）。
-  - **D12 `st-ejs` 隔离升级**（`packages/st-compat/src/st-ejs/{sandbox,sandbox-worker}.ts`）：每故事常驻零权限 `--permission` 热子进程（空 env、64MB 堆、逐次新建 `vm` 上下文、60s 空闲/`dispose`/越权/超时 `SIGKILL` 回收）；启动探针 fail-closed（`StEjsPermissionUnavailableError`）；`mode: "turn"` 默认 2s I17 钩子预算；`AsyncLocalStorage` 识别同步 RPC 重入（如嵌套 `getwi`）自动走隔离短命子进程防互锁。
-  - **D13 外发请求 & MCP 策略**（`packages/server/src/{safe-outbound-fetch,mcp-policy,routes-channel-models,index}.ts`）：新增单次 DNS 解析 + IP Pinning（防 DNS-Rebinding）、永禁云元数据、默认禁私网、逐跳重定向复核并剥离跨源敏感头的 `safeOutboundFetch` 并接入渠道模型拉取路由；非回环部署硬禁 `stdio` MCP，Streamable HTTP MCP 须命中 `DRAMATICER_MCP_HTTP_ALLOWLIST`。
-  - **R3 / D11 安全门禁与变异验证**（`st-helper-functions.ts`、`scripts/check-security-ratchet.mjs`、`scripts/check-invariants.mjs`）：废除 ≤40 上限改为 `ST_HELPER_CAPABILITY_MAP satisfies Record<StHelperFunctionName, SandboxBridgeCapability>`；AST 校验 `mvu.ts` 调用 `commitGuardedLedgerWrites`、L1/L2 边界与全仓零 `allow-same-origin`；修复原 `collectStringLiterals` 中 `ts.forEachChild` 提前中止 Bug；5 项变异均实测触发 `[I18]` 红灯并复原通过。
-  - **验证结果**：`pnpm run invariants`、`pnpm run typecheck`、`biome check .`、W1-S 9 份专项单测（64/64）与 `scripts/test/check-invariants.test.ts`（48/48）全绿；全仓 `pnpm test` 共 497/498 文件通过，唯一红灯为 `main` 存量遗留 `packages/web/test/wave-c3-resilience-budget.test.tsx`（期望旧值 `totalCssKb: 40`，`budget.mjs` 已按 ADR-0176 升至 `58`；因 `W1-S` 严禁触碰 `packages/web/**` 未修改）。
+- 2026-12-11（**统一主纲领 `W1-D` 数据与协议片完成、验证全绿并提交至 `feat/w1-d-data-protocol`**）：
+  - **D7 领域中性资产 Schema（`v105` 前向迁移 + 空库基线严格等价）**：保留 `v103`/`v104` 历史迁移不动；新增 `v105` 无损迁入 `character_profiles`（新增 `source_blob_id`、`ext_json`）、`lore_libraries`、`lore_library_links`、`text_transforms`（新增 `ext_json`）、`story_cast_members`（含同故事实体校验触发器），并在 `state_diffs` 新增持久化出处锚点列 `anchor_start`/`anchor_end`；同步更新空库基线 DDL，旧 ST 表已 DROP。
+  - **Core 资产仓储与故事包往返**：中性化 `domain/assets.ts`，以 `character-profiles.ts` / `lore-libraries.ts` / `text-transforms.ts` / `story-cast-members.ts` 替换 ST 命名仓储；抽出无环辅助模块 `store/story-pack-assets.ts`，更新 `StoryPackDbSnapshot` / `story-pack-io.ts` / `story-pack-codec.ts` 全量往返 `character_profiles`、`lore_libraries`、`lore_library_links`、`text_transforms`、`story_cast_members`、`media_blobs`（含 `sourceBlobId`）。
+  - **SQLite 表分类门禁 fail-closed 与变异验证**：`scripts/sqlite-table-classification.{json,mjs}` 登记全部新中性 `fact` 表（旧 `v103` 已删表降为历史 `derived`），缺分类清单/存储目录/`story-pack-snapshot.ts` 一律 fail-closed；实测两项变异（未分类假表 + 移除 `storyCastMembers` 字段）均触发 `[SQLITE_TABLE_CLASS]` 非零退出并复原通过。
+  - **D15 增量传输 DTO 与 X7 `connected{bootId, versions}`**：`packages/protocol/src/` 落地中性资产 DTO 及 `ServerConnectedEvent`、`LedgerSettledEvent`（仅失效信号、无引文载荷）、`TextAnchorSpan`、`StoryHealthSnapshotDto`、`EntityAggregateDto`、`editRevision` / `EditCasGuard`、`CorrectionOpDto` / `NodeRewriteRange`（零 G9 基线增长、零 `packages/web/**` 改动）；`ServerEventHub` 新增 `bootId`、`getVersions()`、首帧 `{ bootId, versions }` 与 `ledger.settled` 推送。
+  - **验证结果**：`pnpm run build`、`pnpm run typecheck`、`node scripts/check-invariants.mjs`、`biome check`（1749 文件）全绿；`better-sqlite3` 13 份测试（118/118）+ 7 份回归（85/85）及 `DRAMATICER_SQLITE_DRIVER=node` 双驱动 8 份测试（47/47，含 v103/v104→v105 迁移与中途冲突原子回滚）全绿。
 
 ## 下一步
-- 由用户确认并提交/合入 `feat/w1-s-security`（worktree：`E:\agentcoding\Dramaticer-wt-w1-s`）至 `main`。
-- 按施工顺序进入 **`W1-D`（数据与协议）**：在独立同级 worktree 对齐 D7 领域中性资产表与协议增量 DTO，补双驱动迁移/回滚与 `StoryPackDbSnapshot` 往返单测。
+- 合入 `feat/w1-d-data-protocol`（worktree：`E:\agentcoding\Dramaticer-wt-w1-d`）至 `main`。
+- 按分波依赖并行或顺序推进 **`W1-L`（中立层与门禁泛化）** 与 **`W1-B`（块注册表统一 + ST 词汇棘轮）**。
 
 ## 眼下要注意
-- `W1-S` 改动严格限定在允许路径内，零改动 `packages/web/**` 与 `packages/core/src/store/migrations*.ts`。
-- `packages/web/test/wave-c3-resilience-budget.test.tsx` 的 `totalCssKb` 断言漂移须在允许触碰 `packages/web/**` 的后续片（`W1-L`）同步修正。
-- 后续每片继续使用仓库**同级目录** worktree（如 `E:\agentcoding\Dramaticer-wt-w1-d`），严禁嵌套在 `.worktrees/` 内。
+- `stories.card_id` 与 `personas.default_card_id` 列名保留不变以兼容现有 `routes-card.ts` 与 `personas`，其语义指向 `character_profiles(id)`。
+- `scripts/gate-baseline.json` 仅随新增中性仓储与 `v105` 迁移重锁 `domain`/`store`/`timeline.ts` 规模，G9 四项指标保持全 0。
+- `packages/web/**` 零改动；`W1-L` 再处理 `packages/web/test/wave-c3-resilience-budget.test.tsx` 的存量预算漂移。

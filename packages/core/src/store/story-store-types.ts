@@ -7,13 +7,12 @@ import type { SqliteLedgerDiffsPort } from "./ports/ledger-diffs-port.js";
 import type { SqliteNodesPort } from "./ports/nodes-port.js";
 import type { AssistantRepo } from "./repos/assistant.js";
 import type { BackgroundRepo } from "./repos/background.js";
-import type { CharacterCardsRepo } from "./repos/character-cards.js";
+import type { CharacterProfilesRepo } from "./repos/character-profiles.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
 import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
-import type { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
-import type { GlobalRegexRepo } from "./repos/global-regex.js";
 import type { LedgerRepo } from "./repos/ledger.js";
+import type { LoreLibrariesRepo } from "./repos/lore-libraries.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MediaBlobsRepo } from "./repos/media-blobs.js";
 import type { MemoryRepo } from "./repos/memory.js";
@@ -25,6 +24,8 @@ import type { ReplayRepo } from "./repos/replay.js";
 import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
+import type { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import type { TextTransformsRepo } from "./repos/text-transforms.js";
 import type { TurnsRepo } from "./repos/turns.js";
 import type { UsageRepo } from "./repos/usage.js";
 import type { WorldCodexRepo } from "./repos/world-codex.js";
@@ -54,9 +55,10 @@ export interface Repos {
 	readonly sandbox: SandboxRepo;
 	readonly worldCodex: WorldCodexRepo;
 	readonly personas: PersonasRepo;
-	readonly characterCards: CharacterCardsRepo;
-	readonly globalLorebooks: GlobalLorebooksRepo;
-	readonly globalRegex: GlobalRegexRepo;
+	readonly characterProfiles: CharacterProfilesRepo;
+	readonly loreLibraries: LoreLibrariesRepo;
+	readonly textTransforms: TextTransformsRepo;
+	readonly storyCastMembers: StoryCastMembersRepo;
 	readonly mediaBlobs: MediaBlobsRepo;
 	readonly writingPresets: WritingPresetsRepo;
 	readonly usage: UsageRepo;
@@ -392,31 +394,38 @@ export type StoryStoreMethods = Pick<
 		| "deleteWritingPreset"
 	> &
 	Pick<
-		CharacterCardsRepo,
-		| "listCharacterCards"
-		| "getCharacterCard"
-		| "createCharacterCard"
-		| "updateCharacterCard"
-		| "deleteCharacterCard"
+		CharacterProfilesRepo,
+		| "listCharacterProfiles"
+		| "getCharacterProfile"
+		| "createCharacterProfile"
+		| "updateCharacterProfile"
+		| "deleteCharacterProfile"
 	> &
 	Pick<
-		GlobalLorebooksRepo,
-		| "listGlobalLorebooks"
-		| "getGlobalLorebook"
-		| "createGlobalLorebook"
-		| "updateGlobalLorebook"
-		| "deleteGlobalLorebook"
-		| "listStoryLorebookLinks"
-		| "setStoryLorebookLink"
-		| "removeStoryLorebookLink"
+		LoreLibrariesRepo,
+		| "listLoreLibraries"
+		| "getLoreLibrary"
+		| "createLoreLibrary"
+		| "updateLoreLibrary"
+		| "deleteLoreLibrary"
+		| "listLoreLibraryLinks"
+		| "setLoreLibraryLink"
+		| "removeLoreLibraryLink"
 	> &
 	Pick<
-		GlobalRegexRepo,
-		| "listGlobalRegexScripts"
-		| "getGlobalRegexScript"
-		| "createGlobalRegexScript"
-		| "updateGlobalRegexScript"
-		| "deleteGlobalRegexScript"
+		TextTransformsRepo,
+		| "listTextTransforms"
+		| "getTextTransform"
+		| "createTextTransform"
+		| "updateTextTransform"
+		| "deleteTextTransform"
+	> &
+	Pick<
+		StoryCastMembersRepo,
+		| "listStoryCastMembers"
+		| "getStoryCastMember"
+		| "upsertStoryCastMember"
+		| "removeStoryCastMember"
 	> &
 	Pick<
 		MediaBlobsRepo,

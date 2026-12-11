@@ -1,5 +1,11 @@
+import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ServerEventKind, ServerEventPayload } from "@dramaticer/protocol";
+import type {
+	JobHealthCounts,
+	ServerConnectedEvent,
+	ServerEventKind,
+	ServerEventPayload,
+} from "@dramaticer/protocol";
 
 interface EventSubscriber {
 	readonly res: ServerResponse;
@@ -11,20 +17,30 @@ const DEFAULT_EVENT_HUB_HEARTBEAT_MS = 25_000;
 const MAX_SUBSCRIBERS = 64;
 const JOBS_THROTTLE_MS = 300;
 
+export interface ServerEventPublishOptions {
+	readonly storyId?: string | null;
+	readonly nodeId?: string;
+	readonly headRevision?: number;
+	readonly memoryRevision?: number;
+	readonly editRevision?: number;
+	readonly activeRunId?: string | null;
+	readonly healthCounts?: JobHealthCounts;
+	readonly detail?: Readonly<Record<string, unknown>>;
+}
+
 interface PendingThrottledJob {
 	readonly key: string;
-	latestOptions: {
-		readonly storyId?: string | null;
-		readonly detail?: Readonly<Record<string, unknown>>;
-	};
+	latestOptions: ServerEventPublishOptions;
 	timer: ReturnType<typeof setTimeout>;
 }
 
 /**
  * 轻量全局 SSE 失效事件总线（`GET /api/events`）：
- * 回合状态变更、后台任务落盘或故事设置更新时主动推送失效信号，前端可按需刷新，消除盲目定时轮询。
+ * 回合状态变更、后台任务落盘或故事设置更新时主动推送失效信号，首帧下发 `{ bootId, versions }`（X7），
+ * 客户端据此识别服务重启并按差异刷新，消除盲目定时轮询。
  */
 export class ServerEventHub {
+	readonly #bootId: string;
 	readonly #subscribers = new Set<EventSubscriber>();
 	readonly #heartbeatMs: number;
 	readonly #now: () => number;
@@ -34,11 +50,17 @@ export class ServerEventHub {
 	#closed = false;
 
 	constructor(options?: {
+		readonly bootId?: string;
 		readonly heartbeatMs?: number;
 		readonly now?: () => number;
 	}) {
+		this.#bootId = options?.bootId ?? randomUUID();
 		this.#heartbeatMs = options?.heartbeatMs ?? DEFAULT_EVENT_HUB_HEARTBEAT_MS;
 		this.#now = options?.now ?? Date.now;
+	}
+
+	get bootId(): string {
+		return this.#bootId;
 	}
 
 	get subscriberCount(): number {
@@ -47,6 +69,10 @@ export class ServerEventHub {
 
 	getVersion(kind: Exclude<ServerEventKind, "connected">): number {
 		return this.#versions.get(kind) ?? 0;
+	}
+
+	getVersions(): Readonly<Record<string, number>> {
+		return Object.fromEntries(this.#versions);
 	}
 
 	attach(
@@ -76,8 +102,10 @@ export class ServerEventHub {
 			Connection: "keep-alive",
 			"X-Accel-Buffering": "no",
 		});
-		const connected: ServerEventPayload = {
+		const connected: ServerConnectedEvent = {
 			kind: "connected",
+			bootId: this.#bootId,
+			versions: this.getVersions(),
 			...(storyId === null ? {} : { storyId }),
 			at: new Date(this.#now()).toISOString(),
 		};
@@ -109,10 +137,7 @@ export class ServerEventHub {
 
 	publish(
 		kind: Exclude<ServerEventKind, "connected">,
-		options?: {
-			readonly storyId?: string | null;
-			readonly detail?: Readonly<Record<string, unknown>>;
-		},
+		options?: ServerEventPublishOptions,
 	): void {
 		if (this.#closed) return;
 		this.#versions.set(kind, (this.#versions.get(kind) ?? 0) + 1);
@@ -123,10 +148,7 @@ export class ServerEventHub {
 		this.#emitNow(kind, options);
 	}
 
-	#publishThrottledJob(options: {
-		readonly storyId?: string | null;
-		readonly detail?: Readonly<Record<string, unknown>>;
-	}): void {
+	#publishThrottledJob(options: ServerEventPublishOptions): void {
 		const jobTag =
 			typeof options.detail?.jobId === "number" ||
 			typeof options.detail?.jobId === "string"
@@ -170,15 +192,28 @@ export class ServerEventHub {
 
 	#emitNow(
 		kind: Exclude<ServerEventKind, "connected">,
-		options?: {
-			readonly storyId?: string | null;
-			readonly detail?: Readonly<Record<string, unknown>>;
-		},
+		options?: ServerEventPublishOptions,
 	): void {
 		if (this.#closed || this.#subscribers.size === 0) return;
 		const payload: ServerEventPayload = {
 			kind,
 			...(options?.storyId === undefined ? {} : { storyId: options.storyId }),
+			...(options?.nodeId === undefined ? {} : { nodeId: options.nodeId }),
+			...(options?.headRevision === undefined
+				? {}
+				: { headRevision: options.headRevision }),
+			...(options?.memoryRevision === undefined
+				? {}
+				: { memoryRevision: options.memoryRevision }),
+			...(options?.editRevision === undefined
+				? {}
+				: { editRevision: options.editRevision }),
+			...(options?.activeRunId === undefined
+				? {}
+				: { activeRunId: options.activeRunId }),
+			...(options?.healthCounts === undefined
+				? {}
+				: { healthCounts: options.healthCounts }),
 			at: new Date(this.#now()).toISOString(),
 			...(options?.detail === undefined ? {} : { detail: options.detail }),
 		};

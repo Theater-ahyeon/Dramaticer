@@ -16,6 +16,7 @@ import type {
 	NodesPort,
 	PlayerEditsPort,
 } from "../../domain/ports.js";
+import { normalizeTextAnchor } from "../../domain/quote.js";
 import { type JsonObject, isJsonObject } from "../../json.js";
 import { applyStateDiffsTo } from "../../state.js";
 import type {
@@ -24,6 +25,7 @@ import type {
 	StateDiffOp,
 	StateSnapshot,
 	StoryTime,
+	TextAnchorSpan,
 } from "../../timeline.js";
 import { serializeJsonValue } from "../json-value.js";
 import {
@@ -47,6 +49,8 @@ interface StateDiffRow {
 	readonly confidence: number | null;
 	readonly created_at: string;
 	readonly replay_generation?: number;
+	readonly anchor_start?: number | null;
+	readonly anchor_end?: number | null;
 }
 
 interface StateSnapshotRow {
@@ -67,6 +71,7 @@ interface NormalisedStateDiff {
 	readonly storyTime: StoryTime | null;
 	readonly confidence: number | null;
 	readonly explicitGeneration: number | undefined;
+	readonly anchor: TextAnchorSpan;
 }
 
 function effectiveDiffGenSql(nodeIdExpr: string): string {
@@ -97,6 +102,10 @@ function rowToStateDiff(row: StateDiffRow): StateDiff {
 	const path: unknown = JSON.parse(row.path);
 	assertLedgerPath(path, `状态 diff ${row.id} 的 path`);
 	const generation = row.replay_generation ?? 0;
+	const anchor =
+		typeof row.anchor_start === "number" && typeof row.anchor_end === "number"
+			? { start: row.anchor_start, end: row.anchor_end }
+			: undefined;
 	return {
 		id: row.id,
 		storyId: row.story_id,
@@ -114,6 +123,7 @@ function rowToStateDiff(row: StateDiffRow): StateDiff {
 		confidence: row.confidence,
 		createdAt: row.created_at,
 		...(generation > 0 ? { replayGeneration: generation } : {}),
+		...(anchor !== undefined ? { anchor } : {}),
 	};
 }
 
@@ -167,8 +177,8 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 		);
 		const createdAt = new Date().toISOString();
 		const insert = this.#db.prepare(
-			`INSERT INTO state_diffs (story_id, node_id, ordinal, path, op, value, reason, source, story_time_start, story_time_end, confidence, created_at, replay_generation)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			`INSERT INTO state_diffs (story_id, node_id, ordinal, path, op, value, reason, source, story_time_start, story_time_end, confidence, created_at, replay_generation, anchor_start, anchor_end)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 		const nextOrdinal = this.#db.prepare(
 			"SELECT COALESCE(MAX(ordinal), -1) + 1 AS next_ordinal FROM state_diffs WHERE node_id = ?",
@@ -228,6 +238,8 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 						diff.confidence,
 						createdAt,
 						generation,
+						diff.anchor?.start ?? null,
+						diff.anchor?.end ?? null,
 					);
 					ordinals.set(diff.nodeId, ordinal + 1);
 					stored.push({
@@ -244,6 +256,7 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 						confidence: diff.confidence,
 						createdAt,
 						...(generation > 0 ? { replayGeneration: generation } : {}),
+						...(diff.anchor !== null ? { anchor: diff.anchor } : {}),
 					});
 				}
 				if (invalidateNodes.size > 0) {
@@ -801,6 +814,7 @@ export class SqliteLedgerDiffsPort implements LedgerDiffsPort {
 				`${label} 的 confidence`,
 			),
 			explicitGeneration,
+			anchor: normalizeTextAnchor(input.anchor, `${label} 的 anchor`),
 		};
 	}
 }

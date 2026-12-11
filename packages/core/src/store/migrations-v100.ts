@@ -11,15 +11,100 @@ export const MEDIA_BLOB_BASELINE_STATEMENT = `CREATE TABLE IF NOT EXISTS media_b
 	created_at TEXT NOT NULL
 ) STRICT`;
 
+const CHARACTER_PROFILES_DDL = `CREATE TABLE character_profiles (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	avatar_media_id TEXT,
+	source_blob_id TEXT REFERENCES media_blobs(id) ON DELETE SET NULL,
+	format TEXT NOT NULL,
+	payload_json TEXT NOT NULL,
+	ext_json TEXT NOT NULL DEFAULT '{}',
+	tags_json TEXT NOT NULL DEFAULT '[]',
+	folder TEXT,
+	favorite INTEGER NOT NULL DEFAULT 0,
+	creator_notes TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT
+) STRICT`;
+
+const LORE_LIBRARIES_DDL = `CREATE TABLE lore_libraries (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	description TEXT NOT NULL DEFAULT '',
+	entries_json TEXT NOT NULL DEFAULT '[]',
+	ext_json TEXT NOT NULL DEFAULT '{}',
+	created_at TEXT NOT NULL,
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT
+) STRICT`;
+
+const LORE_LIBRARY_LINKS_DDL = `CREATE TABLE lore_library_links (
+	story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+	library_id TEXT NOT NULL REFERENCES lore_libraries(id) ON DELETE CASCADE,
+	enabled INTEGER NOT NULL DEFAULT 1,
+	priority INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT,
+	PRIMARY KEY(story_id, library_id)
+) STRICT`;
+
+const LORE_LIBRARY_LINKS_INDEXES: readonly string[] = [
+	"CREATE INDEX IF NOT EXISTS idx_lore_library_links_story ON lore_library_links(story_id)",
+	"CREATE INDEX IF NOT EXISTS idx_lore_library_links_library ON lore_library_links(library_id)",
+];
+
+const TEXT_TRANSFORMS_DDL = `CREATE TABLE text_transforms (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	find_regex TEXT NOT NULL,
+	replace_string TEXT NOT NULL,
+	trim_strings_json TEXT NOT NULL DEFAULT '[]',
+	placement_json TEXT NOT NULL DEFAULT '[]',
+	disabled INTEGER NOT NULL DEFAULT 0,
+	display_only INTEGER NOT NULL DEFAULT 0,
+	prompt_only INTEGER NOT NULL DEFAULT 0,
+	min_depth INTEGER,
+	max_depth INTEGER,
+	macro_mode INTEGER NOT NULL DEFAULT 0,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	ext_json TEXT NOT NULL DEFAULT '{}',
+	updated_at TEXT NOT NULL,
+	deleted_at TEXT
+) STRICT`;
+
+const STORY_CAST_MEMBERS_STATEMENTS: readonly string[] = [
+	`CREATE TABLE story_cast_members (
+		story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+		profile_id TEXT NOT NULL REFERENCES character_profiles(id) ON DELETE CASCADE,
+		entity_id TEXT REFERENCES entities(id) ON DELETE SET NULL,
+		talkativeness REAL NOT NULL DEFAULT 0.5 CHECK (talkativeness >= 0 AND talkativeness <= 1),
+		muted INTEGER NOT NULL DEFAULT 0 CHECK (muted IN (0, 1)),
+		sort_order INTEGER NOT NULL DEFAULT 0,
+		trigger_keywords_json TEXT NOT NULL DEFAULT '[]',
+		updated_at TEXT NOT NULL,
+		deleted_at TEXT,
+		PRIMARY KEY(story_id, profile_id)
+	) STRICT`,
+	"CREATE INDEX IF NOT EXISTS idx_story_cast_members_story ON story_cast_members(story_id, sort_order)",
+	"CREATE INDEX IF NOT EXISTS idx_story_cast_members_entity ON story_cast_members(entity_id)",
+	`CREATE TRIGGER story_cast_members_story_matches_entity BEFORE INSERT ON story_cast_members
+	WHEN NEW.entity_id IS NOT NULL AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id
+	BEGIN SELECT RAISE(ABORT, '故事演职员绑定的实体必须属于同一个故事'); END`,
+	`CREATE TRIGGER story_cast_members_update_story_matches_entity BEFORE UPDATE ON story_cast_members
+	WHEN NEW.story_id <> OLD.story_id OR (NEW.entity_id IS NOT NULL AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id)
+	BEGIN SELECT RAISE(ABORT, '故事演职员不可跨故事修改或绑定其他故事实体'); END`,
+];
+
 export const ASSET_TABLE_BASELINE_STATEMENTS: readonly string[] = [
 	MEDIA_BLOB_BASELINE_STATEMENT,
 	"CREATE INDEX IF NOT EXISTS idx_stories_card_id ON stories(card_id)",
-	"CREATE TABLE IF NOT EXISTS character_cards (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_media_id TEXT, format TEXT NOT NULL, payload_json TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]', folder TEXT, favorite INTEGER NOT NULL DEFAULT 0, creator_notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT) STRICT",
-	"CREATE TABLE IF NOT EXISTS global_lorebooks (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', entries_json TEXT NOT NULL DEFAULT '[]', ext_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, deleted_at TEXT) STRICT",
-	"CREATE TABLE IF NOT EXISTS story_lorebook_links (story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, lorebook_id TEXT NOT NULL REFERENCES global_lorebooks(id) ON DELETE CASCADE, enabled INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, deleted_at TEXT, PRIMARY KEY(story_id, lorebook_id)) STRICT",
-	"CREATE INDEX IF NOT EXISTS idx_story_lorebook_links_story ON story_lorebook_links(story_id)",
-	"CREATE INDEX IF NOT EXISTS idx_story_lorebook_links_lorebook ON story_lorebook_links(lorebook_id)",
-	"CREATE TABLE IF NOT EXISTS global_regex_scripts (id TEXT PRIMARY KEY, name TEXT NOT NULL, find_regex TEXT NOT NULL, replace_string TEXT NOT NULL, trim_strings_json TEXT NOT NULL DEFAULT '[]', placement_json TEXT NOT NULL DEFAULT '[]', disabled INTEGER NOT NULL DEFAULT 0, display_only INTEGER NOT NULL DEFAULT 0, prompt_only INTEGER NOT NULL DEFAULT 0, min_depth INTEGER, max_depth INTEGER, macro_mode INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, deleted_at TEXT) STRICT",
+	CHARACTER_PROFILES_DDL,
+	LORE_LIBRARIES_DDL,
+	LORE_LIBRARY_LINKS_DDL,
+	...LORE_LIBRARY_LINKS_INDEXES,
+	TEXT_TRANSFORMS_DDL,
+	...STORY_CAST_MEMBERS_STATEMENTS,
 ];
 
 /** v100 起的性能索引与宿主级持久化迁移。 */
@@ -122,6 +207,33 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 			`CREATE TRIGGER sandbox_storage_update_story_matches_node BEFORE UPDATE ON sandbox_storage
 			WHEN NEW.node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id
 			BEGIN SELECT RAISE(ABORT, '沙箱存储的 story_id 必须与所在楼层一致'); END`,
+		],
+	},
+	{
+		version: 105,
+		description:
+			"D7 领域中性一等资产表迁移（character_profiles、lore_libraries、lore_library_links、text_transforms、story_cast_members）与 state_diffs 持久化出处锚点",
+		statements: [
+			CHARACTER_PROFILES_DDL,
+			`INSERT INTO character_profiles (id, name, avatar_media_id, source_blob_id, format, payload_json, ext_json, tags_json, folder, favorite, creator_notes, created_at, updated_at, deleted_at)
+			SELECT id, name, avatar_media_id, NULL, format, payload_json, '{}', tags_json, folder, favorite, creator_notes, created_at, updated_at, deleted_at FROM character_cards`,
+			"DROP TABLE character_cards",
+			LORE_LIBRARIES_DDL,
+			`INSERT INTO lore_libraries (id, name, description, entries_json, ext_json, created_at, updated_at, deleted_at)
+			SELECT id, name, description, entries_json, ext_json, created_at, updated_at, deleted_at FROM global_lorebooks`,
+			LORE_LIBRARY_LINKS_DDL,
+			`INSERT INTO lore_library_links (story_id, library_id, enabled, priority, updated_at, deleted_at)
+			SELECT story_id, lorebook_id, enabled, priority, updated_at, deleted_at FROM story_lorebook_links`,
+			"DROP TABLE story_lorebook_links",
+			"DROP TABLE global_lorebooks",
+			...LORE_LIBRARY_LINKS_INDEXES,
+			TEXT_TRANSFORMS_DDL,
+			`INSERT INTO text_transforms (id, name, find_regex, replace_string, trim_strings_json, placement_json, disabled, display_only, prompt_only, min_depth, max_depth, macro_mode, sort_order, ext_json, updated_at, deleted_at)
+			SELECT id, name, find_regex, replace_string, trim_strings_json, placement_json, disabled, display_only, prompt_only, min_depth, max_depth, macro_mode, sort_order, '{}', updated_at, deleted_at FROM global_regex_scripts`,
+			"DROP TABLE global_regex_scripts",
+			...STORY_CAST_MEMBERS_STATEMENTS,
+			"ALTER TABLE state_diffs ADD COLUMN anchor_start INTEGER",
+			"ALTER TABLE state_diffs ADD COLUMN anchor_end INTEGER",
 		],
 	},
 ];

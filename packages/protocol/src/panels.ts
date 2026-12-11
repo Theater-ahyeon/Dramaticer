@@ -81,6 +81,8 @@ export type {
 	LedgerNumericBound,
 	MemorySecret,
 	MemoryStateItem,
+	NodeRewriteMode,
+	NodeRewriteRange,
 	NotebookVersion,
 	PlayerEdit,
 	SecretAcquisition,
@@ -108,6 +110,18 @@ export interface NodeCorrectRequest {
 	readonly instruction: string;
 	readonly mode?: NodeRewriteMode;
 	readonly range?: { readonly start: number; readonly end: number };
+	readonly persistWill?: boolean;
+	readonly expectedHeadId?: string | null;
+	readonly expectedRevision?: number;
+}
+
+/**
+ * D15 局部改写/截断续写增量操作载荷：只传 `NodeRewriteRange`（`replace` 或 `truncate_continue`），
+ * 不回传上下文片段，上下文窗口由服务端直接从 `nodes.raw` 截取。
+ */
+export interface CorrectionOpDto {
+	readonly range: NodeRewriteRange;
+	readonly instruction: string;
 	readonly persistWill?: boolean;
 	readonly expectedHeadId?: string | null;
 	readonly expectedRevision?: number;
@@ -564,6 +578,8 @@ export interface StoryMemoryView {
 	readonly rejections: readonly StoryMemoryRejectionView[];
 	/** 已有立绘的角色名列表；用于避免前端对无立绘角色发出 404 请求。 */
 	readonly portraitNames?: readonly string[];
+	readonly editRevision?: number;
+	readonly memoryRevision?: number;
 }
 
 export interface NotebookHistoryView {
@@ -750,12 +766,17 @@ export interface MemoryStateWriteRequest {
 	readonly path: readonly string[];
 	readonly value?: JsonValue | null;
 	readonly locked?: boolean;
+	readonly expectedEditRevision?: number;
 }
 
 /** `POST /api/stories/:id/memory/rollback` 请求体：按 editId 或目标路径恢复历史取值。 */
 export type MemoryRollbackRequest =
-	| { readonly editId: number }
-	| { readonly target: string; readonly value?: JsonValue | null };
+	| { readonly editId: number; readonly expectedEditRevision?: number }
+	| {
+			readonly target: string;
+			readonly value?: JsonValue | null;
+			readonly expectedEditRevision?: number;
+	  };
 
 /** `POST /api/stories/:id/memory/edit` 请求体：编辑或锁定秘密 / 百科 / 场次摘要。 */
 export interface MemoryEditRequest {
@@ -765,6 +786,7 @@ export interface MemoryEditRequest {
 	readonly locked?: boolean;
 	readonly disabled?: boolean;
 	readonly reset?: boolean;
+	readonly expectedEditRevision?: number;
 }
 
 /** `POST /api/stories/:id/memory/knowledge` 请求体：在知情面板或结构对照里按角色或名单增量编辑知情边界。 */
@@ -776,6 +798,7 @@ export interface MemoryKnowledgeEditRequest {
 	readonly knowers?: readonly string[];
 	readonly locked?: boolean;
 	readonly reset?: boolean;
+	readonly expectedEditRevision?: number;
 }
 
 /** `POST /api/stories/:id/director/line` 请求体：修改、锁定或置顶一条剧情线。 */
@@ -785,4 +808,5 @@ export interface DirectorLineEditRequest {
 	readonly locked?: boolean;
 	readonly disabled?: boolean;
 	readonly pin?: string;
+	readonly expectedEditRevision?: number;
 }

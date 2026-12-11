@@ -6,6 +6,7 @@ import type {
 	CompiledZoneTokens,
 	NodeRewriteRange,
 	NodeTurnKind,
+	TextAnchorSpan,
 	TimelineNode,
 	TimelineRole,
 } from "@dramaticer/core";
@@ -21,6 +22,20 @@ import type {
 	WritingView,
 } from "./settings.js";
 import type { ActiveTurnStatusView } from "./turn.js";
+
+export type { TextAnchorSpan };
+
+/** 非树写操作（台账、锁、设定、知情编辑）共用的 editRevision 乐观锁护栏（D15/D17）。 */
+export interface EditCasGuard {
+	readonly expectedEditRevision?: number;
+}
+
+/** 故事双轨修订号快照：headRevision 仅追踪楼层树指针，editRevision 追踪非树写操作。 */
+export interface StoryRevisionSnapshot {
+	readonly headRevision: number;
+	readonly editRevision: number;
+	readonly memoryRevision?: number;
+}
 
 export interface HealthView {
 	readonly status: string;
@@ -51,6 +66,8 @@ export interface StoryView {
 	readonly headNodeId: string | null;
 	/** 单调递增的头指针乐观锁版本；写楼/切分支/swipe/编辑可携带校验。 */
 	readonly headRevision?: number;
+	/** 非树写操作（台账/锁/设定）单调递增修订号，与 headRevision 独立。 */
+	readonly editRevision?: number;
 	/** 移出书架的时间；未归档时为 null 或省略。 */
 	readonly archivedAt?: string | null;
 	/** 聚合书架摘要字段（`GET /api/stories` 单次返回，消除 N+1 概览请求风暴）。 */
@@ -67,60 +84,60 @@ export interface StoryView {
 	readonly forkedFromTitle?: string | null;
 }
 
-export interface StoryCardUpdateRequest {
-	readonly cardId: string | null;
+export interface StoryProfileUpdateRequest {
+	readonly profileId: string | null;
 }
 
-export interface StoryCardUpdateResponse {
+export interface StoryProfileUpdateResponse {
 	readonly storyId: string;
-	readonly cardId: string | null;
+	readonly profileId: string | null;
 }
 
-export interface StoryLorebookLinkView {
+export interface StoryLoreLibraryLinkView {
 	readonly storyId: string;
-	readonly lorebookId: string;
+	readonly libraryId: string;
 	readonly enabled: boolean;
 	readonly priority: number;
 	readonly updatedAt: string;
 }
 
-export interface StoryLorebookLinksView {
+export interface StoryLoreLibraryLinksView {
 	readonly storyId: string;
-	readonly links: readonly StoryLorebookLinkView[];
+	readonly links: readonly StoryLoreLibraryLinkView[];
 }
 
-export interface StoryLorebookLinkUpdateRequest {
+export interface StoryLoreLibraryLinkUpdateRequest {
 	readonly enabled?: boolean;
 	readonly priority?: number;
 }
 
-export interface StoryRegexLinkView {
+export interface StoryTextTransformLinkView {
 	readonly storyId: string;
-	readonly scriptId: string;
+	readonly transformId: string;
 	readonly enabled: boolean;
 	readonly sortOrder: number;
 	readonly updatedAt: string;
 }
 
-export interface StoryRegexLinksView {
+export interface StoryTextTransformLinksView {
 	readonly storyId: string;
-	readonly links: readonly StoryRegexLinkView[];
+	readonly links: readonly StoryTextTransformLinkView[];
 }
 
-export interface StoryRegexLinkUpdateRequest {
+export interface StoryTextTransformLinkUpdateRequest {
 	readonly enabled?: boolean;
 	readonly sortOrder?: number;
 }
 
-export interface StoryRegexReorderRequest {
-	readonly scriptIds: readonly string[];
+export interface StoryTextTransformReorderRequest {
+	readonly transformIds: readonly string[];
 }
 
-export interface StoryLorebookLinkUpdateResponse {
-	readonly link: StoryLorebookLinkView;
+export interface StoryLoreLibraryLinkUpdateResponse {
+	readonly link: StoryLoreLibraryLinkView;
 }
-export interface StoryRegexLinkUpdateResponse {
-	readonly link: StoryRegexLinkView;
+export interface StoryTextTransformLinkUpdateResponse {
+	readonly link: StoryTextTransformLinkView;
 }
 export interface StoryLinkDeleteResponse {
 	readonly deleted: boolean;
@@ -408,6 +425,7 @@ export interface StoryPath {
 	readonly storyId: string;
 	readonly headNodeId: string | null;
 	readonly headRevision?: number;
+	readonly editRevision?: number;
 	readonly nodes: readonly StoryPathNode[];
 	/** 当前页之外还有更早的楼层可以继续向上加载。 */
 	readonly hasMore: boolean;
@@ -433,6 +451,7 @@ export interface StoryTree {
 	readonly storyId: string;
 	readonly headNodeId: string | null;
 	readonly headRevision?: number;
+	readonly editRevision?: number;
 	/** 根楼层 id，按创建时间升序。 */
 	readonly roots: readonly string[];
 	readonly nodes: readonly StoryTreeNode[];
@@ -618,10 +637,31 @@ export type ServerEventKind =
 	| "turn.state"
 	| "jobs.updated"
 	| "story.updated"
+	| "ledger.settled"
 	| "channels.updated"
 	| "assistant.updated"
 	| "worldsmith.updated"
 	| "canon.updated";
+
+export type ServerEventVersionKey = Exclude<ServerEventKind, "connected">;
+
+/** `connected` 首帧事件（X7）：下发本次服务进程唯一 bootId 与各事件通道单调版本向量。 */
+export interface ServerConnectedEvent {
+	readonly kind: "connected";
+	readonly bootId: string;
+	readonly versions: Readonly<Record<string, number>>;
+	readonly storyId?: string | null;
+	readonly at: string;
+}
+
+/** `ledger.settled` 失效信号（D15）：仅通知台账已落盘，绝不携带引文载荷。 */
+export interface LedgerSettledEvent {
+	readonly kind: "ledger.settled";
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly memoryRevision: number;
+	readonly at: string;
+}
 
 /** `story.updated` 事件携带的故事修订号与当前运行标识。 */
 export interface StoryUpdatedPayload {
@@ -654,6 +694,9 @@ export interface JobsUpdatedPayload {
 export interface ServerEventPayload {
 	readonly kind: ServerEventKind;
 	readonly storyId?: string | null;
+	readonly nodeId?: string;
+	readonly bootId?: string;
+	readonly versions?: Readonly<Record<string, number>>;
 	readonly at: string;
 	readonly detail?: Readonly<Record<string, unknown>>;
 	readonly headRevision?: number;

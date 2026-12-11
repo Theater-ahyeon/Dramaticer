@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { GlobalLorebookEntry } from "../src/domain/assets.js";
+import type { LoreLibraryEntry } from "../src/domain/assets.js";
 import { openTempStore } from "./temp-store.js";
 
-function entry(id = "entry-1"): GlobalLorebookEntry {
+function entry(id = "entry-1"): LoreLibraryEntry {
 	return {
 		id,
 		name: "条目",
@@ -34,187 +34,322 @@ function entry(id = "entry-1"): GlobalLorebookEntry {
 }
 
 describe("资产仓储", () => {
-	it("角色卡通过 StoryStore 完成 CRUD 并校验载荷与格式", () => {
+	it("角色档案通过 StoryStore 完成 CRUD 并校验载荷、源媒体与扩展字段", () => {
 		const { store } = openTempStore();
-		const card = store.createCharacterCard({
-			id: "card-1",
+		const sourceBlob = store.putMediaBlob({
+			content: new Uint8Array([1, 2, 3, 4]),
+			mimeType: "application/octet-stream",
+			kind: "source_archive",
+			filename: "origin.png",
+		});
+		const profile = store.createCharacterProfile({
+			id: "profile-1",
 			name: "角色",
+			sourceBlobId: sourceBlob.id,
 			payloadJson: "{}",
+			ext: { vendor: "compat-v3" },
 			tags: ["奇幻"],
 			format: "ext-card-v3",
 		});
-		expect(store.getCharacterCard("card-1")).toMatchObject({
+		expect(store.getCharacterProfile("profile-1")).toMatchObject({
 			name: "角色",
+			sourceBlobId: sourceBlob.id,
+			ext: { vendor: "compat-v3" },
 			tags: ["奇幻"],
 			favorite: false,
 		});
 		expect(
-			store.updateCharacterCard("card-1", { name: "新角色", favorite: true })
-				.favorite,
-		).toBe(true);
-		expect(store.listCharacterCards()).toHaveLength(1);
+			store.updateCharacterProfile("profile-1", {
+				name: "新角色",
+				favorite: true,
+				ext: { vendor: "compat-v3", revised: true },
+			}),
+		).toMatchObject({
+			name: "新角色",
+			favorite: true,
+			ext: { vendor: "compat-v3", revised: true },
+		});
+		expect(store.listCharacterProfiles()).toHaveLength(1);
 		expect(() =>
-			store.createCharacterCard({ name: "坏", payloadJson: "[]" }),
+			store.createCharacterProfile({ name: "坏", payloadJson: "[]" }),
 		).toThrow();
 		expect(() =>
-			store.updateCharacterCard("card-1", { format: "bad" as never }),
+			store.updateCharacterProfile("profile-1", { format: "bad" as never }),
 		).toThrow();
-		expect(store.deleteCharacterCard("card-1")).toBe(true);
-		expect(store.getCharacterCard("card-1")).toBeNull();
+		expect(store.deleteCharacterProfile("profile-1")).toBe(true);
+		expect(store.getCharacterProfile("profile-1")).toBeNull();
 	});
 
-	it("设定书条目校验与故事绑定", () => {
+	it("设定库条目校验与故事绑定", () => {
 		const { store } = openTempStore();
 		const story = store.createStory({ title: "故事" });
-		const book = store.createGlobalLorebook({
-			id: "book-1",
+		const library = store.createLoreLibrary({
+			id: "lib-1",
 			name: "设定",
 			entries: [entry()],
 			ext: { source: "test" },
 		});
-		expect(store.getGlobalLorebook(book.id)?.entries[0]?.keywords).toEqual([
+		expect(store.getLoreLibrary(library.id)?.entries[0]?.keywords).toEqual([
 			"钥匙",
 		]);
-		store.setStoryLorebookLink({
+		store.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: book.id,
+			libraryId: library.id,
 			enabled: true,
 			priority: -2,
 			updatedAt: "now",
 		});
-		store.setStoryLorebookLink({
+		store.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: book.id,
+			libraryId: library.id,
 			enabled: false,
 			priority: 3,
 			updatedAt: "later",
 		});
-		expect(store.listStoryLorebookLinks(story.id)[0]).toMatchObject({
+		expect(store.listLoreLibraryLinks(story.id)[0]).toMatchObject({
 			enabled: false,
 			priority: 3,
 		});
 		expect(() =>
-			store.updateGlobalLorebook(book.id, {
+			store.updateLoreLibrary(library.id, {
 				entries: [{ ...entry(), probability: 101 }],
 			}),
 		).toThrow();
-		expect(store.deleteGlobalLorebook(book.id)).toBe(true);
-		expect(store.getGlobalLorebook(book.id)).toBeNull();
-		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(true);
-		expect(store.listStoryLorebookLinks(story.id)).toEqual([]);
+		expect(store.deleteLoreLibrary(library.id)).toBe(true);
+		expect(store.getLoreLibrary(library.id)).toBeNull();
+		expect(store.removeLoreLibraryLink(story.id, library.id)).toBe(true);
+		expect(store.listLoreLibraryLinks(story.id)).toEqual([]);
 	});
 
 	it("资产软删除幂等且绑定可以复活", () => {
 		const { store } = openTempStore();
 		const story = store.createStory({ title: "软删除" });
-		const card = store.createCharacterCard({
-			id: "card-deleted",
+		const profile = store.createCharacterProfile({
+			id: "profile-deleted",
 			name: "角色",
 			payloadJson: "{}",
 		});
-		const book = store.createGlobalLorebook({
-			id: "book-deleted",
+		const library = store.createLoreLibrary({
+			id: "lib-deleted",
 			name: "设定",
 		});
-		const regex = store.createGlobalRegexScript({
-			id: "regex-deleted",
-			name: "正则",
+		const transform = store.createTextTransform({
+			id: "transform-deleted",
+			name: "文本变换",
 			findRegex: "a",
 			replaceString: "b",
 		});
-		store.setStoryLorebookLink({
+		store.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: book.id,
+			libraryId: library.id,
 			enabled: true,
 			priority: 0,
 			updatedAt: "now",
 		});
 
-		expect(store.deleteCharacterCard(card.id)).toBe(true);
-		expect(store.deleteCharacterCard(card.id)).toBe(false);
-		expect(store.deleteGlobalLorebook(book.id)).toBe(true);
-		expect(store.deleteGlobalLorebook(book.id)).toBe(false);
-		expect(store.deleteGlobalRegexScript(regex.id)).toBe(true);
-		expect(store.deleteGlobalRegexScript(regex.id)).toBe(false);
-		expect(store.listCharacterCards()).toEqual([]);
-		expect(store.listGlobalLorebooks()).toEqual([]);
-		expect(store.listGlobalRegexScripts()).toEqual([]);
-		expect(store.getCharacterCard(card.id)).toBeNull();
-		expect(store.getGlobalLorebook(book.id)).toBeNull();
-		expect(store.getGlobalRegexScript(regex.id)).toBeNull();
+		expect(store.deleteCharacterProfile(profile.id)).toBe(true);
+		expect(store.deleteCharacterProfile(profile.id)).toBe(false);
+		expect(store.deleteLoreLibrary(library.id)).toBe(true);
+		expect(store.deleteLoreLibrary(library.id)).toBe(false);
+		expect(store.deleteTextTransform(transform.id)).toBe(true);
+		expect(store.deleteTextTransform(transform.id)).toBe(false);
+		expect(store.listCharacterProfiles()).toEqual([]);
+		expect(store.listLoreLibraries()).toEqual([]);
+		expect(store.listTextTransforms()).toEqual([]);
+		expect(store.getCharacterProfile(profile.id)).toBeNull();
+		expect(store.getLoreLibrary(library.id)).toBeNull();
+		expect(store.getTextTransform(transform.id)).toBeNull();
 		expect(() =>
-			store.updateCharacterCard(card.id, { name: "改写" }),
+			store.updateCharacterProfile(profile.id, { name: "改写" }),
 		).toThrow();
 		expect(() =>
-			store.updateGlobalLorebook(book.id, { name: "改写" }),
+			store.updateLoreLibrary(library.id, { name: "改写" }),
 		).toThrow();
 		expect(() =>
-			store.updateGlobalRegexScript(regex.id, { name: "改写" }),
+			store.updateTextTransform(transform.id, { name: "改写" }),
 		).toThrow();
 
-		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(true);
-		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(false);
-		expect(store.listStoryLorebookLinks(story.id)).toEqual([]);
-		const activeBook = store.createGlobalLorebook({
-			id: "book-active",
+		expect(store.removeLoreLibraryLink(story.id, library.id)).toBe(true);
+		expect(store.removeLoreLibraryLink(story.id, library.id)).toBe(false);
+		expect(store.listLoreLibraryLinks(story.id)).toEqual([]);
+		const activeLibrary = store.createLoreLibrary({
+			id: "lib-active",
 			name: "可用设定",
 		});
-		store.setStoryLorebookLink({
+		store.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: activeBook.id,
+			libraryId: activeLibrary.id,
 			enabled: true,
 			priority: 0,
 			updatedAt: "now",
 		});
-		expect(store.removeStoryLorebookLink(story.id, activeBook.id)).toBe(true);
-		store.setStoryLorebookLink({
+		expect(store.removeLoreLibraryLink(story.id, activeLibrary.id)).toBe(true);
+		store.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: activeBook.id,
+			libraryId: activeLibrary.id,
 			enabled: false,
 			priority: 4,
 			updatedAt: "revived",
 		});
-		expect(store.listStoryLorebookLinks(story.id)).toEqual([
+		expect(store.listLoreLibraryLinks(story.id)).toEqual([
 			expect.objectContaining({
-				lorebookId: activeBook.id,
+				libraryId: activeLibrary.id,
 				enabled: false,
 				priority: 4,
 			}),
 		]);
 	});
 
-	it("正则脚本 CRUD 与范围校验", () => {
+	it("文本变换 CRUD、扩展字段与范围校验", () => {
 		const { store } = openTempStore();
-		const script = store.createGlobalRegexScript({
-			id: "regex-1",
+		const transform = store.createTextTransform({
+			id: "transform-1",
 			name: "清理",
 			findRegex: "\\s+",
 			replaceString: " ",
 			trimStrings: [" "],
 			placement: ["display"],
 			minDepth: 1,
+			ext: { origin: "native" },
 		});
 		expect(
-			store.updateGlobalRegexScript(script.id, {
+			store.updateTextTransform(transform.id, {
 				maxDepth: 4,
 				promptOnly: true,
+				ext: { origin: "native", version: 2 },
 			}),
-		).toMatchObject({ minDepth: 1, maxDepth: 4, promptOnly: true });
-		expect(store.listGlobalRegexScripts()).toHaveLength(1);
+		).toMatchObject({
+			minDepth: 1,
+			maxDepth: 4,
+			promptOnly: true,
+			ext: { origin: "native", version: 2 },
+		});
+		expect(store.listTextTransforms()).toHaveLength(1);
 		expect(() =>
-			store.updateGlobalRegexScript(script.id, { maxDepth: 0 }),
+			store.updateTextTransform(transform.id, { maxDepth: 0 }),
 		).toThrow();
 		expect(() =>
-			store.createGlobalRegexScript({
+			store.createTextTransform({
 				name: "坏",
 				findRegex: "[",
 				replaceString: "",
 			}),
 		).toThrow();
-		expect(store.deleteGlobalRegexScript(script.id)).toBe(true);
+		expect(store.deleteTextTransform(transform.id)).toBe(true);
 	});
 
-	it("人设新字段与故事角色卡读写、按卡列表", () => {
+	it("故事演职员绑定支持实体关联、软删复活，并强制同故事实体触发器", () => {
+		const { store } = openTempStore();
+		const storyA = store.createStory({ title: "故事 A" });
+		const storyB = store.createStory({ title: "故事 B" });
+		const profile = store.createCharacterProfile({
+			id: "cast-profile-1",
+			name: "林岚",
+			payloadJson: "{}",
+		});
+		const entityA = store.upsertEntity({
+			storyId: storyA.id,
+			kind: "character",
+			name: "林岚",
+			description: "旅伴",
+			source: "player",
+		});
+		const entityB = store.upsertEntity({
+			storyId: storyB.id,
+			kind: "character",
+			name: "外客",
+			description: "别的故事",
+			source: "player",
+		});
+
+		const member = store.upsertStoryCastMember({
+			storyId: storyA.id,
+			profileId: profile.id,
+			entityId: entityA.id,
+			talkativeness: 0.75,
+			muted: false,
+			sortOrder: 2,
+			triggerKeywords: ["林岚", "队长"],
+		});
+		expect(member).toMatchObject({
+			storyId: storyA.id,
+			profileId: profile.id,
+			entityId: entityA.id,
+			talkativeness: 0.75,
+			muted: false,
+			sortOrder: 2,
+			triggerKeywords: ["林岚", "队长"],
+		});
+		expect(store.listStoryCastMembers(storyA.id)).toEqual([member]);
+
+		// 跨故事绑定实体必须被触发器拦截
+		expect(() =>
+			store.upsertStoryCastMember({
+				storyId: storyA.id,
+				profileId: profile.id,
+				entityId: entityB.id,
+			}),
+		).toThrow(/同一个故事|其他故事实体/);
+
+		// 软删除并复活
+		expect(store.removeStoryCastMember(storyA.id, profile.id)).toBe(true);
+		expect(store.removeStoryCastMember(storyA.id, profile.id)).toBe(false);
+		expect(store.listStoryCastMembers(storyA.id)).toEqual([]);
+		const revived = store.upsertStoryCastMember({
+			storyId: storyA.id,
+			profileId: profile.id,
+			entityId: null,
+			muted: true,
+		});
+		expect(revived).toMatchObject({ entityId: null, muted: true });
+	});
+
+	it("state_diffs 持久化出处锚点支持读写与边界校验", () => {
+		const { store } = openTempStore();
+		const story = store.createStory({ title: "锚点故事" });
+		const node = store.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "assistant",
+			raw: "她推开木门，拿起桌上的铜钥匙。",
+		});
+		const anchored = store.appendStateDiff({
+			storyId: story.id,
+			nodeId: node.id,
+			path: ["character", "她", "item"],
+			op: "set",
+			value: "铜钥匙",
+			source: "settler",
+			anchor: { start: 6, end: 14 },
+		});
+		expect(anchored.anchor).toEqual({ start: 6, end: 14 });
+		const unanchored = store.appendStateDiff({
+			storyId: story.id,
+			nodeId: node.id,
+			path: ["scene", "door"],
+			op: "set",
+			value: "open",
+			source: "settler",
+			anchor: null,
+		});
+		expect(unanchored.anchor).toBeUndefined();
+		const loaded = store.getStateDiffs(node.id);
+		expect(loaded[0]?.anchor).toEqual({ start: 6, end: 14 });
+		expect(loaded[1]?.anchor).toBeUndefined();
+		expect(() =>
+			store.appendStateDiff({
+				storyId: story.id,
+				nodeId: node.id,
+				path: ["scene", "bad"],
+				op: "set",
+				value: 1,
+				source: "settler",
+				anchor: { start: 10, end: 5 },
+			}),
+		).toThrow(/start\/end/);
+	});
+
+	it("人设新字段与故事角色绑定读写、按卡列表", () => {
 		const { store } = openTempStore();
 		const persona = store.createPersona({
 			name: "玩家",
@@ -223,12 +358,12 @@ describe("资产仓储", () => {
 			injectPosition: "after",
 			injectDepth: 2,
 			injectRole: "user",
-			defaultCardId: "card",
+			defaultCardId: "profile-1",
 		});
 		expect(store.updatePersona(persona.id, { injectDepth: 3 })).toMatchObject({
 			avatarMediaId: "media",
 			injectDepth: 3,
-			defaultCardId: "card",
+			defaultCardId: "profile-1",
 		});
 		expect(
 			store.updatePersona(persona.id, { injectDepth: null }).injectDepth,
@@ -236,12 +371,12 @@ describe("资产仓储", () => {
 		expect(() =>
 			store.updatePersona(persona.id, { injectDepth: -1 }),
 		).toThrow();
-		const first = store.createStory({ title: "第一", cardId: "card" });
+		const first = store.createStory({ title: "第一", cardId: "profile-1" });
 		store.createStory({ title: "第二" });
-		expect(store.getStoryCardId(first.id)).toBe("card");
-		expect(store.listStoriesByCard("card").map((story) => story.id)).toEqual([
-			first.id,
-		]);
+		expect(store.getStoryCardId(first.id)).toBe("profile-1");
+		expect(
+			store.listStoriesByCard("profile-1").map((story) => story.id),
+		).toEqual([first.id]);
 		store.updateStoryCardId(first.id, null);
 		expect(store.getStory(first.id)?.cardId).toBeUndefined();
 	});

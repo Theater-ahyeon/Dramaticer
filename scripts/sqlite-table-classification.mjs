@@ -1,24 +1,51 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-const classification = JSON.parse(
-	readFileSync(new URL("./sqlite-table-classification.json", import.meta.url), "utf8"),
+const DEFAULT_CLASSIFICATION_URL = new URL(
+	"./sqlite-table-classification.json",
+	import.meta.url,
+);
+
+function loadClassificationFromFile(pathOrUrl) {
+	if (!existsSync(pathOrUrl)) {
+		throw new Error(`缺少 SQLite 表分类清单：${String(pathOrUrl)}`);
+	}
+	const parsed = JSON.parse(readFileSync(pathOrUrl, "utf8"));
+	if (
+		typeof parsed !== "object" ||
+		parsed === null ||
+		typeof parsed.SQLITE_TABLE_CLASSIFICATION !== "object" ||
+		parsed.SQLITE_TABLE_CLASSIFICATION === null ||
+		!Array.isArray(parsed.STORY_DOMAIN_FACT_TABLES) ||
+		typeof parsed.STORY_PACK_FACT_FIELDS !== "object" ||
+		parsed.STORY_PACK_FACT_FIELDS === null
+	) {
+		throw new Error(`SQLite 表分类清单格式无效：${String(pathOrUrl)}`);
+	}
+	return parsed;
+}
+
+const defaultClassification = loadClassificationFromFile(
+	DEFAULT_CLASSIFICATION_URL,
 );
 
 export const SQLITE_TABLE_CLASSIFICATION = Object.freeze(
-	classification.SQLITE_TABLE_CLASSIFICATION,
+	defaultClassification.SQLITE_TABLE_CLASSIFICATION,
 );
 export const STORY_DOMAIN_FACT_TABLES = Object.freeze(
-	classification.STORY_DOMAIN_FACT_TABLES,
+	defaultClassification.STORY_DOMAIN_FACT_TABLES,
 );
 export const STORY_PACK_FACT_FIELDS = Object.freeze(
-	classification.STORY_PACK_FACT_FIELDS,
+	defaultClassification.STORY_PACK_FACT_FIELDS,
 );
 
 const CREATE_TABLE_PATTERN =
 	/CREATE\s+(VIRTUAL\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`"]?([A-Za-z_][A-Za-z0-9_]*)/gi;
 
 export function collectSqliteTables(storeDir) {
+	if (!existsSync(storeDir)) {
+		throw new Error(`缺少存储目录：${storeDir}`);
+	}
 	const tables = new Map();
 	for (const name of readdirSync(storeDir).sort()) {
 		if (!/^migrations-(?:baseline|v)[^/]*\.ts$/.test(name)) continue;
@@ -35,10 +62,47 @@ export function collectSqliteTables(storeDir) {
 }
 
 export function auditSqliteTableClassification(root, fail) {
+	const classificationPath = join(
+		root,
+		"scripts",
+		"sqlite-table-classification.json",
+	);
+	if (!existsSync(classificationPath)) {
+		fail(
+			"SQLITE_TABLE_CLASS",
+			"缺少 SQLite 表分类清单 scripts/sqlite-table-classification.json",
+		);
+		return;
+	}
+	let loaded;
+	try {
+		loaded = loadClassificationFromFile(classificationPath);
+	} catch (error) {
+		fail(
+			"SQLITE_TABLE_CLASS",
+			`无法读取 SQLite 表分类清单：${error instanceof Error ? error.message : String(error)}`,
+		);
+		return;
+	}
+	const tableClass = loaded.SQLITE_TABLE_CLASSIFICATION;
+	const storyFactTables = loaded.STORY_DOMAIN_FACT_TABLES;
+	const storyPackFields = loaded.STORY_PACK_FACT_FIELDS;
+
 	const storeDir = join(root, "packages", "core", "src", "store");
+	if (!existsSync(storeDir)) {
+		fail("SQLITE_TABLE_CLASS", "缺少存储目录 packages/core/src/store");
+		return;
+	}
 	const tables = collectSqliteTables(storeDir);
+	if (tables.size === 0) {
+		fail(
+			"SQLITE_TABLE_CLASS",
+			"未在 packages/core/src/store/migrations-*.ts 中发现任何 SQLite 表",
+		);
+		return;
+	}
 	for (const [table, locations] of tables) {
-		const kind = SQLITE_TABLE_CLASSIFICATION[table];
+		const kind = tableClass[table];
 		if (kind !== "fact" && kind !== "derived" && kind !== "diagnostic") {
 			fail(
 				"SQLITE_TABLE_CLASS",
@@ -46,27 +110,34 @@ export function auditSqliteTableClassification(root, fail) {
 			);
 		}
 	}
-	for (const table of Object.keys(SQLITE_TABLE_CLASSIFICATION)) {
+	for (const table of Object.keys(tableClass)) {
 		if (!tables.has(table)) {
 			fail("SQLITE_TABLE_CLASS", `分类清单包含不存在的 SQLite 表 ${table}`);
 		}
 	}
 
-	const snapshotPath = join(
-		root,
-		"packages",
-		"core",
-		"src",
-		"store",
-		"story-pack-snapshot.ts",
-	);
+	const snapshotPath = join(storeDir, "story-pack-snapshot.ts");
+	if (!existsSync(snapshotPath)) {
+		fail(
+			"SQLITE_TABLE_CLASS",
+			"缺少故事包快照定义 packages/core/src/store/story-pack-snapshot.ts",
+		);
+		return;
+	}
+	if (storyFactTables.length === 0) {
+		fail("SQLITE_TABLE_CLASS", "STORY_DOMAIN_FACT_TABLES 不能为空");
+		return;
+	}
 	const snapshotSource = readFileSync(snapshotPath, "utf8");
-	for (const table of STORY_DOMAIN_FACT_TABLES) {
-		if (SQLITE_TABLE_CLASSIFICATION[table] !== "fact") {
+	for (const table of storyFactTables) {
+		if (!tables.has(table)) {
+			fail("SQLITE_TABLE_CLASS", `故事域 fact 表 ${table} 不存在于迁移 DDL`);
+		}
+		if (tableClass[table] !== "fact") {
 			fail("SQLITE_TABLE_CLASS", `故事域表 ${table} 必须分类为 fact`);
 		}
-		const field = STORY_PACK_FACT_FIELDS[table];
-		if (typeof field !== "string") {
+		const field = storyPackFields[table];
+		if (typeof field !== "string" || field.trim().length === 0) {
 			fail("SQLITE_TABLE_CLASS", `故事域 fact 表 ${table} 缺少故事包字段映射`);
 			continue;
 		}

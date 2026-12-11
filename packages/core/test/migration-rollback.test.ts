@@ -264,5 +264,49 @@ describe.each(["better-sqlite3", "node"] as const)(
 			expect(readLegacyState(dbPath).version).toBe(legacyVersion);
 			expect(existsSync(snapshotPath)).toBe(true);
 		});
+
+		it("v104 升级到 v105 中途冲突失败后原子回滚至 v104 原库", () => {
+			process.env.DRAMATICER_SQLITE_DRIVER = driver;
+			const dbPath = createTempDbPath();
+			const db = new Database(dbPath);
+			try {
+				db.pragma("foreign_keys = ON");
+				sqliteVec.load(db);
+				applyMigrations(
+					db,
+					buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(0, 104),
+					{ forceIncremental: true },
+				);
+				const now = "2026-01-15T08:00:00.000Z";
+				db.prepare(
+					"INSERT INTO stories (id, title, created_at) VALUES (?, ?, ?)",
+				).run("story-v104", "v104 故事", now);
+				db.prepare(
+					`INSERT INTO character_cards (id, name, avatar_media_id, format, payload_json, created_at, updated_at)
+					VALUES ('c-1', '旧卡', NULL, 'dramaticer', '{}', ?, ?)`,
+				).run(now, now);
+				// 注入冲突表阻断 v105 创建 character_profiles
+				db.exec(
+					"CREATE TABLE character_profiles (id INTEGER PRIMARY KEY) STRICT",
+				);
+			} finally {
+				db.close();
+			}
+
+			expect(() => StoryStore.open(dbPath)).toThrow(
+				/已恢复迁移前快照.*原版本 v104/,
+			);
+
+			const check = openSqliteDatabase(dbPath, { readonly: true });
+			try {
+				expect(check.pragma("user_version", { simple: true })).toBe(104);
+				const card = check
+					.prepare("SELECT name FROM character_cards WHERE id = 'c-1'")
+					.get() as { readonly name: string } | undefined;
+				expect(card?.name).toBe("旧卡");
+			} finally {
+				check.close();
+			}
+		});
 	},
 );

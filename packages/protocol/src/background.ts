@@ -12,6 +12,7 @@ import type {
 	RerollRateReport,
 } from "@dramaticer/core";
 import type { ApiErrorBody } from "./errors.js";
+import type { JobHealthCounts } from "./story.js";
 import type { ActiveTurnStatus } from "./turn.js";
 
 export type {
@@ -32,6 +33,37 @@ export type ReplayStaleBranchSummary = ReplayStaleBranch;
 
 export interface BackgroundHealthView extends BackgroundHealth {
 	readonly roles: readonly LlmModelRole[];
+}
+
+export type StoryHealthAlertKind =
+	| "background_failed"
+	| "replay_failed"
+	| "lock_rejected"
+	| "sandbox_rejected"
+	| "stale_vectors"
+	| "budget_deferred";
+
+export type StoryHealthAlertSeverity = "warning" | "error";
+
+/** 持久派生告警条目（R1/D15/U6：断线重连后从持久化状态重算，不依赖瞬时事件）。 */
+export interface StoryHealthAlertDto {
+	readonly id: string;
+	readonly kind: StoryHealthAlertKind;
+	readonly severity: StoryHealthAlertSeverity;
+	readonly summary: string;
+	readonly nodeId: string | null;
+	readonly createdAt: string;
+}
+
+/** 故事持久健康快照 DTO（D15：含 healthCounts 与持久告警条列表）。 */
+export interface StoryHealthSnapshotDto {
+	readonly storyId: string;
+	readonly light: BackgroundHealthLight;
+	readonly paused: boolean;
+	readonly healthCounts: JobHealthCounts;
+	readonly alerts: readonly StoryHealthAlertDto[];
+	readonly background: BackgroundHealthView;
+	readonly updatedAt: string;
 }
 
 export interface StoryReplayRunsView {

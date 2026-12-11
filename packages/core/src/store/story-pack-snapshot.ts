@@ -2,8 +2,9 @@ import type Database from "better-sqlite3";
 import type { StoryPackSandboxStorageEntry } from "../domain/host-extensions.js";
 import type { SandboxStorageScope } from "../domain/sandbox.js";
 import type { Story } from "../timeline.js";
+import { type RawSqlRow, readStoryPackAssets } from "./story-pack-assets.js";
 
-export type RawSqlRow = Record<string, string | number | null>;
+export type { RawSqlRow };
 
 export interface StoryPackDbSnapshot {
 	readonly schemaVersion: number;
@@ -13,10 +14,11 @@ export interface StoryPackDbSnapshot {
 		readonly archivedAt: string | null;
 	};
 	readonly storySettings: RawSqlRow | null;
-	readonly storyLorebookLinks?: readonly RawSqlRow[];
-	readonly boundGlobalLorebooks?: readonly RawSqlRow[];
-	readonly boundCharacterCard?: RawSqlRow | null;
-	readonly globalRegexScripts?: readonly RawSqlRow[];
+	readonly loreLibraryLinks?: readonly RawSqlRow[];
+	readonly loreLibraries?: readonly RawSqlRow[];
+	readonly characterProfiles?: readonly RawSqlRow[];
+	readonly textTransforms?: readonly RawSqlRow[];
+	readonly storyCastMembers?: readonly RawSqlRow[];
 	readonly mediaBlobs?: readonly RawSqlRow[];
 	/** 仅运行时传递，不参与故事包序列化。 */
 	readonly mediaBlobContents?: ReadonlyMap<string, Uint8Array>;
@@ -86,16 +88,6 @@ export function tableExists(db: Database.Database, tableName: string): boolean {
 	return row !== undefined;
 }
 
-function tableHasColumn(
-	db: Database.Database,
-	table: string,
-	column: string,
-): boolean {
-	return (
-		db.pragma(`table_info(${table})`) as { readonly name: string }[]
-	).some((row) => row.name === column);
-}
-
 function selectByStory(
 	db: Database.Database,
 	table: string,
@@ -116,65 +108,6 @@ function selectByStoryIfExists(
 ): RawSqlRow[] {
 	if (!tableExists(db, table)) return [];
 	return selectByStory(db, table, storyId, orderBy);
-}
-
-function readBoundCharacterCard(
-	db: Database.Database,
-	cardId: string | null,
-): RawSqlRow | null {
-	if (cardId === null || !tableExists(db, "character_cards")) return null;
-	const deletedFilter = tableHasColumn(db, "character_cards", "deleted_at")
-		? " AND deleted_at IS NULL"
-		: "";
-	return (
-		(db
-			.prepare(`SELECT * FROM character_cards WHERE id = ?${deletedFilter}`)
-			.get(cardId) as RawSqlRow | undefined) ?? null
-	);
-}
-
-function addMediaReference(
-	ids: Set<string>,
-	value: string | number | null | undefined,
-): void {
-	if (typeof value !== "string" || value.length === 0) return;
-	const reference = value.trim();
-	if (reference.length === 0) return;
-	const match = /(?:^|\/)blobs\/(?:[^/]+\/)?([^/?#]+)(?:[?#].*)?$/.exec(
-		reference,
-	);
-	if (match?.[1]) ids.add(match[1]);
-	else if (!reference.includes("/")) ids.add(reference);
-}
-
-function readReferencedMediaBlobs(
-	db: Database.Database,
-	boundCharacterCard: RawSqlRow | null,
-	storyMedia: readonly RawSqlRow[],
-	storyId: string,
-): { readonly mediaBlobs: RawSqlRow[]; readonly mediaBlobIds: string[] } {
-	const ids = new Set<string>();
-	addMediaReference(ids, boundCharacterCard?.avatar_media_id);
-	for (const row of storyMedia) addMediaReference(ids, row.file_name);
-	if (tableExists(db, "background_assets")) {
-		const rows = db
-			.prepare("SELECT media_path FROM background_assets WHERE story_id = ?")
-			.all(storyId) as RawSqlRow[];
-		for (const row of rows) addMediaReference(ids, row.media_path);
-	}
-	const references = [...ids];
-	if (references.length === 0 || !tableExists(db, "media_blobs")) {
-		return { mediaBlobs: [], mediaBlobIds: [] };
-	}
-	const rows = db
-		.prepare(
-			`SELECT * FROM media_blobs WHERE id IN (${references.map(() => "?").join(", ")}) OR sha256 IN (${references.map(() => "?").join(", ")}) ORDER BY created_at ASC, id ASC`,
-		)
-		.all(...references, ...references) as RawSqlRow[];
-	return {
-		mediaBlobs: rows,
-		mediaBlobIds: rows.map((row) => String(row.id)),
-	};
 }
 
 function readBoundWritingPreset(
@@ -289,62 +222,21 @@ export function readStoryPackDbSnapshot(
 		throw new Error(`故事不存在：${storyId}`);
 	}
 	const schemaVersion = db.pragma("user_version", { simple: true }) as number;
-	const linkDeletedFilter = tableHasColumn(
-		db,
-		"story_lorebook_links",
-		"deleted_at",
-	)
-		? " AND deleted_at IS NULL"
-		: "";
-	const storyLorebookLinks = db
-		.prepare(
-			`SELECT * FROM story_lorebook_links WHERE story_id = ?${linkDeletedFilter} ORDER BY priority DESC, lorebook_id ASC`,
-		)
-		.all(storyId) as RawSqlRow[];
-	const lorebookDeletedFilter = tableHasColumn(
-		db,
-		"global_lorebooks",
-		"deleted_at",
-	)
-		? " AND deleted_at IS NULL"
-		: "";
-	const boundGlobalLorebooks =
-		storyLorebookLinks.length === 0
-			? []
-			: (db
-					.prepare(
-						`SELECT * FROM global_lorebooks WHERE id IN (${storyLorebookLinks.map(() => "?").join(", ")})${lorebookDeletedFilter} ORDER BY name ASC`,
-					)
-					.all(
-						...storyLorebookLinks.map((row) => String(row.lorebook_id)),
-					) as RawSqlRow[]);
-	const boundCharacterCard = readBoundCharacterCard(db, storyRow.card_id);
-	const regexDeletedFilter = tableHasColumn(
-		db,
-		"global_regex_scripts",
-		"deleted_at",
-	)
-		? " WHERE deleted_at IS NULL"
-		: "";
-	const globalRegexScripts = tableExists(db, "global_regex_scripts")
-		? (db
-				.prepare(
-					`SELECT * FROM global_regex_scripts${regexDeletedFilter} ORDER BY sort_order ASC, updated_at DESC, id ASC`,
-				)
-				.all() as RawSqlRow[])
-		: [];
 	const storyMedia = selectByStory(
 		db,
 		"story_media",
 		storyId,
 		"slot ASC, name ASC",
 	);
-	const { mediaBlobs, mediaBlobIds } = readReferencedMediaBlobs(
-		db,
-		boundCharacterCard,
-		storyMedia,
-		storyId,
-	);
+	const {
+		characterProfiles,
+		loreLibraries,
+		loreLibraryLinks,
+		textTransforms,
+		storyCastMembers,
+		mediaBlobs,
+		mediaBlobIds,
+	} = readStoryPackAssets(db, storyId, storyRow.card_id, storyMedia);
 	const storySettings =
 		(db
 			.prepare("SELECT * FROM story_settings WHERE story_id = ?")
@@ -425,10 +317,11 @@ export function readStoryPackDbSnapshot(
 			archivedAt: storyRow.archived_at,
 		},
 		storySettings,
-		storyLorebookLinks,
-		boundGlobalLorebooks,
-		boundCharacterCard,
-		globalRegexScripts,
+		loreLibraryLinks,
+		loreLibraries,
+		characterProfiles,
+		textTransforms,
+		storyCastMembers,
 		mediaBlobs,
 		...(mediaBlobIds.length === 0 ? {} : { mediaBlobIds }),
 		contextTemplate,
