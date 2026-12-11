@@ -256,7 +256,8 @@ describe("Wave 13 Track C：双视口 UX / 视觉 / 响应式收口回归测试"
 				/>
 			</MemoryRouter>,
 		);
-		expect(midBranch).toContain("head-floor-count");
+		expect(midBranch).not.toContain("head-floor-count");
+		expect(midBranch).toContain('data-testid="head-title-trigger"');
 		expect(midBranch).toContain("第 3 楼");
 
 		const v4Css = readV4File("v4.css");

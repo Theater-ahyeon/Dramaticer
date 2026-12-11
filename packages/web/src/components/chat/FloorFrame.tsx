@@ -22,13 +22,16 @@ import {
 	readFloorSandboxTheme,
 } from "../../sandbox/floor-sandbox";
 import { MIN_SANDBOX_HEIGHT, clampSandboxHeight } from "../../sandbox/sandbox";
+import { dispatchSandboxCryptoRequest } from "../../sandbox/sandbox-crypto-bridge";
 import {
 	MAX_EVENT_LOOP_DEPTH,
 	createFrameTokenBucket,
 	sanitizeSandboxEventDepth,
 } from "../../sandbox/story-event-bus";
 import { useStorySandboxHost } from "../../sandbox/story-sandbox-context";
+import { createSandboxToastForwarder } from "../../sandbox/story-sandbox-sync";
 import { onThemeChange } from "../../v4/stage";
+import { useToast } from "../../v4/ui";
 import { ImageZoom } from "./ImageZoom";
 import { useNearViewport } from "./useNearViewport";
 
@@ -93,12 +96,15 @@ export function FloorFrame({
 	const initialThemeRef = useRef(readFloorSandboxTheme());
 	const [zoomed, setZoomed] = useState<string | null>(null);
 	const host = useStorySandboxHost();
+	const toast = useToast();
 	const callbacks = useRef({
 		onSendMessage,
 		onFillInput,
 		onRejected,
 		onFloorsMutated,
 		setOverlays: host.setOverlays,
+		setScriptButtons: host.setScriptButtons,
+		toast,
 	});
 	callbacks.current = {
 		onSendMessage,
@@ -106,6 +112,8 @@ export function FloorFrame({
 		onRejected,
 		onFloorsMutated,
 		setOverlays: host.setOverlays,
+		setScriptButtons: host.setScriptButtons,
+		toast,
 	};
 
 	useEffect(() => {
@@ -146,9 +154,10 @@ export function FloorFrame({
 		effectiveAllowDynamicEval,
 	);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: frameKey 变化会重建 iframe，必须重新绑定新 contentWindow 并复位高度
+	// biome-ignore lint/correctness/useExhaustiveDependencies: frameKey/nearViewport 变化会挂载或重建 iframe，必须重新绑定新 contentWindow 并复位高度
 	useEffect(() => {
 		setHeight(MIN_SANDBOX_HEIGHT);
+		if (!nearViewport) return;
 		const frame = frameRef.current;
 		if (frame === null) return;
 		const frameId = `floor:${nodeId}`;
@@ -186,22 +195,41 @@ export function FloorFrame({
 				"*",
 			);
 		};
+		const forwardToast = createSandboxToastForwarder((text) =>
+			callbacks.current.toast(text),
+		);
 		const onMessage = (event: MessageEvent): void => {
 			if (event.source !== frame.contentWindow) return;
 			// 没有 allow-same-origin 的 srcdoc iframe 来源是 "null"。
 			if (event.origin !== "null") return;
 			const message = parseFloorSandboxMessage(event.data);
 			if (message === null) return;
-			if (message.kind === "ready") return;
+			if (message.kind === "ready" || message.kind === "storage-flush") return;
+			if (message.kind === "crypto") {
+				dispatchSandboxCryptoRequest(
+					message.id,
+					message.payload,
+					() => bucket.consume(1),
+					reply,
+				);
+				return;
+			}
 			if (message.kind === "height") {
 				setHeight(clampSandboxHeight(message.height));
+				return;
+			}
+			if (message.kind === "toast") {
+				forwardToast(message);
+				return;
+			}
+			if (message.kind === "script-buttons") {
+				callbacks.current.setScriptButtons(message.buttons);
 				return;
 			}
 			if (message.kind === "violation") {
 				record(message.rejection, message.target, message.reason);
 				return;
 			}
-			if (message.kind === "storage-flush") return;
 			if (message.kind === "storage") {
 				const op = {
 					scope: message.scope,
@@ -310,8 +338,16 @@ export function FloorFrame({
 				},
 			);
 		};
+		const syncViewportHeight = () => {
+			frame.contentWindow?.postMessage(
+				{ type: "floor:viewport", height: window.innerHeight },
+				"*",
+			);
+		};
 		window.addEventListener("message", onMessage);
+		window.addEventListener("resize", syncViewportHeight);
 		// 首屏 srcdoc 若在监听挂上前已就绪，主动请求一次高度测量，消除初始空白直到滚动才重排。
+		syncViewportHeight();
 		frame.contentWindow?.postMessage({ type: "floor:measure" }, "*");
 		const settleTimer = window.setTimeout(() => {
 			frame.contentWindow?.postMessage({ type: "floor:measure" }, "*");
@@ -320,11 +356,13 @@ export function FloorFrame({
 			window.clearTimeout(settleTimer);
 			unregister();
 			window.removeEventListener("message", onMessage);
+			window.removeEventListener("resize", syncViewportHeight);
 		};
 	}, [
 		storyId,
 		nodeId,
 		frameKey,
+		nearViewport,
 		renderer,
 		permissions,
 		grantedCapabilities,
@@ -344,8 +382,17 @@ export function FloorFrame({
 				bootNonce: render.bootNonce ?? null,
 				vendorAssets: render.vendorAssets ?? null,
 				externalAssets: render.externalAssets ?? [],
+				...(host.storageSnapshot === null
+					? {}
+					: { storageSnapshot: host.storageSnapshot }),
 			}),
-		[render, groups, effectiveAllowDynamicEval, permissions],
+		[
+			render,
+			groups,
+			effectiveAllowDynamicEval,
+			permissions,
+			host.storageSnapshot,
+		],
 	);
 
 	return (

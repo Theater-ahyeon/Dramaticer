@@ -22,34 +22,69 @@
 		return el;
 	}
 
+	const MAX_INLINE_TOASTS = 2;
+	const MAX_AUTO_DISMISS_MS = 3500;
+
 	function show(kind, message, title, overrideOptions) {
+		const titleText = title ? String(title) : "";
+		const msgText =
+			message === undefined || message === null ? "" : String(message);
+		const requestedTtl =
+			overrideOptions && typeof overrideOptions.timeOut === "number"
+				? overrideOptions.timeOut
+				: options.timeOut;
+		const effectiveTtl =
+			requestedTtl > 0
+				? Math.min(requestedTtl, MAX_AUTO_DISMISS_MS)
+				: MAX_AUTO_DISMISS_MS;
+
+		// 在 Dramaticer 隔离沙箱内时将通知桥接到宿主轻提示队列，彻底避免 MVU 等脚本通知在卡片内堆积糊脸。
+		if (
+			typeof global.parent !== "undefined" &&
+			global.parent &&
+			global.parent !== global &&
+			typeof global.parent.postMessage === "function"
+		) {
+			try {
+				global.parent.postMessage(
+					{
+						type: "floor:toast",
+						kind: String(kind || "info"),
+						title: titleText.slice(0, 120),
+						message: msgText.slice(0, 260),
+						timeOut: effectiveTtl,
+					},
+					"*",
+				);
+				return document.createElement("div");
+			} catch (_ignored) {
+				// 降级为框架内受限轻提示
+			}
+		}
+
 		const container = ensureContainer();
+		while (container.children.length >= MAX_INLINE_TOASTS) {
+			container.removeChild(container.firstChild);
+		}
 		const item = document.createElement("div");
 		item.className = `toast toast-${kind}`;
-		if (title) {
+		if (titleText) {
 			const titleEl = document.createElement("div");
 			titleEl.className = "toast-title";
-			titleEl.textContent = String(title);
+			titleEl.textContent = titleText;
 			item.appendChild(titleEl);
 		}
 		const msgEl = document.createElement("div");
 		msgEl.className = "toast-message";
-		msgEl.textContent =
-			message === undefined || message === null ? "" : String(message);
+		msgEl.textContent = msgText;
 		item.appendChild(msgEl);
 		item.addEventListener("click", () => {
 			if (item.parentNode) item.parentNode.removeChild(item);
 		});
 		container.appendChild(item);
-		const ttl =
-			overrideOptions && typeof overrideOptions.timeOut === "number"
-				? overrideOptions.timeOut
-				: options.timeOut;
-		if (ttl > 0) {
-			setTimeout(() => {
-				if (item.parentNode) item.parentNode.removeChild(item);
-			}, ttl);
-		}
+		setTimeout(() => {
+			if (item.parentNode) item.parentNode.removeChild(item);
+		}, effectiveTtl);
 		return item;
 	}
 

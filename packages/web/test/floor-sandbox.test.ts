@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import vm from "node:vm";
 import type { SandboxFloorsMutateRequest } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
@@ -6,8 +7,10 @@ import {
 	type FloorSandboxTheme,
 	MAX_FLOOR_BRIDGE_TEXT,
 	buildFloorSandboxDocument,
+	extractRejectedRequestId,
 	parseFloorSandboxMessage,
 } from "../src/sandbox/floor-sandbox";
+import { FLOOR_SANDBOX_CRYPTO_SHIM } from "../src/sandbox/sandbox-crypto-bridge";
 import { diagnoseSandboxViolation } from "../src/sandbox/sandbox-diagnostics";
 import {
 	MAX_EVENT_LOOP_DEPTH,
@@ -712,7 +715,7 @@ describe("楼层沙箱消息白名单", () => {
 		// 2) 相对 /version 本地模拟响应，不触网
 		const verRes = await winFetch("/version");
 		expect(verRes.ok).toBe(true);
-		expect(await verRes.json?.()).toMatchObject({ pkgVersion: "1.12.11" });
+		expect(await verRes.json?.()).toMatchObject({ pkgVersion: "1.18.0" });
 		expect(fetchedUrls).toEqual([]);
 
 		// 3) securitypolicyviolation 忽略虚拟占位 sandbox.local
@@ -741,5 +744,58 @@ describe("楼层沙箱消息白名单", () => {
 			domain: "example.com",
 			suggestedGroup: "api",
 		});
+	});
+
+	it("只读加密垫片对大体积 SHA-256 本地秒算不走超限 postMessage，超限桥消息可提取拒绝 id", async () => {
+		const posted: unknown[] = [];
+		const sandboxWin: Record<string, unknown> = {
+			crypto: {},
+			btoa: (s: string) => Buffer.from(s, "binary").toString("base64"),
+			atob: (s: string) => Buffer.from(s, "base64").toString("binary"),
+		};
+		sandboxWin.window = sandboxWin;
+		const ctx = vm.createContext({
+			window: sandboxWin,
+			btoa: sandboxWin.btoa,
+			atob: sandboxWin.atob,
+			nextId: 1,
+			pending: new Map(),
+			post: (msg: unknown) => posted.push(msg),
+			Uint8Array,
+			Int32Array,
+			ArrayBuffer,
+			DataView,
+			Promise,
+			Error,
+			TypeError,
+		});
+		vm.runInContext(FLOOR_SANDBOX_CRYPTO_SHIM, ctx);
+		const subtle = (
+			sandboxWin.crypto as {
+				subtle: {
+					digest: (alg: string, data: Uint8Array) => Promise<ArrayBuffer>;
+				};
+			}
+		).subtle;
+		const big = new Uint8Array(320 * 1024);
+		for (let i = 0; i < big.length; i += 1) big[i] = (i * 31 + 7) & 0xff;
+		const digestBuf = await subtle.digest("SHA-256", big);
+		const gotHex = Buffer.from(digestBuf).toString("hex");
+		const expectedHex = createHash("sha256").update(big).digest("hex");
+		expect(gotHex).toBe(expectedHex);
+		expect(posted).toEqual([]);
+
+		// 超出 512 KB 上限被 parseFloorSandboxMessage 拒收时仍能提取 id 回绝 Promise
+		const huge = {
+			type: "floor:crypto",
+			id: 77,
+			payload: {
+				op: "digest",
+				algorithm: "SHA-512",
+				dataB64: "A".repeat(600_000),
+			},
+		};
+		expect(parseFloorSandboxMessage(huge)).toBeNull();
+		expect(extractRejectedRequestId(huge)).toBe(77);
 	});
 });

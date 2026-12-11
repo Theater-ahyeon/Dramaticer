@@ -19,7 +19,14 @@ import {
 	collectStructuredOutputFromToolCalls,
 } from "../structured/collect.js";
 import { STRUCTURED_OUTPUT_TOOLS } from "../structured/schema.js";
-import { formatWorkspaceGuide } from "../tools/index.js";
+import {
+	createTokenEstimator,
+	resolveModelFamilyTokenOptions,
+} from "../tokens.js";
+import {
+	filterFastTurnToolsForAvailableData,
+	formatWorkspaceGuide,
+} from "../tools/index.js";
 import type { TurnTrace } from "../trace.js";
 import { type DeepTurnResult, runDeepTurn } from "./deep-turn.js";
 import {
@@ -211,7 +218,7 @@ export async function generateAssistantTurn(
 	const functionCall =
 		writesLedger && options.structuredOutput === "function-call";
 	const transport = assertToolTransport(options.toolTransport ?? "native");
-	const { tools, disabledTools } = resolveTurnTools({
+	const { tools: resolvedTools, disabledTools } = resolveTurnTools({
 		store: options.store,
 		storyId: options.storyId,
 		resolved,
@@ -223,6 +230,15 @@ export async function generateAssistantTurn(
 		pluginTools: options.pluginTools,
 		disabledPluginTools: options.disabledPluginTools,
 	});
+	const tools =
+		resolved.mode === "fast"
+			? filterFastTurnToolsForAvailableData(
+					options.store,
+					options.storyId,
+					userNode.id,
+					resolvedTools,
+				)
+			: resolvedTools;
 	const { runId, onRunEvent, draft, notes, guidance } =
 		setupDeepTurnControllers({
 			store: options.store,
@@ -308,15 +324,34 @@ export async function generateAssistantTurn(
 		options.activePluginIds?.has("compat.st-worldbook") === true ||
 		options.activePluginIds?.has("compat.st-preset") === true ||
 		options.activePluginIds?.has("compat.st-mvu") === true;
+	const directorSegment = assembled.segments.find(
+		(segment) =>
+			segment.slot === "director" || segment.segmentId === "director",
+	);
+	const hasExtendedDirectorWindow =
+		directorSegment?.messages.some((msg) =>
+			/\n原文（第\s*\d+/.test(msg.content),
+		) === true;
+	const isPlanMode =
+		planPreparationText !== null ||
+		(resolved.mode === "fast" &&
+			writesLedger &&
+			planPluginActive &&
+			isPlanWritingMode(options.store, options.storyId));
 	const hotSuffixBudgetTokens =
 		writesLedger &&
 		!isCompatActive &&
 		(options.transportRewriter === undefined ||
 			options.transportRewriter === null)
-			? resolved.mode === "deep"
-				? DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET * 2
-				: DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET
+			? hasExtendedDirectorWindow
+				? 2_000
+				: resolved.mode === "deep" || isPlanMode
+					? DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET * 2
+					: DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET
 			: undefined;
+	const tokenEstimator = createTokenEstimator(
+		resolveModelFamilyTokenOptions(options.model),
+	);
 	const compiled = compileChatTurn({
 		store: options.store,
 		storyId: options.storyId,
@@ -337,6 +372,7 @@ export async function generateAssistantTurn(
 		transportRewriter: options.transportRewriter,
 		transportRewriterPlugin: options.transportRewriterPlugin,
 		rewriterBudgetMs: options.rewriterBudgetMs ?? options.hookBudgetMs,
+		tokenEstimator,
 	});
 	const turnHooksAll =
 		compiled.hookTrace === undefined

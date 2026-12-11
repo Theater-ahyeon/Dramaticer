@@ -21,11 +21,34 @@ export function buildShimHostGlobalsRuntime(): string {
 		return boot.regexEnabled !== false;
 	}
 	function getTavernHelperVersion() {
-		return "3.6.0";
+		return "4.13.0";
 	}
 	function getTavernVersion() {
-		return "1.12.11";
+		return "1.18.0";
 	}
+	// Pinia 4 / Vue 3 运行时必需全局标志（对齐 JS-Slash-Runner predefine.js）
+	if (typeof window.__VUE_PROD_DEVTOOLS__ === "undefined") window.__VUE_PROD_DEVTOOLS__ = false;
+	if (typeof window.__VUE_OPTIONS_API__ === "undefined") window.__VUE_OPTIONS_API__ = true;
+	if (typeof window.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__ === "undefined") window.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__ = false;
+	function errorCatched(fn) {
+		if (typeof fn !== "function") return fn;
+		return function () {
+			try {
+				var result = fn.apply(this, arguments);
+				if (result && typeof result.catch === "function") {
+					return result.catch(function (error) {
+						reportRuntimeError(getScriptName(), error);
+						return undefined;
+					});
+				}
+				return result;
+			} catch (error) {
+				reportRuntimeError(getScriptName(), error);
+				return undefined;
+			}
+		};
+	}
+	window.errorCatched = errorCatched;
 	var scriptButtonsById = Object.create(null);
 	var scriptButtonsOrder = [];
 	var scriptInfoCache = "";
@@ -56,8 +79,6 @@ export function buildShimHostGlobalsRuntime(): string {
 	}
 	function renderHostScriptButtonsBar() {
 		if (typeof document === "undefined") return;
-		var hostRoot = document.getElementById("st-host-root");
-		if (!hostRoot) return;
 		var entries = [];
 		for (var s = 0; s < scriptButtonsOrder.length; s += 1) {
 			var sid = scriptButtonsOrder[s];
@@ -69,6 +90,15 @@ export function buildShimHostGlobalsRuntime(): string {
 				entries.push({ scriptId: sid, name: btn.name });
 			}
 		}
+		var bridgedToParent = false;
+		if (typeof parent !== "undefined" && parent && parent !== window && typeof parent.postMessage === "function") {
+			try {
+				parent.postMessage({ type: "floor:script-buttons", buttons: entries }, "*");
+				bridgedToParent = true;
+			} catch (_ignored) {}
+		}
+		var hostRoot = document.getElementById("st-host-root");
+		if (!hostRoot) return;
 		var existing = document.getElementById("st-script-buttons-bar");
 		if (entries.length === 0) {
 			if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
@@ -78,11 +108,17 @@ export function buildShimHostGlobalsRuntime(): string {
 			existing = document.createElement("div");
 			existing.id = "st-script-buttons-bar";
 			existing.className = "st-script-buttons-bar";
-			existing.style.display = "flex";
-			existing.style.flexWrap = "wrap";
-			existing.style.gap = "8px";
-			existing.style.padding = "10px 12px";
-			existing.style.borderBottom = "1px solid var(--line, rgba(128,128,128,0.22))";
+			if (bridgedToParent) {
+				// 按钮栏已由宿主渲染在输入台上方（等价 #qr--bar），iframe 内仅保留隐藏虚拟镜像以兼容脚本 DOM 查询。
+				existing.setAttribute("data-st-virtual-dom", "true");
+				existing.style.display = "none";
+			} else {
+				existing.style.display = "flex";
+				existing.style.flexWrap = "wrap";
+				existing.style.gap = "8px";
+				existing.style.padding = "10px 12px";
+				existing.style.borderBottom = "1px solid var(--line, rgba(128,128,128,0.22))";
+			}
 			hostRoot.appendChild(existing);
 		}
 		while (existing.firstChild) {
@@ -232,11 +268,53 @@ export function buildShimHostGlobalsRuntime(): string {
 	function isAdmin() {
 		return true;
 	}
-	function initializeGlobal(name, value) {
-		if (typeof name === "string" && window[name] === undefined) {
-			window[name] = value;
+	var globalWaiters = Object.create(null);
+	function readGlobalSlot(name) {
+		if (window[name] !== undefined) return window[name];
+		if (window.__stParentShim && window.__stParentShim[name] !== undefined) {
+			return window.__stParentShim[name];
 		}
-		return typeof name === "string" ? window[name] : value;
+		return undefined;
+	}
+	function initializeGlobal(name, value) {
+		if (typeof name === "string") {
+			if (window[name] === undefined) window[name] = value;
+			var resolved = window[name];
+			var waiters = globalWaiters[name];
+			if (waiters) {
+				delete globalWaiters[name];
+				for (var i = 0; i < waiters.length; i += 1) {
+					try { waiters[i](resolved); } catch (_ignored) {}
+				}
+			}
+			return resolved;
+		}
+		return value;
+	}
+	function waitGlobalInitialized(name, timeoutMs) {
+		var key = typeof name === "string" ? name : "";
+		if (!key) return Promise.resolve(undefined);
+		var existing = readGlobalSlot(key);
+		if (existing !== undefined) return Promise.resolve(existing);
+		return new Promise(function (resolve) {
+			var done = false;
+			var timer = null;
+			var poll = null;
+			function finish(val) {
+				if (done) return;
+				done = true;
+				if (timer !== null) clearTimeout(timer);
+				if (poll !== null) clearInterval(poll);
+				resolve(val);
+			}
+			(globalWaiters[key] || (globalWaiters[key] = [])).push(finish);
+			poll = setInterval(function () {
+				var cur = readGlobalSlot(key);
+				if (cur !== undefined) finish(cur);
+			}, 40);
+			var maxWait = typeof timeoutMs === "number" && isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 15000;
+			timer = setTimeout(function () { finish(readGlobalSlot(key)); }, maxWait);
+		});
 	}
 	function setExtensionPrompt(key, value, position, depth, _scan, role) {
 		var promptId = String(key || "ext-prompt");
@@ -276,6 +354,31 @@ export function buildShimHostGlobalsRuntime(): string {
 	}
 	if (!isObject(window.extension_settings)) {
 		window.extension_settings = {};
+	}
+	if (!Array.isArray(window.extension_settings.regex)) {
+		window.extension_settings.regex = [];
+	}
+	if (!Array.isArray(window.extension_settings.disabledExtensions)) {
+		window.extension_settings.disabledExtensions = [];
+	}
+	// 仅在当前故事真实启用对应兼容子插件时，如实声明运行期能力供原卡自检读取，绝不虚报。
+	if (boot.ejsActive === true && !isObject(window.extension_settings.EjsTemplate)) {
+		window.extension_settings.EjsTemplate = {
+			enabled: true,
+			debug: false
+		};
+	}
+	if (boot.mvuActive === true && !isObject(window.extension_settings.mvu_settings)) {
+		window.extension_settings.mvu_settings = {
+			"更新方式": "随AI输出",
+			"通知": {
+				"变量更新出错": true,
+				"额外模型解析中": false
+			},
+			"自动清理变量": {
+				"启用": false
+			}
+		};
 	}
 	if (!isObject(window.chat_metadata)) {
 		window.chat_metadata = {};

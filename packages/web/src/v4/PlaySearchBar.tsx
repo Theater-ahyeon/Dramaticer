@@ -1,4 +1,8 @@
-import type { StoryFloorsView, StoryPath } from "@dramaticer/protocol";
+import type {
+	StoryCheckpointView,
+	StoryFloorsView,
+	StoryPath,
+} from "@dramaticer/protocol";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
 	useEffect,
@@ -10,13 +14,20 @@ import {
 import { api } from "../api";
 import {
 	type ChapterTocScene,
+	type PlaySearchMode,
 	buildChapterToc,
-	resolveTocStartNodeId,
+	resolveNextSearchTab,
+	triggerTocSceneJump,
 } from "./chapter-toc";
+
+export { resolveNextSearchTab, triggerTocSceneJump, type PlaySearchMode };
 import type { MemoryView } from "./memory-types";
+import { useOverlayEscape } from "./overlay-stack";
 import {
 	type FloorBookmark,
 	extractCleanProse,
+	makeSearchSnippet,
+	mergeNodeMarkers,
 	parseFloorJumpQuery,
 } from "./play-bookmarks";
 import { isImeComposing, sp } from "./ui";
@@ -25,12 +36,9 @@ import { useStoryFloorSearch } from "./useStoryFloorSearch";
 type StoryNode = StoryPath["nodes"][number];
 type StoryFloorMeta = StoryFloorsView["floors"][number];
 
-export type PlaySearchMode = "search" | "bookmarks" | "toc";
-
-const TAB_ORDER: readonly PlaySearchMode[] = ["search", "bookmarks", "toc"];
 const SECTION_LABELS: Readonly<Record<PlaySearchMode, string>> = {
 	search: "楼层搜索与跳楼",
-	bookmarks: "故事书签",
+	bookmarks: "节点标记",
 	toc: "章节与场次目录",
 };
 
@@ -62,63 +70,16 @@ export interface PlaySearchBarProps {
 	readonly hasMore: boolean;
 	readonly onLoadOlder: () => void;
 	readonly bookmarks: readonly FloorBookmark[];
+	readonly checkpoints?: Readonly<Record<string, StoryCheckpointView>>;
 	readonly onJumpNode: (nodeId: string) => void;
 	readonly onJumpFloorNo: (floorNo: number) => boolean;
 	readonly onUpdateBookmarkNote: (nodeId: string, note: string) => void;
 	readonly onRemoveBookmark: (nodeId: string) => void;
-}
-
-/** 检索栏三页签键盘导航目标解析（ArrowLeft/ArrowRight/Home/End）。 */
-export function resolveNextSearchTab(
-	current: PlaySearchMode,
-	key: string,
-): PlaySearchMode | null {
-	const idx = TAB_ORDER.indexOf(current);
-	if (key === "ArrowRight") return TAB_ORDER[(idx + 1) % 3] ?? null;
-	if (key === "ArrowLeft") return TAB_ORDER[(idx + 2) % 3] ?? null;
-	if (key === "Home") return "search";
-	if (key === "End") return "toc";
-	return null;
-}
-
-/** 执行目录场次快跳：优先按起始楼号直跳 `jumpToNode`，未加载时交由 `jumpToFloorNo` 自动回溯。 */
-export function triggerTocSceneJump(
-	scene: Pick<ChapterTocScene, "id" | "startFloorNo">,
-	ctx: {
-		readonly nodes: readonly { readonly id: string }[];
-		readonly metaById: ReadonlyMap<string, { readonly no: number }>;
-		readonly onJumpNode: (nodeId: string) => void;
-		readonly onJumpFloorNo: (floorNo: number) => boolean;
-	},
-): string | null {
-	const loaded = resolveTocStartNodeId(
-		ctx.nodes,
-		ctx.metaById,
-		scene.startFloorNo,
-	);
-	if (loaded !== null) {
-		ctx.onJumpNode(loaded);
-		return null;
-	}
-	if (scene.startFloorNo !== null && ctx.onJumpFloorNo(scene.startFloorNo)) {
-		return null;
-	}
-	if (ctx.nodes.some((n) => n.id === scene.id)) {
-		ctx.onJumpNode(scene.id);
-		return null;
-	}
-	return scene.startFloorNo !== null
-		? `当前已加载楼层里未找到第 ${scene.startFloorNo} 楼`
-		: null;
-}
-
-function makeSnippet(text: string, needle: string): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	const at = flat.toLowerCase().indexOf(needle.toLowerCase());
-	if (at < 0) return flat.slice(0, 68);
-	const start = Math.max(0, at - 20);
-	const end = Math.min(flat.length, at + needle.length + 38);
-	return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+	readonly onUpsertCheckpoint?: (
+		nodeId: string,
+		label: string,
+	) => Promise<boolean>;
+	readonly onDeleteCheckpoint?: (nodeId: string) => Promise<boolean>;
 }
 
 async function loadMemoryTimeline(
@@ -130,7 +91,8 @@ async function loadMemoryTimeline(
 
 /** 故事页内嵌搜索、跳楼、书签与场次目录条（Ctrl+Shift+F 或顶栏唤出）。 */
 export function PlaySearchBar(props: PlaySearchBarProps) {
-	const { open, mode, storyId, nodes, metaById, bookmarks } = props;
+	const { open, mode, storyId, nodes, metaById, bookmarks, checkpoints } =
+		props;
 	const { onClose, initialTimeline, loadTimeline, timelineTick = 0 } = props;
 	const panelId = useId();
 	const [query, setQuery] = useState("");
@@ -152,6 +114,7 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 	>({});
 	const hasJumpedRef = useRef(false);
 	const wasOpenRef = useRef(false);
+	useOverlayEscape("play-search-bar", open, onClose, "popover");
 
 	useEffect(() => {
 		const justOpened = open && !wasOpenRef.current;
@@ -161,14 +124,7 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		if (justOpened && mode === "search") {
 			requestAnimationFrame(() => inputRef.current?.focus());
 		}
-		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.key !== "Escape") return;
-			event.preventDefault();
-			onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, mode, onClose]);
+	}, [open, mode]);
 
 	const tocKey = storyId ? `${storyId}:${timelineTick}:${tocRetrySeq}` : null;
 	useEffect(() => {
@@ -185,19 +141,17 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		}));
 		void (loadTimeline ?? loadMemoryTimeline)(storyId).then(
 			(items) => {
-				if (!cancelled) {
+				if (!cancelled)
 					setTocState({ key: tocKey, loading: false, error: null, items });
-				}
 			},
 			() => {
-				if (!cancelled) {
+				if (!cancelled)
 					setTocState((p) => ({
 						key: tocKey,
 						loading: false,
 						error: "读取场次目录失败，请稍后重试。",
 						items: keep(p),
 					}));
-				}
 			},
 		);
 		return () => {
@@ -240,7 +194,7 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 					nodeId: node.id,
 					floorNo: metaById.get(node.id)?.no ?? null,
 					role: node.role,
-					snippet: makeSnippet(clean, trimmed),
+					snippet: makeSearchSnippet(clean, trimmed),
 				});
 			}
 		}
@@ -252,12 +206,15 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		return out;
 	}, [nodes, metaById, query, jumpTargetNo, remoteSearch.hits]);
 
+	const markers = useMemo(
+		() => mergeNodeMarkers({ bookmarks, checkpoints, nodes, metaById }),
+		[bookmarks, checkpoints, nodes, metaById],
+	);
 	if (!open) return null;
 
 	const safeActiveIdx =
 		hits.length === 0 ? 0 : Math.min(activeIdx, hits.length - 1);
 	const currentHit = hits[safeActiveIdx] ?? null;
-
 	const jumpToHitIndex = (index: number) => {
 		const hit = hits[index];
 		if (hit === undefined) return;
@@ -265,13 +222,10 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		hasJumpedRef.current = true;
 		props.onJumpNode(hit.nodeId);
 	};
-
 	const stepHit = (delta: 1 | -1) => {
-		if (hits.length > 0) {
+		if (hits.length > 0)
 			jumpToHitIndex((safeActiveIdx + delta + hits.length) % hits.length);
-		}
 	};
-
 	const runJump = () => {
 		if (jumpTargetNo !== null) {
 			const ok = props.onJumpFloorNo(jumpTargetNo);
@@ -280,7 +234,6 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 		}
 		if (currentHit !== null) jumpToHitIndex(safeActiveIdx);
 	};
-
 	const tabId = (tab: PlaySearchMode) => `${panelId}-tab-${tab}`;
 	const onTabListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
 		if (isImeComposing(event)) return;
@@ -293,11 +246,30 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 	};
 	const jumpToTocScene = (scene: ChapterTocScene) =>
 		setTocJumpMiss(triggerTocSceneJump(scene, props));
+	const commitMarkerName = (item: (typeof markers)[number], draft: string) => {
+		const trimmed = draft.trim();
+		if (
+			item.source === "checkpoint" &&
+			props.onUpsertCheckpoint &&
+			trimmed.length > 0
+		) {
+			void props.onUpsertCheckpoint(item.nodeId, trimmed);
+		} else {
+			props.onUpdateBookmarkNote(item.nodeId, draft);
+		}
+		setEditingNoteId(null);
+	};
+	const removeMarker = (item: (typeof markers)[number]) => {
+		if (item.source === "checkpoint" && props.onDeleteCheckpoint) {
+			void props.onDeleteCheckpoint(item.nodeId);
+		}
+		props.onRemoveBookmark(item.nodeId);
+	};
 	const tabs: readonly { id: PlaySearchMode; label: string }[] = [
 		{ id: "search", label: "搜索 / 跳楼" },
 		{
 			id: "bookmarks",
-			label: `书签${bookmarks.length > 0 ? ` · ${bookmarks.length}` : ""}`,
+			label: `节点标记${markers.length > 0 ? ` · ${markers.length}` : ""}`,
 		},
 		{
 			id: "toc",
@@ -451,14 +423,14 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 					role="tabpanel"
 					aria-labelledby={tabId("bookmarks")}
 				>
-					{bookmarks.length === 0 ? (
+					{markers.length === 0 ? (
 						<p className="muted play-search-hint">
-							还没有收藏书签。点击任意楼层右上角「⋯ →
-							收藏书签」即可标记精彩片段。
+							还没有节点标记。点击任意楼层右上角「⋯ →
+							标记节点」即可为精彩片段或关键节点命名标记。
 						</p>
 					) : (
-						<ul className="bookmark-list" aria-label="已收藏楼层">
-							{bookmarks.map((item) => (
+						<ul className="bookmark-list" aria-label="已标记节点">
+							{markers.map((item) => (
 								<li key={item.nodeId} className="bookmark-item">
 									<button
 										type="button"
@@ -466,10 +438,11 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 										onClick={() => props.onJumpNode(item.nodeId)}
 									>
 										<span className="flr-no-pill">
-											{item.floorNo !== null ? `第 ${item.floorNo} 楼` : "书签"}
+											{item.floorNo !== null ? `第 ${item.floorNo} 楼` : "标记"}
 										</span>
 										<span className="bookmark-text">
-											{item.note ? <strong>{item.note} · </strong> : null}
+											{item.label ? <strong>★ {item.label}</strong> : null}
+											{item.label && item.excerpt ? " · " : null}
 											{item.excerpt}
 										</span>
 									</button>
@@ -477,23 +450,22 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 										{editingNoteId === item.nodeId ? (
 											<form
 												className="bookmark-note-form"
-												onSubmit={(event) => {
-													event.preventDefault();
-													props.onUpdateBookmarkNote(item.nodeId, noteDraft);
-													setEditingNoteId(null);
+												onSubmit={(ev) => {
+													ev.preventDefault();
+													commitMarkerName(item, noteDraft);
 												}}
 											>
 												<input
 													// biome-ignore lint/a11y/noAutofocus: 点击备注即输入
 													autoFocus
 													className="v4in"
-													aria-label="书签备注"
-													placeholder="加一句备注…"
+													aria-label="标记名称"
+													placeholder="输入标记名…"
 													value={noteDraft}
-													onChange={(event) => setNoteDraft(event.target.value)}
-													onKeyDown={(event) => {
-														if (event.key === "Escape") {
-															event.stopPropagation();
+													onChange={(ev) => setNoteDraft(ev.target.value)}
+													onKeyDown={(ev) => {
+														if (ev.key === "Escape") {
+															ev.stopPropagation();
 															setEditingNoteId(null);
 														}
 													}}
@@ -508,17 +480,17 @@ export function PlaySearchBar(props: PlaySearchBarProps) {
 												className="btn ghost sm"
 												onClick={() => {
 													setEditingNoteId(item.nodeId);
-													setNoteDraft(item.note);
+													setNoteDraft(item.label);
 												}}
 											>
-												{item.note ? "改备注" : "备注"}
+												{item.label ? "改名" : "命名"}
 											</button>
 										)}
 										<button
 											type="button"
 											className="btn ghost sm"
-											aria-label="移除书签"
-											onClick={() => props.onRemoveBookmark(item.nodeId)}
+											aria-label="移除标记"
+											onClick={() => removeMarker(item)}
 										>
 											移除
 										</button>

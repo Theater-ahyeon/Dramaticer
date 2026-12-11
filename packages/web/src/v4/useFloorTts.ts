@@ -21,17 +21,22 @@ import {
 	buildTtsMiniBarSnapshot,
 	createTtsPlaybackController,
 	loadTtsAutoContinue,
+	loadTtsAutoContinueFloors,
 	saveTtsAutoContinue,
+	saveTtsAutoContinueFloors,
 	scrollTtsParagraphIntoView,
 } from "./tts-player";
 
 export {
 	EMPTY_NODE_TTS_SNAPSHOT,
 	TTS_AUTO_CONTINUE_KEY,
+	TTS_AUTO_FLOORS_KEY,
 	type FloorNodeTtsSnapshot,
 	type TtsMiniBarSnapshot,
 	loadTtsAutoContinue,
+	loadTtsAutoContinueFloors,
 	saveTtsAutoContinue,
+	saveTtsAutoContinueFloors,
 } from "./tts-player";
 
 export interface FloorTtsInputs {
@@ -55,6 +60,8 @@ export interface FloorTtsStoreOptions {
 	readonly scrollToParagraph?: (nodeId: string, paragraphIndex: number) => void;
 	readonly loadAutoContinue?: () => boolean;
 	readonly saveAutoContinue?: (enabled: boolean) => void;
+	readonly loadAutoContinueFloors?: () => boolean;
+	readonly saveAutoContinueFloors?: (enabled: boolean) => void;
 }
 
 const NOOP_UNSUB = () => {};
@@ -68,6 +75,10 @@ export function createFloorTtsStore(
 	let inputs = initial;
 	let playback: TtsPlaybackState | null = null;
 	let autoContinue = (options.loadAutoContinue ?? loadTtsAutoContinue)();
+	let autoContinueFloors = (
+		options.loadAutoContinueFloors ?? loadTtsAutoContinueFloors
+	)();
+	let awaitingNextFloorAfterId: string | null = null;
 	let controller: TtsPlaybackController | null = null;
 	let controllerStoryId: string | null = null;
 	let disposed = false;
@@ -87,6 +98,8 @@ export function createFloorTtsStore(
 
 	const scrollTo = options.scrollToParagraph ?? scrollTtsParagraphIntoView;
 	const persistAuto = options.saveAutoContinue ?? saveTtsAutoContinue;
+	const persistAutoFloors =
+		options.saveAutoContinueFloors ?? saveTtsAutoContinueFloors;
 	const fetchAttr =
 		options.attributeParagraphs ??
 		(async (sid: string, nid: string) =>
@@ -125,6 +138,25 @@ export function createFloorTtsStore(
 		for (const fn of nodeSubs.get(nodeId) ?? []) fn();
 	};
 
+	const findAdjacentFloor = (
+		nodeId: string,
+		delta: -1 | 1,
+	): { readonly nodeId: string; readonly para: SpeakableParagraph } | null => {
+		const idx = inputs.nodes.findIndex((n) => n.id === nodeId);
+		if (idx < 0) return null;
+		for (let i = idx + delta; i >= 0 && i < inputs.nodes.length; i += delta) {
+			const candidate = inputs.nodes[i];
+			if (candidate === undefined || candidate.role !== "assistant") continue;
+			const paras = getParas(candidate.id);
+			if (paras.length === 0) continue;
+			const para = delta === 1 ? paras[0] : paras[paras.length - 1];
+			if (para !== undefined) {
+				return { nodeId: candidate.id, para };
+			}
+		}
+		return null;
+	};
+
 	const refreshBar = () => {
 		const next =
 			inputs.ttsActive && playback !== null
@@ -136,6 +168,9 @@ export function createFloorTtsStore(
 							attrs.get(playback.nodeId)?.get(playback.paragraphIndex)
 								?.speakerName || "旁白",
 						autoContinue,
+						autoContinueFloors,
+						hasPrevFloor: findAdjacentFloor(playback.nodeId, -1) !== null,
+						hasNextFloor: findAdjacentFloor(playback.nodeId, 1) !== null,
 					})
 				: null;
 		if (areTtsMiniBarSnapshotsEqual(barSnap, next)) return;
@@ -152,16 +187,44 @@ export function createFloorTtsStore(
 		refreshBar();
 	};
 
-	const step = (nodeId: string, paraIdx: number, delta: -1 | 1): boolean => {
+	const step = (
+		nodeId: string,
+		paraIdx: number,
+		delta: -1 | 1,
+		allowCrossFloor = true,
+	): boolean => {
 		const paras = getParas(nodeId);
 		const idx = paras.findIndex((p) => p.paragraphIndex === paraIdx);
 		const target = idx >= 0 ? paras[idx + delta] : undefined;
-		if (target === undefined) return false;
-		const speaker = attrs.get(nodeId)?.get(target.paragraphIndex) ?? null;
+		if (target !== undefined) {
+			awaitingNextFloorAfterId = null;
+			const speaker = attrs.get(nodeId)?.get(target.paragraphIndex) ?? null;
+			withCtrl((c) =>
+				c.playParagraph(nodeId, target.paragraphIndex, target.text, speaker),
+			);
+			scrollTo(nodeId, target.paragraphIndex);
+			return true;
+		}
+		if (!allowCrossFloor) return false;
+		const adjacent = findAdjacentFloor(nodeId, delta);
+		if (adjacent === null) {
+			if (delta === 1 && autoContinueFloors) {
+				awaitingNextFloorAfterId = nodeId;
+			}
+			return false;
+		}
+		awaitingNextFloorAfterId = null;
+		const speaker =
+			attrs.get(adjacent.nodeId)?.get(adjacent.para.paragraphIndex) ?? null;
 		withCtrl((c) =>
-			c.playParagraph(nodeId, target.paragraphIndex, target.text, speaker),
+			c.playParagraph(
+				adjacent.nodeId,
+				adjacent.para.paragraphIndex,
+				adjacent.para.text,
+				speaker,
+			),
 		);
-		scrollTo(nodeId, target.paragraphIndex);
+		scrollTo(adjacent.nodeId, adjacent.para.paragraphIndex);
 		return true;
 	};
 
@@ -176,8 +239,12 @@ export function createFloorTtsStore(
 				getSettings: () => inputs.ttsSettings,
 				onStateChange: setPlayback,
 				onEnded: (e) => {
-					if (!disposed && inputs.ttsActive && autoContinue) {
-						step(e.nodeId, e.paragraphIndex, 1);
+					if (
+						!disposed &&
+						inputs.ttsActive &&
+						(autoContinue || autoContinueFloors)
+					) {
+						step(e.nodeId, e.paragraphIndex, 1, autoContinueFloors);
 					}
 				},
 				onError: (msg) => inputs.onError(msg),
@@ -223,6 +290,7 @@ export function createFloorTtsStore(
 		const disabled = inputs.ttsActive && !next.ttsActive;
 		inputs = next;
 		if (storyChanged || disabled) {
+			awaitingNextFloorAfterId = null;
 			reset();
 			attrQueue.length = 0;
 			const touched = new Set([...attrs.keys(), ...nodeSnaps.keys()]);
@@ -243,6 +311,29 @@ export function createFloorTtsStore(
 				attrQueue.push(node.id);
 			}
 			pumpAttr(sid);
+			// 连读追更：开启跨楼连读且刚听完上一末楼时，新落定的 AI 楼层自动续播。
+			if (
+				autoContinueFloors &&
+				playback === null &&
+				awaitingNextFloorAfterId !== null
+			) {
+				const nextFloor = findAdjacentFloor(awaitingNextFloorAfterId, 1);
+				if (nextFloor !== null) {
+					awaitingNextFloorAfterId = null;
+					const speaker =
+						attrs.get(nextFloor.nodeId)?.get(nextFloor.para.paragraphIndex) ??
+						null;
+					withCtrl((c) =>
+						c.playParagraph(
+							nextFloor.nodeId,
+							nextFloor.para.paragraphIndex,
+							nextFloor.para.text,
+							speaker,
+						),
+					);
+					scrollTo(nextFloor.nodeId, nextFloor.para.paragraphIndex);
+				}
+			}
 		}
 		refreshBar();
 	};
@@ -252,6 +343,32 @@ export function createFloorTtsStore(
 		autoContinue = enabled;
 		persistAuto(enabled);
 		refreshBar();
+	};
+
+	const setAutoContinueFloors = (enabled: boolean) => {
+		if (autoContinueFloors === enabled) return;
+		autoContinueFloors = enabled;
+		if (enabled && !autoContinue) {
+			autoContinue = true;
+			persistAuto(true);
+		}
+		if (!enabled) awaitingNextFloorAfterId = null;
+		persistAutoFloors(enabled);
+		refreshBar();
+	};
+
+	const playFloor = (nodeId: string): boolean => {
+		if (!inputs.ttsActive) return false;
+		const paras = getParas(nodeId);
+		const first = paras[0];
+		if (first === undefined) return false;
+		awaitingNextFloorAfterId = null;
+		const speaker = attrs.get(nodeId)?.get(first.paragraphIndex) ?? null;
+		withCtrl((c) =>
+			c.playParagraph(nodeId, first.paragraphIndex, first.text, speaker),
+		);
+		scrollTo(nodeId, first.paragraphIndex);
+		return true;
 	};
 
 	const stepActive = (delta: -1 | 1) =>
@@ -292,9 +409,15 @@ export function createFloorTtsStore(
 		togglePause: () => controller?.togglePause(),
 		prevParagraph: () => stepActive(-1),
 		nextParagraph: () => stepActive(1),
-		stop: () => controller?.stop(),
+		playFloor,
+		stop: () => {
+			awaitingNextFloorAfterId = null;
+			controller?.stop();
+		},
 		setAutoContinue,
 		toggleAutoContinue: () => setAutoContinue(!autoContinue),
+		setAutoContinueFloors,
+		toggleAutoContinueFloors: () => setAutoContinueFloors(!autoContinueFloors),
 		syncInputs,
 		dispose: () => {
 			disposed = true;

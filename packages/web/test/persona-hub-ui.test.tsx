@@ -196,10 +196,10 @@ describe("主角人设库、ST 互通 API 与游玩页快切 UI", () => {
 		);
 		expect(html).toContain("测试故事");
 
-		const headerSrc = readSrc("../src/v4/PlayHeader.tsx");
-		expect(headerSrc).toContain("切换主角人设");
-		expect(headerSrc).toContain('data-testid="play-persona-switcher"');
-		expect(headerSrc).toContain("api.updateSettings(storyId");
-		expect(headerSrc).toContain("/settings?section=personas");
+		const turnConfigSrc = readSrc("../src/v4/TurnConfigPopover.tsx");
+		expect(turnConfigSrc).toContain("切换主角人设");
+		expect(turnConfigSrc).toContain('data-testid="play-persona-switcher"');
+		expect(turnConfigSrc).toContain("api.updateSettings(storyId");
+		expect(turnConfigSrc).toContain("/settings?section=personas");
 	});
 });

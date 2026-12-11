@@ -64,6 +64,7 @@ export function recallCodexL2Fallback(
 	query: string,
 	options: {
 		readonly excludedEntityIds?: ReadonlySet<string>;
+		readonly precomputedL1?: CodexSlotRenderResult | null;
 		readonly maxTokens?: number;
 		readonly estimator?: TokenEstimator;
 	} = {},
@@ -99,8 +100,10 @@ export function recallCodexL2Fallback(
 	const excluded = hasDeepCandidates
 		? (options.excludedEntityIds ??
 			new Set(
-				renderCodexSceneL1(store, storyId, nodeId, estimator)
-					?.coveredEntityIds ?? [],
+				(options.precomputedL1 !== undefined
+					? options.precomputedL1
+					: renderCodexSceneL1(store, storyId, nodeId, estimator)
+				)?.coveredEntityIds ?? [],
 			))
 		: new Set<string>();
 

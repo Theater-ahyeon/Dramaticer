@@ -220,14 +220,32 @@ export function wrapStCompatClassicScript(
 	].join("\n");
 }
 
-export function wrapStCompatModuleScript(content: string): string {
-	return rewriteStCompatParentRefs(content, {
+export function wrapStCompatModuleScript(
+	content: string,
+	scriptName?: string,
+	scriptId?: string,
+): string {
+	const rewritten = rewriteStCompatParentRefs(content, {
 		rewriteBareParentKnownProps: true,
 	});
+	if (scriptName === undefined && scriptId === undefined) return rewritten;
+	const idLiteral = JSON.stringify(scriptId ?? scriptName ?? "card-script");
+	const nameLiteral = JSON.stringify(scriptName ?? scriptId ?? "card-script");
+	return `window.__stCurrentScriptId = ${idLiteral};\nwindow.__stCurrentScriptName = ${nameLiteral};\n${rewritten}`;
 }
 
+/**
+ * 识别需要 `<script type="module">` 执行的原卡脚本：
+ * 兼容 Vite / Rollup / esbuild 压缩产物中无空格的 `import{...}from"..."`、`import*as x from"..."`、
+ * `export{...}` 以及行中分号/花括号后的静态 import/export，同时避免把动态 `import(...)` 误判为静态模块。
+ */
+const ES_MODULE_IMPORT_EXPORT_RE =
+	/(?:^|[;}\n])\s*(?:import(?:\s*(?:\*|\{|["'])|\s+[A-Za-z_$][\w$]*(?:\s*,\s*(?:\*|\{)|\s+from\b))|export(?:\s*(?:\*|\{)|\s+(?:default|const|let|var|function|async\s+function|class)\b))/m;
+
 export function isEsModuleScript(content: string): boolean {
-	return /^\s*(?:import(?:\s+[\s\S]*?\s+from\s+|\s*["'])|export\s+)/m.test(
-		content,
-	);
+	// 去除单行/多行注释后再匹配，避免注释里出现 `import ... from ...` 造成误判。
+	const stripped = content
+		.replace(/\/\*[\s\S]*?\*\//g, " ")
+		.replace(/(^|[^:\\])\/\/[^\n]*/g, "$1");
+	return ES_MODULE_IMPORT_EXPORT_RE.test(stripped);
 }

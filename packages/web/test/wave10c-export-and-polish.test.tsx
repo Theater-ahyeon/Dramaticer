@@ -245,12 +245,14 @@ describe("Wave 10C 角色卡导出前端入口与 Wave 6–9 UI 精修", () => {
 	});
 
 	it("PlayHeader / WorldsmithStudio / MemoryRelationGraph / CanonBook / PlayComposer / AssistantDrawer / ImportInto 收边入口全部就位", () => {
-		const playHeaderSrc = readFileSync(
-			new URL("../src/v4/PlayHeader.tsx", import.meta.url),
+		const exportModalSrc = readFileSync(
+			new URL("../src/v4/StoryExportModal.tsx", import.meta.url),
 			"utf8",
 		);
-		expect(playHeaderSrc).toContain("导出角色卡 PNG");
-		expect(playHeaderSrc).toContain("导出角色卡 .charx");
+		expect(exportModalSrc).toContain('kind: "card-png"');
+		expect(exportModalSrc).toContain('kind: "card-charx"');
+		expect(exportModalSrc).toContain("已导出角色卡 PNG");
+		expect(exportModalSrc).toContain("已导出角色卡 .charx");
 
 		const wsSrc = readFileSync(
 			new URL("../src/v4/WorldsmithStudio.tsx", import.meta.url),

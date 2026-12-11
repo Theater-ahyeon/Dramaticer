@@ -172,12 +172,15 @@ describe("对话档位", () => {
 			"system",
 			"system",
 			"assistant",
-			"user",
 			"system",
+			"user",
 		]);
-		expect(request.messages[1]?.content).toBe("你是云游的剑客。");
+		expect(request.messages[1]?.content).toBe(
+			"【玩家扮演角色】\n你是云游的剑客。",
+		);
 		expect(request.messages[2]?.content).toContain("<选项>");
-		expect(request.messages[4]?.content).toContain("写作契约");
+		expect(request.messages[3]?.content).toContain("写作契约");
+		expect(request.messages[4]?.content).toBe("我推开山门。");
 
 		expect(result.stateDiffs).toEqual([]);
 		expect(store.getStateDiffs(result.node.id)).toEqual([]);

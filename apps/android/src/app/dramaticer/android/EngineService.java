@@ -60,6 +60,16 @@ public final class EngineService extends Service {
     }
 
     @Override
+    public void onTimeout(int startId, int fgsType) {
+        Log.w(TAG, "收到 Android 15 前台服务超时回调，优雅停止本地引擎 (startId="
+                + startId + ", fgsType=" + fgsType + ")");
+        EngineManager.getInstance().stop();
+        sendBroadcast(new Intent(BROADCAST_EXIT).setPackage(getPackageName()));
+        stopForeground(STOP_FOREGROUND_REMOVE);
+        stopSelf();
+    }
+
+    @Override
     public void onDestroy() {
         EngineManager.getInstance().stop();
         super.onDestroy();

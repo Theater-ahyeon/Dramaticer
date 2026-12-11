@@ -6,18 +6,50 @@ import {
 	useContext,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import { api } from "../api";
 import { useToast } from "../v4/ui";
 import { StorySandboxEventBus } from "./story-event-bus";
+import type {
+	SandboxScriptButton,
+	SandboxStorageSnapshot,
+} from "./story-sandbox-sync";
 
-export type StorySandboxViewMode = "drawer" | "modal" | "fullscreen";
+export type StorySandboxViewMode = "split" | "drawer" | "modal" | "fullscreen";
 
 export type StorySandboxOpenMode = "closed" | StorySandboxViewMode;
 
 const PANEL_MODE_STORAGE_PREFIX = "dramaticer.sandboxPanelMode.";
+const SPLIT_VIEWPORT_MIN_WIDTH = 1080;
+
+export function supportsSplitSandboxViewport(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		window.innerWidth >= SPLIT_VIEWPORT_MIN_WIDTH
+	);
+}
+
+/** 响应式监听窗口是否满足分屏宽度，避免拖拽缩放时按钮文案与模式失步。 */
+export function useSplitSandboxViewport(): boolean {
+	const [wide, setWide] = useState(supportsSplitSandboxViewport);
+	useEffect(() => {
+		if (
+			typeof window === "undefined" ||
+			typeof window.matchMedia !== "function"
+		) {
+			return;
+		}
+		const mq = window.matchMedia(`(min-width: ${SPLIT_VIEWPORT_MIN_WIDTH}px)`);
+		const sync = () => setWide(mq.matches);
+		sync();
+		mq.addEventListener("change", sync);
+		return () => mq.removeEventListener("change", sync);
+	}, []);
+	return wide;
+}
 
 /** 从路由路径解析当前所在故事 id；离开故事页时返回 null，避免沙箱宿主残留到其它页面。 */
 export function extractActiveStoryIdFromPathname(
@@ -42,7 +74,12 @@ export function readStoredSandboxPanelMode(
 			storage ??
 			(typeof localStorage !== "undefined" ? localStorage : undefined);
 		const raw = target?.getItem(`${PANEL_MODE_STORAGE_PREFIX}${storyId}`);
-		if (raw === "drawer" || raw === "modal" || raw === "fullscreen") {
+		if (
+			raw === "split" ||
+			raw === "drawer" ||
+			raw === "modal" ||
+			raw === "fullscreen"
+		) {
 			return raw;
 		}
 	} catch {
@@ -76,6 +113,8 @@ export interface StorySandboxHostContextValue {
 	readonly diagnosticCount: number;
 	readonly overlays: readonly SandboxOverlayDescriptor[];
 	readonly activeOverlayId: string | null;
+	readonly scriptButtons: readonly SandboxScriptButton[];
+	readonly storageSnapshot: SandboxStorageSnapshot | null;
 	readonly eventBus: StorySandboxEventBus;
 	readonly reloadTick: number;
 	readonly openHost: (overlayId?: string, mode?: StorySandboxViewMode) => void;
@@ -85,6 +124,11 @@ export interface StorySandboxHostContextValue {
 	readonly toggleFullscreen: () => void;
 	readonly disableSandbox: () => Promise<void>;
 	readonly setOverlays: (overlays: readonly SandboxOverlayDescriptor[]) => void;
+	readonly setScriptButtons: (buttons: readonly SandboxScriptButton[]) => void;
+	readonly triggerScriptButton: (scriptId: string, name: string) => void;
+	readonly setStorageSnapshot: (
+		snapshot: SandboxStorageSnapshot | null,
+	) => void;
 	readonly setHostEnabled: (enabled: boolean) => void;
 	readonly setHasVisibleUi: (mounted: boolean) => void;
 	readonly setDiagnosticCount: (count: number) => void;
@@ -104,6 +148,8 @@ export const StorySandboxHostContext =
 		diagnosticCount: 0,
 		overlays: [],
 		activeOverlayId: null,
+		scriptButtons: [],
+		storageSnapshot: null,
 		eventBus: DEFAULT_BUS,
 		reloadTick: 0,
 		openHost: () => {},
@@ -113,6 +159,9 @@ export const StorySandboxHostContext =
 		toggleFullscreen: () => {},
 		disableSandbox: async () => {},
 		setOverlays: () => {},
+		setScriptButtons: () => {},
+		triggerScriptButton: () => {},
+		setStorageSnapshot: () => {},
 		setHostEnabled: () => {},
 		setHasVisibleUi: () => {},
 		setDiagnosticCount: () => {},
@@ -120,33 +169,85 @@ export const StorySandboxHostContext =
 		onFloorMutated: () => {},
 	});
 
+function hasStoredSandboxPanelMode(
+	storyId: string | null,
+	storage?: Pick<Storage, "getItem"> | null,
+): boolean {
+	if (storyId === null || storyId.length === 0) return false;
+	try {
+		const target =
+			storage ??
+			(typeof localStorage !== "undefined" ? localStorage : undefined);
+		const raw = target?.getItem(`${PANEL_MODE_STORAGE_PREFIX}${storyId}`);
+		return (
+			raw === "split" ||
+			raw === "drawer" ||
+			raw === "modal" ||
+			raw === "fullscreen"
+		);
+	} catch {
+		return false;
+	}
+}
+
+function resolveInitialPreferMode(
+	storyId: string | null,
+): StorySandboxViewMode {
+	if (hasStoredSandboxPanelMode(storyId)) {
+		return readStoredSandboxPanelMode(storyId);
+	}
+	return supportsSplitSandboxViewport() ? "split" : "drawer";
+}
+
+function normalizeNonFullscreenMode(
+	mode: StorySandboxViewMode,
+): "split" | "drawer" | "modal" {
+	if (mode === "modal") return "modal";
+	if (mode === "split") return "split";
+	return supportsSplitSandboxViewport() ? "split" : "drawer";
+}
+
 function CoreStorySandboxContextProvider({
 	storyId,
+	isPlayRoute = true,
 	children,
 }: {
 	readonly storyId: string | null;
+	readonly isPlayRoute?: boolean;
 	readonly children: ReactNode;
 }) {
 	const toast = useToast();
+	const splitWide = useSplitSandboxViewport();
+	const pausedSplitRef = useRef(false);
+	const prevPlayRouteRef = useRef(isPlayRoute);
 	const [enabled, setHostEnabled] = useState(false);
 	const [reloadTick, setReloadTick] = useState(0);
 	const [openMode, setOpenMode] = useState<StorySandboxOpenMode>("closed");
 	const [preferMode, setPreferMode] = useState<StorySandboxViewMode>(() =>
-		readStoredSandboxPanelMode(storyId),
+		resolveInitialPreferMode(storyId),
 	);
 	const [lastNonFullscreenMode, setLastNonFullscreenMode] = useState<
-		"drawer" | "modal"
-	>(() => {
-		const initial = readStoredSandboxPanelMode(storyId);
-		return initial === "modal" ? "modal" : "drawer";
-	});
+		"split" | "drawer" | "modal"
+	>(() => normalizeNonFullscreenMode(resolveInitialPreferMode(storyId)));
 	const [hasVisibleUi, setHasVisibleUi] = useState(false);
 	const [diagnosticCount, setDiagnosticCount] = useState(0);
 	const [overlays, setOverlays] = useState<readonly SandboxOverlayDescriptor[]>(
 		[],
 	);
 	const [activeOverlayId, setActiveOverlayId] = useState<string | null>(null);
+	const [scriptButtons, setScriptButtons] = useState<
+		readonly SandboxScriptButton[]
+	>([]);
+	const [storageSnapshot, setStorageSnapshot] =
+		useState<SandboxStorageSnapshot | null>(null);
 	const eventBus = useMemo(() => new StorySandboxEventBus(), []);
+
+	const triggerScriptButton = useCallback(
+		(scriptId: string, name: string) => {
+			eventBus.emit("script-button:click", { scriptId, name });
+		},
+		[eventBus],
+	);
 
 	const reloadHost = useCallback(() => {
 		setReloadTick((value) => value + 1);
@@ -162,17 +263,54 @@ function CoreStorySandboxContextProvider({
 
 	// 换故事或离开故事路由时彻底复位宿主面板、可见界面、报错计数与事件总线。
 	useEffect(() => {
-		const stored = readStoredSandboxPanelMode(storyId);
+		const stored = resolveInitialPreferMode(storyId);
 		setPreferMode(stored);
-		setLastNonFullscreenMode(stored === "modal" ? "modal" : "drawer");
+		setLastNonFullscreenMode(normalizeNonFullscreenMode(stored));
 		setHostEnabled(false);
 		setOpenMode("closed");
 		setHasVisibleUi(false);
 		setDiagnosticCount(0);
 		setOverlays([]);
 		setActiveOverlayId(null);
+		setScriptButtons([]);
+		setStorageSnapshot(null);
+		pausedSplitRef.current = false;
 		eventBus.clear();
 	}, [storyId, eventBus]);
+
+	// 离开故事正文页（切去记忆/走向/设定/设置）时自动暂存并收起分屏，避免右侧固定面板遮挡子页；回到正文页时无缝恢复。
+	useEffect(() => {
+		const prev = prevPlayRouteRef.current;
+		prevPlayRouteRef.current = isPlayRoute;
+		if (prev && !isPlayRoute && openMode === "split") {
+			pausedSplitRef.current = true;
+			setOpenMode("closed");
+		} else if (!prev && isPlayRoute && pausedSplitRef.current && enabled) {
+			pausedSplitRef.current = false;
+			setOpenMode(supportsSplitSandboxViewport() ? "split" : "drawer");
+		}
+	}, [isPlayRoute, openMode, enabled]);
+
+	// 视口缩窄到 1080px 以下时自动把分屏平滑切为抽屉，防止正文被挤扁。
+	useEffect(() => {
+		if (!splitWide && openMode === "split") {
+			setOpenMode("drawer");
+		}
+	}, [splitWide, openMode]);
+
+	// 分屏开启时同步根属性，让故事画布无遮挡退让右侧原卡面板，关闭或卸载时立即复位。
+	useEffect(() => {
+		if (typeof document === "undefined") return;
+		const root = document.documentElement;
+		if (openMode === "split") {
+			root.dataset.sandboxSplit = "1";
+		} else {
+			delete root.dataset.sandboxSplit;
+		}
+		return () => {
+			delete root.dataset.sandboxSplit;
+		};
+	}, [openMode]);
 
 	useEffect(() => {
 		if (storyId === null) return;
@@ -187,8 +325,9 @@ function CoreStorySandboxContextProvider({
 			window.removeEventListener("dramaticer:sandbox-refresh", handler);
 	}, [storyId, reloadHost]);
 
+	// 仅在浮层模式（抽屉/弹窗/全屏）下由 Esc 关闭；分屏常驻侧栏不抢占正文区 Esc（例如停下生成或关闭菜单）。
 	useEffect(() => {
-		if (openMode === "closed") return;
+		if (openMode === "closed" || openMode === "split") return;
 		const onKey = (event: KeyboardEvent) => {
 			if (event.key === "Escape" && !event.defaultPrevented) {
 				event.preventDefault();
@@ -201,24 +340,40 @@ function CoreStorySandboxContextProvider({
 
 	const setViewMode = useCallback(
 		(next: StorySandboxViewMode) => {
-			setPreferMode(next);
-			if (next === "drawer" || next === "modal") {
-				setLastNonFullscreenMode(next);
+			const effective: StorySandboxViewMode =
+				next === "split" && !supportsSplitSandboxViewport() ? "drawer" : next;
+			setPreferMode(effective);
+			if (
+				effective === "split" ||
+				effective === "drawer" ||
+				effective === "modal"
+			) {
+				setLastNonFullscreenMode(effective);
 			}
-			writeStoredSandboxPanelMode(storyId, next);
-			setOpenMode(next);
+			writeStoredSandboxPanelMode(storyId, effective);
+			setOpenMode(effective);
 		},
 		[storyId],
 	);
 
 	const openHost = useCallback(
 		(overlayId?: string, mode?: StorySandboxViewMode) => {
-			const nextMode = mode ?? preferMode;
+			const candidate = mode ?? preferMode;
+			const nextMode: StorySandboxViewMode =
+				candidate === "split" && !supportsSplitSandboxViewport()
+					? "drawer"
+					: candidate;
 			setPreferMode(nextMode);
-			if (nextMode === "drawer" || nextMode === "modal") {
+			if (
+				nextMode === "split" ||
+				nextMode === "drawer" ||
+				nextMode === "modal"
+			) {
 				setLastNonFullscreenMode(nextMode);
 			}
-			writeStoredSandboxPanelMode(storyId, nextMode);
+			if (mode === undefined) {
+				writeStoredSandboxPanelMode(storyId, nextMode);
+			}
 			setOpenMode(nextMode);
 			if (overlayId !== undefined) {
 				setActiveOverlayId(overlayId);
@@ -233,10 +388,13 @@ function CoreStorySandboxContextProvider({
 	}, []);
 
 	const toggleMode = useCallback(() => {
+		const sideMode: StorySandboxViewMode = supportsSplitSandboxViewport()
+			? "split"
+			: "drawer";
 		const next: StorySandboxViewMode =
-			preferMode === "modal" ? "drawer" : "modal";
+			openMode === "modal" ? sideMode : "modal";
 		setViewMode(next);
-	}, [preferMode, setViewMode]);
+	}, [openMode, setViewMode]);
 
 	const toggleFullscreen = useCallback(() => {
 		const next: StorySandboxViewMode =
@@ -254,6 +412,8 @@ function CoreStorySandboxContextProvider({
 			setHasVisibleUi(false);
 			setDiagnosticCount(0);
 			setOverlays([]);
+			setScriptButtons([]);
+			setStorageSnapshot(null);
 			setHostEnabled(false);
 			reloadHost();
 			notifyStorySandboxRefresh(storyId);
@@ -273,6 +433,8 @@ function CoreStorySandboxContextProvider({
 			diagnosticCount,
 			overlays,
 			activeOverlayId,
+			scriptButtons,
+			storageSnapshot,
 			eventBus,
 			reloadTick,
 			openHost,
@@ -282,6 +444,9 @@ function CoreStorySandboxContextProvider({
 			toggleFullscreen,
 			disableSandbox,
 			setOverlays,
+			setScriptButtons,
+			triggerScriptButton,
+			setStorageSnapshot,
 			setHostEnabled,
 			setHasVisibleUi,
 			setDiagnosticCount,
@@ -297,6 +462,8 @@ function CoreStorySandboxContextProvider({
 			diagnosticCount,
 			overlays,
 			activeOverlayId,
+			scriptButtons,
+			storageSnapshot,
 			eventBus,
 			reloadTick,
 			openHost,
@@ -305,6 +472,7 @@ function CoreStorySandboxContextProvider({
 			toggleMode,
 			toggleFullscreen,
 			disableSandbox,
+			triggerScriptButton,
 			reloadHost,
 			onFloorMutated,
 		],
@@ -331,8 +499,12 @@ function RoutedStorySandboxContextProvider({
 		routeStoryId !== null && (storyId === null || routeStoryId === storyId)
 			? routeStoryId
 			: null;
+	const isPlayRoute = /^\/stories\/[^/]+\/play(?:\/|$)/.test(location.pathname);
 	return (
-		<CoreStorySandboxContextProvider storyId={activeStoryId}>
+		<CoreStorySandboxContextProvider
+			storyId={activeStoryId}
+			isPlayRoute={isPlayRoute}
+		>
 			{children}
 		</CoreStorySandboxContextProvider>
 	);

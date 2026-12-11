@@ -3,11 +3,21 @@ import type {
 	DirectionOpenItem,
 	DirectionWantItem,
 } from "@dramaticer/core";
-import type { DirectionView } from "@dramaticer/protocol";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import type { DirectionView, WorldCodexView } from "@dramaticer/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
+import {
+	CODEX_THREAD_STATUS_LABELS,
+	CodexOpenThreadRow,
+	SideStageDirectorStyle,
+	type UnifiedOpenThread,
+	mergeUnifiedOpenThreads,
+} from "./SideStageDirectorStyle";
+import "./panels.css";
+
+export { mergeUnifiedOpenThreads, type UnifiedOpenThread };
 import {
 	Editable,
 	Sw,
@@ -19,6 +29,8 @@ import {
 	useLoad,
 	useToast,
 } from "./ui";
+import { useServerEvents } from "./useServerEvents";
+import { consumeInitialDirectionFromBootstrap } from "./useStoryBootstrap";
 
 const OPERATIONS: readonly {
 	op: BlueprintSuggestionOperation;
@@ -264,26 +276,48 @@ function OpenRow({
 	);
 }
 
-/** 两栏：想发生的、还没收的线。大纲页与停靠栏共用。 */
+/** 两栏：想发生的、统一未收伏笔（含风格与偏好切换）。大纲页与停靠栏共用。 */
 export function DirectionPanel({
 	storyId,
 	compact = false,
 	tick = 0,
 	onChanged,
+	onOpenSessionZero,
 }: {
 	readonly storyId: string;
 	readonly compact?: boolean;
 	readonly tick?: number;
 	readonly onChanged?: () => void;
+	readonly onOpenSessionZero?: () => void;
 }) {
 	const act = useAct();
-	const view = useLoad<DirectionView>(
-		() => api.getDirection(storyId),
+	const consumedBootDirRef = useRef<string | null>(null);
+	const view = useLoad<DirectionView>(() => {
+		if (tick === 0 && consumedBootDirRef.current !== storyId) {
+			consumedBootDirRef.current = storyId;
+			return consumeInitialDirectionFromBootstrap(storyId, () =>
+				api.getDirection(storyId),
+			);
+		}
+		return api.getDirection(storyId);
+	}, [storyId, tick]);
+	const codex = useLoad<WorldCodexView | null>(
+		() => api.getCodex(storyId).catch(() => null),
 		[storyId, tick],
 	);
 	const [draft, setDraft] = useState("");
 	const [busy, setBusy] = useState(false);
 	const [constraintsOpen, setConstraintsOpen] = useState(false);
+	const [panelSub, setPanelSub] = useState<"plot" | "style">("plot");
+
+	const unifiedThreads = useMemo(
+		() =>
+			mergeUnifiedOpenThreads(
+				view.data?.opens ?? [],
+				codex.data?.threads ?? [],
+			),
+		[view.data?.opens, codex.data?.threads],
+	);
 
 	const run = useCallback(
 		(request: Parameters<typeof api.editDirection>[1]) => {
@@ -323,8 +357,28 @@ export function DirectionPanel({
 
 	return (
 		<>
-			{compact ? null : (
-				<div className="dirhead">
+			<div className="dirhead" style={{ justifyContent: "space-between" }}>
+				<div className="mem-subswitch" role="tablist" aria-label="导演子视图">
+					<button
+						type="button"
+						role="tab"
+						aria-selected={panelSub === "plot"}
+						aria-pressed={panelSub === "plot"}
+						onClick={() => setPanelSub("plot")}
+					>
+						走向与伏笔
+					</button>
+					<button
+						type="button"
+						role="tab"
+						aria-selected={panelSub === "style"}
+						aria-pressed={panelSub === "style"}
+						onClick={() => setPanelSub("style")}
+					>
+						风格与偏好
+					</button>
+				</div>
+				{compact ? null : (
 					<Tog
 						pressed={data.spoilers === "hide"}
 						onChange={(hide) =>
@@ -339,113 +393,188 @@ export function DirectionPanel({
 					>
 						隐藏 AI 写的
 					</Tog>
-				</div>
-			)}
-			<div
-				className={
-					compact
-						? "dirgrid compact"
-						: data.opens.length === 0
-							? "dirgrid opens-empty"
-							: "dirgrid"
-				}
-			>
-				<section className="dircol" data-column="wants" aria-label="想发生的">
-					<div className="dircolhead">
-						<h2>想发生的</h2>
-						{data.hidden === null ? null : (
-							<p className="v4empty">AI 另有 {data.hidden.total} 条已隐藏。</p>
-						)}
-					</div>
-					{visibleWants.length === 0 && !allPremisesEmpty ? (
-						<p className="v4empty">暂无内容</p>
-					) : null}
-					{visibleWants.map((item) => (
-						<WantRow
-							key={item.id}
-							item={item}
-							busy={busy}
-							onEdit={(text) => run({ op: "edit-want", id: item.id, text })}
-							onLock={
-								item.id === "premise:tone" || item.id === "premise:red-lines"
-									? undefined
-									: (locked) => run({ op: "lock-want", id: item.id, locked })
-							}
-							onDelete={() => run({ op: "delete-want", id: item.id })}
-						/>
-					))}
-					{allPremisesEmpty ? (
-						<div className="dir-constraints-toggle">
-							<button
-								type="button"
-								className="btn ghost sm"
-								aria-expanded={constraintsOpen}
-								onClick={() => setConstraintsOpen((value) => !value)}
-							>
-								{constraintsOpen ? "收起剧情约束" : "＋ 添加剧情约束"}
-							</button>
-						</div>
-					) : null}
-					{data.canAdd ? (
-						<div className="diradd">
-							<input
-								value={draft}
-								placeholder="写下一件想看到的事"
-								disabled={busy}
-								onChange={(event) => setDraft(event.target.value)}
-								onKeyDown={(event) => {
-									if (
-										busy ||
-										isImeComposing(event) ||
-										event.key !== "Enter" ||
-										draft.trim() === ""
-									) {
-										return;
-									}
-									event.preventDefault();
-									run({ op: "add-want", text: draft.trim() });
-									setDraft("");
-								}}
-							/>
-							<button
-								type="button"
-								className="btn sm"
-								disabled={busy || draft.trim() === ""}
-								onClick={() => {
-									run({ op: "add-want", text: draft.trim() });
-									setDraft("");
-								}}
-							>
-								加上
-							</button>
-						</div>
-					) : null}
-				</section>
-				<section
-					className={data.opens.length === 0 ? "dircol dircol-empty" : "dircol"}
-					data-column="opens"
-					aria-label="还没收的线"
+				)}
+			</div>
+			{panelSub === "style" ? (
+				<SideStageDirectorStyle
+					storyId={storyId}
+					tick={tick}
+					onChanged={onChanged}
+					onOpenSessionZero={onOpenSessionZero}
+				/>
+			) : (
+				<div
+					className={
+						compact
+							? "dirgrid compact"
+							: unifiedThreads.items.length === 0
+								? "dirgrid opens-empty"
+								: "dirgrid"
+					}
 				>
-					<div className="dircolhead">
-						<h2>还没收的线</h2>
-						{data.opens.length === 0 ? (
+					<section className="dircol" data-column="wants" aria-label="想发生的">
+						<div className="dircolhead">
+							<h2>想发生的</h2>
+							{data.hidden === null ? null : (
+								<p className="v4empty">
+									AI 另有 {data.hidden.total} 条已隐藏。
+								</p>
+							)}
+						</div>
+						{visibleWants.length === 0 && !allPremisesEmpty ? (
+							<p className="v4empty">暂无内容</p>
+						) : null}
+						{visibleWants.map((item) => (
+							<WantRow
+								key={item.id}
+								item={item}
+								busy={busy}
+								onEdit={(text) => run({ op: "edit-want", id: item.id, text })}
+								onLock={
+									item.id === "premise:tone" || item.id === "premise:red-lines"
+										? undefined
+										: (locked) => run({ op: "lock-want", id: item.id, locked })
+								}
+								onDelete={() => run({ op: "delete-want", id: item.id })}
+							/>
+						))}
+						{allPremisesEmpty ? (
+							<div className="dir-constraints-toggle">
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-expanded={constraintsOpen}
+									onClick={() => setConstraintsOpen((value) => !value)}
+								>
+									{constraintsOpen ? "收起剧情约束" : "＋ 添加剧情约束"}
+								</button>
+							</div>
+						) : null}
+						{data.canAdd ? (
+							<div className="diradd">
+								<input
+									value={draft}
+									placeholder="写下一件想看到的事"
+									disabled={busy}
+									onChange={(event) => setDraft(event.target.value)}
+									onKeyDown={(event) => {
+										if (
+											busy ||
+											isImeComposing(event) ||
+											event.key !== "Enter" ||
+											draft.trim() === ""
+										) {
+											return;
+										}
+										event.preventDefault();
+										run({ op: "add-want", text: draft.trim() });
+										setDraft("");
+									}}
+								/>
+								<button
+									type="button"
+									className="btn sm"
+									disabled={busy || draft.trim() === ""}
+									onClick={() => {
+										run({ op: "add-want", text: draft.trim() });
+										setDraft("");
+									}}
+								>
+									加上
+								</button>
+							</div>
+						) : null}
+					</section>
+					<section
+						className={
+							unifiedThreads.items.length === 0
+								? "dircol dircol-empty"
+								: "dircol"
+						}
+						data-column="opens"
+						data-testid="direction-open-threads"
+						aria-label="开放伏笔 · 因果线"
+					>
+						<div className="dircolhead">
+							<h2>开放伏笔 · 因果线</h2>
+							{compact ? null : (
+								<Link
+									className="btn ghost sm"
+									style={{ textDecoration: "none" }}
+									to={`/stories/${storyId}/memory?tab=state`}
+								>
+									在世界与记忆中排查
+								</Link>
+							)}
+						</div>
+						{unifiedThreads.items.length === 0 ? (
 							<span className="muted" style={{ fontSize: 12.5 }}>
-								暂无未收伏笔
+								{unifiedThreads.closedCodexCount > 0
+									? `暂无未收伏笔（另有 ${unifiedThreads.closedCodexCount} 条已兑现或已搁置）`
+									: "暂无未收伏笔"}
 							</span>
 						) : null}
-					</div>
-					{data.opens.map((item) => (
-						<OpenRow
-							key={item.id}
-							item={item}
-							busy={busy}
-							onEdit={(text) => run({ op: "edit-open", id: item.id, text })}
-							onLock={(locked) => run({ op: "lock-open", id: item.id, locked })}
-							onClose={() => run({ op: "close-open", id: item.id })}
-						/>
-					))}
-				</section>
-			</div>
+						{unifiedThreads.items.map((entry) => {
+							const thread = entry.codexThread;
+							if (entry.openItem !== null) {
+								const item = entry.openItem;
+								return (
+									<div key={entry.key}>
+										<OpenRow
+											item={item}
+											busy={busy}
+											onEdit={(text) =>
+												run({ op: "edit-open", id: item.id, text })
+											}
+											onLock={(locked) =>
+												run({ op: "lock-open", id: item.id, locked })
+											}
+											onClose={() => run({ op: "close-open", id: item.id })}
+										/>
+										{thread === null ? null : (
+											<div className="dirctl">
+												<span className="pill gold">
+													{CODEX_THREAD_STATUS_LABELS[thread.status]}
+												</span>
+												{thread.entityIds.map((entityId, idx) => (
+													<Link
+														key={entityId}
+														className="btn ghost sm"
+														to={`/stories/${storyId}/memory?tab=wiki&page=${encodeURIComponent(entityId)}`}
+													>
+														{thread.entityNames[idx] ?? entityId}
+													</Link>
+												))}
+											</div>
+										)}
+									</div>
+								);
+							}
+							return thread === null ? null : (
+								<CodexOpenThreadRow
+									key={entry.key}
+									storyId={storyId}
+									thread={thread}
+									onUpdated={codex.reload}
+								/>
+							);
+						})}
+						{unifiedThreads.closedCodexCount > 0 &&
+						unifiedThreads.items.length > 0 ? (
+							<p className="v4hint">
+								另有 {unifiedThreads.closedCodexCount} 条已兑现/已搁置伏笔，可在
+								<Link
+									to={`/stories/${storyId}/lore?codex=threads`}
+									style={{ marginLeft: 4 }}
+								>
+									伏笔总览
+								</Link>
+								查看。
+							</p>
+						) : null}
+					</section>
+				</div>
+			)}
 		</>
 	);
 }
@@ -495,6 +624,21 @@ export function DirectionPage() {
 		setPendingElapsedSec(0);
 	}, [storyId]);
 
+	const sseActive = useServerEvents(
+		storyId || null,
+		(event) => {
+			if (
+				(event.storyId === undefined ||
+					event.storyId === null ||
+					event.storyId === storyId) &&
+				(event.kind === "jobs.updated" || event.kind === "story.updated")
+			) {
+				suggestions.reload();
+			}
+		},
+		pendingSuggestionSince !== null,
+	);
+
 	useEffect(() => {
 		if (pendingSuggestionSince === null) {
 			setPendingElapsedSec(0);
@@ -506,14 +650,16 @@ export function DirectionPage() {
 			);
 		tick();
 		const secTimer = window.setInterval(tick, 1000);
-		const pollTimer = window.setInterval(() => {
-			suggestions.reload();
-		}, 4000);
+		const pollTimer = sseActive
+			? undefined
+			: window.setInterval(() => {
+					suggestions.reload();
+				}, 15_000);
 		return () => {
 			window.clearInterval(secTimer);
-			window.clearInterval(pollTimer);
+			if (pollTimer !== undefined) window.clearInterval(pollTimer);
 		};
-	}, [pendingSuggestionSince, suggestions.reload]);
+	}, [pendingSuggestionSince, sseActive, suggestions.reload]);
 
 	useEffect(() => {
 		if (
@@ -923,11 +1069,26 @@ export function DirectionPage() {
 								</summary>
 								<div className="rows">
 									{livingWorld.data.agendas.map((agenda) => (
-										<div key={agenda.entityId}>
+										<div
+											key={agenda.entityId}
+											style={{
+												display: "flex",
+												justifyContent: "space-between",
+												gap: 8,
+												alignItems: "center",
+												flexWrap: "wrap",
+											}}
+										>
 											<span>
 												{agenda.entityName} · {agenda.goal}（推演{" "}
 												{agenda.clockTicks} 次）
 											</span>
+											<Link
+												className="btn sm"
+												to={`/stories/${storyId}/memory?tab=wiki&page=${encodeURIComponent(agenda.entityId)}`}
+											>
+												查人物档案
+											</Link>
 										</div>
 									))}
 								</div>

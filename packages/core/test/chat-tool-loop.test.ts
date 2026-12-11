@@ -93,6 +93,23 @@ function seedStory(store: StoryStore): void {
 		role: "assistant",
 		raw: "井底的青铜匕首还在。",
 	});
+	store.upsertWorldAxiom({
+		storyId: "s1",
+		title: "古井传闻",
+		content: "村口古井深处曾封存旧器物。",
+		sortOrder: 0,
+		enabled: true,
+	});
+	store.appendStateDiffs([
+		{
+			storyId: "s1",
+			nodeId: "n-greeting",
+			path: ["scene", "current", "place"],
+			op: "set",
+			value: "古井边",
+			source: "import",
+		},
+	]);
 }
 
 function providers(store: StoryStore) {

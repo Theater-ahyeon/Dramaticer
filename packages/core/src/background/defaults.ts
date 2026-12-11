@@ -2,24 +2,20 @@ import { CANDIDATE_ACTIONS_JOB_KIND } from "../direction/candidates.js";
 import { OPENING_CANDIDATES_JOB_KIND } from "../direction/opening-candidates.js";
 import { OPENING_JOB_KIND } from "../direction/opening.js";
 import type { LlmClient } from "../domain/llm.js";
-import { GAP_PASS_JOB_KIND, SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
+import { SCENE_LOG_JOB_KIND } from "../domain/scene-log.js";
 import { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
 import { MEMORY_REVISION_JOB_KIND } from "../ledger/revision.js";
 import { SETTLE_JOB_KIND } from "../ledger/settle.js";
 import { USER_WILL_JOB_KIND } from "../ledger/user-will.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
-import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { readRollingArchiveConfig } from "../memory/rolling-archive-state.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import {
 	type StoryFeatureStore,
 	readStoryFeatureState,
 } from "../settings/features.js";
-import {
-	readStoryPluginOption,
-	readStoryPluginScopeState,
-} from "../settings/story-plugins.js";
+import { readStoryPluginScopeState } from "../settings/story-plugins.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
 	type BackgroundJobPluginOptions,
@@ -69,7 +65,6 @@ export const MERGED_INTO_SITUATION: readonly string[] = [
 	USER_WILL_JOB_KIND,
 	MEMORY_REVISION_JOB_KIND,
 	CANDIDATE_ACTIONS_JOB_KIND,
-	LORE_PREFILTER_JOB_KIND,
 ];
 
 export interface StoryBackgroundKindsOptions {
@@ -83,7 +78,6 @@ export interface StoryBackgroundKindsOptions {
 	readonly archiveEnabled?: boolean;
 	/** 候选行动（功能页「行动选项」）；不设置时照常运行。 */
 	readonly choicesEnabled?: boolean;
-	readonly gapPassEnabled: boolean;
 	/** 只跑指定类型；不设置时使用注册表里的全部类型。 */
 	readonly requested?: string | null;
 }
@@ -126,9 +120,7 @@ export function resolveStoryBackgroundKinds(
 			) &&
 			(options.sceneLogEnabled || kind !== SCENE_LOG_JOB_KIND) &&
 			(archiveEnabled || kind !== SCENE_ARCHIVE_JOB_KIND) &&
-			(options.choicesEnabled !== false ||
-				kind !== CANDIDATE_ACTIONS_JOB_KIND) &&
-			(options.gapPassEnabled || kind !== GAP_PASS_JOB_KIND),
+			(options.choicesEnabled !== false || kind !== CANDIDATE_ACTIONS_JOB_KIND),
 	);
 }
 
@@ -147,12 +139,10 @@ export function readStoryBackgroundSwitches(
 	| "rollingArchiveEnabled"
 	| "archiveEnabled"
 	| "choicesEnabled"
-	| "gapPassEnabled"
 > {
 	const settings = store.getStorySettings(storyId);
 	const features = readStoryFeatureState(store, storyId).values;
 	let memorySceneOn = true;
-	let gapPassOverride: boolean | undefined;
 	let rollingArchiveEnabled = false;
 	if (typeof store.getStoryValue === "function") {
 		const kvStore = { getStoryValue: store.getStoryValue.bind(store) };
@@ -160,11 +150,6 @@ export function readStoryBackgroundSwitches(
 		if (scope.resolved.ok) {
 			memorySceneOn = scope.resolved.enabledIds.includes("native.memory-scene");
 		}
-		gapPassOverride = readStoryPluginOption<boolean>(
-			scope.overrides,
-			"native.memory-scene",
-			"gapPassEnabled",
-		);
 		rollingArchiveEnabled = readRollingArchiveConfig(kvStore, storyId).enabled;
 	}
 	const sceneLogEnabled =
@@ -177,10 +162,5 @@ export function readStoryBackgroundSwitches(
 		archiveEnabled:
 			memorySceneOn && (settings.sceneLogEnabled || features.archive === true),
 		choicesEnabled: features.choices === true,
-		gapPassEnabled: memorySceneOn
-			? typeof gapPassOverride === "boolean"
-				? gapPassOverride
-				: settings.gapPassEnabled
-			: false,
 	};
 }

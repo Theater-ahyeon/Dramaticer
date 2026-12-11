@@ -161,6 +161,98 @@ export const TABS = [
 
 export type Tab = (typeof TABS)[number][0];
 
+export type WorkbenchTabId = "wiki" | "state" | "graph" | "line" | "rule";
+
+export const WORKBENCH_TABS: readonly {
+	readonly id: WorkbenchTabId;
+	readonly label: string;
+	readonly accessibleLabel: string;
+}[] = [
+	{
+		id: "wiki",
+		label: "人物与实体",
+		accessibleLabel: "人物与实体 · 故事记事",
+	},
+	{
+		id: "state",
+		label: "局面与台账",
+		accessibleLabel: "局面与台账 · 此刻局面",
+	},
+	{
+		id: "graph",
+		label: "关系与秘密",
+		accessibleLabel: "关系与秘密 · 关系图谱",
+	},
+	{
+		id: "line",
+		label: "时间线与原著",
+		accessibleLabel: "时间线与原著",
+	},
+	{
+		id: "rule",
+		label: "偏好守则",
+		accessibleLabel: "偏好守则",
+	},
+];
+
+export type WikiSubView = "entities" | "axioms";
+export type StateSubView = "table" | "evidence";
+export type GraphSubView = "overview" | "history" | "knowledge";
+export type LineSubView = "timeline" | "canon";
+
+export interface ResolvedMemoryRoute {
+	readonly tab: WorkbenchTabId;
+	readonly wikiSub: WikiSubView;
+	readonly stateSub: StateSubView;
+	readonly graphSub: GraphSubView;
+	readonly lineSub: LineSubView;
+	readonly explicitCanon: boolean;
+}
+
+/** 将新版 5 视图与历史 ?tab=/ ?sub= 别名统一收敛到正交工作台状态，保证旧链接零失效。 */
+export function resolveMemoryRoute(
+	rawTab: string | null,
+	rawSub: string | null,
+): ResolvedMemoryRoute {
+	const base: ResolvedMemoryRoute = {
+		tab: "wiki",
+		wikiSub: rawSub === "axioms" ? "axioms" : "entities",
+		stateSub: rawSub === "evidence" ? "evidence" : "table",
+		graphSub:
+			rawSub === "history"
+				? "history"
+				: rawSub === "knowledge"
+					? "knowledge"
+					: "overview",
+		lineSub: rawSub === "canon" ? "canon" : "timeline",
+		explicitCanon: rawTab === "canon",
+	};
+	switch (rawTab) {
+		case "state":
+			return { ...base, tab: "state" };
+		case "evidence":
+			return { ...base, tab: "state", stateSub: "evidence" };
+		case "graph":
+		case "secret":
+		case "secrets":
+			return { ...base, tab: "graph" };
+		case "relations":
+			return { ...base, tab: "graph", graphSub: "history" };
+		case "knowledge":
+			return { ...base, tab: "graph", graphSub: "knowledge" };
+		case "line":
+		case "timeline":
+			return { ...base, tab: "line" };
+		case "canon":
+			return { ...base, tab: "line", lineSub: "canon", explicitCanon: true };
+		case "rule":
+		case "rules":
+			return { ...base, tab: "rule" };
+		default:
+			return base;
+	}
+}
+
 export type WriteMemoryFn = (
 	key: string,
 	path: string,

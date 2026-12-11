@@ -175,6 +175,21 @@ export function reconcileStartupEmbeddingDrift(
 	}
 }
 
+export function scheduleRecoveredBackgroundJobs(
+	store: StoryStore,
+	scheduler: BackgroundScheduler | null,
+): number {
+	if (scheduler === null) return 0;
+	let scheduled = 0;
+	for (const story of store.listStories()) {
+		if (store.countBackgroundJobs({ storyId: story.id }).pending > 0) {
+			scheduler.schedule(story.id);
+			scheduled += 1;
+		}
+	}
+	return scheduled;
+}
+
 export async function prepareCardImportSession(input: {
 	readonly store: StoryStore;
 	readonly extensions: HostExtensions<StoryStore>;
@@ -309,6 +324,22 @@ export async function closeServerResources(input: {
 	input.store.close();
 }
 
+const CHANNELS_ENV_VERSIONS = new WeakMap<object, number>();
+
+export function getChannelsEnvVersion(
+	env: Readonly<Record<string, string | undefined>>,
+): number {
+	return CHANNELS_ENV_VERSIONS.get(env) ?? 0;
+}
+
+export function bumpChannelsEnvVersion(
+	env: Readonly<Record<string, string | undefined>>,
+): number {
+	const next = getChannelsEnvVersion(env) + 1;
+	CHANNELS_ENV_VERSIONS.set(env, next);
+	return next;
+}
+
 function resolveChannelsLoader(
 	options: ServerChannelsOptions,
 	env: Readonly<Record<string, string | undefined>>,
@@ -321,20 +352,23 @@ function resolveChannelsLoader(
 	let cached: {
 		readonly mtimeMs: number;
 		readonly size: number;
+		readonly envVersion: number;
 		readonly config: LlmChannelsConfig;
 	} | null = null;
 	return async () => {
+		const envVersion = getChannelsEnvVersion(env);
 		try {
 			const st = statSync(channelsPath);
 			if (
 				cached !== null &&
 				cached.mtimeMs === st.mtimeMs &&
-				cached.size === st.size
+				cached.size === st.size &&
+				cached.envVersion === envVersion
 			) {
 				return cached.config;
 			}
 			const config = await loadChannelsConfig(channelsPath, env);
-			cached = { mtimeMs: st.mtimeMs, size: st.size, config };
+			cached = { mtimeMs: st.mtimeMs, size: st.size, envVersion, config };
 			return config;
 		} catch (error) {
 			cached = null;

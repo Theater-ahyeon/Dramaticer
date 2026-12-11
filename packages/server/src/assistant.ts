@@ -39,8 +39,10 @@ import {
 import {
 	handleConversationEvents,
 	handleConversationStatus,
+	handleConversationStream,
 } from "./assistant-events.js";
 import {
+	handleConversationAbort,
 	handleConversationCancel,
 	handleConversationCompact,
 	handleConversationMessage,
@@ -139,12 +141,22 @@ export async function handleAssistantRequest(
 	}
 	if (action === "events") {
 		requireMethod(method, ["GET"]);
-		handleConversationEvents(res, url, options, id);
+		await handleConversationEvents(req, res, url, options, id);
+		return;
+	}
+	if (action === "stream") {
+		requireMethod(method, ["GET"]);
+		await handleConversationStream(req, res, url, options, id);
 		return;
 	}
 	if (action === "messages") {
 		requireMethod(method, ["POST"]);
 		await handleConversationMessage(req, res, options, id);
+		return;
+	}
+	if (action === "abort") {
+		requireMethod(method, ["POST"]);
+		await handleConversationAbort(res, options, id);
 		return;
 	}
 	if (action === "cancel") {
@@ -279,6 +291,10 @@ async function handleConversationCreate(
 	};
 	const conversation = options.store.createAssistantConversation(request);
 	const view: AssistantConversationView = toConversationView(conversation);
+	options.eventHub?.publish("assistant.updated", {
+		...(view.storyId ? { storyId: view.storyId } : {}),
+		detail: { conversationId: view.id, action: "created" },
+	});
 	sendJson(res, 201, view);
 }
 
@@ -375,6 +391,10 @@ async function handleConversationUpdate(
 	const request: UpdateAssistantConversationRequest = update;
 	const conversation = options.store.updateAssistantConversation(id, request);
 	const view: AssistantConversationView = toConversationView(conversation);
+	options.eventHub?.publish("assistant.updated", {
+		...(view.storyId ? { storyId: view.storyId } : {}),
+		detail: { conversationId: view.id, action: "updated" },
+	});
 	sendJson(res, 200, view);
 }
 
@@ -383,7 +403,7 @@ function handleConversationDelete(
 	options: AssistantRouteOptions,
 	id: string,
 ): void {
-	requireConversation(options.store, id);
+	const conversation = requireConversation(options.store, id);
 	try {
 		options.store.deleteAssistantConversation(id);
 	} catch (error) {
@@ -394,6 +414,10 @@ function handleConversationDelete(
 		}
 		throw error;
 	}
+	options.eventHub?.publish("assistant.updated", {
+		...(conversation.storyId ? { storyId: conversation.storyId } : {}),
+		detail: { conversationId: id, action: "deleted" },
+	});
 	sendEmpty(res, 204);
 }
 

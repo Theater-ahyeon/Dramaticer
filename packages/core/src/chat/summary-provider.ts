@@ -13,6 +13,7 @@ import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import type { SummaryLevel } from "../memory/summary.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
+import type { TurnAssemblyCache } from "./turn-types.js";
 
 export interface SummarySlotProviderOptions {
 	/** 摘要段占用的 token 上限，默认 800。 */
@@ -20,6 +21,7 @@ export interface SummarySlotProviderOptions {
 	/** 八段式压缩占用的 token 上限，默认 2,000。 */
 	readonly compressionTokenLimit?: number;
 	readonly tokenEstimator?: TokenEstimator;
+	readonly turnCache?: TurnAssemblyCache;
 }
 
 export const DEFAULT_SUMMARY_TOKEN_LIMIT = 800;
@@ -165,11 +167,11 @@ export function createSummarySlotProvider(
 				request.nodeId ?? store.getHead(request.storyId)?.id ?? null;
 			if (headNodeId === null) return null;
 
-			const reconciled = reconcileRollingArchiveForNode(
-				store,
-				request.storyId,
-				headNodeId,
-				{
+			const cacheKey = `${headNodeId}:${request.budgetTokens ?? ""}`;
+			const cached = options.turnCache?.reconciledByKey.get(cacheKey);
+			const reconciled =
+				cached ??
+				reconcileRollingArchiveForNode(store, request.storyId, headNodeId, {
 					budgetTokens: request.budgetTokens,
 					estimator,
 					estimateNodeTokens: createPromptViewNodeTokenEstimator(
@@ -177,8 +179,10 @@ export function createSummarySlotProvider(
 						request.storyId,
 						{ estimator },
 					),
-				},
-			);
+				});
+			if (cached === undefined) {
+				options.turnCache?.reconciledByKey.set(cacheKey, reconciled);
+			}
 			const chapterArchives = reconciled.window.chapterArchives;
 			if (chapterArchives.length > 0) {
 				return {

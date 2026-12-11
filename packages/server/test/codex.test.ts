@@ -216,30 +216,4 @@ describe("世界图谱与插件视图服务端接口", () => {
 		expect(migrate.status).toBe(200);
 		expect(migrate.data.codexRevision).toBe(delThr.data.codexRevision);
 	});
-
-	it("GET /api/stories/:id/plugins 在未写子选项时从 story_settings.gapPassEnabled 回填默认值", async () => {
-		const running = await openServer();
-		await jsonReq(running.origin, "POST", "/api/stories", {
-			id: "s-plugins",
-			title: "插件回填",
-		});
-
-		const updatedSettings = await jsonReq(
-			running.origin,
-			"PUT",
-			"/api/stories/s-plugins/settings",
-			{ gapPassEnabled: false },
-		);
-		expect(updatedSettings.status).toBe(200);
-
-		const view = await jsonReq<StoryPluginsView>(
-			running.origin,
-			"GET",
-			"/api/stories/s-plugins/plugins",
-		);
-		expect(view.status).toBe(200);
-		expect(view.data.options["native.memory-scene"]?.gapPassEnabled).toBe(
-			false,
-		);
-	});
 });

@@ -88,18 +88,21 @@ function parseIpv4Octets(
 	];
 }
 
-function isForbiddenIpv4Octets(
-	octets: readonly [number, number, number, number],
-): boolean {
-	const [a, b] = octets;
-	if (a === 0) return true; // 0.0.0.0/8
-	if (a === 127) return true; // 127.0.0.0/8 回环
-	if (a === 10) return true; // 10.0.0.0/8 RFC1918
-	if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12 RFC1918
-	if (a === 192 && b === 168) return true; // 192.168.0.0/16 RFC1918
-	if (a === 169 && b === 254) return true; // 169.254.0.0/16 链路本地
-	if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 CGNAT
-	return false;
+function isForbiddenIpv4Octets([a, b]: readonly [
+	number,
+	number,
+	number,
+	number,
+]): boolean {
+	return (
+		a === 0 ||
+		a === 127 ||
+		a === 10 ||
+		(a === 172 && b >= 16 && b <= 31) ||
+		(a === 192 && b === 168) ||
+		(a === 169 && b === 254) ||
+		(a === 100 && b >= 64 && b <= 127)
+	);
 }
 
 function parseIpv6Groups(raw: string): number[] | null {
@@ -143,24 +146,22 @@ function parseIpv6Groups(raw: string): number[] | null {
 }
 
 function isForbiddenIpv6Groups(groups: readonly number[]): boolean {
-	const allZeroExceptLast =
+	if (
 		groups.slice(0, 7).every((g) => g === 0) &&
-		(groups[7] === 0 || groups[7] === 1);
-	if (allZeroExceptLast) return true; // :: 与 ::1
-
+		(groups[7] === 0 || groups[7] === 1)
+	) {
+		return true;
+	}
 	const g0 = groups[0] ?? 0;
-	if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA 内网
-	if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 链路本地
-
-	// ::ffff:0:0/96 IPv4 映射地址
-	const isV4Mapped =
+	if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80) return true;
+	if (
 		groups[0] === 0 &&
 		groups[1] === 0 &&
 		groups[2] === 0 &&
 		groups[3] === 0 &&
 		groups[4] === 0 &&
-		groups[5] === 0xffff;
-	if (isV4Mapped) {
+		groups[5] === 0xffff
+	) {
 		const hi = groups[6] ?? 0;
 		const lo = groups[7] ?? 0;
 		return isForbiddenIpv4Octets([
@@ -181,19 +182,8 @@ export function isForbiddenSsrfHost(hostOrHostPort: string): boolean {
 	const rawHost = (split?.host ?? trimmed).replace(/\.$/, "");
 	if (rawHost.length === 0) return true;
 
-	if (
-		rawHost === "localhost" ||
-		rawHost.endsWith(".localhost") ||
-		rawHost.endsWith(".local") ||
-		rawHost.endsWith(".internal")
-	) {
-		return true;
-	}
-	// 纯整数或十六进制单段 IP（如 2130706433 / 0x7f000001 / 0）
-	if (/^\d+$/.test(rawHost) || /^0x[0-9a-f]+$/i.test(rawHost)) {
-		return true;
-	}
-	// 八进制或十六进制点分形式（如 0177.0.0.1）
+	if (/(?:^|\.)(?:localhost|local|internal)$/.test(rawHost)) return true;
+	if (/^(?:\d+|0x[0-9a-f]+)$/i.test(rawHost)) return true;
 	if (
 		/^(?:0[0-7]+|0x[0-9a-f]+)(?:\.(?:0[0-7]+|0x[0-9a-f]+|\d+)){3}$/i.test(
 			rawHost,
@@ -202,18 +192,12 @@ export function isForbiddenSsrfHost(hostOrHostPort: string): boolean {
 		return true;
 	}
 	const ipv4 = parseIpv4Octets(rawHost);
-	if (ipv4 !== null) {
-		return isForbiddenIpv4Octets(ipv4);
-	}
+	if (ipv4 !== null) return isForbiddenIpv4Octets(ipv4);
 	const ipv6 = parseIpv6Groups(rawHost);
-	if (ipv6 !== null) {
-		return isForbiddenIpv6Groups(ipv6);
-	}
+	if (ipv6 !== null) return isForbiddenIpv6Groups(ipv6);
 	if (rawHost.startsWith("::ffff:")) {
 		const mappedTail = rawHost.slice("::ffff:".length);
-		if (mappedTail.length > 0 && isForbiddenSsrfHost(mappedTail)) {
-			return true;
-		}
+		if (mappedTail.length > 0 && isForbiddenSsrfHost(mappedTail)) return true;
 	}
 	if (!rawHost.includes(":") && !rawHost.includes("[")) {
 		try {
@@ -221,33 +205,17 @@ export function isForbiddenSsrfHost(hostOrHostPort: string): boolean {
 				.toLowerCase()
 				.replace(/\.$/, "");
 			const normalizedIpv4 = parseIpv4Octets(normalized);
-			if (normalizedIpv4 !== null) {
-				return isForbiddenIpv4Octets(normalizedIpv4);
-			}
+			if (normalizedIpv4 !== null) return isForbiddenIpv4Octets(normalizedIpv4);
 		} catch {
-			// 非法八进制或非标准数字点分写法（如 127.0.0.08）：按十进制兜底拦截 SSRF
 			const parts = rawHost.split(".");
-			if (
-				parts.length >= 1 &&
-				parts.length <= 4 &&
-				parts.every((part) => /^\d{1,3}$/.test(part))
-			) {
-				const nums = parts.map((part) => Number(part));
-				if (nums.every((n) => n >= 0 && n <= 255)) {
-					const expanded: readonly [number, number, number, number] =
-						nums.length === 4
-							? [
-									nums[0] as number,
-									nums[1] as number,
-									nums[2] as number,
-									nums[3] as number,
-								]
-							: nums.length === 3
-								? [nums[0] as number, nums[1] as number, 0, nums[2] as number]
-								: nums.length === 2
-									? [nums[0] as number, 0, 0, nums[1] as number]
-									: [0, 0, 0, nums[0] as number];
-					if (isForbiddenIpv4Octets(expanded)) return true;
+			if (parts.length <= 4 && parts.every((p) => /^\d{1,3}$/.test(p))) {
+				const n = parts.map(Number);
+				if (n.every((v) => v <= 255)) {
+					const a = n.length >= 2 ? (n[0] ?? 0) : 0;
+					const b = n.length >= 3 ? (n[1] ?? 0) : 0;
+					const c = n.length === 4 ? (n[2] ?? 0) : 0;
+					const d = n[n.length - 1] ?? 0;
+					if (isForbiddenIpv4Octets([a, b, c, d])) return true;
 				}
 			}
 		}
@@ -357,15 +325,7 @@ export function assertSandboxDomain(value: unknown, label = "域名"): string {
 	if (raw.length === 0 || raw.length > 260) {
 		throw new Error(`${label} 必须是 1 到 260 个字符的主机名`);
 	}
-	if (
-		raw.includes("://") ||
-		raw.includes("/") ||
-		raw.includes("?") ||
-		raw.includes("#") ||
-		raw.includes("@") ||
-		raw.includes(";") ||
-		/\s/.test(raw)
-	) {
+	if (/(?::\/\/|[/?#@;\s])/.test(raw)) {
 		throw new Error(
 			`${label} 只能是主机名（可选 :port），不带协议或路径：${raw}`,
 		);
@@ -422,7 +382,27 @@ export function normalizeSandboxDomains(
 }
 
 const CDN_HOST_HINT_PATTERN =
-	/(?:^|\.)(?:cdn|unpkg|jsdelivr|cdnjs|esm\.sh|esm\.run|skypack|bootcdn|bootcss|staticfile|bytecdntp|baomitu|zstatic|elemecdn|fontawesome|bootstrapcdn|tailwindcss|jspm\.io|polyfill\.io|typekit\.net|fonts\.googleapis|fonts\.gstatic|fonts\.loli|fonts\.bunny|fonts\.font|ajax\.googleapis|code\.jquery)\./;
+	/(?:^|\.)(?:(?:cdn|unpkg|jsdelivr|cdnjs|skypack|bootcdn|bootcss|staticfile|bytecdntp|baomitu|zstatic|elemecdn|fontawesome|bootstrapcdn|tailwindcss|fonts\.googleapis|fonts\.gstatic|fonts\.loli|fonts\.bunny|fonts\.font|ajax\.googleapis|code\.jquery)\.|(?:esm\.sh|esm\.run|jspm\.io|polyfill\.io|typekit\.net)$)/;
+
+/** 常见公开静态前端 CDN 的只读伴生资源域名（如 Google Fonts CSS → 字体二进制域名），严禁包含 api 域。 */
+const CDN_COMPANION_DOMAINS: Readonly<Record<string, readonly string[]>> = {
+	"fonts.googleapis.com": ["fonts.gstatic.com"],
+	"fonts.loli.net": ["gstatic.loli.net"],
+	"fonts.useso.com": ["fonts.gstatic.com"],
+	"use.fontawesome.com": ["kit.fontawesome.com", "ka-f.fontawesome.com"],
+	"kit.fontawesome.com": ["ka-f.fontawesome.com", "ka-p.fontawesome.com"],
+};
+
+/** 展开已授权公共 CDN 域名的必要伴生静态资源域名（如 `fonts.googleapis.com` → `fonts.gstatic.com`），不触及 `connect-src`。 */
+export function expandSandboxCdnCompanionDomains(
+	domains: readonly string[],
+): string[] {
+	return [
+		...new Set(
+			domains.flatMap((d) => [d, ...(CDN_COMPANION_DOMAINS[d] ?? [])]),
+		),
+	];
+}
 
 const DOMAIN_GROUP_RISK_RANK: Readonly<Record<SandboxDomainGroup, number>> = {
 	media: 0,
@@ -515,7 +495,9 @@ export function buildSandboxContentSecurityPolicy(
 	input: SandboxCspOptions = {},
 ): string {
 	const mediaDomains = normalizeSandboxDomains(input.media ?? [], "media 域名");
-	const cdnDomains = normalizeSandboxDomains(input.cdn ?? [], "cdn 域名");
+	const cdnDomains = expandSandboxCdnCompanionDomains(
+		normalizeSandboxDomains(input.cdn ?? [], "cdn 域名"),
+	);
 	const apiDomains = normalizeSandboxDomains(input.api ?? [], "api 域名");
 
 	const assetPrefix = validateLocalAssetPrefix(
@@ -536,7 +518,7 @@ export function buildSandboxContentSecurityPolicy(
 
 	const scriptSources = [
 		"'unsafe-inline'",
-		...(input.allowDynamicEval === true ? ["'unsafe-eval'"] : []),
+		...(input.allowDynamicEval === true ? ["'unsafe-eval'", "blob:"] : []),
 		...(assetPrefix === null ? [] : [assetPrefix]),
 		...cdnHttpsOrigins,
 	];

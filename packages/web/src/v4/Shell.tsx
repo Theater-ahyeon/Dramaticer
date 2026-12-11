@@ -15,21 +15,34 @@ import {
 	useParams,
 } from "react-router-dom";
 import { api } from "../api";
-import type { AssistantSummary } from "../assistant/AssistantDrawer";
+import type {
+	AssistantSummary,
+	PendingAssistantPrompt,
+} from "../assistant/AssistantDrawer";
 import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
 import { CommandPalette } from "./CommandPalette";
 import { ShellNav } from "./ShellNav";
+import { OverlayStackProvider, useOverlayEscape } from "./overlay-stack";
 import { type ShellActions, ShellActionsContext } from "./shell-actions";
+import { useShellAssistantSync } from "./shell-assistant-sync";
 import {
-	type Theme,
-	nextTheme,
-	onThemeChange,
+	forgetStory,
+	lastStory,
+	nextDisplayTheme,
+	rememberStory,
+	saveRailCollapsed,
+	storedRailCollapsed,
+	toShellNavTheme,
+} from "./shell-storage";
+import {
+	type DisplayTheme,
+	onDisplayThemeChange,
 	routeCommitted,
-	setTheme,
-	storedTheme,
+	setDisplayTheme,
+	storedDisplayTheme,
 } from "./stage";
 import { ToastProvider, isImeComposing, onStoryMutated } from "./ui";
-import { useModalFocusTrap } from "./useModalFocusTrap";
+import { ModalTrapSlot, useModalFocusTrap } from "./useModalFocusTrap";
 import { useTabListKeyboard } from "./useTabListKeyboard";
 import "./v4.css";
 
@@ -40,11 +53,11 @@ export {
 } from "./CommandPalette";
 
 const Play = lazy(() => import("./Play").then((m) => ({ default: m.Play })));
-const AssistantDrawer = lazy(() =>
-	import("../assistant/AssistantDrawer").then((m) => ({
-		default: m.AssistantDrawer,
-	})),
-);
+const AssistantDrawer = lazy(async () => {
+	await import("./panels.css");
+	const m = await import("../assistant/AssistantDrawer");
+	return { default: m.AssistantDrawer };
+});
 const Inspector = lazy(() =>
 	import("./Inspector").then((m) => ({ default: m.Inspector })),
 );
@@ -57,61 +70,15 @@ const ShortcutsModal = lazy(() =>
 	import("./ShortcutsModal").then((m) => ({ default: m.ShortcutsModal })),
 );
 
-const EMPTY_ASSISTANT_SUMMARY: AssistantSummary = {
-	running: false,
-	failed: false,
-	pendingActions: 0,
-	conversationId: null,
-};
-
-const LAST_STORY_KEY = "dramaticer.lastStory";
-const RAIL_COLLAPSED_KEY = "dramaticer.railCollapsed";
-
-function storedRailCollapsed(): boolean {
-	try {
-		return localStorage.getItem(RAIL_COLLAPSED_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-function saveRailCollapsed(collapsed: boolean): void {
-	try {
-		localStorage.setItem(RAIL_COLLAPSED_KEY, collapsed ? "1" : "0");
-	} catch {
-		// 隐私模式下仅本次生效。
-	}
-}
-
-export function rememberStory(storyId: string): void {
-	try {
-		localStorage.setItem(LAST_STORY_KEY, storyId);
-	} catch {
-		// 隐私模式下存不了也不影响使用。
-	}
-}
-
-function lastStory(): string | null {
-	try {
-		return localStorage.getItem(LAST_STORY_KEY);
-	} catch {
-		return null;
-	}
-}
-
-function forgetStory(): void {
-	try {
-		localStorage.removeItem(LAST_STORY_KEY);
-	} catch {
-		// 隐私模式下忽略即可。
-	}
-}
+export { nextDisplayTheme, rememberStory } from "./shell-storage";
 
 /** 新界面的外壳：桌面在左侧、手机在底部的印章式导航，加命令面板。 */
 export function Shell() {
 	return (
 		<ToastProvider>
-			<ShellInner />
+			<OverlayStackProvider>
+				<ShellInner />
+			</OverlayStackProvider>
 		</ToastProvider>
 	);
 }
@@ -130,34 +97,75 @@ function ShellInner() {
 	const [railCollapsed, setRailCollapsed] =
 		useState<boolean>(storedRailCollapsed);
 	const [palette, setPalette] = useState(false);
-	const [theme, setThemeState] = useState<Theme>(storedTheme);
+	const [displayTheme, setDisplayThemeState] =
+		useState<DisplayTheme>(storedDisplayTheme);
 	const [assistantOpen, setAssistantOpen] = useState(false);
 	const [inspectorOpen, setInspectorOpen] = useState(false);
+	const [inspectorFocus, setInspectorFocus] = useState<"context" | null>(null);
+	const [pendingAssistantPrompt, setPendingAssistantPrompt] =
+		useState<PendingAssistantPrompt | null>(null);
+	const promptSeqRef = useRef(0);
 	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 	const [toolsOpen, setToolsOpen] = useState(false);
 	const [offline, setOffline] = useState<boolean>(
 		() => typeof navigator !== "undefined" && navigator.onLine === false,
 	);
-	const [assistantSummary, setAssistantSummary] = useState<AssistantSummary>(
-		EMPTY_ASSISTANT_SUMMARY,
+	const [playSandboxHostReady, setPlaySandboxHostReady] = useState(false);
+	const isPlayRoute =
+		activeStoryId !== null &&
+		/^\/stories\/[^/]+\/play$/.test(location.pathname);
+	const [assistantSummary, handleDrawerSummary] = useShellAssistantSync(
+		activeStoryId,
+		isPlayRoute,
+		assistantOpen,
 	);
 
 	const openAssistant = useCallback(() => {
 		setInspectorOpen(false);
 		setToolsOpen(false);
 		window.dispatchEvent(new Event("dramaticer:close-mobile-dock"));
+		window.dispatchEvent(new Event("dramaticer:sidestage-exclusive"));
 		setAssistantOpen(true);
 	}, []);
-	const openInspector = useCallback(() => {
+	const openInspectorFocused = useCallback((focus: "context" | null) => {
 		setAssistantOpen(false);
 		setToolsOpen(false);
 		window.dispatchEvent(new Event("dramaticer:close-mobile-dock"));
+		window.dispatchEvent(new Event("dramaticer:sidestage-exclusive"));
+		setInspectorFocus(focus);
 		setInspectorOpen(true);
 	}, []);
+	const openInspector = useCallback(
+		() => openInspectorFocused(null),
+		[openInspectorFocused],
+	);
+	const explainFloor = useCallback(
+		() => openInspectorFocused("context"),
+		[openInspectorFocused],
+	);
+	const runAssistantPrompt = useCallback(
+		(prompt: string) => {
+			openAssistant();
+			setPendingAssistantPrompt({ seq: ++promptSeqRef.current, text: prompt });
+		},
+		[openAssistant],
+	);
+	const consumeAssistantPrompt = useCallback((seq: number) => {
+		setPendingAssistantPrompt((cur) => (cur?.seq === seq ? null : cur));
+	}, []);
 	const closeAssistant = useCallback(() => setAssistantOpen(false), []);
-	const closeInspector = useCallback(() => setInspectorOpen(false), []);
+	const closeInspector = useCallback(() => {
+		setInspectorOpen(false);
+		setInspectorFocus(null);
+	}, []);
 	const closePalette = useCallback(() => setPalette(false), []);
+	const closeTools = useCallback(() => setToolsOpen(false), []);
 	const openShortcuts = useCallback(() => setShortcutsOpen(true), []);
+
+	useOverlayEscape("shell-palette", palette, closePalette, "modal");
+	useOverlayEscape("shell-tools", toolsOpen, closeTools, "popover");
+	useOverlayEscape("shell-inspector", inspectorOpen, closeInspector, "drawer");
+	useOverlayEscape("shell-assistant", assistantOpen, closeAssistant, "drawer");
 	const actions = useMemo<ShellActions>(
 		() => ({ openAssistant, openInspector }),
 		[openAssistant, openInspector],
@@ -168,14 +176,18 @@ function ShellInner() {
 	useEffect(() => {
 		setAssistantOpen(false);
 		setInspectorOpen(false);
+		setInspectorFocus(null);
+		setPendingAssistantPrompt(null);
 		setShortcutsOpen(false);
-		setAssistantSummary(EMPTY_ASSISTANT_SUMMARY);
+		setPlaySandboxHostReady(false);
 	}, [activeStoryId]);
 
-	// 路由变化时自动收起工具菜单。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 换页时收起浮层菜单
+	// 路由变化时自动收起工具菜单，非书架路由按需预加载次级面板样式。
 	useEffect(() => {
 		setToolsOpen(false);
+		if (location.pathname !== "/") {
+			void import("./panels.css");
+		}
 	}, [location.pathname]);
 
 	// 工具菜单点击外部自动收起。
@@ -191,18 +203,20 @@ function ShellInner() {
 		return () => window.removeEventListener("pointerdown", onPointerDown);
 	}, [toolsOpen]);
 
-	useEffect(() => onThemeChange(setThemeState), []);
+	useEffect(() => onDisplayThemeChange(setDisplayThemeState), []);
 
 	useEffect(() => {
 		const onOnline = () => setOffline(false);
 		const onOffline = () => setOffline(true);
 		window.addEventListener("online", onOnline);
 		window.addEventListener("offline", onOffline);
+		window.addEventListener("dramaticer:explain-floor", explainFloor);
 		return () => {
 			window.removeEventListener("online", onOnline);
 			window.removeEventListener("offline", onOffline);
+			window.removeEventListener("dramaticer:explain-floor", explainFloor);
 		};
-	}, []);
+	}, [explainFloor]);
 
 	useEffect(() => {
 		if (params.storyId !== undefined) {
@@ -220,10 +234,33 @@ function ShellInner() {
 						if (active) setStoryTitle("");
 					});
 			};
-			loadTitle();
+			if (!isPlayRoute) loadTitle();
+			const onStoryLoaded = (event: Event) => {
+				const detail = (
+					event as CustomEvent<{
+						storyId?: string;
+						title?: string;
+						sandboxEnabled?: boolean;
+					}>
+				).detail;
+				if (!active || detail?.storyId !== sid) return;
+				if (typeof detail.title === "string") setStoryTitle(detail.title);
+				if (detail.sandboxEnabled) setPlaySandboxHostReady(true);
+			};
+			const onSandboxRefresh = (event: Event) => {
+				const detail = (event as CustomEvent<{ storyId?: string }>).detail;
+				if (active && detail?.storyId === sid) setPlaySandboxHostReady(true);
+			};
+			window.addEventListener("dramaticer:story-loaded", onStoryLoaded);
+			window.addEventListener("dramaticer:sandbox-refresh", onSandboxRefresh);
 			const off = onStoryMutated(sid, loadTitle);
 			return () => {
 				active = false;
+				window.removeEventListener("dramaticer:story-loaded", onStoryLoaded);
+				window.removeEventListener(
+					"dramaticer:sandbox-refresh",
+					onSandboxRefresh,
+				);
 				off();
 			};
 		}
@@ -246,11 +283,7 @@ function ShellInner() {
 		return () => {
 			active = false;
 		};
-	}, [params.storyId]);
-
-	const isPlayRoute =
-		activeStoryId !== null &&
-		/^\/stories\/[^/]+\/play$/.test(location.pathname);
+	}, [params.storyId, isPlayRoute]);
 	const [cachedPlayStoryId, setCachedPlayStoryId] = useState<string | null>(
 		() => (isPlayRoute ? activeStoryId : null),
 	);
@@ -322,46 +355,42 @@ function ShellInner() {
 	};
 
 	const cycleTheme = () => {
-		const value = nextTheme(theme);
-		setThemeState(value);
-		setTheme(value);
+		const value = nextDisplayTheme(displayTheme);
+		setDisplayThemeState(value);
+		setDisplayTheme(value);
 	};
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
 			if (event.defaultPrevented) return;
+			const mod = event.ctrlKey || event.metaKey;
 			// 助手 Ctrl/Cmd+Shift+A，检视器 Ctrl/Cmd+.；都是开合切换。
-			if (
-				(event.ctrlKey || event.metaKey) &&
-				event.shiftKey &&
-				event.key.toLowerCase() === "a"
-			) {
+			if (mod && event.shiftKey && event.key.toLowerCase() === "a") {
 				if (activeStoryId === null) return;
 				event.preventDefault();
 				setInspectorOpen(false);
 				setToolsOpen(false);
 				setPalette(false);
-				setAssistantOpen((value) => !value);
+				setAssistantOpen((v) => !v);
 				return;
 			}
-			if ((event.ctrlKey || event.metaKey) && event.key === ".") {
+			if (mod && event.key === ".") {
 				event.preventDefault();
 				setAssistantOpen(false);
 				setToolsOpen(false);
 				setPalette(false);
-				setInspectorOpen((value) => !value);
+				setInspectorOpen((v) => !v);
 				return;
 			}
-			if ((event.ctrlKey || event.metaKey) && event.key === "/") {
+			if (mod && event.key === "/") {
 				event.preventDefault();
 				setToolsOpen(false);
 				setPalette(false);
-				setShortcutsOpen((value) => !value);
+				setShortcutsOpen((v) => !v);
 				return;
 			}
 			if (
-				!event.ctrlKey &&
-				!event.metaKey &&
+				!mod &&
 				!event.altKey &&
 				event.key === "?" &&
 				!isImeComposing(event)
@@ -369,58 +398,28 @@ function ShellInner() {
 				const active = document.activeElement;
 				const inInput =
 					active instanceof HTMLElement &&
-					(active.tagName === "INPUT" ||
-						active.tagName === "TEXTAREA" ||
-						active.tagName === "SELECT" ||
-						active.isContentEditable);
-				if (!inInput) {
+					/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName);
+				if (
+					!inInput &&
+					!(active instanceof HTMLElement && active.isContentEditable)
+				) {
 					event.preventDefault();
 					setToolsOpen(false);
 					setPalette(false);
-					setShortcutsOpen((value) => !value);
+					setShortcutsOpen((v) => !v);
 					return;
 				}
 			}
-			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+			if (mod && event.key.toLowerCase() === "k") {
 				event.preventDefault();
 				setToolsOpen(false);
-				setPalette((value) => !value);
+				setPalette((v) => !v);
 				return;
-			}
-			if (event.key === "Escape") {
-				// 分层弹栈：优先关闭最顶层弹层，避免一次 Esc 连环关闭底层抽屉。
-				if (palette) {
-					event.preventDefault();
-					setPalette(false);
-					return;
-				}
-				// 如果页面上还有更上层的弹窗/浮层（新建故事、上下文详情、开局校准、分支树等），交由它们先处理。
-				if (
-					document.querySelector(
-						".scrim:not(.pal-scrim), .branch-drawer, .image-zoom, .sel-rewrite-pop",
-					) !== null
-				) {
-					return;
-				}
-				if (toolsOpen) {
-					event.preventDefault();
-					setToolsOpen(false);
-					return;
-				}
-				if (inspectorOpen) {
-					event.preventDefault();
-					setInspectorOpen(false);
-					return;
-				}
-				if (assistantOpen) {
-					event.preventDefault();
-					setAssistantOpen(false);
-				}
 			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [palette, toolsOpen, inspectorOpen, assistantOpen, activeStoryId]);
+	}, [activeStoryId]);
 
 	return (
 		<StorySandboxContextProvider storyId={activeStoryId}>
@@ -428,6 +427,7 @@ function ShellInner() {
 				<div
 					className={railCollapsed ? "app rail-collapsed" : "app"}
 					data-in-story={inStory ? "true" : "false"}
+					data-story-stage={isPlayRoute ? "true" : undefined}
 				>
 					<ShellNav
 						railCollapsed={railCollapsed}
@@ -437,7 +437,7 @@ function ShellInner() {
 						base={base}
 						storyTitle={storyTitle}
 						current={current}
-						theme={theme}
+						theme={toShellNavTheme(displayTheme)}
 						onCycleTheme={cycleTheme}
 						toolsOpen={toolsOpen}
 						onToggleTools={() => setToolsOpen((value) => !value)}
@@ -488,16 +488,21 @@ function ShellInner() {
 				</div>
 				{activeStoryId === null ? null : (
 					<Suspense fallback={null}>
-						<AssistantDrawer
-							key={activeStoryId}
-							storyId={activeStoryId}
-							open={assistantOpen}
-							onClose={closeAssistant}
-							onSummaryChange={setAssistantSummary}
-						/>
+						<ModalTrapSlot active={assistantOpen}>
+							<AssistantDrawer
+								key={activeStoryId}
+								storyId={activeStoryId}
+								open={assistantOpen}
+								onClose={closeAssistant}
+								onSummaryChange={handleDrawerSummary}
+								pendingPrompt={pendingAssistantPrompt}
+								onPendingPromptConsumed={consumeAssistantPrompt}
+							/>
+						</ModalTrapSlot>
 					</Suspense>
 				)}
-				{activeStoryId === null ? null : (
+				{activeStoryId === null ||
+				(isPlayRoute && !playSandboxHostReady) ? null : (
 					<Suspense fallback={null}>
 						<StorySandboxHost key={activeStoryId} storyId={activeStoryId} />
 					</Suspense>
@@ -507,7 +512,6 @@ function ShellInner() {
 				(assistantSummary.running ||
 					assistantSummary.failed ||
 					assistantSummary.pendingActions > 0) ? (
-					// 助手有状态要报（在跑、出错、有待确认）时才浮出来；平时从导航或快捷键打开。
 					<button
 						type="button"
 						className={
@@ -535,31 +539,40 @@ function ShellInner() {
 				) : null}
 				{inspectorOpen ? (
 					<Suspense fallback={null}>
-						<Inspector
-							key={location.pathname}
-							storyId={params.storyId ?? null}
-							onClose={closeInspector}
-						/>
+						<ModalTrapSlot>
+							<Inspector
+								key={location.pathname}
+								storyId={params.storyId ?? null}
+								focusSection={inspectorFocus}
+								onClose={closeInspector}
+							/>
+						</ModalTrapSlot>
 					</Suspense>
 				) : null}
 				{shortcutsOpen ? (
 					<Suspense fallback={null}>
-						<ShortcutsModal
-							open={shortcutsOpen}
-							onClose={() => setShortcutsOpen(false)}
-						/>
+						<ModalTrapSlot>
+							<ShortcutsModal
+								open={shortcutsOpen}
+								onClose={() => setShortcutsOpen(false)}
+							/>
+						</ModalTrapSlot>
 					</Suspense>
 				) : null}
 				{palette ? (
-					<CommandPalette
-						activeStoryId={activeStoryId}
-						storyId={storyId}
-						base={base}
-						onClose={closePalette}
-						onOpenAssistant={openAssistant}
-						onOpenInspector={openInspector}
-						onOpenShortcuts={openShortcuts}
-					/>
+					<ModalTrapSlot>
+						<CommandPalette
+							activeStoryId={activeStoryId}
+							storyId={storyId}
+							base={base}
+							onClose={closePalette}
+							onOpenAssistant={openAssistant}
+							onRunAssistantPrompt={runAssistantPrompt}
+							onOpenInspector={openInspector}
+							onExplainFloor={explainFloor}
+							onOpenShortcuts={openShortcuts}
+						/>
+					</ModalTrapSlot>
 				) : null}
 			</ShellActionsContext.Provider>
 		</StorySandboxContextProvider>

@@ -1,6 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { promisify } from "node:util";
 import {
+	brotliCompress,
 	brotliCompressSync,
+	gzip,
 	gzipSync,
 	constants as zlibConstants,
 } from "node:zlib";
@@ -9,6 +12,10 @@ import type { ApiErrorCode, ApiErrorResponse } from "@dramaticer/protocol";
 export type SupportedEncoding = "br" | "gzip" | null;
 
 const JSON_COMPRESS_MIN_BYTES = 2_048;
+const ASYNC_COMPRESS_MIN_BYTES = 32 * 1024;
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
+const PENDING_RESPONSES = new WeakMap<ServerResponse, Promise<void>>();
 
 /** 按客户端 `Accept-Encoding` 选择压缩算法（优先 `br`，其次 `gzip`）。 */
 export function selectContentEncoding(
@@ -42,6 +49,28 @@ export function compressBuffer(
 	return gzipSync(buffer, { level: 6 });
 }
 
+export async function compressBufferAsync(
+	buffer: Buffer,
+	encoding: Exclude<SupportedEncoding, null>,
+): Promise<Buffer> {
+	if (encoding === "br") {
+		return await brotliCompressAsync(buffer, {
+			params: {
+				[zlibConstants.BROTLI_PARAM_QUALITY]: 4,
+			},
+		});
+	}
+	return await gzipAsync(buffer, { level: 6 });
+}
+
+/** 等待通过 `sendJson` 发起的异步大体积响应压缩完成。 */
+export async function flushPendingResponse(res: ServerResponse): Promise<void> {
+	const pending = PENDING_RESPONSES.get(res);
+	if (pending !== undefined) {
+		await pending;
+	}
+}
+
 /** 路由里抛出的错误；统一转换成 `{error:{code,message,details?}}`。 */
 export class HttpError extends Error {
 	readonly status: number;
@@ -68,24 +97,43 @@ export function sendJson(
 	body: unknown,
 	headers: Readonly<Record<string, string>> = {},
 ): void {
+	res.statusCode = status;
 	const raw = Buffer.from(JSON.stringify(body), "utf8");
 	const encoding =
 		raw.length >= JSON_COMPRESS_MIN_BYTES && !("Content-Encoding" in headers)
 			? selectContentEncoding(res.req?.headers?.["accept-encoding"])
 			: null;
-	const payload = encoding !== null ? compressBuffer(raw, encoding) : raw;
-	const outHeaders: Record<string, string | number> = {
-		"Content-Type": "application/json; charset=utf-8",
-		"Content-Length": payload.length,
-		"X-Content-Type-Options": "nosniff",
-		...headers,
+	const writePayload = (
+		payload: Buffer,
+		appliedEncoding: SupportedEncoding,
+	): void => {
+		if (res.writableEnded || res.destroyed) return;
+		const outHeaders: Record<string, string | number> = {
+			"Content-Type": "application/json; charset=utf-8",
+			"Content-Length": payload.length,
+			"X-Content-Type-Options": "nosniff",
+			...headers,
+		};
+		if (appliedEncoding !== null) {
+			outHeaders["Content-Encoding"] = appliedEncoding;
+			outHeaders.Vary = "Accept-Encoding";
+		}
+		res.writeHead(status, outHeaders);
+		res.end(payload);
 	};
-	if (encoding !== null) {
-		outHeaders["Content-Encoding"] = encoding;
-		outHeaders.Vary = "Accept-Encoding";
+	if (encoding !== null && raw.length > ASYNC_COMPRESS_MIN_BYTES) {
+		const task = compressBufferAsync(raw, encoding)
+			.then((compressed) => {
+				writePayload(compressed, encoding);
+			})
+			.catch(() => {
+				writePayload(raw, null);
+			});
+		PENDING_RESPONSES.set(res, task);
+		return;
 	}
-	res.writeHead(status, outHeaders);
-	res.end(payload);
+	const payload = encoding !== null ? compressBuffer(raw, encoding) : raw;
+	writePayload(payload, encoding);
 }
 
 export function sendError(

@@ -360,6 +360,6 @@ describe("分支对比 API 与纯布局/窗口化/轨线", () => {
 		expect(panelsCss).toContain("dialog.brcmp-dialog:modal");
 		expect(panelsCss).toContain("overscroll-behavior: contain");
 		expect(panelsCss).toContain("@container (width < 560px)");
-		expect(panelsCss).toContain("@media (max-width: 680px)");
+		expect(panelsCss).toContain("@media (max-width: 640px)");
 	});
 });

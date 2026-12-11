@@ -16,6 +16,7 @@ import type {
 	CreateStoryRequest,
 	ImportStoryPackResult,
 	StoryArchivedView,
+	StoryAssistantSummaryView,
 	StoryBootstrapView,
 	StoryMetaView,
 	StoryView,
@@ -31,8 +32,11 @@ import {
 	requireText,
 	toBadRequest,
 } from "./routes-common.js";
+import { buildDirectionView } from "./routes-direction.js";
 import { dockView } from "./routes-memory.js";
+import { backgroundHealthView, storyFloors } from "./routes-next.js";
 import { resolveRequestedPersona } from "./routes-personas.js";
+import { buildStoryPluginsView } from "./routes-plugins.js";
 import {
 	applyResolvedStoryPreset,
 	resolveRequestedPreset,
@@ -51,6 +55,8 @@ import {
 import type { ApiRouteOptions } from "./routes.js";
 import {
 	buildStoryListViews,
+	resolveStoryHasCardFrontend,
+	resolveStorySourceKind,
 	validateStoryTagsInput,
 	writeStoryLibraryMeta,
 } from "./story-library-meta.js";
@@ -87,19 +93,60 @@ export {
 	treePreview,
 } from "./routes-stories-views.js";
 
+function buildAssistantSummaryView(
+	options: ApiRouteOptions,
+	storyId: string,
+): StoryAssistantSummaryView {
+	const conversations = options.store.listAssistantConversations({
+		storyId,
+		limit: 100,
+	});
+	const runningConversation =
+		conversations.find(
+			(conv) =>
+				conv.status === "running" ||
+				options.assistantRuns.getActiveSession(conv.id) !== null,
+		) ?? null;
+	const latest = runningConversation ?? conversations[0] ?? null;
+	const pendingActionCount = options.store.listAssistantActions({
+		storyId,
+		status: "pending",
+		limit: 100,
+	}).length;
+	const pendingProposalCount = options.store.listLedgerChangeCards(storyId, {
+		status: "pending",
+	}).length;
+	return {
+		running: runningConversation !== null,
+		failed: runningConversation === null && latest?.status === "failed",
+		pendingActions: pendingActionCount + pendingProposalCount,
+		conversationId: latest?.id ?? null,
+	};
+}
+
 /** `GET /api/stories/:id/bootstrap`：在单次只读事务作用域内聚合首屏所需全部视图。 */
-export function handleStoryBootstrap(
+export async function handleStoryBootstrap(
 	res: ServerResponse,
 	options: ApiRouteOptions,
 	url: URL,
 	storyId: string,
-): void {
+): Promise<void> {
+	requireStory(options.store, storyId);
 	const limit =
 		queryInteger(url, "limit", 1, PATH_MAX_LIMIT) ?? PATH_DEFAULT_LIMIT;
+	const scope =
+		options.scopeManager !== undefined && options.scopeManager !== null
+			? await options.scopeManager.getScope(storyId)
+			: null;
+	const backgroundHealth = await backgroundHealthView(options, storyId);
 	const view: StoryBootstrapView = options.store.withReadScope(() => {
 		const story = requireStory(options.store, storyId);
 		return {
-			story: toStoryView(story, options.store),
+			story: {
+				...toStoryView(story, options.store),
+				sourceKind: resolveStorySourceKind(options.store, storyId),
+				hasCardFrontend: resolveStoryHasCardFrontend(options, storyId),
+			},
 			path: buildPathPage(
 				options.store,
 				storyId,
@@ -107,11 +154,16 @@ export function handleStoryBootstrap(
 				options.listNodeImagesForNodes,
 				limit,
 			),
+			floors: storyFloors(options, storyId),
 			activeTurn: options.turns.getActiveStatus(storyId),
 			settings: buildStorySettingsView(options, storyId),
 			features: readStoryFeatureView(options.store, storyId),
+			plugins: buildStoryPluginsView(options, storyId),
 			dock: dockView(options, storyId),
 			greetings: buildStoryGreetingsView(options, storyId),
+			direction: buildDirectionView(options, storyId, scope),
+			backgroundHealth,
+			assistantSummary: buildAssistantSummaryView(options, storyId),
 		};
 	});
 	sendJson(res, 200, view);

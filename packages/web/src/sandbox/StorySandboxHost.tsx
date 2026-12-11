@@ -23,21 +23,27 @@ import {
 	useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";
 import { onThemeChange } from "../v4/stage";
 import { useToast } from "../v4/ui";
 import { partitionPublicAssetSuggestions } from "./CardFrontendBanner";
+import {
+	SandboxSettingsLink,
+	StorySandboxBar,
+	StorySandboxDiagnostics,
+} from "./StorySandboxChrome";
 import "./StorySandboxHost.css";
 import {
 	FLOOR_SANDBOX_ATTRIBUTES,
 	MAX_FLOOR_BRIDGE_TEXT,
 	buildFloorSandboxDocument,
+	extractRejectedRequestId,
 	normalizeOverlayDescriptors,
 	parseFloorSandboxMessage,
 	readFloorSandboxTheme,
 } from "./floor-sandbox";
+import { dispatchSandboxCryptoRequest } from "./sandbox-crypto-bridge";
 import {
 	type SandboxDiagnosticItem,
 	appendSandboxDiagnostic,
@@ -56,6 +62,11 @@ import {
 	notifyStorySandboxRefresh,
 	useStorySandboxHost,
 } from "./story-sandbox-context";
+import {
+	createSandboxToastForwarder,
+	notifySandboxStateMutated,
+	subscribeSandboxLiveSync,
+} from "./story-sandbox-sync";
 
 interface PendingStorageOp {
 	readonly scope: "local" | "session";
@@ -134,6 +145,11 @@ export function createStorySandboxHeadController(
 
 	return {
 		getHead: (): SandboxHeadCasState => head,
+		syncHead: (nextHead: SandboxHeadCasState): void => {
+			if (!disposed) {
+				head = { ...nextHead };
+			}
+		},
 		awaitHead: async (): Promise<SandboxHeadCasState> => {
 			if (syncPromise !== null) {
 				await syncPromise;
@@ -188,31 +204,6 @@ export function createStorySandboxHeadController(
 	};
 }
 
-function SandboxSettingsLink({
-	storyId,
-	label = "权限设置",
-	onNavigate,
-}: {
-	readonly storyId: string;
-	readonly label?: string;
-	readonly onNavigate: () => void;
-}) {
-	const inRouter = useInRouterContext();
-	const target = `/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`;
-	if (inRouter) {
-		return (
-			<Link to={target} className="btn ghost sm" onClick={onNavigate}>
-				{label}
-			</Link>
-		);
-	}
-	return (
-		<a href={target} className="btn ghost sm" onClick={onNavigate}>
-			{label}
-		</a>
-	);
-}
-
 export function StorySandboxProvider({
 	storyId,
 	children,
@@ -232,15 +223,15 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	const {
 		storyId: activeStoryId,
 		openMode,
-		preferMode,
 		hasVisibleUi,
 		eventBus,
 		reloadTick,
 		closeHost,
-		toggleMode,
-		toggleFullscreen,
+		setViewMode,
 		disableSandbox,
 		setOverlays,
+		setScriptButtons,
+		setStorageSnapshot,
 		setHostEnabled,
 		setHasVisibleUi,
 		setDiagnosticCount,
@@ -259,8 +250,6 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	const [diagnostics, setDiagnostics] = useState<
 		readonly SandboxDiagnosticItem[]
 	>([]);
-	const [confirmDisable, setConfirmDisable] = useState(false);
-	const [confirmDynamicEval, setConfirmDynamicEval] = useState(false);
 	const [actionBusyId, setActionBusyId] = useState<string | null>(null);
 
 	const portalRef = useRef<HTMLDivElement | null>(null);
@@ -290,8 +279,6 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			el.inert = openMode === "closed";
 		}
 		if (openMode === "closed") {
-			setConfirmDisable(false);
-			setConfirmDynamicEval(false);
 			if (wasOpenRef.current) {
 				wasOpenRef.current = false;
 				const prev = prevFocusRef.current;
@@ -302,7 +289,11 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			return;
 		}
-		if (!wasOpenRef.current && panelRef.current !== null) {
+		if (
+			openMode !== "split" &&
+			!wasOpenRef.current &&
+			panelRef.current !== null
+		) {
 			wasOpenRef.current = true;
 			if (typeof document !== "undefined") {
 				const active = document.activeElement;
@@ -312,9 +303,16 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		}
 	}, [openMode, hostReady]);
 
-	// window 级监听 Esc 关闭弹窗/抽屉/全屏，避免焦点落在顶栏或其他区域时 Esc 失效。
+	// window 级监听 Esc 关闭浮层（抽屉/弹窗/全屏），分屏模式下不抢占正文区 Esc。
 	useEffect(() => {
-		if (!isActiveStory || openMode === "closed" || zoomed !== null) return;
+		if (
+			!isActiveStory ||
+			openMode === "closed" ||
+			openMode === "split" ||
+			zoomed !== null
+		) {
+			return;
+		}
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.defaultPrevented || event.key !== "Escape") return;
 			event.preventDefault();
@@ -331,8 +329,6 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		setFrameReady(false);
 		setDiagnostics([]);
 		setZoomed(null);
-		setConfirmDisable(false);
-		setConfirmDynamicEval(false);
 		setActionBusyId(null);
 		setHasVisibleUi(false);
 		if (!isActiveStory) {
@@ -351,16 +347,18 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 				if (!active) return;
 				setBootstrap(view);
 				setHostEnabled(view.enabled);
+				setStorageSnapshot(view.enabled ? view.storageSnapshot : null);
 			})
 			.catch(() => {
 				if (!active) return;
 				setBootstrap(null);
 				setHostEnabled(false);
+				setStorageSnapshot(null);
 			});
 		return () => {
 			active = false;
 		};
-	}, [storyId, isActiveStory, reloadTick, setHostEnabled]);
+	}, [storyId, isActiveStory, reloadTick, setHostEnabled, setStorageSnapshot]);
 
 	// 面板打开时懒加载沙箱摘要，用于在空界面状态下给出待允许外部资源一键引导。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 面板打开或重载时刷新一次沙箱域名摘要
@@ -504,14 +502,35 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			);
 		};
 
+		const forwardToast = createSandboxToastForwarder((text) => toast(text));
+		const syncViewportHeight = () => {
+			frame.contentWindow?.postMessage(
+				{ type: "floor:viewport", height: window.innerHeight },
+				"*",
+			);
+		};
 		const onMessage = (event: MessageEvent): void => {
 			if (event.source !== frame.contentWindow || event.origin !== "null") {
 				return;
 			}
 			const msg = parseFloorSandboxMessage(event.data);
-			if (msg === null) return;
+			if (msg === null) {
+				const badId = extractRejectedRequestId(event.data);
+				if (badId !== null)
+					reply(badId, false, undefined, "沙箱请求载荷超限或格式非法");
+				return;
+			}
 			if (msg.kind === "ready") {
 				setFrameReady(true);
+				syncViewportHeight();
+				return;
+			}
+			if (msg.kind === "toast") {
+				forwardToast(msg);
+				return;
+			}
+			if (msg.kind === "script-buttons") {
+				setScriptButtons(msg.buttons);
 				return;
 			}
 			if (msg.kind === "ui-mounted") {
@@ -530,6 +549,15 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			if (msg.kind === "storage-flush") {
 				flushPendingStorage(true);
+				return;
+			}
+			if (msg.kind === "crypto") {
+				dispatchSandboxCryptoRequest(
+					msg.id,
+					msg.payload,
+					() => bucket.consume(1),
+					reply,
+				);
 				return;
 			}
 			if (msg.kind === "storage") {
@@ -679,6 +707,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 							{ nodeId },
 							{ sourceFrameId: hostFrameId },
 						);
+						notifySandboxStateMutated(storyId);
 						return res;
 					}
 					case "readFloors": {
@@ -792,11 +821,19 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			);
 		};
 
+		const unsubLiveSync = subscribeSandboxLiveSync({
+			storyId,
+			getFrameWindow: () => frame.contentWindow,
+			syncHead: headController.syncHead,
+		});
 		window.addEventListener("message", onMessage);
+		window.addEventListener("resize", syncViewportHeight);
 		return () => {
+			unsubLiveSync();
 			headController.dispose();
 			unregister();
 			window.removeEventListener("message", onMessage);
+			window.removeEventListener("resize", syncViewportHeight);
 		};
 	}, [
 		storyId,
@@ -808,6 +845,8 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		pushDiagnostic,
 		setHasVisibleUi,
 		setOverlays,
+		setScriptButtons,
+		toast,
 	]);
 
 	const srcDoc = useMemo(() => {
@@ -850,7 +889,6 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		setActionBusyId(busyId);
 		try {
 			await fn();
-			setConfirmDynamicEval(false);
 			notifyStorySandboxRefresh(storyId);
 			reloadHost();
 			toast(successMessage);
@@ -888,7 +926,11 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			data-testid="story-sandbox-host"
 			aria-hidden={openMode === "closed"}
 			onClick={(event) => {
-				if (event.target === event.currentTarget && openMode !== "closed") {
+				if (
+					event.target === event.currentTarget &&
+					openMode !== "closed" &&
+					openMode !== "split"
+				) {
 					closeHost();
 				}
 			}}
@@ -897,193 +939,38 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 				ref={panelRef}
 				tabIndex={-1}
 				className="story-sandbox-panel"
-				role={openMode === "closed" ? undefined : "dialog"}
+				role={
+					openMode === "closed"
+						? undefined
+						: openMode === "split"
+							? "complementary"
+							: "dialog"
+				}
 				aria-modal={
 					openMode === "modal" || openMode === "fullscreen" ? true : undefined
 				}
 				aria-label={hasVisibleUi ? "原卡界面" : "原卡交互面板"}
 			>
-				<header className="story-sandbox-bar">
-					<strong className="story-sandbox-title">
-						<span>{panelTitle}</span>
-						{hasVisibleUi ? (
-							<span className="story-sandbox-ui-badge">已挂载</span>
-						) : null}
-					</strong>
-					<div className="story-sandbox-bar-actions">
-						<button type="button" className="btn ghost sm" onClick={toggleMode}>
-							{preferMode === "modal" ? "抽屉视图" : "弹窗视图"}
-						</button>
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={toggleFullscreen}
-						>
-							{openMode === "fullscreen" ? "退出全屏" : "全屏"}
-						</button>
-						{confirmDisable ? (
-							<span className="story-sandbox-confirm">
-								<button
-									type="button"
-									className="btn sm danger"
-									onClick={() => {
-										setConfirmDisable(false);
-										void disableSandbox();
-									}}
-								>
-									确认停用
-								</button>
-								<button
-									type="button"
-									className="btn ghost sm"
-									onClick={() => setConfirmDisable(false)}
-								>
-									取消
-								</button>
-							</span>
-						) : (
-							<button
-								type="button"
-								className="btn ghost sm danger"
-								onClick={() => setConfirmDisable(true)}
-							>
-								停用原卡前端
-							</button>
-						)}
-						<button type="button" className="btn sm" onClick={closeHost}>
-							收起
-						</button>
-					</div>
-				</header>
-				{openMode !== "closed" && diagnostics.length > 0 ? (
-					<div
-						className="story-sandbox-diag"
-						data-testid="story-sandbox-diagnostics"
-					>
-						{diagnostics.map((item) => (
-							<div
-								key={item.id}
-								className={
-									item.kind === "csp-eval" || item.kind === "runtime-error"
-										? "story-sandbox-diag-card warn"
-										: "story-sandbox-diag-card"
-								}
-							>
-								<div className="story-sandbox-diag-body">
-									<strong>{item.title}</strong>
-									<p>{item.detail}</p>
-								</div>
-								<div className="story-sandbox-diag-actions">
-									{item.kind === "csp-eval" ? (
-										confirmDynamicEval ? (
-											<span className="story-sandbox-confirm">
-												<button
-													type="button"
-													className="btn sm danger"
-													disabled={actionBusyId !== null}
-													onClick={() =>
-														void runDiagnosticAction(
-															item.id,
-															async () => {
-																await api.updateSandboxDynamicEval(
-																	storyId,
-																	true,
-																);
-															},
-															"已对当前故事允许动态脚本，正在重新加载",
-														)
-													}
-												>
-													确认开启（仅本故事）
-												</button>
-												<button
-													type="button"
-													className="btn ghost sm"
-													onClick={() => setConfirmDynamicEval(false)}
-												>
-													取消
-												</button>
-											</span>
-										) : (
-											<button
-												type="button"
-												className="btn sm gold"
-												disabled={actionBusyId !== null}
-												onClick={() => setConfirmDynamicEval(true)}
-											>
-												允许动态脚本（高风险）
-											</button>
-										)
-									) : null}
-									{item.kind === "blocked-domain" &&
-									item.suggestedGroup !== "api" ? (
-										<button
-											type="button"
-											className="btn sm gold"
-											disabled={actionBusyId !== null}
-											onClick={() =>
-												void runDiagnosticAction(
-													item.id,
-													async () => {
-														await api.trustSandboxPublicAssets(storyId, {
-															enableSandbox: true,
-															domains: [item.domain],
-														});
-													},
-													`已允许外部资源 ${item.domain}`,
-												)
-											}
-										>
-											允许外部资源
-										</button>
-									) : null}
-									{item.kind === "missing-capability" ? (
-										<button
-											type="button"
-											className="btn sm gold"
-											disabled={actionBusyId !== null}
-											onClick={() =>
-												void runDiagnosticAction(
-													item.id,
-													async () => {
-														await api.updateSandboxCapability(
-															storyId,
-															item.capability,
-															true,
-														);
-													},
-													`已授予权限：${item.title.replace(/^缺少权限：/, "")}`,
-												)
-											}
-										>
-											授予此项权限
-										</button>
-									) : null}
-									{item.kind === "runtime-error" ||
-									item.kind === "security-parent" ? (
-										<button
-											type="button"
-											className="btn ghost sm"
-											onClick={reloadHost}
-										>
-											重新加载
-										</button>
-									) : null}
-									<SandboxSettingsLink
-										storyId={storyId}
-										onNavigate={closeHost}
-									/>
-									<button
-										type="button"
-										className="btn ghost sm"
-										onClick={() => dismissDiagnostic(item.id)}
-									>
-										忽略
-									</button>
-								</div>
-							</div>
-						))}
-					</div>
+				<StorySandboxBar
+					storyId={storyId}
+					panelTitle={panelTitle}
+					hasVisibleUi={hasVisibleUi}
+					openMode={openMode}
+					onSetViewMode={setViewMode}
+					onReload={reloadHost}
+					onDisable={disableSandbox}
+					onClose={closeHost}
+				/>
+				{openMode !== "closed" ? (
+					<StorySandboxDiagnostics
+						storyId={storyId}
+						diagnostics={diagnostics}
+						actionBusyId={actionBusyId}
+						onRunAction={runDiagnosticAction}
+						onReload={reloadHost}
+						onCloseHost={closeHost}
+						onDismiss={dismissDiagnostic}
+					/>
 				) : null}
 				{openMode !== "closed" &&
 				diagnostics.length === 0 &&

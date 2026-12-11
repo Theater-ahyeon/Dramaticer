@@ -10,6 +10,10 @@ import type {
 } from "../background/types.js";
 import type { HistoryBlockPolicy } from "../blocks/history.js";
 import type { ContextSlotProviders } from "../context/assembler.js";
+import {
+	type ContextTemplate,
+	DEFAULT_CONTEXT_TEMPLATE_ID,
+} from "../context/template.js";
 import type { DomainBackgroundJobContext } from "../domain/background.js";
 import {
 	type CompiledPromptMessage,
@@ -54,9 +58,7 @@ import { COMPRESSION_JOB_KIND } from "../memory/compression.js";
 import { EMBEDDINGS_JOB_KIND } from "../memory/embed.js";
 import { IMPORT_KIND_JOB_KIND } from "../memory/import-kind-suggest.js";
 import { OFFSCREEN_TICK_JOB_KIND } from "../memory/living-world.js";
-import { LORE_PREFILTER_JOB_KIND } from "../memory/lore-prefilter.js";
 import { NOTEBOOK_INIT_JOB_KIND } from "../memory/notebook.js";
-import { NPC_AGENDA_JOB_KIND } from "../memory/npc-agenda.js";
 import { ROLLING_ARCHIVE_JOB_KIND } from "../memory/rolling-archive.js";
 import { SCENE_JOB_KIND } from "../memory/scene.js";
 import { BLOCK_TYPE_PLUGINS } from "../plugins/block-types.js";
@@ -105,6 +107,8 @@ import {
 	codexConstantSlotPlugin,
 	codexDynamicSlotPlugin,
 } from "./slot-plugins.js";
+import { DEFAULT_CONTEXT_SEGMENT_ORDER } from "./template.js";
+import type { TurnAssemblyCache } from "./turn-types.js";
 
 export interface StoryPluginAssemblerOptions {
 	readonly store: StoryStore;
@@ -118,6 +122,7 @@ export interface StoryPluginAssemblerOptions {
 	readonly plannerClient?: LlmClient | null;
 	readonly extensions?: HostExtensions<StoryStore>;
 	readonly globalDefaults?: Readonly<Record<string, boolean>>;
+	readonly template?: ContextTemplate;
 }
 
 export interface AssembledFloorRendererFailure {
@@ -202,13 +207,11 @@ const MEMORY_SCENE_JOBS: ReadonlySet<string> = new Set([
 	SETTLE_JOB_KIND,
 	SCENE_JOB_KIND,
 	MEMORY_REVISION_JOB_KIND,
-	"gap_pass",
 	SCENE_LOG_JOB_KIND,
 	SCENE_ARCHIVE_JOB_KIND,
 ]);
 
 const LIVING_WORLD_JOBS: ReadonlySet<string> = new Set([
-	NPC_AGENDA_JOB_KIND,
 	OFFSCREEN_TICK_JOB_KIND,
 	"opening",
 	"opening_candidates",
@@ -218,10 +221,54 @@ const LIVING_WORLD_JOBS: ReadonlySet<string> = new Set([
 	"candidate_actions",
 ]);
 
+const LEGACY_TEMPLATE_SLOT_BY_PLUGIN: Readonly<
+	Record<string, ContextSlotName>
+> = {
+	[STATE_SLOT_PLUGIN]: "state",
+	[SCENE_SLOT_PLUGIN]: "scene",
+	[PROFILE_SLOT_PLUGIN]: "profile",
+	[REUNION_SLOT_PLUGIN]: "reunion",
+	[SCENE_CARD_SLOT_PLUGIN]: "scene_card",
+	[BLUEPRINT_SLOT_PLUGIN]: "blueprint",
+};
+
+function resolveActiveTemplateSlotNames(
+	store: StoryStore,
+	storyId: string,
+	explicitTemplate?: ContextTemplate,
+): ReadonlySet<ContextSlotName> {
+	let template = explicitTemplate ?? null;
+	const settings = template === null ? store.getStorySettings(storyId) : null;
+	if (
+		template === null &&
+		settings !== null &&
+		settings.templateId !== null &&
+		settings.templateId !== DEFAULT_CONTEXT_TEMPLATE_ID
+	) {
+		template = store.getContextTemplate(settings.templateId)?.template ?? null;
+	}
+	if (template !== null) {
+		const slots = new Set<ContextSlotName>();
+		for (const segment of template.segments) {
+			if (segment.kind === "slot") slots.add(segment.slot);
+		}
+		return slots;
+	}
+	const layout = settings?.contextLayout ?? "volatility";
+	return new Set(
+		DEFAULT_CONTEXT_SEGMENT_ORDER[layout] as readonly ContextSlotName[],
+	);
+}
+
 function isSlotPluginActive(
 	slotPluginName: string,
 	enabled: ReadonlySet<string>,
+	activeTemplateSlots: ReadonlySet<ContextSlotName>,
 ): boolean {
+	const legacySlot = LEGACY_TEMPLATE_SLOT_BY_PLUGIN[slotPluginName];
+	if (legacySlot !== undefined && !activeTemplateSlots.has(legacySlot)) {
+		return false;
+	}
 	if (ALWAYS_ON_SLOTS.has(slotPluginName)) return true;
 	if (slotPluginName === CHARACTER_SLOT_PLUGIN) {
 		return !enabled.has("native.world-codex");
@@ -272,9 +319,6 @@ function isBackgroundJobActive(
 	if (jobKind === NOTEBOOK_INIT_JOB_KIND) {
 		return enabled.has("native.world-codex");
 	}
-	if (jobKind === LORE_PREFILTER_JOB_KIND) {
-		return enabled.has("compat.st-worldbook");
-	}
 	if (MEMORY_SCENE_JOBS.has(jobKind)) {
 		return enabled.has("native.memory-scene");
 	}
@@ -309,6 +353,7 @@ function toPromptMessages(
 function buildStageCompiledTurnIR(
 	baseIR: Parameters<TransportRewriter>[0],
 	messages: ReturnType<TransportRewriter>["messages"],
+	degraded: boolean,
 	degradationReason: string,
 	breakFloor: number | null,
 ) {
@@ -353,7 +398,7 @@ function buildStageCompiledTurnIR(
 		contract: null,
 		assistantPrefill: null,
 		cache: {
-			degraded: true,
+			degraded,
 			degradationReason,
 			breakFloor,
 			coldPrefixHash: baseIR.cache.coldPrefixHash,
@@ -377,6 +422,7 @@ function composeTransportRewriters(
 	}
 	return (baseIR) => {
 		let current = first.rewriter(baseIR);
+		let anyDegraded = current.degraded;
 		const reasons: string[] = [current.degradationReason];
 		let earliestBreakFloor: number | null = current.breakFloor;
 
@@ -386,10 +432,12 @@ function composeTransportRewriters(
 			const stageIR = buildStageCompiledTurnIR(
 				baseIR,
 				current.messages,
+				anyDegraded,
 				reasons.join("；"),
 				earliestBreakFloor,
 			);
 			current = next.rewriter(stageIR);
+			anyDegraded = anyDegraded || current.degraded;
 			if (!reasons.includes(current.degradationReason)) {
 				reasons.push(current.degradationReason);
 			}
@@ -403,7 +451,7 @@ function composeTransportRewriters(
 
 		return {
 			messages: current.messages,
-			degraded: true,
+			degraded: anyDegraded,
 			degradationReason: reasons.join("；"),
 			breakFloor: earliestBreakFloor,
 		};
@@ -444,6 +492,12 @@ export class StoryPluginAssembler {
 			const codexActive =
 				activePluginIds.has("native.world-codex") &&
 				!activePluginIds.has("compat.st-worldbook");
+			const turnCache: TurnAssemblyCache = {
+				reconciledByKey: new Map(),
+				historyWindowNodeIdsByNodeId: new Map(),
+				renderedHistoryNodeIdsByNodeId: new Map(),
+				codexSceneL1ByNodeId: new Map(),
+			};
 			const slotConfigs: Record<string, unknown> = {
 				[CHARACTER_SLOT_PLUGIN]: { prompt: options.characterPrompt },
 				[PERSONA_SLOT_PLUGIN]: {
@@ -453,6 +507,7 @@ export class StoryPluginAssembler {
 				[HISTORY_SLOT_PLUGIN]: {
 					store,
 					policy: options.historyBlockPolicy,
+					turnCache,
 				},
 				[STATE_SLOT_PLUGIN]: {
 					store,
@@ -470,12 +525,13 @@ export class StoryPluginAssembler {
 					store,
 					skipPresentWhenCodexActive: codexActive,
 				},
-				[SUMMARY_SLOT_PLUGIN]: { store },
+				[SUMMARY_SLOT_PLUGIN]: { store, turnCache },
 				[MEMORY_SLOT_PLUGIN]: {
 					store,
 					embedder: options.embedder ?? null,
 					reranker: options.reranker ?? null,
 					codexFallback: codexActive,
+					turnCache,
 				},
 				[LORE_SLOT_PLUGIN]: { store },
 				[LORE_CONSTANT_SLOT_PLUGIN]: { store },
@@ -487,17 +543,27 @@ export class StoryPluginAssembler {
 				[BLUEPRINT_SLOT_PLUGIN]: { store },
 				[USER_WILL_SLOT_PLUGIN]: { store },
 			};
-			const storyPluginIds = new Set(
-				(extensions.storyPlugins ?? []).map((plugin) => plugin.pluginId),
+			const activeTemplateSlots = resolveActiveTemplateSlotNames(
+				store,
+				storyId,
+				options.template,
 			);
 			for (const slotPlugin of SLOT_PLUGINS) {
 				if (
 					ST_WORLDBOOK_SLOTS.has(slotPlugin.name) &&
-					storyPluginIds.has("compat.st-worldbook")
+					activePluginIds.has("compat.st-worldbook")
 				) {
 					continue;
 				}
-				if (!isSlotPluginActive(slotPlugin.name, activePluginIds)) continue;
+				if (
+					!isSlotPluginActive(
+						slotPlugin.name,
+						activePluginIds,
+						activeTemplateSlots,
+					)
+				) {
+					continue;
+				}
 				const status = await kernel.load(
 					slotPlugin,
 					slotConfigs[slotPlugin.name],
@@ -515,7 +581,7 @@ export class StoryPluginAssembler {
 						{ store, prompt: options.characterPrompt },
 					],
 					[codexConstantSlotPlugin, { store }],
-					[codexDynamicSlotPlugin, { store }],
+					[codexDynamicSlotPlugin, { store, turnCache }],
 				] as const) {
 					const status = await kernel.load(plugin, config);
 					if (status.state !== "active") {

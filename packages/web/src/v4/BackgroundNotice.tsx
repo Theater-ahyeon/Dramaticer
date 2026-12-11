@@ -1,9 +1,10 @@
 import type { LlmModelRole } from "@dramaticer/core";
 import type { BackgroundHealthView } from "@dramaticer/protocol";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { MODEL_ROLE_CHOICES } from "./channels-form";
 import { TLink, sp } from "./ui";
+import { useServerEvents } from "./useServerEvents";
 
 // 后台失败可见（refactor/03）：后台任务连续因为渠道失败而出错时，故事页顶部显示
 // 「后台任务连续失败 N 次」与原因；后台恢复后自动消失，关掉的同一条不再出现。
@@ -57,6 +58,31 @@ export function BackgroundNotice({
 		readDismissed(storyId),
 	);
 
+	const loadRef = useRef<() => void>(() => {});
+	const sseActive = useServerEvents(
+		storyId || null,
+		useCallback(
+			(event) => {
+				if (
+					event.storyId !== undefined &&
+					event.storyId !== null &&
+					event.storyId !== storyId
+				) {
+					return;
+				}
+				if (
+					event.kind === "jobs.updated" ||
+					event.kind === "channels.updated" ||
+					event.kind === "story.updated"
+				) {
+					loadRef.current();
+				}
+			},
+			[storyId],
+		),
+		providedHealth === undefined && storyId.length > 0,
+	);
+
 	// biome-ignore lint/correctness/useExhaustiveDependencies: tick 只用来触发重新读取
 	useEffect(() => {
 		if (providedHealth !== undefined) return;
@@ -71,13 +97,19 @@ export function BackgroundNotice({
 					// 读不到状态时不显示提示，不打扰正文。
 				});
 		};
+		loadRef.current = load;
 		load();
+		if (sseActive) {
+			return () => {
+				active = false;
+			};
+		}
 		const timer = window.setInterval(load, POLL_MS);
 		return () => {
 			active = false;
 			window.clearInterval(timer);
 		};
-	}, [storyId, tick, providedHealth]);
+	}, [storyId, tick, providedHealth, sseActive]);
 
 	if (health === null || !health.paused) return null;
 	const signature = signatureOf(health);

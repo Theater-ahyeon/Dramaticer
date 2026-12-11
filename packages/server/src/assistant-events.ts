@@ -1,4 +1,4 @@
-import type { ServerResponse } from "node:http";
+import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type AssistantEvent,
 	type JsonObject,
@@ -27,9 +27,11 @@ import {
 } from "@dramaticer/protocol";
 import {
 	type AssistantRouteOptions,
+	type AssistantStreamSession,
 	requireConversation,
 } from "./assistant-common.js";
-import { sendJson } from "./http.js";
+import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
+import { HttpError, sendJson } from "./http.js";
 import { fieldError } from "./routes-common.js";
 import type { SseStream } from "./sse.js";
 
@@ -81,23 +83,38 @@ export function handleConversationStatus(
 	id: string,
 ): void {
 	const conversation = requireConversation(options.store, id);
+	const session = options.runs.getSession(id);
+	const dbLastSeq = options.store.countAssistantEvents(id);
 	const body: AssistantConversationStatusView = {
 		conversationId: conversation.id,
 		status: conversation.status,
-		lastEventSeq: options.store.countAssistantEvents(id),
+		lastEventSeq: Math.max(dbLastSeq, session?.lastSeq ?? 0),
 		updatedAt: conversation.updatedAt,
 		lastMessageAt: conversation.lastMessageAt,
+		...(session === null
+			? { active: false, streamId: null, firstSeq: 0, lastSeq: 0 }
+			: {
+					active: !session.isFinished,
+					streamId: session.publicRunId,
+					firstSeq: session.firstSeq,
+					lastSeq: session.lastSeq,
+				}),
 	};
 	sendJson(res, 200, body);
 }
 
-export function handleConversationEvents(
+export async function handleConversationEvents(
+	req: IncomingMessage,
 	res: ServerResponse,
 	url: URL,
 	options: AssistantRouteOptions,
 	id: string,
-): void {
+): Promise<void> {
 	requireConversation(options.store, id);
+	if (wantsSseStream(req, url)) {
+		await handleConversationStream(req, res, url, options, id);
+		return;
+	}
 	const rawAfter = url.searchParams.get("after");
 	let after = 0;
 	if (rawAfter !== null && rawAfter.length > 0) {
@@ -114,6 +131,68 @@ export function handleConversationEvents(
 		events,
 	};
 	sendJson(res, 200, body);
+}
+
+export async function handleConversationStream(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	options: AssistantRouteOptions,
+	id: string,
+): Promise<void> {
+	requireConversation(options.store, id);
+	const fromSeq = resolveResumeFromSeq(req, url);
+	const runIdParam = url.searchParams.get("runId");
+	const runId =
+		runIdParam !== null && runIdParam.trim().length > 0
+			? runIdParam.trim()
+			: undefined;
+	const attached = options.runs.attachStream(id, res, {
+		fromSeq,
+		...(runId === undefined ? {} : { runId }),
+	});
+	if (attached === null) {
+		throw new HttpError(404, "not_found", "当前助手会话没有可续接的生成流");
+	}
+	await attached;
+}
+
+export function emitAssistantSseToSession(
+	session: AssistantStreamSession,
+	event: AssistantSseEvent,
+): void {
+	switch (event.event) {
+		case ASSISTANT_SSE_EVENT_NAMES.started:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.textDelta:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.thinkingDelta:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.toolCall:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.toolResult:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.permissionDenied:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.usage:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.compaction:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.completed:
+			session.emit(event.event, event.data);
+			return;
+		case ASSISTANT_SSE_EVENT_NAMES.error:
+			session.emit(event.event, event.data);
+			return;
+	}
 }
 
 export function appendCompactionEvent(

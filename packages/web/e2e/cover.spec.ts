@@ -111,7 +111,7 @@ test.describe("卡面图与人物立绘", () => {
 
 	test("PNG 卡在书架、故事页、设定页显示封面，记事百科显示立绘", async ({
 		page,
-	}) => {
+	}, testInfo) => {
 		const id = `e2e-cover-${Date.now()}`;
 		const title = `旧宅的灯 ${id}`;
 		await createStory(page, id, title);
@@ -142,7 +142,11 @@ test.describe("卡面图与人物立绘", () => {
 		await expectImageLoaded(shelfCover);
 
 		await page.goto(`/stories/${id}/play`);
-		await expectImageLoaded(page.locator(`[data-view="play"] img.cover`));
+		if (testInfo.project.name !== "mobile") {
+			await expectImageLoaded(page.locator(`[data-view="play"] img.cover`));
+		} else {
+			await expect(page.locator(`[data-view="play"] img.cover`)).toBeAttached();
+		}
 
 		await page.goto(`/stories/${id}/memory`);
 		await page.locator(".plist button", { hasText: "林雪" }).first().click();

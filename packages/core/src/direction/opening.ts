@@ -147,6 +147,54 @@ export interface OpeningInput {
 	readonly knownNames: OpeningKnownNames;
 }
 
+const MAX_OPENING_LORE_CHARS = 6_000;
+const MAX_OPENING_SINGLE_LORE_CHARS = 2_000;
+const MAX_OPENING_CHAR_PROMPT_CHARS = 6_000;
+
+function stripOpeningTemplateNoise(text: string): string {
+	return text
+		.replace(/\{\{\/\/[\s\S]*?\}\}/g, "")
+		.replace(/<%[\s\S]*?%>/g, "")
+		.trim();
+}
+
+function isTemplateScriptLoreEntry(content: string): boolean {
+	if (/^\s*@@preprocessing\b/m.test(content)) return true;
+	if (!/<%[\s\S]*?%>/.test(content)) return false;
+	const cleaned = stripOpeningTemplateNoise(content);
+	if (cleaned.length < 16) return true;
+	return 1 - cleaned.length / Math.max(1, content.length) > 0.4;
+}
+
+function selectBoundedOpeningLore(entries: readonly LoreEntry[]): LoreEntry[] {
+	const usable = entries
+		.map((entry, idx) => {
+			if (isTemplateScriptLoreEntry(entry.content)) return null;
+			const cleaned = stripOpeningTemplateNoise(entry.content);
+			if (cleaned.length === 0) return null;
+			const bounded =
+				cleaned.length > MAX_OPENING_SINGLE_LORE_CHARS
+					? `${cleaned.slice(0, MAX_OPENING_SINGLE_LORE_CHARS)}…`
+					: cleaned;
+			return {
+				entry: { ...entry, content: bounded },
+				idx,
+				len: bounded.length,
+			};
+		})
+		.filter((item): item is NonNullable<typeof item> => item !== null)
+		.sort((a, b) => a.len - b.len || a.idx - b.idx);
+	const kept: LoreEntry[] = [];
+	let used = 0;
+	for (const item of usable) {
+		if (used + item.len > MAX_OPENING_LORE_CHARS && kept.length > 0) break;
+		kept.push(item.entry);
+		used += item.len;
+		if (used >= MAX_OPENING_LORE_CHARS) break;
+	}
+	return kept;
+}
+
 /**
  * 收集生成开局包需要的输入。故事还没有角色卡与常驻世界书时返回 null，
  * 因为没有可用素材；玩家开场白只作补充，不单独触发生成。
@@ -156,11 +204,31 @@ export function collectOpeningInput(
 	storyId: string,
 ): OpeningInput | null {
 	const settings = store.getStorySettings(storyId);
-	const characterPrompt = settings.characterPrompt ?? "";
-	const loreEntries = store
+	const rawCharacterPrompt = settings.characterPrompt ?? "";
+	const cleanedPrompt = stripOpeningTemplateNoise(rawCharacterPrompt);
+	const characterPrompt =
+		cleanedPrompt.length > MAX_OPENING_CHAR_PROMPT_CHARS
+			? `${cleanedPrompt.slice(0, MAX_OPENING_CHAR_PROMPT_CHARS)}…`
+			: cleanedPrompt;
+	const allConstantLore = store
 		.listLoreEntries(storyId)
 		.filter((entry) => entry.constant);
-	if (characterPrompt.trim().length === 0 && loreEntries.length === 0) {
+	const loreEntries = selectBoundedOpeningLore(allConstantLore);
+	const path = store.getPathToHead(storyId);
+	const openingNode =
+		path.find((node) => node.role === "user" && node.raw.trim().length > 0) ??
+		null;
+	const promptBodyOnly = characterPrompt
+		.replace(/^你扮演的角色[：:][^\n]*\n*/u, "")
+		.trim();
+	// 所有常驻条目均为模板脚本且角色卡无描述正文与玩家开场白时，跳过开局包生成，避免发送脚本空壳。
+	if (
+		(characterPrompt.length === 0 && loreEntries.length === 0) ||
+		(allConstantLore.length > 0 &&
+			loreEntries.length === 0 &&
+			promptBodyOnly.length === 0 &&
+			openingNode === null)
+	) {
 		return null;
 	}
 	const templateId = settings.templateId ?? DEFAULT_CONTEXT_TEMPLATE_ID;
@@ -171,16 +239,12 @@ export function collectOpeningInput(
 	if (settings.templateId !== null && template === null) {
 		throw new Error(`上下文模板不存在：${settings.templateId}`);
 	}
-	const path = store.getPathToHead(storyId);
-	const openingNode =
-		path.find((node) => node.role === "user" && node.raw.trim().length > 0) ??
-		null;
 	const knownNames = collectKnownNames(
 		store,
 		storyId,
 		settings.cardName,
 		characterPrompt,
-		loreEntries,
+		allConstantLore,
 	);
 	const hash = createHash("sha256")
 		.update(

@@ -193,6 +193,10 @@ namespace DramaticerLauncher
                 StandardOutputEncoding = Encoding.UTF8,
                 StandardErrorEncoding = Encoding.UTF8
             };
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("NODE_USE_ENV_PROXY")))
+            {
+                psi.EnvironmentVariables["NODE_USE_ENV_PROXY"] = "1";
+            }
 
             var child = new Process { StartInfo = psi, EnableRaisingEvents = true };
             child.OutputDataReceived += (s, e) =>

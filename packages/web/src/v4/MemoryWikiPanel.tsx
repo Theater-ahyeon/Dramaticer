@@ -1,6 +1,12 @@
-import type { NotebookHistoryView } from "@dramaticer/protocol";
+import type {
+	CharacterVisualProfileRecord,
+	NotebookHistoryView,
+	WorldCodexView,
+} from "@dramaticer/protocol";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { MemoryCodexStaticProfileCard } from "./MemorySubViews";
+import { segmentTextWithEntities } from "./entity-matcher";
 import {
 	localizeMemoryParagraph,
 	localizeSegmentName,
@@ -87,28 +93,17 @@ function linkify(
 	self: string,
 	open: (id: string) => void,
 ): ReactNode[] {
-	const names = pages
-		.filter((page) => page.id !== self && page.name.length > 1)
-		.map((page) => ({ id: page.id, name: page.name }))
-		.sort((left, right) => right.name.length - left.name.length);
-	const out: ReactNode[] = [];
-	let rest = text;
-	let guard = 0;
-	while (rest.length > 0 && guard < 200) {
-		guard += 1;
-		let best: { index: number; id: string; name: string } | null = null;
-		for (const item of names) {
-			const index = rest.indexOf(item.name);
-			if (index >= 0 && (best === null || index < best.index)) {
-				best = { index, ...item };
-			}
-		}
-		if (best === null) break;
-		if (best.index > 0) out.push(rest.slice(0, best.index));
-		const target = best.id;
-		out.push(
+	const segments = segmentTextWithEntities(text, pages, {
+		excludeId: self,
+		minLength: 2,
+		maxMatches: 200,
+	});
+	return segments.map((seg, index) => {
+		if (seg.kind === "text") return seg.text;
+		const target = seg.match.entityId;
+		return (
 			<a
-				key={`${guard}-${target}`}
+				key={`${index + 1}-${target}`}
 				href={`#${target}`}
 				onClick={(event) => {
 					event.preventDefault();
@@ -116,13 +111,10 @@ function linkify(
 					open(target);
 				}}
 			>
-				{best.name}
-			</a>,
+				{seg.match.matchedText}
+			</a>
 		);
-		rest = rest.slice(best.index + best.name.length);
-	}
-	if (rest.length > 0) out.push(rest);
-	return out;
+	});
 }
 
 /** 百科简介在展示时清掉卡模板的痕迹：作者注释、包裹标签与 Markdown 记号。存储值不动。 */
@@ -457,8 +449,12 @@ export function MemoryWikiPanel({
 	page,
 	pageId,
 	pageParam,
+	codex = null,
+	visualProfiles = null,
 	onSelectPage,
 	onReload,
+	onReloadCodex,
+	onSaveVisualProfile,
 	onWrite,
 	problem,
 }: {
@@ -467,8 +463,16 @@ export function MemoryWikiPanel({
 	readonly page: Page | null;
 	readonly pageId: string | null;
 	readonly pageParam: string | null;
+	readonly codex?: WorldCodexView | null;
+	readonly visualProfiles?: readonly CharacterVisualProfileRecord[] | null;
 	readonly onSelectPage: (id: string) => void;
 	readonly onReload: () => void;
+	readonly onReloadCodex?: () => void;
+	readonly onSaveVisualProfile?: (
+		character: string,
+		base: readonly string[],
+		defaultOutfit: string,
+	) => Promise<void>;
 	readonly onWrite: WriteMemoryFn;
 	readonly problem: ProblemRenderer;
 }) {
@@ -484,6 +488,16 @@ export function MemoryWikiPanel({
 	const [confirmResetLeadId, setConfirmResetLeadId] = useState<string | null>(
 		null,
 	);
+	const [editingVisualDna, setEditingVisualDna] = useState(false);
+	const [visualBaseDraft, setVisualBaseDraft] = useState("");
+	const [visualOutfitDraft, setVisualOutfitDraft] = useState("");
+	const [savingVisual, setSavingVisual] = useState(false);
+
+	const selectedPageId = page?.id ?? null;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换实体页时重置视觉 DNA 编辑态
+	useEffect(() => {
+		setEditingVisualDna(false);
+	}, [selectedPageId]);
 
 	const notebookNames = new Set(data.notebook.map((item) => item.name));
 	const isAppeared = (item: Page): boolean =>
@@ -725,264 +739,411 @@ export function MemoryWikiPanel({
 							</button>
 						</div>
 					</div>
-					<LinkedText
-						className="lead"
-						text={page.lead}
-						placeholder="（还没有简介，点这里写一句）"
-						formatText={formatWikiLead}
-						pages={data.pages}
-						self={page.id}
-						open={handleOpenLinkedPage}
-						onCommit={(text) =>
-							void onWrite(
-								`${page.id}|lead`,
-								"/memory/edit",
-								{
-									kind: "wiki",
-									target: `${page.id}|lead`,
-									value: { text },
-								},
-								{
-									path: "/memory/edit",
-									body: {
+					<section
+						aria-label="静态设定（不随剧情覆写）"
+						data-testid="wiki-static-section"
+					>
+						<h3>静态设定（不随剧情覆写）</h3>
+						<LinkedText
+							className="lead"
+							text={page.lead}
+							placeholder="（还没有简介，点这里写一句）"
+							formatText={formatWikiLead}
+							pages={data.pages}
+							self={page.id}
+							open={handleOpenLinkedPage}
+							onCommit={(text) =>
+								void onWrite(
+									`${page.id}|lead`,
+									"/memory/edit",
+									{
 										kind: "wiki",
 										target: `${page.id}|lead`,
-										reset: true,
+										value: { text },
 									},
-								},
-							)
-						}
-					/>
-					<div className="lead-meta">
-						<span className="num">来自设定</span>
-						{page.leadLocked ? (
-							<>
-								<button
-									type="button"
-									className="lock"
-									aria-pressed="true"
-									title="解除锁定（保留当前内容，允许后台继续更新）"
-									onClick={() => {
-										setConfirmResetLeadId(null);
-										void onWrite(`${page.id}|lead`, "/memory/edit", {
+									{
+										path: "/memory/edit",
+										body: {
 											kind: "wiki",
 											target: `${page.id}|lead`,
-											locked: false,
-										});
-									}}
-								>
-									已锁定
-								</button>
-								{confirmResetLeadId === page.id ? (
-									<span className="inline-confirm">
+											reset: true,
+										},
+									},
+								)
+							}
+						/>
+						<div className="lead-meta">
+							<span className="num">来自设定</span>
+							{page.leadLocked ? (
+								<>
+									<button
+										type="button"
+										className="lock"
+										aria-pressed="true"
+										title="解除锁定（保留当前内容，允许后台继续更新）"
+										onClick={() => {
+											setConfirmResetLeadId(null);
+											void onWrite(`${page.id}|lead`, "/memory/edit", {
+												kind: "wiki",
+												target: `${page.id}|lead`,
+												locked: false,
+											});
+										}}
+									>
+										已锁定
+									</button>
+									{confirmResetLeadId === page.id ? (
+										<span className="inline-confirm">
+											<button
+												type="button"
+												className="btn ghost sm"
+												onClick={() => setConfirmResetLeadId(null)}
+											>
+												取消
+											</button>
+											<button
+												type="button"
+												className="btn sm danger-text"
+												onClick={() => {
+													setConfirmResetLeadId(null);
+													void onWrite(`${page.id}|lead`, "/memory/edit", {
+														kind: "wiki",
+														target: `${page.id}|lead`,
+														reset: true,
+													});
+												}}
+											>
+												确认恢复默认
+											</button>
+										</span>
+									) : (
 										<button
 											type="button"
 											className="btn ghost sm"
-											onClick={() => setConfirmResetLeadId(null)}
+											title="清除手动修改并恢复默认简介"
+											onClick={() => setConfirmResetLeadId(page.id)}
 										>
-											取消
+											恢复默认
 										</button>
-										<button
-											type="button"
-											className="btn sm danger-text"
-											onClick={() => {
-												setConfirmResetLeadId(null);
-												void onWrite(`${page.id}|lead`, "/memory/edit", {
-													kind: "wiki",
-													target: `${page.id}|lead`,
-													reset: true,
-												});
+									)}
+								</>
+							) : (
+								<button
+									type="button"
+									className="lock st-edit-ctrl"
+									aria-pressed="false"
+									onClick={() =>
+										void onWrite(`${page.id}|lead`, "/memory/edit", {
+											kind: "wiki",
+											target: `${page.id}|lead`,
+											value: { text: page.lead },
+										})
+									}
+								>
+									锁定
+								</button>
+							)}
+						</div>
+						{problem(`${page.id}|lead`)}
+						{(() => {
+							const codexProfile =
+								codex?.profiles.find(
+									(item) =>
+										item.entityId === page.id ||
+										item.name === page.name ||
+										item.aliases.includes(page.name),
+								) ?? null;
+							return (
+								<MemoryCodexStaticProfileCard
+									storyId={storyId}
+									entityName={page.name}
+									entityKind={page.kind}
+									profile={codexProfile}
+									codexEnabled={codex?.worldCodexEnabled === true}
+									onReloadCodex={onReloadCodex}
+								/>
+							);
+						})()}
+						{(() => {
+							const visualRecord =
+								visualProfiles?.find((item) => item.character === page.name) ??
+								null;
+							if (visualRecord === null) return null;
+							return (
+								<div
+									className="mem-box mem-col"
+									data-testid="wiki-visual-dna-card"
+									style={{ marginTop: 10 }}
+								>
+									<div className="mem-between">
+										<div className="mem-row">
+											<strong>视觉 DNA</strong>
+											{visualRecord.profile.locked ? (
+												<span className="pill gold">已锁定</span>
+											) : null}
+										</div>
+										{onSaveVisualProfile !== undefined ? (
+											<button
+												type="button"
+												className="btn ghost sm"
+												aria-expanded={editingVisualDna}
+												onClick={() => {
+													if (!editingVisualDna) {
+														setVisualBaseDraft(
+															visualRecord.profile.base.join(", "),
+														);
+														setVisualOutfitDraft(
+															visualRecord.profile.defaultOutfit,
+														);
+													}
+													setEditingVisualDna((v) => !v);
+												}}
+											>
+												{editingVisualDna ? "收起" : "编辑视觉 DNA"}
+											</button>
+										) : null}
+									</div>
+									{!editingVisualDna ? (
+										<div className="mem-col mem-xs">
+											<p style={{ margin: 0 }}>
+												<span className="muted">固定特征：</span>
+												{visualRecord.profile.base.length > 0
+													? visualRecord.profile.base.join(", ")
+													: "未填写"}
+											</p>
+											{visualRecord.profile.defaultOutfit.trim() !== "" ? (
+												<p style={{ margin: 0 }}>
+													<span className="muted">默认服装：</span>
+													{visualRecord.profile.defaultOutfit}
+												</p>
+											) : null}
+										</div>
+									) : (
+										<form
+											className="mem-col"
+											onSubmit={(event) => {
+												event.preventDefault();
+												if (onSaveVisualProfile === undefined || savingVisual) {
+													return;
+												}
+												const nextBase = visualBaseDraft
+													.split(/[,，\n]+/)
+													.map((item) => item.trim())
+													.filter((item) => item.length > 0);
+												setSavingVisual(true);
+												void onSaveVisualProfile(
+													page.name,
+													nextBase,
+													visualOutfitDraft.trim(),
+												)
+													.then(() => {
+														setEditingVisualDna(false);
+														toast("视觉 DNA 已保存并锁定");
+													})
+													.catch((error: unknown) => toast(errorText(error)))
+													.finally(() => setSavingVisual(false));
 											}}
 										>
-											确认恢复默认
-										</button>
-									</span>
-								) : (
-									<button
-										type="button"
-										className="btn ghost sm"
-										title="清除手动修改并恢复默认简介"
-										onClick={() => setConfirmResetLeadId(page.id)}
-									>
-										恢复默认
-									</button>
-								)}
-							</>
-						) : (
-							<button
-								type="button"
-								className="lock st-edit-ctrl"
-								aria-pressed="false"
-								onClick={() =>
-									void onWrite(`${page.id}|lead`, "/memory/edit", {
-										kind: "wiki",
-										target: `${page.id}|lead`,
-										value: { text: page.lead },
-									})
-								}
-							>
-								锁定
-							</button>
-						)}
-					</div>
-					{problem(`${page.id}|lead`)}
-					{(() => {
-						const note = data.notebook.find((item) => item.name === page.name);
-						return (
-							<>
-								{note === undefined ? null : (
-									<NotebookBlock
-										key={note.versionId}
-										storyId={storyId}
-										page={note}
-										onChanged={onReload}
-										editMode={editMode}
-										duplicateBase={
-											note.base.trim() !== "" &&
-											note.base.trim() === page.lead.trim()
-										}
-									/>
-								)}
-								{page.sections.map((section) => (
-									<Fragment key={section.title}>
-										<h3>
-											{note !== undefined && section.title === "现在"
-												? "状态与事实"
-												: section.title}
-										</h3>
-										{section.statements.map((statement) => {
-											const target = `${page.id}|${statement.id}`;
-											return (
-												<div
-													className={statement.old ? "st old" : "st"}
-													key={statement.id}
+											<input
+												type="text"
+												className="v4in"
+												aria-label="视觉固定特征标签"
+												placeholder="固定特征标签（英文逗号隔开）"
+												value={visualBaseDraft}
+												onChange={(event) =>
+													setVisualBaseDraft(event.target.value)
+												}
+											/>
+											<input
+												type="text"
+												className="v4in"
+												aria-label="默认服装"
+												placeholder="默认服装"
+												value={visualOutfitDraft}
+												onChange={(event) =>
+													setVisualOutfitDraft(event.target.value)
+												}
+											/>
+											<div className="mem-row">
+												<button
+													type="submit"
+													className="btn gold sm"
+													disabled={savingVisual}
 												>
-													<LinkedText
-														text={localizeWikiStatementText(statement.text)}
-														pages={data.pages}
-														self={page.id}
-														open={handleOpenLinkedPage}
-														onCommit={(text) =>
-															void onWrite(
-																target,
-																"/memory/edit",
-																{ kind: "wiki", target, value: { text } },
-																{
-																	path: "/memory/edit",
-																	body: { kind: "wiki", target, reset: true },
-																},
-															)
-														}
-													/>
-													<div className="m">
-														{(() => {
-															const targetFloor =
-																statement.old &&
-																statement.validUntilFloor !== null
-																	? statement.validUntilFloor
-																	: statement.floorNo;
-															const floorText =
-																statement.old &&
-																statement.validUntilFloor !== null
-																	? `至第 ${statement.validUntilFloor} 楼`
-																	: statement.floorNo === null
-																		? ""
-																		: `第 ${statement.floorNo} 楼`;
-															if (floorText === "") return null;
-															if (targetFloor !== null && targetFloor > 0) {
-																return (
-																	<TLink
-																		className="num mem-floor-link"
-																		to={playFloorPath(storyId, targetFloor)}
-																		title={`跳转到正文第 ${targetFloor} 楼`}
-																	>
-																		{floorText}
-																	</TLink>
-																);
+													{savingVisual ? "保存中…" : "保存视觉 DNA"}
+												</button>
+											</div>
+										</form>
+									)}
+								</div>
+							);
+						})()}
+					</section>
+					<section
+						aria-label="当前演进（自动记录+玩家锁）"
+						data-testid="wiki-dynamic-section"
+					>
+						<h3>当前演进（自动记录+玩家锁）</h3>
+						{(() => {
+							const note = data.notebook.find(
+								(item) => item.name === page.name,
+							);
+							return (
+								<>
+									{note === undefined ? null : (
+										<NotebookBlock
+											key={note.versionId}
+											storyId={storyId}
+											page={note}
+											onChanged={onReload}
+											editMode={editMode}
+											duplicateBase={
+												note.base.trim() !== "" &&
+												note.base.trim() === page.lead.trim()
+											}
+										/>
+									)}
+									{page.sections.map((section) => (
+										<Fragment key={section.title}>
+											<h3>
+												{note !== undefined && section.title === "现在"
+													? "状态与事实"
+													: section.title}
+											</h3>
+											{section.statements.map((statement) => {
+												const target = `${page.id}|${statement.id}`;
+												return (
+													<div
+														className={statement.old ? "st old" : "st"}
+														key={statement.id}
+													>
+														<LinkedText
+															text={localizeWikiStatementText(statement.text)}
+															pages={data.pages}
+															self={page.id}
+															open={handleOpenLinkedPage}
+															onCommit={(text) =>
+																void onWrite(
+																	target,
+																	"/memory/edit",
+																	{ kind: "wiki", target, value: { text } },
+																	{
+																		path: "/memory/edit",
+																		body: { kind: "wiki", target, reset: true },
+																	},
+																)
 															}
-															return <span className="num">{floorText}</span>;
-														})()}
-														{statement.source === "player" ? (
-															<span className="pill gold src">你改的</span>
-														) : (
-															<span className="pill mute src st-edit-ctrl">
-																自动
-															</span>
-														)}
-														{buildStatementMetaTags(statement).map((tag) => (
-															<span key={tag} className="pill mute">
-																{tag}
-															</span>
-														))}
-														{statement.quote === null ? null : (
-															<button
-																type="button"
-																className="btn ghost sm"
-																aria-expanded={raw.has(target)}
-																onClick={() => {
-																	const next = new Set(raw);
-																	if (next.has(target)) next.delete(target);
-																	else next.add(target);
-																	setRaw(next);
-																}}
-															>
-																{raw.has(target) ? "收起原文" : "原文"}
-															</button>
-														)}
-														<span className="st-ops">
-															<button
-																type="button"
-																className={
-																	statement.locked
-																		? "lock"
-																		: "lock st-edit-ctrl"
+														/>
+														<div className="m">
+															{(() => {
+																const targetFloor =
+																	statement.old &&
+																	statement.validUntilFloor !== null
+																		? statement.validUntilFloor
+																		: statement.floorNo;
+																const floorText =
+																	statement.old &&
+																	statement.validUntilFloor !== null
+																		? `至第 ${statement.validUntilFloor} 楼`
+																		: statement.floorNo === null
+																			? ""
+																			: `第 ${statement.floorNo} 楼`;
+																if (floorText === "") return null;
+																if (targetFloor !== null && targetFloor > 0) {
+																	return (
+																		<TLink
+																			className="num mem-floor-link"
+																			to={playFloorPath(storyId, targetFloor)}
+																			title={`跳转到正文第 ${targetFloor} 楼`}
+																		>
+																			{floorText}
+																		</TLink>
+																	);
 																}
-																aria-pressed={statement.locked}
-																onClick={() =>
-																	void onWrite(target, "/memory/edit", {
-																		kind: "wiki",
-																		target,
-																		locked: !statement.locked,
-																	})
-																}
-															>
-																{statement.locked ? "已锁定" : "锁定"}
-															</button>
-															<button
-																type="button"
-																className="btn ghost sm st-edit-ctrl"
-																onClick={() =>
-																	void onWrite(
-																		target,
-																		"/memory/edit",
-																		{ kind: "wiki", target, disabled: true },
-																		{
-																			path: "/memory/edit",
-																			body: {
-																				kind: "wiki",
-																				target,
-																				disabled: false,
+																return <span className="num">{floorText}</span>;
+															})()}
+															{statement.source === "player" ? (
+																<span className="pill gold src">你改的</span>
+															) : (
+																<span className="pill mute src st-edit-ctrl">
+																	自动
+																</span>
+															)}
+															{buildStatementMetaTags(statement).map((tag) => (
+																<span key={tag} className="pill mute">
+																	{tag}
+																</span>
+															))}
+															{statement.quote === null ? null : (
+																<button
+																	type="button"
+																	className="btn ghost sm"
+																	aria-expanded={raw.has(target)}
+																	onClick={() => {
+																		const next = new Set(raw);
+																		if (next.has(target)) next.delete(target);
+																		else next.add(target);
+																		setRaw(next);
+																	}}
+																>
+																	{raw.has(target) ? "收起原文" : "原文"}
+																</button>
+															)}
+															<span className="st-ops">
+																<button
+																	type="button"
+																	className={
+																		statement.locked
+																			? "lock"
+																			: "lock st-edit-ctrl"
+																	}
+																	aria-pressed={statement.locked}
+																	onClick={() =>
+																		void onWrite(target, "/memory/edit", {
+																			kind: "wiki",
+																			target,
+																			locked: !statement.locked,
+																		})
+																	}
+																>
+																	{statement.locked ? "已锁定" : "锁定"}
+																</button>
+																<button
+																	type="button"
+																	className="btn ghost sm st-edit-ctrl"
+																	onClick={() =>
+																		void onWrite(
+																			target,
+																			"/memory/edit",
+																			{ kind: "wiki", target, disabled: true },
+																			{
+																				path: "/memory/edit",
+																				body: {
+																					kind: "wiki",
+																					target,
+																					disabled: false,
+																				},
 																			},
-																		},
-																	)
-																}
-															>
-																删掉
-															</button>
-														</span>
+																		)
+																	}
+																>
+																	删掉
+																</button>
+															</span>
+														</div>
+														{statement.quote !== null && raw.has(target) ? (
+															<div className="raw">{statement.quote}</div>
+														) : null}
+														{problem(target)}
 													</div>
-													{statement.quote !== null && raw.has(target) ? (
-														<div className="raw">{statement.quote}</div>
-													) : null}
-													{problem(target)}
-												</div>
-											);
-										})}
-									</Fragment>
-								))}
-							</>
-						);
-					})()}
+												);
+											})}
+										</Fragment>
+									))}
+								</>
+							);
+						})()}
+					</section>
 				</article>
 			)}
 		</div>

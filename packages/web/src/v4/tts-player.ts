@@ -8,6 +8,7 @@ import { reducedMotion } from "./stage";
 import { errorText } from "./ui";
 
 export const TTS_AUTO_CONTINUE_KEY = "dramaticer.ttsAutoContinue";
+export const TTS_AUTO_FLOORS_KEY = "dramaticer.ttsAutoContinueFloors";
 
 export function loadTtsAutoContinue(): boolean {
 	try {
@@ -20,6 +21,22 @@ export function loadTtsAutoContinue(): boolean {
 export function saveTtsAutoContinue(enabled: boolean): void {
 	try {
 		localStorage.setItem(TTS_AUTO_CONTINUE_KEY, enabled ? "1" : "0");
+	} catch {
+		// 隐私模式下仅当次会话生效。
+	}
+}
+
+export function loadTtsAutoContinueFloors(): boolean {
+	try {
+		return localStorage.getItem(TTS_AUTO_FLOORS_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function saveTtsAutoContinueFloors(enabled: boolean): void {
+	try {
+		localStorage.setItem(TTS_AUTO_FLOORS_KEY, enabled ? "1" : "0");
 	} catch {
 		// 隐私模式下仅当次会话生效。
 	}
@@ -69,6 +86,7 @@ export interface TtsMiniBarSnapshot {
 	readonly status: TtsPlaybackStatus;
 	readonly speakerName: string;
 	readonly autoContinue: boolean;
+	readonly autoContinueFloors?: boolean;
 	readonly hasPrev: boolean;
 	readonly hasNext: boolean;
 }
@@ -95,6 +113,7 @@ export function areTtsMiniBarSnapshotsEqual(
 			a.status === b.status &&
 			a.speakerName === b.speakerName &&
 			a.autoContinue === b.autoContinue &&
+			(a.autoContinueFloors ?? false) === (b.autoContinueFloors ?? false) &&
 			a.hasPrev === b.hasPrev &&
 			a.hasNext === b.hasNext)
 	);
@@ -106,6 +125,9 @@ export function buildTtsMiniBarSnapshot(params: {
 	readonly floorNo: number | null;
 	readonly speakerName: string;
 	readonly autoContinue: boolean;
+	readonly autoContinueFloors?: boolean;
+	readonly hasPrevFloor?: boolean;
+	readonly hasNextFloor?: boolean;
 }): TtsMiniBarSnapshot {
 	const pos = params.paragraphs.findIndex(
 		(p) => p.paragraphIndex === params.playback.paragraphIndex,
@@ -119,8 +141,11 @@ export function buildTtsMiniBarSnapshot(params: {
 		status: params.playback.status,
 		speakerName: params.speakerName,
 		autoContinue: params.autoContinue,
-		hasPrev: pos > 0,
-		hasNext: pos >= 0 && pos < params.paragraphs.length - 1,
+		autoContinueFloors: params.autoContinueFloors === true,
+		hasPrev: pos > 0 || params.hasPrevFloor === true,
+		hasNext:
+			(pos >= 0 && pos < params.paragraphs.length - 1) ||
+			params.hasNextFloor === true,
 	};
 }
 

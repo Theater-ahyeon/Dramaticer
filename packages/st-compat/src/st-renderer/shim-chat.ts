@@ -147,18 +147,26 @@ export function buildShimChatRuntime(): string {
 			submitBtn.type = "submit";
 			form.appendChild(textarea);
 			form.appendChild(submitBtn);
-			form.addEventListener("submit", function (event) {
+			var sendingVirtualForm = false;
+			var dispatchVirtualSend = function (event) {
 				if (event && typeof event.preventDefault === "function") {
 					event.preventDefault();
 				}
+				if (sendingVirtualForm) return;
 				var value = String(textarea.value || "").trim();
 				if (value.length === 0) return;
+				sendingVirtualForm = true;
 				callBridge("sendMessage", value).then(function () {
 					textarea.value = "";
 				}).catch(function (err) {
 					report(err);
+				}).finally(function () {
+					sendingVirtualForm = false;
 				});
-			});
+			};
+			form.addEventListener("submit", dispatchVirtualSend);
+			// 许多酒馆卡片直接调用 $("#send_but").trigger("click") 或 send_but.click()，隐藏按钮不会触发 form submit，需同步监听 click。
+			submitBtn.addEventListener("click", dispatchVirtualSend);
 			formContainer.appendChild(form);
 		}
 		if (!document.getElementById("world_info_sort_order")) {

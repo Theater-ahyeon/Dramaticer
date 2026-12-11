@@ -92,7 +92,7 @@ function makeSettings(): StorySettings {
 }
 
 describe("主线 B2 + B3 交互去重与标准产品中文回归测试", () => {
-	it("PlayHeader 去重：不重复渲染桌面助手/检视按钮，并将模型与写法拆为独立链接", () => {
+	it("PlayHeader 去重：不重复渲染桌面助手/检视按钮，并以统一「模型 · 写法」配置胶囊就地切换", () => {
 		const html = renderToStaticMarkup(
 			<MemoryRouter>
 				<PlayHeader
@@ -117,8 +117,10 @@ describe("主线 B2 + B3 交互去重与标准产品中文回归测试", () => {
 		expect(html).not.toContain("head-desktop-tool");
 		expect(html).not.toContain("打开助手");
 		expect(html).not.toContain("打开检视器");
-		expect(html).toContain('href="/settings"');
-		expect(html).toContain('href="/stories/s1/prefs"');
+		expect(html).toContain('data-testid="turn-config-trigger"');
+		expect(html).toContain("claude-sonnet");
+		expect(html).toContain("快速");
+		expect(html).not.toContain('href="/stories/s1/prefs"');
 		expect(STEP_LABEL).toEqual({
 			advance: "单段",
 			quick: "本场",

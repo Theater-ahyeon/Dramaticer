@@ -9,6 +9,16 @@ interface EventSubscriber {
 
 const DEFAULT_EVENT_HUB_HEARTBEAT_MS = 25_000;
 const MAX_SUBSCRIBERS = 64;
+const JOBS_THROTTLE_MS = 300;
+
+interface PendingThrottledJob {
+	readonly key: string;
+	latestOptions: {
+		readonly storyId?: string | null;
+		readonly detail?: Readonly<Record<string, unknown>>;
+	};
+	timer: ReturnType<typeof setTimeout>;
+}
 
 /**
  * 轻量全局 SSE 失效事件总线（`GET /api/events`）：
@@ -18,6 +28,9 @@ export class ServerEventHub {
 	readonly #subscribers = new Set<EventSubscriber>();
 	readonly #heartbeatMs: number;
 	readonly #now: () => number;
+	readonly #versions = new Map<Exclude<ServerEventKind, "connected">, number>();
+	readonly #lastJobEmitAt = new Map<string, number>();
+	readonly #pendingJobs = new Map<string, PendingThrottledJob>();
 	#closed = false;
 
 	constructor(options?: {
@@ -30,6 +43,10 @@ export class ServerEventHub {
 
 	get subscriberCount(): number {
 		return this.#subscribers.size;
+	}
+
+	getVersion(kind: Exclude<ServerEventKind, "connected">): number {
+		return this.#versions.get(kind) ?? 0;
 	}
 
 	attach(
@@ -97,6 +114,67 @@ export class ServerEventHub {
 			readonly detail?: Readonly<Record<string, unknown>>;
 		},
 	): void {
+		if (this.#closed) return;
+		this.#versions.set(kind, (this.#versions.get(kind) ?? 0) + 1);
+		if (kind === "jobs.updated") {
+			this.#publishThrottledJob(options ?? {});
+			return;
+		}
+		this.#emitNow(kind, options);
+	}
+
+	#publishThrottledJob(options: {
+		readonly storyId?: string | null;
+		readonly detail?: Readonly<Record<string, unknown>>;
+	}): void {
+		const jobTag =
+			typeof options.detail?.jobId === "number" ||
+			typeof options.detail?.jobId === "string"
+				? String(options.detail.jobId)
+				: typeof options.detail?.kind === "string"
+					? options.detail.kind
+					: "story";
+		const key = `${options.storyId ?? "__global__"}:${jobTag}`;
+		const now = this.#now();
+		const lastAt = this.#lastJobEmitAt.get(key) ?? Number.NEGATIVE_INFINITY;
+		const elapsed = now - lastAt;
+		if (elapsed >= JOBS_THROTTLE_MS) {
+			const pending = this.#pendingJobs.get(key);
+			if (pending !== undefined) {
+				clearTimeout(pending.timer);
+				this.#pendingJobs.delete(key);
+			}
+			this.#lastJobEmitAt.set(key, now);
+			this.#emitNow("jobs.updated", options);
+			return;
+		}
+		const existing = this.#pendingJobs.get(key);
+		if (existing !== undefined) {
+			existing.latestOptions = options;
+			return;
+		}
+		const delay = Math.max(1, JOBS_THROTTLE_MS - elapsed);
+		const entry: PendingThrottledJob = {
+			key,
+			latestOptions: options,
+			timer: setTimeout(() => {
+				this.#pendingJobs.delete(key);
+				if (this.#closed) return;
+				this.#lastJobEmitAt.set(key, this.#now());
+				this.#emitNow("jobs.updated", entry.latestOptions);
+			}, delay),
+		};
+		entry.timer.unref?.();
+		this.#pendingJobs.set(key, entry);
+	}
+
+	#emitNow(
+		kind: Exclude<ServerEventKind, "connected">,
+		options?: {
+			readonly storyId?: string | null;
+			readonly detail?: Readonly<Record<string, unknown>>;
+		},
+	): void {
 		if (this.#closed || this.#subscribers.size === 0) return;
 		const payload: ServerEventPayload = {
 			kind,
@@ -129,6 +207,10 @@ export class ServerEventHub {
 	close(): void {
 		if (this.#closed) return;
 		this.#closed = true;
+		for (const pending of this.#pendingJobs.values()) {
+			clearTimeout(pending.timer);
+		}
+		this.#pendingJobs.clear();
 		for (const sub of [...this.#subscribers]) {
 			this.#detach(sub);
 			try {

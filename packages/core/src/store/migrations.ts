@@ -1,4 +1,5 @@
 import type Database from "better-sqlite3";
+import { buildBaselineStatements } from "./migrations-baseline.js";
 import {
 	BASE_MIGRATIONS,
 	buildMigrationsV11ToV20,
@@ -11,9 +12,14 @@ import { MIGRATIONS_V69_V86 } from "./migrations-v69-v86.js";
 import { MIGRATIONS_V100 } from "./migrations-v100.js";
 
 export type { Migration };
-export { BASE_MIGRATIONS };
+export { BASE_MIGRATIONS, buildBaselineStatements };
 
 export const DEFAULT_EMBEDDING_DIMENSIONS = 1024;
+
+const BASELINE_STATEMENTS_REGISTRY = new WeakMap<
+	readonly Migration[],
+	readonly string[]
+>();
 
 /**
  * vec0 的维度在创建表时固定，所以迁移列表按配置的 embedding 维度生成。
@@ -26,7 +32,7 @@ export function buildMigrations(
 	if (!Number.isInteger(embeddingDimensions) || embeddingDimensions < 1) {
 		throw new Error("embedding 维度必须是正整数");
 	}
-	return [
+	const migrations: readonly Migration[] = [
 		...BASE_MIGRATIONS,
 		...buildMigrationsV11ToV20(embeddingDimensions, options),
 		...MIGRATIONS_V21_V36,
@@ -36,11 +42,17 @@ export function buildMigrations(
 		...ARCHITECTURE_MIGRATIONS,
 		...MIGRATIONS_V100,
 	];
+	BASELINE_STATEMENTS_REGISTRY.set(
+		migrations,
+		buildBaselineStatements(embeddingDimensions, options),
+	);
+	return migrations;
 }
 
 export const MIGRATIONS: readonly Migration[] = buildMigrations();
 export const LATEST_SCHEMA_VERSION: number =
 	MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;
+
 function assertMigrationSequence(migrations: readonly Migration[]): void {
 	migrations.forEach((migration, index) => {
 		const expected = index + 1;
@@ -52,9 +64,15 @@ function assertMigrationSequence(migrations: readonly Migration[]): void {
 	});
 }
 
+export interface ApplyMigrationsOptions {
+	/** 强制按增量迁移逐版执行（用于严格等价性测试，绕过 BASELINE_DDL 快路径）。 */
+	readonly forceIncremental?: boolean;
+}
+
 export function applyMigrations(
 	db: Database.Database,
 	migrations: readonly Migration[] = MIGRATIONS,
+	options: ApplyMigrationsOptions = {},
 ): void {
 	assertMigrationSequence(migrations);
 	const latestVersion = migrations[migrations.length - 1]?.version ?? 0;
@@ -65,6 +83,21 @@ export function applyMigrations(
 		);
 	}
 	if (current === 0 && migrations.length > 0) {
+		// 必须在建表前设置 INCREMENTAL auto_vacuum，后续才能增量回收空闲页。
+		db.pragma("auto_vacuum = INCREMENTAL");
+		const baseline =
+			options.forceIncremental === true
+				? undefined
+				: BASELINE_STATEMENTS_REGISTRY.get(migrations);
+		if (baseline !== undefined) {
+			db.transaction(() => {
+				for (const statement of baseline) {
+					db.exec(statement);
+				}
+				db.pragma(`user_version = ${latestVersion}`);
+			})();
+			return;
+		}
 		// 全新库首次建表合并为单事务提交，消除 100+ 次独立 fsync 冷启动开销。
 		db.transaction(() => {
 			for (const migration of migrations) {

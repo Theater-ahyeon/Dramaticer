@@ -1,7 +1,8 @@
-import type { LedgerNumericBound } from "@dramaticer/protocol";
+import type { LedgerNumericBound, MemoryStateItem } from "@dramaticer/protocol";
 import { useCallback, useEffect, useId, useState } from "react";
 import { api } from "../api";
-import { errorText, useToast } from "./ui";
+import { LedgerFieldLocks } from "./LedgerFieldLocks";
+import { errorText, onStoryMutated, useToast } from "./ui";
 
 export interface LedgerBoundDraftRow {
 	readonly id: string;
@@ -81,9 +82,8 @@ function parseOptionalNumber(
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return { ok: true, value: undefined };
 	const num = Number(trimmed);
-	if (!Number.isFinite(num)) {
+	if (!Number.isFinite(num))
 		return { ok: false, error: `${label}必须是有效数字` };
-	}
 	return { ok: true, value: num };
 }
 
@@ -94,61 +94,48 @@ export function validateBoundsRows(
 	| { readonly ok: true; readonly bounds: Record<string, LedgerNumericBound> }
 	| { readonly ok: false; readonly error: string } {
 	const out: Record<string, LedgerNumericBound> = {};
+	const parseOpt = (raw: string, label: string) =>
+		parseOptionalNumber(raw, label);
+
 	for (let index = 0; index < rows.length; index += 1) {
 		const row = rows[index];
-		if (row === undefined) continue;
+		if (!row) continue;
 		const rowLabel = `第 ${index + 1} 条规则`;
 		const pattern = row.pattern.trim();
-		if (pattern.length === 0) {
-			return { ok: false, error: `${rowLabel}的路径模式不能为空` };
-		}
-		if (pattern.split(".").some((segment) => segment.length === 0)) {
+		if (!pattern) return { ok: false, error: `${rowLabel}的路径模式不能为空` };
+		if (pattern.split(".").some((s) => !s))
 			return {
 				ok: false,
 				error: `${rowLabel}的路径模式「${pattern}」包含空路径段`,
 			};
-		}
-		if (Object.hasOwn(out, pattern)) {
-			return {
-				ok: false,
-				error: `路径模式「${pattern}」重复，请合并或修改`,
-			};
-		}
-		const minRes = parseOptionalNumber(row.min, `${rowLabel}的最小值`);
+		if (Object.hasOwn(out, pattern))
+			return { ok: false, error: `路径模式「${pattern}」重复，请合并或修改` };
+		const minRes = parseOpt(row.min, `${rowLabel}的最小值`);
 		if (!minRes.ok) return minRes;
-		const maxRes = parseOptionalNumber(row.max, `${rowLabel}的最大值`);
+		const maxRes = parseOpt(row.max, `${rowLabel}的最大值`);
 		if (!maxRes.ok) return maxRes;
-		const deltaRes = parseOptionalNumber(
-			row.maxDeltaPerTurn,
-			`${rowLabel}的单轮最大变化`,
-		);
+		const deltaRes = parseOpt(row.maxDeltaPerTurn, `${rowLabel}的单轮最大变化`);
 		if (!deltaRes.ok) return deltaRes;
 		if (
 			minRes.value === undefined &&
 			maxRes.value === undefined &&
 			deltaRes.value === undefined
-		) {
+		)
 			return {
 				ok: false,
 				error: `${rowLabel}至少需要填写最小值、最大值或单轮最大变化之一`,
 			};
-		}
 		if (
 			minRes.value !== undefined &&
 			maxRes.value !== undefined &&
 			minRes.value > maxRes.value
-		) {
+		)
 			return {
 				ok: false,
 				error: `${rowLabel}的最小值（${minRes.value}）不能大于最大值（${maxRes.value}）`,
 			};
-		}
-		if (deltaRes.value !== undefined && deltaRes.value <= 0) {
-			return {
-				ok: false,
-				error: `${rowLabel}的单轮最大变化必须大于 0`,
-			};
-		}
+		if (deltaRes.value !== undefined && deltaRes.value <= 0)
+			return { ok: false, error: `${rowLabel}的单轮最大变化必须大于 0` };
 		out[pattern] = {
 			...(minRes.value === undefined ? {} : { min: minRes.value }),
 			...(maxRes.value === undefined ? {} : { max: maxRes.value }),
@@ -174,15 +161,33 @@ export function serializeBoundRows(
 	);
 }
 
-/** 数值台账上下限可视化配置面板：读写 `story_kv["ledger.numeric_bounds"]` 0-LLM 护栏。 */
+const BOUND_NUM_COLS: readonly {
+	readonly field: "min" | "max" | "maxDeltaPerTurn";
+	readonly label: string;
+	readonly cls: string;
+	readonly nonNeg?: boolean;
+}[] = [
+	{ field: "min", label: "最小值", cls: "bounds-in-num" },
+	{ field: "max", label: "最大值", cls: "bounds-in-num" },
+	{
+		field: "maxDeltaPerTurn",
+		label: "单轮最大变化",
+		cls: "bounds-in-delta",
+		nonNeg: true,
+	},
+];
+
+/** 数值台账上下限与字段锁定/覆盖可视化配置面板（零 LLM）。 */
 export function LedgerBoundsPanel({
 	storyId,
 	suggestedPaths = [],
 	initialBounds,
+	initialStateItems,
 }: {
 	readonly storyId: string;
 	readonly suggestedPaths?: readonly string[];
 	readonly initialBounds?: Readonly<Record<string, LedgerNumericBound>>;
+	readonly initialStateItems?: readonly MemoryStateItem[];
 }) {
 	const toast = useToast();
 	const datalistId = useId();
@@ -200,6 +205,10 @@ export function LedgerBoundsPanel({
 	const [formError, setFormError] = useState<string | null>(null);
 	const [savedMessage, setSavedMessage] = useState<string | null>(null);
 
+	const [stateItems, setStateItems] = useState<readonly MemoryStateItem[]>(
+		() => initialStateItems ?? [],
+	);
+
 	const dirty = !loading && serializeBoundRows(rows) !== savedSnapshot;
 
 	const loadBounds = useCallback(() => {
@@ -212,13 +221,29 @@ export function LedgerBoundsPanel({
 				setSavedSnapshot(serializeBoundRows(loaded));
 				setLoadError(null);
 			})
-			.catch((error: unknown) => {
-				setLoadError(errorText(error));
-			})
-			.finally(() => {
-				setLoading(false);
-			});
+			.catch((error: unknown) => setLoadError(errorText(error)))
+			.finally(() => setLoading(false));
 	}, [storyId]);
+
+	const loadStateItems = useCallback(() => {
+		if (initialStateItems !== undefined || !storyId) return Promise.resolve();
+		return api
+			.getStoryMemory(storyId)
+			.then((mem) => setStateItems(mem.state))
+			.catch(() => {});
+	}, [storyId, initialStateItems]);
+
+	useEffect(() => {
+		if (initialStateItems !== undefined) {
+			setStateItems(initialStateItems);
+			return;
+		}
+		if (initialBounds !== undefined) return;
+		void loadStateItems();
+		return onStoryMutated(storyId, () => {
+			void loadStateItems();
+		});
+	}, [storyId, initialBounds, initialStateItems, loadStateItems]);
 
 	useEffect(() => {
 		if (initialBounds !== undefined) return;
@@ -244,11 +269,10 @@ export function LedgerBoundsPanel({
 				max: String(template.max),
 				maxDeltaPerTurn: String(template.maxDeltaPerTurn),
 			};
-			if (existingIndex >= 0) {
+			if (existingIndex >= 0)
 				return prev.map((item, idx) =>
 					idx === existingIndex ? nextRow : item,
 				);
-			}
 			return [...prev, nextRow];
 		});
 	};
@@ -258,13 +282,7 @@ export function LedgerBoundsPanel({
 		setSavedMessage(null);
 		setRows((prev) => [
 			...prev,
-			{
-				id: nextRowId(),
-				pattern: "",
-				min: "",
-				max: "",
-				maxDeltaPerTurn: "",
-			},
+			{ id: nextRowId(), pattern: "", min: "", max: "", maxDeltaPerTurn: "" },
 		]);
 	};
 
@@ -319,36 +337,20 @@ export function LedgerBoundsPanel({
 
 	return (
 		<section
-			className="card"
+			className="card bounds-panel"
 			aria-label="数值范围限制"
 			data-testid="ledger-bounds-panel"
-			style={{ marginTop: 18, padding: 14, display: "grid", gap: 12 }}
 		>
-			<div
-				style={{
-					display: "flex",
-					flexWrap: "wrap",
-					alignItems: "center",
-					justifyContent: "space-between",
-					gap: 8,
-				}}
-			>
+			<div className="bounds-head">
 				<div>
-					<h3 style={{ margin: 0 }}>数值范围限制</h3>
-					<p className="muted" style={{ margin: "4px 0 0", fontSize: 13 }}>
+					<h3 className="bounds-title">数值范围限制</h3>
+					<p className="muted bounds-desc">
 						限定自动记录写入的数值上下限与单轮最大变化幅度（支持用{" "}
 						<code>*</code> 匹配单段路径，如 <code>*.好感度</code> 或{" "}
 						<code>character.*.hp</code>；不影响你的手动修改）。
 					</p>
 				</div>
-				<div
-					style={{
-						display: "flex",
-						flexWrap: "wrap",
-						alignItems: "center",
-						gap: 6,
-					}}
-				>
+				<div className="bounds-head-acts">
 					{dirty ? (
 						<span className="pill gold" data-testid="ledger-bounds-dirty">
 							有未保存修改
@@ -373,17 +375,8 @@ export function LedgerBoundsPanel({
 				</div>
 			</div>
 
-			<div
-				style={{
-					display: "flex",
-					flexWrap: "wrap",
-					alignItems: "center",
-					gap: 6,
-				}}
-			>
-				<span className="muted" style={{ fontSize: 12.5 }}>
-					常用模板：
-				</span>
+			<div className="bounds-templates">
+				<span className="muted bounds-tpl-label">常用模板：</span>
 				{LEDGER_BOUND_TEMPLATES.map((template) => (
 					<button
 						key={template.id}
@@ -398,17 +391,7 @@ export function LedgerBoundsPanel({
 			</div>
 
 			{loadError !== null ? (
-				<div
-					className="v4err"
-					role="alert"
-					style={{
-						display: "flex",
-						alignItems: "center",
-						justifyContent: "space-between",
-						gap: 8,
-						flexWrap: "wrap",
-					}}
-				>
+				<div className="v4err bounds-err-row" role="alert">
 					<span>读取数值规则失败：{loadError}</span>
 					<button
 						type="button"
@@ -419,25 +402,19 @@ export function LedgerBoundsPanel({
 					</button>
 				</div>
 			) : null}
-
 			{formError !== null ? (
 				<div className="v4err" role="alert">
 					{formError}
 				</div>
 			) : null}
-
 			{savedMessage !== null ? (
-				<output className="muted" style={{ fontSize: 13 }}>
-					{savedMessage}
-				</output>
+				<output className="muted bounds-saved-msg">{savedMessage}</output>
 			) : null}
 
 			{loading ? (
-				<p className="muted" style={{ margin: 0, fontSize: 13 }}>
-					正在读取数值范围规则…
-				</p>
+				<p className="muted bounds-empty-msg">正在读取数值范围规则…</p>
 			) : rows.length === 0 ? (
-				<p className="muted" style={{ margin: 0, fontSize: 13 }}>
+				<p className="muted bounds-empty-msg">
 					尚未配置数值范围规则。可点击上方「常用模板」一键填入，或点「新增规则」自定义。
 				</p>
 			) : (
@@ -458,64 +435,34 @@ export function LedgerBoundsPanel({
 									<td>
 										<input
 											type="text"
-											className="v4in"
+											className="v4in bounds-in-pattern"
 											list={suggestedPaths.length > 0 ? datalistId : undefined}
 											aria-label={`第 ${index + 1} 条规则的路径模式`}
 											placeholder="例：*.好感度"
-											style={{ width: "100%", minWidth: 140 }}
 											value={row.pattern}
 											disabled={saving}
-											onChange={(event) =>
-												updateRow(row.id, "pattern", event.target.value)
+											onChange={(e) =>
+												updateRow(row.id, "pattern", e.target.value)
 											}
 										/>
 									</td>
-									<td>
-										<input
-											type="number"
-											step="any"
-											className="v4in"
-											aria-label={`第 ${index + 1} 条规则的最小值`}
-											placeholder="不限"
-											style={{ width: 92 }}
-											value={row.min}
-											disabled={saving}
-											onChange={(event) =>
-												updateRow(row.id, "min", event.target.value)
-											}
-										/>
-									</td>
-									<td>
-										<input
-											type="number"
-											step="any"
-											className="v4in"
-											aria-label={`第 ${index + 1} 条规则的最大值`}
-											placeholder="不限"
-											style={{ width: 92 }}
-											value={row.max}
-											disabled={saving}
-											onChange={(event) =>
-												updateRow(row.id, "max", event.target.value)
-											}
-										/>
-									</td>
-									<td>
-										<input
-											type="number"
-											step="any"
-											min="0"
-											className="v4in"
-											aria-label={`第 ${index + 1} 条规则的单轮最大变化`}
-											placeholder="不限"
-											style={{ width: 100 }}
-											value={row.maxDeltaPerTurn}
-											disabled={saving}
-											onChange={(event) =>
-												updateRow(row.id, "maxDeltaPerTurn", event.target.value)
-											}
-										/>
-									</td>
+									{BOUND_NUM_COLS.map((col) => (
+										<td key={col.field}>
+											<input
+												type="number"
+												step="any"
+												min={col.nonNeg ? "0" : undefined}
+												className={`v4in ${col.cls}`}
+												aria-label={`第 ${index + 1} 条规则的${col.label}`}
+												placeholder="不限"
+												value={row[col.field]}
+												disabled={saving}
+												onChange={(e) =>
+													updateRow(row.id, col.field, e.target.value)
+												}
+											/>
+										</td>
+									))}
 									<td>
 										<button
 											type="button"
@@ -533,6 +480,12 @@ export function LedgerBoundsPanel({
 					</table>
 				</div>
 			)}
+
+			<LedgerFieldLocks
+				storyId={storyId}
+				stateItems={stateItems}
+				onReload={loadStateItems}
+			/>
 
 			{suggestedPaths.length > 0 ? (
 				<datalist id={datalistId}>

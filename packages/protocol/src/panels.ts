@@ -77,8 +77,10 @@ export type {
 	BlueprintSuggestionStatus,
 	ImportEntryKind,
 	ImportMode,
+	JsonValue,
 	LedgerNumericBound,
 	MemorySecret,
+	MemoryStateItem,
 	NotebookVersion,
 	PlayerEdit,
 	SecretAcquisition,
@@ -741,4 +743,46 @@ export interface StoryLedgerBoundsView {
 /** `PUT /api/stories/:id/ledger/bounds` 请求体。 */
 export interface UpdateStoryLedgerBoundsRequest {
 	readonly bounds: Readonly<Record<string, LedgerNumericBound>>;
+}
+
+/** `POST /api/stories/:id/memory/state` 请求体：就地修改台账状态或解锁。 */
+export interface MemoryStateWriteRequest {
+	readonly path: readonly string[];
+	readonly value?: JsonValue | null;
+	readonly locked?: boolean;
+}
+
+/** `POST /api/stories/:id/memory/rollback` 请求体：按 editId 或目标路径恢复历史取值。 */
+export type MemoryRollbackRequest =
+	| { readonly editId: number }
+	| { readonly target: string; readonly value?: JsonValue | null };
+
+/** `POST /api/stories/:id/memory/edit` 请求体：编辑或锁定秘密 / 百科 / 场次摘要。 */
+export interface MemoryEditRequest {
+	readonly kind: PlayerEditKind;
+	readonly target: string;
+	readonly value?: JsonValue | null;
+	readonly locked?: boolean;
+	readonly disabled?: boolean;
+	readonly reset?: boolean;
+}
+
+/** `POST /api/stories/:id/memory/knowledge` 请求体：在知情面板或结构对照里按角色或名单增量编辑知情边界。 */
+export interface MemoryKnowledgeEditRequest {
+	readonly secretId: string;
+	readonly who?: string;
+	readonly knows?: boolean;
+	readonly belief?: string | null;
+	readonly knowers?: readonly string[];
+	readonly locked?: boolean;
+	readonly reset?: boolean;
+}
+
+/** `POST /api/stories/:id/director/line` 请求体：修改、锁定或置顶一条剧情线。 */
+export interface DirectorLineEditRequest {
+	readonly id?: string;
+	readonly line?: DirectorLine;
+	readonly locked?: boolean;
+	readonly disabled?: boolean;
+	readonly pin?: string;
 }

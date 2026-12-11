@@ -26,6 +26,7 @@ import {
 	railLaneX,
 	resolveBranchFocusIndex,
 } from "./branch-tree-layout";
+import { useOverlayEscape } from "./overlay-stack";
 import { TLink, errorText, isImeComposing, useToast } from "./ui";
 
 export interface BranchTreeDrawerProps {
@@ -224,24 +225,22 @@ export function BranchTreeDrawer({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 卸载时还原焦点
 	useEffect(() => () => restoreFocus(), []);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKey = (ev: KeyboardEvent) => {
-			if (ev.defaultPrevented || comparePair !== null || ev.key !== "Escape") {
-				return;
-			}
-			ev.preventDefault();
+	useOverlayEscape(
+		"play-branch-tree",
+		open && comparePair === null,
+		() => {
 			if (rowEditor !== null) {
 				setRowEditor(null);
 				setActionError(null);
 			} else if (compareMode) {
 				setCompareMode(false);
 				setComparePicks([]);
-			} else onClose();
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, onClose, rowEditor, compareMode, comparePair]);
+			} else {
+				onClose();
+			}
+		},
+		"drawer",
+	);
 
 	const layout = useMemo(
 		() => (tree === null ? null : buildBranchTreeRows(tree)),
@@ -514,9 +513,9 @@ export function BranchTreeDrawer({
 		}
 		if (confirmDeleteCheckpointNodeId === row.node.id) {
 			return renderConfirm(
-				`确认删除第 ${row.floorNo} 楼存档点`,
-				`删除存档点「${cp?.label ?? ""}」？`,
-				savingCpId === row.node.id ? "删除中…" : "确认删除",
+				`确认移除第 ${row.floorNo} 楼标记`,
+				`移除标记「${cp?.label ?? ""}」？`,
+				savingCpId === row.node.id ? "移除中…" : "确认移除",
 				"btn sm danger-text",
 				rowBusy,
 				() => setRowEditor(null),
@@ -531,7 +530,7 @@ export function BranchTreeDrawer({
 					disabled={rowBusy}
 					onClick={() => openRowEditor("cp", row.node.id, row.floorNo, cp)}
 				>
-					{cp ? "重命名存档点" : "设为存档点"}
+					{cp ? "重命名标记" : "标记节点"}
 				</button>
 				{cp ? (
 					<button
@@ -540,7 +539,7 @@ export function BranchTreeDrawer({
 						disabled={rowBusy}
 						onClick={() => openRowEditor("del", row.node.id, row.floorNo, cp)}
 					>
-						删除存档点
+						删除标记
 					</button>
 				) : null}
 				<button
@@ -632,7 +631,7 @@ export function BranchTreeDrawer({
 						<div className="branchtree-meta">
 							<span className="muted">
 								共 {rows.length} 楼 · {layout.leafCount} 条分支
-								{cpCount > 0 ? ` · ${cpCount} 个存档点` : ""}
+								{cpCount > 0 ? ` · ${cpCount} 个标记` : ""}
 							</span>
 							{layout.isHeadMidBranch ? (
 								<span className="pill gold">当前停在中段</span>
@@ -643,10 +642,7 @@ export function BranchTreeDrawer({
 								[
 									["all", "全部楼层"],
 									["key", "分叉与端点"],
-									[
-										"cp",
-										cpCount > 0 ? `仅看存档点 (${cpCount})` : "仅看存档点",
-									],
+									["cp", cpCount > 0 ? `仅看标记 (${cpCount})` : "仅看标记"],
 								] as const
 							).map(([mode, label]) => (
 								<button
@@ -694,7 +690,7 @@ export function BranchTreeDrawer({
 							type="search"
 							className="v4in branchtree-search"
 							aria-label="筛选分支楼层"
-							placeholder="按楼号、存档点名或片段筛选…"
+							placeholder="按楼号、标记名或片段筛选…"
 							value={query}
 							onChange={(ev) => setQuery(ev.target.value)}
 						/>
@@ -739,7 +735,7 @@ export function BranchTreeDrawer({
 							<div className="muted branchtree-empty">
 								<span>
 									{filterMode === "cp" && cpCount === 0
-										? "还没有命名存档点。可在下方任意楼层设为存档点。"
+										? "还没有节点标记。可在下方任意楼层添加标记。"
 										: "没有匹配的分支节点。"}
 								</span>
 								{isFiltered ? (
@@ -831,7 +827,7 @@ export function BranchTreeDrawer({
 															) : null}
 															{cp ? (
 																<span className="pill teal">
-																	存档点 · {cp.label}
+																	★ 标记 · {cp.label}
 																</span>
 															) : null}
 															{switchingId === row.node.id ? (

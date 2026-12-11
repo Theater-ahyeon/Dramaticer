@@ -579,4 +579,95 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		expect(loreAfter.loreRevision).toBeGreaterThan(loreBefore.loreRevision);
 		expect(loreAfter.entries[0]?.content).toContain("净化诅咒");
 	});
+
+	it("Floor 0 的 sandbox/floors 将 swipe_id 与 opening.greetings 双向映射，支持不可变切换开场白分支（I4）", async () => {
+		const { running } = await startAuthServer();
+		const cookie = await loginCookie(running.origin);
+		const g0 = "开场菜单：点击开始";
+		const g1 = "路线一：雨夜天台";
+		const g2 = "路线二：身份认证界面";
+		await authRequest(running.origin, cookie, "/api/stories", {
+			method: "POST",
+			body: JSON.stringify({ id: "s-greet", title: "多开场卡" }),
+		});
+		await authRequest(running.origin, cookie, "/api/stories/s-greet/import", {
+			method: "POST",
+			body: JSON.stringify({
+				card: {
+					format: "json",
+					data: JSON.stringify({
+						...stCardWithLargeScript(),
+						data: {
+							...(stCardWithLargeScript().data as Record<string, unknown>),
+							first_mes: g0,
+							alternate_greetings: [g1, g2],
+						},
+					}),
+				},
+			}),
+		});
+		await authRequest(running.origin, cookie, "/api/stories/s-greet/plugins", {
+			method: "PUT",
+			body: JSON.stringify({ switches: { "compat.st-card-sandbox": true } }),
+		});
+		const firstNode = running.store.getHead("s-greet");
+		if (!firstNode) throw new Error("缺少初始开场节点");
+		await authRequest(
+			running.origin,
+			cookie,
+			"/api/stories/s-greet/sandbox/capabilities",
+			{
+				method: "POST",
+				body: JSON.stringify({ capability: "mutateFloors", granted: true }),
+			},
+		);
+
+		const beforeView = (await (
+			await authRequest(
+				running.origin,
+				cookie,
+				"/api/stories/s-greet/sandbox/floors?start=0&end=0&includeSwipes=true",
+			)
+		).json()) as SandboxFloorsView;
+		expect(beforeView.messages[0]?.swipe_id).toBe(0);
+		expect(beforeView.messages[0]?.swipes).toEqual([g0, g1, g2]);
+
+		// 通过 swipe_id: 2 切换到第 3 条开场白，应新建不可变根兄弟节点而不改 firstNode.raw
+		const switchRes = await authRequest(
+			running.origin,
+			cookie,
+			"/api/stories/s-greet/sandbox/floors",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					renderer: "st-helper-host",
+					expectedHeadId: firstNode.id,
+					operations: [{ op: "set", message_id: 0, swipe_id: 2 }],
+				}),
+			},
+		);
+		expect(switchRes.status).toBe(200);
+		const headAfter = running.store.getHead("s-greet");
+		expect(headAfter?.id).not.toBe(firstNode.id);
+		expect(headAfter?.parentId).toBeNull();
+		expect(headAfter?.raw).toBe(g2);
+		expect(running.store.getNode(firstNode.id)?.raw).toBe(g0);
+
+		// 切回 swipe_id: 0 复用既有根节点，不重复新建节点
+		const backRes = await authRequest(
+			running.origin,
+			cookie,
+			"/api/stories/s-greet/sandbox/floors",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					renderer: "st-helper-host",
+					expectedHeadId: headAfter?.id ?? null,
+					operations: [{ op: "set", message_id: 0, swipe_id: 0 }],
+				}),
+			},
+		);
+		expect(backRes.status).toBe(200);
+		expect(running.store.getHead("s-greet")?.id).toBe(firstNode.id);
+	});
 });

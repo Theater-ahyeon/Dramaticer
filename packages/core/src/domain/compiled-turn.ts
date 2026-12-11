@@ -135,10 +135,10 @@ export interface SerializeCompiledTurnOptions {
 	readonly prefillFallback?: "omit" | "nudge";
 }
 
-/** 原样模式显式终态序列化器：仅在故事开启原样模式时替代默认序列化，并强制标记降级。 */
+/** 原样模式显式终态序列化器：替代默认序列化，并按实际是否发生降级返回 `degraded` 状态。 */
 export interface TransportRewriterResult {
 	readonly messages: readonly LlmMessage[];
-	readonly degraded: true;
+	readonly degraded: boolean;
 	readonly degradationReason: string;
 	readonly breakFloor: number | null;
 }

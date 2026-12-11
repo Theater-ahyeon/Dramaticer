@@ -259,12 +259,15 @@ export const FLOOR_SANDBOX_STORAGE_SHIM = `	// 隔离沙箱下的同步预水合
 			var payload = storeRecord.entries.map(function (entry) {
 				return [entry.key, entry.value];
 			});
+			var serialized = JSON.stringify(payload);
+			// 超出桥载荷安全阈值（480 KB）的大型缓存（如云端代码包）仅保留在当前会话内存，避免跨帧反复拷贝大字符串。
+			if (serialized.length > 480000) return;
 			post({
 				type: "floor:storage",
 				scope: "local",
 				op: "set",
 				key: idbStoreKey(dbName, storeRecord.name),
-				value: JSON.stringify(payload)
+				value: serialized
 			});
 		}
 		function hydrateStoreEntries(storeRecord, rawJson) {

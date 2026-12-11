@@ -12,6 +12,9 @@ import {
 } from "../settings/writing-entries.js";
 import { bumpLoreRevision, bumpWritingRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
+import { createTokenEstimator } from "../tokens.js";
+
+const WORLD_AXIOM_SOFT_TOKEN_CAP = 1_200;
 import type { ImportEntryKind } from "./import-audit.js";
 
 export const LORE_MIGRATED_ENTRIES_KV_KEY = "lore.migrated_entries";
@@ -267,6 +270,10 @@ export function migrateLoreEntriesToNative(
 		let axiomsStaged = 0;
 		let writingEntriesAdded = 0;
 		let skippedEntries = 0;
+		const axiomEstimator = createTokenEstimator();
+		let axiomTokensUsed = ports.worldCodex
+			.listWorldAxioms(storyId)
+			.reduce((sum, axiom) => sum + axiomEstimator(axiom.content), 0);
 
 		for (const item of copyEntries) {
 			const entry = item.entry;
@@ -278,9 +285,12 @@ export function migrateLoreEntriesToNative(
 				entry.constant,
 				auditBySource.get(entry.source)?.kind,
 			);
-			migratedNow += 1;
+			const isTemplateScript =
+				/^\s*@@preprocessing\b/m.test(entry.content) ||
+				/<%[-_=]?[\s\S]*?%>/.test(entry.content);
 			if (
 				item.disabled ||
+				isTemplateScript ||
 				kind === "plugin-residue" ||
 				kind === "presentation" ||
 				kind === "options" ||
@@ -291,6 +301,7 @@ export function migrateLoreEntriesToNative(
 					migratedAt: nowIso,
 					destination: "skipped",
 				};
+				migratedNow += 1;
 				skippedEntries += 1;
 				continue;
 			}
@@ -316,6 +327,7 @@ export function migrateLoreEntriesToNative(
 					destination: "writing",
 					targetId: writingId,
 				};
+				migratedNow += 1;
 				continue;
 			}
 			if (kind === "entity") {
@@ -379,9 +391,21 @@ export function migrateLoreEntriesToNative(
 					destination: "entity",
 					targetId: upserted.id,
 				};
+				migratedNow += 1;
 				continue;
 			}
-			// common / rule / conditional / event / unknown -> 直接写入 world_axioms
+			// 仅将常驻条目（entry.constant === true）且在软上限内升级为 world_axioms；
+			// 关键词触发或超出软上限的条目保留在 lore_entries 走 L1/L2 按需召回，防止大图谱卡片污染 BP1 冷前缀。
+			if (entry.constant !== true) {
+				continue;
+			}
+			const axiomTokens = axiomEstimator(entry.content);
+			if (
+				axiomTokensUsed + axiomTokens > WORLD_AXIOM_SOFT_TOKEN_CAP &&
+				axiomsStaged > 0
+			) {
+				continue;
+			}
 			const axiomId = `codex-axiom-${entry.id}`;
 			if (!existingAxiomIds.has(axiomId)) {
 				existingAxiomIds.add(axiomId);
@@ -395,12 +419,14 @@ export function migrateLoreEntriesToNative(
 					updatedAt: nowIso,
 				});
 				axiomsStaged += 1;
+				axiomTokensUsed += axiomTokens;
 			}
 			migratedMap[entry.id] = {
 				migratedAt: nowIso,
 				destination: "axiom-staging",
 				targetId: axiomId,
 			};
+			migratedNow += 1;
 		}
 
 		if (migratedEntityEntries.length > 0) {
@@ -464,6 +490,9 @@ export function migrateLoreEntriesToNative(
 		}
 
 		const totalAxioms = ports.worldCodex.listWorldAxioms(storyId).length;
+		const migratedCount = copyEntries.filter((item) =>
+			Object.hasOwn(migratedMap, item.entry.id),
+		).length;
 		return {
 			storyId,
 			migratedNow,
@@ -474,8 +503,8 @@ export function migrateLoreEntriesToNative(
 			skippedEntries,
 			status: {
 				totalCount: copyEntries.length,
-				migratedCount: copyEntries.length,
-				pendingCount: 0,
+				migratedCount,
+				pendingCount: copyEntries.length - migratedCount,
 				stagedAxiomCount: totalAxioms,
 			},
 		};

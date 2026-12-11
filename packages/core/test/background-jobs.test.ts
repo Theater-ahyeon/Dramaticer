@@ -14,6 +14,8 @@ import {
 	createBackgroundJobRegistry,
 	drainBackgroundJobs,
 	enqueueMissingJobs,
+	readBackgroundBudgetSnapshot,
+	readBackgroundHealth,
 	readGapWorkBacklog,
 } from "../src/index.js";
 import { MIGRATIONS, applyMigrations } from "../src/store/migrations.js";
@@ -1117,5 +1119,45 @@ describe("schema 迁移 v26", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	it("drainBackgroundJobs 自动将遗留未注册的已退役 pending 任务标为 stale 且不消耗预算，使健康灯恢复 green", async () => {
+		const { store } = openTempStore();
+		seedStory(store);
+		store.enqueueMissingBackgroundJobs({
+			storyId: "s1",
+			kinds: ["lore_prefilter", "npc_agenda", "gap_pass"],
+			conditions: {
+				lore_prefilter: "settled",
+				npc_agenda: "settled",
+				gap_pass: "settled",
+			},
+			createdAt: FIXED_ISO,
+		});
+		expect(readBackgroundHealth(store, "s1").light).toBe("yellow");
+		expect(readBackgroundHealth(store, "s1").pendingCount).toBe(3);
+
+		const result = await drainBackgroundJobs({
+			store,
+			registry: createBackgroundJobRegistry({
+				scene_log: () => undefined,
+			}),
+			client: unusedClient,
+			storyId: "s1",
+			now: () => FIXED_NOW,
+		});
+		expect(result.discarded).toBeGreaterThanOrEqual(3);
+		expect(
+			result.runs.filter((run) =>
+				["lore_prefilter", "npc_agenda", "gap_pass"].includes(run.kind),
+			),
+		).toHaveLength(3);
+		for (const kind of ["lore_prefilter", "npc_agenda", "gap_pass"]) {
+			const jobs = store.listBackgroundJobs({ storyId: "s1", kinds: [kind] });
+			expect(jobs.every((job) => job.status === "stale")).toBe(true);
+		}
+		expect(readBackgroundHealth(store, "s1").light).toBe("green");
+		expect(readBackgroundHealth(store, "s1").pendingCount).toBe(0);
+		expect(readBackgroundBudgetSnapshot(store, "s1").regularUsed).toBe(0);
 	});
 });

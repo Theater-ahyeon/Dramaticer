@@ -1,6 +1,110 @@
 import { type DragEvent, useId, useRef, useState } from "react";
 import { CARD_FILE_ACCEPT, isCardFileName } from "./card-file";
 
+import type { NewStoryMode } from "./NewStoryDialog";
+
+export type NewStoryIntentCard = "import" | "original" | "canon";
+
+/** 将 6 种底层开局方式收敛至 3 张意图卡片（导入文件 / 原创故事 / 从原著开局）。 */
+export function resolveNewStoryCard(mode: NewStoryMode): NewStoryIntentCard {
+	if (mode === "canon") return "canon";
+	if (mode === "blank" || mode === "world") return "original";
+	return "import";
+}
+
+/** 3 卡片意图选择器（导入文件 / 原创故事 / 从原著开局）。 */
+export function NewStoryModeSelector({
+	mode,
+	onChangeMode,
+}: {
+	readonly mode: NewStoryMode;
+	readonly onChangeMode: (next: NewStoryMode) => void;
+}) {
+	const intentCard = resolveNewStoryCard(mode);
+	return (
+		<fieldset className="new-story-modes" aria-label="开局方式">
+			{(
+				[
+					["import", "card", "导入文件"],
+					["original", "blank", "原创故事"],
+					["canon", "canon", "从原著开局"],
+				] as const
+			).map(([cardId, defaultMode, label]) => (
+				<button
+					key={cardId}
+					type="button"
+					className="new-story-mode-btn"
+					aria-pressed={intentCard === cardId}
+					onClick={() => {
+						if (intentCard !== cardId) onChangeMode(defaultMode);
+					}}
+				>
+					{label}
+				</button>
+			))}
+		</fieldset>
+	);
+}
+
+/** 置于右侧表单顶部的上下文子模式切换。 */
+export function NewStorySubTabs({
+	mode,
+	onChangeMode,
+}: {
+	readonly mode: NewStoryMode;
+	readonly onChangeMode: (next: NewStoryMode) => void;
+}) {
+	const intentCard = resolveNewStoryCard(mode);
+	if (intentCard === "import") {
+		return (
+			<div className="mem-subswitch" role="tablist" aria-label="导入格式">
+				{(
+					[
+						["card", "导入角色卡"],
+						["chat", "导入聊天记录"],
+						["pack", "导入故事包"],
+					] as const
+				).map(([sub, label]) => (
+					<button
+						key={sub}
+						type="button"
+						role="tab"
+						aria-selected={mode === sub}
+						aria-pressed={mode === sub}
+						onClick={() => onChangeMode(sub)}
+					>
+						{label}
+					</button>
+				))}
+			</div>
+		);
+	}
+	if (intentCard === "original") {
+		return (
+			<div className="mem-subswitch" role="tablist" aria-label="原创方式">
+				{(
+					[
+						["blank", "空白开局"],
+						["world", "同世界开新局"],
+					] as const
+				).map(([sub, label]) => (
+					<button
+						key={sub}
+						type="button"
+						role="tab"
+						aria-selected={mode === sub}
+						aria-pressed={mode === sub}
+						onClick={() => onChangeMode(sub)}
+					>
+						{label}
+					</button>
+				))}
+			</div>
+		);
+	}
+	return null;
+}
+
 export interface NewStoryCardStepProps {
 	readonly card: File | null;
 	readonly onChangeCard: (file: File | null) => void;
@@ -9,6 +113,8 @@ export interface NewStoryCardStepProps {
 	readonly onRemoveWorld: (index: number) => void;
 	readonly autoEnableCardFrontend: boolean;
 	readonly onChangeAutoEnableCardFrontend: (enabled: boolean) => void;
+	readonly autoEnableFullCardGameplay?: boolean;
+	readonly onChangeAutoEnableFullCardGameplay?: (enabled: boolean) => void;
 	readonly busy: boolean;
 	readonly onError: (message: string | null) => void;
 }
@@ -22,6 +128,8 @@ export function NewStoryCardStep({
 	onRemoveWorld,
 	autoEnableCardFrontend,
 	onChangeAutoEnableCardFrontend,
+	autoEnableFullCardGameplay = false,
+	onChangeAutoEnableFullCardGameplay,
 	busy,
 	onError,
 }: NewStoryCardStepProps) {
@@ -164,6 +272,23 @@ export function NewStoryCardStep({
 					CDN（不放行网络请求接口）
 				</span>
 			</label>
+			{onChangeAutoEnableFullCardGameplay !== undefined ? (
+				<label className="new-story-optin" htmlFor={`${autoFrontendId}-full`}>
+					<input
+						id={`${autoFrontendId}-full`}
+						type="checkbox"
+						checked={autoEnableFullCardGameplay}
+						onChange={(event) =>
+							onChangeAutoEnableFullCardGameplay(event.target.checked)
+						}
+						disabled={busy}
+					/>
+					<span>
+						重前端酒馆卡完整模式（仅本故事：联动启用
+						MVU、酒馆世界书、变量写入、开场切换与动态脚本）
+					</span>
+				</label>
+			) : null}
 		</>
 	);
 }

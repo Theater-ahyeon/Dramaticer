@@ -32,6 +32,7 @@ import {
 	importWorldInfoLore,
 } from "../lore-import.js";
 import { type StCardMapping, mapCharacterCard } from "../st-content/card.js";
+import { archiveCardPromptFields } from "../subplugins/st-ejs-plugin.js";
 import type { StWorldInfo } from "../world-info.js";
 import { renderCharacterPrompt } from "./character.js";
 
@@ -155,6 +156,7 @@ export function importCardContent(
 		lore = addLore(lore, result);
 	}
 	const extension = importDramaticerExtension(store, storyId, card);
+	archiveCardPromptFields(store, storyId, card);
 	const cardExtension = parseDramaticerCardExtension(
 		card.extensions.dramaticer,
 	);

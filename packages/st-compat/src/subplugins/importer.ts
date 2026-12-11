@@ -109,6 +109,7 @@ import {
 	parseWorldInfoJson,
 	worldInfoFromCharacterBook,
 } from "../world-info.js";
+import { seedMvuInitVarsForStory } from "./mvu.js";
 import { resolveStoryUserName } from "./persona-name.js";
 
 export const ST_IMPORTER_PLUGIN_ID = "compat.st-importer";
@@ -493,6 +494,9 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			if (xiaobaixWarning !== null) {
 				mergeImportAuditWarnings(store, storyId, [xiaobaixWarning]);
 			}
+			if (store.getHead(storyId) !== null) {
+				seedMvuInitVarsForStory(store, storyId);
+			}
 			return {
 				characterPrompt: result.characterPrompt,
 				cardName: result.cardName,
@@ -534,6 +538,9 @@ export function createStCardContentCodec(): CardContentCodec<StoryStore> {
 			}
 			if (Object.keys(hints).length > 0) {
 				recordStorySandboxDetectedDomainHints(store, storyId, hints);
+			}
+			if (store.getHead(storyId) !== null) {
+				seedMvuInitVarsForStory(store, storyId);
 			}
 			return { detectedDomains: [...domains].sort() };
 		},

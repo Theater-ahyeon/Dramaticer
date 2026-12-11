@@ -1,13 +1,23 @@
+import { parseLocalizedLedgerValue } from "@dramaticer/core/ledger-labels";
 import type {
 	EvidenceDetail,
 	EvidenceEdit,
 	EvidenceRelated,
 	EvidenceVersion,
 	EvidenceView,
+	JsonValue,
 } from "@dramaticer/protocol";
-import { useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
+import { api } from "../api";
 import { localizeDisplayValue } from "./memory-localize";
-import { TLink, useHorizontalScrollAffordance } from "./ui";
+import {
+	TLink,
+	emitStoryMutated,
+	errorText,
+	isImeComposing,
+	useHorizontalScrollAffordance,
+	useToast,
+} from "./ui";
 import "./EvidencePanel.css";
 
 function formatValue(value: unknown): string {
@@ -42,9 +52,13 @@ function FloorLink({
 function HistoryRow({
 	storyId,
 	version,
+	busy,
+	onRestoreVersion,
 }: {
 	readonly storyId: string;
 	readonly version: EvidenceVersion;
+	readonly busy: boolean;
+	readonly onRestoreVersion: (version: EvidenceVersion) => void;
 }) {
 	return (
 		<li className="evidence-row" data-floor={version.floorNo ?? ""}>
@@ -56,6 +70,14 @@ function HistoryRow({
 					context="查看变化历史来源"
 				/>
 				<span data-op={version.op}>{version.op}</span>
+				<button
+					type="button"
+					className="btn ghost sm evidence-inline-btn"
+					disabled={busy}
+					onClick={() => onRestoreVersion(version)}
+				>
+					回到这版
+				</button>
 			</div>
 			<p className="evidence-value">{formatValue(version.value)}</p>
 			{version.reason === null ? null : (
@@ -101,13 +123,219 @@ function EditRow({ edit }: { readonly edit: EvidenceEdit }) {
 function DetailView({
 	storyId,
 	selected,
+	onMutated,
 }: {
 	readonly storyId: string;
 	readonly selected: EvidenceDetail;
+	readonly onMutated: () => void;
 }) {
 	const baseId = useId();
+	const toast = useToast();
+	const targetKey = selected.path.join("/");
+	const stateTarget = JSON.stringify(selected.path);
+	const isLocked = selected.edits.some((edit) => edit.locked);
+	const [editing, setEditing] = useState(false);
+	const [draft, setDraft] = useState(() => formatValue(selected.current.value));
+	const [confirmClear, setConfirmClear] = useState(false);
+	const [busy, setBusy] = useState(false);
+	const [actionError, setActionError] = useState<string | null>(null);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换事证条目或值刷新时同步草稿
+	useEffect(() => {
+		setDraft(formatValue(selected.current.value));
+		setEditing(false);
+		setConfirmClear(false);
+		setActionError(null);
+	}, [targetKey, selected.current.value]);
+
+	const runWrite = async (
+		work: () => Promise<unknown>,
+		successText: string,
+	) => {
+		setBusy(true);
+		setActionError(null);
+		try {
+			await work();
+			toast(successText);
+			onMutated();
+			emitStoryMutated(storyId);
+			return true;
+		} catch (error) {
+			const msg = errorText(error);
+			setActionError(msg);
+			toast(msg);
+			return false;
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleSaveEdit = () => {
+		const parsed = parseLocalizedLedgerValue(
+			draft,
+			selected.path,
+			selected.current.value,
+		) as JsonValue;
+		void runWrite(
+			() =>
+				api.updateMemoryState(storyId, {
+					path: selected.path,
+					value: parsed,
+				}),
+			"已修正并锁定该状态事实",
+		).then((ok) => {
+			if (ok) setEditing(false);
+		});
+	};
+
 	return (
 		<>
+			<section
+				className="evidence-section evidence-current-box"
+				aria-labelledby={`${baseId}-current-title`}
+			>
+				<div className="evidence-current-head">
+					<div>
+						<h3 id={`${baseId}-current-title`}>当前生效值</h3>
+						<p className="evidence-value">
+							{formatValue(selected.current.value)}
+						</p>
+						<p className="evidence-meta">
+							<FloorLink
+								storyId={storyId}
+								nodeId={selected.current.nodeId}
+								floorNo={selected.current.floorNo}
+								context="查看当前生效值来源"
+							/>{" "}
+							{isLocked ? (
+								<span className="pill gold">已锁定</span>
+							) : (
+								<span className="pill mute">未锁定</span>
+							)}
+						</p>
+					</div>
+					<div className="evidence-actions">
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy}
+							aria-expanded={editing}
+							onClick={() => {
+								setDraft(formatValue(selected.current.value));
+								setActionError(null);
+								setEditing((v) => !v);
+							}}
+						>
+							就地修正
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy}
+							aria-pressed={isLocked}
+							onClick={() =>
+								void runWrite(
+									() =>
+										isLocked
+											? api.updateMemoryState(storyId, {
+													path: selected.path,
+													locked: false,
+												})
+											: api.updateMemoryState(storyId, {
+													path: selected.path,
+													value: selected.current.value,
+												}),
+									isLocked ? "已解锁，后台可继续更新" : "已锁定当前取值",
+								)
+							}
+						>
+							{isLocked ? "解锁" : "锁定"}
+						</button>
+						{confirmClear ? (
+							<>
+								<button
+									type="button"
+									className="btn sm danger-text"
+									disabled={busy}
+									onClick={() =>
+										void runWrite(
+											() =>
+												api.updateMemoryState(storyId, {
+													path: selected.path,
+													value: null,
+												}),
+											"已清除该状态事实",
+										).then((ok) => {
+											if (ok) setConfirmClear(false);
+										})
+									}
+								>
+									确认清除
+								</button>
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={busy}
+									onClick={() => setConfirmClear(false)}
+								>
+									取消
+								</button>
+							</>
+						) : (
+							<button
+								type="button"
+								className="btn ghost sm danger-text"
+								disabled={busy}
+								onClick={() => setConfirmClear(true)}
+							>
+								清除
+							</button>
+						)}
+					</div>
+				</div>
+				{editing ? (
+					<form
+						className="evidence-edit-form"
+						onSubmit={(event) => {
+							event.preventDefault();
+							handleSaveEdit();
+						}}
+					>
+						<input
+							type="text"
+							className="v4in"
+							aria-label={`修改 ${selected.label}`}
+							value={draft}
+							disabled={busy}
+							onChange={(event) => setDraft(event.target.value)}
+							onKeyDown={(event) => {
+								if (isImeComposing(event)) return;
+								if (event.key === "Escape") {
+									event.preventDefault();
+									setEditing(false);
+								}
+							}}
+						/>
+						<button type="submit" className="btn gold sm" disabled={busy}>
+							保存并锁定
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							disabled={busy}
+							onClick={() => setEditing(false)}
+						>
+							取消
+						</button>
+					</form>
+				) : null}
+				{actionError === null ? null : (
+					<p className="evidence-row-err" role="alert">
+						{actionError}
+					</p>
+				)}
+			</section>
+
 			<section
 				className="evidence-section"
 				aria-labelledby={`${baseId}-quote-title`}
@@ -144,6 +372,17 @@ function DetailView({
 								key={`${version.nodeId}:${version.floorNo}:${index}`}
 								storyId={storyId}
 								version={version}
+								busy={busy}
+								onRestoreVersion={(ver) =>
+									void runWrite(
+										() =>
+											api.rollbackMemoryEdit(storyId, {
+												target: stateTarget,
+												value: ver.value,
+											}),
+										`已回到第 ${ver.floorNo} 楼取值并锁定`,
+									)
+								}
 							/>
 						))}
 					</ol>
@@ -193,7 +432,7 @@ function DetailView({
 	);
 }
 
-/** 一条状态事实的出处与变化；全部内容从已有记录派生（零 LLM）。 */
+/** 一条状态事实的出处、变化与就地纠偏/锁定（零 LLM）。 */
 export function EvidencePanel({
 	storyId,
 	data,
@@ -236,7 +475,9 @@ export function EvidencePanel({
 	const selected = data.selected;
 	return (
 		<div className="evidence-panel">
-			<p className="evidence-scope">只核对来源与变化，不推断发生原因。</p>
+			<p className="evidence-scope">
+				核对来源与变化；可直接就地修正、锁定、清除或回退到历史版本。
+			</p>
 			{items.length === 0 ? (
 				<p className="evidence-empty">还没有可核对的状态事实。</p>
 			) : (
@@ -283,7 +524,11 @@ export function EvidencePanel({
 							id={`${panelId}-detail`}
 							aria-labelledby={`${panelId}-item-${items.findIndex((item) => item.target === selectedTarget)}`}
 						>
-							<DetailView storyId={storyId} selected={selected} />
+							<DetailView
+								storyId={storyId}
+								selected={selected}
+								onMutated={onReload}
+							/>
 						</div>
 					)}
 				</>

@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type StoryStore,
 	isJsonObject,
+	readStoryGreetings,
 	readStoryHiddenFloorIds,
 	recordSandboxRejection,
 	setStoryFloorHidden,
@@ -42,6 +43,7 @@ export function buildSandboxFloorsView(
 	const headState = store.getHeadState(storyId);
 	const hiddenSet = new Set(readStoryHiddenFloorIds(store, storyId));
 	const allNodes = options.includeSwipes ? store.listStoryNodes(storyId) : [];
+	const openingGreetings = readStoryGreetings(store, storyId);
 	const total = path.length;
 	const startIdx =
 		options.start === undefined
@@ -60,7 +62,32 @@ export function buildSandboxFloorsView(
 		if (node === undefined) continue;
 		let swipeId = 0;
 		let swipes: string[] | undefined;
-		if (options.includeSwipes) {
+		const isOpeningFloor =
+			i === 0 &&
+			node.parentId === null &&
+			node.role === "assistant" &&
+			openingGreetings.length > 0;
+		if (isOpeningFloor) {
+			const greetingIndex = openingGreetings.indexOf(node.raw);
+			if (options.includeSwipes) {
+				const greetingSet = new Set(openingGreetings);
+				const extraSiblings = allNodes.filter(
+					(n) =>
+						n.parentId === null &&
+						n.role === "assistant" &&
+						!greetingSet.has(n.raw),
+				);
+				swipes = [...openingGreetings, ...extraSiblings.map((n) => n.raw)];
+				if (greetingIndex >= 0) {
+					swipeId = greetingIndex;
+				} else {
+					const extraIdx = extraSiblings.findIndex((n) => n.id === node.id);
+					swipeId = extraIdx < 0 ? 0 : openingGreetings.length + extraIdx;
+				}
+			} else {
+				swipeId = greetingIndex >= 0 ? greetingIndex : 0;
+			}
+		} else if (options.includeSwipes) {
 			const siblings = allNodes.filter((n) => n.parentId === node.parentId);
 			const idx = siblings.findIndex((n) => n.id === node.id);
 			swipeId = idx < 0 ? 0 : idx;
@@ -189,10 +216,11 @@ export async function handleSandboxFloorsRoute(
 		}
 	}
 
+	const openingGreetings = readStoryGreetings(options.store, storyId);
 	options.store.uow.run((ports) => {
 		let cas = initialCas;
 		let activeHead = ports.nodes.getHead(storyId);
-		const storyNodes = ports.nodes.listStoryNodes(storyId);
+		const storyNodes = [...ports.nodes.listStoryNodes(storyId)];
 		for (const op of operations) {
 			if (op.op === "set") {
 				const path = ports.nodes.getPathToHead(storyId);
@@ -209,18 +237,68 @@ export async function handleSandboxFloorsRoute(
 							"非头楼层原文只读，禁止通过沙箱切换历史楼层分支",
 						);
 					}
-					const siblings = storyNodes.filter(
-						(candidate) => candidate.parentId === activeNode.parentId,
-					);
-					const chosen = siblings[op.swipe_id];
-					if (chosen === undefined) {
-						throw fieldError(
-							"operations",
-							`楼层 ${op.message_id} 没有 swipe_id ${op.swipe_id}`,
+					const isOpeningFloor =
+						op.message_id === 0 &&
+						activeNode.parentId === null &&
+						activeNode.role === "assistant" &&
+						openingGreetings.length > 0;
+					if (isOpeningFloor) {
+						if (op.swipe_id >= 0 && op.swipe_id < openingGreetings.length) {
+							const greetingRaw = openingGreetings[op.swipe_id] as string;
+							const existing = storyNodes.find(
+								(candidate) =>
+									candidate.parentId === null &&
+									candidate.role === "assistant" &&
+									candidate.raw === greetingRaw,
+							);
+							if (existing !== undefined) {
+								activeHead = ports.nodes.setHead(storyId, existing.id, cas);
+								activeNode = activeHead;
+							} else {
+								// I4：不原地修改既有楼层原文，按需以不可变兄弟节点落地目标开场白。
+								const created = ports.nodes.swipeNode(
+									activeNode.id,
+									greetingRaw,
+									cas,
+								);
+								createdNodeIds.push(created.id);
+								storyNodes.push(created);
+								activeHead = created;
+								activeNode = created;
+							}
+						} else {
+							const greetingSet = new Set(openingGreetings);
+							const extraSiblings = storyNodes.filter(
+								(candidate) =>
+									candidate.parentId === null &&
+									candidate.role === "assistant" &&
+									!greetingSet.has(candidate.raw),
+							);
+							const chosen =
+								extraSiblings[op.swipe_id - openingGreetings.length];
+							if (chosen === undefined) {
+								throw fieldError(
+									"operations",
+									`楼层 ${op.message_id} 没有 swipe_id ${op.swipe_id}`,
+								);
+							}
+							activeHead = ports.nodes.setHead(storyId, chosen.id, cas);
+							activeNode = activeHead;
+						}
+					} else {
+						const siblings = storyNodes.filter(
+							(candidate) => candidate.parentId === activeNode.parentId,
 						);
+						const chosen = siblings[op.swipe_id];
+						if (chosen === undefined) {
+							throw fieldError(
+								"operations",
+								`楼层 ${op.message_id} 没有 swipe_id ${op.swipe_id}`,
+							);
+						}
+						activeHead = ports.nodes.setHead(storyId, chosen.id, cas);
+						activeNode = activeHead;
 					}
-					activeHead = ports.nodes.setHead(storyId, chosen.id, cas);
-					activeNode = activeHead;
 					cas = {
 						expectedHeadId: activeHead.id,
 						expectedRevision: ports.nodes.getHeadState(storyId).headRevision,

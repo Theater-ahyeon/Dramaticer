@@ -16,6 +16,8 @@ import type { RerankClient } from "../llm/rerank.js";
 import { DEFAULT_TRUNCATION_TERMINATORS } from "../llm/truncation.js";
 import type { LlmReasoningLevel, LlmStreamingClient } from "../llm/types.js";
 import type { PlotNote } from "../memory/plot-note.js";
+import type { ReconcileRollingArchiveResult } from "../memory/rolling-archive.js";
+import type { CodexSlotRenderResult } from "../memory/world-codex.js";
 import type { RerollReason } from "../preferences/reroll.js";
 import type { FeatureSwitchOverrides } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
@@ -31,6 +33,13 @@ import type { ModelTurnResult } from "./executor.js";
 import type { TurnStartedInfo } from "./guidance.js";
 import type { TurnMode } from "./mode.js";
 import type { ChatProfile } from "./profile.js";
+
+export interface TurnAssemblyCache {
+	readonly reconciledByKey: Map<string, ReconcileRollingArchiveResult>;
+	readonly historyWindowNodeIdsByNodeId: Map<string, ReadonlySet<string>>;
+	readonly renderedHistoryNodeIdsByNodeId: Map<string, ReadonlySet<string>>;
+	readonly codexSceneL1ByNodeId: Map<string, CodexSlotRenderResult | null>;
+}
 
 export interface ChatTurnOptions {
 	readonly store: StoryStore;

@@ -11,8 +11,6 @@ export * from "./import-audit-report.js";
 export * from "./import-kind-suggest.js";
 export * from "./lore.js";
 export * from "./lore-migrate.js";
-export * from "./lore-prefilter.js";
-export * from "./npc-agenda.js";
 export * from "./plot-note.js";
 export * from "./relation-history.js";
 export * from "./scene.js";

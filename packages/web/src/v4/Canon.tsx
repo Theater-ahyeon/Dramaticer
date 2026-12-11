@@ -95,6 +95,11 @@ export function CanonLibrary() {
 					<h1>原著书架</h1>
 					<p>导入小说原文或原著包，按章整理并一键开局。</p>
 				</div>
+				<div className="vh-tools">
+					<TLink className="btn ghost sm" to="/worldsmith">
+						前往创世工坊 →
+					</TLink>
+				</div>
 			</div>
 			<div className="canon-upload">
 				<input

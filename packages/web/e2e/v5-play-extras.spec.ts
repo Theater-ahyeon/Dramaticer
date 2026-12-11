@@ -69,7 +69,9 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 		await input.fill("深回合草稿：写下开场");
 		await page.getByRole("button", { name: "发送" }).click();
 		await input.fill("让门外的脚步停下来");
-		await page.getByRole("button", { name: "追加" }).click({ timeout: 15_000 });
+		await page
+			.getByRole("button", { name: "追加", exact: true })
+			.click({ timeout: 15_000 });
 		await expect.poll(() => steers.length).toBe(1);
 		await expect(floors(page).last()).toContainText(
 			"草稿：门在风里响了一声。",
@@ -124,6 +126,7 @@ test.describe("故事页：旧聊天页迁来的功能", () => {
 			hasText: "风从门缝里灌进来，灯影摇了一下。",
 		});
 		await expect(targetPara).toBeVisible();
+		await targetPara.scrollIntoViewIfNeeded();
 
 		await targetPara.evaluate((el) => {
 			const textNode = el.firstChild;

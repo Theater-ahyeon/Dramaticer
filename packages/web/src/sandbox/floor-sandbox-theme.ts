@@ -52,8 +52,21 @@ export function readFloorSandboxTheme(): FloorSandboxTheme {
 	return { dataTheme: root.dataset.theme ?? null, variables };
 }
 
-/** 沙箱 iframe 基础样式（主题色盘与正文排版基线）。 */
-export const FLOOR_SANDBOX_BASE_STYLE = `html { color-scheme: light; }
+/** 沙箱 iframe 基础样式（主题色盘、酒馆兼容语义变量与正文排版基线）。 */
+export const FLOOR_SANDBOX_BASE_STYLE = `:root {
+	--TH-viewport-height: 8.6px;
+	--SmartThemeBodyColor: var(--ink, #e2e8f0);
+	--SmartThemeEmColor: var(--muted, #94a3b8);
+	--SmartThemeQuoteColor: var(--gold, #e18a24);
+	--SmartThemeUnderlineColor: var(--teal, #6ee7b7);
+	--SmartThemeBlurTintColor: var(--sheet, #171717);
+	--SmartThemeChatTintColor: var(--bg, #171717);
+	--SmartThemeUserMesBlurTintColor: var(--raise, rgba(30, 30, 30, 0.9));
+	--SmartThemeBotMesBlurTintColor: var(--raise, rgba(30, 30, 30, 0.9));
+	--SmartThemeBorderColor: var(--line, rgba(148, 163, 184, 0.25));
+	--SmartThemeShadowColor: rgba(0, 0, 0, 0.55);
+}
+html { color-scheme: light; }
 html[data-theme="dark"] { color-scheme: dark; }
 @media (prefers-color-scheme: dark) {
 	html:not([data-theme="light"]) { color-scheme: dark; }
@@ -65,7 +78,7 @@ body {
 }
 img { max-width: 100%; height: auto; }`;
 
-/** 沙箱内部应用宿主主题变量的脚本片段。 */
+/** 沙箱内部应用宿主主题变量与视口高度变量的脚本片段。 */
 export const FLOOR_SANDBOX_THEME_SHIM = `	function applyTheme(theme) {
 		if (!theme) return;
 		if (theme.dataTheme) root.setAttribute("data-theme", theme.dataTheme);
@@ -73,5 +86,10 @@ export const FLOOR_SANDBOX_THEME_SHIM = `	function applyTheme(theme) {
 		var variables = theme.variables || {};
 		for (var name in variables) {
 			root.style.setProperty(name, variables[name]);
+		}
+	}
+	function applyViewportHeight(vhPx) {
+		if (typeof vhPx === "number" && isFinite(vhPx) && vhPx >= 3 && vhPx <= 30) {
+			root.style.setProperty("--TH-viewport-height", vhPx.toFixed(3) + "px");
 		}
 	}`;

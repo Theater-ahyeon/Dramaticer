@@ -11,10 +11,18 @@ import type {
 } from "@dramaticer/protocol";
 import { type RefObject, Suspense, lazy, memo, useMemo } from "react";
 import type { FloorFrameRejection } from "../components/chat/FloorFrame";
+import { FloorContinuationBar } from "./EntityQuickCard";
 import { type FixDraftState, FloorFixForm } from "./FloorActionDialogs";
 import { FloorImageList } from "./FloorImages";
-import { Prose, type ProseTtsProps } from "./FloorProse";
+import { FloorMarginNotes } from "./FloorMarginNotes";
+import {
+	Prose,
+	type ProseEntityClickHandler,
+	type ProseTtsProps,
+} from "./FloorProse";
 import { AssistantFloorToolbar, UserFloorToolbar } from "./FloorRowToolbar";
+import { WorldPulseStrip } from "./WorldPulseStrip";
+import type { CompiledEntityMatcher } from "./entity-matcher";
 import { extractCleanProse } from "./play-bookmarks";
 import { WHY } from "./play-session-types";
 import type { TtsPlaybackState } from "./tts-player";
@@ -42,6 +50,7 @@ export interface FloorRowActions {
 	readonly editNodeCandidate: (
 		nodeId: string,
 		text: string,
+		options?: { readonly regenerateAfter?: boolean },
 	) => Promise<boolean>;
 	readonly retryNode: (nodeId: string) => void;
 	readonly copyFloorText: (raw: string) => Promise<void>;
@@ -86,7 +95,12 @@ export interface FloorRowActions {
 	readonly toggleNotes: (nodeId: string) => void;
 	readonly setUndoFor: (key: string | null) => void;
 	readonly undo: (nodeId: string, rewrite: boolean) => void;
-	readonly reroll: (reason: RerollReason | null, label: string) => void;
+	readonly reroll: (
+		reason: RerollReason | null,
+		label: string,
+		targetNodeId?: string,
+	) => void;
+	readonly disableWorldPulse?: () => void;
 	readonly setFix: (next: FixDraftState | null) => void;
 	readonly setFixText: (value: string) => void;
 	readonly submitFix: () => void;
@@ -98,6 +112,8 @@ export interface FloorRowActions {
 		nodeId: string,
 		floorNo: number | undefined,
 	) => void;
+	readonly onEntityClick?: ProseEntityClickHandler;
+	readonly continueTruncated?: (nodeId: string) => void;
 }
 
 export interface UserFloorRowProps {
@@ -115,19 +131,10 @@ export interface UserFloorRowProps {
 }
 
 /** 独立 memo 化的用户楼层：流式输出每 token 期间绝不触发历史用户楼重绘。 */
-export const MemoUserFloorRow = memo(function UserFloorRow({
-	storyId,
-	node,
-	meta,
-	siblingIds,
-	busy,
-	showGenerateReply,
-	menuOpen,
-	touched,
-	checkpoint,
-	deferred,
-	actions,
-}: UserFloorRowProps) {
+export const MemoUserFloorRow = memo(function UserFloorRow(
+	props: UserFloorRowProps,
+) {
+	const { node, menuOpen, touched, deferred, actions } = props;
 	const isDirectorCue = node.turnKind === "director_cue";
 	const oocText = node.oocDirective?.trim() ?? "";
 	const baseClass = isDirectorCue ? "said director-cue" : "said";
@@ -139,9 +146,9 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 			id={`floor-${node.id}`}
 			data-touched={touched ? "true" : undefined}
 			data-menu-open={menuOpen ? "true" : undefined}
-			onPointerDown={(event) => {
-				if (event.pointerType === "touch") actions.touchNode(node.id);
-			}}
+			onPointerDown={(e) =>
+				e.pointerType === "touch" && actions.touchNode(node.id)
+			}
 		>
 			<div className="said-bubble">
 				{isDirectorCue ? (
@@ -163,17 +170,7 @@ export const MemoUserFloorRow = memo(function UserFloorRow({
 					</>
 				)}
 			</div>
-			<UserFloorToolbar
-				storyId={storyId}
-				node={node}
-				meta={meta}
-				siblingIds={siblingIds}
-				busy={busy}
-				showGenerateReply={showGenerateReply}
-				menuOpen={menuOpen}
-				checkpoint={checkpoint}
-				actions={actions}
-			/>
+			<UserFloorToolbar {...props} />
 		</div>
 	);
 });
@@ -215,6 +212,10 @@ export interface AssistantFloorRowProps {
 	readonly ttsSpeakers: ReadonlyMap<number, TtsAttributedParagraph> | undefined;
 	readonly ttsStore?: FloorTtsStore;
 	readonly deferred: boolean;
+	readonly entityMatcher?: CompiledEntityMatcher | null;
+	readonly isIncomplete?: boolean;
+	readonly continuingTruncated?: boolean;
+	readonly showWorldPulse?: boolean;
 	readonly actions: FloorRowActions;
 }
 
@@ -256,8 +257,17 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 	ttsSpeakers,
 	ttsStore,
 	deferred,
+	entityMatcher,
+	isIncomplete = false,
+	continuingTruncated = false,
+	showWorldPulse = false,
 	actions,
 }: AssistantFloorRowProps) {
+	const hasUnclosedBlock = parsedItems.some(
+		(item) => item.kind === "block" && !item.complete,
+	);
+	const showContinueBtn =
+		isLastAssistant && !busy && (isIncomplete || hasUnclosedBlock);
 	const cleanProse = useMemo(() => extractCleanProse(node.raw), [node.raw]);
 	const hasRawDiff = cleanProse !== node.raw.trim();
 	const storeTts = useFloorTtsNodeState(
@@ -332,6 +342,30 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 						whyOpen={whyOpen}
 						actions={actions}
 					/>
+					{isLastAssistant && whyOpen ? (
+						<div className="why" data-testid="reroll-reason-bar">
+							<span>重写原因（可选）</span>
+							<button
+								type="button"
+								className="chip"
+								disabled={busy}
+								onClick={() => actions.reroll(null, "")}
+							>
+								直接重写
+							</button>
+							{WHY.map((item) => (
+								<button
+									type="button"
+									className="chip"
+									key={item.reason}
+									disabled={busy}
+									onClick={() => actions.reroll(item.reason, item.label)}
+								>
+									{item.label}
+								</button>
+							))}
+						</div>
+					) : null}
 					{isRawView ? (
 						<div className="flr-raw-view" aria-label="楼层原文只读视图">
 							<div className="flr-raw-head">
@@ -385,6 +419,8 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 										workflows={workflows}
 										onImagesChanged={actions.reloadPath}
 										tts={ttsProps}
+										entityMatcher={entityMatcher}
+										onEntityClick={actions.onEntityClick}
 									/>
 									{meta?.no === 1 && parsedItems.length === 0 ? (
 										<p className="flr-empty">
@@ -446,101 +482,48 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 							)}
 						</div>
 					)}
-				</div>
-				<aside className={isNotesOpen ? "notes open" : "notes"}>
-					<span className="fno">第 {meta?.no ?? "?"} 楼</span>
-					{(meta?.notes ?? []).length > 0 ? (
-						<button
-							type="button"
-							className="nmark"
-							aria-expanded={isNotesOpen}
-							title="展开或收起本楼侧边记录"
-							onClick={() => actions.toggleNotes(node.id)}
-						>
-							侧边记录 {meta?.notes.length}
-						</button>
+					{showWorldPulse && !isRawView ? (
+						<WorldPulseStrip
+							storyId={storyId}
+							nodeId={node.id}
+							notes={meta?.notes}
+							isLatest={isLastAssistant}
+							busy={busy}
+							onStartFix={actions.startFix}
+							onRerollWithHint={(targetId, kind, reason) =>
+								actions.reroll(
+									kind === "suspectedOoc"
+										? "off-character"
+										: "ignored-instruction",
+									reason,
+									targetId,
+								)
+							}
+							onUndoDirector={actions.undo}
+							onMutated={actions.refresh}
+							onDisablePulse={actions.disableWorldPulse}
+						/>
 					) : null}
-					{(meta?.notes ?? []).map((note, index) => (
-						<div
-							// biome-ignore lint/suspicious/noArrayIndexKey: 批注没有稳定的 id
-							key={index}
-							className={note.tone === "gold" ? "note gold" : "note"}
-						>
-							<b>{note.title}</b>
-							{note.text}
-							{note.undoLineId === undefined ? null : (
-								<>
-									<br />
-									{activeUndoKey === `${node.id}:${index}` ? (
-										<span className="undo-choice">
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() => actions.undo(node.id, false)}
-											>
-												仅撤回
-											</button>
-											{isLastAssistant ? (
-												<button
-													type="button"
-													disabled={busy}
-													onClick={() => actions.undo(node.id, true)}
-												>
-													撤回并重写
-												</button>
-											) : null}
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() => actions.setUndoFor(null)}
-											>
-												取消
-											</button>
-										</span>
-									) : (
-										<button
-											type="button"
-											disabled={busy}
-											onClick={() => actions.setUndoFor(`${node.id}:${index}`)}
-										>
-											撤回
-										</button>
-									)}
-								</>
-							)}
-							{note.hintAction === undefined ? null : (
-								<>
-									<br />
-									<span className="undo-choice">
-										<button
-											type="button"
-											disabled={busy}
-											onClick={() => actions.startFix(node.id)}
-										>
-											局部改写
-										</button>
-										{isLastAssistant ? (
-											<button
-												type="button"
-												disabled={busy}
-												onClick={() =>
-													actions.reroll(
-														note.hintAction?.kind === "suspectedOoc"
-															? "off-character"
-															: "ignored-instruction",
-														note.hintAction?.reason ?? "修改本楼问题",
-													)
-												}
-											>
-												按此原因重写
-											</button>
-										) : null}
-									</span>
-								</>
-							)}
-						</div>
-					))}
-				</aside>
+					{showContinueBtn ? (
+						<FloorContinuationBar
+							continuing={continuingTruncated}
+							onContinue={() => actions.continueTruncated?.(node.id)}
+						/>
+					) : null}
+				</div>
+				<FloorMarginNotes
+					nodeId={node.id}
+					meta={meta}
+					isNotesOpen={isNotesOpen}
+					isLastAssistant={isLastAssistant}
+					busy={busy}
+					activeUndoKey={activeUndoKey}
+					onToggleNotes={actions.toggleNotes}
+					onSetUndoFor={actions.setUndoFor}
+					onUndo={actions.undo}
+					onStartFix={actions.startFix}
+					onReroll={actions.reroll}
+				/>
 			</article>
 			{imageHintText !== null ? (
 				<output className="image-hint">
@@ -549,30 +532,6 @@ export const MemoAssistantFloorRow = memo(function AssistantFloorRow({
 						去故事设置
 					</TLink>
 				</output>
-			) : null}
-			{isLastAssistant && whyOpen ? (
-				<div className="why">
-					<span>重写原因（可选）</span>
-					<button
-						type="button"
-						className="chip"
-						disabled={busy}
-						onClick={() => actions.reroll(null, "")}
-					>
-						直接重写
-					</button>
-					{WHY.map((item) => (
-						<button
-							type="button"
-							className="chip"
-							key={item.reason}
-							disabled={busy}
-							onClick={() => actions.reroll(item.reason, item.label)}
-						>
-							{item.label}
-						</button>
-					))}
-				</div>
 			) : null}
 			{activeFix !== null ? (
 				<FloorFixForm

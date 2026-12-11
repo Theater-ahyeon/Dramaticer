@@ -222,7 +222,7 @@ export function listAssistantActions(
 		.prepare(
 			`SELECT * FROM assistant_actions
 			${where}
-			ORDER BY created_at ASC, id ASC
+			ORDER BY created_at ASC, rowid ASC
 			LIMIT ?`,
 		)
 		.all(...params) as AssistantActionRow[];

@@ -2,11 +2,15 @@
 import {
 	copyFileSync,
 	existsSync,
+	mkdirSync,
+	readFileSync,
+	readdirSync,
 	renameSync,
 	rmSync,
 	statSync,
+	writeFileSync,
 } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import type Database from "better-sqlite3";
 import type {
 	SqliteExtensionPort,
@@ -21,6 +25,7 @@ import {
 import {
 	MAX_SAFETY_SNAPSHOTS,
 	type RestoreSafetySnapshotOutcome,
+	SAFETY_BACKUPS_DIR_NAME,
 	type SafetySnapshotRecord,
 	createSafetySnapshot as createSafetySnapshotFile,
 	listSafetySnapshots as listSafetySnapshotFiles,
@@ -29,6 +34,15 @@ import {
 	restoreSafetySnapshot as restoreSafetySnapshotFile,
 	validateSqliteBackupFile,
 } from "./backup.js";
+import {
+	type HousekeepingOptions,
+	type HousekeepingResult,
+	applyPostOpenHealthSetup,
+	configureSqliteConnection,
+	ensureNonVec0ChunkVectorsIndex,
+	runStoreHousekeeping,
+	scheduleIdleHousekeeping,
+} from "./housekeeping.js";
 import {
 	ensurePreMigrationSnapshot,
 	isFileBackedDatabasePath,
@@ -101,6 +115,10 @@ export type {
 	VectorSearchMatch,
 	RecordEventExtractionsInput,
 } from "./repos/memory.js";
+export type {
+	HousekeepingOptions,
+	HousekeepingResult,
+} from "./housekeeping.js";
 export type { StoryStoreOpenOptions } from "./repos/shared.js";
 export type {
 	ListEntitiesOptions,
@@ -120,6 +138,17 @@ export type {
 
 export interface StoryStore extends StoryStoreMethods {}
 
+const SAFE_SANDBOX_SNAPSHOT_NAME_RE =
+	/^safety-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(\d{3})Z-\d{2,6}-([a-z0-9_-]+)\.sandbox\.json$/;
+
+interface SandboxSnapshotEntryRow {
+	readonly story_id: string;
+	readonly scope: string;
+	readonly key: string;
+	readonly value: string;
+	readonly updated_at: string;
+}
+
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: StoryStore 的公开仓储委托方法通过原型转发挂载
 export class StoryStore {
 	#repos!: Repos;
@@ -135,6 +164,15 @@ export class StoryStore {
 	readonly #dbPath: string;
 	readonly #embeddingDimensions: number;
 	readonly #chunkStrategy: ChunkStrategy;
+	#closed = false;
+	#housekeepingTimer: ReturnType<typeof setTimeout> | null = null;
+	#sandboxSnapshotSeq = 0;
+	#lastSandboxSnapshot: {
+		readonly path: string;
+		readonly name: string;
+		readonly createdAtMs: number;
+		readonly createdAtIso: string;
+	} | null = null;
 
 	readonly uow: UnitOfWork = {
 		run: <T>(fn: (ports: UnitOfWorkPorts) => T): T => {
@@ -197,6 +235,10 @@ export class StoryStore {
 			embeddingDimensions: this.#embeddingDimensions,
 			chunkStrategy: this.#chunkStrategy,
 			onBeforeDestructiveOp: (reason) => {
+				if (reason === "sandbox_clear") {
+					this.#tryCreateSandboxSafetySnapshot();
+					return;
+				}
 				this.tryCreateSafetySnapshot(reason);
 			},
 			getRepos: () => this.#repos,
@@ -258,13 +300,25 @@ export class StoryStore {
 		const store = new StoryStore(db, path, embeddingDimensions, chunkStrategy);
 		try {
 			const vec0Available = tryLoadSqliteVec(db);
+			const previousVersion = db.pragma("user_version", {
+				simple: true,
+			}) as number;
 			ensurePreMigrationSnapshot(db, path, LATEST_SCHEMA_VERSION);
 			applyMigrations(
 				db,
 				buildMigrations(embeddingDimensions, { vec0Available }),
 			);
+			applyPostOpenHealthSetup(
+				db,
+				path,
+				previousVersion,
+				LATEST_SCHEMA_VERSION,
+			);
 			store.#assertEmbeddingDimensions();
 			store.#backfillChunks();
+			if (isFileBackedDatabasePath(path)) {
+				store.#scheduleHousekeeping();
+			}
 		} catch (error) {
 			db.close();
 			throw error;
@@ -273,7 +327,31 @@ export class StoryStore {
 	}
 
 	close(): void {
+		this.#closed = true;
+		if (this.#housekeepingTimer !== null) {
+			clearTimeout(this.#housekeepingTimer);
+			this.#housekeepingTimer = null;
+		}
 		this.#db.close();
+	}
+
+	/** 执行 SQLite 保洁：增量空闲页回收、PRAGMA optimize、日志/缓存裁剪与孤儿恢复备份清理。 */
+	runHousekeeping(options?: HousekeepingOptions): HousekeepingResult {
+		const result = runStoreHousekeeping(this.#db, this.#dbPath, options);
+		invalidateActiveStoreReadScope(this);
+		return result;
+	}
+
+	#scheduleHousekeeping(): void {
+		if (this.#closed || !this.isFileBacked()) return;
+		this.#housekeepingTimer = scheduleIdleHousekeeping(
+			() => this.#closed,
+			() => {
+				if (!this.#closed && !this.#db.inTransaction) {
+					this.runHousekeeping();
+				}
+			},
+		);
 	}
 
 	getDatabasePath(): string {
@@ -343,19 +421,183 @@ export class StoryStore {
 	/** 列出当前数据目录下的自动安全点（按最新优先，仅返回文件名与脱敏元信息）。 */
 	listSafetySnapshots(): SafetySnapshotRecord[] {
 		if (!this.isFileBacked()) return [];
-		return listSafetySnapshotFiles(dirname(this.#dbPath));
+		const dataDir = dirname(this.#dbPath);
+		const sqliteSnaps = listSafetySnapshotFiles(dataDir);
+		const sandboxSnaps = this.#listSandboxSafetySnapshots(dataDir);
+		const combined = [...sqliteSnaps, ...sandboxSnaps];
+		combined.sort((left, right) => {
+			const byTime = right.createdAt.localeCompare(left.createdAt);
+			return byTime !== 0 ? byTime : right.name.localeCompare(left.name);
+		});
+		return combined.slice(0, MAX_SAFETY_SNAPSHOTS);
 	}
 
-	/** 从指定自动安全点原子回滚当前数据库并重绑全部仓储连接。 */
+	/** 从指定自动安全点原子回滚当前数据库或沙箱存储。 */
 	restoreSafetySnapshot(name: string): RestoreSafetySnapshotOutcome {
 		if (!this.isFileBacked()) {
 			throw new Error("内存数据库不支持安全点回滚");
+		}
+		if (
+			typeof name !== "string" ||
+			name.length === 0 ||
+			name.includes("\0") ||
+			name.includes("/") ||
+			name.includes("\\") ||
+			name.includes("..") ||
+			name.includes(":")
+		) {
+			throw new Error("安全点文件名不合法");
+		}
+		if (SAFE_SANDBOX_SNAPSHOT_NAME_RE.test(name)) {
+			return this.#restoreSandboxSafetySnapshot(dirname(this.#dbPath), name);
 		}
 		return restoreSafetySnapshotFile(dirname(this.#dbPath), name, {
 			embeddingDimensions: this.#embeddingDimensions,
 			replaceDatabase: (snapshotPath) =>
 				this.replaceDatabaseFromFile(snapshotPath),
 		});
+	}
+
+	#tryCreateSandboxSafetySnapshot(): SafetySnapshotRecord | null {
+		if (!this.isFileBacked() || this.#db.inTransaction) return null;
+		try {
+			const dataDir = dirname(this.#dbPath);
+			const safetyDir = resolve(dataDir, SAFETY_BACKUPS_DIR_NAME);
+			const entries = this.#db
+				.prepare(
+					`SELECT story_id, scope, key, value, updated_at
+					FROM sandbox_storage
+					ORDER BY story_id ASC, scope ASC, key ASC`,
+				)
+				.all() as SandboxSnapshotEntryRow[];
+			const nowMs = Date.now();
+			const schemaVersion = this.getSchemaVersion();
+			const last = this.#lastSandboxSnapshot;
+			const reuseLast =
+				last !== null &&
+				nowMs - last.createdAtMs < 2_000 &&
+				existsSync(last.path);
+			const createdAtIso = reuseLast
+				? last.createdAtIso
+				: new Date(nowMs).toISOString();
+			let fileName: string;
+			let destPath: string;
+			if (reuseLast) {
+				fileName = last.name;
+				destPath = last.path;
+			} else {
+				mkdirSync(safetyDir, { recursive: true });
+				this.#sandboxSnapshotSeq += 1;
+				const seqStr = String(this.#sandboxSnapshotSeq).padStart(4, "0");
+				const stamp = createdAtIso.replace(/[-:.]/g, "");
+				fileName = `safety-${stamp}-${seqStr}-sandbox_clear.sandbox.json`;
+				destPath = join(safetyDir, fileName);
+			}
+			const payload = JSON.stringify({
+				version: 1,
+				reason: "sandbox_clear",
+				createdAt: createdAtIso,
+				schemaVersion,
+				entries,
+			});
+			writeFileSync(destPath, payload, "utf8");
+			if (!reuseLast) {
+				this.#lastSandboxSnapshot = {
+					path: destPath,
+					name: fileName,
+					createdAtMs: nowMs,
+					createdAtIso,
+				};
+				const jsonNames = readdirSync(safetyDir)
+					.filter((item) => SAFE_SANDBOX_SNAPSHOT_NAME_RE.test(item))
+					.sort()
+					.reverse();
+				for (const stale of jsonNames.slice(MAX_SAFETY_SNAPSHOTS)) {
+					try {
+						rmSync(join(safetyDir, stale), { force: true });
+					} catch {
+						// 忽略旧轻量快照清理异常。
+					}
+				}
+			}
+			return {
+				name: fileName,
+				reason: "sandbox_clear",
+				createdAt: createdAtIso,
+				sizeBytes: Buffer.byteLength(payload, "utf8"),
+				schemaVersion,
+			};
+		} catch (error) {
+			console.warn(
+				`[safety-snapshot] 创建轻量沙箱安全点失败：${error instanceof Error ? error.message : String(error)}`,
+			);
+			return null;
+		}
+	}
+
+	#listSandboxSafetySnapshots(dataDir: string): SafetySnapshotRecord[] {
+		const safetyDir = resolve(dataDir, SAFETY_BACKUPS_DIR_NAME);
+		if (!existsSync(safetyDir)) return [];
+		const items: SafetySnapshotRecord[] = [];
+		const schemaVersion = this.getSchemaVersion();
+		for (const entry of readdirSync(safetyDir, { withFileTypes: true })) {
+			if (!entry.isFile()) continue;
+			const match = SAFE_SANDBOX_SNAPSHOT_NAME_RE.exec(entry.name);
+			if (match === null) continue;
+			const [, y, m, d, hh, mm, ss, ms, reason] = match;
+			const st = statSync(join(safetyDir, entry.name));
+			items.push({
+				name: entry.name,
+				reason: reason ?? "sandbox_clear",
+				createdAt: `${y}-${m}-${d}T${hh}:${mm}:${ss}.${ms}Z`,
+				sizeBytes: st.size,
+				schemaVersion,
+			});
+		}
+		return items;
+	}
+
+	#restoreSandboxSafetySnapshot(
+		dataDir: string,
+		name: string,
+	): RestoreSafetySnapshotOutcome {
+		const safetyDir = resolve(dataDir, SAFETY_BACKUPS_DIR_NAME);
+		const target = resolve(safetyDir, name);
+		if (dirname(target) !== safetyDir || relative(safetyDir, target) !== name) {
+			throw new Error("安全点文件名不合法");
+		}
+		if (!existsSync(target) || !statSync(target).isFile()) {
+			throw new Error(`安全点不存在：${name}`);
+		}
+		const raw = JSON.parse(readFileSync(target, "utf8")) as {
+			readonly entries?: readonly SandboxSnapshotEntryRow[];
+		};
+		const entries = Array.isArray(raw.entries) ? raw.entries : [];
+		this.uow.run(() => {
+			this.#db.exec("DELETE FROM sandbox_storage");
+			const insertStmt = this.#db.prepare(
+				`INSERT OR REPLACE INTO sandbox_storage (story_id, scope, key, value, updated_at)
+				SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM stories WHERE id = ?)`,
+			);
+			for (const row of entries) {
+				const values = [
+					row.story_id,
+					row.scope,
+					row.key,
+					row.value,
+					row.updated_at,
+				];
+				if (values.every((v) => typeof v === "string")) {
+					insertStmt.run(...values, row.story_id);
+				}
+			}
+		});
+		return {
+			ok: true,
+			name,
+			schemaVersion: this.getSchemaVersion(),
+			restoredStoriesCount: this.listStories().length,
+		};
 	}
 
 	/**
@@ -452,6 +694,7 @@ export class StoryStore {
 			const reopened = openSqliteDatabase(this.#dbPath);
 			configureSqliteConnection(reopened, true);
 			tryLoadSqliteVec(reopened);
+			ensureNonVec0ChunkVectorsIndex(reopened);
 			this.#bindDatabase(reopened);
 			this.#assertEmbeddingDimensions();
 			this.#backfillChunks();
@@ -552,21 +795,3 @@ export class StoryStore {
 }
 
 attachStoryStoreDelegates(StoryStore.prototype);
-
-/** 为 SQLite 连接应用外键、WAL 与读写性能 pragma（内存库仅应用安全子集）。 */
-function configureSqliteConnection(
-	db: Database.Database,
-	fileBacked: boolean,
-): void {
-	db.pragma("foreign_keys = ON");
-	db.pragma("busy_timeout = 5000");
-	db.pragma("temp_store = MEMORY");
-	if (!fileBacked) return;
-	try {
-		db.pragma("journal_mode = WAL");
-		db.pragma("synchronous = NORMAL");
-		db.pragma("cache_size = -32000");
-	} catch {
-		// 若文件系统不支持 WAL（如部分网络卷），保持默认日志模式。
-	}
-}

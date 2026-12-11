@@ -105,7 +105,8 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 	test("无 allow-same-origin、宿主零重挂载、Cookie-less /sandbox-assets/、Proxy localStorage 持久、三分组 CSP、SSRF 与 CAS", async ({
 		page,
 		context,
-	}) => {
+	}, testInfo) => {
+		const isMobile = testInfo.project.name === "mobile";
 		await login(page);
 		const { storyId, firstAssistantId, headAssistantId } =
 			await setupSecurityStory(page);
@@ -159,7 +160,12 @@ test.describe("Card-UI v2 安全、CSP 三分组、SSRF、外置资产与 CAS �
 		// 4) 宿主浮层打开/视图切换/收起常驻按钮，零重挂载 + DOMContentLoaded 触发
 		const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 		await expect(hostPortal).toHaveClass(/hidden/);
-		await page.getByRole("button", { name: /^原卡(界面|面板)$/ }).click();
+		if (isMobile) {
+			await page.getByRole("button", { name: "故事菜单" }).click();
+			await page.getByRole("menuitem", { name: /^原卡(界面|面板)$/ }).click();
+		} else {
+			await page.getByRole("button", { name: /^原卡(界面|面板)$/ }).click();
+		}
 		await expect(hostPortal).toHaveClass(/open/);
 		await expect(
 			hostPortal.getByRole("button", { name: "收起" }),

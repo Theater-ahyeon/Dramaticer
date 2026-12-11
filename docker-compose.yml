@@ -13,6 +13,8 @@ services:
       dockerfile: Dockerfile
     image: dramaticer:latest
     container_name: dramaticer
+    init: true
+    stop_grace_period: 15s
     restart: unless-stopped
     ports:
       # 部署在本机反向代理（Nginx / Caddy / cloudflared）之后时，建议改为：

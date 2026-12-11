@@ -38,7 +38,7 @@ const evalTests = [
 	"scoreboard",
 	"state-cli",
 	"turn-mode-compare",
-].map((name) => `packages/st-compat/test/${name}.test.ts`);
+].map((name) => `packages/eval/test/${name}.test.ts`);
 
 export default defineConfig({
 	test: {

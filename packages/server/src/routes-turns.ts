@@ -35,14 +35,18 @@ import {
 } from "@dramaticer/core";
 import {
 	type ActiveTurnStatusView,
+	type ApiErrorBody,
 	DEFAULT_IMAGE_CONFIG,
 	type ImageConfig,
+	type NodeCorrectAbortResultView,
 	type NodeCorrectResult,
+	type NodeCorrectStatusView,
 	type SceneControlResult,
 	type TurnAbortResultView,
 	type TurnSteeringAcceptedView,
 	type WritingModeSettingsView,
 } from "@dramaticer/protocol";
+import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
 import { HttpError, readOptionalJsonBody, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
@@ -207,25 +211,12 @@ export async function handleActiveTurn(
 	storyId: string,
 ): Promise<void> {
 	requireStory(options.store, storyId);
-	const fromParam = url.searchParams.get("from");
-	const accept = req.headers.accept ?? "";
-	const wantsSse = fromParam !== null || accept.includes("text/event-stream");
-	if (!wantsSse) {
+	if (!wantsSseStream(req, url)) {
 		const status: ActiveTurnStatusView = options.turns.getActiveStatus(storyId);
 		sendJson(res, 200, status);
 		return;
 	}
-	let fromSeq = 0;
-	if (fromParam !== null) {
-		if (!/^(0|[1-9]\d*)$/.test(fromParam)) {
-			throw fieldError("from", "from 必须是非负整数");
-		}
-		const parsed = Number(fromParam);
-		if (!Number.isSafeInteger(parsed)) {
-			throw fieldError("from", "from 超出合法整数范围");
-		}
-		fromSeq = parsed;
-	}
+	const fromSeq = resolveResumeFromSeq(req, url);
 	const runIdParam = url.searchParams.get("runId");
 	const runId =
 		runIdParam !== null && runIdParam.trim().length > 0
@@ -408,49 +399,178 @@ export async function handleNodeCorrect(
 			error instanceof Error ? error.message : "选中的片段不合法",
 		);
 	}
-	const runtime = await options.runtime.get(node.storyId);
-	let result: Awaited<ReturnType<typeof rewriteFloorSegment>>;
-	try {
-		result = await rewriteFloorSegment({
-			store: options.store,
-			client: runtime.chatClient,
-			storyId: node.storyId,
-			nodeId: node.id,
-			quote,
-			instruction,
-			mode,
-			...(range === undefined ? {} : { range }),
-			...(persistWill === undefined ? {} : { persistWill }),
-			...(cas === undefined ? {} : { cas }),
-			model: runtime.modelAlias,
-			maxTokens: runtime.maxTokens,
-			temperature: runtime.settings.temperature,
-		});
-	} catch (error) {
-		if (isCasConflictError(error)) {
-			throw new HttpError(409, "conflict", error.message, error.details);
-		}
-		throw error;
+	if (options.turns.isActive(node.storyId)) {
+		throw new HttpError(
+			409,
+			"conflict",
+			"当前故事仍在生成楼层，无法开始选区重写",
+		);
 	}
-	const view: NodeCorrectResult = {
-		node: result.node,
-		path: buildPathPage(
-			options.store,
-			node.storyId,
-			result.node.id,
-			options.listNodeImagesForNodes,
-		),
-		beforeNodeId: result.beforeNodeId,
-		mode: result.mode,
-		rewriteRange: result.rewriteRange,
-		replacement: result.replacement,
-		willId: result.willId,
-	};
-	options.eventHub?.publish("story.updated", {
-		storyId: node.storyId,
-		detail: { reason: "correct", nodeId: result.node.id },
+	const runtime = await options.runtime.get(node.storyId);
+	const stream = options.turns.correct.begin(node.storyId, {
+		meta: { nodeId: node.id },
+		heartbeatMs: options.heartbeatMs,
+		now: options.now,
 	});
+	if (stream === null) {
+		throw new HttpError(409, "conflict", "当前故事已有正在进行的选区重写任务");
+	}
+	stream.emit("correct.started", {
+		storyId: node.storyId,
+		nodeId: node.id,
+		runId: stream.publicRunId,
+		streamId: stream.streamId,
+	});
+	const completion = (async (): Promise<NodeCorrectResult> => {
+		try {
+			const result = await rewriteFloorSegment({
+				store: options.store,
+				client: runtime.chatClient,
+				storyId: node.storyId,
+				nodeId: node.id,
+				quote,
+				instruction,
+				mode,
+				...(range === undefined ? {} : { range }),
+				...(persistWill === undefined ? {} : { persistWill }),
+				...(cas === undefined ? {} : { cas }),
+				model: runtime.modelAlias,
+				maxTokens: runtime.maxTokens,
+				temperature: runtime.settings.temperature,
+				signal: stream.signal,
+			});
+			const view: NodeCorrectResult = {
+				node: result.node,
+				path: buildPathPage(
+					options.store,
+					node.storyId,
+					result.node.id,
+					options.listNodeImagesForNodes,
+				),
+				beforeNodeId: result.beforeNodeId,
+				mode: result.mode,
+				rewriteRange: result.rewriteRange,
+				replacement: result.replacement,
+				willId: result.willId,
+			};
+			options.eventHub?.publish("story.updated", {
+				storyId: node.storyId,
+				detail: { reason: "correct", nodeId: result.node.id },
+			});
+			stream.emit("correct.completed", view);
+			stream.finish("completed");
+			return view;
+		} catch (error) {
+			const mapped = isCasConflictError(error)
+				? new HttpError(409, "conflict", error.message, error.details)
+				: error;
+			const errorBody: ApiErrorBody =
+				mapped instanceof HttpError
+					? {
+							code: mapped.code,
+							message: mapped.message,
+							...(mapped.details === undefined
+								? {}
+								: { details: mapped.details }),
+						}
+					: {
+							code: stream.signal.aborted ? "conflict" : "internal",
+							message:
+								mapped instanceof Error ? mapped.message : String(mapped),
+						};
+			stream.emit("correct.error", errorBody);
+			stream.finish(stream.signal.aborted ? "aborted" : "error");
+			throw mapped;
+		}
+	})();
+	void completion.catch(() => {});
+	const requestUrl = new URL(req.url ?? "/", "http://localhost");
+	if (wantsSseStream(req, requestUrl)) {
+		await stream.attach(res, 0);
+		return;
+	}
+	const view = await completion;
 	sendJson(res, 201, view);
+}
+
+/** `GET /api/stories/:id/correct/active` 与 `GET /api/nodes/:id/correct/active`。 */
+export async function handleCorrectActive(
+	req: IncomingMessage,
+	res: ServerResponse,
+	url: URL,
+	options: ApiRouteOptions,
+	storyId: string,
+	fixedNodeId?: string,
+): Promise<void> {
+	requireStory(options.store, storyId);
+	if (wantsSseStream(req, url)) {
+		const fromSeq = resolveResumeFromSeq(req, url);
+		const runIdParam = url.searchParams.get("runId");
+		const runId =
+			runIdParam !== null && runIdParam.trim().length > 0
+				? runIdParam.trim()
+				: undefined;
+		const attached = options.turns.correct.attachStream(storyId, res, {
+			fromSeq,
+			...(runId === undefined ? {} : { runId }),
+		});
+		if (attached === null) {
+			throw new HttpError(404, "not_found", "这个故事当前没有可续接的重写流");
+		}
+		await attached;
+		return;
+	}
+	const session = options.turns.correct.getSession(storyId);
+	const status: NodeCorrectStatusView =
+		session === null
+			? {
+					storyId,
+					nodeId: fixedNodeId ?? null,
+					active: false,
+					status: "idle",
+					runId: null,
+					lastSeq: 0,
+					firstSeq: 0,
+					startedAt: null,
+					finishedAt: null,
+				}
+			: {
+					storyId,
+					nodeId: session.meta.nodeId,
+					active: !session.isFinished,
+					status: session.status,
+					runId: session.publicRunId,
+					lastSeq: session.lastSeq,
+					firstSeq: session.firstSeq,
+					startedAt: session.startedAt,
+					finishedAt: session.finishedAt,
+				};
+	sendJson(res, 200, status);
+}
+
+/** `POST /api/stories/:id/correct/:runId/abort` 与 `/api/nodes/:id/correct/abort`。 */
+export async function handleCorrectAbort(
+	res: ServerResponse,
+	options: ApiRouteOptions,
+	storyId: string,
+	runId = "active",
+): Promise<void> {
+	requireStory(options.store, storyId);
+	const result = await options.turns.correct.abortSession(
+		storyId,
+		runId,
+		new Error("用户主动停止选区重写"),
+	);
+	if (result === null) {
+		throw new HttpError(404, "not_found", `选区重写任务不存在：${runId}`);
+	}
+	const view: NodeCorrectAbortResultView = {
+		storyId,
+		runId: result.runId,
+		aborted: result.aborted,
+		status: result.status,
+	};
+	sendJson(res, 200, view);
 }
 
 /**

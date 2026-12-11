@@ -86,6 +86,10 @@ export async function handleActionApprove(
 		throw toActionDecisionError(error);
 	}
 	const view: AssistantActionDecisionView = { action };
+	options.eventHub?.publish("assistant.updated", {
+		...(action.storyId ? { storyId: action.storyId } : {}),
+		detail: { actionId: action.id, status: action.status },
+	});
 	sendJson(res, 200, view);
 }
 
@@ -107,6 +111,10 @@ export async function handleActionReject(
 		throw toActionDecisionError(error);
 	}
 	const view: AssistantActionDecisionView = { action };
+	options.eventHub?.publish("assistant.updated", {
+		...(action.storyId ? { storyId: action.storyId } : {}),
+		detail: { actionId: action.id, status: action.status },
+	});
 	sendJson(res, 200, view);
 }
 

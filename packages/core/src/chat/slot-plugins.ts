@@ -1,4 +1,8 @@
 import type { HistoryBlockPolicy } from "../blocks/history.js";
+import type {
+	ContextSlotProvider,
+	ContextSlotProviders,
+} from "../context/assembler.js";
 import type { WorldModelKind } from "../domain/world-model.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
@@ -29,6 +33,7 @@ import {
 	createUserWillSlotProvider,
 	createWorldIndexSlotProvider,
 } from "./providers.js";
+import type { TurnAssemblyCache } from "./turn-types.js";
 
 /**
  * 内置槽位插件：每个插件向内核注册一个上下文槽位提供者。
@@ -124,6 +129,22 @@ function requireSlotStore(
 	return store as StoryStore;
 }
 
+function lazySlotProvider(
+	packKey: string,
+	factory: () => ContextSlotProvider,
+): ContextSlotProvider {
+	let instance: ContextSlotProvider | null = null;
+	return {
+		packKey,
+		provide(request) {
+			if (instance === null) {
+				instance = factory();
+			}
+			return instance.provide(request);
+		},
+	};
+}
+
 function optionalSlotText(
 	plugin: string,
 	values: Record<string, unknown>,
@@ -175,7 +196,12 @@ export const codexDynamicSlotPlugin: PluginDefinition = {
 	apply(context, config) {
 		const values = slotConfig(CODEX_DYNAMIC_SLOT_PLUGIN, config);
 		const store = requireSlotStore(CODEX_DYNAMIC_SLOT_PLUGIN, values);
-		context.slot("lore_dynamic", createCodexDynamicSlotProvider(store));
+		context.slot(
+			"lore_dynamic",
+			createCodexDynamicSlotProvider(store, {
+				turnCache: values.turnCache as TurnAssemblyCache | undefined,
+			}),
+		);
 	},
 };
 
@@ -209,6 +235,7 @@ export const historySlotPlugin: PluginDefinition = {
 				policy: values.policy as HistoryBlockPolicy | undefined,
 				recentRawFloors: values.recentRawFloors as number | undefined,
 				estimator: values.estimator as TokenEstimator | undefined,
+				turnCache: values.turnCache as TurnAssemblyCache | undefined,
 			}),
 		);
 	},
@@ -232,11 +259,13 @@ export const stateSlotPlugin: PluginDefinition = {
 	name: STATE_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(STATE_SLOT_PLUGIN, config);
+		const store = requireSlotStore(STATE_SLOT_PLUGIN, values);
+		const worldModel = values.worldModel as WorldModelKind | undefined;
 		context.slot(
 			"state",
-			createStateSlotProvider(requireSlotStore(STATE_SLOT_PLUGIN, values), {
-				worldModel: values.worldModel as WorldModelKind | undefined,
-			}),
+			lazySlotProvider("state:ledger", () =>
+				createStateSlotProvider(store, { worldModel }),
+			),
 		);
 	},
 };
@@ -291,9 +320,10 @@ export const sceneSlotPlugin: PluginDefinition = {
 	name: SCENE_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(SCENE_SLOT_PLUGIN, config);
+		const store = requireSlotStore(SCENE_SLOT_PLUGIN, values);
 		context.slot(
 			"scene",
-			createSceneSlotProvider(requireSlotStore(SCENE_SLOT_PLUGIN, values)),
+			lazySlotProvider("scene", () => createSceneSlotProvider(store)),
 		);
 	},
 };
@@ -302,9 +332,10 @@ export const profileSlotPlugin: PluginDefinition = {
 	name: PROFILE_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(PROFILE_SLOT_PLUGIN, config);
+		const store = requireSlotStore(PROFILE_SLOT_PLUGIN, values);
 		context.slot(
 			"profile",
-			createProfileSlotProvider(requireSlotStore(PROFILE_SLOT_PLUGIN, values)),
+			lazySlotProvider("profile:3", () => createProfileSlotProvider(store)),
 		);
 	},
 };
@@ -313,12 +344,18 @@ export const reunionSlotPlugin: PluginDefinition = {
 	name: REUNION_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(REUNION_SLOT_PLUGIN, config);
+		const store = requireSlotStore(REUNION_SLOT_PLUGIN, values);
+		const recentFloors = values.recentFloors as number | undefined;
+		const unresolvedLimit = values.unresolvedLimit as number | undefined;
+		const packKey = JSON.stringify({
+			recentFloors: recentFloors ?? null,
+			unresolvedLimit: unresolvedLimit ?? 3,
+		});
 		context.slot(
 			"reunion",
-			createReunionSlotProvider(requireSlotStore(REUNION_SLOT_PLUGIN, values), {
-				recentFloors: values.recentFloors as number | undefined,
-				unresolvedLimit: values.unresolvedLimit as number | undefined,
-			}),
+			lazySlotProvider(packKey, () =>
+				createReunionSlotProvider(store, { recentFloors, unresolvedLimit }),
+			),
 		);
 	},
 };
@@ -327,11 +364,10 @@ export const sceneCardSlotPlugin: PluginDefinition = {
 	name: SCENE_CARD_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(SCENE_CARD_SLOT_PLUGIN, config);
+		const store = requireSlotStore(SCENE_CARD_SLOT_PLUGIN, values);
 		context.slot(
 			"scene_card",
-			createSceneCardSlotProvider(
-				requireSlotStore(SCENE_CARD_SLOT_PLUGIN, values),
-			),
+			lazySlotProvider("sceneCard", () => createSceneCardSlotProvider(store)),
 		);
 	},
 };
@@ -340,11 +376,10 @@ export const blueprintSlotPlugin: PluginDefinition = {
 	name: BLUEPRINT_SLOT_PLUGIN,
 	apply(context, config) {
 		const values = slotConfig(BLUEPRINT_SLOT_PLUGIN, config);
+		const store = requireSlotStore(BLUEPRINT_SLOT_PLUGIN, values);
 		context.slot(
 			"blueprint",
-			createBlueprintSlotProvider(
-				requireSlotStore(BLUEPRINT_SLOT_PLUGIN, values),
-			),
+			lazySlotProvider("blueprint", () => createBlueprintSlotProvider(store)),
 		);
 	},
 };
@@ -375,6 +410,7 @@ export const summarySlotPlugin: PluginDefinition = {
 					| number
 					| undefined,
 				tokenEstimator: values.tokenEstimator as TokenEstimator | undefined,
+				turnCache: values.turnCache as TurnAssemblyCache | undefined,
 			}),
 		);
 	},
@@ -392,6 +428,7 @@ export const memorySlotPlugin: PluginDefinition = {
 				embedder: values.embedder as EmbeddingClient | null | undefined,
 				reranker: values.reranker as RerankClient | null | undefined,
 				codexFallback: values.codexFallback === true,
+				turnCache: values.turnCache as TurnAssemblyCache | undefined,
 			}),
 		);
 	},

@@ -1,4 +1,5 @@
 import type {
+	AssistantAbortResultView,
 	AssistantActionDecisionView,
 	AssistantActionListView,
 	AssistantActionStatus,
@@ -25,6 +26,7 @@ import {
 	parseAssistantSseStream,
 } from "../assistant/stream";
 import { ApiError, type FetchLike, readApiError } from "./client";
+import { getChannelsCacheEpoch, invalidateChannelsCache } from "./settings";
 
 export interface AssistantApiClientOptions {
 	/** 默认同源；测试与独立部署时可以指向别的地址。 */
@@ -53,6 +55,10 @@ const defaultFetch: FetchLike = (input, init) => fetch(input, init);
 export class AssistantApiClient {
 	private readonly baseUrl: string;
 	private readonly fetchImpl: FetchLike;
+	private channelsCache: {
+		readonly epoch: number;
+		readonly promise: Promise<ChannelsView>;
+	} | null = null;
 
 	constructor(options: AssistantApiClientOptions = {}) {
 		this.baseUrl = options.baseUrl ?? "";
@@ -123,8 +129,27 @@ export class AssistantApiClient {
 	}
 
 	/** 模型选择器需要的别名与启用状态；渠道接口本来就只返回脱敏字段。 */
-	async getChannels(): Promise<ChannelsView> {
-		return this.json<ChannelsView>("GET", "/api/channels");
+	async getChannels(options?: {
+		readonly force?: boolean;
+	}): Promise<ChannelsView> {
+		const epoch = getChannelsCacheEpoch();
+		if (
+			options?.force !== true &&
+			this.channelsCache !== null &&
+			this.channelsCache.epoch === epoch
+		) {
+			return this.channelsCache.promise;
+		}
+		const promise = this.json<ChannelsView>("GET", "/api/channels").catch(
+			(error) => {
+				if (this.channelsCache?.promise === promise) {
+					this.channelsCache = null;
+				}
+				throw error;
+			},
+		);
+		this.channelsCache = { epoch, promise };
+		return promise;
 	}
 
 	async listActions(
@@ -146,11 +171,13 @@ export class AssistantApiClient {
 
 	/** 批准待确认动作；载荷非法时服务端保留待定并返回原因。 */
 	async approveAction(id: string): Promise<AssistantActionDecisionView> {
-		return this.json<AssistantActionDecisionView>(
+		const view = await this.json<AssistantActionDecisionView>(
 			"POST",
 			`/api/assistant/actions/${encodeURIComponent(id)}/approve`,
 			{},
 		);
+		invalidateChannelsCache();
+		return view;
 	}
 
 	async rejectAction(
@@ -194,6 +221,13 @@ export class AssistantApiClient {
 		);
 	}
 
+	async abort(id: string): Promise<AssistantAbortResultView> {
+		return this.json<AssistantAbortResultView>(
+			"POST",
+			`${conversationPath(id)}/abort`,
+		);
+	}
+
 	/** 手动压缩上下文；可以附带一段要求，摘要由会话模型生成。 */
 	async compactConversation(
 		id: string,
@@ -220,6 +254,29 @@ export class AssistantApiClient {
 			"POST",
 			`${conversationPath(id)}/messages`,
 			request,
+			signal,
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const event of parseAssistantSseStream(response.body)) {
+			yield event;
+		}
+	}
+
+	async *streamActive(
+		id: string,
+		fromSeq = 0,
+		signal?: AbortSignal,
+	): AsyncGenerator<AssistantSseEvent> {
+		const seq = Math.max(0, Math.floor(fromSeq));
+		const response = await this.send(
+			"GET",
+			`${conversationPath(id)}/stream?from=${seq}`,
+			undefined,
 			signal,
 		);
 		if (response.body === null) {

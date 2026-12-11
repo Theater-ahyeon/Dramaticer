@@ -317,7 +317,9 @@ test.describe("新界面设定页", () => {
 		const hudThemeRow = storage.locator("li").filter({ hasText: "hud_theme" });
 		await hudThemeRow.getByRole("button", { name: "删除" }).click();
 		await hudThemeRow.getByRole("button", { name: "确认删除" }).click();
-		await expect(page.locator(".toast")).toContainText("已删除该存储条目");
+		await expect(
+			page.locator(".toast").filter({ hasText: "已删除该存储条目" }).last(),
+		).toBeVisible();
 		await expect(storage.getByText("hud_theme")).toHaveCount(0);
 
 		// 切到 session 查看
@@ -329,9 +331,12 @@ test.describe("新界面设定页", () => {
 		// 二次确认一键清空全部存储
 		await storage.getByRole("button", { name: "一键清空" }).click();
 		await storage.getByRole("button", { name: "确认全部清空" }).click();
-		await expect(page.locator(".toast")).toContainText(
-			"已清空当前故事的全部卡片存储",
-		);
+		await expect(
+			page
+				.locator(".toast")
+				.filter({ hasText: "已清空当前故事的全部卡片存储" })
+				.last(),
+		).toBeVisible();
 		await expect(storage.getByText("共 0 项")).toBeVisible();
 		await expectNoHorizontalOverflow(page);
 	});

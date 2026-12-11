@@ -1,7 +1,9 @@
-import { readFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { readFile as readFileAsync } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	LLM_MODEL_ROLE_NAMES,
+	type LlmChannelsConfig,
 	countOpenPromises,
 	isReplayConflictError,
 	isReplayMode,
@@ -27,8 +29,11 @@ import {
 	undoDirectorArrangement,
 } from "@dramaticer/core";
 import type {
+	ApiErrorBody,
 	BackgroundHealthView,
+	BackgroundReplayAbortResultView,
 	BackgroundReplayResult,
+	BackgroundReplayStatusView,
 	DirectorInterferenceStatsView,
 	DirectorLineUndoResult,
 	DirectorLinesView,
@@ -42,6 +47,7 @@ import type {
 	StoryStagePanelsResponse,
 	VectorRequeueResult,
 } from "@dramaticer/protocol";
+import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
 import { HttpError, sendJson } from "./http.js";
 import { handleCardRoute } from "./routes-card.js";
 import {
@@ -59,6 +65,7 @@ import {
 import { handleMemoryRoute } from "./routes-memory.js";
 import { handlePluginsRoute } from "./routes-plugins.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { getChannelsEnvVersion } from "./server-bootstrap.js";
 
 /**
  * v4 工单新增的故事级接口集中在这里，`routes.ts` 只在分发处问一句。
@@ -98,6 +105,90 @@ export async function handleNextStoryRoute(
 			storyId,
 		);
 		sendJson(res, 200, health);
+		return true;
+	}
+	if (
+		third === "background" &&
+		fourth === "replay" &&
+		fifth === "active" &&
+		parts.length === 5
+	) {
+		requireMethod(method, ["GET"]);
+		requireStory(options.store, storyId);
+		if (wantsSseStream(req, url)) {
+			const fromSeq = resolveResumeFromSeq(req, url);
+			const runIdParam = url.searchParams.get("runId");
+			const runId =
+				runIdParam !== null && runIdParam.trim().length > 0
+					? runIdParam.trim()
+					: undefined;
+			const attached = options.turns.replay.attachStream(storyId, res, {
+				fromSeq,
+				...(runId === undefined ? {} : { runId }),
+			});
+			if (attached === null) {
+				throw new HttpError(
+					404,
+					"not_found",
+					"这个故事当前没有可续接的后台重放流",
+				);
+			}
+			await attached;
+			return true;
+		}
+		const session = options.turns.replay.getSession(storyId);
+		const status: BackgroundReplayStatusView =
+			session === null
+				? {
+						storyId,
+						startNodeId: null,
+						active: false,
+						status: "idle",
+						runId: null,
+						lastSeq: 0,
+						firstSeq: 0,
+						startedAt: null,
+						finishedAt: null,
+					}
+				: {
+						storyId,
+						startNodeId: session.meta.startNodeId,
+						active: !session.isFinished,
+						status: session.status,
+						runId: session.publicRunId,
+						lastSeq: session.lastSeq,
+						firstSeq: session.firstSeq,
+						startedAt: session.startedAt,
+						finishedAt: session.finishedAt,
+					};
+		sendJson(res, 200, status);
+		return true;
+	}
+	if (
+		third === "background" &&
+		fourth === "replay" &&
+		((parts.length === 5 && fifth === "abort") ||
+			(parts.length === 6 && parts[5] === "abort"))
+	) {
+		requireMethod(method, ["POST"]);
+		requireStory(options.store, storyId);
+		const runId =
+			parts.length === 6 ? decodeURIComponent(fifth ?? "") : "active";
+		const result = await options.turns.replay.abortSession(
+			storyId,
+			runId,
+			new Error("用户主动停止后台重放"),
+		);
+		if (result === null) {
+			throw new HttpError(404, "not_found", `后台重放任务不存在：${runId}`);
+		}
+		const view: BackgroundReplayAbortResultView = {
+			storyId,
+			runId: result.runId,
+			aborted: result.aborted,
+			status: result.status,
+		};
+		sendJson(res, 200, view);
 		return true;
 	}
 	if (third === "background" && fourth === "replay" && parts.length === 4) {
@@ -150,6 +241,14 @@ export async function handleNextStoryRoute(
 				startNodeId,
 				...cas,
 			});
+			options.eventHub?.publish("jobs.updated", {
+				storyId,
+				detail: { reason: "replay", mode: "deterministic" },
+			});
+			options.eventHub?.publish("story.updated", {
+				storyId,
+				detail: { reason: "replay", mode: "deterministic" },
+			});
 			sendJson(res, 200, result);
 			return true;
 		}
@@ -168,28 +267,93 @@ export async function handleNextStoryRoute(
 			options.scopeManager !== undefined && options.scopeManager !== null
 				? await options.scopeManager.getScope(storyId)
 				: null;
+		const stream = options.turns.beginReplay(storyId, {
+			meta: { startNodeId },
+			heartbeatMs: options.heartbeatMs,
+			now: options.now,
+		});
+		if (stream === null) {
+			throw new HttpError(
+				409,
+				"conflict",
+				options.turns.isActive(storyId)
+					? "当前正在生成回复，请稍后再重放后台结算"
+					: "后台重放正在进行中，请稍后再试",
+			);
+		}
 		options.store.tryCreateSafetySnapshot("replay", {
 			onError: (err) =>
 				options.log(
 					`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
 				),
 		});
-		try {
-			const result: BackgroundReplayResult = await replayBackgroundFromNode({
-				store: options.store,
-				client,
-				storyId,
-				startNodeId,
-				...(scope === null ? {} : { turnCommitHooks: scope.turnCommitHooks }),
-				...cas,
-			});
-			sendJson(res, 200, result);
-		} catch (error) {
-			if (isReplayConflictError(error)) {
-				throw new HttpError(409, "conflict", error.message);
+		stream.emit("replay.started", {
+			storyId,
+			startNodeId,
+			runId: stream.publicRunId,
+			streamId: stream.streamId,
+		});
+		const completion = (async (): Promise<BackgroundReplayResult> => {
+			try {
+				const result: BackgroundReplayResult = await replayBackgroundFromNode({
+					store: options.store,
+					client,
+					storyId,
+					startNodeId,
+					signal: stream.signal,
+					...(scope === null ? {} : { turnCommitHooks: scope.turnCommitHooks }),
+					...cas,
+				});
+				if (result.status !== "committed" && stream.signal.aborted) {
+					const abortMessage = result.error ?? "用户主动停止后台重放";
+					stream.emit("replay.error", {
+						code: "conflict",
+						message: abortMessage,
+					});
+					stream.finish("aborted");
+					throw new HttpError(409, "conflict", abortMessage);
+				}
+				options.eventHub?.publish("jobs.updated", {
+					storyId,
+					detail: { reason: "replay", mode: "llm" },
+				});
+				options.eventHub?.publish("story.updated", {
+					storyId,
+					detail: { reason: "replay", mode: "llm" },
+				});
+				stream.emit("replay.completed", result);
+				stream.finish("completed");
+				return result;
+			} catch (error) {
+				const mapped = isReplayConflictError(error)
+					? new HttpError(409, "conflict", error.message)
+					: error;
+				const errorBody: ApiErrorBody =
+					mapped instanceof HttpError
+						? {
+								code: mapped.code,
+								message: mapped.message,
+								...(mapped.details === undefined
+									? {}
+									: { details: mapped.details }),
+							}
+						: {
+								code: stream.signal.aborted ? "conflict" : "internal",
+								message:
+									mapped instanceof Error ? mapped.message : String(mapped),
+							};
+				stream.emit("replay.error", errorBody);
+				stream.finish(stream.signal.aborted ? "aborted" : "error");
+				throw mapped;
 			}
-			throw error;
+		})();
+		void completion.catch(() => {});
+		if (wantsSseStream(req, url)) {
+			await stream.attach(res, 0);
+			return true;
 		}
+		const result = await completion;
+		sendJson(res, 200, result);
 		return true;
 	}
 	if (
@@ -483,7 +647,7 @@ const HINT_TITLES: Readonly<Record<string, string>> = {
 };
 
 /** 当前路径上每一楼的场次条、批注与开销；正文仍从路径接口读。 */
-function storyFloors(
+export function storyFloors(
 	options: ApiRouteOptions,
 	storyId: string,
 ): StoryFloorsView {
@@ -674,8 +838,73 @@ function summarize(value: unknown): string {
 	return text.length > 60 ? `${text.slice(0, 60)}…` : text;
 }
 
+interface CachedChannelsHealthEntry {
+	readonly channelsEnv: Readonly<Record<string, string | undefined>>;
+	readonly eventVersion: number;
+	readonly envVersion: number;
+	readonly mtimeMs: number | null;
+	readonly size: number | null;
+	readonly config: LlmChannelsConfig;
+}
+
+const CACHED_CHANNELS_FOR_HEALTH = new Map<string, CachedChannelsHealthEntry>();
+
+async function loadCachedChannelsConfigForHealth(
+	options: ApiRouteOptions,
+): Promise<LlmChannelsConfig | null> {
+	const channelsPath = options.channelsPath;
+	if (channelsPath === null) return null;
+	const eventVersion = options.eventHub?.getVersion("channels.updated") ?? -1;
+	const envVersion = getChannelsEnvVersion(options.channelsEnv);
+	const cached = CACHED_CHANNELS_FOR_HEALTH.get(channelsPath);
+	if (
+		cached !== undefined &&
+		cached.channelsEnv === options.channelsEnv &&
+		cached.envVersion === envVersion
+	) {
+		if (eventVersion >= 0 && cached.eventVersion === eventVersion) {
+			return cached.config;
+		}
+		if (eventVersion < 0) {
+			try {
+				const st = statSync(channelsPath);
+				if (cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+					return cached.config;
+				}
+			} catch {
+				// 文件不可达时继续走下面的读取尝试并按既有逻辑返回空岗位
+			}
+		}
+	}
+	let mtimeMs: number | null = null;
+	let size: number | null = null;
+	if (eventVersion < 0) {
+		try {
+			const st = statSync(channelsPath);
+			mtimeMs = st.mtimeMs;
+			size = st.size;
+		} catch {
+			// ignore stat failures; readFileAsync below handles errors
+		}
+	}
+	const config = parseChannelsConfig(
+		await readFileAsync(channelsPath, "utf8"),
+		options.channelsEnv,
+		channelsPath,
+	);
+	CACHED_CHANNELS_FOR_HEALTH.set(channelsPath, {
+		channelsEnv: options.channelsEnv,
+		eventVersion,
+		envVersion,
+		mtimeMs,
+		size,
+		config,
+	});
+	return config;
+}
+
 /** 后台是否暂停，加上用到出错模型的岗位；渠道文件读不了时岗位留空。 */
-async function backgroundHealthView(
+export async function backgroundHealthView(
 	options: ApiRouteOptions,
 	storyId: string,
 ): Promise<BackgroundHealthView> {
@@ -684,11 +913,8 @@ async function backgroundHealthView(
 		return { ...health, roles: [] };
 	}
 	try {
-		const config = parseChannelsConfig(
-			await readFile(options.channelsPath, "utf8"),
-			options.channelsEnv,
-			options.channelsPath,
-		);
+		const config = await loadCachedChannelsConfigForHealth(options);
+		if (config === null) return { ...health, roles: [] };
 		const roles = LLM_MODEL_ROLE_NAMES.filter((role) => {
 			try {
 				return (

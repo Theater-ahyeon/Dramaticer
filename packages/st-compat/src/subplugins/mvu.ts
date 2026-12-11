@@ -11,6 +11,7 @@ import {
 import {
 	type MvuInitVarSource,
 	buildMvuCardInitState,
+	isMvuInitVarName,
 } from "../st-mvu/initvar.js";
 import { type MvuSchemaNode, buildMvuInitState } from "../st-mvu/schema.js";
 import {
@@ -20,9 +21,13 @@ import {
 } from "../st-mvu/update.js";
 import { diffSnapshots } from "../state-diff.js";
 import { parseWorldInfoJson } from "../world-info.js";
-import { ST_WORLDBOOKS_ARCHIVE_KV_KEY } from "./importer.js";
+import {
+	readArchivedCardFields,
+	registerStCardEjsSlotIfLeader,
+} from "./st-ejs-plugin.js";
 
 export const ST_MVU_SUBPLUGIN_ID = "compat.st-mvu";
+const WORLDBOOKS_ARCHIVE_KV_KEY = "compat.st.worldbooks";
 const MVU_ALLOWED_PREFIXES: readonly string[] = ["mvu"];
 
 const FORBIDDEN_ROOT_SEGMENT =
@@ -37,8 +42,9 @@ function isDisallowedMvuPath(rawPath: string): boolean {
 	return FORBIDDEN_ROOT_SEGMENT.test(firstSegment);
 }
 
-function collectInitVarSourcesFromPorts(
-	ports: UnitOfWorkPorts,
+function collectInitVarSourcesFromReader(
+	stories: Pick<StoryStore, "getStoryValue">,
+	nodes: Pick<StoryStore, "getPathToNode">,
 	storyId: string,
 	parentNodeId: string | null,
 ): {
@@ -46,20 +52,23 @@ function collectInitVarSourcesFromPorts(
 	readonly firstMessage: string | null;
 } {
 	const worldBookEntries: MvuInitVarSource[] = [];
-	const rawBooks = ports.stories.getStoryValue(
-		storyId,
-		ST_WORLDBOOKS_ARCHIVE_KV_KEY,
-	);
+	const rawBooks = stories.getStoryValue(storyId, WORLDBOOKS_ARCHIVE_KV_KEY);
 	if (Array.isArray(rawBooks)) {
 		for (const item of rawBooks) {
 			if (!isJsonObject(item) || !isJsonObject(item.raw)) continue;
 			try {
 				const world = parseWorldInfoJson(JSON.stringify(item.raw));
 				for (const entry of world.entries) {
-					if (entry.disabled) continue;
+					const rawName = entry.comment || entry.keys[0] || entry.sourceKey;
+					const hasNameMarker = isMvuInitVarName(rawName);
+					const hasContentMarker =
+						/^\s*\[initvar\]/im.test(entry.content) ||
+						/<initvar>/i.test(entry.content);
+					if (entry.disabled && !hasNameMarker && !hasContentMarker) continue;
+					if (!hasNameMarker && !hasContentMarker) continue;
 					worldBookEntries.push({
-						name: entry.comment || entry.keys[0] || entry.sourceKey,
-						content: entry.content,
+						name: hasNameMarker ? rawName : `[initvar] ${rawName}`,
+						content: entry.content.replace(/^\s*\[initvar\]\s*/i, ""),
 					});
 				}
 			} catch {
@@ -68,9 +77,25 @@ function collectInitVarSourcesFromPorts(
 		}
 	}
 
+	const archivedCard = readArchivedCardFields(
+		{ getStoryValue: (id, key) => stories.getStoryValue(id, key) },
+		storyId,
+	);
+	if (archivedCard !== null) {
+		for (let i = 0; i < archivedCard.initvarMeta.length; i += 1) {
+			const metaText = archivedCard.initvarMeta[i];
+			if (metaText !== undefined && metaText.trim().length > 0) {
+				worldBookEntries.push({
+					name: `[initvar] card-meta-${i}`,
+					content: metaText.replace(/^\s*\[initvar\]\s*/i, ""),
+				});
+			}
+		}
+	}
+
 	let firstMessage: string | null = null;
 	if (parentNodeId !== null) {
-		const path = ports.nodes.getPathToNode(parentNodeId);
+		const path = nodes.getPathToNode(parentNodeId);
 		for (const node of path) {
 			if (node.role === "assistant" && /<initvar>/i.test(node.raw)) {
 				firstMessage = node.raw;
@@ -78,8 +103,31 @@ function collectInitVarSourcesFromPorts(
 			}
 		}
 	}
+	if (
+		firstMessage === null &&
+		archivedCard !== null &&
+		/<initvar>/i.test(archivedCard.firstMessage)
+	) {
+		firstMessage = archivedCard.firstMessage;
+	}
 
 	return { worldBookEntries, firstMessage };
+}
+
+function collectInitVarSourcesFromPorts(
+	ports: UnitOfWorkPorts,
+	storyId: string,
+	parentNodeId: string | null,
+): {
+	readonly worldBookEntries: readonly MvuInitVarSource[];
+	readonly firstMessage: string | null;
+} {
+	return collectInitVarSourcesFromReader(
+		ports.stories,
+		ports.nodes,
+		storyId,
+		parentNodeId,
+	);
 }
 
 function cloneJsonObject(obj: JsonObject): JsonObject {
@@ -100,11 +148,11 @@ function cloneJsonObject(obj: JsonObject): JsonObject {
 }
 
 function collectDeletedMvuPaths(
-	ports: UnitOfWorkPorts,
+	ledgerDiffs: Pick<UnitOfWorkPorts["ledgerDiffs"], "getStateDiffsAlongPath">,
 	snapshotNodeId: string,
 ): Set<string> {
 	const deleted = new Set<string>();
-	for (const diff of ports.ledgerDiffs.getStateDiffsAlongPath(snapshotNodeId)) {
+	for (const diff of ledgerDiffs.getStateDiffsAlongPath(snapshotNodeId)) {
 		if (diff.path[0] !== "mvu" || diff.path.length < 2) continue;
 		const relPath = diff.path.slice(1).join(".");
 		if (diff.op === "delete") {
@@ -179,7 +227,89 @@ function overlayInitSchemaMetadata(
 }
 
 /**
+ * 在开场楼层（Floor 1）或指定锚点楼层上，通过受守结算网关（`commitGuardedLedgerWrites`）
+ * 播种角色卡 `[initvar]` / `<initvar>` / 元数据初始 `mvu.*` 变量（I12/I16），绝不修改 `nodes.raw`（I4）。
+ */
+export function seedMvuInitVarsForStory(
+	store: StoryStore,
+	storyId: string,
+	targetNodeId?: string | null,
+): number {
+	return store.uow.run((ports) => {
+		let seedNodeId = targetNodeId ?? null;
+		if (seedNodeId === null) {
+			const head = ports.nodes.getHead(storyId);
+			if (head === null) return 0;
+			const path = ports.nodes.getPathToNode(head.id);
+			const assistants = path.filter((n) => n.role === "assistant");
+			seedNodeId =
+				assistants.length === 1 && assistants[0] !== undefined
+					? assistants[0].id
+					: head.id;
+		}
+		const existingSnapshot =
+			ports.ledgerDiffs.getStateSnapshot(seedNodeId).state;
+		const existingMvu =
+			isJsonObject(existingSnapshot) && isJsonObject(existingSnapshot.mvu)
+				? existingSnapshot.mvu
+				: null;
+		const initSources = collectInitVarSourcesFromPorts(
+			ports,
+			storyId,
+			seedNodeId,
+		);
+		const initResult = buildMvuCardInitState(initSources);
+		if (initResult.state === null) return 0;
+
+		const baseMvuData: JsonObject = existingMvu ?? {};
+		const deletedPaths = collectDeletedMvuPaths(ports.ledgerDiffs, seedNodeId);
+		const targetData =
+			existingMvu === null
+				? initResult.state.data
+				: mergeMissingMvuDefaults(
+						existingMvu,
+						initResult.state.data,
+						deletedPaths,
+					);
+		const diffs = diffSnapshots(baseMvuData, targetData);
+		if (diffs.length === 0) return 0;
+
+		const proposals: GuardedLedgerProposal[] = diffs.map((diff) => ({
+			nodeId: seedNodeId,
+			path: ["mvu", ...diff.path],
+			op: diff.op,
+			...(diff.op === "set" ? { value: diff.value } : {}),
+			priority: "rule_extension",
+			source: "settler",
+			writer: ST_MVU_SUBPLUGIN_ID,
+			allowedPrefixes: MVU_ALLOWED_PREFIXES,
+		}));
+		const committed = commitGuardedLedgerWrites(
+			{
+				ports: {
+					ledgerDiffs: ports.ledgerDiffs,
+					playerEdits: ports.playerEdits,
+				},
+				recordMemoryRejection: (rec) => ports.scenes.recordMemoryRejection(rec),
+			},
+			{
+				storyId,
+				nodeId: seedNodeId,
+				priority: "rule_extension",
+				source: "settler",
+				writer: ST_MVU_SUBPLUGIN_ID,
+				allowedPrefixes: MVU_ALLOWED_PREFIXES,
+				proposals,
+				recordRejections: true,
+			},
+		);
+		return committed.accepted.length;
+	});
+}
+
+/**
  * MVU 变量子插件（`compat.st-mvu`，故事级 / 默认关 / additive）：
+ * - 装配期在 Floor 1 存在且尚未播种时，通过受守结算网关自动补全初始 `mvu.*` 变量；
  * - 通过 `WorldSchemaAndGuard` 挂接于 `turn.ts` 的 `uow.run` 提交事务内；
  * - 仅允许向 `mvu.*` 写入 `state_diffs`，绝对禁止覆写原生 `character.*` / `scene.*` / `entity_profiles` / `$native`；
  * - 遵守祖先路径 `player_edits` 玩家锁，被拒写入记入 `memory_rejections` 与 `TurnTrace.hooks`；
@@ -189,6 +319,8 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 	return {
 		pluginId: ST_MVU_SUBPLUGIN_ID,
 		apply(ctx) {
+			registerStCardEjsSlotIfLeader(ctx, ST_MVU_SUBPLUGIN_ID);
+			seedMvuInitVarsForStory(ctx.store, ctx.storyId);
 			ctx.registerWorldGuard({
 				pluginId: ST_MVU_SUBPLUGIN_ID,
 				allowedPrefixes: MVU_ALLOWED_PREFIXES,
@@ -218,7 +350,7 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 						baseMvuData = existingMvu;
 						if (initResult.state !== null) {
 							const deletedPaths = collectDeletedMvuPaths(
-								ports,
+								ports.ledgerDiffs,
 								snapshotNodeId,
 							);
 							const merged = mergeMissingMvuDefaults(

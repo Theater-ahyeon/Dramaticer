@@ -18,10 +18,17 @@ export interface CanonWorkerRuntimeSource {
 	get(): Promise<CanonWorkerRuntime | null>;
 }
 
+export interface CanonWorkerUpdateEvent {
+	readonly bookId: string;
+	readonly kind: "extract" | "compile";
+	readonly chapterId: string | null;
+}
+
 export interface CanonExtractionWorkerOptions {
 	readonly store: StoryStore;
 	readonly runtime: CanonWorkerRuntimeSource;
 	readonly log: (line: string) => void;
+	readonly onUpdate?: (event: CanonWorkerUpdateEvent) => void;
 }
 
 interface CanonWorkerTask {
@@ -39,6 +46,7 @@ export class CanonExtractionWorker {
 	readonly #store: StoryStore;
 	readonly #runtime: CanonWorkerRuntimeSource;
 	readonly #log: (line: string) => void;
+	readonly #onUpdate: ((event: CanonWorkerUpdateEvent) => void) | undefined;
 	readonly #queue: CanonWorkerTask[] = [];
 	readonly #controller = new AbortController();
 	#runController = new AbortController();
@@ -52,6 +60,7 @@ export class CanonExtractionWorker {
 		this.#store = options.store;
 		this.#runtime = options.runtime;
 		this.#log = options.log;
+		this.#onUpdate = options.onUpdate;
 	}
 
 	startBook(bookId: string): void {
@@ -168,6 +177,11 @@ export class CanonExtractionWorker {
 				} finally {
 					this.#activeBookId = null;
 					this.#activeKind = null;
+					this.#onUpdate?.({
+						bookId: task.bookId,
+						kind: task.kind,
+						chapterId: task.chapterId,
+					});
 				}
 			}
 		} finally {
@@ -204,6 +218,13 @@ export class CanonExtractionWorker {
 			this.#controller.signal,
 			this.#runController.signal,
 		]);
+		const notify = (): void => {
+			this.#onUpdate?.({
+				bookId: task.bookId,
+				kind: task.kind,
+				chapterId: task.chapterId,
+			});
+		};
 		if (task.kind === "compile") {
 			await runCanonCompilation({
 				store: this.#store,
@@ -211,6 +232,7 @@ export class CanonExtractionWorker {
 				model: runtime.model,
 				bookId: task.bookId,
 				signal,
+				onProgress: notify,
 			});
 			return;
 		}
@@ -221,6 +243,7 @@ export class CanonExtractionWorker {
 				model: runtime.model,
 				bookId: task.bookId,
 				signal,
+				onProgress: notify,
 			});
 			return;
 		}

@@ -76,18 +76,107 @@ function extractConflictDetails(
 	};
 }
 
+/** 全局扩展模块开关区：归属「全局设置 → 创作资产库」，不混入单个故事设置。 */
+export function GlobalPluginsSection() {
+	const toast = useToast();
+	const [globalView, setGlobalView] = useState<GlobalPluginsView | null>(null);
+	const [busyId, setBusyId] = useState<string | null>(null);
+
+	useEffect(() => {
+		let alive = true;
+		api
+			.getGlobalPlugins()
+			.then((res) => {
+				if (alive) setGlobalView(res);
+			})
+			.catch(() => {});
+		return () => {
+			alive = false;
+		};
+	}, []);
+
+	const items = (globalView?.plugins ?? []).filter((p) => p.scope === "global");
+	if (items.length === 0) return null;
+
+	const toggle = async (item: GlobalPluginsView["plugins"][number]) => {
+		const nextEnabled = !item.enabled;
+		setBusyId(item.id);
+		// 乐观更新
+		setGlobalView((cur) =>
+			cur === null
+				? cur
+				: {
+						...cur,
+						plugins: cur.plugins.map((p) =>
+							p.id === item.id ? { ...p, enabled: nextEnabled } : p,
+						),
+					},
+		);
+		try {
+			const updated = await api.updateGlobalPlugins({
+				switches: { [item.id]: nextEnabled },
+			});
+			setGlobalView(updated);
+			toast(
+				nextEnabled
+					? `已启用全局模块「${item.title}」`
+					: `已停用全局模块「${item.title}」`,
+			);
+		} catch (error) {
+			setGlobalView((cur) =>
+				cur === null
+					? cur
+					: {
+							...cur,
+							plugins: cur.plugins.map((p) =>
+								p.id === item.id ? { ...p, enabled: item.enabled } : p,
+							),
+						},
+			);
+			toast(errorText(error));
+		} finally {
+			setBusyId(null);
+		}
+	};
+
+	return (
+		<div className="gs-subblock" data-testid="global-plugins-section">
+			<h3>全局扩展模块</h3>
+			<p className="muted">跨所有故事共用的基础能力开关。</p>
+			<div className="grp">
+				{items.map((item) => (
+					<div className="dial" key={item.id} data-plugin-id={item.id}>
+						<div>
+							<h3>{item.title}</h3>
+							<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
+						</div>
+						<Sw
+							label={item.title}
+							checked={item.enabled}
+							disabled={busyId === item.id}
+							onChange={() => void toggle(item)}
+						/>
+					</div>
+				))}
+			</div>
+		</div>
+	);
+}
+
 /**
- * 故事级 Cordis 插件控制台（`Prefs?tab=feat`）：
- * - 4 套开箱预设组合一键切换
- * - 按能力组排布插件开关与来源/作用域标签（L1 严格纯中文，不暴露英文内部标识）
- * - 互斥冲突横幅 + 一键切换建议
- * - `lore_entries` 一键迁入原生世界库
- * - 视觉舞台按需懒加载挂载（默认关闭时不请求任何生图模块或数据）
+ * 故事级运行时模式与模块控制台：
+ * - 第一层：4 套开箱运行模式一键切换
+ * - 第二层：按模块微调（仅本故事作用域，不含全局模块）
  */
-export function PluginConsole({ storyId }: { readonly storyId: string }) {
+export function PluginConsole({
+	storyId,
+	modeOnly = false,
+}: {
+	readonly storyId: string;
+	readonly modeOnly?: boolean;
+}) {
 	const toast = useToast();
 	const [view, setView] = useState<StoryPluginsView | null>(null);
-	const [globalView, setGlobalView] = useState<GlobalPluginsView | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const [conflict, setConflict] =
 		useState<StoryPluginConflictErrorDetails | null>(null);
@@ -108,13 +197,9 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 
 	const load = useCallback(async () => {
 		try {
-			const [next, nextGlobal] = await Promise.all([
-				api.getStoryPlugins(storyId),
-				api.getGlobalPlugins().catch(() => null),
-			]);
+			const next = await api.getStoryPlugins(storyId);
 			if (mountedRef.current) {
 				setView(next);
-				if (nextGlobal !== null) setGlobalView(nextGlobal);
 				setLoadError(null);
 			}
 		} catch (error) {
@@ -194,13 +279,6 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 		);
 	};
 
-	const toggleGapPass = (nextEnabled: boolean) => {
-		void applyUpdate(
-			{ options: { "native.memory-scene": { gapPassEnabled: nextEnabled } } },
-			nextEnabled ? "已开启间隙合并调用" : "已恢复分步间隙任务",
-		);
-	};
-
 	const runLoreMigration = async () => {
 		if (migrating || busy) return;
 		setMigrating(true);
@@ -238,31 +316,6 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	}
 
 	const storyPlugins = view.plugins.filter((item) => item.scope === "story");
-	const globalPlugins =
-		globalView?.plugins ??
-		view.plugins.filter((item) => item.scope === "global");
-	const toggleGlobalPlugin = async (item: StoryPluginItemView) => {
-		setBusy(true);
-		setActionError(null);
-		try {
-			const updated = await api.updateGlobalPlugins({
-				switches: { [item.id]: !item.enabled },
-			});
-			if (mountedRef.current) {
-				setGlobalView(updated);
-				toast(
-					updated.switches[item.id]
-						? `已全局启用「${item.title}」`
-						: `已全局停用「${item.title}」`,
-				);
-			}
-			await load();
-		} catch (error) {
-			if (mountedRef.current) setActionError(errorText(error));
-		} finally {
-			if (mountedRef.current) setBusy(false);
-		}
-	};
 	const grouped = new Map<
 		string,
 		{ label: string; items: StoryPluginItemView[] }
@@ -282,8 +335,6 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 	const visualStageEnabled = view.plugins.some(
 		(item) => item.id === "native.visual-stage" && item.enabled,
 	);
-	const memorySceneOpts = view.options["native.memory-scene"] ?? {};
-	const gapPassChecked = memorySceneOpts.gapPassEnabled === true;
 
 	return (
 		<section className="plugin-console" aria-label="能力组合与扩展">
@@ -411,73 +462,40 @@ export function PluginConsole({ storyId }: { readonly storyId: string }) {
 				</div>
 			) : null}
 
-			<details className="plugin-advanced">
-				<summary>高级设置（按模块微调）</summary>
-				<div className="plugin-advanced-body">
-					{[...grouped.entries()].map(([groupKey, group]) => (
-						<div className="grp" key={groupKey}>
-							<h2>{group.label}</h2>
-							{group.items.map((item) => (
-								<div className="dial" key={item.id} data-plugin-id={item.id}>
-									<div>
-										<h3>
-											{item.title}
-											{item.origin === "compat" ? (
-												<span className="ledger-tag">兼容</span>
-											) : item.origin === "community" ? (
-												<span className="ledger-tag">扩展</span>
-											) : null}
-										</h3>
-										<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
-										{item.id === "native.memory-scene" && item.enabled ? (
-											<label className="settings-check">
-												<input
-													type="checkbox"
-													checked={gapPassChecked}
-													disabled={busy}
-													onChange={(event) =>
-														toggleGapPass(event.target.checked)
-													}
-												/>
-												<span>合并间隙后台任务为单次调用</span>
-											</label>
-										) : null}
+			{modeOnly ? null : (
+				<details className="plugin-advanced">
+					<summary>高级设置（按模块微调）</summary>
+					<div className="plugin-advanced-body">
+						{[...grouped.entries()].map(([groupKey, group]) => (
+							<div className="grp" key={groupKey}>
+								<h2>{group.label}</h2>
+								{group.items.map((item) => (
+									<div className="dial" key={item.id} data-plugin-id={item.id}>
+										<div>
+											<h3>
+												{item.title}
+												{item.origin === "compat" ? (
+													<span className="ledger-tag">兼容</span>
+												) : item.origin === "community" ? (
+													<span className="ledger-tag">扩展</span>
+												) : null}
+											</h3>
+											<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
+										</div>
+										<Sw
+											label={item.title}
+											checked={item.enabled}
+											onChange={() => togglePlugin(item)}
+										/>
 									</div>
-									<Sw
-										label={item.title}
-										checked={item.enabled}
-										onChange={() => togglePlugin(item)}
-									/>
-								</div>
-							))}
-						</div>
-					))}
+								))}
+							</div>
+						))}
+					</div>
+				</details>
+			)}
 
-					{globalPlugins.length > 0 ? (
-						<div className="grp">
-							<h2>全局模块（跨故事共用）</h2>
-							{globalPlugins.map((item) => (
-								<div className="dial" key={item.id} data-plugin-id={item.id}>
-									<div>
-										<h3>
-											{item.title}
-											<span className="ledger-tag">全局</span>
-										</h3>
-										<p>{PLUGIN_DESC_OVERRIDE[item.id] ?? item.description}</p>
-									</div>
-									<Sw
-										label={item.title}
-										checked={item.enabled}
-										onChange={() => void toggleGlobalPlugin(item)}
-									/>
-								</div>
-							))}
-						</div>
-					) : null}
-				</div>
-			</details>
-
-			{visualStageEnabled ? (
+			{!modeOnly && visualStageEnabled ? (
 				<div className="grp">
 					<h2>视觉舞台配置</h2>
 					<Suspense fallback={<p className="muted">正在加载视觉舞台配置…</p>}>

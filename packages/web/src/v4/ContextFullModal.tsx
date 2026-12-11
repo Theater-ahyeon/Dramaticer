@@ -9,6 +9,7 @@ import { Fragment, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { describePrefixRebuildReason } from "./director-view";
+import { useOverlayEscape } from "./overlay-stack";
 import {
 	errorText,
 	formatTokens,
@@ -236,18 +237,7 @@ export function ContextFullModal({
 		[open, storyId, nodeId],
 	);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (event.key === "Escape") {
-				event.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose]);
+	useOverlayEscape("context-full-modal", open, onClose, "modal");
 
 	if (!open || nodeId === null) return null;
 

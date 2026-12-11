@@ -72,17 +72,18 @@ export class HttpTransport {
 		path: string,
 		body?: unknown,
 		signal?: AbortSignal,
+		extraHeaders?: Readonly<Record<string, string>>,
 	): Promise<Response> {
+		const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
+		if (body !== undefined) {
+			headers["Content-Type"] = "application/json";
+		}
 		const init: RequestInit = {
 			method,
 			credentials: "include",
 			...(signal === undefined ? {} : { signal }),
-			...(body === undefined
-				? {}
-				: {
-						headers: { "Content-Type": "application/json" },
-						body: JSON.stringify(body),
-					}),
+			...(Object.keys(headers).length > 0 ? { headers } : {}),
+			...(body === undefined ? {} : { body: JSON.stringify(body) }),
 		};
 		return this.dispatch(path, init);
 	}

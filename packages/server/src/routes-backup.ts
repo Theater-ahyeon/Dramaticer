@@ -2,7 +2,6 @@ import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
-	readFileSync,
 	readdirSync,
 	renameSync,
 	rmSync,
@@ -11,7 +10,7 @@ import {
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { createBackupArchive, readBackupArchive } from "@dramaticer/core";
+import { readBackupArchive } from "@dramaticer/core";
 import type {
 	BackupManifest,
 	BackupMode,
@@ -23,6 +22,13 @@ import type {
 import { HttpError, sendJson } from "./http.js";
 import { fieldError, requireMethod, toBadRequest } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
+import { SANDBOX_ASSETS_SUBDIR } from "./sandbox-assets.js";
+import {
+	type ZipStreamEntry,
+	collectMediaStreamEntries,
+	streamFileToResponse,
+	streamZipArchive,
+} from "./zip-stream.js";
 
 /** 二进制恢复请求体上限（512 MiB）。 */
 export const BACKUP_RESTORE_MAX_BODY_BYTES = 512 * 1024 * 1024;
@@ -48,6 +54,9 @@ function collectMediaStats(dirs: readonly string[]): {
 	const walkDir = (dir: string) => {
 		if (!existsSync(dir)) return;
 		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			if (entry.isDirectory() && entry.name === SANDBOX_ASSETS_SUBDIR) {
+				continue;
+			}
 			const full = join(dir, entry.name);
 			if (entry.isDirectory()) {
 				walkDir(full);
@@ -65,30 +74,6 @@ function collectMediaStats(dirs: readonly string[]): {
 		walkDir(normalized);
 	}
 	return { count, bytes };
-}
-
-function walkDirectoryBytes(
-	rootDir: string,
-	archivePrefix: string,
-	out: Record<string, Uint8Array>,
-): number {
-	if (!existsSync(rootDir)) return 0;
-	let count = 0;
-	const visit = (dir: string) => {
-		for (const entry of readdirSync(dir, { withFileTypes: true })) {
-			const full = join(dir, entry.name);
-			if (entry.isDirectory()) {
-				visit(full);
-			} else if (entry.isFile()) {
-				const rel = relative(rootDir, full).split(sep).join("/");
-				if (rel.length === 0) continue;
-				out[`${archivePrefix}/${rel}`] = new Uint8Array(readFileSync(full));
-				count += 1;
-			}
-		}
-	};
-	visit(rootDir);
-	return count;
 }
 
 async function readBinaryBody(
@@ -259,12 +244,15 @@ export async function handleBackupRoute(
 			}
 			if (
 				options.turns.hasAnyActive() ||
-				options.assistantRuns.hasAnyActive()
+				options.turns.replay.hasAnyActive() ||
+				options.turns.correct.hasAnyActive() ||
+				options.assistantRuns.hasAnyActive() ||
+				(options.worldsmithRuns?.activeCount() ?? 0) > 0
 			) {
 				throw new HttpError(
 					409,
 					"conflict",
-					"当前仍有正在进行的写作回合或助手运行，请等待完成后再回滚",
+					"当前仍有正在进行的写作回合、助手或创世工坊运行，请等待完成后再回滚",
 				);
 			}
 			if (options.maintenanceState?.restoring) {
@@ -320,6 +308,7 @@ export async function handleBackupRoute(
 				mediaSizeBytes: mediaStats.bytes,
 				activeTurnCount: options.turns.activeCount(),
 				activeAssistantCount: options.assistantRuns.activeCount(),
+				activeWorldsmithCount: options.worldsmithRuns?.activeCount() ?? 0,
 				lastBackupAt: options.maintenanceState?.lastBackupAt ?? null,
 			};
 			sendJson(res, 200, view);
@@ -342,37 +331,45 @@ export async function handleBackupRoute(
 			try {
 				const { schemaVersion } =
 					await options.store.exportLightBackup(sqlitePath);
-				const sqliteBytes = new Uint8Array(readFileSync(sqlitePath));
 				if (options.maintenanceState) {
 					options.maintenanceState.lastBackupAt = new Date().toISOString();
 				}
 				if (mode === "light") {
 					const fileName = `dramaticer-light-${stamp}.sqlite`;
+					const sqliteSize = statSync(sqlitePath).size;
 					res.writeHead(200, {
 						"Content-Type": "application/vnd.sqlite3",
-						"Content-Length": sqliteBytes.byteLength,
+						"Content-Length": sqliteSize,
 						"Content-Disposition": `attachment; filename="${fileName}"`,
 						"X-Content-Type-Options": "nosniff",
 					});
-					res.end(sqliteBytes);
+					await streamFileToResponse(res, sqlitePath);
+					res.end();
 					return true;
 				}
-				const archiveEntries: Record<string, Uint8Array> = {
-					"database.sqlite": sqliteBytes,
-				};
-				let mediaFileCount = walkDirectoryBytes(
+				const sqliteStat = statSync(sqlitePath);
+				const entries: ZipStreamEntry[] = [
+					{
+						archivePath: "database.sqlite",
+						filePath: sqlitePath,
+						mtime: sqliteStat.mtime,
+					},
+				];
+				let mediaFileCount = collectMediaStreamEntries(
 					options.imagesMediaDir,
 					"images",
-					archiveEntries,
+					SANDBOX_ASSETS_SUBDIR,
+					entries,
 				);
 				if (
 					options.mediaDir !== undefined &&
 					resolve(options.mediaDir) !== resolve(options.imagesMediaDir)
 				) {
-					mediaFileCount += walkDirectoryBytes(
+					mediaFileCount += collectMediaStreamEntries(
 						options.mediaDir,
 						"media",
-						archiveEntries,
+						SANDBOX_ASSETS_SUBDIR,
+						entries,
 					);
 				}
 				const manifest: BackupManifest = {
@@ -384,19 +381,18 @@ export async function handleBackupRoute(
 					includesMedia: true,
 					mediaFileCount,
 				};
-				archiveEntries["backup-manifest.json"] = Buffer.from(
-					JSON.stringify(manifest, null, 2),
-					"utf8",
-				);
-				const zipBytes = createBackupArchive(archiveEntries);
+				entries.push({
+					archivePath: "backup-manifest.json",
+					content: Buffer.from(JSON.stringify(manifest, null, 2), "utf8"),
+					mtime: new Date(),
+				});
 				const fileName = `dramaticer-full-${stamp}.zip`;
 				res.writeHead(200, {
 					"Content-Type": "application/zip",
-					"Content-Length": zipBytes.byteLength,
 					"Content-Disposition": `attachment; filename="${fileName}"`,
 					"X-Content-Type-Options": "nosniff",
 				});
-				res.end(zipBytes);
+				await streamZipArchive(res, entries);
 				return true;
 			} finally {
 				rmSync(tmpDir, { recursive: true, force: true });
@@ -413,11 +409,17 @@ export async function handleBackupRoute(
 				"当前使用内存数据库，不支持文件替换恢复",
 			);
 		}
-		if (options.turns.hasAnyActive() || options.assistantRuns.hasAnyActive()) {
+		if (
+			options.turns.hasAnyActive() ||
+			options.turns.replay.hasAnyActive() ||
+			options.turns.correct.hasAnyActive() ||
+			options.assistantRuns.hasAnyActive() ||
+			(options.worldsmithRuns?.activeCount() ?? 0) > 0
+		) {
 			throw new HttpError(
 				409,
 				"conflict",
-				"当前仍有正在进行的写作回合或助手运行，请等待完成后再恢复",
+				"当前仍有正在进行的写作回合、助手或创世工坊运行，请等待完成后再恢复",
 			);
 		}
 		if (options.maintenanceState?.restoring) {
@@ -535,6 +537,13 @@ export async function handleBackupRoute(
 						swaps[i]?.rollback();
 					} catch {
 						// 尽量回滚；保留原始异常。
+					}
+				}
+				if (existsSync(safetyPath)) {
+					try {
+						options.store.replaceDatabaseFromFile(safetyPath);
+					} catch {
+						// 尽量回滚数据库；保留原始异常。
 					}
 				}
 				throw error;

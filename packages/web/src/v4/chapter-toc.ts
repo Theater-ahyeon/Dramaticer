@@ -136,3 +136,55 @@ export function resolveTocStartNodeId(
 	if (!posNum(startFloorNo) || !Number.isInteger(startFloorNo)) return null;
 	return nodes.find((n) => metaById.get(n.id)?.no === startFloorNo)?.id ?? null;
 }
+
+export type PlaySearchMode = "search" | "bookmarks" | "toc";
+
+const SEARCH_TAB_ORDER: readonly PlaySearchMode[] = [
+	"search",
+	"bookmarks",
+	"toc",
+];
+
+/** 检索栏三页签键盘导航目标解析（ArrowLeft/ArrowRight/Home/End）。 */
+export function resolveNextSearchTab(
+	current: PlaySearchMode,
+	key: string,
+): PlaySearchMode | null {
+	const idx = SEARCH_TAB_ORDER.indexOf(current);
+	if (key === "ArrowRight") return SEARCH_TAB_ORDER[(idx + 1) % 3] ?? null;
+	if (key === "ArrowLeft") return SEARCH_TAB_ORDER[(idx + 2) % 3] ?? null;
+	if (key === "Home") return "search";
+	if (key === "End") return "toc";
+	return null;
+}
+
+/** 执行目录场次快跳：优先按起始楼号直跳 `jumpToNode`，未加载时交由 `jumpToFloorNo` 自动回溯。 */
+export function triggerTocSceneJump(
+	scene: Pick<ChapterTocScene, "id" | "startFloorNo">,
+	ctx: {
+		readonly nodes: readonly { readonly id: string }[];
+		readonly metaById: ReadonlyMap<string, { readonly no: number }>;
+		readonly onJumpNode: (nodeId: string) => void;
+		readonly onJumpFloorNo: (floorNo: number) => boolean;
+	},
+): string | null {
+	const loaded = resolveTocStartNodeId(
+		ctx.nodes,
+		ctx.metaById,
+		scene.startFloorNo,
+	);
+	if (loaded !== null) {
+		ctx.onJumpNode(loaded);
+		return null;
+	}
+	if (scene.startFloorNo !== null && ctx.onJumpFloorNo(scene.startFloorNo)) {
+		return null;
+	}
+	if (ctx.nodes.some((n) => n.id === scene.id)) {
+		ctx.onJumpNode(scene.id);
+		return null;
+	}
+	return scene.startFloorNo !== null
+		? `当前已加载楼层里未找到第 ${scene.startFloorNo} 楼`
+		: null;
+}

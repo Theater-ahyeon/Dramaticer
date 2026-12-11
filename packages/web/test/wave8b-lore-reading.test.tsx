@@ -302,7 +302,7 @@ describe("Wave 8B 正则测试、阅读质感、写法引导与二级工作区",
 			</MemoryRouter>,
 		);
 		expect(settingsHtml).toContain('class="gs-nav"');
-		expect(settingsHtml).toContain("模型与渠道");
+		expect(settingsHtml).toContain("模型连接");
 	});
 
 	it("CanonBook 三步进度条与移动端目录切换、Direction 手动刷新计时、PlayComposer 原地编辑/斜杠补全与 TTS 双行排布均已接入", () => {

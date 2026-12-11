@@ -162,13 +162,40 @@ export function buildShimHostMessageListenerRuntime(): string {
 			if (!data || typeof data !== "object" || data.type !== "sandbox:event") return;
 			var evtName = data.event;
 			var payload = data.payload;
+			if (evtName === "script-button:click" && isObject(payload)) {
+				var btnScriptId = typeof payload.scriptId === "string" ? payload.scriptId : "";
+				var btnName = typeof payload.name === "string" ? payload.name : "";
+				if (btnName) {
+					eventEmit("st_button:" + btnScriptId + ":" + btnName);
+				}
+				return;
+			}
 			if (evtName === "state:changed" && isObject(payload)) {
-				if (isObject(payload.mvu)) local = clone(payload.mvu);
+				var mvuUpdated = false;
+				if (isObject(payload.mvu)) {
+					local = clone(payload.mvu);
+					mvuUpdated = true;
+				}
 				if (isObject(payload.nativeState)) nativeView = deepFreeze(clone(payload.nativeState));
+				if (mvuUpdated) {
+					var mvuSnapshot = { stat_data: getVariables(), initialized_lorebooks: {} };
+					eventEmit("mag_variable_update_ended", mvuSnapshot);
+					eventEmit("VARIABLE_UPDATE_ENDED", mvuSnapshot);
+				}
+			}
+			if (evtName === "floor:sent") {
+				eventEmit(boot.events.MESSAGE_SENT || "message_sent", getLastMessageId());
+				eventEmit(evtName, payload);
+				return;
 			}
 			if (evtName === "floor:added" || evtName === "floor:updated" || evtName === "branch:switched") {
 				var emitFloorSyncEvents = function () {
-					if (evtName === "floor:added") eventEmit(boot.events.MESSAGE_RECEIVED || "message_received", getLastMessageId());
+					if (evtName === "floor:added") {
+						var latestId = getLastMessageId();
+						eventEmit(boot.events.MESSAGE_RECEIVED || "message_received", latestId);
+						eventEmit(boot.events.GENERATION_STOPPED || "generation_stopped", latestId);
+						eventEmit(boot.events.GENERATION_ENDED || "generation_ended", latestId);
+					}
 					if (evtName === "floor:updated") eventEmit(boot.events.MESSAGE_UPDATED || "message_updated", getLastMessageId());
 					if (evtName === "branch:switched") eventEmit(boot.events.CHAT_CHANGED || "chat_changed", boot.storyId || boot.nodeId);
 					eventEmit(evtName, payload);

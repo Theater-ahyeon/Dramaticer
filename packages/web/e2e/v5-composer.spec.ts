@@ -156,24 +156,36 @@ test.describe("故事页输入台与楼层操作（ui-v2/02）", () => {
 		await expect(fix).toHaveCount(0, { timeout: 60_000 });
 		expect(corrections).toHaveLength(1);
 
-		// 从第 1 楼分支：回到那里，标题旁出现分支选择，可以切回原来的结尾。
+		// 从第 1 楼分支：回到那里，桌面有分支下拉、手机走分支树抽屉，可以切回原来的结尾。
 		const longPath = await pathNodeCount(page, storyId);
 		await floorActs(page, 0).locator(".flr-more-btn").click();
 		await floorActs(page, 0)
 			.getByRole("menuitem", { name: "从这里分支" })
 			.click();
 		await expect(floors(page)).toHaveCount(1);
-		const branch = page.getByRole("combobox", { name: "分支" });
-		await expect(branch).toBeVisible();
-		const leaves = await branch
-			.locator("option")
-			.evaluateAll((options) =>
-				options
-					.map((option) => (option as HTMLOptionElement).value)
-					.filter((value) => value !== ""),
-			);
-		expect(leaves.length).toBeGreaterThanOrEqual(2);
-		await branch.selectOption(leaves[leaves.length - 1] as string);
+		if (testInfo.project.name === "mobile") {
+			await page.getByRole("button", { name: "故事菜单" }).click();
+			await page.getByRole("menuitem", { name: "打开分支树" }).click();
+			const drawer = page.getByRole("dialog", { name: "分支树" });
+			await expect(drawer).toBeVisible();
+			await drawer
+				.locator(".branchtree-node")
+				.filter({ hasText: "第 5 楼" })
+				.last()
+				.click();
+		} else {
+			const branch = page.getByRole("combobox", { name: "分支" });
+			await expect(branch).toBeVisible();
+			const leaves = await branch
+				.locator("option")
+				.evaluateAll((options) =>
+					options
+						.map((option) => (option as HTMLOptionElement).value)
+						.filter((value) => value !== ""),
+				);
+			expect(leaves.length).toBeGreaterThanOrEqual(2);
+			await branch.selectOption(leaves[leaves.length - 1] as string);
+		}
 		await expect(floors(page)).toHaveCount(5);
 		expect(await pathNodeCount(page, storyId)).toBe(longPath);
 

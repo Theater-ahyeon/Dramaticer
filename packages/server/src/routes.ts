@@ -27,10 +27,7 @@ import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
 import { handleBranchesRoute } from "./routes-branches.js";
 import {
 	applyChannelsActionPayload,
-	handleChannelKey,
-	handleChannelModelList,
-	handleChannelProbe,
-	handleChannels,
+	dispatchChannelsRoute,
 	readAssistantChannelsSnapshot,
 } from "./routes-channels.js";
 import {
@@ -38,7 +35,12 @@ import {
 	handleExportChat,
 } from "./routes-chat-transfer.js";
 import { handleCodexRoute } from "./routes-codex.js";
-import { pathSegments, requireMethod, requireStory } from "./routes-common.js";
+import {
+	pathSegments,
+	requireMethod,
+	requireNode,
+	requireStory,
+} from "./routes-common.js";
 import { handleDiagnosticsRoute } from "./routes-diagnostics.js";
 import { handleDirectionRoute } from "./routes-direction.js";
 import {
@@ -125,6 +127,8 @@ import {
 } from "./routes-stories.js";
 import {
 	handleActiveTurn,
+	handleCorrectAbort,
+	handleCorrectActive,
 	handleNodeCorrect,
 	handleRegenerate,
 	handleRetry,
@@ -256,6 +260,7 @@ export async function handleApiRequest(
 			...(options.extensions.validateImageConfig === undefined
 				? {}
 				: { validateImageConfig: options.extensions.validateImageConfig }),
+			eventHub: options.eventHub,
 			now: options.now,
 			log: options.log,
 		});
@@ -401,7 +406,7 @@ export async function handleApiRequest(
 			switch (third) {
 				case "bootstrap":
 					requireMethod(method, ["GET"]);
-					handleStoryBootstrap(res, options, url, storyId);
+					await handleStoryBootstrap(res, options, url, storyId);
 					return;
 				case "export-pack":
 					requireMethod(method, ["GET"]);
@@ -523,6 +528,26 @@ export async function handleApiRequest(
 		if (
 			await handleLedgerBoundsRoute(req, res, method, options, storyId, parts)
 		) {
+			return;
+		}
+		if (third === "correct" && parts.length === 4 && parts[3] === "active") {
+			requireMethod(method, ["GET"]);
+			await handleCorrectActive(req, res, url, options, storyId);
+			return;
+		}
+		if (third === "correct" && parts.length === 4 && parts[3] === "abort") {
+			requireMethod(method, ["POST"]);
+			await handleCorrectAbort(res, options, storyId, "active");
+			return;
+		}
+		if (
+			third === "correct" &&
+			parts.length === 5 &&
+			parts[4] === "abort" &&
+			parts[3] !== undefined
+		) {
+			requireMethod(method, ["POST"]);
+			await handleCorrectAbort(res, options, storyId, parts[3]);
 			return;
 		}
 		if (third === "lore" && parts.length === 4 && parts[3] === "simulate") {
@@ -664,23 +689,7 @@ export async function handleApiRequest(
 		}
 	}
 	if (first === "channels") {
-		if (second === undefined && parts.length === 1) {
-			await handleChannels(req, res, method, options);
-			return;
-		}
-		if (second === "probe" && parts.length === 2) {
-			requireMethod(method, ["POST"]);
-			await handleChannelProbe(req, res, options);
-			return;
-		}
-		if (second === "keys" && parts.length === 2) {
-			requireMethod(method, ["POST"]);
-			await handleChannelKey(req, res, options);
-			return;
-		}
-		if (second === "models" && parts.length === 2) {
-			requireMethod(method, ["POST"]);
-			await handleChannelModelList(req, res, options);
+		if (await dispatchChannelsRoute(req, res, method, parts, options)) {
 			return;
 		}
 	}
@@ -771,6 +780,24 @@ export async function handleApiRequest(
 				return;
 			default:
 				break;
+		}
+	}
+	if (
+		first === "nodes" &&
+		second !== undefined &&
+		third === "correct" &&
+		parts.length === 4
+	) {
+		const node = requireNode(options.store, second);
+		if (parts[3] === "active") {
+			requireMethod(method, ["GET"]);
+			await handleCorrectActive(req, res, url, options, node.storyId, node.id);
+			return;
+		}
+		if (parts[3] === "abort") {
+			requireMethod(method, ["POST"]);
+			await handleCorrectAbort(res, options, node.storyId, "active");
+			return;
 		}
 	}
 	if (first === "clues" && second !== undefined && parts.length === 3) {

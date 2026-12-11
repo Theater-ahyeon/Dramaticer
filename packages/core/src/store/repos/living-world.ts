@@ -9,7 +9,7 @@ import {
 	type PendingWorldBeatVisibility,
 } from "../../domain/living-world.js";
 import type { StoreRepoDeps } from "./base.js";
-import { assertNonEmptyString } from "./shared.js";
+import { assertNonEmptyString, optionalTrimmedString } from "./shared.js";
 
 interface PendingWorldBeatRow {
 	readonly id: string;
@@ -155,7 +155,11 @@ export function listPendingWorldBeats(
 	db: Database.Database,
 	storyExists: (storyId: string) => boolean,
 	storyId: string,
-	options: { readonly status?: PendingWorldBeatStatus | "all" } = {},
+	options: {
+		readonly status?: PendingWorldBeatStatus | "all";
+		readonly anchorNodeId?: string | null;
+		readonly nodeId?: string | null;
+	} = {},
 ): PendingWorldBeat[] {
 	assertNonEmptyString(storyId, "故事 id");
 	if (!storyExists(storyId)) {
@@ -164,22 +168,38 @@ export function listPendingWorldBeats(
 	const status = options.status ?? "all";
 	if (status !== "all") {
 		assertStatus(status, "幕后提案状态");
-		const rows = db
-			.prepare(
-				`SELECT * FROM pending_world_beats
-				WHERE story_id = ? AND status = ?
-				ORDER BY created_at ASC, rowid ASC`,
-			)
-			.all(storyId, status) as PendingWorldBeatRow[];
-		return rows.map(rowToBeat);
 	}
+	const branchNodeId = optionalTrimmedString(
+		options.anchorNodeId ?? options.nodeId,
+		"锚点楼层 id",
+	);
 	const rows = db
 		.prepare(
-			`SELECT * FROM pending_world_beats
-			WHERE story_id = ?
+			`WITH RECURSIVE ancestors(id) AS (
+				SELECT id FROM nodes WHERE id = @branchNodeId AND story_id = @storyId
+				UNION ALL
+				SELECT n.parent_id
+				FROM nodes AS n
+				JOIN ancestors AS a ON n.id = a.id
+				WHERE n.parent_id IS NOT NULL AND n.story_id = @storyId
+			)
+			SELECT * FROM pending_world_beats
+			WHERE story_id = @storyId
+				AND (@status IS NULL OR status = @status)
+				AND (
+					@branchNodeId IS NULL
+					OR (
+						source_node_id IN (SELECT id FROM ancestors)
+						AND (surfaced_node_id IS NULL OR surfaced_node_id IN (SELECT id FROM ancestors))
+					)
+				)
 			ORDER BY created_at ASC, rowid ASC`,
 		)
-		.all(storyId) as PendingWorldBeatRow[];
+		.all({
+			storyId,
+			status: status === "all" ? null : status,
+			branchNodeId,
+		}) as PendingWorldBeatRow[];
 	return rows.map(rowToBeat);
 }
 

@@ -102,6 +102,96 @@ function formatSupplementPreview(
 	return text.length <= maxLength ? text : `${text.slice(0, maxLength)}…`;
 }
 
+function truncateTextToTokenBudget(
+	text: string,
+	maxTokens: number,
+	estimator: TokenEstimator,
+): string {
+	if (estimator(text) <= maxTokens) return text;
+	if (maxTokens <= 0) return "";
+	const suffix = "…（已截断）";
+	const suffixTokens = estimator(suffix);
+	const bodyBudget = Math.max(1, maxTokens - suffixTokens);
+	const lines = text.split("\n");
+	const keptLines: string[] = [];
+	for (const line of lines) {
+		const candidate =
+			keptLines.length === 0 ? line : `${keptLines.join("\n")}\n${line}`;
+		if (estimator(candidate) <= bodyBudget) {
+			keptLines.push(line);
+			continue;
+		}
+		if (keptLines.length === 0) {
+			const sentences = line.split(/(?<=[。！？；.!?\n])/);
+			let acc = "";
+			for (const sentence of sentences) {
+				const next = `${acc}${sentence}`;
+				if (estimator(next) <= bodyBudget) {
+					acc = next;
+				} else {
+					break;
+				}
+			}
+			if (acc.trim().length > 0) {
+				keptLines.push(acc.trimEnd());
+			} else {
+				let lo = 0;
+				let hi = line.length;
+				while (lo < hi) {
+					const mid = Math.ceil((lo + hi) / 2);
+					if (estimator(line.slice(0, mid)) <= bodyBudget) lo = mid;
+					else hi = mid - 1;
+				}
+				if (lo > 0) keptLines.push(line.slice(0, lo).trimEnd());
+			}
+		}
+		break;
+	}
+	const joined = keptLines.join("\n").trimEnd();
+	if (joined.length === 0) {
+		let lo = 0;
+		let hi = text.length;
+		while (lo < hi) {
+			const mid = Math.ceil((lo + hi) / 2);
+			if (estimator(text.slice(0, mid)) <= bodyBudget) lo = mid;
+			else hi = mid - 1;
+		}
+		return lo > 0
+			? `${text.slice(0, lo).trimEnd()}${suffix}`
+			: text.slice(0, 1);
+	}
+	return `${joined}${suffix}`;
+}
+
+function resolveHotSuffixSlotSoftCap(
+	segmentId: string,
+	slot: string | null,
+	budgetTokens: number,
+): number | null {
+	if (segmentId === "plan:本轮准备") {
+		return 450;
+	}
+	const scale = Math.max(
+		1,
+		budgetTokens / DEFAULT_NATIVE_HOT_SUFFIX_TOKEN_BUDGET,
+	);
+	const key = slot ?? segmentId;
+	if (key === "lore_dynamic" || key === "codex_dynamic") {
+		return Math.round(380 * scale);
+	}
+	if (key === "situation") return Math.round(220 * scale);
+	if (key === "memory") return Math.round(200 * scale);
+	if (
+		key === "director" ||
+		key === "scene_card" ||
+		key === "blueprint" ||
+		key === "world:幕后动态"
+	) {
+		return Math.round(250 * scale);
+	}
+	return null;
+}
+
 function applySuffixToHistoryBlocks(
 	assembled: AssembledContext,
 	blocks: readonly CompiledHistoryBlock[],
@@ -265,6 +355,8 @@ export function compileTurnContext(
 	const chapterArchives: CompiledChapterArchive[] = [];
 	let historyBlocks: CompiledHistoryBlock[] = [];
 	let contract: CompiledPromptMessage | null = null;
+	let trailingSceneAnchor: CompiledPromptMessage | null = null;
+	let trailingPlayerMessage: CompiledPromptMessage | null = null;
 	let layoutDegraded = false;
 	let layoutDegradationReason: string | null = null;
 	let layoutBreakFloor: number | null = null;
@@ -285,10 +377,11 @@ export function compileTurnContext(
 	interface HotSuffixEntry {
 		readonly sourceKind: "assembled" | "supplement";
 		readonly segmentId: string;
+		readonly slot: string | null;
 		readonly priority: number;
 		readonly forced: boolean;
-		readonly tokens: number;
-		readonly messages: readonly CompiledPromptMessage[];
+		tokens: number;
+		messages: readonly CompiledPromptMessage[];
 	}
 	const hotSuffixEntries: HotSuffixEntry[] = [];
 	const forceIncludeSet = new Set(input.forceIncludeSegmentIds ?? []);
@@ -310,6 +403,7 @@ export function compileTurnContext(
 			hotSuffixEntries.push({
 				sourceKind: "assembled",
 				segmentId: segment.segmentId,
+				slot: segment.slot,
 				priority: traceEntry?.priority ?? 0,
 				forced:
 					forceIncludeSet.has(segment.segmentId) ||
@@ -320,10 +414,36 @@ export function compileTurnContext(
 			return;
 		}
 		if (historyIdx !== -1 && index === historyIdx) {
-			historyBlocks = applySuffixToHistoryBlocks(
+			const applied = applySuffixToHistoryBlocks(
 				input.assembled,
 				segmentToHistoryBlocks(segment),
 			);
+			const lastBlock = applied[applied.length - 1];
+			if (
+				lastBlock !== undefined &&
+				lastBlock.kind !== "scene-anchor" &&
+				lastBlock.role === "user"
+			) {
+				trailingPlayerMessage = {
+					role: "user",
+					content: lastBlock.content,
+				};
+				applied.pop();
+				const prevBlock = applied[applied.length - 1];
+				if (
+					prevBlock !== undefined &&
+					prevBlock.kind === "scene-anchor" &&
+					(prevBlock.sceneStartNodeId === lastBlock.nodeId ||
+						prevBlock.nodeId === `scene-anchor:${lastBlock.nodeId}`)
+				) {
+					trailingSceneAnchor = {
+						role: prevBlock.role,
+						content: prevBlock.content,
+					};
+					applied.pop();
+				}
+			}
+			historyBlocks = applied;
 			return;
 		}
 		if (historyIdx === -1 || index < historyIdx) {
@@ -354,6 +474,7 @@ export function compileTurnContext(
 		hotSuffixEntries.push({
 			sourceKind: "assembled",
 			segmentId: segment.segmentId,
+			slot: segment.slot,
 			priority: traceEntry?.priority ?? 0,
 			forced:
 				forceIncludeSet.has(segment.segmentId) ||
@@ -538,6 +659,7 @@ export function compileTurnContext(
 			hotSuffixEntries.push({
 				sourceKind: "supplement",
 				segmentId: candidate.item.id,
+				slot: null,
 				priority: candidate.item.priority,
 				forced:
 					forceIncludeSet.has(candidate.item.id) ||
@@ -551,12 +673,100 @@ export function compileTurnContext(
 	}
 
 	let droppedAssembledTokens = 0;
+	const truncateEntry = (entry: HotSuffixEntry, targetTokens: number): void => {
+		if (entry.tokens <= targetTokens || entry.messages.length === 0) return;
+		const lastMsg = entry.messages[entry.messages.length - 1];
+		if (lastMsg === undefined) return;
+		const prefixTokens = estimateMessagesTokens(
+			entry.messages.slice(0, -1),
+			estimator,
+		);
+		const msgBudget = Math.max(1, targetTokens - prefixTokens);
+		const truncated = truncateTextToTokenBudget(
+			lastMsg.content,
+			msgBudget,
+			estimator,
+		);
+		const nextMsgs = [
+			...entry.messages.slice(0, -1),
+			{ role: lastMsg.role, content: truncated },
+		];
+		const nextTokens = estimateMessagesTokens(nextMsgs, estimator);
+		const delta = entry.tokens - nextTokens;
+		if (delta <= 0) return;
+		entry.messages = nextMsgs;
+		entry.tokens = nextTokens;
+		if (entry.sourceKind === "assembled") {
+			const traceIdx = assembledEntries.findIndex(
+				(item) =>
+					item.segmentId === entry.segmentId && item.status === "included",
+			);
+			if (traceIdx !== -1) {
+				const prev = assembledEntries[traceIdx] as ContextTraceEntry;
+				assembledEntries[traceIdx] = { ...prev, tokens: nextTokens };
+				droppedAssembledTokens += delta;
+			}
+		} else {
+			const extraIdx = extraEntries.findIndex(
+				(item) =>
+					item.segmentId === entry.segmentId && item.status === "included",
+			);
+			if (extraIdx !== -1) {
+				const prev = extraEntries[extraIdx] as ContextTraceEntry;
+				extraEntries[extraIdx] = { ...prev, tokens: nextTokens };
+				addedTokens -= delta;
+			}
+		}
+	};
+
 	if (input.hotSuffixBudgetTokens !== undefined) {
+		const hotBudget = input.hotSuffixBudgetTokens;
+		for (const entry of hotSuffixEntries) {
+			const softCap = resolveHotSuffixSlotSoftCap(
+				entry.segmentId,
+				entry.slot,
+				hotBudget,
+			);
+			if (
+				softCap !== null &&
+				entry.tokens > softCap &&
+				(!entry.forced || entry.segmentId === "plan:本轮准备")
+			) {
+				truncateEntry(entry, softCap);
+			}
+		}
+
 		let hotTokens = hotSuffixEntries.reduce(
 			(sum, item) => sum + item.tokens,
 			0,
 		);
-		while (hotTokens > input.hotSuffixBudgetTokens) {
+		if (hotTokens > hotBudget) {
+			const forcedTokens = hotSuffixEntries
+				.filter((item) => item.forced)
+				.reduce((sum, item) => sum + item.tokens, 0);
+			const reducible = hotSuffixEntries.filter((item) => !item.forced);
+			const totalReducible = reducible.reduce(
+				(sum, item) => sum + item.tokens,
+				0,
+			);
+			const availableForNonForced = Math.max(0, hotBudget - forcedTokens);
+			if (totalReducible > 0 && availableForNonForced > 0) {
+				for (const entry of reducible) {
+					const share = Math.max(
+						40,
+						Math.floor((entry.tokens * availableForNonForced) / totalReducible),
+					);
+					if (entry.tokens > share) {
+						truncateEntry(entry, share);
+					}
+				}
+				hotTokens = hotSuffixEntries.reduce(
+					(sum, item) => sum + item.tokens,
+					0,
+				);
+			}
+		}
+		while (hotTokens > hotBudget) {
 			let dropIndex = -1;
 			let lowestPriority = Number.POSITIVE_INFINITY;
 			for (let i = 0; i < hotSuffixEntries.length; i += 1) {
@@ -605,6 +815,28 @@ export function compileTurnContext(
 				}
 			}
 		}
+	}
+	if (trailingSceneAnchor !== null) {
+		hotSuffixEntries.push({
+			sourceKind: "assembled",
+			segmentId: "history:scene-anchor",
+			slot: null,
+			priority: 100,
+			forced: true,
+			tokens: estimator(trailingSceneAnchor.content),
+			messages: [trailingSceneAnchor],
+		});
+	}
+	if (trailingPlayerMessage !== null) {
+		hotSuffixEntries.push({
+			sourceKind: "assembled",
+			segmentId: "history:player-input",
+			slot: null,
+			priority: 100,
+			forced: true,
+			tokens: estimator(trailingPlayerMessage.content),
+			messages: [trailingPlayerMessage],
+		});
 	}
 	const hotSuffix: CompiledPromptMessage[] = hotSuffixEntries.flatMap(
 		(item) => item.messages,
@@ -704,7 +936,7 @@ export function compileTurnContext(
 					contract,
 					assistantPrefill: input.assistantPrefill ?? null,
 					cache: {
-						degraded: true,
+						degraded: rewritten.degraded,
 						degradationReason: rewritten.degradationReason,
 						breakFloor: rewritten.breakFloor,
 						coldPrefixHash,

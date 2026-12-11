@@ -11,6 +11,7 @@ import {
 } from "react";
 import { api } from "../api";
 import { usePaletteCommands } from "./Shell";
+import { useOverlayEscape } from "./overlay-stack";
 import type { Step } from "./play-session-types";
 import { PUSH_TURN_TEXT } from "./push";
 import { onStoryMutated } from "./ui";
@@ -37,6 +38,8 @@ export function usePlaySessionSync(input: {
 	readonly refresh: () => Promise<void>;
 	readonly reloadSandbox: () => void;
 	readonly reloadStoryPlugins: () => void;
+	readonly consumeInitialHealth?: () => Promise<BackgroundHealthView>;
+	readonly onCanonUpdated?: () => void;
 	readonly openContextFull: (nodeId: string | null) => void;
 	readonly composerHandlerRef: MutableRefObject<{
 		readonly send: (text: string, step: Step | null) => void;
@@ -63,6 +66,8 @@ export function usePlaySessionSync(input: {
 		refresh,
 		reloadSandbox,
 		reloadStoryPlugins,
+		consumeInitialHealth,
+		onCanonUpdated,
 		openContextFull,
 		composerHandlerRef,
 	} = input;
@@ -72,6 +77,12 @@ export function usePlaySessionSync(input: {
 	const prevBgActiveRef = useRef(false);
 	const settledRefreshRef = useRef(settledRefresh);
 	settledRefreshRef.current = settledRefresh;
+	const refreshRef = useRef(refresh);
+	refreshRef.current = refresh;
+	const onCanonUpdatedRef = useRef(onCanonUpdated);
+	onCanonUpdatedRef.current = onCanonUpdated;
+	const consumeInitialHealthRef = useRef(consumeInitialHealth);
+	consumeInitialHealthRef.current = consumeInitialHealth;
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 换故事时清空后台健康状态
 	useEffect(() => {
@@ -84,10 +95,23 @@ export function usePlaySessionSync(input: {
 		storyId || null,
 		useCallback(
 			(event) => {
-				if (event.storyId !== undefined && event.storyId !== storyId) return;
+				if (
+					event.storyId !== undefined &&
+					event.storyId !== null &&
+					event.storyId !== storyId
+				) {
+					return;
+				}
 				if (event.kind === "jobs.updated") {
 					loadHealthRef.current();
 					settledRefreshRef.current();
+				} else if (event.kind === "story.updated") {
+					settledRefreshRef.current();
+					void refreshRef.current();
+				} else if (event.kind === "channels.updated") {
+					loadHealthRef.current();
+				} else if (event.kind === "canon.updated") {
+					onCanonUpdatedRef.current?.();
 				}
 			},
 			[storyId],
@@ -99,18 +123,23 @@ export function usePlaySessionSync(input: {
 	useEffect(() => {
 		let active = true;
 		let timer: number | undefined;
+		let initialDone = false;
 		const schedule = (delay: number) => {
-			if (!active) return;
+			if (!active || sseActive) return;
 			if (timer !== undefined) window.clearTimeout(timer);
 			timer = window.setTimeout(load, delay);
 		};
 		const load = () => {
 			if (typeof document !== "undefined" && document.hidden) {
-				schedule(sseActive ? 60_000 : 20_000);
+				schedule(30_000);
 				return;
 			}
-			void api
-				.getBackgroundHealth(storyId)
+			const fetcher =
+				!initialDone && consumeInitialHealthRef.current !== undefined
+					? consumeInitialHealthRef.current()
+					: api.getBackgroundHealth(storyId);
+			initialDone = true;
+			void fetcher
 				.then((value) => {
 					if (!active) return;
 					setBackgroundHealth(value);
@@ -119,13 +148,11 @@ export function usePlaySessionSync(input: {
 						settledRefreshRef.current();
 					}
 					prevBgActiveRef.current = bgActive;
-					schedule(
-						sseActive ? (bgActive ? 8_000 : 60_000) : bgActive ? 4_000 : 20_000,
-					);
+					schedule(bgActive ? 8_000 : 30_000);
 				})
 				.catch(() => {
 					if (active) {
-						schedule(sseActive ? 60_000 : 20_000);
+						schedule(30_000);
 					}
 				});
 		};
@@ -188,6 +215,10 @@ export function usePlaySessionSync(input: {
 		window.addEventListener("dramaticer:sandbox-refresh", onSandboxRefresh);
 		window.addEventListener("dramaticer:floors-mutated", onFloorsMutated);
 		window.addEventListener(
+			"dramaticer:sandbox-state-mutated",
+			onFloorsMutated,
+		);
+		window.addEventListener(
 			"dramaticer:sandbox-composer-action",
 			onComposerAction,
 		);
@@ -199,6 +230,10 @@ export function usePlaySessionSync(input: {
 				onSandboxRefresh,
 			);
 			window.removeEventListener("dramaticer:floors-mutated", onFloorsMutated);
+			window.removeEventListener(
+				"dramaticer:sandbox-state-mutated",
+				onFloorsMutated,
+			);
 			window.removeEventListener(
 				"dramaticer:sandbox-composer-action",
 				onComposerAction,
@@ -217,18 +252,12 @@ export function usePlaySessionSync(input: {
 		composerHandlerRef,
 	]);
 
-	useEffect(() => {
-		if (!active || !dockOpen || contextNodeId !== null) return;
-		const close = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (event.key === "Escape") {
-				event.preventDefault();
-				setDockOpen(false);
-			}
-		};
-		window.addEventListener("keydown", close);
-		return () => window.removeEventListener("keydown", close);
-	}, [active, dockOpen, contextNodeId, setDockOpen]);
+	useOverlayEscape(
+		"play-mobile-dock",
+		active && dockOpen && contextNodeId === null,
+		() => setDockOpen(false),
+		"drawer",
+	);
 
 	// 从抽屉里跳到某一楼时，抽屉让开。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在目标楼层变化时收起

@@ -70,6 +70,7 @@ export interface LlmProviderRequest {
 	readonly continuation?: LlmContinuation;
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	readonly promptCacheKey?: string | null;
+	readonly responseFormat?: "json_object";
 	readonly signal?: AbortSignal;
 }
 

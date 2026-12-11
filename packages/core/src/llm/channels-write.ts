@@ -87,6 +87,25 @@ export function readChannelsKeyRefs(
 	return { channels, embeddings };
 }
 
+/** 读取 channels.yaml 里各渠道原始 `vertexCredentialsPath`（保留相对路径以便界面回显）。 */
+export function readRawVertexCredentialPaths(
+	text: string,
+	label = "channels.yaml",
+): ReadonlyMap<string, string> {
+	const out = new Map<string, string>();
+	const root = parseYaml(text);
+	if (!isJsonObject(root) || root.channels === undefined) return out;
+	const raw = requireObject(root.channels, `${label}.channels`);
+	for (const [id, value] of Object.entries(raw)) {
+		if (!isJsonObject(value)) continue;
+		const p = value.vertexCredentialsPath;
+		if (typeof p === "string" && p.trim().length > 0) {
+			out.set(id, p.trim());
+		}
+	}
+	return out;
+}
+
 function keyRefOf(value: unknown, label: string): string | null {
 	if (!isJsonObject(value)) {
 		throw new Error(`${label} 必须是对象`);
@@ -148,6 +167,21 @@ export function applyChannelsUpdate(
 		} else {
 			document.deleteIn(["channels", id, "autoContinueOnTruncation"]);
 		}
+		setOrDeleteOptionalText(
+			document,
+			["channels", id, "vertexProject"],
+			input.api === "google-vertex" ? input.vertexProject : undefined,
+		);
+		setOrDeleteOptionalText(
+			document,
+			["channels", id, "vertexLocation"],
+			input.api === "google-vertex" ? input.vertexLocation : undefined,
+		);
+		setOrDeleteOptionalText(
+			document,
+			["channels", id, "vertexCredentialsPath"],
+			input.api === "google-vertex" ? input.vertexCredentialsPath : undefined,
+		);
 	}
 	for (const alias of yamlSectionKeys(root, "models", label)) {
 		if (!(alias in update.models)) document.deleteIn(["models", alias]);
@@ -205,6 +239,19 @@ function yamlSectionKeys(
 	const value = root[section];
 	if (value === undefined) return [];
 	return Object.keys(requireObject(value, `${label}.${section}`));
+}
+
+function setOrDeleteOptionalText(
+	document: ReturnType<typeof parseDocument>,
+	path: readonly string[],
+	value: string | undefined,
+): void {
+	const trimmed = value?.trim() ?? "";
+	if (trimmed.length > 0) {
+		document.setIn(path, trimmed);
+	} else {
+		document.deleteIn(path);
+	}
 }
 
 function apiKeyRef(envName: string): string {

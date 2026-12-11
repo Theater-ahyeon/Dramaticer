@@ -7,7 +7,6 @@ import {
 	type StorySlotRequest,
 	type StoryStore,
 	type TransportRewriterResult,
-	buildReadOnlyNativeProjection,
 	createTokenEstimator,
 	isJsonObject,
 	serializeCompiledTurnIR,
@@ -22,14 +21,17 @@ import {
 	parseTimedEffectsState,
 	serializeTimedEffectsState,
 } from "../st-content/world-info-activation.js";
-import {
-	StEjsRuntime,
-	type StEjsSandbox,
-	createStEjsSandbox,
-} from "../st-ejs/index.js";
 import type { StWorldInfo, StWorldInfoEntry } from "../world-info.js";
 import { readArchivedWorldBooks } from "./importer.js";
 import { resolveStoryUserName } from "./persona-name.js";
+import {
+	type StEjsTurnMessage,
+	type StEjsTurnSession,
+	buildEjsTurnMessages,
+	createStEjsTurnSession,
+	registerStCardEjsSlotIfLeader,
+	renderOptionalEjsContent,
+} from "./st-ejs-plugin.js";
 
 export const ST_WORLDBOOK_PLUGIN_ID = "compat.st-worldbook";
 export const ST_WORLDBOOK_TIMED_EFFECTS_KV_KEY =
@@ -155,65 +157,6 @@ function buildFallbackWorldInfoFromLore(
 	];
 }
 
-async function renderOptionalEjsContent(
-	text: string,
-	ensureEjsRuntime: () => StEjsRuntime,
-	source: string,
-	budget: StorySlotRequest["budget"],
-): Promise<string> {
-	if (!text.includes("<%")) return text;
-	if (budget !== undefined && budget.remainingMs() <= 0) {
-		budget.recordTemplate({
-			source,
-			durationMs: 0,
-			outcome: "timeout",
-			reason: "槽位剩余时间不足，跳过模板求值",
-			functions: [],
-		});
-		return "";
-	}
-	const ejsRuntime = ensureEjsRuntime();
-	try {
-		if (budget !== undefined) {
-			return await ejsRuntime.render(text, { source, budget });
-		}
-		return await ejsRuntime.render(text, { source });
-	} catch {
-		return text;
-	}
-}
-
-interface EjsTurnMessage {
-	readonly role: "system" | "user" | "assistant";
-	readonly content: string;
-}
-
-function buildEjsRuntimeForTurn(
-	store: StoryStore,
-	storyId: string,
-	nodeId: string | null,
-	messages: readonly EjsTurnMessage[],
-): StEjsRuntime | null {
-	const snapshot = nodeId === null ? {} : store.getStateSnapshot(nodeId).state;
-	const mvuRaw =
-		isJsonObject(snapshot) && isJsonObject(snapshot.mvu) ? snapshot.mvu : {};
-	const nativeProj = buildReadOnlyNativeProjection(store, storyId, nodeId);
-	return new StEjsRuntime({
-		preparation: true,
-		variables: {
-			initial: {
-				...mvuRaw,
-				$native: nativeProj,
-			},
-		},
-		messages: messages.map((msg, idx) => ({
-			id: idx,
-			role: msg.role,
-			content: msg.content,
-		})),
-	});
-}
-
 function applyWorldbookToCompiledIR(
 	baseIR: CompiledTurnIR,
 	prepared: PreparedWorldbookTurn,
@@ -222,9 +165,9 @@ function applyWorldbookToCompiledIR(
 	if (prepared.timedOut || prepared.activation === null) {
 		return {
 			messages,
-			degraded: true,
+			degraded: baseIR.cache.degraded,
 			degradationReason: prepared.timedOut
-				? "兼容世界书槽位超时跳过，已保留正文与原生安全序列"
+				? "兼容世界书槽位超时跳过，已保留原生编译序列"
 				: "兼容世界书未命中激活条目",
 			breakFloor: baseIR.cache.breakFloor,
 		};
@@ -238,9 +181,11 @@ function applyWorldbookToCompiledIR(
 	};
 
 	const nextMessages: LlmMessage[] = [...messages];
+	const hasDepthInjection = activation.depth.length > 0;
+	const hasDynamicPrefixMutation = baseIR.cache.degraded;
 
 	// 将 depth (atDepth) 条目精确插入历史区对应倒数深度
-	if (activation.depth.length > 0) {
+	if (hasDepthInjection) {
 		const historyStart =
 			baseIR.coldPrefix.length + baseIR.chapterArchives.length;
 		const historySlice = nextMessages.slice(
@@ -269,15 +214,18 @@ function applyWorldbookToCompiledIR(
 				recordBreak(1);
 			}
 		}
-	} else if (prepared.dynamicEntries.length > 0 && breakFloor === null) {
-		recordBreak(historyCount > 0 ? historyCount : 1);
 	}
 
+	const degraded = hasDepthInjection || hasDynamicPrefixMutation;
 	return {
 		messages: Object.freeze(nextMessages),
-		degraded: true,
-		degradationReason: "兼容世界书按 ST 位置与深度（atDepth）动态插入",
-		breakFloor,
+		degraded,
+		degradationReason: degraded
+			? hasDepthInjection
+				? "兼容世界书按 ST 位置与深度（atDepth）动态插入"
+				: (baseIR.cache.degradationReason ?? "兼容世界书动态前缀改写")
+			: "兼容世界书静态追加未破坏冷前缀",
+		breakFloor: degraded ? breakFloor : null,
 	};
 }
 
@@ -292,6 +240,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 		pluginId: ST_WORLDBOOK_PLUGIN_ID,
 		apply(ctx) {
 			const { store, storyId } = ctx;
+			registerStCardEjsSlotIfLeader(ctx, ST_WORLDBOOK_PLUGIN_ID);
 			const estimator = createTokenEstimator();
 			const preparedByNode = new Map<string, PreparedWorldbookTurn>();
 			const preparedPromiseByNode = new Map<
@@ -299,6 +248,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				Promise<PreparedWorldbookTurn>
 			>();
 			const startedPrepKeys = new Set<string>();
+			let lastPreparedKey: string | null = null;
 			const activationEffectsByUserNode = new Map<
 				string,
 				StWorldInfoTimedEffectsState
@@ -352,7 +302,8 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				readonly activation: StWorldInfoActivation | null;
 				readonly constantKeys: ReadonlySet<string>;
 				readonly entryNameByKey: ReadonlyMap<string, string>;
-				readonly ejsMessages: readonly EjsTurnMessage[];
+				readonly ejsMessages: readonly StEjsTurnMessage[];
+				readonly worlds: readonly StWorldInfo[];
 			} => {
 				const archived = readArchivedWorldBooks(store, storyId);
 				const worlds =
@@ -365,6 +316,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						constantKeys: new Set(),
 						entryNameByKey: new Map(),
 						ejsMessages: [],
+						worlds: [],
 					};
 				}
 
@@ -379,17 +331,10 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					}
 				}
 
-				const path = nodeId === null ? [] : store.getPathToNode(nodeId);
-				const scanMessages = [...path].reverse().map((node) => node.raw);
-				const ejsMessages: EjsTurnMessage[] = path.map((node) => ({
-					role:
-						node.role === "system" ||
-						node.role === "user" ||
-						node.role === "assistant"
-							? node.role
-							: "assistant",
-					content: node.raw,
-				}));
+				const ejsMessages = buildEjsTurnMessages(store, nodeId);
+				const scanMessages = [...ejsMessages]
+					.reverse()
+					.map((entry) => entry.content);
 				const settings = store.getStorySettings(storyId);
 				const macroEngine = createStMacroEngine({
 					char: settings.cardName ?? "角色",
@@ -402,7 +347,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				const activation = activateStWorldInfo({
 					worlds,
 					messages: scanMessages,
-					chatLength: path.length,
+					chatLength: ejsMessages.length,
 					settings: {
 						recursive: true,
 						estimateTokens: estimator,
@@ -416,7 +361,13 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					substitute: macroEngine.substitute,
 				});
 
-				return { activation, constantKeys, entryNameByKey, ejsMessages };
+				return {
+					activation,
+					constantKeys,
+					entryNameByKey,
+					ejsMessages,
+					worlds,
+				};
 			};
 
 			const prepareSyncFallbackForNode = (
@@ -486,8 +437,13 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						? Date.now() + Math.max(1, remainingBudget - 5)
 						: undefined;
 
-				const { activation, constantKeys, entryNameByKey, ejsMessages } =
-					runSyncActivation(request.nodeId, request.budgetTokens, deadline);
+				const {
+					activation,
+					constantKeys,
+					entryNameByKey,
+					ejsMessages,
+					worlds,
+				} = runSyncActivation(request.nodeId, request.budgetTokens, deadline);
 
 				if (activation === null) {
 					const empty: PreparedWorldbookTurn = {
@@ -514,25 +470,19 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					);
 				}
 
-				let ejsRuntime: StEjsRuntime | null = null;
-				let ejsSandbox: StEjsSandbox | null = null;
-				const ensureEjsRuntime = (): StEjsRuntime => {
-					if (ejsRuntime === null) {
-						ejsRuntime = buildEjsRuntimeForTurn(
+				let ejsSession: StEjsTurnSession | null = null;
+				const ensureEjsRuntime = () => {
+					if (ejsSession === null) {
+						ejsSession = createStEjsTurnSession({
 							store,
 							storyId,
-							request.nodeId,
-							ejsMessages,
-						);
-						if (ejsRuntime !== null && request.budget !== undefined) {
-							ejsSandbox = createStEjsSandbox({ runtime: ejsRuntime });
-							ejsRuntime.setExecutor(ejsSandbox);
-						}
+							nodeId: request.nodeId,
+							messages: ejsMessages,
+							worlds,
+							budget: request.budget,
+						});
 					}
-					if (ejsRuntime === null) {
-						throw new Error("无法创建 EJS 运行时");
-					}
-					return ejsRuntime;
+					return ejsSession.runtime;
 				};
 
 				try {
@@ -593,8 +543,8 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					preparedByNode.set(cacheKey, prepared);
 					return prepared;
 				} finally {
-					if (ejsSandbox !== null) {
-						await (ejsSandbox as StEjsSandbox).dispose();
+					if (ejsSession !== null) {
+						await (ejsSession as StEjsTurnSession).dispose();
 					}
 				}
 			};
@@ -611,6 +561,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						return buildSlotContent(existingPrepared, slotKind);
 					}
 					startedPrepKeys.add(cacheKey);
+					lastPreparedKey = cacheKey;
 					inFlight = computePreparedWorldbookTurn(request, cacheKey).finally(
 						() => {
 							queueMicrotask(() => {
@@ -647,25 +598,41 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						baseIR.historyBlocks[baseIR.historyBlocks.length - 1];
 					const nodeId = lastBlock?.nodeId ?? null;
 					const key = `${storyId}:${nodeId ?? "-"}`;
-					let prepared = preparedByNode.get(key);
+					let prepared =
+						preparedByNode.get(key) ??
+						(lastPreparedKey !== null
+							? preparedByNode.get(lastPreparedKey)
+							: undefined);
 					if (prepared === undefined) {
-						if (startedPrepKeys.has(key)) {
-							prepared = {
-								timedOut: true,
-								activation: null,
-								constantEntries: [],
-								dynamicEntries: [],
-							};
-						} else if (nodeId !== null && !nodeId.startsWith("stage-msg-")) {
-							prepared = prepareSyncFallbackForNode(nodeId);
-							preparedByNode.set(key, prepared);
-						} else {
-							prepared = {
-								timedOut: false,
-								activation: null,
-								constantEntries: [],
-								dynamicEntries: [],
-							};
+						const headNodeId = store.getHead(storyId)?.id ?? null;
+						const fallbackNodeId = headNodeId ?? nodeId;
+						const fallbackKey = `${storyId}:${fallbackNodeId ?? "-"}`;
+						prepared = preparedByNode.get(fallbackKey);
+						if (prepared === undefined) {
+							if (
+								startedPrepKeys.has(key) ||
+								startedPrepKeys.has(fallbackKey)
+							) {
+								prepared = {
+									timedOut: true,
+									activation: null,
+									constantEntries: [],
+									dynamicEntries: [],
+								};
+							} else if (
+								fallbackNodeId !== null &&
+								!fallbackNodeId.startsWith("stage-msg-")
+							) {
+								prepared = prepareSyncFallbackForNode(fallbackNodeId);
+								preparedByNode.set(fallbackKey, prepared);
+							} else {
+								prepared = {
+									timedOut: false,
+									activation: null,
+									constantEntries: [],
+									dynamicEntries: [],
+								};
+							}
 						}
 					}
 					return applyWorldbookToCompiledIR(baseIR, prepared);

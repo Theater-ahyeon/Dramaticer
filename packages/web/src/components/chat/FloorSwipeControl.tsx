@@ -11,7 +11,9 @@ import {
 import { api } from "../../api";
 import { extractCleanProse } from "../../v4/play-bookmarks";
 import { computeTextDiff } from "../../v4/text-diff";
-import { errorText, isImeComposing, useToast } from "../../v4/ui";
+import { errorText, useToast } from "../../v4/ui";
+import { CandidateRemixPanel } from "./CandidateRemixPanel";
+import { FloorEditModal } from "./FloorEditModal";
 
 const LazyStructuralComparePanel = lazy(
 	() => import("../../v4/StructuralComparePanel"),
@@ -74,12 +76,18 @@ export interface FloorSwipeControlProps {
 	readonly candidateIndex: number;
 	readonly siblingIds?: readonly string[];
 	readonly busy?: boolean;
+	readonly isUserFloor?: boolean;
 	readonly onSelectCandidate: (targetNodeId: string) => Promise<void> | void;
 	readonly onCreateCandidate: (
 		nodeId: string,
 		text: string,
 	) => Promise<boolean>;
-	readonly onEditCandidate?: (nodeId: string, text: string) => Promise<boolean>;
+	readonly onEditCandidate?: (
+		nodeId: string,
+		text: string,
+		options?: { readonly regenerateAfter?: boolean },
+	) => Promise<boolean>;
+	readonly onRegenerateCandidate?: () => void;
 	readonly renderTriggers?: (controls: {
 		readonly swipeNav: ReactNode;
 		readonly openCreate: () => void;
@@ -284,9 +292,11 @@ export function FloorSwipeControl({
 	candidateIndex,
 	siblingIds,
 	busy = false,
+	isUserFloor = false,
 	onSelectCandidate,
 	onCreateCandidate,
 	onEditCandidate,
+	onRegenerateCandidate,
 	renderTriggers,
 }: FloorSwipeControlProps) {
 	const toast = useToast();
@@ -307,14 +317,13 @@ export function FloorSwipeControl({
 		readonly ordinal: number;
 		readonly text: string;
 	} | null>(null);
-	const [compareMode, setCompareMode] = useState<"side" | "diff" | "struct">(
-		"side",
-	);
+	const [compareMode, setCompareMode] = useState<
+		"side" | "diff" | "remix" | "struct"
+	>("side");
 	const [collapseUnchanged, setCollapseUnchanged] = useState(true);
 	const [composerMode, setComposerMode] = useState<"swipe" | "edit" | null>(
 		null,
 	);
-	const [draft, setDraft] = useState("");
 	const [saving, setSaving] = useState(false);
 
 	const loadPage = useCallback(
@@ -408,10 +417,18 @@ export function FloorSwipeControl({
 		candidate: FloorCandidate,
 		targetOffset: number,
 		ordinal: number,
+		initialMode?: "side" | "diff" | "remix" | "struct",
 	) => {
 		if (compareTarget?.id === candidate.id) {
+			if (initialMode !== undefined && compareMode !== initialMode) {
+				setCompareMode(initialMode);
+				return;
+			}
 			setCompareTarget(null);
 			return;
+		}
+		if (initialMode !== undefined) {
+			setCompareMode(initialMode);
 		}
 		let full = loadedContents.get(candidate.id) ?? candidate.content ?? null;
 		if (full === null) {
@@ -480,18 +497,19 @@ export function FloorSwipeControl({
 		setExpandedIds((prev) => new Set(prev).add(id));
 	};
 
-	const submitDraft = async () => {
-		const trimmed = draft.trim();
-		if (trimmed === "" || composerMode === null) return;
+	const submitModalText = async (
+		rawText: string,
+		options?: { readonly regenerateAfter?: boolean },
+	) => {
+		if (rawText.trim() === "" || composerMode === null) return;
 		setSaving(true);
 		try {
 			const ok =
 				composerMode === "edit" && onEditCandidate !== undefined
-					? await onEditCandidate(nodeId, draft)
-					: await onCreateCandidate(nodeId, draft);
+					? await onEditCandidate(nodeId, rawText, options)
+					: await onCreateCandidate(nodeId, rawText);
 			if (ok) {
 				setComposerMode(null);
-				setDraft("");
 				if (drawerOpen) {
 					void loadPage(pageOffset);
 				}
@@ -507,19 +525,18 @@ export function FloorSwipeControl({
 
 	const openCreate = () => {
 		setComposerMode((prev) => (prev === "swipe" ? null : "swipe"));
-		setDraft("");
 	};
 
 	const openEdit =
 		onEditCandidate === undefined
 			? undefined
 			: () => {
-					setComposerMode((prev) => {
-						const next = prev === "edit" ? null : "edit";
-						if (next === "edit") setDraft(currentRaw ?? "");
-						return next;
-					});
+					setComposerMode((prev) => (prev === "edit" ? null : "edit"));
 				};
+
+	const atLastCandidate = candidateIndex >= candidateCount;
+	const canRightRegenerate =
+		atLastCandidate && !isUserFloor && onRegenerateCandidate !== undefined;
 
 	const swipeNav =
 		candidateCount > 1 ? (
@@ -541,14 +558,27 @@ export function FloorSwipeControl({
 				>
 					{candidateIndex} / {candidateCount}
 				</button>
-				<button
-					type="button"
-					aria-label="下一个候选"
-					disabled={busy || stepping || candidateIndex >= candidateCount}
-					onClick={() => void stepTo(candidateIndex + 1)}
-				>
-					›
-				</button>
+				{canRightRegenerate ? (
+					<button
+						type="button"
+						className="swipe-gen-btn"
+						aria-label="再写一版新候选"
+						title="已在末位候选 · 点击直接生成新一版"
+						disabled={busy || stepping}
+						onClick={onRegenerateCandidate}
+					>
+						＋
+					</button>
+				) : (
+					<button
+						type="button"
+						aria-label="下一个候选"
+						disabled={busy || stepping || atLastCandidate}
+						onClick={() => void stepTo(candidateIndex + 1)}
+					>
+						›
+					</button>
+				)}
 			</span>
 		) : null;
 
@@ -570,94 +600,15 @@ export function FloorSwipeControl({
 				</>
 			)}
 			{composerMode !== null ? (
-				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
-				<div
-					className="scrim"
-					onClick={(event) => {
-						if (event.target === event.currentTarget && !saving) {
-							setComposerMode(null);
-						}
-					}}
-				>
-					<dialog
-						open
-						className="dialog candidate-dialog"
-						aria-label={composerMode === "edit" ? "整楼编辑" : "新增候选"}
-					>
-						<form
-							onSubmit={(event) => {
-								event.preventDefault();
-								void submitDraft();
-							}}
-						>
-							<header className="candidate-head">
-								<h2>{composerMode === "edit" ? "整楼编辑" : "新增候选"}</h2>
-								<button
-									type="button"
-									className="btn ghost sm"
-									disabled={saving}
-									onClick={() => setComposerMode(null)}
-								>
-									取消
-								</button>
-							</header>
-							<p className="muted">
-								{composerMode === "edit"
-									? "保留原楼层不变，写一版替换后的兄弟楼层并切换过去。"
-									: "在同一位置写一版新的候选内容，原版本保留在候选列表中。"}
-							</p>
-							<textarea
-								// biome-ignore lint/a11y/noAutofocus: 弹窗打开即聚焦编辑正文
-								autoFocus
-								className="v4in candidate-textarea"
-								rows={8}
-								aria-label={
-									composerMode === "edit" ? "编辑后的楼层正文" : "新候选正文"
-								}
-								placeholder="输入候选正文…"
-								value={draft}
-								disabled={saving}
-								onChange={(event) => setDraft(event.target.value)}
-								onKeyDown={(event) => {
-									if (isImeComposing(event)) return;
-									if (
-										(event.ctrlKey || event.metaKey) &&
-										event.key === "Enter" &&
-										draft.trim() !== ""
-									) {
-										event.preventDefault();
-										void submitDraft();
-									} else if (event.key === "Escape" && !saving) {
-										event.preventDefault();
-										event.stopPropagation();
-										setComposerMode(null);
-									}
-								}}
-							/>
-							<footer className="candidate-foot">
-								<button
-									type="button"
-									className="btn ghost sm"
-									disabled={saving}
-									onClick={() => setComposerMode(null)}
-								>
-									取消
-								</button>
-								<button
-									type="submit"
-									className="btn gold sm"
-									disabled={saving || draft.trim() === ""}
-								>
-									{saving
-										? "保存中…"
-										: composerMode === "edit"
-											? "保存编辑版本"
-											: "保存为新候选"}
-								</button>
-							</footer>
-						</form>
-					</dialog>
-				</div>
+				<FloorEditModal
+					mode={composerMode}
+					currentRaw={currentRaw}
+					isUserFloor={isUserFloor}
+					saving={saving}
+					canRegenerateAfter={isUserFloor && onEditCandidate !== undefined}
+					onClose={() => setComposerMode(null)}
+					onSubmitText={submitModalText}
+				/>
 			) : null}
 			{drawerOpen ? (
 				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在窗口上处理
@@ -682,7 +633,6 @@ export function FloorSwipeControl({
 									onClick={() => {
 										setDrawerOpen(false);
 										setComposerMode("swipe");
-										setDraft("");
 									}}
 								>
 									新增候选
@@ -733,6 +683,14 @@ export function FloorSwipeControl({
 														<button
 															type="button"
 															className="btn ghost sm"
+															aria-pressed={compareMode === "remix"}
+															onClick={() => setCompareMode("remix")}
+														>
+															黄金拼稿
+														</button>
+														<button
+															type="button"
+															className="btn ghost sm"
 															aria-pressed={compareMode === "struct"}
 															onClick={() => setCompareMode("struct")}
 														>
@@ -772,6 +730,23 @@ export function FloorSwipeControl({
 														bNodeId={compareTarget.id}
 													/>
 												</Suspense>
+											) : compareMode === "remix" ? (
+												<CandidateRemixPanel
+													baseRaw={baseText}
+													targetRaw={compareTarget.text}
+													targetOrdinal={compareTarget.ordinal}
+													busy={busy}
+													onSaveRemix={async (remixedRaw) => {
+														const ok = await onCreateCandidate(
+															nodeId,
+															remixedRaw,
+														);
+														if (ok) {
+															setCompareTarget(null);
+															setDrawerOpen(false);
+														}
+													}}
+												/>
 											) : compareMode === "diff" ? (
 												<CandidateDiffView
 													baseRaw={baseText}
@@ -870,10 +845,28 @@ export function FloorSwipeControl({
 																)
 															}
 														>
-															{compareTarget?.id === candidate.id
+															{compareTarget?.id === candidate.id &&
+															compareMode !== "remix"
 																? "收起对比"
 																: "对比当前"}
 														</button>
+														{onEditCandidate !== undefined ? (
+															<button
+																type="button"
+																className="btn ghost sm"
+																disabled={loadingContentId === candidate.id}
+																onClick={() =>
+																	void openCompare(
+																		candidate,
+																		targetOffset,
+																		ordinal,
+																		"remix",
+																	)
+																}
+															>
+																逐段拼稿
+															</button>
+														) : null}
 														<button
 															type="button"
 															className="btn sm"

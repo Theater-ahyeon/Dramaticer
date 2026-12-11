@@ -648,9 +648,9 @@ describe("重度角色卡实机兼容修复（window.parent 代理、getTavernRe
 		expect(sandboxWindow.__r2Check).toEqual({
 			initRes: "no-infinite-recursion",
 			inParent: false,
-			ver1: "3.6.0",
-			ver2: "3.6.0",
-			ver3: "3.6.0",
+			ver1: "4.13.0",
+			ver2: "4.13.0",
+			ver3: "4.13.0",
 			btnCount: 1,
 			ctxAutoFix: false,
 			winAutoFix: false,

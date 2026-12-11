@@ -473,7 +473,11 @@ describe("Phase 0 第一性原理 P0 回归套件（B1–B9 + SQLite WAL/v101）
 			"openai-completions",
 			{ openRouterAnthropic: true },
 		);
-		expect(prepOr.messages).toHaveLength(4);
+		expect(prepOr.messages).toHaveLength(3);
+		expect(prepOr.messages[2]?.content).toContain(
+			"<context>\nHOT1\n\nHOT2\n</context>",
+		);
+		expect(prepOr.messages[2]?.content.endsWith("NOW")).toBe(true);
 		const orPayload = {
 			messages: prepOr.messages.map((m) => ({ ...m })),
 		};

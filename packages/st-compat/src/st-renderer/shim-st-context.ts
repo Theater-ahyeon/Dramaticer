@@ -44,10 +44,12 @@ export function buildShimStContextRuntime(): string {
 	};
 	window.Mvu = mvuGlobal;
 
+	var DEFAULT_AVATAR_DATA_URI = "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2732%27%20fill%3D%27%23334155%27%2F%3E%3Ccircle%20cx%3D%2732%27%20cy%3D%2724%27%20r%3D%2712%27%20fill%3D%27%23cbd5e1%27%2F%3E%3Cpath%20d%3D%27M14%2056c2-11%2010-16%2018-16s16%205%2018%2016%27%20fill%3D%27%23cbd5e1%27%2F%3E%3C%2Fsvg%3E";
 	function substituteParams(text) {
 		return String(text === null || text === undefined ? "" : text)
 			.replace(/\{\{char\}\}/gi, boot.characterName)
-			.replace(/\{\{user\}\}/gi, boot.userName || "你");
+			.replace(/\{\{user\}\}/gi, boot.userName || "你")
+			.replace(/\{\{(?:userAvatarPath|charAvatarPath|user_avatar|char_avatar)\}\}/gi, DEFAULT_AVATAR_DATA_URI);
 	}
 	var stEventSource = Object.freeze({
 		on: eventOn,
@@ -57,109 +59,155 @@ export function buildShimStContextRuntime(): string {
 		makeFirst: eventMakeFirst,
 		makeLast: eventMakeLast
 	});
-	function buildReadOnlyStContext() {
-		var chatSnapshot = floorsCache.map(toStChatMessage);
-		var firstMes = chatSnapshot.length > 0 ? chatSnapshot[0].message : "";
-		if (!isObject(window.chat_metadata)) window.chat_metadata = {};
-		if (!isObject(window.extension_settings)) window.extension_settings = {};
-		if (!isObject(window.power_user)) window.power_user = clone(defaultPowerUserSettings);
-		return Object.freeze({
-			chat: chatSnapshot,
-			name1: boot.userName || "你",
-			name2: boot.characterName,
-			characterId: 0,
-			groupId: null,
-			chatId: boot.storyId || boot.nodeId,
-			characters: [{
+	var cachedFrozenEvents = deepFreeze(clone(boot.events));
+	var cachedFrozenPopup = deepFreeze({
+		show: {
+			confirm: callPopup,
+			input: function () { return Promise.resolve(""); },
+			text: callPopup
+		}
+	});
+	var cachedStChatSource = null;
+	var cachedStChat = [];
+	function getCachedStChat() {
+		if (cachedStChatSource !== floorsCache) {
+			cachedStChat = floorsCache.map(toStChatMessage);
+			cachedStChatSource = floorsCache;
+		}
+		return cachedStChat;
+	}
+	var cachedCharacterEntry = null;
+	var cachedCharactersArr = null;
+	function getCachedCharacters() {
+		var firstMes = floorsCache.length > 0 ? String(floorsCache[0].message || "") : "";
+		if (cachedCharacterEntry === null) {
+			var worldName = typeof boot.worldbookName === "string" && boot.worldbookName.length > 0
+				? boot.worldbookName
+				: (boot.characterName || "");
+			cachedCharacterEntry = {
 				name: boot.characterName,
 				description: "",
 				first_mes: firstMes,
-				data: { name: boot.characterName }
-			}],
-			chatMetadata: window.chat_metadata,
-			extensionSettings: window.extension_settings,
-			powerUserSettings: window.power_user,
-			power_user: window.power_user,
-			chatCompletionSettings: {},
-			mainApi: "openai",
-			maxContext: boot.maxContext || 8192,
-			onlineStatus: "connected",
-			eventSource: stEventSource,
-			event_types: deepFreeze(clone(boot.events)),
-			getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
-			getCharacterCardFields: function () {
-				return { name: boot.characterName, description: "", first_mes: firstMes };
-			},
-			substituteParams: substituteParams,
-			executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
-			executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
-			saveChat: saveChat,
-			saveChatConditional: saveChatConditional,
-			saveChatDebounced: saveChatDebounced,
-			saveSettings: saveSettings,
-			saveSettingsDebounced: saveSettingsDebounced,
-			saveMetadata: saveMetadata,
-			saveMetadataDebounced: saveMetadataDebounced,
-			updateChatMetadata: updateChatMetadata,
-			reloadCurrentChat: reloadCurrentChat,
-			updateMessageBlock: updateMessageBlock,
-			printMessages: printMessages,
-			getThumbnailUrl: getThumbnailUrl,
-			getRequestHeaders: getRequestHeaders,
-			renderExtensionTemplateAsync: renderExtensionTemplateAsync,
-			writeExtensionField: writeExtensionField,
-			addOneMessage: addOneMessage,
-			setExtensionPrompt: setExtensionPrompt,
-			generateQuietPrompt: function (prompt) { return generateQuiet(prompt); },
-			generateRaw: generateRaw,
-			registerMacro: registerMacro,
-			unregisterMacro: unregisterMacro,
-			callPopup: callPopup,
-			callGenericPopup: callPopup,
-			POPUP_TYPE: POPUP_TYPE,
-			POPUP_RESULT: POPUP_RESULT,
-			loadWorldInfo: loadWorldInfo,
-			saveWorldInfo: saveWorldInfo,
-			world_names: getWorldbookNames(),
-			selected_group: null,
-			Popup: deepFreeze({
-				show: {
-					confirm: callPopup,
-					input: function () { return Promise.resolve(""); },
-					text: callPopup
+				data: {
+					name: boot.characterName,
+					extensions: {
+						world: worldName,
+						regex_scripts: Array.isArray(boot.tavernRegexes) ? clone(boot.tavernRegexes) : [],
+						tavern_helper: {
+							scripts: Array.isArray(boot.cardScriptsMeta) ? clone(boot.cardScriptsMeta) : []
+						}
+					}
 				}
-			}),
-			$native: deepFreeze(clone(nativeView)),
-			nativeProjection: deepFreeze(clone(nativeView))
-		});
+			};
+			cachedCharactersArr = [cachedCharacterEntry];
+		} else if (cachedCharacterEntry.first_mes !== firstMes) {
+			cachedCharacterEntry.first_mes = firstMes;
+		}
+		return cachedCharactersArr;
+	}
+	var cachedReadOnlyStContext = Object.freeze({
+		get chat() { return getCachedStChat(); },
+		get name1() { return boot.userName || "你"; },
+		get name2() { return boot.characterName; },
+		characterId: 0,
+		groupId: null,
+		get chatId() { return boot.storyId || boot.nodeId; },
+		get characters() { return getCachedCharacters(); },
+		get chatMetadata() {
+			if (!isObject(window.chat_metadata)) window.chat_metadata = {};
+			return window.chat_metadata;
+		},
+		get extensionSettings() {
+			if (!isObject(window.extension_settings)) window.extension_settings = {};
+			return window.extension_settings;
+		},
+		get powerUserSettings() {
+			if (!isObject(window.power_user)) window.power_user = clone(defaultPowerUserSettings);
+			return window.power_user;
+		},
+		get power_user() {
+			if (!isObject(window.power_user)) window.power_user = clone(defaultPowerUserSettings);
+			return window.power_user;
+		},
+		chatCompletionSettings: {},
+		mainApi: "openai",
+		maxContext: boot.maxContext || 8192,
+		onlineStatus: "connected",
+		eventSource: stEventSource,
+		event_types: cachedFrozenEvents,
+		getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
+		getCharacterCardFields: function () {
+			var firstMes = floorsCache.length > 0 ? String(floorsCache[0].message || "") : "";
+			return { name: boot.characterName, description: "", first_mes: firstMes };
+		},
+		substituteParams: substituteParams,
+		executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
+		executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
+		SlashCommandParser: SlashCommandParser,
+		SlashCommand: SlashCommand,
+		SlashCommandArgument: SlashCommandArgument,
+		SlashCommandNamedArgument: SlashCommandNamedArgument,
+		ARGUMENT_TYPE: ARGUMENT_TYPE,
+		saveChat: saveChat,
+		saveChatConditional: saveChatConditional,
+		saveChatDebounced: saveChatDebounced,
+		saveSettings: saveSettings,
+		saveSettingsDebounced: saveSettingsDebounced,
+		saveMetadata: saveMetadata,
+		saveMetadataDebounced: saveMetadataDebounced,
+		updateChatMetadata: updateChatMetadata,
+		reloadCurrentChat: reloadCurrentChat,
+		updateMessageBlock: updateMessageBlock,
+		printMessages: printMessages,
+		getThumbnailUrl: getThumbnailUrl,
+		getRequestHeaders: getRequestHeaders,
+		renderExtensionTemplateAsync: renderExtensionTemplateAsync,
+		writeExtensionField: writeExtensionField,
+		addOneMessage: addOneMessage,
+		setExtensionPrompt: setExtensionPrompt,
+		generateQuietPrompt: function (prompt) { return generateQuiet(prompt); },
+		generateRaw: generateRaw,
+		registerMacro: registerMacro,
+		unregisterMacro: unregisterMacro,
+		callPopup: callPopup,
+		callGenericPopup: callPopup,
+		POPUP_TYPE: POPUP_TYPE,
+		POPUP_RESULT: POPUP_RESULT,
+		loadWorldInfo: loadWorldInfo,
+		saveWorldInfo: saveWorldInfo,
+		get world_names() { return getWorldbookNames(); },
+		selected_group: null,
+		Popup: cachedFrozenPopup,
+		get $native() { return nativeView; },
+		get nativeProjection() { return nativeView; }
+	});
+	function buildReadOnlyStContext() {
+		return cachedReadOnlyStContext;
 	}
 	var frozenSillyTavern = Object.freeze({
 		getContext: buildReadOnlyStContext,
-		get chat() { return floorsCache.map(toStChatMessage); },
+		get chat() { return getCachedStChat(); },
 		get name1() { return boot.userName || "你"; },
 		get name2() { return boot.characterName; },
-		get characterId() { return 0; },
-		get groupId() { return null; },
+		characterId: 0,
+		groupId: null,
 		get chatId() { return boot.storyId || boot.nodeId; },
-		get characters() {
-			var firstMes = floorsCache.length > 0 ? String(floorsCache[0].message || "") : "";
-			return [{
-				name: boot.characterName,
-				description: "",
-				first_mes: firstMes,
-				data: { name: boot.characterName }
-			}];
-		},
+		get characters() { return getCachedCharacters(); },
 		get chatMetadata() { return isObject(window.chat_metadata) ? window.chat_metadata : {}; },
 		get extensionSettings() { return isObject(window.extension_settings) ? window.extension_settings : {}; },
 		get powerUserSettings() { return isObject(window.power_user) ? window.power_user : defaultPowerUserSettings; },
 		get power_user() { return isObject(window.power_user) ? window.power_user : defaultPowerUserSettings; },
 		get eventSource() { return stEventSource; },
-		get event_types() { return clone(boot.events); },
+		get event_types() { return cachedFrozenEvents; },
 		getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
 		substituteParams: substituteParams,
 		executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
 		executeSlashCommandsWithOptions: function (cmd) { return triggerSlash(cmd); },
+		SlashCommandParser: SlashCommandParser,
+		SlashCommand: SlashCommand,
+		SlashCommandArgument: SlashCommandArgument,
+		SlashCommandNamedArgument: SlashCommandNamedArgument,
+		ARGUMENT_TYPE: ARGUMENT_TYPE,
 		saveChat: saveChat,
 		saveChatConditional: saveChatConditional,
 		saveChatDebounced: saveChatDebounced,
@@ -264,10 +312,12 @@ export function buildShimApiExportRuntime(): string {
 		appendInexistentScriptButtons: appendInexistentScriptButtons,
 		reloadIframe: reloadIframe,
 		refreshOneMessage: refreshOneMessage,
+		errorCatched: errorCatched,
 		registerMacroLike: registerMacro,
 		unregisterMacroLike: unregisterMacro,
 		isAdmin: isAdmin,
 		initializeGlobal: initializeGlobal,
+		waitGlobalInitialized: waitGlobalInitialized,
 		substitudeMacros: substituteParams,
 		substituteMacros: substituteParams,
 		tavern_events: boot.events

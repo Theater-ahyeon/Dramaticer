@@ -113,7 +113,7 @@ export class BackgroundScheduler {
 		this.#nextPriority += 1;
 		this.#priorities.set(storyId, this.#nextPriority);
 		this.#queue.unshift(storyId);
-		if (!this.#paused && this.#pump === null) this.#pump = this.#runQueue();
+		this.#startPump();
 	}
 
 	/** 暂停后台调度（可选中止当前轮次并等泵退出），供在线备份与原子恢复使用。 */
@@ -134,8 +134,20 @@ export class BackgroundScheduler {
 		if (this.#runController.signal.aborted) {
 			this.#runController = new AbortController();
 		}
-		if (this.#queue.length > 0 && this.#pump === null) {
-			this.#pump = this.#runQueue();
+		if (this.#queue.length > 0) {
+			this.#startPump();
+		}
+	}
+
+	#startPump(): void {
+		if (this.#paused || this.#closed || this.#pump !== null) return;
+		let finishedSynchronously = false;
+		const pump = this.#runQueue(() => {
+			finishedSynchronously = true;
+			this.#pump = null;
+		});
+		if (!finishedSynchronously) {
+			this.#pump = pump;
 		}
 	}
 
@@ -159,7 +171,7 @@ export class BackgroundScheduler {
 		await this.waitForIdle();
 	}
 
-	async #runQueue(): Promise<void> {
+	async #runQueue(onDone: () => void): Promise<void> {
 		try {
 			while (!this.#closed && !this.#paused) {
 				const storyId = this.#queue.shift();
@@ -193,7 +205,7 @@ export class BackgroundScheduler {
 				this.#queue.splice(index, 0, storyId);
 			}
 		} finally {
-			this.#pump = null;
+			onDone();
 		}
 	}
 
@@ -236,6 +248,7 @@ export class BackgroundScheduler {
 			// 服务端不知道玩家下次什么时候输入；一轮结束后按间隙已经耗尽处理。
 			sessionEnded: true,
 			signal,
+			...(this.#isStoryBusy === null ? {} : { isStoryBusy: this.#isStoryBusy }),
 			...(this.#now === undefined ? {} : { now: this.#now }),
 		});
 		// 画面整理等会插一批待办记录；补跑指定 followUpJobKinds。
@@ -248,7 +261,11 @@ export class BackgroundScheduler {
 				}).pending > 0,
 		);
 		let runs = result.runs;
-		if (activeFollowUps.length > 0 && !signal.aborted) {
+		if (
+			activeFollowUps.length > 0 &&
+			!signal.aborted &&
+			this.#isStoryBusy?.(storyId) !== true
+		) {
 			const followUp = await drainBackgroundJobs({
 				store: this.#store,
 				registry,
@@ -258,6 +275,9 @@ export class BackgroundScheduler {
 				...limitOpt,
 				sessionEnded: true,
 				signal,
+				...(this.#isStoryBusy === null
+					? {}
+					: { isStoryBusy: this.#isStoryBusy }),
 				...(this.#now === undefined ? {} : { now: this.#now }),
 			});
 			runs = [...runs, ...followUp.runs];

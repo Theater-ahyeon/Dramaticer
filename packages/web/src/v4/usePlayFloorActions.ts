@@ -9,10 +9,12 @@ import type {
 import { useEffect, useRef, useState } from "react";
 import { api, isCasConflictApiError } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { notifySandboxLiveSync } from "../sandbox/story-sandbox-sync";
 import type { Mode, Step } from "./play-session-types";
 import { PUSH_TURN_TEXT } from "./push";
 import { switchStoryTurnMode } from "./turn-mode";
 import { errorText } from "./ui";
+import { useServerEvents } from "./useServerEvents";
 
 export interface PlayCasGuard {
 	readonly expectedHeadId?: string;
@@ -30,6 +32,7 @@ export function usePlayFloorActions(input: {
 	readonly refresh: () => Promise<void>;
 	readonly reloadPath: () => Promise<void>;
 	readonly reloadCanon: () => void;
+	readonly ensureTree?: () => void;
 	readonly settingsData: StorySettings | null;
 	readonly planModeEnabled: boolean;
 	readonly imageWorkflowsData: ImageWorkflowsView | null;
@@ -38,6 +41,7 @@ export function usePlayFloorActions(input: {
 	readonly setMode: (next: Mode) => void;
 	readonly step: Step;
 	readonly sendTurn: (text: string, step: Step | null) => void;
+	readonly retryNode?: (userNodeId: string) => void;
 	readonly toast: (
 		message: string,
 		action?: { readonly label: string; readonly onClick: () => void },
@@ -53,6 +57,7 @@ export function usePlayFloorActions(input: {
 		refresh,
 		reloadPath,
 		reloadCanon,
+		ensureTree,
 		settingsData,
 		planModeEnabled,
 		imageWorkflowsData,
@@ -61,6 +66,7 @@ export function usePlayFloorActions(input: {
 		setMode,
 		step,
 		sendTurn,
+		retryNode,
 		toast,
 	} = input;
 
@@ -95,17 +101,30 @@ export function usePlayFloorActions(input: {
 		setImageHint(null);
 	}, [storyId]);
 
-	// 有插图在画、或刚点了「画这一幕」时轮询路径，直到结果落定或整理出记录。
 	const imagesWorking = nodes.some((node) =>
 		node.images.some(
 			(image) => image.status === "pending" || image.status === "running",
 		),
 	);
+	const sseActive = useServerEvents(
+		storyId || null,
+		(event) => {
+			if (
+				(event.storyId === undefined ||
+					event.storyId === null ||
+					event.storyId === storyId) &&
+				(event.kind === "jobs.updated" || event.kind === "story.updated")
+			) {
+				void reloadPath();
+			}
+		},
+		imagesWorking || organizing.size > 0,
+	);
 	useEffect(() => {
-		if (!imagesWorking && organizing.size === 0) return;
-		const timer = setInterval(() => void reloadPath(), 1_500);
+		if ((!imagesWorking && organizing.size === 0) || sseActive) return;
+		const timer = setInterval(() => void reloadPath(), 15_000);
 		return () => clearInterval(timer);
-	}, [imagesWorking, organizing.size, reloadPath]);
+	}, [imagesWorking, organizing.size, sseActive, reloadPath]);
 
 	useEffect(() => {
 		if (organizing.size === 0) return;
@@ -208,6 +227,12 @@ export function usePlayFloorActions(input: {
 					: undefined,
 			);
 			sandboxHost.eventBus.emit("branch:switched", { headNodeId: nodeId });
+			notifySandboxLiveSync({
+				storyId,
+				kind: "branch-switched",
+				nodeId,
+			});
+			ensureTree?.();
 			void refresh();
 		} catch (error) {
 			notifyActionError(error);
@@ -223,6 +248,11 @@ export function usePlayFloorActions(input: {
 		try {
 			await api.setHead(storyId, leafId, casGuard());
 			sandboxHost.eventBus.emit("branch:switched", { headNodeId: leafId });
+			notifySandboxLiveSync({
+				storyId,
+				kind: "branch-switched",
+				nodeId: leafId,
+			});
 			void refresh();
 			if (previousHead !== null && previousHead !== leafId) {
 				toast("已切换分支", {
@@ -288,6 +318,8 @@ export function usePlayFloorActions(input: {
 			await api.swipeNode(nodeId, { text: rawText, ...casGuard() });
 			toast("已新增候选");
 			sandboxHost.eventBus.emit("floor:updated", { nodeId });
+			notifySandboxLiveSync({ storyId, kind: "settled", nodeId });
+			ensureTree?.();
 			void refresh();
 			return true;
 		} catch (error) {
@@ -299,12 +331,22 @@ export function usePlayFloorActions(input: {
 	const editNodeCandidate = async (
 		nodeId: string,
 		rawText: string,
+		options?: { readonly regenerateAfter?: boolean },
 	): Promise<boolean> => {
 		try {
-			await api.editNode(nodeId, { text: rawText, ...casGuard() });
-			toast("已保存编辑版本");
-			sandboxHost.eventBus.emit("floor:updated", { nodeId });
-			void refresh();
+			const res = await api.editNode(nodeId, { text: rawText, ...casGuard() });
+			const regen =
+				options?.regenerateAfter === true &&
+				res.node.role === "user" &&
+				retryNode !== undefined;
+			toast(regen ? "已保存修改，正在重新生成回复…" : "已保存编辑版本");
+			sandboxHost.eventBus.emit("floor:updated", { nodeId: res.node.id });
+			notifySandboxLiveSync({ storyId, kind: "settled", nodeId: res.node.id });
+			ensureTree?.();
+			await refresh();
+			if (regen) {
+				retryNode(res.node.id);
+			}
 			return true;
 		} catch (error) {
 			notifyActionError(error);

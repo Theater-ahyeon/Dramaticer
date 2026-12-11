@@ -1,5 +1,5 @@
 import type { StorySourceKind, StoryView } from "@dramaticer/protocol";
-import type { Dispatch, SetStateAction } from "react";
+import { type Dispatch, type SetStateAction, useEffect, useState } from "react";
 import { Cover, Num, TLink } from "./ui";
 
 export const SOURCE_LABELS: Readonly<Record<StorySourceKind, string>> = {
@@ -43,6 +43,29 @@ export function LibraryHeroBanner({
 	onArchive,
 }: LibraryHeroBannerProps) {
 	const to = storyPlayPath(story);
+	const [heroMenuOpen, setHeroMenuOpen] = useState(false);
+
+	useEffect(() => {
+		if (!heroMenuOpen) return;
+		const onDown = (event: PointerEvent) => {
+			if (
+				event.target instanceof Element &&
+				event.target.closest(".hero-more-wrap") !== null
+			) {
+				return;
+			}
+			setHeroMenuOpen(false);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setHeroMenuOpen(false);
+		};
+		window.addEventListener("pointerdown", onDown);
+		window.addEventListener("keydown", onKey);
+		return () => {
+			window.removeEventListener("pointerdown", onDown);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [heroMenuOpen]);
 	return (
 		<div className="hero">
 			<TLink
@@ -86,58 +109,99 @@ export function LibraryHeroBanner({
 				</div>
 				<h1 title={story.title}>{story.title}</h1>
 				<p className="recap">
-					{(story.recap ?? "") === "" ? "暂无内容" : story.recap}
+					{(() => {
+						const cleaned = (story.recap ?? "")
+							.replace(/\[igs-[a-z-]+:[^\]]*\]/gi, "")
+							.replace(/<IMG\b[^>]*>[\s\S]*?<\/IMG>/gi, "")
+							.replace(/\s+/g, " ")
+							.trim();
+						return cleaned === "" ? "暂无内容" : cleaned;
+					})()}
 				</p>
 			</div>
 			<div className="hero-cta">
 				<TLink className="btn gold" to={to}>
 					继续 ▸
 				</TLink>
-				<button
-					type="button"
-					className="btn ghost sm"
-					aria-pressed={story.pinned === true}
-					aria-label={
-						story.pinned === true
-							? `取消置顶：${story.title}`
-							: `置顶故事：${story.title}`
-					}
-					onClick={() => onTogglePin(story)}
-				>
-					{story.pinned === true ? "★ 已置顶" : "☆ 置顶"}
-				</button>
-				<button
-					type="button"
-					className="btn ghost sm"
-					onClick={() => onCloneWorld(story)}
-				>
-					同世界开新局
-				</button>
-				<button
-					type="button"
-					className="btn ghost sm"
-					onClick={() => onRename(story)}
-				>
-					重命名
-				</button>
-				<button
-					type="button"
-					className="btn ghost sm"
-					disabled={exportingId === story.id}
-					onClick={() => onExportPack(story)}
-				>
-					{exportingId === story.id ? "导出中…" : "导出故事包"}
-				</button>
-				<button
-					type="button"
-					className="btn ghost sm"
-					aria-label={`移出书架：${story.title}`}
-					title="移出书架（保留全部楼层，可随时恢复）"
-					disabled={archivingId === story.id}
-					onClick={() => onArchive(story)}
-				>
-					移出
-				</button>
+				<div className="hero-more-wrap">
+					<button
+						type="button"
+						className="btn ghost sm"
+						data-testid="hero-more-btn"
+						aria-label={`更多操作：${story.title}`}
+						aria-expanded={heroMenuOpen}
+						onClick={() => setHeroMenuOpen((v) => !v)}
+					>
+						⋯
+					</button>
+					{heroMenuOpen ? (
+						<div
+							className="lib-manage-menu hero-more-menu"
+							aria-label="继续故事更多操作"
+						>
+							<button
+								type="button"
+								className="btn ghost sm"
+								aria-pressed={story.pinned === true}
+								aria-label={
+									story.pinned === true
+										? `取消置顶：${story.title}`
+										: `置顶故事：${story.title}`
+								}
+								onClick={() => {
+									setHeroMenuOpen(false);
+									onTogglePin(story);
+								}}
+							>
+								{story.pinned === true ? "★ 取消置顶" : "☆ 置顶到前排"}
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => {
+									setHeroMenuOpen(false);
+									onCloneWorld(story);
+								}}
+							>
+								同世界开新局
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => {
+									setHeroMenuOpen(false);
+									onRename(story);
+								}}
+							>
+								重命名
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={exportingId === story.id}
+								onClick={() => {
+									setHeroMenuOpen(false);
+									onExportPack(story);
+								}}
+							>
+								{exportingId === story.id ? "导出中…" : "导出故事包"}
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm danger"
+								aria-label={`移出书架：${story.title}`}
+								title="移出书架（保留全部楼层，可随时恢复）"
+								disabled={archivingId === story.id}
+								onClick={() => {
+									setHeroMenuOpen(false);
+									onArchive(story);
+								}}
+							>
+								移出书架
+							</button>
+						</div>
+					) : null}
+				</div>
 			</div>
 		</div>
 	);
@@ -184,6 +248,29 @@ export function LibraryCompactList({
 				const isSelected = selectedIds.has(story.id);
 				const sourceKind = story.sourceKind ?? "blank";
 				const to = storyPlayPath(story);
+				const [heroMenuOpen, setHeroMenuOpen] = useState(false);
+
+				useEffect(() => {
+					if (!heroMenuOpen) return;
+					const onDown = (event: PointerEvent) => {
+						if (
+							event.target instanceof Element &&
+							event.target.closest(".hero-more-wrap") !== null
+						) {
+							return;
+						}
+						setHeroMenuOpen(false);
+					};
+					const onKey = (event: KeyboardEvent) => {
+						if (event.key === "Escape") setHeroMenuOpen(false);
+					};
+					window.addEventListener("pointerdown", onDown);
+					window.addEventListener("keydown", onKey);
+					return () => {
+						window.removeEventListener("pointerdown", onDown);
+						window.removeEventListener("keydown", onKey);
+					};
+				}, [heroMenuOpen]);
 				return (
 					<li
 						key={story.id}

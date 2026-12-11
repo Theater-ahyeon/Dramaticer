@@ -79,14 +79,42 @@ export function usePaletteCommands(
 	}, [provider]);
 }
 
+export interface ParsedAssistantPaletteQuery {
+	readonly prompt: string;
+	readonly explicit: boolean;
+}
+
+/** 解析命令面板中的自然语言助手指令：支持 `>` / `?` 前缀或 3 字以上自然语言输入。 */
+export function parseAssistantPaletteQuery(
+	raw: string,
+): ParsedAssistantPaletteQuery | null {
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return null;
+	if (
+		trimmed.startsWith(">") ||
+		trimmed.startsWith("?") ||
+		trimmed.startsWith("？")
+	) {
+		const stripped = trimmed.slice(1).trim();
+		return stripped.length > 0 ? { prompt: stripped, explicit: true } : null;
+	}
+	if (trimmed.length >= 3) {
+		return { prompt: trimmed, explicit: false };
+	}
+	return null;
+}
+
 export interface CommandPaletteProps {
 	readonly activeStoryId: string | null;
 	readonly storyId: string | null;
 	readonly base: string | null;
 	readonly onClose: () => void;
 	readonly onOpenAssistant: () => void;
+	readonly onRunAssistantPrompt?: (prompt: string) => void;
 	readonly onOpenInspector: () => void;
+	readonly onExplainFloor?: () => void;
 	readonly onOpenShortcuts: () => void;
+	readonly initialQuery?: string;
 }
 
 /** 全局命令面板与 200ms 防抖跨故事全文检索弹层。 */
@@ -96,11 +124,14 @@ export function CommandPalette({
 	base,
 	onClose,
 	onOpenAssistant,
+	onRunAssistantPrompt,
 	onOpenInspector,
+	onExplainFloor,
 	onOpenShortcuts,
+	initialQuery = "",
 }: CommandPaletteProps) {
 	const navigate = useNavigate();
-	const [query, setQuery] = useState("");
+	const [query, setQuery] = useState(initialQuery);
 	const [selected, setSelected] = useState(0);
 	const [paletteStories, setPaletteStories] = useState<readonly StoryView[]>(
 		[],
@@ -205,6 +236,14 @@ export function CommandPalette({
 				kind: "执行",
 				run: onOpenAssistant,
 			});
+			if (onExplainFloor !== undefined) {
+				list.push({
+					id: "act:explain-floor",
+					label: "解释这一楼 · 本轮 Prompt 与缓存明细",
+					kind: "诊断",
+					run: onExplainFloor,
+				});
+			}
 		}
 		if (base !== null) {
 			const go = (label: string, path: string) =>
@@ -215,16 +254,16 @@ export function CommandPalette({
 					run: () => visit(`${base}/${path}`),
 				});
 			go("当前故事", "play");
-			go("打开记忆 · 故事记事", "memory");
-			go("打开记忆 · 此刻局面", "memory?tab=state");
-			go("打开记忆 · 秘密", "memory?tab=secret");
-			go("打开记忆 · 时间线", "memory?tab=line");
-			go("打开记忆 · 偏好", "memory?tab=rule");
+			go("世界与记忆 · 人物与实体", "memory");
+			go("世界与记忆 · 局面与台账（此刻局面）", "memory?tab=state");
+			go("世界与记忆 · 关系与秘密", "memory?tab=graph");
+			go("世界与记忆 · 时间线与原著", "memory?tab=line");
+			go("世界与记忆 · 偏好守则", "memory?tab=rule");
 			go("打开剧情走向", "outline");
-			go("改设定", "lore");
-			go("故事设置 · 写作", "prefs");
-			go("故事设置 · 功能", "prefs?tab=feat");
-			go("故事设置 · 高级", "prefs?tab=adv");
+			go("设定与兼容 · 世界图谱", "lore");
+			go("创作设置 · 写作", "prefs");
+			go("兼容与扩展 · 功能", "prefs?tab=feat");
+			go("兼容与扩展 · 高级", "prefs?tab=adv");
 		}
 		for (const story of paletteStories) {
 			if (story.id === storyId) continue;
@@ -246,9 +285,30 @@ export function CommandPalette({
 				});
 			}
 		}
-		const text = query.trim().toLowerCase();
-		if (text === "") return list;
-		return list.filter((command) => command.label.toLowerCase().includes(text));
+		const parsed = parseAssistantPaletteQuery(query);
+		const text = (
+			parsed?.explicit ? parsed.prompt : query.trim()
+		).toLowerCase();
+		const filtered =
+			text === ""
+				? list
+				: list.filter((command) => command.label.toLowerCase().includes(text));
+		if (
+			parsed !== null &&
+			activeStoryId !== null &&
+			onRunAssistantPrompt !== undefined
+		) {
+			const assistantCmd = {
+				id: "act:assistant-prompt",
+				label: `交给助手执行：${parsed.prompt}`,
+				kind: parsed.explicit ? "助手指令" : "自然语言动作",
+				run: () => onRunAssistantPrompt(parsed.prompt),
+			};
+			return parsed.explicit || filtered.length === 0
+				? [assistantCmd, ...filtered]
+				: [...filtered, assistantCmd];
+		}
+		return filtered;
 	}, [
 		activeStoryId,
 		base,
@@ -257,7 +317,9 @@ export function CommandPalette({
 		paletteStories,
 		storyId,
 		onOpenAssistant,
+		onRunAssistantPrompt,
 		onOpenInspector,
+		onExplainFloor,
 		onOpenShortcuts,
 	]);
 
@@ -310,7 +372,7 @@ export function CommandPalette({
 						// biome-ignore lint/a11y/noAutofocus: 面板打开就是为了输入
 						autoFocus
 						aria-label="搜索页面、动作、故事正文、记忆与设定"
-						placeholder="搜索页面、动作、故事正文、记忆与设定"
+						placeholder="搜索页面/正文，或输入自然语言指令（> / ? 交给助手）"
 						autoComplete="off"
 						value={query}
 						onChange={(event) => {
@@ -378,6 +440,13 @@ export function CommandPalette({
 						<li
 							key={command.id}
 							data-pal-idx={index}
+							data-testid={
+								command.id === "act:assistant-prompt"
+									? "palette-assistant-action"
+									: command.id === "act:explain-floor"
+										? "palette-explain-floor"
+										: undefined
+							}
 							// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: 原型的列表结构
 							// biome-ignore lint/a11y/useSemanticElements: 原型的列表结构
 							role="option"
@@ -387,7 +456,15 @@ export function CommandPalette({
 							onClick={() => run(index)}
 						>
 							<span>{command.label}</span>
-							<small>{command.kind}</small>
+							<small
+								className={
+									command.id === "act:assistant-prompt"
+										? "pill gold"
+										: undefined
+								}
+							>
+								{command.kind}
+							</small>
 						</li>
 					))}
 					{(() => {

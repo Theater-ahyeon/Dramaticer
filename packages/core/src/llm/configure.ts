@@ -19,11 +19,29 @@ export interface CreateLlmClientOptions {
 	readonly allowSameJudgeFamily?: boolean;
 }
 
-/** 按单个渠道配置创建适配器，渠道体检与路由共用。 */
+/** 按单个渠道配置创建适配器，渠道体检与路由共用；Vertex 凭证字段按渠道隔离注入 env。 */
 export function createLlmChannel(
 	config: LlmChannelConfig,
 	env: Readonly<Record<string, string | undefined>> = process.env,
 ): LlmChannel {
+	const channelEnv: Readonly<Record<string, string | undefined>> =
+		config.api === "google-vertex"
+			? {
+					...env,
+					...(config.vertexProject?.trim()
+						? { GOOGLE_CLOUD_PROJECT: config.vertexProject.trim() }
+						: {}),
+					...(config.vertexLocation?.trim()
+						? { GOOGLE_CLOUD_LOCATION: config.vertexLocation.trim() }
+						: {}),
+					...(config.vertexCredentialsPath?.trim()
+						? {
+								GOOGLE_APPLICATION_CREDENTIALS:
+									config.vertexCredentialsPath.trim(),
+							}
+						: {}),
+				}
+			: env;
 	return new PiLlmChannel({
 		id: config.id,
 		api: config.api,
@@ -35,7 +53,7 @@ export function createLlmChannel(
 		timeoutMs: config.timeoutMs,
 		cacheRetention: config.cacheRetention,
 		autoContinueOnTruncation: config.autoContinueOnTruncation === true,
-		env,
+		env: channelEnv,
 	});
 }
 

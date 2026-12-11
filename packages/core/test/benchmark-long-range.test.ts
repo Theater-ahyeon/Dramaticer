@@ -812,13 +812,17 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 			const archives = readRollingArchives(store, storyId);
 			expect(archives.length).toBeGreaterThan(0);
 
-			// entity_summary_cache 严格 <= 365 字（抑噪）
+			// 热路径不再写入 entity_summary_cache，由 rebuildEntitySummaryCache 按需确定性重算且严格 <= 365 字（抑噪）
 			const chen = store.findEntityByName(storyId, "陈伯");
 			expect(chen).not.toBeNull();
-			const summaryCache = store.listEntitySummaryCache(storyId);
-			const chenSummary = summaryCache.find(
-				(entry) => entry.entityId === chen?.id,
+			expect(store.listEntitySummaryCache(storyId)).toEqual([]);
+
+			const rebuilt = rebuildEntitySummaryCache(
+				store,
+				storyId,
+				(head as { id: string }).id,
 			);
+			const chenSummary = rebuilt.find((e) => e.entityId === chen?.id);
 			expect(chenSummary).toBeDefined();
 			expect((chenSummary?.mergedSummary ?? "").length).toBeLessThanOrEqual(
 				365,
@@ -826,14 +830,14 @@ describe("P1-b/08 离线长程 500/1000 楼合成基准与开放伏笔/正向认
 			expect(chenSummary?.sourceArchiveCount).toBe(deepLlmCalls);
 
 			// 幂等重算校验
-			const rebuilt = rebuildEntitySummaryCache(
+			const rebuiltAgain = rebuildEntitySummaryCache(
 				store,
 				storyId,
 				(head as { id: string }).id,
 			);
-			expect(rebuilt.find((e) => e.entityId === chen?.id)?.mergedSummary).toBe(
-				chenSummary?.mergedSummary,
-			);
+			expect(
+				rebuiltAgain.find((e) => e.entityId === chen?.id)?.mergedSummary,
+			).toBe(chenSummary?.mergedSummary);
 
 			// 10 个 2 字中文关键词跨 500 轮 FTS5 召回 = 100%
 			let needleHits = 0;

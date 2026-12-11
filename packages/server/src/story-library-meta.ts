@@ -211,6 +211,69 @@ function resolveSourceKind(
 	return "blank";
 }
 
+function hasSqlRow(store: StoryStore, sql: string, storyId: string): boolean {
+	return store.extensionDb.prepare(sql).get(storyId) !== undefined;
+}
+
+/** 解析单个故事的来源类型（与批量 `buildStoryListViews` 口径一致）。 */
+export function resolveStorySourceKind(
+	store: StoryStore,
+	storyId: string,
+): StorySourceKind {
+	if (
+		tablePresent(store, "story_canon") &&
+		hasSqlRow(
+			store,
+			"SELECT 1 FROM story_canon WHERE story_id = ? LIMIT 1",
+			storyId,
+		)
+	) {
+		return "canon";
+	}
+	if (
+		tablePresent(store, "worldsmith_sessions") &&
+		hasSqlRow(
+			store,
+			"SELECT 1 FROM worldsmith_sessions WHERE finalized_story_id = ? LIMIT 1",
+			storyId,
+		)
+	) {
+		return "worldsmith";
+	}
+	const isCard =
+		hasSqlRow(
+			store,
+			"SELECT 1 FROM story_settings WHERE story_id = ? AND card_name IS NOT NULL AND length(trim(card_name)) > 0 LIMIT 1",
+			storyId,
+		) ||
+		hasSqlRow(
+			store,
+			"SELECT 1 FROM story_kv WHERE story_id = ? AND key = 'card' LIMIT 1",
+			storyId,
+		) ||
+		hasSqlRow(
+			store,
+			"SELECT 1 FROM story_media WHERE story_id = ? AND slot = 'cover' LIMIT 1",
+			storyId,
+		);
+	return isCard ? "card" : "blank";
+}
+
+/** 判断单个故事是否带有角色卡楼层前端 / 沙箱域扩展。 */
+export function resolveStoryHasCardFrontend(
+	options: Pick<ApiRouteOptions, "store" | "extensions">,
+	storyId: string,
+): boolean {
+	const store = options.store;
+	return (
+		readStoryFloorRenderers(store, storyId).length > 0 ||
+		options.extensions.floorRenderers.providers.some(
+			(provider) => provider.listSummaries(store, storyId).length > 0,
+		) ||
+		readStorySandboxDomains(store, storyId).detected.length > 0
+	);
+}
+
 /**
  * 单次批量构造书架列表视图：直接附带进度、剧情线、最新摘要、置顶、标签、来源、
  * 卡面前端标记与分叉父故事名，彻底消除书架 N+1 `/overview` 并发风暴。
@@ -251,12 +314,7 @@ export function buildStoryListViews(
 			updatedAt = pathMeta.at(-1)?.createdAt ?? null;
 		}
 		const meta = readStoryLibraryMeta(store, story.id);
-		const hasCardFrontend =
-			readStoryFloorRenderers(store, story.id).length > 0 ||
-			options.extensions.floorRenderers.providers.some(
-				(provider) => provider.listSummaries(store, story.id).length > 0,
-			) ||
-			readStorySandboxDomains(store, story.id).detected.length > 0;
+		const hasCardFrontend = resolveStoryHasCardFrontend(options, story.id);
 		const forkedFromTitle =
 			readStoryForkOrigin(store, story.id)?.storyTitle ?? null;
 		return {

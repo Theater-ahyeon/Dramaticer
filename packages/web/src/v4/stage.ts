@@ -563,6 +563,12 @@ export function resetReadingPrefs(): ReadingPrefs {
 	return setReadingPrefs(DEFAULT_READING_PREFS);
 }
 
+export {
+	onProseEntityLinksChange,
+	setProseEntityLinks,
+	storedProseEntityLinks,
+} from "./entity-matcher";
+
 if (typeof document !== "undefined") {
 	applyTheme(storedTheme(), storedOled(), storedWarmPaper());
 	applyLowPower(storedLowPower());

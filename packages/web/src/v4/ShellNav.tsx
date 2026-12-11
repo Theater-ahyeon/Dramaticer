@@ -131,24 +131,39 @@ function NavIcon({ kind }: { readonly kind: NavIconKind }) {
 }
 
 const STORY_NAV = [
-	{ view: "play", icon: "play" as const, label: "故事", mobilePrimary: true },
+	{
+		view: "play",
+		icon: "play" as const,
+		label: "故事",
+		title: "故事 · 正文舞台",
+		mobilePrimary: true,
+	},
 	{
 		view: "memory",
 		icon: "memory" as const,
 		label: "记忆",
+		title: "记忆 · 世界与记忆工作台",
 		mobilePrimary: true,
 	},
 	{
 		view: "outline",
 		icon: "outline" as const,
 		label: "走向",
+		title: "走向 · 剧情走向与因果线",
 		mobilePrimary: true,
 	},
-	{ view: "lore", icon: "lore" as const, label: "设定", mobilePrimary: true },
+	{
+		view: "lore",
+		icon: "lore" as const,
+		label: "设定",
+		title: "设定 · 世界法则与兼容扩展",
+		mobilePrimary: true,
+	},
 	{
 		view: "prefs",
 		icon: "prefs" as const,
 		label: "设置",
+		title: "设置 · 创作与兼容配置",
 		mobilePrimary: false,
 	},
 ] as const;
@@ -158,14 +173,15 @@ const GLOBAL_NAV = [
 		id: "worldsmith",
 		to: "/worldsmith",
 		icon: "worldsmith" as const,
-		label: "创世工坊",
+		label: "工坊与原著",
+		title: "创世工坊与原著书架",
 	},
-	{ id: "canon", to: "/canon", icon: "canon" as const, label: "原著" },
 	{
 		id: "settings",
 		to: "/settings",
 		icon: "settings" as const,
 		label: "全局设置",
+		title: "全局设置",
 	},
 ] as const;
 
@@ -311,7 +327,7 @@ export function ShellNav({
 										item.mobilePrimary ? "nav" : "nav nav-desktop-only"
 									}
 									to={`${base}/${item.view}`}
-									title={item.label}
+									title={item.title}
 									aria-current={current === item.view ? "page" : undefined}
 								>
 									<NavIcon kind={item.icon} />
@@ -324,8 +340,13 @@ export function ShellNav({
 									key={item.id}
 									className="nav nav-desktop-only"
 									to={item.to}
-									title={item.label}
-									aria-current={current === item.id ? "page" : undefined}
+									title={item.title}
+									aria-current={
+										current === item.id ||
+										(item.id === "worldsmith" && current === "canon")
+											? "page"
+											: undefined
+									}
 								>
 									<NavIcon kind={item.icon} />
 									<span className="nav-label">{item.label}</span>
@@ -348,8 +369,13 @@ export function ShellNav({
 									key={item.id}
 									className="nav"
 									to={item.to}
-									title={item.label}
-									aria-current={current === item.id ? "page" : undefined}
+									title={item.title}
+									aria-current={
+										current === item.id ||
+										(item.id === "worldsmith" && current === "canon")
+											? "page"
+											: undefined
+									}
 								>
 									<NavIcon kind={item.icon} />
 									<span className="nav-label">{item.label}</span>
@@ -383,16 +409,6 @@ export function ShellNav({
 							<span className="nav-label">助手</span>
 						</button>
 					)}
-					<button
-						type="button"
-						className="btn ghost toolbtn"
-						aria-label="打开检视器"
-						title="检视器（Ctrl+.）"
-						onClick={onOpenInspector}
-					>
-						<NavIcon kind="inspector" />
-						<span className="nav-label">检视器</span>
-					</button>
 					<div className="rail-foot-row">
 						<button
 							type="button"

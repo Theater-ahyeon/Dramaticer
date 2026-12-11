@@ -57,7 +57,17 @@ import type {
 	UpdateStoryPluginsRequest,
 	WritingView,
 } from "@dramaticer/protocol";
+import {
+	getCachedChannels,
+	invalidateChannelsCache,
+	primeChannelsCache,
+} from "./channels-cache";
 import { type HttpTransport, queryText, storyPath } from "./http";
+
+export {
+	getChannelsCacheEpoch,
+	invalidateChannelsCache,
+} from "./channels-cache";
 
 export function createSettingsApi(http: HttpTransport) {
 	return {
@@ -467,14 +477,22 @@ export function createSettingsApi(http: HttpTransport) {
 			);
 		},
 
-		getChannels: async (): Promise<ChannelsView> => {
-			return http.json<ChannelsView>("GET", "/api/channels");
+		getChannels: async (options?: {
+			readonly force?: boolean;
+		}): Promise<ChannelsView> => {
+			return getCachedChannels(http, options?.force === true);
 		},
 
 		updateChannels: async (
 			request: ChannelsUpdateRequest,
 		): Promise<ChannelsView> => {
-			return http.json<ChannelsView>("PUT", "/api/channels", request);
+			const updated = await http.json<ChannelsView>(
+				"PUT",
+				"/api/channels",
+				request,
+			);
+			primeChannelsCache(http, updated);
+			return updated;
 		},
 
 		/** 保存密钥到服务端的 env 文件；响应不含密钥值。 */
@@ -483,6 +501,7 @@ export function createSettingsApi(http: HttpTransport) {
 				name,
 				value,
 			});
+			invalidateChannelsCache();
 		},
 
 		/** 用已保存的密钥向供应商要模型列表。 */

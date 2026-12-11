@@ -41,26 +41,13 @@ import {
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
-function buildStoryPluginsView(
+export function buildStoryPluginsView(
 	options: ApiRouteOptions,
 	storyId: string,
 ): StoryPluginsView {
 	const state = readStoryPluginScopeState(options.store, storyId);
 	const switches = state.resolved.switches;
 	const loreMigration = getLoreMigrationStatus(options.store, storyId);
-	const rawOptions = state.overrides.options ?? {};
-	const memorySceneOpts = rawOptions["native.memory-scene"];
-	const hydratedOptions =
-		memorySceneOpts?.gapPassEnabled !== undefined
-			? rawOptions
-			: {
-					...rawOptions,
-					"native.memory-scene": {
-						...(memorySceneOpts ?? {}),
-						gapPassEnabled:
-							options.store.getStorySettings(storyId).gapPassEnabled,
-					},
-				};
 	return {
 		storyId,
 		profileId: state.resolved.profileId,
@@ -71,7 +58,7 @@ function buildStoryPluginsView(
 			enabled: switches[descriptor.id] === true,
 			capabilityGroupLabel: CAPABILITY_GROUP_LABELS[descriptor.capabilityGroup],
 		})),
-		options: hydratedOptions,
+		options: state.overrides.options ?? {},
 		loreMigration,
 	};
 }

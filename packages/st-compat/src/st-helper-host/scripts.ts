@@ -15,7 +15,8 @@ export interface StHelperScript {
 }
 
 /**
- * 读取 `extensions.tavern_helper.scripts`。上游脚本库允许禁用脚本留在卡里，
+ * 读取 `extensions.tavern_helper.scripts`（同时兼容对象形式 `{ scripts }` 与酒馆助手 v3 元组数组形式
+ * `[["scripts", [...]], ["variables", {...}]]`）。上游脚本库允许禁用脚本留在卡里，
  * 所以禁用的条目照常返回；重复 id 与错误结构直接失败，不猜测修复。
  */
 export function discoverStHelperScripts(
@@ -23,10 +24,24 @@ export function discoverStHelperScripts(
 ): readonly StHelperScript[] {
 	const tavernHelper = card.extensions.tavern_helper;
 	if (tavernHelper === undefined || tavernHelper === null) return [];
-	if (!isJsonObject(tavernHelper)) {
+	let rawScripts: unknown;
+	if (Array.isArray(tavernHelper)) {
+		const isTupleEntries = tavernHelper.every(
+			(item) =>
+				Array.isArray(item) && item.length >= 2 && typeof item[0] === "string",
+		);
+		if (!isTupleEntries) {
+			throw new Error("角色卡 extensions.tavern_helper 必须是对象");
+		}
+		const scriptsEntry = tavernHelper.find(
+			(item) => Array.isArray(item) && item[0] === "scripts",
+		);
+		rawScripts = Array.isArray(scriptsEntry) ? scriptsEntry[1] : undefined;
+	} else if (isJsonObject(tavernHelper)) {
+		rawScripts = tavernHelper.scripts;
+	} else {
 		throw new Error("角色卡 extensions.tavern_helper 必须是对象");
 	}
-	const rawScripts = tavernHelper.scripts;
 	if (rawScripts === undefined || rawScripts === null) return [];
 	if (!Array.isArray(rawScripts)) {
 		throw new Error("角色卡 extensions.tavern_helper.scripts 必须是数组");

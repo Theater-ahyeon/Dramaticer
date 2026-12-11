@@ -3,7 +3,6 @@ export * from "./budget.js";
 export * from "./cli.js";
 export * from "./defaults.js";
 export * from "./drain.js";
-export * from "./gap-pass.js";
 export * from "./health.js";
 export * from "./job-plugins.js";
 export * from "./registry.js";

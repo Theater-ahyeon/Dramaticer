@@ -305,6 +305,10 @@ export async function handleProposalDecision(
 		card,
 		ledger: head === null ? null : buildNodeLedgerView(options.store, head.id),
 	};
+	options.eventHub?.publish("assistant.updated", {
+		storyId: card.storyId,
+		detail: { proposalId: card.id, status: card.status },
+	});
 	sendJson(res, 200, view);
 }
 
@@ -359,6 +363,10 @@ export async function handleCreateProposal(
 		card,
 		ledger: head === null ? null : buildNodeLedgerView(options.store, head.id),
 	};
+	options.eventHub?.publish("assistant.updated", {
+		storyId,
+		detail: { proposalId: card.id, status: card.status },
+	});
 	sendJson(res, 201, view);
 }
 

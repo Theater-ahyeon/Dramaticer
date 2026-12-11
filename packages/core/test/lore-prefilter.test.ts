@@ -1,23 +1,11 @@
-import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 import {
-	type BackgroundJob,
-	COMPRESSION_SECTION_KEYS,
-	type CompressionSections,
 	LATEST_SCHEMA_VERSION,
-	type LlmClient,
-	type LlmRequest,
-	type LlmResult,
 	type StoryStore,
-	createDefaultBackgroundJobRegistry,
-	createLorePrefilterHandler,
 	createLoreSlotProvider,
-	parseLorePrefilterSelection,
 	rankLoreEntriesByBm25,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
-
-const FIXED_TIME = "2026-11-12T12:00:00.000Z";
 
 function append(
 	store: StoryStore,
@@ -27,75 +15,6 @@ function append(
 	raw: string,
 ): void {
 	store.appendNode({ id, storyId: "s1", parentId, role, raw });
-}
-
-function fakeResult(text: string): LlmResult {
-	return {
-		text,
-		reasoning: "",
-		toolCalls: [],
-		finishReason: "stop",
-		stopReason: "stop",
-		model: "fake-model",
-		channel: "fake-channel",
-		usage: {
-			promptTokens: null,
-			completionTokens: null,
-			totalTokens: null,
-			reasoningTokens: null,
-			cachedTokens: null,
-		},
-		raw: null,
-		cached: false,
-		attempts: 1,
-		rounds: 1,
-		truncation: null,
-		continuation: null,
-	};
-}
-
-function scriptedClient(texts: readonly string[]): {
-	readonly client: LlmClient;
-	readonly requests: LlmRequest[];
-} {
-	const requests: LlmRequest[] = [];
-	return {
-		requests,
-		client: {
-			async complete(request) {
-				const text = texts[requests.length];
-				if (text === undefined) {
-					throw new Error(`模型调用次数超过脚本：第 ${requests.length + 1} 次`);
-				}
-				requests.push(request);
-				return fakeResult(text);
-			},
-		},
-	};
-}
-
-function jobAt(nodeId: string, kind = "lore_prefilter"): BackgroundJob {
-	return {
-		id: 1,
-		storyId: "s1",
-		nodeId,
-		kind,
-		status: "running",
-		attempts: 1,
-		lastError: null,
-		createdAt: FIXED_TIME,
-		startedAt: FIXED_TIME,
-		finishedAt: null,
-	};
-}
-
-function compressionSections(): CompressionSections {
-	const sections = {} as Record<string, string>;
-	for (const key of COMPRESSION_SECTION_KEYS) {
-		sections[key] = `${key}正文`;
-	}
-	sections.剧情脉络 = "码头暗藏密道";
-	return sections as CompressionSections;
 }
 
 function seedLore(store: StoryStore): void {
@@ -162,140 +81,6 @@ describe("世界书 BM25 预筛排序", () => {
 			.listLoreEntries("s1")
 			.filter((entry) => !entry.constant);
 		expect(rankLoreEntriesByBm25(entries, "啊", 20)).toEqual([]);
-	});
-});
-
-describe("lore_prefilter 处理器", () => {
-	it("用玩家消息、最近压缩与下一拍方案构造请求并覆盖写入同一楼层", async () => {
-		const { store, path } = openTempStore();
-		seedTurn(store);
-		seedLore(store);
-		store.insertChapterCompression({
-			storyId: "s1",
-			level: "chapter",
-			startNodeId: "a1",
-			endNodeId: "a2",
-			sections: compressionSections(),
-		});
-		store.replaceDirectorPlan("s1", {
-			arcs: [
-				{
-					id: "arc-1",
-					title: "码头风波",
-					throughLine: "主角追查码头的秘密",
-					difficulty: 0.4,
-					redLines: [],
-					sequences: [
-						{
-							id: "seq-1",
-							title: "初到码头",
-							beats: [
-								{
-									id: "beat-1",
-									goal: "在码头找到老渔夫",
-									entrySigns: ["码头有人盯着主角"],
-									fitPoints: ["老渔夫认得主角的姓名"],
-								},
-							],
-						},
-					],
-				},
-			],
-		});
-		const { client, requests } = scriptedClient([
-			JSON.stringify({ entryIds: ["harbor"] }),
-			JSON.stringify({ entryIds: [] }),
-		]);
-		const handler = createLorePrefilterHandler();
-
-		await handler({ store, client, job: jobAt("a2") });
-		const first = store.getLorePrefilter("a2");
-		expect(first?.entryIds).toEqual(["harbor"]);
-		expect(requests).toHaveLength(1);
-		const content = requests[0]?.messages.find((item) => item.role === "user")
-			?.content as string;
-		expect(content).toContain("我想去码头找老渔夫，也想看看山门");
-		expect(content).toContain("码头暗藏密道");
-		expect(content).toContain("在码头找到老渔夫");
-		expect(content).toContain('id="harbor"');
-		expect(content).toContain('id="shanmen"');
-		expect(content).not.toContain("常驻规则。");
-
-		await handler({ store, client, job: jobAt("a2") });
-		expect(store.getLorePrefilter("a2")?.entryIds).toEqual([]);
-		expect(requests).toHaveLength(2);
-		const db = new Database(path, { readonly: true });
-		const row = db
-			.prepare("SELECT COUNT(*) AS count FROM lore_prefilter WHERE node_id = ?")
-			.get("a2") as { readonly count: number };
-		db.close();
-		expect(row.count).toBe(1);
-	});
-
-	it("候选为空时不调用模型并写入空结果", async () => {
-		const { store } = openTempStore();
-		store.createStory({ id: "s1", title: "测试故事" });
-		append(store, "a1", null, "assistant", "开场");
-		store.insertLoreEntries([
-			{
-				id: "constant",
-				storyId: "s1",
-				name: "世界规则",
-				content: "常驻规则。",
-				constant: true,
-				source: "test:constant",
-			},
-		]);
-		const handler = createLorePrefilterHandler();
-		const { client, requests } = scriptedClient([]);
-		await handler({ store, client, job: jobAt("a1") });
-		expect(requests).toHaveLength(0);
-		expect(store.getLorePrefilter("a1")?.entryIds).toEqual([]);
-	});
-
-	it("历史助手楼层的任务直接完成，不调用模型也不写结果", async () => {
-		const { store } = openTempStore();
-		seedTurn(store);
-		seedLore(store);
-		const handler = createLorePrefilterHandler();
-		const { client, requests } = scriptedClient([]);
-		await handler({ store, client, job: jobAt("a1") });
-		expect(requests).toHaveLength(0);
-		expect(store.getLorePrefilter("a1")).toBeNull();
-	});
-
-	it("未知 id、重复 id 与多余字段都整次拒绝", () => {
-		expect(() =>
-			parseLorePrefilterSelection(JSON.stringify({ entryIds: ["missing"] }), [
-				"harbor",
-			]),
-		).toThrow("不在候选条目里");
-		expect(() =>
-			parseLorePrefilterSelection(
-				JSON.stringify({ entryIds: ["harbor", "harbor"] }),
-				["harbor"],
-			),
-		).toThrow("重复");
-		expect(() =>
-			parseLorePrefilterSelection(
-				JSON.stringify({ entryIds: [], extra: true }),
-				["harbor"],
-			),
-		).toThrow("未知字段");
-	});
-
-	it("后台模型输出非法时不写入任何预筛结果", async () => {
-		const { store } = openTempStore();
-		seedTurn(store);
-		seedLore(store);
-		const handler = createLorePrefilterHandler();
-		const { client } = scriptedClient([
-			JSON.stringify({ entryIds: ["missing"] }),
-		]);
-		await expect(handler({ store, client, job: jobAt("a2") })).rejects.toThrow(
-			"不在候选条目里",
-		);
-		expect(store.getLorePrefilter("a2")).toBeNull();
 	});
 });
 
@@ -415,11 +200,5 @@ describe("世界书预筛存储与任务注册", () => {
 				entryIds: ["harbor", "harbor"],
 			}),
 		).toThrow("重复");
-	});
-
-	it("默认注册表包含 gap 档、settled 入队的 lore_prefilter", () => {
-		const registry = createDefaultBackgroundJobRegistry();
-		expect(registry.get("lore_prefilter")?.tier).toBe("gap");
-		expect(registry.get("lore_prefilter")?.enqueue).toBe("settled");
 	});
 });

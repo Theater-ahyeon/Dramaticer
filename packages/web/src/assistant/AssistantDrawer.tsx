@@ -60,11 +60,74 @@ export const EMPTY_ASSISTANT_SUMMARY: AssistantSummary = {
 	conversationId: null,
 };
 
+export interface PendingAssistantPrompt {
+	readonly seq: number;
+	readonly text: string;
+}
+
+export function isPendingPromptReadyToDispatch(input: {
+	readonly open: boolean;
+	readonly isHydrated: boolean;
+	readonly conversationsLoaded: boolean;
+	readonly listActiveId: string | null;
+	readonly activeConversationId: string | null;
+	readonly detailError: unknown;
+}): boolean {
+	if (!input.open || !input.isHydrated || !input.conversationsLoaded) {
+		return false;
+	}
+	if (input.listActiveId === null) return true;
+	return (
+		input.activeConversationId === input.listActiveId ||
+		input.detailError !== null
+	);
+}
+
+export function resolvePendingPromptTargetId(input: {
+	readonly activeConversationId: string | null;
+	readonly listActiveId: string | null;
+	readonly conversations: readonly AssistantConversationView[];
+}): string | null {
+	if (input.activeConversationId !== null) return input.activeConversationId;
+	if (
+		input.listActiveId !== null &&
+		input.conversations.some((item) => item.id === input.listActiveId)
+	) {
+		return input.listActiveId;
+	}
+	return input.conversations[0]?.id ?? null;
+}
+
+export function shouldSkipConversationLoadEffect(input: {
+	readonly conversationId: string;
+	readonly inFlightPromptConvId: string | null;
+}): boolean {
+	return input.inFlightPromptConvId === input.conversationId;
+}
+
+export function shouldDiscardConversationLoadResult(input: {
+	readonly cancelled: boolean;
+	readonly conversationId: string;
+	readonly sendGenAtStart: number;
+	readonly currentSendGen: number;
+	readonly activeSendConvId: string | null;
+	readonly inFlightPromptConvId: string | null;
+}): boolean {
+	return (
+		input.cancelled ||
+		input.sendGenAtStart !== input.currentSendGen ||
+		input.activeSendConvId === input.conversationId ||
+		input.inFlightPromptConvId === input.conversationId
+	);
+}
+
 export interface AssistantDrawerProps {
 	readonly storyId: string;
 	readonly open: boolean;
 	readonly onClose: () => void;
 	readonly onSummaryChange: (summary: AssistantSummary) => void;
+	readonly pendingPrompt?: PendingAssistantPrompt | null;
+	readonly onPendingPromptConsumed?: (seq: number) => void;
 }
 
 /** 故事页右侧的助手抽屉；关闭后组件仍然挂载，运行中的事件继续进入状态。 */
@@ -73,6 +136,8 @@ export function AssistantDrawer({
 	open,
 	onClose,
 	onSummaryChange,
+	pendingPrompt = null,
+	onPendingPromptConsumed,
 }: AssistantDrawerProps) {
 	const toast = useToast();
 	const [skills, setSkills] = useState<readonly AssistantSkillView[]>([]);
@@ -84,7 +149,12 @@ export function AssistantDrawer({
 	activeIdRef.current = list.activeId;
 	const [query, setQuery] = useState("");
 	const [listLoading, setListLoading] = useState(false);
+	const [conversationsLoaded, setConversationsLoaded] = useState(false);
 	const [listError, setListError] = useState<unknown>(null);
+	const dispatchedPromptSeqRef = useRef<number | null>(null);
+	const inFlightPromptConvIdRef = useRef<string | null>(null);
+	const activeSendConvIdRef = useRef<string | null>(null);
+	const sendGenerationRef = useRef(0);
 	const [detail, setDetail] = useState<AssistantConversationDetailView | null>(
 		null,
 	);
@@ -190,6 +260,7 @@ export function AssistantDrawer({
 				setListError(value);
 			} finally {
 				setListLoading(false);
+				setConversationsLoaded(true);
 			}
 		},
 		[storyId],
@@ -226,6 +297,11 @@ export function AssistantDrawer({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时复位局部对话与审查状态
 	useEffect(() => {
 		setList(createConversationListState());
+		setConversationsLoaded(false);
+		dispatchedPromptSeqRef.current = null;
+		inFlightPromptConvIdRef.current = null;
+		activeSendConvIdRef.current = null;
+		sendGenerationRef.current += 1;
 		setDetail(null);
 		setStatus(null);
 		setMessages([]);
@@ -294,6 +370,21 @@ export function AssistantDrawer({
 	useEffect(() => {
 		const id = list.activeId;
 		if (id === null) return;
+		if (
+			shouldSkipConversationLoadEffect({
+				conversationId: id,
+				inFlightPromptConvId: inFlightPromptConvIdRef.current,
+			})
+		) {
+			return;
+		}
+		if (
+			inFlightPromptConvIdRef.current !== null &&
+			inFlightPromptConvIdRef.current !== id
+		) {
+			inFlightPromptConvIdRef.current = null;
+		}
+		const sendGenAtStart = sendGenerationRef.current;
 		let cancelled = false;
 		setDetail(null);
 		setStatus(null);
@@ -307,7 +398,18 @@ export function AssistantDrawer({
 					assistantApi.getStatus(id),
 					assistantApi.listEvents(id, 0),
 				]);
-				if (cancelled) return;
+				if (
+					shouldDiscardConversationLoadResult({
+						cancelled,
+						conversationId: id,
+						sendGenAtStart,
+						currentSendGen: sendGenerationRef.current,
+						activeSendConvId: activeSendConvIdRef.current,
+						inFlightPromptConvId: inFlightPromptConvIdRef.current,
+					})
+				) {
+					return;
+				}
 				const latest = selectLatestRunEvents(eventsView.events);
 				const restored = applyPersistedAssistantEvents(
 					createAssistantRunState(),
@@ -321,7 +423,18 @@ export function AssistantDrawer({
 					lastSeq: Math.max(restored.lastSeq, statusView.lastEventSeq),
 				});
 			} catch (value) {
-				if (!cancelled) setError(value);
+				if (
+					!shouldDiscardConversationLoadResult({
+						cancelled,
+						conversationId: id,
+						sendGenAtStart,
+						currentSendGen: sendGenerationRef.current,
+						activeSendConvId: activeSendConvIdRef.current,
+						inFlightPromptConvId: inFlightPromptConvIdRef.current,
+					})
+				) {
+					setError(value);
+				}
 			}
 		})();
 		return () => {
@@ -519,12 +632,17 @@ export function AssistantDrawer({
 		}
 	};
 
-	const sendMessage = async (overrideText?: string): Promise<void> => {
-		if (active === null || streaming || status?.status === "running") return;
+	const sendMessage = async (
+		overrideText?: string,
+		overrideTargetId?: string,
+	): Promise<void> => {
+		const targetId = overrideTargetId ?? active?.id ?? null;
+		if (targetId === null || streaming || status?.status === "running") return;
 		const text = (overrideText ?? input).trim();
 		if (text.length === 0) return;
-		const targetId = active.id;
 		lastPromptRef.current = text;
+		sendGenerationRef.current += 1;
+		activeSendConvIdRef.current = targetId;
 		if (overrideText === undefined) setInput("");
 		setError(null);
 		setStreaming(true);
@@ -569,6 +687,9 @@ export function AssistantDrawer({
 				if (!receivedEvent && overrideText === undefined) setInput(text);
 			}
 		} finally {
+			if (activeSendConvIdRef.current === targetId) {
+				activeSendConvIdRef.current = null;
+			}
 			setStreaming(false);
 			if (activeIdRef.current === targetId) {
 				await reloadConversation(targetId);
@@ -592,6 +713,100 @@ export function AssistantDrawer({
 		if (lastRetryPrompt === null) return;
 		await sendMessage(lastRetryPrompt);
 	};
+
+	const sendMessageRef = useRef(sendMessage);
+	sendMessageRef.current = sendMessage;
+
+	useEffect(() => {
+		if (
+			!isPendingPromptReadyToDispatch({
+				open,
+				isHydrated,
+				conversationsLoaded,
+				listActiveId: list.activeId,
+				activeConversationId: active?.id ?? null,
+				detailError: error,
+			})
+		) {
+			return;
+		}
+		if (pendingPrompt === null || pendingPrompt === undefined) return;
+		if (dispatchedPromptSeqRef.current === pendingPrompt.seq) return;
+		dispatchedPromptSeqRef.current = pendingPrompt.seq;
+		const text = pendingPrompt.text.trim();
+		onPendingPromptConsumed?.(pendingPrompt.seq);
+		if (text.length === 0) return;
+		setView("chat");
+		if (streaming || status?.status === "running" || busy) {
+			setInput(text);
+			toast("助手正在运行中，已将指令填入输入框");
+			return;
+		}
+		const runPrompt = async () => {
+			let targetId = resolvePendingPromptTargetId({
+				activeConversationId: active?.id ?? null,
+				listActiveId: list.activeId,
+				conversations: list.conversations,
+			});
+			if (targetId === null) {
+				try {
+					const created = await assistantApi.createConversation({
+						storyId,
+						...ASSISTANT_CONVERSATION_DEFAULTS,
+					});
+					inFlightPromptConvIdRef.current = created.id;
+					activeIdRef.current = created.id;
+					setDetail({
+						conversation: created,
+						messages: [],
+						compaction: null,
+						context: {
+							used: 0,
+							budget: created.contextBudget,
+							percent: 0,
+							parts: [],
+						},
+					});
+					setList((previous) => upsertConversation(previous, created));
+					targetId = created.id;
+				} catch (value) {
+					inFlightPromptConvIdRef.current = null;
+					setError(value);
+					setInput(text);
+					return;
+				}
+			} else {
+				inFlightPromptConvIdRef.current = targetId;
+				activeIdRef.current = targetId;
+				if (list.activeId !== targetId) {
+					setList((previous) => selectConversation(previous, targetId));
+				}
+			}
+			try {
+				await sendMessageRef.current(text, targetId);
+			} finally {
+				if (inFlightPromptConvIdRef.current === targetId) {
+					inFlightPromptConvIdRef.current = null;
+				}
+			}
+		};
+		void runPrompt();
+	}, [
+		open,
+		isHydrated,
+		conversationsLoaded,
+		pendingPrompt,
+		list.activeId,
+		active?.id,
+		error,
+		list.conversations,
+		streaming,
+		status?.status,
+		busy,
+		storyId,
+		onPendingPromptConsumed,
+		toast,
+	]);
 
 	const cancelRun = async (): Promise<void> => {
 		if (active === null) return;

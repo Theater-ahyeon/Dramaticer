@@ -92,7 +92,7 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 		var targetUrl = typeof input === "string" ? input : (input && input.url) || String(input);
 		// 拦截常见只读版本探针 /version 返回本地模拟 JSON，避免 about:srcdoc 回落到宿主源触发无意义 CSP 报错
 		if (/^\\/version(?:[?#]|$)/.test(String(targetUrl || "").trim())) {
-			var versionBody = JSON.stringify({ pkgVersion: "1.12.11", gitBranch: "release" });
+			var versionBody = JSON.stringify({ pkgVersion: "1.18.0", gitBranch: "release" });
 			if (typeof Response === "function") {
 				return Promise.resolve(new Response(versionBody, {
 					status: 200,
@@ -225,6 +225,12 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 			postHeight();
 			return;
 		}
+		if (data.type === "floor:viewport" || data.type === "TH_UPDATE_VIEWPORT_HEIGHT") {
+			var nextVh = typeof data.vhPx === "number" ? data.vhPx : (typeof data.height === "number" ? data.height / 100 : 0);
+			applyViewportHeight(nextVh);
+			postHeight();
+			return;
+		}
 		if (data.type === "sandbox:event" && data.event === "storage:updated" && data.payload) {
 			if (
 				data.payload.scope === "local" &&
@@ -246,6 +252,9 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 	});
 
 	applyTheme(config.theme);
+	if (typeof config.viewportHeightPx === "number") {
+		applyViewportHeight(config.viewportHeightPx / 100);
+	}
 	if (config.style) {
 		var style = document.createElement("style");
 		style.textContent = config.style;

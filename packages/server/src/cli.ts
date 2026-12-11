@@ -15,6 +15,17 @@ async function main(args: readonly string[]): Promise<void> {
 	if (existsSync(initial.envPath)) {
 		loadDotEnv(initial.envPath);
 	}
+	if (
+		(process.env.HTTPS_PROXY ||
+			process.env.HTTP_PROXY ||
+			process.env.https_proxy ||
+			process.env.http_proxy) &&
+		process.env.NODE_USE_ENV_PROXY !== "1"
+	) {
+		console.warn(
+			"提示：检测到系统代理环境变量，但未启用 NODE_USE_ENV_PROXY=1；若直连 Vertex AI / Gemini / 海外接口超时，请设置 NODE_USE_ENV_PROXY=1 后重启服务。",
+		);
+	}
 	const config = parseServerArgs(args);
 	let running: RunningServer | null = null;
 	let shuttingDown = false;

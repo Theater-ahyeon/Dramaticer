@@ -27,6 +27,10 @@ import {
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
+type ResolvedStoryScope = Awaited<
+	ReturnType<NonNullable<ApiRouteOptions["scopeManager"]>["getScope"]>
+>;
+
 function toProtocolDirectionView(view: CoreDirectionView): DirectionView {
 	const { extensions, ...rest } = view;
 	const canon =
@@ -34,6 +38,22 @@ function toProtocolDirectionView(view: CoreDirectionView): DirectionView {
 			? (extensions.canon as CanonDirectionView | null)
 			: null;
 	return { ...rest, canon };
+}
+
+/** 构造剧情走向两栏视图；调用方已加载 `scope` 时可同步传入以便单事务聚合。 */
+export function buildDirectionView(
+	options: ApiRouteOptions,
+	storyId: string,
+	scope: ResolvedStoryScope | null = null,
+): DirectionView {
+	return toProtocolDirectionView(
+		readDirectionView(
+			options.store,
+			storyId,
+			undefined,
+			scope?.directionContributors,
+		),
+	);
 }
 
 /** `GET /api/stories/:id/direction`：合并后的两栏。 */
@@ -47,14 +67,7 @@ export async function handleDirection(
 		options.scopeManager !== undefined && options.scopeManager !== null
 			? await options.scopeManager.getScope(storyId)
 			: null;
-	const view: DirectionView = toProtocolDirectionView(
-		readDirectionView(
-			options.store,
-			storyId,
-			undefined,
-			scope?.directionContributors,
-		),
-	);
+	const view: DirectionView = buildDirectionView(options, storyId, scope);
 	sendJson(res, 200, view);
 }
 

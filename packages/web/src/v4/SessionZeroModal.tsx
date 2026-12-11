@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useOverlayEscape } from "./overlay-stack";
 import { errorText, useToast } from "./ui";
 
 const ENTRY_CHIPS = [
@@ -75,18 +76,7 @@ export function SessionZeroModal({
 		};
 	}, [open, storyId, initialEntryPoint, initialTension, initialBoundaries]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (event.key === "Escape" && !busy) {
-				event.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [open, busy, onClose]);
+	useOverlayEscape("session-zero-modal", open && !busy, onClose, "modal");
 
 	if (!open) return null;
 

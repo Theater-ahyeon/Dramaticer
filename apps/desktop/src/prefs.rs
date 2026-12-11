@@ -45,13 +45,25 @@ impl CloseAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct DesktopPrefs {
     pub(crate) close_action: CloseAction,
+    pub(crate) preferred_port: Option<u16>,
+    pub(crate) last_port: Option<u16>,
 }
 
 impl DesktopPrefs {
     pub(crate) fn to_json(self) -> String {
+        let preferred = self
+            .preferred_port
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "null".to_string());
+        let last = self
+            .last_port
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "null".to_string());
         format!(
-            "{{\n  \"close_action\": \"{}\"\n}}\n",
-            self.close_action.as_str()
+            "{{\n  \"close_action\": \"{}\",\n  \"preferred_port\": {},\n  \"last_port\": {}\n}}\n",
+            self.close_action.as_str(),
+            preferred,
+            last
         )
     }
 
@@ -62,7 +74,17 @@ impl DesktopPrefs {
         }
         let raw_action = parse_json_string(trimmed, "close_action")?;
         let close_action = CloseAction::parse(raw_action)?;
-        Some(Self { close_action })
+        let preferred_port = crate::window_state::parse_json_u32(trimmed, "preferred_port")
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&p| p > 0);
+        let last_port = crate::window_state::parse_json_u32(trimmed, "last_port")
+            .and_then(|v| u16::try_from(v).ok())
+            .filter(|&p| p > 0);
+        Some(Self {
+            close_action,
+            preferred_port,
+            last_port,
+        })
     }
 }
 
@@ -153,6 +175,8 @@ mod tests {
         for action in [CloseAction::Quit, CloseAction::Tray] {
             let prefs = DesktopPrefs {
                 close_action: action,
+                preferred_port: Some(18787),
+                last_port: Some(18788),
             };
             let encoded = prefs.to_json();
             assert_eq!(DesktopPrefs::parse_json(&encoded), Some(prefs));
@@ -162,7 +186,9 @@ mod tests {
         assert_eq!(
             DesktopPrefs::parse_json(r#"{"close_action":"tray"}"#),
             Some(DesktopPrefs {
-                close_action: CloseAction::Tray
+                close_action: CloseAction::Tray,
+                preferred_port: None,
+                last_port: None,
             })
         );
         for bad in [
@@ -187,6 +213,8 @@ mod tests {
 
         let tray_prefs = DesktopPrefs {
             close_action: CloseAction::Tray,
+            preferred_port: Some(18787),
+            last_port: Some(18787),
         };
         save_desktop_prefs(&dir, &tray_prefs);
         assert!(desktop_prefs_path(&dir).exists());
@@ -195,6 +223,8 @@ mod tests {
 
         let quit_prefs = DesktopPrefs {
             close_action: CloseAction::Quit,
+            preferred_port: None,
+            last_port: Some(18789),
         };
         save_desktop_prefs(&dir, &quit_prefs);
         assert_eq!(load_desktop_prefs(&dir), quit_prefs);
@@ -221,6 +251,7 @@ mod tests {
                 ActiveTasksSummary {
                     active_turns: 2,
                     active_assistants: 0,
+                    active_worldsmiths: 0,
                 }
             },
         );
@@ -265,10 +296,11 @@ mod tests {
             || ActiveTasksSummary {
                 active_turns: 1,
                 active_assistants: 1,
+                active_worldsmiths: 1,
             },
         );
         assert_eq!(quit_busy, CloseWindowDecision::ConfirmActiveTasks);
-        assert_eq!(summary.total(), 2);
+        assert_eq!(summary.total(), 3);
 
         let (quit_confirming, _) = resolve_close_window_decision(
             CloseAction::Quit,
@@ -278,6 +310,7 @@ mod tests {
             || ActiveTasksSummary {
                 active_turns: 1,
                 active_assistants: 0,
+                active_worldsmiths: 0,
             },
         );
         assert_eq!(quit_confirming, CloseWindowDecision::IgnorePendingConfirm);

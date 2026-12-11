@@ -293,7 +293,9 @@ describe("全局人设库：默认切换、ST personas.json 互通与游玩页�
 			switches: {},
 			state: {},
 		});
-		expect(slotBefore?.messages[0]?.content).toBe("初始主角：迷路的制图师。");
+		expect(slotBefore?.messages[0]?.content).toBe(
+			"【玩家扮演角色】\n初始主角：迷路的制图师。",
+		);
 
 		// 通过既有故事设置接口热切换为新主角人设
 		const updateRes = await reqJson(
@@ -325,7 +327,7 @@ describe("全局人设库：默认切换、ST personas.json 互通与游玩页�
 			state: {},
 		});
 		expect(slotAfter?.messages[0]?.content).toBe(
-			"新主角：奉命查案的港口督察。",
+			"【玩家扮演角色】\n新主角：奉命查案的港口督察。",
 		);
 	});
 });

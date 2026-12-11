@@ -14,6 +14,7 @@ import type {
 } from "@dramaticer/core";
 import type { SkillAudienceDto } from "./skills.js";
 import type { StoryView } from "./story.js";
+import type { ActiveTurnStatus } from "./turn.js";
 
 export type {
 	SkillAudienceDto,
@@ -58,6 +59,26 @@ export interface WorldsmithTurnRequest {
 export interface WorldsmithCancelResponse {
 	readonly session: WorldsmithSessionView;
 	readonly cancelled: boolean;
+}
+
+/** `GET /api/worldsmith/sessions/:id/turns/active` 的状态快照。 */
+export interface WorldsmithActiveTurnStatusView {
+	readonly sessionId: string;
+	readonly active: boolean;
+	readonly status: ActiveTurnStatus;
+	readonly runId: string | null;
+	readonly lastSeq: number;
+	readonly firstSeq: number;
+	readonly startedAt: number | null;
+	readonly finishedAt: number | null;
+}
+
+/** `POST /api/worldsmith/sessions/:id/turns/abort` 的响应体。 */
+export interface WorldsmithAbortResultView {
+	readonly sessionId: string;
+	readonly runId: string;
+	readonly aborted: boolean;
+	readonly status: ActiveTurnStatus;
 }
 
 export interface WorldsmithFinalizeRequest {

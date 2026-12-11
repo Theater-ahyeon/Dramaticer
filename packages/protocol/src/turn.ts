@@ -12,6 +12,7 @@ import type {
 	TurnTrace,
 } from "@dramaticer/core";
 import type { ApiErrorBody } from "./errors.js";
+import type { NodeCorrectResult } from "./panels.js";
 import type { WritingMode } from "./settings.js";
 
 export type { TurnTrace };
@@ -227,3 +228,61 @@ export interface SseEventMap {
 export type SseEvent = {
 	[N in SseEventName]: { readonly event: N; readonly data: SseEventMap[N] };
 }[SseEventName];
+
+/** 选区重写 `correct` SSE 事件名。 */
+export const NODE_CORRECT_SSE_EVENT_NAMES = {
+	started: "correct.started",
+	progress: "correct.progress",
+	completed: "correct.completed",
+	error: "correct.error",
+} as const;
+
+export type NodeCorrectSseEventName =
+	(typeof NODE_CORRECT_SSE_EVENT_NAMES)[keyof typeof NODE_CORRECT_SSE_EVENT_NAMES];
+
+export interface NodeCorrectStartedPayload {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly runId: string;
+	readonly streamId: string;
+}
+
+export interface NodeCorrectProgressPayload {
+	readonly phase: string;
+	readonly detail: string;
+}
+
+export interface NodeCorrectSseEventMap {
+	readonly "correct.started": NodeCorrectStartedPayload;
+	readonly "correct.progress": NodeCorrectProgressPayload;
+	readonly "correct.completed": NodeCorrectResult;
+	readonly "correct.error": ApiErrorBody;
+}
+
+export type NodeCorrectSseEvent = {
+	readonly [K in NodeCorrectSseEventName]: {
+		readonly event: K;
+		readonly data: NodeCorrectSseEventMap[K];
+	};
+}[NodeCorrectSseEventName];
+
+/** `GET /api/stories/:id/correct/active` 与 `GET /api/nodes/:id/correct/active` 的状态快照。 */
+export interface NodeCorrectStatusView {
+	readonly storyId: string;
+	readonly nodeId: string | null;
+	readonly active: boolean;
+	readonly status: ActiveTurnStatus;
+	readonly runId: string | null;
+	readonly lastSeq: number;
+	readonly firstSeq: number;
+	readonly startedAt: number | null;
+	readonly finishedAt: number | null;
+}
+
+/** `POST /api/stories/:id/correct/:runId/abort` 的响应体。 */
+export interface NodeCorrectAbortResultView {
+	readonly storyId: string;
+	readonly runId: string;
+	readonly aborted: boolean;
+	readonly status: ActiveTurnStatus;
+}

@@ -31,6 +31,7 @@ import {
 	readWritingView,
 } from "../settings/writing.js";
 import type { StoryStore } from "../store/story-store.js";
+import type { TokenEstimator } from "../tokens.js";
 
 export interface TurnCompilationInputs {
 	readonly store: StoryStore;
@@ -52,6 +53,7 @@ export interface TurnCompilationInputs {
 	readonly transportRewriter?: TransportRewriter | null;
 	readonly transportRewriterPlugin?: string;
 	readonly rewriterBudgetMs?: number;
+	readonly tokenEstimator?: TokenEstimator;
 }
 
 export interface CompiledChatTurnResult extends CompiledTurnResult {
@@ -377,6 +379,9 @@ export function compileChatTurn(
 		...(input.rewriterBudgetMs === undefined
 			? {}
 			: { rewriterBudgetMs: input.rewriterBudgetMs }),
+		...(input.tokenEstimator === undefined
+			? {}
+			: { tokenEstimator: input.tokenEstimator }),
 	});
 	const worldIncluded = compiled.trace.entries.some(
 		(entry) =>

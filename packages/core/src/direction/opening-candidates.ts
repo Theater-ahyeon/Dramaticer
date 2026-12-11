@@ -6,6 +6,10 @@ import {
 	type LlmMessage,
 	NO_CONTINUATION,
 } from "../llm/types.js";
+import {
+	readStoryFloorRenderers,
+	readStorySandboxDomains,
+} from "../sandbox/story-sandbox.js";
 import type { OpeningCandidateRecord } from "../store/settings.js";
 import type { StoryStore } from "../store/story-store.js";
 import { storyAtOpening } from "./greetings.js";
@@ -135,6 +139,13 @@ export function openingCandidatesNeedRun(
 ): boolean {
 	if (collectOpeningInput(store, storyId) === null) return false;
 	if (!storyAtOpening(store, storyId)) return false;
+	// 自带交互式前端/沙箱域名的故事由卡片自身承载开场引导，不自动抢跑通用开场候选。
+	if (
+		readStoryFloorRenderers(store, storyId).length > 0 ||
+		readStorySandboxDomains(store, storyId).detected.length > 0
+	) {
+		return false;
+	}
 	return (
 		store.listOpeningCandidates(storyId, { status: "pending" }).length === 0
 	);

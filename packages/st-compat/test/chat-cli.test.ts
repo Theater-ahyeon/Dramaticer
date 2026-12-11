@@ -174,7 +174,6 @@ describe("dramaticer chat", () => {
 			"memory_search",
 			"codex_lookup",
 			"state_get",
-			"ledger_read",
 		]);
 		expect(output.join("")).toBe(`${REPLY}\n`);
 		expect(logs).toContain("已创建故事 s1");

@@ -244,6 +244,55 @@ export function isReadToolName(name: string): name is ReadToolName {
 	return READ_TOOL_NAME_SET.has(name);
 }
 
+/** 快回合按需挂载只读工具：无对应底表数据时不暴露无效工具，节省工具定义 token 并避免空调用。 */
+export function filterFastTurnToolsForAvailableData(
+	store: StoryStore,
+	storyId: string,
+	beforeNodeId: string,
+	tools: readonly DeepToolDefinition[] | undefined,
+): readonly DeepToolDefinition[] | undefined {
+	if (tools === undefined || tools.length === 0) return tools;
+	let hasMemory: boolean | undefined;
+	let hasCodex: boolean | undefined;
+	let hasLedger: boolean | undefined;
+	const checkMemory = (): boolean => {
+		if (hasMemory !== undefined) return hasMemory;
+		if (store.getEventsForPath(beforeNodeId, { limit: 1 }).length > 0) {
+			hasMemory = true;
+			return true;
+		}
+		if (store.listSceneArchivesAlongPath(beforeNodeId).length > 0) {
+			hasMemory = true;
+			return true;
+		}
+		const pathBefore = store.getPathToNode(beforeNodeId).slice(0, -1);
+		hasMemory = pathBefore.some((node) => store.countChunksForNode(node.id) > 0);
+		return hasMemory;
+	};
+	const checkCodex = (): boolean => {
+		if (hasCodex !== undefined) return hasCodex;
+		hasCodex =
+			store.listEntities(storyId).length > 0 ||
+			store.listEntityProfiles(storyId).length > 0 ||
+			store.listWorldAxioms(storyId).length > 0 ||
+			store.listOpenThreads(storyId).length > 0 ||
+			store.listEntityRelations(storyId).length > 0;
+		return hasCodex;
+	};
+	const checkLedger = (): boolean => {
+		if (hasLedger !== undefined) return hasLedger;
+		hasLedger = readLedgerFacts(store, beforeNodeId).length > 0;
+		return hasLedger;
+	};
+	const filtered = tools.filter((tool) => {
+		if (tool.name === "memory_search") return checkMemory();
+		if (tool.name === "codex_lookup") return checkCodex();
+		if (tool.name === "ledger_read") return checkLedger();
+		return true;
+	});
+	return filtered.length === 0 ? undefined : filtered;
+}
+
 export interface ReadToolContext {
 	readonly store: StoryStore;
 	readonly storyId: string;

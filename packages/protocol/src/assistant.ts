@@ -142,6 +142,11 @@ export interface AssistantConversationStatusView {
 	readonly lastEventSeq: number;
 	readonly updatedAt: string;
 	readonly lastMessageAt: string | null;
+	/** DetachedStreamHub 实时会话状态（活跃或终端保留窗口内）。 */
+	readonly active?: boolean;
+	readonly streamId?: string | null;
+	readonly firstSeq?: number;
+	readonly lastSeq?: number;
 }
 
 /** `GET /api/assistant/conversations/:id/events?after=<seq>` 的响应。 */
@@ -252,6 +257,14 @@ export interface SendAssistantMessageRequest {
 /** `POST /api/assistant/conversations/:id/cancel` 的响应。 */
 export interface AssistantCancelView {
 	readonly conversationId: string;
+	readonly status: AssistantConversationStatus;
+}
+
+/** `POST /api/assistant/conversations/:id/abort` 的响应。 */
+export interface AssistantAbortResultView {
+	readonly conversationId: string;
+	readonly runId: string;
+	readonly aborted: boolean;
 	readonly status: AssistantConversationStatus;
 }
 

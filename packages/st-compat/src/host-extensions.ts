@@ -9,6 +9,7 @@ import {
 	type StoryStore,
 	createFloorRendererProviderRegistry,
 	isJsonObject,
+	readStoryPluginScopeState,
 } from "@dramaticer/core";
 import { createStPersonaContentCodec } from "./st-content/persona.js";
 import { ST_HELPER_TAVERN_EVENTS } from "./st-helper-host/events.js";
@@ -28,6 +29,7 @@ import {
 	type StCardUiFloorWindowItem,
 	type StCardUiLoreItem,
 	buildStCardUiScript,
+	isEsModuleScript,
 	wrapStCompatClassicScript,
 	wrapStCompatModuleScript,
 } from "./st-renderer/shim.js";
@@ -108,6 +110,22 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 		const stateObj = isJsonObject(input.state) ? input.state : null;
 		const mvu =
 			stateObj !== null && isJsonObject(stateObj.mvu) ? stateObj.mvu : {};
+		const rawLoreEntries =
+			input.loreEntries as unknown as readonly StCardUiLoreItem[];
+		let inlineLoreChars = 0;
+		for (const item of rawLoreEntries) {
+			inlineLoreChars +=
+				typeof item?.content === "string" ? item.content.length : 0;
+			if (inlineLoreChars > 128_000) break;
+		}
+		const scopeState = readStoryPluginScopeState(store, storyId);
+		const enabledIds = scopeState.resolved.ok
+			? scopeState.resolved.enabledIds
+			: [];
+		const ejsActive = enabledIds.includes("compat.st-worldbook");
+		const mvuActive = enabledIds.includes("compat.st-mvu");
+		const worldbookName =
+			rawLoreEntries.length > 0 || ejsActive ? config.characterName : "";
 		const bootstrapScript = buildStCardUiScript({
 			storyId,
 			rendererId: ST_HELPER_RENDERER_ID,
@@ -119,10 +137,20 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			nativeState: input.nativeProjection,
 			floorsWindow:
 				input.floorsWindow as unknown as readonly StCardUiFloorWindowItem[],
-			loreEntries: input.loreEntries as unknown as readonly StCardUiLoreItem[],
+			// 超大世界书（>128 KB）不内联塞进 bootstrap 脚本，避免 2.9 MB 阻塞首屏；脚本通过 readLore 桥按需异步读取。
+			loreEntries: inlineLoreChars > 128_000 ? [] : rawLoreEntries,
 			scripts: [],
 			events: ST_HELPER_TAVERN_EVENTS,
 			regexEnabled: config.regexEnabled,
+			ejsActive,
+			mvuActive,
+			worldbookName,
+			cardScriptsMeta: config.scripts.map((s) => ({
+				id: s.id,
+				name: s.name,
+				enabled: true,
+				type: "script",
+			})),
 			tavernRegexes: config.regexes.map((entry) => ({
 				id: entry.id,
 				name: entry.name,
@@ -140,15 +168,12 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 			allowedStatePrefixes: [...ST_RENDERER_ALLOWED_STATE_PREFIXES],
 			bootstrapScript,
 			scripts: config.scripts.map((s) => {
-				const isModule =
-					/^\s*(?:import(?:\s+[\s\S]*?\s+from\s+|\s*["'])|export\s+)/m.test(
-						s.content,
-					);
+				const isModule = isEsModuleScript(s.content);
 				return {
 					id: s.id,
 					name: s.name,
 					content: isModule
-						? wrapStCompatModuleScript(s.content)
+						? wrapStCompatModuleScript(s.content, s.name, s.id)
 						: wrapStCompatClassicScript(s.name, s.content, s.id),
 					isModule,
 				};

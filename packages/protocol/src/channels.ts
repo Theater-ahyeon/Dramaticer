@@ -21,6 +21,16 @@ export interface ChannelView {
 	readonly cacheRetention: CacheRetention;
 	/** 检测回复异常截断或未闭合标签时自动续拼；缺省为 false。 */
 	readonly autoContinueOnTruncation?: boolean;
+	/** Google Vertex AI 项目 ID（仅 `google-vertex` 渠道）。 */
+	readonly vertexProject?: string | null;
+	/** Google Vertex AI 区域（仅 `google-vertex` 渠道，例如 `global` / `us-central1`）。 */
+	readonly vertexLocation?: string | null;
+	/** Google Vertex AI 服务账号 JSON 路径（相对路径或本地绝对路径）。 */
+	readonly vertexCredentialsPath?: string | null;
+	/** 当前配置的 Vertex 凭证文件是否实际存在可读。 */
+	readonly vertexCredentialsSet?: boolean;
+	/** 从服务账号 JSON 提取的脱敏邮箱，仅用于界面展示，不含私钥。 */
+	readonly vertexCredentialsEmail?: string | null;
 }
 
 export interface ModelView {
@@ -76,6 +86,9 @@ export interface ChannelUpdateInput {
 	readonly timeoutMs: number;
 	readonly cacheRetention?: CacheRetention;
 	readonly autoContinueOnTruncation?: boolean;
+	readonly vertexProject?: string;
+	readonly vertexLocation?: string;
+	readonly vertexCredentialsPath?: string;
 }
 
 export interface ModelUpdateInput {
@@ -131,4 +144,17 @@ export interface ChannelKeySavedView {
 
 export interface ChannelModelsView {
 	readonly models: readonly string[];
+}
+
+export interface VertexCredentialsUploadRequest {
+	readonly channelId: string;
+	readonly json: string;
+}
+
+export interface VertexCredentialsSavedView {
+	readonly channelId: string;
+	readonly credentialsPath: string;
+	readonly projectId: string | null;
+	readonly clientEmail: string | null;
+	readonly set: true;
 }

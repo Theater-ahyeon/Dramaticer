@@ -23,6 +23,7 @@ import {
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import { createTokenEstimator } from "../tokens.js";
+import type { TurnAssemblyCache } from "./turn-types.js";
 
 function contextItem(
 	label: string,
@@ -367,18 +368,24 @@ export function createCodexConstantSlotProvider(
 /** `native.world-codex` L1 场景确定性加载（0-LLM，热尾缀）：当前地点/在场人物/互动物品 + 一跳关联边。 */
 export function createCodexDynamicSlotProvider(
 	store: StoryStore,
+	options: { readonly turnCache?: TurnAssemblyCache } = {},
 ): ContextSlotProvider {
 	const estimator = createTokenEstimator();
 	return {
 		packKey: "codex_dynamic",
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
-			const rendered = renderCodexSceneL1(
-				store,
-				request.storyId,
-				request.nodeId,
-				estimator,
-			);
+			const cache = options.turnCache?.codexSceneL1ByNodeId;
+			let rendered = cache?.get(request.nodeId);
+			if (rendered === undefined) {
+				rendered = renderCodexSceneL1(
+					store,
+					request.storyId,
+					request.nodeId,
+					estimator,
+				);
+				cache?.set(request.nodeId, rendered);
+			}
 			if (rendered === null) return null;
 			return {
 				messages: [{ role: "system", content: rendered.text }],

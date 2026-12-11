@@ -8,13 +8,17 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::prefs::{load_desktop_prefs, save_desktop_prefs, DesktopPrefs};
 use crate::win_platform;
 use crate::window_state::parse_json_u32;
 
-const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(2500);
+const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(6000);
 const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(350);
 const SHUTDOWN_TOKEN_ENV: &str = "DRAMATICER_SHUTDOWN_TOKEN";
 const SHUTDOWN_TOKEN_HEADER: &str = "X-Dramaticer-Shutdown-Token";
+pub(crate) const DEFAULT_PREFERRED_PORT: u16 = 18787;
+pub(crate) const FALLBACK_PORT_RANGE_START: u16 = 18788;
+pub(crate) const FALLBACK_PORT_RANGE_END: u16 = 18799;
 
 pub(crate) struct RunningSidecar {
     child: Child,
@@ -159,10 +163,9 @@ pub(crate) fn resolve_paths() -> Result<LaunchPaths, String> {
         ));
     }
 
-    let data_dir = match env::var("DRAMATICER_DATA_DIR") {
-        Ok(custom) if !custom.trim().is_empty() => PathBuf::from(custom),
-        _ => exe_dir.join("data"),
-    };
+    let env_data_dir = env::var("DRAMATICER_DATA_DIR").ok();
+    let user_data_base = os_user_data_base_dir();
+    let data_dir = resolve_data_dir(&exe_dir, env_data_dir.as_deref(), user_data_base.as_deref());
     fs::create_dir_all(&data_dir)
         .map_err(|e| format!("无法创建数据目录 {}：{e}", data_dir.display()))?;
 
@@ -174,6 +177,55 @@ pub(crate) fn resolve_paths() -> Result<LaunchPaths, String> {
         docs_dir,
         data_dir,
     })
+}
+
+fn os_user_data_base_dir() -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        env::var_os("APPDATA")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("USERPROFILE")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| PathBuf::from(p).join("AppData").join("Roaming"))
+            })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        env::var_os("HOME")
+            .filter(|v| !v.is_empty())
+            .map(|p| PathBuf::from(p).join("Library").join("Application Support"))
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        env::var_os("XDG_DATA_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var_os("HOME")
+                    .filter(|v| !v.is_empty())
+                    .map(|p| PathBuf::from(p).join(".local").join("share"))
+            })
+    }
+}
+
+pub(crate) fn resolve_data_dir(
+    exe_dir: &Path,
+    env_data_dir: Option<&str>,
+    user_data_base_dir: Option<&Path>,
+) -> PathBuf {
+    if let Some(custom) = env_data_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(custom);
+    }
+    if exe_dir.join("portable.flag").exists() || exe_dir.join("data").join("dramaticer.db").exists()
+    {
+        return exe_dir.join("data");
+    }
+    if let Some(base) = user_data_base_dir {
+        return base.join("Dramaticer");
+    }
+    exe_dir.join("data")
 }
 
 fn extract_loopback_url(line: &str) -> Option<String> {
@@ -236,18 +288,22 @@ fn probe_health(url: &str) -> bool {
 pub(crate) struct ActiveTasksSummary {
     pub(crate) active_turns: u32,
     pub(crate) active_assistants: u32,
+    pub(crate) active_worldsmiths: u32,
 }
 
 impl ActiveTasksSummary {
     pub(crate) fn total(&self) -> u32 {
-        self.active_turns.saturating_add(self.active_assistants)
+        self.active_turns
+            .saturating_add(self.active_assistants)
+            .saturating_add(self.active_worldsmiths)
     }
 }
 
-fn parse_backup_status_active_tasks(body: &str) -> ActiveTasksSummary {
+fn parse_active_tasks_response(body: &str) -> ActiveTasksSummary {
     ActiveTasksSummary {
         active_turns: parse_json_u32(body, "activeTurnCount").unwrap_or(0),
         active_assistants: parse_json_u32(body, "activeAssistantCount").unwrap_or(0),
+        active_worldsmiths: parse_json_u32(body, "activeWorldsmithCount").unwrap_or(0),
     }
 }
 
@@ -256,7 +312,7 @@ fn probe_active_generation_tasks(url: &str, shutdown_token: &str) -> ActiveTasks
         url,
         |addr| {
             format!(
-                "GET /api/backup/status HTTP/1.1\r\nHost: {addr}\r\n{SHUTDOWN_TOKEN_HEADER}: {shutdown_token}\r\nConnection: close\r\n\r\n"
+                "GET /api/system/active-tasks HTTP/1.1\r\nHost: {addr}\r\n{SHUTDOWN_TOKEN_HEADER}: {shutdown_token}\r\nConnection: close\r\n\r\n"
             )
         },
         STATUS_PROBE_TIMEOUT,
@@ -270,7 +326,7 @@ fn probe_active_generation_tasks(url: &str, shutdown_token: &str) -> ActiveTasks
     let Some((_, body)) = resp.split_once("\r\n\r\n") else {
         return ActiveTasksSummary::default();
     };
-    parse_backup_status_active_tasks(body)
+    parse_active_tasks_response(body)
 }
 
 pub(crate) fn format_active_tasks_confirm_message(
@@ -418,11 +474,38 @@ fn restore_quarantined_files(quarantined: &[(PathBuf, PathBuf)]) {
     }
 }
 
-fn preferred_port() -> u16 {
-    env::var("DRAMATICER_PORT")
-        .ok()
-        .and_then(|v| v.trim().parse::<u16>().ok())
-        .unwrap_or(0)
+fn preferred_port_with(env_port: Option<&str>, prefs: &DesktopPrefs) -> u16 {
+    if let Some(raw) = env_port {
+        if let Ok(port) = raw.trim().parse::<u16>() {
+            return port;
+        }
+    }
+    if let Some(port) = prefs.preferred_port.filter(|&p| p > 0) {
+        return port;
+    }
+    if let Some(port) = prefs.last_port.filter(|&p| p > 0) {
+        return port;
+    }
+    DEFAULT_PREFERRED_PORT
+}
+
+fn port_fallback_candidates(requested_port: u16) -> Vec<u16> {
+    if requested_port == 0 {
+        return Vec::new();
+    }
+    let mut candidates = Vec::new();
+    for port in FALLBACK_PORT_RANGE_START..=FALLBACK_PORT_RANGE_END {
+        if port != requested_port {
+            candidates.push(port);
+        }
+    }
+    candidates.push(0);
+    candidates
+}
+
+fn extract_port_from_url(url: &str) -> Option<u16> {
+    let (_, sock_addr) = parse_loopback_socket_addr(url)?;
+    Some(sock_addr.port()).filter(|&p| p > 0)
 }
 
 fn start_sidecar_once(paths: &LaunchPaths, port: u16) -> Result<RunningSidecar, String> {
@@ -436,8 +519,11 @@ fn start_sidecar_once(paths: &LaunchPaths, port: u16) -> Result<RunningSidecar, 
 
     let mut cmd = Command::new(&paths.node_exe);
     cmd.current_dir(&paths.runtime_dir)
-        .env(SHUTDOWN_TOKEN_ENV, &shutdown_token)
-        .arg(&paths.cli_js)
+        .env(SHUTDOWN_TOKEN_ENV, &shutdown_token);
+    if env::var_os("NODE_USE_ENV_PROXY").is_none() {
+        cmd.env("NODE_USE_ENV_PROXY", "1");
+    }
+    cmd.arg(&paths.cli_js)
         .arg("--host")
         .arg("127.0.0.1")
         .arg("--port")
@@ -595,17 +681,23 @@ fn recover_sidecar_startup<T>(
         Err(err) => err,
     };
 
-    // 1. 若指定了固定端口且冲突，回退至系统分配的空闲端口重试。
+    // 1. 若指定了固定端口且冲突，依次尝试 18788..=18799 后再回退至系统分配的空闲端口 0。
     if requested_port != 0 && is_port_conflict_error(&first_err) {
-        if let Ok(value) = start_once(0) {
-            let notice = format!(
-                "指定端口 {requested_port} 已被占用，已自动改用空闲端口启动（{}）。",
-                get_url(&value)
-            );
-            return Ok(RecoveryOutcome {
-                value,
-                recovery_notice: Some(notice),
-            });
+        for candidate_port in port_fallback_candidates(requested_port) {
+            match start_once(candidate_port) {
+                Ok(value) => {
+                    let notice = format!(
+                        "指定端口 {requested_port} 已被占用，已自动改用空闲端口启动（{}）。",
+                        get_url(&value)
+                    );
+                    return Ok(RecoveryOutcome {
+                        value,
+                        recovery_notice: Some(notice),
+                    });
+                }
+                Err(err) if is_port_conflict_error(&err) => continue,
+                Err(_) => break,
+            }
         }
     }
 
@@ -769,9 +861,11 @@ fn recover_sidecar_startup<T>(
     Err(first_err)
 }
 
-/// 带容错降级的后端启动：遇到端口冲突自动回退随机空闲端口；遇到坏 YAML 配置备份后降级启动。
+/// 带容错降级的后端启动：遇到端口冲突按 18788..18799 -> 0 自动回退并记录 last_port；遇到坏 YAML 配置备份后降级启动。
 pub(crate) fn start_sidecar_with_recovery(paths: &LaunchPaths) -> Result<RunningSidecar, String> {
-    let requested_port = preferred_port();
+    let prefs = load_desktop_prefs(&paths.data_dir);
+    let env_port = env::var("DRAMATICER_PORT").ok();
+    let requested_port = preferred_port_with(env_port.as_deref(), &prefs);
     let outcome = recover_sidecar_startup(
         &paths.data_dir,
         requested_port,
@@ -780,6 +874,13 @@ pub(crate) fn start_sidecar_with_recovery(paths: &LaunchPaths) -> Result<Running
     )?;
     let mut running = outcome.value;
     running.recovery_notice = outcome.recovery_notice;
+    if let Some(bound_port) = extract_port_from_url(&running.url) {
+        if prefs.last_port != Some(bound_port) {
+            let mut next_prefs = prefs;
+            next_prefs.last_port = Some(bound_port);
+            save_desktop_prefs(&paths.data_dir, &next_prefs);
+        }
+    }
     Ok(running)
 }
 
@@ -943,7 +1044,7 @@ mod tests {
         let token = generate_shutdown_token();
         assert_eq!(token.len(), 64);
 
-        // 启动本地回环临时监听器模拟 /api/backup/status 与 /api/system/shutdown。
+        // 启动本地回环临时监听器模拟 /api/system/active-tasks 与 /api/system/shutdown。
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback");
         let addr = listener.local_addr().unwrap();
         let base_url = format!("http://{addr}");
@@ -955,9 +1056,8 @@ mod tests {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
                 assert!(req.contains(&format!("{SHUTDOWN_TOKEN_HEADER}: {expected_token}")));
-                if req.starts_with("GET /api/backup/status ") {
-                    let body =
-                        r#"{"fileBacked":true,"activeTurnCount":2,"activeAssistantCount":1}"#;
+                if req.starts_with("GET /api/system/active-tasks ") {
+                    let body = r#"{"activeTurnCount":2,"activeAssistantCount":1,"activeWorldsmithCount":1}"#;
                     let resp = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                         body.len()
@@ -973,8 +1073,9 @@ mod tests {
         let summary = probe_active_generation_tasks(&base_url, &token);
         assert_eq!(summary.active_turns, 2);
         assert_eq!(summary.active_assistants, 1);
-        assert_eq!(summary.total(), 3);
-        assert!(format_active_tasks_confirm_message(summary, "退出").contains("3 个生成任务"));
+        assert_eq!(summary.active_worldsmiths, 1);
+        assert_eq!(summary.total(), 4);
+        assert!(format_active_tasks_confirm_message(summary, "退出").contains("4 个生成任务"));
         assert!(request_graceful_shutdown(&base_url, &token));
         server_thread.join().expect("server thread");
 
@@ -1010,5 +1111,84 @@ mod tests {
         let eb = event_name_for_data_dir(Path::new("c:\\dramaticer\\data"));
         assert_eq!(ea, eb);
         assert!(ea.starts_with("Local\\DramaticerDesktopWakeEvent_"));
+    }
+
+    #[test]
+    fn preferred_port_fallback_sequence_and_data_dir_resolution() {
+        assert_eq!(
+            preferred_port_with(None, &DesktopPrefs::default()),
+            DEFAULT_PREFERRED_PORT
+        );
+        assert_eq!(
+            preferred_port_with(
+                None,
+                &DesktopPrefs {
+                    last_port: Some(18789),
+                    ..Default::default()
+                }
+            ),
+            18789
+        );
+        assert_eq!(
+            preferred_port_with(
+                None,
+                &DesktopPrefs {
+                    preferred_port: Some(18790),
+                    last_port: Some(18789),
+                    ..Default::default()
+                }
+            ),
+            18790
+        );
+        assert_eq!(
+            preferred_port_with(
+                Some("19001"),
+                &DesktopPrefs {
+                    preferred_port: Some(18790),
+                    last_port: Some(18789),
+                    ..Default::default()
+                }
+            ),
+            19001
+        );
+
+        let dir = make_temp_test_dir("port-fallback");
+        let mut tried_ports = Vec::new();
+        let outcome = recover_sidecar_startup(
+            &dir,
+            18787,
+            |port| {
+                tried_ports.push(port);
+                if port == 18787 || port == 18788 {
+                    Err("Error: listen EADDRINUSE: address already in use".to_string())
+                } else {
+                    Ok(format!("http://127.0.0.1:{port}"))
+                }
+            },
+            |s| s.as_str(),
+        )
+        .expect("should fall back from 18787 to 18788 then 18789");
+        assert_eq!(tried_ports, vec![18787, 18788, 18789]);
+        assert_eq!(outcome.value, "http://127.0.0.1:18789");
+
+        // 数据目录解析优先级：DRAMATICER_DATA_DIR > portable.flag/legacy db > %APPDATA%/Dramaticer
+        let exe_dir = dir.join("exe");
+        let appdata_dir = dir.join("appdata");
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::create_dir_all(&appdata_dir).unwrap();
+        assert_eq!(
+            resolve_data_dir(&exe_dir, None, Some(&appdata_dir)),
+            appdata_dir.join("Dramaticer")
+        );
+        assert_eq!(
+            resolve_data_dir(&exe_dir, Some("D:/custom-data"), Some(&appdata_dir)),
+            PathBuf::from("D:/custom-data")
+        );
+        fs::write(exe_dir.join("portable.flag"), "").unwrap();
+        assert_eq!(
+            resolve_data_dir(&exe_dir, None, Some(&appdata_dir)),
+            exe_dir.join("data")
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

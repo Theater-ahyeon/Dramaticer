@@ -439,11 +439,13 @@ pub(crate) fn open_folder(dir: &Path) {
     {
         let _ = Command::new("explorer.exe").arg(dir).spawn();
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
     {
-        if let Some(s) = dir.to_str() {
-            open_external(s);
-        }
+        let _ = Command::new("open").arg(dir).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = Command::new("xdg-open").arg(dir).spawn();
     }
 }
 

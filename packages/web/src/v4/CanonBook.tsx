@@ -30,6 +30,8 @@ import {
 import { BOOK_STATUS_LABELS, formatChars } from "./canon-labels";
 import { downloadTextFile, sanitizeExportFileStem } from "./story-export";
 import { TLink, useAct, useLoad, useToast } from "./ui";
+import { useServerEvents } from "./useServerEvents";
+import "./panels.css";
 
 export {
 	type CanonAliasEntityRef,
@@ -149,6 +151,17 @@ export function CanonBook() {
 	}, [selected?.id]);
 
 	const extractionStatus = extractionState?.status ?? "idle";
+	const sseActive = useServerEvents(
+		null,
+		(event) => {
+			if (event.kind === "canon.updated" || event.kind === "jobs.updated") {
+				if (extractionStatus === "running") extraction.reload();
+				if (compilationStatus === "running") compiled.reload();
+			}
+		},
+		extractionStatus === "running" || compilationStatus === "running",
+	);
+
 	useEffect(() => {
 		if (extractionStatus !== "running") {
 			if (extractionStatus === "done" || extractionStatus === "failed") {
@@ -156,9 +169,10 @@ export function CanonBook() {
 			}
 			return;
 		}
-		const timer = setInterval(() => extraction.reload(), 1_200);
+		const intervalMs = sseActive ? 5_000 : 1_500;
+		const timer = setInterval(() => extraction.reload(), intervalMs);
 		return () => clearInterval(timer);
-	}, [extractionStatus, extraction.reload, detail.reload]);
+	}, [extractionStatus, sseActive, extraction.reload, detail.reload]);
 
 	useEffect(() => {
 		if (compilationStatus !== "running") {
@@ -167,9 +181,10 @@ export function CanonBook() {
 			}
 			return;
 		}
-		const timer = setInterval(() => compiled.reload(), 1_200);
+		const intervalMs = sseActive ? 5_000 : 1_500;
+		const timer = setInterval(() => compiled.reload(), intervalMs);
 		return () => clearInterval(timer);
-	}, [compilationStatus, compiled.reload, detail.reload]);
+	}, [compilationStatus, sseActive, compiled.reload, detail.reload]);
 
 	const selectChapter = (nextId: string) => {
 		if (nextId === selectedId) return;

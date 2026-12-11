@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SandboxScriptButtonsBar } from "../sandbox/StorySandboxChrome";
 import {
 	PlayComposerQuickBar,
 	PlayComposerSlashMenu,
 	type SlashMenuItem,
 	buildBuiltinSlashItems,
 } from "./PlayComposerCommands";
+import {
+	InlineOocPreviewBar,
+	PlayComposerMentionMenu,
+	PlayComposerReinjectBar,
+	extractInlineOoc,
+	useComposerMentions,
+} from "./PlayComposerMentions";
 import { PlayComposerMorePanel } from "./PlayComposerMorePanel";
 import {
 	PlayComposerPushSplit,
@@ -12,6 +20,7 @@ import {
 } from "./PlayComposerPushBar";
 import type { PlaySearchMode } from "./PlaySearchBar";
 import { TtsMiniBar } from "./TtsMiniBar";
+import { useOverlayEscape } from "./overlay-stack";
 import {
 	type QuickCommand,
 	TURN_MODE_GUIDE,
@@ -23,11 +32,9 @@ import {
 	saveQuickCommands,
 	saveQuickCommandsOpen,
 	saveTurnModeGuideHidden,
-	shouldAbortOnEscape,
 } from "./play-composer-model";
 import { type Mode, STEP_LABEL } from "./play-session-types";
-import { getPlayTurnModeOptions } from "./turn-mode";
-import { Seg, Tog, isImeComposing, useToast } from "./ui";
+import { isImeComposing, useToast } from "./ui";
 import type { FloorTtsStore } from "./useFloorTts";
 import type { PlaySession } from "./usePlaySession";
 
@@ -51,17 +58,21 @@ export {
 export function PlayComposer({
 	storyId,
 	session,
+	active = true,
 	ttsStore,
 	onOpenSearch,
 	onOpenReadPrefs,
 	onToggleZen,
+	onQuickConnectModel,
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
+	readonly active?: boolean;
 	readonly ttsStore?: FloorTtsStore;
 	readonly onOpenSearch?: (mode: PlaySearchMode) => void;
 	readonly onOpenReadPrefs?: () => void;
 	readonly onToggleZen?: () => void;
+	readonly onQuickConnectModel?: () => void;
 }) {
 	const toast = useToast();
 	const [moreOpen, setMoreOpen] = useState(false);
@@ -71,6 +82,7 @@ export function PlayComposer({
 	const [fromHere, setFromHere] = useState("");
 	const [slashIdx, setSlashIdx] = useState(0);
 	const [slashDismissed, setSlashDismissed] = useState(false);
+	const [cursorPos, setCursorPos] = useState(0);
 	const [tallEditor, setTallEditor] = useState(false);
 	const [quickOpen, setQuickOpen] = useState<boolean>(loadQuickCommandsOpen);
 	const [quickCommands, setQuickCommands] =
@@ -155,7 +167,6 @@ export function PlayComposer({
 		loadDirections,
 		canon,
 		mode,
-		planModeEnabled,
 		notesOn,
 		setNotesOn,
 		switchView,
@@ -163,6 +174,38 @@ export function PlayComposer({
 		setOnce,
 		cmpRef,
 	} = session;
+
+	const replaceMentionRange = useCallback(
+		(start: number, end: number) => {
+			setText((prev) => `${prev.slice(0, start)}${prev.slice(end)}`);
+			setCursorPos(start);
+			requestAnimationFrame(() => {
+				const el = textareaRef.current;
+				if (el !== null) {
+					el.focus();
+					el.setSelectionRange(start, start);
+				}
+			});
+		},
+		[setText],
+	);
+
+	const mentions = useComposerMentions({
+		storyId,
+		dock: session.dock.data,
+		dockTick: session.dockTick,
+		nodes: session.nodes,
+		metaById: session.metaById,
+		busy,
+		text,
+		cursorPos,
+		onReplaceRange: replaceMentionRange,
+	});
+
+	const inlineOoc = useMemo(
+		() => (sendKind === "ooc" ? null : extractInlineOoc(text)),
+		[sendKind, text],
+	);
 
 	const runQuickCommand = useCallback(
 		(cmd: QuickCommand, opts?: { readonly replaceText?: boolean }) => {
@@ -284,6 +327,10 @@ export function PlayComposer({
 	}, [slashNeedle]);
 
 	const sendWithKind = () => {
+		if (!busy && session.needsModel && onQuickConnectModel !== undefined) {
+			onQuickConnectModel();
+			return;
+		}
 		if (busy) {
 			session.submit();
 			return;
@@ -301,6 +348,21 @@ export function PlayComposer({
 			return;
 		}
 		if (sendKind === "note") {
+			const mergedOoc = [oocNote.trim(), inlineOoc?.ooc ?? ""]
+				.filter(Boolean)
+				.join("；");
+			if (inlineOoc?.hasInlineOoc) {
+				const rawText = text;
+				setText("");
+				setOocNote("");
+				setSendKind("ic");
+				session.send(inlineOoc.isPureOoc ? mergedOoc : inlineOoc.prose, null, {
+					turnKind: inlineOoc.isPureOoc ? "director_cue" : "normal",
+					oocDirective: mergedOoc,
+					restoreText: rawText,
+				});
+				return;
+			}
 			const note = oocNote.trim();
 			const sent = session.submit(
 				note === "" ? undefined : { turnKind: "normal", oocDirective: note },
@@ -309,6 +371,20 @@ export function PlayComposer({
 				setOocNote("");
 				setSendKind("ic");
 			}
+			return;
+		}
+		if (inlineOoc?.hasInlineOoc) {
+			const rawText = text;
+			setText("");
+			session.send(
+				inlineOoc.isPureOoc ? inlineOoc.ooc : inlineOoc.prose,
+				null,
+				{
+					turnKind: inlineOoc.isPureOoc ? "director_cue" : "normal",
+					oocDirective: inlineOoc.ooc,
+					restoreText: rawText,
+				},
+			);
 			return;
 		}
 		session.submit();
@@ -349,37 +425,41 @@ export function PlayComposer({
 	}, [pushMenu, loadDirections]);
 
 	useEffect(() => {
-		if (!busy) return;
-		const onKeyDown = (event: KeyboardEvent) => {
+		if (!active) {
+			setPushMenu(false);
+			setMoreOpen(false);
+		}
+	}, [active]);
+
+	useOverlayEscape(
+		"play-composer-popovers",
+		active && (pushMenu || moreOpen),
+		() => {
+			if (pushMenu) setPushMenu(false);
+			else setMoreOpen(false);
+		},
+		"popover",
+	);
+
+	useOverlayEscape(
+		"play-composer-abort",
+		active && busy && !pushMenu && !moreOpen,
+		() => {
+			if (composingRef.current) return;
+			const activeEl = document.activeElement;
 			if (
-				!shouldAbortOnEscape({
-					key: event.key,
-					defaultPrevented: event.defaultPrevented,
-					isComposing: isImeComposing(event) || composingRef.current,
-					pushMenu,
-					moreOpen,
-					activeElement: document.activeElement,
-					querySelector: (selector) => document.querySelector(selector),
-				})
+				activeEl instanceof HTMLElement &&
+				(activeEl.matches("input, select") || activeEl.isContentEditable)
 			) {
 				return;
 			}
-			event.preventDefault();
 			abort.current?.abort();
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [busy, pushMenu, moreOpen, abort]);
+		},
+		"stream",
+	);
 
 	useEffect(() => {
-		if (!pushMenu && !moreOpen) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (isImeComposing(event) || composingRef.current) return;
-			if (event.defaultPrevented || event.key !== "Escape") return;
-			event.preventDefault();
-			setPushMenu(false);
-			setMoreOpen(false);
-		};
+		if (!active || (!pushMenu && !moreOpen)) return;
 		const onOutsideClick = (event: MouseEvent) => {
 			const target = event.target instanceof HTMLElement ? event.target : null;
 			if (target === null) return;
@@ -406,13 +486,11 @@ export function PlayComposer({
 				setMoreOpen(false);
 			}
 		};
-		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("click", onOutsideClick);
 		return () => {
-			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("click", onOutsideClick);
 		};
-	}, [pushMenu, moreOpen]);
+	}, [active, pushMenu, moreOpen]);
 
 	return (
 		/* 输入台里的按钮不抢走输入框的焦点：手机键盘不收起，打字时收起的导航也不会
@@ -505,6 +583,7 @@ export function PlayComposer({
 						}}
 					/>
 				) : null}
+				<SandboxScriptButtonsBar />
 				<div
 					className="cmp-card"
 					data-more={moreOpen ? "true" : undefined}
@@ -515,6 +594,19 @@ export function PlayComposer({
 						activeIndex={slashIdx}
 						onHoverIndex={setSlashIdx}
 					/>
+					<PlayComposerMentionMenu
+						items={mentions.items}
+						activeIndex={mentions.activeIdx}
+						onHoverIndex={mentions.setActiveIdx}
+						onPick={(item) => void mentions.pickCandidate(item)}
+					/>
+					<PlayComposerReinjectBar
+						items={mentions.reinjects}
+						onRemove={(id) => void mentions.removeReinject(id)}
+					/>
+					{inlineOoc !== null ? (
+						<InlineOocPreviewBar parsed={inlineOoc} />
+					) : null}
 					{TURN_MODE_GUIDE[mode] !== undefined &&
 					modeGuideHiddenByMode[mode] !== true ? (
 						<div className="cmp-mode-hint" data-testid="turn-mode-hint">
@@ -571,8 +663,13 @@ export function PlayComposer({
 							type="button"
 							className="btn ghost cmp-plus-btn"
 							aria-label="本轮选项"
-							title="写法、场景与本轮开关"
+							title="本轮开关、场景切换与批注工具"
 							aria-expanded={moreOpen}
+							data-has-active={
+								Object.keys(once).length > 0 || notesOn || quickOpen
+									? "true"
+									: undefined
+							}
 							onClick={() => setMoreOpen((value) => !value)}
 						>
 							＋
@@ -599,9 +696,56 @@ export function PlayComposer({
 							onChange={(event) => {
 								setSlashDismissed(false);
 								setText(event.target.value);
+								setCursorPos(
+									event.target.selectionStart ?? event.target.value.length,
+								);
+							}}
+							onClick={(event) => {
+								setCursorPos(
+									event.currentTarget.selectionStart ??
+										event.currentTarget.value.length,
+								);
+							}}
+							onKeyUp={(event) => {
+								setCursorPos(
+									event.currentTarget.selectionStart ??
+										event.currentTarget.value.length,
+								);
 							}}
 							onKeyDown={(event) => {
 								if (isGuardComposing(event)) return;
+								if (mentions.items.length > 0) {
+									if (event.key === "ArrowDown") {
+										event.preventDefault();
+										mentions.setActiveIdx(
+											(value) => (value + 1) % mentions.items.length,
+										);
+										return;
+									}
+									if (event.key === "ArrowUp") {
+										event.preventDefault();
+										mentions.setActiveIdx(
+											(value) =>
+												(value - 1 + mentions.items.length) %
+												mentions.items.length,
+										);
+										return;
+									}
+									if (event.key === "Enter" || event.key === "Tab") {
+										event.preventDefault();
+										const picked = mentions.items[mentions.activeIdx];
+										if (picked !== undefined) {
+											void mentions.pickCandidate(picked);
+										}
+										return;
+									}
+									if (event.key === "Escape") {
+										event.preventDefault();
+										event.stopPropagation();
+										mentions.dismiss();
+										return;
+									}
+								}
 								if (slashItems.length > 0) {
 									if (event.key === "ArrowDown") {
 										event.preventDefault();
@@ -684,17 +828,23 @@ export function PlayComposer({
 						<fieldset className="send-kind" aria-label="输入模式">
 							{(
 								[
-									["ic", "对话", "发送角色行动与对话，写入剧情历史"],
-									["ooc", "OOC", "向模型发送场外说明，不写入剧情历史"],
-									["note", "对话 + OOC", "发送对话的同时附带本轮场外说明"],
+									["ic", "对话", "对话", "发送角色行动与对话，写入剧情历史"],
+									["ooc", "OOC", "OOC", "向模型发送场外说明，不写入剧情历史"],
+									[
+										"note",
+										"附注",
+										"对话 + OOC",
+										"发送对话的同时附带本轮场外说明",
+									],
 								] as const
-							).map(([value, label, hint]) => (
+							).map(([value, label, ariaLabel, hint]) => (
 								<button
 									key={value}
 									type="button"
 									className={
 										sendKind === value ? "cmp-pill active" : "cmp-pill"
 									}
+									aria-label={ariaLabel}
 									aria-pressed={sendKind === value}
 									title={hint}
 									onClick={() => setSendKind(value)}
@@ -703,13 +853,6 @@ export function PlayComposer({
 								</button>
 							))}
 						</fieldset>
-						<Seg<Mode>
-							small
-							label="写法"
-							value={mode}
-							onChange={(value) => void session.changeMode(value)}
-							options={getPlayTurnModeOptions(planModeEnabled)}
-						/>
 						{TURN_MODE_GUIDE[mode] !== undefined &&
 						modeGuideHiddenByMode[mode] === true ? (
 							<button
@@ -722,35 +865,30 @@ export function PlayComposer({
 								说明
 							</button>
 						) : null}
-						<Tog
-							pressed={notesOn}
-							onChange={(next) => {
-								setNotesOn(next);
-								toast(next ? "已显示侧边记录" : "已隐藏侧边记录");
-							}}
-						>
-							侧边记录
-						</Tog>
-						<button
-							type="button"
-							className={quickOpen ? "cmp-pill active" : "cmp-pill"}
-							aria-expanded={quickOpen}
-							aria-controls="quick-cmd-bar"
-							title="展开或收起自定义常用快捷指令"
-							onClick={() => toggleQuickOpen()}
-						>
-							快捷指令
-						</button>
-						<button
-							type="button"
-							className="btn ghost sm cmp-more-btn"
-							aria-label="本轮选项"
-							title="写法、场景与本轮开关"
-							aria-expanded={moreOpen}
-							onClick={() => setMoreOpen((value) => !value)}
-						>
-							本轮选项 ▾
-						</button>
+						{notesOn ? (
+							<button
+								type="button"
+								className="cmp-pill active"
+								aria-label="关闭侧边记录"
+								title="侧边记录已开启（点击隐藏）"
+								onClick={() => {
+									setNotesOn(false);
+									toast("已隐藏侧边记录");
+								}}
+							>
+								侧注 · 开
+							</button>
+						) : null}
+						{Object.keys(once).length > 0 ? (
+							<button
+								type="button"
+								className="cmp-pill active"
+								aria-label="查看本轮临时开关"
+								onClick={() => setMoreOpen(true)}
+							>
+								本轮开关 · {Object.keys(once).length}
+							</button>
+						) : null}
 					</div>
 					<div className="cmp-cta">
 						{text.length >= 120 ? (
@@ -830,6 +968,7 @@ export function PlayComposer({
 								step={step}
 								pushMenu={pushMenu}
 								directions={directions}
+								showDirectionsInMenu={optsCollapsed || text.trim() !== ""}
 								canonBound={canon.data?.bound}
 								onTogglePushMenu={() => setPushMenu((value) => !value)}
 								onClosePushMenu={() => setPushMenu(false)}
@@ -859,6 +998,14 @@ export function PlayComposer({
 							onFromHereChange={setFromHere}
 							onSceneControl={session.sceneControl}
 							onJumpCanon={session.jumpCanon}
+							notesOn={notesOn}
+							onToggleNotes={() => {
+								const next = !notesOn;
+								setNotesOn(next);
+								toast(next ? "已显示侧边记录" : "已隐藏侧边记录");
+							}}
+							quickOpen={quickOpen}
+							onToggleQuick={() => toggleQuickOpen()}
 						/>
 					) : null}
 				</div>

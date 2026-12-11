@@ -20,6 +20,7 @@ import {
 	prepareSettlementForNodes,
 	readBackgroundBudgetSnapshot,
 	readLedger,
+	readNotebookPages,
 	rebuildEntitySummaryCache,
 	renderSituationCard,
 	runScenePrefilter,
@@ -427,8 +428,12 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 		expect(rel?.inertia).toBe(0.65);
 
 		const profile = store.getEntityProfile(lin.id);
-		expect(profile?.deepProfile).toBe("实则已陷入孤立无援的境地");
-		expect(profile?.publicProfile).toBe("令人敬畏的守夜人");
+		expect(profile).toBeNull();
+		const linPage = readNotebookPages(store, "s-deep", "a1").find(
+			(p) => p.entityId === lin.id,
+		);
+		expect(linPage?.now).toContain("令人敬畏的守夜人");
+		expect(linPage?.now).toContain("实则已陷入孤立无援的境地");
 		expect(isEntityBaseProfileDirty(store, "s-deep", lin.id)).toBe(true);
 		expect(store.listOpenThreads("s-deep").map((t) => t.title)).toContain(
 			"查清旧账本失踪的一页",
@@ -453,13 +458,15 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 		expect(card?.text).toContain("真实诉求：确认对方是否可靠");
 		expect(card?.text).toContain("正在隐瞒什么：旧账本少了一页");
 
-		// 500 楼派生缓存：entity_summary_cache 可由 scene_archives 确定性重算且长度有界
-		const cached = store.listEntitySummaryCache("s-deep", "a1");
-		expect(cached).toHaveLength(1);
-		expect(cached[0]?.selfReality).toBe("实则已陷入孤立无援的境地");
+		// 500 楼派生缓存：热路径不写 entity_summary_cache，可由 scene_archives 确定性重算且长度有界
+		expect(store.listEntitySummaryCache("s-deep", "a1")).toEqual([]);
 		const rebuilt = rebuildEntitySummaryCache(store, "s-deep", "a1");
-		expect(rebuilt[0]?.mergedSummary).toBe(cached[0]?.mergedSummary);
+		expect(rebuilt).toHaveLength(1);
+		expect(rebuilt[0]?.selfReality).toBe("表面冷淡的守夜人");
+		expect(rebuilt[0]?.mergedSummary).toContain("实则已陷入孤立无援的境地");
 		expect(rebuilt[0]?.mergedSummary.length ?? 0).toBeLessThanOrEqual(365);
+		const rebuiltAgain = rebuildEntitySummaryCache(store, "s-deep", "a1");
+		expect(rebuiltAgain[0]?.mergedSummary).toBe(rebuilt[0]?.mergedSummary);
 
 		// 验证 G8 多楼混合（低信号跳过 + 活跃楼跑 floor_facts + 场末跑 scene_review）：每楼平均 <= 2N 且落在 ~0.8-1.2 区间
 		const g8Store = openTempStore().store;
@@ -752,8 +759,12 @@ describe("Track B-Deep（scene_review、强模型路由、WorldCodexUowPort 与 
 			},
 		});
 		const shenProfile = store.getEntityProfile(shen.id);
-		expect(shenProfile?.publicProfile).toBe("热心的旧书店老板");
+		expect(shenProfile?.publicProfile).toBe("普通老板");
 		expect(shenProfile?.deepProfile).toBe("锁定中的深层秘密");
+		const shenPage = readNotebookPages(store, "s-lock", "a2").find(
+			(p) => p.entityId === shen.id,
+		);
+		expect(shenPage?.now).toBe("沈青此刻按兵不动");
 	});
 
 	it("Track B-Deep 跨场向 scene_review 传入既有 open_threads 并按 id/title 原位推进状态（open -> advancing -> resolved）不重复建行", async () => {

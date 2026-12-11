@@ -4,6 +4,7 @@ import {
 	type StoryStore,
 	createMemorySlotProvider,
 	formatReunionMention,
+	retrieveMemory,
 	selectReunionMentions,
 } from "../src/index.js";
 import { openTempStore } from "./temp-store.js";
@@ -139,6 +140,37 @@ describe("按在场取用记忆", () => {
 
 		expect(await provider.provide(request("u1", 100_000))).toBeNull();
 		expect(await provider.provide(request("u1", 1))).not.toBeNull();
+	});
+
+	it("retrieveMemory 在 excludeNodeIds 排除前排命中后仍补足 limit 条较早记忆，且 0.72..1.00 预算区间不误短路", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s1", title: "排除与预算边界" });
+		append(store, "a1", null, "assistant", "旧仓库里藏着一把生锈的铜钥匙。");
+		append(store, "u1", "a1", "user", "我记下了。");
+		append(
+			store,
+			"a2",
+			"u1",
+			"assistant",
+			"铜钥匙在桌上闪着微光，铜钥匙很沉。",
+		);
+		append(store, "u2", "a2", "user", "把铜钥匙拿给我。");
+
+		// a2 在 BM25 更靠前；excludeNodeIds 排除 a2/u1/u2 后，limit=1 仍应返回更早的 a1
+		const excludedRes = await retrieveMemory({
+			store,
+			storyId: "s1",
+			query: "铜钥匙",
+			beforeNodeId: "u2",
+			limit: 1,
+			excludeNodeIds: new Set(["a2", "u1"]),
+		});
+		expect(excludedRes.hits.map((h) => h.nodeId)).toEqual(["a1"]);
+
+		// 故事历史约 ~28 tokens，budgetTokens=35 时 28 > floor(35*0.72)=25 但 <= 35，不应误短路为 null
+		const provider = createMemorySlotProvider(store, { limit: 2 });
+		const provided = await provider.provide(request("u2", 35));
+		expect(provided).not.toBeNull();
 	});
 });
 

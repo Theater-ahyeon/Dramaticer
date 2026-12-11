@@ -193,7 +193,11 @@ export function renderSituationCard(
 			const holder = textOf(fields.get("holder")?.value);
 			const where = textOf(fields.get("location")?.value);
 			const detail = [
-				holder === null ? null : `在${holder}手里`,
+				holder === null
+					? null
+					: holder === "下落不明" || holder === "未知"
+						? `目前${holder}`
+						: `在${holder}手里`,
 				where === null ? null : `在${where}`,
 			].filter((value): value is string => value !== null);
 			const first = [...fields.values()][0];

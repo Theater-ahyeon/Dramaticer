@@ -14,9 +14,9 @@ import { AuthApi } from "../src/api/auth-api";
 import { GlobalSettings, isSessionAuthEnabled } from "../src/v4/GlobalSettings";
 import { PlayHeader } from "../src/v4/PlayHeader";
 import {
-	ShortcutsDialog,
+	ShortcutsModal,
 	isShortcutInputTarget,
-} from "../src/v4/ShortcutsDialog";
+} from "../src/v4/ShortcutsModal";
 import {
 	StoryStatsDialog,
 	type StoryStatsSummary,
@@ -103,13 +103,13 @@ describe("Wave 18 Track A：自托管退出登录 + 沉浸阅读（Zen）+ 快�
 		expect(settingsSrc).toContain('"/login"');
 	});
 
-	it("3. ShortcutsDialog 原生 <dialog> 列出全部高频快捷键，isShortcutInputTarget 防止输入焦点误触 ?", () => {
+	it("3. ShortcutsModal 原生 <dialog> 列出全部高频快捷键，isShortcutInputTarget 防止输入焦点误触 ?", () => {
 		expect(
-			renderToStaticMarkup(<ShortcutsDialog open={false} onClose={vi.fn()} />),
+			renderToStaticMarkup(<ShortcutsModal open={false} onClose={vi.fn()} />),
 		).toBe("");
 
 		const html = renderToStaticMarkup(
-			<ShortcutsDialog open={true} onClose={vi.fn()} />,
+			<ShortcutsModal open={true} onClose={vi.fn()} />,
 		);
 		expect(html).toContain("<dialog");
 		expect(html).toContain('closedby="any"');
@@ -129,6 +129,7 @@ describe("Wave 18 Track A：自托管退出登录 + 沉浸阅读（Zen）+ 快�
 		expect(html).toContain("发送当前输入");
 		expect(html).toContain(">Escape<");
 		expect(html).toContain(">?<");
+		expect(html).toContain("/zen、/type");
 
 		expect(isShortcutInputTarget({ tagName: "INPUT" })).toBe(true);
 		expect(isShortcutInputTarget({ tagName: "textarea" })).toBe(true);

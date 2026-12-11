@@ -39,6 +39,7 @@ import type {
 	WritingView,
 } from "@dramaticer/protocol";
 import { HttpError, sendJson } from "./http.js";
+import { saveKnowledgeEdit } from "./memory-knowledge-write.js";
 import {
 	assertKnownKeys,
 	fieldError,
@@ -66,6 +67,23 @@ export async function handleMemoryRoute(
 	const head = () => store.getHead(storyId)?.id ?? null;
 
 	if (third === "memory") {
+		if (fourth === "knowledge" && parts.length === 4) {
+			requireMethod(method, ["POST"]);
+			requireStory(options.store, storyId);
+			const body = await readObjectBody(req, options.maxJsonBodyBytes);
+			try {
+				saveKnowledgeEdit(options, storyId, body);
+			} catch (error) {
+				if (error instanceof HttpError) throw error;
+				throw fieldError(
+					"knowledge",
+					error instanceof Error ? error.message : String(error),
+				);
+			}
+			const okResult: ApiOkResult = { ok: true };
+			sendJson(res, 200, okResult);
+			return true;
+		}
 		return handleMemoryLedgerRoute(
 			req,
 			res,

@@ -389,24 +389,27 @@ describe("场记任务", () => {
 			);
 		}
 
-		// 4. 步进窗口内前 10 轮（楼层数 2..20 < 6 + 16）前序楼层前缀严格单调只追加、100% 字节复现
+		// 4. 步进窗口内前 10 轮（楼层数 2..20 < 6 + 16）合并楼层块严格单调只追加、system 100% 字节复现
 		for (let i = 1; i < 10; i += 1) {
 			const prev = requests[i - 1] as LlmRequest;
 			const curr = requests[i] as LlmRequest;
-			const prevBp3 = prev.cacheBreakpoints?.bp3MessageIndex as number;
-			expect(curr.messages.slice(0, prevBp3 + 1)).toEqual(
-				prev.messages.slice(0, prevBp3 + 1),
-			);
+			expect(curr.messages[0]).toEqual(prev.messages[0]);
+			const prevMerged = prev.messages[1]?.content ?? "";
+			const currMerged = curr.messages[1]?.content ?? "";
+			expect(currMerged.startsWith(prevMerged)).toBe(true);
 		}
 
 		// 5. 第 11 轮（len=22 >= 6 + 16）按确定性公式前滚裁掉前 16 楼，第 12 轮与第 11 轮共享新锚点前缀
 		const r11 = requests[10] as LlmRequest;
 		const r12 = requests[11] as LlmRequest;
 		const r11Bp3 = r11.cacheBreakpoints?.bp3MessageIndex as number;
-		expect(r11Bp3).toBe(6);
-		expect(r12.messages.slice(0, r11Bp3 + 1)).toEqual(
-			r11.messages.slice(0, r11Bp3 + 1),
-		);
+		expect(r11Bp3).toBe(1);
+		expect(r12.messages[0]).toEqual(r11.messages[0]);
+		expect(
+			(r12.messages[1]?.content ?? "").startsWith(
+				r11.messages[1]?.content ?? "",
+			),
+		).toBe(true);
 
 		// 6. selectStridedFloorWindow 边界核验
 		const seq = Array.from({ length: 24 }, (_, idx) => idx);

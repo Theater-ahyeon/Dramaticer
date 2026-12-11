@@ -26,6 +26,8 @@ import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 
+import type { TurnAssemblyCache } from "./turn-types.js";
+
 export interface HistorySlotProviderOptions {
 	/** 最多带最近多少楼，默认 20。 */
 	readonly limit?: number;
@@ -41,6 +43,8 @@ export interface HistorySlotProviderOptions {
 	readonly regexFingerprint?: string;
 	/** 可选外部缓存实例（测试或按会话隔离时注入）。 */
 	readonly viewCache?: PromptViewCache;
+	/** 同一次 assemble 共享的派生计算缓存，避免重复对账。 */
+	readonly turnCache?: TurnAssemblyCache;
 }
 
 export const DEFAULT_HISTORY_LIMIT = 20;
@@ -78,11 +82,11 @@ export function createHistorySlotProvider(
 			const customStripTags =
 				options.customStripTags ??
 				readStoryCustomStripTags(store, request.storyId);
-			const reconciled = reconcileRollingArchiveForNode(
-				store,
-				request.storyId,
-				request.nodeId,
-				{
+			const cacheKey = `${request.nodeId}:${request.budgetTokens ?? ""}`;
+			const cachedReconciled = options.turnCache?.reconciledByKey.get(cacheKey);
+			const reconciled =
+				cachedReconciled ??
+				reconcileRollingArchiveForNode(store, request.storyId, request.nodeId, {
 					budgetTokens: request.budgetTokens,
 					estimator,
 					estimateNodeTokens: createPromptViewNodeTokenEstimator(
@@ -97,8 +101,10 @@ export function createHistorySlotProvider(
 							cache: options.viewCache,
 						},
 					),
-				},
-			);
+				});
+			if (cachedReconciled === undefined) {
+				options.turnCache?.reconciledByKey.set(cacheKey, reconciled);
+			}
 			const path = reconciled.window.path;
 			const positions = new Map(
 				path.map((node, index) => [node.id, index + 1] as const),
@@ -110,6 +116,10 @@ export function createHistorySlotProvider(
 					: reconciled.window.config.enabled
 						? windowNodes
 						: windowNodes.slice(-DEFAULT_HISTORY_LIMIT);
+			options.turnCache?.historyWindowNodeIdsByNodeId.set(
+				request.nodeId,
+				new Set(nodes.map((node) => node.id)),
+			);
 			const messages: ContextMessage[] = [];
 			const historyBlocks: CompiledHistoryBlock[] = [];
 			const items: ContextTraceItem[] = [];
@@ -195,6 +205,10 @@ export function createHistorySlotProvider(
 			);
 			const windowIds = new Set(nodes.map((node) => node.id));
 			const renderedIds = new Set(renderedNodes.map((entry) => entry.node.id));
+			options.turnCache?.renderedHistoryNodeIdsByNodeId.set(
+				request.nodeId,
+				renderedIds,
+			);
 			const anchorByTargetId = new Map<
 				string,
 				{ readonly sceneNumber: number; readonly block: SceneAnchorBlock }

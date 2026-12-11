@@ -26,6 +26,11 @@ import { createBackgroundUsageClient } from "./usage-client.js";
 export const MAX_BACKGROUND_JOB_ATTEMPTS = 2;
 export const DEFAULT_BACKGROUND_JOB_LIMIT = 20;
 export const MAX_BACKGROUND_JOB_LIMIT = 1_000;
+const RETIRED_BACKGROUND_JOB_KINDS: readonly string[] = [
+	"lore_prefilter",
+	"npc_agenda",
+	"gap_pass",
+];
 
 export interface EnqueueMissingJobsOptions {
 	readonly store: StoryStore;
@@ -65,6 +70,8 @@ export interface DrainBackgroundJobsOptions {
 	readonly sessionEnded?: boolean;
 	/** 取消本轮执行；正在跑的任务退回 pending，不消耗执行次数。 */
 	readonly signal?: AbortSignal;
+	/** 可选忙碌检查：在每条任务执行前判定该故事是否正有前台回合生成中，忙碌时主动避让中断。 */
+	readonly isStoryBusy?: (storyId: string) => boolean;
 	readonly now?: () => number;
 }
 
@@ -155,9 +162,11 @@ export async function drainBackgroundJobs(
 		),
 		now,
 	});
-	const headPath = store.getPathToHead(storyId);
+	const headId = store.getHeadState(storyId).headNodeId;
 	const activeNodeIds =
-		headPath.length === 0 ? null : new Set(headPath.map((node) => node.id));
+		headId === null
+			? null
+			: new Set(store.getPathMetaToNode(headId).map((n) => n.id));
 	const allPending = store.listBackgroundJobs({
 		storyId,
 		status: "pending",
@@ -175,9 +184,46 @@ export async function drainBackgroundJobs(
 	const budgetEvents: BackgroundBudgetEvent[] = [];
 	const runs: BackgroundJobRun[] = [];
 	let discarded = 0;
+	const retiredKinds = RETIRED_BACKGROUND_JOB_KINDS.filter(
+		(kind) => !registry.has(kind),
+	);
+	const toJobRun = (
+		job: BackgroundJob,
+		error: string | null = job.lastError,
+	): BackgroundJobRun => ({
+		jobId: job.id,
+		nodeId: job.nodeId,
+		kind: job.kind,
+		status: job.status,
+		attempts: job.attempts,
+		error,
+	});
+	if (retiredKinds.length > 0) {
+		const retiredPending = store.listBackgroundJobs({
+			storyId,
+			status: "pending",
+			kinds: retiredKinds,
+		});
+		const retiredAt = new Date(now()).toISOString();
+		for (const retiredJob of retiredPending) {
+			const stale = store.markBackgroundJobStale(
+				retiredJob.id,
+				`后台任务类型 ${retiredJob.kind} 已退役，已自动标为 stale`,
+				retiredAt,
+			);
+			discarded += 1;
+			runs.push(toJobRun(stale));
+		}
+	}
 	let processed = 0;
 	for (const job of pending) {
 		if (options.signal?.aborted) break;
+		if (
+			options.isStoryBusy?.(storyId) === true ||
+			store.getActiveStagingReplay(storyId) !== null
+		) {
+			break;
+		}
 		if (processed >= limit) break;
 		const type = registry.get(job.kind);
 		if (type === undefined) {
@@ -194,14 +240,7 @@ export async function drainBackgroundJobs(
 			);
 			discarded += 1;
 			processed += 1;
-			runs.push({
-				jobId: dropped.id,
-				nodeId: dropped.nodeId,
-				kind: dropped.kind,
-				status: dropped.status,
-				attempts: dropped.attempts,
-				error: dropped.lastError,
-			});
+			runs.push(toJobRun(dropped));
 			continue;
 		}
 		const category = resolveBackgroundBudgetCategory(job.kind, type);
@@ -233,14 +272,7 @@ export async function drainBackgroundJobs(
 					at: nowIso,
 				});
 				processed += 1;
-				runs.push({
-					jobId: capped.id,
-					nodeId: capped.nodeId,
-					kind: capped.kind,
-					status: capped.status,
-					attempts: capped.attempts,
-					error: capped.lastError,
-				});
+				runs.push(toJobRun(capped));
 				continue;
 			}
 			// 常规 2N 预算已耗尽时（含 regularLimit === 0），按优先级延后需要 LLM 的低优常规任务；0-LLM 记账任务放行。
@@ -311,14 +343,7 @@ export async function drainBackgroundJobs(
 					regularLimit: liveBudget.regularLimit,
 					at: new Date(now()).toISOString(),
 				});
-				runs.push({
-					jobId: deferred.id,
-					nodeId: deferred.nodeId,
-					kind: deferred.kind,
-					status: deferred.status,
-					attempts: deferred.attempts,
-					error: error.message,
-				});
+				runs.push(toJobRun(deferred, error.message));
 				continue;
 			}
 			if (isCasConflictError(error)) {
@@ -328,14 +353,7 @@ export async function drainBackgroundJobs(
 					new Date(now()).toISOString(),
 				);
 				discarded += 1;
-				runs.push({
-					jobId: stale.id,
-					nodeId: stale.nodeId,
-					kind: stale.kind,
-					status: stale.status,
-					attempts: stale.attempts,
-					error: stale.lastError,
-				});
+				runs.push(toJobRun(stale));
 				continue;
 			}
 			if (error instanceof BackgroundJobDeferredError) {
@@ -347,26 +365,12 @@ export async function drainBackgroundJobs(
 					job.id,
 					executedCalls ? { keepAttempt: true } : undefined,
 				);
-				runs.push({
-					jobId: deferred.id,
-					nodeId: deferred.nodeId,
-					kind: deferred.kind,
-					status: deferred.status,
-					attempts: deferred.attempts,
-					error: deferred.lastError,
-				});
+				runs.push(toJobRun(deferred));
 				continue;
 			}
 			if (options.signal?.aborted) {
 				const deferred = store.deferBackgroundJob(job.id);
-				runs.push({
-					jobId: deferred.id,
-					nodeId: deferred.nodeId,
-					kind: deferred.kind,
-					status: deferred.status,
-					attempts: deferred.attempts,
-					error: "本轮执行被取消，任务退回待办",
-				});
+				runs.push(toJobRun(deferred, "本轮执行被取消，任务退回待办"));
 				break;
 			}
 			consumeRetryIfNeeded();
@@ -396,14 +400,7 @@ export async function drainBackgroundJobs(
 					at: finishedAt,
 				});
 			}
-			runs.push({
-				jobId: failed.id,
-				nodeId: failed.nodeId,
-				kind: failed.kind,
-				status: failed.status,
-				attempts: failed.attempts,
-				error: failed.lastError,
-			});
+			runs.push(toJobRun(failed));
 			continue;
 		}
 		store.addBackgroundJobUsage(job.id, usage);
@@ -417,14 +414,7 @@ export async function drainBackgroundJobs(
 				new Date(now()).toISOString(),
 			);
 			discarded += 1;
-			runs.push({
-				jobId: stale.id,
-				nodeId: stale.nodeId,
-				kind: stale.kind,
-				status: stale.status,
-				attempts: stale.attempts,
-				error: stale.lastError,
-			});
+			runs.push(toJobRun(stale));
 			continue;
 		}
 		consumeRetryIfNeeded();
@@ -432,14 +422,7 @@ export async function drainBackgroundJobs(
 			job.id,
 			new Date(now()).toISOString(),
 		);
-		runs.push({
-			jobId: done.id,
-			nodeId: done.nodeId,
-			kind: done.kind,
-			status: done.status,
-			attempts: done.attempts,
-			error: done.lastError,
-		});
+		runs.push(toJobRun(done));
 	}
 	appendBackgroundBudgetEvents(store, storyId, budgetEvents);
 	if (enqueued.length === 0 && runs.length === 0 && budgetEvents.length === 0) {
@@ -479,21 +462,17 @@ export function isBackgroundJobStale(
 	job: BackgroundJob,
 ): boolean {
 	const currentHead = store.ports.nodes.getHeadState(job.storyId);
+	const headId = currentHead.headNodeId;
 	const pathIds = new Set(
-		store.getPathToHead(job.storyId).map((node) => node.id),
+		headId === null ? [] : store.getPathMetaToNode(headId).map((n) => n.id),
 	);
-	if (job.nodeId !== null) {
-		return pathIds.size > 0 && !pathIds.has(job.nodeId);
-	}
+	if (job.nodeId !== null) return pathIds.size > 0 && !pathIds.has(job.nodeId);
 	if (job.anchorNodeId !== null && job.anchorNodeId !== undefined) {
 		return !pathIds.has(job.anchorNodeId);
 	}
-	if (
+	return (
 		job.storyRevision !== null &&
 		job.storyRevision !== undefined &&
 		currentHead.headRevision !== job.storyRevision
-	) {
-		return true;
-	}
-	return false;
+	);
 }

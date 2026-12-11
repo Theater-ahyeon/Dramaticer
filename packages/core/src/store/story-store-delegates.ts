@@ -36,8 +36,182 @@ const CACHED_READ_METHODS: ReadonlySet<string> = new Set([
 	"getStoryValue",
 ]);
 
-const MUTATING_METHOD_RE =
-	/^(?:set|append|save|upsert|update|delete|create|insert|clear|replace|record|edit|swipe|archive|restore|invalidate|mark|enqueue|start|finish|fail|defer|commit|bump)/;
+/** 显式穷举 StoryStore 中所有会变更持久化状态的方法，写操作命中时立即清空当前读取作用域缓存。 */
+export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
+	// stories
+	"createStory",
+	"updateStoryTitle",
+	"archiveStory",
+	"restoreStory",
+	"insertStoryMedia",
+	"clearStoryMedia",
+	"saveCodePluginInstallation",
+	"deleteCodePluginInstallation",
+	"updateStorySettings",
+	"createContextTemplate",
+	"updateContextTemplate",
+	"deleteContextTemplate",
+	"setStoryValue",
+	"setAppValue",
+	// entities
+	"upsertEntity",
+	"addEntityAlias",
+	// nodesPort & nodes
+	"appendNode",
+	"setHead",
+	"swipeNode",
+	"appendReplyVariant",
+	"editNode",
+	"saveNodeMetadata",
+	"recordPreference",
+	// ledgerDiffsPort
+	"appendStateDiff",
+	"appendStateDiffs",
+	"deleteStateDiffs",
+	"invalidateStateSnapshots",
+	"saveStateSnapshot",
+	// playerEditsPort
+	"savePlayerEdit",
+	// ledger
+	"recordLedgerSettlement",
+	"upsertLedgerSettlement",
+	"insertLedgerChangeCard",
+	"upsertLedgerChangeCard",
+	"updateLedgerChangeCardStatus",
+	// scenes
+	"saveSceneAnalysis",
+	"saveMemoryEventQuotes",
+	"recordMemoryRejection",
+	"saveGapPassRun",
+	"saveSceneLog",
+	"saveSceneArchive",
+	"saveSceneControl",
+	"insertSummary",
+	"insertChapterCompression",
+	// director-lines
+	"saveDirectorNotes",
+	"saveDirectorLines",
+	"muteDirectorLine",
+	"unmuteDirectorLine",
+	"saveDirectorChapterReview",
+	"saveDirectorChapterPlan",
+	"insertPlotNotes",
+	"fulfillPlotNote",
+	"replaceDirectorCandidateActions",
+	"saveDirectorDecision",
+	// outline
+	"saveStoryBlueprint",
+	"saveStoryBlueprintBaseline",
+	"rollbackStoryBlueprint",
+	"createBlueprintSuggestionRequest",
+	"saveBlueprintSuggestions",
+	"acceptBlueprintSuggestion",
+	"rejectBlueprintSuggestion",
+	// openings
+	"saveOpeningPack",
+	"appendOpeningCandidates",
+	"chooseOpeningCandidate",
+	// memory
+	"appendNotebookVersion",
+	"insertMemoryEvents",
+	"recordEventExtractions",
+	"upsertEventExtraction",
+	"insertChunkVectors",
+	"markStaleVectorsIfModelChanged",
+	"requeueStaleEmbeddingsJobs",
+	"saveEntitySummaryCache",
+	// director-plan
+	"replaceDirectorPlan",
+	"mergeDirectorPlan",
+	"saveDirectorBeatState",
+	"upsertNpcAgendas",
+	"advanceNpcAgendas",
+	"recordAgendaClockTick",
+	"insertPendingWorldBeats",
+	"updatePendingWorldBeatStatus",
+	// lore
+	"replaceStoryRules",
+	"insertLoreEntries",
+	"updateLoreEntry",
+	"saveImportAuditEntries",
+	"setImportAuditEntryKind",
+	"setImportAuditEntryMemory",
+	"convertImportAuditPluginResidueToMemory",
+	"saveLorePrefilter",
+	// turns
+	"saveContextPack",
+	"clearContextPacks",
+	"saveTurnTrace",
+	"startTurnRun",
+	"appendTurnRunEvent",
+	"finishTurnRun",
+	"markInterruptedTurnRuns",
+	// assistant
+	"createAssistantConversation",
+	"createAssistantCompaction",
+	"appendAssistantMessage",
+	"updateAssistantConversation",
+	"setAssistantConversationStatus",
+	"startAssistantConversationRun",
+	"finishAssistantConversationRun",
+	"markInterruptedAssistantConversations",
+	"deleteAssistantConversation",
+	"appendAssistantEvent",
+	"createAssistantAction",
+	"setAssistantActionDecision",
+	// background
+	"enqueueMissingBackgroundJobs",
+	"enqueueStoryBackgroundJobs",
+	"requeueRunningBackgroundJobs",
+	"startBackgroundJob",
+	"addBackgroundJobUsage",
+	"finishBackgroundJob",
+	"failBackgroundJob",
+	"deferBackgroundJob",
+	"discardBackgroundJob",
+	"markBackgroundJobStale",
+	// replay
+	"createReplayRun",
+	"commitReplayRun",
+	"failReplayRun",
+	"markInterruptedReplayRuns",
+	"clearReplayStaleBranches",
+	// sandbox
+	"recordSandboxRejection",
+	"setSandboxStorageItem",
+	"removeSandboxStorageItem",
+	"clearSandboxStorage",
+	"purgeStorySandboxStorage",
+	// worldCodex
+	"upsertWorldAxiom",
+	"deleteWorldAxiom",
+	"upsertEntityProfile",
+	"deleteEntityProfile",
+	"upsertEntityRelation",
+	"deleteEntityRelation",
+	"upsertOpenThread",
+	"deleteOpenThread",
+	// personas
+	"createPersona",
+	"updatePersona",
+	"deletePersona",
+	// writingPresets
+	"createWritingPreset",
+	"updateWritingPreset",
+	"setDefaultWritingPreset",
+	"deleteWritingPreset",
+	// usage
+	"recordLlmUsage",
+]);
+
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+	return (
+		value !== null &&
+		(typeof value === "object" || typeof value === "function") &&
+		"then" in value &&
+		typeof value.then === "function"
+	);
+}
 
 function buildReadCacheKey(
 	name: string,
@@ -72,11 +246,28 @@ function buildReadCacheKey(
 }
 
 export function runWithStoreReadScope<T>(store: object, fn: () => T): T {
+	const guardSyncResult = (result: T, cache: Map<string, unknown>): T => {
+		if (isThenable(result)) {
+			cache.clear();
+			// 挂空处理防止被抛弃的 async 回调在微任务里二次触发 UnhandledPromiseRejection。
+			result.then(
+				() => {},
+				() => {},
+			);
+			throw new Error(
+				"StoryStore.withReadScope 仅支持同步回调，禁止跨 await 持有只读作用域",
+			);
+		}
+		return result;
+	};
 	const active = READ_SCOPE_STORAGE.getStore();
 	if (active !== undefined && active.store === store) {
-		return fn();
+		return guardSyncResult(fn(), active.cache);
 	}
-	return READ_SCOPE_STORAGE.run({ store, cache: new Map() }, fn);
+	const entry: ReadScopeEntry = { store, cache: new Map() };
+	return READ_SCOPE_STORAGE.run(entry, () =>
+		guardSyncResult(fn(), entry.cache),
+	);
 }
 
 export function invalidateActiveStoreReadScope(store: object): void {
@@ -279,6 +470,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"saveEntitySummaryCache",
 		"listEntitySummaryCache",
 		"searchVectors",
+		"searchVectorsAsync",
 		"searchChunks",
 	],
 	"director-plan": [
@@ -466,7 +658,7 @@ export function attachStoryStoreDelegates<
 							}
 							return value;
 						}
-						if (MUTATING_METHOD_RE.test(name)) {
+						if (MUTATING_STORE_METHODS.has(name)) {
 							scope.cache.clear();
 						}
 					}

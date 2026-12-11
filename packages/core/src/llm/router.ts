@@ -357,6 +357,9 @@ export class LlmRouter implements LlmStreamingClient {
 					...(input.request.promptCacheKey === undefined
 						? {}
 						: { promptCacheKey: input.request.promptCacheKey }),
+					...(input.request.responseFormat === undefined
+						? {}
+						: { responseFormat: input.request.responseFormat }),
 					signal: input.request.signal,
 				};
 				let attemptText = "";

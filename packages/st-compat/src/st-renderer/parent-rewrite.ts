@@ -948,7 +948,14 @@ export function findJsScriptClose(
 		}
 		if (ch === "/" && next === "/") {
 			i += 2;
-			while (i < len && source[i] !== "\n" && source[i] !== "\r") i += 1;
+			while (i < len && source[i] !== "\n" && source[i] !== "\r") {
+				if (source[i] === "<" && source[i + 1] === "/") {
+					const closeMatch = /^<\/script\s*>/i.exec(source.slice(i));
+					if (closeMatch !== null)
+						return { bodyEnd: i, closeEnd: i + closeMatch[0].length };
+				}
+				i += 1;
+			}
 			continue;
 		}
 		if (ch === "/" && next === "*") {

@@ -11,14 +11,14 @@
 | `@biomejs/biome` | 根目录 | dev | lint 与格式化 |
 | `@types/node` | 根目录 | dev | Node 类型 |
 | `better-sqlite3` | `packages/core` | runtime | SQLite 与 FTS5（ADR-0001） |
-| `better-sqlite3` | `packages/st-compat` | runtime | ACU 对照组在内存 SQLite 里重放表格更新 |
-| `@types/better-sqlite3` | `packages/core`、`packages/st-compat` | dev | 类型 |
+| `better-sqlite3` | `packages/st-compat`、`packages/eval` | runtime | ACU 对照组在内存 SQLite 里重放表格更新 |
+| `@types/better-sqlite3` | `packages/core`、`packages/st-compat`、`packages/eval` | dev | 类型 |
 | `@earendil-works/pi-ai` | `packages/core` | runtime | 模型层：流式生成、思考内容、用量与中止（ADR-0009） |
 | `@earendil-works/pi-ai` | 根目录 | dev | `spikes/pi/` 的验证脚本使用（ADR-0009） |
 | `@earendil-works/pi-agent-core` | 根目录 | dev | `spikes/pi/` 验证钩子使用；运行时执行器由 `packages/core` 自己实现（ADR-0022） |
 | `yaml` | `packages/core` | runtime | 解析 `data/channels.yaml` 与 `data/images.yaml` 配置 |
 | `yaml` | `packages/visual-stage` | runtime | 解析 `data/images.yaml` 配置 |
-| `yaml` | `packages/st-compat` | runtime | 改写沙箱 ST 的 `config.yaml` 并保留原有键与注释（C-T01.b） |
+| `yaml` | `packages/st-compat`、`packages/eval` | runtime | 改写沙箱 ST 的 `config.yaml` 并保留原有键与注释（C-T01.b） |
 | `ejs` | `packages/st-compat` | runtime | ST-Prompt-Template 的模板语法与编译（Apache-2.0，ADR-0111） |
 | `lodash` | `packages/st-compat` | runtime | EJS 变量的路径读写与深合语义（MIT，ADR-0111） |
 | `vue` | `packages/st-compat` | runtime | 为重度酒馆角色卡沙箱提供离线内置 `window.Vue`（Vue 3 全局生产构建，仅经 `/sandbox-assets/` 按需注入 iframe，零首屏增量，MIT，ADR-0174） |
@@ -31,7 +31,7 @@
 | `semver` | `packages/core` | runtime | 卡片与玩法包的插件版本范围匹配（ADR-0089） |
 | `@types/semver` | `packages/core` | dev | `semver` 的类型声明 |
 | `tar` | `packages/core` | runtime | 解包 npm 来源的插件 tarball；测试里也用来生成 fixture tarball（ADR-0093） |
-| `fflate` | `packages/core`、`packages/st-compat` | runtime | 解包 zip 来源的代码插件（ADR-0093）与 `.charx` V3 ZIP 角色卡 |
+| `fflate` | `packages/core`、`packages/st-compat`、`packages/eval` | runtime | 解包 zip 来源的代码插件（ADR-0093）与 `.charx` V3 ZIP 角色卡 |
 | `@standard-schema/spec` | `packages/core` | runtime | 插件配置 schema 的类型来源（ADR-0087）；只出现在公开类型声明里，不引入运行时代码 |
 | `sqlite-vec` | `packages/core` | runtime | 块向量的 vec0 虚拟表与 KNN 检索（DESIGN §13） |
 | `png-chunks-extract` | `packages/st-compat` | runtime | 解析角色卡 PNG 的块（ADR-0003） |
@@ -46,4 +46,4 @@
 | `@types/react` | `packages/web` | dev | React 类型 |
 | `@types/react-dom` | `packages/web` | dev | React DOM 类型 |
 | `@playwright/test` | `packages/web` | dev | 端到端测试运行器与浏览器断言（R5-T12） |
-| `@playwright/test` | `packages/st-compat` | dev | 驱动沙箱 ST 前端逐个组合触发生成（C-T01.b.c） |
+| `@playwright/test` | `packages/eval` | dev | 驱动沙箱 ST 前端逐个组合触发生成（C-T01.b.c） |

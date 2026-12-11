@@ -122,8 +122,8 @@ describe("Wave 3B 前端组件与客户端契约", () => {
 		);
 		expect(assistantHtml).toContain('role="menu"');
 		expect(assistantHtml).toContain('role="menuitem"');
-		expect(assistantHtml).toContain("存档点 · 决战前夜");
-		expect(assistantHtml).toContain("管理存档点");
+		expect(assistantHtml).toContain("★ 标记 · 决战前夜");
+		expect(assistantHtml).toContain("管理标记");
 		expect(assistantHtml).toContain("从这里分叉为新故事");
 
 		const userHtml = renderToStaticMarkup(
@@ -159,7 +159,7 @@ describe("Wave 3B 前端组件与客户端契约", () => {
 		);
 		expect(userHtml).toContain('role="menu"');
 		expect(userHtml).toContain('role="menuitem"');
-		expect(userHtml).toContain("设为存档点");
+		expect(userHtml).toContain("标记节点");
 		expect(userHtml).toContain("从这里分叉为新故事");
 	});
 
@@ -203,11 +203,11 @@ describe("Wave 3B 前端组件与客户端契约", () => {
 				/>
 			</MemoryRouter>,
 		);
-		expect(html).toContain("仅看存档点 (1)");
-		expect(html).toContain("存档点 · 雨夜开篇");
-		expect(html).toContain("重命名存档点");
-		expect(html).toContain("删除存档点");
-		expect(html).toContain("设为存档点");
+		expect(html).toContain("仅看标记 (1)");
+		expect(html).toContain("★ 标记 · 雨夜开篇");
+		expect(html).toContain("重命名标记");
+		expect(html).toContain("删除标记");
+		expect(html).toContain("标记节点");
 		expect(html).toContain("分叉为新故事");
 	});
 

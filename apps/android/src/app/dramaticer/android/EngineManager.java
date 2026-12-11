@@ -15,8 +15,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -35,6 +39,11 @@ import java.util.zip.ZipInputStream;
 public final class EngineManager {
     private static final String TAG = "DramaticerEngine";
     private static final Pattern LOOPBACK_URL = Pattern.compile("http://127\\.0\\.0\\.1:\\d+");
+    private static final int PREFERRED_PORT_START = 18787;
+    private static final int PREFERRED_PORT_END = 18799;
+    private static final String SHUTDOWN_TOKEN_ENV = "DRAMATICER_SHUTDOWN_TOKEN";
+    private static final String SHUTDOWN_TOKEN_HEADER = "X-Dramaticer-Shutdown-Token";
+    private static final long GRACEFUL_SHUTDOWN_WAIT_MS = 5000L;
     private static final EngineManager INSTANCE = new EngineManager();
 
     public enum State {
@@ -58,6 +67,7 @@ public final class EngineManager {
     private volatile String runningUrl = null;
     private final AtomicBoolean resumeProbeInFlight = new AtomicBoolean(false);
     private Process childProcess = null;
+    private String shutdownToken = null;
     private Thread bootThread = null;
 
     private EngineManager() {}
@@ -177,21 +187,34 @@ public final class EngineManager {
     }
 
     public void stop() {
+        final Process proc;
+        final String url;
+        final String token;
         synchronized (lock) {
-            Process proc = childProcess;
+            proc = childProcess;
+            url = runningUrl;
+            token = shutdownToken;
             childProcess = null;
-            if (proc != null) {
-                try {
+            shutdownToken = null;
+        }
+        if (proc != null) {
+            try {
+                boolean requested = false;
+                if (proc.isAlive() && url != null && token != null && !token.isEmpty()) {
+                    requested = requestGracefulShutdown(url, token);
+                }
+                long waitMs = requested ? GRACEFUL_SHUTDOWN_WAIT_MS : 500L;
+                if (!proc.waitFor(waitMs, TimeUnit.MILLISECONDS)) {
                     proc.destroy();
-                    if (!proc.waitFor(2500, TimeUnit.MILLISECONDS)) {
+                    if (!proc.waitFor(2000L, TimeUnit.MILLISECONDS)) {
                         proc.destroyForcibly();
                     }
-                } catch (Exception e) {
-                    Log.w(TAG, "停止本地引擎进程时出错", e);
                 }
+            } catch (Exception e) {
+                Log.w(TAG, "停止本地引擎进程时出错", e);
             }
-            updateState(State.STOPPED, "本地引擎已停止", null);
         }
+        updateState(State.STOPPED, "本地引擎已停止", null);
     }
 
     private static boolean isProcessAlive(Process proc) {
@@ -224,13 +247,16 @@ public final class EngineManager {
 
             updateState(State.STARTING, "正在启动本地 Dramaticer 引擎…", null);
 
+            int targetPort = selectPreferredPort();
+            String token = generateShutdownToken();
+
             List<String> cmd = new ArrayList<>();
             cmd.add(nodeBin.getAbsolutePath());
             cmd.add(cliJs.getAbsolutePath());
             cmd.add("--host");
             cmd.add("127.0.0.1");
             cmd.add("--port");
-            cmd.add("0");
+            cmd.add(String.valueOf(targetPort));
             cmd.add("--db");
             cmd.add(new File(dataDir, "dramaticer.db").getAbsolutePath());
             cmd.add("--env");
@@ -251,6 +277,7 @@ public final class EngineManager {
             Map<String, String> env = pb.environment();
             env.put("LD_LIBRARY_PATH", nativeLibDir);
             env.put("DRAMATICER_SQLITE_DRIVER", "node");
+            env.put(SHUTDOWN_TOKEN_ENV, token);
             env.put("HOME", dataDir.getAbsolutePath());
             env.put("TMPDIR", ctx.getCacheDir().getAbsolutePath());
             env.put("NODE_NO_WARNINGS", "1");
@@ -262,6 +289,7 @@ public final class EngineManager {
             Process proc = pb.start();
             synchronized (lock) {
                 childProcess = proc;
+                shutdownToken = token;
             }
 
             final String[] detectedUrl = new String[1];
@@ -347,6 +375,7 @@ public final class EngineManager {
                     synchronized (lock) {
                         if (childProcess == monitored) {
                             childProcess = null;
+                            shutdownToken = null;
                             String errText;
                             synchronized (stderrTail) {
                                 errText = stderrTail.toString().trim();
@@ -431,6 +460,65 @@ public final class EngineManager {
             // 可选 CA 证书缺失时由系统默认兜底
         }
         writeTextFile(marker, expectedVersion + "\n");
+    }
+
+    private static int selectPreferredPort() {
+        byte[] loopbackBytes = new byte[] { 127, 0, 0, 1 };
+        for (int port = PREFERRED_PORT_START; port <= PREFERRED_PORT_END; port++) {
+            try (ServerSocket socket = new ServerSocket()) {
+                socket.setReuseAddress(true);
+                socket.bind(new InetSocketAddress(InetAddress.getByAddress(loopbackBytes), port), 1);
+                return port;
+            } catch (IOException ignored) {
+                // 端口已被占用，继续尝试下一候选端口
+            }
+        }
+        return 0;
+    }
+
+    private static String generateShutdownToken() {
+        byte[] bytes = new byte[32];
+        new SecureRandom().nextBytes(bytes);
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >>> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
+    }
+
+    private static boolean requestGracefulShutdown(String baseUrl, String token) {
+        if (baseUrl == null || token == null || token.isEmpty()) {
+            return false;
+        }
+        final boolean[] ok = new boolean[] { false };
+        Thread reqThread = new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(baseUrl + "/api/system/shutdown");
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setConnectTimeout(500);
+                conn.setReadTimeout(800);
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty(SHUTDOWN_TOKEN_HEADER, token);
+                conn.setFixedLengthStreamingMode(0);
+                conn.setDoOutput(false);
+                int code = conn.getResponseCode();
+                ok[0] = (code == 200 || code == 204);
+            } catch (IOException e) {
+                Log.w(TAG, "发送优雅停服请求失败", e);
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }, "dramaticer-shutdown-http");
+        reqThread.setDaemon(true);
+        reqThread.start();
+        try {
+            reqThread.join(1000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return ok[0];
     }
 
     private static boolean probeHealth(String baseUrl) {

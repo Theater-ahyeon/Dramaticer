@@ -3,6 +3,7 @@
 	"references": [
 		{ "path": "packages/canon" },
 		{ "path": "packages/core" },
+		{ "path": "packages/eval" },
 		{ "path": "packages/protocol" },
 		{ "path": "packages/server" },
 		{ "path": "packages/st-compat" },

@@ -222,6 +222,7 @@ export type StoryStoreMethods = Pick<
 		| "saveEntitySummaryCache"
 		| "listEntitySummaryCache"
 		| "searchVectors"
+		| "searchVectorsAsync"
 		| "searchChunks"
 	> &
 	Pick<

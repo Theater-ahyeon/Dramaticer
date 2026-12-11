@@ -45,6 +45,7 @@ export { parseChannelsConfig } from "./channels-parse.js";
 export {
 	applyChannelsUpdate,
 	readChannelsKeyRefs,
+	readRawVertexCredentialPaths,
 	setModelProbeInText,
 	writeModelProbe,
 } from "./channels-write.js";

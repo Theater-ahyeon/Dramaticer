@@ -846,6 +846,13 @@ describe("POST /api/stories/:id/turns", () => {
 			},
 			{ text: "山门在山顶。" },
 		]);
+		running.store.appendNode({
+			id: "n-greeting",
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "山门静立在云雾深处。",
+		});
 		running.store.updateStorySettings("s1", {
 			structuredOutput: "function-call",
 		});

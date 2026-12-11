@@ -186,6 +186,143 @@ describe("Phase 1b 传输压缩、静态缓存、SSE 失效总线与首屏 boots
 		expect(headPath.headNodeId).toBe(nodeIds[65]);
 	});
 
+	it("bootstrap 附带 story.sourceKind / hasCardFrontend 与 assistantSummary（运行态与待确认总数），变更卡发布 assistant.updated", async () => {
+		const { running } = await startTestServer();
+		const blank = running.store.createStory({ title: "空白故事" });
+		const blankBootRes = await fetch(
+			`${running.origin}/api/stories/${blank.id}/bootstrap`,
+		);
+		expect(blankBootRes.status).toBe(200);
+		const blankBoot = (await blankBootRes.json()) as StoryBootstrapView;
+		expect(blankBoot.story.sourceKind).toBe("blank");
+		expect(blankBoot.story.hasCardFrontend).toBe(false);
+		expect(blankBoot.assistantSummary).toEqual({
+			running: false,
+			failed: false,
+			pendingActions: 0,
+			conversationId: null,
+		});
+
+		const cardStory = running.store.createStory({ title: "卡面与原著故事" });
+		running.store.appendNode({
+			storyId: cardStory.id,
+			parentId: null,
+			role: "assistant",
+			raw: "开局正文",
+		});
+		running.store.setStoryValue(cardStory.id, "card", { name: "测试角色卡" });
+		running.store.setStoryValue(cardStory.id, "sandbox.detectedDomains", [
+			"cdn.example.com",
+		]);
+		const cardBootRes = await fetch(
+			`${running.origin}/api/stories/${cardStory.id}/bootstrap`,
+		);
+		const cardBoot = (await cardBootRes.json()) as StoryBootstrapView;
+		expect(cardBoot.story.sourceKind).toBe("card");
+		expect(cardBoot.story.hasCardFrontend).toBe(true);
+
+		const nowIso = new Date().toISOString();
+		running.store.extensionDb
+			.prepare(
+				"INSERT INTO canon_books (id, title, encoding, char_count, chapter_count, created_at) VALUES (?, ?, 'utf-8', 100, 1, ?)",
+			)
+			.run("book-1", "测试原著", nowIso);
+		running.store.extensionDb
+			.prepare(
+				"INSERT INTO canon_chapters (id, book_id, ordinal, title, kind, paragraphs, paragraph_count, char_count, created_at) VALUES (?, ?, 1, '第一章', 'chapter', '[\"正文\"]', 1, 100, ?)",
+			)
+			.run("chap-1", "book-1", nowIso);
+		const eventInfo = running.store.extensionDb
+			.prepare(
+				"INSERT INTO canon_events (book_id, chapter_id, chapter_ordinal, seq, title, summary, digest, paragraph_start, paragraph_end, created_at) VALUES (?, ?, 1, 1, '开篇事件', '摘要', '简述', 1, 1, ?)",
+			)
+			.run("book-1", "chap-1", nowIso);
+		running.store.extensionDb
+			.prepare(
+				"INSERT INTO story_canon (story_id, book_id, start_event_id, start_chapter_ordinal, identity_kind, player_entity_name, created_at) VALUES (?, ?, ?, 1, 'custom', '林默', ?)",
+			)
+			.run(cardStory.id, "book-1", Number(eventInfo.lastInsertRowid), nowIso);
+		const conv = running.store.createAssistantConversation({
+			storyId: cardStory.id,
+			skill: "guide",
+		});
+		running.store.setAssistantConversationStatus(conv.id, "running");
+		running.store.createAssistantAction({
+			conversationId: conv.id,
+			storyId: cardStory.id,
+			kind: "settings",
+			summary: "待审阅助手动作",
+			payload: { budgetTokens: 18_000 },
+		});
+
+		const sseController = new AbortController();
+		const sseRes = await fetch(
+			`${running.origin}/api/events?storyId=${encodeURIComponent(cardStory.id)}`,
+			{ signal: sseController.signal },
+		);
+		const reader = sseRes.body?.getReader();
+		expect(reader).toBeDefined();
+		const decoder = new TextDecoder();
+		let sseBuf = "";
+		const readUntil = async (needle: string): Promise<string> => {
+			for (let tries = 0; tries < 20; tries++) {
+				if (sseBuf.includes(needle)) return sseBuf;
+				const next = await reader?.read();
+				if (next === undefined || next.done) break;
+				sseBuf += decoder.decode(next.value, { stream: true });
+			}
+			return sseBuf;
+		};
+		await readUntil("event: connected");
+
+		const createPropRes = await fetch(
+			`${running.origin}/api/stories/${cardStory.id}/proposals`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					text: "玩家提案",
+					diffs: [
+						{
+							op: "set",
+							path: ["character", "凛", "location"],
+							value: "屋顶",
+						},
+					],
+				}),
+			},
+		);
+		expect(createPropRes.status).toBe(201);
+		await readUntil("event: assistant.updated");
+
+		const canonBootRes = await fetch(
+			`${running.origin}/api/stories/${cardStory.id}/bootstrap`,
+		);
+		const canonBoot = (await canonBootRes.json()) as StoryBootstrapView;
+		expect(canonBoot.story.sourceKind).toBe("canon");
+		expect(canonBoot.story.hasCardFrontend).toBe(true);
+		expect(canonBoot.assistantSummary).toEqual({
+			running: true,
+			failed: false,
+			pendingActions: 2,
+			conversationId: conv.id,
+		});
+
+		running.store.setAssistantConversationStatus(conv.id, "failed");
+		const failedBootRes = await fetch(
+			`${running.origin}/api/stories/${cardStory.id}/bootstrap`,
+		);
+		const failedBoot = (await failedBootRes.json()) as StoryBootstrapView;
+		expect(failedBoot.assistantSummary).toEqual({
+			running: false,
+			failed: true,
+			pendingActions: 2,
+			conversationId: conv.id,
+		});
+
+		sseController.abort();
+	});
+
 	it("GET /api/events 推送 connected 与按 storyId 过滤的 story.updated 事件", async () => {
 		const { running } = await startTestServer();
 		const s1 = running.store.createStory({ title: "故事一" });

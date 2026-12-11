@@ -440,6 +440,9 @@ fn main() {
                     "toggle_close_action" => {
                         let next_prefs = if let Ok(mut guard) = prefs_for_menu.lock() {
                             guard.close_action = guard.close_action.toggled();
+                            let disk_prefs = load_desktop_prefs(manager_for_menu.data_dir());
+                            guard.preferred_port = disk_prefs.preferred_port;
+                            guard.last_port = disk_prefs.last_port;
                             *guard
                         } else {
                             return;

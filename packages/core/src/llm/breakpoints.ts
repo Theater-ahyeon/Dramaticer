@@ -1,3 +1,4 @@
+import { hashDeterministicHex } from "../domain/compiled-turn.js";
 import {
 	type CacheRetention,
 	DEFAULT_CACHE_RETENTION,
@@ -5,6 +6,7 @@ import {
 	type LlmMessage,
 } from "../domain/llm.js";
 import { isJsonObject } from "../json.js";
+import { createTokenEstimator } from "../tokens.js";
 
 export type { CacheRetention };
 export { DEFAULT_CACHE_RETENTION };
@@ -80,6 +82,84 @@ export interface GeminiExplicitCacheRef {
 	readonly cachedContentsCount?: number;
 }
 
+export const GEMINI_EXPLICIT_CACHE_MIN_TOKENS = 32_000;
+
+export interface GeminiExplicitCacheHook {
+	resolveCachedContent(input: {
+		readonly api: LlmChannelApi;
+		readonly baseUrl: string;
+		readonly modelId: string;
+		readonly prefixHash: string;
+		readonly prefixMessages: readonly LlmMessage[];
+		readonly estimatedTokens: number;
+	}): GeminiExplicitCacheRef | null;
+}
+
+export interface GeminiContextCacheEligibility {
+	readonly eligible: boolean;
+	readonly reason:
+		| "not_gemini"
+		| "retention_none"
+		| "below_threshold"
+		| "eligible";
+	readonly estimatedTokens: number;
+	readonly prefixMessageCount: number;
+	readonly prefixHash: string | null;
+}
+
+export function evaluateGeminiContextCacheEligibility(input: {
+	readonly api: LlmChannelApi;
+	readonly messages: readonly LlmMessage[];
+	readonly breakpoints?: LlmCacheBreakpoints | null;
+	readonly cacheRetention?: CacheRetention;
+}): GeminiContextCacheEligibility {
+	const none = (
+		reason: GeminiContextCacheEligibility["reason"],
+		estimatedTokens = 0,
+		prefixMessageCount = 0,
+	): GeminiContextCacheEligibility => ({
+		eligible: false,
+		reason,
+		estimatedTokens,
+		prefixMessageCount,
+		prefixHash: null,
+	});
+	if (input.api !== "google-generative-ai" && input.api !== "google-vertex") {
+		return none("not_gemini");
+	}
+	if ((input.cacheRetention ?? DEFAULT_CACHE_RETENTION) === "none") {
+		return none("retention_none");
+	}
+	const bpEnd =
+		input.breakpoints?.bp3MessageIndex ??
+		input.breakpoints?.bp2MessageIndex ??
+		input.breakpoints?.bp1MessageIndex ??
+		-1;
+	const prefixCount =
+		bpEnd >= 0 ? Math.min(input.messages.length, bpEnd + 1) : 0;
+	if (prefixCount === 0) return none("below_threshold");
+	const estimator = createTokenEstimator({
+		cjkCharsPerToken: 1.0,
+		otherCharsPerToken: 4,
+	});
+	const prefix = input.messages.slice(0, prefixCount);
+	const estimatedTokens = prefix.reduce((s, m) => s + estimator(m.content), 0);
+	if (estimatedTokens <= GEMINI_EXPLICIT_CACHE_MIN_TOKENS) {
+		return none("below_threshold", estimatedTokens, prefixCount);
+	}
+	const prefixHash = hashDeterministicHex(
+		prefix.map((m) => `${m.role}:${m.content}`).join("\n---\n"),
+		24,
+	);
+	return {
+		eligible: true,
+		reason: "eligible",
+		estimatedTokens,
+		prefixMessageCount: prefixCount,
+		prefixHash,
+	};
+}
+
 export interface ApplyBreakpointsOptions {
 	readonly cacheRetention?: CacheRetention;
 	readonly geminiCachedContent?: GeminiExplicitCacheRef | null;
@@ -102,11 +182,16 @@ function isNonEmptyMessage(msg: LlmMessage): boolean {
  * 并为 Anthropic / Gemini 记录 BP1 / BP2 / BP3 在序列化消息中的精确位置。
  * `openai-completions` 仍不注入任何 `cache_control`（`plan: null`），但同样保护历史/热后缀 `system` 不被上提。
  */
+export interface PrepareBreakpointsOptions {
+	readonly openRouterAnthropic?: boolean;
+	readonly supportsMidConvoSystemMessages?: boolean;
+}
+
 export function prepareBreakpointMessages(
 	messages: readonly LlmMessage[],
 	breakpoints: LlmCacheBreakpoints | null | undefined,
 	api: LlmChannelApi,
-	options?: { readonly openRouterAnthropic?: boolean },
+	options?: PrepareBreakpointsOptions,
 ): PreparedBreakpointMessages {
 	const mode = resolveChannelCacheMode(api, options);
 	if (breakpoints === undefined || breakpoints === null) {
@@ -133,79 +218,141 @@ export function prepareBreakpointMessages(
 			? breakpoints.bp3MessageIndex
 			: archiveEnd;
 
+	const supportsMidConvoSystem =
+		options?.supportsMidConvoSystemMessages === true &&
+		mode !== "anthropic" &&
+		mode !== "openrouter-anthropic" &&
+		mode !== "gemini";
+
 	const pushHotSuffix = (
 		target: LlmMessage[],
-		msg: LlmMessage,
-		prevConverted: boolean,
-	): boolean => {
-		if (msg.role === "system") {
-			const text = msg.content;
-			if (text.trim().length === 0) return prevConverted;
-			if (prevConverted && target.length > 0) {
+		hotMessages: readonly LlmMessage[],
+	): void => {
+		const pendingSystem: string[] = [];
+		let prevHotUser = false;
+		const flushSystemForMidConvo = (): void => {
+			const joined = pendingSystem.join("\n\n").trim();
+			pendingSystem.length = 0;
+			if (joined.length === 0) return;
+			target.push({ role: "system", content: joined });
+			prevHotUser = false;
+		};
+		const pushMergedUser = (content: string): void => {
+			if (prevHotUser && target.length > 0) {
 				const prev = target[target.length - 1];
 				if (prev !== undefined && prev.role === "user") {
 					target[target.length - 1] = {
 						role: "user",
-						content: `${prev.content}\n\n${text}`,
+						content: `${prev.content}\n\n${content}`,
 					};
-					return true;
+					return;
 				}
 			}
-			target.push({ role: "user", content: text });
-			return true;
+			target.push({ role: "user", content });
+			prevHotUser = true;
+		};
+
+		for (const msg of hotMessages) {
+			if (msg.role === "system") {
+				if (msg.content.trim().length > 0) {
+					pendingSystem.push(msg.content);
+				}
+				continue;
+			}
+			if (supportsMidConvoSystem) {
+				flushSystemForMidConvo();
+				if (msg.role === "user") {
+					pushMergedUser(msg.content);
+				} else {
+					target.push(msg);
+					prevHotUser = false;
+				}
+				continue;
+			}
+			if (msg.role === "user") {
+				const ctx = pendingSystem.join("\n\n").trim();
+				pendingSystem.length = 0;
+				const content =
+					ctx.length > 0
+						? `<context>\n${ctx}\n</context>\n\n${msg.content}`
+						: msg.content;
+				pushMergedUser(content);
+				continue;
+			}
+			const ctx = pendingSystem.join("\n\n").trim();
+			pendingSystem.length = 0;
+			if (ctx.length > 0) {
+				pushMergedUser(`<context>\n${ctx}\n</context>`);
+			}
+			target.push(msg);
+			prevHotUser = false;
 		}
-		target.push(msg);
-		return false;
+		if (pendingSystem.length > 0) {
+			if (supportsMidConvoSystem) {
+				flushSystemForMidConvo();
+			} else {
+				const ctx = pendingSystem.join("\n\n").trim();
+				pendingSystem.length = 0;
+				if (ctx.length > 0) {
+					pushMergedUser(`<context>\n${ctx}\n</context>`);
+				}
+			}
+		}
 	};
 
-	if (mode === "none" || mode === "openrouter-anthropic") {
+	const pushHistoryBlockMessage = (
+		target: LlmMessage[],
+		msg: LlmMessage,
+		historyStartIndex: number,
+	): void => {
+		if (msg.role === "system" && msg.content.trim().length === 0) {
+			return;
+		}
+		const converted: LlmMessage =
+			msg.role === "system" ? { role: "user", content: msg.content } : msg;
+		if (converted.role === "user" && target.length > historyStartIndex) {
+			const prev = target[target.length - 1];
+			if (prev !== undefined && prev.role === "user") {
+				const prevText = prev.content;
+				const nextText = converted.content;
+				const content =
+					prevText.trim().length === 0
+						? nextText
+						: nextText.trim().length === 0
+							? prevText
+							: `${prevText}\n\n${nextText}`;
+				target[target.length - 1] = { role: "user", content };
+				return;
+			}
+		}
+		target.push(converted);
+	};
+
+	if (mode === "none") {
 		const rewrittenNone: LlmMessage[] = [];
-		let prevHotConverted = false;
-		for (let i = 0; i < len; i += 1) {
+		let noneHistoryStart = -1;
+		for (let i = 0; i <= historyEnd && i < len; i += 1) {
 			const msg = messages[i];
 			if (msg === undefined) continue;
 			if (i <= archiveEnd) {
 				rewrittenNone.push(msg);
 				continue;
 			}
-			if (i <= historyEnd) {
-				rewrittenNone.push(
-					msg.role === "system" ? { role: "user", content: msg.content } : msg,
-				);
-				continue;
-			}
-			prevHotConverted = pushHotSuffix(rewrittenNone, msg, prevHotConverted);
+			if (noneHistoryStart === -1) noneHistoryStart = rewrittenNone.length;
+			pushHistoryBlockMessage(rewrittenNone, msg, noneHistoryStart);
 		}
-		if (mode === "none") {
-			return { messages: rewrittenNone, plan: null };
-		}
-		return {
-			messages: rewrittenNone,
-			plan: {
-				hasBp1: breakpoints.bp1MessageIndex !== null && coldEnd >= 0,
-				hasBp2: breakpoints.bp2MessageIndex !== null && archiveEnd > coldEnd,
-				hasBp3: breakpoints.bp3MessageIndex !== null && historyEnd > archiveEnd,
-				bp1Index: coldEnd >= 0 ? coldEnd : undefined,
-				bp2Index: archiveEnd > coldEnd ? archiveEnd : undefined,
-				bp3Index: historyEnd > archiveEnd ? historyEnd : undefined,
-				coldSystemTexts: [],
-				archiveSystemTexts: [],
-				coldNonSysCount: 0,
-				archiveNonSysCount: 0,
-				historyNonSysCount: 0,
-			},
-		};
+		pushHotSuffix(rewrittenNone, messages.slice(Math.max(0, historyEnd + 1)));
+		return { messages: rewrittenNone, plan: null };
 	}
 
 	const coldSystemTexts: string[] = [];
 	const archiveSystemTexts: string[] = [];
 	let coldNonSysCount = 0;
 	let archiveNonSysCount = 0;
-	let historyNonSysCount = 0;
+	let historyZoneStart = -1;
 
 	const rewritten: LlmMessage[] = [];
-	let prevHotConverted = false;
-	for (let i = 0; i < len; i += 1) {
+	for (let i = 0; i <= historyEnd && i < len; i += 1) {
 		const msg = messages[i];
 		if (msg === undefined) continue;
 		if (i <= coldEnd) {
@@ -230,27 +377,37 @@ export function prepareBreakpointMessages(
 			}
 			continue;
 		}
-		if (i <= historyEnd) {
-			if (msg.role === "system") {
-				// 避免 history 内的异常 system 被 collapseSystemMessages 提到冷前缀
-				if (msg.content.trim().length > 0) historyNonSysCount += 1;
-				rewritten.push({ role: "user", content: msg.content });
-			} else {
-				if (isNonEmptyMessage(msg)) historyNonSysCount += 1;
-				rewritten.push(msg);
-			}
-			continue;
-		}
-		// hotSuffix（> prefixEnd）：连续 system 合并为单条 user，防止多条碎 user 违背严格轮替模板并保护冷前缀
-		prevHotConverted = pushHotSuffix(rewritten, msg, prevHotConverted);
+		if (historyZoneStart === -1) historyZoneStart = rewritten.length;
+		// 避免 history 内的异常 system 被 collapseSystemMessages 提到冷前缀，并合并相邻 user 块（如 SceneAnchorBlock + user）
+		pushHistoryBlockMessage(rewritten, msg, historyZoneStart);
 	}
+	const historyNonSysCount =
+		historyZoneStart === -1
+			? 0
+			: rewritten.slice(historyZoneStart).filter(isNonEmptyMessage).length;
+	const rewrittenHistoryEnd =
+		historyZoneStart === -1 ? -1 : rewritten.length - 1;
+	pushHotSuffix(rewritten, messages.slice(Math.max(0, historyEnd + 1)));
 
 	return {
 		messages: rewritten,
 		plan: {
 			hasBp1: breakpoints.bp1MessageIndex !== null && coldEnd >= 0,
 			hasBp2: breakpoints.bp2MessageIndex !== null && archiveEnd > coldEnd,
-			hasBp3: breakpoints.bp3MessageIndex !== null && historyEnd > archiveEnd,
+			hasBp3:
+				breakpoints.bp3MessageIndex !== null &&
+				historyEnd > archiveEnd &&
+				historyNonSysCount > 0,
+			...(mode === "openrouter-anthropic"
+				? {
+						bp1Index: coldEnd >= 0 ? coldEnd : undefined,
+						bp2Index: archiveEnd > coldEnd ? archiveEnd : undefined,
+						bp3Index:
+							historyEnd > archiveEnd && rewrittenHistoryEnd >= 0
+								? rewrittenHistoryEnd
+								: undefined,
+					}
+				: {}),
 			coldSystemTexts,
 			archiveSystemTexts,
 			coldNonSysCount,
@@ -362,24 +519,74 @@ export function applyCacheBreakpointsToPayload(
 		if (retention === "none") return undefined;
 		const params = payload as Record<string, unknown>;
 		if (!Array.isArray(params.messages)) return undefined;
+		const msgs = params.messages;
 		const cacheControl: CacheControlMarker =
 			retention === "long"
 				? { type: "ephemeral", ttl: "1h" }
 				: { type: "ephemeral" };
+		for (const msg of msgs) {
+			if (isJsonObject(msg)) stripMessageCacheControl(msg);
+		}
+		let leadingSysCount = 0;
+		while (
+			leadingSysCount < msgs.length &&
+			isJsonObject(msgs[leadingSysCount]) &&
+			(msgs[leadingSysCount].role === "system" ||
+				msgs[leadingSysCount].role === "developer")
+		) {
+			leadingSysCount += 1;
+		}
 		const targets = new Set<number>();
-		if (plan.hasBp1 && plan.bp1Index !== undefined) targets.add(plan.bp1Index);
-		if (plan.hasBp2 && plan.bp2Index !== undefined) targets.add(plan.bp2Index);
-		if (plan.hasBp3 && plan.bp3Index !== undefined) targets.add(plan.bp3Index);
+		if (plan.hasBp1) {
+			if (plan.coldNonSysCount > 0) {
+				const idx = leadingSysCount + plan.coldNonSysCount - 1;
+				if (idx >= 0 && idx < msgs.length) targets.add(idx);
+			} else if (leadingSysCount > 0) {
+				targets.add(0);
+			} else if (plan.bp1Index !== undefined && plan.bp1Index < msgs.length) {
+				targets.add(plan.bp1Index);
+			}
+		}
+		if (plan.hasBp2 && plan.archiveNonSysCount > 0) {
+			const idx =
+				leadingSysCount + plan.coldNonSysCount + plan.archiveNonSysCount - 1;
+			if (idx >= 0 && idx < msgs.length) targets.add(idx);
+		}
+		if (plan.hasBp3) {
+			if (plan.historyNonSysCount > 0) {
+				const historyStartPost =
+					leadingSysCount + plan.coldNonSysCount + plan.archiveNonSysCount;
+				const historyEndPost = Math.min(
+					msgs.length - 1,
+					historyStartPost + plan.historyNonSysCount - 1,
+				);
+				let assistantIdx = -1;
+				for (let i = historyEndPost; i >= historyStartPost; i -= 1) {
+					const candidate = msgs[i];
+					if (isJsonObject(candidate) && candidate.role === "assistant") {
+						assistantIdx = i;
+						break;
+					}
+				}
+				if (assistantIdx >= 0) {
+					targets.add(assistantIdx);
+				} else if (historyEndPost >= historyStartPost) {
+					targets.add(historyEndPost);
+				}
+			} else if (plan.bp3Index !== undefined && plan.bp3Index < msgs.length) {
+				targets.add(plan.bp3Index);
+			}
+		}
 		let patched = false;
 		for (const idx of targets) {
-			const msg = params.messages[idx];
+			const msg = msgs[idx];
 			if (isJsonObject(msg)) {
 				if (attachAnthropicMessageCacheControl(msg, cacheControl)) {
 					patched = true;
 				}
 			}
 		}
-		return patched ? params : undefined;
+		return patched ? params : params;
 	}
 	if (mode === "gemini") {
 		const params = payload as Record<string, unknown>;

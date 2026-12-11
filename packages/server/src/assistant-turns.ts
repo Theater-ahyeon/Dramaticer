@@ -12,22 +12,23 @@ import {
 } from "@dramaticer/core";
 import {
 	ASSISTANT_SSE_EVENT_NAMES,
+	type AssistantAbortResultView,
 	type AssistantCancelView,
 	type AssistantCompactView,
 	type AssistantCompactionPayload,
 	type AssistantContextUsageView,
-	type AssistantSseEventMap,
 	type CompactAssistantConversationRequest,
 } from "@dramaticer/protocol";
 import {
 	type AssistantRouteOptions,
+	type AssistantStreamSession,
 	errorMessage,
 	requireConversation,
 	requireConversationSkill,
 } from "./assistant-common.js";
 import {
 	appendCompactionEvent,
-	sendAssistantEvent,
+	emitAssistantSseToSession,
 	toAssistantSseEvent,
 } from "./assistant-events.js";
 import type { AssistantRuntime } from "./assistant-runtime.js";
@@ -38,12 +39,11 @@ import {
 	readObjectBody,
 	requireText,
 } from "./routes-common.js";
-import { createSseStream } from "./sse.js";
 
 /**
- * `POST /api/assistant/conversations/:id/messages` 的 SSE 实现：运行一次
- * 助手回合，事件按 `assistant.*` 名字推送。客户端断开不中止运行，
- * 事件仍然写入数据库，重连后用 `events?after=` 续读。
+ * `POST /api/assistant/conversations/:id/messages` 的 SSE 实现：
+ * 委托 `DetachedStreamHub` 管理运行与事件缓冲，客户端断开仅移除订阅者，
+ * 不中止上游且流式增量 0 写库，支持 `?from=<seq>` / `Last-Event-ID` 无损续流。
  */
 export async function handleConversationMessage(
 	req: IncomingMessage,
@@ -79,21 +79,56 @@ export async function handleConversationMessage(
 		skill: skill.id,
 		instructions: skill.instructions,
 	});
-	const ticket = options.runs.begin(id);
-	if (ticket === null) {
+	const session = options.runs.beginSession(id, {
+		storyId: conversation.storyId,
+		heartbeatMs: options.heartbeatMs,
+		now: options.now,
+	});
+	if (session === null) {
 		throw new HttpError(409, "conflict", `助手会话正在运行：${id}`);
 	}
-	let clientGone = false;
-	const sse = createSseStream<AssistantSseEventMap>(res);
-	const heartbeat = setInterval(
-		() => sse.comment("ping"),
-		Math.max(1, options.heartbeatMs),
-	);
-	heartbeat.unref();
-	const onClose = (): void => {
-		clientGone = true;
-	};
-	res.once("close", onClose);
+	const subscriberDone =
+		res.writableEnded || res.destroyed
+			? Promise.resolve()
+			: session.attach(res, 0);
+	void runDetachedAssistantTurn({
+		options,
+		conversation,
+		skillTools: skill.toolNames,
+		runtime,
+		systemPrompt,
+		text,
+		session,
+	});
+	await subscriberDone;
+}
+
+async function runDetachedAssistantTurn(input: {
+	readonly options: AssistantRouteOptions;
+	readonly conversation: AssistantConversation;
+	readonly skillTools: readonly string[];
+	readonly runtime: AssistantRuntime;
+	readonly systemPrompt: string;
+	readonly text: string;
+	readonly session: AssistantStreamSession;
+}): Promise<void> {
+	const {
+		options,
+		conversation,
+		skillTools,
+		runtime,
+		systemPrompt,
+		text,
+		session,
+	} = input;
+	const id = conversation.id;
+	const eventStoryOpt =
+		conversation.storyId === null ? {} : { storyId: conversation.storyId };
+	options.eventHub?.publish("assistant.updated", {
+		...eventStoryOpt,
+		detail: { conversationId: id, state: "started" },
+	});
+	let finalStatus: "completed" | "aborted" | "error" = "error";
 	try {
 		await compactBeforeAssistantRun({
 			options,
@@ -101,21 +136,19 @@ export async function handleConversationMessage(
 			runtime,
 			systemPrompt,
 			userText: text,
-			signal: ticket.signal,
+			signal: session.signal,
 			onEvent: (payload) => {
-				if (!clientGone) {
-					sse.send(ASSISTANT_SSE_EVENT_NAMES.compaction, payload);
-				}
+				session.emit(ASSISTANT_SSE_EVENT_NAMES.compaction, payload);
 			},
 		});
 		const docsIndex = await options.loadDocsIndex();
-		await runAssistantTurn({
+		const result = await runAssistantTurn({
 			store: options.store,
 			client: runtime.client,
 			conversationId: id,
 			userText: text,
 			systemPrompt,
-			toolNames: skill.toolNames,
+			toolNames: skillTools,
 			extraTools: [
 				createDocsSearchTool(docsIndex),
 				...createAssistantProposalTools({
@@ -140,27 +173,32 @@ export async function handleConversationMessage(
 			contextBudget: conversation.contextBudget,
 			embedder: runtime.embedder,
 			reranker: runtime.reranker,
-			signal: ticket.signal,
+			signal: session.signal,
 			onEvent: (event) => {
-				if (clientGone) return;
-				sendAssistantEvent(sse, toAssistantSseEvent(event));
+				emitAssistantSseToSession(session, toAssistantSseEvent(event));
 			},
 			now: options.now,
 		});
+		finalStatus =
+			result.status === "completed"
+				? "completed"
+				: result.status === "cancelled"
+					? "aborted"
+					: "error";
 	} catch (error) {
-		if (!clientGone) {
-			sse.send(ASSISTANT_SSE_EVENT_NAMES.error, {
-				message: errorMessage(error),
-			});
-		}
+		session.emit(ASSISTANT_SSE_EVENT_NAMES.error, {
+			message: errorMessage(error),
+		});
 		options.log(
 			`助手运行失败：${error instanceof Error ? error.name : "未知错误"}`,
 		);
+		finalStatus = session.signal.aborted ? "aborted" : "error";
 	} finally {
-		clearInterval(heartbeat);
-		res.off("close", onClose);
-		ticket.release();
-		sse.close();
+		session.finish(finalStatus);
+		options.eventHub?.publish("assistant.updated", {
+			...eventStoryOpt,
+			detail: { conversationId: id, state: finalStatus },
+		});
 	}
 }
 
@@ -295,6 +333,12 @@ export async function handleConversationCompact(
 			compaction: outcome.compaction,
 			context,
 		};
+		options.eventHub?.publish("assistant.updated", {
+			...(conversation.storyId === null
+				? {}
+				: { storyId: conversation.storyId }),
+			detail: { conversationId: id, state: "compacted" },
+		});
 		sendJson(res, 200, view);
 	} catch (error) {
 		if (error instanceof HttpError) throw error;
@@ -335,6 +379,30 @@ export async function handleConversationCancel(
 	const updated = requireConversation(options.store, id);
 	const body: AssistantCancelView = {
 		conversationId: id,
+		status: updated.status,
+	};
+	sendJson(res, 200, body);
+}
+
+/**
+ * `POST /api/assistant/conversations/:id/abort`：通过 DetachedStreamHub 显式中止。
+ */
+export async function handleConversationAbort(
+	res: ServerResponse,
+	options: AssistantRouteOptions,
+	id: string,
+): Promise<void> {
+	requireConversation(options.store, id);
+	const result = await options.runs.abortSession(
+		id,
+		"active",
+		new Error("玩家取消"),
+	);
+	const updated = requireConversation(options.store, id);
+	const body: AssistantAbortResultView = {
+		conversationId: id,
+		runId: result?.runId ?? "active",
+		aborted: result?.aborted ?? false,
 		status: updated.status,
 	};
 	sendJson(res, 200, body);

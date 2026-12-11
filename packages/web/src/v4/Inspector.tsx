@@ -26,6 +26,8 @@ import {
 	useLoad,
 	useToast,
 } from "./ui";
+import { useServerEvents } from "./useServerEvents";
+import "./panels.css";
 
 // 检视器：研发与排障用的数字都在这里，一级界面不放（v5 §8.1）。
 
@@ -553,9 +555,11 @@ function formatTokenCount(value: number | null | undefined): string {
 
 export function Inspector({
 	storyId,
+	focusSection = null,
 	onClose,
 }: {
 	readonly storyId: string | null;
+	readonly focusSection?: "context" | null;
 	readonly onClose: () => void;
 }) {
 	const toast = useToast();
@@ -667,6 +671,7 @@ export function Inspector({
 					<StoryInspector
 						storyId={storyId}
 						refreshTick={refreshTick}
+						focusSection={focusSection}
 						onOpenContextFull={openContextFull}
 						onClose={onClose}
 					/>
@@ -693,16 +698,19 @@ export function Inspector({
 function StoryInspector({
 	storyId,
 	refreshTick,
+	focusSection = null,
 	onOpenContextFull,
 	onClose,
 }: {
 	readonly storyId: string;
 	readonly refreshTick: number;
+	readonly focusSection?: "context" | null;
 	readonly onOpenContextFull: (nodeId: string) => void;
 	readonly onClose: () => void;
 }) {
 	const toast = useToast();
 	const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+	const contextSectionRef = useRef<HTMLDivElement | null>(null);
 	const floors = useLoad<{ floors: readonly FloorCostRow[] }>(
 		() => api.get(sp(storyId, "/floors")),
 		[storyId, refreshTick],
@@ -738,6 +746,17 @@ function StoryInspector({
 	useEffect(() => {
 		setSelectedNodeId(null);
 	}, [storyId]);
+
+	useEffect(() => {
+		if (focusSection !== "context") return;
+		const timer = window.setTimeout(() => {
+			contextSectionRef.current?.scrollIntoView({
+				behavior: "smooth",
+				block: "start",
+			});
+		}, 60);
+		return () => window.clearTimeout(timer);
+	}, [focusSection]);
 
 	// 订阅故事级变更事件（如助手批准改写/台账变更、楼层变更），自动刷新检视器。
 	useEffect(
@@ -899,15 +918,51 @@ function StoryInspector({
 			cost.mode !== "deep" ? null : (
 				<RunSection key={activeFloor.nodeId} nodeId={activeFloor.nodeId} />
 			)}
-			<InspectorContextSection
-				data={context.data}
-				cache={cost?.cache ?? null}
-				cacheHistory={cacheHistory.data}
-				storyId={storyId}
-				onJumpToFloor={onClose}
-				error={context.error}
-				onRetry={context.reload}
-			/>
+			<div
+				ref={contextSectionRef}
+				id="insp-context-section"
+				data-testid="inspector-context-section"
+				data-focused={focusSection === "context" ? "true" : undefined}
+				style={
+					focusSection === "context"
+						? {
+								outline: "1px solid var(--gold)",
+								borderRadius: 10,
+								padding: 8,
+							}
+						: undefined
+				}
+			>
+				{focusSection === "context" ? (
+					<div
+						className="mem-between"
+						data-testid="inspector-explain-banner"
+						style={{ marginBottom: 8 }}
+					>
+						<span className="pill gold">
+							解释这一楼 · 本轮 Prompt 与缓存明细
+						</span>
+						{fullContextNodeId !== null ? (
+							<button
+								type="button"
+								className="btn sm"
+								onClick={() => onOpenContextFull(fullContextNodeId)}
+							>
+								查看完整 Prompt
+							</button>
+						) : null}
+					</div>
+				) : null}
+				<InspectorContextSection
+					data={context.data}
+					cache={cost?.cache ?? null}
+					cacheHistory={cacheHistory.data}
+					storyId={storyId}
+					onJumpToFloor={onClose}
+					error={context.error}
+					onRetry={context.reload}
+				/>
+			</div>
 			<section aria-label="后台任务">
 				<h3>后台任务</h3>
 				{jobs.error !== null ? (
@@ -1104,11 +1159,20 @@ function CanonExtractionSection({
 			item.compilation?.status === "running" ||
 			item.extraction?.status === "running",
 	);
+	const sseActive = useServerEvents(
+		null,
+		(event) => {
+			if (event.kind === "canon.updated" || event.kind === "jobs.updated") {
+				overview.reload();
+			}
+		},
+		running,
+	);
 	useEffect(() => {
-		if (!running) return;
-		const timer = setInterval(() => overview.reload(), 1_500);
+		if (!running || sseActive) return;
+		const timer = setInterval(() => overview.reload(), 15_000);
 		return () => clearInterval(timer);
-	}, [running, overview.reload]);
+	}, [running, sseActive, overview.reload]);
 	return (
 		<section aria-label="原著抽取">
 			<div

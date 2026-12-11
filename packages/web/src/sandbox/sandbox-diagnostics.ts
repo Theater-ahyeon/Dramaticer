@@ -2,6 +2,7 @@ import {
 	type SandboxBridgeCapability,
 	type SandboxDomainGroup,
 	classifySandboxDomainHint,
+	isForbiddenSsrfHost,
 	isHighPrivilegeSandboxCapability,
 } from "@dramaticer/core/sandbox";
 export {
@@ -101,7 +102,8 @@ export function extractBlockedDomainHost(rawTarget: string): string | null {
 			host === "sandbox.local" ||
 			host.endsWith(".sandbox.local") ||
 			host.startsWith("127.") ||
-			host === "[::1]"
+			host === "[::1]" ||
+			isForbiddenSsrfHost(host)
 		) {
 			return null;
 		}

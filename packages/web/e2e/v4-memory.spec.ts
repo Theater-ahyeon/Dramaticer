@@ -214,7 +214,11 @@ test.describe("新界面记忆页", () => {
 			quoted.getByRole("button", { name: "已锁定" }),
 		).toHaveAttribute("aria-pressed", "true");
 		await expect(quoted.locator(".pill", { hasText: "你改的" })).toBeVisible();
-		await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
+		await page
+			.locator(".toast")
+			.last()
+			.getByRole("button", { name: "撤销" })
+			.click();
 		await expect(
 			memory
 				.locator(".st")
@@ -237,7 +241,11 @@ test.describe("新界面记忆页", () => {
 		await expect(
 			stateRow.locator(".pill", { hasText: "已锁定" }),
 		).toBeVisible();
-		await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
+		await page
+			.locator(".toast")
+			.last()
+			.getByRole("button", { name: "撤销" })
+			.click();
 		await expect(stateCell).toHaveText("放松");
 
 		// 中文化枚举就地编辑：角色层级「核心」→「次要」、线索状态「未解」→「已兑现」，且历史抽屉无裸英文键
@@ -306,7 +314,11 @@ test.describe("新界面记忆页", () => {
 		await editFloor(page, prefRow.locator("span").first(), "别替我说话");
 		expect((await prefSaved).ok()).toBe(true);
 		await expect(prefRow.locator(".pill", { hasText: "已锁定" })).toBeVisible();
-		await page.locator(".toast").getByRole("button", { name: "撤销" }).click();
+		await page
+			.locator(".toast")
+			.last()
+			.getByRole("button", { name: "撤销" })
+			.click();
 		await expect(prefRow.locator("span").first()).toHaveText("不要替我说话");
 
 		await expectNoHorizontalOverflow(page);

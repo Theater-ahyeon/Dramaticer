@@ -86,6 +86,16 @@ function seedStory(store: StoryStore): void {
 		role: "assistant",
 		raw: "井底的风还在吹。",
 	});
+	store.appendStateDiffs([
+		{
+			storyId: "s1",
+			nodeId: "n-root",
+			path: ["scene", "current", "place"],
+			op: "set",
+			value: "古井边",
+			source: "import",
+		},
+	]);
 	store.saveDirectorNotes({
 		nodeId: "n-root",
 		storyId: "s1",

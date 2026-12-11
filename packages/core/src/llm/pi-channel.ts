@@ -14,16 +14,40 @@ import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
-import { hashDeterministicHex } from "../domain/compiled-turn.js";
-import { extractReasoningSignature } from "../domain/llm.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import {
 	type ApplyBreakpointsOptions,
+	type GeminiExplicitCacheHook,
 	applyCacheBreakpointsToPayload,
+	evaluateGeminiContextCacheEligibility,
 	isOpenRouterAnthropic,
 	prepareBreakpointMessages,
 } from "./breakpoints.js";
 import type { LlmChannelApi } from "./channels.js";
+import {
+	applyDisableThinkingToOpenAiPayload,
+	applyJsonObjectResponseFormatToOpenAiPayload,
+	applyPromptCacheKeyToOpenAiPayload,
+	getEndpointParamCaps,
+	isEnableThinkingRejectedError,
+	isOfficialOpenAiBaseUrl,
+	isOpenRouterBaseUrl,
+	isPromptCacheKeyRejectedError,
+	normalizePromptCacheKey,
+	resolveGoogleThinkingLevelMap,
+	resolveOpenAiRejectedParamFallback,
+	updateEndpointParamCaps,
+} from "./endpoint-caps.js";
+
+export {
+	applyDisableThinkingToOpenAiPayload,
+	applyPromptCacheKeyToOpenAiPayload,
+	isEnableThinkingRejectedError,
+	isOfficialOpenAiBaseUrl,
+	isPromptCacheKeyRejectedError,
+	normalizePromptCacheKey,
+};
+import { extractReasoningSignature } from "../domain/llm.js";
 import { createEventStream } from "./event-stream.js";
 import {
 	type ObservedStreamUsage,
@@ -73,16 +97,8 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly autoContinueOnTruncation?: boolean;
 	/** 可选载荷观察回调（测试或诊断用）。 */
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
-}
-
-/** 进程级端点参数兼容性记忆（跨故事运行时重建复用，避免每次重载重踩 400 探测）。 */
-const ENDPOINT_PARAM_CAPS = new Map<
-	string,
-	{ rejectsEnableThinking: boolean; rejectsPromptCacheKey: boolean }
->();
-
-function endpointCapKey(api: LlmChannelApi, baseUrl: string): string {
-	return `${api}\u0000${baseUrl.replace(/\/+$/, "").toLowerCase()}`;
+	/** 可选 Gemini >32k 显式 ContextCache 生命周期钩子。 */
+	readonly geminiCacheHook?: GeminiExplicitCacheHook;
 }
 
 function parseRetryAfterMs(
@@ -132,10 +148,13 @@ export class PiLlmChannel implements LlmChannel {
 	private readonly onPayloadHook:
 		| ((payload: unknown, api: LlmChannelApi) => void)
 		| undefined;
+	private readonly geminiCacheHook: GeminiExplicitCacheHook | undefined;
 	/** 渠道若拒收 OpenAI 兼容的 `enable_thinking` 参数则记下，后续不再附带。 */
 	private rejectsEnableThinking = false;
 	/** 渠道若拒收 OpenAI 兼容的 `prompt_cache_key` 参数则记下，后续不再附带。 */
 	private rejectsPromptCacheKey = false;
+	/** 渠道若拒收 OpenAI 兼容的 `response_format: { type: "json_object" }` 则记下。 */
+	private rejectsJsonObject = false;
 
 	constructor(options: PiLlmChannelOptions) {
 		this.id = options.id;
@@ -150,12 +169,12 @@ export class PiLlmChannel implements LlmChannel {
 		this.env = compactEnv(options.env ?? process.env);
 		this.cacheRetention = options.cacheRetention;
 		this.onPayloadHook = options.onPayload;
-		const remembered = ENDPOINT_PARAM_CAPS.get(
-			endpointCapKey(this.api, this.baseUrl),
-		);
+		this.geminiCacheHook = options.geminiCacheHook;
+		const remembered = getEndpointParamCaps(this.api, this.baseUrl);
 		if (remembered !== undefined) {
-			this.rejectsEnableThinking = remembered.rejectsEnableThinking;
-			this.rejectsPromptCacheKey = remembered.rejectsPromptCacheKey;
+			this.rejectsEnableThinking = remembered.rejectsEnableThinking === true;
+			this.rejectsPromptCacheKey = remembered.rejectsPromptCacheKey === true;
+			this.rejectsJsonObject = remembered.supportsJsonObject === false;
 		}
 	}
 
@@ -178,11 +197,16 @@ export class PiLlmChannel implements LlmChannel {
 			this.cacheRetention !== "none" &&
 			promptCacheKey !== undefined &&
 			!this.rejectsPromptCacheKey;
+		const wantsJsonObject =
+			this.api === "openai-completions" &&
+			request.responseFormat === "json_object" &&
+			!this.rejectsJsonObject;
 		return this.runAttempt(
 			request,
 			emit,
 			wantsDisableThinking,
 			wantsPromptCacheKey,
+			wantsJsonObject,
 			promptCacheKey,
 		);
 	}
@@ -192,12 +216,14 @@ export class PiLlmChannel implements LlmChannel {
 		emit: (event: LlmProviderStreamEvent) => void,
 		injectDisableThinking: boolean,
 		injectPromptCacheKey: boolean,
+		injectJsonObject: boolean,
 		promptCacheKey: string | undefined,
 	): Promise<LlmProviderResult> {
 		let status: number | null = null;
 		let retryAfterMs: number | null = null;
 		let sentEnableThinking = false;
 		let sentPromptCacheKey = false;
+		let sentJsonObject = false;
 		let emittedDelta = false;
 		const idleController = new AbortController();
 		let idleTimedOut = false;
@@ -232,6 +258,28 @@ export class PiLlmChannel implements LlmChannel {
 			this.api,
 			{ openRouterAnthropic },
 		);
+		const geminiEligibility = evaluateGeminiContextCacheEligibility({
+			api: this.api,
+			messages: prepared.messages,
+			breakpoints: request.cacheBreakpoints,
+			cacheRetention: this.cacheRetention,
+		});
+		const geminiCachedContent =
+			geminiEligibility.eligible &&
+			geminiEligibility.prefixHash !== null &&
+			this.geminiCacheHook !== undefined
+				? this.geminiCacheHook.resolveCachedContent({
+						api: this.api,
+						baseUrl: this.baseUrl,
+						modelId: request.model.id,
+						prefixHash: geminiEligibility.prefixHash,
+						prefixMessages: prepared.messages.slice(
+							0,
+							geminiEligibility.prefixMessageCount,
+						),
+						estimatedTokens: geminiEligibility.estimatedTokens,
+					})
+				: null;
 		const context = normalizeContext(
 			buildPiContext(
 				prepared.messages,
@@ -244,6 +292,8 @@ export class PiLlmChannel implements LlmChannel {
 			prepared.plan !== null ||
 			injectDisableThinking ||
 			injectPromptCacheKey ||
+			injectJsonObject ||
+			geminiCachedContent !== null ||
 			this.onPayloadHook !== undefined;
 		const observedUsage = createObservedStreamUsage();
 		const options: SimpleStreamOptions = {
@@ -258,6 +308,9 @@ export class PiLlmChannel implements LlmChannel {
 			...(this.cacheRetention === undefined
 				? {}
 				: { cacheRetention: this.cacheRetention }),
+			...(injectPromptCacheKey && promptCacheKey !== undefined
+				? { sessionId: promptCacheKey }
+				: {}),
 			timeoutMs: this.timeoutMs,
 			maxRetries: 0,
 			maxRetryDelayMs: 60_000,
@@ -270,10 +323,20 @@ export class PiLlmChannel implements LlmChannel {
 								payload,
 								this.api,
 								prepared.plan,
-								{ cacheRetention: this.cacheRetention, openRouterAnthropic },
+								{
+									cacheRetention: this.cacheRetention,
+									openRouterAnthropic,
+									geminiCachedContent,
+								},
 							);
 							let next: unknown = mapped ?? payload;
-							if (injectPromptCacheKey && promptCacheKey !== undefined) {
+							if (!injectPromptCacheKey && isJsonObject(next)) {
+								if ("prompt_cache_key" in next) {
+									const clone = { ...next };
+									Reflect.deleteProperty(clone, "prompt_cache_key");
+									next = clone;
+								}
+							} else if (injectPromptCacheKey && promptCacheKey !== undefined) {
 								const patchedKey = applyPromptCacheKeyToOpenAiPayload(
 									next,
 									promptCacheKey,
@@ -281,6 +344,11 @@ export class PiLlmChannel implements LlmChannel {
 								if (patchedKey !== undefined) {
 									sentPromptCacheKey = true;
 									next = patchedKey;
+								} else if (
+									isJsonObject(next) &&
+									next.prompt_cache_key !== undefined
+								) {
+									sentPromptCacheKey = true;
 								}
 							}
 							if (injectDisableThinking) {
@@ -288,6 +356,14 @@ export class PiLlmChannel implements LlmChannel {
 								if (patched !== undefined) {
 									sentEnableThinking = true;
 									next = patched;
+								}
+							}
+							if (injectJsonObject) {
+								const patchedJson =
+									applyJsonObjectResponseFormatToOpenAiPayload(next);
+								if (patchedJson !== undefined) {
+									sentJsonObject = true;
+									next = patchedJson;
 								}
 							}
 							this.onPayloadHook?.(next, this.api);
@@ -367,6 +443,8 @@ export class PiLlmChannel implements LlmChannel {
 					sentEnableThinking,
 					injectPromptCacheKey,
 					sentPromptCacheKey,
+					injectJsonObject,
+					sentJsonObject,
 				);
 				if (fallback !== null) {
 					return this.runAttempt(
@@ -374,6 +452,7 @@ export class PiLlmChannel implements LlmChannel {
 						emit,
 						fallback.nextDisableThinking,
 						fallback.nextPromptCacheKey,
+						fallback.nextJsonObject,
 						promptCacheKey,
 					);
 				}
@@ -410,6 +489,8 @@ export class PiLlmChannel implements LlmChannel {
 					sentEnableThinking,
 					injectPromptCacheKey,
 					sentPromptCacheKey,
+					injectJsonObject,
+					sentJsonObject,
 				);
 				if (fallback !== null) {
 					return this.runAttempt(
@@ -417,6 +498,7 @@ export class PiLlmChannel implements LlmChannel {
 						emit,
 						fallback.nextDisableThinking,
 						fallback.nextPromptCacheKey,
+						fallback.nextJsonObject,
 						promptCacheKey,
 					);
 				}
@@ -432,47 +514,33 @@ export class PiLlmChannel implements LlmChannel {
 		sentEnableThinking: boolean,
 		injectPromptCacheKey: boolean,
 		sentPromptCacheKey: boolean,
-	): {
-		readonly nextDisableThinking: boolean;
-		readonly nextPromptCacheKey: boolean;
-	} | null {
-		const mentionsPromptCacheKey =
-			typeof message === "string" && /prompt_cache_key/i.test(message);
-		const mentionsEnableThinking =
-			typeof message === "string" && /enable_thinking/i.test(message);
-		if (
-			injectPromptCacheKey &&
-			sentPromptCacheKey &&
-			(mentionsPromptCacheKey ||
-				(!mentionsEnableThinking &&
-					isPromptCacheKeyRejectedError(status, message)))
-		) {
-			this.rejectsPromptCacheKey = true;
-			this.persistEndpointParamCaps();
-			return {
-				nextDisableThinking: injectDisableThinking,
-				nextPromptCacheKey: false,
-			};
-		}
-		if (
-			injectDisableThinking &&
-			sentEnableThinking &&
-			isEnableThinkingRejectedError(status, message)
-		) {
-			this.rejectsEnableThinking = true;
-			this.persistEndpointParamCaps();
-			return {
-				nextDisableThinking: false,
-				nextPromptCacheKey: injectPromptCacheKey,
-			};
-		}
-		return null;
+		injectJsonObject: boolean,
+		sentJsonObject: boolean,
+	) {
+		const fallback = resolveOpenAiRejectedParamFallback({
+			status,
+			message,
+			injectDisableThinking,
+			sentEnableThinking,
+			injectPromptCacheKey,
+			sentPromptCacheKey,
+			injectJsonObject,
+			sentJsonObject,
+		});
+		if (fallback === null) return null;
+		const rejected = fallback.rejectedParam;
+		if (rejected === "jsonObject") this.rejectsJsonObject = true;
+		else if (rejected === "promptCacheKey") this.rejectsPromptCacheKey = true;
+		else this.rejectsEnableThinking = true;
+		this.persistEndpointParamCaps();
+		return fallback;
 	}
 
 	private persistEndpointParamCaps(): void {
-		ENDPOINT_PARAM_CAPS.set(endpointCapKey(this.api, this.baseUrl), {
+		updateEndpointParamCaps(this.api, this.baseUrl, {
 			rejectsEnableThinking: this.rejectsEnableThinking,
 			rejectsPromptCacheKey: this.rejectsPromptCacheKey,
+			supportsJsonObject: !this.rejectsJsonObject,
 		});
 	}
 
@@ -485,11 +553,12 @@ export class PiLlmChannel implements LlmChannel {
 			id: info.id,
 			name: info.id,
 			api: this.api,
-			provider: this.id,
+			provider: isOpenRouterBaseUrl(this.baseUrl) ? "openrouter" : this.id,
 			baseUrl,
 			input: ["text"],
 			cost: ZERO_COST,
 			reasoning: info.reasoning,
+			thinkingLevelMap: resolveGoogleThinkingLevelMap(this.api, info.id),
 			contextWindow: info.contextWindow,
 			maxTokens: info.maxTokens,
 		};
@@ -921,92 +990,6 @@ function toProviderError(
 		retryable: isRetryable(status, message),
 		cause: error,
 	});
-}
-
-const OPENAI_THINKING_KEYS = [
-	"enable_thinking",
-	"thinking",
-	"reasoning",
-	"chat_template_kwargs",
-	"chat_template_args",
-	"reasoning_effort",
-] as const;
-
-/** 官方 OpenAI / Azure OpenAI 端点严格校验未知字段，跳过 `enable_thinking` 透传。 */
-export function isOfficialOpenAiBaseUrl(baseUrl: string): boolean {
-	try {
-		const host = new URL(baseUrl).hostname.toLowerCase();
-		return host === "api.openai.com" || host.endsWith(".openai.azure.com");
-	} catch {
-		return false;
-	}
-}
-
-/**
- * 为未自带思考控制字段的 OpenAI 兼容请求注入 `enable_thinking: false`，
- * 关闭混合思考模型（如 DeepSeek-V4.1-Flash / Qwen3）默认开启的长思考。
- */
-export function applyDisableThinkingToOpenAiPayload(
-	payload: unknown,
-): Record<string, unknown> | undefined {
-	if (!isJsonObject(payload)) return undefined;
-	for (const key of OPENAI_THINKING_KEYS) {
-		if (payload[key] !== undefined) return undefined;
-	}
-	return { ...payload, enable_thinking: false };
-}
-
-const STRICT_UNKNOWN_PARAM_RE =
-	/unknown\s+(parameter|field|argument|property)|unrecognized\s+request\s+argument|extra\s+inputs\s+are\s+not\s+permitted|unexpected\s+(field|parameter|argument|keyword)|additional\s+properties\s+are\s+not\s+allowed/i;
-
-const OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH = 64;
-
-/** 规范化提示词缓存路由键：去除首尾空白并确定性限长至 <= 64 字符（OpenAI 规范上限）。 */
-export function normalizePromptCacheKey(
-	raw: string | null | undefined,
-): string | undefined {
-	if (typeof raw !== "string") return undefined;
-	const trimmed = raw.trim();
-	if (trimmed.length === 0) return undefined;
-	if (trimmed.length <= OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH) return trimmed;
-	const suffix = hashDeterministicHex(trimmed, 16);
-	return `${trimmed.slice(0, OPENAI_PROMPT_CACHE_KEY_MAX_LENGTH - suffix.length - 1)}-${suffix}`;
-}
-
-/** 为未自带 `prompt_cache_key` 的 OpenAI 兼容请求注入缓存路由键。 */
-export function applyPromptCacheKeyToOpenAiPayload(
-	payload: unknown,
-	promptCacheKey: string,
-): Record<string, unknown> | undefined {
-	if (!isJsonObject(payload)) return undefined;
-	if (payload.prompt_cache_key !== undefined) return undefined;
-	return { ...payload, prompt_cache_key: promptCacheKey };
-}
-
-/** 判断 400/422 错误是否因厂商拒收未知参数 `prompt_cache_key` 引起。 */
-export function isPromptCacheKeyRejectedError(
-	status: number | null,
-	message: string | null | undefined,
-): boolean {
-	if (status !== null && status !== 400 && status !== 422) return false;
-	if (typeof message !== "string" || message.length === 0) return false;
-	if (/prompt_cache_key/i.test(message)) return true;
-	const isClientStatus =
-		status === 400 || status === 422 || /\b(400|422)\b/.test(message);
-	return isClientStatus && STRICT_UNKNOWN_PARAM_RE.test(message);
-}
-
-/** 判断 400/422 错误是否因厂商拒收未知参数 `enable_thinking` 引起。 */
-export function isEnableThinkingRejectedError(
-	status: number | null,
-	message: string | null | undefined,
-): boolean {
-	if (status !== null && status !== 400 && status !== 422) return false;
-	if (typeof message !== "string" || message.length === 0) return false;
-	if (/enable_thinking/i.test(message)) return true;
-	const isClientStatus =
-		status === 400 || status === 422 || /\b(400|422)\b/.test(message);
-	return isClientStatus && STRICT_UNKNOWN_PARAM_RE.test(message);
 }
 
 function isRetryable(

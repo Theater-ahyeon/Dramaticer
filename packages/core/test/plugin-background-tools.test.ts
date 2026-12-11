@@ -137,15 +137,12 @@ describe("内置后台任务插件", () => {
 			"events",
 			"summary",
 			"compression",
-			"npc_agenda",
 			"offscreen_tick",
-			"lore_prefilter",
 			"import_kind",
 			"settle",
 			"scene",
 			"user_will",
 			"memory_revision",
-			"gap_pass",
 			"scene_log",
 			"scene_archive",
 			"rolling_archive",
@@ -163,15 +160,12 @@ describe("内置后台任务插件", () => {
 			["events", "confirmed", "deferred"],
 			["summary", "confirmed", "deferred"],
 			["compression", "confirmed", "deferred"],
-			["npc_agenda", "confirmed", "deferred"],
 			["offscreen_tick", "settled", "gap"],
-			["lore_prefilter", "settled", "gap"],
 			["import_kind", "story", "gap"],
 			["settle", "settled", "gap"],
 			["scene", "settled", "gap"],
 			["user_will", "settled", "gap"],
 			["memory_revision", "settled", "gap"],
-			["gap_pass", "settled", "gap"],
 			["scene_log", "settled", "gap"],
 			["scene_archive", "story", "gap"],
 			["rolling_archive", "story", "gap"],
@@ -184,8 +178,11 @@ describe("内置后台任务插件", () => {
 			["blueprint_suggestion", "story", "gap"],
 			["candidate_actions", "settled", "gap"],
 		];
-		// 小品引擎已删除，判断小品条件的任务不再注册（ADR-0166）。
+		// 已删除任务不再注册（ADR-0166 / R2）。
 		expect(registry.has("director_bits")).toBe(false);
+		expect(registry.has("npc_agenda")).toBe(false);
+		expect(registry.has("lore_prefilter")).toBe(false);
+		expect(registry.has("gap_pass")).toBe(false);
 		for (const [kind, enqueue, tier] of expected) {
 			expect(registry.get(kind)).toMatchObject({ enqueue, tier });
 		}
@@ -200,23 +197,19 @@ describe("内置后台任务插件", () => {
 		expect(registry.get("settle")?.needsRun).toBeUndefined();
 	});
 
-	it("场记与合并调用按故事开关过滤，其余类型不受影响", () => {
+	it("场记按故事开关过滤，其余类型不受影响", () => {
 		const registry = createDefaultBackgroundJobRegistry();
 		const off = resolveStoryBackgroundKinds(registry, {
 			sceneLogEnabled: false,
-			gapPassEnabled: false,
 		});
 		expect(off).not.toContain("scene_log");
 		expect(off).not.toContain("scene_archive");
-		expect(off).not.toContain("gap_pass");
 		expect(off).toContain("settle");
 		const on = resolveStoryBackgroundKinds(registry, {
 			sceneLogEnabled: true,
-			gapPassEnabled: true,
 		});
 		expect(on).toContain("scene_log");
 		expect(on).toContain("scene_archive");
-		expect(on).toContain("gap_pass");
 		// 场记打开时它是每楼唯一的局面更新，分散的每楼调用不再建任务。
 		expect(on).toHaveLength(registry.size - MERGED_INTO_SITUATION.length);
 		for (const kind of MERGED_INTO_SITUATION) expect(on).not.toContain(kind);

@@ -15,13 +15,14 @@ import {
 import type { SetURLSearchParams } from "react-router-dom";
 import { api, isAbortError } from "../api";
 import type { NewStoryMode } from "./NewStoryDialog";
+import { toBase64 } from "./card-file";
 import {
 	type BatchImportProgress,
 	type ShelfSort,
 	type ShelfSourceFilter,
 	type ShelfViewMode,
 	collectShelfTags,
-	detectBatchFileKind,
+	detectUniversalDropKind,
 	runSerialBatchImport,
 } from "./library-batch-import";
 import { errorText, isImeComposing } from "./ui";
@@ -275,13 +276,20 @@ export function saveShelfView(next: ShelfViewMode): void {
 export function useLibraryBatchAndDrop(input: {
 	readonly reloadStories: () => void;
 	readonly onOpenSingleDrop: (file: File, mode: NewStoryMode) => void;
+	readonly onNavigate?: (path: string) => void;
 	readonly onAfterBatchArchive: () => Promise<void>;
 	readonly toast: (
 		message: string,
 		action?: { readonly label: string; readonly onClick: () => void },
 	) => void;
 }) {
-	const { reloadStories, onOpenSingleDrop, onAfterBatchArchive, toast } = input;
+	const {
+		reloadStories,
+		onOpenSingleDrop,
+		onNavigate,
+		onAfterBatchArchive,
+		toast,
+	} = input;
 	const [shelfDragging, setShelfDragging] = useState(false);
 	const dragDepthRef = useRef(0);
 	const batchInputRef = useRef<HTMLInputElement>(null);
@@ -315,11 +323,32 @@ export function useLibraryBatchAndDrop(input: {
 		if (files.length === 1) {
 			const file = files[0];
 			if (file === undefined) return;
-			const kind = detectBatchFileKind(file);
+			const kind = detectUniversalDropKind(file);
 			if (kind === null) {
 				toast(
-					"暂不支持此文件格式；请拖入角色卡 (.png/.json/.charx)、聊天记录 (.jsonl) 或故事包 (.dramaticer.zip)",
+					"暂不支持此文件格式；支持角色卡 (.png/.json/.charx)、聊天记录 (.jsonl)、故事包 (.dramaticer.zip) 与原著 (.txt/.md)",
 				);
+				return;
+			}
+			if (kind === "canon") {
+				if (!file.name.toLowerCase().endsWith(".txt")) {
+					toast("请前往原著书架导入该格式书籍");
+					onNavigate?.("/canon");
+					return;
+				}
+				void file
+					.arrayBuffer()
+					.then((buf) =>
+						api.importCanonBook({
+							filename: file.name,
+							dataBase64: toBase64(new Uint8Array(buf)),
+						}),
+					)
+					.then((res) => {
+						toast(`已导入原著《${res.book.title}》，前往分章预览`);
+						onNavigate?.(`/canon/${encodeURIComponent(res.book.id)}`);
+					})
+					.catch((err: unknown) => toast(errorText(err)));
 				return;
 			}
 			onOpenSingleDrop(file, kind);

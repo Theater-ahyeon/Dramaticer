@@ -581,20 +581,25 @@ describe("Ticket 04 Part B: native.living-world 活体世界三层与节奏锁",
 		expect(throttledSel.lock.throttled).toBe(true);
 		expect(throttledSel.beats.map((b) => b.id)).toEqual(["beat-queued"]);
 
-		// 注入高优先级 after-history 写作条目占满 800t hotSuffix 预算，迫使 world:幕后动态(priority 84) 被 budget-dropped
-		writeWritingEntries(store, "s-queue", [
-			{
-				id: "fill-hot",
-				name: "占满热后缀",
+		// 注入高优先级 after-history 写作条目占满 800t hotSuffix 预算（即使按 40t 比例保底仍超 800t），迫使 world:幕后动态(priority 84) 被 budget-dropped
+		writeWritingEntries(
+			store,
+			"s-queue",
+			Array.from({ length: 21 }, (_, idx) => ({
+				id: `fill-hot-${idx + 1}`,
+				name: `占满热后缀${idx + 1}`,
 				enabled: true,
-				placement: "after-history",
+				placement: "after-history" as const,
 				depth: 0,
-				order: 0,
-				role: "system",
-				scope: "turn",
-				content: "背景补充规则：保持冷静克制的镜头语言与细节描写。".repeat(60),
-			},
-		]);
+				order: idx,
+				role: "system" as const,
+				scope: "turn" as const,
+				content:
+					`背景补充规则 ${idx + 1}：保持冷静克制的镜头语言与细节描写。`.repeat(
+						4,
+					),
+			})),
+		);
 		const { client } = makeClient(["我拾起脚边的碎瓦。"]);
 		const droppedTurn = await runChatTurn({
 			store,

@@ -59,18 +59,10 @@ import {
 	createOffscreenTickHandler,
 } from "../memory/living-world.js";
 import {
-	LORE_PREFILTER_JOB_KIND,
-	createLorePrefilterHandler,
-} from "../memory/lore-prefilter.js";
-import {
 	NOTEBOOK_INIT_JOB_KIND,
 	ensureNotebookInit,
 	notebookInitNeedsRun,
 } from "../memory/notebook.js";
-import {
-	NPC_AGENDA_JOB_KIND,
-	createNpcAgendaHandler,
-} from "../memory/npc-agenda.js";
 import {
 	ROLLING_ARCHIVE_JOB_KIND,
 	createRollingArchiveHandler,
@@ -81,7 +73,6 @@ import { createSummaryHandler } from "../memory/summarize.js";
 import type { PluginDefinition } from "../plugins/contracts.js";
 import { createStaticKernel } from "../plugins/static-kernel.js";
 import type { StoryStore } from "../store/story-store.js";
-import { GAP_PASS_JOB_KIND, createGapPassHandler } from "./gap-pass.js";
 import {
 	PLAN_PREPARE_JOB_KIND,
 	createPlanPrepareHandler,
@@ -111,14 +102,11 @@ export interface BackgroundJobPlugin extends PluginDefinition {
 export const EVENTS_JOB_PLUGIN = "background.events";
 export const SUMMARY_JOB_PLUGIN = "background.summary";
 export const COMPRESSION_JOB_PLUGIN = "background.compression";
-export const NPC_AGENDA_JOB_PLUGIN = "background.npc-agenda";
-export const LORE_PREFILTER_JOB_PLUGIN = "background.lore-prefilter";
 export const IMPORT_KIND_JOB_PLUGIN = "background.import-kind";
 export const SETTLE_JOB_PLUGIN = "background.settle";
 export const SCENE_JOB_PLUGIN = "background.scene";
 export const USER_WILL_JOB_PLUGIN = "background.user-will";
 export const MEMORY_REVISION_JOB_PLUGIN = "background.memory-revision";
-export const GAP_PASS_JOB_PLUGIN = "background.gap-pass";
 export const SCENE_LOG_JOB_PLUGIN = "background.scene-log";
 export const SCENE_ARCHIVE_JOB_PLUGIN = "background.scene-archive";
 export const ROLLING_ARCHIVE_JOB_PLUGIN = "background.rolling-archive";
@@ -163,17 +151,8 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 		handler: createCompressionHandler(),
 		tier: "deferred",
 	}),
-	backgroundJobPlugin(NPC_AGENDA_JOB_PLUGIN, NPC_AGENDA_JOB_KIND, {
-		handler: createNpcAgendaHandler(),
-		tier: "deferred",
-	}),
 	backgroundJobPlugin(OFFSCREEN_TICK_JOB_PLUGIN, OFFSCREEN_TICK_JOB_KIND, {
 		handler: createOffscreenTickHandler(),
-		enqueue: "settled",
-		tier: "gap",
-	}),
-	backgroundJobPlugin(LORE_PREFILTER_JOB_PLUGIN, LORE_PREFILTER_JOB_KIND, {
-		handler: createLorePrefilterHandler(),
 		enqueue: "settled",
 		tier: "gap",
 	}),
@@ -197,10 +176,6 @@ export const BACKGROUND_JOB_PLUGINS: readonly BackgroundJobPlugin[] = [
 	}),
 	backgroundJobPlugin(MEMORY_REVISION_JOB_PLUGIN, MEMORY_REVISION_JOB_KIND, {
 		handler: createMemoryRevisionHandler(),
-		enqueue: "settled",
-	}),
-	backgroundJobPlugin(GAP_PASS_JOB_PLUGIN, GAP_PASS_JOB_KIND, {
-		handler: createGapPassHandler(),
 		enqueue: "settled",
 	}),
 	backgroundJobPlugin(SCENE_LOG_JOB_PLUGIN, SCENE_LOG_JOB_KIND, {

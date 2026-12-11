@@ -59,17 +59,19 @@ describe("全局预设库与新建故事随卡导预设 UI 与 API 客户端", (
 			</MemoryRouter>,
 		);
 
-		// 5 个表单模式标签栏不含「创世工坊」
+		// 3 张意图卡片不含「创世工坊」
 		const fieldsetMatch =
 			/<fieldset class="new-story-modes"[\s\S]*?<\/fieldset>/.exec(html);
 		expect(fieldsetMatch).not.toBeNull();
 		const fieldsetHtml = fieldsetMatch?.[0] ?? "";
-		expect(fieldsetHtml).toContain("导入角色卡");
-		expect(fieldsetHtml).toContain("空白开局");
+		expect(fieldsetHtml).toContain("导入文件");
+		expect(fieldsetHtml).toContain("原创故事");
 		expect(fieldsetHtml).toContain("从原著开局");
-		expect(fieldsetHtml).toContain("导入聊天记录");
-		expect(fieldsetHtml).toContain("导入故事包");
 		expect(fieldsetHtml).not.toContain("创世工坊");
+		expect(html).toContain("导入角色卡");
+		expect(html).toContain("导入聊天记录");
+		expect(html).toContain("导入故事包");
+		expect(html).toContain('data-testid="new-story-optional-fold"');
 
 		// 弹窗底部保留前往创世工坊引导链接
 		expect(html).toContain("前往创世工坊 →");

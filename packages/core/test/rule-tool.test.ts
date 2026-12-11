@@ -107,6 +107,13 @@ function seedStory(
 	if (rules.length > 0) {
 		store.replaceStoryRules({ storyId: "s1", rules });
 	}
+	store.upsertWorldAxiom({
+		storyId: "s1",
+		title: "青云剑宗规矩",
+		content: "入山门需验佩剑。",
+		sortOrder: 0,
+		enabled: true,
+	});
 }
 
 function providers(store: StoryStore) {

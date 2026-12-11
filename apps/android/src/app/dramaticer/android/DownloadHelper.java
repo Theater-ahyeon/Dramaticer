@@ -9,11 +9,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
 import android.util.Base64;
+import android.util.Base64InputStream;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
 import android.widget.Toast;
 
-import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -124,13 +124,18 @@ public final class DownloadHelper {
                     throw new IOException("文件内容为空");
                 }
                 int comma = base64Payload.indexOf(',');
-                String pureB64 = comma >= 0 ? base64Payload.substring(comma + 1) : base64Payload;
-                byte[] bytes = Base64.decode(pureB64, Base64.DEFAULT);
-                if (bytes.length > MAX_BASE64_BYTES) {
-                    throw new IOException("文件超过 128 MiB 限制");
+                int start = comma >= 0 ? comma + 1 : 0;
+                int len = base64Payload.length();
+                while (start < len && Character.isWhitespace(base64Payload.charAt(start))) {
+                    start++;
                 }
-                try (InputStream in = new ByteArrayInputStream(bytes)) {
-                    saveStreamToDownloads(appCtx, safeName, safeMime, in, MAX_BASE64_BYTES);
+                if (start >= len) {
+                    throw new IOException("文件内容为空");
+                }
+                // 流式分块 Base64 解码直写 MediaStore / OutputStream，避免整包 byte[] 撑爆 Java 堆
+                try (InputStream asciiIn = new CharSequenceAsciiInputStream(base64Payload, start);
+                     InputStream decodedIn = new Base64InputStream(asciiIn, Base64.DEFAULT)) {
+                    saveStreamToDownloads(appCtx, safeName, safeMime, decodedIn, MAX_BASE64_BYTES);
                 }
                 toast(appCtx, "已保存到 下载/Dramaticer/" + safeName);
             } catch (Exception e) {
@@ -140,6 +145,55 @@ public final class DownloadHelper {
         }, "dramaticer-b64-save");
         worker.setDaemon(true);
         worker.start();
+    }
+
+    private static final class CharSequenceAsciiInputStream extends InputStream {
+        private final CharSequence source;
+        private final int length;
+        private int index;
+
+        CharSequenceAsciiInputStream(CharSequence source, int startIndex) {
+            this.source = source;
+            this.length = source.length();
+            this.index = startIndex;
+        }
+
+        @Override
+        public int read() throws IOException {
+            if (index >= length) {
+                return -1;
+            }
+            char c = source.charAt(index++);
+            if (c > 0x7F) {
+                throw new IOException("无效的 Base64 字符");
+            }
+            return c & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (b == null) {
+                throw new NullPointerException();
+            }
+            if (off < 0 || len < 0 || len > b.length - off) {
+                throw new IndexOutOfBoundsException();
+            }
+            if (len == 0) {
+                return 0;
+            }
+            if (index >= length) {
+                return -1;
+            }
+            int count = Math.min(len, length - index);
+            for (int i = 0; i < count; i++) {
+                char c = source.charAt(index++);
+                if (c > 0x7F) {
+                    throw new IOException("无效的 Base64 字符");
+                }
+                b[off + i] = (byte) c;
+            }
+            return count;
+        }
     }
 
     public static void notifyError(Context ctx, String message) {

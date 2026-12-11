@@ -103,7 +103,7 @@ describe("Wave 3A 交互与文案精修回归测试", () => {
 		expect(html).toContain('aria-checked="true"');
 	});
 
-	it("PlayHeader 在 ≤520px 为分支树与舞台模式标注收拢类 head-compact-hide", () => {
+	it("PlayHeader 在 ≤520px 为舞台模式标注收拢类 head-compact-hide，并将分支树收纳进故事菜单", () => {
 		const html = renderToStaticMarkup(
 			<MemoryRouter>
 				<PlayHeader
@@ -129,8 +129,8 @@ describe("Wave 3A 交互与文案精修回归测试", () => {
 			</MemoryRouter>,
 		);
 		expect(html).toContain("head-compact-hide");
-		expect(html).toContain("分支树");
 		expect(html).toContain("舞台模式");
+		expect(html).not.toContain('aria-label="打开分支树"');
 	});
 
 	it("FloorSwipeControl 字数解析绝不使用截断预览长度，未知时返回 null", () => {

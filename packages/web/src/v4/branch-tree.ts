@@ -44,10 +44,21 @@ export function buildBranchOptions(
 	};
 	return tree.nodes
 		.filter((node) => node.childIds.length === 0)
-		.map((node) => ({
-			id: node.id,
-			label: `第 ${depth(node.id)} 楼 · ${node.preview.slice(0, 18)}`,
-		}));
+		.map((node) => {
+			const cleanPreview = node.preview
+				.replace(/\[igs-[a-z-]+:[^\]]*\]/gi, "")
+				.replace(/<[^>]+>/g, "")
+				.replace(/\s+/g, " ")
+				.trim();
+			const short = cleanPreview.slice(0, 12);
+			return {
+				id: node.id,
+				label:
+					short.length > 0
+						? `第 ${depth(node.id)} 楼 · ${short}${cleanPreview.length > 12 ? "…" : ""}`
+						: `第 ${depth(node.id)} 楼`,
+			};
+		});
 }
 
 /** 按创建时间升序返回同一个父节点下的所有兄弟节点 id。 */

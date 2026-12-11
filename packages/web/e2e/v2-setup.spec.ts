@@ -70,7 +70,7 @@ test("全局设置的连接向导：填地址与密钥、获取模型、保存�
 		await page.getByLabel("API Key").fill("wizard-secret-key");
 		await page.getByRole("button", { name: "获取模型列表" }).click();
 		await expect(page.getByRole("status")).toContainText("共 2 个模型");
-		await page.getByLabel("正文模型").fill("fake-writer");
+		await page.getByLabel("正文模型").selectOption("fake-writer");
 		await page.getByRole("button", { name: "保存并测试" }).click();
 		await expect(page.getByRole("status")).toContainText("已保存，测试通过", {
 			timeout: 30_000,

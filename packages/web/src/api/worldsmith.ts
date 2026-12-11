@@ -9,6 +9,8 @@ import {
 	type UpdateStorySkillRequest,
 	type UpdateWorldsmithSessionRequest,
 	WORLDSMITH_SSE_EVENT_NAMES,
+	type WorldsmithAbortResultView,
+	type WorldsmithActiveTurnStatusView,
 	type WorldsmithCancelResponse,
 	type WorldsmithDeleteResponse,
 	type WorldsmithFinalizeRequest,
@@ -110,6 +112,54 @@ export function createWorldsmithApi(http: HttpTransport) {
 			return http.json<WorldsmithCancelResponse>(
 				"POST",
 				`${sessionPath(sessionId)}/cancel`,
+			);
+		},
+
+		getActiveWorldsmithTurn: async (
+			sessionId: string,
+		): Promise<WorldsmithActiveTurnStatusView> => {
+			return http.json<WorldsmithActiveTurnStatusView>(
+				"GET",
+				`${sessionPath(sessionId)}/turns/active`,
+			);
+		},
+
+		async *streamActiveWorldsmithTurn(
+			sessionId: string,
+			fromSeq = 0,
+			signal?: AbortSignal,
+		): AsyncGenerator<WorldsmithSseEvent> {
+			const seq = Math.max(0, Math.floor(fromSeq));
+			const response = await http.send(
+				"GET",
+				`${sessionPath(sessionId)}/turns/active?from=${seq}`,
+				undefined,
+				signal,
+				{ Accept: "text/event-stream" },
+			);
+			if (response.body === null) {
+				throw new ApiError(0, {
+					code: "internal",
+					message: "服务端没有返回事件流",
+				});
+			}
+			for await (const raw of parseNamedSseStream(
+				response.body,
+				KNOWN_WORLDSMITH_EVENTS,
+			)) {
+				yield {
+					event: raw.event as WorldsmithSseEventName,
+					data: raw.data,
+				} as WorldsmithSseEvent;
+			}
+		},
+
+		abortWorldsmithTurn: async (
+			sessionId: string,
+		): Promise<WorldsmithAbortResultView> => {
+			return http.json<WorldsmithAbortResultView>(
+				"POST",
+				`${sessionPath(sessionId)}/turns/abort`,
 			);
 		},
 

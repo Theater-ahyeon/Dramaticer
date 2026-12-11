@@ -590,15 +590,15 @@ models:
 			"openai-completions",
 		);
 		expect(prepNone.plan).toBeNull();
-		// archiveEnd 之后的 system 消息必须降级为 user，避免 collapseSystemMessages 合并到 messages[0]
+		// archiveEnd 之后的 system 消息降级为 user 并与后续相邻 user 合并，避免 collapseSystemMessages 合并到 messages[0] 且消除连续 user
 		expect(prepNone.messages[0]?.role).toBe("system");
 		expect(prepNone.messages[1]?.role).toBe("system");
 		expect(prepNone.messages[2]?.role).toBe("user");
-		expect(prepNone.messages[2]?.content).toBe("SCENE_ANCHOR_2");
-		expect(prepNone.messages[4]?.role).toBe("user");
-		expect(prepNone.messages[4]?.content).toContain("HOT_SUFFIX_SYS");
-		expect(prepNone.messages[4]?.content).toContain(WRITING_CONTRACT);
-		expect(prepNone.messages).toHaveLength(5);
+		expect(prepNone.messages[2]?.content).toBe("SCENE_ANCHOR_2\n\n继续走");
+		expect(prepNone.messages[3]?.role).toBe("user");
+		expect(prepNone.messages[3]?.content).toContain("HOT_SUFFIX_SYS");
+		expect(prepNone.messages[3]?.content).toContain(WRITING_CONTRACT);
+		expect(prepNone.messages).toHaveLength(4);
 
 		// Anthropic 1h cacheRetention 同步 tools[*].cache_control TTL
 		const anthropicMessages = [
@@ -714,10 +714,10 @@ models:
 		expect(prepOpenAi.messages[1]?.role).toBe("system");
 		expect(prepOpenAi.messages[4]).toEqual({
 			role: "user",
-			content: "AT_DEPTH_INJECTED_SYS",
+			content: "<context>\nAT_DEPTH_INJECTED_SYS\n</context>\n\nHIST_F3",
 		});
 
-		// 2. Gemini：atDepth system 转为 user，不污染 coldSystemTexts / archiveSystemTexts
+		// 2. Gemini：atDepth system 转为 user 并与后续 user 合并（0 连续 user），不污染 coldSystemTexts / archiveSystemTexts
 		const prepGemini = prepareBreakpointMessages(
 			rewrittenMessages,
 			ir.cache.breakpoints,
@@ -728,7 +728,7 @@ models:
 		expect(prepGemini.plan?.historyNonSysCount).toBe(2);
 		expect(prepGemini.messages[4]).toEqual({
 			role: "user",
-			content: "AT_DEPTH_INJECTED_SYS",
+			content: "<context>\nAT_DEPTH_INJECTED_SYS\n</context>\n\nHIST_F3",
 		});
 
 		// 3. Anthropic 真实发包验证：wire.system 不含 AT_DEPTH_INJECTED_SYS，BP3 精准落在 HIST_F2

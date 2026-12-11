@@ -46,7 +46,7 @@ describe("Phase 1b 前端分页乐观摄入与 TTS 并发限流", () => {
 					...node("a1", "u1", "assistant"),
 					images: [],
 					candidateCount: 1,
-					candidateIndex: 0,
+					candidateIndex: 1,
 				},
 			],
 		};
@@ -66,6 +66,8 @@ describe("Phase 1b 前端分页乐观摄入与 TTS 并发限流", () => {
 		]);
 		expect(paginator.state.data?.headNodeId).toBe("a2");
 		expect(paginator.state.data?.headRevision).toBe(4);
+		expect(paginator.state.data?.nodes.at(-1)?.candidateCount).toBe(1);
+		expect(paginator.state.data?.nodes.at(-1)?.candidateIndex).toBe(1);
 
 		// 幂等重复调用不重复追加
 		expect(paginator.appendCompletedTurn("s1", u2, a2)).toBe(true);
@@ -81,7 +83,7 @@ describe("Phase 1b 前端分页乐观摄入与 TTS 并发限流", () => {
 			"a2b",
 		]);
 		expect(paginator.state.data?.nodes.at(-1)?.candidateCount).toBe(2);
-		expect(paginator.state.data?.nodes.at(-1)?.candidateIndex).toBe(1);
+		expect(paginator.state.data?.nodes.at(-1)?.candidateIndex).toBe(2);
 
 		// 父节点不衔接时返回 false，交由上层回退 reload
 		const orphanU = node("u99", "missing-parent", "user");

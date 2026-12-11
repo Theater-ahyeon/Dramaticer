@@ -221,6 +221,8 @@ export interface LlmRequest {
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	/** 可选提示词缓存路由键（如按 storyId + 角色构造）；仅支持该字段的渠道透传，不进入响应缓存键。 */
 	readonly promptCacheKey?: string | null;
+	/** 可选响应格式约束（如场记结构化抽取请求 `"json_object"`）；不支持的渠道自动降级跳过。 */
+	readonly responseFormat?: "json_object";
 	readonly signal?: AbortSignal;
 }
 

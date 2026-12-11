@@ -4,7 +4,54 @@ import { api } from "../api";
 import { STEP_HINT, STEP_LABEL } from "./play-session-types";
 import { PUSH_TURN_TEXT, pushDirectionText } from "./push";
 
-/** 输入台上方的建议方向与行动条。 */
+export interface MergedComposerSuggestion {
+	readonly key: string;
+	readonly kind: "direction" | "action";
+	readonly text: string;
+	readonly detail: string | null;
+}
+
+/**
+ * 合并剧情方向与行动建议：优先剧情方向、按文本去重，上限默认 3 条，
+ * 让输入台上方只保留一行轻盈克制的下一步灵感。
+ */
+export function mergeComposerSuggestions(
+	directions: readonly PushDirection[],
+	actions: readonly string[],
+	max = 3,
+): readonly MergedComposerSuggestion[] {
+	const limit = Math.max(0, max);
+	if (limit === 0) return [];
+	const out: MergedComposerSuggestion[] = [];
+	const seen = new Set<string>();
+	for (const direction of directions) {
+		const trimmed = direction.text.trim();
+		if (trimmed === "" || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push({
+			key: `dir:${direction.id}`,
+			kind: "direction",
+			text: trimmed,
+			detail: direction.detail,
+		});
+		if (out.length >= limit) return out;
+	}
+	for (const rawAction of actions) {
+		const trimmed = rawAction.trim();
+		if (trimmed === "" || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push({
+			key: `act:${trimmed}`,
+			kind: "action",
+			text: trimmed,
+			detail: null,
+		});
+		if (out.length >= limit) return out;
+	}
+	return out;
+}
+
+/** 输入台上方的合并建议条（最多 3 条；单击直接发送，旁配 ✎ 填入输入框微调）。 */
 export function PlayComposerSuggestions({
 	text,
 	actions,
@@ -31,57 +78,45 @@ export function PlayComposerSuggestions({
 	readonly onSendAction: (action: string) => void;
 	readonly onEditText: (value: string) => void;
 }) {
+	const items = mergeComposerSuggestions(
+		text.trim() === "" ? directions : [],
+		actions,
+		3,
+	);
+	if (items.length === 0) return null;
+
 	return (
 		<div className="opts-wrap">
 			{collapsed ? null : (
-				<div className="opts" aria-label="建议方向与行动">
-					{text.trim() === ""
-						? directions.slice(0, 3).map((direction) => (
-								<span key={`dir:${direction.id}`} className="suggest-item">
-									<button
-										type="button"
-										className="chip suggest-pill"
-										title={direction.detail ?? direction.text}
-										onClick={() =>
-											onSendDirection(pushDirectionText(direction.text), step)
-										}
-									>
-										<span className="suggest-dot dir" aria-hidden="true" />
-										<span className="suggest-text">{direction.text}</span>
-									</button>
-									<button
-										type="button"
-										className="suggest-edit"
-										aria-label={`改一改再发：${direction.text}`}
-										title="填入输入框改一改再发"
-										onClick={() => onEditText(direction.text)}
-									>
-										✎
-									</button>
-								</span>
-							))
-						: null}
-					{actions.slice(0, 4).map((action) => (
-						<span key={action} className="suggest-item">
+				<div className="opts" aria-label="下一步建议">
+					{items.map((item) => (
+						<span key={item.key} className="suggest-item">
 							<button
 								type="button"
 								className="chip suggest-pill"
+								title={item.detail ?? item.text}
 								onClick={() => {
-									if (lastId !== null) {
-										api.recordChoice(lastId, { text: action }).catch(() => {});
+									if (item.kind === "direction") {
+										onSendDirection(pushDirectionText(item.text), step);
+										return;
 									}
-									onSendAction(action);
+									if (lastId !== null) {
+										api
+											.recordChoice(lastId, { text: item.text })
+											.catch(() => {});
+									}
+									onSendAction(item.text);
 								}}
 							>
-								<span className="suggest-dot act" aria-hidden="true" />
-								<span className="suggest-text">{action}</span>
+								<span className="suggest-dot" aria-hidden="true" />
+								<span className="suggest-text">{item.text}</span>
 							</button>
 							<button
 								type="button"
 								className="suggest-edit"
-								aria-label={`改一改再发：${action}`}
+								aria-label={`改一改再发：${item.text}`}
 								title="填入输入框改一改再发"
-								onClick={() => onEditText(action)}
+								onClick={() => onEditText(item.text)}
 							>
 								✎
 							</button>
@@ -101,11 +136,12 @@ export function PlayComposerSuggestions({
 	);
 }
 
-/** 输入台「继续生成」拆分按钮及步长/剧情方向/原著推进菜单。 */
+/** 输入台「继续生成」拆分按钮及步长/原著推进/按需方向菜单。 */
 export function PlayComposerPushSplit({
 	step,
 	pushMenu,
 	directions,
+	showDirectionsInMenu = true,
 	canonBound,
 	onTogglePushMenu,
 	onClosePushMenu,
@@ -116,6 +152,7 @@ export function PlayComposerPushSplit({
 	readonly step: "advance" | "quick" | "jump";
 	readonly pushMenu: boolean;
 	readonly directions: readonly PushDirection[];
+	readonly showDirectionsInMenu?: boolean;
 	readonly canonBound: StoryCanonBindingView | null | undefined;
 	readonly onTogglePushMenu: () => void;
 	readonly onClosePushMenu: () => void;
@@ -142,8 +179,8 @@ export function PlayComposerPushSplit({
 			<button
 				type="button"
 				className="btn gold caret sm"
-				aria-label="选择生成步长与方向"
-				title="切换生成步长或选择剧情方向"
+				aria-label="选择生成步长与选项"
+				title="切换生成步长"
 				aria-haspopup="menu"
 				aria-expanded={pushMenu}
 				onClick={onTogglePushMenu}
@@ -152,7 +189,7 @@ export function PlayComposerPushSplit({
 			</button>
 			{pushMenu ? (
 				<div className="pushmenu" role="menu" aria-label="继续生成选项">
-					{directions.length === 0 ? null : (
+					{showDirectionsInMenu && directions.length > 0 ? (
 						<>
 							<small className="menuhead">剧情方向（点击直接生成）</small>
 							{directions.map((direction) => (
@@ -173,7 +210,7 @@ export function PlayComposerPushSplit({
 								</button>
 							))}
 						</>
-					)}
+					) : null}
 					{canonBound === null || canonBound === undefined ? null : (
 						<>
 							<small className="menuhead">原著进度</small>

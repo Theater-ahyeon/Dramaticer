@@ -1,7 +1,79 @@
 // 酒馆沙箱垫片：带 `|` / `||` 管道的 Slash 指令解析与执行器（triggerSlash）及图片打开桥接。
 
 export function buildShimSlashRuntime(): string {
-	return String.raw`	function formatSlashValue(value) {
+	return String.raw`	var customSlashCommands = Object.create(null);
+	var ARGUMENT_TYPE = Object.freeze({
+		STRING: "string",
+		NUMBER: "number",
+		BOOLEAN: "boolean",
+		LIST: "list",
+		DICTIONARY: "dictionary",
+		RANGE: "range",
+		SUBCOMMAND: "subcommand",
+		VARIABLE_NAME: "variable_name",
+		CLOSURE: "closure"
+	});
+	function SlashCommandArgument(props) {
+		var src = isObject(props) ? props : {};
+		this.description = typeof src.description === "string" ? src.description : "";
+		this.typeList = Array.isArray(src.typeList) ? src.typeList.slice() : [ARGUMENT_TYPE.STRING];
+		this.isRequired = Boolean(src.isRequired);
+		this.acceptsMultiple = Boolean(src.acceptsMultiple);
+		this.defaultValue = src.defaultValue;
+		this.enumList = Array.isArray(src.enumList) ? src.enumList.slice() : [];
+	}
+	SlashCommandArgument.fromProps = function (props) {
+		return new SlashCommandArgument(props);
+	};
+	function SlashCommandNamedArgument(props) {
+		SlashCommandArgument.call(this, props);
+		var src = isObject(props) ? props : {};
+		this.name = typeof src.name === "string" ? src.name : "";
+		this.forceEnum = Boolean(src.forceEnum);
+	}
+	SlashCommandNamedArgument.prototype = Object.create(SlashCommandArgument.prototype);
+	SlashCommandNamedArgument.prototype.constructor = SlashCommandNamedArgument;
+	SlashCommandNamedArgument.fromProps = function (props) {
+		return new SlashCommandNamedArgument(props);
+	};
+	function SlashCommand(props) {
+		var src = isObject(props) ? props : {};
+		this.name = typeof src.name === "string" ? src.name.trim() : "";
+		this.callback = typeof src.callback === "function" ? src.callback : function () { return ""; };
+		this.aliases = Array.isArray(src.aliases) ? src.aliases.map(String) : [];
+		this.namedArgumentList = Array.isArray(src.namedArgumentList) ? src.namedArgumentList.slice() : [];
+		this.unnamedArgumentList = Array.isArray(src.unnamedArgumentList) ? src.unnamedArgumentList.slice() : [];
+		this.returns = typeof src.returns === "string" ? src.returns : "";
+		this.helpString = typeof src.helpString === "string" ? src.helpString : "";
+	}
+	SlashCommand.fromProps = function (props) {
+		return new SlashCommand(props);
+	};
+	var SlashCommandParser = {
+		commands: customSlashCommands,
+		addCommandObject: function (command) {
+			if (!command || typeof command.name !== "string" || !command.name.trim()) return;
+			var key = command.name.trim().toLowerCase();
+			customSlashCommands[key] = command;
+			if (Array.isArray(command.aliases)) {
+				for (var i = 0; i < command.aliases.length; i += 1) {
+					var alias = String(command.aliases[i] || "").trim().toLowerCase();
+					if (alias) customSlashCommands[alias] = command;
+				}
+			}
+		},
+		removeCommand: function (name) {
+			var key = String(name || "").trim().toLowerCase();
+			if (key) delete customSlashCommands[key];
+		}
+	};
+	window.ARGUMENT_TYPE = ARGUMENT_TYPE;
+	window.SlashCommandArgument = SlashCommandArgument;
+	window.SlashCommandNamedArgument = SlashCommandNamedArgument;
+	window.SlashCommand = SlashCommand;
+	window.SlashCommandParser = SlashCommandParser;
+
+	function formatSlashValue(value) {
 		if (value === undefined || value === null) return "";
 		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
 			return String(value);
@@ -229,6 +301,14 @@ export function buildShimSlashRuntime(): string {
 		if (name === "uninject") {
 			var targetId = named.id || argument.trim();
 			return uninjectPrompts(targetId ? [targetId] : undefined).then(function () { return ""; });
+		}
+		var customCmd = customSlashCommands[name];
+		if (customCmd && typeof customCmd.callback === "function") {
+			try {
+				return Promise.resolve(customCmd.callback(named, argument)).then(formatSlashValue);
+			} catch (error) {
+				return Promise.reject(error);
+			}
 		}
 		return Promise.reject(new Error("不支持的指令：/" + name));
 	}

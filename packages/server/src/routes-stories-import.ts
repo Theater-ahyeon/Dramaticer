@@ -298,16 +298,20 @@ export async function handleCreateFromCard(
 		await cleanupPreparedCardMediaFile(preparedMedia);
 		throw toBadRequest(error, "card");
 	}
+	const cardFrontend = buildImportedCardFrontendSummary(options, storyId);
 	const scopeState = readStoryPluginScopeState(options.store, storyId);
 	const pluginSwitches = scopeState.resolved.switches;
-	if (pluginSwitches["native.living-world"] === true) {
+	// 重前端角色卡自带开局引导/选单界面，导入初态不抢跑通用开场候选，避免在原卡开场下方塞入无关候选卡。
+	if (
+		pluginSwitches["native.living-world"] === true &&
+		cardFrontend?.hasFrontend !== true
+	) {
 		enqueueOpeningBackgroundJobs(options.store, storyId);
 	}
 	if (pluginSwitches["native.visual-stage"] === true) {
 		options.onVisualStageStoryReady?.(storyId);
 	}
 	options.scheduler?.schedule(storyId);
-	const cardFrontend = buildImportedCardFrontendSummary(options, storyId);
 	const result: ImportStoryResult = {
 		story: toStoryView(requireStory(options.store, storyId), options.store),
 		cardName: imported.cardName,

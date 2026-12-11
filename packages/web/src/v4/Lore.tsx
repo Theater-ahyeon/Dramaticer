@@ -460,7 +460,7 @@ export function Lore() {
 			setActivePane("codex");
 		} else if (tabParam === "sandbox") {
 			setActivePane("sandbox");
-		} else if (entryParam !== null) {
+		} else if (entryParam !== null || tabParam === "entries") {
 			setActivePane("entries");
 		}
 	}, [codexParam, entryParam, tabParam]);
@@ -496,6 +496,9 @@ export function Lore() {
 		plugins.data?.plugins.some(
 			(plugin) => plugin.id === "compat.st-worldbook" && plugin.enabled,
 		) ?? false;
+	const isPureNativeProfile =
+		plugins.data?.profileId === "next-gen-native" ||
+		plugins.data?.profileId === "minimalist-pure-write";
 	const regexRuleCount = sandboxData?.regexRuleCount ?? 0;
 	const showSandbox = shouldShowLoreSandboxTab({
 		plugins: plugins.data?.plugins,
@@ -1025,6 +1028,11 @@ export function Lore() {
 			) : null}
 			{showSandboxPane ? (
 				<section className="sandbox-perms" aria-label="卡片脚本与联网">
+					{isPureNativeProfile ? (
+						<p className="muted" data-testid="lore-compat-zone-hint">
+							兼容与扩展区：此页管理 ST 兼容脚本、正则与沙箱联网权限。
+						</p>
+					) : null}
 					<h2>卡片脚本与联网</h2>
 					<p>
 						卡里的脚本要用某个域名时，先在这里允许。允许名单只属于这个故事。
@@ -1038,7 +1046,12 @@ export function Lore() {
 							<div className="sandbox-block">
 								<h3>楼层渲染器</h3>
 								{sandboxData.renderers.length === 0 ? (
-									<p className="muted">这张卡没有声明楼层渲染插件。</p>
+									<p className="muted">
+										{sandboxData.sandboxEnabled === false &&
+										(regexRuleCount > 0 || sandboxData.hasCardFrontend)
+											? `检测到原卡前端资源（含 ${regexRuleCount} 条正则规则），当前尚未启用「原卡前端」沙箱；启用后将在此列出楼层与宿主渲染器。`
+											: "这张卡没有声明楼层渲染插件。"}
+									</p>
 								) : (
 									<ul>
 										{sandboxData.renderers.map((renderer) => (

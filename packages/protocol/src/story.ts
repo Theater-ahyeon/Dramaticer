@@ -9,8 +9,11 @@ import type {
 	TimelineNode,
 	TimelineRole,
 } from "@dramaticer/core";
+import type { BackgroundHealthView } from "./background.js";
+import type { DirectionView } from "./direction.js";
 import type { NodeImage } from "./images.js";
 import type { StoryDockView, StoryGreetingsView } from "./panels.js";
+import type { StoryPluginsView } from "./plugins.js";
 import type { SandboxDomainSuggestionView } from "./sandbox.js";
 import type {
 	StoryFeatureView,
@@ -27,6 +30,12 @@ export interface HealthView {
 		readonly patch: number;
 	};
 	readonly schemaVersion: number;
+}
+
+export interface ActiveTasksView {
+	readonly activeTurnCount: number;
+	readonly activeAssistantCount: number;
+	readonly activeWorldsmithCount: number;
 }
 
 /** 故事来源类型（供书架来源筛选与轻标示）。 */
@@ -560,13 +569,26 @@ export interface ServerEventPayload {
 	readonly detail?: Readonly<Record<string, unknown>>;
 }
 
-/** `GET /api/stories/:id/bootstrap` 单次聚合首屏启动视图（取代 8+ 次并发初始化请求）。 */
+/** `GET /api/stories/:id/bootstrap` 附带的助手摘要，供首屏未展开抽屉时水合徽标。 */
+export interface StoryAssistantSummaryView {
+	readonly running: boolean;
+	readonly failed: boolean;
+	readonly pendingActions: number;
+	readonly conversationId: string | null;
+}
+
+/** `GET /api/stories/:id/bootstrap` 单次聚合首屏启动视图（取代 15+ 次并发初始化请求）。 */
 export interface StoryBootstrapView {
 	readonly story: StoryView;
 	readonly path: StoryPath;
+	readonly floors: StoryFloorsView;
 	readonly activeTurn: ActiveTurnStatusView;
 	readonly settings: StorySettings;
 	readonly features: StoryFeatureView;
+	readonly plugins: StoryPluginsView;
 	readonly dock: StoryDockView;
 	readonly greetings: StoryGreetingsView;
+	readonly direction: DirectionView;
+	readonly backgroundHealth: BackgroundHealthView;
+	readonly assistantSummary?: StoryAssistantSummaryView;
 }

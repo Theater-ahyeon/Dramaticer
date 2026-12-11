@@ -12,6 +12,7 @@ import {
 	isReplayConflictError,
 } from "@dramaticer/core";
 import type {
+	ActiveTasksView,
 	ApiErrorCode,
 	ApiErrorResponse,
 	HealthView,
@@ -38,6 +39,7 @@ import type { BackgroundScheduler } from "./background.js";
 import type { ServerEventHub } from "./event-hub.js";
 import {
 	HttpError,
+	flushPendingResponse,
 	readJsonBody,
 	sendEmpty,
 	sendError,
@@ -210,6 +212,10 @@ async function handleRequest(
 		handleShutdownRequest(req, res, method, options);
 		return;
 	}
+	if (url.pathname === "/api/system/active-tasks") {
+		handleActiveTasksRequest(req, res, method, options);
+		return;
+	}
 	if (url.pathname === "/api/login") {
 		await handleLoginRequest(req, res, method, options);
 		return;
@@ -247,6 +253,27 @@ async function handleRequest(
 		throw new HttpError(404, "not_found", "没有找到文件");
 	}
 	await serveStaticFile(res, file, method === "HEAD", req);
+}
+
+function handleActiveTasksRequest(
+	req: http.IncomingMessage,
+	res: http.ServerResponse,
+	method: string,
+	options: HandlerOptions,
+): void {
+	if (options.shutdownToken === null) {
+		throw new HttpError(404, "not_found", "没有这个接口");
+	}
+	requireMethod(method, ["GET"]);
+	if (!hasLocalShutdownAuth(req, options)) {
+		throw new HttpError(403, "forbidden", "活跃任务查询接口仅限本机宿主调用");
+	}
+	const view: ActiveTasksView = {
+		activeTurnCount: options.turns.activeCount(),
+		activeAssistantCount: options.assistantRuns.activeCount(),
+		activeWorldsmithCount: options.worldsmithRuns.activeCount(),
+	};
+	sendJson(res, 200, view);
 }
 
 function handleShutdownRequest(
@@ -417,6 +444,26 @@ async function handleAuthenticatedApiRequest(
 		heartbeatMs: options.heartbeatMs,
 		now: options.now,
 	});
+	await flushPendingResponse(res);
+	if (isUnsafeMethod(method) && res.statusCode < 400) {
+		const storyCanonMatch = /^\/api\/stories\/([^/]+)\/canon(?:\/|$)/.exec(
+			url.pathname,
+		);
+		if (
+			storyCanonMatch !== null ||
+			url.pathname === "/api/canon" ||
+			url.pathname.startsWith("/api/canon/")
+		) {
+			const storyId =
+				storyCanonMatch !== null && storyCanonMatch[1] !== undefined
+					? decodeURIComponent(storyCanonMatch[1])
+					: null;
+			options.eventHub?.publish("canon.updated", {
+				...(storyId === null ? {} : { storyId }),
+				detail: { method, path: url.pathname },
+			});
+		}
+	}
 }
 
 function parseRequestUrl(

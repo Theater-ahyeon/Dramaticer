@@ -162,7 +162,7 @@ describe("Cordis L0 插件元数据、互斥矩阵与 4 套预设档案", () => 
 	});
 });
 
-describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一键拆包", () => {
+describe("story_kv 原子热重载与 lore_entries 一键拆包", () => {
 	it("updateStoryPluginScope 在同步事务内写覆写并双递增 plugins.scope_revision 与 writing_revision", () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "故事一" });
@@ -189,28 +189,6 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		expect(failed.ok).toBe(false);
 		expect(readPluginsScopeRevision(store, "s1")).toBe(1);
 		expect(readWritingRevision(store, "s1")).toBe(initialWritingRev + 1);
-	});
-
-	it("gapPassEnabled 优先读取 Cordis 插件子选项并向下兼容历史 story_settings 列", () => {
-		const { store } = openTempStore();
-		store.createStory({ id: "s1", title: "兼容检查" });
-
-		expect(readStoryBackgroundSwitches(store, "s1").gapPassEnabled).toBe(false);
-
-		// 历史数据 fallback
-		store.updateStorySettings("s1", { gapPassEnabled: true });
-		expect(readStoryBackgroundSwitches(store, "s1").gapPassEnabled).toBe(true);
-
-		// Cordis 子选项显式覆盖
-		updateStoryPluginScope(store, "s1", {
-			options: { "native.memory-scene": { gapPassEnabled: false } },
-		});
-		expect(readStoryBackgroundSwitches(store, "s1").gapPassEnabled).toBe(false);
-
-		updateStoryPluginScope(store, "s1", {
-			options: { "native.memory-scene": { gapPassEnabled: true } },
-		});
-		expect(readStoryBackgroundSwitches(store, "s1").gapPassEnabled).toBe(true);
 	});
 
 	it("migrateLoreEntriesToNative 幂等拆包且防重复注入，不改动 schema 版本", () => {
@@ -330,6 +308,48 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 		expect(readWritingEntries(store, "s1")).toHaveLength(1);
 	});
 
+	it("migrateLoreEntriesToNative 对非 constant 词条与超出软上限条目保持幂等且不无限递增版本", () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-idem", title: "关键词条目幂等" });
+		store.insertLoreEntries([
+			{
+				id: "l-const",
+				storyId: "s-idem",
+				name: "潮汐戒律",
+				content: "子夜潮位封港。",
+				constant: true,
+				keywords: [],
+				source: "lore-const",
+			},
+			{
+				id: "l-kw",
+				storyId: "s-idem",
+				name: "旧铜钥匙",
+				content: "钟楼夹层里藏着一把旧铜钥匙。",
+				constant: false,
+				keywords: ["铜钥匙"],
+				source: "lore-kw",
+			},
+		]);
+
+		const first = migrateLoreEntriesToNative(store, "s-idem");
+		expect(first.migratedNow).toBe(1);
+		expect(first.axiomsStaged).toBe(1);
+		expect(first.status).toEqual(getLoreMigrationStatus(store, "s-idem"));
+		expect(first.status.migratedCount).toBe(1);
+		expect(first.status.pendingCount).toBe(1);
+
+		const loreRevAfterFirst = readLoreRevision(store, "s-idem");
+		const writingRevAfterFirst = readWritingRevision(store, "s-idem");
+
+		const second = migrateLoreEntriesToNative(store, "s-idem");
+		expect(second.migratedNow).toBe(0);
+		expect(second.alreadyMigrated).toBe(1);
+		expect(second.status).toEqual(getLoreMigrationStatus(store, "s-idem"));
+		expect(readLoreRevision(store, "s-idem")).toBe(loreRevAfterFirst);
+		expect(readWritingRevision(store, "s-idem")).toBe(writingRevAfterFirst);
+	});
+
 	it("StoryPluginAssembler 按故事裁剪后台任务与世界公理槽位，并能干净 dispose()", async () => {
 		const { store } = openTempStore();
 		store.createStory({ id: "s1", title: "装配测试" });
@@ -371,6 +391,12 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 			false,
 		);
 		expect(scopeDefault.providers.lore_constant).toBeDefined();
+		expect(scopeDefault.providers.state).toBeUndefined();
+		expect(scopeDefault.providers.scene).toBeUndefined();
+		expect(scopeDefault.providers.profile).toBeUndefined();
+		expect(scopeDefault.providers.reunion).toBeUndefined();
+		expect(scopeDefault.providers.scene_card).toBeUndefined();
+		expect(scopeDefault.providers.blueprint).toBeUndefined();
 		await scopeDefault.dispose();
 
 		// 手动开启实验插件 native.plan-mode 后，plan_prepare 才会装配
@@ -551,6 +577,70 @@ describe("story_kv 原子热重载、gapPassEnabled 迁移与 lore_entries 一�
 			expect(store.getSceneLog(turn.node.id)?.beat).toBe("守灯巡夜");
 		} finally {
 			await scope.dispose();
+			store.close();
+		}
+	});
+
+	it("6 个历史兼容槽位默认按需跳过，仅在当前模板显式引用时懒装配", async () => {
+		const { store } = openTempStore();
+		store.createStory({ id: "s-lazy-slots", title: "旧槽位懒挂载" });
+		const assembler = new StoryPluginAssembler();
+
+		const defaultScope = await assembler.assemble({
+			store,
+			storyId: "s-lazy-slots",
+			characterPrompt: "你是守灯人。",
+		});
+		try {
+			expect(defaultScope.providers.state).toBeUndefined();
+			expect(defaultScope.providers.scene).toBeUndefined();
+			expect(defaultScope.providers.profile).toBeUndefined();
+			expect(defaultScope.providers.reunion).toBeUndefined();
+			expect(defaultScope.providers.scene_card).toBeUndefined();
+			expect(defaultScope.providers.blueprint).toBeUndefined();
+		} finally {
+			await defaultScope.dispose();
+		}
+
+		const baseTemplate = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
+		const customTemplate = {
+			...baseTemplate,
+			id: "custom-with-state",
+			segments: [
+				...baseTemplate.segments,
+				{
+					id: "legacy-state-seg",
+					kind: "slot" as const,
+					slot: "state" as const,
+					priority: 50,
+				},
+			],
+		};
+		const customScope = await assembler.assemble({
+			store,
+			storyId: "s-lazy-slots",
+			characterPrompt: "你是守灯人。",
+			template: customTemplate,
+		});
+		try {
+			expect(customScope.providers.state).toBeDefined();
+			expect(customScope.providers.scene).toBeUndefined();
+			expect(customScope.providers.profile).toBeUndefined();
+			expect(customScope.providers.reunion).toBeUndefined();
+			expect(customScope.providers.scene_card).toBeUndefined();
+			expect(customScope.providers.blueprint).toBeUndefined();
+			const result = await customScope.providers.state?.provide({
+				storyId: "s-lazy-slots",
+				slot: "state",
+				nodeId: null,
+				switches: {},
+				state: null,
+			});
+			expect(result === null || typeof result === "object").toBe(true);
+		} finally {
+			await customScope.dispose();
 			store.close();
 		}
 	});

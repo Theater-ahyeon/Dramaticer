@@ -14,10 +14,16 @@ import {
 import {
 	type AssistantConversationView,
 	type AssistantPermission,
+	type AssistantSseEventMap,
 	type AssistantThinking,
 	isAssistantSkillId,
 } from "@dramaticer/protocol";
 import type { AssistantRuntimeManager } from "./assistant-runtime.js";
+import {
+	DetachedStreamHub,
+	type DetachedStreamSession,
+} from "./detached-stream-hub.js";
+import type { ServerEventHub } from "./event-hub.js";
 import { HttpError } from "./http.js";
 import { fieldError, requireText } from "./routes-common.js";
 
@@ -28,6 +34,7 @@ export interface AssistantRouteOptions {
 	readonly runtime: AssistantRuntimeManager | null;
 	readonly runs: AssistantRunCoordinator;
 	readonly compactions: AssistantCompactionCoordinator;
+	readonly eventHub?: ServerEventHub | null;
 	readonly loadDocsIndex: () => Promise<AssistantDocsIndex>;
 	/** 显式开启联网搜索时才提供；没有时资料员工具里不注册 web_search。 */
 	readonly searchClient?: AssistantSearchClient | null;
@@ -51,66 +58,100 @@ export interface AssistantRunTicket {
 	readonly done: Promise<void>;
 }
 
-interface ActiveAssistantRun {
-	readonly controller: AbortController;
-	readonly finished: Promise<void>;
+export interface AssistantSessionMeta {
+	readonly conversationId: string;
+	readonly storyId: string | null;
 }
 
+export type AssistantStreamSession = DetachedStreamSession<
+	AssistantSseEventMap,
+	AssistantSessionMeta
+>;
+
 export class AssistantRunCoordinator {
-	readonly #active = new Map<string, ActiveAssistantRun>();
+	readonly #hub = new DetachedStreamHub<
+		AssistantSseEventMap,
+		AssistantSessionMeta
+	>({
+		idPrefix: "assistant",
+		isThinkingEvent: (event) => event === "assistant.thinking.delta",
+		isFirstTokenEvent: (event, data) =>
+			event === "assistant.text.delta" &&
+			(data as AssistantSseEventMap["assistant.text.delta"]).delta.length > 0,
+	});
 
 	hasAnyActive(): boolean {
-		return this.#active.size > 0;
+		return this.#hub.hasAnyActive();
 	}
 
 	activeCount(): number {
-		return this.#active.size;
+		return this.#hub.activeCount();
+	}
+
+	beginSession(
+		conversationId: string,
+		options: {
+			readonly storyId?: string | null;
+			readonly heartbeatMs?: number;
+			readonly now?: () => number;
+		} = {},
+	): AssistantStreamSession | null {
+		return this.#hub.begin(conversationId, {
+			meta: { conversationId, storyId: options.storyId ?? null },
+			heartbeatMs: options.heartbeatMs,
+			now: options.now,
+		});
+	}
+
+	getSession(conversationId: string): AssistantStreamSession | null {
+		return this.#hub.getSession(conversationId);
+	}
+
+	getActiveSession(conversationId: string): AssistantStreamSession | null {
+		return this.#hub.getActiveSession(conversationId);
+	}
+
+	attachStream(
+		conversationId: string,
+		res: import("node:http").ServerResponse,
+		options: { readonly fromSeq?: number; readonly runId?: string } = {},
+	): Promise<void> | null {
+		return this.#hub.attachStream(conversationId, res, options);
+	}
+
+	async abortSession(
+		conversationId: string,
+		runId = "active",
+		reason: unknown = new Error("玩家取消"),
+	) {
+		return this.#hub.abortSession(conversationId, runId, reason);
 	}
 
 	begin(conversationId: string): AssistantRunTicket | null {
-		if (this.#active.has(conversationId)) return null;
-		const controller = new AbortController();
-		const finished = Promise.withResolvers<void>();
-		this.#active.set(conversationId, {
-			controller,
-			finished: finished.promise,
-		});
-		let released = false;
+		const session = this.beginSession(conversationId);
+		if (session === null) return null;
 		return {
-			signal: controller.signal,
-			abort: (reason?: unknown) => {
-				if (!controller.signal.aborted) controller.abort(reason);
-			},
-			release: () => {
-				if (released) return;
-				released = true;
-				this.#active.delete(conversationId);
-				finished.resolve();
-			},
-			done: finished.promise,
+			signal: session.signal,
+			abort: (reason?: unknown) => session.abort(reason),
+			release: () => session.discard(),
+			done: session.done,
 		};
 	}
 
 	get(conversationId: string): AssistantRunTicket | null {
-		const run = this.#active.get(conversationId);
-		if (run === undefined) return null;
+		const session = this.#hub.getActiveSession(conversationId);
+		if (session === null) return null;
 		return {
-			signal: run.controller.signal,
-			abort: (reason?: unknown) => {
-				if (!run.controller.signal.aborted) run.controller.abort(reason);
-			},
+			signal: session.signal,
+			abort: (reason?: unknown) => session.abort(reason),
 			release: () => {},
-			done: run.finished,
+			done: session.done,
 		};
 	}
 
 	/** 服务端关闭时中止全部助手运行，并等它们写完状态。 */
 	async abortAll(reason: unknown = new Error("服务端关闭")): Promise<void> {
-		const runs = [...this.#active.values()];
-		for (const run of runs) {
-			if (!run.controller.signal.aborted) run.controller.abort(reason);
-		}
-		await Promise.all(runs.map((run) => run.finished));
+		await this.#hub.abortAll(reason);
 	}
 }
 

@@ -1,21 +1,27 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
+import { bindModalDialogDismiss } from "./branch-tree-layout";
 
-interface ShortcutItem {
+export interface ShortcutEntry {
 	readonly keys: readonly string[];
 	readonly desc: string;
 }
 
-const SHORTCUT_GROUPS: readonly {
+export interface ShortcutGroup {
 	readonly title: string;
-	readonly items: readonly ShortcutItem[];
-}[] = [
+	readonly items: readonly ShortcutEntry[];
+}
+
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
 	{
 		title: "全局导航",
 		items: [
-			{ keys: ["Ctrl", "K"], desc: "打开命令面板（跳页 / 切故事 / 执行动作）" },
+			{
+				keys: ["Ctrl", "K"],
+				desc: "打开命令面板（跳页 / 切故事 / 执行动作）",
+			},
 			{ keys: ["Ctrl", "."], desc: "开关检视器" },
 			{ keys: ["Ctrl", "Shift", "A"], desc: "开关助手" },
-			{ keys: ["?"], desc: "打开或关闭快捷键一览（也可按 Ctrl+/）" },
+			{ keys: ["?"], desc: "打开或关闭快捷键速查（也可按 Ctrl+/）" },
 		],
 	},
 	{
@@ -23,11 +29,14 @@ const SHORTCUT_GROUPS: readonly {
 		items: [
 			{
 				keys: ["Ctrl", "Shift", "F"],
-				desc: "打开本故事楼层搜索 / 跳楼 / 书签",
+				desc: "搜楼 / 书签 / 目录（楼层检索）",
 			},
-			{ keys: ["Alt", "B"], desc: "切换右侧边栏" },
-			{ keys: ["←", "→"], desc: "在同楼多候选间切换（聚焦楼层时）" },
-			{ keys: ["Esc"], desc: "逐层收起当前浮层；无浮层时中止当前生成" },
+			{ keys: ["Alt", "B"], desc: "切换右侧边栏（收起右栏 / 展开右栏）" },
+			{ keys: ["←", "→"], desc: "切换同楼候选版本（聚焦楼层时）" },
+			{
+				keys: ["Escape"],
+				desc: "关闭浮层或退出沉浸阅读；无弹层时中止当前生成",
+			},
 		],
 	},
 	{
@@ -46,7 +55,41 @@ const SHORTCUT_GROUPS: readonly {
 	},
 ];
 
-/** 原生 <dialog> 快捷键一览（遵循 showModal + closedby="any" + Safari 点击外部降级）。 */
+/** 判断目标节点是否处于可编辑输入态（input / textarea / select / contenteditable），避免按 ? 误触。 */
+export function isShortcutInputTarget(target: unknown): boolean {
+	if (target === null || target === undefined || typeof target !== "object") {
+		return false;
+	}
+	const el = target as {
+		readonly tagName?: unknown;
+		readonly isContentEditable?: unknown;
+		readonly getAttribute?: (name: string) => string | null;
+		readonly closest?: (selector: string) => unknown;
+	};
+	if (typeof el.tagName === "string") {
+		const tag = el.tagName.toUpperCase();
+		if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+			return true;
+		}
+	}
+	if (el.isContentEditable === true) return true;
+	if (typeof el.getAttribute === "function") {
+		const ce = el.getAttribute("contenteditable");
+		if (ce !== null && ce.toLowerCase() !== "false") return true;
+	}
+	if (typeof el.closest === "function") {
+		if (
+			el.closest(
+				'input, textarea, select, [contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+			) !== null
+		) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** 统一原生 <dialog> 快捷键速查弹窗（showModal + closedby="any" + Escape 关闭 + Safari 外部点击降级）。 */
 export function ShortcutsModal({
 	open,
 	onClose,
@@ -54,58 +97,44 @@ export function ShortcutsModal({
 	readonly open: boolean;
 	readonly onClose: () => void;
 }) {
+	const titleId = useId();
 	const dialogRef = useRef<HTMLDialogElement | null>(null);
 
 	useEffect(() => {
 		const dialog = dialogRef.current;
 		if (dialog === null) return;
 		if (open && !dialog.open) {
-			dialog.showModal();
+			if (typeof dialog.showModal === "function") dialog.showModal();
+			else dialog.setAttribute("open", "");
 		} else if (!open && dialog.open) {
-			dialog.close();
+			if (typeof dialog.close === "function") dialog.close();
+			else dialog.removeAttribute("open");
 		}
 	}, [open]);
 
 	useEffect(() => {
 		const dialog = dialogRef.current;
-		if (dialog === null) return;
-		const handleClose = () => {
-			dialog.returnValue = "";
-			onClose();
-		};
-		dialog.addEventListener("close", handleClose);
-		// Safari 尚不支持 closedby="any" 时的点击遮罩外部降级关闭。
-		const supportsClosedBy = "closedBy" in HTMLDialogElement.prototype;
-		const handleClick = (event: MouseEvent) => {
-			if (supportsClosedBy || event.target !== dialog) return;
-			const rect = dialog.getBoundingClientRect();
-			const inside =
-				rect.top <= event.clientY &&
-				event.clientY <= rect.top + rect.height &&
-				rect.left <= event.clientX &&
-				event.clientX <= rect.left + rect.width;
-			if (!inside) dialog.close();
-		};
-		dialog.addEventListener("click", handleClick);
-		return () => {
-			dialog.removeEventListener("close", handleClose);
-			dialog.removeEventListener("click", handleClick);
-		};
-	}, [onClose]);
+		if (dialog === null || !open) return;
+		return bindModalDialogDismiss(dialog, onClose);
+	}, [open, onClose]);
+
+	if (!open) return null;
 
 	return (
 		<dialog
 			ref={dialogRef}
 			className="shortcuts-dialog"
-			aria-labelledby="shortcuts-dialog-title"
+			data-testid="shortcuts-dialog"
+			aria-labelledby={titleId}
 			{...({ closedby: "any" } as Record<string, string>)}
 		>
 			<header className="shortcuts-head">
-				<h2 id="shortcuts-dialog-title">键盘快捷键一览</h2>
+				<h2 id={titleId}>键盘快捷键一览</h2>
 				<form method="dialog">
 					<button
 						type="submit"
 						className="btn ghost sm"
+						aria-label="关闭快捷键速查"
 						// biome-ignore lint/a11y/noAutofocus: 原生 dialog 默认聚焦安全关闭按钮
 						autoFocus
 					>

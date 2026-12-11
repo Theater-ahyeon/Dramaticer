@@ -474,18 +474,42 @@ function addFilesToApk(apkPath, entries) {
 
 function ensureSigningKeystore(jdk) {
 	const customKs = process.env.DRAMATICER_ANDROID_KEYSTORE?.trim();
-	if (customKs && existsSync(customKs)) {
+	const requireRelease =
+		process.env.DRAMATICER_ANDROID_REQUIRE_RELEASE_KEYSTORE === "1" ||
+		process.env.DRAMATICER_ANDROID_REQUIRE_RELEASE_KEYSTORE === "true";
+	if (customKs) {
+		if (!existsSync(customKs)) {
+			throw new Error(
+				`DRAMATICER_ANDROID_KEYSTORE 指向的签名密钥库不存在：${customKs}`,
+			);
+		}
+		const alias =
+			process.env.DRAMATICER_ANDROID_KEY_ALIAS?.trim() || "dramaticer";
+		const storePass =
+			process.env.DRAMATICER_ANDROID_STORE_PASS?.trim() || "dramaticer";
+		const keyPass =
+			process.env.DRAMATICER_ANDROID_KEY_PASS?.trim() || storePass;
+		console.log(`[签名] 使用指定签名密钥库：${customKs} (alias=${alias})`);
 		return {
 			keystore: customKs,
-			alias: process.env.DRAMATICER_ANDROID_KEY_ALIAS?.trim() || "dramaticer",
-			storePass: process.env.DRAMATICER_ANDROID_STORE_PASS?.trim() || "dramaticer",
-			keyPass:
-				process.env.DRAMATICER_ANDROID_KEY_PASS?.trim() ||
-				process.env.DRAMATICER_ANDROID_STORE_PASS?.trim() ||
-				"dramaticer",
+			alias,
+			storePass,
+			keyPass,
 		};
 	}
+	if (requireRelease) {
+		throw new Error(
+			"已启用 DRAMATICER_ANDROID_REQUIRE_RELEASE_KEYSTORE，但未设置 DRAMATICER_ANDROID_KEYSTORE",
+		);
+	}
 	const debugKs = join(tmpdir(), "dramaticer-android-debug.keystore");
+	console.warn(
+		[
+			`[警告] 未设置 DRAMATICER_ANDROID_KEYSTORE，正在回退到临时调试密钥库：${debugKs}`,
+			"       若临时密钥丢失或在其他机器重新构建，Android 覆盖安装会因签名不一致失败并导致应用私有数据（dramaticer.db）丢失风险！",
+			"       正式构建请固定设置 DRAMATICER_ANDROID_KEYSTORE / DRAMATICER_ANDROID_KEY_ALIAS / DRAMATICER_ANDROID_STORE_PASS / DRAMATICER_ANDROID_KEY_PASS。",
+		].join("\n"),
+	);
 	if (!existsSync(debugKs)) {
 		console.log(`[签名] 生成本地可复现调试签名密钥库：${debugKs}`);
 		execFileSync(

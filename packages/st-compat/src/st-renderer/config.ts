@@ -1,11 +1,15 @@
 import {
 	type JsonValue,
+	SANDBOX_PROMPT_INJECTIONS_KV_KEY,
 	type SandboxBridgeCapability,
 	type SandboxDomainGroup,
+	type SandboxPromptInjection,
 	type StoryStore,
 	classifySandboxDomainHint,
+	createTokenEstimator,
 	isJsonObject,
 	mergeSandboxDomainHint,
+	readStorySandboxPromptInjections,
 	scanSandboxDomains,
 } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
@@ -424,4 +428,79 @@ function readStringArray(value: unknown, path: string): string[] {
 		throw new Error(`${ST_CARD_UI_KEY}.${path} 必须是数组`);
 	}
 	return value.map((item, index) => readString(item, `${path}[${index}]`));
+}
+
+export interface SandboxPromptPlanItem {
+	readonly injection: SandboxPromptInjection;
+	readonly tokens: number;
+}
+
+export interface SandboxPromptPlan {
+	readonly fingerprint: string;
+	readonly items: readonly SandboxPromptPlanItem[];
+}
+
+const EMPTY_SANDBOX_PROMPT_PLAN: SandboxPromptPlan = Object.freeze({
+	fingerprint: "empty",
+	items: Object.freeze([]),
+});
+
+const sandboxPromptPlanCache = new WeakMap<
+	object,
+	Map<string, SandboxPromptPlan>
+>();
+
+/**
+ * 惰性增量重算并缓存故事的沙箱临时注入计划（`SANDBOX_PROMPT_INJECTIONS_KV_KEY`）。
+ * 注入池未变化时直接命中缓存（空池 O(1) 返回），变更时仅重算注入列表与 token 估算，
+ * 避免拆毁并重建整个 `StoryRuntime` / `StoryAssembledScope`。
+ */
+export function readLazySandboxPromptPlan(
+	store: Pick<StoryStore, "getStoryValue">,
+	storyId: string,
+): SandboxPromptPlan {
+	const raw = store.getStoryValue(storyId, SANDBOX_PROMPT_INJECTIONS_KV_KEY);
+	if (raw === null || (Array.isArray(raw) && raw.length === 0)) {
+		const byStory = sandboxPromptPlanCache.get(store);
+		byStory?.delete(storyId);
+		return EMPTY_SANDBOX_PROMPT_PLAN;
+	}
+	const fingerprint = JSON.stringify(raw);
+	let byStory = sandboxPromptPlanCache.get(store);
+	if (byStory === undefined) {
+		byStory = new Map();
+		sandboxPromptPlanCache.set(store, byStory);
+	}
+	const cached = byStory.get(storyId);
+	if (cached !== undefined && cached.fingerprint === fingerprint) {
+		return cached;
+	}
+	const estimator = createTokenEstimator();
+	const items: SandboxPromptPlanItem[] = readStorySandboxPromptInjections(
+		store,
+		storyId,
+	)
+		.filter(
+			(item) => item.position !== "none" && item.content.trim().length > 0,
+		)
+		.map((item, idx) => ({ item, idx }))
+		.sort((a, b) => a.item.order - b.item.order || a.idx - b.idx)
+		.map(({ item }) => ({
+			injection: item,
+			tokens: estimator(item.content),
+		}));
+	const plan: SandboxPromptPlan = { fingerprint, items };
+	if (byStory.size >= 64) {
+		const oldest = byStory.keys().next().value;
+		if (oldest !== undefined) byStory.delete(oldest);
+	}
+	byStory.set(storyId, plan);
+	return plan;
+}
+
+export function invalidateLazySandboxPromptPlan(
+	store: object,
+	storyId: string,
+): void {
+	sandboxPromptPlanCache.get(store)?.delete(storyId);
 }

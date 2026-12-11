@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { Prose, stripUnclosedStreamingMeta } from "../src/v4/FloorProse";
 import {
 	SelectionRewritePopover,
+	resolveDomBoundaryOffset,
 	resolveSelectionFromRawOffsets,
 } from "../src/v4/SelectionRewritePopover";
 
@@ -297,5 +298,84 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		expect(html).toContain("&lt;ruby onclick=");
 		expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;");
 		expect(html).toContain("&lt;ruby&gt;仅基字&lt;/ruby&gt;");
+	});
+
+	it("resolveDomBoundaryOffset 在 Element 边界选区（如三击整段/selectNodeContents）下优先读取子元素原始偏移，不被可见长度截断", () => {
+		const makeAttrEl = (
+			attrs: Record<string, string>,
+			children: unknown[] = [],
+			visibleText = "",
+		) => {
+			const el: Record<string, unknown> = {
+				nodeType: 1,
+				childNodes: children,
+				getAttribute: (name: string) => attrs[name] ?? null,
+				matches: (sel: string) =>
+					sel === "[data-raw-start][data-raw-end]" &&
+					attrs["data-raw-start"] !== undefined &&
+					attrs["data-raw-end"] !== undefined,
+				closest: (sel: string) =>
+					sel === "[data-raw-start][data-raw-end]" &&
+					attrs["data-raw-start"] !== undefined
+						? el
+						: null,
+				querySelector: () => null,
+				querySelectorAll: () => ({ length: 0, item: () => null }),
+				contains: (node: unknown) => node === el || children.includes(node),
+				textContent: visibleText,
+			};
+			return el;
+		};
+		const spanLead = makeAttrEl(
+			{ "data-raw-start": "0", "data-raw-end": "3" },
+			[],
+			"她念出",
+		);
+		const rubyNode = makeAttrEl(
+			{ "data-raw-start": "3", "data-raw-end": "34" },
+			[],
+			"白银(しろがね)",
+		);
+		const strongNode = makeAttrEl(
+			{ "data-raw-start": "36", "data-raw-end": "40" },
+			[],
+			"魔法",
+		);
+		const pEl = makeAttrEl(
+			{ "data-raw-start": "0", "data-raw-end": "42" },
+			[spanLead, rubyNode, strongNode],
+			"她念出白银(しろがね)魔法",
+		);
+		const proseEl = {
+			nodeType: 1,
+			childNodes: [pEl],
+			contains: (node: unknown) =>
+				node === pEl ||
+				node === spanLead ||
+				node === rubyNode ||
+				node === strongNode,
+			ownerDocument: {
+				createRange: () => ({
+					selectNodeContents: () => {},
+					setEnd: () => {},
+					toString: () => "她念出白银(しろがね)魔法",
+				}),
+			},
+		} as unknown as HTMLElement;
+
+		// 模拟 selectNodeContents(p) 或三击段落，包含 <ruby> 与 **魔法**
+		expect(
+			resolveDomBoundaryOffset(proseEl, pEl as unknown as Node, 0, false),
+		).toBe(0);
+		expect(
+			resolveDomBoundaryOffset(proseEl, pEl as unknown as Node, 3, true),
+		).toBe(40);
+		// 仅跨到 <ruby> 子节点边界时，也返回完整的 <ruby> rawEnd=34（不会被可见长度 11 截断）
+		expect(
+			resolveDomBoundaryOffset(proseEl, pEl as unknown as Node, 1, false),
+		).toBe(3);
+		expect(
+			resolveDomBoundaryOffset(proseEl, pEl as unknown as Node, 2, true),
+		).toBe(34);
 	});
 });

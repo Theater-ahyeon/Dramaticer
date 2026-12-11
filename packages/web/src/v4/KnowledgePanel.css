@@ -199,7 +199,26 @@
 	color: var(--bad);
 }
 
-@media (max-width: 600px) {
+.knowledge-actions,
+.knowledge-edit-form {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+	margin-top: var(--s-2);
+}
+
+.knowledge-edit-form input {
+	flex: 1 1 200px;
+}
+
+.knowledge-row-err {
+	margin: var(--s-2) 0 0;
+	color: var(--bad);
+	font-size: var(--t-xs);
+}
+
+@media (max-width: 640px) {
 	.knowledge-cast {
 		margin-inline-end: calc(-1 * var(--s-3));
 	}
@@ -213,5 +232,9 @@
 	.knowledge-meta {
 		flex-direction: column;
 		gap: 0;
+	}
+	.knowledge-actions button,
+	.knowledge-edit-form button {
+		min-block-size: 44px;
 	}
 }

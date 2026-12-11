@@ -278,6 +278,12 @@ async function probeCacheStats(
 		temperature: 0,
 		maxTokens: 8,
 		reasoning: "off",
+		cacheBreakpoints: {
+			bp1MessageIndex: 0,
+			bp2MessageIndex: null,
+			bp3MessageIndex: null,
+		},
+		promptCacheKey: "dramaticer:probe:cache-stats",
 		signal: options.signal,
 	};
 	let first: CallObservation;

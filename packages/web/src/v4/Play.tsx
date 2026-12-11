@@ -1,20 +1,29 @@
-import type {
-	ForkStoryResponse,
-	StoryCheckpointView,
-} from "@dramaticer/protocol";
-import { Suspense, lazy, useCallback, useEffect, useState } from "react";
+import type { ForkStoryResponse } from "@dramaticer/protocol";
+import {
+	type CSSProperties,
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useState,
+} from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
+import { CardBootLauncher } from "../sandbox/StorySandboxChrome";
 import { BackgroundNotice } from "./BackgroundNotice";
+import { PlayNeedsModelNotice } from "./DemoTourBanner";
 import { Dock } from "./Dock";
 import { PlayComposer } from "./PlayComposer";
 import { PlayFloorList } from "./PlayFloorList";
-import { PlayHeader } from "./PlayHeader";
+import { PlayHeader, resolveSessionFloorCount } from "./PlayHeader";
 import type { PlaySearchMode } from "./PlaySearchBar";
-import { usePaletteCommands } from "./Shell";
-import { TLink, errorText, useToast } from "./ui";
+import { onAutoHideHeaderChange, storedAutoHideHeader } from "./reading-style";
+import { TLink, useToast } from "./ui";
 import { useFloorTts } from "./useFloorTts";
+import { ModalTrapSlot } from "./useModalFocusTrap";
+import { usePlayMarkersAndDock } from "./usePlayMarkersAndDock";
 import { usePlaySession } from "./usePlaySession";
+import "./panels.css";
 
 const BranchTreeDrawer = lazy(() =>
 	import("./BranchTreeDrawer").then((m) => ({ default: m.BranchTreeDrawer })),
@@ -28,21 +37,16 @@ const PlaySearchBar = lazy(() =>
 const SessionZeroModal = lazy(() =>
 	import("./SessionZeroModal").then((m) => ({ default: m.SessionZeroModal })),
 );
+const QuickConnectModelModal = lazy(() =>
+	import("./QuickConnectModelModal").then((m) => ({
+		default: m.QuickConnectModelModal,
+	})),
+);
 const StageModeView = lazy(() =>
 	import("./StageModeView").then((m) => ({ default: m.StageModeView })),
 );
 
-const DOCK_COLLAPSED_KEY = "dramaticer.dockCollapsed";
-
-function storedDockCollapsed(): boolean {
-	try {
-		return localStorage.getItem(DOCK_COLLAPSED_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-/** 故事页：全高极简阅读画布、顶部吸顶工具栏、底置复合输入台，右侧贴边停靠栏可一键收起进入纯阅读。 */
+/** 故事页：全高极简阅读画布、顶部吸顶工具栏、底置复合输入台，右侧唯一 SideStage 停靠栏支持收起右栏与一键全屏展开。 */
 export function Play({ active = true }: { readonly active?: boolean } = {}) {
 	const { storyId = "" } = useParams();
 	const location = useLocation();
@@ -58,11 +62,6 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 		metaById: session.metaById,
 		onError: toast,
 	});
-	const [checkpoints, setCheckpoints] = useState<
-		Readonly<Record<string, StoryCheckpointView>>
-	>({});
-	const [checkpointsError, setCheckpointsError] = useState<string | null>(null);
-	const [checkpointsTick, setCheckpointsTick] = useState(0);
 	const navState = location.state as {
 		readonly sessionZeroPrompt?: boolean;
 	} | null;
@@ -70,18 +69,52 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 		navState?.sessionZeroPrompt === true,
 	);
 	const [szModalOpen, setSzModalOpen] = useState(false);
-	const [desktopDockCollapsed, setDesktopDockCollapsed] =
-		useState<boolean>(storedDockCollapsed);
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [searchMode, setSearchMode] = useState<PlaySearchMode>("search");
 	const [readPrefsOpen, setReadPrefsOpen] = useState(false);
+	const [autoHideHeader, setAutoHideHeader] =
+		useState<boolean>(storedAutoHideHeader);
+	const [headHidden, setHeadHidden] = useState(false);
 
+	useEffect(() => onAutoHideHeaderChange(setAutoHideHeader), []);
+
+	// 滚读时自动隐去顶栏，向上轻滚或回到顶部立刻唤回（悬停/键盘聚焦时 CSS 保持可见）。
+	useEffect(() => {
+		if (!active || !autoHideHeader || searchOpen || readPrefsOpen) {
+			setHeadHidden(false);
+			return;
+		}
+		const scroller = session.sheetRef.current;
+		if (scroller === null) return;
+		let lastTop = scroller.scrollTop;
+		const onScroll = () => {
+			const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+			const top = Math.max(0, Math.min(scroller.scrollTop, maxTop));
+			const delta = top - lastTop;
+			if (Math.abs(delta) < 10) return;
+			if (top <= 40 || delta < -10) {
+				setHeadHidden(false);
+			} else if (delta > 12 && top > 80) {
+				setHeadHidden(true);
+			}
+			lastTop = top;
+		};
+		scroller.addEventListener("scroll", onScroll, { passive: true });
+		return () => scroller.removeEventListener("scroll", onScroll);
+	}, [active, autoHideHeader, searchOpen, readPrefsOpen, session.sheetRef]);
+	const closeTree = useCallback(
+		() => session.setTreeOpen(false),
+		[session.setTreeOpen],
+	);
+	const closeMobileDock = useCallback(
+		() => session.setDockOpen(false),
+		[session.setDockOpen],
+	);
 	const openSearchPanel = useCallback((mode: PlaySearchMode) => {
 		setReadPrefsOpen(false);
 		setSearchMode(mode);
 		setSearchOpen(true);
 	}, []);
-
 	const toggleSearchPanel = useCallback(() => {
 		setReadPrefsOpen(false);
 		setSearchOpen((prev) => {
@@ -89,89 +122,57 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 			return !prev;
 		});
 	}, []);
-
-	const toggleDesktopDock = useCallback(() => {
-		setDesktopDockCollapsed((prev) => {
-			const next = !prev;
-			try {
-				localStorage.setItem(DOCK_COLLAPSED_KEY, next ? "1" : "0");
-			} catch {
-				// 隐私模式仅本次生效。
-			}
-			return next;
-		});
+	const toggleReadPrefs = useCallback(() => {
+		setSearchOpen(false);
+		setReadPrefsOpen((v) => !v);
 	}, []);
+	const toggleZenMode = useCallback(
+		() => window.dispatchEvent(new Event("dramaticer:toggle-zen")),
+		[],
+	);
+	const md = usePlayMarkersAndDock({
+		storyId,
+		active,
+		nodes: session.nodes,
+		metaById: session.metaById,
+		bookmarks: session.bookmarks,
+		removeFloorBookmark: session.removeFloorBookmark,
+		onCloseTree: closeTree,
+		onCloseMobileDock: closeMobileDock,
+		onOpenSearchPanel: openSearchPanel,
+		onToggleSearchPanel: toggleSearchPanel,
+		onToggleReadPrefs: toggleReadPrefs,
+		onToggleZen: toggleZenMode,
+		toast,
+	});
 
-	// 换故事时关闭检索栏与排版浮层，并读取命名存档点。
-	// biome-ignore lint/correctness/useExhaustiveDependencies: checkpointsTick 用于失败后手动触发重新读取
+	useEffect(() => {
+		if (!active) {
+			setSearchOpen(false);
+			setReadPrefsOpen(false);
+		}
+	}, [active]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: 换故事时关闭检索栏与排版浮层
 	useEffect(() => {
 		setSearchOpen(false);
 		setReadPrefsOpen(false);
-		setCheckpoints({});
-		setCheckpointsError(null);
-		if (!storyId) return;
-		let active = true;
-		void api
-			.getStoryCheckpoints(storyId)
-			.then((res) => {
-				if (active) setCheckpoints(res.checkpoints);
-			})
-			.catch(() => {
-				if (active) {
-					setCheckpointsError("存档点读取失败，分支树里的存档点可能不全。");
-				}
-			});
-		return () => {
-			active = false;
-		};
-	}, [storyId, checkpointsTick]);
-
-	const handleUpsertCheckpoint = useCallback(
-		async (nodeId: string, label: string): Promise<boolean> => {
-			try {
-				const res = await api.upsertStoryCheckpoint(storyId, { nodeId, label });
-				setCheckpoints(res.checkpoints);
-				toast(`已保存存档点「${res.checkpoint.label}」`);
-				return true;
-			} catch (error) {
-				toast(errorText(error));
-				return false;
-			}
-		},
-		[storyId, toast],
-	);
-
-	const handleDeleteCheckpoint = useCallback(
-		async (nodeId: string): Promise<boolean> => {
-			try {
-				const res = await api.deleteStoryCheckpoint(storyId, nodeId);
-				setCheckpoints(res.checkpoints);
-				toast("已删除存档点");
-				return true;
-			} catch (error) {
-				toast(errorText(error));
-				return false;
-			}
-		},
-		[storyId, toast],
-	);
+	}, [storyId]);
 
 	const handleOpenStory = useCallback(
-		(nextStoryId: string) => {
-			void navigate(`/stories/${encodeURIComponent(nextStoryId)}/play`);
-		},
+		(id: string) => void navigate(`/stories/${encodeURIComponent(id)}/play`),
 		[navigate],
 	);
-
 	const handleForkStory = useCallback(
 		async (
 			nodeId: string,
 			title?: string,
 		): Promise<ForkStoryResponse | null> => {
+			const trimmed = title?.trim() ?? "";
 			const res = await api.forkStoryAtNode(
 				storyId,
 				nodeId,
-				title && title.trim().length > 0 ? { title: title.trim() } : {},
+				trimmed.length > 0 ? { title: trimmed } : {},
 			);
 			toast(`已分叉为新故事「${res.story.title}」`, {
 				label: "打开新故事",
@@ -181,77 +182,6 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 		},
 		[storyId, toast, handleOpenStory],
 	);
-
-	// 故事页快捷键：Ctrl/Cmd+Shift+F 打开楼层搜索；Alt+B 切换沉浸纯阅读。
-	useEffect(() => {
-		if (!active) return;
-		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (
-				(event.ctrlKey || event.metaKey) &&
-				event.shiftKey &&
-				event.key.toLowerCase() === "f"
-			) {
-				event.preventDefault();
-				toggleSearchPanel();
-				return;
-			}
-			if (
-				event.altKey &&
-				!event.ctrlKey &&
-				!event.metaKey &&
-				event.key.toLowerCase() === "b"
-			) {
-				event.preventDefault();
-				toggleDesktopDock();
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [active, toggleSearchPanel, toggleDesktopDock]);
-
-	usePaletteCommands(
-		useCallback(
-			() =>
-				active
-					? [
-							{
-								label: "搜索本故事楼层 / 跳楼",
-								run: () => openSearchPanel("search"),
-							},
-							{
-								label:
-									session.bookmarks.length > 0
-										? `查看故事书签（${session.bookmarks.length}）`
-										: "查看故事书签",
-								run: () => openSearchPanel("bookmarks"),
-							},
-							{
-								label: "查看章节与场次目录",
-								run: () => openSearchPanel("toc"),
-							},
-							{
-								label: "阅读排版设置（字号 / 行距 / 栏宽 / 字体）",
-								run: () => setReadPrefsOpen((v) => !v),
-							},
-							{
-								label: desktopDockCollapsed
-									? "展开右侧停靠栏"
-									: "切换沉浸纯阅读",
-								run: toggleDesktopDock,
-							},
-						]
-					: [],
-			[
-				active,
-				openSearchPanel,
-				session.bookmarks.length,
-				desktopDockCollapsed,
-				toggleDesktopDock,
-			],
-		),
-	);
-
 	const writerAlias = session.channels?.roles.writer ?? null;
 	const writerModelLabel =
 		writerAlias === null
@@ -262,7 +192,10 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 	const dismissSzBanner = () => {
 		setSzBanner(false);
 		if (navState?.sessionZeroPrompt === true) {
-			void navigate(".", { replace: true, state: null });
+			void navigate(`/stories/${encodeURIComponent(storyId)}/play`, {
+				replace: true,
+				state: null,
+			});
 		}
 	};
 
@@ -270,32 +203,28 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 		dismissSzBanner();
 		void api.updateSessionZero(storyId, { skipped: true }).catch(() => {});
 	};
+	const toggleStageMode = () => session.setStageModeOpen((v) => !v);
 
-	// 空白故事首屏由中央欢迎卡片承载唯一校准与模型配置入口，避免同屏出现两套重复横幅。
+	const totalDepth = resolveSessionFloorCount(session);
+
+	// 空白故事首屏与重前端原卡默认收起空白右栏，释放完整宽屏阅读/交互舞台；玩家点击「展开右栏」后立即记住偏好。
 	const isEmptyStoryWelcome =
 		session.nodes.length === 0 &&
 		session.path.data !== null &&
 		session.streaming === null;
+	const hasCardFrontend = session.sandbox.data?.hasCardFrontend === true;
+	const effectiveDesktopCollapsed = md.dockPrefExplicit
+		? md.desktopDockCollapsed || isEmptyStoryWelcome
+		: md.desktopDockCollapsed || isEmptyStoryWelcome || hasCardFrontend;
 
 	useEffect(() => {
-		const nextState = location.state as {
-			readonly sessionZeroPrompt?: boolean;
-		} | null;
-		setSzBanner(nextState?.sessionZeroPrompt === true);
+		setSzBanner(navState?.sessionZeroPrompt === true);
 		setSzModalOpen(false);
-	}, [location.state]);
+	}, [navState]);
 
 	if (session.path.error !== null) {
 		return (
-			<div
-				className="v4err"
-				style={{
-					display: "flex",
-					alignItems: "center",
-					gap: 10,
-					flexWrap: "wrap",
-				}}
-			>
+			<div className="v4err bounds-err-row">
 				<span>{session.path.error}</span>
 				<button type="button" className="btn sm" onClick={session.refresh}>
 					重试
@@ -315,7 +244,17 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 				health={session.backgroundHealth}
 				onJumpToNode={session.jumpToNode}
 			/>
-			<div className={desktopDockCollapsed ? "play dock-collapsed" : "play"}>
+			<div
+				className={[
+					"play",
+					effectiveDesktopCollapsed ? "dock-collapsed" : "",
+					md.dockExpanded ? "dock-expanded" : "",
+					headHidden ? "head-hidden" : "",
+				]
+					.filter(Boolean)
+					.join(" ")}
+				style={{ "--dock-w": `${md.dockWidth}px` } as CSSProperties}
+			>
 				<div
 					className={session.notesOn ? "sheet" : "sheet nonotes"}
 					id="sheet"
@@ -327,32 +266,40 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 						branches={session.branches}
 						headNodeId={session.tree.data?.headNodeId}
 						treeNodeCount={session.tree.data?.nodes.length ?? 0}
-						floorCount={session.nodes.length}
+						floorCount={totalDepth}
+						active={active}
 						busy={session.busy}
 						dockOpen={session.dockOpen}
-						desktopDockCollapsed={desktopDockCollapsed}
+						desktopDockCollapsed={effectiveDesktopCollapsed}
 						writerModelLabel={writerModelLabel}
 						mode={session.mode}
+						planModeEnabled={session.planModeEnabled}
+						onChangeMode={(next) => void session.changeMode(next)}
 						recap={session.dock.data?.recap}
 						visualStageEnabled={session.visualStageEnabled}
 						stageModeOpen={session.stageModeOpen}
 						searchOpen={searchOpen}
-						bookmarkCount={session.bookmarks.length}
+						bookmarkCount={md.markers.length}
 						readPrefsOpen={readPrefsOpen}
-						onToggleStageMode={() =>
-							session.setStageModeOpen((value) => !value)
+						backgroundHealth={session.backgroundHealth}
+						onToggleStageMode={toggleStageMode}
+						onToggleDesktopDock={() =>
+							md.toggleDesktopDock(effectiveDesktopCollapsed)
 						}
-						onToggleDesktopDock={toggleDesktopDock}
 						onToggleSearch={toggleSearchPanel}
 						onOpenBookmarks={() => openSearchPanel("bookmarks")}
-						onToggleReadPrefs={() => {
-							setSearchOpen(false);
-							setReadPrefsOpen((value) => !value);
-						}}
+						onToggleReadPrefs={toggleReadPrefs}
 						onCloseReadPrefs={() => setReadPrefsOpen(false)}
 						onSwitchBranch={session.switchBranch}
-						onOpenTree={() => session.setTreeOpen(true)}
-						onOpenDock={() => session.setDockOpen(true)}
+						onOpenTree={() => {
+							md.setDockExpanded(false);
+							session.setDockOpen(false);
+							session.setTreeOpen(true);
+						}}
+						onOpenDock={() => {
+							session.setTreeOpen(false);
+							session.setDockOpen(true);
+						}}
 						onReloadStory={session.story.reload}
 					/>
 					{searchOpen ? (
@@ -369,10 +316,13 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 								hasMore={session.path.data?.hasMore === true}
 								onLoadOlder={session.loadOlder}
 								bookmarks={session.bookmarks}
+								checkpoints={md.checkpoints}
 								onJumpNode={session.jumpToNode}
 								onJumpFloorNo={session.jumpToFloorNo}
 								onUpdateBookmarkNote={session.updateFloorBookmarkNote}
 								onRemoveBookmark={session.removeFloorBookmark}
+								onUpsertCheckpoint={md.handleUpsertCheckpoint}
+								onDeleteCheckpoint={md.handleDeleteCheckpoint}
 							/>
 						</Suspense>
 					) : null}
@@ -452,47 +402,62 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 							</button>
 						</output>
 					) : null}
-					{checkpointsError !== null ? (
+					{md.checkpointsError !== null ? (
 						<output className="setup-banner play-setup-banner" role="alert">
-							<span>{checkpointsError}</span>
+							<span>{md.checkpointsError}</span>
 							<button
 								type="button"
 								className="btn gold sm"
-								onClick={() => setCheckpointsTick((tick) => tick + 1)}
+								onClick={md.retryCheckpoints}
 							>
 								重试
 							</button>
 						</output>
 					) : null}
 					{session.needsModel && !isEmptyStoryWelcome ? (
-						<output className="setup-banner play-setup-banner">
-							<span>还没有连接写作模型，先配置模型后即可开始对话与推进。</span>
-							<TLink className="btn gold sm" to="/settings">
-								前往配置模型
-							</TLink>
-						</output>
+						<PlayNeedsModelNotice
+							storyId={storyId}
+							story={session.story.data}
+							onOpenTree={() => session.setTreeOpen(true)}
+							onJumpFloor6={() => session.jumpToFloorNo(6)}
+							onQuickConnectModel={() => md.setConnectModelOpen(true)}
+						/>
 					) : null}
 					<PlayFloorList
 						storyId={storyId}
 						session={session}
+						active={active}
 						floorTts={floorTts}
 						onOpenSessionZero={() => setSzModalOpen(true)}
 						onSkipSessionZero={skipSessionZero}
 						showSessionZeroSkip={szBanner}
 						onOpenBookmarks={() => openSearchPanel("bookmarks")}
-						checkpoints={checkpoints}
-						onUpsertCheckpoint={handleUpsertCheckpoint}
-						onDeleteCheckpoint={handleDeleteCheckpoint}
+						onQuickConnectModel={() => md.setConnectModelOpen(true)}
+						checkpoints={md.checkpoints}
+						onUpsertCheckpoint={md.handleUpsertCheckpoint}
+						onDeleteCheckpoint={md.handleDeleteCheckpoint}
 						onForkStory={handleForkStory}
 						onOpenStory={handleOpenStory}
 					/>
 					<PlayComposer
 						storyId={storyId}
 						session={session}
+						active={active}
 						ttsStore={floorTts}
 						onOpenSearch={openSearchPanel}
 						onOpenReadPrefs={() => setReadPrefsOpen(true)}
-						onToggleZen={toggleDesktopDock}
+						onToggleZen={toggleZenMode}
+						onQuickConnectModel={() => md.setConnectModelOpen(true)}
+					/>
+					<CardBootLauncher
+						storyId={storyId}
+						active={active}
+						firstFloorRaw={session.nodes[0]?.raw ?? ""}
+						totalFloors={session.nodes.length}
+						hasFirstFloorFrame={
+							session.nodes[0] !== undefined &&
+							session.rendered.has(session.nodes[0].id)
+						}
 					/>
 				</div>
 				{session.dockOpen ? (
@@ -506,35 +471,67 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 				<div
 					ref={session.dockRef}
 					className={session.dockOpen ? "dockwrap open" : "dockwrap"}
+					data-sheet-tall={md.mobileSheetTall ? "true" : undefined}
 				>
-					<button
-						type="button"
-						className="dockclose"
-						aria-label="收起停靠栏"
-						onClick={() => session.setDockOpen(false)}
-					>
-						收起 ×
-					</button>
+					<div
+						className="dock-resizer"
+						aria-hidden="true"
+						onPointerDown={md.startDockResize}
+					/>
+					<div className="dockclose">
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-pressed={md.mobileSheetTall}
+							onClick={() => md.setMobileSheetTall((v) => !v)}
+						>
+							{md.mobileSheetTall ? "半屏" : "全屏"}
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label="收起停靠栏"
+							onClick={() => session.setDockOpen(false)}
+						>
+							收起 ×
+						</button>
+					</div>
 					<Dock
 						storyId={storyId}
 						tab={session.dockTab}
 						onTab={session.setDockTab}
 						tick={session.dockTick}
 						externalDock={session.dock.data}
-						visible={!desktopDockCollapsed || session.dockOpen}
+						visible={!effectiveDesktopCollapsed || session.dockOpen}
+						expanded={md.dockExpanded}
+						onToggleExpanded={() => md.setDockExpanded((v) => !v)}
 						onChanged={session.refresh}
 						onOpenContextFull={session.openContextFull}
+						onOpenSessionZero={() => setSzModalOpen(true)}
+						onOpenFullTree={() => {
+							md.setDockExpanded(false);
+							session.setDockOpen(false);
+							session.setTreeOpen(true);
+						}}
 						backgroundHealth={session.backgroundHealth}
 						channels={session.channels}
+						branches={session.branches}
+						headNodeId={session.tree.data?.headNodeId ?? session.headNodeId}
+						markers={md.markers}
+						checkpoints={md.checkpoints}
+						busy={session.busy}
 						replayBusy={session.replayBusy}
 						fallbackStartNodeId={session.lastId ?? session.nodes[0]?.id ?? null}
 						onJumpToNode={session.jumpToNode}
 						onReplay={session.replayBackground}
 						onSwitchBranch={session.switchBranch}
+						onUpsertCheckpoint={md.handleUpsertCheckpoint}
+						onDeleteCheckpoint={md.handleDeleteCheckpoint}
+						onRemoveBookmark={session.removeFloorBookmark}
 					/>
 				</div>
 			</div>
-			{session.treeOpen ? (
+			{active && session.treeOpen ? (
 				<Suspense fallback={null}>
 					<BranchTreeDrawer
 						open={session.treeOpen}
@@ -542,9 +539,9 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 						storyTitle={session.title}
 						tree={session.tree.data}
 						busy={session.busy}
-						checkpoints={checkpoints}
-						onUpsertCheckpoint={handleUpsertCheckpoint}
-						onDeleteCheckpoint={handleDeleteCheckpoint}
+						checkpoints={md.checkpoints}
+						onUpsertCheckpoint={md.handleUpsertCheckpoint}
+						onDeleteCheckpoint={md.handleDeleteCheckpoint}
 						onForkStory={handleForkStory}
 						onOpenStory={handleOpenStory}
 						onClose={() => session.setTreeOpen(false)}
@@ -552,31 +549,44 @@ export function Play({ active = true }: { readonly active?: boolean } = {}) {
 					/>
 				</Suspense>
 			) : null}
-			{session.contextNodeId !== null ? (
+			{active && session.contextNodeId !== null ? (
 				<Suspense fallback={null}>
-					<ContextFullModal
-						open
-						storyId={storyId}
-						nodeId={session.contextNodeId}
-						onClose={() => session.setContextNodeId(null)}
-						onReinjectChanged={session.refresh}
-					/>
+					<ModalTrapSlot>
+						<ContextFullModal
+							open
+							storyId={storyId}
+							nodeId={session.contextNodeId}
+							onClose={() => session.setContextNodeId(null)}
+							onReinjectChanged={session.refresh}
+						/>
+					</ModalTrapSlot>
 				</Suspense>
 			) : null}
-			{szModalOpen ? (
+			{active && szModalOpen ? (
 				<Suspense fallback={null}>
-					<SessionZeroModal
-						key={storyId}
+					<ModalTrapSlot>
+						<SessionZeroModal
+							key={storyId}
+							storyId={storyId}
+							open={szModalOpen}
+							onClose={() => setSzModalOpen(false)}
+							onSaved={() => {
+								dismissSzBanner();
+								session.refresh();
+							}}
+							onSkipped={dismissSzBanner}
+						/>
+					</ModalTrapSlot>
+				</Suspense>
+			) : null}
+			{active && md.connectModelOpen ? (
+				<Suspense fallback={null}>
+					<QuickConnectModelModal
+						open
 						storyId={storyId}
-						open={szModalOpen}
-						onClose={() => setSzModalOpen(false)}
-						onSaved={() => {
-							dismissSzBanner();
-							session.refresh();
-						}}
-						onSkipped={() => {
-							dismissSzBanner();
-						}}
+						initialChannels={session.channels}
+						onClose={() => md.setConnectModelOpen(false)}
+						onConnected={() => void session.reloadChannels()}
 					/>
 				</Suspense>
 			) : null}

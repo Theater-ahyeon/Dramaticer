@@ -1,19 +1,42 @@
 import type { RerollReason } from "@dramaticer/core";
-import type { SandboxDomainGroup } from "@dramaticer/core/sandbox";
 import type {
+	ApiOkResult,
 	DisplayedContent,
 	ForkStoryResponse,
 	ImageWorkflowsView,
 	NodeImageRecord,
 	StoryCheckpointView,
+	StoryEntitiesView,
+	TurnTrace,
 } from "@dramaticer/protocol";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+
+type Entity = StoryEntitiesView["entities"][number];
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { api, isCasConflictApiError } from "../api";
 import {
 	CardFrontendBanner,
-	isVirtualSandboxDomain,
+	SandboxBlockedDomainsNotice,
 	partitionPublicAssetSuggestions,
 } from "../sandbox/CardFrontendBanner";
+import { CardBootStubFloorCard } from "../sandbox/StorySandboxChrome";
+import { extractBlockedDomainHost } from "../sandbox/sandbox-diagnostics";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import {
+	isCardBootStubFloor,
+	isRawCardFrontendMarkup,
+} from "../sandbox/story-sandbox-sync";
+import {
+	EntityQuickCard,
+	type EntityQuickCardTarget,
+	clearEntityQuickCardCache,
+} from "./EntityQuickCard";
 import {
 	type CheckpointDraftState,
 	type FixDraftState,
@@ -30,23 +53,48 @@ import {
 	type UserFloorRowProps,
 } from "./FloorRow";
 import { Opening } from "./Opening";
+import { ParagraphQuickMenu, SwipeGestureHintPill } from "./ParagraphQuickMenu";
+import {
+	getStoryReinjectCount,
+	onStoryReinjectCountChange,
+} from "./PlayComposerMentions";
 import {
 	type NodeCorrectMode,
 	type ProseSelectionTarget,
+	type SelectionFactLockInput,
 	SelectionRewritePopover,
 	applyRawRangeEdit,
 	extractProseSelection,
 	extractSelectionImageScene,
 	pickSelectionImageCharacters,
+	resolveSelectionFromRawOffsets,
 	resolveUniqueSelectionRange,
 } from "./SelectionRewritePopover";
 import { StreamingFloorSection } from "./StreamingFloorSection";
 import { TtsMiniBar } from "./TtsMiniBar";
+import {
+	onWorldPulseEnabledChange,
+	setWorldPulseEnabled,
+	storedWorldPulseEnabled,
+} from "./WorldPulseStrip";
 import { collectSiblingIds } from "./branch-tree";
+import { compileEntityMatcher } from "./entity-matcher";
+import { useOverlayEscape } from "./overlay-stack";
 import { PAGE } from "./play-session-types";
+import { PUSH_TURN_TEXT } from "./push";
+import {
+	onProseEntityLinksChange,
+	setProseEntityLinks,
+	storedProseEntityLinks,
+} from "./stage";
 import { TLink, errorText, sp, useToast } from "./ui";
 import { type FloorTtsStore, useFloorTts } from "./useFloorTts";
+import { ModalTrapSlot } from "./useModalFocusTrap";
 import type { PlaySession } from "./usePlaySession";
+import {
+	type ParagraphMenuTarget,
+	usePlayTouchGestures,
+} from "./usePlayTouchGestures";
 
 export {
 	MemoAssistantFloorRow,
@@ -63,12 +111,45 @@ export {
 export const FLOOR_WINDOW_THRESHOLD = 35;
 export const FLOOR_WINDOW_DEFAULT = 30;
 export const FLOOR_WINDOW_STEP = 30;
+/** 离屏窗口硬上限：任何跳楼/加载后实际挂载的楼层 DOM 节点不超过 80 个。 */
+export const FLOOR_WINDOW_MAX_DOM = 80;
 /** 末尾视口内楼层不加 content-visibility: auto，避免首屏延迟评估。 */
 const TAIL_EAGER_COUNT = 4;
+const TERMINAL_PUNCT_RE = /[。！？….”’」）\].!?'"`~—]$/;
 
 const EMPTY_BLOCKS: readonly DisplayedContent[] = [];
 const EMPTY_WORKFLOWS: ImageWorkflowsView["workflows"] = [];
 const EMPTY_DOMAINS: readonly string[] = [];
+const EMPTY_ENTITIES: readonly Entity[] = [];
+const STORY_ENTITIES_CACHE = new Map<string, readonly Entity[]>();
+const TRACE_INCOMPLETE_CACHE = new Map<string, boolean>();
+
+function isTurnTraceIncomplete(trace: TurnTrace): boolean {
+	return (
+		trace.llm.finishReason === "length" ||
+		trace.llm.stopReason === "length" ||
+		trace.llm.stopReason === "aborted" ||
+		trace.llm.truncations.length > 0 ||
+		trace.run?.status === "interrupted" ||
+		trace.run?.status === "aborted" ||
+		trace.deep?.stopReason === "aborted" ||
+		trace.deep?.stopReason === "timeout"
+	);
+}
+
+function isNodeDirectlyIncomplete(node: PathNode | undefined): boolean {
+	if (node === undefined) return false;
+	const extra = node as PathNode & {
+		readonly finishReason?: string | null;
+		readonly interrupted?: boolean;
+		readonly incomplete?: boolean;
+	};
+	return (
+		extra.finishReason === "length" ||
+		extra.interrupted === true ||
+		extra.incomplete === true
+	);
+}
 
 /** 计算当前窗口化应挂载的楼层切片。 */
 export function computeVisibleFloorWindow<T>(
@@ -86,14 +167,72 @@ export function computeVisibleFloorWindow<T>(
 	return { hiddenCount, visibleNodes: nodes.slice(hiddenCount) };
 }
 
+/** 超过 80 楼时启用有界滑动 DOM 窗口，保持视口或跳转楼层附近 <= maxDom 个节点。 */
+export function computeBoundedFloorWindow<T>(
+	nodes: readonly T[],
+	visibleCount: number,
+	anchorIndex: number | null = null,
+	maxDom = FLOOR_WINDOW_MAX_DOM,
+): {
+	readonly hiddenCount: number;
+	readonly hiddenAfterCount: number;
+	readonly visibleNodes: readonly T[];
+	readonly startIndex: number;
+	readonly endIndex: number;
+} {
+	if (
+		nodes.length <= FLOOR_WINDOW_THRESHOLD ||
+		(visibleCount >= nodes.length && nodes.length <= maxDom)
+	) {
+		return {
+			hiddenCount: 0,
+			hiddenAfterCount: 0,
+			visibleNodes: nodes,
+			startIndex: 0,
+			endIndex: nodes.length,
+		};
+	}
+	const keep = Math.min(
+		Math.max(FLOOR_WINDOW_DEFAULT, visibleCount),
+		maxDom,
+		nodes.length,
+	);
+	if (anchorIndex !== null) {
+		const half = Math.floor(keep / 2);
+		const startIndex = Math.max(
+			0,
+			Math.min(nodes.length - keep, anchorIndex - half),
+		);
+		const endIndex = Math.min(nodes.length, startIndex + keep);
+		return {
+			hiddenCount: startIndex,
+			hiddenAfterCount: nodes.length - endIndex,
+			visibleNodes: nodes.slice(startIndex, endIndex),
+			startIndex,
+			endIndex,
+		};
+	}
+	const endIndex = nodes.length;
+	const startIndex = Math.max(0, endIndex - keep);
+	return {
+		hiddenCount: startIndex,
+		hiddenAfterCount: 0,
+		visibleNodes: nodes.slice(startIndex, endIndex),
+		startIndex,
+		endIndex,
+	};
+}
+
 export function PlayFloorList({
 	storyId,
 	session,
+	active = true,
 	floorTts,
 	onOpenSessionZero,
 	onSkipSessionZero,
 	showSessionZeroSkip = false,
 	onOpenBookmarks,
+	onQuickConnectModel,
 	checkpoints,
 	onUpsertCheckpoint,
 	onDeleteCheckpoint,
@@ -102,11 +241,13 @@ export function PlayFloorList({
 }: {
 	readonly storyId: string;
 	readonly session: PlaySession;
+	readonly active?: boolean;
 	readonly floorTts?: FloorTtsStore;
 	readonly onOpenSessionZero?: () => void;
 	readonly onSkipSessionZero?: () => void;
 	readonly showSessionZeroSkip?: boolean;
 	readonly onOpenBookmarks?: () => void;
+	readonly onQuickConnectModel?: () => void;
 	readonly checkpoints?: Readonly<Record<string, StoryCheckpointView>>;
 	readonly onUpsertCheckpoint?: (
 		nodeId: string,
@@ -120,6 +261,7 @@ export function PlayFloorList({
 	readonly onOpenStory?: (storyId: string) => void;
 }) {
 	const toast = useToast();
+	const sandboxHost = useStorySandboxHost();
 	const [sandboxDismissed, setSandboxDismissed] = useState(false);
 	const [localCheckpoints, setLocalCheckpoints] = useState<
 		Readonly<Record<string, StoryCheckpointView>>
@@ -132,6 +274,10 @@ export function PlayFloorList({
 	const [selectionPop, setSelectionPop] = useState<ProseSelectionTarget | null>(
 		null,
 	);
+	const [selectionInitMode, setSelectionInitMode] = useState<
+		NodeCorrectMode | undefined
+	>(undefined);
+	const [paraMenu, setParaMenu] = useState<ParagraphMenuTarget | null>(null);
 	const [illustratingSelection, setIllustratingSelection] = useState(false);
 	const [fixText, setFixText] = useState("");
 	const [fixBusy, setFixBusy] = useState(false);
@@ -146,6 +292,21 @@ export function PlayFloorList({
 	const [touchedNodeId, setTouchedNodeId] = useState<string | null>(null);
 	const [visibleWindowCount, setVisibleWindowCount] =
 		useState(FLOOR_WINDOW_DEFAULT);
+	const [windowAnchorIndex, setWindowAnchorIndex] = useState<number | null>(
+		null,
+	);
+	const [proseEntityLinksOn, setProseEntityLinksOn] = useState(
+		storedProseEntityLinks,
+	);
+	const [worldPulseOn, setWorldPulseOn] = useState(storedWorldPulseEnabled);
+	const [entities, setEntities] = useState<readonly Entity[]>(EMPTY_ENTITIES);
+	const [entityRefreshTick, setEntityRefreshTick] = useState(0);
+	const [quickCardTarget, setQuickCardTarget] =
+		useState<EntityQuickCardTarget | null>(null);
+	const [traceIncompleteNodeId, setTraceIncompleteNodeId] = useState<
+		string | null
+	>(null);
+	const [continuingNodeId, setContinuingNodeId] = useState<string | null>(null);
 	const expandScrollHeightRef = useRef<number | null>(null);
 	const pendingRevealNodeIdRef = useRef<string | null>(null);
 	const blockedKey = session.unallowedBlocked.join(",");
@@ -158,10 +319,6 @@ export function PlayFloorList({
 		readonly quote: string;
 		readonly range?: { readonly start: number; readonly end: number };
 	} | null>(null);
-	const [selectedSandboxPerms, setSelectedSandboxPerms] = useState<
-		Readonly<Record<string, Partial<Record<SandboxDomainGroup, boolean>>>>
-	>({});
-	const [applyingSandboxPerms, setApplyingSandboxPerms] = useState(false);
 	const fallbackTts = useFloorTts({
 		storyId,
 		ttsActive: floorTts === undefined && session.ttsActive,
@@ -172,12 +329,72 @@ export function PlayFloorList({
 		onError: toast,
 	});
 	const effectiveTts = floorTts ?? fallbackTts;
+	const lastAssistantSiblings = useMemo(() => {
+		if (session.lastId === null) return [] as readonly string[];
+		return collectSiblingIds(session.tree.data, session.lastId);
+	}, [session.lastId, session.tree.data]);
+
+	const openParagraphRewrite = useCallback(
+		(target: ParagraphMenuTarget, mode: NodeCorrectMode) => {
+			setParaMenu(null);
+			const node = session.nodes.find((n) => n.id === target.nodeId);
+			if (node === undefined) return;
+			const resolved = resolveSelectionFromRawOffsets(
+				node.raw,
+				target.rawStart,
+				target.rawEnd,
+			);
+			const quote = resolved?.quote ?? target.excerpt;
+			const range = resolved?.range ?? {
+				start: target.rawStart,
+				end: target.rawEnd,
+			};
+			setSelectionInitMode(mode);
+			setSelectionPop({
+				nodeId: target.nodeId,
+				quote,
+				range,
+				top: target.rect.top,
+				bottom: target.rect.bottom,
+				left: target.rect.left,
+			});
+		},
+		[session.nodes],
+	);
+
+	const { swipeHint } = usePlayTouchGestures({
+		active,
+		sheetRef: session.sheetRef,
+		lastAssistantId: session.lastId,
+		siblingIds: lastAssistantSiblings,
+		busy: session.busy,
+		dockOpen: session.dockOpen,
+		onSwitchBranch: (id) => void session.switchBranch(id),
+		onReroll: () => session.reroll(null, ""),
+		onOpenDock: () => {
+			session.setTreeOpen(false);
+			session.setDockOpen(true);
+		},
+		onOpenParagraphMenu: (target) => {
+			setSelectionPop(null);
+			setParaMenu(target);
+		},
+	});
+	const [reinjectCount, setReinjectCount] = useState<number>(() =>
+		getStoryReinjectCount(storyId),
+	);
+	useEffect(() => {
+		setReinjectCount(getStoryReinjectCount(storyId));
+		return onStoryReinjectCountChange(storyId, setReinjectCount);
+	}, [storyId]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部沙箱与窗口状态
 	useEffect(() => {
 		setSandboxDismissed(false);
 		setFix(null);
 		setSelectionPop(null);
+		setSelectionInitMode(undefined);
+		setParaMenu(null);
 		setIllustratingSelection(false);
 		setUndoFor(null);
 		setRevealedHidden(new Set());
@@ -188,18 +405,22 @@ export function PlayFloorList({
 		setForkDraft(null);
 		setLocalCheckpoints({});
 		setVisibleWindowCount(FLOOR_WINDOW_DEFAULT);
-		setSelectedSandboxPerms({});
+		setQuickCardTarget(null);
+		setTraceIncompleteNodeId(null);
+		setContinuingNodeId(null);
 	}, [storyId]);
 
 	useEffect(() => {
-		if (selectionPop === null) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (event.key === "Escape") {
-				event.preventDefault();
-				setSelectionPop(null);
-			}
-		};
+		if (!active) {
+			setSelectionPop(null);
+			setMoreActsNodeId(null);
+			setTouchedNodeId(null);
+			setQuickCardTarget(null);
+		}
+	}, [active]);
+
+	useEffect(() => {
+		if (!active || selectionPop === null) return;
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
 			if (
@@ -220,7 +441,6 @@ export function PlayFloorList({
 			setSelectionPop(null);
 		};
 		const onResize = () => setSelectionPop(null);
-		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("pointerdown", onPointerDown);
 		window.addEventListener("scroll", onScroll, {
 			passive: true,
@@ -228,22 +448,21 @@ export function PlayFloorList({
 		});
 		window.addEventListener("resize", onResize, { passive: true });
 		return () => {
-			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("pointerdown", onPointerDown);
 			window.removeEventListener("scroll", onScroll, true);
 			window.removeEventListener("resize", onResize);
 		};
-	}, [selectionPop]);
+	}, [active, selectionPop]);
+
+	useOverlayEscape(
+		"play-floor-more-menu",
+		active && moreActsNodeId !== null,
+		() => setMoreActsNodeId(null),
+		"popover",
+	);
 
 	useEffect(() => {
-		if (moreActsNodeId === null) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented) return;
-			if (event.key === "Escape") {
-				event.preventDefault();
-				setMoreActsNodeId(null);
-			}
-		};
+		if (!active || moreActsNodeId === null) return;
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
 			if (
@@ -254,31 +473,27 @@ export function PlayFloorList({
 			}
 			setMoreActsNodeId(null);
 		};
-		window.addEventListener("keydown", onKeyDown);
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => {
-			window.removeEventListener("keydown", onKeyDown);
 			window.removeEventListener("pointerdown", onPointerDown);
 		};
-	}, [moreActsNodeId]);
+	}, [active, moreActsNodeId]);
 
-	useEffect(() => {
-		if (fix === null && !session.whyOpen) return;
-		const onKeyDown = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.key !== "Escape") return;
-			event.preventDefault();
+	useOverlayEscape(
+		"play-floor-fix-why",
+		active && (fix !== null || session.whyOpen),
+		() => {
 			if (fix !== null && !fixBusy) {
 				setFix(null);
 			} else if (session.whyOpen) {
 				session.setWhyOpen(false);
 			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [fix, fixBusy, session.whyOpen, session.setWhyOpen]);
+		},
+		"popover",
+	);
 
 	useEffect(() => {
-		if (touchedNodeId === null) return;
+		if (!active || touchedNodeId === null) return;
 		const onPointerDown = (event: PointerEvent) => {
 			const target = event.target;
 			if (
@@ -291,7 +506,7 @@ export function PlayFloorList({
 		};
 		window.addEventListener("pointerdown", onPointerDown);
 		return () => window.removeEventListener("pointerdown", onPointerDown);
-	}, [touchedNodeId]);
+	}, [active, touchedNodeId]);
 
 	const {
 		path,
@@ -317,12 +532,19 @@ export function PlayFloorList({
 		allowingDomain,
 	} = session;
 
-	const { hiddenCount, visibleNodes } = useMemo(
-		() => computeVisibleFloorWindow(nodes, visibleWindowCount),
-		[nodes, visibleWindowCount],
+	const {
+		hiddenCount,
+		hiddenAfterCount,
+		visibleNodes,
+		startIndex: windowStartIndex,
+		endIndex: windowEndIndex,
+	} = useMemo(
+		() =>
+			computeBoundedFloorWindow(nodes, visibleWindowCount, windowAnchorIndex),
+		[nodes, visibleWindowCount, windowAnchorIndex],
 	);
 
-	// 当 loadOlder（不论由顶部按钮还是检索条触发）向前拼接更早楼层时，同步扩展窗口，避免刚拉回的楼层仍被窗口隐藏。
+	// 当 loadOlder（不论由顶部按钮还是检索条触发）向前拼接更早楼层时，同步滑动或扩展有界窗口。
 	const prevNodeWindowRef = useRef<{
 		readonly storyId: string;
 		readonly firstId: string | null;
@@ -332,18 +554,31 @@ export function PlayFloorList({
 		const prev = prevNodeWindowRef.current;
 		const firstId = nodes[0]?.id ?? null;
 		prevNodeWindowRef.current = { storyId, firstId, count: nodes.length };
-		if (prev.storyId !== storyId) return;
+		if (prev.storyId !== storyId) {
+			setVisibleWindowCount(FLOOR_WINDOW_DEFAULT);
+			setWindowAnchorIndex(null);
+			return;
+		}
 		const added = nodes.length - prev.count;
 		if (added > 0 && prev.firstId !== null && firstId !== prev.firstId) {
-			setVisibleWindowCount((count) =>
-				count >= nodes.length ? count : Math.max(count + added, nodes.length),
-			);
+			if (nodes.length <= FLOOR_WINDOW_MAX_DOM) {
+				setVisibleWindowCount((count) =>
+					count >= nodes.length ? count : Math.max(count + added, nodes.length),
+				);
+			} else {
+				const cap = Math.min(
+					FLOOR_WINDOW_MAX_DOM,
+					Math.max(FLOOR_WINDOW_DEFAULT + FLOOR_WINDOW_STEP, added + 10),
+				);
+				setVisibleWindowCount(cap);
+				setWindowAnchorIndex(Math.max(0, added - Math.floor(cap / 3)));
+			}
 		}
 	}, [storyId, nodes]);
 
-	// 搜楼/书签/外链跳到窗口外更早楼层时自动展开窗口并滚入视口。
+	// 搜楼/书签/外链跳到窗口外楼层时，将 <=80 节点窗口以目标楼层为中心并滚入视口。
 	useEffect(() => {
-		if (hiddenCount <= 0) return;
+		if (hiddenCount <= 0 && hiddenAfterCount <= 0) return;
 		const urlNodeId =
 			typeof window === "undefined"
 				? null
@@ -351,11 +586,27 @@ export function PlayFloorList({
 		const targetId = session.jumpedNodeId ?? urlNodeId;
 		if (targetId === null || targetId === "") return;
 		const idx = nodes.findIndex((item) => item.id === targetId);
-		if (idx >= 0 && idx < hiddenCount) {
+		if (idx < 0) return;
+		if (idx < windowStartIndex || idx >= windowEndIndex) {
 			pendingRevealNodeIdRef.current = targetId;
-			setVisibleWindowCount(nodes.length - idx + 2);
+			if (nodes.length <= FLOOR_WINDOW_MAX_DOM) {
+				setVisibleWindowCount(nodes.length - idx + 2);
+				setWindowAnchorIndex(null);
+			} else {
+				setVisibleWindowCount((count) =>
+					Math.min(FLOOR_WINDOW_MAX_DOM, Math.max(count, FLOOR_WINDOW_DEFAULT)),
+				);
+				setWindowAnchorIndex(idx);
+			}
 		}
-	}, [hiddenCount, nodes, session.jumpedNodeId]);
+	}, [
+		hiddenCount,
+		hiddenAfterCount,
+		windowStartIndex,
+		windowEndIndex,
+		nodes,
+		session.jumpedNodeId,
+	]);
 
 	// 展开窗口后保持滚动锚点，若由跳转触发则滚到目标楼层。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在窗口展开后校正滚动位置
@@ -373,7 +624,7 @@ export function PlayFloorList({
 		expandScrollHeightRef.current = null;
 		const delta = document.documentElement.scrollHeight - prevHeight;
 		if (delta > 0) window.scrollBy(0, delta);
-	}, [visibleWindowCount]);
+	}, [visibleWindowCount, windowAnchorIndex]);
 
 	const siblingIdsByParent = useMemo(() => {
 		const map = new Map<string | null, readonly string[]>();
@@ -394,6 +645,301 @@ export function PlayFloorList({
 		() => imageWorkflows.data?.workflows ?? EMPTY_WORKFLOWS,
 		[imageWorkflows.data],
 	);
+
+	// 懒加载并按 storyId + headNodeId 缓存实体摘要（空故事或关闭实体速览时不触发请求）。
+	const entityCacheKey = `${storyId}:${session.headNodeId ?? ""}`;
+	useEffect(() => {
+		if (
+			!active ||
+			storyId === "" ||
+			session.story.error !== null ||
+			nodes.length === 0 ||
+			!proseEntityLinksOn
+		) {
+			if (nodes.length === 0 || !proseEntityLinksOn)
+				setEntities(EMPTY_ENTITIES);
+			return;
+		}
+		if (entityRefreshTick === 0) {
+			const cached = STORY_ENTITIES_CACHE.get(entityCacheKey);
+			if (cached !== undefined) {
+				setEntities(cached);
+				return;
+			}
+		}
+		let cancelled = false;
+		api
+			.getEntities(storyId)
+			.then((res) => {
+				if (cancelled) return;
+				if (STORY_ENTITIES_CACHE.size >= 30) {
+					const oldest = STORY_ENTITIES_CACHE.keys().next().value;
+					if (oldest !== undefined) STORY_ENTITIES_CACHE.delete(oldest);
+				}
+				STORY_ENTITIES_CACHE.set(entityCacheKey, res.entities);
+				setEntities(res.entities);
+			})
+			.catch(() => {
+				if (!cancelled) setEntities(EMPTY_ENTITIES);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [
+		active,
+		storyId,
+		session.story.error,
+		nodes.length,
+		proseEntityLinksOn,
+		entityCacheKey,
+		entityRefreshTick,
+	]);
+
+	// 检查末楼助手回复是否因长度截断或运行中断而未写完（末尾已有完整句末标点时跳过 /trace 请求）。
+	const tailMetaCost =
+		lastId === null ? null : (metaById.get(lastId)?.cost ?? null);
+	useEffect(() => {
+		if (!active || lastId === null || busy) {
+			setTraceIncompleteNodeId(null);
+			return;
+		}
+		const tailAssistant = session.lastAssistant;
+		if (
+			tailAssistant?.id === lastId &&
+			isNodeDirectlyIncomplete(tailAssistant)
+		) {
+			setTraceIncompleteNodeId(lastId);
+			return;
+		}
+		if (
+			tailMetaCost === null ||
+			(tailAssistant?.id === lastId &&
+				TERMINAL_PUNCT_RE.test(tailAssistant.raw.trimEnd()))
+		) {
+			setTraceIncompleteNodeId(null);
+			return;
+		}
+		const cached = TRACE_INCOMPLETE_CACHE.get(lastId);
+		if (cached !== undefined) {
+			setTraceIncompleteNodeId(cached ? lastId : null);
+			return;
+		}
+		let cancelled = false;
+		api
+			.getTrace(lastId)
+			.then((trace) => {
+				if (cancelled) return;
+				const incomplete = isTurnTraceIncomplete(trace);
+				if (TRACE_INCOMPLETE_CACHE.size >= 60) {
+					const oldest = TRACE_INCOMPLETE_CACHE.keys().next().value;
+					if (oldest !== undefined) TRACE_INCOMPLETE_CACHE.delete(oldest);
+				}
+				TRACE_INCOMPLETE_CACHE.set(lastId, incomplete);
+				setTraceIncompleteNodeId(incomplete ? lastId : null);
+			})
+			.catch(() => {
+				if (!cancelled) setTraceIncompleteNodeId(null);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [active, lastId, busy, session.lastAssistant, tailMetaCost]);
+
+	const toggleProseEntityLinks = useCallback(() => {
+		const next = setProseEntityLinks(!proseEntityLinksOn);
+		setProseEntityLinksOn(next);
+		if (!next) setQuickCardTarget(null);
+	}, [proseEntityLinksOn]);
+
+	useEffect(
+		() =>
+			onProseEntityLinksChange((next) => {
+				setProseEntityLinksOn(next);
+				if (!next) setQuickCardTarget(null);
+			}),
+		[],
+	);
+
+	useEffect(() => onWorldPulseEnabledChange(setWorldPulseOn), []);
+
+	const disableWorldPulse = useCallback(() => {
+		setWorldPulseOn(setWorldPulseEnabled(false));
+		toast("已隐藏世界脉搏（可在「阅读排版」随时重新开启）");
+	}, [toast]);
+
+	const entityMatcher = useMemo(
+		() =>
+			proseEntityLinksOn && entities.length > 0
+				? compileEntityMatcher(entities)
+				: null,
+		[proseEntityLinksOn, entities],
+	);
+
+	const openEntityQuickCard = useCallback(
+		(entityId: string, anchorEl: HTMLElement) => {
+			const matched = entities.find((item) => item.id === entityId);
+			if (matched === undefined) return;
+			const rect = anchorEl.getBoundingClientRect();
+			setSelectionPop(null);
+			setQuickCardTarget({
+				entity: matched,
+				anchorRect: {
+					top: Math.round(rect.top),
+					bottom: Math.round(rect.bottom),
+					left: Math.round(rect.left),
+					width: Math.round(rect.width),
+				},
+			});
+		},
+		[entities],
+	);
+
+	const continueTruncatedFloor = async (nodeId: string) => {
+		if (continuingNodeId !== null || session.busy) return;
+		const node = nodes.find((item) => item.id === nodeId);
+		if (node === undefined) return;
+		setContinuingNodeId(nodeId);
+		try {
+			const trimmedEnd = node.raw.trimEnd().length;
+			const spanStart = Math.max(0, trimmedEnd - 48);
+			const resolved =
+				trimmedEnd >= 2
+					? resolveSelectionFromRawOffsets(node.raw, spanStart, trimmedEnd)
+					: null;
+			if (resolved !== null && resolved.truncateDisabledReason === undefined) {
+				await api.correctNode(node.id, {
+					quote: resolved.quote,
+					range: resolved.range,
+					mode: "truncate_continue",
+					instruction:
+						"上一轮回复在结尾处被截断或中断，请紧接此处继续写完本楼，不要重复已有前文。",
+					persistWill: false,
+					...session.casGuard(),
+				});
+				toast("已接续写完本楼");
+				session.ensureTree();
+				session.refresh();
+			} else {
+				session.send("请紧接上一楼末尾继续写完，不要重复已写过的内容。", null);
+			}
+		} catch (error) {
+			if (isCasConflictApiError(error)) {
+				toast("分支版本已变化，已自动刷新最新分支");
+				session.refresh();
+			} else {
+				toast(errorText(error));
+			}
+		} finally {
+			setContinuingNodeId(null);
+		}
+	};
+
+	const handleSelectionFactLock = async (
+		target: ProseSelectionTarget,
+		input: SelectionFactLockInput,
+	): Promise<boolean> => {
+		try {
+			const ns = input.entityKind === "item" ? "item" : "character";
+			await api.call<ApiOkResult>("POST", sp(storyId, "/memory/state"), {
+				path: [ns, input.entityName, input.field],
+				value: input.value,
+			});
+			clearEntityQuickCardCache(storyId);
+			setEntityRefreshTick((v) => v + 1);
+			if (input.alsoRewrite && target.replaceDisabledReason === undefined) {
+				await api.correctNode(target.nodeId, {
+					quote: target.quote,
+					...(target.range === undefined ? {} : { range: target.range }),
+					mode: "replace",
+					instruction: `纠正事实并锁定：${input.entityName} 的 ${input.field} 应为「${input.value}」，请据此改写该句。`,
+					persistWill: false,
+					...session.casGuard(),
+				});
+				toast("已锁定事实并改写选中正文");
+			} else {
+				toast(`已锁定事实「${input.entityName} · ${input.value}」`);
+			}
+			setSelectionPop(null);
+			window.getSelection()?.removeAllRanges();
+			session.ensureTree();
+			session.refresh();
+			return true;
+		} catch (error) {
+			toast(errorText(error));
+			return false;
+		}
+	};
+
+	const handleSelectionMarkInfoLeak = async (
+		target: ProseSelectionTarget,
+		detectedActors: readonly string[],
+	): Promise<boolean> => {
+		const actorLabel = detectedActors[0] ?? "角色";
+		const shortQuote = target.quote.trim().slice(0, 48);
+		const mistakenBeliefs: Record<string, string> = {};
+		for (const actor of detectedActors) {
+			mistakenBeliefs[actor] = "此时尚未得知该信息";
+		}
+		try {
+			await Promise.all([
+				api.call<ApiOkResult>("POST", sp(storyId, "/memory/edit"), {
+					kind: "secret",
+					target: `info-leak-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+					value: {
+						text: `禁止信息差穿帮：${shortQuote}`,
+						knowers: [],
+						mistakenBeliefs,
+						unlockWhen: null,
+					},
+					locked: true,
+				}),
+				api.call<ApiOkResult>("POST", sp(storyId, "/memory/prefs"), {
+					text: `严守信息差：${actorLabel}此时尚未得知「${shortQuote}」，禁止提前知晓或引用`,
+				}),
+			]);
+			clearEntityQuickCardCache(storyId);
+			setSelectionPop(null);
+			window.getSelection()?.removeAllRanges();
+			session.ensureTree();
+			session.refresh();
+			if (target.replaceDisabledReason === undefined) {
+				toast("已锁定信息差边界并写入偏好守则", {
+					label: "按穿帮改写此句",
+					onClick: () => {
+						void api
+							.correctNode(target.nodeId, {
+								quote: target.quote,
+								...(target.range === undefined ? {} : { range: target.range }),
+								mode: "replace",
+								instruction: `修正信息差穿帮：${actorLabel}此时尚未得知此信息，请改写为符合当前认知边界的反应。`,
+								persistWill: false,
+								...session.casGuard(),
+							})
+							.then(() => {
+								toast("已按认知边界改写");
+								session.refresh();
+							})
+							.catch((err: unknown) => toast(errorText(err)));
+					},
+				});
+			} else if (target.nodeId === lastId) {
+				toast("已锁定信息差边界并写入偏好守则", {
+					label: "按穿帮重写本楼",
+					onClick: () =>
+						session.reroll(
+							"off-character",
+							`修正信息差穿帮：${actorLabel}此时不知晓「${shortQuote}」`,
+						),
+				});
+			} else {
+				toast("已锁定信息差边界并写入偏好守则");
+			}
+			return true;
+		} catch (error) {
+			toast(errorText(error));
+			return false;
+		}
+	};
 
 	const copyFloorText = async (raw: string) => {
 		try {
@@ -490,6 +1036,7 @@ export function PlayFloorList({
 			setSelectionPop(null);
 			return;
 		}
+		setSelectionInitMode(undefined);
 		setSelectionPop({
 			nodeId,
 			...extracted,
@@ -583,6 +1130,7 @@ export function PlayFloorList({
 			});
 			setFix(null);
 			toast(fix.mode === "truncate_continue" ? "已从选段续写" : "已改写");
+			session.ensureTree();
 			session.refresh();
 		} catch (error) {
 			if (isCasConflictApiError(error)) {
@@ -612,8 +1160,12 @@ export function PlayFloorList({
 		}
 	};
 
-	const reroll = (reason: RerollReason | null, label: string) => {
-		session.reroll(reason, label);
+	const reroll = (
+		reason: RerollReason | null,
+		label: string,
+		targetNodeId?: string,
+	) => {
+		session.reroll(reason, label, targetNodeId);
 	};
 
 	const toggleRawView = (nodeId: string) => {
@@ -784,6 +1336,9 @@ export function PlayFloorList({
 		toggleRawView,
 		openCheckpointDialog,
 		openForkDialog,
+		openEntityQuickCard,
+		continueTruncatedFloor,
+		disableWorldPulse,
 	});
 	handlersRef.current = {
 		storyId,
@@ -800,6 +1355,9 @@ export function PlayFloorList({
 		toggleRawView,
 		openCheckpointDialog,
 		openForkDialog,
+		openEntityQuickCard,
+		continueTruncatedFloor,
+		disableWorldPulse,
 	};
 
 	const rowActions = useMemo<FloorRowActions>(
@@ -808,8 +1366,8 @@ export function PlayFloorList({
 				handlersRef.current.session.switchBranch(targetNodeId),
 			createSwipeCandidate: (nodeId, text) =>
 				handlersRef.current.session.createSwipeCandidate(nodeId, text),
-			editNodeCandidate: (nodeId, text) =>
-				handlersRef.current.session.editNodeCandidate(nodeId, text),
+			editNodeCandidate: (nodeId, text, options) =>
+				handlersRef.current.session.editNodeCandidate(nodeId, text, options),
 			retryNode: (nodeId) => handlersRef.current.session.retryNode(nodeId),
 			copyFloorText: (raw) => handlersRef.current.copyFloorText(raw),
 			toggleMoreMenu: (nodeId) =>
@@ -858,16 +1416,9 @@ export function PlayFloorList({
 			refresh: () => handlersRef.current.session.refresh(),
 			onSandboxRejected: (rejection) => {
 				if (rejection.kind === "network") {
-					try {
-						const targetUrl = new URL(rejection.target);
-						const host = (
-							targetUrl.port ? targetUrl.host : targetUrl.hostname
-						).toLowerCase();
-						if (host !== "" && !isVirtualSandboxDomain(host)) {
-							handlersRef.current.session.addBlockedDomain(host);
-						}
-					} catch {
-						// 忽略非 URL 目标。
+					const host = extractBlockedDomainHost(rejection.target);
+					if (host !== null) {
+						handlersRef.current.session.addBlockedDomain(host);
 					}
 				}
 				api
@@ -883,7 +1434,9 @@ export function PlayFloorList({
 			toggleNotes: (nodeId) => handlersRef.current.session.toggleNotes(nodeId),
 			setUndoFor: (key) => setUndoFor(key),
 			undo: (nodeId, rewrite) => void handlersRef.current.undo(nodeId, rewrite),
-			reroll: (reason, label) => handlersRef.current.reroll(reason, label),
+			reroll: (reason, label, targetNodeId) =>
+				handlersRef.current.reroll(reason, label, targetNodeId),
+			disableWorldPulse: () => handlersRef.current.disableWorldPulse(),
 			setFix: (next) => setFix(next),
 			setFixText: (value) => setFixText(value),
 			submitFix: () => void handlersRef.current.submitFix(),
@@ -891,15 +1444,25 @@ export function PlayFloorList({
 				handlersRef.current.openCheckpointDialog(nodeId, floorNo),
 			openForkDialog: (nodeId, floorNo) =>
 				handlersRef.current.openForkDialog(nodeId, floorNo),
+			onEntityClick: (entityId, anchorEl) =>
+				handlersRef.current.openEntityQuickCard(entityId, anchorEl),
+			continueTruncated: (nodeId) =>
+				void handlersRef.current.continueTruncatedFloor(nodeId),
 		}),
 		[],
 	);
 
-	// 键盘 ← / → 在末楼多候选间切换；忽略输入框与弹层开启态。
+	// 键盘 ← / → 在末楼多候选间切换；tree 未加载时按 candidateCount 懒查兄弟节点。
+	const lastCandidateCount = session.lastAssistant?.candidateCount ?? 1;
+	const lastCandidateIndex = session.lastAssistant?.candidateIndex ?? 1;
 	useEffect(() => {
-		if (busy || lastId === null) return;
-		const siblingIds = collectSiblingIds(tree.data, lastId);
-		if (siblingIds.length <= 1) return;
+		if (!active || busy || lastId === null) return;
+		const siblingIds = collectSiblingIds(
+			tree.data,
+			session.lastAssistant?.parentId ?? null,
+		);
+		const hasSiblings = siblingIds.length > 1 || lastCandidateCount > 1;
+		if (!hasSiblings) return;
 		const onKey = (event: KeyboardEvent) => {
 			if (
 				event.defaultPrevented ||
@@ -910,13 +1473,13 @@ export function PlayFloorList({
 			) {
 				return;
 			}
-			const active = document.activeElement;
+			const el = document.activeElement;
 			if (
-				active instanceof HTMLElement &&
-				(active.tagName === "INPUT" ||
-					active.tagName === "TEXTAREA" ||
-					active.tagName === "SELECT" ||
-					active.isContentEditable)
+				el instanceof HTMLElement &&
+				(el.tagName === "INPUT" ||
+					el.tagName === "TEXTAREA" ||
+					el.tagName === "SELECT" ||
+					el.isContentEditable)
 			) {
 				return;
 			}
@@ -927,21 +1490,50 @@ export function PlayFloorList({
 			) {
 				return;
 			}
-			const idx = siblingIds.indexOf(lastId);
-			if (idx < 0) return;
-			const nextIdx = event.key === "ArrowLeft" ? idx - 1 : idx + 1;
-			const targetId = siblingIds[nextIdx];
-			if (targetId === undefined) return;
+			if (siblingIds.length > 1) {
+				const idx = siblingIds.indexOf(lastId);
+				if (idx < 0) return;
+				const nextIdx = event.key === "ArrowLeft" ? idx - 1 : idx + 1;
+				const targetId = siblingIds[nextIdx];
+				if (targetId === undefined) return;
+				event.preventDefault();
+				void session.switchBranch(targetId);
+				return;
+			}
+			const currentZero = Math.max(0, lastCandidateIndex - 1);
+			const nextZero =
+				event.key === "ArrowLeft" ? currentZero - 1 : currentZero + 1;
+			if (nextZero < 0 || nextZero >= lastCandidateCount) return;
 			event.preventDefault();
-			void session.switchBranch(targetId);
+			void api
+				.getNodeCandidates(lastId, {
+					offset: nextZero,
+					limit: 1,
+					includeContent: false,
+				})
+				.then((view) => {
+					const target = view.candidates[0]?.latestLeafId;
+					if (target !== undefined) void session.switchBranch(target);
+				})
+				.catch(() => {});
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [busy, lastId, tree.data, session.switchBranch]);
+	}, [
+		active,
+		busy,
+		lastId,
+		lastCandidateCount,
+		lastCandidateIndex,
+		session.lastAssistant?.parentId,
+		tree.data,
+		session.switchBranch,
+	]);
 
 	// 移动端触屏拖动手柄选词会触发 selectionchange 而非 mouseup，防抖同步划词浮条。
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 依赖 nodes 查找当前选中所属楼层
 	useEffect(() => {
+		if (!active) return;
 		let timer: number | undefined;
 		const onSelectionChange = () => {
 			if (timer !== undefined) window.clearTimeout(timer);
@@ -967,7 +1559,7 @@ export function PlayFloorList({
 			document.removeEventListener("selectionchange", onSelectionChange);
 			if (timer !== undefined) window.clearTimeout(timer);
 		};
-	}, [nodes]);
+	}, [active, nodes]);
 
 	const tailNodeId = nodes.at(-1)?.id ?? null;
 	const hasStreamError = streaming?.error != null;
@@ -984,9 +1576,34 @@ export function PlayFloorList({
 								if (hiddenCount > 0) {
 									expandScrollHeightRef.current =
 										document.documentElement.scrollHeight;
-									setVisibleWindowCount((count) =>
-										Math.min(nodes.length, count + FLOOR_WINDOW_STEP),
-									);
+									const currentSize = visibleNodes.length;
+									if (
+										nodes.length <= FLOOR_WINDOW_MAX_DOM ||
+										currentSize < FLOOR_WINDOW_MAX_DOM
+									) {
+										setVisibleWindowCount((count) =>
+											Math.min(
+												FLOOR_WINDOW_MAX_DOM,
+												nodes.length,
+												count + FLOOR_WINDOW_STEP,
+											),
+										);
+										if (windowAnchorIndex !== null) {
+											setWindowAnchorIndex((idx) =>
+												idx === null
+													? null
+													: Math.max(
+															0,
+															idx - Math.floor(FLOOR_WINDOW_STEP / 2),
+														),
+											);
+										}
+									} else {
+										const mid = Math.floor(
+											(windowStartIndex + windowEndIndex) / 2,
+										);
+										setWindowAnchorIndex(Math.max(0, mid - FLOOR_WINDOW_STEP));
+									}
 									return;
 								}
 								setVisibleWindowCount(
@@ -1004,10 +1621,16 @@ export function PlayFloorList({
 								onClick={() => {
 									expandScrollHeightRef.current =
 										document.documentElement.scrollHeight;
-									setVisibleWindowCount(nodes.length);
+									if (nodes.length <= FLOOR_WINDOW_MAX_DOM) {
+										setVisibleWindowCount(nodes.length);
+										setWindowAnchorIndex(null);
+									} else {
+										setVisibleWindowCount(FLOOR_WINDOW_MAX_DOM);
+										setWindowAnchorIndex(0);
+									}
 								}}
 							>
-								显示全部
+								{nodes.length <= FLOOR_WINDOW_MAX_DOM ? "显示全部" : "跳到最早"}
 							</button>
 						) : null}
 					</div>
@@ -1018,23 +1641,49 @@ export function PlayFloorList({
 					</p>
 				) : null}
 				{nodes.length === 0 && path.data !== null && streaming === null ? (
-					<div className="play-welcome" aria-label="空白故事引导">
-						<h3>故事尚未开篇</h3>
+					<div
+						className="play-welcome"
+						data-testid="play-prologue-card"
+						aria-label="书页序幕态引导"
+					>
+						<h3>序幕 · 准备开篇</h3>
 						<p className="muted">
 							{session.needsModel
-								? "请先前往「全局设置」连接写作模型；连接完成后，你可以直接在下方输入行动，或点击右下角「继续生成」由模型写出开场。"
-								: "直接在下方输入你的行动或对话，或点击右下角「继续生成」由模型写出开场。"}
+								? "接上写作模型后即可开始这一幕；你也可以先定好开局张力或补充世界设定。"
+								: "空白书页已就绪：直接在下方输入你的开场行动，或让模型先写出第一幕。"}
 						</p>
 						<div className="welcome-actions">
 							{session.needsModel ? (
-								<TLink className="btn gold sm" to="/settings">
-									前往配置模型 →
-								</TLink>
-							) : null}
+								onQuickConnectModel ? (
+									<button
+										type="button"
+										className="btn gold sm"
+										onClick={onQuickConnectModel}
+									>
+										原地连接模型
+									</button>
+								) : (
+									<TLink
+										className="btn gold sm"
+										to={`/settings?returnTo=${encodeURIComponent(`/stories/${encodeURIComponent(storyId)}/play`)}`}
+									>
+										前往配置模型 →
+									</TLink>
+								)
+							) : (
+								<button
+									type="button"
+									className="btn gold sm"
+									disabled={busy}
+									onClick={() => session.send(PUSH_TURN_TEXT, "advance")}
+								>
+									由模型写出开场
+								</button>
+							)}
 							{onOpenSessionZero !== undefined ? (
 								<button
 									type="button"
-									className={session.needsModel ? "btn sm" : "btn gold sm"}
+									className="btn sm"
 									onClick={onOpenSessionZero}
 								>
 									开局设定
@@ -1058,6 +1707,24 @@ export function PlayFloorList({
 						</div>
 					</div>
 				) : null}
+				{!sandboxDismissed &&
+				sandbox.data !== null &&
+				!(sandbox.data.sandboxEnabled ?? sandbox.data.renderers.length > 0) &&
+				(sandbox.data.hasCardFrontend ??
+					(sandbox.data.renderers.length > 0 ||
+						sandbox.data.detectedDomains.length > 0)) ? (
+					<CardFrontendBanner
+						compact
+						storyId={storyId}
+						sandboxEnabled={false}
+						detectedDomainSuggestions={sandbox.data.detectedDomainSuggestions}
+						allowedDomainGroups={sandbox.data.allowedDomainGroups}
+						onApplied={() => {
+							sandbox.reload();
+						}}
+						onDismiss={() => setSandboxDismissed(true)}
+					/>
+				) : null}
 				{visibleNodes.map((node, index) => {
 					const meta = metaById.get(node.id);
 					const siblingIds =
@@ -1065,7 +1732,8 @@ export function PlayFloorList({
 					const menuOpen = moreActsNodeId === node.id;
 					const touched = touchedNodeId === node.id;
 					const checkpoint = effectiveCheckpoints[node.id];
-					const isTailRegion = index >= visibleNodes.length - TAIL_EAGER_COUNT;
+					const isTailRegion =
+						windowStartIndex + index >= nodes.length - TAIL_EAGER_COUNT;
 					if (node.role === "user") {
 						const isTailUser = node.id === tailNodeId;
 						const showGenerateReply = isTailUser && !busy && !hasStreamError;
@@ -1087,13 +1755,72 @@ export function PlayFloorList({
 						);
 					}
 					if (node.role !== "assistant") return null;
+					const frame = rendered.get(node.id);
+					const isBootStub =
+						index === 0 &&
+						windowStartIndex === 0 &&
+						!rawViewNodeIds.has(node.id) &&
+						isCardBootStubFloor(
+							node.raw,
+							nodes.length,
+							sandboxHost.enabled,
+							frame !== undefined,
+						);
+					if (isBootStub) {
+						return (
+							<CardBootStubFloorCard
+								key={node.id}
+								hasVisibleUi={sandboxHost.hasVisibleUi}
+								onOpenWizard={() => sandboxHost.openHost(undefined, "modal")}
+								onShowRaw={() => toggleRawView(node.id)}
+							/>
+						);
+					}
+					const sandboxEnabledForCard =
+						sandbox.data === null
+							? sandboxHost.enabled
+							: (sandbox.data.sandboxEnabled ??
+								sandbox.data.renderers.length > 0);
+					if (
+						!sandboxEnabledForCard &&
+						frame === undefined &&
+						!rawViewNodeIds.has(node.id) &&
+						isRawCardFrontendMarkup(node.raw)
+					) {
+						const kb = Math.max(1, Math.round(node.raw.length / 1024));
+						return (
+							<div
+								key={node.id}
+								className="sandbox-boot-card"
+								data-testid="card-raw-html-collapsed"
+							>
+								<div className="sandbox-boot-meta">
+									<strong>
+										原卡前端界面待启用（已折叠约 {kb} KB 前端代码）
+									</strong>
+									<p className="muted">
+										该楼层包含酒馆角色卡自定义
+										HTML/CSS/脚本；点击上方「启用原卡前端」或「一键完整原卡玩法」即可渲染完整交互界面。
+									</p>
+								</div>
+								<div className="sandbox-notice-actions">
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => toggleRawView(node.id)}
+									>
+										查看原始文本
+									</button>
+								</div>
+							</div>
+						);
+					}
 					const isLastAssistant = node.id === lastId;
 					const isJumped = session.jumpedNodeId === node.id;
 					const activeFix = fix?.nodeId === node.id ? fix : null;
 					const activeUndoKey = undoFor?.startsWith(`${node.id}:`)
 						? undoFor
 						: null;
-					const frame = rendered.get(node.id);
 					const deferred =
 						!isTailRegion && !isJumped && !menuOpen && activeFix === null;
 					return (
@@ -1141,14 +1868,28 @@ export function PlayFloorList({
 							ttsSpeakers={undefined}
 							ttsStore={session.ttsActive ? effectiveTts : undefined}
 							deferred={deferred}
+							entityMatcher={entityMatcher}
+							isIncomplete={
+								isLastAssistant && traceIncompleteNodeId === node.id
+							}
+							continuingTruncated={continuingNodeId === node.id}
+							showWorldPulse={!session.notesOn && worldPulseOn}
 							actions={rowActions}
 						/>
 					);
 				})}
 				{selectionPop !== null && !busy ? (
 					<SelectionRewritePopover
+						storyId={storyId}
+						casGuard={session.casGuard}
 						selection={selectionPop}
+						initialRewriteMode={selectionInitMode}
 						disabled={busy}
+						entities={entities}
+						onInlineRewriteDone={() => {
+							session.ensureTree();
+							session.refresh();
+						}}
 						onChoose={(mode) => {
 							startFix(selectionPop.nodeId, {
 								quote: selectionPop.quote,
@@ -1162,6 +1903,10 @@ export function PlayFloorList({
 							applySelectionDirectEdit(selectionPop, replacement)
 						}
 						onDirectDelete={() => applySelectionDirectEdit(selectionPop, "")}
+						onFactLock={(input) => handleSelectionFactLock(selectionPop, input)}
+						onMarkInfoLeak={(actors) =>
+							handleSelectionMarkInfoLeak(selectionPop, actors)
+						}
 						onIllustrate={
 							session.visualStageEnabled
 								? () => illustrateSelection(selectionPop)
@@ -1173,8 +1918,103 @@ export function PlayFloorList({
 							setSelectionPop(null);
 							window.getSelection()?.removeAllRanges();
 						}}
-						onDismiss={() => setSelectionPop(null)}
+						onDismiss={() => {
+							setSelectionInitMode(undefined);
+							setSelectionPop(null);
+						}}
 					/>
+				) : null}
+				{active && paraMenu !== null ? (
+					<ParagraphQuickMenu
+						target={paraMenu}
+						ttsActive={session.ttsActive}
+						busy={busy}
+						onRewrite={(target) => openParagraphRewrite(target, "replace")}
+						onContinueFrom={(target) =>
+							openParagraphRewrite(target, "truncate_continue")
+						}
+						onSpeak={(target) => {
+							if (target.paragraphIndex !== null) {
+								const snap = effectiveTts.getNodeSnapshot(target.nodeId);
+								const speaker =
+									snap.speakers?.get(target.paragraphIndex) ?? null;
+								effectiveTts.toggleParagraph(
+									target.nodeId,
+									target.paragraphIndex,
+									target.excerpt,
+									speaker,
+								);
+							}
+							setParaMenu(null);
+						}}
+						onCopy={(target) => {
+							void navigator.clipboard
+								?.writeText(target.excerpt)
+								.then(() => toast("已复制段落"))
+								.catch(() => {});
+							setParaMenu(null);
+						}}
+						onClose={() => setParaMenu(null)}
+					/>
+				) : null}
+				<SwipeGestureHintPill hint={swipeHint} />
+				{active && quickCardTarget !== null ? (
+					<EntityQuickCard
+						storyId={storyId}
+						headNodeId={session.headNodeId}
+						target={quickCardTarget}
+						dockPresent={
+							session.dock.data?.present.find(
+								(p) =>
+									p.pageId === quickCardTarget.entity.id ||
+									p.name === quickCardTarget.entity.name ||
+									quickCardTarget.entity.aliases.includes(p.name),
+							) ?? null
+						}
+						proseLinksEnabled={proseEntityLinksOn}
+						onToggleProseLinks={toggleProseEntityLinks}
+						onMutated={() => {
+							setEntityRefreshTick((v) => v + 1);
+							session.refresh();
+						}}
+						onClose={() => setQuickCardTarget(null)}
+					/>
+				) : null}
+				{hiddenAfterCount > 0 ? (
+					<div className="flr-window-bar" aria-label="加载后续楼层">
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => {
+								const nextEnd = Math.min(
+									nodes.length,
+									windowEndIndex + FLOOR_WINDOW_STEP,
+								);
+								if (nextEnd >= nodes.length) {
+									setWindowAnchorIndex(null);
+								} else {
+									const mid = Math.floor(
+										(windowStartIndex + windowEndIndex) / 2,
+									);
+									setWindowAnchorIndex(
+										Math.min(nodes.length - 1, mid + FLOOR_WINDOW_STEP),
+									);
+								}
+							}}
+						>
+							后续楼层（余 {hiddenAfterCount} 楼）
+						</button>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => {
+								setWindowAnchorIndex(null);
+								setVisibleWindowCount(FLOOR_WINDOW_DEFAULT);
+							}}
+						>
+							回到末尾
+						</button>
+					</div>
 				) : null}
 				{streaming === null ? (
 					session.hasMoreAfter ? (
@@ -1193,6 +2033,7 @@ export function PlayFloorList({
 							tick={dockTick}
 							busy={busy}
 							needsModel={session.needsModel}
+							consumeInitialGreetings={session.consumeInitialGreetings}
 							onChanged={session.refresh}
 						/>
 					)
@@ -1203,6 +2044,9 @@ export function PlayFloorList({
 						statusOn={statusOn}
 						lastRef={lastRef}
 						onDismiss={() => setStreaming(null)}
+						dock={session.dock.data}
+						lastMeta={lastId !== null ? metaById.get(lastId) : undefined}
+						reinjectCount={reinjectCount}
 					/>
 				)}
 				<div ref={session.bottomRef} aria-hidden="true" />
@@ -1210,171 +2054,40 @@ export function PlayFloorList({
 			{floorTts === undefined && session.ttsActive ? (
 				<TtsMiniBar store={effectiveTts} />
 			) : null}
-			<FloorActionDialogs
-				checkpointDraft={checkpointDraft}
-				onChangeCheckpointLabel={(label) =>
-					setCheckpointDraft((prev) =>
-						prev === null ? null : { ...prev, label, error: null },
-					)
-				}
-				onCloseCheckpoint={() => setCheckpointDraft(null)}
-				onSubmitCheckpoint={() => void submitCheckpoint()}
-				onRemoveCheckpoint={() => void removeCheckpoint()}
-				forkDraft={forkDraft}
-				onChangeForkTitle={(title) =>
-					setForkDraft((prev) =>
-						prev === null ? null : { ...prev, title, error: null },
-					)
-				}
-				onCloseFork={() => setForkDraft(null)}
-				onConfirmFork={() => void confirmForkStory()}
-				onOpenStory={onOpenStory}
-			/>
+			<ModalTrapSlot
+				active={active && (checkpointDraft !== null || forkDraft !== null)}
+			>
+				<FloorActionDialogs
+					checkpointDraft={active ? checkpointDraft : null}
+					onChangeCheckpointLabel={(label) =>
+						setCheckpointDraft((prev) =>
+							prev === null ? null : { ...prev, label, error: null },
+						)
+					}
+					onCloseCheckpoint={() => setCheckpointDraft(null)}
+					onSubmitCheckpoint={() => void submitCheckpoint()}
+					onRemoveCheckpoint={() => void removeCheckpoint()}
+					forkDraft={active ? forkDraft : null}
+					onChangeForkTitle={(title) =>
+						setForkDraft((prev) =>
+							prev === null ? null : { ...prev, title, error: null },
+						)
+					}
+					onCloseFork={() => setForkDraft(null)}
+					onConfirmFork={() => void confirmForkStory()}
+					onOpenStory={onOpenStory}
+				/>
+			</ModalTrapSlot>
 			{unallowedBlocked.length > 0 && !sandboxDismissed ? (
-				<output className="sandbox-notice">
-					<div className="sandbox-notice-head">
-						<strong>
-							{unallowedBlocked.length === 1
-								? `卡片请求加载外部域名（${unallowedBlocked[0]}），已按安全沙箱拦截`
-								: `卡片请求了 ${unallowedBlocked.length} 个外部域名，已按安全沙箱拦截`}
-						</strong>
-						<span>请按分组逐项勾选确认需要放行的权限（默认全部拦截）：</span>
-					</div>
-					<div className="sandbox-notice-checklist">
-						{(
-							[
-								[
-									"media",
-									"图片与媒体",
-									"仅允许加载图片、音视频与字体，禁止脚本与网络请求",
-								],
-								[
-									"cdn",
-									"脚本与样式",
-									"仅允许 HTTPS 加载外部脚本与样式，禁止向该域名发网络请求",
-								],
-								[
-									"api",
-									"网络请求（高风险）",
-									"允许卡片向该域名发起网络通信，始终禁止内网地址",
-								],
-							] as const
-						).map(([group, title, desc]) => (
-							<div key={group} className="sandbox-notice-group">
-								<div className="sandbox-notice-group-meta">
-									<strong>{title}</strong>
-									<span className="muted">{desc}</span>
-								</div>
-								<div className="sandbox-notice-domains">
-									{unallowedBlocked.map((domain) => {
-										const checked =
-											selectedSandboxPerms[domain]?.[group] === true;
-										return (
-											<label
-												key={`${group}:${domain}`}
-												className="sandbox-notice-check"
-											>
-												<input
-													type="checkbox"
-													checked={checked}
-													disabled={
-														applyingSandboxPerms || allowingDomain !== null
-													}
-													onChange={(event) => {
-														const nextChecked = event.target.checked;
-														setSelectedSandboxPerms((prev) => ({
-															...prev,
-															[domain]: {
-																...(prev[domain] ?? {}),
-																[group]: nextChecked,
-															},
-														}));
-													}}
-												/>
-												<span>{domain}</span>
-											</label>
-										);
-									})}
-								</div>
-							</div>
-						))}
-					</div>
-					<div className="sandbox-notice-actions">
-						<button
-							type="button"
-							className="btn sm gold"
-							disabled={
-								applyingSandboxPerms ||
-								allowingDomain !== null ||
-								!unallowedBlocked.some((domain) => {
-									const groups = selectedSandboxPerms[domain];
-									return (
-										groups !== undefined &&
-										(groups.media === true ||
-											groups.cdn === true ||
-											groups.api === true)
-									);
-								})
-							}
-							onClick={() => {
-								const tasks: { domain: string; group: SandboxDomainGroup }[] =
-									[];
-								for (const domain of unallowedBlocked) {
-									const groups = selectedSandboxPerms[domain];
-									if (groups === undefined) continue;
-									for (const group of ["media", "cdn", "api"] as const) {
-										if (groups[group] === true) {
-											tasks.push({ domain, group });
-										}
-									}
-								}
-								if (tasks.length === 0) return;
-								setApplyingSandboxPerms(true);
-								void (async () => {
-									try {
-										for (const item of tasks) {
-											await session.allowBlockedDomain(item.domain, item.group);
-										}
-										setSelectedSandboxPerms({});
-									} finally {
-										setApplyingSandboxPerms(false);
-									}
-								})();
-							}}
-						>
-							{applyingSandboxPerms || allowingDomain !== null
-								? "放行中…"
-								: "确认放行所选权限"}
-						</button>
-						<button
-							type="button"
-							className="btn sm"
-							disabled={
-								session.trustingPublicAssets ||
-								applyingSandboxPerms ||
-								allowingDomain !== null
-							}
-							onClick={() =>
-								void session.trustPublicSandboxAssets(unallowedBlocked)
-							}
-						>
-							{session.trustingPublicAssets ? "处理中…" : "允许图片与脚本资源"}
-						</button>
-						<TLink
-							className="btn ghost sm"
-							to={`/stories/${encodeURIComponent(storyId)}/lore?tab=sandbox`}
-						>
-							管理权限
-						</TLink>
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={() => setSandboxDismissed(true)}
-						>
-							忽略
-						</button>
-					</div>
-				</output>
+				<SandboxBlockedDomainsNotice
+					storyId={storyId}
+					unallowedBlocked={unallowedBlocked}
+					allowingDomain={allowingDomain}
+					trustingPublicAssets={session.trustingPublicAssets}
+					onAllowDomain={session.allowBlockedDomain}
+					onTrustPublicAssets={session.trustPublicSandboxAssets}
+					onDismiss={() => setSandboxDismissed(true)}
+				/>
 			) : !sandboxDismissed &&
 				sandbox.data !== null &&
 				(() => {
@@ -1384,8 +2097,7 @@ export function PlayFloorList({
 						sandbox.data.hasCardFrontend ??
 						(sandbox.data.renderers.length > 0 ||
 							sandbox.data.detectedDomains.length > 0);
-					if (!hasCardFrontend) return false;
-					if (!sandboxEnabled) return true;
+					if (!hasCardFrontend || !sandboxEnabled) return false;
 					return (
 						partitionPublicAssetSuggestions(
 							sandbox.data.detectedDomainSuggestions,

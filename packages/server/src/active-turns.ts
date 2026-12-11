@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { ServerResponse } from "node:http";
 import type {
 	ActiveTurnStatus,
@@ -15,16 +14,26 @@ import type {
 	TurnSteeringPayload,
 	WritingMode,
 } from "@dramaticer/protocol";
-import { SSE_HEARTBEAT_MS } from "./sse.js";
+import {
+	type BufferedStreamEvent,
+	DEFAULT_DETACHED_STREAM_MAX_EVENTS,
+	DEFAULT_DETACHED_STREAM_RETENTION_MS,
+	DEFAULT_SLOW_THINKING_NOTICE_MS,
+	DetachedStreamHub,
+	type DetachedStreamSession,
+	type StreamCompactor,
+	formatSseFrame,
+} from "./detached-stream-hub.js";
 
-/** 回合结束后在内存中保留短窗口事件缓冲，防止断线重连竞态（默认 60 秒）。 */
-export const DEFAULT_ACTIVE_TURN_RETENTION_MS = 60_000;
+/** 回合结束后在内存中保留终端事件缓冲，防止移动端切后台/断线重连竞态（默认 5 分钟）。 */
+export const DEFAULT_ACTIVE_TURN_RETENTION_MS =
+	DEFAULT_DETACHED_STREAM_RETENTION_MS;
 
 /** 单回合有序 SSE 事件环形缓冲上限；溢出时折叠为无损前缀快照，保证有界内存。 */
-export const DEFAULT_ACTIVE_TURN_MAX_EVENTS = 4_096;
+export const DEFAULT_ACTIVE_TURN_MAX_EVENTS =
+	DEFAULT_DETACHED_STREAM_MAX_EVENTS;
 
-/** 等待首字超过该时长后发送慢思考保活进度事件（默认 15 秒）。 */
-export const DEFAULT_SLOW_THINKING_NOTICE_MS = 15_000;
+export { DEFAULT_SLOW_THINKING_NOTICE_MS };
 
 const MAX_COMPACTED_PROGRESS = 32;
 const MAX_COMPACTED_STEERINGS = 32;
@@ -49,530 +58,322 @@ export interface AttachActiveTurnOptions {
 	readonly runId?: string;
 }
 
-interface BufferedEvent {
-	readonly seq: number;
-	readonly event: SseEventName;
-	readonly data: SseEventMap[SseEventName];
-	readonly frame: string;
+interface TurnSessionMeta {
+	mode: WritingMode | null;
+	userNodeId: string | null;
+	deepRunId: string | null;
 }
 
-interface CompactedPrefix {
-	upToSeq: number;
-	turnStarted: TurnStartedPayload | null;
-	thinking: string;
-	text: string;
-	blocks: readonly DisplayedContent[] | null;
-	draft: DraftReplacePayload | null;
-	progress: TurnProgressPayload[];
-	steerings: TurnSteeringPayload[];
-	toolCalls: ToolCallPayload[];
-	committed: TurnCommittedPayload | null;
+class BoundedRing<T> {
+	readonly #items: (T | undefined)[];
+	readonly #cap: number;
+	#head = 0;
+	#count = 0;
+
+	constructor(capacity: number) {
+		this.#cap = Math.max(1, capacity);
+		this.#items = new Array<T | undefined>(this.#cap);
+	}
+
+	push(value: T): void {
+		if (this.#count === this.#cap) {
+			this.#items[this.#head] = value;
+			this.#head = (this.#head + 1) % this.#cap;
+			return;
+		}
+		this.#items[(this.#head + this.#count) % this.#cap] = value;
+		this.#count += 1;
+	}
+
+	toArray(): T[] {
+		const out: T[] = [];
+		for (let i = 0; i < this.#count; i += 1) {
+			const item = this.#items[(this.#head + i) % this.#cap];
+			if (item !== undefined) out.push(item);
+		}
+		return out;
+	}
 }
 
-interface Subscriber {
-	readonly res: ServerResponse;
-	readonly close: () => void;
-}
+class TurnStreamCompactor implements StreamCompactor<SseEventMap> {
+	turnStarted: TurnStartedPayload | null = null;
+	thinking = "";
+	text = "";
+	blocks: readonly DisplayedContent[] | null = null;
+	draft: DraftReplacePayload | null = null;
+	readonly progress = new BoundedRing<TurnProgressPayload>(
+		MAX_COMPACTED_PROGRESS,
+	);
+	readonly steerings = new BoundedRing<TurnSteeringPayload>(
+		MAX_COMPACTED_STEERINGS,
+	);
+	readonly toolCalls = new BoundedRing<ToolCallPayload>(
+		MAX_COMPACTED_TOOL_CALLS,
+	);
+	committed: TurnCommittedPayload | null = null;
 
-function formatSseFrame(seq: number, event: string, data: unknown): string {
-	return `id: ${seq}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-}
-
-function writeRaw(res: ServerResponse, chunk: string): boolean {
-	if (res.writableEnded || res.destroyed) return false;
-	try {
-		res.write(chunk);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-function emptyCompactedPrefix(): CompactedPrefix {
-	return {
-		upToSeq: 0,
-		turnStarted: null,
-		thinking: "",
-		text: "",
-		blocks: null,
-		draft: null,
-		progress: [],
-		steerings: [],
-		toolCalls: [],
-		committed: null,
-	};
-}
-
-/**
- * 单个故事回合的后端流式生命周期会话：
- * - 持有上游 `AbortController`（客户端断开绝不触发中止，仅显式 `/abort` 或服务端关闭才中止）；
- * - 维护有序 SSE 事件环形缓冲（支持 `?from=<seq>` 无损回放与多订阅者广播）；
- * - 维护心跳保活与慢思考首字等待进度提示。
- */
-export class ActiveTurnSession {
-	readonly storyId: string;
-	readonly streamId: string;
-	readonly startedAt: number;
-	readonly #controller = new AbortController();
-	readonly #done = Promise.withResolvers<void>();
-	readonly #subscribers = new Set<Subscriber>();
-	readonly #buffer: BufferedEvent[] = [];
-	readonly #compacted = emptyCompactedPrefix();
-	readonly #maxEvents: number;
-	readonly #heartbeatMs: number;
-	readonly #slowThinkingNoticeMs: number;
-	readonly #now: () => number;
-	readonly #onFinish: (session: ActiveTurnSession, retain: boolean) => void;
-
-	#mode: WritingMode | null;
-	#userNodeId: string | null = null;
-	#deepRunId: string | null = null;
-	#status: Exclude<ActiveTurnStatus, "idle"> = "running";
-	#firstTokenMs: number | null = null;
-	#hasThinking = false;
-	#finishedAt: number | null = null;
-	#nextSeq = 1;
-	#settled = false;
-	#lastSlowNoticeAt = Number.NEGATIVE_INFINITY;
-	#heartbeatTimer: NodeJS.Timeout | undefined;
-
-	constructor(input: {
-		readonly storyId: string;
-		readonly mode: WritingMode | null;
-		readonly heartbeatMs: number;
-		readonly maxEvents: number;
-		readonly slowThinkingNoticeMs: number;
-		readonly now: () => number;
-		readonly onFinish: (session: ActiveTurnSession, retain: boolean) => void;
-	}) {
-		this.storyId = input.storyId;
-		this.streamId = `turn-${randomUUID()}`;
-		this.#mode = input.mode;
-		this.#heartbeatMs = Math.max(1, input.heartbeatMs);
-		this.#maxEvents = Math.max(1, input.maxEvents);
-		this.#slowThinkingNoticeMs = Math.max(1, input.slowThinkingNoticeMs);
-		this.#now = input.now;
-		this.startedAt = input.now();
-		this.#onFinish = input.onFinish;
-		this.#startKeepaliveTimer();
-	}
-
-	get signal(): AbortSignal {
-		return this.#controller.signal;
-	}
-
-	get done(): Promise<void> {
-		return this.#done.promise;
-	}
-
-	get status(): Exclude<ActiveTurnStatus, "idle"> {
-		return this.#status;
-	}
-
-	get isFinished(): boolean {
-		return this.#settled;
-	}
-
-	get deepRunId(): string | null {
-		return this.#deepRunId;
-	}
-
-	get publicRunId(): string {
-		return this.#deepRunId ?? this.streamId;
-	}
-
-	get lastSeq(): number {
-		return this.#nextSeq - 1;
-	}
-
-	get firstSeq(): number {
-		return (
-			this.#buffer[0]?.seq ??
-			(this.#compacted.upToSeq > 0 ? this.#compacted.upToSeq : 0)
-		);
-	}
-
-	get firstTokenMs(): number | null {
-		return this.#firstTokenMs;
-	}
-
-	get finishedAt(): number | null {
-		return this.#finishedAt;
-	}
-
-	setUserNodeId(userNodeId: string): void {
-		this.#userNodeId = userNodeId;
-	}
-
-	setMode(mode: WritingMode): void {
-		this.#mode = mode;
-	}
-
-	setDeepRunId(runId: string): void {
-		this.#deepRunId = runId;
-	}
-
-	matchesRunId(runId: string): boolean {
-		if (runId === "active") return true;
-		if (runId === this.streamId) return true;
-		return this.#deepRunId !== null && runId === this.#deepRunId;
-	}
-
-	toStatusView(): ActiveTurnStatusView {
-		return {
-			storyId: this.storyId,
-			active: !this.#settled,
-			status: this.#status,
-			runId: this.publicRunId,
-			deepRunId: this.#deepRunId,
-			userNodeId: this.#userNodeId,
-			mode: this.#mode,
-			lastSeq: this.lastSeq,
-			firstSeq: this.firstSeq,
-			startedAt: this.startedAt,
-			firstTokenMs: this.#firstTokenMs,
-			finishedAt: this.#finishedAt,
-		};
-	}
-
-	/** 发布一条有序 SSE 事件：记入环形缓冲并广播给全部当前订阅者。 */
-	emit<N extends SseEventName>(event: N, data: SseEventMap[N]): number {
-		if (this.#settled) return this.lastSeq;
-		if (event === "thinking.delta") {
-			this.#hasThinking = true;
-		} else if (
-			(event === "text.delta" &&
-				(data as SseEventMap["text.delta"]).delta.length > 0) ||
-			event === "draft.replace"
-		) {
-			if (this.#firstTokenMs === null) {
-				this.#firstTokenMs = Math.max(0, this.#now() - this.startedAt);
-			}
-		} else if (event === "turn.completed") {
-			const completed = data as SseEventMap["turn.completed"];
-			if (completed.firstTokenMs !== null) {
-				this.#firstTokenMs = completed.firstTokenMs;
-			}
-		}
-		const seq = this.#nextSeq;
-		this.#nextSeq += 1;
-		const frame = formatSseFrame(seq, event, data);
-		const entry: BufferedEvent = { seq, event, data, frame };
-		if (this.#buffer.length >= this.#maxEvents) {
-			const evicted = this.#buffer.shift();
-			if (evicted !== undefined) this.#foldEvicted(evicted);
-		}
-		this.#buffer.push(entry);
-		for (const sub of [...this.#subscribers]) {
-			if (!writeRaw(sub.res, frame)) {
-				sub.close();
-			}
-		}
-		return seq;
-	}
-
-	/**
-	 * 挂载一个 SSE 订阅者：同步回放 `seq > fromSeq` 的事件，
-	 * 若会话仍在运行则无缝转入实时订阅；客户端断开只移除订阅者，绝不中止上游。
-	 */
-	attach(res: ServerResponse, fromSeq = 0): Promise<void> {
-		if (res.writableEnded || res.destroyed) return Promise.resolve();
-		const normalizedFrom = Math.max(0, Math.floor(fromSeq));
-		res.setTimeout?.(0);
-		res.socket?.setKeepAlive?.(true, Math.max(1_000, this.#heartbeatMs));
-		res.writeHead(200, {
-			"Content-Type": "text/event-stream; charset=utf-8",
-			"Cache-Control": "no-cache, no-transform",
-			Connection: "keep-alive",
-			"X-Accel-Buffering": "no",
-		});
-		res.flushHeaders();
-
-		if (!this.#replayTo(res, normalizedFrom)) {
-			if (!res.writableEnded && !res.destroyed) res.end();
-			return Promise.resolve();
-		}
-		if (this.#settled) {
-			if (!res.writableEnded && !res.destroyed) res.end();
-			return Promise.resolve();
-		}
-
-		const detached = Promise.withResolvers<void>();
-		let closed = false;
-		const detach = (endResponse: boolean): void => {
-			if (closed) return;
-			closed = true;
-			res.off("close", onClose);
-			this.#subscribers.delete(subscriber);
-			if (endResponse && !res.writableEnded && !res.destroyed) {
-				res.end();
-			}
-			detached.resolve();
-		};
-		const onClose = (): void => {
-			detach(false);
-		};
-		const subscriber: Subscriber = {
-			res,
-			close: () => detach(true),
-		};
-		this.#subscribers.add(subscriber);
-		res.once("close", onClose);
-		return detached.promise;
-	}
-
-	abort(reason: unknown = new Error("用户主动停止生成")): void {
-		if (!this.#controller.signal.aborted) {
-			this.#controller.abort(reason);
-		}
-	}
-
-	/** 正常结束、中止或报错收尾：先移出活跃槽位并移入短窗口回放区，再关闭全部订阅者。 */
-	finish(status: "completed" | "aborted" | "error"): void {
-		if (this.#settled) return;
-		this.#settled = true;
-		this.#status = status;
-		this.#finishedAt = this.#now();
-		this.#stopKeepaliveTimer();
-		this.#onFinish(this, true);
-		for (const sub of [...this.#subscribers]) {
-			sub.close();
-		}
-		this.#done.resolve();
-	}
-
-	/** 开流前准备阶段失败时直接作废，不进入短窗口回放区。 */
-	discard(): void {
-		if (this.#settled) return;
-		this.#settled = true;
-		this.#status = "error";
-		this.#finishedAt = this.#now();
-		this.#stopKeepaliveTimer();
-		this.#onFinish(this, false);
-		for (const sub of [...this.#subscribers]) {
-			sub.close();
-		}
-		this.#done.resolve();
-	}
-
-	#startKeepaliveTimer(): void {
-		this.#heartbeatTimer = setInterval(() => {
-			if (this.#settled) return;
-			for (const sub of [...this.#subscribers]) {
-				if (!writeRaw(sub.res, ": ping\n\n")) {
-					sub.close();
-				}
-			}
-			this.#maybeEmitSlowThinkingProgress();
-		}, this.#heartbeatMs);
-		this.#heartbeatTimer.unref();
-	}
-
-	#stopKeepaliveTimer(): void {
-		if (this.#heartbeatTimer !== undefined) {
-			clearInterval(this.#heartbeatTimer);
-			this.#heartbeatTimer = undefined;
-		}
-	}
-
-	#maybeEmitSlowThinkingProgress(): void {
-		if (this.#settled || this.#firstTokenMs !== null) return;
-		const current = this.#now();
-		const elapsedMs = current - this.startedAt;
-		if (elapsedMs < this.#slowThinkingNoticeMs) return;
-		if (current - this.#lastSlowNoticeAt < this.#slowThinkingNoticeMs) return;
-		this.#lastSlowNoticeAt = current;
-		const seconds = Math.max(1, Math.floor(elapsedMs / 1_000));
-		const phase = this.#hasThinking ? "模型思考中" : "等待模型响应";
-		const detail = `${phase}（已等待 ${seconds} 秒）`;
-		this.emit("turn.progress", { phase, detail });
-	}
-
-	#foldEvicted(entry: BufferedEvent): void {
-		this.#compacted.upToSeq = entry.seq;
+	fold(entry: BufferedStreamEvent<SseEventMap>): void {
 		switch (entry.event) {
 			case "turn.started":
-				this.#compacted.turnStarted = entry.data as TurnStartedPayload;
+				this.turnStarted = entry.data as TurnStartedPayload;
 				break;
 			case "thinking.delta":
-				this.#compacted.thinking += (
-					entry.data as SseEventMap["thinking.delta"]
-				).delta;
+				this.thinking += (entry.data as SseEventMap["thinking.delta"]).delta;
 				break;
 			case "text.delta":
-				this.#compacted.text += (entry.data as SseEventMap["text.delta"]).delta;
+				this.text += (entry.data as SseEventMap["text.delta"]).delta;
 				break;
 			case "blocks.replace":
-				this.#compacted.blocks = (
-					entry.data as SseEventMap["blocks.replace"]
-				).blocks;
+				this.blocks = (entry.data as SseEventMap["blocks.replace"]).blocks;
 				break;
 			case "draft.replace":
-				this.#compacted.draft = entry.data as DraftReplacePayload;
+				this.draft = entry.data as DraftReplacePayload;
 				break;
-			case "turn.progress": {
-				const progress = entry.data as TurnProgressPayload;
-				this.#compacted.progress.push(progress);
-				if (this.#compacted.progress.length > MAX_COMPACTED_PROGRESS) {
-					this.#compacted.progress.shift();
-				}
+			case "turn.progress":
+				this.progress.push(entry.data as TurnProgressPayload);
 				break;
-			}
-			case "turn.steering": {
-				const steering = entry.data as TurnSteeringPayload;
-				this.#compacted.steerings.push(steering);
-				if (this.#compacted.steerings.length > MAX_COMPACTED_STEERINGS) {
-					this.#compacted.steerings.shift();
-				}
+			case "turn.steering":
+				this.steerings.push(entry.data as TurnSteeringPayload);
 				break;
-			}
-			case "tool.call": {
-				const call = entry.data as ToolCallPayload;
-				this.#compacted.toolCalls.push(call);
-				if (this.#compacted.toolCalls.length > MAX_COMPACTED_TOOL_CALLS) {
-					this.#compacted.toolCalls.shift();
-				}
+			case "tool.call":
+				this.toolCalls.push(entry.data as ToolCallPayload);
 				break;
-			}
 			case "turn.committed":
-				this.#compacted.committed = entry.data as TurnCommittedPayload;
+				this.committed = entry.data as TurnCommittedPayload;
 				break;
 			default:
 				break;
 		}
 	}
 
-	#replayTo(res: ServerResponse, fromSeq: number): boolean {
-		const compactedUpTo = this.#compacted.upToSeq;
-		if (compactedUpTo > 0 && fromSeq < compactedUpTo) {
-			const frames = this.#buildCompactedCatchupFrames(compactedUpTo);
-			for (const frame of frames) {
-				if (!writeRaw(res, frame)) return false;
-			}
-		}
-		const replayFloor = Math.max(fromSeq, compactedUpTo);
-		for (const entry of this.#buffer) {
-			if (entry.seq <= replayFloor) continue;
-			if (!writeRaw(res, entry.frame)) return false;
-		}
-		return true;
-	}
-
-	#buildCompactedCatchupFrames(seq: number): string[] {
+	buildFrames(seq: number): readonly string[] {
 		const frames: string[] = [];
-		const c = this.#compacted;
-		if (c.turnStarted !== null) {
-			frames.push(formatSseFrame(seq, "turn.started", c.turnStarted));
+		if (this.turnStarted !== null) {
+			frames.push(formatSseFrame(seq, "turn.started", this.turnStarted));
 		}
-		if (c.thinking.length > 0) {
-			frames.push(formatSseFrame(seq, "thinking.delta", { delta: c.thinking }));
+		if (this.thinking.length > 0) {
+			frames.push(
+				formatSseFrame(seq, "thinking.delta", { delta: this.thinking }),
+			);
 		}
-		if (c.text.length > 0) {
-			frames.push(formatSseFrame(seq, "text.delta", { delta: c.text }));
+		if (this.text.length > 0) {
+			frames.push(formatSseFrame(seq, "text.delta", { delta: this.text }));
 		}
-		if (c.blocks !== null) {
-			frames.push(formatSseFrame(seq, "blocks.replace", { blocks: c.blocks }));
+		if (this.blocks !== null) {
+			frames.push(
+				formatSseFrame(seq, "blocks.replace", { blocks: this.blocks }),
+			);
 		}
-		if (c.draft !== null) {
-			frames.push(formatSseFrame(seq, "draft.replace", c.draft));
+		if (this.draft !== null) {
+			frames.push(formatSseFrame(seq, "draft.replace", this.draft));
 		}
-		for (const call of c.toolCalls) {
+		for (const call of this.toolCalls.toArray()) {
 			frames.push(formatSseFrame(seq, "tool.call", call));
 		}
-		for (const progress of c.progress) {
+		for (const progress of this.progress.toArray()) {
 			frames.push(formatSseFrame(seq, "turn.progress", progress));
 		}
-		for (const steering of c.steerings) {
+		for (const steering of this.steerings.toArray()) {
 			frames.push(formatSseFrame(seq, "turn.steering", steering));
 		}
-		if (c.committed !== null) {
-			frames.push(formatSseFrame(seq, "turn.committed", c.committed));
+		if (this.committed !== null) {
+			frames.push(formatSseFrame(seq, "turn.committed", this.committed));
 		}
 		return frames;
 	}
 }
 
-interface RetainedEntry {
-	readonly session: ActiveTurnSession;
-	readonly expiresAt: number;
-	readonly now: () => number;
-	readonly timer: NodeJS.Timeout;
+/**
+ * 单个故事回合的后端流式生命周期会话（委托 `DetachedStreamSession` 实现）。
+ */
+export class ActiveTurnSession {
+	readonly #inner: DetachedStreamSession<SseEventMap, TurnSessionMeta>;
+
+	constructor(inner: DetachedStreamSession<SseEventMap, TurnSessionMeta>) {
+		this.#inner = inner;
+	}
+
+	get storyId(): string {
+		return this.#inner.key;
+	}
+
+	get streamId(): string {
+		return this.#inner.streamId;
+	}
+
+	get startedAt(): number {
+		return this.#inner.startedAt;
+	}
+
+	get signal(): AbortSignal {
+		return this.#inner.signal;
+	}
+
+	get done(): Promise<void> {
+		return this.#inner.done;
+	}
+
+	get status(): Exclude<ActiveTurnStatus, "idle"> {
+		return this.#inner.status;
+	}
+
+	get isFinished(): boolean {
+		return this.#inner.isFinished;
+	}
+
+	get deepRunId(): string | null {
+		return this.#inner.meta.deepRunId;
+	}
+
+	get publicRunId(): string {
+		return this.#inner.publicRunId;
+	}
+
+	get lastSeq(): number {
+		return this.#inner.lastSeq;
+	}
+
+	get firstSeq(): number {
+		return this.#inner.firstSeq;
+	}
+
+	get firstTokenMs(): number | null {
+		return this.#inner.firstTokenMs;
+	}
+
+	get finishedAt(): number | null {
+		return this.#inner.finishedAt;
+	}
+
+	setUserNodeId(userNodeId: string): void {
+		this.#inner.meta.userNodeId = userNodeId;
+	}
+
+	setMode(mode: WritingMode): void {
+		this.#inner.meta.mode = mode;
+	}
+
+	setDeepRunId(runId: string): void {
+		this.#inner.meta.deepRunId = runId;
+		this.#inner.setExternalRunId(runId);
+	}
+
+	matchesRunId(runId: string): boolean {
+		return this.#inner.matchesRunId(runId);
+	}
+
+	toStatusView(): ActiveTurnStatusView {
+		return {
+			storyId: this.storyId,
+			active: !this.isFinished,
+			status: this.status,
+			runId: this.publicRunId,
+			deepRunId: this.#inner.meta.deepRunId,
+			userNodeId: this.#inner.meta.userNodeId,
+			mode: this.#inner.meta.mode,
+			lastSeq: this.lastSeq,
+			firstSeq: this.firstSeq,
+			startedAt: this.startedAt,
+			firstTokenMs: this.firstTokenMs,
+			finishedAt: this.finishedAt,
+		};
+	}
+
+	emit<N extends SseEventName>(event: N, data: SseEventMap[N]): number {
+		return this.#inner.emit(event, data);
+	}
+
+	attach(res: ServerResponse, fromSeq = 0): Promise<void> {
+		return this.#inner.attach(res, fromSeq);
+	}
+
+	abort(reason: unknown = new Error("用户主动停止生成")): void {
+		this.#inner.abort(reason);
+	}
+
+	finish(status: "completed" | "aborted" | "error"): void {
+		this.#inner.finish(status);
+	}
+
+	discard(): void {
+		this.#inner.discard();
+	}
 }
 
 /**
- * 故事回合活跃生命周期中心：
- * 统一管理每个故事的进行中回合、断线/切页 SSE `?from=<seq>` 续接、
- * 显式 `/abort`、服务端关闭中止与完成后短窗口回放。
+ * 故事回合活跃生命周期中心：委托 `DetachedStreamHub` 实现。
  */
 export class ActiveTurnHub {
-	readonly #active = new Map<string, ActiveTurnSession>();
-	readonly #retained = new Map<string, RetainedEntry>();
-	readonly #retentionMs: number;
-	readonly #maxEvents: number;
-	readonly #slowThinkingNoticeMs: number;
-	readonly #now: () => number;
+	readonly #hub: DetachedStreamHub<SseEventMap, TurnSessionMeta>;
+	readonly #sessions = new WeakMap<
+		DetachedStreamSession<SseEventMap, TurnSessionMeta>,
+		ActiveTurnSession
+	>();
 
 	constructor(options: ActiveTurnHubOptions = {}) {
-		this.#retentionMs = Math.max(
-			0,
-			options.retentionMs ?? DEFAULT_ACTIVE_TURN_RETENTION_MS,
-		);
-		this.#maxEvents = Math.max(
-			1,
-			options.maxEvents ?? DEFAULT_ACTIVE_TURN_MAX_EVENTS,
-		);
-		this.#slowThinkingNoticeMs = Math.max(
-			1,
-			options.slowThinkingNoticeMs ?? DEFAULT_SLOW_THINKING_NOTICE_MS,
-		);
-		this.#now = options.now ?? Date.now;
+		this.#hub = new DetachedStreamHub<SseEventMap, TurnSessionMeta>({
+			idPrefix: "turn",
+			retentionMs: options.retentionMs ?? DEFAULT_ACTIVE_TURN_RETENTION_MS,
+			maxEvents: options.maxEvents ?? DEFAULT_ACTIVE_TURN_MAX_EVENTS,
+			slowThinkingNoticeMs:
+				options.slowThinkingNoticeMs ?? DEFAULT_SLOW_THINKING_NOTICE_MS,
+			now: options.now,
+			createCompactor: () => new TurnStreamCompactor(),
+			isThinkingEvent: (event) => event === "thinking.delta",
+			isFirstTokenEvent: (event, data) =>
+				(event === "text.delta" &&
+					(data as SseEventMap["text.delta"]).delta.length > 0) ||
+				event === "draft.replace",
+			resolveFirstTokenMs: (event, data) =>
+				event === "turn.completed"
+					? (data as SseEventMap["turn.completed"]).firstTokenMs
+					: undefined,
+			onSlowThinking: (session, { elapsedMs, hasThinking }) => {
+				const seconds = Math.max(1, Math.floor(elapsedMs / 1_000));
+				const phase = hasThinking ? "模型思考中" : "等待模型响应";
+				const detail = `${phase}（已等待 ${seconds} 秒）`;
+				session.emit("turn.progress", { phase, detail });
+			},
+		});
 	}
 
 	isActive(storyId: string): boolean {
-		return this.#active.has(storyId);
+		return this.#hub.isActive(storyId);
 	}
 
 	hasAnyActive(): boolean {
-		return this.#active.size > 0;
+		return this.#hub.hasAnyActive();
 	}
 
 	activeCount(): number {
-		return this.#active.size;
+		return this.#hub.activeCount();
 	}
 
 	begin(
 		storyId: string,
 		options: BeginActiveTurnOptions = {},
 	): ActiveTurnSession | null {
-		if (this.#active.has(storyId)) return null;
-		this.#clearRetained(storyId);
-		const now = options.now ?? this.#now;
-		const session = new ActiveTurnSession({
-			storyId,
-			mode: options.mode ?? null,
-			heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
-			maxEvents: this.#maxEvents,
-			slowThinkingNoticeMs:
-				options.slowThinkingNoticeMs ?? this.#slowThinkingNoticeMs,
-			now,
-			onFinish: (finished, retain) => {
-				if (this.#active.get(storyId) === finished) {
-					this.#active.delete(storyId);
-				}
-				if (retain && this.#retentionMs > 0) {
-					this.#retain(finished, now);
-				}
+		const inner = this.#hub.begin(storyId, {
+			meta: {
+				mode: options.mode ?? null,
+				userNodeId: null,
+				deepRunId: null,
 			},
+			heartbeatMs: options.heartbeatMs,
+			slowThinkingNoticeMs: options.slowThinkingNoticeMs,
+			now: options.now,
 		});
-		this.#active.set(storyId, session);
-		return session;
+		if (inner === null) return null;
+		const wrapped = new ActiveTurnSession(inner);
+		this.#sessions.set(inner, wrapped);
+		return wrapped;
 	}
 
 	getStatus(storyId: string): ActiveTurnStatusView {
-		const active = this.#active.get(storyId);
-		if (active !== undefined) return active.toStatusView();
-		const retained = this.#getValidRetained(storyId);
-		if (retained !== null) return retained.toStatusView();
+		const session = this.#hub.getSession(storyId);
+		if (session !== null) {
+			return this.#wrap(session).toStatusView();
+		}
 		return {
 			storyId,
 			active: false,
@@ -594,92 +395,35 @@ export class ActiveTurnHub {
 		res: ServerResponse,
 		options: AttachActiveTurnOptions = {},
 	): Promise<void> | null {
-		const session =
-			this.#active.get(storyId) ?? this.#getValidRetained(storyId);
-		if (session === null) return null;
-		if (options.runId !== undefined && !session.matchesRunId(options.runId)) {
-			return null;
-		}
-		return session.attach(res, options.fromSeq ?? 0);
+		return this.#hub.attachStream(storyId, res, options);
 	}
 
-	/** 显式中止指定故事的进行中回合，等待落库收尾后返回最终状态；runId 不匹配返回 null。 */
 	async abortTurn(
 		storyId: string,
 		runId: string,
 		reason: unknown = new Error("用户主动停止生成"),
 	): Promise<TurnAbortResultView | null> {
-		const active = this.#active.get(storyId);
-		if (active !== undefined) {
-			if (!active.matchesRunId(runId)) return null;
-			active.abort(reason);
-			await active.done;
-			return {
-				storyId,
-				runId: active.publicRunId,
-				aborted: active.status === "aborted",
-				status: active.status,
-			};
-		}
-		const retained = this.#getValidRetained(storyId);
-		if (retained?.matchesRunId(runId)) {
-			return {
-				storyId,
-				runId: retained.publicRunId,
-				aborted: false,
-				status: retained.status,
-			};
-		}
-		if (runId === "active") {
-			return {
-				storyId,
-				runId: "active",
-				aborted: false,
-				status: "idle",
-			};
-		}
-		return null;
+		const result = await this.#hub.abortSession(storyId, runId, reason);
+		if (result === null) return null;
+		return {
+			storyId,
+			runId: result.runId,
+			aborted: result.aborted,
+			status: result.status,
+		};
 	}
 
-	/** 服务端关闭时中止全部进行中回合，等待它们把已生成的内容落库，并清理全部定时句柄。 */
 	async abortAll(reason: unknown = new Error("服务端关闭")): Promise<void> {
-		const entries = [...this.#active.values()];
-		for (const session of entries) {
-			session.abort(reason);
-		}
-		await Promise.all(entries.map((session) => session.done));
-		for (const storyId of [...this.#retained.keys()]) {
-			this.#clearRetained(storyId);
-		}
+		await this.#hub.abortAll(reason);
 	}
 
-	#retain(session: ActiveTurnSession, now: () => number): void {
-		this.#clearRetained(session.storyId);
-		const expiresAt = now() + this.#retentionMs;
-		const timer = setTimeout(() => {
-			const current = this.#retained.get(session.storyId);
-			if (current?.session === session) {
-				this.#retained.delete(session.storyId);
-			}
-		}, this.#retentionMs);
-		timer.unref();
-		this.#retained.set(session.storyId, { session, expiresAt, now, timer });
-	}
-
-	#getValidRetained(storyId: string): ActiveTurnSession | null {
-		const entry = this.#retained.get(storyId);
-		if (entry === undefined) return null;
-		if (entry.now() >= entry.expiresAt) {
-			this.#clearRetained(storyId);
-			return null;
-		}
-		return entry.session;
-	}
-
-	#clearRetained(storyId: string): void {
-		const entry = this.#retained.get(storyId);
-		if (entry === undefined) return;
-		clearTimeout(entry.timer);
-		this.#retained.delete(storyId);
+	#wrap(
+		inner: DetachedStreamSession<SseEventMap, TurnSessionMeta>,
+	): ActiveTurnSession {
+		const existing = this.#sessions.get(inner);
+		if (existing !== undefined) return existing;
+		const created = new ActiveTurnSession(inner);
+		this.#sessions.set(inner, created);
+		return created;
 	}
 }

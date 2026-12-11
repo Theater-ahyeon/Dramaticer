@@ -498,17 +498,17 @@ describe("G4：节点级 prompt 视图缓存（含 customStripTags）与 pack.ts
 			model: "fake",
 		});
 		expect(turn.trace.cache.degraded).toBe(true);
-		expect(turn.trace.cache.breakFloor).toBe(2);
-		// P1-A：writing:写作选项位于 coldPrefix；P1-B：degraded + breakFloor=2 保留第 1 楼前的 BP3
+		expect(turn.trace.cache.breakFloor).toBe(1);
+		// P1-A：writing:写作选项位于 coldPrefix；当前用户楼层分离到 hotSuffix 尾，已完成历史仅 1 楼故 depth:1 位于第 1 楼前
 		expect(
 			turn.trace.context.entries.find(
 				(entry) => entry.segmentId === "writing:写作选项",
 			)?.zone,
 		).toBe("coldPrefix");
 		expect(requests[0]?.cacheBreakpoints).toEqual({
-			bp1MessageIndex: 1,
+			bp1MessageIndex: null,
 			bp2MessageIndex: null,
-			bp3MessageIndex: 2,
+			bp3MessageIndex: null,
 		});
 
 		// 极窄预算下，回合补充项也受统一预算管理并在 trace.entries 记为 budget-dropped
@@ -686,8 +686,41 @@ describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预�
 		expect(compiled.ir.cache.zoneTokens?.hotSuffix ?? 9999).toBeLessThanOrEqual(
 			800,
 		);
+		const extraTrace = compiled.trace.entries.find(
+			(e) => e.segmentId === "low-prio-extra",
+		);
+		expect(extraTrace?.status).toBe("included");
+		expect(extraTrace?.tokens ?? 9999).toBeLessThanOrEqual(800);
+
+		// 当高优强制项耗尽热后缀预算时，超出预算的低优补充项被记为 budget-dropped
+		const tightCompiled = compileTurnContext({
+			assembled: {
+				messages: [{ role: "system", content: "COLD" }],
+				segments: [],
+				trace: { totalTokens: 10, budgetTokens: 16_000, entries: [] },
+			},
+			budgetTokens: 16_000,
+			hotSuffixBudgetTokens: 800,
+			forceIncludeSegmentIds: ["forced-hot"],
+			supplements: [
+				{
+					id: "forced-hot",
+					source: "hot:强制补充",
+					zone: "hotSuffix",
+					priority: 95,
+					messages: [{ role: "system", content: "强制".repeat(1250) }],
+				},
+				{
+					id: "low-prio-extra",
+					source: "deep:低优补充",
+					zone: "hotSuffix",
+					priority: 5,
+					messages: [{ role: "system", content: "补充碎片".repeat(450) }],
+				},
+			],
+		});
 		expect(
-			compiled.trace.entries.find((e) => e.segmentId === "low-prio-extra")
+			tightCompiled.trace.entries.find((e) => e.segmentId === "low-prio-extra")
 				?.status,
 		).toBe("budget-dropped");
 	});

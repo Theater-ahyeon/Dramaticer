@@ -70,6 +70,9 @@ export function requestCacheKey(
 	if (request.seed !== undefined) {
 		body.seed = request.seed;
 	}
+	if (request.responseFormat !== undefined) {
+		body.response_format = request.responseFormat;
+	}
 	if (request.tools !== undefined && request.tools.length > 0) {
 		body.tools = request.tools.map((tool) => ({
 			name: tool.name,

@@ -3,7 +3,6 @@ import {
 	ChunkIndex,
 	EMBEDDINGS_JOB_KIND,
 	type EmbeddingClient,
-	buildLorePrefilterInput,
 	createEmbeddingsHandler,
 	readEffectiveLore,
 	reconcileEmbeddingModelDrift,
@@ -191,9 +190,6 @@ describe("2 字中文 FTS5 召回（chunks_fts_bigram）、向量模型漂移守
 
 		const effective = readEffectiveLore(store, "s1", "u2");
 		expect(effective.map((e) => e.name)).toEqual(["旧宅钥匙"]);
-
-		const prefilterInput = buildLorePrefilterInput(store, "s1", "u2", 10);
-		expect(prefilterInput.candidates.map((c) => c.name)).toEqual(["旧宅钥匙"]);
 
 		const retrieval = await retrieveMemory({
 			store,

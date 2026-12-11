@@ -11,7 +11,22 @@ import type {
 	EmbeddingUpdateInput,
 	ModelUpdateInput,
 } from "@dramaticer/protocol";
+import {
+	MODEL_ROLE_CHOICES,
+	type ProbeRow,
+	type RoleChoice,
+	describeChannelsPath,
+	describeProbe,
+} from "./channels-describe";
 import type { FormFieldError } from "./settings-form";
+
+export {
+	MODEL_ROLE_CHOICES,
+	type ProbeRow,
+	type RoleChoice,
+	describeChannelsPath,
+	describeProbe,
+};
 
 export const CACHE_RETENTION_CHOICES: readonly {
 	readonly value: CacheRetention;
@@ -32,19 +47,6 @@ export const CHANNEL_API_CHOICES: readonly {
 	{ value: "google-vertex", label: "Google Vertex AI" },
 ];
 
-export interface RoleChoice {
-	readonly value: LlmModelRole;
-	readonly label: string;
-	readonly fallback: string;
-}
-
-export const MODEL_ROLE_CHOICES: readonly RoleChoice[] = [
-	{ value: "writer", label: "正文写作", fallback: "main" },
-	{ value: "settler", label: "结算与抽取", fallback: "background" },
-	{ value: "planner", label: "导演与条件判断", fallback: "background" },
-	{ value: "judge", label: "评测裁判", fallback: "background" },
-];
-
 export interface ChannelFormDraft {
 	/** 表单内部稳定键，不写入服务端配置。 */
 	readonly key: string;
@@ -59,6 +61,9 @@ export interface ChannelFormDraft {
 	readonly timeoutMs: string;
 	readonly cacheRetention: CacheRetention;
 	readonly autoContinueOnTruncation: boolean;
+	readonly vertexProject: string;
+	readonly vertexLocation: string;
+	readonly vertexCredentialsPath: string;
 }
 
 export interface ModelFormDraft {
@@ -118,6 +123,9 @@ export function buildChannelsDraft(view: ChannelsView): ChannelsFormDraft {
 			timeoutMs: String(channel.timeoutMs),
 			cacheRetention: channel.cacheRetention ?? "short",
 			autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
+			vertexProject: channel.vertexProject ?? "",
+			vertexLocation: channel.vertexLocation ?? "",
+			vertexCredentialsPath: channel.vertexCredentialsPath ?? "",
 		})),
 		models: view.models.map((model) => ({
 			key: nextDraftKey("model"),
@@ -164,6 +172,9 @@ export function newChannelDraft(): ChannelFormDraft {
 		timeoutMs: "300000",
 		cacheRetention: "short",
 		autoContinueOnTruncation: false,
+		vertexProject: "",
+		vertexLocation: "global",
+		vertexCredentialsPath: "",
 	};
 }
 
@@ -213,7 +224,10 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 		if (!CHANNEL_API_CHOICES.some((item) => item.value === channel.api)) {
 			errors.push({ path: `${path}.api`, message: "接口类型不在允许范围内" });
 		}
-		if (channel.baseUrl.trim().length === 0) {
+		if (
+			channel.api !== "google-vertex" &&
+			channel.baseUrl.trim().length === 0
+		) {
 			errors.push({ path: `${path}.baseUrl`, message: "服务地址不能为空" });
 		}
 		const apiKeyEnv = channel.apiKeyEnv.trim();
@@ -260,7 +274,11 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 		if (id.length > 0 && !(id in channels)) {
 			channels[id] = {
 				api: channel.api,
-				baseUrl: channel.baseUrl.trim(),
+				baseUrl:
+					channel.baseUrl.trim() ||
+					(channel.api === "google-vertex"
+						? "https://{location}-aiplatform.googleapis.com"
+						: ""),
 				apiKeyEnv,
 				requestsPerMinute: requestsPerMinute ?? 0,
 				maxRetries: maxRetries ?? 0,
@@ -269,6 +287,21 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 				cacheRetention: channel.cacheRetention,
 				...(channel.autoContinueOnTruncation
 					? { autoContinueOnTruncation: true }
+					: {}),
+				...(channel.api === "google-vertex"
+					? {
+							...(channel.vertexProject.trim()
+								? { vertexProject: channel.vertexProject.trim() }
+								: {}),
+							...(channel.vertexLocation.trim()
+								? { vertexLocation: channel.vertexLocation.trim() }
+								: {}),
+							...(channel.vertexCredentialsPath.trim()
+								? {
+										vertexCredentialsPath: channel.vertexCredentialsPath.trim(),
+									}
+								: {}),
+						}
 					: {}),
 			};
 		}
@@ -498,101 +531,6 @@ export function modelFamily(modelId: string): string {
 		if (keywords.some((keyword) => lowered.includes(keyword))) return family;
 	}
 	return modelId.trim();
-}
-
-const SUPPORT_TEXT: Readonly<Record<string, string>> = {
-	supported: "支持",
-	unsupported: "不支持",
-	unknown: "未知",
-};
-
-const STREAMING_TEXT: Readonly<Record<string, string>> = {
-	streaming: "流式",
-	buffered: "缓冲",
-	unknown: "未知",
-};
-
-export interface ProbeRow {
-	readonly label: string;
-	readonly value: string;
-}
-
-/** 体检结果的中文展示行；密钥与请求细节不在这里出现。 */
-export function describeProbe(probe: LlmModelProbe): readonly ProbeRow[] {
-	return [
-		{
-			label: "流式",
-			value: STREAMING_TEXT[probe.streaming] ?? probe.streaming,
-		},
-		{
-			label: "函数调用",
-			value: SUPPORT_TEXT[probe.functionCalling] ?? probe.functionCalling,
-		},
-		{ label: "思考", value: SUPPORT_TEXT[probe.thinking] ?? probe.thinking },
-		{ label: "预填充", value: SUPPORT_TEXT[probe.prefill] ?? probe.prefill },
-		{ label: "用量", value: SUPPORT_TEXT[probe.usage] ?? probe.usage },
-		{
-			label: "缓存统计",
-			value: SUPPORT_TEXT[probe.cacheStats] ?? probe.cacheStats,
-		},
-		{
-			label: "结构化输出",
-			value:
-				probe.structuredOutput === "function-call" ? "工具调用" : "文本标签",
-		},
-	];
-}
-
-const FIELD_LABELS: Readonly<Record<string, string>> = {
-	id: "id",
-	api: "接口类型",
-	baseUrl: "服务地址",
-	apiKeyEnv: "密钥变量",
-	requestsPerMinute: "每分钟请求数",
-	maxRetries: "重试次数",
-	retryBaseDelayMs: "重试间隔",
-	timeoutMs: "超时",
-	cacheRetention: "缓存保鲜",
-	autoContinueOnTruncation: "截断自动续写",
-	contextWindow: "上下文窗口",
-	maxTokens: "输出上限",
-	reasoning: "思考",
-	enabled: "启用",
-	channels: "渠道优先级",
-	model: "模型名",
-	dimensions: "向量维度",
-	batchSize: "批大小",
-};
-
-/** 服务端字段路径转成界面上的中文名字。 */
-export function describeChannelsPath(path: string): string {
-	const parts = path.split(".");
-	if (parts[0] === "roles" && parts[1] !== undefined) {
-		const choice = MODEL_ROLE_CHOICES.find((item) => item.value === parts[1]);
-		return `岗位 ${choice?.label ?? parts[1]}`;
-	}
-	if (parts[0] === "channels") {
-		if (parts[1] === undefined) return "渠道";
-		const label = parts[2] === undefined ? "" : FIELD_LABELS[parts[2]];
-		return label === undefined
-			? `渠道 ${parts[1]}`
-			: `渠道 ${parts[1]} 的${label}`;
-	}
-	if (parts[0] === "models") {
-		if (parts[1] === undefined) return "模型";
-		const label = parts[2] === undefined ? "" : FIELD_LABELS[parts[2]];
-		return label === undefined
-			? `模型 ${parts[1]}`
-			: `模型 ${parts[1]} 的${label}`;
-	}
-	if (parts[0] === "embeddings") {
-		if (parts[1] === undefined) return "嵌入提供方";
-		const label = parts[2] === undefined ? "" : FIELD_LABELS[parts[2]];
-		return label === undefined
-			? `嵌入提供方 ${parts[1]}`
-			: `嵌入提供方 ${parts[1]} 的${label}`;
-	}
-	return path;
 }
 
 function parseInteger(

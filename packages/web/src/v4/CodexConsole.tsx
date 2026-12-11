@@ -5,6 +5,7 @@ import type {
 	WorldCodexView,
 } from "@dramaticer/protocol";
 import { useEffect, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import { CodexProfilesTab } from "./CodexProfilesTab";
 import { CodexRelationsTab, CodexSecretsTab } from "./CodexRelationsSecretsTab";
@@ -82,6 +83,7 @@ export function CodexConsole({
 }: CodexConsoleProps) {
 	const act = useAct();
 	const toast = useToast();
+	const inRouter = useInRouterContext();
 	const [tab, setTab] = useState<CodexTab>(
 		() => sectionToTab(initialSection) ?? "axioms",
 	);
@@ -323,6 +325,37 @@ export function CodexConsole({
 					<h2 style={{ margin: 0 }}>世界图谱</h2>
 					<p className="muted" style={{ margin: "4px 0 0" }}>
 						世界法则与角色名录会随剧情自动带入上下文。
+						{inRouter ? (
+							<>
+								<Link
+									to={`/stories/${storyId}/memory`}
+									style={{ marginLeft: 8 }}
+								>
+									前往世界与记忆工作台 →
+								</Link>
+								<Link
+									to={`/stories/${storyId}/outline`}
+									style={{ marginLeft: 8 }}
+								>
+									前往走向 →
+								</Link>
+							</>
+						) : (
+							<>
+								<a
+									href={`/stories/${storyId}/memory`}
+									style={{ marginLeft: 8 }}
+								>
+									前往世界与记忆工作台 →
+								</a>
+								<a
+									href={`/stories/${storyId}/outline`}
+									style={{ marginLeft: 8 }}
+								>
+									前往走向 →
+								</a>
+							</>
+						)}
 					</p>
 				</div>
 				<div

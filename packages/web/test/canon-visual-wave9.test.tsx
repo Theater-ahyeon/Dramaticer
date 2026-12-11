@@ -272,6 +272,7 @@ describe("Wave 9C：划选直接配图与舞台快捷换装", () => {
 			<SelectionRewritePopover
 				selection={target}
 				disabled={false}
+				initialMoreOpen={true}
 				onChoose={noop}
 				onDismiss={noop}
 			/>,
@@ -282,6 +283,7 @@ describe("Wave 9C：划选直接配图与舞台快捷换装", () => {
 			<SelectionRewritePopover
 				selection={target}
 				disabled={false}
+				initialMoreOpen={true}
 				onChoose={noop}
 				onIllustrate={noopAsyncBool}
 				onDismiss={noop}
@@ -293,6 +295,7 @@ describe("Wave 9C：划选直接配图与舞台快捷换装", () => {
 			<SelectionRewritePopover
 				selection={target}
 				disabled={false}
+				initialMoreOpen={true}
 				onChoose={noop}
 				onIllustrate={noopAsyncBool}
 				illustrating={true}
@@ -449,7 +452,7 @@ describe("Wave 9C：PlayFloorList 拆解为 FloorRow 与 FloorActionDialogs 零�
 			/>,
 		);
 		expect(userHtml).toContain('id="floor-u-1"');
-		expect(userHtml).toContain("存档点 · 门前抉择");
+		expect(userHtml).toContain("★ 标记 · 门前抉择");
 		expect(userHtml).toContain("生成回复");
 		expect(userHtml).toContain('role="menu"');
 		expect(userHtml).toContain("从这里分叉为新故事");
@@ -516,7 +519,7 @@ describe("Wave 9C：PlayFloorList 拆解为 FloorRow 与 FloorActionDialogs 零�
 			/>,
 		);
 		expect(assistantHtml).toContain("第 2 场");
-		expect(assistantHtml).toContain("★ 书签");
+		expect(assistantHtml).toContain("★ 标记");
 		expect(assistantHtml).toContain("画这一幕");
 		expect(assistantHtml).toContain('class="fixbox"');
 		expect(assistantHtml).toContain("只改这一段");

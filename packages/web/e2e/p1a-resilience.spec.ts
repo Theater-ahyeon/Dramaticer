@@ -209,9 +209,13 @@ async function reloadAndWaitForHealth(
 	page: Page,
 	storyId: string,
 ): Promise<void> {
-	const waitHealth = page.waitForResponse((response) =>
-		response.url().endsWith(`/api/stories/${storyId}/background/health`),
-	);
+	const waitHealth = page.waitForResponse((response) => {
+		const pathname = new URL(response.url()).pathname;
+		return (
+			pathname.endsWith(`/api/stories/${storyId}/bootstrap`) ||
+			pathname.endsWith(`/api/stories/${storyId}/background/health`)
+		);
+	});
 	await page.reload();
 	expect((await waitHealth).ok()).toBe(true);
 	await expect(page.locator('[data-view="play"]')).toBeVisible();

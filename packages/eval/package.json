@@ -1,0 +1,61 @@
+{
+	"name": "@dramaticer/eval",
+	"version": "0.1.0",
+	"license": "AGPL-3.0-only",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js",
+			"default": "./dist/index.js"
+		}
+	},
+	"dependencies": {
+		"@dramaticer/core": "workspace:*",
+		"@dramaticer/st-compat": "workspace:*",
+		"@dramaticer/visual-stage": "workspace:*",
+		"better-sqlite3": "^13.0.3",
+		"fflate": "^0.8.3",
+		"yaml": "^2.9.1"
+	},
+	"devDependencies": {
+		"@playwright/test": "1.63.0",
+		"@types/better-sqlite3": "^9.6.0"
+	},
+	"scripts": {
+		"build": "tsc",
+		"evalset": "tsc -b && node dist/evalset/cli.js",
+		"evalset:events": "tsc -b && node dist/evalset/event-cli.js",
+		"events-backfill": "tsc -b && node dist/evalset/events-cli.js",
+		"gap-pass-compare": "tsc -b && node dist/evalset/gap-pass-compare-cli.js",
+		"turn-mode-compare": "tsc -b && node dist/evalset/turn-mode-compare-cli.js",
+		"r6-compare": "tsc -b && node dist/evalset/r6-compare-cli.js",
+		"r6-b1": "tsc -b && node dist/evalset/r6-b1-cli.js",
+		"r6-deep": "tsc -b && node dist/evalset/r6-deep-cli.js",
+		"r6-preference": "tsc -b && node dist/evalset/r6-preference-cli.js",
+		"r6-instrument": "tsc -b && node dist/evalset/r6-instrument-cli.js",
+		"r6-replay": "tsc -b && node dist/evalset/r6-replay-cli.js",
+		"r6-funnel": "tsc -b && node dist/evalset/r6-funnel-cli.js",
+		"r6-gate": "tsc -b && node dist/evalset/r6-gate-cli.js",
+		"scene-log-compare": "tsc -b && node dist/evalset/scene-log-compare-cli.js",
+		"memory-eval": "tsc -b && node dist/evalset/memory-cli.js",
+		"playtest": "tsc -b && node dist/evalset/playtest-cli.js",
+		"deep-eval": "tsc -b && node dist/evalset/deep-eval-cli.js",
+		"pairwise": "tsc -b && node dist/evalset/pairwise-cli.js",
+		"replay-eval": "tsc -b && node dist/evalset/historical-replay-cli.js",
+		"scoreboard": "tsc -b && node dist/evalset/scoreboard-cli.js",
+		"preferences": "tsc -b && node dist/preferences/cli.js",
+		"opening-eval": "tsc -b && node dist/evalset/opening-eval-cli.js",
+		"benchmark": "tsc -b && node dist/evalset/benchmark-cli.js",
+		"forgetting-report": "tsc -b && node dist/evalset/forgetting-report-cli.js",
+		"probe-report": "tsc -b && node dist/evalset/probe-report-cli.js",
+		"director-eval": "tsc -b && node dist/evalset/director-cli.js",
+		"report": "tsc -b && node dist/health/cli.js",
+		"st-bench": "tsc -b && node dist/st-bench/cli.js",
+		"reference": "tsc -b && node dist/reference/cli.js",
+		"reference:cosine": "tsc -b && node dist/reference/cli.js --cosine"
+	}
+}

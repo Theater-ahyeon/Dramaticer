@@ -226,8 +226,7 @@ export async function handleSandboxPromptsRoute(
 		} catch (error) {
 			throw toBadRequest(error, "prompts");
 		}
-		await options.scopeManager?.disposeStory(storyId);
-		await options.runtime?.disposeStory(storyId);
+		// 注入池变更仅通过惰性增量计划缓存生效，不拆毁重建整个 StoryRuntime。
 		const view: SandboxPromptInjectionsView = { storyId, injections };
 		sendJson(res, 200, view);
 		return;
@@ -258,8 +257,7 @@ export async function handleSandboxPromptsRoute(
 		storyId,
 		reqBody.ids,
 	);
-	await options.scopeManager?.disposeStory(storyId);
-	await options.runtime?.disposeStory(storyId);
+	// 注入池移除仅触发惰性重算，不拆毁重建整个 StoryRuntime。
 	const view: SandboxPromptInjectionsView = { storyId, injections };
 	sendJson(res, 200, view);
 }

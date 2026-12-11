@@ -1747,4 +1747,64 @@ describe("Ticket 06: 4 个正交 ST 兼容子插件", () => {
 
 		await scope.dispose();
 	});
+
+	it("A1：compat.st-worldbook 未命中或仅静态追加时不标记 degraded: true", async () => {
+		const store = openStore();
+		store.createStory({ id: "s-wb-clean", title: "世界书冷前缀稳定" });
+		store.appendNode({
+			id: "n0",
+			storyId: "s-wb-clean",
+			parentId: null,
+			role: "assistant",
+			raw: "风平浪静。",
+		});
+		store.insertLoreEntries([
+			{
+				id: "wb-const",
+				storyId: "s-wb-clean",
+				name: "常驻背景",
+				keywords: [],
+				content: "常驻静态世界设定。",
+				constant: true,
+				priority: 100,
+				source: "manual",
+			},
+			{
+				id: "wb-kw-miss",
+				storyId: "s-wb-clean",
+				name: "未命中条目",
+				keywords: ["绝不出现的触发词"],
+				content: "未命中的内容。",
+				constant: false,
+				priority: 50,
+				source: "manual",
+			},
+		]);
+		updateStoryPluginScope(store, "s-wb-clean", {
+			switches: { "compat.st-worldbook": true },
+		});
+		const ext = createStCompatHostExtensions();
+		const scope = await new StoryPluginAssembler().assemble({
+			store,
+			storyId: "s-wb-clean",
+			characterPrompt: "角色卡",
+			extensions: ext,
+		});
+		const { client } = createFakeClient(["她点点头。"]);
+		const res = await runChatTurn({
+			store,
+			client,
+			storyId: "s-wb-clean",
+			userText: "我喝了口茶。",
+			template: createDefaultContextTemplate({ structuredOutput: "tags" }),
+			providers: scope.providers,
+			transportRewriter: scope.transportRewriter,
+			activePluginIds: scope.activePluginIds,
+			budgetTokens: 4_000,
+			structuredOutput: "tags",
+		});
+		expect(res.trace.cache.degraded).toBe(false);
+		expect(res.trace.cache.breakFloor).toBeNull();
+		await scope.dispose();
+	});
 });

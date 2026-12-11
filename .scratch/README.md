@@ -1,10 +1,17 @@
 # 工单总览
 
-> 规格与工单的约定见 `docs/agents/issue-tracker.md`。命名见仓库根目录 `GLOSSARY.md`。设计见 `docs/proposals/v4.md`（靠后的章节优先）。
+> 规格与工单的约定见 `docs/agents/issue-tracker.md`。命名见仓库根目录 `GLOSSARY.md`。设计见 `docs/DESIGN.md` 与 `docs/synthesis/02_architecture_v2_spec.md`（架构与门禁以后者为准）。
 > 一张工单是一条能独立验证的完整功能切片。按下面的顺序取第一张 `Status: ready-for-agent` 且依赖都已 `done` 的工单。
 > **先核对现状**：W1–W7 阶段已经实现了自动记录、剧情线、大纲、分类导入等底座，工单里与之重合的部分直接复用。
 
 ## 推荐顺序
+
+> 2026-12-09 起：按人类确认的 Book-Stage 交互重塑方案执行 `ux-bookstage` 01–04（优先级高于历史归档工单）。
+
+ux-1. **阶段一 · 统一弹栈与主舞台瘦身**：`ux-bookstage/01`（**已完成**）
+ux-2. **阶段二 · SideStage 单右屉与世界/导演/分支合流**：`ux-bookstage/02`（**已完成**）
+ux-3. **阶段三 · 配置 5 层→2 层收口与极简外壳**：`ux-bookstage/03`（**已完成**）
+ux-4. **阶段四 · 零阻力首 60 秒与移动端 Sheet 精修**：`ux-bookstage/04`（**已完成**）
 
 > 2026-12-04 起：按冻结总案 `docs/synthesis/02_architecture_v2_spec.md`（v4.0 Cordis 微内核与插件生态终版）与 `docs/agents/governance.md` 执行。下面演进架构工单优先于旧顺序；v5 及更早工单（除暂缓的 `refactor/07`）均已完成。
 

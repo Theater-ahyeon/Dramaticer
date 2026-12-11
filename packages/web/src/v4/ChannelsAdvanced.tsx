@@ -1,8 +1,18 @@
-import type { LlmModelProbe } from "@dramaticer/core";
 import type { ChannelsView } from "@dramaticer/protocol";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
+import {
+	Field,
+	KeyState,
+	ProbeSummary,
+	msToSecondsInput,
+	secondsInputToMs,
+} from "./ChannelsAdvancedHelpers";
+import {
+	VERTEX_DEFAULT_BASE_URL,
+	VertexCredentialsField,
+} from "./VertexCredentialsField";
 import {
 	CACHE_RETENTION_CHOICES,
 	CHANNEL_API_CHOICES,
@@ -12,7 +22,6 @@ import {
 	type ModelFormDraft,
 	buildChannelsDraft,
 	describeChannelsPath,
-	describeProbe,
 	newChannelDraft,
 	newModelDraft,
 	parseChannelsDraft,
@@ -21,99 +30,6 @@ import {
 import { formatFriendlyModelError } from "./model-errors";
 import { settingsErrorsFromFailure } from "./settings-form";
 import { errorText } from "./ui";
-
-function msToSecondsInput(msText: string): string {
-	const trimmed = msText.trim();
-	if (!/^\d+$/.test(trimmed)) return msText;
-	const value = Number(trimmed);
-	if (!Number.isFinite(value)) return msText;
-	const seconds = value / 1000;
-	return Number.isInteger(seconds)
-		? String(seconds)
-		: String(Number(seconds.toFixed(3)));
-}
-
-function secondsInputToMs(secondsText: string): string {
-	const trimmed = secondsText.trim();
-	if (trimmed === "") return "";
-	if (!/^\d+(?:\.\d+)?$/.test(trimmed)) return trimmed;
-	const seconds = Number(trimmed);
-	if (!Number.isFinite(seconds) || seconds < 0) return trimmed;
-	return String(Math.round(seconds * 1000));
-}
-
-function Field({
-	label,
-	children,
-}: {
-	readonly label: string;
-	readonly children: ReactNode;
-}) {
-	return (
-		// biome-ignore lint/a11y/noLabelWithoutControl: label 直接包住调用方传入的输入控件
-		<label className="plan-field">
-			<span>{label}</span>
-			{children}
-		</label>
-	);
-}
-
-function KeyState({
-	channel,
-	view,
-}: {
-	readonly channel: ChannelFormDraft;
-	readonly view: ChannelsView;
-}) {
-	if (channel.apiKeyEnv.trim().length === 0) {
-		return <p className="channel-key-note">不使用密钥。</p>;
-	}
-	const known = view.channels.find((item) => item.id === channel.id);
-	if (known === undefined || known.apiKeyEnv !== channel.apiKeyEnv.trim()) {
-		return (
-			<p className="channel-key-note">
-				保存时服务端会检查变量 {channel.apiKeyEnv.trim()} 是否已设置。
-			</p>
-		);
-	}
-	if (known.apiKeySet) {
-		return (
-			<p className="channel-key-note">密钥变量 {channel.apiKeyEnv} 已设置。</p>
-		);
-	}
-	return (
-		<p className="channel-key-warning" role="alert">
-			密钥变量 {channel.apiKeyEnv}{" "}
-			没有设置；保存会被拒绝，直到在服务端环境里填好这个变量。
-		</p>
-	);
-}
-
-function ProbeSummary({ probe }: { readonly probe: LlmModelProbe }) {
-	return (
-		<div className="probe-summary">
-			<p className="muted">
-				最近一次体检：{probe.probedAt}，渠道 {probe.channel}，模型{" "}
-				{probe.modelId}
-			</p>
-			<dl className="probe-grid">
-				{describeProbe(probe).map((row) => (
-					<div className="probe-row" key={row.label}>
-						<dt>{row.label}</dt>
-						<dd>{row.value}</dd>
-					</div>
-				))}
-			</dl>
-			{probe.notes.length > 0 ? (
-				<ul className="probe-notes">
-					{probe.notes.map((note) => (
-						<li key={note}>{note}</li>
-					))}
-				</ul>
-			) : null}
-		</div>
-	);
-}
 
 export function ChannelsAdvanced({
 	initialView,
@@ -773,11 +689,21 @@ export function ChannelsAdvanced({
 									<Field label="接口类型">
 										<select
 											value={channel.api}
-											onChange={(event) =>
+											onChange={(event) => {
+												const nextApi = event.target
+													.value as ChannelFormDraft["api"];
 												updateChannel(index, {
-													api: event.target.value as ChannelFormDraft["api"],
-												})
-											}
+													api: nextApi,
+													...(nextApi === "google-vertex" &&
+													channel.baseUrl.trim() === ""
+														? {
+																baseUrl: VERTEX_DEFAULT_BASE_URL,
+																vertexLocation:
+																	channel.vertexLocation || "global",
+															}
+														: {}),
+												});
+											}}
 											disabled={busy}
 										>
 											{CHANNEL_API_CHOICES.map((choice) => (
@@ -893,6 +819,32 @@ export function ChannelsAdvanced({
 										</select>
 									</Field>
 								</div>
+								{channel.api === "google-vertex" ? (
+									<VertexCredentialsField
+										channelId={channel.id || `vertex-${index + 1}`}
+										project={channel.vertexProject}
+										location={channel.vertexLocation || "global"}
+										credentialsPath={channel.vertexCredentialsPath}
+										credentialsSet={
+											view.channels.find((c) => c.id === channel.id)
+												?.vertexCredentialsSet
+										}
+										credentialsEmail={
+											view.channels.find((c) => c.id === channel.id)
+												?.vertexCredentialsEmail
+										}
+										busy={busy}
+										onChangeProject={(v) =>
+											updateChannel(index, { vertexProject: v })
+										}
+										onChangeLocation={(v) =>
+											updateChannel(index, { vertexLocation: v })
+										}
+										onChangeCredentialsPath={(v) =>
+											updateChannel(index, { vertexCredentialsPath: v })
+										}
+									/>
+								) : null}
 								<div className="channel-checkboxes">
 									<label className="settings-check">
 										<input

@@ -24,6 +24,7 @@ export type StorySandboxHostListener = (
 ) => void;
 
 export type StorySandboxEventName =
+	| "floor:sent"
 	| "floor:added"
 	| "floor:updated"
 	| "branch:switched"

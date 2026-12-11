@@ -27,6 +27,10 @@ import {
 	MIN_SANDBOX_HEIGHT,
 	clampSandboxHeight,
 } from "./sandbox";
+import {
+	FLOOR_SANDBOX_CRYPTO_SHIM,
+	type SandboxCryptoVerifyPayload,
+} from "./sandbox-crypto-bridge";
 
 export { FLOOR_THEME_VARIABLES, type FloorSandboxTheme, readFloorSandboxTheme };
 
@@ -59,6 +63,7 @@ export interface FloorSandboxDocumentInput {
 		readonly local: Readonly<Record<string, string>>;
 		readonly session: Readonly<Record<string, string>>;
 	};
+	readonly viewportHeightPx?: number;
 }
 
 function resolveLocalAssetOrigin(explicit?: string | null): string | null {
@@ -171,6 +176,14 @@ export function buildFloorSandboxDocument(
 		externalAssets,
 		inlineScripts: input.inlineScripts ?? [],
 		storageSnapshot: input.storageSnapshot ?? { local: {}, session: {} },
+		viewportHeightPx:
+			typeof input.viewportHeightPx === "number" &&
+			Number.isFinite(input.viewportHeightPx) &&
+			input.viewportHeightPx > 0
+				? input.viewportHeightPx
+				: typeof window !== "undefined" && Number.isFinite(window.innerHeight)
+					? window.innerHeight
+					: 860,
 	}).replaceAll("<", "\\u003c");
 	const themeAttribute =
 		input.theme.dataTheme === null || input.theme.dataTheme === ""
@@ -204,6 +217,8 @@ ${FLOOR_SANDBOX_THEME_SHIM}
 ${FLOOR_SANDBOX_HEIGHT_SHIM}
 
 ${FLOOR_SANDBOX_STORAGE_SHIM}
+
+${FLOOR_SANDBOX_CRYPTO_SHIM}
 
 ${FLOOR_SANDBOX_RUNTIME_SHIM}
 })();
@@ -247,7 +262,26 @@ export type FloorSandboxMessage =
 			readonly message: string;
 			readonly code: "security" | "eval" | "script";
 	  }
-	| { readonly kind: "ui-mounted"; readonly mounted: boolean };
+	| { readonly kind: "ui-mounted"; readonly mounted: boolean }
+	| {
+			readonly kind: "crypto";
+			readonly id: number;
+			readonly payload: SandboxCryptoVerifyPayload;
+	  }
+	| {
+			readonly kind: "toast";
+			readonly level: "success" | "info" | "warning" | "error";
+			readonly title: string;
+			readonly message: string;
+			readonly timeOut: number;
+	  }
+	| {
+			readonly kind: "script-buttons";
+			readonly buttons: readonly {
+				readonly scriptId: string;
+				readonly name: string;
+			}[];
+	  };
 
 function jsonByteLength(value: unknown): number {
 	try {
@@ -318,6 +352,9 @@ export function parseFloorSandboxMessage(
 		readonly message?: unknown;
 		readonly code?: unknown;
 		readonly mounted?: unknown;
+		readonly title?: unknown;
+		readonly timeOut?: unknown;
+		readonly buttons?: unknown;
 	};
 	switch (message.type) {
 		case "floor:ready":
@@ -436,9 +473,104 @@ export function parseFloorSandboxMessage(
 			if (typeof message.mounted !== "boolean") return null;
 			return { kind: "ui-mounted", mounted: message.mounted };
 		}
+		case "floor:crypto": {
+			const id = message.id;
+			if (typeof id !== "number" || !Number.isInteger(id) || id < 1) {
+				return null;
+			}
+			const payload = message.payload;
+			if (
+				typeof payload !== "object" ||
+				payload === null ||
+				Array.isArray(payload) ||
+				jsonByteLength(payload) > MAX_SANDBOX_BRIDGE_JSON_BYTES
+			) {
+				return null;
+			}
+			const op = (payload as { readonly op?: unknown }).op;
+			if (op !== "digest" && op !== "verify") return null;
+			return {
+				kind: "crypto",
+				id,
+				payload: payload as SandboxCryptoVerifyPayload,
+			};
+		}
+		case "floor:toast": {
+			const msg =
+				typeof message.message === "string" ? message.message.trim() : "";
+			const title =
+				typeof message.title === "string" ? message.title.trim() : "";
+			if (msg.length === 0 && title.length === 0) return null;
+			const level =
+				message.kind === "success" ||
+				message.kind === "warning" ||
+				message.kind === "error"
+					? message.kind
+					: "info";
+			const rawTimeout =
+				typeof message.timeOut === "number" && Number.isFinite(message.timeOut)
+					? message.timeOut
+					: 3200;
+			return {
+				kind: "toast",
+				level,
+				title: title.slice(0, 120),
+				message: msg.slice(0, 260),
+				timeOut: Math.max(800, Math.min(rawTimeout, 4000)),
+			};
+		}
+		case "floor:script-buttons": {
+			if (!Array.isArray(message.buttons)) return null;
+			const buttons: { readonly scriptId: string; readonly name: string }[] =
+				[];
+			const seen = new Set<string>();
+			for (const rawBtn of message.buttons.slice(0, 24)) {
+				if (
+					typeof rawBtn !== "object" ||
+					rawBtn === null ||
+					Array.isArray(rawBtn)
+				) {
+					continue;
+				}
+				const obj = rawBtn as {
+					readonly scriptId?: unknown;
+					readonly name?: unknown;
+				};
+				const name =
+					typeof obj.name === "string" ? obj.name.trim().slice(0, 48) : "";
+				const scriptId =
+					typeof obj.scriptId === "string"
+						? obj.scriptId.trim().slice(0, 96)
+						: "";
+				if (name.length === 0) continue;
+				const dedupKey = `${scriptId}::${name}`;
+				if (seen.has(dedupKey)) continue;
+				seen.add(dedupKey);
+				buttons.push({ scriptId, name });
+			}
+			return { kind: "script-buttons", buttons };
+		}
 		default:
 			return null;
 	}
+}
+
+/** 被体积上限或格式门禁拒收但带合法请求 `id` 的桥/加密/提示词消息，回绝 Promise 避免沙箱永久挂起。 */
+export function extractRejectedRequestId(value: unknown): number | null {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return null;
+	}
+	const msg = value as { readonly type?: unknown; readonly id?: unknown };
+	if (
+		msg.type !== "floor:bridge" &&
+		msg.type !== "floor:crypto" &&
+		msg.type !== "floor:prompts"
+	) {
+		return null;
+	}
+	return typeof msg.id === "number" && Number.isInteger(msg.id) && msg.id >= 1
+		? msg.id
+		: null;
 }
 
 /** 楼层高度至少一像素，避免空 iframe 把布局挤掉。 */

@@ -1,5 +1,6 @@
 import {
 	type JsonValue,
+	ReplayConflictError,
 	type StoryStore,
 	editState,
 	stateTargetOf,
@@ -17,6 +18,11 @@ export function applyMemoryStateWrite(
 	headNodeId: string | null,
 	body: Readonly<Record<string, unknown>>,
 ): void {
+	if (store.getActiveStagingReplay(storyId) !== null) {
+		throw new ReplayConflictError(
+			"后台重放正在进行中，暂不能修改或解锁台账状态，请等待重放完成或先中止重放",
+		);
+	}
 	const path = body.path;
 	if (!Array.isArray(path) || path.some((item) => typeof item !== "string")) {
 		throw fieldError("path", "path 必须是字符串数组");

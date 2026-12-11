@@ -224,7 +224,17 @@ export function DockHealthBarBody({
 	);
 }
 
-/** 停靠栏顶部的常驻后台健康灯与重放入口。 */
+/** 判断后台是否需要玩家注意（仅黄/红灯返回摘要，绿灯静默返回 null）。 */
+export function getBackgroundAttentionState(
+	health: BackgroundHealthView | null | undefined,
+): { readonly light: "yellow" | "red"; readonly label: string } | null {
+	if (health === null || health === undefined) return null;
+	const h = headlineOf(health);
+	if (h.light === "green") return null;
+	return { light: h.light, label: h.text };
+}
+
+/** 停靠栏底部的静默健康灯：绿灯完全隐身，仅黄/红灯时显示并支持一键恢复。 */
 export function DockHealthBar({
 	health,
 	replayBusy,
@@ -237,18 +247,9 @@ export function DockHealthBar({
 		null,
 	);
 
-	if (health === null) {
-		return (
-			<section className="dock-health is-green" aria-label="后台状态">
-				<div className="dock-health-head">
-					<span className="dock-health-title">
-						<span className="health-dot is-green" aria-hidden="true" />
-						<span>后台状态读取中</span>
-					</span>
-				</div>
-			</section>
-		);
-	}
+	if (health === null) return null;
+	const attention = getBackgroundAttentionState(health);
+	if (attention === null && expandedOverride !== true) return null;
 
 	const defaultOpen = healthNeedsAttention(health);
 	const showDetails = expandedOverride ?? defaultOpen;

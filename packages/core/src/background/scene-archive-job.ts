@@ -25,7 +25,6 @@ import {
 	applyNotebookPatches,
 	markEntityBaseProfileDirty,
 	readNotebookPages,
-	rebuildEntitySummaryCache,
 } from "../memory/notebook.js";
 import {
 	formatAuditorSkillsPrompt,
@@ -257,7 +256,7 @@ function applyDeepSceneReviewOutputs(
 				const entity = store.findEntityByName(storyId, state.who);
 				if (entity === null) continue;
 				const existing = codex.getEntityProfile(entity.id);
-				const editTarget = `entity:${entity.id}`;
+				const existingPage = notebookPages.get(entity.id);
 				const leadEdit = wikiEdits.get(`${entity.id}|lead`);
 				const wikiLeadLocked =
 					leadEdit?.locked === true && leadEdit.disabled !== true;
@@ -272,66 +271,65 @@ function applyDeepSceneReviewOutputs(
 						break;
 					}
 				}
-				const nbLocked = new Set(notebookPages.get(entity.id)?.locked ?? []);
+				const nbLocked = new Set(existingPage?.locked ?? []);
 				const nbBaseLocked = nbLocked.has("base");
 				const nbNowLocked = nbLocked.has("now");
 				const nbPastLocked = nbLocked.has("past");
 
-				const attemptedPublic =
+				const hasRep =
 					state.publicReputation !== undefined &&
-					state.publicReputation !== null
-						? state.publicReputation
-						: (existing?.publicProfile ?? entity.description);
-				const attemptedDeep =
-					state.selfReality !== undefined && state.selfReality !== null
-						? state.selfReality
-						: (existing?.deepProfile ?? "");
-				const entityEditAllowed = guardBackgroundWrite(
-					store,
-					storyId,
-					endNodeId,
-					"wiki",
-					editTarget,
-					{
-						publicProfile: attemptedPublic,
-						deepProfile: attemptedDeep,
-					},
-					"场末深线",
-				);
-				const publicLocked =
-					wikiLeadLocked || nbBaseLocked || !entityEditAllowed;
+					state.publicReputation !== null &&
+					state.publicReputation.trim().length > 0;
+				const hasReality =
+					state.selfReality !== undefined &&
+					state.selfReality !== null &&
+					state.selfReality.trim().length > 0;
+
+				const publicLocked = wikiLeadLocked || nbBaseLocked;
 				const deepLocked =
 					wikiLeadLocked ||
 					nbBaseLocked ||
 					nbNowLocked ||
 					nbPastLocked ||
-					hasWikiTopicLock ||
-					!entityEditAllowed;
+					hasWikiTopicLock;
 
-				const nextPublic = publicLocked
-					? (existing?.publicProfile ?? entity.description)
-					: attemptedPublic;
-				const nextDeep = deepLocked
-					? (existing?.deepProfile ?? "")
-					: attemptedDeep;
+				const dynamicParts: string[] = [];
+				if (hasRep && !publicLocked) {
+					dynamicParts.push(`口碑：${state.publicReputation?.trim()}`);
+				}
+				if (hasReality && !deepLocked) {
+					dynamicParts.push(`实况：${state.selfReality?.trim()}`);
+				}
+				const nextNow =
+					dynamicParts.length > 0
+						? dynamicParts.join("；")
+						: (existingPage?.now ?? "");
 
-				if (
-					entityEditAllowed &&
-					((publicLocked &&
-						state.publicReputation !== undefined &&
-						state.publicReputation !== null) ||
-						(deepLocked &&
-							state.selfReality !== undefined &&
-							state.selfReality !== null))
-				) {
+				const notebookAllowed =
+					dynamicParts.length > 0 &&
+					!nbNowLocked &&
+					guardBackgroundWrite(
+						store,
+						storyId,
+						endNodeId,
+						"wiki",
+						`entity:${entity.id}`,
+						nextNow,
+						"场末深线",
+					);
+
+				if ((publicLocked && hasRep) || (deepLocked && hasReality)) {
 					store.savePlayerEdit({
 						storyId,
 						nodeId: endNodeId,
 						kind: "wiki",
 						target: `${entity.id}|lead`,
 						value: {
-							publicProfile: attemptedPublic,
-							deepProfile: attemptedDeep,
+							publicProfile:
+								state.publicReputation ??
+								existing?.publicProfile ??
+								entity.description,
+							deepProfile: state.selfReality ?? existing?.deepProfile ?? "",
 						},
 						locked: true,
 						source: "rejected",
@@ -339,16 +337,17 @@ function applyDeepSceneReviewOutputs(
 					});
 				}
 
-				if (!(publicLocked && deepLocked)) {
-					codex.upsertEntityProfile({
-						entityId: entity.id,
+				if (notebookAllowed && nextNow !== (existingPage?.now ?? "")) {
+					store.appendNotebookVersion({
 						storyId,
-						roleInStory: existing?.roleInStory ?? "supporting",
-						summary: existing?.summary ?? "",
-						publicProfile: nextPublic,
-						deepProfile: nextDeep,
-						secrets: existing?.secrets ?? [],
-						habits: existing?.habits ?? [],
+						entityId: entity.id,
+						nodeId: endNodeId,
+						base: existingPage?.base ?? entity.description,
+						now: nextNow,
+						past: existingPage?.past ?? [],
+						locked: existingPage?.locked ?? [],
+						source: "compile",
+						note: "场末深线",
 					});
 				}
 				if (state.baseProfileDirty === true && !publicLocked) {
@@ -486,7 +485,6 @@ export function createSceneArchiveHandler(
 				parsed.notebook,
 			);
 			applyDeepSceneReviewOutputs(store, job.storyId, scene.endNodeId, parsed);
-			rebuildEntitySummaryCache(store, job.storyId, scene.endNodeId);
 		});
 	};
 }

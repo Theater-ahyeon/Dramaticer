@@ -1,4 +1,5 @@
 import type {
+	ApiOkResult,
 	BackgroundHealthView,
 	BackgroundReplayRequest,
 	BackgroundReplayResult,
@@ -10,6 +11,7 @@ import type {
 	DirectionEditRequest,
 	DirectionEditResult,
 	DirectionView,
+	DirectorLineEditRequest,
 	EvidenceView,
 	ForkStoryRequest,
 	ForkStoryResponse,
@@ -17,6 +19,10 @@ import type {
 	FulfillClueResult,
 	KnowledgeView,
 	LivingWorldStateView,
+	MemoryEditRequest,
+	MemoryKnowledgeEditRequest,
+	MemoryRollbackRequest,
+	MemoryStateWriteRequest,
 	NodeActionsView,
 	NodeCompressionsView,
 	NodeDirectorView,
@@ -43,6 +49,7 @@ import type {
 	StoryLoreSimulateRequest,
 	StoryLoreSimulateResponse,
 	StoryLoreView,
+	StoryMemoryView,
 	StoryProposalCreateRequest,
 	StoryProposalCreateResult,
 	StoryProposalsView,
@@ -518,6 +525,65 @@ export function createMemoryApi(http: HttpTransport) {
 			return http.json<StructuralCompareView>(
 				"GET",
 				`${storyPath(storyId)}/compare${queryText(query)}`,
+			);
+		},
+
+		getStoryMemory: async (storyId: string): Promise<StoryMemoryView> => {
+			return http.json<StoryMemoryView>("GET", `${storyPath(storyId)}/memory`);
+		},
+
+		updateMemoryState: async (
+			storyId: string,
+			request: MemoryStateWriteRequest,
+		): Promise<ApiOkResult> => {
+			return http.json<ApiOkResult>(
+				"POST",
+				`${storyPath(storyId)}/memory/state`,
+				request,
+			);
+		},
+
+		rollbackMemoryEdit: async (
+			storyId: string,
+			request: MemoryRollbackRequest,
+		): Promise<ApiOkResult> => {
+			return http.json<ApiOkResult>(
+				"POST",
+				`${storyPath(storyId)}/memory/rollback`,
+				request,
+			);
+		},
+
+		editMemoryEntry: async (
+			storyId: string,
+			request: MemoryEditRequest,
+		): Promise<ApiOkResult> => {
+			return http.json<ApiOkResult>(
+				"POST",
+				`${storyPath(storyId)}/memory/edit`,
+				request,
+			);
+		},
+
+		updateKnowledge: async (
+			storyId: string,
+			request: MemoryKnowledgeEditRequest,
+		): Promise<ApiOkResult> => {
+			return http.json<ApiOkResult>(
+				"POST",
+				`${storyPath(storyId)}/memory/knowledge`,
+				request,
+			);
+		},
+
+		editDirectorLine: async (
+			storyId: string,
+			request: DirectorLineEditRequest,
+		): Promise<ApiOkResult> => {
+			return http.json<ApiOkResult>(
+				"POST",
+				`${storyPath(storyId)}/director/line`,
+				request,
 			);
 		},
 	};

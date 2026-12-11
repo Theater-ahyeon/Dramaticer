@@ -53,7 +53,7 @@ describe("Docker 与跨端打包配置契约（p3-dist/04）", () => {
 		}
 	});
 
-	it("Dockerfile 符合多阶段构建、非 root、卷隔离、健康检查与全部 7 个工作区包声明", () => {
+	it("Dockerfile 符合多阶段构建、非 root、卷隔离、健康检查与全部 8 个工作区包声明", () => {
 		const content = readFileSync(path.join(repoRoot, "Dockerfile"), "utf8");
 		expect(content).toContain("FROM node:22-bookworm-slim AS builder");
 		expect(content).toContain("FROM node:22-bookworm-slim AS runtime");
@@ -67,6 +67,7 @@ describe("Docker 与跨端打包配置契约（p3-dist/04）", () => {
 			"canon",
 			"visual-stage",
 			"st-compat",
+			"eval",
 			"server",
 			"web",
 		]) {
@@ -80,7 +81,7 @@ describe("Docker 与跨端打包配置契约（p3-dist/04）", () => {
 		expect(content).toContain("HEALTHCHECK");
 		expect(content).toContain("127.0.0.1:8787/api/health");
 		expect(content).toContain(
-			'ENTRYPOINT ["node", "packages/server/dist/cli.js"]',
+			'ENTRYPOINT ["tini", "--", "node", "packages/server/dist/cli.js"]',
 		);
 		expect(content).toContain('"--host", "0.0.0.0"');
 		expect(content).toContain('"/app/data/dramaticer.db"');

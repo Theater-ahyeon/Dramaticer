@@ -8,9 +8,14 @@ import {
 	type TransportRewriterResult,
 	clearEphemeralStorySandboxPromptInjections,
 	createTokenEstimator,
-	readStorySandboxPromptInjections,
 	serializeCompiledTurnIR,
 } from "@dramaticer/core";
+import {
+	type SandboxPromptPlan,
+	type SandboxPromptPlanItem,
+	readLazySandboxPromptPlan,
+} from "../st-renderer/config.js";
+import { registerStCardEjsSlotIfLeader } from "./st-ejs-plugin.js";
 
 export const ST_CARD_SANDBOX_PLUGIN_ID = "compat.st-card-sandbox";
 
@@ -21,22 +26,31 @@ export const ST_CARD_SANDBOX_PLUGIN_ID = "compat.st-card-sandbox";
  */
 export function applySandboxPromptInjectionsToIR(
 	baseIR: CompiledTurnIR,
-	injections: readonly SandboxPromptInjection[],
+	injections: readonly SandboxPromptInjection[] | SandboxPromptPlan,
 	budgetTokens: number = DEFAULT_SANDBOX_PROMPT_INJECTION_BUDGET_TOKENS,
 ): TransportRewriterResult {
 	const baseMessages = [...serializeCompiledTurnIR(baseIR)];
-	const candidates = injections
-		.filter(
-			(item) => item.position !== "none" && item.content.trim().length > 0,
-		)
-		.map((item, idx) => ({ item, idx }))
-		.sort((a, b) => a.item.order - b.item.order || a.idx - b.idx)
-		.map((entry) => entry.item);
+	let planItems: readonly SandboxPromptPlanItem[];
+	if (Array.isArray(injections)) {
+		const estimator = createTokenEstimator();
+		planItems = injections
+			.filter(
+				(item) => item.position !== "none" && item.content.trim().length > 0,
+			)
+			.map((item, idx) => ({ item, idx }))
+			.sort((a, b) => a.item.order - b.item.order || a.idx - b.idx)
+			.map(({ item }) => ({
+				injection: item,
+				tokens: estimator(item.content),
+			}));
+	} else {
+		planItems = (injections as SandboxPromptPlan).items;
+	}
 
-	if (candidates.length === 0) {
+	if (planItems.length === 0) {
 		return {
 			messages: Object.freeze(baseMessages),
-			degraded: true,
+			degraded: baseIR.cache.degraded,
 			degradationReason:
 				baseIR.cache.degradationReason ??
 				"compat.st-card-sandbox: 无待注入提示词",
@@ -44,19 +58,17 @@ export function applySandboxPromptInjectionsToIR(
 		};
 	}
 
-	const estimator = createTokenEstimator();
 	const budget = Math.max(0, Math.trunc(budgetTokens));
 	const kept: SandboxPromptInjection[] = [];
 	let usedTokens = 0;
 	let dropped = 0;
-	for (const item of candidates) {
-		const tokens = estimator(item.content);
+	for (const { injection, tokens } of planItems) {
 		if (usedTokens + tokens > budget) {
 			dropped += 1;
 			continue;
 		}
 		usedTokens += tokens;
-		kept.push(item);
+		kept.push(injection);
 	}
 
 	if (kept.length === 0) {
@@ -151,18 +163,17 @@ export function createStCardSandboxPluginFactory(): StoryExtensionPluginFactory<
 		pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
 		apply(ctx) {
 			const { store, storyId } = ctx;
-			if (readStorySandboxPromptInjections(store, storyId).length > 0) {
-				ctx.registerTransportRewriter({
-					pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
-					order: 300,
-					rewriter(baseIR) {
-						return applySandboxPromptInjectionsToIR(
-							baseIR,
-							readStorySandboxPromptInjections(store, storyId),
-						);
-					},
-				});
-			}
+			registerStCardEjsSlotIfLeader(ctx, ST_CARD_SANDBOX_PLUGIN_ID);
+			ctx.registerTransportRewriter({
+				pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
+				order: 300,
+				rewriter(baseIR) {
+					return applySandboxPromptInjectionsToIR(
+						baseIR,
+						readLazySandboxPromptPlan(store, storyId),
+					);
+				},
+			});
 			ctx.registerAfterTurnHook({
 				pluginId: ST_CARD_SANDBOX_PLUGIN_ID,
 				onAfterTurn(input) {

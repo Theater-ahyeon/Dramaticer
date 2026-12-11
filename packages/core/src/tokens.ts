@@ -8,6 +8,26 @@ export interface TokenEstimatorOptions {
 	readonly otherCharsPerToken?: number;
 }
 
+/** 按模型家族给出更贴近真实 BPE 分词密度的中英文字符换算选项。 */
+export function resolveModelFamilyTokenOptions(
+	modelId: string | null | undefined,
+): TokenEstimatorOptions {
+	const id = (modelId ?? "").trim().toLowerCase();
+	if (id.includes("claude")) {
+		return { cjkCharsPerToken: 0.7, otherCharsPerToken: 4 };
+	}
+	if (
+		id.includes("openai") ||
+		id.includes("gpt") ||
+		id.includes("gemini") ||
+		id.includes("gemma") ||
+		/(?:^|[/\-:])o[134](?:[-.]|$)/.test(id)
+	) {
+		return { cjkCharsPerToken: 1.0, otherCharsPerToken: 4 };
+	}
+	return { cjkCharsPerToken: 1.5, otherCharsPerToken: 4 };
+}
+
 /**
  * 创建一个不依赖分词器的 token 估算函数。
  *

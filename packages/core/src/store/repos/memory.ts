@@ -41,6 +41,7 @@ import {
 	requeueStaleEmbeddingsJobs,
 	searchChunks,
 	searchVectors,
+	searchVectorsAsync,
 } from "./memory-vectors.js";
 import {
 	assertNonEmptyString,
@@ -602,6 +603,22 @@ export class MemoryRepo extends StoreRepo {
 		options: SearchVectorsOptions,
 	): VectorSearchMatch[] {
 		return searchVectors(
+			this.db,
+			this.deps,
+			(id) => this.storyExists(id),
+			vector,
+			options,
+		);
+	}
+
+	async searchVectorsAsync(
+		vector: readonly number[],
+		options: SearchVectorsOptions & {
+			readonly batchSize?: number;
+			readonly maxScanRows?: number;
+		},
+	): Promise<VectorSearchMatch[]> {
+		return await searchVectorsAsync(
 			this.db,
 			this.deps,
 			(id) => this.storyExists(id),

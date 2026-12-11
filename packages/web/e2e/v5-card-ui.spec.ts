@@ -276,7 +276,16 @@ test("沙箱楼层按钮能发消息；未声明调用与被拦的联网都进�
 
 test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载切换且一键可停用；关掉渲染插件后回到原文", async ({
 	page,
-}) => {
+}, testInfo) => {
+	const isMobile = testInfo.project.name === "mobile";
+	const openSandboxHost = async () => {
+		if (isMobile) {
+			await page.getByRole("button", { name: "故事菜单" }).click();
+			await page.getByRole("menuitem", { name: /^原卡(界面|面板)$/ }).click();
+		} else {
+			await page.getByRole("button", { name: /^原卡(界面|面板)$/ }).click();
+		}
+	};
 	const { storyId, nodeId } = await importStCardStory(page);
 	// 显式授予 writeState 与 sendMessage 权限（I18 默认关闭）
 	for (const capability of ["writeState", "sendMessage"]) {
@@ -293,11 +302,9 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 	await expect(frame.getByRole("button", { name: "休息" })).toBeVisible();
 
 	// 顶栏原卡界面/原卡面板按钮可以打开 Portal 常驻宿主抽屉并切换关闭，且不重挂载。
-	const hostButton = page.getByRole("button", { name: /^原卡(界面|面板)$/ });
-	await expect(hostButton).toBeVisible();
 	const hostPortal = page.locator('[data-testid="story-sandbox-host"]');
 	await expect(hostPortal).toHaveClass(/hidden/);
-	await hostButton.click();
+	await openSandboxHost();
 	await expect(hostPortal).toHaveClass(/open drawer/);
 	await hostPortal.getByRole("button", { name: "收起" }).click();
 	await expect(hostPortal).toHaveClass(/hidden/);
@@ -315,7 +322,7 @@ test("酒馆卡的状态栏与按钮在沙箱里可点；宿主浮层无卸载�
 		await page.getByRole("button", { name: /^继续生成/ }).click();
 		const stopBtn = page.getByRole("button", { name: "停下" });
 		await expect(stopBtn).toBeVisible();
-		await hostButton.click();
+		await openSandboxHost();
 		await expect(hostPortal).toHaveClass(/open drawer/);
 		await page.keyboard.press("Escape");
 		await expect(hostPortal).toHaveClass(/hidden/);

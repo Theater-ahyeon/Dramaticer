@@ -35,9 +35,13 @@ function seedJobs(
 
 /** 重新加载并等后台状态读回来；否则「没有提示」可能只是还没读到。 */
 async function reloadAndWaitForHealth(page: Page, storyId: string) {
-	const health = page.waitForResponse((response) =>
-		response.url().endsWith(`/api/stories/${storyId}/background/health`),
-	);
+	const health = page.waitForResponse((response) => {
+		const pathname = new URL(response.url()).pathname;
+		return (
+			pathname.endsWith(`/api/stories/${storyId}/bootstrap`) ||
+			pathname.endsWith(`/api/stories/${storyId}/background/health`)
+		);
+	});
 	await page.reload();
 	expect((await health).ok()).toBe(true);
 	await expect(page.locator('[data-view="play"]')).toBeVisible();

@@ -1,4 +1,6 @@
-/** 按故事持久化楼层书签，以及派生正文清洗（不改原文，遵循 I4/I8）。 */
+import type { StoryCheckpointView } from "@dramaticer/protocol";
+
+/** 按故事持久化楼层书签、统一节点标记，以及派生正文清洗（不改原文，遵循 I4/I8）。 */
 
 export interface FloorBookmark {
 	readonly nodeId: string;
@@ -129,6 +131,122 @@ export function removeBookmark(
 		storyId,
 		current.filter((item) => item.nodeId !== nodeId),
 	);
+}
+
+/** 统一节点标记视图（合并服务端命名存档点与存量本地书签）。 */
+export interface NodeMarker {
+	readonly nodeId: string;
+	readonly floorNo: number | null;
+	readonly label: string;
+	readonly excerpt: string;
+	readonly createdAt: number;
+	readonly source: "checkpoint" | "bookmark";
+}
+
+const BOOKMARK_MIGRATED_PREFIX = "dramaticer.bookmarks.migrated.";
+
+/** 将服务端命名存档点与存量本地书签合并去重为单一「节点标记」清单。 */
+export function mergeNodeMarkers(input: {
+	readonly bookmarks?: readonly FloorBookmark[];
+	readonly checkpoints?: Readonly<Record<string, StoryCheckpointView>>;
+	readonly nodes?: readonly { readonly id: string; readonly raw: string }[];
+	readonly metaById?: ReadonlyMap<string, { readonly no: number }>;
+}): NodeMarker[] {
+	const byId = new Map<string, NodeMarker>();
+	const nodeById = new Map((input.nodes ?? []).map((n) => [n.id, n] as const));
+	const bmById = new Map(
+		(input.bookmarks ?? []).map((b) => [b.nodeId, b] as const),
+	);
+
+	for (const [nodeId, cp] of Object.entries(input.checkpoints ?? {})) {
+		const bm = bmById.get(nodeId);
+		const node = nodeById.get(nodeId);
+		const floorNo = input.metaById?.get(nodeId)?.no ?? bm?.floorNo ?? null;
+		const excerpt =
+			bm?.excerpt || (node !== undefined ? buildBookmarkExcerpt(node.raw) : "");
+		const parsedTime = Date.parse(cp.createdAt);
+		byId.set(nodeId, {
+			nodeId,
+			floorNo,
+			label:
+				cp.label.trim() || (floorNo !== null ? `第 ${floorNo} 楼` : "已标记"),
+			excerpt,
+			createdAt: Number.isFinite(parsedTime)
+				? parsedTime
+				: (bm?.createdAt ?? 0),
+			source: "checkpoint",
+		});
+	}
+
+	for (const bm of input.bookmarks ?? []) {
+		if (byId.has(bm.nodeId)) continue;
+		const floorNo = input.metaById?.get(bm.nodeId)?.no ?? bm.floorNo;
+		byId.set(bm.nodeId, {
+			nodeId: bm.nodeId,
+			floorNo,
+			label: bm.note.trim(),
+			excerpt: bm.excerpt,
+			createdAt: bm.createdAt,
+			source: "bookmark",
+		});
+	}
+
+	return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** 一次性无损将存量本地书签迁移为服务端节点标记（幂等；失败项留在本地等待重试）。 */
+export async function migrateLegacyBookmarksToCheckpoints(
+	storyId: string,
+	checkpoints: Readonly<Record<string, StoryCheckpointView>>,
+	upsertCheckpoint: (nodeId: string, label: string) => Promise<boolean>,
+): Promise<{ readonly migrated: number; readonly remaining: FloorBookmark[] }> {
+	if (!storyId) return { migrated: 0, remaining: [] };
+	const legacy = loadBookmarks(storyId);
+	if (legacy.length === 0) return { migrated: 0, remaining: [] };
+	try {
+		if (localStorage.getItem(`${BOOKMARK_MIGRATED_PREFIX}${storyId}`) === "1") {
+			return { migrated: 0, remaining: legacy };
+		}
+	} catch {
+		// 隐私模式忽略
+	}
+	let migrated = 0;
+	const failed: FloorBookmark[] = [];
+	for (const item of legacy) {
+		if (checkpoints[item.nodeId] !== undefined) {
+			migrated += 1;
+			continue;
+		}
+		const fallback =
+			item.floorNo !== null
+				? `第 ${item.floorNo} 楼`
+				: item.excerpt.slice(0, 16) || "已标记";
+		const label = (item.note.trim() || fallback).slice(0, 60);
+		try {
+			const ok = await upsertCheckpoint(item.nodeId, label);
+			if (ok) migrated += 1;
+			else failed.push(item);
+		} catch {
+			failed.push(item);
+		}
+	}
+	const remaining = persistBookmarks(storyId, failed);
+	if (failed.length === 0) {
+		try {
+			localStorage.setItem(`${BOOKMARK_MIGRATED_PREFIX}${storyId}`, "1");
+		} catch {}
+	}
+	return { migrated, remaining };
+}
+
+/** 生成关键词搜索命中片段摘录。 */
+export function makeSearchSnippet(text: string, needle: string): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	const at = flat.toLowerCase().indexOf(needle.toLowerCase());
+	if (at < 0) return flat.slice(0, 68);
+	const start = Math.max(0, at - 20);
+	const end = Math.min(flat.length, at + needle.length + 38);
+	return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
 }
 
 /** 解析跳楼输入：支持 `#12`、`12`、`第12楼`、`第 12 楼`。 */

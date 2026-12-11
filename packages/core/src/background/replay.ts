@@ -6,6 +6,7 @@ import type { StoryTurnCommitHook } from "../domain/host-extensions.js";
 import {
 	type BackgroundReplayResult,
 	ReplayConflictError,
+	isReplayConflictError,
 } from "../domain/replay.js";
 import type { LlmUsageEventInput } from "../domain/usage-stats.js";
 import type { JsonObject } from "../json.js";
@@ -233,8 +234,20 @@ export async function replayBackgroundFromNode(
 		: "replay_settle";
 	const runId = randomUUID();
 
-	const { generation, runningJobId, runningAttempts } = store.uow.run(
-		(ports) => {
+	const readPlayerStateWatermark = (
+		listEdits: () => readonly { readonly id: number }[],
+	) => {
+		const maxEditId = listEdits().reduce((m, e) => Math.max(m, e.id), 0);
+		let maxDiffId = 0;
+		for (const n of range) {
+			for (const d of store.getStateDiffs(n.id)) {
+				if (d.source === "player" && d.id > maxDiffId) maxDiffId = d.id;
+			}
+		}
+		return { maxEditId, maxDiffId };
+	};
+	const { generation, runningJobId, runningAttempts, initialWatermark } =
+		store.uow.run((ports) => {
 			assertReplayCas(
 				store,
 				storyId,
@@ -275,9 +288,11 @@ export async function replayBackgroundFromNode(
 				generation: nextGen,
 				runningJobId: started.id,
 				runningAttempts: started.attempts,
+				initialWatermark: readPlayerStateWatermark(() =>
+					ports.playerEdits.listPlayerEdits(storyId, { kind: "state" }),
+				),
 			};
-		},
-	);
+		});
 
 	const startNode = range[0] as TimelineNode;
 	let runningSnapshot: JsonObject =
@@ -467,12 +482,26 @@ export async function replayBackgroundFromNode(
 		const pathIds = new Set(initial.path.map((node) => node.id));
 		const now = new Date().toISOString();
 		const staleBranchHeadIds = store.uow.run((ports) => {
+			if (options.signal?.aborted === true) {
+				throw new Error("后台重放已被取消");
+			}
 			assertReplayCas(
 				store,
 				storyId,
 				initialHead.headNodeId,
 				initialHead.headRevision,
 			);
+			const commitWatermark = readPlayerStateWatermark(() =>
+				ports.playerEdits.listPlayerEdits(storyId, { kind: "state" }),
+			);
+			if (
+				commitWatermark.maxEditId > initialWatermark.maxEditId ||
+				commitWatermark.maxDiffId > initialWatermark.maxDiffId
+			) {
+				throw new ReplayConflictError(
+					"重放期间检测到新的玩家台账修改或锁定，已中止提交以保护玩家状态",
+				);
+			}
 			const latestPath = store.getPathToHead(storyId);
 			if (computeAncestorPathHash(latestPath) !== initial.branchPathHash) {
 				throw new CasConflictError({
@@ -559,7 +588,7 @@ export async function replayBackgroundFromNode(
 				maxAttempts: Math.max(1, runningAttempts),
 			});
 		});
-		if (isCasConflictError(error)) {
+		if (isCasConflictError(error) || isReplayConflictError(error)) {
 			throw error;
 		}
 		return {

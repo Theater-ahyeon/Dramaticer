@@ -53,6 +53,9 @@ import {
 const NewStoryDialog = lazy(() =>
 	import("./NewStoryDialog").then((m) => ({ default: m.NewStoryDialog })),
 );
+const CardLibraryModal = lazy(() =>
+	import("./CardLibraryModal").then((m) => ({ default: m.CardLibraryModal })),
+);
 
 const LEGACY_PINNED_STORIES_KEY = "dramaticer.pinnedStories";
 
@@ -73,6 +76,30 @@ export function Library() {
 		null,
 	);
 	const [droppedFile, setDroppedFile] = useState<File | null>(null);
+	const [manageMenuOpen, setManageMenuOpen] = useState(false);
+	const [cardLibOpen, setCardLibOpen] = useState(false);
+
+	useEffect(() => {
+		if (!manageMenuOpen) return;
+		const onDown = (event: PointerEvent) => {
+			if (
+				event.target instanceof Element &&
+				event.target.closest(".lib-manage-wrap") !== null
+			) {
+				return;
+			}
+			setManageMenuOpen(false);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") setManageMenuOpen(false);
+		};
+		window.addEventListener("pointerdown", onDown);
+		window.addEventListener("keydown", onKey);
+		return () => {
+			window.removeEventListener("pointerdown", onDown);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [manageMenuOpen]);
 
 	const handleOpenCanonFromParam = useCallback((bookId: string | null) => {
 		setInitialCanonBookId(bookId);
@@ -130,6 +157,7 @@ export function Library() {
 			setDroppedFile(file);
 			setCreateMode(mode);
 		},
+		onNavigate: navigate,
 		onAfterBatchArchive: async () => {
 			if (archived.showArchived) await archived.loadArchived();
 		},
@@ -312,10 +340,10 @@ export function Library() {
 			{batch.shelfDragging ? (
 				<div className="lib-drop-overlay" aria-hidden="true">
 					<div className="lib-drop-card">
-						<strong>松开导入到书架</strong>
+						<strong>松开自动识别导入</strong>
 						<span>
 							支持单张或批量拖入角色卡 (.png / .json / .charx)、聊天记录
-							(.jsonl) 与故事包 (.dramaticer.zip)
+							(.jsonl)、故事包 (.dramaticer.zip) 与原著文本 (.txt / .md)
 						</span>
 					</div>
 				</div>
@@ -387,63 +415,122 @@ export function Library() {
 					</div>
 				)}
 				<div className="lib-actions">
-					{mergedStories.length > 0 ? (
-						<fieldset className="lib-view-seg" aria-label="视图切换">
-							<button
-								type="button"
-								className="btn ghost sm"
-								aria-pressed={viewMode === "grid"}
-								onClick={() => changeViewMode("grid")}
-							>
-								书脊视图
-							</button>
-							<button
-								type="button"
-								className="btn ghost sm"
-								aria-pressed={viewMode === "list"}
-								onClick={() => changeViewMode("list")}
-							>
-								紧凑列表
-							</button>
-						</fieldset>
-					) : null}
-					{mergedStories.length > 0 ? (
+					{batch.batchMode ? (
 						<button
 							type="button"
 							className="btn ghost sm"
-							aria-pressed={batch.batchMode}
+							aria-pressed={true}
 							onClick={batch.toggleBatchMode}
 						>
-							{batch.batchMode ? "退出管理" : "批量管理"}
+							退出管理
 						</button>
 					) : null}
-					{mergedStories.length > 0 ? (
+					<div className="lib-manage-wrap">
 						<button
 							type="button"
 							className="btn ghost sm"
-							data-testid="try-demo-story-action"
-							disabled={creatingDemo}
-							onClick={() => void startDemoStory()}
+							data-testid="lib-manage-btn"
+							aria-expanded={manageMenuOpen}
+							onClick={() => setManageMenuOpen((v) => !v)}
 						>
-							{creatingDemo ? "准备示例中…" : "体验示例故事"}
+							管理 ▾
 						</button>
-					) : null}
-					<button
-						type="button"
-						className="btn ghost sm"
-						disabled={batch.batchImport?.running === true}
-						onClick={() => batch.batchInputRef.current?.click()}
-					>
-						批量导入
-					</button>
-					<button
-						type="button"
-						className="btn ghost sm"
-						aria-expanded={archived.showArchived}
-						onClick={() => void archived.toggleArchived()}
-					>
-						{archived.showArchived ? "收起已移出书架" : "已移出书架"}
-					</button>
+						{manageMenuOpen ? (
+							<div
+								className="lib-manage-menu"
+								data-testid="library-manage-menu"
+								aria-label="书架管理菜单"
+							>
+								{mergedStories.length > 0 ? (
+									<fieldset className="lib-view-seg" aria-label="视图切换">
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-pressed={viewMode === "grid"}
+											onClick={() => {
+												changeViewMode("grid");
+												setManageMenuOpen(false);
+											}}
+										>
+											书脊视图
+										</button>
+										<button
+											type="button"
+											className="btn ghost sm"
+											aria-pressed={viewMode === "list"}
+											onClick={() => {
+												changeViewMode("list");
+												setManageMenuOpen(false);
+											}}
+										>
+											紧凑列表
+										</button>
+									</fieldset>
+								) : null}
+								<button
+									type="button"
+									className="btn ghost sm"
+									data-testid="open-card-library-btn"
+									onClick={() => {
+										setManageMenuOpen(false);
+										setCardLibOpen(true);
+									}}
+								>
+									角色卡库
+									{sourceCounts.card > 0 ? `（${sourceCounts.card}）` : ""}
+								</button>
+								{mergedStories.length > 0 ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-pressed={batch.batchMode}
+										onClick={() => {
+											setManageMenuOpen(false);
+											batch.toggleBatchMode();
+										}}
+									>
+										{batch.batchMode ? "退出管理" : "批量管理"}
+									</button>
+								) : null}
+								<button
+									type="button"
+									className="btn ghost sm"
+									disabled={batch.batchImport?.running === true}
+									onClick={() => {
+										setManageMenuOpen(false);
+										batch.batchInputRef.current?.click();
+									}}
+								>
+									批量导入
+								</button>
+								{mergedStories.length > 0 ? (
+									<button
+										type="button"
+										className="btn ghost sm"
+										data-testid="try-demo-story-action"
+										disabled={creatingDemo}
+										onClick={() => {
+											setManageMenuOpen(false);
+											void startDemoStory();
+										}}
+									>
+										{creatingDemo ? "准备示例中…" : "体验示例故事"}
+									</button>
+								) : null}
+								<button
+									type="button"
+									className="btn ghost sm"
+									aria-expanded={archived.showArchived}
+									onClick={() => {
+										setManageMenuOpen(false);
+										void archived.toggleArchived();
+									}}
+								>
+									{archived.showArchived ? "收起已移出书架" : "已移出书架"}
+								</button>
+							</div>
+						) : null}
+					</div>
 					<button
 						type="button"
 						className="btn gold"
@@ -864,6 +951,20 @@ export function Library() {
 					) : null}
 				</div>
 			)}
+			{cardLibOpen ? (
+				<Suspense fallback={null}>
+					<CardLibraryModal
+						open={cardLibOpen}
+						stories={mergedStories}
+						onClose={() => setCardLibOpen(false)}
+						onImportNewCard={() => {
+							setDroppedFile(null);
+							setCreateMode("card");
+						}}
+						onStartFreshRun={(story) => openCloneWorldDialog(story)}
+					/>
+				</Suspense>
+			) : null}
 		</section>
 	);
 }

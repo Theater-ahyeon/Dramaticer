@@ -43,6 +43,9 @@ export function buildShimParentProxyRuntime(): string {
 	var FORWARDED_WINDOW_GLOBALS = Object.create(null);
 	[
 		"SillyTavern", "TavernHelper", "Mvu", "tavern_events", "POPUP_TYPE", "POPUP_RESULT",
+		"errorCatched", "SlashCommandParser", "SlashCommand", "SlashCommandArgument",
+		"SlashCommandNamedArgument", "ARGUMENT_TYPE", "EjsTemplate", "showdown", "Pinia", "VueRouter",
+		"__VUE_PROD_DEVTOOLS__", "__VUE_OPTIONS_API__", "__VUE_PROD_HYDRATION_MISMATCH_DETAILS__",
 		"power_user", "powerUserSettings", "extension_settings", "chat_metadata",
 		"saveChat", "saveChatConditional", "saveChatDebounced",
 		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
@@ -53,12 +56,23 @@ export function buildShimParentProxyRuntime(): string {
 		"innerWidth", "innerHeight", "outerWidth", "outerHeight", "devicePixelRatio", "screen",
 		"scrollX", "scrollY", "pageXOffset", "pageYOffset", "visualViewport", "history", "CSS", "console",
 		"Event", "CustomEvent", "MessageEvent", "KeyboardEvent", "MouseEvent", "PointerEvent",
-		"MutationObserver", "ResizeObserver", "IntersectionObserver",
-		"Node", "Element", "HTMLElement", "SVGElement", "Document", "DocumentFragment",
+		"MutationObserver", "ResizeObserver", "IntersectionObserver", "PerformanceObserver",
+		"Node", "NodeFilter", "TreeWalker", "NodeIterator", "DOMTokenList", "NamedNodeMap", "Attr",
+		"CharacterData", "Element", "HTMLElement", "SVGElement", "Document", "DocumentFragment",
 		"Text", "Comment", "NodeList", "HTMLCollection", "DOMParser", "XMLSerializer", "Range", "Selection",
+		"CSSStyleDeclaration", "CSSRule", "MediaQueryList",
 		"URL", "URLSearchParams", "Blob", "File", "FileReader", "FormData", "Headers", "Request", "Response",
 		"AbortController", "AbortSignal", "TextEncoder", "TextDecoder", "Image", "Audio", "Option",
 		"DecompressionStream", "CompressionStream", "ReadableStream", "WritableStream", "TransformStream",
+		"XMLHttpRequest", "WebSocket", "EventSource", "DOMException", "DOMRect", "FileList",
+		"HTMLCanvasElement", "HTMLImageElement", "HTMLInputElement", "HTMLTextAreaElement",
+		"HTMLButtonElement", "HTMLDivElement", "HTMLIFrameElement", "HTMLStyleElement",
+		"HTMLScriptElement", "HTMLAudioElement", "HTMLVideoElement", "SVGSVGElement",
+		"HTMLAnchorElement", "HTMLFormElement", "HTMLSelectElement", "HTMLOptionElement",
+		"HTMLSpanElement", "HTMLParagraphElement", "HTMLTemplateElement", "HTMLDialogElement",
+		"ShadowRoot", "CSSStyleSheet", "FontFace", "Worker", "MessageChannel", "BroadcastChannel",
+		"AudioContext", "Notification", "isSecureContext", "origin",
+		"DragEvent", "FocusEvent", "InputEvent", "TouchEvent", "WheelEvent", "ClipboardEvent", "StorageEvent", "ErrorEvent",
 		"Object", "Array", "Function", "String", "Number", "Boolean", "Symbol", "BigInt", "Math", "Date",
 		"RegExp", "Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "URIError", "EvalError",
 		"Promise", "Map", "Set", "WeakMap", "WeakSet", "Proxy", "Reflect", "JSON", "Intl",
@@ -167,6 +181,7 @@ export function buildShimParentProxyRuntime(): string {
 	var mirroredValues = Object.create(null);
 	var virtualEvalDepth = 0;
 	var NativeFunction = Function;
+	var NativeEval = eval;
 	function VirtualParentFunction() {
 		var args = Array.prototype.slice.call(arguments);
 		var body = args.length > 0 ? String(args[args.length - 1]) : "";
@@ -209,10 +224,19 @@ export function buildShimParentProxyRuntime(): string {
 				"top",
 				"globalThis",
 				"location",
-				"return (function () { return eval(arguments[0]); });"
+				"__stNativeEval",
+				"return (function () { var eval = __stNativeEval; return eval(arguments[0]); });"
 			);
 			var safeLoc = resolveSafeParentLocation();
-			return factory(parentProxy, parentProxy, parentProxy, parentProxy, parentProxy, safeLoc).call(parentProxy, code);
+			return factory(
+				parentProxy,
+				parentProxy,
+				parentProxy,
+				parentProxy,
+				parentProxy,
+				safeLoc,
+				NativeEval
+			).call(parentProxy, code);
 		} finally {
 			virtualEvalDepth -= 1;
 		}
@@ -279,6 +303,9 @@ export function buildShimParentProxyRuntime(): string {
 					}
 					return boundWindowMethods[prop];
 				}
+				if (prop === "frameElement" || prop === "opener") {
+					return null;
+				}
 				if (typeof prop === "string" && Object.prototype.hasOwnProperty.call(pinnedApiGlobals, prop)) {
 					return pinnedApiGlobals[prop];
 				}
@@ -336,6 +363,7 @@ export function buildShimParentProxyRuntime(): string {
 				) {
 					return true;
 				}
+				if (prop === "frameElement" || prop === "opener") return false;
 				if (Object.prototype.hasOwnProperty.call(target, prop)) return true;
 				if (
 					typeof prop === "string" &&
@@ -407,6 +435,11 @@ export function buildShimParentProxyRuntime(): string {
 		parentProxy.__stParentShim = parentProxy;
 	}
 	window.__stParentShim = parentProxy;
+	// 卡片云加载器（如 (0, window.eval)(bundle)）在沙箱内直接执行远端脚本时，
+	// 通过虚拟父域 eval 遮蔽 window/parent/top，消除裸 window.parent.document 跨域崩溃（保持不透明源隔离）。
+	try {
+		window.eval = virtualParentEval;
+	} catch (_ignored) {}
 	window.__stSafeWin = function (value) {
 		return (value === realParent || value === realTop) ? parentProxy : value;
 	};

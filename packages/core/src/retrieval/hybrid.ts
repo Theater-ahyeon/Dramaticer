@@ -59,6 +59,8 @@ export interface RetrieveMemoryOptions {
 	readonly rerankCandidates?: number;
 	/** 热路径对外部 `/embeddings` 与 `/rerank` 调用的软超时上限（毫秒）；超时或瞬时故障时优雅降级到 BM25/RRF。 */
 	readonly externalTimeoutMs?: number;
+	/** 需要排除的楼层 id（如已进入近期 historyBlocks 的楼层），在截断 limit 前过滤。 */
+	readonly excludeNodeIds?: ReadonlySet<string>;
 }
 
 export interface MemoryRouteRankings {
@@ -106,7 +108,12 @@ export async function retrieveMemory(
 	const rerankCandidates = resolveRerankCandidates(options.rerankCandidates);
 	const { routes, filter } = await rankMemoryRoutes(options);
 	const limit = options.limit ?? DEFAULT_RETRIEVAL_LIMIT;
-	const fused = fuseRoutes(routes, DEFAULT_ROUTE_WEIGHTS);
+	const rawFused = fuseRoutes(routes, DEFAULT_ROUTE_WEIGHTS);
+	const excluded = options.excludeNodeIds;
+	const fused =
+		excluded !== undefined && excluded.size > 0
+			? rawFused.filter((hit) => !excluded.has(hit.nodeId))
+			: rawFused;
 	const reranker = options.reranker ?? null;
 	const query = options.query ?? "";
 	if (reranker === null || normalizeRetrievalText(query).length === 0) {
@@ -339,6 +346,11 @@ export async function rankMemoryRoutes(
 					store.getStorySettings(storyId).excludedLorePatterns,
 				)
 			: [];
+	const excludedCount = options.excludeNodeIds?.size ?? 0;
+	const routeLimit =
+		excludedCount > 0
+			? Math.min(MAX_RETRIEVAL_LIMIT, limit + excludedCount)
+			: limit;
 	const routes: RouteResult[] = [];
 	const branchOptions = beforeNodeId === null ? {} : { beforeNodeId };
 
@@ -347,7 +359,7 @@ export async function rankMemoryRoutes(
 			const bm25 = store.searchChunks(query, {
 				storyId,
 				...branchOptions,
-				limit,
+				limit: routeLimit,
 			});
 			routes.push({
 				route: "bm25",
@@ -388,10 +400,10 @@ export async function rankMemoryRoutes(
 					vector = v;
 				}
 				if (vector) {
-					const matches = store.searchVectors(vector, {
+					const matches = await store.searchVectorsAsync(vector, {
 						storyId,
 						...branchOptions,
-						limit: Math.min(limit * VECTOR_CANDIDATE_FACTOR, 1_000),
+						limit: Math.min(routeLimit * VECTOR_CANDIDATE_FACTOR, 1_000),
 					});
 					routes.push({
 						route: "vector",
@@ -407,7 +419,7 @@ export async function rankMemoryRoutes(
 									parentOrdinal: match.parentOrdinal,
 									parentText: match.parentText,
 								})),
-							limit,
+							routeLimit,
 						),
 					});
 				}
@@ -422,7 +434,7 @@ export async function rankMemoryRoutes(
 					store,
 					storyId,
 					beforeNodeId,
-					limit,
+					limit: routeLimit,
 					matches: entityMatches,
 					events,
 					pathNodes,
@@ -441,15 +453,15 @@ export async function rankMemoryRoutes(
 					kind: "event" as const,
 					nodeId: event.sourceNodeId,
 				})),
-				limit,
+				routeLimit,
 			),
 		});
 	}
 
 	if (emptyQuery && !chunksExcluded) {
 		const recent = dedupeNodes(
-			recentChunkItems(store, pathNodes, limit),
-			limit,
+			recentChunkItems(store, pathNodes, routeLimit),
+			routeLimit,
 		);
 		if (recent.length > 0) {
 			routes.push({ route: "recent", items: recent });

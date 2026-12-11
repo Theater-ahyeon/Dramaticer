@@ -12,7 +12,7 @@ import type {
 	WritingView,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PluginConsole } from "./PluginConsole";
@@ -28,11 +28,17 @@ import {
 	useToast,
 } from "./ui";
 
-const TABS = [
-	["write", "写作"],
-	["feat", "功能"],
-	["adv", "高级"],
+const VISIBLE_TABS = [
+	["write", "常用配置"],
+	["feat", "高级与兼容"],
 ] as const;
+
+export function resolvePrefsTab(raw: string | null): "write" | "feat" | "adv" {
+	if (raw === "create") return "write";
+	if (raw === "compat") return "feat";
+	if (raw === "write" || raw === "feat" || raw === "adv") return raw;
+	return "write";
+}
 
 const DIAL_TITLE_OVERRIDE: Readonly<Record<string, string>> = {
 	length: "篇幅",
@@ -59,9 +65,14 @@ export function Prefs() {
 	const [search, setSearch] = useSearchParams();
 	const act = useAct();
 	const toast = useToast();
-	const tab = TABS.some(([id]) => id === search.get("tab"))
-		? search.get("tab")
-		: "write";
+	const tab = resolvePrefsTab(search.get("tab"));
+	const plugins = useLoad(
+		() => api.getStoryPlugins(storyId).catch(() => null),
+		[storyId],
+	);
+	const isPureNativeProfile =
+		plugins.data?.profileId === "next-gen-native" ||
+		plugins.data?.profileId === "minimalist-pure-write";
 	const writing = useLoad<WritingView>(
 		() => api.get(sp(storyId, "/writing")),
 		[storyId],
@@ -178,11 +189,19 @@ export function Prefs() {
 	let enabled = 0;
 	for (const group of features.data?.groups ?? []) {
 		for (const item of group.switches) {
+			if (!item.wired) continue;
 			const on = item.value !== false && item.value !== "off";
 			if (!on) continue;
 			enabled += 1;
 		}
 	}
+	const visibleFeatureGroups = (features.data?.groups ?? [])
+		.map((group) => ({
+			...group,
+			switches: group.switches.filter((item) => item.wired),
+		}))
+		.filter((group) => group.switches.length > 0);
+	const isAdvancedLayer = tab === "feat" || tab === "adv";
 	const visibleWritingEntriesCount = (writing.data?.entries ?? []).filter(
 		(entry) => entry.scope !== "image_organizer",
 	).length;
@@ -201,9 +220,9 @@ export function Prefs() {
 		<section data-view="prefs">
 			<div className="vh">
 				<div>
-					<h1>设置</h1>
+					<h1>故事设置</h1>
 					<p>
-						仅作用于当前故事的写作风格、功能能力与高级设置；模型与外观请在导航栏「全局设置」中调整。
+						收敛为「常用配置」与「高级与兼容」两层，仅作用于本故事；模型连接与全局外观请在「全局设置」调整。
 					</p>
 				</div>
 			</div>
@@ -213,12 +232,12 @@ export function Prefs() {
 				aria-label="故事设置分页"
 				ref={subtabsRef}
 			>
-				{TABS.map(([id, label]) => (
+				{VISIBLE_TABS.map(([id, label]) => (
 					<button
 						type="button"
 						role="tab"
 						key={id}
-						aria-selected={tab === id}
+						aria-selected={id === "write" ? tab === "write" : isAdvancedLayer}
 						onClick={() => setSearch({ tab: id })}
 					>
 						{label}
@@ -242,7 +261,39 @@ export function Prefs() {
 			) : null}
 
 			{tab === "write" && writing.data !== null ? (
-				<div id="dials">
+				<div id="dials" data-testid="prefs-zone-create">
+					<PluginConsole storyId={storyId} modeOnly />
+					<div className="grp feat-tier-bar">
+						<div className="dial">
+							<div>
+								<h3>后台智能强度</h3>
+								<p>
+									控制每轮自动记忆整理、剧情推演与检索力度；切换后立即生效。
+								</p>
+							</div>
+							<Seg<FeatureTier>
+								label="后台智能强度"
+								value={features.data?.tier ?? null}
+								options={[
+									{ v: "lite", label: "轻量" },
+									{ v: "standard", label: "标准" },
+									{ v: "immersive", label: "完整" },
+								]}
+								onChange={setTier}
+							/>
+						</div>
+					</div>
+					<div className="mem-between" style={{ marginBottom: 10 }}>
+						<div>
+							<h2 style={{ margin: 0, fontSize: "1em" }}>创作设置</h2>
+							<p
+								className="muted"
+								style={{ margin: "2px 0 0", fontSize: "0.88em" }}
+							>
+								调节文风拨盘、示范段落、开局约定与预设风格。
+							</p>
+						</div>
+					</div>
 					{canon.data?.bound === null ||
 					canon.data?.bound === undefined ? null : (
 						<div className="dial" data-canon-settings="">
@@ -649,174 +700,214 @@ export function Prefs() {
 						hasPreset={writing.data.preset !== null}
 						onSaved={writing.reload}
 					/>
-					<div className="dial">
-						<div>
-							<h3>角色卡配置</h3>
-							<p>
-								{writing.data.recommended === null
-									? "这张卡没有附带推荐写作选项。"
-									: `这张卡带有推荐配置（你调整过 ${Object.keys(writing.data.overrides).length} 项）。`}
-								{card.data?.card
-									? ` 导入于 ${new Date(card.data.card.importedAt).toLocaleDateString()}。`
-									: ""}
-							</p>
-							<div className="stat">
-								<button
-									type="button"
-									className="btn ghost sm"
-									onClick={() => cardFile.current?.click()}
-								>
-									对比并升级卡
-								</button>
-								<input
-									ref={cardFile}
-									type="file"
-									accept=".json,.png,application/json,image/png"
-									hidden
-									onChange={async (event) => {
-										const file = event.target.files?.[0];
-										event.target.value = "";
-										if (file === undefined) return;
-										const isPng = file.name.toLowerCase().endsWith(".png");
-										let data: string;
-										if (isPng) {
-											const bytes = new Uint8Array(await file.arrayBuffer());
-											let binary = "";
-											for (const byte of bytes)
-												binary += String.fromCharCode(byte);
-											data = btoa(binary);
-										} else {
-											data = await file.text();
-										}
-										const payload = {
-											format: (isPng ? "png" : "json") as "png" | "json",
-											data,
-										};
-										try {
-											const diff = await api.call<StoryCardDiffResult>(
-												"POST",
-												sp(storyId, "/card/diff"),
-												{ card: payload },
-											);
-											if (diff.same) {
-												setPendingCardUpgrade(null);
-												toast("这张卡和故事正在用的是同一版");
-												return;
+					{card.data?.card !== null || !isPureNativeProfile ? (
+						<div className="dial">
+							<div>
+								<h3>角色卡配置</h3>
+								<p>
+									{writing.data.recommended === null
+										? "这张卡没有附带推荐写作选项。"
+										: `这张卡带有推荐配置（你调整过 ${Object.keys(writing.data.overrides).length} 项）。`}
+									{card.data?.card
+										? ` 导入于 ${new Date(card.data.card.importedAt).toLocaleDateString()}。`
+										: ""}
+								</p>
+								<div className="stat">
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => cardFile.current?.click()}
+									>
+										对比并升级卡
+									</button>
+									<input
+										ref={cardFile}
+										type="file"
+										accept=".json,.png,application/json,image/png"
+										hidden
+										onChange={async (event) => {
+											const file = event.target.files?.[0];
+											event.target.value = "";
+											if (file === undefined) return;
+											const isPng = file.name.toLowerCase().endsWith(".png");
+											let data: string;
+											if (isPng) {
+												const bytes = new Uint8Array(await file.arrayBuffer());
+												let binary = "";
+												for (const byte of bytes)
+													binary += String.fromCharCode(byte);
+												data = btoa(binary);
+											} else {
+												data = await file.text();
 											}
-											setPendingCardUpgrade({ payload, diff });
-										} catch (error) {
-											toast(
-												error instanceof Error ? error.message : String(error),
-											);
-										}
-									}}
-								/>
+											const payload = {
+												format: (isPng ? "png" : "json") as "png" | "json",
+												data,
+											};
+											try {
+												const diff = await api.call<StoryCardDiffResult>(
+													"POST",
+													sp(storyId, "/card/diff"),
+													{ card: payload },
+												);
+												if (diff.same) {
+													setPendingCardUpgrade(null);
+													toast("这张卡和故事正在用的是同一版");
+													return;
+												}
+												setPendingCardUpgrade({ payload, diff });
+											} catch (error) {
+												toast(
+													error instanceof Error
+														? error.message
+														: String(error),
+												);
+											}
+										}}
+									/>
+								</div>
+								{pendingCardUpgrade !== null ? (
+									<section
+										className="inline-warn-bar"
+										aria-label="确认升级角色卡"
+									>
+										<div>
+											<strong>检测到新版角色卡差异：</strong>
+											<p className="muted">
+												新增 {pendingCardUpgrade.diff.added.length} 条
+												{pendingCardUpgrade.diff.added.length > 0
+													? `（${pendingCardUpgrade.diff.added.slice(0, 5).join("、")}）`
+													: ""}
+												；改动 {pendingCardUpgrade.diff.changed.length} 条
+												{pendingCardUpgrade.diff.changed.length > 0
+													? `（${pendingCardUpgrade.diff.changed.slice(0, 5).join("、")}）`
+													: ""}
+												；移除 {pendingCardUpgrade.diff.removed.length}{" "}
+												条。你手动改过的条目会保持不变。
+											</p>
+										</div>
+										<span className="inline-confirm">
+											<button
+												type="button"
+												className="btn ghost sm"
+												disabled={applyingCardUpgrade}
+												onClick={() => setPendingCardUpgrade(null)}
+											>
+												取消
+											</button>
+											<button
+												type="button"
+												className="btn gold sm"
+												disabled={applyingCardUpgrade}
+												onClick={() => {
+													setApplyingCardUpgrade(true);
+													void api
+														.call("POST", sp(storyId, "/card/diff"), {
+															card: pendingCardUpgrade.payload,
+															apply: true,
+														})
+														.then(() => {
+															setPendingCardUpgrade(null);
+															writing.reload();
+															card.reload();
+															features.reload();
+															toast("已升级到新版");
+														})
+														.catch((error: unknown) => {
+															toast(
+																error instanceof Error
+																	? error.message
+																	: String(error),
+															);
+														})
+														.finally(() => setApplyingCardUpgrade(false));
+												}}
+											>
+												{applyingCardUpgrade ? "升级中…" : "确认升级"}
+											</button>
+										</span>
+									</section>
+								) : null}
 							</div>
-							{pendingCardUpgrade !== null ? (
-								<section
-									className="inline-warn-bar"
-									aria-label="确认升级角色卡"
-								>
-									<div>
-										<strong>检测到新版角色卡差异：</strong>
-										<p className="muted">
-											新增 {pendingCardUpgrade.diff.added.length} 条
-											{pendingCardUpgrade.diff.added.length > 0
-												? `（${pendingCardUpgrade.diff.added.slice(0, 5).join("、")}）`
-												: ""}
-											；改动 {pendingCardUpgrade.diff.changed.length} 条
-											{pendingCardUpgrade.diff.changed.length > 0
-												? `（${pendingCardUpgrade.diff.changed.slice(0, 5).join("、")}）`
-												: ""}
-											；移除 {pendingCardUpgrade.diff.removed.length}{" "}
-											条。你手动改过的条目会保持不变。
-										</p>
-									</div>
-									<span className="inline-confirm">
-										<button
-											type="button"
-											className="btn ghost sm"
-											disabled={applyingCardUpgrade}
-											onClick={() => setPendingCardUpgrade(null)}
-										>
-											取消
-										</button>
-										<button
-											type="button"
-											className="btn gold sm"
-											disabled={applyingCardUpgrade}
-											onClick={() => {
-												setApplyingCardUpgrade(true);
-												void api
-													.call("POST", sp(storyId, "/card/diff"), {
-														card: pendingCardUpgrade.payload,
-														apply: true,
-													})
-													.then(() => {
-														setPendingCardUpgrade(null);
-														writing.reload();
-														card.reload();
-														features.reload();
-														toast("已升级到新版");
-													})
-													.catch((error: unknown) => {
-														toast(
-															error instanceof Error
-																? error.message
-																: String(error),
-														);
-													})
-													.finally(() => setApplyingCardUpgrade(false));
-											}}
-										>
-											{applyingCardUpgrade ? "升级中…" : "确认升级"}
-										</button>
-									</span>
-								</section>
-							) : null}
+							<button
+								type="button"
+								className="btn"
+								disabled={Object.keys(writing.data.overrides).length === 0}
+								onClick={() =>
+									act(
+										() => api.call("DELETE", sp(storyId, "/writing")),
+										() => {
+											writing.reload();
+											features.reload();
+											toast("已回到卡的推荐");
+										},
+									)
+								}
+							>
+								回到推荐
+							</button>
 						</div>
-						<button
-							type="button"
-							className="btn"
-							disabled={Object.keys(writing.data.overrides).length === 0}
-							onClick={() =>
-								act(
-									() => api.call("DELETE", sp(storyId, "/writing")),
-									() => {
-										writing.reload();
-										features.reload();
-										toast("已回到卡的推荐");
-									},
-								)
-							}
-						>
-							回到推荐
-						</button>
-					</div>
+					) : null}
 				</div>
 			) : null}
 
-			{tab === "feat" ? (
-				<div>
-					<PluginConsole storyId={storyId} />
-					<div className="grp feat-tier-bar">
-						<div className="dial">
-							<div>
-								<h3>每轮后台开销</h3>
-								<p>切换档位会重置下方细节开关为对应预设。</p>
-							</div>
-							<Seg<FeatureTier>
-								label="档位"
-								value={features.data?.tier ?? null}
-								options={[
-									{ v: "lite", label: "轻量" },
-									{ v: "standard", label: "标准" },
-									{ v: "immersive", label: "完整" },
-								]}
-								onChange={setTier}
-							/>
+			{isAdvancedLayer ? (
+				<div data-testid="prefs-zone-compat">
+					<div className="mem-between" style={{ marginBottom: 10 }}>
+						<div>
+							<h2 style={{ margin: 0, fontSize: "1em" }}>兼容与扩展</h2>
+							<p
+								className="muted"
+								style={{ margin: "2px 0 0", fontSize: "0.88em" }}
+							>
+								管理运行时方案、插件开关与 ST 兼容扩展能力。
+							</p>
+						</div>
+						<div className="mem-row">
+							<Link
+								className="btn sm"
+								to={`/stories/${storyId}/lore?codex=axioms`}
+							>
+								世界法则与设定
+							</Link>
+							<Link
+								className="btn sm"
+								to={`/stories/${storyId}/lore?tab=sandbox`}
+							>
+								脚本与权限
+							</Link>
 						</div>
 					</div>
+					{isPureNativeProfile ? (
+						<details
+							className="card"
+							data-testid="prefs-compat-folded"
+							style={{ padding: "10px 14px", marginBottom: 12 }}
+						>
+							<summary style={{ cursor: "pointer" }}>
+								ST 兼容扩展区（当前为纯原生方案，已默认折叠）
+							</summary>
+							<p className="muted" style={{ margin: "8px 0" }}>
+								纯原生方案默认关闭 ST
+								兼容世界书与正则管线；如需查看导入条目、正则测试或沙箱权限，可前往设定页的兼容与扩展分页。
+							</p>
+							<div className="mem-row">
+								<Link
+									className="btn sm"
+									to={`/stories/${storyId}/lore?tab=entries`}
+								>
+									查看兼容世界书条目
+								</Link>
+								<Link
+									className="btn sm"
+									to={`/stories/${storyId}/lore?tab=sandbox`}
+								>
+									打开脚本与权限
+								</Link>
+							</div>
+						</details>
+					) : null}
+					<PluginConsole storyId={storyId} />
 					{features.error !== null ? (
 						<div className="v4err">
 							<span>{features.error}</span>
@@ -832,24 +923,14 @@ export function Prefs() {
 						<p className="v4empty">正在读取功能开关…</p>
 					) : (
 						<div id="groups">
-							{features.data.groups.map((group) => (
+							{visibleFeatureGroups.map((group) => (
 								<div className="grp" key={group.group}>
 									<h2>{group.label}</h2>
 									{group.switches.map((item) => {
 										return (
 											<div className="dial" key={item.id}>
 												<div>
-													<h3>
-														{item.label}
-														{item.wired ? null : (
-															<span
-																className="pending-tag"
-																title="已保存，运行时尚未读取"
-															>
-																尚未生效
-															</span>
-														)}
-													</h3>
+													<h3>{item.label}</h3>
 													{item.description ? <p>{item.description}</p> : null}
 													{stats.data?.uses[item.id] === undefined ? null : (
 														<div className="stat">
@@ -888,12 +969,18 @@ export function Prefs() {
 						</div>
 					)}
 					<div className="total">
-						<span className="num">开了 {enabled} 项</span>
+						<span className="num">已启用 {enabled} 项功能开关</span>
 					</div>
+					<details
+						className="advanced"
+						open={tab === "adv"}
+						data-testid="prefs-advanced-fold"
+					>
+						<summary>底层生成参数（温度、长度、推理预算与上下文）</summary>
+						<AdvancedSettings storyId={storyId} />
+					</details>
 				</div>
 			) : null}
-
-			{tab === "adv" ? <AdvancedSettings storyId={storyId} /> : null}
 		</section>
 	);
 }
@@ -906,9 +993,7 @@ function FeatureNumberInput({
 	readonly onCommit: (value: number) => void;
 }) {
 	const [raw, setRaw] = useState(() => String(item.value));
-	useEffect(() => {
-		setRaw(String(item.value));
-	}, [item.value]);
+	useEffect(() => setRaw(String(item.value)), [item.value]);
 	return (
 		<input
 			className="v4in"
@@ -918,16 +1003,11 @@ function FeatureNumberInput({
 			min={item.minimum ?? undefined}
 			max={item.maximum ?? undefined}
 			value={raw}
-			onChange={(event) => setRaw(event.target.value)}
+			onChange={(ev) => setRaw(ev.target.value)}
 			onBlur={() => {
-				const value = Number(raw);
-				if (!Number.isFinite(value)) {
-					setRaw(String(item.value));
-					return;
-				}
-				if (value !== item.value) {
-					onCommit(value);
-				}
+				const v = Number(raw);
+				if (!Number.isFinite(v)) setRaw(String(item.value));
+				else if (v !== item.value) onCommit(v);
 			}}
 		/>
 	);

@@ -9,8 +9,15 @@ import { api } from "../api";
 import {
 	NewStoryCardStep,
 	NewStoryChatStep,
+	type NewStoryIntentCard,
+	NewStoryModeSelector,
 	NewStoryPackStep,
+	NewStorySubTabs,
+	resolveNewStoryCard,
 } from "./NewStoryImportSteps";
+
+export { resolveNewStoryCard, type NewStoryIntentCard };
+import { buildFullStCompatPluginSwitches } from "../sandbox/CardFrontendBanner";
 import {
 	type CanonBookOption,
 	type CanonIdentity,
@@ -55,6 +62,8 @@ export function NewStoryDialog({
 	const [worlds, setWorlds] = useState<readonly File[]>([]);
 	const [preset, setPreset] = useState<PresetSelection>({ kind: "default" });
 	const [autoEnableCardFrontend, setAutoEnableCardFrontend] = useState(false);
+	const [autoEnableFullCardGameplay, setAutoEnableFullCardGameplay] =
+		useState(false);
 	const [persona, setPersona] = useState<PersonaSelection>({
 		personaId: null,
 		personaText: "",
@@ -403,13 +412,33 @@ export function NewStoryDialog({
 					...extraPreset,
 				});
 				if (
-					autoEnableCardFrontend &&
+					(autoEnableCardFrontend || autoEnableFullCardGameplay) &&
 					result.cardFrontend?.hasFrontend === true
 				) {
 					try {
+						if (autoEnableFullCardGameplay) {
+							const pluginsView = await api
+								.getStoryPlugins(result.story.id)
+								.catch(() => null);
+							const switches = buildFullStCompatPluginSwitches(pluginsView);
+							if (Object.keys(switches).length > 0) {
+								await api.updateStoryPlugins(result.story.id, { switches });
+							}
+						}
 						await api.trustSandboxPublicAssets(result.story.id, {
 							enableSandbox: true,
 						});
+						if (autoEnableFullCardGameplay) {
+							for (const cap of [
+								"writeState",
+								"mutateFloors",
+								"sendMessage",
+								"writeLore",
+							] as const) {
+								await api.updateSandboxCapability(result.story.id, cap, true);
+							}
+							await api.updateSandboxDynamicEval(result.story.id, true);
+						}
 					} catch {
 						// 故事已创建，自动授权失败时不阻断进入故事页，可在设定页手动调整。
 					}
@@ -438,6 +467,21 @@ export function NewStoryDialog({
 	const book = canonBooks?.find((item) => item.id === canonBookId) ?? null;
 	const sourceWorldStory =
 		worldStories?.find((item) => item.id === worldStoryId) ?? null;
+
+	const presetSummary =
+		preset.kind === "none"
+			? "不使用预设"
+			: preset.kind === "file"
+				? preset.file.name
+				: preset.kind === "library"
+					? "预设库已选"
+					: "默认预设";
+	const personaSummary =
+		persona.personaId !== null
+			? "已选主角人设"
+			: persona.personaText.trim().length > 0
+				? "自定义人设"
+				: "默认人设";
 
 	return (
 		// biome-ignore lint/a11y/useKeyWithClickEvents: Esc 在 window 上处理
@@ -469,32 +513,21 @@ export function NewStoryDialog({
 						</button>
 					</header>
 					<div className="new-story-body">
-						<fieldset className="new-story-modes" aria-label="开局方式">
-							{(
-								[
-									["card", "导入角色卡"],
-									["blank", "空白开局"],
-									["canon", "从原著开局"],
-									["world", "同世界开新局"],
-									["chat", "导入聊天记录"],
-									["pack", "导入故事包"],
-								] as const
-							).map(([value, label]) => (
-								<button
-									key={value}
-									type="button"
-									className="new-story-mode-btn"
-									aria-pressed={mode === value}
-									onClick={() => {
-										setMode(value);
-										setError(null);
-									}}
-								>
-									{label}
-								</button>
-							))}
-						</fieldset>
+						<NewStoryModeSelector
+							mode={mode}
+							onChangeMode={(next) => {
+								setMode(next);
+								setError(null);
+							}}
+						/>
 						<div className="new-story-pane">
+							<NewStorySubTabs
+								mode={mode}
+								onChangeMode={(next) => {
+									setMode(next);
+									setError(null);
+								}}
+							/>
 							{mode === "card" ? (
 								<NewStoryCardStep
 									card={card}
@@ -508,6 +541,10 @@ export function NewStoryDialog({
 									}
 									autoEnableCardFrontend={autoEnableCardFrontend}
 									onChangeAutoEnableCardFrontend={setAutoEnableCardFrontend}
+									autoEnableFullCardGameplay={autoEnableFullCardGameplay}
+									onChangeAutoEnableFullCardGameplay={
+										setAutoEnableFullCardGameplay
+									}
 									busy={busy}
 									onError={setError}
 								/>
@@ -572,7 +609,13 @@ export function NewStoryDialog({
 								/>
 							) : null}
 							{mode === "card" || mode === "blank" || mode === "chat" ? (
-								<>
+								<details
+									className="advanced"
+									data-testid="new-story-optional-fold"
+								>
+									<summary>
+										人设与预设（可选 · {presetSummary} · {personaSummary}）
+									</summary>
 									<PresetPicker
 										value={preset}
 										onChange={setPreset}
@@ -583,7 +626,7 @@ export function NewStoryDialog({
 										onChange={setPersona}
 										disabled={busy}
 									/>
-								</>
+								</details>
 							) : null}
 							<label className="field">
 								<span>标题</span>

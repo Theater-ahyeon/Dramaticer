@@ -1969,6 +1969,1171 @@ if (!ts) {
 			);
 		}
 	}
+
+	checkWireCacheGate(ts);
+	checkHotSuffixNonEvictionGate(ts);
+	checkStoreCacheSafetyGate(ts);
+	checkFrontendZeroReflowAndKeepAliveGate(ts);
+}
+
+function unwrapAstExpr(expr, ts) {
+	let cur = expr;
+	while (
+		cur &&
+		(ts.isParenthesizedExpression(cur) ||
+			ts.isAsExpression(cur) ||
+			ts.isSatisfiesExpression(cur))
+	) {
+		cur = cur.expression;
+	}
+	return cur;
+}
+
+function astContainsIdentifier(rootNode, name, ts) {
+	let found = false;
+	const walkNode = (n) => {
+		if (found || !n) return;
+		if (ts.isIdentifier(n) && n.text === name) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(n, walkNode);
+	};
+	walkNode(rootNode);
+	return found;
+}
+
+function astContainsPropertyName(rootNode, propName, ts) {
+	let found = false;
+	const walkNode = (n) => {
+		if (found || !n) return;
+		if (
+			(ts.isPropertyAccessExpression(n) && n.name.text === propName) ||
+			(ts.isPropertyAssignment(n) &&
+				(ts.isIdentifier(n.name) || ts.isStringLiteral(n.name)) &&
+				n.name.text === propName) ||
+			(ts.isShorthandPropertyAssignment(n) && n.name.text === propName)
+		) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(n, walkNode);
+	};
+	walkNode(rootNode);
+	return found;
+}
+
+function isStringComparisonWith(expr, propChain, expectedValue, ts) {
+	const checkBin = (n) => {
+		if (!ts.isBinaryExpression(n)) return false;
+		const op = n.operatorToken.kind;
+		if (
+			op !== ts.SyntaxKind.EqualsEqualsEqualsToken &&
+			op !== ts.SyntaxKind.EqualsEqualsToken
+		) {
+			return false;
+		}
+		const left = unwrapAstExpr(n.left, ts);
+		const right = unwrapAstExpr(n.right, ts);
+		const matchesVal = (e) => ts.isStringLiteral(e) && e.text === expectedValue;
+		const matchesProp = (e) => {
+			if (propChain.length === 1) {
+				return ts.isIdentifier(e) && e.text === propChain[0];
+			}
+			if (propChain.length === 2 && ts.isPropertyAccessExpression(e)) {
+				return (
+					e.name.text === propChain[1] &&
+					ts.isIdentifier(unwrapAstExpr(e.expression, ts)) &&
+					unwrapAstExpr(e.expression, ts).text === propChain[0]
+				);
+			}
+			return false;
+		};
+		return (
+			(matchesProp(left) && matchesVal(right)) ||
+			(matchesVal(left) && matchesProp(right))
+		);
+	};
+	let found = false;
+	const walkNode = (n) => {
+		if (found || !n) return;
+		if (checkBin(n)) {
+			found = true;
+			return;
+		}
+		ts.forEachChild(n, walkNode);
+	};
+	walkNode(expr);
+	return found;
+}
+
+function findFunctionByName(sf, fnName, ts) {
+	let found = null;
+	const walkNode = (n) => {
+		if (found || !n) return;
+		if (ts.isFunctionDeclaration(n) && n.name?.text === fnName) {
+			found = n;
+			return;
+		}
+		if (
+			ts.isVariableDeclaration(n) &&
+			ts.isIdentifier(n.name) &&
+			n.name.text === fnName &&
+			n.initializer &&
+			(ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+		) {
+			found = n.initializer;
+			return;
+		}
+		ts.forEachChild(n, walkNode);
+	};
+	walkNode(sf);
+	return found;
+}
+
+function checkWireCacheGate(ts) {
+	const breakpointsFile = join(CORE_SRC, "llm", "breakpoints.ts");
+	if (existsSync(breakpointsFile)) {
+		const text = readFileSync(breakpointsFile, "utf8");
+		const sf = ts.createSourceFile(
+			breakpointsFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+
+		const applyFn = findFunctionByName(sf, "applyCacheBreakpointsToPayload", ts);
+		if (!applyFn || !applyFn.body) {
+			fail("G4", "llm/breakpoints.ts must export applyCacheBreakpointsToPayload");
+		} else {
+			if (
+				astContainsPropertyName(applyFn.body, "bp1MessageIndex", ts) ||
+				astContainsPropertyName(applyFn.body, "bp3MessageIndex", ts)
+			) {
+				fail(
+					"G4",
+					"llm/breakpoints.ts applyCacheBreakpointsToPayload must not use pre-collapse bp1MessageIndex/bp3MessageIndex",
+				);
+			}
+
+			let openRouterBranch = null;
+			const findOpenRouterIf = (n) => {
+				if (openRouterBranch || !n) return;
+				if (
+					ts.isIfStatement(n) &&
+					isStringComparisonWith(n.expression, ["mode"], "openrouter-anthropic", ts)
+				) {
+					openRouterBranch = n.thenStatement;
+					return;
+				}
+				ts.forEachChild(n, findOpenRouterIf);
+			};
+			findOpenRouterIf(applyFn.body);
+
+			if (!openRouterBranch) {
+				fail(
+					"G4",
+					"llm/breakpoints.ts applyCacheBreakpointsToPayload missing openrouter-anthropic branch",
+				);
+			} else {
+				let hasLeadingSysLoop = false;
+				let usesColdNonSysCount = false;
+				let usesHistoryNonSysCount = false;
+				let hasBlindFallbackBpAdd = false;
+
+				const isPostCollapseCountGuard = (cond) =>
+					astContainsPropertyName(cond, "coldNonSysCount", ts) ||
+					astContainsPropertyName(cond, "historyNonSysCount", ts) ||
+					astContainsIdentifier(cond, "leadingSysCount", ts);
+
+				const hasPostCollapseElseAncestor = (node) => {
+					let cur = node;
+					while (cur && cur !== openRouterBranch) {
+						const p = cur.parent;
+						if (
+							p &&
+							ts.isIfStatement(p) &&
+							p.elseStatement === cur &&
+							isPostCollapseCountGuard(p.expression)
+						) {
+							return true;
+						}
+						cur = p;
+					}
+					return false;
+				};
+
+				const visitOr = (n) => {
+					if (
+						(ts.isWhileStatement(n) || ts.isForStatement(n)) &&
+						astContainsPropertyName(n, "role", ts) &&
+						(text.slice(n.pos, n.end).includes('"system"') ||
+							text.slice(n.pos, n.end).includes("'system'"))
+					) {
+						hasLeadingSysLoop = true;
+					}
+					if (ts.isPropertyAccessExpression(n)) {
+						if (n.name.text === "coldNonSysCount") usesColdNonSysCount = true;
+						if (n.name.text === "historyNonSysCount") usesHistoryNonSysCount = true;
+					}
+					if (
+						ts.isCallExpression(n) &&
+						ts.isPropertyAccessExpression(n.expression) &&
+						n.expression.name.text === "add" &&
+						n.arguments[0]
+					) {
+						const arg = unwrapAstExpr(n.arguments[0], ts);
+						if (
+							ts.isPropertyAccessExpression(arg) &&
+							(arg.name.text === "bp1Index" || arg.name.text === "bp3Index")
+						) {
+							if (!hasPostCollapseElseAncestor(n)) {
+								hasBlindFallbackBpAdd = true;
+							}
+						}
+					}
+					ts.forEachChild(n, visitOr);
+				};
+				visitOr(openRouterBranch);
+
+				if (!hasLeadingSysLoop || !usesColdNonSysCount || !usesHistoryNonSysCount) {
+					fail(
+						"G4",
+						"llm/breakpoints.ts openrouter-anthropic must compute breakpoints post-collapse using leading system count and coldNonSysCount/historyNonSysCount",
+					);
+				}
+				if (hasBlindFallbackBpAdd) {
+					fail(
+						"G4",
+						"llm/breakpoints.ts openrouter-anthropic must not fall back to pre-collapse bp1Index/bp3Index without post-collapse guards",
+					);
+				}
+			}
+		}
+
+		const prepFn = findFunctionByName(sf, "prepareBreakpointMessages", ts);
+		if (!prepFn || !prepFn.body) {
+			fail("G4", "llm/breakpoints.ts must export prepareBreakpointMessages");
+		} else {
+			let openRouterMergedWithNone = false;
+			const visitPrep = (n) => {
+				if (
+					ts.isIfStatement(n) &&
+					isStringComparisonWith(n.expression, ["mode"], "openrouter-anthropic", ts) &&
+					isStringComparisonWith(n.expression, ["mode"], "none", ts)
+				) {
+					openRouterMergedWithNone = true;
+				}
+				ts.forEachChild(n, visitPrep);
+			};
+			visitPrep(prepFn.body);
+			if (openRouterMergedWithNone) {
+				fail(
+					"G4",
+					"llm/breakpoints.ts prepareBreakpointMessages must not route openrouter-anthropic through mode === 'none' early return",
+				);
+			}
+
+			const pushHotFn = findFunctionByName(prepFn.body, "pushHotSuffix", ts);
+			if (!pushHotFn || !pushHotFn.body) {
+				fail("G4", "llm/breakpoints.ts prepareBreakpointMessages missing pushHotSuffix");
+			} else {
+				let buffersPendingSystem = false;
+				let hasMergeUserGuard = false;
+				let pushesUserInSystemBranch = false;
+				let mergesCtxBeforeUserContent = false;
+				let pushesRawHotMsgOnUser = false;
+
+				const isUserRoleObjLiteral = (expr) => {
+					const e = unwrapAstExpr(expr, ts);
+					if (!e || !ts.isObjectLiteralExpression(e)) return false;
+					return e.properties.some(
+						(p) =>
+							ts.isPropertyAssignment(p) &&
+							(ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+							p.name.text === "role" &&
+							ts.isStringLiteral(unwrapAstExpr(p.initializer, ts)) &&
+							unwrapAstExpr(p.initializer, ts).text === "user",
+					);
+				};
+
+				const isInsideSystemRoleBranch = (node) => {
+					let cur = node.parent;
+					while (cur && cur !== pushHotFn.body) {
+						if (
+							ts.isIfStatement(cur) &&
+							isStringComparisonWith(cur.expression, ["msg", "role"], "system", ts)
+						) {
+							return true;
+						}
+						cur = cur.parent;
+					}
+					return false;
+				};
+
+				const visitHot = (n) => {
+					if (
+						ts.isCallExpression(n) &&
+						ts.isPropertyAccessExpression(n.expression) &&
+						ts.isIdentifier(n.expression.expression) &&
+						n.expression.expression.text === "pendingSystem" &&
+						n.expression.name.text === "push"
+					) {
+						buffersPendingSystem = true;
+					}
+					if (
+						ts.isIfStatement(n) &&
+						astContainsPropertyName(n.expression, "role", ts) &&
+						(text.slice(n.expression.pos, n.expression.end).includes('"user"') ||
+							text.slice(n.expression.pos, n.expression.end).includes("'user'")) &&
+						astContainsIdentifier(n.thenStatement, "target", ts) &&
+						astContainsPropertyName(n.thenStatement, "content", ts)
+					) {
+						hasMergeUserGuard = true;
+					}
+					if (
+						ts.isCallExpression(n) &&
+						ts.isPropertyAccessExpression(n.expression) &&
+						ts.isIdentifier(n.expression.expression) &&
+						n.expression.expression.text === "target" &&
+						n.expression.name.text === "push" &&
+						n.arguments[0]
+					) {
+						const arg = unwrapAstExpr(n.arguments[0], ts);
+						if (isUserRoleObjLiteral(arg) && isInsideSystemRoleBranch(n)) {
+							pushesUserInSystemBranch = true;
+						}
+						if (ts.isIdentifier(arg) && arg.text === "msg") {
+							let cur = n.parent;
+							while (cur && cur !== pushHotFn.body) {
+								if (
+									ts.isIfStatement(cur) &&
+									isStringComparisonWith(cur.expression, ["msg", "role"], "user", ts) &&
+									cur.thenStatement.pos <= n.pos &&
+									n.end <= cur.thenStatement.end
+								) {
+									pushesRawHotMsgOnUser = true;
+								}
+								cur = cur.parent;
+							}
+						}
+					}
+					if (
+						ts.isTemplateExpression(n) &&
+						n.templateSpans.length >= 2 &&
+						astContainsIdentifier(n.templateSpans[0].expression, "ctx", ts) &&
+						astContainsPropertyName(n.templateSpans[1].expression, "content", ts)
+					) {
+						mergesCtxBeforeUserContent = true;
+					}
+					ts.forEachChild(n, visitHot);
+				};
+				visitHot(pushHotFn.body);
+
+				if (
+					!buffersPendingSystem ||
+					!hasMergeUserGuard ||
+					pushesUserInSystemBranch ||
+					pushesRawHotMsgOnUser ||
+					!mergesCtxBeforeUserContent
+				) {
+					fail(
+						"G4",
+						"llm/breakpoints.ts pushHotSuffix must buffer system context before player input and merge user messages without emitting a second role:'user' after player input",
+					);
+				}
+			}
+		}
+
+		const wireTestFile = join(root, "packages", "core", "test", "wire-cache-reality.test.ts");
+		if (!existsSync(wireTestFile)) {
+			fail("G4", "packages/core/test/wire-cache-reality.test.ts must exist to verify wire-level cache and BP1 invariants");
+		} else {
+			const wtText = readFileSync(wireTestFile, "utf8");
+			if (
+				!wtText.includes("applyCacheBreakpointsToPayload") ||
+				!wtText.includes("cache_control") ||
+				!(wtText.includes("coldPrefix") || wtText.includes("bp1"))
+			) {
+				fail(
+					"G4",
+					"packages/core/test/wire-cache-reality.test.ts must assert payload cache_control and BP1 invariants",
+				);
+			}
+		}
+	}
+
+	const sceneArchiveFile = join(CORE_SRC, "background", "scene-archive-job.ts");
+	if (existsSync(sceneArchiveFile)) {
+		const text = readFileSync(sceneArchiveFile, "utf8");
+		const sf = ts.createSourceFile(
+			sceneArchiveFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+		let callsUpsertEntityProfile = false;
+		let mutatesEntityProfilesSql = false;
+		let callsAppendNotebookVersion = false;
+		const checkSql = (raw) => {
+			const norm = raw.replace(/\s+/g, " ");
+			if (
+				/\b(UPDATE|INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO)\s+entity_profiles\b/i.test(
+					norm,
+				)
+			) {
+				mutatesEntityProfilesSql = true;
+			}
+		};
+		const visitSa = (n) => {
+			if (
+				ts.isCallExpression(n) &&
+				ts.isPropertyAccessExpression(n.expression)
+			) {
+				if (n.expression.name.text === "upsertEntityProfile") {
+					callsUpsertEntityProfile = true;
+				}
+				if (n.expression.name.text === "appendNotebookVersion") {
+					callsAppendNotebookVersion = true;
+				}
+			}
+			if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) {
+				checkSql(n.text);
+			} else if (ts.isTemplateExpression(n)) {
+				const joined = [n.head.text, ...n.templateSpans.map((s) => s.literal.text)].join(" ");
+				checkSql(joined);
+			}
+			ts.forEachChild(n, visitSa);
+		};
+		visitSa(sf);
+		if (callsUpsertEntityProfile || mutatesEntityProfilesSql) {
+			fail(
+				"G4",
+				"background/scene-archive-job.ts must not overwrite entity_profiles publicProfile/deepProfile (preserve BP1 immutability)",
+			);
+		}
+		if (!callsAppendNotebookVersion) {
+			fail(
+				"G4",
+				"background/scene-archive-job.ts must write dynamic reputation/reality to branch-anchored notebook_versions via appendNotebookVersion",
+			);
+		}
+	}
+}
+
+function checkHotSuffixNonEvictionGate(ts) {
+	const compilerFile = join(CORE_SRC, "context", "compiler.ts");
+	if (existsSync(compilerFile)) {
+		const text = readFileSync(compilerFile, "utf8");
+		const sf = ts.createSourceFile(
+			compilerFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+		const compileFn = findFunctionByName(sf, "compileTurnContext", ts);
+		const hasSoftCapFn = findFunctionByName(sf, "resolveHotSuffixSlotSoftCap", ts) !== null;
+		const hasTruncateFn = findFunctionByName(sf, "truncateTextToTokenBudget", ts) !== null;
+		if (!compileFn || !compileFn.body) {
+			fail("G4", "context/compiler.ts must export compileTurnContext");
+		} else {
+			let assignsTrailingPlayerFromHistory = false;
+			let hotBudgetIfNode = null;
+			let pushesTrailingPlayerPos = -1;
+			let hasSoftCapTruncateInBudget = false;
+			let hasProportionalSubBudget = false;
+
+			const visitComp = (n) => {
+				if (
+					ts.isBinaryExpression(n) &&
+					n.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+					ts.isIdentifier(n.left) &&
+					n.left.text === "trailingPlayerMessage" &&
+					ts.isObjectLiteralExpression(unwrapAstExpr(n.right, ts))
+				) {
+					assignsTrailingPlayerFromHistory = true;
+				}
+				if (
+					ts.isIfStatement(n) &&
+					astContainsPropertyName(n.expression, "hotSuffixBudgetTokens", ts) &&
+					!hotBudgetIfNode
+				) {
+					hotBudgetIfNode = n;
+					if (
+						astContainsIdentifier(n.thenStatement, "resolveHotSuffixSlotSoftCap", ts) &&
+						astContainsIdentifier(n.thenStatement, "truncateEntry", ts)
+					) {
+						hasSoftCapTruncateInBudget = true;
+					}
+					if (
+						astContainsIdentifier(n.thenStatement, "availableForNonForced", ts) &&
+						astContainsIdentifier(n.thenStatement, "totalReducible", ts) &&
+						astContainsIdentifier(n.thenStatement, "truncateEntry", ts)
+					) {
+						hasProportionalSubBudget = true;
+					}
+				}
+				if (
+					ts.isCallExpression(n) &&
+					ts.isPropertyAccessExpression(n.expression) &&
+					ts.isIdentifier(n.expression.expression) &&
+					n.expression.expression.text === "hotSuffixEntries" &&
+					n.expression.name.text === "push" &&
+					astContainsIdentifier(n, "trailingPlayerMessage", ts)
+				) {
+					pushesTrailingPlayerPos = n.pos;
+				}
+				ts.forEachChild(n, visitComp);
+			};
+			visitComp(compileFn.body);
+
+			if (
+				!assignsTrailingPlayerFromHistory ||
+				!hotBudgetIfNode ||
+				pushesTrailingPlayerPos <= hotBudgetIfNode.end
+			) {
+				fail(
+					"G4",
+					"context/compiler.ts must separate trailing current-turn player input from historyBlocks and append it to hotSuffix tail after budget eviction",
+				);
+			}
+			if (!hasSoftCapFn || !hasTruncateFn || !hasSoftCapTruncateInBudget || !hasProportionalSubBudget) {
+				fail(
+					"G4",
+					"context/compiler.ts must implement proportional slot sub-budgeting and intra-slot truncation rather than purely binary whole-slot eviction",
+				);
+			}
+		}
+	}
+
+	const providersFile = join(CORE_SRC, "chat", "providers.ts");
+	if (existsSync(providersFile)) {
+		const text = readFileSync(providersFile, "utf8");
+		const sf = ts.createSourceFile(
+			providersFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+		const memProviderFn = findFunctionByName(sf, "createMemorySlotProvider", ts);
+		if (!memProviderFn || !memProviderFn.body) {
+			fail("G4", "chat/providers.ts must export createMemorySlotProvider");
+		} else {
+			let tracksHistoryIds = false;
+			let passesExcludeNodeIds = false;
+			let filtersHitsWithHistoryIds = false;
+
+			const visitProv = (n) => {
+				if (
+					ts.isIdentifier(n) &&
+					(n.text === "historyNodeIds" || n.text === "excludeNodeIds")
+				) {
+					tracksHistoryIds = true;
+				}
+				if (
+					ts.isCallExpression(n) &&
+					ts.isIdentifier(n.expression) &&
+					n.expression.text === "retrieveMemory" &&
+					n.arguments[0] &&
+					astContainsPropertyName(n.arguments[0], "excludeNodeIds", ts)
+				) {
+					passesExcludeNodeIds = true;
+				}
+				if (
+					ts.isCallExpression(n) &&
+					ts.isPropertyAccessExpression(n.expression) &&
+					ts.isIdentifier(n.expression.expression) &&
+					(n.expression.expression.text === "historyNodeIds" ||
+						n.expression.expression.text === "excludeNodeIds") &&
+					n.expression.name.text === "has"
+				) {
+					let cur = n.parent;
+					while (cur && cur !== memProviderFn.body) {
+						if (ts.isForOfStatement(cur) || ts.isForStatement(cur)) {
+							if (astContainsPropertyName(n.arguments[0], "nodeId", ts)) {
+								filtersHitsWithHistoryIds = true;
+							}
+							break;
+						}
+						cur = cur.parent;
+					}
+				}
+				ts.forEachChild(n, visitProv);
+			};
+			visitProv(memProviderFn.body);
+
+			if (!tracksHistoryIds || (!passesExcludeNodeIds && !filtersHitsWithHistoryIds)) {
+				fail(
+					"G4",
+					"chat/providers.ts createMemorySlotProvider must exclude historyBlocks nodes (historyNodeIds/excludeNodeIds) to prevent re-injection",
+				);
+			}
+		}
+	}
+}
+
+function checkStoreCacheSafetyGate(ts) {
+	const delegatesFile = join(CORE_SRC, "store", "story-store-delegates.ts");
+	if (existsSync(delegatesFile)) {
+		const text = readFileSync(delegatesFile, "utf8");
+		const sf = ts.createSourceFile(
+			delegatesFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+
+		let hasMutatingRegexHeuristic = false;
+		let hasExplicitMutatingSet = false;
+		let clearsCacheViaExplicitSet = false;
+
+		const visitDel = (n) => {
+			if (
+				ts.isVariableDeclaration(n) &&
+				ts.isIdentifier(n.name) &&
+				n.name.text === "MUTATING_METHOD_RE"
+			) {
+				hasMutatingRegexHeuristic = true;
+			}
+			if (
+				ts.isVariableDeclaration(n) &&
+				ts.isIdentifier(n.name) &&
+				n.name.text === "MUTATING_STORE_METHODS" &&
+				n.initializer
+			) {
+				const init = unwrapAstExpr(n.initializer, ts);
+				if (
+					ts.isNewExpression(init) &&
+					ts.isIdentifier(init.expression) &&
+					init.expression.text === "Set" &&
+					init.arguments?.[0] &&
+					ts.isArrayLiteralExpression(init.arguments[0]) &&
+					init.arguments[0].elements.length > 0
+				) {
+					hasExplicitMutatingSet = true;
+				}
+			}
+			if (
+				ts.isIfStatement(n) &&
+				ts.isCallExpression(unwrapAstExpr(n.expression, ts))
+			) {
+				const condCall = unwrapAstExpr(n.expression, ts);
+				if (
+					ts.isPropertyAccessExpression(condCall.expression) &&
+					ts.isIdentifier(condCall.expression.expression) &&
+					condCall.expression.expression.text === "MUTATING_STORE_METHODS" &&
+					condCall.expression.name.text === "has" &&
+					astContainsPropertyName(n.thenStatement, "clear", ts)
+				) {
+					clearsCacheViaExplicitSet = true;
+				}
+				if (
+					ts.isPropertyAccessExpression(condCall.expression) &&
+					condCall.expression.name.text === "test" &&
+					astContainsPropertyName(n.thenStatement, "clear", ts)
+				) {
+					hasMutatingRegexHeuristic = true;
+				}
+			}
+			ts.forEachChild(n, visitDel);
+		};
+		visitDel(sf);
+
+		if (hasMutatingRegexHeuristic || !hasExplicitMutatingSet || !clearsCacheViaExplicitSet) {
+			fail(
+				"G5",
+				"store/story-store-delegates.ts must use explicit MUTATING_STORE_METHODS Set (not regex heuristic) to invalidate read-scope cache",
+			);
+		}
+
+		const scopeFn = findFunctionByName(sf, "runWithStoreReadScope", ts);
+		if (!scopeFn || !scopeFn.body) {
+			fail("G5", "store/story-store-delegates.ts missing runWithStoreReadScope");
+		} else {
+			let checksThenable = false;
+			let throwsOnThenable = false;
+			const visitScope = (n) => {
+				if (
+					ts.isCallExpression(n) &&
+					ts.isIdentifier(n.expression) &&
+					n.expression.text === "isThenable"
+				) {
+					checksThenable = true;
+				}
+				if (
+					ts.isIfStatement(n) &&
+					(astContainsIdentifier(n.expression, "isThenable", ts) ||
+						astContainsPropertyName(n.expression, "then", ts))
+				) {
+					checksThenable = true;
+					let hasThrow = false;
+					const findThrow = (sub) => {
+						if (hasThrow || !sub) return;
+						if (ts.isThrowStatement(sub)) {
+							hasThrow = true;
+							return;
+						}
+						ts.forEachChild(sub, findThrow);
+					};
+					findThrow(n.thenStatement);
+					if (hasThrow) throwsOnThenable = true;
+				}
+				ts.forEachChild(n, visitScope);
+			};
+			visitScope(scopeFn.body);
+			if (!checksThenable || !throwsOnThenable) {
+				fail(
+					"G5",
+					"store/story-store-delegates.ts runWithStoreReadScope must reject returned Promises/thenables synchronously",
+				);
+			}
+		}
+
+		const safetyTestFile = join(root, "packages", "core", "test", "wave-a2-store-safety.test.ts");
+		if (!existsSync(safetyTestFile)) {
+			fail(
+				"G5",
+				"packages/core/test/wave-a2-store-safety.test.ts must exist to verify exhaustive mutating-method cache invalidation",
+			);
+		} else {
+			const stText = readFileSync(safetyTestFile, "utf8");
+			if (!stText.includes("MUTATING_STORE_METHODS") || !stText.includes("withReadScope")) {
+				fail(
+					"G5",
+					"packages/core/test/wave-a2-store-safety.test.ts must cover MUTATING_STORE_METHODS and withReadScope",
+				);
+			}
+		}
+	}
+
+	// AST scan across core/src (especially chat/turn-cache.ts): forbid async/await inside withReadScope.
+	const coreFilesForReadScope = walk(CORE_SRC, isSource);
+	for (const full of coreFilesForReadScope) {
+		const r = rel(full);
+		if (
+			r === "packages/core/src/store/story-store.ts" ||
+			r === "packages/core/src/store/story-store-delegates.ts"
+		) {
+			continue;
+		}
+		const text = readFileSync(full, "utf8");
+		if (!text.includes("withReadScope") && !text.includes("runWithStoreReadScope")) {
+			continue;
+		}
+		const sf = ts.createSourceFile(full, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+		const asyncFnNames = new Set();
+		const collectAsyncDecls = (n) => {
+			const mods = ts.canHaveModifiers(n) ? ts.getModifiers(n) : undefined;
+			const isAsync = mods?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+			if (isAsync) {
+				if (ts.isFunctionDeclaration(n) && n.name) asyncFnNames.add(n.name.text);
+				if (
+					(ts.isArrowFunction(n) || ts.isFunctionExpression(n)) &&
+					n.parent &&
+					ts.isVariableDeclaration(n.parent) &&
+					ts.isIdentifier(n.parent.name)
+				) {
+					asyncFnNames.add(n.parent.name.text);
+				}
+			}
+			ts.forEachChild(n, collectAsyncDecls);
+		};
+		collectAsyncDecls(sf);
+
+		const containsAwaitShallow = (node) => {
+			let found = false;
+			const walkBody = (sub) => {
+				if (found || !sub) return;
+				if (ts.isAwaitExpression(sub)) {
+					found = true;
+					return;
+				}
+				if (
+					sub !== node &&
+					(ts.isFunctionDeclaration(sub) ||
+						ts.isArrowFunction(sub) ||
+						ts.isFunctionExpression(sub))
+				) {
+					return;
+				}
+				ts.forEachChild(sub, walkBody);
+			};
+			walkBody(node);
+			return found;
+		};
+
+		const visitReadScopeCalls = (n) => {
+			if (ts.isCallExpression(n)) {
+				let cb = null;
+				if (
+					ts.isPropertyAccessExpression(n.expression) &&
+					n.expression.name.text === "withReadScope"
+				) {
+					cb = n.arguments[0] ?? null;
+				} else if (
+					ts.isIdentifier(n.expression) &&
+					n.expression.text === "withReadScope"
+				) {
+					cb = n.arguments[0] ?? null;
+				} else if (
+					ts.isIdentifier(n.expression) &&
+					n.expression.text === "runWithStoreReadScope"
+				) {
+					cb = n.arguments[1] ?? null;
+				}
+				if (cb) {
+					const unwrapped = unwrapAstExpr(cb, ts);
+					if (
+						unwrapped &&
+						(ts.isArrowFunction(unwrapped) || ts.isFunctionExpression(unwrapped))
+					) {
+						const mods = ts.canHaveModifiers(unwrapped)
+							? ts.getModifiers(unwrapped)
+							: undefined;
+						const isAsync =
+							mods?.some((m) => m.kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+						if (isAsync || containsAwaitShallow(unwrapped.body)) {
+							fail(
+								"G5",
+								`${r} must not wrap async functions or await inside withReadScope(...)`,
+							);
+						}
+					} else if (unwrapped && ts.isIdentifier(unwrapped) && asyncFnNames.has(unwrapped.text)) {
+						fail(
+							"G5",
+							`${r} must not pass async function "${unwrapped.text}" to withReadScope(...)`,
+						);
+					}
+				}
+			}
+			ts.forEachChild(n, visitReadScopeCalls);
+		};
+		visitReadScopeCalls(sf);
+	}
+}
+
+function checkFrontendZeroReflowAndKeepAliveGate(ts) {
+	const trapFile = join(root, "packages", "web", "src", "v4", "useModalFocusTrap.ts");
+	if (existsSync(trapFile)) {
+		const text = readFileSync(trapFile, "utf8");
+		const sf = ts.createSourceFile(
+			trapFile,
+			text,
+			ts.ScriptTarget.Latest,
+			true,
+			ts.ScriptKind.TS,
+		);
+		if (astContainsIdentifier(sf, "MutationObserver", ts)) {
+			fail(
+				"G7",
+				"web/src/v4/useModalFocusTrap.ts must not attach MutationObserver (streaming zero-reflow)",
+			);
+		}
+		const trapFn = findFunctionByName(sf, "useModalFocusTrap", ts);
+		if (trapFn && trapFn.body) {
+			let accessesDocBody = false;
+			let callsLayoutInMountPath = false;
+			const LAYOUT_HELPERS = new Set([
+				"getClientRects",
+				"isVisible",
+				"topRegisteredModal",
+				"topFallbackModal",
+				"focusables",
+			]);
+			const isInsideListenerCallback = (node) => {
+				let cur = node.parent;
+				while (cur && cur !== trapFn.body) {
+					if (
+						(ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) &&
+						!(
+							cur.parent &&
+							ts.isCallExpression(cur.parent) &&
+							ts.isIdentifier(cur.parent.expression) &&
+							cur.parent.expression.text === "useEffect"
+						)
+					) {
+						return true;
+					}
+					cur = cur.parent;
+				}
+				return false;
+			};
+			const visitTrap = (n) => {
+				if (
+					ts.isPropertyAccessExpression(n) &&
+					ts.isIdentifier(unwrapAstExpr(n.expression, ts)) &&
+					unwrapAstExpr(n.expression, ts).text === "document" &&
+					n.name.text === "body"
+				) {
+					accessesDocBody = true;
+				}
+				if (ts.isCallExpression(n)) {
+					const calleeName = ts.isIdentifier(n.expression)
+						? n.expression.text
+						: ts.isPropertyAccessExpression(n.expression)
+							? n.expression.name.text
+							: null;
+					if (
+						calleeName &&
+						LAYOUT_HELPERS.has(calleeName) &&
+						!isInsideListenerCallback(n)
+					) {
+						callsLayoutInMountPath = true;
+					}
+				}
+				ts.forEachChild(n, visitTrap);
+			};
+			visitTrap(trapFn.body);
+			if (accessesDocBody || callsLayoutInMountPath) {
+				fail(
+					"G7",
+					"web/src/v4/useModalFocusTrap.ts must not observe document.body or call getClientRects() outside user Tab keydown handler",
+				);
+			}
+		}
+	}
+
+	const GLOBAL_LISTENER_TARGETS = new Set(["window", "document", "globalThis", "self"]);
+	const hasEarlyActiveReturn = (stmtList, limitPos) => {
+		for (const stmt of stmtList) {
+			if (stmt.pos >= limitPos) break;
+			if (
+				ts.isIfStatement(stmt) &&
+				astContainsIdentifier(stmt.expression, "active", ts)
+			) {
+				let returnsInThen = false;
+				const checkRet = (s) => {
+					if (returnsInThen || !s) return;
+					if (ts.isReturnStatement(s)) {
+						returnsInThen = true;
+						return;
+					}
+					ts.forEachChild(s, checkRet);
+				};
+				checkRet(stmt.thenStatement);
+				if (returnsInThen) return true;
+			}
+		}
+		return false;
+	};
+
+	const isEffectGatedOnActive = (addListenerCall, effectBody, ts) => {
+		if (ts.isBlock(effectBody) && hasEarlyActiveReturn(effectBody.statements, addListenerCall.pos)) {
+			return true;
+		}
+		let cur = addListenerCall.parent;
+		while (cur && cur !== effectBody) {
+			if (
+				ts.isIfStatement(cur) &&
+				astContainsIdentifier(cur.expression, "active", ts) &&
+				cur.thenStatement.pos <= addListenerCall.pos &&
+				addListenerCall.end <= cur.thenStatement.end
+			) {
+				return true;
+			}
+			cur = cur.parent;
+		}
+		return false;
+	};
+
+	for (const compRel of [
+		"packages/web/src/v4/PlayHeader.tsx",
+		"packages/web/src/v4/PlayFloorList.tsx",
+		"packages/web/src/v4/PlayComposer.tsx",
+	]) {
+		const full = join(root, ...compRel.split("/"));
+		if (!existsSync(full)) continue;
+		const text = readFileSync(full, "utf8");
+		const sf = ts.createSourceFile(full, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+		const visitComp = (n) => {
+			if (
+				ts.isCallExpression(n) &&
+				ts.isPropertyAccessExpression(n.expression) &&
+				n.expression.name.text === "addEventListener" &&
+				ts.isIdentifier(unwrapAstExpr(n.expression.expression, ts)) &&
+				GLOBAL_LISTENER_TARGETS.has(unwrapAstExpr(n.expression.expression, ts).text)
+			) {
+				let effectBody = null;
+				let cur = n.parent;
+				while (cur) {
+					if (
+						(ts.isArrowFunction(cur) || ts.isFunctionExpression(cur)) &&
+						cur.parent &&
+						ts.isCallExpression(cur.parent) &&
+						((ts.isIdentifier(cur.parent.expression) &&
+							cur.parent.expression.text === "useEffect") ||
+							(ts.isPropertyAccessExpression(cur.parent.expression) &&
+								cur.parent.expression.name.text === "useEffect"))
+					) {
+						effectBody = cur.body;
+						break;
+					}
+					cur = cur.parent;
+				}
+				if (!effectBody || !isEffectGatedOnActive(n, effectBody, ts)) {
+					fail(
+						"G7",
+						`${compRel} must gate global addEventListener on active inside useEffect`,
+					);
+				}
+			}
+			ts.forEachChild(n, visitComp);
+		};
+		visitComp(sf);
+	}
+
+	const swFile = join(root, "packages", "web", "public", "sw.js");
+	if (existsSync(swFile)) {
+		const text = readFileSync(swFile, "utf8");
+		const sf = ts.createSourceFile(swFile, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+		const swFns = new Map();
+		const collectSwFns = (n) => {
+			if (ts.isFunctionDeclaration(n) && n.name && n.body) {
+				swFns.set(n.name.text, n.body);
+			} else if (
+				ts.isVariableDeclaration(n) &&
+				ts.isIdentifier(n.name) &&
+				n.initializer &&
+				(ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+			) {
+				swFns.set(n.name.text, n.initializer.body);
+			}
+			ts.forEachChild(n, collectSwFns);
+		};
+		collectSwFns(sf);
+
+		const collectSwMimeSignals = (rootNode, visited = new Set()) => {
+			const sig = {
+				hasOk: false,
+				hasContentType: false,
+				hasHtmlRejection: false,
+				hasJsMime: false,
+				hasCssMime: false,
+			};
+			const isNegatedOrReturnsFalse = (node) => {
+				let cur = node.parent;
+				while (cur && cur !== rootNode) {
+					if (
+						ts.isPrefixUnaryExpression(cur) &&
+						cur.operator === ts.SyntaxKind.ExclamationToken
+					) {
+						return true;
+					}
+					if (ts.isIfStatement(cur) && cur.expression.pos <= node.pos && node.end <= cur.expression.end) {
+						let returnsFalse = false;
+						const scanRet = (s) => {
+							if (returnsFalse || !s) return;
+							if (
+								ts.isReturnStatement(s) &&
+								s.expression &&
+								s.expression.kind === ts.SyntaxKind.FalseKeyword
+							) {
+								returnsFalse = true;
+								return;
+							}
+							ts.forEachChild(s, scanRet);
+						};
+						scanRet(cur.thenStatement);
+						if (returnsFalse) return true;
+					}
+					cur = cur.parent;
+				}
+				return false;
+			};
+			const walkSig = (n) => {
+				if (!n) return;
+				if (ts.isPropertyAccessExpression(n) && n.name.text === "ok") {
+					sig.hasOk = true;
+				}
+				if (ts.isStringLiteralLike(n)) {
+					const val = n.text.toLowerCase();
+					if (val === "content-type") sig.hasContentType = true;
+					if (val.includes("text/html") && isNegatedOrReturnsFalse(n)) {
+						sig.hasHtmlRejection = true;
+					}
+					if (val.includes("javascript")) sig.hasJsMime = true;
+					if (val.includes("text/css")) sig.hasCssMime = true;
+				}
+				if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+					const fnName = n.expression.text;
+					const fnBody = swFns.get(fnName);
+					if (fnBody && !visited.has(fnName)) {
+						visited.add(fnName);
+						const sub = collectSwMimeSignals(fnBody, visited);
+						sig.hasOk ||= sub.hasOk;
+						sig.hasContentType ||= sub.hasContentType;
+						sig.hasHtmlRejection ||= sub.hasHtmlRejection;
+						sig.hasJsMime ||= sub.hasJsMime;
+						sig.hasCssMime ||= sub.hasCssMime;
+					}
+				}
+				ts.forEachChild(n, walkSig);
+			};
+			walkSig(rootNode);
+			return sig;
+		};
+
+		const isPutCall = (n) => {
+			if (!ts.isCallExpression(n)) return false;
+			if (ts.isPropertyAccessExpression(n.expression) && n.expression.name.text === "put") {
+				return true;
+			}
+			if (
+				ts.isElementAccessExpression(n.expression) &&
+				n.expression.argumentExpression &&
+				ts.isStringLiteralLike(n.expression.argumentExpression) &&
+				n.expression.argumentExpression.text === "put"
+			) {
+				return true;
+			}
+			return false;
+		};
+
+		let cachePutCount = 0;
+		let unguardedCachePut = false;
+		const visitSw = (n) => {
+			if (isPutCall(n)) {
+				cachePutCount += 1;
+				let guarded = false;
+				let cur = n.parent;
+				while (cur) {
+					if (
+						ts.isIfStatement(cur) &&
+						cur.thenStatement.pos <= n.pos &&
+						n.end <= cur.thenStatement.end
+					) {
+						const sig = collectSwMimeSignals(cur.expression);
+						if (
+							sig.hasOk &&
+							sig.hasContentType &&
+							sig.hasHtmlRejection &&
+							sig.hasJsMime &&
+							sig.hasCssMime
+						) {
+							guarded = true;
+							break;
+						}
+					}
+					cur = cur.parent;
+				}
+				if (!guarded) unguardedCachePut = true;
+			}
+			ts.forEachChild(n, visitSw);
+		};
+		visitSw(sf);
+
+		if (cachePutCount === 0 || unguardedCachePut) {
+			fail(
+				"G7",
+				"packages/web/public/sw.js must validate response.ok and MIME Content-Type (rejecting text/html, enforcing javascript/text/css) before every *.put()",
+			);
+		}
+	}
 }
 
 for (const w of warnings) console.warn(`warn: ${w}`);

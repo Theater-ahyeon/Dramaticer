@@ -98,6 +98,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private String loadedUrl = null;
     private String loadedBaseUrl = null;
     private String remoteUrl = null;
+    private String pendingPairUrl = null;
     private String pendingResumePath = null;
     private String webThemeOverride = null;
     private boolean hasCompletedInitialResume = false;
@@ -105,6 +106,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private SharedImportHelper.StagedImport pendingSharedImport = null;
     private volatile boolean pageOnTrustedOrigin = false;
     private volatile long shareGeneration = 0L;
+    private AlertDialog pendingPairDialog = null;
 
     private final BroadcastReceiver exitReceiver = new BroadcastReceiver() {
         @Override
@@ -163,6 +165,10 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             unregisterReceiver(exitReceiver);
         } catch (IllegalArgumentException ignored) {
             // 未注册时忽略
+        }
+        if (pendingPairDialog != null) {
+            pendingPairDialog.dismiss();
+            pendingPairDialog = null;
         }
         if (webView != null) {
             webView.destroy();
@@ -390,7 +396,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 Uri uri = request.getUrl();
                 if (uri == null) return false;
                 String targetOrigin = extractOrigin(uri.toString());
-                if (activeOrigin != null && activeOrigin.equals(targetOrigin)) {
+                if (activeOrigin != null && isSameOrigin(uri.toString(), activeOrigin)) {
                     return false;
                 }
                 String scheme = uri.getScheme();
@@ -409,7 +415,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 CookieManager.getInstance().flush();
-                if (activeOrigin != null && url != null && url.startsWith(activeOrigin)) {
+                if (activeOrigin != null && isSameOrigin(url, activeOrigin)) {
                     pageOnTrustedOrigin = true;
                     injectBlobDownloadHook(view);
                     hideSplash();
@@ -514,9 +520,12 @@ public final class MainActivity extends Activity implements EngineManager.Listen
 
     private void bootCurrentMode() {
         if (remoteUrl != null) {
-            loadTargetUrl(remoteUrl);
+            String target = pendingPairUrl != null ? pendingPairUrl : remoteUrl;
+            pendingPairUrl = null;
+            loadTargetUrl(target);
             return;
         }
+        pendingPairUrl = null;
         showSplashLoading("正在启动本地叙事引擎…");
         Intent serviceIntent = new Intent(this, EngineService.class);
         serviceIntent.setAction(EngineService.ACTION_START);
@@ -533,10 +542,14 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         }
         if (webView != null && activeOrigin != null) {
             String currentWebUrl = webView.getUrl();
-            if (currentWebUrl != null && currentWebUrl.startsWith(activeOrigin)) {
-                String suffix = currentWebUrl.substring(activeOrigin.length());
-                if (suffix.startsWith("/")) {
-                    pendingResumePath = suffix;
+            if (isSameOrigin(currentWebUrl, activeOrigin)) {
+                Uri parsedCurrent = Uri.parse(currentWebUrl);
+                String path = parsedCurrent.getEncodedPath();
+                String query = parsedCurrent.getEncodedQuery();
+                if (path != null && path.startsWith("/")) {
+                    pendingResumePath = (query != null && !query.isEmpty())
+                            ? (path + "?" + query)
+                            : path;
                 }
             }
         }
@@ -659,24 +672,26 @@ public final class MainActivity extends Activity implements EngineManager.Listen
 
         new AlertDialog.Builder(this)
                 .setTitle("切换运行模式")
-                .setMessage("默认直接在手机本地离线运行；也可粘贴电脑「设置 · 局域网联机」生成的配对链接（例如 http://192.168.1.8:8787/?pair=...）。")
+                .setMessage("默认直接在手机本地离线运行；也可粘贴电脑「设置 · 局域网联机」生成的配对链接（例如 http://192.168.1.8:8787/login?pair=... 或 dramaticer://pair?...）。")
                 .setView(box)
                 .setPositiveButton("连接此地址", (d, w) -> {
                     String raw = input.getText().toString().trim();
                     if (raw.isEmpty()) {
                         setRemoteUrl(null);
+                        pendingPairUrl = null;
                         loadedUrl = null;
                         loadedBaseUrl = null;
                         pendingResumePath = null;
                         bootCurrentMode();
                         return;
                     }
-                    String normalized = sanitizeServerUrl(raw);
-                    if (normalized == null) {
-                        Toast.makeText(this, "地址无效，请以 http:// 或 https:// 开头", Toast.LENGTH_LONG).show();
+                    ParsedServerTarget parsed = parsePairingOrServerUri(raw);
+                    if (parsed == null) {
+                        Toast.makeText(this, "地址无效，请以 http://、https:// 或 dramaticer://pair 开头", Toast.LENGTH_LONG).show();
                         return;
                     }
-                    setRemoteUrl(normalized);
+                    setRemoteUrl(parsed.origin);
+                    pendingPairUrl = parsed.pairUrl;
                     loadedUrl = null;
                     loadedBaseUrl = null;
                     pendingResumePath = null;
@@ -684,6 +699,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
                 })
                 .setNeutralButton("切回手机本地离线", (d, w) -> {
                     setRemoteUrl(null);
+                    pendingPairUrl = null;
                     loadedUrl = null;
                     loadedBaseUrl = null;
                     pendingResumePath = null;
@@ -708,13 +724,13 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (intent == null) return false;
         Uri data = intent.getData();
         if (data != null && "dramaticer".equalsIgnoreCase(data.getScheme())) {
-            String baseUrl = sanitizeServerUrl(data.getQueryParameter("url"));
-            String code = data.getQueryParameter("code");
-            if (baseUrl == null) return false;
-            String target = (code != null && !code.trim().isEmpty())
-                    ? baseUrl + (baseUrl.contains("?") ? "&" : "?") + "pair=" + Uri.encode(code.trim())
-                    : baseUrl;
-            setRemoteUrl(target);
+            ParsedServerTarget parsed = parseDeepLinkPairUri(data);
+            if (parsed == null) return false;
+            if (requiresDeepLinkPairConfirmation(parsed.origin, remoteUrl)) {
+                showDeepLinkPairConfirmDialog(parsed);
+                return false;
+            }
+            pendingPairUrl = parsed.pairUrl;
             loadedUrl = null;
             loadedBaseUrl = null;
             pendingResumePath = null;
@@ -725,6 +741,132 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             stageSharedImportAsync(sharedUri, intent.getType());
         }
         return false;
+    }
+
+    static boolean requiresDeepLinkPairConfirmation(String targetOrigin, String currentRemoteUrl) {
+        if (targetOrigin == null) return false;
+        if (currentRemoteUrl != null && isSameOrigin(targetOrigin, currentRemoteUrl)) {
+            return false;
+        }
+        return true;
+    }
+
+    private void showDeepLinkPairConfirmDialog(final ParsedServerTarget parsed) {
+        if (isFinishing() || isDestroyed() || parsed == null) {
+            return;
+        }
+        if (pendingPairDialog != null) {
+            pendingPairDialog.dismiss();
+            pendingPairDialog = null;
+        }
+        pendingPairDialog = new AlertDialog.Builder(this)
+                .setTitle("确认切换配对服务")
+                .setMessage("外部配对链接请求将客户端切换并连接至：\n\n"
+                        + parsed.origin
+                        + "\n\n非本机来源可能影响数据与凭据安全，确认连接该地址吗？")
+                .setPositiveButton("确认连接", (d, w) -> {
+                    pendingPairDialog = null;
+                    setRemoteUrl(parsed.origin);
+                    pendingPairUrl = parsed.pairUrl;
+                    loadedUrl = null;
+                    loadedBaseUrl = null;
+                    pendingResumePath = null;
+                    bootCurrentMode();
+                })
+                .setNegativeButton("取消", (d, w) -> pendingPairDialog = null)
+                .setOnCancelListener(d -> pendingPairDialog = null)
+                .show();
+    }
+
+    private static final class ParsedServerTarget {
+        final String origin;
+        final String pairUrl;
+
+        ParsedServerTarget(String origin, String pairUrl) {
+            this.origin = origin;
+            this.pairUrl = pairUrl;
+        }
+    }
+
+    private static ParsedServerTarget parsePairingOrServerUri(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        Uri parsed = Uri.parse(trimmed);
+        if ("dramaticer".equalsIgnoreCase(parsed.getScheme())) {
+            return parseDeepLinkPairUri(parsed);
+        }
+        String sanitized = sanitizeServerUrl(trimmed);
+        if (sanitized == null) return null;
+        String origin = extractOrigin(sanitized);
+        if (origin == null) return null;
+        String code = firstNonEmpty(
+                parsed.getQueryParameter("pair"),
+                parsed.getQueryParameter("code"),
+                parsed.getQueryParameter("token"));
+        if (code != null) {
+            return new ParsedServerTarget(origin, origin + "/login?pair=" + Uri.encode(code));
+        }
+        return new ParsedServerTarget(origin, null);
+    }
+
+    private static ParsedServerTarget parseDeepLinkPairUri(Uri data) {
+        if (data == null || !"dramaticer".equalsIgnoreCase(data.getScheme())) {
+            return null;
+        }
+        String host = data.getHost();
+        if (host != null && !host.isEmpty() && !"pair".equalsIgnoreCase(host)) {
+            return null;
+        }
+        String rawBaseUrl = firstNonEmpty(
+                data.getQueryParameter("url"),
+                data.getQueryParameter("origin"));
+        if (rawBaseUrl == null) {
+            String targetHost = firstNonEmpty(data.getQueryParameter("host"));
+            if (targetHost != null) {
+                String targetScheme = firstNonEmpty(data.getQueryParameter("scheme"));
+                if (!"http".equalsIgnoreCase(targetScheme) && !"https".equalsIgnoreCase(targetScheme)) {
+                    targetScheme = "http";
+                }
+                String targetPort = firstNonEmpty(data.getQueryParameter("port"));
+                rawBaseUrl = targetPort != null
+                        ? targetScheme.toLowerCase(Locale.ROOT) + "://" + targetHost + ":" + targetPort
+                        : targetScheme.toLowerCase(Locale.ROOT) + "://" + targetHost;
+            }
+        }
+        String baseUrl = sanitizeServerUrl(rawBaseUrl);
+        if (baseUrl == null) return null;
+        String origin = extractOrigin(baseUrl);
+        if (origin == null) return null;
+
+        String code = firstNonEmpty(
+                data.getQueryParameter("pair"),
+                data.getQueryParameter("code"),
+                data.getQueryParameter("token"));
+        if (code == null) {
+            Uri embedded = Uri.parse(baseUrl);
+            code = firstNonEmpty(
+                    embedded.getQueryParameter("pair"),
+                    embedded.getQueryParameter("code"),
+                    embedded.getQueryParameter("token"));
+        }
+        if (code != null) {
+            return new ParsedServerTarget(origin, origin + "/login?pair=" + Uri.encode(code));
+        }
+        return new ParsedServerTarget(origin, null);
+    }
+
+    private static String firstNonEmpty(String... values) {
+        if (values == null) return null;
+        for (String v : values) {
+            if (v != null) {
+                String trimmed = v.trim();
+                if (!trimmed.isEmpty()) {
+                    return trimmed;
+                }
+            }
+        }
+        return null;
     }
 
     private void stageSharedImportAsync(final Uri uri, final String intentMime) {
@@ -960,8 +1102,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (parsed.getUserInfo() != null) {
             return null;
         }
-        String targetOrigin = extractOrigin(trimmed);
-        if (currentActiveOrigin != null && currentActiveOrigin.equalsIgnoreCase(targetOrigin)) {
+        if (currentActiveOrigin != null && isSameOrigin(trimmed, currentActiveOrigin)) {
             return trimmed;
         }
         if (isLoopbackHost(host)) {
@@ -1016,6 +1157,30 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         return trimmed;
     }
 
+    static boolean isSameOrigin(String urlStr, String originStr) {
+        if (urlStr == null || originStr == null) return false;
+        Uri u = Uri.parse(urlStr);
+        Uri o = Uri.parse(originStr);
+        String uScheme = u.getScheme();
+        String oScheme = o.getScheme();
+        String uHost = u.getHost();
+        String oHost = o.getHost();
+        if (uScheme == null || oScheme == null || uHost == null || oHost == null) {
+            return false;
+        }
+        if (!uScheme.equalsIgnoreCase(oScheme) || !uHost.equalsIgnoreCase(oHost)) {
+            return false;
+        }
+        return normalizeOriginPort(uScheme, u.getPort()) == normalizeOriginPort(oScheme, o.getPort());
+    }
+
+    private static int normalizeOriginPort(String scheme, int port) {
+        if (port > 0) return port;
+        if ("http".equalsIgnoreCase(scheme)) return 80;
+        if ("https".equalsIgnoreCase(scheme)) return 443;
+        return -1;
+    }
+
     private static String extractOrigin(String urlStr) {
         if (urlStr == null) return null;
         Uri parsed = Uri.parse(urlStr);
@@ -1023,7 +1188,9 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         String host = parsed.getHost();
         if (scheme == null || host == null) return null;
         int port = parsed.getPort();
-        return port > 0 ? (scheme + "://" + host + ":" + port) : (scheme + "://" + host);
+        String normScheme = scheme.toLowerCase(Locale.ROOT);
+        String normHost = host.toLowerCase(Locale.ROOT);
+        return port > 0 ? (normScheme + "://" + normHost + ":" + port) : (normScheme + "://" + normHost);
     }
 
     private int dp(int value) {

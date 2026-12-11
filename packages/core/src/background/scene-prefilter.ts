@@ -54,10 +54,24 @@ export interface ScenePrefilterResult {
 const SHORT_TURN_MAX_CHARS = 140;
 
 const HARD_FACT_VERBS_OR_NOUNS =
-	/走进|走入|离开|来到|回到|前往|抵达|进入|站在|檐下|房间|教室|走廊|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
+	/走进|走入|步入|踏入|穿过|离开|来到|回到|前往|抵达|进入|站在|推开|关上|锁上|递出|接过|收好|记录|校准|核对|查看|翻阅|检查|檐下|房间|教室|走廊|大厅|库房|仓库|电报室|防波堤|码头|办公室|书房|卧室|客厅|厨房|实验室|医务室|广场|花园|院子|地下室|阁楼|楼顶|楼梯|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
+
+const STATE_CHANGE_SIGNAL_RE =
+	/<(?:state_update|plot_note)\b|时间[:：]|地点[:：]|位置[:：]|伤势[:：]|衣着[:：]|持有[:：]|得知|发现|交出|拿走|倒下|昏迷|醒来|死亡/i;
 
 const USER_WILL_SIGNAL_RE =
 	/不要|别|以后|记住|禁止|保持|不喜欢|偏好|希望|千万|务必|少写|多写/;
+
+const BOOT_STUB_TEXT_RE =
+	/(?:_[Bb][Oo][Oo][Tt]\b|脚本还没有启用|未启用脚本|嵌入式脚本|正在初始化\.\.\.|向导界面|开启.*脚本)/i;
+
+/** 识别交互卡片启动引导占位开场白，避免对非叙事占位楼层浪费后台场记 LLM 调用或产生格式误报。 */
+export function isOpeningBootStubText(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return true;
+	if (trimmed.length <= 48 && !/[。！？!?]/.test(trimmed)) return true;
+	return trimmed.length <= 520 && BOOT_STUB_TEXT_RE.test(trimmed);
+}
 
 function readStoryBannedWords(
 	store: Pick<ScenePrefilterStore, "getStoryValue">,
@@ -221,15 +235,37 @@ export function runScenePrefilter(
 
 	const trimmed = raw.trim();
 	const entities = store.listEntities(storyId);
+	const playerTrimmed = (input.lastPlayerRaw ?? "").trim();
 	const hasWillCue =
 		input.parts.will &&
-		input.lastPlayerRaw !== null &&
-		USER_WILL_SIGNAL_RE.test(input.lastPlayerRaw);
+		playerTrimmed.length > 0 &&
+		USER_WILL_SIGNAL_RE.test(playerTrimmed);
 	const hasHardSignal =
 		trimmed.length > SHORT_TURN_MAX_CHARS ||
-		trimmed.includes("\n") ||
 		HARD_FACT_VERBS_OR_NOUNS.test(trimmed) ||
-		hasNewCastSignal(trimmed, entities, priorPresent);
+		STATE_CHANGE_SIGNAL_RE.test(trimmed) ||
+		hasNewCastSignal(trimmed, entities, priorPresent) ||
+		(playerTrimmed.length > 0 &&
+			(HARD_FACT_VERBS_OR_NOUNS.test(playerTrimmed) ||
+				STATE_CHANGE_SIGNAL_RE.test(playerTrimmed) ||
+				hasNewCastSignal(playerTrimmed, entities, priorPresent)));
+
+	const isOpeningBootStub =
+		existingSelf === null &&
+		priorLog === null &&
+		currentNode !== null &&
+		currentNode.parentId === null &&
+		input.suppressZeroLlmSkip !== true &&
+		isOpeningBootStubText(trimmed);
+
+	if (isOpeningBootStub) {
+		return {
+			shouldSkipLlm: true,
+			skipReason: "0-LLM 预筛跳过卡片启动引导占位楼层",
+			hints,
+			carriedPresent: [],
+		};
+	}
 
 	const shouldSkipLlm =
 		existingSelf === null &&

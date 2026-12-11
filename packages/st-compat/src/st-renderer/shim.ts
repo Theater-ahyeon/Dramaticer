@@ -23,6 +23,7 @@ import { buildShimStorageRuntime } from "./shim-storage.js";
 
 export { rewriteStCompatParentRefs } from "./parent-rewrite.js";
 export {
+	isEsModuleScript,
 	wrapStCompatClassicScript,
 	wrapStCompatModuleScript,
 } from "./shim-script-runner.js";
@@ -85,6 +86,16 @@ export interface StCardUiScriptInput {
 	readonly regexEnabled?: boolean;
 	readonly tavernRegexes?: readonly StCardUiRegexSummary[];
 	readonly regexDiagnostics?: readonly StDisplayRegexDiagnostic[];
+	/** 当前故事真实启用的原生兼容能力声明（绝不虚报未启用项）。 */
+	readonly ejsActive?: boolean;
+	readonly mvuActive?: boolean;
+	readonly worldbookName?: string;
+	readonly cardScriptsMeta?: readonly {
+		readonly id: string;
+		readonly name: string;
+		readonly enabled: boolean;
+		readonly type: string;
+	}[];
 }
 
 export function buildStCardUiScript(input: StCardUiScriptInput): string {
@@ -141,6 +152,10 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 			max_depth: null,
 		})),
 		regexDiagnostics: input.regexDiagnostics ?? [],
+		ejsActive: input.ejsActive === true,
+		mvuActive: input.mvuActive === true,
+		worldbookName: input.worldbookName ?? "",
+		cardScriptsMeta: input.cardScriptsMeta ?? [],
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
 		input.scripts.map((script) => {

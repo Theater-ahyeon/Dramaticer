@@ -11,8 +11,12 @@ import {
 } from "@dramaticer/canon";
 import {
 	AssistantDocsIndex,
+	type EndpointCapsEntry,
+	type JsonObject,
 	StoryStore,
+	configureEndpointCapsPersistence,
 	createLlmChannel,
+	isJsonObject,
 } from "@dramaticer/core";
 import type { SandboxVendorAssetUrls } from "@dramaticer/protocol";
 import {
@@ -44,7 +48,13 @@ import {
 import { BackgroundScheduler } from "./background.js";
 import { repoRoot } from "./config.js";
 import { ServerEventHub } from "./event-hub.js";
-import { LanAccessController } from "./lan-access.js";
+import {
+	DEFAULT_LAN_PORT,
+	LAN_CONFIG_KV_KEY,
+	type LanAccessConfig,
+	LanAccessController,
+	resolveLanSessionsFilePath,
+} from "./lan-access.js";
 import { createMaintenanceState } from "./routes-backup.js";
 import { requireStory } from "./routes-common.js";
 import { dispatchStoryCardExportRoute } from "./routes-export.js";
@@ -71,6 +81,7 @@ import {
 	prepareCardImportSession,
 	reconcileStartupEmbeddingDrift,
 	recoverCoreInterruptedState,
+	scheduleRecoveredBackgroundJobs,
 } from "./server-bootstrap.js";
 import {
 	createRequestHandler,
@@ -90,6 +101,8 @@ export {
 	SERVER_SHUTDOWN_TOKEN_ENV,
 	SHUTDOWN_TOKEN_HEADER,
 } from "./server-request.js";
+
+const ENDPOINT_CAPS_KV_KEY = "llm.endpoint_caps";
 
 export async function startServer(
 	options: StartServerOptions,
@@ -169,6 +182,57 @@ export async function startServer(
 	const canonDb = canonStore(store);
 	canonDb.markInterruptedCanonExtractions();
 	canonDb.markInterruptedCanonCompilations();
+	configureEndpointCapsPersistence({
+		load(): Record<string, EndpointCapsEntry> {
+			const raw = store.getAppValue(ENDPOINT_CAPS_KV_KEY);
+			if (!isJsonObject(raw)) return {};
+			const out: Record<string, EndpointCapsEntry> = {};
+			for (const [key, value] of Object.entries(raw)) {
+				if (!isJsonObject(value)) continue;
+				const entry: EndpointCapsEntry = {};
+				if (typeof value.rejectsEnableThinking === "boolean") {
+					entry.rejectsEnableThinking = value.rejectsEnableThinking;
+				}
+				if (typeof value.rejectsPromptCacheKey === "boolean") {
+					entry.rejectsPromptCacheKey = value.rejectsPromptCacheKey;
+				}
+				if (typeof value.supportsJsonObject === "boolean") {
+					entry.supportsJsonObject = value.supportsJsonObject;
+				}
+				if (
+					typeof value.updatedAt === "number" &&
+					Number.isFinite(value.updatedAt)
+				) {
+					entry.updatedAt = value.updatedAt;
+				}
+				out[key] = entry;
+			}
+			return out;
+		},
+		save(caps: Record<string, EndpointCapsEntry>): void {
+			const json: JsonObject = {};
+			for (const [key, entry] of Object.entries(caps)) {
+				const obj: JsonObject = {};
+				if (typeof entry.rejectsEnableThinking === "boolean") {
+					obj.rejectsEnableThinking = entry.rejectsEnableThinking;
+				}
+				if (typeof entry.rejectsPromptCacheKey === "boolean") {
+					obj.rejectsPromptCacheKey = entry.rejectsPromptCacheKey;
+				}
+				if (typeof entry.supportsJsonObject === "boolean") {
+					obj.supportsJsonObject = entry.supportsJsonObject;
+				}
+				if (
+					typeof entry.updatedAt === "number" &&
+					Number.isFinite(entry.updatedAt)
+				) {
+					obj.updatedAt = entry.updatedAt;
+				}
+				json[key] = obj;
+			}
+			store.setAppValue(ENDPOINT_CAPS_KV_KEY, json);
+		},
+	});
 
 	const scopeManager = new StoryRuntimeManager({
 		store,
@@ -214,7 +278,7 @@ export async function startServer(
 						mediaDir: imagesMediaDir,
 					}),
 					followUpJobKinds: ["illustrate"],
-					isStoryBusy: (storyId) => turns.isActive(storyId),
+					isStoryBusy: (storyId) => turns.isStoryBusy(storyId),
 					eventHub,
 					log,
 					...(options.now === undefined ? {} : { now: options.now }),
@@ -232,6 +296,15 @@ export async function startServer(
 					store,
 					runtime: { get: () => runtime.bookBackground() },
 					log,
+					onUpdate: ({ bookId, kind, chapterId }) => {
+						eventHub.publish("canon.updated", {
+							detail: {
+								bookId,
+								kind,
+								...(chapterId === null ? {} : { chapterId }),
+							},
+						});
+					},
 				});
 	const maxJsonBodyBytes = options.maxJsonBodyBytes ?? MAX_JSON_BODY_BYTES;
 	const canonStartSupport: CanonStartStoryHostSupport = {
@@ -371,18 +444,45 @@ export async function startServer(
 		},
 		sandboxAssets,
 		maintenanceState,
-		createChannel: channels?.createChannel ?? createLlmChannel,
+		createChannel:
+			channels?.createChannel ??
+			((config) => createLlmChannel(config, channelsEnv)),
 		shutdownToken,
 		triggerShutdown,
 		heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
 		now: options.now,
 		log,
 	};
+	const lanSessionsFilePath = store.isFileBacked()
+		? resolveLanSessionsFilePath(options.dbPath)
+		: null;
 	const lanAccess: LanAccessController = new LanAccessController({
 		mainHost: options.host,
 		getMainPort: () => activeServerPort.value ?? null,
 		passwordEnabled: password !== null,
 		sessionTtlMs,
+		sessionsFilePath: lanSessionsFilePath,
+		trustProxy,
+		getLanConfig(): LanAccessConfig | null {
+			const raw = store.getAppValue(LAN_CONFIG_KV_KEY);
+			if (!isJsonObject(raw) || typeof raw.enabled !== "boolean") {
+				return null;
+			}
+			const preferredPort =
+				typeof raw.preferredPort === "number" &&
+				Number.isInteger(raw.preferredPort) &&
+				raw.preferredPort >= 1 &&
+				raw.preferredPort <= 65535
+					? raw.preferredPort
+					: DEFAULT_LAN_PORT;
+			return { enabled: raw.enabled, preferredPort };
+		},
+		saveLanConfig(config: LanAccessConfig): void {
+			store.setAppValue(LAN_CONFIG_KV_KEY, {
+				enabled: config.enabled,
+				preferredPort: config.preferredPort,
+			});
+		},
 		createLanRequestListener: (): http.RequestListener =>
 			createRequestHandler({
 				...baseHandlerOptions,
@@ -402,16 +502,26 @@ export async function startServer(
 	try {
 		await listenServer(server, options.port, options.host);
 	} catch (error) {
+		configureEndpointCapsPersistence(null);
 		store.close();
 		throw error;
 	}
 	const address = server.address() as AddressInfo;
 	activeServerPort.value = address.port;
 	const origin = `http://${formatHost(address.address)}:${address.port}`;
+	try {
+		await lanAccess.restoreIfEnabled();
+	} catch (error) {
+		log(
+			`局域网访问自动恢复失败：${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+	scheduleRecoveredBackgroundJobs(store, scheduler);
 	let closed = false;
 	const close = async (): Promise<void> => {
 		if (closed) return;
 		closed = true;
+		configureEndpointCapsPersistence(null);
 		await closeServerResources({
 			loginRateLimiter,
 			lanAccess,

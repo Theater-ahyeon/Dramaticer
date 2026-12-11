@@ -1,3 +1,4 @@
+import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import {
 	CACHE_RETENTION_VALUES,
@@ -125,6 +126,20 @@ function parseRoles(
 	return roles;
 }
 
+const DEFAULT_VERTEX_BASE_URL = "https://{location}-aiplatform.googleapis.com";
+
+function optionalEnvString(
+	value: unknown,
+	env: Readonly<Record<string, string | undefined>>,
+	label: string,
+): string | undefined {
+	if (value === undefined || value === null) return undefined;
+	const raw = requireString(value, label).trim();
+	if (raw.length === 0) return undefined;
+	const resolved = interpolate(raw, env, label).trim();
+	return resolved.length === 0 ? undefined : resolved;
+}
+
 function parseChannel(
 	id: string,
 	value: unknown,
@@ -135,16 +150,44 @@ function parseChannel(
 		throw new Error(`${label} 必须是对象`);
 	}
 	const api = parseApi(value.api, `${label}.api`);
-	const baseUrl = interpolate(
-		requireString(value.baseUrl, `${label}.baseUrl`),
-		env,
-		`${label}.baseUrl`,
-	);
+	const rawBaseUrl =
+		api === "google-vertex" &&
+		(value.baseUrl === undefined ||
+			(typeof value.baseUrl === "string" && value.baseUrl.trim().length === 0))
+			? DEFAULT_VERTEX_BASE_URL
+			: requireString(value.baseUrl, `${label}.baseUrl`);
+	const baseUrl = interpolate(rawBaseUrl, env, `${label}.baseUrl`);
 	if (baseUrl.trim().length === 0) {
 		throw new Error(`${label}.baseUrl 不能为空`);
 	}
-	const rawApiKey = requireString(value.apiKey, `${label}.apiKey`);
+	const rawApiKey =
+		api === "google-vertex" && value.apiKey === undefined
+			? ""
+			: requireString(value.apiKey, `${label}.apiKey`);
 	const apiKey = parseApiKey(rawApiKey, env, `${label}.apiKey`);
+	const vertexProject = optionalEnvString(
+		value.vertexProject,
+		env,
+		`${label}.vertexProject`,
+	);
+	const vertexLocation = optionalEnvString(
+		value.vertexLocation,
+		env,
+		`${label}.vertexLocation`,
+	);
+	const rawVertexCredentialsPath = optionalEnvString(
+		value.vertexCredentialsPath,
+		env,
+		`${label}.vertexCredentialsPath`,
+	);
+	const baseFileLabel = label.replace(/\.channels\.[^.]+$/, "");
+	const vertexCredentialsPath =
+		rawVertexCredentialsPath === undefined
+			? undefined
+			: !path.isAbsolute(rawVertexCredentialsPath) &&
+					(/[\\/]/.test(baseFileLabel) || baseFileLabel.endsWith(".yaml"))
+				? path.resolve(path.dirname(baseFileLabel), rawVertexCredentialsPath)
+				: rawVertexCredentialsPath;
 	return {
 		id,
 		api,
@@ -185,6 +228,9 @@ function parseChannel(
 						value.autoContinueOnTruncation,
 						`${label}.autoContinueOnTruncation`,
 					),
+		...(vertexProject === undefined ? {} : { vertexProject }),
+		...(vertexLocation === undefined ? {} : { vertexLocation }),
+		...(vertexCredentialsPath === undefined ? {} : { vertexCredentialsPath }),
 	};
 }
 

@@ -1,5 +1,11 @@
 import {
 	type ActiveTurnStatusView,
+	BACKGROUND_REPLAY_SSE_EVENT_NAMES,
+	type BackgroundReplayAbortResultView,
+	type BackgroundReplayRequest,
+	type BackgroundReplaySseEvent,
+	type BackgroundReplaySseEventName,
+	type BackgroundReplayStatusView,
 	type ContextReinjectQueueView,
 	type ContextReinjectRequest,
 	type CreateDemoStoryResponse,
@@ -17,13 +23,18 @@ import {
 	type ImportChatResult,
 	type ImportStoryRequest,
 	type ImportStoryResult,
+	NODE_CORRECT_SSE_EVENT_NAMES,
 	type NodeActionResult,
 	type NodeCandidatesView,
 	type NodeChoiceRequest,
 	type NodeChoiceResult,
 	type NodeContextDetailView,
+	type NodeCorrectAbortResultView,
 	type NodeCorrectRequest,
 	type NodeCorrectResult,
+	type NodeCorrectSseEvent,
+	type NodeCorrectSseEventName,
+	type NodeCorrectStatusView,
 	type NodeRegenerateRequest,
 	type NodeRetryRequest,
 	type NodeRunView,
@@ -77,8 +88,15 @@ import {
 	createSearchApi,
 } from "./search";
 import { type SettingsApi, createSettingsApi } from "./settings";
-import { type SseEvent, parseSseStream } from "./sse";
+import { type SseEvent, parseNamedSseStream, parseSseStream } from "./sse";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
+
+const KNOWN_CORRECT_EVENTS: ReadonlySet<string> = new Set(
+	Object.values(NODE_CORRECT_SSE_EVENT_NAMES),
+);
+const KNOWN_REPLAY_EVENTS: ReadonlySet<string> = new Set(
+	Object.values(BACKGROUND_REPLAY_SSE_EVENT_NAMES),
+);
 
 export {
 	ApiError,
@@ -214,6 +232,12 @@ export class ApiClient {
 	readonly getEvidence: MemoryApi["getEvidence"];
 	readonly getRelationHistory: MemoryApi["getRelationHistory"];
 	readonly getStructuralCompare: MemoryApi["getStructuralCompare"];
+	readonly getStoryMemory: MemoryApi["getStoryMemory"];
+	readonly updateMemoryState: MemoryApi["updateMemoryState"];
+	readonly rollbackMemoryEdit: MemoryApi["rollbackMemoryEdit"];
+	readonly editMemoryEntry: MemoryApi["editMemoryEntry"];
+	readonly updateKnowledge: MemoryApi["updateKnowledge"];
+	readonly editDirectorLine: MemoryApi["editDirectorLine"];
 
 	readonly getSettings: SettingsApi["getSettings"];
 	readonly updateSettings: SettingsApi["updateSettings"];
@@ -302,6 +326,9 @@ export class ApiClient {
 	readonly updateWorldsmithSession: WorldsmithApi["updateWorldsmithSession"];
 	readonly deleteWorldsmithSession: WorldsmithApi["deleteWorldsmithSession"];
 	readonly streamWorldsmithTurn: WorldsmithApi["streamWorldsmithTurn"];
+	readonly getActiveWorldsmithTurn: WorldsmithApi["getActiveWorldsmithTurn"];
+	readonly streamActiveWorldsmithTurn: WorldsmithApi["streamActiveWorldsmithTurn"];
+	readonly abortWorldsmithTurn: WorldsmithApi["abortWorldsmithTurn"];
 	readonly cancelWorldsmithTurn: WorldsmithApi["cancelWorldsmithTurn"];
 	readonly finalizeWorldsmithSession: WorldsmithApi["finalizeWorldsmithSession"];
 	readonly exportWorldsmithPack: WorldsmithApi["exportWorldsmithPack"];
@@ -313,6 +340,7 @@ export class ApiClient {
 	readonly globalSearch: SearchApi["globalSearch"];
 	readonly cloneStoryWorld: SearchApi["cloneStoryWorld"];
 	readonly lan: LanApi;
+	readonly #treeCache = new Map<string, Promise<StoryTree>>();
 
 	constructor(options: ApiClientOptions = {}) {
 		this.http = new HttpTransport(options);
@@ -418,6 +446,12 @@ export class ApiClient {
 		this.getEvidence = memory.getEvidence;
 		this.getRelationHistory = memory.getRelationHistory;
 		this.getStructuralCompare = memory.getStructuralCompare;
+		this.getStoryMemory = memory.getStoryMemory;
+		this.updateMemoryState = memory.updateMemoryState;
+		this.rollbackMemoryEdit = memory.rollbackMemoryEdit;
+		this.editMemoryEntry = memory.editMemoryEntry;
+		this.updateKnowledge = memory.updateKnowledge;
+		this.editDirectorLine = memory.editDirectorLine;
 
 		const settings = createSettingsApi(this.http);
 		this.getSettings = settings.getSettings;
@@ -512,6 +546,9 @@ export class ApiClient {
 		this.updateWorldsmithSession = worldsmith.updateWorldsmithSession;
 		this.deleteWorldsmithSession = worldsmith.deleteWorldsmithSession;
 		this.streamWorldsmithTurn = worldsmith.streamWorldsmithTurn;
+		this.getActiveWorldsmithTurn = worldsmith.getActiveWorldsmithTurn;
+		this.streamActiveWorldsmithTurn = worldsmith.streamActiveWorldsmithTurn;
+		this.abortWorldsmithTurn = worldsmith.abortWorldsmithTurn;
 		this.cancelWorldsmithTurn = worldsmith.cancelWorldsmithTurn;
 		this.finalizeWorldsmithSession = worldsmith.finalizeWorldsmithSession;
 		this.exportWorldsmithPack = worldsmith.exportWorldsmithPack;
@@ -729,6 +766,33 @@ export class ApiClient {
 		return this.http.json<StoryTree>("GET", `${storyPath(storyId)}/tree`);
 	}
 
+	/** 抽屉打开时才懒加载分支树并缓存，避免 `/play` 首屏加载大树。 */
+	async getTreeLazy(
+		storyId: string,
+		options?: { readonly force?: boolean },
+	): Promise<StoryTree> {
+		if (options?.force !== true) {
+			const cached = this.#treeCache.get(storyId);
+			if (cached !== undefined) return cached;
+		}
+		const promise = this.getTree(storyId).catch((error) => {
+			if (this.#treeCache.get(storyId) === promise) {
+				this.#treeCache.delete(storyId);
+			}
+			throw error;
+		});
+		this.#treeCache.set(storyId, promise);
+		return promise;
+	}
+
+	invalidateTreeCache(storyId?: string): void {
+		if (storyId === undefined) {
+			this.#treeCache.clear();
+		} else {
+			this.#treeCache.delete(storyId);
+		}
+	}
+
 	async getPath(
 		storyId: string,
 		options: StoryPathOptions = {},
@@ -820,6 +884,159 @@ export class ApiClient {
 			"POST",
 			`${nodePath(nodeId)}/correct`,
 			request,
+		);
+	}
+
+	/** 流式发起选区重写（后端 DetachedStreamHub 脱离运行，支持断线重连与中止）。 */
+	async *streamCorrectNode(
+		nodeId: string,
+		request: NodeCorrectRequest,
+		signal?: AbortSignal,
+	): AsyncGenerator<NodeCorrectSseEvent> {
+		const response = await this.http.send(
+			"POST",
+			`${nodePath(nodeId)}/correct?stream=1`,
+			request,
+			signal,
+			{ Accept: "text/event-stream" },
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const raw of parseNamedSseStream(
+			response.body,
+			KNOWN_CORRECT_EVENTS,
+		)) {
+			yield {
+				event: raw.event as NodeCorrectSseEventName,
+				data: raw.data,
+			} as NodeCorrectSseEvent;
+		}
+	}
+
+	async getActiveCorrect(storyId: string): Promise<NodeCorrectStatusView> {
+		return this.http.json<NodeCorrectStatusView>(
+			"GET",
+			`${storyPath(storyId)}/correct/active`,
+		);
+	}
+
+	async *streamActiveCorrect(
+		storyId: string,
+		fromSeq = 0,
+		signal?: AbortSignal,
+	): AsyncGenerator<NodeCorrectSseEvent> {
+		const seq = Math.max(0, Math.floor(fromSeq));
+		const response = await this.http.send(
+			"GET",
+			`${storyPath(storyId)}/correct/active?from=${seq}`,
+			undefined,
+			signal,
+			{ Accept: "text/event-stream" },
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const raw of parseNamedSseStream(
+			response.body,
+			KNOWN_CORRECT_EVENTS,
+		)) {
+			yield {
+				event: raw.event as NodeCorrectSseEventName,
+				data: raw.data,
+			} as NodeCorrectSseEvent;
+		}
+	}
+
+	async abortCorrect(
+		storyId: string,
+		runId = "active",
+	): Promise<NodeCorrectAbortResultView> {
+		return this.http.json<NodeCorrectAbortResultView>(
+			"POST",
+			`${storyPath(storyId)}/correct/${encodeURIComponent(runId)}/abort`,
+		);
+	}
+
+	async *streamReplayBackground(
+		storyId: string,
+		request: BackgroundReplayRequest,
+		signal?: AbortSignal,
+	): AsyncGenerator<BackgroundReplaySseEvent> {
+		const response = await this.http.send(
+			"POST",
+			`${storyPath(storyId)}/background/replay?stream=1`,
+			request,
+			signal,
+			{ Accept: "text/event-stream" },
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const raw of parseNamedSseStream(
+			response.body,
+			KNOWN_REPLAY_EVENTS,
+		)) {
+			yield {
+				event: raw.event as BackgroundReplaySseEventName,
+				data: raw.data,
+			} as BackgroundReplaySseEvent;
+		}
+	}
+
+	async getActiveReplay(storyId: string): Promise<BackgroundReplayStatusView> {
+		return this.http.json<BackgroundReplayStatusView>(
+			"GET",
+			`${storyPath(storyId)}/background/replay/active`,
+		);
+	}
+
+	async *streamActiveReplay(
+		storyId: string,
+		fromSeq = 0,
+		signal?: AbortSignal,
+	): AsyncGenerator<BackgroundReplaySseEvent> {
+		const seq = Math.max(0, Math.floor(fromSeq));
+		const response = await this.http.send(
+			"GET",
+			`${storyPath(storyId)}/background/replay/active?from=${seq}`,
+			undefined,
+			signal,
+			{ Accept: "text/event-stream" },
+		);
+		if (response.body === null) {
+			throw new ApiError(0, {
+				code: "internal",
+				message: "服务端没有返回事件流",
+			});
+		}
+		for await (const raw of parseNamedSseStream(
+			response.body,
+			KNOWN_REPLAY_EVENTS,
+		)) {
+			yield {
+				event: raw.event as BackgroundReplaySseEventName,
+				data: raw.data,
+			} as BackgroundReplaySseEvent;
+		}
+	}
+
+	async abortReplay(
+		storyId: string,
+		runId = "active",
+	): Promise<BackgroundReplayAbortResultView> {
+		return this.http.json<BackgroundReplayAbortResultView>(
+			"POST",
+			`${storyPath(storyId)}/background/replay/${encodeURIComponent(runId)}/abort`,
 		);
 	}
 

@@ -6,6 +6,7 @@ import {
 	isPlayerEditKind,
 } from "../domain/edits.js";
 import type { LoreEntry } from "../domain/memory.js";
+import { ReplayConflictError } from "../domain/replay.js";
 import {
 	compileExcludedLoreMatchers,
 	matchesExcludedLore,
@@ -146,16 +147,13 @@ export function rollbackPlayerEdit(
 	) {
 		throw new Error(`修改记录 #${editId} 不在这条分支上`);
 	}
-	if (source.kind === "state") {
-		applyStateEdit(store, storyId, anchor, source.target, source.value);
-	} else if (source.kind === "pref") {
-		applyPrefEdit(
-			store,
-			storyId,
-			anchor,
-			source.target,
-			source.disabled ? null : source.value,
-		);
+	if (source.kind === "state" || source.kind === "pref") {
+		const path =
+			source.kind === "state"
+				? (JSON.parse(source.target) as string[])
+				: ["userWill", source.target];
+		const val = source.kind === "pref" && source.disabled ? null : source.value;
+		applyPlayerDiffEdit(store, storyId, anchor, path, val, source.kind);
 	}
 	return store.savePlayerEdit({
 		storyId,
@@ -174,45 +172,46 @@ export function stateTargetOf(path: readonly string[]): string {
 	return JSON.stringify(path);
 }
 
-function applyStateEdit(
+function applyPlayerDiffEdit(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string | null,
-	target: string,
+	path: readonly string[],
 	value: JsonValue | null,
+	mode: "state" | "pref",
 ): void {
+	if (
+		mode === "state" &&
+		typeof store.getActiveStagingReplay === "function" &&
+		store.getActiveStagingReplay(storyId) !== null
+	) {
+		throw new ReplayConflictError(
+			"后台重放正在进行中，暂不能修改或锁定台账状态，请等待重放完成或先中止重放",
+		);
+	}
 	const anchor = nodeId ?? store.getHead(storyId)?.id ?? null;
-	if (anchor === null) throw new Error("故事还没有楼层，无法修改状态");
-	const path = JSON.parse(target) as string[];
+	if (anchor === null) {
+		throw new Error(
+			mode === "pref"
+				? "故事还没有楼层，无法修改偏好"
+				: "故事还没有楼层，无法修改状态",
+		);
+	}
 	const diff =
 		value === null
 			? ({ path, op: "delete", source: "player" } as const)
 			: ({ path, op: "set", value, source: "player" } as const);
 	// 玩家的修改走与后台相同的格式校验（I12）。
-	if (isLedgerNamespace(path[0] ?? "")) validateLedgerDiff(diff);
+	if (mode === "pref" || isLedgerNamespace(path[0] ?? "")) {
+		validateLedgerDiff(diff);
+	}
 	store.appendStateDiffs([
-		{ ...diff, storyId, nodeId: anchor, reason: "玩家直接修改" },
-	]);
-}
-
-/** 偏好存在台账的 userWill 里；回滚要同时把台账恢复到那一版。 */
-function applyPrefEdit(
-	store: StoryStore,
-	storyId: string,
-	nodeId: string | null,
-	id: string,
-	value: JsonValue | null,
-): void {
-	const anchor = nodeId ?? store.getHead(storyId)?.id ?? null;
-	if (anchor === null) throw new Error("故事还没有楼层，无法修改偏好");
-	const path = ["userWill", id];
-	const diff =
-		value === null
-			? ({ path, op: "delete", source: "player" } as const)
-			: ({ path, op: "set", value, source: "player" } as const);
-	validateLedgerDiff(diff);
-	store.appendStateDiffs([
-		{ ...diff, storyId, nodeId: anchor, reason: "玩家回滚偏好" },
+		{
+			...diff,
+			storyId,
+			nodeId: anchor,
+			reason: mode === "pref" ? "玩家回滚偏好" : "玩家直接修改",
+		},
 	]);
 }
 
@@ -226,7 +225,7 @@ export function editState(
 ): PlayerEdit {
 	if (path.length === 0) throw new Error("状态路径不能为空");
 	const target = stateTargetOf(path);
-	applyStateEdit(store, storyId, nodeId, target, value);
+	applyPlayerDiffEdit(store, storyId, nodeId, path, value, "state");
 	return store.savePlayerEdit({
 		storyId,
 		nodeId: nodeId ?? store.getHead(storyId)?.id ?? null,
@@ -296,29 +295,20 @@ export function readEffectiveLore(
 	storyId: string,
 	nodeId: string | null = null,
 ): LoreEntry[] {
-	const excludedMatchers =
+	const excluded =
 		typeof store.getStorySettings === "function"
 			? compileExcludedLoreMatchers(
 					store.getStorySettings(storyId).excludedLorePatterns,
 				)
 			: [];
-	const filterExcluded = (entries: LoreEntry[]): LoreEntry[] =>
-		excludedMatchers.length === 0
-			? entries
-			: entries.filter(
-					(entry) =>
-						!matchesExcludedLore(excludedMatchers, [
-							entry.name,
-							entry.content,
-							...entry.keywords,
-						]),
-				);
-	if (store.listPlayerEdits(storyId, { kind: "lore" }).length === 0) {
-		return filterExcluded(store.listLoreEntries(storyId));
-	}
-	return filterExcluded(
-		readLoreCopy(store, storyId, nodeId)
-			.filter((item) => !item.disabled)
-			.map((item) => item.entry),
+	const entries =
+		store.listPlayerEdits(storyId, { kind: "lore" }).length === 0
+			? store.listLoreEntries(storyId)
+			: readLoreCopy(store, storyId, nodeId)
+					.filter((item) => !item.disabled)
+					.map((item) => item.entry);
+	if (excluded.length === 0) return entries;
+	return entries.filter(
+		(e) => !matchesExcludedLore(excluded, [e.name, e.content, ...e.keywords]),
 	);
 }

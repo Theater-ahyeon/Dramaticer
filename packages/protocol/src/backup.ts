@@ -18,6 +18,7 @@ export interface BackupStatusView {
 	readonly mediaSizeBytes: number;
 	readonly activeTurnCount: number;
 	readonly activeAssistantCount: number;
+	readonly activeWorldsmithCount?: number;
 	readonly lastBackupAt: string | null;
 }
 

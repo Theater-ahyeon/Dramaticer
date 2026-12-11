@@ -169,7 +169,8 @@ describe("重 roll 原因", () => {
 					message.content === formatRerollCorrection("not-progressed"),
 			),
 		).toBe(true);
-		expect(messages.at(-1)?.content).toContain("写作契约");
+		expect(messages.at(-2)?.content).toContain("写作契约");
+		expect(messages.at(-1)).toEqual({ role: "user", content: "我推开山门。" });
 	});
 
 	it("没有原因的重 roll 不写用户意志，Trace 记 null", async () => {

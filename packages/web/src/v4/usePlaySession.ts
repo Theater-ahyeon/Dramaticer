@@ -1,18 +1,17 @@
 import type { PushDirection } from "@dramaticer/core";
-import { parseBlocks } from "@dramaticer/core/blocks";
-import {
-	type DisplayedContent,
-	type ImageWorkflowsView,
-	type StoryDockView,
-	type StoryFloorsView,
-	type StoryPathNode,
-	type StoryView,
-	type TtsStoryView,
-	toDisplayedBlocks,
+import type {
+	StoryDockView,
+	StoryFloorsView,
+	StoryPathNode,
+	StoryView,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import {
+	notifySandboxLiveSync,
+	transitionSandboxOnTurnStart,
+} from "../sandbox/story-sandbox-sync";
 import type { DockTab } from "./Dock";
 import { collectOptions } from "./FloorProse";
 import { buildBranchOptions } from "./branch-tree";
@@ -24,6 +23,14 @@ import {
 	saveStoryDraft,
 } from "./play-draft";
 import {
+	buildFloorMetaMap,
+	buildParsedBlocksMap,
+	readBoolFlag,
+	usePlayLazyTree,
+	usePlaySandboxGated,
+	usePlayVisualAndPluginFlags,
+} from "./play-sandbox-state";
+import {
 	type Mode,
 	type Step,
 	findCompatTimeoutHook,
@@ -32,7 +39,6 @@ import {
 import { sp, useLoad, useToast } from "./ui";
 import { usePlayFloorActions } from "./usePlayFloorActions";
 import { usePlayPathState } from "./usePlayPathState";
-import { usePlaySandboxState } from "./usePlaySandboxState";
 import {
 	parseFloorSearchParam,
 	resolveFloorNodeByNo,
@@ -40,34 +46,14 @@ import {
 } from "./usePlayScrollAndJump";
 import { usePlaySessionSync } from "./usePlaySessionSync";
 import { usePlayTurnStream } from "./usePlayTurnStream";
-import { useStoryBootstrap } from "./useStoryBootstrap";
+import {
+	invalidateStoryBootstrap,
+	useStoryBootstrap,
+} from "./useStoryBootstrap";
 
 export { parseFloorSearchParam, resolveFloorNodeByNo };
 
-/** 加载期复用同一空数组，避免每次渲染产生新引用触发自激渲染循环。 */
 const EMPTY_NODES: readonly StoryPathNode[] = [];
-
-/**
- * 按不可变楼层原文（I4）缓存解析结果，新增一楼或加载旧页时 O(1) 增量解析而非重扫全路径。
- */
-const PARSED_BLOCKS_CACHE_MAX = 1_000;
-const parsedBlocksCache = new Map<string, readonly DisplayedContent[]>();
-
-function getCachedParsedBlocks(
-	nodeId: string,
-	raw: string,
-): readonly DisplayedContent[] {
-	const key = `${nodeId}\u0000${raw.length}`;
-	const hit = parsedBlocksCache.get(key);
-	if (hit !== undefined) return hit;
-	const parsed = toDisplayedBlocks(parseBlocks(raw));
-	if (parsedBlocksCache.size >= PARSED_BLOCKS_CACHE_MAX) {
-		const oldest = parsedBlocksCache.keys().next().value;
-		if (oldest !== undefined) parsedBlocksCache.delete(oldest);
-	}
-	parsedBlocksCache.set(key, parsed);
-	return parsed;
-}
 
 export function usePlaySession(
 	storyId: string,
@@ -101,9 +87,13 @@ export function usePlaySession(
 		consumeInitialPath: bootstrap.consumePath,
 		toastRef,
 	});
+	const nodes = path.data?.nodes ?? EMPTY_NODES;
 
 	const floors = useLoad<StoryFloorsView>(
-		() => api.get<StoryFloorsView>(sp(storyId, "/floors")),
+		() =>
+			bootstrap.consume(storyId, "floors", () =>
+				api.get<StoryFloorsView>(sp(storyId, "/floors")),
+			),
 		[storyId],
 		{ resetKey: storyId },
 	);
@@ -116,37 +106,26 @@ export function usePlaySession(
 	const channels = useLoad(() => api.getChannels(), [storyId]);
 	const needsModel =
 		channels.data !== null && channels.data.roles.writer === null;
-	const storyPlugins = useLoad(() => api.getStoryPlugins(storyId), [storyId], {
-		resetKey: storyId,
-	});
-	const visualStageEnabled =
-		storyPlugins.data?.plugins.some(
-			(item) => item.id === "native.visual-stage" && item.enabled,
-		) === true;
-	const planModeEnabled =
-		storyPlugins.data?.plugins.some(
-			(item) => item.id === "native.plan-mode" && item.enabled,
-		) === true;
-	const imageWorkflows = useLoad<ImageWorkflowsView>(
+	const storyPlugins = useLoad(
 		() =>
-			visualStageEnabled
-				? api.getImageWorkflows()
-				: Promise.resolve({ workflows: [] }),
-		[visualStageEnabled],
-	);
-	const ttsView = useLoad<TtsStoryView | null>(
-		() => api.getStoryTts(storyId).catch(() => null),
+			bootstrap.consume(storyId, "plugins", () => api.getStoryPlugins(storyId)),
 		[storyId],
 		{ resetKey: storyId },
 	);
-	// 浏览器语音朗读不消耗 LLM 或生图额度，不与「视觉舞台」插图插件强绑定。
-	const ttsActive = ttsView.data?.settings.enabled === true;
-	const [stageModeOpen, setStageModeOpen] = useState(() => {
-		try {
-			return localStorage.getItem("dramaticer.stageMode") === "on";
-		} catch {
-			return false;
-		}
+	const {
+		visualStageEnabled,
+		planModeEnabled,
+		sandboxNeeded,
+		imageWorkflows,
+		ttsActive,
+		ttsSettings,
+		stageModeOpen,
+		setStageModeOpen,
+	} = usePlayVisualAndPluginFlags({
+		storyId,
+		storyData: story.data,
+		pluginsData: storyPlugins.data,
+		nodes,
 	});
 	const features = useLoad(
 		() =>
@@ -156,21 +135,29 @@ export function usePlaySession(
 		[storyId],
 		{ resetKey: storyId },
 	);
-	const canon = useLoad(() => api.getStoryCanon(storyId), [storyId], {
-		resetKey: storyId,
-	});
+	const [canonRequested, setCanonRequested] = useState(false);
+	const canonNeeded = canonRequested || story.data?.sourceKind === "canon";
+	const canon = useLoad(
+		() => (canonNeeded ? api.getStoryCanon(storyId) : Promise.resolve(null)),
+		[storyId, canonNeeded],
+		{ resetKey: storyId },
+	);
+	const consumeInitialGreetings = useCallback(
+		() =>
+			bootstrap.consume(storyId, "greetings", () => api.getGreetings(storyId)),
+		[bootstrap.consume, storyId],
+	);
 	const switchView = useMemo(
 		() =>
 			new Map(
-				(features.data?.groups ?? []).flatMap((group) =>
-					group.switches.map((item) => [item.id, item] as const),
+				(features.data?.groups ?? []).flatMap((g) =>
+					g.switches.map((i) => [i.id, i] as const),
 				),
 			),
 		[features.data],
 	);
 	const statusOn = switchView.get("status")?.value !== false;
 	const [once, setOnce] = useState<OnceOverrides>({});
-
 	const [mode, setMode] = useState<Mode>("fast");
 	const [step, setStep] = useState<Step>("advance");
 	const initialDraft = loadStoryDraft(storyId);
@@ -181,22 +168,17 @@ export function usePlaySession(
 	const [oocNote, setOocNote] = useState(() => initialDraft?.oocNote ?? "");
 	const draftStoryRef = useRef(storyId);
 	const [whyOpen, setWhyOpen] = useState(false);
-	// 批注默认关：正文是主角，系统记了什么去检视器或记事里看。
-	const [notesOn, setNotesOn] = useState(() => {
-		try {
-			return localStorage.getItem("dramaticer.notes") === "on";
-		} catch {
-			return false;
-		}
+	const [notesOn, setNotesOn] = useState(() =>
+		readBoolFlag("dramaticer.notes"),
+	);
+	const { treeOpen, setTreeOpen, tree, ensureTree } = usePlayLazyTree({
+		storyId,
+		nodes,
 	});
-	const [treeOpen, setTreeOpen] = useState(false);
 	const [contextNodeId, setContextNodeId] = useState<string | null>(null);
-	const tree = useLoad(() => api.getTree(storyId), [storyId], {
-		resetKey: storyId,
-	});
 	const [actions, setActions] = useState<readonly string[]>([]);
 	const [directions, setDirections] = useState<readonly PushDirection[]>([]);
-	const [dockTab, setDockTab] = useState<DockTab>("dir");
+	const [dockTab, setDockTab] = useState<DockTab>("world");
 	const [dockTick, setDockTick] = useState(0);
 	const dock = useLoad<StoryDockView>(
 		() =>
@@ -225,7 +207,7 @@ export function usePlaySession(
 		setDirections([]);
 		setOpenNotes(new Set());
 		setWhyOpen(false);
-		setTreeOpen(false);
+		setCanonRequested(false);
 		setContextNodeId(null);
 		if (draftStoryRef.current !== storyId) {
 			draftStoryRef.current = storyId;
@@ -246,12 +228,8 @@ export function usePlaySession(
 		saveStoryDraft(storyId, { text, sendKind, oocNote });
 	}, [storyId, text, sendKind, oocNote]);
 
-	const nodes = path.data?.nodes ?? EMPTY_NODES;
 	const metaById = useMemo(
-		() =>
-			new Map(
-				(floors.data?.floors ?? []).map((meta) => [meta.nodeId, meta] as const),
-			),
+		() => buildFloorMetaMap(floors.data?.floors),
 		[floors.data],
 	);
 	const lastAssistant = [...nodes]
@@ -259,35 +237,28 @@ export function usePlaySession(
 		.find((node) => node.role === "assistant");
 	const nodesRef = useRef(nodes);
 	nodesRef.current = nodes;
-	const parsed = useMemo(
-		() =>
-			new Map(
-				nodes
-					.filter((node) => node.role === "assistant")
-					.map(
-						(node) =>
-							[node.id, getCachedParsedBlocks(node.id, node.raw)] as const,
-					),
-			),
-		[nodes],
-	);
+	const parsed = useMemo(() => buildParsedBlocksMap(nodes), [nodes]);
 
-	const sandboxState = usePlaySandboxState({
+	const sandboxState = usePlaySandboxGated({
 		storyId,
+		enabled: sandboxNeeded,
 		nodes,
 		reloadStoryPlugins: storyPlugins.reload,
 		toast,
 	});
 
 	const lastId = lastAssistant?.id ?? null;
+	const lastMetaCost =
+		lastId === null ? null : (metaById.get(lastId)?.cost ?? null);
 	useEffect(() => {
 		if (lastId === null) {
 			setActions([]);
 			return;
 		}
-		let active = true;
 		const inline = collectOptions(parsed.get(lastId) ?? []);
 		setActions(inline);
+		if (lastAssistant?.parentId === null || lastMetaCost === null) return;
+		let active = true;
 		api
 			.getActions(lastId)
 			.then((view) => {
@@ -300,14 +271,25 @@ export function usePlaySession(
 		return () => {
 			active = false;
 		};
-	}, [lastId, parsed]);
+	}, [lastId, lastAssistant?.parentId, lastMetaCost, parsed]);
 
+	const initialDirRef = useRef<{
+		readonly storyId: string;
+		readonly p: Promise<readonly PushDirection[]>;
+	} | null>(null);
 	const loadDirections = useCallback(() => {
 		let active = true;
-		api
-			.getDirection(storyId)
-			.then((view) => {
-				if (active) setDirections(view.pushDirections);
+		if (initialDirRef.current?.storyId !== storyId) {
+			initialDirRef.current = {
+				storyId,
+				p: bootstrap
+					.consume(storyId, "direction", () => api.getDirection(storyId))
+					.then((v) => v.pushDirections),
+			};
+		}
+		initialDirRef.current.p
+			.then((dirs) => {
+				if (active) setDirections(dirs);
 			})
 			.catch(() => {
 				if (active) setDirections([]);
@@ -315,10 +297,13 @@ export function usePlaySession(
 		return () => {
 			active = false;
 		};
-	}, [storyId]);
+	}, [bootstrap.consume, storyId]);
 
 	const skipNextPathReloadRef = useRef(false);
 	const refresh = useCallback((): Promise<void> => {
+		initialDirRef.current = null;
+		invalidateStoryBootstrap(storyId);
+		api.invalidateTreeCache(storyId);
 		canon.reload();
 		const skipPath = skipNextPathReloadRef.current;
 		skipNextPathReloadRef.current = false;
@@ -327,13 +312,17 @@ export function usePlaySession(
 		tree.reload();
 		setDockTick((value) => value + 1);
 		return pathDone;
-	}, [canon.reload, reloadPath, floors.reload, tree.reload]);
+	}, [storyId, canon.reload, reloadPath, floors.reload, tree.reload]);
 
 	const settledRefresh = useCallback(() => {
 		floors.reload();
 		setDockTick((value) => value + 1);
-		sandboxHost.eventBus.emit("state:changed", { storyId });
-	}, [floors.reload, sandboxHost.eventBus, storyId]);
+		notifySandboxLiveSync({
+			storyId,
+			kind: "settled",
+			nodeId: nodesRef.current.at(-1)?.id ?? null,
+		});
+	}, [floors.reload, storyId]);
 
 	const branches = useMemo(() => buildBranchOptions(tree.data), [tree.data]);
 	const headNodeId = path.data?.headNodeId ?? tree.data?.headNodeId ?? null;
@@ -359,17 +348,23 @@ export function usePlaySession(
 		onStartTurn: () => {
 			setWhyOpen(false);
 			setCompatNotice(null);
+			transitionSandboxOnTurnStart(sandboxHost, storyId);
 		},
 		onRefresh: refresh,
 		onSettledRefresh: settledRefresh,
 		onTurnCompleted: (payload) => {
+			api.invalidateTreeCache(storyId);
 			const appended = paginator.appendCompletedTurn(
 				storyId,
 				payload.userNode,
 				payload.node,
 			);
 			skipNextPathReloadRef.current = appended;
-			sandboxHost.eventBus.emit("floor:added", { nodeId: payload.node.id });
+			notifySandboxLiveSync({
+				storyId,
+				kind: "turn-completed",
+				nodeId: payload.node.id,
+			});
 			const timeoutHook = findCompatTimeoutHook(payload.trace.hooks);
 			if (timeoutHook !== undefined) {
 				setCompatNotice({
@@ -446,6 +441,14 @@ export function usePlaySession(
 		refresh,
 		reloadSandbox: sandboxState.sandbox.reload,
 		reloadStoryPlugins: storyPlugins.reload,
+		consumeInitialHealth: () =>
+			bootstrap.consume(storyId, "backgroundHealth", () =>
+				api.getBackgroundHealth(storyId),
+			),
+		onCanonUpdated: () => {
+			setCanonRequested(true);
+			canon.reload();
+		},
 		openContextFull,
 		composerHandlerRef,
 	});
@@ -460,6 +463,7 @@ export function usePlaySession(
 		refresh,
 		reloadPath,
 		reloadCanon: canon.reload,
+		ensureTree,
 		settingsData: settings.data,
 		planModeEnabled,
 		imageWorkflowsData: imageWorkflows.data,
@@ -468,6 +472,7 @@ export function usePlaySession(
 		setMode,
 		step,
 		sendTurn: turn.send,
+		retryNode: turn.retryNode,
 		toast,
 	});
 
@@ -500,14 +505,17 @@ export function usePlaySession(
 		planModeEnabled,
 		stageModeOpen: visualStageEnabled && stageModeOpen,
 		setStageModeOpen,
-		ttsSettings: ttsView.data?.settings ?? null,
+		ttsSettings,
 		ttsActive,
 		imageWorkflows,
 		switchView,
 		statusOn,
 		canon,
+		ensureCanon: () => setCanonRequested(true),
+		consumeInitialGreetings,
 		dock,
 		tree,
+		ensureTree,
 		branches,
 		mode,
 		step,
@@ -551,8 +559,7 @@ export function usePlaySession(
 		dockOpen,
 		setDockOpen,
 		openNotes,
-		organizing: floorActions.organizing,
-		imageHint: floorActions.imageHint,
+		...floorActions,
 		abort: turn.abort,
 		lastRef: scrollJump.lastRef,
 		bottomRef: scrollJump.bottomRef,
@@ -565,29 +572,18 @@ export function usePlaySession(
 		reloadPath,
 		refresh,
 		casGuard,
-		organizeImages: floorActions.organizeImages,
 		send: turn.send,
 		submit: turn.submit,
 		reroll: turn.reroll,
 		retryNode: turn.retryNode,
 		steer: turn.steer,
-		sceneControl: floorActions.sceneControl,
-		branchHere: floorActions.branchHere,
-		switchBranch: floorActions.switchBranch,
 		backgroundHealth,
-		replayBusy: floorActions.replayBusy,
 		jumpToNode: scrollJump.jumpToNode,
-		replayBackground: floorActions.replayBackground,
-		createSwipeCandidate: floorActions.createSwipeCandidate,
-		editNodeCandidate: floorActions.editNodeCandidate,
 		allowBlockedDomain: sandboxState.allowBlockedDomain,
 		trustPublicSandboxAssets: sandboxState.trustPublicSandboxAssets,
 		trustingPublicAssets: sandboxState.trustingPublicAssets,
 		headNodeId,
 		headRevision,
-		changeMode: floorActions.changeMode,
-		advanceCanon: floorActions.advanceCanon,
-		jumpCanon: floorActions.jumpCanon,
 		openContextFull,
 		compatNotice,
 		dismissCompatNotice: () => setCompatNotice(null),

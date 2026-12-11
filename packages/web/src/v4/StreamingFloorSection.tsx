@@ -1,7 +1,9 @@
+import type { StoryDockView } from "@dramaticer/protocol";
 import type { RefObject } from "react";
 import { memo, useEffect, useState, useSyncExternalStore } from "react";
+import { ContextAwakeningStrip } from "./ContextAwakeningStrip";
 import { Prose, stripUnclosedStreamingMeta } from "./FloorProse";
-import type { PathNode } from "./FloorRow";
+import type { FloorMeta, PathNode } from "./FloorRow";
 import {
 	formatFriendlyModelError,
 	shouldRenderOptimisticSaid,
@@ -38,6 +40,9 @@ export interface StreamingFloorSectionProps {
 	readonly statusOn: boolean;
 	readonly lastRef: RefObject<HTMLElement | null>;
 	readonly onDismiss: () => void;
+	readonly dock?: StoryDockView | null;
+	readonly lastMeta?: FloorMeta | undefined;
+	readonly reinjectCount?: number;
 }
 
 /** 独立流式楼层兄弟组件：经 RAF 合帧存储订阅逐 token 更新，与历史楼层和壳层彻底隔离。 */
@@ -48,6 +53,9 @@ export function StreamingFloorSection({
 	statusOn,
 	lastRef,
 	onDismiss,
+	dock = null,
+	lastMeta,
+	reinjectCount = 0,
 }: StreamingFloorSectionProps) {
 	const storeStreaming = useSyncExternalStore(
 		streamingStore ? streamingStore.subscribeFine : NOOP_SUBSCRIBE,
@@ -155,11 +163,13 @@ export function StreamingFloorSection({
 								hideStatus={!statusOn}
 							/>
 						) : streaming.text.trim() === "" && streaming.error === null ? (
-							<p className="muted caret">
-								{elapsedSec >= 3
-									? `正在构思中（已等待 ${elapsedSec} 秒）…`
-									: "正在构思…"}
-							</p>
+							<ContextAwakeningStrip
+								dock={dock}
+								lastMeta={lastMeta}
+								reinjectCount={reinjectCount}
+								mode={streaming.mode}
+								elapsedSec={elapsedSec}
+							/>
 						) : (
 							(() => {
 								const clean = stripUnclosedStreamingMeta(streaming.text);

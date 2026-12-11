@@ -11,6 +11,7 @@ export interface TtsMiniBarActions {
 	readonly onNext: () => void;
 	readonly onStop: () => void;
 	readonly onToggleAutoContinue: () => void;
+	readonly onToggleAutoContinueFloors?: () => void;
 }
 
 export interface TtsMiniBarViewProps extends TtsMiniBarActions {
@@ -61,6 +62,7 @@ export function TtsMiniBarView({
 	onNext,
 	onStop,
 	onToggleAutoContinue,
+	onToggleAutoContinueFloors,
 }: TtsMiniBarViewProps) {
 	const isLoading = snapshot.status === "loading";
 	const isPaused = snapshot.status === "paused";
@@ -151,6 +153,22 @@ export function TtsMiniBarView({
 				>
 					自动连播本楼
 				</button>
+				{onToggleAutoContinueFloors !== undefined ? (
+					<button
+						type="button"
+						className={
+							snapshot.autoContinueFloors
+								? "chip active tts-minibar-auto"
+								: "chip tts-minibar-auto"
+						}
+						aria-pressed={snapshot.autoContinueFloors === true}
+						aria-label="跨楼连读追更"
+						title="本楼听完自动续播下一楼，并自动追读新生成的回复"
+						onClick={onToggleAutoContinueFloors}
+					>
+						跨楼连读
+					</button>
+				) : null}
 			</div>
 		</section>
 	);
@@ -177,6 +195,9 @@ export function TtsMiniBar({ store }: { readonly store: FloorTtsStore }) {
 			}}
 			onToggleAutoContinue={() => {
 				store.toggleAutoContinue();
+			}}
+			onToggleAutoContinueFloors={() => {
+				store.toggleAutoContinueFloors();
 			}}
 		/>
 	);

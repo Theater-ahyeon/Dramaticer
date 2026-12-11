@@ -168,7 +168,11 @@ export class DirectorPlanRepo extends StoreRepo {
 
 	listPendingWorldBeats(
 		storyId: string,
-		options?: { readonly status?: PendingWorldBeatStatus | "all" },
+		options?: {
+			readonly status?: PendingWorldBeatStatus | "all";
+			readonly anchorNodeId?: string | null;
+			readonly nodeId?: string | null;
+		},
 	): PendingWorldBeat[] {
 		return listPendingWorldBeats(
 			this.db,

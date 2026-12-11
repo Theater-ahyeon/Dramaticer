@@ -50,7 +50,7 @@ function OncePanel({
 	);
 }
 
-/** 输入台展开后的「本轮选项」面板：本轮开关、场景切换/时间跳跃与原著事件跳转。 */
+/** 输入台「＋」展开后的本轮选项面板：视图工具、本轮开关、统一「切入下一场」与原著定位。 */
 export function PlayComposerMorePanel({
 	switchView,
 	once,
@@ -64,6 +64,10 @@ export function PlayComposerMorePanel({
 	onFromHereChange,
 	onSceneControl,
 	onJumpCanon,
+	notesOn,
+	onToggleNotes,
+	quickOpen,
+	onToggleQuick,
 }: {
 	readonly switchView: ReadonlyMap<string, StoryFeatureSwitchView>;
 	readonly once: OnceOverrides;
@@ -83,90 +87,110 @@ export function PlayComposerMorePanel({
 		doneText: string,
 	) => Promise<void>;
 	readonly onJumpCanon: (eventId: string) => Promise<boolean>;
+	readonly notesOn?: boolean;
+	readonly onToggleNotes?: () => void;
+	readonly quickOpen?: boolean;
+	readonly onToggleQuick?: () => void;
 }) {
+	const submitNextScene = () => {
+		const time = jumpTo.trim();
+		if (time !== "") {
+			onJumpToChange("");
+			void onSceneControl(
+				{ kind: "jump-time", time },
+				`已切入下一场 · ${time}`,
+			);
+			return;
+		}
+		void onSceneControl({ kind: "end-scene" }, "已切入下一场，正在整理记忆");
+	};
+
 	return (
 		<div className="meta">
+			{onToggleNotes !== undefined || onToggleQuick !== undefined ? (
+				<div className="metagroup" aria-label="输入与批注工具">
+					<span className="label metatitle">输入与批注</span>
+					<div className="once-list">
+						{onToggleNotes !== undefined ? (
+							<button
+								type="button"
+								className="tog"
+								aria-pressed={notesOn === true}
+								title="在正文右侧显示或隐藏系统侧边记录"
+								onClick={onToggleNotes}
+							>
+								侧边记录
+							</button>
+						) : null}
+						{onToggleQuick !== undefined ? (
+							<button
+								type="button"
+								className="tog"
+								aria-pressed={quickOpen === true}
+								aria-controls="quick-cmd-bar"
+								title="在输入台上方展开或收起常用快捷指令"
+								onClick={onToggleQuick}
+							>
+								快捷指令
+							</button>
+						) : null}
+					</div>
+				</div>
+			) : null}
 			<div className="metagroup" aria-label="本轮开关">
 				<OncePanel switches={switchView} once={once} onChange={onOnceChange} />
 			</div>
 			{hasLastAssistant || (canonBound !== null && canonBound !== undefined) ? (
 				<div className="metagroup" aria-label="场景控制">
-					<span className="label metatitle">场景控制</span>
+					<span className="label metatitle">切入下一场</span>
 					{!hasLastAssistant ? null : (
-						<>
-							<div className="scenectl">
-								<button
-									type="button"
-									className="btn sm"
-									disabled={busy}
-									title="直接切换至下一场景，不触发场末记忆整理"
-									onClick={() => {
-										const time = jumpTo.trim();
-										if (time !== "") onJumpToChange("");
-										void onSceneControl(
-											{
-												kind: "scene-cut",
-												...(time === "" ? {} : { time }),
-											},
-											"已切入新场景",
-										);
-									}}
-								>
-									切入新场景
-								</button>
-								<button
-									type="button"
-									className="btn sm"
-									disabled={busy}
-									title="收束当前场景并触发场末记忆整理"
-									onClick={() =>
-										void onSceneControl(
-											{ kind: "end-scene" },
-											"当前场已结束，正在整理记忆",
-										)
-									}
-								>
-									结束当前场
-								</button>
-								<form
-									className="jumpto"
-									onSubmit={(event) => {
+						<form
+							className="scenectl"
+							onSubmit={(event) => {
+								event.preventDefault();
+								submitNextScene();
+							}}
+						>
+							<input
+								className="v4in"
+								aria-label="下一场时间（可选）"
+								placeholder="可选：跳到的时间（如 次日清晨）"
+								value={jumpTo}
+								onChange={(event) => onJumpToChange(event.target.value)}
+								onKeyDown={(event) => {
+									if (event.key === "Enter" && isImeComposing(event)) {
 										event.preventDefault();
-										const time = jumpTo.trim();
-										if (time === "") return;
-										onJumpToChange("");
-										void onSceneControl(
-											{ kind: "jump-time", time },
-											`已跳到${time}`,
-										);
-									}}
-								>
-									<span className="jumpto-label">跳到</span>
-									<input
-										className="v4in"
-										aria-label="跳到的时间"
-										placeholder="某个时间"
-										value={jumpTo}
-										onChange={(event) => onJumpToChange(event.target.value)}
-										onKeyDown={(event) => {
-											if (event.key === "Enter" && isImeComposing(event)) {
-												event.preventDefault();
-											}
-										}}
-									/>
-									<button
-										type="submit"
-										className="btn sm"
-										disabled={busy || jumpTo.trim() === ""}
-									>
-										跳转
-									</button>
-								</form>
-							</div>
-							<span className="metahint">
-								「切入新场景」仅换场；「结束当前场」会同时触发场末记忆整理。
-							</span>
-						</>
+									}
+								}}
+							/>
+							<button
+								type="submit"
+								className="btn gold sm"
+								disabled={busy}
+								title="收束当前场并切入下一场（留空即自然换场并整理记忆，填时间则同步时间跳跃）"
+							>
+								切入下一场
+							</button>
+							<button
+								type="button"
+								className="btn ghost sm"
+								disabled={busy}
+								title="仅标记换场，不触发场末记忆整理"
+								onClick={() => {
+									const time = jumpTo.trim();
+									if (time !== "") onJumpToChange("");
+									void onSceneControl(
+										{
+											kind: "scene-cut",
+											...(time === "" ? {} : { time }),
+										},
+										"已仅换场",
+									);
+								}}
+							>
+								仅换场
+							</button>
+						</form>
 					)}
 					{canonBound === null || canonBound === undefined ? null : (
 						<div className="canonctl" aria-label="原著">

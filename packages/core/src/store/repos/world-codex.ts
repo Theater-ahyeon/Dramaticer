@@ -415,16 +415,29 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 			options.entityId === undefined
 				? null
 				: optionalTrimmedString(options.entityId, "实体 id");
+		const anchorNodeId =
+			options.anchorNodeId === undefined
+				? null
+				: optionalTrimmedString(options.anchorNodeId, "锚点楼层 id");
 		const rows = this.db
 			.prepare(
-				`SELECT id, story_id, source_entity_id, relation_type, target_entity_id,
+				`WITH RECURSIVE ancestors(id) AS (
+					SELECT id FROM nodes WHERE id = @anchorNodeId AND story_id = @storyId
+					UNION ALL
+					SELECT n.parent_id
+					FROM nodes AS n
+					JOIN ancestors AS a ON n.id = a.id
+					WHERE n.parent_id IS NOT NULL AND n.story_id = @storyId
+				)
+				SELECT id, story_id, source_entity_id, relation_type, target_entity_id,
 					note, anchor_node_id, updated_at
 				FROM entity_relations
 				WHERE story_id = @storyId
 					AND (@entityId IS NULL OR source_entity_id = @entityId OR target_entity_id = @entityId)
+					AND (@anchorNodeId IS NULL OR anchor_node_id IS NULL OR anchor_node_id IN (SELECT id FROM ancestors))
 				ORDER BY updated_at DESC, id ASC`,
 			)
-			.all({ storyId, entityId }) as EntityRelationRow[];
+			.all({ storyId, entityId, anchorNodeId }) as EntityRelationRow[];
 		return rows.map(rowToEntityRelation);
 	}
 
@@ -509,7 +522,11 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 
 	listOpenThreads(
 		storyId: string,
-		options: { readonly status?: OpenThreadStatus } = {},
+		options: {
+			readonly status?: OpenThreadStatus;
+			readonly anchorNodeId?: string | null;
+			readonly nodeId?: string | null;
+		} = {},
 	): OpenThread[] {
 		assertNonEmptyString(storyId, "故事 id");
 		if (!this.storyExists(storyId)) {
@@ -518,18 +535,38 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 		if (options.status !== undefined) {
 			assertOpenThreadStatus(options.status);
 		}
+		const branchNodeId = optionalTrimmedString(
+			options.anchorNodeId ?? options.nodeId,
+			"锚点楼层 id",
+		);
 		const rows = this.db
 			.prepare(
-				`SELECT id, story_id, title, status, entity_ids_json, location_entity_id,
+				`WITH RECURSIVE ancestors(id) AS (
+					SELECT id FROM nodes WHERE id = @branchNodeId AND story_id = @storyId
+					UNION ALL
+					SELECT n.parent_id
+					FROM nodes AS n
+					JOIN ancestors AS a ON n.id = a.id
+					WHERE n.parent_id IS NOT NULL AND n.story_id = @storyId
+				)
+				SELECT id, story_id, title, status, entity_ids_json, location_entity_id,
 					source_node_id, resolved_node_id, updated_at
 				FROM open_threads
 				WHERE story_id = @storyId
 					AND (@status IS NULL OR status = @status)
+					AND (
+						@branchNodeId IS NULL
+						OR (
+							(source_node_id IS NULL OR source_node_id IN (SELECT id FROM ancestors))
+							AND (resolved_node_id IS NULL OR resolved_node_id IN (SELECT id FROM ancestors))
+						)
+					)
 				ORDER BY updated_at DESC, id ASC`,
 			)
 			.all({
 				storyId,
 				status: options.status ?? null,
+				branchNodeId,
 			}) as OpenThreadRow[];
 		return rows.map(rowToOpenThread);
 	}

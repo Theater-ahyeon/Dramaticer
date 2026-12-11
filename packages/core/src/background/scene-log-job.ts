@@ -82,8 +82,8 @@ export function selectStridedFloorWindow<T>(
 /** 彻底静态化的场记系统提示词：绝不随 sceneStarts / bits / conditions / parts 变动，锁定 BP1 字节前缀。 */
 const STATIC_SCENE_LOG_SYSTEM_PROMPT = [
 	"你是故事的场记（模式：floor_facts）。回复落定后，只提取目标楼层的硬事实变化并写一条极简记录（目标总输出 150–250 token）。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
-	'{"beat":"试探","states":[{"path":["scene","current","place"],"op":"set","value":"教室","confidence":0.9,"sourceQuote":"原文里的原句"}],"present":["凛"],"sceneEnds":false,"sceneCard":{"present":[{"who":"凛","want":"拿回那封信"}],"change":"凛离开教室，把信交出去"},"bits":[],"conditions":[{"id":"…","matched":true,"reason":"…"}],"options":["我先把信收好","问她刚才去了哪里"],"events":[{"text":"凛把信交给了老师","participants":["凛","老师"],"knowers":["凛","老师"],"importance":0.6,"quote":"原文里的原句"}],"will":[{"kind":"preference","text":"剧情保持轻松","sourceQuote":"玩家原话"}]}',
-	"- 严格按末尾「本轮要求」列出的字段输出；未列出的可选字段（sceneCard、bits、conditions、options、events、will）本轮不要输出。",
+	'{"beat":"试探","states":[{"path":["scene","current","place"],"op":"set","value":"教室","confidence":0.9,"sourceQuote":"原文里的原句"}],"present":["凛"],"sceneEnds":false,"sceneCard":{"present":[{"who":"凛","want":"拿回那封信"}],"change":"凛离开教室，把信交出去"},"options":["我先把信收好","问她刚才去了哪里"],"events":[{"text":"凛把信交给了老师","participants":["凛","老师"],"knowers":["凛","老师"],"importance":0.6,"quote":"原文里的原句"}],"will":[{"kind":"preference","text":"剧情保持轻松","sourceQuote":"玩家原话"}]}',
+	"- 严格按末尾「本轮要求」列出的字段输出；未列出的可选字段（sceneCard、options、events、will）本轮不要输出。",
 	`- beat：目标楼层的节拍标签，一个短语，例如 ${BEAT_EXAMPLES}。`,
 	"- states：只写目标楼层确立的硬状态变化（位置、衣着、伤势、姿态、情绪、状态、持有物、故事时间、线索与卡定义变量）。禁止写入关系情绪弧（affectionInner/affectionOuter/inertia/turningPoint）或软知识（留给场末深线 scene_review）。",
 	"- 易变角色字段（location、outfit、injuries、status、posture、mood）变化时，必须输出该字段的完整新值（禁止在旧值上拼接碎片）；injuries 输出当前全部伤势的字符串数组（痊愈给 []）或按 injuries.<伤势键> 逐条写/删。",
@@ -92,8 +92,6 @@ const STATIC_SCENE_LOG_SYSTEM_PROMPT = [
 	"- present：目标楼层结束时在场的人物名称，用卡里的写法。",
 	"- sceneEnds：目标楼层是否结束了一个场次。",
 	"- sceneCard（仅「本轮要求」列出时输出）：目标楼层开了一个新的场次，写下这一场的场面卡。present 是此刻在场者各自想要什么；change 是这一场结束时应该改变什么。两项都只写局面与人物意图。",
-	"- bits（仅「本轮要求」列出时输出）：目标楼层适合触发的剧情小品 id，只能从给定的列表里选，可以为空数组。",
-	"- conditions（仅「本轮要求」列出时输出）：对给定文本条件的判断，必须为每一条给出恰好一条记录，id 与输入完全一致。",
 	`- options（仅「本轮要求」列出时输出）：玩家下一步可以直接发送的 ${SCENE_LOG_OPTION_MIN} 到 ${SCENE_LOG_OPTION_MAX} 条行动或台词，第一人称，具体到人和物，互不重复，不复述已经发生的事。`,
 	"- events（仅「本轮要求」列出时输出）：目标楼层里之后仍可能被提起的事实性事件，没有就给空数组。knowers 为空数组表示公开；quote 摘自目标楼层正文里的原句。用克制、中性的表述概括。",
 	"- will（仅「本轮要求」列出时输出）：只看最近一条玩家消息里玩家明确说出的、跨楼层仍然有效的偏好（preference）、底线（boundary）或纠正（correction）；角色台词与这一轮的具体行动不算；已经记录过的不要重复；sourceQuote 逐字摘自玩家原话。没有就给空数组。",
@@ -356,23 +354,21 @@ export function createSceneLogHandler(
 			});
 			return;
 		}
-		// 消息按「冷 → 热」排布：纯静态 system (BP1) → 确定性步进窗口内的不可变楼层前缀 (BP3) → 尾部动态快照与本轮要求。
+		// 消息按「冷 → 热」排布：纯静态 system (BP1) → 合并后的不可变楼层历史块 (BP3) → 尾部动态快照与本轮要求。
 		const messages: LlmMessage[] = [
 			{
 				role: "system",
 				content: buildSystemPrompt(extraFields),
 			},
 		];
-		for (let i = 0; i < floors.length; i += 1) {
-			const floor = floors[i];
-			if (floor === undefined) continue;
-			const block = formatFloorBlock(floor);
+		if (floors.length > 0) {
+			const mergedHistory = floors.map(formatFloorBlock).join("\n\n");
 			messages.push({
 				role: "user",
-				content: i === 0 ? `最近楼层的原文：\n${block}` : block,
+				content: `最近楼层的原文：\n${mergedHistory}`,
 			});
 		}
-		const bp3MessageIndex = floors.length > 0 ? floors.length : null;
+		const bp3MessageIndex = floors.length > 0 ? 1 : null;
 		const targetInPrefix = floors.some((floor) => floor.id === node.id);
 		messages.push({
 			role: "user",
@@ -391,14 +387,13 @@ export function createSceneLogHandler(
 				extraFields,
 			}),
 		});
-		const narrowFloorFacts =
-			!effective.options && !effective.events && !effective.will;
 		const result = await client.complete(
 			{
 				messages,
 				model: options.model,
-				maxTokens: narrowFloorFacts ? 320 : 480,
+				maxTokens: 2048,
 				temperature: 0,
+				responseFormat: "json_object",
 				cacheBreakpoints: {
 					bp1MessageIndex: 0,
 					bp2MessageIndex: null,

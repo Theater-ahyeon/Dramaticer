@@ -18,14 +18,15 @@ import {
 } from "@dramaticer/core";
 import type {
 	ParseWorldsmithSkillResponse,
+	WorldsmithActiveTurnStatusView,
 	WorldsmithCancelResponse,
 	WorldsmithDeleteResponse,
 	WorldsmithFinalizeResult,
 	WorldsmithSessionListResponse,
 	WorldsmithSessionView,
-	WorldsmithSseEventMap,
 } from "@dramaticer/protocol";
 import type { AssistantRuntimeManager } from "./assistant-runtime.js";
+import { resolveResumeFromSeq, wantsSseStream } from "./detached-stream-hub.js";
 import { HttpError, sendJson } from "./http.js";
 import {
 	assertKnownKeys,
@@ -45,63 +46,12 @@ import {
 } from "./routes-export.js";
 import { toStoryView } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
-import { createSseStream } from "./sse.js";
+import {
+	WorldsmithRunCoordinator,
+	type WorldsmithStreamSession,
+} from "./worldsmith-runs.js";
 
-interface ActiveWorldsmithRun {
-	readonly controller: AbortController;
-	readonly finished: Promise<void>;
-}
-
-export class WorldsmithRunCoordinator {
-	readonly #active = new Map<string, ActiveWorldsmithRun>();
-
-	begin(sessionId: string): {
-		readonly signal: AbortSignal;
-		abort(): void;
-		release(): void;
-	} | null {
-		if (this.#active.has(sessionId)) return null;
-		const controller = new AbortController();
-		const finished = Promise.withResolvers<void>();
-		this.#active.set(sessionId, { controller, finished: finished.promise });
-		let released = false;
-		return {
-			signal: controller.signal,
-			abort: () => {
-				if (!controller.signal.aborted) {
-					controller.abort(new Error("用户中断"));
-				}
-			},
-			release: () => {
-				if (released) return;
-				released = true;
-				this.#active.delete(sessionId);
-				finished.resolve();
-			},
-		};
-	}
-
-	async cancel(sessionId: string): Promise<boolean> {
-		const active = this.#active.get(sessionId);
-		if (active === undefined) return false;
-		if (!active.controller.signal.aborted) {
-			active.controller.abort(new Error("用户中断"));
-		}
-		await active.finished.catch(() => {});
-		return true;
-	}
-
-	async abortAll(): Promise<void> {
-		const pending: Promise<void>[] = [];
-		for (const active of this.#active.values()) {
-			if (!active.controller.signal.aborted) {
-				active.controller.abort(new Error("服务端关闭"));
-			}
-			pending.push(active.finished);
-		}
-		await Promise.allSettled(pending);
-	}
-}
+export { WorldsmithRunCoordinator, type WorldsmithStreamSession };
 
 function toSessionView(session: WorldsmithSession): WorldsmithSessionView {
 	return session;
@@ -207,6 +157,9 @@ export async function handleWorldsmithRequest(
 		const view: WorldsmithSessionView = toSessionView(
 			requireSession(options.store, session.id),
 		);
+		options.eventHub?.publish("worldsmith.updated", {
+			detail: { sessionId: view.id, action: "created" },
+		});
 		sendJson(res, 201, view);
 		return;
 	}
@@ -230,6 +183,9 @@ export async function handleWorldsmithRequest(
 				id: sessionId,
 				deleted,
 			};
+			options.eventHub?.publish("worldsmith.updated", {
+				detail: { sessionId, action: "deleted" },
+			});
 			sendJson(res, 200, deletedView);
 			return;
 		}
@@ -272,7 +228,42 @@ export async function handleWorldsmithRequest(
 				? { draft: body.draft as WorldsmithDraftPatch }
 				: {}),
 		});
-		sendJson(res, 200, toSessionView(updated));
+		options.eventHub?.publish("worldsmith.updated", {
+			detail: { sessionId, action: "updated" },
+		});
+		const updatedView: WorldsmithSessionView = toSessionView(updated);
+		sendJson(res, 200, updatedView);
+		return;
+	}
+
+	if (parts.length === 5 && fourth === "turns" && parts[4] === "active") {
+		requireMethod(method, ["GET"]);
+		requireSession(options.store, sessionId);
+		if (wantsSseStream(req, url)) {
+			const attached = await runs.attachStream(
+				sessionId,
+				res,
+				resolveResumeFromSeq(req, url),
+			);
+			if (!attached) {
+				throw new HttpError(404, "not_found", "当前没有可续接的创世工坊流");
+			}
+			return;
+		}
+		const statusView: WorldsmithActiveTurnStatusView =
+			runs.getStatus(sessionId);
+		sendJson(res, 200, statusView);
+		return;
+	}
+
+	if (parts.length === 5 && fourth === "turns" && parts[4] === "abort") {
+		requireMethod(method, ["POST"]);
+		requireSession(options.store, sessionId);
+		const view = await runs.abortSession(sessionId);
+		options.eventHub?.publish("worldsmith.updated", {
+			detail: { sessionId, action: "aborted", status: view.status },
+		});
+		sendJson(res, 200, view);
 		return;
 	}
 
@@ -317,74 +308,85 @@ export async function handleWorldsmithRequest(
 			});
 		}
 		const resolvedRuntime = await assistantRuntime.get({ modelAlias });
-		const ticket = runs.begin(sessionId);
-		if (ticket === null) {
+		const stream = runs.beginSession(sessionId, {
+			heartbeatMs: options.heartbeatMs,
+			now: options.now,
+		});
+		if (stream === null) {
 			throw new HttpError(409, "conflict", "当前创世工坊对话仍在运行中");
 		}
-		const sse = createSseStream<WorldsmithSseEventMap>(res);
-		const heartbeat = setInterval(() => {
-			sse.comment("ping");
-		}, options.heartbeatMs);
-		req.on("close", () => {
-			if (!res.writableEnded) {
-				ticket.abort();
-			}
+		options.eventHub?.publish("worldsmith.updated", {
+			detail: { sessionId, action: "turn_started" },
 		});
-		try {
-			await runWorldsmithTurn({
-				store: options.store,
-				sessionId,
-				userText: text,
-				client: resolvedRuntime.client,
-				model: resolvedRuntime.modelAlias,
-				maxTokens: resolvedRuntime.maxTokens,
-				toolTransport: resolvedRuntime.toolTransport,
-				thinking,
-				reasoning: thinking,
-				signal: ticket.signal,
-				onEvent(ev) {
-					switch (ev.event) {
-						case "status":
-							sse.send("status", { status: ev.status });
-							break;
-						case "token":
-							sse.send("token", { delta: ev.delta });
-							break;
-						case "thinking":
-							sse.send("thinking", { delta: ev.delta });
-							break;
-						case "tool_start":
-							sse.send("tool_start", { name: ev.name, detail: ev.detail });
-							break;
-						case "tool_done":
-							sse.send("tool_done", {
-								name: ev.name,
-								ok: ev.ok,
-								error: ev.error,
-							});
-							break;
-						case "draft_updated":
-							sse.send("draft_updated", { draft: ev.draft });
-							break;
-						case "done":
-							sse.send("done", { session: ev.session, message: ev.message });
-							break;
-						case "error":
-							sse.send("error", { message: ev.message });
-							break;
-					}
-				},
-			});
-		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
-			if (!sse.closed) {
-				sse.send("error", { message });
+		void (async () => {
+			let terminalStatus: "completed" | "aborted" | "error" = "completed";
+			let emittedError = false;
+			try {
+				await runWorldsmithTurn({
+					store: options.store,
+					sessionId,
+					userText: text,
+					client: resolvedRuntime.client,
+					model: resolvedRuntime.modelAlias,
+					maxTokens: resolvedRuntime.maxTokens,
+					toolTransport: resolvedRuntime.toolTransport,
+					thinking,
+					reasoning: thinking,
+					signal: stream.signal,
+					onEvent(ev) {
+						switch (ev.event) {
+							case "status":
+								stream.emit("status", { status: ev.status });
+								break;
+							case "token":
+								stream.emit("token", { delta: ev.delta });
+								break;
+							case "thinking":
+								stream.emit("thinking", { delta: ev.delta });
+								break;
+							case "tool_start":
+								stream.emit("tool_start", { name: ev.name, detail: ev.detail });
+								break;
+							case "tool_done":
+								stream.emit("tool_done", {
+									name: ev.name,
+									ok: ev.ok,
+									error: ev.error,
+								});
+								break;
+							case "draft_updated":
+								stream.emit("draft_updated", { draft: ev.draft });
+								break;
+							case "done":
+								stream.emit("done", {
+									session: ev.session,
+									message: ev.message,
+								});
+								break;
+							case "error":
+								emittedError = true;
+								terminalStatus = stream.signal.aborted ? "aborted" : "error";
+								stream.emit("error", { message: ev.message });
+								break;
+						}
+					},
+				});
+			} catch (error) {
+				terminalStatus = stream.signal.aborted ? "aborted" : "error";
+				if (!emittedError) {
+					const message =
+						error instanceof Error ? error.message : String(error);
+					stream.emit("error", { message });
+				}
+			} finally {
+				const finalStatus = stream.signal.aborted ? "aborted" : terminalStatus;
+				stream.finish(finalStatus);
+				options.eventHub?.publish("worldsmith.updated", {
+					detail: { sessionId, action: "turn_finished", status: finalStatus },
+				});
 			}
-		} finally {
-			clearInterval(heartbeat);
-			ticket.release();
-			sse.close();
-		}
+		})();
+		await stream.attach(res, 0);
 		return;
 	}
 
@@ -397,6 +399,9 @@ export async function handleWorldsmithRequest(
 			session: toSessionView(session),
 			cancelled,
 		};
+		options.eventHub?.publish("worldsmith.updated", {
+			detail: { sessionId, action: "cancelled", cancelled },
+		});
 		sendJson(res, 200, view);
 		return;
 	}
@@ -455,6 +460,10 @@ export async function handleWorldsmithRequest(
 				session: toSessionView(materialized.session),
 				story: toStoryView(materialized.story, options.store),
 			};
+			options.eventHub?.publish("worldsmith.updated", {
+				storyId: materialized.story.id,
+				detail: { sessionId, action: "finalized" },
+			});
 			sendJson(res, 201, result);
 			return;
 		} catch (error) {

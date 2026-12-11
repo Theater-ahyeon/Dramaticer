@@ -4,7 +4,7 @@ import type {
 	NodeImage,
 	TtsAttributedParagraph,
 } from "@dramaticer/protocol";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import { BlockContent } from "../components/chat/BlockContent";
 import { FloorImage } from "./FloorImages";
 import {
@@ -13,28 +13,24 @@ import {
 	optionLinesOf,
 	plainTextOf,
 } from "./blocks";
+import {
+	type CompiledEntityMatcher,
+	matchEntitiesInText,
+	segmentTextWithEntities,
+} from "./entity-matcher";
 import { isDialogueLine } from "./prose";
+import {
+	PROSE_HR_RE,
+	foldedTagLabel,
+	parseBubbleDialogueLine,
+	parseSceneMarkerLine,
+	shouldSkipProseLine,
+	splitUnparsedMetaTags,
+	stripUnclosedStreamingMeta,
+} from "./prose-meta";
+import { speakerHueIndex, speakerInitial } from "./reading-style";
 
-/** 导入记录里未被正则消费的元信息/补丁标签：仅在派生显示视图里折叠或清洗，不修改原文。 */
-const FOLDABLE_RAW_BLOCK_RE =
-	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|选择|[\w-]*planning[\w~-]*)[^>]*>([\s\S]*?)<\/\1>|<StatusPlaceHolderImpl\s*\/?>/gi;
-
-const FOLDABLE_OPEN_TAIL_RE =
-	/<(UpdateVariable|JSONPatch|analysis|progress|tucao|advice|thinking|think|reasoning|thought|bbs_end|current_event|status_block|选择|[\w-]*planning[\w~-]*)[^>]*>[\s\S]*$/i;
-
-/** 流式生成中途：隐藏尚未闭合的末尾元信息/思考标签，避免原始 XML 闪屏。 */
-export function stripUnclosedStreamingMeta(text: string): string {
-	// 先移走已闭合的块再检查尾部是否有未闭合开标签。
-	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
-	let cursor = 0;
-	for (const match of text.matchAll(FOLDABLE_RAW_BLOCK_RE)) {
-		cursor = (match.index ?? 0) + match[0].length;
-	}
-	const tail = text.slice(cursor);
-	const unclosed = FOLDABLE_OPEN_TAIL_RE.exec(tail);
-	if (unclosed === null) return text;
-	return text.slice(0, cursor + unclosed.index);
-}
+export { stripUnclosedStreamingMeta };
 
 const INLINE_TOKEN_RE =
 	/<ruby>((?:[^<>\n]|<rp>[^<>\n]*<\/rp>|<rt>[^<>\n]+<\/rt>)+)<\/ruby>|\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/gi;
@@ -113,13 +109,108 @@ function stripRubyForSpeech(text: string): string {
 	});
 }
 
+export type ProseEntityClickHandler = (
+	entityId: string,
+	anchorEl: HTMLElement,
+) => void;
+
+/** 仅用于派生显示（I8）：为匹配到的实体词条包裹可交互下划线按钮，严格保留精确原文偏移。 */
+function renderPlainWithEntities(
+	text: string,
+	rawStart: number,
+	keyPrefix: string,
+	entityMatcher?: CompiledEntityMatcher | null,
+	onEntityClick?: ProseEntityClickHandler,
+): ReactNode {
+	if (
+		entityMatcher === undefined ||
+		entityMatcher === null ||
+		entityMatcher.size === 0
+	) {
+		return text;
+	}
+	const segments = segmentTextWithEntities(text, entityMatcher);
+	if (segments.length === 0) return text;
+	if (segments.length === 1 && segments[0]?.kind === "text") return text;
+	return segments.map((seg) => {
+		if (seg.kind === "text") {
+			return (
+				<span
+					key={`${keyPrefix}-et-${rawStart + seg.start}`}
+					data-raw-start={rawStart + seg.start}
+					data-raw-end={rawStart + seg.end}
+				>
+					{seg.text}
+				</span>
+			);
+		}
+		const { match } = seg;
+		return (
+			<button
+				type="button"
+				key={`${keyPrefix}-em-${rawStart + match.start}-${match.entityId}`}
+				className="prose-entity-link"
+				data-entity-id={match.entityId}
+				data-entity-kind={match.kind}
+				data-raw-start={rawStart + match.start}
+				data-raw-end={rawStart + match.end}
+				onClick={(event) => {
+					if ((window.getSelection()?.toString() ?? "") !== "") return;
+					event.stopPropagation();
+					onEntityClick?.(match.entityId, event.currentTarget);
+				}}
+			>
+				{match.matchedText}
+			</button>
+		);
+	});
+}
+
+function renderSpanOrEntities(
+	text: string,
+	rawStart: number,
+	key: string,
+	entityMatcher?: CompiledEntityMatcher | null,
+	onEntityClick?: ProseEntityClickHandler,
+): ReactNode {
+	const rendered = renderPlainWithEntities(
+		text,
+		rawStart,
+		key,
+		entityMatcher,
+		onEntityClick,
+	);
+	if (typeof rendered === "string") {
+		return (
+			<span
+				key={key}
+				data-raw-start={rawStart}
+				data-raw-end={rawStart + text.length}
+			>
+				{rendered}
+			</span>
+		);
+	}
+	return <Fragment key={key}>{rendered}</Fragment>;
+}
+
 function renderRubyOnly(
 	text: string,
 	rawStart: number,
 	keyPrefix: string,
+	entityMatcher?: CompiledEntityMatcher | null,
+	onEntityClick?: ProseEntityClickHandler,
 ): ReactNode {
 	WHITELISTED_RUBY_RE.lastIndex = 0;
-	if (!WHITELISTED_RUBY_RE.test(text)) return text;
+	if (!WHITELISTED_RUBY_RE.test(text)) {
+		return renderPlainWithEntities(
+			text,
+			rawStart,
+			keyPrefix,
+			entityMatcher,
+			onEntityClick,
+		);
+	}
 	WHITELISTED_RUBY_RE.lastIndex = 0;
 	const parts: ReactNode[] = [];
 	let cursor = 0;
@@ -139,13 +230,13 @@ function renderRubyOnly(
 		if (rubyNodes === null) continue;
 		if (idx > cursor) {
 			parts.push(
-				<span
-					key={`${keyPrefix}-t-${partIndex}`}
-					data-raw-start={rawStart + cursor}
-					data-raw-end={rawStart + idx}
-				>
-					{text.slice(cursor, idx)}
-				</span>,
+				renderSpanOrEntities(
+					text.slice(cursor, idx),
+					rawStart + cursor,
+					`${keyPrefix}-t-${partIndex}`,
+					entityMatcher,
+					onEntityClick,
+				),
 			);
 			partIndex += 1;
 		}
@@ -161,24 +252,45 @@ function renderRubyOnly(
 		partIndex += 1;
 		cursor = idx + full.length;
 	}
-	if (parts.length === 0) return text;
+	if (parts.length === 0) {
+		return renderPlainWithEntities(
+			text,
+			rawStart,
+			keyPrefix,
+			entityMatcher,
+			onEntityClick,
+		);
+	}
 	if (cursor < text.length) {
 		parts.push(
-			<span
-				key={`${keyPrefix}-t-${partIndex}`}
-				data-raw-start={rawStart + cursor}
-				data-raw-end={rawStart + text.length}
-			>
-				{text.slice(cursor)}
-			</span>,
+			renderSpanOrEntities(
+				text.slice(cursor),
+				rawStart + cursor,
+				`${keyPrefix}-t-${partIndex}`,
+				entityMatcher,
+				onEntityClick,
+			),
 		);
 	}
 	return parts;
 }
 
-function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
+function renderInlineProse(
+	trimmed: string,
+	rawStart: number,
+	entityMatcher?: CompiledEntityMatcher | null,
+	onEntityClick?: ProseEntityClickHandler,
+): ReactNode {
 	INLINE_TOKEN_RE.lastIndex = 0;
-	if (!INLINE_TOKEN_RE.test(trimmed)) return trimmed;
+	if (!INLINE_TOKEN_RE.test(trimmed)) {
+		return renderPlainWithEntities(
+			trimmed,
+			rawStart,
+			"plain",
+			entityMatcher,
+			onEntityClick,
+		);
+	}
 	INLINE_TOKEN_RE.lastIndex = 0;
 	const parts: ReactNode[] = [];
 	let cursor = 0;
@@ -195,13 +307,13 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 			if (rubyNodes === null) continue;
 			if (idx > cursor) {
 				parts.push(
-					<span
-						key={`t-${partIndex}`}
-						data-raw-start={rawStart + cursor}
-						data-raw-end={rawStart + idx}
-					>
-						{trimmed.slice(cursor, idx)}
-					</span>,
+					renderSpanOrEntities(
+						trimmed.slice(cursor, idx),
+						rawStart + cursor,
+						`t-${partIndex}`,
+						entityMatcher,
+						onEntityClick,
+					),
 				);
 				partIndex += 1;
 			}
@@ -221,13 +333,13 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 		if (idx > cursor) {
 			const plain = trimmed.slice(cursor, idx);
 			parts.push(
-				<span
-					key={`t-${partIndex}`}
-					data-raw-start={rawStart + cursor}
-					data-raw-end={rawStart + idx}
-				>
-					{plain}
-				</span>,
+				renderSpanOrEntities(
+					plain,
+					rawStart + cursor,
+					`t-${partIndex}`,
+					entityMatcher,
+					onEntityClick,
+				),
 			);
 			partIndex += 1;
 		}
@@ -239,7 +351,15 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 					data-raw-start={innerStart}
 					data-raw-end={innerStart + match[2].length}
 				>
-					<em>{renderRubyOnly(match[2], innerStart, `bi-${partIndex}`)}</em>
+					<em>
+						{renderRubyOnly(
+							match[2],
+							innerStart,
+							`bi-${partIndex}`,
+							entityMatcher,
+							onEntityClick,
+						)}
+					</em>
 				</strong>,
 			);
 		} else if (match[3] !== undefined) {
@@ -250,7 +370,13 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 					data-raw-start={innerStart}
 					data-raw-end={innerStart + match[3].length}
 				>
-					{renderRubyOnly(match[3], innerStart, `b-${partIndex}`)}
+					{renderRubyOnly(
+						match[3],
+						innerStart,
+						`b-${partIndex}`,
+						entityMatcher,
+						onEntityClick,
+					)}
 				</strong>,
 			);
 		} else if (match[4] !== undefined) {
@@ -261,7 +387,13 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 					data-raw-start={innerStart}
 					data-raw-end={innerStart + match[4].length}
 				>
-					{renderRubyOnly(match[4], innerStart, `i-${partIndex}`)}
+					{renderRubyOnly(
+						match[4],
+						innerStart,
+						`i-${partIndex}`,
+						entityMatcher,
+						onEntityClick,
+					)}
 				</em>,
 			);
 		} else if (match[5] !== undefined) {
@@ -272,7 +404,13 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 					data-raw-start={innerStart}
 					data-raw-end={innerStart + match[5].length}
 				>
-					{renderRubyOnly(match[5], innerStart, `d-${partIndex}`)}
+					{renderRubyOnly(
+						match[5],
+						innerStart,
+						`d-${partIndex}`,
+						entityMatcher,
+						onEntityClick,
+					)}
 				</del>,
 			);
 		} else if (match[6] !== undefined) {
@@ -291,95 +429,27 @@ function renderInlineProse(trimmed: string, rawStart: number): ReactNode {
 		partIndex += 1;
 		cursor = idx + full.length;
 	}
-	if (parts.length === 0) return trimmed;
+	if (parts.length === 0) {
+		return renderPlainWithEntities(
+			trimmed,
+			rawStart,
+			"plain",
+			entityMatcher,
+			onEntityClick,
+		);
+	}
 	if (cursor < trimmed.length) {
 		parts.push(
-			<span
-				key={`t-${partIndex}`}
-				data-raw-start={rawStart + cursor}
-				data-raw-end={rawStart + trimmed.length}
-			>
-				{trimmed.slice(cursor)}
-			</span>,
+			renderSpanOrEntities(
+				trimmed.slice(cursor),
+				rawStart + cursor,
+				`t-${partIndex}`,
+				entityMatcher,
+				onEntityClick,
+			),
 		);
 	}
 	return parts;
-}
-
-function foldedTagLabel(tag: string): string {
-	const low = tag.toLowerCase();
-	if (low === "updatevariable" || low === "jsonpatch") return "状态更新记录";
-	if (low === "progress") return "本轮进度摘要";
-	if (
-		low === "analysis" ||
-		low.includes("planning") ||
-		low === "thinking" ||
-		low === "think" ||
-		low === "reasoning" ||
-		low === "thought"
-	) {
-		return "思考与规划";
-	}
-	if (low === "tucao") return "作者附注";
-	if (low === "advice") return "剧情建议";
-	if (low === "bbs_end") return "时间戳记";
-	if (low === "current_event" || low === "status_block") return "当前事件状态";
-	return tag;
-}
-
-interface TextSlice {
-	readonly kind: "plain" | "fold" | "choices" | "skip";
-	readonly text: string;
-	readonly rawStart: number;
-	readonly tag?: string;
-}
-
-function splitUnparsedMetaTags(text: string, baseOffset: number): TextSlice[] {
-	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
-	if (!FOLDABLE_RAW_BLOCK_RE.test(text)) {
-		return [{ kind: "plain", text, rawStart: baseOffset }];
-	}
-	FOLDABLE_RAW_BLOCK_RE.lastIndex = 0;
-	const out: TextSlice[] = [];
-	let cursor = 0;
-	for (const match of text.matchAll(FOLDABLE_RAW_BLOCK_RE)) {
-		const idx = match.index ?? 0;
-		if (idx > cursor) {
-			out.push({
-				kind: "plain",
-				text: text.slice(cursor, idx),
-				rawStart: baseOffset + cursor,
-			});
-		}
-		const tag = match[1];
-		const inner = match[2] ?? "";
-		if (tag === undefined) {
-			out.push({ kind: "skip", text: "", rawStart: baseOffset + idx });
-		} else if (tag === "选择") {
-			out.push({
-				kind: "choices",
-				text: inner,
-				rawStart: baseOffset + idx,
-				tag,
-			});
-		} else {
-			out.push({
-				kind: "fold",
-				text: inner.trim(),
-				rawStart: baseOffset + idx,
-				tag,
-			});
-		}
-		cursor = idx + match[0].length;
-	}
-	if (cursor < text.length) {
-		out.push({
-			kind: "plain",
-			text: text.slice(cursor),
-			rawStart: baseOffset + cursor,
-		});
-	}
-	return out;
 }
 
 interface ParagraphCursor {
@@ -403,19 +473,11 @@ export interface SpeakableParagraph {
 	readonly text: string;
 }
 
-const LONE_META_TAG_RE =
-	/^<\/?(?:UpdateVariable|JSONPatch|analysis|progress|tucao|advice|bbs_end|current_event|status_block|StatusPlaceHolderImpl|选择|[\w-]*planning[\w~-]*)\s*\/?>$/i;
-const PROSE_HR_RE = /^(?:---+|\*\*\*+|___+)$/;
-
 function extractLineSpeechText(trimmed: string): string {
-	const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
-	if (headingMatch?.[2] !== undefined)
-		return stripRubyForSpeech(headingMatch[2]);
-	const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
-	if (quoteMatch?.[1] !== undefined) return stripRubyForSpeech(quoteMatch[1]);
-	const listMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
-	if (listMatch?.[1] !== undefined) return stripRubyForSpeech(listMatch[1]);
-	return stripRubyForSpeech(trimmed);
+	const bubble = parseBubbleDialogueLine(trimmed);
+	if (bubble !== null) return stripRubyForSpeech(bubble.dialogue);
+	const m = /^(?:#{2,4}\s+|>\s?|[-*•]\s+)(.+)$/.exec(trimmed);
+	return stripRubyForSpeech(m?.[1] ?? trimmed);
 }
 
 /** 按与正文渲染完全一致的段落序号提取当前楼层可朗读段落（纯派生，不修改原文 I8）。 */
@@ -438,7 +500,11 @@ export function extractSpeakableParagraphs(
 							continue;
 						}
 						if (inFence) continue;
-						if (LONE_META_TAG_RE.test(trimmed) || PROSE_HR_RE.test(trimmed)) {
+						if (
+							shouldSkipProseLine(trimmed) ||
+							PROSE_HR_RE.test(trimmed) ||
+							parseSceneMarkerLine(trimmed) !== null
+						) {
 							continue;
 						}
 						count += 1;
@@ -471,6 +537,8 @@ function buildProseElements(
 		readonly renderImage: (image: NodeImage) => ReactNode;
 		readonly onChooseOption?: (text: string) => void;
 		readonly tts?: ProseTtsProps;
+		readonly entityMatcher?: CompiledEntityMatcher | null;
+		readonly onEntityClick?: ProseEntityClickHandler;
 	},
 ): ReactNode[] {
 	const out: ReactNode[] = [];
@@ -581,11 +649,21 @@ function buildProseElements(
 						fenceLines.push(segment);
 						continue;
 					}
-					// 孤立的未闭合元标签行（如截断聊天里残留的 </progress> / </JSONPatch>）隐藏，不污染阅读。
-					if (LONE_META_TAG_RE.test(trimmed)) {
+					if (shouldSkipProseLine(trimmed)) continue;
+					const sceneLabel = parseSceneMarkerLine(trimmed);
+					if (sceneLabel !== null) {
+						out.push(
+							<div
+								key={`${key}-sc-${lineIndex}`}
+								className="prose-scene-tag"
+								data-non-prose="true"
+							>
+								{sceneLabel}
+							</div>,
+						);
+						lineIndex += 1;
 						continue;
 					}
-					// 场景分隔线（--- / *** / ___）
 					if (PROSE_HR_RE.test(trimmed)) {
 						out.push(
 							<hr
@@ -601,12 +679,56 @@ function buildProseElements(
 					const rawEnd = rawStart + trimmed.length;
 					position.count += 1;
 					const paragraphIndex = position.count;
+					const bubble = parseBubbleDialogueLine(trimmed);
 					const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
 					const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
 					const listMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
 					let pElement: ReactNode;
 					let ttsText = trimmed;
-					if (headingMatch !== null && headingMatch[2] !== undefined) {
+					if (bubble !== null) {
+						const dlgStart = rawStart + bubble.dialogueOffsetInLine;
+						const dlgEnd = dlgStart + bubble.dialogue.length;
+						const isThought = bubble.kind === "thought";
+						ttsText = bubble.dialogue;
+						pElement = (
+							<p
+								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
+								className={
+									isThought ? "dlg prose-bubble muted" : "dlg prose-bubble"
+								}
+								data-speaker-hue={speakerHueIndex(bubble.speaker)}
+								data-raw-start={dlgStart}
+								data-raw-end={dlgEnd}
+							>
+								<span className="prose-bubble-meta" data-non-prose="true">
+									<span className="prose-speaker-seal" aria-hidden="true">
+										{speakerInitial(bubble.speaker)}
+									</span>
+									<strong className="prose-bubble-speaker">
+										{bubble.speaker}
+									</strong>
+									{bubble.mood.length > 0 ? (
+										<span className="prose-bubble-mood">{bubble.mood}</span>
+									) : null}
+								</span>
+								<span
+									className="prose-bubble-text"
+									style={isThought ? { fontStyle: "italic" } : undefined}
+									data-raw-start={dlgStart}
+									data-raw-end={dlgEnd}
+								>
+									{isThought ? "（" : "「"}
+									{renderInlineProse(
+										bubble.dialogue,
+										dlgStart,
+										ctx.entityMatcher,
+										ctx.onEntityClick,
+									)}
+									{isThought ? "）" : "」"}
+								</span>
+							</p>
+						);
+					} else if (headingMatch !== null && headingMatch[2] !== undefined) {
 						const offset = headingMatch[0].length - headingMatch[2].length;
 						ttsText = headingMatch[2];
 						pElement = (
@@ -616,7 +738,12 @@ function buildProseElements(
 								data-raw-start={rawStart + offset}
 								data-raw-end={rawEnd}
 							>
-								{renderInlineProse(headingMatch[2], rawStart + offset)}
+								{renderInlineProse(
+									headingMatch[2],
+									rawStart + offset,
+									ctx.entityMatcher,
+									ctx.onEntityClick,
+								)}
 							</h4>
 						);
 					} else if (quoteMatch !== null && quoteMatch[1] !== undefined) {
@@ -628,7 +755,12 @@ function buildProseElements(
 								className="prose-quote"
 							>
 								<p data-raw-start={rawStart + offset} data-raw-end={rawEnd}>
-									{renderInlineProse(quoteMatch[1], rawStart + offset)}
+									{renderInlineProse(
+										quoteMatch[1],
+										rawStart + offset,
+										ctx.entityMatcher,
+										ctx.onEntityClick,
+									)}
 								</p>
 							</blockquote>
 						);
@@ -642,18 +774,51 @@ function buildProseElements(
 								data-raw-start={rawStart + offset}
 								data-raw-end={rawEnd}
 							>
-								{renderInlineProse(listMatch[1], rawStart + offset)}
+								{renderInlineProse(
+									listMatch[1],
+									rawStart + offset,
+									ctx.entityMatcher,
+									ctx.onEntityClick,
+								)}
 							</p>
 						);
 					} else {
+						const isDlg = isDialogueLine(trimmed);
+						const detectedSpeaker =
+							isDlg &&
+							ctx.entityMatcher !== undefined &&
+							ctx.entityMatcher !== null
+								? (matchEntitiesInText(trimmed, ctx.entityMatcher, {
+										maxMatches: 3,
+									}).find((m) => m.kind === "character")?.entityName ?? null)
+								: null;
 						pElement = (
 							<p
 								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
-								className={isDialogueLine(trimmed) ? "dlg" : undefined}
+								className={isDlg ? "dlg" : undefined}
+								data-speaker-hue={
+									detectedSpeaker !== null
+										? speakerHueIndex(detectedSpeaker)
+										: undefined
+								}
 								data-raw-start={rawStart}
 								data-raw-end={rawEnd}
 							>
-								{renderInlineProse(trimmed, rawStart)}
+								{detectedSpeaker !== null ? (
+									<span
+										className="prose-speaker-seal"
+										data-non-prose="true"
+										aria-hidden="true"
+									>
+										{speakerInitial(detectedSpeaker)}
+									</span>
+								) : null}
+								{renderInlineProse(
+									trimmed,
+									rawStart,
+									ctx.entityMatcher,
+									ctx.onEntityClick,
+								)}
 							</p>
 						);
 					}
@@ -846,6 +1011,8 @@ export function Prose({
 	onChooseOption,
 	cursor,
 	tts,
+	entityMatcher,
+	onEntityClick,
 }: {
 	readonly items: readonly DisplayedContent[];
 	readonly nodeId: string | null;
@@ -859,6 +1026,9 @@ export function Prose({
 	readonly cursor?: ParagraphCursor;
 	/** 仅在开启逐段朗读时传入，不改变 `<p>` 内文字偏移。 */
 	readonly tts?: ProseTtsProps;
+	/** 正文实体高亮匹配器（严格展示派生 I8，不修改原文）。 */
+	readonly entityMatcher?: CompiledEntityMatcher | null;
+	readonly onEntityClick?: ProseEntityClickHandler;
 }) {
 	const root = cursor === undefined;
 	const position = cursor ?? { count: 0, rawOffset: 0 };
@@ -886,6 +1056,8 @@ export function Prose({
 		renderImage,
 		onChooseOption,
 		tts,
+		entityMatcher,
+		onEntityClick,
 	});
 
 	return (

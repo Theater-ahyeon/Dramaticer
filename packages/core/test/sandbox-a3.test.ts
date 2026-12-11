@@ -16,6 +16,15 @@ describe("A3 单故事 allowDynamicEval 策略与 CSP（I18）", () => {
 		expect(defaultCsp).not.toContain("'unsafe-eval'");
 		expect(defaultCsp).toContain("connect-src 'none'");
 
+		const defaultDirectives = Object.fromEntries(
+			defaultCsp.split(";").map((part) => {
+				const trimmed = part.trim();
+				const idx = trimmed.indexOf(" ");
+				return [trimmed.slice(0, idx), trimmed.slice(idx + 1)];
+			}),
+		);
+		expect(defaultDirectives["script-src"]).not.toContain("blob:");
+
 		const evalCsp = buildSandboxContentSecurityPolicy({
 			cdn: ["example.org"],
 			localAssetOrigin: "http://127.0.0.1:4517",
@@ -30,6 +39,7 @@ describe("A3 单故事 allowDynamicEval 策略与 CSP（I18）", () => {
 			}),
 		);
 		expect(directives["script-src"]).toContain("'unsafe-eval'");
+		expect(directives["script-src"]).toContain("blob:");
 		expect(directives["script-src"]).toContain("https://example.org");
 		expect(directives["connect-src"]).toBe("'none'");
 		expect(directives["connect-src"]).not.toContain("/sandbox-assets/");

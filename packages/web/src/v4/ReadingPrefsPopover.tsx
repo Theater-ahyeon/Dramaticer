@@ -1,4 +1,20 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+	onWorldPulseEnabledChange,
+	setWorldPulseEnabled,
+	storedWorldPulseEnabled,
+} from "./WorldPulseStrip";
+import { useOverlayEscape } from "./overlay-stack";
+import {
+	READING_STYLE_OPTIONS,
+	type ReadingStyle,
+	onAutoHideHeaderChange,
+	onReadingStyleChange,
+	setAutoHideHeader,
+	setReadingStyle,
+	storedAutoHideHeader,
+	storedReadingStyle,
+} from "./reading-style";
 import {
 	ACCENT_PRESETS,
 	type AccentPreset,
@@ -11,20 +27,21 @@ import {
 	type ReadingPrefs,
 	type ReadingSize,
 	type ReadingWidth,
-	cancelAccentPreview,
 	commitAccent,
 	onAccentChange,
 	onDisplayThemeChange,
 	onLowPowerChange,
+	onProseEntityLinksChange,
 	onReadingPrefsChange,
-	previewAccent,
 	resetReadingPrefs,
 	setDisplayTheme,
 	setLowPower,
+	setProseEntityLinks,
 	setReadingPrefs,
 	storedAccent,
 	storedDisplayTheme,
 	storedLowPower,
+	storedProseEntityLinks,
 	storedReadingPrefs,
 } from "./stage";
 
@@ -84,44 +101,36 @@ export function ReadingPrefsPopover({
 	const [displayTheme, setDisplayThemeState] =
 		useState<DisplayTheme>(storedDisplayTheme);
 	const [lowPower, setLowPowerState] = useState<boolean>(storedLowPower);
-	const [committedAccent, setCommittedAccent] =
-		useState<AccentPreset>(storedAccent);
+	const [proseEntityLinks, setProseEntityLinksState] = useState<boolean>(
+		storedProseEntityLinks,
+	);
+	const [worldPulseOn, setWorldPulseOnState] = useState<boolean>(
+		storedWorldPulseEnabled,
+	);
+	const [readingStyle, setReadingStyleState] =
+		useState<ReadingStyle>(storedReadingStyle);
+	const [autoHideHeader, setAutoHideHeaderState] =
+		useState<boolean>(storedAutoHideHeader);
 	const [activeAccent, setActiveAccent] = useState<AccentPreset>(storedAccent);
 	const boxRef = useRef<HTMLDivElement | null>(null);
 
 	useEffect(() => onReadingPrefsChange(setPrefs), []);
 	useEffect(() => onDisplayThemeChange(setDisplayThemeState), []);
 	useEffect(() => onLowPowerChange(setLowPowerState), []);
-	useEffect(
-		() =>
-			onAccentChange((saved) => {
-				setCommittedAccent(saved);
-				setActiveAccent(saved);
-			}),
-		[],
-	);
+	useEffect(() => onProseEntityLinksChange(setProseEntityLinksState), []);
+	useEffect(() => onWorldPulseEnabledChange(setWorldPulseOnState), []);
+	useEffect(() => onReadingStyleChange(setReadingStyleState), []);
+	useEffect(() => onAutoHideHeaderChange(setAutoHideHeaderState), []);
+	useEffect(() => onAccentChange(setActiveAccent), []);
 
-	// 关闭浮层或卸载时，若仍在试穿强调色则无损还原为已保存项。
-	useEffect(() => {
-		if (!open) {
-			const restored = cancelAccentPreview();
-			setActiveAccent(restored);
-			return;
-		}
-		return () => {
-			cancelAccentPreview();
-		};
-	}, [open]);
+	const dismissPopover = useCallback(() => {
+		onClose();
+	}, [onClose]);
+
+	useOverlayEscape("play-read-prefs", open, dismissPopover, "popover");
 
 	useEffect(() => {
 		if (!open) return;
-		const onKey = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.key !== "Escape") return;
-			event.preventDefault();
-			const restored = cancelAccentPreview();
-			setActiveAccent(restored);
-			onClose();
-		};
 		const onPointer = (event: PointerEvent) => {
 			const target = event.target as HTMLElement | null;
 			if (target === null) return;
@@ -130,24 +139,19 @@ export function ReadingPrefsPopover({
 			if (
 				boxRef.current !== null &&
 				!path.includes(boxRef.current) &&
-				target.closest(".readprefs-trigger") === null
+				target.closest(".readprefs-trigger, .headmenu") === null
 			) {
-				const restored = cancelAccentPreview();
-				setActiveAccent(restored);
-				onClose();
+				dismissPopover();
 			}
 		};
-		window.addEventListener("keydown", onKey);
 		window.addEventListener("pointerdown", onPointer);
 		return () => {
-			window.removeEventListener("keydown", onKey);
 			window.removeEventListener("pointerdown", onPointer);
 		};
-	}, [open, onClose]);
+	}, [open, dismissPopover]);
 
 	if (!open) return null;
 
-	const isPreviewingAccent = activeAccent !== committedAccent;
 	const isDefault =
 		prefs.font === DEFAULT_READING_PREFS.font &&
 		prefs.size === DEFAULT_READING_PREFS.size &&
@@ -155,8 +159,11 @@ export function ReadingPrefsPopover({
 		prefs.width === DEFAULT_READING_PREFS.width &&
 		prefs.indent === DEFAULT_READING_PREFS.indent &&
 		!lowPower &&
-		committedAccent === "cinnabar" &&
-		!isPreviewingAccent &&
+		proseEntityLinks &&
+		worldPulseOn &&
+		readingStyle === "book" &&
+		autoHideHeader &&
+		activeAccent === "cinnabar" &&
 		displayTheme !== "oled" &&
 		displayTheme !== "warm-paper";
 
@@ -171,9 +178,11 @@ export function ReadingPrefsPopover({
 						onClick={() => {
 							setPrefs(resetReadingPrefs());
 							setLowPowerState(setLowPower(false));
-							const baseAccent = commitAccent("cinnabar");
-							setCommittedAccent(baseAccent);
-							setActiveAccent(baseAccent);
+							setProseEntityLinksState(setProseEntityLinks(true));
+							setWorldPulseOnState(setWorldPulseEnabled(true));
+							setReadingStyleState(setReadingStyle("book"));
+							setAutoHideHeaderState(setAutoHideHeader(true));
+							setActiveAccent(commitAccent("cinnabar"));
 							if (displayTheme === "oled" || displayTheme === "warm-paper") {
 								setDisplayTheme("auto");
 								setDisplayThemeState("auto");
@@ -213,8 +222,8 @@ export function ReadingPrefsPopover({
 								type="button"
 								className="btn sm readprefs-swatch"
 								aria-pressed={activeAccent === opt.v}
-								title={`点击即时试穿「${opt.label}」强调色`}
-								onClick={() => setActiveAccent(previewAccent(opt.v))}
+								title={`点击立即应用「${opt.label}」强调色`}
+								onClick={() => setActiveAccent(commitAccent(opt.v))}
 							>
 								<span
 									className="readprefs-dot"
@@ -225,32 +234,24 @@ export function ReadingPrefsPopover({
 							</button>
 						))}
 					</fieldset>
-					{isPreviewingAccent ? (
-						<div className="readprefs-tryon" aria-live="polite">
-							<span className="muted">试穿中（未保存）</span>
-							<div className="readprefs-tryon-acts">
-								<button
-									type="button"
-									className="btn gold sm"
-									onClick={() => {
-										const saved = commitAccent(activeAccent);
-										setCommittedAccent(saved);
-										setActiveAccent(saved);
-									}}
-								>
-									应用
-								</button>
-								<button
-									type="button"
-									className="btn ghost sm"
-									onClick={() => setActiveAccent(cancelAccentPreview())}
-								>
-									退出试穿
-								</button>
-							</div>
-						</div>
-					) : null}
 				</div>
+			</div>
+			<div className="readprefs-row">
+				<span className="readprefs-lbl">阅读风格</span>
+				<fieldset className="readprefs-opts" aria-label="阅读排版风格">
+					{READING_STYLE_OPTIONS.map((opt) => (
+						<button
+							key={opt.v}
+							type="button"
+							className="btn sm"
+							title={opt.hint}
+							aria-pressed={readingStyle === opt.v}
+							onClick={() => setReadingStyleState(setReadingStyle(opt.v))}
+						>
+							{opt.label}
+						</button>
+					))}
+				</fieldset>
 			</div>
 			<div className="readprefs-row">
 				<span className="readprefs-lbl">字体</span>
@@ -331,6 +332,60 @@ export function ReadingPrefsPopover({
 						</button>
 					))}
 				</fieldset>
+			</div>
+			<div className="readprefs-row">
+				<span className="readprefs-lbl">正文实体</span>
+				<div className="readprefs-switch-row">
+					<button
+						type="button"
+						className="btn sm"
+						role="switch"
+						aria-checked={proseEntityLinks}
+						aria-label="正文实体速览高亮"
+						title="点击正文中的人物与地点名可弹出速览卡片"
+						onClick={() =>
+							setProseEntityLinksState(setProseEntityLinks(!proseEntityLinks))
+						}
+					>
+						实体速览 · {proseEntityLinks ? "已开启" : "关闭"}
+					</button>
+				</div>
+			</div>
+			<div className="readprefs-row">
+				<span className="readprefs-lbl">世界脉搏</span>
+				<div className="readprefs-switch-row">
+					<button
+						type="button"
+						className="btn sm"
+						role="switch"
+						aria-checked={worldPulseOn}
+						aria-label="楼底世界脉搏微胶囊"
+						title="每楼落定后在正文下方轻盈展示状态变化、秘密与提醒，点开即改即锁"
+						onClick={() =>
+							setWorldPulseOnState(setWorldPulseEnabled(!worldPulseOn))
+						}
+					>
+						世界脉搏 · {worldPulseOn ? "已开启" : "关闭"}
+					</button>
+				</div>
+			</div>
+			<div className="readprefs-row">
+				<span className="readprefs-lbl">自动隐壳</span>
+				<div className="readprefs-switch-row">
+					<button
+						type="button"
+						className="btn sm"
+						role="switch"
+						aria-checked={autoHideHeader}
+						aria-label="滚读时自动隐藏顶栏"
+						title="持续向下阅读时柔和退隐顶栏，向上轻滚或悬停顶部即刻唤回"
+						onClick={() =>
+							setAutoHideHeaderState(setAutoHideHeader(!autoHideHeader))
+						}
+					>
+						自动隐壳 · {autoHideHeader ? "已开启" : "关闭"}
+					</button>
+				</div>
 			</div>
 			<div className="readprefs-row">
 				<span className="readprefs-lbl">省电</span>

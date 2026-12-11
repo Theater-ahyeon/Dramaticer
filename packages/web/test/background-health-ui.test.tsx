@@ -65,8 +65,8 @@ function assertPrimaryUiClean(html: string): void {
 }
 
 describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）", () => {
-	it("绿灯状态下仅展示纯中文状态且不含任何英文内部键名", () => {
-		const html = renderToStaticMarkup(
+	it("绿灯状态下默认静默隐身（零常驻噪声），展开体仍保持纯中文无英文内部键名", () => {
+		const silentHtml = renderToStaticMarkup(
 			<DockHealthBar
 				health={makeHealth({ light: "green" })}
 				replayBusy={false}
@@ -75,10 +75,24 @@ describe("DockHealthBar 与 BackgroundNotice（G7 纯中文健康灯与定位）
 				onReplay={vi.fn()}
 			/>,
 		);
-		expect(html).toContain("is-green");
-		expect(html).toContain("后台正常");
-		expect(html).toContain("状态维护");
-		assertPrimaryUiClean(html);
+		expect(silentHtml).toBe("");
+
+		const expandedHtml = renderToStaticMarkup(
+			<DockHealthBarBody
+				health={makeHealth({ light: "green" })}
+				replayBusy={false}
+				fallbackStartNodeId="n1"
+				onJumpToNode={vi.fn()}
+				onReplay={vi.fn()}
+				expanded={false}
+				showDetails={false}
+				onToggleExpanded={vi.fn()}
+			/>,
+		);
+		expect(expandedHtml).toContain("is-green");
+		expect(expandedHtml).toContain("后台正常");
+		expect(expandedHtml).toContain("状态维护");
+		assertPrimaryUiClean(expandedHtml);
 	});
 
 	it("黄灯状态下展示待重放分支数、切换查看与两个重放按钮，且无英文内部键名", () => {

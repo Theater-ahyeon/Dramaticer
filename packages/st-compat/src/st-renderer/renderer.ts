@@ -27,11 +27,54 @@ import {
 } from "./parent-rewrite.js";
 import { buildStCardUiScript } from "./shim.js";
 
+const DEFAULT_SANDBOX_AVATAR_DATA_URI =
+	"data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20viewBox%3D%270%200%2064%2064%27%3E%3Crect%20width%3D%2764%27%20height%3D%2764%27%20rx%3D%2732%27%20fill%3D%27%23334155%27%2F%3E%3Ccircle%20cx%3D%2732%27%20cy%3D%2724%27%20r%3D%2712%27%20fill%3D%27%23cbd5e1%27%2F%3E%3Cpath%20d%3D%27M14%2056c2-11%2010-16%2018-16s16%205%2018%2016%27%20fill%3D%27%23cbd5e1%27%2F%3E%3C%2Fsvg%3E";
+
+function substituteDisplayAvatarMacros(text: string): string {
+	return text.replace(
+		/\{\{(?:userAvatarPath|charAvatarPath|user_avatar|char_avatar)\}\}/gi,
+		DEFAULT_SANDBOX_AVATAR_DATA_URI,
+	);
+}
+
+/** 将楼层 <style> 内的 vh/dvh/svh 单位改写为宿主同步的 `--TH-viewport-height`，防止 iframe 高度坍塌或无限棘轮增长。 */
+function rewriteVhUnitsInCss(css: string): string {
+	return css.replace(
+		/(?<![A-Za-z0-9_-])(\d+(?:\.\d+)?|\.\d+)(?:d|s|l)?vh\b/gi,
+		"calc(var(--TH-viewport-height, 8.6px) * $1)",
+	);
+}
+
 export const ST_CARD_UI_STYLE = `.st-card-ui { color: inherit; font: inherit; line-height: inherit; }
 .st-card-ui #st-floor-root { white-space: pre-wrap; overflow-wrap: anywhere; }
 .st-card-ui #st-floor-root[data-st-html="true"] { white-space: normal; }
 .st-card-ui img { max-width: 100%; height: auto; }
-.st-card-ui button { font: inherit; cursor: pointer; }`;
+.st-card-ui button { font: inherit; cursor: pointer; }
+.char_avatar, .user_avatar { background-image: url("${DEFAULT_SANDBOX_AVATAR_DATA_URI}"); background-size: cover; background-position: center; }`;
+
+const MAX_FLOOR_INLINE_HELPER_SCRIPTS_COUNT = 2;
+const MAX_FLOOR_INLINE_HELPER_SCRIPTS_CHARS = 32_768;
+
+/**
+ * 仅轻量楼层内联辅助脚本（<=2 个且总长 <=32 KB）随单楼 iframe 运行；
+ * 重型故事级 SPA 脚本套件由常驻 StorySandboxHost 单例承载，避免在 N 个楼层里重复加载与污染正文。
+ */
+function shouldRunHelperScriptsPerFloor(
+	scripts: readonly { readonly content: string }[],
+): boolean {
+	if (
+		scripts.length === 0 ||
+		scripts.length > MAX_FLOOR_INLINE_HELPER_SCRIPTS_COUNT
+	) {
+		return false;
+	}
+	let totalChars = 0;
+	for (const script of scripts) {
+		totalChars += script.content.length;
+		if (totalChars > MAX_FLOOR_INLINE_HELPER_SCRIPTS_CHARS) return false;
+	}
+	return true;
+}
 
 /**
  * 把 st-compat 的卡片配置变成原生楼层渲染器：显示层正则先变换原文，
@@ -46,10 +89,13 @@ export function createStCardFloorRenderer(
 	const directHtmlActive =
 		config.regexEnabled && config.directHtmlEnabled === true;
 	const helperActive = config.helperEnabled && config.scripts.length > 0;
-	if (!regexActive && !directHtmlActive && !helperActive) return null;
+	const floorHelperActive =
+		helperActive && shouldRunHelperScriptsPerFloor(config.scripts);
+	const storyHostOnlyScripts = helperActive && !floorHelperActive;
+	if (!regexActive && !directHtmlActive && !floorHelperActive) return null;
 	const patterns: RegExp[] = [];
+	let hasRiskyRegex = false;
 	if (regexActive) {
-		let hasRiskyRegex = false;
 		for (const entry of config.regexes) {
 			if (isRiskyDisplayRegex(entry)) {
 				// 畸形或高回溯风险正则不直接暴露给未受超时保护的匹配数组，交由 render() 内部隔离执行。
@@ -65,10 +111,10 @@ export function createStCardFloorRenderer(
 		// 启用原卡前端时，直出 HTML / 围栏 HTML 开场白与楼层即便未命中正则也要正常渲染。
 		patterns.push(DIRECT_ST_HTML_PATTERN);
 	}
-	// 有启用的助手脚本时，楼层里没有正则命中也要进来跑一遍脚本。
-	if (helperActive) patterns.push(/(?:)/);
+	// 轻量内联助手脚本需要在无正则命中时也可挂载楼层交互。
+	if (floorHelperActive) patterns.push(/(?:)/);
 	if (patterns.length === 0) return null;
-	const id = helperActive ? ST_HELPER_RENDERER_ID : ST_CONTENT_RENDERER_ID;
+	const id = floorHelperActive ? ST_HELPER_RENDERER_ID : ST_CONTENT_RENDERER_ID;
 	return {
 		id,
 		name: "酒馆卡片前端",
@@ -87,17 +133,33 @@ export function createStCardFloorRenderer(
 			const cleaned = stripResidualMvuTags(transformed.text);
 			const unwrapped = unwrapHtmlFences(cleaned);
 			const hasFencedHtml = unwrapped !== cleaned;
-			const hasDirectHtml = containsDirectStHtml(unwrapped);
-			const htmlMode =
-				(transformed.applied && containsHtmlMarkup(unwrapped)) ||
+			const visibleCandidate = stripHiddenEmptyHtmlPlaceholders(unwrapped);
+			const hasDirectHtml = containsDirectStHtml(visibleCandidate);
+			const hasVisibleHtml =
 				hasFencedHtml ||
-				hasDirectHtml;
-			const bodySource =
+				hasDirectHtml ||
+				(transformed.applied && containsHtmlMarkup(visibleCandidate));
+			// 重型故事级 SPA 脚本（StorySandboxHost 常驻）或含高回溯兜底正则的卡片：
+			// 仅产出纯文本或隐藏空占位标签（如 display:none / hidden 槽位）时退回原生 React 正文排版，
+			// 避免长对话在几十层楼同时挂载重型 iframe 导致页面卡顿与失去原生划选/排版能力。
+			if (
+				(storyHostOnlyScripts && !floorHelperActive && !hasVisibleHtml) ||
+				(hasRiskyRegex &&
+					!floorHelperActive &&
+					!transformed.applied &&
+					!hasFencedHtml &&
+					!hasDirectHtml)
+			) {
+				return null;
+			}
+			const htmlMode = hasVisibleHtml;
+			const bodySource = substituteDisplayAvatarMacros(
 				htmlMode &&
-				(hasDirectHtml ||
-					/<!doctype\b|<\/?(?:html|head|body)\b/i.test(unwrapped))
+					(hasDirectHtml ||
+						/<!doctype\b|<\/?(?:html|head|body)\b/i.test(unwrapped))
 					? stripDocumentShell(unwrapped)
-					: unwrapped;
+					: unwrapped,
+			);
 			const body = htmlMode
 				? formatMixedStHtml(bodySource)
 				: escapeFloorHtml(unwrapped.trimEnd());
@@ -118,7 +180,7 @@ export function createStCardFloorRenderer(
 					raw: input.raw,
 					mvu,
 					nativeState,
-					scripts: helperActive ? config.scripts : [],
+					scripts: floorHelperActive ? config.scripts : [],
 					events: ST_HELPER_TAVERN_EVENTS,
 					regexEnabled: config.regexEnabled,
 					tavernRegexes: config.regexes.map((entry) => ({
@@ -260,12 +322,48 @@ function transformOutsideRawHtmlBlocks(
 	return out;
 }
 
+const MVU_PATCH_OPS = new Set([
+	"add",
+	"replace",
+	"remove",
+	"insert",
+	"move",
+	"copy",
+	"test",
+	"delta",
+]);
+
+function isMvuJsonPatchArray(rawJson: string): boolean {
+	const trimmed = rawJson.trim();
+	if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return false;
+	try {
+		const parsed: unknown = JSON.parse(trimmed);
+		if (!Array.isArray(parsed) || parsed.length === 0) return false;
+		return parsed.every(
+			(item) =>
+				typeof item === "object" &&
+				item !== null &&
+				!Array.isArray(item) &&
+				typeof (item as Record<string, unknown>).op === "string" &&
+				MVU_PATCH_OPS.has((item as Record<string, unknown>).op as string) &&
+				typeof (item as Record<string, unknown>).path === "string" &&
+				((item as Record<string, unknown>).path as string).startsWith("/"),
+		);
+	} catch {
+		return false;
+	}
+}
+
 function stripResidualMvuTags(text: string): string {
 	return transformOutsideRawHtmlBlocks(text, (chunk) =>
 		chunk
 			.replace(/<UpdateVariable>[\s\S]*?<\/UpdateVariable>/gi, "")
 			.replace(/<JSONPatch>[\s\S]*?<\/JSONPatch>/gi, "")
 			.replace(/<StatusPlaceHolderImpl\s*\/?>/gi, "")
+			.replace(
+				/```(?:json|jsonpatch)?[ \t]*\r?\n([\s\S]*?)\r?\n```/gi,
+				(full, body: string) => (isMvuJsonPatchArray(body) ? "" : full),
+			)
 			.replace(/\r\n/g, "\n")
 			.replace(/\n{3,}/g, "\n\n"),
 	);
@@ -380,6 +478,16 @@ function unwrapHtmlFences(text: string): string {
 const DIRECT_ST_HTML_PATTERN =
 	/```(?:html?|xml)?\s*\n\s*(?:<!doctype\b|<[a-zA-Z])|<(?:!doctype|html|head|body|style|script|link|div|section|article|main|header|footer|nav|aside|table|thead|tbody|tr|td|th|iframe|svg|canvas|button|details|summary|figure|figcaption|ul|ol|li|img|audio|video|form|input|select|textarea|h[1-6])(?:\s|>|\/)|<(?:p|span)\s+(?:class|style|id|data-)/i;
 
+const HIDDEN_EMPTY_HTML_TAG_RE =
+	/<(span|div|section|aside|p|i|b)\b[^>]*(?:\bhidden(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?|style\s*=\s*(?:"[^"]*display\s*:\s*none[^"]*"|'[^']*display\s*:\s*none[^']*'))[^>]*>\s*<\/\1>/gi;
+const HTML_COMMENT_RE = /<!--[\s\S]*?-->/g;
+
+function stripHiddenEmptyHtmlPlaceholders(text: string): string {
+	return text
+		.replace(HTML_COMMENT_RE, "")
+		.replace(HIDDEN_EMPTY_HTML_TAG_RE, "");
+}
+
 function containsHtmlMarkup(text: string): boolean {
 	return /<[a-zA-Z][a-zA-Z0-9-]*(?:\s[^>]*)?>/.test(text);
 }
@@ -444,6 +552,10 @@ function formatMixedStHtml(text: string): string {
 						}),
 					);
 					result += block.openTag + safeBody + block.closeTag;
+				} else if (block.tagName === "style") {
+					const rawCss = text.slice(block.bodyStart, block.bodyEnd);
+					result +=
+						block.openTag + rewriteVhUnitsInCss(rawCss) + block.closeTag;
 				} else {
 					result += text.slice(open, block.end);
 				}

@@ -20,6 +20,7 @@ COPY packages/protocol/package.json packages/protocol/
 COPY packages/canon/package.json packages/canon/
 COPY packages/visual-stage/package.json packages/visual-stage/
 COPY packages/st-compat/package.json packages/st-compat/
+COPY packages/eval/package.json packages/eval/
 COPY packages/server/package.json packages/server/
 COPY packages/web/package.json packages/web/
 
@@ -40,7 +41,11 @@ WORKDIR /app/runtime
 ENV NODE_ENV=production \
 	DRAMATICER_DATA_DIR=/app/data
 
-RUN mkdir -p /app/data \
+# 安装 tini 用于 PID 1 信号转发与僵尸进程回收（配合 docker-compose init: true 或 docker run --init / tini）
+RUN apt-get update \
+	&& apt-get install -y --no-install-recommends tini \
+	&& rm -rf /var/lib/apt/lists/* \
+	&& mkdir -p /app/data \
 	&& chown -R node:node /app
 
 COPY --from=builder --chown=node:node /app/runtime /app/runtime
@@ -50,7 +55,7 @@ VOLUME ["/app/data"]
 EXPOSE 8787
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-	CMD ["node", "-e", "fetch('http://127.0.0.1:8787/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+	CMD ["node", "-e", "const port = process.env.PORT || '8787'; const url = port === '8787' ? 'http://127.0.0.1:8787/api/health' : `http://127.0.0.1:${port}/api/health`; fetch(url).then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
-ENTRYPOINT ["node", "packages/server/dist/cli.js"]
+ENTRYPOINT ["tini", "--", "node", "packages/server/dist/cli.js"]
 CMD ["--host", "0.0.0.0", "--port", "8787", "--db", "/app/data/dramaticer.db", "--env", "/app/data/.env", "--channels", "/app/data/channels.yaml", "--images", "/app/data/images.yaml", "--media-dir", "/app/data/images", "--docs-root", "/app/runtime/docs", "--web", "/app/runtime/packages/web/dist"]

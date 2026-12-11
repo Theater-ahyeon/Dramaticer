@@ -32,9 +32,36 @@ import { stage } from "./stage";
 import { type StreamingStore, createStreamingStore } from "./streamingStore";
 import { errorText, useToast } from "./ui";
 
-const MAX_RECONNECT_ATTEMPTS = 3;
+export const STREAM_RECONNECT_BACKOFF_MS = [500, 1_500, 3_000, 6_000] as const;
+const MAX_RECONNECT_ATTEMPTS = STREAM_RECONNECT_BACKOFF_MS.length;
 const ABORT_SETTLE_TIMEOUT_MS = 2_000;
 const REFRESH_SETTLE_TIMEOUT_MS = 3_000;
+
+function waitBackoffDelay(
+	ms: number,
+	signal?: AbortSignal,
+	onWakeReady?: (wake: () => void) => () => void,
+): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(false);
+	return new Promise<boolean>((resolve) => {
+		let settled = false;
+		let cleanupWake = () => {};
+		const finish = (ok: boolean) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			signal?.removeEventListener("abort", onAbort);
+			cleanupWake();
+			resolve(ok);
+		};
+		const onAbort = () => finish(false);
+		const timer = setTimeout(() => finish(true), ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+		if (onWakeReady !== undefined) {
+			cleanupWake = onWakeReady(() => finish(true));
+		}
+	});
+}
 
 async function waitForRefresh(
 	onRefresh: () => unknown,
@@ -165,6 +192,7 @@ export interface PlayTurnStreamControllerDeps {
 	readonly onBackgroundNotify?: (storyId: string, rawText: string) => void;
 	readonly abortSettleTimeoutMs?: number;
 	readonly refreshSettleTimeoutMs?: number;
+	readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
 export interface StartTurnStreamOptions {
@@ -190,10 +218,22 @@ export function createPlayTurnStreamController(
 	let readerAbort: AbortController | null = null;
 	let activeStreamId: string | null = null;
 	let lastSeq = 0;
+	let lastStoryId = "";
+	let lastPreservedStreaming: PlayTurnStreaming | null = null;
 	let inFlight = false;
 	let explicitAbort = false;
 	let abortTimer: ReturnType<typeof setTimeout> | null = null;
 	let bgTimers: ReturnType<typeof setTimeout>[] = [];
+	const wakeListeners = new Set<() => void>();
+	const registerWake = (wake: () => void) => {
+		wakeListeners.add(wake);
+		return () => {
+			wakeListeners.delete(wake);
+		};
+	};
+	const triggerWakeNow = () => {
+		for (const wake of [...wakeListeners]) wake();
+	};
 	const settleTimeoutMs = deps.abortSettleTimeoutMs ?? ABORT_SETTLE_TIMEOUT_MS;
 	const refreshSettleTimeoutMs =
 		deps.refreshSettleTimeoutMs ?? REFRESH_SETTLE_TIMEOUT_MS;
@@ -279,11 +319,15 @@ export function createPlayTurnStreamController(
 		let lastTextSeq = 0;
 		let lastThinkingSeq = 0;
 		let catchupSeq: number | null = null;
+		let preDropLastSeq: number | null = null;
 		let resumedFromSeq: number | null = initialResumedFromSeq;
 		const isCurrent = (): boolean => mounted && epoch === runEpoch;
 		const update = (patch: Partial<PlayTurnStreaming>) => {
 			if (!isCurrent()) return;
 			state = { ...state, ...patch };
+			lastStoryId = targetStoryId;
+			lastPreservedStreaming =
+				state.error === null && !completed ? state : lastPreservedStreaming;
 			deps.onStreamingChange(state);
 		};
 		const tryResumeAfterDrop =
@@ -296,6 +340,21 @@ export function createPlayTurnStreamController(
 				) {
 					return null;
 				}
+				const delayMs =
+					STREAM_RECONNECT_BACKOFF_MS[reconnectAttempts] ??
+					STREAM_RECONNECT_BACKOFF_MS[STREAM_RECONNECT_BACKOFF_MS.length - 1];
+				reconnectAttempts += 1;
+				if (deps.sleep !== undefined) {
+					await deps.sleep(delayMs, readerController.signal);
+				} else {
+					const ok = await waitBackoffDelay(
+						delayMs,
+						readerController.signal,
+						registerWake,
+					);
+					if (!ok) return null;
+				}
+				if (!isCurrent() || explicitAbort) return null;
 				const status = await deps
 					.getApi()
 					.getActiveTurn(targetStoryId)
@@ -309,7 +368,6 @@ export function createPlayTurnStreamController(
 				const hasRemaining =
 					status.active || (matchesRun && status.lastSeq > lastSeq);
 				if (!hasRemaining) return null;
-				reconnectAttempts += 1;
 				if (status.firstSeq > 1 && lastSeq < status.firstSeq - 1) {
 					lastSeq = 0;
 					lastTextSeq = 0;
@@ -323,6 +381,7 @@ export function createPlayTurnStreamController(
 						checks: [],
 					});
 				}
+				preDropLastSeq = lastSeq;
 				resumedFromSeq = lastSeq;
 				return deps
 					.getApi()
@@ -392,6 +451,14 @@ export function createPlayTurnStreamController(
 							lastSeq = Math.max(lastSeq, eventId);
 						}
 
+						if (
+							preDropLastSeq !== null &&
+							eventId !== undefined &&
+							eventId > preDropLastSeq
+						) {
+							reconnectAttempts = 0;
+							preDropLastSeq = null;
+						}
 						switch (event.event) {
 							case "turn.started": {
 								started = true;
@@ -557,6 +624,7 @@ export function createPlayTurnStreamController(
 			deps.abortRef.current = null;
 			activeStreamId = null;
 			if (state.error === null) {
+				lastPreservedStreaming = null;
 				await waitForRefresh(deps.onRefresh, refreshSettleTimeoutMs);
 				if (!isCurrent()) return false;
 				deps.onStreamingChange(null);
@@ -595,7 +663,77 @@ export function createPlayTurnStreamController(
 			inFlight = false;
 			detachLocalReader();
 			lastSeq = 0;
+			lastStoryId = "";
+			lastPreservedStreaming = null;
 			explicitAbort = false;
+		},
+
+		/** 后台切回可见、pageshow 或恢复联网时自动唤醒退避重试或续接断落流，不丢字。 */
+		async resumeOnWake(storyId: string): Promise<boolean> {
+			if (!mounted || storyId === "" || explicitAbort) return false;
+			if (inFlight) {
+				triggerWakeNow();
+				return false;
+			}
+			const probeEpoch = ++epoch;
+			let status: ActiveTurnStatusView;
+			try {
+				status = await deps.getApi().getActiveTurn(storyId);
+			} catch {
+				return false;
+			}
+			if (!mounted || epoch !== probeEpoch) return false;
+			if (!status.active) {
+				if (lastPreservedStreaming !== null && lastStoryId === storyId) {
+					lastPreservedStreaming = null;
+					lastSeq = 0;
+					deps.onStreamingChange(null);
+					void deps.onRefresh();
+				}
+				return false;
+			}
+			const preserved = lastStoryId === storyId ? lastPreservedStreaming : null;
+			const canContinueFromSeq =
+				preserved !== null &&
+				preserved.streamId === status.runId &&
+				lastSeq > 0 &&
+				(status.firstSeq <= 1 || lastSeq >= status.firstSeq - 1);
+			const fromSeq = canContinueFromSeq ? lastSeq : 0;
+			const resumeEpoch = ++epoch;
+			inFlight = true;
+			const readerController = bindControllers(
+				resumeEpoch,
+				storyId,
+				status.runId,
+			);
+			lastSeq = fromSeq;
+			return consume(
+				deps
+					.getApi()
+					.streamActiveTurn(storyId, fromSeq, readerController.signal),
+				canContinueFromSeq
+					? { ...preserved, error: null }
+					: {
+							mode: status.mode ?? deps.getMode(),
+							said: null,
+							rawSaid: null,
+							pushLabel: null,
+							text: "",
+							thinking: "",
+							startedAt: status.startedAt ?? deps.now(),
+							firstTokenMs: status.firstTokenMs,
+							streamId: status.runId,
+							blocks: null,
+							stages: [],
+							checks: [],
+							error: null,
+							runId: status.deepRunId ?? null,
+						},
+				resumeEpoch,
+				readerController,
+				storyId,
+				fromSeq,
+			);
 		},
 
 		startStream(options: StartTurnStreamOptions): Promise<boolean> {
@@ -794,7 +932,7 @@ export function usePlayTurnStream({
 		) => void
 	>(() => {});
 	const rerollRef = useRef<
-		(reason: RerollReason | null, label: string) => void
+		(reason: RerollReason | null, label: string, targetNodeId?: string) => void
 	>(() => {});
 	const retryNodeRef = useRef<(userNodeId: string) => void>(() => {});
 
@@ -824,7 +962,21 @@ export function usePlayTurnStream({
 		inFlightTokenRef.current += 1;
 		inFlightRef.current = false;
 		void controller.probeAndResume(storyId);
+		const onVisibilityChange = () => {
+			if (document.visibilityState === "visible") {
+				void controller.resumeOnWake(storyId);
+			}
+		};
+		const onWake = () => {
+			void controller.resumeOnWake(storyId);
+		};
+		document.addEventListener("visibilitychange", onVisibilityChange);
+		window.addEventListener("pageshow", onWake);
+		window.addEventListener("online", onWake);
 		return () => {
+			document.removeEventListener("visibilitychange", onVisibilityChange);
+			window.removeEventListener("pageshow", onWake);
+			window.removeEventListener("online", onWake);
 			inFlightTokenRef.current += 1;
 			inFlightRef.current = false;
 			controller.detachForLeave();
@@ -959,20 +1111,25 @@ export function usePlayTurnStream({
 		return true;
 	};
 
-	const reroll = (reason: RerollReason | null, label: string) => {
-		if (isTurnBusy() || lastAssistantId === undefined) return;
+	const reroll = (
+		reason: RerollReason | null,
+		label: string,
+		targetNodeId?: string,
+	) => {
+		const effectiveNodeId = targetNodeId ?? lastAssistantId;
+		if (isTurnBusy() || effectiveNodeId === undefined) return;
 		const lockToken = acquireInFlightLock();
 		stage.pulse(1);
 		const retry = () => {
 			setStreaming(null);
-			rerollRef.current(reason, label);
+			rerollRef.current(reason, label, effectiveNodeId);
 		};
 		void controller
 			.startStream({
 				storyId,
 				open: (signal) =>
 					latestRef.current.turnApi.streamRegenerate(
-						lastAssistantId,
+						effectiveNodeId,
 						{
 							...(reason === null ? {} : { reason }),
 							...casGuard(),

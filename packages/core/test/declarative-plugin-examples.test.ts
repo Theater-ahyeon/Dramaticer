@@ -11,8 +11,6 @@ import {
 	DIRECTOR_MODES,
 	LEDGER_FIELD_TYPES,
 	LEDGER_NAMESPACES,
-	PLAYPACK_FORMAT,
-	PLAYPACK_FORMAT_VERSION,
 	parseDeclarativePlugin,
 	parseDeclarativePlugins,
 } from "../src/index.js";
@@ -112,8 +110,6 @@ describe("声明式插件示例", () => {
 			expect(doc).toContain(`\`${key}\``);
 		}
 		expect(doc).toContain(`\`${DECLARATIVE_PLUGIN_FORMAT}\``);
-		expect(doc).toContain(`\`${PLAYPACK_FORMAT}\``);
-		expect(doc).toContain(`\`${PLAYPACK_FORMAT_VERSION}\``);
 		for (const key of ["plugins", "requires", "recommends", "versionRange"]) {
 			expect(doc).toContain(`\`${key}\``);
 		}

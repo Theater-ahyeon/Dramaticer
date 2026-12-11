@@ -971,7 +971,9 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 
 			await affinityInput.fill("85");
 			await affinityNode.getByRole("button", { name: "保存" }).click();
-			await expect(page.locator(".toast")).toContainText("已保存并锁定");
+			await expect(
+				page.locator(".toast").filter({ hasText: "已保存并锁定" }).first(),
+			).toBeVisible();
 			await expect(affinityInput).toHaveValue("85");
 			await expect(
 				panel.getByRole("button", { name: "解锁 mvu.角色.林雪.好感度" }),
@@ -988,7 +990,9 @@ test.describe("Waves 13-15 新特性双视口端到端闭环", () => {
 			await panel
 				.getByRole("button", { name: "解锁 mvu.角色.林雪.好感度" })
 				.click();
-			await expect(page.locator(".toast")).toContainText("已解锁");
+			await expect(
+				page.locator(".toast").filter({ hasText: "已解锁" }).first(),
+			).toBeVisible();
 			await expect(
 				panel.getByRole("button", { name: "锁定 mvu.角色.林雪.好感度" }),
 			).toHaveAttribute("aria-pressed", "false");

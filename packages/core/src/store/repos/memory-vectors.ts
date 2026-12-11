@@ -566,49 +566,250 @@ function computeFloat32L2Distance(a: Buffer, b: Buffer): number {
 	return Math.sqrt(sum);
 }
 
-/** 当底层 SQLite 未加载 vec0 扩展（如 Android 内置 node:sqlite）时，执行精确 Float32 L2 距离检索。 */
+const FALLBACK_DEFAULT_BATCH_SIZE = 256;
+
+function compareVectorMatch(
+	a: VectorSearchMatch,
+	b: VectorSearchMatch,
+): number {
+	return a.distance - b.distance || a.chunkId - b.chunkId;
+}
+
+function pushTopKMatch(
+	topK: VectorSearchMatch[],
+	candidate: VectorSearchMatch,
+	limit: number,
+): void {
+	if (limit <= 0) return;
+	if (
+		topK.length >= limit &&
+		compareVectorMatch(candidate, topK[topK.length - 1] as VectorSearchMatch) >=
+			0
+	) {
+		return;
+	}
+	let insertAt = topK.length;
+	while (
+		insertAt > 0 &&
+		compareVectorMatch(candidate, topK[insertAt - 1] as VectorSearchMatch) < 0
+	) {
+		insertAt -= 1;
+	}
+	topK.splice(insertAt, 0, candidate);
+	if (topK.length > limit) {
+		topK.pop();
+	}
+}
+
+function prepareFallbackBatchStatement(
+	db: Database.Database,
+): Database.Statement {
+	return db.prepare(
+		`WITH RECURSIVE ancestors(node_id) AS (
+			SELECT parent_id FROM nodes WHERE id = @beforeNodeId
+			UNION ALL
+			SELECT nodes.parent_id
+			FROM nodes JOIN ancestors ON nodes.id = ancestors.node_id
+			WHERE nodes.parent_id IS NOT NULL
+		)
+		SELECT v.chunk_id, v.story_id, v.node_id, v.embedding,
+			chunks.parent_ordinal, chunks.parent_text
+		FROM chunk_vectors AS v
+		JOIN chunks ON chunks.id = v.chunk_id
+		LEFT JOIN chunk_vector_meta AS m ON m.chunk_id = v.chunk_id
+		WHERE v.story_id = @storyId
+			AND v.chunk_id > @lastChunkId
+			AND COALESCE(m.stale, 0) = 0
+			AND (@beforeNodeId IS NULL
+				OR v.node_id IN (SELECT node_id FROM ancestors))
+		ORDER BY v.chunk_id ASC
+		LIMIT @batchSize`,
+	);
+}
+
+function yieldToEventLoop(): Promise<void> {
+	return new Promise<void>((resolve) => {
+		setImmediate(resolve);
+	});
+}
+
+function coerceQueryBuffer(query: Buffer | readonly number[]): Buffer {
+	if (Buffer.isBuffer(query)) return query;
+	if (query.length === 0) {
+		throw new Error("查询向量不能为空");
+	}
+	for (let i = 0; i < query.length; i += 1) {
+		const item = query[i];
+		if (typeof item !== "number" || !Number.isFinite(item)) {
+			throw new Error(`查询向量[${i}] 必须是有限数字`);
+		}
+	}
+	return Buffer.from(new Float32Array(query).buffer);
+}
+
+export interface FallbackVectorScanOptions {
+	readonly storyId: string;
+	readonly beforeNodeId?: string | null;
+	readonly limit: number;
+	readonly batchSize?: number;
+	readonly maxScanRows?: number;
+}
+
+/** 当底层 SQLite 未加载 vec0 扩展（如 Android 内置 node:sqlite）时，执行精确 Float32 L2 距离检索（分页游标 + 有界 Top-K）。 */
 function searchVectorsInMemoryFallback(
 	db: Database.Database,
 	query: Buffer,
-	options: {
-		readonly storyId: string;
-		readonly beforeNodeId: string | null;
-		readonly limit: number;
-	},
+	options: FallbackVectorScanOptions,
 ): VectorSearchMatch[] {
-	const rows = db
-		.prepare(
-			`WITH RECURSIVE ancestors(node_id) AS (
-				SELECT parent_id FROM nodes WHERE id = @beforeNodeId
-				UNION ALL
-				SELECT nodes.parent_id
-				FROM nodes JOIN ancestors ON nodes.id = ancestors.node_id
-				WHERE nodes.parent_id IS NOT NULL
-			)
-			SELECT v.chunk_id, v.story_id, v.node_id, v.embedding,
-				chunks.parent_ordinal, chunks.parent_text
-			FROM chunk_vectors AS v
-			JOIN chunks ON chunks.id = v.chunk_id
-			LEFT JOIN chunk_vector_meta AS m ON m.chunk_id = v.chunk_id
-			WHERE v.story_id = @storyId
-				AND COALESCE(m.stale, 0) = 0
-				AND (@beforeNodeId IS NULL
-					OR v.node_id IN (SELECT node_id FROM ancestors))`,
-		)
-		.all({
+	const batchSize = options.batchSize ?? FALLBACK_DEFAULT_BATCH_SIZE;
+	const maxScanRows = options.maxScanRows ?? Number.POSITIVE_INFINITY;
+	const stmt = prepareFallbackBatchStatement(db);
+	const topK: VectorSearchMatch[] = [];
+	let lastChunkId = 0;
+	let scanned = 0;
+
+	while (scanned < maxScanRows) {
+		const take = Number.isFinite(maxScanRows)
+			? Math.min(batchSize, maxScanRows - scanned)
+			: batchSize;
+		const rows = stmt.all({
 			storyId: options.storyId,
-			beforeNodeId: options.beforeNodeId,
+			beforeNodeId: options.beforeNodeId ?? null,
+			lastChunkId,
+			batchSize: take,
 		}) as RawFallbackVectorRow[];
-	const scored = rows.map((row) => ({
-		storyId: row.story_id,
-		nodeId: row.node_id,
-		chunkId: row.chunk_id,
-		parentOrdinal: row.parent_ordinal,
-		parentText: row.parent_text,
-		distance: computeFloat32L2Distance(query, row.embedding),
-	}));
-	scored.sort((a, b) => a.distance - b.distance || a.chunkId - b.chunkId);
-	return scored.slice(0, options.limit);
+		if (rows.length === 0) break;
+		for (const row of rows) {
+			scanned += 1;
+			lastChunkId = row.chunk_id;
+			pushTopKMatch(
+				topK,
+				{
+					storyId: row.story_id,
+					nodeId: row.node_id,
+					chunkId: row.chunk_id,
+					parentOrdinal: row.parent_ordinal,
+					parentText: row.parent_text,
+					distance: computeFloat32L2Distance(query, row.embedding),
+				},
+				options.limit,
+			);
+		}
+		if (rows.length < take) break;
+	}
+	return topK;
+}
+
+/** 分批异步让出事件循环（`setImmediate`）的非阻塞向量回退检索，避免大库扫描卡死 Node 主线程。 */
+export async function searchVectorsInMemoryFallbackAsync(
+	db: Database.Database,
+	query: Buffer | readonly number[],
+	options: FallbackVectorScanOptions,
+): Promise<VectorSearchMatch[]> {
+	const queryBuf = coerceQueryBuffer(query);
+	const batchSize =
+		options.batchSize !== undefined &&
+		Number.isInteger(options.batchSize) &&
+		options.batchSize >= 1
+			? options.batchSize
+			: FALLBACK_DEFAULT_BATCH_SIZE;
+	const maxScanRows =
+		options.maxScanRows !== undefined &&
+		Number.isInteger(options.maxScanRows) &&
+		options.maxScanRows >= 1
+			? options.maxScanRows
+			: Number.POSITIVE_INFINITY;
+	const stmt = prepareFallbackBatchStatement(db);
+	const topK: VectorSearchMatch[] = [];
+	let lastChunkId = 0;
+	let scanned = 0;
+
+	while (scanned < maxScanRows) {
+		const take = Number.isFinite(maxScanRows)
+			? Math.min(batchSize, maxScanRows - scanned)
+			: batchSize;
+		const rows = stmt.all({
+			storyId: options.storyId,
+			beforeNodeId: options.beforeNodeId ?? null,
+			lastChunkId,
+			batchSize: take,
+		}) as RawFallbackVectorRow[];
+		if (rows.length === 0) break;
+		for (const row of rows) {
+			scanned += 1;
+			lastChunkId = row.chunk_id;
+			pushTopKMatch(
+				topK,
+				{
+					storyId: row.story_id,
+					nodeId: row.node_id,
+					chunkId: row.chunk_id,
+					parentOrdinal: row.parent_ordinal,
+					parentText: row.parent_text,
+					distance: computeFloat32L2Distance(queryBuf, row.embedding),
+				},
+				options.limit,
+			);
+		}
+		if (rows.length < take || scanned >= maxScanRows) break;
+		await yieldToEventLoop();
+	}
+	return topK;
+}
+
+/** 异步向量检索入口：有 vec0 走同步索引查询，无 vec0 时走分批让出事件循环的回退扫描。 */
+export async function searchVectorsAsync(
+	db: Database.Database,
+	deps: StoreRepoDeps,
+	storyExists: (storyId: string) => boolean,
+	vector: readonly number[],
+	options: SearchVectorsOptions & {
+		readonly batchSize?: number;
+		readonly maxScanRows?: number;
+	},
+): Promise<VectorSearchMatch[]> {
+	if (isVec0VirtualTable(db)) {
+		return searchVectors(db, deps, storyExists, vector, options);
+	}
+	assertNonEmptyString(options.storyId, "故事 id");
+	if (!storyExists(options.storyId)) {
+		throw new Error(`故事不存在：${options.storyId}`);
+	}
+	const query = normaliseEmbedding(
+		deps.embeddingDimensions,
+		vector,
+		"查询向量",
+	);
+	const limit = options.limit ?? DEFAULTS.searchLimit;
+	if (
+		!Number.isInteger(limit) ||
+		limit < 1 ||
+		limit > DEFAULTS.maxSearchLimit
+	) {
+		throw new Error(
+			`检索条数必须是 1 到 ${DEFAULTS.maxSearchLimit} 之间的整数`,
+		);
+	}
+	const beforeNodeId = options.beforeNodeId ?? null;
+	if (beforeNodeId !== null) {
+		assertNonEmptyString(beforeNodeId, "楼层节点 id");
+		const node = deps.nodes.getNode(beforeNodeId);
+		if (!node) {
+			throw new Error(`楼层节点不存在：${beforeNodeId}`);
+		}
+		if (node.storyId !== options.storyId) {
+			throw new Error(
+				`楼层节点 ${beforeNodeId} 属于另一个故事 ${node.storyId}`,
+			);
+		}
+	}
+	return searchVectorsInMemoryFallbackAsync(db, query, {
+		storyId: options.storyId,
+		beforeNodeId,
+		limit,
+		batchSize: options.batchSize,
+		maxScanRows: options.maxScanRows,
+	});
 }
 
 export function searchChunks(

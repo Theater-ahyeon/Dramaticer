@@ -266,7 +266,7 @@ export function createPlayPathPaginator(deps: PlayPathPaginatorDeps) {
 			const toPathNode = (
 				node: TimelineNode,
 				candidateCount = 1,
-				candidateIndex = 0,
+				candidateIndex = 1,
 			): StoryPathNode => ({
 				...node,
 				images: [],
@@ -310,7 +310,7 @@ export function createPlayPathPaginator(deps: PlayPathPaginatorDeps) {
 				const nextCount = (last.candidateCount ?? 1) + 1;
 				const nextNodes = [
 					...prev.nodes.slice(0, -1),
-					toPathNode(assistantNode, nextCount, nextCount - 1),
+					toPathNode(assistantNode, nextCount, nextCount),
 				];
 				emit({
 					...state,

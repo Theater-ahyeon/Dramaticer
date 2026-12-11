@@ -129,12 +129,11 @@ describe("Wave 10B 前端：跨故事全局检索、同世界开新局与书架 
 				/>
 			</MemoryRouter>,
 		);
-		expect(html).toContain("同世界开新局");
-		expect(html).toContain("导入角色卡");
-		expect(html).toContain("空白开局");
+		expect(html).toContain("导入文件");
+		expect(html).toContain("原创故事");
 		expect(html).toContain("从原著开局");
-		expect(html).toContain("导入聊天记录");
-		expect(html).toContain("导入故事包");
+		expect(html).toContain("空白开局");
+		expect(html).toContain("同世界开新局");
 	});
 
 	it("LibraryManageDialog 标签回车补齐 isImeComposing 守卫防中文输入法误提交", () => {

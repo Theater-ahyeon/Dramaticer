@@ -107,8 +107,8 @@ describe("Wave 2 Top 1：选段 0-LLM 即时微编辑与原文视图", () => {
 		expect("error" in cross).toBe(true);
 	});
 
-	it("SelectionRewritePopover 露出就地修改、删除选中与查看原文按钮并遵守边界禁用态", () => {
-		const html = renderToStaticMarkup(
+	it("SelectionRewritePopover 默显 4+1 胶囊并在更多菜单露出就地修改、删除选中与查看原文按钮", () => {
+		const collapsedHtml = renderToStaticMarkup(
 			<SelectionRewritePopover
 				selection={{
 					nodeId: "n-1",
@@ -125,12 +125,33 @@ describe("Wave 2 Top 1：选段 0-LLM 即时微编辑与原文视图", () => {
 				onDismiss={vi.fn()}
 			/>,
 		);
-		expect(html).toContain("改这句");
-		expect(html).toContain("从此处截断续写");
-		expect(html).toContain("就地修改");
-		expect(html).toContain("删除选中");
-		expect(html).toContain("查看原文");
-		expect(html).toContain("复制");
+		expect(collapsedHtml).toContain("改写");
+		expect(collapsedHtml).toContain("截断续写");
+		expect(collapsedHtml).toContain("复制");
+		expect(collapsedHtml).toContain('data-testid="sel-rewrite-more-btn"');
+		expect(collapsedHtml).not.toContain('class="sel-rewrite-more-menu"');
+
+		const expandedHtml = renderToStaticMarkup(
+			<SelectionRewritePopover
+				selection={{
+					nodeId: "n-1",
+					quote: "铜钥匙",
+					range: { start: 10, end: 13 },
+					top: 120,
+					left: 80,
+				}}
+				disabled={false}
+				initialMoreOpen={true}
+				onChoose={vi.fn()}
+				onDirectEdit={vi.fn()}
+				onDirectDelete={vi.fn()}
+				onViewRaw={vi.fn()}
+				onDismiss={vi.fn()}
+			/>,
+		);
+		expect(expandedHtml).toContain("就地修改");
+		expect(expandedHtml).toContain("删除选中");
+		expect(expandedHtml).toContain("查看原文");
 	});
 });
 

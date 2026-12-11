@@ -1,3 +1,4 @@
+import type { CharacterVisualProfileRecord } from "@dramaticer/protocol";
 import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
@@ -14,9 +15,10 @@ import { MemoryWikiPanel } from "./MemoryWikiPanel";
 import { usePaletteCommands } from "./Shell";
 import {
 	type MemoryView,
-	TABS,
-	type Tab,
+	WORKBENCH_TABS,
+	type WorkbenchTabId,
 	type WriteMemoryFn,
+	resolveMemoryRoute,
 } from "./memory-types";
 import {
 	TLink,
@@ -31,19 +33,6 @@ import {
 const LazyKnowledgePanel = lazy(() => import("./KnowledgePanel"));
 const LazyEvidencePanel = lazy(() => import("./EvidencePanel"));
 const LazyRelationPanel = lazy(() => import("./RelationPanel"));
-
-function resolveMemoryTab(rawTab: string | null): {
-	readonly tab: Tab;
-	readonly impliedSub: string | null;
-} {
-	if (rawTab === "evidence") return { tab: "state", impliedSub: "evidence" };
-	if (rawTab === "knowledge") return { tab: "secret", impliedSub: "knowledge" };
-	if (rawTab === "relations") return { tab: "graph", impliedSub: "history" };
-	if (rawTab !== null && TABS.some(([id]) => id === rawTab)) {
-		return { tab: rawTab as Tab, impliedSub: null };
-	}
-	return { tab: "wiki", impliedSub: null };
-}
 
 /** 根据记忆写入负载生成贴合操作语义的提示文案。 */
 export function formatMemoryWriteToast(body: Record<string, unknown>): string {
@@ -68,31 +57,50 @@ export function Memory() {
 		() => api.get(sp(storyId, "/memory")),
 		[storyId],
 	);
-	const { tab, impliedSub } = resolveMemoryTab(search.get("tab"));
-	const rawSub = search.get("sub") ?? impliedSub;
-	const stateSub: "table" | "evidence" =
-		rawSub === "evidence" ? "evidence" : "table";
-	const secretSub: "list" | "knowledge" =
-		rawSub === "knowledge" ? "knowledge" : "list";
-	const graphSub: "graph" | "history" =
-		rawSub === "history" ? "history" : "graph";
+	const { tab, stateSub, graphSub, lineSub, explicitCanon } =
+		resolveMemoryRoute(search.get("tab"), search.get("sub"));
 	const evidenceTarget = search.get("target") ?? undefined;
 	const knowledgeWho = search.get("who") ?? undefined;
 	const relationFrom = search.get("from") ?? undefined;
 	const relationTo = search.get("to") ?? undefined;
-	// 原著分页只在需要时拉完整内容；其他分页只查绑定，决定要不要显示「原著」。
+	// 原著分页只在需要时拉完整内容；其他分页只查绑定，决定要不要显示「原著游标」。
 	const canonBinding = useLoad(() => api.getStoryCanon(storyId), [storyId]);
 	const canon = useLoad(
 		() =>
-			tab === "canon" ? api.getStoryCanonPage(storyId) : Promise.resolve(null),
-		[storyId, tab],
+			tab === "line" && lineSub === "canon"
+				? api.getStoryCanonPage(storyId)
+				: Promise.resolve(null),
+		[storyId, tab, lineSub],
 	);
 	const codex = useLoad(
 		() =>
-			tab === "graph" && graphSub === "graph"
+			tab === "wiki" || (tab === "graph" && graphSub === "overview")
 				? api.getCodex(storyId).catch(() => null)
 				: Promise.resolve(null),
 		[storyId, tab, graphSub],
+	);
+	const plugins = useLoad(
+		() =>
+			tab === "wiki"
+				? api.getStoryPlugins(storyId).catch(() => null)
+				: Promise.resolve(null),
+		[storyId, tab],
+	);
+	const visualStageOn =
+		plugins.data?.plugins.some(
+			(item) => item.id === "native.visual-stage" && item.enabled,
+		) === true;
+	const visualProfiles = useLoad<
+		readonly CharacterVisualProfileRecord[] | null
+	>(
+		() =>
+			tab === "wiki" && visualStageOn
+				? api
+						.getVisualProfiles(storyId)
+						.then((res) => res.profiles)
+						.catch(() => null)
+				: Promise.resolve(null),
+		[storyId, tab, visualStageOn],
 	);
 	const evidence = useLoad(
 		() =>
@@ -103,10 +111,10 @@ export function Memory() {
 	);
 	const knowledge = useLoad(
 		() =>
-			tab === "secret" && secretSub === "knowledge"
+			tab === "graph" && graphSub === "knowledge"
 				? api.getKnowledge(storyId, { who: knowledgeWho })
 				: Promise.resolve(null),
-		[storyId, tab, secretSub, knowledgeWho],
+		[storyId, tab, graphSub, knowledgeWho],
 	);
 	const relationHistory = useLoad(
 		() =>
@@ -130,7 +138,7 @@ export function Memory() {
 	} | null>(null);
 
 	const goTab = useCallback(
-		(id: Tab, extra?: Readonly<Record<string, string>>) =>
+		(id: WorkbenchTabId, extra?: Readonly<Record<string, string>>) =>
 			setSearch(extra === undefined ? { tab: id } : { tab: id, ...extra }),
 		[setSearch],
 	);
@@ -141,25 +149,27 @@ export function Memory() {
 	usePaletteCommands(
 		useCallback(
 			() => [
-				{ label: "记忆 · 故事记事", run: () => goTab("wiki") },
-				{ label: "记忆 · 关系图谱", run: () => goTab("graph") },
-				{
-					label: "记忆 · 关系演变时间线",
-					run: () => goTab("graph", { sub: "history" }),
-				},
-				{ label: "记忆 · 原著", run: () => goTab("canon") },
-				{ label: "记忆 · 此刻局面", run: () => goTab("state") },
+				{ label: "记忆 · 人物与实体", run: () => goTab("wiki") },
+				{ label: "记忆 · 局面与台账", run: () => goTab("state") },
 				{
 					label: "记忆 · 状态事证核对",
 					run: () => goTab("state", { sub: "evidence" }),
 				},
-				{ label: "记忆 · 秘密", run: () => goTab("secret") },
+				{ label: "记忆 · 关系与秘密", run: () => goTab("graph") },
+				{
+					label: "记忆 · 关系演变时间线",
+					run: () => goTab("graph", { sub: "history" }),
+				},
 				{
 					label: "记忆 · 人物知情范围",
-					run: () => goTab("secret", { sub: "knowledge" }),
+					run: () => goTab("graph", { sub: "knowledge" }),
 				},
-				{ label: "记忆 · 时间线", run: () => goTab("line") },
-				{ label: "记忆 · 偏好", run: () => goTab("rule") },
+				{ label: "记忆 · 时间线与原著", run: () => goTab("line") },
+				{
+					label: "记忆 · 原著游标",
+					run: () => goTab("line", { sub: "canon" }),
+				},
+				{ label: "记忆 · 偏好守则", run: () => goTab("rule") },
 			],
 			[goTab],
 		),
@@ -241,6 +251,21 @@ export function Memory() {
 			<div className="v4err">{fieldError.text}</div>
 		) : null;
 
+	const handleSaveVisualProfile = async (
+		character: string,
+		base: readonly string[],
+		defaultOutfit: string,
+	) => {
+		const list = visualProfiles.data ?? [];
+		const nextProfiles = list.map((record) =>
+			record.character === character
+				? { ...record.profile, base, defaultOutfit, locked: true }
+				: record.profile,
+		);
+		await api.saveVisualProfiles(storyId, nextProfiles);
+		visualProfiles.reload();
+	};
+
 	if (memory.error !== null) {
 		return (
 			<section data-view="memory">
@@ -259,12 +284,16 @@ export function Memory() {
 	}
 	if (data === null) return <p className="v4empty">正在读取记忆…</p>;
 	const page = data.pages.find((item) => item.id === pageId) ?? null;
+	const hasCanonBound = canonBinding.data?.bound != null;
 
 	return (
 		<section data-view="memory">
 			<div className="vh">
 				<div>
 					<h1>记忆</h1>
+					<p>
+						世界与记忆工作台：静态底色、局面台账、关系秘密、时间线与偏好守则，支持就地编辑与锁定。
+					</p>
 				</div>
 			</div>
 			<div
@@ -273,52 +302,19 @@ export function Memory() {
 				aria-label="记忆分页"
 				ref={subtabsRef}
 			>
-				{TABS.filter(
-					([id]) =>
-						id !== "canon" ||
-						canonBinding.data?.bound != null ||
-						tab === "canon",
-				).map(([id, label]) => (
+				{WORKBENCH_TABS.map((item) => (
 					<button
 						type="button"
 						role="tab"
-						key={id}
-						aria-selected={tab === id}
-						onClick={() => setSearch({ tab: id })}
+						key={item.id}
+						aria-label={item.accessibleLabel}
+						aria-selected={tab === item.id}
+						onClick={() => setSearch({ tab: item.id })}
 					>
-						{label}
+						{item.label}
 					</button>
 				))}
 			</div>
-
-			{tab === "canon" ? (
-				canon.error !== null ? (
-					<div className="v4err">
-						<span>{canon.error}</span>
-						<button
-							type="button"
-							className="btn ghost sm"
-							onClick={canon.reload}
-						>
-							重试
-						</button>
-					</div>
-				) : canon.data === null ? (
-					<p className="v4empty">正在读取原著…</p>
-				) : canon.data.bound === null ? (
-					<p className="v4empty">
-						这个故事还没有绑定原著。去 <TLink to="/canon">原著书架</TLink>{" "}
-						挑一本，或者从原著开头新建故事。
-					</p>
-				) : (
-					<MemoryCanonBoard
-						storyId={storyId}
-						binding={canon.data.bound}
-						focusEventId={focusEventId}
-						onChanged={canon.reload}
-					/>
-				)
-			) : null}
 
 			{tab === "wiki" ? (
 				<MemoryWikiPanel
@@ -327,8 +323,12 @@ export function Memory() {
 					page={page}
 					pageId={pageId}
 					pageParam={pageParam}
+					codex={codex.data}
+					visualProfiles={visualProfiles.data}
 					onSelectPage={selectPage}
 					onReload={memory.reload}
+					onReloadCodex={codex.reload}
+					onSaveVisualProfile={handleSaveVisualProfile}
 					onWrite={write}
 					problem={problem}
 				/>
@@ -337,17 +337,18 @@ export function Memory() {
 			{tab === "graph" ? (
 				<>
 					<MemorySubSwitch
-						label="关系视图"
+						label="关系与秘密视图"
 						value={graphSub}
 						options={[
-							["graph", "关系图谱"],
-							["history", "演变时间线"],
+							["overview", "图谱与秘密"],
+							["history", "关系演变"],
+							["knowledge", "人物知情范围"],
 						]}
 						onChange={(next) =>
 							setSearch(
-								next === "history"
-									? { tab: "graph", sub: "history" }
-									: { tab: "graph" },
+								next === "overview"
+									? { tab: "graph" }
+									: { tab: "graph", sub: next },
 							)
 						}
 					/>
@@ -369,14 +370,53 @@ export function Memory() {
 								}
 							/>
 						</Suspense>
+					) : graphSub === "knowledge" ? (
+						<Suspense fallback={<p className="v4empty">正在加载知情范围…</p>}>
+							<LazyKnowledgePanel
+								storyId={storyId}
+								data={knowledge.data}
+								error={knowledge.error}
+								loading={knowledge.loading}
+								onReload={knowledge.reload}
+								onSelect={(who) =>
+									setSearch(
+										who === null
+											? { tab: "graph", sub: "knowledge" }
+											: { tab: "graph", sub: "knowledge", who },
+									)
+								}
+							/>
+						</Suspense>
 					) : (
-						<MemoryRelationGraph
-							storyId={storyId}
-							data={data}
-							codexProfiles={codex.data?.profiles}
-							codexRelations={codex.data?.relations}
-							onOpenPage={selectPage}
-						/>
+						<div className="mem-col" style={{ gap: 22 }}>
+							<MemoryRelationGraph
+								storyId={storyId}
+								data={data}
+								codexProfiles={codex.data?.profiles}
+								codexRelations={codex.data?.relations}
+								onOpenPage={selectPage}
+							/>
+							<section aria-label="秘密与知情清单">
+								<div className="mem-between mem-mb">
+									<h3 style={{ margin: 0 }}>秘密与知情清单</h3>
+									{codex.data?.worldCodexEnabled ? (
+										<TLink
+											className="btn ghost sm"
+											to={`/stories/${encodeURIComponent(storyId)}/lore?codex=relations`}
+										>
+											在世界图谱管理关系 ›
+										</TLink>
+									) : null}
+								</div>
+								<MemorySecretTab
+									storyId={storyId}
+									data={data}
+									fieldErrorKey={fieldError?.key ?? null}
+									onWrite={write}
+									problem={problem}
+								/>
+							</section>
+						</div>
 					)}
 				</>
 			) : null}
@@ -425,60 +465,90 @@ export function Memory() {
 				</>
 			) : null}
 
-			{tab === "secret" ? (
+			{tab === "line" ? (
 				<>
-					<MemorySubSwitch
-						label="秘密视图"
-						value={secretSub}
-						options={[
-							["list", "秘密清单"],
-							["knowledge", "人物知情范围"],
-						]}
-						onChange={(next) =>
-							setSearch(
-								next === "knowledge"
-									? { tab: "secret", sub: "knowledge" }
-									: { tab: "secret" },
-							)
-						}
-					/>
-					{secretSub === "knowledge" ? (
-						<Suspense fallback={<p className="v4empty">正在加载知情范围…</p>}>
-							<LazyKnowledgePanel
-								storyId={storyId}
-								data={knowledge.data}
-								error={knowledge.error}
-								loading={knowledge.loading}
-								onReload={knowledge.reload}
-								onSelect={(who) =>
-									setSearch(
-										who === null
-											? { tab: "secret", sub: "knowledge" }
-											: { tab: "secret", sub: "knowledge", who },
-									)
-								}
-							/>
-						</Suspense>
-					) : (
-						<MemorySecretTab
-							storyId={storyId}
-							data={data}
-							fieldErrorKey={fieldError?.key ?? null}
-							onWrite={write}
-							problem={problem}
+					{hasCanonBound || explicitCanon ? (
+						<MemorySubSwitch
+							label="时间线与原著视图"
+							value={lineSub}
+							options={[
+								["timeline", "时间线"],
+								["canon", "原著游标"],
+							]}
+							onChange={(next) =>
+								setSearch(
+									next === "canon"
+										? { tab: "line", sub: "canon" }
+										: { tab: "line" },
+								)
+							}
 						/>
+					) : null}
+					{lineSub === "canon" && (hasCanonBound || explicitCanon) ? (
+						canon.error !== null ? (
+							<div className="v4err">
+								<span>{canon.error}</span>
+								<button
+									type="button"
+									className="btn ghost sm"
+									onClick={canon.reload}
+								>
+									重试
+								</button>
+							</div>
+						) : canon.data === null ? (
+							<p className="v4empty">正在读取原著…</p>
+						) : canon.data.bound === null ? (
+							<p className="v4empty">
+								这个故事还没有绑定原著。去 <TLink to="/canon">原著书架</TLink>{" "}
+								挑一本，或者从原著开头新建故事。
+							</p>
+						) : (
+							<MemoryCanonBoard
+								storyId={storyId}
+								binding={canon.data.bound}
+								focusEventId={focusEventId}
+								onChanged={canon.reload}
+							/>
+						)
+					) : (
+						<>
+							{hasCanonBound && canonBinding.data?.bound ? (
+								<div
+									className="card"
+									data-testid="timeline-canon-coaxial"
+									style={{
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "space-between",
+										gap: 10,
+										marginBottom: 12,
+										padding: "10px 14px",
+									}}
+								>
+									<span className="muted" style={{ fontSize: 13 }}>
+										已绑定原著《{canonBinding.data.bound.bookTitle}》 ·
+										时间线与原著进程同轴对照
+									</span>
+									<button
+										type="button"
+										className="btn ghost sm"
+										onClick={() => setSearch({ tab: "line", sub: "canon" })}
+									>
+										切换原著游标 ›
+									</button>
+								</div>
+							) : null}
+							<MemoryTimelineTab
+								storyId={storyId}
+								data={data}
+								focus={focus}
+								onWrite={write}
+								problem={problem}
+							/>
+						</>
 					)}
 				</>
-			) : null}
-
-			{tab === "line" ? (
-				<MemoryTimelineTab
-					storyId={storyId}
-					data={data}
-					focus={focus}
-					onWrite={write}
-					problem={problem}
-				/>
 			) : null}
 
 			{tab === "rule" ? (

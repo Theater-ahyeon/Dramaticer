@@ -6,6 +6,7 @@ import {
 	Routes,
 	useLocation,
 	useNavigate,
+	useParams,
 } from "react-router-dom";
 import { Backdrop } from "./v4/Backdrop";
 import { Login } from "./v4/Login";
@@ -147,7 +148,12 @@ function SharedImportBridgeHost() {
 	);
 }
 
-function AppRoutes() {
+function StoryAliasRedirect({ suffix }: { readonly suffix: string }) {
+	const { storyId = "" } = useParams();
+	return <Navigate to={`/stories/${storyId}/${suffix}`} replace />;
+}
+
+export function AppRoutes() {
 	return (
 		<Suspense fallback={null}>
 			<Routes>
@@ -165,6 +171,26 @@ function AppRoutes() {
 					<Route path="/stories/:storyId/outline" element={<DirectionPage />} />
 					<Route path="/stories/:storyId/lore" element={<Lore />} />
 					<Route path="/stories/:storyId/prefs" element={<Prefs />} />
+					<Route
+						path="/stories/:storyId/direction"
+						element={<StoryAliasRedirect suffix="outline" />}
+					/>
+					<Route
+						path="/stories/:storyId/world"
+						element={<StoryAliasRedirect suffix="memory" />}
+					/>
+					<Route
+						path="/stories/:storyId/codex"
+						element={<StoryAliasRedirect suffix="lore?codex=axioms" />}
+					/>
+					<Route
+						path="/stories/:storyId/settings"
+						element={<StoryAliasRedirect suffix="prefs" />}
+					/>
+					<Route
+						path="/stories/:storyId/config"
+						element={<StoryAliasRedirect suffix="prefs" />}
+					/>
 					<Route
 						path="/stories/:storyId"
 						element={<Navigate to="play" replace />}

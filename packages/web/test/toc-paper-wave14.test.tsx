@@ -246,7 +246,7 @@ describe("Wave 14C：游玩页章节目录快跳、护眼暖纸底色与舞台�
 		expect(emptyHtml).toContain('role="tablist"');
 		expect(emptyHtml).toContain('role="tabpanel"');
 		expect(emptyHtml).toContain("搜索 / 跳楼");
-		expect(emptyHtml).toContain("书签");
+		expect(emptyHtml).toContain("节点标记");
 		expect(emptyHtml).toContain("目录");
 		expect(emptyHtml).toContain('aria-selected="true"');
 		expect(emptyHtml).toContain("剧情推进满一幕后将自动生成场次目录。");

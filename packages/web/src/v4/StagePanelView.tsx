@@ -4,14 +4,17 @@ import type {
 	StoryStagePanelsResponse,
 } from "@dramaticer/protocol";
 import { api } from "../api";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { TLink, useLoad } from "./ui";
 
 export function StagePanelView({
 	storyId,
 	tick,
+	hideWhenEmpty = false,
 }: {
 	readonly storyId: string;
 	readonly tick: number;
+	readonly hideWhenEmpty?: boolean;
 }) {
 	const state = useLoad<StoryStagePanelsResponse>(
 		() => api.getStoryStagePanel(storyId),
@@ -19,6 +22,7 @@ export function StagePanelView({
 	);
 
 	if (state.error !== null) {
+		if (hideWhenEmpty) return null;
 		return (
 			<div className="sp-empty" role="alert">
 				<p className="v4err" style={{ margin: "0 0 8px" }}>
@@ -31,34 +35,64 @@ export function StagePanelView({
 		);
 	}
 	if (state.data === null) {
-		return <div className="sp-empty muted">正在加载舞台面板…</div>;
+		return hideWhenEmpty ? null : (
+			<div className="sp-empty muted">正在加载舞台面板…</div>
+		);
 	}
-	return <StagePanelContent response={state.data} storyId={storyId} />;
+	return (
+		<StagePanelContent
+			response={state.data}
+			storyId={storyId}
+			hideWhenEmpty={hideWhenEmpty}
+		/>
+	);
 }
 
 export function StagePanelContent({
 	response,
 	storyId,
+	hideWhenEmpty = false,
 }: {
 	readonly response: StoryStagePanelsResponse;
 	readonly storyId?: string;
+	readonly hideWhenEmpty?: boolean;
 }) {
+	const sandboxHost = useStorySandboxHost();
 	if (!response.enabled) {
+		if (hideWhenEmpty) return null;
 		return (
 			<div className="sp-empty muted" data-testid="stage-panel-disabled">
 				<p style={{ margin: 0 }}>
-					当前故事已关闭舞台面板，可在「故事设置 → 功能」中重新开启。
+					{sandboxHost.enabled
+						? "当前故事已启用原卡交互界面，原卡专属面板请在分屏或弹窗中查看。"
+						: "当前故事已关闭舞台面板，可在「故事设置 → 功能」中重新开启。"}
 				</p>
-				{storyId ? (
-					<div style={{ marginTop: 8 }}>
+				<div
+					style={{
+						marginTop: 8,
+						display: "flex",
+						flexWrap: "wrap",
+						gap: 6,
+					}}
+				>
+					{sandboxHost.enabled ? (
+						<button
+							type="button"
+							className="btn gold sm"
+							onClick={() => sandboxHost.openHost()}
+						>
+							打开原卡界面
+						</button>
+					) : null}
+					{storyId ? (
 						<TLink
 							className="btn ghost sm"
 							to={`/stories/${encodeURIComponent(storyId)}/prefs?tab=feat`}
 						>
 							前往功能设置
 						</TLink>
-					</div>
-				) : null}
+					) : null}
+				</div>
 			</div>
 		);
 	}
@@ -66,6 +100,7 @@ export function StagePanelContent({
 		(panel) => panel.sections.length > 0,
 	);
 	if (nonEmptyPanels.length === 0) {
+		if (hideWhenEmpty) return null;
 		return (
 			<div className="sp-empty muted" data-testid="stage-panel-empty">
 				暂无舞台面板数据，推进剧情或补充角色与物品信息后会在此呈现。

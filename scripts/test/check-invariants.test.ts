@@ -758,3 +758,531 @@ describe("I10: live test CI safety guard", () => {
 		expect(r.out).toContain("DRAMATICER_*LIVE");
 	});
 });
+
+const GOOD_BREAKPOINTS_TS = `
+export function prepareBreakpointMessages(messages: { role: string; content: string }[], mode: string) {
+	if (mode === "none") return { messages, plan: null };
+	const pushHotSuffix = (target: { role: string; content: string }[], hotMessages: { role: string; content: string }[], supportsMidConvoSystem: boolean) => {
+		const pendingSystem: string[] = [];
+		let prevHotUser = false;
+		const flushSystemForMidConvo = () => {
+			const joined = pendingSystem.join("\\n\\n").trim();
+			pendingSystem.length = 0;
+			if (joined.length > 0) {
+				target.push({ role: "system", content: joined });
+				prevHotUser = false;
+			}
+		};
+		const pushMergedUser = (content: string) => {
+			if (prevHotUser && target.length > 0) {
+				const prev = target[target.length - 1];
+				if (prev && prev.role === "user") {
+					target[target.length - 1] = { role: "user", content: \`\${prev.content}\\n\\n\${content}\` };
+					return;
+				}
+			}
+			target.push({ role: "user", content });
+			prevHotUser = true;
+		};
+		for (const msg of hotMessages) {
+			if (msg.role === "system") {
+				if (msg.content.trim().length > 0) pendingSystem.push(msg.content);
+				continue;
+			}
+			if (supportsMidConvoSystem) {
+				flushSystemForMidConvo();
+				if (msg.role === "user") pushMergedUser(msg.content);
+				else { target.push(msg); prevHotUser = false; }
+				continue;
+			}
+			if (msg.role === "user") {
+				const ctx = pendingSystem.join("\\n\\n").trim();
+				pendingSystem.length = 0;
+				const content = ctx.length > 0 ? \`<context>\\n\${ctx}\\n</context>\\n\\n\${msg.content}\` : msg.content;
+				pushMergedUser(content);
+				continue;
+			}
+			const ctx = pendingSystem.join("\\n\\n").trim();
+			pendingSystem.length = 0;
+			if (ctx.length > 0) pushMergedUser(\`<context>\\n\${ctx}\\n</context>\`);
+			target.push(msg);
+			prevHotUser = false;
+		}
+	};
+	return { messages, pushHotSuffix };
+}
+export function applyCacheBreakpointsToPayload(payload: { messages?: { role: string; content: unknown }[] }, mode: string, plan: { hasBp1: boolean; hasBp3: boolean; coldNonSysCount: number; archiveNonSysCount: number; historyNonSysCount: number; bp1Index?: number; bp3Index?: number }) {
+	if (mode === "openrouter-anthropic") {
+		const msgs = payload.messages ?? [];
+		let leadingSysCount = 0;
+		while (leadingSysCount < msgs.length && (msgs[leadingSysCount]?.role === "system" || msgs[leadingSysCount]?.role === "developer")) {
+			leadingSysCount += 1;
+		}
+		const targets = new Set<number>();
+		if (plan.hasBp1) {
+			if (plan.coldNonSysCount > 0) {
+				targets.add(leadingSysCount + plan.coldNonSysCount - 1);
+			} else if (leadingSysCount > 0) {
+				targets.add(0);
+			} else if (plan.bp1Index !== undefined) {
+				targets.add(plan.bp1Index);
+			}
+		}
+		if (plan.hasBp3) {
+			if (plan.historyNonSysCount > 0) {
+				const start = leadingSysCount + plan.coldNonSysCount + plan.archiveNonSysCount;
+				const end = Math.min(msgs.length - 1, start + plan.historyNonSysCount - 1);
+				for (let i = end; i >= start; i -= 1) {
+					if (msgs[i]?.role === "assistant") { targets.add(i); break; }
+				}
+			} else if (plan.bp3Index !== undefined) {
+				targets.add(plan.bp3Index);
+			}
+		}
+		return { payload, targets };
+	}
+	return undefined;
+}
+`;
+
+const GOOD_SCENE_ARCHIVE_TS = `
+export function applyDeepSceneReviewOutputs(store: { appendNotebookVersion(v: unknown): void }) {
+	store.appendNotebookVersion({ storyId: "s1", entityId: "e1", nodeId: "n1", base: "b", now: "口碑：稳", past: [], locked: [], source: "compile" });
+}
+`;
+
+const GOOD_WIRE_TEST_TS = `
+import { describe, it, expect } from "vitest";
+describe("wire cache", () => {
+	it("checks applyCacheBreakpointsToPayload cache_control and coldPrefix bp1", () => {
+		expect("applyCacheBreakpointsToPayload cache_control coldPrefix bp1").toBeTruthy();
+	});
+});
+`;
+
+describe("G4 extension: Wire-Level Cache Gate", () => {
+	it("passes with post-collapse openrouter-anthropic breakpoints, pendingSystem pushHotSuffix, immutable entity_profiles, and wire test", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/llm/breakpoints.ts", GOOD_BREAKPOINTS_TS);
+		putPkg(dir, "packages/core/src/background/scene-archive-job.ts", GOOD_SCENE_ARCHIVE_TS);
+		putPkg(dir, "packages/core/test/wire-cache-reality.test.ts", GOOD_WIRE_TEST_TS);
+		await lockBaseline(dir);
+		const r = await gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("rejects blind pre-collapse bp1Index/bp1MessageIndex in openrouter-anthropic and second role:'user' in pushHotSuffix", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/llm/breakpoints.ts", GOOD_BREAKPOINTS_TS);
+		putPkg(dir, "packages/core/test/wire-cache-reality.test.ts", GOOD_WIRE_TEST_TS);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/core/src/llm/breakpoints.ts",
+			`
+export function prepareBreakpointMessages(messages: { role: string; content: string }[], mode: string) {
+	if (mode === "none" || mode === "openrouter-anthropic") return { messages, plan: null };
+	const pushHotSuffix = (target: { role: string; content: string }[], msg: { role: string; content: string }) => {
+		if (msg.role === "system") { target.push({ role: "user", content: msg.content }); return; }
+		if (msg.role === "user") { target.push(msg); }
+	};
+	return { messages, pushHotSuffix };
+}
+export function applyCacheBreakpointsToPayload(_payload: unknown, mode: string, plan: { hasBp1: boolean; bp1Index?: number; bp1MessageIndex?: number }) {
+	if (mode === "openrouter-anthropic") {
+		const targets = new Set<number>();
+		if (plan.hasBp1 && plan.bp1Index !== undefined) targets.add(plan.bp1Index);
+		return { targets, fallback: plan.bp1MessageIndex };
+	}
+	return undefined;
+}
+`,
+		);
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G4]");
+		expect(r.out).toContain("post-collapse");
+		expect(r.out).toContain("pushHotSuffix");
+	});
+
+	it("rejects upsertEntityProfile or missing wire-cache-reality.test.ts", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/llm/breakpoints.ts", GOOD_BREAKPOINTS_TS);
+		putPkg(dir, "packages/core/src/background/scene-archive-job.ts", GOOD_SCENE_ARCHIVE_TS);
+		putPkg(dir, "packages/core/test/wire-cache-reality.test.ts", GOOD_WIRE_TEST_TS);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/core/src/background/scene-archive-job.ts",
+			`export function applyDeepSceneReviewOutputs(codex: { upsertEntityProfile(v: unknown): void }) { codex.upsertEntityProfile({ publicProfile: "x" }); }\n`,
+		);
+		rmSync(join(dir, "packages", "core", "test", "wire-cache-reality.test.ts"), { force: true });
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G4]");
+		expect(r.out).toContain("entity_profiles");
+		expect(r.out).toContain("wire-cache-reality.test.ts");
+	});
+});
+
+const GOOD_COMPILER_TS = `
+export function resolveHotSuffixSlotSoftCap(segmentId: string, slot: string | null) {
+	return (slot ?? segmentId) === "lore_dynamic" ? 380 : 220;
+}
+export function truncateTextToTokenBudget(text: string, maxTokens: number) {
+	return text.slice(0, maxTokens);
+}
+export function compileTurnContext(input: { hotSuffixBudgetTokens?: number; blocks: { role: string; content: string }[] }) {
+	const hotSuffixEntries: { forced: boolean; tokens: number; slot: string | null; segmentId: string; content: string }[] = [];
+	const truncateEntry = (entry: { tokens: number; content: string }, target: number) => {
+		entry.content = truncateTextToTokenBudget(entry.content, target);
+		entry.tokens = target;
+	};
+	let trailingPlayerMessage: { role: "user"; content: string } | null = null;
+	const applied = [...input.blocks];
+	const lastBlock = applied[applied.length - 1];
+	if (lastBlock && lastBlock.role === "user") {
+		trailingPlayerMessage = { role: "user", content: lastBlock.content };
+		applied.pop();
+	}
+	if (input.hotSuffixBudgetTokens !== undefined) {
+		const hotBudget = input.hotSuffixBudgetTokens;
+		for (const entry of hotSuffixEntries) {
+			const softCap = resolveHotSuffixSlotSoftCap(entry.segmentId, entry.slot);
+			if (entry.tokens > softCap) truncateEntry(entry, softCap);
+		}
+		const reducible = hotSuffixEntries.filter((e) => !e.forced);
+		const totalReducible = reducible.reduce((s, e) => s + e.tokens, 0);
+		const availableForNonForced = Math.max(0, hotBudget);
+		if (totalReducible > 0 && availableForNonForced > 0) {
+			for (const entry of reducible) {
+				truncateEntry(entry, Math.floor((entry.tokens * availableForNonForced) / totalReducible));
+			}
+		}
+	}
+	if (trailingPlayerMessage !== null) {
+		hotSuffixEntries.push({ forced: true, tokens: 10, slot: null, segmentId: "history:player-input", content: trailingPlayerMessage.content });
+	}
+	return { applied, hotSuffixEntries };
+}
+`;
+
+const GOOD_PROVIDERS_TS = `
+async function retrieveMemory(_opts: unknown) { return { hits: [] as { nodeId: string }[] }; }
+export function createMemorySlotProvider() {
+	return {
+		async provide(historyIds: string[]) {
+			const historyNodeIds = new Set(historyIds);
+			const result = await retrieveMemory({ limit: 4 });
+			const kept: string[] = [];
+			for (const hit of result.hits) {
+				if (historyNodeIds.has(hit.nodeId)) continue;
+				kept.push(hit.nodeId);
+			}
+			return kept;
+		},
+	};
+}
+`;
+
+describe("G4 extension: Hot-Suffix Non-Eviction Gate", () => {
+	it("passes with player input tail separation, proportional slot sub-budgeting, and historyNodeIds filtering", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/context/compiler.ts", GOOD_COMPILER_TS);
+		putPkg(dir, "packages/core/src/chat/providers.ts", GOOD_PROVIDERS_TS);
+		await lockBaseline(dir);
+		const r = await gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("rejects binary whole-slot eviction without sub-budgeting or missing player-input separation or missing historyNodeIds exclusion", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/context/compiler.ts", GOOD_COMPILER_TS);
+		putPkg(dir, "packages/core/src/chat/providers.ts", GOOD_PROVIDERS_TS);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/core/src/context/compiler.ts",
+			`
+export function compileTurnContext(input: { hotSuffixBudgetTokens?: number; blocks: { role: string; content: string }[] }) {
+	const hotSuffixEntries: { forced: boolean; tokens: number }[] = [];
+	if (input.hotSuffixBudgetTokens !== undefined) {
+		while (hotSuffixEntries.length > 0) hotSuffixEntries.pop();
+	}
+	return { applied: input.blocks, hotSuffixEntries };
+}
+`,
+		);
+		putPkg(
+			dir,
+			"packages/core/src/chat/providers.ts",
+			`
+async function retrieveMemory(_opts: unknown) { return { hits: [] as { nodeId: string }[] }; }
+export function createMemorySlotProvider() {
+	return { async provide() { return (await retrieveMemory({ limit: 4 })).hits.map((h) => h.nodeId); } };
+}
+`,
+		);
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("trailing current-turn player input");
+		expect(r.out).toContain("proportional slot sub-budgeting");
+		expect(r.out).toContain("exclude historyBlocks nodes");
+	});
+});
+
+const GOOD_DELEGATES_TS = `
+export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set(["createStory", "appendNode"]);
+function isThenable(v: unknown): v is PromiseLike<unknown> {
+	return v !== null && typeof v === "object" && "then" in v && typeof (v as { then?: unknown }).then === "function";
+}
+export function runWithStoreReadScope<T>(_store: object, fn: () => T): T {
+	const cache = new Map<string, unknown>();
+	const result = fn();
+	if (isThenable(result)) {
+		cache.clear();
+		throw new Error("sync only");
+	}
+	return result;
+}
+export function attachStoryStoreDelegates(name: string, scope: { cache: Map<string, unknown> }) {
+	if (MUTATING_STORE_METHODS.has(name)) {
+		scope.cache.clear();
+	}
+}
+`;
+
+const GOOD_TURN_CACHE_TS = `
+export async function resolveTurnAssembledContext(store: { withReadScope<T>(fn: () => T): T }) {
+	const pre = store.withReadScope(() => ({ ok: true }));
+	await Promise.resolve();
+	return pre;
+}
+`;
+
+const GOOD_A2_TEST_TS = `
+import { describe, it, expect } from "vitest";
+describe("store safety", () => {
+	it("checks MUTATING_STORE_METHODS and withReadScope", () => {
+		expect("MUTATING_STORE_METHODS withReadScope").toBeTruthy();
+	});
+});
+`;
+
+describe("G5: Write-Method Cache-Invalidation Exhaustiveness & Sync withReadScope Gate", () => {
+	it("passes with explicit MUTATING_STORE_METHODS Set, sync guard, sync withReadScope usage, and safety test", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/store/story-store-delegates.ts", GOOD_DELEGATES_TS);
+		putPkg(dir, "packages/core/src/chat/turn-cache.ts", GOOD_TURN_CACHE_TS);
+		putPkg(dir, "packages/core/test/wave-a2-store-safety.test.ts", GOOD_A2_TEST_TS);
+		await lockBaseline(dir);
+		const r = await gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("rejects MUTATING_METHOD_RE regex heuristic, unguarded runWithStoreReadScope, async withReadScope callback, and missing safety test", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/core/src/store/story-store-delegates.ts", GOOD_DELEGATES_TS);
+		putPkg(dir, "packages/core/src/chat/turn-cache.ts", GOOD_TURN_CACHE_TS);
+		putPkg(dir, "packages/core/test/wave-a2-store-safety.test.ts", GOOD_A2_TEST_TS);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/core/src/store/story-store-delegates.ts",
+			`
+const MUTATING_METHOD_RE = /^(?:set|save)/;
+export function runWithStoreReadScope<T>(_store: object, fn: () => T): T { return fn(); }
+export function attachStoryStoreDelegates(name: string, scope: { cache: Map<string, unknown> }) {
+	if (MUTATING_METHOD_RE.test(name)) scope.cache.clear();
+}
+`,
+		);
+		putPkg(
+			dir,
+			"packages/core/src/chat/turn-cache.ts",
+			`
+export async function resolveTurnAssembledContext(store: { withReadScope<T>(fn: () => T): T }) {
+	return store.withReadScope(async () => { await Promise.resolve(); return { ok: true }; });
+}
+`,
+		);
+		rmSync(join(dir, "packages", "core", "test", "wave-a2-store-safety.test.ts"), { force: true });
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G5]");
+		expect(r.out).toContain("MUTATING_STORE_METHODS Set");
+		expect(r.out).toContain("reject returned Promises/thenables");
+		expect(r.out).toContain("must not wrap async functions or await inside withReadScope");
+		expect(r.out).toContain("wave-a2-store-safety.test.ts");
+	});
+});
+
+const GOOD_FOCUS_TRAP_TS = `
+import { useEffect } from "react";
+function isVisible(el: HTMLElement) { return el.getClientRects().length > 0; }
+export function useModalFocusTrap() {
+	useEffect(() => {
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Tab" && document.activeElement instanceof HTMLElement) {
+				isVisible(document.activeElement);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown, true);
+		return () => window.removeEventListener("keydown", onKeyDown, true);
+	}, []);
+}
+`;
+
+const GOOD_PLAY_COMP_TSX = `
+import { useEffect } from "react";
+export function PlayComp({ active = true }: { active?: boolean }) {
+	useEffect(() => {
+		if (!active) return;
+		const onKeyDown = () => {};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [active]);
+	return null;
+}
+`;
+
+const GOOD_SW_JS = `
+function hasValidAssetContentType(pathname, response) {
+	if (!response || !response.ok) return false;
+	const ct = (response.headers.get("content-type") ?? "").toLowerCase();
+	if (!ct || ct.includes("text/html")) return false;
+	if (pathname.endsWith(".js")) return ct.includes("javascript");
+	if (pathname.endsWith(".css")) return ct.includes("text/css");
+	return true;
+}
+function isCacheableAssetResponse(pathname, response) {
+	return Boolean(response && hasValidAssetContentType(pathname, response));
+}
+async function handle(cache, req, pathname, response) {
+	if (isCacheableAssetResponse(pathname, response)) {
+		await cache.put(req, response.clone());
+	}
+}
+`;
+
+describe("G7 extension: Frontend Streaming Zero-Reflow & Keep-Alive Gate", () => {
+	it("passes with zero MutationObserver, active-gated Play listeners, and MIME-validated sw.js", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/web/src/v4/useModalFocusTrap.ts", GOOD_FOCUS_TRAP_TS);
+		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
+		await lockBaseline(dir);
+		const r = await gated(dir);
+		expect(r.status, r.out).toBe(0);
+	});
+
+	it("rejects MutationObserver / mount getClientRects, ungated global listener, and unvalidated sw.js cache.put", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/web/src/v4/useModalFocusTrap.ts", GOOD_FOCUS_TRAP_TS);
+		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/web/src/v4/useModalFocusTrap.ts",
+			`
+import { useEffect } from "react";
+export function useModalFocusTrap() {
+	useEffect(() => {
+		const sync = () => document.body.getClientRects();
+		const obs = new MutationObserver(sync);
+		obs.observe(document.body, { childList: true, subtree: true });
+		sync();
+		return () => obs.disconnect();
+	}, []);
+}
+`,
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/PlayHeader.tsx",
+			`
+import { useEffect } from "react";
+export function PlayHeader() {
+	useEffect(() => {
+		const onKeyDown = () => {};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, []);
+	return null;
+}
+`,
+		);
+		putPkg(
+			dir,
+			"packages/web/public/sw.js",
+			`
+async function handle(cache, req, response) {
+	if (response.ok) {
+		await cache.put(req, response.clone());
+	}
+}
+`,
+		);
+
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G7]");
+		expect(r.out).toContain("useModalFocusTrap.ts");
+		expect(r.out).toContain("PlayHeader.tsx");
+		expect(r.out).toContain("sw.js");
+	});
+
+	it("rejects renamed c.put(...) and empty helper / comment-spoofed MIME guards in sw.js", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
+		await lockBaseline(dir);
+
+		// 1) Renamed bucket variable `c.put(...)` without MIME guard
+		putPkg(
+			dir,
+			"packages/web/public/sw.js",
+			`
+async function handle(c, req, response) {
+	if (response.ok) {
+		await c.put(req, response.clone());
+	}
+}
+`,
+		);
+		const r1 = await gated(dir);
+		expect(r1.status).toBe(1);
+		expect(r1.out).toContain("[G7]");
+		expect(r1.out).toContain("sw.js");
+
+		// 2) Empty helper function + comment-spoofed keywords
+		putPkg(
+			dir,
+			"packages/web/public/sw.js",
+			`
+// content-type text/html javascript text/css response.ok
+function isCacheableAssetResponse() {
+	return true;
+}
+async function handle(c, req, response) {
+	if (isCacheableAssetResponse(req.url, response)) {
+		await c.put(req, response.clone());
+	}
+}
+`,
+		);
+		const r2 = await gated(dir);
+		expect(r2.status).toBe(1);
+		expect(r2.out).toContain("[G7]");
+		expect(r2.out).toContain("sw.js");
+	});
+});

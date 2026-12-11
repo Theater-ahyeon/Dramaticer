@@ -25,6 +25,8 @@ import {
 import {
 	type ActiveTurnStatusView,
 	type ApiErrorBody,
+	type BackgroundReplaySseEventMap,
+	type NodeCorrectSseEventMap,
 	type TurnAbortResultView,
 	type WritingMode,
 	toDisplayedBlocks,
@@ -37,6 +39,11 @@ import {
 	type BeginActiveTurnOptions,
 } from "./active-turns.js";
 import type { BackgroundScheduler } from "./background.js";
+import {
+	type BeginDetachedStreamOptions,
+	DetachedStreamHub,
+	type DetachedStreamSession,
+} from "./detached-stream-hub.js";
 import type { ServerEventHub } from "./event-hub.js";
 import { HttpError } from "./http.js";
 import { assertHeadCas } from "./routes-common.js";
@@ -49,15 +56,70 @@ export interface TurnTicket {
 	release(): void;
 }
 
+export interface CorrectSessionMeta {
+	readonly nodeId: string;
+}
+
+export interface ReplaySessionMeta {
+	readonly startNodeId: string;
+}
+
 export class TurnCoordinator {
 	readonly #hub: ActiveTurnHub;
+	readonly correct: DetachedStreamHub<
+		NodeCorrectSseEventMap,
+		CorrectSessionMeta
+	>;
+	readonly replay: DetachedStreamHub<
+		BackgroundReplaySseEventMap,
+		ReplaySessionMeta
+	>;
 
 	constructor(options?: ActiveTurnHubOptions) {
 		this.#hub = new ActiveTurnHub(options);
+		this.correct = new DetachedStreamHub<
+			NodeCorrectSseEventMap,
+			CorrectSessionMeta
+		>({
+			idPrefix: "correct",
+			retentionMs: options?.retentionMs,
+			maxEvents: options?.maxEvents,
+			slowThinkingNoticeMs: options?.slowThinkingNoticeMs,
+			now: options?.now,
+			onSlowThinking: (session, { elapsedMs }) => {
+				const seconds = Math.max(1, Math.floor(elapsedMs / 1_000));
+				session.emit("correct.progress", {
+					phase: "正在改写选中片段",
+					detail: `正在改写选中片段（已等待 ${seconds} 秒）`,
+				});
+			},
+		});
+		this.replay = new DetachedStreamHub<
+			BackgroundReplaySseEventMap,
+			ReplaySessionMeta
+		>({
+			idPrefix: "replay",
+			retentionMs: options?.retentionMs,
+			maxEvents: options?.maxEvents,
+			slowThinkingNoticeMs: options?.slowThinkingNoticeMs,
+			now: options?.now,
+			onSlowThinking: (session, { elapsedMs }) => {
+				const seconds = Math.max(1, Math.floor(elapsedMs / 1_000));
+				session.emit("replay.progress", {
+					phase: "正在后台重放",
+					detail: `正在后台重放（已运行 ${seconds} 秒）`,
+				});
+			},
+		});
 	}
 
 	isActive(storyId: string): boolean {
 		return this.#hub.isActive(storyId);
+	}
+
+	/** 判断故事当前是否正在运行前台回合或后台重放（供后台调度避让与互斥守卫共用）。 */
+	isStoryBusy(storyId: string): boolean {
+		return this.#hub.isActive(storyId) || this.replay.isActive(storyId);
 	}
 
 	hasAnyActive(): boolean {
@@ -72,10 +134,12 @@ export class TurnCoordinator {
 		storyId: string,
 		options?: BeginActiveTurnOptions,
 	): ActiveTurnSession | null {
+		if (this.replay.isActive(storyId)) return null;
 		return this.#hub.begin(storyId, options);
 	}
 
 	begin(storyId: string): TurnTicket | null {
+		if (this.replay.isActive(storyId)) return null;
 		const session = this.#hub.begin(storyId);
 		if (session === null) return null;
 		return {
@@ -83,6 +147,18 @@ export class TurnCoordinator {
 			abort: (reason?: unknown) => session.abort(reason),
 			release: () => session.discard(),
 		};
+	}
+
+	/** 原子校验前台回合未运行后开启后台重放会话，封堵跨 await 的 TOCTOU 窗口。 */
+	beginReplay(
+		storyId: string,
+		options: BeginDetachedStreamOptions<ReplaySessionMeta>,
+	): DetachedStreamSession<
+		BackgroundReplaySseEventMap,
+		ReplaySessionMeta
+	> | null {
+		if (this.#hub.isActive(storyId)) return null;
+		return this.replay.begin(storyId, options);
 	}
 
 	getActiveStatus(storyId: string): ActiveTurnStatusView {
@@ -105,9 +181,13 @@ export class TurnCoordinator {
 		return this.#hub.abortTurn(storyId, runId, reason);
 	}
 
-	/** 服务端关闭时中止全部回合，并等它们把已生成的内容写完。 */
+	/** 服务端关闭时中止全部回合、选区重写与后台重放，并等它们把已生成的内容写完。 */
 	async abortAll(reason: unknown = new Error("服务端关闭")): Promise<void> {
-		await this.#hub.abortAll(reason);
+		await Promise.all([
+			this.#hub.abortAll(reason),
+			this.correct.abortAll(reason),
+			this.replay.abortAll(reason),
+		]);
 	}
 }
 
@@ -235,7 +315,13 @@ export async function handleTurnStream(
 		...(options.now === undefined ? {} : { now: options.now }),
 	});
 	if (session === null) {
-		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
+		throw new HttpError(
+			409,
+			"conflict",
+			options.turns.replay.isActive(storyId)
+				? "后台重放正在进行中，请稍后再试"
+				: "这个故事正在生成上一轮回复",
+		);
 	}
 	let userNodeId: string | null = null;
 	let postUserCas: HeadCasGuard | undefined;
@@ -330,7 +416,13 @@ export async function handleRetryStream(
 		...(options.now === undefined ? {} : { now: options.now }),
 	});
 	if (session === null) {
-		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
+		throw new HttpError(
+			409,
+			"conflict",
+			options.turns.replay.isActive(storyId)
+				? "后台重放正在进行中，请稍后再试"
+				: "这个故事正在生成上一轮回复",
+		);
 	}
 	await streamTurn({
 		res,
@@ -390,7 +482,13 @@ export async function handleRegenerateStream(
 		...(options.now === undefined ? {} : { now: options.now }),
 	});
 	if (session === null) {
-		throw new HttpError(409, "conflict", "这个故事正在生成上一轮回复");
+		throw new HttpError(
+			409,
+			"conflict",
+			options.turns.replay.isActive(storyId)
+				? "后台重放正在进行中，请稍后再试"
+				: "这个故事正在生成上一轮回复",
+		);
 	}
 	await streamTurn({
 		res,
@@ -533,7 +631,6 @@ async function runDetachedTurn(input: {
 		activeRuns.length = 0;
 	};
 	const now = options.now ?? Date.now;
-	let lastBlocksAt = Number.NEGATIVE_INFINITY;
 	let lastDraftAt = Number.NEGATIVE_INFINITY;
 	let shouldScheduleBackground = false;
 	try {
@@ -552,15 +649,8 @@ async function runDetachedTurn(input: {
 					},
 				});
 			},
-			onTextDelta: (delta, snapshot) => {
+			onTextDelta: (delta) => {
 				session.emit("text.delta", { delta });
-				const current = now();
-				if (current - lastBlocksAt >= 100) {
-					lastBlocksAt = current;
-					session.emit("blocks.replace", {
-						blocks: toDisplayedBlocks(snapshot),
-					});
-				}
 			},
 			onThinkingDelta: (delta) => {
 				session.emit("thinking.delta", { delta });

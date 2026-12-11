@@ -148,24 +148,22 @@ describe("runChatTurn", () => {
 		const request = requests[0] as LlmRequest;
 		expect(request.tools?.map((tool) => tool.name)).toEqual([
 			"memory_search",
-			"codex_lookup",
 			"state_get",
-			"ledger_read",
 		]);
 		expect(request.model).toBe("fake");
 		expect(request.messages.map((message) => message.role)).toEqual([
 			"system",
 			"system",
 			"assistant",
-			"user",
 			"system",
+			"user",
 		]);
 		expect(request.messages[0]?.content).toBe("你扮演山神。");
 		expect(request.messages[1]?.content).toContain("【写作要求】");
 		expect(request.messages[2]?.content).toBe("你好，旅人。");
-		expect(request.messages[3]?.content).toBe("我推开山门。");
-		expect(request.messages[4]?.content).toContain("写作契约");
-		expect(request.messages[4]?.content).not.toContain("<state_update>");
+		expect(request.messages[3]?.content).toContain("写作契约");
+		expect(request.messages[3]?.content).not.toContain("<state_update>");
+		expect(request.messages[4]?.content).toBe("我推开山门。");
 		expect(request.promptCacheKey).toBe("dramaticer:writer:s1");
 		expect(options[0]?.continuation?.expectedTags).toEqual([
 			"state_update",
@@ -352,9 +350,7 @@ describe("runChatTurn", () => {
 			"state_update",
 			"plot_note",
 			"memory_search",
-			"codex_lookup",
 			"state_get",
-			"ledger_read",
 		]);
 		expect(result.stateDiffs).toHaveLength(1);
 		expect(result.stateDiffs[0]?.source).toBe("model");
@@ -419,9 +415,11 @@ describe("runChatTurn", () => {
 		// messages[0] 为角色设定，messages[1] 为冷前缀里的 writing:写作选项，history 从 index 2 开始
 		expect(messages[1]?.role).toBe("system");
 		expect(messages[1]?.content).toContain("【写作要求】");
-		const historyRoles = messages.slice(2, 6).map((message) => message.role);
-		expect(historyRoles).toEqual(["assistant", "user", "assistant", "user"]);
-		expect(messages[6]?.content).toContain("当前状态");
+		const historyRoles = messages.slice(2, 5).map((message) => message.role);
+		expect(historyRoles).toEqual(["assistant", "user", "assistant"]);
+		expect(messages[5]?.content).toContain("当前状态");
+		expect(messages[6]?.content).toContain("写作契约");
+		expect(messages[7]).toEqual({ role: "user", content: "我继续走。" });
 		const previousReply = messages.find(
 			(message) =>
 				message.role === "assistant" &&

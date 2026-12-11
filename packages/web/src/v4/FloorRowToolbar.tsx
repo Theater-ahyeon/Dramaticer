@@ -42,6 +42,7 @@ export function UserFloorToolbar({
 				candidateIndex={candidateIndex}
 				siblingIds={siblingIds}
 				busy={busy}
+				isUserFloor
 				onSelectCandidate={actions.switchBranch}
 				onCreateCandidate={actions.createSwipeCandidate}
 				onEditCandidate={actions.editNodeCandidate}
@@ -52,10 +53,10 @@ export function UserFloorToolbar({
 							<button
 								type="button"
 								className="pill teal"
-								title={`命名存档点：${checkpoint.label}`}
+								title={`节点标记：${checkpoint.label}`}
 								onClick={() => actions.openCheckpointDialog(node.id, meta?.no)}
 							>
-								存档点 · {checkpoint.label}
+								★ 标记 · {checkpoint.label}
 							</button>
 						) : null}
 						{showGenerateReply ? (
@@ -117,15 +118,15 @@ export function UserFloorToolbar({
 											disabled={busy}
 											title={
 												checkpoint !== undefined
-													? "重命名或移除当前楼层的存档点"
-													: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+													? "重命名或移除当前楼层的节点标记"
+													: "标记当前楼层，便于在检索栏与分支树中快速定位"
 											}
 											onClick={() => {
 												actions.closeMoreMenu();
 												actions.openCheckpointDialog(node.id, meta?.no);
 											}}
 										>
-											{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
+											{checkpoint !== undefined ? "管理标记" : "标记节点"}
 										</button>
 										<button
 											type="button"
@@ -162,7 +163,7 @@ export function UserFloorToolbar({
 													actions.branchHere(node.id, meta?.no);
 												}}
 											>
-												停在此处
+												从这里分支
 											</button>
 										) : null}
 									</div>
@@ -233,6 +234,11 @@ export function AssistantFloorToolbar({
 				onSelectCandidate={actions.switchBranch}
 				onCreateCandidate={actions.createSwipeCandidate}
 				onEditCandidate={actions.editNodeCandidate}
+				onRegenerateCandidate={
+					node.parentId !== null
+						? () => actions.reroll(null, "新一版", node.id)
+						: undefined
+				}
 				renderTriggers={({ swipeNav, openCreate, openEdit }) => (
 					<>
 						<span className="flr-head-left">
@@ -240,28 +246,27 @@ export function AssistantFloorToolbar({
 								<span className="flr-no-pill">第 {meta.no} 楼</span>
 							) : null}
 							{swipeNav}
-							{isBookmarked ? (
-								<button
-									type="button"
-									className="flr-bookmark-pill"
-									aria-label="查看故事书签"
-									title="查看已收藏书签"
-									onClick={actions.openBookmarks}
-								>
-									★ 书签
-								</button>
-							) : null}
 							{checkpoint !== undefined ? (
 								<button
 									type="button"
 									className="pill teal"
-									aria-label={`管理存档点 ${checkpoint.label}`}
-									title={`命名存档点：${checkpoint.label}`}
+									aria-label={`管理节点标记 ${checkpoint.label}`}
+									title={`节点标记：${checkpoint.label}`}
 									onClick={() =>
 										actions.openCheckpointDialog(node.id, meta?.no)
 									}
 								>
-									存档点 · {checkpoint.label}
+									★ 标记 · {checkpoint.label}
+								</button>
+							) : isBookmarked ? (
+								<button
+									type="button"
+									className="flr-bookmark-pill"
+									aria-label="查看节点标记"
+									title="查看已标记楼层"
+									onClick={actions.openBookmarks}
+								>
+									★ 标记
 								</button>
 							) : null}
 							{meta?.notes.some((n) => n.hintAction !== undefined) ? (
@@ -277,16 +282,39 @@ export function AssistantFloorToolbar({
 						</span>
 						<span className="flr-hover-tools">
 							{isLastAssistant ? (
+								<span className="flr-reroll-split">
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-label="重写"
+										title="一键立即重新生成本楼回复"
+										disabled={busy}
+										onClick={() => actions.reroll(null, "")}
+									>
+										重写
+									</button>
+									<button
+										type="button"
+										className="btn ghost sm"
+										aria-label="带原因重写"
+										title="选择重写原因（帮助模型记住偏好）"
+										disabled={busy}
+										aria-expanded={whyOpen}
+										onClick={() => actions.setWhyOpen((value) => !value)}
+									>
+										▾
+									</button>
+								</span>
+							) : node.parentId !== null ? (
 								<button
 									type="button"
 									className="btn ghost sm"
-									aria-label="重写"
-									title="重新生成本楼回复"
+									aria-label="重写此楼"
+									title="直接重写这一楼并派生平行分支，原后续保留在分支树中"
 									disabled={busy}
-									aria-expanded={whyOpen}
-									onClick={() => actions.setWhyOpen((value) => !value)}
+									onClick={() => actions.reroll(null, "重塑此楼", node.id)}
 								>
-									重写
+									重写此楼
 								</button>
 							) : null}
 							{openEdit === undefined ? null : (
@@ -337,15 +365,15 @@ export function AssistantFloorToolbar({
 											disabled={busy}
 											title={
 												checkpoint !== undefined
-													? "重命名或取消当前楼层的存档点"
-													: "将当前楼层设为命名存档点，便于在分支树中快速定位"
+													? "重命名或移除当前楼层的节点标记"
+													: "标记当前楼层，便于在检索栏与分支树中快速定位"
 											}
 											onClick={() => {
 												actions.closeMoreMenu();
 												actions.openCheckpointDialog(node.id, meta?.no);
 											}}
 										>
-											{checkpoint !== undefined ? "管理存档点" : "设为存档点"}
+											{checkpoint !== undefined ? "管理标记" : "标记节点"}
 										</button>
 										<button
 											type="button"
@@ -358,25 +386,6 @@ export function AssistantFloorToolbar({
 											}}
 										>
 											从这里分叉为新故事
-										</button>
-										<button
-											type="button"
-											role="menuitem"
-											title={
-												isBookmarked
-													? "从故事书签移除本楼"
-													: "将本楼加入故事书签"
-											}
-											onClick={() => {
-												actions.closeMoreMenu();
-												actions.toggleFloorBookmark(
-													node.id,
-													meta?.no ?? null,
-													node.raw,
-												);
-											}}
-										>
-											{isBookmarked ? "取消书签" : "收藏书签"}
 										</button>
 										<button
 											type="button"
@@ -429,6 +438,20 @@ export function AssistantFloorToolbar({
 										>
 											划选改写
 										</button>
+										{isLastAssistant || node.parentId === null ? null : (
+											<button
+												type="button"
+												role="menuitem"
+												disabled={busy}
+												title="以该楼层父节点直接重写一版新候选，自动派生分支"
+												onClick={() => {
+													actions.closeMoreMenu();
+													actions.reroll(null, "重塑此楼", node.id);
+												}}
+											>
+												重写此楼（派生分支）
+											</button>
+										)}
 										{isLastAssistant ? null : (
 											<button
 												type="button"

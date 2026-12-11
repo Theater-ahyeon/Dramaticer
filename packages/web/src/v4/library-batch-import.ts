@@ -30,6 +30,19 @@ export function detectBatchFileKind(file: File): BatchImportFileKind | null {
 	return null;
 }
 
+export type UniversalDropKind = BatchImportFileKind | "canon";
+
+/** 万能文件拖入识别：在批量导入基础上额外识别 .txt / .md / .epub 原著文本。 */
+export function detectUniversalDropKind(file: File): UniversalDropKind | null {
+	const batch = detectBatchFileKind(file);
+	if (batch !== null) return batch;
+	const low = file.name.toLowerCase();
+	if (low.endsWith(".txt") || low.endsWith(".md") || low.endsWith(".epub")) {
+		return "canon";
+	}
+	return null;
+}
+
 export interface BatchImportItemResult {
 	readonly fileName: string;
 	readonly status: "pending" | "importing" | "done" | "error";

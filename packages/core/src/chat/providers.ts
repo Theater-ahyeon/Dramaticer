@@ -1,4 +1,5 @@
 import { parseBlocks } from "../blocks/parser.js";
+import { createPromptViewNodeTokenEstimator } from "../blocks/prompt-view-cache.js";
 import { renderContextView } from "../blocks/view.js";
 import type {
 	ContextItemSource,
@@ -11,13 +12,16 @@ import { readLedger } from "../ledger/read.js";
 import type { EmbeddingClient } from "../llm/embeddings.js";
 import type { RerankClient } from "../llm/rerank.js";
 import { MAX_MEMORY_EVENT_LIMIT } from "../memory/event.js";
+import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
 import { renderSituationCard } from "../memory/situation.js";
 import { formatRelativeStoryTime } from "../memory/time-format.js";
 import { recallCodexL2Fallback } from "../memory/world-codex-retrieval.js";
+import { renderCodexSceneL1 } from "../memory/world-codex.js";
 import { retrieveMemory } from "../retrieval/hybrid.js";
 import { readStoryFeatureState } from "../settings/features.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
+import type { TurnAssemblyCache } from "./turn-types.js";
 
 import { DEFAULT_HISTORY_LIMIT } from "./history-provider.js";
 export {
@@ -125,6 +129,8 @@ export interface MemorySlotProviderOptions {
 	readonly tokenEstimator?: TokenEstimator;
 	/** 启用 `native.world-codex` 时开启非在场深层档案与开放伏笔 L2 兜底召回。 */
 	readonly codexFallback?: boolean;
+	/** 同一次 assemble 共享的派生计算缓存。 */
+	readonly turnCache?: TurnAssemblyCache;
 }
 
 export const DEFAULT_MEMORY_SLOT_LIMIT = 6;
@@ -176,18 +182,31 @@ export function createMemorySlotProvider(
 			]
 				.filter((text) => text.trim().length > 0)
 				.join("\n");
-			const codexResult = codexFallback
-				? recallCodexL2Fallback(
+			let codexResult: ReturnType<typeof recallCodexL2Fallback> = null;
+			if (codexFallback) {
+				const l1Cache = options.turnCache?.codexSceneL1ByNodeId;
+				let l1Rendered = l1Cache?.get(request.nodeId);
+				if (l1Rendered === undefined) {
+					l1Rendered = renderCodexSceneL1(
 						store,
 						request.storyId,
 						request.nodeId,
-						recentQuery,
-						{
-							maxTokens: 180,
-							estimator,
-						},
-					)
-				: null;
+						estimator,
+					);
+					l1Cache?.set(request.nodeId, l1Rendered);
+				}
+				codexResult = recallCodexL2Fallback(
+					store,
+					request.storyId,
+					request.nodeId,
+					recentQuery,
+					{
+						maxTokens: 180,
+						estimator,
+						precomputedL1: l1Rendered,
+					},
+				);
+			}
 			if (pathBefore.length === 0) {
 				if (codexResult === null) return null;
 				return {
@@ -198,24 +217,64 @@ export function createMemorySlotProvider(
 			}
 			const lastBefore = pathBefore[pathBefore.length - 1];
 			if (lastBefore === undefined) return null;
-			// 整个故事都放得下、并且原文窗口能带全时，检索只会重复注入同一批楼层原文；
-			// 但图谱中未在场的深层设定与伏笔仍通过 L2 召回补充。
-			if (
-				request.budgetTokens !== undefined &&
-				pathBefore.length <= DEFAULT_HISTORY_LIMIT
-			) {
-				const storyTokens = pathBefore.reduce(
-					(total, node) => total + estimator(node.raw),
-					0,
-				);
-				if (storyTokens <= request.budgetTokens) {
-					if (codexResult === null) return null;
-					return {
-						messages: [{ role: "system", content: codexResult.text }],
-						source: codexResult.source,
-						items: codexResult.items,
-					};
+			// 计算已进入 historyBlocks 的楼层集合；若祖先 100% 在历史窗口内则 0ms 短路，避免重复检索与重复注入。
+			// 注意：独立调用（无 turnCache）不做历史窗口推断短路，确保检索单元行为可单独测到。
+			let historyNodeIds =
+				options.turnCache?.renderedHistoryNodeIdsByNodeId.get(request.nodeId) ??
+				options.turnCache?.historyWindowNodeIdsByNodeId.get(request.nodeId);
+			const canInferHistoryWindow = options.turnCache !== undefined;
+			if (historyNodeIds === undefined) {
+				if (canInferHistoryWindow) {
+					const cacheKey = `${request.nodeId}:${request.budgetTokens ?? ""}`;
+					let reconciled = options.turnCache?.reconciledByKey.get(cacheKey);
+					if (reconciled === undefined) {
+						reconciled = reconcileRollingArchiveForNode(
+							store,
+							request.storyId,
+							request.nodeId,
+							{
+								budgetTokens: request.budgetTokens,
+								estimator,
+								estimateNodeTokens: createPromptViewNodeTokenEstimator(
+									store,
+									request.storyId,
+									{ estimator },
+								),
+							},
+						);
+						options.turnCache?.reconciledByKey.set(cacheKey, reconciled);
+					}
+					const windowNodes = reconciled.window.config.enabled
+						? reconciled.window.windowNodes
+						: reconciled.window.windowNodes.slice(-DEFAULT_HISTORY_LIMIT);
+					historyNodeIds = new Set(windowNodes.map((node) => node.id));
+				} else {
+					historyNodeIds = new Set<string>();
 				}
+			}
+			const ancestorMeta = store.listNodeMetadataForNodes(
+				pathBefore.map((node) => node.id),
+			);
+			const nonCueAncestors = pathBefore.filter(
+				(node) =>
+					node.raw.trim().length > 0 &&
+					ancestorMeta.get(node.id)?.turnKind !== "director_cue",
+			);
+			const allAncestorsInHistory =
+				canInferHistoryWindow &&
+				nonCueAncestors.every((node) => historyNodeIds.has(node.id));
+			const fitsBudgetShortCircuit =
+				request.budgetTokens !== undefined &&
+				pathBefore.length <= DEFAULT_HISTORY_LIMIT &&
+				pathBefore.reduce((total, node) => total + estimator(node.raw), 0) <=
+					Math.floor(request.budgetTokens * 0.72);
+			if (allAncestorsInHistory || fitsBudgetShortCircuit) {
+				if (codexResult === null) return null;
+				return {
+					messages: [{ role: "system", content: codexResult.text }],
+					source: codexResult.source,
+					items: codexResult.items,
+				};
 			}
 			const eventsByNode = new Map<string, { id: string; text: string }[]>();
 			const eventTimes = new Map<string, string | null>();
@@ -285,6 +344,7 @@ export function createMemorySlotProvider(
 				limit,
 				entityNames: presentNames,
 				externalTimeoutMs: 400,
+				excludeNodeIds: new Set(historyNodeIds),
 			});
 
 			const positions = new Map(
@@ -325,7 +385,7 @@ export function createMemorySlotProvider(
 			};
 			const items: ContextTraceItem[] = [];
 			for (const hit of orderedHits) {
-				if (seen.has(hit.nodeId)) continue;
+				if (historyNodeIds.has(hit.nodeId) || seen.has(hit.nodeId)) continue;
 				seen.add(hit.nodeId);
 				const sourceNode = store.getNode(hit.nodeId);
 				if (!sourceNode) {
@@ -481,15 +541,19 @@ export function createPersonaSlotProvider(
 	if (typeof persona !== "string" || persona.trim().length === 0) {
 		throw new Error("persona 必须是非空字符串");
 	}
+	const trimmed = persona.trim();
+	const content = trimmed.startsWith("【玩家扮演角色】")
+		? trimmed
+		: `【玩家扮演角色】\n${trimmed}`;
 	const estimator = createTokenEstimator();
 	return {
-		packKey: `persona:${persona}`,
+		packKey: `persona:${content}`,
 		provide(): ContextSlotContent {
 			return {
-				messages: [{ role: "system", content: persona }],
-				source: `persona:${persona.length} 字符`,
+				messages: [{ role: "system", content }],
+				source: `persona:${content.length} 字符`,
 				items: [
-					contextItem("玩家人设", estimator(persona), {
+					contextItem("玩家人设", estimator(content), {
 						kind: "card",
 						id: "persona",
 					}),

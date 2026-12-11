@@ -111,41 +111,39 @@ export function prepareTurnContextReuse(
 	return { fingerprint, cached, forceIncludeSegmentIds };
 }
 
-/** 复用或重新组装本轮基础上下文，并按需写回上下文包缓存（单轮共享只读作用域缓存）。 */
+/** 复用或重新组装本轮基础上下文，并按需写回上下文包缓存（单轮预读共享同步只读作用域）。 */
 export async function resolveTurnAssembledContext(
 	input: TurnContextReuseInput & { readonly hookBudgetMs?: number },
 ): Promise<AssembledContext> {
-	return input.store.withReadScope(async () => {
-		const { fingerprint, cached, forceIncludeSegmentIds } =
-			prepareTurnContextReuse(input);
-		const assembled =
-			cached ??
-			(await assembleContext({
-				template: input.template,
-				budgetTokens: input.budgetTokens,
-				storyId: input.storyId,
-				nodeId: input.userNodeId,
-				providers: input.providers,
-				hookBudgetMs: input.hookBudgetMs,
-				...(input.featureOverrides
-					? { featureOverrides: input.featureOverrides }
-					: {}),
-				directorPush: input.directorPush ?? null,
-				...(forceIncludeSegmentIds.length === 0
-					? {}
-					: { forceIncludeSegmentIds }),
-			}));
-		maybeSaveTurnContextPack({
-			store: input.store,
+	const { fingerprint, cached, forceIncludeSegmentIds } =
+		input.store.withReadScope(() => prepareTurnContextReuse(input));
+	const assembled =
+		cached ??
+		(await assembleContext({
+			template: input.template,
+			budgetTokens: input.budgetTokens,
 			storyId: input.storyId,
-			userNodeId: input.userNodeId,
-			fingerprint,
-			assembled,
-			cached,
-			forceIncludeSegmentIds,
-		});
-		return assembled;
+			nodeId: input.userNodeId,
+			providers: input.providers,
+			hookBudgetMs: input.hookBudgetMs,
+			...(input.featureOverrides
+				? { featureOverrides: input.featureOverrides }
+				: {}),
+			directorPush: input.directorPush ?? null,
+			...(forceIncludeSegmentIds.length === 0
+				? {}
+				: { forceIncludeSegmentIds }),
+		}));
+	maybeSaveTurnContextPack({
+		store: input.store,
+		storyId: input.storyId,
+		userNodeId: input.userNodeId,
+		fingerprint,
+		assembled,
+		cached,
+		forceIncludeSegmentIds,
 	});
+	return assembled;
 }
 
 /** 未命中复用且无超时时持久化上下文包；包含一次性重注时标 `reinjected: true` 供详情视图使用且不参与后续复用。 */
