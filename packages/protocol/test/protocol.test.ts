@@ -20,6 +20,11 @@ import {
 	type HealthView,
 	type ImportStoryPackResult,
 	type JobsUpdatedPayload,
+	type LanAccessStatus,
+	type LanDeviceSession,
+	type LanPairingTokenView,
+	type LanRevokeSessionResult,
+	type LanSessionsView,
 	type LedgerSettledEvent,
 	type LoreLibraryEntryDto,
 	type LoreLibraryExportDto,
@@ -691,5 +696,43 @@ describe("编译产物", () => {
 		expect(persona.name).toBe("药师");
 		expect(backupStatus.fileBacked).toBe(true);
 		expect(packResult.counts.nodes).toBe(1);
+	});
+
+	it("局域网设备会话与 Android 深链协议字段类型完整且不含 tokenHash", () => {
+		const session: LanDeviceSession = {
+			id: "sess_abc123",
+			deviceName: "iPhone · Safari",
+			userAgent: "Mozilla/5.0 (iPhone)",
+			ip: "192.168.1.20",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			lastSeenAt: "2026-01-01T00:05:00.000Z",
+			expiresAt: "2026-01-31T00:00:00.000Z",
+		};
+		const status: LanAccessStatus = {
+			enabled: true,
+			mode: "dynamic",
+			canManage: true,
+			port: 8787,
+			urls: ["http://example.invalid:8787"],
+			activeTokenExpiresAt: null,
+			activeSessions: 1,
+			passwordEnabled: false,
+			sessions: [session],
+		};
+		const list: LanSessionsView = { sessions: [session] };
+		const revoked: LanRevokeSessionResult = { revoked: true };
+		const tokenView: LanPairingTokenView = {
+			token: "AAAA-BBBB-CCCC-DDDD",
+			expiresAt: "2026-01-01T00:05:00.000Z",
+			ttlSeconds: 300,
+			pairUrl: "http://example.invalid:8787/login?pair=AAAA-BBBB-CCCC-DDDD",
+			pairUrls: ["http://example.invalid:8787/login?pair=AAAA-BBBB-CCCC-DDDD"],
+			androidDeepLink:
+				"dramaticer://pair?url=http%3A%2F%2Fexample.invalid%3A8787&pair=AAAA-BBBB-CCCC-DDDD",
+		};
+		expect(status.sessions).toHaveLength(1);
+		expect(list.sessions[0]?.deviceName).toBe("iPhone · Safari");
+		expect(revoked.revoked).toBe(true);
+		expect(tokenView.androidDeepLink).toContain("dramaticer://pair?");
 	});
 });

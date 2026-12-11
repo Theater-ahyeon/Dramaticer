@@ -6,7 +6,9 @@ import type {
 	LanAccessStatus,
 	LanPairRequest,
 	LanPairingTokenView,
+	LanRevokeSessionResult,
 	LanRevokeSessionsResult,
+	LanSessionsView,
 } from "@dramaticer/protocol";
 import type { HttpTransport } from "./http";
 
@@ -44,6 +46,17 @@ export function createLanApi(http: HttpTransport) {
 
 		async clearPairingToken(): Promise<ApiOkResult> {
 			return http.json<ApiOkResult>("DELETE", "/api/lan/pairing-token");
+		},
+
+		async listSessions(): Promise<LanSessionsView> {
+			return http.json<LanSessionsView>("GET", "/api/lan/sessions");
+		},
+
+		async revokeSession(id: string): Promise<LanRevokeSessionResult> {
+			return http.json<LanRevokeSessionResult>(
+				"DELETE",
+				`/api/lan/sessions/${encodeURIComponent(id)}`,
+			);
 		},
 
 		async revokeSessions(): Promise<LanRevokeSessionsResult> {

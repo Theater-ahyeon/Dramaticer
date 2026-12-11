@@ -7,6 +7,17 @@ export interface AuthMethodsView {
 	readonly pairing: boolean;
 }
 
+/** 单个已配对设备的安全会话视图（绝不包含明文 token 或 tokenHash）。 */
+export interface LanDeviceSession {
+	readonly id: string;
+	readonly deviceName: string;
+	readonly userAgent: string;
+	readonly ip: string;
+	readonly createdAt: string;
+	readonly lastSeenAt: string;
+	readonly expiresAt: string;
+}
+
 /** 局域网访问状态视图（仅回环本机可管理）。 */
 export interface LanAccessStatus {
 	readonly enabled: boolean;
@@ -18,6 +29,8 @@ export interface LanAccessStatus {
 	readonly activeTokenExpiresAt: string | null;
 	readonly activeSessions: number;
 	readonly passwordEnabled: boolean;
+	/** 活跃设备会话列表（不含 tokenHash）；旧版服务端可能省略。 */
+	readonly sessions?: readonly LanDeviceSession[];
 }
 
 export interface EnableLanAccessRequest {
@@ -37,10 +50,22 @@ export interface LanPairingTokenView {
 	readonly ttlSeconds: number;
 	readonly pairUrl: string | null;
 	readonly pairUrls: readonly string[];
+	/** Android App 扫码直连深链（`dramaticer://pair?url=...&pair=...`）。 */
+	readonly androidDeepLink?: string;
 }
 
 export interface LanPairRequest {
 	readonly token: string;
+	/** 可选自定义设备名；省略时由服务端按 User-Agent 自动识别。 */
+	readonly deviceName?: string;
+}
+
+export interface LanSessionsView {
+	readonly sessions: readonly LanDeviceSession[];
+}
+
+export interface LanRevokeSessionResult {
+	readonly revoked: boolean;
 }
 
 export interface LanRevokeSessionsResult {

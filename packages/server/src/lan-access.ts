@@ -7,8 +7,11 @@ import type {
 	AuthMethodsView,
 	LanAccessMode,
 	LanAccessStatus,
+	LanDeviceSession,
 	LanPairingTokenView,
+	LanRevokeSessionResult,
 	LanRevokeSessionsResult,
+	LanSessionsView,
 } from "@dramaticer/protocol";
 import {
 	DEFAULT_SESSION_TTL_MS,
@@ -32,6 +35,7 @@ import {
 	isVirtualNetworkInterface,
 	rankLanIpv4Interfaces,
 } from "./lan-network.js";
+import type { SessionCreateMeta } from "./session-store.js";
 
 export { discoverLanIpv4s, isVirtualNetworkInterface, rankLanIpv4Interfaces };
 
@@ -53,8 +57,9 @@ export interface LanAccessConfig {
 
 export function resolveLanSessionsFilePath(dbPath: string): string | null {
 	const sessionsPath = resolveSessionsFilePath(dbPath);
-	if (sessionsPath === null) return null;
-	return path.join(path.dirname(sessionsPath), LAN_SESSIONS_FILE_NAME);
+	return sessionsPath === null
+		? null
+		: path.join(path.dirname(sessionsPath), LAN_SESSIONS_FILE_NAME);
 }
 
 export function buildAndroidPairDeepLink(
@@ -85,16 +90,9 @@ export interface LanAccessOptions {
 }
 
 export class LanAccessController {
-	readonly #mainHost: string;
-	readonly #getMainPort: () => number | null;
-	readonly #passwordEnabled: boolean;
-	readonly #trustProxy: boolean;
-	readonly #getLanConfig: (() => LanAccessConfig | null) | undefined;
-	readonly #saveLanConfig: ((config: LanAccessConfig) => void) | undefined;
-	readonly #createLanRequestListener: () => http.RequestListener;
+	readonly #opts: LanAccessOptions;
 	readonly #now: () => number;
 	readonly #listLanAddresses: () => readonly string[];
-	readonly #log: (line: string) => void;
 	readonly #lanSessions: SessionStore;
 	readonly #pairRateLimiter: LoginRateLimiter;
 	#lanServer: http.Server | null = null;
@@ -103,16 +101,9 @@ export class LanAccessController {
 	#activeToken: ActivePairingToken | null = null;
 
 	constructor(options: LanAccessOptions) {
-		this.#mainHost = options.mainHost;
-		this.#getMainPort = options.getMainPort;
-		this.#passwordEnabled = options.passwordEnabled;
-		this.#trustProxy = options.trustProxy ?? false;
-		this.#getLanConfig = options.getLanConfig;
-		this.#saveLanConfig = options.saveLanConfig;
-		this.#createLanRequestListener = options.createLanRequestListener;
+		this.#opts = options;
 		this.#now = options.now ?? (() => Date.now());
 		this.#listLanAddresses = options.listLanAddresses ?? discoverLanIpv4s;
-		this.#log = options.log;
 		this.#preferredPort = normalizePreferredPort(
 			options.getLanConfig?.()?.preferredPort,
 		);
@@ -120,7 +111,7 @@ export class LanAccessController {
 			filePath: options.sessionsFilePath ?? null,
 			ttlMs: options.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS,
 			now: this.#now,
-			log: this.#log,
+			log: options.log,
 		});
 		this.#pairRateLimiter = createLoginRateLimiter({
 			windowMs: PAIR_RATE_WINDOW_MS,
@@ -130,36 +121,38 @@ export class LanAccessController {
 	}
 
 	get trustProxy(): boolean {
-		return this.#trustProxy;
+		return this.#opts.trustProxy ?? false;
 	}
-
 	get preferredPort(): number {
 		return this.#preferredPort;
 	}
-
 	get mode(): LanAccessMode {
-		if (!isLoopbackHost(this.#mainHost)) return "cli_host";
+		if (!isLoopbackHost(this.#opts.mainHost)) return "cli_host";
 		return this.#lanServer !== null ? "dynamic" : "disabled";
 	}
-
 	get enabled(): boolean {
 		return this.mode !== "disabled";
 	}
-
 	get port(): number | null {
-		if (this.mode === "cli_host") return this.#getMainPort();
-		return this.#lanPort;
+		return this.mode === "cli_host" ? this.#opts.getMainPort() : this.#lanPort;
 	}
-
 	hasLanSession(token: string): boolean {
 		return this.#lanSessions.has(token);
 	}
-
+	touchLanSession(token: string): boolean {
+		return this.#lanSessions.touch(token);
+	}
+	revokeLanSession(token: string): boolean {
+		return this.#lanSessions.revoke(token);
+	}
+	listSessions(): readonly LanDeviceSession[] {
+		return this.#lanSessions.listSessions();
+	}
+	revokeSessionById(id: string): LanRevokeSessionResult {
+		return { revoked: this.#lanSessions.revokeSessionById(id) };
+	}
 	authMethods(): AuthMethodsView {
-		return {
-			password: this.#passwordEnabled,
-			pairing: this.enabled,
-		};
+		return { password: this.#opts.passwordEnabled, pairing: this.enabled };
 	}
 
 	status(canManage: boolean): LanAccessStatus {
@@ -169,6 +162,7 @@ export class LanAccessController {
 			this.enabled && activePort !== null
 				? buildLanUrls(this.#listLanAddresses(), activePort)
 				: [];
+		const sessions = this.#lanSessions.listSessions();
 		return {
 			enabled: this.enabled,
 			mode: this.mode,
@@ -179,16 +173,14 @@ export class LanAccessController {
 				this.#activeToken === null
 					? null
 					: new Date(this.#activeToken.expiresAtMs).toISOString(),
-			activeSessions: this.#lanSessions.size(),
-			passwordEnabled: this.#passwordEnabled,
+			activeSessions: sessions.length,
+			passwordEnabled: this.#opts.passwordEnabled,
+			...(canManage ? { sessions } : {}),
 		};
 	}
 
 	async enable(requestedPort?: number): Promise<LanAccessStatus> {
-		if (this.mode === "cli_host") {
-			return this.status(true);
-		}
-		if (this.#lanServer !== null) {
+		if (this.mode === "cli_host" || this.#lanServer !== null) {
 			return this.status(true);
 		}
 		if (
@@ -205,49 +197,47 @@ export class LanAccessController {
 			);
 		}
 		const persistedPreferred = normalizePreferredPort(
-			this.#getLanConfig?.()?.preferredPort ?? this.#preferredPort,
+			this.#opts.getLanConfig?.()?.preferredPort ?? this.#preferredPort,
 		);
 		const targetPort = requestedPort ?? persistedPreferred;
 		const { server, boundPort } = await bindLanServer({
-			createListener: this.#createLanRequestListener,
+			createListener: this.#opts.createLanRequestListener,
 			targetPort,
 			fallbackOnConflict: requestedPort === undefined,
-			mainPort: this.#getMainPort(),
-			log: this.#log,
+			mainPort: this.#opts.getMainPort(),
+			log: this.#opts.log,
 		});
 		this.#lanServer = server;
 		this.#lanPort = boundPort;
 		this.#preferredPort =
-			requestedPort === 0
-				? boundPort
-				: requestedPort !== undefined
-					? requestedPort
-					: persistedPreferred;
+			requestedPort === 0 ? boundPort : (requestedPort ?? persistedPreferred);
 		this.#persistConfig({
 			enabled: true,
 			preferredPort: this.#preferredPort,
 		});
-		this.#log(`局域网访问已开启：0.0.0.0:${boundPort}（需单次配对码登录）`);
+		this.#opts.log(
+			`局域网访问已开启：0.0.0.0:${boundPort}（需单次配对码登录）`,
+		);
 		return this.status(true);
 	}
 
 	async restoreIfEnabled(): Promise<LanAccessStatus | null> {
 		if (this.mode === "cli_host") return null;
 		if (this.#lanServer !== null) return this.status(true);
-		const saved = this.#getLanConfig?.() ?? null;
+		const saved = this.#opts.getLanConfig?.() ?? null;
 		if (saved === null || !saved.enabled) return null;
 		const preferred = normalizePreferredPort(saved.preferredPort);
 		const { server, boundPort } = await bindLanServer({
-			createListener: this.#createLanRequestListener,
+			createListener: this.#opts.createLanRequestListener,
 			targetPort: preferred,
 			fallbackOnConflict: true,
-			mainPort: this.#getMainPort(),
-			log: this.#log,
+			mainPort: this.#opts.getMainPort(),
+			log: this.#opts.log,
 		});
 		this.#lanServer = server;
 		this.#lanPort = boundPort;
 		this.#preferredPort = preferred;
-		this.#log(
+		this.#opts.log(
 			`局域网访问已自动恢复：0.0.0.0:${boundPort}（保留已配对设备会话）`,
 		);
 		return this.status(true);
@@ -273,7 +263,7 @@ export class LanAccessController {
 		});
 		if (server !== null) {
 			await closeLanServer(server);
-			this.#log("局域网访问已关闭，所有局域网设备会话已断开");
+			this.#opts.log("局域网访问已关闭，所有局域网设备会话已断开");
 		}
 		return this.status(true);
 	}
@@ -310,19 +300,22 @@ export class LanAccessController {
 		const pairUrls = urls.map(
 			(base) => `${base}/login?pair=${encodeURIComponent(token)}`,
 		);
+		const primaryUrl = urls[0];
 		return {
 			token,
 			expiresAt: new Date(expiresAtMs).toISOString(),
 			ttlSeconds: ttl,
 			pairUrl: pairUrls[0] ?? null,
 			pairUrls,
+			...(primaryUrl !== undefined
+				? { androidDeepLink: buildAndroidPairDeepLink(primaryUrl, token) }
+				: {}),
 		};
 	}
 
 	clearPairingToken(): void {
 		this.#activeToken = null;
 	}
-
 	revokeSessions(): LanRevokeSessionsResult {
 		return { revoked: this.#lanSessions.revokeAll() };
 	}
@@ -330,6 +323,7 @@ export class LanAccessController {
 	pair(
 		providedToken: string,
 		clientIpOrReq: string | ProxyAwareRequest,
+		meta?: SessionCreateMeta,
 	): string {
 		if (!this.enabled) {
 			throw new HttpError(403, "forbidden", "当前未开启局域网访问");
@@ -337,7 +331,7 @@ export class LanAccessController {
 		const clientIp =
 			typeof clientIpOrReq === "string"
 				? clientIpOrReq
-				: resolveClientIp(clientIpOrReq, this.#trustProxy);
+				: resolveClientIp(clientIpOrReq, this.trustProxy);
 		if (!this.#pairRateLimiter.check(clientIp).allowed) {
 			throw new HttpError(
 				429,
@@ -347,19 +341,26 @@ export class LanAccessController {
 		}
 		this.#pruneExpiredToken();
 		const normalized = normalizePairingToken(providedToken);
-		if (normalized.length === 0 || this.#activeToken === null) {
-			this.#pairRateLimiter.recordFailure(clientIp);
-			throw new HttpError(401, "unauthorized", "配对码无效或已过期");
-		}
-		const providedDigest = sha256(normalized);
-		if (!timingSafeEqual(providedDigest, this.#activeToken.digest)) {
+		if (
+			normalized.length === 0 ||
+			this.#activeToken === null ||
+			!timingSafeEqual(sha256(normalized), this.#activeToken.digest)
+		) {
 			this.#pairRateLimiter.recordFailure(clientIp);
 			throw new HttpError(401, "unauthorized", "配对码无效或已过期");
 		}
 		// 单次消费：成功后立即销毁配对码并清零该 IP 失败计数
 		this.#activeToken = null;
 		this.#pairRateLimiter.reset(clientIp);
-		return this.#lanSessions.create();
+		const reqUa =
+			typeof clientIpOrReq === "string"
+				? undefined
+				: readHeader(clientIpOrReq.headers["user-agent"]);
+		return this.#lanSessions.create({
+			ip: meta?.ip ?? clientIp,
+			userAgent: meta?.userAgent ?? reqUa,
+			deviceName: meta?.deviceName,
+		});
 	}
 
 	async close(): Promise<void> {
@@ -369,16 +370,14 @@ export class LanAccessController {
 		const server = this.#lanServer;
 		this.#lanServer = null;
 		this.#lanPort = null;
-		if (server !== null) {
-			await closeLanServer(server);
-		}
+		if (server !== null) await closeLanServer(server);
 	}
 
 	#persistConfig(config: LanAccessConfig): void {
 		try {
-			this.#saveLanConfig?.(config);
+			this.#opts.saveLanConfig?.(config);
 		} catch (error) {
-			this.#log(
+			this.#opts.log(
 				`保存局域网配置失败：${error instanceof Error ? error.message : String(error)}`,
 			);
 		}
@@ -400,18 +399,17 @@ export function isLoopbackSocketAddress(
 	if (remoteAddress === undefined) return false;
 	const normalized = remoteAddress.trim().toLowerCase();
 	if (normalized === "::1" || normalized === "127.0.0.1") return true;
-	if (normalized.startsWith("::ffff:")) {
-		return isLoopbackHost(normalized.slice("::ffff:".length));
-	}
-	return isLoopbackHost(normalized);
+	const host = normalized.startsWith("::ffff:")
+		? normalized.slice("::ffff:".length)
+		: normalized;
+	return isLoopbackHost(host);
 }
 
 export function isLocalManagementClient(
 	req: http.IncomingMessage,
 	viaLanListener: boolean,
 ): boolean {
-	if (viaLanListener) return false;
-	return isLoopbackSocketAddress(req.socket.remoteAddress);
+	return !viaLanListener && isLoopbackSocketAddress(req.socket.remoteAddress);
 }
 
 export async function handleLanRoute(params: {
@@ -425,18 +423,9 @@ export async function handleLanRoute(params: {
 	readonly sessionTtlMs?: number;
 	readonly trustProxy?: boolean;
 }): Promise<boolean> {
-	const {
-		req,
-		res,
-		pathname,
-		method,
-		maxJsonBodyBytes,
-		viaLanListener,
-		lan,
-		sessionTtlMs = DEFAULT_SESSION_TTL_MS,
-		trustProxy,
-	} = params;
-	const effectiveTrustProxy = trustProxy ?? lan.trustProxy;
+	const { req, res, pathname, method, maxJsonBodyBytes, lan } = params;
+	const sessionTtlMs = params.sessionTtlMs ?? DEFAULT_SESSION_TTL_MS;
+	const effectiveTrustProxy = params.trustProxy ?? lan.trustProxy;
 
 	if (pathname === "/api/auth/methods") {
 		if (method !== "GET") {
@@ -462,7 +451,13 @@ export async function handleLanRoute(params: {
 			});
 		}
 		const clientIp = resolveClientIp(req, effectiveTrustProxy);
-		const sessionToken = lan.pair(body.token, clientIp);
+		const deviceName =
+			typeof body.deviceName === "string" ? body.deviceName : undefined;
+		const sessionToken = lan.pair(body.token, clientIp, {
+			ip: clientIp,
+			userAgent: readHeader(req.headers["user-agent"]),
+			deviceName,
+		});
 		sendEmpty(res, 204, {
 			"Set-Cookie": buildSessionCookie(sessionToken, {
 				secure: isSecureRequest(req, effectiveTrustProxy),
@@ -472,75 +467,95 @@ export async function handleLanRoute(params: {
 		return true;
 	}
 
-	if (!pathname.startsWith("/api/lan/")) {
-		return false;
-	}
-
+	if (!pathname.startsWith("/api/lan/")) return false;
 	// 以下管理端点一律严格限定仅回环本机可调用（局域网设备 403）
-	const canManage = isLocalManagementClient(req, viaLanListener);
+	if (!isLocalManagementClient(req, params.viaLanListener)) {
+		throw new HttpError(403, "forbidden", "局域网管理接口仅限本机访问");
+	}
 	if (pathname === "/api/lan/status" && method === "GET") {
-		if (!canManage) {
-			throw new HttpError(403, "forbidden", "局域网管理接口仅限本机访问");
-		}
 		const view: LanAccessStatus = lan.status(true);
 		sendJson(res, 200, view);
 		return true;
 	}
-
-	if (!canManage) {
-		throw new HttpError(403, "forbidden", "局域网管理接口仅限本机访问");
-	}
-
-	if (pathname === "/api/lan/enable" && method === "POST") {
-		const body = await readOptionalJsonBody(req, maxJsonBodyBytes);
-		const requestedPort =
-			isJsonObject(body) && body.port !== undefined
-				? Number(body.port)
-				: undefined;
-		const view: LanAccessStatus = await lan.enable(requestedPort);
+	if (pathname === "/api/lan/sessions" && method === "GET") {
+		const view: LanSessionsView = { sessions: lan.listSessions() };
 		sendJson(res, 200, view);
 		return true;
 	}
-
+	if (pathname.startsWith("/api/lan/sessions/") && method === "DELETE") {
+		const rawId = pathname.slice("/api/lan/sessions/".length);
+		if (rawId.length === 0 || rawId.includes("/")) {
+			throw new HttpError(404, "not_found", "没有找到局域网管理接口");
+		}
+		const result: LanRevokeSessionResult = lan.revokeSessionById(
+			decodeSessionId(rawId),
+		);
+		if (!result.revoked) {
+			throw new HttpError(404, "not_found", "未找到对应的设备会话");
+		}
+		sendJson(res, 200, result);
+		return true;
+	}
+	if (pathname === "/api/lan/enable" && method === "POST") {
+		const body = await readOptionalJsonBody(req, maxJsonBodyBytes);
+		const port =
+			isJsonObject(body) && body.port !== undefined
+				? Number(body.port)
+				: undefined;
+		const view: LanAccessStatus = await lan.enable(port);
+		sendJson(res, 200, view);
+		return true;
+	}
 	if (pathname === "/api/lan/disable" && method === "POST") {
 		const view: LanAccessStatus = await lan.disable();
 		sendJson(res, 200, view);
 		return true;
 	}
-
 	if (pathname === "/api/lan/pairing-token" && method === "POST") {
 		const body = await readOptionalJsonBody(req, maxJsonBodyBytes);
-		const ttlSeconds =
+		const ttl =
 			isJsonObject(body) && body.ttlSeconds !== undefined
 				? Number(body.ttlSeconds)
 				: undefined;
-		const view: LanPairingTokenView = lan.createPairingToken(ttlSeconds);
+		const view: LanPairingTokenView = lan.createPairingToken(ttl);
 		sendJson(res, 201, view);
 		return true;
 	}
-
 	if (pathname === "/api/lan/pairing-token" && method === "DELETE") {
 		lan.clearPairingToken();
 		const ok: ApiOkResult = { ok: true };
 		sendJson(res, 200, ok);
 		return true;
 	}
-
 	if (pathname === "/api/lan/revoke-sessions" && method === "POST") {
 		const result: LanRevokeSessionsResult = lan.revokeSessions();
 		sendJson(res, 200, result);
 		return true;
 	}
-
 	throw new HttpError(404, "not_found", "没有找到局域网管理接口");
+}
+
+function readHeader(value: string | string[] | undefined): string | undefined {
+	return typeof value === "string"
+		? value
+		: Array.isArray(value)
+			? value[0]
+			: undefined;
+}
+
+function decodeSessionId(raw: string): string {
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		throw new HttpError(400, "bad_request", "会话标识编码不合法");
+	}
 }
 
 async function readOptionalJsonBody(
 	req: http.IncomingMessage,
 	maxBytes: number,
 ): Promise<unknown> {
-	const contentLength = req.headers["content-length"];
-	if (contentLength === "0") return {};
+	if (req.headers["content-length"] === "0") return {};
 	try {
 		return await readJsonBody(req, maxBytes);
 	} catch (error) {
@@ -560,8 +575,7 @@ function generateReadableToken(): string {
 	const bytes = randomBytes(16);
 	let chars = "";
 	for (let i = 0; i < 16; i += 1) {
-		const byte = bytes[i] ?? 0;
-		chars += PAIRING_ALPHABET[byte % PAIRING_ALPHABET.length];
+		chars += PAIRING_ALPHABET[(bytes[i] ?? 0) % PAIRING_ALPHABET.length];
 	}
 	return `${chars.slice(0, 4)}-${chars.slice(4, 8)}-${chars.slice(8, 12)}-${chars.slice(12, 16)}`;
 }
@@ -575,13 +589,10 @@ function sha256(value: string): Buffer {
 }
 
 function normalizePreferredPort(raw: unknown): number {
-	if (
-		typeof raw === "number" &&
+	return typeof raw === "number" &&
 		Number.isInteger(raw) &&
 		raw >= 1 &&
 		raw <= 65535
-	) {
-		return raw;
-	}
-	return DEFAULT_LAN_PORT;
+		? raw
+		: DEFAULT_LAN_PORT;
 }

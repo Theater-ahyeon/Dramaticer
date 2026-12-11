@@ -1,5 +1,5 @@
 import type { AuthMethodsView } from "@dramaticer/protocol";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -8,11 +8,56 @@ import { stage, travel } from "./stage";
 
 type LoginTab = "password" | "pairing";
 
-/** 登录页：同时支持服务端访问密码与局域网一次性配对码。 */
+/**
+ * 模块级单次配对去重表：防止 React StrictMode 二次挂载重复消费一次性配对码，
+ * 同时让第二次挂载无缝复用同一请求并完成跳转或错误展示。
+ */
+const inflightPairAttempts = new Map<string, Promise<void>>();
+
+function stripPairParamFromUrl(): void {
+	if (typeof window === "undefined") return;
+	try {
+		const url = new URL(window.location.href);
+		if (!url.searchParams.has("pair")) return;
+		url.searchParams.delete("pair");
+		const nextHref = `${url.pathname}${url.search}${url.hash}`;
+		window.history.replaceState(window.history.state, "", nextHref);
+	} catch {
+		// 忽略非标准 URL 环境
+	}
+}
+
+function redeemPairTokenOnce(token: string): Promise<void> {
+	const existing = inflightPairAttempts.get(token);
+	if (existing !== undefined) return existing;
+	const request = api.lan.pair({ token });
+	inflightPairAttempts.set(token, request);
+	// 保留短窗口供 StrictMode 重挂复用，随后释放引用
+	const cleanup = () => {
+		if (typeof window !== "undefined") {
+			window.setTimeout(() => {
+				if (inflightPairAttempts.get(token) === request) {
+					inflightPairAttempts.delete(token);
+				}
+			}, 5_000);
+		}
+	};
+	request.then(cleanup, cleanup);
+	return request;
+}
+
+function resolveNextTarget(nextParam: string | null): string {
+	return nextParam?.startsWith("/") && !nextParam.startsWith("//")
+		? nextParam
+		: "/";
+}
+
+/** 登录页：同时支持服务端访问密码、局域网一次性配对码与扫码 `?pair=` 自动直登。 */
 export function Login() {
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
-	const initialPair = searchParams.get("pair") ?? "";
+	const [initialPair] = useState(() => (searchParams.get("pair") ?? "").trim());
+	const nextTarget = resolveNextTarget(searchParams.get("next"));
 	const [methods, setMethods] = useState<AuthMethodsView>({
 		password: true,
 		pairing: initialPair.length > 0,
@@ -23,7 +68,13 @@ export function Login() {
 	const [password, setPassword] = useState("");
 	const [pairToken, setPairToken] = useState(initialPair);
 	const [error, setError] = useState<unknown>(null);
-	const [pending, setPending] = useState(false);
+	const [pending, setPending] = useState(initialPair.length > 0);
+	const [autoPairing, setAutoPairing] = useState(initialPair.length > 0);
+
+	const completeLogin = useCallback(() => {
+		stage.pulse(1.2);
+		travel(nextTarget, () => navigate(nextTarget, { replace: true }));
+	}, [navigate, nextTarget]);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -46,9 +97,33 @@ export function Login() {
 		};
 	}, [initialPair]);
 
+	useEffect(() => {
+		if (initialPair.length === 0) return;
+		let cancelled = false;
+		stripPairParamFromUrl();
+		setPending(true);
+		setAutoPairing(true);
+		setError(null);
+		redeemPairTokenOnce(initialPair)
+			.then(() => {
+				if (cancelled) return;
+				completeLogin();
+			})
+			.catch((value: unknown) => {
+				if (cancelled) return;
+				setError(value);
+				setPending(false);
+				setAutoPairing(false);
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [initialPair, completeLogin]);
+
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		setPending(true);
+		setAutoPairing(false);
 		setError(null);
 		try {
 			if (tab === "pairing") {
@@ -56,13 +131,7 @@ export function Login() {
 			} else {
 				await api.login(password);
 			}
-			stage.pulse(1.2);
-			const nextParam = searchParams.get("next");
-			const target =
-				nextParam?.startsWith("/") && !nextParam.startsWith("//")
-					? nextParam
-					: "/";
-			travel(target, () => navigate(target, { replace: true }));
+			completeLogin();
 		} catch (value) {
 			setError(value);
 		} finally {
@@ -134,7 +203,13 @@ export function Login() {
 						</>
 					)}
 					<button type="submit" className="btn gold lg" disabled={pending}>
-						{pending ? "验证中…" : tab === "pairing" ? "配对登录" : "登录"}
+						{autoPairing
+							? "正在扫码配对登录…"
+							: pending
+								? "验证中…"
+								: tab === "pairing"
+									? "配对登录"
+									: "登录"}
 					</button>
 				</form>
 				<ErrorNotice error={error} />
