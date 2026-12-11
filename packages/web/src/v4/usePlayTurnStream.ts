@@ -22,14 +22,13 @@ import {
 	isNoChannelApiError,
 } from "../api";
 import type { OnceOverrides } from "./once";
-import {
-	type Mode,
-	STEP_LABEL,
-	type Step,
-	type Streaming,
-} from "./play-session-types";
+import { type Mode, STEP_LABEL, type Step } from "./play-session-types";
 import { stage } from "./stage";
-import { type StreamingStore, createStreamingStore } from "./streamingStore";
+import {
+	type PlayTurnStreaming,
+	type StreamingStore,
+	createStreamingStore,
+} from "./streamingStore";
 import { errorText, useToast } from "./ui";
 
 export const STREAM_RECONNECT_BACKOFF_MS = [500, 1_500, 3_000, 6_000] as const;
@@ -93,12 +92,7 @@ async function waitForRefresh(
 	}
 }
 
-export interface PlayTurnStreaming extends Streaming {
-	/** 首字到达耗时（毫秒）；尚未吐出正文时为 null。 */
-	readonly firstTokenMs?: number | null;
-	/** 服务端流式生命周期 id（快/规划/深度回合均有，用于显式中止与断线续接）。 */
-	readonly streamId?: string | null;
-}
+export type { PlayTurnStreaming } from "./streamingStore";
 
 export interface PlayTurnStreamApi {
 	readonly streamTurn: typeof api.streamTurn;

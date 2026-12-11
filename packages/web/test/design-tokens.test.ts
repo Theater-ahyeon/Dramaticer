@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import {
+	BREAKPOINTS,
+	MEDIA_QUERIES,
+	formatBreakpointCssVars,
+	getViewportTier,
+} from "../src/lib/breakpoints";
 
 // 设计系统的硬约束（ui-lite/02）：两套主题的文字都过 WCAG AA，暗色的两处定义一致，
 // 不用玻璃模糊；核心常驻样式 v4.css + panels.css 压缩后不超过 40 KB。
@@ -148,5 +154,32 @@ describe("样式表", () => {
 	it("核心常驻样式 v4.css + panels.css 压缩后不超过 40 KB", () => {
 		const size = gzipSync(v4 + panels, { level: 9 }).length;
 		expect(size).toBeLessThanOrEqual(40 * 1024);
+	});
+});
+
+describe("断点令牌单源（D6）", () => {
+	it("全仓断点常量锁定为 720 / 1200 / 1360 且不可变", () => {
+		expect(Object.isFrozen(BREAKPOINTS)).toBe(true);
+		expect(BREAKPOINTS).toEqual({
+			mobile: 720,
+			tablet: 1200,
+			wide: 1360,
+		});
+	});
+
+	it("媒体查询与 CSS 自定义属性均由 BREAKPOINTS 精确派生", () => {
+		expect(MEDIA_QUERIES.mobile).toBe("(max-width: 719px)");
+		expect(MEDIA_QUERIES.tabletUp).toBe("(min-width: 720px)");
+		expect(MEDIA_QUERIES.desktopUp).toBe("(min-width: 1200px)");
+		expect(MEDIA_QUERIES.wideUp).toBe("(min-width: 1360px)");
+		expect(getViewportTier(719)).toBe("mobile");
+		expect(getViewportTier(720)).toBe("tablet");
+		expect(getViewportTier(1199)).toBe("tablet");
+		expect(getViewportTier(1200)).toBe("desktop");
+		expect(getViewportTier(1360)).toBe("wide");
+		const cssVars = formatBreakpointCssVars();
+		expect(cssVars).toContain("--bp-mobile: 720px;");
+		expect(cssVars).toContain("--bp-tablet: 1200px;");
+		expect(cssVars).toContain("--bp-wide: 1360px;");
 	});
 });

@@ -1286,3 +1286,129 @@ async function handle(c, req, response) {
 		expect(r2.out).toContain("sw.js");
 	});
 });
+
+describe("D2 / X1 / X2: neutral web layer boundaries, generalized gates, and fail-closed checks", () => {
+	it("enforces D2 dependency boundaries (shell ↛ v4, features|lib ↛ shell|v4) and forbids useLoad/window.dispatchEvent in features/studios", async () => {
+		const dir = makeFixture(BEFORE);
+		await lockBaseline(dir);
+
+		// Valid: lib -> lib, features -> lib, shell -> features|lib, v4 -> lib|features
+		putPkg(dir, "packages/web/src/lib/a.ts", "export const a = 1;\n");
+		putPkg(
+			dir,
+			"packages/web/src/features/feat.ts",
+			'import { a } from "../lib/a";\nexport const feat = a + 1;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/shell/app.tsx",
+			'import { feat } from "../features/feat";\nexport const App = () => feat;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/v4/mount.tsx",
+			'import { feat } from "../features/feat";\nexport const Mount = () => feat;\n',
+		);
+		expect((await gated(dir)).status).toBe(0);
+
+		// Violations: shell -> v4, lib -> v4, features -> shell, features/studios useLoad + window.dispatchEvent
+		putPkg(
+			dir,
+			"packages/web/src/shell/bad-shell.tsx",
+			'import { Mount } from "../v4/mount";\nexport const Bad = Mount;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/lib/bad-lib.ts",
+			'import { Mount } from "../v4/mount";\nexport const bad = Mount;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/features/bad-feat.ts",
+			'import { App } from "../shell/app";\nexport const badFeat = App;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/features/studios/CharactersStudio.tsx",
+			'import { useLoad } from "../lib/fake";\nexport function Studio() { useLoad(); window.dispatchEvent(new Event("x")); return null; }\n',
+		);
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[D2]");
+		expect(r.out).toContain("shell ↛ v4");
+		expect(r.out).toContain("features|lib ↛ v4");
+		expect(r.out).toContain("features|lib ↛ shell");
+		expect(r.out).toContain("useLoad in features/studios");
+		expect(r.out).toContain("window.dispatchEvent in features/studios");
+	});
+
+	it("generalizes G3 createObjectURL, G9 inline API generics, and G7 keep-alive checks across shell/features/lib", async () => {
+		const dir = makeFixture(BEFORE);
+		await lockBaseline(dir);
+
+		putPkg(
+			dir,
+			"packages/web/src/lib/bad-blob.ts",
+			"export function dl(b: Blob) { return URL.createObjectURL(b); }\n",
+		);
+		putPkg(
+			dir,
+			"packages/web/src/shell/BadApi.tsx",
+			'export function load(api: { get<T>(u: string): Promise<T> }) { return api.get<{ ok: boolean }>("/x"); }\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/shell/UngatedListener.tsx",
+			'import { useEffect } from "react";\nexport function BadShell() { useEffect(() => { window.addEventListener("keydown", () => {}); }, []); return null; }\n',
+		);
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[G3]");
+		expect(r.out).toContain("packages/web/src/lib/bad-blob.ts");
+		expect(r.out).toContain("[G9]");
+		expect(r.out).toContain("inline API generic in web/shell: packages/web/src/shell/BadApi.tsx");
+		expect(r.out).toContain("[G7]");
+		expect(r.out).toContain("packages/web/src/shell/UngatedListener.tsx");
+	});
+
+	it("fails closed when required G7 targets are missing in a web package (never silent green)", async () => {
+		const dir = makeFixture(BEFORE);
+		putPkg(dir, "packages/web/package.json", '{"name":"@dramaticer/web"}\n');
+		putPkg(dir, "packages/web/src/lib/modal-focus-trap.ts", GOOD_FOCUS_TRAP_TS);
+		putPkg(
+			dir,
+			"packages/web/src/lib/overlay-stack.tsx",
+			GOOD_PLAY_COMP_TSX,
+		);
+		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
+		await lockBaseline(dir);
+		expect((await gated(dir)).status).toBe(0);
+
+		// Remove required G7 targets: PlayHeader.tsx, modal-focus-trap.ts, sw.js -> MUST fail closed
+		rmSync(join(dir, "packages", "web", "src", "v4", "PlayHeader.tsx"));
+		rmSync(join(dir, "packages", "web", "src", "lib", "modal-focus-trap.ts"));
+		rmSync(join(dir, "packages", "web", "public", "sw.js"));
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("missing required keep-alive target: packages/web/src/v4/PlayHeader.tsx");
+		expect(r.out).toContain("missing required focus-trap module: packages/web/src/lib/modal-focus-trap.ts");
+		expect(r.out).toContain("missing required service worker target: packages/web/public/sw.js");
+	});
+
+	it("enforces X2 src/v4/ literal count ratchet on scripts/check-invariants.mjs", async () => {
+		const dir = makeFixture(BEFORE);
+		await lockBaseline(dir);
+		putPkg(
+			dir,
+			"scripts/check-invariants.mjs",
+			'const a = "packages/web/src/v4/a.ts";\nconst b = "packages/web/src/v4/b.ts";\n',
+		);
+		const r = await gated(dir);
+		expect(r.status).toBe(1);
+		expect(r.out).toContain("[X2]");
+		expect(r.out).toContain("ceiling");
+	});
+});
