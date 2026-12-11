@@ -190,6 +190,59 @@ describe("深回合草稿与提交", () => {
 		expect(JSON.stringify(events)).not.toContain("火光和影子");
 	});
 
+	it("深回合中止时保留已经写入的草稿", async () => {
+		const { store } = openTempStore();
+		seedStory(store);
+		const controller = new AbortController();
+		const secondRequestStarted = Promise.withResolvers<void>();
+		let requestIndex = 0;
+		const client: LlmStreamingClient = {
+			async complete() {
+				throw new Error("中止测试不使用 complete");
+			},
+			stream() {
+				const index = requestIndex;
+				requestIndex += 1;
+				if (index === 0) {
+					return createEventStream(async () =>
+						resultOf({
+							text: "",
+							toolCalls: [draftWrite("w1", "保留的火光草稿。")],
+						}),
+					);
+				}
+				if (index === 1) {
+					return createEventStream(async () => {
+						secondRequestStarted.resolve();
+						const aborted = Promise.withResolvers<never>();
+						controller.signal.addEventListener(
+							"abort",
+							() => aborted.reject(controller.signal.reason),
+							{ once: true },
+						);
+						await aborted.promise;
+					});
+				}
+				throw new Error("中止测试只发送两次请求");
+			},
+		};
+
+		const pending = runChatTurn(
+			turnInput(store, client, { signal: controller.signal }),
+		);
+		await secondRequestStarted.promise;
+		controller.abort(new Error("玩家中止"));
+		const result = await pending;
+
+		expect(result.node.raw).toBe("保留的火光草稿。");
+		expect(result.trace.llm.stopReason).toBe("aborted");
+		expect(result.trace.deep).toMatchObject({
+			stopReason: "aborted",
+			commit: "none",
+		});
+		expect(store.getPathToHead("s1").at(-1)?.id).toBe(result.node.id);
+	});
+
 	it("正常结束没有提交时自动提交最后一次输出并记录漂移", async () => {
 		const { store } = openTempStore();
 		seedStory(store);

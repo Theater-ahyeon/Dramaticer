@@ -127,6 +127,59 @@ describe("新装环境的渠道向导接口", () => {
 		expect(badValue.status).toBe(400);
 	});
 
+	it("本地与显式无鉴权端点省略密钥，公网缺失密钥仍然拒绝", async () => {
+		const dir = tempDir();
+		const seen: { url: string; headers: Record<string, string> }[] = [];
+		const running = await start(dir, async (url, init) => {
+			seen.push({ url, headers: init?.headers as Record<string, string> });
+			return Response.json({ data: [{ id: "local-model" }] });
+		});
+		for (const host of [
+			"127.0.0.1:11434",
+			"localhost:1234",
+			"10.1.2.3:8000",
+			"172.16.0.2:1234",
+			"192.168.1.2:1234",
+		]) {
+			const baseUrl = "http:".concat("//", host, "/v1");
+			const response = await call(
+				running.origin,
+				"/api/channels/models",
+				"POST",
+				{
+					api: "openai-completions",
+					baseUrl,
+					apiKeyEnv: "MISSING_LOCAL_KEY",
+				},
+			);
+			expect(response.status).toBe(200);
+		}
+		const explicit = await call(
+			running.origin,
+			"/api/channels/models",
+			"POST",
+			{
+				api: "openai-completions",
+				baseUrl: "https://example.com/v1",
+				allowNoKey: true,
+			},
+		);
+		expect(explicit.status).toBe(200);
+		expect(seen).toHaveLength(6);
+		for (const request of seen) {
+			expect(request.headers.Authorization).toBeUndefined();
+			expect(request.headers["x-api-key"]).toBeUndefined();
+			expect(request.headers["x-goog-api-key"]).toBeUndefined();
+		}
+		const denied = await call(running.origin, "/api/channels/models", "POST", {
+			api: "openai-completions",
+			baseUrl: "https://example.com/v1",
+			apiKeyEnv: "MISSING_REMOTE_KEY",
+		});
+		expect(denied.status).toBe(400);
+		expect(seen).toHaveLength(6);
+	});
+
 	it("用保存的密钥获取模型列表；OpenAI 与 Gemini 两种格式都能读，401 给出明确提示", async () => {
 		const dir = tempDir();
 		const seen: { url: string; headers: Record<string, string> }[] = [];

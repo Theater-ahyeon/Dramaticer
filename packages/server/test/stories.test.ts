@@ -1,7 +1,11 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { crc32, deflateSync } from "node:zlib";
-import { DEFAULT_DIRECTOR_CONFIG, readLoreCopy } from "@dramaticer/core";
+import {
+	DEFAULT_DIRECTOR_CONFIG,
+	readLoreCopy,
+	readStoryGreetings,
+} from "@dramaticer/core";
 import type {
 	ApiErrorResponse,
 	ExportChatResult,
@@ -363,6 +367,56 @@ describe("卡的推荐与固定版本", () => {
 			},
 		};
 	}
+
+	it("开场白使用当前默认人设名，没有默认人设时使用「你」", async () => {
+		const { running } = await startTestServer();
+		const card = {
+			spec: "chara_card_v2",
+			spec_version: "2.0",
+			data: {
+				name: "云裳",
+				description: "青云宗剑修",
+				first_mes: "{{char}}看见{{user}}。",
+			},
+		};
+		await post(running.origin, "/api/stories", {
+			id: "plain",
+			title: "无默认",
+		});
+		const plainImport = await post(
+			running.origin,
+			"/api/stories/plain/import",
+			{
+				card: { format: "json", data: JSON.stringify(card) },
+			},
+		);
+		expect(plainImport.status).toBe(200);
+		expect(running.store.getHead("plain")?.raw).toBe("云裳看见你。");
+
+		const persona = running.store.createPersona({
+			name: "林清",
+			description: "旅人",
+		});
+		await post(running.origin, `/api/personas/${persona.id}/default`, {
+			isDefault: true,
+		});
+		await post(running.origin, "/api/stories", {
+			id: "named",
+			title: "有默认",
+		});
+		const namedImport = await post(
+			running.origin,
+			"/api/stories/named/import",
+			{
+				card: { format: "json", data: JSON.stringify(card) },
+			},
+		);
+		expect(namedImport.status).toBe(200);
+		expect(running.store.getHead("named")?.raw).toBe("云裳看见林清。");
+		expect(readStoryGreetings(running.store, "named")).toEqual([
+			"云裳看见林清。",
+		]);
+	});
 
 	it("载入卡时记下推荐配置，一键回到推荐会清掉写作上的调整", async () => {
 		const { running } = await startTestServer();

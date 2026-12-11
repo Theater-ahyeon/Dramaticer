@@ -24,6 +24,7 @@ import {
 	BackgroundScheduler,
 } from "../src/background.js";
 import { type RunningServer, startServer } from "../src/index.js";
+import { scheduleRecoveredBackgroundJobs } from "../src/server-bootstrap.js";
 
 const unusedClient: LlmClient = {
 	async complete() {
@@ -55,6 +56,7 @@ function runtimeSource(): BackgroundRuntimeSource {
 
 function seedStory(store: StoryStore, storyId: string): void {
 	store.createStory({ id: storyId, title: storyId });
+	store.updateStorySettings(storyId, { gapPlanSeconds: 0 });
 	store.appendNode({
 		storyId,
 		parentId: null,
@@ -94,6 +96,64 @@ describe("server 后台任务调度", () => {
 			failed: 0,
 		});
 		await scheduler.close();
+	});
+
+	it("可延后任务按真实间隙到期执行，服务重启后按创建时间恢复唤醒", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => vi.useRealTimers());
+		vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
+		const store = tempStore();
+		seedStory(store, "s1");
+		store.updateStorySettings("s1", { gapPlanSeconds: 60 });
+		const seen: number[] = [];
+		const createRegistry = () =>
+			createBackgroundJobRegistry({
+				later: {
+					tier: "deferred",
+					enqueue: "settled",
+					usesLlm: false,
+					handler({ job }) {
+						seen.push(job.id);
+					},
+				},
+			});
+		store.enqueueMissingBackgroundJobs({
+			storyId: "s1",
+			kinds: ["later"],
+			conditions: { later: "settled" },
+		});
+		const first = new BackgroundScheduler({
+			store,
+			runtime: runtimeSource(),
+			createRegistry,
+			log: () => {},
+		});
+		first.schedule("s1");
+		await first.waitForIdle();
+		expect(seen).toEqual([]);
+		await first.close();
+		await vi.advanceTimersByTimeAsync(120_000);
+		expect(seen).toEqual([]);
+
+		vi.setSystemTime(new Date("2026-12-11T00:00:30.000Z"));
+		const recovered = new BackgroundScheduler({
+			store,
+			runtime: runtimeSource(),
+			createRegistry,
+			log: () => {},
+		});
+		expect(scheduleRecoveredBackgroundJobs(store, recovered)).toBe(1);
+		await recovered.waitForIdle();
+		expect(store.listBackgroundJobs({ storyId: "s1" })[0]?.createdAt).toBe(
+			"2026-12-11T00:00:00.000Z",
+		);
+		await vi.advanceTimersByTimeAsync(29_999);
+		expect(seen).toEqual([]);
+		await vi.advanceTimersByTimeAsync(2);
+		await recovered.waitForIdle();
+		expect(seen).toHaveLength(1);
+		expect(store.countBackgroundJobs({ storyId: "s1" }).done).toBe(1);
+		await recovered.close();
 	});
 
 	it("多个故事逐个执行，任一时刻只有一个处理器在跑", async () => {
@@ -267,6 +327,7 @@ describe("server 后台任务调度", () => {
 		store.updateStorySettings("s1", {
 			cardName: "凛",
 			characterPrompt: "凛是图书委员。",
+			gapPlanSeconds: 0,
 		});
 		store.appendNode({
 			storyId: "s1",

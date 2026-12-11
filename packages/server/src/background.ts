@@ -69,6 +69,7 @@ export class BackgroundScheduler {
 	#lastRegistry: BackgroundJobRegistry | null = null;
 	#paused = false;
 	#closed = false;
+	readonly #deferredTimers = new Map<string, NodeJS.Timeout>();
 
 	constructor(options: BackgroundSchedulerOptions) {
 		this.#store = options.store;
@@ -108,6 +109,7 @@ export class BackgroundScheduler {
 	/** 把一个故事排进后台队列；最近调度的故事排在最前，重复调度只保留一次。 */
 	schedule(storyId: string): void {
 		if (this.#closed) return;
+		this.#clearDeferredTimer(storyId);
 		const index = this.#queue.indexOf(storyId);
 		if (index !== -1) this.#queue.splice(index, 1);
 		this.#nextPriority += 1;
@@ -162,6 +164,9 @@ export class BackgroundScheduler {
 		this.#closed = true;
 		this.#paused = true;
 		this.#queue.length = 0;
+		for (const storyId of this.#deferredTimers.keys()) {
+			this.#clearDeferredTimer(storyId);
+		}
 		if (!this.#controller.signal.aborted) {
 			this.#controller.abort(new Error("服务端关闭"));
 		}
@@ -238,6 +243,7 @@ export class BackgroundScheduler {
 		]);
 		const effectiveLimit = this.#limit ?? DEFAULT_BACKGROUND_JOB_LIMIT;
 		const limitOpt = { limit: effectiveLimit };
+		const gapSeconds = this.#gapSeconds(storyId);
 		const result = await drainBackgroundJobs({
 			store: this.#store,
 			registry,
@@ -245,8 +251,7 @@ export class BackgroundScheduler {
 			storyId,
 			kinds,
 			...limitOpt,
-			// 服务端不知道玩家下次什么时候输入；一轮结束后按间隙已经耗尽处理。
-			sessionEnded: true,
+			gapSeconds,
 			signal,
 			...(this.#isStoryBusy === null ? {} : { isStoryBusy: this.#isStoryBusy }),
 			...(this.#now === undefined ? {} : { now: this.#now }),
@@ -273,7 +278,7 @@ export class BackgroundScheduler {
 				storyId,
 				kinds: activeFollowUps,
 				...limitOpt,
-				sessionEnded: true,
+				gapSeconds,
 				signal,
 				...(this.#isStoryBusy === null
 					? {}
@@ -300,6 +305,67 @@ export class BackgroundScheduler {
 				},
 			});
 		}
+		if (
+			!stalled &&
+			!result.budget?.recentEvents.some(
+				(event) => event.code === "budget_exhausted",
+			)
+		) {
+			this.#armDeferredTimer(storyId, registry, kinds);
+		}
 		return !stalled && runs.length >= effectiveLimit && pending > 0;
+	}
+
+	/** 当前路径最近一楼落定到现在的真实间隙；没有楼层时视为尚未开始。 */
+	#gapSeconds(storyId: string): number {
+		const now = this.#now?.() ?? Date.now();
+		const headId = this.#store.getHeadState(storyId).headNodeId;
+		if (headId === null) return 0;
+		let latest = 0;
+		for (const node of this.#store.getPathMetaToNode(headId)) {
+			latest = Math.max(latest, Date.parse(node.createdAt));
+		}
+		return Number.isFinite(latest) ? Math.max(0, (now - latest) / 1000) : 0;
+	}
+
+	/** 按待办创建时间与故事间隙配置重建唤醒；每个故事最多保留一个定时器。 */
+	#armDeferredTimer(
+		storyId: string,
+		registry: BackgroundJobRegistry,
+		kinds: readonly string[],
+	): void {
+		this.#clearDeferredTimer(storyId);
+		if (this.#closed || this.#paused) return;
+		const deferredKinds = kinds.filter(
+			(kind) => registry.get(kind)?.tier === "deferred",
+		);
+		if (deferredKinds.length === 0) return;
+		const pending = this.#store.listBackgroundJobs({
+			storyId,
+			status: "pending",
+			kinds: deferredKinds,
+		});
+		if (pending.length === 0) return;
+		const gapMs = this.#store.getStorySettings(storyId).gapPlanSeconds * 1000;
+		const dueAt = Math.min(
+			...pending.map((job) => Date.parse(job.createdAt) + gapMs),
+		);
+		const now = this.#now?.() ?? Date.now();
+		const timer = setTimeout(
+			() => {
+				this.#deferredTimers.delete(storyId);
+				if (!this.#closed) this.schedule(storyId);
+			},
+			Math.min(2_147_483_647, Math.max(0, dueAt - now)),
+		);
+		timer.unref?.();
+		this.#deferredTimers.set(storyId, timer);
+	}
+
+	#clearDeferredTimer(storyId: string): void {
+		const timer = this.#deferredTimers.get(storyId);
+		if (timer === undefined) return;
+		clearTimeout(timer);
+		this.#deferredTimers.delete(storyId);
 	}
 }

@@ -22,7 +22,7 @@ export async function handleChannelModelList(
 	options: ApiRouteOptions,
 ): Promise<void> {
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["api", "baseUrl", "apiKeyEnv"]);
+	assertKnownKeys(body, ["api", "baseUrl", "apiKeyEnv", "allowNoKey"]);
 	const api = requireText(body.api, "api");
 	if (api === "google-vertex") {
 		const vertexModels: ChannelModelsView = {
@@ -53,17 +53,36 @@ export async function handleChannelModelList(
 	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
 		throw fieldError("baseUrl", "地址只能是 http 或 https");
 	}
-	const envName = requireText(body.apiKeyEnv, "apiKeyEnv");
-	const key = options.channelsEnv[envName];
-	if (key === undefined || key.length === 0) {
-		throw fieldError("apiKeyEnv", `密钥 ${envName} 还没有设置`);
+	if (body.allowNoKey !== undefined && typeof body.allowNoKey !== "boolean") {
+		throw fieldError("allowNoKey", "allowNoKey 必须是布尔值");
+	}
+	const allowNoKey = body.allowNoKey === true;
+	const rawEnvName = body.apiKeyEnv;
+	if (
+		rawEnvName !== undefined &&
+		rawEnvName !== null &&
+		typeof rawEnvName !== "string"
+	) {
+		throw fieldError("apiKeyEnv", "apiKeyEnv 必须是字符串");
+	}
+	const envName = typeof rawEnvName === "string" ? rawEnvName.trim() : "";
+	const rawKey = envName.length > 0 ? options.channelsEnv[envName] : undefined;
+	const key = rawKey?.trim() ?? "";
+	if (key.length === 0 && !allowNoKey && !isLocalModelHost(parsed.hostname)) {
+		throw fieldError(
+			"apiKeyEnv",
+			envName.length > 0
+				? `密钥 ${envName} 还没有设置`
+				: "远端模型服务需要配置密钥",
+		);
 	}
 	const headers: Record<string, string> =
-		api === "google-generative-ai"
-			? { "x-goog-api-key": key }
-			: api === "anthropic-messages"
-				? { "x-api-key": key, "anthropic-version": "2023-06-01" }
-				: { Authorization: `Bearer ${key}` };
+		api === "anthropic-messages" ? { "anthropic-version": "2023-06-01" } : {};
+	if (key.length > 0) {
+		if (api === "google-generative-ai") headers["x-goog-api-key"] = key;
+		else if (api === "anthropic-messages") headers["x-api-key"] = key;
+		else headers.Authorization = `Bearer ${key}`;
+	}
 	const modelsUrl =
 		api === "anthropic-messages" ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
 	const controller = new AbortController();
@@ -102,6 +121,22 @@ export async function handleChannelModelList(
 	}
 	const result: ChannelModelsView = { models: readModelIds(payload) };
 	sendJson(res, 200, result);
+}
+
+/** 仅本机地址与 RFC1918 私网地址允许省略密钥，避免向公网服务匿名发送凭据请求。 */
+export function isLocalModelHost(hostname: string): boolean {
+	const host = hostname.toLowerCase().replace(/\.$/, "");
+	if (host === "localhost" || host === "::1") return true;
+	const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+	if (match === null) return false;
+	const octets = match.slice(1).map(Number);
+	if (octets.some((octet) => octet > 255)) return false;
+	return (
+		octets[0] === 127 ||
+		octets[0] === 10 ||
+		(octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+		(octets[0] === 192 && octets[1] === 168)
+	);
 }
 
 /** OpenAI 格式 `{data:[{id}]}`；Gemini 格式 `{models:[{name:"models/x"}]}`。 */

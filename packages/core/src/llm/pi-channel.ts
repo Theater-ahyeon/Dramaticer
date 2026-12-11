@@ -89,6 +89,7 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly baseUrl: string;
 	readonly apiKey: string;
 	readonly timeoutMs: number;
+	readonly idleTimeoutMs?: number;
 	/** Vertex 与 Google 适配器从这里读取项目、区域与凭证路径；缺省用进程环境。 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
 	/** 缓存保留档位（Anthropic / Gemini 适配器生效）。 */
@@ -100,7 +101,6 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	/** 可选 Gemini >32k 显式 ContextCache 生命周期钩子。 */
 	readonly geminiCacheHook?: GeminiExplicitCacheHook;
 }
-
 function parseRetryAfterMs(
 	headers:
 		| Headers
@@ -142,6 +142,7 @@ export class PiLlmChannel implements LlmChannel {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly idleTimeoutMs: number;
 	readonly autoContinueOnTruncation: boolean;
 	private readonly env: Readonly<Record<string, string>>;
 	private readonly cacheRetention: ApplyBreakpointsOptions["cacheRetention"];
@@ -165,6 +166,7 @@ export class PiLlmChannel implements LlmChannel {
 		this.maxRetries = options.maxRetries;
 		this.retryBaseDelayMs = options.retryBaseDelayMs;
 		this.timeoutMs = options.timeoutMs;
+		this.idleTimeoutMs = options.idleTimeoutMs ?? options.timeoutMs;
 		this.autoContinueOnTruncation = options.autoContinueOnTruncation === true;
 		this.env = compactEnv(options.env ?? process.env);
 		this.cacheRetention = options.cacheRetention;
@@ -227,18 +229,16 @@ export class PiLlmChannel implements LlmChannel {
 		let emittedDelta = false;
 		const idleController = new AbortController();
 		let idleTimedOut = false;
-		const idleTimeoutMs =
-			this.timeoutMs > 0 ? Math.min(this.timeoutMs, 90_000) : 0;
 		let idleTimer: ReturnType<typeof setTimeout> | undefined;
 		const resetIdleTimer = (): void => {
 			if (idleTimer !== undefined) clearTimeout(idleTimer);
-			if (idleTimeoutMs <= 0) return;
+			if (this.idleTimeoutMs <= 0) return;
 			idleTimer = setTimeout(() => {
 				idleTimedOut = true;
 				idleController.abort(
-					new Error(`上游流式响应空闲超时（${idleTimeoutMs}ms）`),
+					new Error(`上游流式响应空闲超时（${this.idleTimeoutMs}ms）`),
 				);
-			}, idleTimeoutMs);
+			}, this.idleTimeoutMs);
 		};
 		const effectiveSignal = request.signal
 			? AbortSignal.any([request.signal, idleController.signal])
@@ -427,7 +427,7 @@ export class PiLlmChannel implements LlmChannel {
 				retryAfterMs === null ? baseResult : { ...baseResult, retryAfterMs };
 			if (idleTimedOut && !request.signal?.aborted) {
 				throw new LlmProviderError(
-					`上游流式响应空闲超时（${idleTimeoutMs}ms）`,
+					`上游流式响应空闲超时（${this.idleTimeoutMs}ms）`,
 					{ status: status ?? 504, retryable: true, retryAfterMs },
 				);
 			}
@@ -462,7 +462,7 @@ export class PiLlmChannel implements LlmChannel {
 			if (idleTimer !== undefined) clearTimeout(idleTimer);
 			if (idleTimedOut && !request.signal?.aborted) {
 				throw new LlmProviderError(
-					`上游流式响应空闲超时（${idleTimeoutMs}ms）`,
+					`上游流式响应空闲超时（${this.idleTimeoutMs}ms）`,
 					{
 						status: status ?? 504,
 						retryable: true,

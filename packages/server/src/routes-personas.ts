@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type PersonaRecord,
@@ -36,7 +36,7 @@ const DUPLICATE_STRATEGIES: readonly PersonaDuplicateStrategy[] = [
 	"overwrite",
 ];
 
-const DEFAULT_PERSONA_CACHE = new WeakMap<object, string | null>();
+const DEFAULT_PERSONA_KV_KEY = "personas.defaultPersonaId";
 
 function resolveDefaultPersonaFilePath(store: StoryStore): string | null {
 	if (!store.isFileBacked()) return null;
@@ -44,10 +44,12 @@ function resolveDefaultPersonaFilePath(store: StoryStore): string | null {
 	return dbPath.trim().length > 0 ? `${dbPath}.personas.json` : null;
 }
 
-function readStoredDefaultPersonaId(store: StoryStore): string | null {
-	if (DEFAULT_PERSONA_CACHE.has(store)) {
-		return DEFAULT_PERSONA_CACHE.get(store) ?? null;
+export function readStoredDefaultPersonaId(store: StoryStore): string | null {
+	const stored = store.getAppValue(DEFAULT_PERSONA_KV_KEY);
+	if (isJsonObject(stored) && typeof stored.defaultPersonaId === "string") {
+		return stored.defaultPersonaId.trim() || null;
 	}
+	if (stored !== null) return null;
 	let loaded: string | null = null;
 	const filePath = resolveDefaultPersonaFilePath(store);
 	if (filePath !== null && existsSync(filePath)) {
@@ -64,7 +66,9 @@ function readStoredDefaultPersonaId(store: StoryStore): string | null {
 			loaded = null;
 		}
 	}
-	DEFAULT_PERSONA_CACHE.set(store, loaded);
+	if (filePath !== null && existsSync(filePath)) {
+		store.setAppValue(DEFAULT_PERSONA_KV_KEY, { defaultPersonaId: loaded });
+	}
 	return loaded;
 }
 
@@ -72,18 +76,10 @@ function writeStoredDefaultPersonaId(
 	store: StoryStore,
 	personaId: string | null,
 ): void {
-	DEFAULT_PERSONA_CACHE.set(store, personaId);
-	const filePath = resolveDefaultPersonaFilePath(store);
-	if (filePath !== null) {
-		writeFileSync(
-			filePath,
-			JSON.stringify({ defaultPersonaId: personaId }, null, 2),
-			"utf8",
-		);
-	}
+	store.setAppValue(DEFAULT_PERSONA_KV_KEY, { defaultPersonaId: personaId });
 }
 
-function resolveDefaultPersonaId(
+export function resolveDefaultPersonaId(
 	store: StoryStore,
 	personas?: readonly PersonaRecord[],
 ): string | null {

@@ -222,6 +222,19 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 		});
 		server.store.createStory({ id: "s-archived", title: "归档故事" });
 		server.store.archiveStory("s-archived");
+		const defaultPersona = server.store.createPersona({
+			name: "备份点人设",
+			description: "默认人设随数据库一起恢复",
+		});
+		const setDefaultRes = await fetch(
+			`${url}/api/personas/${defaultPersona.id}/default`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ isDefault: true }),
+			},
+		);
+		expect(setDefaultRes.status).toBe(200);
 
 		const imgBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 8, 7, 6]);
 		mkdirSync(join(imagesMediaDir, "story-media", "s-active"), {
@@ -328,6 +341,13 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 
 		// 验证数据库与媒体恢复到了备份点，且持有的 StoryStore.ports 与子端口句柄仍可查询新库
 		expect(server.store.getStory("s-after-backup")).toBeNull();
+		expect(server.store.getAppValue("personas.defaultPersonaId")).toEqual({
+			defaultPersonaId: defaultPersona.id,
+		});
+		const restoredPersonas = (await (
+			await fetch(`${url}/api/personas`)
+		).json()) as PersonaListResponse;
+		expect(restoredPersonas.defaultPersonaId).toBe(defaultPersona.id);
 		expect(server.store.getNode(node.id)?.raw).toBe("风吹过长廊。");
 		expect(heldPorts.nodes.getNode(node.id)?.raw).toBe("风吹过长廊。");
 		expect(heldNodesPort.getNode(node.id)?.raw).toBe("风吹过长廊。");

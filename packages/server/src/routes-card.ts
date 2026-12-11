@@ -113,6 +113,7 @@ import {
 	requireStory,
 } from "./routes-common.js";
 import { handleLoreBatch } from "./routes-lore-batch.js";
+import { resolveDefaultPersonaId } from "./routes-personas.js";
 import { CARD_IMPORT_MAX_BODY_BYTES } from "./routes-stories.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { seedStoryTagsFromCard } from "./story-library-meta.js";
@@ -214,8 +215,11 @@ export function afterCardImport(
 			installStorySkill(store, storyId, plugin, "card");
 		}
 	}
+	const defaultPersonaId = resolveDefaultPersonaId(store);
+	const playerName =
+		defaultPersonaId === null ? null : store.getPersona(defaultPersonaId)?.name;
 	const greetings = card.greetings.map((text) =>
-		fillGreetingNames(text, card.name),
+		fillGreetingNames(text, card.name, playerName ?? "你"),
 	);
 	saveStoryGreetings(store, storyId, greetings);
 	// 空故事导卡后，第一条开场白立即成为开场楼层；换开场白、选候选都在开玩之前。
@@ -246,11 +250,15 @@ export function afterCardImport(
 	});
 }
 
-/** 开场白里的角色名占位换成卡名，玩家名占位换成「你」；其余原样保留。 */
-function fillGreetingNames(text: string, cardName: string): string {
+/** 开场白里的角色名占位换成卡名，玩家名占位换成当前默认人设名；其余原样保留。 */
+function fillGreetingNames(
+	text: string,
+	cardName: string,
+	playerName: string,
+): string {
 	return text
 		.replace(/\{\{char\}\}/gi, cardName)
-		.replace(/\{\{user\}\}/gi, "你")
+		.replace(/\{\{user\}\}/gi, playerName)
 		.trim();
 }
 
