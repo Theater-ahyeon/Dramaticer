@@ -34,23 +34,9 @@ function stampSwCacheNamePlugin(): Plugin {
 export default defineConfig({
 	plugins: [react(), stampSwCacheNamePlugin()],
 	build: {
+		manifest: true,
 		cssCodeSplit: true,
 		cssMinify: "lightningcss",
-		rollupOptions: {
-			output: {
-				manualChunks(id) {
-					const normalized = id.replace(/\\/g, "/");
-					if (
-						/\/src\/(?:v4\/(?:panels|KnowledgePanel|EvidencePanel|RelationPanel|BranchCompare|MemoryTimeline|EntityQuickCard|PresetLibrary|WorldsmithStudio)|sandbox\/StorySandboxHost)\.css$/.test(
-							normalized,
-						)
-					) {
-						return "panels";
-					}
-					return undefined;
-				},
-			},
-		},
 	},
 	server: {
 		port: 5173,

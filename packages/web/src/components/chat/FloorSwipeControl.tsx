@@ -9,14 +9,15 @@ import {
 	useState,
 } from "react";
 import { api } from "../../api";
-import { extractCleanProse } from "../../v4/play-bookmarks";
-import { computeTextDiff } from "../../v4/text-diff";
-import { errorText, useToast } from "../../v4/ui";
+import { extractCleanProse } from "../../lib/play-bookmarks";
+import { computeTextDiff } from "../../lib/text-diff";
+import { useToast } from "../../lib/toast";
+import { errorText } from "../../lib/ui-helpers";
 import { CandidateRemixPanel } from "./CandidateRemixPanel";
 import { FloorEditModal } from "./FloorEditModal";
 
 const LazyStructuralComparePanel = lazy(
-	() => import("../../v4/StructuralComparePanel"),
+	() => import("../../features/compare/BranchComparePanel"),
 );
 
 const PAGE_SIZE = 10;
@@ -726,8 +727,8 @@ export function FloorSwipeControl({
 												>
 													<LazyStructuralComparePanel
 														storyId={storyId}
-														aNodeId={nodeId}
-														bNodeId={compareTarget.id}
+														leftNodeId={nodeId}
+														rightNodeId={compareTarget.id}
 													/>
 												</Suspense>
 											) : compareMode === "remix" ? (

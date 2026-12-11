@@ -1,4 +1,4 @@
-import { describeLedgerValue } from "../../v4/ledger-view";
+import { describeLedgerValue } from "../../lib/ledger-view";
 
 /**
  * 台账值的统一显示：短值一行显示，长值与多行值折叠成摘要，

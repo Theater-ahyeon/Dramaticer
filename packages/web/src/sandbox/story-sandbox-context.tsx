@@ -11,7 +11,7 @@ import {
 } from "react";
 import { useInRouterContext, useLocation } from "react-router-dom";
 import { api } from "../api";
-import { useToast } from "../v4/ui";
+import { useToast } from "../lib/toast";
 import {
 	type StorySandboxOpenMode,
 	type StorySandboxViewMode,

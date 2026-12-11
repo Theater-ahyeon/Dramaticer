@@ -1,9 +1,15 @@
 import type { BackupStatusView, ChannelsView } from "@dramaticer/protocol";
-import { type ChangeEvent, useEffect, useState } from "react";
+import { type ChangeEvent, Suspense, lazy, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { ASSET_STUDIO_TABS } from "../features/studios/AssetsStudioPage";
+import {
+	RUNTIME_COMPUTE_PROFILE_OPTIONS,
+	type RuntimeComputeProfile,
+	loadRuntimeComputeProfile,
+	saveRuntimeComputeProfile,
+} from "../lib/compute-profile";
 import {
 	ACCENT_PRESETS,
 	type AccentPreset,
@@ -14,11 +20,21 @@ import {
 	storedAccent,
 	storedDisplayTheme,
 } from "../lib/stage";
-import { exportBackupFile } from "../lib/story-export";
+import {
+	exportBackupFile,
+	exportDiagnosticsBundleFile,
+	exportLightHotBackupFile,
+} from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { isSafeCssMode, readFileAsDataUrl } from "./appearance";
 import { useNextShell } from "./next-context";
 import { NEXT_TESTIDS } from "./testids";
+
+const LazyAudioBgmStudio = lazy(() =>
+	import("../features/audio-bgm/AudioBgmStudio").then((m) => ({
+		default: m.AudioBgmStudio,
+	})),
+);
 
 /**
  * 3 组全局设置页：模型连接 / 创作资产库 / 应用与数据（含双轨外观与 ?safe_css=1 逃生舱）。
@@ -37,6 +53,10 @@ export function NextSettingsView() {
 	const [theme, setThemeState] = useState<DisplayTheme>(storedDisplayTheme);
 	const [accent, setAccentState] = useState<AccentPreset>(storedAccent);
 	const [cssDraft, setCssDraft] = useState(appearance.customCss);
+	const [computeProfile, setComputeProfile] = useState<RuntimeComputeProfile>(
+		() => loadRuntimeComputeProfile(),
+	);
+	const [audioStudioOpen, setAudioStudioOpen] = useState(false);
 
 	useEffect(() => {
 		setCssDraft(appearance.customCss);
@@ -97,15 +117,6 @@ export function NextSettingsView() {
 			}
 		};
 
-	const handleSwitchToV4 = () => {
-		try {
-			sessionStorage.removeItem("dramaticer.ui");
-		} catch {
-			// 忽略隐私模式
-		}
-		navigate("/?ui=v4");
-	};
-
 	return (
 		<main className="next-page" data-testid={NEXT_TESTIDS.settingsView}>
 			<header className="next-page-head">
@@ -113,14 +124,6 @@ export function NextSettingsView() {
 					<h1 className="next-page-title">设置</h1>
 					<p className="next-muted">模型连接、创作资产库入口与外观数据管理</p>
 				</div>
-				<button
-					type="button"
-					className="next-btn"
-					data-testid={NEXT_TESTIDS.settingsSwitchV4Btn}
-					onClick={handleSwitchToV4}
-				>
-					切回旧版界面（v4）
-				</button>
 			</header>
 
 			<ErrorNotice error={error} />
@@ -189,7 +192,7 @@ export function NextSettingsView() {
 							key={tab.id}
 							type="button"
 							className="next-btn"
-							onClick={() => navigate(`/assets/${tab.id}?ui=next`)}
+							onClick={() => navigate(`/assets/${tab.id}`)}
 						>
 							{tab.label}
 						</button>
@@ -334,13 +337,71 @@ export function NextSettingsView() {
 				</div>
 
 				<div className="next-stack">
-					<strong>数据备份</strong>
+					<strong>后台算力档位（RuntimeComputeProfile · 默认精简）</strong>
+					<div className="next-row">
+						<select
+							className="next-select"
+							style={{ maxWidth: "320px" }}
+							aria-label="全局后台算力档位"
+							value={computeProfile}
+							data-testid={NEXT_TESTIDS.computeProfileSelect}
+							onChange={(event) => {
+								const next = saveRuntimeComputeProfile(
+									event.target.value as RuntimeComputeProfile,
+									{ manualByPlayer: true },
+								);
+								setComputeProfile(next);
+								toast(`已手动切换后台算力档位：${next}`);
+							}}
+						>
+							{RUNTIME_COMPUTE_PROFILE_OPTIONS.map((opt) => (
+								<option key={opt.id} value={opt.id}>
+									{opt.label}（{opt.badge}）
+								</option>
+							))}
+						</select>
+						<button
+							type="button"
+							className={
+								audioStudioOpen ? "next-btn next-btn-primary" : "next-btn"
+							}
+							data-testid={NEXT_TESTIDS.settingsAudioStudioToggle}
+							onClick={() => setAudioStudioOpen((v) => !v)}
+						>
+							{audioStudioOpen ? "收起语音与 BGM 工坊" : "语音与 BGM 工坊"}
+						</button>
+					</div>
+					{audioStudioOpen ? (
+						<Suspense fallback={<p className="next-muted">加载音频工坊…</p>}>
+							<LazyAudioBgmStudio />
+						</Suspense>
+					) : null}
+				</div>
+
+				<div className="next-stack">
+					<strong>数据备份与脱敏诊断</strong>
 					<div className="next-row">
 						<span className="next-muted">
 							{backup
 								? `数据库大小约 ${Math.max(1, Math.round(backup.dbSizeBytes / 1024))} KB`
 								: "本地 SQLite 单库存储"}
 						</span>
+						<button
+							type="button"
+							className="next-btn"
+							data-testid={NEXT_TESTIDS.exportLightBackupBtn}
+							onClick={() => void exportLightHotBackupFile()}
+						>
+							轻量热备（事实表）
+						</button>
+						<button
+							type="button"
+							className="next-btn"
+							data-testid={NEXT_TESTIDS.exportDiagnosticsBtn}
+							onClick={() => void exportDiagnosticsBundleFile()}
+						>
+							导出脱敏诊断包
+						</button>
 						<button
 							type="button"
 							className="next-btn"

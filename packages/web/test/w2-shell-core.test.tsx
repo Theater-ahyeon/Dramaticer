@@ -948,8 +948,8 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		const gzKb = gzipSync(css, { level: 9 }).length / 1024;
 		expect(gzKb).toBeLessThanOrEqual(6);
 
-		expect(resolveActiveUiShell("")).toBe("v4");
+		expect(resolveActiveUiShell("")).toBe("next");
 		expect(resolveActiveUiShell("?ui=next")).toBe("next");
-		expect(resolveActiveUiShell("?ui=v4")).toBe("v4");
+		expect(resolveActiveUiShell("?ui=v4")).toBe("next");
 	});
 });

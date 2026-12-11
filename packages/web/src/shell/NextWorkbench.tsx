@@ -9,12 +9,38 @@ import type {
 	StoryTree,
 	WritingMode,
 } from "@dramaticer/protocol";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+	Suspense,
+	lazy,
+	memo,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import { AssistantApiClient, api } from "../api";
+import {
+	RUNTIME_COMPUTE_PROFILE_OPTIONS,
+	type RuntimeComputeProfile,
+	loadRuntimeComputeProfile,
+	saveRuntimeComputeProfile,
+} from "../lib/compute-profile";
 import { useOverlay } from "../lib/overlay-stack";
 import type { WorkbenchTab } from "../lib/shell-store";
+import { exportStoryTemplateFile } from "../lib/story-export";
 import { useToast } from "../lib/toast";
 import { NEXT_TESTIDS } from "./testids";
+
+const LazyPanelStudio = lazy(() =>
+	import("../features/panel-studio/PanelStudio").then((m) => ({
+		default: m.PanelStudio,
+	})),
+);
+const LazyAudioBgmStudio = lazy(() =>
+	import("../features/audio-bgm/AudioBgmStudio").then((m) => ({
+		default: m.AudioBgmStudio,
+	})),
+);
 
 export const WORKBENCH_TABS: readonly {
 	readonly id: WorkbenchTab;
@@ -30,6 +56,7 @@ export const WORKBENCH_TABS: readonly {
 
 export interface NextWorkbenchProps {
 	readonly storyId: string;
+	readonly storyTitle?: string;
 	readonly headNodeId: string | null;
 	readonly open: boolean;
 	readonly activeTab: WorkbenchTab;
@@ -57,6 +84,7 @@ export interface NextWorkbenchProps {
  */
 export const NextWorkbench = memo(function NextWorkbench({
 	storyId,
+	storyTitle,
 	headNodeId,
 	open,
 	activeTab,
@@ -85,6 +113,16 @@ export const NextWorkbench = memo(function NextWorkbench({
 		readonly AssistantConversationView[]
 	>([]);
 	const [loadingTab, setLoadingTab] = useState(false);
+	const [computeProfile, setComputeProfile] = useState<RuntimeComputeProfile>(
+		() => loadRuntimeComputeProfile(storyId),
+	);
+	const [studioPanel, setStudioPanel] = useState<"none" | "panel" | "audio">(
+		"none",
+	);
+
+	useEffect(() => {
+		setComputeProfile(loadRuntimeComputeProfile(storyId));
+	}, [storyId]);
 
 	// 移动端底屉登记到 OverlayStack，Esc 优先关闭顶层抽屉。
 	useOverlay({
@@ -337,6 +375,79 @@ export const NextWorkbench = memo(function NextWorkbench({
 								</button>
 							))}
 						</div>
+						<strong>后台算力档位（I11 默认精简，仅手动放宽）</strong>
+						<select
+							className="next-select"
+							aria-label="后台算力档位"
+							value={computeProfile}
+							data-testid={NEXT_TESTIDS.computeProfileSelect}
+							onChange={(event) => {
+								const next = saveRuntimeComputeProfile(
+									event.target.value as RuntimeComputeProfile,
+									{ manualByPlayer: true, storyId },
+								);
+								setComputeProfile(next);
+								toast(`已手动切换后台算力档位：${next}`);
+							}}
+						>
+							{RUNTIME_COMPUTE_PROFILE_OPTIONS.map((opt) => (
+								<option key={opt.id} value={opt.id}>
+									{opt.label}（{opt.badge}）
+								</option>
+							))}
+						</select>
+						<strong>工坊与模板导出</strong>
+						<div className="next-row">
+							<button
+								type="button"
+								className={
+									studioPanel === "panel"
+										? "next-btn next-btn-primary"
+										: "next-btn"
+								}
+								data-testid={NEXT_TESTIDS.workbenchPanelStudioBtn}
+								onClick={() =>
+									setStudioPanel((v) => (v === "panel" ? "none" : "panel"))
+								}
+							>
+								Luker 面板工坊
+							</button>
+							<button
+								type="button"
+								className={
+									studioPanel === "audio"
+										? "next-btn next-btn-primary"
+										: "next-btn"
+								}
+								data-testid={NEXT_TESTIDS.workbenchAudioStudioBtn}
+								onClick={() =>
+									setStudioPanel((v) => (v === "audio" ? "none" : "audio"))
+								}
+							>
+								语音与 BGM
+							</button>
+							<button
+								type="button"
+								className="next-btn"
+								data-testid={NEXT_TESTIDS.exportTemplateBtn}
+								onClick={() =>
+									void exportStoryTemplateFile(storyId, {
+										fallbackTitle: storyTitle,
+									})
+								}
+							>
+								导出 .dramaticer 模板
+							</button>
+						</div>
+						{studioPanel === "panel" ? (
+							<Suspense fallback={<p className="next-muted">加载面板工坊…</p>}>
+								<LazyPanelStudio />
+							</Suspense>
+						) : studioPanel === "audio" ? (
+							<Suspense fallback={<p className="next-muted">加载音频工坊…</p>}>
+								<LazyAudioBgmStudio />
+							</Suspense>
+						) : null}
 						<strong>本故事设定（{lore?.entries.length ?? 0}）</strong>
 						{lore && lore.entries.length > 0 ? (
 							lore.entries.slice(0, 12).map((entry) => (

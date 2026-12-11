@@ -6,7 +6,7 @@ import {
 	imageSourceOf,
 	optionLinesOf,
 	plainTextOf,
-} from "../../v4/blocks";
+} from "../../lib/blocks";
 
 const SandboxBlock = lazy(() =>
 	import("./SandboxBlock").then((m) => ({ default: m.SandboxBlock })),

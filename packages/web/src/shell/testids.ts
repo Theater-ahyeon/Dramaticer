@@ -39,11 +39,15 @@ export const NEXT_TESTIDS = Object.freeze({
 	branchDropdownBtn: "next-branch-dropdown-btn",
 	branchDropdownMenu: "next-branch-dropdown-menu",
 	branchOptionPrefix: "next-branch-option-",
+	branchCompareBtn: "next-branch-compare-btn",
+	branchCompareDialog: "next-branch-compare-dialog",
 	canonTrackBadge: "next-canon-track-badge",
 	healthAlertBanner: "next-health-alert-banner",
 	stageToggleBook: "next-stage-book",
 	stageToggleTheater: "next-stage-theater",
 	stageToggleZen: "next-stage-zen",
+	heavyCardToggleBtn: "next-heavy-card-toggle",
+	companionToggleBtn: "next-companion-toggle",
 	typographyBtn: "next-typography-btn",
 	typographyPopover: "next-typography-popover",
 	entityUnderlineToggle: "next-entity-underline-toggle",
@@ -104,6 +108,10 @@ export const NEXT_TESTIDS = Object.freeze({
 	workbenchTabPrefix: "next-workbench-tab-",
 	workbenchPanelPrefix: "next-workbench-panel-",
 	workbenchLockNotice: "next-workbench-lock-notice",
+	workbenchPanelStudioBtn: "next-workbench-panel-studio-btn",
+	workbenchAudioStudioBtn: "next-workbench-audio-studio-btn",
+	exportTemplateBtn: "next-export-template-btn",
+	computeProfileSelect: "next-compute-profile-select",
 
 	// 设置页与双轨外观
 	settingsView: "next-settings-view",
@@ -116,7 +124,9 @@ export const NEXT_TESTIDS = Object.freeze({
 	settingsAvatarInput: "next-settings-avatar-input",
 	settingsWallpaperInput: "next-settings-wallpaper-input",
 	settingsFontInput: "next-settings-font-input",
-	settingsSwitchV4Btn: "next-settings-switch-v4",
+	settingsAudioStudioToggle: "next-settings-audio-studio-toggle",
+	exportLightBackupBtn: "next-export-light-backup-btn",
+	exportDiagnosticsBtn: "next-export-diagnostics-btn",
 } as const);
 
 export type NextTestIdKey = keyof typeof NEXT_TESTIDS;

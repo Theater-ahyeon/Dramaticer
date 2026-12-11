@@ -10,7 +10,7 @@ declare global {
 	}
 }
 
-test.describe("W2-A 新壳 ?ui=next 端到端闭环与性能门禁", () => {
+test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 	test("R4 0-LLM 第 0 楼预览 → 示例故事 Play 单轮 HTTP≤3 /tree=0 CLS=0 → 分支/工作台/资产库 → 零报错零溢出", async ({
 		page,
 	}, testInfo) => {
@@ -90,8 +90,8 @@ test.describe("W2-A 新壳 ?ui=next 端到端闭环与性能门禁", () => {
 			}
 		});
 
-		// 1. 进入 ?ui=next 书架，验证 R4 0-LLM 第 0 楼本地预览
-		await page.goto("/?ui=next");
+		// 1. 直接进入默认 `/` 书架（无需 ?ui=next），验证 R4 0-LLM 第 0 楼本地预览
+		await page.goto("/");
 		await expect(page.getByTestId(NEXT_TESTIDS.shellRoot)).toBeVisible();
 		await expect(page.getByTestId(NEXT_TESTIDS.navBar)).toBeVisible();
 		await expect(page.getByTestId(NEXT_TESTIDS.shelfView)).toBeVisible();

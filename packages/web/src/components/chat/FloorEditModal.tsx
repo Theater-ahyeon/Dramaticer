@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
 	rejoinPreservedMeta,
 	splitPreservedMeta,
-} from "../../v4/floor-edit-prose";
-import { isImeComposing } from "../../v4/ui";
+} from "../../lib/floor-edit-prose";
+import { isImeComposing } from "../../lib/ui-helpers";
 
 export interface FloorEditModalProps {
 	readonly mode: "swipe" | "edit";

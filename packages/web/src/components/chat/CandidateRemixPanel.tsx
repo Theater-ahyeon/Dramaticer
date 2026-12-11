@@ -3,7 +3,7 @@ import {
 	type RemixSlotChoice,
 	alignRemixParagraphs,
 	buildRemixedRaw,
-} from "../../v4/floor-edit-prose";
+} from "../../lib/floor-edit-prose";
 
 export interface CandidateRemixPanelProps {
 	readonly baseRaw: string;

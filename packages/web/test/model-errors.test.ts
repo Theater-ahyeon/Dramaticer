@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	formatFriendlyModelError,
 	shouldRenderOptimisticSaid,
-} from "../src/v4/model-errors";
-import type { Streaming } from "../src/v4/play-session-types";
+} from "../src/lib/model-errors";
+import type { Streaming } from "../src/lib/streaming-store";
 
 function makeStreaming(overrides: Partial<Streaming> = {}): Streaming {
 	return {

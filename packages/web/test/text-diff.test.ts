@@ -3,7 +3,7 @@ import {
 	computeTextDiff,
 	diffTokens,
 	tokenizeDiffUnits,
-} from "../src/v4/text-diff";
+} from "../src/lib/text-diff";
 
 describe("text-diff 零依赖中英文差异算法", () => {
 	it("正确切分英文整词、中文单字、标点与 Emoji 代理对", () => {

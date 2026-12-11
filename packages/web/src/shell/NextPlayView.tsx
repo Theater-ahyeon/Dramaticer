@@ -15,14 +15,20 @@ import {
 	type EntityTextMatch,
 	compileEntityMatcher,
 } from "../lib/entity-matcher";
+import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
 import { NextFloorList, type ReplaceSessionState } from "./NextFloorList";
 import { NextPlayComposer } from "./NextPlayComposer";
 import {
+	type BranchComparePairState,
 	type EntityQuickCardState,
 	NextPlayModals,
 	NextPushDirectionsTail,
 } from "./NextPlayOverlays";
+import {
+	NextCompanionStageSlot,
+	NextHeavyCardSlot,
+} from "./NextPlayStageExtras";
 import { NextPlayTopbar } from "./NextPlayTopbar";
 import { NextStreamingSection } from "./NextStreamingSection";
 import { useNextShell, useShellSnapshot } from "./next-context";
@@ -49,11 +55,13 @@ const NextWorkbench = lazy(() =>
 export interface NextPlayViewProps {
 	readonly storyId?: string;
 	readonly active?: boolean;
+	readonly initialWorkbenchTab?: WorkbenchTab;
 }
 
 export function NextPlayView({
 	storyId: propStoryId,
 	active = true,
+	initialWorkbenchTab,
 }: NextPlayViewProps = {}) {
 	const params = useParams();
 	const storyId = propStoryId ?? params.storyId ?? "";
@@ -83,7 +91,12 @@ export function NextPlayView({
 	});
 
 	const [branchOpen, setBranchOpen] = useState(false);
+	const [comparePair, setComparePair] = useState<BranchComparePairState | null>(
+		null,
+	);
 	const [typoOpen, setTypoOpen] = useState(false);
+	const [heavyCardOpen, setHeavyCardOpen] = useState(false);
+	const [companionOpen, setCompanionOpen] = useState(false);
 	const [quickCard, setQuickCard] = useState<EntityQuickCardState | null>(null);
 	const [versionNode, setVersionNode] = useState<StoryPathNode | null>(null);
 	const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
@@ -92,6 +105,12 @@ export function NextPlayView({
 		useState<ReplaceSessionState | null>(null);
 	const focusedNodeIdRef = useRef(focusedNodeId);
 	focusedNodeIdRef.current = focusedNodeId;
+
+	useEffect(() => {
+		if (initialWorkbenchTab !== undefined) {
+			shellStore.setWorkbenchTab(initialWorkbenchTab, true);
+		}
+	}, [initialWorkbenchTab, shellStore]);
 
 	const actionCtx = useMemo<PlayActionContext>(
 		() => ({
@@ -325,6 +344,20 @@ export function NextPlayView({
 		[session.setQueuedMessage],
 	);
 	const handleToggleBranch = useCallback(() => setBranchOpen((v) => !v), []);
+	const handleOpenCompare = useCallback(
+		(leftNodeId: string, rightNodeId: string) =>
+			setComparePair({ leftNodeId, rightNodeId }),
+		[],
+	);
+	const handleCloseCompare = useCallback(() => setComparePair(null), []);
+	const handleToggleHeavyCard = useCallback(
+		() => setHeavyCardOpen((v) => !v),
+		[],
+	);
+	const handleToggleCompanion = useCallback(
+		() => setCompanionOpen((v) => !v),
+		[],
+	);
 	const handleToggleTypo = useCallback(() => setTypoOpen((v) => !v), []);
 	const handleToggleZen = useCallback(
 		() => setZenMode(!zenMode),
@@ -348,6 +381,22 @@ export function NextPlayView({
 	);
 	const handleUndoClick = useCallback(() => void handleUndo(), [handleUndo]);
 
+	const companionCast = useMemo(
+		() =>
+			(session.dock?.present ?? []).slice(0, 4).map((actor, idx) => ({
+				characterId: actor.pageId ?? `actor-${idx}`,
+				name: actor.name,
+				expression: "neutral",
+			})),
+		[session.dock?.present],
+	);
+	const hasVisualAssets = useMemo(
+		() => nodes.some((n) => n.images.length > 0),
+		[nodes],
+	);
+	const hasVisualStage = hasVisualAssets || companionCast.length > 0;
+	const lastFloor = nodes.at(-1) ?? null;
+
 	return (
 		<div
 			className="next-play-layout"
@@ -362,9 +411,15 @@ export function NextPlayView({
 					zenMode={zenMode}
 					undoCount={undoCount}
 					alertMessage={deriveHealthAlertText(session.health)}
+					hasCardFrontend={session.hasCardFrontend}
+					heavyCardOpen={heavyCardOpen}
+					hasVisualStage={hasVisualStage}
+					companionOpen={companionOpen}
 					onToggleBranch={handleToggleBranch}
 					onSetStageMode={setStageMode}
 					onToggleZen={handleToggleZen}
+					onToggleHeavyCard={handleToggleHeavyCard}
+					onToggleCompanion={handleToggleCompanion}
 					onToggleTypo={handleToggleTypo}
 					onUndo={handleUndoClick}
 					onToggleWorkbench={handleOpenWorkbench}
@@ -372,6 +427,13 @@ export function NextPlayView({
 				/>
 
 				<main className="next-prose-stage" data-stage={stageMode}>
+					<NextCompanionStageSlot
+						open={companionOpen && hasVisualStage}
+						sceneTitle={session.title}
+						cast={companionCast}
+						hasVisualAssets={hasVisualAssets}
+						lastFloorRaw={lastFloor?.raw ?? null}
+					/>
 					<ErrorNotice error={session.loadError ?? session.pathState.error} />
 					{session.pathState.data?.hasMore ? (
 						<div className="next-row" style={{ justifyContent: "center" }}>
@@ -459,6 +521,7 @@ export function NextPlayView({
 			<Suspense fallback={null}>
 				<NextWorkbench
 					storyId={storyId}
+					storyTitle={session.title}
 					headNodeId={headNodeId}
 					open={shellSnap.workbenchOpen}
 					activeTab={shellSnap.workbenchTab}
@@ -474,14 +537,26 @@ export function NextPlayView({
 				/>
 			</Suspense>
 
+			<NextHeavyCardSlot
+				storyId={storyId}
+				title={session.title}
+				active={active}
+				open={heavyCardOpen}
+				rawProseText={lastFloor?.raw ?? ""}
+				onClose={() => setHeavyCardOpen(false)}
+			/>
+
 			<NextPlayModals
 				storyId={storyId}
 				branchOpen={branchOpen}
+				comparePair={comparePair}
 				typoOpen={typoOpen}
 				entityUnderlines={entityUnderlines}
 				quickCard={quickCard}
 				versionNode={versionNode}
 				onCloseBranch={handleCloseBranch}
+				onOpenCompare={handleOpenCompare}
+				onCloseCompare={handleCloseCompare}
 				onCloseTypo={handleCloseTypo}
 				onToggleEntityUnderlines={setEntityUnderlines}
 				onCloseQuickCard={handleCloseQuickCard}

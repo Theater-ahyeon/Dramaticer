@@ -13,6 +13,8 @@ import type {
 } from "@dramaticer/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
+import { onThemeChange } from "../../lib/stage";
+import { useToast } from "../../lib/toast";
 import {
 	FLOOR_SANDBOX_ATTRIBUTES,
 	MAX_FLOOR_BRIDGE_TEXT,
@@ -30,8 +32,6 @@ import {
 } from "../../sandbox/story-event-bus";
 import { useStorySandboxHost } from "../../sandbox/story-sandbox-context";
 import { createSandboxToastForwarder } from "../../sandbox/story-sandbox-sync";
-import { onThemeChange } from "../../v4/stage";
-import { useToast } from "../../v4/ui";
 import { ImageZoom } from "./ImageZoom";
 import { useNearViewport } from "./useNearViewport";
 

@@ -10,9 +10,15 @@ export interface NextPlayTopbarProps {
 	readonly zenMode: boolean;
 	readonly undoCount: number;
 	readonly alertMessage: string | null;
+	readonly hasCardFrontend?: boolean;
+	readonly heavyCardOpen?: boolean;
+	readonly hasVisualStage?: boolean;
+	readonly companionOpen?: boolean;
 	readonly onToggleBranch: () => void;
 	readonly onSetStageMode: (mode: StageLayoutMode) => void;
 	readonly onToggleZen: () => void;
+	readonly onToggleHeavyCard?: () => void;
+	readonly onToggleCompanion?: () => void;
 	readonly onToggleTypo: () => void;
 	readonly onUndo: () => void;
 	readonly onToggleWorkbench: () => void;
@@ -27,9 +33,15 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	zenMode,
 	undoCount,
 	alertMessage,
+	hasCardFrontend = false,
+	heavyCardOpen = false,
+	hasVisualStage = false,
+	companionOpen = false,
 	onToggleBranch,
 	onSetStageMode,
 	onToggleZen,
+	onToggleHeavyCard,
+	onToggleCompanion,
 	onToggleTypo,
 	onUndo,
 	onToggleWorkbench,
@@ -93,6 +105,30 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 					>
 						禅模式
 					</button>
+					{hasCardFrontend && onToggleHeavyCard !== undefined ? (
+						<button
+							type="button"
+							className={
+								heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"
+							}
+							data-testid={NEXT_TESTIDS.heavyCardToggleBtn}
+							onClick={onToggleHeavyCard}
+						>
+							原卡舞台
+						</button>
+					) : null}
+					{hasVisualStage && onToggleCompanion !== undefined ? (
+						<button
+							type="button"
+							className={
+								companionOpen ? "next-btn next-btn-primary" : "next-btn"
+							}
+							data-testid={NEXT_TESTIDS.companionToggleBtn}
+							onClick={onToggleCompanion}
+						>
+							伴侣舞台
+						</button>
+					) : null}
 					<button
 						type="button"
 						className="next-btn"
