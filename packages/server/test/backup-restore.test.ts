@@ -1,15 +1,23 @@
+import { randomBytes } from "node:crypto";
 import {
 	closeSync,
+	createReadStream,
+	createWriteStream,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	openSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { type ServerResponse, request as httpRequest } from "node:http";
 import { join } from "node:path";
+import { Readable } from "node:stream";
+import { finished, pipeline } from "node:stream/promises";
+import { setImmediate } from "node:timers/promises";
 import {
 	ALL_STORY_REVISION_KEYS,
 	LATEST_SCHEMA_VERSION,
@@ -36,6 +44,8 @@ import type {
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
+import { BACKUP_RESTORE_MAX_BODY_BYTES } from "../src/routes-backup.js";
+import { streamZipArchive } from "../src/zip-stream.js";
 
 const USAGE = {
 	promptTokens: 5,
@@ -203,6 +213,53 @@ async function startBackupTestServer(opts?: {
 		url: server.origin,
 		client,
 	};
+}
+
+async function postFileStream(
+	url: string,
+	filePath: string,
+): Promise<{ readonly status: number; readonly body: string }> {
+	const parsedUrl = new URL(`${url}/api/restore`);
+	const { promise, resolve, reject } = Promise.withResolvers<{
+		status: number;
+		body: string;
+	}>();
+	const req = httpRequest(
+		{
+			hostname: parsedUrl.hostname,
+			port: Number(parsedUrl.port),
+			path: parsedUrl.pathname,
+			method: "POST",
+			headers: { "content-type": "application/zip" },
+		},
+		(res) => {
+			let body = "";
+			res.setEncoding("utf8");
+			res.on("data", (chunk: string) => {
+				body += chunk;
+			});
+			res.on("end", () => {
+				resolve({ status: res.statusCode ?? 0, body });
+			});
+			res.on("error", reject);
+		},
+	);
+	req.on("error", reject);
+	void pipeline(createReadStream(filePath), req).catch(reject);
+	return promise;
+}
+
+async function createRandomFile(
+	filePath: string,
+	sizeBytes: number,
+): Promise<void> {
+	const chunkBytes = 64 * 1024;
+	async function* chunks(): AsyncGenerator<Buffer> {
+		for (let remaining = sizeBytes; remaining > 0; remaining -= chunkBytes) {
+			yield randomBytes(Math.min(chunkBytes, remaining));
+		}
+	}
+	await pipeline(Readable.from(chunks()), createWriteStream(filePath));
 }
 
 describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与开放故事包", () => {
@@ -571,5 +628,147 @@ describe("Ticket 05 Server：备份恢复、舞台面板、统一玩家人设与
 			method: "DELETE",
 		});
 		expect(delPersona.status).toBe(200);
+	});
+
+	it("128 MiB 合成 ZIP 流式恢复的峰值堆内存增长低于 64 MiB", async () => {
+		const { dir, imagesMediaDir, server, url } = await startBackupTestServer();
+		server.store.createStory({ id: "s-stream", title: "流式恢复测试" });
+		const lightRes = await fetch(`${url}/api/backup?mode=light`);
+		expect(lightRes.status).toBe(200);
+		const databasePath = join(dir, "database.sqlite");
+		writeFileSync(databasePath, Buffer.from(await lightRes.arrayBuffer()));
+
+		const largeMediaPath = join(dir, "large-media.bin");
+		const largeMediaBytes = 128 * 1024 * 1024;
+		await createRandomFile(largeMediaPath, largeMediaBytes);
+		const zipPath = join(dir, "large-backup.zip");
+		const zipOutput = createWriteStream(zipPath);
+		await streamZipArchive(zipOutput as unknown as ServerResponse, [
+			{
+				archivePath: "database.sqlite",
+				filePath: databasePath,
+				mtime: new Date(),
+			},
+			{
+				archivePath: "images/large-media.bin",
+				filePath: largeMediaPath,
+				mtime: new Date(),
+			},
+			{
+				archivePath: "backup-manifest.json",
+				content: Buffer.from(
+					JSON.stringify({
+						format: "dramaticer-backup",
+						version: 1,
+						kind: "full",
+						createdAt: new Date().toISOString(),
+						schemaVersion: LATEST_SCHEMA_VERSION,
+						includesMedia: true,
+						mediaFileCount: 1,
+					}),
+				),
+				mtime: new Date(),
+			},
+		]);
+		await finished(zipOutput);
+
+		const baselineHeap = process.memoryUsage().heapUsed;
+		let peakHeap = baselineHeap;
+		const sampleHeap = (): void => {
+			peakHeap = Math.max(peakHeap, process.memoryUsage().heapUsed);
+		};
+		let sampling = true;
+		const sampler = (async (): Promise<void> => {
+			while (sampling) {
+				sampleHeap();
+				await setImmediate();
+			}
+		})();
+		let response: { readonly status: number; readonly body: string };
+		try {
+			response = await postFileStream(url, zipPath);
+			sampleHeap();
+		} finally {
+			sampling = false;
+			await sampler;
+		}
+		expect(response.status).toBe(200);
+		const restored = JSON.parse(response.body) as RestoreResult;
+		expect(restored.ok).toBe(true);
+		expect(restored.kind).toBe("full");
+		expect(restored.restoredMediaFiles).toBe(1);
+		expect(statSync(join(imagesMediaDir, "large-media.bin")).size).toBe(
+			largeMediaBytes,
+		);
+		expect(
+			readdirSync(dir).filter((name) => name.startsWith(".restore-work-")),
+		).toEqual([]);
+		const heapGrowthBytes = peakHeap - baselineHeap;
+		console.info(
+			`[backup-restore-memory] uploaded=${statSync(zipPath).size} restored=${largeMediaBytes} baselineHeap=${baselineHeap} peakHeap=${peakHeap} growth=${heapGrowthBytes}`,
+		);
+		expect(heapGrowthBytes).toBeLessThan(64 * 1024 * 1024);
+	}, 120_000);
+
+	it("声明的恢复请求体超过上限时在落盘前返回 413", async () => {
+		const { dir, url } = await startBackupTestServer();
+		const parsedUrl = new URL(`${url}/api/restore`);
+		const { promise, resolve, reject } = Promise.withResolvers<number>();
+		const req = httpRequest(
+			{
+				hostname: parsedUrl.hostname,
+				port: Number(parsedUrl.port),
+				path: parsedUrl.pathname,
+				method: "POST",
+				agent: false,
+				headers: {
+					"content-type": "application/zip",
+					"content-length": String(BACKUP_RESTORE_MAX_BODY_BYTES + 1),
+				},
+			},
+			(res) => {
+				res.resume();
+				res.on("end", () => resolve(res.statusCode ?? 0));
+				res.on("error", reject);
+			},
+		);
+		req.on("error", reject);
+		req.end();
+		expect(await promise).toBe(413);
+		expect(
+			readdirSync(dir).filter((name) => name.startsWith(".restore-work-")),
+		).toEqual([]);
+	});
+
+	it("恢复上传中断后自动清理临时目录", async () => {
+		const { dir, url } = await startBackupTestServer();
+		const parsedUrl = new URL(`${url}/api/restore`);
+		const { promise, reject } = Promise.withResolvers<void>();
+		const req = httpRequest({
+			hostname: parsedUrl.hostname,
+			port: Number(parsedUrl.port),
+			path: parsedUrl.pathname,
+			method: "POST",
+			headers: { "content-type": "application/zip" },
+		});
+		req.on("error", reject);
+		req.write(Buffer.from("PK\x03\x04partial-upload"));
+		req.flushHeaders();
+		await expect
+			.poll(
+				() =>
+					readdirSync(dir).some((name) => name.startsWith(".restore-work-")),
+				{ timeout: 3_000 },
+			)
+			.toBe(true);
+		req.destroy();
+		await promise.catch(() => undefined);
+		await expect
+			.poll(
+				() =>
+					readdirSync(dir).filter((name) => name.startsWith(".restore-work-")),
+				{ timeout: 3_000 },
+			)
+			.toEqual([]);
 	});
 });

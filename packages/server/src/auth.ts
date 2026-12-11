@@ -221,7 +221,7 @@ export function buildSessionCookie(
 	const parts = [
 		`${SESSION_COOKIE_NAME}=${token}`,
 		"HttpOnly",
-		"SameSite=Strict",
+		"SameSite=Lax",
 		"Path=/",
 	];
 	if (

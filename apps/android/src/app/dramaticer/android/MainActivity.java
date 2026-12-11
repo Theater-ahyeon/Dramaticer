@@ -352,7 +352,12 @@ public final class MainActivity extends Activity implements EngineManager.Listen
 
         webView.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
             if (url != null && (url.startsWith("http://") || url.startsWith("https://"))) {
-                DownloadHelper.downloadHttpUrl(MainActivity.this, url, contentDisposition, mimetype);
+                String resolved = resolveSafeDownloadUrl(url, activeOrigin, remoteUrl == null);
+                if (resolved == null) {
+                    DownloadHelper.notifyError(MainActivity.this, "已拒绝非当前服务的下载链接");
+                    return;
+                }
+                DownloadHelper.downloadHttpUrl(MainActivity.this, resolved, contentDisposition, mimetype);
             } else if (url != null && url.startsWith("data:")) {
                 DownloadHelper.saveBase64(
                         MainActivity.this,
@@ -616,21 +621,30 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             return;
         }
         pageOnTrustedOrigin = false;
-        if (lanProxy == null) {
-            try {
-                lanProxy = LanProxyServer.start(upstreamOrigin);
-            } catch (IOException e) {
-                showSplashError("无法启动本机安全代理：" + e.getMessage());
-                return;
+        String loadUrl = targetUrl;
+        if (shouldUseLanProxy(remoteUrl)) {
+            if (lanProxy == null) {
+                try {
+                    lanProxy = LanProxyServer.start(upstreamOrigin);
+                } catch (IOException e) {
+                    showSplashError("无法启动本机安全代理：" + e.getMessage());
+                    return;
+                }
             }
+            loadUrl = lanProxy.proxyUrl(targetUrl);
+        } else {
+            stopLanProxy();
         }
-        String proxyTarget = lanProxy.proxyUrl(targetUrl);
-        activeOrigin = extractOrigin(proxyTarget);
-        loadedUrl = proxyTarget;
+        activeOrigin = extractOrigin(loadUrl);
+        loadedUrl = loadUrl;
         showSplashLoading("正在连接 " + upstreamOrigin + " …");
         if (webView != null) {
-            webView.loadUrl(proxyTarget);
+            webView.loadUrl(loadUrl);
         }
+    }
+
+    static boolean shouldUseLanProxy(String remoteUrl) {
+        return remoteUrl != null && remoteUrl.regionMatches(true, 0, "http://", 0, 7);
     }
 
     private void stopLanProxy() {

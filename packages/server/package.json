@@ -16,13 +16,15 @@
 		}
 	},
 	"scripts": {
-		"build": "tsc"
+		"build": "tsc",
+		"typecheck": "tsc --noEmit"
 	},
 	"dependencies": {
 		"@dramaticer/canon": "workspace:*",
 		"@dramaticer/core": "workspace:*",
 		"@dramaticer/protocol": "workspace:*",
 		"@dramaticer/st-compat": "workspace:*",
-		"@dramaticer/visual-stage": "workspace:*"
+		"@dramaticer/visual-stage": "workspace:*",
+		"fflate": "^0.8.3"
 	}
 }

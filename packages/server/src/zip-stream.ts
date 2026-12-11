@@ -1,8 +1,22 @@
-import { createReadStream, existsSync, readdirSync, statSync } from "node:fs";
+import {
+	closeSync,
+	createReadStream,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	statSync,
+	writeSync,
+} from "node:fs";
 import type { ServerResponse } from "node:http";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { Readable } from "node:stream";
 import { crc32, createDeflateRaw } from "node:zlib";
+import {
+	MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES,
+	assertSafeArchiveEntryPath,
+} from "@dramaticer/core";
+import { Unzip, type UnzipFile, UnzipInflate, UnzipPassThrough } from "fflate";
 
 export interface ZipStreamEntry {
 	readonly archivePath: string;
@@ -256,4 +270,125 @@ export async function streamZipArchive(
 	eocd.writeUInt16LE(0, 20);
 	await write(eocd);
 	res.end();
+}
+
+export interface StreamingZipRestoreResult {
+	readonly manifestBytes: Buffer | null;
+	readonly stagedImagesDir: string | null;
+	readonly stagedMediaDir: string | null;
+	readonly restoredMediaFiles: number;
+}
+
+export async function extractStreamingZipArchive(
+	zipPath: string,
+	candidateDbPath: string,
+	tmpDir: string,
+	includeSecondaryMedia: boolean,
+): Promise<StreamingZipRestoreResult> {
+	const openFiles = new Set<number>();
+	const activeFiles = new Set<UnzipFile>();
+	const seenEntries = new Set<string>();
+	const manifestChunks: Buffer[] = [];
+	let manifestSize = 0;
+	let declaredTotal = 0;
+	let actualTotal = 0;
+	let stagedImagesDir: string | null = null;
+	let stagedMediaDir: string | null = null;
+	let restoredMediaFiles = 0;
+
+	const unzip = new Unzip();
+	unzip.register(UnzipInflate);
+	unzip.register(UnzipPassThrough);
+	unzip.onfile = (file) => {
+		const isDirectory = file.name.endsWith("/");
+		const entryPath = isDirectory ? file.name.slice(0, -1) : file.name;
+		assertSafeArchiveEntryPath(entryPath);
+		if (seenEntries.has(entryPath)) {
+			throw new Error(`恢复压缩包包含重复条目：${entryPath}`);
+		}
+		seenEntries.add(entryPath);
+		if (file.originalSize !== undefined) {
+			declaredTotal += file.originalSize;
+			if (declaredTotal > MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES) {
+				throw new Error("归档解压后体积超过安全上限");
+			}
+		}
+
+		let targetPath: string | null = null;
+		if (!isDirectory && entryPath === "database.sqlite") {
+			targetPath = candidateDbPath;
+		} else if (!isDirectory && entryPath.startsWith("images/")) {
+			stagedImagesDir ??= join(tmpDir, "staged-images");
+			targetPath = join(stagedImagesDir, ...entryPath.slice(7).split("/"));
+			restoredMediaFiles += 1;
+		} else if (
+			!isDirectory &&
+			includeSecondaryMedia &&
+			entryPath.startsWith("media/")
+		) {
+			stagedMediaDir ??= join(tmpDir, "staged-media");
+			targetPath = join(stagedMediaDir, ...entryPath.slice(6).split("/"));
+			restoredMediaFiles += 1;
+		}
+		let fd: number | null = null;
+		if (targetPath !== null) {
+			mkdirSync(dirname(targetPath), { recursive: true });
+			fd = openSync(targetPath, "wx");
+			openFiles.add(fd);
+		}
+
+		activeFiles.add(file);
+		file.ondata = (error, chunk, final) => {
+			if (error !== null) throw error;
+			actualTotal += chunk.length;
+			if (actualTotal > MAX_BACKUP_ARCHIVE_UNCOMPRESSED_BYTES) {
+				throw new Error("归档解压后体积超过安全上限");
+			}
+			if (entryPath === "backup-manifest.json" && !isDirectory) {
+				manifestSize += chunk.length;
+				if (manifestSize > 1024 * 1024) {
+					throw new Error("backup-manifest.json 超过安全上限");
+				}
+				manifestChunks.push(Buffer.from(chunk));
+			} else if (fd !== null) {
+				for (let offset = 0; offset < chunk.length; ) {
+					offset += writeSync(fd, chunk, offset, chunk.length - offset);
+				}
+			}
+			if (final) {
+				if (fd !== null) {
+					closeSync(fd);
+					openFiles.delete(fd);
+				}
+				activeFiles.delete(file);
+			}
+		};
+		file.start();
+	};
+
+	const input = createReadStream(zipPath, { highWaterMark: 64 * 1024 });
+	try {
+		for await (const chunk of input) {
+			unzip.push(
+				Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array),
+			);
+		}
+		unzip.push(Buffer.alloc(0), true);
+	} finally {
+		input.destroy();
+		for (const file of activeFiles) file.terminate();
+		for (const fd of openFiles) closeSync(fd);
+	}
+	if (!existsSync(candidateDbPath) || statSync(candidateDbPath).size === 0) {
+		throw new Error("完整备份压缩包缺少 database.sqlite");
+	}
+	return {
+		manifestBytes:
+			manifestChunks.length > 0
+				? Buffer.concat(manifestChunks, manifestSize)
+				: null,
+		stagedImagesDir,
+		stagedMediaDir,
+		restoredMediaFiles,
+	};
 }

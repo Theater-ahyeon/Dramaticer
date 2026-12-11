@@ -118,6 +118,9 @@ importers:
       '@dramaticer/visual-stage':
         specifier: workspace:*
         version: link:../visual-stage
+      fflate:
+        specifier: ^0.8.3
+        version: 0.8.3
 
   packages/st-compat:
     dependencies:

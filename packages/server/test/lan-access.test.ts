@@ -49,7 +49,7 @@ function extractCookie(res: Response): string {
 	const raw = res.headers.get("set-cookie");
 	expect(raw).toBeTruthy();
 	expect(raw).toContain("HttpOnly");
-	expect(raw).toContain("SameSite=Strict");
+	expect(raw).toContain("SameSite=Lax");
 	return (raw ?? "").split(";")[0] ?? "";
 }
 
