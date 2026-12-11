@@ -7,6 +7,7 @@ import {
 	DECLARATIVE_PLUGIN_KINDS,
 	HIGH_PRIVILEGE_SANDBOX_CAPABILITIES,
 	SANDBOX_BRIDGE_CAPABILITIES,
+	SANDBOX_UI_PLUGIN_KINDS,
 	StoryStore,
 	assertSandboxBridgeCapabilityAllowed,
 	buildSandboxContentSecurityPolicy,
@@ -40,7 +41,7 @@ function openStore(root: string): StoryStore {
 
 describe("声明式与沙箱安全模型（I18）", () => {
 	describe("Tier 1：声明式包纯数据校验与零执行路径", () => {
-		it("全部 9 种声明式插件拒绝函数与类实例等非 JSON 值", () => {
+		it("全部 L1 声明式插件拒绝函数与类实例等非 JSON 值", () => {
 			class CustomPayload {
 				readonly x = 1;
 			}
@@ -99,7 +100,25 @@ describe("声明式与沙箱安全模型（I18）", () => {
 			}
 		});
 
-		it("声明式楼层渲染器在宿主侧绝不执行 script，仅转义正文模板", () => {
+		it("任何 L1 声明式插件带 script 字段都直接拒绝", () => {
+			expect(SANDBOX_UI_PLUGIN_KINDS).toEqual(["floor-renderer"]);
+			for (const kind of DECLARATIVE_PLUGIN_KINDS) {
+				expect(() =>
+					parseDeclarativePlugin({
+						format: DECLARATIVE_PLUGIN_FORMAT,
+						formatVersion: DECLARATIVE_PLUGIN_FORMAT_VERSION,
+						name: `test.${kind}`,
+						version: "1.0.0",
+						kind,
+						payload: { script: "process.exit(99)" },
+					}),
+				).toThrow(/script/);
+			}
+		});
+	});
+
+	describe("Tier 2：沙箱隔离、CSP 默认禁网与高权限能力默认关闭", () => {
+		it("L2 楼层渲染器在宿主侧绝不执行 script，仅转义正文模板", () => {
 			const plugin = parseDeclarativePlugin({
 				format: DECLARATIVE_PLUGIN_FORMAT,
 				formatVersion: DECLARATIVE_PLUGIN_FORMAT_VERSION,
@@ -133,9 +152,7 @@ describe("声明式与沙箱安全模型（I18）", () => {
 				style: ".card { color: red; }",
 			});
 		});
-	});
 
-	describe("Tier 2：沙箱隔离、CSP 默认禁网与高权限能力默认关闭", () => {
 		it("高权限能力清单精确冻结且默认关闭，仅在显式授权后开放", () => {
 			expect(HIGH_PRIVILEGE_SANDBOX_CAPABILITIES).toEqual([
 				"sendMessage",

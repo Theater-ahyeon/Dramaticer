@@ -1,5 +1,8 @@
+import { type ChildProcess, spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { Worker } from "node:worker_threads";
+import { isIP } from "node:net";
+import { dirname, join } from "node:path";
+import type { Duplex } from "node:stream";
 import {
 	type StEjsExecutionRun,
 	type StEjsRuntime,
@@ -8,22 +11,23 @@ import {
 	type StEjsTemplateExecutor,
 	type StEjsTemplateTraceEntry,
 } from "./runtime.js";
+import { SANDBOX_WORKER_SOURCE } from "./sandbox-worker.js";
 import { StEjsVariableError } from "./variables.js";
 
 /**
- * 模板执行沙箱：编译与执行都在 worker 里，模板函数在 `node:vm` 上下文里调用；
- * 上下文只拿到序列化后的变量快照，函数调用经同步 RPC 回到主线程执行。
- * 超时直接终止 worker，下一次执行重新启动一个。
+ * 模板执行沙箱：每次执行启动一个零权限独立子进程，模板函数在 `node:vm`
+ * 上下文里调用；上下文只拿到序列化后的变量快照，函数调用经同步 RPC 回到主线程。
+ * 子进程使用空环境、64 MB 堆与最多 5 秒寿命，超时或完成都会立即回收。
  */
 
 export const DEFAULT_SANDBOX_BUDGET_MS = 5_000;
 export const DEFAULT_SANDBOX_RESPONSE_BYTES = 8 * 1024 * 1024;
-const DEFAULT_MAX_IDLE_WORKERS = 2;
+export const SERVER_EJS_ALLOW_ENV = "DRAMATICER_ALLOW_SERVER_EJS";
+const MAX_CHILD_STDERR_BYTES = 64 * 1024;
 
 const UNDEFINED_KEY = "__st_ejs_undefined__";
 const REGEXP_KEY = "__st_ejs_regexp__";
-const RESPONSE_SEQUENCE = 0;
-const RESPONSE_LENGTH = 1;
+const RPC_HEADER_BYTES = 4;
 
 /**
  * 沙箱与主线程之间的值编码：`undefined` 与正则换成带标记的对象，
@@ -85,12 +89,9 @@ export function decodeSandboxValue(value: unknown): unknown {
 const SANDBOX_BOOTSTRAP = String.raw`
 (function (host) {
 	"use strict";
-	const control = host.control;
-	const response = host.response;
-	const encoder = host.encoder;
-	const decoder = host.decoder;
+	const maxCallBytes = host.maxCallBytes;
 	const compile = host.compile;
-	const postCall = host.postCall;
+	const callHost = host.callHost;
 	const allowed = new Set(host.allowedNames);
 	const RESERVED = new Set(["print", "__append", "define", "evalTemplate", "variables"]);
 	const UNDEFINED_KEY = "__st_ejs_undefined__";
@@ -199,14 +200,10 @@ const SANDBOX_BOOTSTRAP = String.raw`
 		} catch (error) {
 			throw new Error("模板参数无法发送：" + (error && error.message ? error.message : String(error)));
 		}
-		postCall(id, name, argsJson);
-		let seen = Atomics.load(control, 0);
-		while (seen < id) {
-			Atomics.wait(control, 0, seen);
-			seen = Atomics.load(control, 0);
+		if (argsJson.length > maxCallBytes) {
+			throw new Error("模板调用参数超过沙箱缓冲区上限");
 		}
-		const length = Atomics.load(control, 1);
-		const payload = JSON.parse(decoder.decode(response.subarray(0, length)));
+		const payload = callHost(id, name, argsJson);
 		if (payload.ok !== true) {
 			const failure = payload.error || {};
 			const error = new Error(failure.message || "远程调用失败");
@@ -309,86 +306,27 @@ const SANDBOX_BOOTSTRAP = String.raw`
 })
 `;
 
-/** worker 线程里的外壳：每个执行请求建一个干净的 vm 上下文，编译模板并返回结果。 */
-const WORKER_SOURCE = String.raw`
-"use strict";
-const vm = require("node:vm");
-const { parentPort, workerData } = require("node:worker_threads");
-const ejs = require(workerData.ejsPath);
-
-function compileTemplate(text) {
-	return ejs
-		.compile(text, {
-			client: true,
-			compileDebug: true,
-			async: true,
-			cache: false,
-			localsName: "locals",
-		})
-		.toString();
-}
-
-function errorText(error) {
-	return error && typeof error.message === "string" ? error.message : String(error);
-}
-
-parentPort.on("message", async (message) => {
-	if (!message || message.type !== "execute") return;
-	const executionId = message.executionId;
-	let api;
-	try {
-		const control = new Int32Array(workerData.controlSab);
-		const response = new Uint8Array(workerData.responseSab);
-		const context = vm.createContext({});
-		api = vm.runInContext(workerData.bootstrap, context)({
-			control,
-			response,
-			encoder: new TextEncoder(),
-			decoder: new TextDecoder(),
-			allowedNames: workerData.allowedNames,
-			compile: compileTemplate,
-			postCall: (id, name, argsJson) => {
-				parentPort.postMessage({ type: "call", executionId, id, name, argsJson });
-			},
-		});
-	} catch (error) {
-		parentPort.postMessage({
-			type: "done",
-			executionId,
-			error: { name: "Error", message: "沙箱初始化失败：" + errorText(error) },
-		});
-		return;
-	}
-	try {
-		const output = await api.run(
-			message.template,
-			message.variablesJson,
-			message.source,
-			message.escape,
-		);
-		parentPort.postMessage({ type: "done", executionId, output: String(output) });
-	} catch (error) {
-		parentPort.postMessage({
-			type: "done",
-			executionId,
-			error: {
-				name: (error && error.name) || "Error",
-				message: errorText(error),
-			},
-		});
-	}
-});
-`;
-
 /** 执行记录与运行时共用同一个结构，超时跳过时 `output` 为 null。 */
 export type StEjsSandboxTraceEntry = StEjsTemplateTraceEntry;
 export type StEjsSandboxRun = StEjsExecutionRun;
+
+export class StEjsSecurityError extends Error {
+	readonly code = "server_ejs_disabled" as const;
+	readonly reason: string;
+
+	constructor(reason: string) {
+		super(reason);
+		this.name = "StEjsSecurityError";
+		this.reason = reason;
+	}
+}
 
 export class StEjsSandboxTimeoutError extends Error {
 	readonly source: string;
 	readonly durationMs: number;
 	readonly budgetMs: number;
 	readonly functions: readonly string[];
+	readonly terminationSignal = "SIGKILL" as const;
 
 	constructor(input: {
 		source: string;
@@ -409,13 +347,17 @@ export class StEjsSandboxTimeoutError extends Error {
 
 export interface StEjsSandboxOptions {
 	readonly runtime: StEjsRuntime;
-	/** 单次执行的时间预算；超时终止 worker。 */
+	/** 单次执行的时间预算；上限 5 秒，超时以 SIGKILL 终止子进程。 */
 	readonly budgetMs?: number;
 	/** 允许模板调用的函数名；缺省是运行时的全部沙箱函数。 */
 	readonly allowedFunctions?: readonly string[];
 	/** 一次远程调用返回值的大小上限。 */
 	readonly responseBytes?: number;
-	/** 空闲 worker 的保留数量。 */
+	/** 服务端监听地址；缺省读取 DRAMATICER_SERVER_HOST，再缺省为回环地址。 */
+	readonly serverHost?: string;
+	/** 显式授权服务端 EJS；缺省仅允许回环监听地址。 */
+	readonly allowServerEjs?: boolean;
+	/** 兼容既有调用方；子进程按执行短命回收，不再保留空闲进程。 */
 	readonly maxIdleWorkers?: number;
 }
 
@@ -428,10 +370,12 @@ interface PendingExecution {
 	readonly timer: NodeJS.Timeout;
 }
 
-interface SandboxWorkerHandle {
-	readonly worker: Worker;
-	readonly control: Int32Array;
-	readonly response: Uint8Array;
+interface SandboxProcessHandle {
+	readonly child: ChildProcess;
+	readonly rpc: Duplex;
+	readonly stderr: string[];
+	rpcBuffer: Buffer;
+	stderrBytes: number;
 	current: PendingExecution | null;
 	alive: boolean;
 }
@@ -449,16 +393,32 @@ function assertPositiveInt(value: number, label: string): void {
 	}
 }
 
+function isLoopbackHost(host: string): boolean {
+	const normalized = host.trim().toLowerCase();
+	if (normalized === "localhost") return true;
+	const version = isIP(normalized);
+	if (version === 4) return normalized.startsWith("127.");
+	return version === 6 && normalized === "::1";
+}
+
+function readAllowServerEjs(value: string | undefined): boolean | undefined {
+	if (value === undefined) return undefined;
+	const normalized = value.trim().toLowerCase();
+	if (normalized === "1" || normalized === "true") return true;
+	if (normalized === "0" || normalized === "false") return false;
+	throw new Error(`${SERVER_EJS_ALLOW_ENV} 必须是 true、false、1 或 0`);
+}
+
 export class StEjsSandbox implements StEjsTemplateExecutor {
 	readonly #runtime: StEjsRuntime;
 	readonly #budgetMs: number;
 	readonly #allowedFunctions: readonly string[];
 	readonly #responseBytes: number;
-	readonly #maxIdleWorkers: number;
 	readonly #ejsPath: string;
+	readonly #ejsReadPattern: string;
+	readonly #securityReason: string | null;
 	readonly #encoder = new TextEncoder();
-	readonly #idle: SandboxWorkerHandle[] = [];
-	readonly #live = new Set<SandboxWorkerHandle>();
+	readonly #live = new Set<SandboxProcessHandle>();
 	#executionCounter = 0;
 	#disposed = false;
 
@@ -467,11 +427,22 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		this.#budgetMs = options.budgetMs ?? DEFAULT_SANDBOX_BUDGET_MS;
 		this.#responseBytes =
 			options.responseBytes ?? DEFAULT_SANDBOX_RESPONSE_BYTES;
-		this.#maxIdleWorkers = options.maxIdleWorkers ?? DEFAULT_MAX_IDLE_WORKERS;
 		assertPositiveInt(this.#budgetMs, "沙箱时间预算");
+		if (this.#budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
+			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
+		}
 		assertPositiveInt(this.#responseBytes, "沙箱返回值上限");
-		assertPositiveInt(this.#maxIdleWorkers, "空闲 worker 数量");
 		this.#ejsPath = createRequire(import.meta.url).resolve("ejs");
+		this.#ejsReadPattern = join(dirname(dirname(this.#ejsPath)), "**");
+		const serverHost =
+			options.serverHost ?? process.env.DRAMATICER_SERVER_HOST ?? "127.0.0.1";
+		const allowServerEjs =
+			options.allowServerEjs ??
+			readAllowServerEjs(process.env[SERVER_EJS_ALLOW_ENV]) ??
+			isLoopbackHost(serverHost);
+		this.#securityReason = allowServerEjs
+			? null
+			: `服务端 EJS 已被安全策略禁用（监听地址 ${serverHost}）；可显式设置 ${SERVER_EJS_ALLOW_ENV}=true 授权`;
 		const available = options.runtime.listSandboxFunctions();
 		if (options.allowedFunctions === undefined) {
 			this.#allowedFunctions = available;
@@ -512,9 +483,15 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (this.#disposed) {
 			throw new Error("沙箱已经释放");
 		}
+		if (this.#securityReason !== null) {
+			throw new StEjsSecurityError(this.#securityReason);
+		}
 		const budgetMs = options.budgetMs ?? this.#budgetMs;
 		assertPositiveInt(budgetMs, "沙箱时间预算");
-		const handle = this.#acquire();
+		if (budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
+			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
+		}
+		const handle = this.#spawn();
 		this.#executionCounter += 1;
 		const executionId = this.#executionCounter;
 		const startedAt = performance.now();
@@ -554,7 +531,6 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (this.#disposed) return;
 		this.#disposed = true;
 		const handles = [...this.#live];
-		this.#idle.length = 0;
 		this.#live.clear();
 		await Promise.all(
 			handles.map(async (handle) => {
@@ -565,63 +541,87 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 					clearTimeout(pending.timer);
 					pending.reject(new Error("沙箱已经释放"));
 				}
-				await handle.worker.terminate();
+				await this.#terminate(handle);
 			}),
 		);
 	}
 
-	#acquire(): SandboxWorkerHandle {
-		while (this.#idle.length > 0) {
-			const handle = this.#idle.pop() as SandboxWorkerHandle;
-			if (handle.alive) return handle;
-		}
-		return this.#spawn();
-	}
-
-	#spawn(): SandboxWorkerHandle {
-		const controlSab = new SharedArrayBuffer(2 * 4);
-		const responseSab = new SharedArrayBuffer(this.#responseBytes);
-		const worker = new Worker(WORKER_SOURCE, {
-			eval: true,
-			execArgv: [],
-			workerData: {
-				bootstrap: SANDBOX_BOOTSTRAP,
-				controlSab,
-				responseSab,
-				allowedNames: this.#allowedFunctions,
-				ejsPath: this.#ejsPath,
+	#spawn(): SandboxProcessHandle {
+		const child = spawn(
+			process.execPath,
+			[
+				"--permission",
+				`--allow-fs-read=${this.#ejsReadPattern}`,
+				"--max-old-space-size=64",
+				"--input-type=commonjs",
+				"--eval",
+				SANDBOX_WORKER_SOURCE,
+			],
+			{
+				env: {},
+				windowsHide: true,
+				stdio: ["ignore", "ignore", "pipe", "pipe", "ipc"],
 			},
-		});
-		const handle: SandboxWorkerHandle = {
-			worker,
-			control: new Int32Array(controlSab),
-			response: new Uint8Array(responseSab),
+		);
+		const rpc = child.stdio[3] as Duplex;
+		const handle: SandboxProcessHandle = {
+			child,
+			rpc,
+			stderr: [],
+			rpcBuffer: Buffer.alloc(0),
+			stderrBytes: 0,
 			current: null,
 			alive: true,
 		};
-		worker.on("message", (message: unknown) => {
+		child.on("message", (message: unknown) => {
 			this.#handleMessage(handle, message);
 		});
-		worker.on("error", (error: Error) => {
+		rpc.on("data", (chunk: Buffer | string) => {
+			this.#handleRpcData(handle, Buffer.from(chunk));
+		});
+		rpc.on("error", (error: Error) => {
 			this.#failHandle(handle, error);
 		});
-		worker.on("exit", (code: number) => {
+		child.on("error", (error: Error) => {
+			this.#failHandle(handle, error);
+		});
+		child.on("close", (code, signal) => {
 			handle.alive = false;
+			this.#live.delete(handle);
 			if (handle.current !== null) {
+				const detail = handle.stderr.join("").trim();
+				const exit = signal === null ? `退出码 ${code}` : `信号 ${signal}`;
 				this.#failHandle(
 					handle,
-					new Error(`沙箱 worker 提前退出（退出码 ${code}）`),
+					new Error(
+						`沙箱子进程提前退出（${exit}）${detail ? `：${detail}` : ""}`,
+					),
 				);
 			}
-			const index = this.#idle.indexOf(handle);
-			if (index >= 0) this.#idle.splice(index, 1);
+		});
+		child.stderr?.on("data", (chunk: Buffer | string) => {
+			const text = chunk.toString();
+			const remaining = MAX_CHILD_STDERR_BYTES - handle.stderrBytes;
+			if (remaining <= 0) return;
+			handle.stderr.push(text.slice(0, remaining));
+			handle.stderrBytes += Math.min(text.length, remaining);
 		});
 		this.#live.add(handle);
 		return handle;
 	}
 
+	#terminate(handle: SandboxProcessHandle): Promise<void> {
+		if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
+			return Promise.resolve();
+		}
+		handle.child.kill("SIGKILL");
+		const { promise, resolve } = Promise.withResolvers<void>();
+		handle.child.once("close", () => resolve());
+		return promise;
+	}
+
 	#dispatch(
-		handle: SandboxWorkerHandle,
+		handle: SandboxProcessHandle,
 		executionId: number,
 		execution: StEjsTemplateExecution,
 		budgetMs: number,
@@ -632,7 +632,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 				encodeSandboxValue(this.#runtime.variables.variables),
 			);
 		} catch (error) {
-			this.#release(handle);
+			void this.#release(handle);
 			return Promise.reject(error);
 		}
 		const { promise, resolve, reject } = Promise.withResolvers<{
@@ -646,15 +646,13 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 			handle.current = null;
 			handle.alive = false;
 			this.#live.delete(handle);
-			void handle.worker.terminate();
-			reject(
-				new StEjsSandboxTimeoutError({
-					source: execution.source,
-					durationMs: Math.round(performance.now() - startedAt),
-					budgetMs,
-					functions: [...functions],
-				}),
-			);
+			const timeoutError = new StEjsSandboxTimeoutError({
+				source: execution.source,
+				durationMs: Math.round(performance.now() - startedAt),
+				budgetMs,
+				functions: [...functions],
+			});
+			void this.#terminate(handle).then(() => reject(timeoutError));
 		}, budgetMs);
 		handle.current = {
 			executionId,
@@ -670,26 +668,93 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 			},
 			timer,
 		};
-		Atomics.store(handle.control, RESPONSE_SEQUENCE, 0);
-		Atomics.store(handle.control, RESPONSE_LENGTH, 0);
-		handle.worker.postMessage({
-			type: "execute",
-			executionId,
-			template: execution.template,
-			source: execution.source,
-			escape: execution.escape,
-			variablesJson,
-		});
+		try {
+			handle.child.send(
+				{
+					type: "execute",
+					executionId,
+					template: execution.template,
+					source: execution.source,
+					escape: execution.escape,
+					variablesJson,
+					ejsPath: this.#ejsPath,
+					bootstrap: SANDBOX_BOOTSTRAP,
+					allowedNames: this.#allowedFunctions,
+					maxCallBytes: this.#responseBytes,
+					responseBytes: this.#responseBytes,
+				},
+				(error: Error | null) => {
+					if (error !== null) this.#failHandle(handle, error);
+				},
+			);
+		} catch (error) {
+			this.#failHandle(
+				handle,
+				error instanceof Error ? error : new Error(String(error)),
+			);
+		}
 		return promise;
 	}
 
-	#handleMessage(handle: SandboxWorkerHandle, message: unknown): void {
+	#handleRpcData(handle: SandboxProcessHandle, chunk: Buffer): void {
+		handle.rpcBuffer =
+			handle.rpcBuffer.length === 0
+				? chunk
+				: Buffer.concat([handle.rpcBuffer, chunk]);
+		while (handle.rpcBuffer.length >= RPC_HEADER_BYTES) {
+			const length = handle.rpcBuffer.readUInt32BE(0);
+			if (length > this.#responseBytes) {
+				this.#failHandle(handle, new Error("沙箱 RPC 消息超过缓冲区上限"));
+				return;
+			}
+			const frameLength = RPC_HEADER_BYTES + length;
+			if (handle.rpcBuffer.length < frameLength) return;
+			const payload = handle.rpcBuffer.subarray(RPC_HEADER_BYTES, frameLength);
+			handle.rpcBuffer =
+				handle.rpcBuffer.length === frameLength
+					? Buffer.alloc(0)
+					: handle.rpcBuffer.subarray(frameLength);
+			let message: unknown;
+			try {
+				message = JSON.parse(payload.toString("utf8"));
+			} catch (error) {
+				this.#failHandle(
+					handle,
+					error instanceof Error ? error : new Error(String(error)),
+				);
+				return;
+			}
+			this.#handleMessage(handle, message);
+		}
+	}
+
+	#handleMessage(handle: SandboxProcessHandle, message: unknown): void {
 		if (typeof message !== "object" || message === null) return;
 		const record = message as Record<string, unknown>;
 		if (record.type === "call") {
 			const call = record as unknown as SandboxCallMessage;
 			const pending = handle.current;
 			if (pending === null || pending.executionId !== call.executionId) return;
+			if (
+				typeof call.id !== "number" ||
+				!Number.isInteger(call.id) ||
+				typeof call.name !== "string" ||
+				typeof call.argsJson !== "string" ||
+				call.argsJson.length > this.#responseBytes
+			) {
+				this.#failHandle(handle, new Error("沙箱子进程发送了非法调用消息"));
+				return;
+			}
+			if (
+				call.name !== "__escape" &&
+				!this.#allowedFunctions.includes(call.name)
+			) {
+				this.#failHandle(
+					handle,
+					new Error(`沙箱试图调用未授权函数 ${call.name}`),
+				);
+				return;
+			}
 			if (!pending.functions.includes(call.name)) {
 				pending.functions.push(call.name);
 			}
@@ -705,6 +770,14 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		) {
 			return;
 		}
+		if (
+			record.error === undefined &&
+			typeof record.output === "string" &&
+			Buffer.byteLength(record.output, "utf8") > this.#responseBytes
+		) {
+			this.#failHandle(handle, new Error("沙箱子进程输出超过缓冲区上限"));
+			return;
+		}
 		handle.current = null;
 		clearTimeout(pending.timer);
 		const failure = record.error;
@@ -716,11 +789,11 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		} else {
 			pending.resolve(typeof record.output === "string" ? record.output : "");
 		}
-		this.#release(handle);
+		void this.#release(handle);
 	}
 
 	async #serveCall(
-		handle: SandboxWorkerHandle,
+		handle: SandboxProcessHandle,
 		call: SandboxCallMessage,
 	): Promise<void> {
 		let payload: Record<string, unknown>;
@@ -748,7 +821,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (pending === null || pending.executionId !== call.executionId) return;
 		if (!handle.alive) return;
 		try {
-			this.#writeResponse(handle, call.id, payload);
+			this.#writeResponse(handle, payload);
 		} catch (error) {
 			this.#failHandle(
 				handle,
@@ -758,53 +831,49 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 	}
 
 	#writeResponse(
-		handle: SandboxWorkerHandle,
-		id: number,
+		handle: SandboxProcessHandle,
 		payload: Record<string, unknown>,
 	): void {
 		let bytes = this.#encoder.encode(JSON.stringify(payload));
-		if (bytes.length > handle.response.length) {
+		if (bytes.length > this.#responseBytes) {
 			bytes = this.#encoder.encode(
 				JSON.stringify({
 					ok: false,
 					error: {
 						name: "StEjsSandboxError",
-						message: `返回值 ${bytes.length} 字节，超过沙箱缓冲区 ${handle.response.length} 字节`,
+						message: `返回值 ${bytes.length} 字节，超过沙箱缓冲区 ${this.#responseBytes} 字节`,
 					},
 				}),
 			);
-			if (bytes.length > handle.response.length) {
+			if (bytes.length > this.#responseBytes) {
 				throw new Error("沙箱缓冲区太小，无法写回错误信息");
 			}
 		}
-		handle.response.set(bytes, 0);
-		Atomics.store(handle.control, RESPONSE_LENGTH, bytes.length);
-		Atomics.store(handle.control, RESPONSE_SEQUENCE, id);
-		Atomics.notify(handle.control, RESPONSE_SEQUENCE);
+		const frame = Buffer.allocUnsafe(RPC_HEADER_BYTES + bytes.length);
+		frame.writeUInt32BE(bytes.length, 0);
+		frame.set(bytes, RPC_HEADER_BYTES);
+		handle.rpc.write(frame);
 	}
 
-	#failHandle(handle: SandboxWorkerHandle, error: Error): void {
+	#failHandle(handle: SandboxProcessHandle, error: Error): void {
 		const pending = handle.current;
 		handle.current = null;
 		handle.alive = false;
 		this.#live.delete(handle);
-		const index = this.#idle.indexOf(handle);
-		if (index >= 0) this.#idle.splice(index, 1);
 		if (pending !== null) {
 			clearTimeout(pending.timer);
 			pending.reject(error);
 		}
+		if (handle.child.exitCode === null && handle.child.signalCode === null) {
+			handle.child.kill("SIGKILL");
+		}
 	}
 
-	#release(handle: SandboxWorkerHandle): void {
-		if (!handle.alive) return;
-		if (this.#disposed || this.#idle.length >= this.#maxIdleWorkers) {
-			handle.alive = false;
-			this.#live.delete(handle);
-			void handle.worker.terminate();
-			return;
-		}
-		this.#idle.push(handle);
+	#release(handle: SandboxProcessHandle): Promise<void> {
+		if (!handle.alive) return Promise.resolve();
+		handle.alive = false;
+		this.#live.delete(handle);
+		return this.#terminate(handle);
 	}
 }
 

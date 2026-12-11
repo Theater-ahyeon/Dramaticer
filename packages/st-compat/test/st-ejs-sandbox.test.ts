@@ -99,9 +99,9 @@ describe("EJS 沙箱", () => {
 		);
 	});
 
-	it("超时终止 worker，下一次执行重新启动", async () => {
+	it("超时终止子进程，下一次执行重新启动", async () => {
 		const runtime = createStEjsRuntime();
-		// 预算包含 worker 启动与 require ejs 的耗时，Windows 上满载时启动可超过 300 毫秒
+		// 预算包含子进程启动与加载 ejs 的耗时，Windows 上满载时启动可超过 300 毫秒
 		const sandbox = sandboxed(runtime, { budgetMs: 2_000 });
 		const startedAt = performance.now();
 		const result = await sandbox.run({
