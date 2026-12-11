@@ -51,6 +51,19 @@ export interface SetLoreLibraryLinkRequest {
 	readonly priority?: number;
 }
 
+export interface UpsertStoryLoreLibraryLinkRequest
+	extends SetLoreLibraryLinkRequest {
+	readonly libraryId: string;
+}
+
+export interface ReplaceStoryLoreLibraryLinksRequest {
+	readonly links: readonly UpsertStoryLoreLibraryLinkRequest[];
+}
+
+export interface RemoveStoryLoreLibraryLinkRequest {
+	readonly libraryId: string;
+}
+
 export interface DeleteLoreLibraryLinkResponse {
 	readonly deleted: boolean;
 }

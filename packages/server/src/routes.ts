@@ -23,6 +23,7 @@ import {
 import type { BackgroundScheduler } from "./background.js";
 import type { ServerEventHub } from "./event-hub.js";
 import { HttpError, sendJson } from "./http.js";
+import { handleAssetsRoute } from "./routes-assets.js";
 import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
 import { handleBranchesRoute } from "./routes-branches.js";
 import {
@@ -320,6 +321,9 @@ export async function handleApiRequest(
 		if (await extension.handle({ req, res, url, method, parts })) {
 			return;
 		}
+	}
+	if (await handleAssetsRoute(req, res, url, method, options, parts)) {
+		return;
 	}
 	if (await handleMediaBlobRoute(req, res, url, method, options, parts)) {
 		return;

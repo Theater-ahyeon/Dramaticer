@@ -48,6 +48,11 @@ const WorldsmithStudio = lazy(() =>
 const NewStoryDialog = lazy(() =>
 	import("./v4/NewStoryDialog").then((m) => ({ default: m.NewStoryDialog })),
 );
+const AssetsStudioPage = lazy(() =>
+	import("./features/studios/AssetsStudioPage").then((m) => ({
+		default: m.AssetsStudioPage,
+	})),
+);
 
 export function App() {
 	return (
@@ -160,6 +165,8 @@ export function AppRoutes() {
 				<Route path="/login" element={<Login />} />
 				<Route element={<Shell />}>
 					<Route path="/" element={<Library />} />
+					<Route path="/assets" element={<AssetsStudioPage />} />
+					<Route path="/assets/:tab" element={<AssetsStudioPage />} />
 					<Route path="/worldsmith" element={<WorldsmithStudio />} />
 					<Route path="/worldsmith/:sessionId" element={<WorldsmithStudio />} />
 					<Route path="/canon" element={<CanonLibrary />} />
