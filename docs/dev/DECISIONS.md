@@ -2743,3 +2743,8 @@
 - **背景**：首屏 CSS 已接近 24 KB 上限，核心样式与懒加载路由共用总 CSS 预算，新增低频视图会挤压常驻样式空间。
 - **决定**：保留首屏 JS ≤ 200 KB、首屏 CSS ≤ 24 KB、零打包字体；`design-tokens.test.ts` 守卫核心常驻样式 `v4.css + panels.css` gzip ≤ 40 KB，并保留 WCAG AA 与禁用 `backdrop-filter` 检查；全量 CSS gzip ≤ 58 KB，单个懒加载 CSS chunk gzip ≤ 12 KB。
 - **影响**：重型低频视图继续按路由加载独立 CSS chunk；核心样式新增规则须通过常驻样式守卫，路由样式须通过全量与单文件预算。
+
+## ADR-0177：旗舰架构终审裁决与 I11 显式算力档位预留（2026-12-11）
+- **背景**：多架构师红队辩论完成（见 `HUMAN-28`），需明确跨端拓扑、单库边界、沙箱安全、100× 交互与未来算力包络。
+- **决定**：① 自托管 Server-First 升格 P0，离线 HLC 同步降级 P2；② 坚守单库 SQLite ACID，建立全表 `fact|derived|diagnostic` 门禁，预留 `TenantContext`（`Database-per-User`，`core` 零 `user_id`）；③ `floor-renderer` 剥离至 L2、`st-ejs` 升级 `--permission`+`env:{}`+64MB 独立子进程（公网默关）、固化 `ST_HELPER ≤ 40` 白名单棘轮、非回环禁 `stdio` MCP；④ 启用 15 步 CAS `Ctrl+Z`、生成期解锁 Queue/Steer 与三档导卡授权；⑤ 批准 Wave 4+ 引入手动切换 `RuntimeComputeProfile`（默认仍严守 I11 硬锁 `lean ≤ 2N`，Wave 1–3 先留 Coalescing Policy 与 `pure/stateful` 接缝）。
+- **影响**：Stage 1A 按 4 条物理正交轨并行推进，全部新约束沉降为 `check-invariants.mjs` 与自动化回归门禁。
