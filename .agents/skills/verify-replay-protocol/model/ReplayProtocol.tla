@@ -1,59 +1,91 @@
 --------------------------- MODULE ReplayProtocol ---------------------------
 (*
- * Formal model of Dramaticer's Background Replay-from-Node and Concurrent Story State Protocol.
+ * Formal model of Dramaticer's Background Replay-from-Node and Concurrent Story State Protocol
+ * (including W2-D / D19 concurrent actions: BranchFromHere, QueueAutoSend, AdoptAndLock,
+ * UndoPointerMove, EditRevisionCas, and BurstFinal).
  *
- * Sync commit: fe42676b38d707cfac7ee33cbd94a7ec34afdea4
+ * Sync commit: c70d798bef3ec681c87510891bd4dd332456bafa
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
  *   - packages/core/src/store/ports/ledger-diffs-port.ts (SqliteLedgerDiffsPort, effectiveDiffGenSql, #dropLockedStateDiffs)
- *   - packages/core/src/store/ports/player-edits-port.ts (SqlitePlayerEditsPort.listLockedStatePaths)
+ *   - packages/core/src/store/ports/player-edits-port.ts (SqlitePlayerEditsPort.savePlayerEdit edit_revision bump, listLockedStatePaths)
  *   - packages/core/src/store/repos/replay.ts (ReplayRepo.commitReplayRun, failReplayRun)
- *   - packages/core/src/edits/index.ts (applyPlayerDiffEdit active-staging ReplayConflictError guard, editState)
+ *   - packages/core/src/edits/index.ts (appendReversePlayerEdit editRevision CAS, applyPlayerDiffEdit active-staging ReplayConflictError guard, editState)
  *   - packages/core/src/background/drain.ts (drainBackgroundJobs isStoryBusy & getActiveStagingReplay preemption)
  *   - packages/server/src/memory-state-write.ts (applyMemoryStateWrite active-staging ReplayConflictError guard)
  *   - packages/server/src/routes-next.ts (POST /background/replay via turns.beginReplay, honest post-commit abort check, /background/replay/abort)
+ *   - packages/server/src/routes-rp-actions.ts (handleEditKeepDownstream & handleUndoEdit isStoryBusy + CAS guards)
  *   - packages/server/src/turns.ts (TurnCoordinator.isActive, isStoryBusy, beginSession, begin, beginReplay)
  *   - packages/server/src/server.ts (BackgroundScheduler isStoryBusy: turns.isStoryBusy)
  *   - packages/server/src/background.ts (BackgroundScheduler.#startPump & #runQueue)
  *
  * Scope and bounds:
- *   - Single story with initial committed 2-floor path N1 -> N2 (headRev = 1).
+ *   - Single story with initial committed 2-floor path N1 -> N2 (headRev = 1, editRev = 0).
  *   - Single ledger key ("mvu.hp") with values {"init", "playerVal", "replayVal", "drainVal"}.
- *   - At most 1 LLM replay run (generation 0 -> 1), 1 foreground turn (headRev 1 -> 2),
- *     1 player direct state edit + lock (at N1 or N2), 1 background drain step, and 1 abort request.
+ *   - At most 1 LLM replay run (generation 0 -> 1), 1 foreground turn, 1 player direct state edit + lock
+ *     (at N1 or N2), 1 background drain step, 1 abort request, and up to MaxD19Ops = 2 D19 concurrent
+ *     operations (chosen freely from BranchFromHere, QueueAutoSend, AdoptAndLock, UndoPointerMove,
+ *     EditRevisionCas, and BurstFinal) interleaved at any point in the protocol.
  *)
 EXTENDS Naturals
+
+MaxHeadRev == 4
+MaxEditRev == 3
+MaxD19Ops  == 2
 
 VARIABLES
     replayPc,             \* Replay request & worker program counter
     replayRunStatus,      \* SQLite replay_runs.status: "none" | "staging" | "committed" | "failed"
     replayApiOutcome,     \* API / SSE outcome reported by routes-next.ts: "none" | "committed" | "aborted" | "failed"
     replayAborted,        \* DetachedStreamSession AbortController.signal.aborted
-    replayStartRev,       \* initialHead.headRevision captured in replay.ts:228
+    replayStartRev,       \* initialHead.headRevision captured in replay.ts:229
     committedHeadRev,     \* headRev observed at the moment ReplayCommit commits in SQLite
-    headRev,              \* SQLite stories.head_revision (1 initially; 2 after foreground turn)
+    headRev,              \* SQLite stories.head_revision (1..MaxHeadRev, monotonically increasing on head moves)
+    editRev,              \* SQLite stories.edit_revision (0..MaxEditRev, monotonically increasing on player_edits)
     turnActive,           \* TurnCoordinator.#hub.isActive(storyId)
-    turnStarted,          \* Bound: at most 1 foreground turn starts
+    turnSource,           \* Source of active foreground turn: "none" | "normal" | "queued"
+    turnStarted,          \* Bound: at most 1 normal foreground turn starts
     playerLockedAt,       \* SQLite player_edits lock anchor: "none" | "N1" | "N2"
+    playerEditUsed,       \* Bound: at most 1 direct PlayerEditAndLock
     diff0,                \* SQLite state_diffs at replay_generation = 0: [ {"N1","N2"} -> {"init","playerVal","drainVal"} ]
     diff1,                \* SQLite state_diffs at replay_generation = 1: [ {"N1","N2"} -> {"empty","playerVal","replayVal"} ]
-    stagedSnapN1,         \* In-memory stagedSnapshots.get("N1") in replay.ts:287
-    stagedSnapN2,         \* In-memory stagedSnapshots.get("N2") in replay.ts:287
+    stagedSnapN1,         \* In-memory stagedSnapshots.get("N1") in replay.ts:302
+    stagedSnapN2,         \* In-memory stagedSnapshots.get("N2") in replay.ts:302
     persistedSnapN2,      \* SQLite state_snapshots["N2"]
-    drainRanDuringReplay, \* True if BackgroundScheduler ran drainBackgroundJobs while replayRunStatus = "staging"
-    drainUsed             \* Bound: at most 1 background drain step
+    drainRanDuringReplay, \* True if BackgroundScheduler/BurstFinal ran drain while replayRunStatus = "staging"
+    drainUsed,            \* Bound: at most 1 regular background drain step
+    \* D19 concurrent action state & safety latches
+    d19OpsUsed,           \* Shared concurrency bound (0..MaxD19Ops) covering all pairwise D19 interleavings
+    queuedMsg,            \* QueueAutoSend lifecycle: "none" | "queued" | "done"
+    burstState,           \* BurstFinal lifecycle: "none" | "inBurst" | "finalReady" | "drained"
+    branchUsed,           \* Bound: at most 1 BranchFromHere
+    adoptUsed,            \* Bound: at most 1 AdoptAndLock
+    undoPointerUsed,      \* Bound: at most 1 UndoPointerMove
+    editUndoUsed,         \* Bound: at most 1 EditRevisionCas
+    editRevCasViolation,  \* True if EditRevisionCas mutated state on stale editRev or active staging replay/turn
+    undoPointerViolation, \* True if UndoPointerMove mutated headRev on stale expectedHeadRev or active turn/replay
+    adoptViolatedReplay,  \* True if AdoptAndLock mutated state during active staging replay
+    queueOverlappedReplay,\* True if QueueAutoSend started a turn while replayRunStatus = "staging"
+    burstDrainedUnsafe    \* True if BurstFinal drained mid-burst or during active turn/staging replay
 
 vars == <<
     replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-    headRev, turnActive, turnStarted, playerLockedAt,
+    headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
     diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-    drainRanDuringReplay, drainUsed
+    drainRanDuringReplay, drainUsed,
+    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
+>>
+
+d19Vars == <<
+    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
 >>
 
 Nodes == {"N1", "N2"}
 
-\* Ancestor lock semantics from SqlitePlayerEditsPort.listLockedStatePaths (player-edits-port.ts:165-175):
+\* Ancestor lock semantics from SqlitePlayerEditsPort.listLockedStatePaths (player-edits-port.ts:172-182):
 \* N1 is an ancestor of N2, so a lock at N1 locks both N1 and N2; a lock at N2 locks only N2.
 IsLockedAt(n) ==
     (playerLockedAt = "N1") \/ (playerLockedAt = "N2" /\ n = "N2")
@@ -81,12 +113,15 @@ TypeOK ==
     /\ replayRunStatus \in {"none", "staging", "committed", "failed"}
     /\ replayApiOutcome \in {"none", "committed", "aborted", "failed"}
     /\ replayAborted \in BOOLEAN
-    /\ replayStartRev \in {0, 1, 2}
-    /\ committedHeadRev \in {0, 1, 2}
-    /\ headRev \in {1, 2}
+    /\ replayStartRev \in 0..MaxHeadRev
+    /\ committedHeadRev \in 0..MaxHeadRev
+    /\ headRev \in 1..MaxHeadRev
+    /\ editRev \in 0..MaxEditRev
     /\ turnActive \in BOOLEAN
+    /\ turnSource \in {"none", "normal", "queued"}
     /\ turnStarted \in BOOLEAN
     /\ playerLockedAt \in {"none", "N1", "N2"}
+    /\ playerEditUsed \in BOOLEAN
     /\ diff0 \in [Nodes -> {"init", "playerVal", "drainVal"}]
     /\ diff1 \in [Nodes -> {"empty", "playerVal", "replayVal"}]
     /\ stagedSnapN1 \in {"none", "init", "playerVal", "replayVal"}
@@ -94,6 +129,18 @@ TypeOK ==
     /\ persistedSnapN2 \in {"init", "playerVal", "replayVal", "drainVal"}
     /\ drainRanDuringReplay \in BOOLEAN
     /\ drainUsed \in BOOLEAN
+    /\ d19OpsUsed \in 0..MaxD19Ops
+    /\ queuedMsg \in {"none", "queued", "done"}
+    /\ burstState \in {"none", "inBurst", "finalReady", "drained"}
+    /\ branchUsed \in BOOLEAN
+    /\ adoptUsed \in BOOLEAN
+    /\ undoPointerUsed \in BOOLEAN
+    /\ editUndoUsed \in BOOLEAN
+    /\ editRevCasViolation \in BOOLEAN
+    /\ undoPointerViolation \in BOOLEAN
+    /\ adoptViolatedReplay \in BOOLEAN
+    /\ queueOverlappedReplay \in BOOLEAN
+    /\ burstDrainedUnsafe \in BOOLEAN
 
 Init ==
     /\ replayPc = "idle"
@@ -103,9 +150,12 @@ Init ==
     /\ replayStartRev = 0
     /\ committedHeadRev = 0
     /\ headRev = 1
+    /\ editRev = 0
     /\ turnActive = FALSE
+    /\ turnSource = "none"
     /\ turnStarted = FALSE
     /\ playerLockedAt = "none"
+    /\ playerEditUsed = FALSE
     /\ diff0 = [n \in Nodes |-> "init"]
     /\ diff1 = [n \in Nodes |-> "empty"]
     /\ stagedSnapN1 = "none"
@@ -113,6 +163,18 @@ Init ==
     /\ persistedSnapN2 = "init"
     /\ drainRanDuringReplay = FALSE
     /\ drainUsed = FALSE
+    /\ d19OpsUsed = 0
+    /\ queuedMsg = "none"
+    /\ burstState = "none"
+    /\ branchUsed = FALSE
+    /\ adoptUsed = FALSE
+    /\ undoPointerUsed = FALSE
+    /\ editUndoUsed = FALSE
+    /\ editRevCasViolation = FALSE
+    /\ undoPointerViolation = FALSE
+    /\ adoptViolatedReplay = FALSE
+    /\ queueOverlappedReplay = FALSE
+    /\ burstDrainedUnsafe = FALSE
 
 \* -------------------------------------------------------------------------
 \* Action 1: POST /api/stories/:id/background/replay pre-check before async await
@@ -124,13 +186,13 @@ ReplayRouteCheck ==
     /\ ~turnActive
     /\ replayPc' = "routeChecked"
     /\ UNCHANGED <<replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, playerLockedAt,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 2: Replay atomically acquires TurnCoordinator.beginReplay and opens 'staging' in uow.run
-\* Code: routes-next.ts:270-283 + turns.ts:153-162 (rejects with 409 if foreground turn started
+\* Code: routes-next.ts:270-283 + turns.ts:167-176 (rejects with 409 if foreground turn started
 \*       during async backgroundClient/scope await) + replay.ts:249-295
 \* -------------------------------------------------------------------------
 ReplayBeginStaging ==
@@ -144,13 +206,13 @@ ReplayBeginStaging ==
             /\ replayRunStatus' = "staging"
             /\ replayPc' = "stagingN1"
             /\ UNCHANGED <<replayApiOutcome>>
-    /\ UNCHANGED <<replayAborted, committedHeadRev, headRev, turnActive, turnStarted,
-                   playerLockedAt, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+    /\ UNCHANGED <<replayAborted, committedHeadRev, headRev, editRev, turnActive, turnSource, turnStarted,
+                   playerLockedAt, playerEditUsed, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 3: Start floor N1 in replay loop (abort check, CAS check, copy carried non-settler diffs, start LLM await)
-\* Code: replay.ts:329-387
+\* Code: replay.ts:344-399
 \* -------------------------------------------------------------------------
 ReplayFloorN1Start ==
     /\ replayPc = "stagingN1"
@@ -162,13 +224,13 @@ ReplayFloorN1Start ==
        ELSE /\ diff1' = [diff1 EXCEPT !["N1"] = IF diff0["N1"] = "playerVal" THEN "playerVal" ELSE "empty"]
             /\ replayPc' = "awaitN1"
             /\ UNCHANGED <<replayRunStatus, replayApiOutcome>>
-    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, turnActive, turnStarted,
-                   playerLockedAt, diff0, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, editRev, turnActive, turnSource, turnStarted,
+                   playerLockedAt, playerEditUsed, diff0, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 4: Floor N1 LLM resolves and stages settler diff (guarded by #dropLockedStateDiffs)
-\* Code: replay.ts:387-465 + ledger-diffs-port.ts:683-745
+\* Code: replay.ts:400-479 + ledger-diffs-port.ts:683-745
 \* -------------------------------------------------------------------------
 ReplayFloorN1Complete ==
     /\ replayPc = "awaitN1"
@@ -178,12 +240,12 @@ ReplayFloorN1Complete ==
           /\ stagedSnapN1' = nextSnapN1
           /\ replayPc' = "stagingN2"
     /\ UNCHANGED <<replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, playerLockedAt,
-                   diff0, stagedSnapN2, persistedSnapN2, drainRanDuringReplay, drainUsed>>
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, stagedSnapN2, persistedSnapN2, drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 5: Start floor N2 in replay loop (abort check, CAS check, copy carried non-settler diffs, start LLM await)
-\* Code: replay.ts:329-387
+\* Code: replay.ts:344-399
 \* -------------------------------------------------------------------------
 ReplayFloorN2Start ==
     /\ replayPc = "stagingN2"
@@ -195,13 +257,13 @@ ReplayFloorN2Start ==
        ELSE /\ diff1' = [diff1 EXCEPT !["N2"] = IF diff0["N2"] = "playerVal" THEN "playerVal" ELSE "empty"]
             /\ replayPc' = "awaitN2"
             /\ UNCHANGED <<replayRunStatus, replayApiOutcome>>
-    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, turnActive, turnStarted,
-                   playerLockedAt, diff0, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, editRev, turnActive, turnSource, turnStarted,
+                   playerLockedAt, playerEditUsed, diff0, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 6: Floor N2 LLM resolves and stages settler diff (guarded by #dropLockedStateDiffs)
-\* Code: replay.ts:387-465 + ledger-diffs-port.ts:683-745
+\* Code: replay.ts:400-479 + ledger-diffs-port.ts:683-745
 \* -------------------------------------------------------------------------
 ReplayFloorN2Complete ==
     /\ replayPc = "awaitN2"
@@ -211,12 +273,12 @@ ReplayFloorN2Complete ==
           /\ stagedSnapN2' = nextSnapN2
           /\ replayPc' = "readyCommit"
     /\ UNCHANGED <<replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, playerLockedAt,
-                   diff0, stagedSnapN1, persistedSnapN2, drainRanDuringReplay, drainUsed>>
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, stagedSnapN1, persistedSnapN2, drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 7: LLM call rejects on abort signal while awaiting N1 or N2
-\* Code: replay.ts:544-575 + routes-next.ts:321-342
+\* Code: replay.ts:573-605 + routes-next.ts:327-348
 \* -------------------------------------------------------------------------
 ReplayLlmAbortReject ==
     /\ replayPc \in {"awaitN1", "awaitN2"}
@@ -224,9 +286,9 @@ ReplayLlmAbortReject ==
     /\ replayRunStatus' = "failed"
     /\ replayApiOutcome' = "aborted"
     /\ replayPc' = "done"
-    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, turnActive, turnStarted,
-                   playerLockedAt, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+    /\ UNCHANGED <<replayAborted, replayStartRev, committedHeadRev, headRev, editRev, turnActive, turnSource, turnStarted,
+                   playerLockedAt, playerEditUsed, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 8: Final commit uow.run + routes-next.ts honest post-commit check
@@ -246,9 +308,9 @@ ReplayCommit ==
             /\ persistedSnapN2' = stagedSnapN2
             /\ replayApiOutcome' = "committed"
     /\ replayPc' = "done"
-    /\ UNCHANGED <<replayAborted, replayStartRev, headRev, turnActive, turnStarted,
-                   playerLockedAt, diff0, diff1, stagedSnapN1, stagedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+    /\ UNCHANGED <<replayAborted, replayStartRev, headRev, editRev, turnActive, turnSource, turnStarted,
+                   playerLockedAt, playerEditUsed, diff0, diff1, stagedSnapN1, stagedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 9: User cancels active replay (POST /api/stories/:id/background/replay/abort)
@@ -259,20 +321,25 @@ UserAbortReplay ==
     /\ ~replayAborted
     /\ replayAborted' = TRUE
     /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, playerLockedAt,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 10: Player edits & locks state via POST /api/stories/:id/memory/state
-\* Code: memory-state-write.ts:21-25 + edits/index.ts:184-192 (rejects with ReplayConflictError
+\* Code: memory-state-write.ts:21-25 + edits/index.ts:320-328 (rejects with ReplayConflictError
 \*       whenever getActiveStagingReplay(storyId) !== null; replay.ts:494-504 adds commit watermark)
+\*       + player-edits-port.ts:104-110 (increments stories.edit_revision).
 \* Writes source="player" at EffectiveGen(anchor) and sets lock; does NOT bump headRev.
 \* -------------------------------------------------------------------------
 PlayerEditAndLock(anchor) ==
+    /\ ~playerEditUsed
     /\ playerLockedAt = "none"
     /\ replayRunStatus /= "staging"
+    /\ editRev < MaxEditRev
+    /\ playerEditUsed' = TRUE
     /\ playerLockedAt' = anchor
+    /\ editRev' = editRev + 1
     /\ IF EffectiveGen(anchor) = 1
        THEN /\ diff1' = [diff1 EXCEPT ![anchor] = "playerVal"]
             /\ diff0' = diff0
@@ -284,44 +351,47 @@ PlayerEditAndLock(anchor) ==
          ELSE LET d2 == IF EffectiveGen("N2") = 1 THEN diff1["N2"] ELSE diff0["N2"]
               IN IF d2 /= "empty" THEN d2 ELSE "playerVal"
     /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, stagedSnapN1, stagedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+                   headRev, turnActive, turnSource, turnStarted, stagedSnapN1, stagedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 11: Concurrent foreground turn starts (POST /api/stories/:id/turns)
-\* Code: turns.ts:133-150 (beginSession & begin return null while turns.replay.isActive(storyId))
+\* Code: turns.ts:139-164 (beginSession & begin return null while turns.replay.isActive(storyId))
 \* Appends user node -> headRev increments atomically.
 \* -------------------------------------------------------------------------
 StartForegroundTurn ==
     /\ ~turnStarted
     /\ ~turnActive
     /\ replayRunStatus /= "staging"
+    /\ headRev < MaxHeadRev
     /\ turnStarted' = TRUE
     /\ turnActive' = TRUE
-    /\ headRev' = 2
+    /\ turnSource' = "normal"
+    /\ headRev' = headRev + 1
     /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   playerLockedAt, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+                   editRev, playerLockedAt, playerEditUsed, diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 FinishForegroundTurn ==
     /\ turnActive
     /\ turnActive' = FALSE
+    /\ turnSource' = "none"
     /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnStarted, playerLockedAt,
+                   headRev, editRev, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed>>
+                   drainRanDuringReplay, drainUsed, d19Vars>>
 
 \* -------------------------------------------------------------------------
 \* Action 12: BackgroundScheduler runs drainBackgroundJobs on the same story
 \* Code: server.ts:281 (isStoryBusy -> turns.isStoryBusy checks hub || replay)
-\*       + background.ts:179 + drain.ts:221-226 (also checks store.getActiveStagingReplay)
+\*       + background.ts:184 + drain.ts:221-226 (also checks store.getActiveStagingReplay)
 \* -------------------------------------------------------------------------
 BackgroundDrainRun ==
     /\ ~drainUsed
     /\ ~turnActive
     /\ replayRunStatus /= "staging"
     /\ drainUsed' = TRUE
-    /\ drainRanDuringReplay' = (replayRunStatus = "staging")
+    /\ drainRanDuringReplay' = (drainRanDuringReplay \/ replayRunStatus = "staging")
     /\ IF IsLockedAt("N2")
        THEN UNCHANGED <<diff0, diff1, persistedSnapN2>>
        ELSE IF EffectiveGen("N2") = 1
@@ -330,12 +400,231 @@ BackgroundDrainRun ==
                  /\ persistedSnapN2' = "drainVal"
                  /\ UNCHANGED <<diff1>>
     /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, turnActive, turnStarted, playerLockedAt, stagedSnapN1, stagedSnapN2>>
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   stagedSnapN1, stagedSnapN2, d19Vars>>
+
+\* =========================================================================
+\* D19 CONCURRENT ACTIONS (Wave 2 Formal Protocol Expansion)
+\* =========================================================================
+
+\* -------------------------------------------------------------------------
+\* D19-1: BranchFromHere (branch switch / fork changing stories.head_revision)
+\* Code: clone-subtree.ts:164-380 (editNodeKeepDownstream -> setHead)
+\*       + nodes-port.ts:666-701 (setHead bumps head_revision atomically)
+\*       + routes-stories-views.ts:304 (POST /stories/:id/head)
+\* May fire concurrently with staging replay; replay CAS must detect headRev change and reject commit.
+\* -------------------------------------------------------------------------
+BranchFromHere ==
+    /\ ~branchUsed
+    /\ d19OpsUsed < MaxD19Ops
+    /\ ~turnActive
+    /\ headRev < MaxHeadRev
+    /\ branchUsed' = TRUE
+    /\ d19OpsUsed' = d19OpsUsed + 1
+    /\ headRev' = headRev + 1
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   queuedMsg, burstState, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+\* -------------------------------------------------------------------------
+\* D19-2: QueueAutoSend (queued message enqueued during active turn, auto-sent only after turn finishes)
+\* Code: turns.ts:139-153 (TurnCoordinator.beginSession rejects while replay.isActive(storyId))
+\*       + turns.ts:371-384 (POST /stories/:id/turns returns 409 if replay active)
+\* -------------------------------------------------------------------------
+QueueMessage ==
+    /\ queuedMsg = "none"
+    /\ turnActive
+    /\ d19OpsUsed < MaxD19Ops
+    /\ queuedMsg' = "queued"
+    /\ d19OpsUsed' = d19OpsUsed + 1
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+QueueAutoSend ==
+    /\ queuedMsg = "queued"
+    /\ ~turnActive
+    /\ IF replayRunStatus = "staging"
+       THEN \* TurnCoordinator.beginSession returns null (HTTP 409) during staging replay
+            /\ queuedMsg' = "done"
+            /\ UNCHANGED <<turnActive, turnSource, headRev, queueOverlappedReplay>>
+       ELSE /\ headRev < MaxHeadRev
+            /\ queuedMsg' = "done"
+            /\ turnActive' = TRUE
+            /\ turnSource' = "queued"
+            /\ headRev' = headRev + 1
+            /\ queueOverlappedReplay' = (queueOverlappedReplay \/ replayRunStatus = "staging")
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   editRev, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   d19OpsUsed, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, burstDrainedUnsafe>>
+
+\* -------------------------------------------------------------------------
+\* D19-3: AdoptAndLock (adopt REPLACE/rewritten sibling node + lock state at N2)
+\* Code: correction.ts:348-375 (nodes.editNode bumps head_revision)
+\*       + edits/index.ts:320-375 (editState rejected with ReplayConflictError during staging replay;
+\*         otherwise bumps edit_revision & locks state)
+\* -------------------------------------------------------------------------
+AdoptAndLock ==
+    /\ ~adoptUsed
+    /\ ~turnActive
+    /\ IF replayRunStatus = "staging"
+       THEN \* Rejected during active staging replay (ReplayConflictError / 409)
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ headRev < MaxHeadRev
+            /\ editRev < MaxEditRev
+            /\ adoptUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ headRev' = headRev + 1
+            /\ editRev' = editRev + 1
+            /\ adoptViolatedReplay' = (adoptViolatedReplay \/ replayRunStatus = "staging")
+            \* Preserve existing ancestor lock at N1 if present (N1 locks both N1 and N2).
+            /\ playerLockedAt' = IF playerLockedAt = "N1" THEN "N1" ELSE "N2"
+            /\ IF EffectiveGen("N2") = 1
+               THEN /\ diff1' = [diff1 EXCEPT !["N2"] = "playerVal"]
+                    /\ diff0' = diff0
+               ELSE /\ diff0' = [diff0 EXCEPT !["N2"] = "playerVal"]
+                    /\ diff1' = diff1
+            /\ persistedSnapN2' = "playerVal"
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           turnActive, turnSource, turnStarted, playerEditUsed,
+                           stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, undoPointerUsed, editUndoUsed,
+                           editRevCasViolation, undoPointerViolation, queueOverlappedReplay, burstDrainedUnsafe>>
+
+\* -------------------------------------------------------------------------
+\* D19-4: UndoPointerMove (D17 Ctrl+Z tree pointer move checked against expectedHeadRev)
+\* Code: nodes-port.ts:666-701 (setHead WHERE head_revision = expectedHeadRev -> CasConflictError)
+\*       + routes-stories-views.ts:289-319 (handleHead with CAS guard)
+\* Rejected on stale expectedHeadRev or active turn/staging replay without mutating headRev.
+\* -------------------------------------------------------------------------
+UndoPointerMove(expectedRev) ==
+    /\ ~undoPointerUsed
+    /\ expectedRev \in 1..headRev
+    /\ IF expectedRev /= headRev \/ turnActive \/ replayRunStatus = "staging"
+       THEN \* Rejected with 409 (CasConflictError or active turn/replay): zero state mutation
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ headRev < MaxHeadRev
+            /\ undoPointerUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ headRev' = headRev + 1
+            /\ undoPointerViolation' = (undoPointerViolation \/ expectedRev /= headRev \/ turnActive \/ replayRunStatus = "staging")
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                           diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                           drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, editUndoUsed,
+                           editRevCasViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+\* -------------------------------------------------------------------------
+\* D19-5: EditRevisionCas (D17 reverse player_edit undo checked against expectedEditRev)
+\* Code: edits/index.ts:152-264 (appendReversePlayerEdit checks expectedEditRevision -> CasConflictError;
+\*       calls applyPlayerDiffEdit -> ReplayConflictError if getActiveStagingReplay !== null)
+\*       + routes-rp-actions.ts:314-378 (handleUndoEdit checks isStoryBusy + expectedEditRevision)
+\* -------------------------------------------------------------------------
+EditRevisionCas(expectedRev) ==
+    /\ ~editUndoUsed
+    /\ playerLockedAt /= "none"
+    /\ expectedRev \in 0..editRev
+    /\ IF expectedRev /= editRev \/ replayRunStatus = "staging" \/ turnActive
+       THEN \* Rejected with 409 (CasConflictError or ReplayConflictError): zero state mutation
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ editRev < MaxEditRev
+            /\ editUndoUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ editRev' = editRev + 1
+            /\ editRevCasViolation' = (editRevCasViolation \/ expectedRev /= editRev \/ replayRunStatus = "staging" \/ turnActive)
+            /\ playerLockedAt' = "none"
+            /\ IF EffectiveGen(playerLockedAt) = 1
+               THEN LET nextDiff1 == [diff1 EXCEPT ![playerLockedAt] = "empty"]
+                    IN /\ diff1' = nextDiff1
+                       /\ diff0' = diff0
+                       /\ persistedSnapN2' =
+                            IF nextDiff1["N2"] /= "empty"
+                            THEN nextDiff1["N2"]
+                            ELSE IF nextDiff1["N1"] /= "empty"
+                                 THEN nextDiff1["N1"]
+                                 ELSE "init"
+               ELSE LET nextDiff0 == [diff0 EXCEPT ![playerLockedAt] = "init"]
+                    IN /\ diff0' = nextDiff0
+                       /\ diff1' = diff1
+                       /\ persistedSnapN2' = nextDiff0["N2"]
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           headRev, turnActive, turnSource, turnStarted, playerEditUsed,
+                           stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed,
+                           undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+\* -------------------------------------------------------------------------
+\* D19-6: BurstFinal (group-chat / multi-floor burst completing before 1 coalesced background drain)
+\* Code: background.ts:110-188 (BackgroundScheduler.schedule coalesces storyId + #runQueue isStoryBusy yield)
+\*       + drain.ts:221-226 (drainBackgroundJobs yields while isStoryBusy or getActiveStagingReplay !== null)
+\* Never drains mid-burst, while foreground turn is active, or while staging replay is active.
+\* -------------------------------------------------------------------------
+BurstStep ==
+    /\ burstState = "none"
+    /\ d19OpsUsed < MaxD19Ops
+    /\ ~turnActive
+    /\ replayRunStatus /= "staging"
+    /\ headRev < MaxHeadRev
+    /\ burstState' = "inBurst"
+    /\ d19OpsUsed' = d19OpsUsed + 1
+    /\ headRev' = headRev + 1
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+BurstComplete ==
+    /\ burstState = "inBurst"
+    /\ burstState' = "finalReady"
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+
+BurstFinal ==
+    /\ burstState = "finalReady"
+    /\ IF turnActive \/ replayRunStatus = "staging"
+       THEN \* BackgroundScheduler & drainBackgroundJobs yield during active turn or staging replay
+            UNCHANGED vars
+       ELSE /\ burstState' = "drained"
+            /\ drainRanDuringReplay' = (drainRanDuringReplay \/ replayRunStatus = "staging")
+            /\ burstDrainedUnsafe' = (burstDrainedUnsafe \/ turnActive \/ replayRunStatus = "staging" \/ burstState /= "finalReady")
+            /\ IF IsLockedAt("N2")
+               THEN UNCHANGED <<diff0, diff1, persistedSnapN2>>
+               ELSE IF EffectiveGen("N2") = 1
+                    THEN UNCHANGED <<diff0, diff1, persistedSnapN2>>
+                    ELSE /\ diff0' = [diff0 EXCEPT !["N2"] = "drainVal"]
+                         /\ persistedSnapN2' = "drainVal"
+                         /\ UNCHANGED <<diff1>>
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                           stagedSnapN1, stagedSnapN2, drainUsed,
+                           d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay>>
 
 \* Terminal stutter to avoid spurious deadlock on completed runs.
 Done ==
     /\ replayPc = "done"
     /\ ~turnActive
+    /\ queuedMsg /= "queued"
+    /\ burstState \in {"none", "drained"}
     /\ UNCHANGED vars
 
 Next ==
@@ -353,6 +642,15 @@ Next ==
     \/ StartForegroundTurn
     \/ FinishForegroundTurn
     \/ BackgroundDrainRun
+    \/ BranchFromHere
+    \/ QueueMessage
+    \/ QueueAutoSend
+    \/ AdoptAndLock
+    \/ \E r \in 1..MaxHeadRev : UndoPointerMove(r)
+    \/ \E e \in 0..MaxEditRev : EditRevisionCas(e)
+    \/ BurstStep
+    \/ BurstComplete
+    \/ BurstFinal
     \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -389,5 +687,30 @@ StagedWritesIsolatedOnFailure ==
 \* P6: CAS guard prevents an LLM replay from committing after head_revision changed.
 CasRejectsCommittedHeadChange ==
     replayRunStatus = "committed" => committedHeadRev = replayStartRev
+
+\* P7 (D17 / D19): Reverse player_edit undo must never mutate state on stale editRevision
+\* or while a staging replay or foreground turn is active.
+EditRevisionCasSafe ==
+    ~editRevCasViolation
+
+\* P8 (D19): Queued follow-up turns must never start or overlap while a staging replay holds TurnCoordinator.
+QueueNeverOverlapsReplay ==
+    /\ ~queueOverlappedReplay
+    /\ ~(turnSource = "queued" /\ replayRunStatus = "staging")
+
+\* P9 (D17 / D19): Ctrl+Z tree pointer move must never mutate headRev on stale expectedHeadRev
+\* or while a foreground turn or staging replay is active.
+UndoPointerCasSafe ==
+    ~undoPointerViolation
+
+\* P10 (D19): AdoptAndLock must never mutate state during active staging replay,
+\* and any active player lock must be backed by a positive editRevision.
+AdoptLockSafe ==
+    /\ ~adoptViolatedReplay
+    /\ (playerLockedAt /= "none" => editRev >= 1)
+
+\* P11 (D18 / D19): BurstFinal coalesced drain must never run mid-burst or during an active turn/staging replay.
+BurstFinalDrainSafe ==
+    ~burstDrainedUnsafe
 
 =============================================================================

@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `fe42676b38d707cfac7ee33cbd94a7ec34afdea4`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
+- **Sync base commit:** `c70d798bef3ec681c87510891bd4dd332456bafa`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
@@ -24,12 +24,13 @@ Run this skill before finishing any change that touches any file in the **Covera
 | `packages/core/src/background/replay.ts` | `replayBackgroundFromNode`, `assertReplayCas`, floor loop `await` boundaries, commit-time `signal.aborted` & player-state watermark guards, final `uow.run` commit & failure path |
 | `packages/core/src/background/replay-staging.ts` | `createReplayStagingStore` generation-scoped `state_diffs` writes and deferred mutation buffer |
 | `packages/core/src/store/ports/ledger-diffs-port.ts` | `SqliteLedgerDiffsPort.appendStateDiffs`, `getStateDiffs`, `effectiveDiffGenSql`, `#dropLockedStateDiffs` |
-| `packages/core/src/store/ports/player-edits-port.ts` | `SqlitePlayerEditsPort.savePlayerEdit`, `listLockedStatePaths` (ancestor-path lock inheritance) |
+| `packages/core/src/store/ports/player-edits-port.ts` | `SqlitePlayerEditsPort.savePlayerEdit` (`edit_revision` bump), `listLockedStatePaths` (ancestor-path lock inheritance) |
 | `packages/core/src/store/repos/replay.ts` | `ReplayRepo.allocateNextGeneration`, `createReplayRun`, `commitReplayRun`, `failReplayRun` |
-| `packages/core/src/edits/index.ts` | `applyPlayerDiffEdit` active-staging `ReplayConflictError` guard, `editState` (player direct state diff + lock anchor) |
+| `packages/core/src/edits/index.ts` | `appendReversePlayerEdit` (`expectedEditRevision` CAS + `applyPlayerDiffEdit` active-staging `ReplayConflictError`), `editState` (player direct state diff + lock anchor) |
 | `packages/core/src/background/drain.ts` | `drainBackgroundJobs` `isStoryBusy` and `store.getActiveStagingReplay` preemption checks |
 | `packages/server/src/memory-state-write.ts` | `applyMemoryStateWrite` active-staging `ReplayConflictError` guard (covers edit, lock, and `locked: false` unlock) |
 | `packages/server/src/routes-next.ts` | `POST /api/stories/:id/background/replay` via `turns.beginReplay`, honest post-commit `result.status !== "committed" && stream.signal.aborted` handling, `/background/replay/abort` |
+| `packages/server/src/routes-rp-actions.ts` | `handleEditKeepDownstream` and `handleUndoEdit` `turns.isStoryBusy` + CAS guards (`expectedRevision` / `expectedEditRevision`) |
 | `packages/server/src/turns.ts` | `TurnCoordinator.isActive`, `isStoryBusy`, `beginSession`, `begin`, `beginReplay`, `handleTurnStream` |
 | `packages/server/src/server.ts` | `BackgroundScheduler` `isStoryBusy: (storyId) => turns.isStoryBusy(storyId)` wiring |
 | `packages/server/src/background.ts` | `BackgroundScheduler.#startPump` (synchronous-skip re-entrancy guard) and `#runQueue` busy skip check |
@@ -43,7 +44,12 @@ Run this skill before finishing any change that touches any file in the **Covera
 | `NoDrainDuringStagingReplay` | `BackgroundScheduler` must not drain live settlement jobs on a story while an LLM replay is staging on that story. | Concurrent background LLM calls burn I11 budget and mutate live tables while replay is rebuilding the same story. | **PASSES** |
 | `NoTurnOverlapWithReplay` | A foreground turn and an LLM replay must not execute concurrently on the same story. | Wasted replay LLM calls, unexpected CAS failure mid-replay, or bypassed route busy check across async `await`. | **PASSES** |
 | `StagedWritesIsolatedOnFailure` | While a replay is staging or after it fails, committed reads must never see staged values, and finished runs must not leave a `'staging'` lock behind. | Uncommitted partial replay diffs corrupt live prompts/UI or permanently wedge future replays with HTTP 409. | **PASSES** |
-| `CasRejectsCommittedHeadChange` | An LLM replay cannot commit if `stories.head_revision` advanced after staging began. | Stale replay overwrites state across a branch switch or after new floors were appended. | **PASSES** |
+| `CasRejectsCommittedHeadChange` | An LLM replay cannot commit if `stories.head_revision` advanced after staging began (including via foreground turn or `BranchFromHere`). | Stale replay overwrites state across a branch switch or after new floors were appended. | **PASSES** |
+| `EditRevisionCasSafe` | D17 reverse `player_edit` undo (`EditRevisionCas`) must never mutate state on stale `expectedEditRevision` or during an active staging replay or foreground turn. | Stale undo silently reverts newer state edits or corrupts in-flight replay staging. | **PASSES** |
+| `QueueNeverOverlapsReplay` | Queued follow-up turns (`QueueAutoSend`) only start after the active foreground turn finishes and are rejected if a staging replay holds `TurnCoordinator`. | Queued auto-send overlaps with staging replay, violating TurnCoordinator mutual exclusion. | **PASSES** |
+| `UndoPointerCasSafe` | D17 `Ctrl+Z` tree pointer move (`UndoPointerMove`) must never mutate `head_revision` on stale `expectedHeadRevision` or during an active turn or staging replay. | Stale undo jumps the story head across concurrent branch/turn progress. | **PASSES** |
+| `AdoptLockSafe` | Adopting a rewritten sibling + locking state (`AdoptAndLock`) is rejected during active staging replay and keeps `edit_revision` monotonically backed whenever a lock is active. | Adopting a rewrite + state lock races with staging replay or leaves unversioned locks. | **PASSES** |
+| `BurstFinalDrainSafe` | Coalesced group-chat / multi-floor `BurstFinal` drain only runs after the burst completes and never while a foreground turn or staging replay is active. | Mid-burst or overlapping drain wastes I11 budget and mutates live ledger during replay. | **PASSES** |
 
 ## How to Run
 
@@ -53,8 +59,8 @@ Run this skill before finishing any change that touches any file in the **Covera
 node .agents/skills/verify-replay-protocol/scripts/run-check.mjs
 ```
 
-- Automatically verifies SHA-256 drift on all 12 covered files, downloads/verifies pinned `tla2tools.jar` `v1.7.4` into user cache (or honors `TLA2TOOLS`), and runs TLC with `-workers 1 -fp 0 -lncheck final`.
-- Exits `0` when all 6 invariants + `TypeOK` + deadlock freedom pass. You can also narrow to specific invariants with `--only Inv1,Inv2` or require zero drift with `--strict-drift`.
+- Automatically verifies SHA-256 drift on all 13 covered files, downloads/verifies pinned `tla2tools.jar` `v1.7.4` into user cache (or honors `TLA2TOOLS`), and runs TLC with `-workers 1 -fp 0 -lncheck final`.
+- Exits `0` when all 11 invariants + `TypeOK` + deadlock freedom pass. You can also narrow to specific invariants with `--only Inv1,Inv2` or require zero drift with `--strict-drift`.
 
 ### 2. Read every TLC result with `/statechart`
 
@@ -106,5 +112,5 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
 
 ## Scope, Bounds & What Is Not Covered
 
-- **Verified within bounds:** 1 story, 2 committed floors (`N1 -> N2`), 1 ledger path (`mvu.hp`), at most 1 LLM replay (`gen 0 -> 1`), 1 foreground turn (`headRev 1 -> 2`), 1 player edit+lock (`N1` or `N2`), 1 background drain step, and 1 abort request. TLC exhaustively checks all 388 distinct reachable states (732 states generated) in this scope with 0 errors.
+- **Verified within bounds:** 1 story, 2 committed floors (`N1 -> N2`), 1 ledger path (`mvu.hp`), at most 1 LLM replay (`gen 0 -> 1`), 1 foreground turn, 1 player edit+lock (`N1` or `N2`), 1 background drain step, 1 abort request, and up to `MaxD19Ops = 2` D19 concurrent operations chosen freely from `BranchFromHere`, `QueueAutoSend`, `AdoptAndLock`, `UndoPointerMove`, `EditRevisionCas`, and `BurstFinal` (`headRev \in 1..4`, `editRev \in 0..3`). TLC exhaustively checks all 24,324 distinct reachable states (142,158 states generated, max depth 19) in ~1s with 0 errors.
 - **Not covered by this model:** multi-generation chains (`gen >= 2`), `memory_events` / `scene_logs` / `replay_stale_branches` sibling-branch invalidation, process crash recovery (`markInterruptedReplayRuns`), online database restore (guarded separately in `routes-backup.ts:250-251,417-418` against active `turns.replay` & `turns.correct`), `migrations-v100.ts` v104 one-shot `player_edits_immutable` trigger drop/backfill/rebuild migration, and LLM output parsing/validation.
