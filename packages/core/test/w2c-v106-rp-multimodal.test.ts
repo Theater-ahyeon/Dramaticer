@@ -165,9 +165,9 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 			fresh.close();
 		});
 
-		expect(LATEST_SCHEMA_VERSION).toBe(106);
+		expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(106);
 		expect(upgraded.extensionDb.prepare("PRAGMA user_version").get()).toEqual({
-			user_version: 106,
+			user_version: LATEST_SCHEMA_VERSION,
 		});
 		expect(columnNames(upgraded.extensionDb, "stories")).toEqual(
 			columnNames(fresh.extensionDb, "stories"),

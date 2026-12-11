@@ -198,6 +198,8 @@ describe("GET /api/stories/:id/jobs", () => {
 			await fetch(`${running.origin}/api/stories/s1/jobs`)
 		).json()) as StoryJobsView;
 		expect(view.budget).toEqual({
+			computeProfile: "lean",
+			uncapped: false,
 			confirmedFloors: 1,
 			budgetFloors: 1,
 			regularUsed: 2,
