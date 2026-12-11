@@ -10,12 +10,30 @@ export const FLOOR_SANDBOX_HEIGHT_SHIM = `	var postingHeight = false;
 					? Math.ceil(floorEl.getBoundingClientRect().height)
 					: 0;
 			var floorScroll = floorEl && typeof floorEl.scrollHeight === "number" ? floorEl.scrollHeight : 0;
+			var outOfFlowH = 0;
+			var stRoot = document.getElementById("st-floor-root");
+			if (stRoot && stRoot.children && typeof window.getComputedStyle === "function") {
+				for (var fi = 0; fi < stRoot.children.length; fi += 1) {
+					var child = stRoot.children[fi];
+					if (!child || child.tagName === "STYLE" || child.tagName === "SCRIPT" || child.tagName === "LINK") continue;
+					var cs = window.getComputedStyle(child);
+					if (cs.display === "none" || cs.visibility === "hidden") continue;
+					var cr = typeof child.getBoundingClientRect === "function" ? child.getBoundingClientRect() : null;
+					var ch = Math.max(child.scrollHeight || 0, cr ? Math.ceil(cr.bottom) : 0);
+					if (cs.position === "fixed" || cs.position === "absolute") {
+						var fallbackVp = typeof config.viewportHeightPx === "number" && config.viewportHeightPx > 0 ? Math.round(config.viewportHeightPx * 0.82) : 720;
+						ch = Math.max(ch, fallbackVp);
+					}
+					if (ch > outOfFlowH) outOfFlowH = ch;
+				}
+			}
 			var height = Math.ceil(
 				Math.max(
 					document.documentElement ? document.documentElement.scrollHeight : 0,
 					document.body ? document.body.scrollHeight : 0,
 					floorScroll,
-					rectHeight
+					rectHeight,
+					outOfFlowH
 				)
 			);
 			post({ type: "floor:height", height: height });

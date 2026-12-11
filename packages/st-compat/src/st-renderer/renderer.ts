@@ -441,7 +441,9 @@ function unwrapHtmlFences(text: string): string {
 		if (atLineStart) {
 			const lineEnd = findLineEnd(pos);
 			const line = text.slice(pos, lineEnd);
-			const openMatch = /^[ \t]*(`{3,})(?:html?|xml)?[ \t]*\r?$/i.exec(line);
+			const openMatch = /^[ \t]*(`{3,})(?:html?|xml|text|txt)?[ \t]*\r?$/i.exec(
+				line,
+			);
 			if (openMatch !== null && lineEnd < len) {
 				const fenceLen = (openMatch[1] ?? "```").length;
 				const contentStart = lineEnd + 1;

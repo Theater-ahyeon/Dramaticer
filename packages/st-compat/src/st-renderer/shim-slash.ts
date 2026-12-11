@@ -62,6 +62,20 @@ export function buildShimSlashRuntime(): string {
 				}
 			}
 		},
+		addCommand: function (name, callback, aliases, helpString) {
+			if (typeof name === "object" && name !== null) {
+				SlashCommandParser.addCommandObject(name);
+				return;
+			}
+			SlashCommandParser.addCommandObject(
+				new SlashCommand({
+					name: name,
+					callback: callback,
+					aliases: Array.isArray(aliases) ? aliases : [],
+					helpString: typeof helpString === "string" ? helpString : ""
+				})
+			);
+		},
 		removeCommand: function (name) {
 			var key = String(name || "").trim().toLowerCase();
 			if (key) delete customSlashCommands[key];

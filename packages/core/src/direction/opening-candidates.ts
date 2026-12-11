@@ -1,11 +1,7 @@
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import { parseJsonOutputObject } from "../domain/json-output.js";
 import { assertPlainObject, rejectUnknownKeys } from "../json.js";
-import {
-	type LlmClient,
-	type LlmMessage,
-	NO_CONTINUATION,
-} from "../llm/types.js";
+import { type LlmClient, NO_CONTINUATION } from "../llm/types.js";
 import {
 	readStoryFloorRenderers,
 	readStorySandboxDomains,
@@ -25,12 +21,12 @@ export const DEFAULT_OPENING_CANDIDATE_COUNT = 3;
 const RESPONSE_FIELDS = ["candidates"] as const;
 
 export function assertOpeningCandidateCount(value: unknown): number {
-	if (
-		typeof value !== "number" ||
-		!Number.isInteger(value) ||
-		value < MIN_OPENING_CANDIDATE_COUNT ||
-		value > MAX_OPENING_CANDIDATE_COUNT
-	) {
+	const ok =
+		typeof value === "number" &&
+		Number.isInteger(value) &&
+		value >= MIN_OPENING_CANDIDATE_COUNT &&
+		value <= MAX_OPENING_CANDIDATE_COUNT;
+	if (!ok) {
 		throw new Error(
 			`开场候选条数必须是 ${MIN_OPENING_CANDIDATE_COUNT} 到 ${MAX_OPENING_CANDIDATE_COUNT} 之间的整数`,
 		);
@@ -50,16 +46,13 @@ export function parseOpeningCandidatesResponse(
 	);
 	rejectUnknownKeys(record, RESPONSE_FIELDS, "开场候选");
 	const value = record.candidates;
-	if (!Array.isArray(value)) {
-		throw new Error("开场候选.candidates 必须是数组");
-	}
+	if (!Array.isArray(value)) throw new Error("开场候选.candidates 必须是数组");
 	if (value.length !== count) {
 		throw new Error(`开场候选必须是 ${count} 条，实际 ${value.length} 条`);
 	}
 	return value.map((item, index) => {
-		const label = `开场候选.candidates[${index}]`;
 		if (typeof item !== "string" || item.trim().length === 0) {
-			throw new Error(`${label} 必须是非空字符串`);
+			throw new Error(`开场候选.candidates[${index}] 必须是非空字符串`);
 		}
 		return item.trim();
 	});
@@ -90,10 +83,7 @@ export interface GenerateOpeningCandidatesOptions {
 	readonly signal?: AbortSignal;
 }
 
-/**
- * 生成一批开场候选并入库。素材不足时抛错；已经存在待选候选也照常追加，
- * 用于显式重新生成。
- */
+/** 生成一批开场候选并入库；素材不足时抛错，已存在待选候选时照常追加。 */
 export async function generateOpeningCandidates(
 	options: GenerateOpeningCandidatesOptions,
 ): Promise<OpeningCandidateRecord[]> {
@@ -106,46 +96,38 @@ export async function generateOpeningCandidates(
 			`故事 ${options.storyId} 没有角色卡或世界书常驻条目，无法生成开场候选`,
 		);
 	}
-	const messages: LlmMessage[] = [
-		{ role: "system", content: systemPrompt(count) },
-		{ role: "user", content: buildOpeningUserContent(input) },
-	];
 	const result = await options.client.complete(
 		{
-			messages,
+			messages: [
+				{ role: "system", content: systemPrompt(count) },
+				{ role: "user", content: buildOpeningUserContent(input) },
+			],
 			model: options.model,
 			temperature: 0.9,
 			signal: options.signal,
 		},
 		NO_CONTINUATION,
 	);
-	const raws = parseOpeningCandidatesResponse(result.text, count);
 	return options.store.appendOpeningCandidates({
 		storyId: options.storyId,
-		raws,
+		raws: parseOpeningCandidatesResponse(result.text, count),
 		...(options.createdAt === undefined
 			? {}
 			: { createdAt: options.createdAt }),
 	});
 }
 
-/**
- * 入队条件为 story 的判定：有素材、故事还停在开场（见 `storyAtOpening`），并且没有待选候选。
- * 已经有待选候选时不再自动建任务；手动重新生成走生成接口或 CLI。
- */
+/** 有素材、停在开场、非自带交互式前端且尚无待选候选时自动入队。 */
 export function openingCandidatesNeedRun(
 	store: StoryStore,
 	storyId: string,
 ): boolean {
 	if (collectOpeningInput(store, storyId) === null) return false;
 	if (!storyAtOpening(store, storyId)) return false;
-	// 自带交互式前端/沙箱域名的故事由卡片自身承载开场引导，不自动抢跑通用开场候选。
-	if (
+	const hasCardSandbox =
 		readStoryFloorRenderers(store, storyId).length > 0 ||
-		readStorySandboxDomains(store, storyId).detected.length > 0
-	) {
-		return false;
-	}
+		readStorySandboxDomains(store, storyId).detected.length > 0;
+	if (hasCardSandbox) return false;
 	return (
 		store.listOpeningCandidates(storyId, { status: "pending" }).length === 0
 	);
