@@ -49,12 +49,10 @@ describe("createDefaultContextTemplate", () => {
 		expect(plainProtocol.text).not.toContain("<plot_note>");
 		expect(plain.segments.at(-1)?.id).toBe("protocol");
 		expect(plainProtocol.text).toContain("写作契约");
-		expect(plainProtocol.text).toContain(
-			"玩家输入是本轮演出的指引，不是已经发生的剧情",
-		);
-		expect(plainProtocol.text).toContain("玩家不是上帝");
-		expect(plainProtocol.text).toContain("不重复之前的正文");
-		expect(plainProtocol.text).toContain("遵守用户意志");
+		expect(plainProtocol.text).toContain("玩家输入只是意图或尝试");
+		expect(plainProtocol.text).toContain("绝不代演玩家台词与决定");
+		expect(plainProtocol.text).toContain("对未见隐秘彻底盲视");
+		expect(plainProtocol.text).toContain("严守用户偏好底线");
 
 		const optedIn = createDefaultContextTemplate({
 			structuredOutput: "text-tags",
