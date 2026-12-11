@@ -5,6 +5,7 @@ import {
 	type LlmClient,
 	type LlmRequest,
 	type LlmResult,
+	SETTLEMENT_BEAT_PROMPT,
 	type StoryStore,
 	createSettleHandler,
 	explainNode,
@@ -251,7 +252,7 @@ describe("结算落拍检测", () => {
 
 		const system = requests[0]?.messages[0]?.content ?? "";
 		const user = requests[0]?.messages[1]?.content ?? "";
-		expect(system).not.toContain("beatCompleted");
+		expect(system).not.toContain(SETTLEMENT_BEAT_PROMPT);
 		expect(user).not.toContain("当前拍");
 		expect(store.getDirectorBeatState("a2")).toBeNull();
 		expect(store.getStateDiffs("a2")).toHaveLength(1);

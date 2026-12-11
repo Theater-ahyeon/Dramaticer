@@ -194,6 +194,11 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 			proposals: [
 				{ path: ["mvu", "affection"], op: "set", value: 10 },
 				{ path: ["mvu", "hp"], op: "set", value: 50 },
+				{
+					path: ["relation", "林雪", "主角", "inertia"],
+					op: "set",
+					value: 0.5,
+				},
 			],
 		});
 
@@ -201,13 +206,15 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 		writeStoryLedgerNumericBounds(store, "s1", {
 			"mvu.affection": { min: 0, max: 100, maxDeltaPerTurn: 10 },
 			"mvu.hp": { min: 0, max: 100, maxDeltaPerTurn: 20 },
+			"relation.*.*.inertia": { min: 0, max: 1, maxDeltaPerTurn: 0.2 },
 		});
 		expect(readStoryLedgerNumericBounds(store, "s1")).toEqual({
 			"mvu.affection": { min: 0, max: 100, maxDeltaPerTurn: 10 },
 			"mvu.hp": { min: 0, max: 100, maxDeltaPerTurn: 20 },
+			"relation.*.*.inertia": { min: 0, max: 1, maxDeltaPerTurn: 0.2 },
 		});
 
-		// 1. 后台结算器试图在 a2 把好感从 10 飙到 95、血量写负到 -30
+		// 1a. D10：LLM 结算器试图写 mvu.* 一律丢弃并记入 repairs 与 memory_rejections
 		const settleClient: LlmClient = {
 			async complete() {
 				return llmResult(
@@ -238,13 +245,36 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 			client: settleClient,
 			job: jobFor("a2"),
 		});
-		// affection: 10 + 10 = 20；hp: 50 - 20 = 30
-		expect(readLedger(store, "a2", ["mvu", "affection"])).toBe(20);
-		expect(readLedger(store, "a2", ["mvu", "hp"])).toBe(30);
+		expect(readLedger(store, "a2", ["mvu", "affection"])).toBe(10);
+		expect(readLedger(store, "a2", ["mvu", "hp"])).toBe(50);
 		const settlement = store.getLedgerSettlement("a2");
 		expect(
-			settlement?.repairs.filter((repair) => repair.action === "clamp"),
+			settlement?.repairs.filter(
+				(repair) =>
+					repair.action === "delete" &&
+					repair.reason.includes("dropped_external_namespace_write"),
+			),
 		).toHaveLength(2);
+
+		// 1b. 后台场末深线（scene_review）写入原生数值字段 relation.*.*.inertia 时自动钳制
+		const reviewClamps: LedgerNumericClampEvent[] = [];
+		const reviewOutcome = commitGuardedLedgerWrites(store, {
+			storyId: "s1",
+			nodeId: "a2",
+			priority: "background_settler",
+			source: "settler",
+			writer: "scene_review",
+			onClamp: (ev) => reviewClamps.push(ev),
+			proposals: [
+				{
+					path: ["relation", "林雪", "主角", "inertia"],
+					op: "set",
+					value: 0.95,
+				},
+			],
+		});
+		expect(reviewOutcome.accepted[0]?.value).toBeCloseTo(0.7, 6);
+		expect(reviewClamps).toHaveLength(1);
 
 		// 2. MVU 仅传窄端口（ledgerDiffs + playerEdits + recordMemoryRejection），同样自动读取规则并钳制
 		const mvuClamps: LedgerNumericClampEvent[] = [];
@@ -268,12 +298,12 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 			},
 		);
 		expect(mvuOutcome.accepted).toHaveLength(1);
-		expect(mvuOutcome.accepted[0]?.value).toBe(10); // 30 - 20 = 10
+		expect(mvuOutcome.accepted[0]?.value).toBe(30); // 50 - 20 = 30
 		expect(mvuClamps).toHaveLength(1);
 		expect(mvuClamps[0]).toMatchObject({
 			originalValue: -99,
-			clampedValue: 10,
-			previousValue: 30,
+			clampedValue: 30,
+			previousValue: 50,
 			writer: "compat.st-mvu",
 		});
 
@@ -284,7 +314,7 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 			"settler",
 		);
 		const pendingCommit = pending.commit({ storyId: "s1", source: "settler" });
-		expect(pendingCommit.accepted[0]?.value).toBe(30); // 20 + 10 = 30
+		expect(pendingCommit.accepted[0]?.value).toBe(20); // 10 + 10 = 20
 		expect(pendingCommit.clamped).toHaveLength(1);
 
 		// 4. 玩家手动编辑不受数值护栏限制（保留玩家主权）
@@ -302,7 +332,7 @@ describe("数值台账 0-LLM 护栏：全通道唯一结算网关集成", () => 
 		const clampLogs = store
 			.listMemoryRejections("s1", 20)
 			.filter((entry) => entry.kind === "state_clamp");
-		expect(clampLogs.length).toBeGreaterThanOrEqual(4);
+		expect(clampLogs.length).toBeGreaterThanOrEqual(3);
 	});
 
 	it("回合直写与 worldGuards 写入触发数值护栏时自动钳制并写入 TurnTrace.ledgerClamps", async () => {

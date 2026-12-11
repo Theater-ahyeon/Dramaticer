@@ -1,10 +1,15 @@
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import { resolveCurrentBeat } from "../domain/director-plan-resolve.js";
 import type { LedgerWritePriority } from "../domain/ledger.js";
+import { SECRET_LEAK_REASON } from "../domain/scene-log.js";
 import { NO_CONTINUATION } from "../llm/types.js";
 import type { StoryStore } from "../store/story-store.js";
 import { ledgerChangeCardId, readBeforeEntry } from "./cards.js";
-import { commitGuardedLedgerWrites } from "./gateway.js";
+import {
+	DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE,
+	EXTERNAL_CARD_VAR_DROP_REASON,
+	commitGuardedLedgerWrites,
+} from "./gateway.js";
 import type { LedgerSource } from "./schema.js";
 import {
 	collectKnowledgeFacts,
@@ -24,10 +29,12 @@ import {
 import type { LedgerRepair } from "./settlement.js";
 
 export {
+	BASE_SYSTEM_PROMPT,
 	type CoveredPath,
 	type FloorProposals,
 	type InvalidExistingDiff,
 	LEDGER_PATH_GUIDE,
+	PER_FLOOR_FORBIDDEN_RELATION_FIELDS,
 	type PrepareSettlementOptions,
 	SETTLEMENT_BEAT_PROMPT,
 	SETTLE_CONFLICT_WINDOW_FLOORS,
@@ -137,9 +144,8 @@ export function applySettlementProposals(
 				previousSnapshot,
 				lockedPaths,
 			);
-			if (plan.deleteIds.length > 0) {
+			if (plan.deleteIds.length > 0)
 				store.deleteStateDiffs(plan.nodeId, plan.deleteIds);
-			}
 			const writer = options.writer ?? "settle";
 			const perFloorAllowedDiffs = [];
 			const forbiddenRelationRepairs: LedgerRepair[] = [];
@@ -172,21 +178,37 @@ export function applySettlementProposals(
 							proposals: perFloorAllowedDiffs,
 							previousSnapshots: new Map([[plan.nodeId, previousSnapshot]]),
 						});
-			const fills: LedgerRepair[] = gateway.accepted.map((diff) => ({
-				path: diff.path,
+			const fills: LedgerRepair[] = gateway.accepted.map((d) => ({
+				path: d.path,
 				action: "fill",
-				reason: diff.reason ?? "结算器补齐了本楼层没有写入的事实",
+				reason: d.reason ?? "结算器补齐了本楼层没有写入的事实",
 			}));
-			const clampRepairs: LedgerRepair[] = gateway.clamped.map((item) => ({
-				path: item.path,
+			const clampRepairs: LedgerRepair[] = gateway.clamped.map((x) => ({
+				path: x.path,
 				action: "clamp",
-				reason: item.reason,
+				reason: x.reason,
 			}));
-			const guardRepairs: LedgerRepair[] = gateway.rejected.map((item) => ({
-				path: item.path,
-				action: item.code === "validation" ? "delete" : "conflict",
-				reason: item.reason,
+			const guardRepairs: LedgerRepair[] = gateway.rejected.map((x) => ({
+				path: x.path,
+				action:
+					x.code === "validation" ||
+					x.code === DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE
+						? "delete"
+						: "conflict",
+				reason: x.reason,
 			}));
+			for (const r of plan.repairs) {
+				const isExt = r.reason.startsWith(EXTERNAL_CARD_VAR_DROP_REASON);
+				const isLeak = r.reason.includes(SECRET_LEAK_REASON);
+				if (!isExt && !isLeak) continue;
+				store.recordMemoryRejection({
+					storyId: window.storyId,
+					nodeId: plan.nodeId,
+					kind: isExt ? DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE : "state",
+					text: r.path.join("."),
+					reason: isExt ? r.reason : SECRET_LEAK_REASON,
+				});
+			}
 			const source: LedgerSource =
 				!plan.rejected &&
 				gateway.accepted.length === 0 &&
