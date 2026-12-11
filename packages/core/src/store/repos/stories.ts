@@ -70,12 +70,14 @@ interface StoryRow {
 	readonly id: string;
 	readonly title: string;
 	readonly created_at: string;
+	readonly card_id: string | null;
 }
 
 export interface CreateStoryInput {
 	readonly id?: string;
 	readonly title: string;
 	readonly createdAt?: string;
+	readonly cardId?: string | null;
 }
 
 function rowToStory(row: StoryRow): Story {
@@ -83,6 +85,7 @@ function rowToStory(row: StoryRow): Story {
 		id: row.id,
 		title: row.title,
 		createdAt: row.created_at,
+		...(row.card_id === null ? {} : { cardId: row.card_id }),
 	};
 }
 
@@ -92,12 +95,17 @@ export class StoriesRepo extends StoreRepo {
 		const id = input.id ?? randomUUID();
 		assertNonEmptyString(id, "故事 id");
 		const createdAt = input.createdAt ?? new Date().toISOString();
+		if (input.cardId !== undefined && input.cardId !== null) {
+			assertNonEmptyString(input.cardId, "角色卡 id");
+		}
 		if (this.getStory(id)) {
 			throw new Error(`故事已存在：${id}`);
 		}
 		this.db
-			.prepare("INSERT INTO stories (id, title, created_at) VALUES (?, ?, ?)")
-			.run(id, input.title, createdAt);
+			.prepare(
+				"INSERT INTO stories (id, title, created_at, card_id) VALUES (?, ?, ?, ?)",
+			)
+			.run(id, input.title, createdAt, input.cardId ?? null);
 		const story = this.getStory(id);
 		if (!story) {
 			throw new Error(`故事写入后读取失败：${id}`);
@@ -108,7 +116,7 @@ export class StoriesRepo extends StoreRepo {
 	getStory(id: string): Story | null {
 		const row = this.db
 			.prepare(
-				"SELECT id, title, created_at FROM stories WHERE id = ? AND archived_at IS NULL",
+				"SELECT id, title, created_at, card_id FROM stories WHERE id = ? AND archived_at IS NULL",
 			)
 			.get(id) as StoryRow | undefined;
 		return row ? rowToStory(row) : null;
@@ -141,6 +149,32 @@ export class StoriesRepo extends StoreRepo {
 
 	listStories(options?: ListStoriesOptions): Story[] {
 		return listStoriesWithArchiveFilter(this.db, options);
+	}
+
+	getStoryCardId(storyId: string): string | null {
+		assertNonEmptyString(storyId, "故事 id");
+		const row = this.db
+			.prepare("SELECT card_id FROM stories WHERE id = ?")
+			.get(storyId) as { readonly card_id: string | null } | undefined;
+		if (!row) throw new Error(`故事不存在：${storyId}`);
+		return row.card_id;
+	}
+
+	updateStoryCardId(storyId: string, cardId: string | null): void {
+		assertNonEmptyString(storyId, "故事 id");
+		if (cardId !== null) assertNonEmptyString(cardId, "角色卡 id");
+		const info = this.db
+			.prepare("UPDATE stories SET card_id = ? WHERE id = ?")
+			.run(cardId, storyId);
+		if (info.changes === 0) throw new Error(`故事不存在：${storyId}`);
+	}
+
+	listStoriesByCard(
+		cardId: string,
+		archived?: ListStoriesOptions["archived"],
+	): Story[] {
+		assertNonEmptyString(cardId, "角色卡 id");
+		return listStoriesWithArchiveFilter(this.db, { archived }, cardId);
 	}
 
 	/**

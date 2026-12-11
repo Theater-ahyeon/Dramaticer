@@ -12,6 +12,8 @@ export interface StoryPackDbSnapshot {
 		readonly archivedAt: string | null;
 	};
 	readonly storySettings: RawSqlRow | null;
+	readonly storyLorebookLinks?: readonly RawSqlRow[];
+	readonly boundGlobalLorebooks?: readonly RawSqlRow[];
 	readonly contextTemplate: RawSqlRow | null;
 	readonly storyKv: readonly RawSqlRow[];
 	readonly worldAxioms: readonly RawSqlRow[];
@@ -193,13 +195,14 @@ export function readStoryPackDbSnapshot(
 ): StoryPackDbSnapshot {
 	const storyRow = db
 		.prepare(
-			"SELECT id, title, created_at, head_node_id, head_revision, archived_at FROM stories WHERE id = ?",
+			"SELECT id, title, created_at, card_id, head_node_id, head_revision, archived_at FROM stories WHERE id = ?",
 		)
 		.get(storyId) as
 		| {
 				readonly id: string;
 				readonly title: string;
 				readonly created_at: string;
+				readonly card_id: string | null;
 				readonly head_node_id: string | null;
 				readonly head_revision: number;
 				readonly archived_at: string | null;
@@ -209,6 +212,22 @@ export function readStoryPackDbSnapshot(
 		throw new Error(`故事不存在：${storyId}`);
 	}
 	const schemaVersion = db.pragma("user_version", { simple: true }) as number;
+	const storyLorebookLinks = selectByStory(
+		db,
+		"story_lorebook_links",
+		storyId,
+		"priority DESC, lorebook_id ASC",
+	);
+	const boundGlobalLorebooks =
+		storyLorebookLinks.length === 0
+			? []
+			: (db
+					.prepare(
+						`SELECT * FROM global_lorebooks WHERE id IN (${storyLorebookLinks.map(() => "?").join(", ")}) ORDER BY name ASC`,
+					)
+					.all(
+						...storyLorebookLinks.map((row) => String(row.lorebook_id)),
+					) as RawSqlRow[]);
 	const storySettings =
 		(db
 			.prepare("SELECT * FROM story_settings WHERE story_id = ?")
@@ -281,11 +300,14 @@ export function readStoryPackDbSnapshot(
 			id: storyRow.id,
 			title: storyRow.title,
 			createdAt: storyRow.created_at,
+			...(storyRow.card_id === null ? {} : { cardId: storyRow.card_id }),
 			headNodeId: storyRow.head_node_id,
 			headRevision: storyRow.head_revision,
 			archivedAt: storyRow.archived_at,
 		},
 		storySettings,
+		storyLorebookLinks,
+		boundGlobalLorebooks,
 		contextTemplate,
 		storyKv,
 		worldAxioms: selectByStory(

@@ -58,9 +58,12 @@ import { SqliteNodesPort } from "./ports/nodes-port.js";
 import { SqlitePlayerEditsPort } from "./ports/player-edits-port.js";
 import { AssistantRepo } from "./repos/assistant.js";
 import { BackgroundRepo } from "./repos/background.js";
+import { CharacterCardsRepo } from "./repos/character-cards.js";
 import { DirectorLinesRepo } from "./repos/director-lines.js";
 import { DirectorPlanRepo } from "./repos/director-plan.js";
 import { EntitiesRepo } from "./repos/entities.js";
+import { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
+import { GlobalRegexRepo } from "./repos/global-regex.js";
 import { LedgerRepo } from "./repos/ledger.js";
 import { LoreRepo } from "./repos/lore.js";
 import { MemoryRepo } from "./repos/memory.js";
@@ -266,6 +269,9 @@ export class StoryStore {
 			sandbox: new SandboxRepo(...args),
 			worldCodex: new WorldCodexRepo(...args),
 			personas: new PersonasRepo(...args),
+			characterCards: new CharacterCardsRepo(...args),
+			globalLorebooks: new GlobalLorebooksRepo(...args),
+			globalRegex: new GlobalRegexRepo(...args),
 			writingPresets: new WritingPresetsRepo(...args),
 			usage: new UsageRepo(...args),
 		};

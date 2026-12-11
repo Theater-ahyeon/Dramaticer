@@ -37,4 +37,23 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 			) STRICT`,
 		],
 	},
+	{
+		version: 103,
+		description: "全局角色卡、设定书、正则脚本及故事资产绑定",
+		statements: [
+			"CREATE TABLE IF NOT EXISTS character_cards (id TEXT PRIMARY KEY, name TEXT NOT NULL, avatar_media_id TEXT, format TEXT NOT NULL, payload_json TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]', folder TEXT, favorite INTEGER NOT NULL DEFAULT 0, creator_notes TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+			"CREATE TABLE IF NOT EXISTS global_lorebooks (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', entries_json TEXT NOT NULL DEFAULT '[]', ext_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+			"CREATE TABLE IF NOT EXISTS story_lorebook_links (story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, lorebook_id TEXT NOT NULL REFERENCES global_lorebooks(id) ON DELETE CASCADE, enabled INTEGER NOT NULL DEFAULT 1, priority INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, PRIMARY KEY(story_id, lorebook_id)) STRICT",
+			"CREATE INDEX IF NOT EXISTS idx_story_lorebook_links_story ON story_lorebook_links(story_id)",
+			"CREATE INDEX IF NOT EXISTS idx_story_lorebook_links_lorebook ON story_lorebook_links(lorebook_id)",
+			"CREATE TABLE IF NOT EXISTS global_regex_scripts (id TEXT PRIMARY KEY, name TEXT NOT NULL, find_regex TEXT NOT NULL, replace_string TEXT NOT NULL, trim_strings_json TEXT NOT NULL DEFAULT '[]', placement_json TEXT NOT NULL DEFAULT '[]', disabled INTEGER NOT NULL DEFAULT 0, display_only INTEGER NOT NULL DEFAULT 0, prompt_only INTEGER NOT NULL DEFAULT 0, min_depth INTEGER, max_depth INTEGER, macro_mode INTEGER NOT NULL DEFAULT 0, sort_order INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL) STRICT",
+			"ALTER TABLE stories ADD COLUMN card_id TEXT",
+			"CREATE INDEX IF NOT EXISTS idx_stories_card_id ON stories(card_id)",
+			"ALTER TABLE personas ADD COLUMN avatar_media_id TEXT",
+			"ALTER TABLE personas ADD COLUMN inject_position TEXT",
+			"ALTER TABLE personas ADD COLUMN inject_depth INTEGER",
+			"ALTER TABLE personas ADD COLUMN inject_role TEXT",
+			"ALTER TABLE personas ADD COLUMN default_card_id TEXT",
+		],
+	},
 ];

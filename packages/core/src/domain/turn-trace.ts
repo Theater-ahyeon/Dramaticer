@@ -38,6 +38,8 @@ export interface TurnTraceLlm {
 	readonly attempts: number;
 	readonly rounds: number;
 	readonly cached: boolean;
+	/** 渠道协议不支持并由传输层剥离的参数名。 */
+	readonly droppedParams?: readonly string[];
 }
 
 /** 渠道透传的前缀缓存统计与编译期冷前缀元信息。 */

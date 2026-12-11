@@ -279,6 +279,7 @@ export async function handleCardRoute(
 		const card = readStoryCardSnapshot(store, storyId);
 		const view: StoryCardView = {
 			storyId,
+			cardId: store.getStoryCardId(storyId),
 			card,
 			recommendedMode: card?.recommendedMode ?? null,
 		};

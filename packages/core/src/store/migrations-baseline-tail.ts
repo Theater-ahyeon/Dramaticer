@@ -171,7 +171,7 @@ export const BASELINE_TAIL_STATEMENTS: readonly string[] = [
 	`CREATE TRIGGER pending_world_beats_update_story_matches BEFORE UPDATE ON pending_world_beats
 	WHEN NEW.story_id <> OLD.story_id OR COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id OR (NEW.entity_id IS NOT NULL AND COALESCE((SELECT story_id FROM entities WHERE id = NEW.entity_id), '') <> NEW.story_id) OR (NEW.surfaced_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.surfaced_node_id), '') <> NEW.story_id)
 	BEGIN SELECT RAISE(ABORT, '幕后提案不可跨故事修改'); END`,
-	"CREATE TABLE IF NOT EXISTS personas (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(trim(name)) > 0), description TEXT NOT NULL CHECK (length(trim(description)) > 0), default_role_slot TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL) STRICT",
+	"CREATE TABLE IF NOT EXISTS personas (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(trim(name)) > 0), description TEXT NOT NULL CHECK (length(trim(description)) > 0), default_role_slot TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, avatar_media_id TEXT, inject_position TEXT, inject_depth INTEGER, inject_role TEXT, default_card_id TEXT) STRICT",
 	"CREATE INDEX IF NOT EXISTS idx_personas_updated_at ON personas(updated_at DESC, name ASC)",
 	`CREATE TABLE sandbox_storage (story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, scope TEXT NOT NULL CHECK (scope IN ('local', 'session')), key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (story_id, scope, key)) STRICT`,
 	"CREATE INDEX sandbox_storage_story_idx ON sandbox_storage(story_id, scope)",

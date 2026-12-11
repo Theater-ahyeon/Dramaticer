@@ -1,3 +1,4 @@
+export * from "./assets.js";
 export * from "./assistant.js";
 export * from "./assistant-actions.js";
 export * from "./background.js";

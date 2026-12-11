@@ -11,12 +11,22 @@ export interface CreatePersonaRequest {
 	readonly name: string;
 	readonly description: string;
 	readonly defaultRoleSlot?: string | null;
+	readonly avatarMediaId?: string | null;
+	readonly injectPosition?: string | null;
+	readonly injectDepth?: number | null;
+	readonly injectRole?: string | null;
+	readonly defaultCardId?: string | null;
 }
 
 export interface UpdatePersonaRequest {
 	readonly name?: string;
 	readonly description?: string;
 	readonly defaultRoleSlot?: string | null;
+	readonly avatarMediaId?: string | null;
+	readonly injectPosition?: string | null;
+	readonly injectDepth?: number | null;
+	readonly injectRole?: string | null;
+	readonly defaultCardId?: string | null;
 }
 
 export interface DeletePersonaResponse {

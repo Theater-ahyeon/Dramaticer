@@ -263,6 +263,7 @@ export interface StoryPackManifest {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
 		readonly archivedAt: string | null;
+		readonly cardId?: string;
 	};
 	readonly counts: {
 		readonly nodes: number;

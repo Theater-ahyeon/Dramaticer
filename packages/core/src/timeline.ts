@@ -7,6 +7,7 @@ export interface Story {
 	readonly title: string;
 	readonly createdAt: string;
 	readonly archivedAt?: string | null;
+	readonly cardId?: string;
 }
 
 export interface TimelineNode {
@@ -17,7 +18,6 @@ export interface TimelineNode {
 	readonly raw: string;
 	readonly createdAt: string;
 }
-
 export type StateDiffOp = "set" | "delete";
 
 /** 事实成立的故事内时间段；起点、终点都可以为空。 */

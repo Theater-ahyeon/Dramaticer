@@ -147,14 +147,34 @@ export function writeStoryPackDbSnapshot(
 
 	// 1. 先创建故事记录（head_node_id 暂置 NULL，插入节点后再更新，满足 FK 与 stories_head_same_story）。
 	db.prepare(
-		"INSERT INTO stories (id, title, created_at, head_node_id, head_revision, archived_at) VALUES (?, ?, ?, NULL, ?, ?)",
+		"INSERT INTO stories (id, title, created_at, card_id, head_node_id, head_revision, archived_at) VALUES (?, ?, ?, ?, NULL, ?, ?)",
 	).run(
 		newStoryId,
 		title,
 		createdAt,
+		snapshot.story.cardId ?? null,
 		snapshot.story.headRevision,
 		snapshot.story.archivedAt,
 	);
+
+	// 4. 全局设定书使用新 id，避免覆盖目标库已有资产；绑定关系随后重映射。
+	const lorebookIdMap = new Map<string, string>();
+	for (const row of snapshot.boundGlobalLorebooks ?? []) {
+		const newId = randomUUID();
+		lorebookIdMap.set(String(row.id), newId);
+		insertRow(db, "global_lorebooks", { ...row, id: newId });
+	}
+	for (const link of snapshot.storyLorebookLinks ?? []) {
+		const lorebookId = lorebookIdMap.get(String(link.lorebook_id));
+		if (lorebookId === undefined) {
+			throw new Error(`故事包缺少绑定设定书：${String(link.lorebook_id)}`);
+		}
+		insertRow(db, "story_lorebook_links", {
+			...link,
+			story_id: newStoryId,
+			lorebook_id: lorebookId,
+		});
+	}
 
 	// 2. 可选全局模板。
 	if (snapshot.contextTemplate !== null) {

@@ -35,6 +35,62 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
+	it("故事包往返 cardId 与全局设定书绑定，并重映射设定书 id 且兼容旧快照", () => {
+		const source = openTempStore().store;
+		const card = source.createCharacterCard({
+			name: "角色",
+			payloadJson: "{}",
+		});
+		const story = source.createStory({ title: "绑定故事", cardId: card.id });
+		const book = source.createGlobalLorebook({
+			id: "source-book",
+			name: "世界设定",
+		});
+		source.setStoryLorebookLink({
+			storyId: story.id,
+			lorebookId: book.id,
+			enabled: true,
+			priority: 7,
+			updatedAt: "now",
+		});
+		const file = makeTempDir(".tmp-pack-assets-");
+		const exported = exportStoryPack(source, story.id, {});
+
+		const target = openTempStore().store;
+		target.createGlobalLorebook({ id: "source-book", name: "目标已有设定" });
+		const imported = importStoryPack(target, exported.zipBytes, {
+			imagesMediaDir: file,
+		}).storyId;
+		expect(target.getStory(imported)?.cardId).toBe(card.id);
+		const links = target.listStoryLorebookLinks(imported);
+		expect(links).toHaveLength(1);
+		expect(links[0]).toMatchObject({ enabled: true, priority: 7 });
+		expect(links[0]?.lorebookId).not.toBe("source-book");
+		expect(target.getGlobalLorebook("source-book")?.name).toBe("目标已有设定");
+		expect(target.getGlobalLorebook(links[0]?.lorebookId ?? "")?.name).toBe(
+			"世界设定",
+		);
+
+		const snapshot = target.readStoryPackSnapshot(imported);
+		const legacy = {
+			...snapshot,
+			boundGlobalLorebooks: undefined,
+			storyLorebookLinks: undefined,
+		};
+		const legacyStoryId = target.importStoryPackSnapshot(
+			legacy as typeof snapshot,
+			{ nodeIdMap: new Map(), entityIdMap: new Map() },
+		).storyId;
+		expect(target.getStory(legacyStoryId)?.cardId).toBe(card.id);
+		expect(target.listStoryLorebookLinks(legacyStoryId)).toEqual([]);
+		expect(() =>
+			target.importStoryPackSnapshot(
+				{ ...snapshot, boundGlobalLorebooks: [] } as typeof snapshot,
+				{ nodeIdMap: new Map(), entityIdMap: new Map() },
+			),
+		).toThrow("故事包缺少绑定设定书");
+	});
+
 	it("personas CRUD：创建、列表、更新、删除与非空校验", () => {
 		const { store } = openTempStore();
 		const created = store.createPersona({

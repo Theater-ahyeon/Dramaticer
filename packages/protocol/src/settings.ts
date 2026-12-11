@@ -4,6 +4,8 @@ import type {
 	ContextTemplateRecord,
 	StorySettings as CoreStorySettings,
 	StorySettingsUpdate as CoreStorySettingsUpdate,
+	GenerationParams,
+	PromptPostProcessingMode,
 	SessionZeroCalibration,
 	TurnMode,
 } from "@dramaticer/core";
@@ -16,6 +18,20 @@ export interface StorySettings
 	extends Omit<CoreStorySettings, "turnMode" | "imageConfig"> {
 	readonly turnMode: WritingMode;
 	readonly imageConfig: ImageConfig;
+}
+
+export type PromptPostProcessing = PromptPostProcessingMode;
+
+export type DefaultGenerationParamsDto = GenerationParams & {
+	readonly maxTokens?: number;
+};
+
+export interface DefaultGenerationParamsView {
+	readonly params: DefaultGenerationParamsDto;
+}
+
+export interface DefaultGenerationParamsUpdateRequest {
+	readonly params: DefaultGenerationParamsDto;
 }
 
 export type WritingModeSettingsView = StorySettings;

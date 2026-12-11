@@ -45,6 +45,8 @@ export type StorySourceKind = "card" | "canon" | "worldsmith" | "blank";
 export interface StoryView {
 	readonly id: string;
 	readonly title: string;
+	/** 当前绑定的角色卡；未绑定时为 null。 */
+	readonly cardId?: string | null;
 	readonly createdAt: string;
 	readonly headNodeId: string | null;
 	/** 单调递增的头指针乐观锁版本；写楼/切分支/swipe/编辑可携带校验。 */
@@ -63,6 +65,65 @@ export interface StoryView {
 	readonly sourceKind?: StorySourceKind;
 	readonly hasCardFrontend?: boolean;
 	readonly forkedFromTitle?: string | null;
+}
+
+export interface StoryCardUpdateRequest {
+	readonly cardId: string | null;
+}
+
+export interface StoryCardUpdateResponse {
+	readonly storyId: string;
+	readonly cardId: string | null;
+}
+
+export interface StoryLorebookLinkView {
+	readonly storyId: string;
+	readonly lorebookId: string;
+	readonly enabled: boolean;
+	readonly priority: number;
+	readonly updatedAt: string;
+}
+
+export interface StoryLorebookLinksView {
+	readonly storyId: string;
+	readonly links: readonly StoryLorebookLinkView[];
+}
+
+export interface StoryLorebookLinkUpdateRequest {
+	readonly enabled?: boolean;
+	readonly priority?: number;
+}
+
+export interface StoryRegexLinkView {
+	readonly storyId: string;
+	readonly scriptId: string;
+	readonly enabled: boolean;
+	readonly sortOrder: number;
+	readonly updatedAt: string;
+}
+
+export interface StoryRegexLinksView {
+	readonly storyId: string;
+	readonly links: readonly StoryRegexLinkView[];
+}
+
+export interface StoryRegexLinkUpdateRequest {
+	readonly enabled?: boolean;
+	readonly sortOrder?: number;
+}
+
+export interface StoryRegexReorderRequest {
+	readonly scriptIds: readonly string[];
+}
+
+export interface StoryLorebookLinkUpdateResponse {
+	readonly link: StoryLorebookLinkView;
+}
+export interface StoryRegexLinkUpdateResponse {
+	readonly link: StoryRegexLinkView;
+}
+export interface StoryLinkDeleteResponse {
+	readonly deleted: boolean;
 }
 
 /** `PATCH /api/stories/:id/meta` 请求体：持久化书架置顶与自定义标签。 */
@@ -247,6 +308,7 @@ export interface ImportStoryPackResult {
 
 export interface StoryCardView {
 	readonly storyId: string;
+	readonly cardId: string | null;
 	readonly card: {
 		readonly name: string;
 		readonly version: string;

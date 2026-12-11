@@ -123,6 +123,8 @@ export function exportStoryPack(
 		openingCandidates: snap.openingCandidates,
 		pluginInstallations: snap.pluginInstallations ?? [],
 		boundWritingPreset: snap.boundWritingPreset ?? null,
+		storyLorebookLinks: snap.storyLorebookLinks ?? [],
+		boundGlobalLorebooks: snap.boundGlobalLorebooks ?? [],
 	};
 	const extraMediaManifest: StoryPackManifest["media"][number][] = [];
 	const entityFrontmatterByCharacter: Record<
@@ -184,6 +186,7 @@ export function exportStoryPack(
 			headNodeId: snap.story.headNodeId,
 			headRevision: snap.story.headRevision,
 			archivedAt: snap.story.archivedAt,
+			...(snap.story.cardId === undefined ? {} : { cardId: snap.story.cardId }),
 		},
 		counts: {
 			nodes: snap.nodes.length,
@@ -653,7 +656,12 @@ export function importStoryPack(
 				headNodeId: manifest.story.headNodeId,
 				headRevision: manifest.story.headRevision,
 				archivedAt: manifest.story.archivedAt,
+				...(manifest.story.cardId === undefined
+					? {}
+					: { cardId: manifest.story.cardId }),
 			},
+			storyLorebookLinks: asArray(world.storyLorebookLinks),
+			boundGlobalLorebooks: asArray(world.boundGlobalLorebooks),
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
 			storyKv: [...worldStoryKv, ...writingKv, ...importedSkillsKv],
