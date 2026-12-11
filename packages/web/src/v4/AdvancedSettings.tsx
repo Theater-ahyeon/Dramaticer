@@ -1,4 +1,8 @@
-import type { StoryPluginsView, StorySettings } from "@dramaticer/protocol";
+import type {
+	ChannelsView,
+	StoryPluginsView,
+	StorySettings,
+} from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -35,6 +39,7 @@ function Field({
 /** 本故事设置的「高级」分页：模型参数、历史块、导演参数与上下文模板。 */
 export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 	const [settings, setSettings] = useState<StorySettings | null>(null);
+	const [channels, setChannels] = useState<ChannelsView | null>(null);
 	const [plugins, setPlugins] = useState<StoryPluginsView | null>(null);
 	const [draft, setDraft] = useState<SettingsFormDraft | null>(null);
 	const [loadError, setLoadError] = useState<unknown>(null);
@@ -49,6 +54,7 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 		let active = true;
 		requestRef.current += 1;
 		setSettings(null);
+		setChannels(null);
 		setPlugins(null);
 		setDraft(null);
 		setLoadError(null);
@@ -56,12 +62,15 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 		setSettingsSaved(false);
 		void (async () => {
 			try {
-				const [loadedSettings, loadedPlugins] = await Promise.all([
-					api.getSettings(storyId),
-					api.getStoryPlugins(storyId).catch(() => null),
-				]);
+				const [loadedSettings, loadedPlugins, loadedChannels] =
+					await Promise.all([
+						api.getSettings(storyId),
+						api.getStoryPlugins(storyId).catch(() => null),
+						api.getChannels(),
+					]);
 				if (!active) return;
 				setSettings(loadedSettings);
+				setChannels(loadedChannels);
 				setPlugins(loadedPlugins);
 				setDraft(buildSettingsDraft(loadedSettings));
 			} catch (error) {
@@ -149,12 +158,13 @@ export function AdvancedSettings({ storyId }: { readonly storyId: string }) {
 				>
 					重试
 				</button>
-			) : settings === null || draft === null ? (
+			) : settings === null || channels === null || draft === null ? (
 				<p className="muted">正在读取故事设置…</p>
 			) : (
 				<>
 					<AdvancedModelForm
 						draft={draft}
+						channels={channels}
 						settingsBusy={settingsBusy}
 						onUpdateDraft={updateDraft}
 						onUpdateDirector={updateDirector}

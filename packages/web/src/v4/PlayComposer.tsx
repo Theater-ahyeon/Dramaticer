@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SandboxScriptButtonsBar } from "../sandbox/StorySandboxChrome";
+import "./w0-wiring.css";
 import {
 	PlayComposerQuickBar,
 	PlayComposerSlashMenu,
@@ -34,7 +35,7 @@ import {
 	saveTurnModeGuideHidden,
 } from "./play-composer-model";
 import { type Mode, STEP_LABEL } from "./play-session-types";
-import { isImeComposing, useToast } from "./ui";
+import { formatTokens, isImeComposing, useToast } from "./ui";
 import type { FloorTtsStore } from "./useFloorTts";
 import type { PlaySession } from "./usePlaySession";
 
@@ -201,6 +202,10 @@ export function PlayComposer({
 		cursorPos,
 		onReplaceRange: replaceMentionRange,
 	});
+
+	const contextBreakdown = session.context.data?.breakdown;
+	const contextTotal = contextBreakdown?.totalTokens;
+	const contextBudget = contextBreakdown?.budgetTokens;
 
 	const inlineOoc = useMemo(
 		() => (sendKind === "ooc" ? null : extractInlineOoc(text)),
@@ -523,6 +528,66 @@ export function PlayComposer({
 				</button>
 			) : null}
 			<div className="cmp-inner">
+				{contextTotal !== undefined &&
+				contextBudget !== undefined &&
+				contextBudget > 0 ? (
+					<div
+						className="w0-inline-status w0-composer-budget"
+						title="上一楼实际编译的上下文用量"
+					>
+						<span>上下文 {formatTokens(contextTotal)}</span>
+						<span>/ {formatTokens(contextBudget)}</span>
+						<meter
+							min={0}
+							max={contextBudget}
+							value={Math.min(contextTotal, contextBudget)}
+							aria-label="上下文预算用量"
+						/>
+					</div>
+				) : null}
+				{session.replayNotice !== null ? (
+					<output className="w0-replay-notice">
+						<span>{session.replayNotice.message}</span>
+						<button
+							type="button"
+							className="btn ghost sm"
+							onClick={() => {
+								session.dismissReplayNotice();
+								void session.refresh();
+								session.setDockTick((value) => value + 1);
+							}}
+						>
+							等待并刷新
+						</button>
+						{session.replayNotice.kind === "conflict" && busy ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={() => abort.current?.abort()}
+							>
+								停下当前回复
+							</button>
+						) : null}
+						{session.replayNotice.kind === "no-client" &&
+						onQuickConnectModel !== undefined ? (
+							<button
+								type="button"
+								className="btn ghost sm"
+								onClick={onQuickConnectModel}
+							>
+								配置模型
+							</button>
+						) : null}
+						<button
+							type="button"
+							className="btn ghost sm"
+							aria-label="关闭提示"
+							onClick={session.dismissReplayNotice}
+						>
+							×
+						</button>
+					</output>
+				) : null}
 				{ttsStore !== undefined ? <TtsMiniBar store={ttsStore} /> : null}
 				{!busy &&
 				(actions.length > 0 ||

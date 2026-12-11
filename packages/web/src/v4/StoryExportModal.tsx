@@ -6,6 +6,7 @@ export type StoryExportKind =
 	| "book"
 	| "txt"
 	| "md-zip"
+	| "wiki-zip"
 	| "epub"
 	| "chat"
 	| "pack"
@@ -40,6 +41,13 @@ const EXPORT_GROUPS: readonly {
 				ext: ".txt",
 				desc: "轻量无格式文本，任意阅读器直开",
 				toastText: "已导出 TXT",
+			},
+			{
+				kind: "wiki-zip",
+				label: "Obsidian 百科",
+				ext: ".zip",
+				desc: "带双链的 Markdown 记忆百科，可直接放入 Obsidian 库",
+				toastText: "已导出 Obsidian 百科 ZIP",
 			},
 			{
 				kind: "epub",
@@ -144,6 +152,10 @@ export function StoryExportModal({
 				await exporter.exportStoryTxtFile(storyId, { fallbackTitle: title });
 			else if (option.kind === "md-zip")
 				await exporter.exportStoryMdZipFile(storyId, { fallbackTitle: title });
+			else if (option.kind === "wiki-zip")
+				await exporter.exportStoryWikiZipFile(storyId, {
+					fallbackTitle: title,
+				});
 			else if (option.kind === "epub")
 				await exporter.exportStoryEpubFile(storyId, { fallbackTitle: title });
 			else if (option.kind === "chat")

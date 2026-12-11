@@ -9,7 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { getBackgroundAttentionState } from "./DockHealthBar";
-import { ShortcutsModal, isShortcutInputTarget } from "./ShortcutsModal";
+import { isShortcutInputTarget } from "./ShortcutsModal";
 import {
 	type ActiveStoryPersonaInfo,
 	TurnConfigPopover,
@@ -223,7 +223,6 @@ export function PlayHeader({
 	const [zenMode, setZenMode] = useState(false);
 	const [statsOpen, setStatsOpen] = useState(false);
 	const [exportOpen, setExportOpen] = useState(false);
-	const [shortcutsOpen, setShortcutsOpen] = useState(false);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 切换故事时清零局部菜单与沉浸态
 	useEffect(() => {
@@ -235,7 +234,6 @@ export function PlayHeader({
 		setZenMode(false);
 		setStatsOpen(false);
 		setExportOpen(false);
-		setShortcutsOpen(false);
 	}, [storyId]);
 
 	// 离开游玩页保活视图时收起下拉浮层，避免隐藏状态下残留弹层监听。
@@ -275,7 +273,7 @@ export function PlayHeader({
 	);
 	useOverlayEscape(
 		"play-zen-mode",
-		active && zenMode && !shortcutsOpen && !statsOpen && !exportOpen,
+		active && zenMode && !statsOpen && !exportOpen,
 		() => setZenMode(false),
 		"mode",
 	);
@@ -307,11 +305,11 @@ export function PlayHeader({
 			setTurnConfigOpen(false);
 			setStatsOpen(false);
 			setExportOpen(false);
-			setShortcutsOpen((value) => !value);
+			shellActions.openShortcuts();
 		};
 		window.addEventListener("keydown", onKeyDown, true);
 		return () => window.removeEventListener("keydown", onKeyDown, true);
-	}, [active]);
+	}, [active, shellActions]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 父级刷新后同步最新正文模型展示
 	useEffect(() => {
@@ -817,7 +815,7 @@ export function PlayHeader({
 											data-testid="play-menu-shortcuts"
 											onClick={() => {
 												setHeadMenu(false);
-												setShortcutsOpen(true);
+												shellActions.openShortcuts();
 											}}
 										>
 											快捷键速查
@@ -923,10 +921,6 @@ export function PlayHeader({
 					<p>{recap}</p>
 				</details>
 			) : null}
-			<ShortcutsModal
-				open={active && shortcutsOpen}
-				onClose={() => setShortcutsOpen(false)}
-			/>
 			{active && statsOpen ? (
 				<Suspense fallback={null}>
 					<StoryStatsDialog

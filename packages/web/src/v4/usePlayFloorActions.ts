@@ -7,7 +7,7 @@ import type {
 	StorySettings,
 } from "@dramaticer/protocol";
 import { useEffect, useRef, useState } from "react";
-import { api, isCasConflictApiError } from "../api";
+import { ApiError, api, isCasConflictApiError } from "../api";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { notifySandboxLiveSync } from "../sandbox/story-sandbox-sync";
 import type { Mode, Step } from "./play-session-types";
@@ -82,6 +82,10 @@ export function usePlayFloorActions(input: {
 		readonly text: string;
 	} | null>(null);
 	const [replayBusy, setReplayBusy] = useState(false);
+	const [replayNotice, setReplayNotice] = useState<{
+		readonly kind: "conflict" | "no-client";
+		readonly message: string;
+	} | null>(null);
 
 	useEffect(() => {
 		const stored = settingsData?.turnMode;
@@ -99,6 +103,7 @@ export function usePlayFloorActions(input: {
 		confirmedModeRef.current = "fast";
 		setOrganizing(new Set());
 		setImageHint(null);
+		setReplayNotice(null);
 	}, [storyId]);
 
 	const imagesWorking = nodes.some((node) =>
@@ -287,6 +292,7 @@ export function usePlayFloorActions(input: {
 			null;
 		if (target === null || replayBusy) return;
 		setReplayBusy(true);
+		setReplayNotice(null);
 		try {
 			const result = await api.replayBackground(storyId, {
 				startNodeId: target,
@@ -304,7 +310,24 @@ export function usePlayFloorActions(input: {
 			}
 			void refresh();
 		} catch (error) {
-			notifyActionError(error);
+			if (error instanceof ApiError && error.status === 409) {
+				setReplayNotice({
+					kind: "conflict",
+					message: "后台重放或正文生成正在进行，请等待当前任务完成后再试。",
+				});
+			} else if (
+				error instanceof ApiError &&
+				error.body.code === "bad_request" &&
+				error.body.message.includes("没有可用的后台模型")
+			) {
+				setReplayNotice({
+					kind: "no-client",
+					message:
+						"后台重放需要可用的模型，请在设置中配置 background 或 settler 角色。",
+				});
+			} else {
+				notifyActionError(error);
+			}
 		} finally {
 			setReplayBusy(false);
 		}
@@ -403,6 +426,8 @@ export function usePlayFloorActions(input: {
 		organizing,
 		imageHint,
 		replayBusy,
+		replayNotice,
+		dismissReplayNotice: () => setReplayNotice(null),
 		organizeImages,
 		sceneControl,
 		branchHere,

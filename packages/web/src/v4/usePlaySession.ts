@@ -2,6 +2,7 @@ import type { PushDirection } from "@dramaticer/core";
 import type {
 	StoryDockView,
 	StoryFloorsView,
+	StoryPath,
 	StoryPathNode,
 	StoryView,
 } from "@dramaticer/protocol";
@@ -37,6 +38,7 @@ import {
 	narrowScreen,
 } from "./play-session-types";
 import { sp, useLoad, useToast } from "./ui";
+import { usePlayContext } from "./usePlayContext";
 import { usePlayFloorActions } from "./usePlayFloorActions";
 import { usePlayPathState } from "./usePlayPathState";
 import {
@@ -248,6 +250,7 @@ export function usePlaySession(
 	});
 
 	const lastId = lastAssistant?.id ?? null;
+	const context = usePlayContext(storyId, lastId, dockTick);
 	const lastMetaCost =
 		lastId === null ? null : (metaById.get(lastId)?.cost ?? null);
 	useEffect(() => {
@@ -540,6 +543,7 @@ export function usePlaySession(
 		setOnce,
 		treeOpen,
 		setTreeOpen,
+		context,
 		contextNodeId,
 		setContextNodeId,
 		unallowedBlocked: sandboxState.unallowedBlocked,
@@ -556,6 +560,7 @@ export function usePlaySession(
 		dockTab,
 		setDockTab,
 		dockTick,
+		setDockTick,
 		dockOpen,
 		setDockOpen,
 		openNotes,
