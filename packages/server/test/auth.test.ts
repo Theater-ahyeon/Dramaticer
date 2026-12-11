@@ -53,20 +53,20 @@ describe("readSessionToken 与 Cookie 构建", () => {
 		expect(readSessionToken("dramaticer_session_old=abc123")).toBeNull();
 	});
 
-	it("支持 Max-Age、Secure 与登出清理 Cookie", () => {
+	it("会话与登出 Cookie 使用 SameSite=Lax，并保留 HttpOnly、Path、Max-Age 与 Secure", () => {
 		expect(buildSessionCookie("tok")).toBe(
-			"dramaticer_session=tok; HttpOnly; SameSite=Strict; Path=/",
+			"dramaticer_session=tok; HttpOnly; SameSite=Lax; Path=/",
 		);
 		expect(
 			buildSessionCookie("tok", { maxAgeSeconds: 3600, secure: true }),
 		).toBe(
-			"dramaticer_session=tok; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600; Secure",
+			"dramaticer_session=tok; HttpOnly; SameSite=Lax; Path=/; Max-Age=3600; Secure",
 		);
 		expect(buildClearSessionCookie()).toBe(
-			"dramaticer_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
+			"dramaticer_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
 		);
 		expect(buildClearSessionCookie({ secure: true })).toBe(
-			"dramaticer_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0; Secure",
+			"dramaticer_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure",
 		);
 	});
 });

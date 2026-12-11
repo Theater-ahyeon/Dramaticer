@@ -1,16 +1,21 @@
 import {
+	closeSync,
+	createReadStream,
+	createWriteStream,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	openSync,
+	readSync,
 	readdirSync,
 	renameSync,
 	rmSync,
 	statSync,
-	writeFileSync,
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { readBackupArchive } from "@dramaticer/core";
+import { dirname, join, resolve } from "node:path";
+import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type {
 	BackupManifest,
 	BackupMode,
@@ -24,8 +29,10 @@ import { fieldError, requireMethod, toBadRequest } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { SANDBOX_ASSETS_SUBDIR } from "./sandbox-assets.js";
 import {
+	type StreamingZipRestoreResult,
 	type ZipStreamEntry,
 	collectMediaStreamEntries,
+	extractStreamingZipArchive,
 	streamFileToResponse,
 	streamZipArchive,
 } from "./zip-stream.js";
@@ -76,31 +83,50 @@ function collectMediaStats(dirs: readonly string[]): {
 	return { count, bytes };
 }
 
-async function readBinaryBody(
+async function streamBinaryBodyToFile(
 	req: IncomingMessage,
+	filePath: string,
 	limitBytes: number,
 ): Promise<Buffer> {
-	const chunks: Buffer[] = [];
-	let size = 0;
-	for await (const chunk of req) {
-		const buffer = Buffer.isBuffer(chunk)
-			? chunk
-			: Buffer.from(chunk as Uint8Array);
-		size += buffer.length;
-		if (size <= limitBytes) chunks.push(buffer);
-	}
-	if (size > limitBytes) {
+	const contentLength = Number(req.headers["content-length"]);
+	if (Number.isSafeInteger(contentLength) && contentLength > limitBytes) {
 		throw new HttpError(
 			413,
 			"payload_too_large",
 			`恢复文件超过 ${limitBytes} 字节上限`,
-			{ limitBytes, size },
+			{ limitBytes, size: contentLength },
 		);
 	}
+	let size = 0;
+	const limiter = new Transform({
+		transform(chunk: Buffer, _encoding, callback) {
+			size += chunk.length;
+			if (size > limitBytes) {
+				callback(
+					new HttpError(
+						413,
+						"payload_too_large",
+						`恢复文件超过 ${limitBytes} 字节上限`,
+						{ limitBytes, size },
+					),
+				);
+				return;
+			}
+			callback(null, chunk);
+		},
+	});
+	await pipeline(req, limiter, createWriteStream(filePath, { flags: "wx" }));
 	if (size === 0) {
 		throw new HttpError(400, "bad_request", "请求体不能为空");
 	}
-	return Buffer.concat(chunks);
+	const header = Buffer.alloc(16);
+	const fd = openSync(filePath, "r");
+	try {
+		readSync(fd, header, 0, header.length, 0);
+		return header;
+	} finally {
+		closeSync(fd);
+	}
 }
 
 function isSqliteBytes(buf: Buffer): boolean {
@@ -129,29 +155,6 @@ function distinctMediaDirs(options: ApiRouteOptions): string[] {
 		dirs.push(resolve(options.mediaDir));
 	}
 	return dirs;
-}
-
-function writePrefixedMediaToDir(
-	entries: Record<string, Uint8Array>,
-	prefix: string,
-	destDir: string,
-): number {
-	let count = 0;
-	mkdirSync(destDir, { recursive: true });
-	for (const [entryPath, bytes] of Object.entries(entries)) {
-		if (!entryPath.startsWith(prefix)) continue;
-		const rel = entryPath.slice(prefix.length);
-		if (rel.length === 0) continue;
-		const target = resolve(destDir, ...rel.split("/"));
-		const check = relative(destDir, target);
-		if (check.length === 0 || check === ".." || check.startsWith(`..${sep}`)) {
-			throw new Error(`恢复媒体路径越界：${entryPath}`);
-		}
-		mkdirSync(dirname(target), { recursive: true });
-		writeFileSync(target, bytes);
-		count += 1;
-	}
-	return count;
 }
 
 interface MediaSwapHandle {
@@ -432,9 +435,14 @@ export async function handleBackupRoute(
 		if (options.maintenanceState) options.maintenanceState.restoring = true;
 		let tmpDir: string | null = null;
 		try {
-			const payload = await readBinaryBody(req, BACKUP_RESTORE_MAX_BODY_BYTES);
 			const dbDir = dirname(options.store.getDatabasePath());
 			tmpDir = mkdtempSync(join(dbDir, ".restore-work-"));
+			const uploadPath = join(tmpDir, "upload.bin");
+			const header = await streamBinaryBodyToFile(
+				req,
+				uploadPath,
+				BACKUP_RESTORE_MAX_BODY_BYTES,
+			);
 			await options.scheduler?.pause({ abortInFlight: true });
 			for (const worker of options.backgroundWorkers ?? []) {
 				await worker.pause({ abortInFlight: true });
@@ -448,26 +456,30 @@ export async function handleBackupRoute(
 			let stagedMediaDir: string | null = null;
 			let restoredMediaFiles = 0;
 
-			if (isSqliteBytes(payload)) {
+			if (isSqliteBytes(header)) {
 				kind = "light";
-				writeFileSync(candidateDbPath, payload);
-			} else if (isZipBytes(payload)) {
+				renameSync(uploadPath, candidateDbPath);
+			} else if (isZipBytes(header)) {
 				kind = "full";
-				let archive: Record<string, Uint8Array>;
+				let extracted: StreamingZipRestoreResult;
 				try {
-					archive = readBackupArchive(payload);
+					extracted = await extractStreamingZipArchive(
+						uploadPath,
+						candidateDbPath,
+						tmpDir,
+						options.mediaDir !== undefined &&
+							resolve(options.mediaDir) !== resolve(options.imagesMediaDir),
+					);
 				} catch (error) {
 					throw toBadRequest(error, "backup");
 				}
-				const dbBytes = archive["database.sqlite"];
-				if (dbBytes === undefined || dbBytes.byteLength === 0) {
-					throw fieldError("backup", "完整备份压缩包缺少 database.sqlite");
-				}
-				const manifestBytes = archive["backup-manifest.json"];
-				if (manifestBytes !== undefined) {
+				stagedImagesDir = extracted.stagedImagesDir;
+				stagedMediaDir = extracted.stagedMediaDir;
+				restoredMediaFiles = extracted.restoredMediaFiles;
+				if (extracted.manifestBytes !== null) {
 					try {
 						const parsed = JSON.parse(
-							Buffer.from(manifestBytes).toString("utf8"),
+							extracted.manifestBytes.toString("utf8"),
 						) as Partial<BackupManifest>;
 						if (parsed.format !== "dramaticer-backup" || parsed.version !== 1) {
 							throw new Error("backup-manifest.json 格式不受支持");
@@ -475,30 +487,6 @@ export async function handleBackupRoute(
 					} catch (error) {
 						throw toBadRequest(error, "backup");
 					}
-				}
-				writeFileSync(candidateDbPath, dbBytes);
-				const hasImages = Object.keys(archive).some((k) =>
-					k.startsWith("images/"),
-				);
-				if (hasImages) {
-					stagedImagesDir = join(tmpDir, "staged-images");
-					restoredMediaFiles += writePrefixedMediaToDir(
-						archive,
-						"images/",
-						stagedImagesDir,
-					);
-				}
-				if (
-					options.mediaDir !== undefined &&
-					resolve(options.mediaDir) !== resolve(options.imagesMediaDir) &&
-					Object.keys(archive).some((k) => k.startsWith("media/"))
-				) {
-					stagedMediaDir = join(tmpDir, "staged-media");
-					restoredMediaFiles += writePrefixedMediaToDir(
-						archive,
-						"media/",
-						stagedMediaDir,
-					);
 				}
 			} else {
 				throw fieldError(

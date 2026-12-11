@@ -92,7 +92,7 @@ describe("Web 自托管安全与反代生产加固集成验收", () => {
 		expect(loginRes.status).toBe(204);
 		const setCookie = loginRes.headers.get("set-cookie") ?? "";
 		expect(setCookie).toContain("HttpOnly");
-		expect(setCookie).toContain("SameSite=Strict");
+		expect(setCookie).toContain("SameSite=Lax");
 		expect(setCookie).toContain("Max-Age=");
 		expect(setCookie).not.toContain("Secure");
 
@@ -212,7 +212,7 @@ describe("Web 自托管安全与反代生产加固集成验收", () => {
 		expect(clearHeader).toContain("dramaticer_session=;");
 		expect(clearHeader).toContain("Max-Age=0");
 		expect(clearHeader).toContain("HttpOnly");
-		expect(clearHeader).toContain("SameSite=Strict");
+		expect(clearHeader).toContain("SameSite=Lax");
 
 		// 立即生效：旧 Cookie 返回 401
 		expect(
@@ -354,7 +354,7 @@ describe("Web 自托管安全与反代生产加固集成验收", () => {
 		expect(okLogin.status).toBe(204);
 		const setCookie = okLogin.headers.get("set-cookie") ?? "";
 		expect(setCookie).toContain("HttpOnly");
-		expect(setCookie).toContain("SameSite=Strict");
+		expect(setCookie).toContain("SameSite=Lax");
 		expect(setCookie).toContain("Secure");
 		const cookiePair = setCookie.split(";")[0] ?? "";
 

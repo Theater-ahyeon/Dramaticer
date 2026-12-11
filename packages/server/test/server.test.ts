@@ -126,7 +126,7 @@ describe("认证", () => {
 		const setCookie = loginResponse.headers.get("set-cookie") ?? "";
 		expect(setCookie).toContain("dramaticer_session=");
 		expect(setCookie).toContain("HttpOnly");
-		expect(setCookie).toContain("SameSite=Strict");
+		expect(setCookie).toContain("SameSite=Lax");
 
 		const cookie = setCookie.split(";")[0] ?? "";
 		const after = await fetch(`${running.origin}/api/stories`, {
