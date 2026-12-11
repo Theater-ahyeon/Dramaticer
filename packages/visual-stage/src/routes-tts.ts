@@ -18,8 +18,8 @@ import {
 	fieldError,
 	readObjectBody,
 	requireNode,
+	requireStory,
 	requireText,
-	requireVisualStageEnabled,
 	resolveRouteServerPort,
 	sendJson,
 	toBadRequest,
@@ -108,7 +108,7 @@ export function handleStoryTtsGet(
 	ctx: VisualStageRouteContext,
 	storyId: string,
 ): void {
-	requireVisualStageEnabled(ctx.store, storyId);
+	requireStory(ctx.store, storyId);
 	const view: TtsStoryView = buildTtsStoryView(ctx.store, storyId);
 	sendJson(res, 200, view);
 }
@@ -119,7 +119,7 @@ export async function handleStoryTtsPut(
 	ctx: VisualStageRouteContext,
 	storyId: string,
 ): Promise<void> {
-	requireVisualStageEnabled(ctx.store, storyId);
+	requireStory(ctx.store, storyId);
 	const body = await readObjectBody(req, ctx.maxJsonBodyBytes);
 	assertKnownKeys(body, ["settings"]);
 	if (!isJsonObject(body.settings)) {
@@ -142,7 +142,7 @@ export async function handleStoryTtsAttribute(
 	ctx: VisualStageRouteContext,
 	storyId: string,
 ): Promise<void> {
-	requireVisualStageEnabled(ctx.store, storyId);
+	requireStory(ctx.store, storyId);
 	const body = await readObjectBody(req, ctx.maxJsonBodyBytes);
 	assertKnownKeys(body, ["nodeId", "raw"]);
 
@@ -185,7 +185,7 @@ export async function handleStoryTtsSpeak(
 	ctx: VisualStageRouteContext,
 	storyId: string,
 ): Promise<void> {
-	requireVisualStageEnabled(ctx.store, storyId);
+	requireStory(ctx.store, storyId);
 	const body = await readObjectBody(req, ctx.maxJsonBodyBytes);
 	assertKnownKeys(body, [
 		"text",

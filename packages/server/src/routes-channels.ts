@@ -11,6 +11,7 @@ import {
 	type LlmChannelsConfig,
 	type LlmModelProbe,
 	type LlmModelRole,
+	OpenAiRerankClient,
 	applyChannelsUpdate,
 	isCacheRetention,
 	isLlmChannelApi,
@@ -32,6 +33,9 @@ import type {
 	ChannelsView,
 	EmbeddingUpdateInput,
 	ModelUpdateInput,
+	RerankerProbeResult,
+	RerankerUpdateInput,
+	RerankerView,
 } from "@dramaticer/protocol";
 import { writeFileAtomic } from "./atomic-write.js";
 import { ENV_NAME_PATTERN, assertEnvValue, upsertEnvFile } from "./env-file.js";
@@ -195,7 +199,7 @@ export async function handleChannelProbe(
 	}
 	const filePath = options.channelsPath;
 	const body = await readObjectBody(req, options.maxJsonBodyBytes);
-	assertKnownKeys(body, ["alias", "role", "channel"]);
+	assertKnownKeys(body, ["target", "alias", "role", "channel"]);
 	const text = await readChannelsText(filePath);
 	if (text.trim().length === 0) {
 		throw new HttpError(
@@ -206,6 +210,48 @@ export async function handleChannelProbe(
 		);
 	}
 	const config = parseChannelsText(text, options, filePath);
+	if (body.target === "reranker") {
+		if (
+			body.alias !== undefined ||
+			body.role !== undefined ||
+			body.channel !== undefined
+		) {
+			throw fieldError("target", "重排序测通不接受模型或渠道参数");
+		}
+		if (config.reranker === null) {
+			throw fieldError("target", "还没有配置重排序服务");
+		}
+		let scores: RerankerProbeResult["scores"];
+		try {
+			const client = new OpenAiRerankClient({
+				...config.reranker,
+				...(options.fetch === undefined
+					? {}
+					: { fetch: options.fetch as typeof fetch }),
+			});
+			scores = await client.rerank("Dramaticer 连接测试", [
+				"第一段测试文档。",
+				"第二段测试文档。",
+			]);
+		} catch (error) {
+			throw new HttpError(
+				400,
+				"bad_request",
+				`重排序测通失败：${error instanceof Error ? error.message : String(error)}`,
+				{ path: "target" },
+			);
+		}
+		const result: RerankerProbeResult = {
+			target: "reranker",
+			model: config.reranker.model,
+			scores,
+		};
+		sendJson(res, 200, result);
+		return;
+	}
+	if (body.target !== undefined) {
+		throw fieldError("target", "测通目标只能是 reranker");
+	}
 	const alias = probeAlias(config, body);
 	const model = config.models.get(alias);
 	if (model === undefined) {
@@ -291,6 +337,7 @@ function emptyChannelsView(): ChannelsView {
 		channels: [],
 		models: [],
 		embeddings: [],
+		reranker: null,
 		roles: Object.fromEntries(
 			LLM_MODEL_ROLE_NAMES.map((role) => [role, null]),
 		) as Record<LlmModelRole, string | null>,
@@ -410,6 +457,9 @@ export function buildChannelsView(
 				timeoutMs: channel.timeoutMs,
 				cacheRetention: channel.cacheRetention,
 				autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
+				...(channel.idleTimeoutMs === undefined
+					? {}
+					: { idleTimeoutMs: channel.idleTimeoutMs }),
 				...buildVertexChannelViewFields(
 					channel,
 					rawVertexPaths.get(channel.id),
@@ -445,6 +495,7 @@ export function buildChannelsView(
 				timeoutMs: embedding.timeoutMs,
 			};
 		}),
+		reranker: buildRerankerView(config, refs.reranker, env),
 		roles: Object.fromEntries(
 			LLM_MODEL_ROLE_NAMES.map((role) => {
 				try {
@@ -463,6 +514,30 @@ export function buildChannelsView(
 				? []
 				: [familyWarning(config) as string]),
 		],
+	};
+}
+
+function buildRerankerView(
+	config: LlmChannelsConfig,
+	apiKeyEnv: string | null,
+	env: Readonly<Record<string, string | undefined>>,
+): RerankerView | null {
+	const reranker = config.reranker;
+	if (reranker === null) return null;
+	return {
+		id: "reranker",
+		api: reranker.api,
+		enabled: reranker.enabled,
+		baseUrl: reranker.baseUrl,
+		apiKeyEnv,
+		apiKeySet: apiKeyEnv === null ? true : (env[apiKeyEnv] ?? "").length > 0,
+		model: reranker.model,
+		batchSize: reranker.batchSize,
+		requestsPerMinute: reranker.requestsPerMinute,
+		maxRetries: reranker.maxRetries,
+		retryBaseDelayMs: reranker.retryBaseDelayMs,
+		timeoutMs: reranker.timeoutMs,
+		maxDocumentChars: reranker.maxDocumentChars,
 	};
 }
 
@@ -505,6 +580,9 @@ export async function readAssistantChannelsSnapshot(
 				timeoutMs: channel.timeoutMs,
 				cacheRetention: channel.cacheRetention,
 				autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
+				...(channel.idleTimeoutMs === undefined
+					? {}
+					: { idleTimeoutMs: channel.idleTimeoutMs }),
 			};
 		}),
 		models: [...config.models.values()].map((model) => ({
@@ -554,6 +632,7 @@ export const CHANNEL_UPDATE_KEYS = [
 	"maxRetries",
 	"retryBaseDelayMs",
 	"timeoutMs",
+	"idleTimeoutMs",
 	"cacheRetention",
 	"autoContinueOnTruncation",
 	"vertexProject",
@@ -583,11 +662,31 @@ export const EMBEDDING_UPDATE_KEYS = [
 	"timeoutMs",
 ] as const;
 
+export const RERANKER_UPDATE_KEYS = [
+	"api",
+	"enabled",
+	"baseUrl",
+	"apiKeyEnv",
+	"model",
+	"batchSize",
+	"requestsPerMinute",
+	"maxRetries",
+	"retryBaseDelayMs",
+	"timeoutMs",
+	"maxDocumentChars",
+] as const;
+
 export function readChannelsUpdate(
 	body: Record<string, unknown>,
 	env: Readonly<Record<string, string | undefined>>,
 ): ChannelsUpdateRequest {
-	assertKnownKeys(body, ["channels", "models", "embeddings", "roles"]);
+	assertKnownKeys(body, [
+		"channels",
+		"models",
+		"embeddings",
+		"reranker",
+		"roles",
+	]);
 	const channels = readUpdateSection(body.channels, "channels", (value, path) =>
 		readChannelUpdate(value, path, env),
 	);
@@ -599,6 +698,10 @@ export function readChannelsUpdate(
 		"embeddings",
 		(value, path) => readEmbeddingUpdate(value, path, env),
 	);
+	const reranker =
+		body.reranker === undefined || body.reranker === null
+			? body.reranker
+			: readRerankerUpdate(body.reranker, "reranker", env);
 	const roles = readRolesUpdate(body.roles, models);
 	for (const [alias, model] of Object.entries(models)) {
 		const seen = new Set<string>();
@@ -618,7 +721,7 @@ export function readChannelsUpdate(
 			seen.add(channelId);
 		}
 	}
-	return { channels, models, embeddings, roles };
+	return { channels, models, embeddings, reranker, roles };
 }
 
 export function readUpdateSection<T>(
@@ -693,11 +796,60 @@ export function readChannelUpdate(
 			0,
 		),
 		timeoutMs: requireInteger(raw.timeoutMs, `${path}.timeoutMs`, 1),
+		...(raw.idleTimeoutMs === undefined
+			? {}
+			: {
+					idleTimeoutMs: requireInteger(
+						raw.idleTimeoutMs,
+						`${path}.idleTimeoutMs`,
+						1,
+					),
+				}),
 		cacheRetention,
 		autoContinueOnTruncation,
 		...(api === "google-vertex"
 			? readOptionalVertexFields(raw, path, env)
 			: {}),
+	};
+}
+
+function readRerankerUpdate(
+	value: unknown,
+	path: string,
+	env: Readonly<Record<string, string | undefined>>,
+): RerankerUpdateInput {
+	const raw = requireObject(value, path);
+	assertKnownKeys(raw, RERANKER_UPDATE_KEYS, path);
+	if (raw.api !== "openai-rerank") {
+		throw fieldError(`${path}.api`, `${path}.api 只能是 openai-rerank`);
+	}
+	if (typeof raw.enabled !== "boolean") {
+		throw fieldError(`${path}.enabled`, `${path}.enabled 必须是布尔值`);
+	}
+	return {
+		api: "openai-rerank",
+		enabled: raw.enabled,
+		baseUrl: requireEnvText(raw.baseUrl, `${path}.baseUrl`, env),
+		apiKeyEnv: readEnvName(raw.apiKeyEnv, `${path}.apiKeyEnv`, env),
+		model: requireEnvText(raw.model, `${path}.model`, env),
+		batchSize: requireInteger(raw.batchSize, `${path}.batchSize`, 1),
+		requestsPerMinute: requireInteger(
+			raw.requestsPerMinute,
+			`${path}.requestsPerMinute`,
+			0,
+		),
+		maxRetries: requireInteger(raw.maxRetries, `${path}.maxRetries`, 0),
+		retryBaseDelayMs: requireInteger(
+			raw.retryBaseDelayMs,
+			`${path}.retryBaseDelayMs`,
+			0,
+		),
+		timeoutMs: requireInteger(raw.timeoutMs, `${path}.timeoutMs`, 1),
+		maxDocumentChars: requireInteger(
+			raw.maxDocumentChars,
+			`${path}.maxDocumentChars`,
+			1,
+		),
 	};
 }
 

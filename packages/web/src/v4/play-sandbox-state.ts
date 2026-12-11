@@ -92,7 +92,7 @@ export function usePlayVisualAndPluginFlags(input: {
 				: Promise.resolve({ workflows: [] }),
 		[visualStageEnabled],
 	);
-	const canLoadTts = pluginsData !== null && visualStageEnabled;
+	const canLoadTts = pluginsData !== null;
 	const ttsView = useLoad<TtsStoryView | null>(
 		() =>
 			canLoadTts

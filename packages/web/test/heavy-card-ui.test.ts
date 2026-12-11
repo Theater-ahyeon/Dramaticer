@@ -311,6 +311,7 @@ describe("重型卡片前端防护：回环拦截过滤、只读验签桥与正�
 			},
 			configuredRoles: { writer: "v-pro" },
 			warnings: [],
+			reranker: null,
 		};
 		const draft = buildChannelsDraft(view);
 		const parsed = parseChannelsDraft(draft);

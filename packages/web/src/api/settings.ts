@@ -13,6 +13,7 @@ import type {
 	PresetCompatReport,
 	PresetCompatReportView,
 	RecordSandboxRejectionRequest,
+	RerankerProbeResult,
 	SandboxBackgroundGenerateRequest,
 	SandboxBackgroundGenerateResult,
 	SandboxCapabilityUpdateRequest,
@@ -526,6 +527,12 @@ export function createSettingsApi(http: HttpTransport) {
 				"/api/channels/probe",
 				request,
 			);
+		},
+
+		probeReranker: async (): Promise<RerankerProbeResult> => {
+			return http.json<RerankerProbeResult>("POST", "/api/channels/probe", {
+				target: "reranker",
+			});
 		},
 
 		updateWritingExemplars: async (

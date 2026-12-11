@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	applyChannelsUpdate,
+	createLlmChannel,
 	createLlmClient,
 	modelFamily,
 	parseChannelsConfig,
@@ -92,6 +93,45 @@ models:
 			contextWindow: 131_072,
 			maxTokens: 8_192,
 			reasoning: true,
+		});
+	});
+
+	it("解析正整数 idleTimeoutMs，缺省不设置", () => {
+		const withIdleTimeout = configText().replace(
+			"timeoutMs: 120000",
+			"timeoutMs: 120000\n    idleTimeoutMs: 45000",
+		);
+		expect(
+			parseChannelsConfig(withIdleTimeout, env).channels.get("bg")
+				?.idleTimeoutMs,
+		).toBe(45_000);
+		expect(
+			parseChannelsConfig(configText(), env).channels.get("bg"),
+		).not.toHaveProperty("idleTimeoutMs");
+		for (const value of ["0", "-1", "1.5", "invalid"]) {
+			const invalid = configText().replace(
+				"timeoutMs: 120000",
+				`timeoutMs: 120000\n    idleTimeoutMs: ${value}`,
+			);
+			expect(() => parseChannelsConfig(invalid, env)).toThrow(
+				"channels.bg.idleTimeoutMs 必须是正整数",
+			);
+		}
+	});
+
+	it("createLlmChannel 将 idleTimeoutMs 传给适配器", () => {
+		const config = parseChannelsConfig(
+			configText().replace(
+				"timeoutMs: 120000",
+				"timeoutMs: 120000\n    idleTimeoutMs: 45000",
+			),
+			env,
+		);
+		const channel = config.channels.get("bg");
+		expect(channel).toBeDefined();
+		if (channel === undefined) throw new Error("缺少 bg 渠道");
+		expect(createLlmChannel(channel, env)).toMatchObject({
+			idleTimeoutMs: 45_000,
 		});
 	});
 
@@ -569,6 +609,64 @@ roles:
 			"channels.yaml",
 		);
 		expect(enabled).not.toContain("enabled:");
+	});
+
+	it("整份保存时写入或删除 idleTimeoutMs", () => {
+		const update = {
+			channels: {
+				gateway: {
+					api: "openai-completions" as const,
+					baseUrl: "${URL}",
+					apiKeyEnv: "KEY",
+					requestsPerMinute: 30,
+					maxRetries: 2,
+					retryBaseDelayMs: 1_000,
+					timeoutMs: 300_000,
+					idleTimeoutMs: 45_000,
+				},
+			},
+			models: {
+				main: {
+					id: "opendesign/deepseek-v4.1-flash",
+					contextWindow: 131_072,
+					maxTokens: 4_096,
+					reasoning: true,
+					enabled: true,
+					channels: ["gateway"],
+				},
+			},
+			embeddings: {},
+			roles: {},
+		};
+		const written = applyChannelsUpdate(source, update);
+		const writtenConfig = parseChannelsConfig(written, {
+			URL: "http://127.0.0.1:9/v1",
+			KEY: "secret",
+		});
+		expect(writtenConfig.channels.get("gateway")?.idleTimeoutMs).toBe(45_000);
+
+		const deleted = applyChannelsUpdate(written, {
+			...update,
+			channels: {
+				gateway: {
+					api: "openai-completions",
+					baseUrl: "${URL}",
+					apiKeyEnv: "KEY",
+					requestsPerMinute: 30,
+					maxRetries: 2,
+					retryBaseDelayMs: 1_000,
+					timeoutMs: 300_000,
+				},
+			},
+		});
+		expect(deleted).not.toContain("idleTimeoutMs");
+		const deletedConfig = parseChannelsConfig(deleted, {
+			URL: "http://127.0.0.1:9/v1",
+			KEY: "secret",
+		});
+		expect(deletedConfig.channels.get("gateway")).not.toHaveProperty(
+			"idleTimeoutMs",
+		);
 	});
 
 	it("非法 YAML 直接抛错", () => {

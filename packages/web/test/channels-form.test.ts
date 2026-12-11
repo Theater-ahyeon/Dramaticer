@@ -29,6 +29,7 @@ const PROBE: LlmModelProbe = {
 function viewFixture(overrides: Partial<ChannelsView> = {}): ChannelsView {
 	return {
 		warnings: [],
+		reranker: null,
 		channels: [
 			{
 				id: "gateway",
@@ -158,6 +159,22 @@ describe("parseChannelsDraft", () => {
 			dimensions: 768,
 		});
 		expect(update.roles).toEqual({ writer: "main" });
+	});
+
+	it("回填并透传渠道 idleTimeoutMs，空值表示沿用总超时", () => {
+		const base = viewFixture();
+		const draft = buildChannelsDraft({
+			...base,
+			channels: base.channels.map((channel, index) =>
+				index === 0 ? { ...channel, idleTimeoutMs: 12_345 } : channel,
+			),
+		});
+		expect(draft.channels[0]?.idleTimeoutMs).toBe("12345");
+		expect(draft.channels[1]?.idleTimeoutMs).toBe("");
+		const parsed = parseChannelsDraft(draft);
+		expect(parsed.errors).toEqual([]);
+		expect(parsed.update.channels.gateway?.idleTimeoutMs).toBe(12_345);
+		expect(parsed.update.channels.backup?.idleTimeoutMs).toBeUndefined();
 	});
 
 	it("支持 anthropic-messages 接口类型选择与校验", () => {

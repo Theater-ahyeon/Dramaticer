@@ -393,6 +393,7 @@ describe("Wave B2：五面板就地编辑锁定 + 示例引导 + 渠道返回流
 			},
 			configuredRoles: { writer: "ch-1-gpt" },
 			warnings: [],
+			reranker: null,
 		};
 		const html = renderToStaticMarkup(
 			<MemoryRouter

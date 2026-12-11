@@ -144,6 +144,11 @@ h6.prose-h {
 	display: grid;
 	gap: 4px;
 }
+.w0-reranker-form {
+	margin-block: 12px 0;
+	padding-block-start: 12px;
+	border-top: 1px solid var(--line);
+}
 .w0-warning {
 	border: 1px solid var(--line);
 	border-radius: var(--r-md);

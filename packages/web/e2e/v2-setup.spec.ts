@@ -31,6 +31,11 @@ function toUpdate(view: ChannelsView): ChannelsUpdateRequest {
 					maxRetries: channel.maxRetries,
 					retryBaseDelayMs: channel.retryBaseDelayMs,
 					timeoutMs: channel.timeoutMs,
+					...(channel.idleTimeoutMs === undefined
+						? {}
+						: { idleTimeoutMs: channel.idleTimeoutMs }),
+					cacheRetention: channel.cacheRetention,
+					autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
 				},
 			]),
 		),
@@ -48,6 +53,22 @@ function toUpdate(view: ChannelsView): ChannelsUpdateRequest {
 			]),
 		),
 		embeddings: {},
+		reranker:
+			view.reranker === null
+				? null
+				: {
+						api: view.reranker.api,
+						enabled: view.reranker.enabled,
+						baseUrl: view.reranker.baseUrl,
+						apiKeyEnv: view.reranker.apiKeyEnv ?? "",
+						model: view.reranker.model,
+						batchSize: view.reranker.batchSize,
+						requestsPerMinute: view.reranker.requestsPerMinute,
+						maxRetries: view.reranker.maxRetries,
+						retryBaseDelayMs: view.reranker.retryBaseDelayMs,
+						timeoutMs: view.reranker.timeoutMs,
+						maxDocumentChars: view.reranker.maxDocumentChars,
+					},
 		roles: view.configuredRoles,
 	};
 }

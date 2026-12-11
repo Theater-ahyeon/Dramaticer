@@ -10,6 +10,7 @@ import { LanAccessSection } from "./LanAccessSection";
 import { PersonaLibrarySection } from "./PersonaLibrarySection";
 import { GlobalPluginsSection } from "./PluginConsole";
 import { PresetLibrarySection } from "./PresetLibrarySection";
+import { RerankerSettings } from "./RerankerSettings";
 import { useShellActions } from "./shell-actions";
 import {
 	ACCENT_PRESETS,
@@ -348,12 +349,13 @@ export function GlobalSettings({
 											))}
 										</ul>
 									) : null}
-									<output className="w0-warning w0-reranker-unavailable">
-										<strong>bge-reranker 连接暂不可用</strong>
-										<p className="muted">
-											当前渠道配置协议只提供模型与嵌入服务，没有重排序服务的读取、保存和测试字段；保存或测试入口暂未开放。
-										</p>
-									</output>
+									<RerankerSettings
+										view={view}
+										onSaved={(next) => {
+											setView(next);
+											setAdvanced((value) => value + 1);
+										}}
+									/>
 									<ChannelWizard
 										view={view}
 										onSaved={(next) => {

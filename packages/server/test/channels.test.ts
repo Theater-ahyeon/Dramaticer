@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import {
 	type LlmChannel,
@@ -15,6 +16,7 @@ import type {
 	ApiErrorResponse,
 	ChannelProbeResult,
 	ChannelsView,
+	RerankerProbeResult,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
@@ -288,12 +290,16 @@ function updateBody(
 		readonly models?: unknown;
 		readonly roles?: unknown;
 		readonly embeddings?: unknown;
+		readonly reranker?: unknown;
 	} = {},
 ): unknown {
 	return {
 		channels: overrides.channels ?? CHANNELS,
 		models: overrides.models ?? MODELS,
 		embeddings: overrides.embeddings ?? {},
+		...(overrides.reranker === undefined
+			? {}
+			: { reranker: overrides.reranker }),
 		roles: overrides.roles ?? { writer: "main", judge: "judge" },
 	};
 }
@@ -339,6 +345,7 @@ describe("GET /api/channels", () => {
 			judge: "judge",
 		});
 		expect(view.configuredRoles).toEqual({ writer: "main", judge: "judge" });
+		expect(view.reranker).toBeNull();
 	});
 
 	it("现有配置引用未设置的环境变量时返回 400", async () => {
@@ -442,6 +449,79 @@ describe("PUT /api/channels", () => {
 		expect(readFileSync(file, "utf8")).not.toContain(
 			"autoContinueOnTruncation",
 		);
+	});
+
+	it("保存与读取重排序配置，密钥仅保留环境变量引用", async () => {
+		const { running, file } = await startChannelsServer();
+		const reranker = {
+			api: "openai-rerank",
+			enabled: true,
+			baseUrl: "http://127.0.0.1:9/v1",
+			apiKeyEnv: "TEST_KEY",
+			model: "BAAI/bge-reranker-v2-m3",
+			batchSize: 16,
+			requestsPerMinute: 20,
+			maxRetries: 1,
+			retryBaseDelayMs: 100,
+			timeoutMs: 5_000,
+			maxDocumentChars: 2_000,
+		};
+		const response = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({ reranker }),
+		);
+		expect(response.status).toBe(200);
+		const view = (await response.json()) as ChannelsView;
+		expect(view.reranker).toEqual({
+			id: "reranker",
+			...reranker,
+			apiKeySet: true,
+		});
+		expect(JSON.stringify(view)).not.toContain("secret-value");
+		const written = readFileSync(file, "utf8");
+		expect(written).toContain("${TEST_KEY}");
+		expect(written).not.toContain("secret-value");
+
+		const preserved = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody(),
+		);
+		expect(preserved.status).toBe(200);
+		expect(((await preserved.json()) as ChannelsView).reranker).toEqual(
+			view.reranker,
+		);
+
+		const removed = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({ reranker: null }),
+		);
+		expect(removed.status).toBe(200);
+		expect(((await removed.json()) as ChannelsView).reranker).toBeNull();
+		expect(readFileSync(file, "utf8")).not.toContain("reranker:");
+	});
+
+	it("持久化并透传 idleTimeoutMs", async () => {
+		const { running, file } = await startChannelsServer();
+		const response = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({
+				channels: {
+					gateway: { ...CHANNELS.gateway, idleTimeoutMs: 12_345 },
+				},
+			}),
+		);
+		expect(response.status).toBe(200);
+		const view = (await response.json()) as ChannelsView;
+		expect(view.channels[0]?.idleTimeoutMs).toBe(12_345);
+		expect(readFileSync(file, "utf8")).toContain("idleTimeoutMs: 12345");
 	});
 
 	it("缺失的环境变量返回 400", async () => {
@@ -555,6 +635,101 @@ describe("PUT /api/channels", () => {
 });
 
 describe("POST /api/channels/probe", () => {
+	it("使用已保存的服务端密钥测通 bge-reranker", async () => {
+		const requests: {
+			readonly authorization: string | undefined;
+			readonly body: unknown;
+		}[] = [];
+		const provider = createServer((req, res) => {
+			let body = "";
+			req.setEncoding("utf8");
+			req.on("data", (chunk: string) => {
+				body += chunk;
+			});
+			req.on("end", () => {
+				requests.push({
+					authorization: req.headers.authorization,
+					body: JSON.parse(body),
+				});
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(
+					JSON.stringify({
+						results: [
+							{ index: 1, relevance_score: 0.9 },
+							{ index: 0, relevance_score: 0.1 },
+						],
+					}),
+				);
+			});
+		});
+		const { promise: listening, resolve: ready } =
+			Promise.withResolvers<void>();
+		provider.listen(0, "127.0.0.1", ready);
+		await listening;
+		onTestFinished(() => provider.close());
+		const address = provider.address();
+		if (address === null || typeof address === "string") {
+			throw new Error("测试服务没有监听端口");
+		}
+		const { running } = await startChannelsServer();
+		const saved = await send(
+			running.origin,
+			"/api/channels",
+			"PUT",
+			updateBody({
+				reranker: {
+					api: "openai-rerank",
+					enabled: true,
+					baseUrl: `http://127.0.0.1:${address.port}/v1`,
+					apiKeyEnv: "TEST_KEY",
+					model: "BAAI/bge-reranker-v2-m3",
+					batchSize: 2,
+					requestsPerMinute: 0,
+					maxRetries: 0,
+					retryBaseDelayMs: 0,
+					timeoutMs: 5_000,
+					maxDocumentChars: 1_000,
+				},
+			}),
+		);
+		expect(saved.status).toBe(200);
+
+		const response = await send(running.origin, "/api/channels/probe", "POST", {
+			target: "reranker",
+		});
+		expect(response.status).toBe(200);
+		const result = (await response.json()) as RerankerProbeResult;
+		expect(result).toEqual({
+			target: "reranker",
+			model: "BAAI/bge-reranker-v2-m3",
+			scores: [
+				{ index: 0, score: 0.1 },
+				{ index: 1, score: 0.9 },
+			],
+		});
+		expect(requests).toEqual([
+			{
+				authorization: "Bearer secret-value",
+				body: {
+					model: "BAAI/bge-reranker-v2-m3",
+					query: "Dramaticer 连接测试",
+					documents: ["第一段测试文档。", "第二段测试文档。"],
+				},
+			},
+		]);
+		const view = await request(running.origin, "/api/channels");
+		expect(await view.text()).not.toContain("secret-value");
+	});
+
+	it("未配置重排序服务时测通返回 400", async () => {
+		const { running } = await startChannelsServer();
+		const response = await send(running.origin, "/api/channels/probe", "POST", {
+			target: "reranker",
+		});
+		expect(response.status).toBe(400);
+		expect((await errorOf(response)).details).toMatchObject({ path: "target" });
+	});
+
 	it("用假通道体检并写回配置", async () => {
 		const { running, file } = await startChannelsServer();
 		const response = await send(running.origin, "/api/channels/probe", "POST", {

@@ -261,6 +261,7 @@ describe("主线 B2 + B3 交互去重与标准产品中文回归测试", () => {
 					},
 					configuredRoles: { writer: "writer" },
 					warnings: [],
+					reranker: null,
 				}}
 				settingsBusy={false}
 				onUpdateDraft={vi.fn()}

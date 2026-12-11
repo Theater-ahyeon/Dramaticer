@@ -103,29 +103,29 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		await login(page);
 	});
 
-	test("默认关闭零开销：未启用视觉舞台时不请求 /stage 或 /tts，无舞台按钮与朗读按钮", async ({
+	test("默认关闭：未启用视觉舞台时不请求 /stage，无舞台按钮与朗读按钮", async ({
 		page,
 	}) => {
 		const storyId = await createImportedStory(
 			page,
 			`默认关闭零开销 ${Date.now()}`,
 		);
-		const stageOrTtsRequests: string[] = [];
+		const stageRequests: string[] = [];
+		const ttsRequests: string[] = [];
 		page.on("request", (req) => {
 			const url = req.url();
-			if (
-				url.includes("/api/") &&
-				(url.includes("/stage") || url.includes("/tts"))
-			) {
-				stageOrTtsRequests.push(url);
-			}
+			if (!url.includes("/api/")) return;
+			if (url.includes("/stage")) stageRequests.push(url);
+			if (url.includes("/tts")) ttsRequests.push(url);
 		});
 
 		await page.goto(`/stories/${storyId}/play`);
 		await expect(page.locator("#sheet .say textarea")).toBeVisible();
 		await expect(page.getByRole("button", { name: "舞台模式" })).toHaveCount(0);
 		await expect(page.locator(".tts-p-btn")).toHaveCount(0);
-		expect(stageOrTtsRequests).toEqual([]);
+		expect(stageRequests).toEqual([]);
+		expect(ttsRequests).toHaveLength(1);
+		expect(ttsRequests[0]).toContain(`/api/stories/${storyId}/tts`);
 		await expectNoHorizontalOverflow(page);
 	});
 
@@ -194,8 +194,6 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		const storyId = await createImportedStory(page, `多声线朗读 ${Date.now()}`);
 
 		await page.goto(`/stories/${storyId}/prefs?tab=feat`);
-		await page.locator(".plugin-advanced > summary").click();
-		await page.getByRole("switch", { name: "视觉舞台" }).click();
 
 		const ttsSection = page.getByTestId("tts-settings-section");
 		await expect(ttsSection).toBeVisible();
@@ -294,13 +292,6 @@ test.describe("舞台模式与可选逐段多声线朗读 (Stage Mode & TTS)", (
 		page.on("pageerror", (err) => pageErrors.push(err.message));
 
 		const storyId = await createImportedStory(page, `端点TTS ${Date.now()}`);
-		const enableRes = await page.request.put(
-			`/api/stories/${storyId}/plugins`,
-			{
-				data: { switches: { "native.visual-stage": true } },
-			},
-		);
-		expect(enableRes.ok()).toBeTruthy();
 
 		for (const badUrl of [
 			"http://169.254.169.254/latest",

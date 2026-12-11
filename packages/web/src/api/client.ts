@@ -296,6 +296,7 @@ export class ApiClient {
 	readonly saveChannelKey: SettingsApi["saveChannelKey"];
 	readonly listChannelModels: SettingsApi["listChannelModels"];
 	readonly probeChannel: SettingsApi["probeChannel"];
+	readonly probeReranker: SettingsApi["probeReranker"];
 	readonly updateWritingExemplars: SettingsApi["updateWritingExemplars"];
 	readonly getSessionZero: SettingsApi["getSessionZero"];
 	readonly updateSessionZero: SettingsApi["updateSessionZero"];
@@ -512,6 +513,7 @@ export class ApiClient {
 		this.saveChannelKey = settings.saveChannelKey;
 		this.listChannelModels = settings.listChannelModels;
 		this.probeChannel = settings.probeChannel;
+		this.probeReranker = settings.probeReranker;
 		this.updateWritingExemplars = settings.updateWritingExemplars;
 		this.getSessionZero = settings.getSessionZero;
 		this.updateSessionZero = settings.updateSessionZero;

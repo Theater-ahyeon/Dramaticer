@@ -472,6 +472,7 @@ describe("跨模块交互缺陷回归测试", () => {
 	it("ChannelsAdvanced 以秒显示重试间隔与超时，BackupSection 暴露刷新状态按钮", () => {
 		const view: ChannelsView = {
 			warnings: [],
+			reranker: null,
 			channels: [
 				{
 					id: "main-ch",

@@ -76,11 +76,15 @@ describe("卡片导入的依赖报告", () => {
 		const imported = importCardContent(store, "story-1", {
 			card: parseCard({
 				requires: { plugins: [{ name: "xianxia.core" }] },
-				recommends: { playpacks: [{ name: "xianxia.pack" }] },
+				recommends: {
+					plugins: [{ name: "xianxia.extra", versionRange: "^2.0.0" }],
+				},
 			}),
 			availableDependencies: {
-				plugins: [{ name: "xianxia.core", version: "1.0.0" }],
-				playpacks: [{ name: "xianxia.pack", version: "2.1.0" }],
+				plugins: [
+					{ name: "xianxia.core", version: "1.0.0" },
+					{ name: "xianxia.extra", version: "2.1.0" },
+				],
 			},
 		});
 		expect(imported.dependencies).toEqual({ satisfied: true, issues: [] });
@@ -90,15 +94,15 @@ describe("卡片导入的依赖报告", () => {
 		const store = openStore();
 		const imported = importCardContent(store, "story-1", {
 			card: parseCard({
-				recommends: { playpacks: [{ name: "xianxia.pack" }] },
+				recommends: { plugins: [{ name: "xianxia.extra" }] },
 			}),
 		});
 		expect(imported.dependencies.satisfied).toBe(true);
 		expect(imported.dependencies.issues).toEqual([
 			expect.objectContaining({
-				kind: "playpack",
+				kind: "plugin",
 				level: "recommended",
-				name: "xianxia.pack",
+				name: "xianxia.extra",
 			}),
 		]);
 	});

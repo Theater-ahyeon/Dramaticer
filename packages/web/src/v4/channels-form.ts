@@ -59,6 +59,7 @@ export interface ChannelFormDraft {
 	readonly maxRetries: string;
 	readonly retryBaseDelayMs: string;
 	readonly timeoutMs: string;
+	readonly idleTimeoutMs: string;
 	readonly cacheRetention: CacheRetention;
 	readonly autoContinueOnTruncation: boolean;
 	readonly vertexProject: string;
@@ -121,6 +122,10 @@ export function buildChannelsDraft(view: ChannelsView): ChannelsFormDraft {
 			maxRetries: String(channel.maxRetries),
 			retryBaseDelayMs: String(channel.retryBaseDelayMs),
 			timeoutMs: String(channel.timeoutMs),
+			idleTimeoutMs:
+				channel.idleTimeoutMs === undefined
+					? ""
+					: String(channel.idleTimeoutMs),
 			cacheRetention: channel.cacheRetention ?? "short",
 			autoContinueOnTruncation: channel.autoContinueOnTruncation === true,
 			vertexProject: channel.vertexProject ?? "",
@@ -170,6 +175,7 @@ export function newChannelDraft(): ChannelFormDraft {
 		maxRetries: "2",
 		retryBaseDelayMs: "1000",
 		timeoutMs: "300000",
+		idleTimeoutMs: "",
 		cacheRetention: "short",
 		autoContinueOnTruncation: false,
 		vertexProject: "",
@@ -261,6 +267,15 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 			1,
 			errors,
 		);
+		const idleTimeoutMs =
+			channel.idleTimeoutMs.trim().length === 0
+				? undefined
+				: (parseInteger(
+						channel.idleTimeoutMs,
+						`${path}.idleTimeoutMs`,
+						1,
+						errors,
+					) ?? undefined);
 		if (
 			!CACHE_RETENTION_CHOICES.some(
 				(item) => item.value === channel.cacheRetention,
@@ -284,6 +299,7 @@ export function parseChannelsDraft(draft: ChannelsFormDraft): {
 				maxRetries: maxRetries ?? 0,
 				retryBaseDelayMs: retryBaseDelayMs ?? 0,
 				timeoutMs: timeoutMs ?? 1,
+				...(idleTimeoutMs === undefined ? {} : { idleTimeoutMs }),
 				cacheRetention: channel.cacheRetention,
 				...(channel.autoContinueOnTruncation
 					? { autoContinueOnTruncation: true }

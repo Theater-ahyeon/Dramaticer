@@ -84,7 +84,11 @@ export function readChannelsKeyRefs(
 			embeddings.set(id, keyRefOf(value, `${label}.embeddings.${id}`));
 		}
 	}
-	return { channels, embeddings };
+	const reranker =
+		root.reranker === undefined
+			? null
+			: keyRefOf(root.reranker, `${label}.reranker`);
+	return { channels, embeddings, reranker };
 }
 
 /** 读取 channels.yaml 里各渠道原始 `vertexCredentialsPath`（保留相对路径以便界面回显）。 */
@@ -154,6 +158,11 @@ export function applyChannelsUpdate(
 			input.retryBaseDelayMs,
 		);
 		document.setIn(["channels", id, "timeoutMs"], input.timeoutMs);
+		if (input.idleTimeoutMs === undefined) {
+			document.deleteIn(["channels", id, "idleTimeoutMs"]);
+		} else {
+			document.setIn(["channels", id, "idleTimeoutMs"], input.idleTimeoutMs);
+		}
 		if (
 			input.cacheRetention === undefined ||
 			input.cacheRetention === DEFAULT_CACHE_RETENTION
@@ -218,6 +227,24 @@ export function applyChannelsUpdate(
 			input.retryBaseDelayMs,
 		);
 		document.setIn(["embeddings", id, "timeoutMs"], input.timeoutMs);
+	}
+	if (update.reranker === null) {
+		document.deleteIn(["reranker"]);
+	} else if (update.reranker !== undefined) {
+		const input = update.reranker;
+		document.setIn(["reranker"], {
+			api: input.api,
+			enabled: input.enabled,
+			baseUrl: input.baseUrl,
+			apiKey: apiKeyRef(input.apiKeyEnv),
+			model: input.model,
+			batchSize: input.batchSize,
+			requestsPerMinute: input.requestsPerMinute,
+			maxRetries: input.maxRetries,
+			retryBaseDelayMs: input.retryBaseDelayMs,
+			timeoutMs: input.timeoutMs,
+			maxDocumentChars: input.maxDocumentChars,
+		});
 	}
 	for (const name of yamlSectionKeys(root, "roles", label)) {
 		if (!(name in update.roles)) document.deleteIn(["roles", name]);

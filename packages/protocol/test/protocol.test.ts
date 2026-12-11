@@ -8,6 +8,9 @@ import {
 	type HealthView,
 	type ImportStoryPackResult,
 	type PersonaDto,
+	type RerankerProbeResult,
+	type RerankerUpdateInput,
+	type RerankerView,
 	SSE_EVENT_NAMES,
 	type StoryStagePanelsResponse,
 	toDisplayedBlocks,
@@ -57,6 +60,40 @@ describe("显示载荷", () => {
 			name: "备忘",
 			display: { kind: "native", component: "memo" },
 		});
+	});
+});
+
+describe("重排序协议", () => {
+	it("配置视图与更新请求只使用环境变量名，测通结果只包含分数", () => {
+		const update: RerankerUpdateInput = {
+			api: "openai-rerank",
+			enabled: true,
+			baseUrl: "http://127.0.0.1:8000/v1",
+			apiKeyEnv: "RERANK_KEY",
+			model: "BAAI/bge-reranker-v2-m3",
+			batchSize: 32,
+			requestsPerMinute: 30,
+			maxRetries: 2,
+			retryBaseDelayMs: 1_000,
+			timeoutMs: 30_000,
+			maxDocumentChars: 4_000,
+		};
+		const view: RerankerView = {
+			id: "reranker",
+			...update,
+			apiKeySet: true,
+		};
+		const result: RerankerProbeResult = {
+			target: "reranker",
+			model: view.model,
+			scores: [{ index: 0, score: 0.9 }],
+		};
+		expect(JSON.parse(JSON.stringify({ view, update, result }))).toEqual({
+			view,
+			update,
+			result,
+		});
+		expect(JSON.stringify(view)).not.toContain('"apiKey":');
 	});
 });
 

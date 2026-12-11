@@ -125,7 +125,7 @@ export function ChannelsAdvanced({
 	const updateChannelSeconds = (
 		index: number,
 		channelKey: string,
-		field: "retryBaseDelayMs" | "timeoutMs",
+		field: "retryBaseDelayMs" | "timeoutMs" | "idleTimeoutMs",
 		rawSeconds: string,
 	): void => {
 		setSecInputs((prev) => ({
@@ -794,6 +794,27 @@ export function ChannelsAdvanced({
 													index,
 													channel.key,
 													"timeoutMs",
+													event.target.value,
+												)
+											}
+											disabled={busy}
+										/>
+									</Field>
+									<Field label="流式响应空闲超时（秒，留空沿用总超时）">
+										<input
+											type="text"
+											inputMode="decimal"
+											value={
+												secInputs[`${channel.key}:idleTimeoutMs`] ??
+												(channel.idleTimeoutMs.trim().length === 0
+													? ""
+													: msToSecondsInput(channel.idleTimeoutMs))
+											}
+											onChange={(event) =>
+												updateChannelSeconds(
+													index,
+													channel.key,
+													"idleTimeoutMs",
 													event.target.value,
 												)
 											}

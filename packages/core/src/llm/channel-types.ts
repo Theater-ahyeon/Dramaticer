@@ -149,10 +149,11 @@ export interface RerankerProviderConfig {
 /** 关闭思考时的默认输出上限（8,192）；高/低思考分别自适应 32K/16K。 */
 export const DEFAULT_OUTPUT_MAX_TOKENS = 8_192;
 
-/** 渠道配置里 apiKey 引用的环境变量名，按渠道与 embedding 分开。 */
+/** 渠道配置里 apiKey 引用的环境变量名。 */
 export interface ChannelsKeyRefs {
 	readonly channels: ReadonlyMap<string, string | null>;
 	readonly embeddings: ReadonlyMap<string, string | null>;
+	readonly reranker: string | null;
 }
 
 /** PUT /api/channels 写入的一个渠道。 */
@@ -165,6 +166,7 @@ export interface ChannelYamlInput {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly idleTimeoutMs?: number;
 	readonly cacheRetention?: CacheRetention;
 	readonly autoContinueOnTruncation?: boolean;
 	readonly vertexProject?: string;
@@ -197,10 +199,26 @@ export interface EmbeddingYamlInput {
 	readonly timeoutMs: number;
 }
 
+/** PUT /api/channels 写入的一个重排序服务。 */
+export interface RerankerYamlInput {
+	readonly api: "openai-rerank";
+	readonly enabled: boolean;
+	readonly baseUrl: string;
+	readonly apiKeyEnv: string;
+	readonly model: string;
+	readonly batchSize: number;
+	readonly requestsPerMinute: number;
+	readonly maxRetries: number;
+	readonly retryBaseDelayMs: number;
+	readonly timeoutMs: number;
+	readonly maxDocumentChars: number;
+}
+
 /** 渠道配置的整份替换；键是渠道 id、模型别名与 embedding id。 */
 export interface ChannelsYamlUpdate {
 	readonly channels: Readonly<Record<string, ChannelYamlInput>>;
 	readonly models: Readonly<Record<string, ModelYamlInput>>;
 	readonly embeddings: Readonly<Record<string, EmbeddingYamlInput>>;
+	readonly reranker?: RerankerYamlInput | null;
 	readonly roles: Readonly<Partial<Record<LlmModelRole, string>>>;
 }

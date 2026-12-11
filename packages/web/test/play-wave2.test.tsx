@@ -347,6 +347,7 @@ describe("Wave 2 R1 & R4：IME 守卫、自定义快捷指令持久化与顶栏�
 	it("buildWriterRoleUpdate 仅替换 writer 岗位，完整保留渠道（含 apiKeyEnv:null）与其他岗位", () => {
 		const view: ChannelsView = {
 			warnings: [],
+			reranker: null,
 			channels: [
 				{
 					id: "vertex",

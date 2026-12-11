@@ -51,6 +51,7 @@ export function createLlmChannel(
 		maxRetries: config.maxRetries,
 		retryBaseDelayMs: config.retryBaseDelayMs,
 		timeoutMs: config.timeoutMs,
+		idleTimeoutMs: config.idleTimeoutMs,
 		cacheRetention: config.cacheRetention,
 		autoContinueOnTruncation: config.autoContinueOnTruncation === true,
 		env: channelEnv,

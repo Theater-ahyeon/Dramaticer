@@ -217,6 +217,14 @@ function parseChannel(
 			DEFAULT_TIMEOUT_MS,
 			1,
 		),
+		...(value.idleTimeoutMs === undefined
+			? {}
+			: {
+					idleTimeoutMs: requirePositiveInt(
+						value.idleTimeoutMs,
+						`${label}.idleTimeoutMs`,
+					),
+				}),
 		cacheRetention: parseCacheRetention(
 			value.cacheRetention,
 			`${label}.cacheRetention`,

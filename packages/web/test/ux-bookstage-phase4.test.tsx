@@ -60,6 +60,7 @@ describe("Book-Stage Phase 4：万能导入、3 卡片新建、原地连模型�
 						embeddings: [],
 						configuredRoles: {},
 						warnings: [],
+						reranker: null,
 					}}
 					onClose={vi.fn()}
 					onConnected={vi.fn()}

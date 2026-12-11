@@ -18,6 +18,8 @@ export interface ChannelView {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	/** 流式响应空闲超时；未设置时沿用 timeoutMs。 */
+	readonly idleTimeoutMs?: number;
 	readonly cacheRetention: CacheRetention;
 	/** 检测回复异常截断或未闭合标签时自动续拼；缺省为 false。 */
 	readonly autoContinueOnTruncation?: boolean;
@@ -63,10 +65,42 @@ export interface EmbeddingView {
 	readonly timeoutMs: number;
 }
 
+export interface RerankerView {
+	readonly id: "reranker";
+	readonly api: "openai-rerank";
+	readonly enabled: boolean;
+	readonly baseUrl: string;
+	readonly apiKeyEnv: string | null;
+	readonly apiKeySet: boolean;
+	readonly model: string;
+	readonly batchSize: number;
+	readonly requestsPerMinute: number;
+	readonly maxRetries: number;
+	readonly retryBaseDelayMs: number;
+	readonly timeoutMs: number;
+	readonly maxDocumentChars: number;
+}
+
+export interface RerankerUpdateInput {
+	readonly api: "openai-rerank";
+	readonly enabled: boolean;
+	readonly baseUrl: string;
+	readonly apiKeyEnv: string;
+	readonly model: string;
+	readonly batchSize: number;
+	readonly requestsPerMinute: number;
+	readonly maxRetries: number;
+	readonly retryBaseDelayMs: number;
+	readonly timeoutMs: number;
+	readonly maxDocumentChars: number;
+}
+
 export interface ChannelsView {
 	readonly channels: readonly ChannelView[];
 	readonly models: readonly ModelView[];
 	readonly embeddings: readonly EmbeddingView[];
+	/** 重排序服务；没有配置时为 null，密钥值不会出现在视图里。 */
+	readonly reranker: RerankerView | null;
 	/** 四个岗位实际生效的模型别名；没有可用模型时为 null。 */
 	readonly roles: Readonly<Record<LlmModelRole, string | null>>;
 	/** 显式配置的岗位指向；没有列出的岗位按缺省回落。 */
@@ -84,6 +118,7 @@ export interface ChannelUpdateInput {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly idleTimeoutMs?: number;
 	readonly cacheRetention?: CacheRetention;
 	readonly autoContinueOnTruncation?: boolean;
 	readonly vertexProject?: string;
@@ -118,6 +153,8 @@ export interface ChannelsUpdateRequest {
 	readonly channels: Readonly<Record<string, ChannelUpdateInput>>;
 	readonly models: Readonly<Record<string, ModelUpdateInput>>;
 	readonly embeddings: Readonly<Record<string, EmbeddingUpdateInput>>;
+	/** null 删除重排序配置；省略时保留原配置。 */
+	readonly reranker?: RerankerUpdateInput | null;
 	/** 岗位到模型别名的映射；没写的岗位按缺省回落。 */
 	readonly roles: Readonly<Partial<Record<LlmModelRole, string>>>;
 }
@@ -135,6 +172,20 @@ export interface ChannelProbeResult {
 	readonly alias: string;
 	readonly channel: string;
 	readonly probe: LlmModelProbe;
+}
+
+/** 测通已保存的重排序服务；不接收也不返回密钥值。 */
+export interface RerankerProbeRequest {
+	readonly target: "reranker";
+}
+
+export interface RerankerProbeResult {
+	readonly target: "reranker";
+	readonly model: string;
+	readonly scores: readonly {
+		readonly index: number;
+		readonly score: number;
+	}[];
 }
 
 export interface ChannelKeySavedView {

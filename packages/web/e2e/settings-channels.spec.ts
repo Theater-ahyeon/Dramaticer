@@ -34,6 +34,39 @@ test("故事设置保存后刷新仍在", async ({ page }) => {
 	await expectNoHorizontalOverflow(page);
 });
 
+test("重排序配置可保存、刷新读回并测通", async ({ page }) => {
+	await page.route("**/api/channels/probe", async (route) => {
+		await route.fulfill({
+			status: 200,
+			contentType: "application/json",
+			body: JSON.stringify({
+				target: "reranker",
+				model: "BAAI/bge-reranker-v2-m3",
+				scores: [
+					{ index: 0, score: 0.2 },
+					{ index: 1, score: 0.8 },
+				],
+			}),
+		});
+	});
+	await page.goto("/settings");
+	const form = page.locator("form.w0-reranker-form");
+	await expect(
+		form.getByRole("heading", { name: "bge-reranker 重排序" }),
+	).toBeVisible();
+	await form.getByLabel("模型 id").fill("BAAI/bge-reranker-v2-m3");
+	await form.getByRole("button", { name: "保存重排序配置" }).click();
+	await expect(form.locator("output")).toHaveText("重排序配置已保存");
+	await page.reload();
+	const reloaded = page.locator("form.w0-reranker-form");
+	await expect(reloaded.getByLabel("模型 id")).toHaveValue(
+		"BAAI/bge-reranker-v2-m3",
+	);
+	await reloaded.getByRole("button", { name: "测通重排序服务" }).click();
+	await expect(reloaded.locator("output")).toContainText("测通成功");
+	await expectNoHorizontalOverflow(page);
+});
+
 test("渠道面板修改保存后刷新仍在，且不显示密钥值", async ({ page }) => {
 	await page.goto("/settings");
 	await page.getByText("高级配置", { exact: false }).click();
