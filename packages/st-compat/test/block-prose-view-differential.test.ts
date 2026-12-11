@@ -232,7 +232,10 @@ describe("W1-B 差分契约测试：ST 协议块别名注册与五消费方唯�
 		}
 	});
 
-	it("D10：st-compat 通过插件钩子注册 mvu.* 路径说明，注销后核心提示词不含 mvu.* 说明行", () => {
+	it("D10：st-compat 通过插件钩子注册 mvu.* 禁写路径说明，注销后核心提示词不含 mvu.* 说明行", () => {
+		expect(ST_MVU_PATH_GUIDE_LINES).toEqual([
+			"- mvu.* 是卡片变量，只由卡片输出的变量更新块经程序写入，这里一律不写。",
+		]);
 		const withPlugin = resolveFloorFactsLedgerPathGuide();
 		for (const line of ST_MVU_PATH_GUIDE_LINES) {
 			expect(withPlugin).toContain(line);

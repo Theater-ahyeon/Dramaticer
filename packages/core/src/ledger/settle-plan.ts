@@ -1,5 +1,6 @@
 import { findLockingPrefix } from "../domain/edits.js";
 import { quoteMatches } from "../domain/quote.js";
+import { SECRET_LEAK_REASON } from "../domain/scene-log.js";
 import {
 	type EntityKind,
 	type NewEntityInput,
@@ -13,9 +14,11 @@ import {
 } from "../json.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
+	EXTERNAL_CARD_VAR_DROP_REASON,
 	type GuardedLedgerProposal,
 	bestEffortLedgerPath,
 	diffVolatileFieldOverwrites,
+	isExternalCardVariablePath,
 	readLedgerPathArray,
 	readOptionalStoryTime,
 } from "./gateway.js";
@@ -24,10 +27,11 @@ import {
 	assertLedgerConfidence,
 	validateLedgerDiff,
 } from "./schema.js";
-import type {
-	FloorProposals,
-	SettlerProposal,
-	WindowFloor,
+import {
+	type FloorProposals,
+	type SettlerProposal,
+	type WindowFloor,
+	readSettlementFloorProse,
 } from "./settle-prompt.js";
 import type { LedgerRepair } from "./settlement.js";
 
@@ -103,41 +107,36 @@ export function resolveWindowEntities(
 	proposals: ReadonlyMap<string, FloorProposals>,
 ): EntityResolution {
 	const occurrences: EntityOccurrence[] = [];
+	const pushRefs = (
+		path: readonly string[],
+		nodeId: string,
+		modelDirect: boolean,
+	) => {
+		for (const ref of entityReferences(path)) {
+			occurrences.push({
+				kind: ref.kind,
+				name: path[ref.index] as string,
+				nodeId,
+				modelDirect,
+			});
+		}
+	};
 	for (const floor of floors) {
 		for (const covered of floor.covered) {
-			if (covered.op !== "set") continue;
-			for (const ref of entityReferences(covered.path)) {
-				occurrences.push({
-					kind: ref.kind,
-					name: covered.path[ref.index] as string,
-					nodeId: floor.nodeId,
-					modelDirect: true,
-				});
-			}
+			if (covered.op === "set") pushRefs(covered.path, floor.nodeId, true);
 		}
 		for (const raw of proposals.get(floor.nodeId)?.diffs ?? []) {
 			const path = proposalPathForResolution(raw);
-			if (path === null) continue;
-			for (const ref of entityReferences(path)) {
-				occurrences.push({
-					kind: ref.kind,
-					name: path[ref.index] as string,
-					nodeId: floor.nodeId,
-					modelDirect: false,
-				});
-			}
+			if (path !== null) pushRefs(path, floor.nodeId, false);
 		}
 	}
 	const groups = new Map<string, EntityOccurrence[]>();
-	for (const occurrence of occurrences) {
-		if (normalizeEntityName(occurrence.name).length === 0) continue;
-		const key = entityKey(occurrence.kind, occurrence.name);
+	for (const occ of occurrences) {
+		if (normalizeEntityName(occ.name).length === 0) continue;
+		const key = entityKey(occ.kind, occ.name);
 		const group = groups.get(key);
-		if (group === undefined) {
-			groups.set(key, [occurrence]);
-		} else {
-			group.push(occurrence);
-		}
+		if (group === undefined) groups.set(key, [occ]);
+		else group.push(occ);
 	}
 	const canonical = new Map<string, string>();
 	const promoted: NewEntityInput[] = [];
@@ -145,13 +144,13 @@ export function resolveWindowEntities(
 		const first = group[0] as EntityOccurrence;
 		const known = store
 			.resolveEntities(first.name, { storyId })
-			.find((entity) => entity.kind === first.kind);
+			.find((e) => e.kind === first.kind);
 		if (known !== undefined) {
 			canonical.set(key, known.name);
 			continue;
 		}
 		canonical.set(key, first.name);
-		const modelDirect = group.some((occurrence) => occurrence.modelDirect);
+		const modelDirect = group.some((o) => o.modelDirect);
 		if (modelDirect || group.length >= 2) {
 			promoted.push({
 				storyId,
@@ -164,29 +163,23 @@ export function resolveWindowEntities(
 	return { canonical, promoted };
 }
 
-/** 台账路径里的人物、地点、物品名称各在哪个路径段。 */
 function entityReferences(
 	path: readonly string[],
 ): readonly { readonly kind: EntityKind; readonly index: number }[] {
-	switch (path[0]) {
-		case "character":
-			return path.length >= 2 ? [{ kind: "character", index: 1 }] : [];
-		case "relation":
-			return path.length >= 3
-				? [
-						{ kind: "character", index: 1 },
-						{ kind: "character", index: 2 },
-					]
-				: [];
-		case "item":
-			return path.length >= 2 ? [{ kind: "item", index: 1 }] : [];
-		case "scene":
-			return path.length >= 3 && path[1] === "places"
-				? [{ kind: "location", index: 2 }]
-				: [];
-		default:
-			return [];
+	if (path[0] === "character" && path.length >= 2)
+		return [{ kind: "character", index: 1 }];
+	if (path[0] === "relation" && path.length >= 3) {
+		return [
+			{ kind: "character", index: 1 },
+			{ kind: "character", index: 2 },
+		];
 	}
+	if (path[0] === "item" && path.length >= 2)
+		return [{ kind: "item", index: 1 }];
+	if (path[0] === "scene" && path.length >= 3 && path[1] === "places") {
+		return [{ kind: "location", index: 2 }];
+	}
+	return [];
 }
 
 function canonicalizePath(
@@ -196,9 +189,7 @@ function canonicalizePath(
 	const next = [...path];
 	for (const ref of entityReferences(path)) {
 		const name = canonical.get(entityKey(ref.kind, path[ref.index] as string));
-		if (name !== undefined) {
-			next[ref.index] = name;
-		}
+		if (name !== undefined) next[ref.index] = name;
 	}
 	return next;
 }
@@ -207,21 +198,16 @@ function entityKey(kind: EntityKind, name: string): string {
 	return `${kind}\u0000${normalizeEntityName(name)}`;
 }
 
-/** 只从可以读出路径的 set 提案里收集实体名称；不合法条目留给校验拒绝。 */
 function proposalPathForResolution(value: unknown): readonly string[] | null {
-	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+	if (typeof value !== "object" || value === null || Array.isArray(value))
 		return null;
-	}
 	const record = value as Record<string, unknown>;
 	if (record.op !== "set") return null;
 	const path = record.path;
 	if (!Array.isArray(path) || path.length === 0) return null;
-	if (
-		!path.every((segment) => typeof segment === "string" && segment.length > 0)
-	) {
-		return null;
-	}
-	return path as readonly string[];
+	return path.every((s) => typeof s === "string" && s.length > 0)
+		? (path as readonly string[])
+		: null;
 }
 
 /** 沿路径已经生效的知情条目，按知情者与 factId 去重。 */
@@ -232,10 +218,12 @@ export function collectKnowledgeFacts(snapshot: JsonObject): Set<string> {
 	for (const [knower, entries] of Object.entries(knowledge)) {
 		if (!isJsonObject(entries)) continue;
 		for (const entry of Object.values(entries)) {
-			if (!isJsonObject(entry)) continue;
-			const factId = entry.factId;
-			if (typeof factId === "string" && factId.length > 0) {
-				facts.add(knowledgeKey(knower, factId));
+			if (
+				isJsonObject(entry) &&
+				typeof entry.factId === "string" &&
+				entry.factId.length > 0
+			) {
+				facts.add(`${knower}\u0000${entry.factId}`);
 			}
 		}
 	}
@@ -247,17 +235,13 @@ function knowledgeFactKey(diff: SettlerProposal["diff"]): string | null {
 		diff.op !== "set" ||
 		diff.path[0] !== "knowledge" ||
 		diff.path.length !== 3
-	) {
+	)
 		return null;
-	}
 	if (!isJsonObject(diff.value)) return null;
 	const factId = diff.value.factId;
-	if (typeof factId !== "string" || factId.length === 0) return null;
-	return knowledgeKey(diff.path[1] as string, factId);
-}
-
-function knowledgeKey(knower: string, factId: string): string {
-	return `${knower}\u0000${factId}`;
+	return typeof factId === "string" && factId.length > 0
+		? `${diff.path[1] as string}\u0000${factId}`
+		: null;
 }
 
 /**
@@ -298,7 +282,9 @@ export function planFloor(
 	const conflictPaths = new Set(
 		conflictRepairs.map((repair) => JSON.stringify(repair.path)),
 	);
+	const floorProse = readSettlementFloorProse(floor.raw);
 	const conflicting = new Map<string, SettlerProposal["diff"]>();
+	const droppedExternal: LedgerRepair[] = [];
 	const rewrites: LedgerRepair[] = [];
 	const rejections: LedgerRepair[] = [];
 	if (proposals?.beatCompletedError != null) {
@@ -327,20 +313,27 @@ export function planFloor(
 		]);
 		for (const item of expanded) {
 			const path = item.path;
+			if (isExternalCardVariablePath(path)) {
+				droppedExternal.push({
+					path,
+					action: "delete",
+					reason: `${EXTERNAL_CARD_VAR_DROP_REASON}：${path.join(".")}`,
+				});
+				continue;
+			}
 			const key = JSON.stringify(path);
 			const isLocked = findLockingPrefix(path, lockedPaths) !== null;
 			if (!isLocked && covered.has(key)) continue;
-			// v5 §3.5：引文只用来定位，对不上照样按楼层锚点写入；「谁得知了什么」
-			// 例外，原文里没有得知经过就是泄密。
+			// 「谁得知了什么」必须在正文里有逐字出处，缺少或对不上即按泄密拒绝。
 			if (
 				path[0] === "knowledge" &&
-				item.sourceQuote !== null &&
-				!quoteMatches(floor.raw, item.sourceQuote)
+				(item.sourceQuote === null ||
+					!quoteMatches(floorProse, item.sourceQuote))
 			) {
 				rejections.push({
 					path,
 					action: "delete",
-					reason: `${label}：让未知情者知道了秘密，原文里没有得知的经过`,
+					reason: `${label}：${SECRET_LEAK_REASON}`,
 				});
 				continue;
 			}
@@ -393,24 +386,26 @@ export function planFloor(
 		return [{ path: repair.path, reason: repair.reason, diff }];
 	});
 	const beatCompleted = proposals === null ? null : proposals.beatCompleted;
-	if (rejections.length > 0) {
-		return {
-			nodeId: floor.nodeId,
-			diffs: [],
-			deleteIds,
-			repairs: [...existingRepairs, ...conflictRepairs, ...rejections],
-			conflictFacts,
-			rejected: true,
-			beatCompleted,
-		};
-	}
+	const rejected = rejections.length > 0;
 	return {
 		nodeId: floor.nodeId,
-		diffs: [...accepted.values()],
+		diffs: rejected ? [] : [...accepted.values()],
 		deleteIds,
-		repairs: [...existingRepairs, ...rewrites, ...conflictRepairs],
+		repairs: rejected
+			? [
+					...existingRepairs,
+					...droppedExternal,
+					...conflictRepairs,
+					...rejections,
+				]
+			: [
+					...existingRepairs,
+					...droppedExternal,
+					...rewrites,
+					...conflictRepairs,
+				],
 		conflictFacts,
-		rejected: false,
+		rejected,
 		beatCompleted,
 	};
 }
@@ -423,19 +418,16 @@ function readProposal(value: unknown, label: string): SettlerProposal {
 	if (op !== "set" && op !== "delete") {
 		throw new Error(`${label}.op 只能是 set 或 delete，收到 ${String(op)}`);
 	}
-	if (op === "delete" && Object.hasOwn(record, "value")) {
+	if (op === "delete" && Object.hasOwn(record, "value"))
 		throw new Error(`${label} 的 delete 不能带 value`);
-	}
-	if (op === "set" && !Object.hasOwn(record, "value")) {
+	if (op === "set" && !Object.hasOwn(record, "value"))
 		throw new Error(`${label} 的 set 必须带 value`);
-	}
 	const confidence = assertLedgerConfidence(
 		record.confidence,
 		`${label}.confidence`,
 	);
-	if (confidence === null) {
+	if (confidence === null)
 		throw new Error(`${label}.confidence 必须是 0 到 1 的数字`);
-	}
 	return {
 		diff: {
 			path,
@@ -451,9 +443,8 @@ function readProposal(value: unknown, label: string): SettlerProposal {
 
 function readReason(value: unknown, label: string): string | null {
 	if (value === undefined || value === null) return null;
-	if (typeof value !== "string" || value.trim().length === 0) {
+	if (typeof value !== "string" || value.trim().length === 0)
 		throw new Error(`${label} 必须是非空字符串`);
-	}
 	return value;
 }
 
@@ -463,10 +454,18 @@ function rewriteClueStatus(
 	repairs: LedgerRepair[],
 ): SettlerProposal["diff"] {
 	const { path, op, value } = proposal;
-	if (op !== "set" || path.length !== 3) return proposal;
-	if (path[0] !== "clue" || path[2] !== "status") return proposal;
-	if (typeof value !== "string") return proposal;
-	if ((CLUE_STATUSES as readonly string[]).includes(value)) return proposal;
+	if (
+		op !== "set" ||
+		path.length !== 3 ||
+		path[0] !== "clue" ||
+		path[2] !== "status"
+	)
+		return proposal;
+	if (
+		typeof value !== "string" ||
+		(CLUE_STATUSES as readonly string[]).includes(value)
+	)
+		return proposal;
 	const mapped = CLUE_STATUS_ALIASES[value];
 	if (mapped === undefined) return proposal;
 	repairs.push({

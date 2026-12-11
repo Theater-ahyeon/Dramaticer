@@ -382,11 +382,11 @@ describe("P1a/06：后台确定性重算与从节点重放（ADD-only 代次隔�
 								nodeId: n3,
 								diffs: [
 									{
-										path: ["mvu", "hp"],
+										path: ["character", "林晚", "status"],
 										op: "set",
-										value: 42,
+										value: "重放新状态",
 										confidence: 0.9,
-										reason: "重放新生命值",
+										reason: "重放新状态",
 									},
 								],
 								conflicts: [],
@@ -432,7 +432,10 @@ describe("P1a/06：后台确定性重算与从节点重放（ADD-only 代次隔�
 		]);
 		expect(store.getEventsForNode(n2)).toEqual([]);
 		expect(store.getStateDiffs(n2)).toEqual([]);
-		expect(store.getStateSnapshot(n3).state).toEqual({ mvu: { hp: 42 } });
+		expect(store.getStateSnapshot(n3).state).toEqual({
+			mvu: { hp: 100 },
+			character: { 林晚: { status: "重放新状态" } },
+		});
 
 		// 物理检查 memory_events 表：旧行全部原样保留（ADD-only / I4）
 		const rawRows = readRawEventRows(path, "s1");

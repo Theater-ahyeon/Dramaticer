@@ -35,9 +35,7 @@ import {
 	type JsonObject,
 	type JsonValue,
 	assertJsonValue,
-	assertPlainObject,
 	isJsonObject,
-	rejectUnknownKeys,
 } from "../json.js";
 import { readStateValue } from "../state.js";
 import type {
@@ -49,13 +47,44 @@ import type {
 import {
 	VOLATILE_CHARACTER_FIELDS,
 	type VolatileCharacterField,
+	isLedgerNamespace,
 	validateLedgerDiff,
 } from "./schema.js";
 
-/**
- * 统一受守结算网关依赖的最小窄端口集合（零 StoryStore 依赖，避免引入环边）。
- * `StoryStore` 与事务作用域包装对象天然在结构上满足此契约。
- */
+const CORE_NATIVE_LEDGER_NAMESPACES: ReadonlySet<string> = new Set([
+	"character",
+	"relation",
+	"item",
+	"scene",
+	"time",
+	"clue",
+	"knowledge",
+	"userWill",
+	"rule",
+]);
+export const LLM_EXTRACTOR_LEDGER_WRITERS: ReadonlySet<string> = new Set([
+	"settle",
+	"scene_log",
+	"gap_pass",
+]);
+export const DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE =
+	"dropped_external_namespace_write";
+export const EXTERNAL_CARD_VAR_DROP_REASON =
+	"dropped_external_namespace_write：外部卡片变量命名空间仅由确定性卡片插件写入，LLM 后台抽取器写入已丢弃";
+
+export function isExternalCardVariablePath(path: readonly string[]): boolean {
+	const ns = path[0];
+	return (
+		typeof ns === "string" &&
+		isLedgerNamespace(ns) &&
+		!CORE_NATIVE_LEDGER_NAMESPACES.has(ns)
+	);
+}
+
+export function isLlmExtractorLedgerWriter(writer: string): boolean {
+	return LLM_EXTRACTOR_LEDGER_WRITERS.has(writer);
+}
+
 export interface LedgerGatewayStore {
 	readonly ports: {
 		readonly ledgerDiffs: LedgerDiffsPort;
@@ -68,7 +97,8 @@ export type GuardedLedgerRejectionCode =
 	| "player_lock"
 	| "scope_violation"
 	| "priority_conflict"
-	| "validation";
+	| "validation"
+	| "dropped_external_namespace_write";
 
 export interface GuardedLedgerProposal {
 	readonly nodeId?: string;
@@ -107,9 +137,7 @@ export interface GuardedLedgerCommitOptions extends LedgerWriteScope {
 	readonly proposals: readonly GuardedLedgerProposal[];
 	readonly recordRejections?: boolean;
 	readonly onRejection?: (rejection: GuardedLedgerRejection) => void;
-	/** 可选显式传入的数值护栏规则；缺省时从当前故事配置自动读取。 */
 	readonly numericBounds?: LedgerNumericBoundsMap;
-	/** 可选预加载的父楼层快照（键为待写入的 nodeId），用于单轮最大变动幅校验。 */
 	readonly previousSnapshots?: ReadonlyMap<string, JsonObject>;
 	readonly onClamp?: (event: LedgerNumericClampEvent) => void;
 }
@@ -125,7 +153,6 @@ export interface LedgerBoundsKvStore {
 	setStoryValue(storyId: string, key: string, value: JsonValue | null): void;
 }
 
-/** 读取故事级 0-LLM 数值台账护栏规则表；未配置时返回空对象。 */
 export function readStoryLedgerNumericBounds(
 	store: Pick<LedgerBoundsKvStore, "getStoryValue">,
 	storyId: string,
@@ -135,7 +162,6 @@ export function readStoryLedgerNumericBounds(
 	);
 }
 
-/** 校验并保存故事级 0-LLM 数值台账护栏规则表；空对象表示清除全部约束。 */
 export function writeStoryLedgerNumericBounds(
 	store: Pick<LedgerBoundsKvStore, "setStoryValue">,
 	storyId: string,
@@ -163,12 +189,10 @@ const PRIORITY_RANK: Readonly<Record<LedgerWritePriority, number>> = {
 	rule_extension: 2,
 	background_settler: 3,
 };
-
 const VOLATILE_FIELD_SET: ReadonlySet<string> = new Set(
 	VOLATILE_CHARACTER_FIELDS,
 );
 
-/** 返回四级静态优先级序号（数值越小优先级越高）。 */
 export function ledgerPriorityRank(priority: LedgerWritePriority): number {
 	return PRIORITY_RANK[priority];
 }
@@ -193,14 +217,7 @@ interface ResolvedProposal {
 	readonly writer: string;
 }
 
-/**
- * 唯一受守台账落盘网关（§2.2、I12、I16）：
- * 1. 领域中性的前缀写域隔离（allowedPrefixes，零特定生态概念）；
- * 2. 统一 schema 校验（validateLedgerDiff）；
- * 3. 当前分支祖先路径 `player_edits` 玩家锁前缀含子树绝对否决；
- * 4. 四级静态优先级仲裁（player_lock > player_edit > rule_extension > background_settler）；
- * 5. 拒绝条目写入 `memory_rejections` 并返回结构化 `{ accepted, rejected }` 供 Trace 与修复记录消费。
- */
+/** 唯一受守台账落盘网关（§2.2、I12、I16）：写域隔离、D10 外部命名空间拦截、schema 校验、玩家锁否决、优先级仲裁与数值护栏。 */
 export function commitGuardedLedgerWrites(
 	store: LedgerGatewayStore,
 	options: GuardedLedgerCommitOptions,
@@ -229,8 +246,8 @@ export function commitGuardedLedgerWrites(
 		if (paths === undefined) {
 			paths = store.ports.ledgerDiffs
 				.getStateDiffs(nodeId)
-				.filter((diff) => diff.source === "player")
-				.map((diff) => diff.path);
+				.filter((d) => d.source === "player")
+				.map((d) => d.path);
 			playerPathsByNode.set(nodeId, paths);
 		}
 		return paths;
@@ -257,6 +274,12 @@ export function commitGuardedLedgerWrites(
 			source,
 			writer,
 		};
+		const reject = (
+			path: readonly string[],
+			code: GuardedLedgerRejectionCode,
+			reason: string,
+			extra?: Pick<GuardedLedgerRejection, "lockingPrefix" | "winnerPriority">,
+		) => rejected.push({ ...baseMeta, ...extra, path, code, reason });
 
 		let path: readonly string[];
 		try {
@@ -269,16 +292,10 @@ export function commitGuardedLedgerWrites(
 			if (proposal.op === "delete" && proposal.value !== undefined) {
 				throw new Error(`写入[${index}] 的 delete 不能带 value`);
 			}
-			if (proposal.op === "set") {
+			if (proposal.op === "set")
 				assertJsonValue(proposal.value, `写入[${index}] 的值`);
-			}
 		} catch (error) {
-			rejected.push({
-				...baseMeta,
-				path: bestEffortLedgerPath(proposal),
-				code: "validation",
-				reason: errorMessage(error),
-			});
+			reject(bestEffortLedgerPath(proposal), "validation", errorMessage(error));
 			continue;
 		}
 
@@ -287,12 +304,22 @@ export function commitGuardedLedgerWrites(
 			proposal.allowedPrefixes,
 		]);
 		if (scopeError !== null) {
-			rejected.push({
-				...baseMeta,
+			reject(
 				path,
-				code: "scope_violation",
-				reason: `写入路径 ${path.join(".")} 超出允许写域前缀 ${JSON.stringify(scopeError)}，${writer} 的写入被拒绝`,
-			});
+				"scope_violation",
+				`写入路径 ${path.join(".")} 超出允许写域前缀 ${JSON.stringify(scopeError)}，${writer} 的写入被拒绝`,
+			);
+			continue;
+		}
+		if (
+			isLlmExtractorLedgerWriter(writer) &&
+			isExternalCardVariablePath(path)
+		) {
+			reject(
+				path,
+				DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE,
+				`${EXTERNAL_CARD_VAR_DROP_REASON}（writer=${writer}，path=${path.join(".")}）`,
+			);
 			continue;
 		}
 
@@ -306,41 +333,32 @@ export function commitGuardedLedgerWrites(
 				confidence: proposal.confidence,
 			});
 		} catch (error) {
-			rejected.push({
-				...baseMeta,
-				path,
-				code: "validation",
-				reason: errorMessage(error),
-			});
+			reject(path, "validation", errorMessage(error));
 			continue;
 		}
 
-		// 1 级：祖先路径玩家锁（路径前缀含子树与反向整对象覆写一律否决）。
 		if (ledgerPriorityRank(priority) > PRIORITY_RANK.player_lock) {
 			const lockingPrefix = findLockingPrefix(path, getLocked(nodeId));
 			if (lockingPrefix !== null) {
-				rejected.push({
-					...baseMeta,
+				reject(
 					path,
-					code: "player_lock",
-					lockingPrefix,
-					reason: `与玩家锁定的事实 ${lockingPrefix.join(".")} 冲突，${writer} 的写入被拒绝`,
-				});
+					"player_lock",
+					`与玩家锁定的事实 ${lockingPrefix.join(".")} 冲突，${writer} 的写入被拒绝`,
+					{ lockingPrefix },
+				);
 				continue;
 			}
 		}
 
-		// 2 级：同楼层已落盘的玩家手动编辑优先于规则扩展与后台结算器。
 		if (ledgerPriorityRank(priority) > PRIORITY_RANK.player_edit) {
 			const editPrefix = findLockingPrefix(path, getPlayerPaths(nodeId));
 			if (editPrefix !== null) {
-				rejected.push({
-					...baseMeta,
+				reject(
 					path,
-					code: "priority_conflict",
-					winnerPriority: "player_edit",
-					reason: `与本楼层玩家手动编辑 ${editPrefix.join(".")} 冲突（player_edit > ${priority}），${writer} 的写入被拒绝`,
-				});
+					"priority_conflict",
+					`与本楼层玩家手动编辑 ${editPrefix.join(".")} 冲突（player_edit > ${priority}），${writer} 的写入被拒绝`,
+					{ winnerPriority: "player_edit" },
+				);
 				continue;
 			}
 		}
@@ -374,79 +392,48 @@ export function commitGuardedLedgerWrites(
 		return resolved;
 	};
 	const clamped: LedgerNumericClampEvent[] = [];
+	const recordClamp =
+		options.recordRejections !== false &&
+		store.recordMemoryRejection !== undefined
+			? (rec: MemoryRejectionRecord) => store.recordMemoryRejection?.(rec)
+			: undefined;
 	const diffs: NewStateDiff[] = winners.map((item) => {
-		let value = item.value;
-		let reason = item.reason;
-		if (
+		const clampedResult =
 			hasBounds &&
 			item.op === "set" &&
-			typeof value === "number" &&
-			Number.isFinite(value) &&
 			ledgerPriorityRank(item.priority) > PRIORITY_RANK.player_edit
-		) {
-			const matched = matchLedgerNumericBound(item.path, bounds);
-			if (matched !== null) {
-				const prevRaw = readStateValue(
-					getPreviousSnapshot(item.nodeId),
-					item.path,
-				);
-				const prevNumber =
-					typeof prevRaw === "number" && Number.isFinite(prevRaw)
-						? prevRaw
-						: undefined;
-				const outcome = clampLedgerNumericValue({
-					path: item.path,
-					proposedValue: value,
-					previousValue: prevNumber,
-					pattern: matched.pattern,
-					bound: matched.bound,
-				});
-				if (outcome.clamped && outcome.reason !== null) {
-					const clampEvent: LedgerNumericClampEvent = {
+				? applyNumericClampIfMatched({
+						storyId: options.storyId,
 						nodeId: item.nodeId,
 						path: item.path,
-						pattern: matched.pattern,
-						originalValue: value,
-						clampedValue: outcome.value,
-						previousValue: prevNumber ?? null,
-						bound: matched.bound,
+						value: item.value,
+						reason: item.reason,
 						writer: item.writer,
-						reason: outcome.reason,
-					};
-					value = outcome.value;
-					reason =
-						reason === null || reason.length === 0
-							? outcome.reason
-							: `${reason}；${outcome.reason}`;
-					clamped.push(clampEvent);
-					options.onClamp?.(clampEvent);
-					store.ports.ledgerDiffs.notifyLedgerClamp?.(clampEvent);
-					if (
-						options.recordRejections !== false &&
-						store.recordMemoryRejection !== undefined
-					) {
-						store.recordMemoryRejection({
-							storyId: options.storyId,
-							nodeId: item.nodeId,
-							kind: "state_clamp",
-							text: `${item.path.join(".")} ← ${clampEvent.originalValue} → ${clampEvent.clampedValue}`,
-							reason: outcome.reason,
-						});
-					}
-				}
-			}
-		}
+						bounds,
+						getPreviousSnapshot: () => getPreviousSnapshot(item.nodeId),
+						recordMemoryRejection: recordClamp,
+						onClamp: (ev) => {
+							clamped.push(ev);
+							options.onClamp?.(ev);
+							store.ports.ledgerDiffs.notifyLedgerClamp?.(ev);
+						},
+					})
+				: null;
 		const common = {
 			storyId: options.storyId,
 			nodeId: item.nodeId,
 			path: item.path,
-			reason,
+			reason: clampedResult ? clampedResult.reason : item.reason,
 			source: item.source,
 			storyTime: item.storyTime,
 			confidence: item.confidence,
 		};
 		return item.op === "set"
-			? { ...common, op: "set", value }
+			? {
+					...common,
+					op: "set",
+					value: clampedResult ? clampedResult.value : item.value,
+				}
 			: { ...common, op: "delete" };
 	});
 	for (const rejection of rejected) {
@@ -459,7 +446,10 @@ export function commitGuardedLedgerWrites(
 			store.recordMemoryRejection({
 				storyId: options.storyId,
 				nodeId: rejection.nodeId,
-				kind: "state",
+				kind:
+					rejection.code === DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE
+						? DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE
+						: "state",
 				text: `${rejection.path.join(".")} ← ${rejection.op === "set" ? formatRejectedValue(rejection.value) : "删除"}`,
 				reason: rejection.reason,
 			});
@@ -470,10 +460,62 @@ export function commitGuardedLedgerWrites(
 	return { accepted, rejected, clamped };
 }
 
-/**
- * 对单楼模型直接产出的 `NewStateDiff` 列表执行与结算网关一致的 0-LLM 数值护栏钳制，
- * 供回合提交路径使用并产出结构化 `LedgerNumericClampEvent` 写入 Trace 与审计日志。
- */
+function applyNumericClampIfMatched(input: {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly path: readonly string[];
+	readonly value: unknown;
+	readonly reason: string | null | undefined;
+	readonly writer: string;
+	readonly bounds: LedgerNumericBoundsMap;
+	readonly getPreviousSnapshot: () => JsonObject;
+	readonly recordMemoryRejection?: (record: MemoryRejectionRecord) => void;
+	readonly onClamp: (event: LedgerNumericClampEvent) => void;
+}): { readonly value: number; readonly reason: string } | null {
+	if (typeof input.value !== "number" || !Number.isFinite(input.value))
+		return null;
+	const matched = matchLedgerNumericBound(input.path, input.bounds);
+	if (matched === null) return null;
+	const prevRaw = readStateValue(input.getPreviousSnapshot(), input.path);
+	const prevNumber =
+		typeof prevRaw === "number" && Number.isFinite(prevRaw)
+			? prevRaw
+			: undefined;
+	const outcome = clampLedgerNumericValue({
+		path: input.path,
+		proposedValue: input.value,
+		previousValue: prevNumber,
+		pattern: matched.pattern,
+		bound: matched.bound,
+	});
+	if (!outcome.clamped || outcome.reason === null) return null;
+	const event: LedgerNumericClampEvent = {
+		nodeId: input.nodeId,
+		path: input.path,
+		pattern: matched.pattern,
+		originalValue: input.value,
+		clampedValue: outcome.value,
+		previousValue: prevNumber ?? null,
+		bound: matched.bound,
+		writer: input.writer,
+		reason: outcome.reason,
+	};
+	input.onClamp(event);
+	input.recordMemoryRejection?.({
+		storyId: input.storyId,
+		nodeId: input.nodeId,
+		kind: "state_clamp",
+		text: `${input.path.join(".")} ← ${event.originalValue} → ${event.clampedValue}`,
+		reason: outcome.reason,
+	});
+	const nextReason =
+		input.reason === undefined || input.reason === null || input.reason === ""
+			? outcome.reason
+			: `${input.reason}；${outcome.reason}`;
+	return { value: outcome.value, reason: nextReason };
+}
+
+/** 对单楼模型直接产出的 `NewStateDiff` 列表执行与结算网关一致的 0-LLM 数值护栏钳制。 */
 export function clampStateDiffInputs(
 	ledgerDiffs: Pick<
 		LedgerDiffsPort,
@@ -500,105 +542,59 @@ export function clampStateDiffInputs(
 		return { diffs: [...input.diffs], clamped: [] };
 	}
 	let previousSnapshot: JsonObject | null = null;
-	const getPrevious = (): JsonObject => {
-		if (previousSnapshot === null) {
-			previousSnapshot =
-				ledgerDiffs.getPreviousStateSnapshot?.(input.nodeId)?.state ?? {};
-		}
+	const getPreviousSnapshot = (): JsonObject => {
+		previousSnapshot ??=
+			ledgerDiffs.getPreviousStateSnapshot?.(input.nodeId)?.state ?? {};
 		return previousSnapshot;
 	};
 	const clamped: LedgerNumericClampEvent[] = [];
-	const out: NewStateDiff[] = input.diffs.map((diff) => {
-		if (
-			diff.source === "player" ||
-			diff.op !== "set" ||
-			typeof diff.value !== "number" ||
-			!Number.isFinite(diff.value)
-		) {
-			return diff;
-		}
-		const matched = matchLedgerNumericBound(diff.path, bounds);
-		if (matched === null) return diff;
-		const prevRaw = readStateValue(getPrevious(), diff.path);
-		const prevNumber =
-			typeof prevRaw === "number" && Number.isFinite(prevRaw)
-				? prevRaw
-				: undefined;
-		const outcome = clampLedgerNumericValue({
-			path: diff.path,
-			proposedValue: diff.value,
-			previousValue: prevNumber,
-			pattern: matched.pattern,
-			bound: matched.bound,
-		});
-		if (!outcome.clamped || outcome.reason === null) return diff;
-		const event: LedgerNumericClampEvent = {
-			nodeId: diff.nodeId,
-			path: diff.path,
-			pattern: matched.pattern,
-			originalValue: diff.value,
-			clampedValue: outcome.value,
-			previousValue: prevNumber ?? null,
-			bound: matched.bound,
-			writer: input.writer,
-			reason: outcome.reason,
-		};
-		clamped.push(event);
-		input.recordMemoryRejection?.({
+	const out = input.diffs.map((diff) => {
+		if (diff.source === "player" || diff.op !== "set") return diff;
+		const res = applyNumericClampIfMatched({
 			storyId: input.storyId,
 			nodeId: diff.nodeId,
-			kind: "state_clamp",
-			text: `${diff.path.join(".")} ← ${event.originalValue} → ${event.clampedValue}`,
-			reason: outcome.reason,
+			path: diff.path,
+			value: diff.value,
+			reason: diff.reason,
+			writer: input.writer,
+			bounds,
+			getPreviousSnapshot,
+			recordMemoryRejection: input.recordMemoryRejection,
+			onClamp: (ev) => clamped.push(ev),
 		});
-		const nextReason =
-			diff.reason === undefined || diff.reason === null || diff.reason === ""
-				? outcome.reason
-				: `${diff.reason}；${outcome.reason}`;
-		return { ...diff, value: outcome.value, reason: nextReason };
+		return res === null
+			? diff
+			: { ...diff, value: res.value, reason: res.reason };
 	});
 	return { diffs: out, clamped };
 }
 
-/**
- * 后台易变角色状态域全量覆写差分器（§2.2）：
- * 对比后台结算器/场记给出的易变字段完整新值与上一楼快照，自动去重无变化写入，
- * 并将 `character.<id>.injuries` 的稳定键字典展开为精准叶字段 `set`/`delete`，
- * 防止旧伤势、旧衣着等易变字段叠加残留，同时保持单条 `injuries.<slug>` 独立锁粒度。
- */
 export function diffVolatileFieldOverwrites<T extends VolatileFieldProposal>(
 	previousSnapshot: JsonObject,
 	proposals: readonly T[],
 ): T[] {
 	const result: T[] = [];
-	for (const proposal of proposals) {
-		const { path, op } = proposal;
+	for (const p of proposals) {
+		const { path, op } = p;
 		const field = path[0] === "character" && path.length >= 3 ? path[2] : null;
 		if (field === null || !isVolatileCharacterField(field)) {
-			result.push(proposal);
+			result.push(p);
 			continue;
 		}
 		if (path.length === 3 && field === "injuries" && op === "set") {
 			const prev = readStateValue(previousSnapshot, path);
-			if (isNonEmptyStringMap(proposal.value)) {
-				appendKeyedInjuriesDiff(result, prev, proposal, proposal.value);
-				continue;
-			}
-			if (!jsonDeepEqual(prev, proposal.value)) result.push(proposal);
+			if (isNonEmptyStringMap(p.value))
+				appendKeyedInjuriesDiff(result, prev, p, p.value);
+			else if (!jsonDeepEqual(prev, p.value)) result.push(p);
 			continue;
 		}
 		if (path.length === 3 || (path.length === 4 && field === "injuries")) {
 			const prev = readStateValue(previousSnapshot, path);
-			if (
-				op === "delete"
-					? prev !== undefined
-					: !jsonDeepEqual(prev, proposal.value)
-			) {
-				result.push(proposal);
-			}
+			if (op === "delete" ? prev !== undefined : !jsonDeepEqual(prev, p.value))
+				result.push(p);
 			continue;
 		}
-		result.push(proposal);
+		result.push(p);
 	}
 	return result;
 }
@@ -608,47 +604,49 @@ function arbitrateBatchPriority(
 	rejected: GuardedLedgerRejection[],
 ): ResolvedProposal[] {
 	const byNode = new Map<string, ResolvedProposal[]>();
-	for (const candidate of candidates) {
-		const list = byNode.get(candidate.nodeId);
-		if (list === undefined) byNode.set(candidate.nodeId, [candidate]);
-		else list.push(candidate);
+	for (const c of candidates) {
+		const list = byNode.get(c.nodeId);
+		if (list === undefined) byNode.set(c.nodeId, [c]);
+		else list.push(c);
 	}
 	const winners: ResolvedProposal[] = [];
 	for (const list of byNode.values()) {
-		for (const candidate of list) {
-			const rank = ledgerPriorityRank(candidate.priority);
+		for (const c of list) {
+			const rank = ledgerPriorityRank(c.priority);
 			let winner: ResolvedProposal | null = null;
-			for (const other of list) {
-				if (other === candidate || !pathsOverlap(candidate.path, other.path)) {
-					continue;
-				}
-				const otherRank = ledgerPriorityRank(other.priority);
+			for (const o of list) {
 				if (
-					otherRank < rank &&
-					(winner === null || otherRank < ledgerPriorityRank(winner.priority))
+					o === c ||
+					(!isPathPrefix(c.path, o.path) && !isPathPrefix(o.path, c.path))
+				)
+					continue;
+				const oRank = ledgerPriorityRank(o.priority);
+				if (
+					oRank < rank &&
+					(winner === null || oRank < ledgerPriorityRank(winner.priority))
 				) {
-					winner = other;
+					winner = o;
 				}
 			}
 			if (winner !== null) {
 				rejected.push({
-					nodeId: candidate.nodeId,
-					path: candidate.path,
-					op: candidate.op,
-					...(candidate.op === "set" ? { value: candidate.value } : {}),
-					priority: candidate.priority,
-					source: candidate.source,
-					writer: candidate.writer,
+					nodeId: c.nodeId,
+					path: c.path,
+					op: c.op,
+					...(c.op === "set" ? { value: c.value } : {}),
+					priority: c.priority,
+					source: c.source,
+					writer: c.writer,
 					code: "priority_conflict",
 					winnerPriority: winner.priority,
-					reason: `与同楼层更高优先级写入（${winner.priority} > ${candidate.priority}）冲突，${candidate.writer} 的写入被拒绝`,
+					reason: `与同楼层更高优先级写入（${winner.priority} > ${c.priority}）冲突，${c.writer} 的写入被拒绝`,
 				});
 			} else {
-				winners.push(candidate);
+				winners.push(c);
 			}
 		}
 	}
-	return winners.sort((left, right) => left.index - right.index);
+	return winners.sort((l, r) => l.index - r.index);
 }
 
 function appendKeyedInjuriesDiff<T extends VolatileFieldProposal>(
@@ -688,12 +686,10 @@ function findScopeViolation(
 	path: readonly string[],
 	scopes: readonly (readonly string[] | undefined)[],
 ): readonly string[] | null {
-	for (const scope of scopes) {
-		if (scope !== undefined && !isPathAllowedByPrefixes(path, scope)) {
-			return scope;
-		}
-	}
-	return null;
+	return (
+		scopes.find((s) => s !== undefined && !isPathAllowedByPrefixes(path, s)) ??
+		null
+	);
 }
 
 function resolvePriority(
@@ -715,30 +711,26 @@ function defaultSourceForPriority(priority: LedgerWritePriority): LedgerSource {
 		: "settler";
 }
 
-function pathsOverlap(a: readonly string[], b: readonly string[]): boolean {
-	return isPathPrefix(a, b) || isPathPrefix(b, a);
-}
-
 function isNonEmptyStringMap(
 	value: unknown,
 ): value is Readonly<Record<string, string>> {
-	if (!isJsonObject(value)) return false;
-	for (const [key, entry] of Object.entries(value)) {
-		if (key.trim().length === 0) return false;
-		if (typeof entry !== "string" || entry.trim().length === 0) return false;
-	}
-	return true;
+	return (
+		isJsonObject(value) &&
+		Object.entries(value).every(
+			([k, v]) =>
+				k.trim().length > 0 && typeof v === "string" && v.trim().length > 0,
+		)
+	);
 }
 
 function jsonDeepEqual(left: unknown, right: unknown): boolean {
 	if (Object.is(left, right)) return true;
-	if (typeof left !== typeof right || left === null || right === null) {
+	if (typeof left !== typeof right || left === null || right === null)
 		return false;
-	}
 	if (Array.isArray(left) && Array.isArray(right)) {
 		return (
 			left.length === right.length &&
-			left.every((item, idx) => jsonDeepEqual(item, right[idx]))
+			left.every((item, i) => jsonDeepEqual(item, right[i]))
 		);
 	}
 	if (isJsonObject(left) && isJsonObject(right)) {
@@ -746,8 +738,7 @@ function jsonDeepEqual(left: unknown, right: unknown): boolean {
 		return (
 			keys.length === Object.keys(right).length &&
 			keys.every(
-				(key) =>
-					Object.hasOwn(right, key) && jsonDeepEqual(left[key], right[key]),
+				(k) => Object.hasOwn(right, k) && jsonDeepEqual(left[k], right[k]),
 			)
 		);
 	}
@@ -761,7 +752,6 @@ function formatRejectedValue(value: unknown): string {
 		return String(value);
 	}
 }
-
 function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }

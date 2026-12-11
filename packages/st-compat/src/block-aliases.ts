@@ -29,7 +29,7 @@ const ST_PLANNING_TAG_RE = /^[\w-]*planning[\w~-]*$/i;
 
 /** D10：由 st-compat 插件注册的 `mvu.*` 台账路径说明片段。 */
 export const ST_MVU_PATH_GUIDE_LINES: readonly string[] = Object.freeze([
-	"- mvu.<原始变量路径> 表示导入的 MVU 变量",
+	"- mvu.* 是卡片变量，只由卡片输出的变量更新块经程序写入，这里一律不写。",
 ]);
 
 /** 向核心块注册表挂接 ST/MVU 协议块别名（D9 / I15）。 */

@@ -648,18 +648,21 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 							op: "set",
 							value: { factId: "clue-1", text: "重复的同一条知识" },
 							confidence: 0.8,
+							sourceQuote: "凛看了你一眼。",
 						},
 						{
 							path: ["knowledge", "卫宫", "k3"],
 							op: "set",
 							value: { factId: "clue-1", text: "卫宫也知道" },
 							confidence: 0.8,
+							sourceQuote: "凛看了你一眼。",
 						},
 						{
 							path: ["knowledge", "凛", "k4"],
 							op: "set",
 							value: { factId: "clue-2", text: "知道第二件事" },
 							confidence: 0.8,
+							sourceQuote: "凛看了你一眼。",
 						},
 					],
 				},
@@ -673,6 +676,47 @@ describe("结算的实体解析、knowledge 去重与冲突拒绝", () => {
 			["knowledge", "卫宫", "k3"],
 			["knowledge", "凛", "k4"],
 		]);
+	});
+
+	it("knowledge 缺少 sourceQuote 时拒绝写入并记入修复与 memory_rejections", async () => {
+		const { store } = openTempStore();
+		seedStory(store);
+		const { client } = createFakeClient([
+			JSON.stringify([
+				{
+					nodeId: "a2",
+					diffs: [
+						{
+							path: ["knowledge", "卫宫", "k-no-quote"],
+							op: "set",
+							value: { factId: "secret-1", text: "卫宫凭空得知秘密" },
+							confidence: 0.8,
+						},
+					],
+				},
+			]),
+		]);
+
+		await drain(store, client);
+
+		expect(store.getStateDiffs("a2")).toEqual([]);
+		const settlement = store.getLedgerSettlement("a2");
+		expect(settlement?.repairs).toEqual([
+			expect.objectContaining({
+				path: ["knowledge", "卫宫", "k-no-quote"],
+				action: "delete",
+				reason: expect.stringContaining("让未知情者知道了秘密"),
+			}),
+		]);
+		expect(store.listMemoryRejections("s1")).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					nodeId: "a2",
+					kind: "state",
+					text: "knowledge.卫宫.k-no-quote",
+				}),
+			]),
+		);
 	});
 
 	it("与最近原文冲突的事实不写入，记入修复记录", async () => {
