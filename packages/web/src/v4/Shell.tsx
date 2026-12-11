@@ -52,9 +52,13 @@ export {
 	usePaletteCommands,
 } from "./CommandPalette";
 
-const Play = lazy(() => import("./Play").then((m) => ({ default: m.Play })));
+const Play = lazy(async () => {
+	await Promise.all([import("./panels.css"), import("./panels-secondary.css")]);
+	const m = await import("./Play");
+	return { default: m.Play };
+});
 const AssistantDrawer = lazy(async () => {
-	await import("./panels.css");
+	await Promise.all([import("./panels.css"), import("./panels-secondary.css")]);
 	const m = await import("../assistant/AssistantDrawer");
 	return { default: m.AssistantDrawer };
 });
@@ -186,7 +190,10 @@ function ShellInner() {
 	useEffect(() => {
 		setToolsOpen(false);
 		if (location.pathname !== "/") {
-			void import("./panels.css");
+			void Promise.all([
+				import("./panels.css"),
+				import("./panels-secondary.css"),
+			]);
 		}
 	}, [location.pathname]);
 

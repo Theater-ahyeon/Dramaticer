@@ -1293,7 +1293,8 @@ dialog::backdrop {
 	gap: 12px;
 	padding: 6px 0;
 }
-.floor-sandbox iframe {
+.floor-sandbox iframe,
+.block-sandbox iframe {
 	background: transparent;
 	border: 0;
 	display: block;
@@ -2590,15 +2591,17 @@ fieldset.send-kind {
 	height: 8px;
 	width: 8px;
 }
-.dock-health-body,
+.dock-health-body {
+	border-bottom: 1px solid var(--line);
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	padding-bottom: 6px;
+}
 .dock-health-stale {
 	display: flex;
 	flex-direction: column;
 	gap: 6px;
-}
-.dock-health-body {
-	border-bottom: 1px solid var(--line);
-	padding-bottom: 6px;
 }
 .dock-health-meta,
 .entry-name span,
@@ -3007,9 +3010,6 @@ fieldset.send-kind {
 	}
 	.cmp-card[data-more="true"] .cmp-bar-left {
 		display: flex;
-	}
-	.head-status-pill {
-		display: none;
 	}
 	.meta {
 		max-height: min(44dvh, 320px);
@@ -4519,9 +4519,9 @@ fieldset.new-story-modes {
 }
 .branchtree-meta,
 .branchtree-filter {
+	align-items: center;
 	display: flex;
 	flex-wrap: wrap;
-	align-items: center;
 	gap: 8px;
 	margin-bottom: 10px;
 }
