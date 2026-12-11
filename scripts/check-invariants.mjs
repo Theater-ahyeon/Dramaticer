@@ -136,13 +136,16 @@ const PKG_NEW_FILE_GUARDED_PREFIXES = [
 	"packages/web/src/",
 	"packages/st-compat/src/",
 ];
-// G3: packages/web/src/v4/ 的文件下载/导出必须经 story-export.ts（内置 Android 原生桥与延迟 revoke）；
+// G3 / D2 / X2: 统一覆盖 web UI 四层（v4 / shell / features / lib）。
+const WEB_UI_LAYER_RE = /^packages\/web\/src\/(?:v4|shell|features|lib)\//;
+// 文件下载/导出必须经 story-export.ts（内置 Android 原生桥与延迟 revoke）；
 // 仅 story-export.ts 本身与纯音频播放（new Audio，随 onended/stop 回收）允许直接调用 createObjectURL。
-const WEB_V4_CREATE_OBJECT_URL_ALLOWED = new Set([
-	"packages/web/src/v4/story-export.ts",
-	"packages/web/src/v4/tts-player.ts",
-	"packages/web/src/v4/TtsSettingsSection.tsx",
-]);
+const WEB_CREATE_OBJECT_URL_ALLOWED_RE =
+	/^packages\/web\/src\/(?:v4|shell|features|lib)\/(?:story-export\.ts|tts-player\.ts|TtsSettingsSection\.tsx)$/;
+// X2 棘轮：门禁源码中旧壳路径字面量只降不升（W1 从 11 处降到 ≤ 1，W3 归零）。
+const GATE_SRC_V4_LITERAL_CEILING = 1;
+const LEGACY_V4_PREFIX = "packages/web/src/v4/";
+const SHELL_PREFIX = "packages/web/src/shell/";
 const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
 const isTestRel = (r) =>
 	/(^|\/)(test|tests|fixtures|__tests__)\//.test(r) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(r);
@@ -1081,7 +1084,7 @@ function scanG9Metrics(ts, pkgAsts) {
 			visitWebApi(sf);
 		}
 
-		if (r.startsWith("packages/web/src/v4/")) {
+		if (WEB_UI_LAYER_RE.test(r)) {
 			const visitWebUi = (node) => {
 				if (
 					ts.isCallExpression(node) &&
@@ -1535,9 +1538,16 @@ if (!ts) {
 		const checkAllowSameOrigin =
 			/^packages\/[^/]+\/src\//.test(r) && !isTestRel(r);
 		const checkNoBareCreateObjectUrl =
-			r.startsWith("packages/web/src/v4/") &&
+			WEB_UI_LAYER_RE.test(r) &&
 			!isTestRel(r) &&
-			!WEB_V4_CREATE_OBJECT_URL_ALLOWED.has(r);
+			!WEB_CREATE_OBJECT_URL_ALLOWED_RE.test(r);
+		const isWebShell = r.startsWith(SHELL_PREFIX) && !isTestRel(r);
+		const isWebNeutral =
+			(r.startsWith("packages/web/src/features/") ||
+				r.startsWith("packages/web/src/lib/")) &&
+			!isTestRel(r);
+		const isWebFeatureStudio =
+			r.startsWith("packages/web/src/features/studios/") && !isTestRel(r);
 		const checkServerBoundary =
 			r.startsWith("packages/server/src/") && !SERVER_COMPOSITION_ROOTS.has(r);
 		const checkNoCanonImport =
@@ -1563,8 +1573,40 @@ if (!ts) {
 			if (checkNoBareCreateObjectUrl && isCreateObjectUrlAccess(node, ts)) {
 				fail(
 					"G3",
-					`${r} must not call URL.createObjectURL directly in web/v4; route downloads through story-export.ts`,
+					`${r} must not call URL.createObjectURL directly in web UI layer; route downloads through story-export.ts`,
 				);
+			}
+			if (isWebFeatureStudio) {
+				if (
+					(ts.isImportSpecifier(node) && node.name.text === "useLoad") ||
+					(ts.isCallExpression(node) &&
+						ts.isIdentifier(node.expression) &&
+						node.expression.text === "useLoad")
+				) {
+					fail(
+						"D2",
+						`${r} must not use useLoad in features/studios (use ResourceStore)`,
+					);
+				}
+				if (
+					ts.isCallExpression(node) &&
+					ts.isPropertyAccessExpression(node.expression) &&
+					node.expression.name.text === "dispatchEvent"
+				) {
+					const recv = unwrapAstExpr(node.expression.expression, ts);
+					if (
+						recv &&
+						ts.isIdentifier(recv) &&
+						(recv.text === "window" ||
+							recv.text === "globalThis" ||
+							recv.text === "self")
+					) {
+						fail(
+							"D2",
+							`${r} must not call window.dispatchEvent in features/studios`,
+						);
+					}
+				}
 			}
 			if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) {
 				checkSqlText(node.text);
@@ -1620,6 +1662,35 @@ if (!ts) {
 					(isPackageSpec("st-compat", spec, f) || isPackageSpec("server", spec, f))
 				) {
 					fail("I15", `${r} must not import "${spec}"`);
+				}
+				if (isWebShell || isWebNeutral) {
+					const resolvedTarget = spec.startsWith(".")
+						? rel(resolve(dirname(f), spec))
+						: spec;
+					const importsV4 =
+						resolvedTarget === LEGACY_V4_PREFIX.slice(0, -1) ||
+						resolvedTarget.startsWith(LEGACY_V4_PREFIX);
+					const importsShell =
+						resolvedTarget === SHELL_PREFIX.slice(0, -1) ||
+						resolvedTarget.startsWith(SHELL_PREFIX);
+					if (isWebShell && importsV4) {
+						fail(
+							"D2",
+							`${r} must not import "${spec}" from legacy v4 layer (shell ↛ v4)`,
+						);
+					}
+					if (isWebNeutral && importsV4) {
+						fail(
+							"D2",
+							`${r} must not import "${spec}" from legacy v4 layer (features|lib ↛ v4)`,
+						);
+					}
+					if (isWebNeutral && importsShell) {
+						fail(
+							"D2",
+							`${r} must not import "${spec}" from shell layer (features|lib ↛ shell)`,
+						);
+					}
 				}
 			}
 			ts.forEachChild(node, visitPkgSrc);
@@ -1815,7 +1886,9 @@ if (!ts) {
 		if (n > 0) fail("G9", `inline DTO in web/api: ${k} (${n})`);
 	}
 	for (const [k, n] of Object.entries(g9Cur.webUiInlineApiGenerics)) {
-		if (n > 0) fail("G9", `inline API generic in web/v4: ${k} (${n})`);
+		const layerMatch = /^packages\/web\/src\/([^/]+)\//.exec(k);
+		const layer = layerMatch ? layerMatch[1] : "ui";
+		if (n > 0) fail("G9", `inline API generic in web/${layer}: ${k} (${n})`);
 	}
 
 	// G10: Sandbox default-deny high-privilege capabilities & /sandbox-assets/ excluded from connect-src.
@@ -1975,7 +2048,7 @@ if (!ts) {
 	checkWireCacheGate(ts);
 	checkHotSuffixNonEvictionGate(ts);
 	checkStoreCacheSafetyGate(ts);
-	checkFrontendZeroReflowAndKeepAliveGate(ts);
+	checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts);
 }
 
 function unwrapAstExpr(expr, ts) {
@@ -2819,25 +2892,29 @@ function checkStoreCacheSafetyGate(ts) {
 	}
 }
 
-function checkFrontendZeroReflowAndKeepAliveGate(ts) {
-	const trapFile = join(root, "packages", "web", "src", "v4", "useModalFocusTrap.ts");
-	if (existsSync(trapFile)) {
-		const text = readFileSync(trapFile, "utf8");
-		const sf = ts.createSourceFile(
-			trapFile,
-			text,
-			ts.ScriptTarget.Latest,
-			true,
-			ts.ScriptKind.TS,
-		);
+function checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts) {
+	const isWebPackagePresent =
+		existsSync(join(root, "pnpm-workspace.yaml")) ||
+		existsSync(join(root, "packages", "web", "package.json"));
+
+	// X1 + X2: 泛化覆盖 v4 / shell / features / lib 全部焦点约束模块，缺失即失败（绝不静默跳过）。
+	const FOCUS_TRAP_BASENAME_RE = /^(?:useModalFocusTrap|modal-focus-trap)\.[cm]?[jt]sx?$/;
+	let checkedFocusTrapFiles = 0;
+	let checkedFocusTrapFns = 0;
+	for (const { r, sf } of pkgAsts) {
+		if (!WEB_UI_LAYER_RE.test(r) || isTestRel(r)) continue;
+		const base = r.split("/").pop() ?? "";
+		const trapFn = findFunctionByName(sf, "useModalFocusTrap", ts);
+		if (!FOCUS_TRAP_BASENAME_RE.test(base) && !trapFn) continue;
+		checkedFocusTrapFiles += 1;
 		if (astContainsIdentifier(sf, "MutationObserver", ts)) {
 			fail(
 				"G7",
-				"web/src/v4/useModalFocusTrap.ts must not attach MutationObserver (streaming zero-reflow)",
+				`${r} must not attach MutationObserver (streaming zero-reflow)`,
 			);
 		}
-		const trapFn = findFunctionByName(sf, "useModalFocusTrap", ts);
 		if (trapFn && trapFn.body) {
+			checkedFocusTrapFns += 1;
 			let accessesDocBody = false;
 			let callsLayoutInMountPath = false;
 			const LAYOUT_HELPERS = new Set([
@@ -2894,9 +2971,25 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 			if (accessesDocBody || callsLayoutInMountPath) {
 				fail(
 					"G7",
-					"web/src/v4/useModalFocusTrap.ts must not observe document.body or call getClientRects() outside user Tab keydown handler",
+					`${r} must not observe document.body or call getClientRects() outside user Tab keydown handler`,
 				);
 			}
+		}
+	}
+
+	if (isWebPackagePresent) {
+		const neutralTrap = join(root, "packages", "web", "src", "lib", "modal-focus-trap.ts");
+		if (!existsSync(neutralTrap)) {
+			fail(
+				"G7",
+				"missing required focus-trap module: packages/web/src/lib/modal-focus-trap.ts",
+			);
+		}
+		if (checkedFocusTrapFiles < 1 || checkedFocusTrapFns < 1) {
+			fail(
+				"G7",
+				`focus-trap zero-reflow gate checked too few targets (files=${checkedFocusTrapFiles}, fns=${checkedFocusTrapFns}; required >= 1)`,
+			);
 		}
 	}
 
@@ -2943,15 +3036,54 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 		return false;
 	};
 
-	for (const compRel of [
-		"packages/web/src/v4/PlayHeader.tsx",
-		"packages/web/src/v4/PlayFloorList.tsx",
-		"packages/web/src/v4/PlayComposer.tsx",
-	]) {
-		const full = join(root, ...compRel.split("/"));
-		if (!existsSync(full)) continue;
-		const text = readFileSync(full, "utf8");
-		const sf = ts.createSourceFile(full, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+	// X1 + X2: 按 glob 覆盖 shell / features / lib 组件与 Play 驻留组件，缺失必备文件或被检文件数为 0 时一律判红。
+	const KEEP_ALIVE_PLAY_BASENAMES = new Set([
+		"PlayHeader.tsx",
+		"PlayFloorList.tsx",
+		"PlayComposer.tsx",
+	]);
+	const isKeepAliveTarget = (r) => {
+		if (!WEB_UI_LAYER_RE.test(r) || isTestRel(r)) return false;
+		const base = r.split("/").pop() ?? "";
+		if (KEEP_ALIVE_PLAY_BASENAMES.has(base)) return true;
+		if (
+			(r.startsWith(SHELL_PREFIX) || r.startsWith("packages/web/src/features/")) &&
+			(r.endsWith(".tsx") || /^use[A-Z].*\.[cm]?[jt]sx?$/.test(base))
+		) {
+			return true;
+		}
+		if (r.startsWith("packages/web/src/lib/") && r.endsWith(".tsx")) {
+			return true;
+		}
+		return false;
+	};
+
+	if (isWebPackagePresent) {
+		const overlayStackFile = join(root, "packages", "web", "src", "lib", "overlay-stack.tsx");
+		if (!existsSync(overlayStackFile)) {
+			fail(
+				"G7",
+				"missing required keep-alive overlay module: packages/web/src/lib/overlay-stack.tsx",
+			);
+		}
+		const legacyV4Dir = join(root, "packages", "web", "src", "v4");
+		if (existsSync(legacyV4Dir)) {
+			for (const base of KEEP_ALIVE_PLAY_BASENAMES) {
+				const expected = join(legacyV4Dir, base);
+				if (!existsSync(expected)) {
+					fail(
+						"G7",
+						`missing required keep-alive target: ${rel(expected)}`,
+					);
+				}
+			}
+		}
+	}
+
+	let checkedKeepAliveFiles = 0;
+	for (const { r, sf } of pkgAsts) {
+		if (!isKeepAliveTarget(r)) continue;
+		checkedKeepAliveFiles += 1;
 		const visitComp = (n) => {
 			if (
 				ts.isCallExpression(n) &&
@@ -2980,7 +3112,7 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 				if (!effectBody || !isEffectGatedOnActive(n, effectBody, ts)) {
 					fail(
 						"G7",
-						`${compRel} must gate global addEventListener on active inside useEffect`,
+						`${r} must gate global addEventListener on active inside useEffect`,
 					);
 				}
 			}
@@ -2989,7 +3121,17 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 		visitComp(sf);
 	}
 
+	if (isWebPackagePresent && checkedKeepAliveFiles < 1) {
+		fail(
+			"G7",
+			`keep-alive global listener gate checked 0 files (required >= 1 across web/src/{shell,features,lib,v4})`,
+		);
+	}
+
 	const swFile = join(root, "packages", "web", "public", "sw.js");
+	if (isWebPackagePresent && !existsSync(swFile)) {
+		fail("G7", "missing required service worker target: packages/web/public/sw.js");
+	}
 	if (existsSync(swFile)) {
 		const text = readFileSync(swFile, "utf8");
 		const sf = ts.createSourceFile(swFile, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
@@ -3135,6 +3277,19 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 				"packages/web/public/sw.js must validate response.ok and MIME Content-Type (rejecting text/html, enforcing javascript/text/css) before every *.put()",
 			);
 		}
+	}
+}
+
+// X2 自检棘轮：scripts/check-invariants.mjs 源码中旧壳路径字面量只降不升。
+const selfGateFile = join(root, "scripts", "check-invariants.mjs");
+if (existsSync(selfGateFile)) {
+	const selfText = readFileSync(selfGateFile, "utf8");
+	const v4Literals = selfText.match(/src\/v4\//g) ?? [];
+	if (v4Literals.length > GATE_SRC_V4_LITERAL_CEILING) {
+		fail(
+			"X2",
+			`scripts/check-invariants.mjs contains ${v4Literals.length} hardcoded v4 path literal(s) (ceiling ${GATE_SRC_V4_LITERAL_CEILING})`,
+		);
 	}
 }
 

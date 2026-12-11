@@ -8,7 +8,12 @@ import type {
 	TurnCompletedPayload,
 } from "@dramaticer/protocol";
 import { describe, expect, it, vi } from "vitest";
-import { DEFAULT_LIMITS, checkBudget } from "../scripts/budget.mjs";
+import {
+	DEFAULT_LIMITS,
+	NEXT_ENTRY_LIMITS,
+	checkBudget,
+	checkEntryBudget,
+} from "../scripts/budget.mjs";
 import type { SseEvent } from "../src/api";
 import {
 	FLOOR_WINDOW_DEFAULT,
@@ -182,11 +187,20 @@ function makeStreaming(startedAt = 1_000): PlayTurnStreaming {
 }
 
 describe("Wave C3：CSS 拆分预算、流式退避续传、Bootstrap 与有界窗口", () => {
-	it("budget.mjs 默认限额为 200 / 24 / 40 KB，且按 index.html link 精确区分首屏 CSS 与总 CSS", () => {
+	it("budget.mjs 保持 ADR-0176 v4 上限（200 / 24 / 58 / 12 KB）并支持 D5 entry:next 独立限额（14 / 22 / 8 / 38 / 55 KB）", () => {
 		expect(DEFAULT_LIMITS).toEqual({
 			jsKb: 200,
 			initialCssKb: 24,
-			totalCssKb: 40,
+			totalCssKb: 58,
+			maxLazyCssKb: 12,
+		});
+		expect(NEXT_ENTRY_LIMITS).toEqual({
+			jsKb: 200,
+			initialCssKb: 14,
+			residentCssKb: 22,
+			maxLazyCssKb: 8,
+			totalCssKb: 38,
+			playChunkKb: 55,
 		});
 
 		const dir = mkdtempSync(join(tmpdir(), "dramaticer-budget-c3-"));
@@ -201,7 +215,7 @@ describe("Wave C3：CSS 拆分预算、流式退避续传、Bootstrap 与有界�
 			);
 			writeFileSync(join(dir, "assets", "index.js"), "console.log('ok');");
 
-			// 构造首屏 18 KB gz + 懒加载 16 KB gz => 首屏 <= 24 KB，总计 <= 40 KB
+			// 构造首屏 ~18 KB gz + 多个懒加载单块 <= 10 KB gz => 首屏 <= 24 KB，总计 <= 58 KB
 			const pseudoRandom = (bytes: number, seed: number) => {
 				const buf = Buffer.alloc(bytes);
 				let x = seed;
@@ -212,18 +226,23 @@ describe("Wave C3：CSS 拆分预算、流式退避续传、Bootstrap 与有界�
 				return buf;
 			};
 			writeFileSync(join(dir, "assets", "index.css"), pseudoRandom(20_000, 11));
-			writeFileSync(join(dir, "assets", "lazy.css"), pseudoRandom(18_000, 29));
+			writeFileSync(join(dir, "assets", "lazy1.css"), pseudoRandom(11_000, 29));
+			writeFileSync(join(dir, "assets", "lazy2.css"), pseudoRandom(11_000, 31));
 
 			const pass = checkBudget(dir);
 			expect(pass.initialCssKb).toBeLessThanOrEqual(24);
-			expect(pass.totalCssKb).toBeLessThanOrEqual(40);
+			expect(pass.maxLazyCssKb).toBeLessThanOrEqual(12);
+			expect(pass.totalCssKb).toBeLessThanOrEqual(58);
 			expect(pass.failures).toEqual([]);
 
-			// 总 CSS 超 40 KB 但首屏仍 <= 24 KB => 仅报总 CSS 超预算
-			writeFileSync(join(dir, "assets", "lazy2.css"), pseudoRandom(16_000, 73));
+			// 总 CSS 超 58 KB 但首屏 <= 24 KB 且单懒加载块 <= 12 KB => 仅报总 CSS 超预算
+			writeFileSync(join(dir, "assets", "lazy3.css"), pseudoRandom(11_000, 73));
+			writeFileSync(join(dir, "assets", "lazy4.css"), pseudoRandom(11_000, 79));
+			writeFileSync(join(dir, "assets", "lazy5.css"), pseudoRandom(11_000, 83));
 			const failTotal = checkBudget(dir);
 			expect(failTotal.initialCssKb).toBeLessThanOrEqual(24);
-			expect(failTotal.totalCssKb).toBeGreaterThan(40);
+			expect(failTotal.maxLazyCssKb).toBeLessThanOrEqual(12);
+			expect(failTotal.totalCssKb).toBeGreaterThan(58);
 			expect(failTotal.failures.some((msg) => msg.startsWith("CSS "))).toBe(
 				true,
 			);
@@ -238,6 +257,56 @@ describe("Wave C3：CSS 拆分预算、流式退避续传、Bootstrap 与有界�
 			expect(
 				failInitial.failures.some((msg) => msg.startsWith("首屏 CSS ")),
 			).toBe(true);
+
+			// D5 按入口分别记账：在同目录 manifest 下 entry:next 独立执行 14 / 22 / 8 / 38 / 55 KB 门禁
+			mkdirSync(join(dir, ".vite"), { recursive: true });
+			writeFileSync(
+				join(dir, "assets", "next-main.js"),
+				"console.log('next');",
+			);
+			writeFileSync(
+				join(dir, "assets", "next-main.css"),
+				pseudoRandom(10_000, 101),
+			);
+			writeFileSync(
+				join(dir, "assets", "next-play.js"),
+				pseudoRandom(12_000, 103),
+			);
+			writeFileSync(
+				join(dir, "assets", "next-play.css"),
+				pseudoRandom(6_000, 107),
+			);
+			writeFileSync(
+				join(dir, ".vite", "manifest.json"),
+				JSON.stringify({
+					"index.html": {
+						file: "assets/index.js",
+						css: ["assets/index.css"],
+						isEntry: true,
+					},
+					"src/shell/next.tsx": {
+						file: "assets/next-main.js",
+						css: ["assets/next-main.css"],
+						dynamicImports: ["src/shell/Play.tsx"],
+						isEntry: true,
+						name: "next",
+					},
+					"src/shell/Play.tsx": {
+						file: "assets/next-play.js",
+						css: ["assets/next-play.css"],
+						isDynamicEntry: true,
+					},
+				}),
+			);
+			const nextPass = checkEntryBudget(dir, { entry: "next" });
+			expect(nextPass.entry).toBe("entry:next");
+			expect(nextPass.source).toBe("manifest");
+			expect(nextPass.initialCssKb).toBeLessThanOrEqual(14);
+			expect(nextPass.residentCssKb).toBeLessThanOrEqual(22);
+			expect(nextPass.maxLazyCssKb).toBeLessThanOrEqual(8);
+			expect(nextPass.totalCssKb).toBeLessThanOrEqual(38);
+			expect(nextPass.playChunkKb).toBeLessThanOrEqual(55);
+			expect(nextPass.failures).toEqual([]);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

@@ -1,9 +1,5 @@
 import type { RerollReason } from "@dramaticer/core";
-import type {
-	DisplayedContent,
-	FloorCost,
-	WritingMode,
-} from "@dramaticer/protocol";
+import type { FloorCost, WritingMode } from "@dramaticer/protocol";
 
 export interface FloorNote {
 	readonly tone: "gold" | "plain";
@@ -104,27 +100,7 @@ export const WHY: readonly { reason: RerollReason; label: string }[] = [
 	{ reason: "avoid-line", label: "别推这条线" },
 ];
 
-/** 一楼写作过程里界面看到的东西：阶段、自查项、草稿与正文。 */
-export interface Streaming {
-	readonly mode: Mode;
-	readonly said: string | null;
-	/** 原始发送文本，用于与落库后的 path 末尾用户楼层去重，避免出现双用户气泡。 */
-	readonly rawSaid?: string | null;
-	readonly pushLabel: string | null;
-	readonly text: string;
-	readonly thinking?: string;
-	readonly startedAt?: number;
-	readonly blocks: readonly DisplayedContent[] | null;
-	readonly stages: readonly string[];
-	readonly checks: readonly string[];
-	readonly error: string | null;
-	/** 报错是因为尚未配置写作模型时，显示直达全局设置的引导按钮。 */
-	readonly noChannel?: boolean;
-	/** 失败后可一键重试上次请求。 */
-	readonly retry?: () => void;
-	/** 运行 id；有它才能在运行中追加要求。 */
-	readonly runId: string | null;
-}
+export type { Streaming } from "../lib/streaming-store";
 
 /** 与样式表里手机布局的断点一致。 */
 export function narrowScreen(): boolean {
@@ -144,4 +120,4 @@ export function findCompatTimeoutHook<
 	);
 }
 
-export const PAGE = 60;
+export { PLAY_PATH_DEFAULT_PAGE as PAGE } from "../lib/play-path-paging";
