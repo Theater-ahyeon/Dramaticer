@@ -573,14 +573,14 @@ export function applyPromptOrderAndSPreset(
 
 	if (spreset.outputPreprocessing.length > 0) {
 		assembled = assembled.map((msg) => {
-			if (msg.role === "tool") return msg;
+			if (msg.role !== "assistant") return msg;
 			const updated = applySPresetOutputPreprocessing(
 				msg.content,
 				spreset.outputPreprocessing,
 				{
 					characterName: input.characterName,
 					substitute,
-					role: msg.role,
+					role: "assistant",
 				},
 			);
 			return updated === msg.content

@@ -5,19 +5,18 @@ import {
 	isJsonObject,
 } from "@dramaticer/core";
 import { type StPreset, parsePresetJson } from "../preset.js";
-import { createStMacroEngine } from "../st-content/macros.js";
 import {
 	type SPresetConfig,
 	applyPromptOrderAndSPreset,
 	parseSPresetConfig,
 } from "../st-content/spreset.js";
 import { ST_PRESET_RAW_KV_KEY } from "./importer.js";
-import { resolveStoryUserName } from "./persona-name.js";
 import {
 	type StEjsBatchItem,
 	hasStEjsMarkup,
 	registerStCardEjsSlotIfLeader,
 } from "./st-ejs-plugin.js";
+import { createStStoryMacroRuntime } from "./story-macros.js";
 
 export const ST_PRESET_PLUGIN_ID = "compat.st-preset";
 
@@ -168,26 +167,28 @@ export function createStPresetPluginFactory(): StoryExtensionPluginFactory<Story
 									),
 								};
 
-					const macroEngine = createStMacroEngine({
-						char: settings.cardName ?? "角色",
-						user: resolveStoryUserName(store, storyId, "玩家"),
-						messages: baseIR.historyBlocks.map((block) => ({
-							text: block.content,
-							isUser: block.role === "user",
-							isSystem: block.role === "system",
-						})),
-						maxMacroRecursionDepth: 8,
-						maxMacroExpansions: 200,
-					});
-					return applyPromptOrderAndSPreset({
+					const macroRuntime = createStStoryMacroRuntime(
+						store,
+						storyId,
+						headNodeId,
+						{
+							characterPrompt: ctx.characterPrompt,
+							persona: ctx.persona,
+						},
+					);
+					const result = applyPromptOrderAndSPreset({
 						baseIR,
 						preset: effectivePreset,
 						spreset: effectiveSpreset,
-						substitute: macroEngine.substitute,
+						substitute: macroRuntime.engine.substitute,
 						characterName: settings.cardName,
 						maxMacroRecursionDepth: 8,
 						maxMacroExpansions: 200,
 					});
+					if (macroRuntime.engine.getFuelStats().totalExpansions > 0) {
+						macroRuntime.persist();
+					}
+					return result;
 				},
 			});
 

@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import { scanSandboxDomains } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
 import type { StRegexScript } from "../preset.js";
+import type { StMacroSubstitute } from "../st-content/macros.js";
 import {
 	DEFAULT_REGEX_GUARD_MAX_INPUT_CHARS,
 	DEFAULT_REGEX_GUARD_MAX_MATCHES,
@@ -50,6 +51,10 @@ export interface StDisplayRegex {
 	readonly replaceString: string;
 	readonly trimStrings: readonly string[];
 	readonly substituteRegex: number | null;
+	readonly placement?: readonly number[];
+	readonly minDepth?: number | null;
+	readonly maxDepth?: number | null;
+	readonly markdownOnly?: boolean;
 }
 
 export type StDisplayRegexDiagnosticCode = GuardedRegexErrorCode;
@@ -63,7 +68,11 @@ export interface StDisplayRegexDiagnostic {
 	readonly durationMs?: number;
 }
 
-export type ApplyStDisplayRegexOptions = GuardedRegexOptions;
+export interface ApplyStDisplayRegexOptions extends GuardedRegexOptions {
+	readonly depth?: number;
+	readonly placement?: (typeof ST_REGEX_PLACEMENT)[keyof typeof ST_REGEX_PLACEMENT];
+	readonly substitute?: StMacroSubstitute;
+}
 
 export interface ApplyStDisplayRegexResult {
 	readonly text: string;
@@ -73,9 +82,14 @@ export interface ApplyStDisplayRegexResult {
 
 function isDisplayScript(script: StRegexScript): boolean {
 	if (script.disabled || script.promptOnly) return false;
-	return (
-		script.markdownOnly ||
-		script.placement.some((placement) => DISPLAY_PLACEMENTS.includes(placement))
+	if (script.markdownOnly) {
+		return (
+			script.placement.length === 0 ||
+			script.placement.includes(ST_REGEX_PLACEMENT.markdownDisplay)
+		);
+	}
+	return script.placement.some((placement) =>
+		DISPLAY_PLACEMENTS.includes(placement),
 	);
 }
 
@@ -88,6 +102,10 @@ function toDisplayRegex(script: StRegexScript, index: number): StDisplayRegex {
 		replaceString: script.replaceString,
 		trimStrings: [...script.trimStrings],
 		substituteRegex: script.substituteRegex,
+		placement: [...script.placement],
+		minDepth: script.minDepth,
+		maxDepth: script.maxDepth,
+		markdownOnly: script.markdownOnly,
 	};
 }
 
@@ -124,14 +142,14 @@ export function toDisplayRegexScript(entry: StDisplayRegex): StRegexScript {
 		findRegex: entry.findRegex,
 		replaceString: entry.replaceString,
 		trimStrings: [...entry.trimStrings],
-		placement: [ST_REGEX_PLACEMENT.aiOutput],
+		placement: entry.placement ?? [ST_REGEX_PLACEMENT.aiOutput],
 		disabled: false,
-		markdownOnly: false,
+		markdownOnly: entry.markdownOnly ?? false,
 		promptOnly: false,
 		runOnEdit: false,
 		substituteRegex: entry.substituteRegex,
-		minDepth: null,
-		maxDepth: null,
+		minDepth: entry.minDepth ?? null,
+		maxDepth: entry.maxDepth ?? null,
 		raw: {},
 	};
 }
@@ -140,19 +158,23 @@ export function toDisplayRegexScript(entry: StDisplayRegex): StRegexScript {
 export function isRiskyDisplayRegex(
 	entry: StDisplayRegex,
 	maxPatternChars = DEFAULT_DISPLAY_REGEX_MAX_PATTERN_CHARS,
+	substitute?: StMacroSubstitute,
 ): boolean {
 	if (entry.findRegex.length > maxPatternChars) return false;
-	const regex = displayRegexPattern(entry);
+	const regex = displayRegexPattern(entry, substitute);
 	if (regex === null) return false;
 	return isPotentialBacktrackingRegex(regex.source);
 }
 
 /** 认领楼层用的正则；脚本里的正则写不出来或超长时返回 null。 */
-export function displayRegexPattern(entry: StDisplayRegex): RegExp | null {
+export function displayRegexPattern(
+	entry: StDisplayRegex,
+	substitute?: StMacroSubstitute,
+): RegExp | null {
 	if (entry.findRegex.length > DEFAULT_DISPLAY_REGEX_MAX_PATTERN_CHARS) {
 		return null;
 	}
-	return stRegexForScript(toDisplayRegexScript(entry));
+	return stRegexForScript(toDisplayRegexScript(entry), substitute);
 }
 
 /**
@@ -174,6 +196,30 @@ export function applyStDisplayRegexes(
 	const batchStartedAt = performance.now();
 
 	for (const entry of entries) {
+		const script = toDisplayRegexScript(entry);
+		if (typeof options.depth === "number") {
+			if (
+				script.minDepth !== null &&
+				script.minDepth >= -1 &&
+				options.depth < script.minDepth
+			) {
+				continue;
+			}
+			if (
+				script.maxDepth !== null &&
+				script.maxDepth >= 0 &&
+				options.depth > script.maxDepth
+			) {
+				continue;
+			}
+		}
+		const placement =
+			options.placement ??
+			(entry.markdownOnly === true ||
+			!script.placement.includes(ST_REGEX_PLACEMENT.aiOutput)
+				? ST_REGEX_PLACEMENT.markdownDisplay
+				: ST_REGEX_PLACEMENT.aiOutput);
+		if (!script.placement.includes(placement)) continue;
 		const elapsedTotal = performance.now() - batchStartedAt;
 		if (elapsedTotal > maxTotalMs) {
 			diagnostics.push({
@@ -187,11 +233,15 @@ export function applyStDisplayRegexes(
 			continue;
 		}
 
-		const script = toDisplayRegexScript(entry);
 		const run = executeGuardedRegexScript(script, text, {
-			compile: () => stRegexForScript(script),
-			runFast: (input) => runStRegexScript(script, input, { characterName }),
+			compile: () => stRegexForScript(script, options.substitute),
+			runFast: (input) =>
+				runStRegexScript(script, input, {
+					characterName,
+					substitute: options.substitute,
+				}),
 			characterName,
+			substitute: options.substitute,
 			guard: options,
 		});
 		if (run.error !== null) {

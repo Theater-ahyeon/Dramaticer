@@ -25,6 +25,8 @@ export interface StArchivedCardRecord {
 	readonly messageExample: string;
 	readonly postHistoryInstructions: string;
 	readonly firstMessage: string;
+	readonly creatorNotes: string;
+	readonly characterVersion: string;
 	readonly initvarMeta: readonly string[];
 }
 
@@ -70,6 +72,8 @@ export function archiveCardPromptFields(
 		messageExample: card.messageExample,
 		postHistoryInstructions: card.postHistoryInstructions,
 		firstMessage: card.firstMessage,
+		creatorNotes: card.creatorNotes,
+		characterVersion: card.characterVersion,
 		...(initvarMeta.length > 0 ? { initvarMeta } : {}),
 	};
 	store.setStoryValue(storyId, ST_CARD_FIELDS_KV_KEY, payload);
@@ -97,6 +101,8 @@ export function readArchivedCardFields(
 		messageExample: str("messageExample"),
 		postHistoryInstructions: str("postHistoryInstructions"),
 		firstMessage: str("firstMessage"),
+		creatorNotes: str("creatorNotes"),
+		characterVersion: str("characterVersion"),
 		initvarMeta,
 	};
 }
