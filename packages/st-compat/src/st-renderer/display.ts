@@ -82,12 +82,9 @@ export interface ApplyStDisplayRegexResult {
 
 function isDisplayScript(script: StRegexScript): boolean {
 	if (script.disabled || script.promptOnly) return false;
-	if (script.markdownOnly) {
-		return (
-			script.placement.length === 0 ||
-			script.placement.includes(ST_REGEX_PLACEMENT.markdownDisplay)
-		);
-	}
+	// ST 中 markdownOnly 表示“仅在显示/Markdown 渲染时生效、不改写存储原文”，
+	// 与 placement（常见为 [2] AI_OUTPUT 或 [0] MD_DISPLAY）正交，不能因 markdownOnly 排斥 aiOutput。
+	if (script.placement.length === 0) return script.markdownOnly;
 	return script.placement.some((placement) =>
 		DISPLAY_PLACEMENTS.includes(placement),
 	);
@@ -213,13 +210,21 @@ export function applyStDisplayRegexes(
 				continue;
 			}
 		}
-		const placement =
-			options.placement ??
-			(entry.markdownOnly === true ||
-			!script.placement.includes(ST_REGEX_PLACEMENT.aiOutput)
-				? ST_REGEX_PLACEMENT.markdownDisplay
-				: ST_REGEX_PLACEMENT.aiOutput);
-		if (!script.placement.includes(placement)) continue;
+		if (options.placement !== undefined) {
+			if (
+				script.placement.length > 0 &&
+				!script.placement.includes(options.placement)
+			) {
+				continue;
+			}
+		} else if (
+			script.placement.length > 0 &&
+			!script.placement.some((placement) =>
+				DISPLAY_PLACEMENTS.includes(placement),
+			)
+		) {
+			continue;
+		}
 		const elapsedTotal = performance.now() - batchStartedAt;
 		if (elapsedTotal > maxTotalMs) {
 			diagnostics.push({

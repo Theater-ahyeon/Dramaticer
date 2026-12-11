@@ -151,6 +151,37 @@ describe("W0-3 显示正则与故事宏", () => {
 		expect(result.applied).toBe(true);
 	});
 
+	it("markdownOnly 与 aiOutput（placement: [2]）组合正常生效，worldInfo 仍被过滤", () => {
+		const aiDisplay = parseStRegexScript({
+			id: "ai-md",
+			scriptName: "双开门封面",
+			findRegex: "/<封面>/g",
+			replaceString: "<div>封面HTML</div>",
+			trimStrings: [],
+			placement: [ST_REGEX_PLACEMENT.aiOutput],
+			markdownOnly: true,
+			promptOnly: false,
+		});
+		const worldOnly = parseStRegexScript({
+			id: "wi-md",
+			scriptName: "世界书仅限",
+			findRegex: "/<封面>/g",
+			replaceString: "错误替换",
+			trimStrings: [],
+			placement: [ST_REGEX_PLACEMENT.worldInfo],
+			markdownOnly: true,
+			promptOnly: false,
+		});
+		if (aiDisplay === null || worldOnly === null) {
+			throw new Error("测试正则解析失败");
+		}
+		const collected = toStDisplayRegexes([aiDisplay, worldOnly]);
+		expect(collected.map((e) => e.id)).toEqual(["ai-md"]);
+		const result = applyStDisplayRegexes("<封面>", collected, "艾莉丝");
+		expect(result.text).toBe("<div>封面HTML</div>");
+		expect(result.applied).toBe(true);
+	});
+
 	it("maxDepth: 0 只渲染最新楼层，placement 过滤与故事宏同时生效", () => {
 		const store = openStore();
 		store.appendNode({
