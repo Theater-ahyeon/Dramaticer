@@ -156,6 +156,75 @@ describe("server 后台任务调度", () => {
 		await recovered.close();
 	});
 
+	it("旧 deferred 任务遇到新楼层推迟间隙时不触发 setTimeout(0) 空转，且按新楼层到期执行", async () => {
+		vi.useFakeTimers();
+		onTestFinished(() => vi.useRealTimers());
+		vi.setSystemTime(new Date("2026-12-11T00:00:00.000Z"));
+		const store = tempStore();
+		store.createStory({ id: "s1", title: "s1" });
+		store.updateStorySettings("s1", { gapPlanSeconds: 200 });
+		const n1 = store.appendNode({
+			id: "s1-n1",
+			storyId: "s1",
+			parentId: null,
+			role: "assistant",
+			raw: "第 10 楼",
+		}).id;
+		const seen: number[] = [];
+		const logs: string[] = [];
+		const createRegistry = () =>
+			createBackgroundJobRegistry({
+				later: {
+					tier: "deferred",
+					enqueue: "settled",
+					usesLlm: false,
+					handler({ job }) {
+						seen.push(job.id);
+					},
+				},
+			});
+		store.enqueueMissingBackgroundJobs({
+			storyId: "s1",
+			kinds: ["later"],
+			conditions: { later: "settled" },
+		});
+
+		// T=100s：玩家连聊出新楼层，推迟真实间隙锚点至 T=100s
+		vi.setSystemTime(new Date("2026-12-11T00:01:40.000Z"));
+		store.appendNode({
+			id: "s1-n2",
+			storyId: "s1",
+			parentId: n1,
+			role: "assistant",
+			raw: "第 11 楼",
+		});
+
+		// T=205s：已超过旧 job.createdAt + 200s，但距最新楼层仅 105s < 200s
+		vi.setSystemTime(new Date("2026-12-11T00:03:25.000Z"));
+		const scheduler = new BackgroundScheduler({
+			store,
+			runtime: runtimeSource(),
+			createRegistry,
+			log: (msg) => logs.push(msg),
+		});
+		scheduler.schedule("s1");
+		await scheduler.waitForIdle();
+		expect(seen).toEqual([]);
+		const logsAfterFirstRun = logs.length;
+
+		// 推进 50 秒（至 T=255s，仍未满最新楼层 + 200s）：绝不空转重排
+		await vi.advanceTimersByTimeAsync(50_000);
+		expect(logs.length).toBe(logsAfterFirstRun);
+		expect(seen).toEqual([]);
+
+		// 推进至 T=300s 之后：真实间隙到期，deferred 任务正常执行
+		await vi.advanceTimersByTimeAsync(46_000);
+		await scheduler.waitForIdle();
+		expect(seen.length).toBeGreaterThanOrEqual(1);
+		expect(store.countBackgroundJobs({ storyId: "s1" }).pending).toBe(0);
+		await scheduler.close();
+	});
+
 	it("多个故事逐个执行，任一时刻只有一个处理器在跑", async () => {
 		const store = tempStore();
 		seedStory(store, "s1");

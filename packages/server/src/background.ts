@@ -316,19 +316,26 @@ export class BackgroundScheduler {
 		return !stalled && runs.length >= effectiveLimit && pending > 0;
 	}
 
+	/** 当前路径最近一楼的时间戳（毫秒）；没有楼层或时间无效时返回 null。 */
+	#latestNodeTimestamp(storyId: string): number | null {
+		const headId = this.#store.getHeadState(storyId).headNodeId;
+		if (headId === null) return null;
+		let latest = Number.NEGATIVE_INFINITY;
+		for (const node of this.#store.getPathMetaToNode(headId)) {
+			const parsed = Date.parse(node.createdAt);
+			if (Number.isFinite(parsed) && parsed > latest) latest = parsed;
+		}
+		return Number.isFinite(latest) ? latest : null;
+	}
+
 	/** 当前路径最近一楼落定到现在的真实间隙；没有楼层时视为尚未开始。 */
 	#gapSeconds(storyId: string): number {
 		const now = this.#now?.() ?? Date.now();
-		const headId = this.#store.getHeadState(storyId).headNodeId;
-		if (headId === null) return 0;
-		let latest = 0;
-		for (const node of this.#store.getPathMetaToNode(headId)) {
-			latest = Math.max(latest, Date.parse(node.createdAt));
-		}
-		return Number.isFinite(latest) ? Math.max(0, (now - latest) / 1000) : 0;
+		const latest = this.#latestNodeTimestamp(storyId);
+		return latest === null ? 0 : Math.max(0, (now - latest) / 1000);
 	}
 
-	/** 按待办创建时间与故事间隙配置重建唤醒；每个故事最多保留一个定时器。 */
+	/** 按最新楼层时间戳与待办创建时间重建唤醒；与 #gapSeconds 共用锚点避免 setTimeout(0) 空转。 */
 	#armDeferredTimer(
 		storyId: string,
 		registry: BackgroundJobRegistry,
@@ -336,6 +343,8 @@ export class BackgroundScheduler {
 	): void {
 		this.#clearDeferredTimer(storyId);
 		if (this.#closed || this.#paused) return;
+		const latestNodeAt = this.#latestNodeTimestamp(storyId);
+		if (latestNodeAt === null) return;
 		const deferredKinds = kinds.filter(
 			(kind) => registry.get(kind)?.tier === "deferred",
 		);
@@ -347,16 +356,21 @@ export class BackgroundScheduler {
 		});
 		if (pending.length === 0) return;
 		const gapMs = this.#store.getStorySettings(storyId).gapPlanSeconds * 1000;
-		const dueAt = Math.min(
-			...pending.map((job) => Date.parse(job.createdAt) + gapMs),
-		);
+		const jobTimes = pending
+			.map((job) => Date.parse(job.createdAt))
+			.filter(Number.isFinite);
+		const earliestJobAt =
+			jobTimes.length > 0 ? Math.min(...jobTimes) : latestNodeAt;
+		const dueAt = Math.max(latestNodeAt, earliestJobAt) + gapMs;
 		const now = this.#now?.() ?? Date.now();
+		const delayMs = dueAt - now;
+		if (delayMs <= 0) return;
 		const timer = setTimeout(
 			() => {
 				this.#deferredTimers.delete(storyId);
 				if (!this.#closed) this.schedule(storyId);
 			},
-			Math.min(2_147_483_647, Math.max(0, dueAt - now)),
+			Math.min(2_147_483_647, delayMs),
 		);
 		timer.unref?.();
 		this.#deferredTimers.set(storyId, timer);

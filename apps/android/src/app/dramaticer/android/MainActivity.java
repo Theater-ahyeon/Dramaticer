@@ -532,7 +532,6 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         }
         pendingPairUrl = null;
         stopLanProxy();
-        clearWebStorage();
         showSplashLoading("正在启动本地叙事引擎…");
         Intent serviceIntent = new Intent(this, EngineService.class);
         serviceIntent.setAction(EngineService.ACTION_START);
@@ -638,7 +637,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         LanProxyServer proxy = lanProxy;
         lanProxy = null;
         if (proxy != null) {
-            proxy.close();
+            proxy.closeAsync();
         }
     }
 

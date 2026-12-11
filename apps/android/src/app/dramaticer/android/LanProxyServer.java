@@ -42,12 +42,27 @@ final class LanProxyServer implements AutoCloseable {
     private LanProxyServer(String remoteOrigin) throws IOException {
         this.remoteOrigin = remoteOrigin;
         this.remoteRoot = URI.create(remoteOrigin);
-        serverSocket = new ServerSocket();
-        serverSocket.setReuseAddress(true);
-        serverSocket.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 50);
+        serverSocket = bindDeterministicOrEphemeral(remoteOrigin);
         origin = "http://127.0.0.1:" + serverSocket.getLocalPort();
         acceptThread = new Thread(this::acceptLoop, "dramaticer-lan-proxy");
         acceptThread.start();
+    }
+
+    /** 按远端源确定性选择高位回环端口，冷启保持同一 Origin 以保留远端 UI localStorage；端口冲突时回退系统分配。 */
+    private static ServerSocket bindDeterministicOrEphemeral(String remoteOrigin) throws IOException {
+        int preferred = 40_000 + (Math.floorMod(remoteOrigin.toLowerCase(Locale.ROOT).hashCode(), 16_384));
+        ServerSocket primary = new ServerSocket();
+        try {
+            primary.setReuseAddress(true);
+            primary.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), preferred), 50);
+            return primary;
+        } catch (IOException ignored) {
+            closeQuietly(primary);
+        }
+        ServerSocket fallback = new ServerSocket();
+        fallback.setReuseAddress(true);
+        fallback.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 50);
+        return fallback;
     }
 
     static LanProxyServer start(String remoteOrigin) throws IOException {
@@ -115,6 +130,14 @@ final class LanProxyServer implements AutoCloseable {
                     output.flush();
                     return;
                 }
+                String incomingOrigin = request.headers.get("origin");
+                if (incomingOrigin != null && !originMatchesProxy(incomingOrigin)) {
+                    Map<String, String> headers = new HashMap<>();
+                    headers.put("Content-Type", "text/plain; charset=utf-8");
+                    output.write(response(403, "Forbidden", new byte[0], Map.of(), headers));
+                    output.flush();
+                    return;
+                }
                 if (!isAllowedMethod(request.method) || request.target.startsWith("/") == false
                         || request.target.startsWith("//")) {
                     Map<String, String> headers = new HashMap<>();
@@ -141,18 +164,38 @@ final class LanProxyServer implements AutoCloseable {
         return expectedHost.equalsIgnoreCase(host.trim());
     }
 
+    private boolean originMatchesProxy(String incomingOrigin) {
+        return origin.equalsIgnoreCase(incomingOrigin.trim());
+    }
+
     private static boolean isAllowedMethod(String method) {
-        return "GET".equals(method) || "POST".equals(method) || "PUT".equals(method)
-                || "DELETE".equals(method) || "PATCH".equals(method);
+        return "GET".equals(method) || "HEAD".equals(method) || "POST".equals(method)
+                || "PUT".equals(method) || "DELETE".equals(method) || "PATCH".equals(method);
+    }
+
+    private String rewriteReferer(String referer) {
+        String trimmed = referer.trim();
+        if (trimmed.regionMatches(true, 0, origin, 0, origin.length())) {
+            int rest = origin.length();
+            if (rest == trimmed.length() || trimmed.charAt(rest) == '/' || trimmed.charAt(rest) == '?') {
+                return remoteOrigin + trimmed.substring(rest);
+            }
+        }
+        return trimmed;
     }
 
     private void proxy(Request request, OutputStream output) throws IOException {
         String target = remoteOrigin + request.target;
         URI targetUri = URI.create(target);
         boolean secure = "https".equalsIgnoreCase(targetUri.getScheme());
-        try (Socket socket = secure
+        Socket socket = secure
                 ? SSLSocketFactory.getDefault().createSocket()
-                : new Socket()) {
+                : new Socket();
+        connections.add(socket);
+        try {
+            if (stopped) {
+                throw new IOException("代理已关闭");
+            }
             socket.connect(new InetSocketAddress(targetUri.getHost(), port(targetUri)), 15_000);
             if (secure) {
                 SSLSocket tls = (SSLSocket) socket;
@@ -167,8 +210,15 @@ final class LanProxyServer implements AutoCloseable {
             StringBuilder head = new StringBuilder(request.method + " " + request.target + " HTTP/1.1\r\n");
             head.append("Host: ").append(targetUri.getRawAuthority()).append("\r\n");
             for (Map.Entry<String, String> header : request.headers.entrySet()) {
-                if (HOP_HEADERS.contains(header.getKey()) || "accept-encoding".equals(header.getKey())) continue;
-                head.append(header.getKey()).append(": ").append(header.getValue()).append("\r\n");
+                String name = header.getKey();
+                if (HOP_HEADERS.contains(name) || "accept-encoding".equals(name)) continue;
+                if ("origin".equals(name)) {
+                    head.append("Origin: ").append(remoteOrigin).append("\r\n");
+                } else if ("referer".equals(name)) {
+                    head.append("Referer: ").append(rewriteReferer(header.getValue())).append("\r\n");
+                } else {
+                    head.append(name).append(": ").append(header.getValue()).append("\r\n");
+                }
             }
             head.append("Accept-Encoding: identity\r\n");
             head.append("Content-Length: ").append(request.body.length).append("\r\n");
@@ -222,6 +272,9 @@ final class LanProxyServer implements AutoCloseable {
                 else copyToClose(upstreamInput, output);
             }
             output.flush();
+        } finally {
+            connections.remove(socket);
+            closeQuietly(socket);
         }
     }
 
@@ -362,6 +415,19 @@ final class LanProxyServer implements AutoCloseable {
         responseHeaders.put("Content-Length", Integer.toString(content.length));
         return (responseHeaders(status, reason, responseHeaders)
                 + new String(content, StandardCharsets.UTF_8)).getBytes(StandardCharsets.ISO_8859_1);
+    }
+
+    /** 立即关闭监听端口与全部上下游连接以唤醒阻塞读；不阻塞调用线程。 */
+    void closeAsync() {
+        stopped = true;
+        closeQuietly(serverSocket);
+        for (Socket socket : connections) closeQuietly(socket);
+        for (Thread worker : workers.values()) {
+            worker.interrupt();
+        }
+        Thread reaper = new Thread(this::close, "dramaticer-lan-proxy-close");
+        reaper.setDaemon(true);
+        reaper.start();
     }
 
     @Override

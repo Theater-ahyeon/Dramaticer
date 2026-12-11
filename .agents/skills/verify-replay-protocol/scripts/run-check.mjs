@@ -49,7 +49,7 @@ export const COVERED_FILES = {
 	"packages/server/src/server.ts":
 		"4e2230cd7c1d7e46f2a64091b283d0c7386a5abf10c0c434ceb64af0acf84dc4",
 	"packages/server/src/background.ts":
-		"ed34e84b39eaf960ea12e95b8553c51d133fd462462e3ce52ac64ef51395d0ba",
+		"56e49d7c4e12085833ac0563a0cce51644b43c45449d78b50cdff41a284b2239",
 };
 
 const TLC_VERSION = "1.7.4";
