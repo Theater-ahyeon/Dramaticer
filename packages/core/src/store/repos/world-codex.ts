@@ -56,6 +56,7 @@ interface EntityRelationRow {
 	readonly target_entity_id: string;
 	readonly note: string;
 	readonly anchor_node_id: string | null;
+	readonly superseded_at_node_id: string | null;
 	readonly updated_at: string;
 }
 
@@ -115,6 +116,9 @@ function rowToEntityRelation(row: EntityRelationRow): EntityRelation {
 		targetEntityId: row.target_entity_id,
 		note: row.note,
 		anchorNodeId: row.anchor_node_id,
+		...(row.superseded_at_node_id === null
+			? {}
+			: { supersededAtNodeId: row.superseded_at_node_id }),
 		updatedAt: row.updated_at,
 	};
 }
@@ -430,7 +434,7 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 					WHERE n.parent_id IS NOT NULL AND n.story_id = @storyId
 				)
 				SELECT id, story_id, source_entity_id, relation_type, target_entity_id,
-					note, anchor_node_id, updated_at
+					note, anchor_node_id, superseded_at_node_id, updated_at
 				FROM entity_relations
 				WHERE story_id = @storyId
 					AND (@entityId IS NULL OR source_entity_id = @entityId OR target_entity_id = @entityId)
@@ -456,6 +460,10 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 			input.anchorNodeId,
 			"关系锚点楼层",
 		);
+		const supersededAtNodeId = optionalTrimmedString(
+			input.supersededAtNodeId,
+			"关系失效锚点楼层",
+		);
 		const id = input.id !== undefined ? input.id.trim() : randomUUID();
 		assertNonEmptyString(id, "关系边 id");
 		const updatedAt = input.updatedAt ?? new Date().toISOString();
@@ -466,14 +474,15 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 				.prepare(
 					`INSERT INTO entity_relations (
 						id, story_id, source_entity_id, relation_type, target_entity_id,
-						note, anchor_node_id, updated_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+						note, anchor_node_id, superseded_at_node_id, updated_at
+					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT(id) DO UPDATE SET
 						source_entity_id = excluded.source_entity_id,
 						relation_type = excluded.relation_type,
 						target_entity_id = excluded.target_entity_id,
 						note = excluded.note,
 						anchor_node_id = excluded.anchor_node_id,
+						superseded_at_node_id = excluded.superseded_at_node_id,
 						updated_at = excluded.updated_at`,
 				)
 				.run(
@@ -484,6 +493,7 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 					input.targetEntityId,
 					note,
 					anchorNodeId,
+					supersededAtNodeId,
 					updatedAt,
 				);
 			bumpStoryRevisionByDb(
@@ -497,7 +507,7 @@ export class WorldCodexRepo extends StoreRepo implements WorldCodexUowPort {
 		const row = this.db
 			.prepare(
 				`SELECT id, story_id, source_entity_id, relation_type, target_entity_id,
-					note, anchor_node_id, updated_at
+					note, anchor_node_id, superseded_at_node_id, updated_at
 				FROM entity_relations WHERE id = ?`,
 			)
 			.get(id) as EntityRelationRow | undefined;

@@ -41,6 +41,13 @@ export interface EnqueueStoryBackgroundJobsInput {
 	readonly createdAt?: string;
 }
 
+export interface EnqueueNodeBackgroundJobsInput {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly kinds: readonly string[];
+	readonly createdAt?: string;
+}
+
 export interface ListBackgroundJobsOptions {
 	readonly storyId?: string;
 	readonly status?: BackgroundJobStatus;
@@ -371,6 +378,81 @@ export class BackgroundRepo extends StoreRepo {
 					reopen.run(headState.headNodeId, headState.headRevision, existing.id);
 				}
 				const row = select.get(input.storyId, kind) as BackgroundJobRow;
+				jobs.push(rowToBackgroundJob(row));
+			}
+		})();
+		return jobs;
+	}
+
+	/** 为指定楼层节点显式入队合并后台任务（如群聊 burstFinal 的 scene_log_burst / director_plan）。 */
+	enqueueNodeBackgroundJobs(
+		input: EnqueueNodeBackgroundJobsInput,
+	): BackgroundJob[] {
+		assertNonEmptyString(input.storyId, "故事 id");
+		assertNonEmptyString(input.nodeId, "楼层节点 id");
+		if (!Array.isArray(input.kinds)) {
+			throw new Error("后台任务类型必须是数组");
+		}
+		if (!this.storyExists(input.storyId)) {
+			throw new Error(`故事不存在：${input.storyId}`);
+		}
+		const node = this.deps.nodes.getNode(input.nodeId);
+		if (!node || node.storyId !== input.storyId) {
+			throw new Error(`楼层节点不存在或不属于该故事：${input.nodeId}`);
+		}
+		const kinds: string[] = [];
+		for (const kind of input.kinds) {
+			assertNonEmptyString(kind, "后台任务类型");
+			if (kind !== kind.trim()) {
+				throw new Error(`后台任务类型不能包含首尾空白：${kind}`);
+			}
+			if (kinds.includes(kind)) {
+				throw new Error(`后台任务类型重复：${kind}`);
+			}
+			kinds.push(kind);
+		}
+		if (kinds.length === 0) return [];
+		const createdAt = input.createdAt ?? new Date().toISOString();
+		assertNonEmptyString(createdAt, "后台任务的创建时间");
+		const headState = this.deps.nodes.getHeadState(input.storyId);
+		const select = this.db.prepare(
+			"SELECT * FROM background_jobs WHERE node_id = ? AND kind = ?",
+		);
+		const insert = this.db.prepare(
+			`INSERT INTO background_jobs
+				(story_id, node_id, kind, status, attempts, last_error, created_at, started_at, finished_at, anchor_node_id, story_revision)
+			VALUES (?, ?, ?, 'pending', 0, NULL, ?, NULL, NULL, ?, ?)`,
+		);
+		const reopen = this.db.prepare(
+			`UPDATE background_jobs
+			SET status = 'pending', attempts = 0, last_error = NULL, started_at = NULL, finished_at = NULL,
+				anchor_node_id = ?, story_revision = ?
+			WHERE id = ? AND status IN ('done', 'failed', 'discarded', 'stale')`,
+		);
+		const jobs: BackgroundJob[] = [];
+		this.db.transaction(() => {
+			for (const kind of kinds) {
+				const existing = select.get(input.nodeId, kind) as
+					| BackgroundJobRow
+					| undefined;
+				if (existing === undefined) {
+					insert.run(
+						input.storyId,
+						input.nodeId,
+						kind,
+						createdAt,
+						headState.headNodeId,
+						headState.headRevision,
+					);
+				} else if (
+					existing.status === "done" ||
+					existing.status === "failed" ||
+					existing.status === "discarded" ||
+					existing.status === "stale"
+				) {
+					reopen.run(headState.headNodeId, headState.headRevision, existing.id);
+				}
+				const row = select.get(input.nodeId, kind) as BackgroundJobRow;
 				jobs.push(rowToBackgroundJob(row));
 			}
 		})();

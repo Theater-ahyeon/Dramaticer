@@ -16,6 +16,8 @@ export interface MemoryEvent {
 	readonly createdAt: string;
 	/** 重放代次；0 表示初始写入，仅在 >0 时附带。 */
 	readonly replayGeneration?: number;
+	/** 是否属于回忆/倒叙片段（仅写入时标记，遵守 memory_events 不可变）。 */
+	readonly isFlashback?: boolean;
 }
 
 export interface NewMemoryEventInput {
@@ -33,6 +35,7 @@ export interface NewMemoryEventInput {
 	readonly source?: string;
 	readonly createdAt?: string;
 	readonly replayGeneration?: number;
+	readonly isFlashback?: boolean;
 }
 
 export interface GetEventsForPathOptions {

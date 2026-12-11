@@ -49,6 +49,7 @@ import {
 	handleStoryWikiZipExport,
 } from "./routes-export.js";
 import { handleForkStoryRoute } from "./routes-fork.js";
+import { handleGroupChatRoute } from "./routes-group-chat.js";
 import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
 import { handleStoryRegexTest } from "./routes-lore-regex.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
@@ -128,6 +129,7 @@ import {
 	handleStorySerialExport,
 	handleTree,
 } from "./routes-stories.js";
+import { handleStoryTemplateExportRoute } from "./routes-template.js";
 import {
 	handleActiveTurn,
 	handleCorrectAbort,
@@ -140,6 +142,7 @@ import {
 	handleTurnSteering,
 	handleTurns,
 } from "./routes-turns.js";
+import { handleStoryWikiDiffImportRoute } from "./routes-wiki-diff.js";
 import {
 	WorldsmithRunCoordinator,
 	handleWorldsmithRequest,
@@ -521,6 +524,28 @@ export async function handleApiRequest(
 		if (third === "export" && parts.length === 4 && parts[3] === "wiki-zip") {
 			requireMethod(method, ["GET"]);
 			handleStoryWikiZipExport(res, options, storyId, url);
+			return;
+		}
+		if (
+			handleStoryTemplateExportRoute(res, url, method, options, storyId, parts)
+		) {
+			return;
+		}
+		if (
+			await handleStoryWikiDiffImportRoute(
+				req,
+				res,
+				method,
+				options,
+				storyId,
+				parts,
+			)
+		) {
+			return;
+		}
+		if (
+			await handleGroupChatRoute(req, res, url, method, options, storyId, parts)
+		) {
 			return;
 		}
 		if (handleBranchesRoute(res, method, options, storyId, parts, url)) {

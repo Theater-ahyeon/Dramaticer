@@ -8,6 +8,7 @@ export * from "./director-undo.js";
 export * from "./draft.js";
 export * from "./executor.js";
 export * from "./fork-story.js";
+export * from "./group-chat.js";
 export * from "./guidance.js";
 export * from "./impersonate.js";
 export * from "./lore-simulate.js";

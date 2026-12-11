@@ -16,10 +16,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { exportLightFactBackup } from "@dramaticer/core";
 import type {
 	BackupManifest,
 	BackupMode,
 	BackupStatusView,
+	LightFactBackupJsonResponse,
 	RestoreResult,
 	RestoreSafetySnapshotResult,
 	SafetySnapshotsListView,
@@ -295,6 +297,36 @@ export async function handleBackupRoute(
 					worker.resume();
 				}
 			}
+		}
+		if (second === "light" && parts.length === 2) {
+			requireMethod(method, ["GET"]);
+			const createdAt = new Date(options.now?.() ?? Date.now()).toISOString();
+			const light = exportLightFactBackup(options.store, { createdAt });
+			if (options.maintenanceState) {
+				options.maintenanceState.lastBackupAt = createdAt;
+			}
+			const rawFormat = url.searchParams.get("format") ?? "zip";
+			if (rawFormat === "json") {
+				const view: LightFactBackupJsonResponse = {
+					manifest: light.manifest,
+					tables: light.tables,
+				};
+				sendJson(res, 200, view);
+				return true;
+			}
+			if (rawFormat !== "zip") {
+				throw fieldError("format", 'format 只支持 "zip" 或 "json"');
+			}
+			const stamp = createdAt.replace(/[:.]/g, "-");
+			res.writeHead(200, {
+				"Content-Type": "application/zip",
+				"Content-Length": light.zipBytes.byteLength,
+				"Content-Disposition": `attachment; filename="dramaticer-light-facts-${stamp}.zip"`,
+				"X-Content-Type-Options": "nosniff",
+				"Cache-Control": "private, no-store",
+			});
+			res.end(light.zipBytes);
+			return true;
 		}
 		if (second === "status" && parts.length === 2) {
 			requireMethod(method, ["GET"]);

@@ -1,6 +1,7 @@
 export * from "./backlog.js";
 export * from "./budget.js";
 export * from "./cli.js";
+export * from "./compute-profile.js";
 export * from "./defaults.js";
 export * from "./drain.js";
 export * from "./health.js";
@@ -11,4 +12,5 @@ export * from "./scene-archive-job.js";
 export * from "./scene-log-job.js";
 export * from "./scene-log-parse.js";
 export * from "./scene-prefilter.js";
+export * from "./turn-audit-job.js";
 export * from "./types.js";

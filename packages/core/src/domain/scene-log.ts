@@ -278,6 +278,8 @@ export interface SceneLog {
 	readonly quotes: SceneLogQuoteStats;
 	readonly repairs: readonly LedgerRepair[];
 	readonly hints?: readonly SceneLogHint[];
+	readonly sceneTone?: string | null;
+	readonly storyDayOffset?: number | null;
 	readonly createdAt: string;
 }
 
@@ -294,6 +296,8 @@ export interface NewSceneLog {
 	readonly quotes: SceneLogQuoteStats;
 	readonly repairs: readonly LedgerRepair[];
 	readonly hints?: readonly SceneLogHint[];
+	readonly sceneTone?: string | null;
+	readonly storyDayOffset?: number | null;
 	readonly createdAt?: string;
 }
 
@@ -473,6 +477,27 @@ export function assertNewSceneLog(input: NewSceneLog): NewSceneLog {
 		repairs: assertLedgerRepairs(input.repairs, "场记记录的 repairs"),
 		...(input.hints !== undefined && input.hints.length > 0
 			? { hints: assertSceneLogHints(input.hints, "场记记录的 hints") }
+			: {}),
+		...(input.sceneTone !== undefined && input.sceneTone !== null
+			? {
+					sceneTone: requireNonEmptyString(
+						input.sceneTone,
+						"场记记录的 sceneTone",
+					),
+				}
+			: {}),
+		...(input.storyDayOffset !== undefined && input.storyDayOffset !== null
+			? {
+					storyDayOffset: (() => {
+						if (
+							typeof input.storyDayOffset !== "number" ||
+							!Number.isInteger(input.storyDayOffset)
+						) {
+							throw new Error("场记记录的 storyDayOffset 必须是整数");
+						}
+						return input.storyDayOffset;
+					})(),
+				}
 			: {}),
 	};
 }

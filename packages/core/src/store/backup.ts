@@ -572,3 +572,33 @@ export function restoreSafetySnapshot(
 		}
 	}
 }
+
+/** 受解压大小上限保护的通用 ZIP 解包工具（复用已安装的 fflate，供 epub 导入等工作区包共用）。 */
+export function unzipEntriesSync(
+	bytes: Uint8Array,
+	options: { readonly maxUncompressedBytes?: number } = {},
+): Record<string, Uint8Array> {
+	const limit = options.maxUncompressedBytes ?? 64 * 1024 * 1024;
+	let total = 0;
+	return unzipSync(bytes, {
+		filter(file) {
+			total += file.originalSize;
+			if (total > limit) {
+				throw new Error(`ZIP 解压总字节数超过上限（${limit} 字节）`);
+			}
+			return true;
+		},
+	});
+}
+
+/** 通用 ZIP 打包工具（复用已安装的 fflate，供工作区包与合成测试共用）。 */
+export function zipEntriesSync(
+	entries: Readonly<Record<string, Uint8Array>>,
+	level: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 = 6,
+): Uint8Array {
+	const normalized: Record<string, Uint8Array> = {};
+	for (const [name, data] of Object.entries(entries)) {
+		normalized[assertSafeArchiveEntryPath(name)] = data;
+	}
+	return zipSync(normalized, { level });
+}

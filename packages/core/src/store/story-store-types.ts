@@ -111,6 +111,7 @@ export type StoryStoreMethods = Pick<
 		| "listEntities"
 		| "resolveEntities"
 		| "addEntityAlias"
+		| "renameEntity"
 	> &
 	NodesPort &
 	Pick<
@@ -324,6 +325,7 @@ export type StoryStoreMethods = Pick<
 		BackgroundRepo,
 		| "enqueueMissingBackgroundJobs"
 		| "enqueueStoryBackgroundJobs"
+		| "enqueueNodeBackgroundJobs"
 		| "countBackgroundJobs"
 		| "getBackgroundJob"
 		| "listBackgroundJobs"

@@ -18,6 +18,7 @@ import type {
 	DiagnosticsChannelsSummary,
 	DiagnosticsJobErrorCategory,
 	DiagnosticsSandboxRejectionCategory,
+	DiagnosticsTraceSummaryItem,
 	UsageStatsView,
 } from "@dramaticer/protocol";
 import { sendJson } from "./http.js";
@@ -48,6 +49,18 @@ export function sanitizeDiagnosticsText(input: string): string {
 		.replace(
 			/(?:^|[\s"'`(])\/(?:Users|home|root|var|tmp|opt|etc|private|Volumes)\/[^\s"'`,;)\]}]+/g,
 			" <path>",
+		)
+		.replace(
+			/(?:^|[\s"'`(=:])(?:\.{0,2}[\\/])?eval-private(?:[\\/][^\s"'`,;)\]}]+)?/gi,
+			" <redacted>",
+		)
+		.replace(
+			/(?:^|[\s"'`(=:])(?:\.{0,2}[\\/])?data[\\/][^\s"'`,;)\]}]+/gi,
+			" <redacted>",
+		)
+		.replace(
+			/(?:^|[\s"'`(=:])(?:[^\s"'`,;)\]}]*[\\/])?\.env(?:\.[A-Za-z0-9._-]+)?(?=$|[\s"'`,;)\]}])/gi,
+			" <redacted>",
 		)
 		.replace(/\b(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1<redacted>")
 		.replace(
@@ -381,6 +394,70 @@ export async function buildDiagnosticsBundle(
 	const mem = process.memoryUsage();
 	const usage30d = computeUsageStats(options.store, DEFAULT_USAGE_DAYS, nowMs);
 	const channels = await readSanitizedChannelsSummary(options);
+	const globalSwitches = readGlobalSwitches(options.store);
+	const installedPluginRows = db
+		.prepare("SELECT name FROM plugin_installations ORDER BY name ASC")
+		.all() as { readonly name: string }[];
+	const activePluginIds = [
+		...new Set([
+			...Object.entries(globalSwitches)
+				.filter(([, enabled]) => enabled)
+				.map(([id]) => id),
+			...installedPluginRows.map((row) => row.name),
+		]),
+	].sort();
+
+	const recentTraceRows = db
+		.prepare(
+			"SELECT trace, created_at FROM traces ORDER BY created_at DESC LIMIT 20",
+		)
+		.all() as { readonly trace: string; readonly created_at: string }[];
+	const recentTraceSummaries: DiagnosticsTraceSummaryItem[] = [];
+	for (const row of recentTraceRows) {
+		try {
+			const parsed = JSON.parse(row.trace) as Record<string, unknown>;
+			const context =
+				typeof parsed.context === "object" && parsed.context !== null
+					? (parsed.context as Record<string, unknown>)
+					: null;
+			const llm =
+				typeof parsed.llm === "object" && parsed.llm !== null
+					? (parsed.llm as Record<string, unknown>)
+					: null;
+			const usage =
+				llm !== null && typeof llm.usage === "object" && llm.usage !== null
+					? (llm.usage as Record<string, unknown>)
+					: null;
+			const timing =
+				typeof parsed.timing === "object" && parsed.timing !== null
+					? (parsed.timing as Record<string, unknown>)
+					: null;
+			const cache =
+				typeof parsed.cache === "object" && parsed.cache !== null
+					? (parsed.cache as Record<string, unknown>)
+					: null;
+			recentTraceSummaries.push({
+				createdAt: row.created_at,
+				turnMode:
+					typeof parsed.turnMode === "string" ? parsed.turnMode : "unknown",
+				profile:
+					typeof parsed.profile === "string" ? parsed.profile : "unknown",
+				totalTokens:
+					typeof context?.totalTokens === "number"
+						? context.totalTokens
+						: typeof usage?.totalTokens === "number"
+							? usage.totalTokens
+							: 0,
+				cachedTokens:
+					typeof usage?.cachedTokens === "number" ? usage.cachedTokens : null,
+				durationMs:
+					typeof timing?.durationMs === "number" ? timing.durationMs : null,
+				degraded: cache?.degraded === true,
+			});
+		} catch {
+			// 忽略损坏的 Trace JSON。
+		}
+	}
 
 	return {
 		format: "dramaticer-diagnostics-bundle",
@@ -407,9 +484,20 @@ export async function buildDiagnosticsBundle(
 			nodeCount: Number(nodeCountRow?.count ?? 0),
 			traceCount: Number(traceCountRow?.count ?? 0),
 		},
+		healthCounts: {
+			pending: jobCounts.pending ?? 0,
+			running: jobCounts.running ?? 0,
+			done: jobCounts.done ?? 0,
+			failed: jobCounts.failed ?? 0,
+			discarded: jobCounts.discarded ?? 0,
+			stale: jobCounts.stale ?? 0,
+			sandboxRejectionsTotal: rejTotal,
+		},
+		recentTraceSummaries,
 		channels,
 		plugins: {
-			globalSwitches: readGlobalSwitches(options.store),
+			globalSwitches,
+			activePluginIds,
 		},
 		backgroundJobs: {
 			counts: jobCounts,

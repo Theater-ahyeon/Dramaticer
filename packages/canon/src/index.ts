@@ -1,5 +1,6 @@
 export * from "./types.js";
 export * from "./decode.js";
+export * from "./epub-import.js";
 export * from "./split.js";
 export * from "./prompt.js";
 export * from "./estimate.js";
