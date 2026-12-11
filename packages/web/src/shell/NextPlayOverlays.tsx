@@ -13,7 +13,13 @@ import {
 	setReadingPrefs,
 	storedReadingPrefs,
 } from "../lib/stage";
+import {
+	type BranchComparePairState,
+	NextBranchCompareModal,
+} from "./NextPlayStageExtras";
 import { NEXT_TESTIDS } from "./testids";
+
+export type { BranchComparePairState };
 
 export interface BranchSummaryItem {
 	readonly leafId: string;
@@ -68,6 +74,7 @@ export interface NextBranchDropdownProps {
 	readonly open: boolean;
 	readonly onClose: () => void;
 	readonly onSelectHead: (nodeId: string) => void;
+	readonly onOpenCompare?: (leftNodeId: string, rightNodeId: string) => void;
 }
 
 export const NextBranchDropdown = memo(function NextBranchDropdown({
@@ -75,6 +82,7 @@ export const NextBranchDropdown = memo(function NextBranchDropdown({
 	open,
 	onClose,
 	onSelectHead,
+	onOpenCompare,
 }: NextBranchDropdownProps) {
 	const [branches, setBranches] = useState<readonly BranchSummaryItem[]>([]);
 	const [loading, setLoading] = useState(false);
@@ -117,7 +125,29 @@ export const NextBranchDropdown = memo(function NextBranchDropdown({
 			data-testid={NEXT_TESTIDS.branchDropdownMenu}
 		>
 			<div className="next-stack">
-				<strong>故事分支</strong>
+				<div className="next-row" style={{ justifyContent: "space-between" }}>
+					<strong>故事分支</strong>
+					{onOpenCompare !== undefined && branches.length >= 2 ? (
+						<button
+							type="button"
+							className="next-btn"
+							data-testid={NEXT_TESTIDS.branchCompareBtn}
+							onClick={() => {
+								const current =
+									branches.find((b) => b.isCurrent) ?? branches[0];
+								const other =
+									branches.find((b) => b.leafId !== current?.leafId) ??
+									branches[1];
+								if (current && other) {
+									onClose();
+									onOpenCompare(current.leafId, other.leafId);
+								}
+							}}
+						>
+							并排对比
+						</button>
+					) : null}
+				</div>
 				{loading ? (
 					<p className="next-muted">加载分支摘要…</p>
 				) : branches.length === 0 ? (
@@ -461,11 +491,14 @@ export const NextPushDirectionsTail = memo(function NextPushDirectionsTail({
 export interface NextPlayModalsProps {
 	readonly storyId: string;
 	readonly branchOpen: boolean;
+	readonly comparePair?: BranchComparePairState | null;
 	readonly typoOpen: boolean;
 	readonly entityUnderlines: boolean;
 	readonly quickCard: EntityQuickCardState | null;
 	readonly versionNode: StoryPathNode | null;
 	readonly onCloseBranch: () => void;
+	readonly onOpenCompare?: (leftNodeId: string, rightNodeId: string) => void;
+	readonly onCloseCompare?: () => void;
 	readonly onCloseTypo: () => void;
 	readonly onToggleEntityUnderlines: (enabled: boolean) => void;
 	readonly onCloseQuickCard: () => void;
@@ -483,6 +516,13 @@ export const NextPlayModals = memo(function NextPlayModals(
 				storyId={props.storyId}
 				open={props.branchOpen}
 				onClose={props.onCloseBranch}
+				onSelectHead={props.onSelectHead}
+				onOpenCompare={props.onOpenCompare}
+			/>
+			<NextBranchCompareModal
+				storyId={props.storyId}
+				pair={props.comparePair ?? null}
+				onClose={props.onCloseCompare ?? props.onCloseBranch}
 				onSelectHead={props.onSelectHead}
 			/>
 			<NextTypographyPopover

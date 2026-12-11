@@ -1,21 +1,14 @@
-// 前端体积预算（D5 按入口分别记账 + ADR-0176 v4 上限）：构建之后运行，超了就以非零退出码失败。
+// 前端单入口体积预算（W3-A 切流定稿：14/22/8/38 KB gz + Play 分包 ≤ 55 KB + 0 字体）：构建之后运行，超了就以非零退出码失败。
 // 首屏 JS 指入口直接引用和预加载的脚本；按需加载的分包不算。
 // 首屏 CSS 指入口直接加载的样式；按需路由分包单计懒加载单文件上限与总 CSS 上限。
 // 重卡运行时（sandbox-runtime）单列账目，不污染主入口预算。
-// 用法：node scripts/budget.mjs [--dist dist] [--entry v4|next] [--js-kb 200] [--initial-css-kb 24] [--total-css-kb 58] [--max-lazy-css-kb 12]
+// 用法：node scripts/budget.mjs [--dist dist] [--entry index] [--js-kb 200] [--initial-css-kb 14] [--resident-css-kb 22] [--max-lazy-css-kb 8] [--total-css-kb 38] [--play-chunk-kb 55]
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { gzipSync } from "node:zlib";
 
 export const DEFAULT_LIMITS = {
-	jsKb: 200,
-	initialCssKb: 24,
-	totalCssKb: 58,
-	maxLazyCssKb: 12,
-};
-
-export const NEXT_ENTRY_LIMITS = {
 	jsKb: 200,
 	initialCssKb: 14,
 	residentCssKb: 22,
@@ -24,8 +17,11 @@ export const NEXT_ENTRY_LIMITS = {
 	playChunkKb: 55,
 };
 
+export const NEXT_ENTRY_LIMITS = { ...DEFAULT_LIMITS };
+
 const FONT = /\.(woff2?|ttf|otf|eot)$/i;
-const DEFAULT_PLAY_CHUNK_RE = /(?:^|\/)(?:play|Play)(?:[-_.][^/]*)?\.m?js$/;
+const DEFAULT_PLAY_CHUNK_RE =
+	/(?:^|\/)(?:NextPlayView|play|Play)(?:[-_.][^/]*)?\.m?js$/;
 const DEFAULT_SANDBOX_RUNTIME_RE = /sandbox-runtime/i;
 
 function walk(dir) {
@@ -81,12 +77,12 @@ function findManifestPath(distDir, explicitPath) {
 }
 
 function normalizeEntryId(entry) {
-	if (!entry) return "entry:v4";
+	if (!entry) return "entry:index";
 	return entry.startsWith("entry:") ? entry : `entry:${entry}`;
 }
 
 function shortEntryName(entry) {
-	if (!entry) return "v4";
+	if (!entry) return "index";
 	return entry.startsWith("entry:") ? entry.slice("entry:".length) : entry;
 }
 
@@ -95,21 +91,22 @@ function resolveManifestEntryKey(manifest, entryName) {
 	const entries = Object.entries(manifest).filter(([, chunk]) => chunk?.isEntry);
 	const lower = entryName.toLowerCase();
 	if (lower === "next") {
-		const found = entries.find(([key, chunk]) => {
-			const hay = `${key} ${chunk.name ?? ""} ${chunk.src ?? ""}`.toLowerCase();
-			return hay.includes("next") || hay.includes("shell");
-		});
+		const found =
+			entries.find(([key, chunk]) => {
+				const hay = `${key} ${chunk.name ?? ""} ${chunk.src ?? ""}`.toLowerCase();
+				return hay.includes("next") || hay.includes("shell");
+			}) ?? (entries.length === 1 ? entries[0] : undefined);
 		return found?.[0] ?? null;
 	}
-	if (lower === "v4") {
+	if (lower === "index" || lower === "main") {
 		const found =
 			entries.find(([key, chunk]) => {
 				const hay = `${key} ${chunk.name ?? ""} ${chunk.src ?? ""}`.toLowerCase();
 				return (
 					key === "index.html" ||
-					hay.includes("v4") ||
 					chunk.name === "index" ||
-					chunk.name === "main"
+					chunk.name === "main" ||
+					hay.includes("shell")
 				);
 			}) ?? (entries.length === 1 ? entries[0] : undefined);
 		return found?.[0] ?? null;
@@ -171,8 +168,7 @@ function evaluateLimits(metrics, limits) {
 export function checkEntryBudget(distDir, options = {}) {
 	const shortName = shortEntryName(options.entry);
 	const entryLabel = normalizeEntryId(options.entry);
-	const baseLimits =
-		shortName.toLowerCase() === "next" ? NEXT_ENTRY_LIMITS : DEFAULT_LIMITS;
+	const baseLimits = DEFAULT_LIMITS;
 	const rawLimits = options.limits ?? {};
 	const limits = {
 		jsKb: rawLimits.jsKb ?? baseLimits.jsKb,
@@ -273,7 +269,7 @@ export function checkEntryBudget(distDir, options = {}) {
 					sandboxFiles.add(rel);
 				} else if (
 					playChunkPattern.test(rel) ||
-					/(?:^|\/)Play\.(?:tsx|ts|jsx|js)$/i.test(key)
+					/(?:^|\/)(?:NextPlayView|Play)\.(?:tsx|ts|jsx|js)$/i.test(key)
 				) {
 					const full = join(distDir, rel);
 					if (existsSync(full)) {
@@ -413,14 +409,17 @@ export function checkEntryBudget(distDir, options = {}) {
 /** 检查一个构建目录，返回各项体积和超出的项目；不抛错，由调用方决定怎么报。 */
 export function checkBudget(distDir, limits = DEFAULT_LIMITS) {
 	const result = checkEntryBudget(distDir, {
-		entry: "v4",
+		entry: "index",
 		limits,
 	});
 	return {
 		jsKb: result.jsKb,
 		initialCssKb: result.initialCssKb,
+		residentCssKb: result.residentCssKb,
 		totalCssKb: result.totalCssKb,
 		maxLazyCssKb: result.maxLazyCssKb,
+		playChunkKb: result.playChunkKb,
+		sandboxRuntimeKb: result.sandboxRuntimeKb,
 		cssKb: result.totalCssKb,
 		fonts: result.fonts,
 		failures: result.failures,
@@ -436,10 +435,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 	const args = process.argv.slice(2);
 	const dist = resolve(argValue(args, "--dist") ?? "dist");
 	const entryArg = argValue(args, "--entry");
-	const base =
-		shortEntryName(entryArg).toLowerCase() === "next"
-			? NEXT_ENTRY_LIMITS
-			: DEFAULT_LIMITS;
+	const base = DEFAULT_LIMITS;
 	const legacyCssKb = argValue(args, "--css-kb");
 	const totalCssKbArg = argValue(args, "--total-css-kb") ?? legacyCssKb;
 	const initialCssKbArg = argValue(args, "--initial-css-kb");
@@ -453,27 +449,19 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 					? Math.min(base.initialCssKb, Number(legacyCssKb))
 					: base.initialCssKb),
 		),
-		...(residentCssKbArg !== undefined || base.residentCssKb !== undefined
-			? {
-					residentCssKb: Number(residentCssKbArg ?? base.residentCssKb),
-				}
-			: {}),
+		residentCssKb: Number(residentCssKbArg ?? base.residentCssKb),
 		totalCssKb: Number(totalCssKbArg ?? base.totalCssKb),
 		maxLazyCssKb: Number(
 			argValue(args, "--max-lazy-css-kb") ?? base.maxLazyCssKb,
 		),
-		...(playChunkKbArg !== undefined || base.playChunkKb !== undefined
-			? {
-					playChunkKb: Number(playChunkKbArg ?? base.playChunkKb),
-				}
-			: {}),
+		playChunkKb: Number(playChunkKbArg ?? base.playChunkKb),
 	};
 	const result = checkEntryBudget(dist, {
-		entry: entryArg ?? "v4",
+		entry: entryArg ?? "index",
 		limits,
 	});
 	console.log(
-		`体积预算（${result.entry} / ${result.source}）：首屏 JS ${result.jsKb.toFixed(1)} / ${limits.jsKb} KB，首屏 CSS ${result.initialCssKb.toFixed(1)} / ${limits.initialCssKb} KB，总 CSS ${result.totalCssKb.toFixed(1)} / ${limits.totalCssKb} KB，懒加载 CSS 单文件上限 ${result.maxLazyCssKb.toFixed(1)} / ${limits.maxLazyCssKb} KB（gzip），字体文件 ${result.fonts} 个`,
+		`体积预算（${result.entry} / ${result.source}）：首屏 JS ${result.jsKb.toFixed(1)} / ${limits.jsKb} KB，首屏 CSS ${result.initialCssKb.toFixed(1)} / ${limits.initialCssKb} KB，常驻 CSS ${result.residentCssKb.toFixed(1)} / ${limits.residentCssKb} KB，总 CSS ${result.totalCssKb.toFixed(1)} / ${limits.totalCssKb} KB，懒加载 CSS 单文件上限 ${result.maxLazyCssKb.toFixed(1)} / ${limits.maxLazyCssKb} KB，Play 分包 ${result.playChunkKb.toFixed(1)} / ${limits.playChunkKb} KB（gzip），字体文件 ${result.fonts} 个`,
 	);
 	if (result.failures.length > 0) {
 		for (const failure of result.failures) console.error(`超出预算：${failure}`);

@@ -388,3 +388,75 @@ export function exportStoryLoreFile(
 		"application/json;charset=utf-8",
 	);
 }
+
+/** 导出脱敏故事模板包（`.dramaticer-template.zip` 或 JSON，走 `GET /api/stories/:id/export/template`）。 */
+export async function exportStoryTemplateFile(
+	storyId: string,
+	options: {
+		readonly format?: "zip" | "json";
+		readonly includeOpening?: boolean;
+		readonly fallbackTitle?: string;
+		readonly signal?: AbortSignal;
+	} = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const format = options.format ?? "zip";
+	const query = new URLSearchParams({ format });
+	if (options.includeOpening === false) {
+		query.set("includeOpening", "false");
+	}
+	const stem = sanitizeExportFileStem(
+		options.fallbackTitle ?? storyId,
+		"story",
+	);
+	const ext =
+		format === "zip" ? ".dramaticer-template.zip" : ".dramaticer-template.json";
+	const mimeType =
+		format === "zip" ? "application/zip" : "application/json;charset=utf-8";
+	const exportPath = `${storyPath(storyId)}/export/template${queryText(query)}`;
+	if (tryNativeDownloadUrl(exportPath, `${stem}${ext}`, transport.baseUrl)) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(exportPath, options.signal);
+	downloadBinaryFile(
+		downloaded.filename ?? `${stem}${ext}`,
+		downloaded.bytes,
+		mimeType,
+	);
+}
+
+/** 导出轻量事实表热备 ZIP（走 `GET /api/backup/light`）。 */
+export async function exportLightHotBackupFile(
+	options: { readonly signal?: AbortSignal } = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const fallbackName = "dramaticer-light-facts.zip";
+	const path = "/api/backup/light";
+	if (tryNativeDownloadUrl(path, fallbackName, transport.baseUrl)) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(path, options.signal);
+	downloadBinaryFile(
+		downloaded.filename ?? fallbackName,
+		downloaded.bytes,
+		"application/zip",
+	);
+}
+
+/** 导出脱敏诊断包 JSON（走 `GET /api/diagnostics/bundle?download=1`）。 */
+export async function exportDiagnosticsBundleFile(
+	options: { readonly signal?: AbortSignal } = {},
+	transport: HttpTransport = exportTransport,
+): Promise<void> {
+	const fallbackName = "dramaticer-diagnostics-bundle.json";
+	const path = "/api/diagnostics/bundle?download=1";
+	if (tryNativeDownloadUrl(path, fallbackName, transport.baseUrl)) {
+		return;
+	}
+	const downloaded = await transport.downloadBinary(path, options.signal);
+	downloadBinaryFile(
+		downloaded.filename ?? fallbackName,
+		downloaded.bytes,
+		"application/json;charset=utf-8",
+	);
+}

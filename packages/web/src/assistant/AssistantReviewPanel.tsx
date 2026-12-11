@@ -5,10 +5,10 @@ import type {
 } from "@dramaticer/protocol";
 import { useMemo, useState } from "react";
 import { LedgerValue } from "../components/ledger/LedgerValue";
-import { formatFloorTime } from "../v4/format";
-import { formatLedgerSource } from "../v4/ledger-view";
-import { computeTextDiff } from "../v4/text-diff";
-import { isImeComposing } from "../v4/ui";
+import { formatFloorTime } from "../lib/format";
+import { formatLedgerSource } from "../lib/ledger-view";
+import { computeTextDiff } from "../lib/text-diff";
+import { isImeComposing } from "../lib/ui-helpers";
 import {
 	ASSISTANT_ACTION_KIND_LABELS,
 	REVIEW_FILTER_ALL,

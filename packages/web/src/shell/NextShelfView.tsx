@@ -125,7 +125,7 @@ export function NextShelfView() {
 
 	const openStory = (storyId: string) => {
 		setActiveStoryId(storyId);
-		navigate(`/stories/${encodeURIComponent(storyId)}/play?ui=next`);
+		navigate(`/stories/${encodeURIComponent(storyId)}/play`);
 	};
 
 	const handleCreateStory = async (event: FormEvent) => {
@@ -360,9 +360,8 @@ export function NextShelfView() {
 							className="next-push-item"
 							onClick={() => {
 								const rawPath = resolveGlobalSearchHitPath(hit);
-								const sep = rawPath.includes("?") ? "&" : "?";
 								setActiveStoryId(hit.storyId);
-								navigate(`${rawPath}${sep}ui=next`);
+								navigate(rawPath);
 							}}
 						>
 							<span className="next-badge">{hit.storyTitle}</span>

@@ -1,0 +1,138 @@
+/* P2 分支并排结构化对比样式：纯语义 token、零硬编码色值、零玻璃模糊。 */
+.bcmp-root {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3);
+	color: var(--ink);
+	font-family: var(--f-ui);
+	font-size: var(--t-sm);
+}
+
+.bcmp-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+	padding-bottom: var(--s-2);
+	border-bottom: 1px solid var(--line);
+}
+
+.bcmp-title {
+	margin: 0;
+	font-size: var(--t-md);
+	font-weight: 600;
+}
+
+.bcmp-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+}
+
+.bcmp-muted {
+	color: var(--muted);
+	font-size: var(--t-xs);
+}
+
+.bcmp-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 30px;
+	padding: 0 var(--s-3);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.bcmp-btn:hover:not(:disabled) {
+	background: var(--soft);
+}
+
+.bcmp-btn-primary {
+	background: var(--cinnabar);
+	border-color: var(--cinnabar);
+	color: var(--on-cinnabar);
+}
+
+.bcmp-lca {
+	padding: var(--s-2) var(--s-3);
+	border-left: 3px solid var(--cinnabar);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}
+
+.bcmp-sides {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+	gap: var(--s-3);
+}
+
+.bcmp-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding: var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+}
+
+.bcmp-floor {
+	padding: var(--s-2);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}
+
+.bcmp-diff-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.bcmp-diff-item {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	padding: var(--s-2) var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+}
+
+.bcmp-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px var(--s-2);
+	border-radius: var(--r-pill);
+	font-size: var(--t-xs);
+	background: var(--soft);
+	color: var(--muted);
+}
+
+.bcmp-badge[data-kind="added"] {
+	background: var(--ok-wash);
+	color: var(--ok);
+}
+
+.bcmp-badge[data-kind="removed"] {
+	background: var(--bad-wash);
+	color: var(--bad);
+}
+
+.bcmp-badge[data-kind="changed"] {
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+}
+
+.bcmp-val {
+	font-family: var(--f-data);
+	font-size: var(--t-xs);
+	word-break: break-word;
+}

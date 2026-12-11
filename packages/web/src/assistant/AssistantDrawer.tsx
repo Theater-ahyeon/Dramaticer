@@ -13,7 +13,8 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { assistantApi } from "../api/assistant";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { emitStoryMutated, isImeComposing, useToast } from "../v4/ui";
+import { useToast } from "../lib/toast";
+import { emitStoryMutated, isImeComposing } from "../lib/ui-helpers";
 import { AssistantChatPane } from "./AssistantChatPane";
 import { AssistantConversationList } from "./AssistantConversationList";
 import {

@@ -3,6 +3,7 @@ import type {
 	DirectionView,
 	FloorMetaView,
 	StoryBootstrapView,
+	StoryDockView,
 	StorySettings,
 	WritingMode,
 } from "@dramaticer/protocol";
@@ -54,6 +55,8 @@ export function usePlaySession({
 	const [settings, setSettings] = useState<StorySettings | null>(null);
 	const [direction, setDirection] = useState<DirectionView | null>(null);
 	const [health, setHealth] = useState<BackgroundHealthView | null>(null);
+	const [dock, setDock] = useState<StoryDockView | null>(null);
+	const [hasCardFrontend, setHasCardFrontend] = useState(false);
 	const [entities, setEntities] = useState<readonly MatchableEntity[]>([]);
 	const [floorMetaById, setFloorMetaById] = useState<
 		ReadonlyMap<string, FloorMetaView>
@@ -109,6 +112,16 @@ export function usePlaySession({
 			setSettings(boot.settings);
 			setDirection(boot.direction);
 			setHealth(boot.backgroundHealth);
+			setDock(boot.dock);
+			setHasCardFrontend(
+				boot.plugins.plugins.some(
+					(p) =>
+						p.enabled &&
+						(p.id.includes("sandbox") ||
+							p.id.includes("card-frontend") ||
+							p.id.includes("floor-renderer")),
+				),
+			);
 			paginator.seed(boot.story.id, boot.path);
 			setFloorMetaById(new Map(boot.floors.floors.map((f) => [f.nodeId, f])));
 			setEntities(extractBootstrapEntities(boot));
@@ -254,6 +267,8 @@ export function usePlaySession({
 		direction,
 		directionRef,
 		health,
+		dock,
+		hasCardFrontend,
 		entities,
 		floorMetaById,
 		pathState,

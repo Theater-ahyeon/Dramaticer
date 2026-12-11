@@ -62,7 +62,7 @@ export function NextCommandPalette() {
 				hint: "导航",
 				keywords: "shelf 书架 原著",
 				run: () => {
-					navigate("/?ui=next");
+					navigate("/");
 					close();
 				},
 			},
@@ -72,7 +72,7 @@ export function NextCommandPalette() {
 				hint: "导航",
 				keywords: "assets 资产 角色 设定库 预设",
 				run: () => {
-					navigate("/assets?ui=next");
+					navigate("/assets");
 					close();
 				},
 			},
@@ -82,7 +82,7 @@ export function NextCommandPalette() {
 				hint: "导航",
 				keywords: "settings 设置 模型 外观",
 				run: () => {
-					navigate("/settings?ui=next");
+					navigate("/settings");
 					close();
 				},
 			},

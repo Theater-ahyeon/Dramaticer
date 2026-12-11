@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync, statSync } from "node:fs";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
@@ -8,18 +8,30 @@ import {
 	getViewportTier,
 } from "../src/lib/breakpoints";
 
-// 设计系统的硬约束（ui-lite/02）：两套主题的文字都过 WCAG AA，暗色的两处定义一致，
-// 不用玻璃模糊；核心常驻样式 v4.css + panels.css 压缩后不超过 40 KB。
-// 懒加载路由的全量 CSS 与单文件上限由 scripts/budget.mjs 单独检查。
-const v4 = readFileSync(new URL("../src/v4/v4.css", import.meta.url), "utf8");
-const panels = readFileSync(
-	new URL("../src/v4/panels.css", import.meta.url),
+// 设计系统的硬约束（Paper & Ink + D5/D6）：
+// 两套主题的文字都过 WCAG AA，暗色的两处定义一致，不用玻璃模糊；
+// shell.css 与 features/**/*.css 零硬编码色值；首屏核心样式 tokens.css + shell.css 压缩后 ≤ 14 KB。
+const tokensCss = readFileSync(
+	new URL("../src/lib/tokens.css", import.meta.url),
 	"utf8",
 );
-const panelsSecondary = readFileSync(
-	new URL("../src/v4/panels-secondary.css", import.meta.url),
+const shellCss = readFileSync(
+	new URL("../src/shell/shell.css", import.meta.url),
 	"utf8",
 );
+
+function walkCss(dir: URL): { readonly name: string; readonly text: string }[] {
+	return readdirSync(dir).flatMap((entry) => {
+		const url = new URL(entry, dir);
+		if (statSync(url).isDirectory()) {
+			return walkCss(new URL(`${entry}/`, dir));
+		}
+		if (!entry.endsWith(".css")) return [];
+		return [{ name: entry, text: readFileSync(url, "utf8") }];
+	});
+}
+
+const featureCssFiles = walkCss(new URL("../src/features/", import.meta.url));
 
 function block(css: string, opener: string): string {
 	const start = css.indexOf(opener);
@@ -79,9 +91,9 @@ function contrast(a: Rgba, b: Rgba): number {
 	return (hi + 0.05) / (lo + 0.05);
 }
 
-const light = tokens(block(v4, "html:root {"));
-const darkMedia = block(v4, 'html:root:not([data-theme="light"]) {');
-const darkFixed = block(v4, 'html:root[data-theme="dark"] {');
+const light = tokens(block(tokensCss, "html:root {"));
+const darkMedia = block(tokensCss, 'html:root:not([data-theme="light"]) {');
+const darkFixed = block(tokensCss, 'html:root[data-theme="dark"] {');
 const dark = new Map([...light, ...tokens(darkFixed)]);
 
 describe.each([
@@ -129,7 +141,7 @@ describe.each([
 	});
 });
 
-describe("样式表", () => {
+describe("新壳样式表与 D5 体积硬门禁", () => {
 	it("跟随系统的暗色与手动固定的暗色定义一致", () => {
 		const norm = (body: string) =>
 			body
@@ -141,19 +153,26 @@ describe("样式表", () => {
 	});
 
 	it("不使用玻璃模糊", () => {
-		expect(v4).not.toMatch(/backdrop-filter/);
-		expect(panels).not.toMatch(/backdrop-filter/);
-		expect(panelsSecondary).not.toMatch(/backdrop-filter/);
+		expect(tokensCss).not.toMatch(/backdrop-filter/);
+		expect(shellCss).not.toMatch(/backdrop-filter/);
+		for (const file of featureCssFiles) {
+			expect(file.text, file.name).not.toMatch(/backdrop-filter/);
+		}
 	});
 
-	it("旧面板的样式不写死颜色", () => {
-		expect(panels.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
-		expect(panelsSecondary.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
+	it("shell.css 与全部 features/**/*.css 不写死颜色（零 #hex）", () => {
+		expect(shellCss.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
+		expect(featureCssFiles.length).toBeGreaterThan(0);
+		for (const file of featureCssFiles) {
+			expect(file.text.match(/#[0-9a-f]{3,8}\b/gi) ?? [], file.name).toEqual(
+				[],
+			);
+		}
 	});
 
-	it("核心常驻样式 v4.css + panels.css 压缩后不超过 40 KB", () => {
-		const size = gzipSync(v4 + panels, { level: 9 }).length;
-		expect(size).toBeLessThanOrEqual(40 * 1024);
+	it("首屏基础样式 tokens.css + shell.css 压缩后不超过 14 KB", () => {
+		const size = gzipSync(tokensCss + shellCss, { level: 9 }).length;
+		expect(size).toBeLessThanOrEqual(14 * 1024);
 	});
 });
 

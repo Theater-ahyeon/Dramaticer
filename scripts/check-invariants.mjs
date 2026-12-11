@@ -137,15 +137,14 @@ const PKG_NEW_FILE_GUARDED_PREFIXES = [
 	"packages/web/src/",
 	"packages/st-compat/src/",
 ];
-// G3 / D2 / X2: 统一覆盖 web UI 四层（v4 / shell / features / lib）。
-const WEB_UI_LAYER_RE = /^packages\/web\/src\/(?:v4|shell|features|lib)\//;
+// G3 / D2 / X2: 统一覆盖 web UI 三层（shell / features / lib）。
+const WEB_UI_LAYER_RE = /^packages\/web\/src\/(?:shell|features|lib)\//;
 // 文件下载/导出必须经 story-export.ts（内置 Android 原生桥与延迟 revoke）；
 // 仅 story-export.ts 本身与纯音频播放（new Audio，随 onended/stop 回收）允许直接调用 createObjectURL。
 const WEB_CREATE_OBJECT_URL_ALLOWED_RE =
-	/^packages\/web\/src\/(?:v4|shell|features|lib)\/(?:story-export\.ts|tts-player\.ts|TtsSettingsSection\.tsx)$/;
-// X2 棘轮：门禁源码中旧壳路径字面量只降不升（W1 从 11 处降到 ≤ 1，W3 归零）。
-const GATE_SRC_V4_LITERAL_CEILING = 1;
-const LEGACY_V4_PREFIX = "packages/web/src/v4/";
+	/^packages\/web\/src\/(?:shell|features|lib)\/(?:story-export\.ts|tts-player\.ts|TtsSettingsSection\.tsx)$/;
+// X2 棘轮：门禁源码中旧壳路径字面量已归零（W3 清退完成）。
+const GATE_SRC_V4_LITERAL_CEILING = 0;
 const SHELL_PREFIX = "packages/web/src/shell/";
 const FRAGMENT_RE = /-(part\d+|misc\d*|tmp|temp|old|copy|bak|backup|dump|junk|stuff)\.(m?[jt]sx?|cts|mts)$/i;
 const isTestRel = (r) =>
@@ -1664,29 +1663,14 @@ if (!ts) {
 				) {
 					fail("I15", `${r} must not import "${spec}"`);
 				}
-				if (isWebShell || isWebNeutral) {
+				if (isWebNeutral) {
 					const resolvedTarget = spec.startsWith(".")
 						? rel(resolve(dirname(f), spec))
 						: spec;
-					const importsV4 =
-						resolvedTarget === LEGACY_V4_PREFIX.slice(0, -1) ||
-						resolvedTarget.startsWith(LEGACY_V4_PREFIX);
 					const importsShell =
 						resolvedTarget === SHELL_PREFIX.slice(0, -1) ||
 						resolvedTarget.startsWith(SHELL_PREFIX);
-					if (isWebShell && importsV4) {
-						fail(
-							"D2",
-							`${r} must not import "${spec}" from legacy v4 layer (shell ↛ v4)`,
-						);
-					}
-					if (isWebNeutral && importsV4) {
-						fail(
-							"D2",
-							`${r} must not import "${spec}" from legacy v4 layer (features|lib ↛ v4)`,
-						);
-					}
-					if (isWebNeutral && importsShell) {
+					if (importsShell) {
 						fail(
 							"D2",
 							`${r} must not import "${spec}" from shell layer (features|lib ↛ shell)`,
@@ -2898,7 +2882,7 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts) {
 		existsSync(join(root, "pnpm-workspace.yaml")) ||
 		existsSync(join(root, "packages", "web", "package.json"));
 
-	// X1 + X2: 泛化覆盖 v4 / shell / features / lib 全部焦点约束模块，缺失即失败（绝不静默跳过）。
+	// X1 + X2: 泛化覆盖 shell / features / lib 全部焦点约束模块，缺失即失败（绝不静默跳过）。
 	const FOCUS_TRAP_BASENAME_RE = /^(?:useModalFocusTrap|modal-focus-trap)\.[cm]?[jt]sx?$/;
 	let checkedFocusTrapFiles = 0;
 	let checkedFocusTrapFns = 0;
@@ -3037,16 +3021,16 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts) {
 		return false;
 	};
 
-	// X1 + X2: 按 glob 覆盖 shell / features / lib 组件与 Play 驻留组件，缺失必备文件或被检文件数为 0 时一律判红。
-	const KEEP_ALIVE_PLAY_BASENAMES = new Set([
-		"PlayHeader.tsx",
-		"PlayFloorList.tsx",
-		"PlayComposer.tsx",
-	]);
+	// X1 + X2: 按 glob 覆盖 shell / features / lib 组件，必备保活目标缺失或被检文件数为 0 时一律判红。
+	const REQUIRED_KEEP_ALIVE_SHELL_FILES = [
+		"packages/web/src/shell/NextPlayTopbar.tsx",
+		"packages/web/src/shell/NextFloorList.tsx",
+		"packages/web/src/shell/NextPlayComposer.tsx",
+		"packages/web/src/shell/NextShellRoot.tsx",
+	];
 	const isKeepAliveTarget = (r) => {
 		if (!WEB_UI_LAYER_RE.test(r) || isTestRel(r)) return false;
 		const base = r.split("/").pop() ?? "";
-		if (KEEP_ALIVE_PLAY_BASENAMES.has(base)) return true;
 		if (
 			(r.startsWith(SHELL_PREFIX) || r.startsWith("packages/web/src/features/")) &&
 			(r.endsWith(".tsx") || /^use[A-Z].*\.[cm]?[jt]sx?$/.test(base))
@@ -3067,16 +3051,10 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts) {
 				"missing required keep-alive overlay module: packages/web/src/lib/overlay-stack.tsx",
 			);
 		}
-		const legacyV4Dir = join(root, "packages", "web", "src", "v4");
-		if (existsSync(legacyV4Dir)) {
-			for (const base of KEEP_ALIVE_PLAY_BASENAMES) {
-				const expected = join(legacyV4Dir, base);
-				if (!existsSync(expected)) {
-					fail(
-						"G7",
-						`missing required keep-alive target: ${rel(expected)}`,
-					);
-				}
+		for (const relTarget of REQUIRED_KEEP_ALIVE_SHELL_FILES) {
+			const expected = join(root, relTarget);
+			if (!existsSync(expected)) {
+				fail("G7", `missing required keep-alive target: ${relTarget}`);
 			}
 		}
 	}
@@ -3125,7 +3103,7 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts, pkgAsts) {
 	if (isWebPackagePresent && checkedKeepAliveFiles < 1) {
 		fail(
 			"G7",
-			`keep-alive global listener gate checked 0 files (required >= 1 across web/src/{shell,features,lib,v4})`,
+			`keep-alive global listener gate checked 0 files (required >= 1 across web/src/{shell,features,lib})`,
 		);
 	}
 

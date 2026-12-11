@@ -38,14 +38,17 @@ afterEach(() => {
 const html = (extra = "") =>
 	`<script type="module" src="/assets/main.js"></script>${extra}<link rel="stylesheet" href="/assets/main.css">`;
 
-describe("前端体积预算", () => {
-	it("保留首屏红线并约束懒加载 CSS 总量与单文件体积", () => {
-		expect(DEFAULT_LIMITS).toMatchObject({
+describe("前端单入口体积预算（W3-A 14/22/8/38 KB）", () => {
+	it("DEFAULT_LIMITS 恢复严格单入口口径 14/22/8/38 + Play 55 KB", () => {
+		expect(DEFAULT_LIMITS).toEqual({
 			jsKb: 200,
-			initialCssKb: 24,
-			totalCssKb: 58,
-			maxLazyCssKb: 12,
+			initialCssKb: 14,
+			residentCssKb: 22,
+			maxLazyCssKb: 8,
+			totalCssKb: 38,
+			playChunkKb: 55,
 		});
+		expect(NEXT_ENTRY_LIMITS).toEqual(DEFAULT_LIMITS);
 	});
 
 	it("小产物通过", () => {
@@ -64,7 +67,10 @@ describe("前端体积预算", () => {
 			"assets/lazy.js": noise(40 * 1024),
 			"assets/main.css": "body{}",
 		});
-		const result = checkBudget(dir, { jsKb: 2, cssKb: 40 });
+		const result = checkBudget(dir, {
+			...DEFAULT_LIMITS,
+			jsKb: 2,
+		});
 		expect(result.failures).toHaveLength(1);
 		expect(result.failures[0]).toContain("首屏 JS");
 		expect(result.jsKb).toBeLessThan(10);
@@ -77,38 +83,38 @@ describe("前端体积预算", () => {
 			"assets/vendor.js": noise(8 * 1024),
 			"assets/main.css": "body{}",
 		});
-		expect(checkBudget(dir, { jsKb: 2, cssKb: 40 }).failures[0]).toContain(
-			"首屏 JS",
-		);
+		expect(
+			checkBudget(dir, { ...DEFAULT_LIMITS, jsKb: 2 }).failures[0],
+		).toContain("首屏 JS");
 	});
 
-	it("单个懒加载 CSS chunk 超限时失败", () => {
+	it("单个懒加载 CSS chunk 超出 8 KB 上限时失败", () => {
 		const dir = fakeDist({
 			"index.html": html(),
 			"assets/main.js": "1",
 			"assets/main.css": "body{}",
-			"assets/lazy.css": noise(20 * 1024),
+			"assets/lazy.css": noise(12 * 1024),
 		});
-		const result = checkBudget(dir, { totalCssKb: 58, maxLazyCssKb: 12 });
-		expect(result.totalCssKb).toBeLessThan(58);
-		expect(result.maxLazyCssKb).toBeGreaterThan(12);
+		const result = checkBudget(dir);
+		expect(result.totalCssKb).toBeLessThan(38);
+		expect(result.maxLazyCssKb).toBeGreaterThan(8);
 		expect(result.failures).toHaveLength(1);
 		expect(result.failures[0]).toContain("懒加载 CSS 单文件");
 	});
 
-	it("首屏 CSS 不受懒加载单文件上限约束", () => {
+	it("首屏 CSS 不受懒加载单文件上限约束，但超 14 KB 即失败", () => {
 		const dir = fakeDist({
 			"index.html": html(),
 			"assets/main.js": "1",
-			"assets/main.css": noise(14 * 1024),
+			"assets/main.css": noise(10 * 1024),
 		});
-		const result = checkBudget(dir, {
-			initialCssKb: 24,
-			totalCssKb: 58,
-			maxLazyCssKb: 12,
-		});
-		expect(result.maxLazyCssKb).toBe(0);
-		expect(result.failures).toEqual([]);
+		const ok = checkBudget(dir);
+		expect(ok.maxLazyCssKb).toBe(0);
+		expect(ok.failures).toEqual([]);
+
+		writeFileSync(join(dir, "assets/main.css"), noise(22 * 1024));
+		const over = checkBudget(dir);
+		expect(over.failures.some((m) => m.startsWith("首屏 CSS"))).toBe(true);
 	});
 
 	it("CSS 超了或打包了字体都失败", () => {
@@ -118,28 +124,22 @@ describe("前端体积预算", () => {
 			"assets/main.css": noise(8 * 1024),
 			"assets/serif.woff2": "x",
 		});
-		const failures = checkBudget(dir, { jsKb: 200, cssKb: 2 }).failures;
+		const failures = checkBudget(dir, {
+			...DEFAULT_LIMITS,
+			initialCssKb: 2,
+			totalCssKb: 2,
+		}).failures;
 		expect(failures.some((item) => item.startsWith("CSS"))).toBe(true);
 		expect(failures.some((item) => item.includes("字体"))).toBe(true);
 	});
 
-	it("D5 checkEntryBudget 按 Vite manifest 独立记账 entry:v4 与 entry:next，并单列 sandbox-runtime", () => {
-		expect(NEXT_ENTRY_LIMITS).toEqual({
-			jsKb: 200,
-			initialCssKb: 14,
-			residentCssKb: 22,
-			maxLazyCssKb: 8,
-			totalCssKb: 38,
-			playChunkKb: 55,
-		});
+	it("checkEntryBudget 读取 Vite manifest 校验单入口 14/22/8/38、Play 分包与单列 sandbox-runtime", () => {
 		const dir = fakeDist({
 			"index.html": html(),
-			"assets/v4.js": "console.log('v4')",
-			"assets/v4.css": noise(22 * 1024),
-			"assets/next.js": "console.log('next')",
-			"assets/next.css": noise(10 * 1024),
-			"assets/Play.js": noise(20 * 1024),
-			"assets/Play.css": noise(5 * 1024),
+			"assets/index.js": "console.log('shell')",
+			"assets/index.css": noise(9 * 1024),
+			"assets/NextPlayView.js": noise(20 * 1024),
+			"assets/NextPlayView.css": noise(5 * 1024),
 			"assets/sandbox-runtime.js": noise(90 * 1024),
 		});
 		mkdirSync(join(dir, ".vite"), { recursive: true });
@@ -147,23 +147,18 @@ describe("前端体积预算", () => {
 			join(dir, ".vite", "manifest.json"),
 			JSON.stringify({
 				"index.html": {
-					file: "assets/v4.js",
-					css: ["assets/v4.css"],
-					isEntry: true,
-				},
-				"src/shell/next.tsx": {
-					file: "assets/next.js",
-					css: ["assets/next.css"],
+					file: "assets/index.js",
+					css: ["assets/index.css"],
 					dynamicImports: [
-						"src/shell/Play.tsx",
+						"src/shell/NextPlayView.tsx",
 						"src/sandbox/sandbox-runtime.ts",
 					],
 					isEntry: true,
-					name: "next",
+					name: "index",
 				},
-				"src/shell/Play.tsx": {
-					file: "assets/Play.js",
-					css: ["assets/Play.css"],
+				"src/shell/NextPlayView.tsx": {
+					file: "assets/NextPlayView.js",
+					css: ["assets/NextPlayView.css"],
 					isDynamicEntry: true,
 				},
 				"src/sandbox/sandbox-runtime.ts": {
@@ -173,24 +168,18 @@ describe("前端体积预算", () => {
 			}),
 		);
 
-		const v4 = checkEntryBudget(dir, { entry: "v4" });
-		const next = checkEntryBudget(dir, { entry: "next" });
-		expect(v4.entry).toBe("entry:v4");
-		expect(v4.initialCssKb).toBeGreaterThan(14);
-		expect(v4.initialCssKb).toBeLessThanOrEqual(24);
-		expect(v4.failures).toEqual([]);
+		const res = checkEntryBudget(dir);
+		expect(res.source).toBe("manifest");
+		expect(res.initialCssKb).toBeLessThanOrEqual(14);
+		expect(res.playChunkKb).toBeLessThanOrEqual(55);
+		expect(res.sandboxRuntimeKb).toBeGreaterThan(40);
+		expect(res.failures).toEqual([]);
 
-		expect(next.entry).toBe("entry:next");
-		expect(next.initialCssKb).toBeLessThanOrEqual(14);
-		expect(next.playChunkKb).toBeLessThanOrEqual(55);
-		expect(next.sandboxRuntimeKb).toBeGreaterThan(40);
-		expect(next.failures).toEqual([]);
-
-		// next 入口首屏 CSS 超过 14 KB 或 Play 分包超过 55 KB 时精准报错
-		writeFileSync(join(dir, "assets/next.css"), noise(20 * 1024));
-		writeFileSync(join(dir, "assets/Play.js"), noise(80 * 1024));
-		const nextFail = checkEntryBudget(dir, { entry: "next" });
-		expect(nextFail.failures.some((m) => m.startsWith("首屏 CSS"))).toBe(true);
-		expect(nextFail.failures.some((m) => m.startsWith("Play 分包"))).toBe(true);
+		// 首屏 CSS > 14 KB 或 Play 分包 > 55 KB 时精准报错
+		writeFileSync(join(dir, "assets/index.css"), noise(20 * 1024));
+		writeFileSync(join(dir, "assets/NextPlayView.js"), noise(80 * 1024));
+		const failRes = checkEntryBudget(dir);
+		expect(failRes.failures.some((m) => m.startsWith("首屏 CSS"))).toBe(true);
+		expect(failRes.failures.some((m) => m.startsWith("Play 分包"))).toBe(true);
 	});
 });

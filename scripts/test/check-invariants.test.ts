@@ -596,7 +596,7 @@ describe("G9: protocol SSOT and static DTO ratchets", () => {
 		);
 		putPkg(
 			dir,
-			"packages/web/src/v4/Demo.tsx",
+			"packages/web/src/shell/Demo.tsx",
 			'import type { DemoView } from "@dramaticer/protocol";\nexport function load(api: { get<T>(u: string): Promise<T> }) { return api.get<DemoView>("/api/demo"); }\n',
 		);
 		await lockBaseline(dir);
@@ -628,7 +628,7 @@ describe("G9: protocol SSOT and static DTO ratchets", () => {
 		expect(r2.out).toContain("runtime");
 	});
 
-	it("rejects untyped sendJson in server, inline DTO / core import in web/api, and inline API generic in web/v4", async () => {
+	it("rejects untyped sendJson in server, inline DTO / core import in web/api, and inline API generic in web/shell", async () => {
 		const dir = makeFixture(BEFORE);
 		await lockBaseline(dir);
 		putPkg(
@@ -643,7 +643,7 @@ describe("G9: protocol SSOT and static DTO ratchets", () => {
 		);
 		putPkg(
 			dir,
-			"packages/web/src/v4/BadView.tsx",
+			"packages/web/src/shell/BadView.tsx",
 			'interface LocalShape { readonly ok: boolean }\nexport function load(api: { get<T>(u: string): Promise<T>; post<T>(u: string, b: unknown): Promise<T> }) { return [api.get<{ x: string }>("/x"), api.post<LocalShape>("/y", {})]; }\n',
 		);
 		const r = await gated(dir);
@@ -651,7 +651,7 @@ describe("G9: protocol SSOT and static DTO ratchets", () => {
 		expect(r.out).toContain("untyped sendJson body in server: packages/server/src/routes-untyped.ts");
 		expect(r.out).toContain("@dramaticer/core import in web/api: packages/web/src/api/bad.ts");
 		expect(r.out).toContain("inline DTO in web/api: packages/web/src/api/bad.ts");
-		expect(r.out).toContain("inline API generic in web/v4: packages/web/src/v4/BadView.tsx");
+		expect(r.out).toContain("inline API generic in web/shell: packages/web/src/shell/BadView.tsx");
 	});
 });
 
@@ -659,7 +659,7 @@ function logicLines(n: number): string {
 	return `export function work(x: number): number {\n${Array.from({ length: Math.max(1, n - 2) }, (_, i) => `\tconst v${i} = x + ${i};`).join("\n")}\n\treturn x;\n}\n`;
 }
 
-describe("G3: server/web/st-compat 600-line ratchet & web/v4 createObjectURL guard", () => {
+describe("G3: server/web/st-compat 600-line ratchet & web createObjectURL guard", () => {
 	it("rejects new >600-line logic files in server/web/st-compat while exempting baseline legacy files, pure data tables, and tests", async () => {
 		const dir = makeFixture(BEFORE);
 		putPkg(dir, "packages/server/src/legacy-big.ts", logicLines(650));
@@ -669,54 +669,49 @@ describe("G3: server/web/st-compat 600-line ratchet & web/v4 createObjectURL gua
 		// Pure static constant/data table >600 lines stays green.
 		putPkg(dir, "packages/st-compat/src/pure-table.ts", lines(650));
 		// Unit tests >600 lines stay green.
-		putPkg(dir, "packages/web/src/v4/big.test.ts", logicLines(650));
+		putPkg(dir, "packages/web/src/shell/big.test.ts", logicLines(650));
 		expect((await gated(dir)).status).toBe(0);
 
 		// New >600-line logic files in server, web, and st-compat turn red.
 		putPkg(dir, "packages/server/src/new-monolith.ts", logicLines(620));
-		putPkg(dir, "packages/web/src/v4/NewPanel.tsx", logicLines(620));
+		putPkg(dir, "packages/web/src/shell/NewPanel.tsx", logicLines(620));
 		putPkg(dir, "packages/st-compat/src/new-shim.ts", logicLines(620));
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[G3] new oversized source file: packages/server/src/new-monolith.ts");
-		expect(r.out).toContain("[G3] new oversized source file: packages/web/src/v4/NewPanel.tsx");
+		expect(r.out).toContain("[G3] new oversized source file: packages/web/src/shell/NewPanel.tsx");
 		expect(r.out).toContain("[G3] new oversized source file: packages/st-compat/src/new-shim.ts");
 	});
 
-	it("forbids bare URL.createObjectURL in packages/web/src/v4 outside story-export.ts and TTS audio players", async () => {
+	it("forbids bare URL.createObjectURL in packages/web/src/{shell,features,lib} outside story-export.ts and TTS audio players", async () => {
 		const dir = makeFixture(BEFORE);
 		await lockBaseline(dir);
 		putPkg(
 			dir,
-			"packages/web/src/v4/story-export.ts",
+			"packages/web/src/lib/story-export.ts",
 			"export function dl(b: Blob) { return URL.createObjectURL(b); }\n",
 		);
 		putPkg(
 			dir,
-			"packages/web/src/v4/tts-player.ts",
+			"packages/web/src/lib/tts-player.ts",
 			"export function play(b: Blob) { return URL.createObjectURL(b); }\n",
 		);
 		putPkg(
 			dir,
-			"packages/web/src/v4/TtsSettingsSection.tsx",
-			"export function preview(b: Blob) { return URL.createObjectURL(b); }\n",
-		);
-		putPkg(
-			dir,
-			"packages/web/src/v4/OkComment.tsx",
+			"packages/web/src/shell/OkComment.tsx",
 			"// never call URL.createObjectURL directly here\nexport const OK = true;\n",
 		);
 		expect((await gated(dir)).status).toBe(0);
 
 		putPkg(
 			dir,
-			"packages/web/src/v4/BadDownload.tsx",
+			"packages/web/src/shell/BadDownload.tsx",
 			'export function leak(b: Blob) { const { createObjectURL } = URL; return [URL.createObjectURL(b), URL["createObjectURL"](b), createObjectURL(b)]; }\n',
 		);
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[G3]");
-		expect(r.out).toContain("packages/web/src/v4/BadDownload.tsx");
+		expect(r.out).toContain("packages/web/src/shell/BadDownload.tsx");
 		expect(r.out).toContain("story-export.ts");
 	});
 });
@@ -1172,10 +1167,12 @@ async function handle(cache, req, pathname, response) {
 describe("G7 extension: Frontend Streaming Zero-Reflow & Keep-Alive Gate", () => {
 	it("passes with zero MutationObserver, active-gated Play listeners, and MIME-validated sw.js", async () => {
 		const dir = makeFixture(BEFORE);
-		putPkg(dir, "packages/web/src/v4/useModalFocusTrap.ts", GOOD_FOCUS_TRAP_TS);
-		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/lib/modal-focus-trap.ts", GOOD_FOCUS_TRAP_TS);
+		putPkg(dir, "packages/web/src/lib/overlay-stack.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayTopbar.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextShellRoot.tsx", GOOD_PLAY_COMP_TSX);
 		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
 		await lockBaseline(dir);
 		const r = await gated(dir);
@@ -1184,16 +1181,18 @@ describe("G7 extension: Frontend Streaming Zero-Reflow & Keep-Alive Gate", () =>
 
 	it("rejects MutationObserver / mount getClientRects, ungated global listener, and unvalidated sw.js cache.put", async () => {
 		const dir = makeFixture(BEFORE);
-		putPkg(dir, "packages/web/src/v4/useModalFocusTrap.ts", GOOD_FOCUS_TRAP_TS);
-		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/lib/modal-focus-trap.ts", GOOD_FOCUS_TRAP_TS);
+		putPkg(dir, "packages/web/src/lib/overlay-stack.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayTopbar.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextShellRoot.tsx", GOOD_PLAY_COMP_TSX);
 		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
 		await lockBaseline(dir);
 
 		putPkg(
 			dir,
-			"packages/web/src/v4/useModalFocusTrap.ts",
+			"packages/web/src/lib/modal-focus-trap.ts",
 			`
 import { useEffect } from "react";
 export function useModalFocusTrap() {
@@ -1209,10 +1208,10 @@ export function useModalFocusTrap() {
 		);
 		putPkg(
 			dir,
-			"packages/web/src/v4/PlayHeader.tsx",
+			"packages/web/src/shell/NextPlayTopbar.tsx",
 			`
 import { useEffect } from "react";
-export function PlayHeader() {
+export function NextPlayTopbar() {
 	useEffect(() => {
 		const onKeyDown = () => {};
 		window.addEventListener("keydown", onKeyDown);
@@ -1237,8 +1236,8 @@ async function handle(cache, req, response) {
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[G7]");
-		expect(r.out).toContain("useModalFocusTrap.ts");
-		expect(r.out).toContain("PlayHeader.tsx");
+		expect(r.out).toContain("modal-focus-trap.ts");
+		expect(r.out).toContain("NextPlayTopbar.tsx");
 		expect(r.out).toContain("sw.js");
 	});
 
@@ -1288,11 +1287,11 @@ async function handle(c, req, response) {
 });
 
 describe("D2 / X1 / X2: neutral web layer boundaries, generalized gates, and fail-closed checks", () => {
-	it("enforces D2 dependency boundaries (shell ↛ v4, features|lib ↛ shell|v4) and forbids useLoad/window.dispatchEvent in features/studios", async () => {
+	it("enforces D2 dependency boundaries (features|lib ↛ shell) and forbids useLoad/window.dispatchEvent in features/studios", async () => {
 		const dir = makeFixture(BEFORE);
 		await lockBaseline(dir);
 
-		// Valid: lib -> lib, features -> lib, shell -> features|lib, v4 -> lib|features
+		// Valid: lib -> lib, features -> lib, shell -> features|lib
 		putPkg(dir, "packages/web/src/lib/a.ts", "export const a = 1;\n");
 		putPkg(
 			dir,
@@ -1304,28 +1303,18 @@ describe("D2 / X1 / X2: neutral web layer boundaries, generalized gates, and fai
 			"packages/web/src/shell/app.tsx",
 			'import { feat } from "../features/feat";\nexport const App = () => feat;\n',
 		);
-		putPkg(
-			dir,
-			"packages/web/src/v4/mount.tsx",
-			'import { feat } from "../features/feat";\nexport const Mount = () => feat;\n',
-		);
 		expect((await gated(dir)).status).toBe(0);
 
-		// Violations: shell -> v4, lib -> v4, features -> shell, features/studios useLoad + window.dispatchEvent
-		putPkg(
-			dir,
-			"packages/web/src/shell/bad-shell.tsx",
-			'import { Mount } from "../v4/mount";\nexport const Bad = Mount;\n',
-		);
-		putPkg(
-			dir,
-			"packages/web/src/lib/bad-lib.ts",
-			'import { Mount } from "../v4/mount";\nexport const bad = Mount;\n',
-		);
+		// Violations: features -> shell, lib -> shell, features/studios useLoad + window.dispatchEvent
 		putPkg(
 			dir,
 			"packages/web/src/features/bad-feat.ts",
 			'import { App } from "../shell/app";\nexport const badFeat = App;\n',
+		);
+		putPkg(
+			dir,
+			"packages/web/src/lib/bad-lib.ts",
+			'import { App } from "../shell/app";\nexport const badLib = App;\n',
 		);
 		putPkg(
 			dir,
@@ -1335,8 +1324,6 @@ describe("D2 / X1 / X2: neutral web layer boundaries, generalized gates, and fai
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[D2]");
-		expect(r.out).toContain("shell ↛ v4");
-		expect(r.out).toContain("features|lib ↛ v4");
 		expect(r.out).toContain("features|lib ↛ shell");
 		expect(r.out).toContain("useLoad in features/studios");
 		expect(r.out).toContain("window.dispatchEvent in features/studios");
@@ -1380,35 +1367,36 @@ describe("D2 / X1 / X2: neutral web layer boundaries, generalized gates, and fai
 			"packages/web/src/lib/overlay-stack.tsx",
 			GOOD_PLAY_COMP_TSX,
 		);
-		putPkg(dir, "packages/web/src/v4/PlayHeader.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayFloorList.tsx", GOOD_PLAY_COMP_TSX);
-		putPkg(dir, "packages/web/src/v4/PlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayTopbar.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextFloorList.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextPlayComposer.tsx", GOOD_PLAY_COMP_TSX);
+		putPkg(dir, "packages/web/src/shell/NextShellRoot.tsx", GOOD_PLAY_COMP_TSX);
 		putPkg(dir, "packages/web/public/sw.js", GOOD_SW_JS);
 		await lockBaseline(dir);
 		expect((await gated(dir)).status).toBe(0);
 
-		// Remove required G7 targets: PlayHeader.tsx, modal-focus-trap.ts, sw.js -> MUST fail closed
-		rmSync(join(dir, "packages", "web", "src", "v4", "PlayHeader.tsx"));
+		// Remove required G7 targets: NextPlayComposer.tsx, modal-focus-trap.ts, sw.js -> MUST fail closed
+		rmSync(join(dir, "packages", "web", "src", "shell", "NextPlayComposer.tsx"));
 		rmSync(join(dir, "packages", "web", "src", "lib", "modal-focus-trap.ts"));
 		rmSync(join(dir, "packages", "web", "public", "sw.js"));
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
-		expect(r.out).toContain("missing required keep-alive target: packages/web/src/v4/PlayHeader.tsx");
+		expect(r.out).toContain("missing required keep-alive target: packages/web/src/shell/NextPlayComposer.tsx");
 		expect(r.out).toContain("missing required focus-trap module: packages/web/src/lib/modal-focus-trap.ts");
 		expect(r.out).toContain("missing required service worker target: packages/web/public/sw.js");
 	});
 
-	it("enforces X2 src/v4/ literal count ratchet on scripts/check-invariants.mjs", async () => {
+	it("enforces X2 src/v4/ literal count ratchet (ceiling 0) on scripts/check-invariants.mjs", async () => {
 		const dir = makeFixture(BEFORE);
 		await lockBaseline(dir);
 		putPkg(
 			dir,
 			"scripts/check-invariants.mjs",
-			'const a = "packages/web/src/v4/a.ts";\nconst b = "packages/web/src/v4/b.ts";\n',
+			'const a = "packages/web/src/v4/a.ts";\n',
 		);
 		const r = await gated(dir);
 		expect(r.status).toBe(1);
 		expect(r.out).toContain("[X2]");
-		expect(r.out).toContain("ceiling");
+		expect(r.out).toContain("ceiling 0");
 	});
 });

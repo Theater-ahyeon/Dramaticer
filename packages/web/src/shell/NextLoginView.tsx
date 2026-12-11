@@ -8,7 +8,7 @@ import { ErrorNotice } from "../components/ErrorNotice";
 export function NextLoginView() {
 	const navigate = useNavigate();
 	const [searchParams] = useSearchParams();
-	const nextPath = searchParams.get("next") || "/?ui=next";
+	const nextPath = searchParams.get("next") || "/";
 	const [methods, setMethods] = useState<AuthMethodsView>({
 		password: true,
 		pairing: false,

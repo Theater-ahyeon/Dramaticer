@@ -25,8 +25,8 @@ import {
 import { createPortal } from "react-dom";
 import { api } from "../api";
 import { ImageZoom } from "../components/chat/ImageZoom";
-import { onThemeChange } from "../v4/stage";
-import { useToast } from "../v4/ui";
+import { onThemeChange } from "../lib/stage";
+import { useToast } from "../lib/toast";
 import { partitionPublicAssetSuggestions } from "./CardFrontendBanner";
 import {
 	SandboxSettingsLink,

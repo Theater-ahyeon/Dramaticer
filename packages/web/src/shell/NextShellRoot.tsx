@@ -91,14 +91,15 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 	}, [active, isMobile, playActionsRef, setPaletteOpen, shellStore]);
 
 	const pathname = location.pathname;
+	const isLogin = pathname === "/login";
 	const isShelf = pathname === "/" || pathname.startsWith("/canon");
 	const isStory = pathname.startsWith("/stories/");
 	const isAssets = pathname.startsWith("/assets");
 	const isSettings = pathname.startsWith("/settings");
 
 	const storyHref = activeStoryId
-		? `/stories/${encodeURIComponent(activeStoryId)}/play?ui=next`
-		: "/?ui=next";
+		? `/stories/${encodeURIComponent(activeStoryId)}/play`
+		: "/";
 
 	return (
 		<OverlayStackProvider
@@ -109,59 +110,61 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 		>
 			<div
 				className="next-shell"
-				data-zen={zenMode ? "1" : undefined}
+				data-zen={zenMode || isLogin ? "1" : undefined}
 				data-testid={NEXT_TESTIDS.shellRoot}
 			>
-				{/* U1 3+1 一级导航：书架 / 故事 / 资产库 / 设置 */}
-				<nav
-					className="next-nav"
-					aria-label="主导航"
-					data-testid={NEXT_TESTIDS.navBar}
-				>
-					<div className="next-nav-brand">Dramaticer</div>
-					<Link
-						to="/?ui=next"
-						className="next-nav-item"
-						aria-current={isShelf ? "page" : undefined}
-						data-testid={NEXT_TESTIDS.navShelf}
+				{/* U1 3+1 一级导航：书架 / 故事 / 资产库 / 设置（登录页隐藏主导航） */}
+				{isLogin ? null : (
+					<nav
+						className="next-nav"
+						aria-label="主导航"
+						data-testid={NEXT_TESTIDS.navBar}
 					>
-						<span>书架</span>
-					</Link>
-					<Link
-						to={storyHref}
-						className="next-nav-item"
-						aria-current={isStory ? "page" : undefined}
-						data-testid={NEXT_TESTIDS.navStory}
-					>
-						<span>故事</span>
-					</Link>
-					<Link
-						to="/assets?ui=next"
-						className="next-nav-item"
-						aria-current={isAssets ? "page" : undefined}
-						data-testid={NEXT_TESTIDS.navAssets}
-					>
-						<span>资产库</span>
-					</Link>
-					<Link
-						to="/settings?ui=next"
-						className="next-nav-item"
-						aria-current={isSettings ? "page" : undefined}
-						data-testid={NEXT_TESTIDS.navSettings}
-					>
-						<span>设置</span>
-					</Link>
-					<div className="next-nav-footer">
-						<button
-							type="button"
-							className="next-btn next-btn-ghost"
-							data-testid={NEXT_TESTIDS.paletteTrigger}
-							onClick={() => setPaletteOpen(true)}
+						<div className="next-nav-brand">Dramaticer</div>
+						<Link
+							to="/"
+							className="next-nav-item"
+							aria-current={isShelf ? "page" : undefined}
+							data-testid={NEXT_TESTIDS.navShelf}
 						>
-							命令 Ctrl+K
-						</button>
-					</div>
-				</nav>
+							<span>书架</span>
+						</Link>
+						<Link
+							to={storyHref}
+							className="next-nav-item"
+							aria-current={isStory ? "page" : undefined}
+							data-testid={NEXT_TESTIDS.navStory}
+						>
+							<span>故事</span>
+						</Link>
+						<Link
+							to="/assets"
+							className="next-nav-item"
+							aria-current={isAssets ? "page" : undefined}
+							data-testid={NEXT_TESTIDS.navAssets}
+						>
+							<span>资产库</span>
+						</Link>
+						<Link
+							to="/settings"
+							className="next-nav-item"
+							aria-current={isSettings ? "page" : undefined}
+							data-testid={NEXT_TESTIDS.navSettings}
+						>
+							<span>设置</span>
+						</Link>
+						<div className="next-nav-footer">
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								data-testid={NEXT_TESTIDS.paletteTrigger}
+								onClick={() => setPaletteOpen(true)}
+							>
+								命令 Ctrl+K
+							</button>
+						</div>
+					</nav>
+				)}
 
 				<div className="next-main">
 					<Suspense fallback={<p className="next-page next-muted">加载中…</p>}>
@@ -177,12 +180,36 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 								element={<NextPlayView active={active} />}
 							/>
 							<Route
+								path="/stories/:storyId/memory"
+								element={
+									<NextPlayView active={active} initialWorkbenchTab="memory" />
+								}
+							/>
+							<Route
+								path="/stories/:storyId/outline"
+								element={
+									<NextPlayView
+										active={active}
+										initialWorkbenchTab="director"
+									/>
+								}
+							/>
+							<Route
+								path="/stories/:storyId/lore"
+								element={
+									<NextPlayView
+										active={active}
+										initialWorkbenchTab="settings"
+									/>
+								}
+							/>
+							<Route
 								path="/stories/:storyId/*"
 								element={<NextPlayView active={active} />}
 							/>
 							<Route
 								path="/stories/:storyId"
-								element={<Navigate to="play?ui=next" replace />}
+								element={<Navigate to="play" replace />}
 							/>
 							<Route
 								path="*"
@@ -192,7 +219,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 										<button
 											type="button"
 											className="next-btn"
-											onClick={() => navigate("/?ui=next")}
+											onClick={() => navigate("/")}
 										>
 											回到书架
 										</button>
@@ -211,10 +238,11 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 
 export function NextShellRoot() {
 	const location = useLocation();
+	const active = location.pathname !== "/login";
 	return (
 		<ToastProvider>
-			<NextShellProvider search={location.search}>
-				<NextShellFrame active />
+			<NextShellProvider active={active} search={location.search}>
+				<NextShellFrame active={active} />
 			</NextShellProvider>
 		</ToastProvider>
 	);

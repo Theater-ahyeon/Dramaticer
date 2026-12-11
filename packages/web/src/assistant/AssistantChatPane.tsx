@@ -14,8 +14,9 @@ import type {
 import { isAssistantSkillId } from "@dramaticer/protocol";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ErrorNotice } from "../components/ErrorNotice";
-import { formatFriendlyModelError } from "../v4/model-errors";
-import { isImeComposing, useToast } from "../v4/ui";
+import { formatFriendlyModelError } from "../lib/model-errors";
+import { useToast } from "../lib/toast";
+import { isImeComposing } from "../lib/ui-helpers";
 import {
 	contextLevel,
 	contextPartsLabel,
