@@ -4,10 +4,16 @@ import type {
 	AuthMethodsView,
 	LanAccessStatus,
 	LanPairingTokenView,
+	LanRevokeSessionResult,
 	LanRevokeSessionsResult,
+	LanSessionsView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { type RunningServer, startServer } from "../src/index.js";
+import {
+	LanAccessController,
+	type RunningServer,
+	startServer,
+} from "../src/index.js";
 import { ensureSandboxAsset } from "../src/sandbox-assets.js";
 
 function tempDir(): string {
@@ -231,5 +237,165 @@ describe("局域网访问默认关闭与单次时效 Token 配对安全验收", 
 			body: JSON.stringify({ token: "AAAA-BBBB-CCCC-DDDD" }),
 		});
 		expect(limited.status).toBe(429);
+	});
+
+	it("支持设备会话列表、活跃时间刷新、单设备踢下线与 Android 深链配对响应", async () => {
+		let nowMs = 1_700_000_000_000;
+		const { running } = await startLocalServer({ now: () => nowMs });
+
+		const enabled = (await (
+			await fetch(`${running.origin}/api/lan/enable`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: "{}",
+			})
+		).json()) as LanAccessStatus;
+		const lanOrigin = `http://127.0.0.1:${enabled.port}`;
+
+		// 设备 A 配对（iPhone Safari）
+		const mintA = (await (
+			await fetch(`${running.origin}/api/lan/pairing-token`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ttlSeconds: 300 }),
+			})
+		).json()) as LanPairingTokenView;
+		if (mintA.pairUrl !== null) {
+			expect(mintA.androidDeepLink).toMatch(/^dramaticer:\/\/pair\?url=/);
+			expect(mintA.androidDeepLink).toContain(encodeURIComponent(mintA.token));
+		}
+
+		const pairA = await fetch(`${lanOrigin}/api/lan/pair`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"User-Agent":
+					"Mozilla/5.0 (iPhone; CPU iPhone OS 17_2 like Mac OS X) AppleWebKit/605.1.15 Version/17.2 Mobile/15E148 Safari/604.1",
+			},
+			body: JSON.stringify({ token: mintA.token }),
+		});
+		expect(pairA.status).toBe(204);
+		const cookieA = extractCookie(pairA);
+
+		// 设备 B 配对（自定义设备名）
+		nowMs += 2_000;
+		const mintB = (await (
+			await fetch(`${running.origin}/api/lan/pairing-token`, {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ ttlSeconds: 300 }),
+			})
+		).json()) as LanPairingTokenView;
+		const pairB = await fetch(`${lanOrigin}/api/lan/pair`, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				"User-Agent": "Dramaticer-Android/1.0",
+			},
+			body: JSON.stringify({ token: mintB.token, deviceName: "卧室 Android" }),
+		});
+		expect(pairB.status).toBe(204);
+		const cookieB = extractCookie(pairB);
+
+		// 本机查询设备列表与状态（绝不含 tokenHash）
+		const listRes = await fetch(`${running.origin}/api/lan/sessions`);
+		expect(listRes.status).toBe(200);
+		const listed = (await listRes.json()) as LanSessionsView;
+		expect(listed.sessions).toHaveLength(2);
+		expect(JSON.stringify(listed)).not.toContain("tokenHash");
+		const devA = listed.sessions.find(
+			(s) => s.deviceName === "iPhone · Safari",
+		);
+		const devB = listed.sessions.find((s) => s.deviceName === "卧室 Android");
+		expect(devA).toBeDefined();
+		expect(devB).toBeDefined();
+
+		const statusRes = await fetch(`${running.origin}/api/lan/status`);
+		const statusView = (await statusRes.json()) as LanAccessStatus;
+		expect(statusView.sessions).toHaveLength(2);
+
+		// 局域网端访问会话列表与踢人接口一律 403
+		expect(
+			(
+				await fetch(`${lanOrigin}/api/lan/sessions`, {
+					headers: { Cookie: cookieA },
+				})
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await fetch(`${lanOrigin}/api/lan/sessions/${devB?.id}`, {
+					method: "DELETE",
+					headers: { Cookie: cookieA },
+				})
+			).status,
+		).toBe(403);
+
+		// 推进时间超过节流窗口，设备 A 发起请求应刷新 lastSeenAt
+		nowMs += 65_000;
+		const pingA = await fetch(`${lanOrigin}/api/stories`, {
+			headers: { Cookie: cookieA },
+		});
+		expect(pingA.status).toBe(200);
+		const afterPing = (await (
+			await fetch(`${running.origin}/api/lan/sessions`)
+		).json()) as LanSessionsView;
+		const refreshedA = afterPing.sessions.find((s) => s.id === devA?.id);
+		expect(refreshedA?.lastSeenAt).toBe(new Date(nowMs).toISOString());
+
+		// 仅踢下线设备 A：设备 A 立即 401，设备 B 保持 200
+		const kickA = await fetch(
+			`${running.origin}/api/lan/sessions/${devA?.id}`,
+			{
+				method: "DELETE",
+			},
+		);
+		expect(kickA.status).toBe(200);
+		expect((await kickA.json()) as LanRevokeSessionResult).toEqual({
+			revoked: true,
+		});
+		expect(
+			(
+				await fetch(`${lanOrigin}/api/stories`, {
+					headers: { Cookie: cookieA },
+				})
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await fetch(`${lanOrigin}/api/stories`, {
+					headers: { Cookie: cookieB },
+				})
+			).status,
+		).toBe(200);
+
+		// 重复踢下线或不存在的会话返回 404
+		expect(
+			(
+				await fetch(`${running.origin}/api/lan/sessions/${devA?.id}`, {
+					method: "DELETE",
+				})
+			).status,
+		).toBe(404);
+	});
+
+	it("LanAccessController 生成配对码时稳定返回 pairUrl 与 androidDeepLink", async () => {
+		const controller = new LanAccessController({
+			mainHost: "0.0.0.0",
+			getMainPort: () => 8787,
+			passwordEnabled: false,
+			listLanAddresses: () => ["example.invalid"],
+			createLanRequestListener: () => (_req, res) => {
+				res.end();
+			},
+			log: () => {},
+		});
+		const minted = controller.createPairingToken(300);
+		expect(minted.pairUrl).toBe(
+			`http://example.invalid:8787/login?pair=${encodeURIComponent(minted.token)}`,
+		);
+		expect(minted.androidDeepLink).toBe(
+			`dramaticer://pair?url=${encodeURIComponent("http://example.invalid:8787")}&pair=${encodeURIComponent(minted.token)}`,
+		);
 	});
 });

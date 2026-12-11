@@ -340,7 +340,14 @@ async function handleLoginRequest(
 		throw new HttpError(401, "unauthorized", "密码错误");
 	}
 	options.loginRateLimiter.reset(clientIp);
-	const token = options.sessions.create();
+	const rawUserAgent = req.headers["user-agent"];
+	const userAgent =
+		typeof rawUserAgent === "string"
+			? rawUserAgent
+			: Array.isArray(rawUserAgent)
+				? rawUserAgent[0]
+				: undefined;
+	const token = options.sessions.create({ ip: clientIp, userAgent });
 	sendEmpty(res, 204, {
 		"Set-Cookie": buildSessionCookie(token, {
 			secure: isSecureRequest(req, options.trustProxy),
@@ -359,6 +366,7 @@ function handleLogoutRequest(
 	const token = readSessionToken(req.headers.cookie);
 	if (token !== null) {
 		options.sessions.revoke(token);
+		options.lanAccess.revokeLanSession(token);
 	}
 	sendEmpty(res, 204, {
 		"Set-Cookie": buildClearSessionCookie({
@@ -484,9 +492,16 @@ function hasSession(
 	lanAccess: LanAccessController,
 ): boolean {
 	const token = readSessionToken(req.headers.cookie);
-	return (
-		token !== null && (sessions.has(token) || lanAccess.hasLanSession(token))
-	);
+	if (token === null) return false;
+	if (sessions.has(token)) {
+		sessions.touch(token);
+		return true;
+	}
+	if (lanAccess.hasLanSession(token)) {
+		lanAccess.touchLanSession(token);
+		return true;
+	}
+	return false;
 }
 
 function hasLocalShutdownAuth(

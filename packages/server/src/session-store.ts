@@ -9,21 +9,36 @@ import {
 	writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import type { LanDeviceSession } from "@dramaticer/protocol";
 
 /** 默认登录会话有效期：30 天。 */
 export const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+/** 默认活跃时间落盘节流窗口：60 秒，避免每次请求频繁重写磁盘文件。 */
+export const DEFAULT_SESSION_TOUCH_THROTTLE_MS = 60 * 1000;
 /** 持久化会话文件名，存放在数据库文件同目录（仅保存 token 的 SHA-256 哈希）。 */
 export const SESSIONS_FILE_NAME = "sessions.json";
 
 const SESSIONS_FILE_VERSION = 1;
 const DEFAULT_MAX_SESSIONS = 512;
 const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+const MAX_DEVICE_NAME_LEN = 80;
+const MAX_USER_AGENT_LEN = 256;
+const MAX_IP_LEN = 64;
+
+export interface SessionCreateMeta {
+	readonly deviceName?: string;
+	readonly userAgent?: string;
+	readonly ip?: string;
+}
 
 /** 登录会话存储契约：支持内存模式与文件持久化模式。 */
 export interface SessionStore {
-	create(): string;
+	create(meta?: SessionCreateMeta): string;
 	has(token: string): boolean;
+	touch(token: string): boolean;
 	revoke(token: string): boolean;
+	revokeSessionById(id: string): boolean;
+	listSessions(): readonly LanDeviceSession[];
 	size(): number;
 	revokeAll(): number;
 }
@@ -33,6 +48,8 @@ export interface SessionStoreOptions {
 	readonly filePath?: string | null;
 	/** 单个会话有效期（毫秒）；默认 30 天。 */
 	readonly ttlMs?: number;
+	/** 活跃时间更新节流间隔（毫秒）；默认 60 秒。 */
+	readonly touchThrottleMs?: number;
 	/** 最多保留的活跃会话数，超出时按创建时间淘汰最旧条目；默认 512。 */
 	readonly maxSessions?: number;
 	readonly now?: () => number;
@@ -40,14 +57,24 @@ export interface SessionStoreOptions {
 }
 
 interface SessionEntry {
+	readonly id: string;
 	readonly createdAt: number;
 	readonly expiresAt: number;
+	lastSeenAt: number;
+	readonly deviceName: string;
+	readonly userAgent: string;
+	readonly ip: string;
 }
 
 interface PersistedSessionRecord {
+	readonly id: string;
 	readonly tokenHash: string;
 	readonly createdAt: number;
 	readonly expiresAt: number;
+	readonly lastSeenAt: number;
+	readonly deviceName: string;
+	readonly userAgent: string;
+	readonly ip: string;
 }
 
 interface PersistedSessionsPayload {
@@ -57,6 +84,47 @@ interface PersistedSessionsPayload {
 
 export function hashSessionToken(token: string): string {
 	return createHash("sha256").update(token, "utf8").digest("hex");
+}
+
+/** 按 User-Agent 推断人类可读的设备名，用于设备会话列表展示。 */
+export function inferDeviceName(userAgent: string): string {
+	const ua = sanitizeText(userAgent, MAX_USER_AGENT_LEN);
+	if (ua.length === 0) return "未知设备";
+	const lower = ua.toLowerCase();
+	if (lower.includes("dramaticer")) {
+		return lower.includes("android") ? "Dramaticer Android" : "Dramaticer App";
+	}
+	const osLabel = lower.includes("iphone")
+		? "iPhone"
+		: lower.includes("ipad")
+			? "iPad"
+			: lower.includes("android")
+				? "Android"
+				: lower.includes("windows")
+					? "Windows"
+					: lower.includes("macintosh") || lower.includes("mac os x")
+						? "macOS"
+						: lower.includes("linux")
+							? "Linux"
+							: "";
+	const browserLabel = lower.includes("edg/")
+		? "Edge"
+		: lower.includes("firefox/")
+			? "Firefox"
+			: lower.includes("chrome/") || lower.includes("crios/")
+				? "Chrome"
+				: lower.includes("safari/")
+					? "Safari"
+					: "";
+	if (osLabel.length > 0 && browserLabel.length > 0) {
+		return `${osLabel} · ${browserLabel}`;
+	}
+	if (osLabel.length > 0) return osLabel;
+	if (browserLabel.length > 0) return browserLabel;
+	const firstToken = ua.split(/[\s/]+/)[0] ?? "";
+	return firstToken.length > 0
+		? firstToken.slice(0, MAX_DEVICE_NAME_LEN)
+		: "未知设备";
 }
 
 /**
@@ -87,6 +155,11 @@ export function createSessionStore(
 		options.ttlMs,
 		DEFAULT_SESSION_TTL_MS,
 		"session ttlMs",
+	);
+	const touchThrottleMs = normalizeNonNegativeInt(
+		options.touchThrottleMs,
+		DEFAULT_SESSION_TOUCH_THROTTLE_MS,
+		"session touchThrottleMs",
 	);
 	const maxSessions = normalizePositiveInt(
 		options.maxSessions,
@@ -128,9 +201,14 @@ export function createSessionStore(
 		const payload: PersistedSessionsPayload = {
 			version: SESSIONS_FILE_VERSION,
 			sessions: [...entries.entries()].map(([tokenHash, entry]) => ({
+				id: entry.id,
 				tokenHash,
 				createdAt: entry.createdAt,
 				expiresAt: entry.expiresAt,
+				lastSeenAt: entry.lastSeenAt,
+				deviceName: entry.deviceName,
+				userAgent: entry.userAgent,
+				ip: entry.ip,
 			})),
 		};
 		atomicWriteRestrictedFile(
@@ -154,14 +232,27 @@ export function createSessionStore(
 	}
 
 	return {
-		create(): string {
+		create(meta?: SessionCreateMeta): string {
 			const currentMs = now();
 			pruneExpired(currentMs);
 			const token = randomBytes(32).toString("hex");
 			const digest = hashSessionToken(token);
+			const userAgent = sanitizeText(meta?.userAgent ?? "", MAX_USER_AGENT_LEN);
+			const explicitName = sanitizeText(
+				meta?.deviceName ?? "",
+				MAX_DEVICE_NAME_LEN,
+			);
+			const deviceName =
+				explicitName.length > 0 ? explicitName : inferDeviceName(userAgent);
+			const ip = sanitizeText(meta?.ip ?? "", MAX_IP_LEN);
 			entries.set(digest, {
+				id: createSessionId(),
 				createdAt: currentMs,
 				expiresAt: currentMs + ttlMs,
+				lastSeenAt: currentMs,
+				deviceName,
+				userAgent,
+				ip,
 			});
 			enforceCapacity();
 			persist();
@@ -183,6 +274,26 @@ export function createSessionStore(
 			return true;
 		},
 
+		touch(token: string): boolean {
+			if (token.length === 0) return false;
+			const currentMs = now();
+			const digest = hashSessionToken(token);
+			const entry = entries.get(digest);
+			if (entry === undefined) return false;
+			if (entry.expiresAt <= currentMs) {
+				entries.delete(digest);
+				pruneExpired(currentMs);
+				persist();
+				return false;
+			}
+			if (currentMs - entry.lastSeenAt < touchThrottleMs) {
+				return false;
+			}
+			entry.lastSeenAt = currentMs;
+			persist();
+			return true;
+		},
+
 		revoke(token: string): boolean {
 			const currentMs = now();
 			const pruned = pruneExpired(currentMs);
@@ -192,6 +303,49 @@ export function createSessionStore(
 				persist();
 			}
 			return removed;
+		},
+
+		revokeSessionById(id: string): boolean {
+			const targetId = id.trim();
+			const currentMs = now();
+			const pruned = pruneExpired(currentMs);
+			let removed = false;
+			if (targetId.length > 0) {
+				for (const [digest, entry] of entries) {
+					if (entry.id === targetId) {
+						entries.delete(digest);
+						removed = true;
+						break;
+					}
+				}
+			}
+			if (removed || pruned) {
+				persist();
+			}
+			return removed;
+		},
+
+		listSessions(): readonly LanDeviceSession[] {
+			const pruned = pruneExpired(now());
+			if (pruned) {
+				persist();
+			}
+			return [...entries.values()]
+				.sort(
+					(a, b) =>
+						b.lastSeenAt - a.lastSeenAt ||
+						b.createdAt - a.createdAt ||
+						a.id.localeCompare(b.id),
+				)
+				.map((entry) => ({
+					id: entry.id,
+					deviceName: entry.deviceName,
+					userAgent: entry.userAgent,
+					ip: entry.ip,
+					createdAt: new Date(entry.createdAt).toISOString(),
+					lastSeenAt: new Date(entry.lastSeenAt).toISOString(),
+					expiresAt: new Date(entry.expiresAt).toISOString(),
+				}));
 		},
 
 		size(): number {
@@ -239,6 +393,7 @@ function loadPersistedSessions(
 		return false;
 	}
 	let dirty = false;
+	const usedIds = new Set<string>();
 	const records = (parsed as { sessions: readonly unknown[] }).sessions;
 	for (const item of records) {
 		if (typeof item !== "object" || item === null) {
@@ -246,9 +401,14 @@ function loadPersistedSessions(
 			continue;
 		}
 		const record = item as {
+			id?: unknown;
 			tokenHash?: unknown;
 			createdAt?: unknown;
 			expiresAt?: unknown;
+			lastSeenAt?: unknown;
+			deviceName?: unknown;
+			userAgent?: unknown;
+			ip?: unknown;
 		};
 		if (
 			typeof record.tokenHash !== "string" ||
@@ -267,6 +427,42 @@ function loadPersistedSessions(
 			typeof record.createdAt === "number" && Number.isFinite(record.createdAt)
 				? record.createdAt
 				: currentMs;
+		const lastSeenAt =
+			typeof record.lastSeenAt === "number" &&
+			Number.isFinite(record.lastSeenAt)
+				? record.lastSeenAt
+				: createdAt;
+		if (typeof record.lastSeenAt !== "number") {
+			dirty = true;
+		}
+		let id =
+			typeof record.id === "string"
+				? sanitizeText(record.id, MAX_DEVICE_NAME_LEN)
+				: "";
+		if (id.length === 0 || usedIds.has(id)) {
+			id = createSessionId();
+			dirty = true;
+		}
+		usedIds.add(id);
+		const userAgent =
+			typeof record.userAgent === "string"
+				? sanitizeText(record.userAgent, MAX_USER_AGENT_LEN)
+				: "";
+		const ip =
+			typeof record.ip === "string" ? sanitizeText(record.ip, MAX_IP_LEN) : "";
+		const rawDeviceName =
+			typeof record.deviceName === "string"
+				? sanitizeText(record.deviceName, MAX_DEVICE_NAME_LEN)
+				: "";
+		const deviceName =
+			rawDeviceName.length > 0 ? rawDeviceName : inferDeviceName(userAgent);
+		if (
+			typeof record.deviceName !== "string" ||
+			typeof record.userAgent !== "string" ||
+			typeof record.ip !== "string"
+		) {
+			dirty = true;
+		}
 		const normalizedHash = record.tokenHash.toLowerCase();
 		const existing = entries.get(normalizedHash);
 		if (existing !== undefined) {
@@ -274,11 +470,29 @@ function loadPersistedSessions(
 			if (existing.expiresAt >= record.expiresAt) continue;
 		}
 		entries.set(normalizedHash, {
+			id,
 			createdAt,
 			expiresAt: record.expiresAt,
+			lastSeenAt,
+			deviceName,
+			userAgent,
+			ip,
 		});
 	}
 	return dirty;
+}
+
+function createSessionId(): string {
+	return `sess_${randomBytes(8).toString("hex")}`;
+}
+
+function sanitizeText(raw: string, maxLen: number): string {
+	let cleaned = "";
+	for (let i = 0; i < raw.length; i += 1) {
+		const code = raw.charCodeAt(i);
+		cleaned += code < 0x20 || code === 0x7f ? " " : raw[i];
+	}
+	return cleaned.trim().slice(0, maxLen);
 }
 
 function atomicWriteRestrictedFile(filePath: string, content: string): void {
@@ -314,6 +528,18 @@ function normalizePositiveInt(
 	if (value === undefined) return fallback;
 	if (!Number.isFinite(value) || value <= 0) {
 		throw new RangeError(`${label} 必须是正数`);
+	}
+	return Math.floor(value);
+}
+
+function normalizeNonNegativeInt(
+	value: number | undefined,
+	fallback: number,
+	label: string,
+): number {
+	if (value === undefined) return fallback;
+	if (!Number.isFinite(value) || value < 0) {
+		throw new RangeError(`${label} 不能是负数`);
 	}
 	return Math.floor(value);
 }

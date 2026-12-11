@@ -1,5 +1,6 @@
 import type {
 	LanAccessStatus,
+	LanDeviceSession,
 	LanPairingTokenView,
 } from "@dramaticer/protocol";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -8,6 +9,12 @@ import { encodeQrMatrix, qrMatrixToSvgPath } from "./qr-svg";
 import { errorText, useToast } from "./ui";
 
 const QR_QUIET_ZONE = 4;
+
+function formatSessionTime(iso: string): string {
+	const ms = Date.parse(iso);
+	if (!Number.isFinite(ms)) return iso;
+	return new Date(ms).toLocaleString();
+}
 
 function OfflineQrCode({
 	value,
@@ -92,6 +99,8 @@ export function LanAccessSection({
 	const [error, setError] = useState<string | null>(initialError ?? null);
 	const [notice, setNotice] = useState<string | null>(null);
 	const [confirmRevoke, setConfirmRevoke] = useState(false);
+	const [qrMode, setQrMode] = useState<"web" | "android">("web");
+	const [revokingId, setRevokingId] = useState<string | null>(null);
 
 	useEffect(() => {
 		if (tokenView === null) return;
@@ -173,6 +182,20 @@ export function LanAccessSection({
 		}
 	}
 
+	async function revokeSingleSession(session: LanDeviceSession) {
+		setRevokingId(session.id);
+		setError(null);
+		try {
+			await api.lan.revokeSession(session.id);
+			toast(`已将「${session.deviceName}」踢下线`);
+			await load();
+		} catch (value) {
+			setError(errorText(value));
+		} finally {
+			setRevokingId(null);
+		}
+	}
+
 	async function revokeSessions() {
 		setBusy(true);
 		setConfirmRevoke(false);
@@ -196,6 +219,15 @@ export function LanAccessSection({
 			setNotice(`请手动选中并复制${label}。`);
 		}
 	}
+
+	const activeQrValue =
+		tokenView === null
+			? null
+			: qrMode === "android" && tokenView.androidDeepLink !== undefined
+				? tokenView.androidDeepLink
+				: tokenView.pairUrl;
+	const isAndroidQr =
+		qrMode === "android" && tokenView?.androidDeepLink !== undefined;
 
 	if (forbidden) {
 		return (
@@ -388,7 +420,7 @@ export function LanAccessSection({
 													作废
 												</button>
 											</div>
-											{tokenView.pairUrl !== null ? (
+											{tokenView.pairUrl !== null && activeQrValue !== null ? (
 												<div
 													className="lan-pair-link"
 													style={{
@@ -401,8 +433,12 @@ export function LanAccessSection({
 												>
 													{!expired ? (
 														<OfflineQrCode
-															value={tokenView.pairUrl}
-															label="手机扫码直连配对"
+															value={activeQrValue}
+															label={
+																isAndroidQr
+																	? "Android 客户端扫码直连"
+																	: "手机扫码直连配对"
+															}
 															size={156}
 														/>
 													) : null}
@@ -415,11 +451,51 @@ export function LanAccessSection({
 															minWidth: 0,
 														}}
 													>
-														<span className="muted">直连配对链接：</span>
+														{tokenView.androidDeepLink !== undefined ? (
+															<div
+																style={{
+																	display: "flex",
+																	gap: "6px",
+																	flexWrap: "wrap",
+																}}
+															>
+																<button
+																	type="button"
+																	className={
+																		qrMode === "web" ? "btn sm gold" : "btn sm"
+																	}
+																	onClick={() => setQrMode("web")}
+																>
+																	浏览器扫码
+																</button>
+																<button
+																	type="button"
+																	className={
+																		qrMode === "android"
+																			? "btn sm gold"
+																			: "btn sm"
+																	}
+																	onClick={() => setQrMode("android")}
+																>
+																	Android 深链
+																</button>
+															</div>
+														) : null}
+														<span className="muted">
+															{isAndroidQr
+																? "Android 客户端配对深链："
+																: "直连配对链接："}
+														</span>
 														<code style={{ wordBreak: "break-all" }}>
-															{tokenView.pairUrl}
+															{activeQrValue}
 														</code>
-														<div>
+														<div
+															style={{
+																display: "flex",
+																gap: "6px",
+																flexWrap: "wrap",
+															}}
+														>
 															<button
 																type="button"
 																className="btn sm"
@@ -432,6 +508,20 @@ export function LanAccessSection({
 															>
 																复制链接
 															</button>
+															{tokenView.androidDeepLink !== undefined ? (
+																<button
+																	type="button"
+																	className="btn sm"
+																	onClick={() =>
+																		void copyText(
+																			tokenView.androidDeepLink ?? "",
+																			"Android 深链",
+																		)
+																	}
+																>
+																	复制 Android 深链
+																</button>
+															) : null}
 														</div>
 													</div>
 												</div>
@@ -453,6 +543,52 @@ export function LanAccessSection({
 										立即作废
 									</button>
 								</p>
+							) : null}
+
+							{(status.sessions?.length ?? 0) > 0 ? (
+								<div className="lan-sessions" data-testid="lan-device-sessions">
+									<strong>
+										已配对设备（{status.sessions?.length ?? 0}）：
+									</strong>
+									<ul
+										style={{ margin: "6px 0 0", padding: 0, listStyle: "none" }}
+									>
+										{(status.sessions ?? []).map((session) => (
+											<li
+												key={session.id}
+												style={{
+													display: "flex",
+													alignItems: "center",
+													justifyContent: "space-between",
+													gap: "10px",
+													padding: "6px 0",
+													borderBottom: "1px solid var(--line)",
+												}}
+											>
+												<div style={{ minWidth: 0 }}>
+													<div>
+														<strong>{session.deviceName}</strong>{" "}
+														{session.ip ? <code>{session.ip}</code> : null}
+													</div>
+													<div
+														className="muted"
+														style={{ fontSize: "var(--t-xs)" }}
+													>
+														最近活跃：{formatSessionTime(session.lastSeenAt)}
+													</div>
+												</div>
+												<button
+													type="button"
+													className="btn sm danger-text"
+													disabled={busy || revokingId === session.id}
+													onClick={() => void revokeSingleSession(session)}
+												>
+													{revokingId === session.id ? "踢出中…" : "踢下线"}
+												</button>
+											</li>
+										))}
+									</ul>
+								</div>
 							) : null}
 						</>
 					) : null}

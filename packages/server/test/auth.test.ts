@@ -302,6 +302,91 @@ describe("SessionStore 持久化、哈希存储与过期清理", () => {
 		expect(store3.size()).toBe(0);
 		expect(logs.length).toBeGreaterThan(0);
 	});
+
+	it("支持设备会话列表（绝不暴露 tokenHash）、节流更新 lastSeenAt、按 id 单设备踢下线与旧版文件向后兼容", () => {
+		const dir = tempDir();
+		const filePath = path.join(dir, SESSIONS_FILE_NAME);
+		let nowMs = 1_700_000_000_000;
+
+		const store = createSessionStore({
+			filePath,
+			now: () => nowMs,
+		});
+		const tokenA = store.create({
+			userAgent:
+				"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Version/17.0 Mobile/15E148 Safari/604.1",
+			ip: "192.168.1.11",
+		});
+		nowMs += 1_000;
+		const tokenB = store.create({
+			deviceName: "书房平板",
+			userAgent: "Mozilla/5.0 (Linux; Android 14) Chrome/124.0.0.0",
+			ip: "192.168.1.12",
+		});
+
+		const initialList = store.listSessions();
+		expect(initialList).toHaveLength(2);
+		for (const item of initialList) {
+			expect(item).not.toHaveProperty("tokenHash");
+			expect(JSON.stringify(item)).not.toContain(hashSessionToken(tokenA));
+			expect(JSON.stringify(item)).not.toContain(hashSessionToken(tokenB));
+		}
+		const sessionA = initialList.find((item) => item.ip === "192.168.1.11");
+		const sessionB = initialList.find((item) => item.ip === "192.168.1.12");
+		expect(sessionA?.deviceName).toBe("iPhone · Safari");
+		expect(sessionB?.deviceName).toBe("书房平板");
+
+		// 节流窗口（60s）内 touch 不刷新 lastSeenAt
+		nowMs += 10_000;
+		expect(store.touch(tokenA)).toBe(false);
+		expect(
+			store.listSessions().find((item) => item.id === sessionA?.id)?.lastSeenAt,
+		).toBe(sessionA?.lastSeenAt);
+
+		// 超过节流窗口后 touch 更新 lastSeenAt 并同步落盘
+		nowMs += 60_000;
+		expect(store.touch(tokenA)).toBe(true);
+		const touchedA = store
+			.listSessions()
+			.find((item) => item.id === sessionA?.id);
+		expect(touchedA?.lastSeenAt).toBe(new Date(nowMs).toISOString());
+
+		// 按 id 吊销单条会话：A 失效，兄弟会话 B 保持有效
+		expect(store.revokeSessionById(sessionA?.id ?? "")).toBe(true);
+		expect(store.revokeSessionById(sessionA?.id ?? "")).toBe(false);
+		expect(store.has(tokenA)).toBe(false);
+		expect(store.has(tokenB)).toBe(true);
+
+		// 兼容旧版 sessions.json（仅包含 tokenHash / createdAt / expiresAt）
+		const legacyToken = "legacy-plain-token-value-123456";
+		const legacyHash = hashSessionToken(legacyToken);
+		const legacyPath = path.join(dir, "legacy-sessions.json");
+		writeFileSync(
+			legacyPath,
+			JSON.stringify({
+				version: 1,
+				sessions: [
+					{
+						tokenHash: legacyHash,
+						createdAt: nowMs - 5_000,
+						expiresAt: nowMs + 60_000,
+					},
+				],
+			}),
+			"utf8",
+		);
+		const legacyStore = createSessionStore({
+			filePath: legacyPath,
+			now: () => nowMs,
+		});
+		expect(legacyStore.has(legacyToken)).toBe(true);
+		const migrated = legacyStore.listSessions();
+		expect(migrated).toHaveLength(1);
+		expect(migrated[0]?.id).toMatch(/^sess_[a-f0-9]{16}$/);
+		expect(migrated[0]?.id).not.toContain(legacyHash.slice(0, 8));
+		expect(migrated[0]?.deviceName).toBe("未知设备");
+		expect(migrated[0]?.lastSeenAt).toBe(new Date(nowMs - 5_000).toISOString());
+	});
 });
 
 describe("LoginRateLimiter 滑动窗口限流", () => {

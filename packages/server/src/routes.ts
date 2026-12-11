@@ -51,7 +51,7 @@ import { handleForkStoryRoute } from "./routes-fork.js";
 import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
 import { handleStoryRegexTest } from "./routes-lore-regex.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
-import { handleStoryCover, handleStoryPortrait } from "./routes-media.js";
+import { handleMediaBlobRoute, handleStoryMediaRoute } from "./routes-media.js";
 import { handleMemoryViewsRoute } from "./routes-memory-views.js";
 import { handleNextStoryRoute } from "./routes-next.js";
 import {
@@ -321,6 +321,9 @@ export async function handleApiRequest(
 			return;
 		}
 	}
+	if (await handleMediaBlobRoute(req, res, url, method, options, parts)) {
+		return;
+	}
 	if (first === "stories") {
 		if (second === undefined) {
 			await handleStories(req, res, method, options, url);
@@ -370,19 +373,17 @@ export async function handleApiRequest(
 			await handleTurnAbort(res, options, storyId, runId);
 			return;
 		}
-		if (third === "media" && parts.length === 4 && parts[3] === "cover") {
-			requireMethod(method, ["GET"]);
-			await handleStoryCover(res, options, storyId);
-			return;
-		}
 		if (
-			third === "media" &&
-			parts.length === 5 &&
-			parts[3] === "portrait" &&
-			parts[4] !== undefined
+			await handleStoryMediaRoute(
+				req,
+				res,
+				url,
+				method,
+				options,
+				storyId,
+				parts,
+			)
 		) {
-			requireMethod(method, ["GET"]);
-			await handleStoryPortrait(res, options, storyId, parts[4]);
 			return;
 		}
 		if (third === "render" && parts.length === 3) {
@@ -504,10 +505,6 @@ export async function handleApiRequest(
 					requireMethod(method, ["GET"]);
 					handleGreetings(res, options, storyId);
 					return;
-				case "cover":
-					requireMethod(method, ["GET"]);
-					await handleStoryCover(res, options, storyId);
-					return;
 				default:
 					break;
 			}
@@ -558,11 +555,6 @@ export async function handleApiRequest(
 		if (third === "regex" && parts.length === 4 && parts[3] === "test") {
 			requireMethod(method, ["POST"]);
 			await handleStoryRegexTest(req, res, options, storyId);
-			return;
-		}
-		if (third === "portrait" && parts.length === 4 && parts[3] !== undefined) {
-			requireMethod(method, ["GET"]);
-			await handleStoryPortrait(res, options, storyId, parts[3]);
 			return;
 		}
 		if (third === "greetings" && parts.length === 4 && parts[3] !== undefined) {
