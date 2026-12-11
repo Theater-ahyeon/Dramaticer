@@ -18,6 +18,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { auditSqliteTableClassification } from "./sqlite-table-classification.mjs";
+import { checkSecurityRatchet } from "./check-security-ratchet.mjs";
 
 const root = process.cwd();
 const failures = [];
@@ -3137,7 +3138,15 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 	}
 }
 
-auditSqliteTableClassification(root, fail);
+// 完整工作区（存在 pnpm-workspace.yaml）一律强制执行全量表分类与安全棘轮，任何被检文件/目录缺失直接判失败；
+// 仅在无 pnpm-workspace.yaml 的局部合成测试夹具（.tmp-gate-*）中跳过跨包全仓扫描。
+if (existsSync(join(root, "pnpm-workspace.yaml"))) {
+	auditSqliteTableClassification(root, fail);
+	const securityRatchet = checkSecurityRatchet(root);
+	for (const failure of securityRatchet.failures) {
+		fail("I18", failure);
+	}
+}
 
 for (const w of warnings) console.warn(`warn: ${w}`);
 if (failures.length) {

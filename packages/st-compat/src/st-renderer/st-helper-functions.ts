@@ -1,4 +1,10 @@
-/** 卡片可使用的 TavernHelper 高频函数；新增能力必须替换现有项，不能扩大清单。 */
+import type { SandboxBridgeCapability } from "@dramaticer/core";
+
+/**
+ * 卡片可使用的 TavernHelper 显式白名单（R3 / D11）：
+ * 不再限制硬性数量上限，而是要求每项函数显式声明其对应的 `SandboxBridgeCapability`
+ * 权限边界，并通过类型级 `satisfies` 与 `check-invariants.mjs` AST 门禁共同把关。
+ */
 export const ST_HELPER_ALLOWED_FUNCTIONS = Object.freeze([
 	"getVariables",
 	"getNativeVariables",
@@ -41,3 +47,49 @@ export const ST_HELPER_ALLOWED_FUNCTIONS = Object.freeze([
 	"getTavernRegexes",
 	"getTavernHelperVersion",
 ] as const);
+
+export type StHelperFunctionName = (typeof ST_HELPER_ALLOWED_FUNCTIONS)[number];
+
+/** 每个白名单辅助函数到领域中性 `SandboxBridgeCapability` 的显式类型级映射（D11 / I18）。 */
+export const ST_HELPER_CAPABILITY_MAP = Object.freeze({
+	getVariables: "readState",
+	getNativeVariables: "readState",
+	getNativeVariable: "readState",
+	getVariable: "readState",
+	insertOrAssignVariable: "writeState",
+	insertOrAssignVariables: "writeState",
+	insertVariables: "writeState",
+	replaceVariables: "writeState",
+	updateVariablesWith: "writeState",
+	deleteVariable: "writeState",
+	eventOn: "events",
+	eventOnce: "events",
+	eventEmit: "events",
+	eventOnButton: "events",
+	getButtonEvent: "events",
+	eventRemoveListener: "events",
+	eventClearEvent: "events",
+	eventClearAll: "events",
+	eventMakeFirst: "events",
+	eventMakeLast: "events",
+	getChatMessages: "readFloors",
+	getChatMessage: "readFloors",
+	getLastMessageId: "readFloors",
+	getCurrentMessageId: "readFloors",
+	setChatMessages: "mutateFloors",
+	updateChatMessages: "mutateFloors",
+	createChatMessages: "mutateFloors",
+	deleteChatMessages: "mutateFloors",
+	getLorebookEntries: "readLore",
+	setLorebookEntries: "writeLore",
+	getWorldbookNames: "readLore",
+	getCharWorldbookNames: "readLore",
+	getChatWorldbookName: "readLore",
+	generate: "backgroundGenerate",
+	generateRaw: "backgroundGenerate",
+	generateQuiet: "backgroundGenerate",
+	triggerSlash: "sendMessage",
+	triggerSlashWithResult: "sendMessage",
+	getTavernRegexes: "readState",
+	getTavernHelperVersion: "readState",
+} as const satisfies Record<StHelperFunctionName, SandboxBridgeCapability>);

@@ -8,6 +8,10 @@ import {
 	requireText,
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
+import {
+	OutboundFetchBlockedError,
+	safeOutboundFetch,
+} from "./safe-outbound-fetch.js";
 import { DEFAULT_VERTEX_MODELS } from "./vertex-credentials.js";
 
 const MODEL_LIST_TIMEOUT_MS = 15_000;
@@ -89,11 +93,27 @@ export async function handleChannelModelList(
 	const timer = setTimeout(() => controller.abort(), MODEL_LIST_TIMEOUT_MS);
 	let response: Response;
 	try {
-		response = await (options.fetch ?? fetch)(modelsUrl, {
-			headers,
-			signal: controller.signal,
-		});
+		response =
+			options.fetch !== undefined
+				? await options.fetch(modelsUrl, {
+						headers,
+						signal: controller.signal,
+					})
+				: await safeOutboundFetch(
+						modelsUrl,
+						{
+							headers,
+							signal: controller.signal,
+						},
+						{
+							allowPrivateNetworks: true,
+							timeoutMs: MODEL_LIST_TIMEOUT_MS,
+						},
+					);
 	} catch (error) {
+		if (error instanceof OutboundFetchBlockedError) {
+			throw new HttpError(403, "forbidden", error.message);
+		}
 		throw new HttpError(
 			502,
 			"upstream_error",
