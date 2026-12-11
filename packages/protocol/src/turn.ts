@@ -14,6 +14,7 @@ import type {
 import type { ApiErrorBody } from "./errors.js";
 import type { NodeCorrectResult } from "./panels.js";
 import type { WritingMode } from "./settings.js";
+import type { FloorMetaView } from "./story.js";
 
 export type { TurnTrace };
 
@@ -206,6 +207,10 @@ export interface TurnCompletedPayload {
 	readonly usage: LlmUsage;
 	readonly trace: TurnTrace;
 	readonly firstTokenMs: number | null;
+	/** 提交楼层的轻量元信息，供客户端无需额外请求即可更新楼层展示。 */
+	readonly floorMeta?: FloorMetaView;
+	/** 提交后的故事内容修订号，用于识别过期响应。 */
+	readonly headRevision?: number;
 }
 
 export type TurnErrorPayload = ApiErrorBody;

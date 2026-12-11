@@ -48,6 +48,7 @@ import {
 import {
 	ensurePreMigrationSnapshot,
 	isFileBackedDatabasePath,
+	restorePreMigrationSnapshot,
 } from "./migration-snapshot.js";
 import {
 	DEFAULT_EMBEDDING_DIMENSIONS,
@@ -323,16 +324,28 @@ export class StoryStore {
 			chunkStrategy,
 			mediaDir,
 		);
+		let previousVersion = 0;
+		let snapshotPath: string | null = null;
+		let migrationFailed = false;
 		try {
 			const vec0Available = tryLoadSqliteVec(db);
-			const previousVersion = db.pragma("user_version", {
+			previousVersion = db.pragma("user_version", {
 				simple: true,
 			}) as number;
-			ensurePreMigrationSnapshot(db, path, LATEST_SCHEMA_VERSION);
-			applyMigrations(
+			const migrations = buildMigrations(embeddingDimensions, {
+				vec0Available,
+			});
+			snapshotPath = ensurePreMigrationSnapshot(
 				db,
-				buildMigrations(embeddingDimensions, { vec0Available }),
+				path,
+				LATEST_SCHEMA_VERSION,
 			);
+			try {
+				applyMigrations(db, migrations);
+			} catch (error) {
+				migrationFailed = true;
+				throw error;
+			}
 			applyPostOpenHealthSetup(
 				db,
 				path,
@@ -345,8 +358,34 @@ export class StoryStore {
 				store.#scheduleHousekeeping();
 			}
 		} catch (error) {
-			db.close();
-			throw error;
+			const rollbackErrors: string[] = [];
+			try {
+				db.close();
+			} catch (closeError) {
+				rollbackErrors.push(
+					`关闭数据库失败：${closeError instanceof Error ? closeError.message : String(closeError)}`,
+				);
+			}
+			if (!migrationFailed || snapshotPath === null) {
+				throw error;
+			}
+			try {
+				restorePreMigrationSnapshot(path, snapshotPath, previousVersion);
+			} catch (rollbackError) {
+				rollbackErrors.push(
+					rollbackError instanceof Error
+						? rollbackError.message
+						: String(rollbackError),
+				);
+			}
+			const rollbackStatus =
+				rollbackErrors.length === 0
+					? `已恢复迁移前快照 ${snapshotPath}`
+					: `回滚失败：${rollbackErrors.join("；")}`;
+			throw new Error(
+				`数据库迁移失败，${rollbackStatus}；原版本 v${previousVersion}，目标版本 v${LATEST_SCHEMA_VERSION}；原错误：${error instanceof Error ? error.message : String(error)}`,
+				{ cause: error },
+			);
 		}
 		return store;
 	}

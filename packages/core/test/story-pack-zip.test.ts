@@ -43,6 +43,17 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			payloadJson: "{}",
 		});
 		const story = source.createStory({ title: "绑定故事", cardId: card.id });
+		const node = source.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "user",
+			raw: "开始旅途。",
+		});
+		source.replaceDirectorCandidateActions({
+			storyId: story.id,
+			nodeId: node.id,
+			actions: [{ kind: "action", text: "推开城门" }],
+		});
 		const book = source.createGlobalLorebook({
 			id: "source-book",
 			name: "世界设定",
@@ -63,6 +74,11 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			imagesMediaDir: file,
 		}).storyId;
 		expect(target.getStory(imported)?.cardId).toBe(card.id);
+		const importedNode = target.listStoryNodes(imported)[0];
+		expect(importedNode).toBeDefined();
+		expect(
+			target.listDirectorCandidateActions(importedNode?.id ?? ""),
+		).toMatchObject([{ text: "推开城门" }]);
 		const links = target.listStoryLorebookLinks(imported);
 		expect(links).toHaveLength(1);
 		expect(links[0]).toMatchObject({ enabled: true, priority: 7 });
@@ -88,6 +104,9 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		expect(target.getStory(legacyZipImported.storyId)?.cardId).toBe(card.id);
 
 		const snapshot = target.readStoryPackSnapshot(imported);
+		const directNodeIdMap = new Map(
+			snapshot.nodes.map((row) => [String(row.id), `direct-${String(row.id)}`]),
+		);
 		const legacy = {
 			...snapshot,
 			boundGlobalLorebooks: undefined,
@@ -95,14 +114,14 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		};
 		const legacyStoryId = target.importStoryPackSnapshot(
 			legacy as typeof snapshot,
-			{ nodeIdMap: new Map(), entityIdMap: new Map() },
+			{ nodeIdMap: directNodeIdMap, entityIdMap: new Map() },
 		).storyId;
 		expect(target.getStory(legacyStoryId)?.cardId).toBe(card.id);
 		expect(target.listStoryLorebookLinks(legacyStoryId)).toEqual([]);
 		expect(() =>
 			target.importStoryPackSnapshot(
 				{ ...snapshot, boundGlobalLorebooks: [] } as typeof snapshot,
-				{ nodeIdMap: new Map(), entityIdMap: new Map() },
+				{ nodeIdMap: directNodeIdMap, entityIdMap: new Map() },
 			),
 		).toThrow("故事包缺少绑定设定书");
 	});

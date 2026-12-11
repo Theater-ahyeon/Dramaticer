@@ -634,6 +634,16 @@ export function writeStoryPackDbSnapshot(
 			story_id: newStoryId,
 		});
 	}
+	for (const action of snapshot.directorCandidateActions ?? []) {
+		const nodeId = remapVal(options.nodeIdMap, action.node_id);
+		if (nodeId === null) continue;
+		insertRow(db, "director_candidate_actions", {
+			...action,
+			id: randomUUID(),
+			node_id: nodeId,
+			story_id: newStoryId,
+		});
+	}
 	for (const line of snapshot.directorLines) {
 		const nodeId = remapVal(options.nodeIdMap, line.node_id);
 		if (nodeId === null) continue;

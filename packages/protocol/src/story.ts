@@ -623,12 +623,44 @@ export type ServerEventKind =
 	| "worldsmith.updated"
 	| "canon.updated";
 
+/** `story.updated` 事件携带的故事修订号与当前运行标识。 */
+export interface StoryUpdatedPayload {
+	readonly kind: "story.updated";
+	readonly storyId?: string | null;
+	readonly at: string;
+	readonly headRevision?: number;
+	readonly memoryRevision?: number;
+	readonly editRevision?: number;
+	readonly activeRunId?: string | null;
+}
+
+/** 后台任务状态计数。 */
+export interface JobHealthCounts {
+	readonly pending: number;
+	readonly running: number;
+	readonly failed: number;
+	readonly done?: number;
+}
+
+/** `jobs.updated` 事件携带的后台任务状态计数。 */
+export interface JobsUpdatedPayload {
+	readonly kind: "jobs.updated";
+	readonly storyId?: string | null;
+	readonly at: string;
+	readonly healthCounts?: JobHealthCounts;
+}
+
 /** `GET /api/events` SSE 事件载荷。 */
 export interface ServerEventPayload {
 	readonly kind: ServerEventKind;
 	readonly storyId?: string | null;
 	readonly at: string;
 	readonly detail?: Readonly<Record<string, unknown>>;
+	readonly headRevision?: number;
+	readonly memoryRevision?: number;
+	readonly editRevision?: number;
+	readonly activeRunId?: string | null;
+	readonly healthCounts?: JobHealthCounts;
 }
 
 /** `GET /api/stories/:id/bootstrap` 附带的助手摘要，供首屏未展开抽屉时水合徽标。 */

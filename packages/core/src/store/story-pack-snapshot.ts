@@ -49,6 +49,7 @@ export interface StoryPackDbSnapshot {
 	readonly ledgerChangeCards: readonly RawSqlRow[];
 	readonly traces: readonly RawSqlRow[];
 	readonly directorDecisions: readonly RawSqlRow[];
+	readonly directorCandidateActions?: readonly RawSqlRow[];
 	readonly directorLines: readonly RawSqlRow[];
 	readonly directorNotes: readonly RawSqlRow[];
 	readonly plotNotes: readonly RawSqlRow[];
@@ -517,6 +518,12 @@ export function readStoryPackDbSnapshot(
 			"director_decisions",
 			storyId,
 			"created_at ASC",
+		),
+		directorCandidateActions: selectByStory(
+			db,
+			"director_candidate_actions",
+			storyId,
+			"node_id ASC, ordinal ASC",
 		),
 		directorLines: selectByStory(
 			db,

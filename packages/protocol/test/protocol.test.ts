@@ -24,6 +24,7 @@ import {
 	type GlobalRegexTestResponse,
 	type HealthView,
 	type ImportStoryPackResult,
+	type JobsUpdatedPayload,
 	type MediaBlobDto,
 	type MediaBlobListRequest,
 	type MediaBlobListResponse,
@@ -37,10 +38,13 @@ import {
 	SSE_EVENT_NAMES,
 	type SandboxStorageMutationRequest,
 	type SandboxStorageSnapshotView,
+	type ServerEventPayload,
 	type StoryCardUpdateRequest,
 	type StoryLorebookLinksView,
 	type StoryRegexLinksView,
 	type StoryStagePanelsResponse,
+	type StoryUpdatedPayload,
+	type TurnCompletedPayload,
 	toDisplayedBlocks,
 } from "../src/index.js";
 
@@ -434,6 +438,56 @@ describe("媒体与存储协议", () => {
 		expect(request.scope).toBe("local");
 		expect(request.scopeKind).toBe("script");
 		expect(view.scriptId).toBe("script-1");
+	});
+});
+
+describe("增量传输协议", () => {
+	it("回合完成事件可内联楼层元信息与内容修订号", () => {
+		const completed: Pick<TurnCompletedPayload, "floorMeta" | "headRevision"> =
+			{
+				floorMeta: {
+					nodeId: "node-2",
+					role: "assistant",
+					no: 2,
+					slate: null,
+					notes: [],
+					cost: null,
+				},
+				headRevision: 12,
+			};
+		expect(JSON.parse(JSON.stringify(completed))).toEqual(completed);
+	});
+
+	it("故事与任务更新事件保留可选修订字段并保持通用载荷兼容", () => {
+		const storyUpdated: StoryUpdatedPayload = {
+			kind: "story.updated",
+			storyId: "story-1",
+			at: "2026-12-11T00:00:00.000Z",
+			headRevision: 12,
+			memoryRevision: 4,
+			editRevision: 3,
+			activeRunId: "run-1",
+		};
+		const jobsUpdated: JobsUpdatedPayload = {
+			kind: "jobs.updated",
+			storyId: "story-1",
+			at: storyUpdated.at,
+			healthCounts: { pending: 1, running: 2, failed: 0, done: 8 },
+		};
+		const legacy = {
+			kind: "connected",
+			at: storyUpdated.at,
+		} as const;
+		const genericPayloads: ServerEventPayload[] = [
+			storyUpdated,
+			jobsUpdated,
+			legacy,
+		];
+		expect(JSON.parse(JSON.stringify(genericPayloads))).toEqual(
+			genericPayloads,
+		);
+		expect(storyUpdated.headRevision).toBe(12);
+		expect(jobsUpdated.healthCounts?.done).toBe(8);
 	});
 });
 

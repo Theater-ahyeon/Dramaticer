@@ -164,6 +164,7 @@ export function exportStoryPack(
 		boundGlobalLorebooks: snap.boundGlobalLorebooks ?? [],
 		boundCharacterCard: snap.boundCharacterCard ?? null,
 		globalRegexScripts: snap.globalRegexScripts ?? [],
+		directorCandidateActions: snap.directorCandidateActions ?? [],
 		mediaBlobs: [...mediaBlobRows.values()],
 	};
 	const extraMediaManifest: StoryPackManifest["media"][number][] = [];
@@ -760,6 +761,7 @@ export function importStoryPack(
 			ledgerChangeCards,
 			traces,
 			directorDecisions,
+			directorCandidateActions: asArray(world.directorCandidateActions),
 			directorLines,
 			directorNotes,
 			plotNotes,
