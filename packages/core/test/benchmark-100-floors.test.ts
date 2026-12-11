@@ -227,7 +227,6 @@ function seedSyntheticStory(store: StoryStore): void {
 	store.updateStorySettings(STORY_ID, {
 		featureTier: "standard",
 		sceneLogEnabled: true,
-		gapPassEnabled: false,
 		gapPlanSeconds: 212,
 		budgetTokens: 28_000,
 	});

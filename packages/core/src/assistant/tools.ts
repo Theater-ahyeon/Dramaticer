@@ -292,7 +292,7 @@ export function createAssistantTools(
 		),
 		define(
 			"plugin_list",
-			"列出内置插件、已安装的代码插件与它们被授予的权限；关联故事时同时给出故事级插件覆盖。只读。",
+			"列出内置插件与声明式插件安装记录；关联故事时同时给出故事级插件覆盖。只读。",
 			objectSchema({}, []),
 			"列出插件……",
 			(args) => {
@@ -306,8 +306,8 @@ export function createAssistantTools(
 					.map((record) => ({
 						name: record.name,
 						version: record.version,
-						kind: "code",
-						permissions: record.grantedPermissions,
+						kind: "declarative",
+						manifest: record.manifest,
 						installedAt: record.installedAt,
 					}));
 				const payload: Record<string, unknown> = { builtin, installed };

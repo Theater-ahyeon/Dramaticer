@@ -66,7 +66,6 @@ describe("故事设置", () => {
 			historyBlockPolicy: DEFAULT_HISTORY_BLOCK_POLICY,
 			contextLayout: "volatility",
 			sceneLogEnabled: false,
-			gapPassEnabled: false,
 			gapPlanSeconds: 212,
 			imageConfig: null,
 			pluginOverrides: { config: {}, switches: {} },
@@ -111,7 +110,6 @@ describe("故事设置", () => {
 				mode: "full",
 				overrides: { 选项: { kind: "drop" } },
 			},
-			gapPassEnabled: true,
 			sceneLogEnabled: true,
 			gapPlanSeconds: 90,
 			importMode: "raw",
@@ -146,13 +144,29 @@ describe("故事设置", () => {
 					mode: "full",
 					overrides: { 选项: { kind: "drop" } },
 				},
-				gapPassEnabled: true,
 				sceneLogEnabled: true,
 				gapPlanSeconds: 90,
 				importMode: "raw",
 			});
 		} finally {
 			reopened.close();
+		}
+	});
+
+	it("读取旧库时忽略已废弃的 gap_pass_enabled 列", () => {
+		const { store, close } = openStory();
+		try {
+			store.extensionDb
+				.prepare(
+					"UPDATE story_settings SET gap_pass_enabled = 1 WHERE story_id = ?",
+				)
+				.run("s1");
+			const settings = store.getStorySettings("s1");
+			expect(settings).not.toHaveProperty("gapPassEnabled");
+			store.updateStorySettings("s1", { gapPlanSeconds: 90 });
+			expect(store.getStorySettings("s1").gapPlanSeconds).toBe(90);
+		} finally {
+			close();
 		}
 	});
 
@@ -318,7 +332,6 @@ describe("故事设置", () => {
 			[{ historyBlockPolicy: { mode: "huge" } as never }, "historyBlockPolicy"],
 			[{ directorOrganization: "scripts" as never }, "directorOrganization"],
 			[{ importMode: "legacy" as never }, "importMode"],
-			[{ gapPassEnabled: "yes" as never }, "gapPassEnabled"],
 			[{ sceneLogEnabled: "yes" as never }, "sceneLogEnabled"],
 			[{ gapPlanSeconds: -1 }, "gapPlanSeconds"],
 			[{ gapPlanSeconds: 1.5 }, "gapPlanSeconds"],

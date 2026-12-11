@@ -29,24 +29,14 @@ describe("卡片依赖核对", () => {
 		]);
 	});
 
-	it("缺少推荐玩法包时只给提示，不影响必需依赖结论", () => {
+	it("旧卡片声明的玩法包依赖被忽略", () => {
 		const report = checkCardDependencies({
-			requires: empty,
-			recommends: parseDeclarativeRequirements({
+			requires: parseDeclarativeRequirements({
 				playpacks: [{ name: "xianxia.pack" }],
 			}),
+			recommends: empty,
 		});
-		expect(report.satisfied).toBe(true);
-		expect(report.issues).toEqual([
-			expect.objectContaining({
-				kind: "playpack",
-				level: "recommended",
-				name: "xianxia.pack",
-				versionRange: null,
-				status: "missing",
-			}),
-		]);
-		expect(report.issues[0]?.message).toBe("推荐安装玩法包 xianxia.pack");
+		expect(report).toEqual({ satisfied: true, issues: [] });
 	});
 
 	it("依赖全部满足时不产生提示", () => {
@@ -54,7 +44,6 @@ describe("卡片依赖核对", () => {
 			{
 				requires: parseDeclarativeRequirements({
 					plugins: [{ name: "xianxia.core", versionRange: "^1.2.0" }],
-					playpacks: [{ name: "xianxia.pack", versionRange: ">=2.0.0 <3.0.0" }],
 				}),
 				recommends: parseDeclarativeRequirements({
 					plugins: [{ name: "xianxia.extra", versionRange: "~1.1.0" }],
@@ -65,7 +54,6 @@ describe("卡片依赖核对", () => {
 					{ name: "xianxia.core", version: "1.4.0" },
 					{ name: "xianxia.extra", version: "1.1.9" },
 				],
-				playpacks: [{ name: "xianxia.pack", version: "2.3.4" }],
 			},
 		);
 		expect(report).toEqual({ satisfied: true, issues: [] });
@@ -79,7 +67,7 @@ describe("卡片依赖核对", () => {
 				}),
 				recommends: empty,
 			},
-			{ plugins: [{ name: "xianxia.core", version: "1.1.0" }], playpacks: [] },
+			{ plugins: [{ name: "xianxia.core", version: "1.1.0" }] },
 		);
 		expect(report.satisfied).toBe(false);
 		expect(report.issues[0]).toMatchObject({
@@ -99,7 +87,7 @@ describe("卡片依赖核对", () => {
 				}),
 				recommends: empty,
 			},
-			{ plugins: [{ name: "xianxia.core" }], playpacks: [] },
+			{ plugins: [{ name: "xianxia.core" }] },
 		);
 		expect(report.satisfied).toBe(false);
 		expect(report.issues[0]).toMatchObject({

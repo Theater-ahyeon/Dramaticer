@@ -24,12 +24,7 @@ export interface CardDependencyInput {
 	readonly recommends: DeclarativeRequirements;
 }
 
-const EMPTY_CATALOG: CardDependencyCatalog = { plugins: [], playpacks: [] };
-
-const KIND_LABEL: Record<CardDependencyKind, string> = {
-	plugin: "插件",
-	playpack: "玩法包",
-};
+const EMPTY_CATALOG: CardDependencyCatalog = { plugins: [] };
 
 /**
  * 把卡片声明的必需与推荐依赖和本机清单逐条比较。只返回未满足的条目；
@@ -39,10 +34,7 @@ export function checkCardDependencies(
 	input: CardDependencyInput,
 	catalog: CardDependencyCatalog = EMPTY_CATALOG,
 ): CardDependencyReport {
-	const available: Record<CardDependencyKind, Map<string, string | null>> = {
-		plugin: indexCatalog(catalog.plugins, "可用插件"),
-		playpack: indexCatalog(catalog.playpacks, "可用玩法包"),
-	};
+	const available = indexCatalog(catalog.plugins, "可用插件");
 	const issues: CardDependencyIssue[] = [];
 	for (const level of ["required", "recommended"] as const) {
 		const requirements =
@@ -53,17 +45,7 @@ export function checkCardDependencies(
 				level,
 				dependency.name,
 				dependency.versionRange ?? null,
-				available.plugin,
-			);
-			if (issue !== null) issues.push(issue);
-		}
-		for (const dependency of requirements.playpacks) {
-			const issue = checkDependency(
-				"playpack",
-				level,
-				dependency.name,
-				dependency.versionRange ?? null,
-				available.playpack,
+				available,
 			);
 			if (issue !== null) issues.push(issue);
 		}
@@ -81,7 +63,7 @@ function checkDependency(
 	versionRange: string | null,
 	available: ReadonlyMap<string, string | null>,
 ): CardDependencyIssue | null {
-	const label = KIND_LABEL[kind];
+	const label = "插件";
 	const installed = available.get(name);
 	if (installed === undefined) {
 		return {
