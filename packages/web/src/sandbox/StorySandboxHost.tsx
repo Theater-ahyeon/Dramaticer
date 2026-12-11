@@ -51,6 +51,7 @@ import {
 	diagnoseSandboxRuntimeError,
 	diagnoseSandboxViolation,
 } from "./sandbox-diagnostics";
+import { useInlineSlotPortalSync } from "./sandbox-floor-slot";
 import {
 	MAX_EVENT_LOOP_DEPTH,
 	type StorySandboxEventBus,
@@ -231,6 +232,10 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		disableSandbox,
 		setOverlays,
 		setScriptButtons,
+		setChatSlots,
+		setFloatingWidgets,
+		chatSlots,
+		inlineSlotElement,
 		setStorageSnapshot,
 		setHostEnabled,
 		setHasVisibleUi,
@@ -270,13 +275,20 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 	}, [diagnostics.length, setDiagnosticCount]);
 
 	const hostReady = isActiveStory && bootstrap?.enabled === true;
+	const inlineSlotDocked =
+		openMode === "closed" && inlineSlotElement !== null && chatSlots.length > 0;
+	useInlineSlotPortalSync(
+		portalRef,
+		inlineSlotElement,
+		hostReady && inlineSlotDocked,
+	);
 
-	// 收起面板时为隐藏容器打上 inert，避免隐藏 iframe 抢占键盘 Tab 焦点环；开板时将焦点移入面板，关板时归还焦点。
+	// 收起且未停靠楼层槽位时为隐藏容器打上 inert，避免隐藏 iframe 抢占键盘 Tab 焦点环；开板时移入焦点，关板时归还。
 	useEffect(() => {
 		if (!hostReady) return;
 		const el = portalRef.current;
 		if (el !== null) {
-			el.inert = openMode === "closed";
+			el.inert = openMode === "closed" && !inlineSlotDocked;
 		}
 		if (openMode === "closed") {
 			if (wasOpenRef.current) {
@@ -301,7 +313,7 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			panelRef.current.focus({ preventScroll: true });
 		}
-	}, [openMode, hostReady]);
+	}, [openMode, hostReady, inlineSlotDocked]);
 
 	// window 级监听 Esc 关闭浮层（抽屉/弹窗/全屏），分屏模式下不抢占正文区 Esc。
 	useEffect(() => {
@@ -531,6 +543,14 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			}
 			if (msg.kind === "script-buttons") {
 				setScriptButtons(msg.buttons);
+				return;
+			}
+			if (msg.kind === "chat-slot") {
+				setChatSlots(msg.slots);
+				return;
+			}
+			if (msg.kind === "floating-widgets") {
+				setFloatingWidgets(msg.widgets);
 				return;
 			}
 			if (msg.kind === "ui-mounted") {
@@ -826,14 +846,34 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			getFrameWindow: () => frame.contentWindow,
 			syncHead: headController.syncHead,
 		});
+		const onFocusWidget = (event: Event) => {
+			const detail = (
+				event as CustomEvent<{
+					readonly storyId?: string;
+					readonly widgetId?: string;
+				}>
+			).detail;
+			if (!detail?.widgetId || (detail.storyId && detail.storyId !== storyId)) {
+				return;
+			}
+			frame.contentWindow?.postMessage(
+				{ type: "host:focus-widget", widgetId: detail.widgetId },
+				"*",
+			);
+		};
 		window.addEventListener("message", onMessage);
 		window.addEventListener("resize", syncViewportHeight);
+		window.addEventListener("dramaticer:sandbox-focus-widget", onFocusWidget);
 		return () => {
 			unsubLiveSync();
 			headController.dispose();
 			unregister();
 			window.removeEventListener("message", onMessage);
 			window.removeEventListener("resize", syncViewportHeight);
+			window.removeEventListener(
+				"dramaticer:sandbox-focus-widget",
+				onFocusWidget,
+			);
 		};
 	}, [
 		storyId,
@@ -843,6 +883,8 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 		flushPendingStorage,
 		onFloorMutated,
 		pushDiagnostic,
+		setChatSlots,
+		setFloatingWidgets,
 		setHasVisibleUi,
 		setOverlays,
 		setScriptButtons,
@@ -919,12 +961,15 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 			ref={portalRef}
 			key={storyId}
 			className={
-				openMode === "closed"
-					? "story-sandbox-portal hidden"
-					: `story-sandbox-portal open ${openMode}`
+				openMode !== "closed"
+					? `story-sandbox-portal open ${openMode}`
+					: inlineSlotDocked
+						? "story-sandbox-portal inline-slot"
+						: "story-sandbox-portal hidden"
 			}
 			data-testid="story-sandbox-host"
-			aria-hidden={openMode === "closed"}
+			data-inline-docked={inlineSlotDocked ? "true" : undefined}
+			aria-hidden={openMode === "closed" && !inlineSlotDocked}
 			onClick={(event) => {
 				if (
 					event.target === event.currentTarget &&
@@ -951,16 +996,18 @@ export function StorySandboxHost({ storyId }: { readonly storyId: string }) {
 				}
 				aria-label={hasVisibleUi ? "原卡界面" : "原卡交互面板"}
 			>
-				<StorySandboxBar
-					storyId={storyId}
-					panelTitle={panelTitle}
-					hasVisibleUi={hasVisibleUi}
-					openMode={openMode}
-					onSetViewMode={setViewMode}
-					onReload={reloadHost}
-					onDisable={disableSandbox}
-					onClose={closeHost}
-				/>
+				{inlineSlotDocked ? null : (
+					<StorySandboxBar
+						storyId={storyId}
+						panelTitle={panelTitle}
+						hasVisibleUi={hasVisibleUi}
+						openMode={openMode}
+						onSetViewMode={setViewMode}
+						onReload={reloadHost}
+						onDisable={disableSandbox}
+						onClose={closeHost}
+					/>
+				)}
 				{openMode !== "closed" ? (
 					<StorySandboxDiagnostics
 						storyId={storyId}

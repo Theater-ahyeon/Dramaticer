@@ -2734,8 +2734,12 @@
 - **决定**：① 在 `packages/st-compat` 新增运行时依赖 `vue`（MIT），将 `vue.global.prod.js` 经 `/sandbox-assets/<bootNonce>/` 离线按需提供给沙箱 iframe（主应用首屏 0 字节增量，满足 `I1`/`I3`/`I15`）；② 在沙箱权限模型中新增默认关闭的高风险显式开关 `allowDynamicEval`（`I18`），仅对玩家显式开启的单故事沙箱 CSP 开放 `'unsafe-eval'`，仍严格维持无 `allow-same-origin`、无 Cookie 与无宿主 API 密钥暴露。
 - **影响**：重度 Vue 前端卡可在离线/严 CSP 沙箱内稳定渲染，且不削弱默认安全边界与主前端体积预算。
 
-## ADR-0175 分层 CSS 预算与核心常驻样式守卫（2026-12-11）
+## ADR-0175：沙箱离线扩展运行时与受控首楼挂点（2026-12-11）
+- **背景**：重前端酒馆卡除 `Vue` 外普遍依赖 `Pinia`、`VueRouter`、`showdown`、`marked` 与 Tailwind 浏览器运行时，且部分超重卡直接向 `#chat .mes[mesid="0"] .mes_text` 注入界面；弱网/离线或未授权 CDN 时会触发样式与脚本崩坏。
+- **决定**：① 在 `packages/st-compat` 登记并引入 MIT 运行时 `pinia`、`vue-router`、`showdown`、`marked`、`@tailwindcss/browser` 与零依赖 `fa-shim.css`，全部经 `/sandbox-assets/<bootNonce>/` 按需注入沙箱 iframe 并自动将已知 CDN 脚本重写到本地资产（主应用首屏 0 字节增量，满足 `I1`/`I3`/`I15`）；② 在不打破无 `allow-same-origin` 隔离前提下，将宿主沙箱挂载到 `#chat .mes[mesid="N"]` 的界面通过几何停靠（`inline-slot`）嵌入对应楼层槽位，并在边缘展示非阻塞浮件入口。
+- **影响**：重前端卡离线/无外网授权下也能稳定渲染且零弹窗遮挡，严守 `I4`/`I18`/`G10`。
 
+## ADR-0176：分层 CSS 预算与核心常驻样式守卫（2026-12-11）
 - **背景**：首屏 CSS 已接近 24 KB 上限，核心样式与懒加载路由共用总 CSS 预算，新增低频视图会挤压常驻样式空间。
 - **决定**：保留首屏 JS ≤ 200 KB、首屏 CSS ≤ 24 KB、零打包字体；`design-tokens.test.ts` 守卫核心常驻样式 `v4.css + panels.css` gzip ≤ 40 KB，并保留 WCAG AA 与禁用 `backdrop-filter` 检查；全量 CSS gzip ≤ 58 KB，单个懒加载 CSS chunk gzip ≤ 12 KB。
 - **影响**：重型低频视图继续按路由加载独立 CSS chunk；核心样式新增规则须通过常驻样式守卫，路由样式须通过全量与单文件预算。

@@ -11,6 +11,20 @@ export interface LiveSandboxSyncDetail {
 	readonly nodeId?: string | null;
 }
 
+/** 宿主沙箱脚本直接挂载到 `#chat .mes[mesid="N"] .mes_text` 的楼层槽位描述。 */
+export interface SandboxChatSlot {
+	readonly messageId: number;
+	readonly nodeId: string;
+	readonly height: number;
+}
+
+/** 宿主沙箱脚本挂载在 body / #sheld 上的独立悬浮入口描述（浮球、侧栏手柄、终端面板）。 */
+export interface SandboxFloatingWidget {
+	readonly id: string;
+	readonly label: string;
+	readonly badge?: string;
+}
+
 export function notifySandboxLiveSync(detail: LiveSandboxSyncDetail): void {
 	if (typeof window === "undefined") return;
 	window.dispatchEvent(

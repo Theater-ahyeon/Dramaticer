@@ -25,7 +25,10 @@ import {
 	SandboxBlockedDomainsNotice,
 	partitionPublicAssetSuggestions,
 } from "../sandbox/CardFrontendBanner";
-import { CardBootStubFloorCard } from "../sandbox/StorySandboxChrome";
+import {
+	CardBootStubFloorCard,
+	SandboxInlineFloorSlot,
+} from "../sandbox/StorySandboxChrome";
 import { extractBlockedDomainHost } from "../sandbox/sandbox-diagnostics";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import {
@@ -1756,6 +1759,33 @@ export function PlayFloorList({
 					}
 					if (node.role !== "assistant") return null;
 					const frame = rendered.get(node.id);
+					const floorIndex = windowStartIndex + index;
+					const floorHasHtmlFrame =
+						frame !== undefined &&
+						typeof frame.html === "string" &&
+						frame.html.includes('data-st-html="true"');
+					const matchedChatSlot =
+						sandboxHost.enabled &&
+						!floorHasHtmlFrame &&
+						!rawViewNodeIds.has(node.id)
+							? sandboxHost.chatSlots.find(
+									(slot) =>
+										(slot.nodeId.length > 0 && slot.nodeId === node.id) ||
+										slot.messageId === floorIndex,
+								)
+							: undefined;
+					if (matchedChatSlot !== undefined) {
+						return (
+							<SandboxInlineFloorSlot
+								key={node.id}
+								nodeId={node.id}
+								slot={matchedChatSlot}
+								onExpand={() => sandboxHost.openHost(undefined, "modal")}
+								onSplit={() => sandboxHost.openHost(undefined, "split")}
+								onShowRaw={() => toggleRawView(node.id)}
+							/>
+						);
+					}
 					const isBootStub =
 						index === 0 &&
 						windowStartIndex === 0 &&

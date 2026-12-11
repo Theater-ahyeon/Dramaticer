@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { partitionPublicAssetSuggestions } from "../src/sandbox/CardFrontendBanner";
 import { parseFloorSandboxMessage } from "../src/sandbox/floor-sandbox";
+import {
+	rewriteOfflineVendorHtml,
+	shouldLoadOfflineTailwind,
+} from "../src/sandbox/offline-vendor-rewrite";
 import { executeSandboxReadOnlyCrypto } from "../src/sandbox/sandbox-crypto-bridge";
 import { extractBlockedDomainHost } from "../src/sandbox/sandbox-diagnostics";
+import { computeInlineSlotViewportLayout } from "../src/sandbox/sandbox-floor-slot";
 import {
 	readStoredSandboxPanelMode,
 	writeStoredSandboxPanelMode,
@@ -325,5 +330,116 @@ describe("重型卡片前端防护：回环拦截过滤、只读验签桥与正�
 		expect(roleSwitched?.channels.vertex?.vertexCredentialsPath).toBe(
 			"vertex-credentials/vertex.json",
 		);
+	});
+
+	it("离线 CDN 改写、楼层挂点几何裁剪与 floor:chat-slot / floor:floating-widgets 消息校验正确工作", () => {
+		const proto = "https:" + "//";
+		const vendor = {
+			jqueryJs: "/sandbox-assets/n1/jquery.js",
+			lodashJs: "/sandbox-assets/n1/lodash.js",
+			toastrJs: "/sandbox-assets/n1/toastr.js",
+			toastrCss: "/sandbox-assets/n1/toastr.css",
+			vueJs: "/sandbox-assets/n1/vue.js",
+			piniaJs: "/sandbox-assets/n1/pinia.js",
+			vueRouterJs: "/sandbox-assets/n1/vue-router.js",
+			showdownJs: "/sandbox-assets/n1/showdown.js",
+			markedJs: "/sandbox-assets/n1/marked.js",
+			tailwindJs: "/sandbox-assets/n1/tailwind.js",
+			faCss: "/sandbox-assets/n1/fa.css",
+		};
+		expect(shouldLoadOfflineTailwind("<div>普通文字</div>", null, [])).toBe(
+			false,
+		);
+		expect(
+			shouldLoadOfflineTailwind(
+				'<div class="bg-slate-900 text-amber-300 rounded-xl">hi</div>',
+				null,
+				[],
+			),
+		).toBe(true);
+
+		const rawHtml = [
+			`<script src="${proto}example.com/pinia@3/dist/pinia.iife.prod.js"></script>`,
+			`<script src="${proto}example.com/tailwindcss.min.js"></script>`,
+			`<link rel="stylesheet" href="${proto}example.com/font-awesome/6.5.0/css/all.min.css">`,
+		].join("\n");
+		const offlineHtml = rewriteOfflineVendorHtml(
+			rawHtml,
+			vendor,
+			(p) => `http://127.0.0.1:4173${p}`,
+			[],
+			true,
+		);
+		expect(offlineHtml).toContain('data-st-vendor-preloaded="true"');
+		expect(offlineHtml).toContain('data-st-vendor-key="piniaJs"');
+		expect(offlineHtml).toContain('data-st-vendor-key="tailwindJs"');
+		expect(offlineHtml).toContain(
+			"http://127.0.0.1:4173/sandbox-assets/n1/fa.css",
+		);
+		expect(offlineHtml).not.toContain("example.com");
+
+		// 已放行 CDN 域名时保留原 FontAwesome 完整字库链接
+		const onlineFaHtml = rewriteOfflineVendorHtml(
+			`<link rel="stylesheet" href="${proto}example.com/font-awesome/6.5.0/css/all.min.css">`,
+			vendor,
+			(p) => p,
+			["example.com"],
+			false,
+		);
+		expect(onlineFaHtml).toContain("example.com/font-awesome");
+
+		expect(
+			parseFloorSandboxMessage({
+				type: "floor:chat-slot",
+				slots: [
+					{ messageId: 0, nodeId: "n-0", height: 540 },
+					{ messageId: 0, nodeId: "dup", height: 300 },
+					{ messageId: -1, nodeId: "bad", height: 200 },
+				],
+			}),
+		).toEqual({
+			kind: "chat-slot",
+			slots: [{ messageId: 0, nodeId: "n-0", height: 540 }],
+		});
+
+		expect(
+			parseFloorSandboxMessage({
+				type: "floor:floating-widgets",
+				widgets: [
+					{ id: "zsd-forum-orb", label: "论坛", badge: "3" },
+					{ id: "zsd-forum-orb", label: "重复" },
+					{ id: "", label: "空id" },
+				],
+			}),
+		).toEqual({
+			kind: "floating-widgets",
+			widgets: [{ id: "zsd-forum-orb", label: "论坛", badge: "3" }],
+		});
+
+		const clipped = computeInlineSlotViewportLayout(
+			{ top: 40, left: 120, width: 720, height: 600, bottom: 640, right: 840 },
+			{ top: 80, left: 0, width: 1280, height: 500, bottom: 580, right: 1280 },
+		);
+		expect(clipped).toEqual({
+			visible: true,
+			top: 40,
+			left: 120,
+			width: 720,
+			height: 600,
+			clipTop: 40,
+			clipBottom: 60,
+		});
+		const offscreen = computeInlineSlotViewportLayout(
+			{
+				top: -700,
+				left: 120,
+				width: 720,
+				height: 600,
+				bottom: -100,
+				right: 840,
+			},
+			{ top: 80, left: 0, width: 1280, height: 500, bottom: 580, right: 1280 },
+		);
+		expect(offscreen.visible).toBe(false);
 	});
 });

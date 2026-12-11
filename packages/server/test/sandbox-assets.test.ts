@@ -223,6 +223,30 @@ describe("Card-UI v2 静态资产、存储配额、头节点 CAS 与世界书副
 		expect(vendorHead.status).toBe(200);
 		expect(vendorHead.headers.get("content-type")).toContain("text/css");
 
+		// Phase 2 离线扩展运行时均经 /sandbox-assets/<bootNonce>/ 提供
+		for (const key of [
+			"piniaJs",
+			"vueRouterJs",
+			"showdownJs",
+			"markedJs",
+			"tailwindJs",
+			"faCss",
+		] as const) {
+			const assetUrl = hostView.vendorAssetUrls?.[key];
+			expect(assetUrl).toBeTruthy();
+			const res = await fetch(`${running.origin}${assetUrl}`, {
+				method: "HEAD",
+				redirect: "manual",
+			});
+			expect(res.status).toBe(200);
+			expect(res.headers.get("cache-control")).toBe(
+				"public, max-age=31536000, immutable",
+			);
+			expect(res.headers.get("content-type")).toContain(
+				key.endsWith("Css") ? "text/css" : "text/javascript",
+			);
+		}
+
 		// 错误 bootNonce 一律 404
 		const badNonceUrl = hostView.vendorAssetUrls.jqueryJs.replace(
 			hostView.bootNonce,

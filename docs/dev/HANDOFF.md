@@ -3,14 +3,18 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-11（**重前端酒馆角色卡兼容性收尾提交**）：承接基线提交 `58bc42c4`，补齐并提交最后 4 项实机复验修复（`opening-candidates.ts` 短路跳过卡片前端开场候选、`renderer.ts` 拆解 ```` ```text ```` HTML 围栏、`shim-slash.ts` 补齐 `SlashCommandParser.addCommand` 旧版别名、`floor-sandbox-runtime-shim.ts` 纳入 `position: fixed/absolute` 首楼高度测量），已验证 `check-invariants: ok`、全仓 `typecheck`/`pnpm build`、`biome check packages/`（1,694 文件 0 错）与 6 张重前端卡隔离实机截图全绿。
-- 并行基线 `58bc42c4` / `90d8b4d1` 已含 W0-0 收口、`HUMAN-17`/`HUMAN-18` 与 `verify-replay-protocol` 同步。
+- 2026-12-11（**Dramaticer v5.0 W0-0 + Wave 0 全量落地 & 合入重前端酒馆卡 Phase 2**）：
+  - **W0-0 基线收口**：提交存量 808 项已验证改动（`58bc42c4` + `90d8b4d1`），关闭 `HUMAN-17`/`HUMAN-18`，`verify-replay-protocol` 零漂移通过。
+  - **Wave 0 四路并行落地与跨边界收口**：
+    - `W0-1`：清理 `code-plugins`/`playpacks`、`tar`/`pi-agent-core`/`spikes/pi` 与 `gapPassEnabled` 死逻辑，保留声明式 `requires`/`recommends` 与 `plugin_installations`；落地 **ADR-0176** 分层 CSS 预算（首屏 `≤ 24 KB`、核心常驻 `≤ 40 KB`、全量 `≤ 58 KB`、单懒加载 chunk `≤ 12 KB`）。
+    - `W0-2`：Android 独立随机端口 `LanProxyServer.java`（含 SSE 零缓冲透传与 Origin 隔离）、桌面 `portable.flag`、本地无 Key 模型拉取、解除 90s 流式空闲硬截断并打通 `idleTimeoutMs` YAML 透传、`background.ts` 按 `gapPlanSeconds` 真实延迟唤醒与重启恢复（TLC 零漂移）、深度中止保草稿、开场白默认人设名、复用 `app_kv` 退场 `.personas.json`。
+    - `W0-3`：`st-compat` 显示正则 `minDepth`/`maxDepth`/`placement` 与故事宏、世界书单条 `caseSensitive`/`\/`/8 位置锚点/`globalScanData`/`outlets`、`preset.ts` 跨轮变量持久化、`OutputPreprocessing` 与独立 `promptOnly` 正则。
+    - `W0-4 + 跨边界收口`：TTS 彻底解绑 `native.visual-stage`（后端路由与全局/故事设置打通）、`bge-reranker` 全链路协议/后端/前端配置与测通、`SKILL.md` 管理、角色卡推荐对照条、Obsidian ZIP 导出、模型 `<select>`、完整 Markdown、实时 Token 胶囊与楼层元信息、重放 409 横幅。
+  - **合入 `feat/st-heavy-card-phase2`（ADR-0175）**：合入离线扩展运行时（`pinia`/`vue-router`/`showdown`/`marked`/`@tailwindcss/browser`/`fa-shim.css`）、受控楼层内嵌挂点（`inline-slot`）、边缘浮件胶囊与 `v5-heavy-card-compat.spec.ts` 全链路回归，清理 `.worktrees/st-phase2`。
 
 ## 下一步
-- 另一会话正在 `w0-1`～`w0-4` 独立 worktree 推进 W0 清理、CSS 分层预算与兼容收口，待其合回 `main`。
-- 后续可选 Phase 2 增强：按 I3 登记并离线内置常用前端运行时（Tailwind / FontAwesome / VueRouter / Pinia），以及为直操父 DOM `#chat .mes[mesid="0"]` 类超重卡提供受控楼层挂点。
+- 做一次真实试玩校准后，按修订版 v5.0 方案进入 **Wave 1**（先 Stage 1A 一次性合入一等资产表 Schema/基线迁移/`StoryPackDbSnapshot`/Protocol DTO，再同级 worktree 多路并行 `W1-1`–`W1-5`）。
 
 ## 眼下要注意
-- 总 CSS 当前接近 `39.6 / 40.0 KB`（gzip），W0-1 新增样式须留意压缩体积预算。
-- 根目录本地未跟踪文件（`.baibai_book.json`、`.yq/`、`images/`、`*_AUDIT.md`、`.scratch/_tmp_asar_probe.mjs`）均未纳入提交；仓库代码请使用 `pnpm exec biome check packages/` 校验。
-- 修改 12 个受覆盖的后台重放/互斥/台账编辑文件后，务必运行 `node .agents/skills/verify-replay-protocol/scripts/run-check.mjs` 与 `repro-findings.mjs --assert-all-fixed`。
+- 根目录未跟踪本地/审计文件（`.baibai_book.json`、`.yq/`、`cu-probe-screen.png`、`images/`、`*_AUDIT.md` 等）刻意保留未入库；仓库 lint 请用 `pnpm exec biome check packages/`。
+- 后续 Swarm 多 worktree 并行请建在仓库**同级目录**（如 `../Dramaticer-wt-w1-1`）而非嵌套在 `.worktrees/` 内，避免 Vitest SSR 触发双份 `react` 解析。

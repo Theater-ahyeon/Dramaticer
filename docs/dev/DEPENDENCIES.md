@@ -20,6 +20,11 @@
 | `ejs` | `packages/st-compat` | runtime | ST-Prompt-Template 的模板语法与编译（Apache-2.0，ADR-0111） |
 | `lodash` | `packages/st-compat` | runtime | EJS 变量的路径读写与深合语义（MIT，ADR-0111） |
 | `vue` | `packages/st-compat` | runtime | 为重度酒馆角色卡沙箱提供离线内置 `window.Vue`（Vue 3 全局生产构建，仅经 `/sandbox-assets/` 按需注入 iframe，零首屏增量，MIT，ADR-0174） |
+| `pinia` | `packages/st-compat` | runtime | 为重度 Vue 角色卡沙箱提供离线内置 `window.Pinia`（IIFE 生产构建，仅经 `/sandbox-assets/` 按需注入 iframe，零首屏增量，MIT，ADR-0175） |
+| `vue-router` | `packages/st-compat` | runtime | 为多页签重度 Vue 角色卡沙箱提供离线内置 `window.VueRouter`（全局生产构建，仅经 `/sandbox-assets/` 按需注入 iframe，零首屏增量，MIT，ADR-0175） |
+| `showdown` | `packages/st-compat` | runtime | 为酒馆角色卡沙箱提供离线内置 `window.showdown` Markdown 转换器（仅经 `/sandbox-assets/` 按需注入 iframe，MIT，ADR-0175） |
+| `marked` | `packages/st-compat` | runtime | 为酒馆角色卡沙箱提供离线内置 `window.marked` Markdown 渲染器（仅经 `/sandbox-assets/` 按需注入 iframe，MIT，ADR-0175） |
+| `@tailwindcss/browser` | `packages/st-compat` | runtime | 为使用 Tailwind CDN 的重度角色卡提供离线浏览器端样式编译运行时（仅在检测到 Tailwind 引用时经 `/sandbox-assets/` 按需注入 iframe，MIT，ADR-0175） |
 | `@types/ejs` | `packages/st-compat` | dev | `ejs` 的类型声明 |
 | `@types/lodash` | `packages/st-compat` | dev | `lodash` 的类型声明 |
 | `moment` | `packages/st-compat` | runtime | 宏引擎的时间宏与酒馆的 `moment` 格式一致（ADR-0104） |

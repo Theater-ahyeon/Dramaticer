@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { api } from "../api";
 import type { SandboxDiagnosticItem } from "./sandbox-diagnostics";
@@ -6,9 +6,16 @@ import {
 	type StorySandboxOpenMode,
 	type StorySandboxViewMode,
 	useSplitSandboxViewport,
-	useStorySandboxHost,
 } from "./story-sandbox-context";
-import { isCardBootStubFloor } from "./story-sandbox-sync";
+
+export {
+	CardBootLauncher,
+	CardBootStubFloorCard,
+	FloatingCardLauncher,
+	SandboxInlineFloorSlot,
+	SandboxScriptButtonsBar,
+	useAutoOpenCardBootWizard,
+} from "./StorySandboxLaunchers";
 
 export function SandboxSettingsLink({
 	storyId,
@@ -378,166 +385,6 @@ export function StorySandboxDiagnostics({
 						</button>
 					</div>
 				</div>
-			))}
-		</div>
-	);
-}
-
-/** 启动引导占位楼层友好卡片：替代原始的「YINQI_BOOT / 脚本未启用」警告文本，保留随时查看原文入口（I4/I8）。 */
-export function CardBootStubFloorCard({
-	hasVisibleUi,
-	onOpenWizard,
-	onShowRaw,
-}: {
-	readonly hasVisibleUi: boolean;
-	readonly onOpenWizard: () => void;
-	readonly onShowRaw: () => void;
-}) {
-	return (
-		<div className="sandbox-boot-card" data-testid="card-boot-stub-floor">
-			<div className="sandbox-boot-meta">
-				<strong>
-					{hasVisibleUi ? "原卡交互启动界面已就绪" : "正在载入原卡交互界面…"}
-				</strong>
-				<p className="muted">
-					本角色卡通过原卡面板完成开局配置与系统交互；完成引导或直接在下方输入第一句话即可开始剧情。
-				</p>
-			</div>
-			<div className="sandbox-notice-actions">
-				<button type="button" className="btn gold sm" onClick={onOpenWizard}>
-					{hasVisibleUi ? "打开原卡启动界面" : "查看原卡面板"}
-				</button>
-				<button type="button" className="btn ghost sm" onClick={onShowRaw}>
-					查看原始文本
-				</button>
-			</div>
-		</div>
-	);
-}
-
-/** 检测第 1 楼是否为原卡启动占位，并在原卡主界面首次挂载时自动弹出宽窗向导一次。 */
-export function useAutoOpenCardBootWizard(
-	storyId: string,
-	active: boolean,
-	firstFloorRaw: string,
-	totalFloors: number,
-	hasFirstFloorFrame = false,
-): boolean {
-	const sandboxHost = useStorySandboxHost();
-	const autoOpenedRef = useRef<string | null>(null);
-	const isBootStub = isCardBootStubFloor(
-		firstFloorRaw,
-		totalFloors,
-		sandboxHost.enabled,
-		hasFirstFloorFrame,
-	);
-	useEffect(() => {
-		if (
-			!active ||
-			!isBootStub ||
-			!sandboxHost.hasVisibleUi ||
-			sandboxHost.openMode !== "closed" ||
-			autoOpenedRef.current === storyId
-		) {
-			return;
-		}
-		autoOpenedRef.current = storyId;
-		sandboxHost.openHost(undefined, "modal");
-	}, [
-		active,
-		isBootStub,
-		sandboxHost.hasVisibleUi,
-		sandboxHost.openMode,
-		sandboxHost.openHost,
-		storyId,
-	]);
-	return isBootStub;
-}
-
-/** 组合组件：处理首楼原卡启动向导自动弹出 + 面板收起时的悬浮快捷球。 */
-export function CardBootLauncher({
-	storyId,
-	active,
-	firstFloorRaw,
-	totalFloors,
-	hasFirstFloorFrame = false,
-}: {
-	readonly storyId: string;
-	readonly active: boolean;
-	readonly firstFloorRaw: string;
-	readonly totalFloors: number;
-	readonly hasFirstFloorFrame?: boolean;
-}) {
-	const isBootStub = useAutoOpenCardBootWizard(
-		storyId,
-		active,
-		firstFloorRaw,
-		totalFloors,
-		hasFirstFloorFrame,
-	);
-	return <FloatingCardLauncher isBootStub={isBootStub} />;
-}
-
-/** 收起原卡面板后的悬浮快捷球：仅在原卡确实挂载了可见界面或有待处理诊断时展示，避免无 UI 后台脚本出现空白入口。 */
-export function FloatingCardLauncher({
-	isBootStub = false,
-}: {
-	readonly isBootStub?: boolean;
-}) {
-	const sandboxHost = useStorySandboxHost();
-	if (
-		!sandboxHost.enabled ||
-		sandboxHost.openMode !== "closed" ||
-		(!sandboxHost.hasVisibleUi && sandboxHost.diagnosticCount === 0)
-	) {
-		return null;
-	}
-	const label = sandboxHost.hasVisibleUi ? "原卡界面" : "原卡面板";
-	return (
-		<button
-			type="button"
-			className="sandbox-fab"
-			data-testid="sandbox-floating-launcher"
-			title={`打开${label}`}
-			onClick={() =>
-				sandboxHost.openHost(undefined, isBootStub ? "modal" : undefined)
-			}
-		>
-			{sandboxHost.hasVisibleUi ? (
-				<span className="sandbox-live-dot" aria-hidden="true" />
-			) : null}
-			<span>{label}</span>
-			{sandboxHost.diagnosticCount > 0 ? (
-				<span className="sandbox-fab-badge">{sandboxHost.diagnosticCount}</span>
-			) : null}
-		</button>
-	);
-}
-
-/** 原卡脚本快捷按钮栏（等价酒馆 `#qr--bar`）：将卡片注册的「存档/读档/重算变量/论坛」等按钮自然停靠在输入台上方。 */
-export function SandboxScriptButtonsBar() {
-	const sandboxHost = useStorySandboxHost();
-	if (!sandboxHost.enabled || sandboxHost.scriptButtons.length === 0) {
-		return null;
-	}
-	return (
-		<div
-			className="sandbox-script-bar"
-			role="toolbar"
-			aria-label="原卡脚本快捷操作"
-			data-testid="sandbox-script-buttons-bar"
-		>
-			{sandboxHost.scriptButtons.map((btn) => (
-				<button
-					key={`${btn.scriptId}::${btn.name}`}
-					type="button"
-					className="btn ghost sm sandbox-script-pill"
-					onClick={() =>
-						sandboxHost.triggerScriptButton(btn.scriptId, btn.name)
-					}
-				>
-					{btn.name}
-				</button>
 			))}
 		</div>
 	);
