@@ -1,7 +1,9 @@
 import { getCoreVersion } from "@dramaticer/core";
 import { registerStCompatCoreHooks } from "./block-aliases.js";
+import { registerStArchiveImporterHook } from "./st-backup/archive-importer.js";
 
 registerStCompatCoreHooks();
+registerStArchiveImporterHook();
 
 export * from "./block-aliases.js";
 
@@ -29,6 +31,7 @@ export * from "./node-id.js";
 export * from "./preset.js";
 export * from "./preset-dials.js";
 export * from "./regex-classifier.js";
+export * from "./st-backup/index.js";
 export * from "./st-content/index.js";
 export * from "./st-ejs/index.js";
 export * from "./st-helper-host/index.js";

@@ -5,6 +5,12 @@ import { isIP } from "node:net";
 import { dirname, join } from "node:path";
 import type { Duplex } from "node:stream";
 import {
+	DEFAULT_AST_MAX_STEPS,
+	StEjsAstBudgetError,
+	canRunInAstSubset,
+	evaluateAstSubset,
+} from "./ast-subset.js";
+import {
 	type StEjsExecutionRun,
 	type StEjsRuntime,
 	StEjsTemplateError,
@@ -12,6 +18,15 @@ import {
 	type StEjsTemplateExecutor,
 	type StEjsTemplateTraceEntry,
 } from "./runtime.js";
+
+export {
+	DEFAULT_AST_MAX_STEPS,
+	StEjsAstBudgetError,
+	StEjsAstSecurityError,
+	StEjsAstUnsupportedError,
+	canRunInAstSubset,
+	evaluateAstSubset,
+} from "./ast-subset.js";
 import { SANDBOX_WORKER_SOURCE } from "./sandbox-worker.js";
 import { StEjsVariableError } from "./variables.js";
 
@@ -412,6 +427,10 @@ export interface StEjsSandboxOptions {
 	readonly allowServerEjs?: boolean;
 	/** 可选的 `--permission` 能力探测器（用于离线模拟不可用运行时 fail-closed）。 */
 	readonly permissionProbe?: () => boolean;
+	/** 优先使用纯 TypeScript AST 安全子集求值（零子进程开销，复杂 JS 仍回退至隔离进程）。 */
+	readonly preferAstSubset?: boolean;
+	/** AST 安全子集的硬步数上限（默认 10,000，超限触发死循环熔断）。 */
+	readonly astMaxSteps?: number;
 	/** 兼容既有调用方；每实例固定最多保留 1 个常驻热子进程。 */
 	readonly maxIdleWorkers?: number;
 }
@@ -474,6 +493,8 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 	readonly #ejsReadPattern: string;
 	readonly #securityReason: string | null;
 	readonly #permissionProbe: () => boolean;
+	readonly #preferAstSubset: boolean;
+	readonly #astMaxSteps: number;
 	readonly #encoder = new TextEncoder();
 	readonly #inRpcContext = new AsyncLocalStorage<boolean>();
 	readonly #live = new Set<SandboxProcessHandle>();
@@ -499,6 +520,9 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		this.#ejsReadPattern = join(dirname(dirname(this.#ejsPath)), "**");
 		this.#permissionProbe =
 			options.permissionProbe ?? probeNodePermissionSupport;
+		this.#preferAstSubset = options.preferAstSubset ?? false;
+		this.#astMaxSteps = options.astMaxSteps ?? DEFAULT_AST_MAX_STEPS;
+		assertPositiveInt(this.#astMaxSteps, "AST 最大步数上限");
 		const serverHost =
 			options.serverHost ?? process.env.DRAMATICER_SERVER_HOST ?? "127.0.0.1";
 		const allowServerEjs =
@@ -561,7 +585,52 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (this.#securityReason !== null) {
 			throw new StEjsSecurityError(this.#securityReason);
 		}
-		if (!this.#permissionProbe()) {
+		const permissionSupported = this.#permissionProbe();
+		if (
+			(!permissionSupported || this.#preferAstSubset) &&
+			canRunInAstSubset(execution.template)
+		) {
+			const startedAt = performance.now();
+			try {
+				const astResult = evaluateAstSubset({
+					template: execution.template,
+					runtime: this.#runtime,
+					escape: execution.escape,
+					allowedFunctions: this.#allowedFunctions,
+					maxSteps: this.#astMaxSteps,
+				});
+				return {
+					output: astResult.output,
+					trace: {
+						source: execution.source,
+						durationMs: Math.round(performance.now() - startedAt),
+						outcome: "ok",
+						reason: null,
+						functions: astResult.functions,
+					},
+				};
+			} catch (error) {
+				if (error instanceof StEjsAstBudgetError) {
+					return {
+						output: null,
+						trace: {
+							source: execution.source,
+							durationMs: Math.round(performance.now() - startedAt),
+							outcome: "timeout",
+							reason: error.message,
+							functions: [],
+						},
+					};
+				}
+				throw new StEjsTemplateError(
+					execution.source,
+					null,
+					error instanceof Error ? error.message : String(error),
+					error,
+				);
+			}
+		}
+		if (!permissionSupported) {
 			throw new StEjsPermissionUnavailableError();
 		}
 		const defaultForMode =

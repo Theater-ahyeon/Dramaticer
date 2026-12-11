@@ -218,19 +218,28 @@ await attempt("dynamic-import", () => import("node:fs"));
 		expect(sandbox.activeChildPid).toBeNull();
 	}, 15_000);
 
-	it("D12：process.permission 不可用时 fail-closed 拒绝执行，绝不降级裸跑", async () => {
+	it("D12：process.permission 不可用时复杂 JS fail-closed 拒绝执行，安全子集走纯 AST 且零子进程", async () => {
 		expect(probeNodePermissionSupport()).toBe(true);
 		const runtime = createStEjsRuntime();
 		const sandbox = sandboxed(runtime, {
 			permissionProbe: () => false,
 		});
+		// 复杂任意 JS（箭头函数）严格 fail-closed，绝不降级裸跑
 		await expect(
 			sandbox.run({
-				template: "<%= 1 + 1 %>",
-				source: "能力探测失败",
+				template: "<% const fn = () => 1 + 1; %><%= fn() %>",
+				source: "能力探测失败-复杂JS",
 				escape: "string",
 			}),
 		).rejects.toBeInstanceOf(StEjsPermissionUnavailableError);
+		expect(sandbox.activeChildPid).toBeNull();
+		// 安全子集表达式通过纯 AST 求值，同样零子进程
+		const astRes = await sandbox.run({
+			template: "<%= 1 + 1 %>",
+			source: "能力探测失败-安全子集",
+			escape: "string",
+		});
+		expect(astRes.output).toBe("2");
 		expect(sandbox.activeChildPid).toBeNull();
 	});
 

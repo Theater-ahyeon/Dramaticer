@@ -104,6 +104,7 @@ import {
 	handleTemplate,
 	handleTemplates,
 } from "./routes-setup.js";
+import { handleStBackupImportRoute } from "./routes-st-backup.js";
 import {
 	handleClueFulfill,
 	handleCreateDemoStory,
@@ -284,6 +285,9 @@ export async function handleApiRequest(
 	const parts = pathSegments(url.pathname);
 	const [first, second, third] = parts;
 	if (await handleBackupRoute(req, res, url, method, options, parts)) {
+		return;
+	}
+	if (await handleStBackupImportRoute(req, res, url, method, options, parts)) {
 		return;
 	}
 	if (first === "personas") {
