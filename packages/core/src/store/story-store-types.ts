@@ -27,6 +27,7 @@ import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import type { SyncOplogRepo } from "./repos/sync-oplog.js";
 import type { TextTransformsRepo } from "./repos/text-transforms.js";
 import type { TurnsRepo } from "./repos/turns.js";
 import type { UsageRepo } from "./repos/usage.js";
@@ -65,6 +66,7 @@ export interface Repos {
 	readonly nodeFlags: NodeFlagsRepo;
 	readonly nodeAttachments: NodeAttachmentsRepo;
 	readonly writingPresets: WritingPresetsRepo;
+	readonly syncOplog: SyncOplogRepo;
 	readonly usage: UsageRepo;
 }
 
@@ -460,5 +462,14 @@ export type StoryStoreMethods = Pick<
 		| "listNodeAttachmentsForNodes"
 		| "listNodeAttachmentsForStory"
 		| "deleteNodeAttachment"
+	> &
+	Pick<
+		SyncOplogRepo,
+		| "getSyncDeviceId"
+		| "getSyncLatestHlc"
+		| "setSyncLatestHlc"
+		| "appendSyncOplogEntry"
+		| "listSyncOplogEntries"
+		| "getSyncOplogState"
 	> &
 	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;

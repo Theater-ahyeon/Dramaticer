@@ -136,6 +136,21 @@ const NODE_ATTACHMENTS_STATEMENTS: readonly string[] = [
 	BEGIN SELECT RAISE(ABORT, '楼层附件的楼层与故事归属不可修改'); END`,
 ];
 
+export const SYNC_OPLOG_BASELINE_STATEMENTS: readonly string[] = [
+	`CREATE TABLE IF NOT EXISTS sync_oplog (
+		seq INTEGER PRIMARY KEY AUTOINCREMENT,
+		hlc TEXT NOT NULL,
+		device_id TEXT NOT NULL,
+		entity_table TEXT NOT NULL,
+		entity_id TEXT NOT NULL,
+		op TEXT NOT NULL CHECK (op IN ('upsert','delete')),
+		payload_hash TEXT NOT NULL,
+		payload_json TEXT NOT NULL,
+		created_at TEXT NOT NULL
+	) STRICT`,
+	"CREATE INDEX IF NOT EXISTS idx_sync_oplog_hlc ON sync_oplog(hlc)",
+];
+
 export const ASSET_TABLE_BASELINE_STATEMENTS: readonly string[] = [
 	MEDIA_BLOB_BASELINE_STATEMENT,
 	"CREATE INDEX IF NOT EXISTS idx_stories_card_id ON stories(card_id)",
@@ -314,5 +329,11 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 			"ALTER TABLE scene_logs ADD COLUMN scene_tone TEXT",
 			"ALTER TABLE scene_logs ADD COLUMN story_day_offset INTEGER",
 		],
+	},
+	{
+		version: 108,
+		description:
+			"W4-A 端到端加密增量同步操作日志表（sync_oplog STRICT 与 HLC 索引）",
+		statements: [...SYNC_OPLOG_BASELINE_STATEMENTS],
 	},
 ];
