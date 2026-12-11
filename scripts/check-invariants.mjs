@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { auditSqliteTableClassification } from "./sqlite-table-classification.mjs";
 import { checkSecurityRatchet } from "./check-security-ratchet.mjs";
+import { checkStVocabRatchet } from "./check-st-vocab-ratchet.mjs";
 
 const root = process.cwd();
 const failures = [];
@@ -3145,6 +3146,10 @@ if (existsSync(join(root, "pnpm-workspace.yaml"))) {
 	const securityRatchet = checkSecurityRatchet(root);
 	for (const failure of securityRatchet.failures) {
 		fail("I18", failure);
+	}
+	const stVocabRatchet = checkStVocabRatchet(root);
+	for (const failure of stVocabRatchet.failures) {
+		fail("I15", failure);
 	}
 }
 

@@ -1,4 +1,8 @@
 import { validateBlockSpanBoundary } from "../blocks/parser.js";
+import {
+	type CanonicalProseViewOptions,
+	deriveCanonicalProseView,
+} from "../blocks/prose-view.js";
 import type {
 	HeadCasGuard,
 	NodeRewriteMode,
@@ -131,6 +135,14 @@ export const TRUNCATE_CONTINUE_SYSTEM_PROMPT = [
 	"- 严格遵循玩家续写要求；若约定文末状态标签，正文收束后另起行干净输出。只输出续写正文，零引号、零解释、零前后缀。",
 ].join("\n");
 
+/** 局部改写/截断续写上下文读取的楼层正文视图：直接复用核心唯一正文视图（D9 / I8）。 */
+export function readCorrectionProseView(
+	raw: string,
+	options?: CanonicalProseViewOptions,
+): string {
+	return deriveCanonicalProseView(raw, options);
+}
+
 function clipBrief(text: string | null | undefined, maxLen: number): string {
 	if (typeof text !== "string") return "";
 	const trimmed = text.trim();
@@ -149,7 +161,10 @@ function buildCorrectionContext(
 	}
 	if (node.parentId !== null) {
 		const parent = store.getNode(node.parentId);
-		const parentBrief = clipBrief(parent?.raw, 360);
+		const parentBrief = clipBrief(
+			parent === null ? undefined : readCorrectionProseView(parent.raw),
+			360,
+		);
 		if (parent !== null && parentBrief.length > 0) {
 			lines.push(
 				`${parent.role === "user" ? "上一楼玩家输入" : "上一楼前文"}：${parentBrief}`,
@@ -168,7 +183,7 @@ function buildUserContent(
 ): string {
 	const contextHeader = contextLines.length > 0 ? [...contextLines, ""] : [];
 	if (mode === "truncate_continue") {
-		const prefix = node.raw.slice(0, span.end);
+		const prefix = readCorrectionProseView(node.raw.slice(0, span.end));
 		return [
 			...contextHeader,
 			"保留的前文：",
@@ -184,7 +199,7 @@ function buildUserContent(
 	return [
 		...contextHeader,
 		"整个楼层：",
-		node.raw,
+		readCorrectionProseView(node.raw),
 		"",
 		`选中的片段（从第 ${span.start} 个字符起）：`,
 		span.text,
