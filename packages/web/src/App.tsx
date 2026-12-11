@@ -53,8 +53,53 @@ const AssetsStudioPage = lazy(() =>
 		default: m.AssetsStudioPage,
 	})),
 );
+const NextShellRoot = lazy(() =>
+	import("./shell/NextShellRoot").then((m) => ({
+		default: m.NextShellRoot,
+	})),
+);
+
+const UI_SESSION_KEY = "dramaticer.ui";
+
+/** D1 绞杀式切壳判定：支持 `?ui=next` 进入新壳并记入会话，`?ui=v4` 立即退回默认旧壳。 */
+export function resolveActiveUiShell(search: string): "v4" | "next" {
+	const params = new URLSearchParams(
+		search.startsWith("?") ? search : search ? `?${search}` : "",
+	);
+	const explicit = params.get("ui");
+	if (explicit === "v4") {
+		try {
+			sessionStorage.removeItem(UI_SESSION_KEY);
+		} catch {
+			// 隐私模式忽略
+		}
+		return "v4";
+	}
+	if (explicit === "next") {
+		try {
+			sessionStorage.setItem(UI_SESSION_KEY, "next");
+		} catch {
+			// 隐私模式忽略
+		}
+		return "next";
+	}
+	try {
+		return sessionStorage.getItem(UI_SESSION_KEY) === "next" ? "next" : "v4";
+	} catch {
+		return "v4";
+	}
+}
 
 export function App() {
+	const location = useLocation();
+	const uiMode = resolveActiveUiShell(location.search);
+	if (uiMode === "next") {
+		return (
+			<Suspense fallback={null}>
+				<NextShellRoot />
+			</Suspense>
+		);
+	}
 	return (
 		<>
 			<Backdrop />
