@@ -249,6 +249,26 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 			postHeight();
 			return;
 		}
+		if (data.type === "host:focus-widget" && typeof data.widgetId === "string") {
+			var wid = data.widgetId;
+			var targetEl = document.getElementById(wid) || document.querySelector('[data-st-widget-id="' + wid.replace(/"/g, "") + '"]');
+			if (targetEl) {
+				try {
+					var rect = typeof targetEl.getBoundingClientRect === "function" ? targetEl.getBoundingClientRect() : null;
+					var isTrigger =
+						targetEl.tagName === "BUTTON" ||
+						targetEl.tagName === "A" ||
+						/(?:btn|button|orb|trigger|handle|toggle|fab|icon)/i.test(wid) ||
+						(rect !== null && rect.width > 0 && rect.width <= 140 && rect.height > 0 && rect.height <= 140);
+					if (isTrigger && typeof targetEl.click === "function") {
+						targetEl.click();
+					} else if (typeof targetEl.scrollIntoView === "function") {
+						targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+					}
+				} catch (_ignored) {}
+			}
+			return;
+		}
 		if (data.type === "sandbox:event" && data.event === "storage:updated" && data.payload) {
 			if (
 				data.payload.scope === "local" &&
@@ -333,6 +353,13 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 		document.getElementById("floor-root").innerHTML = config.html;
 	}
 
+	// 预定义 Vue 3 / Pinia 生产编译标志，确保离线 pinia.iife.prod.js 与 vue-router.global.prod.js 零报错初始化
+	if (typeof window.__VUE_PROD_DEVTOOLS__ === "undefined") window.__VUE_PROD_DEVTOOLS__ = false;
+	if (typeof window.__VUE_OPTIONS_API__ === "undefined") window.__VUE_OPTIONS_API__ = true;
+	if (typeof window.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__ === "undefined") {
+		window.__VUE_PROD_HYDRATION_MISMATCH_DETAILS__ = false;
+	}
+
 	var loadPromises = [];
 	var assets = Array.isArray(config.externalAssets) ? config.externalAssets : [];
 	for (var assetIndex = 0; assetIndex < assets.length; assetIndex += 1) {
@@ -361,6 +388,9 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 	}
 
 	var lastUiMounted = null;
+	var lastWidgetsSig = "[]";
+	var WIDGET_IGNORED_IDS = { "floor-root": 1, "toast-container": 1, "st-toast-container": 1 };
+	var WIDGET_IGNORED_ID_RE = /(?:svg-?filter|lightbox|backdrop|cg-root|mask|overlay-bg|modal-bg|^wxhl\d+-root$)/i;
 	function hasVisibleNonVirtualDescendant(container, ignoredTags) {
 		var sub = container.querySelectorAll ? container.querySelectorAll(":not([data-st-virtual-dom='true'])") : [];
 		for (var i = 0; i < sub.length; i += 1) {
@@ -390,8 +420,7 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 		var bodyKids = document.body ? document.body.children || [] : [];
 		for (var j = 0; j < bodyKids.length; j += 1) {
 			var child = bodyKids[j];
-			if (!child || ignoredTags[child.tagName]) continue;
-			if (child.id === "floor-root") continue;
+			if (!child || ignoredTags[child.tagName] || WIDGET_IGNORED_IDS[child.id]) continue;
 			if (child.getAttribute && child.getAttribute("data-st-virtual-dom") === "true") {
 				if (child.id === "sheld") {
 					var sheldKids = child.children || [];
@@ -427,11 +456,92 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 		}
 		return false;
 	}
+	function inferWidgetLabel(el, fallbackId) {
+		var raw =
+			(el.getAttribute && (el.getAttribute("aria-label") || el.getAttribute("title") || el.getAttribute("data-label"))) ||
+			"";
+		if (!raw && typeof el.querySelector === "function") {
+			var heading = el.querySelector("h1,h2,h3,.title,[class*='title'],[class*='header']");
+			if (heading && typeof heading.textContent === "string") raw = heading.textContent;
+		}
+		if (!raw && typeof el.textContent === "string") {
+			raw = el.textContent;
+		}
+		var cleaned = String(raw || "").replace(/[\\r\\n\\t]+/g, " ").replace(/\\s{2,}/g, " ").trim();
+		cleaned = cleaned.replace(/[（(][^）)]{4,}[）)]/g, "").trim();
+		if (cleaned.length >= 1 && cleaned.length <= 12) return cleaned;
+		if (cleaned.length > 12) {
+			var firstToken = cleaned.split(/[|·\\-–—•:：]/)[0].trim();
+			if (firstToken.length >= 1 && firstToken.length <= 12) return firstToken;
+		}
+		var idLower = String(fallbackId || "").toLowerCase();
+		if (idLower.indexOf("forum") >= 0) return "论坛";
+		if (idLower.indexOf("mobile") >= 0 || idLower.indexOf("phone") >= 0) return "手机";
+		if (idLower.indexOf("dock") >= 0) return "扩展面板";
+		if (idLower.indexOf("terminal") >= 0 || idLower.indexOf("panel") >= 0) return "控制面板";
+		return "原卡浮件";
+	}
+	function collectFloatingWidgets() {
+		var ignoredTags = { SCRIPT: 1, STYLE: 1, LINK: 1, META: 1, TEMPLATE: 1, SVG: 1 };
+		var candidates = [];
+		var bodyKids = document.body ? document.body.children || [] : [];
+		for (var i = 0; i < bodyKids.length; i += 1) {
+			var child = bodyKids[i];
+			if (!child || ignoredTags[child.tagName] || WIDGET_IGNORED_IDS[child.id]) continue;
+			if (child.getAttribute && child.getAttribute("data-st-virtual-dom") === "true") {
+				if (child.id === "sheld") {
+					var sheldKids = child.children || [];
+					for (var k = 0; k < sheldKids.length; k += 1) {
+						var sk = sheldKids[k];
+						if (!sk || ignoredTags[sk.tagName] || sk.id === "chat" || sk.id === "form_sheld") continue;
+						if (sk.getAttribute && sk.getAttribute("data-st-virtual-dom") === "true") continue;
+						candidates.push(sk);
+					}
+				}
+				continue;
+			}
+			candidates.push(child);
+		}
+		var widgets = [];
+		var seen = Object.create(null);
+		for (var c = 0; c < candidates.length && widgets.length < 6; c += 1) {
+			var node = candidates[c];
+			if (node.style && (node.style.display === "none" || node.style.visibility === "hidden" || node.style.opacity === "0")) continue;
+			if (typeof window.getComputedStyle === "function") {
+				try {
+					var cs = window.getComputedStyle(node);
+					if (cs.display === "none" || cs.visibility === "hidden" || cs.opacity === "0" || cs.pointerEvents === "none") continue;
+				} catch (_ignored) {}
+			}
+			var wid = node.id || (node.getAttribute && node.getAttribute("data-st-widget-id")) || ("st-widget-" + (c + 1));
+			if (WIDGET_IGNORED_ID_RE.test(wid)) continue;
+			if (!node.id && node.setAttribute) {
+				try { node.setAttribute("data-st-widget-id", wid); } catch (_ignored) {}
+			}
+			if (seen[wid]) continue;
+			seen[wid] = 1;
+			var label = inferWidgetLabel(node, wid);
+			if (label === "原卡浮件" && !/(?:btn|orb|handle|dock|panel|terminal|mobile|phone|forum)/i.test(wid)) continue;
+			var badgeEl = typeof node.querySelector === "function" ? node.querySelector(".badge,[class*='badge'],[class*='count']") : null;
+			var badge = badgeEl && typeof badgeEl.textContent === "string" ? badgeEl.textContent.trim().slice(0, 8) : "";
+			widgets.push(badge ? { id: wid, label: label, badge: badge } : { id: wid, label: label });
+		}
+		return widgets;
+	}
 	function reportVisibleUi() {
+		if (typeof window.__stRevealChatUi === "function") {
+			try { window.__stRevealChatUi(); } catch (_ignored) {}
+		}
 		var mounted = hasMountedVisibleUi();
 		if (mounted !== lastUiMounted) {
 			lastUiMounted = mounted;
 			post({ type: "floor:ui-mounted", mounted: mounted });
+		}
+		var widgets = collectFloatingWidgets();
+		var wSig = JSON.stringify(widgets);
+		if (wSig !== lastWidgetsSig) {
+			lastWidgetsSig = wSig;
+			post({ type: "floor:floating-widgets", widgets: widgets });
 		}
 	}
 
@@ -459,6 +569,21 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 	}
 
 	function runInlineAndReady() {
+		// 兼容旧版酒馆卡直接调用 marked(md) 以及新版 marked.parse(md)
+		if (
+			window.marked &&
+			typeof window.marked === "object" &&
+			typeof window.marked.parse === "function"
+		) {
+			var markedApi = window.marked;
+			var callableMarked = function (src, opt) {
+				return markedApi.parse(src, opt);
+			};
+			try {
+				Object.assign(callableMarked, markedApi);
+				window.marked = callableMarked;
+			} catch (_ignored) {}
+		}
 		if (config.script) {
 			try {
 				var script = document.createElement("script");
@@ -475,6 +600,12 @@ export const FLOOR_SANDBOX_RUNTIME_SHIM = `	var allowedApi = new Set(config.allo
 			for (var scriptIndex = 0; scriptIndex < inlineScripts.length; scriptIndex += 1) {
 				var oldScript = inlineScripts[scriptIndex];
 				if (!oldScript || !isExecutableScriptType(oldScript.getAttribute("type"))) {
+					continue;
+				}
+				if (oldScript.getAttribute("data-st-vendor-preloaded") === "true") {
+					try {
+						oldScript.dispatchEvent(new Event("load"));
+					} catch (_ignored) {}
 					continue;
 				}
 				try {

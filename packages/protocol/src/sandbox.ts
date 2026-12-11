@@ -24,6 +24,12 @@ export interface SandboxVendorAssetUrls {
 	readonly toastrJs: string;
 	readonly toastrCss: string;
 	readonly vueJs?: string;
+	readonly piniaJs?: string;
+	readonly vueRouterJs?: string;
+	readonly showdownJs?: string;
+	readonly markedJs?: string;
+	readonly tailwindJs?: string;
+	readonly faCss?: string;
 	readonly zodJs?: string;
 	readonly yamlJs?: string;
 }

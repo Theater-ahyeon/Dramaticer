@@ -144,7 +144,7 @@ export function buildShimParentProxyRuntime(): string {
 		"saveChat", "saveChatConditional", "saveChatDebounced",
 		"saveSettings", "saveSettingsDebounced", "saveMetadata", "saveMetadataDebounced",
 		"reloadCurrentChat", "updateMessageBlock", "updateChatMetadata",
-		"$", "jQuery", "_", "Vue", "toastr", "z", "Zod", "YAML", "jsyaml"
+		"$", "jQuery", "_", "Vue", "Pinia", "VueRouter", "showdown", "marked", "toastr", "z", "Zod", "YAML", "jsyaml"
 	].concat(Object.keys(api)).forEach(function (key) {
 		if (window[key] !== undefined) {
 			pinnedApiGlobals[key] = window[key];

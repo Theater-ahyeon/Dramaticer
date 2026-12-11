@@ -8,6 +8,12 @@ export interface StVendorAssets {
 	readonly toastrJs: Buffer;
 	readonly toastrCss: Buffer;
 	readonly vueJs: Buffer;
+	readonly piniaJs: Buffer;
+	readonly vueRouterJs: Buffer;
+	readonly showdownJs: Buffer;
+	readonly markedJs: Buffer;
+	readonly tailwindJs: Buffer;
+	readonly faCss: Buffer;
 	readonly zodJs: Buffer;
 	readonly yamlJs: Buffer;
 }
@@ -18,66 +24,139 @@ function packageRoot(): string {
 	return resolve(here, "..", "..");
 }
 
-function resolveLodashMinJs(
+function resolvePackageAssetFile(
 	root: string,
+	pkgName: string,
+	relSegments: readonly string[],
+	label: string,
 	esmResolve: (specifier: string) => string = (specifier) =>
 		import.meta.resolve(specifier),
 ): string {
+	const pkgSegments = pkgName.split("/");
 	const candidates = [
-		join(root, "node_modules", "lodash", "lodash.min.js"),
-		resolve(root, "..", "..", "node_modules", "lodash", "lodash.min.js"),
+		join(root, "node_modules", ...pkgSegments, ...relSegments),
+		resolve(root, "..", "..", "node_modules", ...pkgSegments, ...relSegments),
 		// 扁平生产安装：node_modules/@dramaticer/st-compat -> ../.. 即 node_modules/
-		resolve(root, "..", "..", "lodash", "lodash.min.js"),
+		resolve(root, "..", "..", ...pkgSegments, ...relSegments),
 	];
 	for (const candidate of candidates) {
 		if (existsSync(candidate)) return candidate;
 	}
 	try {
-		const resolved = fileURLToPath(esmResolve("lodash/lodash.min.js"));
+		const specifier = `${pkgName}/${relSegments.join("/")}`;
+		const resolved = fileURLToPath(esmResolve(specifier));
 		if (existsSync(resolved)) return resolved;
 	} catch {
 		// 统一走下方中文报错
 	}
-	throw new Error("未找到 lodash.min.js（I3：必须使用已登记的 lodash 依赖）");
+	throw new Error(`未找到 ${label}（I3：必须使用已登记的 ${pkgName} 依赖）`);
+}
+
+function resolveLodashMinJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"lodash",
+		["lodash.min.js"],
+		"lodash.min.js",
+		esmResolve,
+	);
 }
 
 function resolveVueGlobalProdJs(
 	root: string,
-	esmResolve: (specifier: string) => string = (specifier) =>
-		import.meta.resolve(specifier),
+	esmResolve?: (specifier: string) => string,
 ): string {
-	const candidates = [
-		join(root, "node_modules", "vue", "dist", "vue.global.prod.js"),
-		resolve(
-			root,
-			"..",
-			"..",
-			"node_modules",
-			"vue",
-			"dist",
-			"vue.global.prod.js",
-		),
-		// 扁平生产安装：node_modules/@dramaticer/st-compat -> ../.. 即 node_modules/
-		resolve(root, "..", "..", "vue", "dist", "vue.global.prod.js"),
-	];
-	for (const candidate of candidates) {
-		if (existsSync(candidate)) return candidate;
-	}
-	try {
-		const resolved = fileURLToPath(esmResolve("vue/dist/vue.global.prod.js"));
-		if (existsSync(resolved)) return resolved;
-	} catch {
-		// 统一走下方中文报错
-	}
-	throw new Error("未找到 vue.global.prod.js（I3：必须使用已登记的 vue 依赖）");
+	return resolvePackageAssetFile(
+		root,
+		"vue",
+		["dist", "vue.global.prod.js"],
+		"vue.global.prod.js",
+		esmResolve,
+	);
 }
 
-export { resolveLodashMinJs, resolveVueGlobalProdJs };
+function resolvePiniaIifeProdJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"pinia",
+		["dist", "pinia.iife.prod.js"],
+		"pinia.iife.prod.js",
+		esmResolve,
+	);
+}
+
+function resolveVueRouterGlobalProdJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"vue-router",
+		["dist", "vue-router.global.prod.js"],
+		"vue-router.global.prod.js",
+		esmResolve,
+	);
+}
+
+function resolveShowdownMinJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"showdown",
+		["dist", "showdown.min.js"],
+		"showdown.min.js",
+		esmResolve,
+	);
+}
+
+function resolveMarkedUmdJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"marked",
+		["lib", "marked.umd.js"],
+		"marked.umd.js",
+		esmResolve,
+	);
+}
+
+function resolveTailwindBrowserJs(
+	root: string,
+	esmResolve?: (specifier: string) => string,
+): string {
+	return resolvePackageAssetFile(
+		root,
+		"@tailwindcss/browser",
+		["dist", "index.global.js"],
+		"@tailwindcss/browser/dist/index.global.js",
+		esmResolve,
+	);
+}
+
+export {
+	resolveLodashMinJs,
+	resolveMarkedUmdJs,
+	resolvePiniaIifeProdJs,
+	resolveShowdownMinJs,
+	resolveTailwindBrowserJs,
+	resolveVueGlobalProdJs,
+	resolveVueRouterGlobalProdJs,
+};
 
 let cached: StVendorAssets | null = null;
 
 /**
- * 读取本地预置的沙箱兼容库（jQuery/toastr/zod 自包含垫片 + 已登记依赖 lodash 与 Vue 3），
+ * 读取本地预置的沙箱兼容库（jQuery/toastr/zod/yaml/fa 自包含垫片 + 已登记依赖 lodash/Vue 3/Pinia/VueRouter/showdown/marked/Tailwind），
  * 供服务端注册到 `/sandbox-assets/<bootNonce>/`。
  */
 export function readStVendorAssets(): StVendorAssets {
@@ -90,6 +169,12 @@ export function readStVendorAssets(): StVendorAssets {
 		toastrJs: readFileSync(join(vendorDir, "toastr-shim.js")),
 		toastrCss: readFileSync(join(vendorDir, "toastr-shim.css")),
 		vueJs: readFileSync(resolveVueGlobalProdJs(root)),
+		piniaJs: readFileSync(resolvePiniaIifeProdJs(root)),
+		vueRouterJs: readFileSync(resolveVueRouterGlobalProdJs(root)),
+		showdownJs: readFileSync(resolveShowdownMinJs(root)),
+		markedJs: readFileSync(resolveMarkedUmdJs(root)),
+		tailwindJs: readFileSync(resolveTailwindBrowserJs(root)),
+		faCss: readFileSync(join(vendorDir, "fa-shim.css")),
 		zodJs: readFileSync(join(vendorDir, "zod-shim.js")),
 		yamlJs: readFileSync(join(vendorDir, "yaml-shim.js")),
 	};

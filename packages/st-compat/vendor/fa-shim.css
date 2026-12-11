@@ -1,0 +1,378 @@
+/* Offline FontAwesome fallback glyphs (overridden automatically when real FontAwesome CDN CSS loads later). */
+.fa,
+.fas,
+.far,
+.fab,
+.fal,
+.fad,
+.fa-solid,
+.fa-regular,
+.fa-brands,
+.fa-light,
+.fa-duotone {
+	display: inline-block;
+	font-style: normal;
+	font-variant: normal;
+	font-weight: 400;
+	line-height: 1;
+	text-rendering: auto;
+	vertical-align: -0.08em;
+}
+.fa-fw {
+	width: 1.25em;
+	text-align: center;
+}
+.fa-spin {
+	animation: st-fa-spin 1.4s linear infinite;
+}
+@keyframes st-fa-spin {
+	from {
+		transform: rotate(0deg);
+	}
+	to {
+		transform: rotate(360deg);
+	}
+}
+.fa-check::before {
+	content: "✓";
+}
+.fa-times::before,
+.fa-xmark::before,
+.fa-close::before {
+	content: "✕";
+}
+.fa-plus::before {
+	content: "+";
+}
+.fa-minus::before {
+	content: "−";
+}
+.fa-gear::before,
+.fa-cog::before,
+.fa-sliders::before {
+	content: "⚙";
+}
+.fa-user::before,
+.fa-user-circle::before,
+.fa-circle-user::before {
+	content: "👤";
+}
+.fa-users::before,
+.fa-user-group::before {
+	content: "👥";
+}
+.fa-heart::before {
+	content: "♥";
+}
+.fa-star::before {
+	content: "★";
+}
+.fa-book::before,
+.fa-book-open::before,
+.fa-atlas::before {
+	content: "📖";
+}
+.fa-scroll::before,
+.fa-file-alt::before,
+.fa-file-lines::before {
+	content: "📜";
+}
+.fa-comment::before,
+.fa-comments::before,
+.fa-comment-dots::before {
+	content: "💬";
+}
+.fa-bars::before,
+.fa-list::before {
+	content: "☰";
+}
+.fa-chevron-left::before,
+.fa-angle-left::before {
+	content: "‹";
+}
+.fa-chevron-right::before,
+.fa-angle-right::before {
+	content: "›";
+}
+.fa-chevron-up::before,
+.fa-angle-up::before {
+	content: "⌃";
+}
+.fa-chevron-down::before,
+.fa-angle-down::before {
+	content: "⌄";
+}
+.fa-arrow-left::before {
+	content: "←";
+}
+.fa-arrow-right::before {
+	content: "→";
+}
+.fa-arrow-up::before {
+	content: "↑";
+}
+.fa-arrow-down::before {
+	content: "↓";
+}
+.fa-trash::before,
+.fa-trash-alt::before,
+.fa-trash-can::before {
+	content: "🗑";
+}
+.fa-pen::before,
+.fa-edit::before,
+.fa-pen-to-square::before {
+	content: "✎";
+}
+.fa-save::before,
+.fa-floppy-disk::before {
+	content: "💾";
+}
+.fa-download::before {
+	content: "⬇";
+}
+.fa-upload::before {
+	content: "⬆";
+}
+.fa-play::before {
+	content: "▶";
+}
+.fa-pause::before {
+	content: "⏸";
+}
+.fa-stop::before {
+	content: "■";
+}
+.fa-sync::before,
+.fa-sync-alt::before,
+.fa-rotate::before,
+.fa-arrows-rotate::before,
+.fa-redo::before {
+	content: "↻";
+}
+.fa-undo::before,
+.fa-rotate-left::before {
+	content: "↺";
+}
+.fa-search::before,
+.fa-magnifying-glass::before {
+	content: "🔍";
+}
+.fa-lock::before {
+	content: "🔒";
+}
+.fa-unlock::before,
+.fa-lock-open::before {
+	content: "🔓";
+}
+.fa-shield::before,
+.fa-shield-alt::before,
+.fa-shield-halved::before {
+	content: "🛡";
+}
+.fa-fire::before,
+.fa-fire-flame-curved::before {
+	content: "🔥";
+}
+.fa-bolt::before,
+.fa-zap::before {
+	content: "⚡";
+}
+.fa-skull::before {
+	content: "💀";
+}
+.fa-crown::before {
+	content: "👑";
+}
+.fa-gem::before,
+.fa-diamond::before {
+	content: "💎";
+}
+.fa-coins::before,
+.fa-money-bill::before {
+	content: "🪙";
+}
+.fa-wand-magic-sparkles::before,
+.fa-magic::before,
+.fa-sparkles::before {
+	content: "✦";
+}
+.fa-map::before,
+.fa-map-marked-alt::before {
+	content: "🗺";
+}
+.fa-compass::before {
+	content: "🧭";
+}
+.fa-bag-shopping::before,
+.fa-shopping-bag::before,
+.fa-briefcase::before,
+.fa-suitcase::before {
+	content: "🎒";
+}
+.fa-mobile::before,
+.fa-mobile-alt::before,
+.fa-mobile-screen::before,
+.fa-mobile-screen-button::before {
+	content: "📱";
+}
+.fa-phone::before {
+	content: "📞";
+}
+.fa-envelope::before,
+.fa-mail-bulk::before {
+	content: "✉";
+}
+.fa-bell::before {
+	content: "🔔";
+}
+.fa-eye::before {
+	content: "👁";
+}
+.fa-eye-slash::before {
+	content: "🙈";
+}
+.fa-info::before,
+.fa-info-circle::before,
+.fa-circle-info::before {
+	content: "ℹ";
+}
+.fa-exclamation::before,
+.fa-exclamation-triangle::before,
+.fa-triangle-exclamation::before,
+.fa-circle-exclamation::before {
+	content: "⚠";
+}
+.fa-question::before,
+.fa-question-circle::before,
+.fa-circle-question::before {
+	content: "?";
+}
+.fa-spinner::before,
+.fa-circle-notch::before {
+	content: "◌";
+}
+.fa-home::before,
+.fa-house::before {
+	content: "⌂";
+}
+.fa-globe::before,
+.fa-earth-asia::before {
+	content: "🌐";
+}
+.fa-dice::before,
+.fa-dice-d20::before,
+.fa-dice-six::before {
+	content: "🎲";
+}
+.fa-clock::before,
+.fa-hourglass::before,
+.fa-history::before {
+	content: "⏱";
+}
+.fa-calendar::before,
+.fa-calendar-alt::before {
+	content: "📅";
+}
+.fa-folder::before,
+.fa-folder-open::before {
+	content: "📁";
+}
+.fa-file::before {
+	content: "📄";
+}
+.fa-copy::before,
+.fa-clone::before {
+	content: "⧉";
+}
+.fa-share::before,
+.fa-share-nodes::before {
+	content: "↗";
+}
+.fa-external-link::before,
+.fa-external-link-alt::before,
+.fa-up-right-from-square::before {
+	content: "↗";
+}
+.fa-expand::before,
+.fa-maximize::before {
+	content: "⤢";
+}
+.fa-compress::before,
+.fa-minimize::before {
+	content: "⤡";
+}
+.fa-volume-up::before,
+.fa-volume-high::before {
+	content: "🔊";
+}
+.fa-volume-mute::before,
+.fa-volume-xmark::before {
+	content: "🔇";
+}
+.fa-paper-plane::before {
+	content: "➤";
+}
+.fa-key::before {
+	content: "🔑";
+}
+.fa-flask::before,
+.fa-vial::before {
+	content: "⚗";
+}
+.fa-moon::before {
+	content: "☾";
+}
+.fa-sun::before {
+	content: "☀";
+}
+.fa-music::before {
+	content: "♪";
+}
+.fa-camera::before,
+.fa-image::before {
+	content: "🖼";
+}
+.fa-link::before {
+	content: "🔗";
+}
+.fa-bookmark::before {
+	content: "🔖";
+}
+.fa-tag::before,
+.fa-tags::before {
+	content: "🏷";
+}
+.fa-trophy::before,
+.fa-award::before {
+	content: "🏆";
+}
+.fa-gift::before {
+	content: "🎁";
+}
+.fa-store::before,
+.fa-shop::before {
+	content: "🏪";
+}
+.fa-wrench::before,
+.fa-tools::before,
+.fa-screwdriver-wrench::before {
+	content: "🔧";
+}
+.fa-terminal::before,
+.fa-code::before {
+	content: ">_";
+}
+.fa-database::before,
+.fa-server::before {
+	content: "⛁";
+}
+.fa-robot::before,
+.fa-microchip::before {
+	content: "◈";
+}
+.fa-ellipsis::before,
+.fa-ellipsis-h::before,
+.fa-ellipsis-v::before {
+	content: "⋯";
+}

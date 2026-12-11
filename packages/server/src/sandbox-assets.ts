@@ -30,6 +30,12 @@ export interface StVendorBuffers {
 	readonly toastrJs: Buffer;
 	readonly toastrCss: Buffer;
 	readonly vueJs?: Buffer;
+	readonly piniaJs?: Buffer;
+	readonly vueRouterJs?: Buffer;
+	readonly showdownJs?: Buffer;
+	readonly markedJs?: Buffer;
+	readonly tailwindJs?: Buffer;
+	readonly faCss?: Buffer;
 	readonly zodJs?: Buffer;
 	readonly yamlJs?: Buffer;
 }
@@ -96,28 +102,54 @@ export async function ensureVendorSandboxAssets(
 	bootNonce: string,
 	buffers: StVendorBuffers,
 ): Promise<SandboxVendorAssetUrls> {
-	const [jquery, lodash, toastrJs, toastrCss, vueJs, zodJs, yamlJs] =
-		await Promise.all([
-			ensureSandboxAsset(mediaDir, bootNonce, buffers.jqueryJs, "js"),
-			ensureSandboxAsset(mediaDir, bootNonce, buffers.lodashJs, "js"),
-			ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrJs, "js"),
-			ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrCss, "css"),
-			buffers.vueJs !== undefined
-				? ensureSandboxAsset(mediaDir, bootNonce, buffers.vueJs, "js")
-				: Promise.resolve(null),
-			buffers.zodJs !== undefined
-				? ensureSandboxAsset(mediaDir, bootNonce, buffers.zodJs, "js")
-				: Promise.resolve(null),
-			buffers.yamlJs !== undefined
-				? ensureSandboxAsset(mediaDir, bootNonce, buffers.yamlJs, "js")
-				: Promise.resolve(null),
-		]);
+	const optional = (
+		buf: Buffer | undefined,
+		ext: SandboxAssetExt,
+	): Promise<StoredSandboxAsset | null> =>
+		buf === undefined
+			? Promise.resolve(null)
+			: ensureSandboxAsset(mediaDir, bootNonce, buf, ext);
+	const [
+		jquery,
+		lodash,
+		toastrJs,
+		toastrCss,
+		vueJs,
+		piniaJs,
+		vueRouterJs,
+		showdownJs,
+		markedJs,
+		tailwindJs,
+		faCss,
+		zodJs,
+		yamlJs,
+	] = await Promise.all([
+		ensureSandboxAsset(mediaDir, bootNonce, buffers.jqueryJs, "js"),
+		ensureSandboxAsset(mediaDir, bootNonce, buffers.lodashJs, "js"),
+		ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrJs, "js"),
+		ensureSandboxAsset(mediaDir, bootNonce, buffers.toastrCss, "css"),
+		optional(buffers.vueJs, "js"),
+		optional(buffers.piniaJs, "js"),
+		optional(buffers.vueRouterJs, "js"),
+		optional(buffers.showdownJs, "js"),
+		optional(buffers.markedJs, "js"),
+		optional(buffers.tailwindJs, "js"),
+		optional(buffers.faCss, "css"),
+		optional(buffers.zodJs, "js"),
+		optional(buffers.yamlJs, "js"),
+	]);
 	return {
 		jqueryJs: jquery.urlPath,
 		lodashJs: lodash.urlPath,
 		toastrJs: toastrJs.urlPath,
 		toastrCss: toastrCss.urlPath,
 		...(vueJs === null ? {} : { vueJs: vueJs.urlPath }),
+		...(piniaJs === null ? {} : { piniaJs: piniaJs.urlPath }),
+		...(vueRouterJs === null ? {} : { vueRouterJs: vueRouterJs.urlPath }),
+		...(showdownJs === null ? {} : { showdownJs: showdownJs.urlPath }),
+		...(markedJs === null ? {} : { markedJs: markedJs.urlPath }),
+		...(tailwindJs === null ? {} : { tailwindJs: tailwindJs.urlPath }),
+		...(faCss === null ? {} : { faCss: faCss.urlPath }),
 		...(zodJs === null ? {} : { zodJs: zodJs.urlPath }),
 		...(yamlJs === null ? {} : { yamlJs: yamlJs.urlPath }),
 	};

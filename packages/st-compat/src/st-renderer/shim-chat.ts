@@ -226,6 +226,71 @@ export function buildShimChatRuntime(): string {
 		return false;
 	}
 	var revealingChatUi = false;
+	var lastChatSlotsSig = "[]";
+	var chatSlotResizeObserver = null;
+	function measureMountedMesHeight(mesEl, mesText) {
+		var h = 0;
+		var hasFixedOrOverlay = false;
+		try {
+			var rect = mesEl && typeof mesEl.getBoundingClientRect === "function" ? mesEl.getBoundingClientRect() : null;
+			var baseTop = rect ? rect.top : 0;
+			if (rect && rect.height > h) h = Math.ceil(rect.height);
+			if (mesEl && typeof mesEl.scrollHeight === "number" && mesEl.scrollHeight > h) h = Math.ceil(mesEl.scrollHeight);
+			if (mesText && typeof mesText.scrollHeight === "number" && mesText.scrollHeight > h) h = Math.ceil(mesText.scrollHeight);
+			var scan = mesText && typeof mesText.querySelectorAll === "function"
+				? mesText.querySelectorAll("*")
+				: (mesText && mesText.children ? mesText.children : []);
+			var limit = Math.min(scan.length, 48);
+			for (var i = 0; i < limit; i += 1) {
+				var k = scan[i];
+				if (!k || (k.getAttribute && k.getAttribute("data-st-virtual-dom") === "true")) continue;
+				if (k.tagName === "STYLE" || k.tagName === "SCRIPT" || k.tagName === "LINK") continue;
+				if (typeof k.scrollHeight === "number" && k.scrollHeight > h) h = Math.ceil(k.scrollHeight);
+				var kr = typeof k.getBoundingClientRect === "function" ? k.getBoundingClientRect() : null;
+				if (kr) {
+					if (kr.height > h) h = Math.ceil(kr.height);
+					var relBottom = Math.ceil(kr.bottom - baseTop);
+					if (relBottom > h && relBottom < 4000) h = relBottom;
+				}
+				if (typeof window.getComputedStyle === "function") {
+					var cs = window.getComputedStyle(k);
+					if (cs.position === "fixed" || cs.position === "absolute") hasFixedOrOverlay = true;
+				}
+			}
+			if (hasFixedOrOverlay) {
+				if (document.body && typeof document.body.scrollHeight === "number" && document.body.scrollHeight > h) {
+					h = Math.ceil(document.body.scrollHeight);
+				}
+				if (h < 620) h = 620;
+			}
+			// 宿主 iframe 处于隐藏/极矮态时，依赖 vh 的内嵌向导会塌陷成仅剩标题高度（如 218px）；首帧保底 620px 打破 vh 反馈锁死。
+			if (typeof window !== "undefined" && typeof window.innerHeight === "number" && window.innerHeight < 420 && h < 620) {
+				h = 620;
+			}
+		} catch (_ignored) {}
+		return Math.max(h < 120 ? 560 : h, 160);
+	}
+	function postChatSlots(slots) {
+		try {
+			if (typeof parent === "undefined" || !parent || parent === window || typeof parent.postMessage !== "function") return;
+			var sig = JSON.stringify(slots);
+			if (sig === lastChatSlotsSig) return;
+			lastChatSlotsSig = sig;
+			parent.postMessage({ type: "floor:chat-slot", slots: slots }, "*");
+		} catch (_ignored) {}
+	}
+	function observeMountedSlot(mesEl) {
+		if (!mesEl || mesEl.__stSlotObserved || typeof ResizeObserver !== "function") return;
+		mesEl.__stSlotObserved = true;
+		if (chatSlotResizeObserver === null) {
+			chatSlotResizeObserver = new ResizeObserver(function () {
+				revealCardMountedChatUi();
+			});
+		}
+		try {
+			chatSlotResizeObserver.observe(mesEl);
+		} catch (_ignored) {}
+	}
 	function revealCardMountedChatUi() {
 		if (revealingChatUi || typeof document === "undefined") return;
 		var chatEl = document.getElementById("chat");
@@ -233,6 +298,7 @@ export function buildShimChatRuntime(): string {
 		revealingChatUi = true;
 		try {
 			var anyMounted = false;
+			var mountedSlots = [];
 			var chatKids = chatEl.children || chatEl.childNodes || [];
 			for (var i = 0; i < chatKids.length; i += 1) {
 				var child = chatKids[i];
@@ -246,6 +312,16 @@ export function buildShimChatRuntime(): string {
 				if (hasUi) {
 					anyMounted = true;
 					if (child.style && child.style.display === "none") child.style.display = "";
+					observeMountedSlot(child);
+					var rawMesId = typeof child.getAttribute === "function" ? Number(child.getAttribute("mesid")) : -1;
+					var nodeId = typeof child.getAttribute === "function" ? String(child.getAttribute("data-node-id") || "") : "";
+					if (Number.isInteger(rawMesId) && rawMesId >= 0) {
+						mountedSlots.push({
+							messageId: rawMesId,
+							nodeId: nodeId,
+							height: measureMountedMesHeight(child, mesText)
+						});
+					}
 					// 若卡片把 UI 追加到含有虚拟文本节点的 .mes_text，把裸文本节点包进隐藏镜像，避免原文重复外露
 					if (mesText && mesText.childNodes) {
 						var nodes = Array.prototype.slice.call(mesText.childNodes);
@@ -284,10 +360,12 @@ export function buildShimChatRuntime(): string {
 					chatEl.setAttribute("aria-hidden", "true");
 				}
 			}
+			postChatSlots(mountedSlots);
 		} finally {
 			revealingChatUi = false;
 		}
 	}
+	window.__stRevealChatUi = revealCardMountedChatUi;
 	var chatUiObserverInstalled = false;
 	function ensureChatUiObserver() {
 		if (chatUiObserverInstalled || typeof MutationObserver !== "function" || typeof document === "undefined") {

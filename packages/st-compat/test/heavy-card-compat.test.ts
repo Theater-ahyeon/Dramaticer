@@ -15,6 +15,7 @@ import {
 	buildStCardUiScript,
 	isEsModuleScript,
 } from "../src/st-renderer/shim.js";
+import { readStVendorAssets } from "../src/st-renderer/vendor.js";
 
 describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 补丁清洗、虚拟父域 eval）", () => {
 	it("renderCharacterPrompt 剥离 {{//...}} 注释宏并跳过清空后的分段", () => {
@@ -692,5 +693,72 @@ describe("重型酒馆卡兼容层加固（注释宏、楼层脚本去重、MVU 
 		expect(rendered?.html).toContain(
 			"calc(var(--TH-viewport-height, 8.6px) * 2.5)",
 		);
+	});
+
+	it("readStVendorAssets 离线内置 Pinia / VueRouter / showdown / marked / Tailwind / faCss 且可在沙箱内协同初始化", () => {
+		const assets = readStVendorAssets();
+		expect(assets.piniaJs.byteLength).toBeGreaterThan(3_000);
+		expect(assets.vueRouterJs.byteLength).toBeGreaterThan(15_000);
+		expect(assets.showdownJs.byteLength).toBeGreaterThan(40_000);
+		expect(assets.markedJs.byteLength).toBeGreaterThan(30_000);
+		expect(assets.tailwindJs.byteLength).toBeGreaterThan(100_000);
+		expect(assets.faCss.toString("utf8")).toContain(".fa-check::before");
+
+		const sandboxWin: Record<string, unknown> = {
+			__VUE_PROD_DEVTOOLS__: false,
+			__VUE_OPTIONS_API__: true,
+			__VUE_PROD_HYDRATION_MISMATCH_DETAILS__: false,
+			console,
+			setTimeout,
+			clearTimeout,
+			navigator: { userAgent: "test" },
+			location: {
+				href: "http://127.0.0.1/",
+				pathname: "/",
+				search: "",
+				hash: "",
+			},
+			history: { state: null, pushState() {}, replaceState() {} },
+			addEventListener() {},
+			removeEventListener() {},
+		};
+		sandboxWin.window = sandboxWin;
+		sandboxWin.self = sandboxWin;
+		sandboxWin.globalThis = sandboxWin;
+		const ctx = vm.createContext(sandboxWin);
+		vm.runInContext(assets.vueJs.toString("utf8"), ctx);
+		vm.runInContext(assets.piniaJs.toString("utf8"), ctx);
+		vm.runInContext(assets.vueRouterJs.toString("utf8"), ctx);
+		vm.runInContext(assets.showdownJs.toString("utf8"), ctx);
+		vm.runInContext(assets.markedJs.toString("utf8"), ctx);
+
+		const out = vm.runInContext(
+			`(function() {
+				var pinia = Pinia.createPinia();
+				var useCounter = Pinia.defineStore("counter", {
+					state: function () { return { n: 1 }; },
+					actions: { inc: function () { this.n += 1; } }
+				});
+				var store = useCounter(pinia);
+				store.inc();
+				var router = VueRouter.createRouter({
+					history: VueRouter.createMemoryHistory(),
+					routes: [{ path: "/", component: { template: "<div/>" } }]
+				});
+				var sdHtml = new showdown.Converter().makeHtml("**粗体**");
+				var mkHtml = marked.parse("**标题**");
+				return {
+					count: store.n,
+					hasRouter: typeof router.push === "function",
+					sdHtml: sdHtml,
+					mkHtml: mkHtml
+				};
+			})()`,
+			ctx,
+		) as Record<string, unknown>;
+		expect(out.count).toBe(2);
+		expect(out.hasRouter).toBe(true);
+		expect(String(out.sdHtml)).toContain("<strong>粗体</strong>");
+		expect(String(out.mkHtml)).toContain("<strong>标题</strong>");
 	});
 });
