@@ -380,6 +380,24 @@ function readRegex(value: unknown, path: string): StDisplayRegex {
 			value.substituteRegex === null || value.substituteRegex === undefined
 				? null
 				: readNumber(value.substituteRegex, `${path}.substituteRegex`),
+		...(Array.isArray(value.placement)
+			? {
+					placement: value.placement.map((item, index) =>
+						readNumber(item, `${path}.placement[${index}]`),
+					),
+				}
+			: {}),
+		...(value.minDepth === null || value.minDepth === undefined
+			? {}
+			: { minDepth: readNumber(value.minDepth, `${path}.minDepth`) }),
+		...(value.maxDepth === null || value.maxDepth === undefined
+			? {}
+			: { maxDepth: readNumber(value.maxDepth, `${path}.maxDepth`) }),
+		...(value.markdownOnly === undefined
+			? {}
+			: {
+					markdownOnly: readBoolean(value.markdownOnly, `${path}.markdownOnly`),
+				}),
 	};
 }
 

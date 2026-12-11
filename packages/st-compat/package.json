@@ -32,6 +32,7 @@
 	},
 	"scripts": {
 		"build": "tsc",
+		"typecheck": "tsc --noEmit",
 		"chat": "tsc -b && node dist/cli.js chat",
 		"blueprint-export": "tsc -b && node dist/blueprint-export-cli.js"
 	},

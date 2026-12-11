@@ -211,12 +211,10 @@ export function collectStWorldInfoEntries(
  * 按普通文本处理。这里与 `parseRegexFromString` 的行为一致。
  */
 export function parseStWorldInfoKeyRegex(input: string): RegExp | null {
-	const match = /^\/([\w\W]+?)\/([gimsuy]*)$/.exec(input);
+	const match = /^\/([\s\S]*)\/([gimsuy]*)$/.exec(input);
 	if (!match) return null;
-	let pattern = match[1] ?? "";
+	const pattern = (match[1] ?? "").replaceAll("\\/", "/");
 	const flags = match[2] ?? "";
-	if (/(^|[^\\])\//.test(pattern)) return null;
-	pattern = pattern.replace("\\/", "/");
 	try {
 		return new RegExp(pattern, flags);
 	} catch {
@@ -760,12 +758,9 @@ function matchKeys(
 ): boolean {
 	const regex = parseStWorldInfoKeyRegex(needle);
 	if (regex !== null) return regex.test(haystack);
-	const transformedHaystack = settings.caseSensitive
-		? haystack
-		: haystack.toLowerCase();
-	const transformedNeedle = settings.caseSensitive
-		? needle
-		: needle.toLowerCase();
+	const caseSensitive = item.entry.caseSensitive ?? settings.caseSensitive;
+	const transformedHaystack = caseSensitive ? haystack : haystack.toLowerCase();
+	const transformedNeedle = caseSensitive ? needle : needle.toLowerCase();
 	const matchWholeWords =
 		item.entry.matchWholeWords ?? settings.matchWholeWords;
 	if (matchWholeWords) {
@@ -990,7 +985,7 @@ function buildActivation(input: {
 			position,
 			depth: depthValue,
 			role,
-			content: item.content,
+			content,
 			outletName: entry.outletName,
 		});
 		switch (position) {

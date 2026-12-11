@@ -11,9 +11,13 @@ import {
 	isJsonObject,
 	serializeCompiledTurnIR,
 } from "@dramaticer/core";
-import { createStMacroEngine } from "../st-content/macros.js";
+import { ST_CHAT_HEADER_KV_KEY } from "../chat-import.js";
+import { parsePresetJson } from "../preset.js";
+import { readStAuthorNote } from "../st-content/author-note.js";
+import { ST_REGEX_PLACEMENT } from "../st-content/regex.js";
 import {
 	EMPTY_ST_WORLD_INFO_TIMED_EFFECTS,
+	ST_WORLD_INFO_POSITION,
 	type StWorldInfoActivation,
 	type StWorldInfoTimedEffectsState,
 	activateStWorldInfo,
@@ -22,8 +26,12 @@ import {
 	serializeTimedEffectsState,
 } from "../st-content/world-info-activation.js";
 import type { StWorldInfo, StWorldInfoEntry } from "../world-info.js";
-import { readArchivedWorldBooks } from "./importer.js";
-import { resolveStoryUserName } from "./persona-name.js";
+import {
+	ST_PRESET_RAW_KV_KEY,
+	readArchivedCardRegexScripts,
+	readArchivedWorldBooks,
+} from "./importer.js";
+import { readArchivedCardFields } from "./st-card-fields.js";
 import {
 	type StEjsTurnMessage,
 	type StEjsTurnSession,
@@ -32,6 +40,11 @@ import {
 	registerStCardEjsSlotIfLeader,
 	renderOptionalEjsContent,
 } from "./st-ejs-plugin.js";
+import {
+	createStStoryMacroRuntime,
+	readStStoryMacroState,
+	writeStStoryMacroState,
+} from "./story-macros.js";
 
 export const ST_WORLDBOOK_PLUGIN_ID = "compat.st-worldbook";
 export const ST_WORLDBOOK_TIMED_EFFECTS_KV_KEY =
@@ -50,6 +63,11 @@ interface PreparedWorldbookTurn {
 	readonly activation: StWorldInfoActivation | null;
 	readonly constantEntries: readonly PreparedWorldbookEntry[];
 	readonly dynamicEntries: readonly PreparedWorldbookEntry[];
+}
+
+interface WorldbookInjectionAnchors {
+	readonly characterPrompt: string | null;
+	readonly authorNote: string | null;
 }
 
 function readTimedEffectsByBranch(
@@ -94,6 +112,44 @@ function saveTimedEffectsForNode(
 	}
 	next[nodeId] = serializeTimedEffectsState(timedEffects);
 	store.setStoryValue(storyId, ST_WORLDBOOK_TIMED_EFFECTS_KV_KEY, next);
+}
+
+function saveOutletsForNode(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string | null,
+	outlets: Readonly<Record<string, readonly string[]>>,
+): void {
+	const targetNodeId = nodeId ?? store.getHead(storyId)?.id;
+	if (targetNodeId === null || targetNodeId === undefined) return;
+	const state = readStStoryMacroState(store, storyId, targetNodeId);
+	const flattened: Record<string, string> = {};
+	for (const [name, contents] of Object.entries(outlets)) {
+		flattened[name] = contents.join("\n");
+	}
+	writeStStoryMacroState(store, storyId, targetNodeId, {
+		...state,
+		outlets: flattened,
+	});
+}
+
+function readWorldbookRegexScripts(store: StoryStore, storyId: string) {
+	const rawPreset = store.getStoryValue(storyId, ST_PRESET_RAW_KV_KEY);
+	const presetScripts = isJsonObject(rawPreset)
+		? parsePresetJson(JSON.stringify(rawPreset)).regexScripts
+		: [];
+	return [
+		...readArchivedCardRegexScripts(store, storyId),
+		...presetScripts,
+	].filter((script) => script.placement.includes(ST_REGEX_PLACEMENT.worldInfo));
+}
+
+function readAuthorNoteAnchor(
+	store: StoryStore,
+	storyId: string,
+): string | null {
+	const raw = store.getStoryValue(storyId, ST_CHAT_HEADER_KV_KEY);
+	return readStAuthorNote(raw ?? undefined)?.text ?? null;
 }
 
 function buildFallbackWorldInfoFromLore(
@@ -160,6 +216,7 @@ function buildFallbackWorldInfoFromLore(
 function applyWorldbookToCompiledIR(
 	baseIR: CompiledTurnIR,
 	prepared: PreparedWorldbookTurn,
+	anchors: WorldbookInjectionAnchors,
 ): TransportRewriterResult {
 	const messages = [...serializeCompiledTurnIR(baseIR)];
 	if (prepared.timedOut || prepared.activation === null) {
@@ -175,6 +232,7 @@ function applyWorldbookToCompiledIR(
 
 	const activation = prepared.activation;
 	const historyCount = baseIR.historyBlocks.length;
+	const historyStart = baseIR.coldPrefix.length + baseIR.chapterArchives.length;
 	let breakFloor: number | null = baseIR.cache.breakFloor;
 	const recordBreak = (floor: number): void => {
 		breakFloor = breakFloor === null ? floor : Math.min(breakFloor, floor);
@@ -186,8 +244,6 @@ function applyWorldbookToCompiledIR(
 
 	// 将 depth (atDepth) 条目精确插入历史区对应倒数深度
 	if (hasDepthInjection) {
-		const historyStart =
-			baseIR.coldPrefix.length + baseIR.chapterArchives.length;
 		const historySlice = nextMessages.slice(
 			historyStart,
 			historyStart + historyCount,
@@ -216,13 +272,66 @@ function applyWorldbookToCompiledIR(
 		}
 	}
 
-	const degraded = hasDepthInjection || hasDynamicPrefixMutation;
+	let hasAnchorInjection = false;
+	const injectAnchor = (
+		contents: readonly string[],
+		anchorText: string | null,
+		side: "before" | "after",
+		fallbackIndex: number,
+	): void => {
+		const content = contents.join("\n");
+		if (content.length === 0) return;
+		let index = fallbackIndex;
+		if (anchorText !== null && anchorText.length > 0) {
+			const anchorIndex = nextMessages.findIndex((message) =>
+				message.content.includes(anchorText),
+			);
+			if (anchorIndex >= 0) {
+				index = side === "before" ? anchorIndex : anchorIndex + 1;
+			}
+		}
+		nextMessages.splice(Math.max(0, Math.min(index, nextMessages.length)), 0, {
+			role: "system",
+			content,
+		});
+		hasAnchorInjection = true;
+		recordBreak(1);
+	};
+
+	injectAnchor(activation.extensionTop, null, "before", 0);
+	injectAnchor(
+		activation.after,
+		anchors.characterPrompt,
+		"after",
+		Math.min(historyStart, nextMessages.length),
+	);
+	injectAnchor(
+		activation.extensionBottom,
+		baseIR.coldPrefix.at(-1)?.content ?? null,
+		"after",
+		0,
+	);
+	injectAnchor(
+		activation.authorNoteTop,
+		anchors.authorNote,
+		"before",
+		historyStart,
+	);
+	injectAnchor(
+		activation.authorNoteBottom,
+		anchors.authorNote,
+		"after",
+		Math.min(historyStart + historyCount, nextMessages.length),
+	);
+
+	const degraded =
+		hasDepthInjection || hasAnchorInjection || hasDynamicPrefixMutation;
 	return {
 		messages: Object.freeze(nextMessages),
 		degraded,
 		degradationReason: degraded
-			? hasDepthInjection
-				? "兼容世界书按 ST 位置与深度（atDepth）动态插入"
+			? hasDepthInjection || hasAnchorInjection
+				? "兼容世界书按 ST 八位置锚点与深度动态插入"
 				: (baseIR.cache.degradationReason ?? "兼容世界书动态前缀改写")
 			: "兼容世界书静态追加未破坏冷前缀",
 		breakFloor: degraded ? breakFloor : null,
@@ -336,12 +445,12 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					.reverse()
 					.map((entry) => entry.content);
 				const settings = store.getStorySettings(storyId);
-				const macroEngine = createStMacroEngine({
-					char: settings.cardName ?? "角色",
-					user: resolveStoryUserName(store, storyId, "玩家"),
-					maxMacroRecursionDepth: 8,
-					maxMacroExpansions: 200,
+				const card = readArchivedCardFields(store, storyId);
+				const macroRuntime = createStStoryMacroRuntime(store, storyId, nodeId, {
+					characterPrompt: ctx.characterPrompt,
+					persona: settings.persona || ctx.persona,
 				});
+				const regexScripts = readWorldbookRegexScripts(store, storyId);
 
 				const timedEffects = readTimedEffectsByBranch(store, storyId, nodeId);
 				const activation = activateStWorldInfo({
@@ -356,10 +465,29 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 							Math.floor((budgetTokens ?? 4096) * 0.5),
 						),
 					},
+					globalScanData: {
+						personaDescription: settings.persona || ctx.persona || "",
+						characterDescription:
+							card?.description || settings.characterPrompt || "",
+						characterPersonality: card?.personality ?? "",
+						characterDepthPrompt: card?.postHistoryInstructions ?? "",
+						scenario: card?.scenario ?? "",
+						creatorNotes: card?.creatorNotes ?? "",
+					},
 					timedEffects,
 					deadline,
-					substitute: macroEngine.substitute,
+					substitute: macroRuntime.engine.substitute,
+					regex:
+						regexScripts.length > 0
+							? {
+									scripts: regexScripts,
+									substitute: macroRuntime.engine.substitute,
+								}
+							: undefined,
 				});
+				if (macroRuntime.engine.getFuelStats().totalExpansions > 0) {
+					macroRuntime.persist();
+				}
 
 				return {
 					activation,
@@ -390,7 +518,10 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 				const constantEntries: PreparedWorldbookEntry[] = [];
 				const dynamicEntries: PreparedWorldbookEntry[] = [];
 				for (const entry of activation.entries) {
-					if (entry.position === 4 || entry.content.trim().length === 0) {
+					if (
+						entry.position !== ST_WORLD_INFO_POSITION.before ||
+						entry.content.trim().length === 0
+					) {
 						continue;
 					}
 					const preparedEntry: PreparedWorldbookEntry = {
@@ -405,6 +536,7 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					}
 				}
 				activationEffectsByUserNode.set(cacheKey, activation.timedEffects);
+				saveOutletsForNode(store, storyId, nodeId, activation.outlets);
 				return {
 					timedOut: false,
 					activation,
@@ -489,7 +621,9 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 					const constantEntries: PreparedWorldbookEntry[] = [];
 					const dynamicEntries: PreparedWorldbookEntry[] = [];
 					for (const entry of activation.entries) {
-						if (entry.position === 4) continue;
+						if (entry.position !== ST_WORLD_INFO_POSITION.before) {
+							continue;
+						}
 						const rendered = await renderOptionalEjsContent(
 							entry.content,
 							ensureEjsRuntime,
@@ -509,6 +643,30 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 						}
 					}
 
+					const evaluateList = async (
+						contents: readonly string[],
+						source: string,
+					): Promise<string[]> => {
+						const rendered: string[] = [];
+						for (let index = 0; index < contents.length; index += 1) {
+							rendered.push(
+								await renderOptionalEjsContent(
+									contents[index] ?? "",
+									ensureEjsRuntime,
+									`${source}:${index}`,
+									request.budget,
+								),
+							);
+						}
+						return rendered;
+					};
+					const evaluatedOutlets: Record<string, string[]> = {};
+					for (const [name, contents] of Object.entries(activation.outlets)) {
+						evaluatedOutlets[name] = await evaluateList(
+							contents,
+							`st-worldbook:outlet:${name}`,
+						);
+					}
 					const evaluatedDepth = [];
 					for (const group of activation.depth) {
 						const contents: string[] = [];
@@ -528,11 +686,34 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 
 					const finalActivation: StWorldInfoActivation = {
 						...activation,
+						authorNoteTop: await evaluateList(
+							activation.authorNoteTop,
+							"st-worldbook:author-note-top",
+						),
+						authorNoteBottom: await evaluateList(
+							activation.authorNoteBottom,
+							"st-worldbook:author-note-bottom",
+						),
+						extensionTop: await evaluateList(
+							activation.extensionTop,
+							"st-worldbook:extension-top",
+						),
+						extensionBottom: await evaluateList(
+							activation.extensionBottom,
+							"st-worldbook:extension-bottom",
+						),
 						depth: evaluatedDepth,
+						outlets: evaluatedOutlets,
 					};
 					if (request.nodeId !== null) {
 						activationEffectsByUserNode.set(cacheKey, activation.timedEffects);
 					}
+					saveOutletsForNode(
+						store,
+						storyId,
+						request.nodeId,
+						finalActivation.outlets,
+					);
 
 					const prepared: PreparedWorldbookTurn = {
 						timedOut: false,
@@ -635,7 +816,10 @@ export function createStWorldbookPluginFactory(): StoryExtensionPluginFactory<St
 							}
 						}
 					}
-					return applyWorldbookToCompiledIR(baseIR, prepared);
+					return applyWorldbookToCompiledIR(baseIR, prepared, {
+						characterPrompt: ctx.characterPrompt,
+						authorNote: readAuthorNoteAnchor(store, storyId),
+					});
 				},
 			});
 

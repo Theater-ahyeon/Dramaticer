@@ -46,6 +46,7 @@ import {
 	createStWorldbookPluginFactory,
 } from "./subplugins/index.js";
 import { resolveStoryUserName } from "./subplugins/persona-name.js";
+import { createStStoryMacroRuntime } from "./subplugins/story-macros.js";
 
 const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 	id: "st-card-ui",
@@ -72,7 +73,18 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 	): RegisteredFloorRenderer | null {
 		const definition = createStCardFloorRenderer(
 			readStCardUiConfig(store, storyId),
-			{ userName: resolveStoryUserName(store, storyId, "你") },
+			{
+				userName: resolveStoryUserName(store, storyId, "你"),
+				depthForNode(nodeId) {
+					const path = store.getPathToHead(storyId);
+					const index = path.findIndex((node) => node.id === nodeId);
+					return index < 0 ? 0 : path.length - 1 - index;
+				},
+				createSubstitute(nodeId) {
+					return createStStoryMacroRuntime(store, storyId, nodeId).engine
+						.substitute;
+				},
+			},
 		);
 		return definition === null ? null : { plugin: "st-card-ui", definition };
 	},

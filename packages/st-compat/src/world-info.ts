@@ -140,6 +140,14 @@ export function worldInfoFromCharacterBook(
 		): T | null =>
 			extensions === null ? null : read(extensions, field, extensionContext);
 		const rawPosition = optionalString(value, "position", context);
+		const extensionPosition = extensions?.position;
+		const resolvedPosition =
+			typeof extensionPosition === "number" &&
+			Number.isFinite(extensionPosition)
+				? extensionPosition
+				: (readWorldInfoPosition(
+						typeof extensionPosition === "string" ? extensionPosition : null,
+					) ?? readWorldInfoPosition(rawPosition));
 		const triggers = extension("triggers", optionalJsonArray);
 		rawEntries[sourceKey] = {
 			...value,
@@ -169,10 +177,10 @@ export function worldInfoFromCharacterBook(
 			probability: extension("probability", optionalNumber),
 			useProbability: extension("useProbability", optionalBoolean),
 			depth: extension("depth", optionalNumber),
-			position:
-				extension("position", optionalNumber) ??
-				(rawPosition === "before_char" ? 0 : 1),
-			outletName: extension("outlet_name", optionalString),
+			position: resolvedPosition,
+			outletName:
+				extension("outlet_name", optionalString) ??
+				optionalString(value, "outletName", context),
 			group: extension("group", optionalString),
 			groupOverride: extension("group_override", optionalBoolean),
 			groupWeight: extension("group_weight", optionalNumber),
@@ -253,6 +261,32 @@ function parseWorldInfoText(
 	};
 }
 
+function readWorldInfoPosition(value: string | null): number | null {
+	if (value === null) return null;
+	switch (value) {
+		case "before_char":
+			return 0;
+		case "after_char":
+			return 1;
+		case "before_an":
+			return 2;
+		case "after_an":
+			return 3;
+		case "at_depth":
+			return 4;
+		case "extension_top":
+		case "before_prompt":
+			return 5;
+		case "extension_bottom":
+		case "after_prompt":
+			return 6;
+		case "outlet":
+			return 7;
+		default:
+			return null;
+	}
+}
+
 function normalizeWorldInfoEntry(
 	sourceKey: string,
 	raw: JsonObject,
@@ -275,7 +309,12 @@ function normalizeWorldInfoEntry(
 		selective: readBoolean(raw, "selective", context, false),
 		selectiveLogic: optionalNumber(raw, "selectiveLogic", context),
 		insertionOrder: optionalNumber(raw, "order", context),
-		position: optionalNumber(raw, "position", context),
+		position:
+			typeof raw.position === "number" && Number.isFinite(raw.position)
+				? raw.position
+				: readWorldInfoPosition(
+						typeof raw.position === "string" ? raw.position : null,
+					),
 		depth: optionalNumber(raw, "depth", context),
 		probability: optionalNumber(raw, "probability", context),
 		useProbability: optionalBoolean(raw, "useProbability", context),
@@ -302,7 +341,9 @@ function normalizeWorldInfoEntry(
 		displayIndex: optionalNumber(raw, "displayIndex", context),
 		vectorized: optionalBoolean(raw, "vectorized", context),
 		ignoreBudget: optionalBoolean(raw, "ignoreBudget", context),
-		outletName: optionalString(raw, "outletName", context),
+		outletName:
+			optionalString(raw, "outletName", context) ??
+			optionalString(raw, "outlet_name", context),
 		triggers: optionalJsonArray(raw, "triggers", context),
 		matchPersonaDescription: extensionFlag("match_persona_description"),
 		matchCharacterDescription: extensionFlag("match_character_description"),

@@ -165,6 +165,17 @@ function serializeWorldBooksArchive(books: readonly StWorldInfo[]): JsonValue {
 	}));
 }
 
+export function readArchivedCardRegexScripts(
+	store: Pick<StoryStore, "getStoryValue">,
+	storyId: string,
+): StRegexScript[] {
+	const raw = store.getStoryValue(storyId, ST_CARD_ASSETS_KV_KEY);
+	if (!isJsonObject(raw) || !Array.isArray(raw.regexScripts)) return [];
+	return raw.regexScripts
+		.map((item) => parseStRegexScript(item))
+		.filter((item): item is StRegexScript => item !== null);
+}
+
 export function readArchivedWorldBooks(
 	store: Pick<StoryStore, "getStoryValue">,
 	storyId: string,
