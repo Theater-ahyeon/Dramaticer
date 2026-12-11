@@ -16,7 +16,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { AdvancedSettings } from "./AdvancedSettings";
 import { PluginConsole } from "./PluginConsole";
+import { RecommendedWritingSettings } from "./RecommendedWritingSettings";
 import { usePaletteCommands } from "./Shell";
+import { StorySkillsSection } from "./StorySkillsSection";
+import { TtsSettingsSection } from "./TtsSettingsSection";
 import { WritingEntries } from "./WritingEntries";
 import {
 	Seg,
@@ -263,6 +266,22 @@ export function Prefs() {
 			{tab === "write" && writing.data !== null ? (
 				<div id="dials" data-testid="prefs-zone-create">
 					<PluginConsole storyId={storyId} modeOnly />
+					<section
+						id="prefs-anchor-audio"
+						className="w0-story-audio"
+						aria-labelledby="w0-story-audio-title"
+						data-testid="story-audio-settings"
+					>
+						<div className="mem-between">
+							<div>
+								<h2 id="w0-story-audio-title">音频与朗读</h2>
+								<p className="muted">
+									独立设置本故事的朗读渠道、旁白与角色音色，无需开启视觉舞台。
+								</p>
+							</div>
+						</div>
+						<TtsSettingsSection storyId={storyId} />
+					</section>
 					<div className="grp feat-tier-bar">
 						<div className="dial">
 							<div>
@@ -829,6 +848,13 @@ export function Prefs() {
 									</section>
 								) : null}
 							</div>
+							<RecommendedWritingSettings
+								storyId={storyId}
+								view={writing.data}
+								dials={WRITING_DIAL_CATALOG}
+								switches={WRITING_DIAL_SWITCH_META}
+								onRestored={writing.reload}
+							/>
 							<button
 								type="button"
 								className="btn"
@@ -848,6 +874,7 @@ export function Prefs() {
 							</button>
 						</div>
 					) : null}
+					<StorySkillsSection key={storyId} storyId={storyId} />
 				</div>
 			) : null}
 

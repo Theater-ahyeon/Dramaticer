@@ -51,6 +51,7 @@ describe("Book-Stage Phase 3：配置 5 层→2 层收口、极简外壳与静�
 		expect(resolveGlobalSettingsGroup("personas")).toBe("assets");
 		expect(resolveGlobalSettingsGroup("presets")).toBe("assets");
 		expect(resolveGlobalSettingsGroup("visual")).toBe("assets");
+		expect(resolveGlobalSettingsGroup("audio")).toBe("assets");
 		expect(resolveGlobalSettingsGroup("plugins")).toBe("assets");
 		expect(resolveGlobalSettingsGroup("appearance")).toBe("app");
 		expect(resolveGlobalSettingsGroup("lan")).toBe("app");

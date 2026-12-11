@@ -214,6 +214,55 @@ describe("主线 B2 + B3 交互去重与标准产品中文回归测试", () => {
 		const html = renderToStaticMarkup(
 			<AdvancedModelForm
 				draft={draft}
+				channels={{
+					channels: [
+						{
+							id: "main-channel",
+							api: "openai-completions",
+							baseUrl: "https://example.invalid/v1",
+							apiKeyEnv: null,
+							apiKeySet: false,
+							requestsPerMinute: 30,
+							maxRetries: 2,
+							retryBaseDelayMs: 1000,
+							timeoutMs: 300000,
+							cacheRetention: "short",
+						},
+					],
+					models: [
+						{
+							alias: "writer",
+							id: "writer-model-id",
+							contextWindow: 32000,
+							maxTokens: 4096,
+							reasoning: false,
+							enabled: true,
+							channels: ["main-channel"],
+							probe: null,
+							fallback: null,
+						},
+						{
+							alias: "other-writer",
+							id: "other-model-id",
+							contextWindow: 32000,
+							maxTokens: 4096,
+							reasoning: false,
+							enabled: true,
+							channels: ["other-channel"],
+							probe: null,
+							fallback: null,
+						},
+					],
+					embeddings: [],
+					roles: {
+						writer: "writer",
+						settler: null,
+						planner: null,
+						judge: null,
+					},
+					configuredRoles: { writer: "writer" },
+					warnings: [],
+				}}
 				settingsBusy={false}
 				onUpdateDraft={vi.fn()}
 				onUpdateDirector={vi.fn()}
@@ -226,5 +275,9 @@ describe("主线 B2 + B3 交互去重与标准产品中文回归测试", () => {
 		expect(html).toContain("深度时长上限（秒，60 到 1800）");
 		expect(html).toContain('value="600"');
 		expect(html).not.toContain('value="600000"');
+		expect(html).toContain('value="writer"');
+		expect(html).toContain("writer-model-id");
+		expect(html).not.toContain("other-model-id");
+		expect(html).toContain("自定义模型 ID");
 	});
 });

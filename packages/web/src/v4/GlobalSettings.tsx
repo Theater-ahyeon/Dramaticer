@@ -38,6 +38,7 @@ import {
 	useHorizontalScrollAffordance,
 	useToast,
 } from "./ui";
+import "./w0-wiring.css";
 
 const LazyImageSettings = lazy(() =>
 	import("./ImageSettings").then((mod) => ({ default: mod.ImageSettings })),
@@ -77,6 +78,7 @@ export function resolveGlobalSettingsGroup(
 		raw === "personas" ||
 		raw === "presets" ||
 		raw === "visual" ||
+		raw === "audio" ||
 		raw === "plugins"
 	) {
 		return "assets";
@@ -152,7 +154,7 @@ export function GlobalSettings({
 			?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 	}, [section, navRef]);
 
-	// 旧深链（?section=personas|presets|visual|lan|diagnostics）自动滚到对应子区块。
+	// 深链（?section=personas|presets|visual|audio|lan|diagnostics）自动滚到对应子区块。
 	useEffect(() => {
 		if (!rawSection) return;
 		const el = document.getElementById(`gs-anchor-${rawSection}`);
@@ -346,6 +348,12 @@ export function GlobalSettings({
 											))}
 										</ul>
 									) : null}
+									<output className="w0-warning w0-reranker-unavailable">
+										<strong>bge-reranker 连接暂不可用</strong>
+										<p className="muted">
+											当前渠道配置协议只提供模型与嵌入服务，没有重排序服务的读取、保存和测试字段；保存或测试入口暂未开放。
+										</p>
+									</output>
 									<ChannelWizard
 										view={view}
 										onSaved={(next) => {
@@ -393,7 +401,7 @@ export function GlobalSettings({
 							</div>
 							<hr className="gs-sep" />
 							<div id="gs-anchor-visual">
-								<h3>视觉与朗读</h3>
+								<h3>视觉生图</h3>
 								<p className="muted">
 									生图后端与工作流模板跨所有故事共用；单故事视觉舞台请在对应故事设置开启。
 								</p>
@@ -402,6 +410,25 @@ export function GlobalSettings({
 								>
 									<LazyImageSettings storyId={null} />
 								</Suspense>
+							</div>
+							<hr className="gs-sep" />
+							<div id="gs-anchor-audio">
+								<h3>音频与朗读</h3>
+								<p className="muted">
+									朗读渠道、旁白音色与角色音色按故事保存，配置时无需开启视觉舞台。
+								</p>
+								<TLink
+									className="btn sm"
+									to={
+										returnStoryPath === null
+											? "/"
+											: `${returnStoryPath.replace(/\/play(?=[?#]|$)/, "")}/prefs?tab=write`
+									}
+								>
+									{returnStoryPath === null
+										? "选择故事并配置朗读"
+										: "打开当前故事音频设置"}
+								</TLink>
 							</div>
 							<hr className="gs-sep" />
 							<div id="gs-anchor-plugins">

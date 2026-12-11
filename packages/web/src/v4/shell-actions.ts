@@ -4,11 +4,13 @@ import { createContext, useContext } from "react";
 export interface ShellActions {
 	readonly openAssistant: () => void;
 	readonly openInspector: () => void;
+	readonly openShortcuts: () => void;
 }
 
 export const ShellActionsContext = createContext<ShellActions>({
 	openAssistant: () => {},
 	openInspector: () => {},
+	openShortcuts: () => {},
 });
 
 export function useShellActions(): ShellActions {

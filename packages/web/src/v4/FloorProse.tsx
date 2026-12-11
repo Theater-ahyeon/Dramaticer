@@ -4,9 +4,11 @@ import type {
 	NodeImage,
 	TtsAttributedParagraph,
 } from "@dramaticer/protocol";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, createElement } from "react";
 import { BlockContent } from "../components/chat/BlockContent";
 import { FloorImage } from "./FloorImages";
+import { ProseCodeBlock } from "./ProseCodeBlock";
+import { ProseList, listBlockEnd } from "./ProseList";
 import {
 	blockViewKind,
 	contentRawLength,
@@ -20,6 +22,14 @@ import {
 } from "./entity-matcher";
 import { isDialogueLine } from "./prose";
 import {
+	type SourceLine,
+	markdownSpeechText,
+	parseTableAt,
+	safeHttpUrl,
+	safeImageUrl,
+	splitTableRow,
+} from "./prose-markdown";
+import {
 	PROSE_HR_RE,
 	foldedTagLabel,
 	parseBubbleDialogueLine,
@@ -29,11 +39,12 @@ import {
 	stripUnclosedStreamingMeta,
 } from "./prose-meta";
 import { speakerHueIndex, speakerInitial } from "./reading-style";
+import "./w0-wiring.css";
 
 export { stripUnclosedStreamingMeta };
 
 const INLINE_TOKEN_RE =
-	/<ruby>((?:[^<>\n]|<rp>[^<>\n]*<\/rp>|<rt>[^<>\n]+<\/rt>)+)<\/ruby>|\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`/gi;
+	/<ruby>((?:[^<>\n]|<rp>[^<>\n]*<\/rp>|<rt>[^<>\n]+<\/rt>)+)<\/ruby>|\*\*\*([^*\n]+)\*\*\*|\*\*([^*\n]+)\*\*|\*([^*\n]+)\*|~~([^~\n]+)~~|`([^`\n]+)`|(!?)\[([^\]\n]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/gi;
 
 const RUBY_CHILD_RE = /<rp>([^<>\n]*)<\/rp>|<rt>([^<>\n]+)<\/rt>|([^<>\n]+)/gi;
 
@@ -425,6 +436,71 @@ function renderInlineProse(
 					{match[6]}
 				</code>,
 			);
+		} else if (match[8] !== undefined && match[9] !== undefined) {
+			const labelStart = rawStart + idx + (match[7] === "!" ? 2 : 1);
+			const url =
+				match[9] === "<" || match[9].endsWith(">")
+					? match[9].slice(1, -1)
+					: match[9];
+			if (match[7] === "!") {
+				const imageUrl = safeImageUrl(url);
+				if (imageUrl !== null) {
+					parts.push(
+						<img
+							key={`img-${partIndex}`}
+							className="prose-inline-image"
+							src={imageUrl}
+							alt={match[8]}
+							loading="lazy"
+							referrerPolicy="no-referrer"
+							data-non-prose="true"
+							data-raw-start={rawStart + idx}
+							data-raw-end={rawStart + idx + full.length}
+						/>,
+					);
+				} else {
+					parts.push(
+						renderSpanOrEntities(
+							full,
+							rawStart + idx,
+							`bad-img-${partIndex}`,
+							entityMatcher,
+							onEntityClick,
+						),
+					);
+				}
+			} else {
+				const href = safeHttpUrl(url);
+				parts.push(
+					href === null ? (
+						renderSpanOrEntities(
+							match[8],
+							labelStart,
+							`bad-link-${partIndex}`,
+							entityMatcher,
+							onEntityClick,
+						)
+					) : (
+						<a
+							key={`link-${partIndex}`}
+							className="prose-external-link"
+							href={href}
+							target="_blank"
+							rel="noopener noreferrer"
+							data-raw-start={labelStart}
+							data-raw-end={labelStart + match[8].length}
+						>
+							{renderRubyOnly(
+								match[8],
+								labelStart,
+								`link-${partIndex}`,
+								entityMatcher,
+								onEntityClick,
+							)}
+						</a>
+					),
+				);
+			}
 		}
 		partIndex += 1;
 		cursor = idx + full.length;
@@ -476,8 +552,8 @@ export interface SpeakableParagraph {
 function extractLineSpeechText(trimmed: string): string {
 	const bubble = parseBubbleDialogueLine(trimmed);
 	if (bubble !== null) return stripRubyForSpeech(bubble.dialogue);
-	const m = /^(?:#{2,4}\s+|>\s?|[-*•]\s+)(.+)$/.exec(trimmed);
-	return stripRubyForSpeech(m?.[1] ?? trimmed);
+	const m = /^(?:#{1,6}\s+|>\s?|[-+*•]\s+|\d+[.)]\s+)(.+)$/.exec(trimmed);
+	return stripRubyForSpeech(markdownSpeechText(m?.[1] ?? trimmed));
 }
 
 /** 按与正文渲染完全一致的段落序号提取当前楼层可朗读段落（纯派生，不修改原文 I8）。 */
@@ -492,8 +568,21 @@ export function extractSpeakableParagraphs(
 				for (const slice of splitUnparsedMetaTags(item.text, 0)) {
 					if (slice.kind !== "plain") continue;
 					let inFence = false;
-					for (const match of slice.text.matchAll(/[^\n]+/g)) {
-						const trimmed = match[0].trim();
+					const lines = [...slice.text.matchAll(/[^\n]+/g)].map((match) => ({
+						text: match[0],
+						start: slice.rawStart + (match.index ?? 0),
+					}));
+					const tableLines = new Set<number>();
+					for (let index = 0; index < lines.length; index += 1) {
+						const table = parseTableAt(lines, index);
+						if (table === null) continue;
+						for (let row = index; row < table.end; row += 1)
+							tableLines.add(row);
+						index = table.end - 1;
+					}
+					for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+						if (tableLines.has(lineIndex)) continue;
+						const trimmed = lines[lineIndex]?.text.trim() ?? "";
 						if (trimmed.length === 0) continue;
 						if (trimmed.startsWith("```")) {
 							inFence = !inFence;
@@ -615,7 +704,77 @@ function buildProseElements(
 				}
 				const linePattern = /[^\n]+/g;
 				const lineMatches = [...slice.text.matchAll(linePattern)];
+				const sourceLines: SourceLine[] = lineMatches.map((match) => ({
+					text: match[0],
+					start: slice.rawStart + (match.index ?? 0),
+				}));
+				const wrapParagraph = (
+					element: ReactNode,
+					paragraphIndex: number,
+					ttsText: string,
+					elementKey: string,
+				): ReactNode => {
+					if (ctx.tts === undefined) return element;
+					const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
+					const isActive = ctx.tts.activeParagraph === paragraphIndex;
+					const isPaused = isActive && ctx.tts.status === "paused";
+					const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
+					const speakerLabel = speaker?.speakerName ?? "旁白";
+					return (
+						<div
+							className="prose-tts-row"
+							key={elementKey}
+							data-paragraph-index={paragraphIndex}
+							data-tts-active={isActive ? "true" : undefined}
+							data-tts-state={ttsState}
+						>
+							{element}
+							<button
+								type="button"
+								className="tts-p-btn"
+								data-tts-state={ttsState}
+								data-speaker={speakerLabel}
+								aria-label={
+									isPaused
+										? `继续朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+										: isActive
+											? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+											: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
+								}
+								aria-pressed={isActive && !isPaused}
+								onClick={() =>
+									ctx.tts?.onToggleParagraph(
+										paragraphIndex,
+										stripRubyForSpeech(ttsText),
+										speaker,
+									)
+								}
+							>
+								<svg
+									viewBox="0 0 16 16"
+									width="14"
+									height="14"
+									aria-hidden="true"
+								>
+									{isActive && !isPaused ? (
+										<rect
+											x="4"
+											y="4"
+											width="8"
+											height="8"
+											rx="1"
+											fill="currentColor"
+										/>
+									) : (
+										<path d="M5 3.5v9l8-4.5-8-4.5z" fill="currentColor" />
+									)}
+								</svg>
+							</button>
+						</div>
+					);
+				};
 				let inFence = false;
+				let fenceLanguage = "";
 				let fenceLines: string[] = [];
 				for (let li = 0; li < lineMatches.length; li += 1) {
 					const match = lineMatches[li];
@@ -628,17 +787,16 @@ function buildProseElements(
 					if (trimmed.startsWith("```")) {
 						if (!inFence) {
 							inFence = true;
+							fenceLanguage = trimmed.slice(3).trim().split(/\s+/)[0] ?? "";
 							fenceLines = [];
 						} else {
 							inFence = false;
 							out.push(
-								<pre
+								<ProseCodeBlock
 									key={`${key}-code-${lineIndex}`}
-									className="prose-code"
-									data-non-prose="true"
-								>
-									<code>{fenceLines.join("\n")}</code>
-								</pre>,
+									code={fenceLines.join("\n")}
+									language={fenceLanguage}
+								/>,
 							);
 							lineIndex += 1;
 							fenceLines = [];
@@ -675,14 +833,115 @@ function buildProseElements(
 						lineIndex += 1;
 						continue;
 					}
+					const table = parseTableAt(sourceLines, li);
+					if (table !== null) {
+						out.push(
+							<div
+								className="prose-table-wrap"
+								aria-label="Markdown 表格"
+								data-non-prose="true"
+								key={`${key}-table-${lineIndex}`}
+							>
+								<table className="prose-table">
+									<thead>
+										<tr>
+											{table.headers.map((header, cellIndex) => (
+												<th
+													key={`${key}-th-${cellIndex}-${header}`}
+													style={{
+														textAlign: table.alignments[cellIndex] ?? undefined,
+													}}
+												>
+													{renderInlineProse(
+														header,
+														sourceLines[li]?.start ?? slice.rawStart,
+														ctx.entityMatcher,
+														ctx.onEntityClick,
+													)}
+												</th>
+											))}
+										</tr>
+									</thead>
+									<tbody>
+										{table.rows.map((row, rowIndex) => (
+											<tr
+												key={`${key}-tr-${sourceLines[li + 2 + rowIndex]?.start ?? rowIndex}`}
+											>
+												{row.map((cell, cellIndex) => (
+													<td
+														key={`${key}-td-${rowIndex}-${cellIndex}-${cell}`}
+														style={{
+															textAlign:
+																table.alignments[cellIndex] ?? undefined,
+														}}
+													>
+														{renderInlineProse(
+															cell,
+															sourceLines[li + 2 + rowIndex]?.start ??
+																slice.rawStart,
+															ctx.entityMatcher,
+															ctx.onEntityClick,
+														)}
+													</td>
+												))}
+											</tr>
+										))}
+									</tbody>
+								</table>
+							</div>,
+						);
+						li = table.end - 1;
+						lineIndex += 1;
+						continue;
+					}
+					const listEnd = listBlockEnd(sourceLines, li);
+					if (listEnd > li + 1 || /^(?:[-+*•]|\d+[.)])\s+/.test(trimmed)) {
+						out.push(
+							<ProseList
+								key={`${key}-list-${lineIndex}`}
+								lines={sourceLines}
+								start={li}
+								keyPrefix={`${key}-list-${lineIndex}`}
+								renderItem={(text, start, itemKey) => {
+									position.count += 1;
+									const paragraphIndex = position.count;
+									const element = (
+										<p
+											className="prose-li"
+											data-raw-start={start}
+											data-raw-end={start + text.length}
+										>
+											{renderInlineProse(
+												text,
+												start,
+												ctx.entityMatcher,
+												ctx.onEntityClick,
+											)}
+										</p>
+									);
+									const wrapped = wrapParagraph(
+										element,
+										paragraphIndex,
+										markdownSpeechText(text),
+										itemKey,
+									);
+									for (const image of ctx.grouped.get(position.count) ?? [])
+										out.push(ctx.renderImage(image));
+									return wrapped;
+								}}
+							/>,
+						);
+						li = listEnd - 1;
+						lineIndex += 1;
+						continue;
+					}
 					const rawStart = slice.rawStart + (match.index ?? 0) + leadingWs;
 					const rawEnd = rawStart + trimmed.length;
 					position.count += 1;
 					const paragraphIndex = position.count;
 					const bubble = parseBubbleDialogueLine(trimmed);
-					const headingMatch = /^(#{2,4})\s+(.+)$/.exec(trimmed);
+					const headingMatch = /^(#{1,6})\s+(.+)$/.exec(trimmed);
 					const quoteMatch = /^>\s?(.*)$/.exec(trimmed);
-					const listMatch = /^[-*•]\s+(.+)$/.exec(trimmed);
 					let pElement: ReactNode;
 					let ttsText = trimmed;
 					if (bubble !== null) {
@@ -731,20 +990,27 @@ function buildProseElements(
 					} else if (headingMatch !== null && headingMatch[2] !== undefined) {
 						const offset = headingMatch[0].length - headingMatch[2].length;
 						ttsText = headingMatch[2];
-						pElement = (
-							<h4
-								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
-								className="prose-h"
-								data-raw-start={rawStart + offset}
-								data-raw-end={rawEnd}
-							>
-								{renderInlineProse(
-									headingMatch[2],
-									rawStart + offset,
-									ctx.entityMatcher,
-									ctx.onEntityClick,
-								)}
-							</h4>
+						const headingLevel = Math.min(6, headingMatch[1]?.length ?? 2) as
+							| 1
+							| 2
+							| 3
+							| 4
+							| 5
+							| 6;
+						pElement = createElement(
+							`h${headingLevel}`,
+							{
+								key: ctx.tts === undefined ? `${key}-${lineIndex}` : undefined,
+								className: "prose-h",
+								"data-raw-start": rawStart + offset,
+								"data-raw-end": rawEnd,
+							},
+							renderInlineProse(
+								headingMatch[2],
+								rawStart + offset,
+								ctx.entityMatcher,
+								ctx.onEntityClick,
+							),
 						);
 					} else if (quoteMatch !== null && quoteMatch[1] !== undefined) {
 						const offset = quoteMatch[0].length - quoteMatch[1].length;
@@ -763,24 +1029,6 @@ function buildProseElements(
 									)}
 								</p>
 							</blockquote>
-						);
-					} else if (listMatch !== null && listMatch[1] !== undefined) {
-						const offset = listMatch[0].length - listMatch[1].length;
-						ttsText = listMatch[1];
-						pElement = (
-							<p
-								key={ctx.tts === undefined ? `${key}-${lineIndex}` : undefined}
-								className="prose-li"
-								data-raw-start={rawStart + offset}
-								data-raw-end={rawEnd}
-							>
-								{renderInlineProse(
-									listMatch[1],
-									rawStart + offset,
-									ctx.entityMatcher,
-									ctx.onEntityClick,
-								)}
-							</p>
 						);
 					} else {
 						const isDlg = isDialogueLine(trimmed);
@@ -822,83 +1070,26 @@ function buildProseElements(
 							</p>
 						);
 					}
-					if (ctx.tts === undefined) {
-						out.push(pElement);
-					} else {
-						const speaker = ctx.tts.speakers?.get(paragraphIndex) ?? null;
-						const isActive = ctx.tts.activeParagraph === paragraphIndex;
-						const isPaused = isActive && ctx.tts.status === "paused";
-						const ttsState = isActive ? (ctx.tts.status ?? "playing") : "idle";
-						const speakerLabel =
-							speaker !== null ? speaker.speakerName : "旁白";
-						const ttsControl = ctx.tts;
-						out.push(
-							<div
-								className="prose-tts-row"
-								key={`${key}-${lineIndex}`}
-								data-paragraph-index={paragraphIndex}
-								data-tts-active={isActive ? "true" : undefined}
-								data-tts-state={ttsState}
-							>
-								{pElement}
-								<button
-									type="button"
-									className="tts-p-btn"
-									data-tts-state={ttsState}
-									data-speaker={speakerLabel}
-									aria-label={
-										isPaused
-											? `继续朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-											: isActive
-												? `停止朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-												: `朗读第 ${paragraphIndex} 段（${speakerLabel}）`
-									}
-									aria-pressed={isActive && !isPaused}
-									onClick={() =>
-										ttsControl.onToggleParagraph(
-											paragraphIndex,
-											stripRubyForSpeech(ttsText),
-											speaker,
-										)
-									}
-								>
-									<svg
-										viewBox="0 0 16 16"
-										width="14"
-										height="14"
-										aria-hidden="true"
-									>
-										{isActive && !isPaused ? (
-											<rect
-												x="4"
-												y="4"
-												width="8"
-												height="8"
-												rx="1"
-												fill="currentColor"
-											/>
-										) : (
-											<path d="M5 3.5v9l8-4.5-8-4.5z" fill="currentColor" />
-										)}
-									</svg>
-								</button>
-							</div>,
-						);
-					}
+					out.push(
+						wrapParagraph(
+							pElement,
+							paragraphIndex,
+							ttsText,
+							`${key}-${lineIndex}`,
+						),
+					);
 					lineIndex += 1;
 					for (const image of ctx.grouped.get(position.count) ?? []) {
 						out.push(ctx.renderImage(image));
 					}
 				}
-				if (inFence && fenceLines.length > 0) {
+				if (inFence) {
 					out.push(
-						<pre
+						<ProseCodeBlock
 							key={`${key}-code-tail`}
-							className="prose-code"
-							data-non-prose="true"
-						>
-							<code>{fenceLines.join("\n")}</code>
-						</pre>,
+							code={fenceLines.join("\n")}
+							language={fenceLanguage}
+						/>,
 					);
 				}
 			}

@@ -197,7 +197,7 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		const items = toDisplayedBlocks(parseBlocks(raw));
 		const html = renderToStaticMarkup(<Prose items={items} nodeId="n-md" />);
 
-		expect(html).toContain('<h4 class="prose-h"');
+		expect(html).toContain('<h2 class="prose-h"');
 		expect(html).toContain("第三章");
 		expect(html).toContain('<blockquote class="prose-quote"');
 		expect(html).toContain('<p class="prose-li"');
@@ -207,7 +207,7 @@ describe("SelectionRewritePopover 与 FloorProse 原文偏移映射", () => {
 		expect(html).toMatch(/<del[^>]*>旧名<\/del>/);
 		expect(html).toContain('<code class="prose-inline-code"');
 		expect(html).toContain('<hr class="prose-hr" data-non-prose="true"/>');
-		expect(html).toContain('<pre class="prose-code"');
+		expect(html).toContain('<div class="prose-code"');
 
 		// 校验每个内联元素 data-raw-start/end 与原文子串严格一致
 		for (const m of html.matchAll(

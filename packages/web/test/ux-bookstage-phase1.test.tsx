@@ -160,6 +160,7 @@ describe("Book-Stage Phase 1：统一弹栈、无左栏主舞台与输入/划词
 			"txt",
 			"epub",
 			"md-zip",
+			"wiki-zip",
 			"pack",
 			"chat",
 			"card-png",

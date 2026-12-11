@@ -263,7 +263,10 @@ describe("Wave A3：Web P0 修复与 PWA 防毒化回归测试", () => {
 
 		const headerSrc = readRepoFile("packages/web/src/v4/PlayHeader.tsx");
 		expect(headerSrc).toContain("if (!active) return;");
-		expect(headerSrc).toContain("open={active && shortcutsOpen}");
+		expect(headerSrc).toContain("shellActions.openShortcuts()");
+		expect(headerSrc).not.toContain("<ShortcutsModal");
+		const shellSrc = readRepoFile("packages/web/src/v4/Shell.tsx");
+		expect(shellSrc).toContain("<ShortcutsModal");
 
 		const composerSrc = readRepoFile("packages/web/src/v4/PlayComposer.tsx");
 		expect(composerSrc).toContain(

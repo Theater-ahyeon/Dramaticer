@@ -1,3 +1,4 @@
+import type { ChannelsView } from "@dramaticer/protocol";
 import type { ReactNode } from "react";
 import {
 	DIRECTOR_INTENSITY_CHOICES,
@@ -52,6 +53,7 @@ function secondsToMsInput(secText: string): string {
 
 export function AdvancedModelForm({
 	draft,
+	channels,
 	settingsBusy,
 	onUpdateDraft,
 	onUpdateDirector,
@@ -59,6 +61,7 @@ export function AdvancedModelForm({
 	onSetDirectorNumber,
 }: {
 	readonly draft: SettingsFormDraft;
+	readonly channels: ChannelsView;
 	readonly settingsBusy: boolean;
 	readonly onUpdateDraft: (patch: Partial<SettingsFormDraft>) => void;
 	readonly onUpdateDirector: (patch: Partial<DirectorFormDraft>) => void;
@@ -67,6 +70,20 @@ export function AdvancedModelForm({
 }) {
 	const timeoutSecValue = msToSecondsInput(draft.deep.deepTimeoutMs);
 	const timeoutSecNum = Number(timeoutSecValue);
+	const currentModel = channels.models.find(
+		(model) => model.alias === draft.model || model.id === draft.model,
+	);
+	const selectedChannelId =
+		currentModel?.channels[0] ?? channels.channels[0]?.id;
+	const availableModels = channels.models.filter(
+		(model) =>
+			model.enabled &&
+			(selectedChannelId === undefined ||
+				model.channels.includes(selectedChannelId)),
+	);
+	const selectedModelAvailable = availableModels.some(
+		(model) => model.alias === draft.model || model.id === draft.model,
+	);
 
 	return (
 		<>
@@ -76,12 +93,29 @@ export function AdvancedModelForm({
 				</header>
 				<div className="settings-grid">
 					<Field label="故事模型（留空使用渠道默认）">
+						<select
+							value={selectedModelAvailable ? draft.model : ""}
+							onChange={(event) => onUpdateDraft({ model: event.target.value })}
+							disabled={settingsBusy}
+						>
+							<option value="">渠道默认</option>
+							{!selectedModelAvailable && draft.model !== "" ? (
+								<option value={draft.model}>当前：{draft.model}</option>
+							) : null}
+							{availableModels.map((model) => (
+								<option key={model.alias} value={model.alias}>
+									{model.alias}（{model.id}）
+								</option>
+							))}
+						</select>
+					</Field>
+					<Field label="自定义模型 ID">
 						<input
 							type="text"
 							value={draft.model}
 							onChange={(event) => onUpdateDraft({ model: event.target.value })}
 							disabled={settingsBusy}
-							placeholder="main"
+							placeholder="输入模型 ID 或别名"
 						/>
 					</Field>
 					<Field label="上下文预算（字量）">

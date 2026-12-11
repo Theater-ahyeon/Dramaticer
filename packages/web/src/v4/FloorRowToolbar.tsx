@@ -1,6 +1,57 @@
+import type { TurnTrace } from "@dramaticer/core";
 import type { StoryCheckpointView } from "@dramaticer/protocol";
+import { useState } from "react";
+import { api } from "../api";
 import { FloorSwipeControl } from "../components/chat/FloorSwipeControl";
 import type { FloorMeta, FloorRowActions, PathNode } from "./FloorRow";
+import { formatTokens, useLoad } from "./ui";
+import "./w0-wiring.css";
+
+function FloorTraceModel({ nodeId }: { readonly nodeId: string }) {
+	const trace = useLoad<TurnTrace>(() => api.getTrace(nodeId), [nodeId]);
+	if (trace.data === null) return null;
+	return <span>{trace.data.llm.model || "模型未记录"}</span>;
+}
+
+function FloorTraceMeta({
+	nodeId,
+	meta,
+}: {
+	readonly nodeId: string;
+	readonly meta: FloorMeta | undefined;
+}) {
+	const [open, setOpen] = useState(false);
+	const cost = meta?.cost;
+	if (cost === null || cost === undefined) return null;
+	const durationMs = cost.totalMs ?? cost.waitMs;
+	const tokensPerSecond =
+		cost.output !== null && durationMs !== null && durationMs > 0
+			? cost.output / (durationMs / 1000)
+			: null;
+	const cacheRate = cost.cachedTokensRate ?? cost.cache?.cachedTokensRate;
+	return (
+		<details
+			className="w0-inline-status w0-floor-trace-meta"
+			onToggle={(event) => setOpen(event.currentTarget.open)}
+		>
+			<summary>生成信息</summary>
+			{durationMs !== null && durationMs > 0 ? (
+				<span>{(durationMs / 1000).toFixed(1)} 秒</span>
+			) : null}
+			{tokensPerSecond !== null ? (
+				<span>{tokensPerSecond.toFixed(1)} tok/s</span>
+			) : null}
+			{cacheRate !== null && cacheRate !== undefined ? (
+				<span
+					title={`缓存命中 ${formatTokens(cost.cache?.hitTokens ?? cost.cached)} token`}
+				>
+					缓存 {Math.round(cacheRate * 100)}%
+				</span>
+			) : null}
+			{open ? <FloorTraceModel nodeId={nodeId} /> : null}
+		</details>
+	);
+}
 
 /** 用户楼层操作栏（候选切换、存档点徽章、生成回复、编辑/复制与更多菜单）。 */
 export function UserFloorToolbar({
@@ -245,6 +296,7 @@ export function AssistantFloorToolbar({
 							{meta !== undefined ? (
 								<span className="flr-no-pill">第 {meta.no} 楼</span>
 							) : null}
+							<FloorTraceMeta nodeId={node.id} meta={meta} />
 							{swipeNav}
 							{checkpoint !== undefined ? (
 								<button

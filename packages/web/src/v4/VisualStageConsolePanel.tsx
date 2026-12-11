@@ -4,7 +4,6 @@ import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { AdvancedImageSection } from "./AdvancedImageSection";
 import { ImageSettings } from "./ImageSettings";
-import { TtsSettingsSection } from "./TtsSettingsSection";
 import {
 	type ImageSettingsDraft,
 	buildImageSettingsDraft,
@@ -123,7 +122,6 @@ export function VisualStageConsolePanel({
 				<p className="muted">正在读取画面整理配置…</p>
 			) : null}
 			<ImageSettings storyId={storyId} />
-			<TtsSettingsSection storyId={storyId} />
 		</div>
 	);
 }

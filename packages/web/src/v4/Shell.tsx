@@ -167,8 +167,8 @@ function ShellInner() {
 	useOverlayEscape("shell-inspector", inspectorOpen, closeInspector, "drawer");
 	useOverlayEscape("shell-assistant", assistantOpen, closeAssistant, "drawer");
 	const actions = useMemo<ShellActions>(
-		() => ({ openAssistant, openInspector }),
-		[openAssistant, openInspector],
+		() => ({ openAssistant, openInspector, openShortcuts }),
+		[openAssistant, openInspector, openShortcuts],
 	);
 
 	// 换故事或离开故事页时，抽屉、检视器与快捷键弹窗同步收起。
