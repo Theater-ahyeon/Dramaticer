@@ -689,7 +689,7 @@ describe("L0-L3 四级分层喂给与防双注入", () => {
 		expect(povShen).toContain("局部认知（沈青误以为）：以为是林雪寄给老师的信");
 
 		const { WRITING_CONTRACT } = await import("../src/index.js");
-		expect(WRITING_CONTRACT).toContain("第四面墙");
+		expect(WRITING_CONTRACT).toContain("零破壁元叙事");
 	});
 
 	it("renderCodexSceneL1 基于故事内 storyTime / time.current 计算相对时间而非挂钟 createdAt", async () => {
