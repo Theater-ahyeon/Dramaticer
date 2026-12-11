@@ -1,3 +1,4 @@
+import { CasConflictError } from "../domain/cas.js";
 import {
 	PLAYER_EDIT_KINDS,
 	type PlayerEdit,
@@ -124,6 +125,142 @@ export function guardBackgroundWrite(
 		note: `${writer} 的写入被锁定挡下`,
 	});
 	return false;
+}
+
+export interface AppendReversePlayerEditInput {
+	readonly storyId: string;
+	/** 要撤销的 player_edits.id；缺省时撤销当前路径上最近一条有效非拒绝玩家修改。 */
+	readonly editId?: number;
+	readonly nodeId?: string | null;
+	/** D17 乐观锁：与 stories.edit_revision 不一致时抛 CasConflictError（409）。 */
+	readonly expectedEditRevision?: number;
+	readonly note?: string | null;
+}
+
+export interface ReversePlayerEditResult {
+	readonly undoneEditId: number;
+	readonly reverseEdit: PlayerEdit;
+	readonly editRevision: number;
+}
+
+/**
+ * 事件溯源撤销非树写操作（D17 / X8）：
+ * 校验可选 `expectedEditRevision` 后，按该目标在 `editId` 之前最后一条生效记录，
+ * 向 `player_edits` 追加一条反向补偿记录（绝不 UPDATE/DELETE `player_edits`），
+ * 并在 `state`/`pref` 场景同步追加反向台账 diff。
+ */
+export function appendReversePlayerEdit(
+	store: StoryStore,
+	input: AppendReversePlayerEditInput,
+): ReversePlayerEditResult {
+	const storyId = input.storyId.trim();
+	if (storyId.length === 0) {
+		throw new Error("故事 id 不能为空");
+	}
+	if (
+		input.expectedEditRevision !== undefined &&
+		(!Number.isInteger(input.expectedEditRevision) ||
+			input.expectedEditRevision < 0)
+	) {
+		throw new Error("expectedEditRevision 必须是非负整数");
+	}
+	return store.uow.run(() => {
+		const story = store.getStory(storyId);
+		if (story === null) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		const currentEditRevision = store.getEditRevision(storyId);
+		if (
+			input.expectedEditRevision !== undefined &&
+			currentEditRevision !== input.expectedEditRevision
+		) {
+			const headState = store.getHeadState(storyId);
+			throw new CasConflictError(
+				{
+					code: "CAS_CONFLICT",
+					storyId,
+					actualHeadId: headState.headNodeId,
+					expectedRevision: input.expectedEditRevision,
+					actualRevision: currentEditRevision,
+				},
+				`故事 ${storyId} 的 editRevision 发生并发冲突：期望 ${input.expectedEditRevision}，实际 ${currentEditRevision}`,
+			);
+		}
+		const anchor = input.nodeId ?? store.getHead(storyId)?.id ?? null;
+		const pathIds = editPathIds(store, storyId, anchor);
+		const allEdits = store.listPlayerEdits(storyId);
+		const targetEdit =
+			input.editId !== undefined
+				? allEdits.find((edit) => edit.id === input.editId)
+				: [...allEdits]
+						.reverse()
+						.find(
+							(edit) =>
+								edit.source !== "rejected" &&
+								(edit.nodeId === null || pathIds.has(edit.nodeId)),
+						);
+		if (targetEdit === undefined) {
+			throw new Error(
+				input.editId !== undefined
+					? `修改记录不存在：${input.editId}`
+					: "没有可撤销的玩家修改记录",
+			);
+		}
+		if (targetEdit.source === "rejected") {
+			throw new Error(`被拒绝的写入不能撤销：#${targetEdit.id}`);
+		}
+		if (targetEdit.nodeId !== null && !pathIds.has(targetEdit.nodeId)) {
+			throw new Error(`修改记录 #${targetEdit.id} 不在这条分支上`);
+		}
+		let previous: PlayerEdit | undefined;
+		for (const edit of allEdits) {
+			if (edit.id >= targetEdit.id) break;
+			if (edit.source === "rejected") continue;
+			if (edit.kind !== targetEdit.kind || edit.target !== targetEdit.target) {
+				continue;
+			}
+			if (edit.nodeId !== null && !pathIds.has(edit.nodeId)) continue;
+			previous = edit;
+		}
+		const restoredValue: JsonValue | null = previous ? previous.value : null;
+		const restoredLocked = previous ? previous.locked : false;
+		const restoredDisabled = previous ? previous.disabled : false;
+		if (targetEdit.kind === "state" || targetEdit.kind === "pref") {
+			const diffAnchor = anchor ?? targetEdit.nodeId;
+			if (diffAnchor !== null) {
+				const path =
+					targetEdit.kind === "state"
+						? (JSON.parse(targetEdit.target) as string[])
+						: ["userWill", targetEdit.target];
+				const diffVal =
+					targetEdit.kind === "pref" && restoredDisabled ? null : restoredValue;
+				applyPlayerDiffEdit(
+					store,
+					storyId,
+					diffAnchor,
+					path,
+					diffVal,
+					targetEdit.kind,
+				);
+			}
+		}
+		const reverseEdit = store.savePlayerEdit({
+			storyId,
+			nodeId: targetEdit.nodeId,
+			kind: targetEdit.kind,
+			target: targetEdit.target,
+			value: restoredValue,
+			locked: restoredLocked,
+			disabled: restoredDisabled,
+			source: "restore",
+			note: input.note ?? `撤销 #${targetEdit.id}`,
+		});
+		return {
+			undoneEditId: targetEdit.id,
+			reverseEdit,
+			editRevision: store.getEditRevision(storyId),
+		};
+	});
 }
 
 /** 回滚到历史里的某一条：追加一条内容相同的修改。 */

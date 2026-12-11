@@ -11,6 +11,7 @@ export interface StoryPackDbSnapshot {
 	readonly story: Story & {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
+		readonly editRevision?: number;
 		readonly archivedAt: string | null;
 	};
 	readonly storySettings: RawSqlRow | null;
@@ -46,6 +47,8 @@ export interface StoryPackDbSnapshot {
 	readonly openingCandidates: readonly RawSqlRow[];
 	readonly nodes: readonly RawSqlRow[];
 	readonly nodeMetadata: readonly RawSqlRow[];
+	readonly nodeFlags?: readonly RawSqlRow[];
+	readonly nodeAttachments?: readonly RawSqlRow[];
 	readonly stateDiffs: readonly RawSqlRow[];
 	readonly ledgerSettlements: readonly RawSqlRow[];
 	readonly ledgerChangeCards: readonly RawSqlRow[];
@@ -203,9 +206,14 @@ export function readStoryPackDbSnapshot(
 	db: Database.Database,
 	storyId: string,
 ): StoryPackDbSnapshot {
+	const hasEditRevision = (
+		db.pragma("table_info(stories)") as { readonly name: string }[]
+	).some((col) => col.name === "edit_revision");
 	const storyRow = db
 		.prepare(
-			"SELECT id, title, created_at, card_id, head_node_id, head_revision, archived_at FROM stories WHERE id = ?",
+			hasEditRevision
+				? "SELECT id, title, created_at, card_id, head_node_id, head_revision, edit_revision, archived_at FROM stories WHERE id = ?"
+				: "SELECT id, title, created_at, card_id, head_node_id, head_revision, 0 AS edit_revision, archived_at FROM stories WHERE id = ?",
 		)
 		.get(storyId) as
 		| {
@@ -215,6 +223,7 @@ export function readStoryPackDbSnapshot(
 				readonly card_id: string | null;
 				readonly head_node_id: string | null;
 				readonly head_revision: number;
+				readonly edit_revision: number;
 				readonly archived_at: string | null;
 		  }
 		| undefined;
@@ -314,6 +323,7 @@ export function readStoryPackDbSnapshot(
 			...(storyRow.card_id === null ? {} : { cardId: storyRow.card_id }),
 			headNodeId: storyRow.head_node_id,
 			headRevision: storyRow.head_revision,
+			editRevision: storyRow.edit_revision,
 			archivedAt: storyRow.archived_at,
 		},
 		storySettings,
@@ -392,6 +402,13 @@ export function readStoryPackDbSnapshot(
 		openingCandidates,
 		nodes,
 		nodeMetadata: selectByStory(db, "node_metadata", storyId, "created_at ASC"),
+		nodeFlags: selectByStoryIfExists(db, "node_flags", storyId, "node_id ASC"),
+		nodeAttachments: selectByStoryIfExists(
+			db,
+			"node_attachments",
+			storyId,
+			"created_at ASC, id ASC",
+		),
 		stateDiffs: selectByStory(db, "state_diffs", storyId, "id ASC"),
 		ledgerSettlements: selectByStory(
 			db,

@@ -227,6 +227,12 @@ export function readStoryPackAssets(
 			.all(storyId) as RawSqlRow[];
 		for (const row of rows) addMediaReference(mediaIds, row.media_path);
 	}
+	if (tableExistsLocal(db, "node_attachments")) {
+		const rows = db
+			.prepare("SELECT media_id FROM node_attachments WHERE story_id = ?")
+			.all(storyId) as RawSqlRow[];
+		for (const row of rows) addMediaReference(mediaIds, row.media_id);
+	}
 	const mediaRefs = [...mediaIds];
 	const mediaBlobs =
 		mediaRefs.length === 0 || !tableExistsLocal(db, "media_blobs")
@@ -267,21 +273,32 @@ export function writeStoryPackPreStoryAssets(
 	const mediaBlobContents =
 		options.mediaBlobContents ?? snapshot.mediaBlobContents;
 	for (const blob of snapshot.mediaBlobs ?? []) {
+		const blobId = String(blob.id);
+		const blobSha = String(blob.sha256);
 		const content =
-			mediaBlobContents?.get(String(blob.id)) ??
-			mediaBlobContents?.get(String(blob.sha256));
+			mediaBlobContents?.get(blobId) ?? mediaBlobContents?.get(blobSha);
 		if (content === undefined) {
-			throw new Error(`故事包缺少媒体内容：${String(blob.id)}`);
+			const existing = db
+				.prepare(
+					"SELECT id FROM media_blobs WHERE id = ? OR sha256 = ? LIMIT 1",
+				)
+				.get(blobId, blobSha) as { readonly id: string } | undefined;
+			if (existing !== undefined) {
+				mediaIdMap.set(blobId, existing.id);
+				mediaIdMap.set(blobSha, existing.id);
+				continue;
+			}
+			throw new Error(`故事包缺少媒体内容：${blobId}`);
 		}
 		if (options.mediaBlobWriter === undefined) {
 			throw new Error("导入故事包媒体内容时必须提供 mediaBlobWriter");
 		}
 		const sha256 = createHash("sha256").update(content).digest("hex");
-		if (sha256 !== blob.sha256) {
-			throw new Error(`故事包媒体内容校验失败：${String(blob.id)}`);
+		if (sha256 !== blobSha) {
+			throw new Error(`故事包媒体内容校验失败：${blobId}`);
 		}
 		options.mediaBlobWriter({
-			id: String(blob.id),
+			id: blobId,
 			content,
 			mimeType: String(blob.mime_type),
 			kind: blob.kind as NewMediaBlobInput["kind"],
@@ -294,9 +311,9 @@ export function writeStoryPackPreStoryAssets(
 			.prepare("SELECT id FROM media_blobs WHERE sha256 = ?")
 			.get(sha256) as { readonly id: string } | undefined;
 		if (saved === undefined) {
-			throw new Error(`媒体写入后读取失败：${String(blob.id)}`);
+			throw new Error(`媒体写入后读取失败：${blobId}`);
 		}
-		mediaIdMap.set(String(blob.id), saved.id);
+		mediaIdMap.set(blobId, saved.id);
 		mediaIdMap.set(sha256, saved.id);
 	}
 

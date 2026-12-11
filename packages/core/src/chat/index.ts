@@ -1,4 +1,5 @@
 export * from "./builtin-plugins.js";
+export * from "./clone-subtree.js";
 export * from "./context-window.js";
 export * from "./correction.js";
 export * from "./deep-turn.js";
@@ -8,6 +9,7 @@ export * from "./draft.js";
 export * from "./executor.js";
 export * from "./fork-story.js";
 export * from "./guidance.js";
+export * from "./impersonate.js";
 export * from "./lore-simulate.js";
 export * from "./mode.js";
 export * from "./notes.js";

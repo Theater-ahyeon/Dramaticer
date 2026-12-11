@@ -1,7 +1,15 @@
-import type { LlmCacheBreakpoints, LlmMessage, LlmRole } from "./llm.js";
+import {
+	type CompiledAttachmentRef,
+	ESTIMATED_TOKENS_PER_IMAGE_ATTACHMENT,
+	type LlmCacheBreakpoints,
+	type LlmMessage,
+	type LlmRole,
+	estimateAttachmentTokens,
+} from "./llm.js";
 import type { CompiledZoneTokens, PrefixRebuildReason } from "./trace.js";
 
-export type { CompiledZoneTokens };
+export type { CompiledAttachmentRef, CompiledZoneTokens };
+export { ESTIMATED_TOKENS_PER_IMAGE_ATTACHMENT, estimateAttachmentTokens };
 
 /** `story_kv` 中滚动归档状态变更的单调版本号键（零 DDL 迁移冲突，供 context_pack O(1) 失效校验）。 */
 export const ROLLING_REVISION_KV_KEY = "context.rolling_revision";
@@ -15,6 +23,7 @@ export const COMPILED_TURN_IR_BRAND: unique symbol = Symbol(
 export interface CompiledPromptMessage {
 	readonly role: LlmRole;
 	readonly content: string;
+	readonly attachments?: readonly CompiledAttachmentRef[];
 }
 
 /** 历史区内置只追加场锚点块：仅在切场后的首条非空楼层之前插入，零破坏前序缓存。 */
@@ -35,6 +44,7 @@ export type CompiledHistoryBlock =
 			readonly nodeId: string;
 			readonly role: LlmRole;
 			readonly content: string;
+			readonly attachments?: readonly CompiledAttachmentRef[];
 			readonly viewCacheKey?: string;
 	  }
 	| SceneAnchorBlock;
@@ -151,6 +161,51 @@ const VALID_ROLES: ReadonlySet<string> = new Set([
 	"assistant",
 ]);
 
+function freezeAttachments(
+	attachments: readonly CompiledAttachmentRef[] | undefined,
+	label: string,
+): readonly CompiledAttachmentRef[] | undefined {
+	if (attachments === undefined || attachments.length === 0) return undefined;
+	return Object.freeze(
+		attachments.map((att, idx) => {
+			if (
+				typeof att.mediaId !== "string" ||
+				att.mediaId.length === 0 ||
+				typeof att.sha256 !== "string" ||
+				att.sha256.length === 0 ||
+				typeof att.mimeType !== "string" ||
+				att.mimeType.length === 0 ||
+				typeof att.filename !== "string"
+			) {
+				throw new Error(`${label}.attachments[${idx}] 字段不合法`);
+			}
+			return Object.freeze({
+				mediaId: att.mediaId,
+				sha256: att.sha256,
+				mimeType: att.mimeType,
+				filename: att.filename,
+			});
+		}),
+	);
+}
+
+function attachmentHashSuffix(
+	attachments: readonly CompiledAttachmentRef[] | undefined,
+): string {
+	if (attachments === undefined || attachments.length === 0) return "";
+	let out = "\u0001att";
+	for (const att of attachments) {
+		out += `\u0000${att.mediaId}\u0000${att.sha256}`;
+	}
+	return out;
+}
+
+function attachmentByteWeight(
+	attachments: readonly CompiledAttachmentRef[] | undefined,
+): number {
+	return estimateAttachmentTokens(attachments) * 4;
+}
+
 function freezePromptMessage(
 	message: CompiledPromptMessage,
 	label: string,
@@ -161,7 +216,12 @@ function freezePromptMessage(
 	if (typeof message.content !== "string") {
 		throw new Error(`${label} 的消息内容必须是字符串`);
 	}
-	return Object.freeze({ role: message.role, content: message.content });
+	const attachments = freezeAttachments(message.attachments, label);
+	return Object.freeze({
+		role: message.role,
+		content: message.content,
+		...(attachments === undefined ? {} : { attachments }),
+	});
 }
 
 const UTF8_ENCODER = new TextEncoder();
@@ -242,8 +302,10 @@ export function computePrefixZones(
 	let coldRaw = "";
 	let coldBytes = 0;
 	for (const m of coldPrefix) {
-		coldRaw += `${m.role}\u0000${m.content.length}\u0000${m.content}\u0000`;
-		coldBytes += utf8ByteLength(m.content);
+		const attSuffix = attachmentHashSuffix(m.attachments);
+		coldRaw += `${m.role}\u0000${m.content.length}\u0000${m.content}${attSuffix}\u0000`;
+		coldBytes +=
+			utf8ByteLength(m.content) + attachmentByteWeight(m.attachments);
 	}
 	let archiveRaw = "";
 	let archiveBytes = 0;
@@ -259,8 +321,12 @@ export function computePrefixZones(
 		archiveBlocks.push(Object.freeze({ id: a.id, hash, bytes }));
 	}
 	const historyFingerprints: CompiledHistoryBlockFingerprint[] =
-		historyBlocks.map((h) =>
-			Object.freeze({
+		historyBlocks.map((h) => {
+			const attSuffix =
+				h.kind === "scene-anchor" ? "" : attachmentHashSuffix(h.attachments);
+			const attBytes =
+				h.kind === "scene-anchor" ? 0 : attachmentByteWeight(h.attachments);
+			return Object.freeze({
 				nodeId: h.nodeId,
 				hash:
 					h.kind === "scene-anchor"
@@ -268,10 +334,13 @@ export function computePrefixZones(
 								`${h.kind}\u0000${h.sceneStartNodeId}\u0000${h.anchorHash}\u0000${h.role}\u0000${h.content}`,
 								16,
 							)
-						: hashDeterministicHex(`${h.role}\u0000${h.content}`, 16),
-				bytes: utf8ByteLength(h.content),
-			}),
-		);
+						: hashDeterministicHex(
+								`${h.role}\u0000${h.content}${attSuffix}`,
+								16,
+							),
+				bytes: utf8ByteLength(h.content) + attBytes,
+			});
+		});
 	return Object.freeze({
 		coldHash: hashDeterministicHex(coldRaw, 16),
 		coldBytes,
@@ -506,6 +575,13 @@ export function fingerprintColdPrefix(
 		feed("cold");
 		feed(m.role);
 		feed(m.content);
+		if (m.attachments !== undefined && m.attachments.length > 0) {
+			feed("attachments");
+			for (const att of m.attachments) {
+				feed(att.mediaId);
+				feed(att.sha256);
+			}
+		}
 	}
 	for (const a of chapterArchives) {
 		feed("archive");
@@ -522,6 +598,17 @@ export function fingerprintColdPrefix(
 		feed(h.nodeId);
 		feed(h.role);
 		feed(h.content);
+		if (
+			h.kind !== "scene-anchor" &&
+			h.attachments !== undefined &&
+			h.attachments.length > 0
+		) {
+			feed("attachments");
+			for (const att of h.attachments) {
+				feed(att.mediaId);
+				feed(att.sha256);
+			}
+		}
 	}
 	return `${(h1 >>> 0).toString(16).padStart(8, "0")}${(h2 >>> 0).toString(16).padStart(8, "0")}`;
 }
@@ -580,11 +667,16 @@ export function createCompiledTurnIR(
 						: { viewCacheKey: h.viewCacheKey }),
 				});
 			}
+			const attachments = freezeAttachments(
+				h.attachments,
+				`historyBlocks[${i}]`,
+			);
 			return Object.freeze({
 				...(h.kind === "floor" ? { kind: "floor" as const } : {}),
 				nodeId: h.nodeId,
 				role: h.role,
 				content: h.content,
+				...(attachments === undefined ? {} : { attachments }),
 				...(h.viewCacheKey === undefined
 					? {}
 					: { viewCacheKey: h.viewCacheKey }),
@@ -680,14 +772,29 @@ export function serializeCompiledTurnIR(
 		throw new Error("只能序列化由 createCompiledTurnIR 构造的 CompiledTurnIR");
 	}
 	const out: LlmMessage[] = [];
+	const pushCompiled = (msg: {
+		readonly role: LlmRole;
+		readonly content: string;
+		readonly attachments?: readonly CompiledAttachmentRef[];
+	}): void => {
+		out.push(
+			msg.attachments !== undefined && msg.attachments.length > 0
+				? { role: msg.role, content: msg.content, attachments: msg.attachments }
+				: { role: msg.role, content: msg.content },
+		);
+	};
 	for (const m of ir.coldPrefix) {
-		out.push({ role: m.role, content: m.content });
+		pushCompiled(m);
 	}
 	for (const archive of ir.chapterArchives) {
 		out.push({ role: "system", content: archive.content });
 	}
 	for (const block of ir.historyBlocks) {
-		out.push({ role: block.role, content: block.content });
+		pushCompiled(
+			block.kind === "scene-anchor"
+				? { role: block.role, content: block.content }
+				: block,
+		);
 	}
 	let lastUserIdx = -1;
 	for (let i = ir.hotSuffix.length - 1; i >= 0; i -= 1) {
@@ -698,21 +805,21 @@ export function serializeCompiledTurnIR(
 	}
 	if (ir.contract === null) {
 		for (const m of ir.hotSuffix) {
-			out.push({ role: m.role, content: m.content });
+			pushCompiled(m);
 		}
 	} else if (lastUserIdx === -1) {
 		for (const m of ir.hotSuffix) {
-			out.push({ role: m.role, content: m.content });
+			pushCompiled(m);
 		}
-		out.push({ role: ir.contract.role, content: ir.contract.content });
+		pushCompiled(ir.contract);
 	} else {
 		for (let i = 0; i < ir.hotSuffix.length; i += 1) {
 			if (i === lastUserIdx) {
-				out.push({ role: ir.contract.role, content: ir.contract.content });
+				pushCompiled(ir.contract);
 			}
 			const m = ir.hotSuffix[i];
 			if (m !== undefined) {
-				out.push({ role: m.role, content: m.content });
+				pushCompiled(m);
 			}
 		}
 	}

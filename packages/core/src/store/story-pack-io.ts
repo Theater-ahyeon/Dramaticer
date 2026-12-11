@@ -163,16 +163,33 @@ export function writeStoryPackDbSnapshot(
 		options,
 	);
 	// 1. 先创建故事记录（head_node_id 暂置 NULL，插入节点后再更新，满足 FK 与 stories_head_same_story）。
-	db.prepare(
-		"INSERT INTO stories (id, title, created_at, card_id, head_node_id, head_revision, archived_at) VALUES (?, ?, ?, ?, NULL, ?, ?)",
-	).run(
-		newStoryId,
-		title,
-		createdAt,
-		cardId,
-		snapshot.story.headRevision,
-		snapshot.story.archivedAt,
-	);
+	const hasEditRevision = (
+		db.pragma("table_info(stories)") as { readonly name: string }[]
+	).some((col) => col.name === "edit_revision");
+	if (hasEditRevision) {
+		db.prepare(
+			"INSERT INTO stories (id, title, created_at, card_id, head_node_id, head_revision, edit_revision, archived_at) VALUES (?, ?, ?, ?, NULL, ?, ?, ?)",
+		).run(
+			newStoryId,
+			title,
+			createdAt,
+			cardId,
+			snapshot.story.headRevision,
+			snapshot.story.editRevision ?? 0,
+			snapshot.story.archivedAt,
+		);
+	} else {
+		db.prepare(
+			"INSERT INTO stories (id, title, created_at, card_id, head_node_id, head_revision, archived_at) VALUES (?, ?, ?, ?, NULL, ?, ?)",
+		).run(
+			newStoryId,
+			title,
+			createdAt,
+			cardId,
+			snapshot.story.headRevision,
+			snapshot.story.archivedAt,
+		);
+	}
 
 	writeStoryPackPostStoryAssets(db, snapshot, newStoryId);
 
@@ -405,6 +422,34 @@ export function writeStoryPackDbSnapshot(
 					}
 				: {}),
 		});
+	}
+	if (tableExists(db, "node_flags")) {
+		for (const flag of snapshot.nodeFlags ?? []) {
+			const nodeId = remapVal(options.nodeIdMap, flag.node_id);
+			if (nodeId === null) continue;
+			insertRow(db, "node_flags", {
+				...flag,
+				story_id: newStoryId,
+				node_id: nodeId,
+			});
+		}
+	}
+	if (tableExists(db, "node_attachments")) {
+		for (const att of snapshot.nodeAttachments ?? []) {
+			const nodeId = remapVal(options.nodeIdMap, att.node_id);
+			if (nodeId === null) continue;
+			const rawMediaId = typeof att.media_id === "string" ? att.media_id : null;
+			const mediaId =
+				rawMediaId === null ? null : (mediaIdMap.get(rawMediaId) ?? rawMediaId);
+			if (mediaId === null) continue;
+			insertRow(db, "node_attachments", {
+				...att,
+				id: randomUUID(),
+				story_id: newStoryId,
+				node_id: nodeId,
+				media_id: mediaId,
+			});
+		}
 	}
 	for (const diff of snapshot.stateDiffs) {
 		const nodeId = remapVal(options.nodeIdMap, diff.node_id);

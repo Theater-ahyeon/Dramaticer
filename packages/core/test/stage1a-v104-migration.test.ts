@@ -107,7 +107,7 @@ describe("v104/v105 迁移与空库基线", () => {
 			expect(store.extensionDb.prepare("PRAGMA user_version").get()).toEqual({
 				user_version: LATEST_SCHEMA_VERSION,
 			});
-			expect(LATEST_SCHEMA_VERSION).toBe(105);
+			expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(105);
 
 			const existingTables = new Set(
 				(

@@ -17,9 +17,11 @@ import type {
 } from "../context/assembler.js";
 import type { ContextMessage } from "../context/template.js";
 import {
+	type CompiledAttachmentRef,
 	type CompiledHistoryBlock,
 	type SceneAnchorBlock,
 	computeSceneAnchorHash,
+	hashDeterministicHex,
 } from "../domain/compiled-turn.js";
 import { SCENE_BOUNDARY_LABELS, readSceneSegments } from "../ledger/scenes.js";
 import { reconcileRollingArchiveForNode } from "../memory/rolling-archive.js";
@@ -29,6 +31,8 @@ import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
 import type { TurnAssemblyCache } from "./turn-types.js";
 
 export interface HistorySlotProviderOptions {
+	/** 可选故事 id；用于精确限定隐藏楼层指纹作用域。 */
+	readonly storyId?: string;
 	/** 最多带最近多少楼，默认 20。 */
 	readonly limit?: number;
 	/** 块的 prompt 视图策略，默认省略更早楼层的显示类块。 */
@@ -50,8 +54,50 @@ export interface HistorySlotProviderOptions {
 export const DEFAULT_HISTORY_LIMIT = 20;
 
 export interface RawHistorySlotProviderOptions {
+	/** 可选故事 id；用于精确限定隐藏楼层指纹作用域。 */
+	readonly storyId?: string;
 	/** 最多带最近多少楼原文，默认 20。 */
 	readonly limit?: number;
+}
+
+function hiddenNodesFingerprint(store: StoryStore, storyId?: string): string {
+	const ids =
+		storyId !== undefined
+			? store.listHiddenNodeIdsForStory(storyId)
+			: store.listAllHiddenNodeIds();
+	if (ids.length === 0) return "";
+	return hashDeterministicHex(ids.join("\u0000"), 16);
+}
+
+function loadCompiledAttachmentsForNodes(
+	store: StoryStore,
+	nodeIds: readonly string[],
+): ReadonlyMap<string, readonly CompiledAttachmentRef[]> {
+	const byNode = store.listNodeAttachmentsForNodes(nodeIds);
+	if (byNode.size === 0) return new Map();
+	const mediaIds = new Set<string>();
+	for (const list of byNode.values()) {
+		for (const att of list) mediaIds.add(att.mediaId);
+	}
+	const blobsById = new Map(
+		store.listMediaBlobsByIds([...mediaIds]).map((b) => [b.id, b] as const),
+	);
+	const out = new Map<string, readonly CompiledAttachmentRef[]>();
+	for (const [nodeId, list] of byNode) {
+		const refs: CompiledAttachmentRef[] = [];
+		for (const att of list) {
+			const blob = blobsById.get(att.mediaId);
+			if (blob === undefined) continue;
+			refs.push({
+				mediaId: att.mediaId,
+				sha256: blob.sha256,
+				mimeType: att.mimeType,
+				filename: att.filename,
+			});
+		}
+		if (refs.length > 0) out.set(nodeId, refs);
+	}
+	return out;
 }
 
 /** 把路径上的最近若干楼经节点级视图缓存渲染成 prompt 视图，交给历史槽位。 */
@@ -69,19 +115,47 @@ export function createHistorySlotProvider(
 	const estimator = options.estimator ?? createTokenEstimator();
 	const policy = options.policy ?? DEFAULT_HISTORY_BLOCK_POLICY;
 	const recentRawFloors = options.recentRawFloors ?? DEFAULT_RECENT_RAW_FLOORS;
+	const basePackKeyFields = {
+		limit: explicitLimit ?? null,
+		policy: options.policy ?? null,
+		recentRawFloors: options.recentRawFloors ?? null,
+		customStripTags: options.customStripTags ?? null,
+		regexFingerprint: options.regexFingerprint ?? "",
+	};
 	return {
-		packKey: JSON.stringify({
-			limit: explicitLimit ?? null,
-			policy: options.policy ?? null,
-			recentRawFloors: options.recentRawFloors ?? null,
-			customStripTags: options.customStripTags ?? null,
-			regexFingerprint: options.regexFingerprint ?? "",
-		}),
+		get packKey(): string {
+			const hiddenFingerprint = hiddenNodesFingerprint(store, options.storyId);
+			return JSON.stringify(
+				hiddenFingerprint.length === 0
+					? basePackKeyFields
+					: { ...basePackKeyFields, hiddenFingerprint },
+			);
+		},
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
+			const hiddenNodeIds = new Set(
+				store.listHiddenNodeIdsForStory(request.storyId),
+			);
 			const customStripTags =
 				options.customStripTags ??
 				readStoryCustomStripTags(store, request.storyId);
+			const rawTokenEstimator = createPromptViewNodeTokenEstimator(
+				store,
+				request.storyId,
+				{
+					policy,
+					recentRawFloors,
+					customStripTags,
+					regexFingerprint: options.regexFingerprint,
+					estimator,
+					cache: options.viewCache,
+				},
+			);
+			const estimateNodeTokens =
+				hiddenNodeIds.size === 0
+					? rawTokenEstimator
+					: (...args: Parameters<typeof rawTokenEstimator>) =>
+							hiddenNodeIds.has(args[0].id) ? 0 : rawTokenEstimator(...args);
 			const cacheKey = `${request.nodeId}:${request.budgetTokens ?? ""}`;
 			const cachedReconciled = options.turnCache?.reconciledByKey.get(cacheKey);
 			const reconciled =
@@ -89,18 +163,7 @@ export function createHistorySlotProvider(
 				reconcileRollingArchiveForNode(store, request.storyId, request.nodeId, {
 					budgetTokens: request.budgetTokens,
 					estimator,
-					estimateNodeTokens: createPromptViewNodeTokenEstimator(
-						store,
-						request.storyId,
-						{
-							policy,
-							recentRawFloors,
-							customStripTags,
-							regexFingerprint: options.regexFingerprint,
-							estimator,
-							cache: options.viewCache,
-						},
-					),
+					estimateNodeTokens,
 				});
 			if (cachedReconciled === undefined) {
 				options.turnCache?.reconciledByKey.set(cacheKey, reconciled);
@@ -138,6 +201,9 @@ export function createHistorySlotProvider(
 			);
 
 			nodes.forEach((node, index) => {
+				if (hiddenNodeIds.has(node.id)) {
+					return;
+				}
 				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
 					return;
 				}
@@ -258,6 +324,10 @@ export function createHistorySlotProvider(
 				}
 			}
 
+			const attachmentsByNodeId = loadCompiledAttachmentsForNodes(
+				store,
+				renderedNodes.map((entry) => entry.node.id),
+			);
 			for (const entry of renderedNodes) {
 				const anchor = anchorByTargetId.get(entry.node.id);
 				if (anchor !== undefined) {
@@ -272,11 +342,13 @@ export function createHistorySlotProvider(
 						source: { kind: "scene", nodeId: entry.node.id },
 					});
 				}
+				const attachments = attachmentsByNodeId.get(entry.node.id);
 				messages.push({ role: entry.node.role, content: entry.text });
 				historyBlocks.push({
 					nodeId: entry.node.id,
 					role: entry.node.role,
 					content: entry.text,
+					...(attachments === undefined ? {} : { attachments }),
 					viewCacheKey: entry.viewCacheKey,
 				});
 				const floorNo = positions.get(entry.node.id) ?? 0;
@@ -319,9 +391,17 @@ export function createRawHistorySlotProvider(
 	}
 	const estimator = createTokenEstimator();
 	return {
-		packKey: `raw-history:${limit}`,
+		get packKey(): string {
+			const hiddenFingerprint = hiddenNodesFingerprint(store, options.storyId);
+			return hiddenFingerprint.length === 0
+				? `raw-history:${limit}`
+				: `raw-history:${limit}:h=${hiddenFingerprint}`;
+		},
 		provide(request): ContextSlotContent | null {
 			if (request.nodeId === null) return null;
+			const hiddenNodeIds = new Set(
+				store.listHiddenNodeIdsForStory(request.storyId),
+			);
 			const path = store.getPathToNode(request.nodeId);
 			const positions = new Map(
 				path.map((node, index) => [node.id, index + 1] as const),
@@ -333,16 +413,23 @@ export function createRawHistorySlotProvider(
 			const metadataByNodeId = store.listNodeMetadataForNodes(
 				windowNodes.map((node) => node.id),
 			);
+			const attachmentsByNodeId = loadCompiledAttachmentsForNodes(
+				store,
+				windowNodes.map((node) => node.id),
+			);
 			for (const node of windowNodes) {
+				if (hiddenNodeIds.has(node.id)) continue;
 				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
 					continue;
 				}
 				if (node.raw.trim().length === 0) continue;
+				const attachments = attachmentsByNodeId.get(node.id);
 				messages.push({ role: node.role, content: node.raw });
 				historyBlocks.push({
 					nodeId: node.id,
 					role: node.role,
 					content: node.raw,
+					...(attachments === undefined ? {} : { attachments }),
 					viewCacheKey: "raw",
 				});
 				const floorNo = positions.get(node.id) ?? 0;

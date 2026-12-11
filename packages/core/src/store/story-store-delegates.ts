@@ -53,6 +53,7 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	"updateContextTemplate",
 	"deleteContextTemplate",
 	"setStoryValue",
+	"bumpEditRevision",
 	"setAppValue",
 	// entities
 	"upsertEntity",
@@ -213,6 +214,10 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	// mediaBlobs
 	"putMediaBlob",
 	"deleteMediaBlob",
+	// nodeFlags & nodeAttachments
+	"setNodeFlags",
+	"addNodeAttachment",
+	"deleteNodeAttachment",
 	// writingPresets
 	"createWritingPreset",
 	"updateWritingPreset",
@@ -325,6 +330,8 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"findStoryUsingContextTemplate",
 		"getStoryValue",
 		"setStoryValue",
+		"getEditRevision",
+		"bumpEditRevision",
 		"getAppValue",
 		"setAppValue",
 	],
@@ -667,6 +674,21 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"listMediaBlobsByIds",
 		"deleteMediaBlob",
 		"readMediaBlobContent",
+	],
+	nodeFlags: [
+		"getNodeFlags",
+		"listNodeFlagsForStory",
+		"listHiddenNodeIdsForStory",
+		"listAllHiddenNodeIds",
+		"listNodeFlagsForNodes",
+		"setNodeFlags",
+	],
+	nodeAttachments: [
+		"addNodeAttachment",
+		"listNodeAttachments",
+		"listNodeAttachmentsForNodes",
+		"listNodeAttachmentsForStory",
+		"deleteNodeAttachment",
 	],
 	writingPresets: [
 		"listWritingPresets",
