@@ -15,7 +15,15 @@
  *     5. NoDrainDuringStagingReplay (server turns.isStoryBusy & core drainBackgroundJobs both yield during replay)
  *     6. NoTurnOverlapWithReplay (TurnCoordinator blocks both beginSession during replay & beginReplay during turn)
  *
- * Pass `--assert-all-fixed` to require all 6 protocol checks to pass (exits 1 if any fails).
+ * - D19 concurrent action interleavings verified 1-to-1 against live compiled code:
+ *     7. BranchFromHere (editNodeKeepDownstream / setHead during staging aborts replay via CAS)
+ *     8. EditRevisionCas (stale expectedEditRevision -> CasConflictError; active staging -> ReplayConflictError)
+ *     9. UndoPointerMove (setHead with stale expectedRevision rejected via CasConflictError without moving head)
+ *    10. QueueAutoSend (TurnCoordinator blocks queued follow-up send from overlapping active staging replay)
+ *    11. AdoptAndLock (staging replay blocks state lock; outside replay rewrite + lock survives future replay)
+ *    12. BurstFinal (multi-floor burst coalesced schedule/drain yields during staging replay, runs after)
+ *
+ * Pass `--assert-all-fixed` to require all protocol checks to pass (exits 1 if any fails).
  */
 import assert from "node:assert/strict";
 import path from "node:path";
@@ -34,11 +42,14 @@ const turnsUrl = pathToFileURL(
 
 const {
 	StoryStore,
+	appendReversePlayerEdit,
 	drainBackgroundJobs,
+	editNodeKeepDownstream,
 	editState,
 	isCasConflictError,
 	isReplayConflictError,
 	replayBackgroundFromNode,
+	rewriteFloorSegment,
 	stateTargetOf,
 } = await import(coreUrl);
 const { BackgroundScheduler } = await import(bgUrl);
@@ -677,6 +688,445 @@ async function checkNoTurnOverlapWithReplay() {
 	};
 }
 
+/** D19-1: BranchFromHere (editNodeKeepDownstream / setHead) aborts staging replay via CAS. */
+async function checkD19BranchFromHere() {
+	const store = StoryStore.open(":memory:");
+	const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+	const gate = Promise.withResolvers();
+	const reached = Promise.withResolvers();
+	let callIdx = 0;
+
+	const client = {
+		async complete(request) {
+			callIdx += 1;
+			const isSettle = (request.messages[0]?.content ?? "").includes("结算器");
+			if (callIdx === 3 && isSettle) {
+				reached.resolve();
+				await gate.promise;
+			}
+			if (isSettle) {
+				const nodeId = callIdx === 1 ? n1.id : n2.id;
+				return okResult(
+					JSON.stringify([
+						{
+							nodeId,
+							diffs:
+								callIdx === 1
+									? [
+											{
+												path: ["mvu", "hp"],
+												op: "set",
+												value: 42,
+												confidence: 0.9,
+												reason: "staged N1 write",
+											},
+										]
+									: [],
+							conflicts: [],
+							beatCompleted: false,
+						},
+					]),
+				);
+			}
+			return okResult("[]");
+		},
+	};
+
+	const replayPromise = replayBackgroundFromNode({
+		store,
+		client,
+		storyId,
+		startNodeId: n1.id,
+	});
+	await reached.promise;
+
+	const revBefore = store.getHeadState(storyId).headRevision;
+	const cloned = editNodeKeepDownstream(store, {
+		storyId,
+		nodeId: n1.id,
+		raw: "分支克隆改写的第一楼回复。",
+	});
+	gate.resolve();
+
+	let caughtCas = false;
+	try {
+		await replayPromise;
+	} catch (error) {
+		caughtCas = isCasConflictError(error);
+	}
+	const committedRuns = store
+		.listReplayRuns(storyId, 10)
+		.filter((r) => r.status === "committed").length;
+	const stagingCleared = store.getActiveStagingReplay(storyId) === null;
+	store.close();
+	const holds =
+		cloned.headRevision > revBefore &&
+		caughtCas &&
+		committedRuns === 0 &&
+		stagingCleared;
+	return {
+		property: "D19:BranchFromHere",
+		holds,
+		caughtCas,
+		committedRuns,
+		stagingCleared,
+	};
+}
+
+/** D19-2: EditRevisionCas (stale expectedEditRevision -> CAS 409; staging replay -> ReplayConflictError). */
+async function checkD19EditRevisionCas() {
+	const store = StoryStore.open(":memory:");
+	const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+	editState(store, storyId, n2.id, ["mvu", "hp"], 100);
+	const edit2 = editState(store, storyId, n2.id, ["mvu", "hp"], 200);
+	const editRevBefore = store.getEditRevision(storyId);
+	const editCountBefore = store.listPlayerEdits(storyId).length;
+
+	// 1. Stale expectedEditRevision must throw CasConflictError with zero mutation
+	let staleCaughtCas = false;
+	try {
+		appendReversePlayerEdit(store, {
+			storyId,
+			editId: edit2.id,
+			expectedEditRevision: editRevBefore - 1,
+		});
+	} catch (error) {
+		staleCaughtCas = isCasConflictError(error);
+	}
+	const unchangedAfterStale =
+		store.getEditRevision(storyId) === editRevBefore &&
+		store.listPlayerEdits(storyId).length === editCountBefore;
+
+	// 2. Active staging replay must reject even matching expectedEditRevision with ReplayConflictError
+	const gate = Promise.withResolvers();
+	const reached = Promise.withResolvers();
+	let callIdx = 0;
+	const client = {
+		async complete(request) {
+			callIdx += 1;
+			const isSettle = (request.messages[0]?.content ?? "").includes("结算器");
+			if (callIdx === 3 && isSettle) {
+				reached.resolve();
+				await gate.promise;
+			}
+			if (isSettle) {
+				const nodeId = callIdx === 1 ? n1.id : n2.id;
+				return okResult(
+					JSON.stringify([
+						{ nodeId, diffs: [], conflicts: [], beatCompleted: false },
+					]),
+				);
+			}
+			return okResult("[]");
+		},
+	};
+	const replayPromise = replayBackgroundFromNode({
+		store,
+		client,
+		storyId,
+		startNodeId: n1.id,
+	});
+	await reached.promise;
+
+	let stagingCaughtReplayConflict = false;
+	try {
+		appendReversePlayerEdit(store, {
+			storyId,
+			editId: edit2.id,
+			expectedEditRevision: editRevBefore,
+		});
+	} catch (error) {
+		stagingCaughtReplayConflict = isReplayConflictError(error);
+	}
+	const unchangedAfterStaging =
+		store.getEditRevision(storyId) === editRevBefore &&
+		store.listPlayerEdits(storyId).length === editCountBefore;
+
+	gate.resolve();
+	const replayRes = await replayPromise;
+	const undone = appendReversePlayerEdit(store, {
+		storyId,
+		editId: edit2.id,
+		expectedEditRevision: editRevBefore,
+	});
+	const hpAfterUndo = store.getStateSnapshot(n2.id).state?.mvu?.hp;
+	store.close();
+
+	const holds =
+		staleCaughtCas &&
+		unchangedAfterStale &&
+		stagingCaughtReplayConflict &&
+		unchangedAfterStaging &&
+		replayRes.status === "committed" &&
+		undone.reverseEdit.source === "restore" &&
+		undone.editRevision === editRevBefore + 1 &&
+		hpAfterUndo === 100;
+	return {
+		property: "D19:EditRevisionCas",
+		holds,
+		staleCaughtCas,
+		stagingCaughtReplayConflict,
+		hpAfterUndo,
+	};
+}
+
+/** D19-3: UndoPointerMove rejects via CAS when head moved concurrently. */
+async function checkD19UndoPointerMove() {
+	const store = StoryStore.open(":memory:");
+	const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+	const captured = store.getHeadState(storyId);
+	const newer = store.appendNode({
+		storyId,
+		parentId: n2.id,
+		role: "user",
+		raw: "并发新回合",
+	});
+	const afterMove = store.getHeadState(storyId);
+
+	let caughtCas = false;
+	try {
+		store.setHead(storyId, n1.id, {
+			expectedHeadId: captured.headNodeId,
+			expectedRevision: captured.headRevision,
+		});
+	} catch (error) {
+		caughtCas = isCasConflictError(error);
+	}
+	const headPreserved =
+		store.getHead(storyId)?.id === newer.id &&
+		store.getHeadState(storyId).headRevision === afterMove.headRevision;
+	const moved = store.setHead(storyId, n1.id, {
+		expectedHeadId: afterMove.headNodeId,
+		expectedRevision: afterMove.headRevision,
+	});
+	store.close();
+	const holds = caughtCas && headPreserved && moved.id === n1.id;
+	return {
+		property: "D19:UndoPointerMove",
+		holds,
+		caughtCas,
+		headPreserved,
+	};
+}
+
+/** D19-4: QueueAutoSend / TurnCoordinator mutual exclusion prevents overlap with active replay. */
+async function checkD19QueueAutoSend() {
+	const turns = new TurnCoordinator();
+	const storyId = "story-d19-queue";
+
+	// 1. Active foreground turn starts; player queues a follow-up message.
+	const turn1 = turns.beginSession(storyId);
+	assert.ok(turn1 !== null);
+	// While turn1 is active, queued auto-send cannot start yet.
+	const queuedDuringTurn1 = turns.beginSession(storyId);
+	assert.equal(queuedDuringTurn1, null);
+
+	// 2. turn1 finishes; a staging replay acquires TurnCoordinator before queued send fires.
+	turn1.finish("completed");
+	const replaySession = turns.beginReplay(storyId, {
+		meta: { startNodeId: "n1" },
+	});
+	assert.ok(replaySession !== null);
+
+	// 3. Queued auto-send attempts beginSession -> must be rejected (null) with zero overlap!
+	const queuedDuringReplay = turns.beginSession(storyId);
+	const overlap =
+		queuedDuringReplay !== null ||
+		(turns.isActive(storyId) && turns.replay.isActive(storyId));
+
+	// 4. Once replay finishes, queued auto-send can run and blocks any concurrent replay.
+	replaySession.finish("completed");
+	const queuedAfterReplay = turns.beginSession(storyId);
+	const replayDuringQueued =
+		queuedAfterReplay !== null
+			? turns.beginReplay(storyId, { meta: { startNodeId: "n1" } })
+			: null;
+	queuedAfterReplay?.finish("completed");
+
+	const holds =
+		queuedDuringTurn1 === null &&
+		queuedDuringReplay === null &&
+		!overlap &&
+		queuedAfterReplay !== null &&
+		replayDuringQueued === null;
+	return {
+		property: "D19:QueueAutoSend",
+		holds,
+		overlap,
+		queuedAfterReplayStarted: queuedAfterReplay !== null,
+		replayBlockedDuringQueued: replayDuringQueued === null,
+	};
+}
+
+/** D19-5: AdoptAndLock rejected during staging replay; outside replay bumps headRev/editRev cleanly. */
+async function checkD19AdoptAndLock() {
+	const store = StoryStore.open(":memory:");
+	const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+	const gate = Promise.withResolvers();
+	const reached = Promise.withResolvers();
+	let callIdx = 0;
+
+	const client = {
+		async complete(request) {
+			callIdx += 1;
+			const isSettle = (request.messages[0]?.content ?? "").includes("结算器");
+			if (callIdx === 3 && isSettle) {
+				reached.resolve();
+				await gate.promise;
+			}
+			if (isSettle) {
+				const nodeId = callIdx === 1 ? n1.id : n2.id;
+				return okResult(
+					JSON.stringify([
+						{ nodeId, diffs: [], conflicts: [], beatCompleted: false },
+					]),
+				);
+			}
+			return okResult("[]");
+		},
+	};
+	const replayPromise = replayBackgroundFromNode({
+		store,
+		client,
+		storyId,
+		startNodeId: n1.id,
+	});
+	await reached.promise;
+
+	let lockRejectedDuringReplay = false;
+	try {
+		editState(store, storyId, n2.id, ["mvu", "hp"], 777);
+	} catch (error) {
+		lockRejectedDuringReplay = isReplayConflictError(error);
+	}
+	gate.resolve();
+	await replayPromise;
+
+	const headRevBefore = store.getHeadState(storyId).headRevision;
+	const editRevBefore = store.getEditRevision(storyId);
+	const rewritten = await rewriteFloorSegment({
+		store,
+		client: {
+			async complete() {
+				return okResult("沈砚改道走向灯火深处。");
+			},
+		},
+		storyId,
+		nodeId: n2.id,
+		quote: "沈砚继续前进。",
+		instruction: "改成走向灯火深处",
+		mode: "replace",
+		persistWill: false,
+	});
+	editState(store, storyId, rewritten.node.id, ["mvu", "hp"], 777);
+	const headRevAfter = store.getHeadState(storyId).headRevision;
+	const editRevAfter = store.getEditRevision(storyId);
+	const hpAfter = store.getStateSnapshot(rewritten.node.id).state?.mvu?.hp;
+	store.close();
+
+	const holds =
+		lockRejectedDuringReplay &&
+		rewritten.node.id !== n2.id &&
+		headRevAfter === headRevBefore + 1 &&
+		editRevAfter === editRevBefore + 1 &&
+		hpAfter === 777;
+	return {
+		property: "D19:AdoptAndLock",
+		holds,
+		lockRejectedDuringReplay,
+		headRevBumped: headRevAfter === headRevBefore + 1,
+		editRevBumped: editRevAfter === editRevBefore + 1,
+		hpAfter,
+	};
+}
+
+/** D19-6: BurstFinal coalesced drain does not run during staging replay, drains once replay ends. */
+async function checkD19BurstFinal() {
+	const store = StoryStore.open(":memory:");
+	const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+	const b1 = store.appendNode({
+		storyId,
+		parentId: n2.id,
+		role: "assistant",
+		raw: "群聊接力 1",
+	});
+	store.appendNode({
+		storyId,
+		parentId: b1.id,
+		role: "assistant",
+		raw: "群聊接力 2",
+	});
+
+	const turns = new TurnCoordinator();
+	const replaySession = turns.beginReplay(storyId, {
+		meta: { startNodeId: n1.id },
+	});
+	assert.ok(replaySession !== null);
+
+	let handlerCalls = 0;
+	const scheduler = new BackgroundScheduler({
+		store,
+		runtime: {
+			async get() {
+				return {
+					backgroundClient: {
+						async complete() {
+							return okResult("[]");
+						},
+					},
+					plannerClient: null,
+					embedder: null,
+				};
+			},
+		},
+		createRegistry: () =>
+			new Map([
+				[
+					"settle",
+					{
+						kind: "settle",
+						tier: "gap",
+						enqueue: "confirmed",
+						priority: 100,
+						usesLlm: false,
+						async handler() {
+							handlerCalls += 1;
+						},
+					},
+				],
+			]),
+		isStoryBusy: (id) => turns.isStoryBusy(id),
+		log: () => {},
+	});
+
+	store.enqueueMissingBackgroundJobs({
+		storyId,
+		kinds: ["settle"],
+		conditions: { settle: "confirmed" },
+	});
+	// Repeated burst schedule calls while staging replay is active -> must coalesce and yield!
+	scheduler.schedule(storyId);
+	scheduler.schedule(storyId);
+	await scheduler.waitForIdle();
+	const skippedDuringReplay = handlerCalls === 0;
+
+	// Finish replay -> burstFinal drains cleanly
+	replaySession.finish("completed");
+	scheduler.schedule(storyId);
+	await scheduler.waitForIdle();
+	const ranAfterReplay = handlerCalls > 0;
+	await scheduler.close();
+	store.close();
+
+	return {
+		property: "D19:BurstFinal",
+		holds: skippedDuringReplay && ranAfterReplay,
+		skippedDuringReplay,
+		ranAfterReplay,
+		handlerCalls,
+	};
+}
+
 const assertAllFixed = process.argv.includes("--assert-all-fixed");
 
 const guards = [
@@ -690,6 +1140,12 @@ const findings = [
 	await checkAbortOutcomeHonest(),
 	await checkNoDrainDuringReplay(),
 	await checkNoTurnOverlapWithReplay(),
+	await checkD19BranchFromHere(),
+	await checkD19EditRevisionCas(),
+	await checkD19UndoPointerMove(),
+	await checkD19QueueAutoSend(),
+	await checkD19AdoptAndLock(),
+	await checkD19BurstFinal(),
 ];
 
 console.log(JSON.stringify({ guards, findings }, null, 2));

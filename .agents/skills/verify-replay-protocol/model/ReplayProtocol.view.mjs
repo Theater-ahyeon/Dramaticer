@@ -1,4 +1,4 @@
-export const title = "Dramaticer Background Replay and Concurrent Story State";
+export const title = "Dramaticer Background Replay and Concurrent Story State (D19)";
 
 export const colors = {
 	idle: "blue",
@@ -16,13 +16,22 @@ export function group(v) {
 
 export function state(v) {
 	const tags = [];
-	if (v.turnActive) tags.push("turn active");
+	if (v.turnActive) {
+		tags.push(v.turnSource === "queued" ? "queued turn active" : "turn active");
+	}
+	if (v.queuedMsg === "queued") tags.push("message queued");
+	if (v.burstState === "inBurst") tags.push("burst in progress");
+	if (v.burstState === "finalReady") tags.push("burst ready to drain");
 	if (v.replayAborted && v.replayPc !== "done") tags.push("abort requested");
 	if (v.drainRanDuringReplay) tags.push("drain overlapped");
 
 	let base;
 	if (v.replayPc === "idle") {
-		base = v.turnActive ? "Foreground turn running" : "Idle";
+		base = v.turnActive
+			? v.turnSource === "queued"
+				? "Queued turn running"
+				: "Foreground turn running"
+			: "Idle";
 		if (v.turnActive) tags.shift();
 	} else if (v.replayPc === "routeChecked") {
 		base = "Replay awaiting client";
@@ -79,6 +88,26 @@ export function step(action, _from, to) {
 			return "foreground turn finishes";
 		case "BackgroundDrainRun":
 			return "scheduler drains background jobs";
+		case "BranchFromHere":
+			return "branch switch advances headRev";
+		case "QueueMessage":
+			return "player queues follow-up message during turn";
+		case "QueueAutoSend":
+			return to.turnActive
+				? "queued message auto-sends after turn"
+				: "queued auto-send rejected (replay active)";
+		case "AdoptAndLock":
+			return "adopt rewritten sibling and lock state";
+		case "UndoPointerMove":
+			return "Ctrl+Z tree pointer move (CAS checked)";
+		case "EditRevisionCas":
+			return "reverse player_edit undo (editRevision CAS checked)";
+		case "BurstStep":
+			return "group-chat burst appends floors";
+		case "BurstComplete":
+			return "group-chat burst completes (awaiting coalesced drain)";
+		case "BurstFinal":
+			return "coalesced burstFinal background drain runs";
 		case "Done":
 			return null;
 		default:
