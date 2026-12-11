@@ -76,11 +76,16 @@ export type {
 	AppendNodeInput,
 	ChunkSearchMatch,
 	ChunkVectorForNode,
+	CreateNodeAttachmentInput,
 	CreateStoryInput,
 	ListEntitiesOptions,
+	NodeAttachmentRecord,
+	NodeFlagsRecord,
 	RecordEventExtractionsInput,
 	ResolveEntitiesOptions,
 	SearchChunksOptions,
+	SetNodeFlagsResult,
+	UpdateNodeFlagsInput,
 } from "./store/story-store.js";
 export { SqliteLedgerDiffsPort } from "./store/ports/ledger-diffs-port.js";
 export { SqliteNodesPort } from "./store/ports/nodes-port.js";

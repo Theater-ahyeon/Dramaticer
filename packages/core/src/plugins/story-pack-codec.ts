@@ -371,6 +371,8 @@ export function exportStoryPack(
 	);
 
 	const metaByNode = oneByKey(snap.nodeMetadata, "node_id");
+	const flagsByNode = oneByKey(snap.nodeFlags ?? [], "node_id");
+	const attachmentsByNode = groupByKey(snap.nodeAttachments ?? [], "node_id");
 	const diffsByNode = groupByKey(snap.stateDiffs, "node_id");
 	const settleByNode = oneByKey(snap.ledgerSettlements, "node_id");
 	const cardsByNode = groupByKey(snap.ledgerChangeCards, "source_node_id");
@@ -400,9 +402,13 @@ export function exportStoryPack(
 			.filter((q): q is RawSqlRow => q !== undefined);
 		const sectionExtras = timelineExtrasByNodeId[nid] ?? {};
 		const wikiRevs = wikiRevByNode.get(nid) ?? [];
+		const nodeFlags = flagsByNode.get(nid) ?? null;
+		const nodeAttachments = attachmentsByNode.get(nid) ?? [];
 		return JSON.stringify({
 			node,
 			metadata: metaByNode.get(nid) ?? null,
+			...(nodeFlags === null ? {} : { nodeFlags }),
+			...(nodeAttachments.length > 0 ? { nodeAttachments } : {}),
 			stateDiffs: diffsByNode.get(nid) ?? [],
 			ledgerSettlement: settleByNode.get(nid) ?? null,
 			ledgerChangeCards: cardsByNode.get(nid) ?? [],
@@ -570,6 +576,8 @@ export function importStoryPack(
 
 	const nodes: RawSqlRow[] = [];
 	const nodeMetadata: RawSqlRow[] = [];
+	const nodeFlags: RawSqlRow[] = [];
+	const nodeAttachments: RawSqlRow[] = [];
 	const stateDiffs: RawSqlRow[] = [];
 	const ledgerSettlements: RawSqlRow[] = [];
 	const ledgerChangeCards: RawSqlRow[] = [];
@@ -606,6 +614,10 @@ export function importStoryPack(
 			if (rec.metadata && typeof rec.metadata === "object") {
 				nodeMetadata.push(rec.metadata as RawSqlRow);
 			}
+			if (rec.nodeFlags && typeof rec.nodeFlags === "object") {
+				nodeFlags.push(rec.nodeFlags as RawSqlRow);
+			}
+			nodeAttachments.push(...asArray(rec.nodeAttachments));
 			stateDiffs.push(...asArray(rec.stateDiffs));
 			if (rec.ledgerSettlement && typeof rec.ledgerSettlement === "object") {
 				ledgerSettlements.push(rec.ledgerSettlement as RawSqlRow);
@@ -753,6 +765,8 @@ export function importStoryPack(
 			openingCandidates: asArray(world.openingCandidates),
 			nodes,
 			nodeMetadata,
+			nodeFlags,
+			nodeAttachments,
 			stateDiffs,
 			ledgerSettlements,
 			ledgerChangeCards,

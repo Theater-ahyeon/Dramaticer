@@ -83,6 +83,7 @@ import {
 import { handlePersonasRoute } from "./routes-personas.js";
 import { handleGlobalPluginsRoute } from "./routes-plugins.js";
 import { handlePresetsRoute } from "./routes-presets.js";
+import { handleRpActionsRoute } from "./routes-rp-actions.js";
 import {
 	handleStoryRender,
 	handleStorySandboxRoute,
@@ -812,6 +813,9 @@ export async function handleApiRequest(
 			await handleTemplate(req, res, method, options, second);
 			return;
 		}
+	}
+	if (await handleRpActionsRoute(req, res, url, method, parts, options)) {
+		return;
 	}
 	throw new HttpError(404, "not_found", "没有这个接口");
 }

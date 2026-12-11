@@ -7,6 +7,7 @@ import type {
 } from "../store/story-pack-snapshot.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { Story } from "../timeline.js";
+import { remapCheckpointRecords, remapPlayerEditRow } from "./clone-subtree.js";
 
 /** 分叉故事在 `story_kv` 中记录父故事回链的键名（零 DDL 迁移，随故事包备份导出）。 */
 export const STORY_FORK_ORIGIN_KV_KEY = "story.fork_origin";
@@ -246,35 +247,6 @@ function clearOffPathNodeId(
 	return id !== null && pathNodeIds.has(id) ? id : null;
 }
 
-function remapPlayerEditRow(
-	row: RawSqlRow,
-	nodeIdMap: ReadonlyMap<string, string>,
-	entityIdMap: ReadonlyMap<string, string>,
-): RawSqlRow {
-	const kind = typeof row.kind === "string" ? row.kind : "";
-	const rawTarget = typeof row.target === "string" ? row.target : "";
-	if (kind === "wiki") {
-		const sep = rawTarget.indexOf("|");
-		if (sep > 0) {
-			const pageId = rawTarget.slice(0, sep);
-			const remappedPageId = entityIdMap.get(pageId);
-			if (remappedPageId !== undefined) {
-				return {
-					...row,
-					target: `${remappedPageId}${rawTarget.slice(sep)}`,
-				};
-			}
-		}
-	}
-	if (kind === "summary") {
-		const remappedNodeId = nodeIdMap.get(rawTarget);
-		if (remappedNodeId !== undefined) {
-			return { ...row, target: remappedNodeId };
-		}
-	}
-	return row;
-}
-
 function filterAndRemapStoryKv(
 	rows: readonly RawSqlRow[],
 	pathNodeIds: ReadonlySet<string>,
@@ -300,14 +272,11 @@ function filterAndRemapStoryKv(
 				continue;
 			}
 			const existing = parseStoryCheckpointsValue(parsed);
-			const remapped: Record<string, StoryCheckpoint> = {};
+			const filteredExisting: Record<string, StoryCheckpoint> = {};
 			for (const [oldNodeId, cp] of Object.entries(existing)) {
-				if (!pathNodeIds.has(oldNodeId)) continue;
-				const newNodeId = nodeIdMap.get(oldNodeId);
-				if (newNodeId !== undefined) {
-					remapped[newNodeId] = cp;
-				}
+				if (pathNodeIds.has(oldNodeId)) filteredExisting[oldNodeId] = cp;
 			}
+			const remapped = remapCheckpointRecords(filteredExisting, nodeIdMap);
 			if (Object.keys(remapped).length > 0) {
 				out.push({
 					...row,
@@ -374,6 +343,26 @@ function buildFilteredForkSnapshot(
 						}
 					: row,
 			),
+		nodeFlags: onNodePath(snapshot.nodeFlags),
+		nodeAttachments: onNodePath(snapshot.nodeAttachments),
+		sandboxStorage: snapshot.sandboxStorage
+			.filter(
+				(item) =>
+					item.nodeId === null ||
+					item.nodeId === undefined ||
+					pathNodeIds.has(item.nodeId),
+			)
+			.map((item) => {
+				if (item.nodeId === null || item.nodeId === undefined) return item;
+				const mappedId = nodeIdMap.get(item.nodeId);
+				if (mappedId === undefined || !item.key.includes(item.nodeId)) {
+					return item;
+				}
+				return {
+					...item,
+					key: item.key.replaceAll(item.nodeId, mappedId),
+				};
+			}),
 		stateDiffs: onNodePath(snapshot.stateDiffs),
 		ledgerSettlements: onNodePath(snapshot.ledgerSettlements),
 		ledgerChangeCards: snapshot.ledgerChangeCards.filter((row) =>

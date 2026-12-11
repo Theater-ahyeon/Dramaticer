@@ -16,6 +16,8 @@ import type { LoreLibrariesRepo } from "./repos/lore-libraries.js";
 import type { LoreRepo } from "./repos/lore.js";
 import type { MediaBlobsRepo } from "./repos/media-blobs.js";
 import type { MemoryRepo } from "./repos/memory.js";
+import type { NodeAttachmentsRepo } from "./repos/node-attachments.js";
+import type { NodeFlagsRepo } from "./repos/node-flags.js";
 import type { NodesRepo } from "./repos/nodes.js";
 import type { OpeningsRepo } from "./repos/openings.js";
 import type { OutlineRepo } from "./repos/outline.js";
@@ -60,6 +62,8 @@ export interface Repos {
 	readonly textTransforms: TextTransformsRepo;
 	readonly storyCastMembers: StoryCastMembersRepo;
 	readonly mediaBlobs: MediaBlobsRepo;
+	readonly nodeFlags: NodeFlagsRepo;
+	readonly nodeAttachments: NodeAttachmentsRepo;
 	readonly writingPresets: WritingPresetsRepo;
 	readonly usage: UsageRepo;
 }
@@ -94,6 +98,8 @@ export type StoryStoreMethods = Pick<
 	| "findStoryUsingContextTemplate"
 	| "getStoryValue"
 	| "setStoryValue"
+	| "getEditRevision"
+	| "bumpEditRevision"
 	| "getAppValue"
 	| "setAppValue"
 > &
@@ -435,5 +441,22 @@ export type StoryStoreMethods = Pick<
 		| "listMediaBlobsByIds"
 		| "deleteMediaBlob"
 		| "readMediaBlobContent"
+	> &
+	Pick<
+		NodeFlagsRepo,
+		| "getNodeFlags"
+		| "listNodeFlagsForStory"
+		| "listHiddenNodeIdsForStory"
+		| "listAllHiddenNodeIds"
+		| "listNodeFlagsForNodes"
+		| "setNodeFlags"
+	> &
+	Pick<
+		NodeAttachmentsRepo,
+		| "addNodeAttachment"
+		| "listNodeAttachments"
+		| "listNodeAttachmentsForNodes"
+		| "listNodeAttachmentsForStory"
+		| "deleteNodeAttachment"
 	> &
 	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;

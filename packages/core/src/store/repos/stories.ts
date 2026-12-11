@@ -1,6 +1,7 @@
 // StoriesRepo：故事、媒体、插件安装、故事设置与上下文模板仓储。
 import { randomUUID } from "node:crypto";
 import type { PluginInstallationRecord } from "../../domain/card-dependencies.js";
+import { CasConflictError } from "../../domain/cas.js";
 import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../../domain/context.js";
 import {
 	EMPTY_FEATURE_SWITCH_OVERRIDES,
@@ -574,6 +575,68 @@ export class StoriesRepo extends StoreRepo {
 
 	setStoryValue(storyId: string, key: string, value: JsonValue | null): void {
 		setStoryValue(this.db, storyId, key, value);
+	}
+
+	/** 读取故事非树写操作修订号（edit_revision，独立于 head_revision）。 */
+	getEditRevision(storyId: string): number {
+		assertNonEmptyString(storyId, "故事 id");
+		const row = this.db
+			.prepare("SELECT edit_revision FROM stories WHERE id = ?")
+			.get(storyId) as { readonly edit_revision: number } | undefined;
+		if (row === undefined) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		return row.edit_revision;
+	}
+
+	/** 原子校验可选 expectedEditRevision 并递增 stories.edit_revision（不改动 head_revision）。 */
+	bumpEditRevision(storyId: string, expectedEditRevision?: number): number {
+		assertNonEmptyString(storyId, "故事 id");
+		if (expectedEditRevision !== undefined) {
+			if (!Number.isInteger(expectedEditRevision) || expectedEditRevision < 0) {
+				throw new Error("expectedEditRevision 必须是非负整数");
+			}
+			const info = this.db
+				.prepare(
+					"UPDATE stories SET edit_revision = edit_revision + 1 WHERE id = ? AND edit_revision = ?",
+				)
+				.run(storyId, expectedEditRevision);
+			if (info.changes !== 1) {
+				const row = this.db
+					.prepare(
+						"SELECT head_node_id, edit_revision FROM stories WHERE id = ?",
+					)
+					.get(storyId) as
+					| {
+							readonly head_node_id: string | null;
+							readonly edit_revision: number;
+					  }
+					| undefined;
+				if (row === undefined) {
+					throw new Error(`故事不存在：${storyId}`);
+				}
+				throw new CasConflictError(
+					{
+						code: "CAS_CONFLICT",
+						storyId,
+						actualHeadId: row.head_node_id,
+						expectedRevision: expectedEditRevision,
+						actualRevision: row.edit_revision,
+					},
+					`故事 ${storyId} 的 editRevision 发生并发冲突：期望 ${expectedEditRevision}，实际 ${row.edit_revision}`,
+				);
+			}
+			return expectedEditRevision + 1;
+		}
+		const info = this.db
+			.prepare(
+				"UPDATE stories SET edit_revision = edit_revision + 1 WHERE id = ?",
+			)
+			.run(storyId);
+		if (info.changes !== 1) {
+			throw new Error(`故事不存在：${storyId}`);
+		}
+		return this.getEditRevision(storyId);
 	}
 
 	/** 宿主级全局键值（如全局插件默认开关），统一随 SQLite 主库持久化与备份。 */

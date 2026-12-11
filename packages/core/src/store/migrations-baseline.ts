@@ -4,7 +4,7 @@ import { BASELINE_TAIL_STATEMENTS } from "./migrations-baseline-tail.js";
 import { ASSET_TABLE_BASELINE_STATEMENTS } from "./migrations-v100.js";
 
 export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
-	"CREATE TABLE stories (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, head_node_id TEXT REFERENCES nodes(id), archived_at TEXT, head_revision INTEGER NOT NULL DEFAULT 0 CHECK (head_revision >= 0), card_id TEXT) STRICT",
+	"CREATE TABLE stories (id TEXT PRIMARY KEY, title TEXT NOT NULL, created_at TEXT NOT NULL, head_node_id TEXT REFERENCES nodes(id), archived_at TEXT, head_revision INTEGER NOT NULL DEFAULT 0 CHECK (head_revision >= 0), card_id TEXT, edit_revision INTEGER NOT NULL DEFAULT 0 CHECK (edit_revision >= 0)) STRICT",
 	`CREATE TRIGGER stories_head_same_story BEFORE UPDATE OF head_node_id ON stories WHEN NEW.head_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.head_node_id), '') <> NEW.id BEGIN SELECT RAISE(ABORT, 'head 节点必须存在且属于同一个故事'); END`,
 	`CREATE TABLE nodes (row_id INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, story_id TEXT NOT NULL REFERENCES stories(id), parent_id TEXT REFERENCES nodes(id), role TEXT NOT NULL CHECK (role IN ('system', 'user', 'assistant')), raw TEXT NOT NULL, created_at TEXT NOT NULL) STRICT`,
 	"CREATE INDEX nodes_story_idx ON nodes(story_id)",

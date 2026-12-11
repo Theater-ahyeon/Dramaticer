@@ -96,6 +96,46 @@ const STORY_CAST_MEMBERS_STATEMENTS: readonly string[] = [
 	BEGIN SELECT RAISE(ABORT, '故事演职员不可跨故事修改或绑定其他故事实体'); END`,
 ];
 
+const NODE_FLAGS_STATEMENTS: readonly string[] = [
+	`CREATE TABLE node_flags (
+		story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+		node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+		hidden_from_prompt INTEGER NOT NULL DEFAULT 0 CHECK (hidden_from_prompt IN (0, 1)),
+		branch_archived INTEGER NOT NULL DEFAULT 0 CHECK (branch_archived IN (0, 1)),
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY(story_id, node_id)
+	) STRICT`,
+	"CREATE INDEX IF NOT EXISTS idx_node_flags_story_hidden ON node_flags(story_id, hidden_from_prompt)",
+	`CREATE TRIGGER node_flags_story_matches_node BEFORE INSERT ON node_flags
+	WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id
+	BEGIN SELECT RAISE(ABORT, '楼层标记的 story_id 必须与所在楼层一致'); END`,
+	`CREATE TRIGGER node_flags_update_story_matches_node BEFORE UPDATE ON node_flags
+	WHEN NEW.story_id <> OLD.story_id OR NEW.node_id <> OLD.node_id
+	BEGIN SELECT RAISE(ABORT, '楼层标记的楼层与故事归属不可修改'); END`,
+];
+
+const NODE_ATTACHMENTS_STATEMENTS: readonly string[] = [
+	`CREATE TABLE node_attachments (
+		id TEXT PRIMARY KEY,
+		story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+		node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+		media_id TEXT NOT NULL REFERENCES media_blobs(id),
+		kind TEXT NOT NULL,
+		mime_type TEXT NOT NULL,
+		filename TEXT NOT NULL DEFAULT '',
+		caption TEXT NOT NULL DEFAULT '',
+		created_at TEXT NOT NULL
+	) STRICT`,
+	"CREATE INDEX IF NOT EXISTS idx_node_attachments_story_node ON node_attachments(story_id, node_id, created_at)",
+	"CREATE INDEX IF NOT EXISTS idx_node_attachments_media ON node_attachments(media_id)",
+	`CREATE TRIGGER node_attachments_story_matches_node BEFORE INSERT ON node_attachments
+	WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id
+	BEGIN SELECT RAISE(ABORT, '楼层附件的 story_id 必须与所在楼层一致'); END`,
+	`CREATE TRIGGER node_attachments_update_story_matches_node BEFORE UPDATE ON node_attachments
+	WHEN NEW.story_id <> OLD.story_id OR NEW.node_id <> OLD.node_id
+	BEGIN SELECT RAISE(ABORT, '楼层附件的楼层与故事归属不可修改'); END`,
+];
+
 export const ASSET_TABLE_BASELINE_STATEMENTS: readonly string[] = [
 	MEDIA_BLOB_BASELINE_STATEMENT,
 	"CREATE INDEX IF NOT EXISTS idx_stories_card_id ON stories(card_id)",
@@ -105,6 +145,8 @@ export const ASSET_TABLE_BASELINE_STATEMENTS: readonly string[] = [
 	...LORE_LIBRARY_LINKS_INDEXES,
 	TEXT_TRANSFORMS_DDL,
 	...STORY_CAST_MEMBERS_STATEMENTS,
+	...NODE_FLAGS_STATEMENTS,
+	...NODE_ATTACHMENTS_STATEMENTS,
 ];
 
 /** v100 起的性能索引与宿主级持久化迁移。 */
@@ -234,6 +276,16 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 			...STORY_CAST_MEMBERS_STATEMENTS,
 			"ALTER TABLE state_diffs ADD COLUMN anchor_start INTEGER",
 			"ALTER TABLE state_diffs ADD COLUMN anchor_end INTEGER",
+		],
+	},
+	{
+		version: 106,
+		description:
+			"楼层标记表（node_flags）、楼层多模态附件表（node_attachments）与故事双轨修订号（stories.edit_revision）",
+		statements: [
+			...NODE_FLAGS_STATEMENTS,
+			...NODE_ATTACHMENTS_STATEMENTS,
+			"ALTER TABLE stories ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0 CHECK (edit_revision >= 0)",
 		],
 	},
 ];

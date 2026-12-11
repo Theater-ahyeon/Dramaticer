@@ -656,6 +656,10 @@ export async function generateAssistantTurn(
 					attempts: turn.attempts,
 					rounds: turn.modelRounds,
 					cached: turn.cached,
+					...(result.droppedParams !== undefined &&
+					result.droppedParams.length > 0
+						? { droppedParams: result.droppedParams }
+						: {}),
 				},
 				cache: buildTurnCacheTrace(ports, userNode, turn.usage, compiled.cache),
 				tools: {

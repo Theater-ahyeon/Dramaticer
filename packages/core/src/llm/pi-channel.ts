@@ -1,19 +1,39 @@
 import {
 	type AssistantMessage,
+	type ImageContent,
 	type Model,
 	type Context as PiContext,
 	type Message as PiMessage,
 	type Usage as PiUsage,
+	type ProviderHeaders,
 	type SimpleStreamOptions,
 	type TextContent,
-	type ThinkingContent,
-	type ToolCall,
 	normalizeContext,
 } from "@earendil-works/pi-ai";
 import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
+import { streamSimple as openAiResponsesStreamSimple } from "@earendil-works/pi-ai/api/openai-responses";
+import {
+	appendAttachmentPlaceholders,
+	buildAdaptiveContinuationPrompt,
+	buildChannelTransportEnv,
+	buildChannelTransportHeaders,
+	buildToolCallBlock,
+	encodeUserAttachments,
+	extractNativeAssistantContent,
+	extractNativeToolCallFields,
+	extractReasoningSignature,
+	inferHttpStatusFromError,
+	isRetryableLlmFailure,
+	mapGenerationParamsForProtocol,
+	mapProviderStopReason,
+	mergeProtocolRequestPayload,
+	parseRetryAfterMs,
+	replayNativeAssistantBlocks,
+	resolveChannelKeyPool,
+} from "../domain/llm.js";
 import { type JsonObject, isJsonObject } from "../json.js";
 import {
 	type ApplyBreakpointsOptions,
@@ -38,16 +58,6 @@ import {
 	resolveOpenAiRejectedParamFallback,
 	updateEndpointParamCaps,
 } from "./endpoint-caps.js";
-
-export {
-	applyDisableThinkingToOpenAiPayload,
-	applyPromptCacheKeyToOpenAiPayload,
-	isEnableThinkingRejectedError,
-	isOfficialOpenAiBaseUrl,
-	isPromptCacheKeyRejectedError,
-	normalizePromptCacheKey,
-};
-import { extractReasoningSignature } from "../domain/llm.js";
 import { createEventStream } from "./event-stream.js";
 import {
 	type ObservedStreamUsage,
@@ -72,8 +82,14 @@ import {
 	type LlmToolDefinition,
 } from "./types.js";
 
-const CONTINUE_INSTRUCTION =
-	"接着上面的内容继续写，不要重复已经写过的部分，直接从断开的地方开始。";
+export {
+	applyDisableThinkingToOpenAiPayload,
+	applyPromptCacheKeyToOpenAiPayload,
+	isEnableThinkingRejectedError,
+	isOfficialOpenAiBaseUrl,
+	isPromptCacheKeyRejectedError,
+	normalizePromptCacheKey,
+};
 
 const ZERO_COST = {
 	input: 0,
@@ -83,6 +99,19 @@ const ZERO_COST = {
 	total: 0,
 } as const;
 
+export interface PiLlmProviderResult extends LlmProviderResult {
+	readonly droppedParams?: readonly string[];
+}
+
+export interface PiLlmProviderStream extends LlmProviderStream {
+	result(): Promise<PiLlmProviderResult>;
+}
+
+export interface BuildPiContextOptions {
+	readonly supportsVision?: boolean;
+	readonly resolveMediaBlob?: (mediaId: string) => Uint8Array | null;
+}
+
 export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly id: string;
 	readonly api: LlmChannelApi;
@@ -90,8 +119,23 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly apiKey: string;
 	readonly timeoutMs: number;
 	readonly idleTimeoutMs?: number;
-	/** Vertex 与 Google 适配器从这里读取项目、区域与凭证路径；缺省用进程环境。 */
+	/** Vertex、代理与多密钥轮询从这里读取环境变量；缺省用进程环境。 */
 	readonly env?: Readonly<Record<string, string | undefined>>;
+	/** 多密钥环境变量名列表（遭遇 429 自动轮换）。 */
+	readonly apiKeyEnvs?: readonly string[];
+	/** 显式多密钥列表（便于测试或直注，遭遇 429 自动轮换）。 */
+	readonly apiKeys?: readonly string[];
+	readonly authMode?: "bearer" | "none";
+	/** 额外 HTTP 请求头；authMode=none 时不附带 Authorization。 */
+	readonly headers?: Readonly<Record<string, string>>;
+	/** 合并进上游请求体的 JSON 扩展字段。 */
+	readonly extraBody?: JsonObject;
+	/** 可选 HTTP/HTTPS 代理 URL。 */
+	readonly proxyUrl?: string;
+	/** 是否支持多模态视觉输入；false 时强制降级为 `[附件: <filename>]`。 */
+	readonly supportsVision?: boolean;
+	/** 可选媒体字节读取器；缺省或返回 null 时降级为文本占位。 */
+	readonly resolveMediaBlob?: (mediaId: string) => Uint8Array | null;
 	/** 缓存保留档位（Anthropic / Gemini 适配器生效）。 */
 	readonly cacheRetention?: ApplyBreakpointsOptions["cacheRetention"];
 	/** 检测到异常截断或未闭合标签时自动续拼。 */
@@ -100,36 +144,8 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
 	/** 可选 Gemini >32k 显式 ContextCache 生命周期钩子。 */
 	readonly geminiCacheHook?: GeminiExplicitCacheHook;
-}
-function parseRetryAfterMs(
-	headers:
-		| Headers
-		| Readonly<Record<string, string | string[] | undefined>>
-		| undefined,
-): number | null {
-	if (!headers) return null;
-	let raw: string | undefined;
-	if (typeof (headers as Headers).get === "function") {
-		raw = (headers as Headers).get("retry-after")?.trim();
-	} else {
-		for (const [k, v] of Object.entries(headers)) {
-			if (k.toLowerCase() === "retry-after") {
-				raw = Array.isArray(v) ? v[0]?.trim() : v?.trim();
-				break;
-			}
-		}
-	}
-	if (!raw) return null;
-	const secs = Number(raw);
-	if (Number.isFinite(secs) && secs > 0) {
-		return Math.min(60_000, Math.round(secs * 1_000));
-	}
-	const dateMs = Date.parse(raw);
-	if (Number.isFinite(dateMs)) {
-		const delta = dateMs - Date.now();
-		if (delta > 0) return Math.min(60_000, delta);
-	}
-	return null;
+	/** 可选自定义 fetch（测试或代理注入）。 */
+	readonly fetch?: typeof globalThis.fetch;
 }
 
 /** 把 pi-ai 包装成 core/llm 的渠道适配器。 */
@@ -144,20 +160,17 @@ export class PiLlmChannel implements LlmChannel {
 	readonly timeoutMs: number;
 	readonly idleTimeoutMs: number;
 	readonly autoContinueOnTruncation: boolean;
+	private readonly opts: PiLlmChannelOptions;
 	private readonly env: Readonly<Record<string, string>>;
-	private readonly cacheRetention: ApplyBreakpointsOptions["cacheRetention"];
-	private readonly onPayloadHook:
-		| ((payload: unknown, api: LlmChannelApi) => void)
-		| undefined;
-	private readonly geminiCacheHook: GeminiExplicitCacheHook | undefined;
-	/** 渠道若拒收 OpenAI 兼容的 `enable_thinking` 参数则记下，后续不再附带。 */
+	private readonly keyPool: readonly string[];
+	private keyIndex = 0;
+	private readonly customHeaders: ProviderHeaders | undefined;
 	private rejectsEnableThinking = false;
-	/** 渠道若拒收 OpenAI 兼容的 `prompt_cache_key` 参数则记下，后续不再附带。 */
 	private rejectsPromptCacheKey = false;
-	/** 渠道若拒收 OpenAI 兼容的 `response_format: { type: "json_object" }` 则记下。 */
 	private rejectsJsonObject = false;
 
 	constructor(options: PiLlmChannelOptions) {
+		this.opts = options;
 		this.id = options.id;
 		this.api = options.api;
 		this.baseUrl = options.baseUrl;
@@ -168,10 +181,20 @@ export class PiLlmChannel implements LlmChannel {
 		this.timeoutMs = options.timeoutMs;
 		this.idleTimeoutMs = options.idleTimeoutMs ?? options.timeoutMs;
 		this.autoContinueOnTruncation = options.autoContinueOnTruncation === true;
-		this.env = compactEnv(options.env ?? process.env);
-		this.cacheRetention = options.cacheRetention;
-		this.onPayloadHook = options.onPayload;
-		this.geminiCacheHook = options.geminiCacheHook;
+		this.env = buildChannelTransportEnv(
+			options.env ?? process.env,
+			options.proxyUrl,
+		);
+		this.keyPool = resolveChannelKeyPool(
+			options.apiKey,
+			options.apiKeyEnvs,
+			options.apiKeys,
+			this.env,
+		);
+		this.customHeaders = buildChannelTransportHeaders(
+			options.headers,
+			options.authMode,
+		);
 		const remembered = getEndpointParamCaps(this.api, this.baseUrl);
 		if (remembered !== undefined) {
 			this.rejectsEnableThinking = remembered.rejectsEnableThinking === true;
@@ -180,27 +203,33 @@ export class PiLlmChannel implements LlmChannel {
 		}
 	}
 
-	stream(request: LlmProviderRequest): LlmProviderStream {
+	/** 当前轮询指向的密钥索引（诊断/测试只读）。 */
+	get activeKeyIndex(): number {
+		return this.keyIndex;
+	}
+
+	stream(request: LlmProviderRequest): PiLlmProviderStream {
 		return createEventStream((emit) => this.run(request, emit));
 	}
 
 	private async run(
 		request: LlmProviderRequest,
 		emit: (event: LlmProviderStreamEvent) => void,
-	): Promise<LlmProviderResult> {
+	): Promise<PiLlmProviderResult> {
+		const isOpenAiCompat = this.api === "openai-completions";
 		const wantsDisableThinking =
-			this.api === "openai-completions" &&
+			isOpenAiCompat &&
 			(request.model.reasoning === false || request.reasoning === "off") &&
 			!this.rejectsEnableThinking &&
 			!isOfficialOpenAiBaseUrl(this.baseUrl);
 		const promptCacheKey = normalizePromptCacheKey(request.promptCacheKey);
 		const wantsPromptCacheKey =
-			this.api === "openai-completions" &&
-			this.cacheRetention !== "none" &&
+			isOpenAiCompat &&
+			this.opts.cacheRetention !== "none" &&
 			promptCacheKey !== undefined &&
 			!this.rejectsPromptCacheKey;
 		const wantsJsonObject =
-			this.api === "openai-completions" &&
+			isOpenAiCompat &&
 			request.responseFormat === "json_object" &&
 			!this.rejectsJsonObject;
 		return this.runAttempt(
@@ -210,6 +239,7 @@ export class PiLlmChannel implements LlmChannel {
 			wantsPromptCacheKey,
 			wantsJsonObject,
 			promptCacheKey,
+			0,
 		);
 	}
 
@@ -220,7 +250,8 @@ export class PiLlmChannel implements LlmChannel {
 		injectPromptCacheKey: boolean,
 		injectJsonObject: boolean,
 		promptCacheKey: string | undefined,
-	): Promise<LlmProviderResult> {
+		rotatedKeysCount: number,
+	): Promise<PiLlmProviderResult> {
 		let status: number | null = null;
 		let retryAfterMs: number | null = null;
 		let sentEnableThinking = false;
@@ -243,9 +274,31 @@ export class PiLlmChannel implements LlmChannel {
 		const effectiveSignal = request.signal
 			? AbortSignal.any([request.signal, idleController.signal])
 			: idleController.signal;
+
+		const mappedParams = mapGenerationParamsForProtocol(
+			this.api,
+			this.baseUrl,
+			request,
+		);
+		const droppedParams = [
+			...new Set([
+				...(request.droppedParams ?? []),
+				...mappedParams.droppedParams,
+			]),
+		];
+		const hasResolvedImage =
+			this.opts.supportsVision !== false &&
+			this.opts.resolveMediaBlob !== undefined &&
+			request.messages.some(
+				(m) =>
+					m.role === "user" &&
+					m.attachments?.some((att) =>
+						att.mimeType.toLowerCase().startsWith("image/"),
+					) === true,
+			);
 		let piModel: Model<LlmChannelApi>;
 		try {
-			piModel = this.buildModel(request.model);
+			piModel = this.buildModel(request.model, hasResolvedImage);
 		} catch (error) {
 			throw toProviderError(error, status, request.signal);
 		}
@@ -262,13 +315,13 @@ export class PiLlmChannel implements LlmChannel {
 			api: this.api,
 			messages: prepared.messages,
 			breakpoints: request.cacheBreakpoints,
-			cacheRetention: this.cacheRetention,
+			cacheRetention: this.opts.cacheRetention,
 		});
 		const geminiCachedContent =
 			geminiEligibility.eligible &&
 			geminiEligibility.prefixHash !== null &&
-			this.geminiCacheHook !== undefined
-				? this.geminiCacheHook.resolveCachedContent({
+			this.opts.geminiCacheHook !== undefined
+				? this.opts.geminiCacheHook.resolveCachedContent({
 						api: this.api,
 						baseUrl: this.baseUrl,
 						modelId: request.model.id,
@@ -286,31 +339,57 @@ export class PiLlmChannel implements LlmChannel {
 				request.continuation,
 				piModel,
 				request.tools,
+				{
+					supportsVision: this.opts.supportsVision,
+					resolveMediaBlob: this.opts.resolveMediaBlob,
+				},
 			),
 		);
+		const hasPayloadPatch =
+			Object.keys(mappedParams.payloadPatch).length > 0 ||
+			(this.opts.extraBody !== undefined &&
+				Object.keys(this.opts.extraBody).length > 0) ||
+			this.api === "openai-responses";
 		const useOnPayload =
 			prepared.plan !== null ||
 			injectDisableThinking ||
 			injectPromptCacheKey ||
 			injectJsonObject ||
 			geminiCachedContent !== null ||
-			this.onPayloadHook !== undefined;
+			hasPayloadPatch ||
+			this.opts.onPayload !== undefined;
 		const observedUsage = createObservedStreamUsage();
+		const activeApiKey =
+			this.keyPool[this.keyIndex % this.keyPool.length] ?? this.apiKey;
+		const thinkingBudgets =
+			mappedParams.thinkingBudgetTokens !== undefined
+				? {
+						minimal: mappedParams.thinkingBudgetTokens,
+						low: mappedParams.thinkingBudgetTokens,
+						medium: mappedParams.thinkingBudgetTokens,
+						high: mappedParams.thinkingBudgetTokens,
+					}
+				: undefined;
 		const options: SimpleStreamOptions = {
-			apiKey: resolveProviderApiKey(this.api, this.apiKey),
+			apiKey: resolveProviderApiKey(this.api, activeApiKey),
 			signal: effectiveSignal,
 			temperature: request.temperature,
 			maxTokens: request.maxTokens ?? request.model.maxTokens,
-			...(request.seed === undefined
-				? {}
-				: { samplingParams: { seed: request.seed } }),
+			...(Object.keys(mappedParams.samplingParams).length > 0
+				? { samplingParams: { ...mappedParams.samplingParams } }
+				: {}),
 			reasoning: request.reasoning === "off" ? undefined : request.reasoning,
-			...(this.cacheRetention === undefined
+			...(thinkingBudgets === undefined ? {} : { thinkingBudgets }),
+			...(this.opts.cacheRetention === undefined
 				? {}
-				: { cacheRetention: this.cacheRetention }),
+				: { cacheRetention: this.opts.cacheRetention }),
 			...(injectPromptCacheKey && promptCacheKey !== undefined
 				? { sessionId: promptCacheKey }
 				: {}),
+			...(this.customHeaders === undefined
+				? {}
+				: { headers: this.customHeaders }),
+			...(this.opts.fetch === undefined ? {} : { fetch: this.opts.fetch }),
 			timeoutMs: this.timeoutMs,
 			maxRetries: 0,
 			maxRetryDelayMs: 60_000,
@@ -324,7 +403,7 @@ export class PiLlmChannel implements LlmChannel {
 								this.api,
 								prepared.plan,
 								{
-									cacheRetention: this.cacheRetention,
+									cacheRetention: this.opts.cacheRetention,
 									openRouterAnthropic,
 									geminiCachedContent,
 								},
@@ -366,7 +445,13 @@ export class PiLlmChannel implements LlmChannel {
 									next = patchedJson;
 								}
 							}
-							this.onPayloadHook?.(next, this.api);
+							next = mergeProtocolRequestPayload(
+								next,
+								this.api,
+								mappedParams.payloadPatch,
+								this.opts.extraBody,
+							);
+							this.opts.onPayload?.(next, this.api);
 							return next === payload ? undefined : next;
 						},
 					}
@@ -379,32 +464,53 @@ export class PiLlmChannel implements LlmChannel {
 				retryAfterMs = parseRetryAfterMs(response.headers);
 			},
 		};
+		const tryRetryOnFailure = (
+			errStatus: number | null,
+			errMessage: string | null | undefined,
+		): Promise<PiLlmProviderResult> | null => {
+			if (emittedDelta || request.signal?.aborted) return null;
+			if (
+				errStatus === 429 &&
+				this.keyPool.length > 1 &&
+				rotatedKeysCount + 1 < this.keyPool.length
+			) {
+				this.keyIndex = (this.keyIndex + 1) % this.keyPool.length;
+				return this.runAttempt(
+					request,
+					emit,
+					injectDisableThinking,
+					injectPromptCacheKey,
+					injectJsonObject,
+					promptCacheKey,
+					rotatedKeysCount + 1,
+				);
+			}
+			const fallback = this.resolveOpenAiParamFallback({
+				status: errStatus,
+				message: errMessage,
+				injectDisableThinking,
+				sentEnableThinking,
+				injectPromptCacheKey,
+				sentPromptCacheKey,
+				injectJsonObject,
+				sentJsonObject,
+			});
+			if (fallback !== null) {
+				return this.runAttempt(
+					request,
+					emit,
+					fallback.nextDisableThinking,
+					fallback.nextPromptCacheKey,
+					fallback.nextJsonObject,
+					promptCacheKey,
+					rotatedKeysCount,
+				);
+			}
+			return null;
+		};
 		resetIdleTimer();
 		try {
-			const stream =
-				this.api === "openai-completions"
-					? openAiStreamSimple(
-							piModel as Model<"openai-completions">,
-							context,
-							options,
-						)
-					: this.api === "anthropic-messages"
-						? anthropicStreamSimple(
-								piModel as Model<"anthropic-messages">,
-								context,
-								options,
-							)
-						: this.api === "google-generative-ai"
-							? googleStreamSimple(
-									piModel as Model<"google-generative-ai">,
-									context,
-									options,
-								)
-							: googleVertexStreamSimple(
-									piModel as Model<"google-vertex">,
-									context,
-									options,
-								);
+			const stream = this.openStream(piModel, context, options);
 			for await (const event of stream) {
 				resetIdleTimer();
 				if (event.type === "text_delta") {
@@ -423,39 +529,20 @@ export class PiLlmChannel implements LlmChannel {
 				request.signal,
 				observedUsage,
 			);
-			const result: LlmProviderResult =
-				retryAfterMs === null ? baseResult : { ...baseResult, retryAfterMs };
+			const result: PiLlmProviderResult = {
+				...baseResult,
+				...(retryAfterMs === null ? {} : { retryAfterMs }),
+				...(droppedParams.length === 0 ? {} : { droppedParams }),
+			};
 			if (idleTimedOut && !request.signal?.aborted) {
 				throw new LlmProviderError(
 					`上游流式响应空闲超时（${this.idleTimeoutMs}ms）`,
 					{ status: status ?? 504, retryable: true, retryAfterMs },
 				);
 			}
-			if (
-				result.stopReason === "error" &&
-				!emittedDelta &&
-				!request.signal?.aborted
-			) {
-				const fallback = this.resolveOpenAiParamFallback(
-					result.status,
-					result.errorMessage,
-					injectDisableThinking,
-					sentEnableThinking,
-					injectPromptCacheKey,
-					sentPromptCacheKey,
-					injectJsonObject,
-					sentJsonObject,
-				);
-				if (fallback !== null) {
-					return this.runAttempt(
-						request,
-						emit,
-						fallback.nextDisableThinking,
-						fallback.nextPromptCacheKey,
-						fallback.nextJsonObject,
-						promptCacheKey,
-					);
-				}
+			if (result.stopReason === "error") {
+				const retry = tryRetryOnFailure(result.status, result.errorMessage);
+				if (retry !== null) return retry;
 			}
 			return result;
 		} catch (error) {
@@ -481,70 +568,76 @@ export class PiLlmChannel implements LlmChannel {
 							cause: rawErr.cause,
 						})
 					: rawErr;
-			if (!emittedDelta && !request.signal?.aborted) {
-				const fallback = this.resolveOpenAiParamFallback(
-					providerError.status,
-					providerError.message,
-					injectDisableThinking,
-					sentEnableThinking,
-					injectPromptCacheKey,
-					sentPromptCacheKey,
-					injectJsonObject,
-					sentJsonObject,
-				);
-				if (fallback !== null) {
-					return this.runAttempt(
-						request,
-						emit,
-						fallback.nextDisableThinking,
-						fallback.nextPromptCacheKey,
-						fallback.nextJsonObject,
-						promptCacheKey,
-					);
-				}
-			}
+			const retry = tryRetryOnFailure(
+				providerError.status,
+				providerError.message,
+			);
+			if (retry !== null) return retry;
 			throw providerError;
 		}
 	}
 
 	private resolveOpenAiParamFallback(
-		status: number | null,
-		message: string | null | undefined,
-		injectDisableThinking: boolean,
-		sentEnableThinking: boolean,
-		injectPromptCacheKey: boolean,
-		sentPromptCacheKey: boolean,
-		injectJsonObject: boolean,
-		sentJsonObject: boolean,
+		input: Parameters<typeof resolveOpenAiRejectedParamFallback>[0],
 	) {
-		const fallback = resolveOpenAiRejectedParamFallback({
-			status,
-			message,
-			injectDisableThinking,
-			sentEnableThinking,
-			injectPromptCacheKey,
-			sentPromptCacheKey,
-			injectJsonObject,
-			sentJsonObject,
-		});
+		const fallback = resolveOpenAiRejectedParamFallback(input);
 		if (fallback === null) return null;
 		const rejected = fallback.rejectedParam;
 		if (rejected === "jsonObject") this.rejectsJsonObject = true;
 		else if (rejected === "promptCacheKey") this.rejectsPromptCacheKey = true;
 		else this.rejectsEnableThinking = true;
-		this.persistEndpointParamCaps();
-		return fallback;
-	}
-
-	private persistEndpointParamCaps(): void {
 		updateEndpointParamCaps(this.api, this.baseUrl, {
 			rejectsEnableThinking: this.rejectsEnableThinking,
 			rejectsPromptCacheKey: this.rejectsPromptCacheKey,
 			supportsJsonObject: !this.rejectsJsonObject,
 		});
+		return fallback;
 	}
 
-	private buildModel(info: LlmModelInfo): Model<LlmChannelApi> {
+	private openStream(
+		piModel: Model<LlmChannelApi>,
+		context: ReturnType<typeof normalizeContext>,
+		options: SimpleStreamOptions,
+	) {
+		if (this.api === "openai-completions") {
+			return openAiStreamSimple(
+				piModel as Model<"openai-completions">,
+				context,
+				options,
+			);
+		}
+		if (this.api === "openai-responses") {
+			return openAiResponsesStreamSimple(
+				piModel as Model<"openai-responses">,
+				context,
+				options,
+			);
+		}
+		if (this.api === "anthropic-messages") {
+			return anthropicStreamSimple(
+				piModel as Model<"anthropic-messages">,
+				context,
+				options,
+			);
+		}
+		if (this.api === "google-generative-ai") {
+			return googleStreamSimple(
+				piModel as Model<"google-generative-ai">,
+				context,
+				options,
+			);
+		}
+		return googleVertexStreamSimple(
+			piModel as Model<"google-vertex">,
+			context,
+			options,
+		);
+	}
+
+	private buildModel(
+		info: LlmModelInfo,
+		includeImageInput = false,
+	): Model<LlmChannelApi> {
 		const baseUrl =
 			this.api === "anthropic-messages"
 				? this.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "")
@@ -555,7 +648,7 @@ export class PiLlmChannel implements LlmChannel {
 			api: this.api,
 			provider: isOpenRouterBaseUrl(this.baseUrl) ? "openrouter" : this.id,
 			baseUrl,
-			input: ["text"],
+			input: includeImageInput ? ["text", "image"] : ["text"],
 			cost: ZERO_COST,
 			reasoning: info.reasoning,
 			thinkingLevelMap: resolveGoogleThinkingLevelMap(this.api, info.id),
@@ -567,22 +660,50 @@ export class PiLlmChannel implements LlmChannel {
 
 /**
  * 把 core 消息转换成 pi-ai 的上下文。助手消息带 `native.content` 时原样回放，
- * 只保留仍在当前消息里的工具调用；没有 `native` 时按正文与工具调用拼装。
+ * 只保留仍在当前消息里的工具调用；用户消息带 `attachments` 时在传输层编码或降级。
  */
 export function buildPiContext(
 	messages: readonly LlmMessage[],
 	continuation: LlmContinuation | undefined,
 	model: Model<LlmChannelApi>,
 	tools: readonly LlmToolDefinition[] | undefined,
+	options?: BuildPiContextOptions,
 ): PiContext {
 	const timestamp = Date.now();
 	const converted: PiMessage[] = messages.map((message, index) => {
 		const at = timestamp + index;
 		if (message.role === "system") {
-			return { role: "system", content: message.content, timestamp: at };
+			return {
+				role: "system",
+				content: appendAttachmentPlaceholders(
+					message.content,
+					message.attachments,
+				),
+				timestamp: at,
+			};
 		}
 		if (message.role === "user") {
-			return { role: "user", content: message.content, timestamp: at };
+			const encoded = encodeUserAttachments(
+				message.content,
+				message.attachments,
+				options,
+			);
+			const content: string | (TextContent | ImageContent)[] =
+				encoded.images.length === 0
+					? encoded.text
+					: [
+							...(encoded.text.length > 0
+								? [{ type: "text" as const, text: encoded.text }]
+								: []),
+							...encoded.images.map(
+								(img): ImageContent => ({
+									type: "image",
+									data: img.data,
+									mimeType: img.mimeType,
+								}),
+							),
+						];
+			return { role: "user", content, timestamp: at };
 		}
 		if (message.role === "tool") {
 			return {
@@ -596,7 +717,13 @@ export function buildPiContext(
 		}
 		return {
 			role: "assistant",
-			content: assistantContentFromMessage(message),
+			content: assistantContentFromMessage({
+				...message,
+				content: appendAttachmentPlaceholders(
+					message.content,
+					message.attachments,
+				),
+			}),
 			api: model.api,
 			provider: model.provider,
 			model: model.id,
@@ -611,7 +738,7 @@ export function buildPiContext(
 		);
 		converted.push({
 			role: "user",
-			content: CONTINUE_INSTRUCTION,
+			content: buildAdaptiveContinuationPrompt(continuation.text),
 			timestamp: timestamp + messages.length + 1,
 		});
 	}
@@ -632,161 +759,24 @@ function assistantContentFromMessage(message: {
 }): AssistantMessage["content"] {
 	const toolCalls = message.toolCalls ?? [];
 	if (message.native !== undefined && message.native.content.length > 0) {
-		return replayNativeContent(message.native, toolCalls);
+		return replayNativeAssistantBlocks(message.native, toolCalls);
 	}
 	const content: AssistantMessage["content"] = [];
 	if (message.content.length > 0) {
 		content.push({ type: "text", text: message.content });
 	}
 	for (const call of toolCalls) {
-		content.push(toolCallPart(call));
+		content.push(buildToolCallBlock(call));
 	}
 	return content;
 }
 
-function replayNativeContent(
-	native: LlmAssistantNative,
-	toolCalls: readonly LlmToolCall[],
-): AssistantMessage["content"] {
-	const byId = new Map(toolCalls.map((call) => [call.id, call] as const));
-	const content: AssistantMessage["content"] = [];
-	const replayed = new Set<string>();
-	for (const [index, part] of native.content.entries()) {
-		const path = `native.content[${index}]`;
-		if (part.type === "toolCall") {
-			if (typeof part.id !== "string" || part.id.length === 0) {
-				throw new Error(`${path}.id 必须是非空字符串`);
-			}
-			if (!byId.has(part.id)) continue;
-			if (replayed.has(part.id)) {
-				throw new Error(`${path}.id 重复：${part.id}`);
-			}
-			replayed.add(part.id);
-			content.push(nativeToolCallPart(part, path));
-			continue;
-		}
-		content.push(nativeTextPart(part, path));
-	}
-	for (const call of toolCalls) {
-		if (!replayed.has(call.id)) content.push(toolCallPart(call));
-	}
-	return content;
-}
-
-function nativeTextPart(
-	part: JsonObject,
-	path: string,
-): TextContent | ThinkingContent {
-	if (part.type === "text") {
-		if (typeof part.text !== "string") {
-			throw new Error(`${path}.text 必须是字符串`);
-		}
-		const block: TextContent = { type: "text", text: part.text };
-		if (part.textSignature !== undefined) {
-			if (typeof part.textSignature !== "string") {
-				throw new Error(`${path}.textSignature 必须是字符串`);
-			}
-			block.textSignature = part.textSignature;
-		}
-		return block;
-	}
-	if (part.type === "thinking") {
-		if (typeof part.thinking !== "string") {
-			throw new Error(`${path}.thinking 必须是字符串`);
-		}
-		const block: ThinkingContent = {
-			type: "thinking",
-			thinking: part.thinking,
-		};
-		if (part.thinkingSignature !== undefined) {
-			if (typeof part.thinkingSignature !== "string") {
-				throw new Error(`${path}.thinkingSignature 必须是字符串`);
-			}
-			block.thinkingSignature = part.thinkingSignature;
-		}
-		if (part.redacted !== undefined) {
-			if (typeof part.redacted !== "boolean") {
-				throw new Error(`${path}.redacted 必须是布尔值`);
-			}
-			block.redacted = part.redacted;
-		}
-		return block;
-	}
-	throw new Error(`${path}.type 必须是 text、thinking 或 toolCall`);
-}
-
-function nativeToolCallPart(part: JsonObject, path: string): ToolCall {
-	if (typeof part.name !== "string" || part.name.length === 0) {
-		throw new Error(`${path}.name 必须是非空字符串`);
-	}
-	if (!isJsonObject(part.arguments)) {
-		throw new Error(`${path}.arguments 必须是 JSON 对象`);
-	}
-	const block: ToolCall = {
-		type: "toolCall",
-		id: part.id as string,
-		name: part.name,
-		arguments: part.arguments,
-	};
-	applyNativeToolCallFields(block, part, path);
-	return block;
-}
-
-function toolCallPart(call: LlmToolCall): ToolCall {
-	const block: ToolCall = {
-		type: "toolCall",
-		id: call.id,
-		name: call.name,
-		arguments: call.arguments,
-	};
-	if (call.native !== undefined) {
-		applyNativeToolCallFields(block, call.native, `toolCall ${call.id}.native`);
-	}
-	return block;
-}
-
-function applyNativeToolCallFields(
-	block: ToolCall,
-	native: JsonObject,
-	path: string,
-): void {
-	if (native.thoughtSignature !== undefined) {
-		if (typeof native.thoughtSignature !== "string") {
-			throw new Error(`${path}.thoughtSignature 必须是字符串`);
-		}
-		block.thoughtSignature = native.thoughtSignature;
-	}
-	if (native.namespace !== undefined) {
-		if (typeof native.namespace !== "string") {
-			throw new Error(`${path}.namespace 必须是字符串`);
-		}
-		block.namespace = native.namespace;
-	}
-	if (native.argumentsError !== undefined) {
-		if (typeof native.argumentsError !== "string") {
-			throw new Error(`${path}.argumentsError 必须是字符串`);
-		}
-		block.argumentsError = native.argumentsError;
-	}
-}
-
-/** 空 apiKey 时 Vertex 用空字符串走 ADC；其它适配器用占位值避免 SDK 拒绝。 */
 export function resolveProviderApiKey(
 	api: LlmChannelApi,
 	apiKey: string,
 ): string {
 	if (apiKey.length > 0) return apiKey;
 	return api === "google-vertex" ? "" : "unused";
-}
-
-function compactEnv(
-	env: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-	const compact: Record<string, string> = {};
-	for (const [key, value] of Object.entries(env)) {
-		if (value !== undefined) compact[key] = value;
-	}
-	return compact;
 }
 
 function syntheticAssistant(
@@ -796,7 +786,7 @@ function syntheticAssistant(
 ): AssistantMessage {
 	const content: AssistantMessage["content"] =
 		continuation.native !== undefined && continuation.native.content.length > 0
-			? replayNativeContent(continuation.native, [])
+			? replayNativeAssistantBlocks(continuation.native, [])
 			: [];
 	if (content.length === 0) {
 		if (
@@ -804,14 +794,13 @@ function syntheticAssistant(
 			(continuation.reasoningSignature !== undefined &&
 				continuation.reasoningSignature.length > 0)
 		) {
-			const block: ThinkingContent = {
+			content.push({
 				type: "thinking",
 				thinking: continuation.reasoning,
 				...(continuation.reasoningSignature === undefined
 					? {}
 					: { thinkingSignature: continuation.reasoningSignature }),
-			};
-			content.push(block);
+			});
 		}
 		if (continuation.text.length > 0) {
 			content.push({ type: "text", text: continuation.text });
@@ -856,7 +845,7 @@ export function providerResultFromMessage(
 		if (block.type === "text") text += block.text;
 		else if (block.type === "thinking") reasoning += block.thinking;
 		else if (block.type === "toolCall") {
-			const native = nativeToolCallFields(block);
+			const native = extractNativeToolCallFields(block);
 			toolCalls.push({
 				id: block.id,
 				name: block.name,
@@ -865,9 +854,13 @@ export function providerResultFromMessage(
 			});
 		}
 	}
-	const native = nativeAssistantContent(message);
-	const stopReason = mapStopReason(message.stopReason);
+	const native = extractNativeAssistantContent(message.content);
+	const stopReason = mapProviderStopReason(message.stopReason);
 	const failed = stopReason === "error";
+	const effectiveStatus = inferHttpStatusFromError(
+		status,
+		message.errorMessage,
+	);
 	const usage = resolveObservedProviderUsage(message.usage, observed);
 	const reasoningSignature = extractReasoningSignature(native) ?? undefined;
 	return {
@@ -881,8 +874,10 @@ export function providerResultFromMessage(
 		raw: message,
 		...(native === undefined ? {} : { native }),
 		retryable:
-			failed && !signal?.aborted && isRetryable(status, message.errorMessage),
-		status,
+			failed &&
+			!signal?.aborted &&
+			isRetryableLlmFailure(effectiveStatus, message.errorMessage),
+		status: effectiveStatus,
 		errorMessage: message.errorMessage ?? null,
 		continuation:
 			text.length > 0 || reasoning.length > 0
@@ -896,81 +891,6 @@ export function providerResultFromMessage(
 	};
 }
 
-/**
- * 只在存在签名类字段时保留原生内容；没有签名的渠道不产生空的 native 对象。
- */
-function nativeAssistantContent(
-	message: AssistantMessage,
-): LlmAssistantNative | undefined {
-	let hasNative = false;
-	const content: JsonObject[] = [];
-	for (const block of message.content) {
-		if (block.type === "text") {
-			const part: JsonObject = { type: "text", text: block.text };
-			if (block.textSignature !== undefined) {
-				part.textSignature = block.textSignature;
-				hasNative = true;
-			}
-			content.push(part);
-			continue;
-		}
-		if (block.type === "thinking") {
-			const part: JsonObject = { type: "thinking", thinking: block.thinking };
-			if (block.thinkingSignature !== undefined) {
-				part.thinkingSignature = block.thinkingSignature;
-				hasNative = true;
-			}
-			if (block.redacted !== undefined) part.redacted = block.redacted;
-			content.push(part);
-			continue;
-		}
-		const part: JsonObject = {
-			type: "toolCall",
-			id: block.id,
-			name: block.name,
-			arguments: block.arguments as JsonObject,
-		};
-		const native = nativeToolCallFields(block);
-		if (native !== undefined) {
-			Object.assign(part, native);
-			hasNative = true;
-		}
-		content.push(part);
-	}
-	return hasNative ? { content } : undefined;
-}
-
-function nativeToolCallFields(
-	block: Pick<ToolCall, "thoughtSignature" | "namespace" | "argumentsError">,
-): JsonObject | undefined {
-	const native: JsonObject = {};
-	if (block.thoughtSignature !== undefined) {
-		native.thoughtSignature = block.thoughtSignature;
-	}
-	if (block.namespace !== undefined) native.namespace = block.namespace;
-	if (block.argumentsError !== undefined) {
-		native.argumentsError = block.argumentsError;
-	}
-	return Object.keys(native).length > 0 ? native : undefined;
-}
-
-function mapStopReason(reason: AssistantMessage["stopReason"]): LlmStopReason {
-	switch (reason) {
-		case "stop":
-			return "stop";
-		case "length":
-			return "length";
-		case "toolUse":
-			return "toolUse";
-		case "aborted":
-			return "aborted";
-		case "error":
-		case "pending":
-		case "deferred":
-			return "error";
-	}
-}
-
 function toProviderError(
 	error: unknown,
 	status: number | null,
@@ -978,30 +898,17 @@ function toProviderError(
 ): LlmProviderError {
 	if (error instanceof LlmProviderError) return error;
 	const message = error instanceof Error ? error.message : String(error);
+	const effectiveStatus = inferHttpStatusFromError(status, message, error);
 	if (signal?.aborted) {
 		return new LlmProviderError(message, {
-			status,
+			status: effectiveStatus,
 			retryable: false,
 			cause: error,
 		});
 	}
 	return new LlmProviderError(message, {
-		status,
-		retryable: isRetryable(status, message),
+		status: effectiveStatus,
+		retryable: isRetryableLlmFailure(effectiveStatus, message),
 		cause: error,
 	});
-}
-
-function isRetryable(
-	status: number | null,
-	message: string | undefined,
-): boolean {
-	if (status !== null) {
-		if (status === 408 || status === 409 || status === 425) return true;
-		if (status === 429 || status >= 500) return true;
-	}
-	if (message === undefined) return false;
-	return /timeout|timed out|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|socket hang up|fetch failed|network error|rate limit|overloaded/i.test(
-		message,
-	);
 }

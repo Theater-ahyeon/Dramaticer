@@ -23,7 +23,9 @@ import {
 	resolveTurnMode,
 } from "@dramaticer/core";
 import {
+	type ActiveTurnAttachView,
 	type ActiveTurnStatusView,
+	type ActiveTurnTakeoverResponse,
 	type ApiErrorBody,
 	type BackgroundReplaySseEventMap,
 	type NodeCorrectSseEventMap,
@@ -66,6 +68,10 @@ export interface ReplaySessionMeta {
 
 export class TurnCoordinator {
 	readonly #hub: ActiveTurnHub;
+	readonly #owners = new Map<
+		string,
+		{ streamId: string; ownerClientId: string | null; takeoverCount: number }
+	>();
 	readonly correct: DetachedStreamHub<
 		NodeCorrectSseEventMap,
 		CorrectSessionMeta
@@ -135,7 +141,15 @@ export class TurnCoordinator {
 		options?: BeginActiveTurnOptions,
 	): ActiveTurnSession | null {
 		if (this.replay.isActive(storyId)) return null;
-		return this.#hub.begin(storyId, options);
+		const session = this.#hub.begin(storyId, options);
+		if (session !== null) {
+			this.#owners.set(storyId, {
+				streamId: session.streamId,
+				ownerClientId: null,
+				takeoverCount: 0,
+			});
+		}
+		return session;
 	}
 
 	begin(storyId: string): TurnTicket | null {
@@ -165,12 +179,57 @@ export class TurnCoordinator {
 		return this.#hub.getStatus(storyId);
 	}
 
+	getAttachView(storyId: string): ActiveTurnAttachView {
+		const status = this.#hub.getStatus(storyId);
+		const owner = status.runId !== null ? this.#owners.get(storyId) : undefined;
+		return {
+			...status,
+			readOnly: true,
+			ownerClientId: owner?.ownerClientId ?? null,
+			takeoverCount: owner?.takeoverCount ?? 0,
+		};
+	}
+
 	attachStream(
 		storyId: string,
 		res: ServerResponse,
 		options?: AttachActiveTurnOptions,
 	): Promise<void> | null {
 		return this.#hub.attachStream(storyId, res, options);
+	}
+
+	attachReadOnly(
+		storyId: string,
+		res: ServerResponse,
+		options?: AttachActiveTurnOptions,
+	): Promise<void> | null {
+		return this.#hub.attachStream(storyId, res, options);
+	}
+
+	takeoverRun(
+		storyId: string,
+		clientId: string,
+	): ActiveTurnTakeoverResponse | null {
+		if (!this.#hub.isActive(storyId)) return null;
+		const status = this.#hub.getStatus(storyId);
+		if (!status.active || status.runId === null) return null;
+		const existing = this.#owners.get(storyId);
+		const previousOwnerClientId = existing?.ownerClientId ?? null;
+		const takeoverCount = (existing?.takeoverCount ?? 0) + 1;
+		this.#owners.set(storyId, {
+			streamId: existing?.streamId ?? status.runId,
+			ownerClientId: clientId,
+			takeoverCount,
+		});
+		return {
+			storyId,
+			runId: status.runId,
+			previousOwnerClientId,
+			ownerClientId: clientId,
+			takeoverCount,
+			status: status.status,
+			lastSeq: status.lastSeq,
+		};
 	}
 
 	abortTurn(

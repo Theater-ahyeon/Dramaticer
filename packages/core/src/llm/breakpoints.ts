@@ -1,9 +1,11 @@
 import { hashDeterministicHex } from "../domain/compiled-turn.js";
 import {
 	type CacheRetention,
+	type CompiledAttachmentRef,
 	DEFAULT_CACHE_RETENTION,
 	type LlmCacheBreakpoints,
 	type LlmMessage,
+	estimateAttachmentTokens,
 } from "../domain/llm.js";
 import { isJsonObject } from "../json.js";
 import { createTokenEstimator } from "../tokens.js";
@@ -13,6 +15,7 @@ export { DEFAULT_CACHE_RETENTION };
 
 export const LLM_CHANNEL_APIS = [
 	"openai-completions",
+	"openai-responses",
 	"anthropic-messages",
 	"google-generative-ai",
 	"google-vertex",
@@ -143,12 +146,26 @@ export function evaluateGeminiContextCacheEligibility(input: {
 		otherCharsPerToken: 4,
 	});
 	const prefix = input.messages.slice(0, prefixCount);
-	const estimatedTokens = prefix.reduce((s, m) => s + estimator(m.content), 0);
+	const estimatedTokens = prefix.reduce((s, m) => {
+		const attTokens =
+			m.role === "tool" ? 0 : estimateAttachmentTokens(m.attachments);
+		return s + estimator(m.content) + attTokens;
+	}, 0);
 	if (estimatedTokens <= GEMINI_EXPLICIT_CACHE_MIN_TOKENS) {
 		return none("below_threshold", estimatedTokens, prefixCount);
 	}
 	const prefixHash = hashDeterministicHex(
-		prefix.map((m) => `${m.role}:${m.content}`).join("\n---\n"),
+		prefix
+			.map((m) => {
+				const atts =
+					m.role !== "tool" &&
+					m.attachments !== undefined &&
+					m.attachments.length > 0
+						? `|att:${m.attachments.map((a) => `${a.mediaId}:${a.sha256}`).join(",")}`
+						: "";
+				return `${m.role}:${m.content}${atts}`;
+			})
+			.join("\n---\n"),
 		24,
 	);
 	return {
@@ -169,11 +186,22 @@ export interface ApplyBreakpointsOptions {
 function isNonEmptyMessage(msg: LlmMessage): boolean {
 	if (msg.role === "tool") return true;
 	if (msg.content.trim().length > 0) return true;
+	if ((msg.attachments?.length ?? 0) > 0) return true;
 	if (msg.role === "assistant") {
 		if ((msg.toolCalls?.length ?? 0) > 0) return true;
 		if ((msg.native?.content.length ?? 0) > 0) return true;
 	}
 	return false;
+}
+
+function mergeAttachments(
+	first: readonly CompiledAttachmentRef[] | undefined,
+	second: readonly CompiledAttachmentRef[] | undefined,
+): readonly CompiledAttachmentRef[] | undefined {
+	if ((first?.length ?? 0) === 0 && (second?.length ?? 0) === 0) {
+		return undefined;
+	}
+	return [...(first ?? []), ...(second ?? [])];
 }
 
 /**
@@ -237,18 +265,27 @@ export function prepareBreakpointMessages(
 			target.push({ role: "system", content: joined });
 			prevHotUser = false;
 		};
-		const pushMergedUser = (content: string): void => {
+		const pushMergedUser = (
+			content: string,
+			attachments?: readonly CompiledAttachmentRef[],
+		): void => {
 			if (prevHotUser && target.length > 0) {
 				const prev = target[target.length - 1];
 				if (prev !== undefined && prev.role === "user") {
+					const mergedAtt = mergeAttachments(prev.attachments, attachments);
 					target[target.length - 1] = {
 						role: "user",
 						content: `${prev.content}\n\n${content}`,
+						...(mergedAtt === undefined ? {} : { attachments: mergedAtt }),
 					};
 					return;
 				}
 			}
-			target.push({ role: "user", content });
+			target.push(
+				attachments !== undefined && attachments.length > 0
+					? { role: "user", content, attachments }
+					: { role: "user", content },
+			);
 			prevHotUser = true;
 		};
 
@@ -262,7 +299,7 @@ export function prepareBreakpointMessages(
 			if (supportsMidConvoSystem) {
 				flushSystemForMidConvo();
 				if (msg.role === "user") {
-					pushMergedUser(msg.content);
+					pushMergedUser(msg.content, msg.attachments);
 				} else {
 					target.push(msg);
 					prevHotUser = false;
@@ -276,7 +313,7 @@ export function prepareBreakpointMessages(
 					ctx.length > 0
 						? `<context>\n${ctx}\n</context>\n\n${msg.content}`
 						: msg.content;
-				pushMergedUser(content);
+				pushMergedUser(content, msg.attachments);
 				continue;
 			}
 			const ctx = pendingSystem.join("\n\n").trim();
@@ -321,7 +358,15 @@ export function prepareBreakpointMessages(
 						: nextText.trim().length === 0
 							? prevText
 							: `${prevText}\n\n${nextText}`;
-				target[target.length - 1] = { role: "user", content };
+				const mergedAtt = mergeAttachments(
+					prev.attachments,
+					converted.attachments,
+				);
+				target[target.length - 1] = {
+					role: "user",
+					content,
+					...(mergedAtt === undefined ? {} : { attachments: mergedAtt }),
+				};
 				return;
 			}
 		}

@@ -70,6 +70,8 @@ import { LoreLibrariesRepo } from "./repos/lore-libraries.js";
 import { LoreRepo } from "./repos/lore.js";
 import { MediaBlobsRepo } from "./repos/media-blobs.js";
 import { MemoryRepo } from "./repos/memory.js";
+import { NodeAttachmentsRepo } from "./repos/node-attachments.js";
+import { NodeFlagsRepo } from "./repos/node-flags.js";
 import { NodesRepo } from "./repos/nodes.js";
 import { OpeningsRepo } from "./repos/openings.js";
 import { OutlineRepo } from "./repos/outline.js";
@@ -113,6 +115,15 @@ import {
 
 export type { CreateStoryInput } from "./repos/stories.js";
 export type { AppendNodeInput } from "./repos/nodes.js";
+export type {
+	NodeFlagsRecord,
+	SetNodeFlagsResult,
+	UpdateNodeFlagsInput,
+} from "./repos/node-flags.js";
+export type {
+	CreateNodeAttachmentInput,
+	NodeAttachmentRecord,
+} from "./repos/node-attachments.js";
 export type {
 	SearchChunksOptions,
 	ChunkSearchMatch,
@@ -285,6 +296,8 @@ export class StoryStore {
 			textTransforms: new TextTransformsRepo(...args),
 			storyCastMembers: new StoryCastMembersRepo(...args),
 			mediaBlobs: new MediaBlobsRepo(db, this.#mediaDir ?? undefined),
+			nodeFlags: new NodeFlagsRepo(...args),
+			nodeAttachments: new NodeAttachmentsRepo(...args),
 			writingPresets: new WritingPresetsRepo(...args),
 			usage: new UsageRepo(...args),
 		};

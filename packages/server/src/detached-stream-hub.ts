@@ -4,13 +4,8 @@ import type { ActiveTurnStatus } from "@dramaticer/protocol";
 import { fieldError } from "./routes-common.js";
 import { SSE_HEARTBEAT_MS } from "./sse.js";
 
-/** 终端状态（completed/aborted/error）在内存中保留的事件回放窗口（默认 5 分钟）。 */
 export const DEFAULT_DETACHED_STREAM_RETENTION_MS = 300_000;
-
-/** 单会话有序 SSE 事件环形缓冲上限；溢出时交由 compactor 折叠。 */
 export const DEFAULT_DETACHED_STREAM_MAX_EVENTS = 4_096;
-
-/** 等待首字超过该时长后触发慢思考保活通知（默认 15 秒）。 */
 export const DEFAULT_SLOW_THINKING_NOTICE_MS = 15_000;
 
 export interface BufferedStreamEvent<E extends object> {
@@ -25,6 +20,11 @@ export interface StreamCompactor<E extends object> {
 	buildFrames(upToSeq: number): readonly string[];
 }
 
+type StreamEventFn<E extends object, R> = (
+	event: keyof E & string,
+	data: E[keyof E & string],
+) => R;
+
 export interface DetachedStreamHubOptions<E extends object, TMeta = undefined> {
 	readonly idPrefix?: string;
 	readonly retentionMs?: number;
@@ -32,18 +32,9 @@ export interface DetachedStreamHubOptions<E extends object, TMeta = undefined> {
 	readonly slowThinkingNoticeMs?: number;
 	readonly now?: () => number;
 	readonly createCompactor?: () => StreamCompactor<E>;
-	readonly isThinkingEvent?: (
-		event: keyof E & string,
-		data: E[keyof E & string],
-	) => boolean;
-	readonly isFirstTokenEvent?: (
-		event: keyof E & string,
-		data: E[keyof E & string],
-	) => boolean;
-	readonly resolveFirstTokenMs?: (
-		event: keyof E & string,
-		data: E[keyof E & string],
-	) => number | null | undefined;
+	readonly isThinkingEvent?: StreamEventFn<E, boolean>;
+	readonly isFirstTokenEvent?: StreamEventFn<E, boolean>;
+	readonly resolveFirstTokenMs?: StreamEventFn<E, number | null | undefined>;
 	readonly onSlowThinking?: (
 		session: DetachedStreamSession<E, TMeta>,
 		info: { readonly elapsedMs: number; readonly hasThinking: boolean },
@@ -56,6 +47,7 @@ export interface BeginDetachedStreamOptions<TMeta = undefined> {
 	readonly slowThinkingNoticeMs?: number;
 	readonly now?: () => number;
 	readonly streamId?: string;
+	readonly ownerClientId?: string | null;
 }
 
 export interface AttachDetachedStreamOptions {
@@ -70,9 +62,27 @@ export interface DetachedStreamAbortResult {
 	readonly status: ActiveTurnStatus;
 }
 
-interface Subscriber {
-	readonly res: ServerResponse;
-	readonly close: () => void;
+export interface ReadOnlyStreamAttachment<E extends object> {
+	readonly key: string;
+	readonly runId: string;
+	readonly status: Exclude<ActiveTurnStatus, "idle">;
+	readonly ownerClientId: string | null;
+	readonly takeoverCount: number;
+	readonly readOnly: true;
+	readonly firstSeq: number;
+	readonly lastSeq: number;
+	readonly bufferedEvents: readonly BufferedStreamEvent<E>[];
+	readonly attachSse: (res: ServerResponse, fromSeq?: number) => Promise<void>;
+}
+
+export interface DetachedStreamTakeoverResult {
+	readonly key: string;
+	readonly runId: string;
+	readonly previousOwnerClientId: string | null;
+	readonly ownerClientId: string;
+	readonly takeoverCount: number;
+	readonly status: Exclude<ActiveTurnStatus, "idle">;
+	readonly lastSeq: number;
 }
 
 export function formatSseFrame(
@@ -83,41 +93,35 @@ export function formatSseFrame(
 	return `id: ${seq}\nevent: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
 
-/** 从 `?from=<seq>` 或 `Last-Event-ID` 请求头解析断线续接起点序号。 */
 export function resolveResumeFromSeq(
 	req: IncomingMessage | undefined,
 	url: URL,
 ): number {
 	const fromParam = url.searchParams.get("from");
 	if (fromParam !== null) {
-		if (!/^(0|[1-9]\d*)$/.test(fromParam)) {
+		if (!/^(0|[1-9]\d*)$/.test(fromParam))
 			throw fieldError("from", "from 必须是非负整数");
-		}
 		const parsed = Number(fromParam);
-		if (!Number.isSafeInteger(parsed)) {
+		if (!Number.isSafeInteger(parsed))
 			throw fieldError("from", "from 超出合法整数范围");
-		}
 		return parsed;
 	}
-	const rawHeader = req?.headers["last-event-id"];
-	const header = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
-	if (typeof header === "string") {
-		const trimmed = header.trim();
-		if (/^(0|[1-9]\d*)$/.test(trimmed)) {
-			const parsed = Number(trimmed);
-			if (Number.isSafeInteger(parsed)) return parsed;
-		}
+	const raw = req?.headers["last-event-id"];
+	const header = (Array.isArray(raw) ? raw[0] : raw)?.trim();
+	if (header !== undefined && /^(0|[1-9]\d*)$/.test(header)) {
+		const parsed = Number(header);
+		if (Number.isSafeInteger(parsed)) return parsed;
 	}
 	return 0;
 }
 
-/** 判断请求是否要求返回 SSE 流（`?from`、`?stream=1`、`Accept: text/event-stream` 或 `Last-Event-ID`）。 */
 export function wantsSseStream(req: IncomingMessage, url: URL): boolean {
-	if (url.searchParams.get("from") !== null) return true;
-	if (url.searchParams.get("stream") === "1") return true;
-	const accept = req.headers.accept ?? "";
-	if (accept.includes("text/event-stream")) return true;
-	return req.headers["last-event-id"] !== undefined;
+	return (
+		url.searchParams.get("from") !== null ||
+		url.searchParams.get("stream") === "1" ||
+		(req.headers.accept ?? "").includes("text/event-stream") ||
+		req.headers["last-event-id"] !== undefined
+	);
 }
 
 function writeRaw(res: ServerResponse, chunk: string): boolean {
@@ -130,31 +134,29 @@ function writeRaw(res: ServerResponse, chunk: string): boolean {
 	}
 }
 
-/**
- * 通用后端脱离式流式会话：
- * - 客户端断开仅移除 SSE 订阅者，绝不中止上游 `AbortController`；
- * - 使用固定容量的 O(1) 环形缓冲（头指针 + 计数，无 `Array.shift()`），溢出时交由 compactor 折叠；
- * - 内置心跳保活与慢思考进度回调。
- */
+interface SessionCfg<E extends object, TMeta> {
+	maxEvents: number;
+	heartbeatMs: number;
+	slowThinkingNoticeMs: number;
+	now: () => number;
+	compactor: StreamCompactor<E> | null;
+	hooks: DetachedStreamHubOptions<E, TMeta>;
+	onFinish: (s: DetachedStreamSession<E, TMeta>, retain: boolean) => void;
+}
+
+/** 后端脱离式流式会话：客户端断开不中止上游，O(1) 环形缓冲，内置心跳与多端只读/接管。 */
 export class DetachedStreamSession<E extends object, TMeta = undefined> {
 	readonly key: string;
 	readonly streamId: string;
 	readonly startedAt: number;
 	meta: TMeta;
+	ownerClientId: string | null;
+	takeoverCount = 0;
 	readonly #controller = new AbortController();
 	readonly #done = Promise.withResolvers<void>();
-	readonly #subscribers = new Set<Subscriber>();
+	readonly #subscribers = new Set<{ res: ServerResponse; close: () => void }>();
 	readonly #ring: (BufferedStreamEvent<E> | undefined)[];
-	readonly #maxEvents: number;
-	readonly #heartbeatMs: number;
-	readonly #slowThinkingNoticeMs: number;
-	readonly #now: () => number;
-	readonly #compactor: StreamCompactor<E> | null;
-	readonly #hooks: DetachedStreamHubOptions<E, TMeta>;
-	readonly #onFinish: (
-		session: DetachedStreamSession<E, TMeta>,
-		retain: boolean,
-	) => void;
+	readonly #cfg: SessionCfg<E, TMeta>;
 	#ringHead = 0;
 	#ringCount = 0;
 	#compactedUpTo = 0;
@@ -168,33 +170,28 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 	#lastSlowNoticeAt = Number.NEGATIVE_INFINITY;
 	#heartbeatTimer: NodeJS.Timeout | undefined;
 
-	constructor(input: {
-		readonly key: string;
-		readonly streamId: string;
-		readonly meta: TMeta;
-		readonly heartbeatMs: number;
-		readonly maxEvents: number;
-		readonly slowThinkingNoticeMs: number;
-		readonly now: () => number;
-		readonly compactor: StreamCompactor<E> | null;
-		readonly hooks: DetachedStreamHubOptions<E, TMeta>;
-		readonly onFinish: (
-			session: DetachedStreamSession<E, TMeta>,
-			retain: boolean,
-		) => void;
-	}) {
+	constructor(
+		input: SessionCfg<E, TMeta> & {
+			key: string;
+			streamId: string;
+			meta: TMeta;
+			ownerClientId?: string | null;
+		},
+	) {
 		this.key = input.key;
 		this.streamId = input.streamId;
 		this.meta = input.meta;
-		this.#heartbeatMs = Math.max(1, input.heartbeatMs);
-		this.#maxEvents = Math.max(1, input.maxEvents);
-		this.#ring = new Array<BufferedStreamEvent<E> | undefined>(this.#maxEvents);
-		this.#slowThinkingNoticeMs = Math.max(1, input.slowThinkingNoticeMs);
-		this.#now = input.now;
+		this.ownerClientId = input.ownerClientId ?? null;
+		this.#cfg = {
+			...input,
+			heartbeatMs: Math.max(1, input.heartbeatMs),
+			maxEvents: Math.max(1, input.maxEvents),
+			slowThinkingNoticeMs: Math.max(1, input.slowThinkingNoticeMs),
+		};
+		this.#ring = new Array<BufferedStreamEvent<E> | undefined>(
+			this.#cfg.maxEvents,
+		);
 		this.startedAt = input.now();
-		this.#compactor = input.compactor;
-		this.#hooks = input.hooks;
-		this.#onFinish = input.onFinish;
 		this.#startKeepaliveTimer();
 	}
 
@@ -225,59 +222,68 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 	get finishedAt(): number | null {
 		return this.#finishedAt;
 	}
-
 	get firstSeq(): number {
-		if (this.#ringCount > 0) {
-			const first = this.#ring[this.#ringHead];
-			if (first !== undefined) return first.seq;
-		}
-		return this.#compactedUpTo > 0 ? this.#compactedUpTo : 0;
+		const first = this.#ringCount > 0 ? this.#ring[this.#ringHead] : undefined;
+		return first?.seq ?? (this.#compactedUpTo > 0 ? this.#compactedUpTo : 0);
 	}
 
 	setExternalRunId(runId: string): void {
 		this.#externalRunId = runId;
 	}
-
+	takeover(clientId: string) {
+		const previousOwnerClientId = this.ownerClientId;
+		this.ownerClientId = clientId;
+		this.takeoverCount += 1;
+		return {
+			previousOwnerClientId,
+			ownerClientId: clientId,
+			takeoverCount: this.takeoverCount,
+		};
+	}
+	snapshotBufferedEvents(fromSeq = 0): readonly BufferedStreamEvent<E>[] {
+		const floor = Math.max(0, Math.floor(fromSeq));
+		const out: BufferedStreamEvent<E>[] = [];
+		for (let i = 0; i < this.#ringCount; i += 1) {
+			const entry = this.#ring[(this.#ringHead + i) % this.#cfg.maxEvents];
+			if (entry !== undefined && entry.seq > floor) out.push(entry);
+		}
+		return out;
+	}
 	matchesRunId(runId: string): boolean {
-		if (runId === "active") return true;
-		if (runId === this.streamId) return true;
-		return this.#externalRunId !== null && runId === this.#externalRunId;
+		return (
+			runId === "active" ||
+			runId === this.streamId ||
+			(this.#externalRunId !== null && runId === this.#externalRunId)
+		);
 	}
 
 	emit<N extends keyof E & string>(event: N, data: E[N]): number {
 		if (this.#settled) return this.lastSeq;
-		if (this.#hooks.isThinkingEvent?.(event, data) === true) {
+		if (this.#cfg.hooks.isThinkingEvent?.(event, data) === true) {
 			this.#hasThinking = true;
-		} else if (this.#hooks.isFirstTokenEvent?.(event, data) === true) {
-			if (this.#firstTokenMs === null) {
-				this.#firstTokenMs = Math.max(0, this.#now() - this.startedAt);
-			}
-		}
-		const explicitFirstTokenMs = this.#hooks.resolveFirstTokenMs?.(event, data);
-		if (
-			typeof explicitFirstTokenMs === "number" &&
-			Number.isFinite(explicitFirstTokenMs)
+		} else if (
+			this.#cfg.hooks.isFirstTokenEvent?.(event, data) === true &&
+			this.#firstTokenMs === null
 		) {
-			this.#firstTokenMs = explicitFirstTokenMs;
+			this.#firstTokenMs = Math.max(0, this.#cfg.now() - this.startedAt);
 		}
-		const seq = this.#nextSeq;
-		this.#nextSeq += 1;
+		const explicitMs = this.#cfg.hooks.resolveFirstTokenMs?.(event, data);
+		if (typeof explicitMs === "number" && Number.isFinite(explicitMs)) {
+			this.#firstTokenMs = explicitMs;
+		}
+		const seq = this.#nextSeq++;
 		const frame = formatSseFrame(seq, event, data);
-		const entry: BufferedStreamEvent<E> = { seq, event, data, frame };
-		this.#pushRing(entry);
+		this.#pushRing({ seq, event, data, frame });
 		for (const sub of [...this.#subscribers]) {
-			if (!writeRaw(sub.res, frame)) {
-				sub.close();
-			}
+			if (!writeRaw(sub.res, frame)) sub.close();
 		}
 		return seq;
 	}
 
 	attach(res: ServerResponse, fromSeq = 0): Promise<void> {
 		if (res.writableEnded || res.destroyed) return Promise.resolve();
-		const normalizedFrom = Math.max(0, Math.floor(fromSeq));
 		res.setTimeout?.(0);
-		res.socket?.setKeepAlive?.(true, Math.max(1_000, this.#heartbeatMs));
+		res.socket?.setKeepAlive?.(true, Math.max(1_000, this.#cfg.heartbeatMs));
 		res.writeHead(200, {
 			"Content-Type": "text/event-stream; charset=utf-8",
 			"Cache-Control": "no-cache, no-transform",
@@ -285,16 +291,13 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 			"X-Accel-Buffering": "no",
 		});
 		res.flushHeaders();
-
-		if (!this.#replayTo(res, normalizedFrom)) {
+		if (
+			!this.#replayTo(res, Math.max(0, Math.floor(fromSeq))) ||
+			this.#settled
+		) {
 			if (!res.writableEnded && !res.destroyed) res.end();
 			return Promise.resolve();
 		}
-		if (this.#settled) {
-			if (!res.writableEnded && !res.destroyed) res.end();
-			return Promise.resolve();
-		}
-
 		const { promise, resolve } = Promise.withResolvers<void>();
 		let closed = false;
 		const detach = (endResponse: boolean): void => {
@@ -306,7 +309,7 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 			resolve();
 		};
 		const onClose = (): void => detach(false);
-		const subscriber: Subscriber = { res, close: () => detach(true) };
+		const subscriber = { res, close: () => detach(true) };
 		this.#subscribers.add(subscriber);
 		res.once("close", onClose);
 		return promise;
@@ -315,64 +318,56 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 	abort(reason: unknown = new Error("用户主动停止生成")): void {
 		if (!this.#controller.signal.aborted) this.#controller.abort(reason);
 	}
-
 	finish(status: "completed" | "aborted" | "error"): void {
 		this.#closeSession(status, true);
 	}
-
 	discard(): void {
 		this.#closeSession("error", false);
 	}
 
-	#closeSession(
-		status: "completed" | "aborted" | "error",
-		retain: boolean,
-	): void {
+	#closeSession(status: "completed" | "aborted" | "error", retain: boolean) {
 		if (this.#settled) return;
 		this.#settled = true;
 		this.#status = status;
-		this.#finishedAt = this.#now();
-		this.#stopKeepaliveTimer();
-		this.#onFinish(this, retain);
-		for (const sub of [...this.#subscribers]) {
-			sub.close();
+		this.#finishedAt = this.#cfg.now();
+		if (this.#heartbeatTimer !== undefined) {
+			clearInterval(this.#heartbeatTimer);
+			this.#heartbeatTimer = undefined;
 		}
+		this.#cfg.onFinish(this, retain);
+		for (const sub of [...this.#subscribers]) sub.close();
 		this.#done.resolve();
 	}
 
 	#pushRing(entry: BufferedStreamEvent<E>): void {
-		if (this.#ringCount === this.#maxEvents) {
+		if (this.#ringCount === this.#cfg.maxEvents) {
 			const evicted = this.#ring[this.#ringHead];
 			this.#ring[this.#ringHead] = undefined;
-			this.#ringHead = (this.#ringHead + 1) % this.#maxEvents;
+			this.#ringHead = (this.#ringHead + 1) % this.#cfg.maxEvents;
 			this.#ringCount -= 1;
 			if (evicted !== undefined) {
 				this.#compactedUpTo = evicted.seq;
-				this.#compactor?.fold(evicted);
+				this.#cfg.compactor?.fold(evicted);
 			}
 		}
-		const tail = (this.#ringHead + this.#ringCount) % this.#maxEvents;
-		this.#ring[tail] = entry;
+		this.#ring[(this.#ringHead + this.#ringCount) % this.#cfg.maxEvents] =
+			entry;
 		this.#ringCount += 1;
 	}
 
 	#replayTo(res: ServerResponse, fromSeq: number): boolean {
-		const compactedUpTo = this.#compactedUpTo;
-		if (
-			compactedUpTo > 0 &&
-			fromSeq < compactedUpTo &&
-			this.#compactor !== null
-		) {
-			const frames = this.#compactor.buildFrames(compactedUpTo);
-			for (const frame of frames) {
+		const upTo = this.#compactedUpTo;
+		if (upTo > 0 && fromSeq < upTo && this.#cfg.compactor !== null) {
+			for (const frame of this.#cfg.compactor.buildFrames(upTo)) {
 				if (!writeRaw(res, frame)) return false;
 			}
 		}
-		const replayFloor = Math.max(fromSeq, compactedUpTo);
+		const replayFloor = Math.max(fromSeq, upTo);
 		for (let i = 0; i < this.#ringCount; i += 1) {
-			const entry = this.#ring[(this.#ringHead + i) % this.#maxEvents];
-			if (entry === undefined || entry.seq <= replayFloor) continue;
-			if (!writeRaw(res, entry.frame)) return false;
+			const entry = this.#ring[(this.#ringHead + i) % this.#cfg.maxEvents];
+			if (entry !== undefined && entry.seq > replayFloor) {
+				if (!writeRaw(res, entry.frame)) return false;
+			}
 		}
 		return true;
 	}
@@ -381,76 +376,46 @@ export class DetachedStreamSession<E extends object, TMeta = undefined> {
 		this.#heartbeatTimer = setInterval(() => {
 			if (this.#settled) return;
 			for (const sub of [...this.#subscribers]) {
-				if (!writeRaw(sub.res, ": ping\n\n")) {
-					sub.close();
-				}
+				if (!writeRaw(sub.res, ": ping\n\n")) sub.close();
 			}
 			this.#maybeEmitSlowThinkingProgress();
-		}, this.#heartbeatMs);
+		}, this.#cfg.heartbeatMs);
 		this.#heartbeatTimer.unref();
 	}
 
-	#stopKeepaliveTimer(): void {
-		if (this.#heartbeatTimer !== undefined) {
-			clearInterval(this.#heartbeatTimer);
-			this.#heartbeatTimer = undefined;
-		}
-	}
-
 	#maybeEmitSlowThinkingProgress(): void {
-		if (this.#settled || this.#firstTokenMs !== null) return;
-		const onSlowThinking = this.#hooks.onSlowThinking;
-		if (onSlowThinking === undefined) return;
-		const current = this.#now();
+		const onSlowThinking = this.#cfg.hooks.onSlowThinking;
+		if (this.#settled || this.#firstTokenMs !== null || !onSlowThinking) return;
+		const current = this.#cfg.now();
 		const elapsedMs = current - this.startedAt;
-		if (elapsedMs < this.#slowThinkingNoticeMs) return;
-		if (current - this.#lastSlowNoticeAt < this.#slowThinkingNoticeMs) return;
+		if (
+			elapsedMs < this.#cfg.slowThinkingNoticeMs ||
+			current - this.#lastSlowNoticeAt < this.#cfg.slowThinkingNoticeMs
+		) {
+			return;
+		}
 		this.#lastSlowNoticeAt = current;
 		onSlowThinking(this, { elapsedMs, hasThinking: this.#hasThinking });
 	}
 }
 
-interface RetainedEntry<E extends object, TMeta> {
-	readonly session: DetachedStreamSession<E, TMeta>;
-	readonly expiresAt: number;
-	readonly now: () => number;
-	readonly timer: NodeJS.Timeout;
-}
-
-/**
- * 统一脱离式流式会话中心（5 合 1：turns / assistant / worldsmith / correct / replay）：
- * - 按资源 key 实施互斥锁（进行中再发请求返回 null -> 409）；
- * - 终端会话默认保留 >= 5 分钟（300_000 ms），支持 `?from=<seq>` 与 `Last-Event-ID` 无损续流；
- * - 服务端关闭时调用 `abortAll()` 统一中止全部活跃流并等待落盘收尾。
- */
+/** 统一脱离式流式会话中心：互斥锁、终端保留窗口、多端只读挂接与显式接管。 */
 export class DetachedStreamHub<E extends object, TMeta = undefined> {
 	readonly #active = new Map<string, DetachedStreamSession<E, TMeta>>();
-	readonly #retained = new Map<string, RetainedEntry<E, TMeta>>();
-	readonly #idPrefix: string;
-	readonly #retentionMs: number;
-	readonly #maxEvents: number;
-	readonly #slowThinkingNoticeMs: number;
-	readonly #now: () => number;
+	readonly #retained = new Map<
+		string,
+		{
+			session: DetachedStreamSession<E, TMeta>;
+			expiresAt: number;
+			now: () => number;
+			timer: NodeJS.Timeout;
+		}
+	>();
 	readonly #options: DetachedStreamHubOptions<E, TMeta>;
 
 	constructor(options: DetachedStreamHubOptions<E, TMeta> = {}) {
 		this.#options = options;
-		this.#idPrefix = options.idPrefix ?? "stream";
-		this.#retentionMs = Math.max(
-			0,
-			options.retentionMs ?? DEFAULT_DETACHED_STREAM_RETENTION_MS,
-		);
-		this.#maxEvents = Math.max(
-			1,
-			options.maxEvents ?? DEFAULT_DETACHED_STREAM_MAX_EVENTS,
-		);
-		this.#slowThinkingNoticeMs = Math.max(
-			1,
-			options.slowThinkingNoticeMs ?? DEFAULT_SLOW_THINKING_NOTICE_MS,
-		);
-		this.#now = options.now ?? Date.now;
 	}
-
 	isActive(key: string): boolean {
 		return this.#active.has(key);
 	}
@@ -466,51 +431,100 @@ export class DetachedStreamHub<E extends object, TMeta = undefined> {
 	getSession(key: string): DetachedStreamSession<E, TMeta> | null {
 		return this.#active.get(key) ?? this.#getValidRetained(key);
 	}
-
 	begin(
 		key: string,
 		options: BeginDetachedStreamOptions<TMeta>,
 	): DetachedStreamSession<E, TMeta> | null {
 		if (this.#active.has(key)) return null;
 		this.#clearRetained(key);
-		const now = options.now ?? this.#now;
+		const now = options.now ?? this.#options.now ?? Date.now;
+		const retentionMs = Math.max(
+			0,
+			this.#options.retentionMs ?? DEFAULT_DETACHED_STREAM_RETENTION_MS,
+		);
 		const session = new DetachedStreamSession<E, TMeta>({
 			key,
-			streamId: options.streamId ?? `${this.#idPrefix}-${randomUUID()}`,
+			streamId:
+				options.streamId ??
+				`${this.#options.idPrefix ?? "stream"}-${randomUUID()}`,
 			meta: options.meta,
+			ownerClientId: options.ownerClientId ?? null,
 			heartbeatMs: options.heartbeatMs ?? SSE_HEARTBEAT_MS,
-			maxEvents: this.#maxEvents,
-			slowThinkingNoticeMs:
-				options.slowThinkingNoticeMs ?? this.#slowThinkingNoticeMs,
+			maxEvents: Math.max(
+				1,
+				this.#options.maxEvents ?? DEFAULT_DETACHED_STREAM_MAX_EVENTS,
+			),
+			slowThinkingNoticeMs: Math.max(
+				1,
+				options.slowThinkingNoticeMs ??
+					this.#options.slowThinkingNoticeMs ??
+					DEFAULT_SLOW_THINKING_NOTICE_MS,
+			),
 			now,
 			compactor: this.#options.createCompactor?.() ?? null,
 			hooks: this.#options,
 			onFinish: (finished, retain) => {
-				if (this.#active.get(key) === finished) {
-					this.#active.delete(key);
-				}
-				if (retain && this.#retentionMs > 0) {
-					this.#retain(finished, now);
-				}
+				if (this.#active.get(key) === finished) this.#active.delete(key);
+				if (retain && retentionMs > 0) this.#retain(finished, now, retentionMs);
 			},
 		});
 		this.#active.set(key, session);
 		return session;
 	}
-
+	#resolveSession(
+		key: string,
+		runId?: string,
+	): DetachedStreamSession<E, TMeta> | null {
+		const session = this.getSession(key);
+		if (session === null) return null;
+		return runId !== undefined && !session.matchesRunId(runId) ? null : session;
+	}
 	attachStream(
 		key: string,
 		res: ServerResponse,
 		options: AttachDetachedStreamOptions = {},
 	): Promise<void> | null {
-		const session = this.getSession(key);
-		if (session === null) return null;
-		if (options.runId !== undefined && !session.matchesRunId(options.runId)) {
-			return null;
-		}
-		return session.attach(res, options.fromSeq ?? 0);
+		const session = this.#resolveSession(key, options.runId);
+		return session === null ? null : session.attach(res, options.fromSeq ?? 0);
 	}
-
+	attachReadOnly(
+		key: string,
+		options: AttachDetachedStreamOptions = {},
+	): ReadOnlyStreamAttachment<E> | null {
+		const session = this.#resolveSession(key, options.runId);
+		if (session === null) return null;
+		const baseFromSeq = options.fromSeq ?? 0;
+		return {
+			key,
+			runId: session.publicRunId,
+			status: session.status,
+			ownerClientId: session.ownerClientId,
+			takeoverCount: session.takeoverCount,
+			readOnly: true,
+			firstSeq: session.firstSeq,
+			lastSeq: session.lastSeq,
+			bufferedEvents: session.snapshotBufferedEvents(baseFromSeq),
+			attachSse: (res, fromSeq = baseFromSeq) => session.attach(res, fromSeq),
+		};
+	}
+	takeoverRun(
+		key: string,
+		clientId: string,
+	): DetachedStreamTakeoverResult | null {
+		const normalized = clientId.trim();
+		if (normalized.length === 0) {
+			throw fieldError("clientId", "clientId 必须是非空字符串");
+		}
+		const active = this.#active.get(key);
+		if (active === undefined) return null;
+		return {
+			key,
+			runId: active.publicRunId,
+			...active.takeover(normalized),
+			status: active.status,
+			lastSeq: active.lastSeq,
+		};
+	}
 	async abortSession(
 		key: string,
 		runId = "active",
@@ -537,42 +551,35 @@ export class DetachedStreamHub<E extends object, TMeta = undefined> {
 				status: retained.status,
 			};
 		}
-		if (runId === "active") {
-			return {
-				key,
-				runId: "active",
-				aborted: false,
-				status: "idle",
-			};
-		}
-		return null;
+		return runId === "active"
+			? { key, runId: "active", aborted: false, status: "idle" }
+			: null;
 	}
-
 	async abortAll(reason: unknown = new Error("服务端关闭")): Promise<void> {
 		const entries = [...this.#active.values()];
-		for (const session of entries) {
-			session.abort(reason);
-		}
-		await Promise.all(entries.map((session) => session.done));
-		for (const key of [...this.#retained.keys()]) {
-			this.#clearRetained(key);
-		}
+		for (const session of entries) session.abort(reason);
+		await Promise.all(entries.map((s) => s.done));
+		for (const key of [...this.#retained.keys()]) this.#clearRetained(key);
 	}
-
-	#retain(session: DetachedStreamSession<E, TMeta>, now: () => number): void {
+	#retain(
+		session: DetachedStreamSession<E, TMeta>,
+		now: () => number,
+		ms: number,
+	): void {
 		this.#clearRetained(session.key);
-		if (this.#retentionMs <= 0) return;
-		const expiresAt = now() + this.#retentionMs;
 		const timer = setTimeout(() => {
-			const current = this.#retained.get(session.key);
-			if (current?.session === session) {
+			if (this.#retained.get(session.key)?.session === session) {
 				this.#retained.delete(session.key);
 			}
-		}, this.#retentionMs);
+		}, ms);
 		timer.unref();
-		this.#retained.set(session.key, { session, expiresAt, now, timer });
+		this.#retained.set(session.key, {
+			session,
+			expiresAt: now() + ms,
+			now,
+			timer,
+		});
 	}
-
 	#getValidRetained(key: string): DetachedStreamSession<E, TMeta> | null {
 		const entry = this.#retained.get(key);
 		if (entry === undefined) return null;
@@ -582,11 +589,11 @@ export class DetachedStreamHub<E extends object, TMeta = undefined> {
 		}
 		return entry.session;
 	}
-
 	#clearRetained(key: string): void {
 		const entry = this.#retained.get(key);
-		if (entry === undefined) return;
-		clearTimeout(entry.timer);
-		this.#retained.delete(key);
+		if (entry !== undefined) {
+			clearTimeout(entry.timer);
+			this.#retained.delete(key);
+		}
 	}
 }

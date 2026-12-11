@@ -101,6 +101,13 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 				input.note ?? null,
 				createdAt,
 			);
+		if (source !== "rejected") {
+			this.#db
+				.prepare(
+					"UPDATE stories SET edit_revision = edit_revision + 1 WHERE id = ?",
+				)
+				.run(input.storyId);
+		}
 		if (input.kind === "lore") {
 			bumpStoryRevisionByDb(
 				this.#db,
