@@ -1,4 +1,5 @@
 import type {
+	GenerationParams,
 	LlmAssistantNative,
 	LlmCacheBreakpoints,
 	LlmCallOptions,
@@ -22,6 +23,9 @@ import type {
 export {
 	LLM_REASONING_LEVELS,
 	NO_CONTINUATION,
+	PROMPT_POST_PROCESSING_MODES,
+	type GenerationParams,
+	type PromptPostProcessingMode,
 	type LlmAssistantNative,
 	type LlmCacheBreakpoints,
 	type LlmCallOptions,
@@ -59,7 +63,9 @@ export interface LlmModelInfo {
 	readonly reasoning: boolean;
 }
 
-export interface LlmProviderRequest {
+export interface LlmProviderRequest
+	extends Omit<GenerationParams, "temperature" | "seed"> {
+	readonly droppedParams?: readonly string[];
 	readonly model: LlmModelInfo;
 	readonly messages: readonly LlmMessage[];
 	readonly tools?: readonly LlmToolDefinition[];

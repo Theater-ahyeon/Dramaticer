@@ -1,5 +1,35 @@
 import type { JsonObject } from "../json.js";
 
+export const PROMPT_POST_PROCESSING_MODES = [
+	"auto",
+	"none",
+	"merge_consecutive",
+	"semi_strict",
+	"strict",
+	"single_user",
+] as const;
+
+export type PromptPostProcessingMode =
+	(typeof PROMPT_POST_PROCESSING_MODES)[number];
+
+export interface GenerationParams {
+	readonly temperature?: number;
+	readonly topP?: number;
+	readonly topK?: number;
+	readonly minP?: number;
+	readonly topA?: number;
+	readonly typicalP?: number;
+	readonly frequencyPenalty?: number;
+	readonly presencePenalty?: number;
+	readonly repetitionPenalty?: number;
+	readonly stopStrings?: readonly string[];
+	readonly seed?: number;
+	readonly logitBias?: Readonly<Record<string, number>>;
+	readonly thinkingBudgetTokens?: number;
+	readonly promptPostProcessing?: PromptPostProcessingMode;
+	readonly assistantPrefill?: string;
+}
+
 export type LlmRole = "system" | "user" | "assistant";
 
 /**
@@ -200,7 +230,9 @@ export interface LlmToolDefinition {
 
 export type LlmModelRole = (typeof LLM_MODEL_ROLE_NAMES)[number];
 
-export interface LlmRequest {
+export interface LlmRequest extends GenerationParams {
+	/** 传输层剥离且需要记录到 Trace 的参数名。 */
+	readonly droppedParams?: readonly string[];
 	readonly messages: readonly LlmMessage[];
 	/** 提供给模型的工具；不设置时不发送工具定义。 */
 	readonly tools?: readonly LlmToolDefinition[];

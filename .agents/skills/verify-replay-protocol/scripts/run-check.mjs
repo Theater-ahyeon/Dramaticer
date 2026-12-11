@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "58bc42c472c1fd68896e09efd3534324ff5c455e";
+export const SYNC_COMMIT = "92516ffb45dd2df72d18133962697f3eca45b11a";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -33,7 +33,7 @@ export const COVERED_FILES = {
 	"packages/core/src/store/ports/ledger-diffs-port.ts":
 		"096d2d002143d1356375cef40a55936d035857f9d56091104c731201e4ac7e01",
 	"packages/core/src/store/ports/player-edits-port.ts":
-		"4c42099c435817c80c6b62513bd57fb0b1e4a4efc04c974f0b71a53751d8b145",
+		"975e2617f614be883ddbf69450e16ca2c6698d9ceeed691c8da7ed2430af4e1f",
 	"packages/core/src/store/repos/replay.ts":
 		"55796af6a4be2b54f884523e66a8a390f995702376a21a8580df916325d3c703",
 	"packages/core/src/edits/index.ts":

@@ -5,6 +5,7 @@ import {
 	type SandboxRejectionKind,
 	type SandboxStorageEntry,
 	type SandboxStorageScope,
+	type SandboxStorageWriteOptions,
 	isSandboxRejectionKind,
 	isSandboxStorageScope,
 } from "../../domain/sandbox.js";
@@ -24,7 +25,10 @@ interface SandboxRejectionRow {
 
 interface SandboxStorageRow {
 	readonly story_id: string;
+	readonly scope_kind: string;
 	readonly scope: string;
+	readonly node_id: string | null;
+	readonly script_id: string | null;
 	readonly key: string;
 	readonly value: string;
 	readonly updated_at: string;
@@ -47,12 +51,21 @@ function rowToRejection(row: SandboxRejectionRow): SandboxRejection {
 }
 
 function rowToStorageEntry(row: SandboxStorageRow): SandboxStorageEntry {
-	if (!isSandboxStorageScope(row.scope)) {
+	if (
+		!isSandboxStorageScope(row.scope) ||
+		!isSandboxStorageScope(row.scope_kind)
+	) {
 		throw new Error(`沙箱存储作用域不合法：${row.scope}`);
+	}
+	if (row.scope_kind !== row.scope) {
+		throw new Error("沙箱存储 scopeKind 必须与 scope 一致");
 	}
 	return {
 		storyId: row.story_id,
+		scopeKind: row.scope_kind,
 		scope: row.scope,
+		nodeId: row.node_id,
+		scriptId: row.script_id,
 		key: row.key,
 		value: row.value,
 		updatedAt: row.updated_at,
@@ -69,10 +82,42 @@ function assertRecordText(value: unknown, label: string): string {
 function assertStorageScope(value: unknown): SandboxStorageScope {
 	if (!isSandboxStorageScope(value)) {
 		throw new Error(
-			`沙箱存储 scope 只能是 local 或 session，实际为 ${String(value)}`,
+			`沙箱存储 scope 只能是 local、session、chat、message 或 script，实际为 ${String(value)}`,
 		);
 	}
 	return value;
+}
+
+function optionalStorageId(value: unknown, label: string): string | null {
+	if (value === undefined || value === null) return null;
+	assertNonEmptyString(value, label);
+	return value;
+}
+
+function assertStorageOptions(
+	scope: SandboxStorageScope,
+	options: SandboxStorageWriteOptions,
+): { readonly nodeId: string | null; readonly scriptId: string | null } {
+	if (options.scopeKind !== undefined && options.scopeKind !== scope) {
+		throw new Error("沙箱存储 scopeKind 必须与 scope 一致");
+	}
+	const nodeId = optionalStorageId(options.nodeId, "沙箱存储 nodeId");
+	const scriptId = optionalStorageId(options.scriptId, "沙箱存储 scriptId");
+	if (scope === "local" || scope === "session") {
+		if (nodeId !== null || scriptId !== null) {
+			throw new Error(`${scope} 作用域不能包含 nodeId 或 scriptId`);
+		}
+	}
+	if (scope === "chat" && scriptId !== null) {
+		throw new Error("chat 作用域不能包含 scriptId");
+	}
+	if (scope === "message" && nodeId === null) {
+		throw new Error("message 作用域必须提供 nodeId");
+	}
+	if (scope === "script" && scriptId === null) {
+		throw new Error("script 作用域必须提供 scriptId");
+	}
+	return { nodeId, scriptId };
 }
 
 export class SandboxRepo extends StoreRepo {
@@ -147,7 +192,7 @@ export class SandboxRepo extends StoreRepo {
 			assertStorageScope(scope);
 			const rows = this.db
 				.prepare(
-					`SELECT story_id, scope, key, value, updated_at
+					`SELECT story_id, scope_kind, scope, node_id, script_id, key, value, updated_at
 					FROM sandbox_storage
 					WHERE story_id = ? AND scope = ?
 					ORDER BY key ASC`,
@@ -157,7 +202,7 @@ export class SandboxRepo extends StoreRepo {
 		}
 		const rows = this.db
 			.prepare(
-				`SELECT story_id, scope, key, value, updated_at
+				`SELECT story_id, scope_kind, scope, node_id, script_id, key, value, updated_at
 				FROM sandbox_storage
 				WHERE story_id = ?
 				ORDER BY scope ASC, key ASC`,
@@ -183,9 +228,11 @@ export class SandboxRepo extends StoreRepo {
 		scope: SandboxStorageScope,
 		key: string,
 		value: string,
+		options: SandboxStorageWriteOptions = {},
 	): { readonly totalBytes: number } {
 		assertNonEmptyString(storyId, "storyId");
 		assertStorageScope(scope);
+		const { nodeId, scriptId } = assertStorageOptions(scope, options);
 		if (typeof key !== "string" || key.length === 0) {
 			throw new Error("沙箱存储键必须是非空字符串");
 		}
@@ -217,13 +264,15 @@ export class SandboxRepo extends StoreRepo {
 			}
 			this.db
 				.prepare(
-					`INSERT INTO sandbox_storage (story_id, scope, key, value, updated_at)
-					VALUES (?, ?, ?, ?, ?)
+					`INSERT INTO sandbox_storage (story_id, scope_kind, scope, node_id, script_id, key, value, updated_at)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 					ON CONFLICT(story_id, scope, key) DO UPDATE SET
+						node_id = excluded.node_id,
+						script_id = excluded.script_id,
 						value = excluded.value,
 						updated_at = excluded.updated_at`,
 				)
-				.run(storyId, scope, key, value, now);
+				.run(storyId, scope, scope, nodeId, scriptId, key, value, now);
 			return { totalBytes: nextTotal };
 		})();
 	}

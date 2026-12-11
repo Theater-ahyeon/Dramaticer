@@ -17,6 +17,7 @@ import type {
 	StoryPackManifest,
 	StoryPackSectionCodec,
 } from "../domain/host-extensions.js";
+import type { SandboxStorageScope } from "../domain/sandbox.js";
 import {
 	STORY_SKILLS_KV_KEY,
 	type StoredStorySkill,
@@ -85,6 +86,42 @@ export function exportStoryPack(
 		return true;
 	};
 
+	const mediaBlobRows = new Map(
+		(snap.mediaBlobs ?? []).map((row) => [String(row.id), row]),
+	);
+	const supplementalMediaIds = (snap.mediaBlobIds ?? []).filter(
+		(id) => !mediaBlobRows.has(id),
+	);
+	for (const blob of store.listMediaBlobsByIds(supplementalMediaIds)) {
+		mediaBlobRows.set(blob.id, {
+			id: blob.id,
+			sha256: blob.sha256,
+			mime_type: blob.mimeType,
+			byte_size: blob.byteSize,
+			kind: blob.kind,
+			filename: blob.filename,
+			created_at: blob.createdAt,
+		});
+	}
+	const mediaBlobManifest: StoryPackManifest["media"][number][] = [];
+	for (const row of mediaBlobRows.values()) {
+		const id = String(row.id);
+		const sha256 = String(row.sha256);
+		const content = store.readMediaBlobContent(id);
+		const archivePath = `media/blobs/${sha256.slice(0, 2)}/${sha256}`;
+		assertSafeArchiveEntryPath(archivePath);
+		entries[archivePath] = content;
+		mediaBlobManifest.push({
+			kind: "media-blob",
+			archivePath,
+			blobId: id,
+			sha256,
+			mediaType: String(row.mime_type),
+			byteSize: Number(row.byte_size),
+			createdAt: String(row.created_at),
+		});
+	}
+
 	for (const row of snap.storyMedia) {
 		const relFile = String(row.file_name);
 		const slot = String(row.slot);
@@ -123,6 +160,12 @@ export function exportStoryPack(
 		openingCandidates: snap.openingCandidates,
 		pluginInstallations: snap.pluginInstallations ?? [],
 		boundWritingPreset: snap.boundWritingPreset ?? null,
+		storyLorebookLinks: snap.storyLorebookLinks ?? [],
+		boundGlobalLorebooks: snap.boundGlobalLorebooks ?? [],
+		boundCharacterCard: snap.boundCharacterCard ?? null,
+		globalRegexScripts: snap.globalRegexScripts ?? [],
+		directorCandidateActions: snap.directorCandidateActions ?? [],
+		mediaBlobs: [...mediaBlobRows.values()],
 	};
 	const extraMediaManifest: StoryPackManifest["media"][number][] = [];
 	const entityFrontmatterByCharacter: Record<
@@ -170,7 +213,11 @@ export function exportStoryPack(
 			}
 		}
 	}
-	const mediaManifest = [...storyMediaManifest, ...extraMediaManifest];
+	const mediaManifest = [
+		...mediaBlobManifest,
+		...storyMediaManifest,
+		...extraMediaManifest,
+	];
 
 	const manifest: StoryPackManifest = {
 		format: STORY_PACK_FORMAT,
@@ -184,6 +231,7 @@ export function exportStoryPack(
 			headNodeId: snap.story.headNodeId,
 			headRevision: snap.story.headRevision,
 			archivedAt: snap.story.archivedAt,
+			...(snap.story.cardId === undefined ? {} : { cardId: snap.story.cardId }),
 		},
 		counts: {
 			nodes: snap.nodes.length,
@@ -607,6 +655,7 @@ export function importStoryPack(
 
 	// 将故事包内媒体文件写入媒体目录；事务失败时统一清理。
 	const createdDiskFiles: string[] = [];
+	const mediaBlobContents = new Map<string, Uint8Array>();
 	const packMediaTag = randomUUID().slice(0, 12);
 	const writePackMedia = (archivePath: string, relDest: string): string => {
 		assertSafeArchiveEntryPath(archivePath);
@@ -627,7 +676,22 @@ export function importStoryPack(
 	const storyMediaRows: RawSqlRow[] = [];
 	try {
 		for (const item of manifest.media ?? []) {
-			if (item.kind === "story-media") {
+			if (item.kind === "media-blob") {
+				assertSafeArchiveEntryPath(item.archivePath);
+				const bytes = entries[item.archivePath];
+				if (bytes === undefined) {
+					throw new Error(`故事包缺少媒体文件：${item.archivePath}`);
+				}
+				if (
+					typeof item.blobId !== "string" ||
+					typeof item.sha256 !== "string" ||
+					createHash("sha256").update(bytes).digest("hex") !== item.sha256
+				) {
+					throw new Error(`故事包媒体校验失败：${item.archivePath}`);
+				}
+				mediaBlobContents.set(item.blobId, bytes);
+				mediaBlobContents.set(item.sha256, bytes);
+			} else if (item.kind === "story-media") {
 				const ext = extFromMediaType(item.mediaType);
 				const destRel = `story-media/pack-${packMediaTag}/${safeSlug(item.slot ?? "media", "media")}-${safeSlug(item.name ?? "item", "item")}.${ext}`;
 				writePackMedia(item.archivePath, destRel);
@@ -653,7 +717,21 @@ export function importStoryPack(
 				headNodeId: manifest.story.headNodeId,
 				headRevision: manifest.story.headRevision,
 				archivedAt: manifest.story.archivedAt,
+				...(manifest.story.cardId === undefined
+					? {}
+					: { cardId: manifest.story.cardId }),
 			},
+			storyLorebookLinks: asArray(world.storyLorebookLinks),
+			boundGlobalLorebooks: asArray(world.boundGlobalLorebooks),
+			boundCharacterCard:
+				world.boundCharacterCard !== null &&
+				typeof world.boundCharacterCard === "object" &&
+				!Array.isArray(world.boundCharacterCard)
+					? (world.boundCharacterCard as RawSqlRow)
+					: null,
+			globalRegexScripts: asArray(world.globalRegexScripts),
+			mediaBlobs: asArray(world.mediaBlobs),
+			mediaBlobContents,
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,
 			contextTemplate: (world.contextTemplate as RawSqlRow | null) ?? null,
 			storyKv: [...worldStoryKv, ...writingKv, ...importedSkillsKv],
@@ -683,6 +761,7 @@ export function importStoryPack(
 			ledgerChangeCards,
 			traces,
 			directorDecisions,
+			directorCandidateActions: asArray(world.directorCandidateActions),
 			directorLines,
 			directorNotes,
 			plotNotes,
@@ -697,7 +776,12 @@ export function importStoryPack(
 			sceneControls,
 			preferenceEvents,
 			notebookVersions,
-			sandboxStorage: manifest.sandboxStorage?.entries ?? [],
+			sandboxStorage: (manifest.sandboxStorage?.entries ?? []).map((item) => ({
+				...item,
+				scopeKind: (item.scopeKind ?? item.scope) as SandboxStorageScope,
+				nodeId: typeof item.nodeId === "string" ? item.nodeId : null,
+				scriptId: typeof item.scriptId === "string" ? item.scriptId : null,
+			})),
 			storyArcs: asArray(directionPlan.storyArcs),
 			storySequences: asArray(directionPlan.storySequences),
 			storyBeats: asArray(directionPlan.storyBeats),
@@ -725,6 +809,7 @@ export function importStoryPack(
 				: { titleOverride: options.titleOverride }),
 			nodeIdMap,
 			entityIdMap,
+			mediaBlobContents,
 			...(sections.length === 0
 				? {}
 				: {
@@ -759,7 +844,10 @@ export function importStoryPack(
 				axioms: snapshot.worldAxioms.length,
 				rules: snapshot.storyRules.length,
 				playerEdits: snapshot.playerEdits.length,
-				mediaFiles: storyMediaRows.length + sectionImportedMedia,
+				mediaFiles:
+					(snapshot.mediaBlobs?.length ?? 0) +
+					storyMediaRows.length +
+					sectionImportedMedia,
 			},
 		};
 	} catch (error) {

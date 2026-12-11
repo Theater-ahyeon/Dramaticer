@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
 import {
 	type NewPlayerEdit,
@@ -19,6 +20,7 @@ import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
 
 interface PlayerEditRow {
 	readonly id: number;
+	readonly sync_uid: string | null;
 	readonly story_id: string;
 	readonly node_id: string | null;
 	readonly kind: string;
@@ -34,6 +36,7 @@ interface PlayerEditRow {
 function rowToPlayerEdit(row: PlayerEditRow): PlayerEdit {
 	return {
 		id: row.id,
+		...(row.sync_uid === null ? {} : { syncUid: row.sync_uid }),
 		storyId: row.story_id,
 		nodeId: row.node_id,
 		kind: row.kind as PlayerEditKind,
@@ -74,14 +77,19 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 			throw new Error(`楼层节点不存在：${nodeId}`);
 		}
 		const value = input.value ?? null;
+		if (input.syncUid !== undefined) {
+			assertNonEmptyString(input.syncUid, "修改的同步标识");
+		}
+		const syncUid = input.syncUid ?? randomUUID();
 		const createdAt = new Date().toISOString();
 		const source = input.source ?? "player";
 		const result = this.#db
 			.prepare(
-				`INSERT INTO player_edits (story_id, node_id, kind, target, value, locked, disabled, source, note, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				`INSERT INTO player_edits (sync_uid, story_id, node_id, kind, target, value, locked, disabled, source, note, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			)
 			.run(
+				syncUid,
 				input.storyId,
 				nodeId,
 				input.kind,
@@ -103,6 +111,7 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 		}
 		return {
 			id: Number(result.lastInsertRowid),
+			syncUid,
 			storyId: input.storyId,
 			nodeId,
 			kind: input.kind,

@@ -72,21 +72,39 @@ export interface RecordSandboxRejectionInput {
 	readonly reason: string;
 }
 
-export const SANDBOX_STORAGE_SCOPES = ["local", "session"] as const;
+export const SANDBOX_STORAGE_SCOPES = [
+	"local",
+	"session",
+	"chat",
+	"message",
+	"script",
+] as const;
 
 export type SandboxStorageScope = (typeof SANDBOX_STORAGE_SCOPES)[number];
 
 export function isSandboxStorageScope(
 	value: unknown,
 ): value is SandboxStorageScope {
-	return value === "local" || value === "session";
+	return (
+		typeof value === "string" &&
+		(SANDBOX_STORAGE_SCOPES as readonly string[]).includes(value)
+	);
 }
 
 export const SANDBOX_STORAGE_STORY_QUOTA_BYTES = 2 * 1024 * 1024;
 
+export interface SandboxStorageWriteOptions {
+	readonly scopeKind?: SandboxStorageScope;
+	readonly nodeId?: string | null;
+	readonly scriptId?: string | null;
+}
+
 export interface SandboxStorageEntry {
 	readonly storyId: string;
+	readonly scopeKind: SandboxStorageScope;
 	readonly scope: SandboxStorageScope;
+	readonly nodeId: string | null;
+	readonly scriptId: string | null;
 	readonly key: string;
 	readonly value: string;
 	readonly updatedAt: string;

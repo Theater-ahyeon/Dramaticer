@@ -1,4 +1,10 @@
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdtempSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -361,7 +367,7 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 			reopened.close();
 		}
 
-		// 2. 跨版本升级（v100 -> LATEST）时，有 .sqlite.bak 护航并一次性开启 INCREMENTAL
+		// 2. 跨版本升级（v100 -> LATEST）时，有版本化快照护航并一次性开启 INCREMENTAL
 		const legacyDbPath = join(dir, "legacy-v100.sqlite");
 		const rawLegacy = new Database(legacyDbPath);
 		sqliteVec.load(rawLegacy);
@@ -380,7 +386,19 @@ describe("Wave C2: 基准 DDL、INCREMENTAL auto_vacuum、保洁裁剪、分支�
 				.prepare("PRAGMA auto_vacuum")
 				.get() as { readonly auto_vacuum: number };
 			expect(avAfterUpgrade.auto_vacuum).toBe(2);
-			expect(existsSync(`${legacyDbPath}.sqlite.bak`)).toBe(true);
+			const snapshotNames = readdirSync(dir).filter(
+				(name) =>
+					name.startsWith(
+						`legacy-v100.sqlite.pre-v100-to-v${LATEST_SCHEMA_VERSION}-`,
+					) &&
+					/^\d{8}T\d{9}Z-\d+\.bak$/.test(
+						name.slice(
+							`legacy-v100.sqlite.pre-v100-to-v${LATEST_SCHEMA_VERSION}-`
+								.length,
+						),
+					),
+			);
+			expect(snapshotNames).toHaveLength(1);
 		} finally {
 			upgraded.close();
 		}

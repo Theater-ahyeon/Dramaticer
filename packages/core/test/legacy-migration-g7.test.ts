@@ -9,7 +9,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import * as sqliteVec from "sqlite-vec";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,6 +36,45 @@ function createTempDir(): string {
 
 function createTempDbPath(): string {
 	return join(createTempDir(), "story.sqlite");
+}
+
+function findVersionedMigrationSnapshots(
+	dbPath: string,
+	currentVersion: number,
+	targetVersion: number = LATEST_SCHEMA_VERSION,
+): string[] {
+	const directory = dirname(dbPath);
+	const prefix = `${basename(dbPath)}.pre-v${currentVersion}-to-v${targetVersion}-`;
+	return readdirSync(directory)
+		.filter(
+			(name) =>
+				name.startsWith(prefix) &&
+				/^\d{8}T\d{9}Z-\d+\.bak$/.test(name.slice(prefix.length)),
+		)
+		.sort()
+		.map((name) => join(directory, name));
+}
+
+function requireVersionedMigrationSnapshot(
+	dbPath: string,
+	currentVersion: number,
+	targetVersion: number = LATEST_SCHEMA_VERSION,
+): string {
+	const snapshots = findVersionedMigrationSnapshots(
+		dbPath,
+		currentVersion,
+		targetVersion,
+	);
+	if (snapshots.length !== 1) {
+		throw new Error(
+			`期望恰好一份版本化迁移快照，实际为 ${snapshots.length} 份`,
+		);
+	}
+	const snapshot = snapshots[0];
+	if (snapshot === undefined) {
+		throw new Error("版本化迁移快照路径为空");
+	}
+	return snapshot;
 }
 
 function readNodeTriggers(dbPath: string): string[] {
@@ -75,11 +114,14 @@ function seedLegacyDatabase(
 			db.pragma("journal_mode = WAL");
 		}
 		db.pragma("foreign_keys = ON");
-		sqliteVec.load(db);
-		const migrations = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(
-			0,
-			legacyVersion,
-		);
+		const vec0Available =
+			process.env.DRAMATICER_SQLITE_DRIVER?.trim().toLowerCase() !== "node";
+		if (vec0Available) {
+			sqliteVec.load(db);
+		}
+		const migrations = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS, {
+			vec0Available,
+		}).slice(0, legacyVersion);
 		applyMigrations(db, migrations);
 
 		const createdAt = "2026-01-15T08:00:00.000Z";
@@ -280,12 +322,11 @@ afterEach(() => {
 	}
 });
 
-describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移", () => {
+describe("G6/G7: 跨版本首次启动版本化快照与旧库前向迁移", () => {
 	it.each([1, 39, 60, 64, 86])(
-		"从 v%i 合成旧库前向迁移至最新版，生成独立 .sqlite.bak、保住 _next 重建表数据并锁定双 Trigger",
+		"从 v%i 合成旧库前向迁移至最新版，生成独立版本化快照、保住 _next 重建表数据并锁定双 Trigger",
 		(legacyVersion) => {
 			const dbPath = createTempDbPath();
-			const bakPath = `${dbPath}.sqlite.bak`;
 			seedLegacyDatabase(dbPath, legacyVersion);
 
 			const store = StoryStore.open(dbPath);
@@ -368,7 +409,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 				store.close();
 			}
 
-			// 1. 校验 .sqlite.bak 独立可读、保留旧版本与旧表结构/行
+			// 1. 校验版本化快照独立可读、保留旧版本与旧表结构/行
+			const bakPath = requireVersionedMigrationSnapshot(dbPath, legacyVersion);
 			expect(existsSync(bakPath)).toBe(true);
 			const bakDb = new Database(bakPath, { readonly: true });
 			try {
@@ -509,7 +551,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 				raw.close();
 			}
 
-			// 3. 再次打开已升级至最新版的数据库时绝不覆盖既有 .sqlite.bak
+			// 3. 再次打开已升级至最新版的数据库时绝不覆盖既有版本化快照
 			const sentinel = Buffer.from("KEEP-EXISTING-SNAPSHOT-SENTINEL");
 			writeFileSync(bakPath, sentinel);
 			const mtimeBefore = statSync(bakPath).mtimeMs;
@@ -523,9 +565,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		},
 	);
 
-	it("WAL 模式下未 checkpoint 的旧库行会被 VACUUM INTO 完整写入 .sqlite.bak", () => {
+	it("WAL 模式下未 checkpoint 的旧库行会被 VACUUM INTO 完整写入版本化快照", () => {
 		const dbPath = createTempDbPath();
-		const bakPath = `${dbPath}.sqlite.bak`;
 		seedLegacyDatabase(dbPath, 86, { walMode: true });
 
 		// 打开 WAL 连接写入新楼层并关闭 checkpoint，同时用只读快照连接阻断 close() 自动截断 WAL
@@ -563,7 +604,8 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			store.close();
 		}
 
-		// 校验 .sqlite.bak 是独立单文件且包含 WAL 帧里的那行数据
+		// 校验版本化快照是独立单文件且包含 WAL 帧里的那行数据
+		const bakPath = requireVersionedMigrationSnapshot(dbPath, 86);
 		expect(existsSync(`${bakPath}-wal`)).toBe(false);
 		const bakDb = new Database(bakPath, { readonly: true });
 		try {
@@ -577,7 +619,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		}
 	});
 
-	it("全新空库、:memory: 与 file::memory: 不生成也不覆盖 .sqlite.bak", () => {
+	it("全新空库、:memory: 与 file::memory: 不生成版本化快照也不覆盖旧 .sqlite.bak", () => {
 		const memStore = StoryStore.open(":memory:");
 		expect(memStore.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 		memStore.close();
@@ -612,6 +654,9 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		expect(freshStore.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
 		freshStore.close();
 		expect(existsSync(bakPath)).toBe(false);
+		expect(
+			readdirSync(dirname(dbPath)).filter((name) => name.includes(".pre-v")),
+		).toEqual([]);
 
 		// 已有 user_version = 0 的空库文件与已有 .sqlite.bak 共存时，不覆盖已有 .sqlite.bak
 		const emptyDbPath = createTempDbPath();
@@ -635,11 +680,13 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			zeroVerDb.close();
 		}
 		expect(readFileSync(emptyBakPath).equals(sentinel)).toBe(true);
+		expect(
+			readdirSync(dirname(emptyDbPath)).some((name) => name.includes(".pre-v")),
+		).toBe(false);
 	});
 
-	it("迁移途中抛错触发事务回滚时，主库 user_version 与旧行不变，.sqlite.bak 完好无损", () => {
+	it("迁移途中抛错触发事务回滚时，主库 user_version 与旧行不变，版本化快照完好无损", () => {
 		const dbPath = createTempDbPath();
-		const bakPath = `${dbPath}.sqlite.bak`;
 		seedLegacyDatabase(dbPath, 86);
 
 		// 预先制造 v87 第 2 条语句冲突（stories.head_revision 已存在），
@@ -652,6 +699,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		expect(() => StoryStore.open(dbPath)).toThrow(/head_revision/);
 
+		const bakPath = requireVersionedMigrationSnapshot(dbPath, 86);
 		expect(existsSync(bakPath)).toBe(true);
 		const bakDb = new Database(bakPath, { readonly: true });
 		try {
@@ -678,7 +726,6 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 
 		// 另外验证多语句迁移中第 2 条语句失败时整个事务原子回滚
 		const dbPath2 = createTempDbPath();
-		const bakPath2 = `${dbPath2}.sqlite.bak`;
 		seedLegacyDatabase(dbPath2, 39);
 		const baseMigs = buildMigrations(DEFAULT_EMBEDDING_DIMENSIONS).slice(0, 39);
 		const failingMigs: readonly Migration[] = [
@@ -695,7 +742,7 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 		const db2 = new Database(dbPath2);
 		try {
 			const snap = ensurePreMigrationSnapshot(db2, dbPath2, 40);
-			expect(snap).toBe(bakPath2);
+			expect(snap).toBe(requireVersionedMigrationSnapshot(dbPath2, 39, 40));
 			expect(() => applyMigrations(db2, failingMigs)).toThrow(
 				/NOT NULL constraint failed/,
 			);
@@ -730,22 +777,61 @@ describe("G6/G7: 跨版本首次启动 .sqlite.bak 备份与旧库前向迁移",
 			db1.close();
 		}
 
-		// 目标路径是已存在的目录 -> 中止迁移且不留临时文件
-		const occupiedDirAsBak = `${dbPath}.sqlite.bak`;
+		const existingSnapshotPath = join(dir, "existing.sqlite.bak");
+		const existingSentinel = Buffer.from("DO-NOT-OVERWRITE-SNAPSHOT");
+		writeFileSync(existingSnapshotPath, existingSentinel);
+		const dbExisting = new Database(dbPath);
+		try {
+			expect(() =>
+				ensurePreMigrationSnapshot(dbExisting, dbPath, LATEST_SCHEMA_VERSION, {
+					snapshotPath: existingSnapshotPath,
+				}),
+			).toThrow(/已存在/);
+		} finally {
+			dbExisting.close();
+		}
+		expect(readFileSync(existingSnapshotPath).equals(existingSentinel)).toBe(
+			true,
+		);
+
+		// 自定义目标路径是已存在的目录 -> 拒绝覆盖且不留临时文件
+		const occupiedDirAsBak = join(dir, "occupied.sqlite.bak");
 		mkdirSync(occupiedDirAsBak);
 		writeFileSync(join(occupiedDirAsBak, "keep.txt"), "keep");
-		expect(() => StoryStore.open(dbPath)).toThrow(/目录/);
+		const db2 = new Database(dbPath);
+		try {
+			expect(() =>
+				ensurePreMigrationSnapshot(db2, dbPath, LATEST_SCHEMA_VERSION, {
+					snapshotPath: occupiedDirAsBak,
+				}),
+			).toThrow(/目录/);
+			expect(db2.pragma("user_version", { simple: true })).toBe(86);
+		} finally {
+			db2.close();
+		}
 		expect(readdirSync(dir).filter((name) => name.endsWith(".tmp"))).toEqual(
 			[],
 		);
-
-		const mainDb = new Database(dbPath, { readonly: true });
-		try {
-			expect(mainDb.pragma("user_version", { simple: true })).toBe(86);
-		} finally {
-			mainDb.close();
-		}
 		expect(readNodeTriggers(dbPath)).not.toContain("nodes_no_delete");
+	});
+
+	it("已有旧 .sqlite.bak 时生成版本化快照并保持旧文件内容不变", () => {
+		const dbPath = createTempDbPath();
+		seedLegacyDatabase(dbPath, 86);
+		const legacyBakPath = `${dbPath}.sqlite.bak`;
+		const sentinel = Buffer.from("KEEP-LEGACY-SQLITE-BAK");
+		writeFileSync(legacyBakPath, sentinel);
+
+		const store = StoryStore.open(dbPath);
+		try {
+			expect(store.getSchemaVersion()).toBe(LATEST_SCHEMA_VERSION);
+			expect(requireVersionedMigrationSnapshot(dbPath, 86)).not.toBe(
+				legacyBakPath,
+			);
+		} finally {
+			store.close();
+		}
+		expect(readFileSync(legacyBakPath).equals(sentinel)).toBe(true);
 	});
 
 	it("从 v89 升级至 v90：晋升 world_codex.staged_axioms 到 world_axioms，保持 nodes 双 Trigger 与 entities 完整", () => {

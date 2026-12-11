@@ -31,6 +31,8 @@ export interface StoryStoreOpenOptions {
 	readonly embeddingDimensions?: number;
 	/** 分块策略；缺省按父子分块建立索引。 */
 	readonly chunkStrategy?: ChunkStrategy;
+	/** 内容寻址媒体目录；文件库默认使用数据库目录下的 media。 */
+	readonly mediaDir?: string;
 }
 
 export function assertNonEmptyString(

@@ -7,11 +7,15 @@ import type { SqliteLedgerDiffsPort } from "./ports/ledger-diffs-port.js";
 import type { SqliteNodesPort } from "./ports/nodes-port.js";
 import type { AssistantRepo } from "./repos/assistant.js";
 import type { BackgroundRepo } from "./repos/background.js";
+import type { CharacterCardsRepo } from "./repos/character-cards.js";
 import type { DirectorLinesRepo } from "./repos/director-lines.js";
 import type { DirectorPlanRepo } from "./repos/director-plan.js";
 import type { EntitiesRepo } from "./repos/entities.js";
+import type { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
+import type { GlobalRegexRepo } from "./repos/global-regex.js";
 import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
+import type { MediaBlobsRepo } from "./repos/media-blobs.js";
 import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
 import type { OpeningsRepo } from "./repos/openings.js";
@@ -50,6 +54,10 @@ export interface Repos {
 	readonly sandbox: SandboxRepo;
 	readonly worldCodex: WorldCodexRepo;
 	readonly personas: PersonasRepo;
+	readonly characterCards: CharacterCardsRepo;
+	readonly globalLorebooks: GlobalLorebooksRepo;
+	readonly globalRegex: GlobalRegexRepo;
+	readonly mediaBlobs: MediaBlobsRepo;
 	readonly writingPresets: WritingPresetsRepo;
 	readonly usage: UsageRepo;
 }
@@ -59,6 +67,9 @@ export type StoryStoreMethods = Pick<
 	| "createStory"
 	| "getStory"
 	| "updateStoryTitle"
+	| "getStoryCardId"
+	| "updateStoryCardId"
+	| "listStoriesByCard"
 	| "archiveStory"
 	| "restoreStory"
 	| "listStories"
@@ -379,5 +390,41 @@ export type StoryStoreMethods = Pick<
 		| "updateWritingPreset"
 		| "setDefaultWritingPreset"
 		| "deleteWritingPreset"
+	> &
+	Pick<
+		CharacterCardsRepo,
+		| "listCharacterCards"
+		| "getCharacterCard"
+		| "createCharacterCard"
+		| "updateCharacterCard"
+		| "deleteCharacterCard"
+	> &
+	Pick<
+		GlobalLorebooksRepo,
+		| "listGlobalLorebooks"
+		| "getGlobalLorebook"
+		| "createGlobalLorebook"
+		| "updateGlobalLorebook"
+		| "deleteGlobalLorebook"
+		| "listStoryLorebookLinks"
+		| "setStoryLorebookLink"
+		| "removeStoryLorebookLink"
+	> &
+	Pick<
+		GlobalRegexRepo,
+		| "listGlobalRegexScripts"
+		| "getGlobalRegexScript"
+		| "createGlobalRegexScript"
+		| "updateGlobalRegexScript"
+		| "deleteGlobalRegexScript"
+	> &
+	Pick<
+		MediaBlobsRepo,
+		| "putMediaBlob"
+		| "getMediaBlob"
+		| "getMediaBlobBySha256"
+		| "listMediaBlobsByIds"
+		| "deleteMediaBlob"
+		| "readMediaBlobContent"
 	> &
 	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;

@@ -1,5 +1,6 @@
 import type {
 	CacheRetention,
+	JsonObject,
 	LlmChannelApi,
 	LlmModelProbe,
 	LlmModelRole,
@@ -14,6 +15,12 @@ export interface ChannelView {
 	readonly apiKeyEnv: string | null;
 	/** 该环境变量当前是否已设置。 */
 	readonly apiKeySet: boolean;
+	/** 多个密钥引用的环境变量名及其设置状态；只读视图不包含密钥值。 */
+	readonly apiKeyEnvs?: Readonly<Record<string, boolean>>;
+	readonly headers?: Readonly<Record<string, string>>;
+	readonly extraBody?: JsonObject;
+	readonly proxyUrl?: string | null;
+	readonly authMode?: "bearer" | "none";
 	readonly requestsPerMinute: number;
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
@@ -114,6 +121,11 @@ export interface ChannelUpdateInput {
 	readonly baseUrl: string;
 	/** 必须写成环境变量名，服务端保存为 `${变量名}` 引用。 */
 	readonly apiKeyEnv: string;
+	readonly apiKeyEnvs?: readonly string[];
+	readonly headers?: Readonly<Record<string, string>>;
+	readonly extraBody?: JsonObject;
+	readonly proxyUrl?: string;
+	readonly authMode?: "bearer" | "none";
 	readonly requestsPerMinute: number;
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;

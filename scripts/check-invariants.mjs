@@ -17,6 +17,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
+import { auditSqliteTableClassification } from "./sqlite-table-classification.mjs";
 
 const root = process.cwd();
 const failures = [];
@@ -3135,6 +3136,8 @@ function checkFrontendZeroReflowAndKeepAliveGate(ts) {
 		}
 	}
 }
+
+auditSqliteTableClassification(root, fail);
 
 for (const w of warnings) console.warn(`warn: ${w}`);
 if (failures.length) {

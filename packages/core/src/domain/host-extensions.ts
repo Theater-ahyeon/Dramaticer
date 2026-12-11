@@ -20,6 +20,7 @@ import type { FeatureSwitchOverrides } from "./features-catalog.js";
 import type { LedgerWritePriority } from "./ledger.js";
 import type { LlmToolCall } from "./llm.js";
 import type { SqliteExtensionPort, UnitOfWorkPorts } from "./ports.js";
+import type { SandboxStorageScope } from "./sandbox.js";
 import type {
 	DeepToolDefinition,
 	StoryToolExecutor,
@@ -246,6 +247,9 @@ export interface PersonaContentCodec {
 
 export interface StoryPackSandboxStorageEntry {
 	readonly scope: string;
+	readonly scopeKind?: SandboxStorageScope;
+	readonly nodeId?: string | null;
+	readonly scriptId?: string | null;
 	readonly key: string;
 	readonly value: string;
 	readonly updatedAt: string;
@@ -263,6 +267,7 @@ export interface StoryPackManifest {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
 		readonly archivedAt: string | null;
+		readonly cardId?: string;
 	};
 	readonly counts: {
 		readonly nodes: number;
@@ -281,8 +286,14 @@ export interface StoryPackManifest {
 		readonly entries: readonly StoryPackSandboxStorageEntry[];
 	};
 	readonly media: readonly {
-		readonly kind: "story-media" | "node-image" | "background-asset";
+		readonly kind:
+			| "story-media"
+			| "node-image"
+			| "background-asset"
+			| "media-blob";
 		readonly archivePath: string;
+		readonly blobId?: string;
+		readonly sha256?: string;
 		readonly slot?: string;
 		readonly name?: string;
 		readonly nodeId?: string;

@@ -11,6 +11,7 @@ import {
 	isCacheRetention,
 	isToolTransport,
 } from "../domain/llm.js";
+import type { JsonObject } from "../json.js";
 import {
 	LLM_CHANNEL_APIS,
 	type LlmChannelApi,
@@ -44,6 +45,14 @@ export interface LlmChannelConfig {
 	readonly api: LlmChannelApi;
 	readonly baseUrl: string;
 	readonly apiKey: string;
+	/** 额外请求头；Authorization 仍由密钥解析逻辑管理。 */
+	readonly headers?: Readonly<Record<string, string>>;
+	/** 合并进上游请求体的 JSON 扩展字段。 */
+	readonly extraBody?: JsonObject;
+	readonly proxyUrl?: string;
+	/** 多密钥按顺序轮询；兼容单 apiKeyEnv。 */
+	readonly apiKeyEnvs?: readonly string[];
+	readonly authMode?: "bearer" | "none";
 	readonly requestsPerMinute: number;
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
@@ -162,6 +171,11 @@ export interface ChannelYamlInput {
 	readonly baseUrl: string;
 	/** 环境变量名；空字符串表示不需要密钥。保存时写成 `${变量名}`。 */
 	readonly apiKeyEnv: string;
+	readonly headers?: Readonly<Record<string, string>>;
+	readonly extraBody?: JsonObject;
+	readonly proxyUrl?: string;
+	readonly apiKeyEnvs?: readonly string[];
+	readonly authMode?: "bearer" | "none";
 	readonly requestsPerMinute: number;
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;

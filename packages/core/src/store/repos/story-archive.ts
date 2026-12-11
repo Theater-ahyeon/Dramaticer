@@ -13,6 +13,7 @@ export interface StoryArchiveRow {
 	readonly title: string;
 	readonly created_at: string;
 	readonly archived_at: string | null;
+	readonly card_id?: string | null;
 }
 
 export class StoryNotFoundError extends Error {
@@ -35,6 +36,7 @@ export function archiveRowToStory(row: StoryArchiveRow): Story {
 		title: row.title,
 		createdAt: row.created_at,
 		archivedAt: row.archived_at,
+		...(row.card_id == null ? {} : { cardId: row.card_id }),
 	};
 }
 
@@ -53,18 +55,22 @@ export function archiveActiveStory(db: Database.Database, id: string): void {
 export function listStoriesWithArchiveFilter(
 	db: Database.Database,
 	options: ListStoriesOptions = {},
+	cardId?: string,
 ): Story[] {
 	const filter = options.archived ?? "active";
 	if (filter !== "active" && filter !== "archived" && filter !== "all") {
 		throw new Error(`故事列表筛选条件不合法：${String(filter)}`);
 	}
+	const cardFilter = cardId === undefined ? "" : " AND card_id = ?";
 	const sql =
 		filter === "active"
-			? "SELECT id, title, created_at, archived_at FROM stories WHERE archived_at IS NULL ORDER BY rowid ASC"
+			? `SELECT id, title, created_at, archived_at, card_id FROM stories WHERE archived_at IS NULL${cardFilter} ORDER BY rowid ASC`
 			: filter === "archived"
-				? "SELECT id, title, created_at, archived_at FROM stories WHERE archived_at IS NOT NULL ORDER BY archived_at DESC, rowid DESC"
-				: "SELECT id, title, created_at, archived_at FROM stories ORDER BY rowid ASC";
-	const rows = db.prepare(sql).all() as StoryArchiveRow[];
+				? `SELECT id, title, created_at, archived_at, card_id FROM stories WHERE archived_at IS NOT NULL${cardFilter} ORDER BY archived_at DESC, rowid DESC`
+				: `SELECT id, title, created_at, archived_at, card_id FROM stories${cardId === undefined ? "" : " WHERE card_id = ?"} ORDER BY rowid ASC`;
+	const rows = (
+		cardId === undefined ? db.prepare(sql).all() : db.prepare(sql).all(cardId)
+	) as StoryArchiveRow[];
 	return rows.map(archiveRowToStory);
 }
 
@@ -72,7 +78,7 @@ export function restoreArchivedStory(db: Database.Database, id: string): Story {
 	assertNonEmptyString(id, "故事 id");
 	const existing = db
 		.prepare(
-			"SELECT id, title, created_at, archived_at FROM stories WHERE id = ?",
+			"SELECT id, title, created_at, archived_at, card_id FROM stories WHERE id = ?",
 		)
 		.get(id) as StoryArchiveRow | undefined;
 	if (!existing) {
@@ -86,7 +92,7 @@ export function restoreArchivedStory(db: Database.Database, id: string): Story {
 	).run(id);
 	const restored = db
 		.prepare(
-			"SELECT id, title, created_at, archived_at FROM stories WHERE id = ?",
+			"SELECT id, title, created_at, archived_at, card_id FROM stories WHERE id = ?",
 		)
 		.get(id) as StoryArchiveRow | undefined;
 	if (!restored) {

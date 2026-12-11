@@ -1,5 +1,6 @@
 import type Database from "better-sqlite3";
 import type { StoryPackSandboxStorageEntry } from "../domain/host-extensions.js";
+import type { SandboxStorageScope } from "../domain/sandbox.js";
 import type { Story } from "../timeline.js";
 
 export type RawSqlRow = Record<string, string | number | null>;
@@ -12,6 +13,14 @@ export interface StoryPackDbSnapshot {
 		readonly archivedAt: string | null;
 	};
 	readonly storySettings: RawSqlRow | null;
+	readonly storyLorebookLinks?: readonly RawSqlRow[];
+	readonly boundGlobalLorebooks?: readonly RawSqlRow[];
+	readonly boundCharacterCard?: RawSqlRow | null;
+	readonly globalRegexScripts?: readonly RawSqlRow[];
+	readonly mediaBlobs?: readonly RawSqlRow[];
+	/** 仅运行时传递，不参与故事包序列化。 */
+	readonly mediaBlobContents?: ReadonlyMap<string, Uint8Array>;
+	readonly mediaBlobIds?: readonly string[];
 	readonly contextTemplate: RawSqlRow | null;
 	readonly storyKv: readonly RawSqlRow[];
 	readonly worldAxioms: readonly RawSqlRow[];
@@ -40,6 +49,7 @@ export interface StoryPackDbSnapshot {
 	readonly ledgerChangeCards: readonly RawSqlRow[];
 	readonly traces: readonly RawSqlRow[];
 	readonly directorDecisions: readonly RawSqlRow[];
+	readonly directorCandidateActions?: readonly RawSqlRow[];
 	readonly directorLines: readonly RawSqlRow[];
 	readonly directorNotes: readonly RawSqlRow[];
 	readonly plotNotes: readonly RawSqlRow[];
@@ -76,6 +86,16 @@ export function tableExists(db: Database.Database, tableName: string): boolean {
 	return row !== undefined;
 }
 
+function tableHasColumn(
+	db: Database.Database,
+	table: string,
+	column: string,
+): boolean {
+	return (
+		db.pragma(`table_info(${table})`) as { readonly name: string }[]
+	).some((row) => row.name === column);
+}
+
 function selectByStory(
 	db: Database.Database,
 	table: string,
@@ -96,6 +116,65 @@ function selectByStoryIfExists(
 ): RawSqlRow[] {
 	if (!tableExists(db, table)) return [];
 	return selectByStory(db, table, storyId, orderBy);
+}
+
+function readBoundCharacterCard(
+	db: Database.Database,
+	cardId: string | null,
+): RawSqlRow | null {
+	if (cardId === null || !tableExists(db, "character_cards")) return null;
+	const deletedFilter = tableHasColumn(db, "character_cards", "deleted_at")
+		? " AND deleted_at IS NULL"
+		: "";
+	return (
+		(db
+			.prepare(`SELECT * FROM character_cards WHERE id = ?${deletedFilter}`)
+			.get(cardId) as RawSqlRow | undefined) ?? null
+	);
+}
+
+function addMediaReference(
+	ids: Set<string>,
+	value: string | number | null | undefined,
+): void {
+	if (typeof value !== "string" || value.length === 0) return;
+	const reference = value.trim();
+	if (reference.length === 0) return;
+	const match = /(?:^|\/)blobs\/(?:[^/]+\/)?([^/?#]+)(?:[?#].*)?$/.exec(
+		reference,
+	);
+	if (match?.[1]) ids.add(match[1]);
+	else if (!reference.includes("/")) ids.add(reference);
+}
+
+function readReferencedMediaBlobs(
+	db: Database.Database,
+	boundCharacterCard: RawSqlRow | null,
+	storyMedia: readonly RawSqlRow[],
+	storyId: string,
+): { readonly mediaBlobs: RawSqlRow[]; readonly mediaBlobIds: string[] } {
+	const ids = new Set<string>();
+	addMediaReference(ids, boundCharacterCard?.avatar_media_id);
+	for (const row of storyMedia) addMediaReference(ids, row.file_name);
+	if (tableExists(db, "background_assets")) {
+		const rows = db
+			.prepare("SELECT media_path FROM background_assets WHERE story_id = ?")
+			.all(storyId) as RawSqlRow[];
+		for (const row of rows) addMediaReference(ids, row.media_path);
+	}
+	const references = [...ids];
+	if (references.length === 0 || !tableExists(db, "media_blobs")) {
+		return { mediaBlobs: [], mediaBlobIds: [] };
+	}
+	const rows = db
+		.prepare(
+			`SELECT * FROM media_blobs WHERE id IN (${references.map(() => "?").join(", ")}) OR sha256 IN (${references.map(() => "?").join(", ")}) ORDER BY created_at ASC, id ASC`,
+		)
+		.all(...references, ...references) as RawSqlRow[];
+	return {
+		mediaBlobs: rows,
+		mediaBlobIds: rows.map((row) => String(row.id)),
+	};
 }
 
 function readBoundWritingPreset(
@@ -193,13 +272,14 @@ export function readStoryPackDbSnapshot(
 ): StoryPackDbSnapshot {
 	const storyRow = db
 		.prepare(
-			"SELECT id, title, created_at, head_node_id, head_revision, archived_at FROM stories WHERE id = ?",
+			"SELECT id, title, created_at, card_id, head_node_id, head_revision, archived_at FROM stories WHERE id = ?",
 		)
 		.get(storyId) as
 		| {
 				readonly id: string;
 				readonly title: string;
 				readonly created_at: string;
+				readonly card_id: string | null;
 				readonly head_node_id: string | null;
 				readonly head_revision: number;
 				readonly archived_at: string | null;
@@ -209,6 +289,62 @@ export function readStoryPackDbSnapshot(
 		throw new Error(`故事不存在：${storyId}`);
 	}
 	const schemaVersion = db.pragma("user_version", { simple: true }) as number;
+	const linkDeletedFilter = tableHasColumn(
+		db,
+		"story_lorebook_links",
+		"deleted_at",
+	)
+		? " AND deleted_at IS NULL"
+		: "";
+	const storyLorebookLinks = db
+		.prepare(
+			`SELECT * FROM story_lorebook_links WHERE story_id = ?${linkDeletedFilter} ORDER BY priority DESC, lorebook_id ASC`,
+		)
+		.all(storyId) as RawSqlRow[];
+	const lorebookDeletedFilter = tableHasColumn(
+		db,
+		"global_lorebooks",
+		"deleted_at",
+	)
+		? " AND deleted_at IS NULL"
+		: "";
+	const boundGlobalLorebooks =
+		storyLorebookLinks.length === 0
+			? []
+			: (db
+					.prepare(
+						`SELECT * FROM global_lorebooks WHERE id IN (${storyLorebookLinks.map(() => "?").join(", ")})${lorebookDeletedFilter} ORDER BY name ASC`,
+					)
+					.all(
+						...storyLorebookLinks.map((row) => String(row.lorebook_id)),
+					) as RawSqlRow[]);
+	const boundCharacterCard = readBoundCharacterCard(db, storyRow.card_id);
+	const regexDeletedFilter = tableHasColumn(
+		db,
+		"global_regex_scripts",
+		"deleted_at",
+	)
+		? " WHERE deleted_at IS NULL"
+		: "";
+	const globalRegexScripts = tableExists(db, "global_regex_scripts")
+		? (db
+				.prepare(
+					`SELECT * FROM global_regex_scripts${regexDeletedFilter} ORDER BY sort_order ASC, updated_at DESC, id ASC`,
+				)
+				.all() as RawSqlRow[])
+		: [];
+	const storyMedia = selectByStory(
+		db,
+		"story_media",
+		storyId,
+		"slot ASC, name ASC",
+	);
+	const { mediaBlobs, mediaBlobIds } = readReferencedMediaBlobs(
+		db,
+		boundCharacterCard,
+		storyMedia,
+		storyId,
+	);
 	const storySettings =
 		(db
 			.prepare("SELECT * FROM story_settings WHERE story_id = ?")
@@ -251,20 +387,22 @@ export function readStoryPackDbSnapshot(
 		? (
 				db
 					.prepare(
-						"SELECT scope, key, value, updated_at FROM sandbox_storage WHERE story_id = ? ORDER BY scope ASC, key ASC",
+						"SELECT * FROM sandbox_storage WHERE story_id = ? ORDER BY scope ASC, key ASC",
 					)
-					.all(storyId) as {
-					readonly scope: string;
-					readonly key: string;
-					readonly value: string;
-					readonly updated_at: string;
-				}[]
-			).map((row) => ({
-				scope: row.scope,
-				key: row.key,
-				value: row.value,
-				updatedAt: row.updated_at,
-			}))
+					.all(storyId) as RawSqlRow[]
+			).map(
+				(row): StoryPackSandboxStorageEntry => ({
+					scope: String(row.scope),
+					scopeKind: (typeof row.scope_kind === "string"
+						? row.scope_kind
+						: row.scope) as SandboxStorageScope,
+					nodeId: typeof row.node_id === "string" ? row.node_id : null,
+					scriptId: typeof row.script_id === "string" ? row.script_id : null,
+					key: String(row.key),
+					value: String(row.value),
+					updatedAt: String(row.updated_at),
+				}),
+			)
 		: [];
 
 	const storyKv = selectByStory(db, "story_kv", storyId, "key ASC");
@@ -281,11 +419,18 @@ export function readStoryPackDbSnapshot(
 			id: storyRow.id,
 			title: storyRow.title,
 			createdAt: storyRow.created_at,
+			...(storyRow.card_id === null ? {} : { cardId: storyRow.card_id }),
 			headNodeId: storyRow.head_node_id,
 			headRevision: storyRow.head_revision,
 			archivedAt: storyRow.archived_at,
 		},
 		storySettings,
+		storyLorebookLinks,
+		boundGlobalLorebooks,
+		boundCharacterCard,
+		globalRegexScripts,
+		mediaBlobs,
+		...(mediaBlobIds.length === 0 ? {} : { mediaBlobIds }),
 		contextTemplate,
 		storyKv,
 		worldAxioms: selectByStory(
@@ -347,7 +492,7 @@ export function readStoryPackDbSnapshot(
 			storyId,
 			"line_id ASC",
 		),
-		storyMedia: selectByStory(db, "story_media", storyId, "slot ASC, name ASC"),
+		storyMedia,
 		playerEdits: selectByStory(db, "player_edits", storyId, "id ASC"),
 		memoryRejections: selectByStory(db, "memory_rejections", storyId, "id ASC"),
 		openingPacks,
@@ -373,6 +518,12 @@ export function readStoryPackDbSnapshot(
 			"director_decisions",
 			storyId,
 			"created_at ASC",
+		),
+		directorCandidateActions: selectByStory(
+			db,
+			"director_candidate_actions",
+			storyId,
+			"node_id ASC, ordinal ASC",
 		),
 		directorLines: selectByStory(
 			db,
