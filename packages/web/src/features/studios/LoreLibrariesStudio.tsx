@@ -1,0 +1,523 @@
+import type { LoreLibraryDto, LoreLibraryEntryDto } from "@dramaticer/protocol";
+import { useCallback, useState } from "react";
+import {
+	STUDIO_RESOURCE_KEYS,
+	readErrorMessage,
+	splitCsv,
+	useStudioDeps,
+	useStudioResource,
+} from "./studio-store";
+
+function createDefaultEntry(index: number): LoreLibraryEntryDto {
+	return {
+		id: `entry-${Date.now()}-${index}`,
+		name: `设定条目 ${index + 1}`,
+		enabled: true,
+		keywords: [],
+		secondaryKeywords: [],
+		keywordLogic: "any",
+		content: "",
+		position: "before",
+		depth: 4,
+		role: "system",
+		probability: 100,
+		scanDepth: null,
+		caseSensitive: false,
+		wholeWord: false,
+		useRecursion: false,
+		preventRecursion: false,
+		delayScanRecursion: false,
+		sticky: null,
+		cooldown: 0,
+		delay: 0,
+		inclusionGroup: null,
+		groupWeight: 100,
+		priority: 0,
+		characterFilter: [],
+		vectorized: false,
+		ext: {},
+	};
+}
+
+interface LibraryDraft {
+	readonly id: string | null;
+	readonly name: string;
+	readonly description: string;
+	readonly entries: readonly LoreLibraryEntryDto[];
+}
+
+const EMPTY_LIB: LibraryDraft = {
+	id: null,
+	name: "",
+	description: "",
+	entries: [],
+};
+
+function toDraft(lib: LoreLibraryDto): LibraryDraft {
+	return {
+		id: lib.id,
+		name: lib.name,
+		description: lib.description,
+		entries: lib.entries,
+	};
+}
+
+function numOrNull(raw: string): number | null {
+	if (!raw.trim()) return null;
+	const n = Number.parseInt(raw, 10);
+	return Number.isNaN(n) || n < 0 ? null : n;
+}
+
+function nonNegInt(raw: string, fallback = 0): number {
+	const n = Number.parseInt(raw, 10);
+	return Number.isNaN(n) || n < 0 ? fallback : n;
+}
+
+/** 全局设定库工作室：管理设定库及条目完整触发与递归规则。 */
+export function LoreLibrariesStudio() {
+	const { api, store } = useStudioDeps();
+	const fetcher = useCallback(() => api.listLoreLibraries(), [api]);
+	const res = useStudioResource(STUDIO_RESOURCE_KEYS.loreLibraries, fetcher);
+	const libraries = res.data?.libraries ?? [];
+
+	const [draft, setDraft] = useState<LibraryDraft>(EMPTY_LIB);
+	const [entryId, setEntryId] = useState<string | null>(null);
+	const [busy, setBusy] = useState(false);
+	const [notice, setNotice] = useState<{
+		text: string;
+		error?: boolean;
+	} | null>(null);
+
+	const activeEntry =
+		draft.entries.find((e) => e.id === entryId) ?? draft.entries[0] ?? null;
+
+	const patchEntry = (patch: Partial<LoreLibraryEntryDto>) => {
+		if (!activeEntry) return;
+		setDraft((prev) => ({
+			...prev,
+			entries: prev.entries.map((item) =>
+				item.id === activeEntry.id ? { ...item, ...patch } : item,
+			),
+		}));
+	};
+
+	const addEntry = () => {
+		const next = createDefaultEntry(draft.entries.length);
+		setDraft((prev) => ({ ...prev, entries: [...prev.entries, next] }));
+		setEntryId(next.id);
+	};
+
+	const removeEntry = (id: string) => {
+		setDraft((prev) => ({
+			...prev,
+			entries: prev.entries.filter((e) => e.id !== id),
+		}));
+		if (entryId === id) setEntryId(null);
+	};
+
+	const handleSave = async () => {
+		if (!draft.name.trim()) {
+			setNotice({ text: "请填写设定库名称", error: true });
+			return;
+		}
+		setBusy(true);
+		setNotice(null);
+		try {
+			const body = {
+				name: draft.name.trim(),
+				description: draft.description,
+				entries: draft.entries,
+			};
+			const saved =
+				draft.id === null
+					? await api.createLoreLibrary(body)
+					: await api.updateLoreLibrary(draft.id, body);
+			setDraft(toDraft(saved));
+			store.invalidate(STUDIO_RESOURCE_KEYS.loreLibraries, true);
+			setNotice({ text: `已保存设定库「${saved.name}」` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleDelete = async () => {
+		if (!draft.id) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			await api.deleteLoreLibrary(draft.id);
+			setDraft(EMPTY_LIB);
+			setEntryId(null);
+			store.invalidate(STUDIO_RESOURCE_KEYS.loreLibraries, true);
+			setNotice({ text: "设定库已删除" });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<div className="studio-split" data-testid="studio-lore">
+			<section className="studio-card" aria-label="设定库列表">
+				<div className="studio-bar">
+					<strong className="studio-bar-grow">全局设定库</strong>
+					<button
+						type="button"
+						className="studio-btn studio-btn-primary"
+						onClick={() => {
+							setDraft(EMPTY_LIB);
+							setEntryId(null);
+							setNotice(null);
+						}}
+					>
+						新建库
+					</button>
+				</div>
+				<div className="studio-list">
+					{libraries.length === 0 ? (
+						<p className="studio-sub">
+							{res.status === "loading" ? "加载中…" : "暂无设定库"}
+						</p>
+					) : (
+						libraries.map((lib) => (
+							<button
+								key={lib.id}
+								type="button"
+								className="studio-item"
+								data-active={draft.id === lib.id ? "true" : undefined}
+								onClick={() => {
+									setDraft(toDraft(lib));
+									setEntryId(lib.entries[0]?.id ?? null);
+									setNotice(null);
+								}}
+							>
+								<span className="studio-item-meta">
+									<span className="studio-item-name">{lib.name}</span>
+									<span className="studio-item-sub">
+										{lib.entries.length} 条目 · {lib.description || "无描述"}
+									</span>
+								</span>
+							</button>
+						))
+					)}
+				</div>
+			</section>
+
+			<section className="studio-card" aria-label="设定库编辑">
+				{notice ? (
+					<output
+						className={
+							notice.error ? "studio-notice studio-notice-err" : "studio-notice"
+						}
+					>
+						{notice.text}
+					</output>
+				) : null}
+				<div className="studio-bar">
+					<input
+						className="studio-input studio-bar-grow"
+						placeholder="设定库名称"
+						aria-label="设定库名称"
+						value={draft.name}
+						onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))}
+					/>
+					<button type="button" className="studio-btn" onClick={addEntry}>
+						+ 条目
+					</button>
+					{draft.id ? (
+						<button
+							type="button"
+							className="studio-btn studio-btn-danger"
+							disabled={busy}
+							onClick={() => void handleDelete()}
+						>
+							删除库
+						</button>
+					) : null}
+					<button
+						type="button"
+						className="studio-btn studio-btn-primary"
+						disabled={busy}
+						onClick={() => void handleSave()}
+					>
+						保存设定库
+					</button>
+				</div>
+				<label className="studio-field" style={{ marginBottom: "var(--s-3)" }}>
+					描述
+					<input
+						className="studio-input"
+						value={draft.description}
+						onChange={(e) =>
+							setDraft((d) => ({ ...d, description: e.target.value }))
+						}
+					/>
+				</label>
+
+				<div className="studio-sublist">
+					{draft.entries.map((entry) => (
+						<div key={entry.id} className="studio-row">
+							<input
+								type="checkbox"
+								aria-label={`启用 ${entry.name}`}
+								checked={entry.enabled}
+								onChange={(e) =>
+									setDraft((prev) => ({
+										...prev,
+										entries: prev.entries.map((it) =>
+											it.id === entry.id
+												? { ...it, enabled: e.target.checked }
+												: it,
+										),
+									}))
+								}
+							/>
+							<button
+								type="button"
+								className="studio-item studio-bar-grow"
+								data-active={activeEntry?.id === entry.id ? "true" : undefined}
+								onClick={() => setEntryId(entry.id)}
+							>
+								<span className="studio-item-meta">
+									<span className="studio-item-name">{entry.name}</span>
+									<span className="studio-item-sub">
+										{entry.keywords.join(", ") || "常驻 / 无关键词"} ·{" "}
+										{entry.position}/{entry.role}
+									</span>
+								</span>
+							</button>
+							<button
+								type="button"
+								className="studio-btn studio-btn-danger"
+								onClick={() => removeEntry(entry.id)}
+							>
+								移除
+							</button>
+						</div>
+					))}
+				</div>
+
+				{activeEntry ? (
+					<div className="studio-grid" style={{ marginTop: "var(--s-3)" }}>
+						<label className="studio-field">
+							条目名称
+							<input
+								className="studio-input"
+								value={activeEntry.name}
+								onChange={(e) => patchEntry({ name: e.target.value })}
+							/>
+						</label>
+						<label className="studio-field">
+							关键词逻辑
+							<select
+								className="studio-select"
+								value={activeEntry.keywordLogic}
+								onChange={(e) =>
+									patchEntry({
+										keywordLogic: e.target
+											.value as LoreLibraryEntryDto["keywordLogic"],
+									})
+								}
+							>
+								<option value="any">任一命中（ANY）</option>
+								<option value="and">全部命中（AND）</option>
+								<option value="not">排除次关键词（NOT）</option>
+								<option value="not_all">非全命中（NOT_ALL）</option>
+							</select>
+						</label>
+						<label className="studio-field">
+							主关键词（逗号分隔）
+							<input
+								className="studio-input"
+								value={activeEntry.keywords.join(", ")}
+								onChange={(e) =>
+									patchEntry({ keywords: splitCsv(e.target.value) })
+								}
+							/>
+						</label>
+						<label className="studio-field">
+							次关键词（逗号分隔）
+							<input
+								className="studio-input"
+								value={activeEntry.secondaryKeywords.join(", ")}
+								onChange={(e) =>
+									patchEntry({ secondaryKeywords: splitCsv(e.target.value) })
+								}
+							/>
+						</label>
+						<label className="studio-field studio-field-full">
+							条目正文
+							<textarea
+								className="studio-textarea"
+								value={activeEntry.content}
+								onChange={(e) => patchEntry({ content: e.target.value })}
+							/>
+						</label>
+						<div className="studio-grid-3 studio-field-full">
+							<label className="studio-field">
+								注入位置
+								<select
+									className="studio-select"
+									value={activeEntry.position}
+									onChange={(e) =>
+										patchEntry({
+											position: e.target
+												.value as LoreLibraryEntryDto["position"],
+										})
+									}
+								>
+									<option value="before">前置（before）</option>
+									<option value="after">后置（after）</option>
+								</select>
+							</label>
+							<label className="studio-field">
+								注入角色
+								<select
+									className="studio-select"
+									value={activeEntry.role}
+									onChange={(e) =>
+										patchEntry({
+											role: e.target.value as LoreLibraryEntryDto["role"],
+										})
+									}
+								>
+									<option value="system">system</option>
+									<option value="user">user</option>
+									<option value="assistant">assistant</option>
+								</select>
+							</label>
+							<label className="studio-field">
+								深度（留空默认）
+								<input
+									type="number"
+									min={0}
+									className="studio-input"
+									value={activeEntry.depth ?? ""}
+									onChange={(e) =>
+										patchEntry({ depth: numOrNull(e.target.value) })
+									}
+								/>
+							</label>
+							<label className="studio-field">
+								触发概率（0-100）
+								<input
+									type="number"
+									min={0}
+									max={100}
+									className="studio-input"
+									value={activeEntry.probability}
+									onChange={(e) =>
+										patchEntry({
+											probability: Math.min(
+												100,
+												nonNegInt(e.target.value, 100),
+											),
+										})
+									}
+								/>
+							</label>
+							<label className="studio-field">
+								粘性（Sticky）
+								<input
+									type="number"
+									min={0}
+									className="studio-input"
+									value={activeEntry.sticky ?? ""}
+									onChange={(e) =>
+										patchEntry({ sticky: numOrNull(e.target.value) })
+									}
+								/>
+							</label>
+							<label className="studio-field">
+								冷却 / 延迟
+								<div className="studio-bar" style={{ marginBottom: 0 }}>
+									<input
+										type="number"
+										min={0}
+										aria-label="冷却"
+										className="studio-input"
+										value={activeEntry.cooldown}
+										onChange={(e) =>
+											patchEntry({ cooldown: nonNegInt(e.target.value) })
+										}
+									/>
+									<input
+										type="number"
+										min={0}
+										aria-label="延迟"
+										className="studio-input"
+										value={activeEntry.delay}
+										onChange={(e) =>
+											patchEntry({ delay: nonNegInt(e.target.value) })
+										}
+									/>
+								</div>
+							</label>
+						</div>
+						<div className="studio-bar studio-field-full">
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.caseSensitive}
+									onChange={(e) =>
+										patchEntry({ caseSensitive: e.target.checked })
+									}
+								/>
+								区分大小写
+							</label>
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.wholeWord}
+									onChange={(e) => patchEntry({ wholeWord: e.target.checked })}
+								/>
+								全词匹配
+							</label>
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.useRecursion}
+									onChange={(e) =>
+										patchEntry({ useRecursion: e.target.checked })
+									}
+								/>
+								允许递归触发
+							</label>
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.preventRecursion}
+									onChange={(e) =>
+										patchEntry({ preventRecursion: e.target.checked })
+									}
+								/>
+								禁止进一步递归
+							</label>
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.delayScanRecursion}
+									onChange={(e) =>
+										patchEntry({ delayScanRecursion: e.target.checked })
+									}
+								/>
+								延后递归扫描
+							</label>
+							<label className="studio-check">
+								<input
+									type="checkbox"
+									checked={activeEntry.vectorized}
+									onChange={(e) => patchEntry({ vectorized: e.target.checked })}
+								/>
+								向量检索增强
+							</label>
+						</div>
+					</div>
+				) : null}
+			</section>
+		</div>
+	);
+}

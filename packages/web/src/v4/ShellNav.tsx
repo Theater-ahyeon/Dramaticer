@@ -170,6 +170,13 @@ const STORY_NAV = [
 
 const GLOBAL_NAV = [
 	{
+		id: "assets",
+		to: "/assets",
+		icon: "lore" as const,
+		label: "资产库",
+		title: "资产库",
+	},
+	{
 		id: "worldsmith",
 		to: "/worldsmith",
 		icon: "worldsmith" as const,

@@ -11,6 +11,11 @@ export interface MediaBlobUploadRequest {
 	readonly filename?: string;
 }
 
+export interface MediaBlobUploadResponse {
+	readonly blob: MediaBlobDto;
+	readonly url: string;
+}
+
 export interface MediaBlobListRequest {
 	readonly ids: readonly string[];
 }

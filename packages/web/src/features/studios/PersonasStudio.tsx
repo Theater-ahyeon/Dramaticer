@@ -1,0 +1,350 @@
+import type { PersonaDto } from "@dramaticer/protocol";
+import { useCallback, useState } from "react";
+import {
+	STUDIO_RESOURCE_KEYS,
+	fileToBase64,
+	readErrorMessage,
+	useStudioDeps,
+	useStudioResource,
+} from "./studio-store";
+
+interface PersonaDraft {
+	readonly id: string | null;
+	readonly name: string;
+	readonly description: string;
+	readonly defaultRoleSlot: string;
+	readonly avatarMediaId: string | null;
+	readonly injectPosition: string;
+	readonly injectDepth: string;
+	readonly injectRole: string;
+}
+
+const EMPTY_PERSONA: PersonaDraft = {
+	id: null,
+	name: "",
+	description: "",
+	defaultRoleSlot: "",
+	avatarMediaId: null,
+	injectPosition: "",
+	injectDepth: "",
+	injectRole: "",
+};
+
+function toDraft(p: PersonaDto): PersonaDraft {
+	return {
+		id: p.id,
+		name: p.name,
+		description: p.description,
+		defaultRoleSlot: p.defaultRoleSlot ?? "",
+		avatarMediaId: p.avatarMediaId ?? null,
+		injectPosition: p.injectPosition ?? "",
+		injectDepth:
+			p.injectDepth === null || p.injectDepth === undefined
+				? ""
+				: String(p.injectDepth),
+		injectRole: p.injectRole ?? "",
+	};
+}
+
+/** 主角人设工作室：名称、简介、默认开关、头像块与注入位置/深度/角色管理。 */
+export function PersonasStudio() {
+	const { api, store } = useStudioDeps();
+	const fetcher = useCallback(() => api.listPersonas(), [api]);
+	const res = useStudioResource(STUDIO_RESOURCE_KEYS.personas, fetcher);
+	const personas = res.data?.personas ?? [];
+	const defaultPersonaId = res.data?.defaultPersonaId ?? null;
+
+	const [draft, setDraft] = useState<PersonaDraft>(EMPTY_PERSONA);
+	const [busy, setBusy] = useState(false);
+	const [notice, setNotice] = useState<{
+		text: string;
+		error?: boolean;
+	} | null>(null);
+
+	const handleAvatarUpload = async (file: File | null) => {
+		if (!file) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const contentBase64 = await fileToBase64(file);
+			const uploaded = await api.uploadMediaBlob({
+				contentBase64,
+				mimeType: file.type || "image/png",
+				kind: "avatar",
+				filename: file.name,
+			});
+			setDraft((prev) => ({ ...prev, avatarMediaId: uploaded.blob.id }));
+			setNotice({ text: "人设头像已上传" });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleSave = async () => {
+		if (!draft.name.trim() || !draft.description.trim()) {
+			setNotice({ text: "请填写人设名称与简介", error: true });
+			return;
+		}
+		setBusy(true);
+		setNotice(null);
+		const body = {
+			name: draft.name.trim(),
+			description: draft.description.trim(),
+			defaultRoleSlot: draft.defaultRoleSlot.trim() || null,
+		};
+		try {
+			const saved =
+				draft.id === null
+					? await api.createPersona(body)
+					: await api.updatePersona(draft.id, body);
+			setDraft((prev) => ({
+				...toDraft(saved),
+				avatarMediaId: saved.avatarMediaId ?? prev.avatarMediaId,
+				injectPosition: saved.injectPosition ?? prev.injectPosition,
+				injectDepth:
+					saved.injectDepth !== null && saved.injectDepth !== undefined
+						? String(saved.injectDepth)
+						: prev.injectDepth,
+				injectRole: saved.injectRole ?? prev.injectRole,
+			}));
+			store.invalidate(STUDIO_RESOURCE_KEYS.personas, true);
+			setNotice({ text: `已保存人设「${saved.name}」` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleToggleDefault = async (personaId: string) => {
+		setBusy(true);
+		setNotice(null);
+		const nextDefault = defaultPersonaId !== personaId;
+		try {
+			await api.setDefaultPersona(personaId, nextDefault);
+			store.invalidate(STUDIO_RESOURCE_KEYS.personas, true);
+			setNotice({ text: nextDefault ? "已设为默认人设" : "已取消默认人设" });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleDelete = async () => {
+		if (!draft.id) return;
+		setBusy(true);
+		try {
+			await api.deletePersona(draft.id);
+			setDraft(EMPTY_PERSONA);
+			store.invalidate(STUDIO_RESOURCE_KEYS.personas, true);
+			setNotice({ text: "人设已删除" });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<div className="studio-split" data-testid="studio-personas">
+			<section className="studio-card" aria-label="主角人设列表">
+				<div className="studio-bar">
+					<strong className="studio-bar-grow">主角人设</strong>
+					<button
+						type="button"
+						className="studio-btn studio-btn-primary"
+						onClick={() => {
+							setDraft(EMPTY_PERSONA);
+							setNotice(null);
+						}}
+					>
+						新建人设
+					</button>
+				</div>
+				<div className="studio-list">
+					{personas.length === 0 ? (
+						<p className="studio-sub">
+							{res.status === "loading" ? "加载中…" : "暂无主角人设"}
+						</p>
+					) : (
+						personas.map((p) => {
+							const isDef = defaultPersonaId === p.id;
+							return (
+								<button
+									key={p.id}
+									type="button"
+									className="studio-item"
+									data-active={draft.id === p.id ? "true" : undefined}
+									onClick={() => {
+										setDraft(toDraft(p));
+										setNotice(null);
+									}}
+								>
+									{p.avatarMediaId ? (
+										<img
+											className="studio-avatar"
+											src={api.mediaBlobUrl(p.avatarMediaId, 96)}
+											alt={p.name}
+										/>
+									) : null}
+									<span className="studio-item-meta">
+										<span className="studio-item-name">
+											{p.name}{" "}
+											{isDef ? (
+												<span className="studio-badge studio-badge-accent">
+													默认
+												</span>
+											) : null}
+										</span>
+										<span className="studio-item-sub">{p.description}</span>
+									</span>
+								</button>
+							);
+						})
+					)}
+				</div>
+			</section>
+
+			<section className="studio-card" aria-label="主角人设编辑">
+				{notice ? (
+					<output
+						className={
+							notice.error ? "studio-notice studio-notice-err" : "studio-notice"
+						}
+					>
+						{notice.text}
+					</output>
+				) : null}
+				<div className="studio-bar">
+					{draft.avatarMediaId ? (
+						<img
+							className="studio-avatar studio-avatar-lg"
+							src={api.mediaBlobUrl(draft.avatarMediaId, 160)}
+							alt={draft.name || "人设头像"}
+						/>
+					) : null}
+					<label className="studio-btn">
+						上传头像
+						<input
+							type="file"
+							accept="image/png,image/jpeg,image/webp,image/gif"
+							hidden
+							onChange={(e) =>
+								void handleAvatarUpload(e.target.files?.[0] ?? null)
+							}
+						/>
+					</label>
+					<span className="studio-bar-grow" />
+					{draft.id ? (
+						<>
+							<button
+								type="button"
+								className="studio-btn"
+								disabled={busy}
+								onClick={() => draft.id && void handleToggleDefault(draft.id)}
+							>
+								{defaultPersonaId === draft.id ? "取消默认" : "设为默认"}
+							</button>
+							<button
+								type="button"
+								className="studio-btn studio-btn-danger"
+								disabled={busy}
+								onClick={() => void handleDelete()}
+							>
+								删除
+							</button>
+						</>
+					) : null}
+					<button
+						type="button"
+						className="studio-btn studio-btn-primary"
+						disabled={busy}
+						onClick={() => void handleSave()}
+					>
+						保存人设
+					</button>
+				</div>
+
+				<div className="studio-grid">
+					<label className="studio-field">
+						人设名称
+						<input
+							className="studio-input"
+							value={draft.name}
+							onChange={(e) =>
+								setDraft((d) => ({ ...d, name: e.target.value }))
+							}
+						/>
+					</label>
+					<label className="studio-field">
+						默认角色位（defaultRoleSlot）
+						<input
+							className="studio-input"
+							value={draft.defaultRoleSlot}
+							onChange={(e) =>
+								setDraft((d) => ({ ...d, defaultRoleSlot: e.target.value }))
+							}
+						/>
+					</label>
+					<label className="studio-field studio-field-full">
+						人设简介（Bio）
+						<textarea
+							className="studio-textarea"
+							value={draft.description}
+							onChange={(e) =>
+								setDraft((d) => ({ ...d, description: e.target.value }))
+							}
+						/>
+					</label>
+					<div className="studio-grid-3 studio-field-full">
+						<label className="studio-field">
+							注入位置
+							<select
+								className="studio-select"
+								value={draft.injectPosition}
+								onChange={(e) =>
+									setDraft((d) => ({ ...d, injectPosition: e.target.value }))
+								}
+							>
+								<option value="">默认</option>
+								<option value="before">before</option>
+								<option value="after">after</option>
+								<option value="in_chat">in_chat</option>
+							</select>
+						</label>
+						<label className="studio-field">
+							注入深度
+							<input
+								type="number"
+								min={0}
+								className="studio-input"
+								value={draft.injectDepth}
+								onChange={(e) =>
+									setDraft((d) => ({ ...d, injectDepth: e.target.value }))
+								}
+							/>
+						</label>
+						<label className="studio-field">
+							注入角色
+							<select
+								className="studio-select"
+								value={draft.injectRole}
+								onChange={(e) =>
+									setDraft((d) => ({ ...d, injectRole: e.target.value }))
+								}
+							>
+								<option value="">默认</option>
+								<option value="system">system</option>
+								<option value="user">user</option>
+								<option value="assistant">assistant</option>
+							</select>
+						</label>
+					</div>
+				</div>
+			</section>
+		</div>
+	);
+}
