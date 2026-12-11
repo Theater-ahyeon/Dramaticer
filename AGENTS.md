@@ -21,11 +21,14 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 
 - **开始**：读 `docs/dev/HANDOFF.md` 并查看 `git status`。先核对代码现状，已实现部分直接复用不重写。同一工作区同一时间只允许一个 agent 写文件；多 agent 并行须使用隔离 Git worktree。
 - **排障与实现（根因优先）**：先复现再追问根因，确认触发状态是否合法再决定修消费端还是修产生源头，避免用 guard/重试/吞错掩盖缺陷，并同步排查同类模式。不确定外部库 API 时先查 `node_modules` 类型定义或写最小 spike 验证。
-- **验证闭环**（没有真实跑过并通过不宣称完成）：
-  - 结束前跑 `pnpm check`（执行 `invariants`、`typecheck`、`lint`、`test`；若根目录存在未跟踪临时脚本，改用 `pnpm exec biome check packages/` 校验仓库代码）。
-  - 涉及核心 UI / 交互链路时按需跑 `pnpm e2e` 或用 `.agents/skills/verify-dramaticer/` 驱动隔离实例验证。
-  - 改动后台重放、并发互斥或台账锁相关核心文件时，须按 `.agents/skills/verify-replay-protocol/` 运行 TLC 模型检验与实码复现校验。
-- **收尾**：重写 `docs/dev/HANDOFF.md`（≤ 40 行：做了什么、下一步、眼下要注意；长期注意事项写进 `docs/dev/NOTES.md`）。仅在执行 `.scratch/` 工单时更新工单状态与 `## Comments`。交互开发不默认执行 `git add -A && git commit`，按用户指令提交。
+- **验证分层与闭环**（能由机器判定的约束优先下沉到更低成本、更强保证的层级；没有真实跑过并通过不宣称完成）：
+  - **静态分析优先**：优先用 TypeScript strict、Biome 规则与 `scripts/check-invariants.mjs`（包边界、DAG、类型逃逸等门禁）在运行前拦截缺陷；重构与功能清理时同步清除死代码、未使用导出与孤立模块。
+  - **高信噪比行为测试**：优先集成测试、端到端测试（`pnpm e2e` / `.agents/skills/verify-dramaticer/`）、公共端口契约测试与快照/黄金测试（如 `CompiledTurnIR`、ST 导入/导出、迁移输出），少写强耦合内部实现的脆弱单元测试；涉及解析器、正则/宏、台账 diff 折叠（I5）或双实现等价校验（如 `better-sqlite3` vs `node:sqlite`、`st-bench` 兼容比对、重构前后替换）时，按需采用属性/模糊/基于模型/差分测试。新增回归或门禁测试须验证其确实能抓到目标缺陷（先复现失败或做针对性变异校验，避免假绿）。
+  - **关键协议形式化验证**：改动后台重放、并发互斥、台账锁相关核心文件时，须按 `.agents/skills/verify-replay-protocol/` 运行 TLA+/TLC 模型检验与实码对应校验；新增同类难以靠示例穷尽并发交错的核心状态机/协议时同样按需补齐模型检验。
+  - **运行时防护与可观测性**：在关键边界（原文不可变 I4、结算器校验与玩家锁 I12、沙箱权限 I18、钩子预算 I17）保留显式运行时断言与不变量检查而非静默吞错；排查非确定性或多轮调度问题优先用确定性回放/合成 fixture（如 `packages/eval` 回放基线），并确保关键决策、超时、降级与丢弃项写入 `Trace`（可在 `dramaticer explain` 与 Web Trace 查看）。
+  - **封闭反馈循环与收尾门禁**：保持验证本地与 CI（`.github/workflows/check.yml`）同口径、快速且可复现；结束前跑 `pnpm check`（执行 `invariants`、`typecheck`、`lint`、`test`；若根目录存在未跟踪临时脚本，改用 `pnpm exec biome check packages/` 校验仓库代码），涉及核心 UI/交互链路时补跑 `pnpm e2e` 或 `verify-dramaticer`，涉及评测/回放基线时按需跑 `pnpm test:eval`。
+  - **智能体判断兜底**：规则、技能、提示词与代码审查仅用于以上工具无法判定的架构、产品语义与风险取舍；重复出现且可机械判定的问题必须沉淀回类型、lint、`check-invariants.mjs`、契约测试或 TLA+，不再继续堆叠文字规则。
+- **收尾**：重写 `docs/dev/HANDOFF.md`（≤ 40 行：做了什么、下一步、眼下要注意；长期注意事项写进 `docs/dev/NOTES.md`）。仅在执行 `.scratch/` 工单时更新工单状态与 `## Comments`。验证全绿后可按任务/分片自动精准提交：严禁使用 `git add -A` 或 `git add .`，只逐个 `git add` 本次改动文件并生成清晰 commit；默认只 commit 不 push（push 须按用户指令执行）。
 - **自动循环模式**：仅当通过 `tools/devloop/devloop.ps1` 运行无人值守循环时，额外遵循 `tools/devloop/session-prompt.md` 中的工单轮询、`.devloop/result.json` 与长任务协议。
 
 ## 技术栈与包边界
@@ -56,7 +59,7 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 | I8 | 显示、prompt、记忆三种视图均从原文派生；正则和渲染不修改原文 | 审查 |
 | I9 | 推进方向由程序从剧情走向（或原著窗口）取出供玩家点选，可由后台预生成；导演只给建议，模型可不采纳 | 审查 |
 | I10 / I14 | 单元测试不访问网络、不使用私有数据；不擅自消耗用户真实 LLM 额度（真实调用放 `*.live.test.ts` 默认跳过） | 🔒（I10）+ 审查 |
-| I11 | 能放到间隙（回复落定后到下次输入前）做的工作不放进回合内（深度写法下模型主动调研除外）；间隙后台调用受每楼预算约束（平均 ≤ 2 次，导入与插图豁免），预跑仅针对推进 | 审查 |
+| I11 | 能放到间隙（回复落定后到下次输入前）做的工作不放进回合内（深度写法下模型主动调研除外）；间隙后台调用默认受每楼预算约束（默认 `lean` 档平均 ≤ 2 次，导入与插图豁免；仅在玩家手动开启 `RuntimeComputeProfile` 高配档时按所选档位放宽），预跑仅针对推进 | 审查 |
 | I12 / I16 | 台账是唯一结构化视图，写入须有原文出处；所有写入（模型、后台、插件）均须经结算器校验与修复，且不得覆盖玩家锁定项 | 🔒（G5）+ 审查 |
 | I13 | 尊重模型能动性：快速写法不强制工具调用或固定结构；规划/深度写法下模型直接输出仍被接住成为楼层；提示词不下剧本式命令 | 审查 |
 | I17 | 回合内插件钩子有时间预算，超时跳过并写入 Trace，可在 `dramaticer explain` 查看 | 审查 |

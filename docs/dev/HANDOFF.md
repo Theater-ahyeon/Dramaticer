@@ -11,6 +11,7 @@
     - `W0-3`：`st-compat` 显示正则 `minDepth`/`maxDepth`/`placement` 与故事宏、世界书单条 `caseSensitive`/`\/`/8 位置锚点/`globalScanData`/`outlets`、`preset.ts` 跨轮变量持久化、`OutputPreprocessing` 与独立 `promptOnly` 正则。
     - `W0-4 + 跨边界收口`：TTS 彻底解绑 `native.visual-stage`（后端路由与全局/故事设置打通）、`bge-reranker` 全链路协议/后端/前端配置与测通、`SKILL.md` 管理、角色卡推荐对照条、Obsidian ZIP 导出、模型 `<select>`、完整 Markdown、实时 Token 胶囊与楼层元信息、重放 409 横幅。
   - **合入 `feat/st-heavy-card-phase2`（ADR-0175）**：合入离线扩展运行时（`pinia`/`vue-router`/`showdown`/`marked`/`@tailwindcss/browser`/`fa-shim.css`）、受控楼层内嵌挂点（`inline-slot`）、边缘浮件胶囊与 `v5-heavy-card-compat.spec.ts` 全链路回归，清理 `.worktrees/st-phase2`。
+  - **项目验证规则沉淀**：将验证分层体系（静态分析/死代码清理 → 高信噪比行为/快照/属性/差分测试与变异校验 → TLA+ 形式化校验 → 运行时断言与确定性回放/可观测性 → 封闭反馈循环 → 智能体判断兜底与下沉原则）写入 `AGENTS.md` 与 `docs/agents/governance.md`。
 
 ## 下一步
 - 做一次真实试玩校准后，按修订版 v5.0 方案进入 **Wave 1**（先 Stage 1A 一次性合入一等资产表 Schema/基线迁移/`StoryPackDbSnapshot`/Protocol DTO，再同级 worktree 多路并行 `W1-1`–`W1-5`）。
