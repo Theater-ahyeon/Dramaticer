@@ -36,13 +36,13 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
-	it("故事包往返 cardId 与全局设定书绑定，并重映射设定书 id 且兼容旧快照", () => {
+	it("故事包往返 cardId、设定库绑定与演职员，并重映射设定库 id 且兼容旧快照", () => {
 		const source = openTempStore().store;
-		const card = source.createCharacterCard({
+		const profile = source.createCharacterProfile({
 			name: "角色",
 			payloadJson: "{}",
 		});
-		const story = source.createStory({ title: "绑定故事", cardId: card.id });
+		const story = source.createStory({ title: "绑定故事", cardId: profile.id });
 		const node = source.appendNode({
 			storyId: story.id,
 			parentId: null,
@@ -54,13 +54,13 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			nodeId: node.id,
 			actions: [{ kind: "action", text: "推开城门" }],
 		});
-		const book = source.createGlobalLorebook({
+		const library = source.createLoreLibrary({
 			id: "source-book",
 			name: "世界设定",
 		});
-		source.setStoryLorebookLink({
+		source.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: book.id,
+			libraryId: library.id,
 			enabled: true,
 			priority: 7,
 			updatedAt: "now",
@@ -69,29 +69,30 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		const exported = exportStoryPack(source, story.id, {});
 
 		const target = openTempStore().store;
-		target.createGlobalLorebook({ id: "source-book", name: "目标已有设定" });
+		target.createLoreLibrary({ id: "source-book", name: "目标已有设定" });
 		const imported = importStoryPack(target, exported.zipBytes, {
 			imagesMediaDir: file,
 		}).storyId;
-		expect(target.getStory(imported)?.cardId).toBe(card.id);
+		expect(target.getStory(imported)?.cardId).toBe(profile.id);
 		const importedNode = target.listStoryNodes(imported)[0];
 		expect(importedNode).toBeDefined();
 		expect(
 			target.listDirectorCandidateActions(importedNode?.id ?? ""),
 		).toMatchObject([{ text: "推开城门" }]);
-		const links = target.listStoryLorebookLinks(imported);
+		const links = target.listLoreLibraryLinks(imported);
 		expect(links).toHaveLength(1);
 		expect(links[0]).toMatchObject({ enabled: true, priority: 7 });
-		expect(links[0]?.lorebookId).not.toBe("source-book");
-		expect(target.getGlobalLorebook("source-book")?.name).toBe("目标已有设定");
-		expect(target.getGlobalLorebook(links[0]?.lorebookId ?? "")?.name).toBe(
+		expect(links[0]?.libraryId).not.toBe("source-book");
+		expect(target.getLoreLibrary("source-book")?.name).toBe("目标已有设定");
+		expect(target.getLoreLibrary(links[0]?.libraryId ?? "")?.name).toBe(
 			"世界设定",
 		);
 
 		const legacyEntries = readBackupArchive(exported.zipBytes);
 		const {
-			boundCharacterCard: _boundCharacterCard,
-			globalRegexScripts: _globalRegexScripts,
+			characterProfiles: _characterProfiles,
+			textTransforms: _textTransforms,
+			storyCastMembers: _storyCastMembers,
 			mediaBlobs: _mediaBlobs,
 			...legacyWorld
 		} = parseYaml(
@@ -101,7 +102,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		const legacyZipImported = importStoryPack(target, zipSync(legacyEntries), {
 			imagesMediaDir: file,
 		});
-		expect(target.getStory(legacyZipImported.storyId)?.cardId).toBe(card.id);
+		expect(target.getStory(legacyZipImported.storyId)?.cardId).toBe(profile.id);
 
 		const snapshot = target.readStoryPackSnapshot(imported);
 		const directNodeIdMap = new Map(
@@ -109,24 +110,24 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		);
 		const legacy = {
 			...snapshot,
-			boundGlobalLorebooks: undefined,
-			storyLorebookLinks: undefined,
+			loreLibraries: undefined,
+			loreLibraryLinks: undefined,
 		};
 		const legacyStoryId = target.importStoryPackSnapshot(
 			legacy as typeof snapshot,
 			{ nodeIdMap: directNodeIdMap, entityIdMap: new Map() },
 		).storyId;
-		expect(target.getStory(legacyStoryId)?.cardId).toBe(card.id);
-		expect(target.listStoryLorebookLinks(legacyStoryId)).toEqual([]);
+		expect(target.getStory(legacyStoryId)?.cardId).toBe(profile.id);
+		expect(target.listLoreLibraryLinks(legacyStoryId)).toEqual([]);
 		expect(() =>
 			target.importStoryPackSnapshot(
-				{ ...snapshot, boundGlobalLorebooks: [] } as typeof snapshot,
+				{ ...snapshot, loreLibraries: [] } as typeof snapshot,
 				{ nodeIdMap: directNodeIdMap, entityIdMap: new Map() },
 			),
-		).toThrow("故事包缺少绑定设定书");
+		).toThrow("故事包缺少绑定设定库");
 	});
 
-	it("角色卡、设定书、正则与头像媒体自包含导入并按内容复用或创建冲突副本", () => {
+	it("角色档案、设定库、文本变换、演职员与头像媒体自包含导入并按内容复用或创建冲突副本", () => {
 		const source = openTempStore().store;
 		const target = openTempStore().store;
 		const avatarBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 8, 7]);
@@ -137,53 +138,53 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			kind: "avatar",
 			filename: "主角.png",
 		});
-		const card = source.createCharacterCard({
-			id: "pack-card",
+		const profile = source.createCharacterProfile({
+			id: "pack-profile",
 			name: "自包含角色",
 			avatarMediaId: avatar.id,
 			payloadJson: '{"source":true}',
 		});
-		const story = source.createStory({ title: "资产故事", cardId: card.id });
+		const story = source.createStory({ title: "资产故事", cardId: profile.id });
 		const node = source.appendNode({
 			storyId: story.id,
 			parentId: null,
 			role: "user",
 			raw: "开场。",
 		});
-		const book = source.createGlobalLorebook({
+		const library = source.createLoreLibrary({
 			id: "pack-book",
 			name: "共享设定",
 			description: "相同内容",
 			ext: { region: "北境" },
 		});
-		source.setStoryLorebookLink({
+		source.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: book.id,
+			libraryId: library.id,
 			enabled: true,
 			priority: 3,
 			updatedAt: "now",
 		});
-		const sameRegex = {
-			id: "pack-regex-same",
-			name: "相同正则",
+		const sameTransform = {
+			id: "pack-transform-same",
+			name: "相同变换",
 			findRegex: "old",
 			replaceString: "new",
 		};
-		const conflictRegex = {
-			id: "pack-regex-conflict",
-			name: "冲突正则",
+		const conflictTransform = {
+			id: "pack-transform-conflict",
+			name: "冲突变换",
 			findRegex: "left",
 			replaceString: "right",
 		};
-		source.createGlobalRegexScript(sameRegex);
-		source.createGlobalRegexScript(conflictRegex);
-		const deletedRegex = source.createGlobalRegexScript({
-			id: "pack-regex-deleted",
-			name: "已删除正则",
+		source.createTextTransform(sameTransform);
+		source.createTextTransform(conflictTransform);
+		const deletedTransform = source.createTextTransform({
+			id: "pack-transform-deleted",
+			name: "已删除变换",
 			findRegex: "gone",
 			replaceString: "",
 		});
-		source.deleteGlobalRegexScript(deletedRegex.id);
+		source.deleteTextTransform(deletedTransform.id);
 		source.insertStoryMedia(story.id, {
 			slot: "portrait",
 			name: "头像",
@@ -210,28 +211,28 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			kind: "avatar",
 			filename: "目标已有.png",
 		});
-		target.createCharacterCard({
-			id: card.id,
-			name: card.name,
+		target.createCharacterProfile({
+			id: profile.id,
+			name: profile.name,
 			avatarMediaId: targetAvatar.id,
-			payloadJson: card.payloadJson,
+			payloadJson: profile.payloadJson,
 		});
-		const reusedBook = target.createGlobalLorebook({
+		const reusedLibrary = target.createLoreLibrary({
 			id: "target-book",
-			name: book.name,
-			description: book.description,
-			ext: book.ext,
+			name: library.name,
+			description: library.description,
+			ext: library.ext,
 		});
-		target.createGlobalRegexScript(sameRegex);
-		target.createGlobalRegexScript({
-			...conflictRegex,
+		target.createTextTransform(sameTransform);
+		target.createTextTransform({
+			...conflictTransform,
 			replaceString: "目标内容",
 		});
 
 		const snapshot = source.readStoryPackSnapshot(story.id);
-		expect(snapshot.boundCharacterCard?.id).toBe(card.id);
-		expect(snapshot.globalRegexScripts?.map((row) => row.id)).not.toContain(
-			deletedRegex.id,
+		expect(snapshot.characterProfiles?.[0]?.id).toBe(profile.id);
+		expect(snapshot.textTransforms?.map((row) => row.id)).not.toContain(
+			deletedTransform.id,
 		);
 		expect(snapshot.mediaBlobIds).toEqual([avatar.id]);
 		expect(snapshot.mediaBlobs).toHaveLength(1);
@@ -249,42 +250,42 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		const imported = importStoryPack(target, exported.zipBytes, {
 			imagesMediaDir: makeTempDir(".tmp-pack-assets-dst-"),
 		});
-		expect(target.getStory(imported.storyId)?.cardId).toBe(card.id);
-		expect(target.getCharacterCard(card.id)?.name).toBe(card.name);
-		expect(target.getCharacterCard(card.id)?.avatarMediaId).toBe(
+		expect(target.getStory(imported.storyId)?.cardId).toBe(profile.id);
+		expect(target.getCharacterProfile(profile.id)?.name).toBe(profile.name);
+		expect(target.getCharacterProfile(profile.id)?.avatarMediaId).toBe(
 			targetAvatar.id,
 		);
-		expect(target.listStoryLorebookLinks(imported.storyId)[0]?.lorebookId).toBe(
-			reusedBook.id,
+		expect(target.listLoreLibraryLinks(imported.storyId)[0]?.libraryId).toBe(
+			reusedLibrary.id,
 		);
-		expect(target.getGlobalRegexScript(sameRegex.id)?.replaceString).toBe(
+		expect(target.getTextTransform(sameTransform.id)?.replaceString).toBe(
 			"new",
 		);
-		expect(target.getGlobalRegexScript(conflictRegex.id)?.replaceString).toBe(
+		expect(target.getTextTransform(conflictTransform.id)?.replaceString).toBe(
 			"目标内容",
 		);
 		const importedSnapshot = target.readStoryPackSnapshot(imported.storyId);
-		expect(importedSnapshot.globalRegexScripts).toHaveLength(3);
+		expect(importedSnapshot.textTransforms).toHaveLength(3);
 		expect(importedSnapshot.mediaBlobs).toHaveLength(1);
 		expect(target.listMediaBlobsByIds([avatar.id])).toHaveLength(0);
 		expect(target.getMediaBlob(targetAvatar.id)?.filename).toBe("目标已有.png");
 		expect(target.listStoryNodes(imported.storyId)[0]?.id).not.toBe(node.id);
 	});
 
-	it("角色卡 id 冲突时创建副本并重映射故事绑定，不覆盖目标资产", () => {
+	it("角色档案 id 冲突时创建副本并重映射故事绑定，不覆盖目标资产", () => {
 		const source = openTempStore().store;
 		const target = openTempStore().store;
-		source.createCharacterCard({
-			id: "conflict-card",
+		source.createCharacterProfile({
+			id: "conflict-profile",
 			name: "源角色",
 			payloadJson: '{"owner":"source"}',
 		});
 		const story = source.createStory({
 			title: "冲突故事",
-			cardId: "conflict-card",
+			cardId: "conflict-profile",
 		});
-		target.createCharacterCard({
-			id: "conflict-card",
+		target.createCharacterProfile({
+			id: "conflict-profile",
 			name: "目标角色",
 			payloadJson: '{"owner":"target"}',
 		});
@@ -292,11 +293,15 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		const imported = importStoryPack(target, exported.zipBytes, {
 			imagesMediaDir: makeTempDir(".tmp-pack-card-conflict-"),
 		});
-		const importedCardId = target.getStory(imported.storyId)?.cardId;
-		expect(importedCardId).toBeDefined();
-		expect(importedCardId).not.toBe("conflict-card");
-		expect(target.getCharacterCard("conflict-card")?.name).toBe("目标角色");
-		expect(target.getCharacterCard(importedCardId ?? "")?.name).toBe("源角色");
+		const importedProfileId = target.getStory(imported.storyId)?.cardId;
+		expect(importedProfileId).toBeDefined();
+		expect(importedProfileId).not.toBe("conflict-profile");
+		expect(target.getCharacterProfile("conflict-profile")?.name).toBe(
+			"目标角色",
+		);
+		expect(target.getCharacterProfile(importedProfileId ?? "")?.name).toBe(
+			"源角色",
+		);
 	});
 
 	it("结构化沙箱条目重映射节点，玩家编辑同步标识每次导入重新生成", () => {
@@ -379,7 +384,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			mimeType: "image/png",
 			kind: "avatar",
 		});
-		source.createCharacterCard({
+		source.createCharacterProfile({
 			name: "回滚角色",
 			avatarMediaId: blob.id,
 			payloadJson: "{}",
@@ -388,7 +393,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 		source.setStoryValue(story.id, "rollback.key", "值");
 		source.extensionDb
 			.prepare(
-				"UPDATE stories SET card_id = (SELECT id FROM character_cards LIMIT 1) WHERE id = ?",
+				"UPDATE stories SET card_id = (SELECT id FROM character_profiles LIMIT 1) WHERE id = ?",
 			)
 			.run(story.id);
 		const exported = exportStoryPack(source, story.id, {});

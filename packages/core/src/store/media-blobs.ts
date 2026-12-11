@@ -15,6 +15,7 @@ const MEDIA_BLOB_KINDS: readonly MediaBlobKind[] = [
 	"font",
 	"attachment",
 	"card_asset",
+	"source_archive",
 ];
 
 export function assertMediaBlobSha256(

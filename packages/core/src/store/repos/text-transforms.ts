@@ -1,19 +1,21 @@
 import { randomUUID } from "node:crypto";
 import {
-	type GlobalRegexScriptRecord,
-	type NewGlobalRegexScriptInput,
-	type UpdateGlobalRegexScriptInput,
+	type NewTextTransformInput,
+	type TextTransformRecord,
+	type UpdateTextTransformInput,
+	assertAssetExt,
 	assertAssetInteger,
 	assertAssetName,
 } from "../../domain/assets.js";
 import {
 	AssetRepo,
+	parseJsonObject,
 	parseStringArray,
 	serializeAssetJson,
 } from "./assets-shared.js";
 import { assertNonEmptyString } from "./shared.js";
 
-interface RegexRow {
+interface TextTransformRow {
 	id: string;
 	name: string;
 	find_regex: string;
@@ -27,10 +29,11 @@ interface RegexRow {
 	max_depth: number | null;
 	macro_mode: number;
 	sort_order: number;
+	ext_json: string;
 	updated_at: string;
 }
 
-function rowToRegex(row: RegexRow): GlobalRegexScriptRecord {
+function rowToTextTransform(row: TextTransformRow): TextTransformRecord {
 	return {
 		id: row.id,
 		name: row.name,
@@ -45,6 +48,7 @@ function rowToRegex(row: RegexRow): GlobalRegexScriptRecord {
 		maxDepth: row.max_depth,
 		macroMode: row.macro_mode,
 		sortOrder: row.sort_order,
+		ext: parseJsonObject(row.ext_json, "文本变换扩展"),
 		updatedAt: row.updated_at,
 	};
 }
@@ -55,38 +59,36 @@ function depth(value: number | null | undefined, label: string): number | null {
 		: assertAssetInteger(value, label);
 }
 
-export class GlobalRegexRepo extends AssetRepo {
-	listGlobalRegexScripts(): GlobalRegexScriptRecord[] {
+export class TextTransformsRepo extends AssetRepo {
+	listTextTransforms(): TextTransformRecord[] {
 		return (
 			this.db
 				.prepare(
-					"SELECT * FROM global_regex_scripts WHERE deleted_at IS NULL ORDER BY sort_order ASC, updated_at DESC",
+					"SELECT * FROM text_transforms WHERE deleted_at IS NULL ORDER BY sort_order ASC, updated_at DESC",
 				)
-				.all() as RegexRow[]
-		).map(rowToRegex);
+				.all() as TextTransformRow[]
+		).map(rowToTextTransform);
 	}
 
-	getGlobalRegexScript(id: string): GlobalRegexScriptRecord | null {
-		assertNonEmptyString(id, "正则脚本 id");
+	getTextTransform(id: string): TextTransformRecord | null {
+		assertNonEmptyString(id, "文本变换 id");
 		const row = this.db
 			.prepare(
-				"SELECT * FROM global_regex_scripts WHERE id = ? AND deleted_at IS NULL",
+				"SELECT * FROM text_transforms WHERE id = ? AND deleted_at IS NULL",
 			)
-			.get(id) as RegexRow | undefined;
-		return row ? rowToRegex(row) : null;
+			.get(id) as TextTransformRow | undefined;
+		return row ? rowToTextTransform(row) : null;
 	}
 
-	createGlobalRegexScript(
-		input: NewGlobalRegexScriptInput,
-	): GlobalRegexScriptRecord {
+	createTextTransform(input: NewTextTransformInput): TextTransformRecord {
 		const id = input.id ?? randomUUID();
-		assertNonEmptyString(id, "正则脚本 id");
+		assertNonEmptyString(id, "文本变换 id");
 		const values = this.validate(input);
-		this.requireUniqueId(this.db, "global_regex_scripts", id);
+		this.requireUniqueId(this.db, "text_transforms", id);
 		this.db
-			.prepare(`INSERT INTO global_regex_scripts (id, name, find_regex, replace_string, trim_strings_json,
-			placement_json, disabled, display_only, prompt_only, min_depth, max_depth, macro_mode, sort_order, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			.prepare(`INSERT INTO text_transforms (id, name, find_regex, replace_string, trim_strings_json,
+			placement_json, disabled, display_only, prompt_only, min_depth, max_depth, macro_mode, sort_order, ext_json, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 			.run(
 				id,
 				values.name,
@@ -101,19 +103,20 @@ export class GlobalRegexRepo extends AssetRepo {
 				values.maxDepth,
 				values.macroMode,
 				values.sortOrder,
+				serializeAssetJson(values.ext),
 				new Date().toISOString(),
 			);
-		const saved = this.getGlobalRegexScript(id);
-		if (!saved) throw new Error(`正则脚本写入后读取失败：${id}`);
+		const saved = this.getTextTransform(id);
+		if (!saved) throw new Error(`文本变换写入后读取失败：${id}`);
 		return saved;
 	}
 
-	updateGlobalRegexScript(
+	updateTextTransform(
 		id: string,
-		patch: UpdateGlobalRegexScriptInput,
-	): GlobalRegexScriptRecord {
-		const existing = this.getGlobalRegexScript(id);
-		if (!existing) throw new Error(`正则脚本不存在：${id}`);
+		patch: UpdateTextTransformInput,
+	): TextTransformRecord {
+		const existing = this.getTextTransform(id);
+		if (!existing) throw new Error(`文本变换不存在：${id}`);
 		const values = this.validate({
 			name: patch.name === undefined ? existing.name : patch.name,
 			findRegex:
@@ -144,11 +147,12 @@ export class GlobalRegexRepo extends AssetRepo {
 				patch.macroMode === undefined ? existing.macroMode : patch.macroMode,
 			sortOrder:
 				patch.sortOrder === undefined ? existing.sortOrder : patch.sortOrder,
+			ext: patch.ext === undefined ? existing.ext : patch.ext,
 		});
 		this.db
-			.prepare(`UPDATE global_regex_scripts SET name = ?, find_regex = ?, replace_string = ?,
+			.prepare(`UPDATE text_transforms SET name = ?, find_regex = ?, replace_string = ?,
 			trim_strings_json = ?, placement_json = ?, disabled = ?, display_only = ?, prompt_only = ?,
-			min_depth = ?, max_depth = ?, macro_mode = ?, sort_order = ?, updated_at = ? WHERE id = ?`)
+			min_depth = ?, max_depth = ?, macro_mode = ?, sort_order = ?, ext_json = ?, updated_at = ? WHERE id = ?`)
 			.run(
 				values.name,
 				values.findRegex,
@@ -162,28 +166,27 @@ export class GlobalRegexRepo extends AssetRepo {
 				values.maxDepth,
 				values.macroMode,
 				values.sortOrder,
+				serializeAssetJson(values.ext),
 				new Date().toISOString(),
 				id,
 			);
-		const saved = this.getGlobalRegexScript(id);
-		if (!saved) throw new Error(`正则脚本更新后读取失败：${id}`);
+		const saved = this.getTextTransform(id);
+		if (!saved) throw new Error(`文本变换更新后读取失败：${id}`);
 		return saved;
 	}
 
-	deleteGlobalRegexScript(id: string): boolean {
-		assertNonEmptyString(id, "正则脚本 id");
+	deleteTextTransform(id: string): boolean {
+		assertNonEmptyString(id, "文本变换 id");
 		return (
 			this.db
 				.prepare(
-					"UPDATE global_regex_scripts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+					"UPDATE text_transforms SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
 				)
 				.run(new Date().toISOString(), id).changes > 0
 		);
 	}
 
-	private validate(
-		input: NewGlobalRegexScriptInput | UpdateGlobalRegexScriptInput,
-	): {
+	private validate(input: NewTextTransformInput | UpdateTextTransformInput): {
 		name: string;
 		findRegex: string;
 		replaceString: string;
@@ -196,13 +199,14 @@ export class GlobalRegexRepo extends AssetRepo {
 		maxDepth: number | null;
 		macroMode: number;
 		sortOrder: number;
+		ext: Readonly<Record<string, unknown>>;
 	} {
 		if (
 			input.name === undefined ||
 			input.findRegex === undefined ||
 			input.replaceString === undefined
 		) {
-			throw new Error("正则脚本名称、匹配表达式与替换内容不能为空");
+			throw new Error("文本变换名称、匹配表达式与替换内容不能为空");
 		}
 		try {
 			new RegExp(input.findRegex);
@@ -230,7 +234,7 @@ export class GlobalRegexRepo extends AssetRepo {
 		if (minDepth !== null && maxDepth !== null && minDepth > maxDepth)
 			throw new Error("最小深度不能超过最大深度");
 		return {
-			name: assertAssetName(input.name, "正则脚本名称"),
+			name: assertAssetName(input.name, "文本变换名称"),
 			findRegex: input.findRegex,
 			replaceString: input.replaceString,
 			trimStrings: [...trimStrings],
@@ -249,6 +253,7 @@ export class GlobalRegexRepo extends AssetRepo {
 							"排序",
 							Number.MIN_SAFE_INTEGER,
 						),
+			ext: assertAssetExt(input.ext ?? {}),
 		};
 	}
 }

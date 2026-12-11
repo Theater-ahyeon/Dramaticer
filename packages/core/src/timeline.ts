@@ -26,6 +26,12 @@ export interface StoryTime {
 	readonly end: string | null;
 }
 
+/** 持久化出处锚点（相对楼层原文的左闭右开字符区间）；无法唯一定位时为 null。 */
+export type TextAnchorSpan = {
+	readonly start: number;
+	readonly end: number;
+} | null;
+
 export interface StateDiff {
 	readonly id: number;
 	readonly storyId: string;
@@ -44,6 +50,8 @@ export interface StateDiff {
 	readonly createdAt: string;
 	/** 重放代次；0 表示初始写入，仅在 >0 时附带。 */
 	readonly replayGeneration?: number;
+	/** 持久化出处锚点；仅在持久化了合法区间时附带。 */
+	readonly anchor?: TextAnchorSpan;
 }
 
 interface NewStateDiffBase {
@@ -55,6 +63,7 @@ interface NewStateDiffBase {
 	readonly storyTime?: StoryTime | null;
 	readonly confidence?: number | null;
 	readonly replayGeneration?: number;
+	readonly anchor?: TextAnchorSpan;
 }
 
 export type NewStateDiff =

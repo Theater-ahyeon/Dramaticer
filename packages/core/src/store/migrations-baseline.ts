@@ -19,7 +19,8 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 		ordinal INTEGER NOT NULL CHECK (ordinal >= 0), path TEXT NOT NULL, op TEXT NOT NULL CHECK (op IN ('set', 'delete')),
 		value TEXT, reason TEXT, source TEXT NOT NULL, created_at TEXT NOT NULL, story_time_start TEXT, story_time_end TEXT,
 		confidence REAL CHECK (confidence IS NULL OR (confidence >= 0 AND confidence <= 1)),
-		replay_generation INTEGER NOT NULL DEFAULT 0 CHECK (replay_generation >= 0), UNIQUE (node_id, ordinal)
+		replay_generation INTEGER NOT NULL DEFAULT 0 CHECK (replay_generation >= 0),
+		anchor_start INTEGER, anchor_end INTEGER, UNIQUE (node_id, ordinal)
 	) STRICT`,
 	"CREATE INDEX state_diffs_node_idx ON state_diffs(node_id)",
 	"CREATE INDEX state_diffs_node_gen_idx ON state_diffs(node_id, replay_generation, ordinal)",

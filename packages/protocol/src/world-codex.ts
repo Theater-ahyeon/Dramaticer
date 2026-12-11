@@ -2,6 +2,8 @@ import type {
 	CodexRoleInStory,
 	CodexSecret,
 	EntityKind,
+	MemorySecret,
+	MemoryStateItem,
 	OpenThreadStatus,
 	WorldAxiom,
 } from "@dramaticer/core";
@@ -139,4 +141,14 @@ export interface CodexThreadResult {
 
 export interface CodexMigrateLoreResult extends MigrateLoreResult {
 	readonly codexRevision: number;
+}
+
+/** 实体 4 合 1 聚合视图（D15）：单次返回档案、关系、秘密与台账条目，消除速览卡 N+1 请求。 */
+export interface EntityAggregateDto {
+	readonly storyId: string;
+	readonly entityId: string;
+	readonly profile: EntityProfileView;
+	readonly relations: readonly EntityRelationView[];
+	readonly secrets: readonly MemorySecret[];
+	readonly ledgerEntries: readonly MemoryStateItem[];
 }

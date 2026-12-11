@@ -7,28 +7,29 @@ import {
 	type BackupStatusView,
 	type ChannelUpdateInput,
 	type ChannelView,
-	type CharacterCardExportDto,
-	type CharacterCardImportRequest,
-	type CharacterCardListRequest,
-	type CharacterCardListResponse,
-	type CharacterCardStoriesResponse,
+	type CharacterProfileExportDto,
+	type CharacterProfileImportRequest,
+	type CharacterProfileListRequest,
+	type CharacterProfileListResponse,
+	type CharacterProfileStoriesResponse,
+	type CorrectionOpDto,
 	type DefaultGenerationParamsView,
 	type DeleteMediaBlobResponse,
-	type GlobalLorebookEntryDto,
-	type GlobalLorebookExportDto,
-	type GlobalLorebookSimulationRequest,
-	type GlobalLorebookSimulationResponse,
-	type GlobalRegexExportDto,
-	type GlobalRegexReorderRequest,
-	type GlobalRegexTestRequest,
-	type GlobalRegexTestResponse,
+	type EditCasGuard,
+	type EntityAggregateDto,
 	type HealthView,
 	type ImportStoryPackResult,
 	type JobsUpdatedPayload,
+	type LedgerSettledEvent,
+	type LoreLibraryEntryDto,
+	type LoreLibraryExportDto,
+	type LoreLibrarySimulationRequest,
+	type LoreLibrarySimulationResponse,
 	type MediaBlobDto,
 	type MediaBlobListRequest,
 	type MediaBlobListResponse,
 	type MediaBlobUploadRequest,
+	type NodeRewriteRange,
 	type PersonaDto,
 	type PromptEntryDto,
 	type PromptReorderRequest,
@@ -38,12 +39,21 @@ import {
 	SSE_EVENT_NAMES,
 	type SandboxStorageMutationRequest,
 	type SandboxStorageSnapshotView,
+	type ServerConnectedEvent,
 	type ServerEventPayload,
-	type StoryCardUpdateRequest,
-	type StoryLorebookLinksView,
-	type StoryRegexLinksView,
+	type StoryCastMemberDto,
+	type StoryHealthSnapshotDto,
+	type StoryLoreLibraryLinksView,
+	type StoryProfileUpdateRequest,
+	type StoryRevisionSnapshot,
 	type StoryStagePanelsResponse,
+	type StoryTextTransformLinksView,
 	type StoryUpdatedPayload,
+	type TextAnchorSpan,
+	type TextTransformExportDto,
+	type TextTransformReorderRequest,
+	type TextTransformTestRequest,
+	type TextTransformTestResponse,
 	type TurnCompletedPayload,
 	toDisplayedBlocks,
 } from "../src/index.js";
@@ -129,22 +139,24 @@ describe("重排序协议", () => {
 	});
 });
 
-describe("Wave 1A 资产与预设协议", () => {
-	it("完整构造角色卡、世界书、正则、故事绑定与预设视图", () => {
-		const card = {
-			id: "card-1",
+describe("Wave 1D 领域中性资产与预设协议", () => {
+	it("完整构造角色档案、设定库、文本变换、演职员绑定与预设视图", () => {
+		const profile = {
+			id: "profile-1",
 			name: "旅人",
 			avatarMediaId: null,
+			sourceBlobId: null,
 			format: "dramaticer" as const,
 			payloadJson: "{}",
+			ext: {},
 			tags: ["奇幻"],
 			folder: "主角",
 			favorite: true,
-			creatorNotes: "测试卡片",
+			creatorNotes: "测试档案",
 			createdAt: "2026-01-01T00:00:00.000Z",
 			updatedAt: "2026-01-01T00:00:00.000Z",
 		};
-		const cardListRequest: CharacterCardListRequest = {
+		const profileListRequest: CharacterProfileListRequest = {
 			search: "旅人",
 			tags: ["奇幻"],
 			folder: "主角",
@@ -155,18 +167,33 @@ describe("Wave 1A 资产与预设协议", () => {
 			offset: 0,
 			limit: 20,
 		};
-		const cardList: CharacterCardListResponse = { cards: [card], total: 1 };
-		const cardStories: CharacterCardStoriesResponse = {
-			cardId: card.id,
+		const profileList: CharacterProfileListResponse = {
+			profiles: [profile],
+			total: 1,
+		};
+		const profileStories: CharacterProfileStoriesResponse = {
+			profileId: profile.id,
 			stories: [{ storyId: "story-1", title: "旅途", updatedAt: null }],
 		};
-		const cardExport: CharacterCardExportDto = {
+		const profileExport: CharacterProfileExportDto = {
 			version: 1,
-			exportedAt: card.createdAt,
-			cards: [card],
+			exportedAt: profile.createdAt,
+			profiles: [profile],
 		};
-		const cardImport: CharacterCardImportRequest = { cards: [card] };
-		const entry: GlobalLorebookEntryDto = {
+		const profileImport: CharacterProfileImportRequest = {
+			profiles: [profile],
+		};
+		const castMember: StoryCastMemberDto = {
+			storyId: "story-1",
+			profileId: profile.id,
+			entityId: "entity-1",
+			talkativeness: 0.7,
+			muted: false,
+			sortOrder: 0,
+			triggerKeywords: ["旅人"],
+			updatedAt: profile.updatedAt,
+		};
+		const entry: LoreLibraryEntryDto = {
 			id: "entry-1",
 			name: "地点",
 			enabled: true,
@@ -194,31 +221,31 @@ describe("Wave 1A 资产与预设协议", () => {
 			vectorized: false,
 			ext: {},
 		};
-		const lorebook = {
+		const library = {
 			id: "lore-1",
 			name: "地理",
 			description: "地点",
 			entries: [entry],
 			ext: {},
-			createdAt: card.createdAt,
-			updatedAt: card.updatedAt,
+			createdAt: profile.createdAt,
+			updatedAt: profile.updatedAt,
 		};
-		const lorebookExport: GlobalLorebookExportDto = {
+		const libraryExport: LoreLibraryExportDto = {
 			version: 1,
-			exportedAt: card.createdAt,
-			lorebooks: [lorebook],
+			exportedAt: profile.createdAt,
+			libraries: [library],
 		};
-		const simulationRequest: GlobalLorebookSimulationRequest = {
+		const simulationRequest: LoreLibrarySimulationRequest = {
 			storyId: "story-1",
 			text: "抵达港口",
 			enabled: true,
 		};
-		const simulation: GlobalLorebookSimulationResponse = {
+		const simulation: LoreLibrarySimulationResponse = {
 			text: simulationRequest.text,
 			entries: [
 				{
-					lorebookId: lorebook.id,
-					lorebookName: lorebook.name,
+					libraryId: library.id,
+					libraryName: library.name,
 					entryId: entry.id,
 					entryName: entry.name,
 					applicable: true,
@@ -228,8 +255,8 @@ describe("Wave 1A 资产与预设协议", () => {
 				},
 			],
 		};
-		const regex = {
-			id: "regex-1",
+		const transform = {
+			id: "transform-1",
 			name: "清理",
 			findRegex: "\\\\s+",
 			replaceString: " ",
@@ -242,24 +269,27 @@ describe("Wave 1A 资产与预设协议", () => {
 			maxDepth: null,
 			macroMode: 0,
 			sortOrder: 0,
-			updatedAt: card.updatedAt,
+			ext: {},
+			updatedAt: profile.updatedAt,
 		};
-		const regexExport: GlobalRegexExportDto = {
+		const transformExport: TextTransformExportDto = {
 			version: 1,
-			exportedAt: card.createdAt,
-			scripts: [regex],
+			exportedAt: profile.createdAt,
+			transforms: [transform],
 		};
-		const reorder: GlobalRegexReorderRequest = { scriptIds: [regex.id] };
-		const regexTest: GlobalRegexTestRequest = {
+		const reorder: TextTransformReorderRequest = {
+			transformIds: [transform.id],
+		};
+		const transformTest: TextTransformTestRequest = {
 			text: "待清理",
 			scope: "display",
-			scriptIds: [regex.id],
+			transformIds: [transform.id],
 		};
-		const regexResult: GlobalRegexTestResponse = {
+		const transformResult: TextTransformTestResponse = {
 			storyId: "story-1",
 			scope: "display",
 			regexEnabled: true,
-			inputText: regexTest.text,
+			inputText: transformTest.text,
 			finalText: "已清理",
 			totalRules: 1,
 			executedRules: 1,
@@ -268,28 +298,28 @@ describe("Wave 1A 资产与预设协议", () => {
 			totalDurationMs: 1,
 			steps: [],
 		};
-		const storyCard: StoryCardUpdateRequest = { cardId: card.id };
-		const lorebookLinks: StoryLorebookLinksView = {
+		const storyProfile: StoryProfileUpdateRequest = { profileId: profile.id };
+		const libraryLinks: StoryLoreLibraryLinksView = {
 			storyId: "story-1",
 			links: [
 				{
 					storyId: "story-1",
-					lorebookId: lorebook.id,
+					libraryId: library.id,
 					enabled: true,
 					priority: 10,
-					updatedAt: card.updatedAt,
+					updatedAt: profile.updatedAt,
 				},
 			],
 		};
-		const regexLinks: StoryRegexLinksView = {
+		const transformLinks: StoryTextTransformLinksView = {
 			storyId: "story-1",
 			links: [
 				{
 					storyId: "story-1",
-					scriptId: regex.id,
+					transformId: transform.id,
 					enabled: true,
 					sortOrder: 0,
-					updatedAt: card.updatedAt,
+					updatedAt: profile.updatedAt,
 				},
 			],
 		};
@@ -352,18 +382,21 @@ describe("Wave 1A 资产与预设协议", () => {
 			retryBaseDelayMs: 100,
 			timeoutMs: 30_000,
 		};
-		expect(cardList.cards[0]).toBe(card);
-		expect(cardStories.stories[0]?.storyId).toBe(lorebookLinks.storyId);
-		expect(cardExport.cards[0]?.format).toBe("dramaticer");
-		expect(cardImport.cards[0]?.payloadJson).toBe("{}");
+		expect(profileListRequest.limit).toBe(20);
+		expect(profileList.profiles[0]).toBe(profile);
+		expect(profileStories.stories[0]?.storyId).toBe(libraryLinks.storyId);
+		expect(profileExport.profiles[0]?.format).toBe("dramaticer");
+		expect(profileImport.profiles[0]?.payloadJson).toBe("{}");
+		expect(castMember.entityId).toBe("entity-1");
+		expect(libraryExport.libraries[0]?.id).toBe(library.id);
 		expect(simulation.entries[0]?.matched).toBe(true);
-		expect(regexExport.scripts[0]?.sortOrder).toBe(
-			reorder.scriptIds.length - 1,
+		expect(transformExport.transforms[0]?.sortOrder).toBe(
+			reorder.transformIds.length - 1,
 		);
-		expect(regexResult.steps).toEqual([]);
-		expect(regexTest.scriptIds).toEqual([regex.id]);
-		expect(storyCard.cardId).toBe(card.id);
-		expect(regexLinks.links[0]?.scriptId).toBe(regex.id);
+		expect(transformResult.steps).toEqual([]);
+		expect(transformTest.transformIds).toEqual([transform.id]);
+		expect(storyProfile.profileId).toBe(profile.id);
+		expect(transformLinks.links[0]?.transformId).toBe(transform.id);
 		expect(promptReorder.entryIds[0]).toBe(prompt.id);
 		expect(defaults.params.thinkingBudgetTokens).toBe(1024);
 		const channelUpdate: ChannelUpdateInput = {
@@ -458,11 +491,25 @@ describe("增量传输协议", () => {
 		expect(JSON.parse(JSON.stringify(completed))).toEqual(completed);
 	});
 
-	it("故事与任务更新事件保留可选修订字段并保持通用载荷兼容", () => {
+	it("故事、任务与台账结算事件支持 bootId/versions、ledger.settled 与 D15 增量 DTO", () => {
+		const connected: ServerConnectedEvent = {
+			kind: "connected",
+			bootId: "boot-1",
+			versions: { "story.updated": 2, "ledger.settled": 1 },
+			storyId: "story-1",
+			at: "2026-12-11T00:00:00.000Z",
+		};
+		const ledgerSettled: LedgerSettledEvent = {
+			kind: "ledger.settled",
+			storyId: "story-1",
+			nodeId: "node-2",
+			memoryRevision: 5,
+			at: connected.at,
+		};
 		const storyUpdated: StoryUpdatedPayload = {
 			kind: "story.updated",
 			storyId: "story-1",
-			at: "2026-12-11T00:00:00.000Z",
+			at: connected.at,
 			headRevision: 12,
 			memoryRevision: 4,
 			editRevision: 3,
@@ -474,20 +521,98 @@ describe("增量传输协议", () => {
 			at: storyUpdated.at,
 			healthCounts: { pending: 1, running: 2, failed: 0, done: 8 },
 		};
-		const legacy = {
-			kind: "connected",
-			at: storyUpdated.at,
-		} as const;
 		const genericPayloads: ServerEventPayload[] = [
+			connected,
+			ledgerSettled,
 			storyUpdated,
 			jobsUpdated,
-			legacy,
 		];
 		expect(JSON.parse(JSON.stringify(genericPayloads))).toEqual(
 			genericPayloads,
 		);
+		expect(connected.bootId).toBe("boot-1");
+		expect(ledgerSettled).not.toHaveProperty("quote");
 		expect(storyUpdated.headRevision).toBe(12);
+		expect(storyUpdated.editRevision).toBe(3);
 		expect(jobsUpdated.healthCounts?.done).toBe(8);
+
+		const anchor: TextAnchorSpan = { start: 4, end: 12 };
+		const emptyAnchor: TextAnchorSpan = null;
+		const range: NodeRewriteRange = { start: 0, end: 24, mode: "replace" };
+		const correctionOp: CorrectionOpDto = {
+			range,
+			instruction: "更克制",
+			persistWill: false,
+			expectedRevision: 12,
+		};
+		const cas: EditCasGuard = { expectedEditRevision: 3 };
+		const revisions: StoryRevisionSnapshot = {
+			headRevision: 12,
+			editRevision: 3,
+			memoryRevision: 5,
+		};
+		const healthSnapshot: StoryHealthSnapshotDto = {
+			storyId: "story-1",
+			light: "yellow",
+			paused: false,
+			healthCounts: { pending: 0, running: 0, failed: 1, done: 4 },
+			alerts: [
+				{
+					id: "alert-1",
+					kind: "lock_rejected",
+					severity: "warning",
+					summary: "结算写入命中玩家锁",
+					nodeId: "node-2",
+					createdAt: connected.at,
+				},
+			],
+			background: {
+				light: "yellow",
+				paused: false,
+				failures: 1,
+				failedNodeId: "node-2",
+				failedFloorNo: 2,
+				kind: "settle",
+				model: null,
+				channel: null,
+				error: "timeout",
+				at: connected.at,
+				pendingCount: 0,
+				runningCount: 0,
+				staleBranches: [],
+				activeReplay: null,
+				roles: ["settler"],
+			},
+			updatedAt: connected.at,
+		};
+		const entityAggregate: EntityAggregateDto = {
+			storyId: "story-1",
+			entityId: "entity-1",
+			profile: {
+				entityId: "entity-1",
+				storyId: "story-1",
+				name: "林岚",
+				kind: "character",
+				aliases: ["队长"],
+				roleInStory: "companion",
+				summary: "沉稳",
+				publicProfile: "公开",
+				deepProfile: "深层",
+				secrets: [],
+				habits: [],
+				isFallback: false,
+				updatedAt: connected.at,
+			},
+			relations: [],
+			secrets: [],
+			ledgerEntries: [],
+		};
+		expect(anchor?.end).toBe(12);
+		expect(emptyAnchor).toBeNull();
+		expect(correctionOp.range.mode).toBe("replace");
+		expect(cas.expectedEditRevision).toBe(revisions.editRevision);
+		expect(healthSnapshot.alerts[0]?.kind).toBe("lock_rejected");
+		expect(entityAggregate.profile.name).toBe("林岚");
 	});
 });
 

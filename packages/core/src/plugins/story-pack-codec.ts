@@ -160,10 +160,11 @@ export function exportStoryPack(
 		openingCandidates: snap.openingCandidates,
 		pluginInstallations: snap.pluginInstallations ?? [],
 		boundWritingPreset: snap.boundWritingPreset ?? null,
-		storyLorebookLinks: snap.storyLorebookLinks ?? [],
-		boundGlobalLorebooks: snap.boundGlobalLorebooks ?? [],
-		boundCharacterCard: snap.boundCharacterCard ?? null,
-		globalRegexScripts: snap.globalRegexScripts ?? [],
+		loreLibraryLinks: snap.loreLibraryLinks ?? [],
+		loreLibraries: snap.loreLibraries ?? [],
+		characterProfiles: snap.characterProfiles ?? [],
+		textTransforms: snap.textTransforms ?? [],
+		storyCastMembers: snap.storyCastMembers ?? [],
 		directorCandidateActions: snap.directorCandidateActions ?? [],
 		mediaBlobs: [...mediaBlobRows.values()],
 	};
@@ -721,15 +722,11 @@ export function importStoryPack(
 					? {}
 					: { cardId: manifest.story.cardId }),
 			},
-			storyLorebookLinks: asArray(world.storyLorebookLinks),
-			boundGlobalLorebooks: asArray(world.boundGlobalLorebooks),
-			boundCharacterCard:
-				world.boundCharacterCard !== null &&
-				typeof world.boundCharacterCard === "object" &&
-				!Array.isArray(world.boundCharacterCard)
-					? (world.boundCharacterCard as RawSqlRow)
-					: null,
-			globalRegexScripts: asArray(world.globalRegexScripts),
+			loreLibraryLinks: asArray(world.loreLibraryLinks),
+			loreLibraries: asArray(world.loreLibraries),
+			characterProfiles: asArray(world.characterProfiles),
+			textTransforms: asArray(world.textTransforms),
+			storyCastMembers: asArray(world.storyCastMembers),
 			mediaBlobs: asArray(world.mediaBlobs),
 			mediaBlobContents,
 			storySettings: (world.storySettings as RawSqlRow | null) ?? null,

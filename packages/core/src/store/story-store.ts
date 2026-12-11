@@ -61,13 +61,12 @@ import { SqliteNodesPort } from "./ports/nodes-port.js";
 import { SqlitePlayerEditsPort } from "./ports/player-edits-port.js";
 import { AssistantRepo } from "./repos/assistant.js";
 import { BackgroundRepo } from "./repos/background.js";
-import { CharacterCardsRepo } from "./repos/character-cards.js";
+import { CharacterProfilesRepo } from "./repos/character-profiles.js";
 import { DirectorLinesRepo } from "./repos/director-lines.js";
 import { DirectorPlanRepo } from "./repos/director-plan.js";
 import { EntitiesRepo } from "./repos/entities.js";
-import { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
-import { GlobalRegexRepo } from "./repos/global-regex.js";
 import { LedgerRepo } from "./repos/ledger.js";
+import { LoreLibrariesRepo } from "./repos/lore-libraries.js";
 import { LoreRepo } from "./repos/lore.js";
 import { MediaBlobsRepo } from "./repos/media-blobs.js";
 import { MemoryRepo } from "./repos/memory.js";
@@ -83,6 +82,8 @@ import {
 	assertNonEmptyString,
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
+import { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import { TextTransformsRepo } from "./repos/text-transforms.js";
 import { TurnsRepo } from "./repos/turns.js";
 import { UsageRepo } from "./repos/usage.js";
 import { WorldCodexRepo } from "./repos/world-codex.js";
@@ -279,9 +280,10 @@ export class StoryStore {
 			sandbox: new SandboxRepo(...args),
 			worldCodex: new WorldCodexRepo(...args),
 			personas: new PersonasRepo(...args),
-			characterCards: new CharacterCardsRepo(...args),
-			globalLorebooks: new GlobalLorebooksRepo(...args),
-			globalRegex: new GlobalRegexRepo(...args),
+			characterProfiles: new CharacterProfilesRepo(...args),
+			loreLibraries: new LoreLibrariesRepo(...args),
+			textTransforms: new TextTransformsRepo(...args),
+			storyCastMembers: new StoryCastMembersRepo(...args),
 			mediaBlobs: new MediaBlobsRepo(db, this.#mediaDir ?? undefined),
 			writingPresets: new WritingPresetsRepo(...args),
 			usage: new UsageRepo(...args),

@@ -1,9 +1,9 @@
 import type Database from "better-sqlite3";
 import {
-	type GlobalLorebookEntry,
-	type GlobalLorebookKeywordLogic,
-	type GlobalLorebookPosition,
-	type GlobalLorebookRole,
+	type LoreLibraryEntry,
+	type LoreLibraryKeywordLogic,
+	type LoreLibraryPosition,
+	type LoreLibraryRole,
 	assertAssetExt,
 	assertAssetName,
 } from "../../domain/assets.js";
@@ -47,10 +47,8 @@ export function optionalId(value: unknown, label: string): string | null {
 	return value.trim();
 }
 
-export function normalizeEntry(
-	input: GlobalLorebookEntry,
-): GlobalLorebookEntry {
-	if (!isJsonObject(input)) throw new Error("设定书条目必须是对象");
+export function normalizeEntry(input: LoreLibraryEntry): LoreLibraryEntry {
+	if (!isJsonObject(input)) throw new Error("设定库条目必须是对象");
 	assertNonEmptyString(input.id, "条目 id");
 	assertAssetName(input.name, "条目名称");
 	for (const key of [
@@ -130,17 +128,17 @@ export function normalizeEntry(
 		keywords: [...input.keywords] as string[],
 		secondaryKeywords: [...input.secondaryKeywords] as string[],
 		characterFilter: [...input.characterFilter] as string[],
-		keywordLogic: enumValue<GlobalLorebookKeywordLogic>(
+		keywordLogic: enumValue<LoreLibraryKeywordLogic>(
 			input.keywordLogic,
 			["and", "any", "not", "not_all"],
 			"关键词逻辑",
 		),
-		position: enumValue<GlobalLorebookPosition>(
+		position: enumValue<LoreLibraryPosition>(
 			input.position,
 			["before", "after"],
 			"条目位置",
 		),
-		role: enumValue<GlobalLorebookRole>(
+		role: enumValue<LoreLibraryRole>(
 			input.role,
 			["system", "user", "assistant"],
 			"条目角色",

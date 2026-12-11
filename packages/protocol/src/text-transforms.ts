@@ -1,27 +1,27 @@
-import type { GlobalRegexScriptRecord } from "@dramaticer/core";
+import type { TextTransformRecord } from "@dramaticer/core";
 import type {
 	StoryRegexTestRequest,
 	StoryRegexTestResponse,
 } from "./regex-test.js";
 
-export type GlobalRegexScriptDto = GlobalRegexScriptRecord;
+export type TextTransformDto = TextTransformRecord;
 export type {
 	StoryRegexTestRequest,
 	StoryRegexTestResponse,
 } from "./regex-test.js";
 
-export interface GlobalRegexListRequest {
+export interface TextTransformListRequest {
 	readonly search?: string;
 	readonly disabled?: boolean;
 	readonly sortBy?: "sortOrder" | "updatedAt" | "name";
 	readonly sortOrder?: "asc" | "desc";
 }
 
-export interface GlobalRegexListResponse {
-	readonly scripts: readonly GlobalRegexScriptDto[];
+export interface TextTransformListResponse {
+	readonly transforms: readonly TextTransformDto[];
 }
 
-export interface CreateGlobalRegexScriptRequest {
+export interface CreateTextTransformRequest {
 	readonly id?: string;
 	readonly name: string;
 	readonly findRegex: string;
@@ -35,9 +35,10 @@ export interface CreateGlobalRegexScriptRequest {
 	readonly maxDepth?: number | null;
 	readonly macroMode?: number;
 	readonly sortOrder?: number;
+	readonly ext?: Readonly<Record<string, unknown>>;
 }
 
-export interface UpdateGlobalRegexScriptRequest {
+export interface UpdateTextTransformRequest {
 	readonly name?: string;
 	readonly findRegex?: string;
 	readonly replaceString?: string;
@@ -50,36 +51,37 @@ export interface UpdateGlobalRegexScriptRequest {
 	readonly maxDepth?: number | null;
 	readonly macroMode?: number;
 	readonly sortOrder?: number;
+	readonly ext?: Readonly<Record<string, unknown>>;
 }
 
-export interface DeleteGlobalRegexScriptResponse {
+export interface DeleteTextTransformResponse {
 	readonly deleted: boolean;
 }
 
-export interface GlobalRegexReorderRequest {
-	readonly scriptIds: readonly string[];
+export interface TextTransformReorderRequest {
+	readonly transformIds: readonly string[];
 }
 
-export interface GlobalRegexSetEnabledRequest {
+export interface TextTransformSetEnabledRequest {
 	readonly enabled: boolean;
 }
 
-export interface GlobalRegexExportDto {
+export interface TextTransformExportDto {
 	readonly version: 1;
 	readonly exportedAt: string;
-	readonly scripts: readonly GlobalRegexScriptDto[];
+	readonly transforms: readonly TextTransformDto[];
 }
 
-export interface GlobalRegexImportRequest {
-	readonly scripts: readonly CreateGlobalRegexScriptRequest[];
+export interface TextTransformImportRequest {
+	readonly transforms: readonly CreateTextTransformRequest[];
 }
 
-export interface GlobalRegexImportResponse {
-	readonly scripts: readonly GlobalRegexScriptDto[];
+export interface TextTransformImportResponse {
+	readonly transforms: readonly TextTransformDto[];
 }
 
-export interface GlobalRegexTestRequest extends StoryRegexTestRequest {
-	readonly scriptIds?: readonly string[];
+export interface TextTransformTestRequest extends StoryRegexTestRequest {
+	readonly transformIds?: readonly string[];
 }
 
-export type GlobalRegexTestResponse = StoryRegexTestResponse;
+export type TextTransformTestResponse = StoryRegexTestResponse;

@@ -1,5 +1,6 @@
 // v5 §3.5：出处用楼层锚点并宽松匹配原文。引文只用来定位与核对，不逐字也不打回；
 // 后台写入只因两件事被拒：与玩家锁定的事实冲突、让未知情者知道了秘密。
+import type { TextAnchorSpan } from "../timeline.js";
 
 const PUNCTUATION =
 	/[\s!"'“”‘’《》〈〉()（）[\]{}【】。，、！？；：…—\-_,.;:?·~～「」『』]+/gu;
@@ -20,6 +21,32 @@ function bigrams(text: string): Map<string, number> {
 
 /** 宽松匹配的重合度门槛：引文里至少这么多的相邻两字出现在原文里。 */
 export const QUOTE_MATCH_THRESHOLD = 0.6;
+
+/** 校验持久化出处锚点（左闭右开字符区间）；null/undefined 归一为 null。 */
+export function normalizeTextAnchor(
+	value: unknown,
+	label: string,
+): TextAnchorSpan {
+	if (value === undefined || value === null) return null;
+	if (typeof value !== "object" || Array.isArray(value)) {
+		throw new Error(`${label} 必须是 { start, end } 对象或 null`);
+	}
+	const { start, end } = value as {
+		readonly start?: unknown;
+		readonly end?: unknown;
+	};
+	if (
+		typeof start !== "number" ||
+		!Number.isInteger(start) ||
+		start < 0 ||
+		typeof end !== "number" ||
+		!Number.isInteger(end) ||
+		end < start
+	) {
+		throw new Error(`${label} 的 start/end 必须满足 0 <= start <= end 的整数`);
+	}
+	return { start, end };
+}
 
 /**
  * 引文是否出自这段原文：去掉标点与空白后包含即算；否则看相邻两字的重合度，

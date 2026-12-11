@@ -1,13 +1,18 @@
 import { assertJsonValue, isJsonObject } from "../json.js";
 
-export type CharacterCardFormat = "dramaticer" | "ext-card-v2" | "ext-card-v3";
+export type CharacterProfileFormat =
+	| "dramaticer"
+	| "ext-card-v2"
+	| "ext-card-v3";
 
-export interface CharacterCardRecord {
+export interface CharacterProfileRecord {
 	readonly id: string;
 	readonly name: string;
 	readonly avatarMediaId: string | null;
-	readonly format: CharacterCardFormat;
+	readonly sourceBlobId: string | null;
+	readonly format: CharacterProfileFormat;
 	readonly payloadJson: string;
+	readonly ext: Readonly<Record<string, unknown>>;
 	readonly tags: readonly string[];
 	readonly folder: string | null;
 	readonly favorite: boolean;
@@ -16,12 +21,14 @@ export interface CharacterCardRecord {
 	readonly updatedAt: string;
 }
 
-export interface NewCharacterCardInput {
+export interface NewCharacterProfileInput {
 	readonly id?: string;
 	readonly name: string;
 	readonly avatarMediaId?: string | null;
-	readonly format?: CharacterCardFormat;
+	readonly sourceBlobId?: string | null;
+	readonly format?: CharacterProfileFormat;
 	readonly payloadJson: string;
+	readonly ext?: Readonly<Record<string, unknown>>;
 	readonly tags?: readonly string[];
 	readonly folder?: string | null;
 	readonly favorite?: boolean;
@@ -29,11 +36,13 @@ export interface NewCharacterCardInput {
 	readonly createdAt?: string;
 }
 
-export interface UpdateCharacterCardInput {
+export interface UpdateCharacterProfileInput {
 	readonly name?: string;
 	readonly avatarMediaId?: string | null;
-	readonly format?: CharacterCardFormat;
+	readonly sourceBlobId?: string | null;
+	readonly format?: CharacterProfileFormat;
 	readonly payloadJson?: string;
+	readonly ext?: Readonly<Record<string, unknown>>;
 	readonly tags?: readonly string[];
 	readonly folder?: string | null;
 	readonly favorite?: boolean;
@@ -45,7 +54,8 @@ export type MediaBlobKind =
 	| "wallpaper"
 	| "font"
 	| "attachment"
-	| "card_asset";
+	| "card_asset"
+	| "source_archive";
 
 export interface MediaBlobRecord {
 	readonly id: string;
@@ -65,22 +75,22 @@ export interface NewMediaBlobInput {
 	readonly filename?: string;
 }
 
-export type GlobalLorebookKeywordLogic = "and" | "any" | "not" | "not_all";
-export type GlobalLorebookPosition = "before" | "after";
-export type GlobalLorebookRole = "system" | "user" | "assistant";
+export type LoreLibraryKeywordLogic = "and" | "any" | "not" | "not_all";
+export type LoreLibraryPosition = "before" | "after";
+export type LoreLibraryRole = "system" | "user" | "assistant";
 
-/** 全局设定书的中性通用条目结构；外部格式字段统一保存在 ext。 */
-export interface GlobalLorebookEntry {
+/** 设定库的中性通用条目结构；外部格式字段统一保存在 ext。 */
+export interface LoreLibraryEntry {
 	readonly id: string;
 	readonly name: string;
 	readonly enabled: boolean;
 	readonly keywords: readonly string[];
 	readonly secondaryKeywords: readonly string[];
-	readonly keywordLogic: GlobalLorebookKeywordLogic;
+	readonly keywordLogic: LoreLibraryKeywordLogic;
 	readonly content: string;
-	readonly position: GlobalLorebookPosition;
+	readonly position: LoreLibraryPosition;
 	readonly depth: number | null;
-	readonly role: GlobalLorebookRole;
+	readonly role: LoreLibraryRole;
 	readonly probability: number;
 	readonly scanDepth: number | null;
 	readonly caseSensitive: boolean;
@@ -99,41 +109,42 @@ export interface GlobalLorebookEntry {
 	readonly ext: Readonly<Record<string, unknown>>;
 }
 
-export interface GlobalLorebookRecord {
+export interface LoreLibraryRecord {
 	readonly id: string;
 	readonly name: string;
 	readonly description: string;
-	readonly entries: readonly GlobalLorebookEntry[];
+	readonly entries: readonly LoreLibraryEntry[];
 	readonly ext: Readonly<Record<string, unknown>>;
 	readonly createdAt: string;
 	readonly updatedAt: string;
 }
 
-export interface NewGlobalLorebookInput {
+export interface NewLoreLibraryInput {
 	readonly id?: string;
 	readonly name: string;
 	readonly description?: string;
-	readonly entries?: readonly GlobalLorebookEntry[];
+	readonly entries?: readonly LoreLibraryEntry[];
 	readonly ext?: Readonly<Record<string, unknown>>;
 	readonly createdAt?: string;
 }
 
-export interface UpdateGlobalLorebookInput {
+export interface UpdateLoreLibraryInput {
 	readonly name?: string;
 	readonly description?: string;
-	readonly entries?: readonly GlobalLorebookEntry[];
+	readonly entries?: readonly LoreLibraryEntry[];
 	readonly ext?: Readonly<Record<string, unknown>>;
 }
 
-export interface StoryLorebookLinkRecord {
+export interface LoreLibraryLinkRecord {
 	readonly storyId: string;
-	readonly lorebookId: string;
+	readonly libraryId: string;
 	readonly enabled: boolean;
 	readonly priority: number;
 	readonly updatedAt: string;
 }
 
-export interface GlobalRegexScriptRecord {
+/** I8 派生视图文本变换规则；外部兼容元数据统一保存在 ext。 */
+export interface TextTransformRecord {
 	readonly id: string;
 	readonly name: string;
 	readonly findRegex: string;
@@ -147,10 +158,11 @@ export interface GlobalRegexScriptRecord {
 	readonly maxDepth: number | null;
 	readonly macroMode: number;
 	readonly sortOrder: number;
+	readonly ext: Readonly<Record<string, unknown>>;
 	readonly updatedAt: string;
 }
 
-export interface NewGlobalRegexScriptInput {
+export interface NewTextTransformInput {
 	readonly id?: string;
 	readonly name: string;
 	readonly findRegex: string;
@@ -164,9 +176,10 @@ export interface NewGlobalRegexScriptInput {
 	readonly maxDepth?: number | null;
 	readonly macroMode?: number;
 	readonly sortOrder?: number;
+	readonly ext?: Readonly<Record<string, unknown>>;
 }
 
-export interface UpdateGlobalRegexScriptInput {
+export interface UpdateTextTransformInput {
 	readonly name?: string;
 	readonly findRegex?: string;
 	readonly replaceString?: string;
@@ -179,9 +192,33 @@ export interface UpdateGlobalRegexScriptInput {
 	readonly maxDepth?: number | null;
 	readonly macroMode?: number;
 	readonly sortOrder?: number;
+	readonly ext?: Readonly<Record<string, unknown>>;
 }
 
-export const CHARACTER_CARD_FORMATS = [
+/** 故事演职员绑定（多角色与群聊发言配置，可选关联同故事实体）。 */
+export interface StoryCastMemberRecord {
+	readonly storyId: string;
+	readonly profileId: string;
+	readonly entityId: string | null;
+	readonly talkativeness: number;
+	readonly muted: boolean;
+	readonly sortOrder: number;
+	readonly triggerKeywords: readonly string[];
+	readonly updatedAt: string;
+}
+
+export interface UpsertStoryCastMemberInput {
+	readonly storyId: string;
+	readonly profileId: string;
+	readonly entityId?: string | null;
+	readonly talkativeness?: number;
+	readonly muted?: boolean;
+	readonly sortOrder?: number;
+	readonly triggerKeywords?: readonly string[];
+	readonly updatedAt?: string;
+}
+
+export const CHARACTER_PROFILE_FORMATS = [
 	"dramaticer",
 	"ext-card-v2",
 	"ext-card-v3",
@@ -194,17 +231,19 @@ export function assertAssetName(value: unknown, label = "资产名称"): string 
 	return value.trim();
 }
 
-export function assertCharacterCardFormat(value: unknown): CharacterCardFormat {
+export function assertCharacterProfileFormat(
+	value: unknown,
+): CharacterProfileFormat {
 	if (
 		typeof value !== "string" ||
-		!(CHARACTER_CARD_FORMATS as readonly string[]).includes(value)
+		!(CHARACTER_PROFILE_FORMATS as readonly string[]).includes(value)
 	) {
-		throw new Error(`角色卡格式不合法：${String(value)}`);
+		throw new Error(`角色档案格式不合法：${String(value)}`);
 	}
-	return value as CharacterCardFormat;
+	return value as CharacterProfileFormat;
 }
 
-export function assertCardPayloadJson(value: unknown): string {
+export function assertProfilePayloadJson(value: unknown): string {
 	if (typeof value !== "string") throw new Error("payloadJson 必须是字符串");
 	let parsed: unknown;
 	try {
@@ -249,6 +288,18 @@ export function assertAssetProbability(value: unknown): number {
 		value > 100
 	) {
 		throw new Error("概率必须是 0 到 100 之间的数字");
+	}
+	return value;
+}
+
+export function assertAssetUnitInterval(value: unknown, label: string): number {
+	if (
+		typeof value !== "number" ||
+		!Number.isFinite(value) ||
+		value < 0 ||
+		value > 1
+	) {
+		throw new Error(`${label} 必须是 0 到 1 之间的数字`);
 	}
 	return value;
 }

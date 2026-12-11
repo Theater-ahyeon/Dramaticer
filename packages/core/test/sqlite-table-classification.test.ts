@@ -1,4 +1,11 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import {
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { exportStoryPack, importStoryPack } from "../src/index.js";
@@ -59,7 +66,62 @@ describe("SQLite 表分类与故事包覆盖", () => {
 		}
 	});
 
-	it("真实故事包往返保持全部故事域 fact 表字段与行数", () => {
+	it("分类门禁在分类清单或 story-pack-snapshot.ts 缺失时 fail-closed", async () => {
+		const mod = (await import(
+			"../../../scripts/sqlite-table-classification.mjs"
+		)) as {
+			auditSqliteTableClassification: (
+				root: string,
+				fail: (code: string, message: string) => void,
+			) => void;
+		};
+		const tempRoot = mkdtempSync(
+			join(import.meta.dirname, ".tmp-class-failclosed-"),
+		);
+		onTestFinished(() => rmSync(tempRoot, { recursive: true, force: true }));
+
+		const missingJsonFailures: string[] = [];
+		mod.auditSqliteTableClassification(tempRoot, (code, msg) =>
+			missingJsonFailures.push(`${code}:${msg}`),
+		);
+		expect(missingJsonFailures).toEqual([
+			expect.stringContaining("sqlite-table-classification.json"),
+		]);
+
+		mkdirSync(join(tempRoot, "scripts"), { recursive: true });
+		mkdirSync(join(tempRoot, "packages", "core", "src", "store"), {
+			recursive: true,
+		});
+		writeFileSync(
+			join(tempRoot, "scripts", "sqlite-table-classification.json"),
+			JSON.stringify({
+				SQLITE_TABLE_CLASSIFICATION: { stories: "fact" },
+				STORY_DOMAIN_FACT_TABLES: ["stories"],
+				STORY_PACK_FACT_FIELDS: { stories: "story" },
+			}),
+		);
+		writeFileSync(
+			join(
+				tempRoot,
+				"packages",
+				"core",
+				"src",
+				"store",
+				"migrations-baseline.ts",
+			),
+			'export const S = ["CREATE TABLE stories (id TEXT PRIMARY KEY) STRICT"];',
+		);
+
+		const missingSnapshotFailures: string[] = [];
+		mod.auditSqliteTableClassification(tempRoot, (code, msg) =>
+			missingSnapshotFailures.push(`${code}:${msg}`),
+		);
+		expect(missingSnapshotFailures).toEqual([
+			expect.stringContaining("story-pack-snapshot.ts"),
+		]);
+	});
+
+	it("真实故事包往返保持全部故事域 fact 表字段与行数（含演职员与源媒体）", () => {
 		const source = openTempStore().store;
 		const target = openTempStore().store;
 		const mediaDir = mkdtempSync(
@@ -71,12 +133,39 @@ describe("SQLite 表分类与故事包覆盖", () => {
 			mimeType: "image/png",
 			kind: "avatar",
 		});
-		const card = source.createCharacterCard({
+		const sourceBlob = source.putMediaBlob({
+			content: new Uint8Array([9, 8, 7, 6]),
+			mimeType: "application/octet-stream",
+			kind: "source_archive",
+			filename: "origin.png",
+		});
+		const profile = source.createCharacterProfile({
 			name: "旅人",
 			payloadJson: "{}",
 			avatarMediaId: blob.id,
+			sourceBlobId: sourceBlob.id,
+			ext: { imported: true },
 		});
-		const story = source.createStory({ title: "分类覆盖", cardId: card.id });
+		const castProfile = source.createCharacterProfile({
+			name: "向导",
+			payloadJson: "{}",
+		});
+		const story = source.createStory({ title: "分类覆盖", cardId: profile.id });
+		const castEntity = source.upsertEntity({
+			storyId: story.id,
+			kind: "character",
+			name: "向导",
+			description: "带路的伙伴",
+			source: "player",
+		});
+		source.upsertStoryCastMember({
+			storyId: story.id,
+			profileId: castProfile.id,
+			entityId: castEntity.id,
+			talkativeness: 0.6,
+			sortOrder: 1,
+			triggerKeywords: ["向导"],
+		});
 		const node = source.appendNode({
 			storyId: story.id,
 			parentId: null,
@@ -88,15 +177,15 @@ describe("SQLite 表分类与故事包覆盖", () => {
 			nodeId: node.id,
 			actions: [{ kind: "action", text: "打开地图" }],
 		});
-		const lorebook = source.createGlobalLorebook({ name: "地理" });
-		source.setStoryLorebookLink({
+		const library = source.createLoreLibrary({ name: "地理" });
+		source.setLoreLibraryLink({
 			storyId: story.id,
-			lorebookId: lorebook.id,
+			libraryId: library.id,
 			enabled: true,
 			priority: 1,
 			updatedAt: "2026-01-01T00:00:00.000Z",
 		});
-		source.createGlobalRegexScript({
+		source.createTextTransform({
 			name: "清理",
 			findRegex: "\\s+",
 			replaceString: " ",
@@ -131,9 +220,20 @@ describe("SQLite 表分类与故事包覆盖", () => {
 				rowCount(sourceSnapshot[field]),
 			);
 		}
-		expect(target.getCharacterCard(card.id)?.avatarMediaId).toBe(blob.id);
+		expect(target.getCharacterProfile(profile.id)?.avatarMediaId).toBe(blob.id);
+		expect(target.getCharacterProfile(profile.id)?.sourceBlobId).toBe(
+			sourceBlob.id,
+		);
 		expect(target.readMediaBlobContent(blob.id)).toEqual(
 			source.readMediaBlobContent(blob.id),
 		);
+		expect(target.readMediaBlobContent(sourceBlob.id)).toEqual(
+			source.readMediaBlobContent(sourceBlob.id),
+		);
+		const importedCast = target.listStoryCastMembers(importedId);
+		expect(importedCast).toHaveLength(1);
+		expect(importedCast[0]?.profileId).toBe(castProfile.id);
+		expect(importedCast[0]?.entityId).not.toBeNull();
+		expect(importedCast[0]?.entityId).not.toBe(castEntity.id);
 	});
 });
