@@ -11,6 +11,12 @@ export {
 	DEFAULT_BLOCK_TYPES,
 	defaultBlockTypeRegistry,
 } from "../blocks/default-types.js";
+export {
+	type ExternalBlockAliasRegistration,
+	listRegisteredExternalBlockAliases,
+	registerExternalBlockAliases,
+	unregisterExternalBlockAliases,
+} from "../domain/blocks.js";
 
 /** 内置块类型插件：每个插件向内核注册一个块类型。 */
 export interface BlockTypePlugin extends PluginDefinition {

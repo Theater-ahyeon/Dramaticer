@@ -11,6 +11,7 @@ import {
 	isJsonObject,
 	readStoryPluginScopeState,
 } from "@dramaticer/core";
+import { registerStCompatCoreHooks } from "./block-aliases.js";
 import { createStPersonaContentCodec } from "./st-content/persona.js";
 import { ST_HELPER_TAVERN_EVENTS } from "./st-helper-host/events.js";
 import {
@@ -200,6 +201,7 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
  * 拆分为 5 个正交 Cordis 子插件：`compat.st-importer` / `compat.st-worldbook` / `compat.st-preset` / `compat.st-mvu` / `compat.st-card-sandbox`。
  */
 export function createStCompatHostExtensions(): HostExtensions<StoryStore> {
+	registerStCompatCoreHooks();
 	return {
 		content: {
 			card: createStCardContentCodec(),

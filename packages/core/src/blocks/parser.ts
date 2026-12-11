@@ -1,3 +1,7 @@
+import {
+	isRegisteredExternalBlockTag,
+	listRegisteredExternalBlockAliases,
+} from "../domain/blocks.js";
 import { defaultBlockTypeRegistry } from "./default-types.js";
 import {
 	type BlockTypeDefinition,
@@ -214,7 +218,35 @@ interface TagToken {
 	readonly start: number;
 	readonly end: number;
 	readonly isClose: boolean;
+	readonly selfClosing?: boolean;
 	readonly name: string;
+}
+
+function matchExternalAliasTagAt(raw: string, start: number): TagToken | null {
+	if (raw[start] !== "<") return null;
+	const len = raw.length;
+	let cursor = start + 1;
+	const isClose = cursor < len && raw[cursor] === "/";
+	if (isClose) cursor += 1;
+	const nameStart = cursor;
+	while (cursor < len && !/[<>/\s]/.test(raw[cursor] ?? "")) {
+		cursor += 1;
+	}
+	if (cursor === nameStart) return null;
+	const name = raw.slice(nameStart, cursor);
+	if (!isRegisteredExternalBlockTag(name)) return null;
+	const closeGt = raw.indexOf(">", cursor);
+	if (closeGt === -1) return null;
+	const tail = raw.slice(cursor, closeGt).trim();
+	if (isClose && tail.length > 0) return null;
+	const selfClosing = !isClose && tail.endsWith("/");
+	return {
+		start,
+		end: closeGt + 1,
+		isClose,
+		...(selfClosing ? { selfClosing: true } : {}),
+		name: name.toLowerCase(),
+	};
 }
 
 function scanTagTokens(
@@ -226,6 +258,10 @@ function scanTagTokens(
 		(options.types
 			? createBlockTypeRegistry(options.types)
 			: defaultBlockTypeRegistry());
+	const includeExternalAliases =
+		options.registry === undefined &&
+		options.types === undefined &&
+		listRegisteredExternalBlockAliases().length > 0;
 	const tags = registry.names
 		.flatMap((name) => [`<${name}>`, `</${name}>`])
 		.sort((left, right) => right.length - left.length);
@@ -254,6 +290,14 @@ function scanTagTokens(
 				name: isClose ? matched.slice(2, -1) : matched.slice(1, -1),
 			});
 			index += matched.length;
+		} else if (includeExternalAliases) {
+			const extToken = matchExternalAliasTagAt(raw, index);
+			if (extToken !== null) {
+				tokens.push(extToken);
+				index = extToken.end;
+			} else {
+				index += 1;
+			}
 		} else {
 			index += 1;
 		}
@@ -311,6 +355,7 @@ export function validateBlockSpanBoundary(
 		const stack: string[] = [];
 		for (const token of tokens) {
 			if (token.end > pos) break;
+			if (token.selfClosing) continue;
 			if (!token.isClose) {
 				stack.push(token.name);
 			} else if (stack.at(-1) === token.name) {
@@ -332,6 +377,7 @@ export function validateBlockSpanBoundary(
 	);
 	const innerStack: string[] = [];
 	for (const token of sliceTokens) {
+		if (token.selfClosing) continue;
 		if (!token.isClose) {
 			innerStack.push(token.name);
 		} else if (innerStack.at(-1) === token.name) {

@@ -1,4 +1,9 @@
 import { getCoreVersion } from "@dramaticer/core";
+import { registerStCompatCoreHooks } from "./block-aliases.js";
+
+registerStCompatCoreHooks();
+
+export * from "./block-aliases.js";
 
 export {
 	type JsonObject,

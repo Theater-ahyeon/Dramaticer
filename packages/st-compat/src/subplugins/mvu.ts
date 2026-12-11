@@ -8,6 +8,7 @@ import {
 	commitGuardedLedgerWrites,
 	isJsonObject,
 } from "@dramaticer/core";
+import { registerStCompatCoreHooks } from "../block-aliases.js";
 import {
 	type MvuInitVarSource,
 	buildMvuCardInitState,
@@ -319,6 +320,7 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 	return {
 		pluginId: ST_MVU_SUBPLUGIN_ID,
 		apply(ctx) {
+			registerStCompatCoreHooks();
 			registerStCardEjsSlotIfLeader(ctx, ST_MVU_SUBPLUGIN_ID);
 			seedMvuInitVarsForStory(ctx.store, ctx.storyId);
 			ctx.registerWorldGuard({

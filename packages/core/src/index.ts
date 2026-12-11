@@ -15,6 +15,16 @@ export * from "./explain/index.js";
 export * from "./export/index.js";
 export * from "./json.js";
 export * from "./ledger/index.js";
+export {
+	type ExternalLedgerPathGuideSnippet,
+	FLOOR_FACTS_LEDGER_PATH_GUIDE,
+	listLedgerPathGuideSnippets,
+	readSettlementFloorProse,
+	registerLedgerPathGuideSnippet,
+	resetLedgerPathGuideSnippets,
+	resolveFloorFactsLedgerPathGuide,
+	unregisterLedgerPathGuideSnippet,
+} from "./ledger/settle-prompt.js";
 export * from "./llm/breakpoints.js";
 export * from "./llm/channels.js";
 export * from "./llm/configure.js";

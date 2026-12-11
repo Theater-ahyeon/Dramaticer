@@ -1,4 +1,8 @@
 import {
+	type CanonicalProseViewOptions,
+	deriveCanonicalProseView,
+} from "../blocks/prose-view.js";
+import {
 	type DomainBackgroundJobHandler,
 	requireJobNodeId,
 } from "../domain/background.js";
@@ -29,6 +33,7 @@ import { type ScenePathSource, readSceneSegments } from "../ledger/scenes.js";
 import {
 	FLOOR_FACTS_LEDGER_PATH_GUIDE,
 	type SettleNodesPromptStore,
+	listLedgerPathGuideSnippets,
 } from "../ledger/settle-prompt.js";
 import {
 	type FloorProposals,
@@ -151,22 +156,41 @@ function sortExtraFields(
 		.map(({ field }) => field);
 }
 
-/** 构造纯静态系统提示词：标准条款永不变动，插件 extraFields 按 key 稳定排序后固定拼在尾部。 */
+/** 场记读取的楼层正文视图：直接复用核心唯一正文视图（D9 / I8）。 */
+export function readSceneLogFloorProse(
+	raw: string,
+	options?: CanonicalProseViewOptions,
+): string {
+	return deriveCanonicalProseView(raw, options);
+}
+
+/** 构造纯静态系统提示词：标准条款永不变动，插件命名空间说明与 extraFields 稳定排序后拼在尾部。 */
 function buildSystemPrompt(
 	extraFields: readonly SceneObservationSchemaField[] = [],
 ): string {
-	if (extraFields.length === 0) return STATIC_SCENE_LOG_SYSTEM_PROMPT;
-	const sorted = sortExtraFields(extraFields);
-	return [
-		STATIC_SCENE_LOG_SYSTEM_PROMPT,
-		"扩展字段（按本轮要求一并输出）：",
-		...sorted.map((field) => `- 示例：${field.exampleJson}`),
-		...sorted.map((field) => field.promptRule),
-	].join("\n");
+	const pluginPathLines = listLedgerPathGuideSnippets().flatMap(
+		(snippet) => snippet.lines,
+	);
+	if (extraFields.length === 0 && pluginPathLines.length === 0) {
+		return STATIC_SCENE_LOG_SYSTEM_PROMPT;
+	}
+	const parts: string[] = [STATIC_SCENE_LOG_SYSTEM_PROMPT];
+	if (pluginPathLines.length > 0) {
+		parts.push(...pluginPathLines);
+	}
+	if (extraFields.length > 0) {
+		const sorted = sortExtraFields(extraFields);
+		parts.push(
+			"扩展字段（按本轮要求一并输出）：",
+			...sorted.map((field) => `- 示例：${field.exampleJson}`),
+			...sorted.map((field) => field.promptRule),
+		);
+	}
+	return parts.join("\n");
 }
 
 function formatFloorBlock(node: TimelineNode): string {
-	return `<楼层 id="${node.id}" 角色="${node.role}">\n${node.raw}\n</楼层>`;
+	return `<楼层 id="${node.id}" 角色="${node.role}">\n${readSceneLogFloorProse(node.raw)}\n</楼层>`;
 }
 
 interface DynamicSceneLogTailInput {

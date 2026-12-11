@@ -1,4 +1,8 @@
 import {
+	type CanonicalProseViewOptions,
+	deriveCanonicalProseView,
+} from "../domain/blocks.js";
+import {
 	extractCjkBigrams,
 	normalizeRetrievalText,
 } from "../domain/retrieval.js";
@@ -46,8 +50,6 @@ export const DEFAULT_GLOBAL_SEARCH_LIMIT = 30;
 export const MAX_GLOBAL_SEARCH_LIMIT = 100;
 
 const MAX_SNIPPET = 120;
-const NON_PROSE_TAG_RE =
-	/^(?:style|script|thinking|think|reasoning|thought|analysis|scratchpad|reflection|progress|tucao|advice|status|options|state_update|plot_note|background|updatevariable|jsonpatch|状态栏|选项|选择|变量更新|思考|分析|[\w-]*planning[\w~-]*)$/i;
 const KIND_LABEL: Readonly<Record<string, string>> = {
 	character: "人物",
 	location: "地点",
@@ -126,21 +128,12 @@ export function buildSafeGlobalFtsPlan(rawQuery: string): {
 	};
 }
 
-function stripNonProse(raw: string): string {
-	let text = raw.replace(/```[\s\S]*?```/g, " ");
-	for (let i = 0; i < 6; i += 1) {
-		const next = text.replace(
-			/<([^\s/>]+)[^>]*>[\s\S]*?<\/\1>/g,
-			(w, tag: string) => (NON_PROSE_TAG_RE.test(tag) ? " " : w),
-		);
-		if (next === text) break;
-		text = next;
-	}
-	return text
-		.replace(/<[^>]+>/g, " ")
-		.replace(/[*_`#>~]+/g, "")
-		.replace(/\s+/g, " ")
-		.trim();
+/** 全局检索正文视图：直接复用核心块注册表派生的唯一正文视图（D9 / I8）。 */
+export function deriveGlobalSearchProseView(
+	raw: string,
+	options?: CanonicalProseViewOptions,
+): string {
+	return deriveCanonicalProseView(raw, options);
 }
 
 const countHits = (text: string, terms: readonly string[]): number => {
@@ -269,11 +262,11 @@ function searchProseHits(ctx: SearchCtx): GlobalSearchHit[] {
 		const floorNo = floors.get(nodeId) ?? 1;
 		const role = roleOf(r, "role");
 		const raw = str(r, "raw");
-		const clean = stripNonProse(raw);
+		const clean = deriveGlobalSearchProseView(raw);
 		const src =
 			clean && countHits(clean, ctx.terms) > 0
 				? clean
-				: stripNonProse(str(r, "chunk_text")) || clean || raw;
+				: deriveGlobalSearchProseView(str(r, "chunk_text")) || clean || raw;
 		return {
 			...NO_REFS,
 			id: `prose:${nodeId}`,

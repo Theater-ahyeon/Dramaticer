@@ -1,4 +1,8 @@
 import {
+	type CanonicalProseViewOptions,
+	deriveCanonicalProseView,
+} from "../blocks/prose-view.js";
+import {
 	type ResolvedDirectorBeat,
 	resolveCurrentBeat,
 } from "../domain/director-plan-resolve.js";
@@ -52,6 +56,7 @@ export function isForbiddenPerFloorRelationPath(
 /**
  * 台账命名空间与路径的说明；单独导出给合并调用复用，避免两处各写一份。
  * 每楼快线仅提取硬事实，情绪弧字段在场末复盘（scene_review）写入。
+ * 外部兼容命名空间的说明片段由插件经 `registerLedgerPathGuideSnippet` 注册（D10）。
  */
 export const FLOOR_FACTS_LEDGER_PATH_GUIDE: readonly string[] = [
 	"- character.<人物 id>.<tier|identity|appearance|outfit|status|location|posture|mood|injuries>，tier 取 lead 或 minor；injuries 为当前全部伤势的字符串数组（痊愈给 []），或用 character.<人物 id>.injuries.<伤势键> 逐条记录",
@@ -62,12 +67,84 @@ export const FLOOR_FACTS_LEDGER_PATH_GUIDE: readonly string[] = [
 	"- clue.<线索 id>.<text|status|openedAt|updatedAt>，status 取 open、progress、fulfilled",
 	"- knowledge.<知情者>.<条目 id> 的值是 {factId,text}；factId 指向事件或线索的 id，同一个人对同一 factId 只写一次",
 	"- userWill.<id> 的值是 {kind,text,sourceNodeId,createdAt}",
-	"- mvu.<原始变量路径> 表示导入的 MVU 变量",
 	"- 人物、地点、物品的 id 直接写名称，程序会按实体表规范化。",
 ];
 
 export const LEDGER_PATH_GUIDE: readonly string[] =
 	FLOOR_FACTS_LEDGER_PATH_GUIDE;
+
+/** 外部插件向台账路径指南注册的扩展命名空间说明片段（D10）。 */
+export interface ExternalLedgerPathGuideSnippet {
+	readonly id: string;
+	readonly lines: readonly string[];
+}
+
+const externalLedgerPathGuideSnippets = new Map<
+	string,
+	ExternalLedgerPathGuideSnippet
+>();
+
+/** 注册外部台账命名空间路径说明片段；按 id 幂等覆盖并返回注销函数。 */
+export function registerLedgerPathGuideSnippet(
+	snippet: ExternalLedgerPathGuideSnippet,
+): () => void {
+	const id = snippet.id.trim();
+	if (id.length === 0) {
+		throw new Error("台账路径说明片段的 id 必须是非空字符串");
+	}
+	const lines = snippet.lines
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+	externalLedgerPathGuideSnippets.set(id, {
+		id,
+		lines: Object.freeze(lines),
+	});
+	return () => {
+		unregisterLedgerPathGuideSnippet(id);
+	};
+}
+
+/** 注销指定 id 的外部台账路径说明片段。 */
+export function unregisterLedgerPathGuideSnippet(id: string): boolean {
+	return externalLedgerPathGuideSnippets.delete(id.trim());
+}
+
+/** 按 id 字典序稳定列出已注册的外部台账路径说明片段。 */
+export function listLedgerPathGuideSnippets(): readonly ExternalLedgerPathGuideSnippet[] {
+	return [...externalLedgerPathGuideSnippets.values()].sort((left, right) =>
+		left.id.localeCompare(right.id),
+	);
+}
+
+/** 清空全部已注册外部台账路径说明片段（仅用于测试隔离）。 */
+export function resetLedgerPathGuideSnippets(): void {
+	externalLedgerPathGuideSnippets.clear();
+}
+
+/** 组合核心路径指南与已注册插件片段（固定插入在末行实体规范化提示之前，保持 BP1 顺序确定）。 */
+export function resolveFloorFactsLedgerPathGuide(
+	extraLines: readonly string[] = [],
+): readonly string[] {
+	const pluginLines = listLedgerPathGuideSnippets().flatMap(
+		(snippet) => snippet.lines,
+	);
+	const mergedExtra = [
+		...pluginLines,
+		...extraLines.map((line) => line.trim()).filter((line) => line.length > 0),
+	];
+	if (mergedExtra.length === 0) return FLOOR_FACTS_LEDGER_PATH_GUIDE;
+	const head = FLOOR_FACTS_LEDGER_PATH_GUIDE.slice(0, -1);
+	const tail = FLOOR_FACTS_LEDGER_PATH_GUIDE.slice(-1);
+	return [...head, ...mergedExtra, ...tail];
+}
+
+/** 结算器读取的楼层正文视图：直接复用核心唯一正文视图（D9 / I8）。 */
+export function readSettlementFloorProse(
+	raw: string,
+	options?: CanonicalProseViewOptions,
+): string {
+	return deriveCanonicalProseView(raw, options);
+}
 
 const BASE_SYSTEM_PROMPT = [
 	"你是故事台账的结算器。阅读结算窗口里的楼层正文、最近楼层的原文与当前台账快照，为每个楼层补齐正文已经确立、但楼层自己没有写入的台账事实。",
@@ -132,7 +209,7 @@ function buildSettlementSystemPrompt(
 		...BASE_SYSTEM_PROMPT,
 		...(hasBeats ? [SETTLEMENT_BEAT_PROMPT] : []),
 		"命名空间与路径：",
-		...LEDGER_PATH_GUIDE,
+		...resolveFloorFactsLedgerPathGuide(),
 		...(stateLines.length === 0
 			? []
 			: [
@@ -371,7 +448,7 @@ function buildUserContent(
 	];
 	for (const node of conflictWindow) {
 		lines.push(`<最近楼层 角色="${node.role}">`);
-		lines.push(node.raw);
+		lines.push(readSettlementFloorProse(node.raw));
 		lines.push("</最近楼层>");
 	}
 	lines.push("", "结算窗口：");
@@ -382,7 +459,7 @@ function buildUserContent(
 			lines.push(`当前拍：${beat.beatId}（目标：${beat.goal}）`);
 		}
 		lines.push("正文：");
-		lines.push(floor.raw);
+		lines.push(readSettlementFloorProse(floor.raw));
 		if (floor.covered.length === 0) {
 			lines.push("本楼层没有通过校验的结构化写入。");
 		} else {
