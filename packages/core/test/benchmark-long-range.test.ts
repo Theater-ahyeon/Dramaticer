@@ -236,7 +236,6 @@ function seedWorldCodexStory(store: StoryStore, storyId: string): void {
 	store.updateStorySettings(storyId, {
 		featureTier: "standard",
 		sceneLogEnabled: true,
-		gapPassEnabled: false,
 		gapPlanSeconds: 200,
 		budgetTokens: 28_000,
 	});

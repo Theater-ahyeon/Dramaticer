@@ -1,6 +1,6 @@
-// StoriesRepo：故事、媒体、代码插件安装、故事设置与上下文模板仓储。
+// StoriesRepo：故事、媒体、插件安装、故事设置与上下文模板仓储。
 import { randomUUID } from "node:crypto";
-import type { CodePluginInstallationRecord } from "../../domain/code-plugins.js";
+import type { PluginInstallationRecord } from "../../domain/card-dependencies.js";
 import { DEFAULT_CONTEXT_TEMPLATE_ID } from "../../domain/context.js";
 import {
 	EMPTY_FEATURE_SWITCH_OVERRIDES,
@@ -177,19 +177,19 @@ export class StoriesRepo extends StoreRepo {
 		return listStoryMedia(this.db, storyId, slot);
 	}
 
-	/** 读取一个代码插件的安装记录；没有安装过时返回 null。 */
-	getCodePluginInstallation(name: string): CodePluginInstallationRecord | null {
+	/** 读取一个声明式插件的安装记录；没有安装过时返回 null。 */
+	getCodePluginInstallation(name: string): PluginInstallationRecord | null {
 		return getCodePluginInstallation(this.db, name);
 	}
 
-	listCodePluginInstallations(): CodePluginInstallationRecord[] {
+	listCodePluginInstallations(): PluginInstallationRecord[] {
 		return listCodePluginInstallations(this.db);
 	}
 
 	/** 写入或更新安装记录；安装与升级都覆盖同一行。 */
 	saveCodePluginInstallation(
-		record: CodePluginInstallationRecord,
-	): CodePluginInstallationRecord {
+		record: PluginInstallationRecord,
+	): PluginInstallationRecord {
 		return saveCodePluginInstallation(this.db, record);
 	}
 
@@ -234,7 +234,6 @@ export class StoriesRepo extends StoreRepo {
 			historyBlockPolicy: DEFAULT_STORY_SETTINGS_VALUES.historyBlockPolicy,
 			contextLayout: DEFAULT_STORY_SETTINGS_VALUES.contextLayout,
 			sceneLogEnabled: DEFAULT_STORY_SETTINGS_VALUES.sceneLogEnabled,
-			gapPassEnabled: DEFAULT_STORY_SETTINGS_VALUES.gapPassEnabled,
 			gapPlanSeconds: DEFAULT_STORY_SETTINGS_VALUES.gapPlanSeconds,
 			imageConfig: DEFAULT_STORY_SETTINGS_VALUES.imageConfig,
 			pluginOverrides: DEFAULT_STORY_SETTINGS_VALUES.pluginOverrides,
@@ -354,10 +353,6 @@ export class StoriesRepo extends StoreRepo {
 				update.sceneLogEnabled !== undefined
 					? update.sceneLogEnabled
 					: current.sceneLogEnabled,
-			gapPassEnabled:
-				update.gapPassEnabled !== undefined
-					? update.gapPassEnabled
-					: current.gapPassEnabled,
 			gapPlanSeconds:
 				update.gapPlanSeconds !== undefined
 					? update.gapPlanSeconds
@@ -411,8 +406,8 @@ export class StoriesRepo extends StoreRepo {
 		const updatedAt = new Date().toISOString();
 		this.db
 			.prepare(
-				`INSERT INTO story_settings (story_id, card_name, character_prompt, persona, template_id, model, budget_tokens, structured_output, temperature, max_tokens, reasoning, turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms, deep_context_token_limit, deep_recent_tool_steps, viewpoint, director_config, history_block_policy, context_layout, scene_log_enabled, gap_pass_enabled, gap_plan_seconds, image_config, plugin_overrides, world_model, director_organization, import_mode, blueprint_spoilers, feature_tier, feature_switches, excluded_lore_patterns, batch_max_floors, updated_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				`INSERT INTO story_settings (story_id, card_name, character_prompt, persona, template_id, model, budget_tokens, structured_output, temperature, max_tokens, reasoning, turn_mode, max_read_rounds, deep_max_tool_calls, deep_timeout_ms, deep_context_token_limit, deep_recent_tool_steps, viewpoint, director_config, history_block_policy, context_layout, scene_log_enabled, gap_plan_seconds, image_config, plugin_overrides, world_model, director_organization, import_mode, blueprint_spoilers, feature_tier, feature_switches, excluded_lore_patterns, batch_max_floors, updated_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT(story_id) DO UPDATE SET
 					card_name = excluded.card_name,
 					character_prompt = excluded.character_prompt,
@@ -435,7 +430,6 @@ export class StoriesRepo extends StoreRepo {
 					history_block_policy = excluded.history_block_policy,
 					context_layout = excluded.context_layout,
 					scene_log_enabled = excluded.scene_log_enabled,
-					gap_pass_enabled = excluded.gap_pass_enabled,
 					gap_plan_seconds = excluded.gap_plan_seconds,
 					image_config = excluded.image_config,
 					plugin_overrides = excluded.plugin_overrides,
@@ -472,7 +466,6 @@ export class StoriesRepo extends StoreRepo {
 				serializeHistoryBlockPolicy(next.historyBlockPolicy),
 				next.contextLayout,
 				next.sceneLogEnabled ? 1 : 0,
-				next.gapPassEnabled ? 1 : 0,
 				next.gapPlanSeconds,
 				next.imageConfig === null
 					? null

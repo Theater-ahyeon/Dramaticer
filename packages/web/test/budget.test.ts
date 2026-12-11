@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkBudget } from "../scripts/budget.mjs";
+import { DEFAULT_LIMITS, checkBudget } from "../scripts/budget.mjs";
 
 const dirs: string[] = [];
 
@@ -34,6 +34,15 @@ const html = (extra = "") =>
 	`<script type="module" src="/assets/main.js"></script>${extra}<link rel="stylesheet" href="/assets/main.css">`;
 
 describe("前端体积预算", () => {
+	it("保留首屏红线并约束懒加载 CSS 总量与单文件体积", () => {
+		expect(DEFAULT_LIMITS).toMatchObject({
+			jsKb: 200,
+			initialCssKb: 24,
+			totalCssKb: 58,
+			maxLazyCssKb: 12,
+		});
+	});
+
 	it("小产物通过", () => {
 		const dir = fakeDist({
 			"index.html": html(),
@@ -66,6 +75,35 @@ describe("前端体积预算", () => {
 		expect(checkBudget(dir, { jsKb: 2, cssKb: 40 }).failures[0]).toContain(
 			"首屏 JS",
 		);
+	});
+
+	it("单个懒加载 CSS chunk 超限时失败", () => {
+		const dir = fakeDist({
+			"index.html": html(),
+			"assets/main.js": "1",
+			"assets/main.css": "body{}",
+			"assets/lazy.css": noise(20 * 1024),
+		});
+		const result = checkBudget(dir, { totalCssKb: 58, maxLazyCssKb: 12 });
+		expect(result.totalCssKb).toBeLessThan(58);
+		expect(result.maxLazyCssKb).toBeGreaterThan(12);
+		expect(result.failures).toHaveLength(1);
+		expect(result.failures[0]).toContain("懒加载 CSS 单文件");
+	});
+
+	it("首屏 CSS 不受懒加载单文件上限约束", () => {
+		const dir = fakeDist({
+			"index.html": html(),
+			"assets/main.js": "1",
+			"assets/main.css": noise(14 * 1024),
+		});
+		const result = checkBudget(dir, {
+			initialCssKb: 24,
+			totalCssKb: 58,
+			maxLazyCssKb: 12,
+		});
+		expect(result.maxLazyCssKb).toBe(0);
+		expect(result.failures).toEqual([]);
 	});
 
 	it("CSS 超了或打包了字体都失败", () => {

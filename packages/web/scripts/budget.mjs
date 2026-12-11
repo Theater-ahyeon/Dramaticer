@@ -1,7 +1,7 @@
 // 前端体积预算（ui-lite 规格）：构建之后运行，超了就以非零退出码失败。
 // 首屏 JS 指 index.html 直接引用和预加载的脚本；按需加载的分包不算。
 // 首屏 CSS 指 index.html 通过 <link rel="stylesheet"> 直接加载的样式；按需路由分包不算。
-// 用法：node scripts/budget.mjs [--dist dist] [--js-kb 200] [--initial-css-kb 24] [--total-css-kb 40] [--css-kb 40]
+// 用法：node scripts/budget.mjs [--dist dist] [--js-kb 200] [--initial-css-kb 24] [--total-css-kb 58] [--max-lazy-css-kb 12]
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -10,7 +10,8 @@ import { gzipSync } from "node:zlib";
 export const DEFAULT_LIMITS = {
 	jsKb: 200,
 	initialCssKb: 24,
-	totalCssKb: 40,
+	totalCssKb: 58,
+	maxLazyCssKb: 12,
 };
 const FONT = /\.(woff2?|ttf|otf|eot)$/i;
 
@@ -59,9 +60,18 @@ export function checkBudget(distDir, limits = DEFAULT_LIMITS) {
 		(sum, href) => sum + gzipKb(join(distDir, href.replace(/^\//, ""))),
 		0,
 	);
-	const totalCssKb = files
-		.filter((path) => path.endsWith(".css"))
-		.reduce((sum, path) => sum + gzipKb(path), 0);
+	const initialCssPaths = new Set(
+		[...stylesheets].map((href) => join(distDir, href.replace(/^\//, ""))),
+	);
+	const lazyCssChunks = files
+		.filter((path) => path.endsWith(".css") && !initialCssPaths.has(path))
+		.map((path) => ({ path, kb: gzipKb(path) }));
+	const totalCssKb = lazyCssChunks.reduce((sum, chunk) => sum + chunk.kb, 0) +
+		initialCssKb;
+	const maxLazyCssKb = lazyCssChunks.reduce(
+		(max, chunk) => Math.max(max, chunk.kb),
+		0,
+	);
 	const fonts = files.filter((path) => FONT.test(path));
 
 	const jsLimit = limits.jsKb ?? DEFAULT_LIMITS.jsKb;
@@ -72,6 +82,8 @@ export function checkBudget(distDir, limits = DEFAULT_LIMITS) {
 		(limits.cssKb !== undefined
 			? Math.min(DEFAULT_LIMITS.initialCssKb, limits.cssKb)
 			: DEFAULT_LIMITS.initialCssKb);
+	const maxLazyCssLimit =
+		limits.maxLazyCssKb ?? DEFAULT_LIMITS.maxLazyCssKb;
 
 	const failures = [];
 	if (jsKb > jsLimit) {
@@ -85,6 +97,11 @@ export function checkBudget(distDir, limits = DEFAULT_LIMITS) {
 	if (totalCssKb > totalCssLimit) {
 		failures.push(`CSS ${totalCssKb.toFixed(1)} KB > ${totalCssLimit} KB`);
 	}
+	if (maxLazyCssKb > maxLazyCssLimit) {
+		failures.push(
+			`懒加载 CSS 单文件 ${maxLazyCssKb.toFixed(1)} KB > ${maxLazyCssLimit} KB`,
+		);
+	}
 	if (fonts.length > 0) {
 		failures.push(`不应打包字体文件，发现 ${fonts.length} 个`);
 	}
@@ -92,6 +109,7 @@ export function checkBudget(distDir, limits = DEFAULT_LIMITS) {
 		jsKb,
 		initialCssKb,
 		totalCssKb,
+		maxLazyCssKb,
 		cssKb: totalCssKb,
 		fonts: fonts.length,
 		failures,
@@ -118,10 +136,13 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 					: DEFAULT_LIMITS.initialCssKb),
 		),
 		totalCssKb: Number(totalCssKbArg ?? DEFAULT_LIMITS.totalCssKb),
+		maxLazyCssKb: Number(
+			argValue(args, "--max-lazy-css-kb") ?? DEFAULT_LIMITS.maxLazyCssKb,
+		),
 	};
 	const result = checkBudget(dist, limits);
 	console.log(
-		`体积预算：首屏 JS ${result.jsKb.toFixed(1)} / ${limits.jsKb} KB，首屏 CSS ${result.initialCssKb.toFixed(1)} / ${limits.initialCssKb} KB，总 CSS ${result.totalCssKb.toFixed(1)} / ${limits.totalCssKb} KB（gzip），字体文件 ${result.fonts} 个`,
+		`体积预算：首屏 JS ${result.jsKb.toFixed(1)} / ${limits.jsKb} KB，首屏 CSS ${result.initialCssKb.toFixed(1)} / ${limits.initialCssKb} KB，总 CSS ${result.totalCssKb.toFixed(1)} / ${limits.totalCssKb} KB，懒加载 CSS 单文件上限 ${result.maxLazyCssKb.toFixed(1)} / ${limits.maxLazyCssKb} KB（gzip），字体文件 ${result.fonts} 个`,
 	);
 	if (result.failures.length > 0) {
 		for (const failure of result.failures) console.error(`超出预算：${failure}`);

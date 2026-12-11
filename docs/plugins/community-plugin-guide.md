@@ -2,7 +2,7 @@
 
 > 本文档面向希望为 Dramaticer 编写扩展、面板、写作技能或工作区能力包的开发者。
 > - 纯 JSON 声明式插件完整字段参考见 [`declarative-plugins.md`](declarative-plugins.md)
-> - Worker 隔离代码插件清单与 API 参考见 [`code-plugins.md`](code-plugins.md)
+> - 扩展形态收敛为声明式插件、卡片前端沙箱与 MCP 客户端；安装记录见 [`code-plugins.md`](code-plugins.md)
 > - 开放故事包格式规范见 [`../specs/story-pack-format.md`](../specs/story-pack-format.md)
 
 ---
@@ -18,7 +18,7 @@ Dramaticer v4.0 采用 **Cordis 式微内核 + 故事级可插拔插件生态**�
 | **I1 / I15** | `@dramaticer/core` 零外部生态耦合、不依赖任何其他工作区包；兼容语义只能留在独立扩展包中 |
 | **I4 / I16** | 插件**永远不能**修改或删除已落盘的楼层原文 `nodes.raw`；对台账的一切写入必须经过唯一受守结算器校验（`validateLedgerDiff`） |
 | **I17** | 回合内钩子受墙钟时间预算保护（默认 `DEFAULT_TURN_HOOK_BUDGET_MS = 5000ms`；楼层渲染默认 `500ms`），超时自动跳过并写入 Trace，可通过 `dramaticer explain --node <id>` 查看 |
-| **I18** | 任何高权限沙箱桥能力或代码插件权限默认关闭，必须在安装/配置时向玩家显式声明并获授权；未声明调用直接拒绝并记入审计 Trace |
+| **I18** | 任何高权限沙箱桥能力或 MCP 工具权限默认关闭，必须在安装/配置时向玩家显式声明并获授权；未声明调用直接拒绝并记入审计 Trace |
 
 ---
 
@@ -173,11 +173,11 @@ source: "manual"
 
 ---
 
-### Tier 3：Worker 隔离代码插件与工作区能力包
+### Tier 3：MCP 客户端与工作区能力包
 
-1. **第三方独立代码插件（Worker Sandbox）**：
-   - 将 `dramaticer.plugin.json` 与 `plugin.mjs` 放入插件目录，在独立 Node `worker_threads` 中运行，通过 `activate(api, config)` 注册槽位、只读工具与块类型。
-   - 必须逐项声明 `network` / `files` / `model` / `ledger-write` 四类权限（详见 [`code-plugins.md`](code-plugins.md) 与内置示例 [`docs/plugins/examples/code-travel-log/`](examples/code-travel-log/)）。
+1. **MCP 外部工具**：
+   - 社区工具通过 MCP 客户端接入，工具发现、权限清单、调用与超时预算由客户端统一管理。
+   - 未声明的工具权限直接拒绝并记录 Trace；高危能力由玩家显式授权（I18）。
 
 2. **工作区级一等能力包（`StoryExtensionPluginFactory`）**：
    - 如 `@dramaticer/canon`、`@dramaticer/visual-stage`、`@dramaticer/st-compat` 一样，实现 `StoryExtensionPluginFactory<StoryStore>` 并在宿主装配时注入 `HostExtensions.storyPlugins`：
@@ -225,7 +225,7 @@ pnpm dramaticer explain --node <nodeId> --db data/dramaticer.db --json
 ```
 
 发布插件前请逐项核对：
-- [ ] 能用声明式 `stage-panel` 或 `SKILL.md` 解决的，不滥用高权限脚本或代码插件。
+- [ ] 能用声明式 `stage-panel` 或 `SKILL.md` 解决的，不滥用高权限脚本或 MCP 工具。
 - [ ] 写入台账时严格遵守命名空间边界与结算器校验，不尝试直接写 `nodes` 表。
 - [ ] 全部回合内钩子控制在远小于 `5000ms` 的耗时内；耗时模型推理一律注册为 `world.gapJob` 后台任务。
 - [ ] 在故事关闭/切换插件时通过 `onDispose` 释放所有定时器与内存句柄，且提供可脱离网络运行的离线单元测试（I10）。

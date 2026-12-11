@@ -1,12 +1,11 @@
 import type Database from "better-sqlite3";
+import type { PluginInstallationRecord } from "../../domain/card-dependencies.js";
 import {
-	type CodePluginInstallationRecord,
-	assertCodePluginInstallSource,
-	diffCodePluginPermissions,
-	parseCodePluginManifest,
-	parseCodePluginPermissions,
-} from "../../domain/code-plugins.js";
-import type { JsonValue } from "../../json.js";
+	type JsonObject,
+	type JsonValue,
+	assertJsonValue,
+	assertPlainObject,
+} from "../../json.js";
 import { parseJsonUnknown } from "../json-value.js";
 import {
 	type NewStoryMediaInput,
@@ -54,26 +53,18 @@ function rowToStoryMedia(row: StoryMediaRow): StoryMediaRecord {
 
 function rowToPluginInstallation(
 	row: PluginInstallationRow,
-): CodePluginInstallationRecord {
-	const manifest = parseCodePluginManifest(
-		parseJsonUnknown(row.manifest),
-		`插件 ${row.name} 的安装记录`,
-	);
-	if (manifest.name !== row.name || manifest.version !== row.version) {
-		throw new Error(`插件 ${row.name} 的安装记录与清单的名称或版本不一致`);
-	}
+): PluginInstallationRecord {
+	const grantedPermissions = parseJsonUnknown(row.granted_permissions);
+	assertJsonValue(grantedPermissions, `插件 ${row.name} 的已授予权限`);
 	return {
 		name: row.name,
 		version: row.version,
-		manifest,
-		grantedPermissions: parseCodePluginPermissions(
-			parseJsonUnknown(row.granted_permissions),
-			`插件 ${row.name} 的已授予权限`,
-		),
-		source: assertCodePluginInstallSource(
-			{ kind: row.source_kind, spec: row.source_spec },
-			`插件 ${row.name} 的安装来源`,
-		),
+		manifest: assertPlainObject(
+			parseJsonUnknown(row.manifest),
+			`插件 ${row.name} 的安装记录`,
+		) as JsonObject,
+		grantedPermissions: grantedPermissions as JsonValue,
+		source: { kind: row.source_kind, spec: row.source_spec },
 		installedAt: row.installed_at,
 	};
 }
@@ -174,7 +165,7 @@ export function listStoryMedia(
 export function getCodePluginInstallation(
 	db: Database.Database,
 	name: string,
-): CodePluginInstallationRecord | null {
+): PluginInstallationRecord | null {
 	assertNonEmptyString(name, "插件名称");
 	const row = db
 		.prepare("SELECT * FROM plugin_installations WHERE name = ?")
@@ -184,7 +175,7 @@ export function getCodePluginInstallation(
 
 export function listCodePluginInstallations(
 	db: Database.Database,
-): CodePluginInstallationRecord[] {
+): PluginInstallationRecord[] {
 	const rows = db
 		.prepare("SELECT * FROM plugin_installations ORDER BY name")
 		.all() as PluginInstallationRow[];
@@ -193,28 +184,14 @@ export function listCodePluginInstallations(
 
 export function saveCodePluginInstallation(
 	db: Database.Database,
-	record: CodePluginInstallationRecord,
-): CodePluginInstallationRecord {
-	const manifest = parseCodePluginManifest(record.manifest, "安装记录的清单");
-	if (manifest.name !== record.name || manifest.version !== record.version) {
-		throw new Error(
-			`安装记录的名称或版本与清单不一致：${record.name}@${record.version}`,
-		);
-	}
-	const grantedPermissions = parseCodePluginPermissions(
-		record.grantedPermissions,
-		"安装记录已授予的权限",
-	);
-	const changes = diffCodePluginPermissions(
-		grantedPermissions,
-		manifest.permissions,
-	);
-	if (changes.added.length > 0 || changes.removed.length > 0) {
-		throw new Error(
-			`安装记录已授予的权限与清单声明的权限不一致：${manifest.name}`,
-		);
-	}
-	const source = assertCodePluginInstallSource(record.source, "安装记录的来源");
+	record: PluginInstallationRecord,
+): PluginInstallationRecord {
+	const manifest = assertPlainObject(record.manifest, "安装记录的清单");
+	assertJsonValue(record.grantedPermissions, "安装记录已授予的权限");
+	assertNonEmptyString(record.name, "插件名称");
+	assertNonEmptyString(record.version, "插件版本");
+	assertNonEmptyString(record.source.kind, "安装记录的来源类型");
+	assertNonEmptyString(record.source.spec, "安装记录的来源说明");
 	assertNonEmptyString(record.installedAt, "安装记录的安装时间");
 	db.prepare(
 		`INSERT INTO plugin_installations
@@ -228,17 +205,17 @@ export function saveCodePluginInstallation(
 			source_spec = excluded.source_spec,
 			installed_at = excluded.installed_at`,
 	).run(
-		manifest.name,
-		manifest.version,
+		record.name,
+		record.version,
 		JSON.stringify(manifest),
-		JSON.stringify(manifest.permissions),
-		source.kind,
-		source.spec,
+		JSON.stringify(record.grantedPermissions),
+		record.source.kind,
+		record.source.spec,
 		record.installedAt,
 	);
-	const saved = getCodePluginInstallation(db, manifest.name);
+	const saved = getCodePluginInstallation(db, record.name);
 	if (saved === null) {
-		throw new Error(`安装记录写入后读取失败：${manifest.name}`);
+		throw new Error(`安装记录写入后读取失败：${record.name}`);
 	}
 	return saved;
 }

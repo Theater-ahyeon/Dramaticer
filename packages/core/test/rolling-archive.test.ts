@@ -118,7 +118,6 @@ function seedStory(store: StoryStore, hMaxTokens: number): void {
 	store.updateStorySettings("s1", {
 		featureTier: "lite",
 		sceneLogEnabled: false,
-		gapPassEnabled: false,
 	});
 	writeRollingArchiveConfig(store, "s1", {
 		enabled: true,

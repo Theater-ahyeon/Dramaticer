@@ -286,8 +286,7 @@
 		}
 	],
 	"requires": {
-		"plugins": [{ "name": "example.cultivation-ledger", "versionRange": "^1.0.0" }],
-		"playpacks": [{ "name": "example.xianxia-pack", "versionRange": ">=1.0.0 <2.0.0" }]
+		"plugins": [{ "name": "example.cultivation-ledger", "versionRange": "^1.0.0" }]
 	},
 	"recommends": {
 		"plugins": [{ "name": "example.status-bar" }]
@@ -296,41 +295,17 @@
 ```
 
 - `plugins` 随卡携带声明式插件，组内重名整组拒绝。
-- `requires` 与 `recommends` 结构相同：`{ "plugins": [...], "playpacks": [...] }`；两个列表都可以省略。每一项是 `{ "name": "...", "versionRange": "..." }`，`versionRange` 可省略。同一列表重名拒绝。
+- `requires` 与 `recommends` 使用 `{ "plugins": [...] }`；列表可以省略。每一项是 `{ "name": "...", "versionRange": "..." }`，`versionRange` 可省略，同一列表重名拒绝。旧卡片的 `playpacks` 字段仍可读取，依赖核对忽略该字段。
 - 导入时把内置插件、调用方提供的可用清单与卡随附插件合并后逐条核对依赖。缺少必需依赖不中止导入，报告逐条给出缺失或版本不符的说明；推荐依赖未满足只提示。
 
 ## 版本规则
 
-- 插件与玩法包的 `version` 必须是三段式 semver，可带预发布后缀，例如 `1.2.3`、`1.2.3-beta.1`。
+- 插件的 `version` 必须是三段式 semver，可带预发布后缀，例如 `1.2.3`、`1.2.3-beta.1`。
 - 依赖的 `versionRange` 使用 semver 范围语法：`^1.2.0`、`~1.2.0`、`>=1.0.0 <2.0.0`、`1.2.x`、`*` 等。空字符串与非法范围直接拒绝。
 - 已安装版本必须是合法 semver。带范围时按 semver 的 `satisfies` 判断；预发布版本默认不满足不带预发布的范围。
 - 不带 `versionRange` 的依赖只按名称判断。
 - 已安装版本未知、而依赖带范围时记为「无法确认」（`unknown-version`），不当作满足。
 - `satisfied` 只看必需依赖；推荐依赖的缺失与版本不符只出现在提示里。
-
-## 玩法包
-
-玩法包把一组声明式插件与配置补丁打包，外壳与插件共用名称、版本规则。
-
-| 字段 | 必填 | 规则 |
-|---|---|---|
-| `format` | 是 | 固定为 `dramaticer.playpack` |
-| `formatVersion` | 是 | 固定为 `1` |
-| `name` | 是 | 与插件名规则相同 |
-| `version` | 是 | 与插件版本规则相同 |
-| `title` | 否 | 非空字符串 |
-| `description` | 否 | 非空字符串 |
-| `requirements` | 否 | 与卡片的依赖声明相同 |
-| `plugins` | 否 | 声明式插件数组，组内与跨包重名都拒绝 |
-| `config` | 否 | 插件名到 JSON 对象的配置补丁 |
-| `switches` | 否 | 插件名到布尔值的开关 |
-
-外壳只接受上表字段，未知字段一律拒绝。
-
-- 多个玩法包按加载顺序叠加：后加载的包覆盖同名插件的配置，嵌套对象逐层合并，数组与标量整体替换；`switches` 按插件名覆盖。
-- 用户覆盖放在最上层，只含 `config` 与 `switches`，不写回包文件。
-- 依赖必须由更早加载的包或本包满足：`requirements.playpacks` 只能指向更早的包，`requirements.plugins` 必须由更早的包或本包提供。叠加阶段只判断存在性，版本匹配用于卡片导入报告。
-- `config` 与 `switches` 里的键必须是本机已知的插件名（任一玩法包声明的插件，或调用方给出的内置插件名）。
 
 ## 示例文件
 

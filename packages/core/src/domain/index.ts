@@ -7,7 +7,6 @@ export * from "./blueprint-suggestions.js";
 export * from "./card-dependencies.js";
 export * from "./cas.js";
 export * from "./chat.js";
-export * from "./code-plugins.js";
 export * from "./compiled-turn.js";
 export * from "./context.js";
 export * from "./context-pack.js";

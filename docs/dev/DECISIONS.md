@@ -2733,3 +2733,9 @@
 - **背景**：对 145 张真实酒馆角色卡的统计表明 30% 依赖 Vue 3 全局运行态、20% 使用 `indexedDB`、10% 使用 `new Function`/`eval`，真机实测因缺 `window.Vue` 直接白屏。
 - **决定**：① 在 `packages/st-compat` 新增运行时依赖 `vue`（MIT），将 `vue.global.prod.js` 经 `/sandbox-assets/<bootNonce>/` 离线按需提供给沙箱 iframe（主应用首屏 0 字节增量，满足 `I1`/`I3`/`I15`）；② 在沙箱权限模型中新增默认关闭的高风险显式开关 `allowDynamicEval`（`I18`），仅对玩家显式开启的单故事沙箱 CSP 开放 `'unsafe-eval'`，仍严格维持无 `allow-same-origin`、无 Cookie 与无宿主 API 密钥暴露。
 - **影响**：重度 Vue 前端卡可在离线/严 CSP 沙箱内稳定渲染，且不削弱默认安全边界与主前端体积预算。
+
+## ADR-0175 分层 CSS 预算与核心常驻样式守卫（2026-12-11）
+
+- **背景**：首屏 CSS 已接近 24 KB 上限，核心样式与懒加载路由共用总 CSS 预算，新增低频视图会挤压常驻样式空间。
+- **决定**：保留首屏 JS ≤ 200 KB、首屏 CSS ≤ 24 KB、零打包字体；`design-tokens.test.ts` 守卫核心常驻样式 `v4.css + panels.css` gzip ≤ 40 KB，并保留 WCAG AA 与禁用 `backdrop-filter` 检查；全量 CSS gzip ≤ 58 KB，单个懒加载 CSS chunk gzip ≤ 12 KB。
+- **影响**：重型低频视图继续按路由加载独立 CSS chunk；核心样式新增规则须通过常驻样式守卫，路由样式须通过全量与单文件预算。

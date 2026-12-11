@@ -950,26 +950,23 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 				focus: ["line-ledger", "line-ally"],
 			},
 		});
-		const pluginPermissions = [
-			{ kind: "ledger-write" as const, namespaces: ["clue" as const] },
-		];
 		sourceStore.saveCodePluginInstallation({
 			name: "custom-plugin-demo",
 			version: "1.0.0",
 			manifest: {
-				format: "dramaticer.code-plugin",
+				format: "dramaticer.plugin",
 				formatVersion: 1,
 				name: "custom-plugin-demo",
 				version: "1.0.0",
-				tier: "code",
-				engine: ">=0.1.0",
-				entry: "index.js",
-				inject: [],
-				provide: [],
-				permissions: pluginPermissions,
+				kind: "skill",
+				payload: {
+					name: "自定义技能",
+					description: "故事包安装记录往返测试",
+					content: "保持叙述简洁。",
+				},
 			},
-			grantedPermissions: pluginPermissions,
-			source: { kind: "zip", spec: "custom-plugin-demo.zip" },
+			grantedPermissions: [],
+			source: { kind: "npm", spec: "custom-plugin-demo@1.0.0" },
 			installedAt: "2026-12-06T00:00:00.000Z",
 		});
 
@@ -1106,7 +1103,7 @@ describe("开放故事包（.dramaticer.zip）与统一玩家人设库", () => {
 			},
 		]);
 
-		// 代码插件安装记录 + 绑定预设自包含还原且不劫持目标库默认预设
+		// 插件安装记录 + 绑定预设自包含还原且不劫持目标库默认预设
 		expect(
 			targetStore.getCodePluginInstallation("custom-plugin-demo")?.version,
 		).toBe("1.0.0");

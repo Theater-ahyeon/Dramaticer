@@ -60,7 +60,6 @@ export interface StorySettingsRow {
 	readonly history_block_policy: string;
 	readonly context_layout: string;
 	readonly scene_log_enabled: number;
-	readonly gap_pass_enabled: number;
 	readonly gap_plan_seconds: number;
 	readonly image_config: string | null;
 	readonly plugin_overrides: string;
@@ -157,10 +156,6 @@ export function rowToStorySettings(row: StorySettingsRow): StorySettings {
 		sceneLogEnabled: readBooleanColumn(
 			row.scene_log_enabled,
 			`故事 ${row.story_id} 的 scene_log_enabled`,
-		),
-		gapPassEnabled: readBooleanColumn(
-			row.gap_pass_enabled,
-			`故事 ${row.story_id} 的 gap_pass_enabled`,
 		),
 		gapPlanSeconds: row.gap_plan_seconds,
 		imageConfig: readStoredImageConfig(row.image_config),

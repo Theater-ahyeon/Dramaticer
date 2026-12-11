@@ -8,6 +8,7 @@ const SRC_DIR = new URL("../src/", import.meta.url);
 const CSS_FILES = [
 	"v4.css",
 	"panels.css",
+	"panels-secondary.css",
 	"WorldsmithStudio.css",
 	"PresetLibrary.css",
 	"KnowledgePanel.css",
