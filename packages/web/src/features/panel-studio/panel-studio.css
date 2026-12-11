@@ -1,0 +1,243 @@
+/* Luker 面板工坊（features/panel-studio）：纯语义 token + @container，零硬编码色值，零玻璃模糊。 */
+.pstudio-root {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3);
+	color: var(--ink);
+	font-family: var(--f-ui);
+}
+
+.pstudio-head {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+}
+
+.pstudio-title {
+	margin: 0;
+	font-size: var(--t-lg);
+	font-weight: 600;
+}
+
+.pstudio-sub {
+	margin: 0;
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+.pstudio-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-2);
+}
+
+.pstudio-btn {
+	padding: var(--s-1) var(--s-3);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-sm);
+	cursor: pointer;
+}
+
+.pstudio-btn:hover {
+	background: var(--soft);
+}
+
+.pstudio-btn-primary {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar);
+	color: var(--on-cinnabar);
+}
+
+.pstudio-btn-primary:hover {
+	background: var(--cinnabar-ink);
+}
+
+.pstudio-btn-sm {
+	padding: 2px var(--s-2);
+	font-size: var(--t-xs);
+}
+
+.pstudio-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1.1fr) minmax(0, 0.9fr);
+	gap: var(--s-3);
+	align-items: start;
+}
+
+.pstudio-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding: var(--s-3);
+	background: var(--sheet);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+}
+
+.pstudio-card-title {
+	margin: 0;
+	font-size: var(--t-base);
+	font-weight: 600;
+}
+
+.pstudio-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+}
+
+.pstudio-input,
+.pstudio-textarea,
+.pstudio-select {
+	width: 100%;
+	padding: var(--s-1) var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--field);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-sm);
+}
+
+.pstudio-textarea {
+	min-height: 96px;
+	font-family: var(--f-data);
+	font-size: var(--t-xs);
+	resize: vertical;
+}
+
+.pstudio-widget-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.pstudio-widget-item {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+	padding: var(--s-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}
+
+.pstudio-widget-item[data-selected="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.pstudio-status {
+	padding: var(--s-2);
+	border-radius: var(--r-sm);
+	font-size: var(--t-xs);
+}
+
+.pstudio-status-ok {
+	background: var(--ok-wash);
+	color: var(--ok);
+}
+
+.pstudio-status-bad {
+	background: var(--bad-wash);
+	color: var(--bad);
+}
+
+.pstudio-preview-sec {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding-top: var(--s-2);
+	border-top: 1px solid var(--line);
+}
+
+.pstudio-bar-row {
+	display: flex;
+	flex-direction: column;
+	gap: 3px;
+}
+
+.pstudio-bar-meta {
+	display: flex;
+	justify-content: space-between;
+	font-size: var(--t-xs);
+}
+
+.pstudio-bar-track {
+	height: 6px;
+	border-radius: var(--r-pill);
+	background: var(--soft);
+	overflow: hidden;
+}
+
+.pstudio-bar-fill {
+	height: 100%;
+	border-radius: var(--r-pill);
+	background: var(--cinnabar);
+}
+
+.pstudio-bar-fill[data-tone="ok"] {
+	background: var(--ok);
+}
+
+.pstudio-bar-fill[data-tone="warn"] {
+	background: var(--warn);
+}
+
+.pstudio-bar-fill[data-tone="bad"] {
+	background: var(--bad);
+}
+
+.pstudio-bar-fill[data-tone="slate"] {
+	background: var(--slate);
+}
+
+.pstudio-kv-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+	gap: var(--s-1);
+}
+
+.pstudio-kv-chip {
+	padding: var(--s-1) var(--s-2);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+	font-size: var(--t-xs);
+}
+
+.pstudio-kv-label {
+	color: var(--muted);
+	margin-right: var(--s-1);
+}
+
+.pstudio-list {
+	margin: 0;
+	padding-left: var(--s-4);
+	font-size: var(--t-xs);
+}
+
+.pstudio-json-pre {
+	margin: 0;
+	max-height: 180px;
+	overflow: auto;
+	padding: var(--s-2);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+	font-family: var(--f-data);
+	font-size: var(--t-xs);
+}
+
+@container (max-width: 719px) {
+	.pstudio-grid {
+		grid-template-columns: 1fr;
+	}
+}

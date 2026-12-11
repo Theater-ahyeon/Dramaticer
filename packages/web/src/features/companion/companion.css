@@ -1,0 +1,251 @@
+/* 伴侣视觉舞台与可选 VN 全屏（features/companion）：纯语义 token，零硬编码色值，零玻璃模糊。 */
+.companion-root {
+	container-type: inline-size;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	padding: var(--s-3);
+	background: var(--sheet);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	color: var(--ink);
+	font-family: var(--f-ui);
+}
+
+.companion-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+}
+
+.companion-meta {
+	display: flex;
+	align-items: center;
+	gap: var(--s-2);
+	min-width: 0;
+}
+
+.companion-title {
+	margin: 0;
+	font-size: var(--t-sm);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.companion-mood {
+	padding: 2px var(--s-2);
+	border-radius: var(--r-pill);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+	font-size: var(--t-xs);
+	white-space: nowrap;
+}
+
+.companion-btn {
+	padding: var(--s-1) var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.companion-btn:hover {
+	background: var(--soft);
+}
+
+.companion-canvas {
+	position: relative;
+	aspect-ratio: 16 / 10;
+	border-radius: var(--r-md);
+	overflow: hidden;
+	background: var(--raise);
+	border: 1px solid var(--line);
+}
+
+.companion-bg-layer {
+	position: absolute;
+	inset: 0;
+	background-size: cover;
+	background-position: center;
+	opacity: 1;
+}
+
+.companion-bg-layer[data-stage="leaving"] {
+	opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.companion-bg-layer {
+		transition: opacity 0.42s var(--ease);
+	}
+}
+
+.companion-cast-row {
+	position: relative;
+	z-index: 2;
+	height: 100%;
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
+	align-items: end;
+	gap: var(--s-2);
+	padding: var(--s-2);
+}
+
+.companion-actor {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--s-1);
+	padding: var(--s-1);
+	border: 1px solid transparent;
+	border-radius: var(--r-sm);
+	background: color-mix(in srgb, var(--sheet) 80%, transparent);
+	color: var(--ink);
+	font: inherit;
+	cursor: pointer;
+	opacity: 0.78;
+}
+
+.companion-actor[data-speaking="true"] {
+	border-color: var(--cinnabar);
+	background: var(--sheet);
+	opacity: 1;
+	transform: translateY(-3px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.companion-actor {
+		transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+	}
+}
+
+.companion-sprite {
+	width: 100%;
+	max-width: 112px;
+	max-height: 140px;
+	object-fit: contain;
+	border-radius: var(--r-sm);
+}
+
+.companion-monogram {
+	display: grid;
+	place-items: center;
+	width: 48px;
+	height: 48px;
+	border-radius: var(--r-pill);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+	font-size: var(--t-lg);
+	font-weight: 600;
+}
+
+.companion-actor-name {
+	font-size: var(--t-xs);
+	font-weight: 600;
+}
+
+.companion-actor-expr {
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+/* 可选 VN 全屏视图（U7 P2）：原生 <dialog> 顶层渲染，严守 dialog 与 motion 规范。 */
+dialog.companion-vn {
+	padding: 0;
+	border: 0;
+	margin: 0;
+	max-width: none;
+	max-height: none;
+	width: 100dvw;
+	height: 100dvh;
+	background: var(--bg);
+	color: var(--ink);
+}
+
+dialog.companion-vn[open] {
+	display: flex;
+	flex-direction: column;
+}
+
+dialog.companion-vn:modal {
+	overscroll-behavior: contain;
+}
+
+dialog.companion-vn::backdrop {
+	background: var(--bg);
+	overflow: hidden;
+	overscroll-behavior: contain;
+}
+
+.companion-vn-stage {
+	position: relative;
+	flex: 1 1 auto;
+	display: flex;
+	flex-direction: column;
+	justify-content: space-between;
+	overflow: hidden;
+}
+
+.companion-vn-topbar {
+	position: relative;
+	z-index: 3;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: var(--s-3) var(--s-4);
+	background: color-mix(in srgb, var(--sheet) 86%, transparent);
+	border-bottom: 1px solid var(--line);
+}
+
+.companion-vn-cast {
+	position: relative;
+	z-index: 2;
+	flex: 1 1 auto;
+	display: flex;
+	align-items: flex-end;
+	justify-content: space-evenly;
+	gap: var(--s-4);
+	padding: var(--s-4);
+}
+
+.companion-vn-cast .companion-sprite {
+	max-width: 240px;
+	max-height: 54dvh;
+}
+
+.companion-vn-dialogue {
+	position: relative;
+	z-index: 3;
+	margin: 0 auto var(--s-4);
+	width: min(760px, calc(100% - var(--s-5)));
+	padding: var(--s-4);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-lg);
+	background: var(--sheet);
+	background: color-mix(in srgb, var(--sheet) 88%, transparent);
+	box-shadow: var(--lift);
+}
+
+.companion-vn-speaker {
+	display: inline-block;
+	margin-bottom: var(--s-1);
+	padding: 2px var(--s-2);
+	border-radius: var(--r-sm);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+	font-size: var(--t-sm);
+	font-weight: 600;
+}
+
+.companion-vn-text {
+	margin: 0;
+	font-family: var(--f-prose);
+	font-size: var(--t-md);
+	line-height: var(--lh-prose);
+}

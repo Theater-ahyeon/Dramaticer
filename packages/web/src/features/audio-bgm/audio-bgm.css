@@ -1,0 +1,145 @@
+/* 多引擎语音与背景音乐控制台（features/audio-bgm）：纯语义 token + @container，零硬编码色值，零玻璃模糊。 */
+.audiobgm-root {
+	container-type: inline-size;
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--s-3);
+	color: var(--ink);
+	font-family: var(--f-ui);
+}
+
+.audiobgm-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3);
+	padding: var(--s-3);
+	background: var(--sheet);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+}
+
+.audiobgm-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+}
+
+.audiobgm-title {
+	margin: 0;
+	font-size: var(--t-md);
+	font-weight: 600;
+}
+
+.audiobgm-sub {
+	margin: 0;
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+.audiobgm-engines {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-1);
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.audiobgm-chip {
+	padding: var(--s-1) var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-pill);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.audiobgm-chip[aria-pressed="true"],
+.audiobgm-chip[data-active="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+	font-weight: 600;
+}
+
+.audiobgm-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+.audiobgm-input {
+	width: 100%;
+	padding: var(--s-1) var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--field);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-sm);
+}
+
+.audiobgm-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+}
+
+.audiobgm-btn {
+	padding: var(--s-1) var(--s-3);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.audiobgm-btn-primary {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar);
+	color: var(--on-cinnabar);
+}
+
+.audiobgm-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.audiobgm-track {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+	padding: var(--s-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}
+
+.audiobgm-track[data-playing="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.audiobgm-status {
+	padding: var(--s-2);
+	border-radius: var(--r-sm);
+	background: var(--ok-wash);
+	color: var(--ok);
+	font-size: var(--t-xs);
+}
+
+@container (max-width: 719px) {
+	.audiobgm-root {
+		grid-template-columns: 1fr;
+	}
+}
