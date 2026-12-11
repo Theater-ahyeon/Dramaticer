@@ -11,12 +11,14 @@ import {
 	vi,
 } from "vitest";
 import {
+	StEjsPermissionUnavailableError,
 	type StEjsRuntime,
 	type StEjsSandbox,
 	StEjsSandboxTimeoutError,
 	StEjsSecurityError,
 	createStEjsRuntime,
 	createStEjsSandbox,
+	probeNodePermissionSupport,
 } from "../src/st-ejs/index.js";
 
 const sandboxes: StEjsSandbox[] = [];
@@ -181,4 +183,75 @@ await attempt("dynamic-import", () => import("node:fs"));
 			code: "server_ejs_disabled",
 		});
 	});
+
+	it("D12：同故事常驻热子进程复用 PID 且跨次执行隔离 VM 上下文；空闲或 dispose 后立即回收", async () => {
+		const runtime = createStEjsRuntime();
+		const sandbox = sandboxed(runtime, { idleMs: 180 });
+		const first = await sandbox.run({
+			template: "<% globalThis.__leaked = 999; %><%= 2 + 3 %>",
+			source: "热复用1",
+			escape: "string",
+		});
+		expect(first.output).toBe("5");
+		const pid1 = sandbox.activeChildPid;
+		expect(pid1).not.toBeNull();
+
+		const second = await sandbox.run({
+			template: "<%= typeof globalThis.__leaked %>",
+			source: "热复用2",
+			escape: "string",
+		});
+		expect(second.output).toBe("undefined");
+		expect(sandbox.activeChildPid).toBe(pid1);
+
+		await new Promise((resolve) => setTimeout(resolve, 260));
+		expect(sandbox.activeChildPid).toBeNull();
+
+		const third = await sandbox.run({
+			template: "<%= 9 %>",
+			source: "热复用3",
+			escape: "string",
+		});
+		expect(third.output).toBe("9");
+		expect(sandbox.activeChildPid).not.toBeNull();
+		await sandbox.dispose();
+		expect(sandbox.activeChildPid).toBeNull();
+	}, 15_000);
+
+	it("D12：process.permission 不可用时 fail-closed 拒绝执行，绝不降级裸跑", async () => {
+		expect(probeNodePermissionSupport()).toBe(true);
+		const runtime = createStEjsRuntime();
+		const sandbox = sandboxed(runtime, {
+			permissionProbe: () => false,
+		});
+		await expect(
+			sandbox.run({
+				template: "<%= 1 + 1 %>",
+				source: "能力探测失败",
+				escape: "string",
+			}),
+		).rejects.toBeInstanceOf(StEjsPermissionUnavailableError);
+		expect(sandbox.activeChildPid).toBeNull();
+	});
+
+	it("D12：回合内 mode=turn 服从 I17 钩子预算超时跳过并回收热进程", async () => {
+		const runtime = createStEjsRuntime();
+		const sandbox = sandboxed(runtime);
+		const res = await sandbox.run(
+			{
+				template: "<% while (true) {} %>",
+				source: "回合内超时",
+				escape: "string",
+			},
+			{ mode: "turn", budgetMs: 180 },
+		);
+		expect(res.output).toBeNull();
+		expect(res.trace.outcome).toBe("timeout");
+		expect(sandbox.activeChildPid).toBeNull();
+		const recovered = await sandbox.run(
+			{ template: "<%= 'ok' %>", source: "超时后恢复", escape: "string" },
+			{ mode: "display" },
+		);
+		expect(recovered.output).toBe("ok");
+	}, 15_000);
 });

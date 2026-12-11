@@ -1,6 +1,10 @@
-/** 子进程外壳通过 `--eval` 启动；模板只在 `node:vm` 上下文内编译与执行。 */
+/** 子进程外壳通过 `--eval` 启动；常驻热子进程在独立 `node:vm` 上下文内逐次编译与执行模板。 */
 export const SANDBOX_WORKER_SOURCE = String.raw`
 "use strict";
+if (typeof process.permission !== "object" || process.permission === null) {
+	process.stderr.write("ERR_PERMISSION_UNAVAILABLE");
+	process.exit(86);
+}
 for (const key of Object.keys(process.env)) {
 	Reflect.deleteProperty(process.env, key);
 }
@@ -8,6 +12,8 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const RPC_FD = 3;
 const RPC_HEADER_BYTES = 4;
+let cachedEjs = null;
+let cachedEjsPath = null;
 
 function errorText(error) {
 	return error && typeof error.message === "string" ? error.message : String(error);
@@ -48,9 +54,7 @@ function callHost(executionId, id, name, argsJson, maxBytes) {
 }
 
 function finish(message) {
-	process.send(message, function () {
-		process.exit(0);
-	});
+	process.send(message);
 }
 
 process.on("message", async function (message) {
@@ -61,7 +65,11 @@ process.on("message", async function (message) {
 		if (typeof message.ejsPath !== "string") {
 			throw new Error("缺少 EJS 模块路径");
 		}
-		const ejs = require(message.ejsPath);
+		if (cachedEjs === null || cachedEjsPath !== message.ejsPath) {
+			cachedEjs = require(message.ejsPath);
+			cachedEjsPath = message.ejsPath;
+		}
+		const ejs = cachedEjs;
 		const context = vm.createContext({});
 		api = vm.runInContext(message.bootstrap, context)({
 			maxCallBytes: message.maxCallBytes,

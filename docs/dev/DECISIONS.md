@@ -2748,3 +2748,8 @@
 - **背景**：多架构师红队辩论完成（见 `HUMAN-28`），需明确跨端拓扑、单库边界、沙箱安全、100× 交互与未来算力包络。
 - **决定**：① 自托管 Server-First 升格 P0，离线 HLC 同步降级 P2；② 坚守单库 SQLite ACID，建立全表 `fact|derived|diagnostic` 门禁，预留 `TenantContext`（`Database-per-User`，`core` 零 `user_id`）；③ `floor-renderer` 剥离至 L2、`st-ejs` 升级 `--permission`+`env:{}`+64MB 独立子进程（公网默关）、固化 `ST_HELPER ≤ 40` 白名单棘轮、非回环禁 `stdio` MCP；④ 启用 15 步 CAS `Ctrl+Z`、生成期解锁 Queue/Steer 与三档导卡授权；⑤ 批准 Wave 4+ 引入手动切换 `RuntimeComputeProfile`（默认仍严守 I11 硬锁 `lean ≤ 2N`，Wave 1–3 先留 Coalescing Policy 与 `pure/stateful` 接缝）。
 - **影响**：Stage 1A 按 4 条物理正交轨并行推进，全部新约束沉降为 `check-invariants.mjs` 与自动化回归门禁。
+
+## ADR-0178：统一总方案终审裁决（修订 ADR-0176 / ADR-0177 冲突条款，2026-12-11）
+- **背景**：多文档合并终审（Unified Master Blueprint）消除了 flagship、产品体验圣经与前端重构案之间的 9 项实码冲突与残余分歧。
+- **决定**：① 撤销 ADR-0177 ③ 的 `ST_HELPER ≤ 40` 数量上限，改为显式白名单 `ST_HELPER_ALLOWED_FUNCTIONS` + 类型级 `ST_HELPER_CAPABILITY_MAP satisfies Record<..., SandboxBridgeCapability>` + AST 校验写入经 `commitGuardedLedgerWrites` + 全仓禁 `allow-same-origin`（R3/D11）；② `st-ejs` 升级为每活跃故事常驻热子进程（`--permission`+`env:{}`+64MB、60s 空闲/越权/超时回收、I17 回合内预算 vs 5s 显示硬上限、启动探测 `process.permission` 不可用则 fail-closed，D12）；③ 服务端新增抗 DNS-Rebinding/元数据阻断 `safeOutboundFetch` 与非回环硬禁 `stdio` MCP 策略；④ ADR-0177 ⑤ `RuntimeComputeProfile` 放宽档明确降级为「预留接缝，须经 `HUMAN.md` 人类签字后方可启用」（D18）；⑤ 撤销 ADR-0176 对注定清退的 v4 CSS 瘦身投入，新壳 `src/shell/`（`?ui=next`）按入口独立记账（D1–D5）。
+- **影响**：W1-S 安全门禁直接接入 `check-invariants.mjs`（缺失目标文件即失败）；后续按 `W1-S → W1-D → W1-L/W1-B → W1-W/W1-T2 → W1-A/W1-E → W2 → W3` 串并行收口。

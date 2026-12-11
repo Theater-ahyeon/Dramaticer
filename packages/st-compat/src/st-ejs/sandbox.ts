@@ -1,4 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { dirname, join } from "node:path";
@@ -15,15 +16,63 @@ import { SANDBOX_WORKER_SOURCE } from "./sandbox-worker.js";
 import { StEjsVariableError } from "./variables.js";
 
 /**
- * 模板执行沙箱：每次执行启动一个零权限独立子进程，模板函数在 `node:vm`
- * 上下文里调用；上下文只拿到序列化后的变量快照，函数调用经同步 RPC 回到主线程。
- * 子进程使用空环境、64 MB 堆与最多 5 秒寿命，超时或完成都会立即回收。
+ * 模板执行沙箱（D12）：每个活跃故事维护一个常驻零权限独立子进程，
+ * 模板函数在每次独立的 `node:vm` 上下文里调用；上下文只拿到序列化后的变量快照，
+ * 函数调用经同步 RPC 回到主线程。子进程使用 `--permission`、空环境与 64 MB 堆；
+ * 切换故事/dispose、空闲 60 秒、任意越权或超时均立即 `SIGKILL` 回收。
+ * 若运行环境不支持 `process.permission`（例如部分嵌入式 Node），则 fail-closed 拒绝执行。
  */
 
 export const DEFAULT_SANDBOX_BUDGET_MS = 5_000;
+export const DEFAULT_TURN_HOOK_BUDGET_MS = 2_000;
+export const DEFAULT_SANDBOX_IDLE_MS = 60_000;
 export const DEFAULT_SANDBOX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const SERVER_EJS_ALLOW_ENV = "DRAMATICER_ALLOW_SERVER_EJS";
 const MAX_CHILD_STDERR_BYTES = 64 * 1024;
+const PERMISSION_PROBE_TIMEOUT_MS = 3_000;
+
+let cachedPermissionSupport: boolean | null = null;
+
+/** 探测当前 Node 运行时是否支持 `--permission`（`process.permission`）；不可用时 fail-closed。 */
+export function probeNodePermissionSupport(): boolean {
+	if (cachedPermissionSupport !== null) return cachedPermissionSupport;
+	try {
+		const res = spawnSync(
+			process.execPath,
+			[
+				"--permission",
+				"--input-type=commonjs",
+				"--eval",
+				"process.exit(typeof process.permission === 'object' && process.permission !== null ? 0 : 1);",
+			],
+			{
+				env: {},
+				windowsHide: true,
+				stdio: "ignore",
+				timeout: PERMISSION_PROBE_TIMEOUT_MS,
+			},
+		);
+		cachedPermissionSupport = res.error === undefined && res.status === 0;
+	} catch {
+		cachedPermissionSupport = false;
+	}
+	return cachedPermissionSupport;
+}
+
+/** 仅供测试清理探测缓存。 */
+export function resetPermissionProbeCacheForTest(): void {
+	cachedPermissionSupport = null;
+}
+
+/** 当前运行时不支持 Node `--permission` 能力模型时的 fail-closed 错误。 */
+export class StEjsPermissionUnavailableError extends Error {
+	constructor(
+		message = "当前 Node 运行时不支持 --permission 沙箱隔离，服务端复杂 EJS 已安全关闭（fail-closed）",
+	) {
+		super(message);
+		this.name = "StEjsPermissionUnavailableError";
+	}
+}
 
 const UNDEFINED_KEY = "__st_ejs_undefined__";
 const REGEXP_KEY = "__st_ejs_regexp__";
@@ -345,10 +394,14 @@ export class StEjsSandboxTimeoutError extends Error {
 	}
 }
 
+export type StEjsExecutionMode = "turn" | "display";
+
 export interface StEjsSandboxOptions {
 	readonly runtime: StEjsRuntime;
-	/** 单次执行的时间预算；上限 5 秒，超时以 SIGKILL 终止子进程。 */
+	/** 单次执行的时间预算；显示侧硬上限 5 秒，回合内服从 I17 钩子预算，超时以 SIGKILL 终止子进程。 */
 	readonly budgetMs?: number;
+	/** 热子进程空闲回收时长（毫秒）；默认 60 秒。 */
+	readonly idleMs?: number;
 	/** 允许模板调用的函数名；缺省是运行时的全部沙箱函数。 */
 	readonly allowedFunctions?: readonly string[];
 	/** 一次远程调用返回值的大小上限。 */
@@ -357,7 +410,9 @@ export interface StEjsSandboxOptions {
 	readonly serverHost?: string;
 	/** 显式授权服务端 EJS；缺省仅允许回环监听地址。 */
 	readonly allowServerEjs?: boolean;
-	/** 兼容既有调用方；子进程按执行短命回收，不再保留空闲进程。 */
+	/** 可选的 `--permission` 能力探测器（用于离线模拟不可用运行时 fail-closed）。 */
+	readonly permissionProbe?: () => boolean;
+	/** 兼容既有调用方；每实例固定最多保留 1 个常驻热子进程。 */
 	readonly maxIdleWorkers?: number;
 }
 
@@ -412,28 +467,38 @@ function readAllowServerEjs(value: string | undefined): boolean | undefined {
 export class StEjsSandbox implements StEjsTemplateExecutor {
 	readonly #runtime: StEjsRuntime;
 	readonly #budgetMs: number;
+	readonly #idleMs: number;
 	readonly #allowedFunctions: readonly string[];
 	readonly #responseBytes: number;
 	readonly #ejsPath: string;
 	readonly #ejsReadPattern: string;
 	readonly #securityReason: string | null;
+	readonly #permissionProbe: () => boolean;
 	readonly #encoder = new TextEncoder();
+	readonly #inRpcContext = new AsyncLocalStorage<boolean>();
 	readonly #live = new Set<SandboxProcessHandle>();
+	#warm: SandboxProcessHandle | null = null;
+	#idleTimer: NodeJS.Timeout | null = null;
+	#tail: Promise<unknown> = Promise.resolve();
 	#executionCounter = 0;
 	#disposed = false;
 
 	constructor(options: StEjsSandboxOptions) {
 		this.#runtime = options.runtime;
 		this.#budgetMs = options.budgetMs ?? DEFAULT_SANDBOX_BUDGET_MS;
+		this.#idleMs = options.idleMs ?? DEFAULT_SANDBOX_IDLE_MS;
 		this.#responseBytes =
 			options.responseBytes ?? DEFAULT_SANDBOX_RESPONSE_BYTES;
 		assertPositiveInt(this.#budgetMs, "沙箱时间预算");
 		if (this.#budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
 			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
 		}
+		assertPositiveInt(this.#idleMs, "沙箱空闲回收时长");
 		assertPositiveInt(this.#responseBytes, "沙箱返回值上限");
 		this.#ejsPath = createRequire(import.meta.url).resolve("ejs");
 		this.#ejsReadPattern = join(dirname(dirname(this.#ejsPath)), "**");
+		this.#permissionProbe =
+			options.permissionProbe ?? probeNodePermissionSupport;
 		const serverHost =
 			options.serverHost ?? process.env.DRAMATICER_SERVER_HOST ?? "127.0.0.1";
 		const allowServerEjs =
@@ -458,6 +523,12 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		}
 	}
 
+	/** 当前常驻热子进程的 PID（无活跃热进程时为 null，供测试与诊断观察复用/回收）。 */
+	get activeChildPid(): number | null {
+		if (this.#warm === null || !this.#warm.alive) return null;
+		return this.#warm.child.pid ?? null;
+	}
+
 	/** 执行一段模板；超时抛 `StEjsSandboxTimeoutError`，模板错误抛 `StEjsTemplateError`。 */
 	async execute(execution: StEjsTemplateExecution): Promise<string> {
 		const result = await this.run(execution);
@@ -474,11 +545,15 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 
 	/**
 	 * 执行一段模板并返回执行记录；只有超时走 `output: null`。
-	 * `budgetMs` 覆盖构造时的预算，用于回合内按剩余时间执行。
+	 * `mode === "turn"` 时默认服从 I17 回合内钩子预算（`DEFAULT_TURN_HOOK_BUDGET_MS` 或传入剩余 `budgetMs`）；
+	 * `mode === "display"` 时硬上限 5 秒 `SIGKILL`。
 	 */
 	async run(
 		execution: StEjsTemplateExecution,
-		options: { readonly budgetMs?: number } = {},
+		options: {
+			readonly budgetMs?: number;
+			readonly mode?: StEjsExecutionMode;
+		} = {},
 	): Promise<StEjsSandboxRun> {
 		if (this.#disposed) {
 			throw new Error("沙箱已经释放");
@@ -486,12 +561,59 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (this.#securityReason !== null) {
 			throw new StEjsSecurityError(this.#securityReason);
 		}
-		const budgetMs = options.budgetMs ?? this.#budgetMs;
+		if (!this.#permissionProbe()) {
+			throw new StEjsPermissionUnavailableError();
+		}
+		const defaultForMode =
+			options.mode === "turn"
+				? Math.min(this.#budgetMs, DEFAULT_TURN_HOOK_BUDGET_MS)
+				: this.#budgetMs;
+		const budgetMs = options.budgetMs ?? defaultForMode;
 		assertPositiveInt(budgetMs, "沙箱时间预算");
 		if (budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
 			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
 		}
-		const handle = this.#spawn();
+		// 重入调用（如模板内 getwi 经同步 RPC 触发嵌套世界书模板渲染）：
+		// 当前常驻热进程正阻塞在 RPC 管道读，必须另起隔离短命子进程执行，避免与外层 #tail 互锁。
+		if (this.#inRpcContext.getStore() === true) {
+			const nested = this.#spawn();
+			try {
+				return await this.#runOnHandle(nested, execution, budgetMs, false);
+			} finally {
+				await this.#release(nested);
+			}
+		}
+		const prev = this.#tail;
+		let releaseQueue!: () => void;
+		this.#tail = new Promise<void>((resolve) => {
+			releaseQueue = resolve;
+		});
+		await prev;
+		try {
+			return await this.#runExclusive(execution, budgetMs);
+		} finally {
+			releaseQueue();
+		}
+	}
+
+	async #runExclusive(
+		execution: StEjsTemplateExecution,
+		budgetMs: number,
+	): Promise<StEjsSandboxRun> {
+		if (this.#disposed) {
+			throw new Error("沙箱已经释放");
+		}
+		this.#clearIdleTimer();
+		const handle = this.#acquireWarmHandle();
+		return this.#runOnHandle(handle, execution, budgetMs, true);
+	}
+
+	async #runOnHandle(
+		handle: SandboxProcessHandle,
+		execution: StEjsTemplateExecution,
+		budgetMs: number,
+		reusable: boolean,
+	): Promise<StEjsSandboxRun> {
 		this.#executionCounter += 1;
 		const executionId = this.#executionCounter;
 		const startedAt = performance.now();
@@ -502,6 +624,9 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 				execution,
 				budgetMs,
 			);
+			if (reusable && handle.alive && !this.#disposed) {
+				this.#armIdleTimer();
+			}
 			return {
 				output: result.output,
 				trace: {
@@ -513,23 +638,71 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 				},
 			};
 		} catch (error) {
-			if (!(error instanceof StEjsSandboxTimeoutError)) throw error;
-			return {
-				output: null,
-				trace: {
-					source: execution.source,
-					durationMs: error.durationMs,
-					outcome: "timeout",
-					reason: error.message,
-					functions: error.functions,
-				},
-			};
+			if (error instanceof StEjsSandboxTimeoutError) {
+				return {
+					output: null,
+					trace: {
+						source: execution.source,
+						durationMs: error.durationMs,
+						outcome: "timeout",
+						reason: error.message,
+						functions: error.functions,
+					},
+				};
+			}
+			// 模板自身普通运行时错误不代表越权，但如果异常导致权限拒绝（ERR_ACCESS_DENIED）则立即回收热进程。
+			if (
+				error instanceof Error &&
+				/ERR_ACCESS_DENIED|Access to this API has been restricted/i.test(
+					error.message,
+				)
+			) {
+				await this.#release(handle);
+			} else if (reusable && handle.alive && !this.#disposed) {
+				this.#armIdleTimer();
+			}
+			throw error;
 		}
+	}
+
+	#acquireWarmHandle(): SandboxProcessHandle {
+		const existing = this.#warm;
+		if (
+			existing?.alive &&
+			existing.child.exitCode === null &&
+			existing.child.signalCode === null
+		) {
+			return existing;
+		}
+		const handle = this.#spawn();
+		this.#warm = handle;
+		return handle;
+	}
+
+	#armIdleTimer(): void {
+		this.#clearIdleTimer();
+		if (this.#disposed || this.#warm === null) return;
+		const target = this.#warm;
+		this.#idleTimer = setTimeout(() => {
+			this.#idleTimer = null;
+			if (this.#warm === target && target.current === null) {
+				void this.#release(target);
+			}
+		}, this.#idleMs);
+		this.#idleTimer.unref?.();
+	}
+
+	#clearIdleTimer(): void {
+		if (this.#idleTimer === null) return;
+		clearTimeout(this.#idleTimer);
+		this.#idleTimer = null;
 	}
 
 	async dispose(): Promise<void> {
 		if (this.#disposed) return;
 		this.#disposed = true;
+		this.#clearIdleTimer();
+		this.#warm = null;
 		const handles = [...this.#live];
 		this.#live.clear();
 		await Promise.all(
@@ -587,6 +760,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		});
 		child.on("close", (code, signal) => {
 			handle.alive = false;
+			if (this.#warm === handle) this.#warm = null;
 			this.#live.delete(handle);
 			if (handle.current !== null) {
 				const detail = handle.stderr.join("").trim();
@@ -645,6 +819,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 			if (handle.current === null) return;
 			handle.current = null;
 			handle.alive = false;
+			if (this.#warm === handle) this.#warm = null;
 			this.#live.delete(handle);
 			const timeoutError = new StEjsSandboxTimeoutError({
 				source: execution.source,
@@ -789,7 +964,6 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		} else {
 			pending.resolve(typeof record.output === "string" ? record.output : "");
 		}
-		void this.#release(handle);
 	}
 
 	async #serveCall(
@@ -802,7 +976,9 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 			if (!Array.isArray(args)) {
 				throw new StEjsVariableError("沙箱调用参数必须是数组");
 			}
-			const value = await this.#runtime.invokeSandboxFunction(call.name, args);
+			const value = await this.#inRpcContext.run(true, () =>
+				this.#runtime.invokeSandboxFunction(call.name, args),
+			);
 			payload = {
 				ok: true,
 				value: encodeSandboxValue(value),
@@ -859,6 +1035,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		const pending = handle.current;
 		handle.current = null;
 		handle.alive = false;
+		if (this.#warm === handle) this.#warm = null;
 		this.#live.delete(handle);
 		if (pending !== null) {
 			clearTimeout(pending.timer);
@@ -870,6 +1047,7 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 	}
 
 	#release(handle: SandboxProcessHandle): Promise<void> {
+		if (this.#warm === handle) this.#warm = null;
 		if (!handle.alive) return Promise.resolve();
 		handle.alive = false;
 		this.#live.delete(handle);
