@@ -95,6 +95,8 @@ cpSync(builtBin, targetExePath);
 maybeSignExecutable(targetExePath);
 
 mkdirSync(join(bundleDir, "data"), { recursive: true });
+// 数据目录以可执行文件为基准，供 sidecar.rs 的便携模式检测使用。
+writeFileSync(join(bundleDir, "portable.flag"), "", "utf8");
 
 const quickReadme = [
 	`# Dramaticer v${version} 桌面版（Windows WebView2）`,

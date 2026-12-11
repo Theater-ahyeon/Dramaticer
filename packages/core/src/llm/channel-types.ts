@@ -48,6 +48,7 @@ export interface LlmChannelConfig {
 	readonly maxRetries: number;
 	readonly retryBaseDelayMs: number;
 	readonly timeoutMs: number;
+	readonly idleTimeoutMs?: number;
 	readonly cacheRetention: CacheRetention;
 	/** 检测回复异常截断或未闭合标签时自动续拼；默认关闭。 */
 	readonly autoContinueOnTruncation?: boolean;
@@ -58,7 +59,6 @@ export interface LlmChannelConfig {
 	/** Google Vertex AI 服务账号凭证 JSON 文件路径（仅 `google-vertex` 渠道使用）。 */
 	readonly vertexCredentialsPath?: string;
 }
-
 /** 工具调用的传输方式：原生函数调用，或正文里的 `<tool>` 文本协议。 */
 export {
 	CACHE_RETENTION_VALUES,

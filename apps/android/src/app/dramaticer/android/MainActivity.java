@@ -29,6 +29,7 @@ import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
+import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -38,6 +39,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -98,6 +100,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     private String loadedUrl = null;
     private String loadedBaseUrl = null;
     private String remoteUrl = null;
+    private LanProxyServer lanProxy = null;
     private String pendingPairUrl = null;
     private String pendingResumePath = null;
     private String webThemeOverride = null;
@@ -160,6 +163,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
 
     @Override
     protected void onDestroy() {
+        stopLanProxy();
+        activeOrigin = null;
         EngineManager.getInstance().removeListener(this);
         try {
             unregisterReceiver(exitReceiver);
@@ -526,6 +531,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
             return;
         }
         pendingPairUrl = null;
+        stopLanProxy();
+        clearWebStorage();
         showSplashLoading("正在启动本地叙事引擎…");
         Intent serviceIntent = new Intent(this, EngineService.class);
         serviceIntent.setAction(EngineService.ACTION_START);
@@ -593,12 +600,59 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     }
 
     private void loadTargetUrl(String targetUrl) {
+        if (remoteUrl == null) {
+            stopLanProxy();
+            pageOnTrustedOrigin = false;
+            activeOrigin = extractOrigin(targetUrl);
+            loadedUrl = targetUrl;
+            showSplashLoading("正在打开本地界面…");
+            if (webView != null) {
+                webView.loadUrl(targetUrl);
+            }
+            return;
+        }
+        String upstreamOrigin = extractOrigin(targetUrl);
+        if (upstreamOrigin == null || !isSameOrigin(upstreamOrigin, remoteUrl)) {
+            showSplashError("配对地址与已确认服务地址不一致");
+            return;
+        }
         pageOnTrustedOrigin = false;
-        activeOrigin = extractOrigin(targetUrl);
-        loadedUrl = targetUrl;
-        showSplashLoading(remoteUrl == null ? "正在打开本地界面…" : "正在连接 " + activeOrigin + " …");
+        if (lanProxy == null) {
+            try {
+                lanProxy = LanProxyServer.start(upstreamOrigin);
+            } catch (IOException e) {
+                showSplashError("无法启动本机安全代理：" + e.getMessage());
+                return;
+            }
+        }
+        String proxyTarget = lanProxy.proxyUrl(targetUrl);
+        activeOrigin = extractOrigin(proxyTarget);
+        loadedUrl = proxyTarget;
+        showSplashLoading("正在连接 " + upstreamOrigin + " …");
         if (webView != null) {
-            webView.loadUrl(targetUrl);
+            webView.loadUrl(proxyTarget);
+        }
+    }
+
+    private void stopLanProxy() {
+        LanProxyServer proxy = lanProxy;
+        lanProxy = null;
+        if (proxy != null) {
+            proxy.close();
+        }
+    }
+
+    private void clearWebStorage() {
+        CookieManager.getInstance().removeAllCookies(null);
+        CookieManager.getInstance().flush();
+        if (webView != null) {
+            webView.stopLoading();
+            webView.clearCache(true);
+            webView.clearHistory();
+            webView.clearFormData();
+            webView.clearMatches();
+            WebStorage.getInstance().deleteAllData();
+            webView.loadUrl("about:blank");
         }
     }
 
@@ -710,7 +764,12 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     }
 
     private void setRemoteUrl(String next) {
+        boolean changed = remoteUrl == null ? next != null : !remoteUrl.equals(next);
         remoteUrl = next;
+        if (changed) {
+            stopLanProxy();
+            clearWebStorage();
+        }
         SharedPreferences.Editor ed = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
         if (next == null) {
             ed.remove(KEY_REMOTE_URL);
@@ -1007,7 +1066,8 @@ public final class MainActivity extends Activity implements EngineManager.Listen
 
         @JavascriptInterface
         public void downloadUrl(String url, String suggestedFilename) {
-            String resolved = resolveSafeDownloadUrl(cleanJsString(url), activeOrigin);
+            String resolved = resolveSafeDownloadUrl(
+                    cleanJsString(url), activeOrigin, remoteUrl == null);
             if (resolved == null) {
                 DownloadHelper.notifyError(MainActivity.this, "已拒绝非当前服务的下载链接");
                 return;
@@ -1079,9 +1139,10 @@ public final class MainActivity extends Activity implements EngineManager.Listen
     }
 
     /**
-     * 仅放行同源（activeOrigin）或本机回环的 http/https 下载链接，防止页面脚本借原生桥向任意第三方发请求。
+     * 仅放行同源（activeOrigin）或本地模式下的本机回环 http/https 下载链接，防止页面脚本借原生桥向任意第三方发请求。
      */
-    static String resolveSafeDownloadUrl(String rawUrl, String currentActiveOrigin) {
+    static String resolveSafeDownloadUrl(
+            String rawUrl, String currentActiveOrigin, boolean allowLoopback) {
         if (rawUrl == null) return null;
         String trimmed = rawUrl.trim();
         if (trimmed.isEmpty()) return null;
@@ -1105,7 +1166,7 @@ public final class MainActivity extends Activity implements EngineManager.Listen
         if (currentActiveOrigin != null && isSameOrigin(trimmed, currentActiveOrigin)) {
             return trimmed;
         }
-        if (isLoopbackHost(host)) {
+        if (allowLoopback && isLoopbackHost(host)) {
             return trimmed;
         }
         return null;

@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
 	emptyHostExtensions,
@@ -105,6 +112,10 @@ describe("全局人设库：默认切换、ST personas.json 互通与游玩页�
 		expect(setDefRes.status).toBe(200);
 		const setDefBody = (await setDefRes.json()) as SetDefaultPersonaResponse;
 		expect(setDefBody.defaultPersonaId).toBe(p1.id);
+		expect(first.store.getAppValue("personas.defaultPersonaId")).toEqual({
+			defaultPersonaId: p1.id,
+		});
+		expect(existsSync(`${dbPath}.personas.json`)).toBe(false);
 
 		const list1 = (await (
 			await reqJson(first.origin, "GET", "/api/personas")
@@ -141,6 +152,49 @@ describe("全局人设库：默认切换、ST personas.json 互通与游玩页�
 			await reqJson(second.origin, "GET", "/api/personas")
 		).json()) as PersonaListResponse;
 		expect(listAfterDelete.defaultPersonaId).toBeNull();
+	});
+
+	it("仅首次读取时把旧 .personas.json 回填到 app_kv，之后不再读写旁路文件", async () => {
+		const { server, dbPath } = await startTestServer();
+		const first = server.store.createPersona({
+			name: "旧默认",
+			description: "迁移前的人设",
+		});
+		const second = server.store.createPersona({
+			name: "新默认",
+			description: "迁移后的人设",
+		});
+		const legacyPath = `${dbPath}.personas.json`;
+		const legacy = JSON.stringify({ defaultPersonaId: first.id });
+		writeFileSync(legacyPath, legacy, "utf8");
+
+		const migrated = (await (
+			await reqJson(server.origin, "GET", "/api/personas")
+		).json()) as PersonaListResponse;
+		expect(migrated.defaultPersonaId).toBe(first.id);
+		expect(server.store.getAppValue("personas.defaultPersonaId")).toEqual({
+			defaultPersonaId: first.id,
+		});
+
+		await reqJson(server.origin, "POST", `/api/personas/${second.id}/default`, {
+			isDefault: true,
+		});
+		expect(readFileSync(legacyPath, "utf8")).toBe(legacy);
+		writeFileSync(legacyPath, JSON.stringify({ defaultPersonaId: first.id }));
+		const current = (await (
+			await reqJson(server.origin, "GET", "/api/personas")
+		).json()) as PersonaListResponse;
+		expect(current.defaultPersonaId).toBe(second.id);
+		await reqJson(server.origin, "POST", `/api/personas/${second.id}/default`, {
+			isDefault: false,
+		});
+		const cleared = (await (
+			await reqJson(server.origin, "GET", "/api/personas")
+		).json()) as PersonaListResponse;
+		expect(cleared.defaultPersonaId).toBeNull();
+		expect(readFileSync(legacyPath, "utf8")).toBe(
+			JSON.stringify({ defaultPersonaId: first.id }),
+		);
 	});
 
 	it("支持 POST /api/personas/import-st 预览、去重、重名安全另存与 GET /api/personas/export-st 往返", async () => {

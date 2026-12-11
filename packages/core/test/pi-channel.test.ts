@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
+import type { ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	PiLlmChannel,
 	applyPromptCacheKeyToOpenAiPayload,
@@ -12,6 +13,7 @@ import {
 const servers: ReturnType<typeof createServer>[] = [];
 
 afterEach(async () => {
+	vi.useRealTimers();
 	while (servers.length > 0) {
 		const srv = servers.pop();
 		if (srv) {
@@ -51,7 +53,7 @@ async function startMockServer(
 	return { baseUrl: `http://127.0.0.1:${port}/v1`, bodies };
 }
 
-function openAiSse(text: string): string {
+function openAiSseParts(text: string): readonly [string, string, string] {
 	return [
 		`data: ${JSON.stringify({
 			id: "chatcmpl_1",
@@ -74,7 +76,11 @@ function openAiSse(text: string): string {
 			},
 		})}\n\n`,
 		"data: [DONE]\n\n",
-	].join("");
+	];
+}
+
+function openAiSse(text: string): string {
+	return openAiSseParts(text).join("");
 }
 
 function anthropicSse(text: string): string {
@@ -402,5 +408,101 @@ describe("PiLlmChannel：OpenAI 兼容 prompt_cache_key 透传与 400/422 自动
 		expect(mock.bodies).toHaveLength(4);
 		expect(mock.bodies[3]?.prompt_cache_key).toBeUndefined();
 		expect(mock.bodies[3]?.enable_thinking).toBeUndefined();
+	});
+});
+
+describe("PiLlmChannel 空闲超时", () => {
+	async function startPausedStream(text: string) {
+		const parts = openAiSseParts(text);
+		let response: ServerResponse | undefined;
+		const server = createServer((req, res) => {
+			req.resume();
+			req.on("end", () => {
+				res.writeHead(200, { "content-type": "text/event-stream" });
+				res.write(parts[0]);
+				response = res;
+			});
+		});
+		servers.push(server);
+		await new Promise<void>((resolve) =>
+			server.listen(0, "127.0.0.1", () => resolve()),
+		);
+		const { port } = server.address() as AddressInfo;
+		return {
+			baseUrl: `http://127.0.0.1:${port}/v1`,
+			finish(): void {
+				if (response === undefined) throw new Error("流式响应尚未开始");
+				response.end(parts[1] + parts[2]);
+			},
+		};
+	}
+
+	it("慢流空闲超过 90 秒但未达配置上限时继续完成", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const server = await startPausedStream("第一段");
+		const channel = new PiLlmChannel({
+			id: "slow-stream",
+			api: "openai-completions",
+			baseUrl: server.baseUrl,
+			apiKey: "sk-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 120_000,
+		});
+		expect(channel.idleTimeoutMs).toBe(120_000);
+
+		const stream = channel.stream({
+			model: {
+				id: "gpt-4o-mini",
+				contextWindow: 128_000,
+				maxTokens: 4_096,
+				reasoning: true,
+			},
+			messages: [{ role: "user", content: "hi" }],
+		});
+		const first = await stream[Symbol.asyncIterator]().next();
+		expect(first.value).toEqual({ type: "text_delta", delta: "第一段" });
+
+		await vi.advanceTimersByTimeAsync(91_000);
+		server.finish();
+		const result = await stream.result();
+		expect(result.text).toBe("第一段");
+		expect(result.stopReason).toBe("stop");
+	});
+
+	it("显式 idleTimeoutMs 覆盖继承值并按空闲时长中止", async () => {
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const server = await startPausedStream("第一段");
+		const channel = new PiLlmChannel({
+			id: "slow-stream",
+			api: "openai-completions",
+			baseUrl: server.baseUrl,
+			apiKey: "sk-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 120_000,
+			idleTimeoutMs: 1_000,
+		});
+		expect(channel.idleTimeoutMs).toBe(1_000);
+
+		const stream = channel.stream({
+			model: {
+				id: "gpt-4o-mini",
+				contextWindow: 128_000,
+				maxTokens: 4_096,
+				reasoning: true,
+			},
+			messages: [{ role: "user", content: "hi" }],
+		});
+		await stream[Symbol.asyncIterator]().next();
+		await vi.advanceTimersByTimeAsync(1_000);
+		await expect(stream.result()).rejects.toMatchObject({
+			message: "上游流式响应空闲超时（1000ms）",
+			status: 200,
+			retryable: true,
+		});
+		server.finish();
 	});
 });

@@ -124,7 +124,6 @@ export async function runChatTurn(
 		options.maxReadRounds,
 	);
 	const head = options.store.getHead(options.storyId);
-
 	const userNode = options.store.appendNode({
 		storyId: options.storyId,
 		parentId: head?.id ?? null,
@@ -447,24 +446,25 @@ export async function generateAssistantTurn(
 			error instanceof TurnAbortedError ? "aborted" : "failed",
 			{ message: describeTurnRunError(error) },
 		);
-		if (resolved.mode === "deep") throw error;
-		if (
-			error instanceof TurnAbortedError &&
-			error.partialText.trim().length > 0
-		) {
-			return persistAbortedTurn({
-				options,
-				userNode,
-				contextTrace,
-				compiledCache: compiled.cache,
-				hooks: turnHooksAll,
-				startedAt,
-				error,
-				now,
-				mode: resolved,
-				profile,
-				transport,
-			});
+		if (error instanceof TurnAbortedError) {
+			if (resolved.mode === "deep" && draft?.text.trim()) {
+				Object.assign(error, { partialText: draft.text });
+			}
+			if (error.partialText.trim()) {
+				return persistAbortedTurn({
+					options,
+					userNode,
+					contextTrace,
+					compiledCache: compiled.cache,
+					hooks: turnHooksAll,
+					startedAt,
+					error,
+					now,
+					mode: resolved,
+					profile,
+					transport,
+				});
+			}
 		}
 		throw error;
 	}
