@@ -261,6 +261,51 @@ export class EntitiesRepo extends StoreRepo {
 		return updated;
 	}
 
+	/** 更改实体显示名，同时将旧名保留为别名，确保按 entity_id 与历史别名均可稳定寻址。 */
+	renameEntity(entityId: string, newName: string): Entity {
+		assertNonEmptyString(entityId, "实体 id");
+		const entity = this.getEntity(entityId);
+		if (!entity) {
+			throw new Error(`实体不存在：${entityId}`);
+		}
+		assertNonEmptyString(newName, "新实体名称");
+		const trimmed = newName.trim();
+		const normalized = normalizeEntityName(trimmed);
+		if (normalized.length === 0) {
+			throw new Error(`新实体名称去掉标点与空白后为空：${newName}`);
+		}
+		this.db.transaction(() => {
+			this.db
+				.prepare(
+					"UPDATE entities SET name = ?, normalized_name = ? WHERE id = ?",
+				)
+				.run(trimmed, normalized, entity.id);
+			this.db
+				.prepare(
+					`INSERT INTO entity_aliases (entity_id, story_id, alias, normalized_alias)
+					VALUES (?, ?, ?, ?)
+					ON CONFLICT (entity_id, normalized_alias) DO NOTHING`,
+				)
+				.run(entity.id, entity.storyId, trimmed, normalized);
+			const oldNorm = normalizeEntityName(entity.name);
+			if (oldNorm.length > 0) {
+				this.db
+					.prepare(
+						`INSERT INTO entity_aliases (entity_id, story_id, alias, normalized_alias)
+						VALUES (?, ?, ?, ?)
+						ON CONFLICT (entity_id, normalized_alias) DO NOTHING`,
+					)
+					.run(entity.id, entity.storyId, entity.name, oldNorm);
+			}
+			bumpStoryRevisionByDb(this.db, entity.storyId, CODEX_REVISION_KV_KEY);
+		})();
+		const updated = this.getEntity(entity.id);
+		if (!updated) {
+			throw new Error(`实体读取失败：${entity.id}`);
+		}
+		return updated;
+	}
+
 	#rowToEntity(row: EntityRow): Entity {
 		if (!isEntityKind(row.kind)) {
 			throw new Error(`实体 ${row.id} 的类型不合法：${row.kind}`);

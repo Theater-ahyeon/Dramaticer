@@ -50,7 +50,8 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 		row_id INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, story_id TEXT NOT NULL REFERENCES stories(id), source_node_id TEXT NOT NULL REFERENCES nodes(id),
 		ordinal INTEGER NOT NULL CHECK (ordinal >= 0), story_time TEXT, location TEXT, participants TEXT NOT NULL,
 		importance REAL NOT NULL CHECK (importance >= 0 AND importance <= 1), knowers TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL,
-		source TEXT NOT NULL DEFAULT 'events', replay_generation INTEGER NOT NULL DEFAULT 0 CHECK (replay_generation >= 0), UNIQUE (source_node_id, ordinal)
+		source TEXT NOT NULL DEFAULT 'events', replay_generation INTEGER NOT NULL DEFAULT 0 CHECK (replay_generation >= 0),
+		is_flashback INTEGER NOT NULL DEFAULT 0 CHECK (is_flashback IN (0, 1)), UNIQUE (source_node_id, ordinal)
 	) STRICT`,
 	"CREATE INDEX memory_events_story_idx ON memory_events(story_id)",
 	"CREATE INDEX memory_events_node_idx ON memory_events(source_node_id)",
@@ -255,7 +256,8 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 		beat TEXT NOT NULL CHECK (length(trim(beat)) > 0), present TEXT NOT NULL, scene_ends INTEGER NOT NULL CHECK (scene_ends IN (0, 1)),
 		bits TEXT NOT NULL, conditions TEXT NOT NULL, states TEXT NOT NULL, quote_submitted INTEGER NOT NULL CHECK (quote_submitted >= 0),
 		quote_verified INTEGER NOT NULL CHECK (quote_verified >= 0 AND quote_verified <= quote_submitted),
-		repairs TEXT NOT NULL, created_at TEXT NOT NULL, scene_card TEXT, hints_json TEXT NOT NULL DEFAULT '[]'
+		repairs TEXT NOT NULL, created_at TEXT NOT NULL, scene_card TEXT, hints_json TEXT NOT NULL DEFAULT '[]',
+		scene_tone TEXT, story_day_offset INTEGER
 	) STRICT`,
 	"CREATE INDEX scene_logs_story_idx ON scene_logs(story_id)",
 	`CREATE TRIGGER scene_logs_story_matches_node BEFORE INSERT ON scene_logs WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '场记记录的 story_id 必须与所在楼层一致'); END`,

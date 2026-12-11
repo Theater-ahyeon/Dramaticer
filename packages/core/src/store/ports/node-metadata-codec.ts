@@ -19,6 +19,7 @@ interface NodeMetadataRow {
 	readonly turn_kind: string;
 	readonly rewrite_source_node_id: string | null;
 	readonly rewrite_range_json: string | null;
+	readonly speaker_profile_id: string | null;
 	readonly created_at: string;
 }
 
@@ -78,6 +79,9 @@ function rowToNodeMetadata(row: NodeMetadataRow): NodeReasoningMetadata {
 			? {}
 			: { rewriteSourceNodeId: row.rewrite_source_node_id }),
 		...(rewriteRange === null ? {} : { rewriteRange }),
+		...(row.speaker_profile_id === null
+			? {}
+			: { speakerProfileId: row.speaker_profile_id }),
 		createdAt: row.created_at,
 	};
 }
@@ -127,6 +131,13 @@ export function saveNodeMetadataRecord(
 		input.rewriteRange === undefined
 			? (existing?.rewriteRange ?? null)
 			: input.rewriteRange;
+	const speakerProfileId =
+		input.speakerProfileId === undefined
+			? (existing?.speakerProfileId ?? null)
+			: input.speakerProfileId === null ||
+					input.speakerProfileId.trim().length === 0
+				? null
+				: input.speakerProfileId.trim();
 	const createdAt =
 		existing?.createdAt ?? input.createdAt ?? new Date().toISOString();
 	db.prepare(
@@ -139,16 +150,18 @@ export function saveNodeMetadataRecord(
 			turn_kind,
 			rewrite_source_node_id,
 			rewrite_range_json,
+			speaker_profile_id,
 			created_at
 		)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(node_id) DO UPDATE SET
 			reasoning_signature = excluded.reasoning_signature,
 			native_content = excluded.native_content,
 			ooc_directive = excluded.ooc_directive,
 			turn_kind = excluded.turn_kind,
 			rewrite_source_node_id = excluded.rewrite_source_node_id,
-			rewrite_range_json = excluded.rewrite_range_json`,
+			rewrite_range_json = excluded.rewrite_range_json,
+			speaker_profile_id = excluded.speaker_profile_id`,
 	).run(
 		input.nodeId,
 		input.storyId,
@@ -158,6 +171,7 @@ export function saveNodeMetadataRecord(
 		turnKind,
 		rewriteSourceNodeId,
 		rewriteRange === null ? null : JSON.stringify(rewriteRange),
+		speakerProfileId,
 		createdAt,
 	);
 	return {
@@ -169,6 +183,7 @@ export function saveNodeMetadataRecord(
 		...(turnKind === "normal" ? {} : { turnKind }),
 		...(rewriteSourceNodeId === null ? {} : { rewriteSourceNodeId }),
 		...(rewriteRange === null ? {} : { rewriteRange }),
+		...(speakerProfileId === null ? {} : { speakerProfileId }),
 		createdAt,
 	};
 }
@@ -182,7 +197,7 @@ export function getNodeMetadataRecord(
 		.prepare(
 			`SELECT node_id, story_id, reasoning_signature, native_content,
 				ooc_directive, turn_kind, rewrite_source_node_id,
-				rewrite_range_json, created_at
+				rewrite_range_json, speaker_profile_id, created_at
 			FROM node_metadata WHERE node_id = ?`,
 		)
 		.get(nodeId) as NodeMetadataRow | undefined;
@@ -203,7 +218,7 @@ export function listNodeMetadataRecordsForNodes(
 			.prepare(
 				`SELECT node_id, story_id, reasoning_signature, native_content,
 					ooc_directive, turn_kind, rewrite_source_node_id,
-					rewrite_range_json, created_at
+					rewrite_range_json, speaker_profile_id, created_at
 				FROM node_metadata WHERE node_id IN (${placeholders})`,
 			)
 			.all(...chunk) as NodeMetadataRow[];

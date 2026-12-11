@@ -7,6 +7,11 @@ import {
 } from "../domain/background.js";
 import type { JsonValue } from "../json.js";
 import type { TimelineNode } from "../timeline.js";
+import {
+	type RuntimeComputeProfile,
+	computeRegularBudgetLimit,
+	readRuntimeComputeProfile,
+} from "./compute-profile.js";
 import type {
 	BackgroundJob,
 	BackgroundJobRegistry,
@@ -100,9 +105,13 @@ export interface BackgroundBudgetSnapshot {
 	readonly confirmedFloors: number;
 	/** 用于预算核算的有效楼层数（首楼尚未确认前至少为已落定助手楼层数）。 */
 	readonly budgetFloors: number;
+	/** 当前生效的算力档位（默认始终为 lean ≤ 2N，仅玩家手动开启才放宽）。 */
+	readonly computeProfile: RuntimeComputeProfile;
+	/** 是否处于玩家手动开启的 abundant 无上限档位。 */
+	readonly uncapped: boolean;
 	/** 常规间隙后台累计已计费模型调用数（含自动重试）。 */
 	readonly regularUsed: number;
-	/** 常规间隙后台累计调用上限（2 * budgetFloors）。 */
+	/** 常规间隙后台累计调用上限（lean=2N / rich=6N / abundant=MAX_SAFE_INTEGER）。 */
 	readonly regularLimit: number;
 	readonly remainingRegular: number;
 	/** 显式豁免任务独立记账（不挤占常规 2N 配额）。 */
@@ -279,7 +288,9 @@ export function readBackgroundBudgetSnapshot(
 	const path = store.getPathToHead(storyId);
 	const activeNodeIds = new Set(path.map((node) => node.id));
 	const { confirmedFloors, budgetFloors } = countBudgetFloors(store, storyId);
-	const regularLimit = budgetFloors * BACKGROUND_BUDGET_PER_FLOOR;
+	const computeProfile = readRuntimeComputeProfile(store, storyId);
+	const uncapped = computeProfile === "abundant";
+	const regularLimit = computeRegularBudgetLimit(budgetFloors, computeProfile);
 	const jobs = store.listBackgroundJobs({ storyId });
 
 	let regularUsed = 0;
@@ -320,9 +331,13 @@ export function readBackgroundBudgetSnapshot(
 	return {
 		confirmedFloors,
 		budgetFloors,
+		computeProfile,
+		uncapped,
 		regularUsed,
 		regularLimit,
-		remainingRegular: Math.max(0, regularLimit - regularUsed),
+		remainingRegular: uncapped
+			? Number.MAX_SAFE_INTEGER
+			: Math.max(0, regularLimit - regularUsed),
 		exemptUsed: {
 			import: exemptImport,
 			illustration: exemptIllustration,

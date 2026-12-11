@@ -1,4 +1,22 @@
+import type {
+	ApplyObsidianWikiDiffResult,
+	JsonValue,
+	LightFactBackupManifest,
+	StoryTemplatePayload,
+} from "@dramaticer/core";
+
 export type BackupMode = "light" | "full";
+
+export interface LightFactBackupJsonResponse {
+	readonly manifest: LightFactBackupManifest;
+	readonly tables: Readonly<
+		Record<string, readonly Record<string, JsonValue>[]>
+	>;
+}
+
+export type StoryTemplateExportDto = StoryTemplatePayload;
+
+export type ApplyObsidianWikiDiffResponse = ApplyObsidianWikiDiffResult;
 
 export interface BackupManifest {
 	readonly format: "dramaticer-backup";

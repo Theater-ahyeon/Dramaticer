@@ -136,6 +136,7 @@ export interface EntityRelation {
 	readonly targetEntityId: string;
 	readonly note: string;
 	readonly anchorNodeId: string | null;
+	readonly supersededAtNodeId?: string | null;
 	readonly updatedAt: string;
 }
 
@@ -147,6 +148,7 @@ export interface UpsertEntityRelationInput {
 	readonly targetEntityId: string;
 	readonly note?: string;
 	readonly anchorNodeId?: string | null;
+	readonly supersededAtNodeId?: string | null;
 	readonly updatedAt?: string;
 }
 

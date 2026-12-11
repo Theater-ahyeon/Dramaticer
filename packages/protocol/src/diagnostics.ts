@@ -196,6 +196,27 @@ export interface DiagnosticsSandboxRejectionCategory {
 	readonly count: number;
 }
 
+/** 近期 Trace 脱敏摘要（不含 nodeId、storyId、正文预览或本机路径，守 I2）。 */
+export interface DiagnosticsTraceSummaryItem {
+	readonly createdAt: string;
+	readonly turnMode: string;
+	readonly profile: string;
+	readonly totalTokens: number;
+	readonly cachedTokens: number | null;
+	readonly durationMs: number | null;
+	readonly degraded: boolean;
+}
+
+export interface DiagnosticsHealthCounts {
+	readonly pending: number;
+	readonly running: number;
+	readonly done: number;
+	readonly failed: number;
+	readonly discarded: number;
+	readonly stale: number;
+	readonly sandboxRejectionsTotal: number;
+}
+
 /**
  * `GET /api/diagnostics/bundle` 的响应视图。
  * 严守 I2：绝不包含故事标题、角色卡名、楼层正文、台账内容、API 密钥、环境变量值或绝对用户路径。
@@ -229,9 +250,12 @@ export interface DiagnosticsBundleView {
 		readonly nodeCount: number;
 		readonly traceCount: number;
 	};
+	readonly healthCounts: DiagnosticsHealthCounts;
+	readonly recentTraceSummaries: readonly DiagnosticsTraceSummaryItem[];
 	readonly channels: DiagnosticsChannelsSummary;
 	readonly plugins: {
 		readonly globalSwitches: Readonly<Record<string, boolean>>;
+		readonly activePluginIds: readonly string[];
 	};
 	readonly backgroundJobs: {
 		readonly counts: Readonly<Record<string, number>>;

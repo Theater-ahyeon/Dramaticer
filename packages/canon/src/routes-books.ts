@@ -9,6 +9,7 @@ import type {
 } from "@dramaticer/protocol";
 import { canonStore } from "./canon-store.js";
 import { canonBookTitle, decodeCanonBytes } from "./decode.js";
+import { isEpubZipBytes, parseEpubToCanonChapters } from "./epub-import.js";
 import { importCanonPackage } from "./package.js";
 import type { CanonChapterSplitResult } from "./repo-mappers.js";
 import {
@@ -69,33 +70,53 @@ export async function handleImportCanonBook(
 	if (hasText === hasBase64) {
 		throw fieldError("body", "text 与 dataBase64 必须给一个，也只给一个");
 	}
-	let text: string;
-	let encoding: string;
-	if (hasText) {
-		text = body.text as string;
-		encoding = "utf-8";
-	} else {
-		const bytes = decodeCanonBase64(body.dataBase64 as string);
-		try {
-			const decoded = decodeCanonBytes(bytes);
-			text = decoded.text;
-			encoding = decoded.encoding;
-		} catch (error) {
-			throw toBadRequest(error, "dataBase64");
-		}
-	}
 	const filename =
 		typeof body.filename === "string" ? body.filename.trim() || null : null;
+	let encoding: string;
+	let chapters: readonly NewCanonChapter[];
+	let epubTitle: string | null = null;
+	if (hasText) {
+		encoding = "utf-8";
+		try {
+			chapters = splitCanonText(body.text as string);
+		} catch (error) {
+			throw toBadRequest(error, "text");
+		}
+	} else {
+		const bytes = decodeCanonBase64(body.dataBase64 as string);
+		if (isEpubZipBytes(bytes) || filename?.toLowerCase().endsWith(".epub")) {
+			try {
+				const parsed = parseEpubToCanonChapters(bytes, {
+					fallbackTitle: typeof body.title === "string" ? body.title : null,
+				});
+				chapters = parsed.chapters;
+				encoding = parsed.encoding;
+				epubTitle = parsed.title;
+			} catch (error) {
+				throw toBadRequest(error, "dataBase64");
+			}
+		} else {
+			let text: string;
+			try {
+				const decoded = decodeCanonBytes(bytes);
+				text = decoded.text;
+				encoding = decoded.encoding;
+			} catch (error) {
+				throw toBadRequest(error, "dataBase64");
+			}
+			try {
+				chapters = splitCanonText(text);
+			} catch (error) {
+				throw toBadRequest(error, "text");
+			}
+		}
+	}
 	const title = canonBookTitle(
-		typeof body.title === "string" ? body.title : null,
+		typeof body.title === "string" && body.title.trim().length > 0
+			? body.title
+			: epubTitle,
 		filename,
 	);
-	let chapters: readonly NewCanonChapter[];
-	try {
-		chapters = splitCanonText(text);
-	} catch (error) {
-		throw toBadRequest(error, "text");
-	}
 	const created = db.createCanonBook({
 		title,
 		filename,

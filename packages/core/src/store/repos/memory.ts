@@ -84,6 +84,7 @@ interface MemoryEventRow {
 	readonly source: string;
 	readonly created_at: string;
 	readonly replay_generation?: number;
+	readonly is_flashback?: number;
 }
 
 interface NormalisedMemoryEvent {
@@ -100,6 +101,7 @@ interface NormalisedMemoryEvent {
 	readonly source: string;
 	readonly createdAt: string;
 	readonly explicitGeneration: number | undefined;
+	readonly isFlashback: boolean;
 }
 
 export interface RecordEventExtractionsInput {
@@ -161,6 +163,7 @@ function rowToMemoryEvent(row: MemoryEventRow): MemoryEvent {
 		source: row.source,
 		createdAt: row.created_at,
 		...(generation > 0 ? { replayGeneration: generation } : {}),
+		...(row.is_flashback === 1 ? { isFlashback: true } : {}),
 	};
 }
 
@@ -189,8 +192,8 @@ export class MemoryRepo extends StoreRepo {
 		const insert = this.db.prepare(
 			`INSERT INTO memory_events
 				(id, story_id, source_node_id, ordinal, story_time, location,
-				 participants, importance, knowers, text, source, created_at, replay_generation)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				 participants, importance, knowers, text, source, created_at, replay_generation, is_flashback)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		);
 		const nextOrdinalStmt = this.db.prepare(
 			"SELECT COALESCE(MAX(ordinal), -1) + 1 AS next_ordinal FROM memory_events WHERE source_node_id = ?",
@@ -250,6 +253,7 @@ export class MemoryRepo extends StoreRepo {
 					event.source,
 					event.createdAt,
 					generation,
+					event.isFlashback ? 1 : 0,
 				);
 				created.push({
 					id: event.id,
@@ -265,6 +269,7 @@ export class MemoryRepo extends StoreRepo {
 					source: event.source,
 					createdAt: event.createdAt,
 					...(generation > 0 ? { replayGeneration: generation } : {}),
+					...(event.isFlashback ? { isFlashback: true } : {}),
 				});
 			}
 		})();
@@ -381,6 +386,7 @@ export class MemoryRepo extends StoreRepo {
 						text: event.text,
 						source: event.source,
 						createdAt: event.createdAt,
+						...(event.isFlashback ? { isFlashback: true } : {}),
 						...(generation !== undefined
 							? { replayGeneration: generation }
 							: event.explicitGeneration !== undefined
@@ -723,6 +729,7 @@ export class MemoryRepo extends StoreRepo {
 			source,
 			createdAt,
 			explicitGeneration,
+			isFlashback: input.isFlashback === true,
 		};
 	}
 }

@@ -77,6 +77,8 @@ interface SceneLogRow {
 	readonly quote_verified: number;
 	readonly repairs: string;
 	readonly hints_json?: string;
+	readonly scene_tone?: string | null;
+	readonly story_day_offset?: number | null;
 	readonly created_at: string;
 }
 
@@ -143,6 +145,12 @@ function rowToSceneLog(row: SceneLogRow): SceneLog {
 						);
 			return hints.length > 0 ? { hints } : {};
 		})(),
+		...(row.scene_tone !== undefined && row.scene_tone !== null
+			? { sceneTone: row.scene_tone }
+			: {}),
+		...(row.story_day_offset !== undefined && row.story_day_offset !== null
+			? { storyDayOffset: row.story_day_offset }
+			: {}),
 		createdAt: row.created_at,
 	};
 }
@@ -359,8 +367,8 @@ export class ScenesRepo extends StoreRepo {
 				`INSERT INTO scene_logs
 					(node_id, story_id, beat, present, scene_ends, scene_card, bits,
 					 conditions, states, quote_submitted, quote_verified, repairs,
-					 hints_json, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+					 hints_json, scene_tone, story_day_offset, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (node_id) DO UPDATE SET
 					beat = excluded.beat,
 					present = excluded.present,
@@ -373,6 +381,8 @@ export class ScenesRepo extends StoreRepo {
 					quote_verified = excluded.quote_verified,
 					repairs = excluded.repairs,
 					hints_json = excluded.hints_json,
+					scene_tone = excluded.scene_tone,
+					story_day_offset = excluded.story_day_offset,
 					created_at = excluded.created_at`,
 			)
 			.run(
@@ -391,6 +401,8 @@ export class ScenesRepo extends StoreRepo {
 				normalised.quotes.verified,
 				JSON.stringify(normalised.repairs),
 				JSON.stringify(normalised.hints ?? []),
+				normalised.sceneTone ?? null,
+				normalised.storyDayOffset ?? null,
 				createdAt,
 			);
 		return { ...normalised, createdAt };

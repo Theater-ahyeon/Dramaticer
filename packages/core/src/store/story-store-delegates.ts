@@ -58,6 +58,7 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	// entities
 	"upsertEntity",
 	"addEntityAlias",
+	"renameEntity",
 	// nodesPort & nodes
 	"appendNode",
 	"setHead",
@@ -164,6 +165,7 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	// background
 	"enqueueMissingBackgroundJobs",
 	"enqueueStoryBackgroundJobs",
+	"enqueueNodeBackgroundJobs",
 	"requeueRunningBackgroundJobs",
 	"startBackgroundJob",
 	"addBackgroundJobUsage",
@@ -342,6 +344,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"listEntities",
 		"resolveEntities",
 		"addEntityAlias",
+		"renameEntity",
 	],
 	nodesPort: [
 		"appendNode",
@@ -576,6 +579,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 	background: [
 		"enqueueMissingBackgroundJobs",
 		"enqueueStoryBackgroundJobs",
+		"enqueueNodeBackgroundJobs",
 		"countBackgroundJobs",
 		"getBackgroundJob",
 		"listBackgroundJobs",

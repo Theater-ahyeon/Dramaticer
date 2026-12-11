@@ -297,6 +297,14 @@ export function writeStoryPackDbSnapshot(
 			source_entity_id: sourceId,
 			target_entity_id: targetId,
 			anchor_node_id: remapVal(options.nodeIdMap, rel.anchor_node_id),
+			...(Object.hasOwn(rel, "superseded_at_node_id")
+				? {
+						superseded_at_node_id: remapVal(
+							options.nodeIdMap,
+							rel.superseded_at_node_id,
+						),
+					}
+				: {}),
 		});
 	}
 	for (const thread of snapshot.openThreads) {
@@ -419,6 +427,11 @@ export function writeStoryPackDbSnapshot(
 							options.nodeIdMap,
 							meta.rewrite_source_node_id,
 						),
+					}
+				: {}),
+			...(Object.hasOwn(meta, "speaker_profile_id")
+				? {
+						speaker_profile_id: remapVal(profileIdMap, meta.speaker_profile_id),
 					}
 				: {}),
 		});

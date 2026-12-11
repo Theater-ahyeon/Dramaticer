@@ -97,8 +97,27 @@ export {
 	createBackupArchive,
 	prepareMigratedRestoreFile,
 	readBackupArchive,
+	unzipEntriesSync,
 	validateSqliteBackupFile,
+	zipEntriesSync,
 } from "./store/backup.js";
+export {
+	type LightFactBackupManifest,
+	type LightFactBackupOutput,
+	type SqliteTableClass,
+	exportLightFactBackup,
+	loadSqliteTableClassification,
+} from "./store/fact-snapshot-export.js";
+export {
+	STORY_TEMPLATE_FORMAT,
+	STORY_TEMPLATE_VERSION,
+	type ExportStoryTemplateOptions,
+	type ExportStoryTemplateOutput,
+	type StoryTemplatePayload,
+	exportStoryTemplate,
+	redactTemplateSecrets,
+	scanTemplateForI2Poison,
+} from "./store/story-template-export.js";
 export { serializeJsonValue } from "./store/json-value.js";
 export { readStoryCacheHistory } from "./store/repos/usage.js";
 export { StoryStore } from "./store/story-store.js";

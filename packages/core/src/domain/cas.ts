@@ -83,6 +83,7 @@ export interface NodeReasoningMetadata {
 	readonly turnKind?: NodeTurnKind;
 	readonly rewriteSourceNodeId?: string | null;
 	readonly rewriteRange?: NodeRewriteRange | null;
+	readonly speakerProfileId?: string | null;
 	readonly createdAt: string;
 }
 
@@ -95,5 +96,6 @@ export interface SaveNodeMetadataInput {
 	readonly turnKind?: NodeTurnKind;
 	readonly rewriteSourceNodeId?: string | null;
 	readonly rewriteRange?: NodeRewriteRange | null;
+	readonly speakerProfileId?: string | null;
 	readonly createdAt?: string;
 }

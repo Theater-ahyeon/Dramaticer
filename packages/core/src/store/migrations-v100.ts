@@ -288,4 +288,31 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 			"ALTER TABLE stories ADD COLUMN edit_revision INTEGER NOT NULL DEFAULT 0 CHECK (edit_revision >= 0)",
 		],
 	},
+	{
+		version: 107,
+		description:
+			"群聊发言档案（node_metadata.speaker_profile_id）、倒叙事件标记（memory_events.is_flashback）、关系失效锚点（entity_relations.superseded_at_node_id）与场记基调/日偏移（scene_logs.scene_tone, story_day_offset）",
+		statements: [
+			"ALTER TABLE node_metadata ADD COLUMN speaker_profile_id TEXT",
+			"ALTER TABLE memory_events ADD COLUMN is_flashback INTEGER NOT NULL DEFAULT 0 CHECK (is_flashback IN (0, 1))",
+			"ALTER TABLE entity_relations ADD COLUMN superseded_at_node_id TEXT REFERENCES nodes(id)",
+			"DROP TRIGGER IF EXISTS entity_relations_story_matches",
+			"DROP TRIGGER IF EXISTS entity_relations_update_story_matches",
+			`CREATE TRIGGER entity_relations_story_matches BEFORE INSERT ON entity_relations
+			WHEN COALESCE((SELECT story_id FROM entities WHERE id = NEW.source_entity_id), '') <> NEW.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.target_entity_id), '') <> NEW.story_id
+				OR (NEW.anchor_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.anchor_node_id), '') <> NEW.story_id)
+				OR (NEW.superseded_at_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.superseded_at_node_id), '') <> NEW.story_id)
+			BEGIN SELECT RAISE(ABORT, '实体关系边的实体与锚点楼层必须属于同一个故事'); END`,
+			`CREATE TRIGGER entity_relations_update_story_matches BEFORE UPDATE ON entity_relations
+			WHEN NEW.story_id <> OLD.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.source_entity_id), '') <> NEW.story_id
+				OR COALESCE((SELECT story_id FROM entities WHERE id = NEW.target_entity_id), '') <> NEW.story_id
+				OR (NEW.anchor_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.anchor_node_id), '') <> NEW.story_id)
+				OR (NEW.superseded_at_node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.superseded_at_node_id), '') <> NEW.story_id)
+			BEGIN SELECT RAISE(ABORT, '实体关系边不可跨故事修改'); END`,
+			"ALTER TABLE scene_logs ADD COLUMN scene_tone TEXT",
+			"ALTER TABLE scene_logs ADD COLUMN story_day_offset INTEGER",
+		],
+	},
 ];
