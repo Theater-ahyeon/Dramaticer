@@ -4,9 +4,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use tauri::{AppHandle, Emitter, Manager, Url};
 
 use crate::prefs::{load_desktop_prefs, save_desktop_prefs, DesktopPrefs};
 use crate::win_platform;
@@ -14,6 +17,9 @@ use crate::window_state::parse_json_u32;
 
 const GRACEFUL_SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(6000);
 const STATUS_PROBE_TIMEOUT: Duration = Duration::from_millis(350);
+const WATCHDOG_POLL_INTERVAL: Duration = Duration::from_millis(500);
+const WATCHDOG_MAX_BACKOFF: Duration = Duration::from_millis(3000);
+pub(crate) const SIDECAR_RESTARTED_EVENT: &str = "sidecar-restarted";
 const SHUTDOWN_TOKEN_ENV: &str = "DRAMATICER_SHUTDOWN_TOKEN";
 const SHUTDOWN_TOKEN_HEADER: &str = "X-Dramaticer-Shutdown-Token";
 pub(crate) const DEFAULT_PREFERRED_PORT: u16 = 18787;
@@ -31,6 +37,15 @@ pub(crate) struct RunningSidecar {
 pub(crate) struct SidecarManager {
     paths: LaunchPaths,
     active: Mutex<Option<RunningSidecar>>,
+    shutting_down: AtomicBool,
+    restarting: AtomicBool,
+}
+
+/// 看门狗崩溃重启退避时间（指数退避，严格封顶 ≤ 3 秒）。
+pub(crate) fn watchdog_backoff_delay(attempt: u32) -> Duration {
+    let shift = attempt.min(4);
+    let ms = 250u64.saturating_mul(1u64 << shift);
+    Duration::from_millis(ms).min(WATCHDOG_MAX_BACKOFF)
 }
 
 impl SidecarManager {
@@ -38,6 +53,8 @@ impl SidecarManager {
         Self {
             paths,
             active: Mutex::new(Some(initial)),
+            shutting_down: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
         }
     }
 
@@ -77,9 +94,7 @@ impl SidecarManager {
         }
     }
 
-    /// 优先通过本机回环鉴权接口请求 Node 优雅停服（中止活跃回合 + SQLite WAL checkpoint），
-    /// 等待退出超时后再兜底强杀，并清理 `runtime-url.txt`。
-    pub(crate) fn shutdown(&self) {
+    fn stop_active_sidecar(&self) {
         let taken = self.active.lock().ok().and_then(|mut guard| guard.take());
         let Some(mut running) = taken else {
             return;
@@ -97,14 +112,105 @@ impl SidecarManager {
         cleanup_runtime_url_file(&self.paths.data_dir, &running.url);
     }
 
+    /// 优先通过本机回环鉴权接口请求 Node 优雅停服（中止活跃回合 + SQLite WAL checkpoint），
+    /// 等待退出超时后再兜底强杀，并清理 `runtime-url.txt`。
+    pub(crate) fn shutdown(&self) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop_active_sidecar();
+    }
+
     pub(crate) fn restart(&self) -> Result<String, String> {
-        self.shutdown();
-        let started = start_sidecar_with_recovery(&self.paths)?;
-        let url = started.url.clone();
-        if let Ok(mut guard) = self.active.lock() {
-            *guard = Some(started);
-        }
-        Ok(url)
+        self.restarting.store(true, Ordering::SeqCst);
+        let result = (|| {
+            self.stop_active_sidecar();
+            let started = start_sidecar_with_recovery(&self.paths)?;
+            let url = started.url.clone();
+            if let Ok(mut guard) = self.active.lock() {
+                *guard = Some(started);
+            }
+            Ok(url)
+        })();
+        self.restarting.store(false, Ordering::SeqCst);
+        result
+    }
+
+    /// 启动运行时子进程崩溃看门狗：非主动停服期间检测到 sidecar 意外退出时，
+    /// 按 ≤ 3 秒有界退避自动拉起并向前端发送 `sidecar-restarted` 事件。
+    pub(crate) fn spawn_watchdog(self: &Arc<Self>, app_handle: AppHandle) {
+        let mgr = Arc::clone(self);
+        let _ = thread::Builder::new()
+            .name("sidecar-watchdog".into())
+            .spawn(move || {
+                let mut consecutive_failures: u32 = 0;
+                while !mgr.shutting_down.load(Ordering::SeqCst) {
+                    thread::sleep(WATCHDOG_POLL_INTERVAL);
+                    if mgr.shutting_down.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if mgr.restarting.load(Ordering::SeqCst) {
+                        continue;
+                    }
+                    let crashed_url: Option<String> = {
+                        let Ok(mut guard) = mgr.active.lock() else {
+                            continue;
+                        };
+                        match guard.as_mut() {
+                            Some(running) => match running.child.try_wait() {
+                                Ok(Some(_status)) => {
+                                    let dead = guard.take();
+                                    dead.map(|d| d.url)
+                                }
+                                Ok(None) => {
+                                    consecutive_failures = 0;
+                                    None
+                                }
+                                Err(_) => None,
+                            },
+                            None => None,
+                        }
+                    };
+                    let Some(old_url) = crashed_url else {
+                        continue;
+                    };
+                    if mgr.shutting_down.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    cleanup_runtime_url_file(&mgr.paths.data_dir, &old_url);
+                    let delay = watchdog_backoff_delay(consecutive_failures);
+                    let deadline = Instant::now() + delay;
+                    while Instant::now() < deadline {
+                        if mgr.shutting_down.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        thread::sleep(Duration::from_millis(50));
+                    }
+                    if mgr.shutting_down.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match start_sidecar_with_recovery(&mgr.paths) {
+                        Ok(restarted) => {
+                            let new_url = restarted.url.clone();
+                            if let Ok(mut guard) = mgr.active.lock() {
+                                *guard = Some(restarted);
+                            }
+                            consecutive_failures = 0;
+                            let _ = app_handle.emit(SIDECAR_RESTARTED_EVENT, new_url.clone());
+                            if new_url != old_url {
+                                if let (Some(w), Ok(parsed)) = (
+                                    app_handle.get_webview_window("main"),
+                                    new_url.parse::<Url>(),
+                                ) {
+                                    let _ = w.navigate(parsed);
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!("[sidecar-watchdog] 自动重启后端失败：{err}");
+                            consecutive_failures = consecutive_failures.saturating_add(1);
+                        }
+                    }
+                }
+            });
     }
 }
 
@@ -545,6 +651,7 @@ fn start_sidecar_once(paths: &LaunchPaths, port: u16) -> Result<RunningSidecar, 
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     win_platform::configure_no_window(&mut cmd);
+    win_platform::configure_process_group(&mut cmd);
 
     let mut child = cmd
         .spawn()
@@ -1190,5 +1297,22 @@ mod tests {
             exe_dir.join("data")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn watchdog_backoff_is_bounded_and_monotonic() {
+        let d0 = watchdog_backoff_delay(0);
+        let d1 = watchdog_backoff_delay(1);
+        let d2 = watchdog_backoff_delay(2);
+        let d3 = watchdog_backoff_delay(3);
+        let d4 = watchdog_backoff_delay(4);
+        let d99 = watchdog_backoff_delay(99);
+        assert_eq!(d0, Duration::from_millis(250));
+        assert_eq!(d1, Duration::from_millis(500));
+        assert_eq!(d2, Duration::from_millis(1000));
+        assert_eq!(d3, Duration::from_millis(2000));
+        assert_eq!(d4, WATCHDOG_MAX_BACKOFF);
+        assert_eq!(d99, WATCHDOG_MAX_BACKOFF);
+        assert!(d0 <= d1 && d1 <= d2 && d2 <= d3 && d3 <= d4 && d4 <= Duration::from_secs(3));
     }
 }

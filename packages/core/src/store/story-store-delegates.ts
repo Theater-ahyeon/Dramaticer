@@ -225,6 +225,10 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	"updateWritingPreset",
 	"setDefaultWritingPreset",
 	"deleteWritingPreset",
+	// syncOplog
+	"getSyncDeviceId",
+	"setSyncLatestHlc",
+	"appendSyncOplogEntry",
 	// usage
 	"recordLlmUsage",
 ]);
@@ -702,6 +706,14 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"updateWritingPreset",
 		"setDefaultWritingPreset",
 		"deleteWritingPreset",
+	],
+	syncOplog: [
+		"getSyncDeviceId",
+		"getSyncLatestHlc",
+		"setSyncLatestHlc",
+		"appendSyncOplogEntry",
+		"listSyncOplogEntries",
+		"getSyncOplogState",
 	],
 	usage: ["recordLlmUsage", "queryUsageStats"],
 };

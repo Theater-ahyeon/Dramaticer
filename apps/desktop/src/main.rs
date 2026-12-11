@@ -499,6 +499,7 @@ fn main() {
                 tray_builder = tray_builder.icon(icon.clone());
             }
             let _tray = tray_builder.build(app)?;
+            manager_for_setup.spawn_watchdog(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())

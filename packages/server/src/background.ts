@@ -28,12 +28,17 @@ export type BackgroundRegistryFactory = (
 	runtime: BackgroundRuntime,
 ) => BackgroundJobRegistry;
 
+/** 按故事公平分桶单轮默认时间片上限（W4-A）：防止大导入/重放积压饿死其他故事。 */
+export const DEFAULT_FAIR_BUCKET_SLICE = 2;
+
 export interface BackgroundSchedulerOptions {
 	readonly store: StoryStore;
 	readonly runtime: BackgroundRuntimeSource;
 	readonly createRegistry?: BackgroundRegistryFactory;
 	readonly log: (line: string) => void;
 	readonly limit?: number;
+	/** 每个故事单轮最多执行的任务数（公平分桶时间片，默认 2）。 */
+	readonly fairSliceLimit?: number;
 	readonly now?: () => number;
 	/** 额外注入的后台任务插件（如 `@dramaticer/visual-stage`）。 */
 	readonly extraPlugins?: readonly BackgroundJobPlugin[];
@@ -46,8 +51,9 @@ export interface BackgroundSchedulerOptions {
 }
 
 /**
- * 回合结束后在后台补建并执行任务。队列按最近调度的故事优先，任何时刻只有一个
- * drain 在跑；每个 drain 内部按任务优先级降序、创建时间升序逐个执行。
+ * 回合结束后在后台补建并执行任务。队列采用按故事公平分桶轮转（W4-A）：
+ * 新调度的故事进入队头及时响应，每个故事每轮最多执行有界时间片后轮转至队尾，
+ * 避免单个故事的大导入或重放积压饿死其他故事；任何时刻只有一个 drain 在跑。
  */
 export class BackgroundScheduler {
 	readonly #store: StoryStore;
@@ -55,6 +61,7 @@ export class BackgroundScheduler {
 	readonly #createRegistry: BackgroundRegistryFactory | null;
 	readonly #log: (line: string) => void;
 	readonly #limit: number | undefined;
+	readonly #fairSliceLimit: number;
 	readonly #now: (() => number) | undefined;
 	readonly #extraPlugins: readonly BackgroundJobPlugin[];
 	readonly #followUpJobKinds: readonly string[];
@@ -77,6 +84,10 @@ export class BackgroundScheduler {
 		this.#createRegistry = options.createRegistry ?? null;
 		this.#log = options.log;
 		this.#limit = options.limit;
+		this.#fairSliceLimit = Math.max(
+			1,
+			Math.floor(options.fairSliceLimit ?? DEFAULT_FAIR_BUCKET_SLICE),
+		);
 		this.#now = options.now;
 		this.#extraPlugins = options.extraPlugins ?? [];
 		this.#followUpJobKinds = options.followUpJobKinds ?? [];
@@ -198,16 +209,10 @@ export class BackgroundScheduler {
 					this.#priorities.delete(storyId);
 					continue;
 				}
-				// 按最近一次调度排序放回队列：更新的故事排在它前面，旧的积压排在后面。
-				const priority = this.#priorities.get(storyId) ?? 0;
-				let index = 0;
-				while (
-					index < this.#queue.length &&
-					(this.#priorities.get(this.#queue[index] ?? "") ?? 0) > priority
-				) {
-					index += 1;
+				// 按故事公平分桶轮转：本轮时间片用尽且仍有积压时轮转至队尾，确保其他故事不被饿死。
+				if (!this.#queue.includes(storyId)) {
+					this.#queue.push(storyId);
 				}
-				this.#queue.splice(index, 0, storyId);
 			}
 		} finally {
 			onDone();
@@ -242,7 +247,12 @@ export class BackgroundScheduler {
 			this.#runController.signal,
 		]);
 		const effectiveLimit = this.#limit ?? DEFAULT_BACKGROUND_JOB_LIMIT;
-		const limitOpt = { limit: effectiveLimit };
+		// 多故事争用时启用按故事公平分桶时间片；单故事无竞争时保持完整批上限，避免单轮管线被半途截断。
+		const sliceLimit =
+			this.#queue.length > 0
+				? Math.min(effectiveLimit, this.#fairSliceLimit)
+				: effectiveLimit;
+		const limitOpt = { limit: sliceLimit };
 		const gapSeconds = this.#gapSeconds(storyId);
 		const result = await drainBackgroundJobs({
 			store: this.#store,
@@ -313,7 +323,7 @@ export class BackgroundScheduler {
 		) {
 			this.#armDeferredTimer(storyId, registry, kinds);
 		}
-		return !stalled && runs.length >= effectiveLimit && pending > 0;
+		return !stalled && runs.length >= sliceLimit && pending > 0;
 	}
 
 	/** 当前路径最近一楼的时间戳（毫秒）；没有楼层或时间无效时返回 null。 */

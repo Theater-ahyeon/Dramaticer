@@ -3,6 +3,7 @@ export * from "./background.js";
 export * from "./config.js";
 export * from "./http.js";
 export * from "./lan-access.js";
+export * from "./mcp-client.js";
 export * from "./mcp-policy.js";
 export * from "./safe-outbound-fetch.js";
 export * from "./server.js";

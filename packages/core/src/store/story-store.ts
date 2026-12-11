@@ -85,6 +85,7 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import { SyncOplogRepo } from "./repos/sync-oplog.js";
 import { TextTransformsRepo } from "./repos/text-transforms.js";
 import { TurnsRepo } from "./repos/turns.js";
 import { UsageRepo } from "./repos/usage.js";
@@ -139,6 +140,13 @@ export type {
 	HousekeepingResult,
 } from "./housekeeping.js";
 export type { StoryStoreOpenOptions } from "./repos/shared.js";
+export type {
+	AppendSyncOplogInput,
+	ListSyncOplogOptions,
+	SyncOplogEntry,
+	SyncOplogOp,
+	SyncOplogState,
+} from "./repos/sync-oplog.js";
 export type {
 	ListEntitiesOptions,
 	ResolveEntitiesOptions,
@@ -299,6 +307,7 @@ export class StoryStore {
 			nodeFlags: new NodeFlagsRepo(...args),
 			nodeAttachments: new NodeAttachmentsRepo(...args),
 			writingPresets: new WritingPresetsRepo(...args),
+			syncOplog: new SyncOplogRepo(...args),
 			usage: new UsageRepo(...args),
 		};
 		this.#portTargets = {

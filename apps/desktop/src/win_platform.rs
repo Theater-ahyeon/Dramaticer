@@ -207,6 +207,8 @@ mod platform {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
+    pub(crate) fn configure_process_group(_cmd: &mut Command) {}
+
     pub(crate) fn show_error_dialog(title: &str, message: &str) {
         let title_w = encode_wide_null(title);
         let msg_w = encode_wide_null(message);
@@ -253,14 +255,43 @@ mod platform {
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command};
+    use std::sync::atomic::{AtomicU32, Ordering};
 
-    pub(crate) struct JobGuard;
+    #[cfg(unix)]
+    extern "C" {
+        fn killpg(pgrp: i32, sig: i32) -> i32;
+    }
+
+    #[cfg(unix)]
+    const SIGTERM: i32 = 15;
+
+    /// 非 Windows 平台进程组守卫：在释放时向子进程组发送 SIGTERM，防止遗留孤儿 Node 进程。
+    pub(crate) struct JobGuard {
+        pgid: AtomicU32,
+    }
 
     impl JobGuard {
         pub(crate) fn create() -> Option<Self> {
-            Some(Self)
+            Some(Self {
+                pgid: AtomicU32::new(0),
+            })
         }
-        pub(crate) fn attach(&self, _child: &Child) {}
+
+        pub(crate) fn attach(&self, child: &Child) {
+            self.pgid.store(child.id(), Ordering::SeqCst);
+        }
+    }
+
+    impl Drop for JobGuard {
+        fn drop(&mut self) {
+            let pid = self.pgid.swap(0, Ordering::SeqCst);
+            if pid > 0 {
+                #[cfg(unix)]
+                unsafe {
+                    let _ = killpg(pid as i32, SIGTERM);
+                }
+            }
+        }
     }
 
     pub(crate) struct SingleInstanceGuard {
@@ -326,6 +357,18 @@ mod platform {
 
     pub(crate) fn configure_no_window(_cmd: &mut Command) {}
 
+    pub(crate) fn configure_process_group(cmd: &mut Command) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = cmd;
+        }
+    }
+
     pub(crate) fn show_error_dialog(title: &str, message: &str) {
         eprintln!("[{title}] {message}");
     }
@@ -340,8 +383,9 @@ mod platform {
 }
 
 pub(crate) use platform::{
-    configure_no_window, confirm_warning_dialog, focus_existing_window, show_error_dialog,
-    show_warning_dialog, signal_existing_instance, JobGuard, SingleInstanceGuard, WakeEventGuard,
+    configure_no_window, configure_process_group, confirm_warning_dialog, focus_existing_window,
+    show_error_dialog, show_warning_dialog, signal_existing_instance, JobGuard,
+    SingleInstanceGuard, WakeEventGuard,
 };
 
 /// FNV-1a 64 位摘要，用于为不同数据目录生成稳定、隔离的命名互斥锁标识。

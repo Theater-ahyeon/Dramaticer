@@ -33,7 +33,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 | `packages/server/src/routes-rp-actions.ts` | `handleEditKeepDownstream` and `handleUndoEdit` `turns.isStoryBusy` + CAS guards (`expectedRevision` / `expectedEditRevision`) |
 | `packages/server/src/turns.ts` | `TurnCoordinator.isActive`, `isStoryBusy`, `beginSession`, `begin`, `beginReplay`, `handleTurnStream` |
 | `packages/server/src/server.ts` | `BackgroundScheduler` `isStoryBusy: (storyId) => turns.isStoryBusy(storyId)` wiring |
-| `packages/server/src/background.ts` | `BackgroundScheduler.#startPump` (synchronous-skip re-entrancy guard) and `#runQueue` busy skip check |
+| `packages/server/src/background.ts` | `BackgroundScheduler.#startPump` (synchronous-skip re-entrancy guard), `#runQueue` busy skip check & per-story fair-bucket round-robin rotation |
 
 ## Properties Verified
 

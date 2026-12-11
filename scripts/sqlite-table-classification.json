@@ -117,6 +117,7 @@
 		"story_settings": "fact",
 		"story_settings_next": "derived",
 		"summaries": "fact",
+		"sync_oplog": "diagnostic",
 		"tag_library_entries": "fact",
 		"text_transforms": "fact",
 		"traces": "diagnostic",

@@ -23,6 +23,8 @@ import {
 import type { BackgroundScheduler } from "./background.js";
 import type { ServerEventHub } from "./event-hub.js";
 import { HttpError, sendJson } from "./http.js";
+import type { McpHttpFetchExtraOptions } from "./mcp-client.js";
+import type { McpPolicy } from "./mcp-policy.js";
 import { handleAssetsRoute } from "./routes-assets.js";
 import { type MaintenanceState, handleBackupRoute } from "./routes-backup.js";
 import { handleBranchesRoute } from "./routes-branches.js";
@@ -53,6 +55,7 @@ import { handleGroupChatRoute } from "./routes-group-chat.js";
 import { handleLedgerBoundsRoute } from "./routes-ledger-bounds.js";
 import { handleStoryRegexTest } from "./routes-lore-regex.js";
 import { handleLoreSimulate } from "./routes-lore-sim.js";
+import { handleMcpRoute } from "./routes-mcp.js";
 import { handleMediaBlobRoute, handleStoryMediaRoute } from "./routes-media.js";
 import { handleMemoryViewsRoute } from "./routes-memory-views.js";
 import { handleNextStoryRoute } from "./routes-next.js";
@@ -129,6 +132,7 @@ import {
 	handleStorySerialExport,
 	handleTree,
 } from "./routes-stories.js";
+import { handleSyncRoute } from "./routes-sync.js";
 import { handleStoryTemplateExportRoute } from "./routes-template.js";
 import {
 	handleActiveTurn,
@@ -220,6 +224,9 @@ export interface ApiRouteOptions {
 	readonly createChannel: (config: LlmChannelConfig) => LlmChannel;
 	/** 宿主注入的领域中性编解码与楼层渲染扩展（I15）。 */
 	readonly extensions: HostExtensions<StoryStore>;
+	/** 可选 MCP 安全策略与测试用安全 HTTP 选项（W4-A）。 */
+	readonly mcpPolicy?: McpPolicy;
+	readonly mcpHttpFetchOptions?: McpHttpFetchExtraOptions;
 }
 
 /** 处理 `/api` 下的故事、导入、设置与模板接口；不认识的路径返回 404。 */
@@ -334,6 +341,12 @@ export async function handleApiRequest(
 		return;
 	}
 	if (await handleMediaBlobRoute(req, res, url, method, options, parts)) {
+		return;
+	}
+	if (await handleMcpRoute(req, res, method, options, parts)) {
+		return;
+	}
+	if (await handleSyncRoute(req, res, url, method, options, parts)) {
 		return;
 	}
 	if (first === "stories") {

@@ -16,6 +16,7 @@ import {
 	type DefaultGenerationParamsView,
 	type DeleteMediaBlobResponse,
 	type EditCasGuard,
+	type EncryptedSyncEnvelopeDto,
 	type EntityAggregateDto,
 	type HealthView,
 	type ImportStoryPackResult,
@@ -30,6 +31,9 @@ import {
 	type LoreLibraryExportDto,
 	type LoreLibrarySimulationRequest,
 	type LoreLibrarySimulationResponse,
+	type McpCallToolResponse,
+	type McpPermissionManifestDto,
+	type McpServerRecordDto,
 	type MediaBlobDto,
 	type MediaBlobListRequest,
 	type MediaBlobListResponse,
@@ -54,6 +58,8 @@ import {
 	type StoryStagePanelsResponse,
 	type StoryTextTransformLinksView,
 	type StoryUpdatedPayload,
+	type SyncApplyDeltaResponse,
+	type SyncOplogListResponse,
 	type TextAnchorSpan,
 	type TextTransformExportDto,
 	type TextTransformReorderRequest,
@@ -734,5 +740,105 @@ describe("编译产物", () => {
 		expect(list.sessions[0]?.deviceName).toBe("iPhone · Safari");
 		expect(revoked.revoked).toBe(true);
 		expect(tokenView.androidDeepLink).toContain("dramaticer://pair?");
+	});
+
+	it("Wave 4+ MCP 与端到端加密同步 DTO 可零运行时依赖构造", () => {
+		const server: McpServerRecordDto = {
+			id: "mcp-1",
+			name: "本地知识库",
+			transport: {
+				transport: "streamable-http",
+				url: "https://example.invalid/rpc",
+			},
+			enabled: true,
+			timeoutMs: 5000,
+			approvedTools: ["search_lore"],
+			discoveredTools: [
+				{
+					name: "search_lore",
+					description: "检索外部设定",
+					inputSchema: { type: "object" },
+				},
+			],
+			lastDiscoveredAt: "2026-12-11T00:00:00.000Z",
+			createdAt: "2026-12-11T00:00:00.000Z",
+			updatedAt: "2026-12-11T00:00:00.000Z",
+		};
+		const manifest: McpPermissionManifestDto = {
+			serverId: server.id,
+			serverName: server.name,
+			toolName: "write_note",
+			description: "写入笔记",
+			approvedTools: server.approvedTools,
+			requiredPermission: "mcp.tool.call:mcp-1:write_note",
+		};
+		const callResp: McpCallToolResponse = {
+			serverId: server.id,
+			toolName: "search_lore",
+			isError: false,
+			content: [{ type: "text", text: "ok" }],
+			trace: {
+				serverId: server.id,
+				toolName: "search_lore",
+				transport: "streamable-http",
+				durationMs: 12,
+				timeoutMs: 5000,
+				timedOut: false,
+				ok: true,
+			},
+		};
+		const oplog: SyncOplogListResponse = {
+			deviceId: "dev-a",
+			latestSeq: 1,
+			latestHlc: "000001733952000000-0001-dev-a",
+			entries: [
+				{
+					seq: 1,
+					hlc: "000001733952000000-0001-dev-a",
+					deviceId: "dev-a",
+					entityTable: "nodes",
+					entityId: "node-1",
+					op: "upsert",
+					payloadHash: "a".repeat(64),
+					payloadJson: "{}",
+					createdAt: "2026-12-11T00:00:00.000Z",
+				},
+			],
+		};
+		const envelope: EncryptedSyncEnvelopeDto = {
+			version: 1,
+			kdf: "scrypt",
+			kdfParams: { N: 16384, r: 8, p: 1, keyLen: 32 },
+			cipher: "aes-256-gcm",
+			saltBase64: "AAAA",
+			ivBase64: "BBBB",
+			authTagBase64: "CCCC",
+			ciphertextBase64: "DDDD",
+			exportedAt: "2026-12-11T00:00:00.000Z",
+			sourceDeviceId: "dev-a",
+			fromSeq: 1,
+			toSeq: 1,
+			latestHlc: oplog.latestHlc,
+		};
+		const applyResp: SyncApplyDeltaResponse = {
+			ok: true,
+			summary: {
+				applied: 1,
+				skipped: 0,
+				rejected: 0,
+				branchCount: 2,
+				storiesMerged: 1,
+				nodesInserted: 1,
+				playerEditsInserted: 0,
+				assetsMerged: 0,
+				mediaBlobsMerged: 0,
+				divergingStoryIds: ["story-1"],
+				mergedHlc: oplog.latestHlc,
+			},
+		};
+		expect(manifest.requiredPermission).toContain("write_note");
+		expect(callResp.trace.timedOut).toBe(false);
+		expect(envelope.cipher).toBe("aes-256-gcm");
+		expect(applyResp.summary.branchCount).toBe(2);
 	});
 });

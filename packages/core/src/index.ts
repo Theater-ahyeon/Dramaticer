@@ -120,6 +120,7 @@ export {
 } from "./store/story-template-export.js";
 export { serializeJsonValue } from "./store/json-value.js";
 export { readStoryCacheHistory } from "./store/repos/usage.js";
+export * from "./store/encrypted-sync.js";
 export { StoryStore } from "./store/story-store.js";
 export { SqliteUnitOfWork } from "./store/uow.js";
 export * from "./structured/index.js";
@@ -135,9 +136,5 @@ export interface EngineVersion {
 }
 
 export function getCoreVersion(): EngineVersion {
-	return {
-		major: 0,
-		minor: 1,
-		patch: 0,
-	};
+	return { major: 0, minor: 1, patch: 0 };
 }
