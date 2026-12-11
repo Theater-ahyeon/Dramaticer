@@ -90,7 +90,7 @@ describe("回合内时间预算", () => {
 
 	it("剩余时间覆盖沙箱的默认预算", async () => {
 		const runtime = createStEjsRuntime();
-		sandboxed(runtime, 30_000);
+		sandboxed(runtime, 5_000);
 		const { budget, entries } = recordingBudget(150);
 		const startedAt = performance.now();
 

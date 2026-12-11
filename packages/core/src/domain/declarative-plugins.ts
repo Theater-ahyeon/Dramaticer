@@ -138,21 +138,19 @@ export const DECLARATIVE_PLUGIN_FORMAT = "dramaticer.plugin";
  * 解析器遇到不认识的版本直接拒绝，不猜测兼容性。
  */
 export const DECLARATIVE_PLUGIN_FORMAT_VERSION = 1;
-
 export const DECLARATIVE_PLUGIN_KINDS = [
 	"ledger-schema",
 	"plot-beat",
 	"context-template",
 	"block-renderer",
-	"floor-renderer",
 	"skill",
 	"director-config",
 	"event-pool",
 	"stage-panel",
 ] as const;
-
 export type DeclarativePluginKind = (typeof DECLARATIVE_PLUGIN_KINDS)[number];
-
+export const SANDBOX_UI_PLUGIN_KINDS = ["floor-renderer"] as const;
+export type SandboxUiPluginKind = (typeof SANDBOX_UI_PLUGIN_KINDS)[number];
 export const LEDGER_FIELD_TYPES = [
 	"string",
 	"number",
@@ -286,7 +284,7 @@ export interface BlockRendererPlugin extends DeclarativePluginBase {
 }
 
 export interface FloorRendererPlugin extends DeclarativePluginBase {
-	readonly kind: "floor-renderer";
+	readonly kind: SandboxUiPluginKind;
 	readonly payload: FloorRendererPayload;
 }
 
@@ -320,7 +318,7 @@ export type DeclarativePlugin =
 	| DirectorConfigPlugin
 	| EventPoolPlugin
 	| StagePanelPlugin;
-
+export type L1Plugin = Exclude<DeclarativePlugin, FloorRendererPlugin>;
 /** 卡片声明的一条例外依赖；`versionRange` 使用 semver 范围语法，导入时按已安装版本匹配。 */
 export interface DeclarativeDependency {
 	readonly name: string;

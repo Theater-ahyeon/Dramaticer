@@ -19,7 +19,9 @@ import {
 	type LedgerFieldType,
 	type LedgerSchemaPayload,
 	type PlotBeatPayload,
+	SANDBOX_UI_PLUGIN_KINDS,
 	SKILL_AUDIENCES,
+	type SandboxUiPluginKind,
 	type SkillAudience,
 	type SkillPayload,
 	type SkillPlugin,
@@ -55,7 +57,6 @@ const PLUGIN_KEYS = [
 	"description",
 	"payload",
 ];
-
 /**
  * 解析一个声明式插件。输入先按 JSON 值校验，因此函数、类实例与其他
  * 可执行内容无法通过；随后按 `kind` 走对应类型的严格 schema。
@@ -91,10 +92,11 @@ export function parseDeclarativePlugin(
 	const kind = object.kind;
 	if (
 		typeof kind !== "string" ||
-		!(DECLARATIVE_PLUGIN_KINDS as readonly string[]).includes(kind)
+		(!(DECLARATIVE_PLUGIN_KINDS as readonly string[]).includes(kind) &&
+			!(SANDBOX_UI_PLUGIN_KINDS as readonly string[]).includes(kind))
 	) {
 		throw new Error(
-			`${path}.kind 必须是 ${DECLARATIVE_PLUGIN_KINDS.join("、")} 之一`,
+			`${path}.kind 必须是 ${[...DECLARATIVE_PLUGIN_KINDS, ...SANDBOX_UI_PLUGIN_KINDS].join("、")} 之一`,
 		);
 	}
 	if (!Object.hasOwn(object, "payload")) {
@@ -109,7 +111,7 @@ export function parseDeclarativePlugin(
 		...(title === undefined ? {} : { title }),
 		...(description === undefined ? {} : { description }),
 	} as const;
-	switch (kind as DeclarativePluginKind) {
+	switch (kind as DeclarativePluginKind | SandboxUiPluginKind) {
 		case "ledger-schema":
 			return {
 				...base,

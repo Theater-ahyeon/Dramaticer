@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
 	DECLARATIVE_PLUGIN_FORMAT,
 	DECLARATIVE_PLUGIN_FORMAT_VERSION,
+	DECLARATIVE_PLUGIN_KINDS,
+	SANDBOX_UI_PLUGIN_KINDS,
 	parseDeclarativePlugin,
 	parseDeclarativePlugins,
 	parseDeclarativeRequirements,
@@ -20,7 +22,7 @@ function pluginWith(kind: string, payload: unknown): Record<string, unknown> {
 }
 
 describe("声明式插件外壳", () => {
-	it("九种类型都有合法样例并通过解析", () => {
+	it("L1 与 L2 类型都有合法样例并通过解析", () => {
 		const ledger = parseDeclarativePlugin(
 			pluginWith("ledger-schema", {
 				namespace: "character",
@@ -130,6 +132,11 @@ describe("声明式插件外壳", () => {
 			}),
 		);
 		expect(stagePanel.kind).toBe("stage-panel");
+	});
+
+	it("floor-renderer 只属于 L2 沙箱前端插件", () => {
+		expect(DECLARATIVE_PLUGIN_KINDS).not.toContain("floor-renderer");
+		expect(SANDBOX_UI_PLUGIN_KINDS).toEqual(["floor-renderer"]);
 	});
 
 	it("外壳字段非法时指出路径", () => {
