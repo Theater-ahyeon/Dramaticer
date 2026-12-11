@@ -72,7 +72,7 @@ export class GlobalLorebooksRepo extends AssetRepo {
 		return (
 			this.db
 				.prepare(
-					"SELECT * FROM global_lorebooks ORDER BY updated_at DESC, name ASC",
+					"SELECT * FROM global_lorebooks WHERE deleted_at IS NULL ORDER BY updated_at DESC, name ASC",
 				)
 				.all() as LorebookRow[]
 		).map(rowToLorebook);
@@ -81,7 +81,9 @@ export class GlobalLorebooksRepo extends AssetRepo {
 	getGlobalLorebook(id: string): GlobalLorebookRecord | null {
 		assertNonEmptyString(id, "设定书 id");
 		const row = this.db
-			.prepare("SELECT * FROM global_lorebooks WHERE id = ?")
+			.prepare(
+				"SELECT * FROM global_lorebooks WHERE id = ? AND deleted_at IS NULL",
+			)
 			.get(id) as LorebookRow | undefined;
 		return row ? rowToLorebook(row) : null;
 	}
@@ -145,8 +147,11 @@ export class GlobalLorebooksRepo extends AssetRepo {
 	deleteGlobalLorebook(id: string): boolean {
 		assertNonEmptyString(id, "设定书 id");
 		return (
-			this.db.prepare("DELETE FROM global_lorebooks WHERE id = ?").run(id)
-				.changes > 0
+			this.db
+				.prepare(
+					"UPDATE global_lorebooks SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+				)
+				.run(new Date().toISOString(), id).changes > 0
 		);
 	}
 
@@ -155,7 +160,7 @@ export class GlobalLorebooksRepo extends AssetRepo {
 		return (
 			this.db
 				.prepare(
-					"SELECT story_id, lorebook_id, enabled, priority, updated_at FROM story_lorebook_links WHERE story_id = ? ORDER BY priority DESC, lorebook_id ASC",
+					"SELECT story_id, lorebook_id, enabled, priority, updated_at FROM story_lorebook_links WHERE story_id = ? AND deleted_at IS NULL ORDER BY priority DESC, lorebook_id ASC",
 				)
 				.all(storyId) as {
 				story_id: string;
@@ -183,7 +188,7 @@ export class GlobalLorebooksRepo extends AssetRepo {
 		this.db
 			.prepare(`INSERT INTO story_lorebook_links (story_id, lorebook_id, enabled, priority, updated_at)
 			VALUES (?, ?, ?, ?, ?) ON CONFLICT(story_id, lorebook_id) DO UPDATE SET
-			enabled = excluded.enabled, priority = excluded.priority, updated_at = excluded.updated_at`)
+			enabled = excluded.enabled, priority = excluded.priority, updated_at = excluded.updated_at, deleted_at = NULL`)
 			.run(
 				input.storyId,
 				input.lorebookId,
@@ -198,9 +203,9 @@ export class GlobalLorebooksRepo extends AssetRepo {
 		return (
 			this.db
 				.prepare(
-					"DELETE FROM story_lorebook_links WHERE story_id = ? AND lorebook_id = ?",
+					"UPDATE story_lorebook_links SET deleted_at = ? WHERE story_id = ? AND lorebook_id = ? AND deleted_at IS NULL",
 				)
-				.run(storyId, lorebookId).changes > 0
+				.run(new Date().toISOString(), storyId, lorebookId).changes > 0
 		);
 	}
 }

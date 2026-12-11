@@ -202,12 +202,18 @@ export interface SandboxStorageSnapshotView {
 	readonly usedBytes: number;
 	readonly local: Readonly<Record<string, string>>;
 	readonly session: Readonly<Record<string, string>>;
+	readonly scopeKind?: "local" | "session" | "chat" | "message" | "script";
+	readonly nodeId?: string | null;
+	readonly scriptId?: string | null;
 }
 
 export interface SandboxStorageMutationRequest {
 	readonly renderer?: string;
 	readonly op: "set" | "remove" | "clear" | "purge";
 	readonly scope?: SandboxStorageScope;
+	readonly scopeKind?: "local" | "session" | "chat" | "message" | "script";
+	readonly nodeId?: string | null;
+	readonly scriptId?: string | null;
 	readonly key?: string;
 	readonly value?: string;
 	readonly confirm?: boolean;

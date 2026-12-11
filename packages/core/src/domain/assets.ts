@@ -40,6 +40,31 @@ export interface UpdateCharacterCardInput {
 	readonly creatorNotes?: string;
 }
 
+export type MediaBlobKind =
+	| "avatar"
+	| "wallpaper"
+	| "font"
+	| "attachment"
+	| "card_asset";
+
+export interface MediaBlobRecord {
+	readonly id: string;
+	readonly sha256: string;
+	readonly mimeType: string;
+	readonly byteSize: number;
+	readonly kind: MediaBlobKind;
+	readonly filename: string;
+	readonly createdAt: string;
+}
+
+export interface NewMediaBlobInput {
+	readonly id?: string;
+	readonly content: Uint8Array;
+	readonly mimeType: string;
+	readonly kind: MediaBlobKind;
+	readonly filename?: string;
+}
+
 export type GlobalLorebookKeywordLogic = "and" | "any" | "not" | "not_all";
 export type GlobalLorebookPosition = "before" | "after";
 export type GlobalLorebookRole = "system" | "user" | "assistant";

@@ -16,6 +16,7 @@ export * from "./lan.js";
 export * from "./living-world.js";
 export * from "./lore-batch.js";
 export * from "./memory-views.js";
+export * from "./media-blobs.js";
 export * from "./panels.js";
 export * from "./persona-interop.js";
 export * from "./personas.js";

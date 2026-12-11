@@ -13,6 +13,7 @@ import {
 	type CharacterCardListResponse,
 	type CharacterCardStoriesResponse,
 	type DefaultGenerationParamsView,
+	type DeleteMediaBlobResponse,
 	type GlobalLorebookEntryDto,
 	type GlobalLorebookExportDto,
 	type GlobalLorebookSimulationRequest,
@@ -23,6 +24,10 @@ import {
 	type GlobalRegexTestResponse,
 	type HealthView,
 	type ImportStoryPackResult,
+	type MediaBlobDto,
+	type MediaBlobListRequest,
+	type MediaBlobListResponse,
+	type MediaBlobUploadRequest,
 	type PersonaDto,
 	type PromptEntryDto,
 	type PromptReorderRequest,
@@ -30,6 +35,8 @@ import {
 	type RerankerUpdateInput,
 	type RerankerView,
 	SSE_EVENT_NAMES,
+	type SandboxStorageMutationRequest,
+	type SandboxStorageSnapshotView,
 	type StoryCardUpdateRequest,
 	type StoryLorebookLinksView,
 	type StoryRegexLinksView,
@@ -373,6 +380,60 @@ describe("Wave 1A 资产与预设协议", () => {
 		expect(JSON.stringify(channelUpdate)).not.toMatch(/"apiKey"\s*:/);
 		expect(channel.apiKeyEnvs).toEqual({ MAIN_KEY: true, BACKUP_KEY: false });
 		expect(JSON.stringify(channel)).not.toMatch(/"apiKey"\s*:/);
+	});
+});
+
+describe("媒体与存储协议", () => {
+	it("媒体 DTO 不包含内容，上传内容只出现在独立请求中", () => {
+		const blob: MediaBlobDto = {
+			id: "a".repeat(64),
+			sha256: "a".repeat(64),
+			mimeType: "image/png",
+			byteSize: 3,
+			kind: "avatar",
+			filename: "avatar.png",
+			createdAt: "2026-12-11T00:00:00.000Z",
+		};
+		const upload: MediaBlobUploadRequest = {
+			contentBase64: "AQID",
+			mimeType: blob.mimeType,
+			kind: blob.kind,
+			filename: blob.filename ?? undefined,
+		};
+		const listRequest: MediaBlobListRequest = { ids: [blob.id] };
+		const list: MediaBlobListResponse = { blobs: [blob] };
+		const deleted: DeleteMediaBlobResponse = { deleted: true };
+		expect(JSON.parse(JSON.stringify(blob))).toEqual(blob);
+		expect(JSON.stringify(blob)).not.toContain("content");
+		expect(upload.contentBase64).toBe("AQID");
+		expect(list.blobs[0]).toBe(blob);
+		expect(listRequest.ids).toEqual([blob.id]);
+		expect(deleted.deleted).toBe(true);
+	});
+
+	it("存储请求与视图保留旧 scope，并可描述楼层和脚本范围", () => {
+		const request: SandboxStorageMutationRequest = {
+			op: "set",
+			scope: "local",
+			scopeKind: "script",
+			nodeId: "node-1",
+			scriptId: "script-1",
+			key: "chapter",
+			value: "3",
+		};
+		const view: SandboxStorageSnapshotView = {
+			storyId: "story-1",
+			quotaBytes: 1024,
+			usedBytes: 2,
+			local: { chapter: "3" },
+			session: {},
+			scopeKind: "script",
+			nodeId: null,
+			scriptId: "script-1",
+		};
+		expect(request.scope).toBe("local");
+		expect(request.scopeKind).toBe("script");
+		expect(view.scriptId).toBe("script-1");
 	});
 });
 

@@ -51,7 +51,7 @@ export class CharacterCardsRepo extends AssetRepo {
 		return (
 			this.db
 				.prepare(
-					"SELECT * FROM character_cards ORDER BY updated_at DESC, name ASC",
+					"SELECT * FROM character_cards WHERE deleted_at IS NULL ORDER BY updated_at DESC, name ASC",
 				)
 				.all() as CardRow[]
 		).map(rowToCard);
@@ -60,7 +60,9 @@ export class CharacterCardsRepo extends AssetRepo {
 	getCharacterCard(id: string): CharacterCardRecord | null {
 		assertNonEmptyString(id, "角色卡 id");
 		const row = this.db
-			.prepare("SELECT * FROM character_cards WHERE id = ?")
+			.prepare(
+				"SELECT * FROM character_cards WHERE id = ? AND deleted_at IS NULL",
+			)
 			.get(id) as CardRow | undefined;
 		return row ? rowToCard(row) : null;
 	}
@@ -141,8 +143,11 @@ export class CharacterCardsRepo extends AssetRepo {
 	deleteCharacterCard(id: string): boolean {
 		assertNonEmptyString(id, "角色卡 id");
 		return (
-			this.db.prepare("DELETE FROM character_cards WHERE id = ?").run(id)
-				.changes > 0
+			this.db
+				.prepare(
+					"UPDATE character_cards SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+				)
+				.run(new Date().toISOString(), id).changes > 0
 		);
 	}
 

@@ -1,4 +1,5 @@
 // StoryStore 组合根：打开数据库、迁移、UoW 事务与领域仓储委托。
+import { createHash } from "node:crypto";
 import {
 	copyFileSync,
 	existsSync,
@@ -12,6 +13,7 @@ import {
 } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import type Database from "better-sqlite3";
+import type { NewMediaBlobInput } from "../domain/assets.js";
 import type {
 	SqliteExtensionPort,
 	UnitOfWork,
@@ -66,6 +68,7 @@ import { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
 import { GlobalRegexRepo } from "./repos/global-regex.js";
 import { LedgerRepo } from "./repos/ledger.js";
 import { LoreRepo } from "./repos/lore.js";
+import { MediaBlobsRepo } from "./repos/media-blobs.js";
 import { MemoryRepo } from "./repos/memory.js";
 import { NodesRepo } from "./repos/nodes.js";
 import { OpeningsRepo } from "./repos/openings.js";
@@ -147,6 +150,9 @@ const SAFE_SANDBOX_SNAPSHOT_NAME_RE =
 interface SandboxSnapshotEntryRow {
 	readonly story_id: string;
 	readonly scope: string;
+	readonly scope_kind?: string | null;
+	readonly node_id?: string | null;
+	readonly script_id?: string | null;
 	readonly key: string;
 	readonly value: string;
 	readonly updated_at: string;
@@ -165,6 +171,7 @@ export class StoryStore {
 		() => this.#db,
 	);
 	readonly #dbPath: string;
+	readonly #mediaDir: string | null;
 	readonly #embeddingDimensions: number;
 	readonly #chunkStrategy: ChunkStrategy;
 	#closed = false;
@@ -213,9 +220,11 @@ export class StoryStore {
 		dbPath: string,
 		embeddingDimensions: number,
 		chunkStrategy: ChunkStrategy,
+		mediaDir: string | null,
 	) {
 		this.#db = db;
 		this.#dbPath = dbPath;
+		this.#mediaDir = mediaDir;
 		this.#embeddingDimensions = embeddingDimensions;
 		this.#chunkStrategy = chunkStrategy;
 		this.#bindDatabase(db);
@@ -272,6 +281,7 @@ export class StoryStore {
 			characterCards: new CharacterCardsRepo(...args),
 			globalLorebooks: new GlobalLorebooksRepo(...args),
 			globalRegex: new GlobalRegexRepo(...args),
+			mediaBlobs: new MediaBlobsRepo(db, this.#mediaDir ?? undefined),
 			writingPresets: new WritingPresetsRepo(...args),
 			usage: new UsageRepo(...args),
 		};
@@ -303,7 +313,16 @@ export class StoryStore {
 		}
 		const db = openSqliteDatabase(path);
 		configureSqliteConnection(db, isFileBackedDatabasePath(path));
-		const store = new StoryStore(db, path, embeddingDimensions, chunkStrategy);
+		const mediaDir =
+			options.mediaDir ??
+			(isFileBackedDatabasePath(path) ? resolve(dirname(path), "media") : null);
+		const store = new StoryStore(
+			db,
+			path,
+			embeddingDimensions,
+			chunkStrategy,
+			mediaDir,
+		);
 		try {
 			const vec0Available = tryLoadSqliteVec(db);
 			const previousVersion = db.pragma("user_version", {
@@ -471,7 +490,7 @@ export class StoryStore {
 			const safetyDir = resolve(dataDir, SAFETY_BACKUPS_DIR_NAME);
 			const entries = this.#db
 				.prepare(
-					`SELECT story_id, scope, key, value, updated_at
+					`SELECT story_id, scope, scope_kind, node_id, script_id, key, value, updated_at
 					FROM sandbox_storage
 					ORDER BY story_id ASC, scope ASC, key ASC`,
 				)
@@ -582,20 +601,30 @@ export class StoryStore {
 		this.uow.run(() => {
 			this.#db.exec("DELETE FROM sandbox_storage");
 			const insertStmt = this.#db.prepare(
-				`INSERT OR REPLACE INTO sandbox_storage (story_id, scope, key, value, updated_at)
-				SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM stories WHERE id = ?)`,
+				`INSERT OR REPLACE INTO sandbox_storage (story_id, scope, scope_kind, node_id, script_id, key, value, updated_at)
+				SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM stories WHERE id = ?)`,
 			);
 			for (const row of entries) {
-				const values = [
+				if (
+					typeof row.story_id !== "string" ||
+					typeof row.scope !== "string" ||
+					typeof row.key !== "string" ||
+					typeof row.value !== "string" ||
+					typeof row.updated_at !== "string"
+				) {
+					continue;
+				}
+				insertStmt.run(
 					row.story_id,
 					row.scope,
+					row.scope_kind ?? row.scope,
+					row.node_id ?? null,
+					row.script_id ?? null,
 					row.key,
 					row.value,
 					row.updated_at,
-				];
-				if (values.every((v) => typeof v === "string")) {
-					insertStmt.run(...values, row.story_id);
-				}
+					row.story_id,
+				);
 			}
 		});
 		return {
@@ -733,6 +762,7 @@ export class StoryStore {
 			readonly titleOverride?: string;
 			readonly nodeIdMap: ReadonlyMap<string, string>;
 			readonly entityIdMap: ReadonlyMap<string, string>;
+			readonly mediaBlobContents?: ReadonlyMap<string, Uint8Array>;
 			readonly onImported?: (ports: UnitOfWorkPorts, storyId: string) => void;
 		},
 	): {
@@ -742,14 +772,46 @@ export class StoryStore {
 		readonly headNodeId: string | null;
 		readonly headRevision: number;
 	} {
-		return this.uow.run((ports) => {
-			const outcome = writeStoryPackDbSnapshot(this.#db, snapshot, {
-				...options,
-				onNodeInserted: (node) => this.#repos.nodes.indexNodeChunks(node),
+		const createdMediaFiles: string[] = [];
+		try {
+			return this.uow.run((ports) => {
+				const outcome = writeStoryPackDbSnapshot(this.#db, snapshot, {
+					...options,
+					mediaBlobWriter: (input: NewMediaBlobInput) => {
+						const sha256 = createHash("sha256")
+							.update(input.content)
+							.digest("hex");
+						const existing =
+							this.#repos.mediaBlobs.getMediaBlobBySha256(sha256);
+						const saved =
+							existing ?? this.#repos.mediaBlobs.putMediaBlob(input);
+						if (this.#mediaDir === null) {
+							throw new Error("导入媒体内容前必须配置媒体目录");
+						}
+						const absolutePath = resolve(
+							this.#mediaDir,
+							"blobs",
+							saved.sha256.slice(0, 2),
+							saved.sha256,
+						);
+						if (existing === null) createdMediaFiles.push(absolutePath);
+						return { created: existing === null, absolutePath };
+					},
+					onNodeInserted: (node) => this.#repos.nodes.indexNodeChunks(node),
+				});
+				options.onImported?.(ports, outcome.storyId);
+				return outcome;
 			});
-			options.onImported?.(ports, outcome.storyId);
-			return outcome;
-		});
+		} catch (error) {
+			for (const path of createdMediaFiles) {
+				try {
+					rmSync(path, { force: true });
+				} catch {
+					// 清理失败不掩盖导入失败原因。
+				}
+			}
+			throw error;
+		}
 	}
 
 	/**

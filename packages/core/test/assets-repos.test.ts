@@ -63,7 +63,7 @@ describe("资产仓储", () => {
 		expect(store.getCharacterCard("card-1")).toBeNull();
 	});
 
-	it("设定书条目校验、故事绑定与删除级联", () => {
+	it("设定书条目校验与故事绑定", () => {
 		const { store } = openTempStore();
 		const story = store.createStory({ title: "故事" });
 		const book = store.createGlobalLorebook({
@@ -99,7 +99,88 @@ describe("资产仓储", () => {
 			}),
 		).toThrow();
 		expect(store.deleteGlobalLorebook(book.id)).toBe(true);
+		expect(store.getGlobalLorebook(book.id)).toBeNull();
+		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(true);
 		expect(store.listStoryLorebookLinks(story.id)).toEqual([]);
+	});
+
+	it("资产软删除幂等且绑定可以复活", () => {
+		const { store } = openTempStore();
+		const story = store.createStory({ title: "软删除" });
+		const card = store.createCharacterCard({
+			id: "card-deleted",
+			name: "角色",
+			payloadJson: "{}",
+		});
+		const book = store.createGlobalLorebook({
+			id: "book-deleted",
+			name: "设定",
+		});
+		const regex = store.createGlobalRegexScript({
+			id: "regex-deleted",
+			name: "正则",
+			findRegex: "a",
+			replaceString: "b",
+		});
+		store.setStoryLorebookLink({
+			storyId: story.id,
+			lorebookId: book.id,
+			enabled: true,
+			priority: 0,
+			updatedAt: "now",
+		});
+
+		expect(store.deleteCharacterCard(card.id)).toBe(true);
+		expect(store.deleteCharacterCard(card.id)).toBe(false);
+		expect(store.deleteGlobalLorebook(book.id)).toBe(true);
+		expect(store.deleteGlobalLorebook(book.id)).toBe(false);
+		expect(store.deleteGlobalRegexScript(regex.id)).toBe(true);
+		expect(store.deleteGlobalRegexScript(regex.id)).toBe(false);
+		expect(store.listCharacterCards()).toEqual([]);
+		expect(store.listGlobalLorebooks()).toEqual([]);
+		expect(store.listGlobalRegexScripts()).toEqual([]);
+		expect(store.getCharacterCard(card.id)).toBeNull();
+		expect(store.getGlobalLorebook(book.id)).toBeNull();
+		expect(store.getGlobalRegexScript(regex.id)).toBeNull();
+		expect(() =>
+			store.updateCharacterCard(card.id, { name: "改写" }),
+		).toThrow();
+		expect(() =>
+			store.updateGlobalLorebook(book.id, { name: "改写" }),
+		).toThrow();
+		expect(() =>
+			store.updateGlobalRegexScript(regex.id, { name: "改写" }),
+		).toThrow();
+
+		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(true);
+		expect(store.removeStoryLorebookLink(story.id, book.id)).toBe(false);
+		expect(store.listStoryLorebookLinks(story.id)).toEqual([]);
+		const activeBook = store.createGlobalLorebook({
+			id: "book-active",
+			name: "可用设定",
+		});
+		store.setStoryLorebookLink({
+			storyId: story.id,
+			lorebookId: activeBook.id,
+			enabled: true,
+			priority: 0,
+			updatedAt: "now",
+		});
+		expect(store.removeStoryLorebookLink(story.id, activeBook.id)).toBe(true);
+		store.setStoryLorebookLink({
+			storyId: story.id,
+			lorebookId: activeBook.id,
+			enabled: false,
+			priority: 4,
+			updatedAt: "revived",
+		});
+		expect(store.listStoryLorebookLinks(story.id)).toEqual([
+			expect.objectContaining({
+				lorebookId: activeBook.id,
+				enabled: false,
+				priority: 4,
+			}),
+		]);
 	});
 
 	it("正则脚本 CRUD 与范围校验", () => {

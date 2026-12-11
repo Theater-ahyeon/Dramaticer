@@ -43,10 +43,11 @@ export const BASELINE_TAIL_STATEMENTS: readonly string[] = [
 	`CREATE TABLE player_edits (
 		id INTEGER PRIMARY KEY AUTOINCREMENT, story_id TEXT NOT NULL REFERENCES stories(id), node_id TEXT, kind TEXT NOT NULL,
 		target TEXT NOT NULL, value TEXT, locked INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0,
-		source TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL
+		source TEXT NOT NULL, note TEXT, created_at TEXT NOT NULL, sync_uid TEXT
 	) STRICT`,
 	"CREATE INDEX player_edits_lookup ON player_edits (story_id, kind, target)",
 	"CREATE INDEX IF NOT EXISTS idx_player_edits_story_kind_id ON player_edits(story_id, kind, id)",
+	"CREATE UNIQUE INDEX idx_player_edits_sync_uid ON player_edits(sync_uid)",
 	`CREATE TRIGGER player_edits_immutable BEFORE UPDATE ON player_edits BEGIN SELECT RAISE(ABORT, '玩家的修改不可修改'); END`,
 	`CREATE TRIGGER player_edits_no_delete BEFORE DELETE ON player_edits BEGIN SELECT RAISE(ABORT, '玩家的修改不可删除'); END`,
 	"CREATE TABLE memory_event_quotes (event_id TEXT PRIMARY KEY, story_id TEXT NOT NULL REFERENCES stories(id), quote TEXT NOT NULL) STRICT",
@@ -173,8 +174,31 @@ export const BASELINE_TAIL_STATEMENTS: readonly string[] = [
 	BEGIN SELECT RAISE(ABORT, '幕后提案不可跨故事修改'); END`,
 	"CREATE TABLE IF NOT EXISTS personas (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(trim(name)) > 0), description TEXT NOT NULL CHECK (length(trim(description)) > 0), default_role_slot TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, avatar_media_id TEXT, inject_position TEXT, inject_depth INTEGER, inject_role TEXT, default_card_id TEXT) STRICT",
 	"CREATE INDEX IF NOT EXISTS idx_personas_updated_at ON personas(updated_at DESC, name ASC)",
-	`CREATE TABLE sandbox_storage (story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, scope TEXT NOT NULL CHECK (scope IN ('local', 'session')), key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (story_id, scope, key)) STRICT`,
+	`CREATE TABLE sandbox_storage (
+		story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE,
+		scope_kind TEXT NOT NULL DEFAULT 'local' CHECK (scope_kind IN ('local', 'session', 'chat', 'message', 'script')),
+		scope TEXT NOT NULL CHECK (scope IN ('local', 'session', 'chat', 'message', 'script')),
+		node_id TEXT REFERENCES nodes(id),
+		script_id TEXT,
+		key TEXT NOT NULL,
+		value TEXT NOT NULL,
+		updated_at TEXT NOT NULL,
+		PRIMARY KEY (story_id, scope, key),
+		CHECK (scope_kind = scope),
+		CHECK (
+			(scope_kind IN ('local', 'session') AND node_id IS NULL AND script_id IS NULL)
+			OR (scope_kind = 'chat' AND script_id IS NULL)
+			OR (scope_kind = 'message' AND node_id IS NOT NULL)
+			OR (scope_kind = 'script' AND script_id IS NOT NULL)
+		)
+	) STRICT`,
 	"CREATE INDEX sandbox_storage_story_idx ON sandbox_storage(story_id, scope)",
+	`CREATE TRIGGER sandbox_storage_story_matches_node BEFORE INSERT ON sandbox_storage
+	WHEN NEW.node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id
+	BEGIN SELECT RAISE(ABORT, '沙箱存储的 story_id 必须与所在楼层一致'); END`,
+	`CREATE TRIGGER sandbox_storage_update_story_matches_node BEFORE UPDATE ON sandbox_storage
+	WHEN NEW.node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id
+	BEGIN SELECT RAISE(ABORT, '沙箱存储的 story_id 必须与所在楼层一致'); END`,
 	`CREATE TABLE background_assets (id TEXT PRIMARY KEY, story_id TEXT NOT NULL REFERENCES stories(id) ON DELETE CASCADE, scene_key TEXT NOT NULL CHECK (length(trim(scene_key)) > 0), location TEXT NOT NULL DEFAULT '', mood_tag TEXT NOT NULL DEFAULT '', prompt_summary TEXT NOT NULL DEFAULT '', media_path TEXT, source_node_id TEXT REFERENCES nodes(id), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, UNIQUE (story_id, scene_key)) STRICT`,
 	"CREATE INDEX background_assets_story_updated_idx ON background_assets(story_id, updated_at DESC, id)",
 	"CREATE INDEX background_assets_source_node_idx ON background_assets(source_node_id)",

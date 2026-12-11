@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `58bc42c472c1fd68896e09efd3534324ff5c455e`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
+- **Sync base commit:** `92516ffb45dd2df72d18133962697f3eca45b11a`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |

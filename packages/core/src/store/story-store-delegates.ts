@@ -208,6 +208,9 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	"createGlobalRegexScript",
 	"updateGlobalRegexScript",
 	"deleteGlobalRegexScript",
+	// mediaBlobs
+	"putMediaBlob",
+	"deleteMediaBlob",
 	// writingPresets
 	"createWritingPreset",
 	"updateWritingPreset",
@@ -648,6 +651,14 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"createGlobalRegexScript",
 		"updateGlobalRegexScript",
 		"deleteGlobalRegexScript",
+	],
+	mediaBlobs: [
+		"putMediaBlob",
+		"getMediaBlob",
+		"getMediaBlobBySha256",
+		"listMediaBlobsByIds",
+		"deleteMediaBlob",
+		"readMediaBlobContent",
 	],
 	writingPresets: [
 		"listWritingPresets",

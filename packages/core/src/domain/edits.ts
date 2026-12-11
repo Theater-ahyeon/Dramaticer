@@ -30,6 +30,8 @@ export type PlayerEditSource = "player" | "restore" | "ai" | "rejected";
  */
 export interface PlayerEdit {
 	readonly id: number;
+	/** 跨设备同步用的稳定标识；新记录由存储层生成。 */
+	readonly syncUid?: string;
 	readonly storyId: string;
 	/** 修改从哪一楼起生效；null 表示对整个故事生效。 */
 	readonly nodeId: string | null;
@@ -46,6 +48,8 @@ export interface PlayerEdit {
 }
 
 export interface NewPlayerEdit {
+	/** 恢复已有记录时可显式提供；普通写入由存储层生成。 */
+	readonly syncUid?: string;
 	readonly storyId: string;
 	readonly nodeId?: string | null;
 	readonly kind: PlayerEditKind;

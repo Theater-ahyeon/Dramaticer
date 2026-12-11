@@ -60,7 +60,7 @@ export class GlobalRegexRepo extends AssetRepo {
 		return (
 			this.db
 				.prepare(
-					"SELECT * FROM global_regex_scripts ORDER BY sort_order ASC, updated_at DESC",
+					"SELECT * FROM global_regex_scripts WHERE deleted_at IS NULL ORDER BY sort_order ASC, updated_at DESC",
 				)
 				.all() as RegexRow[]
 		).map(rowToRegex);
@@ -69,7 +69,9 @@ export class GlobalRegexRepo extends AssetRepo {
 	getGlobalRegexScript(id: string): GlobalRegexScriptRecord | null {
 		assertNonEmptyString(id, "正则脚本 id");
 		const row = this.db
-			.prepare("SELECT * FROM global_regex_scripts WHERE id = ?")
+			.prepare(
+				"SELECT * FROM global_regex_scripts WHERE id = ? AND deleted_at IS NULL",
+			)
 			.get(id) as RegexRow | undefined;
 		return row ? rowToRegex(row) : null;
 	}
@@ -171,8 +173,11 @@ export class GlobalRegexRepo extends AssetRepo {
 	deleteGlobalRegexScript(id: string): boolean {
 		assertNonEmptyString(id, "正则脚本 id");
 		return (
-			this.db.prepare("DELETE FROM global_regex_scripts WHERE id = ?").run(id)
-				.changes > 0
+			this.db
+				.prepare(
+					"UPDATE global_regex_scripts SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
+				)
+				.run(new Date().toISOString(), id).changes > 0
 		);
 	}
 

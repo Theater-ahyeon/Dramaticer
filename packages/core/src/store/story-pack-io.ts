@@ -1,5 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type Database from "better-sqlite3";
+import type { NewMediaBlobInput } from "../domain/assets.js";
+import { isSandboxStorageScope } from "../domain/sandbox.js";
 import type { TimelineNode, TimelineRole } from "../timeline.js";
 import { ALL_STORY_REVISION_KEYS, bumpStoryRevisionByDb } from "./revisions.js";
 import {
@@ -35,6 +37,101 @@ function insertRow(
 	db.prepare(
 		`${prefix} ${table} (${cols.join(", ")}) VALUES (${placeholders})`,
 	).run(...cols.map((col) => row[col] ?? null));
+}
+
+const CHARACTER_CARD_CONTENT_KEYS = [
+	"name",
+	"avatar_media_id",
+	"format",
+	"payload_json",
+	"tags_json",
+	"folder",
+	"favorite",
+	"creator_notes",
+] as const;
+const GLOBAL_REGEX_CONTENT_KEYS = [
+	"name",
+	"find_regex",
+	"replace_string",
+	"trim_strings_json",
+	"placement_json",
+	"disabled",
+	"display_only",
+	"prompt_only",
+	"min_depth",
+	"max_depth",
+	"macro_mode",
+	"sort_order",
+] as const;
+const GLOBAL_LOREBOOK_CONTENT_KEYS = [
+	"name",
+	"description",
+	"entries_json",
+	"ext_json",
+] as const;
+
+function hasSameContent(
+	row: RawSqlRow,
+	existing: RawSqlRow,
+	keys: readonly string[],
+): boolean {
+	return keys.every((key) => (row[key] ?? null) === (existing[key] ?? null));
+}
+
+function tableHasColumn(
+	db: Database.Database,
+	table: string,
+	column: string,
+): boolean {
+	return (
+		db.pragma(`table_info(${table})`) as { readonly name: string }[]
+	).some((row) => row.name === column);
+}
+
+function reuseOrCopyAsset(
+	db: Database.Database,
+	table: string,
+	row: RawSqlRow,
+	contentKeys: readonly string[],
+	reuseByContent: boolean,
+): string {
+	const id = String(row.id);
+	const deletedFilter = tableHasColumn(db, table, "deleted_at")
+		? " AND deleted_at IS NULL"
+		: "";
+	const existing = db
+		.prepare(`SELECT * FROM ${table} WHERE id = ?${deletedFilter}`)
+		.get(id) as RawSqlRow | undefined;
+	if (existing !== undefined && hasSameContent(row, existing, contentKeys)) {
+		return id;
+	}
+	if (
+		existing !== undefined ||
+		db.prepare(`SELECT 1 FROM ${table} WHERE id = ?`).get(id)
+	) {
+		const newId = randomUUID();
+		insertRow(db, table, {
+			...row,
+			id: newId,
+			...(tableHasColumn(db, table, "deleted_at") ? { deleted_at: null } : {}),
+		});
+		return newId;
+	}
+	if (reuseByContent) {
+		const sameContent = db
+			.prepare(
+				`SELECT id FROM ${table} WHERE ${contentKeys.map((key) => `${key} IS ?`).join(" AND ")}${deletedFilter} ORDER BY updated_at DESC, id ASC LIMIT 1`,
+			)
+			.get(...contentKeys.map((key) => row[key] ?? null)) as
+			| { readonly id: string }
+			| undefined;
+		if (sameContent !== undefined) return sameContent.id;
+	}
+	insertRow(db, table, {
+		...row,
+		...(tableHasColumn(db, table, "deleted_at") ? { deleted_at: null } : {}),
+	});
+	return id;
 }
 
 function omitAutoId(row: RawSqlRow): RawSqlRow {
@@ -119,6 +216,11 @@ export function writeStoryPackDbSnapshot(
 		readonly titleOverride?: string;
 		readonly nodeIdMap: ReadonlyMap<string, string>;
 		readonly entityIdMap: ReadonlyMap<string, string>;
+		readonly mediaBlobContents?: ReadonlyMap<string, Uint8Array>;
+		readonly mediaBlobWriter?: (input: NewMediaBlobInput) => {
+			readonly created: boolean;
+			readonly absolutePath: string;
+		};
 		readonly onNodeInserted?: (node: TimelineNode) => void;
 	},
 ): {
@@ -145,6 +247,59 @@ export function writeStoryPackDbSnapshot(
 		eventIdMap.set(String(row.id), randomUUID());
 	}
 
+	const mediaIdMap = new Map<string, string>();
+	const mediaBlobContents =
+		options.mediaBlobContents ?? snapshot.mediaBlobContents;
+	for (const blob of snapshot.mediaBlobs ?? []) {
+		const content =
+			mediaBlobContents?.get(String(blob.id)) ??
+			mediaBlobContents?.get(String(blob.sha256));
+		if (content === undefined) {
+			throw new Error(`故事包缺少媒体内容：${String(blob.id)}`);
+		}
+		if (options.mediaBlobWriter === undefined) {
+			throw new Error("导入故事包媒体内容时必须提供 mediaBlobWriter");
+		}
+		const sha256 = createHash("sha256").update(content).digest("hex");
+		if (sha256 !== blob.sha256) {
+			throw new Error(`故事包媒体内容校验失败：${String(blob.id)}`);
+		}
+		options.mediaBlobWriter({
+			id: String(blob.id),
+			content,
+			mimeType: String(blob.mime_type),
+			kind: blob.kind as NewMediaBlobInput["kind"],
+			filename:
+				typeof blob.filename === "string" && blob.filename.length > 0
+					? blob.filename
+					: undefined,
+		});
+		const saved = db
+			.prepare("SELECT id FROM media_blobs WHERE sha256 = ?")
+			.get(sha256) as { readonly id: string } | undefined;
+		if (saved === undefined) {
+			throw new Error(`媒体写入后读取失败：${String(blob.id)}`);
+		}
+		mediaIdMap.set(String(blob.id), saved.id);
+		mediaIdMap.set(sha256, saved.id);
+	}
+
+	let cardId = snapshot.story.cardId ?? null;
+	const boundCharacterCard = snapshot.boundCharacterCard;
+	if (boundCharacterCard !== undefined && boundCharacterCard !== null) {
+		const sourceAvatarId = boundCharacterCard.avatar_media_id;
+		const avatarMediaId =
+			typeof sourceAvatarId === "string"
+				? (mediaIdMap.get(sourceAvatarId) ?? sourceAvatarId)
+				: sourceAvatarId;
+		cardId = reuseOrCopyAsset(
+			db,
+			"character_cards",
+			{ ...boundCharacterCard, avatar_media_id: avatarMediaId },
+			CHARACTER_CARD_CONTENT_KEYS,
+			false,
+		);
+	}
 	// 1. 先创建故事记录（head_node_id 暂置 NULL，插入节点后再更新，满足 FK 与 stories_head_same_story）。
 	db.prepare(
 		"INSERT INTO stories (id, title, created_at, card_id, head_node_id, head_revision, archived_at) VALUES (?, ?, ?, ?, NULL, ?, ?)",
@@ -152,17 +307,32 @@ export function writeStoryPackDbSnapshot(
 		newStoryId,
 		title,
 		createdAt,
-		snapshot.story.cardId ?? null,
+		cardId,
 		snapshot.story.headRevision,
 		snapshot.story.archivedAt,
 	);
 
-	// 4. 全局设定书使用新 id，避免覆盖目标库已有资产；绑定关系随后重映射。
+	for (const row of snapshot.globalRegexScripts ?? []) {
+		reuseOrCopyAsset(
+			db,
+			"global_regex_scripts",
+			row,
+			GLOBAL_REGEX_CONTENT_KEYS,
+			false,
+		);
+	}
+
+	// 4. 全局设定书按内容复用，冲突时创建副本；绑定关系随后重映射。
 	const lorebookIdMap = new Map<string, string>();
 	for (const row of snapshot.boundGlobalLorebooks ?? []) {
-		const newId = randomUUID();
-		lorebookIdMap.set(String(row.id), newId);
-		insertRow(db, "global_lorebooks", { ...row, id: newId });
+		const reusedId = reuseOrCopyAsset(
+			db,
+			"global_lorebooks",
+			row,
+			GLOBAL_LOREBOOK_CONTENT_KEYS,
+			true,
+		);
+		lorebookIdMap.set(String(row.id), reusedId);
 	}
 	for (const link of snapshot.storyLorebookLinks ?? []) {
 		const lorebookId = lorebookIdMap.get(String(link.lorebook_id));
@@ -370,7 +540,15 @@ export function writeStoryPackDbSnapshot(
 		});
 	}
 	for (const media of snapshot.storyMedia) {
-		insertRow(db, "story_media", { ...media, story_id: newStoryId });
+		const fileName = media.file_name;
+		insertRow(db, "story_media", {
+			...media,
+			story_id: newStoryId,
+			file_name:
+				typeof fileName === "string"
+					? (mediaIdMap.get(fileName) ?? fileName)
+					: fileName,
+		});
 	}
 
 	// 7. 节点附属数据。
@@ -614,6 +792,7 @@ export function writeStoryPackDbSnapshot(
 				: rawTarget;
 		insertRow(db, "player_edits", {
 			...omitAutoId(edit),
+			...(Object.hasOwn(edit, "sync_uid") ? { sync_uid: randomUUID() } : {}),
 			story_id: newStoryId,
 			node_id: remapVal(options.nodeIdMap, edit.node_id),
 			target,
@@ -682,11 +861,47 @@ export function writeStoryPackDbSnapshot(
 		snapshot.sandboxStorage.length > 0 &&
 		tableExists(db, "sandbox_storage")
 	) {
+		const columns = new Set(
+			(
+				db.pragma("table_info(sandbox_storage)") as { readonly name: string }[]
+			).map((column) => column.name),
+		);
+		const optionalColumns = ["scope_kind", "node_id", "script_id"] as const;
+		const insertedColumns = optionalColumns.filter((column) =>
+			columns.has(column),
+		);
 		const stmt = db.prepare(
-			"INSERT OR REPLACE INTO sandbox_storage (story_id, scope, key, value, updated_at) VALUES (?, ?, ?, ?, ?)",
+			`INSERT OR REPLACE INTO sandbox_storage (story_id, scope, ${insertedColumns.length > 0 ? `${insertedColumns.join(", ")}, ` : ""}key, value, updated_at) VALUES (?, ?, ${insertedColumns.map(() => "?").join(", ")}${insertedColumns.length > 0 ? ", " : ""}?, ?, ?)`,
 		);
 		for (const item of snapshot.sandboxStorage) {
-			stmt.run(newStoryId, item.scope, item.key, item.value, item.updatedAt);
+			const scopeKind = item.scopeKind ?? item.scope;
+			if (!isSandboxStorageScope(scopeKind) || scopeKind !== item.scope) {
+				throw new Error(`故事包沙箱存储 scope 不合法：${item.scope}`);
+			}
+			const nodeId =
+				typeof item.nodeId === "string"
+					? (options.nodeIdMap.get(item.nodeId) ?? item.nodeId)
+					: null;
+			if (
+				(scopeKind === "message" && nodeId === null) ||
+				(scopeKind === "script" &&
+					(typeof item.scriptId !== "string" || item.scriptId.length === 0))
+			) {
+				throw new Error(`故事包沙箱存储缺少归属：${item.scope}/${item.key}`);
+			}
+			const values: Record<string, string | null> = {
+				scope_kind: scopeKind,
+				node_id: nodeId,
+				script_id: typeof item.scriptId === "string" ? item.scriptId : null,
+			};
+			stmt.run(
+				newStoryId,
+				item.scope,
+				...insertedColumns.map((column) => values[column]),
+				item.key,
+				item.value,
+				item.updatedAt,
+			);
 		}
 	}
 

@@ -15,6 +15,7 @@ import type { GlobalLorebooksRepo } from "./repos/global-lorebooks.js";
 import type { GlobalRegexRepo } from "./repos/global-regex.js";
 import type { LedgerRepo } from "./repos/ledger.js";
 import type { LoreRepo } from "./repos/lore.js";
+import type { MediaBlobsRepo } from "./repos/media-blobs.js";
 import type { MemoryRepo } from "./repos/memory.js";
 import type { NodesRepo } from "./repos/nodes.js";
 import type { OpeningsRepo } from "./repos/openings.js";
@@ -56,6 +57,7 @@ export interface Repos {
 	readonly characterCards: CharacterCardsRepo;
 	readonly globalLorebooks: GlobalLorebooksRepo;
 	readonly globalRegex: GlobalRegexRepo;
+	readonly mediaBlobs: MediaBlobsRepo;
 	readonly writingPresets: WritingPresetsRepo;
 	readonly usage: UsageRepo;
 }
@@ -415,5 +417,14 @@ export type StoryStoreMethods = Pick<
 		| "createGlobalRegexScript"
 		| "updateGlobalRegexScript"
 		| "deleteGlobalRegexScript"
+	> &
+	Pick<
+		MediaBlobsRepo,
+		| "putMediaBlob"
+		| "getMediaBlob"
+		| "getMediaBlobBySha256"
+		| "listMediaBlobsByIds"
+		| "deleteMediaBlob"
+		| "readMediaBlobContent"
 	> &
 	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;
