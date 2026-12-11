@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `92516ffb45dd2df72d18133962697f3eca45b11a`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
+- **Sync base commit:** `fe42676b38d707cfac7ee33cbd94a7ec34afdea4`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
@@ -82,7 +82,7 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
    - `routes-next.ts:307` checks `result.status !== "committed" && stream.signal.aborted` so an already-committed SQLite transaction is never falsely reported as `"aborted"`.
 3. **`NoDrainDuringStagingReplay` (background scheduler overlap — FIXED):**
    - `TurnCoordinator.isStoryBusy` (`turns.ts:121-123`) checks `this.#hub.isActive(storyId) || this.replay.isActive(storyId)` and is wired into `BackgroundScheduler` (`server.ts:281`).
-   - Defense in depth: `drainBackgroundJobs` (`drain.ts:221-226`) also yields whenever `store.getActiveStagingReplay(storyId) !== null`, and `BackgroundScheduler.#startPump` (`background.ts:142-152`) guards against synchronous skip completion wedging `#pump`.
+   - Defense in depth: `drainBackgroundJobs` (`drain.ts:221-226`) also yields whenever `store.getActiveStagingReplay(storyId) !== null`, and `BackgroundScheduler.#startPump` (`background.ts:144-154`) guards against synchronous skip completion wedging `#pump`.
 4. **`NoTurnOverlapWithReplay` (turn/replay mutual exclusion — FIXED):**
    - `TurnCoordinator.beginSession` and `begin` (`turns.ts:133-150`) reject foreground turns when `this.replay.isActive(storyId)` is true.
    - `TurnCoordinator.beginReplay` (`turns.ts:153-162`, called from `routes-next.ts:270`) synchronously rejects replay start when `this.#hub.isActive(storyId)` is true, closing the TOCTOU window across `await backgroundClient` and `await scopeManager.getScope`.
@@ -107,4 +107,4 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
 ## Scope, Bounds & What Is Not Covered
 
 - **Verified within bounds:** 1 story, 2 committed floors (`N1 -> N2`), 1 ledger path (`mvu.hp`), at most 1 LLM replay (`gen 0 -> 1`), 1 foreground turn (`headRev 1 -> 2`), 1 player edit+lock (`N1` or `N2`), 1 background drain step, and 1 abort request. TLC exhaustively checks all 388 distinct reachable states (732 states generated) in this scope with 0 errors.
-- **Not covered by this model:** multi-generation chains (`gen >= 2`), `memory_events` / `scene_logs` / `replay_stale_branches` sibling-branch invalidation, process crash recovery (`markInterruptedReplayRuns`), online database restore (guarded separately in `routes-backup.ts:246,419` against active `turns.replay` & `turns.correct`), and LLM output parsing/validation.
+- **Not covered by this model:** multi-generation chains (`gen >= 2`), `memory_events` / `scene_logs` / `replay_stale_branches` sibling-branch invalidation, process crash recovery (`markInterruptedReplayRuns`), online database restore (guarded separately in `routes-backup.ts:250-251,417-418` against active `turns.replay` & `turns.correct`), `migrations-v100.ts` v104 one-shot `player_edits_immutable` trigger drop/backfill/rebuild migration, and LLM output parsing/validation.

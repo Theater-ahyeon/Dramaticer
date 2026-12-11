@@ -45,7 +45,7 @@ Keep implementation details out of the map. Name only user paths, stable handles
 - [Library shelf & authentication](./library-and-auth.md) covers password login/rejection, empty-DB welcome, 0-LLM demo story creation, blank story creation, cross-story search, soft-archive/restore, and logout.
 - [Play stage & turn execution](./play-and-turns.md) covers live SSE turn streaming, swipe candidate switching, immutable floor editing (I4), branch tree inspection, inspector cache sparkline, and read-only `dramaticer explain` CLI proof.
 - [Memory, ledger & relation graph](./memory-and-ledger.md) covers the five memory workbench tabs, relation graph inspection, inline ledger state edits with automatic player lock, and persistence across reload and SQLite.
-- [Direction & outline](./direction-and-outline.md) covers the two-column direction page (`想发生的` and `还没收的线`), inline edit auto-lock, manual lock toggling, and Play dock director synchronization.
-- [World lore & settings](./lore-and-settings.md) covers per-story worldbook / World Codex inspection, behavior-type filtering, isolated entry editing, disable/restore defaults, and global settings (`/settings`).
+- [Direction & outline](./direction-and-outline.md) covers the two-column direction page (`想发生的` and `开放伏笔 · 因果线`), inline edit auto-lock, manual lock toggling, and Play dock director synchronization.
+- [World lore & settings](./lore-and-settings.md) covers per-story worldbook / World Codex inspection, behavior-type filtering, import mode switching, isolated entry editing, disable/restore defaults, and the 3-group global settings page (`/settings`).
 
 Unmapped secondary surfaces (add via `/maintain-verification-skill` as needed): Worldsmith Studio (`/worldsmith`), Canon Novel Library (`/canon`), Story Preferences & Plugins (`/stories/:id/prefs`), In-App Assistant Drawer (`Ctrl+Shift+A`), Visual Stage / TTS, and Desktop/Android release smoke scripts.

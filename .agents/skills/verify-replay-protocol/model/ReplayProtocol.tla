@@ -2,7 +2,7 @@
 (*
  * Formal model of Dramaticer's Background Replay-from-Node and Concurrent Story State Protocol.
  *
- * Sync commit: ce5d24d57e0b4d54ee9c512b1613b13604081a6b
+ * Sync commit: fe42676b38d707cfac7ee33cbd94a7ec34afdea4
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
@@ -53,7 +53,7 @@ vars == <<
 
 Nodes == {"N1", "N2"}
 
-\* Ancestor lock semantics from SqlitePlayerEditsPort.listLockedStatePaths (player-edits-port.ts:156-166):
+\* Ancestor lock semantics from SqlitePlayerEditsPort.listLockedStatePaths (player-edits-port.ts:165-175):
 \* N1 is an ancestor of N2, so a lock at N1 locks both N1 and N2; a lock at N2 locks only N2.
 IsLockedAt(n) ==
     (playerLockedAt = "N1") \/ (playerLockedAt = "N2" /\ n = "N2")

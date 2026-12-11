@@ -112,10 +112,11 @@ node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs cli --run v
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs db --run verify-demo --sql "SELECT id, title FROM stories" --out db/stories.json
 ```
 
-**Responsive gotcha:** On mobile viewports (`width <= 520px`), several desktop top-bar buttons move behind overflow menus:
-- Branch tree, floor search, and reading preferences live inside `--role button --name "故事菜单"` (as `menuitem`).
-- Inspector, assistant, command palette, and shortcuts live inside `--role button --name "工具" --exact` (as `menuitem`).
-- The story Play dock opens via `--selector '.dockbtn'`.
+**Responsive & Book-Stage gotcha:**
+- On `/stories/:id/play`, Book-Stage immersive mode hides `nav.rail` on **both desktop and mobile**. Navigate from Play to Memory via `#dock` link `--role link --name "打开完整记忆 ›"`, or use direct `/stories/:id/{memory,outline,lore}` routes (where `nav.rail` is visible).
+- Branch Tree (`--role menuitem --name "打开分支树"`) lives inside `--role button --name "故事菜单"` on **both desktop and mobile** Play.
+- Inspector opens on Play via `Control+.` (desktop) or `--role button --name "故事菜单"` → `更多工具与管理` → `--role menuitem --name "解释这一楼"`; on non-Play mobile pages (`width <= 520px`, e.g. `/`, `/memory`, `/outline`, `/lore`, `/settings`), inspector/assistant/command palette live inside `--role button --name "工具" --exact` (as `menuitem`).
+- On mobile Play (`width <= 1040px`), the Play dock opens via `--selector '.dockbtn'`; on desktop Play, `#dock` may start collapsed on empty or card-frontend stories behind `--selector '.head-dock-toggle'` (`展开右栏`).
 
 ## Evidence
 
@@ -156,5 +157,5 @@ Start with [`features/README.md`](./features/README.md) to pick the journey matc
 - [`features/library-and-auth.md`](./features/library-and-auth.md) — login/logout, empty-DB welcome, 0-LLM demo story, blank story creation, cross-story search, archive & restore.
 - [`features/play-and-turns.md`](./features/play-and-turns.md) — live SSE turn streaming, swipe candidates, immutable floor edit (I4), branch tree, inspector cache sparkline, and `dramaticer explain` CLI.
 - [`features/memory-and-ledger.md`](./features/memory-and-ledger.md) — five memory workbench tabs, relation graph, inline ledger edit + player lock, and reload/DB persistence.
-- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — two-column direction page (`想发生的` / `还没收的线`), inline auto-lock, manual lock, and Play dock sync.
+- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — two-column direction page (`想发生的` / `开放伏笔 · 因果线`), inline auto-lock, manual lock, and Play dock sync.
 - [`features/lore-and-settings.md`](./features/lore-and-settings.md) — per-story lore editing, type filtering, disable/restore defaults, and global settings (`/settings`).

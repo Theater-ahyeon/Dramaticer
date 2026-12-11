@@ -115,6 +115,8 @@ function buildLocator(page, target = {}) {
 		});
 	} else if (target.selector !== undefined) {
 		locator = root.locator(target.selector);
+	} else if (target.within) {
+		locator = root;
 	} else {
 		locator = root.locator("body");
 	}
@@ -124,6 +126,18 @@ function buildLocator(page, target = {}) {
 		return locator.nth(target.index);
 	}
 	return locator;
+}
+
+async function readLocatorText(locator, options) {
+	try {
+		return await locator.innerText(options);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (message.includes("not an HTMLElement")) {
+			return (await locator.textContent(options)) ?? "";
+		}
+		throw error;
+	}
 }
 
 function resolveEvidencePath(evidenceDir, outPath) {
@@ -549,7 +563,7 @@ roles:
 						async () => {
 							const count = await loc.count();
 							if (count === 0) return { ok: false, detail: "count=0" };
-							const txt = await loc.first().innerText();
+							const txt = await readLocatorText(loc.first());
 							const matched =
 								matcher instanceof RegExp
 									? matcher.test(txt)
@@ -596,7 +610,7 @@ roles:
 			}
 			case "text": {
 				const loc = buildLocator(page, payload.target);
-				const text = await loc.innerText({ timeout });
+				const text = await readLocatorText(loc, { timeout });
 				return { text };
 			}
 			case "count": {
