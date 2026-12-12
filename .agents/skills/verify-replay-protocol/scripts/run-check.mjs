@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "5158b83e101ef3f439bc22c61beb695929ad1c3f";
+export const SYNC_COMMIT = "988c13cb1b797d5197880e724544f1004f40c4d8";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -41,7 +41,7 @@ export const COVERED_FILES = {
 	"packages/core/src/background/drain.ts":
 		"4a0ba85dcd8f0a4546feb0b28c45cc4d3a08c742b0644e8720e876db366550a7",
 	"packages/core/src/store/encrypted-sync.ts":
-		"3f7e2dd5d4b0ce65b57071fccd6b0053af0fc1009392735d6fe68dfe25c37453",
+		"7757448049bab1c140e170ea1741267de22a52d84f27922fd9a46cd9d8f26fc0",
 	"packages/server/src/memory-state-write.ts":
 		"d0b0c636a7cc2665fa541d48a8de13d7a3e3b598df692df50cfb96cad4d71ab6",
 	"packages/server/src/routes-next.ts":
@@ -51,7 +51,7 @@ export const COVERED_FILES = {
 	"packages/server/src/routes-wiki-diff.ts":
 		"5822d0cb6f09788cc9ee5c5cc95951b1d58093b7cc381a07be6b2ae3ba2a0843",
 	"packages/server/src/routes-sync.ts":
-		"c93b4944554e907f02638acae1da77838efb4c2b6138a3825ca6de478a0a1297",
+		"10913bab86c68bab15eb4803a0ae0d29f75ffb454882abc10d540d4a7a8a572e",
 	"packages/server/src/turns.ts":
 		"7fa1a40cabdc28fc1ec75c810dfb24bd7b14c8bfadba2d0afeb782f32f9544a4",
 	"packages/server/src/server.ts":

@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `5158b83e101ef3f439bc22c61beb695929ad1c3f`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
+- **Sync base commit:** `988c13cb1b797d5197880e724544f1004f40c4d8`（覆盖文件以 `scripts/run-check.mjs` 中的 SHA-256 哈希为准确认）。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
@@ -42,16 +42,16 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 | Property | Plain-Sentence Promise | User Harm if Broken | Status at Sync |
 |---|---|---|---|
-| `PlayerEditNeverLost` | Once a player edits and locks a ledger state value on floor `N1` or head `N2`, committed diffs and snapshots must keep the player's value (`playerVal`). | Silent loss of player-locked state edits (violates I12 / G5); background replay or unmaterialized sync overwrites/hides manual corrections. | **OPEN BUG (`W4-A 2d40345d` `SyncApplyDelta`)** |
+| `PlayerEditNeverLost` | Once a player edits and locks a ledger state value on floor `N1` or head `N2`, committed diffs and snapshots must keep the player's value (`playerVal`). | Silent loss of player-locked state edits (violates I12 / G5); background replay or unmaterialized sync overwrites/hides manual corrections. | **PASSES** |
 | `AbortOutcomeHonest` | The server must never commit a replay in SQLite while reporting to the client that the replay was aborted. | Split-brain state: UI tells user the replay was canceled while SQLite permanently flipped generations and marked sibling branches stale. | **PASSES** |
 | `NoDrainDuringStagingReplay` | `BackgroundScheduler` must not drain live settlement jobs on a story while an LLM replay is staging on that story. | Concurrent background LLM calls burn I11 budget and mutate live tables while replay is rebuilding the same story. | **PASSES** |
 | `NoTurnOverlapWithReplay` | A foreground turn and an LLM replay must not execute concurrently on the same story. | Wasted replay LLM calls, unexpected CAS failure mid-replay, or bypassed route busy check across async `await`. | **PASSES** |
 | `StagedWritesIsolatedOnFailure` | While a replay is staging or after it fails, committed reads must never see staged values, and finished runs must not leave a `'staging'` lock behind. | Uncommitted partial replay diffs corrupt live prompts/UI or permanently wedge future replays with HTTP 409. | **PASSES** |
 | `CasRejectsCommittedHeadChange` | An LLM replay cannot commit if `stories.head_revision` advanced after staging began (including via foreground turn or `BranchFromHere`). | Stale replay overwrites state across a branch switch or after new floors were appended. | **PASSES** |
-| `EditRevisionCasSafe` | D17 reverse `player_edit` undo (`EditRevisionCas`) must never mutate state on stale `expectedEditRevision` or during an active staging replay or foreground turn. | Stale undo silently reverts newer state edits or corrupts in-flight replay staging. | **OPEN BUG (`W4-A 2d40345d` `SyncApplyDelta`, live harness)** |
+| `EditRevisionCasSafe` | D17 reverse `player_edit` undo (`EditRevisionCas`) must never mutate state on stale `expectedEditRevision` or during an active staging replay or foreground turn. | Stale undo silently reverts newer state edits or corrupts in-flight replay staging. | **PASSES** |
 | `QueueNeverOverlapsReplay` | Queued follow-up turns (`QueueAutoSend`) only start after the active foreground turn finishes and are rejected if a staging replay holds `TurnCoordinator`. | Queued auto-send overlaps with staging replay, violating TurnCoordinator mutual exclusion. | **PASSES** |
 | `UndoPointerCasSafe` | D17 `Ctrl+Z` tree pointer move (`UndoPointerMove`) must never mutate `head_revision` on stale `expectedHeadRevision` or during an active turn or staging replay. | Stale undo jumps the story head across concurrent branch/turn progress. | **PASSES** |
-| `AdoptLockSafe` | Adopting a rewritten sibling + locking state (`AdoptAndLock`) is rejected during active staging replay and keeps `edit_revision` monotonically backed whenever a lock is active. | Adopting a rewrite + state lock races with staging replay or leaves unversioned locks. | **OPEN BUG (`W4-A 2d40345d` `SyncApplyDelta`)** |
+| `AdoptLockSafe` | Adopting a rewritten sibling + locking state (`AdoptAndLock`) is rejected during active staging replay and keeps `edit_revision` monotonically backed whenever a lock is active. | Adopting a rewrite + state lock races with staging replay or leaves unversioned locks. | **PASSES** |
 | `BurstFinalDrainSafe` | Coalesced group-chat / multi-floor `BurstFinal` drain only runs after the burst completes and never while a foreground turn or staging replay is active. | Mid-burst or overlapping drain wastes I11 budget and mutates live ledger during replay. | **PASSES** |
 
 ## How to Run
@@ -81,14 +81,11 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
 
 - Exits `0` only when all 6 protocol invariants hold in live compiled code against an isolated in-memory SQLite store (including write-time and commit-time watermark protection for `PlayerEditNeverLost`, final-floor abort honesty, server + core drain preemption, and bidirectional `TurnCoordinator` mutual exclusion).
 
-## Open Findings (Reproduced in TLC + Real Compiled Code)
-
-1. **`W4:SyncApplyDelta` (`AdoptLockSafe` / `EditRevisionCasSafe` / `PlayerEditNeverLost` — OPEN BUG introduced in `2d40345d` / `6809abe9`):**
-   - `packages/core/src/store/encrypted-sync.ts:608-640` (`applyEncryptedSyncDelta`) inserts remote `player_edits` rows directly via raw SQL `INSERT INTO player_edits (...)` without bumping `stories.edit_revision` and without materializing synced locked state edits into `state_diffs` / `state_snapshots`.
-   - `packages/server/src/routes-sync.ts:164-199` (`POST /api/sync/apply-delta`) also lacks a `turns.isStoryBusy` / `getActiveStagingReplay` guard (unlike `routes-backup.ts:250-251,417-418`).
-   - **Harm:** After syncing a locked `player_edits` row to another device, the lock is active with `edit_revision = 0` (breaking `AdoptLockSafe`), concurrent `appendReversePlayerEdit` calls holding a stale `expectedEditRevision` succeed instead of returning 409 `CasConflictError` (breaking `EditRevisionCasSafe`), and the synced locked value is invisible in `getStateSnapshot` until manually re-settled (breaking `PlayerEditNeverLost`).
-
 ## Resolved Findings (Fixed & Formally Verified)
+
+0. **`W4:SyncApplyDelta` (`AdoptLockSafe` / `EditRevisionCasSafe` / `PlayerEditNeverLost` — FIXED):**
+   - `applyEncryptedSyncDelta` (`packages/core/src/store/encrypted-sync.ts`) now checks `store.getActiveStagingReplay(sid)` atomically inside the transaction (throwing `ReplayConflictError`), bumps `stories.edit_revision` on every non-rejected `player_edits` insert, and materializes synced `state`/`pref` edits into `state_diffs` (invalidating `state_snapshots`) via `store.appendStateDiffs`.
+   - `POST /api/sync/apply-delta` (`packages/server/src/routes-sync.ts`) now rejects with HTTP `409` whenever `turns.hasAnyActive()`, `turns.replay.hasAnyActive()`, `turns.correct.hasAnyActive()`, or `ReplayConflictError` triggers.
 
 1. **`PlayerEditNeverLost` (I12 / G5 — FIXED):**
    - `applyPlayerDiffEdit` (`edits/index.ts:184-192`) and `applyMemoryStateWrite` (`memory-state-write.ts:21-25`) now reject state edits, locks, and unlocks with `ReplayConflictError` (HTTP 409) whenever `store.getActiveStagingReplay(storyId) !== null`.

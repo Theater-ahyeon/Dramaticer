@@ -1,4 +1,5 @@
-export const title = "Dramaticer Background Replay and Concurrent Story State (D19)";
+export const title =
+	"Dramaticer Background Replay and Concurrent Story State (D19)";
 
 export const colors = {
 	idle: "blue",
@@ -109,7 +110,7 @@ export function step(action, _from, to) {
 		case "BurstFinal":
 			return "coalesced burstFinal background drain runs";
 		case "SyncApplyDelta":
-			return "apply encrypted sync delta (inserts locked player_edit without editRev bump)";
+			return "apply encrypted sync delta (CAS/replay guarded, bumps editRev & materializes lock)";
 		case "Done":
 			return null;
 		default:

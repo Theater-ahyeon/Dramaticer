@@ -4,7 +4,7 @@
  * (including W2-D / D19 concurrent actions: BranchFromHere, QueueAutoSend, AdoptAndLock,
  * UndoPointerMove, EditRevisionCas, and BurstFinal).
  *
- * Sync commit: 5158b83e101ef3f439bc22c61beb695929ad1c3f
+ * Sync commit: 988c13cb1b797d5197880e724544f1004f40c4d8
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
@@ -627,23 +627,33 @@ BurstFinal ==
 
 \* -------------------------------------------------------------------------
 \* W4-A: SyncApplyDelta (POST /api/sync/apply-delta -> applyEncryptedSyncDelta)
-\* Code: routes-sync.ts:164-199 (no turns.isStoryBusy / getActiveStagingReplay guard)
-\*       + encrypted-sync.ts:608-640 (raw INSERT INTO player_edits with locked=1
-\*         WITHOUT bumping stories.edit_revision and WITHOUT materializing state_diffs/snapshots)
-\* Introduced in commit 2d40345d (merge 6809abe9).
+\* Code: routes-sync.ts:165-177 (409 guard when turns / turns.replay / turns.correct active)
+\*       + encrypted-sync.ts (atomic assertNoActiveReplay ReplayConflictError guard,
+\*         edit_revision bump, and state_diffs/snapshot materialization via appendStateDiffs).
 \* -------------------------------------------------------------------------
 SyncApplyDelta ==
     /\ ~syncApplyUsed
-    /\ d19OpsUsed < MaxD19Ops
-    /\ syncApplyUsed' = TRUE
-    /\ d19OpsUsed' = d19OpsUsed + 1
-    /\ playerLockedAt' = IF playerLockedAt = "N1" THEN "N1" ELSE "N2"
-    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, editRev, turnActive, turnSource, turnStarted, playerEditUsed,
-                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed,
-                   queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+    /\ ~turnActive
+    /\ IF replayRunStatus = "staging"
+       THEN \* Rejected atomically with ReplayConflictError / HTTP 409 during staging replay
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ editRev < MaxEditRev
+            /\ syncApplyUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ editRev' = editRev + 1
+            /\ playerLockedAt' = IF playerLockedAt = "N1" THEN "N1" ELSE "N2"
+            /\ IF EffectiveGen("N2") = 1
+               THEN /\ diff1' = [diff1 EXCEPT !["N2"] = "playerVal"]
+                    /\ diff0' = diff0
+               ELSE /\ diff0' = [diff0 EXCEPT !["N2"] = "playerVal"]
+                    /\ diff1' = diff1
+            /\ persistedSnapN2' = "playerVal"
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           headRev, turnActive, turnSource, turnStarted, playerEditUsed,
+                           stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* Terminal stutter to avoid spurious deadlock on completed runs.
 Done ==
