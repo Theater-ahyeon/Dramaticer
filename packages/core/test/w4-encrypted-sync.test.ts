@@ -406,7 +406,9 @@ describe("W4-A sync_oplog v108 与端到端加密增量同步", () => {
 			const gen = storeB.allocateNextGeneration(s.id);
 			storeB.createReplayRun({
 				storyId: s.id,
+				branchPathHash: "hash-sync-test",
 				startNodeId: n1.id,
+				endNodeId: n2.id,
 				replayGeneration: gen,
 				mode: "llm",
 			});

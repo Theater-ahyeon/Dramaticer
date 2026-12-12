@@ -156,7 +156,9 @@ describe("W4-A /api/sync 端到端加密增量同步路由", () => {
 		const gen = nodeB.store.allocateNextGeneration(story.id);
 		nodeB.store.createReplayRun({
 			storyId: story.id,
+			branchPathHash: "hash-route-sync-test",
 			startNodeId: f1.id,
+			endNodeId: f1.id,
 			replayGeneration: gen,
 			mode: "llm",
 		});

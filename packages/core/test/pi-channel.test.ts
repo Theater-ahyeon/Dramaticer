@@ -17,7 +17,9 @@ afterEach(async () => {
 	while (servers.length > 0) {
 		const srv = servers.pop();
 		if (srv) {
-			await new Promise<void>((resolve) => srv.close(() => resolve()));
+			const closed = new Promise<void>((resolve) => srv.close(() => resolve()));
+			srv.closeAllConnections();
+			await closed;
 		}
 	}
 });
