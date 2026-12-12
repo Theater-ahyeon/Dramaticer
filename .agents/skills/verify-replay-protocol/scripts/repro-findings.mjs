@@ -43,9 +43,11 @@ const turnsUrl = pathToFileURL(
 const {
 	StoryStore,
 	appendReversePlayerEdit,
+	applyEncryptedSyncDelta,
 	drainBackgroundJobs,
 	editNodeKeepDownstream,
 	editState,
+	exportEncryptedSyncDelta,
 	isCasConflictError,
 	isReplayConflictError,
 	replayBackgroundFromNode,
@@ -1127,6 +1129,100 @@ async function checkD19BurstFinal() {
 	};
 }
 
+/** W4-A Finding: SyncApplyDelta inserts locked player_edits without bumping edit_revision or materializing state_diffs. */
+async function checkW4SyncApplyDelta() {
+	const storeA = StoryStore.open(":memory:");
+	const storeB = StoryStore.open(":memory:");
+	try {
+		const story = storeA.createStory({ title: "Sync ApplyDelta Formal Check" });
+		const n1 = storeA.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "user",
+			raw: "同步校验一楼",
+		});
+		const n2 = storeA.appendNode({
+			storyId: story.id,
+			parentId: n1.id,
+			role: "assistant",
+			raw: "同步校验二楼",
+		});
+		storeA.setHead(story.id, n2.id);
+
+		const delta1 = exportEncryptedSyncDelta(storeA, { passphrase: "secret" });
+		applyEncryptedSyncDelta(storeB, {
+			passphrase: "secret",
+			envelope: delta1.envelope,
+		});
+
+		// Device A edits & locks ["mvu","hp"] = 99 -> syncs delta2 to Device B
+		editState(storeA, story.id, n2.id, ["mvu", "hp"], 99);
+		const delta2 = exportEncryptedSyncDelta(storeA, {
+			passphrase: "secret",
+			sinceSeq: delta1.summary.toSeq,
+		});
+		const res2 = applyEncryptedSyncDelta(storeB, {
+			passphrase: "secret",
+			envelope: delta2.envelope,
+		});
+		const editRevAfterLockedSync = storeB.getEditRevision(story.id);
+		const lockedPathsAfterSync = storeB.ports.playerEdits.listLockedStatePaths(
+			story.id,
+			n2.id,
+		);
+		const snapshotHpAfterSync =
+			storeB.getStateSnapshot(n2.id).state?.mvu?.hp ?? null;
+
+		// Device B makes a local edit (editRev = 1), receives another remote player_edit (delta3),
+		// then attempts reverse undo with stale expectedEditRevision = 1 -> must fail with CasConflictError!
+		const localEditB = editState(storeB, story.id, n2.id, ["mvu", "mp"], 50);
+		const revBeforeDelta3 = storeB.getEditRevision(story.id);
+		editState(storeA, story.id, n2.id, ["mvu", "hp"], 42);
+		const delta3 = exportEncryptedSyncDelta(storeA, {
+			passphrase: "secret",
+			sinceSeq: delta2.summary.toSeq,
+		});
+		applyEncryptedSyncDelta(storeB, {
+			passphrase: "secret",
+			envelope: delta3.envelope,
+		});
+		const revAfterDelta3 = storeB.getEditRevision(story.id);
+		let staleUndoRejectedByCas = false;
+		try {
+			appendReversePlayerEdit(storeB, {
+				storyId: story.id,
+				editId: localEditB.id,
+				expectedEditRevision: revBeforeDelta3,
+			});
+		} catch (error) {
+			staleUndoRejectedByCas = isCasConflictError(error);
+		}
+
+		const adoptLockBackedByRev =
+			lockedPathsAfterSync.length > 0 && editRevAfterLockedSync >= 1;
+		const lockedValueMaterialized = snapshotHpAfterSync === 99;
+		const holds =
+			res2.playerEditsInserted === 1 &&
+			adoptLockBackedByRev &&
+			lockedValueMaterialized &&
+			revAfterDelta3 > revBeforeDelta3 &&
+			staleUndoRejectedByCas;
+		return {
+			property: "W4:SyncApplyDelta(AdoptLockSafe/EditRevisionCasSafe/PlayerEditNeverLost)",
+			holds,
+			editRevAfterLockedSync,
+			lockedPathsCount: lockedPathsAfterSync.length,
+			snapshotHpAfterSync,
+			revBeforeDelta3,
+			revAfterDelta3,
+			staleUndoRejectedByCas,
+		};
+	} finally {
+		storeA.close();
+		storeB.close();
+	}
+}
+
 const assertAllFixed = process.argv.includes("--assert-all-fixed");
 
 const guards = [
@@ -1146,6 +1242,7 @@ const findings = [
 	await checkD19QueueAutoSend(),
 	await checkD19AdoptAndLock(),
 	await checkD19BurstFinal(),
+	await checkW4SyncApplyDelta(),
 ];
 
 console.log(JSON.stringify({ guards, findings }, null, 2));

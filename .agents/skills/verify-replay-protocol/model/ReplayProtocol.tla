@@ -4,7 +4,7 @@
  * (including W2-D / D19 concurrent actions: BranchFromHere, QueueAutoSend, AdoptAndLock,
  * UndoPointerMove, EditRevisionCas, and BurstFinal).
  *
- * Sync commit: c70d798bef3ec681c87510891bd4dd332456bafa
+ * Sync commit: 5158b83e101ef3f439bc22c61beb695929ad1c3f
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
@@ -13,12 +13,15 @@
  *   - packages/core/src/store/repos/replay.ts (ReplayRepo.commitReplayRun, failReplayRun)
  *   - packages/core/src/edits/index.ts (appendReversePlayerEdit editRevision CAS, applyPlayerDiffEdit active-staging ReplayConflictError guard, editState)
  *   - packages/core/src/background/drain.ts (drainBackgroundJobs isStoryBusy & getActiveStagingReplay preemption)
+ *   - packages/core/src/store/encrypted-sync.ts (applyEncryptedSyncDelta direct player_edits/stories writes)
  *   - packages/server/src/memory-state-write.ts (applyMemoryStateWrite active-staging ReplayConflictError guard)
  *   - packages/server/src/routes-next.ts (POST /background/replay via turns.beginReplay, honest post-commit abort check, /background/replay/abort)
  *   - packages/server/src/routes-rp-actions.ts (handleEditKeepDownstream & handleUndoEdit isStoryBusy + CAS guards)
+ *   - packages/server/src/routes-wiki-diff.ts (POST /import/wiki-diff -> editState active-staging ReplayConflictError guard)
+ *   - packages/server/src/routes-sync.ts (POST /api/sync/apply-delta -> applyEncryptedSyncDelta)
  *   - packages/server/src/turns.ts (TurnCoordinator.isActive, isStoryBusy, beginSession, begin, beginReplay)
  *   - packages/server/src/server.ts (BackgroundScheduler isStoryBusy: turns.isStoryBusy)
- *   - packages/server/src/background.ts (BackgroundScheduler.#startPump & #runQueue)
+ *   - packages/server/src/background.ts (BackgroundScheduler.#startPump & #runQueue fair-bucket rotation)
  *
  * Scope and bounds:
  *   - Single story with initial committed 2-floor path N1 -> N2 (headRev = 1, editRev = 0).
@@ -63,6 +66,7 @@ VARIABLES
     adoptUsed,            \* Bound: at most 1 AdoptAndLock
     undoPointerUsed,      \* Bound: at most 1 UndoPointerMove
     editUndoUsed,         \* Bound: at most 1 EditRevisionCas
+    syncApplyUsed,        \* Bound: at most 1 W4-A SyncApplyDelta
     editRevCasViolation,  \* True if EditRevisionCas mutated state on stale editRev or active staging replay/turn
     undoPointerViolation, \* True if UndoPointerMove mutated headRev on stale expectedHeadRev or active turn/replay
     adoptViolatedReplay,  \* True if AdoptAndLock mutated state during active staging replay
@@ -74,12 +78,12 @@ vars == <<
     headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
     diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
     drainRanDuringReplay, drainUsed,
-    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
     editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
 >>
 
 d19Vars == <<
-    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+    d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
     editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
 >>
 
@@ -136,6 +140,7 @@ TypeOK ==
     /\ adoptUsed \in BOOLEAN
     /\ undoPointerUsed \in BOOLEAN
     /\ editUndoUsed \in BOOLEAN
+    /\ syncApplyUsed \in BOOLEAN
     /\ editRevCasViolation \in BOOLEAN
     /\ undoPointerViolation \in BOOLEAN
     /\ adoptViolatedReplay \in BOOLEAN
@@ -170,6 +175,7 @@ Init ==
     /\ adoptUsed = FALSE
     /\ undoPointerUsed = FALSE
     /\ editUndoUsed = FALSE
+    /\ syncApplyUsed = FALSE
     /\ editRevCasViolation = FALSE
     /\ undoPointerViolation = FALSE
     /\ adoptViolatedReplay = FALSE
@@ -426,7 +432,7 @@ BranchFromHere ==
                    editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
-                   queuedMsg, burstState, adoptUsed, undoPointerUsed, editUndoUsed,
+                   queuedMsg, burstState, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* -------------------------------------------------------------------------
@@ -444,7 +450,7 @@ QueueMessage ==
                    headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
-                   burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 QueueAutoSend ==
@@ -464,7 +470,7 @@ QueueAutoSend ==
                    editRev, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
-                   d19OpsUsed, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   d19OpsUsed, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, burstDrainedUnsafe>>
 
 \* -------------------------------------------------------------------------
@@ -498,7 +504,7 @@ AdoptAndLock ==
             /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
                            turnActive, turnSource, turnStarted, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
-                           queuedMsg, burstState, branchUsed, undoPointerUsed, editUndoUsed,
+                           queuedMsg, burstState, branchUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                            editRevCasViolation, undoPointerViolation, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* -------------------------------------------------------------------------
@@ -523,7 +529,7 @@ UndoPointerMove(expectedRev) ==
                            editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                            diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                            drainRanDuringReplay, drainUsed,
-                           queuedMsg, burstState, branchUsed, adoptUsed, editUndoUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, editUndoUsed, syncApplyUsed,
                            editRevCasViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* -------------------------------------------------------------------------
@@ -563,7 +569,7 @@ EditRevisionCas(expectedRev) ==
             /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
                            headRev, turnActive, turnSource, turnStarted, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
-                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, syncApplyUsed,
                            undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* -------------------------------------------------------------------------
@@ -585,7 +591,7 @@ BurstStep ==
                    editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
-                   queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 BurstComplete ==
@@ -595,7 +601,7 @@ BurstComplete ==
                    headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
-                   d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 BurstFinal ==
@@ -616,8 +622,28 @@ BurstFinal ==
             /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
                            headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainUsed,
-                           d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                           d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
                            editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay>>
+
+\* -------------------------------------------------------------------------
+\* W4-A: SyncApplyDelta (POST /api/sync/apply-delta -> applyEncryptedSyncDelta)
+\* Code: routes-sync.ts:164-199 (no turns.isStoryBusy / getActiveStagingReplay guard)
+\*       + encrypted-sync.ts:608-640 (raw INSERT INTO player_edits with locked=1
+\*         WITHOUT bumping stories.edit_revision and WITHOUT materializing state_diffs/snapshots)
+\* Introduced in commit 2d40345d (merge 6809abe9).
+\* -------------------------------------------------------------------------
+SyncApplyDelta ==
+    /\ ~syncApplyUsed
+    /\ d19OpsUsed < MaxD19Ops
+    /\ syncApplyUsed' = TRUE
+    /\ d19OpsUsed' = d19OpsUsed + 1
+    /\ playerLockedAt' = IF playerLockedAt = "N1" THEN "N1" ELSE "N2"
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
 
 \* Terminal stutter to avoid spurious deadlock on completed runs.
 Done ==
@@ -651,6 +677,7 @@ Next ==
     \/ BurstStep
     \/ BurstComplete
     \/ BurstFinal
+    \/ SyncApplyDelta
     \/ Done
 
 Spec == Init /\ [][Next]_vars

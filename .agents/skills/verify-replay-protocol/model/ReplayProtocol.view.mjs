@@ -108,6 +108,8 @@ export function step(action, _from, to) {
 			return "group-chat burst completes (awaiting coalesced drain)";
 		case "BurstFinal":
 			return "coalesced burstFinal background drain runs";
+		case "SyncApplyDelta":
+			return "apply encrypted sync delta (inserts locked player_edit without editRev bump)";
 		case "Done":
 			return null;
 		default:
