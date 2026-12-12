@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type EncryptedSyncEnvelope,
+	ReplayConflictError,
 	SyncDecryptionError,
 	applyEncryptedSyncDelta,
 	captureLocalSyncOplog,
@@ -163,6 +164,17 @@ export async function handleSyncRoute(
 
 	if (action === "apply-delta") {
 		requireMethod(method, ["POST"]);
+		if (
+			options.turns.hasAnyActive() ||
+			options.turns.replay.hasAnyActive() ||
+			options.turns.correct.hasAnyActive()
+		) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"当前仍有正在进行的写作回合、重放或改写，请等待完成后再合并同步增量包",
+			);
+		}
 		const raw = await readJsonBody(req, options.maxJsonBodyBytes);
 		if (
 			!isJsonObject(raw) ||
@@ -189,6 +201,9 @@ export async function handleSyncRoute(
 			sendJson(res, 200, body);
 			return true;
 		} catch (error) {
+			if (error instanceof ReplayConflictError) {
+				throw new HttpError(409, "conflict", error.message);
+			}
 			if (error instanceof SyncDecryptionError) {
 				throw new HttpError(400, "bad_request", error.message, {
 					code: error.code,

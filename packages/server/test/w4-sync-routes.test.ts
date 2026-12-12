@@ -128,4 +128,44 @@ describe("W4-A /api/sync 端到端加密增量同步路由", () => {
 		expect(appliedAgain.summary.applied).toBe(0);
 		expect(appliedAgain.summary.skipped).toBeGreaterThanOrEqual(3);
 	});
+
+	it("存在活跃重放暂存态时 POST /api/sync/apply-delta 返回 409 冲突", async () => {
+		const nodeA = await startSyncNode("conflict-a");
+		const nodeB = await startSyncNode("conflict-b");
+		const story = nodeA.store.createStory({ title: "重放互斥校验" });
+		const f1 = nodeA.store.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "assistant",
+			raw: "首楼",
+		});
+		const passphrase = "conflict-pass";
+		const exp1 = await fetch(`${nodeA.origin}/api/sync/export-delta`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passphrase, sinceSeq: 0 }),
+		});
+		const { envelope: env1 } = (await exp1.json()) as SyncExportDeltaResponse;
+		const app1 = await fetch(`${nodeB.origin}/api/sync/apply-delta`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passphrase, envelope: env1 }),
+		});
+		expect(app1.status).toBe(200);
+
+		const gen = nodeB.store.allocateNextGeneration(story.id);
+		nodeB.store.createReplayRun({
+			storyId: story.id,
+			startNodeId: f1.id,
+			replayGeneration: gen,
+			mode: "llm",
+		});
+
+		const blocked = await fetch(`${nodeB.origin}/api/sync/apply-delta`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ passphrase, envelope: env1 }),
+		});
+		expect(blocked.status).toBe(409);
+	});
 });

@@ -67,29 +67,17 @@ const FORBIDDEN_KEY_RE =
 const FORBIDDEN_VAL_RE =
 	/(?:^|[\s"'`=:])(sk-[A-Za-z0-9_-]{16,}|sk-ant-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|(?:OPENAI|ANTHROPIC|GEMINI|DEEPSEEK|OPENROUTER)_API_KEY\s*=|DRAMATICER_SERVER_PASSWORD\s*=)/i;
 
-export const SYNC_ALLOWED_TABLES: ReadonlySet<string> = new Set([
-	"media_blobs",
-	"stories",
-	"nodes",
-	"player_edits",
-	"character_profiles",
-	"lore_libraries",
-	"lore_library_links",
-	"text_transforms",
-	"story_cast_members",
-]);
-
 export function formatHlc(ts: HlcTimestamp): string {
 	const ms = Math.max(0, Math.floor(ts.physicalMs));
 	const logical = Math.max(0, Math.min(9999, Math.floor(ts.logical)));
 	const device = ts.deviceId.trim();
-	if (device.length === 0) throw new Error("HLC deviceId 不能为空");
+	if (!device) throw new Error("HLC deviceId 不能为空");
 	return `${String(ms).padStart(16, "0")}-${String(logical).padStart(4, "0")}-${device}`;
 }
 
 export function parseHlc(hlc: string): HlcTimestamp {
 	const m = HLC_RE.exec(hlc.trim());
-	if (m === null) throw new Error(`非法 HLC 格式：${hlc}`);
+	if (!m) throw new Error(`非法 HLC 格式：${hlc}`);
 	return {
 		physicalMs: Number.parseInt(m[1] ?? "0", 10),
 		logical: Number.parseInt(m[2] ?? "0", 10),
@@ -97,9 +85,8 @@ export function parseHlc(hlc: string): HlcTimestamp {
 	};
 }
 
-export function compareHlc(left: string, right: string): number {
-	return left === right ? 0 : left < right ? -1 : 1;
-}
+export const compareHlc = (left: string, right: string): number =>
+	left === right ? 0 : left < right ? -1 : 1;
 
 export function tickHlc(
 	lastHlc: string | null,
@@ -107,17 +94,14 @@ export function tickHlc(
 	nowMs: number = Date.now(),
 ): string {
 	const physicalNow = Math.max(0, Math.floor(nowMs));
-	if (lastHlc === null) {
-		return formatHlc({ physicalMs: physicalNow, logical: 0, deviceId });
-	}
-	const prev = parseHlc(lastHlc);
-	return physicalNow > prev.physicalMs
-		? formatHlc({ physicalMs: physicalNow, logical: 0, deviceId })
-		: formatHlc({
-				physicalMs: prev.physicalMs,
-				logical: prev.logical + 1,
-				deviceId,
-			});
+	const prev = lastHlc === null ? null : parseHlc(lastHlc);
+	const physicalMs =
+		prev !== null && physicalNow <= prev.physicalMs
+			? prev.physicalMs
+			: physicalNow;
+	const logical =
+		prev !== null && physicalMs === prev.physicalMs ? prev.logical + 1 : 0;
+	return formatHlc({ physicalMs, logical, deviceId });
 }
 
 export function mergeHlc(
@@ -129,32 +113,29 @@ export function mergeHlc(
 	const pt = Math.max(0, Math.floor(nowMs));
 	const remote = parseHlc(remoteHlc);
 	const local = localHlc === null ? null : parseHlc(localHlc);
-	const maxPhysical = Math.max(pt, local?.physicalMs ?? -1, remote.physicalMs);
-	let logical = 0;
-	if (
-		local !== null &&
-		maxPhysical === local.physicalMs &&
-		maxPhysical === remote.physicalMs
-	) {
-		logical = Math.max(local.logical, remote.logical) + 1;
-	} else if (local !== null && maxPhysical === local.physicalMs) {
-		logical = local.logical + 1;
-	} else if (maxPhysical === remote.physicalMs) {
-		logical = remote.logical + 1;
-	}
-	return formatHlc({ physicalMs: maxPhysical, logical, deviceId });
+	const physicalMs = Math.max(pt, local?.physicalMs ?? -1, remote.physicalMs);
+	const localMatch = local !== null && physicalMs === local.physicalMs;
+	const remoteMatch = physicalMs === remote.physicalMs;
+	const logical =
+		localMatch && remoteMatch
+			? Math.max(local.logical, remote.logical) + 1
+			: localMatch
+				? local.logical + 1
+				: remoteMatch
+					? remote.logical + 1
+					: 0;
+	return formatHlc({ physicalMs, logical, deviceId });
 }
 
-function hasSecret(value: unknown): boolean {
-	if (typeof value === "string") return FORBIDDEN_VAL_RE.test(value);
-	if (Array.isArray(value)) return value.some(hasSecret);
-	if (isJsonObject(value)) {
-		return Object.entries(value).some(
-			([k, v]) => FORBIDDEN_KEY_RE.test(k) || hasSecret(v),
-		);
-	}
-	return false;
-}
+const hasSecret = (value: unknown): boolean =>
+	typeof value === "string"
+		? FORBIDDEN_VAL_RE.test(value)
+		: Array.isArray(value)
+			? value.some(hasSecret)
+			: isJsonObject(value) &&
+				Object.entries(value).some(
+					([k, v]) => FORBIDDEN_KEY_RE.test(k) || hasSecret(v),
+				);
 
 /** 严格拒绝明文 API 密钥、`.env`、`channels.yaml` 及非白名单表进入同步链路（I2）。 */
 export function isSyncEntrySafe(
@@ -164,9 +145,8 @@ export function isSyncEntrySafe(
 	if (
 		!SYNC_ALLOWED_TABLES.has(entityTable) ||
 		FORBIDDEN_VAL_RE.test(payloadJson)
-	) {
+	)
 		return false;
-	}
 	try {
 		const parsed: unknown = JSON.parse(payloadJson);
 		return isJsonObject(parsed) && !hasSecret(parsed);
@@ -175,9 +155,8 @@ export function isSyncEntrySafe(
 	}
 }
 
-export function computeSyncPayloadHash(payloadJson: string): string {
-	return createHash("sha256").update(payloadJson, "utf8").digest("hex");
-}
+export const computeSyncPayloadHash = (payloadJson: string): string =>
+	createHash("sha256").update(payloadJson, "utf8").digest("hex");
 
 function rowToEntry(row: SyncOplogRow): SyncOplogEntry {
 	return {
@@ -195,50 +174,45 @@ function rowToEntry(row: SyncOplogRow): SyncOplogEntry {
 
 /** `sync_oplog` 端到端增量同步操作日志仓储。 */
 export class SyncOplogRepo extends StoreRepo {
-	getSyncDeviceId(): string {
+	#readKvStr(key: string): string | null {
 		const row = this.db
 			.prepare("SELECT value FROM app_kv WHERE key = ?")
-			.get(SYNC_DEVICE_ID_KV_KEY) as { readonly value: string } | undefined;
-		if (row !== undefined) {
-			try {
-				const parsed: unknown = JSON.parse(row.value);
-				if (typeof parsed === "string" && parsed.trim().length > 0) {
-					return parsed;
-				}
-			} catch {
-				// 回退重新生成
-			}
+			.get(key) as { readonly value: string } | undefined;
+		if (row === undefined) return null;
+		try {
+			const parsed: unknown = JSON.parse(row.value);
+			return typeof parsed === "string" && parsed.trim().length > 0
+				? parsed
+				: null;
+		} catch {
+			return null;
 		}
-		const generated = `dev_${randomUUID()}`;
-		const now = new Date().toISOString();
+	}
+
+	#writeKvStr(key: string, value: string): void {
 		this.db
 			.prepare(
-				`INSERT INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)
-				ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+				"INSERT INTO app_kv (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
 			)
-			.run(SYNC_DEVICE_ID_KV_KEY, JSON.stringify(generated), now);
+			.run(key, JSON.stringify(value), new Date().toISOString());
+	}
+
+	getSyncDeviceId(): string {
+		const existing = this.#readKvStr(SYNC_DEVICE_ID_KV_KEY);
+		if (existing !== null) return existing;
+		const generated = `dev_${randomUUID()}`;
+		this.#writeKvStr(SYNC_DEVICE_ID_KV_KEY, generated);
 		return generated;
 	}
 
 	getSyncLatestHlc(): string | null {
-		const kvRow = this.db
-			.prepare("SELECT value FROM app_kv WHERE key = ?")
-			.get(SYNC_LATEST_HLC_KV_KEY) as { readonly value: string } | undefined;
-		let kvHlc: string | null = null;
-		if (kvRow !== undefined) {
-			try {
-				const parsed: unknown = JSON.parse(kvRow.value);
-				if (typeof parsed === "string" && parsed.trim().length > 0) {
-					kvHlc = parsed;
-				}
-			} catch {
-				kvHlc = null;
-			}
-		}
-		const maxRow = this.db
-			.prepare("SELECT MAX(hlc) AS max_hlc FROM sync_oplog")
-			.get() as { readonly max_hlc: string | null } | undefined;
-		const logHlc = maxRow?.max_hlc ?? null;
+		const kvHlc = this.#readKvStr(SYNC_LATEST_HLC_KV_KEY);
+		const logHlc =
+			(
+				this.db.prepare("SELECT MAX(hlc) AS max_hlc FROM sync_oplog").get() as
+					| { readonly max_hlc: string | null }
+					| undefined
+			)?.max_hlc ?? null;
 		if (kvHlc === null) return logHlc;
 		if (logHlc === null) return kvHlc;
 		return kvHlc >= logHlc ? kvHlc : logHlc;
@@ -246,13 +220,7 @@ export class SyncOplogRepo extends StoreRepo {
 
 	setSyncLatestHlc(hlc: string): void {
 		assertNonEmptyString(hlc, "同步 HLC");
-		const now = new Date().toISOString();
-		this.db
-			.prepare(
-				`INSERT INTO app_kv (key, value, updated_at) VALUES (?, ?, ?)
-				ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-			)
-			.run(SYNC_LATEST_HLC_KV_KEY, JSON.stringify(hlc), now);
+		this.#writeKvStr(SYNC_LATEST_HLC_KV_KEY, hlc);
 	}
 
 	appendSyncOplogEntry(input: AppendSyncOplogInput): SyncOplogEntry {
@@ -271,9 +239,7 @@ export class SyncOplogRepo extends StoreRepo {
 		const createdAt = input.createdAt ?? new Date().toISOString();
 		const res = this.db
 			.prepare(
-				`INSERT INTO sync_oplog
-				(hlc, device_id, entity_table, entity_id, op, payload_hash, payload_json, created_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+				"INSERT INTO sync_oplog (hlc, device_id, entity_table, entity_id, op, payload_hash, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 			)
 			.run(
 				input.hlc,
@@ -291,13 +257,8 @@ export class SyncOplogRepo extends StoreRepo {
 		}
 		return {
 			seq: Number(res.lastInsertRowid),
-			hlc: input.hlc,
-			deviceId: input.deviceId,
-			entityTable: input.entityTable,
-			entityId: input.entityId,
-			op: input.op,
+			...input,
 			payloadHash,
-			payloadJson: input.payloadJson,
 			createdAt,
 		};
 	}
@@ -306,23 +267,19 @@ export class SyncOplogRepo extends StoreRepo {
 		const where: string[] = [];
 		const params: (string | number)[] = [];
 		if (options.sinceSeq !== undefined) {
-			if (!Number.isInteger(options.sinceSeq) || options.sinceSeq < 0) {
+			if (!Number.isInteger(options.sinceSeq) || options.sinceSeq < 0)
 				throw new Error("sinceSeq 必须是非负整数");
-			}
 			where.push("seq > ?");
 			params.push(options.sinceSeq);
 		}
-		if (options.sinceHlc !== undefined && options.sinceHlc.trim().length > 0) {
+		if (options.sinceHlc?.trim()) {
 			where.push("hlc > ?");
 			params.push(options.sinceHlc.trim());
 		}
-		let sql = "SELECT * FROM sync_oplog";
-		if (where.length > 0) sql += ` WHERE ${where.join(" AND ")}`;
-		sql += " ORDER BY seq ASC";
+		let sql = `SELECT * FROM sync_oplog${where.length ? ` WHERE ${where.join(" AND ")}` : ""} ORDER BY seq ASC`;
 		if (options.limit !== undefined) {
-			if (!Number.isInteger(options.limit) || options.limit < 1) {
+			if (!Number.isInteger(options.limit) || options.limit < 1)
 				throw new Error("limit 必须是正整数");
-			}
 			sql += " LIMIT ?";
 			params.push(options.limit);
 		}
@@ -415,6 +372,10 @@ const SNAPSHOT_QUERIES: readonly SnapshotQuery[] = [
 		softDelete: true,
 	},
 ];
+
+export const SYNC_ALLOWED_TABLES: ReadonlySet<string> = new Set(
+	SNAPSHOT_QUERIES.map((q) => q.table),
+);
 
 export interface SyncCaptureTarget {
 	readonly extensionDb: SqliteExtensionPort;

@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	CasConflictError,
 	LATEST_SCHEMA_VERSION,
+	ReplayConflictError,
 	StoryStore,
 	SyncDecryptionError,
+	appendReversePlayerEdit,
 	applyEncryptedSyncDelta,
 	compareHlc,
 	decryptSyncDeltaEnvelope,
+	editState,
 	encryptSyncDeltaEnvelope,
 	exportEncryptedSyncDelta,
 	isSyncEntrySafe,
@@ -328,6 +332,98 @@ describe("W4-A sync_oplog v108 与端到端加密增量同步", () => {
 			expect(poisonedSummary.applied).toBe(0);
 			expect(poisonedSummary.rejected).toBe(2);
 			expect(storeB.getStory("story-poisoned")).toBeNull();
+		} finally {
+			storeA.close();
+			storeB.close();
+		}
+	});
+
+	it("同步合入锁定 player_edits 时递增 edit_revision、物化台账快照，并在活跃重放期间抛出 ReplayConflictError", () => {
+		const storeA = StoryStore.open(":memory:");
+		const storeB = StoryStore.open(":memory:");
+		try {
+			const s = storeA.createStory({ title: "并发锁同步回归" });
+			const n1 = storeA.appendNode({
+				storyId: s.id,
+				parentId: null,
+				role: "user",
+				raw: "一楼",
+			});
+			const n2 = storeA.appendNode({
+				storyId: s.id,
+				parentId: n1.id,
+				role: "assistant",
+				raw: "二楼",
+			});
+			storeA.setHead(s.id, n2.id);
+
+			const d1 = exportEncryptedSyncDelta(storeA, {
+				passphrase: "sync-cas-pass",
+				kdfParams: { N: 1024, r: 8, p: 1, keyLen: 32 },
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: "sync-cas-pass",
+				envelope: d1.envelope,
+			});
+
+			// A 锁定状态 -> 同步到 B：必须递增 edit_revision 且物化到快照
+			editState(storeA, s.id, n2.id, ["mvu", "hp"], 99);
+			const d2 = exportEncryptedSyncDelta(storeA, {
+				passphrase: "sync-cas-pass",
+				sinceSeq: d1.summary.toSeq,
+				kdfParams: { N: 1024, r: 8, p: 1, keyLen: 32 },
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: "sync-cas-pass",
+				envelope: d2.envelope,
+			});
+			expect(storeB.getEditRevision(s.id)).toBe(1);
+			expect(storeB.getStateSnapshot(n2.id).state?.mvu).toEqual({ hp: 99 });
+
+			// B 本地修改后再合入远端修改，过期 expectedEditRevision 撤销必须触发 CasConflictError
+			const localEditB = editState(storeB, s.id, n2.id, ["mvu", "mp"], 50);
+			const staleRev = storeB.getEditRevision(s.id);
+			editState(storeA, s.id, n2.id, ["mvu", "hp"], 42);
+			const d3 = exportEncryptedSyncDelta(storeA, {
+				passphrase: "sync-cas-pass",
+				sinceSeq: d2.summary.toSeq,
+				kdfParams: { N: 1024, r: 8, p: 1, keyLen: 32 },
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: "sync-cas-pass",
+				envelope: d3.envelope,
+			});
+			expect(storeB.getEditRevision(s.id)).toBe(staleRev + 1);
+			expect(() =>
+				appendReversePlayerEdit(storeB, {
+					storyId: s.id,
+					editId: localEditB.id,
+					expectedEditRevision: staleRev,
+				}),
+			).toThrow(CasConflictError);
+
+			// 活跃重放暂存态期间必须抛出 ReplayConflictError，零状态写入
+			const gen = storeB.allocateNextGeneration(s.id);
+			storeB.createReplayRun({
+				storyId: s.id,
+				startNodeId: n1.id,
+				replayGeneration: gen,
+				mode: "llm",
+			});
+			editState(storeA, s.id, n2.id, ["mvu", "hp"], 10);
+			const d4 = exportEncryptedSyncDelta(storeA, {
+				passphrase: "sync-cas-pass",
+				sinceSeq: d3.summary.toSeq,
+				kdfParams: { N: 1024, r: 8, p: 1, keyLen: 32 },
+			});
+			const revBeforeBlocked = storeB.getEditRevision(s.id);
+			expect(() =>
+				applyEncryptedSyncDelta(storeB, {
+					passphrase: "sync-cas-pass",
+					envelope: d4.envelope,
+				}),
+			).toThrow(ReplayConflictError);
+			expect(storeB.getEditRevision(s.id)).toBe(revBeforeBlocked);
 		} finally {
 			storeA.close();
 			storeB.close();

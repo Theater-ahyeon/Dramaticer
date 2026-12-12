@@ -5,7 +5,8 @@ import {
 	scryptSync,
 } from "node:crypto";
 import type { SqliteExtensionPort } from "../domain/ports.js";
-import { isJsonObject } from "../json.js";
+import { ReplayConflictError } from "../domain/replay.js";
+import { type JsonValue, isJsonObject } from "../json.js";
 import {
 	type SyncOplogEntry,
 	captureLocalSyncOplog,
@@ -15,23 +16,7 @@ import {
 } from "./repos/sync-oplog.js";
 import type { StoryStore } from "./story-store.js";
 
-export {
-	type AppendSyncOplogInput,
-	type HlcTimestamp,
-	type ListSyncOplogOptions,
-	SYNC_ALLOWED_TABLES,
-	type SyncOplogEntry,
-	type SyncOplogOp,
-	type SyncOplogState,
-	captureLocalSyncOplog,
-	compareHlc,
-	computeSyncPayloadHash,
-	formatHlc,
-	isSyncEntrySafe,
-	mergeHlc,
-	parseHlc,
-	tickHlc,
-} from "./repos/sync-oplog.js";
+export * from "./repos/sync-oplog.js";
 
 export interface EncryptedSyncKdfParams {
 	readonly N: number;
@@ -56,13 +41,16 @@ export interface EncryptedSyncEnvelope {
 	readonly latestHlc: string | null;
 }
 
-export interface SyncDeltaPayload {
-	readonly version: 1;
-	readonly sourceDeviceId: string;
-	readonly exportedAt: string;
-	readonly fromSeq: number;
-	readonly toSeq: number;
-	readonly latestHlc: string | null;
+export interface SyncDeltaPayload
+	extends Pick<
+		EncryptedSyncEnvelope,
+		| "version"
+		| "sourceDeviceId"
+		| "exportedAt"
+		| "fromSeq"
+		| "toSeq"
+		| "latestHlc"
+	> {
 	readonly entries: readonly SyncOplogEntry[];
 }
 
@@ -100,86 +88,65 @@ export class SyncDecryptionError extends Error {
 	}
 }
 
-export class SyncSecretViolationError extends Error {
-	readonly code = "sync_secret_violation";
-	constructor(message: string) {
-		super(message);
-		this.name = "SyncSecretViolationError";
-	}
-}
-
 const DEFAULT_KDF: EncryptedSyncKdfParams = {
 	N: 16384,
 	r: 8,
 	p: 1,
 	keyLen: 32,
 };
-
-function envelopeAad(m: {
-	readonly sourceDeviceId: string;
-	readonly fromSeq: number;
-	readonly toSeq: number;
-}): Buffer {
-	return Buffer.from(
+const deriveSyncKey = (
+	pass: string,
+	salt: Buffer,
+	k: EncryptedSyncKdfParams,
+): Buffer => scryptSync(pass, salt, k.keyLen, { N: k.N, r: k.r, p: k.p });
+const envelopeAad = (
+	m: Pick<EncryptedSyncEnvelope, "sourceDeviceId" | "fromSeq" | "toSeq">,
+): Buffer =>
+	Buffer.from(
 		`dramaticer-sync-v1:${m.sourceDeviceId}:${m.fromSeq}:${m.toSeq}`,
 		"utf8",
 	);
-}
+const inRange = (n: number, min: number, max: number): boolean =>
+	Number.isInteger(n) && n >= min && n <= max;
 
-function assertPassAndKdf(
-	passphrase: string,
-	kdf: EncryptedSyncKdfParams,
-): void {
-	if (typeof passphrase !== "string" || passphrase.trim().length === 0) {
+function assertPassAndKdf(pass: string, k: EncryptedSyncKdfParams): void {
+	if (typeof pass !== "string" || !pass.trim())
 		throw new SyncDecryptionError("同步加密口令不能为空");
-	}
-	const pow2 =
-		Number.isInteger(kdf.N) &&
-		kdf.N >= 1024 &&
-		kdf.N <= 131072 &&
-		(kdf.N & (kdf.N - 1)) === 0;
 	if (
-		!pow2 ||
-		!Number.isInteger(kdf.r) ||
-		kdf.r < 1 ||
-		kdf.r > 16 ||
-		!Number.isInteger(kdf.p) ||
-		kdf.p < 1 ||
-		kdf.p > 8 ||
-		kdf.keyLen !== 32
+		!inRange(k.N, 1024, 131072) ||
+		(k.N & (k.N - 1)) !== 0 ||
+		!inRange(k.r, 1, 16) ||
+		!inRange(k.p, 1, 8) ||
+		k.keyLen !== 32
 	) {
 		throw new SyncDecryptionError("同步信封 KDF 参数不合法");
 	}
 }
 
-function isEntryRecord(v: unknown): v is SyncOplogEntry {
-	return (
-		isJsonObject(v) &&
-		typeof v.seq === "number" &&
-		typeof v.hlc === "string" &&
-		typeof v.deviceId === "string" &&
-		typeof v.entityTable === "string" &&
-		typeof v.entityId === "string" &&
-		(v.op === "upsert" || v.op === "delete") &&
-		typeof v.payloadHash === "string" &&
-		typeof v.payloadJson === "string" &&
-		typeof v.createdAt === "string"
-	);
-}
-
-function isDeltaPayload(v: unknown): v is SyncDeltaPayload {
-	return (
-		isJsonObject(v) &&
-		v.version === 1 &&
-		typeof v.sourceDeviceId === "string" &&
-		typeof v.exportedAt === "string" &&
-		typeof v.fromSeq === "number" &&
-		typeof v.toSeq === "number" &&
-		(v.latestHlc === null || typeof v.latestHlc === "string") &&
-		Array.isArray(v.entries) &&
-		v.entries.every(isEntryRecord)
-	);
-}
+const ENTRY_STR_KEYS = [
+	"hlc",
+	"deviceId",
+	"entityTable",
+	"entityId",
+	"payloadHash",
+	"payloadJson",
+	"createdAt",
+] as const;
+const isEntryRecord = (v: unknown): v is SyncOplogEntry =>
+	isJsonObject(v) &&
+	typeof v.seq === "number" &&
+	(v.op === "upsert" || v.op === "delete") &&
+	ENTRY_STR_KEYS.every((k) => typeof v[k] === "string");
+const isDeltaPayload = (v: unknown): v is SyncDeltaPayload =>
+	isJsonObject(v) &&
+	v.version === 1 &&
+	typeof v.sourceDeviceId === "string" &&
+	typeof v.exportedAt === "string" &&
+	typeof v.fromSeq === "number" &&
+	typeof v.toSeq === "number" &&
+	(v.latestHlc === null || typeof v.latestHlc === "string") &&
+	Array.isArray(v.entries) &&
+	v.entries.every(isEntryRecord);
 
 export function encryptSyncDeltaEnvelope(
 	passphrase: string,
@@ -190,15 +157,17 @@ export function encryptSyncDeltaEnvelope(
 	assertPassAndKdf(passphrase, kdfParams);
 	const salt = randomBytes(16);
 	const iv = randomBytes(12);
-	const key = scryptSync(passphrase, salt, kdfParams.keyLen, {
-		N: kdfParams.N,
-		r: kdfParams.r,
-		p: kdfParams.p,
-	});
-	const cipher = createCipheriv("aes-256-gcm", key, iv);
+	const cipher = createCipheriv(
+		"aes-256-gcm",
+		deriveSyncKey(passphrase, salt, kdfParams),
+		iv,
+	);
 	cipher.setAAD(envelopeAad(delta));
-	const pt = Buffer.from(JSON.stringify(delta), "utf8");
-	const ct = Buffer.concat([cipher.update(pt), cipher.final()]);
+	const ct = Buffer.concat([
+		cipher.update(Buffer.from(JSON.stringify(delta), "utf8")),
+		cipher.final(),
+	]);
+	const { exportedAt, sourceDeviceId, fromSeq, toSeq, latestHlc } = delta;
 	return {
 		version: 1,
 		kdf: "scrypt",
@@ -208,11 +177,11 @@ export function encryptSyncDeltaEnvelope(
 		ivBase64: iv.toString("base64"),
 		authTagBase64: cipher.getAuthTag().toString("base64"),
 		ciphertextBase64: ct.toString("base64"),
-		exportedAt: delta.exportedAt,
-		sourceDeviceId: delta.sourceDeviceId,
-		fromSeq: delta.fromSeq,
-		toSeq: delta.toSeq,
-		latestHlc: delta.latestHlc,
+		exportedAt,
+		sourceDeviceId,
+		fromSeq,
+		toSeq,
+		latestHlc,
 	};
 }
 
@@ -224,31 +193,38 @@ export function decryptSyncDeltaEnvelope(
 		envelope.version !== 1 ||
 		envelope.kdf !== "scrypt" ||
 		envelope.cipher !== "aes-256-gcm"
-	) {
+	)
 		throw new SyncDecryptionError("不支持的同步加密信封版本或算法");
-	}
 	assertPassAndKdf(passphrase, envelope.kdfParams);
-	const salt = Buffer.from(envelope.saltBase64, "base64");
-	const iv = Buffer.from(envelope.ivBase64, "base64");
-	const tag = Buffer.from(envelope.authTagBase64, "base64");
-	const ct = Buffer.from(envelope.ciphertextBase64, "base64");
-	if (salt.length < 8 || iv.length !== 12 || tag.length !== 16) {
+	const [salt, iv, tag, ct] = [
+		envelope.saltBase64,
+		envelope.ivBase64,
+		envelope.authTagBase64,
+		envelope.ciphertextBase64,
+	].map((s) => Buffer.from(s, "base64"));
+	if (
+		!salt ||
+		!iv ||
+		!tag ||
+		!ct ||
+		salt.length < 8 ||
+		iv.length !== 12 ||
+		tag.length !== 16
+	)
 		throw new SyncDecryptionError("同步加密信封参数长度非法");
-	}
 	try {
-		const key = scryptSync(passphrase, salt, envelope.kdfParams.keyLen, {
-			N: envelope.kdfParams.N,
-			r: envelope.kdfParams.r,
-			p: envelope.kdfParams.p,
-		});
-		const dec = createDecipheriv("aes-256-gcm", key, iv);
+		const dec = createDecipheriv(
+			"aes-256-gcm",
+			deriveSyncKey(passphrase, salt, envelope.kdfParams),
+			iv,
+		);
 		dec.setAAD(envelopeAad(envelope));
 		dec.setAuthTag(tag);
-		const text = Buffer.concat([dec.update(ct), dec.final()]).toString("utf8");
-		const parsed: unknown = JSON.parse(text);
-		if (!isDeltaPayload(parsed)) {
+		const parsed: unknown = JSON.parse(
+			Buffer.concat([dec.update(ct), dec.final()]).toString("utf8"),
+		);
+		if (!isDeltaPayload(parsed))
 			throw new SyncDecryptionError("解密后的同步载荷结构损坏");
-		}
 		return parsed;
 	} catch (error) {
 		if (error instanceof SyncDecryptionError) throw error;
@@ -289,13 +265,13 @@ export function exportEncryptedSyncDelta(
 		latestHlc,
 		entries: safe,
 	};
-	const envelope = encryptSyncDeltaEnvelope(options.passphrase, delta, {
-		...(options.kdfParams === undefined
-			? {}
-			: { kdfParams: options.kdfParams }),
-	});
-	const cnt = (t: string): number =>
-		safe.filter((e) => e.entityTable === t).length;
+	const envelope = encryptSyncDeltaEnvelope(
+		options.passphrase,
+		delta,
+		options.kdfParams === undefined ? {} : { kdfParams: options.kdfParams },
+	);
+	const cnt = (...tables: string[]): number =>
+		safe.filter((e) => tables.includes(e.entityTable)).length;
 	return {
 		envelope,
 		summary: {
@@ -304,12 +280,7 @@ export function exportEncryptedSyncDelta(
 			storyCount: cnt("stories"),
 			nodeCount: cnt("nodes"),
 			playerEditCount: cnt("player_edits"),
-			assetCount:
-				cnt("character_profiles") +
-				cnt("lore_libraries") +
-				cnt("lore_library_links") +
-				cnt("text_transforms") +
-				cnt("story_cast_members"),
+			assetCount: cnt(...LWW_SPECS.map((s) => s.table)),
 			mediaBlobCount: cnt("media_blobs"),
 			fromSeq,
 			toSeq,
@@ -323,14 +294,15 @@ function isAncestor(
 	descendantId: string,
 ): boolean {
 	let cur: string | null = descendantId;
-	const seen = new Set<string>();
-	while (cur !== null && !seen.has(cur)) {
+	for (const seen = new Set<string>(); cur !== null && !seen.has(cur); ) {
 		if (cur === ancestorId) return true;
 		seen.add(cur);
-		const r = db.prepare("SELECT parent_id FROM nodes WHERE id = ?").get(cur) as
-			| { readonly parent_id: string | null }
-			| undefined;
-		cur = r?.parent_id ?? null;
+		cur =
+			(
+				db.prepare("SELECT parent_id FROM nodes WHERE id=?").get(cur) as
+					| { readonly parent_id: string | null }
+					| undefined
+			)?.parent_id ?? null;
 	}
 	return false;
 }
@@ -347,14 +319,20 @@ function topoSortNodes(entries: readonly SyncOplogEntry[]): SyncOplogEntry[] {
 		const id = String(it.r.id);
 		if (seen.has(id)) return;
 		seen.add(id);
-		const parent =
+		const p =
 			typeof it.r.parent_id === "string" ? byId.get(it.r.parent_id) : undefined;
-		if (parent !== undefined) visit(parent);
+		if (p) visit(p);
 		out.push(it.e);
 	};
-	for (const it of items) visit(it);
+	items.forEach(visit);
 	return out;
 }
+
+const hasTableRow = (
+	db: SqliteExtensionPort,
+	sql: string,
+	...args: unknown[]
+): boolean => db.prepare(sql).get(...args) !== undefined;
 
 const LWW_SPECS: readonly {
 	readonly table: string;
@@ -371,11 +349,8 @@ const LWW_SPECS: readonly {
 		cols: "id,name,avatar_media_id,source_blob_id,format,payload_json,ext_json,tags_json,folder,favorite,creator_notes,created_at,updated_at,deleted_at",
 		pk: ["id"],
 		defs: {
-			avatar_media_id: null,
-			source_blob_id: null,
 			ext_json: "{}",
 			tags_json: "[]",
-			folder: null,
 			favorite: 0,
 			creator_notes: "",
 		},
@@ -396,8 +371,6 @@ const LWW_SPECS: readonly {
 			disabled: 0,
 			display_only: 0,
 			prompt_only: 0,
-			min_depth: null,
-			max_depth: null,
 			macro_mode: 0,
 			sort_order: 0,
 			ext_json: "{}",
@@ -409,18 +382,14 @@ const LWW_SPECS: readonly {
 		pk: ["story_id", "library_id"],
 		defs: { enabled: 1, priority: 0 },
 		fk: (db, r) =>
-			db.prepare("SELECT 1 FROM stories WHERE id = ?").get(r.story_id) !==
-				undefined &&
-			db
-				.prepare("SELECT 1 FROM lore_libraries WHERE id = ?")
-				.get(r.library_id) !== undefined,
+			hasTableRow(db, "SELECT 1 FROM stories WHERE id=?", r.story_id) &&
+			hasTableRow(db, "SELECT 1 FROM lore_libraries WHERE id=?", r.library_id),
 	},
 	{
 		table: "story_cast_members",
 		cols: "story_id,profile_id,entity_id,talkativeness,muted,sort_order,trigger_keywords_json,updated_at,deleted_at",
 		pk: ["story_id", "profile_id"],
 		defs: {
-			entity_id: null,
 			talkativeness: 0.5,
 			muted: 0,
 			sort_order: 0,
@@ -428,19 +397,23 @@ const LWW_SPECS: readonly {
 		},
 		fk: (db, r) => {
 			if (
-				db.prepare("SELECT 1 FROM stories WHERE id = ?").get(r.story_id) ===
-					undefined ||
-				db
-					.prepare("SELECT 1 FROM character_profiles WHERE id = ?")
-					.get(r.profile_id) === undefined
+				!hasTableRow(db, "SELECT 1 FROM stories WHERE id=?", r.story_id) ||
+				!hasTableRow(
+					db,
+					"SELECT 1 FROM character_profiles WHERE id=?",
+					r.profile_id,
+				)
 			) {
 				return false;
 			}
 			if (
 				typeof r.entity_id === "string" &&
-				db
-					.prepare("SELECT 1 FROM entities WHERE id = ? AND story_id = ?")
-					.get(r.entity_id, r.story_id) === undefined
+				!hasTableRow(
+					db,
+					"SELECT 1 FROM entities WHERE id=? AND story_id=?",
+					r.entity_id,
+					r.story_id,
+				)
 			) {
 				r.entity_id = null;
 			}
@@ -448,6 +421,43 @@ const LWW_SPECS: readonly {
 		},
 	},
 ];
+
+function assertNoActiveReplay(
+	store: StoryStore,
+	byTable: (t: string) => SyncOplogEntry[],
+): void {
+	const ids = new Set<string>();
+	for (const t of ["stories", "nodes", "player_edits"] as const) {
+		for (const e of byTable(t)) {
+			const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
+			const sid = t === "stories" ? r.id : r.story_id;
+			if (typeof sid === "string" && sid.length > 0) ids.add(sid);
+		}
+	}
+	for (const sid of ids) {
+		if (store.getActiveStagingReplay(sid) !== null) {
+			throw new ReplayConflictError(
+				"后台重放正在进行中，暂不能合并同步增量包，请等待重放完成或先中止重放",
+			);
+		}
+	}
+}
+
+function parseSyncStatePath(kind: unknown, target: unknown): string[] | null {
+	if (typeof target !== "string") return null;
+	if (kind === "pref") return ["userWill", target];
+	if (kind !== "state") return null;
+	try {
+		const arr: unknown = JSON.parse(target);
+		return Array.isArray(arr) &&
+			arr.length > 0 &&
+			arr.every((s) => typeof s === "string")
+			? arr
+			: null;
+	} catch {
+		return null;
+	}
+}
 
 /** 解密并幂等、无损合并远端加密增量包：保留所有离线分叉且拒绝明文密钥。 */
 export function applyEncryptedSyncDelta(
@@ -463,34 +473,48 @@ export function applyEncryptedSyncDelta(
 	const db = store.extensionDb;
 	const localDev = store.getSyncDeviceId();
 	const nowMs = options.nowMs ?? Date.now();
-	let applied = 0;
-	let skipped = 0;
-	let rejected = 0;
-	let storiesMerged = 0;
-	let nodesInserted = 0;
-	let playerEditsInserted = 0;
-	let assetsMerged = 0;
-	let mediaBlobsMerged = 0;
+	const stats = {
+		applied: 0,
+		skipped: 0,
+		rejected: 0,
+		storiesMerged: 0,
+		nodesInserted: 0,
+		playerEditsInserted: 0,
+		assetsMerged: 0,
+		mediaBlobsMerged: 0,
+	};
 	const touched = new Set<string>();
 	const remoteHeads = new Map<string, string>();
 	let mergedHlc = store.getSyncLatestHlc();
-
 	const safe = delta.entries.filter((e) => {
-		if (!isSyncEntrySafe(e.entityTable, e.payloadJson)) {
-			rejected += 1;
-			return false;
-		}
-		return true;
+		if (isSyncEntrySafe(e.entityTable, e.payloadJson)) return true;
+		stats.rejected += 1;
+		return false;
 	});
 	const byTable = (t: string): SyncOplogEntry[] =>
 		safe.filter((e) => e.entityTable === t);
+	const parseRow = (e: SyncOplogEntry): Record<string, unknown> =>
+		JSON.parse(e.payloadJson) as Record<string, unknown>;
+	const hasRow = (sql: string, ...args: unknown[]): boolean =>
+		hasTableRow(db, sql, ...args);
+	const runSql = (sql: string, ...args: unknown[]): void => {
+		db.prepare(sql).run(...args);
+	};
+	const getHeadId = (sid: string): string | null | undefined =>
+		(
+			db.prepare("SELECT head_node_id FROM stories WHERE id=?").get(sid) as
+				| { readonly head_node_id: string | null }
+				| undefined
+		)?.head_node_id;
 	const hasOp = (e: SyncOplogEntry): boolean =>
-		db
-			.prepare(
-				"SELECT 1 FROM sync_oplog WHERE device_id=? AND hlc=? AND entity_table=? AND entity_id=? AND payload_hash=? LIMIT 1",
-			)
-			.get(e.deviceId, e.hlc, e.entityTable, e.entityId, e.payloadHash) !==
-		undefined;
+		hasRow(
+			"SELECT 1 FROM sync_oplog WHERE device_id=? AND hlc=? AND entity_table=? AND entity_id=? AND payload_hash=? LIMIT 1",
+			e.deviceId,
+			e.hlc,
+			e.entityTable,
+			e.entityId,
+			e.payloadHash,
+		);
 	const maxHlcOf = (t: string, id: string): string | null =>
 		(
 			db
@@ -499,145 +523,174 @@ export function applyEncryptedSyncDelta(
 				)
 				.get(t, id) as { readonly h: string | null } | undefined
 		)?.h ?? null;
-	const rec = (e: SyncOplogEntry): void => {
+	const rec = (
+		e: SyncOplogEntry,
+		counter:
+			| "storiesMerged"
+			| "nodesInserted"
+			| "playerEditsInserted"
+			| "assetsMerged"
+			| "mediaBlobsMerged",
+	): void => {
 		if (!hasOp(e)) store.appendSyncOplogEntry(e);
 		mergedHlc = mergeHlc(mergedHlc, e.hlc, localDev, nowMs);
+		stats[counter] += 1;
+		stats.applied += 1;
 	};
+	const insertCols = (
+		table: string,
+		cols: string,
+		r: Record<string, unknown>,
+		overrides: Readonly<Record<string, unknown>> = {},
+	): void => {
+		const list = cols.split(",");
+		runSql(
+			`INSERT INTO ${table} (${cols}) VALUES (${list.map(() => "?").join(",")})`,
+			...list.map((c) => (c in overrides ? overrides[c] : (r[c] ?? null))),
+		);
+	};
+	const pendingStateDiffs: Parameters<
+		StoryStore["appendStateDiffs"]
+	>[0][number][] = [];
+
+	const hasStory = (sid: string): boolean =>
+		hasRow("SELECT 1 FROM stories WHERE id=? LIMIT 1", sid);
+	const hasNode = (nid: string): boolean =>
+		hasRow("SELECT 1 FROM nodes WHERE id=? LIMIT 1", nid);
 
 	db.transaction(() => {
+		assertNoActiveReplay(store, byTable);
 		for (const e of byTable("media_blobs")) {
-			const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
+			const r = parseRow(e);
 			if (
-				db
-					.prepare("SELECT 1 FROM media_blobs WHERE sha256=? OR id=? LIMIT 1")
-					.get(r.sha256, r.id) !== undefined
+				hasRow(
+					"SELECT 1 FROM media_blobs WHERE sha256=? OR id=? LIMIT 1",
+					r.sha256,
+					r.id,
+				)
 			) {
-				skipped += 1;
+				stats.skipped += 1;
 				continue;
 			}
-			db.prepare(
-				"INSERT INTO media_blobs (id,sha256,mime_type,byte_size,kind,filename,created_at) VALUES (?,?,?,?,?,?,?)",
-			).run(
-				r.id,
-				r.sha256,
-				r.mime_type,
-				r.byte_size,
-				r.kind,
-				r.filename ?? "",
-				r.created_at,
+			insertCols(
+				"media_blobs",
+				"id,sha256,mime_type,byte_size,kind,filename,created_at",
+				r,
+				{ filename: r.filename ?? "" },
 			);
-			rec(e);
-			mediaBlobsMerged += 1;
-			applied += 1;
+			rec(e, "mediaBlobsMerged");
 		}
 		for (const e of byTable("stories")) {
-			const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
+			const r = parseRow(e);
 			const sid = String(r.id);
 			touched.add(sid);
 			if (typeof r.head_node_id === "string")
 				remoteHeads.set(sid, r.head_node_id);
-			if (
-				db.prepare("SELECT 1 FROM stories WHERE id=?").get(sid) === undefined
-			) {
-				db.prepare(
-					"INSERT INTO stories (id,title,created_at,head_node_id,archived_at,head_revision,card_id,edit_revision) VALUES (?,?,?,NULL,?,?,?,?)",
-				).run(
-					sid,
-					r.title,
-					r.created_at,
-					r.archived_at ?? null,
-					Number(r.head_revision ?? 0),
-					r.card_id ?? null,
-					Number(r.edit_revision ?? 0),
+			if (!hasStory(sid)) {
+				insertCols(
+					"stories",
+					"id,title,created_at,head_node_id,archived_at,head_revision,card_id,edit_revision",
+					r,
+					{
+						id: sid,
+						head_node_id: null,
+						head_revision: Number(r.head_revision ?? 0),
+						edit_revision: Number(r.edit_revision ?? 0),
+					},
 				);
-				rec(e);
-				storiesMerged += 1;
-				applied += 1;
+				rec(e, "storiesMerged");
 			} else {
 				const lh = maxHlcOf("stories", sid);
 				if (lh === null || compareHlc(e.hlc, lh) > 0) {
-					db.prepare(
+					runSql(
 						"UPDATE stories SET title=?, archived_at=?, card_id=? WHERE id=?",
-					).run(r.title, r.archived_at ?? null, r.card_id ?? null, sid);
-					rec(e);
-					storiesMerged += 1;
-					applied += 1;
-				} else skipped += 1;
+						r.title,
+						r.archived_at ?? null,
+						r.card_id ?? null,
+						sid,
+					);
+					rec(e, "storiesMerged");
+				} else stats.skipped += 1;
 			}
 		}
 		for (const e of topoSortNodes(byTable("nodes"))) {
-			const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
-			const nid = String(r.id);
-			const sid = String(r.story_id);
+			const r = parseRow(e);
+			const [nid, sid] = [String(r.id), String(r.story_id)];
 			touched.add(sid);
-			if (
-				db.prepare("SELECT 1 FROM nodes WHERE id=? LIMIT 1").get(nid) !==
-					undefined ||
-				db.prepare("SELECT 1 FROM stories WHERE id=? LIMIT 1").get(sid) ===
-					undefined
-			) {
-				skipped += 1;
+			if (hasNode(nid) || !hasStory(sid)) {
+				stats.skipped += 1;
 				continue;
 			}
-			db.prepare(
-				"INSERT INTO nodes (id,story_id,parent_id,role,raw,created_at) VALUES (?,?,?,?,?,?)",
-			).run(nid, sid, r.parent_id ?? null, r.role, r.raw, r.created_at);
-			rec(e);
-			nodesInserted += 1;
-			applied += 1;
+			insertCols("nodes", "id,story_id,parent_id,role,raw,created_at", r, {
+				id: nid,
+				story_id: sid,
+			});
+			rec(e, "nodesInserted");
 		}
 		for (const [sid, rh] of remoteHeads.entries()) {
-			const st = db
-				.prepare("SELECT head_node_id FROM stories WHERE id=?")
-				.get(sid) as { readonly head_node_id: string | null } | undefined;
+			const headId = getHeadId(sid);
 			if (
-				st === undefined ||
-				db.prepare("SELECT 1 FROM nodes WHERE id=?").get(rh) === undefined
+				headId !== undefined &&
+				hasNode(rh) &&
+				(headId === null || (headId !== rh && isAncestor(db, headId, rh)))
 			) {
-				continue;
-			}
-			if (
-				st.head_node_id === null ||
-				(st.head_node_id !== rh && isAncestor(db, st.head_node_id, rh))
-			) {
-				db.prepare(
+				runSql(
 					"UPDATE stories SET head_node_id=?, head_revision=head_revision+1 WHERE id=?",
-				).run(rh, sid);
+					rh,
+					sid,
+				);
 			}
 		}
 		for (const e of byTable("player_edits")) {
-			const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
-			const uid = String(r.sync_uid ?? e.entityId);
-			const sid = String(r.story_id);
+			const r = parseRow(e);
+			const [uid, sid] = [String(r.sync_uid ?? e.entityId), String(r.story_id)];
 			if (
-				db
-					.prepare("SELECT 1 FROM player_edits WHERE sync_uid=? LIMIT 1")
-					.get(uid) !== undefined ||
-				db.prepare("SELECT 1 FROM stories WHERE id=? LIMIT 1").get(sid) ===
-					undefined
+				hasRow("SELECT 1 FROM player_edits WHERE sync_uid=? LIMIT 1", uid) ||
+				!hasStory(sid)
 			) {
-				skipped += 1;
+				stats.skipped += 1;
 				continue;
 			}
-			db.prepare(
-				"INSERT INTO player_edits (sync_uid,story_id,node_id,kind,target,value,locked,disabled,source,note,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-			).run(
-				uid,
-				sid,
-				r.node_id ?? null,
-				r.kind,
-				r.target,
-				r.value ?? null,
-				Number(r.locked ?? 0),
-				Number(r.disabled ?? 0),
-				r.source,
-				r.note ?? null,
-				r.created_at,
+			insertCols(
+				"player_edits",
+				"sync_uid,story_id,node_id,kind,target,value,locked,disabled,source,note,created_at",
+				r,
+				{
+					sync_uid: uid,
+					story_id: sid,
+					locked: Number(r.locked ?? 0),
+					disabled: Number(r.disabled ?? 0),
+				},
 			);
-			rec(e);
-			playerEditsInserted += 1;
-			applied += 1;
+			if (r.source !== "rejected") {
+				runSql(
+					"UPDATE stories SET edit_revision = edit_revision + 1 WHERE id = ?",
+					sid,
+				);
+				const path = parseSyncStatePath(r.kind, r.target);
+				const anchor =
+					typeof r.node_id === "string" && hasNode(r.node_id)
+						? r.node_id
+						: (getHeadId(sid) ?? null);
+				if (path !== null && anchor !== null) {
+					const parsed: JsonValue | null =
+						typeof r.value === "string" ? JSON.parse(r.value) : null;
+					const val =
+						r.kind === "pref" && Number(r.disabled ?? 0) === 1 ? null : parsed;
+					pendingStateDiffs.push({
+						storyId: sid,
+						nodeId: anchor,
+						path,
+						op: val === null ? "delete" : "set",
+						value: val,
+						source: "player",
+						reason: "同步合并玩家修改",
+					});
+				}
+			}
+			rec(e, "playerEditsInserted");
 		}
+		if (pendingStateDiffs.length > 0) store.appendStateDiffs(pendingStateDiffs);
 		for (const spec of LWW_SPECS) {
 			const cols = spec.cols.split(",");
 			const upd = cols.filter(
@@ -646,29 +699,26 @@ export function applyEncryptedSyncDelta(
 			const sql = `INSERT INTO ${spec.table} (${cols.join(",")}) VALUES (${cols.map(() => "?").join(",")}) ON CONFLICT(${spec.pk.join(",")}) DO UPDATE SET ${upd.map((c) => `${c}=excluded.${c}`).join(",")}`;
 			for (const e of byTable(spec.table)) {
 				const lh = maxHlcOf(spec.table, e.entityId);
-				if (hasOp(e) || (lh !== null && compareHlc(e.hlc, lh) <= 0)) {
-					skipped += 1;
+				const r = parseRow(e);
+				if (
+					hasOp(e) ||
+					(lh !== null && compareHlc(e.hlc, lh) <= 0) ||
+					(spec.fk !== undefined && !spec.fk(db, r))
+				) {
+					stats.skipped += 1;
 					continue;
 				}
-				const r = JSON.parse(e.payloadJson) as Record<string, unknown>;
-				if (spec.fk !== undefined && !spec.fk(db, r)) {
-					skipped += 1;
-					continue;
-				}
-				db.prepare(sql).run(
+				runSql(
+					sql,
 					...cols.map((c) =>
 						c === "deleted_at"
 							? e.op === "delete"
 								? (r.deleted_at ?? e.createdAt)
 								: (r.deleted_at ?? null)
-							: r[c] !== undefined
-								? r[c]
-								: (spec.defs[c] ?? null),
+							: (r[c] ?? spec.defs[c] ?? null),
 					),
 				);
-				rec(e);
-				assetsMerged += 1;
-				applied += 1;
+				rec(e, "assetsMerged");
 			}
 		}
 		if (mergedHlc !== null) store.setSyncLatestHlc(mergedHlc);
@@ -685,17 +735,5 @@ export function applyEncryptedSyncDelta(
 		branchCount += row.cnt;
 		if (row.cnt > 1) divergingStoryIds.push(sid);
 	}
-	return {
-		applied,
-		skipped,
-		rejected,
-		branchCount,
-		storiesMerged,
-		nodesInserted,
-		playerEditsInserted,
-		assetsMerged,
-		mediaBlobsMerged,
-		divergingStoryIds,
-		mergedHlc,
-	};
+	return { ...stats, branchCount, divergingStoryIds, mergedHlc };
 }
