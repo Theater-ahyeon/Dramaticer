@@ -42,10 +42,16 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Library shelf & authentication](./library-and-auth.md) covers password login/rejection, R4 Floor-0 local onboarding preview, 0-LLM demo story creation, blank story creation, cross-story search, and the Canon tab.
-- [Play stage & turn execution](./play-and-turns.md) covers Book/Theater/Zen toggles, live SSE turn streaming, branch dropdown, inline immutable floor editing (I4), unified 6-tab Workbench (desktop right panel & mobile bottom drawer), and read-only `dramaticer explain` CLI proof.
-- [Memory, ledger & relation graph](./memory-and-ledger.md) covers the Workbench `记忆` tab (`next-workbench-panel-memory`), live ledger state & secrets inspection, one-click player lock toggling, and SQLite persistence.
-- [Direction & outline](./direction-and-outline.md) covers the Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, `想发生的` / `开放伏笔与因果线` visibility, and API synchronization.
-- [World lore, assets & settings](./lore-and-settings.md) covers the Workbench `设定与写作` tab (`next-workbench-panel-settings`, writing modes, I11 compute profile, Luker Panel Studio / Audio & BGM Studio), the 6-tab Assets Studio (`/assets`), and the 3-group Settings page (`/settings`).
+- [Library shelf & authentication](./library-and-auth.md) covers password login/rejection, R4 Floor-0 local onboarding preview, 0-LLM demo story creation, blank story creation, form-submitted cross-story search, and the Canon tab.
+- [Play stage & turn execution](./play-and-turns.md) covers Book/Theater/Zen toggles, live SSE turn streaming, branch dropdown, swipe candidates & version drawer, inline immutable floor editing (I4) + 15-step CAS Undo, unified 6-tab Workbench (desktop right panel & mobile bottom drawer), and read-only `dramaticer explain` CLI proof.
+- [Memory, ledger & player locks](./memory-and-ledger.md) covers the Workbench `记忆` tab (`next-workbench-panel-memory`), live ledger state & secrets inspection, one-click player lock toggling (`POST /api/stories/:id/memory/state`), and SQLite persistence.
+- [Direction & outline](./direction-and-outline.md) covers the Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, `剧情走向` / `开放伏笔与因果线` + `next-push-directions-tail` visibility, and API synchronization.
+- [World lore, assets & settings](./lore-and-settings.md) covers the Workbench `设定与写作` tab (`next-workbench-panel-settings`, writing modes, I11 compute profile, Luker Panel Studio / Audio & BGM Studio), the 6-tab Assets Studio (`/assets`), and the 3-group Settings page (`/settings`, including real `#dramaticer-user-css` & `?safe_css=1` verification).
 
-Unmapped secondary surfaces (add via `/maintain-verification-skill` as needed): Heavy-card sandbox iframe stage (`e2e/v5-heavy-card-compat.spec.ts`), Companion visual stage, MCP tool configuration, and Desktop/Android release smoke scripts.
+Unmapped secondary surfaces (add via `/maintain-verification-skill` as needed):
+- Heavy-card sandbox iframe stage (`packages/web/src/shell/NextPlayStageExtras.tsx`, `packages/web/src/features/heavy-card/`, `packages/web/e2e/v5-heavy-card-compat.spec.ts`)
+- Companion visual stage & VN mode (`packages/web/src/features/companion-stage/`)
+- Side-by-side branch compare modal (`packages/web/src/features/compare/BranchCompareModal.tsx`)
+- Command Palette `Ctrl+K` (`packages/web/src/shell/NextCommandPalette.tsx`)
+- MCP server API & Encrypted Sync API (`packages/server/src/routes-mcp.ts`, `packages/server/src/routes-sync.ts`)
+- Desktop/Android release smoke scripts (`scripts/smoke-package.mjs`, `scripts/smoke-android.mjs`)
