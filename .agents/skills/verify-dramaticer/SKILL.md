@@ -55,7 +55,7 @@ Useful launch flags:
 4. The auth boundary behaves as configured (`401` on unauthenticated `GET /api/stories` and `204` + session cookie on `POST /api/login` when auth is enabled, or `200` with `--no-auth`).
 5. The persistent headless Chromium page (`@playwright/test`) is open and responding on the run's loopback control socket.
 
-**Seeding baseline data:** Dramaticer launches cleanly from an empty database with zero SQLite hacks. Seed user-facing data through real app actions (e.g., clicking `体验示例故事` on the shelf to create the 0-LLM 6-floor demo story 《雾钟戏院 · 失窃的铜钥匙》, clicking `＋ 新建故事` to create a blank/card story, or using the real HTTP endpoints documented in [`features/README.md`](./features/README.md)).
+**Seeding baseline data:** Dramaticer launches cleanly from an empty database with zero SQLite hacks. Seed user-facing data through real app actions (e.g., clicking `next-shelf-demo-btn` (`一键体验示例故事`) on the shelf to create the 0-LLM 6-floor demo story 《雾钟戏院 · 失窃的铜钥匙》, using the R4 Floor-0 onboarding preview card `next-onboarding-start-btn` or `next-shelf-new-title` + `next-shelf-new-submit`, or calling the real HTTP endpoints documented in [`features/README.md`](./features/README.md)).
 
 **Short-lived CLI runs:** Build once with `pnpm build`, then execute CLI commands against the run's disposable database through `control-dramaticer.mjs cli --run <runId> -- <subcommand> ...`.
 
@@ -84,9 +84,9 @@ node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs doctor --ru
 Read [`features/README.md`](./features/README.md) first, then follow the matching feature recipe. All browser commands reuse the same live Chromium session (cookies, route, open dialogs, and continuous console/pageerror collectors persist across steps).
 
 Prefer stable handles in this priority order:
-1. ARIA roles and accessible names: `--role button --name "登录"`, `--role tab --name "关系与秘密 · 关系图谱"`, `--role textbox --name "输入行动或对话"`. Use `re:<pattern>` for dynamic accessible names (e.g., `--role button --name "re:^继续生成"`).
-2. Form labels and `data-testid`: `--label "访问密码"`, `--testid "try-demo-story-primary"`, `--testid "inspector-cache-sparkline"`.
-3. Semantic view/column/item data attributes when ARIA names are absent: `--selector '[data-view="play"]'`, `--within '[data-column="wants"]'`, `--selector '#script [id^="floor-"]'`.
+1. Centralized NextShell `data-testid` handles from `packages/web/src/shell/testids.ts` (`NEXT_TESTIDS`): `--testid "next-shelf-view"`, `--testid "next-play-view"`, `--testid "next-workbench-toggle"`, `--testid "next-workbench-tab-inspector"`.
+2. ARIA roles, accessible names, and labels: `--role button --name "登录"`, `--label "访问密码"`, `--role tab --name "记忆"`. Use `re:<pattern>` for dynamic accessible names.
+3. Semantic data attributes when ARIA names or testids are absent: `--selector '.error-notice'`, `--selector '[data-layout="drawer"]'`.
 
 Common driving patterns:
 
@@ -95,7 +95,7 @@ Common driving patterns:
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser goto /login --run verify-demo
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser fill --run verify-demo --label "访问密码" --value "verify-dramaticer-pass"
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run verify-demo --role button --name "登录"
-node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run verify-demo --selector '[data-view="library"]'
+node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run verify-demo --testid "next-shelf-view"
 
 # Switch viewport mid-run (preserves session cookies & URL)
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser viewport mobile --run verify-demo
@@ -106,17 +106,17 @@ node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs api GET /ap
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs api GET /api/stories --run verify-demo --out api/stories.json
 
 # Run read-only Dramaticer CLI against this run's disposable DB (auto-injects --db)
-node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs cli --run verify-demo --out cli/rerolls.json -- stats rerolls --json
+node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs cli --run verify-demo --out cli/explain.json -- explain --node <nodeId> --json
 
 # Inspect SQLite side effects read-only
 node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs db --run verify-demo --sql "SELECT id, title FROM stories" --out db/stories.json
 ```
 
-**Responsive & Book-Stage gotcha:**
-- On `/stories/:id/play`, Book-Stage immersive mode hides `nav.rail` on **both desktop and mobile**. Navigate from Play to Memory via `#dock` link `--role link --name "打开完整记忆 ›"`, or use direct `/stories/:id/{memory,outline,lore}` routes (where `nav.rail` is visible).
-- Branch Tree (`--role menuitem --name "打开分支树"`) lives inside `--role button --name "故事菜单"` on **both desktop and mobile** Play.
-- Inspector opens on Play via `Control+.` (desktop) or `--role button --name "故事菜单"` → `更多工具与管理` → `--role menuitem --name "解释这一楼"`; on non-Play mobile pages (`width <= 520px`, e.g. `/`, `/memory`, `/outline`, `/lore`, `/settings`), inspector/assistant/command palette live inside `--role button --name "工具" --exact` (as `menuitem`).
-- On mobile Play (`width <= 1040px`), the Play dock opens via `--selector '.dockbtn'`; on desktop Play, `#dock` may start collapsed on empty or card-frontend stories behind `--selector '.head-dock-toggle'` (`展开右栏`).
+**NextShell (3+1 Nav & Unified Workbench) gotchas:**
+- Primary navigation (`next-nav-bar`) exposes exactly 4 top-level routes: `书架` (`next-nav-shelf` → `/`), `故事` (`next-nav-story` → `/stories/:id/play`), `资产库` (`next-nav-assets` → `/assets`), and `设置` (`next-nav-settings` → `/settings`), plus `命令 Ctrl+K` (`next-palette-trigger`). Login (`/login`) and Zen mode hide `next-nav-bar`.
+- On `/stories/:id/play`, the unified Workbench (`next-workbench`, 6 tabs: `memory` / `director` / `timeline` / `settings` / `inspector` / `assistant`) starts **collapsed** by default to preserve a clean Paper & Ink reading column. Open it on desktop via `--testid "next-workbench-toggle"` (or shortcuts `Alt+1..4` / `Control+.`), and on mobile (`390×844`) via the composer's 44px `世界` button (`--testid "next-composer-world-btn"`), which opens the same component as a bottom drawer (`data-layout="drawer"`).
+- Deep links `/stories/:id/memory`, `/stories/:id/outline`, and `/stories/:id/lore` render `NextPlayView` with `next-workbench` pre-opened on `memory`, `director`, and `settings` respectively.
+- Technical terms (`Context` / `Token` / `Trace` / `Cache` / `Sandbox Rejections`) live exclusively inside the `检视器` workbench tab (`next-workbench-tab-inspector`).
 
 ## Evidence
 
@@ -154,8 +154,8 @@ All helper files live in `.agents/skills/verify-dramaticer/scripts/`:
 
 Start with [`features/README.md`](./features/README.md) to pick the journey matching what you changed:
 
-- [`features/library-and-auth.md`](./features/library-and-auth.md) — login/logout, empty-DB welcome, 0-LLM demo story, blank story creation, cross-story search, archive & restore.
-- [`features/play-and-turns.md`](./features/play-and-turns.md) — live SSE turn streaming, swipe candidates, immutable floor edit (I4), branch tree, inspector cache sparkline, and `dramaticer explain` CLI.
-- [`features/memory-and-ledger.md`](./features/memory-and-ledger.md) — five memory workbench tabs, relation graph, inline ledger edit + player lock, and reload/DB persistence.
-- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — two-column direction page (`想发生的` / `开放伏笔 · 因果线`), inline auto-lock, manual lock, and Play dock sync.
-- [`features/lore-and-settings.md`](./features/lore-and-settings.md) — per-story lore editing, type filtering, disable/restore defaults, and global settings (`/settings`).
+- [`features/library-and-auth.md`](./features/library-and-auth.md) — password auth gate, R4 Floor-0 local onboarding preview, 0-LLM demo story, blank story creation, cross-story search, and Canon tab.
+- [`features/play-and-turns.md`](./features/play-and-turns.md) — Book/Theater/Zen stage toggles, live SSE turn streaming, branch dropdown, unified 6-tab Workbench (desktop panel & mobile bottom drawer), and `dramaticer explain` CLI.
+- [`features/memory-and-ledger.md`](./features/memory-and-ledger.md) — Workbench `记忆` tab (`next-workbench-panel-memory`), state & secret inspection, one-click player lock toggle, and SQLite persistence.
+- [`features/direction-and-outline.md`](./features/direction-and-outline.md) — Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, wants/opens visibility, and API sync.
+- [`features/lore-and-settings.md`](./features/lore-and-settings.md) — Workbench `设定与写作` tab (`next-workbench-panel-settings`), `/assets` 6-tab Asset Studio, and 3-group `/settings` (models, asset jumps, dual-track appearance, light backup & diagnostics).

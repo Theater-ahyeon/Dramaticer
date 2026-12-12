@@ -1,6 +1,6 @@
 # Dramaticer verification map
 
-This directory is the maintained source for verifying the user-facing behavior of Dramaticer. Read this index before driving the app, then follow the matching feature file as the recipe.
+This directory is the maintained source for verifying the user-facing behavior of Dramaticer's cutover NextShell (`packages/web/src/shell/`). Read this index before driving the app, then follow the matching feature file as the recipe.
 
 ## Baseline preconditions
 
@@ -15,7 +15,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Driving conventions
 
 - Start each recipe from a clean launched instance (or its stated preconditions). Replace `<runId>` and `<storyId>` with the exact values from your run.
-- Prefer ARIA roles, accessible names, labels, and `data-testid` handles over CSS structure or DOM position. Use `re:<pattern>` for dynamic accessible names.
+- Prefer centralized NextShell `data-testid` handles from `packages/web/src/shell/testids.ts` (`NEXT_TESTIDS`), followed by ARIA roles, accessible names, and labels. Use `re:<pattern>` for dynamic accessible names.
 - Never use fixed sleeps; wait on visible state, text, element counts, attributes, or URL transitions with `browser wait` / `browser wait-url`.
 - Drive UI actions through `control-dramaticer.mjs browser`, HTTP checks through `control-dramaticer.mjs api`, CLI checks through `control-dramaticer.mjs cli -- <args>`, and read-only SQLite side-effect checks through `control-dramaticer.mjs db`.
 - Always finish with `control-dramaticer.mjs cleanup --run <runId>` (even when a check fails). Cleanup deletes `.tmp-verify-dramaticer/runs/<runId>/` and preserves `.tmp-verify-dramaticer/evidence/<runId>/`.
@@ -42,10 +42,10 @@ Keep implementation details out of the map. Name only user paths, stable handles
 
 ## Features
 
-- [Library shelf & authentication](./library-and-auth.md) covers password login/rejection, empty-DB welcome, 0-LLM demo story creation, blank story creation, cross-story search, soft-archive/restore, and logout.
-- [Play stage & turn execution](./play-and-turns.md) covers live SSE turn streaming, swipe candidate switching, immutable floor editing (I4), branch tree inspection, inspector cache sparkline, and read-only `dramaticer explain` CLI proof.
-- [Memory, ledger & relation graph](./memory-and-ledger.md) covers the five memory workbench tabs, relation graph inspection, inline ledger state edits with automatic player lock, and persistence across reload and SQLite.
-- [Direction & outline](./direction-and-outline.md) covers the two-column direction page (`想发生的` and `开放伏笔 · 因果线`), inline edit auto-lock, manual lock toggling, and Play dock director synchronization.
-- [World lore & settings](./lore-and-settings.md) covers per-story worldbook / World Codex inspection, behavior-type filtering, import mode switching, isolated entry editing, disable/restore defaults, and the 3-group global settings page (`/settings`).
+- [Library shelf & authentication](./library-and-auth.md) covers password login/rejection, R4 Floor-0 local onboarding preview, 0-LLM demo story creation, blank story creation, cross-story search, and the Canon tab.
+- [Play stage & turn execution](./play-and-turns.md) covers Book/Theater/Zen toggles, live SSE turn streaming, branch dropdown, inline immutable floor editing (I4), unified 6-tab Workbench (desktop right panel & mobile bottom drawer), and read-only `dramaticer explain` CLI proof.
+- [Memory, ledger & relation graph](./memory-and-ledger.md) covers the Workbench `记忆` tab (`next-workbench-panel-memory`), live ledger state & secrets inspection, one-click player lock toggling, and SQLite persistence.
+- [Direction & outline](./direction-and-outline.md) covers the Workbench `导演` tab (`next-workbench-panel-director`), `/stories/:id/outline` deep link, `想发生的` / `开放伏笔与因果线` visibility, and API synchronization.
+- [World lore, assets & settings](./lore-and-settings.md) covers the Workbench `设定与写作` tab (`next-workbench-panel-settings`, writing modes, I11 compute profile, Luker Panel Studio / Audio & BGM Studio), the 6-tab Assets Studio (`/assets`), and the 3-group Settings page (`/settings`).
 
-Unmapped secondary surfaces (add via `/maintain-verification-skill` as needed): Worldsmith Studio (`/worldsmith`), Canon Novel Library (`/canon`), Story Preferences & Plugins (`/stories/:id/prefs`), In-App Assistant Drawer (`Ctrl+Shift+A`), Visual Stage / TTS, and Desktop/Android release smoke scripts.
+Unmapped secondary surfaces (add via `/maintain-verification-skill` as needed): Heavy-card sandbox iframe stage (`e2e/v5-heavy-card-compat.spec.ts`), Companion visual stage, MCP tool configuration, and Desktop/Android release smoke scripts.

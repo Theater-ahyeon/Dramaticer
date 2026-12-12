@@ -1,39 +1,35 @@
-# Memory, ledger & relation graph
+# Memory, ledger & player locks
 
-Memory, ledger & relation graph lets a user inspect structured story facts across five workbench tabs (entities, live ledger state, relations & secrets, timeline, and preferences), edit a ledger value inline so it locks against background overwrites, and confirm persistence across reload and SQLite.
+Memory, ledger & player locks lets a user inspect structured story facts and secrets inside the unified Workbench `记忆` tab (`next-workbench-panel-memory`), toggle player locks (I12) with a single click—even during active streaming—and confirm persistence across reload and SQLite.
 
 ## Sub-features
 
-- `memory-tabs` switches cleanly across all five workbench tabs without horizontal overflow.
-- `memory-relation-graph` renders the SVG character relation graph (`.mem-graph-svg`) with entity nodes and links.
-- `memory-state-filter` filters live ledger rows by keyword (`筛选状态`) and clears back to the full table.
-- `memory-state-edit-lock` edits a ledger cell inline, auto-locks it (`已保存并锁定，下一轮生效`), and persists across reload.
-- `memory-pref-add` records a player writing preference in `偏好守则` and keeps it after reload.
+- `memory-workbench-tab` opens the `记忆` tab via `next-workbench-tab-memory` or direct deep link `/stories/<storyId>/memory`.
+- `memory-state-and-secrets` renders structured ledger items (`状态与事实`) and character-scoped secrets (`秘密` with `知情者`).
+- `memory-lock-toggle` toggles `锁定` / `解锁` on a state item via `/api/stories/<storyId>/memory/edit` and records a `player_edits` entry (I12).
+- `memory-reload-persistence` preserves the locked state after reloading `/stories/<storyId>/memory` and matches read-only SQLite rows.
 
 ## How to get to it (user POV)
 
-- From Book-Stage `/play`, choose `打开完整记忆 ›` inside `#dock` (or from other story pages choose `记忆` in `nav.rail`, or navigate directly to `/stories/<storyId>/memory`).
-- Switch tabs across `人物与实体`, `局面与台账`, `关系与秘密`, `时间线与原著`, and `偏好守则`.
-- Click any editable value cell (`role="textbox"`) in the `局面与台账` table to edit it inline, then press `Enter` (or blur) to commit and lock; add writing rules in `偏好守则` via the `.say textarea` input and `加上`.
+- On `/stories/<storyId>/play`, open `工作台` (`next-workbench-toggle` on desktop, `next-composer-world-btn` on mobile) and choose the `记忆` tab (`next-workbench-tab-memory`).
+- Or navigate directly to `/stories/<storyId>/memory`, which renders `NextPlayView` with `next-workbench` pre-opened on `memory`.
+- Click `锁定` or `解锁` on any state card inside `next-workbench-panel-memory`.
 
 ## Driving it with control-dramaticer
 
 Preconditions:
 
-- An isolated instance is running (`--run <runId>`) and logged in, with the demo story《雾钟戏院 · 失窃的铜钥匙》(`storyId = <storyId>`) created so 3 entities (`沈砚`, `周明灯`, `顾清岚`), relations, secrets, and ledger state entries exist.
+- An isolated instance is running (`--run <runId>`) and logged in, with the demo story《雾钟戏院 · 失窃的铜钥匙》(`storyId = <storyId>`) created so structured ledger state and secrets exist.
 - `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs doctor --run <runId>` reports `"ok": true`.
 
-- **Open Memory workbench and verify all 5 tabs.** From `/play`, open Memory via `#dock` (or use `browser goto /stories/<storyId>/memory --run <runId>`). Run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run <runId> --within "#dock" --role link --name "打开完整记忆 ›"` and `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector '[data-view="memory"]'`. Switch across all five tabs (`人物与实体 · 故事记事`, `关系与秘密 · 关系图谱`, `局面与台账 · 此刻局面`, `时间线与原著`, `偏好守则`) and confirm `browser state --run <runId>` reports `overflowPx: 0`.
-- **Inspect relation graph.** Open the `关系与秘密` tab. Run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run <runId> --role tab --name "关系与秘密 · 关系图谱"`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector ".mem-graph-svg"`, and confirm all three demo characters render as graph node buttons (`browser wait --run <runId> --within ".mem-graph-svg" --role button --name "re:沈砚"`, likewise `re:周明灯` and `re:顾清岚`). Capture `browser screenshot --run <runId> --out memory-and-ledger/relation-graph.png`.
-- **Filter live ledger state.** Open the `局面与台账` tab and filter rows. Run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run <runId> --role tab --name "局面与台账 · 此刻局面"`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector ".tbl-state tbody tr" --first`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser fill --run <runId> --role searchbox --name "筛选状态" --value "沈砚"`, and `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector ".tbl-state tbody" --has-text "沈砚"`. Clear filter with `browser click --run <runId> --role button --name "清空"`.
-- **Edit and lock a ledger cell inline.** Edit the first editable cell in the ledger table and commit via `Enter`. Run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser fill --run <runId> --within ".tbl-state tbody tr" --role textbox --first --value "高度戒备（核验锁定）"`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser press --run <runId> --within ".tbl-state tbody tr" --role textbox --first --key Enter`, and `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector ".toast" --has-text "已保存并锁定"`. Reload (`browser reload --run <runId>`) and wait for `.tbl-state tbody` `--has-text "高度戒备（核验锁定）"`.
-- **Add a writing preference.** Switch to `偏好守则` and add a rule. Run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run <runId> --role tab --name "偏好守则"`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser fill --run <runId> --selector ".say textarea" --value "保持克制冷峻（核验偏好）"`, `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser click --run <runId> --role button --name "加上"`, and `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs browser wait --run <runId> --selector ".toast" --has-text "已保存并锁定"`. Reload (`browser reload --run <runId>`) and verify `保持克制冷峻（核验偏好）` persists inside `[data-view="memory"]`.
-- **Confirm persistence in SQLite and capture proof.** Query both `state_diffs` and `player_edits` ordered by `id DESC` (note the demo story pre-seeds one `source='player'` diff, so verify your newly written values appear in the returned rows): run `node .agents/skills/verify-dramaticer/scripts/control-dramaticer.mjs db --run <runId> --sql "SELECT id, path, value, source FROM state_diffs WHERE story_id = '<storyId>' AND source = 'player' ORDER BY id DESC LIMIT 10" --out memory-and-ledger/player-state.db.json` and `db --run <runId> --sql "SELECT id, kind, target, locked FROM player_edits WHERE story_id = '<storyId>' ORDER BY id DESC LIMIT 10" --out memory-and-ledger/player-edits.db.json`. Check `browser state --run <runId>` (`overflowPx: 0`) and save `browser aria --run <runId> --out memory-and-ledger/state-tab.aria.txt`, `browser screenshot --run <runId> --out memory-and-ledger/state-tab.png`, and `browser console --run <runId> --out memory-and-ledger/console.json`.
+- **Open Memory tab via deep link or Workbench.** Navigate with `browser goto /stories/<storyId>/memory --run <runId>` (or click `next-workbench-toggle` → `next-workbench-tab-memory` from `/play`). Wait for `browser wait --run <runId> --testid "next-workbench-panel-memory"`.
+- **Verify state and secrets render.** Confirm `状态与事实` and `秘密` headings appear inside `next-workbench-panel-memory` (`browser wait --run <runId> --testid "next-workbench-panel-memory" --has-text "状态与事实"`).
+- **Toggle a player lock.** Click the first `锁定` button inside `next-workbench-panel-memory`: `browser click --run <runId> --within '[data-testid="next-workbench-panel-memory"]' --role button --name "锁定" --first`. Confirm the card transitions to `已锁定` / `解锁`.
+- **Confirm persistence across reload & SQLite.** Reload (`browser reload --run <runId>`), wait for `next-workbench-panel-memory` `--has-text "已锁定"`, and inspect SQLite via `db --run <runId> --sql "SELECT id, kind, target, locked FROM player_edits WHERE story_id = '<storyId>' ORDER BY id DESC LIMIT 10" --out memory-and-ledger/player-edits.db.json`.
+- **Proof.** Check `browser state --run <runId>` (`overflowPx: 0`) and save `browser screenshot --run <runId> --out memory-and-ledger/memory-tab.png`, `browser aria --run <runId> --selector '[data-testid="next-workbench"]' --out memory-and-ledger/memory-tab.aria.txt`, and `browser console --run <runId> --out memory-and-ledger/console.json`.
 
 ## Gotchas
 
-- The five memory tabs expose descriptive `aria-label` names (`人物与实体 · 故事记事`, `局面与台账 · 此刻局面`, `关系与秘密 · 关系图谱`, `时间线与原著`, `偏好守则`), which differ slightly from their shorter visible labels (`人物与实体`, `局面与台账`, `关系与秘密`). Match the full `aria-label` or omit `--exact`.
-- In `局面与台账`, both `<search>` and `<input type="search">` carry `aria-label="筛选状态"`, so use `--role searchbox --name "筛选状态"` (not `--label "筛选状态"`, which triggers a Playwright strict-mode violation), and pass `--first` when waiting on `.tbl-state tbody tr`.
-- `.mem-graph-svg` includes item/clue/newly-settled nodes in addition to the 3 initial demo characters, so assert the character node buttons (`--within ".mem-graph-svg" --role button --name "re:沈砚"`) rather than an exact `.mem-graph-node` count of `3`.
-- Plain `Enter` (`!shiftKey`) commits and blurs across all `Editable` elements (`<td>`, `<p>`, `<dd>`, `<h3>`); `Shift+Enter` inserts a newline.
-- If a story was created as a blank story with zero turns and no demo/card data, the relation graph and ledger table are legitimately empty — create the demo story or run turns first rather than weakening assertions.
+- Navigating directly to `/stories/<storyId>/play` starts with `next-workbench` collapsed; use `/stories/<storyId>/memory` or click `next-workbench-toggle` first.
+- A freshly created blank story with zero turns legitimately shows `暂无状态记录` and `暂无秘密条目`; use the 0-LLM demo story or run turns first.
+- During active streaming, `next-workbench-lock-notice` displays `流式期间允许修改锁定项，本轮落定后生效` — player lock edits remain non-blocking.
