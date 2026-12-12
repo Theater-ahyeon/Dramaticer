@@ -21,6 +21,7 @@
 		"work": "pnpm --filter @dramaticer/st-compat build && node packages/st-compat/dist/cli.js work",
 		"serve": "pnpm --filter @dramaticer/server build && node packages/server/dist/cli.js",
 		"e2e": "pnpm --filter @dramaticer/web e2e",
+		"bench:st-cards": "node scripts/bench-st-cards.mjs",
 		"playtest": "pnpm --filter @dramaticer/web playtest",
 		"dramaticer": "pnpm --filter @dramaticer/st-compat build && node packages/st-compat/dist/cli.js",
 		"package:release": "node scripts/package-release.mjs",
