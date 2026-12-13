@@ -8,11 +8,6 @@ import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import { useToast } from "../lib/toast";
-import {
-	buildChannelsUpdatePayload,
-	resolveChannelViewModels,
-	toEditableChannels,
-} from "./channels-helpers";
 import { NEXT_TESTIDS } from "./testids";
 
 export { NextTopbarCacheSlot } from "./NextTopbarCacheSlot";
@@ -34,7 +29,7 @@ function formatTemp(value: number | undefined): string {
 	return String(Number(num.toFixed(2)));
 }
 
-/** 顶栏聚合胶囊：模型与渠道 · 采样与预设 · 主角人设。 */
+/** 顶栏聚合胶囊（严守单故事作用域）：仅修改当前故事的模型/采样/预设/人设，绝不篡改全局渠道配置。 */
 export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 	storyId,
 	settings,
@@ -160,32 +155,6 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 		}
 	};
 
-	const handleChannelChange = async (nextChannelId: string) => {
-		if (!channels || !activeModelInfo || !nextChannelId) return;
-		setBusy(true);
-		try {
-			const resolved = resolveChannelViewModels(channels);
-			const nextOrder = [
-				nextChannelId,
-				...resolved.fallbackOrder.filter((id) => id !== nextChannelId),
-			];
-			const payload = buildChannelsUpdatePayload({
-				existing: channels,
-				draftChannels: toEditableChannels(channels),
-				primaryModelId: activeModelInfo.id,
-				utilityModelId: resolved.utilityModelId || activeModelInfo.id,
-				fallbackOrder: nextOrder,
-			});
-			const updated = await api.updateChannels(payload);
-			setChannels(updated);
-			toast(`已将优先渠道切换为「${nextChannelId}」`);
-		} catch (err) {
-			toast(err instanceof Error ? err.message : "切换渠道失败");
-		} finally {
-			setBusy(false);
-		}
-	};
-
 	const handleSaveSampling = async () => {
 		if (!storyId) return;
 		const temperature = Number(tempInput);
@@ -284,7 +253,7 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 							className="next-row"
 							style={{ justifyContent: "space-between" }}
 						>
-							<strong>模型 · 采样与预设 · 人设</strong>
+							<strong>模型 · 采样与预设 · 人设（仅当前故事）</strong>
 							<button
 								type="button"
 								className="next-btn next-btn-ghost"
@@ -295,7 +264,7 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 						</div>
 
 						<label className="next-stack">
-							<span className="next-muted">写作模型</span>
+							<span className="next-muted">本故事写作模型</span>
 							<select
 								className="next-select"
 								disabled={busy}
@@ -314,23 +283,19 @@ export const NextTopbarCapsule = memo(function NextTopbarCapsule({
 							</select>
 						</label>
 
-						{channels && channels.channels.length > 0 ? (
-							<label className="next-stack">
-								<span className="next-muted">优先渠道</span>
-								<select
-									className="next-select"
-									disabled={busy || !activeModelInfo}
-									value={activeModelInfo?.channels[0] ?? ""}
-									data-testid={NEXT_TESTIDS.capsuleChannelSelect}
-									onChange={(e) => void handleChannelChange(e.target.value)}
-								>
-									{channels.channels.map((ch) => (
-										<option key={ch.id} value={ch.id}>
-											{ch.id}（{ch.api}）
-										</option>
-									))}
-								</select>
-							</label>
+						{activeModelInfo && activeModelInfo.channels.length > 0 ? (
+							<div
+								className="next-stack"
+								data-testid={NEXT_TESTIDS.capsuleChannelReadonly}
+							>
+								<span className="next-muted">
+									模型通道（只读）：{activeModelInfo.channels.join(" → ")}
+								</span>
+								<span className="next-muted">
+									单故事配置不改动全局渠道；如需调整全局优先渠道，请前往「设置 →
+									模型连接」。
+								</span>
+							</div>
 						) : null}
 
 						<div className="next-row">

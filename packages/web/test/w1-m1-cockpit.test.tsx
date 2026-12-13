@@ -513,14 +513,13 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 				model: "writer-b",
 			});
 
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.capsuleChannelSelect),
-				"ch-backup",
+			// 单故事作用域：仅展示只读通道信息，绝不调用全局 api.updateChannels() 篡改全局渠道
+			const readonlyChannel = byTestId(
+				container,
+				NEXT_TESTIDS.capsuleChannelReadonly,
 			);
-			expect(updateChannelsSpy).toHaveBeenCalledTimes(1);
-			expect(
-				updateChannelsSpy.mock.calls[0]?.[0].models["writer-a"]?.channels[0],
-			).toBe("ch-backup");
+			expect(readonlyChannel.textContent).toContain("ch-primary");
+			expect(updateChannelsSpy).not.toHaveBeenCalled();
 
 			await changeEl(
 				byTestId(container, NEXT_TESTIDS.capsuleTempInput),

@@ -1,6 +1,8 @@
 import type {
 	FloorMetaView,
 	FloorRenderView,
+	NodeRegenerateRequest,
+	StoryGreetingsView,
 	StoryPathNode,
 } from "@dramaticer/protocol";
 import {
@@ -17,6 +19,12 @@ import type {
 	EntityTextMatch,
 } from "../lib/entity-matcher";
 import { InlineFloorEditor } from "./InlineFloorEditor";
+import {
+	NextFloorGreetingSwitcher,
+	NextFloorSwipeInline,
+	NextFloorTheaterHead,
+	NextRerollReasonMenu,
+} from "./NextFloorControls";
 import {
 	type FloorSandboxPolicy,
 	NextFloorRichContent,
@@ -47,6 +55,13 @@ export interface NextFloorListProps {
 	readonly entityUnderlines: boolean;
 	readonly stageMode: StageLayoutMode;
 	readonly userAvatarUrl: string | null;
+	readonly userDisplayName?: string | null;
+	readonly assistantName?: string | null;
+	readonly assistantAvatarUrl?: string | null;
+	readonly speakerAvatars?: ReadonlyMap<string, string>;
+	readonly greetings?: StoryGreetingsView | null;
+	readonly greetingBusy?: boolean;
+	readonly onChooseGreeting?: (index: number) => void;
 	readonly isMobile: boolean;
 	readonly focusedNodeId: string | null;
 	readonly inlineEditNodeId: string | null;
@@ -78,7 +93,11 @@ export interface NextFloorListProps {
 	readonly onSendMessage?: (text: string) => void;
 	readonly onFillInput?: (text: string) => void;
 	readonly onFloorsMutated?: () => void;
-	readonly onRerollLast: (node: StoryPathNode) => void;
+	readonly onRerollLast: (
+		node: StoryPathNode,
+		reason?: NodeRegenerateRequest["reason"],
+		customReason?: string,
+	) => void;
 	readonly onAddCandidate: (node: StoryPathNode) => void;
 	readonly onRetractLast?: (node: StoryPathNode) => void;
 	readonly onStartInlineEdit: (node: StoryPathNode) => void;
@@ -103,13 +122,7 @@ export interface NextFloorListProps {
 	) => void;
 }
 
-/**
- * 隔离正文楼层列表（U2 / U3 / U7 / U8 / U12 / X9）：
- * - `React.memo` 隔离：写作台打字 50 字零重绘；
- * - 每楼挂 `content-visibility: auto; contain-intrinsic-size: auto 180px`（500 楼 60fps 零 CLS）；
- * - 历史楼零 chrome，仅多版本楼挂 44px `‹ i/n ›`；仅末楼保留一行动作线；
- * - 实体下划线默认关（零预包裹 DOM），点击正文时按需 `caretPositionFromPoint` 命中测试（X9）。
- */
+/** 隔离正文楼层列表：支持第 0 楼开场白切换、末楼带原因重写菜单、剧场模式真名与头像、千楼虚拟滚动。 */
 export const NextFloorList = memo(function NextFloorList({
 	nodes,
 	floorMetaById,
@@ -117,6 +130,13 @@ export const NextFloorList = memo(function NextFloorList({
 	entityUnderlines,
 	stageMode,
 	userAvatarUrl,
+	userDisplayName,
+	assistantName,
+	assistantAvatarUrl,
+	speakerAvatars,
+	greetings,
+	greetingBusy = false,
+	onChooseGreeting,
 	isMobile,
 	focusedNodeId,
 	inlineEditNodeId,
@@ -153,6 +173,10 @@ export const NextFloorList = memo(function NextFloorList({
 	onLongPressAction,
 }: NextFloorListProps) {
 	const [sheetNode, setSheetNode] = useState<StoryPathNode | null>(null);
+	const [rerollMenuNodeId, setRerollMenuNodeId] = useState<string | null>(null);
+	const [brokenAvatars, setBrokenAvatars] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const clearLongPress = useCallback(() => {
@@ -163,10 +187,12 @@ export const NextFloorList = memo(function NextFloorList({
 	}, []);
 
 	useEffect(() => clearLongPress, [clearLongPress]);
+	useEffect(() => {
+		if (isStreaming) setRerollMenuNodeId(null);
+	}, [isStreaming]);
 
 	const handleTouchStart =
 		(node: StoryPathNode) => (_event: TouchEvent<HTMLElement>) => {
-			// 编辑态不劫持长按，保留移动端系统选词与粘贴菜单。
 			if (!isMobile || inlineEditNodeId === node.id) return;
 			clearLongPress();
 			pressTimerRef.current = setTimeout(() => {
@@ -178,7 +204,6 @@ export const NextFloorList = memo(function NextFloorList({
 	const handleBodyClick =
 		(node: StoryPathNode) => (event: MouseEvent<HTMLDivElement>) => {
 			onFocusNode(node.id);
-			// X9：实体下划线关闭时通过按需命中测试查实体；点击空白处不弹出任何内容（U2）。
 			if (!entityUnderlines && entityMatcher.size > 0) {
 				const hit = hitTestEntityAtPoint(
 					event.clientX,
@@ -192,8 +217,7 @@ export const NextFloorList = memo(function NextFloorList({
 		};
 
 	const handleBodyDoubleClick = (node: StoryPathNode) => () => {
-		if (isMobile) return;
-		onStartInlineEdit(node);
+		if (!isMobile) onStartInlineEdit(node);
 	};
 
 	const handleSelectionReplace = (node: StoryPathNode) => {
@@ -203,23 +227,29 @@ export const NextFloorList = memo(function NextFloorList({
 		if (selectedText.length > 0) {
 			const idx = raw.indexOf(selectedText);
 			if (idx >= 0) {
-				const snapped = snapToSentenceRange(
-					raw,
-					idx,
-					idx + selectedText.length,
+				onStartReplace(
+					node,
+					snapToSentenceRange(raw, idx, idx + selectedText.length),
+					false,
 				);
-				onStartReplace(node, snapped, false);
 				return;
 			}
 		}
-		// 无显式选区时默认吸附末句。
-		const snapped = snapToSentenceRange(
-			raw,
-			Math.max(0, raw.length - 12),
-			raw.length,
+		onStartReplace(
+			node,
+			snapToSentenceRange(raw, Math.max(0, raw.length - 12), raw.length),
+			false,
 		);
-		onStartReplace(node, snapped, false);
 	};
+
+	const markAvatarBroken = useCallback((url: string) => {
+		setBrokenAvatars((prev) => {
+			if (prev.has(url)) return prev;
+			const next = new Set(prev);
+			next.add(url);
+			return next;
+		});
+	}, []);
 
 	const renderFloorItem = (node: StoryPathNode, index: number) => {
 		const isLast = index === nodes.length - 1;
@@ -230,6 +260,17 @@ export const NextFloorList = memo(function NextFloorList({
 		const isReplacing = replaceSession?.nodeId === node.id;
 		const isFloorZero = node.parentId === null;
 		const locationHint = meta?.slate?.change ?? meta?.notes[0]?.title ?? null;
+
+		const speakerName =
+			node.role === "user"
+				? userDisplayName?.trim() || "你"
+				: assistantName?.trim() || "叙事";
+		const rawAvatar =
+			node.role === "user"
+				? userAvatarUrl
+				: (speakerAvatars?.get(speakerName) ?? assistantAvatarUrl ?? null);
+		const avatarUrl =
+			rawAvatar && !brokenAvatars.has(rawAvatar) ? rawAvatar : null;
 
 		return (
 			<article
@@ -244,12 +285,12 @@ export const NextFloorList = memo(function NextFloorList({
 				onTouchCancel={clearLongPress}
 			>
 				{stageMode === "theater" ? (
-					<div className="next-floor-head">
-						{node.role === "user" && userAvatarUrl ? (
-							<img src={userAvatarUrl} alt="" className="next-avatar-sm" />
-						) : null}
-						<span>{node.role === "user" ? "你" : "叙事"}</span>
-					</div>
+					<NextFloorTheaterHead
+						nodeId={node.id}
+						speakerName={speakerName}
+						avatarUrl={avatarUrl}
+						onAvatarError={markAvatarBroken}
+					/>
 				) : null}
 
 				{isEditing ? (
@@ -263,10 +304,8 @@ export const NextFloorList = memo(function NextFloorList({
 					<div
 						className="next-floor-body"
 						onClick={handleBodyClick(node)}
-						onKeyDown={(event) => {
-							if (event.key === "Enter" && !isMobile) {
-								onFocusNode(node.id);
-							}
+						onKeyDown={(e) => {
+							if (e.key === "Enter" && !isMobile) onFocusNode(node.id);
 						}}
 						onDoubleClick={handleBodyDoubleClick(node)}
 					>
@@ -289,55 +328,24 @@ export const NextFloorList = memo(function NextFloorList({
 							onFillInput={onFillInput}
 							onFloorsMutated={onFloorsMutated}
 						/>
-						{/* U3：历史楼零 chrome，仅多版本楼挂 44px ‹ i/n › 行内切换 */}
-						{siblingCount > 1 ? (
-							<span className="next-swipe-inline">
-								<button
-									type="button"
-									className="next-swipe-step"
-									aria-label="上一个版本"
-									disabled={siblingIdx <= 1}
-									data-testid={`${NEXT_TESTIDS.floorSwipePrevPrefix}${node.id}`}
-									onClick={(event) => {
-										event.stopPropagation();
-										if (onSwitchCandidate) onSwitchCandidate(node, -1);
-										else onOpenVersions(node);
-									}}
-								>
-									‹
-								</button>
-								<button
-									type="button"
-									className="next-swipe-badge"
-									aria-label={`切换版本，当前第 ${siblingIdx} 个，共 ${siblingCount} 个`}
-									data-testid={`${NEXT_TESTIDS.floorSwipeBadgePrefix}${node.id}`}
-									onClick={(event) => {
-										event.stopPropagation();
-										onOpenVersions(node);
-									}}
-								>
-									{siblingIdx}/{siblingCount}
-								</button>
-								<button
-									type="button"
-									className="next-swipe-step"
-									aria-label="下一个版本"
-									disabled={siblingIdx >= siblingCount}
-									data-testid={`${NEXT_TESTIDS.floorSwipeNextPrefix}${node.id}`}
-									onClick={(event) => {
-										event.stopPropagation();
-										if (onSwitchCandidate) onSwitchCandidate(node, 1);
-										else onOpenVersions(node);
-									}}
-								>
-									›
-								</button>
-							</span>
+						{isFloorZero && greetings ? (
+							<NextFloorGreetingSwitcher
+								greetings={greetings}
+								busy={greetingBusy}
+								disabled={isStreaming}
+								onChooseGreeting={onChooseGreeting}
+							/>
 						) : null}
+						<NextFloorSwipeInline
+							node={node}
+							siblingIdx={siblingIdx}
+							siblingCount={siblingCount}
+							onSwitchCandidate={onSwitchCandidate}
+							onOpenVersions={onOpenVersions}
+						/>
 					</div>
 				)}
 
-				{/* U12：REPLACE 原位 diff 与快捷意图片 */}
 				{isReplacing && replaceSession ? (
 					<div
 						className="next-replace-box"
@@ -390,9 +398,7 @@ export const NextFloorList = memo(function NextFloorList({
 								style={{ flex: 1 }}
 								placeholder="输入局部改写要求（已自动吸附至整句）"
 								value={replaceSession.instruction}
-								onChange={(event) =>
-									onUpdateReplaceInstruction(event.target.value)
-								}
+								onChange={(e) => onUpdateReplaceInstruction(e.target.value)}
 							/>
 							<button
 								type="button"
@@ -424,7 +430,6 @@ export const NextFloorList = memo(function NextFloorList({
 					</div>
 				) : null}
 
-				{/* U3：只有末楼保留一行简洁动作线 */}
 				{isLast &&
 				!isEditing &&
 				(node.role === "assistant" ||
@@ -436,20 +441,40 @@ export const NextFloorList = memo(function NextFloorList({
 					>
 						{node.role === "assistant" ? (
 							<>
-								<button
-									type="button"
-									className="next-btn next-btn-ghost"
-									disabled={isFloorZero || isStreaming}
-									title={
-										isFloorZero
-											? "开场第 0 楼无法重新生成；可通过开场设定切换开场白"
-											: undefined
-									}
-									data-testid={NEXT_TESTIDS.floorRerollBtn}
-									onClick={() => onRerollLast(node)}
-								>
-									重写 ▾
-								</button>
+								<div style={{ position: "relative" }}>
+									<button
+										type="button"
+										className="next-btn next-btn-ghost"
+										disabled={isFloorZero || isStreaming}
+										aria-haspopup="menu"
+										aria-expanded={rerollMenuNodeId === node.id}
+										title={
+											isFloorZero
+												? "开场第 0 楼无法重新生成；请使用开场白切换器 ‹ 1/N ›"
+												: undefined
+										}
+										data-testid={NEXT_TESTIDS.floorRerollBtn}
+										onClick={() =>
+											setRerollMenuNodeId((prev) =>
+												prev === node.id ? null : node.id,
+											)
+										}
+									>
+										重写 ▾
+									</button>
+									<NextRerollReasonMenu
+										open={
+											!isFloorZero &&
+											!isStreaming &&
+											rerollMenuNodeId === node.id
+										}
+										active={active}
+										onClose={() => setRerollMenuNodeId(null)}
+										onSelectReason={(reason, customReason) =>
+											onRerollLast(node, reason, customReason)
+										}
+									/>
+								</div>
 								<span>·</span>
 								<button
 									type="button"
@@ -457,7 +482,7 @@ export const NextFloorList = memo(function NextFloorList({
 									disabled={isFloorZero || isStreaming}
 									title={
 										isFloorZero
-											? "开场第 0 楼无法新增候选；可通过开场设定切换开场白"
+											? "开场第 0 楼无法新增候选；请使用开场白切换器 ‹ 1/N ›"
 											: undefined
 									}
 									data-testid={NEXT_TESTIDS.floorAddCandidateBtn}
@@ -538,8 +563,6 @@ export const NextFloorList = memo(function NextFloorList({
 			) : (
 				nodes.map((node, index) => renderFloorItem(node, index))
 			)}
-
-			{/* U2：手机端长按楼层底部半屏抽屉 */}
 			<NextMobileFloorSheet
 				node={sheetNode}
 				active={active}

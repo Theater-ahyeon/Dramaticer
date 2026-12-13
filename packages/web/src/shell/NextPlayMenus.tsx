@@ -14,6 +14,13 @@ import {
 } from "../lib/stage";
 import { NEXT_TESTIDS } from "./testids";
 
+export {
+	NextRerollReasonMenu,
+	type NextRerollReasonMenuProps,
+	REROLL_REASON_OPTIONS,
+	type RerollReasonValue,
+} from "./NextFloorControls";
+
 export interface BranchSummaryItem {
 	readonly leafId: string;
 	readonly forkExcerpt: string;
@@ -44,8 +51,8 @@ export function summarizeBranches(
 			}
 		}
 		const forkNode = lineage[forkIdx] ?? leaf;
-		const afterFork = lineage.slice(forkIdx + 1);
-		const divergenceLines = afterFork
+		const divergenceLines = lineage
+			.slice(forkIdx + 1)
 			.slice(-3)
 			.map((item) => item.preview.trim().slice(0, 48))
 			.filter((s) => s.length > 0);
@@ -81,12 +88,7 @@ export const NextBranchDropdown = memo(function NextBranchDropdown({
 	const [branches, setBranches] = useState<readonly BranchSummaryItem[]>([]);
 	const [loading, setLoading] = useState(false);
 
-	useOverlay({
-		id: "next-branch-dropdown",
-		open,
-		onClose,
-		kind: "menu",
-	});
+	useOverlay({ id: "next-branch-dropdown", open, onClose, kind: "menu" });
 
 	useEffect(() => {
 		if (!open || !storyId) return;
@@ -208,14 +210,7 @@ export const NextTypographyPopover = memo(function NextTypographyPopover({
 	onClose,
 }: NextTypographyPopoverProps) {
 	const [prefs, setPrefs] = useState<ReadingPrefs>(storedReadingPrefs);
-
-	useOverlay({
-		id: "next-typography-popover",
-		open,
-		onClose,
-		kind: "popover",
-	});
-
+	useOverlay({ id: "next-typography-popover", open, onClose, kind: "popover" });
 	if (!open) return null;
 
 	const patch = (next: Partial<ReadingPrefs>) => {
@@ -233,24 +228,23 @@ export const NextTypographyPopover = memo(function NextTypographyPopover({
 			<div className="next-stack">
 				<strong>阅读排版</strong>
 				<div className="next-row">
-					<button
-						type="button"
-						className={
-							prefs.font === "sans" ? "next-btn next-btn-primary" : "next-btn"
-						}
-						onClick={() => patch({ font: "sans" })}
-					>
-						无衬线
-					</button>
-					<button
-						type="button"
-						className={
-							prefs.font === "serif" ? "next-btn next-btn-primary" : "next-btn"
-						}
-						onClick={() => patch({ font: "serif" })}
-					>
-						衬线
-					</button>
+					{(
+						[
+							["sans", "无衬线"],
+							["serif", "衬线"],
+						] as const
+					).map(([font, label]) => (
+						<button
+							key={font}
+							type="button"
+							className={
+								prefs.font === font ? "next-btn next-btn-primary" : "next-btn"
+							}
+							onClick={() => patch({ font })}
+						>
+							{label}
+						</button>
+					))}
 				</div>
 				<div className="next-row">
 					{(["sm", "md", "lg", "xl"] as const).map((sz) => (
@@ -301,7 +295,6 @@ export const NextEntityQuickCard = memo(function NextEntityQuickCard({
 		onClose,
 		kind: "popover",
 	});
-
 	if (card === null) return null;
 
 	const left = Math.max(12, Math.min(card.x, 820));
