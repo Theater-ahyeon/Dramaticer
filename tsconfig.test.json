@@ -1,0 +1,29 @@
+{
+	"extends": "./tsconfig.base.json",
+	"compilerOptions": {
+		"composite": false,
+		"declaration": false,
+		"declarationMap": false,
+		"sourceMap": false,
+		"noEmit": true,
+		"module": "ESNext",
+		"moduleResolution": "Bundler",
+		"lib": ["ES2024", "DOM", "DOM.Iterable"],
+		"jsx": "react-jsx",
+		"types": ["node"]
+	},
+	"include": [
+		"packages/st-compat/src/*.d.ts",
+		"packages/web/src/css.d.ts",
+		"packages/protocol/test/**/*.ts",
+		"packages/protocol/test/**/*.tsx",
+		"packages/canon/test/**/*.ts",
+		"packages/canon/test/**/*.tsx",
+		"packages/visual-stage/test/**/*.ts",
+		"packages/visual-stage/test/**/*.tsx",
+		"packages/eval/test/**/*.ts",
+		"packages/eval/test/**/*.tsx",
+		"packages/web/test/**/*.ts",
+		"packages/web/test/**/*.tsx"
+	]
+}

@@ -35,6 +35,7 @@ function resultOf(text: string): LlmResult {
 			promptTokens: 0,
 			completionTokens: 0,
 			reasoningTokens: null,
+			cachedTokens: null,
 			totalTokens: 0,
 		},
 		raw: null,

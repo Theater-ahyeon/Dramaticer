@@ -596,6 +596,7 @@ describe("r6-instrument", () => {
 						maxRetries: 0,
 						retryBaseDelayMs: 0,
 						timeoutMs: 1_000,
+						cacheRetention: "none" as const,
 					},
 				],
 			]),

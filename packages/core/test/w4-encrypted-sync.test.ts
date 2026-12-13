@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -432,6 +433,222 @@ describe("W4-A sync_oplog v108 与端到端加密增量同步", () => {
 				}),
 			).toThrow(ReplayConflictError);
 			expect(storeB.getEditRevision(s.id)).toBe(revBeforeBlocked);
+		} finally {
+			storeA.close();
+			storeB.close();
+		}
+	});
+
+	it("双端并发修改同一 (node_id, target) 双向乱序应用后按 max-HLC LWW（同 HLC 按 deviceId/opId 字典序）收敛为 100% 一致快照哈希", () => {
+		const kdf = { N: 1024, r: 8, p: 1, keyLen: 32 };
+		const pass = "lww-convergence-pass";
+		const hashSnapshot = (store: StoryStore, storyId: string, nodeId: string) =>
+			createHash("sha256")
+				.update(
+					JSON.stringify({
+						state: store.getStateSnapshot(nodeId).state,
+						lockedPaths: store.ports.playerEdits.listLockedStatePaths(
+							storyId,
+							nodeId,
+						),
+						lockedHp: store.ports.playerEdits.getLockedEditValue(
+							storyId,
+							"state",
+							JSON.stringify(["mvu", "hp"]),
+							nodeId,
+						),
+						lockedMp: store.ports.playerEdits.getLockedEditValue(
+							storyId,
+							"state",
+							JSON.stringify(["mvu", "mp"]),
+							nodeId,
+						),
+					}),
+				)
+				.digest("hex");
+
+		const storeA = StoryStore.open(":memory:");
+		const storeB = StoryStore.open(":memory:");
+		try {
+			const s = storeA.createStory({ title: "同格并发 LWW 回归" });
+			const n1 = storeA.appendNode({
+				storyId: s.id,
+				parentId: null,
+				role: "assistant",
+				raw: "共同基线楼层",
+			});
+			storeA.setHead(s.id, n1.id);
+
+			const baseDelta = exportEncryptedSyncDelta(storeA, {
+				passphrase: pass,
+				nowMs: 1_734_000_000_000,
+				kdfParams: kdf,
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: pass,
+				envelope: baseDelta.envelope,
+				nowMs: 1_734_000_000_500,
+			});
+
+			// A 在较早时间点修改 (n1, hp) = 60；B 在较晚时间点并发修改同一 (n1, hp) = 95
+			editState(storeA, s.id, n1.id, ["mvu", "hp"], 60);
+			const deltaA = exportEncryptedSyncDelta(storeA, {
+				passphrase: pass,
+				sinceSeq: baseDelta.summary.toSeq,
+				nowMs: 1_734_000_010_000,
+				kdfParams: kdf,
+			});
+
+			editState(storeB, s.id, n1.id, ["mvu", "hp"], 95);
+			const deltaB = exportEncryptedSyncDelta(storeB, {
+				passphrase: pass,
+				nowMs: 1_734_000_090_000,
+				kdfParams: kdf,
+			});
+
+			// 双向交叉应用（A 后收到 B，B 后收到 A）
+			applyEncryptedSyncDelta(storeA, {
+				passphrase: pass,
+				envelope: deltaB.envelope,
+				nowMs: 1_734_000_100_000,
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: pass,
+				envelope: deltaA.envelope,
+				nowMs: 1_734_000_100_000,
+			});
+
+			expect(storeA.getStateSnapshot(n1.id).state).toEqual({
+				mvu: { hp: 95 },
+			});
+			expect(storeB.getStateSnapshot(n1.id).state).toEqual({
+				mvu: { hp: 95 },
+			});
+			expect(hashSnapshot(storeA, s.id, n1.id)).toBe(
+				hashSnapshot(storeB, s.id, n1.id),
+			);
+
+			// 同 HLC 决胜：先按 deviceId 字典序，再按 opId (sync_uid) 字典序；反序单批与双批均须收敛
+			const tiedHlc = "0001734000200000-0001-tie";
+			const mpTarget = JSON.stringify(["mvu", "mp"]);
+			const makeEditEntry = (
+				seq: number,
+				deviceId: string,
+				syncUid: string,
+				val: number,
+			) => {
+				const payloadJson = JSON.stringify({
+					sync_uid: syncUid,
+					story_id: s.id,
+					node_id: n1.id,
+					kind: "state",
+					target: mpTarget,
+					value: JSON.stringify(val),
+					locked: 1,
+					disabled: 0,
+					source: "player",
+					note: null,
+					created_at: "2026-12-13T00:00:00.000Z",
+				});
+				return {
+					seq,
+					hlc: tiedHlc,
+					deviceId,
+					entityTable: "player_edits",
+					entityId: syncUid,
+					op: "upsert" as const,
+					payloadHash: createHash("sha256").update(payloadJson).digest("hex"),
+					payloadJson,
+					createdAt: "2026-12-13T00:00:00.000Z",
+				};
+			};
+			const entryLowDev = makeEditEntry(1, "dev-a", "op-999", 10);
+			const entryHighDevLowOp = makeEditEntry(2, "dev-z", "op-001", 20);
+			const entryHighDevHighOp = makeEditEntry(3, "dev-z", "op-999", 30);
+
+			// A 按 [winner, mid, loser] 反序单批应用
+			const envReverse = encryptSyncDeltaEnvelope(
+				pass,
+				{
+					version: 1,
+					sourceDeviceId: "dev-relay-1",
+					exportedAt: "2026-12-13T00:00:01.000Z",
+					fromSeq: 1,
+					toSeq: 3,
+					latestHlc: tiedHlc,
+					entries: [entryHighDevHighOp, entryHighDevLowOp, entryLowDev],
+				},
+				{ kdfParams: kdf },
+			);
+			// B 分批乱序应用（先 winner 再 loser）
+			const envWinnerOnly = encryptSyncDeltaEnvelope(
+				pass,
+				{
+					version: 1,
+					sourceDeviceId: "dev-relay-2",
+					exportedAt: "2026-12-13T00:00:01.000Z",
+					fromSeq: 1,
+					toSeq: 1,
+					latestHlc: tiedHlc,
+					entries: [entryHighDevHighOp],
+				},
+				{ kdfParams: kdf },
+			);
+			const envLosers = encryptSyncDeltaEnvelope(
+				pass,
+				{
+					version: 1,
+					sourceDeviceId: "dev-relay-3",
+					exportedAt: "2026-12-13T00:00:02.000Z",
+					fromSeq: 2,
+					toSeq: 3,
+					latestHlc: tiedHlc,
+					entries: [entryHighDevLowOp, entryLowDev],
+				},
+				{ kdfParams: kdf },
+			);
+
+			applyEncryptedSyncDelta(storeA, {
+				passphrase: pass,
+				envelope: envReverse,
+				nowMs: 1_734_000_210_000,
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: pass,
+				envelope: envWinnerOnly,
+				nowMs: 1_734_000_210_000,
+			});
+			applyEncryptedSyncDelta(storeB, {
+				passphrase: pass,
+				envelope: envLosers,
+				nowMs: 1_734_000_220_000,
+			});
+
+			expect(storeA.getStateSnapshot(n1.id).state).toEqual({
+				mvu: { hp: 95, mp: 30 },
+			});
+			expect(storeB.getStateSnapshot(n1.id).state).toEqual({
+				mvu: { hp: 95, mp: 30 },
+			});
+			expect(
+				storeA.ports.playerEdits.getLockedEditValue(
+					s.id,
+					"state",
+					mpTarget,
+					n1.id,
+				),
+			).toBe(30);
+			expect(
+				storeB.ports.playerEdits.getLockedEditValue(
+					s.id,
+					"state",
+					mpTarget,
+					n1.id,
+				),
+			).toBe(30);
+			expect(hashSnapshot(storeA, s.id, n1.id)).toBe(
+				hashSnapshot(storeB, s.id, n1.id),
+			);
 		} finally {
 			storeA.close();
 			storeB.close();

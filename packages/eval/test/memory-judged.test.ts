@@ -191,13 +191,11 @@ function question(
 	},
 ): MemoryQuestion {
 	return {
-		id: overrides.id,
 		story: STORY_ID,
 		askAtNode: "seed-11",
 		question: "卫宫在哪里？",
 		answer: "大殿。",
 		evidenceNodes: ["seed-8"],
-		category: overrides.category,
 		fabricated: false,
 		...overrides,
 	};
@@ -269,7 +267,6 @@ async function run(
 			await createStandardChatSlots({
 				store,
 				characterPrompt: CARD_PROMPT,
-				directorConfig: DEFAULT_DIRECTOR_CONFIG,
 			})
 		).providers,
 		budgetTokens: 4_000,

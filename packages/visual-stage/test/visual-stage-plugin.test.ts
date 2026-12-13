@@ -240,7 +240,6 @@ describe("native.visual-stage 插件生命周期与 .dramaticer.zip 无损往返
 		});
 		srcVs.replaceCharacterOutfits({
 			storyId: "s-pack",
-			source: "player",
 			outfits: [
 				{
 					id: "o-1",
@@ -253,7 +252,6 @@ describe("native.visual-stage 插件生命周期与 .dramaticer.zip 无损往返
 		});
 		srcVs.replaceTagLibraryEntries({
 			storyId: "s-pack",
-			source: "player",
 			entries: [
 				{
 					id: "tag-1",

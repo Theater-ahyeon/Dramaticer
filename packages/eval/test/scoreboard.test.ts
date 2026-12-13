@@ -1,11 +1,7 @@
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import type {
-	LlmUsage,
-	PlaytestDirectorRecord,
-	PlaytestProbeRecord,
-} from "@dramaticer/core";
+import type { LlmUsage } from "@dramaticer/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ForgettingRunResult } from "../src/evalset/forgetting.js";
 import type {
@@ -17,10 +13,12 @@ import type {
 	PreferenceSample,
 } from "../src/evalset/pairwise.js";
 import type {
+	PlaytestDirectorRecord,
 	PlaytestRecord,
 	PlaytestRoundRecord,
 	PlaytestTraceSummary,
 } from "../src/evalset/playtest.js";
+import type { PlaytestProbeRecord } from "../src/evalset/probe.js";
 import type { QualityRecord } from "../src/evalset/quality.js";
 import { runScoreboardCli } from "../src/evalset/scoreboard-cli.js";
 import {

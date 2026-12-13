@@ -1,4 +1,4 @@
-import { IMAGE_BLOCK_TEMPLATE } from "@dramaticer/core/blocks";
+import { IMAGE_BLOCK_TEMPLATE } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
 import {
 	MAX_SANDBOX_HEIGHT,

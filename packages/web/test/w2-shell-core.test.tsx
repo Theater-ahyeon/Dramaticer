@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { BackgroundHealthView, StoryPathNode } from "@dramaticer/protocol";
 import { Profiler, act, useState } from "react";
@@ -716,7 +717,7 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 
 	it("D1/D5 门禁：shell.css 零 #hex、零 backdrop-filter、含 content-visibility 且 ≤ 6 KB gz；?ui=next 切壳准确", () => {
 		const css = readFileSync(
-			new URL("../src/shell/shell.css", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/shell.css"),
 			"utf8",
 		);
 		expect(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);

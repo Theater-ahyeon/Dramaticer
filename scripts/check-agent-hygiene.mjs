@@ -68,6 +68,14 @@ const PARTIAL_TURN_BUSY_CHECK_RE =
 const RAW_NEXT_TESTID_RE =
 	/\bdata-testid\s*=\s*(?:["'](next-[a-z0-9-]+)["']|\{\s*`(next-[a-z0-9-]+))/g;
 const TEST_RMSYNC_CALL_RE = /\brmSync\s*\(([^;]{0,240})\)/g;
+const CORE_SPECIFIER_RE = /^@dramaticer\/core(?:\/|$)/;
+const DYNAMIC_CORE_IMPORT_RE =
+	/\b(?:import|require)\s*\(\s*["'](@dramaticer\/core(?:\/[^"']*)?)["']\s*\)/g;
+const STATIC_IMPORT_RE =
+	/(?:^|[;\n])\s*import\s+([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
+const SIDE_EFFECT_IMPORT_RE = /(?:^|[;\n])\s*import\s+["']([^"']+)["']/g;
+const STATIC_REEXPORT_RE =
+	/(?:^|[;\n])\s*export\s+([\s\S]*?)\s+from\s+["']([^"']+)["']/g;
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -555,6 +563,68 @@ function checkTurnCoordinatorRouteDiscipline(root, failures) {
 	}
 }
 
+function stripCommentsPreserveStrings(source) {
+	return source.replace(
+		/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+		(match, str) => (str !== undefined ? str : ""),
+	);
+}
+
+function isAllNamedTypeOnlyClause(clause) {
+	const trimmed = clause.trim();
+	if (/^type\b/.test(trimmed)) return true;
+	const namedMatch = trimmed.match(/^\{([\s\S]*)\}$/);
+	if (!namedMatch) return false;
+	const specs = namedMatch[1]
+		.split(",")
+		.map((s) => s.trim())
+		.filter((s) => s.length > 0);
+	return specs.length > 0 && specs.every((s) => /^type\s+/.test(s));
+}
+
+function checkWebCoreRuntimeImportBoundary(root, failures) {
+	const webSrcDir = join(root, "packages", "web", "src");
+	if (!existsSync(webSrcDir)) return;
+	for (const full of walkFiles(webSrcDir, TS_FILE_RE)) {
+		const rel = toPosixRel(root, full);
+		const stripped = stripCommentsPreserveStrings(readFileSync(full, "utf8"));
+		for (const match of stripped.matchAll(STATIC_IMPORT_RE)) {
+			const clause = match[1] ?? "";
+			const spec = match[2] ?? "";
+			if (!CORE_SPECIFIER_RE.test(spec)) continue;
+			if (!isAllNamedTypeOnlyClause(clause)) {
+				failures.push(
+					`${rel} 存在非 type 的 "${spec}" 运行时值导入（web 禁止引入 @dramaticer/core 运行时值，请迁移/改从 @dramaticer/protocol 导入）`,
+				);
+			}
+		}
+		for (const match of stripped.matchAll(SIDE_EFFECT_IMPORT_RE)) {
+			const spec = match[1] ?? "";
+			if (CORE_SPECIFIER_RE.test(spec)) {
+				failures.push(
+					`${rel} 存在副作用运行时导入 "${spec}"（web 禁止引入 @dramaticer/core 运行时值）`,
+				);
+			}
+		}
+		for (const match of stripped.matchAll(STATIC_REEXPORT_RE)) {
+			const clause = match[1] ?? "";
+			const spec = match[2] ?? "";
+			if (!CORE_SPECIFIER_RE.test(spec)) continue;
+			if (!isAllNamedTypeOnlyClause(clause)) {
+				failures.push(
+					`${rel} 存在非 type 的 "${spec}" 运行时值重导出（web 禁止引入 @dramaticer/core 运行时值）`,
+				);
+			}
+		}
+		for (const match of stripped.matchAll(DYNAMIC_CORE_IMPORT_RE)) {
+			const spec = match[1] ?? "";
+			failures.push(
+				`${rel} 存在动态运行时导入 "${spec}"（web 禁止引入 @dramaticer/core 运行时值）`,
+			);
+		}
+	}
+}
+
 /**
  * 运行 Agent 卫生、技能一致性、CI 完整性与实验防回归全量门禁。
  */
@@ -568,6 +638,7 @@ export function checkAgentHygiene(root) {
 	checkTouchLifecycleAndNoResurrection(root, failures);
 	checkServerConflictErrorDiscipline(root, failures);
 	checkTurnCoordinatorRouteDiscipline(root, failures);
+	checkWebCoreRuntimeImportBoundary(root, failures);
 	const { miniDomClassCount, testTypeEscapeCount } =
 		checkMiniDomAndTestEscapeRatchets(root, failures);
 	return {

@@ -172,10 +172,7 @@ function openBook(): { store: StoryStore; bookId: string } {
 	return { store, bookId };
 }
 
-function start(
-	store: StoryStore,
-	bookId: string,
-): { storyId: string; headId: string; events: readonly { id: number }[] } {
+function start(store: StoryStore, bookId: string) {
 	const storyId = store.createStory({ title: "改原著的同人" }).id;
 	const events = canonStore(store).listCanonEvents(bookId);
 	const first = events[0];
@@ -267,7 +264,7 @@ describe("原著页：按格编辑与撤销", () => {
 		const effective = readEffectiveCanonEvent(store, storyId, user, first);
 		expect(effective.event.title).toBe("雨夜入门·改");
 		expect(effective.event.summary).toContain("多问了一句");
-		expect(effective.editedFields.sort()).toEqual(
+		expect([...effective.editedFields].sort()).toEqual(
 			["digest", "passage", "summary", "title", "voices"].sort(),
 		);
 		expect(effective.voices).toHaveLength(2);

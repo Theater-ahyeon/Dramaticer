@@ -7,9 +7,14 @@
 		"node": ">=22.19"
 	},
 	"packageManager": "pnpm@10.32.1",
+	"pnpm": {
+		"overrides": {
+			"zod": "^4.6.7"
+		}
+	},
 	"scripts": {
 		"invariants": "node scripts/check-invariants.mjs",
-		"typecheck": "tsc -b && pnpm --filter @dramaticer/web typecheck",
+		"typecheck": "tsc -b && pnpm --filter @dramaticer/web typecheck && tsc -p tsconfig.test.json --noEmit",
 		"lint": "biome check .",
 		"test": "vitest run --project unit",
 		"test:eval": "vitest run --project eval",
@@ -32,7 +37,11 @@
 	},
 	"devDependencies": {
 		"@biomejs/biome": "^1.9.4",
+		"@testing-library/react": "^16.3.3",
+		"@testing-library/user-event": "^14.6.15",
 		"@types/node": "^24.13.0",
+		"happy-dom": "^21.0.4",
+		"knip": "^6.55.0",
 		"png-chunk-text": "^1.0.0",
 		"png-chunks-extract": "^1.0.0",
 		"typescript": "^5.8.2",

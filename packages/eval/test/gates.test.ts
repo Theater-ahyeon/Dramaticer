@@ -46,7 +46,9 @@ import {
 	wilsonInterval,
 } from "../src/evalset/gates.js";
 
-function baseInput(): R6GateInput {
+type DeepMutable<T> = { -readonly [K in keyof T]: DeepMutable<T[K]> };
+
+function baseInput(): DeepMutable<R6GateInput> {
 	return {
 		instrument: {
 			sameConfig: {

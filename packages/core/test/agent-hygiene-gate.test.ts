@@ -320,6 +320,51 @@ const rebuilt = { role: message.role, content };
 		expect(rRm.failures.some((f: string) => f.includes("maxRetries"))).toBe(
 			true,
 		);
+
+		// 13. packages/web/src/** 禁止非 type 的 @dramaticer/core 运行时值导入（允许纯 import type）
+		const cleanTypeOnly = createCleanFixtureRoot();
+		writeFixtureFile(
+			cleanTypeOnly,
+			"packages/web/src/lib/types-only.ts",
+			'import type { TimelineNode } from "@dramaticer/core";\nimport { type JsonValue, type LlmClient } from "@dramaticer/core";\nexport type X = TimelineNode | JsonValue | LlmClient;\n',
+		);
+		expect(checkAgentHygiene(cleanTypeOnly).ok).toBe(true);
+
+		const badWebCore = createCleanFixtureRoot();
+		writeFixtureFile(
+			badWebCore,
+			"packages/web/src/shell/BadRuntimeImport.tsx",
+			'import { parseBlocks } from "@dramaticer/core/blocks";\nexport const run = parseBlocks;\n',
+		);
+		writeFixtureFile(
+			badWebCore,
+			"packages/web/src/lib/BadMixedImport.ts",
+			'import { type LlmClient, NO_CONTINUATION } from "@dramaticer/core";\nexport const opt = NO_CONTINUATION;\nexport type C = LlmClient;\n',
+		);
+		writeFixtureFile(
+			badWebCore,
+			"packages/web/src/lib/BadDynamicImport.ts",
+			'export const load = () => import("@dramaticer/core/sandbox");\n',
+		);
+		writeFixtureFile(
+			badWebCore,
+			"packages/web/src/lib/BadReExport.ts",
+			'export { formatLocalizedLedgerError } from "@dramaticer/core/ledger-labels";\n',
+		);
+		const rWebCore = checkAgentHygiene(badWebCore);
+		expect(rWebCore.ok).toBe(false);
+		expect(
+			rWebCore.failures.some((f: string) => f.includes("BadRuntimeImport.tsx")),
+		).toBe(true);
+		expect(
+			rWebCore.failures.some((f: string) => f.includes("BadMixedImport.ts")),
+		).toBe(true);
+		expect(
+			rWebCore.failures.some((f: string) => f.includes("BadDynamicImport.ts")),
+		).toBe(true);
+		expect(
+			rWebCore.failures.some((f: string) => f.includes("BadReExport.ts")),
+		).toBe(true);
 	});
 
 	it("真实仓库全量通过 Agent 卫生与实验防回归门禁", () => {

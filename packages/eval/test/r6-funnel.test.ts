@@ -42,12 +42,14 @@ function makeDir(): string {
 	return dir;
 }
 
-function seedStory(store: InstanceType<typeof StoryStoreClass>): TimelineNode {
+function seedStory(
+	store: ReturnType<typeof StoryStoreClass.open>,
+): TimelineNode {
 	store.createStory({ id: STORY, title: "遗忘漏斗测试" });
 	let parentId: string | null = null;
 	let last: TimelineNode | null = null;
 	for (let index = 0; index < 8; index += 1) {
-		last = store.appendNode({
+		const created = store.appendNode({
 			storyId: STORY,
 			parentId,
 			role: index % 2 === 0 ? "assistant" : "user",
@@ -58,7 +60,8 @@ function seedStory(store: InstanceType<typeof StoryStoreClass>): TimelineNode {
 						? "夜里起雾，剑客把信物收进袖中。"
 						: `第 ${index + 1} 楼：风停了。`,
 		});
-		parentId = last.id;
+		last = created;
+		parentId = created.id;
 	}
 	if (last === null) throw new Error("没有建出楼层");
 	return last;

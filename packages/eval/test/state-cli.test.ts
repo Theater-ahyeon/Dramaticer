@@ -38,7 +38,7 @@ describe("writeStateSummary", () => {
 			const stories = [
 				{
 					story: "故事甲",
-					corpus: "legacy",
+					corpus: "legacy" as const,
 					file: "state-故事甲.jsonl",
 					questions: 60,
 					candidates: 80,

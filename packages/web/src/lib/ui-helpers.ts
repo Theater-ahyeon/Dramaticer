@@ -1,4 +1,4 @@
-import { formatLocalizedLedgerError } from "@dramaticer/core/ledger-labels";
+import { formatLocalizedLedgerError } from "@dramaticer/protocol";
 
 const STORY_MUTATED_EVENT = "dramaticer:story-mutated";
 

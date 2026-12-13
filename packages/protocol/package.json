@@ -16,6 +16,7 @@
 		"build": "tsc"
 	},
 	"dependencies": {
-		"@dramaticer/core": "workspace:*"
+		"@dramaticer/core": "workspace:*",
+		"zod": "^4.6.7"
 	}
 }

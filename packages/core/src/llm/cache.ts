@@ -73,6 +73,9 @@ export function requestCacheKey(
 	if (request.responseFormat !== undefined) {
 		body.response_format = request.responseFormat;
 	}
+	if (request.toolChoice !== undefined) {
+		body.tool_choice = request.toolChoice;
+	}
 	if (request.tools !== undefined && request.tools.length > 0) {
 		body.tools = request.tools.map((tool) => ({
 			name: tool.name,

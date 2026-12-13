@@ -64,17 +64,16 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 			role: "user",
 			raw: "我走近站台，看看是谁在等车。",
 		});
-		const template = createDefaultContextTemplate({});
-		const providers = new Map([
-			[
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
+		const providers = {
+			character: createStaticSlotProvider(
+				[{ role: "system", content: "站务员凛。" }],
 				"character",
-				createStaticSlotProvider(
-					[{ role: "system", content: "站务员凛。" }],
-					"character",
-				),
-			],
-			["history", createHistorySlotProvider()],
-		]);
+			),
+			history: createHistorySlotProvider(store),
+		};
 
 		const extensions = withVisualStageHostExtensions(emptyHostExtensions());
 
@@ -86,7 +85,6 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 			extensions,
 		});
 		const assembledOff = await assembleContext({
-			store,
 			storyId: "s-zero",
 			nodeId: u1.id,
 			template,
@@ -142,7 +140,6 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 			extensions,
 		});
 		const assembledOn = await assembleContext({
-			store,
 			storyId: "s-zero",
 			nodeId: u1.id,
 			template,
@@ -165,11 +162,9 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 		});
 		await scopeOn.dispose();
 
-		expect(JSON.stringify(irOn.ir.messages)).toBe(
-			JSON.stringify(irOff.ir.messages),
-		);
-		expect(JSON.stringify(irOn.ir.zones)).toBe(JSON.stringify(irOff.ir.zones));
-		expect(irOn.ir.totalTokens).toBe(irOff.ir.totalTokens);
+		expect(JSON.stringify(irOn.messages)).toBe(JSON.stringify(irOff.messages));
+		expect(irOn.cache.coldPrefixHash).toBe(irOff.cache.coldPrefixHash);
+		expect(irOn.cache.zoneTokens).toEqual(irOff.cache.zoneTokens);
 	});
 
 	it("舞台投影融合 scene_review、台账与视觉档案且严守认识论隔离，停用插件触发 retain", () => {
@@ -210,7 +205,14 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 			summary: "青衣女侠",
 			publicProfile: "青衣持剑，言辞冷峻",
 			deepProfile: "SECRET_DEEP_TRAIT",
-			secrets: [{ id: "sec-1", fact: "SECRET_IDENTITY" }],
+			secrets: [
+				{
+					id: "sec-1",
+					fact: "SECRET_IDENTITY",
+					knownBy: [],
+					mistakenBeliefs: {},
+				},
+			],
 		});
 		store.appendStateDiffs([
 			{
@@ -500,6 +502,8 @@ describe("零主模型开销舞台模式（Stage Mode）与 v96 background_asset
 			createImageClient: () => ({
 				async generate() {
 					return {
+						promptId: "p-stage",
+						fileName: "stage.png",
 						mediaType: "image/png",
 						bytes: generatedBytes,
 					};

@@ -12,6 +12,7 @@ import {
 	StoryStore as StoryStoreClass,
 	createDefaultContextTemplate,
 	createEventStream,
+	updateStoryPluginScope,
 } from "@dramaticer/core";
 import { afterEach, describe, expect, it } from "vitest";
 import type { R6InstrumentGateInput } from "../src/evalset/gates.js";
@@ -391,5 +392,35 @@ describe("turn-mode-compare", () => {
 		});
 		expect(secondWriter.stats.streams).toBe(0);
 		expect(secondWriter.stats.completes).toBe(0);
+	});
+
+	it("规划候选显式开启 native.plan-mode 不退化为快速写法，且快速候选不被源库开关污染", async () => {
+		const dir = makeDir();
+		const source = buildSourceDb(dir);
+		// 即使源库反向配置了 native.plan-mode=true，对照实验也必须按各候选模式精确切换开关
+		const seeded = StoryStoreClass.open(source);
+		try {
+			const res = updateStoryPluginScope(seeded, STORY, {
+				switches: { "native.plan-mode": true },
+			});
+			expect(res.ok).toBe(true);
+		} finally {
+			seeded.close();
+		}
+		const writer = fakeWriter();
+		const judge = fakeJudge();
+		const report = await runTurnModeCompare(
+			compareOptions({
+				dir: path.join(dir, "run"),
+				dbPath: source,
+				writer,
+				judge,
+			}),
+		);
+		const fast = report.candidates.find((c) => c.mode === "fast");
+		const plan = report.candidates.find((c) => c.mode === "plan");
+		expect(fast?.requestsPerFloor).toBe(1);
+		expect(plan?.requestsPerFloor).toBeGreaterThan(1);
+		expect(plan?.winRate).toBe(1);
 	});
 });

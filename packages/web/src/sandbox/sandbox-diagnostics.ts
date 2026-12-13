@@ -4,7 +4,7 @@ import {
 	classifySandboxDomainHint,
 	isForbiddenSsrfHost,
 	isHighPrivilegeSandboxCapability,
-} from "@dramaticer/core/sandbox";
+} from "@dramaticer/protocol";
 export {
 	type StorySandboxOpenMode,
 	type StorySandboxViewMode,

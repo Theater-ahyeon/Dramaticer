@@ -88,13 +88,14 @@ interface FakeJudge {
 }
 
 function createOutputs(outputs: readonly string[]): FakeJudge {
+	const queue = [...outputs];
 	const requests: LlmRequest[] = [];
 	return {
 		requests,
 		client: {
 			async complete(request) {
 				requests.push(request);
-				return makeResult(outputs.shift() ?? "{}");
+				return makeResult(queue.shift() ?? "{}");
 			},
 		},
 	};
@@ -174,7 +175,10 @@ function seedStory(store: StoryStore): { a2: string; a3: string } {
 	return { a2: a2.id, a3: a3.id };
 }
 
-function preferencePairs(store: StoryStore, storyId: string): PreferencePair[] {
+function preferencePairs(
+	store: StoryStore,
+	storyId: string,
+): readonly PreferencePair[] {
 	return buildPreferencePairs(
 		store,
 		storyId,
@@ -317,6 +321,7 @@ describe("裁判调用", () => {
 			judge: { client: fake.client, model: "fake-judge" },
 		});
 		expect(record.status).toBe("failed");
+		if (record.status !== "failed") throw new Error("期望裁判失败");
 		expect(record.error).toContain("连续 3 次");
 	});
 });
@@ -380,6 +385,7 @@ describe("叙事质量评分", () => {
 			judge: { client: fake.client, model: "fake-judge" },
 		});
 		expect(result.status).toBe("failed");
+		if (result.status !== "failed") throw new Error("期望评分失败");
 		expect(result.error).toContain("连续 3 次");
 	});
 
@@ -695,6 +701,7 @@ describe("命令与文件", () => {
 				]),
 				roles: new Map([["judge", "judge-fake"]]),
 				embeddings: new Map(),
+				reranker: null,
 			};
 			const judge = alternatingWinners();
 			const dependencies = {

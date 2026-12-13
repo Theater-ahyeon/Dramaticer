@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
 	CanonBookDetailView,
 	CanonBookView,
@@ -996,11 +997,11 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 			"../src/features/canon/useCanonCursor.ts",
 			"../src/features/canon/canon-cursor-state.ts",
 		]) {
-			const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+			const src = readFileSync(resolve(import.meta.dirname, rel), "utf8");
 			expect(src, rel).not.toMatch(/from\s+["'][^"']*shell\//);
 		}
 		const shelfSrc = readFileSync(
-			new URL("../src/shell/NextShelfView.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextShelfView.tsx"),
 			"utf8",
 		);
 		expect(shelfSrc).toContain("lazy(");
@@ -1010,7 +1011,7 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		);
 
 		const composerSrc = readFileSync(
-			new URL("../src/shell/NextPlayComposer.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextPlayComposer.tsx"),
 			"utf8",
 		);
 		expect(composerSrc).toContain("lazy(");
@@ -1020,7 +1021,7 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		);
 
 		const css = readFileSync(
-			new URL("../src/features/canon/canon.css", import.meta.url),
+			resolve(import.meta.dirname, "../src/features/canon/canon.css"),
 			"utf8",
 		);
 		expect(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);

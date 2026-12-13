@@ -259,7 +259,7 @@ describe("插图重绘与删除", () => {
 								prompt: input.prompt,
 								seed: input.seed,
 								workflowId: input.template.id,
-								characters: input.characters,
+								characters: input.characters ?? [],
 							});
 							return {
 								promptId: "p",

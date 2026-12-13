@@ -449,7 +449,7 @@ describe("native.canon 插件总线与宿主协作集成", () => {
 						},
 					],
 				},
-				files: new Map(),
+				files: {},
 				nodeIdMap: new Map([["old-n1", node.id]]),
 				entityIdMap: new Map(),
 			}),
@@ -575,7 +575,6 @@ describe("native.canon 插件总线与宿主协作集成", () => {
 			store,
 			storyId,
 			startNodeId: assistantNode.id,
-			mode: "llm",
 			client: replayClient,
 			turnCommitHooks: scope.turnCommitHooks,
 		});

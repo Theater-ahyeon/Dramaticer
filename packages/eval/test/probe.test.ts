@@ -238,7 +238,6 @@ async function playtestOptions(
 				await createStandardChatSlots({
 					store,
 					characterPrompt: CARD_PROMPT,
-					directorConfig: DEFAULT_DIRECTOR_CONFIG,
 				})
 			).providers,
 			budgetTokens: 4_000,
@@ -635,6 +634,7 @@ function fakeConfig(): LlmChannelsConfig {
 		maxRetries: 0,
 		retryBaseDelayMs: 0,
 		timeoutMs: 1_000,
+		cacheRetention: "none" as const,
 	});
 	const model = (alias: string) => ({
 		alias,
@@ -658,5 +658,6 @@ function fakeConfig(): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }

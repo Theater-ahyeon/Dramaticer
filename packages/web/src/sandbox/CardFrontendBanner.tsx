@@ -1,12 +1,10 @@
 import {
+	type SandboxAllowedDomainGroupsView,
 	type SandboxDomainGroup,
+	type SandboxDomainSuggestionView,
+	type SandboxTrustPublicAssetsResult,
+	type StoryPluginsView,
 	isForbiddenSsrfHost,
-} from "@dramaticer/core/sandbox";
-import type {
-	SandboxAllowedDomainGroupsView,
-	SandboxDomainSuggestionView,
-	SandboxTrustPublicAssetsResult,
-	StoryPluginsView,
 } from "@dramaticer/protocol";
 import { useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";

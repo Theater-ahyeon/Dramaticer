@@ -15,6 +15,7 @@ import {
 	WRITING_MODE_KEY,
 	createStandardChatSlots,
 	runChatTurn,
+	updateStoryPluginScope,
 } from "@dramaticer/core";
 import { type PercentileSummary, summarizePercentiles } from "./deep-eval.js";
 import {
@@ -370,6 +371,14 @@ async function runCandidate(
 		store.updateStorySettings(options.story, {
 			turnMode: options.mode === "deep" ? "deep" : "fast",
 		});
+		const scopeUpdate = updateStoryPluginScope(store, options.story, {
+			switches: { "native.plan-mode": options.mode === "plan" },
+		});
+		if (!scopeUpdate.ok) {
+			throw new Error(
+				`切换规划写法插件开关失败：${scopeUpdate.resolved.conflicts.map((c) => c.message).join("；")}`,
+			);
+		}
 		store.setStoryValue(
 			options.story,
 			WRITING_MODE_KEY,

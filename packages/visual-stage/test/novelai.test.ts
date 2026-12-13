@@ -372,7 +372,7 @@ describe("NovelAI 客户端与模板", () => {
 		const factory = createDefaultImageClientFactory({
 			fetch: async (url, init) => {
 				calls.push({ url, ...(init === undefined ? {} : { init }) });
-				return new Response(zipOf("image_0.png", PNG, 8), {
+				return new Response(Buffer.from(zipOf("image_0.png", PNG, 8)), {
 					headers: { "content-type": "application/zip" },
 				});
 			},
@@ -494,7 +494,7 @@ describe("NovelAI 429 退避与本地每分钟上限", () => {
 					});
 				}
 				if (calls === 2) return new Response("slow down", { status: 429 });
-				return new Response(pngBytes(2, 2), {
+				return new Response(Buffer.from(pngBytes(2, 2)), {
 					headers: { "content-type": "image/png" },
 				});
 			},
@@ -534,7 +534,7 @@ describe("NovelAI 429 退避与本地每分钟上限", () => {
 		const client = createNovelAiClient(NAI_PROVIDER, {
 			fetch: async () => {
 				calls += 1;
-				return new Response(pngBytes(2, 2), {
+				return new Response(Buffer.from(pngBytes(2, 2)), {
 					headers: { "content-type": "image/png" },
 				});
 			},

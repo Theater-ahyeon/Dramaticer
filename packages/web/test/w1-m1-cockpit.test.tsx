@@ -1,7 +1,7 @@
-import { DEFAULT_STORY_SETTINGS_VALUES } from "@dramaticer/core";
 import {
 	type ChannelsView,
 	DEFAULT_IMAGE_CONFIG,
+	DEFAULT_STORY_SETTINGS_VALUES,
 	type ImportWritingPresetResult,
 	type LoreLibraryListResponse,
 	type PersonaListResponse,

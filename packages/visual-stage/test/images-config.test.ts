@@ -60,10 +60,10 @@ describe("parseImagesConfig", () => {
 			maxRequestsPerMinute: 3,
 		});
 		const defaulted = text.replace("    maxRequestsPerMinute: 3\n", "");
-		expect(
-			parseImagesConfig(defaulted, env).providers.get("nai")
-				?.maxRequestsPerMinute,
-		).toBe(10);
+		const defaultedNai = parseImagesConfig(defaulted, env).providers.get("nai");
+		expect(defaultedNai?.api).toBe("novelai");
+		if (defaultedNai?.api !== "novelai") throw new Error("期望 novelai 提供方");
+		expect(defaultedNai.maxRequestsPerMinute).toBe(10);
 		const comfy = configText().replace(
 			"    apiKey: ${COMFY_KEY}",
 			"    apiKey: ${COMFY_KEY}\n    maxRequestsPerMinute: 3",

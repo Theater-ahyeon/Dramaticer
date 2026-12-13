@@ -6,7 +6,7 @@ import {
 } from "node:crypto";
 import type { SqliteExtensionPort } from "../domain/ports.js";
 import { ReplayConflictError } from "../domain/replay.js";
-import { type JsonValue, isJsonObject } from "../json.js";
+import { isJsonObject } from "../json.js";
 import {
 	type SyncOplogEntry,
 	captureLocalSyncOplog,
@@ -15,6 +15,11 @@ import {
 	mergeHlc,
 } from "./repos/sync-oplog.js";
 import type { StoryStore } from "./story-store.js";
+import {
+	type TouchedPlayerEditSlot,
+	parseSyncStatePath,
+	resolveWinningPlayerEditDiffs,
+} from "./sync-lww.js";
 
 export * from "./repos/sync-oplog.js";
 
@@ -443,22 +448,6 @@ function assertNoActiveReplay(
 	}
 }
 
-function parseSyncStatePath(kind: unknown, target: unknown): string[] | null {
-	if (typeof target !== "string") return null;
-	if (kind === "pref") return ["userWill", target];
-	if (kind !== "state") return null;
-	try {
-		const arr: unknown = JSON.parse(target);
-		return Array.isArray(arr) &&
-			arr.length > 0 &&
-			arr.every((s) => typeof s === "string")
-			? arr
-			: null;
-	} catch {
-		return null;
-	}
-}
-
 /** 解密并幂等、无损合并远端加密增量包：保留所有离线分叉且拒绝明文密钥。 */
 export function applyEncryptedSyncDelta(
 	store: StoryStore,
@@ -549,14 +538,17 @@ export function applyEncryptedSyncDelta(
 			...list.map((c) => (c in overrides ? overrides[c] : (r[c] ?? null))),
 		);
 	};
-	const pendingStateDiffs: Parameters<
-		StoryStore["appendStateDiffs"]
-	>[0][number][] = [];
+	const touchedEditSlots = new Map<string, TouchedPlayerEditSlot>();
+	const newlyInsertedEditUids = new Set<string>();
 
 	const hasStory = (sid: string): boolean =>
 		hasRow("SELECT 1 FROM stories WHERE id=? LIMIT 1", sid);
 	const hasNode = (nid: string): boolean =>
 		hasRow("SELECT 1 FROM nodes WHERE id=? LIMIT 1", nid);
+	const resolveEditAnchor = (sid: string, nodeId: unknown): string | null =>
+		typeof nodeId === "string" && hasNode(nodeId)
+			? nodeId
+			: (getHeadId(sid) ?? null);
 
 	db.transaction(() => {
 		assertNoActiveReplay(store, byTable);
@@ -668,28 +660,26 @@ export function applyEncryptedSyncDelta(
 					sid,
 				);
 				const path = parseSyncStatePath(r.kind, r.target);
-				const anchor =
-					typeof r.node_id === "string" && hasNode(r.node_id)
-						? r.node_id
-						: (getHeadId(sid) ?? null);
+				const anchor = resolveEditAnchor(sid, r.node_id);
 				if (path !== null && anchor !== null) {
-					const parsed: JsonValue | null =
-						typeof r.value === "string" ? JSON.parse(r.value) : null;
-					const val =
-						r.kind === "pref" && Number(r.disabled ?? 0) === 1 ? null : parsed;
-					pendingStateDiffs.push({
+					const pathKey = JSON.stringify(path);
+					touchedEditSlots.set(`${sid}\u0000${anchor}\u0000${pathKey}`, {
 						storyId: sid,
-						nodeId: anchor,
+						anchorNodeId: anchor,
 						path,
-						op: val === null ? "delete" : "set",
-						value: val,
-						source: "player",
-						reason: "同步合并玩家修改",
+						pathKey,
 					});
 				}
 			}
+			newlyInsertedEditUids.add(uid);
 			rec(e, "playerEditsInserted");
 		}
+		const pendingStateDiffs = resolveWinningPlayerEditDiffs(
+			db,
+			[...touchedEditSlots.values()],
+			newlyInsertedEditUids,
+			resolveEditAnchor,
+		);
 		if (pendingStateDiffs.length > 0) store.appendStateDiffs(pendingStateDiffs);
 		for (const spec of LWW_SPECS) {
 			const cols = spec.cols.split(",");

@@ -68,8 +68,8 @@ describe("workflow 存储与导入", () => {
 			workflow: workflow(),
 		});
 		expect(first.provider).toBe("comfy");
-		expect(first.slots.positive).toEqual({ nodeId: "6", input: "text" });
-		expect(first.slots.width).toEqual({ nodeId: "5", input: "width" });
+		expect(first.slots?.positive).toEqual({ nodeId: "6", input: "text" });
+		expect(first.slots?.width).toEqual({ nodeId: "5", input: "width" });
 		expect(vsStore.listImageWorkflows()).toHaveLength(1);
 
 		const second = importImageWorkflow(store.extensionDb, config, {
@@ -78,6 +78,8 @@ describe("workflow 存储与导入", () => {
 		});
 		expect(second.id).toBe(first.id);
 		expect(vsStore.listImageWorkflows()).toHaveLength(1);
+		expect(second.kind).toBe("comfyui");
+		if (second.kind !== "comfyui") throw new Error("期望 comfyui 工作流");
 		expect(second.payload["6"]?.inputs.text).toBe("一只狗");
 	});
 
@@ -89,9 +91,9 @@ describe("workflow 存储与导入", () => {
 			name: "无负向",
 			workflow: raw,
 		});
-		expect(saved.slots.negative).toBeNull();
-		expect(saved.slots.width).toBeNull();
-		expect(saved.slots.height).toBeNull();
+		expect(saved.slots?.negative).toBeNull();
+		expect(saved.slots?.width).toBeNull();
+		expect(saved.slots?.height).toBeNull();
 	});
 
 	it("未知 provider、没有 provider 与多个 provider 都拒绝", () => {

@@ -10,7 +10,10 @@ import {
 	type TextContent,
 	normalizeContext,
 } from "@earendil-works/pi-ai";
-import { streamSimple as anthropicStreamSimple } from "@earendil-works/pi-ai/api/anthropic-messages";
+import {
+	stream as anthropicStream,
+	streamSimple as anthropicStreamSimple,
+} from "@earendil-works/pi-ai/api/anthropic-messages";
 import { streamSimple as googleStreamSimple } from "@earendil-works/pi-ai/api/google-generative-ai";
 import { streamSimple as googleVertexStreamSimple } from "@earendil-works/pi-ai/api/google-vertex";
 import { streamSimple as openAiStreamSimple } from "@earendil-works/pi-ai/api/openai-completions";
@@ -46,7 +49,6 @@ import {
 import type { LlmChannelApi } from "./channels.js";
 import {
 	applyDisableThinkingToOpenAiPayload,
-	applyJsonObjectResponseFormatToOpenAiPayload,
 	applyPromptCacheKeyToOpenAiPayload,
 	getEndpointParamCaps,
 	isEnableThinkingRejectedError,
@@ -66,6 +68,11 @@ import {
 	resolveObservedProviderUsage,
 } from "./pi-usage.js";
 import {
+	applyStructuredResponseFormatToPayload,
+	buildAnthropicForcedToolOptions,
+	isForcedAnthropicToolChoice,
+} from "./structured-payload.js";
+import {
 	type LlmAssistantNative,
 	type LlmChannel,
 	type LlmChannelLimits,
@@ -79,12 +86,14 @@ import {
 	type LlmProviderStreamEvent,
 	type LlmStopReason,
 	type LlmToolCall,
+	type LlmToolChoice,
 	type LlmToolDefinition,
 } from "./types.js";
 
 export {
 	applyDisableThinkingToOpenAiPayload,
 	applyPromptCacheKeyToOpenAiPayload,
+	applyStructuredResponseFormatToPayload,
 	isEnableThinkingRejectedError,
 	isOfficialOpenAiBaseUrl,
 	isPromptCacheKeyRejectedError,
@@ -142,6 +151,11 @@ export interface PiLlmChannelOptions extends LlmChannelLimits {
 	readonly autoContinueOnTruncation?: boolean;
 	/** 可选载荷观察回调（测试或诊断用）。 */
 	readonly onPayload?: (payload: unknown, api: LlmChannelApi) => void;
+	/** 可选结构化/协议载荷改写钩子（返回新对象时替换发往上游的载荷）。 */
+	readonly transformPayload?: (
+		payload: JsonObject,
+		api: LlmChannelApi,
+	) => JsonObject | undefined;
 	/** 可选 Gemini >32k 显式 ContextCache 生命周期钩子。 */
 	readonly geminiCacheHook?: GeminiExplicitCacheHook;
 	/** 可选自定义 fetch（测试或代理注入）。 */
@@ -229,9 +243,12 @@ export class PiLlmChannel implements LlmChannel {
 			promptCacheKey !== undefined &&
 			!this.rejectsPromptCacheKey;
 		const wantsJsonObject =
-			isOpenAiCompat &&
-			request.responseFormat === "json_object" &&
-			!this.rejectsJsonObject;
+			request.responseFormat !== undefined &&
+			!(
+				isOpenAiCompat &&
+				request.responseFormat === "json_object" &&
+				this.rejectsJsonObject
+			);
 		return this.runAttempt(
 			request,
 			emit,
@@ -357,6 +374,7 @@ export class PiLlmChannel implements LlmChannel {
 			injectJsonObject ||
 			geminiCachedContent !== null ||
 			hasPayloadPatch ||
+			this.opts.transformPayload !== undefined ||
 			this.opts.onPayload !== undefined;
 		const observedUsage = createObservedStreamUsage();
 		const activeApiKey =
@@ -385,6 +403,9 @@ export class PiLlmChannel implements LlmChannel {
 				: { cacheRetention: this.opts.cacheRetention }),
 			...(injectPromptCacheKey && promptCacheKey !== undefined
 				? { sessionId: promptCacheKey }
+				: {}),
+			...(request.toolChoice === "auto" || request.toolChoice === "none"
+				? { toolChoice: request.toolChoice }
 				: {}),
 			...(this.customHeaders === undefined
 				? {}
@@ -438,11 +459,14 @@ export class PiLlmChannel implements LlmChannel {
 								}
 							}
 							if (injectJsonObject) {
-								const patchedJson =
-									applyJsonObjectResponseFormatToOpenAiPayload(next);
-								if (patchedJson !== undefined) {
+								const patchedFmt = applyStructuredResponseFormatToPayload(
+									next,
+									this.api,
+									request.responseFormat,
+								);
+								if (patchedFmt !== undefined) {
 									sentJsonObject = true;
-									next = patchedJson;
+									next = patchedFmt;
 								}
 							}
 							next = mergeProtocolRequestPayload(
@@ -451,6 +475,13 @@ export class PiLlmChannel implements LlmChannel {
 								mappedParams.payloadPatch,
 								this.opts.extraBody,
 							);
+							if (
+								this.opts.transformPayload !== undefined &&
+								isJsonObject(next)
+							) {
+								const transformed = this.opts.transformPayload(next, this.api);
+								if (transformed !== undefined) next = transformed;
+							}
 							this.opts.onPayload?.(next, this.api);
 							return next === payload ? undefined : next;
 						},
@@ -510,7 +541,12 @@ export class PiLlmChannel implements LlmChannel {
 		};
 		resetIdleTimer();
 		try {
-			const stream = this.openStream(piModel, context, options);
+			const stream = this.openStream(
+				piModel,
+				context,
+				options,
+				request.toolChoice,
+			);
 			for await (const event of stream) {
 				resetIdleTimer();
 				if (event.type === "text_delta") {
@@ -598,6 +634,7 @@ export class PiLlmChannel implements LlmChannel {
 		piModel: Model<LlmChannelApi>,
 		context: ReturnType<typeof normalizeContext>,
 		options: SimpleStreamOptions,
+		toolChoice?: LlmToolChoice,
 	) {
 		if (this.api === "openai-completions") {
 			return openAiStreamSimple(
@@ -614,6 +651,13 @@ export class PiLlmChannel implements LlmChannel {
 			);
 		}
 		if (this.api === "anthropic-messages") {
+			if (isForcedAnthropicToolChoice(toolChoice)) {
+				return anthropicStream(
+					piModel as Model<"anthropic-messages">,
+					context,
+					buildAnthropicForcedToolOptions(options, toolChoice),
+				);
+			}
 			return anthropicStreamSimple(
 				piModel as Model<"anthropic-messages">,
 				context,

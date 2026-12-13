@@ -181,7 +181,6 @@ async function deepEvalOptions(
 				await createStandardChatSlots({
 					store,
 					characterPrompt: CARD_PROMPT,
-					directorConfig: DEFAULT_DIRECTOR_CONFIG,
 				})
 			).providers,
 			budgetTokens: 4_000,

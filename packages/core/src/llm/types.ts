@@ -1,4 +1,9 @@
 import type {
+	LlmJsonSchemaResponseFormat,
+	LlmResponseFormat,
+	LlmToolChoice,
+} from "../domain/llm-structured.js";
+import type {
 	GenerationParams,
 	LlmAssistantNative,
 	LlmCacheBreakpoints,
@@ -19,6 +24,8 @@ import type {
 	LlmTruncationReason,
 	LlmUsage,
 } from "../domain/llm.js";
+
+export type { LlmJsonSchemaResponseFormat, LlmResponseFormat, LlmToolChoice };
 
 export {
 	LLM_REASONING_LEVELS,
@@ -76,7 +83,8 @@ export interface LlmProviderRequest
 	readonly continuation?: LlmContinuation;
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	readonly promptCacheKey?: string | null;
-	readonly responseFormat?: "json_object";
+	readonly responseFormat?: LlmResponseFormat;
+	readonly toolChoice?: LlmToolChoice;
 	readonly signal?: AbortSignal;
 }
 

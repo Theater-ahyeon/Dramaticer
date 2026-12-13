@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
 	GlobalPluginsView,
 	ImageProvidersView,
@@ -978,7 +979,7 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 			"../src/features/visual-stage/VisualExpressionStageTab.tsx",
 			"../src/features/visual-stage/VisualTtsTab.tsx",
 		]) {
-			const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+			const src = readFileSync(resolve(import.meta.dirname, rel), "utf8");
 			expect(src, rel).not.toMatch(/from\s+["'][^"']*shell\//);
 			expect(src, rel).not.toMatch(/\/audio\/[^"']+\.(?:mp3|wav|ogg)/);
 		}
@@ -987,7 +988,7 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 			"../src/shell/NextVisualStageSlot.tsx",
 			"../src/shell/NextWorkbenchSlots.tsx",
 		]) {
-			const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+			const src = readFileSync(resolve(import.meta.dirname, rel), "utf8");
 			expect(src, rel).toContain("lazy(");
 			expect(src, rel).toContain("VisualStageWorkbench");
 			expect(src, rel).not.toMatch(
@@ -996,7 +997,10 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 		}
 
 		const css = readFileSync(
-			new URL("../src/features/visual-stage/visual-stage.css", import.meta.url),
+			resolve(
+				import.meta.dirname,
+				"../src/features/visual-stage/visual-stage.css",
+			),
 			"utf8",
 		);
 		expect(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);

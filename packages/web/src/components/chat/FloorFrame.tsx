@@ -1,15 +1,13 @@
 import {
+	type FloorRenderView,
 	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBackgroundGenerateRequest,
 	type SandboxBridgeCapability,
 	type SandboxDomainGroups,
+	type SandboxPromptInjectRequest,
+	type SandboxPromptUninjectRequest,
 	assertSandboxBridgeCapabilityAllowed,
 	isHighPrivilegeSandboxCapability,
-} from "@dramaticer/core/sandbox";
-import type {
-	FloorRenderView,
-	SandboxBackgroundGenerateRequest,
-	SandboxPromptInjectRequest,
-	SandboxPromptUninjectRequest,
 } from "@dramaticer/protocol";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";

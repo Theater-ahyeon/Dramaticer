@@ -107,7 +107,7 @@ function seedAssistantNode(
 	stateDiff?: Record<string, unknown>,
 ): string {
 	const nodeId = randomUUID();
-	const headId = store.getStory(storyId)?.headId ?? null;
+	const headId = store.getHead(storyId)?.id ?? null;
 	store.appendNode({
 		id: nodeId,
 		storyId,
@@ -425,7 +425,6 @@ describe("视觉 DNA lockedFields、零漂移保护与实时状态绑定", () =>
 		});
 		vsStore.replaceCharacterOutfits({
 			storyId: "s-live",
-			source: "player",
 			outfits: [
 				{
 					id: "outfit-rin-1",
@@ -524,20 +523,27 @@ describe("视觉 DNA lockedFields、零漂移保护与实时状态绑定", () =>
 					title: "雨夜对峙",
 					scene: "雨夜站台",
 					composition: "medium shot",
+					negativePrompt: "",
 					characters: [
 						{
 							name: "凛",
+							outfitName: null,
 							angle: "front",
 							body: "upper",
 							exposure: "clothed",
 							action: "持刀戒备",
+							negative: "",
+							center: null,
 						},
 						{
 							name: "阿岚",
+							outfitName: null,
 							angle: "front",
 							body: "upper",
 							exposure: "clothed",
 							action: "举伞侧望",
+							negative: "",
+							center: null,
 						},
 					],
 				},
@@ -622,7 +628,12 @@ describe("视觉 DNA lockedFields、零漂移保护与实时状态绑定", () =>
 			createClient: () => ({
 				async generate(input) {
 					seenPrompts.push(input.prompt);
-					return { mediaType: "image/png", bytes: png };
+					return {
+						promptId: "p-live",
+						fileName: "live.png",
+						mediaType: "image/png",
+						bytes: png,
+					};
 				},
 			}),
 		})({

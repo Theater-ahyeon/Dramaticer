@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { ChannelsUpdateRequest, ChannelsView } from "@dramaticer/protocol";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -232,7 +233,7 @@ afterEach(() => {
 describe("W0-M1 渠道管理 CRUD、模型拉取与首次运行引导向导", () => {
 	it("NextSettingsView 彻底移除 AudioBgmStudio 且挂载模型渠道管理区块", () => {
 		const settingsSrc = readFileSync(
-			new URL("../src/shell/NextSettingsView.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextSettingsView.tsx"),
 			"utf8",
 		);
 		expect(settingsSrc).not.toContain("AudioBgmStudio");

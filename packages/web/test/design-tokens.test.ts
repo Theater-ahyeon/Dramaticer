@@ -1,4 +1,5 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import {
@@ -12,26 +13,30 @@ import {
 // 两套主题的文字都过 WCAG AA，暗色的两处定义一致，不用玻璃模糊；
 // shell.css 与 features/**/*.css 零硬编码色值；首屏核心样式 tokens.css + shell.css 压缩后 ≤ 14 KB。
 const tokensCss = readFileSync(
-	new URL("../src/lib/tokens.css", import.meta.url),
+	resolve(import.meta.dirname, "../src/lib/tokens.css"),
 	"utf8",
 );
 const shellCss = readFileSync(
-	new URL("../src/shell/shell.css", import.meta.url),
+	resolve(import.meta.dirname, "../src/shell/shell.css"),
 	"utf8",
 );
 
-function walkCss(dir: URL): { readonly name: string; readonly text: string }[] {
+function walkCss(
+	dir: string,
+): { readonly name: string; readonly text: string }[] {
 	return readdirSync(dir).flatMap((entry) => {
-		const url = new URL(entry, dir);
-		if (statSync(url).isDirectory()) {
-			return walkCss(new URL(`${entry}/`, dir));
+		const full = resolve(dir, entry);
+		if (statSync(full).isDirectory()) {
+			return walkCss(full);
 		}
 		if (!entry.endsWith(".css")) return [];
-		return [{ name: entry, text: readFileSync(url, "utf8") }];
+		return [{ name: entry, text: readFileSync(full, "utf8") }];
 	});
 }
 
-const featureCssFiles = walkCss(new URL("../src/features/", import.meta.url));
+const featureCssFiles = walkCss(
+	resolve(import.meta.dirname, "../src/features"),
+);
 
 function block(css: string, opener: string): string {
 	const start = css.indexOf(opener);

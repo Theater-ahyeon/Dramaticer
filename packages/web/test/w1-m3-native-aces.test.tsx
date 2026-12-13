@@ -1,6 +1,6 @@
-import { DEFAULT_STORY_SETTINGS_VALUES } from "@dramaticer/core";
 import {
 	DEFAULT_IMAGE_CONFIG,
+	DEFAULT_STORY_SETTINGS_VALUES,
 	type KnowledgeView,
 	type NodeContextDetailView,
 	type StoryLoreView,

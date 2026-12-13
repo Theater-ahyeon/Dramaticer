@@ -1,4 +1,5 @@
 import { type JsonObject, isJsonObject } from "../json.js";
+import type { LlmResponseFormat, LlmToolChoice } from "./llm-structured.js";
 
 export const PROMPT_POST_PROCESSING_MODES = [
 	"auto",
@@ -453,10 +454,7 @@ export interface LlmRequest extends GenerationParams {
 	readonly model?: string;
 	readonly temperature?: number;
 	readonly maxTokens?: number;
-	/**
-	 * 采样种子；只有 openai 兼容适配器会写进请求体，其他适配器忽略。
-	 * 评测用它区分两次同配置生成，种子也进入响应缓存键。
-	 */
+	/** 采样种子；仅 openai 兼容适配器写入请求体，评测用于区分同配置生成并进入缓存键。 */
 	readonly seed?: number;
 	/** 思考档位；不设置时使用渠道默认行为。 */
 	readonly reasoning?: LlmReasoningLevel;
@@ -466,8 +464,8 @@ export interface LlmRequest extends GenerationParams {
 	readonly cacheBreakpoints?: LlmCacheBreakpoints | null;
 	/** 可选提示词缓存路由键（如按 storyId + 角色构造）；仅支持该字段的渠道透传，不进入响应缓存键。 */
 	readonly promptCacheKey?: string | null;
-	/** 可选响应格式约束（如场记结构化抽取请求 `"json_object"`）；不支持的渠道自动降级跳过。 */
-	readonly responseFormat?: "json_object";
+	readonly responseFormat?: LlmResponseFormat;
+	readonly toolChoice?: LlmToolChoice;
 	readonly signal?: AbortSignal;
 }
 

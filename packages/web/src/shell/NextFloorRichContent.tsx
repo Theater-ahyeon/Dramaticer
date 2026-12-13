@@ -1,14 +1,12 @@
-import { parseBlocks } from "@dramaticer/core/blocks";
-import type {
-	SandboxBridgeCapability,
-	SandboxDomainGroups,
-} from "@dramaticer/core/sandbox";
 import {
 	type DisplayedContent,
 	type FloorRenderView,
 	type NodeAttachmentView,
 	type NodeImage,
+	type SandboxBridgeCapability,
+	type SandboxDomainGroups,
 	type StoryPathNode,
+	parseBlocks,
 	toDisplayedBlocks,
 } from "@dramaticer/protocol";
 import {

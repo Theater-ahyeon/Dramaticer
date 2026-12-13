@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { BranchCompareView } from "@dramaticer/protocol";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
@@ -125,12 +126,12 @@ const SAMPLE_COMPARE_VIEW: BranchCompareView = {
 
 describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 	it("packages/web/src/v4 目录已彻底清退，App.tsx 无条件挂载唯一新壳", () => {
-		expect(existsSync(new URL("../src/v4", import.meta.url))).toBe(false);
+		expect(existsSync(resolve(import.meta.dirname, "../src/v4"))).toBe(false);
 		expect(resolveActiveUiShell("")).toBe("next");
 		expect(resolveActiveUiShell("?ui=v4")).toBe("next");
 
 		const appSrc = readFileSync(
-			new URL("../src/App.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/App.tsx"),
 			"utf8",
 		);
 		expect(appSrc).not.toContain("v4/");
@@ -177,16 +178,19 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 		expect(html).toContain("高度戒备");
 
 		const panelSrc = readFileSync(
-			new URL(
+			resolve(
+				import.meta.dirname,
 				"../src/features/compare/BranchComparePanel.tsx",
-				import.meta.url,
 			),
 			"utf8",
 		);
 		expect(panelSrc).not.toMatch(/from\s+["'][^"']*(?:v4|shell)\//);
 
 		const panelCss = readFileSync(
-			new URL("../src/features/compare/branch-compare.css", import.meta.url),
+			resolve(
+				import.meta.dirname,
+				"../src/features/compare/branch-compare.css",
+			),
 			"utf8",
 		);
 		expect(panelCss.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
@@ -325,7 +329,7 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 		);
 
 		const playViewSrc = readFileSync(
-			new URL("../src/shell/NextPlayView.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextPlayView.tsx"),
 			"utf8",
 		);
 		expect(playViewSrc).toContain("native.visual-stage");

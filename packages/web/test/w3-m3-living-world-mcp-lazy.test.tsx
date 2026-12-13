@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type {
 	CharacterProfileDto,
 	DirectionView,
@@ -899,22 +900,22 @@ describe("W3-M3 按需活体世界、多卡群聊与 MCP 服务管理（零首�
 
 	it("静态边界：LivingWorldPanel 与 McpServersPanel 严格遵循 D2 零 shell 导入与 React.lazy 分包", () => {
 		const lwSrc = readFileSync(
-			new URL(
+			resolve(
+				import.meta.dirname,
 				"../src/features/living-world/LivingWorldPanel.tsx",
-				import.meta.url,
 			),
 			"utf8",
 		);
 		const mcpSrc = readFileSync(
-			new URL("../src/features/mcp/McpServersPanel.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/features/mcp/McpServersPanel.tsx"),
 			"utf8",
 		);
 		const wbSlotsSrc = readFileSync(
-			new URL("../src/shell/NextWorkbenchSlots.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextWorkbenchSlots.tsx"),
 			"utf8",
 		);
 		const settingsSrc = readFileSync(
-			new URL("../src/shell/NextSettingsView.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextSettingsView.tsx"),
 			"utf8",
 		);
 		expect(lwSrc).not.toMatch(/from\s+["'][^"']*shell/);

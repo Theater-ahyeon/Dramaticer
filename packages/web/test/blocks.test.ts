@@ -1,5 +1,4 @@
-import { parseBlocks } from "@dramaticer/core/blocks";
-import { toDisplayedBlocks } from "@dramaticer/protocol";
+import { parseBlocks, toDisplayedBlocks } from "@dramaticer/protocol";
 import { describe, expect, it } from "vitest";
 import {
 	blockViewKind,

@@ -1,25 +1,26 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { relative, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // 设计系统的引用完整性门禁：颜色与字体一律走 token，且 token 必须真的存在。
 // 未定义又没有回退值的 var() 会静默失效，肉眼很难发现。
-const SRC_DIR = new URL("../src/", import.meta.url);
+const SRC_DIR = resolve(import.meta.dirname, "../src");
 
-function walk(dir: URL, ext: string): URL[] {
+function walk(dir: string, ext: string): string[] {
 	return readdirSync(dir).flatMap((name) => {
-		const url = new URL(name, dir);
-		return statSync(url).isDirectory()
-			? walk(new URL(`${name}/`, dir), ext)
+		const full = resolve(dir, name);
+		return statSync(full).isDirectory()
+			? walk(full, ext)
 			: name.endsWith(ext)
-				? [url]
+				? [full]
 				: [];
 	});
 }
 
 const cssFiles = walk(SRC_DIR, ".css");
-const cssTexts = cssFiles.map((url) => ({
-	name: url.pathname.split("/src/")[1] ?? url.pathname,
-	text: readFileSync(url, "utf8"),
+const cssTexts = cssFiles.map((filePath) => ({
+	name: relative(SRC_DIR, filePath).split(sep).join("/"),
+	text: readFileSync(filePath, "utf8"),
 }));
 
 const defined = new Set<string>([
@@ -68,9 +69,9 @@ describe("样式表引用完整性", () => {
 
 // 其余界面颜色一律走 token，否则暗色主题下会出现白块或不可读的文字。
 const hardcoded: { file: string; line: number; color: string }[] = [];
-for (const url of walk(SRC_DIR, ".tsx")) {
-	const file = url.pathname.split("/").pop() ?? "";
-	const lines = readFileSync(url, "utf8").split("\n");
+for (const filePath of walk(SRC_DIR, ".tsx")) {
+	const file = filePath.split(sep).pop() ?? "";
+	const lines = readFileSync(filePath, "utf8").split("\n");
 	lines.forEach((line, index) => {
 		for (const [color] of line.matchAll(/#[0-9a-fA-F]{3,8}\b/g)) {
 			hardcoded.push({ file, line: index + 1, color: color ?? "" });

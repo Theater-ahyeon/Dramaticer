@@ -17,6 +17,7 @@ import type {
 import type { JsonValue } from "../../json.js";
 import { assertNonEmptyString, storyExists } from "../repos/shared.js";
 import { LORE_REVISION_KV_KEY, bumpStoryRevisionByDb } from "../revisions.js";
+import { sortPlayerEditsForLww } from "../sync-lww.js";
 
 interface PlayerEditRow {
 	readonly id: number;
@@ -165,7 +166,8 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 		const pathIds = new Set(
 			this.#nodes.getPathToNode(nodeId).map((node) => node.id),
 		);
-		const effective = resolveEffectivePlayerEdits(edits, pathIds).get(target);
+		const ordered = sortPlayerEditsForLww(this.#db, edits);
+		const effective = resolveEffectivePlayerEdits(ordered, pathIds).get(target);
 		return effective?.locked === true ? effective.value : null;
 	}
 
@@ -178,6 +180,7 @@ export class SqlitePlayerEditsPort implements PlayerEditsPort {
 		const pathIds = new Set(
 			this.#nodes.getPathToNode(nodeId).map((node) => node.id),
 		);
-		return collectLockedStatePaths(edits, pathIds);
+		const ordered = sortPlayerEditsForLww(this.#db, edits);
+		return collectLockedStatePaths(ordered, pathIds);
 	}
 }

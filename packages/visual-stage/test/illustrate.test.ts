@@ -155,7 +155,7 @@ const template = () =>
 	createDefaultContextTemplate({ structuredOutput: "text-tags" });
 
 function illustrateCall(
-	args: Record<string, unknown> = { scene: "雨夜的站台" },
+	args: LlmToolCall["arguments"] = { scene: "雨夜的站台" },
 	id = "call-1",
 ): LlmToolCall {
 	return { id, name: "illustrate", arguments: args };

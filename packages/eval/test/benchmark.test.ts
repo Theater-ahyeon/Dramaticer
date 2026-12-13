@@ -307,7 +307,6 @@ describe("公开合成基准", () => {
 						await createStandardChatSlots({
 							store,
 							characterPrompt: settings.characterPrompt ?? "",
-							directorConfig: DEFAULT_DIRECTOR_CONFIG,
 						})
 					).providers,
 					budgetTokens: 4_000,

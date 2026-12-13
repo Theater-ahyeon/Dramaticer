@@ -1,4 +1,4 @@
-import { BLOCK_TEMPLATE_CONTENT_TOKEN } from "@dramaticer/core/blocks";
+import { BLOCK_TEMPLATE_CONTENT_TOKEN } from "@dramaticer/protocol";
 
 /**
  * 沙箱文档的最小 CSP：不加载任何外部资源，只允许模板自己的内联脚本与样式，

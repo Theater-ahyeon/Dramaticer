@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
 	DEFAULT_IMAGE_CONFIG,
 	type FloorRenderView,
@@ -317,7 +318,7 @@ describe("W0-M4: 富文本楼层、思考流、多模态图片、真实 Swipe/�
 
 	it("NextHeavyCardSlot 挂载真实 StorySandboxHost（无硬编码 stub srcDoc），且 NextCompanionStageSlot 在 visualStageEnabled=false 时不渲染", async () => {
 		const stageExtrasSrc = readFileSync(
-			new URL("../src/shell/NextPlayStageExtras.tsx", import.meta.url),
+			resolve(import.meta.dirname, "../src/shell/NextPlayStageExtras.tsx"),
 			"utf8",
 		);
 		expect(stageExtrasSrc).not.toContain("<!doctype html>");

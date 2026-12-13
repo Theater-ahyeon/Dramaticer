@@ -49,3 +49,26 @@
 | `@types/react-dom` | `packages/web` | dev | React DOM 类型 |
 | `@playwright/test` | `packages/web` | dev | 端到端测试运行器与浏览器断言（R5-T12） |
 | `@playwright/test` | `packages/eval` | dev | 驱动沙箱 ST 前端逐个组合触发生成（C-T01.b.c） |
+| `zod` | `packages/core`、`packages/protocol`、`packages/server`、`packages/st-compat` | runtime | 统一跨端契约、结构化输出与 SQLite 行解码运行时校验（根 `pnpm.overrides` 唯一锁定 `^4.6.7`） |
+| `happy-dom` | 根目录 | dev | 前端组件与 DOM 行为测试的轻量原生浏览器环境（Stage-0 S-U2 实证定稿） |
+| `@testing-library/react` | 根目录 | dev | React 19 组件交互行为测试（配合 `happy-dom` 替换手写 MiniDOM） |
+| `@testing-library/user-event` | 根目录 | dev | 前端测试真实用户交互事件模拟 |
+| `knip` | 根目录 | dev | 死代码、未使用导出与依赖健康度静态扫描 |
+| `quickjs-emscripten-core` | `packages/st-compat` | runtime | ST 兼容层模板/脚本/正则回退的隔离 QuickJS WASM 运行时核心（仅限 `st-compat`，守 I1/I15） |
+| `@jitl/quickjs-ng-wasmfile-release-sync` | `packages/st-compat` | runtime | QuickJS-NG 精简单同步 release WASM 变体（避免引入 4-变体元包） |
+| `re2js` | `packages/st-compat` | runtime | 线性时间正则引擎，防御 ST 正则规则的 ReDoS（仅限 `st-compat`，守 I1/I15） |
+| `fast-json-patch` | `packages/st-compat` | runtime | RFC 6902 JSON Patch 应用与比对（MVU/卡片变量增量补丁） |
+| `peggy` | `packages/st-compat` | dev | 构建时生成 ST 兼容层确定性语法解析器 |
+| `@modelcontextprotocol/sdk` | `packages/server` | runtime | MCP 协议客户端/服务端官方 SDK（共享唯一 `zod@^4.6.7`） |
+| `aws4fetch` | `packages/server` | runtime | 零依赖 AWS SigV4 签名客户端，用于 S3 兼容对象存储的加密云同步 |
+| `marked` | `packages/web` | runtime | 正文与富文本 Markdown 解析（按需分包） |
+| `dompurify` | `packages/web` | runtime | 浏览器端 HTML 净化，防止富文本与沙箱输出 XSS |
+| `@types/dompurify` | `packages/web` | dev | `dompurify` 的类型声明 |
+| `@tanstack/react-virtual` | `packages/web` | runtime | 长篇故事千楼列表的高性能虚拟滚动 |
+| `zustand` | `packages/web` | runtime | 前端细粒度客户端状态管理 |
+| `lucide-react` | `packages/web` | runtime | 纸墨界面按需 Tree-shaking 矢量图标库 |
+| `@xyflow/react` | `packages/web` | runtime | 故事分支树与节点关系 DAG 交互画布（懒加载） |
+| `@dagrejs/dagre` | `packages/web` | runtime | 故事分支 DAG 自动分层布局计算（懒加载） |
+| `highlight.js` | `packages/web` | runtime | 代码块按需语法高亮（懒加载） |
+| `qrcode` | `packages/web` | runtime | 局域网/配对连接二维码离线生成（懒加载） |
+| `@types/qrcode` | `packages/web` | dev | `qrcode` 的类型声明 |

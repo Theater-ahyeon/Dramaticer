@@ -1,10 +1,10 @@
-import type {
-	JsonObject,
-	JsonValue,
-	StateDiff,
-	StoryStore,
-} from "../src/index.js";
-import { isJsonObject } from "../src/index.js";
+import {
+	type JsonObject,
+	type JsonValue,
+	type StateDiff,
+	type StoryStore,
+	isJsonObject,
+} from "@dramaticer/core";
 
 /** 把按路径顺序（根在前）排列的 diff 依次累加到一个空对象上。 */
 export function replayDiffs(diffs: readonly StateDiff[]): JsonObject {

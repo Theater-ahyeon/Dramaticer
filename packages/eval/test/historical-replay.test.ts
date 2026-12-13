@@ -237,6 +237,7 @@ function makeConfig(): LlmChannelsConfig {
 			["judge", "judge-fake"],
 		]),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -302,7 +303,7 @@ describe("B1 分支点与记录口径", () => {
 			id: `n${index}`,
 			storyId: "s",
 			parentId: index === 0 ? null : `n${index - 1}`,
-			role: (index % 2 === 0 ? "assistant" : "user") as const,
+			role: index % 2 === 0 ? ("assistant" as const) : ("user" as const),
 			raw: `第 ${index} 楼`,
 			createdAt: "2026-01-01T00:00:00.000Z",
 		}));
@@ -331,7 +332,7 @@ describe("B1 分支点与记录口径", () => {
 			id: `n${index}`,
 			storyId: "s",
 			parentId: index === 0 ? null : `n${index - 1}`,
-			role: (index % 2 === 0 ? "assistant" : "user") as const,
+			role: index % 2 === 0 ? ("assistant" as const) : ("user" as const),
 			raw: `第 ${index} 楼`,
 			createdAt: "2026-01-01T00:00:00.000Z",
 		}));

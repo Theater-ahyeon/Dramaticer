@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	PiLlmChannel,
 	applyPromptCacheKeyToOpenAiPayload,
+	applyStructuredResponseFormatToPayload,
 	buildPromptCacheKey,
 	isPromptCacheKeyRejectedError,
 	normalizePromptCacheKey,
@@ -506,5 +507,362 @@ describe("PiLlmChannel 空闲超时", () => {
 			retryable: true,
 		});
 		server.finish();
+	});
+
+	it("结构化输出 onPayload 按协议注入 OpenAI response_format / Responses text.format / Gemini responseSchema", async () => {
+		const schema = {
+			type: "object",
+			properties: { beat: { type: "string" } },
+			required: ["beat"],
+			additionalProperties: false,
+		};
+		const jsonSchemaFmt = {
+			type: "json_schema" as const,
+			name: "scene_log",
+			schema,
+			strict: true,
+		};
+
+		// 纯函数覆盖四种协议载荷形态
+		expect(
+			applyStructuredResponseFormatToPayload(
+				{ model: "gpt-4o-mini" },
+				"openai-completions",
+				jsonSchemaFmt,
+			),
+		).toEqual({
+			model: "gpt-4o-mini",
+			response_format: {
+				type: "json_schema",
+				json_schema: { name: "scene_log", schema, strict: true },
+			},
+		});
+		expect(
+			applyStructuredResponseFormatToPayload(
+				{ model: "gpt-5", text: { verbosity: "low" } },
+				"openai-responses",
+				jsonSchemaFmt,
+			),
+		).toEqual({
+			model: "gpt-5",
+			text: {
+				verbosity: "low",
+				format: {
+					type: "json_schema",
+					name: "scene_log",
+					schema,
+					strict: true,
+				},
+			},
+		});
+		expect(
+			applyStructuredResponseFormatToPayload(
+				{ model: "gemini-2.5-flash", config: { temperature: 0 } },
+				"google-generative-ai",
+				jsonSchemaFmt,
+			),
+		).toEqual({
+			model: "gemini-2.5-flash",
+			config: {
+				temperature: 0,
+				responseMimeType: "application/json",
+				responseSchema: schema,
+			},
+		});
+		expect(
+			applyStructuredResponseFormatToPayload(
+				{ model: "gemini-2.5-flash", config: {} },
+				"google-vertex",
+				"json_object",
+			),
+		).toEqual({
+			model: "gemini-2.5-flash",
+			config: { responseMimeType: "application/json" },
+		});
+		expect(
+			applyStructuredResponseFormatToPayload(
+				{ model: "claude-sonnet-4-5" },
+				"anthropic-messages",
+				jsonSchemaFmt,
+			),
+		).toBeUndefined();
+
+		// 1. OpenAI Completions 实走本地回环验证 response_format 与 onPayload 改写透传
+		const oaiServer = await startMockServer(() => ({
+			status: 200,
+			contentType: "text/event-stream",
+			body: openAiSse('{"beat":"开场"}'),
+		}));
+		const observedOaiPayloads: unknown[] = [];
+		const oaiChannel = new PiLlmChannel({
+			id: "oai-structured",
+			api: "openai-completions",
+			baseUrl: oaiServer.baseUrl,
+			apiKey: "sk-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 10_000,
+			transformPayload: (payload) => ({
+				...payload,
+				metadata: { probe: "on-payload-hook" },
+			}),
+			onPayload: (p) => observedOaiPayloads.push(p),
+		});
+		const oaiRes = await oaiChannel
+			.stream({
+				model: {
+					id: "gpt-4o-mini",
+					contextWindow: 128_000,
+					maxTokens: 2_048,
+					reasoning: false,
+				},
+				messages: [{ role: "user", content: "提取场记" }],
+				responseFormat: jsonSchemaFmt,
+			})
+			.result();
+		expect(oaiRes.text).toBe('{"beat":"开场"}');
+		expect(oaiServer.bodies[0]?.response_format).toEqual({
+			type: "json_schema",
+			json_schema: { name: "scene_log", schema, strict: true },
+		});
+		expect(oaiServer.bodies[0]?.metadata).toEqual({ probe: "on-payload-hook" });
+		expect(observedOaiPayloads).toHaveLength(1);
+
+		// 2. OpenAI Responses 实走本地回环验证 text.format 注入
+		const respSse = [
+			`event: response.output_item.added\ndata: ${JSON.stringify({
+				type: "response.output_item.added",
+				output_index: 0,
+				item: {
+					id: "msg_1",
+					type: "message",
+					role: "assistant",
+					status: "in_progress",
+					content: [],
+				},
+			})}\n\n`,
+			`event: response.output_text.delta\ndata: ${JSON.stringify({
+				type: "response.output_text.delta",
+				output_index: 0,
+				content_index: 0,
+				delta: '{"beat":"响应接口"}',
+			})}\n\n`,
+			`event: response.output_item.done\ndata: ${JSON.stringify({
+				type: "response.output_item.done",
+				output_index: 0,
+				item: {
+					id: "msg_1",
+					type: "message",
+					role: "assistant",
+					status: "completed",
+					content: [{ type: "output_text", text: '{"beat":"响应接口"}' }],
+				},
+			})}\n\n`,
+			`event: response.completed\ndata: ${JSON.stringify({
+				type: "response.completed",
+				response: {
+					id: "resp_1",
+					status: "completed",
+					usage: { input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+				},
+			})}\n\n`,
+		].join("");
+		const respServer = await startMockServer(() => ({
+			status: 200,
+			contentType: "text/event-stream",
+			body: respSse,
+		}));
+		const respChannel = new PiLlmChannel({
+			id: "oai-responses-structured",
+			api: "openai-responses",
+			baseUrl: respServer.baseUrl,
+			apiKey: "sk-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 10_000,
+		});
+		const respRes = await respChannel
+			.stream({
+				model: {
+					id: "gpt-5-mini",
+					contextWindow: 128_000,
+					maxTokens: 2_048,
+					reasoning: false,
+				},
+				messages: [{ role: "user", content: "提取场记" }],
+				responseFormat: jsonSchemaFmt,
+			})
+			.result();
+		expect(respRes.text).toBe('{"beat":"响应接口"}');
+		expect(
+			(respServer.bodies[0]?.text as Record<string, unknown> | undefined)
+				?.format,
+		).toEqual({
+			type: "json_schema",
+			name: "scene_log",
+			schema,
+			strict: true,
+		});
+
+		// 3. Gemini 实走本地回环验证 onPayload 注入 config.responseMimeType 与 config.responseSchema
+		const geminiSse = `data: ${JSON.stringify({
+			candidates: [
+				{
+					content: { role: "model", parts: [{ text: '{"beat":"双子星"}' }] },
+					finishReason: "STOP",
+				},
+			],
+			usageMetadata: {
+				promptTokenCount: 12,
+				candidatesTokenCount: 6,
+				totalTokenCount: 18,
+			},
+		})}\n\n`;
+		const geminiServer = await startMockServer(() => ({
+			status: 200,
+			contentType: "text/event-stream",
+			body: geminiSse,
+		}));
+		const observedGeminiPayloads: unknown[] = [];
+		const geminiChannel = new PiLlmChannel({
+			id: "gemini-structured",
+			api: "google-generative-ai",
+			baseUrl: geminiServer.baseUrl.replace(/\/v1$/, "/v1beta"),
+			apiKey: "test-gemini-key",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 10_000,
+			onPayload: (payload) => {
+				observedGeminiPayloads.push(payload);
+			},
+		});
+		const geminiRes = await geminiChannel
+			.stream({
+				model: {
+					id: "gemini-2.5-flash",
+					contextWindow: 128_000,
+					maxTokens: 2_048,
+					reasoning: false,
+				},
+				messages: [{ role: "user", content: "提取场记" }],
+				responseFormat: jsonSchemaFmt,
+			})
+			.result();
+		expect(geminiRes.text).toBe('{"beat":"双子星"}');
+		expect(
+			(
+				observedGeminiPayloads[0] as
+					| { config?: Record<string, unknown> }
+					| undefined
+			)?.config,
+		).toMatchObject({
+			responseMimeType: "application/json",
+			responseSchema: schema,
+		});
+		expect(
+			geminiServer.bodies[0]?.generationConfig as Record<string, unknown>,
+		).toMatchObject({
+			responseMimeType: "application/json",
+		});
+	});
+
+	it("Anthropic 强制 tool_choice 走 stream() 而非 streamSimple() 并抑制冲突的 thinking 字段", async () => {
+		const toolSse = [
+			`event: message_start\ndata: ${JSON.stringify({
+				type: "message_start",
+				message: {
+					id: "msg_tool_1",
+					type: "message",
+					role: "assistant",
+					model: "claude-sonnet-4-5",
+					content: [],
+					stop_reason: null,
+					stop_sequence: null,
+					usage: { input_tokens: 80, output_tokens: 1 },
+				},
+			})}\n\n`,
+			`event: content_block_start\ndata: ${JSON.stringify({
+				type: "content_block_start",
+				index: 0,
+				content_block: {
+					type: "tool_use",
+					id: "toolu_1",
+					name: "emit_scene_log",
+					input: {},
+				},
+			})}\n\n`,
+			`event: content_block_delta\ndata: ${JSON.stringify({
+				type: "content_block_delta",
+				index: 0,
+				delta: {
+					type: "input_json_delta",
+					partial_json: '{"beat":"强制工具结构化"}',
+				},
+			})}\n\n`,
+			`event: content_block_stop\ndata: ${JSON.stringify({
+				type: "content_block_stop",
+				index: 0,
+			})}\n\n`,
+			`event: message_delta\ndata: ${JSON.stringify({
+				type: "message_delta",
+				delta: { stop_reason: "tool_use", stop_sequence: null },
+				usage: { output_tokens: 12 },
+			})}\n\n`,
+			'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+		].join("");
+		const antServer = await startMockServer(() => ({
+			status: 200,
+			contentType: "text/event-stream",
+			body: toolSse,
+		}));
+		const antChannel = new PiLlmChannel({
+			id: "anthropic-forced-tool",
+			api: "anthropic-messages",
+			baseUrl: antServer.baseUrl,
+			apiKey: "sk-ant-test",
+			requestsPerMinute: 60,
+			maxRetries: 0,
+			retryBaseDelayMs: 50,
+			timeoutMs: 10_000,
+		});
+		const res = await antChannel
+			.stream({
+				model: {
+					id: "claude-sonnet-4-5",
+					contextWindow: 200_000,
+					maxTokens: 4_096,
+					reasoning: true,
+				},
+				reasoning: "low",
+				messages: [{ role: "user", content: "提取场记" }],
+				tools: [
+					{
+						name: "emit_scene_log",
+						description: "输出场记 JSON",
+						parameters: {
+							type: "object",
+							properties: { beat: { type: "string" } },
+							required: ["beat"],
+						},
+					},
+				],
+				toolChoice: { type: "tool", name: "emit_scene_log" },
+			})
+			.result();
+		expect(res.toolCalls).toEqual([
+			{
+				id: "toolu_1",
+				name: "emit_scene_log",
+				arguments: { beat: "强制工具结构化" },
+			},
+		]);
+		expect(antServer.bodies[0]?.tool_choice).toEqual({
+			type: "tool",
+			name: "emit_scene_log",
+		});
+		expect(antServer.bodies[0]?.thinking).toEqual({ type: "disabled" });
 	});
 });

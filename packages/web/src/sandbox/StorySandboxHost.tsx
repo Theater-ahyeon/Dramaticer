@@ -1,18 +1,16 @@
 import {
 	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxBackgroundGenerateRequest,
 	type SandboxBridgeCapability,
+	type SandboxFloorsMutateRequest,
+	type SandboxFloorsMutateResult,
+	type SandboxPromptInjectRequest,
+	type SandboxPromptUninjectRequest,
+	type StorySandboxHostBootstrapView,
+	type StorySandboxView,
 	assertSandboxBridgeCapabilityAllowed,
 	isHighPrivilegeSandboxCapability,
 	resolveSandboxBridgeCapabilities,
-} from "@dramaticer/core/sandbox";
-import type {
-	SandboxBackgroundGenerateRequest,
-	SandboxFloorsMutateRequest,
-	SandboxFloorsMutateResult,
-	SandboxPromptInjectRequest,
-	SandboxPromptUninjectRequest,
-	StorySandboxHostBootstrapView,
-	StorySandboxView,
 } from "@dramaticer/protocol";
 import {
 	type ReactNode,

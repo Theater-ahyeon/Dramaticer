@@ -284,7 +284,9 @@ describe("全书汇编", () => {
 		expect(names).not.toContain("小言");
 		expect(names).not.toContain("林公子");
 		const merged = entities.find((entity) => entity.name === "林言");
-		expect(merged?.aliases.sort()).toEqual(["小言", "林公子"].sort());
+		expect([...(merged?.aliases ?? [])].sort()).toEqual(
+			["小言", "林公子"].sort(),
+		);
 		expect(merged?.firstChapterOrdinal).toBe(1);
 		expect(merged?.lastChapterOrdinal).toBe(4);
 

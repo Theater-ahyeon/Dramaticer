@@ -1,13 +1,11 @@
 import {
 	SANDBOX_BRIDGE_CAPABILITIES,
+	type SandboxAssetLinkView,
 	type SandboxBridgeCapability,
 	type SandboxDomainGroups,
+	type SandboxVendorAssetUrls,
+	type StorySandboxHostInlineScript,
 	buildSandboxContentSecurityPolicy,
-} from "@dramaticer/core/sandbox";
-import type {
-	SandboxAssetLinkView,
-	SandboxVendorAssetUrls,
-	StorySandboxHostInlineScript,
 } from "@dramaticer/protocol";
 import {
 	type FloorSandboxMessage,

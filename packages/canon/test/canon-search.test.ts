@@ -155,7 +155,7 @@ describe("原著别名感知整段检索与文风示范基础能力", () => {
 		const { store } = openTempStore();
 		const pkg = aliasCanonPackage();
 		const imported = importCanonPackage(store, pkg);
-		const longPara = pkg.chapters[0]?.paragraphs[0] ?? "";
+		const longPara = pkg.chapters?.[0]?.paragraphs?.[0] ?? "";
 		expect(longPara.length).toBeGreaterThan(2_000);
 
 		// 搜别名「老门房」应命中正文只出现规范名「守门人」的第 1 章超长自然段，且绝不截断
@@ -245,7 +245,7 @@ describe("原著别名感知整段检索与文风示范基础能力", () => {
 		const { store } = openTempStore();
 		const pkg = aliasCanonPackage();
 		const imported = importCanonPackage(store, pkg);
-		const longPara = pkg.chapters[0]?.paragraphs[0] ?? "";
+		const longPara = pkg.chapters?.[0]?.paragraphs?.[0] ?? "";
 		const selected = selectWholeParagraphs([longPara, "短段落。"], 200);
 		// 即使首段超出软预算，也完整保留整段不截断
 		expect(selected).toEqual([longPara]);

@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import {
 	type LlmClient,
+	type LlmRequest,
 	type LlmResult,
 	StoryStore as StoryStoreClass,
 } from "@dramaticer/core";

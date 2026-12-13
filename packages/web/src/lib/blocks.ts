@@ -1,5 +1,9 @@
-import { OPTION_BLOCK_NAME, splitOptionLines } from "@dramaticer/core/blocks";
-import type { DisplayedBlock, DisplayedContent } from "@dramaticer/protocol";
+import {
+	type DisplayedBlock,
+	type DisplayedContent,
+	OPTION_BLOCK_NAME,
+	splitOptionLines,
+} from "@dramaticer/protocol";
 
 /** 块在聊天界面里的呈现方式。 */
 export type BlockViewKind =

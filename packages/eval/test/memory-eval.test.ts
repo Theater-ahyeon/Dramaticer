@@ -13,13 +13,13 @@ import { describe, expect, it } from "vitest";
 import { createCachedEmbeddingClient } from "../src/evalset/memory-cache.js";
 import { runMemoryEvalCli } from "../src/evalset/memory-cli.js";
 import {
+	type MemoryEvalReport,
 	buildStoryEvents,
 	buildStoryVectors,
 	collectMemoryEval,
 	evaluateMemoryQuestions,
 } from "../src/evalset/memory-eval.js";
 import {
-	type MemoryEvalReport,
 	renderPrivateMemoryReport,
 	renderPublicMemoryReport,
 } from "../src/evalset/memory-report.js";
@@ -534,5 +534,6 @@ function sampleReport(): MemoryEvalReport {
 		stateAccuracy: story.stateAccuracy,
 		thresholds: [],
 		fusionWeights: null,
+		judged: null,
 	};
 }

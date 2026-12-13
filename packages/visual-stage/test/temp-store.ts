@@ -1,10 +1,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { StoryStore, type StoryStoreOpenOptions } from "@dramaticer/core";
+import { StoryStore } from "@dramaticer/core";
 import { onTestFinished } from "vitest";
 
 /** 在测试目录下开一个临时数据库，测试结束自动关闭并删除。 */
-export function openTempStore(options: StoryStoreOpenOptions = {}): {
+export function openTempStore(
+	options: Parameters<typeof StoryStore.open>[1] = {},
+): {
 	store: StoryStore;
 	path: string;
 } {

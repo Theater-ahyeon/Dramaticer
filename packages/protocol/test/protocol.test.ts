@@ -392,6 +392,7 @@ describe("Wave 1D 领域中性资产与预设协议", () => {
 			maxRetries: 2,
 			retryBaseDelayMs: 100,
 			timeoutMs: 30_000,
+			cacheRetention: "none",
 		};
 		expect(profileListRequest.limit).toBe(20);
 		expect(profileList.profiles[0]).toBe(profile);
@@ -423,6 +424,7 @@ describe("Wave 1D 领域中性资产与预设协议", () => {
 			maxRetries: 2,
 			retryBaseDelayMs: 100,
 			timeoutMs: 30_000,
+			cacheRetention: "none",
 		};
 		expect(channelUpdate.apiKeyEnvs).toEqual(["MAIN_KEY", "BACKUP_KEY"]);
 		expect(JSON.stringify(channelUpdate)).not.toMatch(/"apiKey"\s*:/);
@@ -605,7 +607,7 @@ describe("增量传输协议", () => {
 				name: "林岚",
 				kind: "character",
 				aliases: ["队长"],
-				roleInStory: "companion",
+				roleInStory: "supporting",
 				summary: "沉稳",
 				publicProfile: "公开",
 				deepProfile: "深层",

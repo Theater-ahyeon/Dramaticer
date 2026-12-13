@@ -360,6 +360,9 @@ export class LlmRouter implements LlmStreamingClient {
 					...(input.request.responseFormat === undefined
 						? {}
 						: { responseFormat: input.request.responseFormat }),
+					...(input.request.toolChoice === undefined
+						? {}
+						: { toolChoice: input.request.toolChoice }),
 					signal: input.request.signal,
 				};
 				let attemptText = "";

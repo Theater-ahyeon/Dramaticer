@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	type StoryStore,
 	StoryStore as StoryStoreClass,
 	type TimelineNode,
 	type TurnTrace,
@@ -47,6 +48,7 @@ function emptyTrace(nodeId: string): TurnTrace {
 		createdAt: "2026-11-07T00:00:00.000Z",
 		context: { budgetTokens: 1000, totalTokens: 0, entries: [] },
 		llm: {
+			role: "writer",
 			model: "fake",
 			channel: "fake",
 			stopReason: "stop",
@@ -78,6 +80,8 @@ function emptyTrace(nodeId: string): TurnTrace {
 			issues: [],
 		},
 		timing: { firstTokenMs: 1, durationMs: 1 },
+		deep: null,
+		run: null,
 	};
 }
 

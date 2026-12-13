@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import { assertStagePanelPayload } from "@dramaticer/core";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -348,7 +349,7 @@ describe("W3-C CSS 语义令牌与体积门禁", () => {
 	it.each(cssFiles)(
 		"%s 零 #hex、零 backdrop-filter 且压缩体积 <= 3 KB",
 		(relPath) => {
-			const css = readFileSync(new URL(relPath, import.meta.url), "utf8");
+			const css = readFileSync(resolve(import.meta.dirname, relPath), "utf8");
 			expect(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
 			expect(css).not.toMatch(/backdrop-filter/);
 			const gzKb = gzipSync(css, { level: 9 }).length / 1024;

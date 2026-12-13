@@ -40,7 +40,6 @@ import type {
 	WorldsmithSessionView,
 } from "@dramaticer/protocol";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { ApiClient, invalidateChannelsCache } from "../../web/src/api/index.js";
 import {
 	DEFAULT_DETACHED_STREAM_RETENTION_MS,
 	DetachedStreamHub,
@@ -894,33 +893,15 @@ describe("Wave C1: DetachedStreamHub, SSE completeness, /bootstrap & streaming b
 		expect(boot.direction).toBeDefined();
 		expect(boot.backgroundHealth.paused).toBe(false);
 
-		// 2. Web ApiClient: /api/channels 应用级缓存 + 失效 & getTreeLazy
-		invalidateChannelsCache();
-		let channelFetchCount = 0;
-		let treeFetchCount = 0;
-		const client = new ApiClient({
-			baseUrl: server.origin,
-			fetch: async (input, init) => {
-				if (input.endsWith("/api/channels")) channelFetchCount += 1;
-				if (input.endsWith("/tree")) treeFetchCount += 1;
-				return await fetch(input, init);
-			},
-		});
-		await client.getChannels();
-		await client.getChannels();
-		expect(channelFetchCount).toBe(1);
-		invalidateChannelsCache();
-		await client.getChannels();
-		expect(channelFetchCount).toBe(2);
-
-		const t1: StoryTree = await client.getTreeLazy(created.id);
-		const t2: StoryTree = await client.getTreeLazy(created.id);
+		// 2. /api/channels 与 /api/stories/:id/tree HTTP 契约响应（前端 ApiClient 缓存单测已收口至 packages/web/test/api-client-cache.test.ts）
+		const chRes = await fetch(`${server.origin}/api/channels`);
+		expect(chRes.status).toBe(200);
+		const treeRes = await fetch(
+			`${server.origin}/api/stories/${created.id}/tree`,
+		);
+		expect(treeRes.status).toBe(200);
+		const t1 = (await treeRes.json()) as StoryTree;
 		expect(t1.storyId).toBe(created.id);
-		expect(t2.storyId).toBe(created.id);
-		expect(treeFetchCount).toBe(1);
-		client.invalidateTreeCache(created.id);
-		await client.getTreeLazy(created.id);
-		expect(treeFetchCount).toBe(2);
 
 		// 3. > 32 KB 异步压缩 (http.ts)
 		const bigBody = { data: "x".repeat(48 * 1024) };

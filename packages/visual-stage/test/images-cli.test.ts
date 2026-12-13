@@ -26,6 +26,7 @@ function channelsConfig(): LlmChannelsConfig {
 		maxRetries: 0,
 		retryBaseDelayMs: 0,
 		timeoutMs: 1_000,
+		cacheRetention: "none" as const,
 	};
 	return {
 		channels: new Map([["background", channel]]),
@@ -47,6 +48,7 @@ function channelsConfig(): LlmChannelsConfig {
 		]),
 		roles: new Map(),
 		embeddings: new Map(),
+		reranker: null,
 	};
 }
 
@@ -172,7 +174,7 @@ describe("runImagesCli", () => {
 			deps(context),
 		);
 		expect(imported.action).toBe("import");
-		expect(imported.workflows[0]?.slots.positive).toEqual({
+		expect(imported.workflows[0]?.slots?.positive).toEqual({
 			nodeId: "6",
 			input: "text",
 		});

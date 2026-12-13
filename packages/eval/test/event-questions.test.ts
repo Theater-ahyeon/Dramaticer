@@ -33,6 +33,7 @@ function fakeResult(text: string, cached = false): LlmResult {
 	return {
 		text,
 		reasoning: "",
+		toolCalls: [],
 		finishReason: "stop",
 		stopReason: "stop",
 		model: "fake",
