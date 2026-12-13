@@ -1,4 +1,4 @@
-import type { PersonaDto } from "@dramaticer/protocol";
+import type { CreatePersonaRequest, PersonaDto } from "@dramaticer/protocol";
 import { useCallback, useState } from "react";
 import {
 	STUDIO_RESOURCE_KEYS,
@@ -87,28 +87,33 @@ export function PersonasStudio() {
 			setNotice({ text: "请填写人设名称与简介", error: true });
 			return;
 		}
+		const depthRaw = draft.injectDepth.trim();
+		let injectDepth: number | null = null;
+		if (depthRaw.length > 0) {
+			const parsed = Number(depthRaw);
+			if (!Number.isInteger(parsed) || parsed < 0) {
+				setNotice({ text: "注入深度必须是非负整数", error: true });
+				return;
+			}
+			injectDepth = parsed;
+		}
 		setBusy(true);
 		setNotice(null);
-		const body = {
+		const body: CreatePersonaRequest = {
 			name: draft.name.trim(),
 			description: draft.description.trim(),
 			defaultRoleSlot: draft.defaultRoleSlot.trim() || null,
+			avatarMediaId: draft.avatarMediaId?.trim() || null,
+			injectPosition: draft.injectPosition.trim() || null,
+			injectDepth,
+			injectRole: draft.injectRole.trim() || null,
 		};
 		try {
 			const saved =
 				draft.id === null
 					? await api.createPersona(body)
 					: await api.updatePersona(draft.id, body);
-			setDraft((prev) => ({
-				...toDraft(saved),
-				avatarMediaId: saved.avatarMediaId ?? prev.avatarMediaId,
-				injectPosition: saved.injectPosition ?? prev.injectPosition,
-				injectDepth:
-					saved.injectDepth !== null && saved.injectDepth !== undefined
-						? String(saved.injectDepth)
-						: prev.injectDepth,
-				injectRole: saved.injectRole ?? prev.injectRole,
-			}));
+			setDraft(toDraft(saved));
 			store.invalidate(STUDIO_RESOURCE_KEYS.personas, true);
 			setNotice({ text: `已保存人设「${saved.name}」` });
 		} catch (err) {
@@ -156,6 +161,7 @@ export function PersonasStudio() {
 					<button
 						type="button"
 						className="studio-btn studio-btn-primary"
+						data-testid="persona-new-btn"
 						onClick={() => {
 							setDraft(EMPTY_PERSONA);
 							setNotice(null);
@@ -178,6 +184,7 @@ export function PersonasStudio() {
 									type="button"
 									className="studio-item"
 									data-active={draft.id === p.id ? "true" : undefined}
+									data-testid={`persona-item-${p.id}`}
 									onClick={() => {
 										setDraft(toDraft(p));
 										setNotice(null);
@@ -220,11 +227,25 @@ export function PersonasStudio() {
 				) : null}
 				<div className="studio-bar">
 					{draft.avatarMediaId ? (
-						<img
-							className="studio-avatar studio-avatar-lg"
-							src={api.mediaBlobUrl(draft.avatarMediaId, 160)}
-							alt={draft.name || "人设头像"}
-						/>
+						<>
+							<img
+								className="studio-avatar studio-avatar-lg"
+								src={api.mediaBlobUrl(draft.avatarMediaId, 160)}
+								alt={draft.name || "人设头像"}
+								data-testid="persona-avatar-preview"
+							/>
+							<button
+								type="button"
+								className="studio-btn"
+								disabled={busy}
+								data-testid="persona-avatar-clear-btn"
+								onClick={() =>
+									setDraft((prev) => ({ ...prev, avatarMediaId: null }))
+								}
+							>
+								移除头像
+							</button>
+						</>
 					) : null}
 					<label className="studio-btn">
 						上传头像
@@ -232,6 +253,7 @@ export function PersonasStudio() {
 							type="file"
 							accept="image/png,image/jpeg,image/webp,image/gif"
 							hidden
+							data-testid="persona-avatar-input"
 							onChange={(e) =>
 								void handleAvatarUpload(e.target.files?.[0] ?? null)
 							}
@@ -262,6 +284,7 @@ export function PersonasStudio() {
 						type="button"
 						className="studio-btn studio-btn-primary"
 						disabled={busy}
+						data-testid="persona-save-btn"
 						onClick={() => void handleSave()}
 					>
 						保存人设
@@ -273,6 +296,7 @@ export function PersonasStudio() {
 						人设名称
 						<input
 							className="studio-input"
+							data-testid="persona-name-input"
 							value={draft.name}
 							onChange={(e) =>
 								setDraft((d) => ({ ...d, name: e.target.value }))
@@ -283,6 +307,7 @@ export function PersonasStudio() {
 						默认角色位（defaultRoleSlot）
 						<input
 							className="studio-input"
+							data-testid="persona-role-slot-input"
 							value={draft.defaultRoleSlot}
 							onChange={(e) =>
 								setDraft((d) => ({ ...d, defaultRoleSlot: e.target.value }))
@@ -293,6 +318,7 @@ export function PersonasStudio() {
 						人设简介（Bio）
 						<textarea
 							className="studio-textarea"
+							data-testid="persona-description-input"
 							value={draft.description}
 							onChange={(e) =>
 								setDraft((d) => ({ ...d, description: e.target.value }))
@@ -304,6 +330,7 @@ export function PersonasStudio() {
 							注入位置
 							<select
 								className="studio-select"
+								data-testid="persona-inject-position-select"
 								value={draft.injectPosition}
 								onChange={(e) =>
 									setDraft((d) => ({ ...d, injectPosition: e.target.value }))
@@ -321,6 +348,7 @@ export function PersonasStudio() {
 								type="number"
 								min={0}
 								className="studio-input"
+								data-testid="persona-inject-depth-input"
 								value={draft.injectDepth}
 								onChange={(e) =>
 									setDraft((d) => ({ ...d, injectDepth: e.target.value }))
@@ -331,6 +359,7 @@ export function PersonasStudio() {
 							注入角色
 							<select
 								className="studio-select"
+								data-testid="persona-inject-role-select"
 								value={draft.injectRole}
 								onChange={(e) =>
 									setDraft((d) => ({ ...d, injectRole: e.target.value }))

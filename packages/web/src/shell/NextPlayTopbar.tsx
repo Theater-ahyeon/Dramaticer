@@ -1,19 +1,30 @@
-import type { CanonDirectionView } from "@dramaticer/protocol";
-import { memo } from "react";
+import type { CanonDirectionView, StorySettings } from "@dramaticer/protocol";
+import { memo, useCallback, useEffect, useState } from "react";
+import { useOverlay } from "../lib/overlay-stack";
+import { NextTopbarCacheSlot } from "./NextTopbarCacheSlot";
+import { NextTopbarCapsule } from "./NextTopbarCapsule";
 import type { StageLayoutMode } from "./next-context";
+import type { TopbarCacheStats } from "./next-play-aces";
 import { NEXT_TESTIDS } from "./testids";
 
 export interface NextPlayTopbarProps {
+	readonly storyId?: string;
+	readonly settings?: StorySettings | null;
 	readonly title: string;
 	readonly canonInfo: CanonDirectionView | null;
 	readonly stageMode: StageLayoutMode;
 	readonly zenMode: boolean;
 	readonly undoCount: number;
 	readonly alertMessage: string | null;
+	readonly isMobile?: boolean;
+	readonly active?: boolean;
 	readonly hasCardFrontend?: boolean;
 	readonly heavyCardOpen?: boolean;
 	readonly hasVisualStage?: boolean;
 	readonly companionOpen?: boolean;
+	readonly assistantOpen?: boolean;
+	readonly assistantBadgeCount?: number;
+	readonly cacheStats?: TopbarCacheStats | null;
 	readonly onToggleBranch: () => void;
 	readonly onSetStageMode: (mode: StageLayoutMode) => void;
 	readonly onToggleZen: () => void;
@@ -23,20 +34,29 @@ export interface NextPlayTopbarProps {
 	readonly onUndo: () => void;
 	readonly onToggleWorkbench: () => void;
 	readonly onOpenInspector: () => void;
+	readonly onOpenAssistant?: () => void;
+	readonly onSettingsUpdated?: (next: StorySettings) => void;
 }
 
-/** U6 顶栏与健康告警条：单枚上下文胶囊（分支下拉 或 原著/蝴蝶轨），健康时零告警条。 */
+/** U6 顶栏与健康告警条：单枚上下文胶囊（支线/原著），移动端（<720px）主操作按钮严格 <= 4 枚。 */
 export const NextPlayTopbar = memo(function NextPlayTopbar({
+	storyId = "",
+	settings = null,
 	title,
 	canonInfo,
 	stageMode,
 	zenMode,
 	undoCount,
 	alertMessage,
+	isMobile = false,
+	active = true,
 	hasCardFrontend = false,
 	heavyCardOpen = false,
 	hasVisualStage = false,
 	companionOpen = false,
+	assistantOpen = false,
+	assistantBadgeCount = 0,
+	cacheStats = null,
 	onToggleBranch,
 	onSetStageMode,
 	onToggleZen,
@@ -46,7 +66,186 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 	onUndo,
 	onToggleWorkbench,
 	onOpenInspector,
+	onOpenAssistant,
+	onSettingsUpdated,
 }: NextPlayTopbarProps) {
+	const [moreOpen, setMoreOpen] = useState(false);
+	const [capsuleOpen, setCapsuleOpen] = useState(false);
+
+	const closeMore = useCallback(() => {
+		setMoreOpen(false);
+	}, []);
+
+	const handleMobileCapsuleOpenChange = useCallback((next: boolean) => {
+		if (next) setMoreOpen(false);
+		setCapsuleOpen(next);
+	}, []);
+
+	useEffect(() => {
+		if (!storyId) {
+			setCapsuleOpen(false);
+			return;
+		}
+		setCapsuleOpen(false);
+	}, [storyId]);
+
+	useEffect(() => {
+		if (!isMobile) {
+			setMoreOpen(false);
+		}
+	}, [isMobile]);
+
+	useOverlay({
+		id: "next-topbar-more-popover",
+		open: active && isMobile && moreOpen,
+		onClose: closeMore,
+		kind: "popover",
+	});
+
+	// G7：全局键盘监听必须受 active 守卫。
+	useEffect(() => {
+		if (!active || !moreOpen || typeof window === "undefined") return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setMoreOpen(false);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [active, moreOpen]);
+
+	const secondaryControls = (
+		<>
+			<button
+				type="button"
+				className={
+					stageMode === "book" ? "next-btn next-btn-primary" : "next-btn"
+				}
+				data-testid={NEXT_TESTIDS.stageToggleBook}
+				onClick={() => {
+					onSetStageMode("book");
+					closeMore();
+				}}
+			>
+				书卷
+			</button>
+			<button
+				type="button"
+				className={
+					stageMode === "theater" ? "next-btn next-btn-primary" : "next-btn"
+				}
+				data-testid={NEXT_TESTIDS.stageToggleTheater}
+				onClick={() => {
+					onSetStageMode("theater");
+					closeMore();
+				}}
+			>
+				剧场排版
+			</button>
+			<button
+				type="button"
+				className={zenMode ? "next-btn next-btn-primary" : "next-btn"}
+				data-testid={NEXT_TESTIDS.stageToggleZen}
+				onClick={() => {
+					onToggleZen();
+					closeMore();
+				}}
+			>
+				禅模式
+			</button>
+			{hasCardFrontend && onToggleHeavyCard !== undefined ? (
+				<button
+					type="button"
+					className={heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"}
+					data-testid={NEXT_TESTIDS.heavyCardToggleBtn}
+					onClick={() => {
+						onToggleHeavyCard();
+						closeMore();
+					}}
+				>
+					原卡交互面板
+				</button>
+			) : null}
+			{hasVisualStage && onToggleCompanion !== undefined ? (
+				<button
+					type="button"
+					className={companionOpen ? "next-btn next-btn-primary" : "next-btn"}
+					data-testid={NEXT_TESTIDS.companionToggleBtn}
+					onClick={() => {
+						onToggleCompanion();
+						closeMore();
+					}}
+				>
+					伴侣舞台
+				</button>
+			) : null}
+			<button
+				type="button"
+				className="next-btn"
+				data-testid={NEXT_TESTIDS.typographyBtn}
+				onClick={() => {
+					onToggleTypo();
+					closeMore();
+				}}
+			>
+				排版
+			</button>
+			{onOpenAssistant !== undefined ? (
+				<button
+					type="button"
+					className={assistantOpen ? "next-btn next-btn-primary" : "next-btn"}
+					data-testid={NEXT_TESTIDS.topbarAssistantBtn}
+					onClick={() => {
+						onOpenAssistant();
+						closeMore();
+					}}
+				>
+					助手{assistantBadgeCount > 0 ? ` (${assistantBadgeCount})` : ""}
+				</button>
+			) : null}
+		</>
+	);
+
+	const desktopCapsuleNode =
+		!isMobile && storyId ? (
+			<NextTopbarCapsule
+				storyId={storyId}
+				settings={settings}
+				active={active}
+				open={capsuleOpen}
+				onOpenChange={setCapsuleOpen}
+				onSettingsUpdated={onSettingsUpdated}
+			/>
+		) : null;
+
+	const mobileCapsuleTriggerNode =
+		isMobile && storyId ? (
+			<NextTopbarCapsule
+				storyId={storyId}
+				settings={settings}
+				active={active}
+				open={capsuleOpen}
+				onOpenChange={handleMobileCapsuleOpenChange}
+				renderPopover={false}
+				onSettingsUpdated={onSettingsUpdated}
+			/>
+		) : null;
+
+	const mobileCapsulePopoverNode =
+		isMobile && storyId ? (
+			<NextTopbarCapsule
+				storyId={storyId}
+				settings={settings}
+				active={active}
+				open={capsuleOpen}
+				onOpenChange={setCapsuleOpen}
+				renderTrigger={false}
+				onSettingsUpdated={onSettingsUpdated}
+			/>
+		) : null;
+
 	return (
 		<>
 			<header
@@ -54,7 +253,7 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 				data-testid={NEXT_TESTIDS.playTopbar}
 			>
 				<div className="next-play-topbar-group">
-					<strong>{title}</strong>
+					<strong className="next-play-topbar-title">{title}</strong>
 					<span data-testid={NEXT_TESTIDS.contextCapsule}>
 						{canonInfo !== null ? (
 							<span
@@ -70,73 +269,24 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 								data-testid={NEXT_TESTIDS.branchDropdownBtn}
 								onClick={onToggleBranch}
 							>
-								分支 ▾
+								支线 ▾
 							</button>
 						)}
 					</span>
+					<NextTopbarCacheSlot
+						stats={cacheStats}
+						isMobile={isMobile}
+						onOpenInspector={onOpenInspector}
+					/>
 				</div>
 
 				<div className="next-play-topbar-group">
-					<button
-						type="button"
-						className={
-							stageMode === "book" ? "next-btn next-btn-primary" : "next-btn"
-						}
-						data-testid={NEXT_TESTIDS.stageToggleBook}
-						onClick={() => onSetStageMode("book")}
-					>
-						书卷
-					</button>
-					<button
-						type="button"
-						className={
-							stageMode === "theater" ? "next-btn next-btn-primary" : "next-btn"
-						}
-						data-testid={NEXT_TESTIDS.stageToggleTheater}
-						onClick={() => onSetStageMode("theater")}
-					>
-						剧场排版
-					</button>
-					<button
-						type="button"
-						className={zenMode ? "next-btn next-btn-primary" : "next-btn"}
-						data-testid={NEXT_TESTIDS.stageToggleZen}
-						onClick={onToggleZen}
-					>
-						禅模式
-					</button>
-					{hasCardFrontend && onToggleHeavyCard !== undefined ? (
-						<button
-							type="button"
-							className={
-								heavyCardOpen ? "next-btn next-btn-primary" : "next-btn"
-							}
-							data-testid={NEXT_TESTIDS.heavyCardToggleBtn}
-							onClick={onToggleHeavyCard}
-						>
-							原卡舞台
-						</button>
-					) : null}
-					{hasVisualStage && onToggleCompanion !== undefined ? (
-						<button
-							type="button"
-							className={
-								companionOpen ? "next-btn next-btn-primary" : "next-btn"
-							}
-							data-testid={NEXT_TESTIDS.companionToggleBtn}
-							onClick={onToggleCompanion}
-						>
-							伴侣舞台
-						</button>
-					) : null}
-					<button
-						type="button"
-						className="next-btn"
-						data-testid={NEXT_TESTIDS.typographyBtn}
-						onClick={onToggleTypo}
-					>
-						排版
-					</button>
+					{isMobile ? null : (
+						<>
+							{desktopCapsuleNode}
+							{secondaryControls}
+						</>
+					)}
 					<button
 						type="button"
 						className="next-btn"
@@ -154,8 +304,50 @@ export const NextPlayTopbar = memo(function NextPlayTopbar({
 					>
 						工作台
 					</button>
+					{isMobile ? (
+						<button
+							type="button"
+							className={moreOpen ? "next-btn next-btn-primary" : "next-btn"}
+							aria-haspopup="menu"
+							aria-expanded={moreOpen}
+							data-testid={NEXT_TESTIDS.topbarMoreBtn}
+							onClick={() => setMoreOpen((v) => !v)}
+						>
+							更多
+						</button>
+					) : null}
 				</div>
 			</header>
+
+			{isMobile && moreOpen ? (
+				<div
+					role="menu"
+					aria-label="更多操作"
+					className="next-popover next-topbar-more-popover"
+					data-overlay-open="1"
+					data-testid={NEXT_TESTIDS.topbarMorePopover}
+				>
+					<div className="next-stack">
+						{mobileCapsuleTriggerNode}
+						{secondaryControls}
+						{cacheStats ? (
+							<button
+								type="button"
+								className="next-btn"
+								data-testid={NEXT_TESTIDS.topbarCacheOpenBtn}
+								onClick={() => {
+									closeMore();
+									onOpenInspector();
+								}}
+							>
+								看原文（检视器）
+							</button>
+						) : null}
+					</div>
+				</div>
+			) : null}
+
+			{mobileCapsulePopoverNode}
 
 			{alertMessage !== null ? (
 				<div

@@ -1,4 +1,8 @@
-import type { FloorMetaView, StoryPathNode } from "@dramaticer/protocol";
+import type {
+	FloorMetaView,
+	FloorRenderView,
+	StoryPathNode,
+} from "@dramaticer/protocol";
 import {
 	type MouseEvent,
 	type TouchEvent,
@@ -6,11 +10,16 @@ import {
 	useRef,
 	useState,
 } from "react";
-import {
-	type CompiledEntityMatcher,
-	type EntityTextMatch,
-	segmentTextWithEntities,
+import type {
+	CompiledEntityMatcher,
+	EntityTextMatch,
 } from "../lib/entity-matcher";
+import {
+	type FloorSandboxPolicy,
+	NextFloorRichContent,
+} from "./NextFloorRichContent";
+import { NextFloorWindow, VIRTUAL_FLOOR_THRESHOLD } from "./NextFloorWindow";
+import { NextMobileFloorSheet } from "./NextPlayMenus";
 import { hitTestEntityAtPoint, snapToSentenceRange } from "./entity-hit-test";
 import type { StageLayoutMode } from "./next-context";
 import { NEXT_TESTIDS } from "./testids";
@@ -39,14 +48,36 @@ export interface NextFloorListProps {
 	readonly focusedNodeId: string | null;
 	readonly inlineEditNodeId: string | null;
 	readonly replaceSession: ReplaceSessionState | null;
+	readonly storyId?: string;
+	readonly active?: boolean;
+	readonly headNodeId?: string | null;
+	readonly headRevision?: number;
+	readonly isStreaming?: boolean;
+	readonly floorRendersById?: ReadonlyMap<string, FloorRenderView>;
+	readonly sandboxPolicy?: FloorSandboxPolicy;
+	readonly onOpenDagAtNode?: (
+		node: StoryPathNode,
+		intent?: "inspect" | "compare" | "replay",
+	) => void;
 	readonly onFocusNode: (nodeId: string) => void;
 	readonly onEntityClick: (
 		match: EntityTextMatch,
 		coords: { readonly x: number; readonly y: number },
 	) => void;
+	readonly onEntityHover?: (
+		match: EntityTextMatch,
+		coords: { readonly x: number; readonly y: number },
+	) => void;
+	readonly onEntityHoverLeave?: () => void;
 	readonly onOpenVersions: (node: StoryPathNode) => void;
+	readonly onSwitchCandidate?: (node: StoryPathNode, delta: -1 | 1) => void;
+	readonly onChooseOption?: (nodeId: string, text: string) => void;
+	readonly onSendMessage?: (text: string) => void;
+	readonly onFillInput?: (text: string) => void;
+	readonly onFloorsMutated?: () => void;
 	readonly onRerollLast: (node: StoryPathNode) => void;
 	readonly onAddCandidate: (node: StoryPathNode) => void;
+	readonly onRetractLast?: (node: StoryPathNode) => void;
 	readonly onStartInlineEdit: (node: StoryPathNode) => void;
 	readonly onSaveInlineEdit: (node: StoryPathNode, nextText: string) => void;
 	readonly onCancelInlineEdit: () => void;
@@ -69,47 +100,11 @@ export interface NextFloorListProps {
 	) => void;
 }
 
-function renderProseText(
-	text: string,
-	entityUnderlines: boolean,
-	entityMatcher: CompiledEntityMatcher,
-	onEntityClick: NextFloorListProps["onEntityClick"],
-) {
-	if (!entityUnderlines || entityMatcher.size === 0) {
-		return text;
-	}
-	const segments = segmentTextWithEntities(text, entityMatcher);
-	return segments.map((seg) =>
-		seg.kind === "text" ? (
-			<span key={`t-${seg.start}-${seg.end}`}>{seg.text}</span>
-		) : (
-			<button
-				key={`e-${seg.match.entityId}-${seg.match.start}`}
-				type="button"
-				className="next-entity-mark"
-				style={{
-					border: 0,
-					background: "transparent",
-					padding: 0,
-					font: "inherit",
-					color: "inherit",
-				}}
-				onClick={(event) => {
-					event.stopPropagation();
-					onEntityClick(seg.match, { x: event.clientX, y: event.clientY });
-				}}
-			>
-				{seg.match.matchedText}
-			</button>
-		),
-	);
-}
-
 /**
  * 隔离正文楼层列表（U2 / U3 / U7 / U8 / U12 / X9）：
  * - `React.memo` 隔离：写作台打字 50 字零重绘；
  * - 每楼挂 `content-visibility: auto; contain-intrinsic-size: auto 180px`（500 楼 60fps 零 CLS）；
- * - 历史楼零 chrome，仅多版本楼挂 44px `‹i/n›`；仅末楼保留一行动作线；
+ * - 历史楼零 chrome，仅多版本楼挂 44px `‹ i/n ›`；仅末楼保留一行动作线；
  * - 实体下划线默认关（零预包裹 DOM），点击正文时按需 `caretPositionFromPoint` 命中测试（X9）。
  */
 export const NextFloorList = memo(function NextFloorList({
@@ -123,11 +118,27 @@ export const NextFloorList = memo(function NextFloorList({
 	focusedNodeId,
 	inlineEditNodeId,
 	replaceSession,
+	storyId,
+	active = true,
+	headNodeId,
+	headRevision,
+	isStreaming = false,
+	floorRendersById,
+	sandboxPolicy,
+	onOpenDagAtNode,
 	onFocusNode,
 	onEntityClick,
+	onEntityHover,
+	onEntityHoverLeave,
 	onOpenVersions,
+	onSwitchCandidate,
+	onChooseOption,
+	onSendMessage,
+	onFillInput,
+	onFloorsMutated,
 	onRerollLast,
 	onAddCandidate,
+	onRetractLast,
 	onStartInlineEdit,
 	onSaveInlineEdit,
 	onCancelInlineEdit,
@@ -206,202 +217,253 @@ export const NextFloorList = memo(function NextFloorList({
 		onStartReplace(node, snapped, false);
 	};
 
-	return (
-		<div data-testid={NEXT_TESTIDS.floorList}>
-			{nodes.map((node, index) => {
-				const isLast = index === nodes.length - 1;
-				const siblingCount = node.candidateCount ?? 1;
-				const siblingIdx = node.candidateIndex ?? 1;
-				const meta = floorMetaById.get(node.id);
-				const isEditing = inlineEditNodeId === node.id;
-				const isReplacing = replaceSession?.nodeId === node.id;
-				const locationHint =
-					meta?.slate?.change ?? meta?.notes[0]?.title ?? null;
+	const renderFloorItem = (node: StoryPathNode, index: number) => {
+		const isLast = index === nodes.length - 1;
+		const siblingCount = node.candidateCount ?? 1;
+		const siblingIdx = node.candidateIndex ?? 1;
+		const meta = floorMetaById.get(node.id);
+		const isEditing = inlineEditNodeId === node.id;
+		const isReplacing = replaceSession?.nodeId === node.id;
+		const isFloorZero = node.parentId === null;
+		const locationHint = meta?.slate?.change ?? meta?.notes[0]?.title ?? null;
 
-				return (
-					<article
-						key={node.id}
-						className="next-floor"
-						data-role={node.role}
-						data-focused={focusedNodeId === node.id ? "true" : undefined}
-						data-testid={`${NEXT_TESTIDS.floorItemPrefix}${node.id}`}
-						onTouchStart={handleTouchStart(node)}
-						onTouchEnd={clearLongPress}
-						onTouchMove={clearLongPress}
-					>
-						{stageMode === "theater" ? (
-							<div className="next-floor-head">
-								{node.role === "user" && userAvatarUrl ? (
-									<img src={userAvatarUrl} alt="" className="next-avatar-sm" />
-								) : null}
-								<span>{node.role === "user" ? "你" : "叙事"}</span>
-							</div>
+		return (
+			<article
+				key={node.id}
+				className="next-floor"
+				data-role={node.role}
+				data-focused={focusedNodeId === node.id ? "true" : undefined}
+				data-testid={`${NEXT_TESTIDS.floorItemPrefix}${node.id}`}
+				onTouchStart={handleTouchStart(node)}
+				onTouchEnd={clearLongPress}
+				onTouchMove={clearLongPress}
+			>
+				{stageMode === "theater" ? (
+					<div className="next-floor-head">
+						{node.role === "user" && userAvatarUrl ? (
+							<img src={userAvatarUrl} alt="" className="next-avatar-sm" />
 						) : null}
+						<span>{node.role === "user" ? "你" : "叙事"}</span>
+					</div>
+				) : null}
 
-						{isEditing ? (
-							<div className="next-stack">
-								<textarea
-									className="next-textarea"
-									rows={5}
-									value={editDraft || node.raw}
-									onChange={(event) => setEditDraft(event.target.value)}
-									data-testid={NEXT_TESTIDS.floorInlineEditor}
-								/>
-								<div className="next-row">
-									<button
-										type="button"
-										className="next-btn next-btn-primary"
-										data-testid={NEXT_TESTIDS.floorInlineSaveBtn}
-										onClick={() => {
-											const text = (editDraft || node.raw).trim();
-											if (text) onSaveInlineEdit(node, text);
-										}}
-									>
-										保存为新版本
-									</button>
-									<button
-										type="button"
-										className="next-btn next-btn-ghost"
-										data-testid={NEXT_TESTIDS.floorInlineCancelBtn}
-										onClick={onCancelInlineEdit}
-									>
-										取消
-									</button>
-								</div>
-							</div>
-						) : (
-							<div
-								className="next-floor-body"
-								onClick={handleBodyClick(node)}
-								onKeyDown={(event) => {
-									if (event.key === "Enter" && !isMobile) {
-										onFocusNode(node.id);
-									}
+				{isEditing ? (
+					<div className="next-stack">
+						<textarea
+							className="next-textarea"
+							rows={5}
+							value={editDraft || node.raw}
+							onChange={(event) => setEditDraft(event.target.value)}
+							data-testid={NEXT_TESTIDS.floorInlineEditor}
+						/>
+						<div className="next-row">
+							<button
+								type="button"
+								className="next-btn next-btn-primary"
+								data-testid={NEXT_TESTIDS.floorInlineSaveBtn}
+								onClick={() => {
+									const text = (editDraft || node.raw).trim();
+									if (text) onSaveInlineEdit(node, text);
 								}}
-								onDoubleClick={handleBodyDoubleClick(node)}
 							>
-								<span>
-									{renderProseText(
-										node.raw,
-										entityUnderlines,
-										entityMatcher,
-										onEntityClick,
-									)}
-								</span>
-								{/* U3：历史楼零 chrome，仅多版本楼挂 44px ‹2/3› 微标 */}
-								{siblingCount > 1 ? (
-									<button
-										type="button"
-										className="next-swipe-badge"
-										aria-label={`切换版本，当前第 ${siblingIdx} 个，共 ${siblingCount} 个`}
-										data-testid={`${NEXT_TESTIDS.floorSwipeBadgePrefix}${node.id}`}
-										onClick={(event) => {
-											event.stopPropagation();
-											onOpenVersions(node);
-										}}
-									>
-										‹{siblingIdx}/{siblingCount}›
-									</button>
-								) : null}
-							</div>
-						)}
-
-						{/* U12：REPLACE 原位 diff 与快捷意图片 */}
-						{isReplacing && replaceSession ? (
-							<div
-								className="next-replace-box"
-								data-testid={NEXT_TESTIDS.replaceInlineBar}
+								保存为新版本
+							</button>
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								data-testid={NEXT_TESTIDS.floorInlineCancelBtn}
+								onClick={onCancelInlineEdit}
 							>
-								{replaceSession.truncatedPending ? (
-									<span
-										className="next-badge next-badge-accent"
-										data-testid={NEXT_TESTIDS.floorTruncatedBadge}
-									>
-										本楼状态待落定
-									</span>
-								) : null}
-								<div>
-									<del
-										className="next-replace-old"
-										data-testid={NEXT_TESTIDS.replaceDiffOld}
-									>
-										{replaceSession.oldQuote}
-									</del>
-									{replaceSession.previewNew !== null ? (
-										<>
-											{" "}
-											<ins
-												className="next-replace-new"
-												data-testid={NEXT_TESTIDS.replaceDiffNew}
-											>
-												{replaceSession.previewNew}
-											</ins>
-										</>
-									) : null}
-								</div>
-								<div className="next-row">
-									{REPLACE_QUICK_CHIPS.map((chip) => (
-										<button
-											key={chip}
-											type="button"
-											className="next-btn"
-											data-testid={`${NEXT_TESTIDS.replaceChipPrefix}${chip}`}
-											onClick={() => onUpdateReplaceInstruction(chip)}
-										>
-											{chip}
-										</button>
-									))}
-								</div>
-								<div className="next-row">
-									<input
-										type="text"
-										className="next-input"
-										style={{ flex: 1 }}
-										placeholder="输入局部改写要求（已自动吸附至整句）"
-										value={replaceSession.instruction}
-										onChange={(event) =>
-											onUpdateReplaceInstruction(event.target.value)
-										}
-									/>
-									<button
-										type="button"
-										className="next-btn"
-										disabled={replaceSession.pending}
-										data-testid={NEXT_TESTIDS.replaceRedoBtn}
-										onClick={onRunReplacePreview}
-									>
-										{replaceSession.pending ? "改写中…" : "重来"}
-									</button>
-									<button
-										type="button"
-										className="next-btn next-btn-primary"
-										disabled={replaceSession.pending}
-										data-testid={NEXT_TESTIDS.replaceAdoptBtn}
-										onClick={onAdoptReplace}
-									>
-										采纳
-									</button>
-									<button
-										type="button"
-										className="next-btn next-btn-ghost"
-										data-testid={NEXT_TESTIDS.replaceCancelBtn}
-										onClick={onCancelReplace}
-									>
-										Esc
-									</button>
-								</div>
-							</div>
+								取消
+							</button>
+						</div>
+					</div>
+				) : (
+					<div
+						className="next-floor-body"
+						onClick={handleBodyClick(node)}
+						onKeyDown={(event) => {
+							if (event.key === "Enter" && !isMobile) {
+								onFocusNode(node.id);
+							}
+						}}
+						onDoubleClick={handleBodyDoubleClick(node)}
+					>
+						<NextFloorRichContent
+							node={node}
+							floorIndex={index}
+							totalFloors={nodes.length}
+							storyId={storyId}
+							headNodeId={headNodeId}
+							headRevision={headRevision}
+							entityMatcher={entityMatcher}
+							entityUnderlines={entityUnderlines}
+							floorRender={floorRendersById?.get(node.id)}
+							sandboxPolicy={sandboxPolicy}
+							onEntityClick={onEntityClick}
+							onEntityHover={onEntityHover}
+							onEntityHoverLeave={onEntityHoverLeave}
+							onChooseOption={onChooseOption}
+							onSendMessage={onSendMessage}
+							onFillInput={onFillInput}
+							onFloorsMutated={onFloorsMutated}
+						/>
+						{/* U3：历史楼零 chrome，仅多版本楼挂 44px ‹ i/n › 行内切换 */}
+						{siblingCount > 1 ? (
+							<span className="next-swipe-inline">
+								<button
+									type="button"
+									className="next-swipe-step"
+									aria-label="上一个版本"
+									disabled={siblingIdx <= 1}
+									data-testid={`${NEXT_TESTIDS.floorSwipePrevPrefix}${node.id}`}
+									onClick={(event) => {
+										event.stopPropagation();
+										if (onSwitchCandidate) onSwitchCandidate(node, -1);
+										else onOpenVersions(node);
+									}}
+								>
+									‹
+								</button>
+								<button
+									type="button"
+									className="next-swipe-badge"
+									aria-label={`切换版本，当前第 ${siblingIdx} 个，共 ${siblingCount} 个`}
+									data-testid={`${NEXT_TESTIDS.floorSwipeBadgePrefix}${node.id}`}
+									onClick={(event) => {
+										event.stopPropagation();
+										onOpenVersions(node);
+									}}
+								>
+									{siblingIdx}/{siblingCount}
+								</button>
+								<button
+									type="button"
+									className="next-swipe-step"
+									aria-label="下一个版本"
+									disabled={siblingIdx >= siblingCount}
+									data-testid={`${NEXT_TESTIDS.floorSwipeNextPrefix}${node.id}`}
+									onClick={(event) => {
+										event.stopPropagation();
+										if (onSwitchCandidate) onSwitchCandidate(node, 1);
+										else onOpenVersions(node);
+									}}
+								>
+									›
+								</button>
+							</span>
 						) : null}
+					</div>
+				)}
 
-						{/* U3：只有末楼保留一行简洁动作线 */}
-						{isLast && node.role === "assistant" && !isEditing ? (
-							<div
-								className="next-last-actions"
-								data-testid={NEXT_TESTIDS.floorLastActionLine}
+				{/* U12：REPLACE 原位 diff 与快捷意图片 */}
+				{isReplacing && replaceSession ? (
+					<div
+						className="next-replace-box"
+						data-testid={NEXT_TESTIDS.replaceInlineBar}
+					>
+						{replaceSession.truncatedPending ? (
+							<span
+								className="next-badge next-badge-accent"
+								data-testid={NEXT_TESTIDS.floorTruncatedBadge}
 							>
+								本楼状态待落定
+							</span>
+						) : null}
+						<div>
+							<del
+								className="next-replace-old"
+								data-testid={NEXT_TESTIDS.replaceDiffOld}
+							>
+								{replaceSession.oldQuote}
+							</del>
+							{replaceSession.previewNew !== null ? (
+								<>
+									{" "}
+									<ins
+										className="next-replace-new"
+										data-testid={NEXT_TESTIDS.replaceDiffNew}
+									>
+										{replaceSession.previewNew}
+									</ins>
+								</>
+							) : null}
+						</div>
+						<div className="next-row">
+							{REPLACE_QUICK_CHIPS.map((chip) => (
+								<button
+									key={chip}
+									type="button"
+									className="next-btn"
+									data-testid={`${NEXT_TESTIDS.replaceChipPrefix}${chip}`}
+									onClick={() => onUpdateReplaceInstruction(chip)}
+								>
+									{chip}
+								</button>
+							))}
+						</div>
+						<div className="next-row">
+							<input
+								type="text"
+								className="next-input"
+								style={{ flex: 1 }}
+								placeholder="输入局部改写要求（已自动吸附至整句）"
+								value={replaceSession.instruction}
+								onChange={(event) =>
+									onUpdateReplaceInstruction(event.target.value)
+								}
+							/>
+							<button
+								type="button"
+								className="next-btn"
+								disabled={replaceSession.pending}
+								data-testid={NEXT_TESTIDS.replaceRedoBtn}
+								onClick={onRunReplacePreview}
+							>
+								{replaceSession.pending ? "改写中…" : "重来"}
+							</button>
+							<button
+								type="button"
+								className="next-btn next-btn-primary"
+								disabled={replaceSession.pending}
+								data-testid={NEXT_TESTIDS.replaceAdoptBtn}
+								onClick={onAdoptReplace}
+							>
+								采纳
+							</button>
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								data-testid={NEXT_TESTIDS.replaceCancelBtn}
+								onClick={onCancelReplace}
+							>
+								Esc
+							</button>
+						</div>
+					</div>
+				) : null}
+
+				{/* U3：只有末楼保留一行简洁动作线 */}
+				{isLast &&
+				!isEditing &&
+				(node.role === "assistant" ||
+					onRetractLast !== undefined ||
+					onOpenDagAtNode !== undefined) ? (
+					<div
+						className="next-last-actions"
+						data-testid={NEXT_TESTIDS.floorLastActionLine}
+					>
+						{node.role === "assistant" ? (
+							<>
 								<button
 									type="button"
 									className="next-btn next-btn-ghost"
+									disabled={isFloorZero || isStreaming}
+									title={
+										isFloorZero
+											? "开场第 0 楼无法重新生成；可通过开场设定切换开场白"
+											: undefined
+									}
 									data-testid={NEXT_TESTIDS.floorRerollBtn}
 									onClick={() => onRerollLast(node)}
 								>
@@ -411,6 +473,12 @@ export const NextFloorList = memo(function NextFloorList({
 								<button
 									type="button"
 									className="next-btn next-btn-ghost"
+									disabled={isFloorZero || isStreaming}
+									title={
+										isFloorZero
+											? "开场第 0 楼无法新增候选；可通过开场设定切换开场白"
+											: undefined
+									}
 									data-testid={NEXT_TESTIDS.floorAddCandidateBtn}
 									onClick={() => onAddCandidate(node)}
 								>
@@ -428,63 +496,76 @@ export const NextFloorList = memo(function NextFloorList({
 										</button>
 									</>
 								) : null}
-								{locationHint ? (
-									<>
-										<span>｜</span>
-										<span>{locationHint}</span>
-									</>
-								) : null}
-							</div>
+							</>
 						) : null}
-					</article>
-				);
-			})}
+						{onRetractLast ? (
+							<>
+								{node.role === "assistant" ? <span>·</span> : null}
+								<button
+									type="button"
+									className="next-btn next-btn-ghost"
+									disabled={isStreaming}
+									data-testid={NEXT_TESTIDS.floorRetractBtn}
+									onClick={() => onRetractLast(node)}
+								>
+									撤回本楼
+								</button>
+							</>
+						) : null}
+						{onOpenDagAtNode ? (
+							<>
+								<span>·</span>
+								<button
+									type="button"
+									className="next-btn next-btn-ghost"
+									data-testid={NEXT_TESTIDS.floorActionCompareBtn}
+									onClick={() => onOpenDagAtNode(node, "compare")}
+								>
+									对比支线
+								</button>
+								<span>·</span>
+								<button
+									type="button"
+									className="next-btn next-btn-ghost"
+									data-testid={NEXT_TESTIDS.floorActionReplayBtn}
+									onClick={() => onOpenDagAtNode(node, "replay")}
+								>
+									从此楼重新提取
+								</button>
+							</>
+						) : null}
+						{locationHint ? (
+							<>
+								<span>｜</span>
+								<span>{locationHint}</span>
+							</>
+						) : null}
+					</div>
+				) : null}
+			</article>
+		);
+	};
+
+	return (
+		<div data-testid={NEXT_TESTIDS.floorList}>
+			{nodes.length > VIRTUAL_FLOOR_THRESHOLD ? (
+				<NextFloorWindow
+					nodes={nodes}
+					active={active}
+					renderFloor={renderFloorItem}
+				/>
+			) : (
+				nodes.map((node, index) => renderFloorItem(node, index))
+			)}
 
 			{/* U2：手机端长按楼层底部半屏抽屉 */}
-			{sheetNode !== null ? (
-				<div
-					className="next-workbench-backdrop"
-					onClick={(event) => {
-						if (event.target === event.currentTarget) setSheetNode(null);
-					}}
-					onKeyDown={(event) => {
-						if (event.key === "Escape") setSheetNode(null);
-					}}
-				>
-					<dialog
-						open
-						aria-modal="true"
-						aria-label="楼层动作菜单"
-						className="next-sheet"
-						data-testid={NEXT_TESTIDS.mobileFloorSheet}
-					>
-						<strong>本楼动作</strong>
-						{(
-							[
-								["entities", "查本段实体"],
-								["replace", "局部改写"],
-								["lock", "锁为事实"],
-								["fork", "分支"],
-								["copy", "复制"],
-								["continue", "从此处续写"],
-							] as const
-						).map(([action, label]) => (
-							<button
-								key={action}
-								type="button"
-								className="next-btn"
-								onClick={() => {
-									const target = sheetNode;
-									setSheetNode(null);
-									onLongPressAction(target, action);
-								}}
-							>
-								{label}
-							</button>
-						))}
-					</dialog>
-				</div>
-			) : null}
+			<NextMobileFloorSheet
+				node={sheetNode}
+				active={active}
+				onClose={() => setSheetNode(null)}
+				onAction={onLongPressAction}
+				onOpenDagAtNode={onOpenDagAtNode}
+			/>
 		</div>
 	);
 });

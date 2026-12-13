@@ -11,9 +11,8 @@ export type WorkbenchTab =
 	| "memory"
 	| "director"
 	| "timeline"
-	| "settings"
-	| "inspector"
-	| "assistant";
+	| "lore"
+	| "inspector";
 
 export interface ShellSnapshot {
 	readonly activeRoute: string;

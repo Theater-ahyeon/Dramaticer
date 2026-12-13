@@ -32,6 +32,7 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 	);
 
 	const streamingText = streaming?.text ?? "";
+	const streamingThinking = streaming?.thinking ?? "";
 	const paragraphs = useMemo(() => {
 		if (streamingText.length === 0) return [];
 		return streamingText
@@ -46,6 +47,18 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 		streaming.said !== null &&
 		streaming.said.trim().length > 0 &&
 		streaming.rawSaid !== lastPersistedUserText;
+
+	const thinkingBlock =
+		streamingThinking.length > 0 ? (
+			<details
+				className="block block-thinking next-streaming-thinking"
+				data-non-prose="true"
+				data-testid={NEXT_TESTIDS.streamingThinking}
+			>
+				<summary>{paragraphs.length === 0 ? "正在思考…" : "思考过程"}</summary>
+				<div className="block-body">{streamingThinking}</div>
+			</details>
+		) : null;
 
 	return (
 		<div
@@ -76,20 +89,24 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 						) : null}
 					</div>
 				) : paragraphs.length === 0 ? (
-					<div
-						className="next-breathing-placeholder"
-						data-testid={NEXT_TESTIDS.breathingPlaceholder}
-					>
-						<span className="next-breathing-dot" aria-hidden="true" />
-						<span>
-							{streaming.stages.at(-1) ??
-								(streaming.pushLabel
-									? `正在${streaming.pushLabel}…`
-									: "正在落笔…")}
-						</span>
+					<div className="next-floor-body">
+						{thinkingBlock}
+						<div
+							className="next-breathing-placeholder"
+							data-testid={NEXT_TESTIDS.breathingPlaceholder}
+						>
+							<span className="next-breathing-dot" aria-hidden="true" />
+							<span>
+								{streaming.stages.at(-1) ??
+									(streaming.pushLabel
+										? `正在${streaming.pushLabel}…`
+										: "正在落笔…")}
+							</span>
+						</div>
 					</div>
 				) : (
 					<div className="next-floor-body">
+						{thinkingBlock}
 						{paragraphs.map((para, idx) => (
 							<StreamingParagraph
 								key={`${idx}-${para.slice(0, 16)}`}

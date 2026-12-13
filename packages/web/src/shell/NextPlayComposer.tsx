@@ -1,21 +1,41 @@
-import type { TurnRequest, WritingMode } from "@dramaticer/protocol";
+import type {
+	CanonDirectionView,
+	TurnRequest,
+	WritingMode,
+} from "@dramaticer/protocol";
 
 type TurnPushKind = NonNullable<TurnRequest["push"]>;
 import {
 	type ChangeEvent,
 	type ClipboardEvent,
 	type KeyboardEvent,
+	Suspense,
+	lazy,
 	memo,
 	useCallback,
 	useRef,
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { hasLocalCanonCursor } from "../features/canon/canon-cursor-state";
 import type { ComposerSendKind, ComposerStore } from "../lib/composer-store";
 import type { StreamingStore } from "../lib/streaming-store";
 import { useToast } from "../lib/toast";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { NextQuickReplyBar } from "./NextQuickReplyBar";
 import { readFileAsDataUrl } from "./appearance";
 import { NEXT_TESTIDS } from "./testids";
+
+const LazySandboxScriptButtonsBar = lazy(() =>
+	import("../sandbox/StorySandboxLaunchers").then((m) => ({
+		default: m.SandboxScriptButtonsBar,
+	})),
+);
+const LazyCanonCursorBar = lazy(() =>
+	import("../features/canon/CanonCursorBar").then((m) => ({
+		default: m.CanonCursorBar,
+	})),
+);
 
 export interface ComposerAttachment {
 	readonly id: string;
@@ -32,6 +52,14 @@ export interface QueuedTurnMessage {
 }
 
 export interface NextPlayComposerProps {
+	readonly storyId?: string;
+	readonly cardId?: string | null;
+	readonly active?: boolean;
+	readonly canonEnabled?: boolean;
+	readonly canonInfo?: CanonDirectionView | null;
+	readonly headNodeId?: string | null;
+	readonly onCanonUpdated?: () => void;
+	readonly quickRepliesVersion?: number;
 	readonly composerStore: ComposerStore;
 	readonly streamingStore: StreamingStore;
 	readonly turnMode: WritingMode;
@@ -50,6 +78,7 @@ export interface NextPlayComposerProps {
 	readonly onPush: (push: TurnPushKind) => void;
 	readonly onChangeMode: (mode: WritingMode) => void;
 	readonly onOpenWorkbench: () => void;
+	readonly onOpenAssistant?: (prompt?: string) => void;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -97,6 +126,14 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
  * - 支持语音输入（STT）与多模态图片附件（文件选择 + 剪贴板粘贴）。
  */
 export const NextPlayComposer = memo(function NextPlayComposer({
+	storyId = "",
+	cardId = null,
+	active = true,
+	canonEnabled = false,
+	canonInfo = null,
+	headNodeId = null,
+	onCanonUpdated,
+	quickRepliesVersion = 0,
 	composerStore,
 	streamingStore,
 	turnMode,
@@ -110,8 +147,10 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	onPush,
 	onChangeMode,
 	onOpenWorkbench,
+	onOpenAssistant,
 }: NextPlayComposerProps) {
 	const toast = useToast();
+	const sandboxHost = useStorySandboxHost();
 	const draft = useSyncExternalStore(
 		composerStore.subscribe,
 		composerStore.getSnapshot,
@@ -259,6 +298,9 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 		}
 	};
 
+	const hasCanonBinding =
+		canonInfo !== null || (Boolean(storyId) && hasLocalCanonCursor(storyId));
+
 	return (
 		<section
 			className="next-composer-wrap"
@@ -266,6 +308,49 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 			data-testid={NEXT_TESTIDS.composer}
 		>
 			<div className="next-composer-inner">
+				{canonEnabled && hasCanonBinding && storyId ? (
+					<Suspense fallback={null}>
+						<LazyCanonCursorBar
+							storyId={storyId}
+							headNodeId={headNodeId}
+							canonInfo={canonInfo}
+							active={active}
+							onCanonUpdated={onCanonUpdated}
+						/>
+					</Suspense>
+				) : null}
+				<NextQuickReplyBar
+					storyId={storyId}
+					cardId={cardId}
+					active={active}
+					refreshKey={quickRepliesVersion}
+					generating={generating}
+					composerStore={composerStore}
+					onSend={(text) =>
+						onSend({
+							text,
+							sendKind: draft.sendKind,
+							oocNote: draft.oocNote.trim(),
+							attachments: [],
+						})
+					}
+					onQueue={(text) =>
+						onQueue({
+							id: `q-${Date.now()}`,
+							text,
+							sendKind: draft.sendKind,
+							oocNote: draft.oocNote.trim(),
+						})
+					}
+					onPush={onPush}
+					onOpenAssistant={onOpenAssistant}
+				/>
+				{sandboxHost.enabled && sandboxHost.scriptButtons.length > 0 ? (
+					<Suspense fallback={null}>
+						<LazySandboxScriptButtonsBar />
+					</Suspense>
+				) : null}
+
 				{queuedMessage !== null ? (
 					<div className="next-row">
 						<span

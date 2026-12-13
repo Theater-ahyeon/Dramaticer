@@ -1,13 +1,16 @@
 import type {
 	DirectionView,
+	FloorMetaView,
 	JsonValue,
+	NodeRegenerateRequest,
 	StoryPath,
 	StoryPathNode,
 	StorySettings,
 	WritingMode,
 } from "@dramaticer/protocol";
-import { api } from "../api";
+import { api, isAbortError } from "../api";
 import type { createPlayPathPaginator } from "../lib/play-path-paging";
+import type { StreamingStore } from "../lib/streaming-store";
 import type { ToastTrigger } from "../lib/toast";
 import type { ReplaceSessionState } from "./NextFloorList";
 import { WRITING_MODE_LABELS, regenerateFloorStream } from "./play-controller";
@@ -22,6 +25,10 @@ export interface PlayActionContext {
 	readonly getSettings: () => StorySettings | null;
 	readonly setSettings: (next: StorySettings) => void;
 	readonly isStreaming: () => boolean;
+	readonly streamingStore?: StreamingStore;
+	readonly onFloorMeta?: (meta: FloorMetaView) => void;
+	readonly beginStreamAbort?: () => AbortSignal;
+	readonly endStreamAbort?: () => void;
 }
 
 export function pushTreeHeadUndo(
@@ -154,16 +161,46 @@ export async function runReplacePreviewAction(
 export async function rerollLastFloorAction(
 	ctx: PlayActionContext,
 	node: StoryPathNode,
+	reason?: NodeRegenerateRequest["reason"],
 ): Promise<void> {
 	if (!ctx.storyId) return;
+	if (node.parentId === null) {
+		ctx.toast("开场第 0 楼无法重新生成；如需更换开场白请在开场设定中选择");
+		return;
+	}
+	if (ctx.isStreaming()) return;
 	const cur = ctx.getPath();
+	const prevHead = cur?.headNodeId ?? null;
+	const signal = ctx.beginStreamAbort?.();
 	try {
-		await regenerateFloorStream(ctx.storyId, node, ctx.paginator, {
-			headNodeId: cur?.headNodeId ?? null,
-			headRevision: cur?.headRevision,
-		});
+		const completed = await regenerateFloorStream(
+			ctx.storyId,
+			node,
+			ctx.paginator,
+			{
+				headNodeId: prevHead,
+				headRevision: cur?.headRevision,
+				signal,
+				reason,
+				mode: ctx.getSettings()?.turnMode ?? "fast",
+				streamingStore: ctx.streamingStore,
+				onFloorMeta: ctx.onFloorMeta,
+			},
+		);
+		if (completed !== null && prevHead) {
+			pushTreeHeadUndo(
+				ctx,
+				"重写楼层",
+				prevHead,
+				completed.headRevision ?? ctx.getPath()?.headRevision,
+			);
+		}
 	} catch (err) {
-		ctx.toast(err instanceof Error ? err.message : "重写失败");
+		if (!isAbortError(err)) {
+			ctx.toast(err instanceof Error ? err.message : "重写失败");
+		}
+	} finally {
+		ctx.endStreamAbort?.();
 	}
 }
 
@@ -171,16 +208,93 @@ export async function addFloorCandidateAction(
 	ctx: PlayActionContext,
 	node: StoryPathNode,
 ): Promise<void> {
-	const prevHead = ctx.getPath()?.headNodeId ?? null;
+	if (!ctx.storyId) return;
+	if (node.parentId === null) {
+		ctx.toast("开场第 0 楼无法新增版本；如需更换开场白请在开场设定中选择");
+		return;
+	}
+	if (ctx.isStreaming()) return;
+	const cur = ctx.getPath();
+	const prevHead = cur?.headNodeId ?? null;
+	const signal = ctx.beginStreamAbort?.();
 	try {
-		const res = await api.swipeNode(node.id, { text: node.raw });
-		ctx.paginator.seed(ctx.storyId, res.path);
-		if (prevHead) {
-			pushTreeHeadUndo(ctx, "新增楼层版本", prevHead, res.path.headRevision);
+		const completed = await regenerateFloorStream(
+			ctx.storyId,
+			node,
+			ctx.paginator,
+			{
+				headNodeId: prevHead,
+				headRevision: cur?.headRevision,
+				signal,
+				mode: ctx.getSettings()?.turnMode ?? "fast",
+				streamingStore: ctx.streamingStore,
+				onFloorMeta: ctx.onFloorMeta,
+			},
+		);
+		if (completed !== null) {
+			if (prevHead) {
+				pushTreeHeadUndo(
+					ctx,
+					"新增楼层版本",
+					prevHead,
+					completed.headRevision ?? ctx.getPath()?.headRevision,
+				);
+			}
+			ctx.toast("已生成新版本（原版本已保留）");
 		}
-		ctx.toast("已新增一个可选版本");
 	} catch (err) {
-		ctx.toast(err instanceof Error ? err.message : "新增版本失败");
+		if (!isAbortError(err)) {
+			ctx.toast(err instanceof Error ? err.message : "新增版本失败");
+		}
+	} finally {
+		ctx.endStreamAbort?.();
+	}
+}
+
+export async function switchFloorCandidateAction(
+	ctx: PlayActionContext,
+	node: StoryPathNode,
+	delta: -1 | 1,
+): Promise<void> {
+	if (!ctx.storyId) return;
+	const total = node.candidateCount ?? 1;
+	const current = node.candidateIndex ?? 1;
+	const target = current + delta;
+	if (total <= 1 || target < 1 || target > total) return;
+	try {
+		const res = await api.getNodeCandidates(node.id, {
+			offset: target - 1,
+			limit: 1,
+		});
+		const cand = res.candidates[0];
+		if (!cand) return;
+		await switchStoryHeadAction(ctx, cand.latestLeafId || cand.id);
+	} catch (err) {
+		ctx.toast(err instanceof Error ? err.message : "切换楼层版本失败");
+	}
+}
+
+export async function retractLastFloorAction(
+	ctx: PlayActionContext,
+	node: StoryPathNode,
+): Promise<void> {
+	if (!ctx.storyId || ctx.isStreaming()) return;
+	const cur = ctx.getPath();
+	const prevHead = cur?.headNodeId ?? null;
+	try {
+		const res = await api.retractNode(ctx.storyId, node.id, {
+			...(prevHead === null ? {} : { expectedHeadId: prevHead }),
+			...(cur?.headRevision === undefined
+				? {}
+				: { expectedHeadRevision: cur.headRevision }),
+		});
+		if (prevHead) {
+			pushTreeHeadUndo(ctx, "撤回本楼", prevHead, res.headRevision);
+		}
+		await ctx.paginator.reload();
+		ctx.toast("已撤回本楼（原文仍保留在分支历史）");
+	} catch (err) {
+		ctx.toast(err instanceof Error ? err.message : "撤回本楼失败");
 	}
 }
 
@@ -286,4 +400,34 @@ export function buildReplaceSession(
 		pending: false,
 		truncatedPending: options?.truncated ?? false,
 	};
+}
+
+export function executeLongPressAction(
+	node: StoryPathNode,
+	action: "entities" | "replace" | "lock" | "fork" | "copy" | "continue",
+	deps: {
+		readonly openTab: (tab: "memory" | "timeline") => void;
+		readonly toast: ToastTrigger;
+		readonly setReplaceSession: (next: ReplaceSessionState) => void;
+	},
+): void {
+	if (action === "copy") {
+		void navigator.clipboard?.writeText(node.raw);
+		deps.toast("已复制本楼正文");
+	} else if (action === "entities" || action === "lock") {
+		deps.openTab("memory");
+	} else if (action === "fork") {
+		deps.openTab("timeline");
+	} else {
+		deps.setReplaceSession(
+			buildReplaceSession(
+				node,
+				{ start: 0, end: node.raw.length, quote: node.raw.slice(0, 80) },
+				{
+					instruction: action === "continue" ? "从此处自然续写" : "",
+					truncated: action === "continue",
+				},
+			),
+		);
+	}
 }

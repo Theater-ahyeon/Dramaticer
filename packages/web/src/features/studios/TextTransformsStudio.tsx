@@ -1,5 +1,6 @@
 import type { TextTransformDto } from "@dramaticer/protocol";
 import { useCallback, useMemo, useState } from "react";
+import { StoryBindBar } from "./StoryBindBar";
 import {
 	STUDIO_RESOURCE_KEYS,
 	readErrorMessage,
@@ -79,6 +80,13 @@ function runSamplePreview(
 	}
 }
 
+function readBoundStoryIds(ext: Readonly<Record<string, unknown>>): string[] {
+	const raw = ext.storyIds;
+	return Array.isArray(raw)
+		? raw.filter((v): v is string => typeof v === "string" && v.length > 0)
+		: [];
+}
+
 /** 全局文本变换工作室（I8 派生视图变换）：增删改、启停、排序与实时正则预览。 */
 export function TextTransformsStudio() {
 	const { api, store } = useStudioDeps();
@@ -86,6 +94,8 @@ export function TextTransformsStudio() {
 	const res = useStudioResource(STUDIO_RESOURCE_KEYS.textTransforms, fetcher);
 	const transforms = res.data?.transforms ?? [];
 
+	const [selectedStoryId, setSelectedStoryId] = useState("");
+	const [scopeFilter, setScopeFilter] = useState("all");
 	const [draft, setDraft] = useState<TransformDraft>(EMPTY_TRANSFORM);
 	const [sampleInput, setSampleInput] = useState(
 		"示例正文：<think>草稿</think>风声渐起。",
@@ -187,6 +197,67 @@ export function TextTransformsStudio() {
 		}
 	};
 
+	const activeTransform = useMemo(
+		() => transforms.find((t) => t.id === draft.id) ?? null,
+		[transforms, draft.id],
+	);
+
+	const visibleTransforms = useMemo(() => {
+		if (scopeFilter === "global") {
+			return transforms.filter((t) => readBoundStoryIds(t.ext).length === 0);
+		}
+		if (scopeFilter === "bound" && selectedStoryId) {
+			return transforms.filter((t) =>
+				readBoundStoryIds(t.ext).includes(selectedStoryId),
+			);
+		}
+		return transforms;
+	}, [transforms, scopeFilter, selectedStoryId]);
+
+	const handleBindToStory = async () => {
+		if (!selectedStoryId || !activeTransform) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const prevIds = readBoundStoryIds(activeTransform.ext);
+			const nextIds = prevIds.includes(selectedStoryId)
+				? prevIds
+				: [...prevIds, selectedStoryId];
+			const saved = await api.updateTextTransform(activeTransform.id, {
+				disabled: false,
+				ext: { ...activeTransform.ext, storyIds: nextIds },
+			});
+			setDraft(toDraft(saved));
+			store.invalidate(STUDIO_RESOURCE_KEYS.textTransforms, true);
+			setNotice({ text: `已将规则「${saved.name}」绑定并应用到当前故事` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleUnbindFromStory = async () => {
+		if (!selectedStoryId || !activeTransform) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const nextIds = readBoundStoryIds(activeTransform.ext).filter(
+				(id) => id !== selectedStoryId,
+			);
+			const saved = await api.updateTextTransform(activeTransform.id, {
+				ext: { ...activeTransform.ext, storyIds: nextIds },
+			});
+			setDraft(toDraft(saved));
+			store.invalidate(STUDIO_RESOURCE_KEYS.textTransforms, true);
+			setNotice({ text: `已解除规则「${saved.name}」的当前故事绑定` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleDelete = async () => {
 		if (!draft.id) return;
 		setBusy(true);
@@ -219,12 +290,12 @@ export function TextTransformsStudio() {
 					</button>
 				</div>
 				<div className="studio-list">
-					{transforms.length === 0 ? (
+					{visibleTransforms.length === 0 ? (
 						<p className="studio-sub">
 							{res.status === "loading" ? "加载中…" : "暂无文本变换规则"}
 						</p>
 					) : (
-						transforms.map((item, idx) => (
+						visibleTransforms.map((item, idx) => (
 							<div key={item.id} className="studio-row">
 								<input
 									type="checkbox"
@@ -243,7 +314,15 @@ export function TextTransformsStudio() {
 									}}
 								>
 									<span className="studio-item-meta">
-										<span className="studio-item-name">{item.name}</span>
+										<span className="studio-item-name">
+											{item.name}
+											{selectedStoryId &&
+											readBoundStoryIds(item.ext).includes(selectedStoryId) ? (
+												<span className="studio-badge studio-badge-accent">
+													已绑定
+												</span>
+											) : null}
+										</span>
 										<span className="studio-item-sub studio-mono">
 											/{item.findRegex}/
 										</span>
@@ -262,7 +341,7 @@ export function TextTransformsStudio() {
 									type="button"
 									className="studio-btn"
 									aria-label={`下移 ${item.name}`}
-									disabled={busy || idx === transforms.length - 1}
+									disabled={busy || idx === visibleTransforms.length - 1}
 									onClick={() => void handleMove(idx, 1)}
 								>
 									↓
@@ -283,6 +362,26 @@ export function TextTransformsStudio() {
 						{notice.text}
 					</output>
 				) : null}
+				<StoryBindBar
+					selectedStoryId={selectedStoryId}
+					onSelectStoryId={setSelectedStoryId}
+					scopeFilter={scopeFilter}
+					scopeOptions={[
+						{ value: "all", label: "全部规则" },
+						{ value: "global", label: "全局规则" },
+						{ value: "bound", label: "已绑定当前故事" },
+					]}
+					onScopeFilterChange={setScopeFilter}
+					canBind={activeTransform !== null}
+					isBound={
+						activeTransform !== null &&
+						Boolean(selectedStoryId) &&
+						readBoundStoryIds(activeTransform.ext).includes(selectedStoryId)
+					}
+					busy={busy}
+					onBindToStory={() => void handleBindToStory()}
+					onUnbindFromStory={() => void handleUnbindFromStory()}
+				/>
 				<div className="studio-bar">
 					<input
 						className="studio-input studio-bar-grow"

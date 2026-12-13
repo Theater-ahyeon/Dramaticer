@@ -124,6 +124,22 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 		expect(initialFloorCount).toBeGreaterThan(0);
 		expect(treeRequestsBeforeInspect).toBe(0);
 
+		if (isMobileProject) {
+			const topbarButtons = page
+				.getByTestId(NEXT_TESTIDS.playTopbar)
+				.locator("button:visible");
+			expect(await topbarButtons.count()).toBeLessThanOrEqual(4);
+			await expectNoHorizontalOverflow(page);
+
+			await page.getByTestId(NEXT_TESTIDS.topbarMoreBtn).click();
+			const morePopover = page.getByTestId(NEXT_TESTIDS.topbarMorePopover);
+			await expect(morePopover).toBeVisible();
+			await expect(morePopover).toHaveAttribute("data-overlay-open", "1");
+			await expectNoHorizontalOverflow(page);
+			await page.keyboard.press("Escape");
+			await expect(morePopover).toHaveCount(0);
+		}
+
 		// 3. 发送一轮实时对话：断言单轮 HTTP ≤ 3、/tree 请求 = 0、CLS = 0
 		await page.evaluate(() => window.__resetDramaticerCls?.());
 		trackTurnWindow = true;
@@ -166,7 +182,7 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 			0,
 		);
 
-		// 5. 统一工作台（桌面右栏 / 手机底屉）6 签巡检
+		// 5. 统一工作台（桌面右栏 / 手机底屉）5 签巡检
 		if (isMobileProject) {
 			await page.getByTestId(NEXT_TESTIDS.composerWorldBtn).click();
 		} else {
@@ -182,9 +198,8 @@ test.describe("W3-A 默认新壳端到端闭环与性能门禁", () => {
 			"memory",
 			"director",
 			"timeline",
-			"settings",
+			"lore",
 			"inspector",
-			"assistant",
 		] as const) {
 			await page
 				.getByTestId(`${NEXT_TESTIDS.workbenchTabPrefix}${tabId}`)

@@ -27,12 +27,46 @@ import { createStreamingStore } from "../lib/streaming-store";
 import { useToast } from "../lib/toast";
 import type { ComposerAttachment, QueuedTurnMessage } from "./NextPlayComposer";
 import { extractBootstrapEntities } from "./play-actions";
-import { type TurnPushKind, executePlayTurnStream } from "./play-controller";
+import {
+	type TurnPushKind,
+	executePlayTurnStream,
+	resumeActiveTurnStream,
+} from "./play-controller";
 
 export interface UsePlaySessionOptions {
 	readonly storyId: string;
 	readonly active: boolean;
 	readonly onActivateStory: (storyId: string) => void;
+}
+
+const CARD_FRONTEND_SWITCH_IDS = [
+	"compat.st-card-sandbox",
+	"compat.st-helper-host",
+	"compat.st-mvu",
+] as const;
+
+/** 动态判定当前故事是否启用原卡前端沙箱能力（兼顾引导插件列表与实时热切换开关）。 */
+export function resolveHasCardFrontend(
+	plugins: readonly { readonly id: string; readonly enabled: boolean }[],
+	settings: StorySettings | null,
+): boolean {
+	const switches = settings?.pluginOverrides?.switches;
+	if (switches) {
+		for (const id of CARD_FRONTEND_SWITCH_IDS) {
+			if (switches[id] === true) return true;
+		}
+	}
+	return plugins.some((p) => {
+		const isFrontendPlugin =
+			p.id.includes("sandbox") ||
+			p.id.includes("card-frontend") ||
+			p.id.includes("floor-renderer") ||
+			p.id === "compat.st-helper-host" ||
+			p.id === "compat.st-mvu";
+		if (!isFrontendPlugin) return false;
+		const override = switches?.[p.id];
+		return typeof override === "boolean" ? override : p.enabled;
+	});
 }
 
 /** 管理新壳故事页单次 bootstrap、流式回合、贴底滚动锁与待发队列。 */
@@ -52,11 +86,19 @@ export function usePlaySession({
 		coarseStreaming !== null && coarseStreaming.error === null;
 
 	const [title, setTitle] = useState("故事");
+	const [cardId, setCardId] = useState<string | null>(null);
 	const [settings, setSettings] = useState<StorySettings | null>(null);
 	const [direction, setDirection] = useState<DirectionView | null>(null);
 	const [health, setHealth] = useState<BackgroundHealthView | null>(null);
 	const [dock, setDock] = useState<StoryDockView | null>(null);
-	const [hasCardFrontend, setHasCardFrontend] = useState(false);
+	const [stagePanelEnabled, setStagePanelEnabled] = useState(false);
+	const [plugins, setPlugins] = useState<
+		readonly { readonly id: string; readonly enabled: boolean }[]
+	>([]);
+	const hasCardFrontend = useMemo(
+		() => resolveHasCardFrontend(plugins, settings),
+		[plugins, settings],
+	);
 	const [entities, setEntities] = useState<readonly MatchableEntity[]>([]);
 	const [floorMetaById, setFloorMetaById] = useState<
 		ReadonlyMap<string, FloorMetaView>
@@ -106,22 +148,39 @@ export function usePlaySession({
 		};
 	}, [paginator, streamingStore]);
 
+	const getPath = useCallback(() => pathDataRef.current, []);
+	const getSettings = useCallback(() => settingsRef.current, []);
+	const getIsStreaming = useCallback(() => isStreamingRef.current, []);
+
+	const onFloorMeta = useCallback((meta: FloorMetaView) => {
+		setFloorMetaById((prev) => new Map(prev).set(meta.nodeId, meta));
+	}, []);
+
+	const beginStreamAbort = useCallback((): AbortSignal => {
+		abortRef.current?.abort();
+		const controller = new AbortController();
+		abortRef.current = controller;
+		return controller.signal;
+	}, []);
+
+	const endStreamAbort = useCallback(() => {
+		abortRef.current = null;
+	}, []);
+
 	const hydrateBootstrap = useCallback(
 		(boot: StoryBootstrapView) => {
 			setTitle(boot.story.title);
+			setCardId(boot.story.cardId ?? null);
 			setSettings(boot.settings);
 			setDirection(boot.direction);
 			setHealth(boot.backgroundHealth);
 			setDock(boot.dock);
-			setHasCardFrontend(
+			setStagePanelEnabled(
 				boot.plugins.plugins.some(
-					(p) =>
-						p.enabled &&
-						(p.id.includes("sandbox") ||
-							p.id.includes("card-frontend") ||
-							p.id.includes("floor-renderer")),
+					(p) => p.enabled && p.id === "native.stage-panel",
 				),
 			);
+			setPlugins(boot.plugins.plugins);
 			paginator.seed(boot.story.id, boot.path);
 			setFloorMetaById(new Map(boot.floors.floors.map((f) => [f.nodeId, f])));
 			setEntities(extractBootstrapEntities(boot));
@@ -130,6 +189,11 @@ export function usePlaySession({
 	);
 
 	useEffect(() => {
+		abortRef.current?.abort();
+		abortRef.current = null;
+		streamingStore.set(null);
+		setQueuedMessage(null);
+		setShowScrollPill(false);
 		if (!storyId) return;
 		let cancelled = false;
 		onActivateStory(storyId);
@@ -137,15 +201,59 @@ export function usePlaySession({
 		api
 			.getStoryBootstrap(storyId, { limit: PLAY_PATH_DEFAULT_PAGE })
 			.then((boot) => {
-				if (!cancelled) hydrateBootstrap(boot);
+				if (cancelled) return;
+				hydrateBootstrap(boot);
+				if (boot.activeTurn.active && boot.activeTurn.status === "running") {
+					const controller = new AbortController();
+					abortRef.current = controller;
+					void resumeActiveTurnStream({
+						storyId: boot.story.id,
+						mode: boot.activeTurn.mode ?? boot.settings.turnMode ?? "fast",
+						runId: boot.activeTurn.runId,
+						signal: controller.signal,
+						streamingStore,
+						paginator,
+						onFloorMeta,
+						onCompleted: () => setShowScrollPill(false),
+					}).finally(() => {
+						if (abortRef.current === controller) {
+							abortRef.current = null;
+						}
+					});
+				}
 			})
 			.catch((err) => {
 				if (!cancelled) setLoadError(err);
 			});
 		return () => {
 			cancelled = true;
+			abortRef.current?.abort();
+			abortRef.current = null;
+			streamingStore.set(null);
 		};
-	}, [storyId, onActivateStory, hydrateBootstrap]);
+	}, [
+		storyId,
+		onActivateStory,
+		hydrateBootstrap,
+		onFloorMeta,
+		paginator,
+		streamingStore,
+	]);
+
+	useEffect(() => {
+		if (!active || !storyId || typeof window === "undefined") return;
+		const onFloorsMutated = (event: Event) => {
+			const detail = (event as CustomEvent<{ readonly storyId?: string }>)
+				.detail;
+			if (!detail?.storyId || detail.storyId === storyId) {
+				void paginator.reload();
+			}
+		};
+		window.addEventListener("dramaticer:floors-mutated", onFloorsMutated);
+		return () => {
+			window.removeEventListener("dramaticer:floors-mutated", onFloorsMutated);
+		};
+	}, [active, paginator, storyId]);
 
 	// U9 贴底与上滑锁视口（G7 门禁：按 active 守卫全局监听）。
 	useEffect(() => {
@@ -196,8 +304,7 @@ export function usePlaySession({
 					signal: controller.signal,
 					streamingStore,
 					paginator,
-					onFloorMeta: (meta) =>
-						setFloorMetaById((prev) => new Map(prev).set(meta.nodeId, meta)),
+					onFloorMeta,
 					onCompleted: () => setShowScrollPill(false),
 					onRetry: () => void runTurnStream(input),
 				});
@@ -214,7 +321,7 @@ export function usePlaySession({
 				}
 			}
 		},
-		[paginator, storyId, streamingStore],
+		[onFloorMeta, paginator, storyId, streamingStore],
 	);
 
 	const handleStop = useCallback((): boolean => {
@@ -261,6 +368,7 @@ export function usePlaySession({
 		isStreaming,
 		isStreamingRef,
 		title,
+		cardId,
 		settings,
 		setSettings,
 		settingsRef,
@@ -269,6 +377,8 @@ export function usePlaySession({
 		health,
 		dock,
 		hasCardFrontend,
+		stagePanelEnabled,
+		plugins,
 		entities,
 		floorMetaById,
 		pathState,
@@ -282,5 +392,11 @@ export function usePlaySession({
 		handleStop,
 		handleSteer,
 		handleJumpBottom,
+		onFloorMeta,
+		getPath,
+		getSettings,
+		getIsStreaming,
+		beginStreamAbort,
+		endStreamAbort,
 	};
 }

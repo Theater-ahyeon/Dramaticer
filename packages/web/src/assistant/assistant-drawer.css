@@ -1,0 +1,211 @@
+/* 助手抽屉（W1-M1 懒加载样式，纯 tokens.css 语义变量，零硬编码色值、零玻璃模糊） */
+.assistant-scrim {
+	position: fixed;
+	inset: 0;
+	z-index: 60;
+	background: var(--soft);
+}
+
+.assistant-drawer {
+	position: fixed;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	z-index: 61;
+	width: min(860px, 100vw);
+	max-width: 100vw;
+	background: var(--sheet);
+	color: var(--ink);
+	border-left: 1px solid var(--line-strong);
+	box-shadow: var(--lift);
+	display: flex;
+	flex-direction: column;
+}
+
+.assistant-head {
+	display: flex;
+	align-items: center;
+	gap: var(--s-3);
+	padding: var(--s-2) var(--s-3);
+	border-bottom: 1px solid var(--line);
+}
+
+.assistant-head h2 {
+	margin: 0;
+	font-size: var(--t-md);
+}
+
+.assistant-view-tabs {
+	display: flex;
+	gap: var(--s-1);
+	margin-right: auto;
+}
+
+.assistant-view-tabs button,
+.assistant-close,
+.assistant-drawer .btn,
+.assistant-drawer .chip,
+.assistant-skill-pill {
+	padding: var(--s-1) var(--s-2);
+	min-height: 30px;
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.assistant-view-tabs button.active,
+.assistant-skill-pill.active,
+.assistant-drawer .btn.gold {
+	background: var(--cinnabar);
+	border-color: var(--cinnabar);
+	color: var(--on-cinnabar);
+}
+
+.assistant-drawer .btn.ghost {
+	border-color: transparent;
+	background: transparent;
+	color: var(--muted);
+}
+
+.assistant-mobile-conv-bar {
+	display: none;
+}
+
+.assistant-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	display: grid;
+	grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.assistant-conversations {
+	border-right: 1px solid var(--line);
+	padding: var(--s-2);
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	overflow-y: auto;
+}
+
+.assistant-conversation {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+	padding: var(--s-2) var(--s-3);
+	gap: var(--s-2);
+	overflow-y: auto;
+}
+
+.assistant-conversation-list,
+.assistant-review-list,
+.assistant-review-fields {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+}
+
+.assistant-conversation-open {
+	width: 100%;
+	text-align: left;
+	padding: var(--s-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--bg);
+	color: var(--ink);
+	cursor: pointer;
+}
+
+.assistant-conversation-open.active {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.assistant-messages {
+	flex: 1 1 auto;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+}
+
+.assistant-message {
+	padding: var(--s-2) var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--bg);
+}
+
+.assistant-message-user {
+	border-left: 3px solid var(--cinnabar);
+}
+
+.assistant-composer {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	border-top: 1px solid var(--line);
+	padding-top: var(--s-2);
+}
+
+.assistant-composer textarea,
+.assistant-drawer input,
+.assistant-drawer select {
+	width: 100%;
+	padding: var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-sm);
+	background: var(--field);
+	color: var(--ink);
+	font: inherit;
+}
+
+.assistant-composer-actions,
+.assistant-review-actions,
+.assistant-skill-bar,
+.assistant-starter-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-1);
+}
+
+.assistant-review-item {
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	padding: var(--s-2) var(--s-3);
+	background: var(--bg);
+}
+
+.assistant-review-error,
+.assistant-denied,
+.assistant-danger {
+	color: var(--bad);
+}
+
+.assistant-drawer .muted {
+	color: var(--muted);
+	font-size: var(--t-xs);
+}
+
+@media (max-width: 720px) {
+	.assistant-body {
+		grid-template-columns: 1fr;
+	}
+	.assistant-conversations {
+		display: none;
+	}
+	.assistant-mobile-conv-bar {
+		display: flex;
+		align-items: center;
+		gap: var(--s-1);
+		padding: var(--s-2);
+		border-bottom: 1px solid var(--line);
+	}
+}

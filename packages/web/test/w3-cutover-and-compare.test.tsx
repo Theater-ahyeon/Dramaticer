@@ -5,12 +5,14 @@ import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import { App, resolveActiveUiShell } from "../src/App";
 import { BranchComparePanel } from "../src/features/compare/BranchComparePanel";
+import { AssetsStudioPage } from "../src/features/studios/AssetsStudioPage";
 import {
 	DEFAULT_RUNTIME_COMPUTE_PROFILE,
 	loadRuntimeComputeProfile,
 	saveRuntimeComputeProfile,
 } from "../src/lib/compute-profile";
 import { ToastProvider } from "../src/lib/toast";
+import { NextPlayTopbar } from "../src/shell/NextPlayTopbar";
 import { NextSettingsView } from "../src/shell/NextSettingsView";
 import { NextWorkbench } from "../src/shell/NextWorkbench";
 import { NextShellProvider } from "../src/shell/next-context";
@@ -233,7 +235,7 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 		expect(loadRuntimeComputeProfile("s-1", memStorage)).toBe("lean");
 	});
 
-	it("设置页与工作台接入模板导出、轻量热备、脱敏诊断包、算力档位与懒加载工坊入口", () => {
+	it("设置页、资产库与工作台彻底移除假面板/假音频工坊入口，仅保留真实导出与算力档位", () => {
 		const settingsHtml = renderToStaticMarkup(
 			<MemoryRouter initialEntries={["/settings"]}>
 				<ToastProvider>
@@ -252,10 +254,17 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 		expect(settingsHtml).toContain(
 			`data-testid="${NEXT_TESTIDS.exportDiagnosticsBtn}"`,
 		);
-		expect(settingsHtml).toContain(
-			`data-testid="${NEXT_TESTIDS.settingsAudioStudioToggle}"`,
-		);
+		expect(settingsHtml).not.toContain("next-settings-audio-studio-toggle");
+		expect(settingsHtml).not.toContain("AudioBgmStudio");
 		expect(settingsHtml).not.toContain("切回旧版界面");
+
+		const assetsHtml = renderToStaticMarkup(
+			<MemoryRouter initialEntries={["/assets"]}>
+				<AssetsStudioPage />
+			</MemoryRouter>,
+		);
+		expect(assetsHtml).not.toContain("assets-panel-studio-toggle");
+		expect(assetsHtml).not.toContain("PanelStudio");
 
 		const wbHtml = renderToStaticMarkup(
 			<ToastProvider>
@@ -264,7 +273,7 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 					storyTitle="测试故事"
 					headNodeId="n-1"
 					open
-					activeTab="settings"
+					activeTab="lore"
 					isDesktop
 					isStreaming={false}
 					settings={null}
@@ -277,15 +286,48 @@ describe("W3-A 单壳切流、零旧壳残余与 P2 分支并排对比", () => {
 				/>
 			</ToastProvider>,
 		);
-		expect(wbHtml).toContain(
-			`data-testid="${NEXT_TESTIDS.workbenchPanelStudioBtn}"`,
-		);
-		expect(wbHtml).toContain(
-			`data-testid="${NEXT_TESTIDS.workbenchAudioStudioBtn}"`,
-		);
+		expect(wbHtml).not.toContain("next-workbench-panel-studio-btn");
+		expect(wbHtml).not.toContain("next-workbench-audio-studio-btn");
+		expect(wbHtml).not.toContain("Luker 面板工坊");
+		expect(wbHtml).not.toContain("语音与 BGM");
 		expect(wbHtml).toContain(`data-testid="${NEXT_TESTIDS.exportTemplateBtn}"`);
 		expect(wbHtml).toContain(
 			`data-testid="${NEXT_TESTIDS.computeProfileSelect}"`,
 		);
+
+		const noop = () => {};
+		const mobileTopbarHtml = renderToStaticMarkup(
+			<NextPlayTopbar
+				title="雾港"
+				canonInfo={null}
+				stageMode="book"
+				zenMode={false}
+				undoCount={0}
+				alertMessage={null}
+				isMobile
+				active={false}
+				onToggleBranch={noop}
+				onSetStageMode={noop}
+				onToggleZen={noop}
+				onToggleTypo={noop}
+				onUndo={noop}
+				onToggleWorkbench={noop}
+				onOpenInspector={noop}
+			/>,
+		);
+		const topbarHeaderMatch =
+			mobileTopbarHtml.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? "";
+		const mobileButtonCount = (topbarHeaderMatch.match(/<button\b/g) ?? [])
+			.length;
+		expect(mobileButtonCount).toBeLessThanOrEqual(4);
+		expect(mobileTopbarHtml).toContain(
+			`data-testid="${NEXT_TESTIDS.topbarMoreBtn}"`,
+		);
+
+		const playViewSrc = readFileSync(
+			new URL("../src/shell/NextPlayView.tsx", import.meta.url),
+			"utf8",
+		);
+		expect(playViewSrc).toContain("native.visual-stage");
 	});
 });

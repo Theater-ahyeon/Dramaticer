@@ -14,6 +14,7 @@ import {
 import { downloadTextFile } from "../../lib/story-export";
 
 export const STUDIO_RESOURCE_KEYS = {
+	stories: "assets:stories",
 	profiles: "assets:profiles",
 	loreLibraries: "assets:lore-libraries",
 	presets: "assets:presets",

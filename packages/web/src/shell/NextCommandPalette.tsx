@@ -112,7 +112,7 @@ export function NextCommandPalette() {
 				label: "工作台：设定与写作",
 				hint: "Alt+4",
 				keywords: "lore 设定 写作",
-				run: () => openWb("settings"),
+				run: () => openWb("lore"),
 			},
 			{
 				id: "wb-inspector",
@@ -122,11 +122,14 @@ export function NextCommandPalette() {
 				run: () => openWb("inspector"),
 			},
 			{
-				id: "wb-assistant",
-				label: "工作台：助手",
-				hint: "工作台",
+				id: "open-assistant",
+				label: "打开写作助手",
+				hint: "Ctrl+Shift+A",
 				keywords: "assistant 助手",
-				run: () => openWb("assistant"),
+				run: () => {
+					playActionsRef.current.openAssistant?.();
+					close();
+				},
 			},
 			{
 				id: "stage-toggle",

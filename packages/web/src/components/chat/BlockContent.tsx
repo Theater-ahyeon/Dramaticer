@@ -1,5 +1,5 @@
 import type { DisplayedBlock, DisplayedContent } from "@dramaticer/protocol";
-import { Suspense, lazy } from "react";
+import { type ReactNode, Suspense, lazy } from "react";
 import {
 	blockViewKind,
 	contentRawLength,
@@ -19,6 +19,8 @@ export interface BlockContentProps {
 	readonly onChooseOption: (nodeId: string, text: string) => void;
 	/** 可选：该项列表在楼层原文 `raw` 中的起始字符下标。 */
 	readonly rawOffset?: number;
+	/** 可选：自定义纯文本片段渲染（用于轻量 Markdown 与实体标记），不影响原始字符区间计算。 */
+	readonly renderText?: (text: string) => ReactNode;
 }
 
 /** 递归渲染块；层内嵌套的块（例如旁白里的备忘）走同一条路径。 */
@@ -27,6 +29,7 @@ export function BlockContent({
 	nodeId,
 	onChooseOption,
 	rawOffset,
+	renderText,
 }: BlockContentProps) {
 	let cursor = rawOffset;
 	return (
@@ -45,7 +48,7 @@ export function BlockContent({
 							data-raw-start={start}
 							data-raw-end={end}
 						>
-							{item.text}
+							{renderText ? renderText(item.text) : item.text}
 						</span>
 					);
 				}
@@ -58,6 +61,7 @@ export function BlockContent({
 						nodeId={nodeId}
 						onChooseOption={onChooseOption}
 						rawOffset={blockStart}
+						renderText={renderText}
 					/>
 				);
 			})}
@@ -70,11 +74,13 @@ function BlockView({
 	nodeId,
 	onChooseOption,
 	rawOffset,
+	renderText,
 }: {
 	readonly block: DisplayedBlock;
 	readonly nodeId: string | null;
 	readonly onChooseOption: (nodeId: string, text: string) => void;
 	readonly rawOffset?: number;
+	readonly renderText?: (text: string) => ReactNode;
 }) {
 	const kind = blockViewKind(block);
 	if (kind === "hidden") return null;
@@ -97,6 +103,7 @@ function BlockView({
 							items={block.content}
 							nodeId={nodeId}
 							onChooseOption={onChooseOption}
+							renderText={renderText}
 						/>
 					</div>
 				</details>
@@ -139,6 +146,7 @@ function BlockView({
 						nodeId={nodeId}
 						onChooseOption={onChooseOption}
 						rawOffset={innerOffset}
+						renderText={renderText}
 					/>
 				</h3>
 			);
@@ -150,6 +158,7 @@ function BlockView({
 						nodeId={nodeId}
 						onChooseOption={onChooseOption}
 						rawOffset={innerOffset}
+						renderText={renderText}
 					/>
 				</div>
 			);
@@ -161,6 +170,7 @@ function BlockView({
 						nodeId={nodeId}
 						onChooseOption={onChooseOption}
 						rawOffset={innerOffset}
+						renderText={renderText}
 					/>
 				</div>
 			);
@@ -172,6 +182,7 @@ function BlockView({
 						nodeId={nodeId}
 						onChooseOption={onChooseOption}
 						rawOffset={innerOffset}
+						renderText={renderText}
 					/>
 				</div>
 			);

@@ -1,18 +1,34 @@
-import type { StorySandboxHostBootstrapView } from "@dramaticer/protocol";
-import { Suspense, lazy, memo, useEffect, useState } from "react";
+import type { FloorRenderView, StoryPathNode } from "@dramaticer/protocol";
+import {
+	Suspense,
+	lazy,
+	memo,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { api } from "../api";
-import type { AvatarPoseState } from "../features/companion/avatar-renderer";
 import { useOverlay } from "../lib/overlay-stack";
+import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import type { FloorSandboxPolicy } from "./NextFloorRichContent";
+import { NextStagePanelHud } from "./NextStagePanelHud";
 import { NEXT_TESTIDS } from "./testids";
 
-const HeavyCardStageHost = lazy(() =>
-	import("../features/heavy-card/HeavyCardStageHost").then((m) => ({
-		default: m.HeavyCardStageHost,
+export {
+	NextCompanionStageSlot,
+	deriveCompanionStageProps,
+	useVisualStageRuntime,
+} from "./NextVisualStageSlot";
+
+const LazyStorySandboxHost = lazy(() =>
+	import("../sandbox/StorySandboxHost").then((m) => ({
+		default: m.StorySandboxHost,
 	})),
 );
-const CompanionStage = lazy(() =>
-	import("../features/companion/CompanionStage").then((m) => ({
-		default: m.CompanionStage,
+const LazyCardBootLauncher = lazy(() =>
+	import("../sandbox/StorySandboxLaunchers").then((m) => ({
+		default: m.CardBootLauncher,
 	})),
 );
 const LazyBranchComparePanel = lazy(() =>
@@ -20,6 +36,8 @@ const LazyBranchComparePanel = lazy(() =>
 		default: m.BranchComparePanel,
 	})),
 );
+
+const EMPTY_FLOOR_RENDERS: ReadonlyMap<string, FloorRenderView> = new Map();
 
 export interface BranchComparePairState {
 	readonly leftNodeId: string;
@@ -81,77 +99,197 @@ export const NextBranchCompareModal = memo(function NextBranchCompareModal({
 	);
 });
 
-export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
+export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
+	storyId,
+	active,
 	open,
-	sceneTitle,
-	cast,
-	hasVisualAssets,
-	lastFloorRaw,
+	hasCardFrontend = false,
+	firstFloorRaw = "",
+	totalFloors = 0,
+	hasFirstFloorFrame = false,
+	onClose,
 }: {
+	readonly storyId: string;
+	readonly title?: string;
+	readonly active: boolean;
 	readonly open: boolean;
-	readonly sceneTitle: string;
-	readonly cast: readonly AvatarPoseState[];
-	readonly hasVisualAssets: boolean;
-	readonly lastFloorRaw: string | null;
+	readonly hasCardFrontend?: boolean;
+	readonly firstFloorRaw?: string;
+	readonly totalFloors?: number;
+	readonly hasFirstFloorFrame?: boolean;
+	readonly onClose: () => void;
 }) {
-	if (!open) return null;
+	const sandboxHost = useStorySandboxHost();
+	const prevOpenPropRef = useRef(open);
+	const prevHostModeRef = useRef(sandboxHost.openMode);
+
+	useEffect(() => {
+		const prevOpen = prevOpenPropRef.current;
+		prevOpenPropRef.current = open;
+		if (open === prevOpen) return;
+		if (open && sandboxHost.openMode === "closed") {
+			sandboxHost.openHost();
+		} else if (!open && sandboxHost.openMode !== "closed") {
+			sandboxHost.closeHost();
+		}
+	}, [open, sandboxHost]);
+
+	useEffect(() => {
+		const prevMode = prevHostModeRef.current;
+		prevHostModeRef.current = sandboxHost.openMode;
+		if (prevMode !== "closed" && sandboxHost.openMode === "closed" && open) {
+			onClose();
+		}
+	}, [sandboxHost.openMode, open, onClose]);
+
+	const shouldMount =
+		active &&
+		Boolean(storyId) &&
+		(hasCardFrontend || open || sandboxHost.enabled);
+
+	if (!shouldMount) return null;
+
 	return (
 		<Suspense fallback={null}>
-			<CompanionStage
-				sceneTitle={sceneTitle}
-				cast={cast}
-				hasVisualAssets={hasVisualAssets}
-				dialogue={lastFloorRaw ? { text: lastFloorRaw.slice(0, 200) } : null}
+			<LazyStorySandboxHost storyId={storyId} />
+			<LazyCardBootLauncher
+				storyId={storyId}
+				active={active}
+				firstFloorRaw={firstFloorRaw}
+				totalFloors={totalFloors}
+				hasFirstFloorFrame={hasFirstFloorFrame}
 			/>
 		</Suspense>
 	);
 });
 
-export const NextHeavyCardSlot = memo(function NextHeavyCardSlot({
-	storyId,
-	title,
-	active,
-	open,
-	rawProseText,
-	onClose,
-}: {
-	readonly storyId: string;
-	readonly title: string;
-	readonly active: boolean;
-	readonly open: boolean;
-	readonly rawProseText: string;
-	readonly onClose: () => void;
-}) {
-	const [sandboxHost, setSandboxHost] =
-		useState<StorySandboxHostBootstrapView | null>(null);
+/** 按需批量调用 `api.renderFloors` 并同步沙箱策略（仅启用原卡前端时触发）。 */
+export function useStoryFloorRenders(
+	storyId: string,
+	active: boolean,
+	enabled: boolean,
+	nodes: readonly StoryPathNode[],
+): {
+	readonly floorRendersById: ReadonlyMap<string, FloorRenderView>;
+	readonly sandboxPolicy: FloorSandboxPolicy | undefined;
+} {
+	const [renders, setRenders] =
+		useState<ReadonlyMap<string, FloorRenderView>>(EMPTY_FLOOR_RENDERS);
+	const [policy, setPolicy] = useState<FloorSandboxPolicy | undefined>(
+		undefined,
+	);
+	const [refreshTick, setRefreshTick] = useState(0);
+	const rendersRef = useRef(renders);
+	rendersRef.current = renders;
 
 	useEffect(() => {
-		if (!open || !storyId || sandboxHost?.storyId === storyId) return;
+		if (!storyId) {
+			setRenders(EMPTY_FLOOR_RENDERS);
+			setPolicy(undefined);
+			return;
+		}
+		setRenders(EMPTY_FLOOR_RENDERS);
+		setPolicy(undefined);
+	}, [storyId]);
+
+	useEffect(() => {
+		if (!active || !enabled || !storyId || typeof window === "undefined") {
+			return;
+		}
+		const onRefresh = (event: Event) => {
+			const detail = (event as CustomEvent<{ readonly storyId?: string }>)
+				.detail;
+			if (!detail?.storyId || detail.storyId === storyId) {
+				setRenders(EMPTY_FLOOR_RENDERS);
+				setRefreshTick((t) => t + 1);
+			}
+		};
+		window.addEventListener("dramaticer:sandbox-refresh", onRefresh);
+		return () => {
+			window.removeEventListener("dramaticer:sandbox-refresh", onRefresh);
+		};
+	}, [active, enabled, storyId]);
+
+	useEffect(() => {
+		if (!active || !enabled || !storyId || refreshTick < 0) return;
 		let cancelled = false;
 		api
-			.getStorySandboxHost(storyId)
-			.then((host) => {
-				if (!cancelled) setSandboxHost(host);
+			.getStorySandbox(storyId)
+			.then((view) => {
+				if (cancelled) return;
+				setPolicy({
+					allowedDomainGroups: view.allowedDomainGroups,
+					allowDynamicEval: view.allowDynamicEval === true,
+					grantedCapabilities: view.grantedCapabilities,
+				});
 			})
 			.catch(() => {});
 		return () => {
 			cancelled = true;
 		};
-	}, [open, sandboxHost?.storyId, storyId]);
+	}, [active, enabled, storyId, refreshTick]);
 
-	if (!open || !sandboxHost?.enabled) return null;
-
-	return (
-		<Suspense fallback={null}>
-			<HeavyCardStageHost
-				storyId={storyId}
-				title={sandboxHost.characterName || title}
-				active={active}
-				mode="story-stage"
-				srcDoc={`<!doctype html><html><body><p>${sandboxHost.characterName || title}</p></body></html>`}
-				rawProseText={rawProseText}
-				onClose={onClose}
-			/>
-		</Suspense>
+	const assistantIdsKey = useMemo(
+		() =>
+			enabled
+				? nodes
+						.filter((n) => n.role === "assistant")
+						.map((n) => n.id)
+						.join(",")
+				: "",
+		[enabled, nodes],
 	);
-});
+
+	useEffect(() => {
+		if (!active || !enabled || !storyId || !assistantIdsKey || refreshTick < 0)
+			return;
+		const ids = assistantIdsKey
+			.split(",")
+			.filter((id) => id.length > 0 && !rendersRef.current.has(id));
+		if (ids.length === 0) return;
+		let cancelled = false;
+		api
+			.renderFloors(storyId, ids.slice(0, 60))
+			.then((res) => {
+				if (cancelled) return;
+				setRenders((prev) => {
+					const next = new Map(prev);
+					for (const floor of res.floors) {
+						next.set(floor.nodeId, floor);
+					}
+					return next;
+				});
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [active, enabled, storyId, assistantIdsKey, refreshTick]);
+
+	return {
+		floorRendersById: enabled ? renders : EMPTY_FLOOR_RENDERS,
+		sandboxPolicy: enabled ? policy : undefined,
+	};
+}
+
+export function NextStagePanelHudSlot({
+	storyId,
+	headNodeId,
+	enabled,
+	active,
+}: {
+	readonly storyId: string;
+	readonly headNodeId?: string | null;
+	readonly enabled: boolean;
+	readonly active: boolean;
+}) {
+	if (!enabled || !storyId) return null;
+	return (
+		<NextStagePanelHud
+			storyId={storyId}
+			headNodeId={headNodeId}
+			enabled={enabled}
+			active={active}
+		/>
+	);
+}

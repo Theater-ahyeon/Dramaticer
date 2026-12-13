@@ -252,7 +252,10 @@ export async function exportStoryCardFile(
 	) {
 		return;
 	}
-	const downloaded = await transport.downloadBinary(exportPath, options.signal);
+	const downloaded =
+		transport === exportTransport
+			? await api.exportStoryCard(storyId, format, options.signal)
+			: await transport.downloadBinary(exportPath, options.signal);
 	downloadBinaryFile(
 		downloaded.filename ?? `${stem}${meta.ext}`,
 		downloaded.bytes,

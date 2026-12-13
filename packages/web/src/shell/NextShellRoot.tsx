@@ -1,4 +1,12 @@
-import { Suspense, lazy, useEffect } from "react";
+import type { ChannelsView } from "@dramaticer/protocol";
+import {
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import {
 	Link,
 	Navigate,
@@ -7,14 +15,35 @@ import {
 	useLocation,
 	useNavigate,
 } from "react-router-dom";
+import { api } from "../api";
 import { useModalFocusTrap } from "../lib/modal-focus-trap";
 import { OverlayStackProvider } from "../lib/overlay-stack";
 import { type ShortcutScope, dispatchShortcut } from "../lib/shortcuts";
-import { ToastProvider } from "../lib/toast";
+import { ToastProvider, useToast } from "../lib/toast";
 import { NextCommandPalette } from "./NextCommandPalette";
+import {
+	type AndroidShareImportResult,
+	useAndroidShareBridge,
+} from "./android-bridge";
+import {
+	isOnboardingNeeded,
+	readOnboardingDismissed,
+	setOnboardingDismissed,
+} from "./channels-helpers";
+import {
+	isDesktopSafeMode,
+	stripSafeModeQuery,
+	useDesktopFileDropBridge,
+} from "./desktop-bridge";
 import { NextShellProvider, useNextShell } from "./next-context";
 import "./shell.css";
 import { NEXT_TESTIDS } from "./testids";
+
+const LazyOnboardingWizard = lazy(() =>
+	import("./NextOnboardingWizard").then((m) => ({
+		default: m.NextOnboardingWizard,
+	})),
+);
 
 const NextShelfView = lazy(() =>
 	import("./NextShelfView").then((m) => ({ default: m.NextShelfView })),
@@ -37,16 +66,122 @@ const AssetsStudioPage = lazy(() =>
 function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 	const location = useLocation();
 	const navigate = useNavigate();
+	const toast = useToast();
 	const {
 		shellStore,
 		activeStoryId,
+		setActiveStoryId,
 		isMobile,
 		zenMode,
 		setPaletteOpen,
+		updateAppearance,
 		playActionsRef,
 	} = useNextShell();
+	const [channels, setChannels] = useState<ChannelsView | null>(null);
+	const [wizardDismissed, setWizardDismissed] = useState(
+		readOnboardingDismissed,
+	);
+	const [safeBannerDismissed, setSafeBannerDismissed] = useState(false);
+	const channelsFetchInFlightRef = useRef(false);
+	const safeModeActive =
+		isDesktopSafeMode(location.search) && !safeBannerDismissed;
 
 	useModalFocusTrap();
+
+	const handleSharedImport = useCallback(
+		(result: AndroidShareImportResult) => {
+			toast(result.message);
+			if (result.storyId) {
+				setActiveStoryId(result.storyId);
+				navigate(`/stories/${encodeURIComponent(result.storyId)}/play`);
+			} else {
+				navigate("/");
+			}
+		},
+		[navigate, setActiveStoryId, toast],
+	);
+
+	useAndroidShareBridge(active, handleSharedImport);
+	useDesktopFileDropBridge(active, handleSharedImport);
+
+	const handleResetSafeDefaults = useCallback(async () => {
+		try {
+			await api.updateGlobalPlugins({
+				switches: {
+					"native.canon": false,
+					"native.visual-stage": false,
+					"native.living-world": false,
+					"st-compat.helper": false,
+				},
+			});
+			updateAppearance({ customCss: "" });
+			toast("已重置扩展开关并清除自定义样式");
+		} catch (err) {
+			toast(err instanceof Error ? err.message : "重置安全配置失败");
+		}
+	}, [toast, updateAppearance]);
+
+	const handleExitSafeMode = useCallback(() => {
+		setSafeBannerDismissed(true);
+		navigate(stripSafeModeQuery(location.pathname, location.search), {
+			replace: true,
+		});
+	}, [location.pathname, location.search, navigate]);
+
+	const pathname = location.pathname;
+	const isOnboardingRoute =
+		pathname === "/" || pathname.startsWith("/stories/");
+
+	useEffect(() => {
+		if (!active || !isOnboardingRoute || channelsFetchInFlightRef.current) {
+			return;
+		}
+		if (channels !== null && !isOnboardingNeeded(channels)) return;
+		channelsFetchInFlightRef.current = true;
+		let cancelled = false;
+		api
+			.getChannels()
+			.then((view) => {
+				if (!cancelled) setChannels(view);
+			})
+			.catch(() => {
+				// 离线或未配置服务桩时不阻断书架与 0-LLM 示例。
+			})
+			.finally(() => {
+				channelsFetchInFlightRef.current = false;
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [active, isOnboardingRoute, channels]);
+
+	const wizardOpen =
+		active &&
+		isOnboardingRoute &&
+		!wizardDismissed &&
+		isOnboardingNeeded(channels);
+
+	const handleDismissWizard = useCallback(() => {
+		setOnboardingDismissed(true);
+		setWizardDismissed(true);
+	}, []);
+
+	const handleCompleteWizard = useCallback((updated: ChannelsView) => {
+		setChannels(updated);
+		setOnboardingDismissed(false);
+		setWizardDismissed(false);
+	}, []);
+
+	const handleWizardPlayDemo = useCallback(async () => {
+		try {
+			const res = await api.createDemoStory();
+			setActiveStoryId(res.story.id);
+			toast(`已就绪示例故事「${res.story.title}」（0-LLM 本地生成）`);
+			navigate(`/stories/${encodeURIComponent(res.story.id)}/play`);
+		} catch (err) {
+			toast(err instanceof Error ? err.message : "创建示例故事失败");
+		}
+	}, [navigate, setActiveStoryId, toast]);
 
 	useEffect(() => {
 		shellStore.setRoute(location.pathname);
@@ -67,7 +202,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 					"workbench.tab.1": () => shellStore.setWorkbenchTab("memory", true),
 					"workbench.tab.2": () => shellStore.setWorkbenchTab("director", true),
 					"workbench.tab.3": () => shellStore.setWorkbenchTab("timeline", true),
-					"workbench.tab.4": () => shellStore.setWorkbenchTab("settings", true),
+					"workbench.tab.4": () => shellStore.setWorkbenchTab("lore", true),
 					"workbench.inspector": () =>
 						shellStore.setWorkbenchTab("inspector", true),
 					"story.undo": () => playActionsRef.current.undo?.(),
@@ -90,7 +225,6 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 		};
 	}, [active, isMobile, playActionsRef, setPaletteOpen, shellStore]);
 
-	const pathname = location.pathname;
 	const isLogin = pathname === "/login";
 	const isShelf = pathname === "/" || pathname.startsWith("/canon");
 	const isStory = pathname.startsWith("/stories/");
@@ -167,6 +301,35 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 				)}
 
 				<div className="next-main">
+					{safeModeActive ? (
+						<div
+							role="alert"
+							className="next-health-alert next-safe-banner"
+							data-testid={NEXT_TESTIDS.safeModeBanner}
+						>
+							<span>
+								已进入崩溃安全模式：已暂停自定义样式与扩展自动注入，可在此恢复默认设置。
+							</span>
+							<div className="next-row">
+								<button
+									type="button"
+									className="next-btn"
+									data-testid={NEXT_TESTIDS.safeModeResetPluginsBtn}
+									onClick={() => void handleResetSafeDefaults()}
+								>
+									恢复默认扩展与样式
+								</button>
+								<button
+									type="button"
+									className="next-btn next-btn-primary"
+									data-testid={NEXT_TESTIDS.safeModeExitBtn}
+									onClick={handleExitSafeMode}
+								>
+									退出安全模式
+								</button>
+							</div>
+						</div>
+					) : null}
 					<Suspense fallback={<p className="next-page next-muted">加载中…</p>}>
 						<Routes>
 							<Route path="/login" element={<NextLoginView />} />
@@ -197,10 +360,7 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 							<Route
 								path="/stories/:storyId/lore"
 								element={
-									<NextPlayView
-										active={active}
-										initialWorkbenchTab="settings"
-									/>
+									<NextPlayView active={active} initialWorkbenchTab="lore" />
 								}
 							/>
 							<Route
@@ -231,6 +391,18 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 				</div>
 
 				<NextCommandPalette />
+				{wizardOpen ? (
+					<Suspense fallback={null}>
+						<LazyOnboardingWizard
+							open={wizardOpen}
+							active={active}
+							channels={channels}
+							onClose={handleDismissWizard}
+							onComplete={handleCompleteWizard}
+							onPlayDemo={() => void handleWizardPlayDemo()}
+						/>
+					</Suspense>
+				) : null}
 			</div>
 		</OverlayStackProvider>
 	);

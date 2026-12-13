@@ -47,6 +47,7 @@ export interface RegisteredPlayActions {
 	readonly editFocusedInline?: () => void;
 	readonly fillDirection?: (index: 0 | 1 | 2) => void;
 	readonly isPushDirectionsVisible?: () => boolean;
+	readonly openAssistant?: (prompt?: string) => void;
 }
 
 export interface NextShellContextValue {

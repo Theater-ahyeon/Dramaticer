@@ -1,5 +1,12 @@
 import type { BackupStatusView, ChannelsView } from "@dramaticer/protocol";
-import { type ChangeEvent, Suspense, lazy, useEffect, useState } from "react";
+import {
+	type ChangeEvent,
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useState,
+} from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { ErrorNotice } from "../components/ErrorNotice";
@@ -11,14 +18,23 @@ import {
 	saveRuntimeComputeProfile,
 } from "../lib/compute-profile";
 import {
+	type OnDemandModuleId,
+	loadOnDemandModuleSwitch,
+	subscribeOnDemandModuleSwitches,
+} from "../lib/on-demand-modules";
+import {
 	ACCENT_PRESETS,
 	type AccentPreset,
 	DISPLAY_THEME_OPTIONS,
 	type DisplayTheme,
+	READING_THEME_PACKS,
+	type ThemePackId,
 	commitAccent,
 	setDisplayTheme,
+	setThemePack,
 	storedAccent,
 	storedDisplayTheme,
+	storedThemePack,
 } from "../lib/stage";
 import {
 	exportBackupFile,
@@ -26,13 +42,18 @@ import {
 	exportLightHotBackupFile,
 } from "../lib/story-export";
 import { useToast } from "../lib/toast";
+import { NextOnboardingWizard } from "./NextOnboardingWizard";
+import { NextSettingsChannelsSection } from "./NextSettingsChannelsSection";
+import { NextSettingsLanCard } from "./NextSettingsLanCard";
+import { NextSettingsModulesSection } from "./NextSettingsModulesSection";
+import { NextSyncPanel } from "./NextSyncPanel";
 import { isSafeCssMode, readFileAsDataUrl } from "./appearance";
 import { useNextShell } from "./next-context";
 import { NEXT_TESTIDS } from "./testids";
 
-const LazyAudioBgmStudio = lazy(() =>
-	import("../features/audio-bgm/AudioBgmStudio").then((m) => ({
-		default: m.AudioBgmStudio,
+const LazyMcpServersPanel = lazy(() =>
+	import("../features/mcp/McpServersPanel").then((m) => ({
+		default: m.McpServersPanel,
 	})),
 );
 
@@ -43,20 +64,37 @@ export function NextSettingsView() {
 	const navigate = useNavigate();
 	const location = useLocation();
 	const toast = useToast();
-	const { appearance, updateAppearance } = useNextShell();
+	const { appearance, updateAppearance, setActiveStoryId } = useNextShell();
 	const safeCss = isSafeCssMode(location.search);
 
 	const [channels, setChannels] = useState<ChannelsView | null>(null);
 	const [backup, setBackup] = useState<BackupStatusView | null>(null);
 	const [error, setError] = useState<unknown>(null);
-	const [probing, setProbing] = useState<string | null>(null);
+	const [wizardOpen, setWizardOpen] = useState(false);
 	const [theme, setThemeState] = useState<DisplayTheme>(storedDisplayTheme);
+	const [themePack, setThemePackState] = useState<ThemePackId>(storedThemePack);
 	const [accent, setAccentState] = useState<AccentPreset>(storedAccent);
 	const [cssDraft, setCssDraft] = useState(appearance.customCss);
 	const [computeProfile, setComputeProfile] = useState<RuntimeComputeProfile>(
 		() => loadRuntimeComputeProfile(),
 	);
-	const [audioStudioOpen, setAudioStudioOpen] = useState(false);
+	const [mcpEnabled, setMcpEnabled] = useState<boolean>(() =>
+		loadOnDemandModuleSwitch("native.mcp", false),
+	);
+
+	useEffect(() => {
+		setMcpEnabled(loadOnDemandModuleSwitch("native.mcp", false));
+		return subscribeOnDemandModuleSwitches((switches) => {
+			setMcpEnabled(switches["native.mcp"] === true);
+		});
+	}, []);
+
+	const handleModuleSwitchesChange = useCallback(
+		(switches: Record<OnDemandModuleId, boolean>) => {
+			setMcpEnabled(switches["native.mcp"] === true);
+		},
+		[],
+	);
 
 	useEffect(() => {
 		setCssDraft(appearance.customCss);
@@ -77,17 +115,14 @@ export function NextSettingsView() {
 		};
 	}, []);
 
-	const handleProbe = async (alias: string) => {
-		setProbing(alias);
+	const handlePlayDemo = async () => {
 		try {
-			const res = await api.probeChannel({ alias });
-			toast(
-				`模型 ${res.alias}（${res.channel}）连通正常（${res.probe.modelId}）`,
-			);
+			const res = await api.createDemoStory();
+			setActiveStoryId(res.story.id);
+			toast(`已就绪示例故事「${res.story.title}」（0-LLM 本地生成）`);
+			navigate(`/stories/${encodeURIComponent(res.story.id)}/play`);
 		} catch (err) {
 			setError(err);
-		} finally {
-			setProbing(null);
 		}
 	};
 
@@ -128,7 +163,7 @@ export function NextSettingsView() {
 
 			<ErrorNotice error={error} />
 
-			{/* 第 1 组：模型连接 */}
+			{/* 第 1 组：模型连接与渠道管理 */}
 			<section
 				className="next-card next-stack"
 				data-testid={NEXT_TESTIDS.settingsGroupModels}
@@ -149,30 +184,18 @@ export function NextSettingsView() {
 								导演规划：{channels.roles.planner ?? "未配置"}
 							</span>
 						</div>
-						<div className="next-stack">
-							{channels.models.map((model) => (
-								<div
-									key={model.alias}
-									className="next-row"
-									style={{ justifyContent: "space-between" }}
-								>
-									<span>
-										<strong>{model.alias}</strong>{" "}
-										<span className="next-muted">
-											({model.id} · 渠道 {model.channels.join(", ") || "无"})
-										</span>
-									</span>
-									<button
-										type="button"
-										className="next-btn"
-										disabled={probing === model.alias}
-										onClick={() => void handleProbe(model.alias)}
-									>
-										{probing === model.alias ? "测通中…" : "测试连通"}
-									</button>
-								</div>
-							))}
-						</div>
+						{channels.warnings.length > 0 ? (
+							<div className="next-muted">
+								{channels.warnings.map((w) => (
+									<div key={w}>提示：{w}</div>
+								))}
+							</div>
+						) : null}
+						<NextSettingsChannelsSection
+							channels={channels}
+							onChannelsChange={setChannels}
+							onOpenWizard={() => setWizardOpen(true)}
+						/>
 					</>
 				)}
 			</section>
@@ -215,16 +238,43 @@ export function NextSettingsView() {
 								key={opt.v}
 								type="button"
 								className={
-									theme === opt.v ? "next-btn next-btn-primary" : "next-btn"
+									themePack === "default" && theme === opt.v
+										? "next-btn next-btn-primary"
+										: "next-btn"
 								}
 								onClick={() => {
 									setDisplayTheme(opt.v);
 									setThemeState(opt.v);
+									setThemePackState("default");
 								}}
 							>
 								{opt.label}
 							</button>
 						))}
+					</div>
+					<div className="next-stack">
+						<strong>纸与墨阅读主题包</strong>
+						<div className="next-row">
+							{READING_THEME_PACKS.map((pack) => (
+								<button
+									key={pack.id}
+									type="button"
+									className={
+										themePack === pack.id
+											? "next-btn next-btn-primary"
+											: "next-btn"
+									}
+									data-testid={`${NEXT_TESTIDS.themePackPrefix}${pack.id}`}
+									onClick={() => {
+										const nextPack = setThemePack(pack.id);
+										setThemePackState(nextPack);
+										setThemeState(storedDisplayTheme());
+									}}
+								>
+									{pack.label}
+								</button>
+							))}
+						</div>
 					</div>
 					<div className="next-row">
 						{ACCENT_PRESETS.map((preset) => (
@@ -360,22 +410,7 @@ export function NextSettingsView() {
 								</option>
 							))}
 						</select>
-						<button
-							type="button"
-							className={
-								audioStudioOpen ? "next-btn next-btn-primary" : "next-btn"
-							}
-							data-testid={NEXT_TESTIDS.settingsAudioStudioToggle}
-							onClick={() => setAudioStudioOpen((v) => !v)}
-						>
-							{audioStudioOpen ? "收起语音与 BGM 工坊" : "语音与 BGM 工坊"}
-						</button>
 					</div>
-					{audioStudioOpen ? (
-						<Suspense fallback={<p className="next-muted">加载音频工坊…</p>}>
-							<LazyAudioBgmStudio />
-						</Suspense>
-					) : null}
 				</div>
 
 				<div className="next-stack">
@@ -412,6 +447,31 @@ export function NextSettingsView() {
 					</div>
 				</div>
 			</section>
+
+			<NextSettingsModulesSection
+				onSwitchesChange={handleModuleSwitchesChange}
+			/>
+
+			{mcpEnabled ? (
+				<Suspense fallback={<p className="next-muted">加载 MCP 工具服务…</p>}>
+					<LazyMcpServersPanel />
+				</Suspense>
+			) : null}
+
+			<NextSettingsLanCard />
+
+			<NextSyncPanel />
+
+			<NextOnboardingWizard
+				open={wizardOpen}
+				channels={channels}
+				onClose={() => setWizardOpen(false)}
+				onComplete={(updated) => {
+					setChannels(updated);
+					setWizardOpen(false);
+				}}
+				onPlayDemo={() => void handlePlayDemo()}
+			/>
 		</main>
 	);
 }

@@ -95,10 +95,30 @@ const light = tokens(block(tokensCss, "html:root {"));
 const darkMedia = block(tokensCss, 'html:root:not([data-theme="light"]) {');
 const darkFixed = block(tokensCss, 'html:root[data-theme="dark"] {');
 const dark = new Map([...light, ...tokens(darkFixed)]);
+const mistPaper = new Map([
+	...light,
+	...tokens(block(tokensCss, 'html:root[data-theme-pack="mist-paper"] {')),
+]);
+const warmApricot = new Map([
+	...light,
+	...tokens(block(tokensCss, 'html:root[data-theme-pack="warm-apricot"] {')),
+]);
+const cyanInkNight = new Map([
+	...dark,
+	...tokens(block(tokensCss, 'html:root[data-theme-pack="cyan-ink-night"] {')),
+]);
+const pineSootCare = new Map([
+	...dark,
+	...tokens(block(tokensCss, 'html:root[data-theme-pack="pine-soot-care"] {')),
+]);
 
 describe.each([
 	["亮（纸）", light],
 	["暗（墨）", dark],
+	["晨雾宣纸", mistPaper],
+	["暖杏旧书", warmApricot],
+	["青墨夜间", cyanInkNight],
+	["松烟护眼", pineSootCare],
 ])("%s主题", (_name, theme) => {
 	const get = (name: string): Rgba => {
 		const value = theme.get(name);

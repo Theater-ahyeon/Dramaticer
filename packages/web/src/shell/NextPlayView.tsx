@@ -5,47 +5,49 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
-	useRef,
-	useState,
 	useSyncExternalStore,
 } from "react";
 import { useParams } from "react-router-dom";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { compileEntityMatcher } from "../lib/entity-matcher";
 import {
-	type EntityTextMatch,
-	compileEntityMatcher,
-} from "../lib/entity-matcher";
+	resolvePlayCanonEnabled,
+	resolvePlayModuleEnabled,
+} from "../lib/on-demand-modules";
 import type { WorkbenchTab } from "../lib/shell-store";
 import { useToast } from "../lib/toast";
-import { NextFloorList, type ReplaceSessionState } from "./NextFloorList";
+import { StorySandboxContextProvider } from "../sandbox/story-sandbox-context";
+import { NextFloorList } from "./NextFloorList";
 import { NextPlayComposer } from "./NextPlayComposer";
-import {
-	type BranchComparePairState,
-	type EntityQuickCardState,
-	NextPlayModals,
-	NextPushDirectionsTail,
-} from "./NextPlayOverlays";
+import { NextPlayModals, NextPushDirectionsTail } from "./NextPlayOverlays";
 import {
 	NextCompanionStageSlot,
 	NextHeavyCardSlot,
+	NextStagePanelHudSlot,
+	useStoryFloorRenders,
+	useVisualStageRuntime,
 } from "./NextPlayStageExtras";
 import { NextPlayTopbar } from "./NextPlayTopbar";
 import { NextStreamingSection } from "./NextStreamingSection";
 import { useNextShell, useShellSnapshot } from "./next-context";
+import { usePlayAces } from "./next-play-aces";
 import {
 	type PlayActionContext,
 	addFloorCandidateAction,
 	buildReplaceSession,
 	changeTurnModeAction,
+	executeLongPressAction,
 	extractPushDirections,
 	rerollLastFloorAction,
-	runReplacePreviewAction,
+	retractLastFloorAction,
 	saveInlineEditAction,
+	switchFloorCandidateAction,
 	switchStoryHeadAction,
 	toggleMemoryStateLockAction,
 } from "./play-actions";
 import { type TurnPushKind, deriveHealthAlertText } from "./play-controller";
 import { NEXT_TESTIDS } from "./testids";
+import { usePlayCockpitState } from "./usePlayCockpitState";
 import { usePlaySession } from "./usePlaySession";
 
 const NextWorkbench = lazy(() =>
@@ -56,55 +58,30 @@ export interface NextPlayViewProps {
 	readonly storyId?: string;
 	readonly active?: boolean;
 	readonly initialWorkbenchTab?: WorkbenchTab;
+	readonly capabilities?: readonly string[];
 }
 
 export function NextPlayView({
 	storyId: propStoryId,
 	active = true,
 	initialWorkbenchTab,
+	capabilities,
 }: NextPlayViewProps = {}) {
 	const params = useParams();
 	const storyId = propStoryId ?? params.storyId ?? "";
 	const toast = useToast();
-	const {
-		shellStore,
-		composerStore,
-		undoStack,
-		setActiveStoryId,
-		isMobile,
-		isDesktop,
-		stageMode,
-		setStageMode,
-		zenMode,
-		setZenMode,
-		entityUnderlines,
-		setEntityUnderlines,
-		appearance,
-		playActionsRef,
-	} = useNextShell();
+	const shell = useNextShell();
+	const { shellStore, composerStore, undoStack, playActionsRef } = shell;
 	const shellSnap = useShellSnapshot();
 
 	const session = usePlaySession({
 		storyId,
 		active,
-		onActivateStory: setActiveStoryId,
+		onActivateStory: shell.setActiveStoryId,
 	});
 
-	const [branchOpen, setBranchOpen] = useState(false);
-	const [comparePair, setComparePair] = useState<BranchComparePairState | null>(
-		null,
-	);
-	const [typoOpen, setTypoOpen] = useState(false);
-	const [heavyCardOpen, setHeavyCardOpen] = useState(false);
-	const [companionOpen, setCompanionOpen] = useState(false);
-	const [quickCard, setQuickCard] = useState<EntityQuickCardState | null>(null);
-	const [versionNode, setVersionNode] = useState<StoryPathNode | null>(null);
-	const [focusedNodeId, setFocusedNodeId] = useState<string | null>(null);
-	const [inlineEditNodeId, setInlineEditNodeId] = useState<string | null>(null);
-	const [replaceSession, setReplaceSession] =
-		useState<ReplaceSessionState | null>(null);
-	const focusedNodeIdRef = useRef(focusedNodeId);
-	focusedNodeIdRef.current = focusedNodeId;
+	const cockpit = usePlayCockpitState();
+	const { setInlineEditNodeId, setReplaceSession, openAssistant } = cockpit;
 
 	useEffect(() => {
 		if (initialWorkbenchTab !== undefined) {
@@ -118,36 +95,45 @@ export function NextPlayView({
 			paginator: session.paginator,
 			undoStack,
 			toast,
-			getPath: () => session.pathDataRef.current,
-			getSettings: () => session.settingsRef.current,
+			getPath: session.getPath,
+			getSettings: session.getSettings,
 			setSettings: session.setSettings,
-			isStreaming: () => session.isStreamingRef.current,
+			isStreaming: session.getIsStreaming,
+			streamingStore: session.streamingStore,
+			onFloorMeta: session.onFloorMeta,
+			beginStreamAbort: session.beginStreamAbort,
+			endStreamAbort: session.endStreamAbort,
 		}),
-		[
-			session.isStreamingRef,
-			session.paginator,
-			session.pathDataRef,
-			session.setSettings,
-			session.settingsRef,
-			storyId,
-			toast,
-			undoStack,
-		],
+		[storyId, toast, undoStack, session],
 	);
 
-	const entityMatcher = useMemo(
-		() => compileEntityMatcher(session.entities, { minLength: 2 }),
-		[session.entities],
-	);
 	const turnMode: WritingMode = session.settings?.turnMode ?? "fast";
 	const nodes = session.pathState.data?.nodes ?? [];
 	const headNodeId = session.pathState.data?.headNodeId ?? null;
-	const lastPersistedUserText = useMemo(() => {
-		for (let i = nodes.length - 1; i >= 0; i -= 1) {
-			if (nodes[i]?.role === "user") return nodes[i]?.raw ?? null;
-		}
-		return null;
-	}, [nodes]);
+	const aces = usePlayAces({
+		storyId,
+		active,
+		headNodeId,
+		nodes,
+		floorMetaById: session.floorMetaById,
+		settings: session.settings,
+		capabilities,
+		sessionStagePanelEnabled: session.stagePanelEnabled,
+		quickCard: cockpit.quickCard,
+		setQuickCard: cockpit.setQuickCard,
+	});
+	const entityMatcher = useMemo(
+		() =>
+			compileEntityMatcher(
+				[...session.entities, ...aces.codexMatchableEntities],
+				{ minLength: 2 },
+			),
+		[session.entities, aces.codexMatchableEntities],
+	);
+	const lastPersistedUserText = useMemo(
+		() => [...nodes].reverse().find((n) => n.role === "user")?.raw ?? null,
+		[nodes],
+	);
 	const getUndoCount = () => undoStack.size(storyId);
 	const undoCount = useSyncExternalStore(
 		undoStack.subscribe,
@@ -175,31 +161,16 @@ export function NextPlayView({
 			const ok = await saveInlineEditAction(actionCtx, node, nextText);
 			if (ok) setInlineEditNodeId(null);
 		},
-		[actionCtx],
+		[actionCtx, setInlineEditNodeId],
 	);
-	const handleRunReplacePreview = useCallback(async () => {
-		if (!replaceSession) return;
-		setReplaceSession((prev) => (prev ? { ...prev, pending: true } : null));
-		const replacement = await runReplacePreviewAction(
-			actionCtx,
-			replaceSession,
-		);
-		setReplaceSession((prev) =>
-			prev
-				? {
-						...prev,
-						previewNew: replacement ?? prev.previewNew,
-						pending: false,
-					}
-				: null,
-		);
-	}, [actionCtx, replaceSession]);
-	const handleAdoptReplace = useCallback(async () => {
-		if (!replaceSession) return;
-		if (replaceSession.previewNew === null) await handleRunReplacePreview();
-		setReplaceSession(null);
-		toast("已采纳局部改写新版本");
-	}, [handleRunReplacePreview, replaceSession, toast]);
+	const handleRunReplacePreview = useCallback(
+		() => void cockpit.runReplacePreview(actionCtx),
+		[actionCtx, cockpit],
+	);
+	const handleAdoptReplace = useCallback(
+		() => void cockpit.adoptReplace(actionCtx),
+		[actionCtx, cockpit],
+	);
 	const handleRerollLast = useCallback(
 		(node: StoryPathNode) => void rerollLastFloorAction(actionCtx, node),
 		[actionCtx],
@@ -208,13 +179,18 @@ export function NextPlayView({
 		(node: StoryPathNode) => void addFloorCandidateAction(actionCtx, node),
 		[actionCtx],
 	);
+	const handleRetractLast = useCallback(
+		(node: StoryPathNode) => void retractLastFloorAction(actionCtx, node),
+		[actionCtx],
+	);
+	const handleSwitchCandidate = useCallback(
+		(node: StoryPathNode, delta: -1 | 1) =>
+			void switchFloorCandidateAction(actionCtx, node, delta),
+		[actionCtx],
+	);
 	const handleToggleStateLock = useCallback(
-		(item: {
-			readonly path: readonly string[];
-			readonly value: unknown;
-			readonly nextLocked: boolean;
-			readonly editRevision?: number;
-		}) => toggleMemoryStateLockAction(actionCtx, item),
+		(item: Parameters<typeof toggleMemoryStateLockAction>[1]) =>
+			toggleMemoryStateLockAction(actionCtx, item),
 		[actionCtx],
 	);
 
@@ -222,28 +198,13 @@ export function NextPlayView({
 		(
 			node: StoryPathNode,
 			action: "entities" | "replace" | "lock" | "fork" | "copy" | "continue",
-		) => {
-			if (action === "copy") {
-				void navigator.clipboard?.writeText(node.raw);
-				toast("已复制本楼正文");
-			} else if (action === "entities" || action === "lock") {
-				shellStore.setWorkbenchTab("memory", true);
-			} else if (action === "fork") {
-				shellStore.setWorkbenchTab("timeline", true);
-			} else {
-				setReplaceSession(
-					buildReplaceSession(
-						node,
-						{ start: 0, end: node.raw.length, quote: node.raw.slice(0, 80) },
-						{
-							instruction: action === "continue" ? "从此处自然续写" : "",
-							truncated: action === "continue",
-						},
-					),
-				);
-			}
-		},
-		[shellStore, toast],
+		) =>
+			executeLongPressAction(node, action, {
+				openTab: (tab) => shellStore.setWorkbenchTab(tab, true),
+				toast,
+				setReplaceSession,
+			}),
+		[setReplaceSession, shellStore, toast],
 	);
 
 	const pushDirections = useMemo(
@@ -258,7 +219,7 @@ export function NextPlayView({
 			stopGeneration: session.handleStop,
 			editFocusedInline: () => {
 				const target =
-					focusedNodeIdRef.current ??
+					cockpit.focusedNodeIdRef.current ??
 					session.pathDataRef.current?.nodes.at(-1)?.id ??
 					null;
 				if (target) setInlineEditNodeId(target);
@@ -270,54 +231,30 @@ export function NextPlayView({
 			isPushDirectionsVisible: () =>
 				!session.isStreamingRef.current &&
 				(session.directionRef.current?.pushDirections.length ?? 0) > 0,
+			openAssistant,
 		};
 		return () => {
 			playActionsRef.current = {};
 		};
 	}, [
 		composerStore,
+		cockpit.focusedNodeIdRef,
 		handleChangeMode,
 		handleUndo,
+		openAssistant,
 		playActionsRef,
-		session.directionRef,
-		session.handleStop,
-		session.isStreamingRef,
-		session.pathDataRef,
+		session,
+		setInlineEditNodeId,
 	]);
 
-	const handleEntityClick = useCallback(
-		(
-			match: EntityTextMatch,
-			coords: { readonly x: number; readonly y: number },
-		) => setQuickCard({ match, x: coords.x, y: coords.y }),
-		[],
-	);
-	const handleStartInlineEdit = useCallback(
-		(node: StoryPathNode) => setInlineEditNodeId(node.id),
-		[],
-	);
-	const handleCancelInlineEdit = useCallback(
-		() => setInlineEditNodeId(null),
-		[],
-	);
 	const handleStartReplace = useCallback(
 		(
 			node: StoryPathNode,
-			range: {
-				readonly start: number;
-				readonly end: number;
-				readonly quote: string;
-			},
+			range: Parameters<typeof buildReplaceSession>[1],
 			truncated = false,
 		) => setReplaceSession(buildReplaceSession(node, range, { truncated })),
-		[],
+		[setReplaceSession],
 	);
-	const handleUpdateReplaceInstruction = useCallback(
-		(instruction: string) =>
-			setReplaceSession((prev) => (prev ? { ...prev, instruction } : null)),
-		[],
-	);
-	const handleCancelReplace = useCallback(() => setReplaceSession(null), []);
 	const handleOpenWorkbench = useCallback(
 		() => shellStore.toggleWorkbench(),
 		[shellStore],
@@ -335,6 +272,14 @@ export function NextPlayView({
 		(text: string) => void session.runTurnStream({ text }),
 		[session.runTurnStream],
 	);
+	const handleFillComposerInput = useCallback(
+		(text: string) => composerStore.setText(text),
+		[composerStore],
+	);
+	const handleFloorsMutated = useCallback(
+		() => void session.paginator.reload(),
+		[session.paginator],
+	);
 	const handlePush = useCallback(
 		(push: TurnPushKind) => void session.runTurnStream({ text: "", push }),
 		[session.runTurnStream],
@@ -343,25 +288,9 @@ export function NextPlayView({
 		() => session.setQueuedMessage(null),
 		[session.setQueuedMessage],
 	);
-	const handleToggleBranch = useCallback(() => setBranchOpen((v) => !v), []);
-	const handleOpenCompare = useCallback(
-		(leftNodeId: string, rightNodeId: string) =>
-			setComparePair({ leftNodeId, rightNodeId }),
-		[],
-	);
-	const handleCloseCompare = useCallback(() => setComparePair(null), []);
-	const handleToggleHeavyCard = useCallback(
-		() => setHeavyCardOpen((v) => !v),
-		[],
-	);
-	const handleToggleCompanion = useCallback(
-		() => setCompanionOpen((v) => !v),
-		[],
-	);
-	const handleToggleTypo = useCallback(() => setTypoOpen((v) => !v), []);
 	const handleToggleZen = useCallback(
-		() => setZenMode(!zenMode),
-		[setZenMode, zenMode],
+		() => shell.setZenMode(!shell.zenMode),
+		[shell],
 	);
 	const handleOpenInspector = useCallback(
 		() => shellStore.setWorkbenchTab("inspector", true),
@@ -371,199 +300,287 @@ export function NextPlayView({
 		() => shellStore.setWorkbenchTab("memory", true),
 		[shellStore],
 	);
-	const handleCloseBranch = useCallback(() => setBranchOpen(false), []);
-	const handleCloseTypo = useCallback(() => setTypoOpen(false), []);
-	const handleCloseQuickCard = useCallback(() => setQuickCard(null), []);
-	const handleCloseVersion = useCallback(() => setVersionNode(null), []);
-	const handleLoadOlder = useCallback(
-		() => void session.paginator.loadOlder(),
-		[session.paginator],
-	);
 	const handleUndoClick = useCallback(() => void handleUndo(), [handleUndo]);
 
-	const companionCast = useMemo(
-		() =>
-			(session.dock?.present ?? []).slice(0, 4).map((actor, idx) => ({
-				characterId: actor.pageId ?? `actor-${idx}`,
-				name: actor.name,
-				expression: "neutral",
-			})),
-		[session.dock?.present],
+	const stageModInput = {
+		capabilities,
+		settings: session.settings,
+		plugins: session.plugins,
+		storyId,
+	};
+	const visualStageEnabled = resolvePlayModuleEnabled(
+		"native.visual-stage",
+		stageModInput,
 	);
-	const hasVisualAssets = useMemo(
-		() => nodes.some((n) => n.images.length > 0),
-		[nodes],
+	const canonEnabled = resolvePlayCanonEnabled({
+		...stageModInput,
+		hasServerCanonBinding: (session.direction?.canon ?? null) !== null,
+	});
+	const visibleCanonInfo = canonEnabled
+		? (session.direction?.canon ?? null)
+		: null;
+	const visualStage = useVisualStageRuntime({
+		storyId,
+		headNodeId,
+		active,
+		visualStageEnabled,
+		nodes,
+		present: session.dock?.present ?? [],
+	});
+	const { floorRendersById, sandboxPolicy } = useStoryFloorRenders(
+		storyId,
+		active,
+		session.hasCardFrontend,
+		nodes,
 	);
-	const hasVisualStage = hasVisualAssets || companionCast.length > 0;
-	const lastFloor = nodes.at(-1) ?? null;
 
 	return (
-		<div
-			className="next-play-layout"
-			data-wb-open={isDesktop && shellSnap.workbenchOpen ? "true" : "false"}
-			data-testid={NEXT_TESTIDS.playView}
-		>
-			<div className="next-play-column">
-				<NextPlayTopbar
-					title={session.title}
-					canonInfo={session.direction?.canon ?? null}
-					stageMode={stageMode}
-					zenMode={zenMode}
-					undoCount={undoCount}
-					alertMessage={deriveHealthAlertText(session.health)}
-					hasCardFrontend={session.hasCardFrontend}
-					heavyCardOpen={heavyCardOpen}
-					hasVisualStage={hasVisualStage}
-					companionOpen={companionOpen}
-					onToggleBranch={handleToggleBranch}
-					onSetStageMode={setStageMode}
-					onToggleZen={handleToggleZen}
-					onToggleHeavyCard={handleToggleHeavyCard}
-					onToggleCompanion={handleToggleCompanion}
-					onToggleTypo={handleToggleTypo}
-					onUndo={handleUndoClick}
-					onToggleWorkbench={handleOpenWorkbench}
-					onOpenInspector={handleOpenInspector}
-				/>
-
-				<main className="next-prose-stage" data-stage={stageMode}>
-					<NextCompanionStageSlot
-						open={companionOpen && hasVisualStage}
-						sceneTitle={session.title}
-						cast={companionCast}
-						hasVisualAssets={hasVisualAssets}
-						lastFloorRaw={lastFloor?.raw ?? null}
+		<StorySandboxContextProvider storyId={storyId}>
+			<div
+				className="next-play-layout"
+				data-wb-open={
+					shell.isDesktop && shellSnap.workbenchOpen ? "true" : "false"
+				}
+				data-testid={NEXT_TESTIDS.playView}
+			>
+				<div className="next-play-column">
+					<NextPlayTopbar
+						storyId={storyId}
+						settings={session.settings}
+						title={session.title}
+						canonInfo={visibleCanonInfo}
+						stageMode={shell.stageMode}
+						zenMode={shell.zenMode}
+						undoCount={undoCount}
+						alertMessage={deriveHealthAlertText(session.health)}
+						isMobile={shell.isMobile}
+						active={active}
+						hasCardFrontend={session.hasCardFrontend}
+						heavyCardOpen={cockpit.heavyCardOpen}
+						hasVisualStage={visualStage.hasVisualStage}
+						companionOpen={cockpit.companionOpen}
+						assistantOpen={cockpit.assistantOpen}
+						assistantBadgeCount={cockpit.assistantBadgeCount}
+						cacheStats={aces.cacheStats}
+						onToggleBranch={() => cockpit.setBranchOpen((v) => !v)}
+						onSetStageMode={shell.setStageMode}
+						onToggleZen={handleToggleZen}
+						onToggleHeavyCard={() => cockpit.setHeavyCardOpen((v) => !v)}
+						onToggleCompanion={() => cockpit.setCompanionOpen((v) => !v)}
+						onToggleTypo={() => cockpit.setTypoOpen((v) => !v)}
+						onUndo={handleUndoClick}
+						onToggleWorkbench={handleOpenWorkbench}
+						onOpenInspector={handleOpenInspector}
+						onOpenAssistant={() => openAssistant()}
+						onSettingsUpdated={session.setSettings}
 					/>
-					<ErrorNotice error={session.loadError ?? session.pathState.error} />
-					{session.pathState.data?.hasMore ? (
-						<div className="next-row" style={{ justifyContent: "center" }}>
-							<button
-								type="button"
-								className="next-btn"
-								disabled={session.pathState.loadingOlder}
-								onClick={handleLoadOlder}
-							>
-								{session.pathState.loadingOlder
-									? "加载更早楼层…"
-									: "加载更早楼层"}
-							</button>
-						</div>
+					<NextStagePanelHudSlot
+						storyId={storyId}
+						headNodeId={headNodeId}
+						enabled={aces.stagePanelEnabled}
+						active={active}
+					/>
+
+					<main className="next-prose-stage" data-stage={shell.stageMode}>
+						<NextCompanionStageSlot
+							open={cockpit.companionOpen && visualStage.hasVisualStage}
+							visualStageEnabled={visualStageEnabled}
+							storyId={storyId}
+							headNodeId={headNodeId}
+							nodes={nodes}
+							settings={session.settings}
+							sceneTitle={session.title}
+							sceneMood={visualStage.sceneMood}
+							backgroundUrl={visualStage.backgroundUrl}
+							cast={visualStage.cast}
+							hasVisualAssets={visualStage.hasVisualAssets}
+							lastFloorRaw={nodes.at(-1)?.raw ?? null}
+							onSettingsUpdated={session.setSettings}
+							onFloorsMutated={handleFloorsMutated}
+							onStageUpdated={visualStage.setStageState}
+						/>
+						<ErrorNotice error={session.loadError ?? session.pathState.error} />
+						{session.pathState.data?.hasMore ? (
+							<div className="next-row" style={{ justifyContent: "center" }}>
+								<button
+									type="button"
+									className="next-btn"
+									disabled={session.pathState.loadingOlder}
+									onClick={() => void session.paginator.loadOlder()}
+								>
+									{session.pathState.loadingOlder
+										? "加载更早楼层…"
+										: "加载更早楼层"}
+								</button>
+							</div>
+						) : null}
+
+						<NextFloorList
+							nodes={nodes}
+							floorMetaById={session.floorMetaById}
+							entityMatcher={entityMatcher}
+							entityUnderlines={shell.entityUnderlines}
+							stageMode={shell.stageMode}
+							userAvatarUrl={shell.appearance.avatarDataUrl}
+							isMobile={shell.isMobile}
+							focusedNodeId={cockpit.focusedNodeId}
+							inlineEditNodeId={cockpit.inlineEditNodeId}
+							replaceSession={cockpit.replaceSession}
+							storyId={storyId}
+							active={active}
+							headNodeId={headNodeId}
+							headRevision={session.pathState.data?.headRevision}
+							isStreaming={session.isStreaming}
+							floorRendersById={floorRendersById}
+							sandboxPolicy={sandboxPolicy}
+							onFocusNode={cockpit.setFocusedNodeId}
+							onEntityClick={cockpit.handleEntityClick}
+							onEntityHover={aces.handleEntityHover}
+							onEntityHoverLeave={aces.handleEntityHoverLeave}
+							onOpenVersions={cockpit.setVersionNode}
+							onSwitchCandidate={handleSwitchCandidate}
+							onOpenDagAtNode={cockpit.handleOpenDagAtNode}
+							onSendMessage={handleDirectPushDirection}
+							onFillInput={handleFillComposerInput}
+							onFloorsMutated={handleFloorsMutated}
+							onRerollLast={handleRerollLast}
+							onAddCandidate={handleAddCandidate}
+							onRetractLast={handleRetractLast}
+							onStartInlineEdit={cockpit.handleStartInlineEdit}
+							onSaveInlineEdit={handleSaveInlineEdit}
+							onCancelInlineEdit={cockpit.handleCancelInlineEdit}
+							onStartReplace={handleStartReplace}
+							onUpdateReplaceInstruction={
+								cockpit.handleUpdateReplaceInstruction
+							}
+							onRunReplacePreview={handleRunReplacePreview}
+							onAdoptReplace={handleAdoptReplace}
+							onCancelReplace={cockpit.handleCancelReplace}
+							onLongPressAction={handleLongPressAction}
+						/>
+
+						<NextStreamingSection
+							streamingStore={session.streamingStore}
+							lastPersistedUserText={lastPersistedUserText}
+						/>
+
+						<NextPushDirectionsTail
+							composerStore={composerStore}
+							items={pushDirections}
+							visible={!session.isStreaming}
+							onDirectSend={handleDirectPushDirection}
+						/>
+					</main>
+
+					{session.showScrollPill ? (
+						<button
+							type="button"
+							className="next-scroll-pill"
+							data-testid={NEXT_TESTIDS.scrollLockPill}
+							onClick={session.handleJumpBottom}
+						>
+							↓ 正在落笔
+						</button>
 					) : null}
 
-					<NextFloorList
-						nodes={nodes}
-						floorMetaById={session.floorMetaById}
-						entityMatcher={entityMatcher}
-						entityUnderlines={entityUnderlines}
-						stageMode={stageMode}
-						userAvatarUrl={appearance.avatarDataUrl}
-						isMobile={isMobile}
-						focusedNodeId={focusedNodeId}
-						inlineEditNodeId={inlineEditNodeId}
-						replaceSession={replaceSession}
-						onFocusNode={setFocusedNodeId}
-						onEntityClick={handleEntityClick}
-						onOpenVersions={setVersionNode}
-						onRerollLast={handleRerollLast}
-						onAddCandidate={handleAddCandidate}
-						onStartInlineEdit={handleStartInlineEdit}
-						onSaveInlineEdit={handleSaveInlineEdit}
-						onCancelInlineEdit={handleCancelInlineEdit}
-						onStartReplace={handleStartReplace}
-						onUpdateReplaceInstruction={handleUpdateReplaceInstruction}
-						onRunReplacePreview={handleRunReplacePreview}
-						onAdoptReplace={handleAdoptReplace}
-						onCancelReplace={handleCancelReplace}
-						onLongPressAction={handleLongPressAction}
-					/>
-
-					<NextStreamingSection
-						streamingStore={session.streamingStore}
-						lastPersistedUserText={lastPersistedUserText}
-					/>
-
-					<NextPushDirectionsTail
+					<NextPlayComposer
+						storyId={storyId}
+						cardId={session.cardId}
+						active={active}
+						canonEnabled={canonEnabled}
+						canonInfo={visibleCanonInfo}
+						headNodeId={headNodeId}
+						onCanonUpdated={handleFloorsMutated}
+						quickRepliesVersion={cockpit.quickRepliesVersion}
 						composerStore={composerStore}
-						items={pushDirections}
-						visible={!session.isStreaming}
-						onDirectSend={handleDirectPushDirection}
+						streamingStore={session.streamingStore}
+						turnMode={turnMode}
+						isMobile={shell.isMobile}
+						queuedMessage={session.queuedMessage}
+						onSend={session.runTurnStream}
+						onQueue={session.setQueuedMessage}
+						onCancelQueue={handleCancelQueue}
+						onSteer={session.handleSteer}
+						onStop={session.handleStop}
+						onPush={handlePush}
+						onChangeMode={handleChangeMode}
+						onOpenWorkbench={handleOpenWorkbench}
+						onOpenAssistant={openAssistant}
 					/>
-				</main>
+				</div>
 
-				{session.showScrollPill ? (
-					<button
-						type="button"
-						className="next-scroll-pill"
-						data-testid={NEXT_TESTIDS.scrollLockPill}
-						onClick={session.handleJumpBottom}
-					>
-						↓ 正在落笔
-					</button>
-				) : null}
+				<Suspense fallback={null}>
+					<NextWorkbench
+						storyId={storyId}
+						storyTitle={session.title}
+						headNodeId={headNodeId}
+						open={shellSnap.workbenchOpen}
+						activeTab={shellSnap.workbenchTab}
+						isDesktop={shell.isDesktop}
+						isStreaming={session.isStreaming}
+						settings={session.settings}
+						direction={session.direction}
+						onClose={handleCloseWorkbench}
+						onSelectTab={handleSelectWorkbenchTab}
+						onSwitchHead={handleSwitchHead}
+						onChangeMode={handleChangeMode}
+						onToggleStateLock={handleToggleStateLock}
+						onOpenAssistant={() => openAssistant()}
+						onOpenDag={cockpit.openDag}
+						onSettingsUpdated={session.setSettings}
+						onQuickRepliesMutated={cockpit.bumpQuickRepliesVersion}
+					/>
+				</Suspense>
 
-				<NextPlayComposer
-					composerStore={composerStore}
-					streamingStore={session.streamingStore}
-					turnMode={turnMode}
-					isMobile={isMobile}
-					queuedMessage={session.queuedMessage}
-					onSend={session.runTurnStream}
-					onQueue={session.setQueuedMessage}
-					onCancelQueue={handleCancelQueue}
-					onSteer={session.handleSteer}
-					onStop={session.handleStop}
-					onPush={handlePush}
-					onChangeMode={handleChangeMode}
-					onOpenWorkbench={handleOpenWorkbench}
+				<NextHeavyCardSlot
+					storyId={storyId}
+					title={session.title}
+					active={active}
+					open={cockpit.heavyCardOpen}
+					hasCardFrontend={session.hasCardFrontend}
+					firstFloorRaw={nodes[0]?.raw ?? ""}
+					totalFloors={nodes.length}
+					hasFirstFloorFrame={Boolean(
+						nodes[0] && floorRendersById.get(nodes[0].id)?.html,
+					)}
+					onClose={() => cockpit.setHeavyCardOpen(false)}
+				/>
+
+				<NextPlayModals
+					storyId={storyId}
+					active={active}
+					branchOpen={cockpit.branchOpen}
+					comparePair={cockpit.comparePair}
+					dagDrawer={cockpit.dagDrawer}
+					headRevision={session.pathState.data?.headRevision}
+					typoOpen={cockpit.typoOpen}
+					entityUnderlines={shell.entityUnderlines}
+					quickCard={cockpit.quickCard}
+					quickCardDetail={aces.quickCardDetail}
+					versionNode={cockpit.versionNode}
+					assistantOpen={cockpit.assistantOpen}
+					pendingAssistantPrompt={cockpit.pendingAssistantPrompt}
+					onCloseBranch={() => cockpit.setBranchOpen(false)}
+					onOpenCompare={cockpit.handleOpenCompare}
+					onCloseCompare={() => cockpit.setComparePair(null)}
+					onOpenDag={cockpit.openDag}
+					onCloseDag={cockpit.closeDag}
+					onRefreshStory={handleFloorsMutated}
+					onCloseTypo={() => cockpit.setTypoOpen(false)}
+					onToggleEntityUnderlines={shell.setEntityUnderlines}
+					onCloseQuickCard={() => cockpit.setQuickCard(null)}
+					onMouseEnterQuickCard={aces.cancelHoverClose}
+					onMouseLeaveQuickCard={aces.handleEntityHoverLeave}
+					onOpenMemory={handleOpenMemory}
+					onCloseVersion={() => cockpit.setVersionNode(null)}
+					onSelectHead={handleSwitchHead}
+					onToggleAssistant={cockpit.toggleAssistant}
+					onCloseAssistant={cockpit.closeAssistant}
+					onAssistantSummaryChange={cockpit.handleAssistantSummary}
+					onPendingAssistantPromptConsumed={cockpit.handleConsumedPrompt}
+					onAssistantApplied={handleFloorsMutated}
 				/>
 			</div>
-
-			<Suspense fallback={null}>
-				<NextWorkbench
-					storyId={storyId}
-					storyTitle={session.title}
-					headNodeId={headNodeId}
-					open={shellSnap.workbenchOpen}
-					activeTab={shellSnap.workbenchTab}
-					isDesktop={isDesktop}
-					isStreaming={session.isStreaming}
-					settings={session.settings}
-					direction={session.direction}
-					onClose={handleCloseWorkbench}
-					onSelectTab={handleSelectWorkbenchTab}
-					onSwitchHead={handleSwitchHead}
-					onChangeMode={handleChangeMode}
-					onToggleStateLock={handleToggleStateLock}
-				/>
-			</Suspense>
-
-			<NextHeavyCardSlot
-				storyId={storyId}
-				title={session.title}
-				active={active}
-				open={heavyCardOpen}
-				rawProseText={lastFloor?.raw ?? ""}
-				onClose={() => setHeavyCardOpen(false)}
-			/>
-
-			<NextPlayModals
-				storyId={storyId}
-				branchOpen={branchOpen}
-				comparePair={comparePair}
-				typoOpen={typoOpen}
-				entityUnderlines={entityUnderlines}
-				quickCard={quickCard}
-				versionNode={versionNode}
-				onCloseBranch={handleCloseBranch}
-				onOpenCompare={handleOpenCompare}
-				onCloseCompare={handleCloseCompare}
-				onCloseTypo={handleCloseTypo}
-				onToggleEntityUnderlines={setEntityUnderlines}
-				onCloseQuickCard={handleCloseQuickCard}
-				onOpenMemory={handleOpenMemory}
-				onCloseVersion={handleCloseVersion}
-				onSelectHead={handleSwitchHead}
-			/>
-		</div>
+		</StorySandboxContextProvider>
 	);
 }

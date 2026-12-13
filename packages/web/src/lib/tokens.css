@@ -219,6 +219,93 @@ html:root[data-warm-paper="1"] {
 	color-scheme: light;
 }
 
+/* 纸与墨精选阅读主题包（W2-M2） */
+html:root[data-theme-pack="mist-paper"] {
+	--bg: #eef1f2;
+	--bg2: #e5e9eb;
+	--sheet: #fafbfb;
+	--raise: #edf0f1;
+	--field: #ffffff;
+	--ink: #171c20;
+	--muted: #4b545b;
+	--slate: #384955;
+	--line: rgba(23, 28, 32, 0.09);
+	--line-strong: #6b747c;
+	--soft: rgba(23, 28, 32, 0.045);
+	color-scheme: light;
+}
+
+html:root[data-theme-pack="warm-apricot"] {
+	--bg: #f1e6d2;
+	--bg2: #e8dac0;
+	--sheet: #faf2e2;
+	--raise: #eee2ca;
+	--field: #fdf8ee;
+	--ink: #2b2116;
+	--muted: #564736;
+	--slate: #434d52;
+	--line: rgba(43, 33, 22, 0.11);
+	--line-strong: #736451;
+	--soft: rgba(43, 33, 22, 0.055);
+	--cinnabar: #b53d28;
+	--cinnabar-ink: #8f2a19;
+	--cinnabar-wash: rgba(181, 61, 40, 0.1);
+	--on-cinnabar: #ffffff;
+	--ok: #1d643d;
+	--bad: #9c2226;
+	color-scheme: light;
+}
+
+html:root[data-theme-pack="cyan-ink-night"] {
+	--bg: #0e1419;
+	--bg2: #131b22;
+	--sheet: #161f27;
+	--raise: #1e2933;
+	--field: #11181e;
+	--ink: #e8eef2;
+	--muted: #a1b0bc;
+	--slate: #9eb7c9;
+	--line: rgba(232, 238, 242, 0.1);
+	--line-strong: #6c7d8a;
+	--soft: rgba(232, 238, 242, 0.06);
+	--cinnabar: #e06452;
+	--cinnabar-ink: #f29b8d;
+	--cinnabar-wash: rgba(224, 100, 82, 0.15);
+	--on-cinnabar: #180b08;
+	--ok: #78cf9b;
+	--ok-wash: rgba(120, 207, 155, 0.12);
+	--warn: #ebb95c;
+	--warn-wash: rgba(235, 185, 92, 0.13);
+	--bad: #f2857c;
+	--bad-wash: rgba(242, 133, 124, 0.12);
+	color-scheme: dark;
+}
+
+html:root[data-theme-pack="pine-soot-care"] {
+	--bg: #151916;
+	--bg2: #1b201c;
+	--sheet: #1e241f;
+	--raise: #262e27;
+	--field: #171c18;
+	--ink: #e5e8e1;
+	--muted: #a3ab9e;
+	--slate: #a5b5a8;
+	--line: rgba(229, 232, 225, 0.1);
+	--line-strong: #6e776b;
+	--soft: rgba(229, 232, 225, 0.06);
+	--cinnabar: #d96b57;
+	--cinnabar-ink: #f09b8b;
+	--cinnabar-wash: rgba(217, 107, 87, 0.15);
+	--on-cinnabar: #180b08;
+	--ok: #7bd19b;
+	--ok-wash: rgba(123, 209, 155, 0.12);
+	--warn: #e8ba61;
+	--warn-wash: rgba(232, 186, 97, 0.13);
+	--bad: #f28b82;
+	--bad-wash: rgba(242, 139, 130, 0.12);
+	color-scheme: dark;
+}
+
 html:root[data-accent="indigo"] {
 	--cinnabar: #2d5a9e;
 	--cinnabar-ink: #214985;

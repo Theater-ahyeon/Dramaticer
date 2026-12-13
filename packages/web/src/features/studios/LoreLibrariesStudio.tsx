@@ -1,5 +1,6 @@
 import type { LoreLibraryDto, LoreLibraryEntryDto } from "@dramaticer/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { StoryBindBar } from "./StoryBindBar";
 import {
 	STUDIO_RESOURCE_KEYS,
 	readErrorMessage,
@@ -62,6 +63,15 @@ function toDraft(lib: LoreLibraryDto): LibraryDraft {
 	};
 }
 
+const ENTRY_BOOL_FLAGS = [
+	["caseSensitive", "区分大小写"],
+	["wholeWord", "全词匹配"],
+	["useRecursion", "允许递归触发"],
+	["preventRecursion", "禁止进一步递归"],
+	["delayScanRecursion", "延后递归扫描"],
+	["vectorized", "向量检索增强"],
+] as const;
+
 function numOrNull(raw: string): number | null {
 	if (!raw.trim()) return null;
 	const n = Number.parseInt(raw, 10);
@@ -80,6 +90,11 @@ export function LoreLibrariesStudio() {
 	const res = useStudioResource(STUDIO_RESOURCE_KEYS.loreLibraries, fetcher);
 	const libraries = res.data?.libraries ?? [];
 
+	const [selectedStoryId, setSelectedStoryId] = useState("");
+	const [scopeFilter, setScopeFilter] = useState("all");
+	const [boundLibraryIds, setBoundLibraryIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const [draft, setDraft] = useState<LibraryDraft>(EMPTY_LIB);
 	const [entryId, setEntryId] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
@@ -87,6 +102,38 @@ export function LoreLibrariesStudio() {
 		text: string;
 		error?: boolean;
 	} | null>(null);
+
+	useEffect(() => {
+		if (!selectedStoryId) {
+			setBoundLibraryIds(new Set());
+			return;
+		}
+		let cancelled = false;
+		api
+			.listStoryLoreLibraries(selectedStoryId)
+			.then((linksRes) => {
+				if (cancelled) return;
+				setBoundLibraryIds(
+					new Set(
+						linksRes.links.filter((l) => l.enabled).map((l) => l.libraryId),
+					),
+				);
+			})
+			.catch(() => {
+				if (!cancelled) setBoundLibraryIds(new Set());
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [api, selectedStoryId]);
+
+	const visibleLibraries = useMemo(
+		() =>
+			scopeFilter === "bound"
+				? libraries.filter((lib) => boundLibraryIds.has(lib.id))
+				: libraries,
+		[libraries, scopeFilter, boundLibraryIds],
+	);
 
 	const activeEntry =
 		draft.entries.find((e) => e.id === entryId) ?? draft.entries[0] ?? null;
@@ -159,6 +206,48 @@ export function LoreLibrariesStudio() {
 		}
 	};
 
+	const handleBindToStory = async () => {
+		if (!selectedStoryId || !draft.id) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const resLinks = await api.putStoryLoreLibraries(selectedStoryId, {
+				libraryId: draft.id,
+				enabled: true,
+				priority: 0,
+			});
+			setBoundLibraryIds(
+				new Set(
+					resLinks.links.filter((l) => l.enabled).map((l) => l.libraryId),
+				),
+			);
+			setNotice({ text: `已将设定库「${draft.name}」绑定并应用到当前故事` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const handleUnbindFromStory = async () => {
+		if (!selectedStoryId || !draft.id) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			await api.deleteStoryLoreLibrary(selectedStoryId, draft.id);
+			setBoundLibraryIds((prev) => {
+				const next = new Set(prev);
+				next.delete(draft.id as string);
+				return next;
+			});
+			setNotice({ text: `已解除设定库「${draft.name}」的故事绑定` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	return (
 		<div className="studio-split" data-testid="studio-lore">
 			<section className="studio-card" aria-label="设定库列表">
@@ -177,12 +266,12 @@ export function LoreLibrariesStudio() {
 					</button>
 				</div>
 				<div className="studio-list">
-					{libraries.length === 0 ? (
+					{visibleLibraries.length === 0 ? (
 						<p className="studio-sub">
 							{res.status === "loading" ? "加载中…" : "暂无设定库"}
 						</p>
 					) : (
-						libraries.map((lib) => (
+						visibleLibraries.map((lib) => (
 							<button
 								key={lib.id}
 								type="button"
@@ -195,7 +284,14 @@ export function LoreLibrariesStudio() {
 								}}
 							>
 								<span className="studio-item-meta">
-									<span className="studio-item-name">{lib.name}</span>
+									<span className="studio-item-name">
+										{lib.name}
+										{boundLibraryIds.has(lib.id) ? (
+											<span className="studio-badge studio-badge-accent">
+												已绑定
+											</span>
+										) : null}
+									</span>
 									<span className="studio-item-sub">
 										{lib.entries.length} 条目 · {lib.description || "无描述"}
 									</span>
@@ -216,6 +312,21 @@ export function LoreLibrariesStudio() {
 						{notice.text}
 					</output>
 				) : null}
+				<StoryBindBar
+					selectedStoryId={selectedStoryId}
+					onSelectStoryId={setSelectedStoryId}
+					scopeFilter={scopeFilter}
+					scopeOptions={[
+						{ value: "all", label: "全部设定库" },
+						{ value: "bound", label: "仅已绑定当前故事" },
+					]}
+					onScopeFilterChange={setScopeFilter}
+					canBind={draft.id !== null}
+					isBound={draft.id !== null && boundLibraryIds.has(draft.id)}
+					busy={busy}
+					onBindToStory={() => void handleBindToStory()}
+					onUnbindFromStory={() => void handleUnbindFromStory()}
+				/>
 				<div className="studio-bar">
 					<input
 						className="studio-input studio-bar-grow"
@@ -458,62 +569,16 @@ export function LoreLibrariesStudio() {
 							</label>
 						</div>
 						<div className="studio-bar studio-field-full">
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.caseSensitive}
-									onChange={(e) =>
-										patchEntry({ caseSensitive: e.target.checked })
-									}
-								/>
-								区分大小写
-							</label>
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.wholeWord}
-									onChange={(e) => patchEntry({ wholeWord: e.target.checked })}
-								/>
-								全词匹配
-							</label>
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.useRecursion}
-									onChange={(e) =>
-										patchEntry({ useRecursion: e.target.checked })
-									}
-								/>
-								允许递归触发
-							</label>
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.preventRecursion}
-									onChange={(e) =>
-										patchEntry({ preventRecursion: e.target.checked })
-									}
-								/>
-								禁止进一步递归
-							</label>
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.delayScanRecursion}
-									onChange={(e) =>
-										patchEntry({ delayScanRecursion: e.target.checked })
-									}
-								/>
-								延后递归扫描
-							</label>
-							<label className="studio-check">
-								<input
-									type="checkbox"
-									checked={activeEntry.vectorized}
-									onChange={(e) => patchEntry({ vectorized: e.target.checked })}
-								/>
-								向量检索增强
-							</label>
+							{ENTRY_BOOL_FLAGS.map(([key, label]) => (
+								<label key={key} className="studio-check">
+									<input
+										type="checkbox"
+										checked={activeEntry[key]}
+										onChange={(e) => patchEntry({ [key]: e.target.checked })}
+									/>
+									{label}
+								</label>
+							))}
 						</div>
 					</div>
 				) : null}

@@ -4,7 +4,8 @@ import type {
 	QuickReplySetDto,
 	QuickReplySetExportDto,
 } from "@dramaticer/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { StoryBindBar } from "./StoryBindBar";
 import {
 	STUDIO_RESOURCE_KEYS,
 	downloadJson,
@@ -58,12 +59,24 @@ export function QuickRepliesStudio() {
 	const res = useStudioResource(STUDIO_RESOURCE_KEYS.quickReplies, fetcher);
 	const sets = res.data?.sets ?? [];
 
+	const [selectedStoryId, setSelectedStoryId] = useState("");
+	const [scopeFilter, setScopeFilter] = useState("all");
 	const [draft, setDraft] = useState<QuickReplyDraft>(EMPTY_SET);
 	const [busy, setBusy] = useState(false);
 	const [notice, setNotice] = useState<{
 		text: string;
 		error?: boolean;
 	} | null>(null);
+
+	const visibleSets = useMemo(() => {
+		if (scopeFilter === "all") return sets;
+		if (scopeFilter === "story" && selectedStoryId) {
+			return sets.filter(
+				(s) => s.scope === "story" && s.scopeId === selectedStoryId,
+			);
+		}
+		return sets.filter((s) => s.scope === scopeFilter);
+	}, [sets, scopeFilter, selectedStoryId]);
 
 	const addItem = () => {
 		const next: QuickReplyItemDto = {
@@ -143,6 +156,34 @@ export function QuickRepliesStudio() {
 		}
 	};
 
+	const handleBindToStory = async () => {
+		if (!selectedStoryId) return;
+		const name = draft.name.trim() || "故事快捷指令集";
+		setBusy(true);
+		setNotice(null);
+		const body = {
+			name,
+			scope: "story" as const,
+			scopeId: selectedStoryId,
+			description: draft.description,
+			enabled: true,
+			items: draft.items.map((item, order) => ({ ...item, order })),
+		};
+		try {
+			const saved =
+				draft.id === null
+					? await api.createQuickReplySet(body)
+					: await api.updateQuickReplySet(draft.id, body);
+			setDraft(toDraft(saved));
+			store.invalidate(STUDIO_RESOURCE_KEYS.quickReplies, true);
+			setNotice({ text: `已将「${saved.name}」绑定并应用到当前故事` });
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	const handleExport = () => {
 		const payload: QuickReplySetExportDto = {
 			version: 1,
@@ -214,12 +255,12 @@ export function QuickRepliesStudio() {
 					</label>
 				</div>
 				<div className="studio-list">
-					{sets.length === 0 ? (
+					{visibleSets.length === 0 ? (
 						<p className="studio-sub">
 							{res.status === "loading" ? "加载中…" : "暂无快捷指令集"}
 						</p>
 					) : (
-						sets.map((s) => (
+						visibleSets.map((s) => (
 							<button
 								key={s.id}
 								type="button"
@@ -255,6 +296,21 @@ export function QuickRepliesStudio() {
 						{notice.text}
 					</output>
 				) : null}
+				<StoryBindBar
+					selectedStoryId={selectedStoryId}
+					onSelectStoryId={setSelectedStoryId}
+					scopeFilter={scopeFilter}
+					scopeOptions={[
+						{ value: "all", label: "全部作用域" },
+						{ value: "global", label: "全局" },
+						{ value: "profile", label: "角色档案" },
+						{ value: "story", label: "当前故事" },
+					]}
+					onScopeFilterChange={setScopeFilter}
+					canBind={draft.id !== null || draft.name.trim().length > 0}
+					busy={busy}
+					onBindToStory={() => void handleBindToStory()}
+				/>
 				<div className="studio-bar">
 					<input
 						className="studio-input studio-bar-grow"

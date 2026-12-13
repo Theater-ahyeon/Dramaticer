@@ -2,7 +2,8 @@ import type {
 	PromptPostProcessingMode,
 	WritingPresetDto,
 } from "@dramaticer/protocol";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { StoryBindBar } from "./StoryBindBar";
 import {
 	type PresetDraft,
 	type PromptItem,
@@ -37,6 +38,8 @@ export function PromptPresetStudio() {
 	const res = useStudioResource(STUDIO_RESOURCE_KEYS.presets, fetcher);
 	const presets = res.data?.presets ?? [];
 
+	const [selectedStoryId, setSelectedStoryId] = useState("");
+	const [scopeFilter, setScopeFilter] = useState("all");
 	const [draft, setDraft] = useState<PresetDraft>(emptyPreset);
 	const [activePromptId, setActivePromptId] = useState<string | null>("main");
 	const [dragId, setDragId] = useState<string | null>(null);
@@ -45,6 +48,12 @@ export function PromptPresetStudio() {
 		text: string;
 		error?: boolean;
 	} | null>(null);
+
+	const visiblePresets = useMemo(
+		() =>
+			scopeFilter === "default" ? presets.filter((p) => p.isDefault) : presets,
+		[presets, scopeFilter],
+	);
 
 	const activePrompt =
 		draft.prompts.find((p) => p.identifier === activePromptId) ??
@@ -168,6 +177,29 @@ export function PromptPresetStudio() {
 		}
 	};
 
+	const handleBindToStory = async () => {
+		if (!selectedStoryId) return;
+		setBusy(true);
+		setNotice(null);
+		try {
+			const rawJson = serializePresetJson({
+				...draft,
+				name: draft.name.trim() || "未命名预设",
+			});
+			const result = await api.applyStoryPreset(selectedStoryId, {
+				preset: rawJson,
+				name: draft.name.trim() || "未命名预设",
+			});
+			setNotice({
+				text: `已绑定并应用到当前故事（导入 ${result.report.inHistory} 条写作条目）`,
+			});
+		} catch (err) {
+			setNotice({ text: readErrorMessage(err), error: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+
 	return (
 		<div className="studio-split" data-testid="studio-presets">
 			<section className="studio-card" aria-label="预设列表">
@@ -186,12 +218,12 @@ export function PromptPresetStudio() {
 					</button>
 				</div>
 				<div className="studio-list">
-					{presets.length === 0 ? (
+					{visiblePresets.length === 0 ? (
 						<p className="studio-sub">
 							{res.status === "loading" ? "加载中…" : "暂无预设"}
 						</p>
 					) : (
-						presets.map((p) => (
+						visiblePresets.map((p) => (
 							<button
 								key={p.id}
 								type="button"
@@ -225,6 +257,19 @@ export function PromptPresetStudio() {
 						{notice.text}
 					</output>
 				) : null}
+				<StoryBindBar
+					selectedStoryId={selectedStoryId}
+					onSelectStoryId={setSelectedStoryId}
+					scopeFilter={scopeFilter}
+					scopeOptions={[
+						{ value: "all", label: "全部预设" },
+						{ value: "default", label: "仅全局默认" },
+					]}
+					onScopeFilterChange={setScopeFilter}
+					canBind={draft.prompts.length > 0 || draft.id !== null}
+					busy={busy}
+					onBindToStory={() => void handleBindToStory()}
+				/>
 				<div className="studio-bar">
 					<input
 						className="studio-input studio-bar-grow"

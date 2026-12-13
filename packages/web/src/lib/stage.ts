@@ -1,4 +1,38 @@
 /** 舞台：界面与三维背景之间的一条窄通道，外加主题与页面转场。背景只读这里的状态，不反过来依赖页面。 */
+import {
+	type DisplayTheme,
+	OLED_KEY,
+	READING_THEME_PACKS,
+	THEMES,
+	THEME_KEY,
+	type Theme,
+	type ThemePackId,
+	WARM_PAPER_KEY,
+	applyTheme,
+	applyThemePack,
+	clearStoredThemePack,
+	onThemePackChange,
+	setThemePack,
+	storedDisplayTheme,
+	storedOled,
+	storedTheme,
+	storedThemePack,
+	storedWarmPaper,
+} from "./theme-packs";
+
+export {
+	READING_THEME_PACKS,
+	onThemePackChange,
+	setThemePack,
+	storedDisplayTheme,
+	storedOled,
+	storedTheme,
+	storedThemePack,
+	storedWarmPaper,
+	type DisplayTheme,
+	type Theme,
+	type ThemePackId,
+};
 
 export type RouteName =
 	| "library"
@@ -136,9 +170,6 @@ export function travel(toPath: string, change: () => void): void {
 
 // ---- 主题（含护眼暖纸与 OLED 纯黑，同时保持 Theme 三态类型兼容外壳与全局设置） ----
 
-export type Theme = "auto" | "light" | "dark";
-export type DisplayTheme = Theme | "warm-paper" | "oled";
-
 export const DISPLAY_THEME_OPTIONS: readonly {
 	readonly v: DisplayTheme;
 	readonly label: string;
@@ -149,61 +180,6 @@ export const DISPLAY_THEME_OPTIONS: readonly {
 	{ v: "dark", label: "暗色" },
 	{ v: "oled", label: "OLED 纯黑" },
 ];
-
-const THEME_KEY = "dramaticer.theme";
-const OLED_KEY = "dramaticer.oled";
-const WARM_PAPER_KEY = "dramaticer.warmPaper";
-const THEMES: readonly Theme[] = ["auto", "dark", "light"];
-
-export function storedTheme(): Theme {
-	try {
-		const value = localStorage.getItem(THEME_KEY);
-		return THEMES.includes(value as Theme) ? (value as Theme) : "auto";
-	} catch {
-		return "auto";
-	}
-}
-
-export function storedOled(): boolean {
-	try {
-		return localStorage.getItem(OLED_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-export function storedWarmPaper(): boolean {
-	try {
-		return localStorage.getItem(WARM_PAPER_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-export function storedDisplayTheme(): DisplayTheme {
-	if (storedOled()) return "oled";
-	if (storedWarmPaper()) return "warm-paper";
-	return storedTheme();
-}
-
-function applyTheme(theme: Theme, oled = false, warmPaper = false): void {
-	const root = document.documentElement;
-	if (oled) {
-		root.dataset.theme = "dark";
-		root.dataset.oled = "1";
-		delete root.dataset.warmPaper;
-		return;
-	}
-	delete root.dataset.oled;
-	if (warmPaper) {
-		root.dataset.theme = "light";
-		root.dataset.warmPaper = "1";
-		return;
-	}
-	delete root.dataset.warmPaper;
-	if (theme === "auto") delete root.dataset.theme;
-	else root.dataset.theme = theme;
-}
 
 const THEME_EVENT = "dramaticer:theme";
 
@@ -258,6 +234,7 @@ export function setTheme(theme: Theme): void {
 	} catch {
 		// 存不了就只在这一次生效。
 	}
+	clearStoredThemePack();
 	commitVisualTheme(theme, false, false);
 }
 
@@ -271,6 +248,7 @@ export function setDisplayTheme(theme: DisplayTheme): void {
 		} catch {
 			// 隐私模式仅当次生效。
 		}
+		clearStoredThemePack();
 		commitVisualTheme("dark", true, false);
 		return;
 	}
@@ -282,6 +260,7 @@ export function setDisplayTheme(theme: DisplayTheme): void {
 		} catch {
 			// 隐私模式仅当次生效。
 		}
+		clearStoredThemePack();
 		commitVisualTheme("light", false, true);
 		return;
 	}
@@ -571,6 +550,7 @@ export {
 
 if (typeof document !== "undefined") {
 	applyTheme(storedTheme(), storedOled(), storedWarmPaper());
+	applyThemePack(storedThemePack());
 	applyLowPower(storedLowPower());
 	applyAccent(storedAccent());
 	applyReadingPrefs(storedReadingPrefs());

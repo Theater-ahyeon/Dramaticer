@@ -1,18 +1,40 @@
 import type {
-	CanonBookView,
 	GlobalSearchHitView,
+	StoryMetaView,
 	StoryView,
 } from "@dramaticer/protocol";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import {
+	type FormEvent,
+	Suspense,
+	lazy,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { resolveGlobalSearchHitPath } from "../api/search";
 import { ErrorNotice } from "../components/ErrorNotice";
+import {
+	hasExplicitOnDemandModuleSwitch,
+	loadOnDemandModuleSwitch,
+	saveOnDemandModuleSwitch,
+} from "../lib/on-demand-modules";
 import { useToast } from "../lib/toast";
+import { NextShelfImportDropzone } from "./NextShelfImportDropzone";
+import { NextShelfStoryCard } from "./NextShelfStoryCard";
 import { useNextShell } from "./next-context";
 import { NEXT_TESTIDS } from "./testids";
 
+const LazyCanonShelfPanel = lazy(() =>
+	import("../features/canon/CanonShelfPanel").then((m) => ({
+		default: m.CanonShelfPanel,
+	})),
+);
+
 type ShelfTab = "stories" | "canon";
+type ShelfArchiveFilter = "active" | "archived";
 
 interface OnboardingPreset {
 	readonly id: string;
@@ -48,11 +70,25 @@ const ONBOARDING_PRESETS: readonly OnboardingPreset[] = [
 
 export function NextShelfView() {
 	const navigate = useNavigate();
+	const location = useLocation();
 	const toast = useToast();
 	const { resourceStore, setActiveStoryId } = useNextShell();
-	const [tab, setTab] = useState<ShelfTab>("stories");
+	const [canonEnabled, setCanonEnabled] = useState(() =>
+		loadOnDemandModuleSwitch("native.canon", false),
+	);
+	const [tab, setTab] = useState<ShelfTab>(() =>
+		location.pathname.startsWith("/canon") &&
+		loadOnDemandModuleSwitch("native.canon", false)
+			? "canon"
+			: "stories",
+	);
+	const [archiveFilter, setArchiveFilter] =
+		useState<ShelfArchiveFilter>("active");
 	const [stories, setStories] = useState<readonly StoryView[]>([]);
-	const [canonBooks, setCanonBooks] = useState<readonly CanonBookView[]>([]);
+	const [canonRefreshKey, setCanonRefreshKey] = useState(0);
+	const [lastImportedCanonBookId, setLastImportedCanonBookId] = useState<
+		string | null
+	>(null);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<unknown>(null);
 	const [newTitle, setNewTitle] = useState("");
@@ -67,57 +103,69 @@ export function NextShelfView() {
 		ONBOARDING_PRESETS[0]?.id ?? "rainy-teahouse",
 	);
 
-	const loadShelf = useCallback(async () => {
-		setLoading(true);
-		setError(null);
-		try {
-			const list = await resourceStore.fetch(
-				"shelf:stories",
-				() => api.listStories({ archived: "active" }),
-				{ force: true },
-			);
-			setStories(list);
-		} catch (err) {
-			setError(err);
-		} finally {
-			setLoading(false);
-		}
-	}, [resourceStore]);
-
-	const loadCanon = useCallback(async () => {
-		try {
-			const books = await resourceStore.fetch(
-				"shelf:canon",
-				() => api.listCanonBooks(),
-				{ staleTimeMs: 10_000 },
-			);
-			setCanonBooks(books);
-		} catch (err) {
-			setError(err);
-		}
-	}, [resourceStore]);
+	const loadShelf = useCallback(
+		async (filter: ShelfArchiveFilter = archiveFilter) => {
+			setLoading(true);
+			setError(null);
+			try {
+				const list = await resourceStore.fetch(
+					`shelf:stories:${filter}`,
+					() => api.listStories({ archived: filter }),
+					{ force: true },
+				);
+				setStories(list);
+			} catch (err) {
+				setError(err);
+			} finally {
+				setLoading(false);
+			}
+		},
+		[archiveFilter, resourceStore],
+	);
 
 	useEffect(() => {
-		const unbindStory = resourceStore.bindChannel(
-			"story.updated",
-			(key) => key === "shelf:stories",
+		const unbindStory = resourceStore.bindChannel("story.updated", (key) =>
+			key.startsWith("shelf:stories"),
 		);
-		const unbindCanon = resourceStore.bindChannel(
-			"canon.updated",
-			(key) => key === "shelf:canon",
-		);
-		void loadShelf();
+		void loadShelf(archiveFilter);
 		return () => {
 			unbindStory();
-			unbindCanon();
 		};
-	}, [loadShelf, resourceStore]);
+	}, [archiveFilter, loadShelf, resourceStore]);
 
 	useEffect(() => {
-		if (tab === "canon") {
-			void loadCanon();
-		}
-	}, [tab, loadCanon]);
+		let cancelled = false;
+		api
+			.getGlobalPlugins()
+			.then((plugins) => {
+				if (cancelled || hasExplicitOnDemandModuleSwitch("native.canon")) {
+					return;
+				}
+				const canonItem = plugins?.plugins?.find(
+					(item) => item.id === "native.canon",
+				);
+				if (canonItem !== undefined) {
+					setCanonEnabled(canonItem.enabled);
+				} else if (plugins?.switches && "native.canon" in plugins.switches) {
+					setCanonEnabled(plugins.switches["native.canon"] === true);
+				}
+			})
+			.catch(() => {
+				// 忽略未实现或离线单测桩，默认保持关闭以守零负担边界。
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, []);
+
+	const activeTab: ShelfTab = canonEnabled ? tab : "stories";
+
+	const sortedStories = useMemo(() => {
+		if (stories.length <= 1) return stories;
+		return [...stories].sort(
+			(a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)),
+		);
+	}, [stories]);
 
 	const selectedPreset =
 		ONBOARDING_PRESETS.find((item) => item.id === selectedPresetId) ??
@@ -152,7 +200,10 @@ export function NextShelfView() {
 		setError(null);
 		try {
 			const title = newTitle.trim() || selectedPreset.title;
-			const story = await api.createStory({ title });
+			const story = await api.createStory({
+				title,
+				openingText: selectedPreset.floorZero,
+			});
 			toast(`已创建「${story.title}」，进入第 0 楼舞台`);
 			openStory(story.id);
 		} catch (err) {
@@ -195,6 +246,34 @@ export function NextShelfView() {
 		}
 	};
 
+	const handleRenamed = (updated: StoryView) => {
+		setStories((prev) =>
+			prev.map((item) => (item.id === updated.id ? updated : item)),
+		);
+	};
+
+	const handleMetaUpdated = (storyId: string, meta: StoryMetaView) => {
+		setStories((prev) =>
+			prev.map((item) =>
+				item.id === storyId
+					? { ...item, pinned: meta.pinned, tags: meta.tags }
+					: item,
+			),
+		);
+	};
+
+	const handleArchived = (storyId: string) => {
+		setStories((prev) => prev.filter((item) => item.id !== storyId));
+	};
+
+	const handleRestored = (restored: StoryView) => {
+		setStories((prev) => prev.filter((item) => item.id !== restored.id));
+	};
+
+	const handlePurged = (storyId: string) => {
+		setStories((prev) => prev.filter((item) => item.id !== storyId));
+	};
+
 	return (
 		<main className="next-page" data-testid={NEXT_TESTIDS.shelfView}>
 			<header className="next-page-head">
@@ -218,6 +297,26 @@ export function NextShelfView() {
 			</header>
 
 			<ErrorNotice error={error} />
+
+			<NextShelfImportDropzone
+				canonEnabled={canonEnabled}
+				onOpenStory={openStory}
+				onImported={() => {
+					setArchiveFilter("active");
+					void loadShelf("active");
+				}}
+				onCanonEnabled={() => {
+					saveOnDemandModuleSwitch("native.canon", true);
+					setCanonEnabled(true);
+				}}
+				onCanonImported={(result) => {
+					saveOnDemandModuleSwitch("native.canon", true);
+					setCanonEnabled(true);
+					setLastImportedCanonBookId(result.book.id);
+					setCanonRefreshKey((prev) => prev + 1);
+					setTab("canon");
+				}}
+			/>
 
 			{/* R4 首 3 分钟开局流：纯本地第 0 楼实时预览，零 LLM 调用 */}
 			<section
@@ -300,22 +399,24 @@ export function NextShelfView() {
 						type="button"
 						role="tab"
 						className="next-tab"
-						aria-selected={tab === "stories"}
+						aria-selected={activeTab === "stories"}
 						data-testid={NEXT_TESTIDS.shelfTabStories}
 						onClick={() => setTab("stories")}
 					>
 						故事 ({stories.length})
 					</button>
-					<button
-						type="button"
-						role="tab"
-						className="next-tab"
-						aria-selected={tab === "canon"}
-						data-testid={NEXT_TESTIDS.shelfTabCanon}
-						onClick={() => setTab("canon")}
-					>
-						原著库 ({canonBooks.length})
-					</button>
+					{canonEnabled ? (
+						<button
+							type="button"
+							role="tab"
+							className="next-tab"
+							aria-selected={activeTab === "canon"}
+							data-testid={NEXT_TESTIDS.shelfTabCanon}
+							onClick={() => setTab("canon")}
+						>
+							原著库
+						</button>
+					) : null}
 				</div>
 
 				<form
@@ -371,72 +472,70 @@ export function NextShelfView() {
 				</section>
 			) : null}
 
-			{tab === "stories" ? (
-				loading ? (
-					<p className="next-muted">正在翻阅书架…</p>
-				) : stories.length === 0 ? (
-					<p className="next-muted">
-						书架还没有故事，可以从上方本地预览开一局，或一键体验示例故事。
-					</p>
-				) : (
-					<div className="next-shelf-grid">
-						{stories.map((story) => (
-							<article
-								key={story.id}
-								className="next-story-card"
-								data-testid={`${NEXT_TESTIDS.shelfStoryCardPrefix}${story.id}`}
-							>
-								<div
-									className="next-row"
-									style={{ justifyContent: "space-between" }}
-								>
-									<strong>{story.title}</strong>
-									{story.pinned ? (
-										<span className="next-badge next-badge-accent">置顶</span>
-									) : null}
-								</div>
-								<div className="next-muted">
-									{story.floors ?? 0} 楼 · {story.lines ?? 0} 条剧情线 ·{" "}
-									{story.openPromises ?? 0} 未收的线
-								</div>
-								{story.recap ? (
-									<p className="next-muted" style={{ margin: 0 }}>
-										{story.recap.slice(0, 88)}
-									</p>
-								) : null}
-								<div className="next-row" style={{ marginTop: "auto" }}>
-									<button
-										type="button"
-										className="next-btn next-btn-primary"
-										onClick={() => openStory(story.id)}
-									>
-										继续
-									</button>
-								</div>
-							</article>
-						))}
+			{activeTab === "stories" ? (
+				<section className="next-stack" aria-label="故事书架列表">
+					<div className="next-row">
+						<button
+							type="button"
+							className={
+								archiveFilter === "active"
+									? "next-btn next-btn-primary"
+									: "next-btn"
+							}
+							data-testid={NEXT_TESTIDS.shelfFilterActive}
+							onClick={() => setArchiveFilter("active")}
+						>
+							进行中
+						</button>
+						<button
+							type="button"
+							className={
+								archiveFilter === "archived"
+									? "next-btn next-btn-primary"
+									: "next-btn"
+							}
+							data-testid={NEXT_TESTIDS.shelfFilterArchived}
+							onClick={() => setArchiveFilter("archived")}
+						>
+							已归档
+						</button>
 					</div>
-				)
-			) : (
-				<section
-					className="next-shelf-grid"
-					data-testid={NEXT_TESTIDS.shelfCanonList}
-				>
-					{canonBooks.length === 0 ? (
+
+					{loading ? (
+						<p className="next-muted">正在翻阅书架…</p>
+					) : sortedStories.length === 0 ? (
 						<p className="next-muted">
-							原著库暂无已导入书籍，可在导入小说后从任意章节切入游玩。
+							{archiveFilter === "archived"
+								? "当前没有已归档的故事。"
+								: "书架还没有故事，可以从上方本地预览开一局，拖拽导入角色卡，或一键体验示例故事。"}
 						</p>
 					) : (
-						canonBooks.map((book) => (
-							<article key={book.id} className="next-story-card">
-								<strong>{book.title}</strong>
-								<span className="next-muted">
-									{book.chapterCount} 章 · {book.charCount} 字
-								</span>
-							</article>
-						))
+						<div className="next-shelf-grid">
+							{sortedStories.map((story) => (
+								<NextShelfStoryCard
+									key={story.id}
+									story={story}
+									isArchived={archiveFilter === "archived"}
+									onOpen={openStory}
+									onRenamed={handleRenamed}
+									onMetaUpdated={handleMetaUpdated}
+									onArchived={handleArchived}
+									onRestored={handleRestored}
+									onPurged={handlePurged}
+									onError={setError}
+								/>
+							))}
+						</div>
 					)}
 				</section>
+			) : (
+				<Suspense fallback={<p className="next-muted">正在加载原著库…</p>}>
+					<LazyCanonShelfPanel
+						refreshKey={canonRefreshKey}
+						initialSelectedBookId={lastImportedCanonBookId}
+						onOpenStory={openStory}
+					/>
+				</Suspense>
 			)}
 		</main>
 	);
