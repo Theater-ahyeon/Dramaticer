@@ -1,0 +1,125 @@
+/* 视觉舞台工作台懒加载样式（纯语义令牌，零 #hex，零玻璃模糊） */
+.vs-workbench {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3);
+}
+
+.vs-split {
+	display: grid;
+	grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+	gap: var(--s-3);
+}
+
+@media (max-width: 720px) {
+	.vs-split {
+		grid-template-columns: 1fr;
+	}
+}
+
+.vs-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	max-height: 320px;
+	overflow-y: auto;
+}
+
+.vs-item-btn {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	width: 100%;
+	padding: var(--s-2) var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+
+.vs-item-btn[data-selected="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.vs-chip-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--s-1);
+}
+
+.vs-lock-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 3px var(--s-2);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--r-pill);
+	background: var(--sheet);
+	color: var(--ink);
+	font: inherit;
+	font-size: var(--t-xs);
+	cursor: pointer;
+}
+
+.vs-lock-chip[aria-pressed="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+	color: var(--cinnabar-ink);
+}
+
+.vs-thumb-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+	gap: var(--s-2);
+}
+
+.vs-thumb-card {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-1);
+	padding: var(--s-2);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+}
+
+.vs-thumb-img {
+	width: 100%;
+	height: 96px;
+	object-fit: contain;
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+}
+
+.vs-field-label {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	font-size: var(--t-xs);
+	color: var(--muted);
+}
+
+.vs-mono {
+	font-family: var(--f-data);
+	font-size: var(--t-xs);
+}
+
+.vs-status-ok {
+	background: var(--ok-wash);
+	color: var(--ok);
+}
+
+.vs-status-warn {
+	background: var(--warn-wash);
+	color: var(--warn);
+}
+
+.vs-status-bad {
+	background: var(--bad-wash);
+	color: var(--bad);
+}

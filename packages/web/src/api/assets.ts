@@ -18,6 +18,7 @@ import type {
 	DeleteTextTransformResponse,
 	DeleteWritingPresetResponse,
 	ImportStoryPackResult,
+	ImportWritingPresetResult,
 	LoreLibraryDto,
 	LoreLibraryLinksResponse,
 	LoreLibraryListRequest,
@@ -34,9 +35,15 @@ import type {
 	SetDefaultPersonaRequest,
 	SetDefaultPersonaResponse,
 	SetDefaultWritingPresetRequest,
+	StArchiveImportResponse,
 	StartStoryFromProfileRequest,
 	StartStoryFromProfileResponse,
+	StoryRegexTestRequest,
+	StoryRegexTestResponse,
+	StorySettings,
+	StorySettingsUpdate,
 	StoryStagePanelsResponse,
+	StoryView,
 	TextTransformDto,
 	TextTransformListRequest,
 	TextTransformListResponse,
@@ -57,6 +64,56 @@ const enc = (value: string) => encodeURIComponent(value);
 
 export function createAssetsApi(http: HttpTransport) {
 	return {
+		async listStories(options?: {
+			readonly archived?: "active" | "archived" | "all";
+		}): Promise<readonly StoryView[]> {
+			const q = new URLSearchParams();
+			if (options?.archived !== undefined) {
+				q.set("archived", options.archived);
+			}
+			return http.json<readonly StoryView[]>(
+				"GET",
+				`/api/stories${queryText(q)}`,
+			);
+		},
+
+		async getStorySettings(storyId: string): Promise<StorySettings> {
+			return http.json<StorySettings>("GET", `${storyPath(storyId)}/settings`);
+		},
+
+		async updateStorySettings(
+			storyId: string,
+			update: StorySettingsUpdate,
+		): Promise<StorySettings> {
+			return http.json<StorySettings>(
+				"PUT",
+				`${storyPath(storyId)}/settings`,
+				update,
+			);
+		},
+
+		async applyStoryPreset(
+			storyId: string,
+			request: { readonly preset: string; readonly name?: string },
+		): Promise<ImportWritingPresetResult> {
+			return http.json<ImportWritingPresetResult>(
+				"POST",
+				`${storyPath(storyId)}/writing/preset`,
+				request,
+			);
+		},
+
+		async testStoryRegex(
+			storyId: string,
+			request: StoryRegexTestRequest,
+		): Promise<StoryRegexTestResponse> {
+			return http.json<StoryRegexTestResponse>(
+				"POST",
+				`${storyPath(storyId)}/regex/test`,
+				request,
+			);
+		},
+
 		async getStoryStagePanel(
 			storyId: string,
 			nodeId?: string,
@@ -438,6 +495,18 @@ export function createAssetsApi(http: HttpTransport) {
 			return http.downloadBinary(`${storyPath(storyId)}/export-pack`);
 		},
 
+		async exportStoryCard(
+			storyId: string,
+			format: "png" | "charx",
+			signal?: AbortSignal,
+		) {
+			const query = new URLSearchParams({ format });
+			return http.downloadBinary(
+				`${storyPath(storyId)}/export-card${queryText(query)}`,
+				signal,
+			);
+		},
+
 		async importStoryPack(
 			bytes: Uint8Array,
 			title?: string,
@@ -451,6 +520,32 @@ export function createAssetsApi(http: HttpTransport) {
 				`/api/stories/from-pack${queryText(query)}`,
 				bytes,
 				"application/zip",
+			);
+		},
+
+		async importStArchive(
+			bytes: Uint8Array,
+			options?: {
+				readonly dryRun?: boolean;
+				readonly importBatchId?: string;
+				readonly contentType?: string;
+			},
+		): Promise<StArchiveImportResponse> {
+			const query = new URLSearchParams();
+			if (options?.dryRun !== undefined) {
+				query.set("dryRun", options.dryRun ? "1" : "0");
+			}
+			if (
+				options?.importBatchId !== undefined &&
+				options.importBatchId.trim().length > 0
+			) {
+				query.set("importBatchId", options.importBatchId.trim());
+			}
+			return http.binaryJson<StArchiveImportResponse>(
+				"POST",
+				`/api/import/sillytavern-archive${queryText(query)}`,
+				bytes,
+				options?.contentType ?? "application/octet-stream",
 			);
 		},
 	};

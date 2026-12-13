@@ -89,6 +89,7 @@ import {
 } from "./search";
 import { type SettingsApi, createSettingsApi } from "./settings";
 import { type SseEvent, parseNamedSseStream, parseSseStream } from "./sse";
+import { type SyncApi, createSyncApi } from "./sync";
 import { type WorldsmithApi, createWorldsmithApi } from "./worldsmith";
 
 const KNOWN_CORRECT_EVENTS: ReadonlySet<string> = new Set(
@@ -305,6 +306,9 @@ export class ApiClient {
 	readonly updateGlobalPlugins: SettingsApi["updateGlobalPlugins"];
 
 	readonly getStoryStagePanel: AssetsApi["getStoryStagePanel"];
+	readonly applyStoryPreset: AssetsApi["applyStoryPreset"];
+	readonly listQuickReplies: AssetsApi["listQuickReplies"];
+	readonly updateQuickReplySet: AssetsApi["updateQuickReplySet"];
 	readonly listPersonas: AssetsApi["listPersonas"];
 	readonly createPersona: AssetsApi["createPersona"];
 	readonly updatePersona: AssetsApi["updatePersona"];
@@ -319,7 +323,11 @@ export class ApiClient {
 	readonly downloadBackup: AssetsApi["downloadBackup"];
 	readonly restoreBackup: AssetsApi["restoreBackup"];
 	readonly exportStoryPack: AssetsApi["exportStoryPack"];
+	readonly exportStoryCard: AssetsApi["exportStoryCard"];
 	readonly importStoryPack: AssetsApi["importStoryPack"];
+	readonly importStArchive: AssetsApi["importStArchive"];
+	readonly uploadMediaBlob: AssetsApi["uploadMediaBlob"];
+	readonly mediaBlobUrl: AssetsApi["mediaBlobUrl"];
 
 	readonly listWorldsmithSessions: WorldsmithApi["listWorldsmithSessions"];
 	readonly createWorldsmithSession: WorldsmithApi["createWorldsmithSession"];
@@ -340,6 +348,11 @@ export class ApiClient {
 	readonly deleteStorySkill: WorldsmithApi["deleteStorySkill"];
 	readonly globalSearch: SearchApi["globalSearch"];
 	readonly cloneStoryWorld: SearchApi["cloneStoryWorld"];
+	readonly getSyncOplog: SyncApi["getSyncOplog"];
+	readonly exportSyncDelta: SyncApi["exportSyncDelta"];
+	readonly applySyncDelta: SyncApi["applySyncDelta"];
+	readonly deleteStoryPermanently: SyncApi["deleteStoryPermanently"];
+	readonly retractNode: SyncApi["retractNode"];
 	readonly lan: LanApi;
 	readonly #treeCache = new Map<string, Promise<StoryTree>>();
 
@@ -523,6 +536,9 @@ export class ApiClient {
 
 		const assets = createAssetsApi(this.http);
 		this.getStoryStagePanel = assets.getStoryStagePanel;
+		this.applyStoryPreset = assets.applyStoryPreset;
+		this.listQuickReplies = assets.listQuickReplies;
+		this.updateQuickReplySet = assets.updateQuickReplySet;
 		this.listPersonas = assets.listPersonas;
 		this.createPersona = assets.createPersona;
 		this.updatePersona = assets.updatePersona;
@@ -531,7 +547,11 @@ export class ApiClient {
 		this.downloadBackup = assets.downloadBackup;
 		this.restoreBackup = assets.restoreBackup;
 		this.exportStoryPack = assets.exportStoryPack;
+		this.exportStoryCard = assets.exportStoryCard;
 		this.importStoryPack = assets.importStoryPack;
+		this.importStArchive = assets.importStArchive;
+		this.uploadMediaBlob = assets.uploadMediaBlob;
+		this.mediaBlobUrl = assets.mediaBlobUrl;
 
 		const presets = createPresetsApi(this.http);
 		this.listPresets = presets.listPresets;
@@ -563,6 +583,12 @@ export class ApiClient {
 		const search = createSearchApi(this.http);
 		this.globalSearch = search.globalSearch;
 		this.cloneStoryWorld = search.cloneStoryWorld;
+		const sync = createSyncApi(this.http);
+		this.getSyncOplog = sync.getSyncOplog;
+		this.exportSyncDelta = sync.exportSyncDelta;
+		this.applySyncDelta = sync.applySyncDelta;
+		this.deleteStoryPermanently = sync.deleteStoryPermanently;
+		this.retractNode = sync.retractNode;
 		this.lan = createLanApi(this.http);
 	}
 

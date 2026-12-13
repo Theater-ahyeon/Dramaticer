@@ -1,0 +1,115 @@
+/* 原著同人模块懒加载样式（纯语义令牌，零 #hex，零玻璃模糊） */
+.canon-shelf-panel {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-3);
+}
+
+.canon-shelf-split {
+	display: grid;
+	grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+	gap: var(--s-3);
+}
+
+@media (max-width: 720px) {
+	.canon-shelf-split {
+		grid-template-columns: 1fr;
+	}
+}
+
+.canon-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--s-2);
+	max-height: 360px;
+	overflow-y: auto;
+}
+
+.canon-item-btn {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	width: 100%;
+	padding: var(--s-2) var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-sm);
+	background: var(--sheet);
+	color: var(--ink);
+	text-align: left;
+	font: inherit;
+	cursor: pointer;
+}
+
+.canon-item-btn[data-selected="true"] {
+	border-color: var(--cinnabar);
+	background: var(--cinnabar-wash);
+}
+
+.canon-preview-box {
+	border-left: 3px solid var(--cinnabar);
+	border-radius: var(--r-sm);
+	background: var(--raise);
+	padding: var(--s-3);
+	max-height: 240px;
+	overflow-y: auto;
+	font-family: var(--f-prose);
+	font-size: var(--t-sm);
+	line-height: var(--read-lh);
+}
+
+.canon-preview-para {
+	margin: 0 0 var(--s-2);
+}
+
+.canon-preview-para:last-child {
+	margin-bottom: 0;
+}
+
+.canon-cursor-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--s-2);
+	padding: var(--s-2) var(--s-3);
+	border: 1px solid var(--line);
+	border-radius: var(--r-md);
+	background: var(--sheet);
+	font-size: var(--t-xs);
+}
+
+.canon-cursor-group {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--s-2);
+	min-width: 0;
+}
+
+.canon-deviation-meter {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--s-1);
+}
+
+.canon-deviation-track {
+	width: 56px;
+	height: 6px;
+	border-radius: var(--r-pill);
+	background: var(--soft);
+	overflow: hidden;
+}
+
+.canon-deviation-fill {
+	height: 100%;
+	background: var(--ok);
+}
+
+.canon-deviation-fill[data-tone="warn"] {
+	background: var(--warn);
+}
+
+.canon-deviation-fill[data-tone="danger"] {
+	background: var(--bad);
+}
