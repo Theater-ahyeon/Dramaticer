@@ -5,9 +5,7 @@
  * - `features/studios/**` 严禁使用 `useLoad` 或 `window.dispatchEvent`。
  */
 export const FEATURES_LAYER_VERSION = 1 as const;
-export * from "./audio-bgm/index";
 export * from "./companion/index";
 export * from "./compare/index";
 export * from "./heavy-card/index";
-export * from "./panel-studio/index";
 export * from "./studios/index";

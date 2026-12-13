@@ -1,31 +1,128 @@
 import type { ReplayMode, StoryTree } from "@dramaticer/protocol";
 import {
+	Background,
+	Handle,
+	type NodeProps,
+	type NodeTypes,
+	Position,
+	ReactFlow,
+	type ReactFlowInstance,
+	ReactFlowProvider,
+} from "@xyflow/react";
+import "@xyflow/react/dist/base.css";
+import {
 	Suspense,
 	lazy,
 	memo,
+	useCallback,
 	useEffect,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { api } from "../api";
-import {
-	DAG_NODE_H,
-	DAG_NODE_W,
-	type DagLayoutNode,
-	buildDagLayout,
-	defaultComparePair,
-} from "../lib/dag-layout";
 import { useOverlay } from "../lib/overlay-stack";
+import {
+	DAG_FLOW_NODE_H,
+	DAG_FLOW_NODE_W,
+	type DagFlowNodeData,
+	STORY_DAG_NODE_TYPE,
+	type StoryDagFlowNode,
+	buildDagreFlowGraph,
+	findDefaultComparePair,
+} from "./dag-flow";
+import "./next-branch-dag.css";
 import { NEXT_TESTIDS } from "./testids";
 import { replayStatusClass, useBranchReplay } from "./useBranchReplay";
-import "./next-branch-dag.css";
 
 const LazyBranchComparePanel = lazy(() =>
 	import("../features/compare/BranchComparePanel").then((m) => ({
 		default: m.BranchComparePanel,
 	})),
 );
+
+const StoryDagNodeCard = memo(function StoryDagNodeCard({
+	data,
+}: NodeProps<StoryDagFlowNode>) {
+	const borderColor = data.isSelected
+		? "var(--ink)"
+		: data.isMatch
+			? "var(--warn)"
+			: data.isHead || data.isActivePath
+				? "var(--cinnabar)"
+				: "var(--line-strong)";
+	const bgColor = data.isMatch
+		? "var(--warn-wash)"
+		: data.isHead
+			? "var(--cinnabar-wash)"
+			: "var(--sheet)";
+
+	return (
+		<div
+			className="next-dag-node"
+			data-dag-node="1"
+			data-head={data.isHead ? "true" : undefined}
+			data-active-path={data.isActivePath ? "true" : undefined}
+			data-selected={data.isSelected ? "true" : undefined}
+			data-match={data.isMatch ? "true" : undefined}
+			data-dimmed={data.dimmed ? "true" : undefined}
+			data-testid={`${NEXT_TESTIDS.branchDagNodePrefix}${data.nodeId}`}
+			style={{
+				width: `${DAG_FLOW_NODE_W}px`,
+				minHeight: `${DAG_FLOW_NODE_H}px`,
+				padding: "6px 10px",
+				borderRadius: "var(--r-md)",
+				border: `${data.isSelected || data.isHead || data.isMatch ? 2 : 1.25}px solid ${borderColor}`,
+				background: bgColor,
+				color: "var(--ink)",
+				opacity: data.dimmed ? 0.35 : 1,
+				boxSizing: "border-box",
+				display: "flex",
+				flexDirection: "column",
+				justifyContent: "center",
+				gap: "2px",
+			}}
+		>
+			<Handle
+				type="target"
+				position={Position.Top}
+				style={{ opacity: 0, pointerEvents: "none" }}
+			/>
+			<div
+				style={{
+					fontSize: "11px",
+					fontWeight: 600,
+					whiteSpace: "nowrap",
+					overflow: "hidden",
+					textOverflow: "ellipsis",
+				}}
+			>
+				第 {data.floorNo} 楼 · {data.role === "user" ? "你" : "叙事"}
+				{data.isHead ? " · 当前楼层" : ""}
+			</div>
+			<div
+				style={{
+					fontSize: "10px",
+					color: "var(--muted)",
+					whiteSpace: "nowrap",
+					overflow: "hidden",
+					textOverflow: "ellipsis",
+				}}
+			>
+				{(data.preview || "空楼层").slice(0, 18)}
+			</div>
+			<Handle
+				type="source"
+				position={Position.Bottom}
+				style={{ opacity: 0, pointerEvents: "none" }}
+			/>
+		</div>
+	);
+});
+
+const NODE_TYPES: NodeTypes = {
+	[STORY_DAG_NODE_TYPE]: StoryDagNodeCard,
+};
 
 export interface NextBranchDagDrawerProps {
 	readonly storyId: string;
@@ -40,7 +137,7 @@ export interface NextBranchDagDrawerProps {
 	readonly onRefreshStory?: () => void;
 }
 
-/** 交互式时空树 DAG 编辑器（懒加载）：缩放/平移 SVG、切支线、并排对比支线、节点重提取与中止。 */
+/** 王牌 ⑤ `@xyflow/react` + `@dagrejs/dagre` 满血时空树 DAG（懒加载隔离）：缩放/平移/搜索高亮/分支对比/节点重放。 */
 export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 	storyId,
 	open,
@@ -57,18 +154,11 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 	const [loadingTree, setLoadingTree] = useState(false);
 	const [treeError, setTreeError] = useState<string | null>(null);
 	const [selectedId, setSelectedId] = useState<string | null>(initialNodeId);
+	const [searchQuery, setSearchQuery] = useState("");
 	const [leftId, setLeftId] = useState("");
 	const [rightId, setRightId] = useState("");
 	const [compareOpen, setCompareOpen] = useState(initialMode === "compare");
-	const [zoom, setZoom] = useState(1);
-	const [pan, setPan] = useState({ x: 0, y: 0 });
-	const [panning, setPanning] = useState(false);
-	const panStartRef = useRef<{
-		readonly x: number;
-		readonly y: number;
-		readonly ox: number;
-		readonly oy: number;
-	} | null>(null);
+	const flowRef = useRef<ReactFlowInstance<StoryDagFlowNode> | null>(null);
 
 	useOverlay({
 		id: "next-branch-dag-drawer",
@@ -93,7 +183,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 			const nextSel =
 				initialNodeId ?? loaded.headNodeId ?? loaded.nodes.at(-1)?.id ?? null;
 			setSelectedId(nextSel);
-			const pair = defaultComparePair(loaded, nextSel);
+			const pair = findDefaultComparePair(loaded, nextSel);
 			setLeftId(pair.leftId);
 			setRightId(pair.rightId);
 		};
@@ -121,15 +211,57 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 		};
 	}, [open, storyId, initialNodeId, initialMode, initialTree]);
 
-	const graph = useMemo(() => (tree ? buildDagLayout(tree) : null), [tree]);
-	const selectedNode: DagLayoutNode | null = useMemo(() => {
+	const graph = useMemo(
+		() =>
+			tree ? buildDagreFlowGraph(tree, { selectedId, searchQuery }) : null,
+		[tree, selectedId, searchQuery],
+	);
+
+	const selectedNode: DagFlowNodeData | null = useMemo(() => {
 		if (!graph || graph.nodes.length === 0) return null;
 		return (
-			graph.nodes.find((n) => n.id === selectedId) ?? graph.nodes[0] ?? null
+			(selectedId ? graph.metaById.get(selectedId) : undefined) ??
+			graph.nodes[0]?.data ??
+			null
 		);
 	}, [graph, selectedId]);
 
+	const handleSearchChange = useCallback(
+		(nextQuery: string) => {
+			setSearchQuery(nextQuery);
+			if (!tree) return;
+			const trimmed = nextQuery.trim();
+			if (!trimmed) return;
+			const preview = buildDagreFlowGraph(tree, {
+				selectedId,
+				searchQuery: trimmed,
+			});
+			const firstMatch = preview.matchIds[0];
+			if (firstMatch) {
+				setSelectedId(firstMatch);
+				void flowRef.current?.fitView({
+					nodes: preview.matchIds.map((id) => ({ id })),
+					padding: 0.25,
+					duration: 200,
+				});
+			}
+		},
+		[selectedId, tree],
+	);
+
+	const handleZoomIn = useCallback(() => {
+		void flowRef.current?.zoomIn({ duration: 150 });
+	}, []);
+	const handleZoomOut = useCallback(() => {
+		void flowRef.current?.zoomOut({ duration: 150 });
+	}, []);
+	const handleResetView = useCallback(() => {
+		void flowRef.current?.fitView({ padding: 0.2, duration: 200 });
+	}, []);
+
 	if (!open) return null;
+
+	const hasSearch = searchQuery.trim().length > 0;
 
 	return (
 		<div
@@ -161,9 +293,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 							type="button"
 							className="next-btn"
 							data-testid={NEXT_TESTIDS.branchDagZoomOutBtn}
-							onClick={() =>
-								setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))
-							}
+							onClick={handleZoomOut}
 						>
 							缩小
 						</button>
@@ -171,9 +301,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 							type="button"
 							className="next-btn"
 							data-testid={NEXT_TESTIDS.branchDagZoomInBtn}
-							onClick={() =>
-								setZoom((z) => Math.min(2, Number((z + 0.2).toFixed(2))))
-							}
+							onClick={handleZoomIn}
 						>
 							放大
 						</button>
@@ -181,10 +309,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 							type="button"
 							className="next-btn"
 							data-testid={NEXT_TESTIDS.branchDagResetViewBtn}
-							onClick={() => {
-								setZoom(1);
-								setPan({ x: 0, y: 0 });
-							}}
+							onClick={handleResetView}
 						>
 							重置视图
 						</button>
@@ -198,6 +323,37 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 					</div>
 				</div>
 
+				<div className="next-row" style={{ gap: "6px", alignItems: "center" }}>
+					<input
+						type="search"
+						className="next-input"
+						style={{ flex: 1 }}
+						aria-label="搜索时空树节点"
+						placeholder="搜索节点文本、角色或楼号高亮定位…"
+						value={searchQuery}
+						data-testid={NEXT_TESTIDS.branchDagSearchInput}
+						onChange={(e) => handleSearchChange(e.target.value)}
+					/>
+					{hasSearch ? (
+						<>
+							<span
+								className="next-badge next-badge-accent"
+								data-testid={NEXT_TESTIDS.branchDagSearchCount}
+							>
+								匹配 {graph?.matchIds.length ?? 0} / {graph?.nodes.length ?? 0}
+							</span>
+							<button
+								type="button"
+								className="next-btn next-btn-ghost"
+								data-testid={NEXT_TESTIDS.branchDagSearchClearBtn}
+								onClick={() => setSearchQuery("")}
+							>
+								清空
+							</button>
+						</>
+					) : null}
+				</div>
+
 				{loadingTree ? <p className="next-muted">正在加载时空树…</p> : null}
 				{treeError ? (
 					<div className="next-dag-alert" role="alert">
@@ -208,86 +364,38 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 				{graph ? (
 					<div
 						className="next-dag-canvas-wrap"
-						data-panning={panning ? "true" : undefined}
-						onPointerDown={(e) => {
-							if ((e.target as Element)?.closest?.("[data-dag-node='1']"))
-								return;
-							setPanning(true);
-							panStartRef.current = {
-								x: e.clientX,
-								y: e.clientY,
-								ox: pan.x,
-								oy: pan.y,
-							};
-						}}
-						onPointerMove={(e) => {
-							if (!panStartRef.current) return;
-							setPan({
-								x: panStartRef.current.ox + (e.clientX - panStartRef.current.x),
-								y: panStartRef.current.oy + (e.clientY - panStartRef.current.y),
-							});
-						}}
-						onPointerUp={() => {
-							setPanning(false);
-							panStartRef.current = null;
-						}}
+						style={{ height: "340px" }}
+						data-flow-engine="xyflow"
+						data-testid={NEXT_TESTIDS.branchDagSvg}
 					>
-						<svg
-							className="next-dag-svg"
-							viewBox={`0 0 ${graph.width} ${graph.height}`}
-							data-testid={NEXT_TESTIDS.branchDagSvg}
+						<div
+							style={{ width: "100%", height: "100%" }}
+							data-testid={NEXT_TESTIDS.branchDagFlowWrap}
 						>
-							<title>时空树分支图</title>
-							<g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-								{graph.edges.map((edge) => {
-									const midY = (edge.y1 + edge.y2) / 2;
-									return (
-										<path
-											key={edge.id}
-											className="next-dag-edge"
-											data-active={edge.isActivePath ? "true" : undefined}
-											d={`M ${edge.x1} ${edge.y1} C ${edge.x1} ${midY}, ${edge.x2} ${midY}, ${edge.x2} ${edge.y2}`}
-										/>
-									);
-								})}
-								{graph.nodes.map((node) => (
-									<g
-										key={node.id}
-										className="next-dag-node"
-										data-dag-node="1"
-										data-head={node.isHead ? "true" : undefined}
-										data-active-path={node.isActivePath ? "true" : undefined}
-										data-selected={
-											selectedNode?.id === node.id ? "true" : undefined
-										}
-										data-testid={`${NEXT_TESTIDS.branchDagNodePrefix}${node.id}`}
-										transform={`translate(${node.x}, ${node.y})`}
-										onClick={() => setSelectedId(node.id)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter" || e.key === " ") {
-												e.preventDefault();
-												setSelectedId(node.id);
-											}
-										}}
-									>
-										<rect
-											className="next-dag-node-rect"
-											width={DAG_NODE_W}
-											height={DAG_NODE_H}
-											rx={8}
-										/>
-										<text className="next-dag-node-title" x={10} y={18}>
-											第 {node.floorNo} 楼 ·{" "}
-											{node.role === "user" ? "你" : "叙事"}
-											{node.isHead ? " · 当前楼层" : ""}
-										</text>
-										<text className="next-dag-node-sub" x={10} y={34}>
-											{(node.preview || "空楼层").slice(0, 14)}
-										</text>
-									</g>
-								))}
-							</g>
-						</svg>
+							<ReactFlowProvider>
+								<ReactFlow
+									nodes={graph.nodes}
+									edges={graph.edges}
+									nodeTypes={NODE_TYPES}
+									fitView
+									fitViewOptions={{ padding: 0.2 }}
+									minZoom={0.35}
+									maxZoom={2.2}
+									nodesDraggable={false}
+									nodesConnectable={false}
+									elementsSelectable
+									proOptions={{ hideAttribution: true }}
+									onInit={(instance) => {
+										flowRef.current = instance;
+									}}
+									onNodeClick={(_event, node) => {
+										setSelectedId(node.id);
+									}}
+								>
+									<Background gap={18} size={1} color="var(--line)" />
+								</ReactFlow>
+							</ReactFlowProvider>
+						</div>
 					</div>
 				) : null}
 
@@ -316,7 +424,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 									data-testid={NEXT_TESTIDS.branchDagSwitchBtn}
 									disabled={selectedNode.isHead}
 									onClick={() => {
-										const nextId = selectedNode.id;
+										const nextId = selectedNode.nodeId;
 										onSelectHead(nextId);
 										setTree((prev) =>
 											prev ? { ...prev, headNodeId: nextId } : prev,
@@ -329,7 +437,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 									type="button"
 									className="next-btn"
 									data-testid={NEXT_TESTIDS.branchDagCompareLeftBtn}
-									onClick={() => setLeftId(selectedNode.id)}
+									onClick={() => setLeftId(selectedNode.nodeId)}
 								>
 									设为支线 A
 								</button>
@@ -337,7 +445,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 									type="button"
 									className="next-btn"
 									data-testid={NEXT_TESTIDS.branchDagCompareRightBtn}
-									onClick={() => setRightId(selectedNode.id)}
+									onClick={() => setRightId(selectedNode.nodeId)}
 								>
 									设为支线 B
 								</button>
@@ -373,7 +481,7 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 										className="next-btn next-btn-primary"
 										disabled={replay.replayState.phase === "running"}
 										data-testid={NEXT_TESTIDS.branchDagReplayBtn}
-										onClick={() => void replay.startReplay(selectedNode.id)}
+										onClick={() => void replay.startReplay(selectedNode.nodeId)}
 									>
 										{replay.replayState.phase === "running"
 											? "提取中…"
@@ -413,10 +521,8 @@ export const NextBranchDagDrawer = memo(function NextBranchDagDrawer({
 								style={{ justifyContent: "space-between" }}
 							>
 								<span className="next-muted">
-									对比支线：A（第{" "}
-									{graph.nodes.find((n) => n.id === leftId)?.floorNo ?? "?"}{" "}
-									楼） vs B（第{" "}
-									{graph.nodes.find((n) => n.id === rightId)?.floorNo ?? "?"}{" "}
+									对比支线：A（第 {graph.metaById.get(leftId)?.floorNo ?? "?"}{" "}
+									楼） vs B（第 {graph.metaById.get(rightId)?.floorNo ?? "?"}{" "}
 									楼）
 								</span>
 								<button

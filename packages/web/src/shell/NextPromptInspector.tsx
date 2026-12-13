@@ -1,8 +1,9 @@
-import type {
-	ContextDetailBlock,
-	ContextDetailDroppedItem,
-	ContextReinjectItem,
-	NodeContextDetailView,
+import {
+	type ContextDetailBlock,
+	type ContextDetailDroppedItem,
+	type ContextReinjectItem,
+	type NodeContextDetailView,
+	SSE_EVENT_NAMES,
 } from "@dramaticer/protocol";
 import { memo, useCallback, useEffect, useState } from "react";
 import { api } from "../api";
@@ -15,14 +16,23 @@ export interface NextPromptInspectorProps {
 	readonly nodeId: string | null;
 	readonly initialDetail?: NodeContextDetailView | null;
 	readonly initialReinjects?: readonly ContextReinjectItem[];
+	/** 可选外部重 roll 回调（注入后由宿主接管流式刷新）；未提供时直接调用 `api.streamRegenerate`。 */
+	readonly onRerollWithReinject?: (
+		nodeId: string,
+		pinnedSegmentIds: readonly string[],
+	) => Promise<void>;
+	/** `streamRegenerate` 完成后回调新落盘的楼层节点 ID，供工作台同步主视图。 */
+	readonly onRerolled?: (newNodeId: string) => void;
 }
 
-/** W1-M3 `CompiledTurnIR` 检视器与 `dropped` 单轮补注面板（仅位于「检视器」签内）。 */
+/** 王牌 ③ `CompiledTurnIR` 检视器与一键「记忆手术刀」（勾选钉选 dropped 片段并带钉选重 roll 本楼）。 */
 export const NextPromptInspector = memo(function NextPromptInspector({
 	storyId,
 	nodeId,
 	initialDetail,
 	initialReinjects,
+	onRerollWithReinject,
+	onRerolled,
 }: NextPromptInspectorProps) {
 	const toast = useToast();
 	const [detail, setDetail] = useState<NodeContextDetailView | null>(
@@ -31,8 +41,16 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 	const [queued, setQueued] = useState<readonly ContextReinjectItem[]>(
 		initialReinjects ?? initialDetail?.queuedReinjects ?? [],
 	);
+	const [pinnedIds, setPinnedIds] = useState<ReadonlySet<string>>(
+		() => new Set(),
+	);
 	const [loading, setLoading] = useState(false);
 	const [busyId, setBusyId] = useState<string | null>(null);
+	const [rerolling, setRerolling] = useState(false);
+	const [rerollStatus, setRerollStatus] = useState<{
+		readonly tone: "ok" | "info" | "error";
+		readonly text: string;
+	} | null>(null);
 	const [errorText, setErrorText] = useState<string | null>(null);
 
 	const refresh = useCallback(async () => {
@@ -67,8 +85,17 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 		void refresh();
 	}, [initialDetail, initialReinjects, refresh]);
 
+	const togglePin = (segmentId: string) => {
+		setPinnedIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(segmentId)) next.delete(segmentId);
+			else next.add(segmentId);
+			return next;
+		});
+	};
+
 	const handleReinject = async (item: ContextDetailDroppedItem) => {
-		if (!storyId || busyId !== null) return;
+		if (!storyId || busyId !== null || rerolling) return;
 		setBusyId(item.segmentId);
 		try {
 			const resolvedContent = await resolveDroppedFullContent(storyId, item);
@@ -88,7 +115,7 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 	};
 
 	const handleCancelReinject = async (id: string) => {
-		if (!storyId || busyId !== null) return;
+		if (!storyId || busyId !== null || rerolling) return;
 		setBusyId(id);
 		try {
 			const res = await api.cancelContextReinject(storyId, id);
@@ -98,6 +125,85 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 			toast(err instanceof Error ? err.message : "取消补注失败");
 		} finally {
 			setBusyId(null);
+		}
+	};
+
+	const handleRerollWithPinned = async () => {
+		if (!storyId || !nodeId || rerolling || busyId !== null) return;
+		const droppedItems = detail?.dropped ?? [];
+		const selectedDropped = droppedItems.filter((item) =>
+			pinnedIds.has(item.segmentId),
+		);
+		const totalCount =
+			selectedDropped.filter(
+				(item) => !queued.some((q) => q.segmentId === item.segmentId),
+			).length + queued.length;
+		if (totalCount === 0) return;
+
+		setRerolling(true);
+		setRerollStatus({
+			tone: "info",
+			text: `正在钉选 ${totalCount} 条记忆并重新生成本楼…`,
+		});
+		try {
+			let latestQueue = queued;
+			for (const item of selectedDropped) {
+				if (latestQueue.some((q) => q.segmentId === item.segmentId)) continue;
+				const resolvedContent = await resolveDroppedFullContent(storyId, item);
+				const res = await api.reinjectContext(storyId, {
+					label: item.label,
+					segmentId: item.segmentId,
+					source: item.source,
+					...(resolvedContent !== undefined
+						? { content: resolvedContent }
+						: {}),
+				});
+				latestQueue = res.items;
+				setQueued(res.items);
+			}
+
+			const allPinnedSegIds = [
+				...new Set([
+					...selectedDropped.map((d) => d.segmentId),
+					...latestQueue.map((q) => q.segmentId ?? q.id),
+				]),
+			];
+
+			if (onRerollWithReinject) {
+				await onRerollWithReinject(nodeId, allPinnedSegIds);
+				setPinnedIds(new Set());
+				setRerollStatus({
+					tone: "ok",
+					text: `已带 ${allPinnedSegIds.length} 条钉选记忆触发重 roll`,
+				});
+				toast(`已带 ${allPinnedSegIds.length} 条钉选记忆重 roll 本楼`);
+				return;
+			}
+
+			let completedNodeId: string | null = null;
+			for await (const ev of api.streamRegenerate(nodeId)) {
+				if (ev.event === SSE_EVENT_NAMES.turnCompleted) {
+					completedNodeId = ev.data.node.id;
+					break;
+				}
+			}
+
+			setPinnedIds(new Set());
+			setQueued([]);
+			setRerollStatus({
+				tone: "ok",
+				text: completedNodeId
+					? `已完成带钉选重 roll（新楼层 ${completedNodeId}）`
+					: "已完成带钉选重 roll 本楼",
+			});
+			toast("已完成带钉选记忆重 roll 本楼");
+			if (completedNodeId) onRerolled?.(completedNodeId);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : "带钉选重 roll 本楼失败";
+			setRerollStatus({ tone: "error", text: msg });
+			toast(msg);
+		} finally {
+			setRerolling(false);
 		}
 	};
 
@@ -122,6 +228,13 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 				: acc,
 		-1,
 	);
+	const dropped = detail?.dropped ?? [];
+	const effectivePinCount =
+		dropped.filter(
+			(item) =>
+				pinnedIds.has(item.segmentId) &&
+				!queued.some((q) => q.segmentId === item.segmentId),
+		).length + queued.length;
 
 	return (
 		<div className="next-stack" data-testid={NEXT_TESTIDS.promptInspector}>
@@ -133,7 +246,7 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 				<button
 					type="button"
 					className="next-btn"
-					disabled={loading}
+					disabled={loading || rerolling}
 					onClick={() => void refresh()}
 				>
 					{loading ? "读取中…" : "刷新"}
@@ -258,32 +371,103 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 						className="next-stack"
 						data-testid={NEXT_TESTIDS.inspectorDroppedList}
 					>
-						<strong>被预算裁剪片段（dropped · {detail.dropped.length}）</strong>
-						{detail.dropped.length === 0 ? (
+						<div
+							className="next-row"
+							style={{
+								justifyContent: "space-between",
+								alignItems: "center",
+								flexWrap: "wrap",
+								gap: "6px",
+							}}
+						>
+							<strong>
+								记忆手术刀 · 被预算裁剪片段（dropped · {dropped.length}）
+							</strong>
+							<button
+								type="button"
+								className="next-btn next-btn-primary"
+								disabled={
+									!nodeId ||
+									rerolling ||
+									busyId !== null ||
+									effectivePinCount === 0
+								}
+								data-testid={NEXT_TESTIDS.inspectorRerollPinnedBtn}
+								onClick={() => void handleRerollWithPinned()}
+							>
+								{rerolling
+									? "重 roll 中…"
+									: `带钉选重 roll 本楼（${effectivePinCount}）`}
+							</button>
+						</div>
+						{rerollStatus ? (
+							<div
+								role={rerollStatus.tone === "error" ? "alert" : "status"}
+								className="next-card"
+								style={{
+									padding: "6px 10px",
+									borderColor:
+										rerollStatus.tone === "error"
+											? "var(--bad)"
+											: rerollStatus.tone === "ok"
+												? "var(--ok)"
+												: "var(--line-strong)",
+								}}
+								data-testid={NEXT_TESTIDS.inspectorRerollStatus}
+							>
+								{rerollStatus.text}
+							</div>
+						) : null}
+						{dropped.length === 0 ? (
 							<p className="next-muted">本轮无预算裁剪片段</p>
 						) : (
-							detail.dropped.map((item) => {
+							dropped.map((item) => {
 								const alreadyQueued = queued.some(
 									(q) => q.segmentId === item.segmentId,
 								);
+								const isPinned = alreadyQueued || pinnedIds.has(item.segmentId);
 								return (
 									<div
 										key={item.segmentId}
 										className="next-card next-stack"
-										style={{ padding: "8px 10px", gap: "6px" }}
+										style={{
+											padding: "8px 10px",
+											gap: "6px",
+											borderColor: isPinned ? "var(--cinnabar)" : undefined,
+										}}
 									>
 										<div
 											className="next-row"
-											style={{ justifyContent: "space-between" }}
+											style={{
+												justifyContent: "space-between",
+												gap: "8px",
+												alignItems: "center",
+											}}
 										>
-											<div>
-												<strong>{item.label}</strong>{" "}
+											<label
+												className="next-row"
+												style={{
+													gap: "6px",
+													cursor: "pointer",
+													minWidth: 0,
+													flex: 1,
+												}}
+											>
+												<input
+													type="checkbox"
+													checked={isPinned}
+													disabled={alreadyQueued || rerolling}
+													aria-label={`钉选「${item.label}」`}
+													data-testid={`${NEXT_TESTIDS.inspectorPinCheckPrefix}${item.segmentId}`}
+													onChange={() => togglePin(item.segmentId)}
+												/>
+												<strong>{item.label}</strong>
 												<span className="next-badge">{item.tokens} tok</span>
-											</div>
+											</label>
 											<button
 												type="button"
 												className="next-btn next-btn-primary"
-												disabled={busyId !== null || alreadyQueued}
+												disabled={busyId !== null || rerolling || alreadyQueued}
 												data-testid={`${NEXT_TESTIDS.inspectorReinjectBtnPrefix}${item.segmentId}`}
 												onClick={() => void handleReinject(item)}
 											>
@@ -332,7 +516,7 @@ export const NextPromptInspector = memo(function NextPromptInspector({
 							<button
 								type="button"
 								className="next-btn next-btn-ghost"
-								disabled={busyId !== null}
+								disabled={busyId !== null || rerolling}
 								data-testid={`${NEXT_TESTIDS.inspectorCancelReinjectPrefix}${item.id}`}
 								onClick={() => void handleCancelReinject(item.id)}
 							>
