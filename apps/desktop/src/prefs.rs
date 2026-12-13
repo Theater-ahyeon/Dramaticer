@@ -156,12 +156,20 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = env::temp_dir().join(format!(
+        let name = format!(
             "dramaticer-desktop-test-{tag}-{}-{stamp}",
             std::process::id()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        dir
+        );
+        let primary = env::temp_dir().join(&name);
+        if fs::create_dir_all(&primary).is_ok() {
+            return primary;
+        }
+        let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(name);
+        fs::create_dir_all(&fallback).expect("create test temp dir");
+        fallback
     }
 
     #[test]

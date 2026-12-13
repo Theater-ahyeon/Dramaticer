@@ -1,0 +1,154 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      skip_checks:
+        description: "Skip pnpm check before building release artifacts"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: ${{ !inputs.skip_checks }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm check
+      - run: pnpm --filter @dramaticer/web build && node packages/web/scripts/budget.mjs --dist packages/web/dist
+
+  desktop:
+    needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            targets: nsis,msi
+            artifact: desktop-windows
+          - os: macos-latest
+            targets: app,dmg
+            artifact: desktop-macos
+          - os: ubuntu-latest
+            targets: deb,appimage
+            artifact: desktop-linux
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop -> target
+      - name: Install Linux WebKit dependencies
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Package Desktop Installers & Portable Archive
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
+        run: |
+          node scripts/package-desktop.mjs --skip-build
+          updater_flag=""
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -n "${TAURI_UPDATER_PUBKEY:-}" ]; then
+            updater_flag="--updater"
+          fi
+          node scripts/package-desktop.mjs --installer $updater_flag --targets "${{ matrix.targets }}" --skip-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: |
+            dist-release/*.zip
+            dist-release/*.tar.gz
+            dist-release/*.exe
+            dist-release/*.msi
+            dist-release/*.dmg
+            dist-release/*.deb
+            dist-release/*.AppImage
+            dist-release/*.sig
+            dist-release/*.sha256
+          if-no-files-found: error
+
+  android:
+    needs: verify
+    if: ${{ !cancelled() && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - name: Build Offline Android APKs
+        run: node scripts/package-android.mjs --abi all --skip-build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: |
+            dist-release/*.apk
+            dist-release/*.apk.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [desktop, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Aggregate SHA256SUMS.txt
+        run: |
+          cat artifacts/*.sha256 | sort > artifacts/SHA256SUMS.txt
+      - name: Generate Updater Manifest (latest.json)
+        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_UPDATER_PUBKEY != '' }}
+        run: |
+          node scripts/package-desktop.mjs --updater-manifest artifacts --tag "${{ github.ref_name }}" --repo "${{ github.repository }}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          generate_release_notes: true

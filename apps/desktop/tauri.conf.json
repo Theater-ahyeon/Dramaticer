@@ -13,9 +13,33 @@
 		}
 	},
 	"bundle": {
-		"active": false,
-		"targets": "all",
+		"active": true,
+		"targets": ["nsis", "msi", "app", "dmg", "deb", "appimage"],
 		"createUpdaterArtifacts": false,
-		"icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.ico"]
+		"category": "RolePlayingGame",
+		"shortDescription": "Dramaticer AI 角色扮演叙事运行时",
+		"icon": [
+			"icons/32x32.png",
+			"icons/128x128.png",
+			"icons/icon.ico",
+			"icons/icon.png"
+		],
+		"windows": {
+			"webviewInstallMode": {
+				"type": "downloadBootstrapper",
+				"silent": true
+			},
+			"nsis": {
+				"installMode": "currentUser"
+			}
+		},
+		"fileAssociations": [
+			{
+				"ext": ["charx"],
+				"name": "CharX Character Card",
+				"description": "Dramaticer / CharX 角色卡包",
+				"mimeType": "application/zip"
+			}
+		]
 	}
 }

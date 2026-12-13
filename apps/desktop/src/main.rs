@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod prefs;
+mod safe_mode;
 mod sidecar;
 mod win_platform;
 mod window_state;
@@ -13,14 +14,18 @@ use std::time::{Duration, Instant};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{
-    LogicalSize, Manager, PhysicalPosition, Position, RunEvent, Size, Url, WebviewUrl,
-    WebviewWindowBuilder, WindowEvent,
+    DragDropEvent, LogicalSize, Manager, PhysicalPosition, Position, RunEvent, Size, Url,
+    WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 use prefs::{
     load_desktop_prefs, resolve_close_window_decision, save_desktop_prefs, CloseWindowDecision,
+};
+use safe_mode::{
+    append_safe_mode_query, begin_startup_and_check_safe_mode, build_file_drop_eval_script,
+    collect_cli_open_paths, mark_clean_shutdown,
 };
 use sidecar::{
     format_active_tasks_confirm_message, read_live_runtime_url, resolve_paths,
@@ -36,9 +41,21 @@ use window_state::{
 
 const MAIN_WINDOW_TITLE: &str = "Dramaticer";
 
+fn should_dispatch_cli_drop_on_page_load(event: PageLoadEvent, url: &Url) -> bool {
+    if !matches!(event, PageLoadEvent::Finished) {
+        return false;
+    }
+    let scheme = url.scheme();
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return false;
+    }
+    classify_navigation_url(url) == NavigationAction::AllowInApp
+}
+
 fn main() {
+    let cli_args: Vec<String> = env::args().collect();
     let headless_smoke = env::var("DRAMATICER_HEADLESS_SMOKE").as_deref() == Ok("1");
-    let paths = match resolve_paths() {
+    let mut paths = match resolve_paths() {
         Ok(p) => p,
         Err(msg) => {
             if !headless_smoke {
@@ -49,6 +66,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let cli_open_paths = collect_cli_open_paths(&cli_args);
 
     // 单实例锁：防止同一数据目录被重复打开写坏本地 SQLite。
     let _single_instance = match win_platform::SingleInstanceGuard::acquire(&paths.data_dir) {
@@ -72,6 +90,11 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    let safe_mode_env = env::var("DRAMATICER_SAFE_MODE").ok();
+    let safe_mode_decision =
+        begin_startup_and_check_safe_mode(&paths.data_dir, &cli_args, safe_mode_env.as_deref());
+    paths.safe_mode = safe_mode_decision.enabled;
 
     let wake_event = win_platform::WakeEventGuard::create(&paths.data_dir).map(Arc::new);
     let wake_event_for_setup = wake_event.clone();
@@ -110,7 +133,10 @@ fn main() {
 
     let app = tauri::Builder::default()
         .setup(move |app| {
-            let current_url = manager_for_setup.current_url();
+            let current_url = append_safe_mode_query(
+                &manager_for_setup.current_url(),
+                manager_for_setup.data_dir().exists() && safe_mode_decision.enabled,
+            );
             let parsed_url: Url = current_url
                 .parse()
                 .map_err(|e| format!("无效的服务地址：{e}"))?;
@@ -133,12 +159,31 @@ fn main() {
                 .collect();
             let restored = initial_window_state.clamped_to_monitors(&monitors);
 
+            let pending_cli_drop_script = Arc::new(Mutex::new(if cli_open_paths.is_empty() {
+                None
+            } else {
+                build_file_drop_eval_script(&cli_open_paths)
+            }));
+            let pending_cli_drop_for_load = Arc::clone(&pending_cli_drop_script);
+
             let mut win_builder =
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed_url))
                     .title(MAIN_WINDOW_TITLE)
                     .inner_size(f64::from(restored.width), f64::from(restored.height))
                     .min_inner_size(f64::from(MIN_WIN_WIDTH), f64::from(MIN_WIN_HEIGHT))
                     .visible(false)
+                    .on_page_load(move |webview_win, payload| {
+                        if !should_dispatch_cli_drop_on_page_load(payload.event(), payload.url()) {
+                            return;
+                        }
+                        if let Some(script) = pending_cli_drop_for_load
+                            .lock()
+                            .ok()
+                            .and_then(|mut g| g.take())
+                        {
+                            let _ = webview_win.eval(&script);
+                        }
+                    })
                     .on_navigation(|url| match classify_navigation_url(url) {
                         NavigationAction::AllowInApp => true,
                         NavigationAction::OpenExternal => {
@@ -321,9 +366,31 @@ fn main() {
                         }
                     }
                 }
+                WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) => {
+                    if let Some(script) = build_file_drop_eval_script(paths) {
+                        let _ = win_for_events.eval(&script);
+                    }
+                }
                 _ => {}
             });
 
+            if safe_mode_decision.enabled {
+                let reason = if safe_mode_decision.explicit_flag {
+                    "已通过启动参数/环境变量进入安全模式：已暂停自定义样式与非核心扩展，可在界面顶部横幅恢复默认配置。".to_string()
+                } else {
+                    format!(
+                        "检测到连续 {} 次异常退出，已自动进入崩溃安全模式：已暂停自定义样式与非核心扩展。",
+                        safe_mode_decision.consecutive_crashes
+                    )
+                };
+                if !headless_smoke {
+                    thread::spawn(move || {
+                        win_platform::show_warning_dialog("Dramaticer 安全模式", &reason);
+                    });
+                } else {
+                    eprintln!("[safe-mode] {reason}");
+                }
+            }
             if let Some(notice) = manager_for_setup.current_recovery_notice() {
                 if !headless_smoke {
                     thread::spawn(move || {
@@ -514,7 +581,37 @@ fn main() {
             if let Ok(guard) = tracker_for_exit.lock() {
                 save_window_state(&data_dir_for_exit, &guard.state);
             }
+            mark_clean_shutdown(&data_dir_for_exit);
             manager_for_exit.shutdown();
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_drop_only_dispatches_on_finished_in_app_http_load() {
+        let app_url = Url::parse("http://127.0.0.1:18787/").unwrap();
+        let blank_url = Url::parse("about:blank").unwrap();
+        let external_url = Url::parse("https://example.com/").unwrap();
+
+        assert!(should_dispatch_cli_drop_on_page_load(
+            PageLoadEvent::Finished,
+            &app_url
+        ));
+        assert!(!should_dispatch_cli_drop_on_page_load(
+            PageLoadEvent::Started,
+            &app_url
+        ));
+        assert!(!should_dispatch_cli_drop_on_page_load(
+            PageLoadEvent::Finished,
+            &blank_url
+        ));
+        assert!(!should_dispatch_cli_drop_on_page_load(
+            PageLoadEvent::Finished,
+            &external_url
+        ));
+    }
 }

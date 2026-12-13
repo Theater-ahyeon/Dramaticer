@@ -222,6 +222,44 @@ pub(crate) struct LaunchPaths {
     pub(crate) web_dir: PathBuf,
     pub(crate) docs_dir: PathBuf,
     pub(crate) data_dir: PathBuf,
+    pub(crate) safe_mode: bool,
+}
+
+pub(crate) fn resolve_runtime_dir_with(
+    exe_dir: &Path,
+    env_runtime_dir: Option<&str>,
+    node_name: &str,
+) -> PathBuf {
+    if let Some(custom) = env_runtime_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        return PathBuf::from(custom);
+    }
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    // 1. Windows 安装包与绿色便携版：可执行文件同级 `runtime/`
+    candidates.push(exe_dir.join("runtime"));
+    if let Some(parent) = exe_dir.parent() {
+        // 2. macOS `.app` 包：`Contents/MacOS/<exe>` -> `Contents/Resources/runtime`
+        candidates.push(parent.join("Resources").join("runtime"));
+        // 3. Linux `.deb` / AppImage (`.../bin/<exe>`)：`../lib/<pkg>/runtime`
+        for pkg_dir in ["Dramaticer", "dramaticer-desktop", "dramaticer"] {
+            candidates.push(parent.join("lib").join(pkg_dir).join("runtime"));
+        }
+        // 4. 本地开发态 (`target/release` -> `../../dist-release/runtime`)
+        if let Some(grand) = parent.parent() {
+            candidates.push(grand.join("dist-release").join("runtime"));
+        }
+    }
+    // 5. Linux 系统标准安装目录兜底
+    for pkg_dir in ["Dramaticer", "dramaticer-desktop", "dramaticer"] {
+        candidates.push(PathBuf::from("/usr/lib").join(pkg_dir).join("runtime"));
+    }
+
+    if let Some(found) = candidates.iter().find(|dir| dir.join(node_name).exists()) {
+        return found.clone();
+    }
+    if let Some(found) = candidates.iter().find(|dir| dir.exists()) {
+        return found.clone();
+    }
+    exe_dir.join("runtime")
 }
 
 pub(crate) fn resolve_paths() -> Result<LaunchPaths, String> {
@@ -231,22 +269,9 @@ pub(crate) fn resolve_paths() -> Result<LaunchPaths, String> {
         .ok_or_else(|| "无法获取程序所在目录".to_string())?
         .to_path_buf();
 
-    let runtime_dir = if let Ok(custom) = env::var("DRAMATICER_RUNTIME_DIR") {
-        PathBuf::from(custom)
-    } else {
-        let sibling = exe_dir.join("runtime");
-        if sibling.exists() {
-            sibling
-        } else {
-            exe_dir
-                .parent()
-                .and_then(Path::parent)
-                .map(|p| p.join("dist-release").join("runtime"))
-                .unwrap_or(sibling)
-        }
-    };
-
     let node_name = if cfg!(windows) { "node.exe" } else { "node" };
+    let env_runtime_dir = env::var("DRAMATICER_RUNTIME_DIR").ok();
+    let runtime_dir = resolve_runtime_dir_with(&exe_dir, env_runtime_dir.as_deref(), node_name);
     let node_exe = runtime_dir.join(node_name);
     let cli_js = runtime_dir
         .join("packages")
@@ -282,6 +307,7 @@ pub(crate) fn resolve_paths() -> Result<LaunchPaths, String> {
         web_dir,
         docs_dir,
         data_dir,
+        safe_mode: false,
     })
 }
 
@@ -626,6 +652,9 @@ fn start_sidecar_once(paths: &LaunchPaths, port: u16) -> Result<RunningSidecar, 
     let mut cmd = Command::new(&paths.node_exe);
     cmd.current_dir(&paths.runtime_dir)
         .env(SHUTDOWN_TOKEN_ENV, &shutdown_token);
+    if paths.safe_mode {
+        cmd.env("DRAMATICER_SAFE_MODE", "1");
+    }
     if env::var_os("NODE_USE_ENV_PROXY").is_none() {
         cmd.env("NODE_USE_ENV_PROXY", "1");
     }
@@ -1002,12 +1031,20 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let dir = env::temp_dir().join(format!(
+        let name = format!(
             "dramaticer-desktop-test-{tag}-{}-{stamp}",
             std::process::id()
-        ));
-        let _ = fs::create_dir_all(&dir);
-        dir
+        );
+        let primary = env::temp_dir().join(&name);
+        if fs::create_dir_all(&primary).is_ok() {
+            return primary;
+        }
+        let fallback = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("test-tmp")
+            .join(name);
+        fs::create_dir_all(&fallback).expect("create test temp dir");
+        fallback
     }
 
     #[test]
@@ -1314,5 +1351,81 @@ mod tests {
         assert_eq!(d4, WATCHDOG_MAX_BACKOFF);
         assert_eq!(d99, WATCHDOG_MAX_BACKOFF);
         assert!(d0 <= d1 && d1 <= d2 && d2 <= d3 && d3 <= d4 && d4 <= Duration::from_secs(3));
+    }
+
+    #[test]
+    fn resolves_runtime_dir_across_windows_macos_linux_and_dev_layouts() {
+        let root = make_temp_test_dir("runtime-layout");
+
+        // 1. 环境变量优先级最高
+        let custom_dir = root.join("custom-rt");
+        assert_eq!(
+            resolve_runtime_dir_with(
+                &root.join("win"),
+                Some(&custom_dir.to_string_lossy()),
+                "node.exe",
+            ),
+            custom_dir
+        );
+
+        // 2. Windows / 便携版：`exe_dir/runtime`
+        let win_exe_dir = root.join("win-bundle");
+        let win_rt = win_exe_dir.join("runtime");
+        fs::create_dir_all(&win_rt).unwrap();
+        fs::write(win_rt.join("node.exe"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime_dir_with(&win_exe_dir, None, "node.exe"),
+            win_rt
+        );
+
+        // 3. macOS `.app`：`Contents/MacOS` -> `Contents/Resources/runtime`
+        let mac_exe_dir = root.join("Dramaticer.app").join("Contents").join("MacOS");
+        let mac_rt = root
+            .join("Dramaticer.app")
+            .join("Contents")
+            .join("Resources")
+            .join("runtime");
+        fs::create_dir_all(&mac_exe_dir).unwrap();
+        fs::create_dir_all(&mac_rt).unwrap();
+        fs::write(mac_rt.join("node"), b"").unwrap();
+        // 空的同级 runtime 不应遮蔽真实 Resources/runtime
+        fs::create_dir_all(mac_exe_dir.join("runtime")).unwrap();
+        assert_eq!(resolve_runtime_dir_with(&mac_exe_dir, None, "node"), mac_rt);
+
+        // 4. Linux `.deb` / AppImage：`.../bin` -> `.../lib/Dramaticer/runtime`
+        let linux_exe_dir = root.join("usr").join("bin");
+        let linux_rt = root.join("usr").join("lib").join("Dramaticer").join("runtime");
+        fs::create_dir_all(&linux_exe_dir).unwrap();
+        fs::create_dir_all(&linux_rt).unwrap();
+        fs::write(linux_rt.join("node"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime_dir_with(&linux_exe_dir, None, "node"),
+            linux_rt
+        );
+
+        // 5. Linux 小写包目录兼容：`.../lib/dramaticer-desktop/runtime`
+        let linux2_exe_dir = root.join("alt").join("bin");
+        let linux2_rt = root
+            .join("alt")
+            .join("lib")
+            .join("dramaticer-desktop")
+            .join("runtime");
+        fs::create_dir_all(&linux2_exe_dir).unwrap();
+        fs::create_dir_all(&linux2_rt).unwrap();
+        fs::write(linux2_rt.join("node"), b"").unwrap();
+        assert_eq!(
+            resolve_runtime_dir_with(&linux2_exe_dir, None, "node"),
+            linux2_rt
+        );
+
+        // 6. 本地开发态：`target/release` -> `../../dist-release/runtime`
+        let dev_exe_dir = root.join("repo").join("target").join("release");
+        let dev_rt = root.join("repo").join("dist-release").join("runtime");
+        fs::create_dir_all(&dev_exe_dir).unwrap();
+        fs::create_dir_all(&dev_rt).unwrap();
+        fs::write(dev_rt.join("node"), b"").unwrap();
+        assert_eq!(resolve_runtime_dir_with(&dev_exe_dir, None, "node"), dev_rt);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

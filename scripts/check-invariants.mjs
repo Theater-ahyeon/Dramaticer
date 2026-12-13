@@ -1442,6 +1442,22 @@ if (!ts) {
 
 	// G6: I4 database-level immutability + NodesPort signature + SQL normalization scan.
 	const FORBIDDEN_NODES_METHOD_RE = /^(update|delete|remove|replace|mutate)|raw/i;
+	const STORY_PURGE_FILE = "packages/core/src/store/repos/story-purge.ts";
+	const storyPurgeFull = join(root, ...STORY_PURGE_FILE.split("/"));
+	if (existsSync(storyPurgeFull)) {
+		const purgeText = readFileSync(storyPurgeFull, "utf8");
+		if (
+			!/INSERT\s+OR\s+IGNORE\s+INTO\s+story_purge_guard/i.test(purgeText) ||
+			!/DELETE\s+FROM\s+stories\s+WHERE\s+id\s*=\s*\?/i.test(purgeText) ||
+			!/DELETE\s+FROM\s+story_purge_guard\s+WHERE\s+story_id\s*=\s*\?/i.test(purgeText) ||
+			!/\.transaction\s*\([\s\S]*\.immediate\s*\(/.test(purgeText)
+		) {
+			fail(
+				"G6",
+				`${STORY_PURGE_FILE} must guard story-level nodes purge with story_purge_guard inside an immediate transaction deleting stories`,
+			);
+		}
+	}
 	const FORBIDDEN_NODES_SQL = [
 		{ name: "UPDATE nodes", re: /\bUPDATE\s+(?:OR\s+\w+\s+)?nodes\b/i },
 		{ name: "INSERT OR REPLACE INTO nodes", re: /\bINSERT\s+OR\s+REPLACE\s+INTO\s+nodes\b/i },
@@ -1565,6 +1581,15 @@ if (!ts) {
 			const norm = rawText.replace(/\s+/g, " ");
 			for (const pat of FORBIDDEN_NODES_SQL) {
 				if (pat.re.test(norm)) {
+					if (
+						r === STORY_PURGE_FILE &&
+						pat.name === "DELETE FROM nodes" &&
+						/^\s*DELETE\s+FROM\s+nodes\s+WHERE\s+story_id\s*=\s*\?\s*;?\s*$/i.test(
+							norm,
+						)
+					) {
+						continue;
+					}
 					fail("G6", `${r} contains forbidden SQL "${pat.name}" on immutable nodes table`);
 				}
 			}
