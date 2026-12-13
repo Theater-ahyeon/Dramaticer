@@ -76,6 +76,11 @@ function createCleanFixtureRoot(): string {
 		"packages/server/src/routes-common.ts",
 		"export function toBadRequest(error: unknown, path: string) {\n\tif (isCasConflictError(error)) return 409;\n\tif (isReplayConflictError(error)) return 409;\n\treturn path;\n}\n",
 	);
+	writeFixtureFile(
+		dir,
+		"packages/server/src/turns.ts",
+		"export class TurnCoordinator {\n\tisStoryBusy(storyId: string): boolean {\n\t\treturn this.hasActiveStoryTask(storyId);\n\t}\n\thasAnyActive(): boolean {\n\t\treturn this.replay.hasAnyActive() || this.correct.hasAnyActive();\n\t}\n}\n",
+	);
 	return dir;
 }
 
@@ -252,6 +257,39 @@ const rebuilt = { role: message.role, content };
 		).toBe(true);
 		expect(
 			rConflict.failures.some((f: string) => f.includes("toBadRequest")),
+		).toBe(true);
+
+		// 10. 服务端路由手写局部 TurnCoordinator 并发判断
+		const badTurns = createCleanFixtureRoot();
+		writeFixtureFile(
+			badTurns,
+			"packages/server/src/routes-sync.ts",
+			"export const busy = (o: any) => o.turns.replay.hasAnyActive() || o.turns.isActive('s1');\n",
+		);
+		writeFixtureFile(
+			badTurns,
+			"packages/server/src/turns.ts",
+			"export class TurnCoordinator {\n\tisStoryBusy(storyId: string): boolean {\n\t\treturn false;\n\t}\n\thasAnyActive(): boolean {\n\t\treturn false;\n\t}\n}\n",
+		);
+		const rTurns = checkAgentHygiene(badTurns);
+		expect(rTurns.ok).toBe(false);
+		expect(
+			rTurns.failures.some((f: string) =>
+				f.includes("turns.replay.hasAnyActive("),
+			),
+		).toBe(true);
+		expect(
+			rTurns.failures.some((f: string) => f.includes("turns.isActive(")),
+		).toBe(true);
+		expect(
+			rTurns.failures.some((f: string) =>
+				f.includes("TurnCoordinator.hasAnyActive()"),
+			),
+		).toBe(true);
+		expect(
+			rTurns.failures.some((f: string) =>
+				f.includes("TurnCoordinator.isStoryBusy()"),
+			),
 		).toBe(true);
 	});
 

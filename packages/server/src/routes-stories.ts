@@ -300,33 +300,11 @@ export async function handleStory(
 			for (const worker of options.backgroundWorkers ?? []) {
 				await worker.pause({ abortInFlight: true });
 			}
-			const activeTurn = options.turns.getActiveStatus(target.id);
-			if (activeTurn.active && activeTurn.runId !== null) {
-				await options.turns.abortTurn(
-					target.id,
-					activeTurn.runId,
-					new Error("故事正在永久删除"),
-				);
-			}
-			if (options.turns.replay.isActive(target.id)) {
-				await options.turns.replay.abortSession(
-					target.id,
-					"active",
-					new Error("故事正在永久删除"),
-				);
-			}
-			if (options.turns.correct.isActive(target.id)) {
-				await options.turns.correct.abortSession(
-					target.id,
-					"active",
-					new Error("故事正在永久删除"),
-				);
-			}
-			if (
-				options.turns.isActive(target.id) ||
-				options.turns.replay.isActive(target.id) ||
-				options.turns.correct.isActive(target.id)
-			) {
+			await options.turns.abortAllStoryTasks(
+				target.id,
+				new Error("故事正在永久删除"),
+			);
+			if (options.turns.hasActiveStoryTask(target.id)) {
 				throw new HttpError(
 					409,
 					"conflict",

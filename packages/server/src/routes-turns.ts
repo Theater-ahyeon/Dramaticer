@@ -452,16 +452,14 @@ export async function handleNodeCorrect(
 			error instanceof Error ? error.message : "选中的片段不合法",
 		);
 	}
-	if (
-		options.turns.isActive(node.storyId) ||
-		options.turns.isStoryLocked(node.storyId)
-	) {
+	if (options.turns.isStoryBusy(node.storyId)) {
 		throw new HttpError(
 			409,
 			"conflict",
-			options.turns.isStoryLocked(node.storyId)
-				? "当前故事正在执行独占维护操作，无法开始选区重写"
-				: "当前故事仍在生成楼层，无法开始选区重写",
+			options.turns.describeBusyConflict(
+				node.storyId,
+				"当前故事正忙，无法开始选区重写",
+			),
 		);
 	}
 	const runtime = await options.runtime.get(node.storyId);
@@ -474,9 +472,10 @@ export async function handleNodeCorrect(
 		throw new HttpError(
 			409,
 			"conflict",
-			options.turns.isStoryLocked(node.storyId)
-				? "当前故事正在执行独占维护操作，无法开始选区重写"
-				: "当前故事已有正在进行的回合或选区重写任务",
+			options.turns.describeBusyConflict(
+				node.storyId,
+				"当前故事已有正在进行的回合或选区重写任务",
+			),
 		);
 	}
 	stream.emit("correct.started", {

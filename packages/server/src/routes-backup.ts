@@ -249,8 +249,6 @@ export async function handleBackupRoute(
 			}
 			if (
 				options.turns.hasAnyActive() ||
-				options.turns.replay.hasAnyActive() ||
-				options.turns.correct.hasAnyActive() ||
 				options.assistantRuns.hasAnyActive() ||
 				(options.worldsmithRuns?.activeCount() ?? 0) > 0
 			) {
@@ -446,8 +444,6 @@ export async function handleBackupRoute(
 		}
 		if (
 			options.turns.hasAnyActive() ||
-			options.turns.replay.hasAnyActive() ||
-			options.turns.correct.hasAnyActive() ||
 			options.assistantRuns.hasAnyActive() ||
 			(options.worldsmithRuns?.activeCount() ?? 0) > 0
 		) {

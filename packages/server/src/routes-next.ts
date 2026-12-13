@@ -218,22 +218,18 @@ export async function handleNextStoryRoute(
 		if (!headMeta.some((node) => node.id === startNodeId)) {
 			throw fieldError("startNodeId", "起始楼层不在当前分支路径上");
 		}
-		if (options.turns.isStoryLocked(storyId)) {
+		if (options.turns.isStoryBusy(storyId)) {
 			throw new HttpError(
 				409,
 				"conflict",
-				"当前故事正在执行独占维护操作，请稍后再重放后台结算",
+				options.turns.describeBusyConflict(
+					storyId,
+					"当前故事正忙，请稍后再重放后台结算",
+				),
 			);
 		}
 		if (options.store.getActiveStagingReplay(storyId) !== null) {
 			throw new HttpError(409, "conflict", "后台重放正在进行中，请稍后再试");
-		}
-		if (body.mode === "llm" && options.turns.isActive(storyId)) {
-			throw new HttpError(
-				409,
-				"conflict",
-				"当前正在生成回复，请稍后再重放后台结算",
-			);
 		}
 		if (body.mode === "deterministic") {
 			options.store.tryCreateSafetySnapshot("replay", {
@@ -283,9 +279,10 @@ export async function handleNextStoryRoute(
 			throw new HttpError(
 				409,
 				"conflict",
-				options.turns.isActive(storyId)
-					? "当前正在生成回复，请稍后再重放后台结算"
-					: "后台重放正在进行中，请稍后再试",
+				options.turns.describeBusyConflict(
+					storyId,
+					"后台重放正在进行中，请稍后再试",
+				),
 			);
 		}
 		options.store.tryCreateSafetySnapshot("replay", {

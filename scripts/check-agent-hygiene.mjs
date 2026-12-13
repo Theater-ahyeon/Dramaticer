@@ -60,6 +60,10 @@ const CONFLICT_ERROR_DOMAIN_ALLOWLIST = new Set([
 	"packages/core/src/domain/replay.ts",
 	"packages/core/src/domain/cas.ts",
 ]);
+const HAND_ROLLED_TURN_GUARD_RE =
+	/\bturns\.(?:replay|correct)\.(?:isActive|hasAnyActive)\s*\(/g;
+const PARTIAL_TURN_BUSY_CHECK_RE =
+	/\bturns\.(?:isActive|isStoryLocked)\s*\(/g;
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -460,6 +464,62 @@ function checkServerConflictErrorDiscipline(root, failures) {
 	}
 }
 
+function checkTurnCoordinatorRouteDiscipline(root, failures) {
+	const serverSrcDir = join(root, "packages", "server", "src");
+	if (!existsSync(serverSrcDir)) {
+		failures.push("TurnCoordinator 并发门禁被检目录缺失：packages/server/src");
+		return;
+	}
+	const routeFiles = walkFiles(serverSrcDir, TS_FILE_RE).filter((full) =>
+		/^packages\/server\/src\/routes-/.test(toPosixRel(root, full)),
+	);
+	for (const full of routeFiles) {
+		const rel = toPosixRel(root, full);
+		const text = readFileSync(full, "utf8");
+		for (const match of text.matchAll(HAND_ROLLED_TURN_GUARD_RE)) {
+			failures.push(
+				`${rel} 手写局部并发检查 "${match[0]}"；请统一改用 turns.isStoryBusy / turns.hasActiveStoryTask / turns.hasAnyActive / turns.abortAllStoryTasks`,
+			);
+		}
+		for (const match of text.matchAll(PARTIAL_TURN_BUSY_CHECK_RE)) {
+			failures.push(
+				`${rel} 在路由中直接调用局部状态 "${match[0]}" 易遗漏 replay/correct/exclusiveLock；请改用 turns.isStoryBusy / turns.hasActiveStoryTask / turns.describeBusyConflict`,
+			);
+		}
+	}
+
+	const turnsPath = join(serverSrcDir, "turns.ts");
+	if (!existsSync(turnsPath)) {
+		failures.push("TurnCoordinator 并发门禁被检文件缺失：packages/server/src/turns.ts");
+		return;
+	}
+	const turnsText = readFileSync(turnsPath, "utf8");
+	const hasActiveMatch = turnsText.match(
+		/\bhasAnyActive\s*\(\s*\)\s*:\s*boolean\s*\{[\s\S]*?\n\t\}/,
+	);
+	if (
+		!hasActiveMatch ||
+		!hasActiveMatch[0].includes("this.replay.hasAnyActive()") ||
+		!hasActiveMatch[0].includes("this.correct.hasAnyActive()")
+	) {
+		failures.push(
+			"packages/server/src/turns.ts 的 TurnCoordinator.hasAnyActive() 必须覆盖 foreground/replay/correct/exclusiveLocks 全部四态",
+		);
+	}
+	const isBusyMatch = turnsText.match(
+		/\bisStoryBusy\s*\([^)]*\)\s*:\s*boolean\s*\{[\s\S]*?\n\t\}/,
+	);
+	if (
+		!isBusyMatch ||
+		(!isBusyMatch[0].includes("hasActiveStoryTask") &&
+			!isBusyMatch[0].includes("this.correct.isActive"))
+	) {
+		failures.push(
+			"packages/server/src/turns.ts 的 TurnCoordinator.isStoryBusy() 必须覆盖 foreground/replay/correct/exclusiveLocks 全部四态",
+		);
+	}
+}
+
 /**
  * 运行 Agent 卫生、技能一致性、CI 完整性与实验防回归全量门禁。
  */
@@ -472,6 +532,7 @@ export function checkAgentHygiene(root) {
 	checkStPromptRegexSafety(root, failures);
 	checkTouchLifecycleAndNoResurrection(root, failures);
 	checkServerConflictErrorDiscipline(root, failures);
+	checkTurnCoordinatorRouteDiscipline(root, failures);
 	const { miniDomClassCount, testTypeEscapeCount } =
 		checkMiniDomAndTestEscapeRatchets(root, failures);
 	return {

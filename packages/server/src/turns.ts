@@ -138,17 +138,61 @@ export class TurnCoordinator {
 		return this.#exclusiveLocks.has(storyId);
 	}
 
-	/** 判断故事当前是否正在运行前台回合、后台重放或独占维护操作（供后台调度避让与互斥守卫共用）。 */
-	isStoryBusy(storyId: string): boolean {
+	/** 判断故事当前是否正在运行前台回合、后台重放或选区重写（不含独占维护锁，供独占锁内排空复核使用）。 */
+	hasActiveStoryTask(storyId: string): boolean {
 		return (
-			this.#exclusiveLocks.has(storyId) ||
 			this.#hub.isActive(storyId) ||
-			this.replay.isActive(storyId)
+			this.replay.isActive(storyId) ||
+			this.correct.isActive(storyId)
 		);
 	}
 
+	/** 判断故事当前是否正在运行前台回合、后台重放、选区重写或独占维护操作（供后台调度避让与互斥守卫共用）。 */
+	isStoryBusy(storyId: string): boolean {
+		return (
+			this.#exclusiveLocks.has(storyId) || this.hasActiveStoryTask(storyId)
+		);
+	}
+
+	/** 判断全局是否存在任意正在运行的前台回合、后台重放、选区重写或独占维护操作。 */
 	hasAnyActive(): boolean {
-		return this.#hub.hasAnyActive() || this.#exclusiveLocks.size > 0;
+		return (
+			this.#hub.hasAnyActive() ||
+			this.replay.hasAnyActive() ||
+			this.correct.hasAnyActive() ||
+			this.#exclusiveLocks.size > 0
+		);
+	}
+
+	/** 返回当前占用该故事的并发任务冲突文案，避免各路由手写不全的局部判忙分支。 */
+	describeBusyConflict(storyId: string, fallback: string): string {
+		if (this.#exclusiveLocks.has(storyId)) {
+			return "当前故事正在执行独占维护操作，请稍后再试";
+		}
+		if (this.replay.isActive(storyId)) {
+			return "后台重放正在进行中，请稍后再试";
+		}
+		if (this.correct.isActive(storyId)) {
+			return "当前故事正在执行选区重写，请稍后再试";
+		}
+		if (this.#hub.isActive(storyId)) {
+			return "当前正在生成回复，请稍后再试";
+		}
+		return fallback;
+	}
+
+	/** 依次中止并等待该故事当前活跃的前台回合、后台重放与选区重写会话。 */
+	async abortAllStoryTasks(storyId: string, reason: Error): Promise<void> {
+		const activeTurn = this.#hub.getStatus(storyId);
+		if (activeTurn.active && activeTurn.runId !== null) {
+			await this.#hub.abortTurn(storyId, activeTurn.runId, reason);
+		}
+		if (this.replay.isActive(storyId)) {
+			await this.replay.abortSession(storyId, "active", reason);
+		}
+		if (this.correct.isActive(storyId)) {
+			await this.correct.abortSession(storyId, "active", reason);
+		}
 	}
 
 	/**
@@ -175,7 +219,7 @@ export class TurnCoordinator {
 		storyId: string,
 		options?: BeginActiveTurnOptions,
 	): ActiveTurnSession | null {
-		if (this.#exclusiveLocks.has(storyId) || this.replay.isActive(storyId)) {
+		if (this.isStoryBusy(storyId)) {
 			return null;
 		}
 		const session = this.#hub.begin(storyId, options);
@@ -190,7 +234,7 @@ export class TurnCoordinator {
 	}
 
 	begin(storyId: string): TurnTicket | null {
-		if (this.#exclusiveLocks.has(storyId) || this.replay.isActive(storyId)) {
+		if (this.isStoryBusy(storyId)) {
 			return null;
 		}
 		const session = this.#hub.begin(storyId);
@@ -202,7 +246,7 @@ export class TurnCoordinator {
 		};
 	}
 
-	/** 原子校验前台回合与排他维护锁后开启后台重放会话，封堵跨 await 的 TOCTOU 窗口。 */
+	/** 原子校验四态互斥后开启后台重放会话，封堵跨 await 的 TOCTOU 窗口。 */
 	beginReplay(
 		storyId: string,
 		options: BeginDetachedStreamOptions<ReplaySessionMeta>,
@@ -210,18 +254,18 @@ export class TurnCoordinator {
 		BackgroundReplaySseEventMap,
 		ReplaySessionMeta
 	> | null {
-		if (this.#exclusiveLocks.has(storyId) || this.#hub.isActive(storyId)) {
+		if (this.isStoryBusy(storyId)) {
 			return null;
 		}
 		return this.replay.begin(storyId, options);
 	}
 
-	/** 原子校验前台回合与排他维护锁后开启选区重写会话，封堵跨 await 的 TOCTOU 窗口。 */
+	/** 原子校验四态互斥后开启选区重写会话，封堵跨 await 的 TOCTOU 窗口。 */
 	beginCorrect(
 		storyId: string,
 		options: BeginDetachedStreamOptions<CorrectSessionMeta>,
 	): DetachedStreamSession<NodeCorrectSseEventMap, CorrectSessionMeta> | null {
-		if (this.#exclusiveLocks.has(storyId) || this.#hub.isActive(storyId)) {
+		if (this.isStoryBusy(storyId)) {
 			return null;
 		}
 		return this.correct.begin(storyId, options);
@@ -469,9 +513,7 @@ export async function handleTurnStream(
 		throw new HttpError(
 			409,
 			"conflict",
-			options.turns.replay.isActive(storyId)
-				? "后台重放正在进行中，请稍后再试"
-				: "这个故事正在生成上一轮回复",
+			options.turns.describeBusyConflict(storyId, "这个故事正在生成上一轮回复"),
 		);
 	}
 	let userNodeId: string | null = null;
@@ -594,9 +636,7 @@ export async function handleRetryStream(
 		throw new HttpError(
 			409,
 			"conflict",
-			options.turns.replay.isActive(storyId)
-				? "后台重放正在进行中，请稍后再试"
-				: "这个故事正在生成上一轮回复",
+			options.turns.describeBusyConflict(storyId, "这个故事正在生成上一轮回复"),
 		);
 	}
 	await streamTurn({
@@ -660,9 +700,7 @@ export async function handleRegenerateStream(
 		throw new HttpError(
 			409,
 			"conflict",
-			options.turns.replay.isActive(storyId)
-				? "后台重放正在进行中，请稍后再试"
-				: "这个故事正在生成上一轮回复",
+			options.turns.describeBusyConflict(storyId, "这个故事正在生成上一轮回复"),
 		);
 	}
 	await streamTurn({

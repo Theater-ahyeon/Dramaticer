@@ -164,11 +164,7 @@ export async function handleSyncRoute(
 
 	if (action === "apply-delta") {
 		requireMethod(method, ["POST"]);
-		if (
-			options.turns.hasAnyActive() ||
-			options.turns.replay.hasAnyActive() ||
-			options.turns.correct.hasAnyActive()
-		) {
+		if (options.turns.hasAnyActive()) {
 			throw new HttpError(
 				409,
 				"conflict",
