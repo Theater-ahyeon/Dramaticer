@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { ChannelsUpdateRequest, ChannelsView } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,143 +20,6 @@ import {
 } from "../src/shell/channels-helpers";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/settings" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => true,
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) {
-		throw new Error(`找不到元素 data-testid="${testId}"`);
-	}
-	return found;
-}
-
-function queryTestId(root: MiniNode, testId: string): MiniElement | null {
-	try {
-		return byTestId(root, testId);
-	} catch {
-		return null;
-	}
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onClick) {
-			onClick({
-				target: el,
-				currentTarget: el,
-				preventDefault: () => {},
-				stopPropagation: () => {},
-			});
-		} else {
-			el.dispatchEvent({ type: "click" });
-		}
-		await Promise.resolve();
-	});
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onChange) {
-			onChange({ target: el, currentTarget: el });
-		} else {
-			el.dispatchEvent({ type: "change" });
-		}
-		await Promise.resolve();
-	});
-}
-
-async function toggleCheckbox(
-	el: MiniElement,
-	checked: boolean,
-): Promise<void> {
-	await act(async () => {
-		el.checked = checked;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onChange) {
-			onChange({ target: el, currentTarget: el });
-		}
-		await Promise.resolve();
-	});
-}
 
 const EMPTY_CHANNELS: ChannelsView = {
 	channels: [],
@@ -255,11 +117,6 @@ describe("W0-M1 渠道管理 CRUD、模型拉取与首次运行引导向导", ()
 	});
 
 	it("支持新增渠道、保存密钥（不回显）、拉取并筛选模型、调整回落顺序、保存配置与连通测试", async () => {
-		const dom = installMiniDom();
-		const container = dom.doc.createElement("div");
-		dom.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		const saveKeySpy = vi
 			.spyOn(api, "saveChannelKey")
 			.mockResolvedValue(undefined);
@@ -323,105 +180,111 @@ describe("W0-M1 渠道管理 CRUD、模型拉取与首次运行引导向导", ()
 		});
 		vi.spyOn(api, "getChannels").mockResolvedValue(SEEDED_CHANNELS);
 
-		try {
-			const onChannelsChange = vi.fn();
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextSettingsChannelsSection
-							channels={SEEDED_CHANNELS}
-							onChannelsChange={onChannelsChange}
-						/>
-					</ToastProvider>,
-				);
-			});
+		const onChannelsChange = vi.fn();
+		const { container } = render(
+			<ToastProvider>
+				<NextSettingsChannelsSection
+					channels={SEEDED_CHANNELS}
+					onChannelsChange={onChannelsChange}
+				/>
+			</ToastProvider>,
+		);
 
-			// 1. 添加 OpenAI 渠道
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.channelsTemplateSelect),
-				"openai",
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.channelsAddBtn));
-			expect(byTestId(container, NEXT_TESTIDS.channelsIdInput).value).toBe(
-				"openai",
-			);
+		// 1. 添加 OpenAI 渠道
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.channelsTemplateSelect), {
+			target: { value: "openai" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.channelsAddBtn));
+		expect(
+			(screen.getByTestId(NEXT_TESTIDS.channelsIdInput) as HTMLInputElement)
+				.value,
+		).toBe("openai");
 
-			// 2. 保存密钥并清空输入，确保不回显明文
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.channelsKeyInput),
-				"sk-secret-openai-999",
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.channelsSaveKeyBtn));
+		// 2. 保存密钥并清空输入，确保不回显明文
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.channelsKeyInput), {
+			target: { value: "sk-secret-openai-999" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.channelsSaveKeyBtn));
+		await waitFor(() => {
 			expect(saveKeySpy).toHaveBeenCalledWith(
 				"DRAMATICER_KEY_OPENAI",
 				"sk-secret-openai-999",
 			);
-			expect(byTestId(container, NEXT_TESTIDS.channelsKeyInput).value).toBe("");
-			expect(container.textContent).not.toContain("sk-secret-openai-999");
 			expect(
-				byTestId(container, NEXT_TESTIDS.channelsKeyStatus).textContent,
-			).toContain("密钥已加密保存");
+				(screen.getByTestId(NEXT_TESTIDS.channelsKeyInput) as HTMLInputElement)
+					.value,
+			).toBe("");
+		});
+		expect(container.textContent).not.toContain("sk-secret-openai-999");
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.channelsKeyStatus).textContent,
+		).toContain("密钥已加密保存");
 
-			// 3. 拉取远端模型并筛选选择
-			await clickEl(byTestId(container, NEXT_TESTIDS.channelsFetchModelsBtn));
-			const openaiTpl = CHANNEL_PROVIDER_TEMPLATES.find(
-				(t) => t.id === "openai",
-			);
+		// 3. 拉取远端模型并筛选选择
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.channelsFetchModelsBtn));
+		const openaiTpl = CHANNEL_PROVIDER_TEMPLATES.find((t) => t.id === "openai");
+		await waitFor(() => {
 			expect(listModelsSpy).toHaveBeenCalledWith({
 				api: "openai-completions",
 				baseUrl: openaiTpl?.baseUrl,
 				apiKeyEnv: "DRAMATICER_KEY_OPENAI",
 			});
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.channelsModelSearchInput),
-				"gpt-4o",
-			);
-			const picker = byTestId(container, NEXT_TESTIDS.channelsModelPicker);
-			expect(picker.options.map((o) => o.value)).toEqual([
-				"gpt-4o",
-				"gpt-4o-mini",
-			]);
-			await changeEl(picker, "gpt-4o");
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.channelsUtilityModelInput),
-				"gpt-4o-mini",
-			);
+		});
+		fireEvent.change(
+			screen.getByTestId(NEXT_TESTIDS.channelsModelSearchInput),
+			{
+				target: { value: "gpt-4o" },
+			},
+		);
+		const picker = screen.getByTestId(
+			NEXT_TESTIDS.channelsModelPicker,
+		) as HTMLSelectElement;
+		expect([...picker.options].map((o) => o.value)).toEqual([
+			"gpt-4o",
+			"gpt-4o-mini",
+		]);
+		fireEvent.change(picker, { target: { value: "gpt-4o" } });
+		fireEvent.change(
+			screen.getByTestId(NEXT_TESTIDS.channelsUtilityModelInput),
+			{
+				target: { value: "gpt-4o-mini" },
+			},
+		);
 
-			// 4. 调整回落顺序，使 openai 排在首位
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.channelsFallbackUpPrefix}openai`),
-			);
+		// 4. 调整回落顺序，使 openai 排在首位
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.channelsFallbackUpPrefix}openai`),
+		);
 
-			// 5. 停用再启用，并保存配置
-			const enabledToggle = byTestId(
-				container,
-				NEXT_TESTIDS.channelsEnabledToggle,
-			);
-			await toggleCheckbox(enabledToggle, false);
-			await toggleCheckbox(enabledToggle, true);
-			await clickEl(byTestId(container, NEXT_TESTIDS.channelsSaveBtn));
+		// 5. 停用再启用，并保存配置
+		const enabledToggle = screen.getByTestId(
+			NEXT_TESTIDS.channelsEnabledToggle,
+		) as HTMLInputElement;
+		fireEvent.click(enabledToggle);
+		expect(enabledToggle.checked).toBe(false);
+		fireEvent.click(enabledToggle);
+		expect(enabledToggle.checked).toBe(true);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.channelsSaveBtn));
+		await waitFor(() => {
 			expect(updateChannelsSpy).toHaveBeenCalledTimes(1);
-			const savedReq = updateChannelsSpy.mock.calls[0]?.[0];
-			expect(savedReq?.models.main?.id).toBe("gpt-4o");
-			expect(savedReq?.models.background?.id).toBe("gpt-4o-mini");
-			expect(savedReq?.models.main?.channels).toEqual(["openai", "deepseek"]);
 			expect(onChannelsChange).toHaveBeenCalled();
+		});
+		const savedReq = updateChannelsSpy.mock.calls[0]?.[0];
+		expect(savedReq?.models.main?.id).toBe("gpt-4o");
+		expect(savedReq?.models.background?.id).toBe("gpt-4o-mini");
+		expect(savedReq?.models.main?.channels).toEqual(["openai", "deepseek"]);
 
-			// 6. 连通测试
-			await clickEl(byTestId(container, NEXT_TESTIDS.channelsProbeBtn));
+		// 6. 连通测试
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.channelsProbeBtn));
+		await waitFor(() => {
 			expect(probeSpy).toHaveBeenCalledWith({
 				alias: "main",
 				channel: "openai",
 			});
-			const probeBox = byTestId(container, NEXT_TESTIDS.channelsProbeResult);
+			const probeBox = screen.getByTestId(NEXT_TESTIDS.channelsProbeResult);
 			expect(probeBox.getAttribute("data-probe-kind")).toBe("ok");
 			expect(probeBox.textContent).toContain("连通正常");
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			dom.restore();
-		}
+		});
 	});
 
 	it("连通测试诊断明确区分网络、鉴权 401/403、额度/限流 429 与流式中断", () => {
@@ -481,11 +344,6 @@ describe("W0-M1 渠道管理 CRUD、模型拉取与首次运行引导向导", ()
 		).toBe(true);
 		expect(isOnboardingNeeded(SEEDED_CHANNELS)).toBe(false);
 
-		const dom = installMiniDom();
-		const container = dom.doc.createElement("div");
-		dom.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		const saveKeySpy = vi
 			.spyOn(api, "saveChannelKey")
 			.mockResolvedValue(undefined);
@@ -513,82 +371,78 @@ describe("W0-M1 渠道管理 CRUD、模型拉取与首次运行引导向导", ()
 			},
 		});
 
-		try {
-			const onClose = vi.fn();
-			const onComplete = vi.fn();
-			const onPlayDemo = vi.fn();
+		const onClose = vi.fn();
+		const onComplete = vi.fn();
+		const onPlayDemo = vi.fn();
 
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider active>
-							<NextOnboardingWizard
-								open
-								channels={EMPTY_CHANNELS}
-								onClose={onClose}
-								onComplete={onComplete}
-								onPlayDemo={onPlayDemo}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
+		render(
+			<ToastProvider>
+				<OverlayStackProvider active>
+					<NextOnboardingWizard
+						open
+						channels={EMPTY_CHANNELS}
+						onClose={onClose}
+						onComplete={onComplete}
+						onPlayDemo={onPlayDemo}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-			// 可随时跳过并触发 0-LLM Demo
-			expect(
-				byTestId(container, NEXT_TESTIDS.wizardStepIndicator).textContent,
-			).toContain("选择服务商");
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardDemoBtn));
-			expect(onClose).toHaveBeenCalledTimes(1);
-			expect(onPlayDemo).toHaveBeenCalledTimes(1);
+		// 可随时跳过并触发 0-LLM Demo
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.wizardStepIndicator).textContent,
+		).toContain("选择服务商");
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardDemoBtn));
+		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onPlayDemo).toHaveBeenCalledTimes(1);
 
-			// 走完 3 步流程：Step 1 -> Step 2 -> Step 3 -> 完成
-			onClose.mockClear();
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.wizardProviderPrefix}deepseek`),
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardNextBtn));
-			expect(
-				byTestId(container, NEXT_TESTIDS.wizardStepIndicator).textContent,
-			).toContain("填入 API Key 与模型");
+		// 走完 3 步流程：Step 1 -> Step 2 -> Step 3 -> 完成
+		onClose.mockClear();
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.wizardProviderPrefix}deepseek`),
+		);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardNextBtn));
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.wizardStepIndicator).textContent,
+		).toContain("填入 API Key 与模型");
 
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.wizardKeyInput),
-				"sk-wizard-ds-1",
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardFetchModelsBtn));
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.wizardKeyInput), {
+			target: { value: "sk-wizard-ds-1" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardFetchModelsBtn));
+		await waitFor(() => {
 			expect(saveKeySpy).toHaveBeenCalledWith(
 				"DRAMATICER_KEY_DEEPSEEK",
 				"sk-wizard-ds-1",
 			);
 			expect(listModelsSpy).toHaveBeenCalled();
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardNextBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardNextBtn));
+		await waitFor(() => {
 			expect(updateChannelsSpy).toHaveBeenCalledTimes(1);
 			expect(
-				byTestId(container, NEXT_TESTIDS.wizardStepIndicator).textContent,
+				screen.getByTestId(NEXT_TESTIDS.wizardStepIndicator).textContent,
 			).toContain("测试连通并开始");
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardProbeBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardProbeBtn));
+		await waitFor(() => {
 			expect(probeSpy).toHaveBeenCalledWith({
 				alias: "main",
 				channel: "deepseek",
 			});
 			expect(
-				byTestId(container, NEXT_TESTIDS.wizardProbeResult).getAttribute(
-					"data-probe-kind",
-				),
+				screen
+					.getByTestId(NEXT_TESTIDS.wizardProbeResult)
+					.getAttribute("data-probe-kind"),
 			).toBe("ok");
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.wizardFinishBtn));
-			expect(onComplete).toHaveBeenCalledWith(SEEDED_CHANNELS);
-			expect(onClose).toHaveBeenCalled();
-			expect(queryTestId(container, NEXT_TESTIDS.wizardDialog)).not.toBeNull();
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			dom.restore();
-		}
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.wizardFinishBtn));
+		expect(onComplete).toHaveBeenCalledWith(SEEDED_CHANNELS);
+		expect(onClose).toHaveBeenCalled();
+		expect(screen.queryByTestId(NEXT_TESTIDS.wizardDialog)).not.toBeNull();
 	});
 });

@@ -3,6 +3,8 @@ import { deflateSync } from "node:zlib";
 
 const WRITER_PATH = "/writer/v1/chat/completions";
 const BACKGROUND_PATH = "/background/v1/chat/completions";
+const CAPTURE_REQUESTS_PATH = "/__capture/requests";
+const MAX_CAPTURED_REQUESTS = 200;
 const COMFY_PREFIX = "/comfy";
 const PNG_SIGNATURE = Buffer.from([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -618,6 +620,29 @@ export async function startFakeChannel(options = {}) {
 	const streamDelayMs = options.streamDelayMs ?? 0;
 	let comfyGeneration = 0;
 	const comfyJobs = new Map();
+	let captureSeq = 0;
+	const capturedRequests = [];
+	const recordCapturedRequest = (channel, reqPath, body) => {
+		captureSeq += 1;
+		capturedRequests.push({
+			seq: captureSeq,
+			channel,
+			path: reqPath,
+			capturedAt: new Date().toISOString(),
+			model: typeof body.model === "string" ? body.model : null,
+			temperature:
+				typeof body.temperature === "number" ? body.temperature : null,
+			maxTokens: typeof body.max_tokens === "number" ? body.max_tokens : null,
+			messages: Array.isArray(body.messages) ? body.messages : [],
+			rawBody: body,
+		});
+		if (capturedRequests.length > MAX_CAPTURED_REQUESTS) {
+			capturedRequests.splice(
+				0,
+				capturedRequests.length - MAX_CAPTURED_REQUESTS,
+			);
+		}
+	};
 	let backgroundRule = {
 		mode: "ok",
 		status: 402,
@@ -625,6 +650,36 @@ export async function startFakeChannel(options = {}) {
 		patterns: [],
 	};
 	const server = createServer((req, res) => {
+		const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+		if (reqUrl.pathname === CAPTURE_REQUESTS_PATH && req.method === "GET") {
+			const channelFilter = reqUrl.searchParams.get("channel");
+			const sinceSeqRaw = reqUrl.searchParams.get("sinceSeq");
+			const sinceSeq = sinceSeqRaw ? Number(sinceSeqRaw) : 0;
+			const filtered = capturedRequests.filter((entry) => {
+				if (channelFilter && entry.channel !== channelFilter) return false;
+				if (Number.isFinite(sinceSeq) && entry.seq <= sinceSeq) return false;
+				return true;
+			});
+			res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+			res.end(
+				JSON.stringify({
+					total: capturedRequests.length,
+					latestSeq: captureSeq,
+					requests: filtered,
+				}),
+			);
+			return;
+		}
+		if (
+			(reqUrl.pathname === CAPTURE_REQUESTS_PATH && req.method === "DELETE") ||
+			(reqUrl.pathname === `${CAPTURE_REQUESTS_PATH}/clear` &&
+				req.method === "POST")
+		) {
+			capturedRequests.length = 0;
+			res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+			res.end(JSON.stringify({ cleared: true, latestSeq: captureSeq }));
+			return;
+		}
 		if (req.url === "/__control/background" && req.method === "GET") {
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify(backgroundRule));
@@ -739,6 +794,7 @@ export async function startFakeChannel(options = {}) {
 		req.on("end", () => {
 			const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 			if (req.url === WRITER_PATH) {
+				recordCapturedRequest("writer", WRITER_PATH, body);
 				const userText = lastUserText(body);
 				if (systemText(body).includes("上下文压缩器")) {
 					streamText(
@@ -802,6 +858,7 @@ export async function startFakeChannel(options = {}) {
 				return;
 			}
 			if (req.url === BACKGROUND_PATH) {
+				recordCapturedRequest("background", BACKGROUND_PATH, body);
 				const floorRaw = targetFloorRaw(allUserText(body));
 				const shouldFail =
 					backgroundRule.mode === "fail-all" ||
@@ -843,6 +900,10 @@ export async function startFakeChannel(options = {}) {
 	return {
 		port: actualPort,
 		baseUrl: `http://${host}:${actualPort}`,
+		getCapturedRequests: () => [...capturedRequests],
+		clearCapturedRequests: () => {
+			capturedRequests.length = 0;
+		},
 		close: () =>
 			new Promise((resolve, reject) => {
 				server.close((error) => (error ? reject(error) : resolve()));

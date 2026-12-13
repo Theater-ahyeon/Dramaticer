@@ -12,8 +12,7 @@ import {
 	type WritingPresetDetailDto,
 	type WritingPresetListResponse,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,172 +41,6 @@ import { NextTopbarCapsule } from "../src/shell/NextTopbarCapsule";
 import { NextWorkbench, WORKBENCH_TABS } from "../src/shell/NextWorkbench";
 import { NextWorkbenchLoreTab } from "../src/shell/NextWorkbenchSlots";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const winListeners = new Map<string, Set<EventListener>>();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/stories/s-1" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		addEventListener: (type: string, fn: EventListener) => {
-			let set = winListeners.get(type);
-			if (!set) {
-				set = new Set();
-				winListeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: EventListener) => {
-			winListeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: (event: Record<string, unknown>) => {
-			const evt = {
-				...event,
-				defaultPrevented: false,
-				preventDefault() {
-					this.defaultPrevented = true;
-				},
-			};
-			const set = winListeners.get(String(event.type));
-			if (set) {
-				for (const fn of [...set]) fn(evt as unknown as Event);
-			}
-			return !evt.defaultPrevented;
-		},
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		win,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 data-testid="${testId}"`);
-	return found;
-}
-
-function queryTestId(root: MiniNode, testId: string): MiniElement | null {
-	try {
-		return byTestId(root, testId);
-	} catch {
-		return null;
-	}
-}
-
-function findFirstByClass(root: MiniNode, cls: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.className.split(/\s+/).includes(cls)
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 .${cls}`);
-	return found;
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onClick) {
-			onClick({
-				target: el,
-				currentTarget: el,
-				preventDefault: () => {},
-				stopPropagation: () => {},
-			});
-		} else {
-			el.dispatchEvent({ type: "click" });
-		}
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onChange) {
-			onChange({ target: el, currentTarget: el });
-		} else {
-			el.dispatchEvent({ type: "change" });
-		}
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-}
 
 const SAMPLE_SETTINGS: StorySettings = {
 	...DEFAULT_STORY_SETTINGS_VALUES,
@@ -455,7 +288,6 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 	});
 
 	it("顶栏聚合胶囊：切换模型、优先渠道、保存采样、套用预设与切换人设", async () => {
-		const env = installMiniDom();
 		const getChannelsSpy = vi
 			.spyOn(api, "getChannels")
 			.mockResolvedValue(SAMPLE_CHANNELS);
@@ -481,81 +313,84 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			.mockResolvedValue({ ...SAMPLE_SETTINGS, temperature: 0.72 });
 
 		const updatedRecords: StorySettings[] = [];
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextTopbarCapsule
+						storyId="s-1"
+						settings={SAMPLE_SETTINGS}
+						onSettingsUpdated={(next) => updatedRecords.push(next)}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider>
-							<NextTopbarCapsule
-								storyId="s-1"
-								settings={SAMPLE_SETTINGS}
-								onSettingsUpdated={(next) => updatedRecords.push(next)}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
-
-			await clickEl(byTestId(container, NEXT_TESTIDS.topbarCapsuleBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn));
+		await waitFor(() => {
 			expect(getChannelsSpy).toHaveBeenCalledTimes(1);
-			const popover = byTestId(container, NEXT_TESTIDS.topbarCapsulePopover);
-			expect(popover.getAttribute("data-overlay-open")).toBe("1");
+			expect(
+				screen
+					.getByTestId(NEXT_TESTIDS.topbarCapsulePopover)
+					.getAttribute("data-overlay-open"),
+			).toBe("1");
+		});
 
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.capsuleModelSelect),
-				"writer-b",
-			);
+		fireEvent.change(
+			await screen.findByTestId(NEXT_TESTIDS.capsuleModelSelect),
+			{
+				target: { value: "writer-b" },
+			},
+		);
+		await waitFor(() => {
 			expect(updateSettingsSpy).toHaveBeenCalledWith("s-1", {
 				model: "writer-b",
 			});
+		});
 
-			// 单故事作用域：仅展示只读通道信息，绝不调用全局 api.updateChannels() 篡改全局渠道
-			const readonlyChannel = byTestId(
-				container,
-				NEXT_TESTIDS.capsuleChannelReadonly,
-			);
-			expect(readonlyChannel.textContent).toContain("ch-primary");
-			expect(updateChannelsSpy).not.toHaveBeenCalled();
+		// 单故事作用域：仅展示只读通道信息，绝不调用全局 api.updateChannels() 篡改全局渠道
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.capsuleChannelReadonly).textContent,
+		).toContain("ch-primary");
+		expect(updateChannelsSpy).not.toHaveBeenCalled();
 
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.capsuleTempInput),
-				"0.65",
-			);
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.capsuleMaxTokensInput),
-				"4096",
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.capsuleSamplingSaveBtn));
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.capsuleTempInput), {
+			target: { value: "0.65" },
+		});
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.capsuleMaxTokensInput), {
+			target: { value: "4096" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.capsuleSamplingSaveBtn));
+		await waitFor(() => {
 			expect(updateSettingsSpy).toHaveBeenCalledWith("s-1", {
 				temperature: 0.65,
 				maxTokens: 4096,
 			});
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.capsulePresetApplyBtn));
+		const presetApplyBtn = screen.getByTestId(
+			NEXT_TESTIDS.capsulePresetApplyBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(presetApplyBtn.disabled).toBe(false);
+		});
+		fireEvent.click(presetApplyBtn);
+		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledWith("s-1", {
 				preset: SAMPLE_PRESET_DETAIL.rawJson,
 				name: "长篇悬疑预设",
 			});
 			expect(getSettingsSpy).toHaveBeenCalledWith("s-1");
+		});
 
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.capsulePersonaSelect),
-				"per-2",
-			);
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.capsulePersonaSelect), {
+			target: { value: "per-2" },
+		});
+		await waitFor(() => {
 			expect(updateSettingsSpy).toHaveBeenCalledWith("s-1", {
 				persona: "夜班电报员",
 			});
-			expect(updatedRecords.length).toBeGreaterThanOrEqual(4);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
+		expect(updatedRecords.length).toBeGreaterThanOrEqual(4);
 	});
 
 	it("手机端顶栏主按钮预算 <= 4 且胶囊/助手收拢到「更多」菜单", () => {
@@ -593,83 +428,58 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 	});
 
 	it("手机端点击「更多」中的顶栏胶囊后关闭更多菜单，胶囊浮层仍保持挂载与打开（回归 F1）", async () => {
-		const env = installMiniDom();
 		const getChannelsSpy = vi
 			.spyOn(api, "getChannels")
 			.mockResolvedValue(SAMPLE_CHANNELS);
 		vi.spyOn(api, "listPresets").mockResolvedValue(SAMPLE_PRESETS);
 		vi.spyOn(api, "listPersonas").mockResolvedValue(SAMPLE_PERSONAS);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<OverlayStackProvider active>
+					<NextPlayTopbar
+						storyId="s-1"
+						title="雾港来信"
+						canonInfo={null}
+						stageMode="book"
+						zenMode={false}
+						undoCount={0}
+						alertMessage={null}
+						isMobile
+						active
+						settings={SAMPLE_SETTINGS}
+						onToggleBranch={() => {}}
+						onSetStageMode={() => {}}
+						onToggleZen={() => {}}
+						onToggleTypo={() => {}}
+						onUndo={() => {}}
+						onToggleWorkbench={() => {}}
+						onOpenInspector={() => {}}
+						onOpenAssistant={() => {}}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider active>
-							<NextPlayTopbar
-								storyId="s-1"
-								title="雾港来信"
-								canonInfo={null}
-								stageMode="book"
-								zenMode={false}
-								undoCount={0}
-								alertMessage={null}
-								isMobile
-								active
-								settings={SAMPLE_SETTINGS}
-								onToggleBranch={() => {}}
-								onSetStageMode={() => {}}
-								onToggleZen={() => {}}
-								onToggleTypo={() => {}}
-								onUndo={() => {}}
-								onToggleWorkbench={() => {}}
-								onOpenInspector={() => {}}
-								onOpenAssistant={() => {}}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
+		expect(screen.queryByTestId(NEXT_TESTIDS.topbarCapsulePopover)).toBeNull();
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.topbarMoreBtn));
+		expect(screen.getByTestId(NEXT_TESTIDS.topbarMorePopover)).toBeTruthy();
 
-			expect(
-				queryTestId(container, NEXT_TESTIDS.topbarCapsulePopover),
-			).toBeNull();
-			await clickEl(byTestId(container, NEXT_TESTIDS.topbarMoreBtn));
-			expect(byTestId(container, NEXT_TESTIDS.topbarMorePopover)).toBeTruthy();
-
-			await clickEl(byTestId(container, NEXT_TESTIDS.topbarCapsuleBtn));
-			expect(queryTestId(container, NEXT_TESTIDS.topbarMorePopover)).toBeNull();
-			const capsulePopover = byTestId(
-				container,
-				NEXT_TESTIDS.topbarCapsulePopover,
-			);
-			expect(capsulePopover.getAttribute("data-overlay-open")).toBe("1");
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.topbarCapsuleBtn));
+		expect(screen.queryByTestId(NEXT_TESTIDS.topbarMorePopover)).toBeNull();
+		const capsulePopover = await screen.findByTestId(
+			NEXT_TESTIDS.topbarCapsulePopover,
+		);
+		expect(capsulePopover.getAttribute("data-overlay-open")).toBe("1");
+		await waitFor(() => {
 			expect(getChannelsSpy).toHaveBeenCalledTimes(1);
+		});
 
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					key: "Escape",
-					code: "Escape",
-					isComposing: false,
-				});
-			});
-			expect(
-				queryTestId(container, NEXT_TESTIDS.topbarCapsulePopover),
-			).toBeNull();
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		fireEvent.keyDown(window, { key: "Escape", code: "Escape" });
+		expect(screen.queryByTestId(NEXT_TESTIDS.topbarCapsulePopover)).toBeNull();
 	});
 
 	it("快捷指令栏：按故事 > 角色 > 全局排序、支持直接发送、填入写作台与斜杠命令", async () => {
-		const env = installMiniDom();
 		vi.spyOn(api, "listQuickReplies").mockResolvedValue(SAMPLE_QUICK_REPLIES);
 
 		const ordered = selectActiveQuickReplyItems(
@@ -694,167 +504,111 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		const pushed: string[] = [];
 		const assisted: (string | undefined)[] = [];
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<NextQuickReplyBar
+					storyId="s-1"
+					generating={false}
+					composerStore={composerStore}
+					onSend={(t) => sent.push(t)}
+					onQueue={(t) => queued.push(t)}
+					onPush={(p) => pushed.push(p)}
+					onOpenAssistant={(p) => assisted.push(p)}
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextQuickReplyBar
-							storyId="s-1"
-							generating={false}
-							composerStore={composerStore}
-							onSend={(t) => sent.push(t)}
-							onQueue={(t) => queued.push(t)}
-							onPush={(p) => pushed.push(p)}
-							onOpenAssistant={(p) => assisted.push(p)}
-						/>
-					</ToastProvider>,
-				);
-			});
+		const insertChip = await screen.findByTestId(
+			`${NEXT_TESTIDS.quickReplyChipPrefix}item-g-insert`,
+		);
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.quickReplyChipPrefix}item-other`),
+		).toBeNull();
 
-			expect(
-				queryTestId(
-					container,
-					`${NEXT_TESTIDS.quickReplyChipPrefix}item-other`,
-				),
-			).toBeNull();
+		fireEvent.click(insertChip);
+		expect(composerStore.getSnapshot().text).toBe("我放慢脚步环顾四周。");
+		expect(sent).toEqual([]);
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.quickReplyChipPrefix}item-g-insert`,
-				),
-			);
-			expect(composerStore.getSnapshot().text).toBe("我放慢脚步环顾四周。");
-			expect(sent).toEqual([]);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.quickReplyInsertPrefix}item-s-send`),
+		);
+		expect(composerStore.getSnapshot().text).toContain(
+			"你刚才说的账本在哪里？",
+		);
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.quickReplyInsertPrefix}item-s-send`,
-				),
-			);
-			expect(composerStore.getSnapshot().text).toContain(
-				"你刚才说的账本在哪里？",
-			);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.quickReplyChipPrefix}item-s-send`),
+		);
+		expect(sent).toEqual(["你刚才说的账本在哪里？"]);
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.quickReplyChipPrefix}item-s-send`),
-			);
-			expect(sent).toEqual(["你刚才说的账本在哪里？"]);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.quickReplyChipPrefix}item-s-push`),
+		);
+		expect(pushed).toEqual(["advance"]);
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.quickReplyChipPrefix}item-s-push`),
-			);
-			expect(pushed).toEqual(["advance"]);
-
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.quickReplyChipPrefix}item-g-assist`,
-				),
-			);
-			expect(assisted).toEqual(["检查最近伏笔"]);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.quickReplyChipPrefix}item-g-assist`),
+		);
+		expect(assisted).toEqual(["检查最近伏笔"]);
 	});
 
-	it("G7 Keep-Alive 守卫：Ctrl+Shift+A 仅在 active=true 时响应，且未打开过不挂载助手", async () => {
-		const env = installMiniDom();
+	it("G7 Keep-Alive 守卫：Ctrl+Shift+A 仅在 active=true 时响应，且未打开过不挂载助手", () => {
 		const toggleSpy = vi.fn();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const view = render(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextPlayModals
+						storyId="s-1"
+						active={false}
+						assistantOpen={false}
+						branchOpen={false}
+						typoOpen={false}
+						quickCard={null}
+						versionNode={null}
+						entityUnderlines
+						onCloseBranch={() => {}}
+						onCloseTypo={() => {}}
+						onToggleEntityUnderlines={() => {}}
+						onCloseQuickCard={() => {}}
+						onOpenMemory={() => {}}
+						onCloseVersion={() => {}}
+						onSelectHead={() => {}}
+						onToggleAssistant={toggleSpy}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider>
-							<NextPlayModals
-								storyId="s-1"
-								active={false}
-								assistantOpen={false}
-								branchOpen={false}
-								typoOpen={false}
-								quickCard={null}
-								versionNode={null}
-								entityUnderlines
-								onCloseBranch={() => {}}
-								onCloseTypo={() => {}}
-								onToggleEntityUnderlines={() => {}}
-								onCloseQuickCard={() => {}}
-								onOpenMemory={() => {}}
-								onCloseVersion={() => {}}
-								onSelectHead={() => {}}
-								onToggleAssistant={toggleSpy}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
+		fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyA" });
+		expect(toggleSpy).toHaveBeenCalledTimes(0);
 
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					ctrlKey: true,
-					shiftKey: true,
-					code: "KeyA",
-					isComposing: false,
-				});
-			});
-			expect(toggleSpy).toHaveBeenCalledTimes(0);
+		view.rerender(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextPlayModals
+						storyId="s-1"
+						active
+						assistantOpen={false}
+						branchOpen={false}
+						typoOpen={false}
+						quickCard={null}
+						versionNode={null}
+						entityUnderlines
+						onCloseBranch={() => {}}
+						onCloseTypo={() => {}}
+						onToggleEntityUnderlines={() => {}}
+						onCloseQuickCard={() => {}}
+						onOpenMemory={() => {}}
+						onCloseVersion={() => {}}
+						onSelectHead={() => {}}
+						onToggleAssistant={toggleSpy}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider>
-							<NextPlayModals
-								storyId="s-1"
-								active
-								assistantOpen={false}
-								branchOpen={false}
-								typoOpen={false}
-								quickCard={null}
-								versionNode={null}
-								entityUnderlines
-								onCloseBranch={() => {}}
-								onCloseTypo={() => {}}
-								onToggleEntityUnderlines={() => {}}
-								onCloseQuickCard={() => {}}
-								onOpenMemory={() => {}}
-								onCloseVersion={() => {}}
-								onSelectHead={() => {}}
-								onToggleAssistant={toggleSpy}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
-
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					ctrlKey: true,
-					shiftKey: true,
-					code: "KeyA",
-					isComposing: false,
-				});
-			});
-			expect(toggleSpy).toHaveBeenCalledTimes(1);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		fireEvent.keyDown(window, { ctrlKey: true, shiftKey: true, code: "KeyA" });
+		expect(toggleSpy).toHaveBeenCalledTimes(1);
 	});
 
 	it("工作台 5 签严格遵循 GLOSSARY 且支持故事设定快绑与打开助手按钮", async () => {
@@ -910,7 +664,6 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			expect(wbHtml).not.toContain(forbidden);
 		}
 
-		const env = installMiniDom();
 		vi.spyOn(api, "listPresets").mockResolvedValue(SAMPLE_PRESETS);
 		vi.spyOn(api, "getPreset").mockResolvedValue(SAMPLE_PRESET_DETAIL);
 		vi.spyOn(api, "listQuickReplies").mockResolvedValue(SAMPLE_QUICK_REPLIES);
@@ -925,49 +678,49 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			.mockResolvedValue(SAMPLE_QUICK_REPLIES.sets[0]);
 
 		const mutatedSpy = vi.fn();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<NextWorkbenchLoreTab
+					storyId="s-1"
+					storyTitle="雾港"
+					settings={SAMPLE_SETTINGS}
+					lore={null}
+					onChangeMode={() => {}}
+					onQuickRepliesMutated={mutatedSpy}
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextWorkbenchLoreTab
-							storyId="s-1"
-							storyTitle="雾港"
-							settings={SAMPLE_SETTINGS}
-							lore={null}
-							onChangeMode={() => {}}
-							onQuickRepliesMutated={mutatedSpy}
-						/>
-					</ToastProvider>,
-				);
-			});
-
-			await clickEl(byTestId(container, NEXT_TESTIDS.workbenchPresetApplyBtn));
+		const workbenchPresetBtn = (await screen.findByTestId(
+			NEXT_TESTIDS.workbenchPresetApplyBtn,
+		)) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(workbenchPresetBtn.disabled).toBe(false);
+		});
+		fireEvent.click(workbenchPresetBtn);
+		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledTimes(1);
 			expect(getSettingsSpy).toHaveBeenCalledWith("s-1");
+		});
 
-			await clickEl(
-				byTestId(container, NEXT_TESTIDS.workbenchQuickReplyBindBtn),
-			);
+		const workbenchQrBindBtn = screen.getByTestId(
+			NEXT_TESTIDS.workbenchQuickReplyBindBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(workbenchQrBindBtn.disabled).toBe(false);
+		});
+		fireEvent.click(workbenchQrBindBtn);
+		await waitFor(() => {
 			expect(updateQrSpy).toHaveBeenCalledWith("qr-global", {
 				scope: "story",
 				scopeId: "s-1",
 				enabled: true,
 			});
 			expect(mutatedSpy).toHaveBeenCalledTimes(1);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("四大资产工作室支持选择目标故事、作用域筛选与「绑定并应用到当前故事」", async () => {
-		const env = installMiniDom();
 		const store = createResourceStore({ defaultStaleTimeMs: 60_000 });
 		const studioApi: AssetsApi = createAssetsApi(new HttpTransport());
 
@@ -1023,6 +776,11 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		vi.spyOn(studioApi, "listStories").mockResolvedValue(stories);
 		vi.spyOn(studioApi, "listPresets").mockResolvedValue(SAMPLE_PRESETS);
 		vi.spyOn(studioApi, "getPreset").mockResolvedValue(SAMPLE_PRESET_DETAIL);
+		vi.spyOn(studioApi, "listQuickReplies").mockResolvedValue(
+			SAMPLE_QUICK_REPLIES,
+		);
+		vi.spyOn(studioApi, "listLoreLibraries").mockResolvedValue(loreRes);
+		vi.spyOn(studioApi, "listTextTransforms").mockResolvedValue(transformRes);
 		const applyPresetSpy = vi
 			.spyOn(studioApi, "applyStoryPreset")
 			.mockResolvedValue(SAMPLE_PRESET_APPLY_RESULT);
@@ -1051,10 +809,6 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			.spyOn(studioApi, "updateTextTransform")
 			.mockResolvedValue(transformRes.transforms[0]);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		const wrap = (node: React.ReactNode) => (
 			<MemoryRouter>
 				<StudioDepsContext.Provider value={{ api: studioApi, store }}>
@@ -1063,23 +817,37 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			</MemoryRouter>
 		);
 
-		try {
-			await act(async () => {
-				root.render(wrap(<PromptPresetStudio />));
+		const view = render(wrap(<PromptPresetStudio />));
+		const firstItem = () => {
+			const el = view.container.querySelector(".studio-item");
+			if (!el) throw new Error("找不到元素 .studio-item");
+			return el;
+		};
+
+		const clickEnabledBindBtn = async () => {
+			const btn = (await screen.findByTestId(
+				"studio-bind-story-btn",
+			)) as HTMLButtonElement;
+			await waitFor(() => {
+				expect(btn.disabled).toBe(false);
 			});
-			await clickEl(findFirstByClass(container, "studio-item"));
-			await clickEl(byTestId(container, "studio-bind-story-btn"));
+			fireEvent.click(btn);
+		};
+
+		fireEvent.click(firstItem());
+		await clickEnabledBindBtn();
+		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledWith(
 				"s-1",
 				expect.objectContaining({ name: "长篇悬疑预设" }),
 			);
+		});
 
-			await act(async () => {
-				root.render(wrap(<QuickRepliesStudio />));
-			});
-			expect(byTestId(container, "studio-scope-filter")).toBeTruthy();
-			await clickEl(findFirstByClass(container, "studio-item"));
-			await clickEl(byTestId(container, "studio-bind-story-btn"));
+		view.rerender(wrap(<QuickRepliesStudio />));
+		expect(screen.getByTestId("studio-scope-filter")).toBeTruthy();
+		fireEvent.click(firstItem());
+		await clickEnabledBindBtn();
+		await waitFor(() => {
 			expect(updateQrSpy).toHaveBeenCalledWith(
 				"qr-global",
 				expect.objectContaining({
@@ -1088,33 +856,28 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 					enabled: true,
 				}),
 			);
+		});
 
-			await act(async () => {
-				root.render(wrap(<LoreLibrariesStudio />));
-			});
-			await clickEl(findFirstByClass(container, "studio-item"));
-			await clickEl(byTestId(container, "studio-bind-story-btn"));
+		view.rerender(wrap(<LoreLibrariesStudio />));
+		fireEvent.click(firstItem());
+		await clickEnabledBindBtn();
+		await waitFor(() => {
 			expect(bindLoreSpy).toHaveBeenCalledWith("s-1", {
 				libraryId: "lore-1",
 				enabled: true,
 				priority: 0,
 			});
+		});
 
-			await act(async () => {
-				root.render(wrap(<TextTransformsStudio />));
-			});
-			expect(byTestId(container, "studio-scope-filter")).toBeTruthy();
-			await clickEl(findFirstByClass(container, "studio-item"));
-			await clickEl(byTestId(container, "studio-bind-story-btn"));
+		view.rerender(wrap(<TextTransformsStudio />));
+		expect(screen.getByTestId("studio-scope-filter")).toBeTruthy();
+		fireEvent.click(firstItem());
+		await clickEnabledBindBtn();
+		await waitFor(() => {
 			expect(updateTransformSpy).toHaveBeenCalledWith("tr-1", {
 				disabled: false,
 				ext: { storyIds: ["s-1"] },
 			});
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 });

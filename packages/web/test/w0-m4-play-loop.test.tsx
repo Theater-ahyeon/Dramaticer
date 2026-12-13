@@ -9,8 +9,8 @@ import {
 	type StorySandboxHostBootstrapView,
 	type TurnCompletedPayload,
 } from "@dramaticer/protocol";
-import { act, useEffect } from "react";
-import { createRoot } from "react-dom/client";
+import { act, render, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -35,79 +35,6 @@ import { executePlayTurnStream } from "../src/shell/play-controller";
 import { NEXT_TESTIDS } from "../src/shell/testids";
 import { createStoryUndoStack } from "../src/shell/undo-stack";
 import { usePlaySession } from "../src/shell/usePlaySession";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		Node: globalThis.Node,
-		matchMedia: globalThis.matchMedia,
-		getComputedStyle: globalThis.getComputedStyle,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const mediaStub = () => ({
-		matches: false,
-		media: "",
-		addEventListener: () => {},
-		removeEventListener: () => {},
-	});
-	const computedStyleStub = () => ({ getPropertyValue: () => "" });
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/stories/s-1/play" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => true,
-		matchMedia: mediaStub,
-		getComputedStyle: computedStyleStub,
-		setTimeout: globalThis.setTimeout.bind(globalThis),
-		clearTimeout: globalThis.clearTimeout.bind(globalThis),
-		requestAnimationFrame: (cb: (t: number) => void) =>
-			globalThis.setTimeout(() => cb(Date.now()), 0),
-		cancelAnimationFrame: (id: number) => globalThis.clearTimeout(id),
-		navigator: { userAgent: "vitest" },
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		HTMLElement: MiniElement,
-		Node: MiniNode,
-		matchMedia: mediaStub,
-		getComputedStyle: computedStyleStub,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function findElements(
-	root: MiniNode,
-	pred: (el: MiniElement) => boolean,
-): MiniElement[] {
-	const out: MiniElement[] = [];
-	const walk = (n: MiniNode) => {
-		if (n instanceof MiniElement && pred(n)) out.push(n);
-		for (const c of n.childNodes) walk(c);
-	};
-	walk(root);
-	return out;
-}
 
 const noop = () => {};
 
@@ -336,173 +263,126 @@ describe("W0-M4: 富文本楼层、思考流、多模态图片、真实 Swipe/�
 		);
 		expect(companionHtml).toBe("");
 
-		const env = installMiniDom();
-		try {
-			const bootstrapView: StorySandboxHostBootstrapView = {
-				storyId: "s-1",
-				enabled: true,
-				renderer: "st-card-sandbox",
-				characterName: "银麒",
-				permissions: [],
-				allowedDomainGroups: { media: [], cdn: [], api: [] },
-				grantedCapabilities: [],
-				allowDynamicEval: false,
-				bootNonce: "nonce-1",
-				headNodeId: "n-1",
-				headRevision: 1,
-				storageQuotaBytes: 65536,
-				mvuState: {},
-				nativeProjection: {},
-				floorsWindow: [],
-				loreEntries: [],
-				events: {},
-				vendorAssetUrls: {
-					jqueryJs: "/vendor/jquery.js",
-					lodashJs: "/vendor/lodash.js",
-					toastrJs: "/vendor/toastr.js",
-					toastrCss: "/vendor/toastr.css",
-				},
-				storyAssets: [],
-				inlineScripts: [],
-				storageSnapshot: { local: {}, session: {} },
-			};
-			vi.spyOn(api, "getStorySandboxHost").mockResolvedValue(bootstrapView);
-			vi.spyOn(api, "getStorySandbox").mockResolvedValue({
-				storyId: "s-1",
-				allowedDomains: [],
-				allowedDomainGroups: { media: [], cdn: [], api: [] },
-				detectedDomains: [],
-				detectedDomainSuggestions: [],
-				grantedCapabilities: [],
-				allowDynamicEval: false,
-				sandboxEnabled: true,
-				hasCardFrontend: true,
-				regexRuleCount: 0,
-				renderers: [],
-			});
+		const bootstrapView: StorySandboxHostBootstrapView = {
+			storyId: "s-1",
+			enabled: true,
+			renderer: "st-card-sandbox",
+			characterName: "银麒",
+			permissions: [],
+			allowedDomainGroups: { media: [], cdn: [], api: [] },
+			grantedCapabilities: [],
+			allowDynamicEval: false,
+			bootNonce: "nonce-1",
+			headNodeId: "n-1",
+			headRevision: 1,
+			storageQuotaBytes: 65536,
+			mvuState: {},
+			nativeProjection: {},
+			floorsWindow: [],
+			loreEntries: [],
+			events: {},
+			vendorAssetUrls: {
+				jqueryJs: "/vendor/jquery.js",
+				lodashJs: "/vendor/lodash.js",
+				toastrJs: "/vendor/toastr.js",
+				toastrCss: "/vendor/toastr.css",
+			},
+			storyAssets: [],
+			inlineScripts: [],
+			storageSnapshot: { local: {}, session: {} },
+		};
+		vi.spyOn(api, "getStorySandboxHost").mockResolvedValue(bootstrapView);
+		vi.spyOn(api, "getStorySandbox").mockResolvedValue({
+			storyId: "s-1",
+			allowedDomains: [],
+			allowedDomainGroups: { media: [], cdn: [], api: [] },
+			detectedDomains: [],
+			detectedDomainSuggestions: [],
+			grantedCapabilities: [],
+			allowDynamicEval: false,
+			sandboxEnabled: true,
+			hasCardFrontend: true,
+			regexRuleCount: 0,
+			renderers: [],
+		});
 
-			await import("../src/sandbox/StorySandboxHost");
-			const container = env.doc.createElement("div");
-			env.doc.body.appendChild(container);
-			const root = createRoot(container as unknown as Element);
+		await import("../src/sandbox/StorySandboxHost");
+		render(
+			<MemoryRouter initialEntries={["/stories/s-1/play"]}>
+				<ToastProvider>
+					<StorySandboxContextProvider storyId="s-1">
+						<NextHeavyCardSlot
+							storyId="s-1"
+							active={true}
+							open={true}
+							hasCardFrontend={true}
+							onClose={noop}
+						/>
+					</StorySandboxContextProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/stories/s-1/play"]}>
-						<ToastProvider>
-							<StorySandboxContextProvider storyId="s-1">
-								<NextHeavyCardSlot
-									storyId="s-1"
-									active={true}
-									open={true}
-									hasCardFrontend={true}
-									onClose={noop}
-								/>
-							</StorySandboxContextProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await new Promise((r) => setTimeout(r, 30));
-			});
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 30));
-			});
-
-			const hostNodes = findElements(
-				env.doc.body,
-				(el) => el.getAttribute("data-testid") === "story-sandbox-host",
-			);
-			expect(hostNodes.length).toBe(1);
-			const iframes = findElements(
-				env.doc.body,
-				(el) => el.tagName === "IFRAME",
-			);
-			expect(iframes.length).toBe(1);
-			expect(iframes[0]?.getAttribute("sandbox")).toBe("allow-scripts");
-			expect(iframes[0]?.getAttribute("sandbox")).not.toContain(
-				"allow-same-origin",
-			);
-
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		await waitFor(() => {
+			expect(
+				document.body.querySelectorAll('[data-testid="story-sandbox-host"]')
+					.length,
+			).toBe(1);
+			expect(document.body.querySelectorAll("iframe").length).toBe(1);
+		});
+		const iframe = document.body.querySelector("iframe");
+		expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts");
+		expect(iframe?.getAttribute("sandbox")).not.toContain("allow-same-origin");
 	});
 
 	it("楼层渲染器激活时按需懒加载 FloorFrame，严禁 allow-same-origin", async () => {
-		const env = installMiniDom();
-		try {
-			const aiNode: StoryPathNode = {
-				id: "n-render",
-				storyId: "s-1",
-				parentId: "n-u0",
-				role: "assistant",
-				raw: "原文保持不变",
-				createdAt: "2026-01-01T00:00:01Z",
-				images: [],
-			};
-			const floorRender: FloorRenderView = {
-				nodeId: "n-render",
-				renderer: "card-renderer",
-				name: "状态面板渲染器",
-				html: "<div class='card-panel'>HP: 100</div>",
-				script: null,
-				style: null,
-				permissions: [],
-				failures: [],
-			};
-			await import("../src/components/chat/FloorFrame");
-			const container = env.doc.createElement("div");
-			env.doc.body.appendChild(container);
-			const root = createRoot(container as unknown as Element);
+		const aiNode: StoryPathNode = {
+			id: "n-render",
+			storyId: "s-1",
+			parentId: "n-u0",
+			role: "assistant",
+			raw: "原文保持不变",
+			createdAt: "2026-01-01T00:00:01Z",
+			images: [],
+		};
+		const floorRender: FloorRenderView = {
+			nodeId: "n-render",
+			renderer: "card-renderer",
+			name: "状态面板渲染器",
+			html: "<div class='card-panel'>HP: 100</div>",
+			script: null,
+			style: null,
+			permissions: [],
+			failures: [],
+		};
+		await import("../src/components/chat/FloorFrame");
+		const { container } = render(
+			<MemoryRouter initialEntries={["/stories/s-1/play"]}>
+				<ToastProvider>
+					<StorySandboxContextProvider storyId="s-1">
+						<NextFloorList
+							{...makeFloorListProps({
+								nodes: [aiNode],
+								storyId: "s-1",
+								floorRendersById: new Map([["n-render", floorRender]]),
+							})}
+						/>
+					</StorySandboxContextProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/stories/s-1/play"]}>
-						<ToastProvider>
-							<StorySandboxContextProvider storyId="s-1">
-								<NextFloorList
-									{...makeFloorListProps({
-										nodes: [aiNode],
-										storyId: "s-1",
-										floorRendersById: new Map([["n-render", floorRender]]),
-									})}
-								/>
-							</StorySandboxContextProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await new Promise((r) => setTimeout(r, 30));
-			});
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 30));
-			});
-
-			const frameWrapper = findElements(
-				env.doc.body,
-				(el) =>
-					el.getAttribute("data-testid") ===
-					`${NEXT_TESTIDS.floorFramePrefix}n-render`,
-			);
-			expect(frameWrapper.length).toBe(1);
-			const iframes = findElements(
-				env.doc.body,
-				(el) => el.tagName === "IFRAME",
-			);
-			expect(iframes.length).toBe(1);
-			expect(iframes[0]?.getAttribute("sandbox")).toBe("allow-scripts");
-			expect(iframes[0]?.getAttribute("sandbox")).not.toContain(
-				"allow-same-origin",
-			);
-
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		await waitFor(() => {
+			expect(
+				container.querySelectorAll(
+					`[data-testid="${NEXT_TESTIDS.floorFramePrefix}n-render"]`,
+				).length,
+			).toBe(1);
+			expect(container.querySelectorAll("iframe").length).toBe(1);
+		});
+		const iframe = container.querySelector("iframe");
+		expect(iframe?.getAttribute("sandbox")).toBe("allow-scripts");
+		expect(iframe?.getAttribute("sandbox")).not.toContain("allow-same-origin");
 	});
 
 	it("executePlayTurnStream 上传图片附件并传 attachmentMediaIds（不转成 [附件:] 文本），addFloorCandidateAction 走 streamRegenerate 且支持行内切换候选", async () => {
@@ -751,179 +631,164 @@ describe("W0-M4: 富文本楼层、思考流、多模态图片、真实 Swipe/�
 	});
 
 	it("切换故事时立即中止在途 SSE 流并清空 streamingStore，绝不泄露旧 token 到新故事", async () => {
-		const env = installMiniDom();
-		try {
-			const makeBoot = (id: string): StoryBootstrapView => ({
-				story: {
-					id,
-					title: `故事-${id}`,
-					createdAt: "2026-01-01T00:00:00Z",
-					headNodeId: null,
-					headRevision: 0,
-				},
-				path: {
-					storyId: id,
-					headNodeId: null,
-					headRevision: 0,
-					nodes: [],
-					hasMore: false,
-				},
-				floors: { storyId: id, headNodeId: null, floors: [] },
-				activeTurn: {
-					storyId: id,
-					active: false,
-					status: "idle",
-					runId: null,
-					deepRunId: null,
-					userNodeId: null,
-					mode: null,
-					lastSeq: 0,
-					firstSeq: 0,
-					startedAt: null,
-					firstTokenMs: null,
-					finishedAt: null,
-				},
-				settings: {
-					storyId: id,
-					turnMode: "fast",
-					budgetTokens: 4096,
-					structuredOutput: "text-tags",
-					viewpoint: "third",
-					temperature: 0.7,
-					reasoning: "off",
-					imageConfig: DEFAULT_IMAGE_CONFIG,
-				} as unknown as StoryBootstrapView["settings"],
-				features: {
-					storyId: id,
-					profile: "next-gen-native",
-					switches: {},
-				} as unknown as StoryBootstrapView["features"],
-				plugins: {
-					storyId: id,
-					profileId: "next-gen-native",
-					scopeRevision: 1,
-					profiles: [],
-					plugins: [],
-					options: {},
-					loreMigration: {
-						hasLegacyPlugins: false,
-						migratedAt: null,
-						summary: null,
-					} as unknown as StoryBootstrapView["plugins"]["loreMigration"],
-				},
-				dock: {
-					storyId: id,
-					headNodeId: null,
-					present: [],
-					soon: [],
-					openClues: [],
-					recentChanges: [],
-					latestChange: null,
-				} as unknown as StoryBootstrapView["dock"],
-				greetings: {
-					storyId: id,
-					greetings: [],
-					currentGreetingIndex: 0,
-				} as unknown as StoryBootstrapView["greetings"],
-				direction: {
-					storyId: id,
-					pushDirections: [],
-					lines: [],
-					canon: null,
-				} as unknown as StoryBootstrapView["direction"],
-				backgroundHealth: {
-					light: "green",
-					paused: false,
-					failures: 0,
-					failedNodeId: null,
-					failedFloorNo: null,
-					kind: null,
-					model: null,
-					channel: null,
-					error: null,
-					at: null,
-					pendingCount: 0,
-					runningCount: 0,
-					staleBranches: [],
-					activeReplay: null,
-					roles: [],
-				},
-			});
-			vi.spyOn(api, "getStoryBootstrap").mockImplementation(async (id) =>
-				makeBoot(id),
-			);
+		const makeBoot = (id: string): StoryBootstrapView => ({
+			story: {
+				id,
+				title: `故事-${id}`,
+				createdAt: "2026-01-01T00:00:00Z",
+				headNodeId: null,
+				headRevision: 0,
+			},
+			path: {
+				storyId: id,
+				headNodeId: null,
+				headRevision: 0,
+				nodes: [],
+				hasMore: false,
+			},
+			floors: { storyId: id, headNodeId: null, floors: [] },
+			activeTurn: {
+				storyId: id,
+				active: false,
+				status: "idle",
+				runId: null,
+				deepRunId: null,
+				userNodeId: null,
+				mode: null,
+				lastSeq: 0,
+				firstSeq: 0,
+				startedAt: null,
+				firstTokenMs: null,
+				finishedAt: null,
+			},
+			settings: {
+				storyId: id,
+				turnMode: "fast",
+				budgetTokens: 4096,
+				structuredOutput: "text-tags",
+				viewpoint: "third",
+				temperature: 0.7,
+				reasoning: "off",
+				imageConfig: DEFAULT_IMAGE_CONFIG,
+			} as unknown as StoryBootstrapView["settings"],
+			features: {
+				storyId: id,
+				profile: "next-gen-native",
+				switches: {},
+			} as unknown as StoryBootstrapView["features"],
+			plugins: {
+				storyId: id,
+				profileId: "next-gen-native",
+				scopeRevision: 1,
+				profiles: [],
+				plugins: [],
+				options: {},
+				loreMigration: {
+					hasLegacyPlugins: false,
+					migratedAt: null,
+					summary: null,
+				} as unknown as StoryBootstrapView["plugins"]["loreMigration"],
+			},
+			dock: {
+				storyId: id,
+				headNodeId: null,
+				present: [],
+				soon: [],
+				openClues: [],
+				recentChanges: [],
+				latestChange: null,
+			} as unknown as StoryBootstrapView["dock"],
+			greetings: {
+				storyId: id,
+				greetings: [],
+				currentGreetingIndex: 0,
+			} as unknown as StoryBootstrapView["greetings"],
+			direction: {
+				storyId: id,
+				pushDirections: [],
+				lines: [],
+				canon: null,
+			} as unknown as StoryBootstrapView["direction"],
+			backgroundHealth: {
+				light: "green",
+				paused: false,
+				failures: 0,
+				failedNodeId: null,
+				failedFloorNo: null,
+				kind: null,
+				model: null,
+				channel: null,
+				error: null,
+				at: null,
+				pendingCount: 0,
+				runningCount: 0,
+				staleBranches: [],
+				activeReplay: null,
+				roles: [],
+			},
+		});
+		vi.spyOn(api, "getStoryBootstrap").mockImplementation(async (id) =>
+			makeBoot(id),
+		);
 
-			let capturedSignal: AbortSignal | undefined;
-			vi.spyOn(api, "streamTurn").mockImplementation(
-				async function* (_sid, _req, signal) {
-					capturedSignal = signal;
-					yield { event: "text.delta", data: { delta: "旧故事流式片段" } };
-					await new Promise<void>((_resolve, reject) => {
-						signal?.addEventListener("abort", () => {
-							const err = new Error("Aborted");
-							err.name = "AbortError";
-							reject(err);
-						});
+		let capturedSignal: AbortSignal | undefined;
+		vi.spyOn(api, "streamTurn").mockImplementation(
+			async function* (_sid, _req, signal) {
+				capturedSignal = signal;
+				yield { event: "text.delta", data: { delta: "旧故事流式片段" } };
+				await new Promise<void>((_resolve, reject) => {
+					signal?.addEventListener("abort", () => {
+						const err = new Error("Aborted");
+						err.name = "AbortError";
+						reject(err);
 					});
-				},
-			);
-
-			const sessionBox: { current: ReturnType<typeof usePlaySession> | null } =
-				{ current: null };
-			function Harness({ storyId }: { readonly storyId: string }) {
-				const s = usePlaySession({
-					storyId,
-					active: true,
-					onActivateStory: noop,
 				});
-				useEffect(() => {
-					sessionBox.current = s;
-				});
-				return null;
-			}
+			},
+		);
 
-			const container = env.doc.createElement("div");
-			env.doc.body.appendChild(container);
-			const root = createRoot(container as unknown as Element);
+		const sessionBox: { current: ReturnType<typeof usePlaySession> | null } = {
+			current: null,
+		};
+		function Harness({ storyId }: { readonly storyId: string }) {
+			const s = usePlaySession({
+				storyId,
+				active: true,
+				onActivateStory: noop,
+			});
+			useEffect(() => {
+				sessionBox.current = s;
+			});
+			return null;
+		}
 
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<Harness storyId="s-old" />
-					</ToastProvider>,
-				);
-				await new Promise((r) => setTimeout(r, 15));
-			});
+		const view = render(
+			<ToastProvider>
+				<Harness storyId="s-old" />
+			</ToastProvider>,
+		);
+		await waitFor(() => {
+			expect(sessionBox.current).not.toBeNull();
+		});
 
-			act(() => {
-				void sessionBox.current?.runTurnStream({ text: "触发旧故事生成" });
-			});
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 15));
-			});
-			expect(capturedSignal?.aborted).toBe(false);
+		act(() => {
+			void sessionBox.current?.runTurnStream({ text: "触发旧故事生成" });
+		});
+		await waitFor(() => {
 			expect(sessionBox.current?.streamingStore.getSnapshot()?.text).toBe(
 				"旧故事流式片段",
 			);
+		});
+		expect(capturedSignal?.aborted).toBe(false);
 
-			// Switch to s-new mid-stream
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<Harness storyId="s-new" />
-					</ToastProvider>,
-				);
-				await new Promise((r) => setTimeout(r, 15));
-			});
-
+		// Switch to s-new mid-stream
+		view.rerender(
+			<ToastProvider>
+				<Harness storyId="s-new" />
+			</ToastProvider>,
+		);
+		await waitFor(() => {
 			expect(capturedSignal?.aborted).toBe(true);
 			expect(sessionBox.current?.streamingStore.getSnapshot()).toBeNull();
-
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		});
 	});
 });
