@@ -6,12 +6,13 @@ import { pathToFileURL } from "node:url";
  * Agent 指令一致性、技能自检与实验高频缺陷防回归门禁（AGY）：
  * 将面向 Agent 的可机械判定规则与盲评高频缺陷下沉为运行前机器门禁，而非继续堆叠文字规则：
  * 1. 文档自洽：`HANDOFF.md <= 40 行`、`session-prompt.md` 严禁 `git add -A/.`、`GLOSSARY.md` 无过时 6-tab 工作台描述；
- * 2. Skill 完整性：`verify-dramaticer/features/*.md` 全量索引且 `data-testid` 与 `testids.ts` 零漂移；`verify-replay-protocol/model/states` 零残留；
+ * 2. Skill 与交互地标完整性：`NEXT_TESTIDS` 以中性层 `packages/web/src/lib/testids.ts` 为单一源，禁止 `packages/web/src/**` 硬编码 `data-testid="next-*"`；`verify-dramaticer/features/*.md` 全量索引且 `data-testid` 零漂移；`verify-replay-protocol/model/states` 零残留；
  * 3. 零新增静默吞错棘轮：`packages/web/src/**` 空 `.catch(() => {})/undefined/null` 只降不升；
  * 4. ST Prompt 正则穷尽映射与字段保留守卫：禁止非穷尽 `role === "assistant" ? aiOutput : userInput` 三元及正则循环内丢失附件的 `{ role: msg.role, content }` 重建；
  * 5. 移动端长按生命周期守卫：`packages/web/src/shell/**` 含 `onTouchStart` + `setTimeout` 必须配对 `onTouchCancel`；
- * 6. 测试防拷贝与死组件防复活：`packages/web/test/**`（除共享底座 `helpers/mini-dom.ts`）重复 `MiniNode/MiniDocument` 数量只降不升；`packages/<pkg>/test/**` `as unknown as` 类型逃逸只降不升；禁止 `shell/` 引入已退场组件或 `apps/android/` 引用已删除 v4 选择器；
- * 7. CI 完整性：`.github/workflows/check.yml` 必须配置 `fetch-depth: 0`（保障 G1/G2/G10 merge-base 棘轮生效）、执行 `pnpm check`、前端体积预算 `budget.mjs` 与并发协议实码守卫 `repro-findings.mjs --assert-all-fixed`。
+ * 6. 服务端冲突错误边界与并发四态互斥守卫：禁止 `instanceof ReplayConflictError/CasConflictError`，`toBadRequest` 必须保真 409；路由禁止手写局部 `turns.replay/correct/isActive/isStoryLocked`，统一走 `TurnCoordinator` 四态互斥；
+ * 7. 测试防拷贝、重试安全与死组件防复活：`packages/web/test/**` 重复 `MiniNode/MiniDocument` 归零（`0`），`packages/<pkg>/test/**` `as unknown as` 类型逃逸棘轮 `<= 184`，测试 `rmSync` 必带 `maxRetries`；禁止 `shell/` 引入已退场组件或 `apps/android/` 引用已删除 v4 选择器；
+ * 8. CI 完整性：`.github/workflows/check.yml` 必须配置 `fetch-depth: 0`（保障 G1/G2/G10 merge-base 棘轮生效）、执行 `pnpm check`、前端体积预算 `budget.mjs` 与并发协议实码守卫 `repro-findings.mjs --assert-all-fixed`。
  */
 
 export const HANDOFF_MAX_LINES = 40;

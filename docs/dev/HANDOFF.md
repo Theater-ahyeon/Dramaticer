@@ -3,21 +3,17 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-13（**架构/类型/API 深化 + 静态分析/测试/CI 升级 + 纯判断型 Skill 补齐**）：
-  - **代码架构、类型系统与 API 设计**：
-    - `tsconfig.base.json` 启用 `noFallthroughCasesInSwitch: true` 与 `noImplicitOverride: true` 并全工作区通过 `typecheck`。
-    - 抽离深模块 `packages/web/src/shell/InlineFloorEditor.tsx`（`key={node.id}` 独占草稿，消除清空回弹/跨楼泄漏并隔离 `NextFloorList` 按键重绘，`NextFloorList.tsx` 降至 553 行）；`NextMobileFloorSheet` 新增 `onStartInlineEdit` 与 `NEXT_TESTIDS.mobileFloorEditBtn`（「编辑本楼」）。
-    - 抽离纯函数守卫 `packages/st-compat/src/subplugins/mvu-path-guard.ts`（导出 `isDisallowedMvuKey` / `isDisallowedMvuPath` / `sanitizeMvuValue`），放行 `/character/*` 等合法卡根键入 `mvu.*`，同时封死 RFC 6901 穿越、空白、`$native`、`[initvar]` 多轮僵尸拒绝与 `diff.value` 嵌套对象/数组偷渡。
-    - 抽取权威共享 `packages/web/test/helpers/mini-dom.ts`（严格 fail-loud `firePropEvent` + `onTestFinished` 自动卸载），迁移 `android-bridge.test.ts` 与 `w1-m4-sync-and-purge.test.tsx`（净删 368 行重复 MiniDOM 样板）。
-  - **静态分析、自动化测试与 CI**：
-    - 新增 `packages/web/test/next-floor-inline-edit.test.tsx`（含零重绘隔离与移动端触控/卸载断言）与 `packages/st-compat/test/st-mvu-path-scope.test.ts`（含 RFC 6901 表驱动 + 多轮幂等 + 玩家锁 + 嵌套清洗断言）。
-    - 升级 `scripts/check-agent-hygiene.mjs`（MiniDOM 重复上限降为 `26`、新增 `packages/*/test/**` `as unknown as` 类型逃逸棘轮 `201`、校验 CI 完整性与 `deep-change-craft` Skill）及变异测试。
-    - 升级 `.github/workflows/check.yml`：补齐 `fetch-depth: 0`（修复 CI 浅克隆跳过 G1/G2/G10 merge-base 棘轮）、新增 `pnpm run build` + `budget.mjs` 前端体积预算门禁 + `repro-findings.mjs --assert-all-fixed` 并发协议实码守卫。
-  - **无法程序强制的 Rules 与 Skills**：
-    - 新增纯判断型 Skill `.agents/skills/deep-change-craft/SKILL.md`（覆盖根因兄弟模式排查、深模块 Deletion Test、高信噪比红相测试与 `I6/I7/I9/I11/I13` + 纸墨审美审查），并在 `AGENTS.md` 文档地图加 1 行索引。
+- 2026-12-13（**`/correct` 系统性根除 6 类高频 Agent 重复误区**，每类独立精准提交 + 红相/变异实证）：
+  1. **服务端 409 冲突错误边界**（`f7c84d76`）：`routes-common.ts` 的 `toBadRequest` 统一保真 `isCasConflictError`/`isReplayConflictError` 为 HTTP 409；简化 4 处路由重复/脆弱 `instanceof` 分支；`AGY` 禁 `instanceof ReplayConflictError/CasConflictError` 并补 `routes-conflict-boundary.test.ts`。
+  2. **`TurnCoordinator` 四态并发互斥收口**（`c51c4c90` + TLC 同步 `d159ad5c`，42,365 状态 0 错）：`isStoryBusy`/`hasAnyActive`/`begin*` 统一覆盖 foreground/replay/correct/exclusiveLocks，新增 `hasActiveStoryTask`/`describeBusyConflict`/`abortAllStoryTasks`；清除 5 个路由手写局部判忙并加 `AGY` 门禁与 `turn-coordinator-mutual-exclusion.test.ts`。
+  3. **`StoryStore` 委托单一权威源**（`5693054d`，净删 340 行）：`STORY_STORE_DELEGATES`（`as const satisfies`）成为唯一源，`StoryStoreMethods` 派生自委托表，`CACHED_READ_METHODS`/`MUTATING_STORE_METHODS` 强类型为 `StoryStoreMethodName`（变异验证 `tsc` 拦截拼写错）。
+  4. **`NEXT_TESTIDS` 下沉中性层**（`64c97a18`）：移至 `packages/web/src/lib/testids.ts`（`shell/testids.ts` 再导出），消除 D2 边界导致的 `features/` 34 处硬编码（补齐 4 个漂移前缀），`AGY` 禁全仓手写 `data-testid="next-*"`。
+  5. **MiniDOM 测试底座完全收口**（`7aa00df2`，净删 2,682 行）：迁移剩余 13 个重复 `MiniNode/MiniDocument` 测试文件至 `helpers/mini-dom.ts`（顺带修复 `isConnected` 与 `getBoundingClientRect` 滚动偏移），`WEB_MINIDOM_CLASS_CEILING` 锁死为 `0`，`TEST_TYPE_ESCAPE_CEILING` 降至 `184`。
+  6. **Windows 测试清理重试门禁**（`22f38045`）：补齐 19 个测试文件共 26 处缺失 `maxRetries` 的 `rmSync` 调用，`AGY` 强制门禁归零。
+  7. **规则对照表**：在 `AGENTS.md` 新增「工程规则与机器强制对照表」，将每条规则与对应架构/类型/CI 强制执行器一一配对。
 
 ## 下一步
-- 观察远端升级后的 `check` CI 工作流结果，按需推进 P0 剩余产品化任务（如正则管线接入、后台算力档位落盘等）。
+- 观察远端 CI `check` 工作流运行结果，按需继续推进 P0 产品化任务（如正则管线接入、后台算力档位落盘等）。
 
 ## 眼下要注意
 - 本地 Biome 校验继续使用 `pnpm exec biome check packages/ .agents/ apps/`；根目录历史未跟踪文件均未触碰。

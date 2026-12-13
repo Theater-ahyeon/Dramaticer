@@ -59,7 +59,19 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 | I17 | 回合内插件钩子有时间预算，超时跳过并写入 Trace，可在 `dramaticer explain` 查看 | 审查 |
 | I18 | 代码插件权限必须声明并在安装时展示；沙箱高权限能力默认关闭，未声明调用直接拒绝并记录 | 🔒（G10）+ 审查 |
 
-> 门禁还覆盖 `G1`（core DAG 与层序）、`G2`（`store/` 零反引）、`G3`（文件体积/碎片命名/类型逃逸棘轮）、`G4`（`CompiledTurnIR` 单一出口与冷前缀顺序）、`G7`（零重排与 SW MIME 校验）、`G9`（`protocol` 契约唯一源）与 `AGY`（`scripts/check-agent-hygiene.mjs`：文档行数/自洽、Skill `data-testid` 零漂移、零新增静默吞错、ST prompt 正则角色穷尽与移动端长按清理），详见 `docs/synthesis/02_architecture_v2_spec.md`。
+### 工程规则与机器强制对照表
+
+| 规则 / 禁区 | 强制层级与执行器 |
+|---|---|
+| `core` DAG 与层序、`store/` 零反引、`CompiledTurnIR` 单一出口、`protocol` 唯一 DTO 源、D2 `features\|lib ↛ shell` | 架构 + `scripts/check-invariants.mjs`（`G1/G2/G4/G7/G9/D2`） |
+| 文件体积/碎片命名/类型逃逸棘轮（源码与测试） | `check-invariants.mjs`（`G3`）+ `scripts/check-agent-hygiene.mjs`（`AGY`） |
+| `StoryStore` 仓储委托、类型签名与读缓存/写失效表对齐 | 架构 + TypeScript 编译期（`STORY_STORE_DELEGATES` 单一源 `as const satisfies`） |
+| 服务端路由保真 409（CAS/重放冲突）且禁 `instanceof ReplayConflictError/CasConflictError` | 架构（`routes-common.ts` `toBadRequest`）+ `AGY` + 行为测试 |
+| 故事并发四态互斥（回合 / 重放 / 选区改写 / 独占锁），路由禁手写局部判忙 | 架构（`TurnCoordinator` 单一判忙与互斥）+ `AGY` + `verify-replay-protocol`（TLC + `repro-findings.mjs`） |
+| `NEXT_TESTIDS` 交互地标单一源，禁硬编码 `next-*` 与 Skill 漂移 | 架构（`packages/web/src/lib/testids.ts` 中性层）+ `AGY` |
+| Web 测试统一复用 `helpers/mini-dom.ts`（`miniDomDupes = 0`），测试 `rmSync` 必带 `maxRetries` | 架构 + `AGY` |
+| 前端零新增静默 `.catch(() => {})`、移动端长按配对 `onTouchCancel`、ST prompt 正则角色穷尽与附件保留 | `AGY` |
+| `HANDOFF.md ≤ 40 行`、禁 `git add -A/.`、CI 完整历史与体积预算 | `AGY` + `.github/workflows/check.yml` + `packages/web/scripts/budget.mjs` |
 
 ## 设计变更与本文件维护
 
