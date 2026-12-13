@@ -37,6 +37,21 @@ export default defineConfig({
 		manifest: true,
 		cssCodeSplit: true,
 		cssMinify: "lightningcss",
+		rolldownOptions: {
+			output: {
+				codeSplitting: {
+					// S-U1 实证硬护栏：严禁 Rolldown 递归把 React 拖进 vendor-prose，防止首屏 JS 暴涨。
+					includeDependenciesRecursively: false,
+					groups: [
+						{
+							name: "vendor-prose",
+							test: /[\\/]node_modules[\\/](?:marked|dompurify|@tanstack[\\/]react-virtual|@tanstack[\\/]virtual-core)(?:[\\/]|$)/,
+							priority: 20,
+						},
+					],
+				},
+			},
+		},
 	},
 	server: {
 		port: 5173,

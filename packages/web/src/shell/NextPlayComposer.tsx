@@ -3,8 +3,6 @@ import type {
 	TurnRequest,
 	WritingMode,
 } from "@dramaticer/protocol";
-
-type TurnPushKind = NonNullable<TurnRequest["push"]>;
 import {
 	type ChangeEvent,
 	type ClipboardEvent,
@@ -13,10 +11,12 @@ import {
 	lazy,
 	memo,
 	useCallback,
+	useEffect,
 	useRef,
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { isAbortError } from "../api/http";
 import { hasLocalCanonCursor } from "../features/canon/canon-cursor-state";
 import type { ComposerSendKind, ComposerStore } from "../lib/composer-store";
 import type { StreamingStore } from "../lib/streaming-store";
@@ -24,7 +24,22 @@ import { useToast } from "../lib/toast";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
 import { NextQuickReplyBar } from "./NextQuickReplyBar";
 import { readFileAsDataUrl } from "./appearance";
+import {
+	type SpeechRecognitionLike,
+	getSpeechRecognitionCtor,
+	streamImpersonateDraft,
+} from "./impersonate-stream";
 import { NEXT_TESTIDS } from "./testids";
+
+export { streamImpersonateDraft } from "./impersonate-stream";
+
+type TurnPushKind = NonNullable<TurnRequest["push"]>;
+
+const PUSH_OPTIONS: readonly (readonly [TurnPushKind, string])[] = [
+	["advance", "单段"],
+	["quick", "本场"],
+	["jump", "跳转"],
+];
 
 const LazySandboxScriptButtonsBar = lazy(() =>
 	import("../sandbox/StorySandboxLaunchers").then((m) => ({
@@ -79,51 +94,12 @@ export interface NextPlayComposerProps {
 	readonly onChangeMode: (mode: WritingMode) => void;
 	readonly onOpenWorkbench: () => void;
 	readonly onOpenAssistant?: (prompt?: string) => void;
-}
-
-interface SpeechRecognitionAlternativeLike {
-	readonly transcript: string;
-}
-
-interface SpeechRecognitionResultLike {
-	readonly [index: number]: SpeechRecognitionAlternativeLike | undefined;
-}
-
-interface SpeechRecognitionEventLike {
-	readonly results: {
-		readonly length: number;
-		readonly [index: number]: SpeechRecognitionResultLike | undefined;
-	};
-}
-
-interface SpeechRecognitionLike {
-	lang: string;
-	interimResults: boolean;
-	maxAlternatives: number;
-	onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-	onerror: (() => void) | null;
-	onend: (() => void) | null;
-	start(): void;
-	stop(): void;
-}
-
-type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
-
-function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
-	if (typeof window === "undefined") return null;
-	const win = window as unknown as {
-		SpeechRecognition?: SpeechRecognitionCtor;
-		webkitSpeechRecognition?: SpeechRecognitionCtor;
-	};
-	return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+	readonly impersonateFetch?: typeof fetch;
 }
 
 /**
  * 隔离写作台组件（D4 / U4 / U10）：
- * - 仅订阅 `composerStore` 与粗粒度流式状态，连续打字 50 字对正文楼层列表与页面壳零重绘；
- * - 所有写法均支持生成期 Queue（Enter 排队为待发墨签，仅可点自身 × 取消，Esc 永不清草稿）；
- * - Steer（Ctrl+Enter）仅在 `plan` / `deep` 写法可用，`fast` 写法不提供中断并重生成（U10）；
- * - 支持语音输入（STT）与多模态图片附件（文件选择 + 剪贴板粘贴）。
+ * 仅订阅 `composerStore` 与粗粒度流式状态；支持 Queue、规划/深度 Steer、语音听写、多模态附件与「替我写一句」Impersonate 流式代笔。
  */
 export const NextPlayComposer = memo(function NextPlayComposer({
 	storyId = "",
@@ -148,6 +124,7 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	onChangeMode,
 	onOpenWorkbench,
 	onOpenAssistant,
+	impersonateFetch,
 }: NextPlayComposerProps) {
 	const toast = useToast();
 	const sandboxHost = useStorySandboxHost();
@@ -162,7 +139,6 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 		streamingStore.getCoarseSnapshot,
 	);
 	const generating = coarse !== null && coarse.error === null;
-	// U10：快速写法明确不提供 Steer / 中断并重生成。
 	const canSteer =
 		generating &&
 		(turnMode === "plan" || turnMode === "deep") &&
@@ -173,8 +149,17 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 	);
 	const [pushMenuOpen, setPushMenuOpen] = useState(false);
 	const [listening, setListening] = useState(false);
+	const [impersonating, setImpersonating] = useState(false);
 	const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+	const impersonateAbortRef = useRef<AbortController | null>(null);
 	const attachSeqRef = useRef(0);
+
+	useEffect(() => {
+		return () => {
+			impersonateAbortRef.current?.abort();
+			impersonateAbortRef.current = null;
+		};
+	}, []);
 
 	const appendFiles = useCallback(
 		async (files: readonly File[]) => {
@@ -193,9 +178,7 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 					toast(`无法读取附件「${file.name}」`);
 				}
 			}
-			if (next.length > 0) {
-				setAttachments((prev) => [...prev, ...next]);
-			}
+			if (next.length > 0) setAttachments((prev) => [...prev, ...next]);
 		},
 		[attachments.length, toast],
 	);
@@ -214,9 +197,7 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 				if (file) files.push(file);
 			}
 		}
-		if (files.length > 0) {
-			void appendFiles(files);
-		}
+		if (files.length > 0) void appendFiles(files);
 	};
 
 	const handleToggleVoice = () => {
@@ -243,15 +224,45 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 				);
 			}
 		};
-		rec.onerror = () => {
-			setListening(false);
-		};
-		rec.onend = () => {
-			setListening(false);
-		};
+		rec.onerror = () => setListening(false);
+		rec.onend = () => setListening(false);
 		recognitionRef.current = rec;
 		setListening(true);
 		rec.start();
+	};
+
+	const handleImpersonate = async () => {
+		if (impersonating) {
+			impersonateAbortRef.current?.abort();
+			impersonateAbortRef.current = null;
+			setImpersonating(false);
+			return;
+		}
+		if (!storyId || generating) return;
+		const controller = new AbortController();
+		impersonateAbortRef.current = controller;
+		setImpersonating(true);
+		const hint = composerStore.getSnapshot().text.trim();
+		try {
+			await streamImpersonateDraft(
+				storyId,
+				{ anchorNodeId: headNodeId, draftHint: hint.length > 0 ? hint : null },
+				{
+					signal: controller.signal,
+					fetchImpl: impersonateFetch,
+					onDelta: (text) => composerStore.setText(text),
+				},
+			);
+		} catch (err) {
+			if (!isAbortError(err)) {
+				toast(err instanceof Error ? err.message : "替我写一句失败");
+			}
+		} finally {
+			if (impersonateAbortRef.current === controller) {
+				impersonateAbortRef.current = null;
+			}
+			setImpersonating(false);
+		}
 	};
 
 	const submitOrQueue = () => {
@@ -409,7 +420,6 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 				) : null}
 
 				<div className="next-composer-row">
-					{/* U4：手机端左侧固定 44px「世界」钮，1 步打开工作台底屉 */}
 					<button
 						type="button"
 						className="next-btn next-btn-touch"
@@ -473,16 +483,13 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 
 				<div className="next-composer-bar">
 					<div className="next-composer-tools">
-						{/* I6：写法只能由玩家手动切换 */}
 						<select
 							aria-label="写法"
 							className="next-select"
 							style={{ width: "auto" }}
 							value={turnMode}
 							data-testid={NEXT_TESTIDS.composerModeSelect}
-							onChange={(event) =>
-								onChangeMode(event.target.value as WritingMode)
-							}
+							onChange={(e) => onChangeMode(e.target.value as WritingMode)}
 						>
 							<option value="fast">快速</option>
 							<option value="plan">规划</option>
@@ -495,10 +502,8 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 							style={{ width: "auto" }}
 							value={draft.sendKind}
 							data-testid={NEXT_TESTIDS.composerSendKindSelect}
-							onChange={(event) =>
-								composerStore.setSendKind(
-									event.target.value as ComposerSendKind,
-								)
+							onChange={(e) =>
+								composerStore.setSendKind(e.target.value as ComposerSendKind)
 							}
 						>
 							<option value="ic">对话</option>
@@ -522,40 +527,36 @@ export const NextPlayComposer = memo(function NextPlayComposer({
 									style={{ bottom: "42px", left: 0, position: "absolute" }}
 								>
 									<div className="next-stack">
-										<button
-											type="button"
-											className="next-btn next-btn-ghost"
-											onClick={() => {
-												setPushMenuOpen(false);
-												onPush("advance");
-											}}
-										>
-											单段
-										</button>
-										<button
-											type="button"
-											className="next-btn next-btn-ghost"
-											onClick={() => {
-												setPushMenuOpen(false);
-												onPush("quick");
-											}}
-										>
-											本场
-										</button>
-										<button
-											type="button"
-											className="next-btn next-btn-ghost"
-											onClick={() => {
-												setPushMenuOpen(false);
-												onPush("jump");
-											}}
-										>
-											跳转
-										</button>
+										{PUSH_OPTIONS.map(([kind, label]) => (
+											<button
+												key={kind}
+												type="button"
+												className="next-btn next-btn-ghost"
+												onClick={() => {
+													setPushMenuOpen(false);
+													onPush(kind);
+												}}
+											>
+												{label}
+											</button>
+										))}
 									</div>
 								</div>
 							) : null}
 						</div>
+
+						<button
+							type="button"
+							className={
+								impersonating ? "next-btn next-btn-primary" : "next-btn"
+							}
+							disabled={generating || !storyId}
+							aria-busy={impersonating}
+							data-testid={NEXT_TESTIDS.composerImpersonateBtn}
+							onClick={() => void handleImpersonate()}
+						>
+							{impersonating ? "停止代笔" : "替我写一句"}
+						</button>
 					</div>
 
 					<div className="next-composer-tools">

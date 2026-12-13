@@ -39,7 +39,6 @@ import {
 	changeTurnModeAction,
 	executeLongPressAction,
 	extractPushDirections,
-	rerollLastFloorAction,
 	retractLastFloorAction,
 	saveInlineEditAction,
 	switchFloorCandidateAction,
@@ -49,6 +48,7 @@ import {
 import { type TurnPushKind, deriveHealthAlertText } from "./play-controller";
 import { NEXT_TESTIDS } from "./testids";
 import { usePlayCockpitState } from "./usePlayCockpitState";
+import { usePlayRpExtensions } from "./usePlayRpExtensions";
 import { usePlaySession } from "./usePlaySession";
 
 const NextWorkbench = lazy(() =>
@@ -80,7 +80,6 @@ export function NextPlayView({
 		active,
 		onActivateStory: shell.setActiveStoryId,
 	});
-
 	const cockpit = usePlayCockpitState();
 	const { setInlineEditNodeId, setReplaceSession, openAssistant } = cockpit;
 
@@ -159,8 +158,9 @@ export function NextPlayView({
 	);
 	const handleSaveInlineEdit = useCallback(
 		async (node: StoryPathNode, nextText: string) => {
-			const ok = await saveInlineEditAction(actionCtx, node, nextText);
-			if (ok) setInlineEditNodeId(null);
+			if (await saveInlineEditAction(actionCtx, node, nextText)) {
+				setInlineEditNodeId(null);
+			}
 		},
 		[actionCtx, setInlineEditNodeId],
 	);
@@ -171,10 +171,6 @@ export function NextPlayView({
 	const handleAdoptReplace = useCallback(
 		() => void cockpit.adoptReplace(actionCtx),
 		[actionCtx, cockpit],
-	);
-	const handleRerollLast = useCallback(
-		(node: StoryPathNode) => void rerollLastFloorAction(actionCtx, node),
-		[actionCtx],
 	);
 	const handleAddCandidate = useCallback(
 		(node: StoryPathNode) => void addFloorCandidateAction(actionCtx, node),
@@ -194,7 +190,6 @@ export function NextPlayView({
 			toggleMemoryStateLockAction(actionCtx, item),
 		[actionCtx],
 	);
-
 	const handleLongPressAction = useCallback(
 		(
 			node: StoryPathNode,
@@ -260,22 +255,9 @@ export function NextPlayView({
 		() => shellStore.toggleWorkbench(),
 		[shellStore],
 	);
-	const handleCloseWorkbench = useCallback(
-		() => shellStore.setWorkbenchOpen(false),
-		[shellStore],
-	);
-	const handleSelectWorkbenchTab = useCallback(
-		(tab: Parameters<typeof shellStore.setWorkbenchTab>[0]) =>
-			shellStore.setWorkbenchTab(tab, true),
-		[shellStore],
-	);
 	const handleDirectPushDirection = useCallback(
 		(text: string) => void session.runTurnStream({ text }),
 		[session.runTurnStream],
-	);
-	const handleFillComposerInput = useCallback(
-		(text: string) => composerStore.setText(text),
-		[composerStore],
 	);
 	const handleFloorsMutated = useCallback(
 		() => void session.paginator.reload(),
@@ -285,23 +267,6 @@ export function NextPlayView({
 		(push: TurnPushKind) => void session.runTurnStream({ text: "", push }),
 		[session.runTurnStream],
 	);
-	const handleCancelQueue = useCallback(
-		() => session.setQueuedMessage(null),
-		[session.setQueuedMessage],
-	);
-	const handleToggleZen = useCallback(
-		() => shell.setZenMode(!shell.zenMode),
-		[shell],
-	);
-	const handleOpenInspector = useCallback(
-		() => shellStore.setWorkbenchTab("inspector", true),
-		[shellStore],
-	);
-	const handleOpenMemory = useCallback(
-		() => shellStore.setWorkbenchTab("memory", true),
-		[shellStore],
-	);
-	const handleUndoClick = useCallback(() => void handleUndo(), [handleUndo]);
 
 	const stageModInput = {
 		capabilities,
@@ -315,10 +280,7 @@ export function NextPlayView({
 	);
 	const serverVisualStageEnabled = isStoryServerModuleEnabled(
 		"native.visual-stage",
-		{
-			settings: session.settings,
-			plugins: session.plugins,
-		},
+		{ settings: session.settings, plugins: session.plugins },
 	);
 	const canonEnabled = resolvePlayCanonEnabled({
 		...stageModInput,
@@ -341,6 +303,20 @@ export function NextPlayView({
 		session.hasCardFrontend,
 		nodes,
 	);
+	const rp = usePlayRpExtensions({
+		storyId,
+		active,
+		nodes,
+		title: session.title,
+		settings: session.settings,
+		dock: session.dock,
+		cast: visualStage.cast,
+		actionCtx,
+		getPath: session.getPath,
+		getIsStreaming: session.getIsStreaming,
+		seedPath: session.paginator.seed,
+		toast,
+	});
 
 	return (
 		<StorySandboxContextProvider storyId={storyId}>
@@ -372,13 +348,15 @@ export function NextPlayView({
 						cacheStats={aces.cacheStats}
 						onToggleBranch={() => cockpit.setBranchOpen((v) => !v)}
 						onSetStageMode={shell.setStageMode}
-						onToggleZen={handleToggleZen}
+						onToggleZen={() => shell.setZenMode(!shell.zenMode)}
 						onToggleHeavyCard={() => cockpit.setHeavyCardOpen((v) => !v)}
 						onToggleCompanion={() => cockpit.setCompanionOpen((v) => !v)}
 						onToggleTypo={() => cockpit.setTypoOpen((v) => !v)}
-						onUndo={handleUndoClick}
+						onUndo={() => void handleUndo()}
 						onToggleWorkbench={handleOpenWorkbench}
-						onOpenInspector={handleOpenInspector}
+						onOpenInspector={() =>
+							shellStore.setWorkbenchTab("inspector", true)
+						}
 						onOpenAssistant={() => openAssistant()}
 						onSettingsUpdated={session.setSettings}
 					/>
@@ -431,6 +409,12 @@ export function NextPlayView({
 							entityUnderlines={shell.entityUnderlines}
 							stageMode={shell.stageMode}
 							userAvatarUrl={shell.appearance.avatarDataUrl}
+							assistantName={rp.assistantName}
+							assistantAvatarUrl={rp.assistantAvatarUrl}
+							speakerAvatars={rp.speakerAvatars}
+							greetings={rp.greetings}
+							greetingBusy={rp.greetingBusy}
+							onChooseGreeting={(idx) => void rp.handleChooseGreeting(idx)}
 							isMobile={shell.isMobile}
 							focusedNodeId={cockpit.focusedNodeId}
 							inlineEditNodeId={cockpit.inlineEditNodeId}
@@ -450,9 +434,9 @@ export function NextPlayView({
 							onSwitchCandidate={handleSwitchCandidate}
 							onOpenDagAtNode={cockpit.handleOpenDagAtNode}
 							onSendMessage={handleDirectPushDirection}
-							onFillInput={handleFillComposerInput}
+							onFillInput={(text) => composerStore.setText(text)}
 							onFloorsMutated={handleFloorsMutated}
-							onRerollLast={handleRerollLast}
+							onRerollLast={(n, r, c) => void rp.handleRerollLast(n, r, c)}
 							onAddCandidate={handleAddCandidate}
 							onRetractLast={handleRetractLast}
 							onStartInlineEdit={cockpit.handleStartInlineEdit}
@@ -508,7 +492,7 @@ export function NextPlayView({
 						queuedMessage={session.queuedMessage}
 						onSend={session.runTurnStream}
 						onQueue={session.setQueuedMessage}
-						onCancelQueue={handleCancelQueue}
+						onCancelQueue={() => session.setQueuedMessage(null)}
 						onSteer={session.handleSteer}
 						onStop={session.handleStop}
 						onPush={handlePush}
@@ -530,8 +514,8 @@ export function NextPlayView({
 						settings={session.settings}
 						direction={session.direction}
 						serverVisualStageEnabled={serverVisualStageEnabled}
-						onClose={handleCloseWorkbench}
-						onSelectTab={handleSelectWorkbenchTab}
+						onClose={() => shellStore.setWorkbenchOpen(false)}
+						onSelectTab={(tab) => shellStore.setWorkbenchTab(tab, true)}
 						onSwitchHead={handleSwitchHead}
 						onChangeMode={handleChangeMode}
 						onToggleStateLock={handleToggleStateLock}
@@ -581,7 +565,7 @@ export function NextPlayView({
 					onCloseQuickCard={() => cockpit.setQuickCard(null)}
 					onMouseEnterQuickCard={aces.cancelHoverClose}
 					onMouseLeaveQuickCard={aces.handleEntityHoverLeave}
-					onOpenMemory={handleOpenMemory}
+					onOpenMemory={() => shellStore.setWorkbenchTab("memory", true)}
 					onCloseVersion={() => cockpit.setVersionNode(null)}
 					onSelectHead={handleSwitchHead}
 					onToggleAssistant={cockpit.toggleAssistant}

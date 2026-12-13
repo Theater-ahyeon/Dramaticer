@@ -1,13 +1,29 @@
 import { memo, useMemo, useSyncExternalStore } from "react";
 import type { StreamingStore } from "../lib/streaming-store";
+import {
+	renderMarkdownText,
+	splitStreamingMarkdownBlocks,
+	stabilizeStreamingBlock,
+} from "./rich-markdown";
 import { NEXT_TESTIDS } from "./testids";
 
-const StreamingParagraph = memo(function StreamingParagraph({
+const identityLeaf = (text: string) => text;
+
+const StreamingMarkdownBlock = memo(function StreamingMarkdownBlock({
 	text,
+	isTail,
 }: {
 	readonly text: string;
+	readonly isTail: boolean;
 }) {
-	return <p>{text}</p>;
+	const rendered = useMemo(() => {
+		const normalized = isTail ? stabilizeStreamingBlock(text) : text;
+		return renderMarkdownText(normalized, identityLeaf, {
+			wrapSingleParagraph: true,
+		});
+	}, [text, isTail]);
+
+	return <>{rendered}</>;
 });
 
 export interface NextStreamingSectionProps {
@@ -18,7 +34,7 @@ export interface NextStreamingSectionProps {
 /**
  * 细粒度流式正文区（U9）：
  * - 只订阅 `streamingStore.subscribeFine`，吐字期间整页与历史楼层零重绘；
- * - 玩家楼 0ms 落盘展示；回复区先挂等高呼吸占位，首字到达原位替换为 O(P) 不可变段落数组；
+ * - 玩家楼 0ms 落盘展示；回复区先挂等高呼吸占位，首字到达原位替换为增量 Markdown 块（`marked` + `DOMPurify`），消除裸露源码与落定重排闪烁；
  * - 首字等待区不放缓存率、字数计数或秒表。
  */
 export const NextStreamingSection = memo(function NextStreamingSection({
@@ -33,13 +49,10 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 
 	const streamingText = streaming?.text ?? "";
 	const streamingThinking = streaming?.thinking ?? "";
-	const paragraphs = useMemo(() => {
-		if (streamingText.length === 0) return [];
-		return streamingText
-			.split(/\n{2,}/)
-			.map((item) => item.trim())
-			.filter((item) => item.length > 0);
-	}, [streamingText]);
+	const blocks = useMemo(
+		() => splitStreamingMarkdownBlocks(streamingText),
+		[streamingText],
+	);
 
 	if (streaming === null) return null;
 
@@ -55,7 +68,7 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 				data-non-prose="true"
 				data-testid={NEXT_TESTIDS.streamingThinking}
 			>
-				<summary>{paragraphs.length === 0 ? "正在思考…" : "思考过程"}</summary>
+				<summary>{blocks.length === 0 ? "正在思考…" : "思考过程"}</summary>
 				<div className="block-body">{streamingThinking}</div>
 			</details>
 		) : null;
@@ -88,7 +101,7 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 							</button>
 						) : null}
 					</div>
-				) : paragraphs.length === 0 ? (
+				) : blocks.length === 0 ? (
 					<div className="next-floor-body">
 						{thinkingBlock}
 						<div
@@ -107,12 +120,15 @@ export const NextStreamingSection = memo(function NextStreamingSection({
 				) : (
 					<div className="next-floor-body">
 						{thinkingBlock}
-						{paragraphs.map((para, idx) => (
-							<StreamingParagraph
-								key={`${idx}-${para.slice(0, 16)}`}
-								text={para}
-							/>
-						))}
+						<div className="next-floor-rich">
+							{blocks.map((block, idx) => (
+								<StreamingMarkdownBlock
+									key={`${idx}-${idx < blocks.length - 1 ? block.slice(0, 16) : "tail"}`}
+									text={block}
+									isTail={idx === blocks.length - 1}
+								/>
+							))}
+						</div>
 					</div>
 				)}
 			</article>
