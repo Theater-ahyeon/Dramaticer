@@ -966,7 +966,11 @@ describe("Wave A1：真实缓存断点、端能力持久化、尾部聚焦与零
 		});
 		expect(requests).toHaveLength(1);
 		expect(requests[0]?.maxTokens).toBe(2048);
-		expect(requests[0]?.responseFormat).toBe("json_object");
+		expect(requests[0]?.responseFormat).toMatchObject({
+			type: "json_schema",
+			name: "scene_log",
+			strict: true,
+		});
 		expect(requests[0]?.messages[0]?.content).not.toContain("- bits（");
 		expect(requests[0]?.messages[0]?.content).not.toContain("- conditions（");
 		expect(requests[0]?.messages.map((m) => m.role)).toEqual([

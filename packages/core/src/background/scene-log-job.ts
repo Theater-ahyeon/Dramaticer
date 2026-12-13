@@ -1,3 +1,4 @@
+import { z } from "zod";
 import {
 	type CanonicalProseViewOptions,
 	deriveCanonicalProseView,
@@ -14,7 +15,10 @@ import type {
 	StoryTurnCommitHook,
 } from "../domain/host-extensions.js";
 import {
+	type LlmClient,
 	type LlmMessage,
+	type LlmRequest,
+	type LlmResult,
 	NO_CONTINUATION,
 	buildPromptCacheKey,
 } from "../domain/llm.js";
@@ -28,7 +32,7 @@ import {
 	type GuardBackgroundStore,
 	guardBackgroundWrite,
 } from "../edits/index.js";
-import type { JsonObject } from "../json.js";
+import { type JsonObject, isJsonObject } from "../json.js";
 import {
 	DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE,
 	EXTERNAL_CARD_VAR_DROP_REASON,
@@ -74,6 +78,252 @@ const BEAT_EXAMPLES = "安抚、试探、冲突升级、揭示";
 
 /** 确定性步进历史窗口步长：累积满 minKeep + stride 楼再整体前滚 stride 楼，保证连续多轮共享完全相同的前序前缀。 */
 export const SCENE_LOG_WINDOW_STRIDE = 16;
+
+/** 动态活跃实体 Enum 上限，防止巨型词表拖慢结构化解码或触发渠道 schema 限制。 */
+export const MAX_ACTIVE_ENTITY_ENUM = 64;
+
+export type StructuredCompletionTier =
+	| "json_schema"
+	| "forced_tool"
+	| "json_object";
+
+export interface StructuredCompletionResult {
+	readonly result: LlmResult;
+	readonly text: string;
+	readonly tier: StructuredCompletionTier;
+	readonly fallbackReasons: readonly string[];
+}
+
+export function collectActiveEntityEnum(
+	store: Pick<StoryStore, "listEntities">,
+	storyId: string,
+	maxCount: number = MAX_ACTIVE_ENTITY_ENUM,
+): readonly string[] {
+	const limit = Math.max(0, Math.min(MAX_ACTIVE_ENTITY_ENUM, maxCount));
+	if (limit === 0) return [];
+	const seen = new Set<string>();
+	const names: string[] = [];
+	for (const entity of store.listEntities(storyId)) {
+		const trimmed = entity.name.trim();
+		if (trimmed.length === 0 || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		names.push(trimmed);
+		if (names.length >= limit) break;
+	}
+	return names;
+}
+
+export function zodToStrictJsonSchema(schema: z.ZodType): JsonObject {
+	const raw = z.toJSONSchema(schema, { unrepresentable: "any" }) as Record<
+		string,
+		unknown
+	>;
+	const { $schema: _ignored, ...rest } = raw;
+	return rest as JsonObject;
+}
+
+export function buildSceneLogZodSchema(
+	options: {
+		readonly activeEntities?: readonly string[];
+		readonly sceneStarts?: boolean;
+		readonly parts?: SituationParts;
+	} = {},
+) {
+	const active = (options.activeEntities ?? [])
+		.map((n) => n.trim())
+		.filter((n) => n.length > 0)
+		.slice(0, MAX_ACTIVE_ENTITY_ENUM);
+	const presentItem =
+		active.length > 0
+			? z.enum(active as [string, ...string[]])
+			: z.string().min(1);
+	const parts = options.parts ?? NO_SITUATION_PARTS;
+	const stateItem = z.object({
+		path: z.array(z.string().min(1)).min(2),
+		op: z.enum(["set", "delete"]),
+		value: z.unknown().optional(),
+		confidence: z.number().min(0).max(1),
+		sourceQuote: z.string(),
+		reason: z.string().nullable().optional(),
+	});
+	const shape: Record<string, z.ZodType> = {
+		beat: z.string().min(1),
+		states: z.array(stateItem),
+		present: z.array(presentItem),
+		newEntity: z.array(z.string().min(1)).optional(),
+		sceneEnds: z.boolean(),
+	};
+	if (options.sceneStarts === true) {
+		shape.sceneCard = z
+			.object({
+				present: z.array(
+					z.object({ who: z.string().min(1), want: z.string().min(1) }),
+				),
+				change: z.string().min(1),
+			})
+			.nullable()
+			.optional();
+	}
+	if (parts.options) shape.options = z.array(z.string().min(1)).optional();
+	if (parts.events) {
+		shape.events = z
+			.array(
+				z.object({
+					text: z.string().min(1),
+					participants: z.array(z.string().min(1)),
+					knowers: z.array(z.string().min(1)),
+					importance: z.number().min(0).max(1),
+					quote: z.string(),
+				}),
+			)
+			.optional();
+	}
+	if (parts.will) {
+		shape.will = z
+			.array(
+				z.object({
+					kind: z.enum(["preference", "boundary", "correction"]),
+					text: z.string().min(1),
+					sourceQuote: z.string(),
+				}),
+			)
+			.optional();
+	}
+	return z.object(shape);
+}
+
+export function normalizeStructuredSceneLogJson(
+	rawText: string,
+	options: { readonly sceneStarts: boolean; readonly parts: SituationParts },
+): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawText);
+	} catch {
+		return rawText;
+	}
+	if (!isJsonObject(parsed)) return rawText;
+	const copy: Record<string, unknown> = { ...parsed };
+	const extraNames: string[] = [];
+	for (const key of ["newEntity", "newEntities"] as const) {
+		const rawVal = copy[key];
+		if (typeof rawVal === "string" && rawVal.trim().length > 0) {
+			extraNames.push(rawVal.trim());
+		} else if (Array.isArray(rawVal)) {
+			for (const item of rawVal) {
+				if (typeof item === "string" && item.trim().length > 0) {
+					extraNames.push(item.trim());
+				}
+			}
+		}
+		delete copy[key];
+	}
+	if (extraNames.length > 0 && Array.isArray(copy.present)) {
+		copy.present = [...new Set([...copy.present, ...extraNames])];
+	} else if (extraNames.length > 0 && copy.present === undefined) {
+		copy.present = [...new Set(extraNames)];
+	}
+	if (!options.sceneStarts && copy.sceneCard === null)
+		copy.sceneCard = undefined;
+	if (!options.parts.options && copy.options === null) copy.options = undefined;
+	if (!options.parts.events && copy.events === null) copy.events = undefined;
+	if (!options.parts.will && copy.will === null) copy.will = undefined;
+	return JSON.stringify(copy);
+}
+
+/** 三阶结构化输出降级：`json_schema strict` → forced tool → `json_object`。 */
+export async function completeWithStructuredFallback(
+	client: LlmClient,
+	input: {
+		readonly baseRequest: Omit<
+			LlmRequest,
+			"responseFormat" | "tools" | "toolChoice"
+		>;
+		readonly schemaName: string;
+		readonly toolName: string;
+		readonly toolDescription: string;
+		readonly schema: JsonObject;
+		readonly signal?: AbortSignal;
+	},
+): Promise<StructuredCompletionResult> {
+	const fallbackReasons: string[] = [];
+	const isFatal = (error: unknown): boolean =>
+		input.signal?.aborted === true ||
+		(error instanceof Error && error.message.includes("假客户端没有更多回复"));
+
+	// Tier 1: json_schema strict
+	try {
+		const res = await client.complete(
+			{
+				...input.baseRequest,
+				responseFormat: {
+					type: "json_schema",
+					name: input.schemaName,
+					strict: true,
+					schema: input.schema,
+				},
+			},
+			NO_CONTINUATION,
+		);
+		const text =
+			res.text.trim().length > 0
+				? res.text
+				: res.toolCalls[0] !== undefined
+					? JSON.stringify(res.toolCalls[0].arguments)
+					: "";
+		if (text.trim().length > 0) {
+			return { result: res, text, tier: "json_schema", fallbackReasons };
+		}
+		fallbackReasons.push("json_schema_empty_response");
+	} catch (error) {
+		if (isFatal(error)) throw error;
+		fallbackReasons.push(
+			`json_schema_failed:${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+
+	// Tier 2: forced tool
+	try {
+		const res = await client.complete(
+			{
+				...input.baseRequest,
+				tools: [
+					{
+						name: input.toolName,
+						description: input.toolDescription,
+						parameters: input.schema,
+					},
+				],
+				toolChoice: { type: "tool", name: input.toolName },
+			},
+			NO_CONTINUATION,
+		);
+		const call =
+			res.toolCalls.find((c) => c.name === input.toolName) ?? res.toolCalls[0];
+		const text =
+			call !== undefined
+				? JSON.stringify(call.arguments)
+				: res.text.trim().length > 0
+					? res.text
+					: "";
+		if (text.trim().length > 0) {
+			return { result: res, text, tier: "forced_tool", fallbackReasons };
+		}
+		fallbackReasons.push("forced_tool_empty_response");
+	} catch (error) {
+		if (isFatal(error)) throw error;
+		fallbackReasons.push(
+			`forced_tool_failed:${error instanceof Error ? error.message : String(error)}`,
+		);
+	}
+
+	// Tier 3: json_object
+	const res = await client.complete(
+		{ ...input.baseRequest, responseFormat: "json_object" },
+		NO_CONTINUATION,
+	);
+	return { result: res, text: res.text, tier: "json_object", fallbackReasons };
+}
 
 /**
  * 确定性步进历史窗口切片：至少保留 `minKeep` 条，累积至 `minKeep + stride` 条后再前滚裁掉前 `stride` 条，
@@ -408,13 +658,20 @@ export function createSceneLogHandler(
 				extraFields,
 			}),
 		});
-		const result = await client.complete(
-			{
+		const activeEntities = collectActiveEntityEnum(store, job.storyId);
+		const sceneLogSchema = zodToStrictJsonSchema(
+			buildSceneLogZodSchema({
+				activeEntities,
+				sceneStarts,
+				parts: effective,
+			}),
+		);
+		const completed = await completeWithStructuredFallback(client, {
+			baseRequest: {
 				messages,
 				model: options.model,
 				maxTokens: 2048,
 				temperature: 0,
-				responseFormat: "json_object",
 				cacheBreakpoints: {
 					bp1MessageIndex: 0,
 					bp2MessageIndex: null,
@@ -423,9 +680,18 @@ export function createSceneLogHandler(
 				promptCacheKey: buildPromptCacheKey(job.storyId, "settler"),
 				signal,
 			},
-			NO_CONTINUATION,
-		);
-		const parsed = parseSceneLogResponse(result.text, {
+			schemaName: "scene_log",
+			toolName: "submit_scene_log",
+			toolDescription:
+				"提交本楼层结构化场记（beat/states/present/newEntity/sceneEnds）",
+			schema: sceneLogSchema,
+			signal,
+		});
+		const normalizedText = normalizeStructuredSceneLogJson(completed.text, {
+			sceneStarts,
+			parts: effective,
+		});
+		const parsed = parseSceneLogResponse(normalizedText, {
 			nodeId,
 			floorRaw: readSceneLogFloorProse(node.raw),
 			sceneStarts,

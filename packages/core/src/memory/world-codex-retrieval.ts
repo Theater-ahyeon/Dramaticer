@@ -1,5 +1,10 @@
 import type { ContextTraceItem } from "../domain/context-trace.js";
 import {
+	buildTrigramQuery,
+	extractCjkBigrams,
+	normalizeRetrievalText,
+} from "../domain/retrieval.js";
+import {
 	CODEX_ROLE_LABELS,
 	OPEN_THREAD_STATUS_LABELS,
 	type OpenThread,
@@ -8,8 +13,14 @@ import {
 import { type PlayerEdit, readEffectiveEdits } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import { isJsonObject } from "../json.js";
+import type { EmbeddingClient } from "../llm/embeddings.js";
+import { readCodexRevision } from "../store/revisions.js";
 import type { StoryStore } from "../store/story-store.js";
 import { type TokenEstimator, createTokenEstimator } from "../tokens.js";
+import {
+	formatKnowerOnlySecretLine,
+	sanitizePositiveEpistemicText,
+} from "./epistemic.js";
 import {
 	CODEX_L2_MAX_PROFILES,
 	CODEX_L2_MAX_THREADS,
@@ -22,60 +33,289 @@ import {
 	resolveCodexEntities,
 } from "./world-codex.js";
 
-function scoreTextMatch(
-	haystack: string,
-	queryTokens: readonly string[],
+const CODEX_RRF_K = 60;
+const MAX_CODEX_BIGRAM_TERMS = 48;
+const CODEX_ROUTE_WEIGHTS = {
+	fts5_trigram: 2,
+	fts5_bigram: 2,
+	vector: 1.5,
+} as const;
+
+export type CodexRetrievalRoute = keyof typeof CODEX_ROUTE_WEIGHTS;
+
+export type CodexVectorLike = readonly number[] | Float32Array;
+
+export interface CodexRrfScoreEntry {
+	readonly docId: string;
+	readonly score: number;
+	readonly routes: readonly {
+		readonly route: CodexRetrievalRoute;
+		readonly rank: number;
+	}[];
+}
+
+interface CodexIndexDoc {
+	readonly docId: string;
+	readonly kind: "entity" | "thread" | "axiom" | "relation";
+	readonly normalizedText: string;
+	readonly bigrams: string;
+}
+
+const ftsSchemaInitialized = new WeakSet<object>();
+const indexedSignatures = new WeakMap<object, Map<string, string>>();
+
+function ensureCodexFtsTables(store: StoryStore): void {
+	const ext = store.extensionDb;
+	if (ftsSchemaInitialized.has(ext)) return;
+	ext.exec(
+		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.codex_l2_fts USING fts5(
+			doc_id UNINDEXED,
+			kind UNINDEXED,
+			story_id UNINDEXED,
+			text,
+			tokenize = 'trigram'
+		)`,
+	);
+	ext.exec(
+		`CREATE VIRTUAL TABLE IF NOT EXISTS temp.codex_l2_fts_bigram USING fts5(
+			doc_id UNINDEXED,
+			kind UNINDEXED,
+			story_id UNINDEXED,
+			bigrams,
+			tokenize = 'unicode61'
+		)`,
+	);
+	ftsSchemaInitialized.add(ext);
+}
+
+function buildCodexFtsQueries(query: string): {
+	readonly trigramQuery: string | null;
+	readonly bigramQuery: string | null;
+} | null {
+	const normalized = normalizeRetrievalText(query);
+	if ([...normalized].length < 2) return null;
+	const trigramQuery = buildTrigramQuery(normalized);
+	const bigrams = extractCjkBigrams(normalized).slice(
+		0,
+		MAX_CODEX_BIGRAM_TERMS,
+	);
+	const bigramQuery =
+		bigrams.length > 0
+			? bigrams.map((gram) => `"${gram.replaceAll('"', '""')}"`).join(" OR ")
+			: null;
+	if (trigramQuery === null && bigramQuery === null) return null;
+	return { trigramQuery, bigramQuery };
+}
+
+function syncCodexFtsIndex(
+	store: StoryStore,
+	storyId: string,
+	scopeKey: string,
+	docs: readonly CodexIndexDoc[],
+): void {
+	ensureCodexFtsTables(store);
+	const ext = store.extensionDb;
+	const signature = `${readCodexRevision(store, storyId)}:${scopeKey}:${docs
+		.map((d) => `${d.kind}:${d.docId}:${d.normalizedText.length}`)
+		.join("|")}`;
+	let storyMap = indexedSignatures.get(ext);
+	if (storyMap === undefined) {
+		storyMap = new Map();
+		indexedSignatures.set(ext, storyMap);
+	}
+	if (storyMap.get(storyId) === signature) return;
+
+	const writeTx = ext.transaction(() => {
+		ext
+			.prepare("DELETE FROM temp.codex_l2_fts WHERE story_id = ?")
+			.run(storyId);
+		ext
+			.prepare("DELETE FROM temp.codex_l2_fts_bigram WHERE story_id = ?")
+			.run(storyId);
+		const insertTri = ext.prepare(
+			"INSERT INTO temp.codex_l2_fts (doc_id, kind, story_id, text) VALUES (?, ?, ?, ?)",
+		);
+		const insertBi = ext.prepare(
+			"INSERT INTO temp.codex_l2_fts_bigram (doc_id, kind, story_id, bigrams) VALUES (?, ?, ?, ?)",
+		);
+		for (const doc of docs) {
+			if (doc.normalizedText.length > 0) {
+				insertTri.run(doc.docId, doc.kind, storyId, doc.normalizedText);
+			}
+			if (doc.bigrams.length > 0) {
+				insertBi.run(doc.docId, doc.kind, storyId, doc.bigrams);
+			}
+		}
+	});
+	writeTx();
+	storyMap.set(storyId, signature);
+}
+
+interface FtsRow {
+	readonly doc_id: string;
+	readonly rank: number;
+}
+
+function queryCodexFtsRoutes(
+	store: StoryStore,
+	storyId: string,
+	kind: CodexIndexDoc["kind"],
+	query: string,
+	limit = 64,
+): {
+	readonly trigramIds: readonly string[];
+	readonly bigramIds: readonly string[];
+} {
+	const plan = buildCodexFtsQueries(query);
+	if (plan === null) return { trigramIds: [], bigramIds: [] };
+	const ext = store.extensionDb;
+	const trigramIds =
+		plan.trigramQuery !== null
+			? (
+					ext
+						.prepare(
+							`SELECT doc_id, rank FROM temp.codex_l2_fts
+							 WHERE codex_l2_fts MATCH ? AND story_id = ? AND kind = ?
+							 ORDER BY rank ASC LIMIT ?`,
+						)
+						.all(plan.trigramQuery, storyId, kind, limit) as FtsRow[]
+				).map((row) => row.doc_id)
+			: [];
+	const bigramIds =
+		plan.bigramQuery !== null
+			? (
+					ext
+						.prepare(
+							`SELECT doc_id, rank FROM temp.codex_l2_fts_bigram
+							 WHERE codex_l2_fts_bigram MATCH ? AND story_id = ? AND kind = ?
+							 ORDER BY rank ASC LIMIT ?`,
+						)
+						.all(plan.bigramQuery, storyId, kind, limit) as FtsRow[]
+				).map((row) => row.doc_id)
+			: [];
+	return { trigramIds, bigramIds };
+}
+
+export function codexCosineSimilarity(
+	left: CodexVectorLike,
+	right: CodexVectorLike,
 ): number {
-	const norm = normalizeEntityName(haystack);
-	if (norm.length === 0) return 0;
-	let score = 0;
-	for (const token of queryTokens) {
-		if (token.length > 0 && norm.includes(token)) {
-			score += token.length;
-		}
+	const len = Math.min(left.length, right.length);
+	if (len === 0) return 0;
+	let dot = 0;
+	let normL = 0;
+	let normR = 0;
+	for (let i = 0; i < len; i += 1) {
+		const a = left[i] ?? 0;
+		const b = right[i] ?? 0;
+		dot += a * b;
+		normL += a * a;
+		normR += b * b;
 	}
-	return score;
+	if (normL <= 0 || normR <= 0) return 0;
+	return dot / (Math.sqrt(normL) * Math.sqrt(normR));
 }
 
-function extractQueryTokens(query: string): string[] {
-	const trimmed = query.trim();
-	if (trimmed.length === 0) return [];
-	const parts = trimmed
-		.split(/[\s，。！？、,.;:!?/\\()[\]{}"'“”‘’]+/)
-		.map((part) => normalizeEntityName(part))
-		.filter((part) => part.length >= 2);
-	const whole = normalizeEntityName(trimmed);
-	const out = new Set<string>(parts);
-	if (whole.length >= 2 && whole.length <= 24) out.add(whole);
-	// 为中文连续短句提取 2 字滑窗以提高无空格文本命中率
-	if (parts.length <= 1 && whole.length >= 4) {
-		for (let i = 0; i <= Math.min(whole.length - 2, 40); i += 1) {
-			out.add(whole.slice(i, i + 2));
+export function fuseCodexRrfRankings(
+	rankings: Readonly<Partial<Record<CodexRetrievalRoute, readonly string[]>>>,
+): CodexRrfScoreEntry[] {
+	const acc = new Map<
+		string,
+		{ score: number; routes: { route: CodexRetrievalRoute; rank: number }[] }
+	>();
+	for (const route of ["fts5_trigram", "fts5_bigram", "vector"] as const) {
+		const ids = rankings[route];
+		if (ids === undefined || ids.length === 0) continue;
+		const weight = CODEX_ROUTE_WEIGHTS[route];
+		const seen = new Set<string>();
+		let rank = 0;
+		for (const docId of ids) {
+			if (seen.has(docId)) continue;
+			seen.add(docId);
+			rank += 1;
+			const contribution = weight / (CODEX_RRF_K + rank);
+			const entry = acc.get(docId);
+			if (entry === undefined) {
+				acc.set(docId, { score: contribution, routes: [{ route, rank }] });
+			} else {
+				entry.score += contribution;
+				entry.routes.push({ route, rank });
+			}
 		}
 	}
-	return [...out];
+	return [...acc.entries()]
+		.map(([docId, value]) => ({
+			docId,
+			score: value.score,
+			routes: value.routes,
+		}))
+		.sort((a, b) => b.score - a.score || a.docId.localeCompare(b.docId));
 }
 
-/** L2（非在场深层设定与开放伏笔语义兜底）：严格排除已在 L1 覆盖的实体，受 token 上限约束。 */
+function rankDocIdsByVector(
+	candidateIds: readonly string[],
+	queryVector: CodexVectorLike | null | undefined,
+	documentVectors: ReadonlyMap<string, CodexVectorLike> | undefined,
+	minSimilarity = 0.05,
+): string[] {
+	if (
+		queryVector === undefined ||
+		queryVector === null ||
+		documentVectors === undefined ||
+		documentVectors.size === 0
+	) {
+		return [];
+	}
+	const scored: { readonly id: string; readonly sim: number }[] = [];
+	for (const id of candidateIds) {
+		const vec = documentVectors.get(id);
+		if (vec === undefined) continue;
+		const sim = codexCosineSimilarity(queryVector, vec);
+		if (sim >= minSimilarity) scored.push({ id, sim });
+	}
+	scored.sort((a, b) => b.sim - a.sim || a.id.localeCompare(b.id));
+	return scored.map((entry) => entry.id);
+}
+
+function makeIndexDoc(
+	docId: string,
+	kind: CodexIndexDoc["kind"],
+	rawText: string,
+): CodexIndexDoc {
+	const normalizedText = normalizeRetrievalText(rawText);
+	const bigrams = extractCjkBigrams(rawText).join(" ");
+	return { docId, kind, normalizedText, bigrams };
+}
+
+export interface RecallCodexL2Options {
+	readonly excludedEntityIds?: ReadonlySet<string>;
+	readonly precomputedL1?: CodexSlotRenderResult | null;
+	readonly maxTokens?: number;
+	readonly estimator?: TokenEstimator;
+	readonly queryVector?: CodexVectorLike | null;
+	readonly documentVectors?: ReadonlyMap<string, CodexVectorLike>;
+}
+
+/** L2（非在场深层设定与开放伏笔真实 FTS5 trigram + CJK bigram + 向量 RRF 混合召回）：严格排除 L1 覆盖实体。 */
 export function recallCodexL2Fallback(
 	store: StoryStore,
 	storyId: string,
 	nodeId: string,
 	query: string,
-	options: {
-		readonly excludedEntityIds?: ReadonlySet<string>;
-		readonly precomputedL1?: CodexSlotRenderResult | null;
-		readonly maxTokens?: number;
-		readonly estimator?: TokenEstimator;
-	} = {},
+	options: RecallCodexL2Options = {},
 ): CodexSlotRenderResult | null {
 	const estimator = options.estimator ?? createTokenEstimator();
 	const maxTokens = options.maxTokens ?? CODEX_L2_MAX_TOKENS;
-	const tokens = extractQueryTokens(query);
-	if (tokens.length === 0) return null;
+	const hasQuery = normalizeRetrievalText(query).length >= 2;
+	const hasVector =
+		options.queryVector !== undefined &&
+		options.queryVector !== null &&
+		options.documentVectors !== undefined &&
+		options.documentVectors.size > 0;
+	if (!hasQuery && !hasVector) return null;
 
 	const resolved = resolveCodexEntities(store, storyId, nodeId);
-	const hasDeepCandidates = resolved.some(
+	const deepCandidates = resolved.filter(
 		(item) => item.deepProfile.trim().length > 0,
 	);
 	const openThreads = store
@@ -83,60 +323,90 @@ export function recallCodexL2Fallback(
 		.filter(
 			(thread) => thread.status === "open" || thread.status === "advancing",
 		);
-	const threadMatches: {
-		readonly thread: OpenThread;
-		readonly score: number;
-	}[] = [];
-	for (const thread of openThreads) {
-		const score = scoreTextMatch(thread.title, tokens);
-		if (score > 0) threadMatches.push({ thread, score });
-	}
-	threadMatches.sort((a, b) => b.score - a.score);
+	if (deepCandidates.length === 0 && openThreads.length === 0) return null;
 
-	if (!hasDeepCandidates && threadMatches.length === 0) {
-		return null;
-	}
+	const excluded =
+		deepCandidates.length > 0
+			? (options.excludedEntityIds ??
+				new Set(
+					(options.precomputedL1 !== undefined
+						? options.precomputedL1
+						: renderCodexSceneL1(store, storyId, nodeId, estimator)
+					)?.coveredEntityIds ?? [],
+				))
+			: new Set<string>();
 
-	const excluded = hasDeepCandidates
-		? (options.excludedEntityIds ??
-			new Set(
-				(options.precomputedL1 !== undefined
-					? options.precomputedL1
-					: renderCodexSceneL1(store, storyId, nodeId, estimator)
-				)?.coveredEntityIds ?? [],
-			))
-		: new Set<string>();
+	const eligibleEntities = deepCandidates.filter(
+		(item) => !excluded.has(item.entity.id),
+	);
+	const indexDocs: CodexIndexDoc[] = [
+		...eligibleEntities.map((item) =>
+			makeIndexDoc(
+				item.entity.id,
+				"entity",
+				`${item.entity.name} ${item.entity.aliases.join(" ")} ${item.summary} ${item.deepProfile}`,
+			),
+		),
+		...openThreads.map((thread) =>
+			makeIndexDoc(thread.id, "thread", thread.title),
+		),
+	];
+	if (indexDocs.length === 0) return null;
 
-	const entityMatches: {
-		readonly item: ResolvedCodexEntity;
-		readonly score: number;
-	}[] = [];
-	if (hasDeepCandidates) {
-		for (const item of resolved) {
-			if (excluded.has(item.entity.id)) continue;
-			const deep = item.deepProfile.trim();
-			if (deep.length === 0) continue;
-			const nameScore = item.entity.aliases.reduce((best, alias) => {
-				const normAlias = normalizeEntityName(alias);
-				if (
-					normAlias.length >= 2 &&
-					normalizeEntityName(query).includes(normAlias)
-				) {
-					return Math.max(best, normAlias.length * 4);
-				}
-				return best;
-			}, 0);
-			const textScore = scoreTextMatch(
-				`${item.entity.name} ${item.summary} ${deep}`,
-				tokens,
-			);
-			const totalScore = nameScore + textScore;
-			if (totalScore > 0) {
-				entityMatches.push({ item, score: totalScore });
-			}
-		}
-		entityMatches.sort((a, b) => b.score - a.score);
-	}
+	syncCodexFtsIndex(store, storyId, `l2:${nodeId}`, indexDocs);
+
+	const entityById = new Map(
+		eligibleEntities.map((item) => [item.entity.id, item] as const),
+	);
+	const threadById = new Map(
+		openThreads.map((thread) => [thread.id, thread] as const),
+	);
+
+	const entityFts = hasQuery
+		? queryCodexFtsRoutes(store, storyId, "entity", query)
+		: { trigramIds: [], bigramIds: [] };
+	const entityVec = rankDocIdsByVector(
+		eligibleEntities.map((item) => item.entity.id),
+		options.queryVector,
+		options.documentVectors,
+	);
+	const entityMatches = fuseCodexRrfRankings({
+		fts5_trigram: entityFts.trigramIds,
+		fts5_bigram: entityFts.bigramIds,
+		vector: entityVec,
+	})
+		.map((entry) => {
+			const item = entityById.get(entry.docId);
+			return item === undefined ? null : { item, score: entry.score };
+		})
+		.filter(
+			(
+				x,
+			): x is { readonly item: ResolvedCodexEntity; readonly score: number } =>
+				x !== null,
+		);
+
+	const threadFts = hasQuery
+		? queryCodexFtsRoutes(store, storyId, "thread", query)
+		: { trigramIds: [], bigramIds: [] };
+	const threadVec = rankDocIdsByVector(
+		openThreads.map((thread) => thread.id),
+		options.queryVector,
+		options.documentVectors,
+	);
+	const threadMatches = fuseCodexRrfRankings({
+		fts5_trigram: threadFts.trigramIds,
+		fts5_bigram: threadFts.bigramIds,
+		vector: threadVec,
+	})
+		.map((entry) => {
+			const thread = threadById.get(entry.docId);
+			return thread === undefined ? null : { thread, score: entry.score };
+		})
+		.filter(
+			(x): x is { readonly thread: OpenThread; readonly score: number } =>
+				x !== null,
+		);
 
 	const lines: string[] = [];
 	const traceItems: ContextTraceItem[] = [];
@@ -182,13 +452,76 @@ export function recallCodexL2Fallback(
 	if (lines.length === 0) return null;
 	return {
 		text: `远距图谱召回：\n${lines.join("\n")}`,
-		source: `world_codex:L2 召回 ${lines.length} 项`,
+		source: `world_codex:L2 混合召回 ${lines.length} 项`,
 		items: traceItems,
 		coveredEntityIds: [],
 	};
 }
 
-/** L3 按需只读工具 `codex_lookup` 的查询实现。 */
+/** 异步 L2 混合召回：自动调用可选 `EmbeddingClient` 生成向量路，与真实 FTS5（trigram + CJK bigram）做 RRF 融合。 */
+export async function recallCodexL2Hybrid(
+	store: StoryStore,
+	storyId: string,
+	nodeId: string,
+	query: string,
+	options: RecallCodexL2Options & {
+		readonly embedder?: EmbeddingClient | null;
+		readonly signal?: AbortSignal;
+	} = {},
+): Promise<CodexSlotRenderResult | null> {
+	let queryVector = options.queryVector ?? null;
+	let documentVectors = options.documentVectors;
+	const embedder = options.embedder ?? null;
+	if (
+		embedder !== null &&
+		queryVector === null &&
+		normalizeRetrievalText(query).length >= 2
+	) {
+		const resolved = resolveCodexEntities(store, storyId, nodeId);
+		const excluded = options.excludedEntityIds ?? new Set<string>();
+		const deepEntities = resolved.filter(
+			(item) =>
+				!excluded.has(item.entity.id) && item.deepProfile.trim().length > 0,
+		);
+		const threads = store
+			.listOpenThreads(storyId)
+			.filter((t) => t.status === "open" || t.status === "advancing");
+		const candidates: { readonly id: string; readonly text: string }[] = [
+			...deepEntities.map((item) => ({
+				id: item.entity.id,
+				text: `${item.entity.name} ${item.summary} ${item.deepProfile}`,
+			})),
+			...threads.map((thread) => ({ id: thread.id, text: thread.title })),
+		];
+		if (candidates.length > 0) {
+			try {
+				const vectors = await embedder.embed(
+					[query, ...candidates.map((c) => c.text)],
+					options.signal ? { signal: options.signal } : undefined,
+				);
+				if (vectors.length === candidates.length + 1) {
+					queryVector = vectors[0] ?? null;
+					const map = new Map<string, CodexVectorLike>();
+					for (let i = 0; i < candidates.length; i += 1) {
+						const c = candidates[i];
+						const v = vectors[i + 1];
+						if (c !== undefined && v !== undefined) map.set(c.id, v);
+					}
+					documentVectors = map;
+				}
+			} catch {
+				// 向量通道不可用时优雅退回 FTS5 trigram + CJK bigram RRF
+			}
+		}
+	}
+	return recallCodexL2Fallback(store, storyId, nodeId, query, {
+		...options,
+		queryVector,
+		documentVectors,
+	});
+}
+
+/** L3 按需只读工具 `codex_lookup` 的查询实现（同样走真实 FTS5 trigram + CJK bigram RRF）。 */
 export function lookupCodexEntries(
 	store: StoryStore,
 	storyId: string,
@@ -205,43 +538,90 @@ export function lookupCodexEntries(
 	const limit = input.limit ?? 5;
 	const resolved = resolveCodexEntities(store, storyId, nodeId);
 	const byId = new Map(resolved.map((item) => [item.entity.id, item] as const));
-	const queryNorm = normalizeEntityName(input.query);
-	const queryTokens = extractQueryTokens(input.query);
+	const allAxioms = store.listWorldAxioms(storyId, { enabledOnly: true });
+	const allRelations =
+		input.includeRelations !== false
+			? nodeId !== null
+				? collectBranchRelations(store, storyId, nodeId)
+				: store.listEntityRelations(storyId)
+			: [];
+	const allThreads =
+		input.includeThreads !== false ? store.listOpenThreads(storyId) : [];
+
+	const docs: CodexIndexDoc[] = [
+		...resolved.map((item) =>
+			makeIndexDoc(
+				item.entity.id,
+				"entity",
+				`${item.entity.name} ${item.entity.aliases.join(" ")} ${item.summary} ${item.publicProfile} ${item.deepProfile}`,
+			),
+		),
+		...allAxioms.map((axiom) =>
+			makeIndexDoc(axiom.id, "axiom", `${axiom.title} ${axiom.content}`),
+		),
+		...allRelations.map((rel) => {
+			const src =
+				byId.get(rel.sourceEntityId)?.entity.name ?? rel.sourceEntityId;
+			const tgt =
+				byId.get(rel.targetEntityId)?.entity.name ?? rel.targetEntityId;
+			return makeIndexDoc(
+				rel.id,
+				"relation",
+				`${src} ${rel.relationType} ${tgt} ${rel.note}`,
+			);
+		}),
+		...allThreads.map((thread) =>
+			makeIndexDoc(thread.id, "thread", thread.title),
+		),
+	];
+	if (docs.length > 0) {
+		syncCodexFtsIndex(store, storyId, `l3:${nodeId ?? "head"}`, docs);
+	}
 
 	let matchedEntities: ResolvedCodexEntity[] = [];
+	const queryNorm = normalizeRetrievalText(input.query);
 	if (input.entityId !== undefined) {
 		const exact = byId.get(input.entityId);
 		if (exact !== undefined) matchedEntities = [exact];
+	} else if ([...queryNorm].length === 1) {
+		matchedEntities = resolved
+			.filter(
+				(item) =>
+					normalizeRetrievalText(item.entity.name) === queryNorm ||
+					item.entity.aliases.some(
+						(alias) => normalizeRetrievalText(alias) === queryNorm,
+					),
+			)
+			.slice(0, limit);
 	} else {
-		const scored: { item: ResolvedCodexEntity; score: number }[] = [];
-		for (const item of resolved) {
-			let score = 0;
-			for (const alias of item.entity.aliases) {
-				const normAlias = normalizeEntityName(alias);
-				if (normAlias.length > 0 && queryNorm.includes(normAlias)) {
-					score += normAlias.length * 5;
-				}
-			}
-			score += scoreTextMatch(
-				`${item.entity.name} ${item.summary} ${item.publicProfile} ${item.deepProfile}`,
-				queryTokens,
-			);
-			if (score > 0) scored.push({ item, score });
-		}
-		scored.sort((a, b) => b.score - a.score);
-		matchedEntities = scored.slice(0, limit).map((entry) => entry.item);
+		const fts = queryCodexFtsRoutes(store, storyId, "entity", input.query);
+		matchedEntities = fuseCodexRrfRankings({
+			fts5_trigram: fts.trigramIds,
+			fts5_bigram: fts.bigramIds,
+		})
+			.slice(0, limit)
+			.map((entry) => byId.get(entry.docId))
+			.filter((item): item is ResolvedCodexEntity => item !== undefined);
 	}
 
-	const axioms = store
-		.listWorldAxioms(storyId, { enabledOnly: true })
-		.filter((axiom) => {
-			if (input.entityId !== undefined) return false;
-			return (
-				scoreTextMatch(`${axiom.title} ${axiom.content}`, queryTokens) > 0 ||
-				normalizeEntityName(axiom.title).includes(queryNorm)
-			);
-		})
-		.slice(0, limit);
+	const axiomById = new Map(allAxioms.map((a) => [a.id, a] as const));
+	const axioms =
+		input.entityId !== undefined
+			? []
+			: fuseCodexRrfRankings(
+					(() => {
+						const fts = queryCodexFtsRoutes(
+							store,
+							storyId,
+							"axiom",
+							input.query,
+						);
+						return { fts5_trigram: fts.trigramIds, fts5_bigram: fts.bigramIds };
+					})(),
+				)
+					.slice(0, limit)
+					.map((entry) => axiomById.get(entry.docId))
+					.filter((item): item is WorldAxiom => item !== undefined);
 
 	const sections: string[] = [];
 	if (axioms.length > 0) {
@@ -254,6 +634,13 @@ export function lookupCodexEntries(
 			input.viewpoint && input.viewpoint.trim().length > 0
 				? normalizeEntityName(input.viewpoint)
 				: null;
+		const secretNodeId = nodeId ?? store.getHead(storyId)?.id ?? null;
+		const secretEdits: ReadonlyMap<string, PlayerEdit> =
+			secretNodeId !== null
+				? readEffectiveEdits(store, storyId, secretNodeId, "secret")
+				: new Map();
+		const allActorNames = resolved.map((r) => r.entity.name);
+
 		const entityBlocks = matchedEntities.map((item) => {
 			const parts = [
 				`- ${item.entity.name}（${CODEX_ROLE_LABELS[item.roleInStory]}）`,
@@ -268,11 +655,6 @@ export function lookupCodexEntries(
 			if (item.habits.length > 0) {
 				parts.push(`  生活习惯：${item.habits.join("；")}`);
 			}
-			const secretNodeId = nodeId ?? store.getHead(storyId)?.id ?? null;
-			const secretEdits: ReadonlyMap<string, PlayerEdit> =
-				secretNodeId !== null
-					? readEffectiveEdits(store, storyId, secretNodeId, "secret")
-					: new Map();
 			const effectiveSecrets = item.secrets.flatMap((secret) => {
 				const edit = secretEdits.get(secret.id);
 				if (edit?.disabled === true) return [];
@@ -316,23 +698,27 @@ export function lookupCodexEntries(
 				return isKnower || hasBelief;
 			});
 			for (const secret of visibleSecrets) {
+				const knowerNames = secret.knownBy.map(
+					(k) => byId.get(k)?.entity.name ?? k,
+				);
 				const isKnowerView =
 					viewpointNorm === null ||
-					secret.knownBy.some(
-						(knower) =>
-							normalizeEntityName(byId.get(knower)?.entity.name ?? knower) ===
-							viewpointNorm,
-					);
+					knowerNames.some((n) => normalizeEntityName(n) === viewpointNorm);
 				if (isKnowerView) {
-					const knowerNames = secret.knownBy.map(
-						(k) => byId.get(k)?.entity.name ?? k,
-					);
 					parts.push(
-						`  私密事实（仅知情者：${knowerNames.join("、") || "暂无"}）：${secret.fact}`,
+						`  ${formatKnowerOnlySecretLine(
+							{
+								text: secret.fact,
+								knowers: knowerNames,
+								mistakenBeliefs: secret.mistakenBeliefs,
+							},
+							{ allActors: allActorNames },
+						)}`,
 					);
 				}
-				const beliefs = Object.entries(secret.mistakenBeliefs ?? {});
-				for (const [actor, belief] of beliefs) {
+				for (const [actor, belief] of Object.entries(
+					secret.mistakenBeliefs ?? {},
+				)) {
 					const actorName = byId.get(actor)?.entity.name ?? actor;
 					if (
 						viewpointNorm !== null &&
@@ -340,7 +726,10 @@ export function lookupCodexEntries(
 					) {
 						continue;
 					}
-					parts.push(`  局部认知（${actorName}误以为）：${belief}`);
+					const cleanBelief = sanitizePositiveEpistemicText(belief);
+					if (cleanBelief.length > 0) {
+						parts.push(`  局部认知（${actorName}误以为）：${cleanBelief}`);
+					}
 				}
 			}
 			return parts.join("\n");
@@ -348,18 +737,21 @@ export function lookupCodexEntries(
 		sections.push(`实体档案：\n${entityBlocks.join("\n")}`);
 	}
 
-	if (input.includeRelations !== false) {
-		const relations =
-			nodeId !== null
-				? collectBranchRelations(store, storyId, nodeId)
-				: store.listEntityRelations(storyId);
+	if (input.includeRelations !== false && allRelations.length > 0) {
 		const matchedIds = new Set(matchedEntities.map((item) => item.entity.id));
-		const relevantRels = relations
+		const relFts = queryCodexFtsRoutes(store, storyId, "relation", input.query);
+		const relMatchedIds = new Set(
+			fuseCodexRrfRankings({
+				fts5_trigram: relFts.trigramIds,
+				fts5_bigram: relFts.bigramIds,
+			}).map((e) => e.docId),
+		);
+		const relevantRels = allRelations
 			.filter(
 				(rel) =>
 					matchedIds.has(rel.sourceEntityId) ||
 					matchedIds.has(rel.targetEntityId) ||
-					scoreTextMatch(`${rel.relationType} ${rel.note}`, queryTokens) > 0,
+					relMatchedIds.has(rel.id),
 			)
 			.slice(0, limit);
 		if (relevantRels.length > 0) {
@@ -377,14 +769,25 @@ export function lookupCodexEntries(
 		}
 	}
 
-	if (input.includeThreads !== false) {
+	if (input.includeThreads !== false && allThreads.length > 0) {
 		const matchedIds = new Set(matchedEntities.map((item) => item.entity.id));
-		const threads = store
-			.listOpenThreads(storyId)
+		const threadFts = queryCodexFtsRoutes(
+			store,
+			storyId,
+			"thread",
+			input.query,
+		);
+		const threadMatchedIds = new Set(
+			fuseCodexRrfRankings({
+				fts5_trigram: threadFts.trigramIds,
+				fts5_bigram: threadFts.bigramIds,
+			}).map((e) => e.docId),
+		);
+		const threads = allThreads
 			.filter(
 				(thread) =>
 					thread.entityIds.some((id) => matchedIds.has(id)) ||
-					scoreTextMatch(thread.title, queryTokens) > 0,
+					threadMatchedIds.has(thread.id),
 			)
 			.slice(0, limit);
 		if (threads.length > 0) {

@@ -1,15 +1,17 @@
+import { z } from "zod";
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
-import {
-	type LlmMessage,
-	NO_CONTINUATION,
-	buildPromptCacheKey,
-} from "../domain/llm.js";
+import { type LlmMessage, buildPromptCacheKey } from "../domain/llm.js";
 import {
 	DEFAULT_MAX_SCENE_FLOORS,
 	SCENE_ARCHIVE_JOB_KIND,
 	assertMaxSceneFloors,
 } from "../domain/scene-records.js";
 import { guardBackgroundWrite, readEffectiveEdits } from "../edits/index.js";
+import { isJsonObject } from "../json.js";
+import {
+	type GuardedLedgerProposal,
+	commitGuardedLedgerWrites,
+} from "../ledger/gateway.js";
 import { readLedger } from "../ledger/read.js";
 import {
 	type PendingScene,
@@ -20,7 +22,7 @@ import {
 	findSceneNeedingArchive,
 	parseSceneArchiveResponse,
 } from "../ledger/scene-archive.js";
-import { validateLedgerDiff } from "../ledger/schema.js";
+import { AFFECTION_LEVELS } from "../ledger/schema.js";
 import {
 	applyNotebookPatches,
 	markEntityBaseProfileDirty,
@@ -32,6 +34,12 @@ import {
 	readAuditorSkills,
 } from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
+import {
+	MAX_ACTIVE_ENTITY_ENUM,
+	collectActiveEntityEnum,
+	completeWithStructuredFallback,
+	zodToStrictJsonSchema,
+} from "./scene-log-job.js";
 
 export { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
 
@@ -62,25 +70,181 @@ export function createSceneArchiveNeedsRun(
 		findSceneNeedingArchive(store, storyId, maxSceneFloors) !== null;
 }
 
-function buildSystemPrompt(): string {
-	const shape =
-		'{"summary":"…","notebook":[{"who":"凛","now":"凛还在等那封信的下落。","past":"在教室试探玩家，没拿回信","base":null}],"present":["凛"],"profiles":[{"who":"凛","want":"拿回那封信","hide":null,"speech":"「把书还我。」","unresolved":"信还在老师手里"}],"informed":[{"who":"老师","factId":"a2","via":"told"}],"stateChanges":[{"path":["scene","current","place"],"change":"从教室换到走廊"}],"cluesOpened":["旧信"],"cluesClosed":[],"emotionArcs":[{"from":"凛","to":"主角","affectionInner":"亲近","affectionOuter":"冷淡","inertia":0.7,"turningPoint":"坦白借信原因","reason":"嘴硬心软"}],"motivations":[{"who":"凛","surfaceAttitude":"防备试探","trueDesire":"拿回旧信","hiding":"其实知道对方不是恶意"}],"openThreads":[{"title":"旧信下落","status":"advancing","entityNames":["凛"]}],"entityStates":[{"who":"凛","selfReality":"表面镇定实则焦急","publicReputation":"冷静克制","baseProfileDirty":false}]}';
-	return [
-		"你是故事的档案员（模式：scene_review，Track B-Deep 场末深线复盘）。一场戏结束时，你把这一场归档成一条结构化复盘记录。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。",
-		shape,
-		"- summary：这一场发生了什么、结果如何，写给几章之后的自己看；不要照抄原文，不要写未来会发生的事。",
-		"- present：这一场里真正在场的人物名称，用卡里的写法。",
-		"- profiles：这一场里档案有变化的人物。who 必须出现在 present 里；want 是他想要什么，hide 是他瞒着什么，speech 是他在这一场里说过的一句话（逐字取原文），unresolved 是尚未了结的事；没有变化的字段写 null，每个字段不超过 500 字。没有档案变化就给空数组。",
-		"- informed：这一场里有人被明确告知以前某一场发生的事。who 必须在这一场的 present 里；factId 只能写「之前的场次」列表里的场次 id；via 取 told（当面被告知）或 relayed（听人转述）。没有就给空数组。",
-		"- stateChanges：这一场真正改变的硬状态（需尊重玩家已锁定事实，不推翻玩家改写的硬状态），每条写台账路径与变化内容；没有变化就给空数组。",
-		"- cluesOpened：这一场里新开或继续推进的线索 id，只能写台账 clue 命名空间里已经存在的 id。",
-		"- cluesClosed：这一场里已经收束的线索 id，必须是台账里状态为 fulfilled 的线索。",
-		"- notebook：在场人物的记事页补丁。now 用 2–3 句写他此刻的处境与打算（会替换旧的「现在」）；past 用一句话写他在这一场的经历；base 只在发生不可逆的转折（身份、生死、立场彻底改变）时写一句，否则 null。who 必须在 present 里。",
-		"- emotionArcs（可选）：这一场沉淀下来的双轴关系情绪弧更新（from -> to），含 affectionInner（敌对/冷淡/平常/亲近/倾心）、affectionOuter、inertia（0–1）、turningPoint 与一句话 reason。",
-		"- motivations（可选）：这一场在场人物的三维动机（who、surfaceAttitude 表面态度、trueDesire 真实诉求、hiding 正在隐瞒什么）。",
-		"- openThreads（可选）：需要登记或推进的剧情未解线（id 可选，更新已有未解线时优先复用既有的 id 或原标题；title、status 取 open/advancing/resolved/abandoned、entityNames、locationName）。",
-		"- entityStates（可选）：角色双视角实况更新（selfReality 自身实况、publicReputation 外界口碑、baseProfileDirty 是否触发核心底色重整）。",
-	].join("\n");
+export function buildSceneArchiveZodSchema(
+	options: {
+		readonly activeEntities?: readonly string[];
+		readonly includeInformed?: boolean;
+		readonly includeClues?: boolean;
+	} = {},
+) {
+	const active = (options.activeEntities ?? [])
+		.map((n) => n.trim())
+		.filter((n) => n.length > 0)
+		.slice(0, MAX_ACTIVE_ENTITY_ENUM);
+	const actorSchema =
+		active.length > 0
+			? z.enum(active as [string, ...string[]])
+			: z.string().min(1);
+	const shape: Record<string, z.ZodType> = {
+		summary: z.string().min(1),
+		present: z.array(actorSchema),
+		newEntity: z.array(z.string().min(1)).optional(),
+		stateChanges: z.array(
+			z.object({
+				path: z.array(z.string().min(1)).min(2),
+				change: z.string().min(1),
+			}),
+		),
+		notebook: z
+			.array(
+				z.object({
+					who: z.string().min(1),
+					now: z.string().nullable(),
+					past: z.string().nullable(),
+					base: z.string().nullable(),
+				}),
+			)
+			.optional(),
+		profiles: z
+			.array(
+				z.object({
+					who: z.string().min(1),
+					want: z.string().nullable().optional(),
+					hide: z.string().nullable().optional(),
+					speech: z.string().nullable().optional(),
+					unresolved: z.string().nullable().optional(),
+				}),
+			)
+			.optional(),
+		emotionArcs: z
+			.array(
+				z.object({
+					from: z.string().min(1),
+					to: z.string().min(1),
+					affectionInner: z.enum(AFFECTION_LEVELS).optional(),
+					affectionOuter: z.enum(AFFECTION_LEVELS).optional(),
+					inertia: z.number().min(0).max(1).optional(),
+					turningPoint: z.string().optional(),
+					reason: z.string().optional(),
+				}),
+			)
+			.optional(),
+		motivations: z
+			.array(
+				z.object({
+					who: z.string().min(1),
+					surfaceAttitude: z.string(),
+					trueDesire: z.string(),
+					hiding: z.string(),
+				}),
+			)
+			.optional(),
+		openThreads: z
+			.array(
+				z.object({
+					id: z.string().optional(),
+					title: z.string().min(1),
+					status: z
+						.enum(["open", "advancing", "resolved", "abandoned"])
+						.optional(),
+					entityNames: z.array(z.string()).optional(),
+					locationName: z.string().nullable().optional(),
+				}),
+			)
+			.optional(),
+		entityStates: z
+			.array(
+				z.object({
+					who: z.string().min(1),
+					selfReality: z.string().nullable().optional(),
+					publicReputation: z.string().nullable().optional(),
+					baseProfileDirty: z.boolean().optional(),
+				}),
+			)
+			.optional(),
+	};
+	if (options.includeInformed !== false) {
+		shape.informed = z
+			.array(
+				z.object({
+					who: z.string().min(1),
+					factId: z.string().min(1),
+					via: z.enum(["told", "relayed"]),
+				}),
+			)
+			.optional();
+	}
+	if (options.includeClues !== false) {
+		shape.cluesOpened = z.array(z.string().min(1)).optional();
+		shape.cluesClosed = z.array(z.string().min(1)).optional();
+	}
+	return z.object(shape);
+}
+
+export function normalizeStructuredSceneArchiveJson(rawText: string): string {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(rawText);
+	} catch {
+		return rawText;
+	}
+	if (!isJsonObject(parsed)) return rawText;
+	const copy: Record<string, unknown> = { ...parsed };
+	const extraNames: string[] = [];
+	for (const key of ["newEntity", "newEntities"] as const) {
+		const rawVal = copy[key];
+		if (typeof rawVal === "string" && rawVal.trim().length > 0) {
+			extraNames.push(rawVal.trim());
+		} else if (Array.isArray(rawVal)) {
+			for (const item of rawVal) {
+				if (typeof item === "string" && item.trim().length > 0) {
+					extraNames.push(item.trim());
+				}
+			}
+		}
+		delete copy[key];
+	}
+	if (extraNames.length > 0 && Array.isArray(copy.present)) {
+		copy.present = [...new Set([...copy.present, ...extraNames])];
+	}
+	if (copy.stateChanges === undefined || copy.stateChanges === null) {
+		copy.stateChanges = [];
+	}
+	if (copy.cluesOpened === undefined || copy.cluesOpened === null) {
+		copy.cluesOpened = [];
+	}
+	if (copy.cluesClosed === undefined || copy.cluesClosed === null) {
+		copy.cluesClosed = [];
+	}
+	return JSON.stringify(copy);
+}
+
+function buildSystemPrompt(options: {
+	readonly includeInformed: boolean;
+	readonly includeClues: boolean;
+}): string {
+	const coreShape =
+		'{"summary":"…","present":["凛"],"stateChanges":[{"path":["scene","current","place"],"change":"从教室换到走廊"}],"notebook":[{"who":"凛","now":"凛还在等那封信的下落。","past":"在教室试探玩家","base":null}]}';
+	const lines = [
+		"你是故事的档案员（模式：scene_review，场末精简归档）。只输出一个 JSON 对象，不要解释、前后缀或代码块标记。核心必填字段精简为 summary、present、stateChanges；其余仅在发生实质变化时按需填写，无变化直接省略。",
+		coreShape,
+		"- summary：这一场发生了什么与结果，写给几章后的自己看，不照抄原文、不剧透未来。",
+		"- present：真正在场的人物名称；不在活跃名录中的新人物可放进 newEntity。",
+		"- stateChanges：本场真正改变的硬状态（尊重玩家锁定事实），无变化给 []。",
+		"- notebook（可选）：在场人物记事页补丁（now 2–3 句、past 1 句、不可逆转折才写 base 否则 null）。",
+		"- 可选深线扩展（仅在本场明确发生时填写，否则省略）：profiles（人物档案变化）、emotionArcs（双轴关系情绪弧 from/to/affectionInner/affectionOuter/inertia/turningPoint/reason）、motivations（三维动机 surfaceAttitude/trueDesire/hiding）、openThreads（剧情伏笔）、entityStates（双视角实况 selfReality/publicReputation/baseProfileDirty）。",
+	];
+	if (options.includeInformed) {
+		lines.push(
+			"- informed（可选）：在场者被告知先前场次事件，factId 只能取「之前的场次」列表 id，via 取 told 或 relayed。",
+		);
+	}
+	if (options.includeClues) {
+		lines.push(
+			"- cluesOpened / cluesClosed（可选）：仅填写台账 clue 中已存在的 id（cluesClosed 须为 fulfilled 状态）。",
+		);
+	}
+	return lines.join("\n");
 }
 
 function buildUserContent(
@@ -175,16 +339,8 @@ function applyDeepSceneReviewOutputs(
 		readonly entityStates: readonly SceneEntityStateUpdate[];
 	},
 ): void {
-	// 1. 情绪弧（仅在场末深线写入，受 player_edits 锁定保护）
-	const diffsToWrite: {
-		readonly storyId: string;
-		readonly nodeId: string;
-		readonly path: readonly string[];
-		readonly op: "set";
-		readonly value: unknown;
-		readonly reason: string | null;
-		readonly source: "settler";
-	}[] = [];
+	// 1. 情绪弧（仅在场末深线写入，统一经 commitGuardedLedgerWrites 受守网关强制执行叶/祖先玩家锁与一致性守卫，零直调 appendStateDiffs）
+	const emotionProposals: GuardedLedgerProposal[] = [];
 	for (const arc of parsed.emotionArcs) {
 		const fields: readonly (readonly [string, unknown])[] = [
 			["affectionInner", arc.affectionInner],
@@ -194,35 +350,27 @@ function applyDeepSceneReviewOutputs(
 		];
 		for (const [field, value] of fields) {
 			if (value === undefined) continue;
-			const path = ["relation", arc.from, arc.to, field];
-			try {
-				validateLedgerDiff({ path, op: "set", value, source: "settler" });
-			} catch {
-				continue;
-			}
-			const allowed = guardBackgroundWrite(
-				store,
-				storyId,
-				endNodeId,
-				"state",
-				JSON.stringify(path),
-				value as never,
-				"场末深线",
-			);
-			if (!allowed) continue;
-			diffsToWrite.push({
-				storyId,
+			emotionProposals.push({
 				nodeId: endNodeId,
-				path,
+				path: ["relation", arc.from, arc.to, field],
 				op: "set",
 				value,
 				reason: arc.reason ?? "场末深线（scene_review）双轴情绪弧沉淀",
+				priority: "background_settler",
 				source: "settler",
+				writer: "scene_archive",
 			});
 		}
 	}
-	if (diffsToWrite.length > 0) {
-		store.appendStateDiffs(diffsToWrite);
+	if (emotionProposals.length > 0) {
+		commitGuardedLedgerWrites(store, {
+			storyId,
+			nodeId: endNodeId,
+			priority: "background_settler",
+			source: "settler",
+			writer: "scene_archive",
+			proposals: emotionProposals,
+		});
 	}
 
 	// 2. 局面卡三维角色动机（表面态度 / 真实诉求 / 正在隐瞒什么）
@@ -434,15 +582,35 @@ export function createSceneArchiveHandler(
 			(node) => metaById.get(node.id)?.turnKind !== "director_cue",
 		);
 		if (floors.length === 0) return;
+		const clueSnapshot = readLedger(store, scene.endNodeId, ["clue"]);
+		const hasClues =
+			isJsonObject(clueSnapshot) && Object.keys(clueSnapshot).length > 0;
+		const hasPriorScenes = store
+			.listSceneArchivesAlongPath(scene.endNodeId)
+			.some((archive) => archive.endNodeId !== scene.endNodeId);
 		const messages: LlmMessage[] = [
-			{ role: "system", content: buildSystemPrompt() },
+			{
+				role: "system",
+				content: buildSystemPrompt({
+					includeInformed: hasPriorScenes,
+					includeClues: hasClues,
+				}),
+			},
 			{
 				role: "user",
 				content: buildUserContent(store, job.storyId, pending, floors),
 			},
 		];
-		const result = await client.complete(
-			{
+		const activeEntities = collectActiveEntityEnum(store, job.storyId);
+		const archiveSchema = zodToStrictJsonSchema(
+			buildSceneArchiveZodSchema({
+				activeEntities,
+				includeInformed: hasPriorScenes,
+				includeClues: hasClues,
+			}),
+		);
+		const completed = await completeWithStructuredFallback(client, {
+			baseRequest: {
 				messages,
 				model: options.model,
 				temperature: 0,
@@ -454,11 +622,15 @@ export function createSceneArchiveHandler(
 				promptCacheKey: buildPromptCacheKey(job.storyId, "planner"),
 				signal,
 			},
-			NO_CONTINUATION,
-		);
+			schemaName: "scene_archive",
+			toolName: "submit_scene_archive",
+			toolDescription: "提交场末精简归档与按需深线复盘记录",
+			schema: archiveSchema,
+			signal,
+		});
 		const parsed = parseSceneArchiveResponse(
-			result.text,
-			readLedger(store, scene.endNodeId, ["clue"]),
+			normalizeStructuredSceneArchiveJson(completed.text),
+			clueSnapshot,
 		);
 		if (isStale?.() === true) return;
 		store.uow.run(() => {

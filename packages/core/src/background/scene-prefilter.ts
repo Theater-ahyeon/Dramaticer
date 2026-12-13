@@ -51,8 +51,6 @@ export interface ScenePrefilterResult {
 	readonly carriedPresent: readonly string[];
 }
 
-const SHORT_TURN_MAX_CHARS = 140;
-
 const HARD_FACT_VERBS_OR_NOUNS =
 	/走进|走入|步入|踏入|穿过|离开|来到|回到|前往|抵达|进入|站在|推开|关上|锁上|递出|接过|收好|记录|校准|核对|查看|翻阅|检查|檐下|房间|教室|走廊|大厅|库房|仓库|电报室|防波堤|码头|办公室|书房|卧室|客厅|厨房|实验室|医务室|广场|花园|院子|地下室|阁楼|楼顶|楼梯|街道|屋里|屋外|手中|手里|递给|拿出|掏出|捡起|收起|交出|合上|打开|翻开|拿起|放下|换上|换了|脱下|穿着|外衣|衣袖|划破|擦伤|淤青|痊愈|包扎|受伤|流血|伤口|昏迷|醒来|死亡|身故|遇害|清晨|正午|黄昏|夜晚|午夜|次日|第二天|几天后|点钟|线索|秘密|真相|证据|发现|告知|得知|揭露|约定|承诺|告别|散场/;
 
@@ -240,8 +238,8 @@ export function runScenePrefilter(
 		input.parts.will &&
 		playerTrimmed.length > 0 &&
 		USER_WILL_SIGNAL_RE.test(playerTrimmed);
+	// 取消死板字符长度阈值：真实中文长段纯对话/心理描写无硬事实变化时同样允许 0-LLM 短路。
 	const hasHardSignal =
-		trimmed.length > SHORT_TURN_MAX_CHARS ||
 		HARD_FACT_VERBS_OR_NOUNS.test(trimmed) ||
 		STATE_CHANGE_SIGNAL_RE.test(trimmed) ||
 		hasNewCastSignal(trimmed, entities, priorPresent) ||
@@ -279,7 +277,7 @@ export function runScenePrefilter(
 	return {
 		shouldSkipLlm,
 		skipReason: shouldSkipLlm
-			? "0-LLM 预筛跳过低信号短回合（沿用上楼在场与状态）"
+			? "0-LLM 预筛跳过低信号回合（无硬事实与状态变化，沿用上楼在场与状态）"
 			: null,
 		hints,
 		carriedPresent: [...priorPresent],

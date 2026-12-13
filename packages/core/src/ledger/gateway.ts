@@ -31,6 +31,28 @@ import type {
 	MemoryRejectionRecord,
 	PlayerEditsPort,
 } from "../domain/ports.js";
+import type { WorldCodexUowPort } from "../domain/world-codex.js";
+import {
+	CONSISTENCY_REJECTION_CODES,
+	type ConsistencyRejectionCode,
+	type ConsistencySecretRule,
+	applyConsistencyGuardBatch,
+	collectConsistencySecretsFromProfiles,
+	hasExplicitResurrectionDeclaration,
+	isDeadStatusText,
+	jsonValuesEqual,
+	runConsistencyGuard,
+} from "./consistency-guard.js";
+
+export {
+	CONSISTENCY_REJECTION_CODES,
+	type ConsistencyRejectionCode,
+	type ConsistencySecretRule,
+	collectConsistencySecretsFromProfiles,
+	hasExplicitResurrectionDeclaration,
+	isDeadStatusText,
+	runConsistencyGuard,
+};
 import {
 	type JsonObject,
 	type JsonValue,
@@ -89,8 +111,12 @@ export interface LedgerGatewayStore {
 	readonly ports: {
 		readonly ledgerDiffs: LedgerDiffsPort;
 		readonly playerEdits: PlayerEditsPort;
+		readonly worldCodex?: Pick<WorldCodexUowPort, "listEntityProfiles">;
 	};
 	recordMemoryRejection?(input: MemoryRejectionRecord): void;
+	listEntities?(
+		storyId: string,
+	): readonly { readonly id: string; readonly name: string }[];
 }
 
 export type GuardedLedgerRejectionCode =
@@ -98,7 +124,8 @@ export type GuardedLedgerRejectionCode =
 	| "scope_violation"
 	| "priority_conflict"
 	| "validation"
-	| "dropped_external_namespace_write";
+	| "dropped_external_namespace_write"
+	| ConsistencyRejectionCode;
 
 export interface GuardedLedgerProposal {
 	readonly nodeId?: string;
@@ -140,6 +167,9 @@ export interface GuardedLedgerCommitOptions extends LedgerWriteScope {
 	readonly numericBounds?: LedgerNumericBoundsMap;
 	readonly previousSnapshots?: ReadonlyMap<string, JsonObject>;
 	readonly onClamp?: (event: LedgerNumericClampEvent) => void;
+	readonly consistencySecrets?: readonly ConsistencySecretRule[];
+	readonly skipConsistencyGuard?: boolean;
+	readonly allowCustomNamespaces?: boolean;
 }
 
 export interface GuardedLedgerCommitResult {
@@ -323,18 +353,24 @@ export function commitGuardedLedgerWrites(
 			continue;
 		}
 
-		try {
-			validateLedgerDiff({
-				path,
-				op: proposal.op,
-				...(proposal.op === "set" ? { value: proposal.value } : {}),
-				storyTime: proposal.storyTime,
-				source,
-				confidence: proposal.confidence,
-			});
-		} catch (error) {
-			reject(path, "validation", errorMessage(error));
-			continue;
+		const skipBuiltinSchema =
+			options.allowCustomNamespaces === true &&
+			typeof path[0] === "string" &&
+			!isLedgerNamespace(path[0]);
+		if (!skipBuiltinSchema) {
+			try {
+				validateLedgerDiff({
+					path,
+					op: proposal.op,
+					...(proposal.op === "set" ? { value: proposal.value } : {}),
+					storyTime: proposal.storyTime,
+					source,
+					confidence: proposal.confidence,
+				});
+			} catch (error) {
+				reject(path, "validation", errorMessage(error));
+				continue;
+			}
 		}
 
 		if (ledgerPriorityRank(priority) > PRIORITY_RANK.player_lock) {
@@ -373,7 +409,7 @@ export function commitGuardedLedgerWrites(
 		});
 	}
 
-	const winners = arbitrateBatchPriority(candidates, rejected);
+	const priorityWinners = arbitrateBatchPriority(candidates, rejected);
 	const bounds =
 		options.numericBounds ??
 		store.ports.ledgerDiffs.getLedgerNumericBounds?.(options.storyId) ??
@@ -383,14 +419,40 @@ export function commitGuardedLedgerWrites(
 	const getPreviousSnapshot = (nodeId: string): JsonObject => {
 		const cached = prevSnapshotCache.get(nodeId);
 		if (cached !== undefined) return cached;
-		const provided = options.previousSnapshots?.get(nodeId);
 		const resolved =
-			provided ??
+			options.previousSnapshots?.get(nodeId) ??
 			store.ports.ledgerDiffs.getPreviousStateSnapshot?.(nodeId)?.state ??
 			{};
 		prevSnapshotCache.set(nodeId, resolved);
 		return resolved;
 	};
+	let winners = priorityWinners;
+	if (options.skipConsistencyGuard !== true) {
+		const guarded = applyConsistencyGuardBatch(priorityWinners, {
+			storyId: options.storyId,
+			getPreviousSnapshot,
+			explicitSecrets: options.consistencySecrets,
+			listEntities: store.listEntities?.bind(store),
+			listEntityProfiles: store.ports.worldCodex
+				? (sid) => store.ports.worldCodex?.listEntityProfiles(sid) ?? []
+				: undefined,
+		});
+		winners = [...guarded.accepted];
+		for (const item of guarded.rejected) {
+			const c = item.candidate;
+			rejected.push({
+				nodeId: c.nodeId,
+				path: c.path,
+				op: c.op,
+				...(c.op === "set" ? { value: c.value } : {}),
+				priority: c.priority,
+				source: c.source,
+				writer: c.writer,
+				code: item.code,
+				reason: item.reason,
+			});
+		}
+	}
 	const clamped: LedgerNumericClampEvent[] = [];
 	const recordClamp =
 		options.recordRejections !== false &&
@@ -447,8 +509,9 @@ export function commitGuardedLedgerWrites(
 				storyId: options.storyId,
 				nodeId: rejection.nodeId,
 				kind:
-					rejection.code === DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE
-						? DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE
+					rejection.code === DROPPED_EXTERNAL_NAMESPACE_WRITE_CODE ||
+					rejection.code.startsWith("consistency_")
+						? rejection.code
 						: "state",
 				text: `${rejection.path.join(".")} ← ${rejection.op === "set" ? formatRejectedValue(rejection.value) : "删除"}`,
 				reason: rejection.reason,
@@ -515,60 +578,6 @@ function applyNumericClampIfMatched(input: {
 	return { value: outcome.value, reason: nextReason };
 }
 
-/** 对单楼模型直接产出的 `NewStateDiff` 列表执行与结算网关一致的 0-LLM 数值护栏钳制。 */
-export function clampStateDiffInputs(
-	ledgerDiffs: Pick<
-		LedgerDiffsPort,
-		"getLedgerNumericBounds" | "getPreviousStateSnapshot"
-	>,
-	input: {
-		readonly storyId: string;
-		readonly nodeId: string;
-		readonly writer: string;
-		readonly diffs: readonly NewStateDiff[];
-		readonly numericBounds?: LedgerNumericBoundsMap;
-		readonly recordMemoryRejection?: (record: MemoryRejectionRecord) => void;
-	},
-): {
-	readonly diffs: NewStateDiff[];
-	readonly clamped: readonly LedgerNumericClampEvent[];
-} {
-	if (input.diffs.length === 0) return { diffs: [], clamped: [] };
-	const bounds =
-		input.numericBounds ??
-		ledgerDiffs.getLedgerNumericBounds?.(input.storyId) ??
-		{};
-	if (Object.keys(bounds).length === 0) {
-		return { diffs: [...input.diffs], clamped: [] };
-	}
-	let previousSnapshot: JsonObject | null = null;
-	const getPreviousSnapshot = (): JsonObject => {
-		previousSnapshot ??=
-			ledgerDiffs.getPreviousStateSnapshot?.(input.nodeId)?.state ?? {};
-		return previousSnapshot;
-	};
-	const clamped: LedgerNumericClampEvent[] = [];
-	const out = input.diffs.map((diff) => {
-		if (diff.source === "player" || diff.op !== "set") return diff;
-		const res = applyNumericClampIfMatched({
-			storyId: input.storyId,
-			nodeId: diff.nodeId,
-			path: diff.path,
-			value: diff.value,
-			reason: diff.reason,
-			writer: input.writer,
-			bounds,
-			getPreviousSnapshot,
-			recordMemoryRejection: input.recordMemoryRejection,
-			onClamp: (ev) => clamped.push(ev),
-		});
-		return res === null
-			? diff
-			: { ...diff, value: res.value, reason: res.reason };
-	});
-	return { diffs: out, clamped };
-}
-
 export function diffVolatileFieldOverwrites<T extends VolatileFieldProposal>(
 	previousSnapshot: JsonObject,
 	proposals: readonly T[],
@@ -585,12 +594,14 @@ export function diffVolatileFieldOverwrites<T extends VolatileFieldProposal>(
 			const prev = readStateValue(previousSnapshot, path);
 			if (isNonEmptyStringMap(p.value))
 				appendKeyedInjuriesDiff(result, prev, p, p.value);
-			else if (!jsonDeepEqual(prev, p.value)) result.push(p);
+			else if (!jsonValuesEqual(prev, p.value)) result.push(p);
 			continue;
 		}
 		if (path.length === 3 || (path.length === 4 && field === "injuries")) {
 			const prev = readStateValue(previousSnapshot, path);
-			if (op === "delete" ? prev !== undefined : !jsonDeepEqual(prev, p.value))
+			if (
+				op === "delete" ? prev !== undefined : !jsonValuesEqual(prev, p.value)
+			)
 				result.push(p);
 			continue;
 		}
@@ -721,28 +732,6 @@ function isNonEmptyStringMap(
 				k.trim().length > 0 && typeof v === "string" && v.trim().length > 0,
 		)
 	);
-}
-
-function jsonDeepEqual(left: unknown, right: unknown): boolean {
-	if (Object.is(left, right)) return true;
-	if (typeof left !== typeof right || left === null || right === null)
-		return false;
-	if (Array.isArray(left) && Array.isArray(right)) {
-		return (
-			left.length === right.length &&
-			left.every((item, i) => jsonDeepEqual(item, right[i]))
-		);
-	}
-	if (isJsonObject(left) && isJsonObject(right)) {
-		const keys = Object.keys(left);
-		return (
-			keys.length === Object.keys(right).length &&
-			keys.every(
-				(k) => Object.hasOwn(right, k) && jsonDeepEqual(left[k], right[k]),
-			)
-		);
-	}
-	return false;
 }
 
 function formatRejectedValue(value: unknown): string {

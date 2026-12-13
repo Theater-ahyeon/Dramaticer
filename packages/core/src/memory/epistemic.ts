@@ -278,22 +278,109 @@ export function readMemorySecrets(
 	return secrets;
 }
 
-/** 仅输出知情者名单与私密事实，严禁包含未列出的角色名字或负向提示词。 */
-export function formatKnowerOnlySecretLine(secret: {
-	readonly text: string;
-	readonly knowers: readonly string[];
-	readonly acquisition?: SecretAcquisition;
-}): string {
+const NEGATIVE_EPISTEMIC_RE =
+	/(?:不知道|不知情|并不知道|毫不知情|毫不知觉|并不知情|不知晓|并不知晓|未察觉|尚未察觉|没有察觉|一无所知|被蒙在鼓里|\bunaware\b|\buninformed\b|\bdoes\s+not\s+know\b|\bdoesn't\s+know\b|\bdon't\s+know\b|\bno\s+idea\b)/i;
+
+const CLAUSE_SPLIT_RE = /([，,；;。！？!?])/;
+
+export function containsNegativeEpistemicPhrase(text: string): boolean {
+	return NEGATIVE_EPISTEMIC_RE.test(text);
+}
+
+/** 剥离“A 不知道 X / unaware”等粉红大象负向子句，仅保留正向陈述。 */
+export function sanitizePositiveEpistemicText(text: string): string {
+	const trimmed = text.trim();
+	if (trimmed.length === 0) return "";
+	if (!NEGATIVE_EPISTEMIC_RE.test(trimmed)) return trimmed;
+	const parts = trimmed.split(CLAUSE_SPLIT_RE);
+	const kept: string[] = [];
+	for (let i = 0; i < parts.length; i += 2) {
+		const clause = (parts[i] ?? "").trim();
+		const punct = parts[i + 1] ?? "";
+		if (clause.length === 0) continue;
+		if (NEGATIVE_EPISTEMIC_RE.test(clause)) continue;
+		kept.push(`${clause}${punct}`);
+	}
+	const joined = kept
+		.join("")
+		.replace(/^[，,；;]+/, "")
+		.replace(/[，,；;]+$/, "")
+		.trim();
+	return NEGATIVE_EPISTEMIC_RE.test(joined) ? "" : joined;
+}
+
+function escapeRegExp(literal: string): string {
+	return literal.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function collectUninformedNamesForSecret(
+	knowers: readonly string[],
+	candidateNames: readonly string[],
+): string[] {
+	const knowerNorms = new Set(knowers.map((k) => normalizeEntityName(k)));
+	const seen = new Set<string>();
+	const uninformed: string[] = [];
+	for (const raw of candidateNames) {
+		const trimmed = raw.trim();
+		if (trimmed.length === 0) continue;
+		const norm = normalizeEntityName(trimmed);
+		if (norm.length === 0 || knowerNorms.has(norm) || seen.has(norm)) continue;
+		seen.add(norm);
+		uninformed.push(trimmed);
+	}
+	return uninformed.sort((a, b) => b.length - a.length);
+}
+
+/** 净化私密事实正文：剥离负向粉红大象子句并硬屏蔽全部不知情者姓名。 */
+export function sanitizeKnowerOnlySecretText(
+	text: string,
+	uninformedNames: readonly string[],
+): string {
+	let cleaned = sanitizePositiveEpistemicText(text);
+	if (cleaned.length === 0)
+		cleaned = text.replace(NEGATIVE_EPISTEMIC_RE, "").trim();
+	for (const name of [...uninformedNames].sort((a, b) => b.length - a.length)) {
+		if (name.length === 0) continue;
+		if (cleaned.includes(name)) {
+			cleaned = cleaned.replaceAll(name, "旁人");
+		} else if (/^[A-Za-z0-9_\-\s]+$/.test(name)) {
+			cleaned = cleaned.replace(new RegExp(escapeRegExp(name), "gi"), "旁人");
+		}
+	}
+	return cleaned.trim();
+}
+
+export interface FormatKnowerSecretOptions {
+	readonly uninformedActors?: readonly string[];
+	readonly allActors?: readonly string[];
+}
+
+/** 仅输出知情者名单与私密事实，严禁包含未列出的不知情角色名字或负向提示词。 */
+export function formatKnowerOnlySecretLine(
+	secret: {
+		readonly text: string;
+		readonly knowers: readonly string[];
+		readonly acquisition?: SecretAcquisition;
+		readonly mistakenBeliefs?: Readonly<Record<string, string>>;
+	},
+	options: FormatKnowerSecretOptions = {},
+): string {
 	const who =
 		secret.knowers.length > 0 ? secret.knowers.join("、") : "暂无公开知情者";
 	const acq =
 		secret.acquisition !== undefined
 			? ` · 途径：${SECRET_ACQUISITION_LABELS[secret.acquisition]}`
 			: "";
-	return `私密事实（仅知情者：${who}${acq}）：「${secret.text}」`;
+	const uninformed = collectUninformedNamesForSecret(secret.knowers, [
+		...Object.keys(secret.mistakenBeliefs ?? {}),
+		...(options.uninformedActors ?? []),
+		...(options.allActors ?? []),
+	]);
+	const safeText = sanitizeKnowerOnlySecretText(secret.text, uninformed);
+	return `私密事实（仅知情者：${who}${acq}）：「${safeText}」`;
 }
 
-/** 从秘密集合提取各角色的正向局部/错误认知行（可选按角色列表过滤）。 */
+/** 从秘密集合提取各角色的正向局部/错误认知行（可选按角色列表过滤，严格过滤粉红大象负向表述）。 */
 export function collectPositiveBeliefLines(
 	secrets: readonly Pick<MemorySecret, "mistakenBeliefs">[],
 	actorFilter?: ReadonlySet<string>,
@@ -307,7 +394,7 @@ export function collectPositiveBeliefLines(
 	for (const secret of secrets) {
 		for (const [actor, belief] of Object.entries(secret.mistakenBeliefs)) {
 			const cleanActor = actor.trim();
-			const cleanBelief = belief.trim();
+			const cleanBelief = sanitizePositiveEpistemicText(belief);
 			if (!cleanActor || !cleanBelief) continue;
 			if (
 				actorFilter !== undefined &&
@@ -326,4 +413,95 @@ export function collectPositiveBeliefLines(
 		}
 	}
 	return results;
+}
+
+export interface PositiveEpistemicProjectionOptions {
+	/** 当前在场角色名列表（驱动块 1 筛选，并参与块 2 不知情者硬屏蔽）。 */
+	readonly presentActors?: readonly string[];
+	/** 故事全体候选角色名（参与块 2 不知情者姓名硬屏蔽）。 */
+	readonly allActors?: readonly string[];
+}
+
+export interface PositiveEpistemicBlocks {
+	readonly localBeliefLines: readonly {
+		readonly actor: string;
+		readonly belief: string;
+		readonly line: string;
+	}[];
+	/** 块 1：在场者局部认知块（纯正向陈述 mistakenBeliefs，零粉红大象）。 */
+	readonly localBeliefBlock: string | null;
+	readonly knowerSecretLines: readonly {
+		readonly id: string;
+		readonly knowers: readonly string[];
+		readonly line: string;
+	}[];
+	/** 块 2：仅知情者秘密块（块内硬禁出现任何不知情者姓名，零粉红大象）。 */
+	readonly knowerSecretBlock: string | null;
+	/** 全部未掌握任意秘密的不知情角色名。 */
+	readonly uninformedActors: readonly string[];
+	readonly combinedText: string | null;
+}
+
+/**
+ * 正向认知隔离投影：将上下文注入严格拆为两个独立隔离块——
+ * 1) 「在场者局部认知块」：仅陈述在场者的正向 `mistakenBeliefs`，绝不出现“不知道/不知情”；
+ * 2) 「仅知情者秘密块」：仅列出知情者与净化后的秘密事实，块内硬禁出现任何不知情者姓名。
+ */
+export function projectPositiveEpistemicBlocks(
+	secrets: readonly Pick<
+		MemorySecret,
+		"id" | "text" | "knowers" | "mistakenBeliefs" | "acquisition"
+	>[],
+	options: PositiveEpistemicProjectionOptions = {},
+): PositiveEpistemicBlocks {
+	const presentFilter =
+		options.presentActors !== undefined && options.presentActors.length > 0
+			? new Set<string>(
+					options.presentActors.flatMap((name) => {
+						const t = name.trim();
+						return t.length > 0 ? [t, normalizeEntityName(t)] : [];
+					}),
+				)
+			: undefined;
+
+	const localBeliefLines = collectPositiveBeliefLines(secrets, presentFilter);
+	const localBeliefBlock =
+		localBeliefLines.length > 0
+			? `【在场者局部认知】\n${localBeliefLines.map((item) => `- ${item.line}`).join("\n")}`
+			: null;
+
+	const candidatePool = [
+		...(options.presentActors ?? []),
+		...(options.allActors ?? []),
+		...secrets.flatMap((s) => Object.keys(s.mistakenBeliefs)),
+	];
+	const allKnowers = secrets.flatMap((s) => s.knowers);
+	const uninformedActors = collectUninformedNamesForSecret(
+		allKnowers,
+		candidatePool,
+	);
+
+	const knowerSecretLines = secrets.map((secret) => ({
+		id: secret.id,
+		knowers: [...secret.knowers],
+		line: formatKnowerOnlySecretLine(secret, {
+			allActors: candidatePool,
+		}),
+	}));
+	const knowerSecretBlock =
+		knowerSecretLines.length > 0
+			? `【仅知情者秘密】\n${knowerSecretLines.map((item) => `- ${item.line}`).join("\n")}`
+			: null;
+
+	const sections = [localBeliefBlock, knowerSecretBlock].filter(
+		(s): s is string => s !== null,
+	);
+	return {
+		localBeliefLines,
+		localBeliefBlock,
+		knowerSecretLines,
+		knowerSecretBlock,
+		uninformedActors,
+		combinedText: sections.length > 0 ? sections.join("\n\n") : null,
+	};
 }

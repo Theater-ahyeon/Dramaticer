@@ -9,7 +9,7 @@ import {
 	estimateLlmOutputTokens,
 	resolveLlmUsageTokens,
 } from "../domain/usage-stats.js";
-import { clampStateDiffInputs } from "../ledger/gateway.js";
+import { commitGuardedLedgerWrites } from "../ledger/gateway.js";
 import { assertToolTransport } from "../llm/channels.js";
 import { detectTruncations } from "../llm/truncation.js";
 import { assertRerollReason } from "../preferences/reroll.js";
@@ -116,15 +116,12 @@ export async function runChatTurn(
 		turnKind === "director_cue"
 			? (oocDirective ?? options.userText.trim())
 			: options.userText;
-	if (typeof rawUserText !== "string" || rawUserText.length === 0) {
+	if (typeof rawUserText !== "string" || rawUserText.length === 0)
 		throw new Error("用户消息必须是非空字符串");
-	}
-	if (!Number.isInteger(options.budgetTokens) || options.budgetTokens < 0) {
+	if (!Number.isInteger(options.budgetTokens) || options.budgetTokens < 0)
 		throw new Error("token 预算必须是非负整数");
-	}
-	if (!options.store.getStory(options.storyId)) {
+	if (!options.store.getStory(options.storyId))
 		throw new Error(`故事不存在：${options.storyId}`);
-	}
 	const resolved = resolveTurnMode(
 		options.store,
 		options.storyId,
@@ -163,33 +160,28 @@ export async function runChatTurn(
 export async function generateAssistantTurn(
 	options: GenerateAssistantTurnOptions & TurnExternalToolOptions,
 ): Promise<ChatTurnResult> {
-	if (!Number.isInteger(options.budgetTokens) || options.budgetTokens < 0) {
+	const { storyId, userNodeId } = options;
+	const budget = options.budgetTokens;
+	if (!Number.isInteger(budget) || budget < 0)
 		throw new Error("token 预算必须是非负整数");
-	}
-	if (!options.store.getStory(options.storyId)) {
-		throw new Error(`故事不存在：${options.storyId}`);
-	}
-	const userNode = options.store.getNode(options.userNodeId);
-	if (!userNode) {
-		throw new Error(`用户楼层不存在：${options.userNodeId}`);
-	}
-	if (userNode.storyId !== options.storyId) {
+	if (!options.store.getStory(storyId))
+		throw new Error(`故事不存在：${storyId}`);
+	const userNode = options.store.getNode(userNodeId);
+	if (!userNode) throw new Error(`用户楼层不存在：${userNodeId}`);
+	if (userNode.storyId !== storyId)
 		throw new Error(
 			`用户楼层 ${userNode.id} 属于另一个故事 ${userNode.storyId}`,
 		);
-	}
-	if (userNode.role !== "user") {
+	if (userNode.role !== "user")
 		throw new Error(
 			`助手楼层需要以用户楼层为父节点：${userNode.id} 的角色是 ${userNode.role}`,
 		);
-	}
 	const rerollReason =
-		options.rerollReason === undefined || options.rerollReason === null
+		options.rerollReason == null
 			? null
 			: assertRerollReason(options.rerollReason);
-	if (rerollReason !== null && !options.swipeFromNodeId) {
+	if (rerollReason !== null && !options.swipeFromNodeId)
 		throw new Error("重 roll 的原因只用于重新生成，普通生成不能带原因");
-	}
 	const resolved = applyTemplateDeepTurn(
 		options.template,
 		resolveTurnMode(
@@ -201,9 +193,8 @@ export async function generateAssistantTurn(
 	);
 	const profile = options.profile ?? DEFAULT_CHAT_PROFILE;
 	assertChatProfile(profile);
-	if (options.hookBudgetMs !== undefined) {
+	if (options.hookBudgetMs !== undefined)
 		assertTurnHookBudgetMs(options.hookBudgetMs);
-	}
 	const writesLedger = profile === "native";
 	const now = options.now ?? Date.now;
 	const providers = options.providers;
@@ -562,38 +553,61 @@ export async function generateAssistantTurn(
 				writesLedger,
 				result.native,
 			);
-			for (const beatId of compiled.surfacedWorldBeatIds) {
+			for (const beatId of compiled.surfacedWorldBeatIds)
 				ports.directorPlan.updatePendingWorldBeatStatus(
 					options.storyId,
 					beatId,
 					"surfaced",
 					node.id,
 				);
-			}
-			if (notes !== null && notes.pending.length > 0) {
+			if (notes !== null && notes.pending.length > 0)
 				ports.directorLines.saveDirectorNotes({
 					storyId: options.storyId,
 					nodeId: node.id,
 					diffs: notes.pending,
 				});
-			}
 			const turnClamps: LedgerNumericClampEvent[] = [];
 			const rawTurnDiffs = writesLedger
 				? toTurnStateDiffs(options.storyId, node.id, structured.stateUpdates)
 				: [];
-			const clampedTurn = clampStateDiffInputs(ports.ledgerDiffs, {
-				storyId: options.storyId,
-				nodeId: node.id,
-				writer: "model",
-				diffs: rawTurnDiffs,
-				recordMemoryRejection: (record) =>
-					ports.scenes.recordMemoryRejection(record),
-			});
-			turnClamps.push(...clampedTurn.clamped);
-			const savedDiffs =
-				clampedTurn.diffs.length > 0
-					? ports.ledgerDiffs.appendStateDiffs(clampedTurn.diffs)
-					: [];
+			const turnGateway =
+				rawTurnDiffs.length > 0
+					? commitGuardedLedgerWrites(
+							{
+								ports: {
+									ledgerDiffs: ports.ledgerDiffs,
+									playerEdits: ports.playerEdits,
+									worldCodex: ports.worldCodex,
+								},
+								recordMemoryRejection: ports.scenes.recordMemoryRejection,
+								listEntities: (sid) => options.store.listEntities(sid),
+							},
+							{
+								storyId: options.storyId,
+								nodeId: node.id,
+								priority: "background_settler",
+								source: "model",
+								writer: "model",
+								proposals: rawTurnDiffs.map((d) => ({
+									...d,
+									source: "model" as const,
+								})),
+								allowCustomNamespaces: true,
+								onClamp: (e) => turnClamps.push(e),
+							},
+						)
+					: { accepted: [], rejected: [], clamped: [] };
+			const savedDiffs = [...turnGateway.accepted];
+			const gatewayIssues = turnGateway.rejected.map((rej) => ({
+				payload: "state_update" as const,
+				raw: {
+					path: rej.path,
+					op: rej.op,
+					...(rej.op === "set" ? { value: rej.value } : {}),
+					code: rej.code,
+				},
+				reason: `[${rej.code}] ${rej.reason}`,
+			}));
 			const plotNotes = writesLedger
 				? ports.directorLines.insertPlotNotes(
 						structured.notes.map((note) => ({
@@ -660,18 +674,16 @@ export async function generateAssistantTurn(
 					toolCalls: turn.toolCalls,
 					writesLedger,
 				});
-				if (hookOutcome !== undefined) {
-					for (const name of hookOutcome.handledToolNames ?? []) {
-						hookHandledToolNames.add(name);
-					}
-					for (const toolTrace of hookOutcome.toolTraces ?? []) {
-						hookHandledToolNames.add(toolTrace.name);
-						hookToolTraces.push(toolTrace);
-					}
-					if (hookOutcome.images !== undefined) {
-						acceptedImages += hookOutcome.images.accepted;
-						rejectedImages.push(...hookOutcome.images.rejected);
-					}
+				if (!hookOutcome) continue;
+				for (const name of hookOutcome.handledToolNames ?? [])
+					hookHandledToolNames.add(name);
+				for (const toolTrace of hookOutcome.toolTraces ?? []) {
+					hookHandledToolNames.add(toolTrace.name);
+					hookToolTraces.push(toolTrace);
+				}
+				if (hookOutcome.images) {
+					acceptedImages += hookOutcome.images.accepted;
+					rejectedImages.push(...hookOutcome.images.rejected);
 				}
 			}
 			const imageResult = {
@@ -742,9 +754,9 @@ export async function generateAssistantTurn(
 				},
 				structured: {
 					mode: structured.mode,
-					acceptedStateUpdates: structured.stateUpdates.length,
+					acceptedStateUpdates: savedDiffs.length,
 					acceptedNotes: structured.notes.length,
-					issues: structured.issues,
+					issues: [...structured.issues, ...gatewayIssues],
 				},
 				timing: {
 					firstTokenMs: turn.firstTokenMs,
@@ -778,12 +790,13 @@ export async function generateAssistantTurn(
 			const writerCalls = turn.cached
 				? 0
 				: Math.max(1, turn.modelRounds, turn.attempts);
+			const defaultModel = result.model || options.model || "unknown";
 			ports.usage.recordLlmUsage({
 				createdAt: node.createdAt,
 				role: "writer",
 				source: "turn",
 				mode: planTrace !== null ? "plan" : resolved.mode,
-				model: result.model || options.model || "unknown",
+				model: defaultModel,
 				channel: result.channel,
 				calls: writerCalls,
 				promptTokens: resolvedUsage.promptTokens,
@@ -796,26 +809,23 @@ export async function generateAssistantTurn(
 				sourceRef: `trace:${node.id}`,
 			});
 			if (planTrace !== null && !planTrace.prepared) {
-				for (let i = 0; i < planTrace.phases.length; i += 1) {
-					const phase = planTrace.phases[i];
-					if (phase === undefined) continue;
-					const phasePrompt = phase.promptTokens ?? 0;
-					const phaseCompletion = phase.completionTokens ?? 0;
-					const phaseCalls = phase.calls ?? 1;
-					if (phaseCalls === 0 && phasePrompt === 0 && phaseCompletion === 0) {
+				for (const [i, phase] of planTrace.phases.entries()) {
+					const promptTokens = phase.promptTokens ?? 0;
+					const completionTokens = phase.completionTokens ?? 0;
+					const calls = phase.calls ?? 1;
+					if (calls === 0 && promptTokens === 0 && completionTokens === 0)
 						continue;
-					}
 					ports.usage.recordLlmUsage({
 						createdAt: node.createdAt,
 						role: "planner",
 						source: "plan_phase",
 						mode: null,
-						model: phase.model ?? (result.model || options.model || "unknown"),
+						model: phase.model ?? defaultModel,
 						channel: phase.channel ?? result.channel,
-						calls: phaseCalls,
-						promptTokens: phasePrompt,
-						completionTokens: phaseCompletion,
-						totalTokens: phasePrompt + phaseCompletion,
+						calls,
+						promptTokens,
+						completionTokens,
+						totalTokens: promptTokens + completionTokens,
 						cachedTokens: phase.cachedTokens ?? null,
 						firstTokenMs: null,
 						durationMs: Math.max(0, Math.round(phase.durationMs)),
@@ -860,29 +870,19 @@ export async function generateAssistantTurn(
 export async function regenerateAssistantTurn(
 	options: RegenerateAssistantTurnOptions & TurnExternalToolOptions,
 ): Promise<ChatTurnResult> {
-	if (!options.store.getStory(options.storyId)) {
-		throw new Error(`故事不存在：${options.storyId}`);
-	}
-	const assistantNode = options.store.getNode(options.assistantNodeId);
-	if (!assistantNode) {
-		throw new Error(`助手楼层不存在：${options.assistantNodeId}`);
-	}
-	if (assistantNode.storyId !== options.storyId) {
-		throw new Error(
-			`助手楼层 ${assistantNode.id} 属于另一个故事 ${assistantNode.storyId}`,
-		);
-	}
-	if (assistantNode.role !== "assistant") {
-		throw new Error(
-			`只能重新生成助手楼层：${assistantNode.id} 的角色是 ${assistantNode.role}`,
-		);
-	}
-	if (assistantNode.parentId === null) {
-		throw new Error(`助手楼层没有父用户楼层：${assistantNode.id}`);
-	}
+	const { storyId, assistantNodeId } = options;
+	if (!options.store.getStory(storyId))
+		throw new Error(`故事不存在：${storyId}`);
+	const n = options.store.getNode(assistantNodeId);
+	if (!n) throw new Error(`助手楼层不存在：${assistantNodeId}`);
+	if (n.storyId !== storyId)
+		throw new Error(`助手楼层 ${n.id} 属于另一个故事 ${n.storyId}`);
+	if (n.role !== "assistant")
+		throw new Error(`只能重新生成助手楼层：${n.id} 的角色是 ${n.role}`);
+	if (n.parentId === null) throw new Error(`助手楼层没有父用户楼层：${n.id}`);
 	return generateAssistantTurn({
 		...options,
-		userNodeId: assistantNode.parentId,
-		swipeFromNodeId: assistantNode.id,
+		userNodeId: n.parentId,
+		swipeFromNodeId: n.id,
 	});
 }
