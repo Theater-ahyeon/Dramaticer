@@ -8,10 +8,15 @@ import type {
 	StoryMetaView,
 	StoryView,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../src/api";
 import { OverlayStackProvider } from "../src/lib/overlay-stack";
 import { ToastProvider } from "../src/lib/toast";
@@ -19,208 +24,6 @@ import { NextShelfStoryCard } from "../src/shell/NextShelfStoryCard";
 import { NextShelfView } from "../src/shell/NextShelfView";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const winListeners = new Map<string, Set<EventListener>>();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		visualViewport: null,
-		addEventListener: (type: string, fn: EventListener) => {
-			let set = winListeners.get(type);
-			if (!set) {
-				set = new Set();
-				winListeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: EventListener) => {
-			winListeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: (event: Record<string, unknown>) => {
-			const evt = {
-				...event,
-				defaultPrevented: false,
-				preventDefault() {
-					this.defaultPrevented = true;
-				},
-			};
-			for (const fn of [...(winListeners.get(String(event.type)) ?? [])]) {
-				fn(evt as unknown as Event);
-			}
-			return !evt.defaultPrevented;
-		},
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		win,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) {
-		throw new Error(`找不到元素 data-testid="${testId}"`);
-	}
-	return found;
-}
-
-function queryTestId(root: MiniNode, testId: string): MiniElement | null {
-	try {
-		return byTestId(root, testId);
-	} catch {
-		return null;
-	}
-}
-
-function collectTestIdsWithPrefix(
-	root: MiniNode,
-	prefix: string,
-): MiniElement[] {
-	const out: MiniElement[] = [];
-	const walk = (node: MiniNode) => {
-		if (node instanceof MiniElement) {
-			const tid = node.getAttribute("data-testid");
-			if (tid?.startsWith(prefix)) {
-				out.push(node);
-			}
-		}
-		for (const child of node.childNodes) {
-			walk(child);
-		}
-	};
-	walk(root);
-	return out;
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onClick) {
-			onClick({
-				target: el,
-				currentTarget: el,
-				preventDefault: () => {},
-				stopPropagation: () => {},
-			});
-		}
-		await Promise.resolve();
-	});
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onChange) {
-			onChange({ target: el, currentTarget: el });
-		}
-		await Promise.resolve();
-	});
-}
-
-async function submitClosestForm(el: MiniElement): Promise<void> {
-	let cur: MiniNode | null = el;
-	while (cur && !(cur instanceof MiniElement && cur.tagName === "FORM")) {
-		cur = cur.parentNode;
-	}
-	if (!(cur instanceof MiniElement)) {
-		throw new Error("未找到父级 form");
-	}
-	await act(async () => {
-		const onSubmit = reactProps(cur as MiniElement).onSubmit as
-			| ((e: unknown) => void)
-			| undefined;
-		onSubmit?.({
-			target: cur,
-			currentTarget: cur,
-			preventDefault: () => {},
-		});
-		await Promise.resolve();
-	});
-}
-
-async function dropFileOnDropzone(
-	dropzone: MiniElement,
-	file: File,
-): Promise<void> {
-	await act(async () => {
-		const onDrop = reactProps(dropzone).onDrop as
-			| ((e: unknown) => void)
-			| undefined;
-		onDrop?.({
-			target: dropzone,
-			currentTarget: dropzone,
-			preventDefault: () => {},
-			stopPropagation: () => {},
-			dataTransfer: { files: [file] },
-		});
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-}
 
 function makeFakeFile(name: string, bytes: Uint8Array, type = ""): File {
 	return {
@@ -293,12 +96,27 @@ function stubShelfBaselineApis(overrides?: {
 }
 
 describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期", () => {
+	const origVisualViewport = Object.getOwnPropertyDescriptor(
+		window,
+		"visualViewport",
+	);
+
+	beforeEach(() => {
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
+	});
+
 	afterEach(() => {
+		if (origVisualViewport) {
+			Object.defineProperty(window, "visualViewport", origVisualViewport);
+		}
 		vi.restoreAllMocks();
 	});
 
 	it("点击开局预览「开始这个故事」时将 selectedPreset.floorZero 作为 openingText 传给 api.createStory", async () => {
-		const env = installMiniDom();
 		stubShelfBaselineApis();
 		const createSpy = vi
 			.spyOn(api, "createStory")
@@ -309,47 +127,32 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 				headNodeId: "n-zero",
 			}));
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-			});
+		const presetBtn = await screen.findByTestId(
+			`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
+		);
+		fireEvent.click(presetBtn);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.onboardingStartBtn));
 
-			const presetBtn = byTestId(
-				container,
-				`${NEXT_TESTIDS.onboardingPresetPrefix}frontier-relay`,
-			);
-			await clickEl(presetBtn);
-
-			const startBtn = byTestId(container, NEXT_TESTIDS.onboardingStartBtn);
-			await clickEl(startBtn);
-
+		await waitFor(() => {
 			expect(createSpy).toHaveBeenCalledTimes(1);
-			expect(createSpy).toHaveBeenCalledWith({
-				title: "雾港电报站",
-				openingText: expect.stringContaining("雾笛响了第三遍"),
-			});
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
+		expect(createSpy).toHaveBeenCalledWith({
+			title: "雾港电报站",
+			openingText: expect.stringContaining("雾笛响了第三遍"),
+		});
 	});
 
 	it("多格式拖拽区支持 .png/.json/.charx/.jsonl/.dramaticer.zip、.tar.gz dryRun 预检与确认、以及 .epub/.txt 原著流转", async () => {
-		const env = installMiniDom();
 		stubShelfBaselineApis({ canonEnabled: true });
 
 		const cardSpy = vi.spyOn(api, "createStoryFromCard").mockResolvedValue({
@@ -460,100 +263,85 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 			chapters: [],
 		} as unknown as ImportCanonBookResult);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		const dropFile = async (file: File) => {
 			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
+				fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
 			});
+		};
 
-			const dropzone = byTestId(container, NEXT_TESTIDS.shelfDropzone);
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("hero.png", new Uint8Array([137, 80, 78, 71])),
-			);
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("hero.json", new TextEncoder().encode('{"name":"A"}')),
-			);
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("hero.charx", new Uint8Array([80, 75, 3, 4])),
-			);
+		await dropFile(makeFakeFile("hero.png", new Uint8Array([137, 80, 78, 71])));
+		await dropFile(
+			makeFakeFile("hero.json", new TextEncoder().encode('{"name":"A"}')),
+		);
+		await dropFile(makeFakeFile("hero.charx", new Uint8Array([80, 75, 3, 4])));
+		await waitFor(() => {
 			expect(cardSpy).toHaveBeenCalledTimes(3);
+		});
 
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile(
-					"chat.jsonl",
-					new TextEncoder().encode('{"user_name":"U"}'),
-				),
-			);
+		await dropFile(
+			makeFakeFile("chat.jsonl", new TextEncoder().encode('{"user_name":"U"}')),
+		);
+		await waitFor(() => {
 			expect(chatSpy).toHaveBeenCalledTimes(1);
+		});
 
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("my.dramaticer.zip", new Uint8Array([80, 75, 3, 4])),
-			);
+		await dropFile(
+			makeFakeFile("my.dramaticer.zip", new Uint8Array([80, 75, 3, 4])),
+		);
+		await waitFor(() => {
 			expect(packSpy).toHaveBeenCalledTimes(1);
+		});
 
-			// .tar.gz 先触发 dryRun 预检展示，再由用户确认正式导入
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("st-backup.tar.gz", new Uint8Array([0x1f, 0x8b, 8, 0])),
-			);
+		// .tar.gz 先触发 dryRun 预检展示，再由用户确认正式导入
+		await dropFile(
+			makeFakeFile("st-backup.tar.gz", new Uint8Array([0x1f, 0x8b, 8, 0])),
+		);
+		await waitFor(() => {
 			expect(archiveSpy).toHaveBeenCalledWith(expect.any(Uint8Array), {
 				dryRun: true,
 				contentType: "application/gzip",
 			});
-			const previewBox = byTestId(container, NEXT_TESTIDS.shelfArchivePreview);
-			expect(previewBox.textContent).toContain("备份归档预检");
-			expect(previewBox.textContent).toContain("台账记忆 1 局");
+		});
+		const previewBox = await screen.findByTestId(
+			NEXT_TESTIDS.shelfArchivePreview,
+		);
+		expect(previewBox.textContent).toContain("备份归档预检");
+		expect(previewBox.textContent).toContain("台账记忆 1 局");
 
-			const confirmBtn = byTestId(
-				container,
-				NEXT_TESTIDS.shelfArchiveConfirmBtn,
-			);
-			await clickEl(confirmBtn);
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.shelfArchiveConfirmBtn));
+		await waitFor(() => {
 			expect(archiveSpy).toHaveBeenCalledWith(expect.any(Uint8Array), {
 				dryRun: false,
 				importBatchId: "batch-tar-1",
 				contentType: "application/gzip",
 			});
 			expect(
-				byTestId(container, NEXT_TESTIDS.shelfImportStatus).textContent,
+				screen.getByTestId(NEXT_TESTIDS.shelfImportStatus).textContent,
 			).toContain("已入库 1 个故事");
+		});
 
-			// .epub / .txt 原著导入
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("novel.epub", new Uint8Array([80, 75, 3, 4])),
-			);
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("novel.txt", new TextEncoder().encode("第一章 风起")),
-			);
+		// .epub / .txt 原著导入
+		await dropFile(makeFakeFile("novel.epub", new Uint8Array([80, 75, 3, 4])));
+		await dropFile(
+			makeFakeFile("novel.txt", new TextEncoder().encode("第一章 风起")),
+		);
+		await waitFor(() => {
 			expect(canonSpy).toHaveBeenCalledTimes(2);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("原著能力关闭或返回 404 时给出中文启用提示并支持一键启用重试", async () => {
-		const env = installMiniDom();
 		stubShelfBaselineApis({ canonEnabled: false });
 		const enableSpy = vi.spyOn(api, "updateGlobalPlugins").mockResolvedValue({
 			plugins: [{ id: "native.canon", enabled: true }],
@@ -572,53 +360,41 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 			chapters: [],
 		} as unknown as ImportCanonBookResult);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
+		const dropzone = await screen.findByTestId(NEXT_TESTIDS.shelfDropzone);
+		await act(async () => {
+			fireEvent.drop(dropzone, {
+				dataTransfer: {
+					files: [makeFakeFile("book.txt", new TextEncoder().encode("第一章"))],
+				},
 			});
+		});
+		expect(canonSpy).not.toHaveBeenCalled();
+		const prompt = await screen.findByTestId(NEXT_TESTIDS.shelfCanonPrompt);
+		expect(prompt.textContent).toContain("原著能力未启用");
 
-			const dropzone = byTestId(container, NEXT_TESTIDS.shelfDropzone);
-			await dropFileOnDropzone(
-				dropzone,
-				makeFakeFile("book.txt", new TextEncoder().encode("第一章")),
-			);
-			expect(canonSpy).not.toHaveBeenCalled();
-			const prompt = byTestId(container, NEXT_TESTIDS.shelfCanonPrompt);
-			expect(prompt.textContent).toContain("原著能力未启用");
-
-			// 模拟 ApiError 404 回退分支同样可触发；此处先点击“启用原著能力并导入”
-			const enableBtn = prompt.childNodes.find(
-				(n): n is MiniElement =>
-					n instanceof MiniElement && n.className.includes("next-row"),
-			)?.childNodes[0] as MiniElement;
-			await clickEl(enableBtn);
+		const enableBtn = prompt.querySelector(".next-row button");
+		expect(enableBtn).not.toBeNull();
+		if (enableBtn) fireEvent.click(enableBtn);
+		await waitFor(() => {
 			expect(enableSpy).toHaveBeenCalledWith({
 				switches: { "native.canon": true },
 			});
 			expect(canonSpy).toHaveBeenCalledTimes(1);
-			expect(queryTestId(container, NEXT_TESTIDS.shelfCanonPrompt)).toBeNull();
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+			expect(screen.queryByTestId(NEXT_TESTIDS.shelfCanonPrompt)).toBeNull();
+		});
 	});
 
 	it("故事卡支持封面加载与 404 占位回退、内联重命名、置顶重排、归档与切换已归档后恢复", async () => {
-		const env = installMiniDom();
 		const { activeList, archivedList } = stubShelfBaselineApis();
 
 		const renameSpy = vi
@@ -670,156 +446,121 @@ describe("W0-M2 书架拖拽导入、floorZero 持久化与故事卡生命周期
 				return view;
 			});
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const { container } = render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-			});
+		// 封面图与 404 onError 回退占位符
+		const coverImg = await screen.findByTestId(
+			`${NEXT_TESTIDS.shelfStoryCoverPrefix}s-1`,
+		);
+		expect(coverImg.tagName).toBe("IMG");
+		expect(coverImg.getAttribute("src")).toBe("/api/stories/s-1/media/cover");
+		fireEvent.error(coverImg);
+		const coverFallback = screen.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryCoverPrefix}s-1`,
+		);
+		expect(coverFallback.tagName).toBe("DIV");
+		expect(coverFallback.textContent).toBe("雨");
 
-			// 封面图与 404 onError 回退占位符
-			const coverImg = byTestId(
-				container,
-				`${NEXT_TESTIDS.shelfStoryCoverPrefix}s-1`,
-			);
-			expect(coverImg.tagName).toBe("IMG");
-			expect(coverImg.getAttribute("src")).toBe("/api/stories/s-1/media/cover");
-			await act(async () => {
-				const onError = reactProps(coverImg).onError as
-					| (() => void)
-					| undefined;
-				onError?.();
-			});
-			const coverFallback = byTestId(
-				container,
-				`${NEXT_TESTIDS.shelfStoryCoverPrefix}s-1`,
-			);
-			expect(coverFallback.tagName).toBe("DIV");
-			expect(coverFallback.textContent).toBe("雨");
-
-			// 内联重命名
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}s-1`),
-			);
-			const renameInput = byTestId(
-				container,
-				`${NEXT_TESTIDS.shelfStoryRenameInputPrefix}s-1`,
-			);
-			await changeEl(renameInput, "雨夜茶馆新卷");
-			await submitClosestForm(renameInput);
+		// 内联重命名
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryRenameBtnPrefix}s-1`),
+		);
+		const renameInput = screen.getByTestId(
+			`${NEXT_TESTIDS.shelfStoryRenameInputPrefix}s-1`,
+		);
+		fireEvent.change(renameInput, { target: { value: "雨夜茶馆新卷" } });
+		const form = renameInput.closest("form");
+		expect(form).not.toBeNull();
+		if (form) fireEvent.submit(form);
+		await waitFor(() => {
 			expect(renameSpy).toHaveBeenCalledWith("s-1", { title: "雨夜茶馆新卷" });
 			expect(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`)
+				screen.getByTestId(`${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`)
 					.textContent,
 			).toContain("雨夜茶馆新卷");
+		});
 
-			// 置顶 s-2，置顶卡片排序提前
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryPinBtnPrefix}s-2`),
-			);
+		// 置顶 s-2，置顶卡片排序提前
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryPinBtnPrefix}s-2`),
+		);
+		await waitFor(() => {
 			expect(metaSpy).toHaveBeenCalledWith("s-2", { pinned: true });
-			const cardsAfterPin = collectTestIdsWithPrefix(
-				container,
-				NEXT_TESTIDS.shelfStoryCardPrefix,
-			);
-			expect(cardsAfterPin[0]?.getAttribute("data-testid")).toBe(
-				`${NEXT_TESTIDS.shelfStoryCardPrefix}s-2`,
-			);
+		});
+		const cardsAfterPin = container.querySelectorAll(
+			`[data-testid^="${NEXT_TESTIDS.shelfStoryCardPrefix}"]`,
+		);
+		expect(cardsAfterPin[0]?.getAttribute("data-testid")).toBe(
+			`${NEXT_TESTIDS.shelfStoryCardPrefix}s-2`,
+		);
 
-			// 归档 s-1
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}s-1`),
-			);
+		// 归档 s-1
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryArchiveBtnPrefix}s-1`),
+		);
+		await waitFor(() => {
 			expect(deleteSpy).toHaveBeenCalledWith("s-1");
 			expect(
-				queryTestId(container, `${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`),
+				screen.queryByTestId(`${NEXT_TESTIDS.shelfStoryCardPrefix}s-1`),
 			).toBeNull();
+		});
 
-			// 切换到已归档视图并恢复 s-arch
-			await clickEl(byTestId(container, NEXT_TESTIDS.shelfFilterArchived));
-			const restoreBtn = byTestId(
-				container,
-				`${NEXT_TESTIDS.shelfStoryRestoreBtnPrefix}s-arch`,
-			);
-			await clickEl(restoreBtn);
+		// 切换到已归档视图并恢复 s-arch
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.shelfFilterArchived));
+		const restoreBtn = await screen.findByTestId(
+			`${NEXT_TESTIDS.shelfStoryRestoreBtnPrefix}s-arch`,
+		);
+		fireEvent.click(restoreBtn);
+		await waitFor(() => {
 			expect(restoreSpy).toHaveBeenCalledWith("s-arch");
 			expect(
-				queryTestId(container, `${NEXT_TESTIDS.shelfStoryCardPrefix}s-arch`),
+				screen.queryByTestId(`${NEXT_TESTIDS.shelfStoryCardPrefix}s-arch`),
 			).toBeNull();
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
-	it("彻底删除确认弹窗注册 useOverlay 与 data-overlay-open，支持 Esc 与遮罩点击关闭", async () => {
-		const env = installMiniDom();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+	it("彻底删除确认弹窗注册 useOverlay 与 data-overlay-open，支持 Esc 与遮罩点击关闭", () => {
+		render(
+			<ToastProvider>
+				<OverlayStackProvider active>
+					<NextShelfStoryCard
+						story={ARCHIVED_STORIES[0] as StoryView}
+						isArchived
+						active
+						onOpen={() => {}}
+						onRenamed={() => {}}
+						onMetaUpdated={() => {}}
+						onArchived={() => {}}
+						onRestored={() => {}}
+						onError={() => {}}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider active>
-							<NextShelfStoryCard
-								story={ARCHIVED_STORIES[0] as StoryView}
-								isArchived
-								active
-								onOpen={() => {}}
-								onRenamed={() => {}}
-								onMetaUpdated={() => {}}
-								onArchived={() => {}}
-								onRestored={() => {}}
-								onError={() => {}}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-			});
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryPurgeBtnPrefix}s-arch`),
+		);
+		const modal = screen.getByTestId(NEXT_TESTIDS.shelfPurgeModal);
+		const backdrop = modal.parentElement;
+		expect(backdrop?.getAttribute("data-overlay-open")).toBe("1");
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryPurgeBtnPrefix}s-arch`),
-			);
-			const modal = byTestId(container, NEXT_TESTIDS.shelfPurgeModal);
-			const backdrop = modal.parentNode as MiniElement | null;
-			expect(backdrop?.getAttribute("data-overlay-open")).toBe("1");
+		fireEvent.keyDown(window, { key: "Escape", code: "Escape" });
+		expect(screen.queryByTestId(NEXT_TESTIDS.shelfPurgeModal)).toBeNull();
 
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					key: "Escape",
-					code: "Escape",
-					isComposing: false,
-				});
-			});
-			expect(queryTestId(container, NEXT_TESTIDS.shelfPurgeModal)).toBeNull();
-
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.shelfStoryPurgeBtnPrefix}s-arch`),
-			);
-			const modal2 = byTestId(container, NEXT_TESTIDS.shelfPurgeModal);
-			const backdrop2 = modal2.parentNode as MiniElement;
-			await clickEl(backdrop2);
-			expect(queryTestId(container, NEXT_TESTIDS.shelfPurgeModal)).toBeNull();
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.shelfStoryPurgeBtnPrefix}s-arch`),
+		);
+		const modal2 = screen.getByTestId(NEXT_TESTIDS.shelfPurgeModal);
+		if (modal2.parentElement) fireEvent.click(modal2.parentElement);
+		expect(screen.queryByTestId(NEXT_TESTIDS.shelfPurgeModal)).toBeNull();
 	});
 });

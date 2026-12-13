@@ -14,11 +14,10 @@ import type {
 	StoryCanonView,
 	StoryView,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../src/api";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { api, syncAutoApi } from "../src/api";
 import {
 	loadLocalCanonCursor,
 	saveLocalCanonCursor,
@@ -33,175 +32,6 @@ import { NextSettingsView } from "../src/shell/NextSettingsView";
 import { NextShelfView } from "../src/shell/NextShelfView";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function createMemoryStorage(): Storage {
-	const map = new Map<string, string>();
-	return {
-		get length() {
-			return map.size;
-		},
-		clear: () => map.clear(),
-		getItem: (key: string) => map.get(key) ?? null,
-		key: (idx: number) => [...map.keys()][idx] ?? null,
-		removeItem: (key: string) => {
-			map.delete(key);
-		},
-		setItem: (key: string, val: string) => {
-			map.set(key, String(val));
-		},
-	};
-}
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		localStorage: globalThis.localStorage,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const storage = createMemoryStorage();
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		visualViewport: null,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => true,
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-		localStorage: storage,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		localStorage: storage,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		storage,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 data-testid="${testId}"`);
-	return found;
-}
-
-function queryTestId(root: MiniNode, testId: string): MiniElement | null {
-	try {
-		return byTestId(root, testId);
-	} catch {
-		return null;
-	}
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function flushMicrotasks(rounds = 6) {
-	for (let i = 0; i < rounds; i += 1) {
-		await Promise.resolve();
-	}
-}
-
-async function waitForTestId(
-	root: MiniNode,
-	testId: string,
-): Promise<MiniElement> {
-	for (let i = 0; i < 30; i += 1) {
-		const hit = queryTestId(root, testId);
-		if (hit) return hit;
-		await act(async () => {
-			await vi.dynamicImportSettled();
-			await flushMicrotasks(8);
-		});
-	}
-	return byTestId(root, testId);
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		onClick?.({
-			target: el,
-			currentTarget: el,
-			preventDefault: () => {},
-			stopPropagation: () => {},
-		});
-		await flushMicrotasks();
-	});
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		onChange?.({ target: el, currentTarget: el });
-		await flushMicrotasks();
-	});
-}
-
-async function changeFileInput(el: MiniElement, file: File): Promise<void> {
-	await act(async () => {
-		el.files = [file];
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		onChange?.({ target: el, currentTarget: el });
-		await flushMicrotasks();
-	});
-}
 
 function makeFakeFile(name: string, bytes: Uint8Array, type = ""): File {
 	return {
@@ -349,12 +179,27 @@ function makeBootstrap(canon: CanonDirectionView | null): StoryBootstrapView {
 }
 
 describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入开局与游标偏离条）", () => {
+	const origVisualViewport = Object.getOwnPropertyDescriptor(
+		window,
+		"visualViewport",
+	);
+
+	beforeEach(() => {
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
+	});
+
 	afterEach(() => {
+		if (origVisualViewport) {
+			Object.defineProperty(window, "visualViewport", origVisualViewport);
+		}
 		vi.restoreAllMocks();
 	});
 
 	it("默认关闭 native.canon 时：书架与写作台不挂载原著组件、零杂项 UI、零 canon HTTP 请求", async () => {
-		const env = installMiniDom();
 		vi.spyOn(api, "listStories").mockResolvedValue([]);
 		vi.spyOn(api, "getGlobalPlugins").mockResolvedValue({
 			plugins: [],
@@ -371,77 +216,59 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		});
 		const streamingStore = createStreamingStore();
 
-		const shelfContainer = env.doc.createElement("div");
-		const playContainer = env.doc.createElement("div");
-		env.doc.body.appendChild(shelfContainer);
-		env.doc.body.appendChild(playContainer);
-		const shelfRoot = createRoot(shelfContainer as unknown as Element);
-		const playRoot = createRoot(playContainer as unknown as Element);
-
 		try {
-			await act(async () => {
-				shelfRoot.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await flushMicrotasks();
+			const shelfView = render(
+				<MemoryRouter initialEntries={["/"]}>
+					<ToastProvider>
+						<NextShellProvider active>
+							<NextShelfView />
+						</NextShellProvider>
+					</ToastProvider>
+				</MemoryRouter>,
+			);
+			await waitFor(() => {
+				expect(api.getGlobalPlugins).toHaveBeenCalled();
 			});
 
-			expect(
-				queryTestId(shelfContainer, NEXT_TESTIDS.shelfTabCanon),
-			).toBeNull();
-			expect(queryTestId(shelfContainer, "canon-shelf-panel")).toBeNull();
+			expect(shelfView.queryByTestId(NEXT_TESTIDS.shelfTabCanon)).toBeNull();
+			expect(shelfView.queryByTestId("canon-shelf-panel")).toBeNull();
 			expect(listCanonSpy).not.toHaveBeenCalled();
 
 			const noop = () => {};
-			await act(async () => {
-				playRoot.render(
-					<ToastProvider>
-						<NextPlayComposer
-							storyId="s-normal"
-							canonEnabled={false}
-							canonInfo={null}
-							composerStore={composerStore}
-							streamingStore={streamingStore}
-							turnMode="fast"
-							isMobile={false}
-							queuedMessage={null}
-							onSend={noop}
-							onQueue={noop}
-							onCancelQueue={noop}
-							onSteer={noop}
-							onStop={noop}
-							onPush={noop}
-							onChangeMode={noop}
-							onOpenWorkbench={noop}
-						/>
-					</ToastProvider>,
-				);
-				await flushMicrotasks();
-			});
+			const playView = render(
+				<ToastProvider>
+					<NextPlayComposer
+						storyId="s-normal"
+						canonEnabled={false}
+						canonInfo={null}
+						composerStore={composerStore}
+						streamingStore={streamingStore}
+						turnMode="fast"
+						isMobile={false}
+						queuedMessage={null}
+						onSend={noop}
+						onQueue={noop}
+						onCancelQueue={noop}
+						onSteer={noop}
+						onStop={noop}
+						onPush={noop}
+						onChangeMode={noop}
+						onOpenWorkbench={noop}
+					/>
+				</ToastProvider>,
+			);
 
-			expect(queryTestId(playContainer, "canon-cursor-bar")).toBeNull();
+			expect(playView.queryByTestId("canon-cursor-bar")).toBeNull();
 			expect(getStoryCanonSpy).not.toHaveBeenCalled();
 			expect(getStoryCanonPageSpy).not.toHaveBeenCalled();
 			expect(getCanonBookSpy).not.toHaveBeenCalled();
 		} finally {
-			await act(async () => {
-				shelfRoot.unmount();
-				playRoot.unmount();
-			});
 			composerStore.dispose();
 			streamingStore.dispose();
-			env.restore();
 		}
 	});
 
 	it("设置页「按需故事模块」可开关原著同人引擎，且 Play 视图禁用开关时零 canon 请求与零杂项", async () => {
-		const env = installMiniDom();
 		vi.spyOn(api, "getChannels").mockResolvedValue({
 			channels: [],
 			models: [],
@@ -451,6 +278,51 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		vi.spyOn(api, "getBackupStatus").mockResolvedValue({
 			dbSizeBytes: 2048,
 		} as unknown as Awaited<ReturnType<typeof api.getBackupStatus>>);
+		vi.spyOn(api, "getSyncOplog").mockResolvedValue({
+			deviceId: "dev-1",
+			latestSeq: 0,
+			latestHlc: "",
+			entries: [],
+		});
+		vi.spyOn(syncAutoApi, "getSyncAutoStatus").mockResolvedValue({
+			config: {
+				enabled: false,
+				hasPassphrase: false,
+				debounceMs: 2_000,
+				pollIntervalMs: 15_000,
+				syncMediaOnPull: true,
+				transport: null,
+			},
+			status: {
+				enabled: false,
+				running: false,
+				state: "idle",
+				deviceId: "dev-1",
+				transportKind: null,
+				lastSyncAt: null,
+				lastPushAt: null,
+				lastPullAt: null,
+				lastError: null,
+				pendingConflictCount: 0,
+				conflictRetryCount: 0,
+				nextRetryAt: null,
+				pushedSegments: 0,
+				pulledSegments: 0,
+				pushedBlobs: 0,
+				pulledBlobs: 0,
+			},
+		});
+		vi.spyOn(api.lan, "getStatus").mockResolvedValue({
+			enabled: false,
+			mode: "disabled",
+			canManage: true,
+			port: null,
+			urls: [],
+			activeTokenExpiresAt: null,
+			activeSessions: 0,
+			passwordEnabled: false,
+			sessions: [],
+		});
 		vi.spyOn(api, "getGlobalPlugins").mockResolvedValue({
 			plugins: [],
 			switches: { "compat.st-importer": true },
@@ -478,77 +350,57 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		);
 		const getStoryCanonSpy = vi.spyOn(api, "getStoryCanon");
 
-		const settingsContainer = env.doc.createElement("div");
-		const playContainer = env.doc.createElement("div");
-		env.doc.body.appendChild(settingsContainer);
-		env.doc.body.appendChild(playContainer);
-		const settingsRoot = createRoot(settingsContainer as unknown as Element);
-		const playRoot = createRoot(playContainer as unknown as Element);
+		const settingsView = render(
+			<MemoryRouter initialEntries={["/settings"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextSettingsView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				settingsRoot.render(
-					<MemoryRouter initialEntries={["/settings"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextSettingsView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await flushMicrotasks();
-			});
+		expect(
+			await settingsView.findByTestId(NEXT_TESTIDS.settingsGroupModules),
+		).not.toBeNull();
+		const canonToggle = settingsView.getByTestId(
+			`${NEXT_TESTIDS.settingsModuleTogglePrefix}native.canon`,
+		);
+		expect(canonToggle.getAttribute("aria-checked")).toBe("false");
+		expect(canonToggle.textContent).toBe("已关闭");
 
-			expect(
-				queryTestId(settingsContainer, NEXT_TESTIDS.settingsGroupModules),
-			).not.toBeNull();
-			const canonToggle = byTestId(
-				settingsContainer,
-				`${NEXT_TESTIDS.settingsModuleTogglePrefix}native.canon`,
-			);
-			expect(canonToggle.getAttribute("aria-checked")).toBe("false");
-			expect(canonToggle.textContent).toBe("已关闭");
-
-			await clickEl(canonToggle);
+		fireEvent.click(canonToggle);
+		await waitFor(() => {
 			expect(canonToggle.getAttribute("aria-checked")).toBe("true");
 			expect(canonToggle.textContent).toBe("已开启");
-			expect(loadOnDemandModuleSwitch("native.canon", false, env.storage)).toBe(
-				true,
-			);
-			expect(updateGlobalSpy).toHaveBeenCalledWith({
-				switches: { "native.canon": true },
-			});
+		});
+		expect(loadOnDemandModuleSwitch("native.canon", false, localStorage)).toBe(
+			true,
+		);
+		expect(updateGlobalSpy).toHaveBeenCalledWith({
+			switches: { "native.canon": true },
+		});
 
-			// 即使服务端带回了 canon direction，若 capabilities=[] 显式禁用则不挂载游标条且零请求
-			await act(async () => {
-				playRoot.render(
-					<MemoryRouter initialEntries={["/stories/s-canon-1/play"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextPlayView storyId="s-canon-1" active capabilities={[]} />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await flushMicrotasks();
-			});
+		// 即使服务端带回了 canon direction，若 capabilities=[] 显式禁用则不挂载游标条且零请求
+		const playView = render(
+			<MemoryRouter initialEntries={["/stories/s-canon-1/play"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextPlayView storyId="s-canon-1" active capabilities={[]} />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
+		await waitFor(() => {
+			expect(api.getStoryBootstrap).toHaveBeenCalled();
+		});
 
-			expect(
-				queryTestId(playContainer, NEXT_TESTIDS.canonTrackBadge),
-			).toBeNull();
-			expect(queryTestId(playContainer, "canon-cursor-bar")).toBeNull();
-			expect(getStoryCanonSpy).not.toHaveBeenCalled();
-		} finally {
-			await act(async () => {
-				settingsRoot.unmount();
-				playRoot.unmount();
-			});
-			env.restore();
-		}
+		expect(playView.queryByTestId(NEXT_TESTIDS.canonTrackBadge)).toBeNull();
+		expect(playView.queryByTestId("canon-cursor-bar")).toBeNull();
+		expect(getStoryCanonSpy).not.toHaveBeenCalled();
 	});
 
 	it("开启 native.canon 后：CanonShelfPanel 懒加载导入 EPUB/TXT、预览分卷章节并从章节切入开局", async () => {
-		const env = installMiniDom();
 		vi.spyOn(api, "listStories").mockResolvedValue([]);
 		vi.spyOn(api, "getGlobalPlugins").mockResolvedValue({
 			plugins: [{ id: "native.canon", enabled: true }],
@@ -582,64 +434,58 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 				headNodeId: "n-cutin-0",
 			}));
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextShelfView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextShelfView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await flushMicrotasks();
-			});
+		const canonTab = await screen.findByTestId(NEXT_TESTIDS.shelfTabCanon);
+		fireEvent.click(canonTab);
+		const panel = await screen.findByTestId("canon-shelf-panel");
+		expect(panel).toBeTruthy();
 
-			const canonTab = byTestId(container, NEXT_TESTIDS.shelfTabCanon);
-			await clickEl(canonTab);
-			const panel = await waitForTestId(container, "canon-shelf-panel");
-			expect(panel).toBeTruthy();
-
-			const fileInput = byTestId(container, "canon-import-input");
-			await changeFileInput(
-				fileInput,
-				makeFakeFile("fog-harbor.epub", new Uint8Array([80, 75, 3, 4])),
-			);
+		const fileInput = screen.getByTestId("canon-import-input");
+		fireEvent.change(fileInput, {
+			target: {
+				files: [
+					makeFakeFile("fog-harbor.epub", new Uint8Array([80, 75, 3, 4])),
+				],
+			},
+		});
+		await waitFor(() => {
 			expect(importSpy).toHaveBeenCalledTimes(1);
-			expect(byTestId(container, "canon-chapters-list").textContent).toContain(
+			expect(screen.getByTestId("canon-chapters-list").textContent).toContain(
 				"第一卷 潮起",
 			);
+		});
 
-			await clickEl(byTestId(container, "canon-chapter-item-2"));
-			expect(
-				byTestId(container, "canon-chapter-preview").textContent,
-			).toContain("码头账房的煤油灯彻夜未熄");
+		fireEvent.click(await screen.findByTestId("canon-chapter-item-2"));
+		await waitFor(() => {
+			expect(screen.getByTestId("canon-chapter-preview").textContent).toContain(
+				"码头账房的煤油灯彻夜未熄",
+			);
+		});
 
-			await clickEl(byTestId(container, "canon-start-from-chapter-btn"));
+		fireEvent.click(screen.getByTestId("canon-start-from-chapter-btn"));
+		await waitFor(() => {
 			expect(createStorySpy).toHaveBeenCalledWith({
 				title: "雾港旧闻 · 旧账入港",
 				openingText: expect.stringContaining("第 2 章「旧账入港」"),
 			});
+		});
 
-			const savedCursor = loadLocalCanonCursor("s-cutin-1", env.storage);
-			expect(savedCursor?.bookId).toBe("book-1");
-			expect(savedCursor?.chapterOrdinal).toBe(2);
-			expect(savedCursor?.startChapterOrdinal).toBe(2);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		const savedCursor = loadLocalCanonCursor("s-cutin-1", localStorage);
+		expect(savedCursor?.bookId).toBe("book-1");
+		expect(savedCursor?.chapterOrdinal).toBe(2);
+		expect(savedCursor?.startChapterOrdinal).toBe(2);
 	});
 
 	it("CanonShelfPanel 在已汇编原著下走 startCanonStory 绑定开局事件", async () => {
-		const env = installMiniDom();
 		const compiledBook: CanonBookView = {
 			...SAMPLE_BOOK,
 			status: "extracted",
@@ -699,26 +545,19 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		} as unknown as StartCanonStoryResult);
 		const openedIds: string[] = [];
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const { CanonShelfPanel } = await import(
+			"../src/features/canon/CanonShelfPanel"
+		);
+		render(
+			<ToastProvider>
+				<CanonShelfPanel onOpenStory={(id) => openedIds.push(id)} />
+			</ToastProvider>,
+		);
 
-		try {
-			const { CanonShelfPanel } = await import(
-				"../src/features/canon/CanonShelfPanel"
-			);
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<CanonShelfPanel onOpenStory={(id) => openedIds.push(id)} />
-					</ToastProvider>,
-				);
-				await flushMicrotasks(10);
-			});
+		fireEvent.click(await screen.findByTestId("canon-chapter-item-2"));
+		fireEvent.click(screen.getByTestId("canon-start-from-chapter-btn"));
 
-			await clickEl(byTestId(container, "canon-chapter-item-2"));
-			await clickEl(byTestId(container, "canon-start-from-chapter-btn"));
-
+		await waitFor(() => {
 			expect(startCanonSpy).toHaveBeenCalledWith({
 				title: "雾港旧闻 · 旧账入港",
 				bookId: "book-1",
@@ -727,16 +566,10 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 				playerName: "旅人",
 			});
 			expect(openedIds).toEqual(["s-compiled-1"]);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("CanonCursorBar 展示原著游标、支持上下章/跳章、防剧透开关与蝴蝶效应偏离度计算", async () => {
-		const env = installMiniDom();
 		saveLocalCanonCursor(
 			"s-cutin-2",
 			{
@@ -754,7 +587,7 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 				allowFullBookSpoilers: false,
 				manualJumpCount: 0,
 			},
-			env.storage,
+			localStorage,
 		);
 
 		vi.spyOn(api, "getCanonBook").mockResolvedValue(SAMPLE_BOOK_DETAIL);
@@ -769,94 +602,88 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		});
 		const streamingStore = createStreamingStore();
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		try {
 			const noop = () => {};
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextPlayComposer
-							storyId="s-cutin-2"
-							canonEnabled
-							canonInfo={null}
-							composerStore={composerStore}
-							streamingStore={streamingStore}
-							turnMode="fast"
-							isMobile={false}
-							queuedMessage={null}
-							onSend={noop}
-							onQueue={noop}
-							onCancelQueue={noop}
-							onSteer={noop}
-							onStop={noop}
-							onPush={noop}
-							onChangeMode={noop}
-							onOpenWorkbench={noop}
-						/>
-					</ToastProvider>,
-				);
-				await flushMicrotasks(10);
-			});
+			render(
+				<ToastProvider>
+					<NextPlayComposer
+						storyId="s-cutin-2"
+						canonEnabled
+						canonInfo={null}
+						composerStore={composerStore}
+						streamingStore={streamingStore}
+						turnMode="fast"
+						isMobile={false}
+						queuedMessage={null}
+						onSend={noop}
+						onQueue={noop}
+						onCancelQueue={noop}
+						onSteer={noop}
+						onStop={noop}
+						onPush={noop}
+						onChangeMode={noop}
+						onOpenWorkbench={noop}
+					/>
+				</ToastProvider>,
+			);
 
-			const bar = await waitForTestId(container, "canon-cursor-bar");
+			const bar = await screen.findByTestId("canon-cursor-bar");
 			expect(bar).toBeTruthy();
-			expect(byTestId(container, "canon-cursor-window").textContent).toContain(
+			expect(screen.getByTestId("canon-cursor-window").textContent).toContain(
 				"第 1/3 章 · 第 1–3 段",
 			);
 			expect(
-				byTestId(container, "canon-butterfly-deviation").getAttribute(
-					"data-deviation",
-				),
+				screen
+					.getByTestId("canon-butterfly-deviation")
+					.getAttribute("data-deviation"),
 			).toBe("0");
 
 			// 下一章 -> 游标前进到第 2 章，偏离度上升至 12%
-			await clickEl(byTestId(container, "canon-cursor-next-btn"));
-			expect(byTestId(container, "canon-cursor-window").textContent).toContain(
-				"第 2/3 章",
-			);
+			fireEvent.click(screen.getByTestId("canon-cursor-next-btn"));
+			await waitFor(() => {
+				expect(screen.getByTestId("canon-cursor-window").textContent).toContain(
+					"第 2/3 章",
+				);
+			});
 			expect(
 				Number(
-					byTestId(container, "canon-butterfly-deviation").getAttribute(
-						"data-deviation",
-					),
+					screen
+						.getByTestId("canon-butterfly-deviation")
+						.getAttribute("data-deviation"),
 				),
 			).toBeGreaterThan(0);
 
 			// 跳章到第 3 章，偏离度进一步提升
-			await changeEl(byTestId(container, "canon-cursor-jump-select"), "3");
-			await clickEl(byTestId(container, "canon-cursor-jump-btn"));
-			expect(byTestId(container, "canon-cursor-window").textContent).toContain(
-				"第 3/3 章",
-			);
+			fireEvent.change(screen.getByTestId("canon-cursor-jump-select"), {
+				target: { value: "3" },
+			});
+			fireEvent.click(screen.getByTestId("canon-cursor-jump-btn"));
+			await waitFor(() => {
+				expect(screen.getByTestId("canon-cursor-window").textContent).toContain(
+					"第 3/3 章",
+				);
+			});
 			expect(
 				Number(
-					byTestId(container, "canon-butterfly-deviation").getAttribute(
-						"data-deviation",
-					),
+					screen
+						.getByTestId("canon-butterfly-deviation")
+						.getAttribute("data-deviation"),
 				),
 			).toBeGreaterThanOrEqual(32);
 
 			// 防剧透切换
-			const spoilerBtn = byTestId(container, "canon-anti-spoiler-toggle");
+			const spoilerBtn = screen.getByTestId("canon-anti-spoiler-toggle");
 			expect(spoilerBtn.getAttribute("aria-pressed")).toBe("true");
-			await clickEl(spoilerBtn);
+			fireEvent.click(spoilerBtn);
 			expect(spoilerBtn.getAttribute("aria-pressed")).toBe("false");
 			expect(spoilerBtn.textContent).toBe("防剧透：关闭");
 		} finally {
-			await act(async () => {
-				root.unmount();
-			});
 			composerStore.dispose();
 			streamingStore.dispose();
-			env.restore();
 		}
 	});
 
 	it("CanonCursorBar 绑定服务端原著时调用 startCanonFromHere 与 updateStoryCanonSettings", async () => {
-		const env = installMiniDom();
 		const serverDirectionCanon: CanonDirectionView = {
 			bookId: "book-1",
 			bookTitle: "雾港旧闻",
@@ -916,7 +743,9 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 		};
 
 		vi.spyOn(api, "getCanonBook").mockResolvedValue(SAMPLE_BOOK_DETAIL);
-		vi.spyOn(api, "getStoryCanon").mockResolvedValue({ bound: baseBound });
+		const getStoryCanonSpy = vi
+			.spyOn(api, "getStoryCanon")
+			.mockResolvedValue({ bound: baseBound });
 		vi.spyOn(api, "getStoryCanonPage").mockResolvedValue({
 			bound: {
 				storyId: "s-srv-1",
@@ -949,44 +778,42 @@ describe("W3-M1 按需原著同人引擎（零首屏开销、懒加载、切入�
 				bound: { ...baseBound, allowFullBookSpoilers: true },
 			});
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const { CanonCursorBar } = await import(
+			"../src/features/canon/CanonCursorBar"
+		);
+		render(
+			<ToastProvider>
+				<CanonCursorBar
+					storyId="s-srv-1"
+					headNodeId="n-1"
+					canonInfo={serverDirectionCanon}
+					active
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			const { CanonCursorBar } = await import(
-				"../src/features/canon/CanonCursorBar"
-			);
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<CanonCursorBar
-							storyId="s-srv-1"
-							headNodeId="n-1"
-							canonInfo={serverDirectionCanon}
-							active
-						/>
-					</ToastProvider>,
-				);
-				await flushMicrotasks(10);
-			});
-
-			await clickEl(byTestId(container, "canon-cursor-next-btn"));
+		await waitFor(() => {
+			expect(getStoryCanonSpy).toHaveBeenCalledWith("s-srv-1");
+			expect(
+				screen
+					.getByTestId("canon-cursor-jump-select")
+					.querySelectorAll("option").length,
+			).toBe(3);
+		});
+		fireEvent.click(screen.getByTestId("canon-cursor-next-btn"));
+		await waitFor(() => {
 			expect(jumpSpy).toHaveBeenCalledWith("s-srv-1", {
 				eventId: 102,
 				nodeId: "n-1",
 			});
+		});
 
-			await clickEl(byTestId(container, "canon-anti-spoiler-toggle"));
+		fireEvent.click(screen.getByTestId("canon-anti-spoiler-toggle"));
+		await waitFor(() => {
 			expect(settingsSpy).toHaveBeenCalledWith("s-srv-1", {
 				allowFullBookSpoilers: true,
 			});
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("D2 分层与懒加载契约：features/canon 零 shell 导入，canon.css 零硬编码色值，shell 仅 lazy 引入", () => {

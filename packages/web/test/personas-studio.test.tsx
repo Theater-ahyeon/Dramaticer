@@ -5,8 +5,7 @@ import type {
 	PersonaListResponse,
 	UpdatePersonaRequest,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AssetsApi, createAssetsApi } from "../src/api/assets";
 import { HttpTransport } from "../src/api/http";
@@ -14,133 +13,12 @@ import { PersonasStudio } from "../src/features/studios/PersonasStudio";
 import { StudioDepsContext } from "../src/features/studios/studio-store";
 import { createResourceStore } from "../src/lib/resource-store";
 
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		FileReader: globalThis.FileReader,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	class MockFileReader {
-		result: string | null = null;
-		onload: (() => void) | null = null;
-		onerror: (() => void) | null = null;
-		readAsDataURL(): void {
-			this.result = "data:image/png;base64,AQID";
-			this.onload?.();
-		}
-	}
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		location: { search: "", pathname: "/assets/personas" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => true,
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		FileReader: MockFileReader,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 data-testid="${testId}"`);
-	return found;
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		onChange?.({ target: el, currentTarget: el });
-		await Promise.resolve();
-	});
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		onClick?.({
-			target: el,
-			currentTarget: el,
-			preventDefault: () => {},
-			stopPropagation: () => {},
-		});
-		await Promise.resolve();
-	});
-}
-
 afterEach(() => {
 	vi.restoreAllMocks();
 });
 
 describe("W0-M3 PersonasStudio 全字段持久化", () => {
 	it("创建与编辑人设时完整保存 avatarMediaId、injectPosition、injectDepth 与 injectRole，并在重载后回填", async () => {
-		const dom = installMiniDom();
-		const container = dom.doc.createElement("div");
-		dom.doc.body.appendChild(container);
-		let root = createRoot(container as unknown as Element);
-
 		const db = new Map<string, PersonaDto>();
 		let seq = 1;
 		const api: AssetsApi = createAssetsApi(new HttpTransport());
@@ -210,47 +88,46 @@ describe("W0-M3 PersonasStudio 全字段持久化", () => {
 				return rec;
 			});
 
-		try {
-			const store1 = createResourceStore({ defaultStaleTimeMs: 0 });
-			await act(async () => {
-				root.render(
-					<StudioDepsContext.Provider value={{ api, store: store1 }}>
-						<PersonasStudio />
-					</StudioDepsContext.Provider>,
-				);
-				await Promise.resolve();
-			});
+		const store1 = createResourceStore({ defaultStaleTimeMs: 0 });
+		const view = render(
+			<StudioDepsContext.Provider value={{ api, store: store1 }}>
+				<PersonasStudio />
+			</StudioDepsContext.Provider>,
+		);
 
-			// 上传头像（使用最小 File 替身）
-			const avatarInput = byTestId(container, "persona-avatar-input");
-			const fakeFile = new File([new Uint8Array([1, 2, 3])], "avatar.png", {
-				type: "image/png",
-			});
-			await act(async () => {
-				const onChange = reactProps(avatarInput).onChange as
-					| ((e: unknown) => void)
-					| undefined;
-				onChange?.({ target: { files: [fakeFile] } });
-				await new Promise((r) => setTimeout(r, 20));
-			});
+		// 上传头像（使用最小 File 替身）
+		const avatarInput = screen.getByTestId("persona-avatar-input");
+		const fakeFile = new File([new Uint8Array([1, 2, 3])], "avatar.png", {
+			type: "image/png",
+		});
+		fireEvent.change(avatarInput, { target: { files: [fakeFile] } });
+		await waitFor(() => {
 			expect(
-				byTestId(container, "persona-avatar-preview").getAttribute("src"),
+				screen.getByTestId("persona-avatar-preview").getAttribute("src"),
 			).toContain("blob-avatar-99");
+		});
 
-			await changeEl(byTestId(container, "persona-name-input"), "沈砚");
-			await changeEl(byTestId(container, "persona-role-slot-input"), "主角");
-			await changeEl(
-				byTestId(container, "persona-description-input"),
-				"带着旧怀表的调查员。",
-			);
-			await changeEl(
-				byTestId(container, "persona-inject-position-select"),
-				"in_chat",
-			);
-			await changeEl(byTestId(container, "persona-inject-depth-input"), "4");
-			await changeEl(byTestId(container, "persona-inject-role-select"), "user");
+		fireEvent.change(screen.getByTestId("persona-name-input"), {
+			target: { value: "沈砚" },
+		});
+		fireEvent.change(screen.getByTestId("persona-role-slot-input"), {
+			target: { value: "主角" },
+		});
+		fireEvent.change(screen.getByTestId("persona-description-input"), {
+			target: { value: "带着旧怀表的调查员。" },
+		});
+		fireEvent.change(screen.getByTestId("persona-inject-position-select"), {
+			target: { value: "in_chat" },
+		});
+		fireEvent.change(screen.getByTestId("persona-inject-depth-input"), {
+			target: { value: "4" },
+		});
+		fireEvent.change(screen.getByTestId("persona-inject-role-select"), {
+			target: { value: "user" },
+		});
 
-			await clickEl(byTestId(container, "persona-save-btn"));
+		fireEvent.click(screen.getByTestId("persona-save-btn"));
+		await waitFor(() => {
 			expect(createSpy).toHaveBeenCalledWith({
 				name: "沈砚",
 				description: "带着旧怀表的调查员。",
@@ -260,18 +137,20 @@ describe("W0-M3 PersonasStudio 全字段持久化", () => {
 				injectDepth: 4,
 				injectRole: "user",
 			});
+		});
 
-			// 更新已保存人设的所有字段
-			await changeEl(
-				byTestId(container, "persona-inject-position-select"),
-				"after",
-			);
-			await changeEl(byTestId(container, "persona-inject-depth-input"), "0");
-			await changeEl(
-				byTestId(container, "persona-inject-role-select"),
-				"assistant",
-			);
-			await clickEl(byTestId(container, "persona-save-btn"));
+		// 更新已保存人设的所有字段
+		fireEvent.change(screen.getByTestId("persona-inject-position-select"), {
+			target: { value: "after" },
+		});
+		fireEvent.change(screen.getByTestId("persona-inject-depth-input"), {
+			target: { value: "0" },
+		});
+		fireEvent.change(screen.getByTestId("persona-inject-role-select"), {
+			target: { value: "assistant" },
+		});
+		fireEvent.click(screen.getByTestId("persona-save-btn"));
+		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("per-1", {
 				name: "沈砚",
 				description: "带着旧怀表的调查员。",
@@ -281,38 +160,38 @@ describe("W0-M3 PersonasStudio 全字段持久化", () => {
 				injectDepth: 0,
 				injectRole: "assistant",
 			});
+		});
 
-			// 模拟页面重载（销毁并重新挂载全新 ResourceStore 与 PersonasStudio）
-			await act(async () => {
-				root.unmount();
-			});
-			root = createRoot(container as unknown as Element);
-			const store2 = createResourceStore({ defaultStaleTimeMs: 0 });
-			await act(async () => {
-				root.render(
-					<StudioDepsContext.Provider value={{ api, store: store2 }}>
-						<PersonasStudio />
-					</StudioDepsContext.Provider>,
-				);
-				await new Promise((r) => setTimeout(r, 10));
-			});
+		// 模拟页面重载（销毁并重新挂载全新 ResourceStore 与 PersonasStudio）
+		view.unmount();
+		const store2 = createResourceStore({ defaultStaleTimeMs: 0 });
+		render(
+			<StudioDepsContext.Provider value={{ api, store: store2 }}>
+				<PersonasStudio />
+			</StudioDepsContext.Provider>,
+		);
 
-			await clickEl(byTestId(container, "persona-item-per-1"));
+		const savedItem = await screen.findByTestId("persona-item-per-1");
+		fireEvent.click(savedItem);
+		await waitFor(() => {
 			expect(
-				byTestId(container, "persona-avatar-preview").getAttribute("src"),
+				screen.getByTestId("persona-avatar-preview").getAttribute("src"),
 			).toContain("blob-avatar-99");
-			expect(byTestId(container, "persona-inject-position-select").value).toBe(
-				"after",
-			);
-			expect(byTestId(container, "persona-inject-depth-input").value).toBe("0");
-			expect(byTestId(container, "persona-inject-role-select").value).toBe(
-				"assistant",
-			);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			dom.restore();
-		}
+		});
+		expect(
+			(
+				screen.getByTestId(
+					"persona-inject-position-select",
+				) as HTMLSelectElement
+			).value,
+		).toBe("after");
+		expect(
+			(screen.getByTestId("persona-inject-depth-input") as HTMLInputElement)
+				.value,
+		).toBe("0");
+		expect(
+			(screen.getByTestId("persona-inject-role-select") as HTMLSelectElement)
+				.value,
+		).toBe("assistant");
 	});
 });

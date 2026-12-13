@@ -1,5 +1,5 @@
 import type { StoryPathNode } from "@dramaticer/protocol";
-import { act } from "react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { compileEntityMatcher } from "../src/lib/entity-matcher";
 import {
@@ -8,14 +8,6 @@ import {
 } from "../src/shell/NextFloorList";
 import { NextMobileFloorSheet } from "../src/shell/NextPlayMenus";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-import {
-	changeTextInput,
-	findByTestId,
-	firePropEvent,
-	reactProps,
-	renderMiniDom,
-	requireByTestId,
-} from "./helpers/mini-dom";
 
 const FLOOR_1: StoryPathNode = {
 	id: "node-1",
@@ -90,7 +82,7 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 		const onSaveInlineEdit = vi.fn();
 		const onCancelInlineEdit = vi.fn();
 
-		const view = renderMiniDom(
+		const view = render(
 			<NextFloorList
 				{...makeListProps({
 					onStartInlineEdit,
@@ -101,12 +93,11 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 		);
 
 		// 桌面端双击正文进入编辑态
-		const body1 = requireByTestId(
-			view.dom.container,
+		const body1 = screen.getByTestId(
 			`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_1.id}`,
 		).children[0];
 		expect(body1).toBeDefined();
-		if (body1) firePropEvent(body1, "onDoubleClick");
+		if (body1) fireEvent.doubleClick(body1);
 		expect(onStartInlineEdit).toHaveBeenCalledWith(FLOOR_1);
 
 		// 进入 FLOOR_1 编辑态
@@ -120,31 +111,29 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 				})}
 			/>,
 		);
-		const editor1 = requireByTestId(
-			view.dom.container,
+		const editor1 = screen.getByTestId(
 			NEXT_TESTIDS.floorInlineEditor,
-		);
-		expect(reactProps(editor1).value).toBe(FLOOR_1.raw);
+		) as HTMLTextAreaElement;
+		expect(editor1.value).toBe(FLOOR_1.raw);
 
 		// 清空与纯空白：绝不回弹 FLOOR_1.raw，且保存按钮禁用 + 点击无副作用
-		changeTextInput(editor1, "");
-		expect(reactProps(editor1).value).toBe("");
-		const saveBtn = requireByTestId(
-			view.dom.container,
+		fireEvent.change(editor1, { target: { value: "" } });
+		expect(editor1.value).toBe("");
+		const saveBtn = screen.getByTestId(
 			NEXT_TESTIDS.floorInlineSaveBtn,
-		);
-		expect(reactProps(saveBtn).disabled).toBe(true);
-		firePropEvent(saveBtn, "onClick");
+		) as HTMLButtonElement;
+		expect(saveBtn.disabled).toBe(true);
+		fireEvent.click(saveBtn);
 		expect(onSaveInlineEdit).not.toHaveBeenCalled();
 
-		changeTextInput(editor1, "   \n\t  ");
-		expect(reactProps(editor1).value).toBe("   \n\t  ");
-		expect(reactProps(saveBtn).disabled).toBe(true);
-		firePropEvent(saveBtn, "onClick");
+		fireEvent.change(editor1, { target: { value: "   \n\t  " } });
+		expect(editor1.value).toBe("   \n\t  ");
+		expect(saveBtn.disabled).toBe(true);
+		fireEvent.click(saveBtn);
 		expect(onSaveInlineEdit).not.toHaveBeenCalled();
 
 		// 写入未保存草稿后切换到 FLOOR_2，再点击取消后重开 FLOOR_1：绝不泄漏旧草稿
-		changeTextInput(editor1, "第一楼未保存草稿");
+		fireEvent.change(editor1, { target: { value: "第一楼未保存草稿" } });
 		view.rerender(
 			<NextFloorList
 				{...makeListProps({
@@ -155,17 +144,12 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 				})}
 			/>,
 		);
-		const editor2 = requireByTestId(
-			view.dom.container,
+		const editor2 = screen.getByTestId(
 			NEXT_TESTIDS.floorInlineEditor,
-		);
-		expect(reactProps(editor2).value).toBe(FLOOR_2.raw);
+		) as HTMLTextAreaElement;
+		expect(editor2.value).toBe(FLOOR_2.raw);
 
-		const cancelBtn = requireByTestId(
-			view.dom.container,
-			NEXT_TESTIDS.floorInlineCancelBtn,
-		);
-		firePropEvent(cancelBtn, "onClick");
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorInlineCancelBtn));
 		expect(onCancelInlineEdit).toHaveBeenCalledTimes(1);
 
 		// 重开 FLOOR_1 并保存带首尾空白的修订稿：trim 后提交且原 FLOOR_1.raw 不可变
@@ -189,16 +173,12 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 				})}
 			/>,
 		);
-		const reopened = requireByTestId(
-			view.dom.container,
+		const reopened = screen.getByTestId(
 			NEXT_TESTIDS.floorInlineEditor,
-		);
-		expect(reactProps(reopened).value).toBe(FLOOR_1.raw);
-		changeTextInput(reopened, "  第一楼修订版本  ");
-		firePropEvent(
-			requireByTestId(view.dom.container, NEXT_TESTIDS.floorInlineSaveBtn),
-			"onClick",
-		);
+		) as HTMLTextAreaElement;
+		expect(reopened.value).toBe(FLOOR_1.raw);
+		fireEvent.change(reopened, { target: { value: "  第一楼修订版本  " } });
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorInlineSaveBtn));
 		expect(onSaveInlineEdit).toHaveBeenCalledWith(FLOOR_1, "第一楼修订版本");
 		expect(FLOOR_1.raw).toBe("第一楼原文：月色落进回廊。");
 	});
@@ -210,17 +190,14 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 			inlineEditNodeId: FLOOR_1.id,
 			floorMetaById: metaMap,
 		});
-		const view = renderMiniDom(<NextFloorList {...stableProps} />);
+		render(<NextFloorList {...stableProps} />);
 
 		const initialMetaReads = getMetaSpy.mock.calls.length;
 		expect(initialMetaReads).toBe(2);
-		const editor = requireByTestId(
-			view.dom.container,
-			NEXT_TESTIDS.floorInlineEditor,
-		);
-		changeTextInput(editor, "打字测试 1");
-		changeTextInput(editor, "打字测试 12");
-		changeTextInput(editor, "打字测试 123");
+		const editor = screen.getByTestId(NEXT_TESTIDS.floorInlineEditor);
+		fireEvent.change(editor, { target: { value: "打字测试 1" } });
+		fireEvent.change(editor, { target: { value: "打字测试 12" } });
+		fireEvent.change(editor, { target: { value: "打字测试 123" } });
 
 		// 键入 3 次，外层 NextFloorList 与兄弟楼层零重绘（metaMap.get 次数零增长）
 		expect(getMetaSpy.mock.calls.length).toBe(initialMetaReads);
@@ -231,7 +208,7 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 		const onStartInlineEdit = vi.fn();
 		const onSaveInlineEdit = vi.fn();
 
-		const view = renderMiniDom(
+		const view = render(
 			<NextFloorList
 				{...makeListProps({
 					isMobile: true,
@@ -241,36 +218,28 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 			/>,
 		);
 
-		const floor1El = requireByTestId(
-			view.dom.container,
+		const floor1El = screen.getByTestId(
 			`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_1.id}`,
 		);
 
 		// 1. onTouchCancel 取消已武装的长按计时器
-		firePropEvent(floor1El, "onTouchStart");
-		firePropEvent(floor1El, "onTouchCancel");
+		fireEvent.touchStart(floor1El);
+		fireEvent.touchCancel(floor1El);
 		act(() => {
 			vi.advanceTimersByTime(500);
 		});
-		expect(
-			findByTestId(view.dom.container, NEXT_TESTIDS.mobileFloorSheet),
-		).toBeNull();
+		expect(screen.queryByTestId(NEXT_TESTIDS.mobileFloorSheet)).toBeNull();
 
 		// 2. 完整长按打开抽屉 -> 点击「编辑本楼」触发 onStartInlineEdit 并关闭抽屉
-		firePropEvent(floor1El, "onTouchStart");
+		fireEvent.touchStart(floor1El);
 		act(() => {
 			vi.advanceTimersByTime(460);
 		});
-		const editBtn = requireByTestId(
-			view.dom.container,
-			NEXT_TESTIDS.mobileFloorEditBtn,
-		);
+		const editBtn = screen.getByTestId(NEXT_TESTIDS.mobileFloorEditBtn);
 		expect(editBtn.textContent).toBe("编辑本楼");
-		firePropEvent(editBtn, "onClick");
+		fireEvent.click(editBtn);
 		expect(onStartInlineEdit).toHaveBeenCalledWith(FLOOR_1);
-		expect(
-			findByTestId(view.dom.container, NEXT_TESTIDS.mobileFloorSheet),
-		).toBeNull();
+		expect(screen.queryByTestId(NEXT_TESTIDS.mobileFloorSheet)).toBeNull();
 
 		// 3. 进入编辑态后长按同一楼层不劫持系统选词菜单
 		view.rerender(
@@ -283,42 +252,30 @@ describe("NextFloorList & InlineFloorEditor 内联编辑、重绘隔离与移动
 				})}
 			/>,
 		);
-		firePropEvent(
-			requireByTestId(
-				view.dom.container,
-				`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_1.id}`,
-			),
-			"onTouchStart",
+		fireEvent.touchStart(
+			screen.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_1.id}`),
 		);
 		act(() => {
 			vi.advanceTimersByTime(500);
 		});
-		expect(
-			findByTestId(view.dom.container, NEXT_TESTIDS.mobileFloorSheet),
-		).toBeNull();
+		expect(screen.queryByTestId(NEXT_TESTIDS.mobileFloorSheet)).toBeNull();
 
 		// 4. 卸载时清理未触发的计时器
-		firePropEvent(
-			requireByTestId(
-				view.dom.container,
-				`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_2.id}`,
-			),
-			"onTouchStart",
+		fireEvent.touchStart(
+			screen.getByTestId(`${NEXT_TESTIDS.floorItemPrefix}${FLOOR_2.id}`),
 		);
 		view.unmount();
 		expect(vi.getTimerCount()).toBe(0);
 	});
 
 	it("NextMobileFloorSheet 仅在传入 onStartInlineEdit 时渲染「编辑本楼」按钮（向后兼容契约）", () => {
-		const view = renderMiniDom(
+		render(
 			<NextMobileFloorSheet
 				node={FLOOR_1}
 				onClose={vi.fn()}
 				onAction={vi.fn()}
 			/>,
 		);
-		expect(
-			findByTestId(view.dom.container, NEXT_TESTIDS.mobileFloorEditBtn),
-		).toBeNull();
+		expect(screen.queryByTestId(NEXT_TESTIDS.mobileFloorEditBtn)).toBeNull();
 	});
 });

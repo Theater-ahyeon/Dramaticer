@@ -1,0 +1,74 @@
+{
+	"$schema": "https://unpkg.com/knip@6/schema.json",
+	"ignore": [
+		".devloop/**",
+		".scratch/**",
+		".worktrees/**",
+		".agents/**",
+		"apps/**",
+		"data/**",
+		"eval-private/**",
+		"scripts/archive/**",
+		"packages/web/.walk/**",
+		"packages/web/public/**",
+		"**/dist/**"
+	],
+	"ignoreDependencies": [
+		"better-sqlite3",
+		"sqlite-vec",
+		"png-chunk-text",
+		"png-chunks-extract"
+	],
+	"workspaces": {
+		".": {
+			"entry": ["scripts/*.mjs", "vitest.config.ts", "vitest.setup.ts"],
+			"project": ["scripts/**/*.mjs", "vitest.config.ts", "vitest.setup.ts"]
+		},
+		"packages/core": {
+			"entry": [
+				"src/index.ts",
+				"src/blocks/index.ts",
+				"src/memory/ledger-labels.ts",
+				"src/sandbox/browser.ts",
+				"src/domain/writing.ts"
+			],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/protocol": {
+			"entry": ["src/index.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/server": {
+			"entry": ["src/index.ts", "src/cli.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/st-compat": {
+			"entry": ["src/index.ts", "src/cli.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/canon": {
+			"entry": ["src/index.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/visual-stage": {
+			"entry": ["src/index.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/eval": {
+			"entry": ["src/index.ts"],
+			"project": ["src/**/*.ts"]
+		},
+		"packages/web": {
+			"entry": [
+				"src/main.tsx",
+				"vite.config.ts",
+				"playwright.config.ts",
+				"vitest.setup.ts",
+				"scripts/*.mjs",
+				"e2e/serve.mjs",
+				"e2e/*.spec.ts"
+			],
+			"project": ["src/**/*.{ts,tsx}", "scripts/**/*.mjs"]
+		}
+	}
+}

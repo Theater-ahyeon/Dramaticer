@@ -5,11 +5,16 @@ import type {
 	LanPairingTokenView,
 	StoryView,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api } from "../src/api";
+import { api, syncAutoApi } from "../src/api";
 import { ToastProvider } from "../src/lib/toast";
 import { NextSettingsView } from "../src/shell/NextSettingsView";
 import { NextShelfStoryCard } from "../src/shell/NextShelfStoryCard";
@@ -17,152 +22,57 @@ import { NextShellRoot } from "../src/shell/NextShellRoot";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
 
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const store = new Map<string, string>();
-	const winListeners = new Map<string, Set<EventListener>>();
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		localStorage: globalThis.localStorage,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const localStorageMock = {
-		getItem: (k: string) => store.get(k) ?? null,
-		setItem: (k: string, v: string) => {
-			store.set(k, String(v));
-		},
-		removeItem: (k: string) => {
-			store.delete(k);
-		},
-	};
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		visualViewport: null,
-		localStorage: localStorageMock,
-		addEventListener: (type: string, fn: EventListener) => {
-			let set = winListeners.get(type);
-			if (!set) {
-				set = new Set();
-				winListeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: EventListener) => {
-			winListeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: (event: Event) => {
-			for (const fn of winListeners.get(event.type) ?? []) {
-				fn(event);
-			}
-			return true;
-		},
-		setTimeout: globalThis.setTimeout.bind(globalThis),
-		navigator: {
-			userAgent: "vitest",
-			clipboard: { writeText: vi.fn(async () => {}) },
-		},
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		localStorage: localStorageMock,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		win,
-		winListeners,
-		store,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) {
-		throw new Error(`找不到元素 data-testid="${testId}"`);
-	}
-	return found;
-}
-
-function queryTestId(root: MiniNode, testId: string): MiniElement | null {
-	try {
-		return byTestId(root, testId);
-	} catch {
-		return null;
-	}
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		onClick?.({
-			target: el,
-			currentTarget: el,
-			preventDefault: () => {},
-			stopPropagation: () => {},
-		});
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-}
-
 describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主题包与桌面拖拽/安全模式桥", () => {
+	const origVisualViewport = Object.getOwnPropertyDescriptor(
+		window,
+		"visualViewport",
+	);
+
 	afterEach(() => {
+		if (origVisualViewport) {
+			Object.defineProperty(window, "visualViewport", origVisualViewport);
+		}
+		document.documentElement.removeAttribute("data-theme-pack");
+		document.documentElement.removeAttribute("data-theme");
+		document.documentElement.removeAttribute("data-oled");
+		document.documentElement.removeAttribute("data-warm-paper");
 		vi.restoreAllMocks();
 	});
 
 	it("设置页支持局域网开关、配对码生成/作废、会话撤销与阅读主题包切换", async () => {
-		const env = installMiniDom();
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
+		vi.spyOn(syncAutoApi, "getSyncAutoStatus").mockResolvedValue({
+			config: {
+				enabled: false,
+				hasPassphrase: false,
+				debounceMs: 2_000,
+				pollIntervalMs: 15_000,
+				syncMediaOnPull: true,
+				transport: null,
+			},
+			status: {
+				enabled: false,
+				running: false,
+				state: "idle",
+				deviceId: "dev-local-01",
+				transportKind: null,
+				lastSyncAt: null,
+				lastPushAt: null,
+				lastPullAt: null,
+				lastError: null,
+				pendingConflictCount: 0,
+				conflictRetryCount: 0,
+				nextRetryAt: null,
+				pushedSegments: 0,
+				pulledSegments: 0,
+				pushedBlobs: 0,
+				pulledBlobs: 0,
+			},
+		});
 		vi.spyOn(api, "getChannels").mockResolvedValue({
 			channels: [],
 			models: [],
@@ -244,101 +154,104 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 				return { revoked: true };
 			});
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/settings"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextSettingsView />
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/settings"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextSettingsView />
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-			});
+		await waitFor(() => {
+			expect(screen.getByTestId(NEXT_TESTIDS.lanCard).textContent).toContain(
+				"未开启",
+			);
+		});
 
-			const lanCard = byTestId(container, NEXT_TESTIDS.lanCard);
-			expect(lanCard.textContent).toContain("未开启");
-
-			await clickEl(byTestId(container, NEXT_TESTIDS.lanToggleBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanToggleBtn));
+		await waitFor(() => {
 			expect(enableSpy).toHaveBeenCalledTimes(1);
 			expect(
-				byTestId(container, NEXT_TESTIDS.lanUrlsList).textContent,
+				screen.getByTestId(NEXT_TESTIDS.lanUrlsList).textContent,
 			).toContain("http://example.invalid:8787");
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.lanGenTokenBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanGenTokenBtn));
+		await waitFor(() => {
 			expect(tokenSpy).toHaveBeenCalledTimes(1);
-			expect(byTestId(container, NEXT_TESTIDS.lanTokenCode).textContent).toBe(
+			expect(screen.getByTestId(NEXT_TESTIDS.lanTokenCode).textContent).toBe(
 				"ABCD-EFGH-JKLM-NPQR",
 			);
-			expect(
-				byTestId(container, NEXT_TESTIDS.lanPairUrl).textContent,
-			).toContain("/login?pair=");
+		});
+		expect(screen.getByTestId(NEXT_TESTIDS.lanPairUrl).textContent).toContain(
+			"/login?pair=",
+		);
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.lanRevokeSessionPrefix}sess-1`),
-			);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.lanRevokeSessionPrefix}sess-1`),
+		);
+		await waitFor(() => {
 			expect(revokeSpy).toHaveBeenCalledWith("sess-1");
+		});
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.lanToggleBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanToggleBtn));
+		await waitFor(() => {
 			expect(disableSpy).toHaveBeenCalledTimes(1);
+		});
 
-			// 切换纸与墨阅读主题包
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.themePackPrefix}warm-apricot`),
-			);
-			expect(env.doc.documentElement.dataset.themePack).toBe("warm-apricot");
-			expect(env.doc.documentElement.dataset.theme).toBe("light");
-			expect(env.store.get("dramaticer.themePack")).toBe("warm-apricot");
+		// 切换纸与墨阅读主题包
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.themePackPrefix}warm-apricot`),
+		);
+		expect(document.documentElement.dataset.themePack).toBe("warm-apricot");
+		expect(document.documentElement.dataset.theme).toBe("light");
+		expect(localStorage.getItem("dramaticer.themePack")).toBe("warm-apricot");
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.themePackPrefix}pine-soot-care`),
-			);
-			expect(env.doc.documentElement.dataset.themePack).toBe("pine-soot-care");
-			expect(env.doc.documentElement.dataset.theme).toBe("dark");
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.themePackPrefix}pine-soot-care`),
+		);
+		expect(document.documentElement.dataset.themePack).toBe("pine-soot-care");
+		expect(document.documentElement.dataset.theme).toBe("dark");
 
-			// 切回默认主题包：从「跟随系统」还原时应清除被主题包覆盖的 data-theme
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.themePackPrefix}default`),
-			);
-			expect(env.doc.documentElement.dataset.themePack).toBeUndefined();
-			expect(env.doc.documentElement.dataset.theme).toBeUndefined();
-			expect(env.doc.documentElement.dataset.oled).toBeUndefined();
-			expect(env.doc.documentElement.dataset.warmPaper).toBeUndefined();
+		// 切回默认主题包：从「跟随系统」还原时应清除被主题包覆盖的 data-theme
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.themePackPrefix}default`),
+		);
+		expect(document.documentElement.dataset.themePack).toBeUndefined();
+		expect(document.documentElement.dataset.theme).toBeUndefined();
+		expect(document.documentElement.dataset.oled).toBeUndefined();
+		expect(document.documentElement.dataset.warmPaper).toBeUndefined();
 
-			// 若此前显式保存了 OLED 纯黑（或暖纸），从主题包切回 default 时应完整还原
-			env.store.set("dramaticer.theme", "dark");
-			env.store.set("dramaticer.oled", "1");
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.themePackPrefix}warm-apricot`),
-			);
-			expect(env.doc.documentElement.dataset.theme).toBe("light");
-			expect(env.doc.documentElement.dataset.oled).toBeUndefined();
+		// 若此前显式保存了 OLED 纯黑（或暖纸），从主题包切回 default 时应完整还原
+		localStorage.setItem("dramaticer.theme", "dark");
+		localStorage.setItem("dramaticer.oled", "1");
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.themePackPrefix}warm-apricot`),
+		);
+		expect(document.documentElement.dataset.theme).toBe("light");
+		expect(document.documentElement.dataset.oled).toBeUndefined();
 
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.themePackPrefix}default`),
-			);
-			expect(env.doc.documentElement.dataset.themePack).toBeUndefined();
-			expect(env.doc.documentElement.dataset.theme).toBe("dark");
-			expect(env.doc.documentElement.dataset.oled).toBe("1");
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.themePackPrefix}default`),
+		);
+		expect(document.documentElement.dataset.themePack).toBeUndefined();
+		expect(document.documentElement.dataset.theme).toBe("dark");
+		expect(document.documentElement.dataset.oled).toBe("1");
 	});
 
 	it("书架卡片导出菜单触发 .png / .charx / .dramaticer.zip 导出并落盘下载", async () => {
-		const env = installMiniDom();
 		const createUrlSpy = vi
 			.spyOn(URL, "createObjectURL")
 			.mockReturnValue("blob:mock-card");
 		vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		const clickedDownloads: string[] = [];
+		vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+			this: HTMLAnchorElement,
+		) {
+			clickedDownloads.push(this.download);
+		});
 
 		const cardSpy = vi
 			.spyOn(api, "exportStoryCard")
@@ -361,82 +274,73 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			openPromises: 1,
 		};
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<NextShelfStoryCard
+					story={story}
+					isArchived={false}
+					onOpen={() => {}}
+					onRenamed={() => {}}
+					onMetaUpdated={() => {}}
+					onArchived={() => {}}
+					onRestored={() => {}}
+					onError={() => {}}
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextShelfStoryCard
-							story={story}
-							isArchived={false}
-							onOpen={() => {}}
-							onRenamed={() => {}}
-							onMetaUpdated={() => {}}
-							onArchived={() => {}}
-							onRestored={() => {}}
-							onError={() => {}}
-						/>
-					</ToastProvider>,
-				);
-			});
-
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-				),
-			);
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportPngPrefix}${story.id}`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
+			),
+		);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportPngPrefix}${story.id}`,
+			),
+		);
+		await waitFor(() => {
 			expect(cardSpy).toHaveBeenCalledWith(story.id, "png", undefined);
-			expect(env.doc.lastClickedAnchor?.download).toBe("雾港.png");
+			expect(clickedDownloads.at(-1)).toBe("雾港.png");
+		});
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-				),
-			);
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportCharxPrefix}${story.id}`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
+			),
+		);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportCharxPrefix}${story.id}`,
+			),
+		);
+		await waitFor(() => {
 			expect(cardSpy).toHaveBeenCalledWith(story.id, "charx", undefined);
-			expect(env.doc.lastClickedAnchor?.download).toBe("雾港.charx");
+			expect(clickedDownloads.at(-1)).toBe("雾港.charx");
+		});
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-				),
-			);
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.shelfStoryExportZipPrefix}${story.id}`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
+			),
+		);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.shelfStoryExportZipPrefix}${story.id}`,
+			),
+		);
+		await waitFor(() => {
 			expect(packSpy).toHaveBeenCalledWith(story.id);
 			expect(createUrlSpy).toHaveBeenCalledTimes(3);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("桌面端拖拽事件 dramaticer:desktop-file-drop 导入角色卡，安全模式横幅可恢复默认配置", async () => {
-		const env = installMiniDom();
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
 		vi.spyOn(api, "getChannels").mockResolvedValue({
 			channels: [
 				{
@@ -472,45 +376,34 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			cardName: "拖入的角色卡",
 		} as unknown as ImportStoryResult);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/?safe_css=1&safe_mode=1"]}>
+				<NextShellRoot />
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/?safe_css=1&safe_mode=1"]}>
-						<NextShellRoot />
-					</MemoryRouter>,
-				);
-			});
-
-			expect(
-				queryTestId(container, NEXT_TESTIDS.safeModeBanner),
-			).not.toBeNull();
-			await clickEl(byTestId(container, NEXT_TESTIDS.safeModeResetPluginsBtn));
+		expect(
+			await screen.findByTestId(NEXT_TESTIDS.safeModeBanner),
+		).not.toBeNull();
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.safeModeResetPluginsBtn));
+		await waitFor(() => {
 			expect(updatePluginsSpy).toHaveBeenCalledTimes(1);
+		});
 
-			await act(async () => {
-				env.win.dispatchEvent(
-					new CustomEvent("dramaticer:desktop-file-drop", {
-						detail: {
-							name: "hero.png",
-							base64: btoa("fake-png-bytes"),
-						},
-					}),
-				);
-				await Promise.resolve();
-				await Promise.resolve();
-			});
+		await act(async () => {
+			window.dispatchEvent(
+				new CustomEvent("dramaticer:desktop-file-drop", {
+					detail: {
+						name: "hero.png",
+						base64: btoa("fake-png-bytes"),
+					},
+				}),
+			);
+		});
+		await waitFor(() => {
 			expect(importSpy).toHaveBeenCalledWith({
 				card: { format: "png", data: btoa("fake-png-bytes") },
 			});
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 });

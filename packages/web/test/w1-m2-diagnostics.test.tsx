@@ -6,11 +6,10 @@ import {
 	type StorySandboxView,
 	type StorySettings,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, storyDiagnosticsApi } from "../src/api";
 import { loadRuntimeComputeProfile } from "../src/lib/compute-profile";
 import { OverlayStackProvider } from "../src/lib/overlay-stack";
@@ -20,138 +19,6 @@ import { NextWorkbench } from "../src/shell/NextWorkbench";
 import { NextWorkbenchDiagnosticsSlot } from "../src/shell/NextWorkbenchSlots";
 import { NextShellProvider } from "../src/shell/next-context";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const store = new Map<string, string>();
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		localStorage: globalThis.localStorage,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const winListeners = new Map<string, Set<EventListener>>();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/stories/s-diag" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		visualViewport: null,
-		matchMedia: () => ({
-			matches: false,
-			media: "",
-			addEventListener: () => {},
-			removeEventListener: () => {},
-			addListener: () => {},
-			removeListener: () => {},
-		}),
-		setTimeout: globalThis.setTimeout.bind(globalThis),
-		clearTimeout: globalThis.clearTimeout.bind(globalThis),
-		addEventListener: (type: string, fn: EventListener) => {
-			let set = winListeners.get(type);
-			if (!set) {
-				set = new Set();
-				winListeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: EventListener) => {
-			winListeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: () => true,
-		navigator: { userAgent: "vitest" },
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	const localStorageMock: Storage = {
-		get length() {
-			return store.size;
-		},
-		clear: () => store.clear(),
-		getItem: (k) => store.get(k) ?? null,
-		key: (i) => [...store.keys()][i] ?? null,
-		removeItem: (k) => {
-			store.delete(k);
-		},
-		setItem: (k, v) => {
-			store.set(k, v);
-		},
-	};
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		localStorage: localStorageMock,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		localStorageMock,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 data-testid="${testId}"`);
-	return found;
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		for (const key of Object.keys(el)) {
-			if (key.startsWith("__reactProps$")) {
-				const props = (
-					el as unknown as Record<string, { onClick?: (e: unknown) => void }>
-				)[key];
-				if (props?.onClick) {
-					props.onClick({
-						target: el,
-						currentTarget: el,
-						preventDefault: () => {},
-						stopPropagation: () => {},
-					});
-					await Promise.resolve();
-					await Promise.resolve();
-					return;
-				}
-			}
-		}
-		el.dispatchEvent({ type: "click" });
-	});
-}
 
 const SAMPLE_SETTINGS: StorySettings = {
 	...DEFAULT_STORY_SETTINGS_VALUES,
@@ -258,7 +125,23 @@ const VIEW_TIER1: StoryCompatDiagnosticView = {
 };
 
 describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
+	const origVisualViewport = Object.getOwnPropertyDescriptor(
+		window,
+		"visualViewport",
+	);
+
+	beforeEach(() => {
+		Object.defineProperty(window, "visualViewport", {
+			value: null,
+			configurable: true,
+			writable: true,
+		});
+	});
+
 	afterEach(() => {
+		if (origVisualViewport) {
+			Object.defineProperty(window, "visualViewport", origVisualViewport);
+		}
 		vi.restoreAllMocks();
 	});
 
@@ -291,7 +174,6 @@ describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
 	});
 
 	it("展示三层状态、暂不支持提示，并支持一键热切换档位、一键修复动作与后台算力档位选择", async () => {
-		const env = installMiniDom();
 		const getDiagSpy = vi
 			.spyOn(storyDiagnosticsApi, "getStoryDiagnostics")
 			.mockResolvedValueOnce(VIEW_TIER2)
@@ -317,113 +199,98 @@ describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
 		const onSettingsUpdated = vi.fn();
 		const onConfigureChannel = vi.fn();
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const view = render(
+			<ToastProvider>
+				<NextWorkbenchDiagnosticsSlot
+					storyId="s-diag"
+					settings={SAMPLE_SETTINGS}
+					onSettingsUpdated={onSettingsUpdated}
+					onConfigureChannel={onConfigureChannel}
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextWorkbenchDiagnosticsSlot
-							storyId="s-diag"
-							settings={SAMPLE_SETTINGS}
-							onSettingsUpdated={onSettingsUpdated}
-							onConfigureChannel={onConfigureChannel}
-						/>
-					</ToastProvider>,
-				);
-			});
-			await act(async () => {
-				await Promise.resolve();
-				await Promise.resolve();
-			});
-
+		await waitFor(() => {
 			expect(getDiagSpy).toHaveBeenCalledWith("s-diag");
-			const card = byTestId(container, NEXT_TESTIDS.workbenchDiagnosticsCard);
-			expect(card.textContent).toContain("受限运行 · r2");
-			expect(card.textContent).toContain("检测到定时任务扩展（仅记录不执行）");
+			expect(
+				screen.getByTestId(NEXT_TESTIDS.workbenchDiagnosticsCard).textContent,
+			).toContain("受限运行 · r2");
+		});
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.workbenchDiagnosticsCard).textContent,
+		).toContain("检测到定时任务扩展（仅记录不执行）");
 
-			// 1. 点击配置模型渠道提示
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsActionHintPrefix}configure-channel`,
-				),
-			);
-			expect(onConfigureChannel).toHaveBeenCalledTimes(1);
+		// 1. 点击配置模型渠道提示
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.diagnosticsActionHintPrefix}configure-channel`,
+			),
+		);
+		expect(onConfigureChannel).toHaveBeenCalledTimes(1);
 
-			// 2. 点击授权扩展脚本提示
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsActionHintPrefix}authorize-sandbox`,
-				),
-			);
+		// 2. 点击授权扩展脚本提示
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.diagnosticsActionHintPrefix}authorize-sandbox`,
+			),
+		);
+		await waitFor(() => {
 			expect(capSpy).toHaveBeenCalledWith("s-diag", "writeState", true);
+		});
 
-			// 3. 重新渲染一个 Tier2 卡测试放行公共资源与一键热切换档位
-			getDiagSpy.mockResolvedValueOnce(VIEW_TIER2);
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextWorkbenchDiagnosticsSlot
-							storyId="s-diag-2"
-							settings={SAMPLE_SETTINGS}
-							onSettingsUpdated={onSettingsUpdated}
-							onConfigureChannel={onConfigureChannel}
-						/>
-					</ToastProvider>,
-				);
-			});
-			await act(async () => {
-				await Promise.resolve();
-				await Promise.resolve();
-			});
-
-			await clickEl(
-				byTestId(
-					container,
+		// 3. 重新渲染一个 Tier2 卡测试放行公共资源与一键热切换档位
+		getDiagSpy.mockResolvedValueOnce(VIEW_TIER2);
+		view.rerender(
+			<ToastProvider>
+				<NextWorkbenchDiagnosticsSlot
+					storyId="s-diag-2"
+					settings={SAMPLE_SETTINGS}
+					onSettingsUpdated={onSettingsUpdated}
+					onConfigureChannel={onConfigureChannel}
+				/>
+			</ToastProvider>,
+		);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId(
 					`${NEXT_TESTIDS.diagnosticsActionHintPrefix}trust-public-assets`,
 				),
-			);
+			).toBeTruthy();
+		});
+
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.diagnosticsActionHintPrefix}trust-public-assets`,
+			),
+		);
+		await waitFor(() => {
 			expect(trustSpy).toHaveBeenCalledWith("s-diag-2", {
 				domains: ["cdn.example.org"],
 			});
+		});
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}st-full-compat`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}st-full-compat`,
+			),
+		);
+		await waitFor(() => {
 			expect(switchSpy).toHaveBeenCalledWith("s-diag-2", "st-full-compat");
 			expect(getSettingsSpy).toHaveBeenCalled();
 			expect(onSettingsUpdated).toHaveBeenCalled();
 			expect(
-				byTestId(container, NEXT_TESTIDS.diagnosticsTierBadge).textContent,
+				screen.getByTestId(NEXT_TESTIDS.diagnosticsTierBadge).textContent,
 			).toContain("完全就绪 · r3");
+		});
 
-			// 4. 切换后台算力档位（I11 手动切换）
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsComputeProfilePrefix}rich`,
-				),
-			);
-			expect(loadRuntimeComputeProfile("s-diag-2", env.localStorageMock)).toBe(
-				"rich",
-			);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		// 4. 切换后台算力档位（I11 手动切换）
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.diagnosticsComputeProfilePrefix}rich`),
+		);
+		expect(loadRuntimeComputeProfile("s-diag-2", localStorage)).toBe("rich");
 	});
 
 	it("热切换至 native-brain-st-ui / st-full-compat 或放行公共资源后无需刷新即激活原卡前端（回归 F2）", async () => {
-		const env = installMiniDom();
 		const baseBoot: StoryBootstrapView = {
 			story: {
 				id: "s-diag-hot",
@@ -591,92 +458,66 @@ describe("W1-M2 检视器导入体检与 Cordis 模式热切换 UI", () => {
 		}));
 		const getSettingsSpy = vi.spyOn(api, "getSettings");
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<MemoryRouter initialEntries={["/stories/s-diag-hot/play"]}>
+				<ToastProvider>
+					<NextShellProvider active>
+						<NextPlayView
+							storyId="s-diag-hot"
+							active
+							initialWorkbenchTab="inspector"
+						/>
+					</NextShellProvider>
+				</ToastProvider>
+			</MemoryRouter>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<MemoryRouter initialEntries={["/stories/s-diag-hot/play"]}>
-						<ToastProvider>
-							<NextShellProvider active>
-								<NextPlayView
-									storyId="s-diag-hot"
-									active
-									initialWorkbenchTab="inspector"
-								/>
-							</NextShellProvider>
-						</ToastProvider>
-					</MemoryRouter>,
-				);
-				await new Promise((r) => setTimeout(r, 25));
-			});
+		const compatBtn = await screen.findByTestId(
+			`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}st-full-compat`,
+		);
 
-			// 初始原生模式：未调用原卡沙箱与楼层渲染，也未显示原卡交互面板开关
-			expect(getSandboxSpy).not.toHaveBeenCalled();
-			expect(renderFloorsSpy).not.toHaveBeenCalled();
+		// 初始原生模式：未调用原卡沙箱与楼层渲染，也未显示原卡交互面板开关
+		expect(getSandboxSpy).not.toHaveBeenCalled();
+		expect(renderFloorsSpy).not.toHaveBeenCalled();
 
-			// 热切换至 st-full-compat：返回更新后的 pluginOverrides.switches
-			getSettingsSpy.mockResolvedValueOnce({
-				...baseBoot.settings,
-				pluginOverrides: {
-					switches: {
-						"native.stage-panel": false,
-						"compat.st-card-sandbox": true,
-						"compat.st-mvu": true,
-					},
-					config: {},
+		// 热切换至 st-full-compat：返回更新后的 pluginOverrides.switches
+		getSettingsSpy.mockResolvedValueOnce({
+			...baseBoot.settings,
+			pluginOverrides: {
+				switches: {
+					"native.stage-panel": false,
+					"compat.st-card-sandbox": true,
+					"compat.st-mvu": true,
 				},
-			});
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}st-full-compat`,
-				),
-			);
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 25));
-			});
-
+				config: {},
+			},
+		});
+		fireEvent.click(compatBtn);
+		await waitFor(() => {
 			expect(getSandboxSpy).toHaveBeenCalledWith("s-diag-hot");
 			expect(renderFloorsSpy).toHaveBeenCalledWith("s-diag-hot", ["n-1"]);
-			expect(byTestId(container, NEXT_TESTIDS.heavyCardToggleBtn)).toBeTruthy();
+			expect(screen.getByTestId(NEXT_TESTIDS.heavyCardToggleBtn)).toBeTruthy();
+		});
 
-			// 切回原生模式：立刻停用原卡前端，不再保留 heavyCardToggleBtn
-			getSettingsSpy.mockResolvedValueOnce({
-				...baseBoot.settings,
-				pluginOverrides: {
-					switches: {
-						"native.stage-panel": true,
-						"compat.st-card-sandbox": false,
-						"compat.st-mvu": false,
-					},
-					config: {},
+		// 切回原生模式：立刻停用原卡前端，不再保留 heavyCardToggleBtn
+		getSettingsSpy.mockResolvedValueOnce({
+			...baseBoot.settings,
+			pluginOverrides: {
+				switches: {
+					"native.stage-panel": true,
+					"compat.st-card-sandbox": false,
+					"compat.st-mvu": false,
 				},
-			});
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}next-gen-native`,
-				),
-			);
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 25));
-			});
-
-			let missingHeavyBtn = false;
-			try {
-				byTestId(container, NEXT_TESTIDS.heavyCardToggleBtn);
-			} catch {
-				missingHeavyBtn = true;
-			}
-			expect(missingHeavyBtn).toBe(true);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+				config: {},
+			},
+		});
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.diagnosticsProfileBtnPrefix}next-gen-native`,
+			),
+		);
+		await waitFor(() => {
+			expect(screen.queryByTestId(NEXT_TESTIDS.heavyCardToggleBtn)).toBeNull();
+		});
 	});
 });
