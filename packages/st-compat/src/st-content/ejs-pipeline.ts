@@ -142,7 +142,16 @@ class StEjsMvuVariableBackend implements StEjsVariableBackend {
 				`初始变量无法写入台账：${rejected.path.join(".")}：${rejected.reason}`,
 			);
 		}
-		this.#view.commit({ storyId: this.#storyId, source: "settler" });
+		const commit = this.#view.commit({
+			storyId: this.#storyId,
+			source: "settler",
+		});
+		const commitRejected = commit.rejected[0];
+		if (commitRejected !== undefined) {
+			throw new StEjsVariableError(
+				`变量写入被受守台账拒绝：${commitRejected.path.join(".")}：${commitRejected.reason}`,
+			);
+		}
 	}
 
 	read(): StEjsVariableTree {
@@ -211,7 +220,16 @@ class StEjsMvuVariableBackend implements StEjsVariableBackend {
 				`变量写入被结算器拒绝：${rejected.path.join(".")}：${rejected.reason}`,
 			);
 		}
-		this.#view.commit({ storyId: this.#storyId, source: "settler" });
+		const commit = this.#view.commit({
+			storyId: this.#storyId,
+			source: "settler",
+		});
+		const commitRejected = commit.rejected[0];
+		if (commitRejected !== undefined) {
+			throw new StEjsVariableError(
+				`变量写入被受守台账拒绝：${commitRejected.path.join(".")}：${commitRejected.reason}`,
+			);
+		}
 	}
 }
 

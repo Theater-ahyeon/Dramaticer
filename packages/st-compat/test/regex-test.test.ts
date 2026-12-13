@@ -125,7 +125,7 @@ describe("testStRegexScripts 只读实时测试器", () => {
 				script: makeScript({
 					id: "r-redos",
 					scriptName: "灾难回溯",
-					findRegex: "/(a+)+$/",
+					findRegex: "/(?=(a+)+b)a+$/",
 					replaceString: "BOOM",
 				}),
 			},

@@ -14,7 +14,6 @@ import {
 } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
 import type { StRegexScript } from "../preset.js";
-import { discoverStHelperScripts } from "../st-helper-host/scripts.js";
 import {
 	type StDisplayRegex,
 	collectStDisplayRegexes,
@@ -25,6 +24,7 @@ import {
 	extractGzipDecodedTexts,
 	scanGzipEncodedDomains,
 } from "./gzip-scan.js";
+import { discoverStHelperScripts } from "./helper-scripts.js";
 import { containsDirectStHtml } from "./renderer.js";
 
 /** ST 兼容层在故事上的渲染配置；核心不读这个键，只有 st-compat 认识。 */

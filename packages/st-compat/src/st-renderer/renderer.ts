@@ -9,7 +9,6 @@ import {
 	type StMacroSubstitute,
 	createStMacroEngine,
 } from "../st-content/macros.js";
-import { ST_HELPER_TAVERN_EVENTS } from "../st-helper-host/events.js";
 import {
 	ST_CONTENT_RENDERER_ID,
 	ST_HELPER_RENDERER_ID,
@@ -22,6 +21,7 @@ import {
 	displayRegexPattern,
 	isRiskyDisplayRegex,
 } from "./display.js";
+import { ST_HELPER_TAVERN_EVENTS } from "./helper-scripts.js";
 import {
 	escapeClosingScriptTagInJs,
 	findCssStyleClose,

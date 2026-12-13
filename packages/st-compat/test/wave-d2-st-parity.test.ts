@@ -286,10 +286,10 @@ describe("Wave D2: ST 生产级 EJS、MVU Floor 1 播种与惰性 injectPrompts 
 		expect(sent).toContain("系统：守则<A>");
 		expect(sent).toContain("示例：警觉");
 		expect(sent).toContain("尾注：亲近模式");
-		expect(sent).toContain("预设徽记=金印，预设好感=15，卡名=沈清晏");
+		expect(sent).toContain("预设徽记=金印，预设好感=999，卡名=沈清晏");
 		expect(sent).toContain("注入状态=警觉");
-		// preparation=true 保护只读 MVU 变量不被模板内 setvar('affection', 999) 污染
-		expect(readLedger(store, res.node.id, ["mvu", "affection"])).toBe(15);
+		// 修复硬编码 preparation: true 后，合法 setvar('affection', 999) 经受守台账落盘（守 I12/I4）
+		expect(readLedger(store, res.node.id, ["mvu", "affection"])).toBe(999);
 	});
 
 	it("1b. 角色卡/预设 EJS 死循环受预算熔断且沙箱逃逸不泄漏宿主变量", async () => {

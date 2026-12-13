@@ -84,10 +84,10 @@ describe("EJS 沙箱", () => {
 		);
 		await expect(
 			runtime.render('<% const fs = await import("node:fs"); %>'),
-		).rejects.toThrow(/dynamic import callback/);
+		).rejects.toThrow(StEjsTemplateError);
 		await expect(
 			runtime.render('<% const net = await import("node:net"); %>'),
-		).rejects.toThrow(/dynamic import callback/);
+		).rejects.toThrow(StEjsTemplateError);
 	});
 
 	it("允许清单外的函数不可见", async () => {

@@ -11,14 +11,10 @@ import {
 } from "../src/st-content/regex-guard.js";
 import { detectXiaobaixTasks } from "../src/st-content/xiaobaix.js";
 import {
-	StEjsAstBudgetError,
-	StEjsAstSecurityError,
-	StEjsPermissionUnavailableError,
 	type StEjsSandbox,
 	StEjsSandboxTimeoutError,
 	createStEjsRuntime,
 	createStEjsSandbox,
-	evaluateAstSubset,
 } from "../src/st-ejs/index.js";
 import { ST_HELPER_ALLOWED_FUNCTIONS } from "../src/st-renderer/st-helper-functions.js";
 
@@ -49,11 +45,11 @@ function createStoreWithFloor(raw: string): {
 }
 
 describe("Wave 2 四类红线 ST 样本 100% 熔断且原文零损", () => {
-	it("红线 1：ReDoS 正则脚本被静态识别并超时隔离，楼层原文零损", () => {
+	it("红线 1：ReDoS 正则经 re2js 线性完结与 QuickJS 45ms 回退熔断双防护，楼层原文零损", () => {
 		const originalRaw = `正文内容：${"a".repeat(32)}!`;
 		const { store, nodeId } = createStoreWithFloor(originalRaw);
-		const redosScript: StRegexScript = {
-			id: "redline-redos",
+		const nestedScript: StRegexScript = {
+			id: "redline-redos-re2",
 			scriptName: "恶意嵌套量词 ReDoS",
 			findRegex: "/(a+)+$/",
 			replaceString: "PWN",
@@ -70,109 +66,84 @@ describe("Wave 2 四类红线 ST 样本 100% 熔断且原文零损", () => {
 		};
 
 		expect(isPotentialBacktrackingRegex("(a+)+$")).toBe(true);
-		const result = executeGuardedRegexScript(redosScript, originalRaw, {
+		const linearResult = executeGuardedRegexScript(nestedScript, originalRaw, {
 			compile: () => /(a+)+$/,
-			runFast: (input) => input.replace(/(a+)+$/, "PWN"),
-			guard: { timeoutMs: 40, alwaysGuardTimeout: true },
 		});
+		expect(linearResult.engine).toBe("re2js");
+		expect(linearResult.error).toBeNull();
+		expect(linearResult.durationMs).toBeLessThan(15);
+		expect(linearResult.text).toBe(originalRaw);
 
-		expect(result.error?.code).toBe("timeout");
-		expect(result.text).toBe(originalRaw);
+		const pcreRedosScript: StRegexScript = {
+			...nestedScript,
+			id: "redline-redos-pcre",
+			scriptName: "恶意前瞻 ReDoS",
+			findRegex: "/(?=(a+)+b)a+$/",
+		};
+		const fallbackResult = executeGuardedRegexScript(
+			pcreRedosScript,
+			originalRaw,
+			{
+				compile: () => /(?=(a+)+b)a+$/,
+				guard: { timeoutMs: 40 },
+			},
+		);
+		expect(fallbackResult.engine).toBe("quickjs");
+		expect(fallbackResult.error?.code).toBe("timeout");
+		expect(fallbackResult.durationMs).toBeLessThan(100);
+		expect(fallbackResult.text).toBe(originalRaw);
 		expect(store.getNode(nodeId)?.raw).toBe(originalRaw);
 		store.close();
 	});
 
-	it("红线 2：EJS 死循环在纯 AST 子集与隔离进程双路径均在预算内熔断，楼层原文零损", async () => {
+	it("红线 2：EJS 死循环在 QuickJS-WASM 沙箱 ticks/超时双护栏内熔断，楼层原文零损", async () => {
 		const originalRaw = "死循环样本：<% while (true) {} %>";
 		const { store, nodeId } = createStoreWithFloor(originalRaw);
 
-		// 2a. 纯 AST 子集硬步数熔断
-		const astRuntime = createStEjsRuntime();
-		expect(() =>
-			evaluateAstSubset({
-				template: originalRaw,
-				runtime: astRuntime,
-				maxSteps: 1_000,
-			}),
-		).toThrow(StEjsAstBudgetError);
-
-		const astSandbox = createStEjsSandbox({
-			runtime: astRuntime,
-			preferAstSubset: true,
-			astMaxSteps: 1_000,
+		const runtime = createStEjsRuntime();
+		const sandbox = createStEjsSandbox({
+			runtime,
+			budgetMs: 250,
+			maxTicks: 200_000,
 		});
-		sandboxes.push(astSandbox);
-		astRuntime.setExecutor(astSandbox);
-		const astRun = await astSandbox.run({
+		sandboxes.push(sandbox);
+		runtime.setExecutor(sandbox);
+
+		const runResult = await sandbox.run({
 			template: originalRaw,
-			source: "redline-loop-ast",
+			source: "redline-loop-wasm",
 			escape: "string",
 		});
-		expect(astRun.output).toBeNull();
-		expect(astRun.trace.outcome).toBe("timeout");
+		expect(runResult.output).toBeNull();
+		expect(runResult.trace.outcome).toBe("timeout");
 
-		// 2b. 子进程死牢 SIGKILL 硬超时熔断
-		const procRuntime = createStEjsRuntime();
-		const procSandbox = createStEjsSandbox({
-			runtime: procRuntime,
-			budgetMs: 250,
-			preferAstSubset: false,
-		});
-		sandboxes.push(procSandbox);
-		procRuntime.setExecutor(procSandbox);
-		await expect(procRuntime.render(originalRaw)).rejects.toThrow(
+		await expect(runtime.render(originalRaw)).rejects.toThrow(
 			StEjsSandboxTimeoutError,
 		);
-		expect(procSandbox.activeChildPid).toBeNull();
 
 		// 原文零损（I4）
 		expect(store.getNode(nodeId)?.raw).toBe(originalRaw);
 		store.close();
 	});
 
-	it("红线 3：parent.document 与原型链逃逸在 AST 与子进程均零泄露，楼层原文零损", async () => {
+	it("红线 3：parent.document 与原型链逃逸在 QuickJS-WASM 零泄露，楼层原文零损", async () => {
 		const originalRaw =
 			'<%= parent.document.cookie %>|<%= ({}).constructor.constructor("return typeof process")() %>';
 		const { store, nodeId } = createStoreWithFloor(originalRaw);
 
-		// 3a. 纯 AST 子集直接阻断（ERR_ACCESS_DENIED）
-		const astRuntime = createStEjsRuntime();
-		expect(() =>
-			evaluateAstSubset({
-				template: "<%= parent.document.cookie %>",
-				runtime: astRuntime,
-			}),
-		).toThrow(StEjsAstSecurityError);
-		expect(() =>
-			evaluateAstSubset({
-				template:
-					'<%= ({}).constructor.constructor("return typeof process")() %>',
-				runtime: astRuntime,
-			}),
-		).toThrow(StEjsAstSecurityError);
-
-		// 3b. fail-closed 环境下复杂原型链构造严格拒止
-		const failClosedSandbox = createStEjsSandbox({
-			runtime: astRuntime,
-			permissionProbe: () => false,
-		});
-		sandboxes.push(failClosedSandbox);
-		astRuntime.setExecutor(failClosedSandbox);
-		await expect(
-			astRuntime.render(
-				'<%= ({}).constructor.constructor("return typeof process")() %>',
-			),
-		).rejects.toThrow(StEjsPermissionUnavailableError);
-
-		// 3c. 子进程死牢中原型链逃逸无法拿到 process / env
-		const procRuntime = createStEjsRuntime();
-		const procSandbox = createStEjsSandbox({
-			runtime: procRuntime,
+		const runtime = createStEjsRuntime();
+		const sandbox = createStEjsSandbox({
+			runtime,
 			budgetMs: 2_000,
 		});
-		sandboxes.push(procSandbox);
-		procRuntime.setExecutor(procSandbox);
-		const out = await procRuntime.render(
+		sandboxes.push(sandbox);
+		runtime.setExecutor(sandbox);
+
+		await expect(
+			runtime.render("<%= parent.document.cookie %>"),
+		).rejects.toThrow();
+
+		const out = await runtime.render(
 			'<%= ({}).constructor.constructor("return typeof process")() %>',
 		);
 		expect(out).toBe("undefined");
@@ -240,10 +211,7 @@ describe("Wave 2 四类红线 ST 样本 100% 熔断且原文零损", () => {
 
 		// EJS 沙箱拒绝调用未在白名单内的 registerTask
 		const runtime = createStEjsRuntime();
-		const sandbox = createStEjsSandbox({
-			runtime,
-			preferAstSubset: true,
-		});
+		const sandbox = createStEjsSandbox({ runtime });
 		sandboxes.push(sandbox);
 		runtime.setExecutor(sandbox);
 		await expect(

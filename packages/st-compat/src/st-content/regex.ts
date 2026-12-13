@@ -187,20 +187,6 @@ function sanitizeRegexMacro(value: string): string {
 	});
 }
 
-function filterString(
-	rawString: string,
-	trimStrings: readonly string[],
-	characterName: string | undefined,
-	substitute: StMacroSubstitute,
-): string {
-	let finalString = rawString;
-	for (const trimString of trimStrings) {
-		const substituted = substitute(trimString, { charOverride: characterName });
-		finalString = finalString.replaceAll(substituted, "");
-	}
-	return finalString;
-}
-
 /** 脚本实际使用的正则；宏替换与 `substituteRegex` 都已处理。 */
 export function stRegexForScript(
 	script: StRegexScript,
@@ -224,7 +210,7 @@ function findRegexString(
 	}
 }
 
-/** 单条脚本的执行，与酒馆的 `runRegexScript` 一致。 */
+/** 单条脚本的执行，经 re2js 线性引擎 + QuickJS-WASM 45ms 回退防护，与酒馆的 `runRegexScript` 等价。 */
 export function runStRegexScript(
 	script: StRegexScript,
 	rawString: string,
@@ -235,42 +221,12 @@ export function runStRegexScript(
 ): string {
 	if (script.disabled || rawString.length === 0) return rawString;
 	const substitute = options.substitute ?? createStMacroEngine().substitute;
-	const findRegex = stRegexForScript(script, substitute);
-	if (findRegex === null) return rawString;
-	return rawString.replace(findRegex, (match: string, ...args: unknown[]) => {
-		const groups = args[args.length - 1];
-		const captures = [match, ...args];
-		const withMatch = script.replaceString.replace(/{{match}}/gi, "$0");
-		const replaced = withMatch.replaceAll(
-			/\$(\d+)|\$<([^>]+)>/g,
-			(
-				_token: string,
-				number: string | undefined,
-				groupName: string | undefined,
-			) => {
-				let captured: string | undefined;
-				if (number !== undefined) {
-					const value = captures[Number(number)];
-					captured = typeof value === "string" ? value : undefined;
-				} else if (
-					groupName !== undefined &&
-					typeof groups === "object" &&
-					groups !== null
-				) {
-					const value = (groups as Record<string, unknown>)[groupName];
-					captured = typeof value === "string" ? value : undefined;
-				}
-				if (!captured) return "";
-				return filterString(
-					captured,
-					script.trimStrings,
-					options.characterName,
-					substitute,
-				);
-			},
-		);
-		return substitute(replaced);
+	const run = executeGuardedRegexScript(script, rawString, {
+		compile: () => stRegexForScript(script, substitute),
+		characterName: options.characterName,
+		substitute,
 	});
+	return run.text;
 }
 
 /**

@@ -4,7 +4,7 @@ import {
 	isJsonObject,
 } from "@dramaticer/core";
 import type { StCharacterCard } from "../character-card.js";
-import { discoverStHelperScripts } from "../st-helper-host/scripts.js";
+import { discoverStHelperScripts } from "../st-renderer/helper-scripts.js";
 import { worldInfoFromCharacterBook } from "../world-info.js";
 
 const XIAOBAIX_PATTERN =

@@ -1,6 +1,6 @@
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-import { ST_HELPER_TAVERN_EVENTS } from "../src/st-helper-host/events.js";
+import { ST_HELPER_TAVERN_EVENTS } from "../src/st-renderer/helper-scripts.js";
 import {
 	buildStCardUiScript,
 	wrapStCompatClassicScript,

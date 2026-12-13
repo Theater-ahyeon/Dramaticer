@@ -1,15 +1,10 @@
 import { StoryStore } from "@dramaticer/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
-	DEFAULT_AST_MAX_STEPS,
-	StEjsAstBudgetError,
-	StEjsAstSecurityError,
-	StEjsPermissionUnavailableError,
 	type StEjsSandbox,
-	canRunInAstSubset,
+	StEjsSandboxTimeoutError,
 	createStEjsRuntime,
 	createStEjsSandbox,
-	evaluateAstSubset,
 } from "../src/st-ejs/index.js";
 import {
 	MvuLedgerSession,
@@ -26,8 +21,8 @@ afterEach(async () => {
 	await Promise.all(sandboxes.splice(0).map((sb) => sb.dispose()));
 });
 
-describe("D12 st-ejs 纯 AST 安全子集", () => {
-	it("当 permissionProbe 返回 false（Android / fail-closed）时，安全子集模板零子进程正常求值", async () => {
+describe("QuickJS-WASM 统一 EJS 沙箱（零子进程、完整 ES2023 + lodash/ejs）", () => {
+	it("完整支持 addvar / get_message_variable / 箭头函数 / try-catch / Date / lodash 且零子进程", async () => {
 		const runtime = createStEjsRuntime({
 			variables: {
 				initial: {
@@ -39,10 +34,7 @@ describe("D12 st-ejs 纯 AST 安全子集", () => {
 				},
 			},
 		});
-		const sandbox = createStEjsSandbox({
-			runtime,
-			permissionProbe: () => false,
-		});
+		const sandbox = createStEjsSandbox({ runtime });
 		sandboxes.push(sandbox);
 		runtime.setExecutor(sandbox);
 
@@ -50,103 +42,60 @@ describe("D12 st-ejs 纯 AST 安全子集", () => {
 			"<%# 注释不应输出 -%>",
 			"<% const clean = getvar('name').trim(); %>",
 			"<% addvar('hp', 15); %>",
-			"<% const ratio = Math.round((getvar('hp') / getvar('maxHp')) * 100); %>",
-			"角色:<%= clean %>|状态:<%- get_message_variable('stat_data.stat.mood') %>|比例:<%= ratio %>%|",
+			"<% const pct = (cur, max) => Math.round((cur / max) * 100); %>",
+			"<% const ratio = pct(getvar('hp'), getvar('maxHp')); %>",
+			"<% const copied = _.cloneDeep(getvar('tags')); %>",
+			"<% let ok = 'yes'; try { if (!copied.length) throw new Error('empty'); } catch (e) { ok = 'no'; } %>",
+			"角色:<%= clean %>|状态:<%- get_message_variable('stat_data.stat.mood') %>|比例:<%= ratio %>%|校验:<%= ok %>|",
 			"<% if (ratio >= 90) { %>满状态<% } else if (ratio >= 50) { %>良好<% } else { %>危急<% } %>|",
-			"<% for (const tag of getvar('tags')) { %>[<%= tag %>]<% } %>",
+			"<% for (const tag of copied) { %>[<%= tag %>]<% } %>",
 		].join("");
 
-		expect(canRunInAstSubset(tpl)).toBe(true);
 		const output = await runtime.render(tpl);
 		expect(output).toBe(
-			"角色:林疏|状态:冷静|比例:95%|满状态|[雨夜][码头][钟楼]",
+			"角色:林疏|状态:冷静|比例:95%|校验:yes|满状态|[雨夜][码头][钟楼]",
 		);
-		expect(sandbox.activeChildPid).toBeNull();
 		expect(runtime.variables.read("hp")).toBe(95);
 	});
 
-	it("preferAstSubset=true 时安全模板走纯 AST 子集，不拉起任何子进程", async () => {
+	it("曾经被 AST 子集拒绝的复杂 JS 模板（箭头函数、函数声明、Date、try/catch）在 QuickJS-WASM 全部正常执行", async () => {
 		const runtime = createStEjsRuntime({
 			variables: { initial: { count: 2, items: ["a", "b", "c"] } },
 		});
-		const sandbox = createStEjsSandbox({
-			runtime,
-			preferAstSubset: true,
-		});
+		const sandbox = createStEjsSandbox({ runtime });
 		sandboxes.push(sandbox);
 		runtime.setExecutor(sandbox);
 
-		const tpl =
-			"<% let sum = 0; for (let i = 1; i <= getvar('count'); i++) { sum += i; } %><%= sum %>:<%= getvar('items').join('-') %>";
-		expect(await runtime.render(tpl)).toBe("3:a-b-c");
-		expect(sandbox.activeChildPid).toBeNull();
+		expect(
+			await runtime.render("<% const fn = (x) => x + 1; %><%= fn(2) %>"),
+		).toBe("3");
+		expect(
+			await runtime.render("<% function foo() { return 1; } %><%= foo() %>"),
+		).toBe("1");
+		expect(
+			await runtime.render(
+				"<% const d = new Date('2026-01-01T00:00:00Z'); %><%= d.getUTCFullYear() %>",
+			),
+		).toBe("2026");
+		expect(
+			await runtime.render(
+				"<% try { setvar('a', 1); } catch (e) {} %><%= getvar('a') %>",
+			),
+		).toBe("1");
 	});
 
-	it("复杂任意 JS 模板不在 AST 子集内，permissionProbe=false 时严格 fail-closed 抛 StEjsPermissionUnavailableError", async () => {
-		const complexTemplates = [
-			"<% const fn = (x) => x + 1; %><%= fn(2) %>",
-			"<% function foo() { return 1; } %><%= foo() %>",
-			"<% const d = new Date(); %><%= d.getFullYear() %>",
-			"<% try { setvar('a', 1); } catch (e) {} %>",
-		];
-
-		for (const tpl of complexTemplates) {
-			expect(canRunInAstSubset(tpl)).toBe(false);
-		}
-
+	it("隔离环境中无宿主 process / parent.document，死循环在 ticks 预算内熔断", async () => {
 		const runtime = createStEjsRuntime();
-		const sandbox = createStEjsSandbox({
-			runtime,
-			permissionProbe: () => false,
-		});
+		const sandbox = createStEjsSandbox({ runtime, budgetMs: 300 });
 		sandboxes.push(sandbox);
 		runtime.setExecutor(sandbox);
 
-		for (const tpl of complexTemplates) {
-			await expect(runtime.render(tpl)).rejects.toThrow(
-				StEjsPermissionUnavailableError,
-			);
-		}
-	});
-
-	it("严格阻断 __proto__ / constructor / prototype / parent.document（含动态下标访问）", () => {
-		const runtime = createStEjsRuntime({
-			variables: { initial: { obj: { ok: 1 } } },
-		});
-
-		expect(() =>
-			evaluateAstSubset({ template: "<%= variables.__proto__ %>", runtime }),
-		).toThrow(StEjsAstSecurityError);
-
-		expect(() =>
-			evaluateAstSubset({
-				template: "<%= variables.obj.constructor %>",
-				runtime,
-			}),
-		).toThrow(StEjsAstSecurityError);
-
-		expect(() =>
-			evaluateAstSubset({
-				template: "<% const k = 'proto' + 'type'; %><%= variables[k] %>",
-				runtime,
-			}),
-		).toThrow(StEjsAstSecurityError);
-
-		expect(() =>
-			evaluateAstSubset({ template: "<%= parent.document %>", runtime }),
-		).toThrow(StEjsAstSecurityError);
-	});
-
-	it("硬步数预算（DEFAULT_AST_MAX_STEPS）在死循环时立即熔断", () => {
-		const runtime = createStEjsRuntime();
-		expect(DEFAULT_AST_MAX_STEPS).toBe(10_000);
-		expect(() =>
-			evaluateAstSubset({
-				template: "<% let n = 0; while (true) { n++; } %><%= n %>",
-				runtime,
-				maxSteps: 500,
-			}),
-		).toThrow(StEjsAstBudgetError);
+		expect(
+			await runtime.render("<%= typeof parent %>|<%= typeof process %>"),
+		).toBe("undefined|undefined");
+		await expect(
+			runtime.render("<% let n = 0; while (true) { n++; } %><%= n %>"),
+		).rejects.toThrow(StEjsSandboxTimeoutError);
 	});
 });
 

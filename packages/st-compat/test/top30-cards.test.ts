@@ -2,7 +2,6 @@ import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-	PluginDisplayState,
 	StoryStore,
 	readImportAuditWarnings,
 	readStoryPluginScopeState,
@@ -12,7 +11,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { parseCharacterCardJson } from "../src/character-card.js";
 import { createStCompatHostExtensions } from "../src/host-extensions.js";
-import { createStHelperHostSession } from "../src/st-helper-host/host.js";
 import { readStCardUiConfig } from "../src/st-renderer/config.js";
 import { createStCardFloorRenderer } from "../src/st-renderer/renderer.js";
 
@@ -138,22 +136,29 @@ describe("W1-M2 Top-30 合成 ST 角色卡兼容回归套件（I2 / I10 纯合�
 					rawSourceLeakCount += 1;
 				}
 
-				// 若含 ST Helper 脚本，校验宿主持久会话 API 执行
+				// 若含 ST Helper 脚本，校验统一生产底座 st-renderer 宿主载荷构建
 				if (hasScripts) {
-					const displayState = new PluginDisplayState(store);
-					const session = createStHelperHostSession({
+					const hostPayload = extensions.floorRenderers.createHostPayload(
 						store,
-						storyId: story.id,
-						card,
-						displayState,
-					});
-					expect(session.api.getCharacterNames()).toEqual([card.name]);
-					expect(session.api.getChatMessages(1).length).toBeGreaterThanOrEqual(
-						1,
+						story.id,
+						{
+							headNodeId: openingNode.id,
+							state: store.getStateSnapshot(openingNode.id).state,
+							nativeProjection: {},
+							floorsWindow: [
+								{
+									id: openingNode.id,
+									role: openingNode.role,
+									raw: openingNode.raw,
+								},
+							],
+							loreEntries: [],
+						},
 					);
-					session.api.insertOrAssignVariables({ top30Checked: true });
-					expect(session.api.getVariable("top30Checked")).toBe(true);
-					session.dispose();
+					expect(hostPayload).not.toBeNull();
+					expect(hostPayload?.characterName).toBe(card.name);
+					expect(hostPayload?.scripts.length).toBeGreaterThanOrEqual(1);
+					expect(hostPayload?.bootstrapScript).toContain("ST_HELPER");
 				}
 
 				if (card.tags.includes("tier3")) {

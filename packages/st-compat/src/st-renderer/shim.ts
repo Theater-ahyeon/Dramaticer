@@ -1,6 +1,6 @@
 import type { JsonValue } from "@dramaticer/core";
-import type { StHelperScript } from "../st-helper-host/scripts.js";
 import type { StDisplayRegexDiagnostic } from "./display.js";
+import type { StHelperScript } from "./helper-scripts.js";
 import { rewriteStCompatParentRefs } from "./parent-rewrite.js";
 import { buildShimChatRuntime } from "./shim-chat.js";
 import {

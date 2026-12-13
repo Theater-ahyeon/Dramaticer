@@ -10,6 +10,7 @@ import {
 	isJsonObject,
 } from "@dramaticer/core";
 import type { StPreset } from "../preset.js";
+import { createStEjsMvuVariableBackend } from "../st-content/ejs-pipeline.js";
 import { createStMacroEngine } from "../st-content/macros.js";
 import {
 	DEFAULT_SANDBOX_BUDGET_MS,
@@ -168,6 +169,8 @@ export function createStEjsTurnSession(input: {
 	readonly worlds?: readonly StWorldInfo[];
 	readonly preset?: StPreset | null;
 	readonly budget?: TurnHookBudget;
+	/** 仅显式开启干跑时才屏蔽变量写入；默认 `false`，合法写入经受守台账落盘（守 I12/I4）。 */
+	readonly preparation?: boolean;
 }): StEjsTurnSession {
 	const { store, storyId, nodeId, messages } = input;
 	const settings = store.getStorySettings(storyId);
@@ -181,15 +184,29 @@ export function createStEjsTurnSession(input: {
 	const nativeProj = buildReadOnlyNativeProjection(store, storyId, nodeId);
 	const preset = input.preset ?? null;
 	const presetName = preset === null ? null : preset.name || "current";
+	const backend =
+		nodeId === null
+			? undefined
+			: createStEjsMvuVariableBackend({
+					store,
+					storyId,
+					nodeId,
+					initial: mvuRaw,
+					nativeProjection: nativeProj,
+				});
 
 	const runtime = new StEjsRuntime({
-		preparation: true,
-		variables: {
-			initial: {
-				...mvuRaw,
-				$native: nativeProj,
-			},
-		},
+		preparation: input.preparation ?? false,
+		...(backend === undefined
+			? {
+					variables: {
+						initial: {
+							...mvuRaw,
+							$native: nativeProj,
+						},
+					},
+				}
+			: { backend }),
 		messages: messages.map((msg, idx) => ({
 			id: idx,
 			role: msg.role,

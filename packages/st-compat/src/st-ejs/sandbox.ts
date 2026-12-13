@@ -1,15 +1,16 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
-import { isIP } from "node:net";
-import { dirname, join } from "node:path";
-import type { Duplex } from "node:stream";
+import { performance } from "node:perf_hooks";
+import type {
+	QuickJSContext,
+	QuickJSDeferredPromise,
+	QuickJSHandle,
+} from "quickjs-emscripten-core";
 import {
-	DEFAULT_AST_MAX_STEPS,
-	StEjsAstBudgetError,
-	canRunInAstSubset,
-	evaluateAstSubset,
-} from "./ast-subset.js";
+	DEFAULT_QUICKJS_MAX_TICKS,
+	DEFAULT_QUICKJS_TIMEOUT_MS,
+	QuickJsSandboxError,
+	extractQuickJsErrorSafely,
+	runQuickJsAsync,
+} from "../runtime/quickjs-sandbox.js";
 import {
 	type StEjsExecutionRun,
 	type StEjsRuntime,
@@ -18,24 +19,17 @@ import {
 	type StEjsTemplateExecutor,
 	type StEjsTemplateTraceEntry,
 } from "./runtime.js";
-
-export {
-	DEFAULT_AST_MAX_STEPS,
-	StEjsAstBudgetError,
-	StEjsAstSecurityError,
-	StEjsAstUnsupportedError,
-	canRunInAstSubset,
-	evaluateAstSubset,
-} from "./ast-subset.js";
-import { SANDBOX_WORKER_SOURCE } from "./sandbox-worker.js";
 import { StEjsVariableError } from "./variables.js";
 
 /**
- * 模板执行沙箱（D12）：每个活跃故事维护一个常驻零权限独立子进程，
- * 模板函数在每次独立的 `node:vm` 上下文里调用；上下文只拿到序列化后的变量快照，
- * 函数调用经同步 RPC 回到主线程。子进程使用 `--permission`、空环境与 64 MB 堆；
- * 切换故事/dispose、空闲 60 秒、任意越权或超时均立即 `SIGKILL` 回收。
- * 若运行环境不支持 `process.permission`（例如部分嵌入式 Node），则 fail-closed 拒绝执行。
+ * 模板执行沙箱（QuickJS-WASM Sync）：
+ * - 每次执行创建完全独立的 QuickJS `JSRuntime` + `JSContext` 并在 `finally` 释放，
+ *   天然零 Node API（无 `process`/`require`/`fs`/`net`/`fetch`/`Buffer`/动态 `import`）。
+ * - 继承 `quickjs-sandbox.ts` 双重实证硬护栏：V8 层 32 MiB WASM 线性内存硬锁 + OOM 后整模块重建、
+ *   256 KiB 调用栈上限、`dump(error)` 前清中断与内存限、默认 `200_000` ticks / `500ms` 熔断、
+ *   并预加载仓内既有 `lodash` (`_`) 与 `ejs`。
+ * - 原生支持任意 ES2023 语法（箭头函数、`try/catch`、`async/await`、`_.cloneDeep` 等）与
+ *   `0.0.0.0` 局域网部署，彻底摆脱 `ast-subset.ts` 与 `--permission` 子进程。
  */
 
 export const DEFAULT_SANDBOX_BUDGET_MS = 5_000;
@@ -43,55 +37,9 @@ export const DEFAULT_TURN_HOOK_BUDGET_MS = 2_000;
 export const DEFAULT_SANDBOX_IDLE_MS = 60_000;
 export const DEFAULT_SANDBOX_RESPONSE_BYTES = 8 * 1024 * 1024;
 export const SERVER_EJS_ALLOW_ENV = "DRAMATICER_ALLOW_SERVER_EJS";
-const MAX_CHILD_STDERR_BYTES = 64 * 1024;
-const PERMISSION_PROBE_TIMEOUT_MS = 3_000;
-
-let cachedPermissionSupport: boolean | null = null;
-
-/** 探测当前 Node 运行时是否支持 `--permission`（`process.permission`）；不可用时 fail-closed。 */
-export function probeNodePermissionSupport(): boolean {
-	if (cachedPermissionSupport !== null) return cachedPermissionSupport;
-	try {
-		const res = spawnSync(
-			process.execPath,
-			[
-				"--permission",
-				"--input-type=commonjs",
-				"--eval",
-				"process.exit(typeof process.permission === 'object' && process.permission !== null ? 0 : 1);",
-			],
-			{
-				env: {},
-				windowsHide: true,
-				stdio: "ignore",
-				timeout: PERMISSION_PROBE_TIMEOUT_MS,
-			},
-		);
-		cachedPermissionSupport = res.error === undefined && res.status === 0;
-	} catch {
-		cachedPermissionSupport = false;
-	}
-	return cachedPermissionSupport;
-}
-
-/** 仅供测试清理探测缓存。 */
-export function resetPermissionProbeCacheForTest(): void {
-	cachedPermissionSupport = null;
-}
-
-/** 当前运行时不支持 Node `--permission` 能力模型时的 fail-closed 错误。 */
-export class StEjsPermissionUnavailableError extends Error {
-	constructor(
-		message = "当前 Node 运行时不支持 --permission 沙箱隔离，服务端复杂 EJS 已安全关闭（fail-closed）",
-	) {
-		super(message);
-		this.name = "StEjsPermissionUnavailableError";
-	}
-}
 
 const UNDEFINED_KEY = "__st_ejs_undefined__";
 const REGEXP_KEY = "__st_ejs_regexp__";
-const RPC_HEADER_BYTES = 4;
 
 /**
  * 沙箱与主线程之间的值编码：`undefined` 与正则换成带标记的对象，
@@ -149,31 +97,30 @@ export function decodeSandboxValue(value: unknown): unknown {
 	return output;
 }
 
-/** 沙箱里执行一段模板时用的上下文代码；主线程只通过 `host` 传入隐藏的句柄。 */
-const SANDBOX_BOOTSTRAP = String.raw`
-(function (host) {
+/** QuickJS 上下文内执行的 EJS 启动脚本；依赖预加载的 `globalThis.ejs` 与 `globalThis._`。 */
+const QUICKJS_EJS_BOOTSTRAP = String.raw`
+(function (config) {
 	"use strict";
-	const maxCallBytes = host.maxCallBytes;
-	const compile = host.compile;
-	const callHost = host.callHost;
-	const allowed = new Set(host.allowedNames);
+	const maxCallBytes = config.maxCallBytes;
+	const callHostRaw = globalThis.__stCallHost;
+	delete globalThis.__stCallHost;
+	const allowed = new Set(config.allowedNames);
 	const RESERVED = new Set(["print", "__append", "define", "evalTemplate", "variables"]);
 	const UNDEFINED_KEY = "__st_ejs_undefined__";
 	const REGEXP_KEY = "__st_ejs_regexp__";
 	const UNSAFE_NAMES = ["__proto__", "constructor", "prototype", "print"];
-	const MAX_DEPTH = 16;
+	const MAX_DEPTH = 64;
 
 	const definitions = new Map();
 	const variables = {};
-	let escapeMode = "string";
-	let callCounter = 0;
+	let escapeMode = config.escapeMode === "remote" ? "remote" : "string";
 	let depth = 0;
 
 	function isPlainObject(value) {
 		return typeof value === "object" && value !== null && !Array.isArray(value);
 	}
 
-	function encode(value) {
+	function encode(value, seen) {
 		if (value === undefined) {
 			const marker = {};
 			marker[UNDEFINED_KEY] = true;
@@ -190,17 +137,26 @@ const SANDBOX_BOOTSTRAP = String.raw`
 		if (typeof value === "bigint") {
 			throw new Error("模板参数里不支持 bigint");
 		}
-		if (Array.isArray(value)) {
-			return value.map(encode);
+		if (typeof value !== "object" || value === null) {
+			return value;
 		}
-		if (isPlainObject(value)) {
+		const visited = seen || new Set();
+		if (visited.has(value)) {
+			throw new Error("模板参数里不支持循环引用");
+		}
+		visited.add(value);
+		try {
+			if (Array.isArray(value)) {
+				return value.map((item) => encode(item, visited));
+			}
 			const output = {};
 			for (const key of Object.keys(value)) {
-				output[key] = encode(value[key]);
+				output[key] = encode(value[key], visited);
 			}
 			return output;
+		} finally {
+			visited.delete(value);
 		}
-		return value;
 	}
 
 	function decode(value) {
@@ -252,22 +208,8 @@ const SANDBOX_BOOTSTRAP = String.raw`
 		}
 	}
 
-	function callSync(name, args) {
-		if (name !== "__escape" && !allowed.has(name)) {
-			throw new Error("模板函数 " + name + " 不在允许清单里");
-		}
-		callCounter += 1;
-		const id = callCounter;
-		let argsJson;
-		try {
-			argsJson = JSON.stringify(encode(args));
-		} catch (error) {
-			throw new Error("模板参数无法发送：" + (error && error.message ? error.message : String(error)));
-		}
-		if (argsJson.length > maxCallBytes) {
-			throw new Error("模板调用参数超过沙箱缓冲区上限");
-		}
-		const payload = callHost(id, name, argsJson);
+	function unwrapPayload(payloadJson) {
+		const payload = JSON.parse(payloadJson);
 		if (payload.ok !== true) {
 			const failure = payload.error || {};
 			const error = new Error(failure.message || "远程调用失败");
@@ -278,6 +220,26 @@ const SANDBOX_BOOTSTRAP = String.raw`
 		}
 		replaceVariables(decode(payload.variables));
 		return decode(payload.value);
+	}
+
+	function callHost(name, args) {
+		if (name !== "__escape" && !allowed.has(name)) {
+			throw new Error("模板函数 " + name + " 不在允许清单里");
+		}
+		let argsJson;
+		try {
+			argsJson = JSON.stringify(encode(args));
+		} catch (error) {
+			throw new Error("模板参数无法发送：" + (error && error.message ? error.message : String(error)));
+		}
+		if (argsJson.length > maxCallBytes) {
+			throw new Error("模板调用参数超过沙箱缓冲区上限");
+		}
+		const raw = callHostRaw(name, argsJson);
+		if (raw && typeof raw === "object" && typeof raw.then === "function") {
+			return raw.then(unwrapPayload);
+		}
+		return unwrapPayload(raw);
 	}
 
 	function stringifyOutput(value) {
@@ -300,7 +262,7 @@ const SANDBOX_BOOTSTRAP = String.raw`
 				continue;
 			}
 			locals[name] = function () {
-				return callSync(name, Array.prototype.slice.call(arguments));
+				return callHost(name, Array.prototype.slice.call(arguments));
 			};
 		}
 		const append = function () {
@@ -342,31 +304,31 @@ const SANDBOX_BOOTSTRAP = String.raw`
 		}
 		depth += 1;
 		try {
-			const compiled = compile(text);
-			const factory = (0, eval)("(" + compiled + ")");
 			const chunks = [];
 			const locals = makeLocals(chunks);
 			for (const key of Object.keys(data || {})) {
 				locals[key] = data[key];
 			}
 			const escapeFn = escapeMode === "remote"
-				? function (value) { return callSync("__escape", [stringifyOutput(value)]); }
+				? function (value) { return callHost("__escape", [stringifyOutput(value)]); }
 				: function (value) { return stringifyOutput(value); };
-			const include = function () { throw new Error("沙箱里不支持 include"); };
-			const rendered = await factory(locals, escapeFn, include, undefined);
+			const fn = globalThis.ejs.compile(text, {
+				async: true,
+				client: false,
+				cache: false,
+				localsName: "locals",
+				escape: escapeFn,
+				includer: function () { throw new Error("沙箱里不支持 include"); },
+			});
+			const rendered = await fn(locals);
 			return chunks.length > 0 ? chunks.join("") : rendered;
 		} finally {
 			depth -= 1;
 		}
 	}
 
-	return {
-		run: async function (text, variablesJson, source, mode) {
-			escapeMode = mode === "remote" ? "remote" : "string";
-			replaceVariables(JSON.parse(variablesJson));
-			return await render(text, {});
-		},
-	};
+	replaceVariables(decode(JSON.parse(config.variablesJson)));
+	return render(config.template, {});
 })
 `;
 
@@ -390,7 +352,7 @@ export class StEjsSandboxTimeoutError extends Error {
 	readonly durationMs: number;
 	readonly budgetMs: number;
 	readonly functions: readonly string[];
-	readonly terminationSignal = "SIGKILL" as const;
+	readonly terminationSignal = "WASM_INTERRUPT" as const;
 
 	constructor(input: {
 		source: string;
@@ -413,66 +375,37 @@ export type StEjsExecutionMode = "turn" | "display";
 
 export interface StEjsSandboxOptions {
 	readonly runtime: StEjsRuntime;
-	/** 单次执行的时间预算；显示侧硬上限 5 秒，回合内服从 I17 钩子预算，超时以 SIGKILL 终止子进程。 */
+	/** 单次执行的时间预算（毫秒）；缺省 500ms（QuickJS-WASM 熔断默认值），上限 5000ms。 */
 	readonly budgetMs?: number;
-	/** 热子进程空闲回收时长（毫秒）；默认 60 秒。 */
-	readonly idleMs?: number;
+	/** QuickJS 字节码步数熔断上限；缺省 `200_000` ticks。 */
+	readonly maxTicks?: number;
 	/** 允许模板调用的函数名；缺省是运行时的全部沙箱函数。 */
 	readonly allowedFunctions?: readonly string[];
-	/** 一次远程调用返回值的大小上限。 */
+	/** 一次远程调用返回值与最终输出的大小上限。 */
 	readonly responseBytes?: number;
-	/** 服务端监听地址；缺省读取 DRAMATICER_SERVER_HOST，再缺省为回环地址。 */
+	/** 服务端监听地址（QuickJS-WASM 沙箱在 `0.0.0.0` 局域网默认安全启用）。 */
 	readonly serverHost?: string;
-	/** 显式授权服务端 EJS；缺省仅允许回环监听地址。 */
+	/** 显式关闭服务端 EJS 时传 `false` 或设 `DRAMATICER_ALLOW_SERVER_EJS=0`。 */
 	readonly allowServerEjs?: boolean;
-	/** 可选的 `--permission` 能力探测器（用于离线模拟不可用运行时 fail-closed）。 */
-	readonly permissionProbe?: () => boolean;
-	/** 优先使用纯 TypeScript AST 安全子集求值（零子进程开销，复杂 JS 仍回退至隔离进程）。 */
-	readonly preferAstSubset?: boolean;
-	/** AST 安全子集的硬步数上限（默认 10,000，超限触发死循环熔断）。 */
-	readonly astMaxSteps?: number;
-	/** 兼容既有调用方；每实例固定最多保留 1 个常驻热子进程。 */
+	/** 保留兼容字段（WASM 沙箱无子进程，无需空闲回收）。 */
+	readonly idleMs?: number;
+	/** 保留兼容字段（WASM 沙箱无子进程池）。 */
 	readonly maxIdleWorkers?: number;
 }
 
-interface PendingExecution {
-	readonly executionId: number;
-	readonly source: string;
-	readonly functions: string[];
-	readonly resolve: (output: string) => void;
-	readonly reject: (error: unknown) => void;
-	readonly timer: NodeJS.Timeout;
-}
-
-interface SandboxProcessHandle {
-	readonly child: ChildProcess;
-	readonly rpc: Duplex;
-	readonly stderr: string[];
-	rpcBuffer: Buffer;
-	stderrBytes: number;
-	current: PendingExecution | null;
-	alive: boolean;
-}
-
-interface SandboxCallMessage {
-	readonly executionId: number;
+interface PendingHostCall {
 	readonly id: number;
-	readonly name: string;
-	readonly argsJson: string;
+	readonly deferred: QuickJSDeferredPromise;
+	readonly settled: Promise<{
+		readonly id: number;
+		readonly payloadJson: string;
+	}>;
 }
 
 function assertPositiveInt(value: number, label: string): void {
 	if (!Number.isInteger(value) || value <= 0) {
 		throw new Error(`${label}必须是正整数，实际为 ${String(value)}`);
 	}
-}
-
-function isLoopbackHost(host: string): boolean {
-	const normalized = host.trim().toLowerCase();
-	if (normalized === "localhost") return true;
-	const version = isIP(normalized);
-	if (version === 4) return normalized.startsWith("127.");
-	return version === 6 && normalized === "::1";
 }
 
 function readAllowServerEjs(value: string | undefined): boolean | undefined {
@@ -483,58 +416,65 @@ function readAllowServerEjs(value: string | undefined): boolean | undefined {
 	throw new Error(`${SERVER_EJS_ALLOW_ENV} 必须是 true、false、1 或 0`);
 }
 
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+	return (
+		(typeof value === "object" || typeof value === "function") &&
+		value !== null &&
+		typeof (value as { then?: unknown }).then === "function"
+	);
+}
+
+function stringifySimple(value: unknown): string {
+	if (value === undefined || value === null) return "";
+	return String(value);
+}
+
 export class StEjsSandbox implements StEjsTemplateExecutor {
 	readonly #runtime: StEjsRuntime;
 	readonly #budgetMs: number;
-	readonly #idleMs: number;
+	readonly #maxTicks: number;
 	readonly #allowedFunctions: readonly string[];
+	readonly #effectiveAllowedSet: ReadonlySet<string>;
 	readonly #responseBytes: number;
-	readonly #ejsPath: string;
-	readonly #ejsReadPattern: string;
 	readonly #securityReason: string | null;
-	readonly #permissionProbe: () => boolean;
-	readonly #preferAstSubset: boolean;
-	readonly #astMaxSteps: number;
-	readonly #encoder = new TextEncoder();
-	readonly #inRpcContext = new AsyncLocalStorage<boolean>();
-	readonly #live = new Set<SandboxProcessHandle>();
-	#warm: SandboxProcessHandle | null = null;
-	#idleTimer: NodeJS.Timeout | null = null;
-	#tail: Promise<unknown> = Promise.resolve();
-	#executionCounter = 0;
 	#disposed = false;
 
 	constructor(options: StEjsSandboxOptions) {
 		this.#runtime = options.runtime;
-		this.#budgetMs = options.budgetMs ?? DEFAULT_SANDBOX_BUDGET_MS;
-		this.#idleMs = options.idleMs ?? DEFAULT_SANDBOX_IDLE_MS;
+		this.#budgetMs = options.budgetMs ?? DEFAULT_QUICKJS_TIMEOUT_MS;
+		this.#maxTicks = options.maxTicks ?? DEFAULT_QUICKJS_MAX_TICKS;
 		this.#responseBytes =
 			options.responseBytes ?? DEFAULT_SANDBOX_RESPONSE_BYTES;
 		assertPositiveInt(this.#budgetMs, "沙箱时间预算");
 		if (this.#budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
 			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
 		}
-		assertPositiveInt(this.#idleMs, "沙箱空闲回收时长");
+		if (
+			this.#maxTicks !== Number.POSITIVE_INFINITY &&
+			(!Number.isInteger(this.#maxTicks) || this.#maxTicks <= 0)
+		) {
+			throw new Error(
+				`沙箱字节码步数上限必须是正整数，实际为 ${String(this.#maxTicks)}`,
+			);
+		}
 		assertPositiveInt(this.#responseBytes, "沙箱返回值上限");
-		this.#ejsPath = createRequire(import.meta.url).resolve("ejs");
-		this.#ejsReadPattern = join(dirname(dirname(this.#ejsPath)), "**");
-		this.#permissionProbe =
-			options.permissionProbe ?? probeNodePermissionSupport;
-		this.#preferAstSubset = options.preferAstSubset ?? false;
-		this.#astMaxSteps = options.astMaxSteps ?? DEFAULT_AST_MAX_STEPS;
-		assertPositiveInt(this.#astMaxSteps, "AST 最大步数上限");
+
+		// QuickJS-WASM 提供完整内存/栈/指令数/零宿主 API 隔离，`0.0.0.0` 局域网默认放行；
+		// 仅当调用方显式传 `allowServerEjs: false` 或设置 `DRAMATICER_ALLOW_SERVER_EJS=0` 时关闭。
 		const serverHost =
 			options.serverHost ?? process.env.DRAMATICER_SERVER_HOST ?? "127.0.0.1";
 		const allowServerEjs =
 			options.allowServerEjs ??
 			readAllowServerEjs(process.env[SERVER_EJS_ALLOW_ENV]) ??
-			isLoopbackHost(serverHost);
+			true;
 		this.#securityReason = allowServerEjs
 			? null
-			: `服务端 EJS 已被安全策略禁用（监听地址 ${serverHost}）；可显式设置 ${SERVER_EJS_ALLOW_ENV}=true 授权`;
+			: `服务端 EJS 已被显式策略禁用（监听地址 ${serverHost}）；可设置 ${SERVER_EJS_ALLOW_ENV}=true 重新启用`;
+
 		const available = options.runtime.listSandboxFunctions();
+		const baseAllowed: string[] = [];
 		if (options.allowedFunctions === undefined) {
-			this.#allowedFunctions = available;
+			baseAllowed.push(...available);
 		} else {
 			for (const name of options.allowedFunctions) {
 				if (!available.includes(name)) {
@@ -543,14 +483,18 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 					);
 				}
 			}
-			this.#allowedFunctions = [...new Set(options.allowedFunctions)];
+			baseAllowed.push(...new Set(options.allowedFunctions));
 		}
-	}
-
-	/** 当前常驻热子进程的 PID（无活跃热进程时为 null，供测试与诊断观察复用/回收）。 */
-	get activeChildPid(): number | null {
-		if (this.#warm === null || !this.#warm.alive) return null;
-		return this.#warm.child.pid ?? null;
+		// 保留 ST 卡片常用别名 `addvar` / `get_message_variable`（受对应底层函数权限约束）。
+		const allowedSet = new Set(baseAllowed);
+		if (allowedSet.has("incvar") || allowedSet.has("setvar")) {
+			allowedSet.add("addvar");
+		}
+		if (allowedSet.has("getvar") || allowedSet.has("getMessageVar")) {
+			allowedSet.add("get_message_variable");
+		}
+		this.#allowedFunctions = [...allowedSet];
+		this.#effectiveAllowedSet = allowedSet;
 	}
 
 	/** 执行一段模板；超时抛 `StEjsSandboxTimeoutError`，模板错误抛 `StEjsTemplateError`。 */
@@ -568,14 +512,13 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 	}
 
 	/**
-	 * 执行一段模板并返回执行记录；只有超时走 `output: null`。
-	 * `mode === "turn"` 时默认服从 I17 回合内钩子预算（`DEFAULT_TURN_HOOK_BUDGET_MS` 或传入剩余 `budgetMs`）；
-	 * `mode === "display"` 时硬上限 5 秒 `SIGKILL`。
+	 * 在独立 QuickJS-WASM `JSContext` 中执行模板并返回执行记录；超时/ticks 熔断返回 `output: null`。
 	 */
 	async run(
 		execution: StEjsTemplateExecution,
 		options: {
 			readonly budgetMs?: number;
+			readonly maxTicks?: number;
 			readonly mode?: StEjsExecutionMode;
 		} = {},
 	): Promise<StEjsSandboxRun> {
@@ -584,54 +527,6 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		}
 		if (this.#securityReason !== null) {
 			throw new StEjsSecurityError(this.#securityReason);
-		}
-		const permissionSupported = this.#permissionProbe();
-		if (
-			(!permissionSupported || this.#preferAstSubset) &&
-			canRunInAstSubset(execution.template)
-		) {
-			const startedAt = performance.now();
-			try {
-				const astResult = evaluateAstSubset({
-					template: execution.template,
-					runtime: this.#runtime,
-					escape: execution.escape,
-					allowedFunctions: this.#allowedFunctions,
-					maxSteps: this.#astMaxSteps,
-				});
-				return {
-					output: astResult.output,
-					trace: {
-						source: execution.source,
-						durationMs: Math.round(performance.now() - startedAt),
-						outcome: "ok",
-						reason: null,
-						functions: astResult.functions,
-					},
-				};
-			} catch (error) {
-				if (error instanceof StEjsAstBudgetError) {
-					return {
-						output: null,
-						trace: {
-							source: execution.source,
-							durationMs: Math.round(performance.now() - startedAt),
-							outcome: "timeout",
-							reason: error.message,
-							functions: [],
-						},
-					};
-				}
-				throw new StEjsTemplateError(
-					execution.source,
-					null,
-					error instanceof Error ? error.message : String(error),
-					error,
-				);
-			}
-		}
-		if (!permissionSupported) {
-			throw new StEjsPermissionUnavailableError();
 		}
 		const defaultForMode =
 			options.mode === "turn"
@@ -642,68 +537,25 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 		if (budgetMs > DEFAULT_SANDBOX_BUDGET_MS) {
 			throw new Error(`沙箱时间预算不能超过 ${DEFAULT_SANDBOX_BUDGET_MS} 毫秒`);
 		}
-		// 重入调用（如模板内 getwi 经同步 RPC 触发嵌套世界书模板渲染）：
-		// 当前常驻热进程正阻塞在 RPC 管道读，必须另起隔离短命子进程执行，避免与外层 #tail 互锁。
-		if (this.#inRpcContext.getStore() === true) {
-			const nested = this.#spawn();
-			try {
-				return await this.#runOnHandle(nested, execution, budgetMs, false);
-			} finally {
-				await this.#release(nested);
-			}
-		}
-		const prev = this.#tail;
-		let releaseQueue!: () => void;
-		this.#tail = new Promise<void>((resolve) => {
-			releaseQueue = resolve;
-		});
-		await prev;
-		try {
-			return await this.#runExclusive(execution, budgetMs);
-		} finally {
-			releaseQueue();
-		}
-	}
-
-	async #runExclusive(
-		execution: StEjsTemplateExecution,
-		budgetMs: number,
-	): Promise<StEjsSandboxRun> {
-		if (this.#disposed) {
-			throw new Error("沙箱已经释放");
-		}
-		this.#clearIdleTimer();
-		const handle = this.#acquireWarmHandle();
-		return this.#runOnHandle(handle, execution, budgetMs, true);
-	}
-
-	async #runOnHandle(
-		handle: SandboxProcessHandle,
-		execution: StEjsTemplateExecution,
-		budgetMs: number,
-		reusable: boolean,
-	): Promise<StEjsSandboxRun> {
-		this.#executionCounter += 1;
-		const executionId = this.#executionCounter;
+		const maxTicks = options.maxTicks ?? this.#maxTicks;
 		const startedAt = performance.now();
+		const functions: string[] = [];
+
 		try {
-			const result = await this.#dispatch(
-				handle,
-				executionId,
+			const output = await this.#executeInQuickJs(
 				execution,
 				budgetMs,
+				maxTicks,
+				functions,
 			);
-			if (reusable && handle.alive && !this.#disposed) {
-				this.#armIdleTimer();
-			}
 			return {
-				output: result.output,
+				output,
 				trace: {
 					source: execution.source,
 					durationMs: Math.round(performance.now() - startedAt),
 					outcome: "ok",
 					reason: null,
-					functions: result.functions,
+					functions,
 				},
 			};
 		} catch (error) {
@@ -719,408 +571,390 @@ export class StEjsSandbox implements StEjsTemplateExecutor {
 					},
 				};
 			}
-			// 模板自身普通运行时错误不代表越权，但如果异常导致权限拒绝（ERR_ACCESS_DENIED）则立即回收热进程。
-			if (
-				error instanceof Error &&
-				/ERR_ACCESS_DENIED|Access to this API has been restricted/i.test(
-					error.message,
-				)
-			) {
-				await this.#release(handle);
-			} else if (reusable && handle.alive && !this.#disposed) {
-				this.#armIdleTimer();
-			}
 			throw error;
 		}
 	}
 
-	#acquireWarmHandle(): SandboxProcessHandle {
-		const existing = this.#warm;
-		if (
-			existing?.alive &&
-			existing.child.exitCode === null &&
-			existing.child.signalCode === null
-		) {
-			return existing;
-		}
-		const handle = this.#spawn();
-		this.#warm = handle;
-		return handle;
-	}
-
-	#armIdleTimer(): void {
-		this.#clearIdleTimer();
-		if (this.#disposed || this.#warm === null) return;
-		const target = this.#warm;
-		this.#idleTimer = setTimeout(() => {
-			this.#idleTimer = null;
-			if (this.#warm === target && target.current === null) {
-				void this.#release(target);
-			}
-		}, this.#idleMs);
-		this.#idleTimer.unref?.();
-	}
-
-	#clearIdleTimer(): void {
-		if (this.#idleTimer === null) return;
-		clearTimeout(this.#idleTimer);
-		this.#idleTimer = null;
-	}
-
 	async dispose(): Promise<void> {
-		if (this.#disposed) return;
 		this.#disposed = true;
-		this.#clearIdleTimer();
-		this.#warm = null;
-		const handles = [...this.#live];
-		this.#live.clear();
-		await Promise.all(
-			handles.map(async (handle) => {
-				handle.alive = false;
-				const pending = handle.current;
-				handle.current = null;
-				if (pending !== null) {
-					clearTimeout(pending.timer);
-					pending.reject(new Error("沙箱已经释放"));
-				}
-				await this.#terminate(handle);
-			}),
-		);
 	}
 
-	#spawn(): SandboxProcessHandle {
-		const child = spawn(
-			process.execPath,
-			[
-				"--permission",
-				`--allow-fs-read=${this.#ejsReadPattern}`,
-				"--max-old-space-size=64",
-				"--input-type=commonjs",
-				"--eval",
-				SANDBOX_WORKER_SOURCE,
-			],
-			{
-				env: {},
-				windowsHide: true,
-				stdio: ["ignore", "ignore", "pipe", "pipe", "ipc"],
-			},
-		);
-		const rpc = child.stdio[3] as Duplex;
-		const handle: SandboxProcessHandle = {
-			child,
-			rpc,
-			stderr: [],
-			rpcBuffer: Buffer.alloc(0),
-			stderrBytes: 0,
-			current: null,
-			alive: true,
-		};
-		child.on("message", (message: unknown) => {
-			this.#handleMessage(handle, message);
-		});
-		rpc.on("data", (chunk: Buffer | string) => {
-			this.#handleRpcData(handle, Buffer.from(chunk));
-		});
-		rpc.on("error", (error: Error) => {
-			this.#failHandle(handle, error);
-		});
-		child.on("error", (error: Error) => {
-			this.#failHandle(handle, error);
-		});
-		child.on("close", (code, signal) => {
-			handle.alive = false;
-			if (this.#warm === handle) this.#warm = null;
-			this.#live.delete(handle);
-			if (handle.current !== null) {
-				const detail = handle.stderr.join("").trim();
-				const exit = signal === null ? `退出码 ${code}` : `信号 ${signal}`;
-				this.#failHandle(
-					handle,
-					new Error(
-						`沙箱子进程提前退出（${exit}）${detail ? `：${detail}` : ""}`,
-					),
-				);
-			}
-		});
-		child.stderr?.on("data", (chunk: Buffer | string) => {
-			const text = chunk.toString();
-			const remaining = MAX_CHILD_STDERR_BYTES - handle.stderrBytes;
-			if (remaining <= 0) return;
-			handle.stderr.push(text.slice(0, remaining));
-			handle.stderrBytes += Math.min(text.length, remaining);
-		});
-		this.#live.add(handle);
-		return handle;
-	}
-
-	#terminate(handle: SandboxProcessHandle): Promise<void> {
-		if (handle.child.exitCode !== null || handle.child.signalCode !== null) {
-			return Promise.resolve();
+	#invokeHostFunction(name: string, args: readonly unknown[]): unknown {
+		if (name === "get_message_variable") {
+			const rawKey = typeof args[0] === "string" ? args[0] : "";
+			const stripped = rawKey.startsWith("stat_data.")
+				? rawKey.slice(10)
+				: rawKey;
+			return this.#runtime.variables.read(
+				stripped.length > 0 ? stripped : null,
+			);
 		}
-		handle.child.kill("SIGKILL");
-		const { promise, resolve } = Promise.withResolvers<void>();
-		handle.child.once("close", () => resolve());
-		return promise;
+		if (name === "addvar") {
+			const key = typeof args[0] === "string" ? args[0] : "";
+			const delta = args[1];
+			if (typeof delta === "number" && Number.isFinite(delta)) {
+				return this.#runtime.invokeSandboxFunction("incvar", [
+					key,
+					delta,
+					args[2],
+				]);
+			}
+			const prev = this.#runtime.variables.read(key);
+			const next = Array.isArray(prev)
+				? [...prev, delta]
+				: `${stringifySimple(prev)}${stringifySimple(delta)}`;
+			return this.#runtime.invokeSandboxFunction("setvar", [
+				key,
+				next,
+				args[2],
+			]);
+		}
+		return this.#runtime.invokeSandboxFunction(name, args);
 	}
 
-	#dispatch(
-		handle: SandboxProcessHandle,
-		executionId: number,
+	#formatSuccessPayload(value: unknown): string {
+		const json = JSON.stringify({
+			ok: true,
+			value: encodeSandboxValue(value),
+			variables: encodeSandboxValue(this.#runtime.variables.variables),
+		});
+		if (Buffer.byteLength(json, "utf8") > this.#responseBytes) {
+			return this.#formatErrorPayload(
+				"StEjsSandboxError",
+				`返回值 ${Buffer.byteLength(json, "utf8")} 字节，超过沙箱缓冲区 ${this.#responseBytes} 字节`,
+			);
+		}
+		return json;
+	}
+
+	#formatErrorPayload(name: string, message: string): string {
+		return JSON.stringify({ ok: false, error: { name, message } });
+	}
+
+	async #executeInQuickJs(
 		execution: StEjsTemplateExecution,
 		budgetMs: number,
-	): Promise<{ output: string; functions: string[] }> {
-		let variablesJson: string;
+		maxTicks: number,
+		functions: string[],
+	): Promise<string> {
+		const startedAt = performance.now();
+		const deadline = startedAt + budgetMs;
+		const variablesJson = JSON.stringify(
+			encodeSandboxValue(this.#runtime.variables.variables),
+		);
+
 		try {
-			variablesJson = JSON.stringify(
-				encodeSandboxValue(this.#runtime.variables.variables),
+			return await runQuickJsAsync(
+				{
+					timeoutMs: budgetMs,
+					maxTicks,
+					preloadEjsAndLodash: true,
+				},
+				async ({ runtime, context, guard }) => {
+					const pendingCalls = new Map<number, PendingHostCall>();
+					let callSeq = 0;
+
+					const bridgeFn = context.newFunction(
+						"__stCallHost",
+						(nameHandle: QuickJSHandle, argsHandle: QuickJSHandle) => {
+							const name = context.getString(nameHandle);
+							const argsJson = context.getString(argsHandle);
+							if (name !== "__escape" && !this.#effectiveAllowedSet.has(name)) {
+								return context.newString(
+									this.#formatErrorPayload(
+										"StEjsVariableError",
+										`沙箱试图调用未授权函数 ${name}`,
+									),
+								);
+							}
+							if (!functions.includes(name)) {
+								functions.push(name);
+							}
+							let decodedArgs: unknown;
+							try {
+								decodedArgs = decodeSandboxValue(JSON.parse(argsJson));
+								if (!Array.isArray(decodedArgs)) {
+									throw new StEjsVariableError("沙箱调用参数必须是数组");
+								}
+							} catch (error) {
+								return context.newString(
+									this.#formatErrorPayload(
+										error instanceof Error ? error.name : "Error",
+										error instanceof Error ? error.message : String(error),
+									),
+								);
+							}
+
+							try {
+								const rawResult = this.#invokeHostFunction(name, decodedArgs);
+								if (isPromiseLike(rawResult)) {
+									const id = ++callSeq;
+									const deferred = context.newPromise();
+									const settled = Promise.resolve(rawResult).then(
+										(resolved) => ({
+											id,
+											payloadJson: this.#formatSuccessPayload(resolved),
+										}),
+										(err: unknown) => ({
+											id,
+											payloadJson: this.#formatErrorPayload(
+												err instanceof Error ? err.name : "Error",
+												err instanceof Error ? err.message : String(err),
+											),
+										}),
+									);
+									pendingCalls.set(id, { id, deferred, settled });
+									return deferred.handle.dup();
+								}
+								return context.newString(this.#formatSuccessPayload(rawResult));
+							} catch (error) {
+								return context.newString(
+									this.#formatErrorPayload(
+										error instanceof Error ? error.name : "Error",
+										error instanceof Error ? error.message : String(error),
+									),
+								);
+							}
+						},
+					);
+					context.setProp(context.global, "__stCallHost", bridgeFn);
+					bridgeFn.dispose();
+
+					const configPayload = JSON.stringify({
+						template: execution.template,
+						variablesJson,
+						escapeMode: execution.escape,
+						allowedNames: this.#allowedFunctions,
+						maxCallBytes: this.#responseBytes,
+					});
+
+					const invokeScript = `(${QUICKJS_EJS_BOOTSTRAP})(${configPayload})`;
+					guard.arm();
+					const evalRes = context.evalCode(
+						invokeScript,
+						`${execution.source}.ejs`,
+					);
+					if (evalRes.error !== undefined) {
+						const stats = guard.getStats();
+						guard.disarm();
+						const detail = extractQuickJsErrorSafely(
+							runtime,
+							context,
+							evalRes.error,
+							stats,
+						);
+						this.#throwForDetail(
+							detail,
+							execution.source,
+							budgetMs,
+							startedAt,
+							functions,
+						);
+					}
+					guard.disarm();
+
+					const promiseHandle = evalRes.value;
+					try {
+						while (true) {
+							guard.arm();
+							while (runtime.hasPendingJob()) {
+								const jobRes = runtime.executePendingJobs(16);
+								if (jobRes.error !== undefined) {
+									const stats = guard.getStats();
+									guard.disarm();
+									const detail = extractQuickJsErrorSafely(
+										runtime,
+										context,
+										jobRes.error,
+										stats,
+									);
+									this.#throwForDetail(
+										detail,
+										execution.source,
+										budgetMs,
+										startedAt,
+										functions,
+									);
+								}
+							}
+							const stats = guard.getStats();
+							guard.disarm();
+
+							if (stats.timedOut || stats.tickExceeded) {
+								throw new StEjsSandboxTimeoutError({
+									source: execution.source,
+									durationMs: Math.round(performance.now() - startedAt),
+									budgetMs,
+									functions: [...functions],
+								});
+							}
+
+							const state = context.getPromiseState(promiseHandle);
+							if (state.type === "fulfilled") {
+								const dumped = context.dump(state.value);
+								state.value.dispose();
+								const text = typeof dumped === "string" ? dumped : "";
+								if (Buffer.byteLength(text, "utf8") > this.#responseBytes) {
+									throw new StEjsTemplateError(
+										execution.source,
+										null,
+										"沙箱输出超过缓冲区上限",
+									);
+								}
+								return text;
+							}
+							if (state.type === "rejected") {
+								const detail = extractQuickJsErrorSafely(
+									runtime,
+									context,
+									state.error,
+									stats,
+								);
+								this.#throwForDetail(
+									detail,
+									execution.source,
+									budgetMs,
+									startedAt,
+									functions,
+								);
+							}
+
+							if (pendingCalls.size === 0) {
+								throw new StEjsTemplateError(
+									execution.source,
+									null,
+									"模板返回了永不结束的未决 Promise",
+								);
+							}
+
+							const remainingMs = Math.floor(deadline - performance.now());
+							if (remainingMs <= 0) {
+								throw new StEjsSandboxTimeoutError({
+									source: execution.source,
+									durationMs: Math.round(performance.now() - startedAt),
+									budgetMs,
+									functions: [...functions],
+								});
+							}
+
+							const nextSettled = await waitNextHostCall(
+								pendingCalls,
+								remainingMs,
+							);
+							if (nextSettled === null) {
+								throw new StEjsSandboxTimeoutError({
+									source: execution.source,
+									durationMs: Math.round(performance.now() - startedAt),
+									budgetMs,
+									functions: [...functions],
+								});
+							}
+							const callEntry = pendingCalls.get(nextSettled.id);
+							pendingCalls.delete(nextSettled.id);
+							if (callEntry !== undefined) {
+								const payloadHandle = context.newString(
+									nextSettled.payloadJson,
+								);
+								try {
+									callEntry.deferred.resolve(payloadHandle);
+								} finally {
+									payloadHandle.dispose();
+									callEntry.deferred.dispose();
+								}
+							}
+						}
+					} finally {
+						for (const entry of pendingCalls.values()) {
+							try {
+								entry.deferred.dispose();
+							} catch {
+								// ignore disposal errors on abort
+							}
+						}
+						pendingCalls.clear();
+						promiseHandle.dispose();
+					}
+				},
 			);
 		} catch (error) {
-			void this.#release(handle);
-			return Promise.reject(error);
+			if (
+				error instanceof StEjsSandboxTimeoutError ||
+				error instanceof StEjsTemplateError ||
+				error instanceof StEjsSecurityError
+			) {
+				throw error;
+			}
+			if (error instanceof QuickJsSandboxError) {
+				if (error.reason === "timeout" || error.reason === "ticks") {
+					throw new StEjsSandboxTimeoutError({
+						source: execution.source,
+						durationMs: Math.round(performance.now() - startedAt),
+						budgetMs,
+						functions: [...functions],
+					});
+				}
+				throw new StEjsTemplateError(
+					execution.source,
+					null,
+					error.message,
+					error,
+				);
+			}
+			throw new StEjsTemplateError(
+				execution.source,
+				null,
+				error instanceof Error ? error.message : String(error),
+				error,
+			);
 		}
-		const { promise, resolve, reject } = Promise.withResolvers<{
-			output: string;
-			functions: string[];
-		}>();
-		const startedAt = performance.now();
-		const functions: string[] = [];
-		const timer = setTimeout(() => {
-			if (handle.current === null) return;
-			handle.current = null;
-			handle.alive = false;
-			if (this.#warm === handle) this.#warm = null;
-			this.#live.delete(handle);
-			const timeoutError = new StEjsSandboxTimeoutError({
-				source: execution.source,
+	}
+
+	#throwForDetail(
+		detail: {
+			readonly name: string;
+			readonly message: string;
+			readonly reason: string;
+		},
+		source: string,
+		budgetMs: number,
+		startedAt: number,
+		functions: readonly string[],
+	): never {
+		if (detail.reason === "timeout" || detail.reason === "ticks") {
+			throw new StEjsSandboxTimeoutError({
+				source,
 				durationMs: Math.round(performance.now() - startedAt),
 				budgetMs,
 				functions: [...functions],
 			});
-			void this.#terminate(handle).then(() => reject(timeoutError));
-		}, budgetMs);
-		handle.current = {
-			executionId,
-			source: execution.source,
-			functions,
-			resolve: (output) => {
-				clearTimeout(timer);
-				resolve({ output, functions: [...functions] });
-			},
-			reject: (error) => {
-				clearTimeout(timer);
-				reject(error);
-			},
-			timer,
-		};
-		try {
-			handle.child.send(
-				{
-					type: "execute",
-					executionId,
-					template: execution.template,
-					source: execution.source,
-					escape: execution.escape,
-					variablesJson,
-					ejsPath: this.#ejsPath,
-					bootstrap: SANDBOX_BOOTSTRAP,
-					allowedNames: this.#allowedFunctions,
-					maxCallBytes: this.#responseBytes,
-					responseBytes: this.#responseBytes,
-				},
-				(error: Error | null) => {
-					if (error !== null) this.#failHandle(handle, error);
-				},
-			);
-		} catch (error) {
-			this.#failHandle(
-				handle,
-				error instanceof Error ? error : new Error(String(error)),
-			);
 		}
-		return promise;
+		if (detail.reason === "oom") {
+			throw new QuickJsSandboxError({
+				message: `QuickJS 内存超限：${detail.message}`,
+				reason: "oom",
+				durationMs: Math.round(performance.now() - startedAt),
+				opsExecuted: 0,
+			});
+		}
+		throw new StEjsTemplateError(source, null, detail.message);
 	}
+}
 
-	#handleRpcData(handle: SandboxProcessHandle, chunk: Buffer): void {
-		handle.rpcBuffer =
-			handle.rpcBuffer.length === 0
-				? chunk
-				: Buffer.concat([handle.rpcBuffer, chunk]);
-		while (handle.rpcBuffer.length >= RPC_HEADER_BYTES) {
-			const length = handle.rpcBuffer.readUInt32BE(0);
-			if (length > this.#responseBytes) {
-				this.#failHandle(handle, new Error("沙箱 RPC 消息超过缓冲区上限"));
-				return;
-			}
-			const frameLength = RPC_HEADER_BYTES + length;
-			if (handle.rpcBuffer.length < frameLength) return;
-			const payload = handle.rpcBuffer.subarray(RPC_HEADER_BYTES, frameLength);
-			handle.rpcBuffer =
-				handle.rpcBuffer.length === frameLength
-					? Buffer.alloc(0)
-					: handle.rpcBuffer.subarray(frameLength);
-			let message: unknown;
-			try {
-				message = JSON.parse(payload.toString("utf8"));
-			} catch (error) {
-				this.#failHandle(
-					handle,
-					error instanceof Error ? error : new Error(String(error)),
-				);
-				return;
-			}
-			this.#handleMessage(handle, message);
-		}
-	}
-
-	#handleMessage(handle: SandboxProcessHandle, message: unknown): void {
-		if (typeof message !== "object" || message === null) return;
-		const record = message as Record<string, unknown>;
-		if (record.type === "call") {
-			const call = record as unknown as SandboxCallMessage;
-			const pending = handle.current;
-			if (pending === null || pending.executionId !== call.executionId) return;
-			if (
-				typeof call.id !== "number" ||
-				!Number.isInteger(call.id) ||
-				typeof call.name !== "string" ||
-				typeof call.argsJson !== "string" ||
-				call.argsJson.length > this.#responseBytes
-			) {
-				this.#failHandle(handle, new Error("沙箱子进程发送了非法调用消息"));
-				return;
-			}
-			if (
-				call.name !== "__escape" &&
-				!this.#allowedFunctions.includes(call.name)
-			) {
-				this.#failHandle(
-					handle,
-					new Error(`沙箱试图调用未授权函数 ${call.name}`),
-				);
-				return;
-			}
-			if (!pending.functions.includes(call.name)) {
-				pending.functions.push(call.name);
-			}
-			void this.#serveCall(handle, call);
-			return;
-		}
-		if (record.type !== "done") return;
-		const pending = handle.current;
-		if (
-			pending === null ||
-			pending.executionId !== record.executionId ||
-			!handle.alive
-		) {
-			return;
-		}
-		if (
-			record.error === undefined &&
-			typeof record.output === "string" &&
-			Buffer.byteLength(record.output, "utf8") > this.#responseBytes
-		) {
-			this.#failHandle(handle, new Error("沙箱子进程输出超过缓冲区上限"));
-			return;
-		}
-		handle.current = null;
-		clearTimeout(pending.timer);
-		const failure = record.error;
-		if (typeof failure === "object" && failure !== null) {
-			const detail = failure as Record<string, unknown>;
-			const text =
-				typeof detail.message === "string" ? detail.message : "模板执行失败";
-			pending.reject(new StEjsTemplateError(pending.source, null, text));
-		} else {
-			pending.resolve(typeof record.output === "string" ? record.output : "");
-		}
-	}
-
-	async #serveCall(
-		handle: SandboxProcessHandle,
-		call: SandboxCallMessage,
-	): Promise<void> {
-		let payload: Record<string, unknown>;
-		try {
-			const args = decodeSandboxValue(JSON.parse(call.argsJson));
-			if (!Array.isArray(args)) {
-				throw new StEjsVariableError("沙箱调用参数必须是数组");
-			}
-			const value = await this.#inRpcContext.run(true, () =>
-				this.#runtime.invokeSandboxFunction(call.name, args),
-			);
-			payload = {
-				ok: true,
-				value: encodeSandboxValue(value),
-				variables: encodeSandboxValue(this.#runtime.variables.variables),
-			};
-		} catch (error) {
-			payload = {
-				ok: false,
-				error: {
-					name: error instanceof Error ? error.name : "Error",
-					message: error instanceof Error ? error.message : String(error),
-				},
-			};
-		}
-		const pending = handle.current;
-		if (pending === null || pending.executionId !== call.executionId) return;
-		if (!handle.alive) return;
-		try {
-			this.#writeResponse(handle, payload);
-		} catch (error) {
-			this.#failHandle(
-				handle,
-				error instanceof Error ? error : new Error(String(error)),
-			);
-		}
-	}
-
-	#writeResponse(
-		handle: SandboxProcessHandle,
-		payload: Record<string, unknown>,
-	): void {
-		let bytes = this.#encoder.encode(JSON.stringify(payload));
-		if (bytes.length > this.#responseBytes) {
-			bytes = this.#encoder.encode(
-				JSON.stringify({
-					ok: false,
-					error: {
-						name: "StEjsSandboxError",
-						message: `返回值 ${bytes.length} 字节，超过沙箱缓冲区 ${this.#responseBytes} 字节`,
-					},
-				}),
-			);
-			if (bytes.length > this.#responseBytes) {
-				throw new Error("沙箱缓冲区太小，无法写回错误信息");
-			}
-		}
-		const frame = Buffer.allocUnsafe(RPC_HEADER_BYTES + bytes.length);
-		frame.writeUInt32BE(bytes.length, 0);
-		frame.set(bytes, RPC_HEADER_BYTES);
-		handle.rpc.write(frame);
-	}
-
-	#failHandle(handle: SandboxProcessHandle, error: Error): void {
-		const pending = handle.current;
-		handle.current = null;
-		handle.alive = false;
-		if (this.#warm === handle) this.#warm = null;
-		this.#live.delete(handle);
-		if (pending !== null) {
-			clearTimeout(pending.timer);
-			pending.reject(error);
-		}
-		if (handle.child.exitCode === null && handle.child.signalCode === null) {
-			handle.child.kill("SIGKILL");
-		}
-	}
-
-	#release(handle: SandboxProcessHandle): Promise<void> {
-		if (this.#warm === handle) this.#warm = null;
-		if (!handle.alive) return Promise.resolve();
-		handle.alive = false;
-		this.#live.delete(handle);
-		return this.#terminate(handle);
+async function waitNextHostCall(
+	pendingCalls: ReadonlyMap<number, PendingHostCall>,
+	timeoutMs: number,
+): Promise<{ readonly id: number; readonly payloadJson: string } | null> {
+	let timer: NodeJS.Timeout | null = null;
+	const timeoutPromise = new Promise<null>((resolve) => {
+		timer = setTimeout(() => resolve(null), Math.max(1, timeoutMs));
+	});
+	try {
+		return await Promise.race([
+			...Array.from(pendingCalls.values(), (entry) => entry.settled),
+			timeoutPromise,
+		]);
+	} finally {
+		if (timer !== null) clearTimeout(timer);
 	}
 }
 

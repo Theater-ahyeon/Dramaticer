@@ -1,5 +1,4 @@
 export * from "./activate-regex.js";
-export * from "./ast-subset.js";
 export * from "./data.js";
 export * from "./decorators.js";
 export * from "./generation.js";

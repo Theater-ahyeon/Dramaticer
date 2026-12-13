@@ -94,16 +94,16 @@ import {
 } from "../st-content/spreset.js";
 import { detectXiaobaixTasks } from "../st-content/xiaobaix.js";
 import {
-	type StHelperScript,
-	discoverStHelperScripts,
-} from "../st-helper-host/scripts.js";
-import {
 	importStCardUi,
 	importStPresetRegexes,
 	readStCardUiConfig,
 } from "../st-renderer/config.js";
 import { toDisplayRegexScript } from "../st-renderer/display.js";
 import { extractGzipDecodedTexts } from "../st-renderer/gzip-scan.js";
+import {
+	type StHelperScript,
+	discoverStHelperScripts,
+} from "../st-renderer/helper-scripts.js";
 import {
 	type StWorldInfo,
 	parseWorldInfoJson,

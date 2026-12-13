@@ -68,7 +68,7 @@ describe("单条显示正则故障隔离与结构化诊断", () => {
 		expect(res.diagnostics[0]?.message).toContain("编译失败");
 	});
 
-	it("超长回溯（ReDoS）正则触发超时隔离并记录 timeout，后续规则照常生效", () => {
+	it("超长回溯（ReDoS）正则经 re2js 线性完结与 QuickJS 45ms 超时隔离，后续规则照常生效", () => {
 		expect(isPotentialBacktrackingRegex("(a+)+$")).toBe(true);
 		expect(isPotentialBacktrackingRegex("<stat>([\\s\\S]*?)</stat>")).toBe(
 			false,
@@ -76,9 +76,17 @@ describe("单条显示正则故障隔离与结构化诊断", () => {
 
 		const entries: StDisplayRegex[] = [
 			{
-				id: "redos",
-				name: "恶意回溯规则",
+				id: "redos-linear",
+				name: "嵌套量词规则（re2js 线性完结）",
 				findRegex: "/(a+)+$/",
+				replaceString: "BAD",
+				trimStrings: [],
+				substituteRegex: null,
+			},
+			{
+				id: "redos",
+				name: "恶意前瞻回溯规则",
+				findRegex: "/(?=(a+)+b)a+$/",
 				replaceString: "BAD",
 				trimStrings: [],
 				substituteRegex: null,
@@ -102,7 +110,7 @@ describe("单条显示正则故障隔离与结构化诊断", () => {
 		expect(res.diagnostics).toHaveLength(1);
 		expect(res.diagnostics[0]).toMatchObject({
 			id: "redos",
-			name: "恶意回溯规则",
+			name: "恶意前瞻回溯规则",
 			code: "timeout",
 		});
 	});

@@ -4,11 +4,11 @@ import { describe, expect, it } from "vitest";
 import { parseCharacterCardJson } from "../src/character-card.js";
 import { renderCharacterPrompt } from "../src/chat/character.js";
 import { createStCompatHostExtensions } from "../src/host-extensions.js";
-import { discoverStHelperScripts } from "../src/st-helper-host/scripts.js";
 import {
 	ST_CARD_UI_KEY,
 	type StCardUiConfig,
 } from "../src/st-renderer/config.js";
+import { discoverStHelperScripts } from "../src/st-renderer/helper-scripts.js";
 import { findJsScriptClose } from "../src/st-renderer/parent-rewrite.js";
 import { createStCardFloorRenderer } from "../src/st-renderer/renderer.js";
 import {

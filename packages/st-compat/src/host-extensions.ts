@@ -13,7 +13,6 @@ import {
 } from "@dramaticer/core";
 import { registerStCompatCoreHooks } from "./block-aliases.js";
 import { createStPersonaContentCodec } from "./st-content/persona.js";
-import { ST_HELPER_TAVERN_EVENTS } from "./st-helper-host/events.js";
 import {
 	ST_HELPER_RENDERER_ID,
 	ST_RENDERER_ALLOWED_STATE_PREFIXES,
@@ -25,6 +24,7 @@ import {
 	stRendererPermissions,
 	stRendererSummaries,
 } from "./st-renderer/config.js";
+import { ST_HELPER_TAVERN_EVENTS } from "./st-renderer/helper-scripts.js";
 import { createStCardFloorRenderer } from "./st-renderer/renderer.js";
 import {
 	type StCardUiFloorWindowItem,

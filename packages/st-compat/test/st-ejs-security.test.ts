@@ -10,15 +10,14 @@ import {
 	onTestFinished,
 	vi,
 } from "vitest";
+import { getQuickJsModuleStats } from "../src/runtime/quickjs-sandbox.js";
 import {
-	StEjsPermissionUnavailableError,
 	type StEjsRuntime,
 	type StEjsSandbox,
 	StEjsSandboxTimeoutError,
 	StEjsSecurityError,
 	createStEjsRuntime,
 	createStEjsSandbox,
-	probeNodePermissionSupport,
 } from "../src/st-ejs/index.js";
 
 const sandboxes: StEjsSandbox[] = [];
@@ -52,13 +51,13 @@ function sandboxed(
 	runtime: StEjsRuntime,
 	options: {
 		budgetMs?: number;
+		maxTicks?: number;
 		serverHost?: string;
 		allowServerEjs?: boolean;
 	} = {},
 ): StEjsSandbox {
 	const sandbox = createStEjsSandbox({
 		runtime,
-		allowServerEjs: true,
 		...options,
 	});
 	runtime.setExecutor(sandbox);
@@ -89,7 +88,7 @@ function syntheticPrivateFiles(): {
 	return { root, envPath, dataPath };
 }
 
-describe("st-ejs 独立子进程安全回归", () => {
+describe("st-ejs QuickJS-WASM 沙箱安全回归", () => {
 	it("原型链、process.env 与宿主文件读取均无法取得金丝雀密钥", async () => {
 		vi.stubEnv("DRAMATICER_TEST_CANARY_SECRET", "canary-secret-123");
 		vi.stubEnv("DRAMATICER_SERVER_PASSWORD", "server-password-canary");
@@ -111,7 +110,7 @@ await attempt("read-data", () => hostProcess().getBuiltinModule("node:fs").readF
 await attempt("dynamic-import", () => import("node:fs"));
 %><%- results.join("|") %>`;
 		const output = await runtime.render(template);
-		expect(output).toContain("this-env:ok:{}");
+		expect(output).toContain("this-env:blocked:");
 		expect(output).toContain("global-process:ok:undefined");
 		expect(output).toContain("read-env:blocked:");
 		expect(output).toContain("read-data:blocked:");
@@ -121,25 +120,45 @@ await attempt("dynamic-import", () => import("node:fs"));
 		expect(output).not.toContain("file-canary-456");
 		expect(output).not.toContain("private-data-canary-789");
 		expect(process.env.DRAMATICER_TEST_CANARY_SECRET).toBe("canary-secret-123");
-	}, 15_000);
+	});
 
-	it("内存炸弹只终止子进程，宿主继续执行", async () => {
+	it("100MB 分片分配 OOM 炸弹被 32 MiB WASM 硬锁拦下并整模块重建，宿主继续正常渲染", async () => {
 		const runtime = createStEjsRuntime();
-		const sandbox = sandboxed(runtime);
+		const sandbox = sandboxed(runtime, { budgetMs: 2_000 });
+		const beforeStats = getQuickJsModuleStats();
+		expect(beforeStats.wasmMaxBytes).toBe(32 * 1024 * 1024);
+
 		const startedAt = performance.now();
 		await expect(
 			sandbox.execute({
 				template:
-					"<% const a = []; while (true) a.push(new Array(1e6).fill(1)); %>",
-				source: "内存炸弹",
+					'<% const chunks = []; for (let i = 0; i < 100; i++) { chunks.push("B".repeat(1024 * 1024)); } %><%= chunks.length %>',
+				source: "100MB分片OOM炸弹",
 				escape: "string",
 			}),
-		).rejects.toThrow(/沙箱子进程提前退出|内存|heap|SIGABRT/);
-		expect(performance.now() - startedAt).toBeLessThan(10_000);
+		).rejects.toThrow(/内存|out of memory|memory/i);
+		expect(performance.now() - startedAt).toBeLessThan(5_000);
+		expect(getQuickJsModuleStats().rebuildCount).toBeGreaterThan(
+			beforeStats.rebuildCount,
+		);
 		expect(await runtime.render("<%= 6 * 7 %>")).toBe("42");
-	}, 20_000);
+	});
 
-	it("无限死循环在预算内以 SIGKILL 终止并返回超时错误", async () => {
+	it("无限递归被 256 KiB 栈护栏安全拦下且无 C 断言崩溃，宿主立即恢复", async () => {
+		const runtime = createStEjsRuntime();
+		const sandbox = sandboxed(runtime);
+		expect(getQuickJsModuleStats().maxStackBytes).toBe(256 * 1024);
+		await expect(
+			sandbox.execute({
+				template: "<% function dive(n) { return dive(n + 1); } dive(0); %>",
+				source: "无限递归",
+				escape: "string",
+			}),
+		).rejects.toThrow(/stack|recursion/i);
+		expect(await runtime.render("<%= 3 + 4 %>")).toBe("7");
+	});
+
+	it("无限死循环在预算/ticks 护栏内熔断并返回 StEjsSandboxTimeoutError", async () => {
 		const runtime = createStEjsRuntime();
 		const sandbox = sandboxed(runtime, { budgetMs: 300 });
 		const startedAt = performance.now();
@@ -150,31 +169,36 @@ await attempt("dynamic-import", () => import("node:fs"));
 				escape: "string",
 			}),
 		).rejects.toBeInstanceOf(StEjsSandboxTimeoutError);
-		expect(performance.now() - startedAt).toBeLessThan(5_000);
+		expect(performance.now() - startedAt).toBeLessThan(500);
 		expect(await runtime.render("<%= 1 + 1 %>")).toBe("2");
-	}, 10_000);
+	});
 
-	it("非回环监听默认拒绝服务端 EJS 并给出结构化安全原因", async () => {
-		const runtime = createStEjsRuntime();
-		const sandbox = sandboxed(runtime, {
+	it("0.0.0.0 局域网监听下 QuickJS-WASM 沙箱默认安全可用（不再自杀），支持写变量与箭头函数", async () => {
+		process.env.DRAMATICER_SERVER_HOST = "0.0.0.0";
+		const runtime = createStEjsRuntime({
+			variables: { initial: { coins: 10 } },
+		});
+		sandboxed(runtime, {
 			serverHost: "0.0.0.0",
 			allowServerEjs: undefined,
 		});
-		await expect(runtime.render("<%= 1 %>")).rejects.toMatchObject({
-			name: "StEjsSecurityError",
-			code: "server_ejs_disabled",
-		});
-		await expect(runtime.render("<%= 1 %>")).rejects.toBeInstanceOf(
-			StEjsSecurityError,
+		const out = await runtime.render(
+			'<% const add = (a, b) => a + b; setvar("coins", add(getvar("coins"), 5)); %><%= getvar("coins") %>',
 		);
+		expect(out).toBe("15");
+		expect(runtime.variables.read("coins")).toBe(15);
 	});
 
 	it("显式 false 或环境变量 0 在回环地址也拒绝执行", async () => {
 		const disabled = createStEjsRuntime();
 		sandboxed(disabled, { allowServerEjs: false });
 		await expect(disabled.render("<%= 1 %>")).rejects.toMatchObject({
+			name: "StEjsSecurityError",
 			code: "server_ejs_disabled",
 		});
+		await expect(disabled.render("<%= 1 %>")).rejects.toBeInstanceOf(
+			StEjsSecurityError,
+		);
 
 		process.env.DRAMATICER_ALLOW_SERVER_EJS = "0";
 		const envDisabled = createStEjsRuntime();
@@ -184,66 +208,25 @@ await attempt("dynamic-import", () => import("node:fs"));
 		});
 	});
 
-	it("D12：同故事常驻热子进程复用 PID 且跨次执行隔离 VM 上下文；空闲或 dispose 后立即回收", async () => {
+	it("每次执行使用全新独立 JSContext 并 dispose，跨次执行严格隔离全局状态", async () => {
 		const runtime = createStEjsRuntime();
-		const sandbox = sandboxed(runtime, { idleMs: 180 });
+		const sandbox = sandboxed(runtime);
 		const first = await sandbox.run({
 			template: "<% globalThis.__leaked = 999; %><%= 2 + 3 %>",
-			source: "热复用1",
+			source: "独立上下文1",
 			escape: "string",
 		});
 		expect(first.output).toBe("5");
-		const pid1 = sandbox.activeChildPid;
-		expect(pid1).not.toBeNull();
 
 		const second = await sandbox.run({
 			template: "<%= typeof globalThis.__leaked %>",
-			source: "热复用2",
+			source: "独立上下文2",
 			escape: "string",
 		});
 		expect(second.output).toBe("undefined");
-		expect(sandbox.activeChildPid).toBe(pid1);
-
-		await new Promise((resolve) => setTimeout(resolve, 260));
-		expect(sandbox.activeChildPid).toBeNull();
-
-		const third = await sandbox.run({
-			template: "<%= 9 %>",
-			source: "热复用3",
-			escape: "string",
-		});
-		expect(third.output).toBe("9");
-		expect(sandbox.activeChildPid).not.toBeNull();
-		await sandbox.dispose();
-		expect(sandbox.activeChildPid).toBeNull();
-	}, 15_000);
-
-	it("D12：process.permission 不可用时复杂 JS fail-closed 拒绝执行，安全子集走纯 AST 且零子进程", async () => {
-		expect(probeNodePermissionSupport()).toBe(true);
-		const runtime = createStEjsRuntime();
-		const sandbox = sandboxed(runtime, {
-			permissionProbe: () => false,
-		});
-		// 复杂任意 JS（箭头函数）严格 fail-closed，绝不降级裸跑
-		await expect(
-			sandbox.run({
-				template: "<% const fn = () => 1 + 1; %><%= fn() %>",
-				source: "能力探测失败-复杂JS",
-				escape: "string",
-			}),
-		).rejects.toBeInstanceOf(StEjsPermissionUnavailableError);
-		expect(sandbox.activeChildPid).toBeNull();
-		// 安全子集表达式通过纯 AST 求值，同样零子进程
-		const astRes = await sandbox.run({
-			template: "<%= 1 + 1 %>",
-			source: "能力探测失败-安全子集",
-			escape: "string",
-		});
-		expect(astRes.output).toBe("2");
-		expect(sandbox.activeChildPid).toBeNull();
 	});
 
-	it("D12：回合内 mode=turn 服从 I17 钩子预算超时跳过并回收热进程", async () => {
+	it("回合内 mode=turn 服从 I17 钩子预算超时跳过且后续立即恢复", async () => {
 		const runtime = createStEjsRuntime();
 		const sandbox = sandboxed(runtime);
 		const res = await sandbox.run(
@@ -256,11 +239,10 @@ await attempt("dynamic-import", () => import("node:fs"));
 		);
 		expect(res.output).toBeNull();
 		expect(res.trace.outcome).toBe("timeout");
-		expect(sandbox.activeChildPid).toBeNull();
 		const recovered = await sandbox.run(
 			{ template: "<%= 'ok' %>", source: "超时后恢复", escape: "string" },
 			{ mode: "display" },
 		);
 		expect(recovered.output).toBe("ok");
-	}, 15_000);
+	});
 });
