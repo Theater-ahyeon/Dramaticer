@@ -26,7 +26,7 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
   - **高信噪比测试与红相校验**：优先公共端口集成/契约/快照/E2E（`pnpm e2e` / `.agents/skills/verify-dramaticer/`），涉及解析、宏/正则、台账 diff（I5）或双实现等价校验时按需用属性/差分测试；**新增回归或门禁测试须先复现失败（红相）或做变异校验，避免假绿**。
   - **关键协议形式化验证**：改动后台重放、并发互斥、台账锁核心文件时，须按 `.agents/skills/verify-replay-protocol/` 运行 TLA+/TLC 模型检验与实码对应校验。
   - **运行时防护与收尾门禁**：在 I4/I12/I17/I18 关键边界保留显式运行时断言并将决策/超时/降级写入 `Trace`；结束前跑 `pnpm check`（`invariants`、`typecheck`、`lint`、`test`；根目录有未跟踪临时文件时用 `pnpm exec biome check packages/ .agents/ apps/`），涉及 UI 链路补跑 `pnpm e2e` 或 `verify-dramaticer`，涉及评测基线按需跑 `pnpm test:eval`。
-- **收尾与提交**：重写 `docs/dev/HANDOFF.md`（≤ 40 行，机器门禁强制）；仅执行 `.scratch/` 工单时更新工单状态与 `## Comments`。验证全绿后精准提交：严禁 `git add -A` 或 `git add .`，只逐个 `git add` 本次改动文件；默认只 commit 不 push。无人值守循环仅在运行 `tools/devloop/devloop.ps1` 时额外遵循 `tools/devloop/session-prompt.md`。
+- **收尾与提交**：重写 `docs/dev/HANDOFF.md`（≤ 40 行，机器门禁强制）；仅执行 `.scratch/` 工单时更新工单状态与 `## Comments`。验证全绿后精准提交并自动推送：严禁 `git add -A` 或 `git add .`，只逐个 `git add` 本次改动文件，commit 后默认自动 `git push` 到当前远端分支（如远端拒绝或冲突须立即停止并报告，禁止强推）。无人值守循环仅在运行 `tools/devloop/devloop.ps1` 时额外遵循 `tools/devloop/session-prompt.md`。
 
 ## 技术栈与包边界
 

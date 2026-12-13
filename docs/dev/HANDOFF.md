@@ -17,7 +17,7 @@
     - 新增纯判断型 Skill `.agents/skills/deep-change-craft/SKILL.md`（覆盖根因兄弟模式排查、深模块 Deletion Test、高信噪比红相测试与 `I6/I7/I9/I11/I13` + 纸墨审美审查），并在 `AGENTS.md` 文档地图加 1 行索引。
 
 ## 下一步
-- 按需将本地待推提交推送到远端触发升级后的 CI（含 `fetch-depth: 0`、`budget.mjs` 与 `repro-findings.mjs`）复核。
+- 观察远端升级后的 `check` CI 工作流结果，按需推进 P0 剩余产品化任务（如正则管线接入、后台算力档位落盘等）。
 
 ## 眼下要注意
 - 本地 Biome 校验继续使用 `pnpm exec biome check packages/ .agents/ apps/`；根目录历史未跟踪文件均未触碰。
