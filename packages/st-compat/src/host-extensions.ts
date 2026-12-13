@@ -34,6 +34,7 @@ import {
 	wrapStCompatClassicScript,
 	wrapStCompatModuleScript,
 } from "./st-renderer/shim.js";
+import { ST_PRESET_RAW_KV_KEY } from "./subplugins/importer.js";
 import {
 	createStCardContentCodec,
 	createStCardSandboxPluginFactory,
@@ -139,11 +140,31 @@ const stFloorRendererProvider: FloorRendererProvider<StoryStore> = {
 		const mvuActive = enabledIds.includes("compat.st-mvu");
 		const worldbookName =
 			rawLoreEntries.length > 0 || ejsActive ? config.characterName : "";
+		const rawPreset = store.getStoryValue(storyId, ST_PRESET_RAW_KV_KEY);
+		const presetObj = isJsonObject(rawPreset) ? rawPreset : null;
+		const presetName =
+			presetObj && typeof presetObj.name === "string"
+				? presetObj.name
+				: undefined;
+		const presetPrompts =
+			presetObj && Array.isArray(presetObj.prompts)
+				? presetObj.prompts
+				: undefined;
+		const presetExtensions =
+			presetObj && isJsonObject(presetObj.extensions)
+				? presetObj.extensions
+				: undefined;
 		const bootstrapScript = buildStCardUiScript({
 			storyId,
 			rendererId: ST_HELPER_RENDERER_ID,
 			nodeId: input.headNodeId ?? storyId,
 			characterName: config.characterName,
+			...(config.characterDescription !== undefined
+				? { characterDescription: config.characterDescription }
+				: {}),
+			...(presetName !== undefined ? { presetName } : {}),
+			...(presetPrompts !== undefined ? { presetPrompts } : {}),
+			...(presetExtensions !== undefined ? { presetExtensions } : {}),
 			userName: resolveStoryUserName(store, storyId, "你"),
 			raw: "",
 			mvu,

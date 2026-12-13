@@ -284,17 +284,16 @@ export function normalizeStructuredSceneArchiveJson(rawText: string): string {
 	if (!isJsonObject(parsed)) return rawText;
 	const copy: Record<string, unknown> = { ...parsed };
 	mergeNewEntityIntoPresent(copy);
-	if (copy.stateChanges === undefined || copy.stateChanges === null) {
-		copy.stateChanges = [];
-	}
-	if (copy.cluesOpened === undefined || copy.cluesOpened === null) {
-		copy.cluesOpened = [];
-	}
-	if (copy.cluesClosed === undefined || copy.cluesClosed === null) {
-		copy.cluesClosed = [];
-	}
+	if (copy.stateChanges == null) copy.stateChanges = [];
+	if (copy.cluesOpened == null) copy.cluesOpened = [];
+	if (copy.cluesClosed == null) copy.cluesClosed = [];
 	return JSON.stringify(copy);
 }
+
+const NON_DEGRADABLE_ERR_RE =
+	/\b(?:401|403|408|429|5\d{2})\b|rate\s*limit|transient|timeout/i;
+const DEGRADABLE_FORMAT_ERR_RE =
+	/\b(?:400|422)\b|response_format|json_schema|structured|tool_choice|unsupported|not\s+supported|invalid_request|unknown\s+param/i;
 
 /** 三阶结构化输出降级：`json_schema strict` → forced tool → `json_object`。 */
 export async function completeWithStructuredFallback(
@@ -312,9 +311,16 @@ export async function completeWithStructuredFallback(
 	},
 ): Promise<StructuredCompletionResult> {
 	const fallbackReasons: string[] = [];
-	const isFatal = (error: unknown): boolean =>
-		input.signal?.aborted === true ||
-		(error instanceof Error && error.message.includes("假客户端没有更多回复"));
+	// 仅对结构化输出/参数不兼容错降级，429/5xx/超时/鉴权等瞬时或调用方错原样上抛（守 I11）。
+	const isDegradable = (error: unknown): boolean => {
+		if (input.signal?.aborted) return false;
+		const msg = error instanceof Error ? error.message : String(error);
+		return (
+			!msg.includes("假客户端没有更多回复") &&
+			!NON_DEGRADABLE_ERR_RE.test(msg) &&
+			DEGRADABLE_FORMAT_ERR_RE.test(msg)
+		);
+	};
 
 	try {
 		const res = await client.complete(
@@ -340,7 +346,7 @@ export async function completeWithStructuredFallback(
 		}
 		fallbackReasons.push("json_schema_empty_response");
 	} catch (error) {
-		if (isFatal(error)) throw error;
+		if (!isDegradable(error)) throw error;
 		fallbackReasons.push(
 			`json_schema_failed:${error instanceof Error ? error.message : String(error)}`,
 		);
@@ -363,18 +369,17 @@ export async function completeWithStructuredFallback(
 		);
 		const call =
 			res.toolCalls.find((c) => c.name === input.toolName) ?? res.toolCalls[0];
-		const text =
-			call !== undefined
-				? JSON.stringify(call.arguments)
-				: res.text.trim().length > 0
-					? res.text
-					: "";
+		const text = call
+			? JSON.stringify(call.arguments)
+			: res.text.trim().length > 0
+				? res.text
+				: "";
 		if (text.trim().length > 0) {
 			return { result: res, text, tier: "forced_tool", fallbackReasons };
 		}
 		fallbackReasons.push("forced_tool_empty_response");
 	} catch (error) {
-		if (isFatal(error)) throw error;
+		if (!isDegradable(error)) throw error;
 		fallbackReasons.push(
 			`forced_tool_failed:${error instanceof Error ? error.message : String(error)}`,
 		);

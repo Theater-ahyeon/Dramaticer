@@ -85,6 +85,7 @@ const LEARN_RE =
 const PUBLIC_REVEAL_RE =
 	/(?:公开|当众|揭晓|解锁|公之于众|所有人得知|全场知晓|public|unlocked|revealed)/i;
 const DEAD_FIELDS = new Set(["location", "posture", "mood", "outfit"]);
+const WORLD_NS_RE = /^(?:character|item|scene|clue|knowledge|relation|time)$/;
 const STOP_TERMS = new Set(
 	"秘密,真相,事情,其实,暗中,一直,已经,那个,这个,没有,可以,不会,不是,就是,时候,地方,东西,自己,他们,我们".split(
 		",",
@@ -128,22 +129,16 @@ export function collectConsistencySecretsFromProfiles(
 	return rules;
 }
 
-export function jsonValuesEqual(left: unknown, right: unknown): boolean {
-	if (Object.is(left, right)) return true;
-	if (typeof left !== typeof right || left === null || right === null)
-		return false;
-	if (Array.isArray(left) && Array.isArray(right))
+export function jsonValuesEqual(l: unknown, r: unknown): boolean {
+	if (Object.is(l, r)) return true;
+	if (typeof l !== typeof r || l === null || r === null) return false;
+	if (Array.isArray(l) && Array.isArray(r))
+		return l.length === r.length && l.every((v, i) => jsonValuesEqual(v, r[i]));
+	if (isJsonObject(l) && isJsonObject(r)) {
+		const ks = Object.keys(l);
 		return (
-			left.length === right.length &&
-			left.every((v, i) => jsonValuesEqual(v, right[i]))
-		);
-	if (isJsonObject(left) && isJsonObject(right)) {
-		const ks = Object.keys(left);
-		return (
-			ks.length === Object.keys(right).length &&
-			ks.every(
-				(k) => Object.hasOwn(right, k) && jsonValuesEqual(left[k], right[k]),
-			)
+			ks.length === Object.keys(r).length &&
+			ks.every((k) => Object.hasOwn(r, k) && jsonValuesEqual(l[k], r[k]))
 		);
 	}
 	return false;
@@ -326,8 +321,8 @@ function checkLocation(c: ConsistencyCandidate, s: GuardState): string | null {
 		if (prev && prev.norm !== loc.norm) {
 			return `单点位置冲突：物品 ${key} 同楼层已位于「${prev.raw}」，禁止同时定位于「${loc.raw}」`;
 		}
-		if (n && !s.batchDeletedHolders.has(n)) {
-			const h = s.batchItemHolder.get(n) ?? s.itemHolder.get(n);
+		if (n && !s.batchDeletedHolders.has(n) && !s.batchItemHolder.has(n)) {
+			const h = s.itemHolder.get(n);
 			const hLoc = h ? s.charLoc.get(h.norm) : undefined;
 			if (h && hLoc && hLoc.norm !== loc.norm) {
 				return `单点位置冲突：物品 ${key} 仍由位于「${hLoc.raw}」的 ${h.raw} 持有，不得同时定位于「${loc.raw}」`;
@@ -527,31 +522,30 @@ export function runConsistencyGuard<T extends ConsistencyCandidate>(
 	const s = buildState(candidates, options);
 	const accepted: T[] = [];
 	const rejected: ConsistencyConflict<T>[] = [];
-	for (const candidate of candidates) {
-		if (isPlayer(candidate.priority)) {
-			accepted.push(candidate);
-			applyAccepted(candidate, s);
+	for (const c of candidates) {
+		if (isPlayer(c.priority) || !WORLD_NS_RE.test(c.path[0] ?? "")) {
+			accepted.push(c);
+			applyAccepted(c, s);
 			continue;
 		}
-		const hit: readonly [ConsistencyRejectionCode, string | null] | undefined =
-			(
+		const hit = (
+			[
+				["consistency_dead_actor", checkDead(c, s)],
+				["consistency_location_conflict", checkLocation(c, s)],
+				["consistency_item_ownership", checkOwnership(c, s)],
 				[
-					["consistency_dead_actor", checkDead(candidate, s)],
-					["consistency_location_conflict", checkLocation(candidate, s)],
-					["consistency_item_ownership", checkOwnership(candidate, s)],
-					[
-						"consistency_state_overwrite",
-						checkOverwrite(candidate, accepted, options, s),
-					],
-					["consistency_secret_leak", checkSecretLeak(candidate, s)],
-				] as const
-			).find(([, err]) => err !== null);
+					"consistency_state_overwrite",
+					checkOverwrite(c, accepted, options, s),
+				],
+				["consistency_secret_leak", checkSecretLeak(c, s)],
+			] as const
+		).find(([, err]) => err !== null);
 		if (hit?.[1]) {
-			rejected.push({ candidate, code: hit[0], reason: hit[1] });
+			rejected.push({ candidate: c, code: hit[0], reason: hit[1] });
 			continue;
 		}
-		accepted.push(candidate);
-		applyAccepted(candidate, s);
+		accepted.push(c);
+		applyAccepted(c, s);
 	}
 	return { accepted, rejected };
 }
@@ -565,7 +559,7 @@ export function applyConsistencyGuardBatch<T extends ConsistencyCandidate>(
 	let entityNamesById: ReadonlyMap<string, string> | undefined;
 	let secrets = ctx.explicitSecrets;
 	if (
-		secrets === undefined &&
+		!secrets &&
 		candidates.some((w) => w.path[0] === "knowledge" || w.path[0] === "clue")
 	) {
 		const entities = ctx.listEntities?.(ctx.storyId);

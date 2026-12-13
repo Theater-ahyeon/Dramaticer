@@ -11,6 +11,7 @@ import {
 import { api } from "../api";
 import { useOverlay } from "../lib/overlay-stack";
 import { useStorySandboxHost } from "../sandbox/story-sandbox-context";
+import { selectWindowedFloorRenderIds } from "../sandbox/surface-lru-pool";
 import type { FloorSandboxPolicy } from "./NextFloorRichContent";
 import { NextStagePanelHud } from "./NextStagePanelHud";
 import { NEXT_TESTIDS } from "./testids";
@@ -243,13 +244,17 @@ export function useStoryFloorRenders(
 	useEffect(() => {
 		if (!active || !enabled || !storyId || !assistantIdsKey || refreshTick < 0)
 			return;
-		const ids = assistantIdsKey
+		const allAssistantIds = assistantIdsKey
 			.split(",")
-			.filter((id) => id.length > 0 && !rendersRef.current.has(id));
+			.filter((id) => id.length > 0);
+		const ids = selectWindowedFloorRenderIds(allAssistantIds, {
+			cachedIds: new Set(rendersRef.current.keys()),
+			batchSize: 60,
+		});
 		if (ids.length === 0) return;
 		let cancelled = false;
 		api
-			.renderFloors(storyId, ids.slice(0, 60))
+			.renderFloors(storyId, ids)
 			.then((res) => {
 				if (cancelled) return;
 				setRenders((prev) => {

@@ -71,8 +71,12 @@ function resolveDomPurifier(): PurifyFn | null {
 				return cachedDomPurifier;
 			}
 		}
-	} catch {
+	} catch (err) {
 		// 非完整浏览器 DOM 环境（如 happy-dom / SSR）回退至等价严格静态剥离器。
+		console.warn(
+			"[surface-snapshot-sanitizer] DOMPurify probe unavailable; falling back to static stripper",
+			err,
+		);
 	}
 	cachedDomPurifier = null;
 	return null;

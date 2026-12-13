@@ -19,6 +19,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
 import { auditSqliteTableClassification } from "./sqlite-table-classification.mjs";
 import { checkAgentHygiene } from "./check-agent-hygiene.mjs";
+import { checkLiveWiring } from "./check-live-wiring.mjs";
 import { checkSecurityRatchet } from "./check-security-ratchet.mjs";
 import { checkStVocabRatchet } from "./check-st-vocab-ratchet.mjs";
 
@@ -3313,6 +3314,10 @@ if (existsSync(join(root, "pnpm-workspace.yaml"))) {
 	const agentHygiene = checkAgentHygiene(root);
 	for (const failure of agentHygiene.failures) {
 		fail("AGY", failure);
+	}
+	const liveWiring = checkLiveWiring(root);
+	for (const failure of liveWiring.failures) {
+		fail("LIVE", failure);
 	}
 }
 

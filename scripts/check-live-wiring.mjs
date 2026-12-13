@@ -190,7 +190,6 @@ export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
 	"packages/web/src/api/memory.ts::acceptBlueprintSuggestion",
 	"packages/web/src/api/memory.ts::createProposal",
 	"packages/web/src/api/memory.ts::deleteStoryCheckpoint",
-	"packages/web/src/api/memory.ts::editDirection",
 	"packages/web/src/api/memory.ts::editDirectorLine",
 	"packages/web/src/api/memory.ts::editMemoryEntry",
 	"packages/web/src/api/memory.ts::editStoryBlueprint",
@@ -202,7 +201,6 @@ export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
 	"packages/web/src/api/memory.ts::simulateStoryLore",
 	"packages/web/src/api/memory.ts::testStoryRegex",
 	"packages/web/src/api/memory.ts::updateDirectorPlan",
-	"packages/web/src/api/memory.ts::updateKnowledge",
 	"packages/web/src/api/memory.ts::updateStoryLedgerBounds",
 	"packages/web/src/api/memory.ts::upsertStoryCheckpoint",
 	"packages/web/src/api/personas-api.ts::importStPersonas",
@@ -235,14 +233,9 @@ export const FROZEN_UNCONSUMED_WRITE_API_BASELINE = Object.freeze([
 
 /**
  * 冻结的既有静态资源死链基线（只降不升）。
- * 待已退场的 AudioBgmStudio 清理后，此基线应进一步收口至 0。
+ * 已退场的 AudioBgmStudio 物理清理完毕，静态资源死链基线已收口归零。
  */
-export const FROZEN_DEAD_STATIC_ASSET_BASELINE = Object.freeze([
-	"packages/web/src/features/audio-bgm/AudioBgmStudio.tsx::/audio/calm-harbor.mp3",
-	"packages/web/src/features/audio-bgm/AudioBgmStudio.tsx::/audio/custom.mp3",
-	"packages/web/src/features/audio-bgm/AudioBgmStudio.tsx::/audio/rain-mystery.mp3",
-	"packages/web/src/features/audio-bgm/AudioBgmStudio.tsx::/audio/tense-battle.mp3",
-]);
+export const FROZEN_DEAD_STATIC_ASSET_BASELINE = Object.freeze([]);
 
 /**
  * 冻结的 `packages/web/src/**` 空 `catch {}` 块逐文件基线（只降不升）。
