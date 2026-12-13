@@ -126,3 +126,132 @@ export interface McpPermissionManifestDto {
 	readonly approvedTools: readonly string[];
 	readonly requiredPermission: string;
 }
+
+export interface McpResourceDefinitionDto {
+	readonly uri: string;
+	readonly name: string;
+	readonly title?: string;
+	readonly description?: string;
+	readonly mimeType?: string;
+	readonly size?: number;
+}
+
+export interface McpResourceTemplateDefinitionDto {
+	readonly uriTemplate: string;
+	readonly name: string;
+	readonly title?: string;
+	readonly description?: string;
+	readonly mimeType?: string;
+}
+
+export interface McpResourceContentItemDto {
+	readonly uri: string;
+	readonly mimeType?: string;
+	readonly text?: string;
+	readonly blob?: string;
+}
+
+export interface McpListResourcesResponse {
+	readonly serverId: string;
+	readonly resources: readonly McpResourceDefinitionDto[];
+	readonly resourceTemplates: readonly McpResourceTemplateDefinitionDto[];
+}
+
+export interface McpReadResourceRequest {
+	readonly uri: string;
+	readonly timeoutMs?: number;
+}
+
+export interface McpReadResourceResponse {
+	readonly serverId: string;
+	readonly uri: string;
+	readonly contents: readonly McpResourceContentItemDto[];
+}
+
+export interface McpPromptArgumentDefinitionDto {
+	readonly name: string;
+	readonly description?: string;
+	readonly required?: boolean;
+}
+
+export interface McpPromptDefinitionDto {
+	readonly name: string;
+	readonly title?: string;
+	readonly description?: string;
+	readonly arguments: readonly McpPromptArgumentDefinitionDto[];
+}
+
+export interface McpPromptMessageItemDto {
+	readonly role: "user" | "assistant";
+	readonly contentType: string;
+	readonly text?: string;
+	readonly data?: string;
+	readonly mimeType?: string;
+}
+
+export interface McpListPromptsResponse {
+	readonly serverId: string;
+	readonly prompts: readonly McpPromptDefinitionDto[];
+}
+
+export interface McpGetPromptRequest {
+	readonly name: string;
+	readonly arguments?: Readonly<Record<string, string>>;
+	readonly timeoutMs?: number;
+}
+
+export interface McpGetPromptResponse {
+	readonly serverId: string;
+	readonly name: string;
+	readonly description?: string;
+	readonly messages: readonly McpPromptMessageItemDto[];
+}
+
+export interface McpSamplingPolicyConfigDto {
+	readonly enabled: boolean;
+	readonly maxTokensPerRequest: number;
+	readonly maxTotalTokens: number;
+	readonly maxRequests: number;
+	readonly updatedAt: string;
+}
+
+export interface McpSamplingConfigPatchRequest {
+	readonly enabled?: boolean;
+	readonly maxTokensPerRequest?: number;
+	readonly maxTotalTokens?: number;
+	readonly maxRequests?: number;
+}
+
+export type McpSamplingTraceStatusDto =
+	| "ok"
+	| "denied"
+	| "budget_exceeded"
+	| "error";
+
+export interface McpSamplingTraceEntryDto {
+	readonly id: string;
+	readonly serverId: string;
+	readonly timestamp: string;
+	readonly status: McpSamplingTraceStatusDto;
+	readonly requestedMaxTokens: number;
+	readonly estimatedPromptTokens: number;
+	readonly completionTokens: number;
+	readonly totalTokens: number;
+	readonly cumulativeTokens: number;
+	readonly budgetLimitTokens: number;
+	readonly requestCount: number;
+	readonly maxRequests: number;
+	readonly durationMs: number;
+	readonly model?: string;
+	readonly reason?: string;
+}
+
+export interface McpSamplingConfigResponse {
+	readonly serverId: string;
+	readonly sampling: McpSamplingPolicyConfigDto;
+}
+
+export interface McpSamplingTracesResponse {
+	readonly serverId: string;
+	readonly traces: readonly McpSamplingTraceEntryDto[];
+}

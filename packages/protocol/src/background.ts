@@ -128,3 +128,32 @@ export interface BackgroundReplayAbortResultView {
 	readonly aborted: boolean;
 	readonly status: ActiveTurnStatus;
 }
+
+export type RuntimeComputeProfileDto = "lean" | "rich" | "abundant";
+
+/** `GET/PUT /api/stories/:id/background/compute-profile` 响应（I11 / D18）。 */
+export interface StoryComputeProfileResponse {
+	readonly storyId: string;
+	readonly profile: RuntimeComputeProfileDto;
+	readonly manualByPlayer: boolean;
+	readonly callsPerFloor: number | null;
+	readonly uncapped: boolean;
+	readonly allowTurnAuditDefault: boolean;
+}
+
+export interface StoryComputeProfileUpdateRequest {
+	readonly profile: RuntimeComputeProfileDto;
+	readonly manualByPlayer: boolean;
+}
+
+export interface StoryDisplayViewFloorItem {
+	readonly nodeId: string;
+	readonly role: "user" | "assistant";
+	readonly displayText: string;
+}
+
+/** `POST /api/stories/:id/display-view` 派生显示视图响应（I4/I8：原文不变）。 */
+export interface StoryDisplayViewResponse {
+	readonly storyId: string;
+	readonly floors: readonly StoryDisplayViewFloorItem[];
+}

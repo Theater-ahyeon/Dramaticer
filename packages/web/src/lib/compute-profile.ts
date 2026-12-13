@@ -1,11 +1,19 @@
+import type {
+	RuntimeComputeProfileDto,
+	StoryComputeProfileResponse,
+	StoryComputeProfileUpdateRequest,
+} from "@dramaticer/protocol";
+
 /**
- * D18 / I11 运行时后台算力档位前端手动选择持久化：
+ * D18 / I11 运行时后台算力档位前端持久化与后端同步：
  * - 默认严格为 `lean`（每楼常规后台调用 ≤ 2 次）；
- * - 仅允许玩家手动切换为 `rich` / `abundant`，程序永不自动升档。
+ * - 仅允许玩家手动切换为 `rich` / `abundant`，程序永不自动升档；
+ * - 真实读写后端 `GET/PUT /api/stories/:id/background/compute-profile`，驱动后端间隙调度预算，
+ *   localStorage 仅作本地同步缓存而非唯一真源。
  */
 
 export const RUNTIME_COMPUTE_PROFILES = ["lean", "rich", "abundant"] as const;
-export type RuntimeComputeProfile = (typeof RUNTIME_COMPUTE_PROFILES)[number];
+export type RuntimeComputeProfile = RuntimeComputeProfileDto;
 
 export const DEFAULT_RUNTIME_COMPUTE_PROFILE: RuntimeComputeProfile = "lean";
 
@@ -40,6 +48,15 @@ export const RUNTIME_COMPUTE_PROFILE_OPTIONS: readonly RuntimeComputeProfileOpti
 
 const GLOBAL_STORAGE_KEY = "dramaticer.runtimeComputeProfile";
 
+export type ComputeProfileFetch = (
+	input: string,
+	init?: RequestInit,
+) => Promise<Response>;
+
+export function computeProfileEndpoint(storyId: string): string {
+	return `/api/stories/${encodeURIComponent(storyId)}/background/compute-profile`;
+}
+
 export function isRuntimeComputeProfile(
 	value: unknown,
 ): value is RuntimeComputeProfile {
@@ -51,6 +68,43 @@ export function isRuntimeComputeProfile(
 
 function keyFor(storyId?: string): string {
 	return storyId ? `${GLOBAL_STORAGE_KEY}:${storyId}` : GLOBAL_STORAGE_KEY;
+}
+
+function writeLocalCache(
+	profile: RuntimeComputeProfile,
+	storyId: string | undefined,
+	storage: Pick<Storage, "setItem" | "removeItem"> | null,
+): void {
+	if (!storage) return;
+	try {
+		const targetKey = keyFor(storyId);
+		if (profile === "lean") storage.removeItem(targetKey);
+		else storage.setItem(targetKey, profile);
+	} catch {
+		// 忽略隐私模式写入错误
+	}
+}
+
+function resolveDefaultStorage(): Pick<
+	Storage,
+	"setItem" | "removeItem"
+> | null {
+	return typeof localStorage !== "undefined" ? localStorage : null;
+}
+
+function resolveFetch(
+	customFetch?: ComputeProfileFetch | null,
+): ComputeProfileFetch | null {
+	if (customFetch === null) return null;
+	if (typeof customFetch === "function") return customFetch;
+	return typeof globalThis.fetch === "function"
+		? (input, init) => globalThis.fetch(input, init)
+		: null;
+}
+
+function defaultPersistErrorReporter(error: unknown): void {
+	const msg = error instanceof Error ? error.message : String(error);
+	console.warn(`[compute-profile] 后端算力档位同步失败：${msg}`);
 }
 
 export function loadRuntimeComputeProfile(
@@ -71,12 +125,97 @@ export function loadRuntimeComputeProfile(
 	return DEFAULT_RUNTIME_COMPUTE_PROFILE;
 }
 
+/** 从后端读取指定故事已持久化的算力档位，并同步刷新本地缓存。 */
+export async function fetchRuntimeComputeProfile(
+	storyId: string,
+	options: {
+		readonly fetch?: ComputeProfileFetch;
+		readonly storage?: Pick<Storage, "setItem" | "removeItem"> | null;
+	} = {},
+): Promise<StoryComputeProfileResponse> {
+	const fetcher = resolveFetch(options.fetch);
+	if (fetcher === null) {
+		throw new Error("当前运行环境缺少 fetch，无法从后端读取算力档位");
+	}
+	const resp = await fetcher(computeProfileEndpoint(storyId), {
+		method: "GET",
+		headers: { accept: "application/json" },
+	});
+	if (!resp.ok) {
+		const detail = await resp.text();
+		throw new Error(
+			`读取后端算力档位失败（HTTP ${resp.status}）：${detail || resp.statusText}`,
+		);
+	}
+	const data = (await resp.json()) as StoryComputeProfileResponse;
+	const profile = isRuntimeComputeProfile(data.profile)
+		? data.profile
+		: DEFAULT_RUNTIME_COMPUTE_PROFILE;
+	const storage =
+		options.storage === undefined ? resolveDefaultStorage() : options.storage;
+	writeLocalCache(profile, storyId, storage);
+	return { ...data, profile };
+}
+
+/** 将玩家手动切换的算力档位真实持久化到后端（驱动后端间隙调度预算）并更新本地缓存。 */
+export async function persistRuntimeComputeProfile(
+	profile: RuntimeComputeProfile,
+	options: {
+		readonly storyId: string;
+		readonly manualByPlayer: boolean;
+		readonly fetch?: ComputeProfileFetch;
+		readonly storage?: Pick<Storage, "setItem" | "removeItem"> | null;
+	},
+): Promise<StoryComputeProfileResponse> {
+	if (!isRuntimeComputeProfile(profile)) {
+		throw new Error(`不支持的算力档位：${String(profile)}`);
+	}
+	if (profile !== "lean" && options.manualByPlayer !== true) {
+		throw new Error(
+			"I11 约束：仅允许玩家手动切换高配算力档位，程序不得自动放宽后台预算",
+		);
+	}
+	const fetcher = resolveFetch(options.fetch);
+	if (fetcher === null) {
+		throw new Error("当前运行环境缺少 fetch，无法将算力档位持久化到后端");
+	}
+	const payload: StoryComputeProfileUpdateRequest = {
+		profile,
+		manualByPlayer: options.manualByPlayer,
+	};
+	const resp = await fetcher(computeProfileEndpoint(options.storyId), {
+		method: "PUT",
+		headers: {
+			"content-type": "application/json",
+			accept: "application/json",
+		},
+		body: JSON.stringify(payload),
+	});
+	if (!resp.ok) {
+		const detail = await resp.text();
+		throw new Error(
+			`保存后端算力档位失败（HTTP ${resp.status}）：${detail || resp.statusText}`,
+		);
+	}
+	const saved = (await resp.json()) as StoryComputeProfileResponse;
+	const confirmed = isRuntimeComputeProfile(saved.profile)
+		? saved.profile
+		: profile;
+	const storage =
+		options.storage === undefined ? resolveDefaultStorage() : options.storage;
+	writeLocalCache(confirmed, options.storyId, storage);
+	return { ...saved, profile: confirmed };
+}
+
 export function saveRuntimeComputeProfile(
 	profile: RuntimeComputeProfile,
 	options: {
 		readonly manualByPlayer: boolean;
 		readonly storyId?: string;
 		readonly storage?: Pick<Storage, "setItem" | "removeItem"> | null;
+		readonly fetch?: ComputeProfileFetch | null;
+		readonly persist?: boolean;
+		readonly onPersistError?: (error: unknown) => void;
 	},
 ): RuntimeComputeProfile {
 	if (!isRuntimeComputeProfile(profile)) {
@@ -88,18 +227,27 @@ export function saveRuntimeComputeProfile(
 		);
 	}
 	const storage =
-		options.storage === undefined
-			? typeof localStorage !== "undefined"
-				? localStorage
-				: null
-			: options.storage;
-	if (storage) {
-		try {
-			const targetKey = keyFor(options.storyId);
-			if (profile === "lean") storage.removeItem(targetKey);
-			else storage.setItem(targetKey, profile);
-		} catch {
-			// 忽略隐私模式写入错误
+		options.storage === undefined ? resolveDefaultStorage() : options.storage;
+	writeLocalCache(profile, options.storyId, storage);
+
+	const shouldPersistToBackend =
+		options.storyId !== undefined &&
+		options.storyId.trim().length > 0 &&
+		options.persist !== false &&
+		(options.fetch !== undefined || options.storage === undefined);
+
+	if (shouldPersistToBackend && options.storyId !== undefined) {
+		const fetcher = resolveFetch(options.fetch);
+		if (fetcher !== null) {
+			const reportError = options.onPersistError ?? defaultPersistErrorReporter;
+			void persistRuntimeComputeProfile(profile, {
+				storyId: options.storyId,
+				manualByPlayer: options.manualByPlayer,
+				fetch: fetcher,
+				storage,
+			}).catch((error: unknown) => {
+				reportError(error);
+			});
 		}
 	}
 	return profile;

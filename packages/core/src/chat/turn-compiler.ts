@@ -32,6 +32,16 @@ import {
 } from "../settings/writing.js";
 import type { StoryStore } from "../store/story-store.js";
 import type { TokenEstimator } from "../tokens.js";
+import { applyPromptTextTransformsToAssembled } from "./text-transform-pipeline.js";
+
+export {
+	type ApplyTextTransformsOptions,
+	type TextTransformViewMode,
+	applyDisplayTextTransforms,
+	applyPromptTextTransformsToAssembled,
+	applyTextTransformsToText,
+	isTextTransformBoundToStory,
+} from "./text-transform-pipeline.js";
 
 export interface TurnCompilationInputs {
 	readonly store: StoryStore;
@@ -360,8 +370,13 @@ export function compileChatTurn(
 		}
 	}
 
+	const transformedAssembled = applyPromptTextTransformsToAssembled(
+		input.store,
+		input.storyId,
+		input.assembled,
+	);
 	const compiled = compileTurnContext({
-		assembled: input.assembled,
+		assembled: transformedAssembled,
 		budgetTokens: input.budgetTokens,
 		...(input.hotSuffixBudgetTokens === undefined
 			? {}
