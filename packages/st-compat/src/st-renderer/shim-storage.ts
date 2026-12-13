@@ -1,4 +1,4 @@
-// 酒馆沙箱垫片：引导状态、基础工具、安全/运行错误上报、桥接通信与 MVU 变量读写（I16 / 只读 $native）。
+// 酒馆沙箱垫片：引导状态、基础工具、安全/运行错误上报、桥接通信与真四层作用域变量读写（global/character/chat/message，I16 / 只读 $native）。
 
 export function buildShimStorageRuntime(bootstrapJson: string): string {
 	return String.raw`	"use strict";
@@ -9,7 +9,6 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		try { return window.top; } catch (_e) { return null; }
 	})();
 	var boot = ${bootstrapJson};
-	var local = isObject(boot.mvu) ? clone(boot.mvu) : {};
 	var listeners = Object.create(null);
 	var floorsCache = Array.isArray(boot.floorsWindow) ? clone(boot.floorsWindow) : [];
 	var loreCache = Array.isArray(boot.loreEntries) ? clone(boot.loreEntries) : [];
@@ -42,6 +41,60 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		return value;
 	}
 	var nativeView = deepFreeze(isObject(boot.nativeState) ? clone(boot.nativeState) : {});
+
+	// 真四层作用域变量池：global / character / chat / message（按 message_id + swipe_id + nodeId 严格隔离）。
+	var scopedVars = {
+		global: {},
+		character: {},
+		chat: {},
+		message: Object.create(null),
+		script: Object.create(null)
+	};
+	function hydrateScopedVarsFromMvu(rawMvu) {
+		var cleanChat = {};
+		if (isObject(rawMvu)) {
+			Object.keys(rawMvu).forEach(function (key) {
+				if (key === "__scopes" && isObject(rawMvu.__scopes)) {
+					if (isObject(rawMvu.__scopes.global)) {
+						scopedVars.global = clone(rawMvu.__scopes.global);
+					}
+					if (isObject(rawMvu.__scopes.character)) {
+						scopedVars.character = clone(rawMvu.__scopes.character);
+					}
+					if (isObject(rawMvu.__scopes.message)) {
+						Object.keys(rawMvu.__scopes.message).forEach(function (mk) {
+							if (isObject(rawMvu.__scopes.message[mk])) {
+								scopedVars.message[mk] = clone(rawMvu.__scopes.message[mk]);
+							}
+						});
+					}
+					return;
+				}
+				cleanChat[key] = clone(rawMvu[key]);
+			});
+		}
+		scopedVars.chat = cleanChat;
+	}
+	hydrateScopedVarsFromMvu(boot.mvu);
+	if (isObject(boot.globalVariables)) {
+		scopedVars.global = clone(boot.globalVariables);
+	}
+	if (isObject(boot.characterVariables)) {
+		scopedVars.character = clone(boot.characterVariables);
+	}
+	if (isObject(boot.messageVariables)) {
+		Object.keys(boot.messageVariables).forEach(function (mk) {
+			if (isObject(boot.messageVariables[mk])) {
+				scopedVars.message[mk] = clone(boot.messageVariables[mk]);
+			}
+		});
+	}
+	var local = scopedVars.chat;
+	function syncChatScopeFromMvu(nextMvu) {
+		hydrateScopedVarsFromMvu(nextMvu);
+		local = scopedVars.chat;
+	}
+
 	function report(error) {
 		console.error("[st-compat]", error);
 	}
@@ -84,6 +137,7 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		} catch (_ignored) {}
 		postRuntimeError(scriptName, error, "security");
 	}
+	var UNSAFE_VAR_KEYS = { __proto__: 1, constructor: 1, prototype: 1 };
 	function splitPath(path) {
 		if (Array.isArray(path)) return path.map(String);
 		return String(path === null || path === undefined ? "" : path)
@@ -91,15 +145,25 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 			.split(".")
 			.filter(function (segment) { return segment.length > 0; });
 	}
+	function assertSafeSegments(segments) {
+		for (var i = 0; i < segments.length; i += 1) {
+			if (UNSAFE_VAR_KEYS[segments[i]]) {
+				throw new Error("变量路径禁止使用受限键：" + segments[i]);
+			}
+		}
+	}
 	function readPath(root, path) {
 		var current = root;
 		for (var index = 0; index < path.length; index += 1) {
 			if (current === null || typeof current !== "object") return undefined;
-			current = current[path[index]];
+			var seg = path[index];
+			if (UNSAFE_VAR_KEYS[seg]) return undefined;
+			current = Object.prototype.hasOwnProperty.call(current, seg) ? current[seg] : undefined;
 		}
 		return current;
 	}
 	function writePath(root, path, value) {
+		assertSafeSegments(path);
 		var current = root;
 		for (var index = 0; index < path.length - 1; index += 1) {
 			var key = path[index];
@@ -109,6 +173,7 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		current[path[path.length - 1]] = value;
 	}
 	function deletePath(root, path) {
+		assertSafeSegments(path);
 		var current = root;
 		for (var index = 0; index < path.length - 1; index += 1) {
 			if (!isObject(current[path[index]])) return;
@@ -131,8 +196,103 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 		});
 	}
 
-	function getVariables() {
-		return clone(local);
+	function resolveMessageFloorItem(rawMessageId) {
+		var len = floorsCache.length;
+		if (rawMessageId === undefined || rawMessageId === null || rawMessageId === "latest") {
+			var latestIdx = len > 0 ? len - 1 : 0;
+			return { index: latestIdx, floor: len > 0 ? floorsCache[latestIdx] : null };
+		}
+		var numeric = Number(rawMessageId);
+		if (!Number.isInteger(numeric)) {
+			var fallbackIdx = len > 0 ? len - 1 : 0;
+			return { index: fallbackIdx, floor: len > 0 ? floorsCache[fallbackIdx] : null };
+		}
+		var resolved = numeric < 0 ? len + numeric : numeric;
+		if (resolved >= 0 && resolved < len) {
+			return { index: resolved, floor: floorsCache[resolved] };
+		}
+		for (var i = 0; i < len; i += 1) {
+			if (floorsCache[i] && floorsCache[i].message_id === numeric) {
+				return { index: numeric, floor: floorsCache[i] };
+			}
+		}
+		return { index: Math.max(0, resolved), floor: null };
+	}
+
+	function resolveMessageScopeKey(option) {
+		var resolved = resolveMessageFloorItem(option ? option.message_id : undefined);
+		var floor = resolved.floor;
+		var msgId = floor && typeof floor.message_id === "number" ? floor.message_id : resolved.index;
+		var swipeId = option && typeof option.swipe_id === "number"
+			? option.swipe_id
+			: (floor && typeof floor.swipe_id === "number" ? floor.swipe_id : 0);
+		var nodeId = option && typeof option.node_id === "string"
+			? option.node_id
+			: (floor && typeof floor.nodeId === "string" ? floor.nodeId : "");
+		return String(msgId) + ":" + String(swipeId) + ":" + nodeId;
+	}
+
+	function resolveVariableScope(option) {
+		var opt = isObject(option) ? option : {};
+		var rawType = typeof opt.type === "string" ? opt.type.trim().toLowerCase() : "chat";
+		if (rawType === "global") {
+			return {
+				type: "global",
+				bucket: scopedVars.global,
+				setBucket: function (next) { scopedVars.global = next; },
+				ledgerPrefix: ["mvu", "__scopes", "global"]
+			};
+		}
+		if (rawType === "character") {
+			return {
+				type: "character",
+				bucket: scopedVars.character,
+				setBucket: function (next) { scopedVars.character = next; },
+				ledgerPrefix: ["mvu", "__scopes", "character"]
+			};
+		}
+		if (rawType === "message") {
+			var scopeKey = resolveMessageScopeKey(opt);
+			if (!isObject(scopedVars.message[scopeKey])) {
+				scopedVars.message[scopeKey] = {};
+			}
+			return {
+				type: "message",
+				key: scopeKey,
+				bucket: scopedVars.message[scopeKey],
+				setBucket: function (next) { scopedVars.message[scopeKey] = next; },
+				ledgerPrefix: ["mvu", "__scopes", "message", scopeKey]
+			};
+		}
+		if (rawType === "script") {
+			var scriptKey = typeof opt.script_id === "string" && opt.script_id.length > 0
+				? opt.script_id
+				: String(window.__stCurrentScriptId || boot.rendererId || "default");
+			if (!isObject(scopedVars.script[scriptKey])) {
+				scopedVars.script[scriptKey] = {};
+			}
+			return {
+				type: "script",
+				key: scriptKey,
+				bucket: scopedVars.script[scriptKey],
+				setBucket: function (next) { scopedVars.script[scriptKey] = next; },
+				ledgerPrefix: ["mvu", "__scopes", "script", scriptKey]
+			};
+		}
+		return {
+			type: "chat",
+			bucket: scopedVars.chat,
+			setBucket: function (next) {
+				scopedVars.chat = next;
+				local = next;
+			},
+			ledgerPrefix: ["mvu"]
+		};
+	}
+
+	function getVariables(option) {
+		var scope = resolveVariableScope(option);
+		return clone(scope.bucket);
 	}
 	function getNativeVariables() {
 		return clone(nativeView);
@@ -140,56 +300,65 @@ export function buildShimStorageRuntime(bootstrapJson: string): string {
 	function getNativeVariable(path) {
 		return clone(readPath(nativeView, splitPath(path)));
 	}
-	function getVariable(path) {
+	function getVariable(path, option) {
 		var segments = splitPath(path);
 		if (segments[0] === "$native") {
 			return clone(readPath(nativeView, segments.slice(1)));
 		}
-		return clone(readPath(local, segments));
+		var scope = resolveVariableScope(option);
+		return clone(readPath(scope.bucket, segments));
 	}
-	function insertOrAssignVariable(path, value) {
+	function insertOrAssignVariable(path, value, option) {
 		var segments = splitPath(path);
 		if (segments.length === 0) throw new Error("变量路径不能为空");
 		if (segments[0] === "$native") throw new Error("禁止写入只读原生投影 $native");
-		writePath(local, segments, clone(value));
-		writeState(["mvu"].concat(segments), "set", clone(value));
+		var scope = resolveVariableScope(option);
+		writePath(scope.bucket, segments, clone(value));
+		writeState(scope.ledgerPrefix.concat(segments), "set", clone(value));
 	}
-	function insertOrAssignVariables(values) {
+	function insertOrAssignVariables(values, option) {
 		if (!isObject(values)) throw new Error("变量必须是对象");
+		var scope = resolveVariableScope(option);
 		Object.keys(values).forEach(function (key) {
-			if (key === "$native") return;
-			writePath(local, [key], clone(values[key]));
-			writeState(["mvu", key], "set", clone(values[key]));
+			if (key === "$native" || key === "__scopes" || UNSAFE_VAR_KEYS[key]) return;
+			writePath(scope.bucket, [key], clone(values[key]));
+			writeState(scope.ledgerPrefix.concat([key]), "set", clone(values[key]));
 		});
+		return clone(scope.bucket);
 	}
-	function deleteVariable(path) {
+	function deleteVariable(path, option) {
 		var segments = splitPath(path);
 		if (segments.length === 0) return;
 		if (segments[0] === "$native") throw new Error("禁止修改只读原生投影 $native");
-		deletePath(local, segments);
-		writeState(["mvu"].concat(segments), "delete");
+		var scope = resolveVariableScope(option);
+		deletePath(scope.bucket, segments);
+		writeState(scope.ledgerPrefix.concat(segments), "delete");
 	}
-	function replaceVariables(values) {
-		var before = local;
+	function replaceVariables(values, option) {
+		var scope = resolveVariableScope(option);
+		var before = scope.bucket;
 		var after = isObject(values) ? clone(values) : {};
-		if (isObject(after) && Object.prototype.hasOwnProperty.call(after, "$native")) {
+		if (isObject(after)) {
 			delete after.$native;
+			delete after.__scopes;
 		}
-		local = after;
+		scope.setBucket(after);
 		Object.keys(after).forEach(function (key) {
-			writeState(["mvu", key], "set", clone(after[key]));
+			if (UNSAFE_VAR_KEYS[key]) return;
+			writeState(scope.ledgerPrefix.concat([key]), "set", clone(after[key]));
 		});
 		Object.keys(before).forEach(function (key) {
 			if (!Object.prototype.hasOwnProperty.call(after, key)) {
-				writeState(["mvu", key], "delete");
+				writeState(scope.ledgerPrefix.concat([key]), "delete");
 			}
 		});
+		return clone(after);
 	}
-	function updateVariablesWith(updater) {
-		var draft = getVariables();
+	function updateVariablesWith(updater, option) {
+		var draft = getVariables(option);
 		var returned = updater(draft);
 		var next = returned === undefined ? draft : returned;
-		replaceVariables(next);
+		replaceVariables(next, option);
 		return isObject(next) ? clone(next) : {};
 	}`;
 }

@@ -325,3 +325,29 @@
 		display: none;
 	}
 }
+.thin-surface-floor {
+	position: relative;
+	width: 100%;
+}
+.thin-surface-floor iframe {
+	border: 0;
+	display: block;
+	width: 100%;
+	background: transparent;
+}
+.thin-surface-floor.frozen {
+	border: 1px solid var(--line);
+	border-radius: var(--r-md, 8px);
+	background: var(--sheet);
+	overflow: hidden;
+}
+.thin-surface-frozen-snapshot {
+	padding: 8px 10px;
+}
+.thin-surface-wake-bar {
+	display: flex;
+	justify-content: flex-end;
+	padding: 4px 8px;
+	border-top: 1px solid var(--line);
+	background: var(--raise);
+}

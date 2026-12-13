@@ -1,4 +1,4 @@
-// 酒馆沙箱垫片：带 `|` / `||` 管道的 Slash 指令解析与执行器（triggerSlash）及图片打开桥接。
+// 酒馆沙箱垫片：Slash/STScript 指令执行器（/let /var /if /while /run {: :} 闭包 /getwi /setwi /genraw）及图片打开桥接。
 
 export function buildShimSlashRuntime(): string {
 	return String.raw`	var customSlashCommands = Object.create(null);
@@ -89,116 +89,265 @@ export function buildShimSlashRuntime(): string {
 
 	function formatSlashValue(value) {
 		if (value === undefined || value === null) return "";
+		if (isStScriptClosure(value)) return "{: " + value.body + " :}";
 		if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
 			return String(value);
 		}
 		return JSON.stringify(value);
 	}
 	function parseSlashScalar(text) {
+		if (typeof text !== "string") return text;
+		var closure = parseClosureLiteral(text);
+		if (closure !== null) return closure;
 		if (text === "true") return true;
 		if (text === "false") return false;
 		if (text.length > 0 && !isNaN(Number(text))) return Number(text);
 		return text;
 	}
-	function splitSlashPipeline(script) {
-		var stages = [];
-		var current = "";
-		var quoted = false;
-		var passPipe = true;
-		for (var i = 0; i < script.length; i += 1) {
-			var ch = script[i];
-			if (ch === "\\" && i + 1 < script.length) {
-				current += ch + script[i + 1];
-				i += 1;
-				continue;
-			}
-			if (ch === '"') {
-				quoted = !quoted;
-				current += ch;
-				continue;
-			}
-			if (ch === "|" && !quoted) {
-				var nextIsBar = script[i + 1] === "|";
-				stages.push({ text: current.trim(), receivePipe: passPipe });
-				current = "";
-				passPipe = !nextIsBar;
-				if (nextIsBar) i += 1;
-				continue;
-			}
-			current += ch;
+	function resolveSlashVarScope(commandName, named) {
+		if (named && typeof named.scope === "string" && named.scope.length > 0) {
+			var opt = { type: named.scope };
+			if (named.message_id !== undefined) opt.message_id = named.message_id;
+			return opt;
 		}
-		if (quoted) throw new Error("指令引号未闭合");
-		if (current.trim().length > 0) {
-			stages.push({ text: current.trim(), receivePipe: passPipe });
-		}
-		return stages;
+		if (commandName.indexOf("global") >= 0) return { type: "global" };
+		return { type: "chat" };
 	}
-	function tokenizeSlashStage(text) {
-		var tokens = [];
-		var current = "";
-		var quoted = false;
-		var started = false;
-		for (var i = 0; i < text.length; i += 1) {
-			var ch = text[i];
-			if (ch === "\\" && i + 1 < text.length) {
-				current += text[i + 1];
-				started = true;
-				i += 1;
-				continue;
+
+	function findLorebookEntry(entries, target) {
+		var needle = String(target === undefined || target === null ? "" : target).trim();
+		if (!needle) return null;
+		for (var i = 0; i < entries.length; i += 1) {
+			var entry = entries[i];
+			if (!entry) continue;
+			if (String(entry.id) === needle || String(entry.uid) === needle || String(i) === needle) {
+				return entry;
 			}
-			if (ch === '"') {
-				quoted = !quoted;
-				started = true;
-				continue;
+			if (String(entry.name || "").trim() === needle || String(entry.comment || "").trim() === needle) {
+				return entry;
 			}
-			if (!quoted && /\s/.test(ch)) {
-				if (started) {
-					tokens.push(current);
-					current = "";
-					started = false;
-				}
-				continue;
-			}
-			current += ch;
-			started = true;
 		}
-		if (quoted) throw new Error("指令引号未闭合");
-		if (started) tokens.push(current);
-		return tokens;
+		return null;
 	}
-	function parseSlashStage(text, pipeValue) {
-		var expanded = text.replace(/\{\{pipe\}\}/gi, pipeValue);
-		var tokens = tokenizeSlashStage(expanded);
-		var cmdToken = tokens.shift();
-		if (!cmdToken) throw new Error("指令不能为空");
-		var cmdMatch = /^\/([A-Za-z0-9_-]+)$/.exec(cmdToken);
-		if (cmdMatch === null) {
-			throw new Error("只接受 / 开头的指令：" + cmdToken);
+
+	function readLoreField(entry, field) {
+		var f = String(field || "content").trim().toLowerCase();
+		if (f === "content") return String(entry.content || "");
+		if (f === "comment" || f === "name") return String(entry.name || entry.comment || "");
+		if (f === "key" || f === "keys" || f === "keywords") {
+			return Array.isArray(entry.keywords) ? entry.keywords.join(", ") : "";
 		}
-		var named = Object.create(null);
-		var unnamed = [];
-		for (var i = 0; i < tokens.length; i += 1) {
-			var tok = tokens[i];
-			var namedMatch = /^([A-Za-z_][\w-]*)=([\s\S]*)$/.exec(tok);
-			if (namedMatch !== null) {
-				named[namedMatch[1].toLowerCase()] = namedMatch[2];
-			} else {
-				unnamed.push(tok);
-			}
-		}
-		return {
-			name: cmdMatch[1].toLowerCase(),
-			named: named,
-			unnamed: unnamed
-		};
+		if (f === "disable" || f === "disabled") return String(Boolean(entry.disabled));
+		if (f === "constant") return String(Boolean(entry.constant));
+		if (f === "uid" || f === "id") return String(entry.id || entry.uid || "");
+		return entry[f] !== undefined ? formatSlashValue(entry[f]) : "";
 	}
-	function executeSlashStage(stageText, pipe) {
-		var stage = parseSlashStage(stageText, pipe);
+
+	function runClosureBody(closureOrText, pipe, parentFrame, depth) {
+		var body = isStScriptClosure(closureOrText)
+			? closureOrText.body
+			: String(closureOrText || "").trim();
+		var parsed = parseClosureLiteral(body);
+		if (parsed !== null) body = parsed.body;
+		if (!body) return Promise.resolve(pipe);
+		if (depth >= STSCRIPT_MAX_CALL_DEPTH) {
+			return Promise.reject(new Error("STScript 闭包嵌套深度超过上限（" + STSCRIPT_MAX_CALL_DEPTH + "）"));
+		}
+		return executeSlashPipeline(body, pipe, createStScriptFrame(parentFrame), depth + 1);
+	}
+
+	function executeSlashStage(stageText, pipe, frame, depth) {
+		var stage = parseSlashStage(stageText, pipe, frame);
 		var name = stage.name;
 		var named = stage.named;
 		var rawArg = stage.unnamed.join(" ");
 		var argument = rawArg.length > 0 ? rawArg : pipe;
 
+		if (stage.isClosureCall) {
+			var closureTarget = readStScriptVar(frame, name);
+			if (!isStScriptClosure(closureTarget)) {
+				return Promise.reject(new Error("未找到可执行的 STScript 闭包：/:" + name));
+			}
+			return runClosureBody(closureTarget, argument, frame, depth);
+		}
+		if (name === "let") {
+			var letKey = named.key;
+			var letValRaw;
+			if (letKey) {
+				letValRaw = rawArg.length > 0 ? rawArg : pipe;
+			} else if (stage.unnamed.length >= 2) {
+				letKey = stage.unnamed[0];
+				letValRaw = stage.unnamed.slice(1).join(" ");
+			} else if (stage.unnamed.length === 1) {
+				letKey = stage.unnamed[0];
+				letValRaw = pipe;
+			} else {
+				var namedKeys = Object.keys(named);
+				if (namedKeys.length > 0) {
+					letKey = namedKeys[0];
+					letValRaw = named[letKey];
+				}
+			}
+			if (!letKey) return Promise.reject(new Error("/let 需要变量名"));
+			var letVal = parseSlashScalar(letValRaw);
+			writeStScriptLet(frame, letKey, letVal);
+			return Promise.resolve(formatSlashValue(letVal));
+		}
+		if (name === "var") {
+			var varKey = named.key;
+			var hasExplicitValue = false;
+			var varValRaw = "";
+			if (varKey) {
+				if (rawArg.length > 0) {
+					hasExplicitValue = true;
+					varValRaw = rawArg;
+				}
+			} else if (stage.unnamed.length >= 2) {
+				varKey = stage.unnamed[0];
+				varValRaw = stage.unnamed.slice(1).join(" ");
+				hasExplicitValue = true;
+			} else if (stage.unnamed.length === 1) {
+				varKey = stage.unnamed[0];
+			} else {
+				var varNamedKeys = Object.keys(named).filter(function (k) { return k !== "index"; });
+				if (varNamedKeys.length > 0) {
+					varKey = varNamedKeys[0];
+					varValRaw = named[varKey];
+					hasExplicitValue = true;
+				}
+			}
+			if (!varKey) return Promise.reject(new Error("/var 需要变量名"));
+			if (hasExplicitValue) {
+				var nextVarVal = parseSlashScalar(varValRaw);
+				writeStScriptVar(frame, varKey, nextVarVal);
+				return Promise.resolve(formatSlashValue(nextVarVal));
+			}
+			return Promise.resolve(formatSlashValue(readStScriptVar(frame, varKey)));
+		}
+		if (name === "run") {
+			var runTarget = stage.unnamed[0] || argument;
+			var inlineClosure = parseClosureLiteral(runTarget);
+			if (inlineClosure !== null) {
+				return runClosureBody(inlineClosure, pipe, frame, depth);
+			}
+			var storedClosure = readStScriptVar(frame, runTarget.trim());
+			if (isStScriptClosure(storedClosure)) {
+				return runClosureBody(storedClosure, pipe, frame, depth);
+			}
+			return Promise.reject(new Error("/run 目标不是合法闭包：" + runTarget));
+		}
+		if (name === "if") {
+			var thenToken = "";
+			for (var ui = stage.unnamed.length - 1; ui >= 0; ui -= 1) {
+				if (parseClosureLiteral(stage.unnamed[ui]) !== null) {
+					thenToken = stage.unnamed[ui];
+					break;
+				}
+			}
+			var elseToken = named.else || "";
+			var leftRaw = named.left !== undefined ? named.left : (stage.unnamed.length >= 2 ? stage.unnamed[0] : pipe);
+			var rightRaw = named.right !== undefined ? named.right : (stage.unnamed.length >= 4 ? stage.unnamed[2] : "");
+			var ruleRaw = named.rule !== undefined ? named.rule : (stage.unnamed.length >= 4 ? stage.unnamed[1] : (named.right !== undefined ? "eq" : "truthy"));
+			var condPass;
+			if (ruleRaw === "truthy" && named.right === undefined && stage.unnamed.length < 4) {
+				var singleVal = resolveConditionOperand(leftRaw, frame);
+				condPass = Boolean(singleVal) && singleVal !== "false" && singleVal !== "0";
+			} else {
+				condPass = evaluateStScriptCondition(
+					resolveConditionOperand(leftRaw, frame),
+					resolveConditionOperand(rightRaw, frame),
+					ruleRaw
+				);
+			}
+			if (condPass) {
+				return thenToken ? runClosureBody(thenToken, pipe, frame, depth) : Promise.resolve(pipe);
+			}
+			return elseToken ? runClosureBody(elseToken, pipe, frame, depth) : Promise.resolve(pipe);
+		}
+		if (name === "while") {
+			var loopBodyToken = "";
+			for (var wi = stage.unnamed.length - 1; wi >= 0; wi -= 1) {
+				if (parseClosureLiteral(stage.unnamed[wi]) !== null) {
+					loopBodyToken = stage.unnamed[wi];
+					break;
+				}
+			}
+			if (!loopBodyToken) return Promise.reject(new Error("/while 缺少循环体闭包 {: :}"));
+			var maxIter = STSCRIPT_MAX_WHILE_ITERATIONS;
+			if (named.max && !isNaN(Number(named.max))) {
+				maxIter = Math.max(1, Math.min(STSCRIPT_HARD_WHILE_LIMIT, Math.floor(Number(named.max))));
+			}
+			// 保留原始未展开的 left/right 表达式以便每轮循环重新读取变化后的变量。
+			var rawWhileTokens = tokenizeSlashStage(stageText);
+			var rawLeft = named.left;
+			var rawRight = named.right;
+			for (var rt = 1; rt < rawWhileTokens.length; rt += 1) {
+				var rtok = rawWhileTokens[rt];
+				if (rtok.indexOf("left=") === 0) rawLeft = rtok.slice(5);
+				else if (rtok.indexOf("right=") === 0) rawRight = rtok.slice(6);
+			}
+			var whileRule = named.rule || "eq";
+			var iterCount = 0;
+			var currentPipe = pipe;
+			var stepWhile = function () {
+				var pass = evaluateStScriptCondition(
+					resolveConditionOperand(rawLeft, frame),
+					resolveConditionOperand(rawRight, frame),
+					whileRule
+				);
+				if (!pass) return Promise.resolve(currentPipe);
+				if (iterCount >= maxIter) {
+					return Promise.reject(new Error("/while 循环次数超过安全上限（" + maxIter + "）"));
+				}
+				iterCount += 1;
+				return runClosureBody(loopBodyToken, currentPipe, frame, depth).then(function (res) {
+					currentPipe = res;
+					return stepWhile();
+				});
+			};
+			return stepWhile();
+		}
+		if (name === "getwi" || name === "getlorebookentry") {
+			var wiTarget = named.uid || named.name || (stage.unnamed.length >= 2 ? stage.unnamed[1] : stage.unnamed[0]) || argument;
+			var wiField = named.field || "content";
+			if (!wiTarget) return Promise.reject(new Error("/" + name + " 需要条目 UID 或名称"));
+			var loadList = (window.dramaticerBridge && typeof window.dramaticerBridge.readLore === "function")
+				? getLorebookEntries()
+				: Promise.resolve(loreCache.map(toWorldbookEntry));
+			return loadList.then(function (entries) {
+				var hit = findLorebookEntry(entries, wiTarget);
+				return hit ? readLoreField(hit, wiField) : "";
+			});
+		}
+		if (name === "setwi" || name === "setlorebookentry") {
+			var setTarget = named.uid || named.name || (stage.unnamed.length >= 2 ? stage.unnamed[0] : "");
+			var setField = String(named.field || "content").trim().toLowerCase();
+			var setWiValue = named.value !== undefined
+				? named.value
+				: (named.uid || named.name ? argument : stage.unnamed.slice(1).join(" "));
+			if (!setTarget) return Promise.reject(new Error("/" + name + " 需要条目 UID 或名称"));
+			var readBefore = (window.dramaticerBridge && typeof window.dramaticerBridge.readLore === "function")
+				? getLorebookEntries()
+				: Promise.resolve(loreCache.map(toWorldbookEntry));
+			return readBefore.then(function (entries) {
+				var hit = findLorebookEntry(entries, setTarget);
+				var mutation = hit ? { id: String(hit.id) } : { name: String(setTarget) };
+				if (setField === "content") mutation.content = String(setWiValue);
+				else if (setField === "comment" || setField === "name") mutation.name = String(setWiValue);
+				else if (setField === "key" || setField === "keys" || setField === "keywords") {
+					mutation.keywords = String(setWiValue).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+				} else if (setField === "disable" || setField === "disabled") {
+					mutation.disabled = setWiValue === "true" || setWiValue === "1";
+				} else if (setField === "constant") {
+					mutation.constant = setWiValue === "true" || setWiValue === "1";
+				} else {
+					mutation.content = String(setWiValue);
+				}
+				return setLorebookEntries([mutation]).then(function () {
+					return String(setWiValue);
+				});
+			});
+		}
 		if (name === "setvar" || name === "setchatvar" || name === "setglobalvar") {
 			var setKey = named.key;
 			var setVal = argument;
@@ -207,25 +356,26 @@ export function buildShimSlashRuntime(): string {
 				setVal = stage.unnamed.slice(1).join(" ");
 			}
 			if (!setKey) return Promise.reject(new Error("/" + name + " 需要参数 key"));
-			insertOrAssignVariable(setKey, setVal);
+			insertOrAssignVariable(setKey, setVal, resolveSlashVarScope(name, named));
 			return Promise.resolve(setVal);
 		}
 		if (name === "getvar" || name === "getchatvar" || name === "getglobalvar") {
 			var getKey = named.key || argument;
 			if (!getKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
-			return Promise.resolve(formatSlashValue(getVariable(getKey)));
+			return Promise.resolve(formatSlashValue(getVariable(getKey, resolveSlashVarScope(name, named))));
 		}
 		if (
 			name === "addvar" || name === "addchatvar" || name === "addglobalvar" ||
 			name === "incvar" || name === "incchatvar" || name === "incglobalvar" ||
 			name === "decvar" || name === "decchatvar" || name === "decglobalvar"
 		) {
+			var scopeOpt = resolveSlashVarScope(name, named);
 			var isInc = name.indexOf("inc") === 0;
 			var isDec = name.indexOf("dec") === 0;
 			var addKey = isInc || isDec ? (named.key || argument) : (named.key || (stage.unnamed.length >= 2 ? stage.unnamed[0] : ""));
 			var deltaStr = isInc ? "1" : (isDec ? "-1" : (named.key ? argument : stage.unnamed.slice(1).join(" ")));
 			if (!addKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
-			var current = getVariable(addKey);
+			var current = getVariable(addKey, scopeOpt);
 			var added = parseSlashScalar(deltaStr);
 			var nextVal;
 			if (Array.isArray(current)) {
@@ -237,13 +387,13 @@ export function buildShimSlashRuntime(): string {
 					? formatSlashValue(current) + deltaStr
 					: baseNum + incNum;
 			}
-			insertOrAssignVariable(addKey, nextVal);
+			insertOrAssignVariable(addKey, nextVal, scopeOpt);
 			return Promise.resolve(formatSlashValue(nextVal));
 		}
 		if (name === "flushvar" || name === "flushchatvar" || name === "flushglobalvar") {
 			var flushKey = named.key || argument;
 			if (!flushKey) return Promise.reject(new Error("/" + name + " 需要变量名"));
-			deleteVariable(flushKey);
+			deleteVariable(flushKey, resolveSlashVarScope(name, named));
 			return Promise.resolve("");
 		}
 		if (name === "echo" || name === "pass" || name === "return") {
@@ -292,11 +442,13 @@ export function buildShimSlashRuntime(): string {
 			return Promise.resolve("");
 		}
 		if (name === "gen" || name === "genraw") {
-			if (argument.trim().length === 0) {
+			var promptContent = named.prompt || argument;
+			if (String(promptContent).trim().length === 0) {
 				return Promise.reject(new Error("/" + name + " 需要提示词内容"));
 			}
-			var genOpts = { prompt: argument };
+			var genOpts = { prompt: String(promptContent) };
 			if (named.system) genOpts.systemPrompt = named.system;
+			if (named.prefill) genOpts.prefill = named.prefill;
 			if (named.length && !isNaN(Number(named.length))) {
 				genOpts.maxTokens = Number(named.length);
 			}
@@ -326,11 +478,7 @@ export function buildShimSlashRuntime(): string {
 		}
 		return Promise.reject(new Error("不支持的指令：/" + name));
 	}
-	function triggerSlash(command) {
-		var text = String(command === null || command === undefined ? "" : command).trim();
-		if (text.length === 0) {
-			return Promise.reject(new Error("指令不能为空"));
-		}
+	function executeSlashPipeline(text, initialPipe, frame, depth) {
 		var stages;
 		try {
 			stages = splitSlashPipeline(text);
@@ -340,15 +488,22 @@ export function buildShimSlashRuntime(): string {
 		if (stages.length === 0) {
 			return Promise.reject(new Error("指令不能为空"));
 		}
-		var chain = Promise.resolve("");
+		var chain = Promise.resolve(initialPipe);
 		for (var i = 0; i < stages.length; i += 1) {
 			(function (entry) {
 				chain = chain.then(function (prevPipe) {
-					return executeSlashStage(entry.text, entry.receivePipe ? prevPipe : "");
+					return executeSlashStage(entry.text, entry.receivePipe ? prevPipe : "", frame, depth);
 				});
 			})(stages[i]);
 		}
 		return chain;
+	}
+	function triggerSlash(command) {
+		var text = String(command === null || command === undefined ? "" : command).trim();
+		if (text.length === 0) {
+			return Promise.reject(new Error("指令不能为空"));
+		}
+		return executeSlashPipeline(text, "", createStScriptFrame(null), 0);
 	}
 	function openImage(source) {
 		return callBridge("openImage", source);

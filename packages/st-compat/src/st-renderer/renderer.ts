@@ -180,6 +180,9 @@ export function createStCardFloorRenderer(
 					rendererId: id,
 					nodeId: input.nodeId,
 					characterName: config.characterName,
+					...(config.characterDescription !== undefined
+						? { characterDescription: config.characterDescription }
+						: {}),
 					...(options?.userName ? { userName: options.userName } : {}),
 					raw: input.raw,
 					mvu,

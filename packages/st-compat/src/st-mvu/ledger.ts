@@ -8,6 +8,7 @@ import {
 	isJsonObject,
 	mvuLedgerPath,
 } from "@dramaticer/core";
+import type { z } from "zod";
 import { type SnapshotDiff, diffSnapshots } from "../state-diff.js";
 import type {
 	MvuObjectSchemaNode,
@@ -15,10 +16,17 @@ import type {
 	MvuState,
 } from "./schema.js";
 import {
+	type ApplyMvuPatchOptions,
 	type MvuPatchOperation,
 	type MvuPatchRejection,
 	applyMvuPatch,
+	parseMvuUpdate,
 } from "./update.js";
+import {
+	DEFAULT_MVU_SCHEMA_KEY,
+	type MvuSchemaClampRecord,
+	getRegisteredMvuSchema,
+} from "./zod-schema.js";
 
 export const ST_MVU_PLUGIN_ID = "st-mvu";
 
@@ -44,12 +52,18 @@ export interface MvuLedgerSessionOptions {
 	/** initvar 或已保存的结构；台账没有 `mvu` 子树时这份数据作为初始值写入。 */
 	readonly state: MvuState;
 	readonly onTrace?: (entry: MvuLedgerTraceEntry) => void;
+	/** 可选 MVU v3 Zod Schema（支持范围夹紧与严格校验）。 */
+	readonly zodSchema?: z.ZodType;
+	readonly schemaKey?: string;
+	readonly clampRanges?: boolean;
 }
 
 export interface MvuLedgerApplyResult {
 	/** 应用成功的补丁操作数；被拒绝的操作没有写入。 */
 	readonly applied: number;
 	readonly rejected: readonly MvuPatchRejection[];
+	/** Zod 范围夹紧记录（未发生夹紧时为空数组）。 */
+	readonly clamps: readonly MvuSchemaClampRecord[];
 	/** 交给待结算视图的写入；提交前读取就能看到。 */
 	readonly writes: readonly PendingLedgerWrite[];
 	readonly trace: readonly MvuLedgerTraceEntry[];
@@ -62,6 +76,36 @@ export interface MvuLedgerCommitResult {
 	readonly trace: readonly MvuLedgerTraceEntry[];
 }
 
+export interface ParseMvuMessageInput {
+	readonly message: string;
+	readonly state: MvuState;
+	readonly zodSchema?: z.ZodType;
+	readonly schemaKey?: string;
+	readonly clampRanges?: boolean;
+	/** 提供受守台账会话或 story/store/node 上下文时，全部写入统一经由受守结算网关（守 I12/I4）。 */
+	readonly session?: MvuLedgerSession;
+	readonly ledger?: {
+		readonly store: StoryStore;
+		readonly storyId: string;
+		readonly nodeId: string;
+		readonly source?: "settler" | "import";
+		readonly onTrace?: (entry: MvuLedgerTraceEntry) => void;
+	};
+}
+
+export interface ParseMvuMessageResult {
+	readonly analysis: string | null;
+	readonly operations: readonly MvuPatchOperation[];
+	readonly parseIssues: readonly string[];
+	readonly applied: number;
+	readonly rejected: readonly MvuPatchRejection[];
+	readonly clamps: readonly MvuSchemaClampRecord[];
+	readonly data: JsonObject;
+	readonly schema: MvuObjectSchemaNode;
+	readonly options: MvuRootOptions;
+	readonly ledgerCommit?: MvuLedgerCommitResult;
+}
+
 /**
  * MVU 变量与台账 `mvu` 命名空间之间的会话：读台账、算补丁、先进入待结算视图，
  * 提交后以台账为准。变量不另存一份，持久事实只有台账。
@@ -70,10 +114,12 @@ export class MvuLedgerSession {
 	private schema: MvuObjectSchemaNode;
 	private readonly options: MvuRootOptions;
 	private readonly view: PendingLedgerView;
+	private readonly patchOptions: ApplyMvuPatchOptions;
 
 	private constructor(
 		view: PendingLedgerView,
 		state: MvuState,
+		patchOptions: ApplyMvuPatchOptions,
 		private readonly onTrace:
 			| ((entry: MvuLedgerTraceEntry) => void)
 			| undefined,
@@ -81,6 +127,7 @@ export class MvuLedgerSession {
 		this.view = view;
 		this.schema = state.schema;
 		this.options = state.options;
+		this.patchOptions = patchOptions;
 	}
 
 	/**
@@ -99,7 +146,23 @@ export class MvuLedgerSession {
 				);
 			}
 		}
-		return new MvuLedgerSession(view, options.state, options.onTrace);
+		const patchOptions: ApplyMvuPatchOptions = {
+			...(options.zodSchema !== undefined
+				? { zodSchema: options.zodSchema }
+				: {}),
+			...(options.schemaKey !== undefined
+				? { schemaKey: options.schemaKey }
+				: {}),
+			...(options.clampRanges !== undefined
+				? { clampRanges: options.clampRanges }
+				: {}),
+		};
+		return new MvuLedgerSession(
+			view,
+			options.state,
+			patchOptions,
+			options.onTrace,
+		);
 	}
 
 	/** 待结算值：台账快照叠加尚未提交的写入。脚本读到自己刚写下的值。 */
@@ -112,16 +175,28 @@ export class MvuLedgerSession {
 		return value;
 	}
 
+	readSchema(): MvuObjectSchemaNode {
+		return this.schema;
+	}
+
 	pending(): readonly PendingLedgerWrite[] {
 		return this.view.pending();
 	}
 
-	/** 执行一批 JSONPatch；每条操作单独校验，失败只拒绝该条。 */
-	apply(operations: readonly MvuPatchOperation[]): MvuLedgerApplyResult {
+	/** 执行一批 JSONPatch；每条操作单独校验（含可选 Zod v3 范围夹紧），失败只拒绝该条。 */
+	apply(
+		operations: readonly MvuPatchOperation[],
+		overrideOptions?: ApplyMvuPatchOptions,
+	): MvuLedgerApplyResult {
 		const before = this.read();
+		const mergedOptions: ApplyMvuPatchOptions = {
+			...this.patchOptions,
+			...overrideOptions,
+		};
 		const result = applyMvuPatch(
 			{ data: before, schema: this.schema, options: this.options },
 			operations,
+			mergedOptions,
 		);
 		const writes = diffSnapshots(before, result.data).map(toWrite);
 		const outcome = this.view.stage(writes, "settler");
@@ -152,6 +227,7 @@ export class MvuLedgerSession {
 		return {
 			applied: result.applied,
 			rejected: result.rejected,
+			clamps: result.clamps ?? [],
 			writes: outcome.accepted,
 			trace,
 		};
@@ -202,6 +278,88 @@ export class MvuLedgerSession {
 			trace,
 		};
 	}
+}
+
+/**
+ * MVU v2/v3 消息解析与结算统一入口（对应 `Mvu.parseMessage`）：
+ * - 解析 `<UpdateVariable>` / `<JSONPatch>` / v1 表达式（解析错误显式进入 `parseIssues`，绝不静默吞错）；
+ * - 若显式传入或已通过 `registerMvuSchema` 注册 Zod Schema，则执行范围夹紧与严格 Zod 校验；
+ * - 若传入 `session` 或 `ledger`，所有写入严格通过 `MvuLedgerSession` 受守台账网关落盘（守 I12/I4）。
+ */
+export function parseMvuMessage(
+	input: ParseMvuMessageInput,
+): ParseMvuMessageResult {
+	const parsed = parseMvuUpdate(input.message);
+	const resolvedKey = input.schemaKey ?? DEFAULT_MVU_SCHEMA_KEY;
+	const registered =
+		input.zodSchema === undefined ? getRegisteredMvuSchema(resolvedKey) : null;
+	const patchOptions: ApplyMvuPatchOptions = {
+		...(input.zodSchema !== undefined
+			? { zodSchema: input.zodSchema }
+			: registered !== null
+				? { zodSchema: registered.schema }
+				: {}),
+		...(input.clampRanges !== undefined
+			? { clampRanges: input.clampRanges }
+			: registered !== null
+				? { clampRanges: registered.clampRanges }
+				: {}),
+	};
+
+	if (input.session !== undefined) {
+		const applied = input.session.apply(parsed.operations, patchOptions);
+		return {
+			analysis: parsed.analysis,
+			operations: parsed.operations,
+			parseIssues: parsed.issues,
+			applied: applied.applied,
+			rejected: applied.rejected,
+			clamps: applied.clamps,
+			data: input.session.read(),
+			schema: input.session.readSchema(),
+			options: input.state.options,
+		};
+	}
+
+	if (input.ledger !== undefined) {
+		const session = MvuLedgerSession.open({
+			store: input.ledger.store,
+			nodeId: input.ledger.nodeId,
+			state: input.state,
+			...patchOptions,
+			...(input.ledger.onTrace ? { onTrace: input.ledger.onTrace } : {}),
+		});
+		const applied = session.apply(parsed.operations, patchOptions);
+		const ledgerCommit = session.commit({
+			storyId: input.ledger.storyId,
+			...(input.ledger.source ? { source: input.ledger.source } : {}),
+		});
+		return {
+			analysis: parsed.analysis,
+			operations: parsed.operations,
+			parseIssues: parsed.issues,
+			applied: applied.applied,
+			rejected: applied.rejected,
+			clamps: applied.clamps,
+			data: session.read(),
+			schema: session.readSchema(),
+			options: input.state.options,
+			ledgerCommit,
+		};
+	}
+
+	const patched = applyMvuPatch(input.state, parsed.operations, patchOptions);
+	return {
+		analysis: parsed.analysis,
+		operations: parsed.operations,
+		parseIssues: parsed.issues,
+		applied: patched.applied,
+		rejected: patched.rejected,
+		clamps: patched.clamps ?? [],
+		data: patched.data,
+		schema: patched.schema,
+		options: patched.options,
+	};
 }
 
 function toWrite(diff: SnapshotDiff): PendingLedgerWrite {

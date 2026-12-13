@@ -73,13 +73,32 @@ export function buildShimChatRuntime(): string {
 			enumerable: true,
 			configurable: true,
 			get: function () {
+				var swipeIdx = item.swipe_id || 0;
+				var slotVars = getVariables({
+					type: "message",
+					message_id: msgId,
+					swipe_id: swipeIdx,
+					node_id: item.nodeId || ""
+				});
 				if (!Array.isArray(messageVarsCache[key])) {
-					messageVarsCache[key] = [clone(local)];
+					messageVarsCache[key] = [];
 				}
+				messageVarsCache[key][swipeIdx] = slotVars;
 				return messageVarsCache[key];
 			},
 			set: function (val) {
-				if (Array.isArray(val)) messageVarsCache[key] = val;
+				if (Array.isArray(val)) {
+					messageVarsCache[key] = val;
+					var swipeIdx = item.swipe_id || 0;
+					if (isObject(val[swipeIdx])) {
+						replaceVariables(val[swipeIdx], {
+							type: "message",
+							message_id: msgId,
+							swipe_id: swipeIdx,
+							node_id: item.nodeId || ""
+						});
+					}
+				}
 			}
 		});
 		return msgObj;

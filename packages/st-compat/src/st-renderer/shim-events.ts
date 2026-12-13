@@ -197,7 +197,7 @@ export function buildShimHostMessageListenerRuntime(): string {
 			if (evtName === "state:changed" && isObject(payload)) {
 				var mvuUpdated = false;
 				if (isObject(payload.mvu)) {
-					local = clone(payload.mvu);
+					syncChatScopeFromMvu(payload.mvu);
 					mvuUpdated = true;
 				}
 				if (isObject(payload.nativeState)) nativeView = deepFreeze(clone(payload.nativeState));

@@ -30,6 +30,10 @@ import type {
 	SandboxScriptButton,
 	SandboxStorageSnapshot,
 } from "./story-sandbox-sync";
+import {
+	THIN_SURFACE_LIVE_LIMIT,
+	ThinSurfaceLruPool,
+} from "./surface-lru-pool";
 
 export {
 	type StorySandboxOpenMode,
@@ -56,6 +60,7 @@ export interface StorySandboxHostContextValue {
 	readonly inlineSlotElement: HTMLElement | null;
 	readonly storageSnapshot: SandboxStorageSnapshot | null;
 	readonly eventBus: StorySandboxEventBus;
+	readonly surfacePool: ThinSurfaceLruPool;
 	readonly reloadTick: number;
 	readonly openHost: (overlayId?: string, mode?: StorySandboxViewMode) => void;
 	readonly closeHost: () => void;
@@ -86,6 +91,9 @@ export interface StorySandboxHostContextValue {
 }
 
 const DEFAULT_BUS = new StorySandboxEventBus();
+const DEFAULT_SURFACE_POOL = new ThinSurfaceLruPool({
+	capacity: THIN_SURFACE_LIVE_LIMIT,
+});
 
 export const StorySandboxHostContext =
 	createContext<StorySandboxHostContextValue>({
@@ -103,6 +111,7 @@ export const StorySandboxHostContext =
 		inlineSlotElement: null,
 		storageSnapshot: null,
 		eventBus: DEFAULT_BUS,
+		surfacePool: DEFAULT_SURFACE_POOL,
 		reloadTick: 0,
 		openHost: () => {},
 		closeHost: () => {},
@@ -166,6 +175,10 @@ function CoreStorySandboxContextProvider({
 	const [storageSnapshot, setStorageSnapshot] =
 		useState<SandboxStorageSnapshot | null>(null);
 	const eventBus = useMemo(() => new StorySandboxEventBus(), []);
+	const surfacePool = useMemo(
+		() => new ThinSurfaceLruPool({ capacity: THIN_SURFACE_LIVE_LIMIT }),
+		[],
+	);
 
 	const registerInlineSlotElement = useCallback(
 		(nodeId: string, el: HTMLElement | null) => {
@@ -218,7 +231,8 @@ function CoreStorySandboxContextProvider({
 		setStorageSnapshot(null);
 		pausedSplitRef.current = false;
 		eventBus.clear();
-	}, [storyId, eventBus]);
+		surfacePool.clear();
+	}, [storyId, eventBus, surfacePool]);
 
 	// 离开故事正文页（切去记忆/走向/设定/设置）时自动暂存并收起分屏，避免右侧固定面板遮挡子页；回到正文页时无缝恢复。
 	useEffect(() => {
@@ -397,6 +411,7 @@ function CoreStorySandboxContextProvider({
 			inlineSlotElement,
 			storageSnapshot,
 			eventBus,
+			surfacePool,
 			reloadTick,
 			openHost,
 			closeHost,
@@ -433,6 +448,7 @@ function CoreStorySandboxContextProvider({
 			inlineSlotElement,
 			storageSnapshot,
 			eventBus,
+			surfacePool,
 			reloadTick,
 			openHost,
 			closeHost,

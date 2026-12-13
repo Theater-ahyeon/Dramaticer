@@ -73,6 +73,11 @@ export type FloorSandboxMessage =
 	| {
 			readonly kind: "floating-widgets";
 			readonly widgets: readonly SandboxFloatingWidget[];
+	  }
+	| {
+			readonly kind: "snapshot";
+			readonly html: string;
+			readonly height: number;
 	  };
 
 function jsonByteLength(value: unknown): number {
@@ -149,6 +154,7 @@ export function parseFloorSandboxMessage(
 		readonly buttons?: unknown;
 		readonly slots?: unknown;
 		readonly widgets?: unknown;
+		readonly html?: unknown;
 	};
 	switch (message.type) {
 		case "floor:ready":
@@ -414,6 +420,21 @@ export function parseFloorSandboxMessage(
 				});
 			}
 			return { kind: "floating-widgets", widgets };
+		}
+		case "floor:snapshot": {
+			const html = typeof message.html === "string" ? message.html : "";
+			if (html.length === 0 || html.length > MAX_SANDBOX_BRIDGE_JSON_BYTES) {
+				return null;
+			}
+			const rawH =
+				typeof message.height === "number" && Number.isFinite(message.height)
+					? message.height
+					: 240;
+			return {
+				kind: "snapshot",
+				html,
+				height: clampSandboxHeight(rawH),
+			};
 		}
 		default:
 			return null;

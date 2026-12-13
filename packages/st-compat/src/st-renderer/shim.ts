@@ -20,6 +20,7 @@ import {
 	buildShimStContextRuntime,
 } from "./shim-st-context.js";
 import { buildShimStorageRuntime } from "./shim-storage.js";
+import { buildShimStScriptRuntime } from "./shim-stscript.js";
 
 export { rewriteStCompatParentRefs } from "./parent-rewrite.js";
 export {
@@ -90,6 +91,13 @@ export interface StCardUiScriptInput {
 	readonly ejsActive?: boolean;
 	readonly mvuActive?: boolean;
 	readonly worldbookName?: string;
+	readonly presetName?: string;
+	readonly presetPrompts?: readonly JsonValue[];
+	readonly presetExtensions?: JsonValue;
+	readonly characterDescription?: string;
+	readonly globalVariables?: JsonValue;
+	readonly characterVariables?: JsonValue;
+	readonly messageVariables?: Readonly<Record<string, JsonValue>>;
 	readonly cardScriptsMeta?: readonly {
 		readonly id: string;
 		readonly name: string;
@@ -155,6 +163,19 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		ejsActive: input.ejsActive === true,
 		mvuActive: input.mvuActive === true,
 		worldbookName: input.worldbookName ?? "",
+		presetName: input.presetName ?? "",
+		presetPrompts: input.presetPrompts ?? [],
+		presetExtensions: input.presetExtensions ?? {},
+		characterDescription: input.characterDescription ?? "",
+		...(input.globalVariables !== undefined
+			? { globalVariables: input.globalVariables }
+			: {}),
+		...(input.characterVariables !== undefined
+			? { characterVariables: input.characterVariables }
+			: {}),
+		...(input.messageVariables !== undefined
+			? { messageVariables: input.messageVariables }
+			: {}),
 		cardScriptsMeta: input.cardScriptsMeta ?? [],
 	}).replaceAll("<", "\\u003c");
 	const scriptsJson = JSON.stringify(
@@ -171,28 +192,69 @@ export function buildStCardUiScript(input: StCardUiScriptInput): string {
 		}),
 	).replaceAll("<", "\\u003c");
 
+	const compactLineOutsideQuotes = (line: string): string => {
+		if (line.includes("/")) return line;
+		let out = "";
+		let quote: string | null = null;
+		let seg = "";
+		const flushSeg = () => {
+			if (seg.length === 0) return;
+			out += seg
+				.replace(/[ \t]*([{}()[\];,])[ \t]*/g, "$1")
+				.replace(/[ \t]*(===|!==|&&|\|\||<=|>=|==|!=|=|\?|:)[ \t]*/g, "$1");
+			seg = "";
+		};
+		for (let i = 0; i < line.length; i += 1) {
+			const ch = line[i] as string;
+			if (quote !== null) {
+				out += ch;
+				if (ch === "\\" && i + 1 < line.length) {
+					i += 1;
+					out += line[i] as string;
+				} else if (ch === quote) {
+					quote = null;
+				}
+			} else if (ch === '"' || ch === "'") {
+				flushSeg();
+				quote = ch;
+				out += ch;
+			} else {
+				seg += ch;
+			}
+		}
+		flushSeg();
+		return out;
+	};
+
+	const compactStatic = (code: string): string =>
+		code
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0 && !line.startsWith("//"))
+			.map(compactLineOutsideQuotes)
+			.join("\n");
+
+	const storagePart = compactStatic(
+		buildShimStorageRuntime("__ST_BOOTSTRAP_PAYLOAD__"),
+	).replace("__ST_BOOTSTRAP_PAYLOAD__", () => bootstrap);
+	const runnerPart = compactStatic(
+		buildShimScriptRunnerRuntime("__ST_SCRIPTS_PAYLOAD__"),
+	).replace("__ST_SCRIPTS_PAYLOAD__", () => scriptsJson);
+
 	return [
 		"(function () {",
-		buildShimStorageRuntime(bootstrap),
-		"",
-		buildShimEventsRuntime(),
-		"",
-		buildShimChatRuntime(),
-		"",
-		buildShimLoreRuntime(),
-		"",
-		buildShimSlashRuntime(),
-		buildShimHostGlobalsRuntime(),
-		"",
-		buildShimStContextRuntime(),
-		"",
-		buildShimHostMessageListenerRuntime(),
-		"",
-		buildShimApiExportRuntime(),
-		"",
-		buildShimParentProxyRuntime(),
-		"",
-		buildShimScriptRunnerRuntime(scriptsJson),
+		storagePart,
+		compactStatic(buildShimEventsRuntime()),
+		compactStatic(buildShimChatRuntime()),
+		compactStatic(buildShimLoreRuntime()),
+		compactStatic(buildShimStScriptRuntime()),
+		compactStatic(buildShimSlashRuntime()),
+		compactStatic(buildShimHostGlobalsRuntime()),
+		compactStatic(buildShimStContextRuntime()),
+		compactStatic(buildShimHostMessageListenerRuntime()),
+		compactStatic(buildShimApiExportRuntime()),
+		compactStatic(buildShimParentProxyRuntime()),
+		runnerPart,
 		"})();",
 	].join("\n");
 }
