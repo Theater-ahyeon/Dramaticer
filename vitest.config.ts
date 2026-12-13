@@ -58,7 +58,30 @@ export default defineConfig({
 		maxWorkers: 8,
 		setupFiles: [resolve(import.meta.dirname, "vitest.setup.ts")],
 		projects: [
-			{ extends: true, test: { name: "unit", exclude: evalTests } },
+			{
+				extends: true,
+				test: {
+					name: "unit",
+					exclude: [...evalTests, "packages/web/test/**"],
+				},
+			},
+			{
+				extends: true,
+				test: {
+					name: "unit-web",
+					include: ["packages/web/test/**/*.test.{ts,tsx}"],
+					environment: "happy-dom",
+					setupFiles: [
+						resolve(import.meta.dirname, "vitest.setup.ts"),
+						resolve(import.meta.dirname, "packages/web/vitest.setup.ts"),
+					],
+					server: {
+						deps: {
+							external: [/@dramaticer\/core/, /packages[/\\]core[/\\]dist/],
+						},
+					},
+				},
+			},
 			{ extends: true, test: { name: "eval", include: evalTests } },
 		],
 	},

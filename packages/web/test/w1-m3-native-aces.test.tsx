@@ -10,8 +10,7 @@ import {
 	type StoryStagePanelsResponse,
 	type WorldCodexView,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../src/api";
@@ -31,115 +30,6 @@ import {
 	usePlayAces,
 } from "../src/shell/next-play-aces";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/stories/s-1" },
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function byTestId(root: MiniNode, testId: string): MiniElement {
-	const walk = (node: MiniNode): MiniElement | null => {
-		if (
-			node instanceof MiniElement &&
-			node.getAttribute("data-testid") === testId
-		) {
-			return node;
-		}
-		for (const child of node.childNodes) {
-			const hit = walk(child);
-			if (hit) return hit;
-		}
-		return null;
-	};
-	const found = walk(root);
-	if (!found) throw new Error(`找不到元素 data-testid="${testId}"`);
-	return found;
-}
-
-function reactProps(el: MiniElement): Record<string, unknown> {
-	for (const key of Object.keys(el)) {
-		if (key.startsWith("__reactProps$")) {
-			return (
-				(el as unknown as Record<string, Record<string, unknown>>)[key] ?? {}
-			);
-		}
-	}
-	return {};
-}
-
-async function clickEl(el: MiniElement): Promise<void> {
-	await act(async () => {
-		const onClick = reactProps(el).onClick as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onClick) {
-			onClick({
-				target: el,
-				currentTarget: el,
-				preventDefault: () => {},
-				stopPropagation: () => {},
-			});
-		} else {
-			el.dispatchEvent({ type: "click" });
-		}
-		await Promise.resolve();
-		await Promise.resolve();
-	});
-}
-
-async function changeEl(el: MiniElement, value: string): Promise<void> {
-	await act(async () => {
-		el.value = value;
-		const onChange = reactProps(el).onChange as
-			| ((e: unknown) => void)
-			| undefined;
-		if (onChange) {
-			onChange({ target: el, currentTarget: el });
-		}
-		await Promise.resolve();
-	});
-}
 
 const SAMPLE_MEMORY: StoryMemoryView = {
 	storyId: "s-1",
@@ -471,34 +361,27 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 	});
 
 	it("Ace 1a：NextLedgerPanel 支持内联新增、修改、锁定/解锁与 expectedEditRevision CAS 409 冲突刷新", async () => {
-		const env = installMiniDom();
 		const updateSpy = vi
 			.spyOn(api, "updateMemoryState")
 			.mockResolvedValue({ ok: true });
 		const refreshSpy = vi.fn().mockResolvedValue(undefined);
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<NextLedgerPanel
+					storyId="s-1"
+					memory={SAMPLE_MEMORY}
+					onRefreshMemory={refreshSpy}
+				/>
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextLedgerPanel
-							storyId="s-1"
-							memory={SAMPLE_MEMORY}
-							onRefreshMemory={refreshSpy}
-						/>
-					</ToastProvider>,
-				);
-			});
-
-			const locTarget = JSON.stringify(["character", "沈青", "location"]);
-			// 1. 锁定状态项携带 expectedEditRevision: 4
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.ledgerLockBtnPrefix}${locTarget}`),
-			);
+		const locTarget = JSON.stringify(["character", "沈青", "location"]);
+		// 1. 锁定状态项携带 expectedEditRevision: 4
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.ledgerLockBtnPrefix}${locTarget}`),
+		);
+		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("s-1", {
 				path: ["character", "沈青", "location"],
 				value: "雾港茶馆",
@@ -506,75 +389,70 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 				expectedEditRevision: 4,
 			});
 			expect(refreshSpy).toHaveBeenCalledTimes(1);
+		});
 
-			// 2. 内联修改并保存锁定
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.ledgerEditBtnPrefix}${locTarget}`),
-			);
-			await changeEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.ledgerEditInputPrefix}${locTarget}`,
-				),
-				"码头仓库",
-			);
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.ledgerEditSavePrefix}${locTarget}`),
-			);
+		// 2. 内联修改并保存锁定
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.ledgerEditBtnPrefix}${locTarget}`),
+		);
+		fireEvent.change(
+			screen.getByTestId(`${NEXT_TESTIDS.ledgerEditInputPrefix}${locTarget}`),
+			{ target: { value: "码头仓库" } },
+		);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.ledgerEditSavePrefix}${locTarget}`),
+		);
+		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("s-1", {
 				path: ["character", "沈青", "location"],
 				value: "码头仓库",
 				locked: true,
 				expectedEditRevision: 4,
 			});
+		});
 
-			// 3. 新增状态项
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.ledgerAddPathInput),
-				"沈青.mood",
-			);
-			await changeEl(
-				byTestId(container, NEXT_TESTIDS.ledgerAddValueInput),
-				"警觉",
-			);
-			await clickEl(byTestId(container, NEXT_TESTIDS.ledgerAddSubmitBtn));
+		// 3. 新增状态项
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.ledgerAddPathInput), {
+			target: { value: "沈青.mood" },
+		});
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.ledgerAddValueInput), {
+			target: { value: "警觉" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.ledgerAddSubmitBtn));
+		await waitFor(() => {
 			expect(updateSpy).toHaveBeenCalledWith("s-1", {
 				path: ["character", "沈青", "mood"],
 				value: "警觉",
 				locked: true,
 				expectedEditRevision: 4,
 			});
+		});
 
-			// 4. 模拟 409 CAS 冲突，展示提示横幅并支持一键刷新
-			updateSpy.mockRejectedValueOnce(
-				new ApiError(409, {
-					code: "conflict",
-					message: "修订冲突",
-					details: {
-						code: "CAS_CONFLICT",
-						expectedRevision: 4,
-						actualRevision: 5,
-					},
-				}),
-			);
-			await clickEl(
-				byTestId(container, `${NEXT_TESTIDS.ledgerLockBtnPrefix}${locTarget}`),
-			);
-			const alertEl = byTestId(container, NEXT_TESTIDS.ledgerCasAlert);
-			expect(alertEl.textContent).toContain("刷新后重试");
+		// 4. 模拟 409 CAS 冲突，展示提示横幅并支持一键刷新
+		updateSpy.mockRejectedValueOnce(
+			new ApiError(409, {
+				code: "conflict",
+				message: "修订冲突",
+				details: {
+					code: "CAS_CONFLICT",
+					expectedRevision: 4,
+					actualRevision: 5,
+				},
+			}),
+		);
+		fireEvent.click(
+			screen.getByTestId(`${NEXT_TESTIDS.ledgerLockBtnPrefix}${locTarget}`),
+		);
+		const alertEl = await screen.findByTestId(NEXT_TESTIDS.ledgerCasAlert);
+		expect(alertEl.textContent).toContain("刷新后重试");
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.ledgerCasRefreshBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.ledgerCasRefreshBtn));
+		await waitFor(() => {
 			expect(refreshSpy).toHaveBeenCalledTimes(4);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 
 	it("Ace 1b：native.stage-panel HUD 零 iframe 渲染 5 类组件，停用时零请求零渲染", async () => {
-		const env = installMiniDom();
 		const panelSpy = vi
 			.spyOn(api, "getStoryStagePanel")
 			.mockResolvedValue(SAMPLE_STAGE_PANELS);
@@ -585,43 +463,28 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 		expect(disabledHtml).toBe("");
 		expect(panelSpy).not.toHaveBeenCalled();
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<NextStagePanelHud
+				storyId="s-1"
+				headNodeId="n-2"
+				enabled
+				defaultExpanded
+			/>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<NextStagePanelHud
-						storyId="s-1"
-						headNodeId="n-2"
-						enabled
-						defaultExpanded
-					/>,
-				);
-			});
-			await act(async () => {
-				await Promise.resolve();
-			});
-
+		const hud = await screen.findByTestId(NEXT_TESTIDS.stagePanelHud);
+		await waitFor(() => {
 			expect(panelSpy).toHaveBeenCalledWith("s-1", "n-2");
-			const hud = byTestId(container, NEXT_TESTIDS.stagePanelHud);
 			expect(hud.textContent).toContain("雾港茶馆");
 			expect(hud.textContent).toContain("65 / 100");
 			expect(hud.textContent).toContain("沈青");
 			expect(hud.textContent).toContain("青铜徽记");
 			expect(hud.textContent).toContain("互留三分余地");
-			expect(hud.textContent).not.toContain("<iframe");
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
+		expect(hud.querySelector("iframe")).toBeNull();
 	});
 
-	it("Ace 2：正文实体下划线悬停/点击触发认知悬浮卡，展示档案、人物关系网、秘密与错误认知", async () => {
-		const env = installMiniDom();
+	it("Ace 2：正文实体下划线悬停/点击触发认知悬浮卡，展示档案、人物关系网、秘密与错误认知", () => {
 		const matcher = compileEntityMatcher([
 			{ id: "e-shen", name: "沈青", kind: "character", aliases: ["沈老板"] },
 		]);
@@ -719,78 +582,45 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 		}
 		void AcesHarness;
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		const { container } = render(
+			<OverlayStackProvider>
+				<NextFloorRichContent
+					node={node}
+					entityMatcher={matcher}
+					entityUnderlines
+					onEntityClick={() => {}}
+					onEntityHover={hoverSpy}
+				/>
+				<NextPlayOverlayAcesSlot
+					quickCardDetail={detail}
+					onCloseQuickCard={() => {}}
+					onOpenMemory={() => {}}
+				/>
+			</OverlayStackProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<OverlayStackProvider>
-						<NextFloorRichContent
-							node={node}
-							entityMatcher={matcher}
-							entityUnderlines
-							onEntityClick={() => {}}
-							onEntityHover={hoverSpy}
-						/>
-						<NextPlayOverlayAcesSlot
-							quickCardDetail={detail}
-							onCloseQuickCard={() => {}}
-							onOpenMemory={() => {}}
-						/>
-					</OverlayStackProvider>,
-				);
-			});
+		const markBtn = container.querySelector(".next-entity-mark");
+		expect(markBtn).not.toBeNull();
+		fireEvent.mouseEnter(markBtn as Element, { clientX: 88, clientY: 140 });
+		expect(hoverSpy).toHaveBeenCalledWith(
+			expect.objectContaining({ entityId: "e-shen", entityName: "沈青" }),
+			{ x: 88, y: 140 },
+		);
 
-			const findMark = (cur: MiniNode): MiniElement | null => {
-				if (
-					cur instanceof MiniElement &&
-					cur.className.includes("next-entity-mark")
-				) {
-					return cur;
-				}
-				for (const child of cur.childNodes) {
-					const hit = findMark(child);
-					if (hit) return hit;
-				}
-				return null;
-			};
-			const markBtn = findMark(container);
-			expect(markBtn).not.toBeNull();
-			await act(async () => {
-				const onMouseEnter = reactProps(markBtn as MiniElement).onMouseEnter as
-					| ((e: unknown) => void)
-					| undefined;
-				onMouseEnter?.({ clientX: 88, clientY: 140 });
-			});
-			expect(hoverSpy).toHaveBeenCalledWith(
-				expect.objectContaining({ entityId: "e-shen", entityName: "沈青" }),
-				{ x: 88, y: 140 },
-			);
-
-			const card = byTestId(container, NEXT_TESTIDS.entityQuickCard);
-			expect(card.textContent).toContain("雾港茶馆掌柜");
-			expect(
-				byTestId(container, NEXT_TESTIDS.entityQuickCardRelations).textContent,
-			).toContain("陆星（试探与戒备）");
-			expect(
-				byTestId(container, NEXT_TESTIDS.entityQuickCardSecrets).textContent,
-			).toContain("青铜徽记实为船厂秘钥");
-			expect(
-				byTestId(container, NEXT_TESTIDS.entityQuickCardFalseBeliefs)
-					.textContent,
-			).toContain("以为旧航道海图早已焚毁于十年前的大火");
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		const card = screen.getByTestId(NEXT_TESTIDS.entityQuickCard);
+		expect(card.textContent).toContain("雾港茶馆掌柜");
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.entityQuickCardRelations).textContent,
+		).toContain("陆星（试探与戒备）");
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.entityQuickCardSecrets).textContent,
+		).toContain("青铜徽记实为船厂秘钥");
+		expect(
+			screen.getByTestId(NEXT_TESTIDS.entityQuickCardFalseBeliefs).textContent,
+		).toContain("以为旧航道海图早已焚毁于十年前的大火");
 	});
 
 	it("Ace 3：顶栏缓存微徽标 + CompiledTurnIR Prompt 检视器与 dropped 全文单轮补注", async () => {
-		const env = installMiniDom();
 		const nodes: readonly StoryPathNode[] = [
 			{
 				id: "n-2",
@@ -913,47 +743,38 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 			.spyOn(api, "cancelContextReinject")
 			.mockResolvedValue({ storyId: "s-1", items: [] });
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+		render(
+			<ToastProvider>
+				<NextTopbarCacheSlot
+					stats={stats}
+					isMobile={false}
+					onOpenInspector={openInspectorSpy}
+				/>
+				<NextPromptInspector storyId="s-1" nodeId="n-2" />
+			</ToastProvider>,
+		);
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<NextTopbarCacheSlot
-							stats={stats}
-							isMobile={false}
-							onOpenInspector={openInspectorSpy}
-						/>
-						<NextPromptInspector storyId="s-1" nodeId="n-2" />
-					</ToastProvider>,
-				);
-			});
-			await act(async () => {
-				await Promise.resolve();
-				await Promise.resolve();
-			});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.topbarCacheOpenBtn));
+		expect(openInspectorSpy).toHaveBeenCalledTimes(1);
 
-			await clickEl(byTestId(container, NEXT_TESTIDS.topbarCacheOpenBtn));
-			expect(openInspectorSpy).toHaveBeenCalledTimes(1);
-
+		await waitFor(() => {
 			expect(
-				byTestId(container, NEXT_TESTIDS.inspectorCacheSummary).textContent,
+				screen.getByTestId(NEXT_TESTIDS.inspectorCacheSummary).textContent,
 			).toContain("Cache Hit: 80% (4000/5000)");
 			expect(
-				byTestId(container, NEXT_TESTIDS.inspectorPrefixBoundary).textContent,
+				screen.getByTestId(NEXT_TESTIDS.inspectorPrefixBoundary).textContent,
 			).toContain("冷前缀边界");
 			expect(
-				byTestId(container, NEXT_TESTIDS.inspectorBlocksList).textContent,
+				screen.getByTestId(NEXT_TESTIDS.inspectorBlocksList).textContent,
 			).toContain("雾港群像设定全文");
+		});
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.inspectorReinjectBtnPrefix}lore:old-harbor`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.inspectorReinjectBtnPrefix}lore:old-harbor`,
+			),
+		);
+		await waitFor(() => {
 			expect(reinjectSpy).toHaveBeenCalledWith("s-1", {
 				label: "旧船厂档案",
 				segmentId: "lore:old-harbor",
@@ -962,24 +783,20 @@ describe("W1-M3 三大原生王牌（可写台账锁 + HUD / Codex 认知悬浮�
 					"【旧船厂档案】\n十年前的雾港船厂火灾案卷宗完整全文：真凶暗中转移了旧航道海图。",
 			});
 			expect(
-				byTestId(container, NEXT_TESTIDS.inspectorQueuedList).textContent,
+				screen.getByTestId(NEXT_TESTIDS.inspectorQueuedList).textContent,
 			).toContain("旧船厂档案");
+		});
 
-			await clickEl(
-				byTestId(
-					container,
-					`${NEXT_TESTIDS.inspectorCancelReinjectPrefix}seg:lore:old-harbor`,
-				),
-			);
+		fireEvent.click(
+			screen.getByTestId(
+				`${NEXT_TESTIDS.inspectorCancelReinjectPrefix}seg:lore:old-harbor`,
+			),
+		);
+		await waitFor(() => {
 			expect(cancelReinjectSpy).toHaveBeenCalledWith(
 				"s-1",
 				"seg:lore:old-harbor",
 			);
-		} finally {
-			await act(async () => {
-				root.unmount();
-			});
-			env.restore();
-		}
+		});
 	});
 });
