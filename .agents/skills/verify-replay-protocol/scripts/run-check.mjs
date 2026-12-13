@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "de296ee20c6d0396ba3b9a930c6352de63338216";
+export const SYNC_COMMIT = "549df051d5c2e28f5fafe4bf3db208d1d066f9b7";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -37,7 +37,7 @@ export const COVERED_FILES = {
 	"packages/core/src/store/repos/replay.ts":
 		"55796af6a4be2b54f884523e66a8a390f995702376a21a8580df916325d3c703",
 	"packages/core/src/store/repos/story-purge.ts":
-		"363e7789991a7b6e205ba2e42415124fca64cb1ec46c2d013754014cb0fc6ab5",
+		"af9b8b0ab5cb6da3ab09adf9a9eb009e4034c24735d082b2c233ce4062534af6",
 	"packages/core/src/edits/index.ts":
 		"ae6f75da47e281e76fe779f9d721d491137aa74a63e70f2105e35e50949e9ecf",
 	"packages/core/src/background/drain.ts":
@@ -47,19 +47,19 @@ export const COVERED_FILES = {
 	"packages/server/src/memory-state-write.ts":
 		"a80a6545900be54c2122fa5bface3b06d9fa45183f4812c0b057e42bc17fb685",
 	"packages/server/src/routes-next.ts":
-		"ea379b01846f6e216872e1bea55fdf0165334e571e7b45ebd0cd1eb06cb4080a",
+		"da67a59fbc4e8df35194cb2004b6ffd8f081749116006e182077a08bbade520f",
 	"packages/server/src/routes-nodes.ts":
-		"9bb2b77014eef08b8320fbcc56a451484080b78612eaeae0bd05e3314c1f42e0",
+		"42b046da1b1b9820815dccc4c4ce1d933d3fdd579b85fbfc19d9efe1cc7fafcc",
 	"packages/server/src/routes-rp-actions.ts":
 		"f9315f478ea72f293e60027f1774e2c837dac3e04e4c07bde7688d47e60483d7",
 	"packages/server/src/routes-stories.ts":
-		"0dd690d654c82ee54c818315d02c08afa51685ea6bbb1b69b367ff7e684fd5fd",
+		"dbb00c1a850538e0fd3a88c95270a25e318de4f731b85d4dd142c268fab2ccd6",
 	"packages/server/src/routes-wiki-diff.ts":
 		"5822d0cb6f09788cc9ee5c5cc95951b1d58093b7cc381a07be6b2ae3ba2a0843",
 	"packages/server/src/routes-sync.ts":
 		"10913bab86c68bab15eb4803a0ae0d29f75ffb454882abc10d540d4a7a8a572e",
 	"packages/server/src/turns.ts":
-		"fa9c94725966994a3fb890e6660897be563efc0168d4cc2ca69741fdc1a32180",
+		"667beea9c356e2f7c0f09573ffb6c9c1555acc3e9f1f4f93e846d48521e57161",
 	"packages/server/src/server.ts":
 		"4e2230cd7c1d7e46f2a64091b283d0c7386a5abf10c0c434ceb64af0acf84dc4",
 	"packages/server/src/background.ts":

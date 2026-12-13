@@ -4,7 +4,7 @@
  * (including W2-D / D19 concurrent actions: BranchFromHere, QueueAutoSend, AdoptAndLock,
  * UndoPointerMove, EditRevisionCas, and BurstFinal).
  *
- * Sync commit: de296ee20c6d0396ba3b9a930c6352de63338216
+ * Sync commit: 549df051d5c2e28f5fafe4bf3db208d1d066f9b7
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
@@ -696,16 +696,16 @@ SyncApplyDelta ==
 
 \* -------------------------------------------------------------------------
 \* ADR-0179: RetractNodeBranch (POST /api/stories/:id/nodes/:nodeId/retract)
-\* Code: routes-nodes.ts:402-451 -> story-purge.ts:320-412
-\* Checks optional head_revision CAS, but does NOT check turns.isStoryBusy(storyId)
-\* or store.getActiveStagingReplay(storyId) before mutating head_node_id, head_revision,
-\* edit_revision, and node_flags!
+\* Code: routes-nodes.ts:402-463 (checks turns.isStoryBusy(storyId) -> HTTP 409)
+\*       + story-purge.ts:320-435 (atomically checks getActiveStagingReplay(storyId)
+\*         -> ReplayConflictError / HTTP 409 and head_revision CAS before mutating
+\*         head_node_id, head_revision, edit_revision, and node_flags).
 \* -------------------------------------------------------------------------
 RetractNodeBranch(expectedRev) ==
     /\ ~retractUsed
     /\ expectedRev \in 1..headRev
-    /\ IF expectedRev /= headRev
-       THEN \* Rejected by CasConflictError: zero mutation
+    /\ IF expectedRev /= headRev \/ turnActive \/ replayRunStatus = "staging"
+       THEN \* Rejected by 409 (CasConflictError, turns.isStoryBusy, or ReplayConflictError): zero mutation
             UNCHANGED vars
        ELSE /\ d19OpsUsed < MaxD19Ops
             /\ headRev < MaxHeadRev
@@ -726,25 +726,29 @@ RetractNodeBranch(expectedRev) ==
 
 \* -------------------------------------------------------------------------
 \* ADR-0179: PurgeStoryPermanently (DELETE /api/stories/:id?permanent=true)
-\* Code: routes-stories.ts:281-343 -> story-purge.ts:179-318
-\* Route aborts existing turns/replays then awaits scopeManager/runtime disposeStory
-\* without holding a TurnCoordinator lock; story-purge.ts deletes replay_runs/nodes/stories
-\* without checking store.getActiveStagingReplay(storyId).
+\* Code: routes-stories.ts:281-373 (acquires TurnCoordinator.acquireExclusiveLock(target.id)
+\*         blocking concurrent turns/replays/corrects across disposeStory awaits,
+\*         verifies no active session remains)
+\*       + story-purge.ts:179-340 (atomically checks getActiveStagingReplay(storyId)
+\*         -> ReplayConflictError / HTTP 409 before deleting replay_runs/nodes/stories).
 \* -------------------------------------------------------------------------
 PurgeStoryPermanently ==
     /\ ~purgeUsed
-    /\ d19OpsUsed < MaxD19Ops
-    /\ purgeUsed' = TRUE
-    /\ d19OpsUsed' = d19OpsUsed + 1
-    /\ purgeViolatedActive' = (purgeViolatedActive \/ turnActive \/ replayRunStatus = "staging")
-    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
-                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
-                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
-                   drainRanDuringReplay, drainUsed,
-                   queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   retractUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
-                   retractViolatedBusy>>
+    /\ IF turnActive \/ replayRunStatus = "staging"
+       THEN \* Rejected with 409 (exclusive lock / ReplayConflictError) while turn or staging replay is active
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ purgeUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ purgeViolatedActive' = (purgeViolatedActive \/ turnActive \/ replayRunStatus = "staging")
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                           diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                           drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
+                           retractUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                           retractViolatedBusy>>
 
 \* Terminal stutter to avoid spurious deadlock on completed runs.
 Done ==

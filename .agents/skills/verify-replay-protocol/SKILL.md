@@ -16,7 +16,7 @@ Run this skill before finishing any change that touches any file in the **Covera
 
 ## Sync Anchor & Coverage Record
 
-- **Sync base commit:** `de296ee20c6d0396ba3b9a930c6352de63338216`（覆盖文件以 `scripts/run-check.mjs` 中的 19 个 SHA-256 哈希为准确认）。
+- **Sync base commit:** `549df051d5c2e28f5fafe4bf3db208d1d066f9b7`（覆盖文件以 `scripts/run-check.mjs` 中的 19 个 SHA-256 哈希为准确认）。
 - **Rule:** Move `SYNC_COMMIT` and `COVERED_FILES` hashes in `scripts/run-check.mjs` forward **only after** you have inspected every diff in the covered files and confirmed that `model/ReplayProtocol.tla` accurately describes the updated code.
 
 | File | Covered Functions / Responsibilities |
@@ -56,8 +56,8 @@ Run this skill before finishing any change that touches any file in the **Covera
 | `UndoPointerCasSafe` | D17 `Ctrl+Z` tree pointer move (`UndoPointerMove`) must never mutate `head_revision` on stale `expectedHeadRevision` or during an active turn or staging replay. | Stale undo jumps the story head across concurrent branch/turn progress. | **PASSES** |
 | `AdoptLockSafe` | Adopting a rewritten sibling + locking state (`AdoptAndLock`) is rejected during active staging replay and keeps `edit_revision` monotonically backed whenever a lock is active. | Adopting a rewrite + state lock races with staging replay or leaves unversioned locks. | **PASSES** |
 | `BurstFinalDrainSafe` | Coalesced group-chat / multi-floor `BurstFinal` drain only runs after the burst completes and never while a foreground turn or staging replay is active. | Mid-burst or overlapping drain wastes I11 budget and mutates live ledger during replay. | **PASSES** |
-| `RetractBranchSafe` | ADR-0179 `POST /api/stories/:id/nodes/:nodeId/retract` (`RetractNodeBranch`) must never mutate `head_revision`, `edit_revision`, or `node_flags` while a foreground turn or staging replay is active. | Retracting the tail node right underneath a streaming turn or staging replay archives the active turn's anchor, bumps both revisions mid-flight, and breaks replay/turn coherence. | **FAILS (OPEN BUG)** |
-| `PurgeStorySafe` | ADR-0179 `DELETE /api/stories/:id?permanent=true` (`purgeStoryPermanently`) must never delete `stories`/`nodes`/`replay_runs` while a foreground turn or staging replay is active. | Purging a story while a staging replay or turn is active (or starts during `disposeStory` awaits) deletes `replay_runs`/`stories` underneath the worker and crashes it mid-flight. | **FAILS (OPEN BUG)** |
+| `RetractBranchSafe` | ADR-0179 `POST /api/stories/:id/nodes/:nodeId/retract` (`RetractNodeBranch`) must never mutate `head_revision`, `edit_revision`, or `node_flags` while a foreground turn or staging replay is active. | Retracting the tail node right underneath a streaming turn or staging replay archives the active turn's anchor, bumps both revisions mid-flight, and breaks replay/turn coherence. | **PASSES** |
+| `PurgeStorySafe` | ADR-0179 `DELETE /api/stories/:id?permanent=true` (`purgeStoryPermanently`) must never delete `stories`/`nodes`/`replay_runs` while a foreground turn or staging replay is active. | Purging a story while a staging replay or turn is active (or starts during `disposeStory` awaits) deletes `replay_runs`/`stories` underneath the worker and crashes it mid-flight. | **PASSES** |
 
 ## How to Run
 
@@ -86,16 +86,14 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
 
 - Exits `0` only when all 6 protocol invariants hold in live compiled code against an isolated in-memory SQLite store (including write-time and commit-time watermark protection for `PlayerEditNeverLost`, final-floor abort honesty, server + core drain preemption, and bidirectional `TurnCoordinator` mutual exclusion).
 
-## Open Findings (Captured at Sync `de296ee2`)
-
-1. **`ADR0179:RetractNodeBranch` (`RetractBranchSafe` — OPEN BUG, introduced in `45ec9f99` / `750a89db`):**
-   - `handleRetractNode` (`packages/server/src/routes-nodes.ts:402-451`) does not check `options.turns.isStoryBusy(storyId)` (unlike `handleUndoEdit` / `handleEditKeepDownstream` in `routes-rp-actions.ts:273,336`), and `StoryPurgeRepo.retractNodeBranch` (`packages/core/src/store/repos/story-purge.ts:320-412`) does not check `getActiveStagingReplay(storyId)` inside its transaction.
-   - **Counterexample (TLC 2 steps + reproduced in `repro-findings.mjs`):** `StartForegroundTurn` (or `ReplayBeginStaging`) → `RetractNodeBranch(headRev)` returns HTTP `200`, retracts `head_node_id`, bumps both `head_revision` and `edit_revision`, and sets `node_flags.branch_archived = 1` underneath the live foreground turn or staging replay.
-2. **`ADR0179:PurgeStoryPermanently` (`PurgeStorySafe` — OPEN BUG, introduced in `45ec9f99` / `750a89db`):**
-   - `StoryPurgeRepo.purgeStoryPermanently` (`packages/core/src/store/repos/story-purge.ts:179-318`) deletes `replay_run_nodes`, `replay_runs`, `nodes`, and `stories` inside its transaction without checking `getActiveStagingReplay(storyId)`. At the route layer (`packages/server/src/routes-stories.ts:288-318`), `handleStory` aborts currently active sessions but holds no `TurnCoordinator` lock across `await scopeManager?.disposeStory` / `await runtime?.disposeStory`, leaving a TOCTOU window for a new turn or staging replay to start before `purgeStoryPermanently` executes.
-   - **Counterexample (TLC 2 steps + reproduced in `repro-findings.mjs`):** `ReplayBeginStaging` → `PurgeStoryPermanently` deletes the story and `replay_runs` while staging is active; the live replay worker then crashes with `重放记录不存在`.
-
 ## Resolved Findings (Fixed & Formally Verified)
+
+- **`ADR0179:RetractNodeBranch` (`RetractBranchSafe` — FIXED in `549df051`):**
+  - `handleRetractNode` (`packages/server/src/routes-nodes.ts`) now checks `options.turns.isStoryBusy(storyId)` (HTTP 409) before mutating and maps `ReplayConflictError` to HTTP `409`.
+  - `StoryPurgeRepo.retractNodeBranch` (`packages/core/src/store/repos/story-purge.ts`) now atomically checks `this.deps.cross.getActiveStagingReplay(storyId)` inside its `.immediate()` transaction and throws `ReplayConflictError`.
+- **`ADR0179:PurgeStoryPermanently` (`PurgeStorySafe` — FIXED in `549df051`):**
+  - `StoryPurgeRepo.purgeStoryPermanently` (`packages/core/src/store/repos/story-purge.ts`) now checks `this.deps.cross.getActiveStagingReplay(storyId)` both fail-fast and atomically inside its `.immediate()` transaction, throwing `ReplayConflictError`.
+  - `handleStory` (`packages/server/src/routes-stories.ts`) now acquires `TurnCoordinator.acquireExclusiveLock(target.id)` (blocking new `beginSession`, `begin`, `beginReplay`, `beginCorrect`, `isStoryBusy`, and concurrent purges across `abortTurn`/`abortSession`/`disposeStory` awaits, releasing in `finally`), closing the TOCTOU window.
 
 0. **`W4:SyncApplyDelta` (`AdoptLockSafe` / `EditRevisionCasSafe` / `PlayerEditNeverLost` — FIXED):**
    - `applyEncryptedSyncDelta` (`packages/core/src/store/encrypted-sync.ts`) now checks `store.getActiveStagingReplay(sid)` atomically inside the transaction (throwing `ReplayConflictError`), bumps `stories.edit_revision` on every non-rejected `player_edits` insert, and materializes synced `state`/`pref` edits into `state_diffs` (invalidating `state_snapshots`) via `store.appendStateDiffs`.
@@ -133,5 +131,5 @@ node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-a
 
 ## Scope, Bounds & What Is Not Covered
 
-- **Verified within bounds:** 1 story, 2 committed floors (`N1 -> N2`), 1 ledger path (`mvu.hp`), at most 1 LLM replay (`gen 0 -> 1`), 1 foreground turn, 1 player edit+lock (`N1` or `N2`), 1 background drain step, 1 abort request, and up to `MaxD19Ops = 2` concurrent operations chosen freely from `BranchFromHere`, `QueueAutoSend`, `AdoptAndLock`, `UndoPointerMove`, `EditRevisionCas`, `BurstFinal`, `SyncApplyDelta`, `RetractNodeBranch`, and `PurgeStoryPermanently` (`headRev \in 1..4`, `editRev \in 0..3`). Existing 11 invariants pass exhaustively across 56,918 distinct states (451,890 generated) in ~2s; `RetractBranchSafe` and `PurgeStorySafe` currently fail in <1s (57/58 states) reflecting open ADR-0179 concurrency bugs.
+- **Verified within bounds:** 1 story, 2 committed floors (`N1 -> N2`), 1 ledger path (`mvu.hp`), at most 1 LLM replay (`gen 0 -> 1`), 1 foreground turn, 1 player edit+lock (`N1` or `N2`), 1 background drain step, 1 abort request, and up to `MaxD19Ops = 2` concurrent operations chosen freely from `BranchFromHere`, `QueueAutoSend`, `AdoptAndLock`, `UndoPointerMove`, `EditRevisionCas`, `BurstFinal`, `SyncApplyDelta`, `RetractNodeBranch`, and `PurgeStoryPermanently` (`headRev \in 1..4`, `editRev \in 0..3`). All 13 invariants (`TypeOK` + deadlock freedom) pass exhaustively across 42,365 distinct states (374,334 generated) in ~1s.
 - **Not covered by this model:** multi-generation chains (`gen >= 2`), `memory_events` / `scene_logs` / `replay_stale_branches` sibling-branch invalidation, process crash recovery (`markInterruptedReplayRuns`), online database restore (guarded separately in `routes-backup.ts:250-251,417-418` against active `turns.replay` & `turns.correct`), `migrations-v100.ts` v104 one-shot `player_edits_immutable` trigger drop/backfill/rebuild migration, and LLM output parsing/validation.
