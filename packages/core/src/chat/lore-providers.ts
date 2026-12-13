@@ -3,6 +3,7 @@ import type {
 	ContextSlotProvider,
 	ContextTraceItem,
 } from "../context/assembler.js";
+import type { LoreLibraryEntry } from "../domain/assets.js";
 import { readEffectiveLore } from "../edits/index.js";
 import { normalizeEntityName } from "../entity.js";
 import type { ImportAuditInjectionRule } from "../memory/import-audit.js";
@@ -123,6 +124,146 @@ function readLorePrefilterForRequest(
 
 type LoreProviderScope = "all" | "constant" | "dynamic";
 
+interface BoundLibraryCandidate {
+	readonly entry: LoreEntry;
+	readonly raw: LoreLibraryEntry;
+	readonly linkPriority: number;
+	readonly libraryName: string;
+}
+
+function escapeRegExpLiteral(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchLibraryKeyword(
+	rawText: string,
+	normalizedText: string,
+	keyword: string,
+	options: { readonly caseSensitive: boolean; readonly wholeWord: boolean },
+): boolean {
+	const trimmed = keyword.trim();
+	if (trimmed.length === 0) return false;
+	if (options.wholeWord && /^[\w\s-]+$/.test(trimmed)) {
+		const flags = options.caseSensitive ? "" : "i";
+		return new RegExp(`\\b${escapeRegExpLiteral(trimmed)}\\b`, flags).test(
+			rawText,
+		);
+	}
+	if (options.caseSensitive) {
+		return rawText.includes(trimmed);
+	}
+	const needle = normalizeEntityName(trimmed);
+	return needle.length > 0 && normalizedText.includes(needle);
+}
+
+function scoreBoundLibraryEntry(
+	candidate: BoundLibraryCandidate,
+	rawText: string,
+	normalizedText: string,
+): number {
+	const { raw } = candidate;
+	const matchOpts = {
+		caseSensitive: raw.caseSensitive,
+		wholeWord: raw.wholeWord,
+	};
+	let primaryHits = 0;
+	for (const kw of raw.keywords) {
+		if (matchLibraryKeyword(rawText, normalizedText, kw, matchOpts)) {
+			primaryHits += 1;
+		}
+	}
+	if (primaryHits === 0) return 0;
+
+	const secondary = raw.secondaryKeywords.filter((k) => k.trim().length > 0);
+	if (secondary.length > 0) {
+		let secHits = 0;
+		for (const kw of secondary) {
+			if (matchLibraryKeyword(rawText, normalizedText, kw, matchOpts)) {
+				secHits += 1;
+			}
+		}
+		if (raw.keywordLogic === "any" && secHits === 0) return 0;
+		if (raw.keywordLogic === "and" && secHits < secondary.length) return 0;
+		if (raw.keywordLogic === "not" && secHits > 0) return 0;
+		if (raw.keywordLogic === "not_all" && secHits === secondary.length)
+			return 0;
+	}
+	return candidate.linkPriority * 10_000 + raw.priority * 10 + primaryHits;
+}
+
+function loadBoundLibraryCandidates(
+	store: StoryStore,
+	storyId: string,
+): readonly BoundLibraryCandidate[] {
+	if (
+		typeof store.listLoreLibraryLinks !== "function" ||
+		typeof store.listLoreLibraries !== "function"
+	) {
+		return [];
+	}
+	const links = store
+		.listLoreLibraryLinks(storyId)
+		.filter((link) => link.enabled);
+	if (links.length === 0) return [];
+	const librariesById = new Map(
+		store.listLoreLibraries().map((lib) => [lib.id, lib] as const),
+	);
+	const out: BoundLibraryCandidate[] = [];
+	for (const link of links) {
+		const library = librariesById.get(link.libraryId);
+		if (library === undefined) continue;
+		const orderedEntries = library.entries
+			.map((raw, index) => ({ raw, index }))
+			.filter(
+				({ raw }) =>
+					raw.enabled && raw.probability > 0 && raw.content.trim().length > 0,
+			)
+			.sort(
+				(left, right) =>
+					right.raw.priority - left.raw.priority || left.index - right.index,
+			);
+		for (const { raw } of orderedEntries) {
+			const isConstant =
+				raw.ext.constant === true ||
+				raw.keywords.every((k) => k.trim().length === 0);
+			out.push({
+				entry: {
+					id: `lib:${library.id}:${raw.id}`,
+					storyId,
+					name: raw.name,
+					keywords: raw.keywords,
+					content: raw.content,
+					constant: isConstant,
+					entityId: null,
+					source: `lore-library:${library.id}`,
+					createdAt: library.createdAt,
+				},
+				raw,
+				linkPriority: link.priority,
+				libraryName: library.name,
+			});
+		}
+	}
+	return out;
+}
+
+function resolveLibraryScanText(
+	store: StoryStore,
+	nodeId: string,
+	baseRaw: string,
+	scanDepth: number | null,
+	pathCache: { nodes: readonly { readonly raw: string }[] | null },
+): string {
+	if (scanDepth === null || scanDepth <= 1) return baseRaw;
+	if (pathCache.nodes === null) {
+		pathCache.nodes = store.getPathToNode(nodeId);
+	}
+	return pathCache.nodes
+		.slice(-scanDepth)
+		.map((item) => item.raw)
+		.join("\n");
+}
+
 function createScopedLoreSlotProvider(
 	store: StoryStore,
 	scope: LoreProviderScope,
@@ -150,6 +291,7 @@ function createScopedLoreSlotProvider(
 		packKey: `${packKeyPrefix}:${tokenLimit}`,
 		provide(request): ContextSlotContent | null {
 			const nodeId = request.nodeId;
+			let rawQuery = "";
 			let normalizedQuery = "";
 			if (nodeId !== null) {
 				const node = store.getNode(nodeId);
@@ -158,13 +300,24 @@ function createScopedLoreSlotProvider(
 					throw new Error(`楼层节点 ${nodeId} 属于另一个故事 ${node.storyId}`);
 				}
 				if (scope !== "constant") {
+					rawQuery = node.raw;
 					normalizedQuery = normalizeEntityName(node.raw);
 				}
 			}
 			const migratedMap = readMigratedLoreEntries(store, request.storyId);
-			const entries = readEffectiveLore(store, request.storyId, nodeId).filter(
-				(entry) => !Object.hasOwn(migratedMap, entry.id),
+			const storyEntries = readEffectiveLore(
+				store,
+				request.storyId,
+				nodeId,
+			).filter((entry) => !Object.hasOwn(migratedMap, entry.id));
+			const boundLibraryCandidates = loadBoundLibraryCandidates(
+				store,
+				request.storyId,
 			);
+			const entries: LoreEntry[] = [
+				...storyEntries,
+				...boundLibraryCandidates.map((item) => item.entry),
+			];
 			if (entries.length === 0) return null;
 
 			const mode = store.getStorySettings(request.storyId).importMode;
@@ -231,7 +384,7 @@ function createScopedLoreSlotProvider(
 				const matchedEntries: LoreEntry[] = [];
 				if (prefilter !== null) {
 					const byId = new Map(
-						entries.map((entry) => [entry.id, entry] as const),
+						storyEntries.map((entry) => [entry.id, entry] as const),
 					);
 					for (const id of prefilter.entryIds) {
 						const entry = byId.get(id);
@@ -241,7 +394,7 @@ function createScopedLoreSlotProvider(
 					}
 				} else {
 					const scored: { entry: LoreEntry; score: number }[] = [];
-					for (const entry of entries) {
+					for (const entry of storyEntries) {
 						if (!(roles.get(entry.id)?.role.matched ?? false)) continue;
 						let entityAliases: readonly string[] = [];
 						if (entry.entityId !== null) {
@@ -262,6 +415,76 @@ function createScopedLoreSlotProvider(
 					}
 					scored.sort((left, right) => right.score - left.score);
 					matchedEntries.push(...scored.map((match) => match.entry));
+				}
+
+				if (nodeId !== null && boundLibraryCandidates.length > 0) {
+					const pathCache: {
+						nodes: readonly { readonly raw: string }[] | null;
+					} = { nodes: null };
+					const scoredLibraries: {
+						readonly candidate: BoundLibraryCandidate;
+						readonly score: number;
+					}[] = [];
+					const dynamicCandidates = boundLibraryCandidates.filter(
+						(candidate) => !candidate.entry.constant,
+					);
+					for (const candidate of dynamicCandidates) {
+						const scanRaw = resolveLibraryScanText(
+							store,
+							nodeId,
+							rawQuery,
+							candidate.raw.scanDepth,
+							pathCache,
+						);
+						const scanNormalized =
+							scanRaw === rawQuery
+								? normalizedQuery
+								: normalizeEntityName(scanRaw);
+						const score = scoreBoundLibraryEntry(
+							candidate,
+							scanRaw,
+							scanNormalized,
+						);
+						if (score > 0) scoredLibraries.push({ candidate, score });
+					}
+					scoredLibraries.sort((left, right) => right.score - left.score);
+					const matchedLibraryIds = new Set(
+						scoredLibraries.map((item) => item.candidate.entry.id),
+					);
+					const recursionSources = scoredLibraries
+						.filter(
+							(item) =>
+								item.candidate.raw.useRecursion &&
+								!item.candidate.raw.preventRecursion,
+						)
+						.map((item) => item.candidate.entry.content);
+					if (recursionSources.length > 0) {
+						const recursionRaw = recursionSources.join("\n");
+						const recursionNorm = normalizeEntityName(recursionRaw);
+						const recursiveMatches: {
+							readonly candidate: BoundLibraryCandidate;
+							readonly score: number;
+						}[] = [];
+						for (const candidate of dynamicCandidates) {
+							if (
+								matchedLibraryIds.has(candidate.entry.id) ||
+								candidate.raw.preventRecursion
+							) {
+								continue;
+							}
+							const score = scoreBoundLibraryEntry(
+								candidate,
+								recursionRaw,
+								recursionNorm,
+							);
+							if (score > 0) recursiveMatches.push({ candidate, score });
+						}
+						recursiveMatches.sort((left, right) => right.score - left.score);
+						scoredLibraries.push(...recursiveMatches);
+					}
+					matchedEntries.push(
+						...scoredLibraries.map((item) => item.candidate.entry),
+					);
 				}
 
 				for (const entry of matchedEntries) {

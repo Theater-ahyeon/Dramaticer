@@ -24,8 +24,11 @@ import {
 	resolveModelFamilyTokenOptions,
 } from "../tokens.js";
 import {
+	type ExternalToolBridge,
+	externalToolBridgeToDeepTools,
 	filterFastTurnToolsForAvailableData,
 	formatWorkspaceGuide,
+	resolveStoreExternalToolBridge,
 } from "../tools/index.js";
 import type { TurnTrace } from "../trace.js";
 import { type DeepTurnResult, runDeepTurn } from "./deep-turn.js";
@@ -91,12 +94,17 @@ export {
 } from "./turn-types.js";
 export { resolveTurnMode } from "./turn-lifecycle.js";
 
+/** 可选外部工具桥注入参数（领域中性，由宿主层提供已授权的外部工具，如 MCP）。 */
+export interface TurnExternalToolOptions {
+	readonly externalToolBridge?: ExternalToolBridge | null;
+}
+
 /**
  * 单轮生成：追加用户楼层，组装上下文，流式生成并解析块，
  * 把回复、状态 diff 与 Trace 一起写进楼层树。
  */
 export async function runChatTurn(
-	options: ChatTurnOptions,
+	options: ChatTurnOptions & TurnExternalToolOptions,
 ): Promise<ChatTurnResult> {
 	const turnKind = options.turnKind ?? "normal";
 	const oocDirective =
@@ -153,7 +161,7 @@ export async function runChatTurn(
  * 新回复作为该用户楼层的子节点写入，并把 head 移过去。
  */
 export async function generateAssistantTurn(
-	options: GenerateAssistantTurnOptions,
+	options: GenerateAssistantTurnOptions & TurnExternalToolOptions,
 ): Promise<ChatTurnResult> {
 	if (!Number.isInteger(options.budgetTokens) || options.budgetTokens < 0) {
 		throw new Error("token 预算必须是非负整数");
@@ -379,13 +387,58 @@ export async function generateAssistantTurn(
 			: [...turnHooks, compiled.hookTrace];
 	const contextTrace = compiled.trace;
 	const messages = compiled.messages;
+	const externalBridge =
+		options.externalToolBridge === undefined
+			? resolveStoreExternalToolBridge(options.store)
+			: options.externalToolBridge;
+	const allowExternalTools =
+		writesLedger &&
+		externalBridge !== null &&
+		(resolved.mode === "deep" ||
+			isPlanMode ||
+			(tools !== undefined && tools.length > 0));
+	let mergedTools = tools;
+	if (allowExternalTools && externalBridge !== null) {
+		const externalTools = await externalToolBridgeToDeepTools(externalBridge, {
+			storyId: options.storyId,
+			beforeNodeId: userNode.id,
+			...(options.hookBudgetMs === undefined
+				? {}
+				: { defaultTimeoutMs: options.hookBudgetMs }),
+			...(options.signal === undefined ? {} : { signal: options.signal }),
+			onTrace: (entry) => {
+				onRunEvent?.({
+					kind: "tool.result",
+					payload: {
+						source: "external",
+						sourceId: entry.sourceId,
+						toolName: entry.toolName,
+						ok: entry.ok,
+						timedOut: entry.timedOut,
+						durationMs: entry.durationMs,
+						timeoutMs: entry.timeoutMs,
+						...(entry.error === undefined ? {} : { error: entry.error }),
+					},
+				});
+			},
+		});
+		if (externalTools.length > 0) {
+			const existingNames = new Set((tools ?? []).map((t) => t.name));
+			const uniqueExternal = externalTools.filter(
+				(t) => !existingNames.has(t.name),
+			);
+			if (uniqueExternal.length > 0) {
+				mergedTools = [...(tools ?? []), ...uniqueExternal];
+			}
+		}
+	}
 	const turnOptions = {
 		client: options.client,
 		messages,
 		cacheBreakpoints: compiled.cache.breakpoints ?? null,
 		promptCacheKey: buildPromptCacheKey(options.storyId, "writer"),
 		structuredTools: functionCall ? STRUCTURED_OUTPUT_TOOLS : undefined,
-		tools,
+		tools: mergedTools,
 		disabledTools,
 		toolTransport: transport,
 		toolContext: {
@@ -805,7 +858,7 @@ export async function generateAssistantTurn(
  * 在父节点下新建助手兄弟节点并把 head 移过去；旧回复与旧 Trace 保持不变。
  */
 export async function regenerateAssistantTurn(
-	options: RegenerateAssistantTurnOptions,
+	options: RegenerateAssistantTurnOptions & TurnExternalToolOptions,
 ): Promise<ChatTurnResult> {
 	if (!options.store.getStory(options.storyId)) {
 		throw new Error(`故事不存在：${options.storyId}`);

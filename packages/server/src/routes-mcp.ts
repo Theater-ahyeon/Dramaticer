@@ -7,7 +7,15 @@ import type {
 	McpCallToolResponse,
 	McpDeleteServerResponse,
 	McpDiscoverToolsResponse,
+	McpGetPromptRequest,
+	McpGetPromptResponse,
+	McpListPromptsResponse,
+	McpListResourcesResponse,
+	McpReadResourceResponse,
 	McpRegisterServerRequest,
+	McpSamplingConfigPatchRequest,
+	McpSamplingConfigResponse,
+	McpSamplingTracesResponse,
 	McpServerResponse,
 	McpServerTransportDto,
 	McpServersListResponse,
@@ -15,13 +23,23 @@ import type {
 import { HttpError, readJsonBody, sendJson } from "./http.js";
 import {
 	McpClientError,
+	McpSamplingBudgetExceededError,
+	McpSamplingDeniedError,
 	McpToolApprovalError,
 	McpToolTimeoutError,
 	approveMcpServerTools,
+	bindMcpExternalToolBridge,
 	callMcpServerTool,
+	configureMcpServerSampling,
 	deleteRegisteredMcpServer,
 	discoverMcpServerTools,
+	getMcpServerPrompt,
+	getMcpServerSamplingConfig,
+	listMcpSamplingTraces,
+	listMcpServerPrompts,
+	listMcpServerResources,
 	listRegisteredMcpServers,
+	readMcpServerResource,
 	registerMcpServer,
 } from "./mcp-client.js";
 import { McpPolicyError, resolveMcpPolicy } from "./mcp-policy.js";
@@ -44,6 +62,18 @@ function mapMcpError(error: unknown): never {
 		throw new HttpError(403, "forbidden", error.message, {
 			code: error.code,
 			manifest: error.manifest,
+		});
+	}
+	if (error instanceof McpSamplingDeniedError) {
+		throw new HttpError(403, "forbidden", error.message, {
+			code: error.code,
+			trace: error.trace,
+		});
+	}
+	if (error instanceof McpSamplingBudgetExceededError) {
+		throw new HttpError(429, "conflict", error.message, {
+			code: error.code,
+			trace: error.trace,
 		});
 	}
 	if (error instanceof McpToolTimeoutError) {
@@ -119,7 +149,7 @@ function parseTransportDto(raw: unknown): McpServerTransportDto {
 	);
 }
 
-/** 处理 `/api/mcp/**` 路由；未命中返回 false。 */
+/** 处理 `/api/mcp/**` 路由（覆盖 Tools / Resources / Prompts / Sampling 四原语）；未命中返回 false。 */
 export async function handleMcpRoute(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -130,6 +160,14 @@ export async function handleMcpRoute(
 	if (parts[0] !== "mcp" || parts[1] !== "servers") return false;
 	const policy = options.mcpPolicy ?? resolveMcpPolicy();
 	const fetchOptions = options.mcpHttpFetchOptions ?? {};
+	bindMcpExternalToolBridge(options.store, policy, {
+		fetchOptions,
+		onToolTrace: (trace) => {
+			options.log(
+				`[mcp-turn-trace] server=${trace.serverId} tool=${trace.toolName} ok=${trace.ok} timedOut=${trace.timedOut} durationMs=${trace.durationMs}/${trace.timeoutMs}`,
+			);
+		},
+	});
 
 	try {
 		if (parts.length === 2) {
@@ -191,7 +229,7 @@ export async function handleMcpRoute(
 				options.store,
 				serverId,
 				policy,
-				fetchOptions,
+				{ fetchOptions },
 			);
 			sendJson(res, 200, body);
 			return true;
@@ -259,6 +297,146 @@ export async function handleMcpRoute(
 					},
 				},
 			);
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (parts.length === 4 && parts[3] === "resources") {
+			requireMethod(method, ["GET"]);
+			const body: McpListResourcesResponse = await listMcpServerResources(
+				options.store,
+				serverId,
+				policy,
+				{ fetchOptions },
+			);
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (parts.length === 5 && parts[3] === "resources" && parts[4] === "read") {
+			requireMethod(method, ["POST"]);
+			const raw = await readJsonBody(req, options.maxJsonBodyBytes);
+			if (!isJsonObject(raw) || typeof raw.uri !== "string") {
+				throw new HttpError(400, "bad_request", "请求体缺少字符串字段 uri");
+			}
+			const body: McpReadResourceResponse = await readMcpServerResource(
+				options.store,
+				serverId,
+				raw.uri,
+				policy,
+				{
+					fetchOptions,
+					...(typeof raw.timeoutMs === "number"
+						? { timeoutMs: raw.timeoutMs }
+						: {}),
+				},
+			);
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (parts.length === 4 && parts[3] === "prompts") {
+			requireMethod(method, ["GET"]);
+			const body: McpListPromptsResponse = await listMcpServerPrompts(
+				options.store,
+				serverId,
+				policy,
+				{ fetchOptions },
+			);
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (parts.length === 5 && parts[3] === "prompts" && parts[4] === "get") {
+			requireMethod(method, ["POST"]);
+			const raw = await readJsonBody(req, options.maxJsonBodyBytes);
+			if (!isJsonObject(raw) || typeof raw.name !== "string") {
+				throw new HttpError(400, "bad_request", "请求体缺少字符串字段 name");
+			}
+			let promptArgs: Record<string, string> | undefined;
+			if (raw.arguments !== undefined) {
+				if (!isJsonObject(raw.arguments)) {
+					throw new HttpError(
+						400,
+						"bad_request",
+						"arguments 必须是字符串键值对象",
+					);
+				}
+				promptArgs = {};
+				for (const [k, v] of Object.entries(raw.arguments)) {
+					if (typeof v !== "string") {
+						throw new HttpError(
+							400,
+							"bad_request",
+							`Prompt 参数 ${k} 必须是字符串`,
+						);
+					}
+					promptArgs[k] = v;
+				}
+			}
+			const promptReq: McpGetPromptRequest = {
+				name: raw.name,
+				...(promptArgs === undefined ? {} : { arguments: promptArgs }),
+				...(typeof raw.timeoutMs === "number"
+					? { timeoutMs: raw.timeoutMs }
+					: {}),
+			};
+			const body: McpGetPromptResponse = await getMcpServerPrompt(
+				options.store,
+				serverId,
+				promptReq,
+				policy,
+				{ fetchOptions },
+			);
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (parts.length === 4 && parts[3] === "sampling") {
+			requireMethod(method, ["GET", "PUT"]);
+			if (method === "GET") {
+				const body: McpSamplingConfigResponse = {
+					serverId,
+					sampling: getMcpServerSamplingConfig(options.store, serverId),
+				};
+				sendJson(res, 200, body);
+				return true;
+			}
+			const raw = await readJsonBody(req, options.maxJsonBodyBytes);
+			if (!isJsonObject(raw)) {
+				throw new HttpError(400, "bad_request", "请求体必须是 JSON 对象");
+			}
+			const patch: McpSamplingConfigPatchRequest = {
+				...(typeof raw.enabled === "boolean" ? { enabled: raw.enabled } : {}),
+				...(typeof raw.maxTokensPerRequest === "number"
+					? { maxTokensPerRequest: raw.maxTokensPerRequest }
+					: {}),
+				...(typeof raw.maxTotalTokens === "number"
+					? { maxTotalTokens: raw.maxTotalTokens }
+					: {}),
+				...(typeof raw.maxRequests === "number"
+					? { maxRequests: raw.maxRequests }
+					: {}),
+			};
+			const body: McpSamplingConfigResponse = {
+				serverId,
+				sampling: configureMcpServerSampling(options.store, serverId, patch),
+			};
+			sendJson(res, 200, body);
+			return true;
+		}
+
+		if (
+			parts.length === 5 &&
+			parts[3] === "sampling" &&
+			parts[4] === "traces"
+		) {
+			requireMethod(method, ["GET"]);
+			getMcpServerSamplingConfig(options.store, serverId);
+			const body: McpSamplingTracesResponse = {
+				serverId,
+				traces: listMcpSamplingTraces(options.store, serverId),
+			};
 			sendJson(res, 200, body);
 			return true;
 		}

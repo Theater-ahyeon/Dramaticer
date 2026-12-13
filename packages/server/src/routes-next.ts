@@ -4,9 +4,12 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	LLM_MODEL_ROLE_NAMES,
 	type LlmChannelsConfig,
+	RUNTIME_COMPUTE_PROFILE_SPECS,
+	applyDisplayTextTransforms,
 	countOpenPromises,
 	isReplayConflictError,
 	isReplayMode,
+	isRuntimeComputeProfile,
 	parseChannelsConfig,
 	readBackgroundHealth,
 	readDirectorArrangementLineId,
@@ -14,6 +17,7 @@ import {
 	readEffectiveEdits,
 	readPinnedLineIds,
 	readRerollRates,
+	readRuntimeComputeProfile,
 	readSceneSegments,
 	readStoryCacheHistory,
 	readStoryPluginScopeState,
@@ -23,6 +27,7 @@ import {
 	replayBackgroundFromNode,
 	resolveModelForRole,
 	resolveStoryStagePanels,
+	setRuntimeComputeProfile,
 	translateLedgerDisplayValue,
 	translateLedgerField,
 	translateLedgerSegment,
@@ -41,6 +46,9 @@ import type {
 	FloorNoteView,
 	RerollRatesView,
 	StoryCacheHistoryView,
+	StoryComputeProfileResponse,
+	StoryDisplayViewFloorItem,
+	StoryDisplayViewResponse,
 	StoryFloorsView,
 	StoryOverviewView,
 	StoryReplayRunsView,
@@ -66,6 +74,39 @@ import { handleMemoryRoute } from "./routes-memory.js";
 import { handlePluginsRoute } from "./routes-plugins.js";
 import type { ApiRouteOptions } from "./routes.js";
 import { getChannelsEnvVersion } from "./server-bootstrap.js";
+
+function computeProfileView(
+	storyId: string,
+	profile: "lean" | "rich" | "abundant",
+): StoryComputeProfileResponse {
+	const spec = RUNTIME_COMPUTE_PROFILE_SPECS[profile];
+	return {
+		storyId,
+		profile,
+		manualByPlayer: profile !== "lean",
+		callsPerFloor: spec.callsPerFloor,
+		uncapped: spec.uncapped,
+		allowTurnAuditDefault: spec.allowTurnAuditDefault,
+	};
+}
+
+function publishStoryAndJobs(
+	options: ApiRouteOptions,
+	storyId: string,
+	detail: Readonly<Record<string, unknown>>,
+): void {
+	options.eventHub?.publish("jobs.updated", { storyId, detail });
+	options.eventHub?.publish("story.updated", { storyId, detail });
+}
+
+function createReplaySafetySnapshot(options: ApiRouteOptions): void {
+	options.store.tryCreateSafetySnapshot("replay", {
+		onError: (err) =>
+			options.log(
+				`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
+			),
+	});
+}
 
 /**
  * v4 工单新增的故事级接口集中在这里，`routes.ts` 只在分发处问一句。
@@ -109,6 +150,98 @@ export async function handleNextStoryRoute(
 	}
 	if (
 		third === "background" &&
+		fourth === "compute-profile" &&
+		parts.length === 4
+	) {
+		requireMethod(method, ["GET", "PUT"]);
+		requireStory(options.store, storyId);
+		if (method === "GET") {
+			sendJson(
+				res,
+				200,
+				computeProfileView(
+					storyId,
+					readRuntimeComputeProfile(options.store, storyId),
+				),
+			);
+			return true;
+		}
+		const raw = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(raw, ["profile", "manualByPlayer"]);
+		if (!isRuntimeComputeProfile(raw.profile)) {
+			throw fieldError("profile", "profile 只支持 lean、rich 或 abundant");
+		}
+		if (typeof raw.manualByPlayer !== "boolean") {
+			throw fieldError("manualByPlayer", "manualByPlayer 必须是布尔值");
+		}
+		if (raw.profile !== "lean" && raw.manualByPlayer !== true) {
+			throw new HttpError(
+				403,
+				"forbidden",
+				"I11 约束：仅允许玩家手动切换高配算力档位，程序不得自动放宽后台预算",
+			);
+		}
+		const saved = setRuntimeComputeProfile(
+			options.store,
+			storyId,
+			raw.profile,
+			{
+				manualByPlayer: raw.manualByPlayer,
+			},
+		);
+		publishStoryAndJobs(options, storyId, {
+			reason: "compute-profile",
+			profile: saved,
+		});
+		options.scheduler?.schedule(storyId);
+		sendJson(res, 200, computeProfileView(storyId, saved));
+		return true;
+	}
+	if (third === "display-view" && parts.length === 3) {
+		requireMethod(method, ["POST"]);
+		requireStory(options.store, storyId);
+		const raw = await readObjectBody(req, options.maxJsonBodyBytes);
+		assertKnownKeys(raw, ["nodeIds"]);
+		if (!Array.isArray(raw.nodeIds) || raw.nodeIds.length === 0) {
+			throw fieldError("nodeIds", "nodeIds 必须是非空数组");
+		}
+		if (raw.nodeIds.length > 200) {
+			throw fieldError("nodeIds", "单次最多转换 200 个楼层显示视图");
+		}
+		const headId = options.store.getHeadState(storyId).headNodeId;
+		const pathIds =
+			headId === null
+				? []
+				: options.store.getPathMetaToNode(headId).map((n) => n.id);
+		const floors: StoryDisplayViewFloorItem[] = [];
+		for (const item of raw.nodeIds) {
+			const node = requireStoryNode(
+				options.store,
+				storyId,
+				requireText(item, "nodeIds"),
+			);
+			if (node.role !== "user" && node.role !== "assistant") continue;
+			const idx = pathIds.lastIndexOf(node.id);
+			floors.push({
+				nodeId: node.id,
+				role: node.role,
+				displayText: applyDisplayTextTransforms(
+					options.store,
+					storyId,
+					node.raw,
+					{
+						role: node.role,
+						depth: idx >= 0 ? pathIds.length - 1 - idx : 0,
+					},
+				),
+			});
+		}
+		const body: StoryDisplayViewResponse = { storyId, floors };
+		sendJson(res, 200, body);
+		return true;
+	}
+	if (
+		third === "background" &&
 		fourth === "replay" &&
 		fifth === "active" &&
 		parts.length === 5
@@ -116,15 +249,10 @@ export async function handleNextStoryRoute(
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
 		if (wantsSseStream(req, url)) {
-			const fromSeq = resolveResumeFromSeq(req, url);
-			const runIdParam = url.searchParams.get("runId");
-			const runId =
-				runIdParam !== null && runIdParam.trim().length > 0
-					? runIdParam.trim()
-					: undefined;
+			const runIdParam = url.searchParams.get("runId")?.trim();
 			const attached = options.turns.replay.attachStream(storyId, res, {
-				fromSeq,
-				...(runId === undefined ? {} : { runId }),
+				fromSeq: resolveResumeFromSeq(req, url),
+				...(runIdParam ? { runId: runIdParam } : {}),
 			});
 			if (attached === null) {
 				throw new HttpError(
@@ -136,31 +264,18 @@ export async function handleNextStoryRoute(
 			await attached;
 			return true;
 		}
-		const session = options.turns.replay.getSession(storyId);
-		const status: BackgroundReplayStatusView =
-			session === null
-				? {
-						storyId,
-						startNodeId: null,
-						active: false,
-						status: "idle",
-						runId: null,
-						lastSeq: 0,
-						firstSeq: 0,
-						startedAt: null,
-						finishedAt: null,
-					}
-				: {
-						storyId,
-						startNodeId: session.meta.startNodeId,
-						active: !session.isFinished,
-						status: session.status,
-						runId: session.publicRunId,
-						lastSeq: session.lastSeq,
-						firstSeq: session.firstSeq,
-						startedAt: session.startedAt,
-						finishedAt: session.finishedAt,
-					};
+		const s = options.turns.replay.getSession(storyId);
+		const status: BackgroundReplayStatusView = {
+			storyId,
+			startNodeId: s?.meta.startNodeId ?? null,
+			active: s !== null && !s.isFinished,
+			status: s?.status ?? "idle",
+			runId: s?.publicRunId ?? null,
+			lastSeq: s?.lastSeq ?? 0,
+			firstSeq: s?.firstSeq ?? 0,
+			startedAt: s?.startedAt ?? null,
+			finishedAt: s?.finishedAt ?? null,
+		};
 		sendJson(res, 200, status);
 		return true;
 	}
@@ -232,25 +347,16 @@ export async function handleNextStoryRoute(
 			throw new HttpError(409, "conflict", "后台重放正在进行中，请稍后再试");
 		}
 		if (body.mode === "deterministic") {
-			options.store.tryCreateSafetySnapshot("replay", {
-				onError: (err) =>
-					options.log(
-						`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
-					),
-			});
+			createReplaySafetySnapshot(options);
 			const result: BackgroundReplayResult = recomputeBackgroundFromNode({
 				store: options.store,
 				storyId,
 				startNodeId,
 				...cas,
 			});
-			options.eventHub?.publish("jobs.updated", {
-				storyId,
-				detail: { reason: "replay", mode: "deterministic" },
-			});
-			options.eventHub?.publish("story.updated", {
-				storyId,
-				detail: { reason: "replay", mode: "deterministic" },
+			publishStoryAndJobs(options, storyId, {
+				reason: "replay",
+				mode: "deterministic",
 			});
 			sendJson(res, 200, result);
 			return true;
@@ -285,12 +391,7 @@ export async function handleNextStoryRoute(
 				),
 			);
 		}
-		options.store.tryCreateSafetySnapshot("replay", {
-			onError: (err) =>
-				options.log(
-					`[safety-snapshot] replay 失败: ${err instanceof Error ? err.message : String(err)}`,
-				),
-		});
+		createReplaySafetySnapshot(options);
 		stream.emit("replay.started", {
 			storyId,
 			startNodeId,
@@ -317,13 +418,9 @@ export async function handleNextStoryRoute(
 					stream.finish("aborted");
 					throw new HttpError(409, "conflict", abortMessage);
 				}
-				options.eventHub?.publish("jobs.updated", {
-					storyId,
-					detail: { reason: "replay", mode: "llm" },
-				});
-				options.eventHub?.publish("story.updated", {
-					storyId,
-					detail: { reason: "replay", mode: "llm" },
+				publishStoryAndJobs(options, storyId, {
+					reason: "replay",
+					mode: "llm",
 				});
 				stream.emit("replay.completed", result);
 				stream.finish("completed");
@@ -403,15 +500,13 @@ export async function handleNextStoryRoute(
 		requireMethod(method, ["GET"]);
 		requireStory(options.store, storyId);
 		const rawNodeId = url.searchParams.get("nodeId");
-		let nodeId: string | null = null;
-		if (rawNodeId !== null) {
-			if (rawNodeId.trim().length === 0) {
-				throw fieldError("nodeId", "nodeId 不能为空");
-			}
-			nodeId = requireStoryNode(options.store, storyId, rawNodeId).id;
-		} else {
-			nodeId = options.store.getHead(storyId)?.id ?? null;
+		if (rawNodeId !== null && rawNodeId.trim().length === 0) {
+			throw fieldError("nodeId", "nodeId 不能为空");
 		}
+		const nodeId =
+			rawNodeId !== null
+				? requireStoryNode(options.store, storyId, rawNodeId).id
+				: (options.store.getHead(storyId)?.id ?? null);
 		const enabled = readStoryPluginScopeState(
 			options.store,
 			storyId,
@@ -419,25 +514,20 @@ export async function handleNextStoryRoute(
 		const customPanels = enabled
 			? readStoryStagePanelDefinitions(options.store, storyId)
 			: null;
-		const view: StoryStagePanelsResponse = enabled
-			? {
-					enabled: true,
-					nodeId,
-					panels:
-						customPanels === null
-							? resolveStoryStagePanels(options.store, storyId, nodeId)
-							: resolveStoryStagePanels(
-									options.store,
-									storyId,
-									nodeId,
-									customPanels,
-								),
-				}
-			: {
-					enabled: false,
-					nodeId,
-					panels: [],
-				};
+		const view: StoryStagePanelsResponse = {
+			enabled,
+			nodeId,
+			panels: !enabled
+				? []
+				: customPanels === null
+					? resolveStoryStagePanels(options.store, storyId, nodeId)
+					: resolveStoryStagePanels(
+							options.store,
+							storyId,
+							nodeId,
+							customPanels,
+						),
+		};
 		sendJson(res, 200, view);
 		return true;
 	}
@@ -463,40 +553,29 @@ export async function handleNextStoryRoute(
 		return true;
 	}
 	if (third === "director") {
+		requireStory(options.store, storyId);
 		if (fourth === "stats" && parts.length === 4) {
 			requireMethod(method, ["GET"]);
-			requireStory(options.store, storyId);
 			const stats: DirectorInterferenceStatsView =
 				readDirectorInterferenceStats(options.store, storyId);
 			sendJson(res, 200, stats);
 			return true;
 		}
-		if (fourth === "lines" && parts.length === 4) {
+		if ((fourth === "lines" || fourth === "muted") && parts.length === 4) {
 			requireMethod(method, ["GET"]);
-			requireStory(options.store, storyId);
-			sendJson(res, 200, directorLinesView(options, storyId));
-			return true;
-		}
-		if (fourth === "muted" && parts.length === 4) {
-			requireMethod(method, ["GET"]);
-			requireStory(options.store, storyId);
 			sendJson(res, 200, directorLinesView(options, storyId));
 			return true;
 		}
 		if (fourth === "muted" && fifth !== undefined && parts.length === 5) {
 			requireMethod(method, ["PUT", "DELETE"]);
-			requireStory(options.store, storyId);
-			if (method === "PUT") {
+			if (method === "PUT")
 				options.store.muteDirectorLine(storyId, fifth, null);
-			} else {
-				options.store.unmuteDirectorLine(storyId, fifth);
-			}
+			else options.store.unmuteDirectorLine(storyId, fifth);
 			sendJson(res, 200, directorLinesView(options, storyId));
 			return true;
 		}
 		if (fourth === "undo" && parts.length === 4) {
 			requireMethod(method, ["POST"]);
-			requireStory(options.store, storyId);
 			const body = await readObjectBody(req, options.maxJsonBodyBytes);
 			const nodeId = body.nodeId;
 			if (typeof nodeId !== "string" || nodeId.length === 0) {
@@ -619,28 +698,23 @@ function storyOverview(
 	const states = store.readDirectorLineStates(head.id);
 	const promises = countOpenPromises(states);
 	const last = assistants.at(-1) ?? path.at(-1);
+	const recapSource =
+		last === undefined
+			? ""
+			: last.role === "user" || last.role === "assistant"
+				? applyDisplayTextTransforms(options.store, storyId, last.raw, {
+						role: last.role,
+						depth: 0,
+					})
+				: last.raw;
 	return {
 		storyId,
 		floors: path.length,
 		chapter: store.listDirectorChapterReviewsAlongPath(head.id).length + 1,
 		lines: states.length - promises,
 		openPromises: promises,
-		recap: last === undefined ? "" : plainExcerpt(last.raw, 160),
+		recap: plainExcerpt(recapSource, 160),
 		updatedAt: head.createdAt,
-	};
-}
-
-interface FloorNote {
-	readonly tone: "gold" | "plain";
-	readonly title: string;
-	readonly text: string;
-	/** 这条批注是导演的安排并且锚定了一条剧情线时，可以撤回。 */
-	readonly undoLineId?: string;
-	/** 0-LLM 预筛的非阻断角标提示（可触发一键修改或按原因重写）。 */
-	readonly hintAction?: {
-		readonly kind: "suspectedInfoLeak" | "suspectedOoc" | "bannedWords";
-		readonly reason: string;
-		readonly excerpt?: string;
 	};
 }
 
@@ -762,58 +836,48 @@ export function storyFloors(
 			const trace = tracesByNode.get(node.id) ?? null;
 			if (trace !== null) {
 				const cache = trace.cache;
+				const { promptTokens, completionTokens, cachedTokens } =
+					trace.llm.usage;
 				const cachedTokensRate =
 					cache?.cachedTokensRate !== undefined
 						? cache.cachedTokensRate
-						: trace.llm.usage.cachedTokens !== null &&
-								trace.llm.usage.promptTokens !== null &&
-								trace.llm.usage.promptTokens > 0
-							? Math.min(
-									1,
-									trace.llm.usage.cachedTokens / trace.llm.usage.promptTokens,
-								)
+						: cachedTokens !== null && promptTokens !== null && promptTokens > 0
+							? Math.min(1, cachedTokens / promptTokens)
 							: null;
 				const prefixStabilityRate = cache?.prefixStabilityRate ?? null;
 				const effectiveMode =
 					trace.plan !== undefined ? "plan" : trace.turnMode;
 				const totalMs = trace.deep?.durationMs ?? trace.timing.durationMs;
 				const firstTokenMs = trace.timing.firstTokenMs;
-				const waitMs =
-					effectiveMode === "plan" ? totalMs : (firstTokenMs ?? totalMs);
+				const sharedCache = {
+					...(cache?.prefixBytes === undefined
+						? {}
+						: { prefixBytes: cache.prefixBytes }),
+					...(cache?.stablePrefixBytes === undefined
+						? {}
+						: { stablePrefixBytes: cache.stablePrefixBytes }),
+					previousPrefixBytes: cache?.previousPrefixBytes ?? null,
+					prefixRebuildReason: cache?.prefixRebuildReason ?? null,
+					prefixStabilityRate,
+					cachedTokensRate,
+				};
 				cost = {
-					input: trace.llm.usage.promptTokens,
-					output: trace.llm.usage.completionTokens,
-					cached: trace.llm.usage.cachedTokens,
-					waitMs,
+					input: promptTokens,
+					output: completionTokens,
+					cached: cachedTokens,
+					waitMs:
+						effectiveMode === "plan" ? totalMs : (firstTokenMs ?? totalMs),
 					firstTokenMs,
 					totalMs,
 					mode: effectiveMode,
 					...(trace.plan === undefined ? {} : { plan: trace.plan }),
-					prefixStabilityRate,
-					...(cache?.stablePrefixBytes === undefined
-						? {}
-						: { stablePrefixBytes: cache.stablePrefixBytes }),
-					...(cache?.prefixBytes === undefined
-						? {}
-						: { prefixBytes: cache.prefixBytes }),
-					previousPrefixBytes: cache?.previousPrefixBytes ?? null,
-					prefixRebuildReason: cache?.prefixRebuildReason ?? null,
-					cachedTokensRate,
+					...sharedCache,
 					cache: cache
 						? {
 								hitTokens: cache.hitTokens,
 								promptTokens: cache.promptTokens,
 								source: cache.source,
-								...(cache.prefixBytes === undefined
-									? {}
-									: { prefixBytes: cache.prefixBytes }),
-								previousPrefixBytes: cache.previousPrefixBytes ?? null,
-								...(cache.stablePrefixBytes === undefined
-									? {}
-									: { stablePrefixBytes: cache.stablePrefixBytes }),
-								prefixStabilityRate,
-								prefixRebuildReason: cache.prefixRebuildReason ?? null,
-								cachedTokensRate,
+								...sharedCache,
 								degraded: cache.degraded,
 								degradationReason: cache.degradationReason ?? null,
 								breakFloor: cache.breakFloor ?? null,
@@ -861,25 +925,6 @@ async function loadCachedChannelsConfigForHealth(
 	const eventVersion = options.eventHub?.getVersion("channels.updated") ?? -1;
 	const envVersion = getChannelsEnvVersion(options.channelsEnv);
 	const cached = CACHED_CHANNELS_FOR_HEALTH.get(channelsPath);
-	if (
-		cached !== undefined &&
-		cached.channelsEnv === options.channelsEnv &&
-		cached.envVersion === envVersion
-	) {
-		if (eventVersion >= 0 && cached.eventVersion === eventVersion) {
-			return cached.config;
-		}
-		if (eventVersion < 0) {
-			try {
-				const st = statSync(channelsPath);
-				if (cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-					return cached.config;
-				}
-			} catch {
-				// 文件不可达时继续走下面的读取尝试并按既有逻辑返回空岗位
-			}
-		}
-	}
 	let mtimeMs: number | null = null;
 	let size: number | null = null;
 	if (eventVersion < 0) {
@@ -887,9 +932,17 @@ async function loadCachedChannelsConfigForHealth(
 			const st = statSync(channelsPath);
 			mtimeMs = st.mtimeMs;
 			size = st.size;
-		} catch {
-			// ignore stat failures; readFileAsync below handles errors
-		}
+		} catch {}
+	}
+	if (
+		cached !== undefined &&
+		cached.channelsEnv === options.channelsEnv &&
+		cached.envVersion === envVersion &&
+		(eventVersion >= 0
+			? cached.eventVersion === eventVersion
+			: cached.mtimeMs === mtimeMs && cached.size === size)
+	) {
+		return cached.config;
 	}
 	const config = parseChannelsConfig(
 		await readFileAsync(channelsPath, "utf8"),
