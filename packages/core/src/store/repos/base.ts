@@ -8,6 +8,7 @@ import type {
 	NewPreferenceEventInput,
 	PreferenceEvent,
 } from "../../domain/preferences.js";
+import type { ReplayRunSummary } from "../../domain/replay.js";
 import type { ChunkStrategy } from "../../domain/retrieval.js";
 import { storyExists } from "./shared.js";
 
@@ -29,6 +30,7 @@ export interface StoreCrossRepoPorts {
 	) => PreferenceEvent;
 	readonly getLedgerChangeCard: (cardId: string) => LedgerChangeCard | null;
 	readonly readPromiseLimit: (storyId: string) => number;
+	readonly getActiveStagingReplay: (storyId: string) => ReplayRunSummary | null;
 }
 
 export interface StoreRepoDeps {

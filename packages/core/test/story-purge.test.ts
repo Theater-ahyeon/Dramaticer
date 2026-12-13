@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	CasConflictError,
 	LATEST_SCHEMA_VERSION,
+	ReplayConflictError,
 	StoryNotFoundError,
 	StoryStore,
 } from "../src/index.js";
@@ -497,4 +498,69 @@ describe("W1-M4 / ADR-0179 故事级原子物理删除与单楼撤回（双 SQLi
 			}
 		},
 	);
+
+	it("活跃 staging 后台重放期间拒绝 retractNodeBranch 与 purgeStoryPermanently（抛出 ReplayConflictError）", () => {
+		const store = StoryStore.open(":memory:");
+		try {
+			const story = store.createStory({ title: "并发重放守卫测试" });
+			const f1 = store.appendNode({
+				storyId: story.id,
+				parentId: null,
+				role: "assistant",
+				raw: "首楼正文",
+			});
+			const f2 = store.appendNode({
+				storyId: story.id,
+				parentId: f1.id,
+				role: "assistant",
+				raw: "尾楼正文",
+			});
+			const gen = store.allocateNextGeneration(story.id);
+			const run = store.createReplayRun({
+				storyId: story.id,
+				mode: "llm",
+				status: "staging",
+				branchPathHash: "hash-purge-guard",
+				startNodeId: f1.id,
+				endNodeId: f2.id,
+				replayGeneration: gen,
+			});
+
+			const headBefore = store.getHeadState(story.id);
+			const editRevBefore = store.getEditRevision(story.id);
+
+			expect(() =>
+				store.retractNodeBranch(story.id, f2.id, {
+					expectedHeadId: f2.id,
+					expectedRevision: headBefore.headRevision,
+				}),
+			).toThrow(ReplayConflictError);
+			expect(store.getHeadState(story.id)).toEqual(headBefore);
+			expect(store.getEditRevision(story.id)).toBe(editRevBefore);
+			expect(store.getNodeFlags(f2.id)?.branchArchived ?? false).toBe(false);
+
+			expect(() => store.purgeStoryPermanently(story.id)).toThrow(
+				ReplayConflictError,
+			);
+			expect(store.getStory(story.id)?.id).toBe(story.id);
+			expect(store.getReplayRun(run.id)?.status).toBe("staging");
+
+			// 重放失败结束后，撤回与物理删除恢复正常
+			store.failReplayRun({
+				runId: run.id,
+				failedNodeId: f2.id,
+				error: "手动终止",
+			});
+			const retracted = store.retractNodeBranch(story.id, f2.id, {
+				expectedHeadId: f2.id,
+				expectedRevision: headBefore.headRevision,
+			});
+			expect(retracted.headNodeId).toBe(f1.id);
+			const purged = store.purgeStoryPermanently(story.id);
+			expect(purged.purgedNodes).toBe(2);
+			expect(store.getStory(story.id)).toBeNull();
+		} finally {
+			store.close();
+		}
+	});
 });

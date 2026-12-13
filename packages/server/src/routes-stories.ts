@@ -8,6 +8,7 @@ import {
 	createDemoStory,
 	enqueueOpeningBackgroundJobs,
 	isJsonObject,
+	isReplayConflictError,
 	readStoryFeatureView,
 	readStoryPluginScopeState,
 } from "@dramaticer/core";
@@ -285,6 +286,14 @@ export async function handleStory(
 		if (target === undefined) {
 			throw new HttpError(404, "not_found", `故事不存在：${storyId}`);
 		}
+		const releaseExclusiveLock = options.turns.acquireExclusiveLock(target.id);
+		if (releaseExclusiveLock === null) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"当前故事正在执行永久删除或其他独占操作，请稍后再试",
+			);
+		}
 		options.scheduler?.unschedule(target.id);
 		try {
 			await options.scheduler?.pause({ abortInFlight: true });
@@ -313,14 +322,33 @@ export async function handleStory(
 					new Error("故事正在永久删除"),
 				);
 			}
+			if (
+				options.turns.isActive(target.id) ||
+				options.turns.replay.isActive(target.id) ||
+				options.turns.correct.isActive(target.id)
+			) {
+				throw new HttpError(
+					409,
+					"conflict",
+					"当前故事仍有未结束的回合或后台重放，无法永久删除",
+				);
+			}
 			await options.scopeManager?.disposeStory(target.id);
 			await options.runtime?.disposeStory(target.id);
-			const purged = options.store.purgeStoryPermanently(target.id, {
-				imagesMediaDir: options.imagesMediaDir,
-				...(options.mediaDir === undefined
-					? {}
-					: { mediaDir: options.mediaDir }),
-			});
+			let purged: ReturnType<ApiRouteOptions["store"]["purgeStoryPermanently"]>;
+			try {
+				purged = options.store.purgeStoryPermanently(target.id, {
+					imagesMediaDir: options.imagesMediaDir,
+					...(options.mediaDir === undefined
+						? {}
+						: { mediaDir: options.mediaDir }),
+				});
+			} catch (error) {
+				if (isReplayConflictError(error)) {
+					throw new HttpError(409, "conflict", error.message);
+				}
+				throw error;
+			}
 			options.eventHub?.publish("story.updated", {
 				storyId: target.id,
 				detail: { reason: "purged" },
@@ -335,6 +363,7 @@ export async function handleStory(
 			sendJson(res, 200, result);
 			return;
 		} finally {
+			releaseExclusiveLock();
 			options.scheduler?.resume();
 			for (const worker of options.backgroundWorkers ?? []) {
 				worker.resume();

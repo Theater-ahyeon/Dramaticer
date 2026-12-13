@@ -218,6 +218,13 @@ export async function handleNextStoryRoute(
 		if (!headMeta.some((node) => node.id === startNodeId)) {
 			throw fieldError("startNodeId", "起始楼层不在当前分支路径上");
 		}
+		if (options.turns.isStoryLocked(storyId)) {
+			throw new HttpError(
+				409,
+				"conflict",
+				"当前故事正在执行独占维护操作，请稍后再重放后台结算",
+			);
+		}
 		if (options.store.getActiveStagingReplay(storyId) !== null) {
 			throw new HttpError(409, "conflict", "后台重放正在进行中，请稍后再试");
 		}

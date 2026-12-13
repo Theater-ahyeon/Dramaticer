@@ -77,6 +77,7 @@ export interface ReplaySessionMeta {
 
 export class TurnCoordinator {
 	readonly #hub: ActiveTurnHub;
+	readonly #exclusiveLocks = new Set<string>();
 	readonly #owners = new Map<
 		string,
 		{ streamId: string; ownerClientId: string | null; takeoverCount: number }
@@ -132,13 +133,38 @@ export class TurnCoordinator {
 		return this.#hub.isActive(storyId);
 	}
 
-	/** 判断故事当前是否正在运行前台回合或后台重放（供后台调度避让与互斥守卫共用）。 */
+	/** 判断故事当前是否持有独占维护锁（例如永久删除）。 */
+	isStoryLocked(storyId: string): boolean {
+		return this.#exclusiveLocks.has(storyId);
+	}
+
+	/** 判断故事当前是否正在运行前台回合、后台重放或独占维护操作（供后台调度避让与互斥守卫共用）。 */
 	isStoryBusy(storyId: string): boolean {
-		return this.#hub.isActive(storyId) || this.replay.isActive(storyId);
+		return (
+			this.#exclusiveLocks.has(storyId) ||
+			this.#hub.isActive(storyId) ||
+			this.replay.isActive(storyId)
+		);
 	}
 
 	hasAnyActive(): boolean {
-		return this.#hub.hasAnyActive();
+		return this.#hub.hasAnyActive() || this.#exclusiveLocks.size > 0;
+	}
+
+	/**
+	 * 获取故事级排他维护锁（用于永久删除等跨 await 操作，封堵 TOCTOU 窗口）：
+	 * 占位成功后立即阻止新的前台回合、后台重放、选区重写与后台调度启动；
+	 * 若同一故事已有独占维护进行中则返回 null。
+	 */
+	acquireExclusiveLock(storyId: string): (() => void) | null {
+		if (this.#exclusiveLocks.has(storyId)) return null;
+		this.#exclusiveLocks.add(storyId);
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			this.#exclusiveLocks.delete(storyId);
+		};
 	}
 
 	activeCount(): number {
@@ -149,7 +175,9 @@ export class TurnCoordinator {
 		storyId: string,
 		options?: BeginActiveTurnOptions,
 	): ActiveTurnSession | null {
-		if (this.replay.isActive(storyId)) return null;
+		if (this.#exclusiveLocks.has(storyId) || this.replay.isActive(storyId)) {
+			return null;
+		}
 		const session = this.#hub.begin(storyId, options);
 		if (session !== null) {
 			this.#owners.set(storyId, {
@@ -162,7 +190,9 @@ export class TurnCoordinator {
 	}
 
 	begin(storyId: string): TurnTicket | null {
-		if (this.replay.isActive(storyId)) return null;
+		if (this.#exclusiveLocks.has(storyId) || this.replay.isActive(storyId)) {
+			return null;
+		}
 		const session = this.#hub.begin(storyId);
 		if (session === null) return null;
 		return {
@@ -172,7 +202,7 @@ export class TurnCoordinator {
 		};
 	}
 
-	/** 原子校验前台回合未运行后开启后台重放会话，封堵跨 await 的 TOCTOU 窗口。 */
+	/** 原子校验前台回合与排他维护锁后开启后台重放会话，封堵跨 await 的 TOCTOU 窗口。 */
 	beginReplay(
 		storyId: string,
 		options: BeginDetachedStreamOptions<ReplaySessionMeta>,
@@ -180,8 +210,21 @@ export class TurnCoordinator {
 		BackgroundReplaySseEventMap,
 		ReplaySessionMeta
 	> | null {
-		if (this.#hub.isActive(storyId)) return null;
+		if (this.#exclusiveLocks.has(storyId) || this.#hub.isActive(storyId)) {
+			return null;
+		}
 		return this.replay.begin(storyId, options);
+	}
+
+	/** 原子校验前台回合与排他维护锁后开启选区重写会话，封堵跨 await 的 TOCTOU 窗口。 */
+	beginCorrect(
+		storyId: string,
+		options: BeginDetachedStreamOptions<CorrectSessionMeta>,
+	): DetachedStreamSession<NodeCorrectSseEventMap, CorrectSessionMeta> | null {
+		if (this.#exclusiveLocks.has(storyId) || this.#hub.isActive(storyId)) {
+			return null;
+		}
+		return this.correct.begin(storyId, options);
 	}
 
 	getActiveStatus(storyId: string): ActiveTurnStatusView {

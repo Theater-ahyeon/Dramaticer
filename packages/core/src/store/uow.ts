@@ -73,6 +73,7 @@ export function buildStoreRepoDeps(input: {
 		readonly nodes: NodesRepo;
 		readonly ledger: LedgerRepo;
 		readonly lore: LoreRepo;
+		readonly replay: ReplayRepo;
 	};
 }): StoreRepoDeps {
 	const cross: StoreCrossRepoPorts = {
@@ -101,6 +102,8 @@ export function buildStoreRepoDeps(input: {
 				capabilities,
 			});
 		},
+		getActiveStagingReplay: (storyId) =>
+			input.getRepos().replay.getActiveStagingReplay(storyId),
 	};
 	return Object.freeze({
 		nodes: input.nodes,

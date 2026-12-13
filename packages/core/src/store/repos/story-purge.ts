@@ -2,6 +2,7 @@ import { existsSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import type Database from "better-sqlite3";
 import { CasConflictError, type HeadCasGuard } from "../../domain/cas.js";
+import { ReplayConflictError } from "../../domain/replay.js";
 import { mediaBlobFilePath } from "../media-blobs.js";
 import type { StoreRepoDeps } from "./base.js";
 import { assertNonEmptyString } from "./shared.js";
@@ -38,28 +39,19 @@ interface StoryHeadRow {
 	readonly archived_at: string | null;
 }
 
-const EXPLICITLY_ORDERED_STORY_TABLES: ReadonlySet<string> = new Set([
-	"stories",
-	"nodes",
-	"story_purge_guard",
-	"sync_oplog",
-	"ledger_change_cards",
-	"chunks",
-	"chunk_vector_meta",
-	"chunk_vectors",
-	"chunks_fts",
-	"chunks_fts_bigram",
-	"node_text",
-]);
+const EXPLICITLY_ORDERED_STORY_TABLES: ReadonlySet<string> = new Set(
+	"stories,nodes,story_purge_guard,sync_oplog,ledger_change_cards,chunks,chunk_vector_meta,chunk_vectors,chunks_fts,chunks_fts_bigram,node_text".split(
+		",",
+	),
+);
 
 const UNREFERENCED_BLOB_PREDICATE = `id NOT IN (SELECT media_id FROM node_attachments WHERE media_id IS NOT NULL)
 	AND id NOT IN (SELECT source_blob_id FROM character_profiles WHERE source_blob_id IS NOT NULL)
 	AND id NOT IN (SELECT avatar_media_id FROM character_profiles WHERE avatar_media_id IS NOT NULL)
 	AND id NOT IN (SELECT avatar_media_id FROM personas WHERE avatar_media_id IS NOT NULL)`;
 
-function quoteIdent(ident: string): string {
-	return `"${ident.replaceAll('"', '""')}"`;
-}
+const quoteIdent = (ident: string): string =>
+	`"${ident.replaceAll('"', '""')}"`;
 
 function collectExistingTables(db: Database.Database): ReadonlySet<string> {
 	const rows = db
@@ -83,9 +75,7 @@ function collectStoryScopedTables(
 		const cols = db
 			.prepare(`PRAGMA table_info(${quoteIdent(table)})`)
 			.all() as { readonly name: string }[];
-		if (cols.some((col) => col.name === "story_id")) {
-			result.push(table);
-		}
+		if (cols.some((col) => col.name === "story_id")) result.push(table);
 	}
 	return result;
 }
@@ -120,9 +110,7 @@ function cleanupStoryMediaFiles(
 	for (const dir of candidateDirs) {
 		if (!isInsideRoot(root, dir)) continue;
 		try {
-			if (existsSync(dir) && readdirSync(dir).length === 0) {
-				rmdirSync(dir);
-			}
+			if (existsSync(dir) && readdirSync(dir).length === 0) rmdirSync(dir);
 		} catch {
 			// 目录清理属尽最大努力的附属动作，不影响已提交事务
 		}
@@ -176,27 +164,43 @@ export class StoryPurgeRepo {
 		private readonly mediaDir?: string,
 	) {}
 
+	#assertNoActiveReplay(
+		storyId: string,
+		action: string,
+		tables?: ReadonlySet<string>,
+	): void {
+		if (
+			(tables === undefined || tables.has("replay_runs")) &&
+			this.deps.cross.getActiveStagingReplay(storyId) !== null
+		) {
+			throw new ReplayConflictError(
+				`当前故事正在进行后台重放，请先停止重放后再${action}`,
+			);
+		}
+	}
+
 	purgeStoryPermanently(
 		storyId: string,
 		options: PurgeStoryOptions = {},
 	): PurgeStoryResult {
 		assertNonEmptyString(storyId, "故事 id");
-		const preCheck = this.db
-			.prepare("SELECT id FROM stories WHERE id = ?")
-			.get(storyId) as { readonly id: string } | undefined;
-		if (preCheck === undefined) {
+		const storyStmt = this.db.prepare("SELECT id FROM stories WHERE id = ?");
+		if (storyStmt.get(storyId) === undefined)
 			throw new StoryNotFoundError(storyId);
-		}
+		this.#assertNoActiveReplay(
+			storyId,
+			"永久删除",
+			collectExistingTables(this.db),
+		);
 		this.deps.onBeforeDestructiveOp?.("purge");
 
 		const txResult = this.db
 			.transaction(() => {
-				const existingStory = this.db
-					.prepare("SELECT id FROM stories WHERE id = ?")
-					.get(storyId) as { readonly id: string } | undefined;
-				if (existingStory === undefined) throw new StoryNotFoundError(storyId);
-
+				if (storyStmt.get(storyId) === undefined) {
+					throw new StoryNotFoundError(storyId);
+				}
 				const tables = collectExistingTables(this.db);
+				this.#assertNoActiveReplay(storyId, "永久删除", tables);
 				const mediaRows = tables.has("story_media")
 					? (this.db
 							.prepare("SELECT file_name FROM story_media WHERE story_id = ?")
@@ -222,9 +226,8 @@ export class StoryPurgeRepo {
 					.prepare("UPDATE stories SET head_node_id = NULL WHERE id = ?")
 					.run(storyId);
 				const delWhere = (t: string, w: string, ...args: string[]): void => {
-					if (tables.has(t)) {
+					if (tables.has(t))
 						this.db.prepare(`DELETE FROM ${t} WHERE ${w}`).run(...args);
-					}
 				};
 				if (tables.has("worldsmith_sessions")) {
 					this.db
@@ -335,6 +338,7 @@ export class StoryPurgeRepo {
 				if (storyRow === undefined || storyRow.archived_at !== null) {
 					throw new StoryNotFoundError(storyId);
 				}
+				this.#assertNoActiveReplay(storyId, "撤回楼层");
 				const throwCas = (): never => {
 					throw new CasConflictError({
 						code: "CAS_CONFLICT",

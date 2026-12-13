@@ -14,6 +14,7 @@ import {
 	isCasConflictError,
 	isJsonObject,
 	isLedgerChangeCardStatus,
+	isReplayConflictError,
 	readLedgerFacts,
 	readNodeContextDetail,
 	rejectLedgerChangeCard,
@@ -427,12 +428,22 @@ export async function handleRetractNode(
 		}
 		cas = readOptionalCasGuard(normalizedBody);
 	}
+	if (options.turns.isStoryBusy(storyId)) {
+		throw new HttpError(
+			409,
+			"conflict",
+			"当前故事正在运行回合、后台重放或独占操作，请稍后再撤回楼层",
+		);
+	}
 	let retracted: ReturnType<StoryStore["retractNodeBranch"]>;
 	try {
 		retracted = options.store.retractNodeBranch(storyId, nodeId, cas);
 	} catch (error) {
 		if (isCasConflictError(error) || error instanceof HttpError) {
 			throw error;
+		}
+		if (isReplayConflictError(error)) {
+			throw new HttpError(409, "conflict", error.message);
 		}
 		throw toBadRequest(error, "nodeId");
 	}

@@ -10,6 +10,8 @@ import type {
 } from "@dramaticer/protocol";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { type RunningServer, startServer } from "../src/index.js";
+import { handleStory } from "../src/routes-stories.js";
+import { TurnCoordinator } from "../src/turns.js";
 
 function tempDir(prefix: string): string {
 	const dir = mkdtempSync(join(import.meta.dirname, prefix));
@@ -186,5 +188,114 @@ describe("W1-M4 永久删除故事、撤回尾楼与跨驱动加密同步路由"
 		expect(conflictRes.status).toBe(409);
 		const errBody = (await conflictRes.json()) as ApiErrorResponse;
 		expect(errBody.error.code).toBe("conflict");
+	});
+
+	it("活跃 staging 重放与独占维护锁期间：retract 与 permanent purge 均返回 409 且封堵 disposeStory TOCTOU 窗口", async () => {
+		const srv = await startNode("retract-purge-409");
+		const story = srv.store.createStory({ title: "并发撤回与删除守卫" });
+		const f1 = srv.store.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "assistant",
+			raw: "一楼",
+		});
+		const f2 = srv.store.appendNode({
+			storyId: story.id,
+			parentId: f1.id,
+			role: "assistant",
+			raw: "二楼",
+		});
+		const gen = srv.store.allocateNextGeneration(story.id);
+		const run = srv.store.createReplayRun({
+			storyId: story.id,
+			mode: "llm",
+			status: "staging",
+			branchPathHash: "hash-http-guard",
+			startNodeId: f1.id,
+			endNodeId: f2.id,
+			replayGeneration: gen,
+		});
+		const headBefore = srv.store.getHeadState(story.id);
+
+		const retractRes = await fetch(
+			`${srv.origin}/api/stories/${encodeURIComponent(story.id)}/nodes/${encodeURIComponent(f2.id)}/retract`,
+			{
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					expectedHeadId: f2.id,
+					expectedHeadRevision: headBefore.headRevision,
+				}),
+			},
+		);
+		expect(retractRes.status).toBe(409);
+		expect(srv.store.getHeadState(story.id).headRevision).toBe(
+			headBefore.headRevision,
+		);
+
+		const purgeRes = await fetch(
+			`${srv.origin}/api/stories/${encodeURIComponent(story.id)}?permanent=true`,
+			{ method: "DELETE" },
+		);
+		expect(purgeRes.status).toBe(409);
+		expect(srv.store.getStory(story.id)?.id).toBe(story.id);
+
+		srv.store.failReplayRun({
+			runId: run.id,
+			failedNodeId: f2.id,
+			error: "清理",
+		});
+
+		// 验证 handleStory 在 await disposeStory 期间持有 TurnCoordinator 排他锁，阻止并发 turn/replay/correct 启动
+		const turns = new TurnCoordinator();
+		const disposeEntered = Promise.withResolvers<void>();
+		const disposeRelease = Promise.withResolvers<void>();
+		const fakeRes = {
+			statusCode: 0,
+			body: "",
+			writeHead(code: number) {
+				this.statusCode = code;
+			},
+			end(chunk?: string) {
+				if (chunk) this.body += chunk;
+			},
+		};
+		const purgePromise = handleStory(
+			{} as never,
+			fakeRes as never,
+			"DELETE",
+			{
+				store: srv.store,
+				turns,
+				scopeManager: {
+					async disposeStory() {
+						disposeEntered.resolve();
+						await disposeRelease.promise;
+					},
+				} as never,
+				runtime: null,
+			} as never,
+			story.id,
+			new URL(`http://127.0.0.1/api/stories/${story.id}?permanent=true`),
+		);
+		await disposeEntered.promise;
+		expect(turns.isStoryBusy(story.id)).toBe(true);
+		expect(turns.isStoryLocked(story.id)).toBe(true);
+		expect(turns.beginSession(story.id)).toBeNull();
+		expect(turns.begin(story.id)).toBeNull();
+		expect(
+			turns.beginReplay(story.id, { meta: { startNodeId: f1.id } }),
+		).toBeNull();
+		expect(
+			turns.beginCorrect(story.id, { meta: { nodeId: f2.id } }),
+		).toBeNull();
+		expect(turns.acquireExclusiveLock(story.id)).toBeNull();
+
+		disposeRelease.resolve();
+		await purgePromise;
+		expect(fakeRes.statusCode).toBe(200);
+		expect(turns.isStoryLocked(story.id)).toBe(false);
+		expect(turns.isStoryBusy(story.id)).toBe(false);
+		expect(srv.store.getStory(story.id)).toBeNull();
 	});
 });
