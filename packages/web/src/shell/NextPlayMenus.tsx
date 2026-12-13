@@ -454,6 +454,7 @@ export const NextMobileFloorSheet = memo(function NextMobileFloorSheet({
 	active = true,
 	onClose,
 	onAction,
+	onStartInlineEdit,
 	onOpenDagAtNode,
 }: {
 	readonly node: StoryPathNode | null;
@@ -463,6 +464,7 @@ export const NextMobileFloorSheet = memo(function NextMobileFloorSheet({
 		node: StoryPathNode,
 		action: FloorLongPressAction,
 	) => void;
+	readonly onStartInlineEdit?: (node: StoryPathNode) => void;
 	readonly onOpenDagAtNode?: (
 		node: StoryPathNode,
 		intent?: "inspect" | "compare" | "replay",
@@ -505,6 +507,19 @@ export const NextMobileFloorSheet = memo(function NextMobileFloorSheet({
 						关闭
 					</button>
 				</div>
+				{onStartInlineEdit ? (
+					<button
+						type="button"
+						className="next-btn"
+						data-testid={NEXT_TESTIDS.mobileFloorEditBtn}
+						onClick={() => {
+							onClose();
+							onStartInlineEdit(node);
+						}}
+					>
+						编辑本楼
+					</button>
+				) : null}
 				{(
 					[
 						["entities", "查本段实体"],

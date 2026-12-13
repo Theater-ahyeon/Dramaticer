@@ -11,6 +11,7 @@ Dramaticer 是新一代 AI 角色扮演（AIRP）的叙事运行时：把故事�
 | `docs/synthesis/02_architecture_v2_spec.md` | 演进架构总案（v4.0 Cordis 微内核）、分层归属表与 G1–G10 门禁 | 架构、分层、扩展点或门禁任务 |
 | `docs/DESIGN.md` | 产品理念与核心原则（与 v4.0 总案在架构细节冲突时以后者为准；`docs/proposals/` 仅作背景） | 查产品设计与原则时 |
 | `docs/agents/governance.md` | 架构降熵规程：SSOT、Deletion Test 与闭环重构六步 | 重构、清理平行实现、解耦或新增抽象前 |
+| `.agents/skills/deep-change-craft/SKILL.md` | 无法程序强制的工程判断：兄弟模式排查、深模块边界、红相测试与 I6/I7/I9/I11/I13 叙事审查 | 非平凡修 Bug、API/模块重构或改动叙事/界面语义前 |
 | `docs/dev/NOTES.md` | 按模块整理的注意事项 | 动到对应模块时搜索 |
 | `.scratch/README.md`、`docs/agents/issue-tracker.md` | 本地规格与工单总览及流转约定 | 仅在执行 `.scratch/` 工单时 |
 | `docs/dev/HUMAN.md`、`docs/dev/INBOX.md` | 需要人类拍板的阻塞项 / 需求入口 | 遇阻塞决策或分拣需求时 |

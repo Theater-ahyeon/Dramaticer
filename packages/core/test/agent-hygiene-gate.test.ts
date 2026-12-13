@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
 	HANDOFF_MAX_LINES,
+	TEST_TYPE_ESCAPE_CEILING,
+	WEB_MINIDOM_CLASS_CEILING,
 	checkAgentHygiene,
 } from "../../../scripts/check-agent-hygiene.mjs";
 
@@ -43,6 +45,16 @@ function createCleanFixtureRoot(): string {
 		dir,
 		".agents/skills/verify-dramaticer/features/play.md",
 		'Click `[data-testid="next-play-view"]` and `[data-testid="next-floor-1"]`.\n',
+	);
+	writeFixtureFile(
+		dir,
+		".agents/skills/deep-change-craft/SKILL.md",
+		"# Deep Change Craft\n",
+	);
+	writeFixtureFile(
+		dir,
+		".github/workflows/check.yml",
+		"fetch-depth: 0\npnpm check\npackages/web/scripts/budget.mjs\nrepro-findings.mjs --assert-all-fixed\n",
 	);
 	writeFixtureFile(
 		dir,
@@ -179,6 +191,39 @@ const rebuilt = { role: message.role, content };
 		).toBe(true);
 		expect(
 			rTouch.failures.some((f: string) => f.includes("已退场占位组件")),
+		).toBe(true);
+
+		// 7. CI 退化（缺 fetch-depth: 0 / budget.mjs / repro-findings）
+		const badCi = createCleanFixtureRoot();
+		writeFixtureFile(badCi, ".github/workflows/check.yml", "pnpm check\n");
+		const rCi = checkAgentHygiene(badCi);
+		expect(rCi.ok).toBe(false);
+		expect(rCi.failures.some((f: string) => f.includes("fetch-depth: 0"))).toBe(
+			true,
+		);
+		expect(rCi.failures.some((f: string) => f.includes("budget.mjs"))).toBe(
+			true,
+		);
+		expect(
+			rCi.failures.some((f: string) => f.includes("repro-findings.mjs")),
+		).toBe(true);
+
+		// 8. MiniDOM 重复拷贝与测试类型逃逸超上限
+		const badRatchet = createCleanFixtureRoot();
+		writeFixtureFile(
+			badRatchet,
+			"packages/web/test/dup.test.ts",
+			`${Array.from({ length: WEB_MINIDOM_CLASS_CEILING + 1 }, () => "class MiniNode {}").join("\n")}\n${Array.from({ length: TEST_TYPE_ESCAPE_CEILING + 1 }, () => "const x = 1 as unknown as string;").join("\n")}\n`,
+		);
+		const rRatchet = checkAgentHygiene(badRatchet);
+		expect(rRatchet.ok).toBe(false);
+		expect(
+			rRatchet.failures.some((f: string) =>
+				f.includes("MiniNode/MiniDocument"),
+			),
+		).toBe(true);
+		expect(
+			rRatchet.failures.some((f: string) => f.includes("as unknown as")),
 		).toBe(true);
 	});
 

@@ -114,6 +114,7 @@ export const NEXT_TESTIDS = Object.freeze({
 	entityQuickCard: "next-entity-quick-card",
 	entityQuickCardClose: "next-entity-quick-card-close",
 	mobileFloorSheet: "next-mobile-floor-sheet",
+	mobileFloorEditBtn: "next-mobile-floor-edit-btn",
 	versionDrawer: "next-version-drawer",
 
 	// 流式输出与贴底控制（U9）

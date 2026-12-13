@@ -7,6 +7,8 @@ import {
 	type MouseEvent,
 	type TouchEvent,
 	memo,
+	useCallback,
+	useEffect,
 	useRef,
 	useState,
 } from "react";
@@ -14,6 +16,7 @@ import type {
 	CompiledEntityMatcher,
 	EntityTextMatch,
 } from "../lib/entity-matcher";
+import { InlineFloorEditor } from "./InlineFloorEditor";
 import {
 	type FloorSandboxPolicy,
 	NextFloorRichContent,
@@ -149,20 +152,22 @@ export const NextFloorList = memo(function NextFloorList({
 	onCancelReplace,
 	onLongPressAction,
 }: NextFloorListProps) {
-	const [editDraft, setEditDraft] = useState("");
 	const [sheetNode, setSheetNode] = useState<StoryPathNode | null>(null);
 	const pressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const clearLongPress = () => {
+	const clearLongPress = useCallback(() => {
 		if (pressTimerRef.current !== null) {
 			clearTimeout(pressTimerRef.current);
 			pressTimerRef.current = null;
 		}
-	};
+	}, []);
+
+	useEffect(() => clearLongPress, [clearLongPress]);
 
 	const handleTouchStart =
 		(node: StoryPathNode) => (_event: TouchEvent<HTMLElement>) => {
-			if (!isMobile) return;
+			// 编辑态不劫持长按，保留移动端系统选词与粘贴菜单。
+			if (!isMobile || inlineEditNodeId === node.id) return;
 			clearLongPress();
 			pressTimerRef.current = setTimeout(() => {
 				pressTimerRef.current = null;
@@ -188,7 +193,6 @@ export const NextFloorList = memo(function NextFloorList({
 
 	const handleBodyDoubleClick = (node: StoryPathNode) => () => {
 		if (isMobile) return;
-		setEditDraft(node.raw);
 		onStartInlineEdit(node);
 	};
 
@@ -249,36 +253,12 @@ export const NextFloorList = memo(function NextFloorList({
 				) : null}
 
 				{isEditing ? (
-					<div className="next-stack">
-						<textarea
-							className="next-textarea"
-							rows={5}
-							value={editDraft || node.raw}
-							onChange={(event) => setEditDraft(event.target.value)}
-							data-testid={NEXT_TESTIDS.floorInlineEditor}
-						/>
-						<div className="next-row">
-							<button
-								type="button"
-								className="next-btn next-btn-primary"
-								data-testid={NEXT_TESTIDS.floorInlineSaveBtn}
-								onClick={() => {
-									const text = (editDraft || node.raw).trim();
-									if (text) onSaveInlineEdit(node, text);
-								}}
-							>
-								保存为新版本
-							</button>
-							<button
-								type="button"
-								className="next-btn next-btn-ghost"
-								data-testid={NEXT_TESTIDS.floorInlineCancelBtn}
-								onClick={onCancelInlineEdit}
-							>
-								取消
-							</button>
-						</div>
-					</div>
+					<InlineFloorEditor
+						key={node.id}
+						node={node}
+						onSave={onSaveInlineEdit}
+						onCancel={onCancelInlineEdit}
+					/>
 				) : (
 					<div
 						className="next-floor-body"
@@ -565,6 +545,7 @@ export const NextFloorList = memo(function NextFloorList({
 				active={active}
 				onClose={() => setSheetNode(null)}
 				onAction={onLongPressAction}
+				onStartInlineEdit={onStartInlineEdit}
 				onOpenDagAtNode={onOpenDagAtNode}
 			/>
 		</div>

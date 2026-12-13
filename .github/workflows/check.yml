@@ -19,6 +19,9 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
+        with:
+          # 拉取完整历史，确保 check-invariants.mjs 的 origin/main merge-base（G1/G2/G10）棘轮在 CI 全量生效
+          fetch-depth: 0
       # 版本取 package.json 的 packageManager 字段
       - uses: pnpm/action-setup@v5
       - uses: actions/setup-node@v6
@@ -26,5 +29,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      # 与本地门禁相同：不变量、类型检查、biome、单元测试（*.live.test.ts 没有 .env 时自动跳过）
+      # 与本地门禁相同：不变量（含 AGY）、类型检查、biome、单元测试（*.live.test.ts 没有 .env 时自动跳过）
       - run: pnpm check
+      # 生产构建 + 前端单入口体积预算（首屏 JS/CSS、Play 分包、0 字体）
+      - run: pnpm run build
+      - run: node packages/web/scripts/budget.mjs --dist packages/web/dist
+      # 后台重放与并发故事状态协议实码守卫（纯内存 SQLite，零网络、零私有数据）
+      - run: node .agents/skills/verify-replay-protocol/scripts/repro-findings.mjs --assert-all-fixed

@@ -20,27 +20,98 @@ import {
 	applyMvuPatch,
 	parseMvuUpdate,
 } from "../st-mvu/update.js";
-import { diffSnapshots } from "../state-diff.js";
+import { type SnapshotDiff, diffSnapshots } from "../state-diff.js";
 import { parseWorldInfoJson } from "../world-info.js";
+import {
+	MVU_SCOPE_VIOLATION_REASON,
+	isDisallowedMvuKey,
+	isDisallowedMvuPath,
+	sanitizeMvuObject,
+	sanitizeMvuValue,
+} from "./mvu-path-guard.js";
 import {
 	readArchivedCardFields,
 	registerStCardEjsSlotIfLeader,
 } from "./st-ejs-plugin.js";
 
+export { isDisallowedMvuKey, isDisallowedMvuPath, sanitizeMvuValue };
+
 export const ST_MVU_SUBPLUGIN_ID = "compat.st-mvu";
 const WORLDBOOKS_ARCHIVE_KV_KEY = "compat.st.worldbooks";
 const MVU_ALLOWED_PREFIXES: readonly string[] = ["mvu"];
 
-const FORBIDDEN_ROOT_SEGMENT =
-	/^(character|scene|entity_profiles|clocks|clues|relations|\$native|\.\.)$/i;
+function buildMvuLedgerProposals(params: {
+	readonly storyId: string;
+	readonly nodeId: string;
+	readonly diffs: readonly SnapshotDiff[];
+	readonly ports: Pick<UnitOfWorkPorts, "scenes">;
+	readonly rejections?: WorldGuardTurnRejection[];
+	readonly recordRejections: boolean;
+}): GuardedLedgerProposal[] {
+	const proposals: GuardedLedgerProposal[] = [];
+	for (const diff of params.diffs) {
+		if (
+			diff.path.length === 0 ||
+			diff.path.some((seg) => isDisallowedMvuKey(seg))
+		) {
+			const pathLabel = `/${diff.path.join("/")}`;
+			params.rejections?.push({
+				path: pathLabel,
+				reason: MVU_SCOPE_VIOLATION_REASON,
+			});
+			if (params.recordRejections) {
+				params.ports.scenes.recordMemoryRejection({
+					storyId: params.storyId,
+					nodeId: params.nodeId,
+					kind: "mvu_scope_violation",
+					text: `${diff.op} ${pathLabel}`,
+					reason: MVU_SCOPE_VIOLATION_REASON,
+				});
+			}
+			continue;
+		}
 
-function isDisallowedMvuPath(rawPath: string): boolean {
-	const trimmed = rawPath.trim();
-	if (trimmed.length === 0) return false;
-	if (trimmed.includes("..")) return true;
-	const normalized = trimmed.startsWith("/") ? trimmed.slice(1) : trimmed;
-	const firstSegment = (normalized.split(/[/.]/)[0] ?? "").trim();
-	return FORBIDDEN_ROOT_SEGMENT.test(firstSegment);
+		if (diff.op === "set") {
+			const valueCheck = sanitizeMvuValue(diff.value, diff.path);
+			for (const stripped of valueCheck.strippedPaths) {
+				params.rejections?.push({
+					path: stripped,
+					reason: MVU_SCOPE_VIOLATION_REASON,
+				});
+				if (params.recordRejections) {
+					params.ports.scenes.recordMemoryRejection({
+						storyId: params.storyId,
+						nodeId: params.nodeId,
+						kind: "mvu_scope_violation",
+						text: `set ${stripped}`,
+						reason: MVU_SCOPE_VIOLATION_REASON,
+					});
+				}
+			}
+			proposals.push({
+				nodeId: params.nodeId,
+				path: ["mvu", ...diff.path],
+				op: "set",
+				value: valueCheck.sanitized,
+				priority: "rule_extension",
+				source: "settler",
+				writer: ST_MVU_SUBPLUGIN_ID,
+				allowedPrefixes: MVU_ALLOWED_PREFIXES,
+			});
+			continue;
+		}
+
+		proposals.push({
+			nodeId: params.nodeId,
+			path: ["mvu", ...diff.path],
+			op: diff.op,
+			priority: "rule_extension",
+			source: "settler",
+			writer: ST_MVU_SUBPLUGIN_ID,
+			allowedPrefixes: MVU_ALLOWED_PREFIXES,
+		});
+	}
+	return proposals;
 }
 
 function collectInitVarSourcesFromReader(
@@ -262,29 +333,26 @@ export function seedMvuInitVarsForStory(
 		const initResult = buildMvuCardInitState(initSources);
 		if (initResult.state === null) return 0;
 
+		const sanitizedInitData = sanitizeMvuObject(
+			initResult.state.data,
+		).sanitized;
 		const baseMvuData: JsonObject = existingMvu ?? {};
 		const deletedPaths = collectDeletedMvuPaths(ports.ledgerDiffs, seedNodeId);
 		const targetData =
 			existingMvu === null
-				? initResult.state.data
-				: mergeMissingMvuDefaults(
-						existingMvu,
-						initResult.state.data,
-						deletedPaths,
-					);
+				? sanitizedInitData
+				: mergeMissingMvuDefaults(existingMvu, sanitizedInitData, deletedPaths);
 		const diffs = diffSnapshots(baseMvuData, targetData);
 		if (diffs.length === 0) return 0;
 
-		const proposals: GuardedLedgerProposal[] = diffs.map((diff) => ({
+		const proposals = buildMvuLedgerProposals({
+			storyId,
 			nodeId: seedNodeId,
-			path: ["mvu", ...diff.path],
-			op: diff.op,
-			...(diff.op === "set" ? { value: diff.value } : {}),
-			priority: "rule_extension",
-			source: "settler",
-			writer: ST_MVU_SUBPLUGIN_ID,
-			allowedPrefixes: MVU_ALLOWED_PREFIXES,
-		}));
+			diffs,
+			ports,
+			recordRejections: false,
+		});
+		if (proposals.length === 0) return 0;
 		const committed = commitGuardedLedgerWrites(
 			{
 				ports: {
@@ -312,7 +380,7 @@ export function seedMvuInitVarsForStory(
  * MVU 变量子插件（`compat.st-mvu`，故事级 / 默认关 / additive）：
  * - 装配期在 Floor 1 存在且尚未播种时，通过受守结算网关自动补全初始 `mvu.*` 变量；
  * - 通过 `WorldSchemaAndGuard` 挂接于 `turn.ts` 的 `uow.run` 提交事务内；
- * - 仅允许向 `mvu.*` 写入 `state_diffs`，绝对禁止覆写原生 `character.*` / `scene.*` / `entity_profiles` / `$native`；
+ * - 仅允许向 `mvu.*` 写入 `state_diffs`（卡片路径如 `/character/hp` 落入 `mvu.character.hp`，与原生台账隔离），禁止 `..` 路径穿越、空路径段、只读 `$native` 或任何越界逃逸；
  * - 遵守祖先路径 `player_edits` 玩家锁，被拒写入记入 `memory_rejections` 与 `TurnTrace.hooks`；
  * - 严格不修改楼层原文 `nodes.raw`（I4）。
  */
@@ -351,13 +419,16 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 					if (existingMvu !== null) {
 						baseMvuData = existingMvu;
 						if (initResult.state !== null) {
+							const sanitizedInitData = sanitizeMvuObject(
+								initResult.state.data,
+							).sanitized;
 							const deletedPaths = collectDeletedMvuPaths(
 								ports.ledgerDiffs,
 								snapshotNodeId,
 							);
 							const merged = mergeMissingMvuDefaults(
 								existingMvu,
-								initResult.state.data,
+								sanitizedInitData,
 								deletedPaths,
 							);
 							needsInitialSeed = diffSnapshots(baseMvuData, merged).length > 0;
@@ -371,7 +442,15 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 							currentState = buildMvuInitState(existingMvu);
 						}
 					} else if (initResult.state !== null) {
-						currentState = initResult.state;
+						const sanitizedInitData = sanitizeMvuObject(
+							initResult.state.data,
+						).sanitized;
+						const built = buildMvuInitState(sanitizedInitData);
+						overlayInitSchemaMetadata(built.schema, initResult.state.schema);
+						currentState = {
+							...built,
+							options: initResult.state.options,
+						};
 						needsInitialSeed = Object.keys(currentState.data).length > 0;
 					}
 
@@ -396,15 +475,19 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 							isDisallowedMvuPath(op.path) ||
 							(op.from !== undefined && isDisallowedMvuPath(op.from))
 						) {
-							const reason =
-								"compat.st-mvu 写域严格锁定在 mvu.*，禁止覆写原生台账域或只读 $native";
-							rejections.push({ path: op.path, reason });
+							rejections.push({
+								path: op.path,
+								reason: MVU_SCOPE_VIOLATION_REASON,
+							});
 							ports.scenes.recordMemoryRejection({
 								storyId,
 								nodeId,
 								kind: "mvu_scope_violation",
-								text: `${op.op} ${op.path}`,
-								reason,
+								text:
+									op.from !== undefined
+										? `${op.op} ${op.from} -> ${op.path}`
+										: `${op.op} ${op.path}`,
+								reason: MVU_SCOPE_VIOLATION_REASON,
 							});
 							continue;
 						}
@@ -431,16 +514,14 @@ export function createStMvuPluginFactory(): StoryExtensionPluginFactory<StorySto
 					}
 
 					const diffs = diffSnapshots(baseMvuData, nextData);
-					const proposals: GuardedLedgerProposal[] = diffs.map((diff) => ({
+					const proposals = buildMvuLedgerProposals({
+						storyId,
 						nodeId,
-						path: ["mvu", ...diff.path],
-						op: diff.op,
-						...(diff.op === "set" ? { value: diff.value } : {}),
-						priority: "rule_extension",
-						source: "settler",
-						writer: ST_MVU_SUBPLUGIN_ID,
-						allowedPrefixes: MVU_ALLOWED_PREFIXES,
-					}));
+						diffs,
+						ports,
+						rejections,
+						recordRejections: true,
+					});
 
 					let appliedCount = 0;
 					if (proposals.length > 0) {

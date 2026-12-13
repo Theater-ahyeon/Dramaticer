@@ -10,11 +10,13 @@ import { pathToFileURL } from "node:url";
  * 3. 零新增静默吞错棘轮：`packages/web/src/**` 空 `.catch(() => {})/undefined/null` 只降不升；
  * 4. ST Prompt 正则穷尽映射与字段保留守卫：禁止非穷尽 `role === "assistant" ? aiOutput : userInput` 三元及正则循环内丢失附件的 `{ role: msg.role, content }` 重建；
  * 5. 移动端长按生命周期守卫：`packages/web/src/shell/**` 含 `onTouchStart` + `setTimeout` 必须配对 `onTouchCancel`；
- * 6. 测试防拷贝与死组件防复活：`packages/web/test/**` `MiniNode/MiniDocument` 数量只降不升；禁止 `shell/` 引入已退场组件或 `apps/android/` 引用已删除 v4 选择器。
+ * 6. 测试防拷贝与死组件防复活：`packages/web/test/**`（除共享底座 `helpers/mini-dom.ts`）重复 `MiniNode/MiniDocument` 数量只降不升；`packages/<pkg>/test/**` `as unknown as` 类型逃逸只降不升；禁止 `shell/` 引入已退场组件或 `apps/android/` 引用已删除 v4 选择器；
+ * 7. CI 完整性：`.github/workflows/check.yml` 必须配置 `fetch-depth: 0`（保障 G1/G2/G10 merge-base 棘轮生效）、执行 `pnpm check`、前端体积预算 `budget.mjs` 与并发协议实码守卫 `repro-findings.mjs --assert-all-fixed`。
  */
 
 export const HANDOFF_MAX_LINES = 40;
-export const WEB_MINIDOM_CLASS_CEILING = 30;
+export const WEB_MINIDOM_CLASS_CEILING = 26;
+export const TEST_TYPE_ESCAPE_CEILING = 201;
 
 /**
  * 冻结的 `packages/web/src/**` 静默吞错（`.catch(() => {})` / `undefined` / `null`）基线（只降不升）。
@@ -50,6 +52,8 @@ const ST_NON_EXHAUSTIVE_TERNARY_RE =
 const LOSSY_REGEX_MSG_REBUILD_RE =
 	/\{\s*role:\s*(?:msg|message)\.role,\s*content(?:\s*:\s*updated)?\s*\}/;
 const MINIDOM_CLASS_RE = /\bclass\s+Mini(?:Node|Document)\b/g;
+const TEST_TYPE_ESCAPE_RE = /\bas\s+unknown\s+as\b/g;
+const TEST_FILE_RE = /\.test\.tsx?$/;
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -200,6 +204,56 @@ function checkSkillIntegrity(root, failures) {
 			".agents/skills/verify-replay-protocol/model/states/ 存在未清理的 TLC 临时状态目录",
 		);
 	}
+
+	const deepCraftSkill = join(
+		root,
+		".agents",
+		"skills",
+		"deep-change-craft",
+		"SKILL.md",
+	);
+	if (!existsSync(deepCraftSkill)) {
+		failures.push(
+			"Skill 完整性门禁被检文件缺失：.agents/skills/deep-change-craft/SKILL.md",
+		);
+	} else {
+		const lines = readFileSync(deepCraftSkill, "utf8").split(/\r?\n/);
+		for (let i = 0; i < lines.length; i += 1) {
+			const line = lines[i] ?? "";
+			if (GIT_ADD_ALL_RE.test(line) && !NEGATION_RE.test(line)) {
+				failures.push(
+					`.agents/skills/deep-change-craft/SKILL.md:${i + 1} 含禁止的 "git add -A / ." 指令`,
+				);
+			}
+		}
+	}
+}
+
+function checkCiWorkflowHygiene(root, failures) {
+	const workflowPath = join(root, ".github", "workflows", "check.yml");
+	if (!existsSync(workflowPath)) {
+		failures.push("CI 门禁被检文件缺失：.github/workflows/check.yml");
+		return;
+	}
+	const text = readFileSync(workflowPath, "utf8");
+	if (!/fetch-depth:\s*0\b/.test(text)) {
+		failures.push(
+			".github/workflows/check.yml 缺少 fetch-depth: 0，浅克隆会导致 G1/G2/G10 merge-base 棘轮被跳过",
+		);
+	}
+	if (!text.includes("pnpm check")) {
+		failures.push(".github/workflows/check.yml 未执行 pnpm check");
+	}
+	if (!text.includes("packages/web/scripts/budget.mjs")) {
+		failures.push(
+			".github/workflows/check.yml 未执行前端体积预算门禁 packages/web/scripts/budget.mjs",
+		);
+	}
+	if (!text.includes("repro-findings.mjs --assert-all-fixed")) {
+		failures.push(
+			".github/workflows/check.yml 未执行并发协议实码守卫 repro-findings.mjs --assert-all-fixed",
+		);
+	}
 }
 
 function checkWebSilentCatchRatchet(root, failures) {
@@ -310,43 +364,63 @@ function checkTouchLifecycleAndNoResurrection(root, failures) {
 	}
 }
 
-function checkMiniDomRatchet(root, failures) {
+function checkMiniDomAndTestEscapeRatchets(root, failures) {
 	const webTestDir = join(root, "packages", "web", "test");
 	if (!existsSync(webTestDir)) {
 		failures.push("MiniDOM 棘轮被检目录缺失：packages/web/test");
-		return 0;
+		return { miniDomClassCount: 0, testTypeEscapeCount: 0 };
 	}
 	const testFiles = walkFiles(webTestDir, TS_FILE_RE);
-	let count = 0;
+	let miniDomClassCount = 0;
 	for (const full of testFiles) {
+		const rel = toPosixRel(root, full);
+		if (rel === "packages/web/test/helpers/mini-dom.ts") continue;
 		const text = readFileSync(full, "utf8");
 		const matches = text.match(MINIDOM_CLASS_RE);
-		if (matches) count += matches.length;
+		if (matches) miniDomClassCount += matches.length;
 	}
-	if (count > WEB_MINIDOM_CLASS_CEILING) {
+	if (miniDomClassCount > WEB_MINIDOM_CLASS_CEILING) {
 		failures.push(
-			`packages/web/test/ 中重复声明 MiniNode/MiniDocument 数量上涨（实测 ${count} > 上限 ${WEB_MINIDOM_CLASS_CEILING}）；请抽取并复用共享 DOM 测试辅助模块`,
+			`packages/web/test/ 中重复声明 MiniNode/MiniDocument 数量上涨（实测 ${miniDomClassCount} > 上限 ${WEB_MINIDOM_CLASS_CEILING}）；请复用 packages/web/test/helpers/mini-dom.ts`,
 		);
 	}
-	return count;
+
+	const packagesDir = join(root, "packages");
+	const allPackageTests = walkFiles(packagesDir, TEST_FILE_RE);
+	let testTypeEscapeCount = 0;
+	for (const full of allPackageTests) {
+		const text = readFileSync(full, "utf8");
+		const matches = text.match(TEST_TYPE_ESCAPE_RE);
+		if (matches) testTypeEscapeCount += matches.length;
+	}
+	if (testTypeEscapeCount > TEST_TYPE_ESCAPE_CEILING) {
+		failures.push(
+			`packages/*/test/** 中 "as unknown as" 类型逃逸上涨（实测 ${testTypeEscapeCount} > 上限 ${TEST_TYPE_ESCAPE_CEILING}）；请复用真实端口或强类型工厂`,
+		);
+	}
+
+	return { miniDomClassCount, testTypeEscapeCount };
 }
 
 /**
- * 运行 Agent 卫生、技能一致性与实验防回归全量门禁。
+ * 运行 Agent 卫生、技能一致性、CI 完整性与实验防回归全量门禁。
  */
 export function checkAgentHygiene(root) {
 	const failures = [];
 	checkAgentDocs(root, failures);
 	checkSkillIntegrity(root, failures);
+	checkCiWorkflowHygiene(root, failures);
 	const silentCatchCount = checkWebSilentCatchRatchet(root, failures);
 	checkStPromptRegexSafety(root, failures);
 	checkTouchLifecycleAndNoResurrection(root, failures);
-	const miniDomClassCount = checkMiniDomRatchet(root, failures);
+	const { miniDomClassCount, testTypeEscapeCount } =
+		checkMiniDomAndTestEscapeRatchets(root, failures);
 	return {
 		ok: failures.length === 0,
 		failures,
 		silentCatchCount,
 		miniDomClassCount,
+		testTypeEscapeCount,
 	};
 }
 
@@ -365,6 +439,6 @@ if (
 		process.exit(1);
 	}
 	console.log(
-		`check-agent-hygiene: ok (silentCatch=${result.silentCatchCount}, miniDomClasses=${result.miniDomClassCount}/${WEB_MINIDOM_CLASS_CEILING})`,
+		`check-agent-hygiene: ok (silentCatch=${result.silentCatchCount}, miniDomDupes=${result.miniDomClassCount}/${WEB_MINIDOM_CLASS_CEILING}, testEscapes=${result.testTypeEscapeCount}/${TEST_TYPE_ESCAPE_CEILING})`,
 	);
 }

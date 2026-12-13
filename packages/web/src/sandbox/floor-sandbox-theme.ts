@@ -39,11 +39,14 @@ export interface FloorSandboxTheme {
 /** 把主界面的 CSS 变量抄进沙箱；主题切换时父页面再推一次。 */
 export function readFloorSandboxTheme(): FloorSandboxTheme {
 	const root = document.documentElement;
-	const style = getComputedStyle(root);
+	const style =
+		typeof getComputedStyle === "function" ? getComputedStyle(root) : null;
 	const variables: Record<string, string> = {};
-	for (const name of FLOOR_THEME_VARIABLES) {
-		const value = style.getPropertyValue(name).trim();
-		if (value.length > 0) variables[name] = value;
+	if (style !== null) {
+		for (const name of FLOOR_THEME_VARIABLES) {
+			const value = style.getPropertyValue(name).trim();
+			if (value.length > 0) variables[name] = value;
+		}
 	}
 	if (variables["--paper"] === undefined) {
 		const paper = variables["--sheet"] ?? variables["--bg"];

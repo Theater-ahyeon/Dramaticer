@@ -11,167 +11,19 @@ import {
 	type AndroidShareImportResult,
 	useAndroidShareBridge,
 } from "../src/shell/android-bridge";
-
-class MiniNode {
-	nodeType: number;
-	nodeName: string;
-	ownerDocument: MiniDocument;
-	parentNode: MiniNode | null = null;
-	childNodes: MiniNode[] = [];
-	textContentValue = "";
-	constructor(nodeType: number, nodeName: string, ownerDocument: MiniDocument) {
-		this.nodeType = nodeType;
-		this.nodeName = nodeName;
-		this.ownerDocument = ownerDocument;
-	}
-	get firstChild(): MiniNode | null {
-		return this.childNodes[0] ?? null;
-	}
-	get lastChild(): MiniNode | null {
-		return this.childNodes.at(-1) ?? null;
-	}
-	get nextSibling(): MiniNode | null {
-		return null;
-	}
-	get isConnected(): boolean {
-		return true;
-	}
-	appendChild(child: MiniNode): MiniNode {
-		child.parentNode = this;
-		this.childNodes.push(child);
-		return child;
-	}
-	insertBefore(child: MiniNode): MiniNode {
-		return this.appendChild(child);
-	}
-	removeChild(child: MiniNode): MiniNode {
-		const idx = this.childNodes.indexOf(child);
-		if (idx >= 0) this.childNodes.splice(idx, 1);
-		return child;
-	}
-}
-
-class MiniElement extends MiniNode {
-	tagName: string;
-	attributes = new Map<string, string>();
-	style: Record<string, string> & {
-		setProperty: (k: string, v: string) => void;
-		removeProperty: (k: string) => void;
-	};
-	constructor(tag: string, ownerDocument: MiniDocument) {
-		super(1, tag.toUpperCase(), ownerDocument);
-		this.tagName = tag.toUpperCase();
-		const s: Record<string, string> = {};
-		this.style = Object.assign(s, {
-			setProperty: (k: string, v: string) => {
-				s[k] = v;
-			},
-			removeProperty: (k: string) => {
-				delete s[k];
-			},
-		});
-	}
-	setAttribute(k: string, v: string): void {
-		this.attributes.set(k, v);
-	}
-	removeAttribute(k: string): void {
-		this.attributes.delete(k);
-	}
-	addEventListener(): void {}
-	removeEventListener(): void {}
-}
-
-class MiniDocument extends MiniNode {
-	documentElement: MiniElement;
-	head: MiniElement;
-	body: MiniElement;
-	activeElement: MiniElement | null = null;
-	defaultView: unknown = null;
-	constructor() {
-		super(9, "#document", null as unknown as MiniDocument);
-		this.ownerDocument = this;
-		this.documentElement = new MiniElement("html", this);
-		this.head = new MiniElement("head", this);
-		this.body = new MiniElement("body", this);
-		this.documentElement.appendChild(this.head);
-		this.documentElement.appendChild(this.body);
-	}
-	createElement(tag: string): MiniElement {
-		return new MiniElement(tag, this);
-	}
-	createElementNS(_ns: string, tag: string): MiniElement {
-		return new MiniElement(tag, this);
-	}
-	createTextNode(text: string): MiniNode {
-		const n = new MiniNode(3, "#text", this);
-		n.textContentValue = text;
-		return n;
-	}
-	createComment(text: string): MiniNode {
-		const n = new MiniNode(8, "#comment", this);
-		n.textContentValue = text;
-		return n;
-	}
-	addEventListener(): void {}
-	removeEventListener(): void {}
-}
+import { installMiniDom } from "./helpers/mini-dom";
 
 function installMiniWindow() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		Element: globalThis.Element,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLIFrameElement: globalThis.HTMLIFrameElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
+	const dom = installMiniDom();
+	const win = dom.win as Record<string, unknown> & {
+		DramaticerShare?: { consumePendingImport?: () => string | null };
+		dispatchEvent: (event: { type: string }) => boolean;
 	};
-	const listeners = new Map<string, Set<() => void>>();
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		DramaticerShare: undefined as
-			| { consumePendingImport?: () => string | null }
-			| undefined,
-		addEventListener: (type: string, fn: () => void) => {
-			let set = listeners.get(type);
-			if (!set) {
-				set = new Set();
-				listeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: () => void) => {
-			listeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: (event: { type: string }) => {
-			for (const fn of [...(listeners.get(event.type) ?? [])]) fn();
-			return true;
-		},
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		Element: MiniElement,
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
 	return {
-		doc,
+		doc: dom.doc,
 		win,
-		listeners,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
+		listeners: dom.winListeners,
+		restore: dom.restore,
 	};
 }
 
