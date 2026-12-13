@@ -6,6 +6,7 @@ import type {
 import { useCallback, useEffect, useState } from "react";
 import { mcpApi } from "../../api";
 import { ErrorNotice } from "../../components/ErrorNotice";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { useToast } from "../../lib/toast";
 import { McpServerCard } from "./McpServerCard";
 
@@ -202,7 +203,7 @@ export function McpServersPanel() {
 		<section
 			className="next-card next-stack"
 			aria-label="MCP 工具服务管理"
-			data-testid="next-mcp-servers-panel"
+			data-testid={NEXT_TESTIDS.mcpPanel}
 		>
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div>
@@ -215,7 +216,7 @@ export function McpServersPanel() {
 				<button
 					type="button"
 					className="next-btn next-btn-primary"
-					data-testid="next-mcp-add-btn"
+					data-testid={NEXT_TESTIDS.mcpAddBtn}
 					onClick={() => (formOpen ? resetForm() : setFormOpen(true))}
 				>
 					{formOpen ? "取消编辑" : "新增 MCP 服务"}
@@ -250,7 +251,7 @@ export function McpServersPanel() {
 							style={{ flex: 1 }}
 							placeholder="服务名称（如：本地资料库）"
 							value={name}
-							data-testid="next-mcp-name-input"
+							data-testid={NEXT_TESTIDS.mcpNameInput}
 							onChange={(e) => setName(e.target.value)}
 						/>
 						<select
@@ -258,7 +259,7 @@ export function McpServersPanel() {
 							style={{ width: "220px" }}
 							aria-label="MCP 传输类型"
 							value={transport}
-							data-testid="next-mcp-transport-select"
+							data-testid={NEXT_TESTIDS.mcpTransportSelect}
 							onChange={(e) => setTransport(e.target.value as McpTransportKind)}
 						>
 							<option value="stdio">本地进程（stdio）</option>
@@ -273,7 +274,7 @@ export function McpServersPanel() {
 								style={{ flex: 1 }}
 								placeholder="命令（如：npx）"
 								value={command}
-								data-testid="next-mcp-command-input"
+								data-testid={NEXT_TESTIDS.mcpCommandInput}
 								onChange={(e) => setCommand(e.target.value)}
 							/>
 							<input
@@ -282,7 +283,7 @@ export function McpServersPanel() {
 								style={{ flex: 2 }}
 								placeholder="参数（空格或逗号分隔）"
 								value={argsText}
-								data-testid="next-mcp-args-input"
+								data-testid={NEXT_TESTIDS.mcpArgsInput}
 								onChange={(e) => setArgsText(e.target.value)}
 							/>
 						</div>
@@ -292,7 +293,7 @@ export function McpServersPanel() {
 							className="next-input"
 							placeholder="服务 URL（如：https://example.invalid/mcp）"
 							value={url}
-							data-testid="next-mcp-url-input"
+							data-testid={NEXT_TESTIDS.mcpUrlInput}
 							onChange={(e) => setUrl(e.target.value)}
 						/>
 					)}
@@ -304,7 +305,7 @@ export function McpServersPanel() {
 								className="next-input"
 								style={{ width: "140px" }}
 								value={timeoutMs}
-								data-testid="next-mcp-timeout-input"
+								data-testid={NEXT_TESTIDS.mcpTimeoutInput}
 								onChange={(e) => setTimeoutMs(e.target.value)}
 							/>
 						</label>
@@ -312,7 +313,7 @@ export function McpServersPanel() {
 							type="button"
 							className="next-btn next-btn-primary"
 							disabled={busy || !name.trim()}
-							data-testid="next-mcp-save-btn"
+							data-testid={NEXT_TESTIDS.mcpSaveBtn}
 							onClick={() => void handleSave()}
 						>
 							保存配置

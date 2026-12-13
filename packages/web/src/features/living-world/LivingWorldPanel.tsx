@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, groupChatApi } from "../../api";
 import { assetsApi } from "../../api/assets";
 import { ErrorNotice } from "../../components/ErrorNotice";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { useToast } from "../../lib/toast";
 import { GroupChatPanel } from "./GroupChatPanel";
 import { LivingWorldProposalsTab } from "./LivingWorldProposalsTab";
@@ -299,7 +300,7 @@ export function LivingWorldPanel({
 		<section
 			className="next-card next-stack"
 			aria-label="活体世界与多卡群聊"
-			data-testid="next-living-world-panel"
+			data-testid={NEXT_TESTIDS.livingWorldPanel}
 		>
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div className="next-stack" style={{ gap: "2px" }}>
@@ -325,7 +326,7 @@ export function LivingWorldPanel({
 					role="tab"
 					className="next-tab"
 					aria-selected={activeTab === "proposals"}
-					data-testid="next-living-world-tab-proposals"
+					data-testid={NEXT_TESTIDS.livingWorldTabProposals}
 					onClick={() => setActiveTab("proposals")}
 				>
 					幕后提案（{pendingCount}）
@@ -335,7 +336,7 @@ export function LivingWorldPanel({
 					role="tab"
 					className="next-tab"
 					aria-selected={activeTab === "group-chat"}
-					data-testid="next-living-world-tab-group-chat"
+					data-testid={NEXT_TESTIDS.livingWorldTabGroupChat}
 					onClick={() => setActiveTab("group-chat")}
 				>
 					多卡群聊（{members.length}）

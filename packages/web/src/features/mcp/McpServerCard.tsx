@@ -1,4 +1,5 @@
 import type { McpServerRecordDto } from "@dramaticer/protocol";
+import { NEXT_TESTIDS } from "../../lib/testids";
 
 export interface McpServerCardProps {
 	readonly server: McpServerRecordDto;
@@ -33,7 +34,7 @@ export function McpServerCard({
 		<div
 			className="next-card next-stack"
 			style={{ padding: "10px", gap: "8px" }}
-			data-testid={`next-mcp-server-${srv.id}`}
+			data-testid={`${NEXT_TESTIDS.mcpServerPrefix}${srv.id}`}
 		>
 			<div className="next-row" style={{ justifyContent: "space-between" }}>
 				<div className="next-row">
@@ -54,7 +55,7 @@ export function McpServerCard({
 						type="button"
 						className="next-btn"
 						disabled={busy}
-						data-testid={`next-mcp-discover-${srv.id}`}
+						data-testid={`${NEXT_TESTIDS.mcpDiscoverPrefix}${srv.id}`}
 						onClick={() => onDiscover(srv)}
 					>
 						探测工具
@@ -63,7 +64,7 @@ export function McpServerCard({
 						type="button"
 						className="next-btn"
 						disabled={busy}
-						data-testid={`next-mcp-toggle-${srv.id}`}
+						data-testid={`${NEXT_TESTIDS.mcpTogglePrefix}${srv.id}`}
 						onClick={() => onToggleEnabled(srv)}
 					>
 						{srv.enabled ? "停用" : "启用"}
@@ -72,7 +73,7 @@ export function McpServerCard({
 						type="button"
 						className="next-btn"
 						disabled={busy}
-						data-testid={`next-mcp-edit-${srv.id}`}
+						data-testid={`${NEXT_TESTIDS.mcpEditPrefix}${srv.id}`}
 						onClick={() => onEdit(srv)}
 					>
 						编辑
@@ -81,7 +82,7 @@ export function McpServerCard({
 						type="button"
 						className="next-btn next-btn-ghost"
 						disabled={busy}
-						data-testid={`next-mcp-delete-${srv.id}`}
+						data-testid={`${NEXT_TESTIDS.mcpDeletePrefix}${srv.id}`}
 						onClick={() => onDelete(srv)}
 					>
 						删除
@@ -102,7 +103,7 @@ export function McpServerCard({
 							type="button"
 							className="next-btn"
 							disabled={busy}
-							data-testid={`next-mcp-approve-all-${srv.id}`}
+							data-testid={`${NEXT_TESTIDS.mcpApproveAllPrefix}${srv.id}`}
 							onClick={() =>
 								onApproveTools(
 									srv,

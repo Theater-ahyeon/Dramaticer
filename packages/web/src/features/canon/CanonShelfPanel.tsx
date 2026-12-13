@@ -14,6 +14,7 @@ import {
 } from "react";
 import { api } from "../../api";
 import { ErrorNotice } from "../../components/ErrorNotice";
+import { NEXT_TESTIDS } from "../../lib/testids";
 import { useToast } from "../../lib/toast";
 import { CanonChapterPreview } from "./CanonChapterPreview";
 import { encodeBytesToBase64 } from "./canon-cursor-state";
@@ -255,14 +256,17 @@ export function CanonShelfPanel({
 			{loadingBooks ? (
 				<p className="next-muted">正在读取原著目录…</p>
 			) : books.length === 0 ? (
-				<p className="next-muted" data-testid="next-shelf-canon-list">
+				<p className="next-muted" data-testid={NEXT_TESTIDS.shelfCanonList}>
 					原著库暂无已导入书籍，点击右上角导入 .epub 或 .txt 小说即可开始。
 				</p>
 			) : (
 				<div className="canon-shelf-split">
 					<div className="next-stack">
 						<strong>已入库书籍（{books.length}）</strong>
-						<div className="canon-list" data-testid="next-shelf-canon-list">
+						<div
+							className="canon-list"
+							data-testid={NEXT_TESTIDS.shelfCanonList}
+						>
 							{books.map((book) => (
 								<div
 									key={book.id}

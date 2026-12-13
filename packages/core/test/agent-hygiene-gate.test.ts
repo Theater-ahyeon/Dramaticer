@@ -33,7 +33,7 @@ function createCleanFixtureRoot(): string {
 	);
 	writeFixtureFile(
 		dir,
-		"packages/web/src/shell/testids.ts",
+		"packages/web/src/lib/testids.ts",
 		'export const NEXT_TESTIDS = { playView: "next-play-view", floorPrefix: "next-floor-" } as const;\n',
 	);
 	writeFixtureFile(
@@ -290,6 +290,22 @@ const rebuilt = { role: message.role, content };
 			rTurns.failures.some((f: string) =>
 				f.includes("TurnCoordinator.isStoryBusy()"),
 			),
+		).toBe(true);
+
+		// 11. web/src 硬编码 next-* data-testid（字符串或模板字面量）
+		const badTestId = createCleanFixtureRoot();
+		writeFixtureFile(
+			badTestId,
+			"packages/web/src/features/mcp/McpCard.tsx",
+			'export const C = ({ id }: { id: string }) => <div data-testid="next-mcp-add-btn"><span data-testid={`next-mcp-server-${id}`} /></div>;\n',
+		);
+		const rTestId = checkAgentHygiene(badTestId);
+		expect(rTestId.ok).toBe(false);
+		expect(
+			rTestId.failures.some((f: string) => f.includes("next-mcp-add-btn")),
+		).toBe(true);
+		expect(
+			rTestId.failures.some((f: string) => f.includes("next-mcp-server-")),
 		).toBe(true);
 	});
 

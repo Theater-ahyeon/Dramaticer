@@ -64,6 +64,8 @@ const HAND_ROLLED_TURN_GUARD_RE =
 	/\bturns\.(?:replay|correct)\.(?:isActive|hasAnyActive)\s*\(/g;
 const PARTIAL_TURN_BUSY_CHECK_RE =
 	/\bturns\.(?:isActive|isStoryLocked)\s*\(/g;
+const RAW_NEXT_TESTID_RE =
+	/\bdata-testid\s*=\s*(?:["'](next-[a-z0-9-]+)["']|\{\s*`(next-[a-z0-9-]+))/g;
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -135,7 +137,7 @@ function checkSkillIntegrity(root, failures) {
 		"packages",
 		"web",
 		"src",
-		"shell",
+		"lib",
 		"testids.ts",
 	);
 	const featuresDir = join(
@@ -149,7 +151,7 @@ function checkSkillIntegrity(root, failures) {
 
 	if (!existsSync(testidsPath)) {
 		failures.push(
-			"Skill 完整性门禁被检文件缺失：packages/web/src/shell/testids.ts",
+			"Skill 完整性门禁被检文件缺失：packages/web/src/lib/testids.ts",
 		);
 		return;
 	}
@@ -345,6 +347,27 @@ function checkTouchLifecycleAndNoResurrection(root, failures) {
 			failures.push(
 				`${rel} 引用了已退场占位组件（AudioBgmStudio / PanelStudio）`,
 			);
+		}
+	}
+
+	const webSrcDir = join(root, "packages", "web", "src");
+	if (existsSync(webSrcDir)) {
+		const webSrcFiles = walkFiles(webSrcDir, TS_FILE_RE);
+		for (const full of webSrcFiles) {
+			const rel = toPosixRel(root, full);
+			if (
+				rel === "packages/web/src/lib/testids.ts" ||
+				rel === "packages/web/src/shell/testids.ts"
+			) {
+				continue;
+			}
+			const text = readFileSync(full, "utf8");
+			for (const match of text.matchAll(RAW_NEXT_TESTID_RE)) {
+				const rawId = match[1] ?? match[2] ?? "next-*";
+				failures.push(
+					`${rel} 硬编码 data-testid "${rawId}"；请统一从 packages/web/src/lib/testids.ts 导入 NEXT_TESTIDS`,
+				);
+			}
 		}
 	}
 

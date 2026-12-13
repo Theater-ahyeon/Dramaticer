@@ -5,6 +5,7 @@ import type {
 	StoryCastMemberDto,
 	StoryEntitiesView,
 } from "@dramaticer/protocol";
+import { NEXT_TESTIDS } from "../../lib/testids";
 
 type StoryEntityItem = StoryEntitiesView["entities"][number];
 
@@ -82,7 +83,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 						style={{ flex: 1 }}
 						aria-label="选择角色档案"
 						value={addProfileId}
-						data-testid="next-group-chat-add-profile"
+						data-testid={NEXT_TESTIDS.groupChatAddProfileSelect}
 						onChange={(e) => props.onChangeAddProfileId(e.target.value)}
 					>
 						<option value="">选择角色档案…</option>
@@ -97,7 +98,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 						style={{ flex: 1 }}
 						aria-label="绑定认知隔离实体"
 						value={addEntityId}
-						data-testid="next-group-chat-add-entity"
+						data-testid={NEXT_TESTIDS.groupChatAddEntitySelect}
 						onChange={(e) => props.onChangeAddEntityId(e.target.value)}
 					>
 						<option value="">不绑定实体（默认视角）</option>
@@ -111,7 +112,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 						type="button"
 						className="next-btn next-btn-primary"
 						disabled={busy || !addProfileId}
-						data-testid="next-group-chat-add-btn"
+						data-testid={NEXT_TESTIDS.groupChatAddBtn}
 						onClick={props.onAddMember}
 					>
 						加入群聊
@@ -135,7 +136,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 								key={member.profileId}
 								className="next-card next-stack"
 								style={{ padding: "8px 10px", gap: "6px" }}
-								data-testid={`next-group-chat-member-${member.profileId}`}
+								data-testid={`${NEXT_TESTIDS.groupChatMemberPrefix}${member.profileId}`}
 							>
 								<div
 									className="next-row"
@@ -172,7 +173,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 											type="button"
 											className="next-btn"
 											disabled={busy}
-											data-testid={`next-group-chat-mute-${member.profileId}`}
+											data-testid={`${NEXT_TESTIDS.groupChatMutePrefix}${member.profileId}`}
 											onClick={() =>
 												props.onUpdateMember(member, { muted: !member.muted })
 											}
@@ -183,7 +184,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 											type="button"
 											className="next-btn next-btn-ghost"
 											disabled={busy}
-											data-testid={`next-group-chat-remove-${member.profileId}`}
+											data-testid={`${NEXT_TESTIDS.groupChatRemovePrefix}${member.profileId}`}
 											onClick={() => props.onRemoveMember(member.profileId)}
 										>
 											移出
@@ -248,7 +249,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 						style={{ flex: 1 }}
 						aria-label="发言调度策略"
 						value={strategy}
-						data-testid="next-group-chat-strategy-select"
+						data-testid={NEXT_TESTIDS.groupChatStrategySelect}
 						onChange={(e) =>
 							props.onChangeStrategy(e.target.value as GroupChatStrategy)
 						}
@@ -265,7 +266,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 							style={{ flex: 1 }}
 							aria-label="手动点名角色"
 							value={manualProfileId}
-							data-testid="next-group-chat-manual-select"
+							data-testid={NEXT_TESTIDS.groupChatManualSelect}
 							onChange={(e) => props.onChangeManualProfileId(e.target.value)}
 						>
 							{members.map((m) => (
@@ -280,7 +281,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 					<input
 						type="checkbox"
 						checked={excludeLastSpeaker}
-						data-testid="next-group-chat-exclude-last"
+						data-testid={NEXT_TESTIDS.groupChatExcludeLastCheck}
 						onChange={(e) => props.onChangeExcludeLastSpeaker(e.target.checked)}
 					/>
 					<span>防连麦串戏：多角色时避开刚发言的角色</span>
@@ -290,7 +291,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 						type="button"
 						className="next-btn next-btn-primary"
 						disabled={busy || members.length === 0}
-						data-testid="next-group-chat-schedule-btn"
+						data-testid={NEXT_TESTIDS.groupChatScheduleBtn}
 						onClick={props.onScheduleNext}
 					>
 						调度下一位发言角色
@@ -300,7 +301,7 @@ export function GroupChatPanel(props: GroupChatPanelProps) {
 					<output
 						className="next-card"
 						style={{ padding: "8px 10px" }}
-						data-testid="next-group-chat-schedule-result"
+						data-testid={NEXT_TESTIDS.groupChatScheduleResult}
 					>
 						<strong>下一位：{scheduledSpeaker.displayName}</strong>
 						<div className="next-muted">

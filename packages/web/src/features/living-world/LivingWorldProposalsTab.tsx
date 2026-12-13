@@ -2,6 +2,7 @@ import type {
 	LivingWorldStateView,
 	PendingWorldBeatView,
 } from "@dramaticer/protocol";
+import { NEXT_TESTIDS } from "../../lib/testids";
 
 const VISIBILITY_LABELS: Readonly<
 	Record<PendingWorldBeatView["visibility"], string>
@@ -74,7 +75,7 @@ export function LivingWorldProposalsTab({
 					type="button"
 					className="next-btn"
 					disabled={busy || !livingWorld}
-					data-testid="next-living-world-pause-btn"
+					data-testid={NEXT_TESTIDS.livingWorldPauseBtn}
 					onClick={onTogglePause}
 				>
 					{livingWorld?.paused ? "恢复幕后推演" : "暂停幕后推演"}
@@ -110,7 +111,7 @@ export function LivingWorldProposalsTab({
 								type="button"
 								className="next-btn next-btn-primary"
 								disabled={busy}
-								data-testid={`next-living-world-approve-${beat.id}`}
+								data-testid={`${NEXT_TESTIDS.livingWorldApprovePrefix}${beat.id}`}
 								onClick={() => onBeatAction(beat.id, "surface")}
 							>
 								批准引入
@@ -119,7 +120,7 @@ export function LivingWorldProposalsTab({
 								type="button"
 								className="next-btn"
 								disabled={busy}
-								data-testid={`next-living-world-dismiss-${beat.id}`}
+								data-testid={`${NEXT_TESTIDS.livingWorldDismissPrefix}${beat.id}`}
 								onClick={() => onBeatAction(beat.id, "dismiss")}
 							>
 								忽略
