@@ -72,407 +72,478 @@ export interface Repos {
 	readonly usage: UsageRepo;
 }
 
-export type StoryStoreMethods = Pick<
-	StoriesRepo,
-	| "createStory"
-	| "getStory"
-	| "updateStoryTitle"
-	| "getStoryCardId"
-	| "updateStoryCardId"
-	| "listStoriesByCard"
-	| "archiveStory"
-	| "restoreStory"
-	| "listStories"
-	| "insertStoryMedia"
-	| "clearStoryMedia"
-	| "getStoryMedia"
-	| "listStoryMedia"
-	| "getCodePluginInstallation"
-	| "listCodePluginInstallations"
-	| "saveCodePluginInstallation"
-	| "deleteCodePluginInstallation"
-	| "getStorySettings"
-	| "hasStorySettings"
-	| "updateStorySettings"
-	| "createContextTemplate"
-	| "getContextTemplate"
-	| "listContextTemplates"
-	| "updateContextTemplate"
-	| "deleteContextTemplate"
-	| "findStoryUsingContextTemplate"
-	| "getStoryValue"
-	| "setStoryValue"
-	| "getEditRevision"
-	| "bumpEditRevision"
-	| "getAppValue"
-	| "setAppValue"
-> &
-	Pick<
-		EntitiesRepo,
-		| "upsertEntity"
-		| "getEntity"
-		| "findEntityByName"
-		| "listEntities"
-		| "resolveEntities"
-		| "addEntityAlias"
-		| "renameEntity"
-	> &
-	NodesPort &
-	Pick<
-		SqliteNodesPort,
-		"getPathMetaToNode" | "getPathPage" | "countStoryNodesByRole"
-	> &
-	Pick<NodesRepo, "recordPreference" | "listPreferenceEvents"> &
+type RepoDelegateMap = {
+	readonly [K in keyof Repos]: readonly (keyof Repos[K])[];
+};
+
+/** StoryStore 对各领域仓储的唯一权威委托清单（类型签名与运行时委托均从此派生，杜绝双处手写漂移）。 */
+export const STORY_STORE_DELEGATES = {
+	stories: [
+		"createStory",
+		"getStory",
+		"updateStoryTitle",
+		"getStoryCardId",
+		"updateStoryCardId",
+		"listStoriesByCard",
+		"archiveStory",
+		"restoreStory",
+		"listStories",
+		"insertStoryMedia",
+		"clearStoryMedia",
+		"getStoryMedia",
+		"listStoryMedia",
+		"getCodePluginInstallation",
+		"listCodePluginInstallations",
+		"saveCodePluginInstallation",
+		"deleteCodePluginInstallation",
+		"getStorySettings",
+		"hasStorySettings",
+		"updateStorySettings",
+		"createContextTemplate",
+		"getContextTemplate",
+		"listContextTemplates",
+		"updateContextTemplate",
+		"deleteContextTemplate",
+		"findStoryUsingContextTemplate",
+		"getStoryValue",
+		"setStoryValue",
+		"getEditRevision",
+		"bumpEditRevision",
+		"getAppValue",
+		"setAppValue",
+	],
+	entities: [
+		"upsertEntity",
+		"getEntity",
+		"findEntityByName",
+		"listEntities",
+		"resolveEntities",
+		"addEntityAlias",
+		"renameEntity",
+	],
+	nodesPort: [
+		"appendNode",
+		"getNode",
+		"listStoryNodes",
+		"listStoryNodeSummaries",
+		"countSiblingsForNodes",
+		"listNodeCandidates",
+		"getPathToNode",
+		"getPathMetaToNode",
+		"getPathPage",
+		"countStoryNodesByRole",
+		"getHead",
+		"getHeadState",
+		"setHead",
+		"getPathToHead",
+		"swipeNode",
+		"appendReplyVariant",
+		"editNode",
+		"isNodeConfirmed",
+		"countConfirmedAssistantNodesOnPath",
+		"saveNodeMetadata",
+		"getNodeMetadata",
+		"listNodeMetadataForNodes",
+	],
+	nodes: ["recordPreference", "listPreferenceEvents"],
+	ledgerDiffsPort: [
+		"appendStateDiff",
+		"appendStateDiffs",
+		"hasCommittedReplay",
+		"getStateDiffs",
+		"listStateDiffsForNodes",
+		"getStateDiffsAtGeneration",
+		"deleteStateDiffs",
+		"getStateDiffsAlongPath",
+		"countStateDiffsAlongPath",
+		"getStateSnapshot",
+		"getStateSnapshotAtHead",
+		"invalidateStateSnapshots",
+		"saveStateSnapshot",
+	],
+	playerEditsPort: ["savePlayerEdit", "listPlayerEdits"],
+	ledger: [
+		"recordLedgerSettlement",
+		"upsertLedgerSettlement",
+		"getLedgerSettlement",
+		"listLedgerSettlements",
+		"listUnsettledSettledAssistantNodes",
+		"insertLedgerChangeCard",
+		"upsertLedgerChangeCard",
+		"getLedgerChangeCard",
+		"listLedgerChangeCards",
+		"updateLedgerChangeCardStatus",
+	],
+	scenes: [
+		"saveSceneAnalysis",
+		"getSceneAnalysis",
+		"getLatestSceneAnalysisOnPath",
+		"saveMemoryEventQuotes",
+		"getMemoryEventQuotes",
+		"recordMemoryRejection",
+		"listMemoryRejections",
+		"saveGapPassRun",
+		"getGapPassRun",
+		"saveSceneLog",
+		"getSceneLog",
+		"listSceneLogsForNodes",
+		"getLatestSceneLogOnPath",
+		"listSceneEndNodeIdsOnPath",
+		"saveSceneArchive",
+		"getSceneArchive",
+		"listSceneArchivesAlongPath",
+		"saveSceneControl",
+		"getSceneControl",
+		"listSceneControlKindsOnPath",
+		"insertSummary",
+		"isSummaryValid",
+		"getValidSummaries",
+		"insertChapterCompression",
+		"isCompressionValid",
+		"getValidCompressions",
+	],
+	"director-lines": [
+		"saveDirectorNotes",
+		"getDirectorNotes",
+		"readDirectorNoteEntries",
+		"saveDirectorLines",
+		"muteDirectorLine",
+		"unmuteDirectorLine",
+		"listMutedDirectorLines",
+		"getDirectorLines",
+		"readDirectorLineStates",
+		"listDirectorLinesAlongPath",
+		"saveDirectorChapterReview",
+		"saveDirectorChapterPlan",
+		"getDirectorChapterReview",
+		"listDirectorChapterReviewsAlongPath",
+		"insertPlotNotes",
+		"getOpenPlotNotes",
+		"fulfillPlotNote",
+		"countPlotNotesForNode",
+		"replaceDirectorCandidateActions",
+		"listDirectorCandidateActions",
+		"saveDirectorDecision",
+		"getDirectorDecision",
+		"listDirectorDecisionsForNodes",
+		"getDirectorDecisionsAlongPath",
+	],
+	outline: [
+		"saveStoryBlueprint",
+		"listStoryBlueprintRecords",
+		"saveStoryBlueprintBaseline",
+		"readStoryBlueprintBaseline",
+		"listBlueprintVersions",
+		"readBlueprintEntries",
+		"rollbackStoryBlueprint",
+		"createBlueprintSuggestionRequest",
+		"getBlueprintSuggestionRequest",
+		"findPendingBlueprintSuggestionRequest",
+		"saveBlueprintSuggestions",
+		"listBlueprintSuggestions",
+		"getBlueprintSuggestion",
+		"acceptBlueprintSuggestion",
+		"rejectBlueprintSuggestion",
+	],
+	openings: [
+		"saveOpeningPack",
+		"getOpeningPack",
+		"appendOpeningCandidates",
+		"listOpeningCandidates",
+		"getOpeningCandidate",
+		"chooseOpeningCandidate",
+	],
+	memory: [
+		"appendNotebookVersion",
+		"listNotebookVersions",
+		"insertMemoryEvents",
+		"listExtractedEventNodeIds",
+		"recordEventExtractions",
+		"upsertEventExtraction",
+		"getEventsForPath",
+		"getEventsForNode",
+		"countEventsForNode",
+		"countChunksForNode",
+		"countChunkParentsForNode",
+		"countChunkVectorsForNode",
+		"listChunksMissingVectors",
+		"listChunkVectorsForNode",
+		"insertChunkVectors",
+		"markStaleVectorsIfModelChanged",
+		"getStaleVectorStats",
+		"listNodeIdsWithStaleVectors",
+		"requeueStaleEmbeddingsJobs",
+		"saveEntitySummaryCache",
+		"listEntitySummaryCache",
+		"searchVectors",
+		"searchVectorsAsync",
+		"searchChunks",
+	],
+	"director-plan": [
+		"listDirectorPlanEntries",
+		"replaceDirectorPlan",
+		"mergeDirectorPlan",
+		"getDirectorBeatState",
+		"saveDirectorBeatState",
+		"listDirectorBeatStatesAlongPath",
+		"upsertNpcAgendas",
+		"listNpcAgendas",
+		"advanceNpcAgendas",
+		"recordAgendaClockTick",
+		"insertPendingWorldBeats",
+		"listPendingWorldBeats",
+		"updatePendingWorldBeatStatus",
+	],
+	lore: [
+		"replaceStoryRules",
+		"listStoryRules",
+		"insertLoreEntries",
+		"updateLoreEntry",
+		"listLoreEntries",
+		"saveImportAuditEntries",
+		"listImportAuditEntries",
+		"setImportAuditEntryKind",
+		"listImportAuditInjectionRules",
+		"setImportAuditEntryMemory",
+		"convertImportAuditPluginResidueToMemory",
+		"saveLorePrefilter",
+		"getLorePrefilter",
+	],
+	turns: [
+		"saveContextPack",
+		"getContextPack",
+		"clearContextPacks",
+		"saveTurnTrace",
+		"getTurnTrace",
+		"listTurnTracesForNodes",
+		"startTurnRun",
+		"getTurnRun",
+		"getTurnRunForNode",
+		"listTurnRuns",
+		"appendTurnRunEvent",
+		"listTurnRunEvents",
+		"countTurnRunEvents",
+		"finishTurnRun",
+		"markInterruptedTurnRuns",
+	],
+	assistant: [
+		"createAssistantConversation",
+		"getAssistantConversation",
+		"listAssistantConversations",
+		"searchAssistantConversations",
+		"getAssistantMessages",
+		"createAssistantCompaction",
+		"getAssistantCompaction",
+		"listAssistantCompactions",
+		"appendAssistantMessage",
+		"updateAssistantConversation",
+		"setAssistantConversationStatus",
+		"startAssistantConversationRun",
+		"finishAssistantConversationRun",
+		"markInterruptedAssistantConversations",
+		"deleteAssistantConversation",
+		"appendAssistantEvent",
+		"listAssistantEvents",
+		"countAssistantEvents",
+		"createAssistantAction",
+		"getAssistantAction",
+		"listAssistantActions",
+		"countPendingAssistantActions",
+		"setAssistantActionDecision",
+	],
+	background: [
+		"enqueueMissingBackgroundJobs",
+		"enqueueStoryBackgroundJobs",
+		"enqueueNodeBackgroundJobs",
+		"countBackgroundJobs",
+		"getBackgroundJob",
+		"listBackgroundJobs",
+		"summarizeBackgroundJobUsageByKind",
+		"listRecentBackgroundJobErrors",
+		"requeueRunningBackgroundJobs",
+		"startBackgroundJob",
+		"addBackgroundJobUsage",
+		"finishBackgroundJob",
+		"failBackgroundJob",
+		"deferBackgroundJob",
+		"discardBackgroundJob",
+		"markBackgroundJobStale",
+	],
+	replay: [
+		"allocateNextGeneration",
+		"createReplayRun",
+		"getReplayRun",
+		"listReplayRuns",
+		"getActiveStagingReplay",
+		"getLatestUnresolvedFailedReplay",
+		"listCommittedReplayedNodes",
+		"commitReplayRun",
+		"failReplayRun",
+		"markInterruptedReplayRuns",
+		"listReplayStaleBranches",
+		"clearReplayStaleBranches",
+		"findSiblingLeafBranches",
+	],
+	sandbox: [
+		"recordSandboxRejection",
+		"listSandboxRejections",
+		"listSandboxStorage",
+		"getSandboxStorageUsageBytes",
+		"setSandboxStorageItem",
+		"removeSandboxStorageItem",
+		"clearSandboxStorage",
+		"purgeStorySandboxStorage",
+	],
+	worldCodex: [
+		"listWorldAxioms",
+		"upsertWorldAxiom",
+		"deleteWorldAxiom",
+		"getEntityProfile",
+		"listEntityProfiles",
+		"upsertEntityProfile",
+		"deleteEntityProfile",
+		"listEntityRelations",
+		"upsertEntityRelation",
+		"deleteEntityRelation",
+		"listOpenThreads",
+		"upsertOpenThread",
+		"deleteOpenThread",
+	],
+	personas: [
+		"listPersonas",
+		"getPersona",
+		"createPersona",
+		"updatePersona",
+		"deletePersona",
+	],
+	characterProfiles: [
+		"listCharacterProfiles",
+		"getCharacterProfile",
+		"createCharacterProfile",
+		"updateCharacterProfile",
+		"deleteCharacterProfile",
+	],
+	loreLibraries: [
+		"listLoreLibraries",
+		"getLoreLibrary",
+		"createLoreLibrary",
+		"updateLoreLibrary",
+		"deleteLoreLibrary",
+		"listLoreLibraryLinks",
+		"setLoreLibraryLink",
+		"removeLoreLibraryLink",
+	],
+	textTransforms: [
+		"listTextTransforms",
+		"getTextTransform",
+		"createTextTransform",
+		"updateTextTransform",
+		"deleteTextTransform",
+	],
+	storyCastMembers: [
+		"listStoryCastMembers",
+		"getStoryCastMember",
+		"upsertStoryCastMember",
+		"removeStoryCastMember",
+	],
+	mediaBlobs: [
+		"putMediaBlob",
+		"getMediaBlob",
+		"getMediaBlobBySha256",
+		"listMediaBlobsByIds",
+		"deleteMediaBlob",
+		"readMediaBlobContent",
+	],
+	nodeFlags: [
+		"getNodeFlags",
+		"listNodeFlagsForStory",
+		"listHiddenNodeIdsForStory",
+		"listAllHiddenNodeIds",
+		"listNodeFlagsForNodes",
+		"setNodeFlags",
+	],
+	nodeAttachments: [
+		"addNodeAttachment",
+		"listNodeAttachments",
+		"listNodeAttachmentsForNodes",
+		"listNodeAttachmentsForStory",
+		"deleteNodeAttachment",
+	],
+	writingPresets: [
+		"listWritingPresets",
+		"getWritingPreset",
+		"getDefaultWritingPreset",
+		"createWritingPreset",
+		"updateWritingPreset",
+		"setDefaultWritingPreset",
+		"deleteWritingPreset",
+	],
+	syncOplog: [
+		"getSyncDeviceId",
+		"getSyncLatestHlc",
+		"setSyncLatestHlc",
+		"appendSyncOplogEntry",
+		"listSyncOplogEntries",
+		"getSyncOplogState",
+	],
+	storyPurge: ["purgeStoryPermanently", "retractNodeBranch"],
+	usage: ["recordLlmUsage", "queryUsageStats"],
+} as const satisfies RepoDelegateMap;
+
+type DelegatePick<K extends keyof Repos> = Pick<
+	Repos[K],
+	Extract<(typeof STORY_STORE_DELEGATES)[K][number], keyof Repos[K]>
+>;
+
+export type StoryStoreMethods = DelegatePick<"stories"> &
+	DelegatePick<"entities"> &
+	DelegatePick<"nodesPort"> &
+	DelegatePick<"nodes"> &
+	DelegatePick<"ledgerDiffsPort"> &
+	DelegatePick<"playerEditsPort"> &
+	DelegatePick<"ledger"> &
+	DelegatePick<"scenes"> &
+	DelegatePick<"director-lines"> &
+	DelegatePick<"outline"> &
+	DelegatePick<"openings"> &
+	DelegatePick<"memory"> &
+	DelegatePick<"director-plan"> &
+	DelegatePick<"lore"> &
+	DelegatePick<"turns"> &
+	DelegatePick<"assistant"> &
+	DelegatePick<"background"> &
+	DelegatePick<"replay"> &
+	DelegatePick<"sandbox"> &
+	DelegatePick<"worldCodex"> &
+	DelegatePick<"personas"> &
+	DelegatePick<"characterProfiles"> &
+	DelegatePick<"loreLibraries"> &
+	DelegatePick<"textTransforms"> &
+	DelegatePick<"storyCastMembers"> &
+	DelegatePick<"mediaBlobs"> &
+	DelegatePick<"nodeFlags"> &
+	DelegatePick<"nodeAttachments"> &
+	DelegatePick<"writingPresets"> &
+	DelegatePick<"syncOplog"> &
+	DelegatePick<"storyPurge"> &
+	DelegatePick<"usage">;
+
+export type StoryStoreMethodName = keyof StoryStoreMethods;
+
+// 编译期守卫：保证 STORY_STORE_DELEGATES 全部投影进 StoryStoreMethods 且覆盖核心端口契约。
+type _AssertAllDelegatesProjected = Exclude<
+	(typeof STORY_STORE_DELEGATES)[keyof Repos][number],
+	StoryStoreMethodName
+> extends never
+	? true
+	: never;
+type _AssertCorePortsSatisfied = StoryStoreMethods extends NodesPort &
 	LedgerDiffsPort &
-	Pick<SqliteLedgerDiffsPort, "hasCommittedReplay" | "listStateDiffsForNodes"> &
-	Pick<PlayerEditsPort, "savePlayerEdit" | "listPlayerEdits"> &
-	Pick<
-		LedgerRepo,
-		| "recordLedgerSettlement"
-		| "upsertLedgerSettlement"
-		| "getLedgerSettlement"
-		| "listLedgerSettlements"
-		| "listUnsettledSettledAssistantNodes"
-		| "insertLedgerChangeCard"
-		| "upsertLedgerChangeCard"
-		| "getLedgerChangeCard"
-		| "listLedgerChangeCards"
-		| "updateLedgerChangeCardStatus"
-	> &
-	Pick<
-		ScenesRepo,
-		| "saveSceneAnalysis"
-		| "getSceneAnalysis"
-		| "getLatestSceneAnalysisOnPath"
-		| "saveMemoryEventQuotes"
-		| "getMemoryEventQuotes"
-		| "recordMemoryRejection"
-		| "listMemoryRejections"
-		| "saveGapPassRun"
-		| "getGapPassRun"
-		| "saveSceneLog"
-		| "getSceneLog"
-		| "listSceneLogsForNodes"
-		| "getLatestSceneLogOnPath"
-		| "listSceneEndNodeIdsOnPath"
-		| "saveSceneArchive"
-		| "getSceneArchive"
-		| "listSceneArchivesAlongPath"
-		| "saveSceneControl"
-		| "getSceneControl"
-		| "listSceneControlKindsOnPath"
-		| "insertSummary"
-		| "isSummaryValid"
-		| "getValidSummaries"
-		| "insertChapterCompression"
-		| "isCompressionValid"
-		| "getValidCompressions"
-	> &
-	Pick<
-		DirectorLinesRepo,
-		| "saveDirectorNotes"
-		| "getDirectorNotes"
-		| "readDirectorNoteEntries"
-		| "saveDirectorLines"
-		| "muteDirectorLine"
-		| "unmuteDirectorLine"
-		| "listMutedDirectorLines"
-		| "getDirectorLines"
-		| "readDirectorLineStates"
-		| "listDirectorLinesAlongPath"
-		| "saveDirectorChapterReview"
-		| "saveDirectorChapterPlan"
-		| "getDirectorChapterReview"
-		| "listDirectorChapterReviewsAlongPath"
-		| "insertPlotNotes"
-		| "getOpenPlotNotes"
-		| "fulfillPlotNote"
-		| "countPlotNotesForNode"
-		| "replaceDirectorCandidateActions"
-		| "listDirectorCandidateActions"
-		| "saveDirectorDecision"
-		| "getDirectorDecision"
-		| "listDirectorDecisionsForNodes"
-		| "getDirectorDecisionsAlongPath"
-	> &
-	Pick<
-		OutlineRepo,
-		| "saveStoryBlueprint"
-		| "listStoryBlueprintRecords"
-		| "saveStoryBlueprintBaseline"
-		| "readStoryBlueprintBaseline"
-		| "listBlueprintVersions"
-		| "readBlueprintEntries"
-		| "rollbackStoryBlueprint"
-		| "createBlueprintSuggestionRequest"
-		| "getBlueprintSuggestionRequest"
-		| "findPendingBlueprintSuggestionRequest"
-		| "saveBlueprintSuggestions"
-		| "listBlueprintSuggestions"
-		| "getBlueprintSuggestion"
-		| "acceptBlueprintSuggestion"
-		| "rejectBlueprintSuggestion"
-	> &
-	Pick<
-		OpeningsRepo,
-		| "saveOpeningPack"
-		| "getOpeningPack"
-		| "appendOpeningCandidates"
-		| "listOpeningCandidates"
-		| "getOpeningCandidate"
-		| "chooseOpeningCandidate"
-	> &
-	Pick<
-		MemoryRepo,
-		| "appendNotebookVersion"
-		| "listNotebookVersions"
-		| "insertMemoryEvents"
-		| "listExtractedEventNodeIds"
-		| "recordEventExtractions"
-		| "upsertEventExtraction"
-		| "getEventsForPath"
-		| "getEventsForNode"
-		| "countEventsForNode"
-		| "countChunksForNode"
-		| "countChunkParentsForNode"
-		| "countChunkVectorsForNode"
-		| "listChunksMissingVectors"
-		| "listChunkVectorsForNode"
-		| "insertChunkVectors"
-		| "markStaleVectorsIfModelChanged"
-		| "getStaleVectorStats"
-		| "listNodeIdsWithStaleVectors"
-		| "requeueStaleEmbeddingsJobs"
-		| "saveEntitySummaryCache"
-		| "listEntitySummaryCache"
-		| "searchVectors"
-		| "searchVectorsAsync"
-		| "searchChunks"
-	> &
-	Pick<
-		DirectorPlanRepo,
-		| "listDirectorPlanEntries"
-		| "replaceDirectorPlan"
-		| "mergeDirectorPlan"
-		| "getDirectorBeatState"
-		| "saveDirectorBeatState"
-		| "listDirectorBeatStatesAlongPath"
-		| "upsertNpcAgendas"
-		| "listNpcAgendas"
-		| "advanceNpcAgendas"
-		| "recordAgendaClockTick"
-		| "insertPendingWorldBeats"
-		| "listPendingWorldBeats"
-		| "updatePendingWorldBeatStatus"
-	> &
-	Pick<
-		LoreRepo,
-		| "replaceStoryRules"
-		| "listStoryRules"
-		| "insertLoreEntries"
-		| "updateLoreEntry"
-		| "listLoreEntries"
-		| "saveImportAuditEntries"
-		| "listImportAuditEntries"
-		| "setImportAuditEntryKind"
-		| "listImportAuditInjectionRules"
-		| "setImportAuditEntryMemory"
-		| "convertImportAuditPluginResidueToMemory"
-		| "saveLorePrefilter"
-		| "getLorePrefilter"
-	> &
-	Pick<
-		TurnsRepo,
-		| "saveContextPack"
-		| "getContextPack"
-		| "clearContextPacks"
-		| "saveTurnTrace"
-		| "getTurnTrace"
-		| "listTurnTracesForNodes"
-		| "startTurnRun"
-		| "getTurnRun"
-		| "getTurnRunForNode"
-		| "listTurnRuns"
-		| "appendTurnRunEvent"
-		| "listTurnRunEvents"
-		| "countTurnRunEvents"
-		| "finishTurnRun"
-		| "markInterruptedTurnRuns"
-	> &
-	Pick<
-		AssistantRepo,
-		| "createAssistantConversation"
-		| "getAssistantConversation"
-		| "listAssistantConversations"
-		| "searchAssistantConversations"
-		| "getAssistantMessages"
-		| "createAssistantCompaction"
-		| "getAssistantCompaction"
-		| "listAssistantCompactions"
-		| "appendAssistantMessage"
-		| "updateAssistantConversation"
-		| "setAssistantConversationStatus"
-		| "startAssistantConversationRun"
-		| "finishAssistantConversationRun"
-		| "markInterruptedAssistantConversations"
-		| "deleteAssistantConversation"
-		| "appendAssistantEvent"
-		| "listAssistantEvents"
-		| "countAssistantEvents"
-		| "createAssistantAction"
-		| "getAssistantAction"
-		| "listAssistantActions"
-		| "countPendingAssistantActions"
-		| "setAssistantActionDecision"
-	> &
-	Pick<
-		BackgroundRepo,
-		| "enqueueMissingBackgroundJobs"
-		| "enqueueStoryBackgroundJobs"
-		| "enqueueNodeBackgroundJobs"
-		| "countBackgroundJobs"
-		| "getBackgroundJob"
-		| "listBackgroundJobs"
-		| "summarizeBackgroundJobUsageByKind"
-		| "listRecentBackgroundJobErrors"
-		| "requeueRunningBackgroundJobs"
-		| "startBackgroundJob"
-		| "addBackgroundJobUsage"
-		| "finishBackgroundJob"
-		| "failBackgroundJob"
-		| "deferBackgroundJob"
-		| "discardBackgroundJob"
-		| "markBackgroundJobStale"
-	> &
-	Pick<
-		ReplayRepo,
-		| "allocateNextGeneration"
-		| "createReplayRun"
-		| "getReplayRun"
-		| "listReplayRuns"
-		| "getActiveStagingReplay"
-		| "getLatestUnresolvedFailedReplay"
-		| "listCommittedReplayedNodes"
-		| "commitReplayRun"
-		| "failReplayRun"
-		| "markInterruptedReplayRuns"
-		| "listReplayStaleBranches"
-		| "clearReplayStaleBranches"
-		| "findSiblingLeafBranches"
-	> &
-	Pick<
-		SandboxRepo,
-		| "recordSandboxRejection"
-		| "listSandboxRejections"
-		| "listSandboxStorage"
-		| "getSandboxStorageUsageBytes"
-		| "setSandboxStorageItem"
-		| "removeSandboxStorageItem"
-		| "clearSandboxStorage"
-		| "purgeStorySandboxStorage"
-	> &
-	Pick<
-		WorldCodexRepo,
-		| "listWorldAxioms"
-		| "upsertWorldAxiom"
-		| "deleteWorldAxiom"
-		| "getEntityProfile"
-		| "listEntityProfiles"
-		| "upsertEntityProfile"
-		| "deleteEntityProfile"
-		| "listEntityRelations"
-		| "upsertEntityRelation"
-		| "deleteEntityRelation"
-		| "listOpenThreads"
-		| "upsertOpenThread"
-		| "deleteOpenThread"
-	> &
-	Pick<
-		PersonasRepo,
-		| "listPersonas"
-		| "getPersona"
-		| "createPersona"
-		| "updatePersona"
-		| "deletePersona"
-	> &
-	Pick<
-		WritingPresetsRepo,
-		| "listWritingPresets"
-		| "getWritingPreset"
-		| "getDefaultWritingPreset"
-		| "createWritingPreset"
-		| "updateWritingPreset"
-		| "setDefaultWritingPreset"
-		| "deleteWritingPreset"
-	> &
-	Pick<
-		CharacterProfilesRepo,
-		| "listCharacterProfiles"
-		| "getCharacterProfile"
-		| "createCharacterProfile"
-		| "updateCharacterProfile"
-		| "deleteCharacterProfile"
-	> &
-	Pick<
-		LoreLibrariesRepo,
-		| "listLoreLibraries"
-		| "getLoreLibrary"
-		| "createLoreLibrary"
-		| "updateLoreLibrary"
-		| "deleteLoreLibrary"
-		| "listLoreLibraryLinks"
-		| "setLoreLibraryLink"
-		| "removeLoreLibraryLink"
-	> &
-	Pick<
-		TextTransformsRepo,
-		| "listTextTransforms"
-		| "getTextTransform"
-		| "createTextTransform"
-		| "updateTextTransform"
-		| "deleteTextTransform"
-	> &
-	Pick<
-		StoryCastMembersRepo,
-		| "listStoryCastMembers"
-		| "getStoryCastMember"
-		| "upsertStoryCastMember"
-		| "removeStoryCastMember"
-	> &
-	Pick<
-		MediaBlobsRepo,
-		| "putMediaBlob"
-		| "getMediaBlob"
-		| "getMediaBlobBySha256"
-		| "listMediaBlobsByIds"
-		| "deleteMediaBlob"
-		| "readMediaBlobContent"
-	> &
-	Pick<
-		NodeFlagsRepo,
-		| "getNodeFlags"
-		| "listNodeFlagsForStory"
-		| "listHiddenNodeIdsForStory"
-		| "listAllHiddenNodeIds"
-		| "listNodeFlagsForNodes"
-		| "setNodeFlags"
-	> &
-	Pick<
-		NodeAttachmentsRepo,
-		| "addNodeAttachment"
-		| "listNodeAttachments"
-		| "listNodeAttachmentsForNodes"
-		| "listNodeAttachmentsForStory"
-		| "deleteNodeAttachment"
-	> &
-	Pick<
-		SyncOplogRepo,
-		| "getSyncDeviceId"
-		| "getSyncLatestHlc"
-		| "setSyncLatestHlc"
-		| "appendSyncOplogEntry"
-		| "listSyncOplogEntries"
-		| "getSyncOplogState"
-	> &
-	Pick<StoryPurgeRepo, "purgeStoryPermanently" | "retractNodeBranch"> &
-	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;
+	Pick<PlayerEditsPort, "savePlayerEdit" | "listPlayerEdits">
+	? true
+	: never;
+const _storyStoreDelegatesCheck: readonly [
+	_AssertAllDelegatesProjected,
+	_AssertCorePortsSatisfied,
+] = [true, true];
+void _storyStoreDelegatesCheck;
