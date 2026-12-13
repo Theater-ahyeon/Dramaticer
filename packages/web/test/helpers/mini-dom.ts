@@ -45,7 +45,17 @@ export class MiniNode {
 	}
 
 	get isConnected(): boolean {
-		return true;
+		let cur: MiniNode | null = this;
+		while (cur !== null) {
+			if (
+				cur === this.ownerDocument ||
+				cur === this.ownerDocument.documentElement
+			) {
+				return true;
+			}
+			cur = cur.parentNode;
+		}
+		return false;
 	}
 
 	get textContent(): string {
@@ -120,16 +130,61 @@ export class MiniElement extends MiniNode {
 		setProperty: (k: string, v: string) => void;
 		removeProperty: (k: string) => void;
 	};
-	value = "";
+	private _value = "";
 	defaultValue = "";
 	checked = false;
+	private _selected = false;
+	defaultSelected = false;
 	disabled = false;
+	open = false;
 	className = "";
 	id = "";
+	href = "";
+	download = "";
+	rel = "";
+	clicked = false;
+	files: readonly unknown[] | null = null;
 	private readonly listeners = new Map<
 		string,
 		Set<(...args: unknown[]) => void>
 	>();
+
+	get selected(): boolean {
+		return this._selected;
+	}
+
+	set selected(v: boolean) {
+		const next = Boolean(v);
+		if (
+			next &&
+			this.tagName === "OPTION" &&
+			this.parentNode instanceof MiniElement &&
+			this.parentNode.tagName === "SELECT"
+		) {
+			for (const opt of this.parentNode.options) {
+				if (opt !== this) opt._selected = false;
+			}
+		}
+		this._selected = next;
+	}
+
+	get value(): string {
+		if (this.tagName === "SELECT") {
+			const hit = this.options.find((o) => o.selected);
+			if (hit) return hit.value;
+		}
+		return this._value;
+	}
+
+	set value(v: string) {
+		const str = String(v);
+		this._value = str;
+		if (this.tagName === "SELECT") {
+			for (const opt of this.options) {
+				opt._selected = opt.value === str;
+			}
+		}
+	}
 
 	constructor(tag: string, ownerDocument: MiniDocument) {
 		super(1, tag.toUpperCase(), ownerDocument);
@@ -148,6 +203,13 @@ export class MiniElement extends MiniNode {
 	get children(): MiniElement[] {
 		return this.childNodes.filter(
 			(node): node is MiniElement => node instanceof MiniElement,
+		);
+	}
+
+	get options(): readonly MiniElement[] {
+		return this.childNodes.filter(
+			(child): child is MiniElement =>
+				child instanceof MiniElement && child.tagName === "OPTION",
 		);
 	}
 
@@ -183,6 +245,10 @@ export class MiniElement extends MiniNode {
 		return this.attributes.has(name);
 	}
 
+	getAttributeNames(): string[] {
+		return [...this.attributes.keys()];
+	}
+
 	addEventListener(type: string, fn: (...args: unknown[]) => void): void {
 		const bucket = this.listeners.get(type) ?? new Set();
 		bucket.add(fn);
@@ -211,18 +277,49 @@ export class MiniElement extends MiniNode {
 		}
 	}
 
+	click(): void {
+		this.clicked = true;
+		this.ownerDocument.lastClickedAnchor = this;
+		this.dispatchEvent({ type: "click" });
+	}
+
 	scrollIntoView(): void {}
 
+	closest(): MiniElement | null {
+		return null;
+	}
+
+	getClientRects(): readonly ReturnType<
+		MiniElement["getBoundingClientRect"]
+	>[] {
+		return [this.getBoundingClientRect()];
+	}
+
+	querySelectorAll(selector?: string): readonly MiniElement[] {
+		if (!selector) return [];
+		const match = /^\[data-testid=["']?([^"'\]]+)["']?\]$/.exec(selector);
+		if (match?.[1]) {
+			return findAllElements(
+				this,
+				(el) => el.getAttribute("data-testid") === match[1],
+			);
+		}
+		return [];
+	}
+
 	getBoundingClientRect() {
+		const view = this.ownerDocument.defaultView as { scrollY?: number } | null;
+		const scrollY = typeof view?.scrollY === "number" ? view.scrollY : 0;
+		const top = -scrollY;
 		return {
-			top: 0,
+			top,
 			left: 0,
 			right: 320,
-			bottom: 48,
+			bottom: top + 48,
 			width: 320,
 			height: 48,
 			x: 0,
-			y: 0,
+			y: top,
 			toJSON: () => ({}),
 		};
 	}
@@ -233,6 +330,7 @@ export class MiniDocument extends MiniNode {
 	head: MiniElement;
 	body: MiniElement;
 	activeElement: MiniElement | null = null;
+	lastClickedAnchor: MiniElement | null = null;
 	defaultView: unknown = null;
 	private readonly listeners = new Map<
 		string,
@@ -279,11 +377,47 @@ export class MiniDocument extends MiniNode {
 		this.listeners.get(type)?.delete(fn);
 	}
 
+	getElementById(id: string): MiniElement | null {
+		const walk = (node: MiniNode): MiniElement | null => {
+			if (node instanceof MiniElement && node.id === id) return node;
+			for (const child of node.childNodes) {
+				const found = walk(child);
+				if (found) return found;
+			}
+			return null;
+		};
+		return walk(this.documentElement);
+	}
+
 	querySelector(selector: string): MiniElement | null {
 		const match = /^\[data-testid=["']?([^"'\]]+)["']?\]$/.exec(selector);
 		if (match?.[1]) return findByTestId(this.body, match[1]);
 		return null;
 	}
+}
+
+export function createMemoryStorage(): Storage {
+	const store = new Map<string, string>();
+	return {
+		get length() {
+			return store.size;
+		},
+		clear() {
+			store.clear();
+		},
+		getItem(key: string) {
+			return store.get(key) ?? null;
+		},
+		key(index: number) {
+			return [...store.keys()][index] ?? null;
+		},
+		removeItem(key: string) {
+			store.delete(key);
+		},
+		setItem(key: string, value: string) {
+			store.set(key, String(value));
+		},
+	};
 }
 
 export interface InstalledMiniDom {
@@ -346,6 +480,8 @@ export function installMiniDom(options?: {
 		requestAnimationFrame: (cb: () => void) => setTimeout(cb, 0),
 		cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
 			clearTimeout(id),
+		setTimeout: globalThis.setTimeout.bind(globalThis),
+		clearTimeout: globalThis.clearTimeout.bind(globalThis),
 		scrollTo: () => {},
 		location: {
 			href: "http://localhost/",

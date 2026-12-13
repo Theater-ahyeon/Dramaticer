@@ -15,8 +15,8 @@ import { pathToFileURL } from "node:url";
  */
 
 export const HANDOFF_MAX_LINES = 40;
-export const WEB_MINIDOM_CLASS_CEILING = 26;
-export const TEST_TYPE_ESCAPE_CEILING = 201;
+export const WEB_MINIDOM_CLASS_CEILING = 0;
+export const TEST_TYPE_ESCAPE_CEILING = 184;
 
 /**
  * 冻结的 `packages/web/src/**` 静默吞错（`.catch(() => {})` / `undefined` / `null`）基线（只降不升）。
