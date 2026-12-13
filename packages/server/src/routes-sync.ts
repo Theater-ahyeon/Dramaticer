@@ -1,12 +1,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type EncryptedSyncEnvelope,
-	ReplayConflictError,
 	SyncDecryptionError,
 	applyEncryptedSyncDelta,
 	captureLocalSyncOplog,
 	exportEncryptedSyncDelta,
 	isJsonObject,
+	isReplayConflictError,
 } from "@dramaticer/core";
 import type {
 	EncryptedSyncEnvelopeDto,
@@ -201,7 +201,7 @@ export async function handleSyncRoute(
 			sendJson(res, 200, body);
 			return true;
 		} catch (error) {
-			if (error instanceof ReplayConflictError) {
+			if (isReplayConflictError(error)) {
 				throw new HttpError(409, "conflict", error.message);
 			}
 			if (error instanceof SyncDecryptionError) {

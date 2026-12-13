@@ -11,9 +11,7 @@ import {
 	editState,
 	editWikiStatement,
 	ensureNotebookInit,
-	isCasConflictError,
 	isPlayerEditKind,
-	isReplayConflictError,
 	listNotebookHistory,
 	readEditHistory,
 	readEffectiveEdits,
@@ -45,6 +43,7 @@ import {
 	readObjectBody,
 	requireMethod,
 	requireStory,
+	toBadRequest,
 } from "./routes-common.js";
 import type { ApiRouteOptions } from "./routes.js";
 
@@ -241,18 +240,8 @@ export async function handleMemoryLedgerRoute(
 					return false;
 			}
 		} catch (error) {
-			// 校验失败的原因原样带回去，界面在原处显示。
-			if (error instanceof HttpError) throw error;
-			if (isCasConflictError(error)) {
-				throw new HttpError(409, "conflict", error.message, error.details);
-			}
-			if (isReplayConflictError(error)) {
-				throw new HttpError(409, "conflict", error.message);
-			}
-			throw fieldError(
-				fourth ?? "body",
-				error instanceof Error ? error.message : String(error),
-			);
+			// 校验失败的原因原样带回去，界面在原处显示；CAS/重放冲突由 toBadRequest 统一保真 409。
+			throw toBadRequest(error, fourth ?? "body");
 		}
 		const okResult: ApiOkResult = { ok: true };
 		sendJson(res, 200, okResult);

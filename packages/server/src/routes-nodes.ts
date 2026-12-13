@@ -11,10 +11,8 @@ import {
 	approveLedgerChangeCard,
 	assertLedgerChangeCardDiffs,
 	createPlayerLedgerChangeCard,
-	isCasConflictError,
 	isJsonObject,
 	isLedgerChangeCardStatus,
-	isReplayConflictError,
 	readLedgerFacts,
 	readNodeContextDetail,
 	rejectLedgerChangeCard,
@@ -439,12 +437,6 @@ export async function handleRetractNode(
 	try {
 		retracted = options.store.retractNodeBranch(storyId, nodeId, cas);
 	} catch (error) {
-		if (isCasConflictError(error) || error instanceof HttpError) {
-			throw error;
-		}
-		if (isReplayConflictError(error)) {
-			throw new HttpError(409, "conflict", error.message);
-		}
 		throw toBadRequest(error, "nodeId");
 	}
 	options.eventHub?.publish("story.updated", {

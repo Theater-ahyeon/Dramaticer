@@ -54,6 +54,12 @@ const LOSSY_REGEX_MSG_REBUILD_RE =
 const MINIDOM_CLASS_RE = /\bclass\s+Mini(?:Node|Document)\b/g;
 const TEST_TYPE_ESCAPE_RE = /\bas\s+unknown\s+as\b/g;
 const TEST_FILE_RE = /\.test\.tsx?$/;
+const INSTANCEOF_CONFLICT_ERROR_RE =
+	/\binstanceof\s+(ReplayConflictError|CasConflictError)\b/g;
+const CONFLICT_ERROR_DOMAIN_ALLOWLIST = new Set([
+	"packages/core/src/domain/replay.ts",
+	"packages/core/src/domain/cas.ts",
+]);
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -402,6 +408,58 @@ function checkMiniDomAndTestEscapeRatchets(root, failures) {
 	return { miniDomClassCount, testTypeEscapeCount };
 }
 
+function checkServerConflictErrorDiscipline(root, failures) {
+	const packagesDir = join(root, "packages");
+	if (existsSync(packagesDir)) {
+		const srcFiles = walkFiles(packagesDir, TS_FILE_RE).filter((full) => {
+			const rel = toPosixRel(root, full);
+			return /^packages\/[^/]+\/src\//.test(rel);
+		});
+		for (const full of srcFiles) {
+			const rel = toPosixRel(root, full);
+			if (CONFLICT_ERROR_DOMAIN_ALLOWLIST.has(rel)) continue;
+			const text = readFileSync(full, "utf8");
+			for (const match of text.matchAll(INSTANCEOF_CONFLICT_ERROR_RE)) {
+				const cls = match[1];
+				const predicate =
+					cls === "ReplayConflictError"
+						? "isReplayConflictError"
+						: "isCasConflictError";
+				failures.push(
+					`${rel} 使用脆弱的 "instanceof ${cls}"；请改用 ${predicate}(error) 或交由 packages/server/src/routes-common.ts 的 toBadRequest 统一保真 409`,
+				);
+			}
+		}
+	}
+
+	const routesCommonPath = join(
+		root,
+		"packages",
+		"server",
+		"src",
+		"routes-common.ts",
+	);
+	if (!existsSync(routesCommonPath)) {
+		failures.push(
+			"服务端冲突错误边界门禁被检文件缺失：packages/server/src/routes-common.ts",
+		);
+		return;
+	}
+	const routesCommonText = readFileSync(routesCommonPath, "utf8");
+	const toBadReqMatch = routesCommonText.match(
+		/export\s+function\s+toBadRequest[\s\S]*?\n\}/,
+	);
+	if (
+		!toBadReqMatch ||
+		!toBadReqMatch[0].includes("isCasConflictError") ||
+		!toBadReqMatch[0].includes("isReplayConflictError")
+	) {
+		failures.push(
+			"packages/server/src/routes-common.ts 的 toBadRequest 必须保真 isCasConflictError / isReplayConflictError 为 HTTP 409 conflict，禁止静默降级为 400 bad_request",
+		);
+	}
+}
+
 /**
  * 运行 Agent 卫生、技能一致性、CI 完整性与实验防回归全量门禁。
  */
@@ -413,6 +471,7 @@ export function checkAgentHygiene(root) {
 	const silentCatchCount = checkWebSilentCatchRatchet(root, failures);
 	checkStPromptRegexSafety(root, failures);
 	checkTouchLifecycleAndNoResurrection(root, failures);
+	checkServerConflictErrorDiscipline(root, failures);
 	const { miniDomClassCount, testTypeEscapeCount } =
 		checkMiniDomAndTestEscapeRatchets(root, failures);
 	return {

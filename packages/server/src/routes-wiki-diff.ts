@@ -2,12 +2,11 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
 	type ObsidianWikiDiffPageInput,
-	ReplayConflictError,
 	applyObsidianWikiDiff,
 	isJsonObject,
 } from "@dramaticer/core";
 import type { ApplyObsidianWikiDiffResponse } from "@dramaticer/protocol";
-import { HttpError, sendJson } from "./http.js";
+import { sendJson } from "./http.js";
 import {
 	assertKnownKeys,
 	fieldError,
@@ -121,9 +120,6 @@ export async function handleStoryWikiDiffImportRoute(
 		sendJson(res, 200, view);
 		return true;
 	} catch (error) {
-		if (error instanceof ReplayConflictError) {
-			throw new HttpError(409, "conflict", error.message);
-		}
 		throw toBadRequest(error, "pages");
 	}
 }

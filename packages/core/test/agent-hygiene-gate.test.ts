@@ -71,6 +71,11 @@ function createCleanFixtureRoot(): string {
 		"packages/st-compat/src/st-content/regex.ts",
 		"export const ok = true;\n",
 	);
+	writeFixtureFile(
+		dir,
+		"packages/server/src/routes-common.ts",
+		"export function toBadRequest(error: unknown, path: string) {\n\tif (isCasConflictError(error)) return 409;\n\tif (isReplayConflictError(error)) return 409;\n\treturn path;\n}\n",
+	);
 	return dir;
 }
 
@@ -224,6 +229,29 @@ const rebuilt = { role: message.role, content };
 		).toBe(true);
 		expect(
 			rRatchet.failures.some((f: string) => f.includes("as unknown as")),
+		).toBe(true);
+
+		// 9. 服务端冲突错误边界（instanceof ReplayConflictError + toBadRequest 丢失 409 保真）
+		const badConflict = createCleanFixtureRoot();
+		writeFixtureFile(
+			badConflict,
+			"packages/server/src/routes-sync.ts",
+			"export const f = (e: unknown) => (e instanceof ReplayConflictError ? 409 : 400);\n",
+		);
+		writeFixtureFile(
+			badConflict,
+			"packages/server/src/routes-common.ts",
+			"export function toBadRequest(error: unknown, path: string) {\n\treturn { error, path };\n}\n",
+		);
+		const rConflict = checkAgentHygiene(badConflict);
+		expect(rConflict.ok).toBe(false);
+		expect(
+			rConflict.failures.some((f: string) =>
+				f.includes("isReplayConflictError"),
+			),
+		).toBe(true);
+		expect(
+			rConflict.failures.some((f: string) => f.includes("toBadRequest")),
 		).toBe(true);
 	});
 

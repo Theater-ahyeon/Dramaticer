@@ -8,8 +8,10 @@ import {
 	type Story,
 	type StoryStore,
 	type TimelineNode,
+	isCasConflictError,
 	isGlobalPluginEnabled,
 	isJsonObject,
+	isReplayConflictError,
 } from "@dramaticer/core";
 import { HttpError, readJsonBody } from "./http.js";
 
@@ -149,6 +151,12 @@ export function fieldError(path: string, message: string): HttpError {
 
 export function toBadRequest(error: unknown, path: string): HttpError {
 	if (error instanceof HttpError) return error;
+	if (isCasConflictError(error)) {
+		return new HttpError(409, "conflict", error.message, error.details);
+	}
+	if (isReplayConflictError(error)) {
+		return new HttpError(409, "conflict", error.message);
+	}
 	const message = error instanceof Error ? error.message : String(error);
 	return fieldError(path, message);
 }
