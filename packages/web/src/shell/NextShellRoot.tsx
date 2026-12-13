@@ -17,6 +17,10 @@ import {
 } from "react-router-dom";
 import { api } from "../api";
 import { useModalFocusTrap } from "../lib/modal-focus-trap";
+import {
+	ON_DEMAND_MODULES,
+	saveOnDemandModuleSwitch,
+} from "../lib/on-demand-modules";
 import { OverlayStackProvider } from "../lib/overlay-stack";
 import { type ShortcutScope, dispatchShortcut } from "../lib/shortcuts";
 import { ToastProvider, useToast } from "../lib/toast";
@@ -106,12 +110,14 @@ function NextShellFrame({ active = true }: { readonly active?: boolean }) {
 
 	const handleResetSafeDefaults = useCallback(async () => {
 		try {
+			for (const mod of ON_DEMAND_MODULES) {
+				saveOnDemandModuleSwitch(mod.id, false);
+			}
 			await api.updateGlobalPlugins({
 				switches: {
 					"native.canon": false,
 					"native.visual-stage": false,
 					"native.living-world": false,
-					"st-compat.helper": false,
 				},
 			});
 			updateAppearance({ customCss: "" });

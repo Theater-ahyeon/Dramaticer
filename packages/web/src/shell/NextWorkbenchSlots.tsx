@@ -43,20 +43,47 @@ export function NextWorkbenchVisualStageSlot({
 	storyId,
 	settings,
 	capabilities,
+	serverVisualStageEnabled = true,
 	onSettingsUpdated,
 }: {
 	readonly storyId: string;
 	readonly settings: StorySettings | null;
 	readonly capabilities?: readonly string[];
+	readonly serverVisualStageEnabled?: boolean;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 }) {
 	const [expanded, setExpanded] = useState(false);
+	const [serverSynced, setServerSynced] = useState(serverVisualStageEnabled);
+	const [syncingServer, setSyncingServer] = useState(false);
+	useEffect(() => {
+		if (serverVisualStageEnabled) setServerSynced(true);
+	}, [serverVisualStageEnabled]);
 	const visualStageEnabled = resolvePlayModuleEnabled("native.visual-stage", {
 		capabilities,
 		settings,
 		storyId,
 	});
 	if (!visualStageEnabled || !storyId) return null;
+	const handleToggle = async () => {
+		if (expanded) {
+			setExpanded(false);
+			return;
+		}
+		if (!serverSynced) {
+			setSyncingServer(true);
+			try {
+				await api
+					.updateStoryPlugins(storyId, {
+						switches: { "native.visual-stage": true },
+					})
+					.catch(() => {});
+				setServerSynced(true);
+			} finally {
+				setSyncingServer(false);
+			}
+		}
+		setExpanded(true);
+	};
 
 	return (
 		<div className="next-stack">
@@ -65,8 +92,9 @@ export function NextWorkbenchVisualStageSlot({
 				<button
 					type="button"
 					className={expanded ? "next-btn next-btn-primary" : "next-btn"}
+					disabled={syncingServer}
 					data-testid={NEXT_TESTIDS.workbenchVisualStageToggleBtn}
-					onClick={() => setExpanded((v) => !v)}
+					onClick={() => void handleToggle()}
 				>
 					{expanded ? "收起视觉工坊" : "打开视觉工坊"}
 				</button>
@@ -191,6 +219,7 @@ export interface NextWorkbenchLoreTabProps {
 	readonly storyTitle?: string;
 	readonly settings: StorySettings | null;
 	readonly lore: StoryLoreView | null;
+	readonly serverVisualStageEnabled?: boolean;
 	readonly onChangeMode: (mode: WritingMode) => void;
 	readonly onSettingsUpdated?: (next: StorySettings) => void;
 	readonly onQuickRepliesMutated?: () => void;
@@ -202,6 +231,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab({
 	storyTitle,
 	settings,
 	lore,
+	serverVisualStageEnabled,
 	onChangeMode,
 	onSettingsUpdated,
 	onQuickRepliesMutated,
@@ -494,6 +524,7 @@ export const NextWorkbenchLoreTab = memo(function NextWorkbenchLoreTab({
 			<NextWorkbenchVisualStageSlot
 				storyId={storyId}
 				settings={settings}
+				serverVisualStageEnabled={serverVisualStageEnabled}
 				onSettingsUpdated={onSettingsUpdated}
 			/>
 		</div>

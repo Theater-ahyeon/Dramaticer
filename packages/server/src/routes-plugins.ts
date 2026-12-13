@@ -4,6 +4,7 @@ import {
 	CORDIS_PLUGIN_CATALOG,
 	DECLARATIVE_PLUGIN_FORMAT,
 	DECLARATIVE_PLUGIN_FORMAT_VERSION,
+	GLOBAL_DEFAULT_STORY_PLUGIN_IDS,
 	STORY_PLUGIN_PROFILES,
 	type StoredStorySkill,
 	type StoryPluginProfileId,
@@ -402,10 +403,16 @@ function buildGlobalPluginsView(options: ApiRouteOptions): GlobalPluginsView {
 			capabilityGroupLabel: CAPABILITY_GROUP_LABELS[descriptor.capabilityGroup],
 		};
 	});
+	// 仅回显用户显式配置过的按需故事模块全局开关，保持未配置时的零负担默认关闭契约。
+	for (const id of GLOBAL_DEFAULT_STORY_PLUGIN_IDS) {
+		if (Object.hasOwn(overrides, id)) {
+			switches[id] = overrides[id] === true;
+		}
+	}
 	return { plugins, switches };
 }
 
-/** `GET/PUT /api/plugins/global`：读取或切换全局作用域插件开关（如 `compat.st-importer`）。 */
+/** `GET/PUT /api/plugins/global`：读取或切换全局作用域插件与按需模块全局默认开关。 */
 export async function handleGlobalPluginsRoute(
 	req: IncomingMessage,
 	res: ServerResponse,
@@ -423,16 +430,26 @@ export async function handleGlobalPluginsRoute(
 	if (switches === undefined) {
 		throw fieldError("switches", "switches 必须是插件开关对象");
 	}
-	const globalIds = new Set(
-		CORDIS_PLUGIN_CATALOG.filter((d) => d.scope === "global").map((d) => d.id),
-	);
+	const allowedIds = new Set([
+		...CORDIS_PLUGIN_CATALOG.filter((d) => d.scope === "global").map(
+			(d) => d.id,
+		),
+		...GLOBAL_DEFAULT_STORY_PLUGIN_IDS,
+	]);
 	const sanitized: Record<string, boolean> = {};
 	for (const [id, enabled] of Object.entries(switches)) {
-		if (!globalIds.has(id)) {
-			throw fieldError(`switches.${id}`, `插件 ${id} 不是全局作用域插件`);
+		if (!allowedIds.has(id)) {
+			throw fieldError(`switches.${id}`, `插件 ${id} 不是全局可配置插件`);
 		}
 		sanitized[id] = enabled;
 	}
 	updateGlobalPluginSettings(options.store, sanitized);
+	const storyDefaultChanged = GLOBAL_DEFAULT_STORY_PLUGIN_IDS.some((id) =>
+		Object.hasOwn(sanitized, id),
+	);
+	if (storyDefaultChanged) {
+		await options.scopeManager?.close();
+		await options.runtime?.close();
+	}
 	sendJson(res, 200, buildGlobalPluginsView(options));
 }

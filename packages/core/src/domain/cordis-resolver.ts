@@ -74,7 +74,7 @@ export function getStoryPluginProfile(
 
 /**
  * 校验并解析故事级有效插件集合（G10 / §1.4.2）。
- * 合并顺序：`descriptor.defaultEnabled -> globalDefaults -> profile -> storyOverrides.switches`。
+ * 合并顺序：`descriptor.defaultEnabled -> profile -> globalDefaults -> storyOverrides.switches`。
  * 硬拒绝同 `exclusive` 能力组冲突、`conflictsWith` 互斥与未满足 `requires`，并附带中文原因和一键切换建议。
  */
 export function resolveStoryPluginSet(
@@ -121,42 +121,31 @@ export function resolveStoryPluginSet(
 		rawSwitches[descriptor.id] = descriptor.defaultEnabled;
 	}
 
-	for (const [id, enabled] of Object.entries(globalDefaults)) {
-		if (!byId.has(id)) {
-			conflicts.push({
-				kind: "unknown-plugin",
-				pluginIds: [id],
-				message: `全局默认开关引用了未知插件：${id}`,
-			});
-			continue;
-		}
-		if (typeof enabled === "boolean") {
-			rawSwitches[id] = enabled;
-		}
-	}
-
 	if (activeProfile !== null) {
 		for (const [id, enabled] of Object.entries(activeProfile.switches)) {
-			if (byId.has(id)) {
-				rawSwitches[id] = enabled;
-			}
+			if (byId.has(id)) rawSwitches[id] = enabled;
 		}
 	}
 
+	const applySwitchLayer = (
+		entries: Readonly<Record<string, boolean>>,
+		label: string,
+	): void => {
+		for (const [id, enabled] of Object.entries(entries)) {
+			if (!byId.has(id)) {
+				conflicts.push({
+					kind: "unknown-plugin",
+					pluginIds: [id],
+					message: `${label}引用了未知插件：${id}`,
+				});
+				continue;
+			}
+			if (typeof enabled === "boolean") rawSwitches[id] = enabled;
+		}
+	};
 	const overrideSwitches = storyOverrides?.switches ?? {};
-	for (const [id, enabled] of Object.entries(overrideSwitches)) {
-		if (!byId.has(id)) {
-			conflicts.push({
-				kind: "unknown-plugin",
-				pluginIds: [id],
-				message: `故事覆写引用了未知插件：${id}`,
-			});
-			continue;
-		}
-		if (typeof enabled === "boolean") {
-			rawSwitches[id] = enabled;
-		}
-	}
+	applySwitchLayer(globalDefaults, "全局默认开关");
+	applySwitchLayer(overrideSwitches, "故事覆写");
 
 	const enabledDescriptors = catalog.filter(
 		(descriptor) => rawSwitches[descriptor.id] === true,

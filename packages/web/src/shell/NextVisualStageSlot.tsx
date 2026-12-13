@@ -23,6 +23,7 @@ const LazyVisualStageWorkbench = lazy(() =>
 export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 	open,
 	visualStageEnabled = false,
+	serverVisualStageEnabled = true,
 	storyId = "",
 	headNodeId = null,
 	nodes = [],
@@ -39,6 +40,7 @@ export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 }: {
 	readonly open: boolean;
 	readonly visualStageEnabled?: boolean;
+	readonly serverVisualStageEnabled?: boolean;
 	readonly storyId?: string;
 	readonly headNodeId?: string | null;
 	readonly nodes?: readonly StoryPathNode[];
@@ -54,6 +56,33 @@ export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 	readonly onStageUpdated?: (next: StageModeStateView) => void;
 }) {
 	const [workbenchOpen, setWorkbenchOpen] = useState(false);
+	const [serverSynced, setServerSynced] = useState(serverVisualStageEnabled);
+	const [syncingServer, setSyncingServer] = useState(false);
+
+	useEffect(() => {
+		if (serverVisualStageEnabled) setServerSynced(true);
+	}, [serverVisualStageEnabled]);
+
+	const handleToggleWorkbench = async () => {
+		if (workbenchOpen) {
+			setWorkbenchOpen(false);
+			return;
+		}
+		if (!serverSynced && storyId) {
+			setSyncingServer(true);
+			try {
+				await api
+					.updateStoryPlugins(storyId, {
+						switches: { "native.visual-stage": true },
+					})
+					.catch(() => {});
+				setServerSynced(true);
+			} finally {
+				setSyncingServer(false);
+			}
+		}
+		setWorkbenchOpen(true);
+	};
 
 	if (!open || !visualStageEnabled) return null;
 	const showCompanion = cast.length > 0 || backgroundUrl !== null;
@@ -84,8 +113,9 @@ export const NextCompanionStageSlot = memo(function NextCompanionStageSlot({
 					<button
 						type="button"
 						className={workbenchOpen ? "next-btn next-btn-primary" : "next-btn"}
+						disabled={syncingServer}
 						data-testid={NEXT_TESTIDS.visualStageOpenBtn}
-						onClick={() => setWorkbenchOpen((v) => !v)}
+						onClick={() => void handleToggleWorkbench()}
 					>
 						{workbenchOpen
 							? "收起视觉工坊"

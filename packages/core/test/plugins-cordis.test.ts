@@ -644,4 +644,25 @@ describe("story_kv 原子热重载与 lore_entries 一键拆包", () => {
 			store.close();
 		}
 	});
+
+	it("全局按需默认开关覆盖预设组合默认值，单故事显式覆写仍具最高优先级", () => {
+		const withGlobalOn = resolveStoryPluginSet(
+			CORDIS_PLUGIN_CATALOG,
+			{ "native.visual-stage": true },
+			{ profileId: "next-gen-native", switches: {} },
+		);
+		expect(withGlobalOn.ok).toBe(true);
+		expect(withGlobalOn.switches["native.visual-stage"]).toBe(true);
+
+		const withStoryOff = resolveStoryPluginSet(
+			CORDIS_PLUGIN_CATALOG,
+			{ "native.visual-stage": true },
+			{
+				profileId: "next-gen-native",
+				switches: { "native.visual-stage": false },
+			},
+		);
+		expect(withStoryOff.ok).toBe(true);
+		expect(withStoryOff.switches["native.visual-stage"]).toBe(false);
+	});
 });

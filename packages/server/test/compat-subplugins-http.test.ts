@@ -233,4 +233,70 @@ describe("Ticket 06 HTTP 契约：全局插件开关、导入警告、预设兼�
 		);
 		expect(diffApplyBlocked.status).toBe(403);
 	});
+
+	it("PUT /api/plugins/global 启用 native.visual-stage 后故事视觉舞台 3 接口全部 200（单故事显式关闭仍优先）", async () => {
+		const { origin, store } = await startTestServer();
+		const story = store.createStory({ title: "视觉舞台全局同步" });
+		const f1 = store.appendNode({
+			storyId: story.id,
+			parentId: null,
+			role: "assistant",
+			raw: "雾港灯光亮起。",
+		});
+
+		const initialGlobal = (await (
+			await reqJson(origin, "GET", "/api/plugins/global")
+		).json()) as GlobalPluginsView;
+		expect("native.visual-stage" in initialGlobal.switches).toBe(false);
+		expect(
+			(
+				await reqJson(
+					origin,
+					"GET",
+					`/api/stories/${encodeURIComponent(story.id)}/visual-profiles`,
+				)
+			).status,
+		).toBe(409);
+
+		const putRes = await reqJson(origin, "PUT", "/api/plugins/global", {
+			switches: { "native.visual-stage": true },
+		});
+		expect(putRes.status).toBe(200);
+		const putBody = (await putRes.json()) as GlobalPluginsView;
+		expect(putBody.switches["native.visual-stage"]).toBe(true);
+
+		const [profilesRes, imagesRes, expressionsRes] = await Promise.all([
+			reqJson(
+				origin,
+				"GET",
+				`/api/stories/${encodeURIComponent(story.id)}/visual-profiles`,
+			),
+			reqJson(origin, "GET", `/api/nodes/${encodeURIComponent(f1.id)}/images`),
+			reqJson(
+				origin,
+				"GET",
+				`/api/stories/${encodeURIComponent(story.id)}/visual-stage/expressions`,
+			),
+		]);
+		expect(profilesRes.status).toBe(200);
+		expect(imagesRes.status).toBe(200);
+		expect(expressionsRes.status).toBe(200);
+
+		const storyOffRes = await reqJson(
+			origin,
+			"PUT",
+			`/api/stories/${encodeURIComponent(story.id)}/plugins`,
+			{ switches: { "native.visual-stage": false } },
+		);
+		expect(storyOffRes.status).toBe(200);
+		expect(
+			(
+				await reqJson(
+					origin,
+					"GET",
+					`/api/stories/${encodeURIComponent(story.id)}/visual-profiles`,
+				)
+			).status,
+		).toBe(409);
+	});
 });

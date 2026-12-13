@@ -43,6 +43,32 @@ export const ON_DEMAND_MODULES: readonly OnDemandModuleDescriptor[] =
 		},
 	]);
 
+/** 判断按需模块是否对应服务端 Cordis 插件开关（`native.mcp` 为纯前端按需面板，无需写 Cordis 开关）。 */
+export function isServerBackedOnDemandModule(id: OnDemandModuleId): boolean {
+	return id !== "native.mcp";
+}
+
+/**
+ * 判断当前故事在服务端插件作用域中是否已启用指定模块。
+ * 当尚未加载到服务端插件清单（如独立组件单测）时返回 `true`，避免多余同步请求。
+ */
+export function isStoryServerModuleEnabled(
+	moduleId: OnDemandModuleId,
+	input: {
+		readonly settings: StorySettings | null;
+		readonly plugins?: readonly {
+			readonly id: string;
+			readonly enabled: boolean;
+		}[];
+	},
+): boolean {
+	const storySwitch = input.settings?.pluginOverrides?.switches?.[moduleId];
+	if (typeof storySwitch === "boolean") return storySwitch;
+	if (!input.plugins || input.plugins.length === 0) return true;
+	const item = input.plugins.find((plugin) => plugin.id === moduleId);
+	return item === undefined ? true : item.enabled;
+}
+
 const STORAGE_KEY = "dramaticer.onDemandModules";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem"> | null;

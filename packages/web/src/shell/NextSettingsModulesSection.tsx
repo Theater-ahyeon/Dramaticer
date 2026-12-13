@@ -4,6 +4,7 @@ import {
 	ON_DEMAND_MODULES,
 	type OnDemandModuleId,
 	hasExplicitOnDemandModuleSwitch,
+	isServerBackedOnDemandModule,
 	loadOnDemandModuleSwitches,
 	saveOnDemandModuleSwitch,
 } from "../lib/on-demand-modules";
@@ -67,15 +68,17 @@ export function NextSettingsModulesSection({
 		const updated = saveOnDemandModuleSwitch(id, nextEnabled);
 		setSwitches(updated);
 		try {
-			await api
-				.updateGlobalPlugins({ switches: { [id]: nextEnabled } })
-				.catch(() => {});
-			if (activeStoryId) {
+			if (isServerBackedOnDemandModule(id)) {
 				await api
-					.updateStoryPlugins(activeStoryId, {
-						switches: { [id]: nextEnabled },
-					})
+					.updateGlobalPlugins({ switches: { [id]: nextEnabled } })
 					.catch(() => {});
+				if (activeStoryId) {
+					await api
+						.updateStoryPlugins(activeStoryId, {
+							switches: { [id]: nextEnabled },
+						})
+						.catch(() => {});
+				}
 			}
 			toast(nextEnabled ? `已启用「${label}」` : `已停用「${label}」`);
 		} finally {

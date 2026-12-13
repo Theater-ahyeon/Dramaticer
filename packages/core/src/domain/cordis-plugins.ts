@@ -249,6 +249,11 @@ export const CORDIS_PLUGIN_CATALOG: readonly CordisPluginDescriptor[] =
 		...COMPAT_CORDIS_PLUGIN_CATALOG,
 	]);
 
+/** 允许在全局设置页配置默认开关的叠加型按需原生插件。 */
+export const GLOBAL_DEFAULT_STORY_PLUGIN_IDS: readonly string[] = Object.freeze(
+	["native.visual-stage", "native.living-world", "native.canon"],
+);
+
 /** 4 套开箱预设组合。 */
 export const STORY_PLUGIN_PROFILES: readonly StoryPluginProfile[] =
 	Object.freeze([

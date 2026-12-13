@@ -1225,4 +1225,127 @@ describe("W3-M2 按需视觉舞台与多角色配音（零首屏开销、真实�
 		expect(css.match(/#[0-9a-f]{3,8}\b/gi) ?? []).toEqual([]);
 		expect(css).not.toMatch(/backdrop-filter/);
 	});
+
+	it("native.mcp 开关不触发 Cordis 全局插件接口；旧缓存 serverVisualStageEnabled=false 打开工坊前先幂等同步服务端开关", async () => {
+		const env = installMiniDom();
+		vi.spyOn(api, "getChannels").mockResolvedValue({
+			channels: [],
+			models: [],
+			roles: { writer: null, settler: null, planner: null },
+			warnings: [],
+		} as unknown as Awaited<ReturnType<typeof api.getChannels>>);
+		vi.spyOn(api, "getBackupStatus").mockResolvedValue({
+			dbSizeBytes: 1024,
+		} as unknown as Awaited<ReturnType<typeof api.getBackupStatus>>);
+		vi.spyOn(api, "getGlobalPlugins").mockResolvedValue({
+			plugins: [],
+			switches: {},
+		} as unknown as GlobalPluginsView);
+		const updateGlobalSpy = vi
+			.spyOn(api, "updateGlobalPlugins")
+			.mockResolvedValue({
+				plugins: [],
+				switches: { "native.visual-stage": true },
+			} as unknown as GlobalPluginsView);
+		const updateStoryPluginsSpy = vi
+			.spyOn(api, "updateStoryPlugins")
+			.mockResolvedValue({
+				storyId: "s-vs-sync",
+				profileId: "next-gen-native",
+				scopeRevision: 2,
+				profiles: [],
+				plugins: [],
+				options: {},
+			} as unknown as Awaited<ReturnType<typeof api.updateStoryPlugins>>);
+		const getProfilesSpy = vi
+			.spyOn(api, "getVisualProfiles")
+			.mockResolvedValue({
+				storyId: "s-vs-sync",
+				profiles: [],
+			} as unknown as StoryVisualProfilesView);
+		vi.spyOn(api, "getPath").mockResolvedValue({
+			storyId: "s-vs-sync",
+			headNodeId: null,
+			headRevision: 1,
+			hasMore: false,
+			nodes: [],
+		} as unknown as Awaited<ReturnType<typeof api.getPath>>);
+		vi.spyOn(api, "listPresets").mockResolvedValue({
+			presets: [],
+		} as unknown as Awaited<ReturnType<typeof api.listPresets>>);
+		vi.spyOn(api, "listQuickReplies").mockResolvedValue({
+			sets: [],
+		} as unknown as Awaited<ReturnType<typeof api.listQuickReplies>>);
+
+		const settingsContainer = env.doc.createElement("div");
+		const wbContainer = env.doc.createElement("div");
+		env.doc.body.appendChild(settingsContainer);
+		env.doc.body.appendChild(wbContainer);
+		const settingsRoot = createRoot(settingsContainer as unknown as Element);
+		const wbRoot = createRoot(wbContainer as unknown as Element);
+
+		try {
+			await act(async () => {
+				settingsRoot.render(
+					<MemoryRouter initialEntries={["/settings"]}>
+						<ToastProvider>
+							<NextShellProvider active>
+								<NextSettingsView />
+							</NextShellProvider>
+						</ToastProvider>
+					</MemoryRouter>,
+				);
+				await flushMicrotasks();
+			});
+
+			await clickEl(
+				byTestId(
+					settingsContainer,
+					`${NEXT_TESTIDS.settingsModuleTogglePrefix}native.mcp`,
+				),
+			);
+			expect(updateGlobalSpy).not.toHaveBeenCalled();
+
+			await clickEl(
+				byTestId(
+					settingsContainer,
+					`${NEXT_TESTIDS.settingsModuleTogglePrefix}native.visual-stage`,
+				),
+			);
+			expect(updateGlobalSpy).toHaveBeenCalledWith({
+				switches: { "native.visual-stage": true },
+			});
+
+			await act(async () => {
+				wbRoot.render(
+					<ToastProvider>
+						<NextWorkbenchLoreTab
+							storyId="s-vs-sync"
+							settings={makeBootstrap(false).settings}
+							lore={null}
+							serverVisualStageEnabled={false}
+							onChangeMode={() => {}}
+						/>
+					</ToastProvider>,
+				);
+				await flushMicrotasks(10);
+			});
+
+			await clickEl(
+				byTestId(wbContainer, NEXT_TESTIDS.workbenchVisualStageToggleBtn),
+			);
+			await waitForTestId(wbContainer, "visual-stage-workbench");
+
+			expect(updateStoryPluginsSpy).toHaveBeenCalledWith("s-vs-sync", {
+				switches: { "native.visual-stage": true },
+			});
+			expect(getProfilesSpy).toHaveBeenCalledWith("s-vs-sync");
+		} finally {
+			await act(async () => {
+				settingsRoot.unmount();
+				wbRoot.unmount();
+			});
+			env.restore();
+		}
+	});
 });

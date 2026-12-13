@@ -11,6 +11,7 @@ import { useParams } from "react-router-dom";
 import { ErrorNotice } from "../components/ErrorNotice";
 import { compileEntityMatcher } from "../lib/entity-matcher";
 import {
+	isStoryServerModuleEnabled,
 	resolvePlayCanonEnabled,
 	resolvePlayModuleEnabled,
 } from "../lib/on-demand-modules";
@@ -312,6 +313,13 @@ export function NextPlayView({
 		"native.visual-stage",
 		stageModInput,
 	);
+	const serverVisualStageEnabled = isStoryServerModuleEnabled(
+		"native.visual-stage",
+		{
+			settings: session.settings,
+			plugins: session.plugins,
+		},
+	);
 	const canonEnabled = resolvePlayCanonEnabled({
 		...stageModInput,
 		hasServerCanonBinding: (session.direction?.canon ?? null) !== null,
@@ -385,6 +393,7 @@ export function NextPlayView({
 						<NextCompanionStageSlot
 							open={cockpit.companionOpen && visualStage.hasVisualStage}
 							visualStageEnabled={visualStageEnabled}
+							serverVisualStageEnabled={serverVisualStageEnabled}
 							storyId={storyId}
 							headNodeId={headNodeId}
 							nodes={nodes}
@@ -520,6 +529,7 @@ export function NextPlayView({
 						isStreaming={session.isStreaming}
 						settings={session.settings}
 						direction={session.direction}
+						serverVisualStageEnabled={serverVisualStageEnabled}
 						onClose={handleCloseWorkbench}
 						onSelectTab={handleSelectWorkbenchTab}
 						onSwitchHead={handleSwitchHead}
