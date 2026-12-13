@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { DomainBackgroundJobHandler } from "../domain/background.js";
 import { type LlmMessage, buildPromptCacheKey } from "../domain/llm.js";
 import {
@@ -22,7 +21,6 @@ import {
 	findSceneNeedingArchive,
 	parseSceneArchiveResponse,
 } from "../ledger/scene-archive.js";
-import { AFFECTION_LEVELS } from "../ledger/schema.js";
 import {
 	applyNotebookPatches,
 	markEntityBaseProfileDirty,
@@ -35,13 +33,18 @@ import {
 } from "../settings/skills.js";
 import type { StoryStore } from "../store/story-store.js";
 import {
-	MAX_ACTIVE_ENTITY_ENUM,
+	buildSceneArchiveZodSchema,
 	collectActiveEntityEnum,
 	completeWithStructuredFallback,
+	normalizeStructuredSceneArchiveJson,
 	zodToStrictJsonSchema,
-} from "./scene-log-job.js";
+} from "./structured-fallback.js";
 
-export { SCENE_ARCHIVE_JOB_KIND } from "../domain/scene-records.js";
+export {
+	SCENE_ARCHIVE_JOB_KIND,
+	buildSceneArchiveZodSchema,
+	normalizeStructuredSceneArchiveJson,
+};
 
 export const SCENE_MOTIVATIONS_KV_PREFIX = "memory.scene_motivations:";
 
@@ -68,155 +71,6 @@ export function createSceneArchiveNeedsRun(
 	);
 	return (store, storyId) =>
 		findSceneNeedingArchive(store, storyId, maxSceneFloors) !== null;
-}
-
-export function buildSceneArchiveZodSchema(
-	options: {
-		readonly activeEntities?: readonly string[];
-		readonly includeInformed?: boolean;
-		readonly includeClues?: boolean;
-	} = {},
-) {
-	const active = (options.activeEntities ?? [])
-		.map((n) => n.trim())
-		.filter((n) => n.length > 0)
-		.slice(0, MAX_ACTIVE_ENTITY_ENUM);
-	const actorSchema =
-		active.length > 0
-			? z.enum(active as [string, ...string[]])
-			: z.string().min(1);
-	const shape: Record<string, z.ZodType> = {
-		summary: z.string().min(1),
-		present: z.array(actorSchema),
-		newEntity: z.array(z.string().min(1)).optional(),
-		stateChanges: z.array(
-			z.object({
-				path: z.array(z.string().min(1)).min(2),
-				change: z.string().min(1),
-			}),
-		),
-		notebook: z
-			.array(
-				z.object({
-					who: z.string().min(1),
-					now: z.string().nullable(),
-					past: z.string().nullable(),
-					base: z.string().nullable(),
-				}),
-			)
-			.optional(),
-		profiles: z
-			.array(
-				z.object({
-					who: z.string().min(1),
-					want: z.string().nullable().optional(),
-					hide: z.string().nullable().optional(),
-					speech: z.string().nullable().optional(),
-					unresolved: z.string().nullable().optional(),
-				}),
-			)
-			.optional(),
-		emotionArcs: z
-			.array(
-				z.object({
-					from: z.string().min(1),
-					to: z.string().min(1),
-					affectionInner: z.enum(AFFECTION_LEVELS).optional(),
-					affectionOuter: z.enum(AFFECTION_LEVELS).optional(),
-					inertia: z.number().min(0).max(1).optional(),
-					turningPoint: z.string().optional(),
-					reason: z.string().optional(),
-				}),
-			)
-			.optional(),
-		motivations: z
-			.array(
-				z.object({
-					who: z.string().min(1),
-					surfaceAttitude: z.string(),
-					trueDesire: z.string(),
-					hiding: z.string(),
-				}),
-			)
-			.optional(),
-		openThreads: z
-			.array(
-				z.object({
-					id: z.string().optional(),
-					title: z.string().min(1),
-					status: z
-						.enum(["open", "advancing", "resolved", "abandoned"])
-						.optional(),
-					entityNames: z.array(z.string()).optional(),
-					locationName: z.string().nullable().optional(),
-				}),
-			)
-			.optional(),
-		entityStates: z
-			.array(
-				z.object({
-					who: z.string().min(1),
-					selfReality: z.string().nullable().optional(),
-					publicReputation: z.string().nullable().optional(),
-					baseProfileDirty: z.boolean().optional(),
-				}),
-			)
-			.optional(),
-	};
-	if (options.includeInformed !== false) {
-		shape.informed = z
-			.array(
-				z.object({
-					who: z.string().min(1),
-					factId: z.string().min(1),
-					via: z.enum(["told", "relayed"]),
-				}),
-			)
-			.optional();
-	}
-	if (options.includeClues !== false) {
-		shape.cluesOpened = z.array(z.string().min(1)).optional();
-		shape.cluesClosed = z.array(z.string().min(1)).optional();
-	}
-	return z.object(shape);
-}
-
-export function normalizeStructuredSceneArchiveJson(rawText: string): string {
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(rawText);
-	} catch {
-		return rawText;
-	}
-	if (!isJsonObject(parsed)) return rawText;
-	const copy: Record<string, unknown> = { ...parsed };
-	const extraNames: string[] = [];
-	for (const key of ["newEntity", "newEntities"] as const) {
-		const rawVal = copy[key];
-		if (typeof rawVal === "string" && rawVal.trim().length > 0) {
-			extraNames.push(rawVal.trim());
-		} else if (Array.isArray(rawVal)) {
-			for (const item of rawVal) {
-				if (typeof item === "string" && item.trim().length > 0) {
-					extraNames.push(item.trim());
-				}
-			}
-		}
-		delete copy[key];
-	}
-	if (extraNames.length > 0 && Array.isArray(copy.present)) {
-		copy.present = [...new Set([...copy.present, ...extraNames])];
-	}
-	if (copy.stateChanges === undefined || copy.stateChanges === null) {
-		copy.stateChanges = [];
-	}
-	if (copy.cluesOpened === undefined || copy.cluesOpened === null) {
-		copy.cluesOpened = [];
-	}
-	if (copy.cluesClosed === undefined || copy.cluesClosed === null) {
-		copy.cluesClosed = [];
-	}
-	return JSON.stringify(copy);
 }
 
 function buildSystemPrompt(options: {

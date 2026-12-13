@@ -809,16 +809,21 @@ describe("S2-4：正向认知隔离投影（epistemic.ts 零粉红大象 + 秘�
 
 describe("S2-5：L2 真实 FTS5（trigram + CJK bigram，禁 Intl.Segmenter）+ 向量 RRF 混合召回", () => {
 	it("精准召回 2 字中文虚构专名（林雪/沈墨/雾港），并支持向量 RRF 语义融合与严格零 Intl.Segmenter", async () => {
-		const sourceCode = readFileSync(
+		const retrievalCode = readFileSync(
 			resolve(
 				process.cwd(),
 				"packages/core/src/memory/world-codex-retrieval.ts",
 			),
 			"utf8",
 		);
-		expect(sourceCode).not.toContain("Intl.Segmenter");
-		expect(sourceCode).toContain("codex_l2_fts_bigram");
-		expect(sourceCode).toContain("tokenize = 'trigram'");
+		const ftsCode = readFileSync(
+			resolve(process.cwd(), "packages/core/src/memory/world-codex-fts.ts"),
+			"utf8",
+		);
+		expect(retrievalCode).not.toContain("Intl.Segmenter");
+		expect(ftsCode).not.toContain("Intl.Segmenter");
+		expect(ftsCode).toContain("codex_l2_fts_bigram");
+		expect(ftsCode).toContain("tokenize = 'trigram'");
 
 		const { store } = openTempStore();
 		store.createStory({ id: "s-l2", title: "雾港图谱" });
