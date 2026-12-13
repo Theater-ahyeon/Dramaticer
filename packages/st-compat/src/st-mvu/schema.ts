@@ -452,3 +452,95 @@ export function cloneMvuSchema<T extends MvuSchemaNode>(schema: T): T {
 	}
 	return { ...schema } as T;
 }
+
+/** 递归深拷贝 JSON 值。 */
+export function cloneMvuJson(value: JsonValue): JsonValue {
+	if (value === null || typeof value !== "object") return value;
+	if (Array.isArray(value)) return value.map(cloneMvuJson);
+	const cloned: JsonObject = {};
+	for (const [key, child] of Object.entries(value)) {
+		cloned[key] = cloneMvuJson(child);
+	}
+	return cloned;
+}
+
+/** 按 `$meta.template` 补全新增对象/数组元素默认值。 */
+export function applyMvuTemplate(
+	template: JsonValue | undefined,
+	value: JsonValue,
+	options: MvuRootOptions,
+): JsonValue {
+	if (template === undefined) return value;
+	if (Array.isArray(template)) {
+		const templateArray = template.map(cloneMvuJson);
+		if (Array.isArray(value)) {
+			if (options.concatTemplateArray) {
+				return [...value.map(cloneMvuJson), ...templateArray];
+			}
+			const length = Math.max(value.length, templateArray.length);
+			return Array.from({ length }, (_, index) =>
+				index < value.length
+					? cloneMvuJson(value[index] as JsonValue)
+					: cloneMvuJson(templateArray[index] as JsonValue),
+			);
+		}
+		if (isJsonObject(value) || value === null) return value;
+		return options.strictTemplate
+			? value
+			: [cloneMvuJson(value), ...templateArray];
+	}
+	if (isJsonObject(template) && isJsonObject(value)) {
+		return deepMergeMvuObjects(template, value);
+	}
+	return value;
+}
+
+function deepMergeMvuObjects(
+	base: JsonObject,
+	override: JsonObject,
+): JsonObject {
+	const merged = cloneMvuJson(base) as JsonObject;
+	for (const [key, value] of Object.entries(override)) {
+		if (MVU_UNSAFE_KEYS.includes(key)) {
+			throw new Error(`模板不能使用键 ${key}`);
+		}
+		const previous = merged[key];
+		merged[key] =
+			isJsonObject(previous) && isJsonObject(value)
+				? deepMergeMvuObjects(previous, value)
+				: cloneMvuJson(value);
+	}
+	return merged;
+}
+
+/** 按目标节点类型对替换值做安全类型收窄（如数字字符串转有限数字）。 */
+export function coerceMvuValue(
+	schema: MvuSchemaNode | null,
+	value: JsonValue,
+	label: string,
+): JsonValue {
+	if (schema === null || schema.type === "any") return value;
+	switch (schema.type) {
+		case "number":
+			if (typeof value === "number" && Number.isFinite(value)) return value;
+			if (typeof value === "string" && value.trim().length > 0) {
+				const parsed = Number(value);
+				if (Number.isFinite(parsed)) return parsed;
+			}
+			throw new Error(`${label} 必须是 number`);
+		case "boolean":
+			if (typeof value === "boolean") return value;
+			if (value === "true") return true;
+			if (value === "false") return false;
+			throw new Error(`${label} 必须是 boolean`);
+		case "string":
+			if (typeof value === "string") return value;
+			throw new Error(`${label} 必须是 string`);
+		case "object":
+			if (isJsonObject(value)) return value;
+			throw new Error(`${label} 必须是 object`);
+		case "array":
+			if (Array.isArray(value)) return value;
+			throw new Error(`${label} 必须是 array`);
+	}
+}

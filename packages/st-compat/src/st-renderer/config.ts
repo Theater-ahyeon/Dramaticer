@@ -76,6 +76,7 @@ export interface StCardUiScript {
 export interface StCardUiConfig {
 	readonly version: 1;
 	readonly characterName: string;
+	readonly characterDescription?: string;
 	readonly regexEnabled: boolean;
 	readonly helperEnabled: boolean;
 	/** 无正则与脚本、但开场白含直出 HTML 的纯 HTML 卡片兜底标记。 */
@@ -136,9 +137,14 @@ export function readStCardUiConfig(
 		value.directHtmlEnabled === undefined
 			? false
 			: readBoolean(value.directHtmlEnabled, "directHtmlEnabled");
+	const characterDescription =
+		value.characterDescription === undefined
+			? undefined
+			: readString(value.characterDescription, "characterDescription");
 	return {
 		version: 1,
 		characterName,
+		...(characterDescription !== undefined ? { characterDescription } : {}),
 		regexEnabled,
 		helperEnabled,
 		...(directHtmlEnabled ? { directHtmlEnabled: true } : {}),
@@ -191,6 +197,9 @@ export function importStCardUi(
 	const config: StCardUiConfig = {
 		version: 1,
 		characterName: card.name,
+		...(card.description.length > 0
+			? { characterDescription: card.description }
+			: {}),
 		regexEnabled: previous?.regexEnabled ?? true,
 		helperEnabled: previous?.helperEnabled ?? true,
 		...(hasDirectHtml ? { directHtmlEnabled: true } : {}),

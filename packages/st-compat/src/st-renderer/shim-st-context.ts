@@ -12,24 +12,26 @@ export function buildShimStContextRuntime(): string {
 	};
 	var mvuGlobal = {
 		events: mvuEvents,
-		getMvuData: function () { return { stat_data: getVariables(), initialized_lorebooks: {} }; },
-		replaceMvuData: function (data) {
-			if (isObject(data) && isObject(data.stat_data)) replaceVariables(data.stat_data);
-			else if (isObject(data)) replaceVariables(data);
+		getMvuData: function (option) {
+			return { stat_data: getVariables(option), initialized_lorebooks: {} };
+		},
+		replaceMvuData: function (data, option) {
+			if (isObject(data) && isObject(data.stat_data)) replaceVariables(data.stat_data, option);
+			else if (isObject(data)) replaceVariables(data, option);
 			return Promise.resolve();
 		},
 		getMvuVariable: function (mvuData, path, options) {
-			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : local;
+			var root = isObject(mvuData) && isObject(mvuData.stat_data) ? mvuData.stat_data : scopedVars.chat;
 			var val = readPath(root, splitPath(path));
 			return val === undefined && isObject(options) ? options.default_value : clone(val);
 		},
-		setMvuVariable: function (mvuData, path, newValue) {
+		setMvuVariable: function (mvuData, path, newValue, option) {
 			var segments = splitPath(path);
 			if (segments.length === 0) return Promise.resolve(false);
 			if (isObject(mvuData) && isObject(mvuData.stat_data)) {
 				writePath(mvuData.stat_data, segments, clone(newValue));
 			}
-			insertOrAssignVariable(segments, newValue);
+			insertOrAssignVariable(segments, newValue, option);
 			return Promise.resolve(true);
 		},
 		getVariable: getVariable,
@@ -39,7 +41,35 @@ export function buildShimStContextRuntime(): string {
 		replaceVariables: replaceVariables,
 		updateVariablesWith: updateVariablesWith,
 		deleteVariable: deleteVariable,
-		parseMessage: function () { return Promise.resolve(undefined); },
+		parseMessage: function (message, oldData, option) {
+			var text = typeof message === "string" ? message : "";
+			var match = /<JSONPatch>([\s\S]*?)<\/JSONPatch>/i.exec(text);
+			var base = isObject(oldData) && isObject(oldData.stat_data) ? clone(oldData.stat_data) : getVariables(option);
+			if (!match) return Promise.resolve({ stat_data: base, initialized_lorebooks: {} });
+			try {
+				var ops = JSON.parse(match[1].trim().replace(/^\x60{3}[a-zA-Z0-9_-]*\s*\n/, "").replace(/\n\x60{3}$/, ""));
+				if (Array.isArray(ops)) {
+					for (var i = 0; i < ops.length; i += 1) {
+						var op = ops[i];
+						if (!isObject(op) || typeof op.path !== "string" || op.path.indexOf("/") !== 0) continue;
+						var segs = op.path.slice(1).split("/").map(function (s) { return s.replace(/~1/g, "/").replace(/~0/g, "~"); });
+						if (segs.length === 0) continue;
+						if (op.op === "replace" || op.op === "add" || op.op === "insert") {
+							writePath(base, segs, clone(op.value));
+						} else if (op.op === "delta" && typeof op.value === "number") {
+							var cur = readPath(base, segs);
+							if (typeof cur === "number") writePath(base, segs, cur + op.value);
+						} else if (op.op === "remove") {
+							deletePath(base, segs);
+						}
+					}
+					replaceVariables(base, option);
+				}
+			} catch (error) {
+				reportRuntimeError("Mvu.parseMessage", error);
+			}
+			return Promise.resolve({ stat_data: base, initialized_lorebooks: {} });
+		},
 		isDuringExtraAnalysis: function () { return false; }
 	};
 	window.Mvu = mvuGlobal;
@@ -86,10 +116,11 @@ export function buildShimStContextRuntime(): string {
 				: (boot.characterName || "");
 			cachedCharacterEntry = {
 				name: boot.characterName,
-				description: "",
+				description: typeof boot.characterDescription === "string" ? boot.characterDescription : "",
 				first_mes: firstMes,
 				data: {
 					name: boot.characterName,
+					description: typeof boot.characterDescription === "string" ? boot.characterDescription : "",
 					extensions: {
 						world: worldName,
 						regex_scripts: Array.isArray(boot.tavernRegexes) ? clone(boot.tavernRegexes) : [],
@@ -138,7 +169,11 @@ export function buildShimStContextRuntime(): string {
 		getCurrentChatId: function () { return boot.storyId || boot.nodeId; },
 		getCharacterCardFields: function () {
 			var firstMes = floorsCache.length > 0 ? String(floorsCache[0].message || "") : "";
-			return { name: boot.characterName, description: "", first_mes: firstMes };
+			return {
+				name: boot.characterName,
+				description: typeof boot.characterDescription === "string" ? boot.characterDescription : "",
+				first_mes: firstMes
+			};
 		},
 		substituteParams: substituteParams,
 		executeSlashCommands: function (cmd) { return triggerSlash(cmd); },
