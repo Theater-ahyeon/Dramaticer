@@ -111,6 +111,10 @@ export function step(action, _from, to) {
 			return "coalesced burstFinal background drain runs";
 		case "SyncApplyDelta":
 			return "apply encrypted sync delta (CAS/replay guarded, bumps editRev & materializes lock)";
+		case "RetractNodeBranch":
+			return "retract branch & archive tail nodes (ADR-0179)";
+		case "PurgeStoryPermanently":
+			return "permanently purge story & replay tables (ADR-0179)";
 		case "Done":
 			return null;
 		default:

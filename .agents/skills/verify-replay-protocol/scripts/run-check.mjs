@@ -2,7 +2,7 @@
 /**
  * One-command runner for Dramaticer's Background Replay & Concurrent Story State TLA+ check.
  *
- * Checks coverage drift on the 13 covered source files, ensures pinned tla2tools.jar v1.7.4
+ * Checks coverage drift on the 19 covered source files, ensures pinned tla2tools.jar v1.7.4
  * (SHA-256 verified, stored in user cache outside the repo), and runs TLC with deterministic flags.
  *
  * Usage:
@@ -22,7 +22,7 @@ const MODEL_DIR = path.join(SKILL_DIR, "model");
 const SPEC_PATH = path.join(MODEL_DIR, "ReplayProtocol.tla");
 const CFG_PATH = path.join(MODEL_DIR, "ReplayProtocol.cfg");
 
-export const SYNC_COMMIT = "988c13cb1b797d5197880e724544f1004f40c4d8";
+export const SYNC_COMMIT = "de296ee20c6d0396ba3b9a930c6352de63338216";
 
 /** Covered source files and their verified SHA-256 hashes at last model sync. */
 export const COVERED_FILES = {
@@ -36,6 +36,8 @@ export const COVERED_FILES = {
 		"3e67a7e6c9681bbd91acdcd72a7d7b7c695995924b4d2a645d7de329e51b5007",
 	"packages/core/src/store/repos/replay.ts":
 		"55796af6a4be2b54f884523e66a8a390f995702376a21a8580df916325d3c703",
+	"packages/core/src/store/repos/story-purge.ts":
+		"363e7789991a7b6e205ba2e42415124fca64cb1ec46c2d013754014cb0fc6ab5",
 	"packages/core/src/edits/index.ts":
 		"ae6f75da47e281e76fe779f9d721d491137aa74a63e70f2105e35e50949e9ecf",
 	"packages/core/src/background/drain.ts":
@@ -46,8 +48,12 @@ export const COVERED_FILES = {
 		"a80a6545900be54c2122fa5bface3b06d9fa45183f4812c0b057e42bc17fb685",
 	"packages/server/src/routes-next.ts":
 		"ea379b01846f6e216872e1bea55fdf0165334e571e7b45ebd0cd1eb06cb4080a",
+	"packages/server/src/routes-nodes.ts":
+		"9bb2b77014eef08b8320fbcc56a451484080b78612eaeae0bd05e3314c1f42e0",
 	"packages/server/src/routes-rp-actions.ts":
 		"f9315f478ea72f293e60027f1774e2c837dac3e04e4c07bde7688d47e60483d7",
+	"packages/server/src/routes-stories.ts":
+		"0dd690d654c82ee54c818315d02c08afa51685ea6bbb1b69b367ff7e684fd5fd",
 	"packages/server/src/routes-wiki-diff.ts":
 		"5822d0cb6f09788cc9ee5c5cc95951b1d58093b7cc381a07be6b2ae3ba2a0843",
 	"packages/server/src/routes-sync.ts":

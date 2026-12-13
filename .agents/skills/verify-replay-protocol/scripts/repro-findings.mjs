@@ -39,6 +39,12 @@ const bgUrl = pathToFileURL(
 const turnsUrl = pathToFileURL(
 	path.join(REPO_ROOT, "packages", "server", "dist", "turns.js"),
 ).href;
+const memWriteUrl = pathToFileURL(
+	path.join(REPO_ROOT, "packages", "server", "dist", "memory-state-write.js"),
+).href;
+const routesNodesUrl = pathToFileURL(
+	path.join(REPO_ROOT, "packages", "server", "dist", "routes-nodes.js"),
+).href;
 
 const {
 	StoryStore,
@@ -56,6 +62,8 @@ const {
 } = await import(coreUrl);
 const { BackgroundScheduler } = await import(bgUrl);
 const { TurnCoordinator } = await import(turnsUrl);
+const { applyMemoryStateWrite } = await import(memWriteUrl);
+const { handleRetractNode } = await import(routesNodesUrl);
 
 function okResult(text) {
 	return {
@@ -1223,6 +1231,255 @@ async function checkW4SyncApplyDelta() {
 	}
 }
 
+/** W1 Guard: applyMemoryStateWrite rejects stale expectedEditRevision with CasConflictError. */
+async function checkW1MemoryStateWriteEditRevCas() {
+	const store = StoryStore.open(":memory:");
+	try {
+		const { storyId, n2 } = makeStoryWithTwoAssistantFloors(store);
+		editState(store, storyId, n2.id, ["mvu", "hp"], 90);
+		const currentRev = store.getEditRevision(storyId);
+		let staleCaughtCas = false;
+		try {
+			applyMemoryStateWrite(store, storyId, n2.id, {
+				path: ["mvu", "hp"],
+				value: 50,
+				locked: true,
+				expectedEditRevision: currentRev - 1,
+			});
+		} catch (error) {
+			staleCaughtCas = isCasConflictError(error);
+		}
+		applyMemoryStateWrite(store, storyId, n2.id, {
+			path: ["mvu", "hp"],
+			value: 55,
+			locked: true,
+			expectedEditRevision: currentRev,
+		});
+		const hpAfter = store.getStateSnapshot(n2.id).state?.mvu?.hp ?? null;
+		const matchingSucceeded =
+			hpAfter === 55 && store.getEditRevision(storyId) === currentRev + 1;
+		const holds = staleCaughtCas && matchingSucceeded;
+		return {
+			property: "W1:MemoryStateWriteEditRevCas",
+			holds,
+			staleCaughtCas,
+			matchingSucceeded,
+			hpAfter,
+		};
+	} finally {
+		store.close();
+	}
+}
+
+/** ADR-0179 Finding 1: RetractNodeBranch mutates head/edit revisions during active foreground turn or staging replay. */
+async function checkAdr0179RetractDuringBusy() {
+	// Case A: Active foreground turn in TurnCoordinator -> handleRetractNode (routes-nodes.ts:402-451)
+	const storeTurn = StoryStore.open(":memory:");
+	let rejectedDuringTurn = false;
+	let httpStatusDuringTurn = null;
+	let headMovedDuringTurn = false;
+	try {
+		const { storyId, n2 } = makeStoryWithTwoAssistantFloors(storeTurn);
+		const turns = new TurnCoordinator();
+		const turnSession = turns.beginSession(storyId);
+		assert.ok(turnSession !== null);
+		const revBefore = storeTurn.getHeadState(storyId).headRevision;
+		const fakeReq = {
+			async *[Symbol.asyncIterator]() {
+				yield Buffer.from(
+					JSON.stringify({
+						expectedHeadId: n2.id,
+						expectedHeadRevision: revBefore,
+					}),
+				);
+			},
+		};
+		const fakeRes = {
+			statusCode: 0,
+			headers: {},
+			body: "",
+			writeHead(code, headers) {
+				this.statusCode = code;
+				this.headers = headers ?? {};
+			},
+			end(chunk) {
+				if (chunk) this.body += String(chunk);
+			},
+		};
+		try {
+			await handleRetractNode(
+				fakeReq,
+				fakeRes,
+				{
+					store: storeTurn,
+					turns,
+					maxJsonBodyBytes: 1024 * 1024,
+				},
+				storyId,
+				n2.id,
+			);
+			httpStatusDuringTurn = fakeRes.statusCode;
+		} catch (error) {
+			httpStatusDuringTurn = error?.status ?? 409;
+			rejectedDuringTurn =
+				httpStatusDuringTurn === 409 || isReplayConflictError(error);
+		}
+		headMovedDuringTurn =
+			storeTurn.getHeadState(storyId).headRevision !== revBefore;
+		turnSession.discard();
+	} finally {
+		storeTurn.close();
+	}
+
+	// Case B: Active staging replay in SQLite -> store.retractNodeBranch (story-purge.ts:320-412)
+	const storeReplay = StoryStore.open(":memory:");
+	let rejectedDuringStaging = false;
+	let headMovedDuringStaging = false;
+	let editRevBumpedDuringStaging = false;
+	try {
+		const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(storeReplay);
+		const gate = Promise.withResolvers();
+		const reached = Promise.withResolvers();
+		let callIdx = 0;
+		const client = {
+			async complete(request) {
+				callIdx += 1;
+				const isSettle = (request.messages[0]?.content ?? "").includes("结算器");
+				if (callIdx === 3 && isSettle) {
+					reached.resolve();
+					await gate.promise;
+				}
+				if (isSettle) {
+					const nodeId = callIdx === 1 ? n1.id : n2.id;
+					return okResult(
+						JSON.stringify([
+							{ nodeId, diffs: [], conflicts: [], beatCompleted: false },
+						]),
+					);
+				}
+				return okResult("[]");
+			},
+		};
+		const replayPromise = replayBackgroundFromNode({
+			store: storeReplay,
+			client,
+			storyId,
+			startNodeId: n1.id,
+		});
+		await reached.promise;
+
+		const revBefore = storeReplay.getHeadState(storyId).headRevision;
+		const editRevBefore = storeReplay.getEditRevision(storyId);
+		try {
+			storeReplay.retractNodeBranch(storyId, n2.id, {
+				expectedHeadId: n2.id,
+				expectedRevision: revBefore,
+			});
+		} catch (error) {
+			rejectedDuringStaging = isReplayConflictError(error);
+		}
+		headMovedDuringStaging =
+			storeReplay.getHeadState(storyId).headRevision !== revBefore;
+		editRevBumpedDuringStaging =
+			storeReplay.getEditRevision(storyId) !== editRevBefore;
+		gate.resolve();
+		try {
+			await replayPromise;
+		} catch {
+			// Replay fails CAS after retract mutated head_revision underneath it.
+		}
+	} finally {
+		storeReplay.close();
+	}
+
+	const holds =
+		rejectedDuringTurn &&
+		!headMovedDuringTurn &&
+		rejectedDuringStaging &&
+		!headMovedDuringStaging &&
+		!editRevBumpedDuringStaging;
+	return {
+		property: "ADR0179:RetractNodeBranch(RetractBranchSafe)",
+		holds,
+		rejectedDuringTurn,
+		httpStatusDuringTurn,
+		headMovedDuringTurn,
+		rejectedDuringStaging,
+		headMovedDuringStaging,
+		editRevBumpedDuringStaging,
+	};
+}
+
+/** ADR-0179 Finding 2: purgeStoryPermanently deletes story & replay_runs while a staging replay is live. */
+async function checkAdr0179PurgeDuringStaging() {
+	const store = StoryStore.open(":memory:");
+	try {
+		const { storyId, n1, n2 } = makeStoryWithTwoAssistantFloors(store);
+		const gate = Promise.withResolvers();
+		const reached = Promise.withResolvers();
+		let callIdx = 0;
+		const client = {
+			async complete(request) {
+				callIdx += 1;
+				const isSettle = (request.messages[0]?.content ?? "").includes("结算器");
+				if (callIdx === 3 && isSettle) {
+					reached.resolve();
+					await gate.promise;
+				}
+				if (isSettle) {
+					const nodeId = callIdx === 1 ? n1.id : n2.id;
+					return okResult(
+						JSON.stringify([
+							{ nodeId, diffs: [], conflicts: [], beatCompleted: false },
+						]),
+					);
+				}
+				return okResult("[]");
+			},
+		};
+		const replayPromise = replayBackgroundFromNode({
+			store,
+			client,
+			storyId,
+			startNodeId: n1.id,
+		});
+		await reached.promise;
+
+		let rejectedDuringStaging = false;
+		let purgedWhileStaging = false;
+		try {
+			const res = store.purgeStoryPermanently(storyId);
+			purgedWhileStaging = res.purgedNodes > 0;
+		} catch (error) {
+			rejectedDuringStaging = isReplayConflictError(error);
+		}
+		const storyDeletedDuringStaging = store.getStory(storyId) === null;
+		gate.resolve();
+		let replayErrorAfterPurge = null;
+		try {
+			await replayPromise;
+		} catch (error) {
+			replayErrorAfterPurge =
+				error instanceof Error ? error.message : String(error);
+		}
+
+		const holds =
+			rejectedDuringStaging &&
+			!purgedWhileStaging &&
+			!storyDeletedDuringStaging;
+		return {
+			property: "ADR0179:PurgeStoryPermanently(PurgeStorySafe)",
+			holds,
+			rejectedDuringStaging,
+			purgedWhileStaging,
+			storyDeletedDuringStaging,
+			replayErrorAfterPurge,
+		};
+	} finally {
+		store.close();
+	}
+}
+
 const assertAllFixed = process.argv.includes("--assert-all-fixed");
 
 const guards = [
@@ -1243,6 +1500,9 @@ const findings = [
 	await checkD19AdoptAndLock(),
 	await checkD19BurstFinal(),
 	await checkW4SyncApplyDelta(),
+	await checkW1MemoryStateWriteEditRevCas(),
+	await checkAdr0179RetractDuringBusy(),
+	await checkAdr0179PurgeDuringStaging(),
 ];
 
 console.log(JSON.stringify({ guards, findings }, null, 2));

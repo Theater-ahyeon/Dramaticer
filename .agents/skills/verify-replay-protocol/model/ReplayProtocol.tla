@@ -4,24 +4,27 @@
  * (including W2-D / D19 concurrent actions: BranchFromHere, QueueAutoSend, AdoptAndLock,
  * UndoPointerMove, EditRevisionCas, and BurstFinal).
  *
- * Sync commit: 988c13cb1b797d5197880e724544f1004f40c4d8
+ * Sync commit: de296ee20c6d0396ba3b9a930c6352de63338216
  * Covered source code:
  *   - packages/core/src/background/replay.ts (replayBackgroundFromNode, assertReplayCas, signal.aborted & player-state watermark guards)
  *   - packages/core/src/background/replay-staging.ts (createReplayStagingStore)
  *   - packages/core/src/store/ports/ledger-diffs-port.ts (SqliteLedgerDiffsPort, effectiveDiffGenSql, #dropLockedStateDiffs)
  *   - packages/core/src/store/ports/player-edits-port.ts (SqlitePlayerEditsPort.savePlayerEdit edit_revision bump, listLockedStatePaths)
  *   - packages/core/src/store/repos/replay.ts (ReplayRepo.commitReplayRun, failReplayRun)
+ *   - packages/core/src/store/repos/story-purge.ts (StoryPurgeRepo.purgeStoryPermanently, retractNodeBranch — ADR-0179)
  *   - packages/core/src/edits/index.ts (appendReversePlayerEdit editRevision CAS, applyPlayerDiffEdit active-staging ReplayConflictError guard, editState)
  *   - packages/core/src/background/drain.ts (drainBackgroundJobs isStoryBusy & getActiveStagingReplay preemption)
  *   - packages/core/src/store/encrypted-sync.ts (applyEncryptedSyncDelta direct player_edits/stories writes)
- *   - packages/server/src/memory-state-write.ts (applyMemoryStateWrite active-staging ReplayConflictError guard)
+ *   - packages/server/src/memory-state-write.ts (applyMemoryStateWrite active-staging ReplayConflictError + expectedEditRevision CAS guards)
  *   - packages/server/src/routes-next.ts (POST /background/replay via turns.beginReplay, honest post-commit abort check, /background/replay/abort)
+ *   - packages/server/src/routes-nodes.ts (handleRetractNode POST /api/stories/:id/nodes/:nodeId/retract)
  *   - packages/server/src/routes-rp-actions.ts (handleEditKeepDownstream & handleUndoEdit isStoryBusy + CAS guards)
+ *   - packages/server/src/routes-stories.ts (handleStory DELETE /api/stories/:id?permanent=true)
  *   - packages/server/src/routes-wiki-diff.ts (POST /import/wiki-diff -> editState active-staging ReplayConflictError guard)
  *   - packages/server/src/routes-sync.ts (POST /api/sync/apply-delta -> applyEncryptedSyncDelta)
  *   - packages/server/src/turns.ts (TurnCoordinator.isActive, isStoryBusy, beginSession, begin, beginReplay)
  *   - packages/server/src/server.ts (BackgroundScheduler isStoryBusy: turns.isStoryBusy)
- *   - packages/server/src/background.ts (BackgroundScheduler.#startPump & #runQueue fair-bucket rotation)
+ *   - packages/server/src/background.ts (BackgroundScheduler.#startPump & #runQueue fair-bucket rotation, unschedule)
  *
  * Scope and bounds:
  *   - Single story with initial committed 2-floor path N1 -> N2 (headRev = 1, editRev = 0).
@@ -67,11 +70,15 @@ VARIABLES
     undoPointerUsed,      \* Bound: at most 1 UndoPointerMove
     editUndoUsed,         \* Bound: at most 1 EditRevisionCas
     syncApplyUsed,        \* Bound: at most 1 W4-A SyncApplyDelta
+    retractUsed,          \* Bound: at most 1 ADR-0179 RetractNodeBranch
+    purgeUsed,            \* Bound: at most 1 ADR-0179 PurgeStoryPermanently
     editRevCasViolation,  \* True if EditRevisionCas mutated state on stale editRev or active staging replay/turn
     undoPointerViolation, \* True if UndoPointerMove mutated headRev on stale expectedHeadRev or active turn/replay
     adoptViolatedReplay,  \* True if AdoptAndLock mutated state during active staging replay
     queueOverlappedReplay,\* True if QueueAutoSend started a turn while replayRunStatus = "staging"
-    burstDrainedUnsafe    \* True if BurstFinal drained mid-burst or during active turn/staging replay
+    burstDrainedUnsafe,   \* True if BurstFinal drained mid-burst or during active turn/staging replay
+    retractViolatedBusy,  \* True if RetractNodeBranch mutated headRev/editRev during active turn or staging replay
+    purgeViolatedActive   \* True if PurgeStoryPermanently deleted story/replay_runs during active turn or staging replay
 
 vars == <<
     replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
@@ -79,12 +86,16 @@ vars == <<
     diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
     drainRanDuringReplay, drainUsed,
     d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
+    retractUsed, purgeUsed,
+    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+    retractViolatedBusy, purgeViolatedActive
 >>
 
 d19Vars == <<
     d19OpsUsed, queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe
+    retractUsed, purgeUsed,
+    editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+    retractViolatedBusy, purgeViolatedActive
 >>
 
 Nodes == {"N1", "N2"}
@@ -141,11 +152,15 @@ TypeOK ==
     /\ undoPointerUsed \in BOOLEAN
     /\ editUndoUsed \in BOOLEAN
     /\ syncApplyUsed \in BOOLEAN
+    /\ retractUsed \in BOOLEAN
+    /\ purgeUsed \in BOOLEAN
     /\ editRevCasViolation \in BOOLEAN
     /\ undoPointerViolation \in BOOLEAN
     /\ adoptViolatedReplay \in BOOLEAN
     /\ queueOverlappedReplay \in BOOLEAN
     /\ burstDrainedUnsafe \in BOOLEAN
+    /\ retractViolatedBusy \in BOOLEAN
+    /\ purgeViolatedActive \in BOOLEAN
 
 Init ==
     /\ replayPc = "idle"
@@ -176,11 +191,15 @@ Init ==
     /\ undoPointerUsed = FALSE
     /\ editUndoUsed = FALSE
     /\ syncApplyUsed = FALSE
+    /\ retractUsed = FALSE
+    /\ purgeUsed = FALSE
     /\ editRevCasViolation = FALSE
     /\ undoPointerViolation = FALSE
     /\ adoptViolatedReplay = FALSE
     /\ queueOverlappedReplay = FALSE
     /\ burstDrainedUnsafe = FALSE
+    /\ retractViolatedBusy = FALSE
+    /\ purgeViolatedActive = FALSE
 
 \* -------------------------------------------------------------------------
 \* Action 1: POST /api/stories/:id/background/replay pre-check before async await
@@ -433,7 +452,9 @@ BranchFromHere ==
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
                    queuedMsg, burstState, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                   retractUsed, purgeUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* D19-2: QueueAutoSend (queued message enqueued during active turn, auto-sent only after turn finishes)
@@ -451,7 +472,9 @@ QueueMessage ==
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
                    burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                   retractUsed, purgeUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy, purgeViolatedActive>>
 
 QueueAutoSend ==
     /\ queuedMsg = "queued"
@@ -471,7 +494,9 @@ QueueAutoSend ==
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
                    d19OpsUsed, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, burstDrainedUnsafe>>
+                   retractUsed, purgeUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* D19-3: AdoptAndLock (adopt REPLACE/rewritten sibling node + lock state at N2)
@@ -505,7 +530,9 @@ AdoptAndLock ==
                            turnActive, turnSource, turnStarted, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
                            queuedMsg, burstState, branchUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                           editRevCasViolation, undoPointerViolation, queueOverlappedReplay, burstDrainedUnsafe>>
+                           retractUsed, purgeUsed,
+                           editRevCasViolation, undoPointerViolation, queueOverlappedReplay, burstDrainedUnsafe,
+                           retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* D19-4: UndoPointerMove (D17 Ctrl+Z tree pointer move checked against expectedHeadRev)
@@ -530,7 +557,9 @@ UndoPointerMove(expectedRev) ==
                            diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                            drainRanDuringReplay, drainUsed,
                            queuedMsg, burstState, branchUsed, adoptUsed, editUndoUsed, syncApplyUsed,
-                           editRevCasViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                           retractUsed, purgeUsed,
+                           editRevCasViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                           retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* D19-5: EditRevisionCas (D17 reverse player_edit undo checked against expectedEditRev)
@@ -570,7 +599,9 @@ EditRevisionCas(expectedRev) ==
                            headRev, turnActive, turnSource, turnStarted, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
                            queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, syncApplyUsed,
-                           undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                           retractUsed, purgeUsed,
+                           undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                           retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* D19-6: BurstFinal (group-chat / multi-floor burst completing before 1 coalesced background drain)
@@ -592,7 +623,9 @@ BurstStep ==
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
                    queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                   retractUsed, purgeUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy, purgeViolatedActive>>
 
 BurstComplete ==
     /\ burstState = "inBurst"
@@ -602,7 +635,9 @@ BurstComplete ==
                    diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
                    drainRanDuringReplay, drainUsed,
                    d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                   retractUsed, purgeUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy, purgeViolatedActive>>
 
 BurstFinal ==
     /\ burstState = "finalReady"
@@ -623,7 +658,9 @@ BurstFinal ==
                            headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainUsed,
                            d19OpsUsed, queuedMsg, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
-                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay>>
+                           retractUsed, purgeUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay,
+                           retractViolatedBusy, purgeViolatedActive>>
 
 \* -------------------------------------------------------------------------
 \* W4-A: SyncApplyDelta (POST /api/sync/apply-delta -> applyEncryptedSyncDelta)
@@ -653,7 +690,61 @@ SyncApplyDelta ==
                            headRev, turnActive, turnSource, turnStarted, playerEditUsed,
                            stagedSnapN1, stagedSnapN2, drainRanDuringReplay, drainUsed,
                            queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed,
-                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe>>
+                           retractUsed, purgeUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                           retractViolatedBusy, purgeViolatedActive>>
+
+\* -------------------------------------------------------------------------
+\* ADR-0179: RetractNodeBranch (POST /api/stories/:id/nodes/:nodeId/retract)
+\* Code: routes-nodes.ts:402-451 -> story-purge.ts:320-412
+\* Checks optional head_revision CAS, but does NOT check turns.isStoryBusy(storyId)
+\* or store.getActiveStagingReplay(storyId) before mutating head_node_id, head_revision,
+\* edit_revision, and node_flags!
+\* -------------------------------------------------------------------------
+RetractNodeBranch(expectedRev) ==
+    /\ ~retractUsed
+    /\ expectedRev \in 1..headRev
+    /\ IF expectedRev /= headRev
+       THEN \* Rejected by CasConflictError: zero mutation
+            UNCHANGED vars
+       ELSE /\ d19OpsUsed < MaxD19Ops
+            /\ headRev < MaxHeadRev
+            /\ editRev < MaxEditRev
+            /\ retractUsed' = TRUE
+            /\ d19OpsUsed' = d19OpsUsed + 1
+            /\ headRev' = headRev + 1
+            /\ editRev' = editRev + 1
+            /\ retractViolatedBusy' = (retractViolatedBusy \/ turnActive \/ replayRunStatus = "staging")
+            /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                           turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                           diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                           drainRanDuringReplay, drainUsed,
+                           queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
+                           purgeUsed,
+                           editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                           purgeViolatedActive>>
+
+\* -------------------------------------------------------------------------
+\* ADR-0179: PurgeStoryPermanently (DELETE /api/stories/:id?permanent=true)
+\* Code: routes-stories.ts:281-343 -> story-purge.ts:179-318
+\* Route aborts existing turns/replays then awaits scopeManager/runtime disposeStory
+\* without holding a TurnCoordinator lock; story-purge.ts deletes replay_runs/nodes/stories
+\* without checking store.getActiveStagingReplay(storyId).
+\* -------------------------------------------------------------------------
+PurgeStoryPermanently ==
+    /\ ~purgeUsed
+    /\ d19OpsUsed < MaxD19Ops
+    /\ purgeUsed' = TRUE
+    /\ d19OpsUsed' = d19OpsUsed + 1
+    /\ purgeViolatedActive' = (purgeViolatedActive \/ turnActive \/ replayRunStatus = "staging")
+    /\ UNCHANGED <<replayPc, replayRunStatus, replayApiOutcome, replayAborted, replayStartRev, committedHeadRev,
+                   headRev, editRev, turnActive, turnSource, turnStarted, playerLockedAt, playerEditUsed,
+                   diff0, diff1, stagedSnapN1, stagedSnapN2, persistedSnapN2,
+                   drainRanDuringReplay, drainUsed,
+                   queuedMsg, burstState, branchUsed, adoptUsed, undoPointerUsed, editUndoUsed, syncApplyUsed,
+                   retractUsed,
+                   editRevCasViolation, undoPointerViolation, adoptViolatedReplay, queueOverlappedReplay, burstDrainedUnsafe,
+                   retractViolatedBusy>>
 
 \* Terminal stutter to avoid spurious deadlock on completed runs.
 Done ==
@@ -688,6 +779,8 @@ Next ==
     \/ BurstComplete
     \/ BurstFinal
     \/ SyncApplyDelta
+    \/ \E r \in 1..MaxHeadRev : RetractNodeBranch(r)
+    \/ PurgeStoryPermanently
     \/ Done
 
 Spec == Init /\ [][Next]_vars
@@ -749,5 +842,15 @@ AdoptLockSafe ==
 \* P11 (D18 / D19): BurstFinal coalesced drain must never run mid-burst or during an active turn/staging replay.
 BurstFinalDrainSafe ==
     ~burstDrainedUnsafe
+
+\* P12 (ADR-0179): RetractNodeBranch must never mutate head_revision / edit_revision / node_flags
+\* while a foreground turn or staging replay is active on the story.
+RetractBranchSafe ==
+    ~retractViolatedBusy
+
+\* P13 (ADR-0179): PurgeStoryPermanently must never delete stories / replay_runs while
+\* a foreground turn or staging replay is active on the story.
+PurgeStorySafe ==
+    ~purgeViolatedActive
 
 =============================================================================
