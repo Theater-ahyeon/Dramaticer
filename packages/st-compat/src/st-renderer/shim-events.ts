@@ -50,6 +50,30 @@ export function buildShimEventsRuntime(): string {
 			totalEmitDepth -= 1;
 		}
 	}
+	function eventEmitAndWait(type) {
+		var depth = emitDepth[type] || 0;
+		if (depth >= 8 || totalEmitDepth >= 24) return Promise.resolve();
+		emitDepth[type] = depth + 1;
+		totalEmitDepth += 1;
+		var args = Array.prototype.slice.call(arguments, 1);
+		var list = (listeners[type] || []).slice();
+		var tasks = [];
+		try {
+			for (var index = 0; index < list.length; index += 1) {
+				var entry = list[index];
+				if (entry.once) removeListener(type, entry);
+				try {
+					tasks.push(Promise.resolve(entry.listener.apply(undefined, args)));
+				} catch (error) {
+					report(error);
+				}
+			}
+		} finally {
+			emitDepth[type] = depth;
+			totalEmitDepth -= 1;
+		}
+		return Promise.all(tasks).then(function () {});
+	}
 	function eventRemoveListener(type, listener) {
 		var list = (listeners[type] || []).slice();
 		for (var index = 0; index < list.length; index += 1) {

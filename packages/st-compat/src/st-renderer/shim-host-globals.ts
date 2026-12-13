@@ -26,6 +26,35 @@ export function buildShimHostGlobalsRuntime(): string {
 	function getTavernVersion() {
 		return "1.18.0";
 	}
+	function getLoadedPresetName() {
+		return typeof boot.presetName === "string" && boot.presetName.length > 0 ? boot.presetName : "default";
+	}
+	function getPreset(name) {
+		var target = typeof name === "string" && name.length > 0 ? name : getLoadedPresetName();
+		return {
+			name: target,
+			prompts: Array.isArray(boot.presetPrompts) ? clone(boot.presetPrompts) : [],
+			extensions: isObject(boot.presetExtensions) ? clone(boot.presetExtensions) : {}
+		};
+	}
+	function formatAsDisplayedMessage(text, _option) {
+		var rawText = text === undefined || text === null ? "" : String(text);
+		return typeof substituteParams === "function" ? substituteParams(rawText) : rawText;
+	}
+	function getCharData(name) {
+		var charName = typeof name === "string" && name.length > 0 ? name : String(boot.characterName || "");
+		return {
+			name: charName,
+			description: typeof boot.characterDescription === "string" ? boot.characterDescription : "",
+			personality: "",
+			scenario: "",
+			first_mes: ""
+		};
+	}
+	function getCharacterNames() {
+		var charName = String(boot.characterName || "").trim();
+		return charName.length > 0 ? [charName] : [];
+	}
 	// Pinia 4 / Vue 3 运行时必需全局标志（对齐 JS-Slash-Runner predefine.js）
 	if (typeof window.__VUE_PROD_DEVTOOLS__ === "undefined") window.__VUE_PROD_DEVTOOLS__ = false;
 	if (typeof window.__VUE_OPTIONS_API__ === "undefined") window.__VUE_OPTIONS_API__ = true;

@@ -22,6 +22,7 @@ import {
 	type AcuRescueResult,
 	extractAcuMemoryFromChat,
 } from "./acu-extract.js";
+import { extractTarGzStArchiveSafely, isGzipArchive } from "./archive-tar.js";
 import {
 	type ScannedQuickReplySetEntry,
 	type ScannedRegexEntry,
@@ -199,14 +200,16 @@ async function collectChatDocument(text: string): Promise<StChatDocument> {
 }
 
 /**
- * 流式/限额/防 Zip-Slip 扫描 SillyTavern 或 TauriTavern 整包 ZIP 归档（`?dryRun=1` 预览底座）。
+ * 流式/限额/防 Zip-Slip 扫描 SillyTavern 或 TauriTavern 整包 ZIP / TAR.GZ 归档（`?dryRun=1` 预览底座）。
  * 不修改任何数据库表，输出完整分类清单、高风险脚本/外链摘要与 Tier B 静态抢救预览。
  */
 export async function scanStArchive(
-	zipBytes: Uint8Array,
+	archiveBytes: Uint8Array,
 	options: ScanStArchiveOptions = {},
 ): Promise<StArchiveScanResult> {
-	const files = unzipStArchiveSafely(zipBytes, options);
+	const files = isGzipArchive(archiveBytes)
+		? extractTarGzStArchiveSafely(archiveBytes, options)
+		: unzipStArchiveSafely(archiveBytes, options);
 	const adapters = options.tierBAdapters ?? DEFAULT_ST_TIER_B_ADAPTERS;
 	const decoder = new TextDecoder("utf-8", { fatal: false });
 

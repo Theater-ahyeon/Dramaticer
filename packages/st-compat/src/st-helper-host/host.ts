@@ -6,6 +6,16 @@ import {
 	StEjsVariableStore as VariableStore,
 } from "../st-ejs/variables.js";
 import {
+	type StHelperCharDataView,
+	StHelperCompatAdapters,
+	type StHelperCreateLorebookInput,
+	type StHelperLorebookEntry,
+	type StHelperLorebookPatch,
+	type StHelperPresetView,
+	type StHelperTavernRegexFilter,
+	type StHelperTavernRegexItem,
+} from "./compat-adapters.js";
+import {
 	StHelperEventRegistry as EventRegistry,
 	ST_HELPER_TAVERN_EVENTS,
 	type StHelperEventHandle,
@@ -27,6 +37,8 @@ import {
 	type StHelperChatMessageRange,
 	type StHelperChatMessageUpdate,
 	StHelperChatMessages,
+	type StHelperCreateChatMessageInput,
+	type StHelperDeleteChatMessagesOptions,
 	type StHelperSetChatMessagesOptions,
 } from "./messages.js";
 import { type StHelperScript, discoverStHelperScripts } from "./scripts.js";
@@ -42,13 +54,17 @@ export const ST_HELPER_IMPLEMENTED_FUNCTIONS = [
 	"getVariables",
 	"replaceVariables",
 	"insertOrAssignVariables",
+	"insertVariables",
 	"updateVariablesWith",
 	"getVariable",
 	"insertOrAssignVariable",
 	"deleteVariable",
 	"eventOn",
 	"eventOnce",
+	"eventMakeFirst",
+	"eventMakeLast",
 	"eventEmit",
+	"eventEmitAndWait",
 	"eventRemoveListener",
 	"eventClearEvent",
 	"eventClearAll",
@@ -57,6 +73,25 @@ export const ST_HELPER_IMPLEMENTED_FUNCTIONS = [
 	"getLastMessageId",
 	"getCurrentMessageId",
 	"setChatMessages",
+	"createChatMessages",
+	"deleteChatMessages",
+	"getLorebookEntries",
+	"setLorebookEntries",
+	"createLorebookEntries",
+	"deleteLorebookEntries",
+	"getWorldbookNames",
+	"getCharWorldbookNames",
+	"getChatWorldbookName",
+	"getLoadedPresetName",
+	"getPreset",
+	"getTavernRegexes",
+	"isCharacterTavernRegexesEnabled",
+	"formatAsDisplayedMessage",
+	"getCharData",
+	"getCharacterNames",
+	"substitudeMacros",
+	"getTavernHelperVersion",
+	"getTavernVersion",
 	"triggerSlash",
 ] as const;
 
@@ -71,6 +106,10 @@ export interface StHelperHostApi {
 		options?: StHelperVariableOptions,
 	): void;
 	insertOrAssignVariables(
+		variables: StHelperVariables,
+		options?: StHelperVariableOptions,
+	): void;
+	insertVariables(
 		variables: StHelperVariables,
 		options?: StHelperVariableOptions,
 	): void;
@@ -91,7 +130,16 @@ export interface StHelperHostApi {
 		options?: { readonly once?: boolean },
 	): StHelperEventHandle;
 	eventOnce(type: string, listener: StHelperEventListener): StHelperEventHandle;
+	eventMakeFirst(
+		type: string,
+		listener: StHelperEventListener,
+	): StHelperEventHandle;
+	eventMakeLast(
+		type: string,
+		listener: StHelperEventListener,
+	): StHelperEventHandle;
 	eventEmit(type: string, ...args: unknown[]): void;
+	eventEmitAndWait(type: string, ...args: unknown[]): Promise<void>;
 	eventRemoveListener(type: string, listener: StHelperEventListener): void;
 	eventClearEvent(type: string): void;
 	eventClearAll(): void;
@@ -109,6 +157,47 @@ export interface StHelperHostApi {
 		updates: readonly StHelperChatMessageUpdate[],
 		options?: StHelperSetChatMessagesOptions,
 	): void;
+	createChatMessages(
+		messages: readonly StHelperCreateChatMessageInput[],
+	): readonly StHelperChatMessage[];
+	deleteChatMessages(
+		messageIds:
+			| number
+			| string
+			| readonly (number | { readonly message_id: number })[],
+		options?: StHelperDeleteChatMessagesOptions,
+	): void;
+	getLorebookEntries(worldbookName?: string): StHelperLorebookEntry[];
+	setLorebookEntries(
+		worldbookNameOrEntries: string | readonly StHelperLorebookPatch[],
+		maybeEntries?: readonly StHelperLorebookPatch[],
+	): void;
+	createLorebookEntries(
+		worldbookNameOrEntries: string | readonly StHelperCreateLorebookInput[],
+		maybeEntries?: readonly StHelperCreateLorebookInput[],
+	): StHelperLorebookEntry[];
+	deleteLorebookEntries(
+		worldbookNameOrIds: string | readonly (number | string)[],
+		maybeIds?: readonly (number | string)[],
+	): void;
+	getWorldbookNames(): readonly string[];
+	getCharWorldbookNames(): {
+		readonly primary: string | null;
+		readonly additional: readonly string[];
+	};
+	getChatWorldbookName(): string | null;
+	getLoadedPresetName(): string;
+	getPreset(name?: string): StHelperPresetView;
+	getTavernRegexes(
+		option?: StHelperTavernRegexFilter,
+	): readonly StHelperTavernRegexItem[];
+	isCharacterTavernRegexesEnabled(): boolean;
+	formatAsDisplayedMessage(text: string): string;
+	getCharData(name?: string): StHelperCharDataView;
+	getCharacterNames(): readonly string[];
+	substitudeMacros(text: string): string;
+	getTavernHelperVersion(): string;
+	getTavernVersion(): string;
 	triggerSlash(script: string): Promise<string>;
 }
 
@@ -200,6 +289,13 @@ export function createStHelperHostSession(
 		userName: options.userName ?? "用户",
 		characterName: options.characterName ?? options.card.name,
 	});
+	const adapters = new StHelperCompatAdapters({
+		store: options.store,
+		storyId: options.storyId,
+		card: options.card,
+		userName: options.userName ?? "用户",
+		characterName: options.characterName ?? options.card.name,
+	});
 	const generation =
 		options.generation === undefined
 			? null
@@ -232,6 +328,8 @@ export function createStHelperHostSession(
 			variableBank.replaceVariables(next, variableOptions),
 		insertOrAssignVariables: (next, variableOptions) =>
 			variableBank.insertOrAssignVariables(next, variableOptions),
+		insertVariables: (next, variableOptions) =>
+			variableBank.insertOrAssignVariables(next, variableOptions),
 		updateVariablesWith: (updater, variableOptions) =>
 			variableBank.updateVariablesWith(updater, variableOptions),
 		getVariable: (path, variableOptions) =>
@@ -243,7 +341,10 @@ export function createStHelperHostSession(
 		eventOn: (type, listener, eventOptions) =>
 			events.on(type, listener, eventOptions),
 		eventOnce: (type, listener) => events.once(type, listener),
+		eventMakeFirst: (type, listener) => events.makeFirst(type, listener),
+		eventMakeLast: (type, listener) => events.makeLast(type, listener),
 		eventEmit: (type, ...args) => events.emit(type, ...args),
+		eventEmitAndWait: (type, ...args) => events.emitAndWait(type, ...args),
 		eventRemoveListener: (type, listener) => events.remove(type, listener),
 		eventClearEvent: (type) => events.clearEvent(type),
 		eventClearAll: () => events.clearAll(),
@@ -255,6 +356,31 @@ export function createStHelperHostSession(
 		getCurrentMessageId: () => messages.getCurrentMessageId(),
 		setChatMessages: (updates, messageOptions) =>
 			messages.setChatMessages(updates, messageOptions),
+		createChatMessages: (items) => messages.createChatMessages(items),
+		deleteChatMessages: (messageIds, delOptions) =>
+			messages.deleteChatMessages(messageIds, delOptions),
+		getLorebookEntries: (worldbookName) =>
+			adapters.getLorebookEntries(worldbookName),
+		setLorebookEntries: (worldbookNameOrEntries, maybeEntries) =>
+			adapters.setLorebookEntries(worldbookNameOrEntries, maybeEntries),
+		createLorebookEntries: (worldbookNameOrEntries, maybeEntries) =>
+			adapters.createLorebookEntries(worldbookNameOrEntries, maybeEntries),
+		deleteLorebookEntries: (worldbookNameOrIds, maybeIds) =>
+			adapters.deleteLorebookEntries(worldbookNameOrIds, maybeIds),
+		getWorldbookNames: () => adapters.getWorldbookNames(),
+		getCharWorldbookNames: () => adapters.getCharWorldbookNames(),
+		getChatWorldbookName: () => adapters.getChatWorldbookName(),
+		getLoadedPresetName: () => adapters.getLoadedPresetName(),
+		getPreset: (name) => adapters.getPreset(name),
+		getTavernRegexes: (option) => adapters.getTavernRegexes(option),
+		isCharacterTavernRegexesEnabled: () =>
+			adapters.isCharacterTavernRegexesEnabled(),
+		formatAsDisplayedMessage: (text) => adapters.formatAsDisplayedMessage(text),
+		getCharData: (name) => adapters.getCharData(name),
+		getCharacterNames: () => adapters.getCharacterNames(),
+		substitudeMacros: (text) => adapters.substitudeMacros(text),
+		getTavernHelperVersion: () => adapters.getTavernHelperVersion(),
+		getTavernVersion: () => adapters.getTavernVersion(),
 		triggerSlash: (script) => slash.run(script),
 	};
 

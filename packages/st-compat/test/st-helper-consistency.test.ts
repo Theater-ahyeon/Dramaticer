@@ -1,6 +1,11 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { PluginDisplayState, StoryStore, readLedger } from "@dramaticer/core";
+import {
+	PluginDisplayState,
+	StoryStore,
+	readLedger,
+	readLoreCopy,
+} from "@dramaticer/core";
 import { describe, expect, it } from "vitest";
 import {
 	type StCharacterCard,
@@ -677,6 +682,117 @@ const CASES: readonly ConsistencyCase[] = [
 			`${session.scripts.length}/${session.scripts[1]?.enabled}`,
 		expected: "2/false",
 	},
+	{
+		name: "insertVariables 与 insertOrAssignVariables 语义等价",
+		source: "变量",
+		doc: "酒馆助手 `insertVariables`：合并写入变量",
+		covers: ["insertVariables"],
+		run: ({ session }) => {
+			session.api.insertVariables({ bag: { coin: 5 } }, { type: "global" });
+			return String(
+				(session.api.getVariable("bag.coin", { type: "global" }) as number) ??
+					0,
+			);
+		},
+		expected: "5",
+	},
+	{
+		name: "eventMakeFirst / eventMakeLast / eventEmitAndWait 控制事件执行顺序与异步等待",
+		source: "事件",
+		doc: "酒馆助手 `eventMakeFirst` / `eventMakeLast` / `eventEmitAndWait`",
+		covers: ["eventMakeFirst", "eventMakeLast", "eventEmitAndWait"],
+		run: async ({ session }) => {
+			const order: string[] = [];
+			session.api.eventMakeLast("seq", () => {
+				order.push("last");
+			});
+			session.api.eventMakeFirst("seq", async () => {
+				await Promise.resolve();
+				order.push("first");
+			});
+			await session.api.eventEmitAndWait("seq");
+			return order.join(",");
+		},
+		expected: "first,last",
+	},
+	{
+		name: "createChatMessages / deleteChatMessages 遵循 I4 仅追加与隐藏或回退分支",
+		source: "消息",
+		doc: "酒馆助手 `createChatMessages` / `deleteChatMessages`",
+		covers: ["createChatMessages", "deleteChatMessages"],
+		run: ({ session, store, storyId }) => {
+			const created = session.api.createChatMessages([
+				{ role: "assistant", message: "新追加楼层" },
+			]);
+			const appendedId = created[0]?.message_id ?? -1;
+			session.api.deleteChatMessages([appendedId]);
+			const msg = session.api.getChatMessage(appendedId);
+			const rawNodes = store.listStoryNodes(storyId);
+			return `${msg.message}/${msg.is_hidden}/${rawNodes.some((n) => n.raw === "新追加楼层")}`;
+		},
+		expected: "新追加楼层/true/true",
+	},
+	{
+		name: "世界书读写与查询函数完整闭环",
+		source: "世界书",
+		doc: "酒馆助手 `getLorebookEntries` / `setLorebookEntries` / `createLorebookEntries` / `deleteLorebookEntries` / `getWorldbookNames` / `getCharWorldbookNames` / `getChatWorldbookName`",
+		covers: [
+			"getLorebookEntries",
+			"setLorebookEntries",
+			"createLorebookEntries",
+			"deleteLorebookEntries",
+			"getWorldbookNames",
+			"getCharWorldbookNames",
+			"getChatWorldbookName",
+		],
+		run: ({ session }) => {
+			const created = session.api.createLorebookEntries([
+				{ comment: "港湾规则", content: "潮汐每六小时涨落", keys: ["潮汐"] },
+			]);
+			session.api.setLorebookEntries([
+				{ id: created[0]?.id, content: "潮汐每十二小时涨落" },
+			]);
+			const entries = session.api.getLorebookEntries();
+			const names = session.api.getWorldbookNames();
+			const charBooks = session.api.getCharWorldbookNames();
+			const chatBook = session.api.getChatWorldbookName();
+			session.api.deleteLorebookEntries([created[0]?.id ?? ""]);
+			const afterDel = session.api.getLorebookEntries();
+			return `${entries.length}/${entries[0]?.content}/${names.length > 0 && charBooks.primary === chatBook}/${afterDel.length}`;
+		},
+		expected: "1/潮汐每十二小时涨落/true/0",
+	},
+	{
+		name: "预设、正则、角色信息、宏替换与版本号函数返回一致视图",
+		source: "环境",
+		doc: "酒馆助手预设/正则/角色/宏/版本 API",
+		covers: [
+			"getLoadedPresetName",
+			"getPreset",
+			"getTavernRegexes",
+			"isCharacterTavernRegexesEnabled",
+			"formatAsDisplayedMessage",
+			"getCharData",
+			"getCharacterNames",
+			"substitudeMacros",
+			"getTavernHelperVersion",
+			"getTavernVersion",
+		],
+		run: ({ session }) => {
+			const presetName = session.api.getLoadedPresetName();
+			const preset = session.api.getPreset(presetName);
+			const regexes = session.api.getTavernRegexes();
+			const regexEnabled = session.api.isCharacterTavernRegexesEnabled();
+			const charData = session.api.getCharData();
+			const charNames = session.api.getCharacterNames();
+			const macroText = session.api.substitudeMacros("{{char}}->{{user}}");
+			const disp = session.api.formatAsDisplayedMessage("{{char}}");
+			const thVer = session.api.getTavernHelperVersion();
+			const stVer = session.api.getTavernVersion();
+			return `${preset.name}/${Array.isArray(regexes)}/${regexEnabled}/${charData.name}/${charNames.length}/${macroText}/${disp}/${thVer.length > 0 && stVer.length > 0}`;
+		},
+		expected: "default/true/true/测试角色/1/测试角色->玩家/测试角色/true",
+	},
 ];
 
 async function execute(testCase: ConsistencyCase): Promise<string> {
@@ -706,13 +822,143 @@ describe("酒馆助手一致性用例", () => {
 		const summary = summarizeStHelperCoverage();
 		expect(summary).toMatchObject({
 			upstreamFunctions: 140,
-			implementedUpstream: 16,
+			implementedUpstream: 39,
 			scopeFunctions: 19,
-			implementedInScope: 16,
+			implementedInScope: 17,
 			extended: 3,
-			missingInScope: ["insertVariables", "generate", "generateRaw"],
+			missingInScope: ["generate", "generateRaw"],
 		});
-		expect(summary.coverage).toBeCloseTo(16 / 140, 10);
-		expect(summary.scopeCoverage).toBeCloseTo(16 / 19, 10);
+		expect(summary.coverage).toBeCloseTo(39 / 140, 10);
+		expect(summary.scopeCoverage).toBeCloseTo(17 / 19, 10);
+	});
+
+	it("沙箱宿主将异步 void 方法（如 eventEmitAndWait）的 undefined 返回值规范化为 null", async () => {
+		const context = openContext();
+		try {
+			const sent: StHelperSandboxHostMessage[] = [];
+			const host = new StHelperSandboxHost({
+				api: context.session.api,
+				permission: ST_HELPER_SANDBOX_FULL_PERMISSION,
+				send: (message) => sent.push(message),
+				terminate: () => undefined,
+			});
+			const execution = host.startScript({ id: "async-void", content: "" });
+			let fired = 0;
+			context.session.api.eventOn("ping", async () => {
+				await Promise.resolve();
+				fired += 1;
+			});
+			host.handleMessage({
+				type: "st-helper:call",
+				execution,
+				id: 42,
+				name: "eventEmitAndWait",
+				args: ["ping"],
+			});
+			await new Promise((resolve) => setTimeout(resolve, 10));
+			const result = sent.find(
+				(
+					m,
+				): m is Extract<
+					StHelperSandboxHostMessage,
+					{ type: "st-helper:result" }
+				> => m.type === "st-helper:result" && m.id === 42,
+			);
+			expect(fired).toBe(1);
+			expect(result).toEqual({
+				type: "st-helper:result",
+				id: 42,
+				ok: true,
+				value: null,
+			});
+			host.dispose();
+		} finally {
+			closeContext(context);
+		}
+	});
+
+	it("setLorebookEntries 在条目已有未锁定 player_edits 覆盖时仍同步更新，同时尊重玩家锁定（I12）", () => {
+		const context = openContext();
+		try {
+			const [unlocked] = context.session.api.createLorebookEntries([
+				{ comment: "潮汐", content: "初始内容", keys: ["潮汐"] },
+			]);
+			const [locked] = context.store.insertLoreEntries([
+				{
+					id: "st-helper-lore-locked",
+					storyId: context.storyId,
+					name: "灯塔",
+					content: "锁定初始内容",
+					constant: false,
+					keywords: ["灯塔"],
+					source: "test:locked-lore",
+				},
+			]);
+			if (unlocked === undefined || locked === undefined) {
+				throw new Error("创建世界书条目失败");
+			}
+			// 写入一条未锁定的 lore player_edits 覆盖（使 target.edited === true）
+			context.store.savePlayerEdit({
+				storyId: context.storyId,
+				nodeId: context.nodeIds.assistant,
+				kind: "lore",
+				target: unlocked.id,
+				value: {
+					name: "潮汐",
+					content: "未锁定旧覆盖",
+					constant: false,
+					keywords: ["潮汐"],
+				},
+				disabled: false,
+				locked: false,
+				source: "player",
+			});
+			const before = readLoreCopy(context.store, context.storyId).find(
+				(item) => item.original.id === unlocked.id,
+			);
+			expect(before?.edited).toBe(true);
+			expect(before?.disabled).toBe(false);
+
+			// 再次修改 content/keys，readLoreCopy 与 getLorebookEntries 均必须反映新值
+			context.session.api.setLorebookEntries([
+				{ id: unlocked.id, content: "覆盖后更新内容", keys: ["新潮汐"] },
+			]);
+			const afterCopy = readLoreCopy(context.store, context.storyId).find(
+				(item) => item.original.id === unlocked.id,
+			);
+			expect(afterCopy?.entry.content).toBe("覆盖后更新内容");
+			expect(afterCopy?.entry.keywords).toEqual(["新潮汐"]);
+			const visible = context.session.api
+				.getLorebookEntries()
+				.find((item) => item.id === unlocked.id);
+			expect(visible?.content).toBe("覆盖后更新内容");
+			expect(visible?.keys).toEqual(["新潮汐"]);
+
+			// 玩家锁定的条目（I12）绝不被 setLorebookEntries 覆盖
+			context.store.savePlayerEdit({
+				storyId: context.storyId,
+				nodeId: context.nodeIds.assistant,
+				kind: "lore",
+				target: locked.id,
+				value: {
+					name: "灯塔",
+					content: "玩家锁定内容",
+					constant: false,
+					keywords: ["灯塔"],
+				},
+				locked: true,
+				source: "player",
+			});
+			context.session.api.setLorebookEntries([
+				{ id: locked.id, content: "脚本试图改写锁定条目" },
+			]);
+			const lockedCopy = readLoreCopy(context.store, context.storyId).find(
+				(item) => item.original.id === locked.id,
+			);
+			expect(lockedCopy?.entry.content).toBe("玩家锁定内容");
+			expect(lockedCopy?.locked).toBe(true);
+		} finally {
+			closeContext(context);
+		}
 	});
 });

@@ -591,7 +591,7 @@ export class StHelperSandboxHost {
 			void value.then(
 				(result) => {
 					if (execution.done) return;
-					this.#respond(message, true, result);
+					this.#respond(message, true, result === undefined ? null : result);
 				},
 				(error: unknown) => {
 					if (execution.done) return;
@@ -600,7 +600,7 @@ export class StHelperSandboxHost {
 			);
 			return;
 		}
-		this.#respond(message, true, value);
+		this.#respond(message, true, value === undefined ? null : value);
 	}
 
 	#failCall(

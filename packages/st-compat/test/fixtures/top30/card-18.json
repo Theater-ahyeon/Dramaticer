@@ -1,0 +1,43 @@
+{
+	"spec": "chara_card_v3",
+	"spec_version": "3.0",
+	"data": {
+		"name": "列车乘务长·周行",
+		"description": "跨洲夜间卧铺列车的乘务长。",
+		"personality": "沉稳、敏锐、富有同理心",
+		"scenario": "合成测试场景 #18",
+		"first_mes": "车厢连接处传来平稳的铁轨节拍，{{char}}核对完车票：<ticket>软卧 04 车 12 号铺。</ticket>",
+		"mes_example": "<START>\n{{user}}: 你好。\n{{char}}: 欢迎来到港湾。",
+		"creator_notes": "Top-30 合成基线卡片 #18",
+		"system_prompt": "",
+		"post_history_instructions": "",
+		"alternate_greetings": [],
+		"tags": ["regex", "helper"],
+		"creator": "dramaticer-synthetic-suite",
+		"character_version": "1.0.0",
+		"extensions": {
+			"regex_scripts": [
+				{
+					"id": "r-tkt",
+					"scriptName": "车票样式",
+					"findRegex": "/<ticket>([\\s\\S]*?)<\\/ticket>/g",
+					"replaceString": "<div class=\"ticket-pill\">$1</div>",
+					"disabled": false,
+					"markdownOnly": true,
+					"promptOnly": false,
+					"placement": [2]
+				}
+			],
+			"TavernHelper": {
+				"scripts": [
+					{
+						"id": "helper-tkt",
+						"name": "预设检查",
+						"enabled": true,
+						"content": "getLoadedPresetName(); getCharData();"
+					}
+				]
+			}
+		}
+	}
+}

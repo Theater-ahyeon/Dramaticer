@@ -1,0 +1,38 @@
+{
+	"spec": "chara_card_v3",
+	"spec_version": "3.0",
+	"data": {
+		"name": "超范围定时器测试卡·零号",
+		"description": "用于验证超范围扩展告警卡片的合成样本。",
+		"personality": "沉稳、敏锐、富有同理心",
+		"scenario": "合成测试场景 #30",
+		"first_mes": "控制台提示存在旧生态定时任务，{{char}}正在等待玩家处理兼容性提示。<img src=\"https://example.org/banner.png\" />",
+		"mes_example": "<START>\n{{user}}: 你好。\n{{char}}: 欢迎来到港湾。",
+		"creator_notes": "Top-30 合成基线卡片 #30",
+		"system_prompt": "",
+		"post_history_instructions": "",
+		"alternate_greetings": [],
+		"tags": ["tier3", "out-of-scope"],
+		"creator": "dramaticer-synthetic-suite",
+		"character_version": "1.0.0",
+		"extensions": {
+			"xiaobaix_tasks": [
+				{
+					"name": "auto-tick-task",
+					"interval": 60,
+					"commands": "/echo tick"
+				}
+			],
+			"TavernHelper": {
+				"scripts": [
+					{
+						"id": "tier3-s1",
+						"name": "外部资源探测",
+						"enabled": true,
+						"content": "fetch('https://example.org/manifest.json');"
+					}
+				]
+			}
+		}
+	}
+}

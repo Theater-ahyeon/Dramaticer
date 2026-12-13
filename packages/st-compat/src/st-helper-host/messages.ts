@@ -38,6 +38,19 @@ export interface StHelperSetChatMessagesOptions {
 	readonly refresh?: "none" | "affected" | "all";
 }
 
+export interface StHelperCreateChatMessageInput {
+	readonly role?: TimelineRole;
+	readonly message?: string;
+	readonly mes?: string;
+	readonly is_user?: boolean;
+	readonly is_system?: boolean;
+	readonly is_hidden?: boolean;
+}
+
+export interface StHelperDeleteChatMessagesOptions {
+	readonly branch?: boolean;
+}
+
 /**
  * 把酒馆助手的消息 API 映射到楼层树：读取是当前 head 路径上的楼层，
  * 改正文追加兄弟楼层（界面里的新 swipe），只改显示写插件显示状态。
@@ -137,6 +150,108 @@ export class StHelperChatMessages {
 		}
 		for (const update of updates) {
 			this.#applyUpdate(update);
+		}
+	}
+
+	/** 追加新楼层，绝不修改任何既有节点的 raw（I4）。 */
+	createChatMessages(
+		messages: readonly StHelperCreateChatMessageInput[],
+	): readonly StHelperChatMessage[] {
+		if (!Array.isArray(messages)) {
+			throw new Error("createChatMessages 的第一个参数必须是数组");
+		}
+		const created: StHelperChatMessage[] = [];
+		let path = this.#path();
+		let parentId = path.at(-1)?.id ?? null;
+		for (const entry of messages) {
+			if (typeof entry !== "object" || entry === null) {
+				throw new Error("createChatMessages 的条目必须是对象");
+			}
+			const role: TimelineRole =
+				entry.role === "user" ||
+				entry.role === "assistant" ||
+				entry.role === "system"
+					? entry.role
+					: entry.is_user
+						? "user"
+						: entry.is_system
+							? "system"
+							: "assistant";
+			const raw =
+				typeof entry.message === "string"
+					? entry.message
+					: typeof entry.mes === "string"
+						? entry.mes
+						: "";
+			const node = this.#store.appendNode({
+				storyId: this.#storyId,
+				parentId,
+				role,
+				raw,
+			});
+			this.#store.setHead(this.#storyId, node.id);
+			if (entry.is_hidden === true) {
+				this.#displayState.set({
+					nodeId: node.id,
+					plugin: this.#plugin,
+					kind: "metadata",
+					values: { is_hidden: true },
+				});
+			}
+			parentId = node.id;
+			path = this.#path();
+			created.push(this.#messageAt(node, path.length - 1, false));
+		}
+		return created;
+	}
+
+	/** 删除/隐藏楼层：默认仅隐藏 displayState，branch 模式退回分支 head，绝不删改 raw（I4）。 */
+	deleteChatMessages(
+		messageIds:
+			| number
+			| string
+			| readonly (number | { readonly message_id: number })[],
+		options: StHelperDeleteChatMessagesOptions = {},
+	): void {
+		const path = this.#path();
+		const indices = new Set<number>();
+		if (typeof messageIds === "number" || typeof messageIds === "string") {
+			const [start, end] = resolveRange(messageIds, path.length);
+			for (let idx = start; idx <= end; idx += 1) {
+				if (idx >= 0 && idx < path.length) indices.add(idx);
+			}
+		} else if (Array.isArray(messageIds)) {
+			for (const rawItem of messageIds) {
+				const rawId =
+					typeof rawItem === "object" && rawItem !== null
+						? rawItem.message_id
+						: rawItem;
+				const idx = resolveIndex(Number(rawId), path.length);
+				if (idx >= 0 && idx < path.length) indices.add(idx);
+			}
+		} else {
+			throw new Error("deleteChatMessages 需要消息下标、范围或下标数组");
+		}
+		if (indices.size === 0) return;
+		if (options.branch === true) {
+			const earliest = Math.min(...indices);
+			if (earliest > 0) {
+				const targetParent = path[earliest - 1];
+				if (targetParent !== undefined) {
+					this.#store.setHead(this.#storyId, targetParent.id);
+					return;
+				}
+			}
+		}
+		for (const idx of indices) {
+			const node = path[idx];
+			if (node === undefined) continue;
+			this.#displayState.set({
+				nodeId: node.id,
+				plugin: this.#plugin,
+				kind: "metadata",
+				values: { is_hidden: true },
+			});
 		}
 	}
 

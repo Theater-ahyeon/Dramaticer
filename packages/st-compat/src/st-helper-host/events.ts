@@ -57,7 +57,10 @@ export class StHelperEventRegistry {
 	on(
 		type: string,
 		listener: StHelperEventListener,
-		options: { readonly once?: boolean } = {},
+		options: {
+			readonly once?: boolean;
+			readonly position?: "first" | "last";
+		} = {},
 	): StHelperEventHandle {
 		const name = assertEventName(type);
 		assertListener(listener);
@@ -66,7 +69,11 @@ export class StHelperEventRegistry {
 			once: options.once === true,
 		};
 		const list = this.#listeners.get(name) ?? [];
-		list.push(registration);
+		if (options.position === "first") {
+			list.unshift(registration);
+		} else {
+			list.push(registration);
+		}
 		this.#listeners.set(name, list);
 		return {
 			stop: () => {
@@ -79,11 +86,30 @@ export class StHelperEventRegistry {
 		return this.on(type, listener, { once: true });
 	}
 
+	makeFirst(
+		type: string,
+		listener: StHelperEventListener,
+	): StHelperEventHandle {
+		return this.on(type, listener, { position: "first" });
+	}
+
+	makeLast(type: string, listener: StHelperEventListener): StHelperEventHandle {
+		return this.on(type, listener, { position: "last" });
+	}
+
 	emit(type: string, ...args: unknown[]): void {
 		const name = assertEventName(type);
 		for (const registration of [...(this.#listeners.get(name) ?? [])]) {
 			if (registration.once) this.#remove(name, registration);
 			registration.listener(...args);
+		}
+	}
+
+	async emitAndWait(type: string, ...args: unknown[]): Promise<void> {
+		const name = assertEventName(type);
+		for (const registration of [...(this.#listeners.get(name) ?? [])]) {
+			if (registration.once) this.#remove(name, registration);
+			await registration.listener(...args);
 		}
 	}
 
