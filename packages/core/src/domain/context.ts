@@ -4,7 +4,7 @@ import {
 	rejectUnknownKeys,
 } from "../json.js";
 import { assertDeepMaxToolCalls, assertDeepTimeoutMs } from "./chat.js";
-import type { LlmRole } from "./llm.js";
+import type { CompiledAttachmentRef, LlmRole } from "./llm.js";
 import {
 	NOTE_READ_TOOL_NAME,
 	NOTE_WRITE_TOOL_NAME,
@@ -39,8 +39,8 @@ export type ContextSlotName = (typeof CONTEXT_SLOT_NAMES)[number];
 
 const SLOT_NAMES: ReadonlySet<string> = new Set(CONTEXT_SLOT_NAMES);
 
-export function isContextSlotName(value: unknown): value is ContextSlotName {
-	return typeof value === "string" && SLOT_NAMES.has(value);
+export function isContextSlotName(v: unknown): v is ContextSlotName {
+	return typeof v === "string" && SLOT_NAMES.has(v);
 }
 
 /** 内置默认模板的 id；故事设置把 templateId 指向它表示不使用库里的模板。 */
@@ -50,6 +50,7 @@ export const DEFAULT_CONTEXT_TEMPLATE_ID = "dramaticer-default";
 export interface ContextMessage {
 	readonly role: LlmRole;
 	readonly content: string;
+	readonly attachments?: readonly CompiledAttachmentRef[];
 }
 
 /**

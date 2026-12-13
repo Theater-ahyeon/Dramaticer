@@ -43,7 +43,7 @@ export const COVERED_FILES = {
 	"packages/core/src/store/encrypted-sync.ts":
 		"7757448049bab1c140e170ea1741267de22a52d84f27922fd9a46cd9d8f26fc0",
 	"packages/server/src/memory-state-write.ts":
-		"d0b0c636a7cc2665fa541d48a8de13d7a3e3b598df692df50cfb96cad4d71ab6",
+		"a80a6545900be54c2122fa5bface3b06d9fa45183f4812c0b057e42bc17fb685",
 	"packages/server/src/routes-next.ts":
 		"ea379b01846f6e216872e1bea55fdf0165334e571e7b45ebd0cd1eb06cb4080a",
 	"packages/server/src/routes-rp-actions.ts":
@@ -53,11 +53,11 @@ export const COVERED_FILES = {
 	"packages/server/src/routes-sync.ts":
 		"10913bab86c68bab15eb4803a0ae0d29f75ffb454882abc10d540d4a7a8a572e",
 	"packages/server/src/turns.ts":
-		"7fa1a40cabdc28fc1ec75c810dfb24bd7b14c8bfadba2d0afeb782f32f9544a4",
+		"fa9c94725966994a3fb890e6660897be563efc0168d4cc2ca69741fdc1a32180",
 	"packages/server/src/server.ts":
 		"4e2230cd7c1d7e46f2a64091b283d0c7386a5abf10c0c434ceb64af0acf84dc4",
 	"packages/server/src/background.ts":
-		"30c324f1b6f652bd2f3690ef3000d326351f048c13170168118c135ab5f7f569",
+		"8dc533c1ad7fde66e44071c99dac51f2304086fca82ab209819ae4140e1f1721",
 };
 
 const TLC_VERSION = "1.7.4";

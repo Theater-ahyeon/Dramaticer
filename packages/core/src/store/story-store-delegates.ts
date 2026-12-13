@@ -229,6 +229,9 @@ export const MUTATING_STORE_METHODS: ReadonlySet<string> = new Set([
 	"getSyncDeviceId",
 	"setSyncLatestHlc",
 	"appendSyncOplogEntry",
+	// storyPurge
+	"purgeStoryPermanently",
+	"retractNodeBranch",
 	// usage
 	"recordLlmUsage",
 ]);
@@ -715,6 +718,7 @@ const DELEGATES: Readonly<Record<keyof Repos, readonly string[]>> = {
 		"listSyncOplogEntries",
 		"getSyncOplogState",
 	],
+	storyPurge: ["purgeStoryPermanently", "retractNodeBranch"],
 	usage: ["recordLlmUsage", "queryUsageStats"],
 };
 

@@ -200,6 +200,8 @@ export interface CreateStoryRequest {
 	/** 不提供时由服务端生成。 */
 	readonly id?: string;
 	readonly title: string;
+	/** 可选第 0 楼开场正文；非空时随故事一起原子写入。 */
+	readonly openingText?: string;
 	readonly personaId?: string;
 	readonly persona?: string;
 	readonly presetJson?: string;
@@ -374,9 +376,20 @@ export interface ExportChatResult {
 	readonly messageCount: number;
 }
 
+/** 楼层用户上传附件视图（图片/音频/文件；图片通过 content-addressed blob 提供）。 */
+export interface NodeAttachmentView {
+	readonly id: string;
+	readonly mediaBlobId: string;
+	readonly mimeType: string;
+	readonly url: string;
+	readonly filename?: string;
+}
+
 /** 路径上的一个楼层：原文加附属插图；图片不属于原文。 */
 export interface StoryPathNode extends TimelineNode {
 	readonly images: readonly NodeImage[];
+	/** 用户或楼层关联的多模态附件视图。 */
+	readonly attachments?: readonly NodeAttachmentView[];
 	/** 同父节点下的兄弟候选总数（含自身）。 */
 	readonly candidateCount?: number;
 	/** 当前节点在同父兄弟候选中的 1-based 序号（按创建时间升序）。 */
@@ -728,4 +741,28 @@ export interface StoryBootstrapView {
 	readonly direction: DirectionView;
 	readonly backgroundHealth: BackgroundHealthView;
 	readonly assistantSummary?: StoryAssistantSummaryView;
+}
+
+/** `DELETE /api/stories/:id?permanent=true` 返回的整本物理清除结果（ADR-0179）。 */
+export interface StoryPurgedView {
+	readonly storyId: string;
+	readonly purged: true;
+	readonly purgedNodes: number;
+	readonly removedMediaFiles: number;
+	readonly garbageCollectedBlobs: number;
+}
+
+/** `POST /api/stories/:id/nodes/:nodeId/retract` 请求体。 */
+export interface RetractNodeRequest {
+	readonly expectedHeadId?: string | null;
+	readonly expectedHeadRevision?: number;
+}
+
+/** `POST /api/stories/:id/nodes/:nodeId/retract` 响应体。 */
+export interface RetractNodeResponse {
+	readonly storyId: string;
+	readonly retractedNodeId: string;
+	readonly headNodeId: string | null;
+	readonly headRevision: number;
+	readonly editRevision: number;
 }

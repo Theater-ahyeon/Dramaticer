@@ -45,18 +45,13 @@ export interface NewContextPackInput {
 
 /** 写入前的结构校验；不合法时抛错并指出字段。 */
 export function assertContextPackPayload(payload: ContextPackPayload): void {
-	if (!isJsonObject(payload)) {
-		throw new Error("上下文包的 payload 必须是对象");
-	}
+	if (!isJsonObject(payload)) throw new Error("上下文包的 payload 必须是对象");
 	if (payload.version !== CONTEXT_PACK_VERSION) {
 		throw new Error(
 			`上下文包的版本必须是 ${CONTEXT_PACK_VERSION}，实际为 ${String(payload.version)}`,
 		);
 	}
-	if (
-		typeof payload.fingerprint !== "string" ||
-		payload.fingerprint.length === 0
-	) {
+	if (typeof payload.fingerprint !== "string" || !payload.fingerprint) {
 		throw new Error("上下文包的 fingerprint 必须是非空字符串");
 	}
 	assertAssembled(payload.assembled, "上下文包 assembled");
@@ -133,7 +128,9 @@ function assertMessages(value: unknown, label: string): void {
 		) {
 			throw new Error(`${itemLabel}.role 必须是 system、user 或 assistant`);
 		}
-		if (typeof message.content !== "string" || message.content.length === 0) {
+		const hasAtt =
+			Array.isArray(message.attachments) && message.attachments.length > 0;
+		if (typeof message.content !== "string" || (!message.content && !hasAtt)) {
 			throw new Error(`${itemLabel}.content 必须是非空字符串`);
 		}
 	});

@@ -164,6 +164,11 @@ export const ASSET_TABLE_BASELINE_STATEMENTS: readonly string[] = [
 	...NODE_ATTACHMENTS_STATEMENTS,
 ];
 
+/** ADR-0179 受控故事物理清除守卫表 DDL，供空库基线与 v109 共用。 */
+export const STORY_PURGE_GUARD_BASELINE_STATEMENTS: readonly string[] = [
+	"CREATE TABLE IF NOT EXISTS story_purge_guard (story_id TEXT PRIMARY KEY) STRICT",
+];
+
 /** v100 起的性能索引与宿主级持久化迁移。 */
 export const MIGRATIONS_V100: readonly Migration[] = [
 	{
@@ -335,5 +340,33 @@ export const MIGRATIONS_V100: readonly Migration[] = [
 		description:
 			"W4-A 端到端加密增量同步操作日志表（sync_oplog STRICT 与 HLC 索引）",
 		statements: [...SYNC_OPLOG_BASELINE_STATEMENTS],
+	},
+	{
+		version: 109,
+		description:
+			"ADR-0179 故事级原子物理删除守卫表（story_purge_guard）与受控删除触发器",
+		statements: [
+			...STORY_PURGE_GUARD_BASELINE_STATEMENTS,
+			"DROP TRIGGER IF EXISTS nodes_no_delete",
+			"CREATE TRIGGER IF NOT EXISTS nodes_no_delete BEFORE DELETE ON nodes WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, 'I4 violation: nodes cannot be deleted'); END",
+			"DROP TRIGGER IF EXISTS player_edits_no_delete",
+			"CREATE TRIGGER player_edits_no_delete BEFORE DELETE ON player_edits WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '玩家的修改不可删除'); END",
+			"DROP TRIGGER IF EXISTS memory_event_quotes_no_delete",
+			"CREATE TRIGGER memory_event_quotes_no_delete BEFORE DELETE ON memory_event_quotes WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '记录的出处不可删除'); END",
+			"DROP TRIGGER IF EXISTS memory_rejections_no_delete",
+			"CREATE TRIGGER memory_rejections_no_delete BEFORE DELETE ON memory_rejections WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '被拒绝的记录不可删除'); END",
+			"DROP TRIGGER IF EXISTS memory_events_no_delete",
+			"CREATE TRIGGER memory_events_no_delete BEFORE DELETE ON memory_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '事件记忆不可删除'); END",
+			"DROP TRIGGER IF EXISTS plot_notes_no_delete",
+			"CREATE TRIGGER plot_notes_no_delete BEFORE DELETE ON plot_notes WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '剧情笔记不可删除'); END",
+			"DROP TRIGGER IF EXISTS preference_events_no_delete",
+			"CREATE TRIGGER preference_events_no_delete BEFORE DELETE ON preference_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '偏好记录只追加，不能删除'); END",
+			"DROP TRIGGER IF EXISTS turn_run_events_append_only_delete",
+			"CREATE TRIGGER turn_run_events_append_only_delete BEFORE DELETE ON turn_run_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM turn_runs WHERE run_id = old.run_id)) BEGIN SELECT RAISE(ABORT, '运行事件只追加，不能删除'); END",
+			"DROP TRIGGER IF EXISTS assistant_events_append_only_delete",
+			"CREATE TRIGGER assistant_events_append_only_delete BEFORE DELETE ON assistant_events WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) AND NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM assistant_conversations WHERE id = old.conversation_id)) BEGIN SELECT RAISE(ABORT, '助手事件只追加，不能删除'); END",
+			"DROP TRIGGER IF EXISTS assistant_compactions_append_only_delete",
+			"CREATE TRIGGER assistant_compactions_append_only_delete BEFORE DELETE ON assistant_compactions WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) AND NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM assistant_conversations WHERE id = old.conversation_id)) BEGIN SELECT RAISE(ABORT, '助手压缩记录只追加，不能删除'); END",
+		],
 	},
 ];

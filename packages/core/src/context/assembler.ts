@@ -222,9 +222,14 @@ export async function assembleContext(
 	const suffixLanded = suffixIndexes.size > 0 && lastUserIndex >= 0;
 	if (suffixLanded) {
 		const target = messages[lastUserIndex] as ContextMessage;
+		const joined = suffixes.join("\n");
+		const content = target.content
+			? `${target.content}${SUFFIX_SEPARATOR}${joined}`
+			: joined;
 		messages[lastUserIndex] = {
 			role: "user",
-			content: `${target.content}${SUFFIX_SEPARATOR}${suffixes.join("\n")}`,
+			content,
+			...(target.attachments ? { attachments: target.attachments } : {}),
 		};
 	}
 
@@ -401,6 +406,8 @@ async function resolveSegment(
 			...(hook === undefined ? {} : { hook }),
 		};
 	}
+	const { historyBlocks, chapterArchives, retrieval, references, items } =
+		content;
 	return {
 		segment,
 		messages: content.messages,
@@ -409,19 +416,11 @@ async function resolveSegment(
 		...(hook === undefined ? {} : { hook }),
 		...(content.suffix === undefined ? {} : { suffix: content.suffix }),
 		...(content.history === undefined ? {} : { history: content.history }),
-		...(content.historyBlocks === undefined
-			? {}
-			: { historyBlocks: content.historyBlocks }),
-		...(content.chapterArchives === undefined
-			? {}
-			: { chapterArchives: content.chapterArchives }),
-		...(content.retrieval === undefined
-			? {}
-			: { retrieval: content.retrieval }),
-		...(content.references === undefined
-			? {}
-			: { references: content.references }),
-		...(content.items === undefined ? {} : { items: content.items }),
+		...(historyBlocks ? { historyBlocks } : {}),
+		...(chapterArchives ? { chapterArchives } : {}),
+		...(retrieval ? { retrieval } : {}),
+		...(references ? { references } : {}),
+		...(items ? { items } : {}),
 	};
 }
 
@@ -441,14 +440,16 @@ function assertSlotContent(
 				`槽位 ${slot} 返回了不合法的消息角色：${String(message.role)}`,
 			);
 		}
-		if (typeof message.content !== "string" || message.content.length === 0) {
+		const hasAtt = (message.attachments?.length ?? 0) > 0;
+		if (typeof message.content !== "string" || (!message.content && !hasAtt)) {
 			throw new Error(`槽位 ${slot} 返回的消息内容必须是非空字符串`);
 		}
 	}
-	if (content.suffix !== undefined) {
-		if (typeof content.suffix !== "string" || content.suffix.length === 0) {
-			throw new Error(`槽位 ${slot} 的 suffix 必须是非空字符串`);
-		}
+	if (
+		content.suffix !== undefined &&
+		(typeof content.suffix !== "string" || !content.suffix)
+	) {
+		throw new Error(`槽位 ${slot} 的 suffix 必须是非空字符串`);
 	}
 	if (content.items !== undefined) {
 		if (!Array.isArray(content.items)) {

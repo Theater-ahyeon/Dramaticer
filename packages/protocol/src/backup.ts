@@ -4,6 +4,7 @@ import type {
 	LightFactBackupManifest,
 	StoryTemplatePayload,
 } from "@dramaticer/core";
+import type { ImportAuditWarning } from "./import-audit.js";
 
 export type BackupMode = "light" | "full";
 
@@ -69,4 +70,73 @@ export interface RestoreSafetySnapshotResult {
 	readonly name: string;
 	readonly schemaVersion: number;
 	readonly restoredStoriesCount: number;
+}
+
+export interface StArchiveSkippedItemView {
+	readonly path: string;
+	readonly kind: string;
+	readonly reason: string;
+}
+
+export interface StArchiveCountsView {
+	readonly characterCards: number;
+	readonly chats: number;
+	readonly matchedChats: number;
+	readonly unmatchedChats: number;
+	readonly worldbooks: number;
+	readonly presets: number;
+	readonly personas: number;
+	readonly quickReplies: number;
+	readonly regexScripts: number;
+}
+
+export interface StArchiveRiskSummaryView {
+	readonly highRiskScripts: readonly string[];
+	readonly externalDomains: readonly string[];
+	readonly xiaobaixTaskCards: readonly string[];
+	readonly redosRegexScripts: readonly string[];
+}
+
+export interface StArchiveTierBPreviewView {
+	readonly acuChats: number;
+	readonly reasoningFloors: number;
+	readonly lwbChats: number;
+	readonly qrfPlotChats: number;
+	readonly chatu8Chats: number;
+}
+
+export interface StArchiveManifestView {
+	readonly format: "sillytavern-archive";
+	readonly counts: StArchiveCountsView;
+	readonly skippedOrDowngraded: readonly StArchiveSkippedItemView[];
+	readonly riskSummary: StArchiveRiskSummaryView;
+	readonly tierBPreview: StArchiveTierBPreviewView;
+	readonly warnings: readonly ImportAuditWarning[];
+}
+
+export interface StArchiveCommittedSummaryView {
+	readonly characterProfileIds: readonly string[];
+	readonly storyIds: readonly string[];
+	readonly loreLibraryIds: readonly string[];
+	readonly writingPresetIds: readonly string[];
+	readonly personaIds: readonly string[];
+	readonly textTransformIds: readonly string[];
+	readonly quickReplySetIds: readonly string[];
+	readonly rescuedAcuStories: number;
+	readonly preservedReasoningFloors: number;
+	readonly rescuedOutlineStories: number;
+	readonly rescuedMediaRecords: number;
+}
+
+export interface StArchiveImportRequest {
+	readonly archiveBase64: string;
+	readonly dryRun?: boolean;
+	readonly importBatchId?: string;
+}
+
+export interface StArchiveImportResponse {
+	readonly dryRun: boolean;
+	readonly importBatchId: string;
+	readonly manifest: StArchiveManifestView;
+	readonly imported: StArchiveCommittedSummaryView | null;
 }

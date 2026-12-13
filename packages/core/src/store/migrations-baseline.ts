@@ -3,6 +3,7 @@ import { BASELINE_TAIL_STATEMENTS } from "./migrations-baseline-tail.js";
 
 import {
 	ASSET_TABLE_BASELINE_STATEMENTS,
+	STORY_PURGE_GUARD_BASELINE_STATEMENTS,
 	SYNC_OPLOG_BASELINE_STATEMENTS,
 } from "./migrations-v100.js";
 
@@ -16,7 +17,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE INDEX IF NOT EXISTS idx_nodes_story_role ON nodes(story_id, role)",
 	`CREATE TRIGGER nodes_parent_same_story BEFORE INSERT ON nodes WHEN NEW.parent_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.parent_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '楼层节点的父节点必须存在且属于同一个故事'); END`,
 	`CREATE TRIGGER nodes_immutable BEFORE UPDATE ON nodes BEGIN SELECT RAISE(ABORT, '楼层节点的原文不可修改'); END`,
-	`CREATE TRIGGER IF NOT EXISTS nodes_no_delete BEFORE DELETE ON nodes BEGIN SELECT RAISE(ABORT, 'I4 violation: nodes cannot be deleted'); END`,
+	`CREATE TRIGGER IF NOT EXISTS nodes_no_delete BEFORE DELETE ON nodes WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, 'I4 violation: nodes cannot be deleted'); END`,
 	`CREATE TABLE state_diffs (
 		id INTEGER PRIMARY KEY, story_id TEXT NOT NULL REFERENCES stories(id), node_id TEXT NOT NULL REFERENCES nodes(id),
 		ordinal INTEGER NOT NULL CHECK (ordinal >= 0), path TEXT NOT NULL, op TEXT NOT NULL CHECK (op IN ('set', 'delete')),
@@ -61,7 +62,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE INDEX memory_events_node_gen_idx ON memory_events(source_node_id, replay_generation, ordinal)",
 	`CREATE TRIGGER memory_events_story_matches_node BEFORE INSERT ON memory_events WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '事件记忆的 story_id 必须与来源楼层一致'); END`,
 	`CREATE TRIGGER memory_events_immutable BEFORE UPDATE ON memory_events BEGIN SELECT RAISE(ABORT, '事件记忆不可修改'); END`,
-	`CREATE TRIGGER memory_events_no_delete BEFORE DELETE ON memory_events BEGIN SELECT RAISE(ABORT, '事件记忆不可删除'); END`,
+	`CREATE TRIGGER memory_events_no_delete BEFORE DELETE ON memory_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '事件记忆不可删除'); END`,
 	`CREATE TABLE summaries (row_id INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, story_id TEXT NOT NULL REFERENCES stories(id), level TEXT NOT NULL CHECK (level IN ('chapter', 'mainline')), start_node_id TEXT NOT NULL REFERENCES nodes(id), end_node_id TEXT NOT NULL REFERENCES nodes(id), text TEXT NOT NULL, token_count INTEGER NOT NULL CHECK (token_count > 0), created_at TEXT NOT NULL, UNIQUE (story_id, level, start_node_id, end_node_id)) STRICT`,
 	"CREATE INDEX summaries_story_level_idx ON summaries(story_id, level)",
 	"CREATE INDEX IF NOT EXISTS idx_summaries_story_end_node ON summaries(story_id, end_node_id)",
@@ -70,7 +71,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE INDEX plot_notes_story_status_idx ON plot_notes(story_id, status, row_id)",
 	`CREATE TRIGGER plot_notes_story_matches_node BEFORE INSERT ON plot_notes WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.source_node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '剧情笔记的 story_id 必须与来源楼层一致'); END`,
 	`CREATE TRIGGER plot_notes_immutable_fields BEFORE UPDATE ON plot_notes WHEN NEW.id <> OLD.id OR NEW.story_id <> OLD.story_id OR NEW.source_node_id <> OLD.source_node_id OR NEW.text <> OLD.text OR NEW.created_at <> OLD.created_at BEGIN SELECT RAISE(ABORT, '剧情笔记的正文与来源不可修改'); END`,
-	`CREATE TRIGGER plot_notes_no_delete BEFORE DELETE ON plot_notes BEGIN SELECT RAISE(ABORT, '剧情笔记不可删除'); END`,
+	`CREATE TRIGGER plot_notes_no_delete BEFORE DELETE ON plot_notes WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '剧情笔记不可删除'); END`,
 	"CREATE TABLE chunks (id INTEGER PRIMARY KEY, story_id TEXT NOT NULL REFERENCES stories(id), node_id TEXT NOT NULL REFERENCES nodes(id), ordinal INTEGER NOT NULL CHECK (ordinal >= 0), text TEXT NOT NULL, parent_ordinal INTEGER, parent_text TEXT, UNIQUE (node_id, ordinal)) STRICT",
 	"CREATE INDEX chunks_story_node_idx ON chunks(story_id, node_id)",
 	`CREATE TRIGGER chunks_story_matches_node BEFORE INSERT ON chunks WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '文本块的 story_id 必须与所在楼层一致'); END`,
@@ -155,7 +156,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE INDEX preference_events_story_kind_idx ON preference_events(story_id, kind, created_at)",
 	`CREATE TRIGGER preference_events_story_matches_node BEFORE INSERT ON preference_events WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '偏好记录的 story_id 必须与所在楼层一致'); END`,
 	`CREATE TRIGGER preference_events_immutable BEFORE UPDATE ON preference_events BEGIN SELECT RAISE(ABORT, '偏好记录只追加，不能修改'); END`,
-	`CREATE TRIGGER preference_events_no_delete BEFORE DELETE ON preference_events BEGIN SELECT RAISE(ABORT, '偏好记录只追加，不能删除'); END`,
+	`CREATE TRIGGER preference_events_no_delete BEFORE DELETE ON preference_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = old.story_id) BEGIN SELECT RAISE(ABORT, '偏好记录只追加，不能删除'); END`,
 	`CREATE TABLE story_arcs (story_id TEXT NOT NULL REFERENCES stories(id), arc_id TEXT NOT NULL CHECK (length(arc_id) > 0), title TEXT NOT NULL CHECK (length(title) > 0), through_line TEXT NOT NULL CHECK (length(through_line) > 0), difficulty REAL NOT NULL CHECK (difficulty >= 0 AND difficulty <= 1), red_lines TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('player', 'model', 'import')), ordinal INTEGER NOT NULL CHECK (ordinal >= 0), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (story_id, arc_id)) STRICT`,
 	"CREATE INDEX story_arcs_story_ordinal_idx ON story_arcs(story_id, ordinal)",
 	`CREATE TABLE story_sequences (story_id TEXT NOT NULL REFERENCES stories(id), sequence_id TEXT NOT NULL CHECK (length(sequence_id) > 0), arc_id TEXT NOT NULL, ordinal INTEGER NOT NULL CHECK (ordinal >= 0), title TEXT NOT NULL CHECK (length(title) > 0), source TEXT NOT NULL CHECK (source IN ('player', 'model', 'import')), created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (story_id, sequence_id)) STRICT`,
@@ -208,7 +209,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	`CREATE TRIGGER turn_runs_node_matches_story BEFORE UPDATE ON turn_runs WHEN NEW.node_id IS NOT NULL AND COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '运行记录的助手楼层必须属于同一故事'); END`,
 	"CREATE TABLE turn_run_events (run_id TEXT NOT NULL REFERENCES turn_runs(run_id), seq INTEGER NOT NULL CHECK (seq >= 1), kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (run_id, seq)) STRICT",
 	`CREATE TRIGGER turn_run_events_append_only_update BEFORE UPDATE ON turn_run_events BEGIN SELECT RAISE(ABORT, '运行事件只追加，不能修改'); END`,
-	`CREATE TRIGGER turn_run_events_append_only_delete BEFORE DELETE ON turn_run_events BEGIN SELECT RAISE(ABORT, '运行事件只追加，不能删除'); END`,
+	`CREATE TRIGGER turn_run_events_append_only_delete BEFORE DELETE ON turn_run_events WHEN NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM turn_runs WHERE run_id = old.run_id)) BEGIN SELECT RAISE(ABORT, '运行事件只追加，不能删除'); END`,
 	"CREATE TABLE director_notes (node_id TEXT PRIMARY KEY REFERENCES nodes(id), story_id TEXT NOT NULL REFERENCES stories(id), diffs TEXT NOT NULL, created_at TEXT NOT NULL) STRICT",
 	"CREATE INDEX director_notes_story_idx ON director_notes(story_id)",
 	`CREATE TRIGGER director_notes_story_matches_node BEFORE INSERT ON director_notes WHEN COALESCE((SELECT story_id FROM nodes WHERE id = NEW.node_id), '') <> NEW.story_id BEGIN SELECT RAISE(ABORT, '导演手记的 story_id 必须与所在楼层一致'); END`,
@@ -237,7 +238,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	"CREATE TRIGGER assistant_messages_fts_delete AFTER DELETE ON assistant_messages BEGIN DELETE FROM assistant_message_text WHERE rowid = old.rowid; END",
 	"CREATE TABLE assistant_events (conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL CHECK (seq >= 1), kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY (conversation_id, seq)) STRICT",
 	`CREATE TRIGGER assistant_events_append_only_update BEFORE UPDATE ON assistant_events BEGIN SELECT RAISE(ABORT, '助手事件只追加，不能修改'); END`,
-	`CREATE TRIGGER assistant_events_append_only_delete BEFORE DELETE ON assistant_events WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) BEGIN SELECT RAISE(ABORT, '助手事件只追加，不能删除'); END`,
+	`CREATE TRIGGER assistant_events_append_only_delete BEFORE DELETE ON assistant_events WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) AND NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM assistant_conversations WHERE id = old.conversation_id)) BEGIN SELECT RAISE(ABORT, '助手事件只追加，不能删除'); END`,
 	`CREATE TABLE assistant_actions (
 		id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
 		story_id TEXT REFERENCES stories(id), kind TEXT NOT NULL CHECK (kind IN ('channels', 'settings', 'template', 'lore', 'director_plan', 'card', 'image_config')),
@@ -251,7 +252,7 @@ export const BASELINE_HEAD_STATEMENTS: readonly string[] = [
 	`CREATE TRIGGER assistant_actions_identity_immutable BEFORE UPDATE ON assistant_actions WHEN NEW.id <> OLD.id OR NEW.conversation_id <> OLD.conversation_id OR COALESCE(NEW.story_id, '') <> COALESCE(OLD.story_id, '') OR NEW.kind <> OLD.kind OR NEW.summary <> OLD.summary OR NEW.payload <> OLD.payload OR NEW.created_at <> OLD.created_at OR OLD.status <> 'pending' BEGIN SELECT RAISE(ABORT, '助手动作的内容与归属不可修改'); END`,
 	"CREATE TABLE assistant_compactions (id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE, seq INTEGER NOT NULL CHECK (seq >= 1), summary TEXT NOT NULL CHECK (length(trim(summary)) > 0), omitted_message_ids TEXT NOT NULL, before_tokens INTEGER NOT NULL CHECK (before_tokens >= 0), after_tokens INTEGER NOT NULL CHECK (after_tokens >= 0), created_at TEXT NOT NULL, UNIQUE (conversation_id, seq)) STRICT",
 	`CREATE TRIGGER assistant_compactions_append_only_update BEFORE UPDATE ON assistant_compactions BEGIN SELECT RAISE(ABORT, '助手压缩记录只追加，不能修改'); END`,
-	`CREATE TRIGGER assistant_compactions_append_only_delete BEFORE DELETE ON assistant_compactions WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) BEGIN SELECT RAISE(ABORT, '助手压缩记录只追加，不能删除'); END`,
+	`CREATE TRIGGER assistant_compactions_append_only_delete BEFORE DELETE ON assistant_compactions WHEN EXISTS (SELECT 1 FROM assistant_conversations WHERE id = old.conversation_id) AND NOT EXISTS (SELECT 1 FROM story_purge_guard WHERE story_id = (SELECT story_id FROM assistant_conversations WHERE id = old.conversation_id)) BEGIN SELECT RAISE(ABORT, '助手压缩记录只追加，不能删除'); END`,
 	`CREATE TABLE story_media (story_id TEXT NOT NULL REFERENCES stories(id), slot TEXT NOT NULL CHECK (slot IN ('cover', 'portrait')), name TEXT NOT NULL CHECK (length(trim(name)) > 0), file_name TEXT NOT NULL CHECK (length(trim(file_name)) > 0), media_type TEXT NOT NULL CHECK (length(trim(media_type)) > 0), byte_size INTEGER NOT NULL CHECK (byte_size > 0), created_at TEXT NOT NULL, PRIMARY KEY (story_id, slot, name)) STRICT`,
 	"CREATE INDEX story_media_story_idx ON story_media(story_id)",
 	`CREATE TABLE scene_logs (
@@ -305,5 +306,6 @@ export function buildBaselineStatements(
 		...BASELINE_TAIL_STATEMENTS,
 		...ASSET_TABLE_BASELINE_STATEMENTS,
 		...SYNC_OPLOG_BASELINE_STATEMENTS,
+		...STORY_PURGE_GUARD_BASELINE_STATEMENTS,
 	];
 }

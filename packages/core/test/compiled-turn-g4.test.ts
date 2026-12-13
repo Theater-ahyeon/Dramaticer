@@ -801,4 +801,58 @@ describe("Ticket 03：SceneAnchorBlock 三级单调缓存、hotSuffix 800t 预�
 		expect(afterToggle.cached).toBeNull();
 		store.close();
 	});
+
+	it("compileTurnContext 保留 hotSuffix 补充消息的 attachments 且不改变 coldPrefix 指纹", async () => {
+		const template = createDefaultContextTemplate({
+			structuredOutput: "text-tags",
+		});
+		const assembled = await assembleContext({
+			template,
+			budgetTokens: 16_000,
+			storyId: "s-supp-att",
+			providers: {
+				character: createStaticSlotProvider(
+					[{ role: "system", content: "角色设定" }],
+					"card:supp-att",
+				),
+			},
+		});
+		const baseline = compileTurnContext({
+			assembled,
+			budgetTokens: 16_000,
+		});
+		const attachment = {
+			mediaId: "blob-1",
+			sha256: "a".repeat(64),
+			mimeType: "image/png",
+			filename: "clue.png",
+		} as const;
+		const withHotAttachment = compileTurnContext({
+			assembled,
+			budgetTokens: 16_000,
+			supplements: [
+				{
+					id: "supp:hot-image",
+					source: "test:supplement",
+					zone: "hotSuffix",
+					priority: 90,
+					messages: [
+						{
+							role: "user",
+							content: "补充附图",
+							attachments: [attachment],
+						},
+					],
+				},
+			],
+		});
+		expect(withHotAttachment.ir.coldPrefix).toEqual(baseline.ir.coldPrefix);
+		expect(withHotAttachment.ir.cache.prefixZones?.coldHash).toBe(
+			baseline.ir.cache.prefixZones?.coldHash,
+		);
+		const hotMsg = withHotAttachment.ir.hotSuffix.find(
+			(m) => m.content === "补充附图",
+		);
+		expect(hotMsg?.attachments).toEqual([attachment]);
+	});
 });

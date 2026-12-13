@@ -85,6 +85,7 @@ import {
 } from "./repos/shared.js";
 import { StoriesRepo } from "./repos/stories.js";
 import { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import { StoryPurgeRepo } from "./repos/story-purge.js";
 import { SyncOplogRepo } from "./repos/sync-oplog.js";
 import { TextTransformsRepo } from "./repos/text-transforms.js";
 import { TurnsRepo } from "./repos/turns.js";
@@ -162,6 +163,11 @@ export type {
 	ListBlueprintSuggestionsOptions,
 	SaveBlueprintSuggestionsInput,
 } from "./repos/outline.js";
+export type {
+	PurgeStoryOptions,
+	PurgeStoryResult,
+	RetractNodeBranchResult,
+} from "./repos/story-purge.js";
 
 export interface StoryStore extends StoryStoreMethods {}
 
@@ -303,6 +309,7 @@ export class StoryStore {
 			loreLibraries: new LoreLibrariesRepo(...args),
 			textTransforms: new TextTransformsRepo(...args),
 			storyCastMembers: new StoryCastMembersRepo(...args),
+			storyPurge: new StoryPurgeRepo(db, repoDeps, this.#mediaDir ?? undefined),
 			mediaBlobs: new MediaBlobsRepo(db, this.#mediaDir ?? undefined),
 			nodeFlags: new NodeFlagsRepo(...args),
 			nodeAttachments: new NodeAttachmentsRepo(...args),

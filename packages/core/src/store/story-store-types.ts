@@ -27,6 +27,7 @@ import type { SandboxRepo } from "./repos/sandbox.js";
 import type { ScenesRepo } from "./repos/scenes.js";
 import type { StoriesRepo } from "./repos/stories.js";
 import type { StoryCastMembersRepo } from "./repos/story-cast-members.js";
+import type { StoryPurgeRepo } from "./repos/story-purge.js";
 import type { SyncOplogRepo } from "./repos/sync-oplog.js";
 import type { TextTransformsRepo } from "./repos/text-transforms.js";
 import type { TurnsRepo } from "./repos/turns.js";
@@ -62,6 +63,7 @@ export interface Repos {
 	readonly loreLibraries: LoreLibrariesRepo;
 	readonly textTransforms: TextTransformsRepo;
 	readonly storyCastMembers: StoryCastMembersRepo;
+	readonly storyPurge: StoryPurgeRepo;
 	readonly mediaBlobs: MediaBlobsRepo;
 	readonly nodeFlags: NodeFlagsRepo;
 	readonly nodeAttachments: NodeAttachmentsRepo;
@@ -472,4 +474,5 @@ export type StoryStoreMethods = Pick<
 		| "listSyncOplogEntries"
 		| "getSyncOplogState"
 	> &
+	Pick<StoryPurgeRepo, "purgeStoryPermanently" | "retractNodeBranch"> &
 	Pick<UsageRepo, "recordLlmUsage" | "queryUsageStats">;

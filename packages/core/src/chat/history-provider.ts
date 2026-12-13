@@ -21,6 +21,7 @@ import {
 	type CompiledHistoryBlock,
 	type SceneAnchorBlock,
 	computeSceneAnchorHash,
+	estimateAttachmentTokens,
 	hashDeterministicHex,
 } from "../domain/compiled-turn.js";
 import { SCENE_BOUNDARY_LABELS, readSceneSegments } from "../ledger/scenes.js";
@@ -75,26 +76,27 @@ function loadCompiledAttachmentsForNodes(
 ): ReadonlyMap<string, readonly CompiledAttachmentRef[]> {
 	const byNode = store.listNodeAttachmentsForNodes(nodeIds);
 	if (byNode.size === 0) return new Map();
-	const mediaIds = new Set<string>();
-	for (const list of byNode.values()) {
-		for (const att of list) mediaIds.add(att.mediaId);
-	}
-	const blobsById = new Map(
-		store.listMediaBlobsByIds([...mediaIds]).map((b) => [b.id, b] as const),
+	const mediaIds = [
+		...new Set([...byNode.values()].flat().map((a) => a.mediaId)),
+	];
+	const blobs = new Map(
+		store.listMediaBlobsByIds(mediaIds).map((b) => [b.id, b]),
 	);
 	const out = new Map<string, readonly CompiledAttachmentRef[]>();
 	for (const [nodeId, list] of byNode) {
-		const refs: CompiledAttachmentRef[] = [];
-		for (const att of list) {
-			const blob = blobsById.get(att.mediaId);
-			if (blob === undefined) continue;
-			refs.push({
-				mediaId: att.mediaId,
-				sha256: blob.sha256,
-				mimeType: att.mimeType,
-				filename: att.filename,
-			});
-		}
+		const refs = list.flatMap((a) => {
+			const b = blobs.get(a.mediaId);
+			return b
+				? [
+						{
+							mediaId: a.mediaId,
+							sha256: b.sha256,
+							mimeType: a.mimeType,
+							filename: a.filename,
+						},
+					]
+				: [];
+		});
 		if (refs.length > 0) out.set(nodeId, refs);
 	}
 	return out;
@@ -196,15 +198,18 @@ export function createHistorySlotProvider(
 				readonly text: string;
 				readonly viewCacheKey: string;
 			}[] = [];
-			const metadataByNodeId = store.listNodeMetadataForNodes(
-				nodes.map((node) => node.id),
+			const nodeIds = nodes.map((node) => node.id);
+			const metadataByNodeId = store.listNodeMetadataForNodes(nodeIds);
+			const attachmentsByNodeId = loadCompiledAttachmentsForNodes(
+				store,
+				nodeIds,
 			);
 
 			nodes.forEach((node, index) => {
-				if (hiddenNodeIds.has(node.id)) {
-					return;
-				}
-				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
+				if (
+					hiddenNodeIds.has(node.id) ||
+					metadataByNodeId.get(node.id)?.turnKind === "director_cue"
+				) {
 					return;
 				}
 				const depth = nodes.length - 1 - index;
@@ -229,7 +234,7 @@ export function createHistorySlotProvider(
 					omittedMap.set(item.blockType, cur);
 				}
 				const text = rendered.text;
-				if (text.trim().length === 0) return;
+				if (!text.trim() && !attachmentsByNodeId.has(node.id)) return;
 				renderedNodes.push({
 					node,
 					text,
@@ -249,7 +254,9 @@ export function createHistorySlotProvider(
 				);
 				let totalTokens = 0;
 				const nodeTokenList = renderedNodes.map((entry) => {
-					const t = estimator(entry.text);
+					const t =
+						estimator(entry.text) +
+						estimateAttachmentTokens(attachmentsByNodeId.get(entry.node.id));
 					totalTokens += t;
 					return t;
 				});
@@ -261,15 +268,13 @@ export function createHistorySlotProvider(
 					totalTokens -= nodeTokenList[dropCount] ?? 0;
 					dropCount += 1;
 				}
-				if (dropCount > 0) {
-					renderedNodes.splice(0, dropCount);
-				}
+				if (dropCount > 0) renderedNodes.splice(0, dropCount);
 			}
 
 			const pathIndexById = new Map(
 				path.map((node, index) => [node.id, index] as const),
 			);
-			const windowIds = new Set(nodes.map((node) => node.id));
+			const windowIds = new Set(nodeIds);
 			const renderedIds = new Set(renderedNodes.map((entry) => entry.node.id));
 			options.turnCache?.renderedHistoryNodeIdsByNodeId.set(
 				request.nodeId,
@@ -282,13 +287,7 @@ export function createHistorySlotProvider(
 			const segments = readSceneSegments(store, request.nodeId);
 			for (let segIdx = 0; segIdx < segments.length; segIdx += 1) {
 				const seg = segments[segIdx];
-				if (
-					seg === undefined ||
-					seg.endNodeId === null ||
-					seg.boundary === null
-				) {
-					continue;
-				}
+				if (!seg || seg.endNodeId === null || seg.boundary === null) continue;
 				const endIdx = pathIndexById.get(seg.endNodeId);
 				if (endIdx === undefined) continue;
 				for (let j = endIdx + 1; j < path.length; j += 1) {
@@ -324,17 +323,11 @@ export function createHistorySlotProvider(
 				}
 			}
 
-			const attachmentsByNodeId = loadCompiledAttachmentsForNodes(
-				store,
-				renderedNodes.map((entry) => entry.node.id),
-			);
 			for (const entry of renderedNodes) {
 				const anchor = anchorByTargetId.get(entry.node.id);
 				if (anchor !== undefined) {
-					messages.push({
-						role: anchor.block.role,
-						content: anchor.block.content,
-					});
+					const { role, content } = anchor.block;
+					messages.push({ role, content });
 					historyBlocks.push(anchor.block);
 					items.push({
 						label: `第 ${anchor.sceneNumber} 场锚点`,
@@ -342,20 +335,22 @@ export function createHistorySlotProvider(
 						source: { kind: "scene", nodeId: entry.node.id },
 					});
 				}
-				const attachments = attachmentsByNodeId.get(entry.node.id);
-				messages.push({ role: entry.node.role, content: entry.text });
+				const att = attachmentsByNodeId.get(entry.node.id);
+				const attOpt = att ? { attachments: att } : {};
+				const { id: nodeId, role } = entry.node;
+				messages.push({ role, content: entry.text, ...attOpt });
 				historyBlocks.push({
-					nodeId: entry.node.id,
-					role: entry.node.role,
+					nodeId,
+					role,
 					content: entry.text,
-					...(attachments === undefined ? {} : { attachments }),
+					...attOpt,
 					viewCacheKey: entry.viewCacheKey,
 				});
-				const floorNo = positions.get(entry.node.id) ?? 0;
+				const floorNo = positions.get(nodeId) ?? 0;
 				items.push({
 					label: `第 ${floorNo} 楼`,
-					tokens: estimator(entry.text),
-					source: { kind: "floor", nodeId: entry.node.id, floorNo },
+					tokens: estimator(entry.text) + estimateAttachmentTokens(att),
+					source: { kind: "floor", nodeId, floorNo },
 				});
 			}
 			const omitted: HistoryViewOmission[] = [...omittedMap.entries()]
@@ -410,32 +405,35 @@ export function createRawHistorySlotProvider(
 			const historyBlocks: CompiledHistoryBlock[] = [];
 			const items: ContextTraceItem[] = [];
 			const windowNodes = path.slice(-limit);
-			const metadataByNodeId = store.listNodeMetadataForNodes(
-				windowNodes.map((node) => node.id),
-			);
+			const winIds = windowNodes.map((node) => node.id);
+			const metadataByNodeId = store.listNodeMetadataForNodes(winIds);
 			const attachmentsByNodeId = loadCompiledAttachmentsForNodes(
 				store,
-				windowNodes.map((node) => node.id),
+				winIds,
 			);
 			for (const node of windowNodes) {
-				if (hiddenNodeIds.has(node.id)) continue;
-				if (metadataByNodeId.get(node.id)?.turnKind === "director_cue") {
+				if (
+					hiddenNodeIds.has(node.id) ||
+					metadataByNodeId.get(node.id)?.turnKind === "director_cue"
+				) {
 					continue;
 				}
-				if (node.raw.trim().length === 0) continue;
 				const attachments = attachmentsByNodeId.get(node.id);
-				messages.push({ role: node.role, content: node.raw });
+				if (!node.raw.trim() && !attachments) continue;
+				const attOpt = attachments ? { attachments } : {};
+				const { id: nodeId, role, raw } = node;
+				messages.push({ role, content: raw, ...attOpt });
 				historyBlocks.push({
-					nodeId: node.id,
-					role: node.role,
-					content: node.raw,
-					...(attachments === undefined ? {} : { attachments }),
+					nodeId,
+					role,
+					content: raw,
+					...attOpt,
 					viewCacheKey: "raw",
 				});
-				const floorNo = positions.get(node.id) ?? 0;
+				const floorNo = positions.get(nodeId) ?? 0;
 				items.push({
 					label: `第 ${floorNo} 楼`,
-					tokens: estimator(node.raw),
+					tokens: estimator(node.raw) + estimateAttachmentTokens(attachments),
 					source: { kind: "floor", nodeId: node.id, floorNo },
 				});
 			}

@@ -1,3 +1,7 @@
+import type {
+	SandboxBridgeCapability,
+	StoryPluginProfileId,
+} from "@dramaticer/core";
 import type { WritingMode } from "./settings.js";
 
 /** 全局用量统计按模型调用角色分项。 */
@@ -267,4 +271,63 @@ export interface DiagnosticsBundleView {
 		readonly byReason: readonly DiagnosticsSandboxRejectionCategory[];
 	};
 	readonly usageSummary30d: UsageStatsSummary;
+}
+
+/** W1-M2 卡片导入兼容三层诊断等级。 */
+export type CardCompatTier = "tier1_ok" | "tier2_limited" | "tier3_blocked";
+
+/** W1-M2 三套常用运行档位（映射到底层 Cordis StoryPluginProfileId）。 */
+export type StoryCompatProfileId =
+	| "next-gen-native"
+	| "native-brain-st-ui"
+	| "st-full-compat";
+
+export type CompatActionHintKind =
+	| "authorize-sandbox"
+	| "trust-public-assets"
+	| "configure-channel"
+	| "switch-profile";
+
+export interface CompatActionHint {
+	readonly kind: CompatActionHintKind;
+	readonly label: string;
+	readonly description: string;
+	readonly targetProfileId?: StoryCompatProfileId;
+	readonly capability?: SandboxBridgeCapability;
+	readonly domains?: readonly string[];
+}
+
+export interface CompatUnsupportedItem {
+	readonly code: string;
+	readonly title: string;
+	readonly detail: string;
+	readonly severity: "info" | "warning" | "blocking";
+}
+
+/** `GET /api/stories/:id/diagnostics` 与热切换档位后的三层诊断卡视图。 */
+export interface StoryCompatDiagnosticView {
+	readonly storyId: string;
+	readonly tier: CardCompatTier;
+	readonly tierLabel: string;
+	readonly summaryLines: readonly string[];
+	readonly currentProfileId: StoryCompatProfileId;
+	readonly rawCordisProfileId: StoryPluginProfileId | null;
+	readonly recommendedProfileId: StoryCompatProfileId;
+	readonly scopeRevision: number;
+	readonly hasCardFrontend: boolean;
+	readonly sandboxEnabled: boolean;
+	readonly regexRuleCount: number;
+	readonly scriptCount: number;
+	readonly unsupportedItems: readonly CompatUnsupportedItem[];
+	readonly actionHints: readonly CompatActionHint[];
+	readonly pendingPublicDomains: readonly string[];
+	readonly pendingApiDomains: readonly string[];
+	readonly missingCapabilities: readonly SandboxBridgeCapability[];
+	readonly channelsConfigured: boolean;
+	readonly updatedAt: string;
+}
+
+/** `PUT /api/stories/:id/diagnostics/profile` 热切换请求体。 */
+export interface SwitchStoryCompatProfileRequest {
+	readonly profileId: StoryCompatProfileId;
 }

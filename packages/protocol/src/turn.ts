@@ -14,7 +14,7 @@ import type {
 import type { ApiErrorBody } from "./errors.js";
 import type { NodeCorrectResult } from "./panels.js";
 import type { WritingMode } from "./settings.js";
-import type { FloorMetaView } from "./story.js";
+import type { FloorMetaView, NodeAttachmentView } from "./story.js";
 
 export type { TurnTrace };
 
@@ -34,6 +34,8 @@ export interface TurnRequest {
 	readonly expectedHeadId?: string | null;
 	/** 乐观锁期望 head_revision（不匹配返回 409）。 */
 	readonly expectedRevision?: number;
+	/** 本轮随用户消息上传的媒体附件 blob id 列表（最多 4 个）。 */
+	readonly attachmentMediaIds?: readonly string[];
 }
 
 /**
@@ -197,9 +199,13 @@ export interface TurnCommittedPayload {
 	readonly commit: "tool" | "auto";
 }
 
+export type TurnCompletedNode = TimelineNode & {
+	readonly attachments?: readonly NodeAttachmentView[];
+};
+
 export interface TurnCompletedPayload {
 	readonly storyId: string;
-	readonly userNode: TimelineNode;
+	readonly userNode: TurnCompletedNode;
 	readonly node: TimelineNode;
 	readonly blocks: readonly DisplayedContent[];
 	readonly stateDiffs: readonly StateDiff[];

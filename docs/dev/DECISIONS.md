@@ -2753,3 +2753,8 @@
 - **背景**：多文档合并终审（Unified Master Blueprint）消除了 flagship、产品体验圣经与前端重构案之间的 9 项实码冲突与残余分歧。
 - **决定**：① 撤销 ADR-0177 ③ 的 `ST_HELPER ≤ 40` 数量上限，改为显式白名单 `ST_HELPER_ALLOWED_FUNCTIONS` + 类型级 `ST_HELPER_CAPABILITY_MAP satisfies Record<..., SandboxBridgeCapability>` + AST 校验写入经 `commitGuardedLedgerWrites` + 全仓禁 `allow-same-origin`（R3/D11）；② `st-ejs` 升级为每活跃故事常驻热子进程（`--permission`+`env:{}`+64MB、60s 空闲/越权/超时回收、I17 回合内预算 vs 5s 显示硬上限、启动探测 `process.permission` 不可用则 fail-closed，D12）；③ 服务端新增抗 DNS-Rebinding/元数据阻断 `safeOutboundFetch` 与非回环硬禁 `stdio` MCP 策略；④ ADR-0177 ⑤ `RuntimeComputeProfile` 放宽档明确降级为「预留接缝，须经 `HUMAN.md` 人类签字后方可启用」（D18）；⑤ 撤销 ADR-0176 对注定清退的 v4 CSS 瘦身投入，新壳 `src/shell/`（`?ui=next`）按入口独立记账（D1–D5）。
 - **影响**：W1-S 安全门禁直接接入 `check-invariants.mjs`（缺失目标文件即失败）；后续按 `W1-S → W1-D → W1-L/W1-B → W1-W/W1-T2 → W1-A/W1-E → W2 → W3` 串并行收口。
+
+## ADR-0179：故事级原子物理删除与单楼撤回分支（2026-12-13）
+- **背景**：I4/G6 禁止单楼原文被修改或删除，但玩家需要能彻底物理清除已归档的整本故事（含媒体、向量与增量同步日志）以及无损撤回尾楼。
+- **决定**：① 新增 `story_purge_guard` 临时守卫与 v109 受控删除触发器，仅允许 `packages/core/src/store/repos/story-purge.ts` 在原子 `BEGIN IMMEDIATE` 整本清除事务内执行 `DELETE FROM nodes WHERE story_id = ?`，并同步清理 `sync_oplog`、`story-media` 与孤儿 `media_blobs`（`NodesPort`/`SqliteNodesPort` 与 `nodes_immutable` 保持 100% 不可变，单行 `DELETE FROM nodes WHERE id = ?` 仍抛 I4 异常）；② 服务端 `DELETE /api/stories/:id?permanent=true` 先生成 `"purge"` 安全快照并释放活跃运行时后物理删除；③ 单楼撤回通过 `POST /api/stories/:id/nodes/:nodeId/retract` 调用 `retractNodeBranch` 以 CAS 回退 `head_node_id` 并标记 `branchArchived` + `hiddenFromPrompt`。
+- **影响**：严格守住单楼 I4/G6 不可变基线，同时补齐整本物理清理、尾楼撤回与双驱动一致性。
