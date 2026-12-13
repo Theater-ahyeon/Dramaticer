@@ -725,27 +725,29 @@ describe("W3-M3 按需活体世界、多卡群聊与 MCP 服务管理（零首�
 			);
 		});
 
+		const clickWhenEnabled = async (testId: string) => {
+			const btn = (await screen.findByTestId(testId)) as HTMLButtonElement;
+			await waitFor(() => {
+				expect(btn.disabled).toBe(false);
+			});
+			fireEvent.click(btn);
+		};
+
 		// 停用再启用、探测工具、授权工具、删除
-		fireEvent.click(
-			await screen.findByTestId(`${NEXT_TESTIDS.mcpTogglePrefix}mcp_1`),
-		);
+		await clickWhenEnabled(`${NEXT_TESTIDS.mcpTogglePrefix}mcp_1`);
 		await waitFor(() => {
 			expect(registerSpy).toHaveBeenCalledWith(
 				expect.objectContaining({ id: "mcp_1", enabled: false }),
 			);
 		});
 
-		fireEvent.click(
-			screen.getByTestId(`${NEXT_TESTIDS.mcpDiscoverPrefix}mcp_1`),
-		);
+		await clickWhenEnabled(`${NEXT_TESTIDS.mcpDiscoverPrefix}mcp_1`);
 		await waitFor(() => {
 			expect(discoverSpy).toHaveBeenCalledWith("mcp_1");
 			expect(mcpPanel.textContent).toContain("lookup_codex");
 		});
 
-		fireEvent.click(
-			screen.getByTestId(`${NEXT_TESTIDS.mcpApproveAllPrefix}mcp_1`),
-		);
+		await clickWhenEnabled(`${NEXT_TESTIDS.mcpApproveAllPrefix}mcp_1`);
 		await waitFor(() => {
 			expect(approveSpy).toHaveBeenCalledWith("mcp_1", {
 				tools: ["lookup_codex"],
@@ -753,7 +755,7 @@ describe("W3-M3 按需活体世界、多卡群聊与 MCP 服务管理（零首�
 			});
 		});
 
-		fireEvent.click(screen.getByTestId(`${NEXT_TESTIDS.mcpDeletePrefix}mcp_1`));
+		await clickWhenEnabled(`${NEXT_TESTIDS.mcpDeletePrefix}mcp_1`);
 		await waitFor(() => {
 			expect(deleteSpy).toHaveBeenCalledWith("mcp_1");
 		});

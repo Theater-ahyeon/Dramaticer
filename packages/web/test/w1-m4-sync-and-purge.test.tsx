@@ -123,6 +123,10 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 			expect(screen.getByTestId(NEXT_TESTIDS.syncStatus).textContent).toContain(
 				"最新序号 3",
 			);
+			expect(
+				(screen.getByTestId(NEXT_TESTIDS.syncExportBtn) as HTMLButtonElement)
+					.disabled,
+			).toBe(false);
 		});
 
 		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.syncPassphraseInput), {
@@ -131,29 +135,40 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.syncExportBtn));
 		await waitFor(() => {
 			expect(exportSpy).toHaveBeenCalledWith({ passphrase: "my-sync-pass" });
+			expect(
+				screen.getByTestId(NEXT_TESTIDS.syncSummaryBanner).textContent,
+			).toContain("已导出加密增量包");
+			expect(
+				(screen.getByTestId(NEXT_TESTIDS.syncExportBtn) as HTMLButtonElement)
+					.disabled,
+			).toBe(false);
 		});
 		expect(downloadSpy).toHaveBeenCalledWith(
 			"dramaticer-sync-delta-1-3.json",
 			JSON.stringify(envelope, null, 2),
 			"application/json;charset=utf-8",
 		);
-		expect(
-			screen.getByTestId(NEXT_TESTIDS.syncSummaryBanner).textContent,
-		).toContain("已导出加密增量包");
 
 		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.syncApplyJsonInput), {
 			target: { value: JSON.stringify(envelope) },
 		});
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.syncApplyBtn));
+		const applyBtn = screen.getByTestId(
+			NEXT_TESTIDS.syncApplyBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(applyBtn.disabled).toBe(false);
+		});
+		fireEvent.click(applyBtn);
 		await waitFor(() => {
 			expect(applySpy).toHaveBeenCalledWith({
 				passphrase: "my-sync-pass",
 				envelope,
 			});
+			expect(
+				screen.getByTestId(NEXT_TESTIDS.syncSummaryBanner).textContent,
+			).toContain("新增楼层 2 条");
+			expect(applyBtn.disabled).toBe(false);
 		});
-		expect(
-			screen.getByTestId(NEXT_TESTIDS.syncSummaryBanner).textContent,
-		).toContain("新增楼层 2 条");
 
 		// 模拟 409 重放冲突错误并验证显式冲突横幅
 		applySpy.mockRejectedValueOnce(
@@ -162,7 +177,7 @@ describe("W1-M4 Web 加密同步面板、彻底删除故事与撤回尾楼 UI", 
 				message: "检测到正在进行的重放会话",
 			}),
 		);
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.syncApplyBtn));
+		fireEvent.click(applyBtn);
 		await waitFor(() => {
 			expect(
 				screen.getByTestId(NEXT_TESTIDS.syncConflictBanner).textContent,

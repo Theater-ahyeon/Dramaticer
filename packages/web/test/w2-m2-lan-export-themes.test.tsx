@@ -170,7 +170,15 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			);
 		});
 
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanToggleBtn));
+		const clickWhenEnabled = async (testId: string) => {
+			const btn = (await screen.findByTestId(testId)) as HTMLButtonElement;
+			await waitFor(() => {
+				expect(btn.disabled).toBe(false);
+			});
+			fireEvent.click(btn);
+		};
+
+		await clickWhenEnabled(NEXT_TESTIDS.lanToggleBtn);
 		await waitFor(() => {
 			expect(enableSpy).toHaveBeenCalledTimes(1);
 			expect(
@@ -178,7 +186,7 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			).toContain("http://example.invalid:8787");
 		});
 
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanGenTokenBtn));
+		await clickWhenEnabled(NEXT_TESTIDS.lanGenTokenBtn);
 		await waitFor(() => {
 			expect(tokenSpy).toHaveBeenCalledTimes(1);
 			expect(screen.getByTestId(NEXT_TESTIDS.lanTokenCode).textContent).toBe(
@@ -189,14 +197,12 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			"/login?pair=",
 		);
 
-		fireEvent.click(
-			screen.getByTestId(`${NEXT_TESTIDS.lanRevokeSessionPrefix}sess-1`),
-		);
+		await clickWhenEnabled(`${NEXT_TESTIDS.lanRevokeSessionPrefix}sess-1`);
 		await waitFor(() => {
 			expect(revokeSpy).toHaveBeenCalledWith("sess-1");
 		});
 
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.lanToggleBtn));
+		await clickWhenEnabled(NEXT_TESTIDS.lanToggleBtn);
 		await waitFor(() => {
 			expect(disableSpy).toHaveBeenCalledTimes(1);
 		});
@@ -289,13 +295,20 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			</ToastProvider>,
 		);
 
-		fireEvent.click(
+		const exportBtn = () =>
 			screen.getByTestId(
 				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-			),
-		);
+			) as HTMLButtonElement;
+		const openExportMenu = async () => {
+			await waitFor(() => {
+				expect(exportBtn().disabled).toBe(false);
+			});
+			fireEvent.click(exportBtn());
+		};
+
+		await openExportMenu();
 		fireEvent.click(
-			screen.getByTestId(
+			await screen.findByTestId(
 				`${NEXT_TESTIDS.shelfStoryExportPngPrefix}${story.id}`,
 			),
 		);
@@ -304,13 +317,9 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			expect(clickedDownloads.at(-1)).toBe("雾港.png");
 		});
 
+		await openExportMenu();
 		fireEvent.click(
-			screen.getByTestId(
-				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-			),
-		);
-		fireEvent.click(
-			screen.getByTestId(
+			await screen.findByTestId(
 				`${NEXT_TESTIDS.shelfStoryExportCharxPrefix}${story.id}`,
 			),
 		);
@@ -319,13 +328,9 @@ describe("W2-M2 局域网配对卡片、故事卡导出菜单、纸墨阅读主�
 			expect(clickedDownloads.at(-1)).toBe("雾港.charx");
 		});
 
+		await openExportMenu();
 		fireEvent.click(
-			screen.getByTestId(
-				`${NEXT_TESTIDS.shelfStoryExportBtnPrefix}${story.id}`,
-			),
-		);
-		fireEvent.click(
-			screen.getByTestId(
+			await screen.findByTestId(
 				`${NEXT_TESTIDS.shelfStoryExportZipPrefix}${story.id}`,
 			),
 		);

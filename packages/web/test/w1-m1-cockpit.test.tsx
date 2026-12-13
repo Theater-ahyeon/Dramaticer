@@ -367,7 +367,13 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			});
 		});
 
-		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.capsulePresetApplyBtn));
+		const presetApplyBtn = screen.getByTestId(
+			NEXT_TESTIDS.capsulePresetApplyBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(presetApplyBtn.disabled).toBe(false);
+		});
+		fireEvent.click(presetApplyBtn);
 		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledWith("s-1", {
 				preset: SAMPLE_PRESET_DETAIL.rawJson,
@@ -685,17 +691,25 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			</ToastProvider>,
 		);
 
-		fireEvent.click(
-			await screen.findByTestId(NEXT_TESTIDS.workbenchPresetApplyBtn),
-		);
+		const workbenchPresetBtn = (await screen.findByTestId(
+			NEXT_TESTIDS.workbenchPresetApplyBtn,
+		)) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(workbenchPresetBtn.disabled).toBe(false);
+		});
+		fireEvent.click(workbenchPresetBtn);
 		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledTimes(1);
 			expect(getSettingsSpy).toHaveBeenCalledWith("s-1");
 		});
 
-		fireEvent.click(
-			screen.getByTestId(NEXT_TESTIDS.workbenchQuickReplyBindBtn),
-		);
+		const workbenchQrBindBtn = screen.getByTestId(
+			NEXT_TESTIDS.workbenchQuickReplyBindBtn,
+		) as HTMLButtonElement;
+		await waitFor(() => {
+			expect(workbenchQrBindBtn.disabled).toBe(false);
+		});
+		fireEvent.click(workbenchQrBindBtn);
 		await waitFor(() => {
 			expect(updateQrSpy).toHaveBeenCalledWith("qr-global", {
 				scope: "story",
@@ -762,6 +776,11 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		vi.spyOn(studioApi, "listStories").mockResolvedValue(stories);
 		vi.spyOn(studioApi, "listPresets").mockResolvedValue(SAMPLE_PRESETS);
 		vi.spyOn(studioApi, "getPreset").mockResolvedValue(SAMPLE_PRESET_DETAIL);
+		vi.spyOn(studioApi, "listQuickReplies").mockResolvedValue(
+			SAMPLE_QUICK_REPLIES,
+		);
+		vi.spyOn(studioApi, "listLoreLibraries").mockResolvedValue(loreRes);
+		vi.spyOn(studioApi, "listTextTransforms").mockResolvedValue(transformRes);
 		const applyPresetSpy = vi
 			.spyOn(studioApi, "applyStoryPreset")
 			.mockResolvedValue(SAMPLE_PRESET_APPLY_RESULT);
@@ -805,8 +824,18 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 			return el;
 		};
 
+		const clickEnabledBindBtn = async () => {
+			const btn = (await screen.findByTestId(
+				"studio-bind-story-btn",
+			)) as HTMLButtonElement;
+			await waitFor(() => {
+				expect(btn.disabled).toBe(false);
+			});
+			fireEvent.click(btn);
+		};
+
 		fireEvent.click(firstItem());
-		fireEvent.click(await screen.findByTestId("studio-bind-story-btn"));
+		await clickEnabledBindBtn();
 		await waitFor(() => {
 			expect(applyPresetSpy).toHaveBeenCalledWith(
 				"s-1",
@@ -817,7 +846,7 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		view.rerender(wrap(<QuickRepliesStudio />));
 		expect(screen.getByTestId("studio-scope-filter")).toBeTruthy();
 		fireEvent.click(firstItem());
-		fireEvent.click(await screen.findByTestId("studio-bind-story-btn"));
+		await clickEnabledBindBtn();
 		await waitFor(() => {
 			expect(updateQrSpy).toHaveBeenCalledWith(
 				"qr-global",
@@ -831,7 +860,7 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 
 		view.rerender(wrap(<LoreLibrariesStudio />));
 		fireEvent.click(firstItem());
-		fireEvent.click(await screen.findByTestId("studio-bind-story-btn"));
+		await clickEnabledBindBtn();
 		await waitFor(() => {
 			expect(bindLoreSpy).toHaveBeenCalledWith("s-1", {
 				libraryId: "lore-1",
@@ -843,7 +872,7 @@ describe("W1-M1 30秒开玩驾驶舱与工作室故事绑定", () => {
 		view.rerender(wrap(<TextTransformsStudio />));
 		expect(screen.getByTestId("studio-scope-filter")).toBeTruthy();
 		fireEvent.click(firstItem());
-		fireEvent.click(await screen.findByTestId("studio-bind-story-btn"));
+		await clickEnabledBindBtn();
 		await waitFor(() => {
 			expect(updateTransformSpy).toHaveBeenCalledWith("tr-1", {
 				disabled: false,
