@@ -78,7 +78,14 @@ describe("SQLite 表分类与故事包覆盖", () => {
 		const tempRoot = mkdtempSync(
 			join(import.meta.dirname, ".tmp-class-failclosed-"),
 		);
-		onTestFinished(() => rmSync(tempRoot, { recursive: true, force: true }));
+		onTestFinished(() =>
+			rmSync(tempRoot, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 
 		const missingJsonFailures: string[] = [];
 		mod.auditSqliteTableClassification(tempRoot, (code, msg) =>
@@ -127,7 +134,14 @@ describe("SQLite 表分类与故事包覆盖", () => {
 		const mediaDir = mkdtempSync(
 			join(import.meta.dirname, ".tmp-table-class-"),
 		);
-		onTestFinished(() => rmSync(mediaDir, { recursive: true, force: true }));
+		onTestFinished(() =>
+			rmSync(mediaDir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const blob = source.putMediaBlob({
 			content: new Uint8Array([1, 3, 5, 7]),
 			mimeType: "image/png",

@@ -12,7 +12,14 @@ import { startServer } from "../src/index.js";
 
 function tempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "dramaticer-w1-m2-diag-"));
-	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	onTestFinished(() =>
+		rmSync(dir, {
+			recursive: true,
+			force: true,
+			maxRetries: 6,
+			retryDelay: 50,
+		}),
+	);
 	return dir;
 }
 

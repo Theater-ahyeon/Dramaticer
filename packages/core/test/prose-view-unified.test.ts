@@ -327,7 +327,12 @@ describe("D10 台账路径指南插件注册钩子与 ST 词汇棘轮 fail-close
 			expect(empty.failures.length).toBeGreaterThan(0);
 			expect(empty.failures[0]).toContain("不含任何源码文件");
 		} finally {
-			rmSync(tmp, { recursive: true, force: true });
+			rmSync(tmp, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			});
 		}
 	});
 });

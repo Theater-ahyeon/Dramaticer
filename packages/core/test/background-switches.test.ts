@@ -19,7 +19,12 @@ function openStory(): StoryStore {
 	const store = StoryStore.open(join(dir, "story.db"));
 	onTestFinished(() => {
 		store.close();
-		rmSync(dirname(join(dir, "story.db")), { recursive: true, force: true });
+		rmSync(dirname(join(dir, "story.db")), {
+			recursive: true,
+			force: true,
+			maxRetries: 6,
+			retryDelay: 50,
+		});
 	});
 	store.createStory({ id: "s1", title: "山门" });
 	return store;

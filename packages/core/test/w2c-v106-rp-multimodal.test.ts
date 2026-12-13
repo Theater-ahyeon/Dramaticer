@@ -302,7 +302,12 @@ describe("W2-C v106 迁移、空库基线一致、回滚与 StoryPack 往返", (
 
 		const mediaDir = mkdtempSync(join(tmpdir(), "dramaticer-pack-media-"));
 		onTestFinished(() => {
-			rmSync(mediaDir, { recursive: true, force: true });
+			rmSync(mediaDir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			});
 		});
 		const exported = exportStoryPack(srcStore, "s-pack", {
 			imagesMediaDir: mediaDir,

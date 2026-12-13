@@ -307,6 +307,19 @@ const rebuilt = { role: message.role, content };
 		expect(
 			rTestId.failures.some((f: string) => f.includes("next-mcp-server-")),
 		).toBe(true);
+
+		// 12. 测试清理 rmSync 缺少 maxRetries（Windows SQLite 句柄释放易 EBUSY）
+		const badRm = createCleanFixtureRoot();
+		writeFixtureFile(
+			badRm,
+			"packages/core/test/cleanup.test.ts",
+			`import { rmSync } from "node:fs";\nexport const clean = (d: string) => ${"rm"}Sync(d, { recursive: true, force: true });\n`,
+		);
+		const rRm = checkAgentHygiene(badRm);
+		expect(rRm.ok).toBe(false);
+		expect(rRm.failures.some((f: string) => f.includes("maxRetries"))).toBe(
+			true,
+		);
 	});
 
 	it("真实仓库全量通过 Agent 卫生与实验防回归门禁", () => {

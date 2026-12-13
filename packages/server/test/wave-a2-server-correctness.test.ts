@@ -87,7 +87,14 @@ function fakeStreamingClient(replyText: string): LlmStreamingClient {
 describe("Wave A2 Server：API 密钥热重载、启动恢复调度、/api/system/active-tasks 与 endpoint_caps 持久化", () => {
 	it("POST /api/channels/keys 更新密钥后无需重启，下一轮立即使用新密钥", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-a2-key-reload-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const channelsPath = path.join(dir, "channels.yaml");
 		const envFile = path.join(dir, ".env");
 		writeFileSync(
@@ -180,7 +187,14 @@ roles:
 
 	it("startServer 启动后自动调度恢复的 pending 后台任务", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-a2-recover-jobs-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const dbPath = path.join(dir, "story.db");
 		const channelsPath = path.join(dir, "channels.yaml");
 		writeFileSync(
@@ -256,7 +270,14 @@ roles:
 
 	it("GET /api/system/active-tasks 鉴权、绕过 Cookie 与返回内存活跃计数（不扫描 images/）", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-a2-active-tasks-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const mediaDir = path.join(dir, "images");
 		mkdirSync(mediaDir, { recursive: true });
 		const shutdownToken = "local-shutdown-token-1234567890abcdef";
@@ -324,7 +345,14 @@ roles:
 		const dir = mkdtempSync(
 			path.join(tmpdir(), "dramaticer-a2-endpoint-caps-"),
 		);
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const dbPath = path.join(dir, "story.db");
 
 		const s1 = await startServer({

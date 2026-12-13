@@ -33,7 +33,13 @@ function makeTempDir(prefix: string): string {
 afterEach(() => {
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
-		if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+		if (dir !== undefined)
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			});
 	}
 });
 

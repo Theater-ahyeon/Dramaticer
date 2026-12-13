@@ -23,7 +23,12 @@ afterEach(() => {
 	while (tempDirs.length > 0) {
 		const dir = tempDirs.pop();
 		if (dir !== undefined) {
-			rmSync(dir, { recursive: true, force: true });
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			});
 		}
 	}
 });

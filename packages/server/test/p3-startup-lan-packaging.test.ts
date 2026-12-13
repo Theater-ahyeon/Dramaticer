@@ -30,7 +30,14 @@ afterEach(async () => {
 describe("Phase 3：服务端冷启动懒加载、局域网物理网卡优先、Cookie 加固与 PWA 静态缓存", () => {
 	it("startServer 仅轻量校验 docs 目录而不提前解析/构建 trigram 索引", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-p3-lazy-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const docsDir = path.join(dir, "docs");
 		mkdirSync(docsDir, { recursive: true });
 		writeFileSync(path.join(docsDir, "DESIGN.md"), "# 设计\n\n测试文档。\n");
@@ -91,7 +98,14 @@ describe("Phase 3：服务端冷启动懒加载、局域网物理网卡优先、
 
 	it("/api/lan/pair 下发带 Max-Age 的持久 Cookie，反代 HTTPS 时自动附带 Secure", async () => {
 		const dir = mkdtempSync(path.join(tmpdir(), "dramaticer-p3-lan-cookie-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const running = await startServer({
 			dbPath: path.join(dir, "story.db"),
 			webRoot: dir,

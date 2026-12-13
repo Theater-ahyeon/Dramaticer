@@ -66,6 +66,7 @@ const PARTIAL_TURN_BUSY_CHECK_RE =
 	/\bturns\.(?:isActive|isStoryLocked)\s*\(/g;
 const RAW_NEXT_TESTID_RE =
 	/\bdata-testid\s*=\s*(?:["'](next-[a-z0-9-]+)["']|\{\s*`(next-[a-z0-9-]+))/g;
+const TEST_RMSYNC_CALL_RE = /\brmSync\s*\(([^;]{0,240})\)/g;
 
 function walkFiles(dir, pattern, out = []) {
 	if (!existsSync(dir)) return out;
@@ -422,9 +423,19 @@ function checkMiniDomAndTestEscapeRatchets(root, failures) {
 	const allPackageTests = walkFiles(packagesDir, TEST_FILE_RE);
 	let testTypeEscapeCount = 0;
 	for (const full of allPackageTests) {
+		const rel = toPosixRel(root, full);
 		const text = readFileSync(full, "utf8");
 		const matches = text.match(TEST_TYPE_ESCAPE_RE);
 		if (matches) testTypeEscapeCount += matches.length;
+		for (const match of text.matchAll(TEST_RMSYNC_CALL_RE)) {
+			const args = match[1] ?? "";
+			if (!/\bmaxRetries\b/.test(args)) {
+				const line = text.slice(0, match.index ?? 0).split(/\r?\n/).length;
+				failures.push(
+					`${rel}:${line} 调用 rmSync 缺少 maxRetries（Windows SQLite 句柄释放易 EBUSY/EPERM）；请改为 { recursive: true, force: true, maxRetries: 6, retryDelay: 50 }`,
+				);
+			}
+		}
 	}
 	if (testTypeEscapeCount > TEST_TYPE_ESCAPE_CEILING) {
 		failures.push(

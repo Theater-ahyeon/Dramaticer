@@ -6,7 +6,14 @@ import { type RunningServer, startServer } from "../src/index.js";
 
 async function startTtsServer(): Promise<RunningServer> {
 	const dir = mkdtempSync(join(import.meta.dirname, ".tmp-tts-"));
-	onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+	onTestFinished(() =>
+		rmSync(dir, {
+			recursive: true,
+			force: true,
+			maxRetries: 6,
+			retryDelay: 50,
+		}),
+	);
 	const running = await startServer({
 		dbPath: join(dir, "story.db"),
 		webRoot: dir,

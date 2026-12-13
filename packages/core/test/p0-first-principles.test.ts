@@ -43,7 +43,12 @@ import { openTempStore } from "./temp-store.js";
 function makeTempDiskDb(): string {
 	const dir = mkdtempSync(join(tmpdir(), "dramaticer-p0-"));
 	onTestFinished(() => {
-		rmSync(dir, { recursive: true, force: true });
+		rmSync(dir, {
+			recursive: true,
+			force: true,
+			maxRetries: 6,
+			retryDelay: 50,
+		});
 	});
 	return join(dir, "story.db");
 }

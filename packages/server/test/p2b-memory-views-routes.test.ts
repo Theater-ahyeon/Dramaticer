@@ -27,7 +27,14 @@ afterEach(async () => {
 describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插件持久化", () => {
 	it("4 个派生视图路由返回正确结构且校验缺失参数", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "dramaticer-p2b-routes-"));
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 		const started = await startServer({
 			dbPath: join(dir, "story.db"),
 			webRoot: null,
@@ -172,7 +179,14 @@ describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插
 	it("全局插件开关持久化至 SQLite app_kv 并自动迁入旧版 .plugins.json", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dramaticer-p2b-appkv-"));
 		const dbPath = join(dir, "story.db");
-		cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+		cleanups.push(() =>
+			rmSync(dir, {
+				recursive: true,
+				force: true,
+				maxRetries: 6,
+				retryDelay: 50,
+			}),
+		);
 
 		// 模拟旧版单库旁边的 .plugins.json 文件
 		writeFileSync(
@@ -191,7 +205,11 @@ describe("Phase 2b：零 LLM 记忆派生视图路由与 SQLite app_kv 全局插
 		store1.close();
 
 		// 删掉旧 sidecar 后重新打开 SQLite，仍从 app_kv 读取最新值
-		rmSync(`${dbPath}.plugins.json`, { force: true });
+		rmSync(`${dbPath}.plugins.json`, {
+			force: true,
+			maxRetries: 6,
+			retryDelay: 50,
+		});
 		const store2 = StoryStore.open(dbPath);
 		expect(readGlobalPluginSettings(store2)["compat.st-importer"]).toBe(true);
 		store2.close();
