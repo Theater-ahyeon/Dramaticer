@@ -216,7 +216,20 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 		const disconnectSpy = vi.spyOn(ResizeObserver.prototype, "disconnect");
 		const addSpy = vi.spyOn(window, "addEventListener");
 		const removeSpy = vi.spyOn(window, "removeEventListener");
-		vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+		let currentScrollY = 0;
+		Object.defineProperty(window, "scrollY", {
+			get: () => currentScrollY,
+			configurable: true,
+		});
+		vi.spyOn(window, "scrollTo").mockImplementation(
+			(optionsOrX?: ScrollToOptions | number, y?: number) => {
+				if (typeof optionsOrX === "number") {
+					currentScrollY = y ?? 0;
+				} else if (optionsOrX && typeof optionsOrX.top === "number") {
+					currentScrollY = optionsOrX.top;
+				}
+			},
+		);
 
 		// 1. <= 80 楼不启用虚拟窗口
 		const smallNodes = makeNodes(5);
@@ -243,7 +256,8 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-300`),
 		).toBeNull();
 
-		// 3. 向下滚动更新窗口切片（happy-dom 无排版引擎，模拟视口顶部滚出 -18000px）
+		// 3. 向下滚动更新窗口切片（模拟浏览器窗口滚动至 scrollY = 18000px）
+		currentScrollY = 18_000;
 		const rectSpy = vi
 			.spyOn(viewport, "getBoundingClientRect")
 			.mockReturnValue(makeDomRect(-18_000));

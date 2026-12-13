@@ -3,17 +3,15 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-13（**`/correct` 系统性根除 6 类高频 Agent 重复误区**，每类独立精准提交 + 红相/变异实证）：
-  1. **服务端 409 冲突错误边界**（`f7c84d76`）：`routes-common.ts` 的 `toBadRequest` 统一保真 `isCasConflictError`/`isReplayConflictError` 为 HTTP 409；简化 4 处路由重复/脆弱 `instanceof` 分支；`AGY` 禁 `instanceof ReplayConflictError/CasConflictError` 并补 `routes-conflict-boundary.test.ts`。
-  2. **`TurnCoordinator` 四态并发互斥收口**（`c51c4c90` + TLC 同步 `d159ad5c`，42,365 状态 0 错）：`isStoryBusy`/`hasAnyActive`/`begin*` 统一覆盖 foreground/replay/correct/exclusiveLocks，新增 `hasActiveStoryTask`/`describeBusyConflict`/`abortAllStoryTasks`；清除 5 个路由手写局部判忙并加 `AGY` 门禁与 `turn-coordinator-mutual-exclusion.test.ts`。
-  3. **`StoryStore` 委托单一权威源**（`5693054d`，净删 340 行）：`STORY_STORE_DELEGATES`（`as const satisfies`）成为唯一源，`StoryStoreMethods` 派生自委托表，`CACHED_READ_METHODS`/`MUTATING_STORE_METHODS` 强类型为 `StoryStoreMethodName`（变异验证 `tsc` 拦截拼写错）。
-  4. **`NEXT_TESTIDS` 下沉中性层**（`64c97a18`）：移至 `packages/web/src/lib/testids.ts`（`shell/testids.ts` 再导出），消除 D2 边界导致的 `features/` 34 处硬编码（补齐 4 个漂移前缀），`AGY` 禁全仓手写 `data-testid="next-*"`。
-  5. **MiniDOM 测试底座完全收口**（`7aa00df2`，净删 2,682 行）：迁移剩余 13 个重复 `MiniNode/MiniDocument` 测试文件至 `helpers/mini-dom.ts`（顺带修复 `isConnected` 与 `getBoundingClientRect` 滚动偏移），`WEB_MINIDOM_CLASS_CEILING` 锁死为 `0`，`TEST_TYPE_ESCAPE_CEILING` 降至 `184`。
-  6. **Windows 测试清理重试门禁**（`22f38045`）：补齐 19 个测试文件共 26 处缺失 `maxRetries` 的 `rmSync` 调用，`AGY` 强制门禁归零。
-  7. **规则对照表**：在 `AGENTS.md` 新增「工程规则与机器强制对照表」，将每条规则与对应架构/类型/CI 强制执行器一一配对。
+- 2026-12-13（**终态直接构建 `WS-0` + Stage 1 四路并行引擎合龙并推送**）：
+  - **`WS-0`（`4f956da1`）**：全仓锁定 23 项 Stage-0 实证依赖（唯一 `zod@^4.6.7`，剔除 `drizzle-orm`）；切断 `web → core` 运行时值越界并补 `AGY` 门禁；修复 `encrypted-sync.ts` 同槽 max-HLC LWW、`pi-channel.ts` `onPayload`/Anthropic `stream()` 结构化输出、`turn-mode-compare.ts:373` `plan` 档静默退化；启用 `tsconfig.test.json` Phase A 接入 `typecheck` 并清理 10 处 `new URL`。
+  - **Stage 1 · Stream A（`031f83d8`，净删 6,456 行）**：落地 QuickJS-WASM Sync 沙箱（V8 32 MiB 页锁 + OOM 重建 + 256 KiB 栈锁 + 预加载 `ejs`/`lodash`）、`re2js` 无 ReDoS 正则引擎（禁 `LOOKBEHINDS` + CRLF/`m`/`y`/`v` 45ms 回退）、`st-ejs` 写盘修复与 `0.0.0.0` 局域网支持，物理删除 4,118 行 `st-helper-host` 死轨。
+  - **Stage 1 · Stream B（`624149b1`）**：落地 `marked` + `dompurify` + 按需 `highlight.js` + 增量流式排版、`@tanstack/react-virtual` + `vendor-prose`（`includeDependenciesRecursively: false`）、第 0 楼备用开场白 `‹1/N›`、末楼真原因重写、`Impersonate`、单故事顶栏隔离、剧场头像真名，及 `appearance.ts` 迁后端媒体库（零空 catch）。
+  - **Stage 1 · Stream C（`2ba9bbe1`）**：以官方 `@modelcontextprotocol/sdk` 交付 Tools/Resources/Prompts/Sampling 四原语 MCP 平台并接入回合循环（`core` 零 MCP SDK 依赖）；彻底接通 `text_transforms`、`lore_libraries` 与 `compute-profile` 三条安慰剂断头线。
+  - **Stage 1 · Stream D（`215bd191`）**：交付零手动加密自动 `SyncEngine`（WebDAV / `aws4fetch` S3 / LAN Peer + 409 退避 + 媒体懒同步）升级 `NextSyncPanel`；启用 Vitest `unit-web`（`happy-dom` + RTL）迁移 3 个最重前端测试，并接入默认 `pnpm run test`。
 
 ## 下一步
-- 观察远端 CI `check` 工作流运行结果，按需继续推进 P0 产品化任务（如正则管线接入、后台算力档位落盘等）。
+- 启动 **Stage 2 并行施工**：五大降维王牌界面（实时 KV-Cache 省钱徽章 / 二维台账矩阵 / 一键记忆手术刀 / 秘密认知矩阵 / `@xyflow/react` 时空树 DAG）+ Thin Surface Host 3-iframe 窗口化 + 完整 CharX v3/MVU v3 + 静态活线反安慰剂门禁 + 余量 MiniDOM 清零。
 
 ## 眼下要注意
-- 本地 Biome 校验继续使用 `pnpm exec biome check packages/ .agents/ apps/`；根目录历史未跟踪文件均未触碰。
+- `pnpm run test` 现同时覆盖 `--project unit --project unit-web`；本地 Biome 校验继续使用 `pnpm exec biome check packages/ .agents/ apps/ vitest.config.ts`。

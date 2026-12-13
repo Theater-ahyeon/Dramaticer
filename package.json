@@ -16,7 +16,7 @@
 		"invariants": "node scripts/check-invariants.mjs",
 		"typecheck": "tsc -b && pnpm --filter @dramaticer/web typecheck && tsc -p tsconfig.test.json --noEmit",
 		"lint": "biome check .",
-		"test": "vitest run --project unit",
+		"test": "vitest run --project unit --project unit-web",
 		"test:eval": "vitest run --project eval",
 		"test:all": "vitest run",
 		"build": "tsc -b && pnpm --filter @dramaticer/web build",
