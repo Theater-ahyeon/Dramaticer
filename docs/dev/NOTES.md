@@ -8,8 +8,7 @@
 - 门禁：`pnpm check`（单元测试只跑 vitest 的 `unit` 项目）。评测、裁判、试玩与门槛判定的测试在 `eval` 项目：`pnpm test:eval`；全部：`pnpm test:all`。名单在根目录 `vitest.config.ts` 的 `evalTests`，新增评测测试要加进去；兼容插件的 `*-coexist` 是插件验收（I15），留在 `unit`。
 - CI：`.github/workflows/check.yml` 在 push 与 PR 到 `main` 时于 Ubuntu 上跑 `pnpm check`。
 - 早期一次性脚本（F0、R1、R2、R5）在 `scripts/archive/`，不再有 `package.json` 命令名。
-- 全量 e2e：`pnpm e2e`（会先构建 server 与 web；跑两个项目）。
-- 走查截图：`cd packages/web && npx playwright test -c .walk/walk.config.ts`（`.walk/` 不入库，vitest 已排除；截图落在 `.devloop/scratch/walk/`）。界面工单验收前重拍并逐张看。
+- 全量 e2e：`pnpm e2e`（会先构建 server 与 web；跑两个项目）。真机/界面验证入口见 `.agents/skills/verify-dramaticer/SKILL.md`。
 - 渠道向导接口：`POST /api/channels/keys` 把密钥写进服务端启动时读的 `.env`（`ServerChannelsOptions.envFile`）并立即生效，响应不回传值；`POST /api/channels/models` 用已保存的密钥取 `/models`。没有 `channels.yaml` 时服务照常启动，`GET /api/channels` 返回空视图，首次 `PUT` 创建文件。
 - 蓝图结构与存储目标测试：`pnpm exec vitest run packages/core/test/story-blueprint.test.ts`。
 - 蓝图剧透、默认蓝图与剧透设置目标测试：`pnpm exec vitest run packages/core/test/blueprint-spoilers.test.ts`。
@@ -135,7 +134,6 @@
 - 渠道读取不返回密钥值；`propose_channels_change` 四个段必须给全。压缩记录只追加。
 - web 源码不能 import `@dramaticer/core` 的运行时值（会把 `better-sqlite3` 与 `node:*` 打进前端包导致整页白屏），类型导入可以；助手类型从 `@dramaticer/protocol` 取。
 - 上下文排布的设置只对内置默认模板生效；模板表单的 `SLOT_CHOICES` 必须覆盖 `CONTEXT_SLOT_NAMES` 的全部槽位。
-- 手机底栏 7 项（书架、故事、记忆、大纲、设定、设置、全局）；增删导航时同步改 `v4.css` 里 `.navs .ind` 的 `calc(100% / 7)` 与 `v4-shell.spec.ts` 的数量。
 - 深度的故事数据文件树由 `tools/workspace-tools.ts` 从存储现算，故事文件只读；只有 `草稿.md` 能写与打补丁。新增文件要同时出现在 `listWorkspacePaths` 与 `readWorkspaceFile`，路径改动要同步 `web/src/chat/deep-turn.ts` 的工具文字。
 
 ## 架构门禁与棘轮（2026-12-03 起，p0a-kernel/01）
@@ -179,25 +177,9 @@
 
 - 出处放宽（memory-v5/05）：所有引文核对用 `quoteMatches`（去标点包含，或相邻两字重合 ≥ 60%），对不上照样写入；后台写入只因「与玩家锁定的事实冲突」「让未知情者知道了秘密」两种原因被拒（后者：knowledge 写入的引文在原文里对不上）。
 
-## 新界面的视觉层（2026-11-16 起）
+## 新界面的视觉层（NextShell 现状）
 
-- 2026-11-19 起（ADR-0162、`ui-lite`）：没有 three.js 场景、指针光、卡片倾斜与开场动画，也不打包字体；`stage.pulse` / `setWriting` 保留为空操作级别的接口，页面可以照常调用。下面关于三维背景的旧条目已过时，以 `.scratch/ui-lite/spec.md` 为准。
-- 2026-11-19 起（ui-lite/02）设计系统是「纸与墨」：`v4.css` 开头的 `html:root` 定义颜色（`--bg`、`--sheet`、`--raise`、`--field`、`--ink`、`--muted`、`--line`、`--line-strong`、`--cinnabar*`）、字号（`--t-*`、`--lh-*`）、间距（`--s-*`）、圆角（`--r-*`）与 `--dur`。`--gold*`、`--teal` 等旧名只是别名，新样式直接用新名字。改颜色要同时改两处暗色定义（媒体查询与 `data-theme="dark"`），`packages/web/test/design-tokens.test.ts` 会比对两处并检查 WCAG AA 对比度、没有 `backdrop-filter`、CSS 压缩后 ≤ 40 KB。朱砂只给主操作、当前位置与导演的痕迹；不用玻璃模糊、装饰渐变和入场动画。下面关于玻璃、入场动画的旧条目已过时。
-- 主题由 `stage.ts` 的 `setTheme` 设置，导航栏按钮与设置页「外观」通过 `onThemeChange` 同步；手机上导航栏没有主题按钮，只能在设置页改。
-- 故事页手机布局（ui-lite/03）：停靠栏是 `.dockwrap` 底部抽屉（`.dockbtn` 打开，拉手 `.dockclose`、遮罩或 Esc 收起），抽屉打开或输入框聚焦时隐藏底部导航——`.inner` 带 view-transition-name，是独立的层叠上下文，里面的 z-index 盖不过导航。输入台 `.cmp` 在鼠标按下时阻止按钮抢焦点：否则手机上点按钮会让输入框失焦、导航弹回、输入台跳动，点击落空。e2e 在手机项目里要先 `openDock` 再操作停靠栏；改了样式跑单个 e2e 前先 `pnpm --filter @dramaticer/web build`，Playwright 用的是 dist。
-- 数字一律用 `.num`（界面字体 + `tabular-nums`）；`--f-data` 等宽字体只给代码与 `.kbd`，配中文时字距会散。就地编辑的空状态用 `Editable` 的 `placeholder`（`data-placeholder` + `:empty::before`），不要把「（点这里写）」当成值传进去。
-- 体积预算由 `packages/web/scripts/budget.mjs` 在 `pnpm e2e` 构建后检查（首屏 JS ≤ 200 KB、CSS ≤ 40 KB gzip、无字体文件），不在 `pnpm check` 里。新加大依赖或页面时先跑 `node scripts/budget.mjs`；按需分包（`import()`）不算首屏。e2e 的数据库是共享的，书架上「继续上次」可能是别的用例的故事，按链接地址找自己的故事。
-- 页面只通过 `v4/stage.ts` 跟背景打交道：`stage.pulse()` 让海面荡一圈光，`stage.setWriting()` 表示正在写。背景（`scene.ts`）读这些状态，不反过来依赖页面。
-- 站内跳转用 `ui.tsx` 的 `TLink` 或 `travel()` 才有转场；普通 `Link` 也能用，只是直接换页。路由更新走 React 的 transition，所以 `travel` 要等 `Shell` 的 layout effect 调 `routeCommitted()` 才让浏览器拍新画面。
-- 2026-11-19 起（ui-lite/05）没有 `styles.css`：旧面板样式在 `v4/panels.css`，由 `v4.css` 开头 `@import`，面板规则在前、v4 在后；面板里不要写死颜色（`design-tokens.test.ts` 会查）。下面一条的文件名已过时，顺序原则不变。
-- 样式的先后顺序是定死的：`main.tsx` 先引 `styles.css`，再引 `App`（带进 `v4.css`）。`v4.css` 里有全局的 `button`、`input` 基础样式和工具页的覆盖规则，顺序反了旧规则会盖回来。颜色变量写在 `html:root` 上，旧页面的 `--surface`、`--text` 等也在这里接到新变量。
-- 带 `backdrop-filter` 的玻璃面板不要加三维变换（`perspective`、`rotateX/Y`），否则模糊会失效；要倾斜就只倾斜里面的图。
-- 场景的着色器直接输出显示用的颜色，`scene.ts` 里关了 three 的色彩管理；天空和水面的倒影共用 `skyColor`，改天空要两边一起看。机器带不动时场景会自己降渲染分辨率。
-- 新页面都在 `v4/`（ui-v2/05 起没有 `v4/panels/` 与 `StoryTool`）：主页面是 `v4/*.tsx`；从旧面板留下来复用的组件也在 `v4/`——`AdvancedSettings`（本故事设置的「高级」分页）、`ImageSettings`（`storyId` 为 null 时是全局设置里的生图后端与 workflow，否则是设定页的视觉档案）、`ImportInto`（设定页里展开的导入）、`ChannelsAdvanced`。旧面板的样式仍在 `v4/panels.css`。目录不要命名为 `tools/`，biome 的忽略规则会跳过它。
-- 承载内容的大块统一用「玻璃面板」那组选择器；新加页面的容器要加进去，否则文字直接落在动的背景上。
-- 系统设了「减少动效」时：背景不跑循环，只在换页时重画；转场和入场动画关闭。新加动效要守这一条。
-- 给新界面截图：起 `node e2e/serve.mjs`，用 Playwright 的 chromium 加 `--enable-unsafe-swiftshader` 才有 WebGL。
-- 上下文条目跳到修改处的约定：设定用 `lore?entry=<id>` 展开条目，百科用 `memory?tab=wiki&page=<id>` 选中页面，状态、时间线、偏好用 `focus=<target>` 标出那一行，原文与场次用 `play?node=<nodeId>` 翻到那一楼。目标页只读这些查询参数，不改数据的存放方式。
+- 旧 `v4/`、`v4.css`、`three.js`、`styles.css` 与 `.walk/` 已全面下线；现行纸与墨壳层位于 `packages/web/src/shell/`，所有交互地标统一从 `packages/web/src/shell/testids.ts`（`NEXT_TESTIDS`）引用，体积与样式护栏由 `packages/web/scripts/budget.mjs` 与 `packages/web/test/design-tokens.test.ts` 检查。
 
 ## 开场（2026-11-23 起，ui-v2/03）
 
@@ -344,9 +326,6 @@
 - 插图菜单在 `v4/FloorImages.tsx`：重绘（换 seed）、改提示词后重绘（内联提示词与负面）、换模板、删除；failed 另加重试。助手楼层操作区（`.flr-acts`，带 `data-node-id`）加「画这一幕」，未选 workflow 或关闭生图时给提示与故事设置链接。
 - e2e `v5-image-inline.spec.ts`（桌面/手机：段落位置、三种重绘、删除不改原文、手动画这一幕）；假 ComfyUI 把正向提示词编进图片宽度，测试据此确认后端收到的就是玩家改过的文本。走查脚本 `.walk/walk18.spec.ts`。
 
-## 界面文案（2026-11-27 起，ui-v2/06）
+## 界面文案
 
-- 文案对照表在 `docs/proposals/v5.md` §8.3；界面只用人话和标准软件术语，不写解释架构的句子，不用「它」指代模型。
-- 档位界面字是「轻量 / 标准 / 完整」（存储值仍是 `lite / standard / immersive`）；思考是「关闭 / 低 / 高」（`off / low / high`）；剧情线状态是「进行中 / 已偏离 / 已达成」；识别不出类型的条目叫「未分类」。`GLOSSARY.md` 与界面同步，改词要同时改两处。
-- 后台失败条在 `v4/BackgroundNotice.tsx`：标题是「后台任务连续失败 N 次」，按钮「检查渠道」跳到全局设置 `/settings`；故事下没有 `/channels` 路由。
-- 文案改动会打击以文字定位的 e2e（`v4-prefs`、`v4-outline`、`background-notice`、`import-audit` 等），改完先全局搜索旧词；走查脚本 `.walk/walk19.spec.ts` 覆盖书架、故事、记忆、走向、设定、设置、全局设置、检视器、404 与后台失败条。
+- 界面文案唯一命名来源见 `GLOSSARY.md`（不写架构术语，不用「它」指代模型）；档位界面字「轻量 / 标准 / 完整」（存储值 `lite / standard / immersive`），思考「关闭 / 低 / 高」（`off / low / high`），剧情线状态「进行中 / 已偏离 / 已达成」，未识别类型「未分类」。改词同步更新 `GLOSSARY.md`。

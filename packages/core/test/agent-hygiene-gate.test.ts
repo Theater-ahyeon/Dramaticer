@@ -1,0 +1,191 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vitest";
+import {
+	HANDOFF_MAX_LINES,
+	checkAgentHygiene,
+} from "../../../scripts/check-agent-hygiene.mjs";
+
+function writeFixtureFile(root: string, relPath: string, content: string) {
+	const full = join(root, ...relPath.split("/"));
+	mkdirSync(join(full, ".."), { recursive: true });
+	writeFileSync(full, content, "utf8");
+}
+
+function createCleanFixtureRoot(): string {
+	const dir = mkdtempSync(join(tmpdir(), "dramaticer-agy-gate-"));
+	onTestFinished(() =>
+		rmSync(dir, { recursive: true, force: true, maxRetries: 5 }),
+	);
+	writeFixtureFile(dir, "docs/dev/HANDOFF.md", "# 交接\n- 一切正常\n");
+	writeFixtureFile(
+		dir,
+		"tools/devloop/session-prompt.md",
+		"严禁使用 `git add -A`，只精准 `git add <file>`。\n",
+	);
+	writeFixtureFile(
+		dir,
+		"GLOSSARY.md",
+		"| 工作台 | 记忆与状态 / 导演 / 时空 / 设定与写作 / 检视器 |\n",
+	);
+	writeFixtureFile(
+		dir,
+		"packages/web/src/shell/testids.ts",
+		'export const NEXT_TESTIDS = { playView: "next-play-view", floorPrefix: "next-floor-" } as const;\n',
+	);
+	writeFixtureFile(
+		dir,
+		".agents/skills/verify-dramaticer/features/README.md",
+		"- [Play](./play.md)\n",
+	);
+	writeFixtureFile(
+		dir,
+		".agents/skills/verify-dramaticer/features/play.md",
+		'Click `[data-testid="next-play-view"]` and `[data-testid="next-floor-1"]`.\n',
+	);
+	writeFixtureFile(
+		dir,
+		"packages/web/src/shell/NextPlay.tsx",
+		"export function NextPlay() { return null; }\n",
+	);
+	writeFixtureFile(
+		dir,
+		"packages/web/test/smoke.test.ts",
+		"export const ok = true;\n",
+	);
+	writeFixtureFile(
+		dir,
+		"packages/st-compat/src/st-content/regex.ts",
+		"export const ok = true;\n",
+	);
+	return dir;
+}
+
+describe("Agent 卫生与实验防回归机器门禁（check-agent-hygiene）", () => {
+	it("空目录必须 fail-closed，拒绝静默通过", () => {
+		const emptyRoot = mkdtempSync(join(tmpdir(), "dramaticer-agy-empty-"));
+		onTestFinished(() =>
+			rmSync(emptyRoot, { recursive: true, force: true, maxRetries: 5 }),
+		);
+		const result = checkAgentHygiene(emptyRoot);
+		expect(result.ok).toBe(false);
+		expect(result.failures.length).toBeGreaterThanOrEqual(6);
+		expect(result.failures.every((msg: string) => msg.includes("缺失"))).toBe(
+			true,
+		);
+	});
+
+	it("合成干净夹具全绿，每类违规变异均准确判红", () => {
+		const clean = createCleanFixtureRoot();
+		expect(checkAgentHygiene(clean).ok).toBe(true);
+
+		// 1. HANDOFF.md 超过 40 行
+		const longHandoff = createCleanFixtureRoot();
+		writeFixtureFile(
+			longHandoff,
+			"docs/dev/HANDOFF.md",
+			`${Array.from({ length: HANDOFF_MAX_LINES + 1 }, (_, i) => `line ${i + 1}`).join("\n")}\n`,
+		);
+		const rHandoff = checkAgentHygiene(longHandoff);
+		expect(rHandoff.ok).toBe(false);
+		expect(
+			rHandoff.failures.some((f: string) => f.includes("HANDOFF.md")),
+		).toBe(true);
+
+		// 2. session-prompt.md 出现未否定的 git add -A
+		const badSession = createCleanFixtureRoot();
+		writeFixtureFile(
+			badSession,
+			"tools/devloop/session-prompt.md",
+			"提交：`git add -A && git commit -m 'x'`\n",
+		);
+		const rSession = checkAgentHygiene(badSession);
+		expect(rSession.ok).toBe(false);
+		expect(
+			rSession.failures.some((f: string) => f.includes("session-prompt.md")),
+		).toBe(true);
+
+		// 3. Skill feature 漏索引 + 漂移 data-testid + TLC states 残留
+		const badSkill = createCleanFixtureRoot();
+		writeFixtureFile(
+			badSkill,
+			".agents/skills/verify-dramaticer/features/orphan.md",
+			'Click `[data-testid="next-nonexistent-btn"]`.\n',
+		);
+		writeFixtureFile(
+			badSkill,
+			".agents/skills/verify-replay-protocol/model/states/run/x.st",
+			"scratch",
+		);
+		const rSkill = checkAgentHygiene(badSkill);
+		expect(rSkill.ok).toBe(false);
+		expect(
+			rSkill.failures.some((f: string) =>
+				f.includes("未在 features/README.md 索引"),
+			),
+		).toBe(true);
+		expect(
+			rSkill.failures.some((f: string) => f.includes("next-nonexistent-btn")),
+		).toBe(true);
+		expect(
+			rSkill.failures.some((f: string) => f.includes("model/states/")),
+		).toBe(true);
+
+		// 4. packages/web/src 新增静默吞错 .catch(() => {})
+		const badCatch = createCleanFixtureRoot();
+		writeFixtureFile(
+			badCatch,
+			"packages/web/src/shell/NewComponent.tsx",
+			"export const run = (p: Promise<void>) => p.catch(() => {});\n",
+		);
+		const rCatch = checkAgentHygiene(badCatch);
+		expect(rCatch.ok).toBe(false);
+		expect(
+			rCatch.failures.some((f: string) => f.includes("新增静默吞错")),
+		).toBe(true);
+
+		// 5. ST Prompt 正则非穷尽三元 & 丢失附件重建
+		const badRegex = createCleanFixtureRoot();
+		writeFixtureFile(
+			badRegex,
+			"packages/st-compat/src/subplugins/card-sandbox.ts",
+			`const placement = message.role === "assistant" ? ST_REGEX_PLACEMENT.aiOutput : ST_REGEX_PLACEMENT.userInput;
+const rebuilt = { role: message.role, content };
+`,
+		);
+		const rRegex = checkAgentHygiene(badRegex);
+		expect(rRegex.ok).toBe(false);
+		expect(
+			rRegex.failures.some((f: string) =>
+				f.includes("resolveStPromptRegexPlacement"),
+			),
+		).toBe(true);
+		expect(
+			rRegex.failures.some((f: string) => f.includes("{ ...msg, content }")),
+		).toBe(true);
+
+		// 6. 移动端长按缺 onTouchCancel + 复活已退场组件
+		const badTouch = createCleanFixtureRoot();
+		writeFixtureFile(
+			badTouch,
+			"packages/web/src/shell/TouchCard.tsx",
+			'import { PanelStudio } from "../features/studios/PanelStudio.js";\nexport const x = () => { const t = setTimeout(() => {}, 450); return { onTouchStart: t, PanelStudio }; };\n',
+		);
+		const rTouch = checkAgentHygiene(badTouch);
+		expect(rTouch.ok).toBe(false);
+		expect(
+			rTouch.failures.some((f: string) => f.includes("onTouchCancel")),
+		).toBe(true);
+		expect(
+			rTouch.failures.some((f: string) => f.includes("已退场占位组件")),
+		).toBe(true);
+	});
+
+	it("真实仓库全量通过 Agent 卫生与实验防回归门禁", () => {
+		const repoRoot = join(import.meta.dirname, "../../..");
+		const result = checkAgentHygiene(repoRoot);
+		expect(result.failures).toEqual([]);
+		expect(result.ok).toBe(true);
+	});
+});

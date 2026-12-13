@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { isJsonObject } from "@dramaticer/core";
+import { type LlmMessage, isJsonObject } from "@dramaticer/core";
 import type { StRegexScript } from "../preset.js";
 import { type StMacroSubstitute, createStMacroEngine } from "./macros.js";
 import {
@@ -20,6 +20,28 @@ export const ST_REGEX_PLACEMENT = {
 
 export type StRegexPlacement =
 	(typeof ST_REGEX_PLACEMENT)[keyof typeof ST_REGEX_PLACEMENT];
+
+/**
+ * 将消息角色穷尽映射到酒馆 prompt 正则作用位置（编译期 `never` 守卫）：
+ * `system` / `tool` 绝不受 `userInput` / `aiOutput` 正则改写。
+ */
+export function resolveStPromptRegexPlacement(
+	role: LlmMessage["role"],
+): StRegexPlacement | null {
+	switch (role) {
+		case "assistant":
+			return ST_REGEX_PLACEMENT.aiOutput;
+		case "user":
+			return ST_REGEX_PLACEMENT.userInput;
+		case "system":
+		case "tool":
+			return null;
+		default: {
+			const exhaustive: never = role;
+			return exhaustive;
+		}
+	}
+}
 
 /** `substituteRegex` 的取值。 */
 export const ST_SUBSTITUTE_REGEX = {

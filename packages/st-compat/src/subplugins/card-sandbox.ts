@@ -12,8 +12,8 @@ import {
 } from "@dramaticer/core";
 import type { StRegexScript } from "../preset.js";
 import {
-	ST_REGEX_PLACEMENT,
 	applyStRegexScripts,
+	resolveStPromptRegexPlacement,
 } from "../st-content/regex.js";
 import {
 	type SandboxPromptPlan,
@@ -51,11 +51,8 @@ export function applyCardPromptRegexesToIR(
 	}
 	let changed = false;
 	const messages = baseMessages.map((message, index) => {
-		if (message.role === "tool") return message;
-		const placement =
-			message.role === "assistant"
-				? ST_REGEX_PLACEMENT.aiOutput
-				: ST_REGEX_PLACEMENT.userInput;
+		const placement = resolveStPromptRegexPlacement(message.role);
+		if (placement === null) return message;
 		const content = applyStRegexScripts(message.content, placement, {
 			scripts: promptScripts,
 			isPrompt: true,
@@ -65,7 +62,7 @@ export function applyCardPromptRegexesToIR(
 		});
 		if (content === message.content) return message;
 		changed = true;
-		return { role: message.role, content };
+		return { ...message, content };
 	});
 	return {
 		messages: changed ? Object.freeze(messages) : baseMessages,

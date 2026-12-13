@@ -11,15 +11,13 @@
 
 1. **读取**：`AGENTS.md` → `docs/dev/HANDOFF.md` → `.scratch/README.md` → `docs/dev/INBOX.md` → `git log --oneline -5` 与 `git status`。不通读 `TASKS.md`、`DECISIONS.md`、`LOG.md`。
 2. **门禁优先**：提示词显示门禁失败时，读取 `.devloop/gate.txt`，本会话只修门禁（`pnpm check` 复现、修好、提交）。
-3. **分拣 INBOX**：有未处理条目时，写成 `.scratch/<功能>/` 下的规格或工单（粗粒度完整切片，每功能 ≤ 8 张），更新 `.scratch/README.md`，条目移到「已处理」。
-4. **选工单**：按 `.scratch/README.md` 的推荐顺序，取第一张 `Status: ready-for-agent` 且 `Blocked by` 均已 `done` 的工单，改为 `Status: claimed` 并保存。全部被阻塞写 `NO_ACTIONABLE`；全部完成写 `ALL_DONE`。
-5. **实现与验证**：先核对现状再实现；过程中只跑相关测试，结束前跑一次 `pnpm check`，逐条勾选验收项。
-6. **收尾**（没做完也要执行）：
-   - 工单：做完改 `Status: done` 并在 `## Comments` 追加 `完成：<日期> <一句话>`；未做完保持 `claimed` 并写清剩余工作。
-   - 重写 `docs/dev/HANDOFF.md`（≤ 40 行），并在 `docs/dev/LOG.md` 末尾追加一行。
-   - 提交：`git add -A && git commit -m "<type>(<功能>/<工单号>): <描述>"`。
-7. **续做与提前收尾**：上下文宽裕（未被压缩、工具调用 < 60 次）可回到第 4 步继续，每会话最多 3 张。若上下文已被压缩或同一错误连续修 3 次仍失败，立即收尾并写 `PARTIAL`。
-8. **写结果文件** `.devloop/result.json`（格式：`{ "task": "ui/02", "status": "DONE", "summary": "一句话", "next": "ui/03" }`），给出一句话总结后结束。
+3. **分拣 INBOX 与选工单**：按 `docs/agents/issue-tracker.md` 流转 `.scratch/` 工单——分拣未处理需求（每功能 ≤ 8 张），取第一张 `Status: ready-for-agent` 且依赖均已 `done` 的工单改为 `claimed`；全部阻塞写 `NO_ACTIONABLE`，全部完成写 `ALL_DONE`。
+4. **实现与验证**：先核对现状再实现；过程中跑相关测试，结束前跑 `pnpm check`，逐条勾选验收项。
+5. **收尾**（没做完也要执行）：
+   - 按 `docs/agents/issue-tracker.md` 更新工单状态与 `## Comments`；重写 `docs/dev/HANDOFF.md`（≤ 40 行），并在 `docs/dev/LOG.md` 末尾追加一行。
+   - 精准提交：严禁使用 `git add -A` 或 `git add .`，逐个 `git add <file>` 本次改动文件后 `git commit -m "<type>(<功能>/<工单号>): <描述>"`。
+6. **续做与提前收尾**：上下文宽裕（未压缩、工具调用 < 60 次）可继续下一张（每会话最多 3 张）；若已压缩或同一错误连续修 3 次仍失败，立即收尾并写 `PARTIAL`。
+7. **写结果文件** `.devloop/result.json`（`{ "task": "ui/02", "status": "DONE", "summary": "一句话", "next": "ui/03" }`），一句总结后结束。
 
 ### `status` 取值
 

@@ -1,0 +1,370 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { pathToFileURL } from "node:url";
+
+/**
+ * Agent 指令一致性、技能自检与实验高频缺陷防回归门禁（AGY）：
+ * 将面向 Agent 的可机械判定规则与盲评高频缺陷下沉为运行前机器门禁，而非继续堆叠文字规则：
+ * 1. 文档自洽：`HANDOFF.md <= 40 行`、`session-prompt.md` 严禁 `git add -A/.`、`GLOSSARY.md` 无过时 6-tab 工作台描述；
+ * 2. Skill 完整性：`verify-dramaticer/features/*.md` 全量索引且 `data-testid` 与 `testids.ts` 零漂移；`verify-replay-protocol/model/states` 零残留；
+ * 3. 零新增静默吞错棘轮：`packages/web/src/**` 空 `.catch(() => {})/undefined/null` 只降不升；
+ * 4. ST Prompt 正则穷尽映射与字段保留守卫：禁止非穷尽 `role === "assistant" ? aiOutput : userInput` 三元及正则循环内丢失附件的 `{ role: msg.role, content }` 重建；
+ * 5. 移动端长按生命周期守卫：`packages/web/src/shell/**` 含 `onTouchStart` + `setTimeout` 必须配对 `onTouchCancel`；
+ * 6. 测试防拷贝与死组件防复活：`packages/web/test/**` `MiniNode/MiniDocument` 数量只降不升；禁止 `shell/` 引入已退场组件或 `apps/android/` 引用已删除 v4 选择器。
+ */
+
+export const HANDOFF_MAX_LINES = 40;
+export const WEB_MINIDOM_CLASS_CEILING = 30;
+
+/**
+ * 冻结的 `packages/web/src/**` 静默吞错（`.catch(() => {})` / `undefined` / `null`）基线（只降不升）。
+ */
+export const FROZEN_WEB_SILENT_CATCH_BASELINE = Object.freeze({
+	"packages/web/src/components/chat/FloorFrame.tsx": 1,
+	"packages/web/src/features/audio-bgm/bgm-engine.ts": 4,
+	"packages/web/src/features/canon/CanonShelfPanel.tsx": 1,
+	"packages/web/src/features/canon/useCanonCursor.ts": 1,
+	"packages/web/src/features/studios/studio-store.ts": 1,
+	"packages/web/src/features/visual-stage/VisualImageGenTab.tsx": 1,
+	"packages/web/src/features/visual-stage/VisualStageWorkbench.tsx": 1,
+	"packages/web/src/lib/resource-store.ts": 1,
+	"packages/web/src/main.tsx": 1,
+	"packages/web/src/sandbox/CardFrontendBanner.tsx": 1,
+	"packages/web/src/sandbox/StorySandboxHost.tsx": 6,
+	"packages/web/src/shell/NextLoginView.tsx": 1,
+	"packages/web/src/shell/NextPlayStageExtras.tsx": 2,
+	"packages/web/src/shell/NextSettingsModulesSection.tsx": 2,
+	"packages/web/src/shell/NextVisualStageSlot.tsx": 2,
+	"packages/web/src/shell/NextWorkbenchSlots.tsx": 1,
+	"packages/web/src/shell/useBranchReplay.ts": 1,
+	"packages/web/src/shell/usePlaySession.ts": 1,
+});
+
+const TS_FILE_RE = /\.tsx?$/;
+const SILENT_CATCH_RE =
+	/\.catch\(\s*\(\s*\)\s*=>\s*(?:\{\s*\}|undefined|null)\s*\)/g;
+const GIT_ADD_ALL_RE = /\bgit\s+add\s+(?:-A|--all|\.(?:\s|$|&&|;|`))/;
+const NEGATION_RE = /严禁|禁止|不得|never|do not|don't/i;
+const ST_NON_EXHAUSTIVE_TERNARY_RE =
+	/\.role\s*===\s*["']assistant["']\s*\?\s*ST_REGEX_PLACEMENT\.aiOutput\s*:\s*ST_REGEX_PLACEMENT\.userInput/;
+const LOSSY_REGEX_MSG_REBUILD_RE =
+	/\{\s*role:\s*(?:msg|message)\.role,\s*content(?:\s*:\s*updated)?\s*\}/;
+const MINIDOM_CLASS_RE = /\bclass\s+Mini(?:Node|Document)\b/g;
+
+function walkFiles(dir, pattern, out = []) {
+	if (!existsSync(dir)) return out;
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		if (entry.name === "node_modules" || entry.name === "dist") continue;
+		const full = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			walkFiles(full, pattern, out);
+		} else if (pattern.test(entry.name)) {
+			out.push(full);
+		}
+	}
+	out.sort();
+	return out;
+}
+
+function toPosixRel(root, fullPath) {
+	return relative(root, fullPath).split(sep).join("/");
+}
+
+function checkAgentDocs(root, failures) {
+	const handoffPath = join(root, "docs", "dev", "HANDOFF.md");
+	if (!existsSync(handoffPath)) {
+		failures.push("Agent 文档门禁被检文件缺失：docs/dev/HANDOFF.md");
+	} else {
+		const lines = readFileSync(handoffPath, "utf8").split(/\r?\n/);
+		const effectiveLines =
+			lines.length > 0 && lines[lines.length - 1] === ""
+				? lines.length - 1
+				: lines.length;
+		if (effectiveLines > HANDOFF_MAX_LINES) {
+			failures.push(
+				`docs/dev/HANDOFF.md 超出 ${HANDOFF_MAX_LINES} 行上限（实测 ${effectiveLines} 行）`,
+			);
+		}
+	}
+
+	const sessionPromptPath = join(root, "tools", "devloop", "session-prompt.md");
+	if (!existsSync(sessionPromptPath)) {
+		failures.push("Agent 文档门禁被检文件缺失：tools/devloop/session-prompt.md");
+	} else {
+		const lines = readFileSync(sessionPromptPath, "utf8").split(/\r?\n/);
+		for (let i = 0; i < lines.length; i += 1) {
+			const line = lines[i] ?? "";
+			if (GIT_ADD_ALL_RE.test(line) && !NEGATION_RE.test(line)) {
+				failures.push(
+					`tools/devloop/session-prompt.md:${i + 1} 含禁止的 "git add -A / ." 指令，与 AGENTS.md 精准提交规则冲突`,
+				);
+			}
+		}
+	}
+
+	const glossaryPath = join(root, "GLOSSARY.md");
+	if (!existsSync(glossaryPath)) {
+		failures.push("Agent 文档门禁被检文件缺失：GLOSSARY.md");
+	} else {
+		const glossaryText = readFileSync(glossaryPath, "utf8");
+		if (glossaryText.includes("设定与写作 / 检视器 / 助手")) {
+			failures.push(
+				"GLOSSARY.md 仍保留过时的 6-tab 工作台描述（助手已独立为抽屉，工作台为 5 签）",
+			);
+		}
+	}
+}
+
+function checkSkillIntegrity(root, failures) {
+	const testidsPath = join(
+		root,
+		"packages",
+		"web",
+		"src",
+		"shell",
+		"testids.ts",
+	);
+	const featuresDir = join(
+		root,
+		".agents",
+		"skills",
+		"verify-dramaticer",
+		"features",
+	);
+	const readmePath = join(featuresDir, "README.md");
+
+	if (!existsSync(testidsPath)) {
+		failures.push(
+			"Skill 完整性门禁被检文件缺失：packages/web/src/shell/testids.ts",
+		);
+		return;
+	}
+	if (!existsSync(readmePath)) {
+		failures.push(
+			"Skill 完整性门禁被检文件缺失：.agents/skills/verify-dramaticer/features/README.md",
+		);
+		return;
+	}
+
+	const testidsSrc = readFileSync(testidsPath, "utf8");
+	const exactIds = new Set();
+	const prefixIds = [];
+	for (const match of testidsSrc.matchAll(/:\s*"(next-[a-z0-9-]+)"/g)) {
+		const val = match[1];
+		if (!val) continue;
+		if (val.endsWith("-")) {
+			prefixIds.push(val);
+		} else {
+			exactIds.add(val);
+		}
+	}
+
+	const readmeText = readFileSync(readmePath, "utf8");
+	const featureFiles = readdirSync(featuresDir)
+		.filter((name) => name.endsWith(".md"))
+		.sort();
+
+	for (const name of featureFiles) {
+		if (name !== "README.md" && !readmeText.includes(name)) {
+			failures.push(
+				`.agents/skills/verify-dramaticer/features/${name} 未在 features/README.md 索引`,
+			);
+		}
+		const content = readFileSync(join(featuresDir, name), "utf8");
+		for (const match of content.matchAll(
+			/data-testid\s*[*^]?=\s*["']?(next-[a-z0-9-]+)/g,
+		)) {
+			const id = match[1];
+			if (!id) continue;
+			const valid =
+				exactIds.has(id) ||
+				prefixIds.some((prefix) => id.startsWith(prefix) || `${id}-` === prefix);
+			if (!valid) {
+				failures.push(
+					`.agents/skills/verify-dramaticer/features/${name} 引用了 testids.ts 中不存在的 data-testid "${id}"`,
+				);
+			}
+		}
+	}
+
+	const tlcStatesDir = join(
+		root,
+		".agents",
+		"skills",
+		"verify-replay-protocol",
+		"model",
+		"states",
+	);
+	if (existsSync(tlcStatesDir)) {
+		failures.push(
+			".agents/skills/verify-replay-protocol/model/states/ 存在未清理的 TLC 临时状态目录",
+		);
+	}
+}
+
+function checkWebSilentCatchRatchet(root, failures) {
+	const webSrcDir = join(root, "packages", "web", "src");
+	if (!existsSync(webSrcDir)) {
+		failures.push("静默吞错棘轮被检目录缺失：packages/web/src");
+		return 0;
+	}
+	const files = walkFiles(webSrcDir, TS_FILE_RE);
+	let total = 0;
+	for (const full of files) {
+		const rel = toPosixRel(root, full);
+		const text = readFileSync(full, "utf8");
+		const matches = text.match(SILENT_CATCH_RE);
+		const count = matches ? matches.length : 0;
+		if (count === 0) continue;
+		total += count;
+		const ceiling = FROZEN_WEB_SILENT_CATCH_BASELINE[rel];
+		if (ceiling === undefined) {
+			failures.push(
+				`${rel} 新增静默吞错 ".catch(() => {} / undefined / null)"（${count} 处）；请显式处理或上报错误`,
+			);
+		} else if (count > ceiling) {
+			failures.push(
+				`${rel} 静默吞错数量上涨（实测 ${count} > 冻结基线 ${ceiling}）；只允许下降`,
+			);
+		}
+	}
+	return total;
+}
+
+function checkStPromptRegexSafety(root, failures) {
+	const stSrcDir = join(root, "packages", "st-compat", "src");
+	if (!existsSync(stSrcDir)) {
+		failures.push("ST 正则安全门禁被检目录缺失：packages/st-compat/src");
+		return;
+	}
+	const files = walkFiles(stSrcDir, TS_FILE_RE);
+	for (const full of files) {
+		const rel = toPosixRel(root, full);
+		const text = readFileSync(full, "utf8");
+		if (ST_NON_EXHAUSTIVE_TERNARY_RE.test(text)) {
+			failures.push(
+				`${rel} 出现非穷尽角色三元映射 "role === 'assistant' ? aiOutput : userInput"，会误伤 system/tool 消息；请改用 resolveStPromptRegexPlacement`,
+			);
+		}
+		if (
+			(rel.endsWith("subplugins/card-sandbox.ts") ||
+				rel.endsWith("st-content/spreset.ts")) &&
+			LOSSY_REGEX_MSG_REBUILD_RE.test(text)
+		) {
+			failures.push(
+				`${rel} 在 prompt 改写中重建 "{ role: msg.role, content }" 会静默丢失 attachments 等可选字段；请改用 "{ ...msg, content }"`,
+			);
+		}
+	}
+}
+
+function checkTouchLifecycleAndNoResurrection(root, failures) {
+	const shellDir = join(root, "packages", "web", "src", "shell");
+	if (!existsSync(shellDir)) {
+		failures.push("Shell 卫生门禁被检目录缺失：packages/web/src/shell");
+		return;
+	}
+	const shellFiles = walkFiles(shellDir, TS_FILE_RE);
+	for (const full of shellFiles) {
+		const rel = toPosixRel(root, full);
+		const text = readFileSync(full, "utf8");
+		if (
+			text.includes("onTouchStart") &&
+			text.includes("setTimeout") &&
+			!text.includes("onTouchCancel")
+		) {
+			failures.push(
+				`${rel} 绑定了 onTouchStart + setTimeout 长按计时器但缺少 onTouchCancel 清理`,
+			);
+		}
+		if (/\b(?:AudioBgmStudio|PanelStudio)\b/.test(text)) {
+			failures.push(
+				`${rel} 引用了已退场占位组件（AudioBgmStudio / PanelStudio）`,
+			);
+		}
+	}
+
+	const androidMain = join(
+		root,
+		"apps",
+		"android",
+		"app",
+		"src",
+		"main",
+		"java",
+		"com",
+		"dramaticer",
+		"app",
+		"MainActivity.java",
+	);
+	if (existsSync(androidMain)) {
+		const javaText = readFileSync(androidMain, "utf8");
+		if (
+			javaText.includes(".dockwrap.open") ||
+			javaText.includes(".branch-drawer")
+		) {
+			failures.push(
+				"apps/android/.../MainActivity.java 仍引用已删除的 v4 选择器（.dockwrap.open / .branch-drawer）",
+			);
+		}
+	}
+}
+
+function checkMiniDomRatchet(root, failures) {
+	const webTestDir = join(root, "packages", "web", "test");
+	if (!existsSync(webTestDir)) {
+		failures.push("MiniDOM 棘轮被检目录缺失：packages/web/test");
+		return 0;
+	}
+	const testFiles = walkFiles(webTestDir, TS_FILE_RE);
+	let count = 0;
+	for (const full of testFiles) {
+		const text = readFileSync(full, "utf8");
+		const matches = text.match(MINIDOM_CLASS_RE);
+		if (matches) count += matches.length;
+	}
+	if (count > WEB_MINIDOM_CLASS_CEILING) {
+		failures.push(
+			`packages/web/test/ 中重复声明 MiniNode/MiniDocument 数量上涨（实测 ${count} > 上限 ${WEB_MINIDOM_CLASS_CEILING}）；请抽取并复用共享 DOM 测试辅助模块`,
+		);
+	}
+	return count;
+}
+
+/**
+ * 运行 Agent 卫生、技能一致性与实验防回归全量门禁。
+ */
+export function checkAgentHygiene(root) {
+	const failures = [];
+	checkAgentDocs(root, failures);
+	checkSkillIntegrity(root, failures);
+	const silentCatchCount = checkWebSilentCatchRatchet(root, failures);
+	checkStPromptRegexSafety(root, failures);
+	checkTouchLifecycleAndNoResurrection(root, failures);
+	const miniDomClassCount = checkMiniDomRatchet(root, failures);
+	return {
+		ok: failures.length === 0,
+		failures,
+		silentCatchCount,
+		miniDomClassCount,
+	};
+}
+
+if (
+	process.argv[1] &&
+	import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+	const result = checkAgentHygiene(process.cwd());
+	if (!result.ok) {
+		console.error(
+			`check-agent-hygiene: ${result.failures.length} violation(s)`,
+		);
+		for (const item of result.failures) {
+			console.error(`  [AGY] ${item}`);
+		}
+		process.exit(1);
+	}
+	console.log(
+		`check-agent-hygiene: ok (silentCatch=${result.silentCatchCount}, miniDomClasses=${result.miniDomClassCount}/${WEB_MINIDOM_CLASS_CEILING})`,
+	);
+}

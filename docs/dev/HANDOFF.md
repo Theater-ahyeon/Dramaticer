@@ -3,18 +3,16 @@
 > 每次收尾时完整重写，不超过 40 行。长期有效的注意事项写进 `docs/dev/NOTES.md`。
 
 ## 最近一次
-- 2026-12-13（**修复 `release.yml` CI 语法错误 + 3 项已复现并发与开关脱节 Bug + 形式化与真机验证全绿**）：
-  - **CI 工作流修复（`943dcbec`）**：修复 `.github/workflows/release.yml` `publish` job 步骤级 `if:` 引用 `secrets` 导致的解析报错，改为 `env:` + shell 条件判断，并补齐 `actions/checkout@v6` 与 `actions/setup-node@v6`（`node-version: 22`）；确认主 `check` Run `49106705391` 已全绿通过（5m57s）。
-  - **并发协议修复（`549df051`，Bug #1/#2）**：
-    - `handleRetractNode` 增加 `turns.isStoryBusy(storyId)` 409 守卫与 `ReplayConflictError` 409 映射；`StoryPurgeRepo.retractNodeBranch` 事务内原子校验 `getActiveStagingReplay(storyId)`。
-    - `StoryPurgeRepo.purgeStoryPermanently` 增加 fail-fast 与事务内原子 `getActiveStagingReplay(storyId)` 校验；`TurnCoordinator` 新增 `acquireExclusiveLock` / `isStoryLocked` / `beginCorrect`，`DELETE /api/stories/:id?permanent=true` 在中止与 `disposeStory` 期间全程持有排他锁闭合 TOCTOU 窗口。
-  - **按需模块与 Cordis 开关单一真相源修复（`0c6d5068`，Bug #3）**：
-    - `GLOBAL_DEFAULT_STORY_PLUGIN_IDS`（`native.visual-stage` / `native.living-world` / `native.canon`）允许通过 `PUT /api/plugins/global` 持久化并刷新故事缓存，`resolveStoryPluginSet` 合并顺序调整为 `defaultEnabled -> profile -> globalDefaults -> storyOverrides.switches`（单故事显式覆写仍具最高优先级，未配置时零额外回显保持默认关闭零负担）。
-    - 前端 `NextSettingsModulesSection` 跳过非 Cordis 的 `native.mcp` 服务端调用，`NextCompanionStageSlot` / `NextWorkbenchVisualStageSlot` 对旧缓存提供幂等兜底，`NextShellRoot` 安全模式重置移除无效 `st-compat.helper` 并同步清理本地开关；同步移除 `verify-dramaticer` 的 409 Gotcha。
-  - **验证全绿**：`run-check.mjs --strict-drift`（13/13 不变量 0 错，42,365 状态，0 漂移）、`repro-findings.mjs --assert-all-fixed`（2 guards + 16 findings 全 `holds: true`）、隔离 `verify-dramaticer` 真机实测（`/settings` 开启 `native.visual-stage` 后旧故事与新建故事的 4 个 `VisualStageWorkbench` Tab 及 `/visual-profiles`、`/nodes/:id/images`、`/visual-stage/expressions` 全 200、0 409、0 `consoleErrors`/`pageErrors`）、`pnpm run invariants`、`pnpm run typecheck`、`biome check`（1,730 文件 0 错）与全量 Vitest（476 套 3,563 项全绿）通过。
+- 2026-12-13（**Agent 文档/规则/Skill 盘点、9 组三臂对照盲评实验、机器门禁下沉与冗余指令精简**）：
+  - **9 组隔离对照实验 + 盲评结论**：围绕 3 个真实开发任务（T1 `web` 内联编辑与移动端、T2 `st-compat` MVU 路径域、T3 `st-compat` 系统槽位正则）运行 `Full` / `Domain-Only` / `Minimal` 三臂实验并完全盲评；三臂均分 `Full 94.67` > `Domain-Only 80.33` > `Minimal 73.67`。按预注册规则保留高杠杆因果条款（根因+兄弟模式排查、Deletion Test/SSOT、红相验证、设计不变量），删除全部冗余、冲突与过时说明。
+  - **规则下沉为类型约束与机器门禁**：
+    - `packages/st-compat/src/st-content/regex.ts` 新增编译期穷尽 `never` 守卫 `resolveStPromptRegexPlacement` 并统一接入 `card-sandbox.ts` 与 `spreset.ts`（同时修掉 `system` 误伤与 `{ role, content }` 丢失 `attachments` 缺陷）；`NextFloorList.tsx` 补齐 `onTouchCancel={clearLongPress}`。
+    - 新增 `scripts/check-agent-hygiene.mjs` 并接入 `scripts/check-invariants.mjs`（`[AGY]`）：强制检查 `HANDOFF.md <= 40 行`、`session-prompt.md` 禁 `git add -A/.`、`GLOSSARY.md` 无过时 6-tab 描述、`verify-dramaticer` 索引与 `data-testid` 零漂移、`verify-replay-protocol/model/states/` 零残留、`packages/web/src/**` 静默吞错棘轮、ST prompt 正则穷尽映射与附件保留、移动端长按 `onTouchCancel`、以及 `packages/web/test/` MiniDOM 拷贝棘轮。
+    - 新增变异验证门禁测试 `packages/core/test/agent-hygiene-gate.test.ts` 与行为契约测试 `packages/st-compat/test/st-prompt-regex-placement.test.ts`。
+  - **精准精简与修复**：清理 `.agents/skills/verify-replay-protocol/model/states/` 4 个残留 TLC 状态文件；修复 `tools/devloop/session-prompt.md` 与 `AGENTS.md` 冲突的 `git add -A` 及 `GLOSSARY.md:79` 过时 6-tab 描述；去重 `verify-dramaticer/features/README.md`、精简 `docs/agents/governance.md` 与 `AGENTS.md`（100% 保留 `I1–I18` 与 `G1–G10`）、清理 `docs/dev/NOTES.md` 已下线 `v4/` / `.walk/` 死条目。
 
 ## 下一步
-- 按需将本次修复提交推送到远端以触发 CI 复核，或由人类决定是否清理根目录历史未跟踪审计文件（`ARCH_AUDIT.md`、`FEATURE_AUDIT.md`、`UI_UX_AUDIT.md` 等）。
+- 按需推送本地待推提交到远端触发 CI，或继续推进 P0 产品化修复（如 T1 内联编辑/移动端编楼、T2 MVU 根键放行、正则管线接入等）。
 
 ## 眼下要注意
-- 本地 Biome 校验继续使用 `pnpm exec biome check packages/ scripts/ .agents/ apps/`；根目录历史未跟踪文件均未越界修改。
+- 本地 Biome 校验继续使用 `pnpm exec biome check packages/ .agents/ apps/`；根目录历史未跟踪文件均未触碰。

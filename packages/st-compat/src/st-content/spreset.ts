@@ -17,6 +17,7 @@ import type { StMacroSubstitute } from "./macros.js";
 import {
 	ST_REGEX_PLACEMENT,
 	applyStRegexScripts,
+	resolveStPromptRegexPlacement,
 	runStRegexScript,
 } from "./regex.js";
 
@@ -324,9 +325,8 @@ export function applySPresetOutputPreprocessing(
 	const targetPlacement =
 		options.role === undefined
 			? null
-			: options.role === "assistant"
-				? ST_REGEX_PLACEMENT.aiOutput
-				: ST_REGEX_PLACEMENT.userInput;
+			: resolveStPromptRegexPlacement(options.role);
+	if (options.role !== undefined && targetPlacement === null) return text;
 	for (let i = 0; i < rules.length; i += 1) {
 		const rule = rules[i];
 		if (rule === undefined || rule.disabled === true) continue;
@@ -399,10 +399,20 @@ export function applyPromptOrderAndSPreset(
 
 	const baseMessages = serializeCompiledTurnIR(baseIR);
 	const historyCount = baseIR.historyBlocks.length;
-	const historyMsgs: LlmMessage[] = baseIR.historyBlocks.map((block) => ({
-		role: block.role,
-		content: block.content,
-	}));
+	const historyMsgs: LlmMessage[] = baseIR.historyBlocks.map((block) =>
+		block.role === "user" &&
+		"attachments" in block &&
+		block.attachments !== undefined
+			? {
+					role: block.role,
+					content: block.content,
+					attachments: block.attachments,
+				}
+			: {
+					role: block.role,
+					content: block.content,
+				},
+	);
 	const depthItems: {
 		readonly depth: number;
 		readonly order: number;
@@ -552,12 +562,9 @@ export function applyPromptOrderAndSPreset(
 	].filter((script) => !script.disabled && !script.markdownOnly);
 	if (promptRegexes.length > 0) {
 		assembled = assembled.map((msg, idx) => {
-			if (msg.role === "tool") return msg;
+			const placement = resolveStPromptRegexPlacement(msg.role);
+			if (placement === null) return msg;
 			const depthFromEnd = assembled.length - 1 - idx;
-			const placement =
-				msg.role === "assistant"
-					? ST_REGEX_PLACEMENT.aiOutput
-					: ST_REGEX_PLACEMENT.userInput;
 			const updated = applyStRegexScripts(msg.content, placement, {
 				scripts: promptRegexes,
 				isPrompt: true,
@@ -565,9 +572,7 @@ export function applyPromptOrderAndSPreset(
 				characterName: input.characterName ?? undefined,
 				substitute,
 			});
-			return updated === msg.content
-				? msg
-				: { role: msg.role, content: updated };
+			return updated === msg.content ? msg : { ...msg, content: updated };
 		});
 	}
 
@@ -583,9 +588,7 @@ export function applyPromptOrderAndSPreset(
 					role: "assistant",
 				},
 			);
-			return updated === msg.content
-				? msg
-				: { role: msg.role, content: updated };
+			return updated === msg.content ? msg : { ...msg, content: updated };
 		});
 	}
 

@@ -237,6 +237,7 @@ export const NextFloorList = memo(function NextFloorList({
 				onTouchStart={handleTouchStart(node)}
 				onTouchEnd={clearLongPress}
 				onTouchMove={clearLongPress}
+				onTouchCancel={clearLongPress}
 			>
 				{stageMode === "theater" ? (
 					<div className="next-floor-head">
