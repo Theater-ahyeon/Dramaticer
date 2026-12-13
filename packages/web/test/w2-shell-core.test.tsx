@@ -2,8 +2,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { gzipSync } from "node:zlib";
 import type { BackgroundHealthView, StoryPathNode } from "@dramaticer/protocol";
-import { Profiler, act, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { act, render } from "@testing-library/react";
+import { Profiler, useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -34,51 +34,6 @@ import { NextShellProvider } from "../src/shell/next-context";
 import { deriveHealthAlertText } from "../src/shell/play-controller";
 import { NEXT_TESTIDS } from "../src/shell/testids";
 import { MAX_UNDO_STEPS, createStoryUndoStack } from "../src/shell/undo-stack";
-
-/** 零外部依赖最小 DOM 宿主，用于在 Vitest 中挂载真实 React 19 `createRoot` 与 `<Profiler>`。 */
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		HTMLStyleElement: globalThis.HTMLStyleElement,
-		Node: globalThis.Node,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		addEventListener: () => {},
-		removeEventListener: () => {},
-		dispatchEvent: () => true,
-		navigator: { userAgent: "vitest" },
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		HTMLElement: MiniElement,
-		HTMLStyleElement: MiniElement,
-		Node: MiniNode,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
 
 const SAMPLE_NODES: readonly StoryPathNode[] = [
 	{
@@ -115,10 +70,10 @@ const SAMPLE_NODES: readonly StoryPathNode[] = [
 describe("W2-A 新壳核心契约与性能门禁", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
+		document.getElementById(USER_CSS_STYLE_ID)?.remove();
 	});
 
 	it("React <Profiler> 门禁：写作台连续输入 50 字对正文楼层列表与页面壳零重绘", async () => {
-		const env = installMiniDom();
 		const composerStore = createComposerStore({
 			initialStoryId: "s-1",
 			storage: null,
@@ -229,17 +184,9 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 			);
 		}
 
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
+		const rendered = render(<PlayHarness />);
 		try {
-			await act(async () => {
-				root.render(<PlayHarness />);
-			});
-
 			const initialShellRenders = pageShellRenders;
-			// 连续键入 50 个中文字符
 			let acc = "";
 			for (let i = 1; i <= 50; i += 1) {
 				acc += "墨";
@@ -254,12 +201,9 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 			expect(topbarUpdates).toBe(0);
 			expect(pageShellRenders - initialShellRenders).toBe(0);
 		} finally {
-			await act(async () => {
-				root.unmount();
-			});
+			rendered.unmount();
 			composerStore.dispose();
 			streamingStore.dispose();
-			env.restore();
 		}
 	});
 
@@ -274,7 +218,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		expect(html).toContain(`data-testid="${NEXT_TESTIDS.navAssets}"`);
 		expect(html).toContain(`data-testid="${NEXT_TESTIDS.navSettings}"`);
 		expect(html).not.toContain("创世工坊");
-		// D16：写法切换不得绑定任何快捷键
 		expect(
 			SHORTCUT_REGISTRY.some(
 				(s) => s.id.includes("mode") || s.description.includes("写法"),
@@ -426,18 +369,13 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		);
 		expect(html).not.toContain("next-entity-mark");
 
-		// 模拟 caretPositionFromPoint 命中「沈青」
-		const textNode = {
-			nodeType: 3,
-			textContent: "沈青将青铜徽记放在茶馆柜台上。",
-		} as unknown as Node;
+		const textNode = document.createTextNode("沈青将青铜徽记放在茶馆柜台上。");
 		const hit = hitTestEntityAtPoint(100, 100, matcher, {
 			caretPositionFromPoint: () => ({ offsetNode: textNode, offset: 1 }),
 		});
 		expect(hit?.entityId).toBe("e-shen");
 		expect(hit?.matchedText).toBe("沈青");
 
-		// 点击空白或非实体位置返回 null（回退 caretRangeFromPoint 同样生效）
 		const miss = hitTestEntityAtPoint(200, 100, matcher, {
 			caretRangeFromPoint: () => ({
 				startContainer: textNode,
@@ -600,7 +538,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		const stack = createStoryUndoStack(MAX_UNDO_STEPS);
 		const applied: string[] = [];
 
-		// 压入 17 步，只保留最新 15 步
 		for (let i = 1; i <= 17; i += 1) {
 			stack.push({
 				kind: "tree_head",
@@ -615,7 +552,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		}
 		expect(stack.size("s-1")).toBe(15);
 
-		// 压入 1 步反向 player_edit
 		stack.push({
 			kind: "player_edit",
 			storyId: "s-1",
@@ -635,7 +571,6 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 		expect(r2.ok).toBe(true);
 		expect(applied[1]).toBe("head:n-17");
 
-		// 遇到 409 CAS 冲突时清空该故事剩余过期栈并给出分支树提示
 		stack.push({
 			kind: "tree_head",
 			storyId: "s-1",
@@ -660,39 +595,34 @@ describe("W2-A 新壳核心契约与性能门禁", () => {
 	});
 
 	it("双轨外观与 ?safe_css=1 逃生舱：正常注入 #dramaticer-user-css，safe_css=1 立即绕过并移除", () => {
-		const env = installMiniDom();
-		try {
-			expect(isSafeCssMode("?ui=next&safe_css=1")).toBe(true);
-			expect(isSafeCssMode("?ui=next")).toBe(false);
+		expect(isSafeCssMode("?ui=next&safe_css=1")).toBe(true);
+		expect(isSafeCssMode("?ui=next")).toBe(false);
 
-			applyUserAppearance(
-				{
-					avatarDataUrl: null,
-					wallpaperDataUrl: null,
-					customFontDataUrl: null,
-					customFontName: null,
-					customCss: ".next-shell { letter-spacing: 0.02em; }",
-				},
-				"?ui=next",
-			);
-			const injected = env.doc.getElementById(USER_CSS_STYLE_ID);
-			expect(injected).not.toBeNull();
-			expect(injected?.textContent).toContain("letter-spacing");
+		applyUserAppearance(
+			{
+				avatarDataUrl: null,
+				wallpaperDataUrl: null,
+				customFontDataUrl: null,
+				customFontName: null,
+				customCss: ".next-shell { letter-spacing: 0.02em; }",
+			},
+			"?ui=next",
+		);
+		const injected = document.getElementById(USER_CSS_STYLE_ID);
+		expect(injected).not.toBeNull();
+		expect(injected?.textContent).toContain("letter-spacing");
 
-			applyUserAppearance(
-				{
-					avatarDataUrl: null,
-					wallpaperDataUrl: null,
-					customFontDataUrl: null,
-					customFontName: null,
-					customCss: ".next-shell { letter-spacing: 0.02em; }",
-				},
-				"?ui=next&safe_css=1",
-			);
-			expect(env.doc.getElementById(USER_CSS_STYLE_ID)).toBeNull();
-		} finally {
-			env.restore();
-		}
+		applyUserAppearance(
+			{
+				avatarDataUrl: null,
+				wallpaperDataUrl: null,
+				customFontDataUrl: null,
+				customFontName: null,
+				customCss: ".next-shell { letter-spacing: 0.02em; }",
+			},
+			"?ui=next&safe_css=1",
+		);
+		expect(document.getElementById(USER_CSS_STYLE_ID)).toBeNull();
 	});
 
 	it("R4 首 3 分钟开局流：第 0 楼本地预览立即渲染且零 LLM / turns 网络调用", () => {

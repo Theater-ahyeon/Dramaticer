@@ -4,11 +4,15 @@ import type {
 	StoryPurgedView,
 	SyncApplyDeltaRequest,
 	SyncApplyDeltaResponse,
+	SyncAutoStatusResponse,
+	SyncBlobFetchResponse,
 	SyncExportDeltaRequest,
 	SyncExportDeltaResponse,
 	SyncOplogListResponse,
+	SyncRunResponse,
+	UpdateSyncAutoConfigRequest,
 } from "@dramaticer/protocol";
-import { type HttpTransport, queryText, storyPath } from "./http";
+import { HttpTransport, queryText, storyPath } from "./http";
 
 export function createSyncApi(http: HttpTransport) {
 	return {
@@ -55,6 +59,32 @@ export function createSyncApi(http: HttpTransport) {
 			);
 		},
 
+		async getSyncAutoStatus(): Promise<SyncAutoStatusResponse> {
+			return http.json<SyncAutoStatusResponse>("GET", "/api/sync/status");
+		},
+
+		async updateSyncAutoConfig(
+			request: UpdateSyncAutoConfigRequest,
+		): Promise<SyncAutoStatusResponse> {
+			return http.json<SyncAutoStatusResponse>(
+				"PUT",
+				"/api/sync/config",
+				request,
+			);
+		},
+
+		async triggerSyncNow(): Promise<SyncRunResponse> {
+			return http.json<SyncRunResponse>("POST", "/api/sync/run", {});
+		},
+
+		async fetchSyncBlob(sha256: string): Promise<SyncBlobFetchResponse> {
+			return http.json<SyncBlobFetchResponse>(
+				"POST",
+				`/api/sync/blobs/${encodeURIComponent(sha256)}/fetch`,
+				{},
+			);
+		},
+
 		async deleteStoryPermanently(storyId: string): Promise<StoryPurgedView> {
 			return http.json<StoryPurgedView>(
 				"DELETE",
@@ -77,3 +107,6 @@ export function createSyncApi(http: HttpTransport) {
 }
 
 export type SyncApi = ReturnType<typeof createSyncApi>;
+
+/** 独立自动同步客户端实例（不耦合 `client.ts`）。 */
+export const syncAutoApi = createSyncApi(new HttpTransport());

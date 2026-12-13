@@ -4,8 +4,13 @@ import type {
 	StoryPathNode,
 	StoryTree,
 } from "@dramaticer/protocol";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
+import {
+	act,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "../src/api";
 import { branchCompareApi } from "../src/api/branch-compare-api";
@@ -17,143 +22,6 @@ import { NextFloorList } from "../src/shell/NextFloorList";
 import { NextMobileFloorSheet } from "../src/shell/NextPlayMenus";
 import { NextWorkbench } from "../src/shell/NextWorkbench";
 import { NEXT_TESTIDS } from "../src/shell/testids";
-
-import { MiniDocument, MiniElement, MiniNode } from "./helpers/mini-dom";
-
-function installMiniDom() {
-	const prev = {
-		window: globalThis.window,
-		document: globalThis.document,
-		HTMLElement: globalThis.HTMLElement,
-		Node: globalThis.Node,
-		matchMedia: globalThis.matchMedia,
-		getComputedStyle: globalThis.getComputedStyle,
-		ResizeObserver: globalThis.ResizeObserver,
-		IS_REACT_ACT_ENVIRONMENT: (
-			globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
-		).IS_REACT_ACT_ENVIRONMENT,
-	};
-	const doc = new MiniDocument();
-	const mediaStub = () => ({
-		matches: false,
-		media: "",
-		addEventListener: () => {},
-		removeEventListener: () => {},
-	});
-	const computedStyleStub = () => ({ getPropertyValue: () => "" });
-	const winListeners = new Map<string, Set<EventListener>>();
-	let observerDisconnected = 0;
-	let observerObserved = 0;
-	class MockResizeObserver {
-		observe(): void {
-			observerObserved += 1;
-		}
-		unobserve(): void {}
-		disconnect(): void {
-			observerDisconnected += 1;
-		}
-	}
-
-	const win = {
-		document: doc,
-		location: { search: "?ui=next", pathname: "/stories/s-1/play" },
-		innerWidth: 1440,
-		innerHeight: 900,
-		scrollY: 0,
-		event: undefined,
-		scrollTo: (opts?: { top?: number }) => {
-			if (opts && typeof opts.top === "number") win.scrollY = opts.top;
-		},
-		addEventListener: (type: string, fn: EventListener) => {
-			let set = winListeners.get(type);
-			if (!set) {
-				set = new Set();
-				winListeners.set(type, set);
-			}
-			set.add(fn);
-		},
-		removeEventListener: (type: string, fn: EventListener) => {
-			winListeners.get(type)?.delete(fn);
-		},
-		dispatchEvent: (ev: { readonly type: string }) => {
-			for (const fn of winListeners.get(ev.type) ?? []) {
-				fn(ev as Event);
-			}
-			return true;
-		},
-		matchMedia: mediaStub,
-		getComputedStyle: computedStyleStub,
-		requestAnimationFrame: (cb: (t: number) => void) =>
-			globalThis.setTimeout(() => cb(Date.now()), 0),
-		cancelAnimationFrame: (id: number) => globalThis.clearTimeout(id),
-		setTimeout: globalThis.setTimeout.bind(globalThis),
-		clearTimeout: globalThis.clearTimeout.bind(globalThis),
-		navigator: { userAgent: "vitest" },
-		HTMLElement: MiniElement,
-		HTMLIFrameElement: MiniElement,
-		Node: MiniNode,
-	};
-	doc.defaultView = win;
-	Object.assign(globalThis, {
-		window: win,
-		document: doc,
-		HTMLElement: MiniElement,
-		Node: MiniNode,
-		matchMedia: mediaStub,
-		getComputedStyle: computedStyleStub,
-		ResizeObserver: MockResizeObserver,
-		IS_REACT_ACT_ENVIRONMENT: true,
-	});
-	return {
-		doc,
-		win,
-		winListeners,
-		getObserverStats: () => ({ observerObserved, observerDisconnected }),
-		restore: () => {
-			Object.assign(globalThis, prev);
-		},
-	};
-}
-
-function findElements(
-	root: MiniNode,
-	pred: (el: MiniElement) => boolean,
-): MiniElement[] {
-	const out: MiniElement[] = [];
-	const walk = (n: MiniNode) => {
-		if (n instanceof MiniElement && pred(n)) out.push(n);
-		for (const c of n.childNodes) walk(c);
-	};
-	walk(root);
-	return out;
-}
-
-function findByTestId(root: MiniNode, testId: string): MiniElement | null {
-	return (
-		findElements(root, (el) => el.getAttribute("data-testid") === testId)[0] ??
-		null
-	);
-}
-
-function triggerClick(el: MiniElement): void {
-	const clickHandler = Object.entries(el).find(([k]) =>
-		k.startsWith("__reactProps$"),
-	)?.[1] as { onClick?: (e: unknown) => void } | undefined;
-	clickHandler?.onClick?.({
-		stopPropagation: () => {},
-		preventDefault: () => {},
-		target: el,
-		currentTarget: el,
-	});
-}
-
-function triggerChange(el: MiniElement, value: string): void {
-	el.value = value;
-	const props = Object.entries(el).find(([k]) =>
-		k.startsWith("__reactProps$"),
-	)?.[1] as { onChange?: (e: unknown) => void } | undefined;
-	props?.onChange?.({ target: { value } });
-}
 
 const noop = () => {};
 
@@ -324,107 +192,103 @@ const SAMPLE_COMPARE_VIEW: BranchCompareView = {
 	},
 };
 
+function makeDomRect(top: number): DOMRect {
+	return {
+		top,
+		bottom: top + 900,
+		left: 0,
+		right: 1200,
+		width: 1200,
+		height: 900,
+		x: 0,
+		y: top,
+		toJSON: () => ({}),
+	};
+}
+
 describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提取", () => {
 	afterEach(() => {
 		vi.restoreAllMocks();
 	});
 
-	it("500 楼时仅挂载可见窗口子集，滚动与跳楼更新切片，卸载清理 ResizeObserver 与监听；<=80 楼走直出路径", async () => {
-		const env = installMiniDom();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
+	it("500 楼时仅挂载可见窗口子集，滚动与跳楼更新切片，卸载清理 ResizeObserver 与监听；<=80 楼走直出路径", () => {
+		const observeSpy = vi.spyOn(ResizeObserver.prototype, "observe");
+		const disconnectSpy = vi.spyOn(ResizeObserver.prototype, "disconnect");
+		const addSpy = vi.spyOn(window, "addEventListener");
+		const removeSpy = vi.spyOn(window, "removeEventListener");
+		vi.spyOn(window, "scrollTo").mockImplementation(() => {});
 
-		try {
-			// 1. <= 80 楼不启用虚拟窗口
-			const smallNodes = makeNodes(5);
-			await act(async () => {
-				root.render(<NextFloorList {...makeFloorListProps(smallNodes)} />);
-			});
-			expect(
-				findByTestId(env.doc.body, NEXT_TESTIDS.floorWindowViewport),
-			).toBeNull();
-			expect(
-				findElements(env.doc.body, (el) => el.tagName === "ARTICLE").length,
-			).toBe(5);
+		// 1. <= 80 楼不启用虚拟窗口
+		const smallNodes = makeNodes(5);
+		const { container, rerender, unmount } = render(
+			<NextFloorList {...makeFloorListProps(smallNodes)} />,
+		);
+		expect(screen.queryByTestId(NEXT_TESTIDS.floorWindowViewport)).toBeNull();
+		expect(container.querySelectorAll("article")).toHaveLength(5);
 
-			// 2. 500 楼启用虚拟窗口，仅挂载少数 DOM 节点
-			const nodes500 = makeNodes(500);
-			await act(async () => {
-				root.render(<NextFloorList {...makeFloorListProps(nodes500)} />);
-			});
-			const viewport = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.floorWindowViewport,
-			);
-			expect(viewport).not.toBeNull();
-			expect(viewport?.getAttribute("data-total-floors")).toBe("500");
+		// 2. 500 楼启用虚拟窗口，仅挂载少数 DOM 节点
+		const nodes500 = makeNodes(500);
+		rerender(<NextFloorList {...makeFloorListProps(nodes500)} />);
 
-			const initialArticles = findElements(
-				env.doc.body,
-				(el) => el.tagName === "ARTICLE",
-			);
-			expect(initialArticles.length).toBeGreaterThan(5);
-			expect(initialArticles.length).toBeLessThan(40);
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.floorItemPrefix}n-1`),
-			).not.toBeNull();
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.floorItemPrefix}n-300`),
-			).toBeNull();
+		const viewport = screen.getByTestId(NEXT_TESTIDS.floorWindowViewport);
+		expect(viewport.getAttribute("data-total-floors")).toBe("500");
 
-			// 3. 向下滚动更新窗口切片
-			await act(async () => {
-				env.win.scrollY = 18_000;
-				env.win.dispatchEvent({ type: "scroll" });
-			});
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.floorItemPrefix}n-1`),
-			).toBeNull();
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.floorItemPrefix}n-102`),
-			).not.toBeNull();
+		const initialArticles = container.querySelectorAll("article");
+		expect(initialArticles.length).toBeGreaterThan(5);
+		expect(initialArticles.length).toBeLessThan(40);
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`),
+		).not.toBeNull();
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-300`),
+		).toBeNull();
 
-			// 4. 跳至第 450 楼
-			const jumpInput = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.floorWindowJumpInput,
-			);
-			const jumpBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.floorWindowJumpSubmit,
-			);
-			expect(jumpInput).not.toBeNull();
-			expect(jumpBtn).not.toBeNull();
-			await act(async () => {
-				if (jumpInput) triggerChange(jumpInput, "450");
-			});
-			await act(async () => {
-				if (jumpBtn) triggerClick(jumpBtn);
-			});
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.floorItemPrefix}n-450`),
-			).not.toBeNull();
+		// 3. 向下滚动更新窗口切片（happy-dom 无排版引擎，模拟视口顶部滚出 -18000px）
+		const rectSpy = vi
+			.spyOn(viewport, "getBoundingClientRect")
+			.mockReturnValue(makeDomRect(-18_000));
+		fireEvent.scroll(window);
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-1`),
+		).toBeNull();
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-102`),
+		).not.toBeNull();
+		rectSpy.mockRestore();
 
-			// 5. 卸载清理 ResizeObserver 与全局 scroll/resize 监听
-			expect(env.getObserverStats().observerObserved).toBeGreaterThan(0);
-			await act(async () => {
-				root.unmount();
-			});
-			expect(env.getObserverStats().observerDisconnected).toBeGreaterThan(0);
-			expect(env.winListeners.get("scroll")?.size ?? 0).toBe(0);
-			expect(env.winListeners.get("resize")?.size ?? 0).toBe(0);
-		} finally {
-			env.restore();
-		}
+		// 4. 跳至第 450 楼
+		fireEvent.change(screen.getByTestId(NEXT_TESTIDS.floorWindowJumpInput), {
+			target: { value: "450" },
+		});
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorWindowJumpSubmit));
+		expect(
+			screen.queryByTestId(`${NEXT_TESTIDS.floorItemPrefix}n-450`),
+		).not.toBeNull();
+
+		// 5. 卸载清理 ResizeObserver 与全局 scroll/resize 监听
+		expect(observeSpy).toHaveBeenCalled();
+		const scrollAdded = addSpy.mock.calls.filter(
+			([t]) => t === "scroll",
+		).length;
+		const resizeAdded = addSpy.mock.calls.filter(
+			([t]) => t === "resize",
+		).length;
+		expect(scrollAdded).toBeGreaterThan(0);
+		expect(resizeAdded).toBeGreaterThan(0);
+
+		unmount();
+		expect(disconnectSpy).toHaveBeenCalled();
+		const scrollRemoved = removeSpy.mock.calls.filter(
+			([t]) => t === "scroll",
+		).length;
+		const resizeRemoved = removeSpy.mock.calls.filter(
+			([t]) => t === "resize",
+		).length;
+		expect(scrollRemoved).toBeGreaterThanOrEqual(scrollAdded);
+		expect(resizeRemoved).toBeGreaterThanOrEqual(resizeAdded);
 	});
 
 	it("NextBranchDagDrawer 渲染 SVG DAG、切支线、懒加载 BranchComparePanel、SSE 重提取/中止与 409 冲突处理", async () => {
-		const env = installMiniDom();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		vi.spyOn(api, "getTreeLazy").mockResolvedValue(SAMPLE_TREE);
 		vi.spyOn(api, "getActiveReplay").mockResolvedValue(IDLE_REPLAY_STATUS);
 		vi.spyOn(branchCompareApi, "compareBranches").mockResolvedValue(
@@ -434,110 +298,80 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 		const onSelectHead = vi.fn();
 		const onRefreshStory = vi.fn();
 
-		try {
-			await import("../src/features/compare/BranchComparePanel");
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider>
-							<NextBranchDagDrawer
-								storyId="s-1"
-								open={true}
-								headRevision={4}
-								onClose={noop}
-								onSelectHead={onSelectHead}
-								onRefreshStory={onRefreshStory}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-				await new Promise((r) => setTimeout(r, 20));
+		await import("../src/features/compare/BranchComparePanel");
+		render(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextBranchDagDrawer
+						storyId="s-1"
+						open={true}
+						headRevision={4}
+						onClose={noop}
+						onSelectHead={onSelectHead}
+						onRefreshStory={onRefreshStory}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
+
+		const drawer = await screen.findByTestId(NEXT_TESTIDS.branchDagDrawer);
+		expect(drawer.textContent).toContain("时空树");
+		await screen.findByTestId(NEXT_TESTIDS.branchDagSvg);
+		const node4 = await screen.findByTestId(
+			`${NEXT_TESTIDS.branchDagNodePrefix}n-4`,
+		);
+
+		// 1. 选中 n-4 并切支线
+		fireEvent.click(node4);
+		const switchBtn = screen.getByTestId(
+			NEXT_TESTIDS.branchDagSwitchBtn,
+		) as HTMLButtonElement;
+		fireEvent.click(switchBtn);
+		expect(onSelectHead).toHaveBeenCalledWith("n-4");
+		expect(node4.getAttribute("data-head")).toBe("true");
+		expect(switchBtn.disabled).toBe(true);
+
+		// 2. 打开 BranchComparePanel 并排对比台账与剧情
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.branchDagOpenCompareBtn));
+		const comparePanel = await screen.findByTestId("branch-compare-panel");
+		await waitFor(() => {
+			expect(comparePanel.textContent).toContain("茶馆");
+			expect(comparePanel.textContent).toContain("码头");
+		});
+
+		// 3. 从此楼重新提取：SSE 实时进度 + 完成刷新
+		const streamSpy = vi
+			.spyOn(api, "streamReplayBackground")
+			.mockImplementation(async function* () {
+				yield {
+					event: "replay.started",
+					data: {
+						storyId: "s-1",
+						startNodeId: "n-4",
+						runId: "run-1",
+						streamId: "st-1",
+					},
+				};
+				yield {
+					event: "replay.progress",
+					data: { phase: "extract", detail: "正在提取第 1/1 楼" },
+				};
+				yield {
+					event: "replay.completed",
+					data: {
+						runId: "run-1",
+						status: "committed",
+						mode: "llm",
+						replayGeneration: 1,
+						recomputedNodes: 1,
+						staleBranchHeadIds: [],
+					},
+				};
 			});
 
-			const drawer = findByTestId(env.doc.body, NEXT_TESTIDS.branchDagDrawer);
-			expect(drawer).not.toBeNull();
-			expect(drawer?.textContent).toContain("时空树");
-			expect(
-				findByTestId(env.doc.body, NEXT_TESTIDS.branchDagSvg),
-			).not.toBeNull();
-			expect(
-				findByTestId(env.doc.body, `${NEXT_TESTIDS.branchDagNodePrefix}n-4`),
-			).not.toBeNull();
-
-			// 1. 选中 n-4 并切支线
-			const node4 = findByTestId(
-				env.doc.body,
-				`${NEXT_TESTIDS.branchDagNodePrefix}n-4`,
-			);
-			await act(async () => {
-				if (node4) triggerClick(node4);
-			});
-			const switchBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.branchDagSwitchBtn,
-			);
-			await act(async () => {
-				if (switchBtn) triggerClick(switchBtn);
-			});
-			expect(onSelectHead).toHaveBeenCalledWith("n-4");
-			expect(node4?.getAttribute("data-head")).toBe("true");
-			expect(switchBtn?.disabled).toBe(true);
-
-			// 2. 打开 BranchComparePanel 并排对比台账与剧情
-			const compareBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.branchDagOpenCompareBtn,
-			);
-			await act(async () => {
-				if (compareBtn) triggerClick(compareBtn);
-				await new Promise((r) => setTimeout(r, 30));
-			});
-			await act(async () => {
-				await new Promise((r) => setTimeout(r, 30));
-			});
-			const comparePanel = findByTestId(env.doc.body, "branch-compare-panel");
-			expect(comparePanel).not.toBeNull();
-			expect(comparePanel?.textContent).toContain("茶馆");
-			expect(comparePanel?.textContent).toContain("码头");
-
-			// 3. 从此楼重新提取：SSE 实时进度 + 完成刷新
-			const streamSpy = vi
-				.spyOn(api, "streamReplayBackground")
-				.mockImplementation(async function* () {
-					yield {
-						event: "replay.started",
-						data: {
-							storyId: "s-1",
-							startNodeId: "n-4",
-							runId: "run-1",
-							streamId: "st-1",
-						},
-					};
-					yield {
-						event: "replay.progress",
-						data: { phase: "extract", detail: "正在提取第 1/1 楼" },
-					};
-					yield {
-						event: "replay.completed",
-						data: {
-							runId: "run-1",
-							status: "committed",
-							mode: "llm",
-							replayGeneration: 1,
-							recomputedNodes: 1,
-							staleBranchHeadIds: [],
-						},
-					};
-				});
-
-			const replayBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.branchDagReplayBtn,
-			);
-			await act(async () => {
-				if (replayBtn) triggerClick(replayBtn);
-				await new Promise((r) => setTimeout(r, 20));
-			});
+		const replayBtn = screen.getByTestId(NEXT_TESTIDS.branchDagReplayBtn);
+		fireEvent.click(replayBtn);
+		await waitFor(() => {
 			expect(streamSpy).toHaveBeenCalledWith(
 				"s-1",
 				expect.objectContaining({
@@ -548,238 +382,163 @@ describe("W2-M1: 500楼虚拟滚动、时空树DAG、分支对比与节点重提
 				expect.any(AbortSignal),
 			);
 			expect(
-				findByTestId(env.doc.body, NEXT_TESTIDS.branchDagReplayStatus)
-					?.textContent,
+				screen.getByTestId(NEXT_TESTIDS.branchDagReplayStatus).textContent,
 			).toContain("重新提取完成");
 			expect(onRefreshStory).toHaveBeenCalled();
+		});
 
-			// 4. 运行中支持 Abort 中止
-			streamSpy.mockImplementation(async function* (_s, _req, signal) {
-				yield {
-					event: "replay.started",
-					data: {
-						storyId: "s-1",
-						startNodeId: "n-4",
-						runId: "run-99",
-						streamId: "st-99",
-					},
-				};
-				await new Promise<void>((_, reject) => {
-					signal?.addEventListener("abort", () =>
-						reject(new DOMException("aborted", "AbortError")),
-					);
-				});
+		// 4. 运行中支持 Abort 中止
+		streamSpy.mockImplementation(async function* (_s, _req, signal) {
+			yield {
+				event: "replay.started",
+				data: {
+					storyId: "s-1",
+					startNodeId: "n-4",
+					runId: "run-99",
+					streamId: "st-99",
+				},
+			};
+			await new Promise<void>((_, reject) => {
+				signal?.addEventListener("abort", () =>
+					reject(new DOMException("aborted", "AbortError")),
+				);
 			});
-			const abortSpy = vi.spyOn(api, "abortReplay").mockResolvedValue({
-				storyId: "s-1",
-				runId: "run-99",
-				aborted: true,
-				status: "aborted",
-			});
+		});
+		const abortSpy = vi.spyOn(api, "abortReplay").mockResolvedValue({
+			storyId: "s-1",
+			runId: "run-99",
+			aborted: true,
+			status: "aborted",
+		});
 
-			await act(async () => {
-				if (replayBtn) triggerClick(replayBtn);
-				await new Promise((r) => setTimeout(r, 15));
-			});
-			const abortBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.branchDagReplayAbortBtn,
-			);
-			expect(abortBtn).not.toBeNull();
-			await act(async () => {
-				if (abortBtn) triggerClick(abortBtn);
-				await new Promise((r) => setTimeout(r, 15));
-			});
+		fireEvent.click(replayBtn);
+		const abortBtn = await screen.findByTestId(
+			NEXT_TESTIDS.branchDagReplayAbortBtn,
+		);
+		fireEvent.click(abortBtn);
+		await waitFor(() => {
 			expect(abortSpy).toHaveBeenCalledWith("s-1", "run-99");
 			expect(
-				findByTestId(env.doc.body, NEXT_TESTIDS.branchDagReplayStatus)
-					?.textContent,
+				screen.getByTestId(NEXT_TESTIDS.branchDagReplayStatus).textContent,
 			).toContain("已中止重新提取");
+		});
 
-			// 5. HTTP 409 冲突优雅提示
-			streamSpy.mockImplementation(async function* () {
-				yield* [];
-				throw new ApiError(409, {
-					code: "conflict",
-					message: "当前正在生成回复，请稍后再重放后台结算",
-				});
+		// 5. HTTP 409 冲突优雅提示
+		streamSpy.mockImplementation(async function* () {
+			yield* [];
+			throw new ApiError(409, {
+				code: "conflict",
+				message: "当前正在生成回复，请稍后再重放后台结算",
 			});
-			await act(async () => {
-				if (replayBtn) triggerClick(replayBtn);
-				await new Promise((r) => setTimeout(r, 15));
-			});
-			const statusEl = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.branchDagReplayStatus,
-			);
-			expect(statusEl?.getAttribute("role")).toBe("alert");
-			expect(statusEl?.textContent).toContain("当前正在生成回复");
-
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		});
+		fireEvent.click(replayBtn);
+		await waitFor(() => {
+			const statusEl = screen.getByTestId(NEXT_TESTIDS.branchDagReplayStatus);
+			expect(statusEl.getAttribute("role")).toBe("alert");
+			expect(statusEl.textContent).toContain("当前正在生成回复");
+		});
 	});
 
 	it("工作台「时空」签与楼层尾行动作均可直接打开时空树 / 支线对比 / 节点重提取", async () => {
-		const env = installMiniDom();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
-
 		vi.spyOn(api, "getTreeLazy").mockResolvedValue(SAMPLE_TREE);
 		const onOpenDag = vi.fn();
 		const onOpenDagAtNode = vi.fn();
 
-		try {
-			await act(async () => {
-				root.render(
-					<ToastProvider>
-						<OverlayStackProvider>
-							<NextWorkbench
-								storyId="s-1"
-								headNodeId="n-3"
-								open={true}
-								activeTab="timeline"
-								isDesktop={true}
-								isStreaming={false}
-								settings={null}
-								direction={null}
-								onClose={noop}
-								onSelectTab={noop}
-								onSwitchHead={noop}
-								onChangeMode={noop}
-								onToggleStateLock={async () => {}}
-								onOpenDag={onOpenDag}
-							/>
-							<NextFloorList
-								{...makeFloorListProps(makeNodes(2))}
-								onOpenDagAtNode={onOpenDagAtNode}
-							/>
-						</OverlayStackProvider>
-					</ToastProvider>,
-				);
-				await new Promise((r) => setTimeout(r, 20));
-			});
+		render(
+			<ToastProvider>
+				<OverlayStackProvider>
+					<NextWorkbench
+						storyId="s-1"
+						headNodeId="n-3"
+						open={true}
+						activeTab="timeline"
+						isDesktop={true}
+						isStreaming={false}
+						settings={null}
+						direction={null}
+						onClose={noop}
+						onSelectTab={noop}
+						onSwitchHead={noop}
+						onChangeMode={noop}
+						onToggleStateLock={async () => {}}
+						onOpenDag={onOpenDag}
+					/>
+					<NextFloorList
+						{...makeFloorListProps(makeNodes(2))}
+						onOpenDagAtNode={onOpenDagAtNode}
+					/>
+				</OverlayStackProvider>
+			</ToastProvider>,
+		);
 
-			const wbDagBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.workbenchTimelineOpenDagBtn,
-			);
-			const wbCmpBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.workbenchTimelineCompareBtn,
-			);
-			const wbRepBtn = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.workbenchTimelineReplayBtn,
-			);
-			await act(async () => {
-				if (wbDagBtn) triggerClick(wbDagBtn);
-				if (wbCmpBtn) triggerClick(wbCmpBtn);
-				if (wbRepBtn) triggerClick(wbRepBtn);
-			});
-			expect(onOpenDag).toHaveBeenCalledWith("n-3", "inspect");
-			expect(onOpenDag).toHaveBeenCalledWith("n-3", "compare");
-			expect(onOpenDag).toHaveBeenCalledWith("n-3", "replay");
+		const wbDagBtn = await screen.findByTestId(
+			NEXT_TESTIDS.workbenchTimelineOpenDagBtn,
+		);
+		fireEvent.click(wbDagBtn);
+		fireEvent.click(
+			screen.getByTestId(NEXT_TESTIDS.workbenchTimelineCompareBtn),
+		);
+		fireEvent.click(
+			screen.getByTestId(NEXT_TESTIDS.workbenchTimelineReplayBtn),
+		);
+		expect(onOpenDag).toHaveBeenCalledWith("n-3", "inspect");
+		expect(onOpenDag).toHaveBeenCalledWith("n-3", "compare");
+		expect(onOpenDag).toHaveBeenCalledWith("n-3", "replay");
 
-			const floorCmp = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.floorActionCompareBtn,
-			);
-			const floorRep = findByTestId(
-				env.doc.body,
-				NEXT_TESTIDS.floorActionReplayBtn,
-			);
-			await act(async () => {
-				if (floorCmp) triggerClick(floorCmp);
-				if (floorRep) triggerClick(floorRep);
-			});
-			expect(onOpenDagAtNode).toHaveBeenCalledWith(
-				expect.objectContaining({ id: "n-2" }),
-				"compare",
-			);
-			expect(onOpenDagAtNode).toHaveBeenCalledWith(
-				expect.objectContaining({ id: "n-2" }),
-				"replay",
-			);
-
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorActionCompareBtn));
+		fireEvent.click(screen.getByTestId(NEXT_TESTIDS.floorActionReplayBtn));
+		expect(onOpenDagAtNode).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "n-2" }),
+			"compare",
+		);
+		expect(onOpenDagAtNode).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "n-2" }),
+			"replay",
+		);
 	});
 
 	it("NextMobileFloorSheet 注册 useOverlay 并支持 data-overlay-open 与 Esc / 遮罩关闭", async () => {
-		const env = installMiniDom();
-		const container = env.doc.createElement("div");
-		env.doc.body.appendChild(container);
-		const root = createRoot(container as unknown as Element);
 		const sampleNode = makeNodes(1)[0];
 		const onClose = vi.fn();
 
-		try {
-			await act(async () => {
-				root.render(
-					<OverlayStackProvider active>
-						<NextMobileFloorSheet
-							node={sampleNode ?? null}
-							active
-							onClose={onClose}
-							onAction={noop}
-						/>
-					</OverlayStackProvider>,
-				);
-			});
-			const sheet = findByTestId(env.doc.body, NEXT_TESTIDS.mobileFloorSheet);
-			expect(sheet).not.toBeNull();
-			const backdrop = sheet?.parentNode as MiniElement | null;
-			expect(backdrop?.getAttribute("data-overlay-open")).toBe("1");
+		const { rerender } = render(
+			<OverlayStackProvider active>
+				<NextMobileFloorSheet
+					node={sampleNode ?? null}
+					active
+					onClose={onClose}
+					onAction={noop}
+				/>
+			</OverlayStackProvider>,
+		);
 
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					key: "Escape",
-					code: "Escape",
-					isComposing: false,
-					preventDefault: () => {},
-				} as unknown as Event);
-			});
-			expect(onClose).toHaveBeenCalledTimes(1);
+		const sheet = screen.getByTestId(NEXT_TESTIDS.mobileFloorSheet);
+		const backdrop = sheet.parentElement;
+		expect(backdrop?.getAttribute("data-overlay-open")).toBe("1");
 
-			await act(async () => {
-				root.render(
-					<OverlayStackProvider active>
-						<NextMobileFloorSheet
-							node={sampleNode ?? null}
-							active={false}
-							onClose={onClose}
-							onAction={noop}
-						/>
-					</OverlayStackProvider>,
-				);
-			});
-			await act(async () => {
-				env.win.dispatchEvent({
-					type: "keydown",
-					key: "Escape",
-					code: "Escape",
-					isComposing: false,
-					preventDefault: () => {},
-				} as unknown as Event);
-			});
-			// active=false 时不注册到 OverlayStack，Escape 不再触发 onClose
-			expect(onClose).toHaveBeenCalledTimes(1);
+		await act(async () => {
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", code: "Escape" }),
+			);
+		});
+		expect(onClose).toHaveBeenCalledTimes(1);
 
-			await act(async () => {
-				root.unmount();
-			});
-		} finally {
-			env.restore();
-		}
+		rerender(
+			<OverlayStackProvider active>
+				<NextMobileFloorSheet
+					node={sampleNode ?? null}
+					active={false}
+					onClose={onClose}
+					onAction={noop}
+				/>
+			</OverlayStackProvider>,
+		);
+		await act(async () => {
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Escape", code: "Escape" }),
+			);
+		});
+		// active=false 时不注册到 OverlayStack，Escape 不再触发 onClose
+		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 });
